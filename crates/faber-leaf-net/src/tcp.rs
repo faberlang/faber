@@ -150,6 +150,7 @@ pub(crate) const ROUTES: &[&str] = &[
     "caelum:udp_recv",
     "caelum:udp_set_timeout",
     "caelum:udp_set_broadcast",
+    "caelum:mdns_host",
 ];
 
 /// Whether `route` is an exact, case-sensitive registered TCP name; opens no socket.
@@ -228,13 +229,14 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "caelum:udp_recv" => udp::recv(args),
         "caelum:udp_set_timeout" => udp::set_timeout(args),
         "caelum:udp_set_broadcast" => udp::set_broadcast(args),
+        "caelum:mdns_host" => mdns::host::resolve_host_route(args),
         _ => return None,
     };
     Some(result)
 }
 
 /// Require an integer at this position without enforcing total arity or range.
-fn expect_int(
+pub(super) fn expect_int(
     route: &'static str,
     args: &[Arg],
     index: usize,
@@ -254,7 +256,7 @@ fn expect_int(
 }
 
 /// Borrow a required text argument; range and content checks belong to its handler.
-fn expect_str<'a>(
+pub(super) fn expect_str<'a>(
     route: &'static str,
     args: &'a [Arg],
     index: usize,

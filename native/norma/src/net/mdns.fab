@@ -1,0 +1,176 @@
++++ toml
+locale = "en"
+
++++ faber
+# net/mdns.fab — link-local mDNS (.local) host resolution
+#
+# Public import: import from "faber:net/mdns"
+
+import from "faber:fault"
+
+# Boundary row: a leaf failure crosses as the `{kind, path}` record and this
+# `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
+@ conversion
+fn fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+@ public
+class HostAddress {
+    mut string host = ""
+    mut signed interface_index = 0
+    mut string family = ""
+    mut string address = ""
+    mut list<b8> bytes = empty
+    mut signed ttl = 0
+    mut signed scope_id = 0
+}
+
+@ public
+fn resolve_host(string host, signed interface_index, signed timeout_ms coalesce 1000) → list<HostAddress> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:tcp/mdns_host' ([host ↦ value, interface_index ↦ value, timeout_ms ↦ value])
+    return parse_host_addresses(raw)
+}
+
+fn map_str(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string out ↤ raw ⊥ ""
+    return out
+}
+
+fn map_int(map<string, value> fields, string key) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return 0
+
+    let signed out ↤ raw ⊥ 0
+    return out
+}
+
+fn map_bytes(map<string, value> fields, string key) → list<b8> {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return empty
+
+    let list<b8> out ↤ raw ⊥ empty
+    return out
+}
+
+fn parse_host_address(value raw) → HostAddress {
+    let map<string, value> f ↤ raw ⊥ empty
+    return HostAddress { host ← map_str(f, "host"), interface_index ← map_int(f, "interface_index"), family ← map_str(f, "family"), address ← map_str(f, "address"), bytes ← map_bytes(f, "bytes"), ttl ← map_int(f, "ttl"), scope_id ← map_int(f, "scope_id") }
+}
+
+fn parse_host_addresses(value raw) → list<HostAddress> {
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<HostAddress> out ← empty
+
+    for from rows let row {
+        out.append(parse_host_address(row))
+    }
+
+    return out
+}
+
++++ faber test
+
+import from "faber:fault"
+
+describe "mdns host resolution" {
+    test "constructs IPv4 and scoped link-local IPv6 HostAddress records" {
+        let HostAddress v4 ← HostAddress { host ← "printer.local.", interface_index ← 4, family ← "ipv4", address ← "192.168.1.42", bytes ← |c0 a8 01 2a|, ttl ← 120, scope_id ← 0 }
+        let HostAddress v6 ← HostAddress { host ← "printer.local.", interface_index ← 4, family ← "ipv6", address ← "fe80::7", bytes ← |fe 80 00 00 00 00 00 00 00 00 00 00 00 00 00 07|, ttl ← 240, scope_id ← 4 }
+        assert v4.host ≡ "printer.local."
+        assert v4.interface_index ≡ 4
+        assert v4.family ≡ "ipv4"
+        assert v4.address ≡ "192.168.1.42"
+        assert v4.bytes ≡ |c0 a8 01 2a|
+        assert v4.ttl ≡ 120
+        assert v4.scope_id ≡ 0
+        assert v6.family ≡ "ipv6"
+        assert v6.address ≡ "fe80::7"
+        assert v6.bytes.length() ≡ 16
+        assert v6.ttl ≡ 240
+        assert v6.scope_id ≡ 4
+    }
+
+    test "rejects invalid hostnames, interfaces, and timeouts via IoFault" {
+        for from ["builder", "example.com", "sub.host.local", ".local"] let bad {
+            mut bool rejected ← false
+
+            do {
+                let list<HostAddress> ? ← resolve_host(bad, 1, 50)
+                assert false panic "expected InvalidArgument"
+            }
+            catch err {
+                match err {
+                    case fault.InvalidArgument let ? then rejected ← true
+                    default then assert false panic "expected fault.InvalidArgument"
+                }
+            }
+
+            assert rejected
+        }
+
+        mut bool bad_iface ← false
+
+        do {
+            let list<HostAddress> ? ← resolve_host("printer.local", 0, 50)
+            assert false panic "expected InvalidArgument"
+        }
+        catch err {
+            match err {
+                case fault.InvalidArgument let ? then bad_iface ← true
+                default then assert false panic "expected fault.InvalidArgument"
+            }
+        }
+
+        assert bad_iface
+
+        mut bool bad_timeout ← false
+
+        do {
+            let list<HostAddress> ? ← resolve_host("printer.local", 1, -5)
+            assert false panic "expected InvalidArgument"
+        }
+        catch err {
+            match err {
+                case fault.InvalidArgument let ? then bad_timeout ← true
+                default then assert false panic "expected fault.InvalidArgument"
+            }
+        }
+
+        assert bad_timeout
+    }
+
+    test "maps leaf crossing records to IoFault variants" {
+        mut map<string, value> invalid_rec ← empty
+        invalid_rec["kind"] ← "InvalidArgument" ↦ value
+        invalid_rec["path"] ← "builder" ↦ value
+        let fault.IoFault invalid_fault ← fault.io_fault_from(invalid_rec ↦ value)
+        mut bool saw_invalid ← false
+
+        match invalid_fault {
+            case fault.InvalidArgument let path then saw_invalid ← path ≡ "builder"
+            default then saw_invalid ← false
+        }
+
+        assert saw_invalid
+
+        mut map<string, value> timeout_rec ← empty
+        timeout_rec["kind"] ← "TimedOut" ↦ value
+        timeout_rec["path"] ← "printer.local." ↦ value
+        let fault.IoFault timeout_fault ← fault.io_fault_from(timeout_rec ↦ value)
+        mut bool saw_timeout ← false
+
+        match timeout_fault {
+            case fault.TimedOut let path then saw_timeout ← path ≡ "printer.local."
+            default then saw_timeout ← false
+        }
+
+        assert saw_timeout
+    }
+}

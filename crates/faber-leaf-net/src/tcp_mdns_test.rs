@@ -1,12 +1,13 @@
 use super::{
-    CallbackToken, DnsSdProvider, DnsServiceErrorType, DnsServiceRef,
-    K_DNS_SERVICE_ERR_ALREADY_REGISTERED, K_DNS_SERVICE_ERR_BAD_FLAGS,
-    K_DNS_SERVICE_ERR_BAD_INTERFACE_INDEX, K_DNS_SERVICE_ERR_BAD_PARAM,
-    K_DNS_SERVICE_ERR_BAD_REFERENCE, K_DNS_SERVICE_ERR_BAD_STATE, K_DNS_SERVICE_ERR_INVALID,
-    K_DNS_SERVICE_ERR_NAME_CONFLICT, K_DNS_SERVICE_ERR_NO_ERROR, K_DNS_SERVICE_ERR_NO_MEMORY,
-    K_DNS_SERVICE_ERR_NO_SUCH_NAME, K_DNS_SERVICE_ERR_NOT_INITIALIZED,
-    K_DNS_SERVICE_ERR_SERVICE_NOT_RUNNING, K_DNS_SERVICE_ERR_TIMEOUT, K_DNS_SERVICE_ERR_UNKNOWN,
-    K_DNS_SERVICE_ERR_UNSUPPORTED, MAX_TIMEOUT_MS, ObservationQueue, RawServiceRef, ServiceFd,
+    CallbackToken, DnsSdProvider, DnsServiceErrorType, DnsServiceFlags, DnsServiceQueryRecordReply,
+    DnsServiceRef, K_DNS_SERVICE_CLASS_IN, K_DNS_SERVICE_ERR_ALREADY_REGISTERED,
+    K_DNS_SERVICE_ERR_BAD_FLAGS, K_DNS_SERVICE_ERR_BAD_INTERFACE_INDEX,
+    K_DNS_SERVICE_ERR_BAD_PARAM, K_DNS_SERVICE_ERR_BAD_REFERENCE, K_DNS_SERVICE_ERR_BAD_STATE,
+    K_DNS_SERVICE_ERR_INVALID, K_DNS_SERVICE_ERR_NAME_CONFLICT, K_DNS_SERVICE_ERR_NO_ERROR,
+    K_DNS_SERVICE_ERR_NO_MEMORY, K_DNS_SERVICE_ERR_NO_SUCH_NAME, K_DNS_SERVICE_ERR_NO_SUCH_RECORD,
+    K_DNS_SERVICE_ERR_NOT_INITIALIZED, K_DNS_SERVICE_ERR_SERVICE_NOT_RUNNING,
+    K_DNS_SERVICE_ERR_TIMEOUT, K_DNS_SERVICE_ERR_UNKNOWN, K_DNS_SERVICE_ERR_UNSUPPORTED,
+    K_DNS_SERVICE_TYPE_A, MAX_TIMEOUT_MS, ObservationQueue, RawServiceRef, ServiceFd,
     active_handle_count, close_handle, handle_token, load_system_provider, map_dns_sd_error,
     open_operation, open_operation_with_drop_hook, reset_handles, resolve_dns_sd_table,
     run_ffi_callback, system_load_count, validate_interface_index, validate_timeout_ms, wait_next,
@@ -149,6 +150,22 @@ impl FakeDnsSdProvider {
 }
 
 impl DnsSdProvider for FakeDnsSdProvider {
+    fn query_record(
+        &self,
+        route: &'static str,
+        _interface_index: u32,
+        _fullname: &CStr,
+        _rrtype: u16,
+        _rrclass: u16,
+        _callback: DnsServiceQueryRecordReply,
+        _context: *mut c_void,
+    ) -> Result<RawServiceRef, super::LeafError> {
+        Err(super::LeafError::unavailable(
+            route,
+            "query_record not configured in base fake provider",
+        ))
+    }
+
     fn sock_fd(
         &self,
         route: &'static str,
@@ -309,6 +326,38 @@ fn interface_index_and_timeout_validation() {
     );
 }
 
+unsafe extern "C" fn dummy_query_record(
+    sd_ref: *mut DnsServiceRef,
+    _flags: DnsServiceFlags,
+    _interface_index: u32,
+    _fullname: *const c_char,
+    _rrtype: u16,
+    _rrclass: u16,
+    _callback: DnsServiceQueryRecordReply,
+    _context: *mut c_void,
+) -> DnsServiceErrorType {
+    // SAFETY: Caller passes a valid non-null out-pointer `sd_ref`.
+    unsafe {
+        *sd_ref = 0x3000 as DnsServiceRef;
+    }
+    K_DNS_SERVICE_ERR_NO_ERROR
+}
+
+unsafe extern "C" fn dummy_query_callback(
+    _sd_ref: DnsServiceRef,
+    _flags: DnsServiceFlags,
+    _interface_index: u32,
+    _error_code: DnsServiceErrorType,
+    _fullname: *const c_char,
+    _rrtype: u16,
+    _rrclass: u16,
+    _rdlen: u16,
+    _rdata: *const c_void,
+    _ttl: u32,
+    _context: *mut c_void,
+) {
+}
+
 unsafe extern "C" fn dummy_sock_fd(_sd_ref: DnsServiceRef) -> c_int {
     7
 }
@@ -321,7 +370,9 @@ unsafe extern "C" fn dummy_deallocate(_sd_ref: DnsServiceRef) {}
 
 #[test]
 fn unavailable_provider_missing_symbols_and_error_mapping() {
+    let _guard = crate::test_support::handle_table_guard();
     let required = [
+        "DNSServiceQueryRecord",
         "DNSServiceRefSockFD",
         "DNSServiceProcessResult",
         "DNSServiceRefDeallocate",
@@ -335,6 +386,7 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
                     return None;
                 }
                 match name {
+                    "DNSServiceQueryRecord" => Some(dummy_query_record as *const c_void),
                     "DNSServiceRefSockFD" => Some(dummy_sock_fd as *const c_void),
                     "DNSServiceProcessResult" => Some(dummy_process_result as *const c_void),
                     "DNSServiceRefDeallocate" => Some(dummy_deallocate as *const c_void),
@@ -352,6 +404,7 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
     // SAFETY: All returned pointers match the `dns_sd.h` C ABI signatures above.
     let table = unsafe {
         resolve_dns_sd_table(TEST_ROUTE, |sym| match sym.to_str().expect("utf8") {
+            "DNSServiceQueryRecord" => Some(dummy_query_record as *const c_void),
             "DNSServiceRefSockFD" => Some(dummy_sock_fd as *const c_void),
             "DNSServiceProcessResult" => Some(dummy_process_result as *const c_void),
             "DNSServiceRefDeallocate" => Some(dummy_deallocate as *const c_void),
@@ -359,6 +412,19 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
         })
     }
     .expect("complete table");
+    let query_ref = table
+        .query_record(
+            TEST_ROUTE,
+            1,
+            c"printer.local.",
+            K_DNS_SERVICE_TYPE_A,
+            K_DNS_SERVICE_CLASS_IN,
+            dummy_query_callback,
+            std::ptr::null_mut(),
+        )
+        .expect("query_record");
+    assert_eq!(query_ref.as_ptr() as usize, 0x3000);
+    table.deallocate(query_ref);
     let fake_ref = RawServiceRef::new(0x2000 as DnsServiceRef).expect("non-null");
     assert_eq!(table.sock_fd(TEST_ROUTE, &fake_ref).expect("fd"), 7);
     table
@@ -387,6 +453,10 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
     }
     assert_eq!(
         map_dns_sd_error(TEST_ROUTE, K_DNS_SERVICE_ERR_NO_SUCH_NAME).kind(),
+        LeafErrorKind::NotFound
+    );
+    assert_eq!(
+        map_dns_sd_error(TEST_ROUTE, K_DNS_SERVICE_ERR_NO_SUCH_RECORD).kind(),
         LeafErrorKind::NotFound
     );
     for code in [
