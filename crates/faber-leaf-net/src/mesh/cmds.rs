@@ -12,12 +12,13 @@ use super::node::{NodeState, current_wall_ms};
 use super::ssh::{SshConfigureOutcome, SshDialProfile, SshPeerTarget, SshPolicyError};
 use super::types::{
     BestRoute, CALL_TTL, ConnProvenance, DesiredPeer, LocalLoopbackStream, NodeCmd, NodeConnRole,
-    OutboundCall, OutboundReplySink, OutboundStream, StreamTarget, push_node_event,
+    OpenNamedError, OutboundCall, OutboundReplySink, OutboundStream, StreamTarget, push_node_event,
     push_shutdown_and_close_events,
 };
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::routing::fnv1a_64;
 use std::path::PathBuf;
+use std::sync::mpsc;
 
 impl NodeState {
     pub(super) fn handle_cmd(&mut self, cmd: NodeCmd) {
@@ -144,6 +145,12 @@ impl NodeState {
                     self.cmd_open(route, payload, &tx);
                 }
             }
+            NodeCmd::OpenNamed {
+                name,
+                route,
+                payload,
+                tx,
+            } => self.cmd_open_named(&name, route, payload, &tx),
             NodeCmd::Send {
                 stream_id,
                 payload,
@@ -562,8 +569,23 @@ impl NodeState {
         self.send_outbound_open_call(sink, next_peer, dest_route, &wrapped);
     }
 
+    fn cmd_open_named(
+        &mut self,
+        name: &str,
+        route: String,
+        payload: Value,
+        tx: &mpsc::Sender<Result<i64, OpenNamedError>>,
+    ) {
+        let res = match self.resolve_name(name) {
+            Ok(resolved) => self
+                .open_named_stream(resolved.node_id, resolved.incarnation, route, payload)
+                .map_err(OpenNamedError::Delivery),
+            Err(err) => Err(OpenNamedError::Resolve(err)),
+        };
+        drop(tx.send(res));
+    }
+
     /// Open a bidirectional stream directly to one resolved `(target_origin, target_incarnation)`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::mesh) fn open_named_stream(
         &mut self,
         target_origin: u16,

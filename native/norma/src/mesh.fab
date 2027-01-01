@@ -234,6 +234,10 @@ class Node {
         return open_stream(self.handle, route, payload)
     }
 
+    fn open_named_stream(string name, string route, value payload coalesce null) → signed ⇥ fault.IoFault {
+        return open_named_stream(self.handle, name, route, payload)
+    }
+
     fn send_frame(signed stream_id, value payload) → void ⇥ fault.IoFault {
         return send_frame(self.handle, stream_id, payload)
     }
@@ -478,6 +482,12 @@ fn call_named(signed handle, signed req_id, string name, string route, value pay
 @ public
 fn open_stream(signed handle, string route, value payload coalesce null) → signed ⇥ fault.IoFault {
     return call 'faber:mesh/open' ([handle ↦ value, route ↦ value, payload]) ↦ signed
+}
+
+# Open a bidirectional multiplexed stream across the mesh addressed to a named machine `name` from node `handle`, returning `stream_id` (safe inside `arena`).
+@ public
+fn open_named_stream(signed handle, string name, string route, value payload coalesce null) → signed ⇥ fault.IoFault {
+    return call 'faber:mesh/open_named' ([handle ↦ value, name ↦ value, route ↦ value, payload]) ↦ signed
 }
 
 # Send a client-to-server payload frame on an open mesh `stream_id` (safe inside `arena`).
@@ -812,6 +822,118 @@ fn check_call_named_loopback() → bool {
     }
 }
 
+fn expect_open_named_err(mesh.Node node, string name, string route, string want_kind) → bool {
+    do {
+        let signed ? ← node.open_named_stream(name, route)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ want_kind
+    }
+}
+
+fn check_open_named_stream_loopback() → bool {
+    do {
+        let mesh.Node node ← mesh.start_node(0, "tcp://127.0.0.1:0", ["@mesh/local:echo"])
+
+        if ¬ expect_open_named_err(node, "edge-zero", "@mesh/local:echo", "Permission") {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        let list<b8> seed ← random.random_bytes(32)
+        let list<b8> pk ← crypto.ed25519_public_key(seed) ⊥ empty
+        let list<b8> dir_key ← nonzero_key_32()
+        mut map<signed, list<b8>> pins ← empty
+        pins[0] ← pk
+        node.configure_names(mesh.NameConfig { scope ← "unit-open-named", epoch ← 1, signing_key ← seed, directory_key ← dir_key, pins ← pins })
+        node.set_names("edge-zero", ["alpha"])
+
+        do {
+            let signed ? ← mesh.open_named_stream(node.handle, "missing", "@mesh/local:echo", "hi" ↦ value)
+            let bool ? ← node.stop()
+            return false
+        }
+        catch err {
+            if fault_kind(err) ≢ "NotFound" {
+                let bool ? ← node.stop()
+                return false
+            }
+        }
+
+        if ¬ expect_open_named_err(node, "", "@mesh/local:echo", "InvalidArgument") {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        if ¬ expect_open_named_err(node, "alpha", "@mesh/local:absent", "NotFound") {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        if ¬ expect_open_named_err(node, "alpha", "@faber/mesh-node-0:i1", "InvalidArgument") {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        let signed sid ← node.open_named_stream("ALPHA.", "@mesh/local:echo", "hello" ↦ value)
+        node.send_frame(sid, "chunk-1" ↦ value)
+        node.finish_send(sid)
+
+        let list<mesh.Event> req_evs ← node.next_events(200, 8)
+        mut signed in_id ← 0
+        mut bool saw_req ← false
+        mut bool saw_send ← false
+        mut bool saw_in_done ← false
+
+        for from req_evs let ev {
+            if ev.kind ≡ "request" and ev.route ≡ "@mesh/local:echo" and ¬ ev.single_reply {
+                let string open_got ↤ ev.payload ⊥ ""
+                saw_req ← open_got ≡ "hello"
+                in_id ← ev.in_id
+            }
+
+            if ev.kind ≡ "inbound_send" and ev.in_id ≡ in_id {
+                let string send_got ↤ ev.payload ⊥ ""
+                saw_send ← send_got ≡ "chunk-1"
+            }
+
+            if ev.kind ≡ "inbound_done" and ev.in_id ≡ in_id {
+                saw_in_done ← true
+            }
+        }
+
+        if ¬ saw_req or ¬ saw_send or ¬ saw_in_done or in_id ≼ 0 {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        let bool pushed ← node.push_item(in_id, "loopback-item" ↦ value)
+        node.finish(in_id)
+        let list<mesh.Event> rep_evs ← node.next_events(200, 8)
+        mut bool saw_item ← false
+        mut bool saw_done ← false
+
+        for from rep_evs let ev {
+            if ev.kind ≡ "item" and ev.stream_id ≡ sid {
+                let string got ↤ ev.data ⊥ ""
+                saw_item ← got ≡ "loopback-item"
+            }
+
+            if ev.kind ≡ "done" and ev.stream_id ≡ sid {
+                saw_done ← true
+            }
+        }
+
+        let bool stopped ← node.stop()
+        return stopped and pushed and saw_item and saw_done
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
 describe "mesh machine names" {
     test "constructs NameConfig and MachineIdentity defaults" {
         let mesh.NameConfig cfg ← mesh.NameConfig {}
@@ -833,5 +955,9 @@ describe "mesh machine names" {
 
     test "call_named handles disabled naming, missing name, missing local op, and local loopback" {
         assert check_call_named_loopback()
+    }
+
+    test "open_named_stream handles disabled naming, validation, missing local op, and local loopback" {
+        assert check_open_named_stream_loopback()
     }
 }

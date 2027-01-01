@@ -118,6 +118,43 @@ node.configure_names(null)
   `endpoints`/`names` flags, while `Relay::restore` remains backward-compatible
   with `FREL\x01` (`MAGIC_V1`, restoring `names = false` and `names_record = None`).
 
+## Named RPCs and streams
+
+`call_named` and `open_named_stream` combine single-turn private resolution with
+standard mesh conversation delivery:
+
+```fab
+node.call_named(1, "builder", "@mesh/work:echo", "ping" ↦ value)
+let signed sid ← node.open_named_stream("builder", "@mesh/work:stream", "init" ↦ value)
+node.send_frame(sid, "chunk" ↦ value)
+node.finish_send(sid)
+```
+
+Resolution happens **once**, inside the node reactor turn that handles
+`CallNamed` or `OpenNamed`:
+
+1. **Where name resolution ends:** `resolve_name` checks trust, expiry,
+   incarnation match, and symmetric BFS reachability to yield
+   `(node_id, incarnation)`.
+   - For remote targets, the sender validates the operation and wraps
+     `(operation, payload)` into a version-1 `@faber/mesh-named-open` envelope
+     inside a single `FCH1` `FrameKind::Open` addressed to the synthetic internal
+     route `@faber/mesh-node-<id>:i<incarnation>` (validated without allocating
+     any `stream_id` if resolution or route lookup fails).
+   - For local loopback (`node_id == self.my_id`), the reactor verifies matching
+     incarnation and local route registration before allocating any `stream_id`
+     or enqueuing a `request` event; it never forwards elsewhere.
+2. **Where ordinary mesh transport takes over:** Once the `Open` frame enters
+   transit (or the local stream is bound), naming plays no further role.
+   Intermediate hops and `Relay` instances zero-copy splice frames using
+   `@faber/mesh-node-<id>:i<incarnation>` without decoding payloads, credit /
+   `WindowUpdate` flow control and half-close (`finish_send`) operate
+   unchanged, existing streams remain attached to the selected `(cid, conv_id)`
+   (or loopback `in_id`) even if the peer is later renamed or reassigned, and
+   loss of that peer terminates the stream with `"error"` (`peer_disconnected`)
+   rather than replaying it to another provider. New calls and new
+   `open_named_stream` invocations resolve afresh.
+
 ## Verification and evidence
 
 Verified locally on base revision `db449ccf2` using deterministic loopback, Unix

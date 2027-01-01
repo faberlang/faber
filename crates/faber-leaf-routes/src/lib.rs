@@ -303,6 +303,7 @@ pub const MESH_ROUTES: &[&str] = &[
     "mesh:call_named",
     "mesh:cancel_call",
     "mesh:open",
+    "mesh:open_named",
     "mesh:send",
     "mesh:finish_send",
     "mesh:close",
