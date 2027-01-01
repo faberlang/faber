@@ -508,3 +508,140 @@ fn http_wait_simultaneous_unrelated_sources_bounded_worker_and_peak_metrics() {
     stop_listener(listeners[1].0);
     stop_listener(listeners[3].0);
 }
+
+#[test]
+fn retained_wait_route_parsing_preserves_defaults_and_polling() {
+    use super::{MeshReadinessFilter, ParsedSource, WaitTimeout, parse_wait_request};
+    use faber_leaf::Arg;
+
+    let mesh = parse_wait_request("mesh:next_events", &[Arg::Int(7), Arg::Int(-1)])
+        .expect("negative timeout means no deadline");
+    assert!(matches!(
+        mesh.source,
+        ParsedSource::MeshNode(7, MeshReadinessFilter::General)
+    ));
+    assert_eq!(mesh.timeout, WaitTimeout::Infinite);
+    assert_eq!(mesh.max_events, 128);
+
+    let channel = parse_wait_request("channel:next_events", &[Arg::Int(3)])
+        .expect("positive channel timeout parks");
+    assert_eq!(channel.timeout, WaitTimeout::Millis(3));
+    assert_eq!(channel.max_events, 64);
+
+    let process = parse_wait_request("processus:pool_next_events", &[Arg::Int(2)])
+        .expect("positive pool timeout parks");
+    assert_eq!(process.timeout, WaitTimeout::Millis(2));
+    assert_eq!(process.max_events, 64);
+
+    assert!(parse_wait_request("channel:next_events", &[Arg::Int(0)]).is_none());
+}
+
+#[test]
+fn retained_wait_routes_share_driver_and_retire_attached_sources() {
+    let _guard = GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let before = global_stats();
+    let (listener_id, _) = bind_listener();
+    let pool_id = open_pool();
+    let Reply::Int(mesh_id) = faber_leaf::serve(
+        "mesh:start_node",
+        &[
+            Arg::Int(4748),
+            Arg::Str("tcp://127.0.0.1:0".to_owned()),
+            Arg::Strs(Vec::new()),
+        ],
+    )
+    .expect("mesh:start_node route")
+    .expect("start mesh node") else {
+        panic!("expected mesh handle");
+    };
+
+    let (mut http_listener, _) = start_wait_request(
+        "http:server_next_events",
+        opener_triple(listener_id, 5000, 8),
+    );
+    let (mut http_pool, _) =
+        start_wait_request("http:client_next_events", opener_triple(pool_id, 5000, 8));
+    let (mut channel, channel_cancel) = start_wait_request(
+        "channel:next_events",
+        Valor::Lista(vec![Valor::Numerus(-1), Valor::Numerus(64)]),
+    );
+    let (mut mesh, _) = start_wait_request(
+        "mesh:next_events",
+        Valor::Lista(vec![
+            Valor::Numerus(mesh_id),
+            Valor::Numerus(-1),
+            Valor::Numerus(128),
+            Valor::Bivalens(true),
+        ]),
+    );
+    let (mut process, _) = start_wait_request(
+        "processus:pool_next_events",
+        Valor::Lista(vec![Valor::Numerus(-1), Valor::Numerus(64)]),
+    );
+
+    wait_for_condition(Duration::from_secs(2), "five attached waits parked", || {
+        let stats = global_stats();
+        stats.worker_threads == 1
+            && stats.active_registrations == before.active_registrations + 5
+            && stats.active_leases == before.active_leases + 5
+    });
+
+    channel_cancel.cancel();
+    assert_eq!(
+        frame::sermo_recv(&mut channel)
+            .expect("cancelled channel wait")
+            .status,
+        FrameStatus::Cancel
+    );
+    wait_for_condition(Duration::from_secs(1), "channel lease retired", || {
+        let stats = global_stats();
+        stats.active_registrations == before.active_registrations + 4
+            && stats.active_leases == before.active_leases + 4
+    });
+
+    let stopped = faber_leaf::serve("mesh:stop_node", &[Arg::Int(mesh_id)])
+        .expect("mesh:stop_node route")
+        .expect("stop mesh node");
+    assert_eq!(stopped, Reply::Bool(true));
+    wait_for_condition(Duration::from_secs(1), "mesh wait closed", || {
+        global_stats().active_registrations == before.active_registrations + 3
+    });
+    let events = recv_event_list(&mut mesh);
+    assert_eq!(events.len(), 1, "attached mesh wait must drain shutdown");
+    let Valor::Tabula(fields) = &events[0] else {
+        panic!("expected mesh event map, got {:?}", events[0]);
+    };
+    assert_eq!(
+        fields.fields().get("kind"),
+        Some(&Valor::Textus("shutdown".to_owned()))
+    );
+
+    assert_eq!(
+        faber_leaf::serve("processus:pool_shutdown", &[Arg::Bool(true)]),
+        Some(Ok(Reply::Unit))
+    );
+    wait_for_condition(Duration::from_secs(1), "process pool wait closed", || {
+        global_stats().active_registrations == before.active_registrations + 2
+    });
+    assert!(recv_event_list(&mut process).is_empty());
+    close_pool(pool_id);
+    wait_for_condition(Duration::from_secs(1), "HTTP pool wait closed", || {
+        global_stats().active_registrations == before.active_registrations + 1
+    });
+    assert_eq!(recv_error_facts(&mut http_pool).0, "Closed");
+    stop_listener(listener_id);
+    assert_eq!(recv_error_facts(&mut http_listener).0, "Closed");
+
+    wait_for_condition(
+        Duration::from_secs(2),
+        "all attached registrations retired",
+        || {
+            let stats = global_stats();
+            stats.active_registrations == before.active_registrations
+                && stats.active_leases == before.active_leases
+                && stats.worker_threads == 1
+        },
+    );
+}
