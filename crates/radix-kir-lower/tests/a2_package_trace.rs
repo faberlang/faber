@@ -9,8 +9,8 @@ use radix_program::{
     analyze::AnalysisSeams,
     discovery::PackageSpec,
     library::{LibraryInterfaceCache, LibraryResolver},
-    mir::{DeviceManifestConfig, MirSeams, PreparedPackageMir},
 };
+use radix_program_mir::{DeviceManifestConfig, MirSeams, PreparedPackageMir};
 use std::path::Path;
 
 fn locale(

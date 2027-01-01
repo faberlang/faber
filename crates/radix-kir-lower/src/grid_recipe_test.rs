@@ -2144,6 +2144,120 @@ fn coordinate_key_recognizes_only_an_exact_copy_of_the_returned_axis() {
     assert_eq!(super::coordinate_key_axis(&key), None);
 }
 
+#[test]
+fn retained_prefix_proves_only_exact_nonempty_contiguous_rows() {
+    let (emission, plan, types, mut first, _) = grouped_coordinate_key_emission(2);
+    let MirStatementKind::Assign { value, .. } = &mut first.blocks[0].statements[0].kind else {
+        unreachable!()
+    };
+    value.kind = MirValueKind::Operand(MirOperand::Place(local(1)));
+    let context = MirValidationContext::new(&types);
+    let operands = super::grid_operands(
+        &emission,
+        &plan,
+        &[emission.function.clone(), first.clone()],
+        &context,
+    )
+    .unwrap();
+    assert_eq!(
+        operands.retained_prefix,
+        Some(super::RetainedPrefix {
+            dims: vec![2, 3],
+            retained: 1,
+            rows: 2,
+            width: 3
+        })
+    );
+
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &emission.function.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let MirIntrinsic::ThreadReduce(reduce) = &call.intrinsic else {
+        unreachable!()
+    };
+    let mut group = reduce.group.clone().unwrap();
+    let keys = vec![MirOperand::Constant(MirConstant::Function(first.id))];
+    assert!(super::retained_prefix(&[2, 3], &group, &keys, &[first.clone()]).is_some());
+    for dims in [
+        vec![0, 3],
+        vec![2, 0],
+        vec![2, u64::MAX],
+        vec![3, 3],
+        vec![2],
+    ] {
+        assert!(
+            super::retained_prefix(&dims, &group, &keys, &[first.clone()]).is_none(),
+            "{dims:?}"
+        );
+    }
+    group.dimensions[0] = 3;
+    assert!(super::retained_prefix(&[2, 3], &group, &keys, &[first.clone()]).is_none());
+    group.dimensions[0] = 2;
+    group.keys[0].captures = 1;
+    assert!(super::retained_prefix(&[2, 3], &group, &keys, &[first.clone()]).is_none());
+    group.keys[0].captures = 0;
+    let mut second = first.clone();
+    let MirStatementKind::Assign { value, .. } = &mut second.blocks[0].statements[0].kind else {
+        unreachable!()
+    };
+    value.kind = MirValueKind::Operand(MirOperand::Place(local(2)));
+    assert!(super::retained_prefix(&[2, 3], &group, &keys, &[second.clone()]).is_none());
+    second.id = MirFunctionId(2);
+    let mut computed = first.clone();
+    let extra = computed.blocks[0].statements[0].clone();
+    computed.blocks[0].statements.push(extra);
+    assert!(super::retained_prefix(&[2, 3], &group, &keys, &[computed]).is_none());
+    first.params.push(first.params[0].clone());
+    second.params.push(second.params[0].clone());
+    let proof = super::retained_prefix(&[2, 3, 4], &group, &keys, &[first.clone()]).unwrap();
+    assert_eq!((proof.rows, proof.width), (2, 12));
+    group.dimensions.push(3);
+    group.keys.push(group.keys[0].clone());
+    let two_keys = vec![
+        keys[0].clone(),
+        MirOperand::Constant(MirConstant::Function(second.id)),
+    ];
+    let proof = super::retained_prefix(
+        &[2, 3, 4],
+        &group,
+        &two_keys,
+        &[first.clone(), second.clone()],
+    )
+    .unwrap();
+    assert_eq!((proof.rows, proof.width), (6, 4));
+    group.dimensions = vec![u64::MAX, 3];
+    assert!(
+        super::retained_prefix(
+            &[u64::MAX, 3, 4],
+            &group,
+            &two_keys,
+            &[first.clone(), second.clone()]
+        )
+        .is_none()
+    );
+    group.dimensions = vec![2, 3];
+    assert!(
+        super::retained_prefix(
+            &[2, 3, 4],
+            &group,
+            &[two_keys[1].clone(), two_keys[0].clone()],
+            &[first.clone(), second]
+        )
+        .is_none()
+    );
+    assert!(
+        super::retained_prefix(
+            &[2, 3, 4],
+            &group,
+            &[two_keys[0].clone(), two_keys[0].clone()],
+            &[first]
+        )
+        .is_none()
+    );
+}
+
 /// A 2D grouped grid sum whose key helper takes the two coordinate params and
 /// returns the second coordinate through one identity copy into a temp.
 fn grouped_coordinate_key_emission(

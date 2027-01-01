@@ -30,6 +30,8 @@
 //! forms (a grouped arg extremum, a grouped term with captures, a reduction
 //! inside a larger body) keep their existing body and are refused by name as
 //! [`LowerError::NotYet`].
+//! Static exact retained-coordinate prefixes are recorded as contiguous-row
+//! proofs for later use; they do not change the selected reduction recipe.
 //!
 //! An empty source is not launched: the dispatcher answers recognized ungrouped forms from their
 //! identity or `coalesce` value, and refuses grouped forms without an empty-source fact.
@@ -184,6 +186,8 @@ pub(crate) use radix_kir_builders::helpers::{
 /// The operand bindings of a grid-reduce kernel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridOperands {
+    /// Proven contiguous rows selected by an exact retained coordinate prefix.
+    pub retained_prefix: Option<RetainedPrefix>,
     /// Whether this reduction requires a defined combination order.
     pub ordered: bool,
     /// The term, when it computes on its element.
@@ -224,6 +228,15 @@ pub struct GridOperands {
     pub arg_coords: crate::grid_reduce::ArgCoords,
     /// Checked leading preconditions executed in source order before reduction writes.
     pub preconditions: Vec<GridPrecondition>,
+}
+
+/// Static shape proof for a grouped reduction; does not select a lowering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetainedPrefix {
+    pub dims: Vec<u64>,
+    pub retained: usize,
+    pub rows: u64,
+    pub width: u64,
 }
 
 /// Where a statement that only binds a constant or an extent writes: a whole
@@ -918,6 +931,52 @@ fn coordinate_key_axis(function: &MirFunction) -> Option<usize> {
         .position(|p| p.local == local && p.ty == function.return_ty)
 }
 
+/// Prove that each bucket names exactly one contiguous suffix of the source.
+fn retained_prefix(
+    dims: &[u64],
+    group: &radix_mir::MirFilumGroupOp,
+    keys: &[MirOperand],
+    functions: &[MirFunction],
+) -> Option<RetainedPrefix> {
+    let retained = group.keys.len();
+    if retained == 0
+        || retained >= dims.len()
+        || dims.contains(&0)
+        || dims[..retained]
+            .iter()
+            .any(|dim| *dim > (i64::MAX as u64) + 1)
+        || group.dimensions.as_slice() != &dims[..retained]
+        || keys.len() != retained
+    {
+        return None;
+    }
+    for (axis, (key, operand)) in group.keys.iter().zip(keys).enumerate() {
+        if key.captures != 0 {
+            return None;
+        }
+        let MirOperand::Constant(MirConstant::Function(id)) = operand else {
+            return None;
+        };
+        let function = functions.iter().find(|function| function.id == *id)?;
+        if function.params.len() != dims.len() || coordinate_key_axis(function) != Some(axis) {
+            return None;
+        }
+    }
+    let rows = dims[..retained]
+        .iter()
+        .try_fold(1u64, |n, d| n.checked_mul(*d))?;
+    let width = dims[retained..]
+        .iter()
+        .try_fold(1u64, |n, d| n.checked_mul(*d))?;
+    rows.checked_mul(width)?;
+    Some(RetainedPrefix {
+        dims: dims.to_vec(),
+        retained,
+        rows,
+        width,
+    })
+}
+
 /// The bucket keys of a grouped reduction. A remainder, a proven quotient, or a bare
 /// coordinate of a concretely bounded source axis must fit its bucket extent;
 /// a key that captures kernel operands (CPU only) lowers its helper inline over
@@ -1550,6 +1609,7 @@ fn analyze_grid_operands(
             _ => None,
         };
         return Ok(GridOperands {
+            retained_prefix: None,
             ordered: reduce.ordered,
             declared_body: false,
             term: None,
@@ -1803,6 +1863,23 @@ fn analyze_grid_operands(
     }
     let signature = &emission.signature;
     let dims = source_dimensions(emission, source_local, context);
+    let retained_prefix = if source_field.is_none()
+        && op == MirReduceOp::Sum
+        && !reduce.ordered
+        && returned.is_some()
+    {
+        dims.as_deref()
+            .zip(reduce.group.as_ref())
+            .and_then(|(dims, group)| {
+                let proof = retained_prefix(dims, group, keys, functions)?;
+                (dims.len() == rank_usize
+                    && group_shape.as_deref() == Some(group.dimensions.as_slice())
+                    && proof.rows.checked_mul(proof.width) == Some(source_resource.element_count))
+                .then_some(proof)
+            })
+    } else {
+        None
+    };
     let (group, group_captures, cpu_only_group_key) = match &reduce.group {
         Some(group) => {
             let (group, captures, cpu_only) = lower_group(
@@ -1925,6 +2002,7 @@ fn analyze_grid_operands(
     }
     let preconditions = precond.finalize(block, emission, &fused)?;
     Ok(GridOperands {
+        retained_prefix,
         ordered: reduce.ordered,
         declared_body: reduce.term_captures.is_none(),
         term,
