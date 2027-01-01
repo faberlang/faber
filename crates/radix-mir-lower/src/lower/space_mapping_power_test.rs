@@ -486,3 +486,65 @@ fn bound_power(point<Endo> f, u64 n, point<S> seed) → point<S> {
         );
     }
 }
+
+#[test]
+fn mapping_power_right_fiber_returns_exact_preimages_on_clif_jit() {
+    let source = r#"
+space S { axis u64 i ∈ 0 ‥ 4 }
+space Endo = S → S
+
+space Bit { axis bool flag ∈ [false, true] }
+space BitEndo = Bit → Bit
+
+fn demo() → void {
+    let point<Endo> cyc ← Endo[108]
+    assert cyc.power(0).right_fiber(S[1]).length() ≡ 1
+    assert cyc.power(0).right_fiber(S[1])[0].i ≡ 1
+    assert cyc.power(1).right_fiber(S[1]).length() ≡ 1
+    assert cyc.power(1).right_fiber(S[1])[0].i ≡ 0
+    assert cyc.power(2).right_fiber(S[1]).length() ≡ 1
+    assert cyc.power(2).right_fiber(S[1])[0].i ≡ 3
+    assert cyc.power(3).right_fiber(S[0]).length() ≡ 1
+    assert cyc.power(3).right_fiber(S[0])[0].i ≡ 1
+
+    let point<Endo> tail ← Endo[111]
+    assert tail.power(0).right_fiber(S[0]).length() ≡ 1
+    assert tail.power(0).right_fiber(S[0])[0].i ≡ 0
+    assert tail.power(2).right_fiber(S[0]).length() ≡ 0
+    assert tail.power(2).right_fiber(S[1]).length() ≡ 0
+    assert tail.power(2).right_fiber(S[2]).length() ≡ 1
+    assert tail.power(2).right_fiber(S[2])[0].i ≡ 0
+    let list<point<S>> pre3 ← tail.power(2).right_fiber(S[3])
+    assert pre3.length() ≡ 3
+    assert pre3[0].i ≡ 1
+    assert pre3[1].i ≡ 2
+    assert pre3[2].i ≡ 3
+
+    let point<BitEndo> flip ← fn(point<Bit> p) ∴ when p.flag then Bit[0] else Bit[1]
+    assert flip.power(0).right_fiber(Bit[0]).length() ≡ 1
+    assert flip.power(0).right_fiber(Bit[0])[0].flag ≡ false
+    assert flip.power(1).right_fiber(Bit[0]).length() ≡ 1
+    assert flip.power(1).right_fiber(Bit[0])[0].flag ≡ true
+    assert flip.power(2).right_fiber(Bit[0]).length() ≡ 1
+    assert flip.power(2).right_fiber(Bit[0])[0].flag ≡ false
+    assert flip.power(3).right_fiber(Bit[0]).length() ≡ 1
+    assert flip.power(3).right_fiber(Bit[0])[0].flag ≡ true
+
+    let point<BitEndo> ctrue ← fn(point<Bit> p) ∴ Bit[1]
+    assert ctrue.power(0).right_fiber(Bit[0]).length() ≡ 1
+    assert ctrue.power(0).right_fiber(Bit[0])[0].flag ≡ false
+    assert ctrue.power(2).right_fiber(Bit[0]).length() ≡ 0
+    assert ctrue.power(2).right_fiber(Bit[1]).length() ≡ 2
+
+    let list<point<S>> pre_chain ← cyc.power(2).power(3).right_fiber(S[2])
+    assert pre_chain.length() ≡ 1
+    assert pre_chain[0].i ≡ 0
+}
+"#;
+    let lowered = lower_source_to_mir(source);
+    let demo = find_fn(&lowered, "demo");
+    let stdout =
+        crate::clif_jit_test::run_clif_jit_function_catch_abort(&lowered.validated, &lowered.interner, demo.id)
+            .expect("right_fiber on powered mappings must not trap");
+    assert!(stdout.is_empty(), "unexpected stdout: {stdout:?}");
+}

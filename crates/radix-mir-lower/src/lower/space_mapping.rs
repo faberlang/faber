@@ -1413,14 +1413,15 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(powered);
+        let exact_outputs = MappingOutputs::Exact(outputs.clone());
         self.lower_mapping_power_inverse_digit(
             MirOperand::Place(tag),
             MirOperand::Place(payload),
             info,
-            &spec,
+            Some(&spec),
             point_ty,
             inputs,
-            outputs,
+            &exact_outputs,
             &key,
             index,
             digit,
@@ -3611,6 +3612,7 @@ impl FunctionBuilder<'_> {
             result_local,
             &info,
             &inputs,
+            &outputs,
             tag_place,
             payload_place,
             target_ord,
@@ -3628,6 +3630,7 @@ impl FunctionBuilder<'_> {
         result_local: MirLocalId,
         info: &SpaceMappingOperands,
         inputs: &SpaceCount,
+        outputs: &MappingOutputs,
         tag: MirPlace,
         payload: MirPlace,
         target_ord: MirOperand,
@@ -3702,7 +3705,12 @@ impl FunctionBuilder<'_> {
         self.switch_to(constant);
         self.assign(MirPlace::local(digit), MirOperand::Place(payload.clone()), inf, span);
         self.terminate_current(MirTerminatorKind::Goto(compare), span);
-        if let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(&info.domain) {
+        let spec = self
+            .types
+            .resolve_space_ref_domain_readonly(&info.domain)
+            .ok()
+            .flatten();
+        if let Some(spec) = &spec {
             for (axis_index, axis) in spec.axes.iter().enumerate() {
                 if !matches!(self.types.get(axis.ty), Type::Primitive(Primitive::Bool)) {
                     continue;
@@ -3779,6 +3787,36 @@ impl FunctionBuilder<'_> {
                 self.terminate_current(MirTerminatorKind::Goto(compare), span);
             }
         }
+        let powered = self.fresh_block(span);
+        let powered_check = next;
+        self.switch_to(powered_check);
+        next = self.fresh_block(span);
+        let is_powered = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(tag.clone()),
+            MirOperand::Constant(MirConstant::Int(0)),
+            boolean,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_powered, then_block: powered, else_block: next },
+            span,
+        );
+        self.switch_to(powered);
+        self.lower_mapping_power_inverse_digit(
+            MirOperand::Place(tag),
+            MirOperand::Place(payload),
+            info,
+            spec.as_ref(),
+            elem_ty,
+            inputs,
+            outputs,
+            &key_place,
+            idx,
+            digit,
+            compare,
+            span,
+        )?;
         self.switch_to(next);
         self.mapping_trap(span);
         self.switch_to(compare);

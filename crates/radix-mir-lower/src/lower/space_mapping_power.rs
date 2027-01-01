@@ -657,17 +657,18 @@ impl FunctionBuilder<'_> {
     }
 
     /// Compute one output digit for a powered mapping point (`tag < 0`) during bounded
-    /// ordinal inversion (`.ordinal()`), assigning `digit` and jumping to `step`.
+    /// ordinal inversion (`.ordinal()`) or inverse-image traversal (`.right_fiber()` /
+    /// `.fibra_dextra()`), assigning `digit` and jumping to `step`.
     #[expect(clippy::too_many_arguments, reason = "shares state with mapping_inverse_closure")]
     pub(super) fn lower_mapping_power_inverse_digit(
         &mut self,
         tag: MirOperand,
         payload: MirOperand,
         info: &SpaceMappingOperands,
-        spec: &radix_types::SpaceDomainSpec,
+        spec: Option<&radix_types::SpaceDomainSpec>,
         point_ty: MirType,
         inputs: &SpaceCount,
-        outputs: &SpaceCount,
+        outputs: &MappingOutputs,
         key: &MirPlace,
         index: MirLocalId,
         digit: MirLocalId,
@@ -707,6 +708,9 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(indexed);
+        if matches!(outputs, MappingOutputs::AtLeastSmallBound) {
+            self.mapping_check_small_ordinal(base_payload.clone(), span)?;
+        }
         let idx_cond = self.fresh_block(span);
         let idx_body = self.fresh_block(span);
         let idx_adv = self.fresh_block(span);
@@ -724,16 +728,21 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(idx_body);
-        let next_ord = if outputs == &SpaceCount::ONE {
-            zero.clone()
-        } else {
-            self.mapping_digit(
+        let next_ord = match outputs {
+            MappingOutputs::Exact(out_count) if out_count == &SpaceCount::ONE => zero.clone(),
+            MappingOutputs::Exact(out_count) => self.mapping_digit(
                 base_payload.clone(),
                 MirOperand::Place(MirPlace::local(cur_idx)),
                 inputs,
-                outputs,
+                out_count,
                 span,
-            )?
+            )?,
+            MappingOutputs::AtLeastSmallBound => self.mapping_small_digit(
+                base_payload.clone(),
+                MirOperand::Place(MirPlace::local(cur_idx)),
+                inputs,
+                span,
+            )?,
         };
         let next_ord = self.assign_temp(MirValueKind::Operand(next_ord), inf, span);
         let unchanged = self.binary_temp(
@@ -818,74 +827,76 @@ impl FunctionBuilder<'_> {
         self.switch_to(br_body);
         let mut next = self.fresh_block(span);
         self.terminate_current(MirTerminatorKind::Goto(next), span);
-        for (axis_index, axis) in spec.axes.iter().enumerate() {
-            if !matches!(self.types.get(axis.ty), Type::Primitive(Primitive::Bool)) {
-                continue;
+        if let Some(spec) = spec {
+            for (axis_index, axis) in spec.axes.iter().enumerate() {
+                if !matches!(self.types.get(axis.ty), Type::Primitive(Primitive::Bool)) {
+                    continue;
+                }
+                self.switch_to(next);
+                let arm = self.fresh_block(span);
+                next = self.fresh_block(span);
+                let axis_tag = i64::try_from(axis_index).ok()?.checked_add(3)?;
+                let matches = self.binary_temp(
+                    MirBinOp::Eq,
+                    base_tag.clone(),
+                    MirOperand::Constant(MirConstant::Int(axis_tag)),
+                    bool_ty,
+                    span,
+                );
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: matches, then_block: arm, else_block: next },
+                    span,
+                );
+                self.switch_to(arm);
+                let mut field = MirPlace::local(cur_pt);
+                field.projections.push(MirProjection::Field(axis.name));
+                let yes = self.fresh_block(span);
+                let no = self.fresh_block(span);
+                let decode = self.fresh_block(span);
+                let selected = self.next_local_id();
+                self.storage
+                    .locals
+                    .push(MirLocalDecl { id: selected, name: None, ty: inf, mutable: true, span });
+                let pack = self.mapping_constant(&SpaceCount::from(CLOSURE_PACK_BASE), inf, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: MirOperand::Place(field), then_block: yes, else_block: no },
+                    span,
+                );
+                self.switch_to(yes);
+                let yes_code = self.binary_temp(MirBinOp::Div, base_payload.clone(), pack.clone(), inf, span);
+                self.assign(MirPlace::local(selected), yes_code, inf, span);
+                self.terminate_current(MirTerminatorKind::Goto(decode), span);
+                self.switch_to(no);
+                let no_code = self.binary_temp(MirBinOp::Mod, base_payload.clone(), pack, inf, span);
+                self.assign(MirPlace::local(selected), no_code, inf, span);
+                self.terminate_current(MirTerminatorKind::Goto(decode), span);
+                self.switch_to(decode);
+                let is_id_leaf = self.binary_temp(
+                    MirBinOp::Eq,
+                    MirOperand::Place(MirPlace::local(selected)),
+                    zero.clone(),
+                    bool_ty,
+                    span,
+                );
+                let const_leaf = self.fresh_block(span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: is_id_leaf, then_block: done_digit, else_block: const_leaf },
+                    span,
+                );
+                self.switch_to(const_leaf);
+                let next_ord = self.binary_temp(
+                    MirBinOp::Sub,
+                    MirOperand::Place(MirPlace::local(selected)),
+                    one.clone(),
+                    inf,
+                    span,
+                );
+                let next_ord = self.assign_temp(MirValueKind::Operand(next_ord), inf, span);
+                let next_pt = self.lower_space_lookup_operand(spec, next_ord.clone(), inf, point_ty, span)?;
+                self.assign(MirPlace::local(cur_idx), next_ord, inf, span);
+                self.assign(MirPlace::local(cur_pt), next_pt, point_ty, span);
+                self.terminate_current(MirTerminatorKind::Goto(br_step), span);
             }
-            self.switch_to(next);
-            let arm = self.fresh_block(span);
-            next = self.fresh_block(span);
-            let axis_tag = i64::try_from(axis_index).ok()?.checked_add(3)?;
-            let matches = self.binary_temp(
-                MirBinOp::Eq,
-                base_tag.clone(),
-                MirOperand::Constant(MirConstant::Int(axis_tag)),
-                bool_ty,
-                span,
-            );
-            self.terminate_current(
-                MirTerminatorKind::Branch { condition: matches, then_block: arm, else_block: next },
-                span,
-            );
-            self.switch_to(arm);
-            let mut field = MirPlace::local(cur_pt);
-            field.projections.push(MirProjection::Field(axis.name));
-            let yes = self.fresh_block(span);
-            let no = self.fresh_block(span);
-            let decode = self.fresh_block(span);
-            let selected = self.next_local_id();
-            self.storage
-                .locals
-                .push(MirLocalDecl { id: selected, name: None, ty: inf, mutable: true, span });
-            let pack = self.mapping_constant(&SpaceCount::from(CLOSURE_PACK_BASE), inf, span);
-            self.terminate_current(
-                MirTerminatorKind::Branch { condition: MirOperand::Place(field), then_block: yes, else_block: no },
-                span,
-            );
-            self.switch_to(yes);
-            let yes_code = self.binary_temp(MirBinOp::Div, base_payload.clone(), pack.clone(), inf, span);
-            self.assign(MirPlace::local(selected), yes_code, inf, span);
-            self.terminate_current(MirTerminatorKind::Goto(decode), span);
-            self.switch_to(no);
-            let no_code = self.binary_temp(MirBinOp::Mod, base_payload.clone(), pack, inf, span);
-            self.assign(MirPlace::local(selected), no_code, inf, span);
-            self.terminate_current(MirTerminatorKind::Goto(decode), span);
-            self.switch_to(decode);
-            let is_id_leaf = self.binary_temp(
-                MirBinOp::Eq,
-                MirOperand::Place(MirPlace::local(selected)),
-                zero.clone(),
-                bool_ty,
-                span,
-            );
-            let const_leaf = self.fresh_block(span);
-            self.terminate_current(
-                MirTerminatorKind::Branch { condition: is_id_leaf, then_block: done_digit, else_block: const_leaf },
-                span,
-            );
-            self.switch_to(const_leaf);
-            let next_ord = self.binary_temp(
-                MirBinOp::Sub,
-                MirOperand::Place(MirPlace::local(selected)),
-                one.clone(),
-                inf,
-                span,
-            );
-            let next_ord = self.assign_temp(MirValueKind::Operand(next_ord), inf, span);
-            let next_pt = self.lower_space_lookup_operand(spec, next_ord.clone(), inf, point_ty, span)?;
-            self.assign(MirPlace::local(cur_idx), next_ord, inf, span);
-            self.assign(MirPlace::local(cur_pt), next_pt, point_ty, span);
-            self.terminate_current(MirTerminatorKind::Goto(br_step), span);
         }
         self.switch_to(next);
         self.mapping_trap(span);
