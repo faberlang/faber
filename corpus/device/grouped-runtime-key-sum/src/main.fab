@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Query B3 (#4953): checked runtime i32 tensor grouping keys for i64 grouped sums.
+# Exercises repeated unsorted keys, an empty bucket, first/last legal keys,
+# a symbolic length parameter, and the positional fast-path control.
+@ public
+kernel bucket_sum(tensor<i64, [3]> values, tensor<i32, [3]> keys) → tensor<i64, [3]> {
+    return ∑ from values at [i] per [keys[i]] thread lane let value ∴ value
+}
+
+@ public
+kernel bucket_sum_dyn<size N>(tensor<i64, [N]> values, tensor<i32, [N]> keys) → tensor<i64, [3]> {
+    return ∑ from values at [i] per [keys[i]] thread lane let value ∴ value
+}
+
+@ public
+kernel bucket_sum_pos(tensor<i64, [3]> values) → tensor<i64, [3]> {
+    return ∑ from values at [i] per [i] thread lane let value ∴ value
+}
+
+main {
+    let tensor<i64, [3]> values ↤ [4, 3, 5]
+    let tensor<i32, [3]> keys ↤ [2, 0, 2]
+    let tensor<i32, [3]> first_only ↤ [0, 0, 0]
+    let tensor<i32, [3]> last_only ↤ [2, 2, 2]
+    console.out ⇇ "runtime: §\n"(bucket_sum(values, keys))
+    console.out ⇇ "dyn: §\n"(bucket_sum_dyn(values, keys))
+    console.out ⇇ "first: §\n"(bucket_sum(values, first_only))
+    console.out ⇇ "last: §\n"(bucket_sum(values, last_only))
+    console.out ⇇ "pos: §\n"(bucket_sum_pos(values))
+}
+
++++ text stdout
+runtime: [3, 0, 9]
+dyn: [3, 0, 9]
+first: [12, 0, 0]
+last: [0, 0, 12]
+pos: [4, 3, 5]
