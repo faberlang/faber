@@ -5475,19 +5475,23 @@ fn read_device(field<Patch, point<Board>> f, point<Patch> p) → point<Board> {
 }
 
 #[test]
-fn mapping_power_lowers_to_explicit_not_yet_error() {
+fn mapping_power_device_kernel_declines_cleanly() {
     let source = r#"
 space S { axis u64 i ∈ 0 ‥ 3 }
 space Endo = S → S
-fn step(point<Endo> f, point<S> seed) → point<S> {
-    return f.power(2)(seed)
+kernel step(point<Endo> f) → u64 {
+    let point<Endo> _g ← f.power(2)
+    return 0
 }
 "#;
-    let err = try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
-        .expect_err("mapping power must fail explicitly in MIR until P4 (#4690)");
+    let options = crate::lower::MirLoweringOptions {
+        kernel_lowering: crate::lower::KernelLowering::Device,
+        ..crate::lower::MirLoweringOptions::default()
+    };
+    let err = try_lower_source_to_mir(source, options).expect_err("device mapping power must fail explicitly in MIR");
     assert!(
         err.iter()
-            .any(|e| e.message.contains("mapping power is not yet implemented") && e.issue.ends_with("_not_yet")),
-        "expected MirError::not_yet for mapping power, got: {err:?}"
+            .any(|e| e.issue == "function_space_device_power_not_yet"),
+        "expected function_space_device_power_not_yet for device mapping power, got: {err:?}"
     );
 }

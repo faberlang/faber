@@ -749,9 +749,7 @@ impl FunctionBuilder<'_> {
                     && args.len() == 1
                     && radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)
                 {
-                    self.errors
-                        .push(MirError::not_yet(expr.span, "mapping power is not yet implemented"));
-                    return None;
+                    return self.lower_mapping_power(receiver, &args[0].expr, &space_ref, expr);
                 }
                 if args.is_empty() && matches!(name.as_str(), "ordinalis" | "indices" | "paria") {
                     if self.types.is_dependent_sum_ref(&space_ref) {
