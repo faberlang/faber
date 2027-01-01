@@ -5,10 +5,7 @@ use radix_module::mir::{MirLoweringOptions, lower_analyzed_unit};
 use radix_module::program::analyze_prepared_program_name;
 use std::collections::BTreeMap;
 
-#[test]
-fn rank3_light_axis_reductions_lower_from_source() {
-    let source =
-        include_str!("../../../corpus/behavior/device-programs/rank3-light-axis-sum/main.fab");
+fn rank3_operands(source: &str) -> Vec<Result<super::GridOperands, crate::LowerError>> {
     let body = source
         .split("+++ faber\n")
         .nth(1)
@@ -21,11 +18,10 @@ fn rank3_light_axis_reductions_lower_from_source() {
         .filter(|line| !line.contains("import from") && !line.contains("console.out"))
         .collect::<Vec<_>>()
         .join("\n");
-    let body = body.replace("main {", "@ public\nkernel unsafe_key(tf32[2, 4, 3] terms) → tf32[2, 4] {\n    return reduce via sum from terms at [y, x, light] per [y + 1, x] thread lane let value {\n        return value\n    }\n}\n\nmain {");
     let source = format!("+++\nlocale = \"en\"\n+++\n{body}");
     let unit = analyze_prepared_program_name(
         &Session::new(Config::default().with_target(FrontendTarget::HirTypeScript)),
-        "lights.fab",
+        "rank3.fab",
         &source,
     )
     .unwrap_or_else(|errors| panic!("analysis: {errors:?}"));
@@ -42,8 +38,7 @@ fn rank3_light_axis_reductions_lower_from_source() {
         None,
     )
     .expect("device program");
-    let mut seen = 0;
-    let mut refused = 0;
+    let mut results = Vec::new();
     for (kernel, emission) in device.kernels.iter().zip(&emissions) {
         if !matches!(
             kernel.plan,
@@ -51,12 +46,25 @@ fn rank3_light_axis_reductions_lower_from_source() {
         ) {
             continue;
         }
-        let operands = match super::grid_operands(
+        results.push(super::grid_operands(
             emission,
             &kernel.plan,
             &lowered.validated.program().functions,
             lowered.validated.validation(),
-        ) {
+        ));
+    }
+    results
+}
+
+#[test]
+fn rank3_light_axis_reductions_lower_from_source() {
+    let source =
+        include_str!("../../../corpus/behavior/device-programs/rank3-light-axis-sum/main.fab");
+    let source = source.replace("main {", "@ public\nkernel unsafe_key(tf32[2, 4, 3] terms) → tf32[2, 4] {\n    return reduce via sum from terms at [y, x, light] per [y + 1, x] thread lane let value {\n        return value\n    }\n}\n\nmain {");
+    let mut seen = 0;
+    let mut refused = 0;
+    for result in rank3_operands(&source) {
+        let operands = match result {
             Ok(operands) => operands,
             Err(crate::LowerError::NotYet {
                 recipe: "a grouped grid reduction whose key is not proven to land in its bucket",
@@ -113,4 +121,54 @@ fn rank3_light_axis_reductions_lower_from_source() {
     }
     assert_eq!(seen, 2);
     assert_eq!(refused, 1);
+}
+
+#[test]
+fn rank3_retained_prefix_sums_use_one_stage() {
+    let source = include_str!("../../../corpus/device/grouped-rank3-prefix/src/main.fab");
+    let mut seen = Vec::new();
+    for result in rank3_operands(source) {
+        let operands = result.expect("grid operands");
+        let shape: Vec<_> = operands
+            .group
+            .as_ref()
+            .expect("grouped")
+            .axes
+            .iter()
+            .map(|axis| axis.extent)
+            .collect();
+        let prefix = match shape.as_slice() {
+            [2, 3] | [2] => true,
+            [2, 4] => false,
+            _ => panic!("unexpected group shape: {shape:?}"),
+        };
+        let elems = BTreeMap::from([
+            (operands.source.expect("tensor source"), ScalarType::F32),
+            (operands.output, ScalarType::F32),
+        ]);
+        for target in [Target::cranelift(), Target::metal()] {
+            let [program] = super::lower_grid_kernel(
+                "rank3_prefix",
+                &operands,
+                &elems,
+                &target,
+                KernelTier::Default,
+                Determinism::Bounded,
+            )
+            .unwrap_or_else(|error| panic!("{shape:?} {}: {error}", target.id))
+            .try_into()
+            .unwrap();
+            radix_kir::validate(&program, &target)
+                .unwrap_or_else(|error| panic!("{shape:?} {}: {error:?}", target.id));
+            if prefix {
+                assert_eq!(program.stages.len(), 1, "{shape:?} {}", target.id);
+                assert!(program.scratch.is_empty(), "{shape:?} {}", target.id);
+            } else {
+                assert!(program.stages.len() > 1, "strided {shape:?} {}", target.id);
+            }
+        }
+        seen.push(shape);
+    }
+    seen.sort();
+    assert_eq!(seen, vec![vec![2], vec![2, 3], vec![2, 4]]);
 }

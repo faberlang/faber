@@ -1,0 +1,77 @@
+import from "faber:console"
+import from "faber:time"
+
+@ public
+kernel distances<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        let f32 d ← x - q[[j]]
+        return d * d
+    }
+}
+
+@ public
+kernel explicit_rows<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q, mut tensor<f32, [B]> out) → void {
+    for from out at [i] thread lane {
+        mut f32 acc ← 0.0
+        for exclusive D let j {
+            let f32 d ← r[[i, j]] - q[[j]]
+            acc ← acc + d * d
+        }
+        out[[i]] ← acc
+    }
+}
+
+@ public
+kernel seed<size B, size D>(mut tensor<f32, [B, D]> r) → void {
+    for from r at [i, j] thread lane {
+        let f32 v ← (i + j) % 8 ↦ f32
+        r[[i, j]] ← v
+    }
+}
+
+fn measure<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q, f32 expected) → void {
+    mut tensor<f32, [B]> out ← empty
+    let _ warm ← distances(r, q)
+    explicit_rows(r, q, mut out)
+    assert warm ≡ out
+    for from warm let v {
+        assert v ≡ expected
+    }
+    for exclusive 5 let round {
+        let _ start ← time.monotonic()
+        for exclusive 10 let rep {
+            let _ result ← distances(r, q)
+            assert result[[rep % B]] ≡ expected
+        }
+        let _ mid ← time.monotonic()
+        for exclusive 10 let rep {
+            explicit_rows(r, q, mut out)
+            assert out[[rep % B]] ≡ expected
+        }
+        let _ finish ← time.monotonic()
+        console.out ⇇ "§ § § § §\n"(B, D, round, mid - start, finish - mid)
+    }
+}
+
+fn scenario<size B, size D>(mut tensor<f32, [B, D]> r, mut tensor<f32, [D]> q, f32 expected) → void {
+    for from q at [j] {
+        q[[j]] ← 1.0
+    }
+    seed(mut r)
+    measure(r, q, expected)
+}
+
+main {
+    mut tensor<f32, [1024, 256]> r1024 ← empty
+    mut tensor<f32, [256]> q1024 ← empty
+    scenario(mut r1024, mut q1024, 2944.0)
+    mut tensor<f32, [4096, 16]> r4096 ← empty
+    mut tensor<f32, [16]> q4096 ← empty
+    scenario(mut r4096, mut q4096, 184.0)
+    mut tensor<f32, [16, 4096]> r16 ← empty
+    mut tensor<f32, [4096]> q16 ← empty
+    scenario(mut r16, mut q16, 47104.0)
+    mut tensor<f32, [1, 65536]> r1 ← empty
+    mut tensor<f32, [65536]> q1 ← empty
+    scenario(mut r1, mut q1, 753664.0)
+}

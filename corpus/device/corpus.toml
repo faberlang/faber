@@ -91,6 +91,7 @@ cases = [
     "eligible-mode-comparison",
     "eligible-scope",
     "eligible-tensor-scope",
+    "grouped-rank3-prefix",
     "gt13-adjoint-numeric",
     "k-for-range",
     "kernel-eligibility-spike",
