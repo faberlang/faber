@@ -33,7 +33,6 @@ struct PortableHirConfigRequest<'a> {
     file_path: Option<&'a Path>,
     locale: Option<&'a str>,
     diagnostics_locale: Option<&'a str>,
-    diagnostic_mode: radix::services::DiagnosticMode,
     diagnostic_policy: &'a DiagnosticPolicy,
     edition: Option<Edition>,
     kernel: KernelPolicy,
@@ -102,11 +101,6 @@ fn try_build_portable_hir_config(
             package::resolve_diagnostic_policy(request.diagnostic_policy, path).map_err(
                 |diagnostic| {
                     let diagnostic = *diagnostic;
-                    faber_cli::postprocess::print_diagnostics(
-                        std::slice::from_ref(&diagnostic),
-                        request.diagnostic_mode,
-                        diagnostic_pack.as_ref(),
-                    );
                     super::emitter_plugin::Failure {
                         message: radix::module::diagnostics::render_plain(&diagnostic),
                         status: exit_status::status_for_diagnostic(&diagnostic),
@@ -266,7 +260,6 @@ fn cmd_emit_portable_hir_document(
         file_path,
         locale: args.source.locale.as_deref(),
         diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
-        diagnostic_mode: mode,
         diagnostic_policy,
         edition: None,
         kernel,
@@ -425,7 +418,6 @@ fn cmd_refresh_portable_hir_cache(
         file_path: Some(path),
         locale: args.source.locale.as_deref(),
         diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
-        diagnostic_mode: mode,
         diagnostic_policy,
         edition: None,
         kernel,
@@ -505,7 +497,6 @@ fn cmd_verify_portable_hir_inner(
         file_path: Some(path),
         locale: args.source.locale.as_deref(),
         diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
-        diagnostic_mode: mode,
         diagnostic_policy,
         edition: cli_edition,
         kernel,
@@ -763,7 +754,6 @@ pub(super) fn prepare_pass_input_hir(
         file_path,
         locale: args.source.locale.as_deref(),
         diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
-        diagnostic_mode: mode,
         diagnostic_policy: &diagnostic_policy,
         edition: None,
         kernel,

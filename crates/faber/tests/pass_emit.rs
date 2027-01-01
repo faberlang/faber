@@ -534,4 +534,48 @@ fn pass_emit_failures_preserve_sentinel_and_incompatible_routes_skip_transforms(
         0,
         "mockhir must never be dispatched on incompatible routes"
     );
+
+    // Regression: a failing package diagnostic policy next to a single `.fab` file must emit its
+    // diagnostic exactly once on stderr on both zero-pass and pass-bearing `emit -t hir`.
+    let bad_policy_dir = temp.path().join("bad-policy-pkg");
+    std::fs::create_dir_all(&bad_policy_dir).expect("create bad-policy dir");
+    std::fs::write(
+        bad_policy_dir.join("faber.toml"),
+        "[package]\nname = \"bad-policy\"\nversion = \"0.1.0\"\n\n[diagnostics]\ndeny = [\"UNKNOWN_SELECTOR_9999\"]\n",
+    )
+    .expect("write bad faber.toml");
+    let bad_policy_src = bad_policy_dir.join("app.fab");
+    std::fs::write(&bad_policy_src, ANSWER_SOURCE).expect("write bad-policy app.fab");
+
+    for argv in [
+        vec![
+            "emit".into(),
+            "-t".into(),
+            "hir".into(),
+            bad_policy_src.display().to_string(),
+        ],
+        vec![
+            "emit".into(),
+            "-p".into(),
+            "add1".into(),
+            "-t".into(),
+            "hir".into(),
+            bad_policy_src.display().to_string(),
+        ],
+    ] {
+        let out = bare_command(&plugin_dir, &home_dir)
+            .args(&argv)
+            .output()
+            .expect("run bad diagnostic policy");
+        assert!(
+            !out.status.success(),
+            "bad diagnostic policy should fail: {argv:?}"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let count = stderr.matches("UNKNOWN_SELECTOR_9999").count();
+        assert_eq!(
+            count, 1,
+            "diagnostic should appear exactly once on stderr for {argv:?}, got:\n{stderr}"
+        );
+    }
 }
