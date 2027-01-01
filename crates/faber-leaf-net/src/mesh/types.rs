@@ -1,5 +1,8 @@
 //! Internal routing, splice, command, and event-inbox state types for `faber:mesh`.
 
+use super::names::MachineNames;
+use super::names::auth::NameTrustConfig;
+use super::names::publish::NamePublishError;
 pub(super) use super::wire::{MeshConn, WirePacket};
 use crate::channel::codec::value_to_reply;
 use crate::channel::tls::TlsClientBundle;
@@ -274,6 +277,25 @@ pub(super) enum NodeCmd {
     },
     SetEndpoints {
         endpoints: Vec<String>,
+        tx: mpsc::Sender<bool>,
+    },
+    #[cfg_attr(not(test), allow(dead_code))]
+    ConfigureNames {
+        config: NameTrustConfig,
+        tx: mpsc::Sender<Result<(), NamePublishError>>,
+    },
+    #[cfg_attr(not(test), allow(dead_code))]
+    SetNames {
+        primary: String,
+        aliases: Vec<String>,
+        tx: mpsc::Sender<Result<MachineNames, NamePublishError>>,
+    },
+    #[cfg_attr(not(test), allow(dead_code))]
+    ClearNames {
+        tx: mpsc::Sender<Result<bool, NamePublishError>>,
+    },
+    #[cfg_attr(not(test), allow(dead_code))]
+    DisableNames {
         tx: mpsc::Sender<bool>,
     },
     Endpoints {
