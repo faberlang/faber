@@ -1394,6 +1394,7 @@ dependencies = [
  "httparse",
  "libc",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "rustls-pemfile",
