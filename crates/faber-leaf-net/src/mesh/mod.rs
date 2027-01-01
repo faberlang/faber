@@ -27,6 +27,9 @@ mod types;
 #[cfg(unix)]
 mod wire;
 
+#[doc(hidden)]
+pub mod names;
+
 #[cfg(test)]
 #[path = "mesh_dynamic_routes_test.rs"]
 mod dynamic_routes_tests;
