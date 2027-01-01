@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub mod auth;
+pub mod publish;
 
 /// Maximum byte length of a normalized machine label (after stripping an optional trailing `.`).
 pub const MAX_LABEL_LEN: usize = 63;

@@ -119,6 +119,46 @@ impl NodeState {
                 }
                 tx.send(changed).ok();
             }
+            NodeCmd::ConfigureNames { config, tx } => {
+                let res = match self.names.configure(self.my_id, config) {
+                    Ok(needs_lsa) => {
+                        if needs_lsa {
+                            self.mark_my_lsa_dirty();
+                        }
+                        self.sync_name_renew_timer();
+                        Ok(())
+                    }
+                    Err(err) => Err(err),
+                };
+                tx.send(res).ok();
+            }
+            NodeCmd::SetNames {
+                primary,
+                aliases,
+                tx,
+            } => {
+                let res = self.names.set(&primary, &aliases);
+                if res.is_ok() {
+                    self.mark_my_lsa_dirty();
+                }
+                tx.send(res).ok();
+            }
+            NodeCmd::ClearNames { tx } => {
+                let res = self.names.clear();
+                if matches!(res, Ok(true)) {
+                    self.mark_my_lsa_dirty();
+                    self.sync_name_renew_timer();
+                }
+                tx.send(res).ok();
+            }
+            NodeCmd::DisableNames { tx } => {
+                let changed = self.names.disable();
+                if changed {
+                    self.mark_my_lsa_dirty();
+                    self.sync_name_renew_timer();
+                }
+                tx.send(changed).ok();
+            }
             NodeCmd::Endpoints { tx } => {
                 let val = self.build_endpoints_value();
                 drop(tx.send(val));
@@ -212,6 +252,8 @@ impl NodeState {
                 ]),
             );
         }
+        self.names.disable();
+        self.sync_name_renew_timer();
         push_shutdown_and_close_events(
             &self.events,
             Value::Map(vec![("kind".to_owned(), Value::Str("shutdown".to_owned()))]),

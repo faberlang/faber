@@ -1,5 +1,6 @@
 //! Mesh node initialization, reactor event loop, connection teardown, and thread spawn.
 
+use super::names::publish::LocalNameState;
 use super::types::{
     BestRoute, CALL_TTL, DesiredPeer, FIRST_CONN_TOKEN, InboundReq, LocalLoopbackStream, LsaEntry,
     NodeCmd, NodeConn, NodeConnRole, NodeEventQueue, NodeHandle, NodeStats, OutboundCall,
@@ -53,6 +54,13 @@ pub(super) enum MeshTimerKind {
     LsaFlush,
     SpfRecompute,
     RetryPeers,
+    NameRenew,
+}
+
+pub(super) fn current_wall_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]
@@ -94,6 +102,7 @@ pub(super) struct NodeState {
     pub(super) local_routes_sorted: Vec<String>,
     pub(super) local_endpoints: Vec<String>,
     pub(super) best_routes: HashMap<String, BestRoute>,
+    pub(super) names: LocalNameState,
 
     // Link-State (OSPF-lite) database + reusable BFS scratch & coalescing timers
     pub(super) my_incarnation: u64,
@@ -127,6 +136,8 @@ pub(super) struct NodeState {
     pub(super) lsa_timer_armed: bool,
     pub(super) spf_timer_armed: bool,
     pub(super) retry_timer_armed: bool,
+    pub(super) name_renew_timer_armed: bool,
+    pub(super) name_renew_scheduled_at: Option<Instant>,
     pub(super) stopping: bool,
 }
 
@@ -240,6 +251,7 @@ impl NodeState {
             local_routes_sorted,
             local_endpoints: Vec::new(),
             best_routes,
+            names: LocalNameState::new(),
             my_incarnation,
             my_lsa_seq: 1,
             lsdb,
@@ -269,6 +281,8 @@ impl NodeState {
             lsa_timer_armed: false,
             spf_timer_armed: false,
             retry_timer_armed: false,
+            name_renew_timer_armed: false,
+            name_renew_scheduled_at: None,
             stopping: false,
         })
     }
@@ -481,6 +495,23 @@ impl NodeState {
         }
     }
 
+    pub(super) fn sync_name_renew_timer(&mut self) {
+        if let Some(due) = self.names.renewal_due() {
+            if !self.name_renew_timer_armed || self.name_renew_scheduled_at != Some(due) {
+                if self.name_renew_timer_armed {
+                    self.deadlines.cancel(0u8, MeshTimerKind::NameRenew);
+                }
+                self.deadlines.schedule(0u8, MeshTimerKind::NameRenew, due);
+                self.name_renew_timer_armed = true;
+                self.name_renew_scheduled_at = Some(due);
+            }
+        } else if self.name_renew_timer_armed {
+            self.deadlines.cancel(0u8, MeshTimerKind::NameRenew);
+            self.name_renew_timer_armed = false;
+            self.name_renew_scheduled_at = None;
+        }
+    }
+
     pub(super) fn next_wait_ms(&mut self, now: Instant) -> Option<u64> {
         if self.buffered_reads.has_ready() {
             return Some(0);
@@ -489,12 +520,17 @@ impl NodeState {
     }
 
     pub(super) fn fire_expired_timers(&mut self, now: Instant) {
-        let expired = self.deadlines.pop_expired(now);
+        self.fire_expired_timers_at(now, current_wall_ms());
+    }
+
+    pub(super) fn fire_expired_timers_at(&mut self, now_mono: Instant, now_wall_ms: u64) {
+        let expired = self.deadlines.pop_expired(now_mono);
         if expired.is_empty() {
             return;
         }
         let mut run_ls = false;
         let mut run_retry = false;
+        let mut run_name_renew = false;
         for (_, kind) in expired {
             match kind {
                 MeshTimerKind::LsaFlush => {
@@ -509,18 +545,30 @@ impl NodeState {
                     self.retry_timer_armed = false;
                     run_retry = true;
                 }
+                MeshTimerKind::NameRenew => {
+                    self.name_renew_timer_armed = false;
+                    self.name_renew_scheduled_at = None;
+                    run_name_renew = true;
+                }
             }
         }
         if run_ls {
-            self.flush_ls_updates(false);
+            self.flush_ls_updates_at(false, now_mono, now_wall_ms);
+            self.sync_ls_timers();
+        }
+        if run_name_renew
+            && self.names.is_active()
+            && self.names.renewal_due().is_none_or(|due| due <= now_mono)
+        {
+            self.originate_my_lsa_at(None, now_mono, now_wall_ms);
             self.sync_ls_timers();
         }
         if run_retry {
             self.retry_desired_peers();
             self.drain_pending_drops();
-            self.flush_ls_updates(false);
+            self.flush_ls_updates_at(false, now_mono, now_wall_ms);
             self.sync_ls_timers();
-            self.sync_retry_timer(Instant::now());
+            self.sync_retry_timer(now_mono);
         }
     }
 

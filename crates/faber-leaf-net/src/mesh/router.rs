@@ -1,13 +1,14 @@
 //! OSPF-lite Link-State control plane (`LSA` + `DBD` sync), symmetric adjacency
 //! validation, zero-alloc reusable BFS SPF, coalescing timers, and live snapshots.
 
-use super::node::{MeshTimerKind, NodeState};
+use super::node::{MeshTimerKind, NodeState, current_wall_ms};
 use super::types::{BestRoute, LSA_COALESCE_MS, LsaEntry, SPF_COALESCE_MS};
 use faber_channel_wire::protocol::{FrameKind, RawFrame, Value};
 use faber_channel_wire::routing::{
-    ExtendedDbdEntry, decode_dbd_summary, decode_endpoint_dbd, decode_extended_dbd,
-    decode_extended_lsa, encode_extended_lsa, encode_lsa, encode_lsa_with_endpoints, fnv1a_64,
-    merge_extended_lsa, peer_needs_extended_lsa, project_extended_dbd, project_extended_lsa,
+    ExtendedDbdEntry, ExtendedLsaData, LsaData, decode_dbd_summary, decode_endpoint_dbd,
+    decode_extended_dbd, decode_extended_lsa, encode_extended_lsa, encode_lsa,
+    encode_lsa_with_endpoints, fnv1a_64, merge_extended_lsa, peer_needs_extended_lsa,
+    project_extended_dbd, project_extended_lsa,
 };
 use faber_channel_wire::sys::current_rss_bytes;
 use std::collections::HashMap;
@@ -17,7 +18,7 @@ use std::time::{Duration, Instant};
 #[path = "mesh_endpoint_compat_test.rs"]
 mod endpoint_compat_tests;
 
-fn lsa_payload_for_peer(
+pub(super) fn lsa_payload_for_peer(
     entry: &LsaEntry,
     supports_endpoints: bool,
     supports_names: bool,
@@ -110,42 +111,75 @@ impl NodeState {
     }
 
     pub(super) fn originate_my_lsa(&mut self, skip_peer: Option<u16>) {
+        self.originate_my_lsa_at(skip_peer, Instant::now(), current_wall_ms());
+    }
+
+    pub(super) fn originate_my_lsa_at(
+        &mut self,
+        skip_peer: Option<u16>,
+        now_mono: Instant,
+        now_wall_ms: u64,
+    ) {
         let mut neighbors: Vec<u16> = self.peer_to_conn.keys().copied().collect();
         neighbors.sort_unstable();
         self.my_lsa_seq = self.my_lsa_seq.saturating_add(1);
-        let raw_payload = encode_lsa_with_endpoints(
+        let mut names_record = self.names.seal_for_lsa(
             self.my_id,
             self.my_incarnation,
             self.my_lsa_seq,
-            &neighbors,
-            &self.local_routes_sorted,
-            &self.local_endpoints,
-        )
-        .unwrap_or_else(|| {
-            encode_lsa(
+            now_wall_ms,
+            now_mono,
+        );
+        let base = LsaData {
+            origin: self.my_id,
+            incarnation: self.my_incarnation,
+            seq: self.my_lsa_seq,
+            neighbors,
+            routes: self.local_routes_sorted.clone(),
+            endpoints: self.local_endpoints.clone(),
+        };
+        let raw_payload = if let Some(encoded) = encode_extended_lsa(&ExtendedLsaData {
+            base: base.clone(),
+            names_record: names_record.clone(),
+        }) {
+            encoded
+        } else {
+            names_record = None;
+            encode_lsa_with_endpoints(
                 self.my_id,
                 self.my_incarnation,
                 self.my_lsa_seq,
-                &neighbors,
-                &self.local_routes_sorted,
+                &base.neighbors,
+                &base.routes,
+                &base.endpoints,
             )
-        });
+            .unwrap_or_else(|| {
+                encode_lsa(
+                    self.my_id,
+                    self.my_incarnation,
+                    self.my_lsa_seq,
+                    &base.neighbors,
+                    &base.routes,
+                )
+            })
+        };
         self.lsdb.insert(
             self.my_id,
             LsaEntry {
                 origin: self.my_id,
                 incarnation: self.my_incarnation,
                 seq: self.my_lsa_seq,
-                neighbors,
-                routes: self.local_routes_sorted.clone(),
-                endpoints: self.local_endpoints.clone(),
-                names_record: None,
+                neighbors: base.neighbors,
+                routes: base.routes,
+                endpoints: base.endpoints,
+                names_record,
                 raw_payload,
             },
         );
         self.my_lsa_dirty_since = None;
         self.ls_dirty = true;
         self.sync_ls_timers();
+        self.sync_name_renew_timer();
 
         self.flood_lsa(self.my_id, skip_peer);
     }
@@ -490,14 +524,21 @@ impl NodeState {
     }
 
     pub(super) fn flush_ls_updates(&mut self, force: bool) {
+        self.flush_ls_updates_at(force, Instant::now(), current_wall_ms());
+    }
+
+    pub(super) fn flush_ls_updates_at(&mut self, force: bool, now_mono: Instant, now_wall_ms: u64) {
         if let Some(since) = self.my_lsa_dirty_since
-            && (force || since.elapsed() >= Duration::from_millis(LSA_COALESCE_MS))
+            && (force
+                || now_mono.saturating_duration_since(since)
+                    >= Duration::from_millis(LSA_COALESCE_MS))
         {
-            self.originate_my_lsa(None);
+            self.originate_my_lsa_at(None, now_mono, now_wall_ms);
         }
         if self.ls_dirty {
-            let spf_ready =
-                force || self.last_spf.elapsed() >= Duration::from_millis(SPF_COALESCE_MS);
+            let spf_ready = force
+                || now_mono.saturating_duration_since(self.last_spf)
+                    >= Duration::from_millis(SPF_COALESCE_MS);
             if spf_ready {
                 self.recompute_ls_routes();
             }
