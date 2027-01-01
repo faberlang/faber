@@ -208,3 +208,169 @@ fn is_sort_key_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
         _ => is_sort_orderable(checker, ty),
     }
 }
+
+/// Predicate for postfix triangle sort keys (#4979): existing scalar orderability
+/// (numeric, text, boolean), optionally wrapped in a single nullable (`T?`) since
+/// triangle glyphs explicitly specify missing-value placement.
+fn is_triangle_sort_key_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
+    let ty = checker.resolve_inferred_type(ty);
+    let (_, payload) = checker.types.peel_access_marker(ty);
+    let inner = match checker.types.get(payload) {
+        Type::Alias(_, target) | Type::Ref(_, target) => {
+            return is_triangle_sort_key_orderable(checker, *target);
+        }
+        Type::Option(inner) => checker.resolve_inferred_type(*inner),
+        _ => payload,
+    };
+    is_sort_orderable(checker, inner)
+}
+
+/// Check a keyed sort expression (`sort from|ref <source> by [<key> <triangle>, ...] [range|exclusive|inclusive <expr>]`).
+///
+/// Reuses #4945 `lookup_named_projection` for every key on the resolved element type,
+/// records each resolved projection type on `HirSortKey::ty`, and validates any trailing
+/// observation range expression without changing ordinary collection sort or indexing rules.
+pub(super) fn check_sort_keys_expr(
+    checker: &mut TypeChecker<'_>,
+    source_mode: HirSortSource,
+    source: &mut HirExpression,
+    keys: &mut [radix_hir::HirSortKey],
+    range: Option<&mut radix_hir::HirSortRange>,
+) -> TypeId {
+    let source_ty = checker.check_expr(source);
+    let dispatch = checker
+        .types
+        .peel_access_marker(checker.resolve_inferred_type(source_ty))
+        .1;
+    if dispatch == checker.error_type {
+        if let Some(range) = range {
+            checker.check_expr(&mut range.expr);
+        }
+        return checker.error_type;
+    }
+    let kind = match checker.types.get(dispatch) {
+        Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. } => SortSource::Array(*element),
+        Type::Set(element) => SortSource::Set(*element),
+        Type::Map(key, value) | Type::Ledger(key, value) => SortSource::Map(*key, *value),
+        Type::Tensor(..) | Type::Matrix(..) | Type::Sparse(..) => SortSource::Tensor,
+        _ => SortSource::Other,
+    };
+    let element = match (kind, source_mode) {
+        (SortSource::Tensor, _) => {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SortTensorUnsupported,
+                source.span,
+            );
+            return checker.error_type;
+        }
+        (SortSource::Other, _) => {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SortSourceNotCollection,
+                source.span,
+            );
+            return checker.error_type;
+        }
+        (SortSource::Array(_) | SortSource::Set(_), HirSortSource::Keys) => {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SortRefRequiresMap,
+                source.span,
+            );
+            return checker.error_type;
+        }
+        (SortSource::Array(element) | SortSource::Set(element), HirSortSource::Values) => element,
+        (SortSource::Map(_, value), HirSortSource::Values) => value,
+        (SortSource::Map(key, _), HirSortSource::Keys) => key,
+    };
+    let element = checker.resolve_inferred_type(element);
+    let mut failed = false;
+    for key in keys {
+        let key_name = checker
+            .interner
+            .as_ref()
+            .map_or("", |interner| interner.resolve(key.name))
+            .to_owned();
+        match checker.lookup_named_projection(element, key.name) {
+            super::projection_lookup::ProjectionLookup::Resolved(proj) => {
+                let value_ty = checker.resolve_inferred_type(proj.value_ty);
+                key.ty = Some(value_ty);
+                if value_ty != checker.error_type
+                    && !is_triangle_sort_key_orderable(checker, value_ty)
+                {
+                    checker.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SortKeyUnordered,
+                        key.span,
+                    );
+                    failed = true;
+                }
+            }
+            super::projection_lookup::ProjectionLookup::Absent => {
+                checker.error_id_with_args(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::SortKeyUnknown,
+                    key.span,
+                    &[("key", key_name)],
+                );
+                failed = true;
+            }
+            super::projection_lookup::ProjectionLookup::Ambiguous(_) => {
+                checker.error_id_with_args(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::SortKeyAmbiguous,
+                    key.span,
+                    &[("key", key_name)],
+                );
+                failed = true;
+            }
+        }
+    }
+    if let Some(range) = range {
+        let range_ty = checker.check_expr(&mut range.expr);
+        let valid = match range.mode {
+            radix_hir::HirSortRangeMode::Range => match &range.expr.kind {
+                HirExpressionKind::Range {
+                    start, end, step, ..
+                } => {
+                    let start_ok = start.ty.is_some_and(|ty| {
+                        let ty = checker.resolve_inferred_type(ty);
+                        ty == checker.error_type || checker.is_integer(ty)
+                    });
+                    let end_ok = end.ty.is_some_and(|ty| {
+                        let ty = checker.resolve_inferred_type(ty);
+                        ty == checker.error_type || checker.is_integer(ty)
+                    });
+                    let step_ok = step.as_ref().is_none_or(|s| {
+                        s.ty.is_some_and(|ty| {
+                            let ty = checker.resolve_inferred_type(ty);
+                            ty == checker.error_type || checker.is_integer(ty)
+                        })
+                    });
+                    start_ok && end_ok && step_ok
+                }
+                _ => false,
+            },
+            radix_hir::HirSortRangeMode::Exclusive | radix_hir::HirSortRangeMode::Inclusive => {
+                let resolved = checker.resolve_inferred_type(range_ty);
+                !matches!(range.expr.kind, HirExpressionKind::Range { .. })
+                    && (resolved == checker.error_type || checker.is_integer(resolved))
+            }
+        };
+        if !valid && range_ty != checker.error_type {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SortRangeInvalid,
+                range.span,
+            );
+            failed = true;
+        }
+    }
+    if failed {
+        return checker.error_type;
+    }
+    checker.types.array(element)
+}

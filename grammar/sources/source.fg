@@ -45,6 +45,7 @@ role_table = [
   "separator",
   "set_difference",
   "shift",
+  "sort_direction",
   "string_delimiter",
   "template_hole",
   "tensor_product",
@@ -723,6 +724,34 @@ unicode_name = "RIGHT-POINTING DOUBLE ANGLE QUOTATION MARK"
 role = "string_delimiter"
 claiming_slots = ["block_string_literal"]
 source_refs = ["EBNF.md:760", "EBNF.md:779"]
+
+[[glyphs]]
+glyph = "▲"
+codepoint = "U+25B2"
+unicode_name = "BLACK UP-POINTING TRIANGLE"
+role = "sort_direction"
+claiming_slots = ["sort_triangle"]
+
+[[glyphs]]
+glyph = "▼"
+codepoint = "U+25BC"
+unicode_name = "BLACK DOWN-POINTING TRIANGLE"
+role = "sort_direction"
+claiming_slots = ["sort_triangle"]
+
+[[glyphs]]
+glyph = "△"
+codepoint = "U+25B3"
+unicode_name = "WHITE UP-POINTING TRIANGLE"
+role = "sort_direction"
+claiming_slots = ["sort_triangle"]
+
+[[glyphs]]
+glyph = "▽"
+codepoint = "U+25BD"
+unicode_name = "WHITE DOWN-POINTING TRIANGLE"
+role = "sort_direction"
+claiming_slots = ["sort_triangle"]
 
 # Read-only reconciliation findings.  These rows record consumer/corpus drift;
 # they do not add a glyph to the grammar registry.
@@ -2258,8 +2287,15 @@ scan_order_clause := 'scan_order' ('ascendens' | 'descendens')
 # new list. `ordinata`, `ascendens` and `descendens` stay ordinary identifiers
 # outside their slots.
 sort_expr := 'ordinata' 'via' sort_direction ('ex' | 'de') expression sort_body?
+           | 'ordinata' ('ex' | 'de') expression 'secundum' '[' sort_key_list ']' sort_range_clause?
 sort_direction := 'ascendens' | 'descendens' | IDENTIFIER
 sort_body := ('sit' | 'varia') IDENTIFIER (block_stmt | '∴' expression)
+sort_key_list := sort_key (',' sort_key)*
+sort_key := IDENTIFIER sort_triangle
+sort_triangle := '▲' | '▼' | '△' | '▽'
+sort_range_clause := 'ab' expression
+                   | 'ante' expression
+                   | 'usque' expression
 # `filum` is claimed by exact spelling only inside a reduction production.
 # The word after `filum` is the required `lane`, `group`, or `ordered` directive, not a
 # binding: it binds no name, and all words keep their ordinary-identifier

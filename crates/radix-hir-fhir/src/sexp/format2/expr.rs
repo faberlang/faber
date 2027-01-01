@@ -140,6 +140,7 @@ fn expression_kind_name(kind: &HirExpressionKind) -> &'static str {
         K::CarriedReduce { .. } => "carried-reduce",
         K::Scan { .. } => "scan",
         K::Sort { .. } => "sort",
+        K::SortKeys { .. } => "sort-keys",
         K::ShapedCompare(_) => "shaped-compare",
         K::ShapedConversion(_) => "shaped-conversion",
         K::ShapedConversionAssign(_) => "shaped-conversion-assign",

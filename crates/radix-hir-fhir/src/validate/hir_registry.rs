@@ -114,6 +114,12 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                     collect_block(body, registry);
                 }
             }
+            HirExpressionKind::SortKeys { source, range, .. } => {
+                collect_expr(source, registry);
+                if let Some(range) = range {
+                    collect_expr(&range.expr, registry);
+                }
+            }
             HirExpressionKind::ShapedCompare(compare) => {
                 collect_expr(compare.operands.left(), registry);
                 collect_expr(compare.operands.right(), registry);

@@ -629,6 +629,56 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
+    /// Emit a keyed sort expression (`ordinata ex|de <source> secundum [<key> <triangle>, ...] [ab|ante|usque <expr>]`).
+    pub(super) fn write_sort_keys_expr<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::SortKeys {
+            source_mode,
+            source,
+            keys,
+            range,
+        } = &expr.kind
+        else {
+            return;
+        };
+        writer.write(
+            env.surface
+                .contextual_keyword(radix_lexer::KeywordId::Ordinata),
+        );
+        writer.write(" ");
+        writer.write(env.surface.keyword(match source_mode {
+            HirSortSource::Values => TokenKind::Ex,
+            HirSortSource::Keys => TokenKind::De,
+        }));
+        writer.write(" ");
+        self.write_expr_prec_env(source, 12, env, writer);
+        writer.write(" ");
+        writer.write(
+            env.surface
+                .contextual_keyword(radix_lexer::KeywordId::Secundum),
+        );
+        writer.write(" [");
+        for (idx, key) in keys.iter().enumerate() {
+            if idx > 0 {
+                writer.write(", ");
+            }
+            writer.write(self.interner.resolve(key.name));
+            writer.write(" ");
+            writer.write(key.direction.glyph());
+        }
+        writer.write("]");
+        if let Some(range) = range {
+            writer.write(" ");
+            writer.write(env.surface.contextual_keyword(range.mode.keyword_id()));
+            writer.write(" ");
+            self.write_expr_prec_env(&range.expr, 12, env, writer);
+        }
+    }
+
     /// Emit the paired binder/body tail of a reduction or sort.
     fn write_binder_body_clause<S: KeywordSurface>(
         &self,

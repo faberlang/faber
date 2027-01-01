@@ -189,7 +189,8 @@ pub(super) fn classify_static_expr<'a>(
         | HirExpressionKind::Format { .. }
         | HirExpressionKind::Literal(_)
         | HirExpressionKind::Empty
-        | HirExpressionKind::Sort { .. } => expr
+        | HirExpressionKind::Sort { .. }
+        | HirExpressionKind::SortKeys { .. } => expr
             .ty
             .map_or(StaticExprAction::None, StaticExprAction::Allocating),
         HirExpressionKind::Array(_)

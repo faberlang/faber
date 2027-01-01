@@ -600,6 +600,7 @@ impl super::FaberCodegen<'_> {
             ),
             HirExpressionKind::Scan { .. } => self.write_scan_expr(expr, env, writer),
             HirExpressionKind::Sort { .. } => self.write_sort_expr(expr, env, writer),
+            HirExpressionKind::SortKeys { .. } => self.write_sort_keys_expr(expr, env, writer),
             HirExpressionKind::CopyInto { target, value } => {
                 if !self.write_deprecated_output(expr, target, value, env, writer) {
                     // `target ⇇ value` — locale-invariant operator between assignment and ternary.

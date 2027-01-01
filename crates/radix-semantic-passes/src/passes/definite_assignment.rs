@@ -1489,6 +1489,12 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.promise_loop(None, true, |checker| checker.visit_block(body));
                 }
             }
+            HirExpressionKind::SortKeys { source, range, .. } => {
+                self.visit_expr(source);
+                if let Some(range) = range {
+                    self.visit_expr(&range.expr);
+                }
+            }
             HirExpressionKind::Closure(params, _, _, body) => {
                 // Closure writes must not initialize outer slots when the closure is merely
                 // constructed. Captured IDs are untracked in this fresh state and their reads are

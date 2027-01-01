@@ -2925,6 +2925,30 @@ impl<'a> BodyHasher<'a> {
                     self.tag(0);
                 }
             }
+            HirExpressionKind::SortKeys {
+                source_mode,
+                source,
+                keys,
+                range,
+            } => {
+                self.tag(66);
+                let mode_dbg = format!("{source_mode:?}");
+                self.hash_str(&mode_dbg);
+                self.hash_expr(source);
+                self.hash_usize(keys.len());
+                for key in keys {
+                    self.hash_sym(key.name);
+                    self.hash_str(key.direction.glyph());
+                }
+                if let Some(range) = range {
+                    self.tag(1);
+                    let mode_dbg = format!("{:?}", range.mode);
+                    self.hash_str(&mode_dbg);
+                    self.hash_expr(&range.expr);
+                } else {
+                    self.tag(0);
+                }
+            }
             HirExpressionKind::ShapedCompare(cmp) => {
                 self.tag(61);
                 match cmp.op {

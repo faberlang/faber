@@ -1179,6 +1179,18 @@ impl TypeChecker<'_> {
                 body.as_mut(),
                 expr.span,
             ),
+            HirExpressionKind::SortKeys {
+                source_mode,
+                source,
+                keys,
+                range,
+            } => super::sort_expr::check_sort_keys_expr(
+                self,
+                *source_mode,
+                source,
+                keys,
+                range.as_mut(),
+            ),
             HirExpressionKind::ShapedCompare(compare) => {
                 self.check_shaped_compare_expr(compare, expr.span)
             }

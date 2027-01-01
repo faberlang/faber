@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4981"
+diagnostics = ["E1061"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Book {
+    mut list<string> tags
+}
+
+fn bad_unordered(list<Book> books) → list<Book> {
+    return sort from books by [tags ▲]
+}

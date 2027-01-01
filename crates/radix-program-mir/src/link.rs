@@ -3021,6 +3021,30 @@ pub(super) fn rewrite_expr(
                 );
             }
         }
+        HirExpressionKind::SortKeys { source, range, .. } => {
+            rewrite_expr(
+                unit_path,
+                source,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                tensor_bindings,
+                diagnostics,
+            );
+            if let Some(range) = range {
+                rewrite_expr(
+                    unit_path,
+                    &mut range.expr,
+                    interner,
+                    targets,
+                    data_member_targets,
+                    namespaces,
+                    tensor_bindings,
+                    diagnostics,
+                );
+            }
+        }
         HirExpressionKind::ShapedCompare(compare) => {
             let (left, right) = compare.operands.both_mut();
             rewrite_expr(

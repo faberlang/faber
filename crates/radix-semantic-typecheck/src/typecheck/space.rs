@@ -4106,6 +4106,7 @@ fn normalize_space_predicate_with(
         | HirExpressionKind::CarriedReduce { .. }
         | HirExpressionKind::Scan { .. }
         | HirExpressionKind::Sort { .. }
+        | HirExpressionKind::SortKeys { .. }
         | HirExpressionKind::ShapedCompare(_)
         | HirExpressionKind::ShapedConversion(_)
         | HirExpressionKind::PointConstruct { .. }

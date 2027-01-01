@@ -766,6 +766,11 @@ fn rewrite_template(
                         self.try_text(name);
                     }
                 }
+                HirExpressionKind::SortKeys { keys, .. } => {
+                    for key in keys {
+                        self.try_text(&mut key.name);
+                    }
+                }
                 HirExpressionKind::Empty
                 | HirExpressionKind::Binary(_, _, _)
                 | HirExpressionKind::ShapedCompare(_)

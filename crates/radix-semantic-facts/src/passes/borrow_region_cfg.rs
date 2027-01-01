@@ -1490,6 +1490,12 @@ pub fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
         K::Sort {
             source, body: None, ..
         } => children.push(source),
+        K::SortKeys { source, range, .. } => {
+            children.push(source);
+            if let Some(range) = range {
+                children.push(&range.expr);
+            }
+        }
         _ => {}
     }
     children

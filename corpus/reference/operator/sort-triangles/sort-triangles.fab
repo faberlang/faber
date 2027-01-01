@@ -1,0 +1,47 @@
++++ toml
+embed = true
+term = "▲"
+explains = ["▲", "▼", "△", "▽"]
+kind = "operator"
+grammar = ["sort_expr", "sort_key_list", "sort_key", "sort_triangle", "sort_range_clause"]
+productions = ["sort_triangle", "sort_key"]
+category = "sort"
+canonical = true
+summary = "Postfix triangle sort keys controlling direction and missing-value placement."
+syntax = "sort from <source> by [<key> ▲|▼|△|▽, ...] [range|exclusive|inclusive <expr>]"
+aliases = ["triangle sort", "sort key direction"]
+related = ["ordinata", "↑", "↓"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ latex explain
+\subsection*{Model}
+Postfix triangle glyphs declare order direction and missing-value placement
+independently on each sort key in \texttt{sort from <source> by [<key> <triangle>, ...]}:
+\begin{itemize}
+  \item \texttt{▲} (\texttt{U+25B2}): ascending, absent values last.
+  \item \texttt{▼} (\texttt{U+25BC}): descending, absent values last.
+  \item \texttt{△} (\texttt{U+25B3}): ascending, absent values first.
+  \item \texttt{▽} (\texttt{U+25BD}): descending, absent values first.
+\end{itemize}
+Optional trailing observation ranges (\texttt{range start ‥ end},
+\texttt{exclusive n}, \texttt{inclusive n}) follow the key list and restrict
+zero-based positions after sorting. Arrows \texttt{↑} and \texttt{↓} remain
+statement-only increment and decrement operators.
+
++++ faber
+class Book {
+    mut signed year
+    mut string title
+    mut signed id
+    mut signed ∪ none price
+}
+
+fn ordered_books(list<Book> books) → list<Book> {
+    let list<Book> page ← sort from books by [year ▼, title ▲, id ▲] range 20 ‥ 40
+    let list<Book> first ← sort from books by [price △] exclusive 20
+    let list<Book> last ← sort from books by [price ▽] inclusive 19
+    return page
+}

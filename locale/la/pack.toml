@@ -240,6 +240,7 @@ singula = "singula"
 ordinata = "ordinata"
 ascendens = "ascendens"
 descendens = "descendens"
+secundum = "secundum"
 # Bisect bound policy (`.biseca<via superior>`).
 inferior = "inferior"
 superior = "superior"
@@ -8944,6 +8945,34 @@ help = "utere exponente superscribo minore aut `.power(n)` cum valore computato 
 [diagnostics.E2064]
 message = "appartinentia inversa `{glyph}` nondum effecta est"
 help = "rescribe per appartinentiam directam (`∈` aut `∉`) donec semantica continentiae inversae effecta sit"
+
+[diagnostics.E2065]
+message = "intervallum observationis claves ordinis sequi debet, non `{ex}` praecedere"
+help = "scribe `{ordinata} {ex} fons {secundum} [clavis ▲] {ab} initium ‥ finis` (aut `{ante}` / `{usque}` in fine)"
+
+[diagnostics.E2066]
+message = "clavis ordinis `{key}` signum trianguli directionis requirit"
+help = "appone `▲` (ascendens, absentia postremo), `▼` (descendens, absentia postremo), `△` (ascendens, absentia primo), aut `▽` (descendens, absentia primo)"
+
+[diagnostics.E2067]
+message = "clavis ordinis `{key}` plus quam unum signum directionis indicat"
+help = "retine unum tantum signum trianguli (`▲`, `▼`, `△`, aut `▽`) in quaque clave ordinis"
+
+[diagnostics.E2068]
+message = "clavis ordinis ignota `{key}` in typo fontis"
+help = "utere axe nominato aut membro legibili in elementis fontis praesente"
+
+[diagnostics.E2069]
+message = "clavis ordinis ambigua `{key}` in typo fontis"
+help = "discerne typum fontis ut `{key}` ad unum axem aut membrum resolvatur"
+
+[diagnostics.E2070]
+message = "intervallum observationis finale invalidum in expressione ordinata"
+help = "utere `{ab} initium ‥ finis` cum finibus integris, aut `{ante}` / `{usque}` cum fine integro finito"
+
+[diagnostics.E2071]
+message = "index clavium ordinis vacuus esse non potest"
+help = "praebe saltem unam clavem cum signo trianguli directionis, sicut `[annus ▼]`"
 
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"

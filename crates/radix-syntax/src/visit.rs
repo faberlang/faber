@@ -39,9 +39,10 @@ use super::ast::{
     GenericParamDefault, GradientExpr, Ident, IfBody, ImportKind, IndexExpr, LiftExtent, MapExpr,
     MemberExpr, NonNullExpr, NonNullKind, ObjectExpr, ObjectKey, OptionalChainExpr,
     OptionalChainKind, Pattern, PatternBind, Program, RangeBoundExpr, RangeExpr, ReduceExpr,
-    RouteExpr, ScanExpr, ShapeExpr, ShapedConversionExpr, SortExpr, SpaceAxis, SpaceConstraint,
-    SpaceDecl, SpaceExpr, SpaceExprKind, SpaceMethod, Stmt, StmtKind, TernaryExpr, TupleExpr,
-    TypeCheckExpr, TypeExpr, TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr, VariantExpr,
+    RouteExpr, ScanExpr, ShapeExpr, ShapedConversionExpr, SortExpr, SortKeysExpr, SpaceAxis,
+    SpaceConstraint, SpaceDecl, SpaceExpr, SpaceExprKind, SpaceMethod, Stmt, StmtKind, TernaryExpr,
+    TupleExpr, TypeCheckExpr, TypeExpr, TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr,
+    VariantExpr,
 };
 
 /// Largest zero-based guarded entry depth accepted by the walkers.
@@ -706,6 +707,7 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
         ExprKind::Scan(scan) => walk_scan_expr(visitor, scan),
         ExprKind::Map(map) => visitor.visit_map_expr(map),
         ExprKind::Sort(sort) => walk_sort_expr(visitor, sort),
+        ExprKind::SortKeys(sort) => walk_sort_keys_expr(visitor, sort),
         // Leaf payloads: spans, interned symbols, and literal values carry no
         // child syntax. `Empty`, `KeywordLiteral`, and `Self_` do carry
         // authored spellings, but those denote a user binding only when
@@ -1023,6 +1025,18 @@ fn walk_sort_expr<V: Visitor>(visitor: &mut V, sort: &SortExpr) {
     }
     if let Some(body) = &sort.body {
         visitor.visit_block(body);
+    }
+}
+
+/// Source, triangle key identifiers, optional trailing observation range. Helper of [`walk_expr`].
+#[inline(never)]
+fn walk_sort_keys_expr<V: Visitor>(visitor: &mut V, sort: &SortKeysExpr) {
+    visitor.visit_expr(&sort.source);
+    for key in &sort.keys {
+        visitor.visit_ident(&key.key);
+    }
+    if let Some(range) = &sort.range {
+        visitor.visit_expr(&range.expr);
     }
 }
 

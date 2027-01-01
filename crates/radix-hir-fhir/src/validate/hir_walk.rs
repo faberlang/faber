@@ -1018,6 +1018,23 @@ pub(super) fn validate_expr(
                 validate_block(body, checks)?;
             }
         }
+        HirExpressionKind::SortKeys {
+            source,
+            keys,
+            range,
+            ..
+        } => {
+            validate_expr(source, checks)?;
+            for key in keys {
+                checks.check_symbol(key.name)?;
+                if let Some(ty) = key.ty {
+                    checks.check_type(ty)?;
+                }
+            }
+            if let Some(range) = range {
+                validate_expr(&range.expr, checks)?;
+            }
+        }
         HirExpressionKind::ShapedConversion(conversion) => {
             checks.check_type(conversion.target_element)?;
             for param in &conversion.params {

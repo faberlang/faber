@@ -313,6 +313,7 @@ pub(super) fn resolve_expr(
         ExprKind::Scan(scan) => resolve_scan_expr(resolver, interner, scan, errors),
         ExprKind::Map(map) => resolve_map_expr(resolver, interner, map, errors),
         ExprKind::Sort(sort) => resolve_sort_expr(resolver, interner, sort, errors),
+        ExprKind::SortKeys(sort) => resolve_sort_keys_expr(resolver, interner, sort, errors),
         ExprKind::Yield(cede) => resolve_expr(resolver, interner, &cede.expr, errors),
         ExprKind::Array(array) => resolve_array_expr(resolver, interner, array, errors),
         ExprKind::Object(object) => resolve_object_expr(resolver, interner, object, errors),
@@ -792,6 +793,20 @@ fn resolve_sort_expr(
         resolve_block(resolver, interner, body, errors);
     }
     resolver.exit_scope();
+}
+
+/// Resolve a keyed sort expression's source and optional trailing range expression.
+/// Key identifiers are projections on the source element type and are checked in typecheck.
+fn resolve_sort_keys_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    sort: &radix_syntax::SortKeysExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    resolve_expr(resolver, interner, &sort.source, errors);
+    if let Some(range) = &sort.range {
+        resolve_expr(resolver, interner, &range.expr, errors);
+    }
 }
 
 /// Resolve array literal expressions and spreads.

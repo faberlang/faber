@@ -126,9 +126,9 @@ fn find_flags_mut(v: &mut Sexp) -> Option<&mut Vec<Sexp>> {
 
 #[test]
 fn hir_function_is_arena_roundtrips_at_current_schema() {
-    assert_eq!(SCHEMA_VERSION, 182);
-    // Mapping, Relation, Apply, Binder, and Contains/NotContains variants are checked separately.
-    assert_eq!(wire_shape_hash(), 27_405_319_432_013_268);
+    assert_eq!(SCHEMA_VERSION, 183);
+    // Mapping, Relation, Apply, Binder, Contains/NotContains, and SortKeys variants are checked separately.
+    assert_eq!(wire_shape_hash(), 5_237_544_957_430_797_510);
 
     for is_arena in [false, true] {
         let artifact = sample_artifact(is_arena);
@@ -169,12 +169,12 @@ fn hir_function_is_arena_roundtrips_at_current_schema() {
     ));
 
     let mut old = sample_artifact(false);
-    old.schema_version = 181;
+    old.schema_version = 182;
     let old_bytes = encode_sexp(&old).expect("encode old schema");
     assert!(matches!(
         decode_sexp(&old_bytes),
         Err(HirArtifactError::UnsupportedSchemaVersion {
-            found: 181,
+            found: 182,
             expected,
         }) if expected == SCHEMA_VERSION
     ));

@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-# HIR reader supporting canonical format 1 and legacy schema 182;
+# HIR reader supporting canonical format 1 and legacy schema 183;
 # implementation lives in the nested modules.
 import from "faber:hir/envelope"
 import from "faber:hir/types"

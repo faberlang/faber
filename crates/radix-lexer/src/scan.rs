@@ -524,6 +524,10 @@ impl<'a> Lexer<'a> {
             '⌈' => TokenKind::CeilOpen,
             '⌉' => TokenKind::CeilClose,
             '↓' => TokenKind::PostDec,
+            '▲' => TokenKind::TriangleUpFilled,
+            '▼' => TokenKind::TriangleDownFilled,
+            '△' => TokenKind::TriangleUpHollow,
+            '▽' => TokenKind::TriangleDownHollow,
             '∷' => TokenKind::Verte,
 
             // Glyph products (tensor-glyphs family); single-codepoint scans.
