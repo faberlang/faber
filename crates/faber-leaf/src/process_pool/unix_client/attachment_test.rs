@@ -40,3 +40,48 @@ fn retired_attachment_cannot_consume_or_subscribe_to_replacement() {
     );
     assert_eq!(fresh.drain(10).unwrap(), vec![Reply::Int(9)]);
 }
+
+#[test]
+fn blocked_waiters_finish_empty_across_reset_and_leave_new_events() {
+    use std::time::Duration;
+    let (cmd_sender, _receiver) = wake_channel::<PoolCmd>().unwrap();
+    let events = Arc::new((Mutex::new(EventQueue::new()), Condvar::new()));
+    let client = Arc::new(PoolClient {
+        cmd_sender,
+        events: Arc::clone(&events),
+    });
+    let (attached_tx, attached_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let mut handles = Vec::new();
+    for timeout in [-1, 5000] {
+        let client = Arc::clone(&client);
+        let attached_tx = attached_tx.clone();
+        let done_tx = done_tx.clone();
+        handles.push(std::thread::spawn(move || {
+            let result = client.next_events_attached(timeout, 16, || attached_tx.send(()).unwrap());
+            done_tx.send(result).unwrap();
+        }));
+    }
+    let attached = (0..2).all(|_| attached_rx.recv_timeout(Duration::from_secs(2)).is_ok());
+    let mut wakes = WakeBatch::new();
+    {
+        let mut queue = events.0.lock().unwrap();
+        queue.close_and_reset_readiness(&mut wakes);
+        queue.push(Reply::Int(42), 0);
+        events.1.notify_all();
+    }
+    wakes.flush();
+    assert!(attached, "waiters failed to attach");
+    for _ in 0..2 {
+        assert!(
+            done_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("waiter stalled")
+                .is_empty()
+        );
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    assert_eq!(events.0.lock().unwrap().pop_batch(16), vec![Reply::Int(42)]);
+}

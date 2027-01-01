@@ -84,12 +84,22 @@ mod unix_client {
         }
 
         fn next_events(&self, timeout_ms: i64, max_batch: usize) -> Vec<Reply> {
+            self.next_events_attached(timeout_ms, max_batch, || {})
+        }
+
+        fn next_events_attached(
+            &self,
+            timeout_ms: i64,
+            max_batch: usize,
+            attached: impl FnOnce(),
+        ) -> Vec<Reply> {
             let (lock, cvar) = &*self.events;
             let mut guard = match lock.lock() {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
             };
             let generation = guard.generation();
+            attached();
             if guard.is_empty() && timeout_ms != 0 {
                 if timeout_ms < 0 {
                     while guard.is_empty() && guard.generation() == generation {
