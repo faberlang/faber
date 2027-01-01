@@ -102,8 +102,28 @@ pub fn shortest_paths<'a>(
 
 /// Maximum number of advertised network endpoints in one LSA.
 pub const MAX_LSA_ENDPOINTS: usize = 16;
+/// Maximum byte length of an opaque machine-name record trailer in one LSA.
+pub const MAX_LSA_NAMES_RECORD: usize = 4096;
 const MAX_ENDPOINT_LEN: usize = 512;
 const ENDPOINT_TRAILER: &[u8] = b"EP\x01";
+const NAMES_TRAILER: &[u8] = b"NM\x01";
+
+/// Extended Link-State Advertisement payload carrying an optional opaque names record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtendedLsaData {
+    pub base: LsaData,
+    pub names_record: Option<Vec<u8>>,
+}
+
+/// Extended Database Description summary entry tracking endpoint and names presence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtendedDbdEntry {
+    pub origin: u16,
+    pub incarnation: u64,
+    pub seq: u64,
+    pub has_endpoints: bool,
+    pub has_names: bool,
+}
 
 /// Validate a dialable mesh endpoint without resolving its host.
 pub fn valid_mesh_endpoint(endpoint: &str) -> bool {
@@ -249,6 +269,50 @@ pub fn encode_lsa(
     out
 }
 
+fn append_endpoint_trailer(out: &mut Vec<u8>, endpoints: &[String]) -> Option<()> {
+    if endpoints.len() > MAX_LSA_ENDPOINTS || !endpoints.iter().all(|e| valid_mesh_endpoint(e)) {
+        return None;
+    }
+    if !endpoints.is_empty() {
+        out.extend_from_slice(ENDPOINT_TRAILER);
+        out.push(u8::try_from(endpoints.len()).ok()?);
+        for endpoint in endpoints {
+            out.extend_from_slice(&u16::try_from(endpoint.len()).ok()?.to_le_bytes());
+            out.extend_from_slice(endpoint.as_bytes());
+        }
+    }
+    Some(())
+}
+
+fn append_names_trailer(out: &mut Vec<u8>, names_record: Option<&[u8]>) -> Option<()> {
+    if let Some(record) = names_record {
+        if record.is_empty() || record.len() > MAX_LSA_NAMES_RECORD {
+            return None;
+        }
+        out.extend_from_slice(NAMES_TRAILER);
+        out.extend_from_slice(&u16::try_from(record.len()).ok()?.to_le_bytes());
+        out.extend_from_slice(record);
+    }
+    Some(())
+}
+
+fn encode_extended_parts(
+    base: &LsaData,
+    endpoints: &[String],
+    names_record: Option<&[u8]>,
+) -> Option<Vec<u8>> {
+    let mut out = encode_lsa(
+        base.origin,
+        base.incarnation,
+        base.seq,
+        &base.neighbors,
+        &base.routes,
+    );
+    append_endpoint_trailer(&mut out, endpoints)?;
+    append_names_trailer(&mut out, names_record)?;
+    Some(out)
+}
+
 /// Encode an LSA with an optional versioned endpoint trailer.
 /// The trailer is `EP`, version 1, a u8 count, then u16-length-prefixed UTF-8 endpoints.
 pub fn encode_lsa_with_endpoints(
@@ -259,63 +323,51 @@ pub fn encode_lsa_with_endpoints(
     routes: &[String],
     endpoints: &[String],
 ) -> Option<Vec<u8>> {
-    if endpoints.len() > MAX_LSA_ENDPOINTS || !endpoints.iter().all(|e| valid_mesh_endpoint(e)) {
-        return None;
-    }
     let mut out = encode_lsa(origin, incarnation, seq, neighbors, routes);
-    if !endpoints.is_empty() {
-        out.extend_from_slice(ENDPOINT_TRAILER);
-        out.push(u8::try_from(endpoints.len()).ok()?);
-        for endpoint in endpoints {
-            out.extend_from_slice(&u16::try_from(endpoint.len()).ok()?.to_le_bytes());
-            out.extend_from_slice(endpoint.as_bytes());
-        }
-    }
+    append_endpoint_trailer(&mut out, endpoints)?;
     Some(out)
 }
 
-/// Decode a compact Link-State Advertisement payload.
-pub fn decode_lsa(bytes: &[u8]) -> Option<LsaData> {
-    let mut pos = 0;
-    let origin = read_u16(bytes, &mut pos)?;
-    let incarnation = read_u64(bytes, &mut pos)?;
-    let seq = read_u64(bytes, &mut pos)?;
-    let nbr_count = usize::from(read_u16(bytes, &mut pos)?);
+/// Encode an extended LSA with optional `EP\x01` and `NM\x01` trailers.
+pub fn encode_extended_lsa(lsa: &ExtendedLsaData) -> Option<Vec<u8>> {
+    encode_extended_parts(&lsa.base, &lsa.base.endpoints, lsa.names_record.as_deref())
+}
+
+/// Project an extended LSA to wire bytes according to neighbor capability flags.
+pub fn project_extended_lsa(
+    lsa: &ExtendedLsaData,
+    include_endpoints: bool,
+    include_names: bool,
+) -> Option<Vec<u8>> {
+    let endpoints = if include_endpoints {
+        lsa.base.endpoints.as_slice()
+    } else {
+        &[]
+    };
+    let names_record = if include_names {
+        lsa.names_record.as_deref()
+    } else {
+        None
+    };
+    encode_extended_parts(&lsa.base, endpoints, names_record)
+}
+
+fn decode_lsa_base(bytes: &[u8], pos: &mut usize) -> Option<LsaData> {
+    let origin = read_u16(bytes, pos)?;
+    let incarnation = read_u64(bytes, pos)?;
+    let seq = read_u64(bytes, pos)?;
+    let nbr_count = usize::from(read_u16(bytes, pos)?);
     let mut neighbors = Vec::with_capacity(nbr_count.min(1024));
     for _ in 0..nbr_count {
-        neighbors.push(read_u16(bytes, &mut pos)?);
+        neighbors.push(read_u16(bytes, pos)?);
     }
-    let route_count = usize::from(read_u16(bytes, &mut pos)?);
+    let route_count = usize::from(read_u16(bytes, pos)?);
     let mut routes = Vec::with_capacity(route_count.min(256));
     for _ in 0..route_count {
-        let rlen = usize::from(read_u16(bytes, &mut pos)?);
-        let raw = read_slice(bytes, &mut pos, rlen)?;
+        let rlen = usize::from(read_u16(bytes, pos)?);
+        let raw = read_slice(bytes, pos, rlen)?;
         let text = std::str::from_utf8(raw).ok()?.to_owned();
         routes.push(text);
-    }
-    let mut endpoints = Vec::new();
-    if pos != bytes.len() {
-        if read_slice(bytes, &mut pos, ENDPOINT_TRAILER.len())? != ENDPOINT_TRAILER {
-            return None;
-        }
-        let count = usize::from(*read_slice(bytes, &mut pos, 1)?.first()?);
-        if count == 0 || count > MAX_LSA_ENDPOINTS {
-            return None;
-        }
-        for _ in 0..count {
-            let len = usize::from(read_u16(bytes, &mut pos)?);
-            if len > MAX_ENDPOINT_LEN {
-                return None;
-            }
-            let endpoint = std::str::from_utf8(read_slice(bytes, &mut pos, len)?).ok()?;
-            if !valid_mesh_endpoint(endpoint) {
-                return None;
-            }
-            endpoints.push(endpoint.to_owned());
-        }
-    }
-    if pos != bytes.len() {
-        return None;
     }
     Some(LsaData {
         origin,
@@ -323,8 +375,161 @@ pub fn decode_lsa(bytes: &[u8]) -> Option<LsaData> {
         seq,
         neighbors,
         routes,
-        endpoints,
+        endpoints: Vec::new(),
     })
+}
+
+fn decode_endpoint_trailer(bytes: &[u8], pos: &mut usize) -> Option<Vec<String>> {
+    if read_slice(bytes, pos, ENDPOINT_TRAILER.len())? != ENDPOINT_TRAILER {
+        return None;
+    }
+    let count = usize::from(*read_slice(bytes, pos, 1)?.first()?);
+    if count == 0 || count > MAX_LSA_ENDPOINTS {
+        return None;
+    }
+    let mut endpoints = Vec::with_capacity(count);
+    for _ in 0..count {
+        let len = usize::from(read_u16(bytes, pos)?);
+        if len > MAX_ENDPOINT_LEN {
+            return None;
+        }
+        let endpoint = std::str::from_utf8(read_slice(bytes, pos, len)?).ok()?;
+        if !valid_mesh_endpoint(endpoint) {
+            return None;
+        }
+        endpoints.push(endpoint.to_owned());
+    }
+    Some(endpoints)
+}
+
+fn decode_names_trailer(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
+    if read_slice(bytes, pos, NAMES_TRAILER.len())? != NAMES_TRAILER {
+        return None;
+    }
+    let len = usize::from(read_u16(bytes, pos)?);
+    if len == 0 || len > MAX_LSA_NAMES_RECORD {
+        return None;
+    }
+    Some(read_slice(bytes, pos, len)?.to_vec())
+}
+
+/// Decode a compact Link-State Advertisement payload.
+pub fn decode_lsa(bytes: &[u8]) -> Option<LsaData> {
+    let mut pos = 0;
+    let mut lsa = decode_lsa_base(bytes, &mut pos)?;
+    if pos != bytes.len() {
+        lsa.endpoints = decode_endpoint_trailer(bytes, &mut pos)?;
+    }
+    if pos != bytes.len() {
+        return None;
+    }
+    Some(lsa)
+}
+
+/// Decode an extended Link-State Advertisement payload with optional `EP\x01` and `NM\x01` trailers.
+pub fn decode_extended_lsa(bytes: &[u8]) -> Option<ExtendedLsaData> {
+    let mut pos = 0;
+    let mut base = decode_lsa_base(bytes, &mut pos)?;
+    if bytes.get(pos..)?.starts_with(ENDPOINT_TRAILER) {
+        base.endpoints = decode_endpoint_trailer(bytes, &mut pos)?;
+    }
+    let names_record = if pos == bytes.len() {
+        None
+    } else {
+        Some(decode_names_trailer(bytes, &mut pos)?)
+    };
+    if pos != bytes.len() {
+        return None;
+    }
+    Some(ExtendedLsaData { base, names_record })
+}
+
+fn merge_optional<T: PartialEq + Clone>(
+    previous: Option<&T>,
+    incoming: Option<&T>,
+) -> Option<(Option<T>, bool)> {
+    match (previous, incoming) {
+        (None, None) => Some((None, false)),
+        (None, Some(inc)) => Some((Some(inc.clone()), true)),
+        (Some(prev), None) => Some((Some(prev.clone()), false)),
+        (Some(prev), Some(inc)) if prev == inc => Some((Some(prev.clone()), false)),
+        (Some(_), Some(_)) => None,
+    }
+}
+
+/// Merge an incoming extended LSA with a previously stored extended LSA for the same origin.
+///
+/// Returns `Some(merged)` only when the advertisement advances `(incarnation, seq)` or enriches
+/// previously absent optional fields (`endpoints` or `names_record`) at equal version without
+/// conflicting with existing topology, routes, or optional records.
+pub fn merge_extended_lsa(
+    previous: &ExtendedLsaData,
+    incoming: &ExtendedLsaData,
+) -> Option<ExtendedLsaData> {
+    if previous.base.origin != incoming.base.origin {
+        return None;
+    }
+    let prev_ver = (previous.base.incarnation, previous.base.seq);
+    let inc_ver = (incoming.base.incarnation, incoming.base.seq);
+    match inc_ver.cmp(&prev_ver) {
+        std::cmp::Ordering::Greater => Some(incoming.clone()),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Equal => {
+            if previous.base.neighbors != incoming.base.neighbors
+                || previous.base.routes != incoming.base.routes
+            {
+                return None;
+            }
+            let prev_ep = (!previous.base.endpoints.is_empty()).then_some(&previous.base.endpoints);
+            let inc_ep = (!incoming.base.endpoints.is_empty()).then_some(&incoming.base.endpoints);
+            let (merged_ep, ep_changed) = merge_optional(prev_ep, inc_ep)?;
+            let (merged_nm, nm_changed) = merge_optional(
+                previous.names_record.as_ref(),
+                incoming.names_record.as_ref(),
+            )?;
+            if !ep_changed && !nm_changed {
+                return None;
+            }
+            Some(ExtendedLsaData {
+                base: LsaData {
+                    origin: previous.base.origin,
+                    incarnation: previous.base.incarnation,
+                    seq: previous.base.seq,
+                    neighbors: previous.base.neighbors.clone(),
+                    routes: previous.base.routes.clone(),
+                    endpoints: merged_ep.unwrap_or_default(),
+                },
+                names_record: merged_nm,
+            })
+        }
+    }
+}
+
+/// Whether an incoming extended LSA should be accepted over a previously stored one.
+pub fn should_accept_extended_lsa(previous: &ExtendedLsaData, incoming: &ExtendedLsaData) -> bool {
+    merge_extended_lsa(previous, incoming).is_some()
+}
+
+/// Whether a peer whose DBD summary reports `remote` needs `local` given its capabilities.
+pub fn peer_needs_extended_lsa(
+    local: &ExtendedLsaData,
+    remote: Option<ExtendedDbdEntry>,
+    peer_endpoints: bool,
+    peer_names: bool,
+) -> bool {
+    let Some(r) = remote else {
+        return true;
+    };
+    let local_ver = (local.base.incarnation, local.base.seq);
+    let remote_ver = (r.incarnation, r.seq);
+    if local_ver > remote_ver {
+        return true;
+    }
+    if local_ver == remote_ver {
+        return (peer_endpoints && !local.base.endpoints.is_empty() && !r.has_endpoints)
+            || (peer_names && local.names_record.is_some() && !r.has_names);
+    }
+    false
 }
 
 /// Encode a compact OSPF Database Description (DBD) summary:
@@ -359,6 +564,45 @@ pub fn decode_dbd_summary(bytes: &[u8]) -> Option<Vec<(u16, u64, u64)>> {
     Some(out)
 }
 
+fn append_dbd_bitmap<T>(out: &mut Vec<u8>, tag: &[u8], entries: &[T], flag: impl Fn(&T) -> bool) {
+    out.extend_from_slice(tag);
+    for chunk in entries.chunks(8) {
+        let bitmap = chunk
+            .iter()
+            .enumerate()
+            .fold(0u8, |bits, (i, entry)| bits | (u8::from(flag(entry)) << i));
+        out.push(bitmap);
+    }
+}
+
+fn validate_dbd_bitmap(bitmap: &[u8], count: usize) -> Option<()> {
+    if bitmap.len() != count.div_ceil(8) {
+        return None;
+    }
+    let remainder = count % 8;
+    if remainder != 0 && *bitmap.last()? >> remainder != 0 {
+        return None;
+    }
+    Some(())
+}
+
+fn decode_dbd_bitmap_trailer<'a>(
+    trailer: &mut &'a [u8],
+    tag: &[u8],
+    count: usize,
+) -> Option<&'a [u8]> {
+    let rest = trailer.strip_prefix(tag)?;
+    let bitmap_len = count.div_ceil(8);
+    let bitmap = rest.get(..bitmap_len)?;
+    validate_dbd_bitmap(bitmap, count)?;
+    *trailer = rest.get(bitmap_len..)?;
+    Some(bitmap)
+}
+
+fn bitmap_bit(bitmap: Option<&[u8]>, index: usize) -> bool {
+    bitmap.is_some_and(|bits| bits[index / 8] & (1 << (index % 8)) != 0)
+}
+
 /// Encode a DBD summary with an optional endpoint-knowledge bitmap.
 /// Like the legacy encoder, at most `u16::MAX` entries are encoded. A trailer
 /// consists of `EP`, version 1, and one bit per entry, least significant first.
@@ -367,14 +611,7 @@ pub fn encode_endpoint_dbd(entries: &[(u16, u64, u64, bool)]) -> Vec<u8> {
     let summary: Vec<_> = entries.iter().map(|&(o, i, s, _)| (o, i, s)).collect();
     let mut out = encode_dbd_summary(&summary);
     if entries.iter().any(|entry| entry.3) {
-        out.extend_from_slice(ENDPOINT_TRAILER);
-        for chunk in entries.chunks(8) {
-            let bitmap = chunk
-                .iter()
-                .enumerate()
-                .fold(0u8, |bits, (i, entry)| bits | (u8::from(entry.3) << i));
-            out.push(bitmap);
-        }
+        append_dbd_bitmap(&mut out, ENDPOINT_TRAILER, entries, |entry| entry.3);
     }
     out
 }
@@ -390,22 +627,90 @@ pub fn decode_endpoint_dbd(bytes: &[u8]) -> Option<Vec<(u16, u64, u64, bool)>> {
         None
     } else {
         let bitmap = trailer.strip_prefix(ENDPOINT_TRAILER)?;
-        if bitmap.len() != count.div_ceil(8) {
-            return None;
-        }
-        let remainder = count % 8;
-        if remainder != 0 && bitmap.last()? >> remainder != 0 {
-            return None;
-        }
+        validate_dbd_bitmap(bitmap, count)?;
         Some(bitmap)
     };
     Some(
         summary
             .into_iter()
             .enumerate()
-            .map(|(index, (o, i, s))| {
-                let known = bitmap.is_some_and(|bits| bits[index / 8] & (1 << (index % 8)) != 0);
-                (o, i, s, known)
+            .map(|(index, (o, i, s))| (o, i, s, bitmap_bit(bitmap, index)))
+            .collect(),
+    )
+}
+
+/// Encode an extended DBD summary with optional `EP\x01` and `NM\x01` presence bitmaps.
+pub fn encode_extended_dbd(entries: &[ExtendedDbdEntry]) -> Vec<u8> {
+    project_extended_dbd(entries, true, true)
+}
+
+/// Project an extended DBD summary to wire bytes according to neighbor capability flags.
+pub fn project_extended_dbd(
+    entries: &[ExtendedDbdEntry],
+    include_endpoints: bool,
+    include_names: bool,
+) -> Vec<u8> {
+    let entries = &entries[..entries.len().min(usize::from(u16::MAX))];
+    let count = u16::try_from(entries.len()).unwrap_or(u16::MAX);
+    let mut out = Vec::with_capacity(2 + usize::from(count) * 18);
+    out.extend_from_slice(&count.to_le_bytes());
+    for entry in entries {
+        out.extend_from_slice(&entry.origin.to_le_bytes());
+        out.extend_from_slice(&entry.incarnation.to_le_bytes());
+        out.extend_from_slice(&entry.seq.to_le_bytes());
+    }
+    if include_endpoints && entries.iter().any(|entry| entry.has_endpoints) {
+        append_dbd_bitmap(&mut out, ENDPOINT_TRAILER, entries, |entry| {
+            entry.has_endpoints
+        });
+    }
+    if include_names && entries.iter().any(|entry| entry.has_names) {
+        append_dbd_bitmap(&mut out, NAMES_TRAILER, entries, |entry| entry.has_names);
+    }
+    out
+}
+
+/// Decode a legacy, endpoint-aware, or names-capable DBD summary, rejecting malformed trailers.
+pub fn decode_extended_dbd(bytes: &[u8]) -> Option<Vec<ExtendedDbdEntry>> {
+    let mut pos = 0;
+    let count = usize::from(read_u16(bytes, &mut pos)?);
+    let summary_len = 2usize.checked_add(count.checked_mul(18)?)?;
+    let summary = decode_dbd_summary(bytes.get(..summary_len)?)?;
+    let mut trailer = bytes.get(summary_len..)?;
+    if count == 0 {
+        return trailer.is_empty().then(Vec::new);
+    }
+    let ep_bitmap = if trailer.starts_with(ENDPOINT_TRAILER) {
+        Some(decode_dbd_bitmap_trailer(
+            &mut trailer,
+            ENDPOINT_TRAILER,
+            count,
+        )?)
+    } else {
+        None
+    };
+    let nm_bitmap = if trailer.starts_with(NAMES_TRAILER) {
+        Some(decode_dbd_bitmap_trailer(
+            &mut trailer,
+            NAMES_TRAILER,
+            count,
+        )?)
+    } else {
+        None
+    };
+    if !trailer.is_empty() {
+        return None;
+    }
+    Some(
+        summary
+            .into_iter()
+            .enumerate()
+            .map(|(index, (origin, incarnation, seq))| ExtendedDbdEntry {
+                origin,
+                incarnation,
+                seq,
+                has_endpoints: bitmap_bit(ep_bitmap, index),
+                has_names: bitmap_bit(nm_bitmap, index),
             })
             .collect(),
     )
