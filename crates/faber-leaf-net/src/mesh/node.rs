@@ -2,11 +2,12 @@
 
 use super::names::delivery::{internal_delivery_route, is_reserved_internal_delivery_route};
 use super::names::publish::LocalNameState;
+use super::ssh::SshPolicyTable;
 use super::types::{
-    BestRoute, CALL_TTL, DesiredPeer, FIRST_CONN_TOKEN, InboundReq, LocalLoopbackStream, LsaEntry,
-    NodeCmd, NodeConn, NodeConnRole, NodeEventQueue, NodeHandle, NodeStats, OutboundCall,
-    OutboundReplySink, OutboundStream, SplicePeer, StreamTarget, TOKEN_LISTENER, TOKEN_WAKE,
-    push_node_event,
+    BestRoute, CALL_TTL, ConnProvenance, DesiredPeer, FIRST_CONN_TOKEN, InboundReq,
+    LocalLoopbackStream, LsaEntry, NodeCmd, NodeConn, NodeConnRole, NodeEventQueue, NodeHandle,
+    NodeStats, OutboundCall, OutboundReplySink, OutboundStream, SplicePeer, StreamTarget,
+    TOKEN_LISTENER, TOKEN_WAKE, push_node_event,
 };
 use crate::channel::tls::{TlsClientBundle, TlsServerBundle};
 use crate::channel::transport::{ResolvedEndpoint, TransportListener};
@@ -98,6 +99,7 @@ pub(super) struct NodeState {
     pub(super) peer_to_conn: HashMap<u16, u64>,
     pub(super) pending_dials: HashSet<u16>,
     pub(super) desired_peers: HashMap<u16, DesiredPeer>,
+    pub(super) ssh_policies: SshPolicyTable,
 
     pub(super) local_routes: HashMap<String, u64>,
     pub(super) local_routes_sorted: Vec<String>,
@@ -256,6 +258,7 @@ impl NodeState {
             peer_to_conn: HashMap::new(),
             pending_dials: HashSet::new(),
             desired_peers: HashMap::new(),
+            ssh_policies: SshPolicyTable::new(),
             local_routes,
             local_routes_sorted,
             local_endpoints: Vec::new(),
@@ -300,6 +303,15 @@ impl NodeState {
         self.names
             .is_enabled()
             .then(|| internal_delivery_route(self.my_id, self.my_incarnation))
+    }
+
+    pub(in crate::mesh) fn is_hello_authorized(
+        &self,
+        peer_id: u16,
+        provenance: ConnProvenance,
+    ) -> bool {
+        self.ssh_policies
+            .validate_hello_provenance(peer_id, provenance)
     }
 
     pub(super) fn register_conn(&mut self, mut conn: NodeConn) -> u64 {

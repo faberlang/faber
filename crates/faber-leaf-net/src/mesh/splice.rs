@@ -8,7 +8,8 @@ use super::names::delivery::{
 };
 use super::node::{NodeState, PeerAdmission};
 use super::types::{
-    INITIAL_STREAM_WINDOW, InboundReq, NodeConnRole, SplicePeer, WirePacket, push_node_event,
+    ConnProvenance, INITIAL_STREAM_WINDOW, InboundReq, NodeConnRole, SplicePeer, WirePacket,
+    push_node_event,
 };
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, decode_value};
 
@@ -94,7 +95,17 @@ impl NodeState {
             return;
         };
         let peer_id = hello.peer_id;
-        if self.peer_admission == PeerAdmission::DesiredOnly
+        let Some(provenance) = self.conns.get(&cid).map(|c| c.provenance) else {
+            return;
+        };
+        if matches!(provenance, ConnProvenance::SshDial { .. })
+            || !self.is_hello_authorized(peer_id, provenance)
+        {
+            self.drop_conn(cid);
+            return;
+        }
+        if provenance == ConnProvenance::Ordinary
+            && self.peer_admission == PeerAdmission::DesiredOnly
             && !self.desired_peers.contains_key(&peer_id)
         {
             self.drop_conn(cid);
@@ -135,6 +146,15 @@ impl NodeState {
             return;
         };
         if hello.peer_id != peer_id {
+            self.drop_conn(cid);
+            return;
+        }
+        let Some(provenance) = self.conns.get(&cid).map(|c| c.provenance) else {
+            return;
+        };
+        if matches!(provenance, ConnProvenance::SshIngress { .. })
+            || !self.is_hello_authorized(peer_id, provenance)
+        {
             self.drop_conn(cid);
             return;
         }
