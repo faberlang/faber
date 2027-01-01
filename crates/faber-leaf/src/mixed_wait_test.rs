@@ -271,6 +271,32 @@ fn mixed_wait_multiplexes_channel_mesh_process_and_external_wake_without_leaks()
         let stopped_source = owner
             .register_mesh(stopped_node, MeshReadinessFilter::General, 1)
             .unwrap();
+        if cycle == 0 {
+            // Put the wait in its disarmed, surfaced state before stopping the
+            // node. The one-event cap leaves the shutdown item for a later turn.
+            let _ = leaf(
+                "mesh:open",
+                &[Arg::Int(stopped_node), Arg::Str("@coord/ping".into())],
+            );
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut surfaced = false;
+            let mut pre_ready = Vec::new();
+            while !surfaced && Instant::now() < deadline {
+                match owner.wait_into(Some(deadline), 4, &mut pre_ready).unwrap() {
+                    WaitStatus::Ready(_) => {
+                        surfaced = pre_ready.iter().any(|item| item.source == stopped_source);
+                        for item in &pre_ready {
+                            if item.source != stopped_source && item.source != wake_src {
+                                let _ = owner.drain_source(item.source).unwrap();
+                                let _ = owner.finish_source_turn(item.source).unwrap();
+                            }
+                        }
+                    }
+                    WaitStatus::TimedOut | WaitStatus::Closed => break,
+                }
+            }
+            assert!(surfaced, "mesh source did not surface before stop");
+        }
         assert_eq!(
             leaf("mesh:stop_node", &[Arg::Int(stopped_node)]),
             Reply::Bool(true)
