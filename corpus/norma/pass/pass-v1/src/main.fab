@@ -1,0 +1,88 @@
++++ toml
+locale = "en"
+
++++ faber
+# Smoke and regression coverage for the `faber:pass/*` Protocol v1 modules
+# (`cli` and `protocol`).
+
+import from "faber:console"
+import from "faber:hir/envelope"
+import from "faber:json" let json_codec
+import from "faber:pass/cli"
+import from "faber:pass/protocol" let proto
+import from "faber:value"
+
+fn minimal_hir_body(signed schema, string shape) → string {
+    return ("(artifact (header § §) "(schema, shape) + «(source "abc123" "test.fab") (interner "x") (type-table (next-index-var 0) (unspecified-shape ~nil) (authored-bits 0) (authored-page-width ~f) (indices) (types (primitive signed))) (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items) (block (statements) ~nil (span 0 0) (discipline ~false ~false ~false) ~nil ~nil) (annotations) ~nil ~false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit ~nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) ~nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) ~nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering ~nil) (ordering-bindings) (closing ~nil) (sinking ~nil) (sinking-bindings)) (kernel-eligibility) (display-tokens "true" "false" "none" "tuple") ~nil (deprecations (module ~nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))»).replace("~", "#")
+}
+
+fn parse_err(list<string> args) → string {
+    do {
+        let _ ? ← cli.parse_args(args)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn check_cli() → void {
+    assert cli.usage_text("faber-pass-identity").contains("faber-pass-identity")
+    let cli.CliOptions caps ← cli.parse_args(["capabilities"]) ⊥ cli.CliOptions {}
+    assert caps.command ≡ "capabilities"
+
+    let cli.CliOptions xform ← cli.parse_args(["transform", "-o", "out.hir", "-"]) ⊥ cli.CliOptions {}
+    assert xform.command ≡ "transform"
+    assert cli.uses_stdin(xform)
+    assert ¬ cli.uses_stdout(xform)
+    assert parse_err(["emit"]) ≢ ""
+}
+
+fn check_protocol() → void {
+    assert proto.valid_pass_name("identity")
+    assert ¬ proto.valid_pass_name("bad/name")
+    assert proto.valid_shape_hash("0")
+    assert proto.valid_shape_hash(envelope.shape_hash())
+    assert ¬ proto.valid_shape_hash("01")
+
+    let envelope.Limits limits ← proto.default_hir_limits()
+    assert limits.sections ≡ 64
+
+    let proto.PassHirContract contract ← proto.current_hir_contract()
+    let proto.PassCapabilities caps ← proto.PassCapabilities { name ← "identity", description ← "Reference identity pass", supports_package ← false, deterministic ← true, cacheable ← true, input ← contract, output ← contract }
+    let map<string, value> caps_map ← proto.capabilities_to_map(caps) ⊥ empty
+    assert caps_map.has("role")
+    let string caps_wire ← proto.capabilities_json(caps) ⊥ ""
+    let json ∪ none parsed ← json_codec.parse(caps_wire) ⊥ null
+    assert parsed ≢ null
+    let json doc ↤ parsed
+    let value root ↤ doc
+    assert value.get(root, "protocol_version") ↦ signed ⊥ -1 ≡ 1
+    assert value.get(root, "role") ↦ string ⊥ "" ≡ "pass"
+    assert value.get(root, "name") ↦ string ⊥ "" ≡ "identity"
+
+    let _ refusal ← proto.make_pass_refusal("identity", "schema", "unsupported_hir_schema", "hir-header", "bad schema")
+    assert refusal.target ≡ "identity"
+
+    let string body ← minimal_hir_body(envelope.schema_version(), envelope.shape_hash())
+    let string framed ← "+++ sexp hir\n§\n"(body)
+
+    do {
+        proto.validate_unit_framing_text(framed)
+        let proto.ValidatedHirUnit unit ← proto.validate_hir_unit_bytes(framed ↦ list<b8>)
+        assert unit.section.tier ≡ "hir"
+    }
+    catch err {
+        let _ ? ← err
+        assert false
+    }
+}
+
+main {
+    check_cli()
+    check_protocol()
+    console.out ⇇ "ok\n"
+}
+
++++ text stdout
+ok
