@@ -432,14 +432,24 @@ fn remap_callee_function_ids(
 }
 
 /// Remap function constants only; place/temp/value operands retain their contents.
-///
-/// Unlike uniform shifting, this helper does not walk place projections.
+/// Remap function constants inside an operand, including index projections on places.
 fn remap_operand_function_ids(
     operand: &mut MirOperand,
     remap: &HashMap<MirFunctionId, MirFunctionId>,
 ) {
-    if let MirOperand::Constant(constant) = operand {
-        remap_constant_function_ids(constant, remap);
+    match operand {
+        MirOperand::Constant(constant) => remap_constant_function_ids(constant, remap),
+        MirOperand::Place(place) => remap_place_function_ids(place, remap),
+        MirOperand::Temp(_) | MirOperand::Value(_) => {}
+    }
+}
+
+/// Remap function constants embedded in place index projections.
+fn remap_place_function_ids(place: &mut MirPlace, remap: &HashMap<MirFunctionId, MirFunctionId>) {
+    for projection in &mut place.projections {
+        if let MirProjection::Index(operand) | MirProjection::ProvenIndex(operand) = projection {
+            remap_operand_function_ids(operand, remap);
+        }
     }
 }
 
@@ -534,22 +544,33 @@ fn remap_switch_case_function_ids(
     remap_constant_function_ids(&mut case.value, remap);
 }
 
-/// Remap handled function references in computation/call/constructor inputs and edge callbacks.
-///
-/// Statement destinations are not traversed; their local storage identities do not compact.
+/// Remap handled function references in statement places, inputs, callbacks, and term bodies.
 fn remap_statement_function_ids(
     statement: &mut MirStatement,
     remap: &HashMap<MirFunctionId, MirFunctionId>,
 ) {
     match &mut statement.kind {
-        MirStatementKind::Assign { value, .. } => remap_value_function_ids(value, remap),
-        MirStatementKind::Call { callee, args, .. } => {
+        MirStatementKind::Assign { place, value } => {
+            remap_place_function_ids(place, remap);
+            remap_value_function_ids(value, remap);
+        }
+        MirStatementKind::Call {
+            destination,
+            callee,
+            args,
+        } => {
+            if let Some(destination) = destination {
+                remap_place_function_ids(destination, remap);
+            }
             remap_callee_function_ids(callee, remap);
             for arg in args {
                 remap_operand_function_ids(arg, remap);
             }
         }
-        MirStatementKind::RuntimeCall { call, .. } => {
+        MirStatementKind::RuntimeCall { destination, call } => {
+            if let Some(destination) = destination {
+                remap_place_function_ids(destination, remap);
+            }
             for arg in &mut call.args {
                 remap_operand_function_ids(arg, remap);
             }
@@ -567,6 +588,11 @@ fn remap_statement_function_ids(
                     remap_function_id(transform, remap);
                 }
             }
+            if let MirIntrinsic::ThreadReduce(reduce_op) = &mut call.intrinsic {
+                for stmt in &mut reduce_op.term_body {
+                    remap_statement_function_ids(stmt, remap);
+                }
+            }
             // Conversion-owned fallbacks live outside `args` and are scanned as observable
             // dependencies, so they must compact with every other handled reference.
             if let MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
@@ -580,15 +606,17 @@ fn remap_statement_function_ids(
                 }
             }
         }
-        MirStatementKind::Construct { aggregate, .. } => {
+        MirStatementKind::Construct {
+            destination,
+            aggregate,
+        } => {
+            remap_place_function_ids(destination, remap);
             remap_aggregate_function_ids(aggregate, remap);
         }
     }
 }
 
-/// Remap function constants and callees in return, call, branch, and switch inputs.
-///
-/// CFG targets and try-call destination places remain unchanged.
+/// Remap function constants and callees in return, call, branch, switch, and place inputs.
 fn remap_terminator_function_ids(
     terminator: &mut MirTerminator,
     remap: &HashMap<MirFunctionId, MirFunctionId>,
@@ -597,11 +625,21 @@ fn remap_terminator_function_ids(
         MirTerminatorKind::Return(Some(operand)) | MirTerminatorKind::ReturnError(operand) => {
             remap_operand_function_ids(operand, remap);
         }
-        MirTerminatorKind::TryCall { callee, args, .. } => {
+        MirTerminatorKind::TryCall {
+            destination,
+            callee,
+            args,
+            error_place,
+            ..
+        } => {
+            if let Some(destination) = destination {
+                remap_place_function_ids(destination, remap);
+            }
             remap_callee_function_ids(callee, remap);
             for arg in args {
                 remap_operand_function_ids(arg, remap);
             }
+            remap_place_function_ids(error_place, remap);
         }
         MirTerminatorKind::Branch { condition, .. } => remap_operand_function_ids(condition, remap),
         MirTerminatorKind::Switch { value, cases, .. } => {
@@ -745,19 +783,30 @@ pub(super) fn scan_mir_function_body_references(function: &MirFunction) -> MirRe
     scan
 }
 
-/// Collect references in statement values/arguments/aggregates and static edge-policy callbacks.
-///
-/// Destination places are not inspected by this scan.
+/// Collect references in statement places, values, arguments, aggregates, intrinsics, and term bodies.
 fn scan_statement_references(statement: &MirStatement, scan: &mut MirReferenceScan) {
     match &statement.kind {
-        MirStatementKind::Assign { value, .. } => scan_value_references(value, scan),
-        MirStatementKind::Call { callee, args, .. } => {
+        MirStatementKind::Assign { place, value } => {
+            scan_place_references(place, scan);
+            scan_value_references(value, scan);
+        }
+        MirStatementKind::Call {
+            destination,
+            callee,
+            args,
+        } => {
+            if let Some(destination) = destination {
+                scan_place_references(destination, scan);
+            }
             scan_callee_references(callee, scan);
             for arg in args {
                 scan_operand_references(arg, scan);
             }
         }
-        MirStatementKind::RuntimeCall { call, .. } => {
+        MirStatementKind::RuntimeCall { destination, call } => {
+            if let Some(destination) = destination {
+                scan_place_references(destination, scan);
+            }
             for arg in &call.args {
                 scan_operand_references(arg, scan);
             }
@@ -786,26 +835,46 @@ fn scan_statement_references(statement: &MirStatement, scan: &mut MirReferenceSc
                 scan.functions.push(*remap);
                 scan.functions.extend(*transform);
             }
+            if let MirIntrinsic::CursorStream(stream) = &call.intrinsic {
+                scan.definitions.push(stream.callee);
+            }
+            if let MirIntrinsic::ThreadReduce(reduce_op) = &call.intrinsic {
+                for stmt in &reduce_op.term_body {
+                    scan_statement_references(stmt, scan);
+                }
+            }
         }
-        MirStatementKind::Construct { aggregate, .. } => {
+        MirStatementKind::Construct {
+            destination,
+            aggregate,
+        } => {
+            scan_place_references(destination, scan);
             scan_aggregate_references(aggregate, scan);
         }
     }
 }
 
-/// Collect references in return/call/branch/switch inputs, not control-flow targets.
-///
-/// Try-call destination and error places are not inspected.
+/// Collect references in return/call/branch/switch inputs and try-call places, not CFG targets.
 fn scan_terminator_references(terminator: &MirTerminator, scan: &mut MirReferenceScan) {
     match &terminator.kind {
         MirTerminatorKind::Return(Some(operand)) | MirTerminatorKind::ReturnError(operand) => {
             scan_operand_references(operand, scan);
         }
-        MirTerminatorKind::TryCall { callee, args, .. } => {
+        MirTerminatorKind::TryCall {
+            destination,
+            callee,
+            args,
+            error_place,
+            ..
+        } => {
+            if let Some(destination) = destination {
+                scan_place_references(destination, scan);
+            }
             scan_callee_references(callee, scan);
             for arg in args {
                 scan_operand_references(arg, scan);
             }
+            scan_place_references(error_place, scan);
         }
         MirTerminatorKind::Branch { condition, .. } => {
             scan_operand_references(condition, scan);

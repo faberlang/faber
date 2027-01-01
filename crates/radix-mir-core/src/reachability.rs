@@ -63,21 +63,17 @@
 //! Existing target/phase passes still perform their own walks; this module does
 //! not alter emission and documents the exact differences against each traversal:
 //!
-//! 1. **Package MIR pruning (`crates/radix-program/src/mir/lower_library_prune.rs`)**:
+//! 1. **Package MIR pruning (`crates/radix-program-mir/src/lower_library_prune.rs`)**:
 //!    Package pruning seeds cross-library fixpoints by `DefId` across unmerged
 //!    libraries, scans extracted generic `templates`, and follows sidecar
 //!    `MirCarriedRange::step` and `MirDeviceFunctionMetadataMap::prelaunch`
-//!    edges. It also follows `Switch` case constants. Conversely, its custom
-//!    statement and terminator scanner omits `MirIntrinsic::CursorStream`,
-//!    `MirIntrinsic::ThreadReduce::term_body` statements, and
-//!    statement/try-call destination-place (and `error_place`) index projections.
-//!    Conversion recovery and struct-default operands are observable effects, so
-//!    that scanner reads them too. On a single resolved `MirProgram`,
+//!    edges. It also follows `Switch` case constants, conversion recovery and
+//!    struct-default operands, `MirIntrinsic::CursorStream` producers,
+//!    `MirIntrinsic::ThreadReduce::term_body` statements, and destination/error
+//!    place index projections. On a single resolved `MirProgram`,
 //!    [`program_reachability`] uses [`crate::visit::MirVisitor`] plus
-//!    `ThreadReduce::term_body`, so it conservatively retains `CursorStream`
-//!    producers, `ThreadReduce::term_body` edges, and destination/error-place
-//!    index projections, while omitting out-of-program template and sidecar
-//!    metadata.
+//!    `ThreadReduce::term_body`, matching those body edges while omitting
+//!    out-of-program template and sidecar metadata.
 //! 2. **CLIF entry traversal (`crates/radix-mir-clif/src/capability.rs`)**:
 //!    `reachable_from_entries_with_device` retains only the **last**
 //!    `MirFunctionId` per `DefId` in `sources`, skips `MirCallee::Closure` and
