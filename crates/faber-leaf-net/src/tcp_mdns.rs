@@ -17,6 +17,8 @@ mod tests;
 pub mod browse;
 #[path = "tcp_mdns/host.rs"]
 pub mod host;
+#[path = "tcp_mdns/iface.rs"]
+pub mod iface;
 #[path = "tcp_mdns/publish.rs"]
 pub mod publish;
 
