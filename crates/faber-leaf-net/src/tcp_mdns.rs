@@ -13,6 +13,9 @@
 #[path = "tcp_mdns_test.rs"]
 mod tests;
 
+#[path = "tcp_mdns/host.rs"]
+pub mod host;
+
 use crate::error::{LeafError, LeafErrorKind};
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, VecDeque};
@@ -29,6 +32,31 @@ pub type DnsServiceRef = *mut c_void;
 pub type DnsServiceErrorType = i32;
 /// `DNSServiceFlags` bitmask from `dns_sd.h`.
 pub type DnsServiceFlags = u32;
+/// `DNSServiceQueryRecordReply` callback signature from `dns_sd.h`.
+pub type DnsServiceQueryRecordReply = unsafe extern "C" fn(
+    sd_ref: DnsServiceRef,
+    flags: DnsServiceFlags,
+    interface_index: u32,
+    error_code: DnsServiceErrorType,
+    fullname: *const std::os::raw::c_char,
+    rrtype: u16,
+    rrclass: u16,
+    rdlen: u16,
+    rdata: *const c_void,
+    ttl: u32,
+    context: *mut c_void,
+);
+
+/// `kDNSServiceFlagsMoreComing`
+pub const K_DNS_SERVICE_FLAGS_MORE_COMING: DnsServiceFlags = 0x1;
+/// `kDNSServiceFlagsAdd`
+pub const K_DNS_SERVICE_FLAGS_ADD: DnsServiceFlags = 0x2;
+/// `kDNSServiceType_A`
+pub const K_DNS_SERVICE_TYPE_A: u16 = 1;
+/// `kDNSServiceType_AAAA`
+pub const K_DNS_SERVICE_TYPE_AAAA: u16 = 28;
+/// `kDNSServiceClass_IN`
+pub const K_DNS_SERVICE_CLASS_IN: u16 = 1;
 
 /// Platform socket descriptor returned by `DNSServiceRefSockFD`.
 #[cfg(unix)]
@@ -65,6 +93,8 @@ pub const K_DNS_SERVICE_ERR_NAME_CONFLICT: DnsServiceErrorType = -65_548;
 pub const K_DNS_SERVICE_ERR_INVALID: DnsServiceErrorType = -65_549;
 /// `kDNSServiceErr_BadInterfaceIndex`
 pub const K_DNS_SERVICE_ERR_BAD_INTERFACE_INDEX: DnsServiceErrorType = -65_552;
+/// `kDNSServiceErr_NoSuchRecord`
+pub const K_DNS_SERVICE_ERR_NO_SUCH_RECORD: DnsServiceErrorType = -65_554;
 /// `kDNSServiceErr_ServiceNotRunning`
 pub const K_DNS_SERVICE_ERR_SERVICE_NOT_RUNNING: DnsServiceErrorType = -65_563;
 /// `kDNSServiceErr_Timeout`
@@ -118,7 +148,9 @@ pub fn map_dns_sd_error(route: &'static str, code: DnsServiceErrorType) -> LeafE
         | K_DNS_SERVICE_ERR_BAD_FLAGS
         | K_DNS_SERVICE_ERR_INVALID
         | K_DNS_SERVICE_ERR_BAD_INTERFACE_INDEX => LeafErrorKind::InvalidArgument,
-        K_DNS_SERVICE_ERR_NO_SUCH_NAME => LeafErrorKind::NotFound,
+        K_DNS_SERVICE_ERR_NO_SUCH_NAME | K_DNS_SERVICE_ERR_NO_SUCH_RECORD => {
+            LeafErrorKind::NotFound
+        }
         K_DNS_SERVICE_ERR_SERVICE_NOT_RUNNING
         | K_DNS_SERVICE_ERR_UNSUPPORTED
         | K_DNS_SERVICE_ERR_NOT_INITIALIZED => LeafErrorKind::Unavailable,
@@ -152,6 +184,23 @@ unsafe impl Send for RawServiceRef {}
 
 /// Injectable provider boundary over the `dns_sd.h` lifecycle primitives.
 pub trait DnsSdProvider: Send + Sync {
+    /// Open a `DNSServiceQueryRecord` query on `interface_index` for `(fullname, rrtype, rrclass)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeafError`] when the daemon rejects the query or returns a null handle.
+    #[allow(clippy::too_many_arguments)]
+    fn query_record(
+        &self,
+        route: &'static str,
+        interface_index: u32,
+        fullname: &CStr,
+        rrtype: u16,
+        rrclass: u16,
+        callback: DnsServiceQueryRecordReply,
+        context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError>;
+
     /// Return the underlying socket descriptor for `sd_ref` without taking ownership.
     ///
     /// # Errors
@@ -173,6 +222,17 @@ pub trait DnsSdProvider: Send + Sync {
 /// Resolved `dns_sd.h` function pointers for system and test dynamic providers.
 #[derive(Clone, Copy)]
 pub struct DnsSdApiTable {
+    /// `DNSServiceQueryRecord`
+    pub query_record: unsafe extern "C" fn(
+        sd_ref: *mut DnsServiceRef,
+        flags: DnsServiceFlags,
+        interface_index: u32,
+        fullname: *const std::os::raw::c_char,
+        rrtype: u16,
+        rrclass: u16,
+        callback: DnsServiceQueryRecordReply,
+        context: *mut c_void,
+    ) -> DnsServiceErrorType,
     /// `DNSServiceRefSockFD`
     pub sock_fd: unsafe extern "C" fn(DnsServiceRef) -> c_int,
     /// `DNSServiceProcessResult`
@@ -188,6 +248,42 @@ unsafe impl Send for DnsSdApiTable {}
 unsafe impl Sync for DnsSdApiTable {}
 
 impl DnsSdProvider for DnsSdApiTable {
+    fn query_record(
+        &self,
+        route: &'static str,
+        interface_index: u32,
+        fullname: &CStr,
+        rrtype: u16,
+        rrclass: u16,
+        callback: DnsServiceQueryRecordReply,
+        context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError> {
+        let mut sd_ref: DnsServiceRef = std::ptr::null_mut();
+        // SAFETY: `sd_ref` is a valid out-pointer, `fullname` is NUL-terminated for the call,
+        // and `callback` / `context` remain valid for synchronous and `process_result` calls
+        // until `deallocate` completes.
+        let err = unsafe {
+            (self.query_record)(
+                &raw mut sd_ref,
+                0,
+                interface_index,
+                fullname.as_ptr(),
+                rrtype,
+                rrclass,
+                callback,
+                context,
+            )
+        };
+        if err != K_DNS_SERVICE_ERR_NO_ERROR {
+            if let Some(raw) = RawServiceRef::new(sd_ref) {
+                self.deallocate(raw);
+            }
+            return Err(map_dns_sd_error(route, err));
+        }
+        RawServiceRef::new(sd_ref)
+            .ok_or_else(|| LeafError::unavailable(route, "DNSServiceQueryRecord returned null ref"))
+    }
+
     fn sock_fd(&self, route: &'static str, sd_ref: &RawServiceRef) -> Result<ServiceFd, LeafError> {
         // SAFETY: `sd_ref` is a live single-owner `DNSServiceRef` for the duration of this call.
         let fd = unsafe { (self.sock_fd)(sd_ref.as_ptr()) };
@@ -226,9 +322,9 @@ impl DnsSdProvider for DnsSdApiTable {
 ///
 /// # Safety
 ///
-/// Any non-null pointer returned by `lookup` for `"DNSServiceRefSockFD"`,
-/// `"DNSServiceProcessResult"`, or `"DNSServiceRefDeallocate"` must match the exact `dns_sd.h`
-/// C ABI function signature and remain valid for the process lifetime.
+/// Any non-null pointer returned by `lookup` for `"DNSServiceQueryRecord"`,
+/// `"DNSServiceRefSockFD"`, `"DNSServiceProcessResult"`, or `"DNSServiceRefDeallocate"` must match
+/// the exact `dns_sd.h` C ABI function signature and remain valid for the process lifetime.
 pub unsafe fn resolve_dns_sd_table<F>(
     route: &'static str,
     mut lookup: F,
@@ -236,6 +332,11 @@ pub unsafe fn resolve_dns_sd_table<F>(
 where
     F: FnMut(&'static CStr) -> Option<*const c_void>,
 {
+    let query_ptr = lookup(c"DNSServiceQueryRecord")
+        .filter(|ptr| !ptr.is_null())
+        .ok_or_else(|| {
+            LeafError::unavailable(route, "missing dns_sd symbol DNSServiceQueryRecord")
+        })?;
     let sock_ptr = lookup(c"DNSServiceRefSockFD")
         .filter(|ptr| !ptr.is_null())
         .ok_or_else(|| {
@@ -255,6 +356,19 @@ where
     // SAFETY: Caller guarantees each resolved symbol pointer matches the `dns_sd.h` C ABI.
     unsafe {
         Ok(DnsSdApiTable {
+            query_record: std::mem::transmute::<
+                *const c_void,
+                unsafe extern "C" fn(
+                    *mut DnsServiceRef,
+                    DnsServiceFlags,
+                    u32,
+                    *const std::os::raw::c_char,
+                    u16,
+                    u16,
+                    DnsServiceQueryRecordReply,
+                    *mut c_void,
+                ) -> DnsServiceErrorType,
+            >(query_ptr),
             sock_fd: std::mem::transmute::<
                 *const c_void,
                 unsafe extern "C" fn(DnsServiceRef) -> c_int,
@@ -272,12 +386,25 @@ where
 
 #[cfg(target_os = "macos")]
 mod platform_provider {
-    use super::{DnsSdApiTable, DnsSdProvider, DnsServiceErrorType, DnsServiceRef};
+    use super::{
+        DnsSdApiTable, DnsSdProvider, DnsServiceErrorType, DnsServiceFlags,
+        DnsServiceQueryRecordReply, DnsServiceRef,
+    };
     use crate::error::LeafError;
-    use std::os::raw::c_int;
+    use std::os::raw::{c_char, c_int, c_void};
     use std::sync::Arc;
 
     unsafe extern "C" {
+        fn DNSServiceQueryRecord(
+            sd_ref: *mut DnsServiceRef,
+            flags: DnsServiceFlags,
+            interface_index: u32,
+            fullname: *const c_char,
+            rrtype: u16,
+            rrclass: u16,
+            callback: DnsServiceQueryRecordReply,
+            context: *mut c_void,
+        ) -> DnsServiceErrorType;
         fn DNSServiceRefSockFD(sd_ref: DnsServiceRef) -> c_int;
         fn DNSServiceProcessResult(sd_ref: DnsServiceRef) -> DnsServiceErrorType;
         fn DNSServiceRefDeallocate(sd_ref: DnsServiceRef);
@@ -285,6 +412,7 @@ mod platform_provider {
 
     pub(super) fn load_system(_route: &'static str) -> Result<Arc<dyn DnsSdProvider>, LeafError> {
         Ok(Arc::new(DnsSdApiTable {
+            query_record: DNSServiceQueryRecord,
             sock_fd: DNSServiceRefSockFD,
             process_result: DNSServiceProcessResult,
             deallocate: DNSServiceRefDeallocate,
@@ -665,11 +793,49 @@ pub struct OwnedServiceRef {
 }
 
 impl OwnedServiceRef {
+    pub(crate) fn open_with_drop_hook<T, F>(
+        route: &'static str,
+        provider: Arc<dyn DnsSdProvider>,
+        capacity: usize,
+        on_drop: Option<Box<dyn FnOnce() + Send>>,
+        init: F,
+    ) -> Result<Self, LeafError>
+    where
+        T: Send + 'static,
+        F: FnOnce(*mut c_void) -> Result<RawServiceRef, LeafError>,
+    {
+        let mut cb_box = CallbackBox::<T>::new(route, capacity);
+        if let Some(hook) = on_drop {
+            cb_box = cb_box.with_on_drop(hook);
+        }
+        let (context_guard, raw_ctx) = OwnedContext::from_box(Box::new(cb_box));
+        let sd_ref = init(raw_ctx)?;
+        Ok(Self {
+            sd_ref: Some(sd_ref),
+            provider,
+            context: Some(context_guard),
+        })
+    }
+
+    pub(crate) fn sock_fd(&self, route: &'static str) -> Result<ServiceFd, LeafError> {
+        let Some(raw) = self.sd_ref.as_ref() else {
+            return Err(LeafError::closed(route, "mDNS handle closed"));
+        };
+        self.provider.sock_fd(route, raw)
+    }
+
+    pub(crate) fn process_result(&self, route: &'static str) -> Result<(), LeafError> {
+        let Some(raw) = self.sd_ref.as_ref() else {
+            return Err(LeafError::closed(route, "mDNS handle closed"));
+        };
+        self.provider.process_result(route, raw)
+    }
+
     fn raw_ref(&self) -> Option<&RawServiceRef> {
         self.sd_ref.as_ref()
     }
 
-    fn pop_ready<T: Send + 'static>(
+    pub(crate) fn pop_ready<T: Send + 'static>(
         &mut self,
         route: &'static str,
     ) -> Option<Result<T, LeafError>> {

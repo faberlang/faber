@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fault"
+
+import from "norma:net/mdns"
+
+# mdns-host: validation boundary for caelum:mdns_host (mdns.resolve_host).
+fn assert_invalid(fault.IoFault err) → void {
+    mut bool rejected ← false
+
+    match err {
+        case fault.InvalidArgument let ? then rejected ← true
+        default then assert false panic "expected fault.InvalidArgument"
+    }
+
+    assert rejected
+}
+
+fn expect_invalid(string host, signed interface_index, signed timeout_ms) → void {
+    mut bool failed ← false
+
+    do {
+        let list<mdns.HostAddress> ? ← mdns.resolve_host(host, interface_index, timeout_ms)
+        assert false panic "expected InvalidArgument rejection"
+    }
+    catch err {
+        assert_invalid(err)
+        failed ← true
+    }
+
+    assert failed
+}
+
+main {
+    let mdns.HostAddress sample ← mdns.HostAddress { host ← "printer.local.", interface_index ← 1, family ← "ipv4", address ← "127.0.0.1", bytes ← |7f 00 00 01|, ttl ← 60, scope_id ← 0 }
+    assert sample.host ≡ "printer.local."
+
+    for from ["builder", "worker-7", "example.com", "sub.host.local", ".local", "-bad.local", "bad..local"] let bad_host {
+        expect_invalid(bad_host, 1, 50)
+    }
+
+    expect_invalid("printer.local", 0, 50)
+    expect_invalid("printer.local", -1, 50)
+    expect_invalid("printer.local", 1, -5)
+
+    console.out ⇇ "§\n"("mdns-host-ok")
+}
+
++++ text stdout
+mdns-host-ok
