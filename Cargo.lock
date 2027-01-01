@@ -670,6 +670,7 @@ dependencies = [
  "faber-clif-std",
  "faber-corpus",
  "faber-device-cli",
+ "faber-emit-swift",
  "faber-emitter-protocol",
  "faber-host-clif",
  "faber-leaf",

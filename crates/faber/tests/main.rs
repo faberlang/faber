@@ -102,6 +102,8 @@ mod pass_emit;
 #[cfg(all(feature = "hir-fhir", feature = "run"))]
 mod pass_emit_package;
 #[cfg(all(feature = "hir-fhir", feature = "run"))]
+mod pass_order;
+#[cfg(all(feature = "hir-fhir", feature = "run"))]
 mod pass_wire_identity;
 mod phase_counts_test;
 mod portable_air_cli_test;

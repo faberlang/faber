@@ -1,0 +1,189 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pure-Faber HIR scalar-return double pass (`faber-pass-double`).
+#
+# Protocol v1 external HIR pass (`docs/design/hir-passes.md`): advertises
+# `capabilities` dynamically from `faber:hir/envelope`, validates single-unit
+# `+++ sexp hir` documents, and doubles the immediate scalar integer return
+# literal of `target` via `faber:pass/scalar_return`.
+
+import from "faber:console"
+import from "faber:pass/cli" let pass_cli
+import from "faber:pass/protocol" let pass_proto
+import from "faber:pass/scalar_return"
+import from "faber:process"
+
+const string BINARY_NAME = "faber-pass-double"
+const string PASS_NAME = "double"
+const string PASS_VERSION = "0.1.0"
+const string PASS_DESCRIPTION = "Pure-Faber HIR scalar-return double pass"
+const string TARGET_FUNCTION = "target"
+
+@ public
+fn double_capabilities() → pass_proto.PassCapabilities {
+    let pass_proto.PassHirContract contract ← pass_proto.current_hir_contract()
+    return pass_proto.PassCapabilities { name ← PASS_NAME, description ← PASS_DESCRIPTION, supports_package ← false, deterministic ← true, cacheable ← true, input ← contract, output ← contract }
+}
+
+@ public
+fn transform_unit_bytes(list<b8> raw) → list<b8> ⇥ pass_proto.PassRefusal {
+    return scalar_return.rewrite_scalar_return_int(raw, PASS_NAME, TARGET_FUNCTION, variant Double)
+}
+
+fn fail_and_exit(signed status, string category, string issue, string shape, string message) → void {
+    pass_proto.write_pass_refusal(PASS_NAME, category, issue, shape, message)
+    process.exit_process(status)
+}
+
+fn run_capabilities() → void {
+    do {
+        pass_proto.write_capabilities(double_capabilities())
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_SOFTWARE, "protocol", "capabilities_write_failed", "capabilities", err)
+    }
+}
+
+fn run_transform(pass_cli.CliOptions opts) → void {
+    mut list<b8> raw ← empty
+
+    do {
+        raw ← pass_cli.read_input_bytes(opts.input_path)
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_NO_INPUT, "io", "input_read_failed", "document", err)
+    }
+
+    mut list<b8> output ← empty
+
+    do {
+        output ← transform_unit_bytes(raw)
+    }
+    catch err {
+        pass_proto.write_refusal_record(PASS_NAME, err.refusal)
+        process.exit_process(err.status)
+    }
+
+    do {
+        pass_cli.write_output_bytes(opts.output_path, output)
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_CANT_CREATE, "io", "output_write_failed", "document", err)
+    }
+}
+
+main {
+    mut pass_cli.CliOptions opts ← pass_cli.CliOptions {}
+
+    do {
+        opts ← pass_cli.parse_args(process.argv())
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_USAGE, "cli", "invalid_cli_args", "argv", err)
+    }
+
+    switch opts.command {
+        case "capabilities" then run_capabilities()
+        case "help" then console.out ⇇ "§\n"(pass_cli.usage_text(BINARY_NAME))
+        case "version" then console.out ⇇ "§ §\n"(BINARY_NAME, PASS_VERSION)
+        case "transform" then run_transform(opts)
+        default then fail_and_exit(pass_proto.EXIT_USAGE, "cli", "unknown_command", "argv", "unknown command: §"(opts.command))
+    }
+}
+
++++ faber test
+import from "./main" let double_pass
+import from "faber:hir/envelope"
+import from "faber:json" let json_codec
+import from "faber:pass/protocol" let pass_proto
+import from "faber:value"
+
+fn fixture_hir(signed schema, string shape, string items_src) → string {
+    return ("(artifact (header § §) "(schema, shape) + «(source "abc123" "fixture.fab") (interner "target" "control" "3") (type-table (next-index-var 0) (unspecified-shape ~nil) (authored-bits 0) (authored-page-width ~f) (indices) (types (primitive signed) (primitive string) (primitive bool))) (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items§) (block (statements (statement 10 (span 60 80) (local-statement (local (def hir-synthetic 0) "control" 1 (expression 11 (span 76 79) 1 (literal (string "3"))) ~false ~false ~false ~nil none)))) ~nil (span 50 85) (discipline ~false ~false ~false) ~nil ~nil) (annotations) ~nil ~false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 85)) implicit ~nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) ~nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) ~nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering ~nil) (ordering-bindings) (closing ~nil) (sinking ~nil) (sinking-bindings)) (kernel-eligibility) (display-tokens "true" "false" "none" "tuple") ~nil (deprecations (module ~nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))»(items_src)).replace("~", "#")
+}
+
+fn fn_item(signed id, signed def_num, string name, signed ret_ty, string expr_payload) → string {
+    return («(item § (def user §) (annotations) (function "§" (type-params) (parameters) ~nil § ~nil (block (statements (statement § (span 10 20) (return (expression § (span 17 18) § §)))) ~nil (span 8 22) (discipline ~false ~false ~false) ~nil ~nil) sync-finite (flags ~false ~false ~false ~false ~false ~false ~false ~false ~false ~false) ~nil) (span 0 22))»(id, def_num, name, ret_ty, id + 1, id + 2, ret_ty, expr_payload)).replace("~", "#")
+}
+
+fn framed_pair(string target_val) → list<b8> {
+    let string items ← " " + fn_item(0, 0, "target", 0, "(literal (int §))"(target_val)) + " " + fn_item(3, 1, "control", 0, "(literal (int 3))")
+    let string body ← fixture_hir(envelope.schema_version(), envelope.shape_hash(), items)
+    return («+++ toml↵locale = "en"↵↵+++ sexp hir↵§↵»(body)) ↦ list<b8>
+}
+
+fn transform_outcome(list<b8> raw) → string {
+    do {
+        let list<b8> out ← double_pass.transform_unit_bytes(raw)
+        let string text ↤ out ⊥ ""
+        return "ok:" + text
+    }
+    catch err {
+        return "refused:§:§"(err.status, err.refusal.code)
+    }
+}
+
+describe "faber-pass-double capabilities" {
+    test "advertises v1 pass capabilities with live HIR schema and shape hash" {
+        let pass_proto.PassCapabilities caps ← double_pass.double_capabilities()
+        let string wire ← pass_proto.capabilities_json(caps) ⊥ ""
+        let json ∪ none parsed ← json_codec.parse(wire) ⊥ null
+        assert parsed ≢ null
+        let json doc ↤ parsed
+        let value root ↤ doc
+
+        assert value.get(root, "protocol_version") ↦ signed ⊥ -1 ≡ 1
+        assert value.get(root, "role") ↦ string ⊥ "" ≡ "pass"
+        assert value.get(root, "name") ↦ string ⊥ "" ≡ "double"
+        assert ¬ (value.get(root, "supports_package") ↦ bool ⊥ true)
+        assert value.get(root, "deterministic") ↦ bool ⊥ false
+        assert value.get(root, "cacheable") ↦ bool ⊥ false
+
+        let value input_obj ← value.get(root, "input")
+        assert value.get(input_obj, "tier") ↦ string ⊥ "" ≡ "hir"
+        assert value.get(input_obj, "schema_version") ↦ signed ⊥ -1 ≡ envelope.schema_version()
+        assert value.get(input_obj, "shape_hash") ↦ string ⊥ "" ≡ envelope.shape_hash()
+    }
+}
+
+describe "faber-pass-double transform" {
+    test "doubles designated function while preserving control function and string literal" {
+        let string res ← transform_outcome(framed_pair("3"))
+        assert res.starts_with("ok:")
+        let string out_text ← res.slice(3, res.length()) ⊥ ""
+        assert out_text.contains("(literal (int 6))")
+        assert out_text.contains("(literal (int 3))")
+        assert out_text.contains(«(literal (string "3"))»)
+    }
+
+    test "refuses missing declaration, wrong return type, and i64 overflow" {
+        let string missing_items ← " " + fn_item(0, 0, "control", 0, "(literal (int 3))")
+        let list<b8> missing_doc ← ("+++ sexp hir\n§\n"(fixture_hir(envelope.schema_version(), envelope.shape_hash(), missing_items))) ↦ list<b8>
+        assert transform_outcome(missing_doc) ≡ "refused:65:missing_target_function"
+
+        let string str_items ← " " + fn_item(0, 0, "target", 1, «(literal (string "3"))»)
+        let list<b8> str_doc ← ("+++ sexp hir\n§\n"(fixture_hir(envelope.schema_version(), envelope.shape_hash(), str_items))) ↦ list<b8>
+        assert transform_outcome(str_doc) ≡ "refused:65:incompatible_return_type"
+
+        let string bool_items ← " " + fn_item(0, 0, "target", 2, "(literal (bool #true))")
+        let list<b8> bool_doc ← ("+++ sexp hir\n§\n"(fixture_hir(envelope.schema_version(), envelope.shape_hash(), bool_items))) ↦ list<b8>
+        assert transform_outcome(bool_doc) ≡ "refused:65:incompatible_return_type"
+
+        assert transform_outcome(framed_pair("5000000000000000000")) ≡ "refused:65:integer_overflow"
+    }
+
+    test "refuses malformed, empty, wrong-schema, and wrong-shape inputs" {
+        let list<b8> empty_bytes ← empty
+        assert transform_outcome(empty_bytes) ≡ "refused:66:empty_input"
+        assert transform_outcome("+++ sexp hir\n(artifact (header\n" ↦ list<b8>) ≡ "refused:65:malformed_hir_artifact"
+
+        let string items ← " " + fn_item(0, 0, "target", 0, "(literal (int 3))")
+        let signed current ← envelope.schema_version()
+        let string stale ← fixture_hir(current - 1, envelope.shape_hash(), items)
+        let string bad_shape ← fixture_hir(current, "9999999999999999999", items)
+        assert transform_outcome(("+++ sexp hir\n§\n"(stale)) ↦ list<b8>) ≡ "refused:65:unsupported_hir_schema"
+        assert transform_outcome(("+++ sexp hir\n§\n"(bad_shape)) ↦ list<b8>) ≡ "refused:65:unsupported_hir_shape"
+    }
+}
