@@ -20,7 +20,7 @@ const SMALL_ORDINAL_BOUND: u128 = 1_u128 << 64;
 /// (`32 × 32 = 1024`) while refusing unaffordable dense scans before execution.
 pub(in crate::lower) const RELATION_PAIRS_SCAN_LIMIT: u128 = 4_096;
 
-enum MappingOutputs {
+pub(super) enum MappingOutputs {
     Exact(SpaceCount),
     AtLeastSmallBound,
 }
@@ -716,7 +716,7 @@ impl FunctionBuilder<'_> {
             .map(MirType::semantic)
     }
 
-    fn mapping_constant(&mut self, n: &SpaceCount, ty: MirType, span: Span) -> MirOperand {
+    pub(super) fn mapping_constant(&mut self, n: &SpaceCount, ty: MirType, span: Span) -> MirOperand {
         self.assign_temp(
             MirValueKind::Operand(MirOperand::Constant(inf_literal_constant(&n.to_string()))),
             ty,
@@ -733,7 +733,13 @@ impl FunctionBuilder<'_> {
         self.mapping_construct_tagged(0, ordinal, point_ty, span)
     }
 
-    fn mapping_construct_tagged(&mut self, tag: i64, payload: MirOperand, point_ty: MirType, span: Span) -> MirOperand {
+    pub(super) fn mapping_construct_tagged(
+        &mut self,
+        tag: i64,
+        payload: MirOperand,
+        point_ty: MirType,
+        span: Span,
+    ) -> MirOperand {
         self.construct_temp(
             MirAggregateKind::Point,
             MirAggregateFields::Ordered(vec![
@@ -793,7 +799,7 @@ impl FunctionBuilder<'_> {
         Some(self.mapping_construct_tagged(tag, payload, point_ty, expr.span))
     }
 
-    fn mapping_trap(&mut self, span: Span) {
+    pub(super) fn mapping_trap(&mut self, span: Span) {
         let never = MirType::semantic(self.types.primitive(Primitive::Never));
         self.append_stmt(MirStatement {
             kind: MirStatementKind::RuntimeCall {
@@ -893,7 +899,7 @@ impl FunctionBuilder<'_> {
     // Nonnegative ordinals below 2^64 are valid when the input is nonempty
     // and the output count is proven at least 2^64. Larger values may be valid,
     // but need the full radix and therefore receive an explicit budget refusal.
-    fn mapping_check_small_ordinal(&mut self, ordinal: MirOperand, span: Span) -> Option<()> {
+    pub(super) fn mapping_check_small_ordinal(&mut self, ordinal: MirOperand, span: Span) -> Option<()> {
         let inf = self.mapping_inf()?;
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
@@ -935,7 +941,7 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
-    fn mapping_small_digit(
+    pub(super) fn mapping_small_digit(
         &mut self,
         ordinal: MirOperand,
         key: MirOperand,
@@ -1197,7 +1203,7 @@ impl FunctionBuilder<'_> {
         Some((info, inputs, outputs))
     }
 
-    fn mapping_inverse_refusal(&mut self, span: Span) {
+    pub(super) fn mapping_inverse_refusal(&mut self, span: Span) {
         let never = MirType::semantic(self.types.primitive(Primitive::Never));
         self.append_stmt(MirStatement {
             kind: MirStatementKind::RuntimeCall {
@@ -1391,6 +1397,36 @@ impl FunctionBuilder<'_> {
             self.assign(MirPlace::local(digit), value, inf, span);
             self.terminate_current(MirTerminatorKind::Goto(step), span);
         }
+        let powered = self.fresh_block(span);
+        let powered_check = next;
+        self.switch_to(powered_check);
+        next = self.fresh_block(span);
+        let is_powered = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(tag.clone()),
+            MirOperand::Constant(MirConstant::Int(0)),
+            boolean,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_powered, then_block: powered, else_block: next },
+            span,
+        );
+        self.switch_to(powered);
+        self.lower_mapping_power_inverse_digit(
+            MirOperand::Place(tag),
+            MirOperand::Place(payload),
+            info,
+            &spec,
+            point_ty,
+            inputs,
+            outputs,
+            &key,
+            index,
+            digit,
+            step,
+            span,
+        )?;
         self.switch_to(next);
         self.mapping_trap(span);
         self.switch_to(step);
@@ -1405,7 +1441,7 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
-    fn mapping_inverse_identity_digit(
+    pub(super) fn mapping_inverse_identity_digit(
         &mut self,
         info: &SpaceMappingOperands,
         key: &MirPlace,
@@ -1733,13 +1769,32 @@ impl FunctionBuilder<'_> {
                 )?;
             }
         }
+        let powered = self.fresh_block(expr.span);
+        let powered_check = next;
+        self.switch_to(powered_check);
+        next = self.fresh_block(expr.span);
+        let is_powered = self.binary_temp(
+            MirBinOp::Lt,
+            tag.clone(),
+            MirOperand::Constant(MirConstant::Int(0)),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_powered, then_block: powered, else_block: next },
+            expr.span,
+        );
+        self.switch_to(powered);
+        self.lower_mapping_power_application(
+            tag, payload, &info, &inputs, &outputs, &key_place, key_ty, result, result_ty, done, expr.span,
+        )?;
         self.switch_to(next);
         self.mapping_trap(expr.span);
         self.switch_to(done);
         Some(MirOperand::Place(MirPlace::local(result)))
     }
 
-    fn mapping_result(
+    pub(super) fn mapping_result(
         &mut self,
         codomain: &radix_types::SpaceRef,
         ordinal: MirOperand,
@@ -1801,7 +1856,7 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
-    fn mapping_identity(
+    pub(super) fn mapping_identity(
         &mut self,
         domain: &radix_types::SpaceRef,
         codomain: &radix_types::SpaceRef,
@@ -1840,7 +1895,7 @@ impl FunctionBuilder<'_> {
         Some(self.construct_temp(MirAggregateKind::Point, MirAggregateFields::Ordered(fields), result_ty, span))
     }
 
-    fn mapping_digit(
+    pub(super) fn mapping_digit(
         &mut self,
         ordinal: MirOperand,
         key: MirOperand,

@@ -113,6 +113,7 @@ mod scan_device;
 pub mod space;
 mod space_dependent;
 mod space_mapping;
+mod space_mapping_power;
 mod space_query;
 mod space_sum;
 
@@ -663,6 +664,7 @@ pub fn lower_analyzed_unit(
         space_axis_duplicate_coordinate: interner.intern("space axis domain contains duplicate coordinate"),
         mapping_small_ordinal_budget: interner.intern("mapping ordinal: exceeds the 64-bit shortcut budget for an oversized output count"),
         mapping_inverse_budget: interner.intern("mapping ordinal: closure evaluation exceeds the 256 input/dense-position or 4096 result-bit budget, or uses an unsupported domain"),
+        mapping_power_exponent_budget: interner.intern("mapping power: exponent exceeds the 64-bit host budget"),
         rounding_hints: [
             interner.intern("floor"),
             interner.intern("ceil"),
@@ -1923,6 +1925,7 @@ struct DiagnosticSymbols {
     space_axis_duplicate_coordinate: Symbol,
     mapping_small_ordinal_budget: Symbol,
     mapping_inverse_budget: Symbol,
+    mapping_power_exponent_budget: Symbol,
     /// Pre-interned rounding hints `[floor, ceil, half_even, trunc]` for failable float rounding.
     rounding_hints: [Symbol; 4],
 }
@@ -1960,6 +1963,7 @@ impl DiagnosticSymbols {
             space_axis_duplicate_coordinate: Symbol(0),
             mapping_small_ordinal_budget: Symbol(0),
             mapping_inverse_budget: Symbol(0),
+            mapping_power_exponent_budget: Symbol(0),
             rounding_hints: [Symbol(0); 4],
         }
     }
