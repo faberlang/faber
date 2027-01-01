@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn target() → signed {
+    return 5
+}
+
+@ public
+fn base_control() → signed {
+    return 50
+}

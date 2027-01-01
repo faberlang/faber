@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./left"
+import from "./right"
+
+fn entry_control() → signed {
+    return 1
+}
+
+main {
+    let signed total ← left.left_val() + right.right_val() + entry_control()
+    assert total ≻ 0
+}

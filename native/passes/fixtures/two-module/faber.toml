@@ -1,0 +1,14 @@
+[package]
+name = "pass-fixture-two-module"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "en"
+
+[format]
+style = "common"

@@ -114,6 +114,17 @@ fn emitter_package_loads_each_hir_document_and_rejects_bad_sections() {
     );
     // Source identity paths are not module identities.
     assert!(crate::emitter_package::load_units(&package, |_| Ok(document("main.fab"))).is_ok());
+    assert!(
+        crate::emitter_package::load_units(&package, |_| {
+            let doc = document("main.fab");
+            Ok(doc.replacen(
+                "+++ sexp hir\n",
+                "+++ sexp hir sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n",
+                1,
+            ))
+        })
+        .is_ok()
+    );
     assert!(crate::emitter_package::load_units(&package, |_| Ok("+++ toml\n".into())).is_err());
     assert!(
         crate::emitter_package::load_units(&package, |_| Ok(format!(

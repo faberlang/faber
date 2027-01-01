@@ -1,0 +1,349 @@
++++ toml
+locale = "en"
+
++++ faber
+# Shared D2 package-mode HIR pass transport helpers (`faber:pass/package_transport`).
+#
+# Reads `<input-dir>/package.json` and every declared module HIR unit via
+# `faber:ir/package` and `faber:ir/package_fs` without modifying `<input-dir>`,
+# validates each unit via `faber:pass/protocol`, and writes `<output-dir>/package.json`
+# and all module documents cleanly with zero extra files, symlinks, or stdout noise.
+
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:ir/document"
+import from "faber:ir/package"
+import from "faber:ir/package_fs"
+import from "faber:pass/protocol" let pass_proto
+
+# =============================================================================
+# CONSTANTS
+# =============================================================================
+const signed MAX_MANIFEST_BYTES = 4194304
+const signed MAX_PACKAGE_MODULES = 4096
+const signed MAX_PACKAGE_EDGES = 65536
+
+# =============================================================================
+# TYPES
+# =============================================================================
+@ public
+class PackageModuleUnit {
+    let string source
+    let string unit_id
+    let string document_path
+    let list<b8> bytes
+}
+
+@ public
+class LoadedHirPackage {
+    let list<b8> manifest_bytes
+    let list<PackageModuleUnit> modules
+}
+
+# =============================================================================
+# INTERNAL HELPERS
+# =============================================================================
+fn make_refusal(signed status, string category, string issue, string shape, string message) → pass_proto.PassRefusal {
+    return pass_proto.PassRefusal { status ← status, refusal ← pass_proto.make_pass_refusal("", category, issue, shape, message) }
+}
+
+fn package_error_to_refusal(package.PackageError err) → pass_proto.PassRefusal {
+    match err {
+        case package.PackageError.Invalid let reason then return make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "invalid_package_manifest", "package.json", reason)
+        case package.PackageError.Version then return make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "unsupported_package_version", "package.json", "unsupported package.json version")
+        case package.PackageError.Duplicate let kind then return make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "duplicate_package_entry", "package.json", "duplicate package §"(kind))
+        case package.PackageError.MissingTarget let kind then return make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "missing_package_target", "package.json", "missing package §"(kind))
+        case package.PackageError.Path then return make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "unsafe_package_path", "package.json", "unsafe path in package.json")
+        case package.PackageError.Limit let resource then return make_refusal(pass_proto.EXIT_DATA_ERROR, "limits", "package_limit_exceeded", "package.json", "package limit exceeded: §"(resource))
+    }
+}
+
+fn io_fault_to_refusal(fault.IoFault err, string shape, string message) → pass_proto.PassRefusal {
+    match err {
+        case fault.IoFault.NotFound let ? then return make_refusal(pass_proto.EXIT_NO_INPUT, "io", "missing_input_file", shape, message)
+        case _ then return make_refusal(pass_proto.EXIT_DATA_ERROR, "io", "package_io_failed", shape, message)
+    }
+}
+
+fn read_manifest_bytes(string input_dir) → list<b8> ⇥ pass_proto.PassRefusal {
+    if input_dir ≡ "" or fs.is_symlink(input_dir) or ¬ fs.is_directory(input_dir) {
+        throw make_refusal(pass_proto.EXIT_NO_INPUT, "input", "missing_package_dir", "package-dir", "input package directory does not exist: `§`"(input_dir))
+    }
+
+    let string manifest_path ← fs.join([input_dir, "package.json"])
+
+    if fs.is_symlink(manifest_path) or ¬ fs.exists(manifest_path) or ¬ fs.is_regular(manifest_path) {
+        throw make_refusal(pass_proto.EXIT_NO_INPUT, "input", "missing_package_manifest", "package.json", "missing regular non-symlink `package.json` in `§`"(input_dir))
+    }
+
+    mut list<b8> raw ← empty
+
+    do {
+        raw ← fs.read_bytes(manifest_path)
+    }
+    catch err {
+        throw io_fault_to_refusal(err, "package.json", "failed to read `package.json`")
+    }
+
+    if raw.length() ≡ 0 or raw.length() ≻ MAX_MANIFEST_BYTES {
+        throw make_refusal(pass_proto.EXIT_DATA_ERROR, "limits", "invalid_package_manifest_size", "package.json", "invalid `package.json` byte size")
+    }
+
+    return raw
+}
+
+fn decode_manifest_envelope(list<b8> manifest_bytes) → package.Package ⇥ pass_proto.PassRefusal {
+    mut string wire ← ""
+
+    do {
+        wire ↤ manifest_bytes
+    }
+    catch err {
+        let _ ? ← err
+        throw make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "invalid_package_utf8", "package.json", "`package.json` is not valid UTF-8")
+    }
+
+    let package.Limits limits ← package.Limits { bytes ← MAX_MANIFEST_BYTES, modules ← MAX_PACKAGE_MODULES, imports ← MAX_PACKAGE_EDGES, providers ← MAX_PACKAGE_EDGES }
+
+    do {
+        let package.Package pkg ← package.decode(wire, limits)
+        let list<package.DocumentHandle> devices ← package.device(pkg)
+
+        if devices.length() ≻ 0 then throw make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "unsupported_device_document", "package.json", "HIR package pass transport forbids `device` documents")
+
+        let string ∪ none enc ← package.hir_encoding(pkg)
+
+        if enc ≢ null and enc ≢ "text" {
+            throw make_refusal(pass_proto.EXIT_DATA_ERROR, "schema", "unsupported_hir_encoding", "package.json", "unsupported package HIR encoding")
+        }
+
+        return pkg
+    }
+    catch err {
+        match err {
+            case package.PackageError then throw package_error_to_refusal(err)
+            case pass_proto.PassRefusal then throw err
+        }
+    }
+}
+
+fn validate_module_doc_bytes(package.DocumentHandle doc_handle, string doc_path, list<b8> doc_bytes) → void ⇥ pass_proto.PassRefusal {
+    let _ limits ← pass_proto.default_hir_limits()
+
+    do {
+        let document.Selection ? ← package.select_document(doc_handle, doc_bytes, pass_proto.HIR_TIER, limits.wire.bytes, limits.sections)
+    }
+    catch err {
+        throw make_refusal(pass_proto.EXIT_DATA_ERROR, "section", "invalid_hir_unit_framing", doc_path, err)
+    }
+
+    let pass_proto.ValidatedHirUnit ? ← pass_proto.validate_hir_unit_bytes(doc_bytes)
+}
+
+fn read_module_doc_bytes(string input_dir, package.ModuleHandle mod, string source, string unit_id) → PackageModuleUnit ⇥ pass_proto.PassRefusal {
+    mut string doc_path ← ""
+
+    do {
+        let package.DocumentHandle doc_handle ← package.module_document(mod)
+        doc_path ← package.document_path(doc_handle)
+
+        if doc_path ≡ "package.json" then throw make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "invalid_module_document_path", "package.json", "module document path cannot be `package.json`")
+
+        let _ limits ← pass_proto.default_hir_limits()
+        let list<b8> doc_bytes ← package_fs.read(input_dir, doc_handle, limits.wire.bytes)
+        validate_module_doc_bytes(doc_handle, doc_path, doc_bytes)
+        return PackageModuleUnit { source ← source, unit_id ← unit_id, document_path ← doc_path, bytes ← doc_bytes }
+    }
+    catch err {
+        match err {
+            case package.PackageError then throw package_error_to_refusal(err)
+            case fault.IoFault then throw io_fault_to_refusal(err, doc_path, "failed to read module document `§`"(doc_path))
+            case pass_proto.PassRefusal then throw err
+        }
+    }
+}
+
+fn load_module_unit(string input_dir, package.ModuleHandle mod) → PackageModuleUnit ⇥ pass_proto.PassRefusal {
+    mut string source ← ""
+    mut string unit_id ← ""
+
+    do {
+        source ← package.module_source(mod)
+        unit_id ← package.module_effective_unit_id(mod)
+    }
+    catch err {
+        throw package_error_to_refusal(err)
+    }
+
+    return read_module_doc_bytes(input_dir, mod, source, unit_id)
+}
+
+fn ensure_output_dir(string dir_path) → void ⇥ pass_proto.PassRefusal {
+    if dir_path ≡ "" or fs.is_symlink(dir_path) {
+        throw make_refusal(pass_proto.EXIT_CANT_CREATE, "io", "invalid_output_dir", "package-dir", "invalid output directory `§`"(dir_path))
+    }
+
+    if fs.exists(dir_path) {
+        if ¬ fs.is_directory(dir_path) then throw make_refusal(pass_proto.EXIT_CANT_CREATE, "io", "invalid_output_dir", "package-dir", "output path is not a directory: `§`"(dir_path))
+
+        return
+    }
+
+    do {
+        fs.create_dir(dir_path)
+    }
+    catch err {
+        let _ ? ← err
+        throw make_refusal(pass_proto.EXIT_CANT_CREATE, "io", "output_dir_create_failed", "package-dir", "failed to create output directory `§`"(dir_path))
+    }
+}
+
+fn write_module_output(string out_dir, PackageModuleUnit mod_unit) → void ⇥ pass_proto.PassRefusal {
+    if mod_unit.document_path ≡ "" or mod_unit.document_path ≡ "package.json" {
+        throw make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "invalid_module_document_path", "package.json", "invalid module output document path")
+    }
+
+    let string dest_path ← fs.join([out_dir, mod_unit.document_path])
+    let string parent_dir ← fs.parent(dest_path)
+
+    if parent_dir ≢ "" and parent_dir ≢ out_dir {
+        ensure_output_dir(parent_dir)
+    }
+
+    if fs.is_symlink(dest_path) then throw make_refusal(pass_proto.EXIT_CANT_CREATE, "io", "output_symlink_forbidden", mod_unit.document_path, "output target is a symlink: `§`"(mod_unit.document_path))
+
+    do {
+        fs.write_bytes(dest_path, mod_unit.bytes)
+    }
+    catch err {
+        let _ ? ← err
+        throw make_refusal(pass_proto.EXIT_CANT_CREATE, "io", "output_write_failed", mod_unit.document_path, "failed to write module output `§`"(mod_unit.document_path))
+    }
+}
+
+# =============================================================================
+# PUBLIC PACKAGE TRANSPORT API
+# =============================================================================
+@ public
+fn load_hir_package(string input_dir) → LoadedHirPackage ⇥ pass_proto.PassRefusal {
+    let list<b8> manifest_bytes ← read_manifest_bytes(input_dir)
+    let package.Package pkg ← decode_manifest_envelope(manifest_bytes)
+    mut list<package.ModuleHandle> handles ← []
+
+    do {
+        handles ← package.modules(pkg)
+    }
+    catch err {
+        throw package_error_to_refusal(err)
+    }
+
+    mut list<PackageModuleUnit> loaded_modules ← []
+
+    for from handles let handle {
+        loaded_modules.append(load_module_unit(input_dir, handle))
+    }
+
+    return LoadedHirPackage { manifest_bytes ← manifest_bytes, modules ← loaded_modules }
+}
+
+@ public
+fn emit_hir_package(string out_dir, LoadedHirPackage out_pkg) → void ⇥ pass_proto.PassRefusal {
+    if out_pkg.manifest_bytes.length() ≡ 0 then throw make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "empty_package_manifest", "package.json", "cannot emit empty `package.json`")
+
+    ensure_output_dir(out_dir)
+
+    for from out_pkg.modules let mod_unit {
+        write_module_output(out_dir, mod_unit)
+    }
+
+    let string manifest_out ← fs.join([out_dir, "package.json"])
+
+    if fs.is_symlink(manifest_out) then throw make_refusal(pass_proto.EXIT_CANT_CREATE, "io", "output_symlink_forbidden", "package.json", "output `package.json` is a symlink")
+
+    do {
+        fs.write_bytes(manifest_out, out_pkg.manifest_bytes)
+    }
+    catch err {
+        let _ ? ← err
+        throw make_refusal(pass_proto.EXIT_CANT_CREATE, "io", "output_write_failed", "package.json", "failed to write output `package.json`")
+    }
+}
+
++++ faber test
+import from "./package_transport" let pt
+import from "faber:fs"
+import from "faber:hir/envelope"
+import from "faber:pass/protocol" let pass_proto
+
+fn minimal_hir_doc(string source_rel) → list<b8> {
+    let string body ← ("(artifact (header § §) "(envelope.schema_version(), envelope.shape_hash()) + «(source "abc123" "§") (interner "x") (type-table (next-index-var 0) (unspecified-shape ~nil) (authored-bits 0) (authored-page-width ~f) (indices) (types (primitive signed))) (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items) (block (statements) ~nil (span 0 0) (discipline ~false ~false ~false) ~nil ~nil) (annotations) ~nil ~false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit ~nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) ~nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) ~nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering ~nil) (ordering-bindings) (closing ~nil) (sinking ~nil) (sinking-bindings)) (kernel-eligibility) (display-tokens "true" "false" "none" "tuple") ~nil (deprecations (module ~nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))»(source_rel)).replace("~", "\u{0023}")
+    return ("+++ sexp hir\n§\n"(body)) ↦ list<b8>
+}
+
+fn two_module_manifest() → string {
+    return «{"version":1,"manifest":"faber.toml","entry":"src/main.fab","modules":[{"source":"src/helper.fab","segments":["helper"],"document":"module-0.fab","imports":[],"providers":[],"kind":"module"},{"source":"src/main.fab","segments":["main"],"document":"sub/module-1.fab","imports":[{"binding":"helper","source":"src/helper.fab"}],"providers":[],"kind":"module"}],"device":null}»
+}
+
+fn load_err_code(string input_dir) → string {
+    do {
+        let pt.LoadedHirPackage ? ← pt.load_hir_package(input_dir)
+        return "ok"
+    }
+    catch err {
+        return "§:§"(err.status, err.refusal.code)
+    }
+}
+
+describe "package_transport" {
+    test "loads and emits valid multi-module HIR package cleanly" {
+        let string root ← fs.create_temp_dir("", "pass-pkg-transport-") ⊥ ""
+        assert root ≢ ""
+        let string in_dir ← fs.join([root, "in"])
+        let string out_dir ← fs.join([root, "out"])
+        let string in_sub ← fs.join([in_dir, "sub"])
+        fs.create_dir(in_sub) ⊥ pass
+
+        let string manifest ← two_module_manifest()
+        let list<b8> mod0 ← minimal_hir_doc("src/helper.fab")
+        let list<b8> mod1 ← minimal_hir_doc("src/main.fab")
+        fs.write_file(fs.join([in_dir, "package.json"]), manifest) ⊥ pass
+        fs.write_bytes(fs.join([in_dir, "module-0.fab"]), mod0) ⊥ pass
+        fs.write_bytes(fs.join([in_dir, "sub", "module-1.fab"]), mod1) ⊥ pass
+
+        do {
+            let pt.LoadedHirPackage loaded ← pt.load_hir_package(in_dir)
+            assert loaded.modules.length() ≡ 2
+            assert loaded.modules[0].source ≡ "src/helper.fab"
+            assert loaded.modules[1].document_path ≡ "sub/module-1.fab"
+            pt.emit_hir_package(out_dir, loaded)
+        }
+        catch err {
+            let _ ? ← err
+            assert false
+        }
+
+        assert (fs.read_bytes(fs.join([out_dir, "package.json"])) ⊥ empty) ≡ (manifest ↦ list<b8>)
+        assert (fs.read_bytes(fs.join([out_dir, "module-0.fab"])) ⊥ empty) ≡ mod0
+        assert (fs.read_bytes(fs.join([out_dir, "sub", "module-1.fab"])) ⊥ empty) ≡ mod1
+        let list<string> out_entries ← fs.list_dir(out_dir) ⊥ []
+        assert out_entries.length() ≡ 3
+        fs.remove_tree(root) ⊥ pass
+    }
+
+    test "refuses missing manifest, missing module, and invalid HIR module" {
+        let string root ← fs.create_temp_dir("", "pass-pkg-transport-err-") ⊥ ""
+        assert root ≢ ""
+        let string in_dir ← fs.join([root, "in"])
+        fs.create_dir(in_dir) ⊥ pass
+        assert load_err_code(in_dir) ≡ "66:missing_package_manifest"
+
+        fs.write_file(fs.join([in_dir, "package.json"]), two_module_manifest()) ⊥ pass
+        fs.write_bytes(fs.join([in_dir, "module-0.fab"]), minimal_hir_doc("src/helper.fab")) ⊥ pass
+        assert load_err_code(in_dir) ≡ "66:missing_input_file"
+
+        fs.create_dir(fs.join([in_dir, "sub"])) ⊥ pass
+        fs.write_file(fs.join([in_dir, "sub", "module-1.fab"]), "not framed hir\n") ⊥ pass
+        assert load_err_code(in_dir) ≡ "65:invalid_hir_unit_framing"
+        fs.remove_tree(root) ⊥ pass
+    }
+}

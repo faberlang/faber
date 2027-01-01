@@ -1223,6 +1223,36 @@ pub(super) fn prepare_sealed_hir_package(
     Ok((pkg, artifacts))
 }
 
+/// Prepare a validated in-memory [`super::linked_pass::SealedHirPackage`] from a
+/// workspace package path for HIR pass pipeline execution and target emission.
+///
+/// # Errors
+///
+/// Returns [`Failure`] if discovery, analysis, or HIR artifact construction fails.
+#[cfg(feature = "hir-fhir")]
+#[doc(hidden)]
+pub fn prepare_sealed_hir_package_for_target(
+    input: &str,
+    library_home: Option<&Path>,
+    target: &str,
+) -> Result<super::linked_pass::SealedHirPackage, Failure> {
+    super::configure_embedded_library_fallback_if_needed(true);
+    let (package, artifacts) = prepare_sealed_hir_package(
+        input,
+        library_home,
+        false,
+        None,
+        None,
+        false,
+        target,
+        false,
+        false,
+        PackageProviderCarriage::Full,
+        None,
+    )?;
+    Ok(super::linked_pass::SealedHirPackage { package, artifacts })
+}
+
 /// Prepare a validated in-memory `(EmitterPackage, Vec<HirArtifact>, warning_replay_stderr)`
 /// once for package-mode HIR pass pipelines (`faber emit --package -p ...`),
 /// recording the single graph analysis under `phase_counts::measure_preflight` and

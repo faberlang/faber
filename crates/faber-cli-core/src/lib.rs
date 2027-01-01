@@ -37,6 +37,10 @@ pub mod lift;
 #[doc(hidden)]
 pub use faber_ir_driver::cli_surface;
 
+/// Shared IR driver orchestration used by `faber` integration tests.
+#[doc(hidden)]
+pub use faber_ir_driver as ir_driver;
+
 /// Shared JSON artifact schema and sinks for `faber run --stats` / `--stats-file`.
 #[cfg(feature = "run")]
 #[doc(hidden)]

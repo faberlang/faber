@@ -6,8 +6,9 @@ locale = "en"
 # helpers for external HIR pass plugins (`faber-pass-*`).
 #
 # Supports the Protocol v1 pass verbs (`capabilities`, `transform`, plus
-# `--capabilities`, `--help`/`-h`, `--version`/`-V`) and unit I/O flags
-# (`-o`/`--output`, positional `[path|-]`).
+# `--capabilities`, `--help`/`-h`, `--version`/`-V`), single-unit I/O flags
+# (`-o`/`--output`, positional `[path|-]`), and D2 package transport flags
+# (`--package <input-dir> --out-dir <output-dir>`).
 #
 # Self-contained (Norma-only imports; no relative `./` imports) so external
 # pass plugins can import `faber:pass/cli` directly.
@@ -23,6 +24,9 @@ class CliOptions {
     mut string command = ""
     mut string input_path = ""
     mut string output_path = ""
+    mut bool package_mode = false
+    mut string package_dir = ""
+    mut string out_dir = ""
 }
 
 # =============================================================================
@@ -30,7 +34,7 @@ class CliOptions {
 # =============================================================================
 @ public
 fn usage_text(string binary_name) → string {
-    return "usage: § <capabilities | transform> [-o|--output <path>] [path|-]"(binary_name)
+    return "usage: § <capabilities | transform> [-o|--output <path>] [path|-] | transform --package <in-dir> --out-dir <out-dir>"(binary_name)
 }
 
 # =============================================================================
@@ -42,6 +46,14 @@ fn require_value(list<string> args, signed idx, string flag) → string ⇥ stri
     return args[idx + 1]
 }
 
+fn require_non_empty_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    let string val ← require_value(args, idx, flag)
+
+    if val ≡ "" then throw "`§` requires a non-empty value"(flag)
+
+    return val
+}
+
 fn require_non_empty_suffix(string arg, signed prefix_len, string flag) → string ⇥ string {
     let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
 
@@ -50,15 +62,74 @@ fn require_non_empty_suffix(string arg, signed prefix_len, string flag) → stri
     return val
 }
 
+fn reject_mixed_unit_and_package(CliOptions opts, string flag) → void ⇥ string {
+    if opts.input_path ≢ "" or opts.output_path ≢ "" {
+        throw "cannot combine `§` with unit paths or `-o`/`--output`"(flag)
+    }
+}
+
+fn assign_package_dir(mut CliOptions opts, string val) → void ⇥ string {
+    if opts.package_mode then throw "duplicate `--package` flag"
+
+    reject_mixed_unit_and_package(opts, "--package")
+    opts.package_mode ← true
+    opts.package_dir ← val
+}
+
+fn assign_out_dir(mut CliOptions opts, string val) → void ⇥ string {
+    if opts.out_dir ≢ "" then throw "duplicate `--out-dir` flag"
+
+    reject_mixed_unit_and_package(opts, "--out-dir")
+    opts.out_dir ← val
+}
+
+fn parse_package_option(mut CliOptions opts, list<string> args, signed idx) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--package" {
+        assign_package_dir(mut opts, require_non_empty_value(args, idx, "--package"))
+        return idx + 2
+    }
+
+    if arg.starts_with("--package=") {
+        assign_package_dir(mut opts, require_non_empty_suffix(arg, 10, "--package"))
+        return idx + 1
+    }
+
+    if arg ≡ "--out-dir" {
+        assign_out_dir(mut opts, require_non_empty_value(args, idx, "--out-dir"))
+        return idx + 2
+    }
+
+    if arg.starts_with("--out-dir=") {
+        assign_out_dir(mut opts, require_non_empty_suffix(arg, 10, "--out-dir"))
+        return idx + 1
+    }
+
+    return -1
+}
+
 fn parse_option(mut CliOptions opts, list<string> args, signed idx) → signed ⇥ string {
+    let signed pkg_next ← parse_package_option(mut opts, args, idx)
+
+    if pkg_next ≽ 0 then return pkg_next
+
     let string arg ← args[idx]
 
     if ["-o", "--output"].contains(arg) {
+        if opts.package_mode or opts.out_dir ≢ "" {
+            throw "cannot combine `§` with package mode"(arg)
+        }
+
         opts.output_path ← require_value(args, idx, arg)
         return idx + 2
     }
 
     if arg.starts_with("--output=") {
+        if opts.package_mode or opts.out_dir ≢ "" {
+            throw "cannot combine `--output` with package mode"
+        }
+
         opts.output_path ← require_non_empty_suffix(arg, 9, "--output")
         return idx + 1
     }
@@ -85,6 +156,10 @@ fn parse_option(mut CliOptions opts, list<string> args, signed idx) → signed �
 }
 
 fn assign_positional(mut CliOptions opts, string arg) → void ⇥ string {
+    if opts.package_mode or opts.out_dir ≢ "" {
+        throw "unexpected positional argument in package mode: §"(arg)
+    }
+
     if opts.input_path ≢ "" then throw "unexpected positional argument: §"(arg)
 
     opts.input_path ← arg
@@ -104,6 +179,18 @@ fn parse_meta_command(list<string> args) → CliOptions ∪ none ⇥ string {
     }
 
     return null
+}
+
+fn finalize_transform_options(CliOptions opts) → void ⇥ string {
+    if opts.command ≢ "transform" then return
+
+    if opts.package_mode and opts.out_dir ≡ "" {
+        throw "`--package` requires `--out-dir`"
+    }
+
+    if ¬ opts.package_mode and opts.out_dir ≢ "" {
+        throw "`--out-dir` requires `--package`"
+    }
 }
 
 @ public
@@ -145,17 +232,23 @@ fn parse_args(list<string> args) → CliOptions ⇥ string {
         }
     }
 
+    finalize_transform_options(opts)
     return opts
 }
 
 @ public
+fn is_package_mode(CliOptions opts) → bool {
+    return opts.package_mode
+}
+
+@ public
 fn uses_stdin(CliOptions opts) → bool {
-    return ["", "-"].contains(opts.input_path)
+    return ¬ opts.package_mode and ["", "-"].contains(opts.input_path)
 }
 
 @ public
 fn uses_stdout(CliOptions opts) → bool {
-    return ["", "-"].contains(opts.output_path)
+    return ¬ opts.package_mode and ["", "-"].contains(opts.output_path)
 }
 
 # =============================================================================
@@ -269,6 +362,31 @@ describe "pass CLI parser" {
         assert dash.input_path ≡ "-"
         assert cli.uses_stdin(dash)
         assert ¬ cli.uses_stdout(dash)
+    }
+
+    test "parses package transform flags and refuses invalid combinations" {
+        let cli.CliOptions pkg ← cli.parse_args(["transform", "--package", "/tmp/in", "--out-dir", "/tmp/out"]) ⊥ cli.CliOptions {}
+        assert pkg.command ≡ "transform"
+        assert cli.is_package_mode(pkg)
+        assert pkg.package_dir ≡ "/tmp/in"
+        assert pkg.out_dir ≡ "/tmp/out"
+        assert ¬ cli.uses_stdin(pkg)
+        assert ¬ cli.uses_stdout(pkg)
+
+        let cli.CliOptions eq_pkg ← cli.parse_args(["transform", "--package=/tmp/in2", "--out-dir=/tmp/out2"]) ⊥ cli.CliOptions {}
+        assert eq_pkg.package_dir ≡ "/tmp/in2"
+        assert eq_pkg.out_dir ≡ "/tmp/out2"
+
+        assert parse_err(["transform", "--package", "/tmp/in"]) ≢ ""
+        assert parse_err(["transform", "--out-dir", "/tmp/out"]) ≢ ""
+        assert parse_err(["transform", "--package", "", "--out-dir", "/tmp/out"]) ≢ ""
+        assert parse_err(["transform", "--package=", "--out-dir", "/tmp/out"]) ≢ ""
+        assert parse_err(["transform", "--package", "/tmp/in", "--out-dir="]) ≢ ""
+        assert parse_err(["transform", "--package", "/tmp/in", "--out-dir", "/tmp/out", "extra.hir"]) ≢ ""
+        assert parse_err(["transform", "in.hir", "--package", "/tmp/in", "--out-dir", "/tmp/out"]) ≢ ""
+        assert parse_err(["transform", "-o", "out.hir", "--package", "/tmp/in", "--out-dir", "/tmp/out"]) ≢ ""
+        assert parse_err(["transform", "--package", "/tmp/in", "--package", "/tmp/in2", "--out-dir", "/tmp/out"]) ≢ ""
+        assert parse_err(["transform", "--package", "/tmp/in", "--out-dir", "/tmp/out", "--out-dir", "/tmp/out2"]) ≢ ""
     }
 
     test "refuses missing command, unknown flags, unknown verbs, and extra positionals" {

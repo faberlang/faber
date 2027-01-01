@@ -298,7 +298,11 @@ pub fn load_units(
                             return Err("duplicate HIR section".into());
                         }
                     }
-                    if header == "+++ sexp hir" {
+                    if header == "+++ sexp hir"
+                        || header
+                            .strip_prefix("+++ sexp hir sha256:")
+                            .is_some_and(is_lower_sha256_hex)
+                    {
                         start = Some(offset + line.len());
                     }
                 }
