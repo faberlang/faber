@@ -340,27 +340,122 @@ fn run_event_loop<W: Write>(
             Ok(WaitStatus::Ready(_)) => {
                 for item in &ready {
                     if item.source == mesh_src {
-                        let drained = state.drain_mesh_events();
+                        let drained = match state.drain_mesh_events(owner, mesh_src) {
+                            Ok(count) => count,
+                            Err(_err) if cancel_requested(cancel) => {
+                                state.stop = true;
+                                return Ok(());
+                            }
+                            Err(err) => {
+                                return Err(format!("drain coordinator mesh source: {err}"));
+                            }
+                        };
                         owner.record_drained(mesh_src, drained);
-                        if matches!(
-                            owner.finish_source_turn(mesh_src),
-                            Ok(RearmStatus::Closed | RearmStatus::Rejected)
-                        ) {
+                        let status = match owner.finish_source_turn(mesh_src) {
+                            Ok(status) => status,
+                            Err(_err) if cancel_requested(cancel) => return Ok(()),
+                            Err(err) => {
+                                return Err(format!("re-arm coordinator mesh source: {err}"));
+                            }
+                        };
+                        if finish_source_status(
+                            status,
+                            RequiredSource::CoordinatorMesh,
+                            required_source_lost(state, cancel),
+                        )? {
                             state.stop = true;
                         }
                     } else if pool_src == Some(item.source) {
-                        let drained = state.drain_pool_events();
+                        let drained = match state.drain_pool_events(owner, item.source) {
+                            Ok(count) => count,
+                            Err(_err) if cancel_requested(cancel) => {
+                                state.stop = true;
+                                return Ok(());
+                            }
+                            Err(err) => {
+                                return Err(format!("drain local worker pool source: {err}"));
+                            }
+                        };
                         owner.record_drained(item.source, drained);
-                        drop(owner.finish_source_turn(item.source));
+                        let status = match owner.finish_source_turn(item.source) {
+                            Ok(status) => status,
+                            Err(_err) if cancel_requested(cancel) => return Ok(()),
+                            Err(err) => {
+                                return Err(format!("re-arm local worker pool source: {err}"));
+                            }
+                        };
+                        if finish_source_status(
+                            status,
+                            RequiredSource::WorkerPool,
+                            required_source_lost(state, cancel),
+                        )? {
+                            state.stop = true;
+                        }
                     }
                 }
             }
             Ok(WaitStatus::TimedOut) => {}
+            Ok(WaitStatus::Closed) if cancel_requested(cancel) => break,
+            Ok(WaitStatus::Closed) if required_source_lost(state, cancel) => {
+                return Err(source_loss_error(RequiredSource::WaitSet));
+            }
             Ok(WaitStatus::Closed) => break,
             Err(err) => return Err(err),
         }
     }
     Ok(())
+}
+
+fn cancel_requested(cancel: Option<&Arc<AtomicBool>>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Acquire))
+}
+
+fn source_turn_lost(status: RearmStatus) -> bool {
+    matches!(status, RearmStatus::Closed | RearmStatus::Rejected)
+}
+
+#[derive(Clone, Copy)]
+enum RequiredSource {
+    CoordinatorMesh,
+    WorkerPool,
+    WaitSet,
+}
+
+fn source_loss_error(source: RequiredSource) -> String {
+    match source {
+        RequiredSource::CoordinatorMesh => {
+            "coordinator mesh source closed while work remained".to_owned()
+        }
+        RequiredSource::WorkerPool => {
+            "local worker pool source closed while work remained".to_owned()
+        }
+        RequiredSource::WaitSet => "coordinator wait set closed while work remained".to_owned(),
+    }
+}
+
+fn finish_source_status(
+    status: RearmStatus,
+    source: RequiredSource,
+    required: bool,
+) -> Result<bool, String> {
+    let lost = source_turn_lost(status);
+    if lost && required {
+        Err(source_loss_error(source))
+    } else {
+        Ok(lost)
+    }
+}
+
+fn required_source_lost(state: &ReactorState, cancel: Option<&Arc<AtomicBool>>) -> bool {
+    should_fail_source_loss(
+        !state.scheduler.is_done(),
+        cancel_requested(cancel),
+        state.broken_pipe,
+    )
+}
+
+fn should_fail_source_loss(work_remains: bool, cancelled: bool, broken_pipe: bool) -> bool {
+    work_remains && !cancelled && !broken_pipe
 }
 
 impl ReactorState {
@@ -453,19 +548,12 @@ impl ReactorState {
         }
     }
 
-    fn drain_mesh_events(&mut self) -> usize {
-        let batch = i64::try_from(MAX_BATCH).unwrap_or(64);
-        let Ok(Reply::List(evs)) = leaf(
-            "mesh:next_events",
-            &[
-                Arg::Int(self.coord_handle),
-                Arg::Int(0),
-                Arg::Int(batch),
-                Arg::Bool(false),
-            ],
-        ) else {
-            return 0;
-        };
+    fn drain_mesh_events(
+        &mut self,
+        owner: &mut MixedWaitOwner,
+        source: SourceId,
+    ) -> Result<usize, String> {
+        let evs = owner.drain_source(source)?;
         let count = evs.len();
         for ev in evs {
             if let Reply::Map(rows) = ev {
@@ -477,7 +565,7 @@ impl ReactorState {
                 }
             }
         }
-        count
+        Ok(count)
     }
 
     fn on_inbound_request(&mut self, rows: &[(String, Reply)]) {
@@ -559,21 +647,19 @@ impl ReactorState {
         }
     }
 
-    fn drain_pool_events(&mut self) -> usize {
-        let batch = i64::try_from(MAX_BATCH).unwrap_or(64);
-        let Ok(Reply::List(evs)) = leaf(
-            "processus:pool_next_events",
-            &[Arg::Int(0), Arg::Int(batch)],
-        ) else {
-            return 0;
-        };
+    fn drain_pool_events(
+        &mut self,
+        owner: &mut MixedWaitOwner,
+        source: SourceId,
+    ) -> Result<usize, String> {
+        let evs = owner.drain_source(source)?;
         let count = evs.len();
         for ev in evs {
             if let Some((proc_id, code, sig)) = coordinator_spawn::extract_exit_event(&ev) {
                 self.on_worker_exit(&proc_id, code, sig);
             }
         }
-        count
+        Ok(count)
     }
 
     fn kill_timed_out_compile_worker(&mut self, worker_id: &str) {
