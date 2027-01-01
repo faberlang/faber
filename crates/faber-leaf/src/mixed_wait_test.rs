@@ -247,9 +247,81 @@ fn mixed_wait_multiplexes_channel_mesh_process_and_external_wake_without_leaks()
         assert_eq!(owner.wait_stats().active, 3);
     }
 
+    // Retire three stopped Mesh attachments on this same long-lived owner.
+    // Each close wakes an unrelated external source in the same wait set.
+    for cycle in 0..3 {
+        let stopped_node = if cycle == 0 {
+            node_id
+        } else {
+            let Reply::Int(id) = leaf(
+                "mesh:start_node",
+                &[
+                    Arg::Int(20 + cycle),
+                    Arg::Str("tcp://127.0.0.1:0".into()),
+                    Arg::Strs(Vec::new()),
+                    Arg::Nil,
+                    Arg::Nil,
+                    Arg::Bool(true),
+                ],
+            ) else {
+                panic!("expected mesh handle");
+            };
+            id
+        };
+        let stopped_source = owner
+            .register_mesh(stopped_node, MeshReadinessFilter::General, 1)
+            .unwrap();
+        assert_eq!(
+            leaf("mesh:stop_node", &[Arg::Int(stopped_node)]),
+            Reply::Bool(true)
+        );
+        assert!(wake_notifier.notify().is_accepted());
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut saw_mesh = false;
+        let mut saw_unrelated = false;
+        let mut ready = Vec::new();
+        while !saw_mesh && Instant::now() < deadline {
+            assert_eq!(
+                owner.wait_into(Some(deadline), 4, &mut ready).unwrap(),
+                WaitStatus::Ready(ready.len())
+            );
+            for item in &ready {
+                if item.source == stopped_source {
+                    let _ = owner.drain_source(stopped_source).unwrap();
+                    let status = owner.finish_source_turn(stopped_source).unwrap();
+                    if status == crate::readiness::RearmStatus::Closed {
+                        saw_mesh = true;
+                    }
+                } else if item.source == wake_src {
+                    saw_unrelated = true;
+                    owner.finish_external_wake_turn(wake_src, false).unwrap();
+                } else {
+                    let _ = owner.drain_source(item.source).unwrap();
+                    let _ = owner.finish_source_turn(item.source).unwrap();
+                }
+            }
+        }
+        assert!(saw_mesh, "stopped mesh source did not report Closed");
+        assert!(
+            saw_unrelated,
+            "unrelated wake was lost during mesh retirement"
+        );
+        assert!(!owner.is_registered(stopped_source));
+        assert!(!owner.cancel(stopped_source).unwrap());
+        assert!(
+            owner
+                .register_mesh(stopped_node, MeshReadinessFilter::General, 1)
+                .is_err()
+        );
+        assert_eq!(owner.wait_stats().active, owner.active_sources());
+    }
+
     // Shutdown releases all remaining live leases with zero leaked registrations.
+    assert_eq!(owner.active_sources(), 2);
+    assert_eq!(owner.wait_stats().active, 2);
     let cancelled = owner.shutdown().unwrap();
-    assert_eq!(cancelled, 3);
+    assert_eq!(cancelled, 2);
     assert_eq!(owner.active_sources(), 0);
     let stats = owner.wait_stats();
     assert_eq!(stats.active, 0);
