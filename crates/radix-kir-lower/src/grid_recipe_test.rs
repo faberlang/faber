@@ -2743,6 +2743,58 @@ fn computed_grouped_sum_preserves_coordinate_proof_and_existing_refusals() {
             .unwrap_or_else(|error| panic!("{}: invalid KIR: {error:?}", target.id));
     }
 
+    // A returned prefix key admits the row stage; losing that proof keeps the
+    // existing staged program. Both are validated on the qualified targets.
+    let (mut row_emission, row_plan, row_types, mut row_key, _) =
+        grouped_coordinate_key_emission(2);
+    let MirStatementKind::Assign { value, .. } = &mut row_key.blocks[0].statements[0].kind else {
+        unreachable!()
+    };
+    value.kind = MirValueKind::Operand(MirOperand::Place(local(1)));
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut row_emission.function.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let MirIntrinsic::ThreadReduce(reduce) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    reduce.term_captures = Some(0);
+    call.args.insert(
+        3,
+        MirOperand::Constant(MirConstant::Function(MirFunctionId(2))),
+    );
+    let row_context = MirValidationContext::new(&row_types);
+    let row_functions = vec![row_emission.function.clone(), row_key, term_helper.clone()];
+    let row_operands =
+        super::grid_operands(&row_emission, &row_plan, &row_functions, &row_context).unwrap();
+    assert!(row_operands.retained_prefix.is_some());
+    for target in [Target::cranelift(), Target::metal()] {
+        let lower = |operands: &super::GridOperands| {
+            super::lower_grid_kernel(
+                "row_sum",
+                operands,
+                &elems,
+                &target,
+                KernelTier::Default,
+                Determinism::Bounded,
+            )
+            .unwrap()
+            .remove(0)
+        };
+        let program = lower(&row_operands);
+        radix_kir::validate(&program, &target).unwrap();
+        assert_eq!(program.stages.len(), 1);
+        assert_eq!(program.stages[0].name(), "row_sum.rows");
+        assert!(program.scratch.is_empty());
+        let mut staged = row_operands.clone();
+        staged.retained_prefix = None;
+        let program = lower(&staged);
+        radix_kir::validate(&program, &target).unwrap();
+        assert_eq!(program.stages.len(), 3);
+        assert_eq!(program.stages[1].name(), "row_sum.chunks");
+    }
+
     // Quotient key remains refused for computed sums.
     let mut quot_key = key.clone();
     let MirStatementKind::Assign { value, .. } = &mut quot_key.blocks[0].statements[0].kind else {
