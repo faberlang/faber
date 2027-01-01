@@ -808,7 +808,8 @@ pub(super) fn spawn_node_instance_with_options(
     };
 
     match ready_rx.recv() {
-        Ok(Ok(bound_addr)) => Ok(Arc::new(NodeHandle::new(
+        Ok(Ok(bound_addr)) => Ok(Arc::new(NodeHandle::with_node_id(
+            my_id,
             cmd_sender,
             events,
             join_handle,

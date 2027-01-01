@@ -60,6 +60,25 @@ class EndpointEntry {
     mut signed next_hop = -1
 }
 
+# Private machine name trust configuration for `configure_names`.
+@ public
+class NameConfig {
+    mut string scope = ""
+    mut signed epoch = 0
+    mut list<b8> signing_key = empty
+    mut list<b8> directory_key = empty
+    mut map<signed, list<b8>> pins = empty
+}
+
+# Verified, reachable machine identity returned by `resolve_name`.
+@ public
+class MachineIdentity {
+    mut signed node_id = 0
+    mut string incarnation = ""
+    mut string primary = ""
+    mut list<string> aliases = empty
+}
+
 # Snapshot of live counters returned by `stats`.
 @ public
 class NodeStats {
@@ -255,6 +274,22 @@ class Node {
         return endpoints(self.handle)
     }
 
+    fn configure_names(NameConfig ∪ none config) → void ⇥ fault.IoFault {
+        return configure_names(self.handle, config)
+    }
+
+    fn set_names(string primary, list<string> aliases coalesce empty) → void ⇥ fault.IoFault {
+        return set_names(self.handle, primary, aliases)
+    }
+
+    fn clear_names() → bool ⇥ fault.IoFault {
+        return clear_names(self.handle)
+    }
+
+    fn resolve_name(string name) → MachineIdentity ⇥ fault.IoFault {
+        return resolve_name(self.handle, name)
+    }
+
     fn stats() → NodeStats ⇥ fault.IoFault {
         return stats(self.handle)
     }
@@ -337,6 +372,38 @@ fn parse_route_entry(value raw) → RouteEntry {
 fn parse_endpoint_entry(value raw) → EndpointEntry {
     let map<string, value> f ↤ raw ⊥ empty
     return EndpointEntry { node_id ← map_int(f, "node_id", 0), endpoint ← map_str(f, "endpoint"), hops ← map_int(f, "hops", 0), next_hop ← map_int(f, "next_hop", -1) }
+}
+
+fn parse_machine_identity(value raw) → MachineIdentity {
+    let map<string, value> f ↤ raw ⊥ empty
+    let value raw_aliases ← map_val(f, "aliases")
+    let list<string> aliases ↤ raw_aliases ⊥ empty
+    return MachineIdentity { node_id ← map_int(f, "node_id", 0), incarnation ← map_str(f, "incarnation"), primary ← map_str(f, "primary"), aliases ← aliases }
+}
+
+fn name_config_to_value(NameConfig ∪ none config) → value {
+    if config ⊨ none then return null ↦ value
+
+    let NameConfig cfg ← config
+    mut map<string, value> doc ← empty
+    doc["scope"] ↤ cfg.scope
+    doc["epoch"] ↤ cfg.epoch
+    doc["signing_key"] ↤ cfg.signing_key
+    doc["directory_key"] ↤ cfg.directory_key
+    mut map<string, value> pin_doc ← empty
+    let list<signed> ks ← cfg.pins.keys()
+
+    for from ks let id {
+        let list<b8> ∪ none raw_pin ← cfg.pins.get(id)
+
+        if raw_pin ⊭ none {
+            let list<b8> pin_bytes ← raw_pin
+            pin_doc[id ↦ string] ↤ pin_bytes
+        }
+    }
+
+    doc["pins"] ↤ pin_doc
+    return doc ↦ value
 }
 
 fn tls_to_value(TlsConfig ∪ none tls) → value {
@@ -496,6 +563,31 @@ fn endpoints(signed handle) → list<EndpointEntry> ⇥ fault.IoFault {
     return out
 }
 
+# Configure private machine naming trust for node `handle`; pass `null` to disable and clear state (safe inside `arena`).
+@ public
+fn configure_names(signed handle, NameConfig ∪ none config) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/configure_names' ([handle ↦ value, name_config_to_value(config)]) ↦ void
+}
+
+# Atomically set this node's primary machine label and optional aliases (safe inside `arena`).
+@ public
+fn set_names(signed handle, string primary, list<string> aliases coalesce empty) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/set_names' ([handle ↦ value, primary ↦ value, aliases ↦ value]) ↦ void
+}
+
+# Withdraw this node's active machine names with an authenticated tombstone (safe inside `arena`).
+@ public
+fn clear_names(signed handle) → bool ⇥ fault.IoFault {
+    return call 'faber:mesh/clear_names' (handle) ↦ bool
+}
+
+# Resolve a private machine label against verified, unexpired, reachable origins on node `handle` (safe inside `arena`).
+@ public
+fn resolve_name(signed handle, string name) → MachineIdentity ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:mesh/resolve_name' ([handle ↦ value, name ↦ value])
+    return parse_machine_identity(raw)
+}
+
 # Read live routing and zero-copy splice counters for node `handle` (safe inside `arena`).
 @ public
 fn stats(signed handle) → NodeStats ⇥ fault.IoFault {
@@ -508,4 +600,163 @@ fn stats(signed handle) → NodeStats ⇥ fault.IoFault {
 @ public
 fn clear_default_node() → void ⇥ fault.IoFault {
     return call 'faber:mesh/set_default_node' (0) ↦ void
+}
+
++++ faber test
+
+import from "./crypto" let crypto
+
+import from "./fault" let fault
+
+import from "./mesh" let mesh
+
+import from "./random" let random
+
+fn nonzero_key_32() → list<b8> {
+    for exclusive 16 {
+        let list<b8> candidate ← random.random_bytes(32)
+
+        if candidate.any(fn (b8 b) capture ∴ b ≢ 0) then return candidate
+    }
+
+    assert false panic "failed to generate nonzero key"
+    return empty
+}
+
+fn fault_kind(fault.IoFault err) → string {
+    match err {
+        case fault.Permission let ? then return "Permission"
+        case fault.InvalidArgument let ? then return "InvalidArgument"
+        case fault.NotFound let ? then return "NotFound"
+        case fault.AlreadyExists let ? then return "AlreadyExists"
+        default then return "Other"
+    }
+}
+
+fn expect_resolve_err(mesh.Node node, string label, string want_kind) → bool {
+    do {
+        let mesh.MachineIdentity ? ← node.resolve_name(label)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ want_kind
+    }
+}
+
+fn expect_configure_invalid(mesh.Node node, mesh.NameConfig cfg) → bool {
+    do {
+        node.configure_names(cfg)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ "InvalidArgument"
+    }
+}
+
+fn expect_set_perm(mesh.Node node) → bool {
+    do {
+        node.set_names("edge-zero")
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ "Permission"
+    }
+}
+
+fn expect_clear_perm(mesh.Node node) → bool {
+    do {
+        let bool ? ← node.clear_names()
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ "Permission"
+    }
+}
+
+fn check_name_lifecycle() → bool {
+    do {
+        let mesh.Node node ← mesh.start_node(0, "tcp://127.0.0.1:0")
+
+        if ¬ expect_set_perm(node) or ¬ expect_clear_perm(node) or ¬ expect_resolve_err(node, "edge-zero", "Permission") {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        let list<b8> seed ← random.random_bytes(32)
+        let list<b8> pk ← crypto.ed25519_public_key(seed) ⊥ empty
+        let list<b8> dir_key ← nonzero_key_32()
+        mut map<signed, list<b8>> pins ← empty
+        pins[0] ← pk
+
+        if ¬ expect_configure_invalid(node, mesh.NameConfig { scope ← "", epoch ← 1, signing_key ← seed, directory_key ← dir_key, pins ← pins }) {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        if ¬ expect_configure_invalid(node, mesh.NameConfig { scope ← "unit", epoch ← 1, signing_key ← |01 02|, directory_key ← dir_key, pins ← pins }) {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        if ¬ expect_configure_invalid(node, mesh.NameConfig { scope ← "unit", epoch ← 1, signing_key ← seed, directory_key ← dir_key, pins ← empty }) {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        if ¬ expect_resolve_err(node, "edge-zero", "Permission") {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        let mesh.NameConfig valid ← mesh.NameConfig { scope ← "unit-mesh", epoch ← 1, signing_key ← seed, directory_key ← dir_key, pins ← pins }
+        node.configure_names(valid)
+        node.set_names("edge-zero", ["Beta", "Alpha"])
+
+        let mesh.MachineIdentity by_primary ← node.resolve_name("EDGE-ZERO.")
+        let mesh.MachineIdentity by_alias ← mesh.resolve_name(node.handle, "alpha")
+        let list<string> want_aliases ← ["alpha", "beta"]
+
+        if by_primary.node_id ≢ 0 or by_primary.incarnation.is_empty() or by_primary.primary ≢ "edge-zero" or by_primary.aliases ≢ want_aliases or by_alias.incarnation ≢ by_primary.incarnation {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        if ¬ node.clear_names() or node.clear_names() or ¬ expect_resolve_err(node, "edge-zero", "NotFound") {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        node.configure_names(null)
+
+        if ¬ expect_resolve_err(node, "edge-zero", "Permission") {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        return node.stop()
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+describe "mesh machine names" {
+    test "constructs NameConfig and MachineIdentity defaults" {
+        let mesh.NameConfig cfg ← mesh.NameConfig {}
+        let mesh.MachineIdentity ident ← mesh.MachineIdentity {}
+        assert cfg.scope ≡ ""
+        assert cfg.epoch ≡ 0
+        assert cfg.signing_key.is_empty()
+        assert cfg.directory_key.is_empty()
+        assert cfg.pins.is_empty()
+        assert ident.node_id ≡ 0
+        assert ident.incarnation ≡ ""
+        assert ident.primary ≡ ""
+        assert ident.aliases.is_empty()
+    }
+
+    test "enforces disabled permissions, config validation, resolution, withdrawal, and disable" {
+        assert check_name_lifecycle()
+    }
 }
