@@ -1,0 +1,543 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Opt-in mDNS/DNS-SD interoperability and private-mesh isolation CLI fixture.
+# Never run in deterministic corpus or default CI; requires explicit --iface.
+
+import from "faber:console"
+
+import from "faber:crypto"
+
+import from "faber:fault"
+
+import from "faber:mesh"
+
+import from "faber:net/mdns"
+
+import from "faber:net/mesh_mdns"
+
+import from "faber:process"
+
+import from "faber:random"
+
+import from "faber:time"
+
+class Options {
+    mut bool help = false
+    mut string mode = ""
+    mut signed iface = 0
+    mut string service_type = "_fabermdns._tcp"
+    mut string instance = ""
+    mut string host = ""
+    mut string bind_addr = "tcp://0.0.0.0:0"
+    mut string private_alias = ""
+    mut signed timeout_ms = 5000
+    mut signed hold_ms = 3000
+    mut signed port = 43211
+}
+
+fn print_usage() → void {
+    console.out ⇇ "Usage: fsh --library-home native tools/mesh-mdns/main.fab [OPTIONS]\n"
+    console.out ⇇ "\nModes (--mode):\n"
+    console.out ⇇ "  publish           Bind mesh node, validate iface, publish --instance (empty TXT), hold, withdraw\n"
+    console.out ⇇ "  export-isolated   Same as publish, plus disposable private mesh naming verified isolated\n"
+    console.out ⇇ "  browse            Browse --service-type, resolve --instance, verify private alias, wait removal\n"
+    console.out ⇇ "  resolve-host      Resolve .local. hostname via mdns.resolve_host\n"
+    console.out ⇇ "  conflict          Verify mdns.publish rejects colliding --instance with AlreadyExists\n"
+    console.out ⇇ "  private-only      Run isolated private mesh lookup + negative controls without DNS-SD\n"
+    console.out ⇇ "\nOptions:\n"
+    console.out ⇇ "  --help                  Show this usage and exit 0 with zero mDNS calls\n"
+    console.out ⇇ "  --mode <name>           Mode to run\n"
+    console.out ⇇ "  --iface <index>         Positive network interface index (required for mDNS modes)\n"
+    console.out ⇇ "  --service-type <type>   DNS-SD service type (default: _fabermdns._tcp)\n"
+    console.out ⇇ "  --instance <label>      Disposable service instance label\n"
+    console.out ⇇ "  --host <name.local.>    Link-local hostname for resolve-host\n"
+    console.out ⇇ "  --bind <addr>           Mesh listener bind address (default: tcp://0.0.0.0:0)\n"
+    console.out ⇇ "  --private-alias <name>  Optional disposable private mesh alias to verify isolation\n"
+    console.out ⇇ "  --timeout-ms <ms>       Bounded positive timeout in ms (1..60000, default: 5000)\n"
+    console.out ⇇ "  --hold-ms <ms>          Bounded positive hold duration in ms (1..60000, default: 3000)\n"
+    console.out ⇇ "  --port <port>           TCP port for conflict mode (1..65535, default: 43211)\n"
+}
+
+fn parse_bounded_int(string raw, string flag, signed min_val, signed max_val) → signed ⇥ string {
+    mut signed parsed ← 0
+
+    do {
+        parsed ↤ raw
+    }
+    catch err {
+        let _ ? ← err
+        throw "invalid integer for §: §"(flag, raw)
+    }
+
+    if parsed ≺ min_val or parsed ≻ max_val {
+        throw "§ out of range (§..§): §"(flag, min_val, max_val, parsed)
+    }
+
+    return parsed
+}
+
+fn need_value(list<string> argv, signed idx, string flag) → string ⇥ string {
+    if idx + 1 ≽ argv.length() then throw "missing value for §"(flag)
+
+    return argv[idx + 1]
+}
+
+fn apply_flag(mut Options opts, string flag, string val) → void ⇥ string {
+    switch flag {
+        case "--mode" then opts.mode ← val
+        case "--iface" then opts.iface ← parse_bounded_int(val, "--iface", 1, 4294967295)
+        case "--service-type" then opts.service_type ← val
+        case "--instance" then opts.instance ← val
+        case "--host" then opts.host ← val
+        case "--bind" then opts.bind_addr ← val
+        case "--private-alias" then opts.private_alias ← val
+        case "--timeout-ms" then opts.timeout_ms ← parse_bounded_int(val, "--timeout-ms", 1, 60000)
+        case "--hold-ms" then opts.hold_ms ← parse_bounded_int(val, "--hold-ms", 1, 60000)
+        case "--port" then opts.port ← parse_bounded_int(val, "--port", 1, 65535)
+        default then throw "unknown flag: §"(flag)
+    }
+}
+
+fn parse_args(list<string> argv) → Options ⇥ string {
+    mut Options opts ← Options {}
+    mut signed i ← 0
+
+    for ∞ while i ≺ argv.length() {
+        let string arg ← argv[i]
+
+        if arg ∈ ["--help", "-h"] {
+            opts.help ← true
+            return opts
+        }
+
+        let string val ← need_value(argv, i, arg)
+        apply_flag(mut opts, arg, val)
+        i ← i + 2
+    }
+
+    return opts
+}
+
+fn validate_options(Options opts) → void ⇥ string {
+    let list<string> valid_modes ← ["publish", "export-isolated", "browse", "resolve-host", "conflict", "private-only"]
+
+    if opts.mode ∉ valid_modes then throw "invalid or missing --mode: §"(opts.mode)
+
+    if opts.mode ≡ "private-only" then return
+
+    if opts.iface ≼ 0 then throw "missing required positive --iface for mode §"(opts.mode)
+
+    if opts.mode ≡ "resolve-host" {
+        if opts.host.is_empty() then throw "missing required --host for resolve-host"
+
+        return
+    }
+
+    if opts.instance.is_empty() then throw "missing required --instance for mode §"(opts.mode)
+
+    if opts.service_type.is_empty() then throw "missing required --service-type"
+}
+
+fn fault_label(fault.IoFault err) → string {
+    match err {
+        case InvalidArgument let p then return "InvalidArgument(§)"(p)
+        case fault.AlreadyExists let p then return "AlreadyExists(§)"(p)
+        case TimedOut let p then return "TimedOut(§)"(p)
+        case fault.NotFound let p then return "NotFound(§)"(p)
+        case fault.Permission let p then return "Permission(§)"(p)
+        case fault.Closed let p then return "Closed(§)"(p)
+        case fault.Unavailable let p then return "Unavailable(§)"(p)
+        case Io let p then return "Io(§)"(p)
+        default then return "IoFault"
+    }
+}
+
+fn hex_nibble(signed n) → string {
+    let string digits ← "0123456789abcdef"
+    return digits[n ‥ n + 1]
+}
+
+fn bytes_to_hex(list<b8> raw) → string {
+    mut list<string> parts ← empty
+
+    for from raw let b {
+        let signed v ↤ b ↦ u8
+        parts.append(hex_nibble(v / 16))
+        parts.append(hex_nibble(v % 16))
+    }
+
+    return parts.join("")
+}
+
+fn nonzero_key_32() → list<b8> {
+    for exclusive 16 {
+        let list<b8> candidate ← random.random_bytes(32)
+
+        if candidate.any(fn (b8 b) capture ∴ b ≢ 0) then return candidate
+    }
+
+    panic "failed to generate nonzero key"
+}
+
+fn random_alias() → string {
+    let list<b8> tag ← random.random_bytes(4)
+    return "priv-§"(bytes_to_hex(tag))
+}
+
+fn configure_disposable_names(mesh.Node node, string primary, string alias) → void ⇥ fault.IoFault {
+    let list<b8> seed ← random.random_bytes(32)
+    let list<b8> pk ← crypto.ed25519_public_key(seed) ⊥ empty
+    let list<b8> dir_key ← nonzero_key_32()
+    mut map<signed, list<b8>> pins ← empty
+    pins[0] ← pk
+    node.configure_names(mesh.NameConfig { scope ← "interop-private", epoch ← 1, signing_key ← seed, directory_key ← dir_key, pins ← pins })
+    node.set_names(primary, [alias])
+}
+
+fn verify_private_hit(mesh.Node node, string alias, string want_primary) → mesh.MachineIdentity ⇥ fault.IoFault {
+    let mesh.MachineIdentity ident ← node.resolve_name(alias)
+
+    if ident.node_id ≢ 0 or ident.primary ≢ want_primary {
+        throw variant InvalidArgument { path ← alias }
+    }
+
+    return ident
+}
+
+fn txt_summary(list<mdns.TxtEntry> entries) → string {
+    if entries.is_empty() then return "empty"
+
+    mut list<string> parts ← empty
+
+    for from entries let entry {
+        if entry.has_value {
+            let string val_str ↤ entry.value ⊥ "<bin>"
+            parts.append("§=§"(entry.key, val_str))
+        }
+        else {
+            parts.append(entry.key)
+        }
+    }
+
+    return parts.join(",")
+}
+
+fn run_export(Options opts, bool with_private) → signed {
+    mut mesh.Node ∪ none maybe_node ← null
+    mut mesh_mdns.Bridge ∪ none maybe_bridge ← null
+
+    do {
+        let mesh.Node node ← mesh.start_node(0, opts.bind_addr)
+        maybe_node ← node
+
+        if with_private or ¬ opts.private_alias.is_empty() {
+            let string alias ← when opts.private_alias.is_empty() then random_alias() else opts.private_alias
+            configure_disposable_names(node, "private-node", alias)
+            let mesh.MachineIdentity ident ← verify_private_hit(node, alias, "private-node")
+            console.out ⇇ "PRIVATE_CONFIGURED primary=§ alias=§ node_id=§\n"(ident.primary, alias, ident.node_id)
+        }
+
+        let mesh_mdns.Bridge bridge ← mesh_mdns.open(node, opts.iface)
+        maybe_bridge ← bridge
+        let mdns.Publication pub_handle ← bridge.export_local(opts.instance, opts.service_type, empty, opts.timeout_ms)
+        console.out ⇇ "PUBLISHED instance=§ type=§ iface=§ port=§ txt=empty\n"(pub_handle.instance, pub_handle.service_type, pub_handle.interface_index, pub_handle.port)
+        time.sleep(opts.hold_ms)
+        bridge.stop()
+        console.out ⇇ "WITHDRAWN instance=§ iface=§ port=§\n"(pub_handle.instance, pub_handle.interface_index, pub_handle.port)
+        return 0
+    }
+    catch err {
+        if maybe_bridge ⊭ none {
+            let mesh_mdns.Bridge b ← maybe_bridge
+            b.stop()
+        }
+        elif maybe_node ⊭ none {
+            let mesh.Node n ← maybe_node
+            let bool ? ← n.stop()
+        }
+
+        console.err ⇇ "export failed: §\n"(fault_label(err))
+        return 1
+    }
+}
+
+fn wait_for_event(mdns.Browser browser, string kind, string instance, signed timeout_ms) → mdns.BrowseEvent ⇥ fault.IoFault {
+    let signed deadline ← time.monotonic_ms() + timeout_ms
+
+    for ∞ while time.monotonic_ms() ≺ deadline {
+        let signed remaining ← deadline - time.monotonic_ms()
+        let mdns.BrowseEvent ev ← browser.next(remaining)
+
+        if ev.kind ≡ kind and ev.instance ≡ instance {
+            return ev
+        }
+    }
+
+    throw variant TimedOut { path ← instance }
+}
+
+fn run_browse(Options opts) → signed {
+    mut mesh.Node ∪ none maybe_node ← null
+    mut mesh_mdns.Bridge ∪ none maybe_bridge ← null
+
+    do {
+        let mesh.Node node ← mesh.start_node(0, "tcp://127.0.0.1:0")
+        maybe_node ← node
+
+        if ¬ opts.private_alias.is_empty() {
+            configure_disposable_names(node, "private-node", opts.private_alias)
+            let mesh.MachineIdentity ? ← verify_private_hit(node, opts.private_alias, "private-node")
+        }
+
+        let mesh_mdns.Bridge bridge ← mesh_mdns.open(node, opts.iface)
+        maybe_bridge ← bridge
+        let mdns.Browser browser ← bridge.open_browser(opts.service_type)
+        let mdns.BrowseEvent added_ev ← wait_for_event(browser, "added", opts.instance, opts.timeout_ms)
+        console.out ⇇ "ADDED instance=§ type=§ iface=§\n"(added_ev.instance, added_ev.service_type, added_ev.interface_index)
+
+        let mesh_mdns.LocalObservation obs ← bridge.import_selected(added_ev, opts.timeout_ms)
+        console.out ⇇ "RESOLVED instance=§ host=§ port=§ txt=§\n"(obs.instance, obs.host, obs.port, txt_summary(obs.txt))
+
+        if ¬ opts.private_alias.is_empty() {
+            let mesh.MachineIdentity ident ← verify_private_hit(node, opts.private_alias, "private-node")
+            console.out ⇇ "PRIVATE_ISOLATED alias=§ primary=§ node_id=§\n"(opts.private_alias, ident.primary, ident.node_id)
+        }
+
+        let mdns.BrowseEvent removed_ev ← wait_for_event(browser, "removed", opts.instance, opts.timeout_ms)
+        let bool applied ← bridge.apply_removal(removed_ev)
+
+        if ¬ applied or bridge.observation(opts.instance, opts.service_type) ⊭ none {
+            throw variant Io { path ← opts.instance }
+        }
+
+        console.out ⇇ "REMOVED instance=§ applied=§\n"(removed_ev.instance, applied)
+        bridge.stop()
+        return 0
+    }
+    catch err {
+        if maybe_bridge ⊭ none {
+            let mesh_mdns.Bridge b ← maybe_bridge
+            b.stop()
+        }
+        elif maybe_node ⊭ none {
+            let mesh.Node n ← maybe_node
+            let bool ? ← n.stop()
+        }
+
+        console.err ⇇ "browse failed: §\n"(fault_label(err))
+        return 1
+    }
+}
+
+fn run_resolve_host(Options opts) → signed {
+    do {
+        let list<mdns.HostAddress> addrs ← mdns.resolve_host(opts.host, opts.iface, opts.timeout_ms)
+        console.out ⇇ "HOST_RESOLVED count=§\n"(addrs.length())
+
+        for from addrs let addr {
+            console.out ⇇ "ADDR family=§ iface=§ scope_id=§ ttl=§ bytes=§\n"(addr.family, addr.interface_index, addr.scope_id, addr.ttl, addr.bytes.length())
+        }
+
+        return 0
+    }
+    catch err {
+        console.err ⇇ "resolve-host failed: §\n"(fault_label(err))
+        return 1
+    }
+}
+
+fn run_conflict(Options opts) → signed {
+    do {
+        let mdns.Publication pub_handle ← mdns.publish(opts.instance, opts.service_type, opts.iface, opts.port, empty, opts.timeout_ms)
+        pub_handle.close()
+        console.err ⇇ "conflict check failed: publish succeeded for §\n"(opts.instance)
+        return 1
+    }
+    catch err {
+        match err {
+            case fault.AlreadyExists let ? {
+                console.out ⇇ "CONFLICT_REJECTED kind=AlreadyExists instance=§\n"(opts.instance)
+                return 0
+            }
+            default {
+                console.err ⇇ "conflict check unexpected fault: §\n"(fault_label(err))
+                return 1
+            }
+        }
+    }
+}
+
+fn expect_invalid_open_zero(mesh.Node node) → bool {
+    do {
+        let mesh_mdns.Bridge ? ← mesh_mdns.open(node, 0)
+        return false
+    }
+    catch err {
+        match err {
+            case InvalidArgument let ? then return true
+            default then return false
+        }
+    }
+}
+
+fn expect_loopback_export_rejected(mesh_mdns.Bridge bridge, string service_type) → bool {
+    do {
+        let mdns.Publication ? ← bridge.export_local("loopback-rejected", service_type)
+        return false
+    }
+    catch err {
+        match err {
+            case InvalidArgument let ? then return true
+            default then return false
+        }
+    }
+}
+
+fn expect_private_miss(mesh.Node node, string name) → bool {
+    do {
+        let mesh.MachineIdentity ? ← node.resolve_name(name)
+        return false
+    }
+    catch err {
+        match err {
+            case fault.NotFound let ? then return true
+            default then return false
+        }
+    }
+}
+
+fn expect_private_disabled(mesh.Node node, string name) → bool {
+    do {
+        let mesh.MachineIdentity ? ← node.resolve_name(name)
+        return false
+    }
+    catch err {
+        match err {
+            case fault.Permission let ? then return true
+            default then return false
+        }
+    }
+}
+
+fn check_colliding_observation(mesh.Node node, mesh_mdns.Bridge bridge, string alias, string service_type) → bool ⇥ fault.IoFault {
+    let mdns.BrowseEvent ev ← mdns.BrowseEvent { kind ← "added", interface_index ← 1, instance ← alias, service_type ← service_type, domain ← "local." }
+    let list<mdns.TxtEntry> spoof_txt ← [mdns.TxtEntry { key ← "member", value ← |74 72 75 65|, has_value ← true, raw ← |6d 65 6d 62 65 72 3d 74 72 75 65| }]
+    let mdns.ResolvedService svc ← mdns.ResolvedService { instance ← alias, service_type ← service_type, domain ← "local.", interface_index ← 1, host ← "foreign.local.", port ← 4444, txt ← spoof_txt }
+    let mesh_mdns.LocalObservation ? ← bridge.import_resolved(ev, svc, 0)
+    let mesh.MachineIdentity priv ← verify_private_hit(node, alias, "private-node")
+    let mesh_mdns.LocalObservation ∪ none obs ← bridge.observation(alias, service_type)
+
+    if obs ⊨ none then return false
+
+    let mesh_mdns.LocalObservation found ← obs
+    return priv.node_id ≡ 0 and found.host ≡ "foreign.local." and found.port ≡ 4444
+}
+
+fn run_private_only(Options opts) → signed {
+    let string alias ← when opts.private_alias.is_empty() then "shared-alias" else opts.private_alias
+    mut mesh.Node ∪ none maybe_node ← null
+    mut mesh_mdns.Bridge ∪ none maybe_bridge ← null
+
+    do {
+        let mesh.Node node ← mesh.start_node(0, "tcp://127.0.0.1:0")
+        maybe_node ← node
+        configure_disposable_names(node, "private-node", alias)
+        let mesh.MachineIdentity ? ← verify_private_hit(node, alias, "private-node")
+
+        if ¬ expect_private_miss(node, "lan-only-missing") {
+            let bool ? ← node.stop()
+            return 1
+        }
+
+        if ¬ expect_invalid_open_zero(node) {
+            let bool ? ← node.stop()
+            return 1
+        }
+
+        let mesh_mdns.Bridge bridge ← mesh_mdns.open(node, 1)
+        maybe_bridge ← bridge
+
+        if ¬ expect_loopback_export_rejected(bridge, opts.service_type) {
+            bridge.stop()
+            return 1
+        }
+
+        if ¬ check_colliding_observation(node, bridge, alias, opts.service_type) {
+            bridge.stop()
+            return 1
+        }
+
+        node.configure_names(null)
+
+        if ¬ expect_private_disabled(node, alias) {
+            bridge.stop()
+            return 1
+        }
+
+        bridge.stop()
+        console.out ⇇ "PRIVATE_ONLY_OK alias=§ controls=hit,miss,iface0,loopback,collision,disabled\n"(alias)
+        return 0
+    }
+    catch err {
+        if maybe_bridge ⊭ none {
+            let mesh_mdns.Bridge b ← maybe_bridge
+            b.stop()
+        }
+        elif maybe_node ⊭ none {
+            let mesh.Node n ← maybe_node
+            let bool ? ← n.stop()
+        }
+
+        console.err ⇇ "private-only failed: §\n"(fault_label(err))
+        return 1
+    }
+}
+
+fn dispatch(Options opts) → signed {
+    switch opts.mode {
+        case "publish" then return run_export(opts, false)
+        case "export-isolated" then return run_export(opts, true)
+        case "browse" then return run_browse(opts)
+        case "resolve-host" then return run_resolve_host(opts)
+        case "conflict" then return run_conflict(opts)
+        case "private-only" then return run_private_only(opts)
+        default {
+            console.err ⇇ "unsupported mode: §\n"(opts.mode)
+            return 64
+        }
+    }
+}
+
+main {
+    let list<string> argv ← process.argv()
+    mut Options opts ← Options {}
+
+    do {
+        opts ← parse_args(argv)
+    }
+    catch msg {
+        console.err ⇇ "error: §\n"(msg)
+        print_usage()
+        process.exit_process(64)
+    }
+
+    if opts.help {
+        print_usage()
+        process.exit_process(0)
+    }
+
+    do {
+        validate_options(opts)
+    }
+    catch msg {
+        console.err ⇇ "error: §\n"(msg)
+        print_usage()
+        process.exit_process(64)
+    }
+
+    let signed code ← dispatch(opts)
+    process.exit_process(code)
+}
