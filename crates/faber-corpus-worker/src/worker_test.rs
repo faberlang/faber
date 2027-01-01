@@ -305,6 +305,144 @@ fn backoff_delay_doubles_and_caps() {
     assert_eq!(backoff_delay(base, max, 99), Duration::from_millis(300));
 }
 
+fn dispatch_worker_for_node(handle: i64) -> (MixedWaitOwner, Worker, SourceId, SourceId) {
+    let mut owner = MixedWaitOwner::new();
+    let mesh_src = owner
+        .register_mesh(handle, MeshReadinessFilter::General, MAX_BATCH)
+        .unwrap();
+    let (wake_src, wake_n) = owner.register_external_wake().unwrap();
+    let (done_tx, done_rx) = mpsc::channel();
+    let pool = JobPool::start(1, &done_tx, &wake_n).unwrap();
+    drop(done_tx);
+    let mut worker = Worker {
+        cfg: WorkerConnectConfig {
+            worker_id: "w-dispatch".to_owned(),
+            node_id: 65_111,
+            coord_node_id: 65_112,
+            coord_endpoint: "tcp://127.0.0.1:1".to_owned(),
+            listen_endpoint: "tcp://127.0.0.1:0".to_owned(),
+            slots: 1,
+            max_inflight_bytes: 1024,
+            tls: None,
+            ws_headers: BTreeMap::new(),
+            max_reconnect_attempts: 0,
+            reconnect_base_delay: Duration::ZERO,
+            reconnect_max_delay: Duration::ZERO,
+        },
+        handle,
+        route: "corpus:w/w-dispatch".to_owned(),
+        caps: Vec::new(),
+        checkers: CheckerMap::new(),
+        pool,
+        done_rx,
+        inflight: BTreeMap::new(),
+        bytes: 0,
+        req_seq: 1,
+        reconn_used: 0,
+        link_timeout: Duration::from_secs(1),
+        phase: Phase::Ready(Instant::now()),
+        stats: WorkerStats::default(),
+        fatal: None,
+        stop: false,
+    };
+    let cancelled = Arc::new(AtomicBool::new(false));
+    worker.inflight.insert(
+        1,
+        Inflight {
+            job_id: "pending".to_owned(),
+            timeout_ms: 0,
+            started: Instant::now(),
+            deadline: None,
+            bytes: 1,
+            cancelled: Arc::clone(&cancelled),
+            replied: false,
+        },
+    );
+    (owner, worker, mesh_src, wake_src)
+}
+
+#[test]
+fn dispatch_stops_on_bound_mesh_shutdown_and_cleans_up_jobs_and_wake() {
+    let cfg = WorkerConnectConfig {
+        worker_id: "w-dispatch".to_owned(),
+        node_id: 65_111,
+        coord_node_id: 65_112,
+        coord_endpoint: "tcp://127.0.0.1:1".to_owned(),
+        listen_endpoint: "tcp://127.0.0.1:0".to_owned(),
+        slots: 1,
+        max_inflight_bytes: 1024,
+        tls: None,
+        ws_headers: BTreeMap::new(),
+        max_reconnect_attempts: 0,
+        reconnect_base_delay: Duration::ZERO,
+        reconnect_max_delay: Duration::ZERO,
+    };
+    let handle = start_worker_node(&cfg, "corpus:w/w-dispatch").unwrap();
+    let (mut owner, mut worker, mesh_src, wake_src) = dispatch_worker_for_node(handle);
+    drop(leaf("mesh:stop_node", &[Arg::Int(handle)]));
+    let mut ready = Vec::new();
+    assert!(matches!(
+        owner.wait_into(Some(Instant::now() + Duration::from_secs(1)), 8, &mut ready),
+        Ok(WaitStatus::Ready(_))
+    ));
+    worker.dispatch(&mut owner, mesh_src, wake_src, &ready);
+    assert!(worker.stop);
+    assert!(worker.fatal.is_none());
+    drop(owner.shutdown());
+    assert_eq!(owner.active_sources(), 0);
+    assert_eq!(owner.wait_stats().active, 0);
+    cancel_inflight_jobs(&worker.inflight);
+    assert!(worker.inflight[&1].cancelled.load(Ordering::Acquire));
+    worker.pool.shutdown();
+}
+
+#[test]
+fn dispatch_reports_stale_mesh_source_and_still_retires_external_wake() {
+    let cfg = WorkerConnectConfig {
+        worker_id: "w-stale".to_owned(),
+        node_id: 65_113,
+        coord_node_id: 65_114,
+        coord_endpoint: "tcp://127.0.0.1:1".to_owned(),
+        listen_endpoint: "tcp://127.0.0.1:0".to_owned(),
+        slots: 1,
+        max_inflight_bytes: 1024,
+        tls: None,
+        ws_headers: BTreeMap::new(),
+        max_reconnect_attempts: 0,
+        reconnect_base_delay: Duration::ZERO,
+        reconnect_max_delay: Duration::ZERO,
+    };
+    let handle = start_worker_node(&cfg, "corpus:w/w-stale").unwrap();
+    let (mut owner, mut worker, mesh_src, wake_src) = dispatch_worker_for_node(handle);
+    owner.cancel(mesh_src).unwrap();
+    let ready = [
+        ReadySource {
+            source: wake_src,
+            kind: faber_leaf::mixed_wait::SourceKind::ExternalWake,
+            max_events: 1,
+        },
+        ReadySource {
+            source: mesh_src,
+            kind: faber_leaf::mixed_wait::SourceKind::MeshNode {
+                node_id: handle,
+                filter: MeshReadinessFilter::General,
+            },
+            max_events: MAX_BATCH,
+        },
+    ];
+    worker.dispatch(&mut owner, mesh_src, wake_src, &ready);
+    assert!(worker.stop);
+    assert!(worker.fatal.is_some());
+    assert!(owner.source_stats(wake_src).is_some());
+    drop(owner.shutdown());
+    assert_eq!(owner.active_sources(), 0);
+    assert_eq!(owner.wait_stats().active, 0);
+    cancel_inflight_jobs(&worker.inflight);
+    assert!(worker.inflight[&1].cancelled.load(Ordering::Acquire));
+    worker.pool.shutdown();
+    drop(leaf("mesh:stop_node", &[Arg::Int(handle)]));
+}
+
 #[test]
 fn validate_config_checks_bounds_and_node_id() {
     let mut cfg = WorkerConnectConfig {

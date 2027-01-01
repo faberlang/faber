@@ -158,7 +158,7 @@ fn run_loop(init: LoopInit, cancel: &Arc<AtomicBool>) -> Result<WorkerStats, Str
         match owner.wait_into(Some(w.next_dl()), 8, &mut ready) {
             Ok(WaitStatus::Ready(_)) => w.dispatch(&mut owner, mesh_src, wake_src, &ready),
             Ok(WaitStatus::TimedOut) => {}
-            Ok(WaitStatus::Closed) => break,
+            Ok(WaitStatus::Closed) => w.stop = true,
             Err(e) => {
                 w.fatal = Some(e);
                 break;
@@ -166,11 +166,18 @@ fn run_loop(init: LoopInit, cancel: &Arc<AtomicBool>) -> Result<WorkerStats, Str
         }
     }
     drop(owner.shutdown());
+    cancel_inflight_jobs(&w.inflight);
     let Worker {
         pool, stats, fatal, ..
     } = w;
     pool.shutdown();
     fatal.map_or(Ok(stats), Err)
+}
+
+fn cancel_inflight_jobs(inflight: &BTreeMap<i64, Inflight>) {
+    for job in inflight.values() {
+        job.cancelled.store(true, Ordering::Release);
+    }
 }
 
 impl Worker {
@@ -238,18 +245,43 @@ impl Worker {
         ready: &[ReadySource],
     ) {
         for item in ready {
+            if self.stop || self.fatal.is_some() {
+                break;
+            }
             if item.source == wake_src {
                 let n = self.drain_done();
                 owner.record_drained(wake_src, n);
-                drop(owner.finish_external_wake_turn(wake_src, false));
-            } else if item.source == mesh_src {
-                let n = self.drain_mesh();
-                owner.record_drained(mesh_src, n);
-                if matches!(
-                    owner.finish_source_turn(mesh_src),
-                    Ok(RearmStatus::Closed | RearmStatus::Rejected)
-                ) {
+                if let Err(e) = owner.finish_external_wake_turn(wake_src, false) {
+                    self.fatal = Some(e);
                     self.stop = true;
+                    break;
+                }
+            } else if item.source == mesh_src {
+                match owner.drain_source(mesh_src) {
+                    Ok(events) => {
+                        let n = events.len();
+                        self.process_mesh(events);
+                        owner.record_drained(mesh_src, n);
+                        match owner.finish_source_turn(mesh_src) {
+                            Ok(
+                                RearmStatus::Armed | RearmStatus::Ready | RearmStatus::AlreadyArmed,
+                            ) => {}
+                            Ok(RearmStatus::Closed) => self.stop = true,
+                            Ok(RearmStatus::Rejected) => {
+                                self.fatal =
+                                    Some("mesh source registration was rejected".to_owned());
+                                self.stop = true;
+                            }
+                            Err(e) => {
+                                self.fatal = Some(e);
+                                self.stop = true;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.fatal = Some(e);
+                        self.stop = true;
+                    }
                 }
             }
         }
@@ -301,19 +333,7 @@ impl Worker {
         }
     }
 
-    fn drain_mesh(&mut self) -> usize {
-        let Ok(Reply::List(evs)) = leaf(
-            "mesh:next_events",
-            &[
-                Arg::Int(self.handle),
-                Arg::Int(0),
-                Arg::Int(64),
-                Arg::Bool(false),
-            ],
-        ) else {
-            return 0;
-        };
-        let n = evs.len();
+    fn process_mesh(&mut self, evs: Vec<Reply>) {
         for ev in evs {
             if let Reply::Map(m) = ev {
                 match map_str(&m, "kind") {
@@ -332,7 +352,6 @@ impl Worker {
                 }
             }
         }
-        n
     }
 
     fn on_reply(&mut self, m: &[(String, Reply)]) {
