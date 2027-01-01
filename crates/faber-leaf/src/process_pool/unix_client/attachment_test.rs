@@ -83,5 +83,6 @@ fn blocked_waiters_finish_empty_across_reset_and_leave_new_events() {
     for handle in handles {
         handle.join().unwrap();
     }
+    client.cmd_sender.close_write_fd();
     assert_eq!(events.0.lock().unwrap().pop_batch(16), vec![Reply::Int(42)]);
 }
