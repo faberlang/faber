@@ -45,6 +45,7 @@ faber-clif-std = { path = "../faber-clif-std", optional = true }
 
 [dev-dependencies]
 clap = { version = "4.5", features = ["derive"] }
+faber-emit-swift = { path = "../../emitters-rs/swift" }
 faber-host-clif = { path = "../../runtime/clif" }
 faber-leaf = { path = "../faber-leaf" }
 flate2 = "1"
