@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::path::{Component, Path};
 
 /// The portable subprocess package metadata, independent of compiler analysis.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct EmitterPackage {
     pub version: u32,
     #[serde(deserialize_with = "required_option")]
@@ -38,7 +38,7 @@ pub struct EmitterTestFocus {
 }
 
 /// A module identity and its local and external bindings.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct EmitterModule {
     pub source: String,
     pub segments: Vec<String>,
@@ -75,14 +75,14 @@ fn default_module_kind() -> String {
 }
 
 /// A local import edge, named in the source module's namespace.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct EmitterImport {
     pub binding: String,
     pub source: String,
 }
 
 /// Coordinates of an externally supplied module (not a filesystem path).
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct EmitterProvider {
     pub binding: String,
     pub selective: bool,
@@ -99,7 +99,7 @@ where
     Option::deserialize(deserializer)
 }
 
-fn safe_path(path: &str) -> bool {
+pub(crate) fn safe_path(path: &str) -> bool {
     !path.is_empty()
         && !path.contains(['\\', ':', '\0'])
         && !Path::new(path).is_absolute()
@@ -113,7 +113,7 @@ fn safe_path(path: &str) -> bool {
         })
 }
 
-fn is_lower_sha256_hex(digest: &str) -> bool {
+pub(crate) fn is_lower_sha256_hex(digest: &str) -> bool {
     digest.len() == 64
         && digest
             .bytes()
@@ -121,6 +121,13 @@ fn is_lower_sha256_hex(digest: &str) -> bool {
 }
 
 impl EmitterPackage {
+    /// Look up a module record by its [`EmitterModule::effective_unit_id()`].
+    pub fn module_by_unit_id(&self, unit_id: &str) -> Option<&EmitterModule> {
+        self.modules
+            .iter()
+            .find(|module| module.effective_unit_id() == unit_id)
+    }
+
     /// Check identities, document paths and local edges before opening documents.
     pub fn validate(&self) -> Result<(), String> {
         if self.version != 1 {
