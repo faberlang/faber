@@ -1,0 +1,170 @@
++++ toml
+locale = "en"
+
++++ faber
+# Reference external HIR identity pass (`faber-pass-identity`).
+#
+# First proof of the Protocol v1 external HIR pass contract (`docs/design/hir-passes.md`):
+# advertises `capabilities` dynamically from `faber:hir/envelope`, validates single-unit
+# `+++ sexp hir` documents on `transform`, and returns accepted HIR documents unchanged.
+
+import from "faber:console"
+import from "faber:pass/cli" let pass_cli
+import from "faber:pass/protocol" let pass_proto
+import from "faber:process"
+
+const string BINARY_NAME = "faber-pass-identity"
+const string PASS_NAME = "identity"
+const string PASS_VERSION = "0.1.0"
+const string PASS_DESCRIPTION = "Pure-Faber reference HIR identity pass"
+
+@ public
+fn identity_capabilities() → pass_proto.PassCapabilities {
+    let pass_proto.PassHirContract contract ← pass_proto.current_hir_contract()
+    return pass_proto.PassCapabilities { name ← PASS_NAME, description ← PASS_DESCRIPTION, supports_package ← false, deterministic ← true, cacheable ← true, input ← contract, output ← contract }
+}
+
+@ public
+fn transform_unit_bytes(list<b8> raw) → list<b8> ⇥ pass_proto.PassRefusal {
+    let _ ? ← pass_proto.validate_hir_unit_bytes(raw)
+    return raw
+}
+
+fn fail_and_exit(signed status, string category, string issue, string shape, string message) → void {
+    pass_proto.write_pass_refusal(PASS_NAME, category, issue, shape, message)
+    process.exit_process(status)
+}
+
+fn run_capabilities() → void {
+    do {
+        pass_proto.write_capabilities(identity_capabilities())
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_SOFTWARE, "protocol", "capabilities_write_failed", "capabilities", err)
+    }
+}
+
+fn run_transform(pass_cli.CliOptions opts) → void {
+    mut list<b8> raw ← empty
+
+    do {
+        raw ← pass_cli.read_input_bytes(opts.input_path)
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_NO_INPUT, "io", "input_read_failed", "document", err)
+    }
+
+    mut list<b8> output ← empty
+
+    do {
+        output ← transform_unit_bytes(raw)
+    }
+    catch err {
+        pass_proto.write_refusal_record(PASS_NAME, err.refusal)
+        process.exit_process(err.status)
+    }
+
+    do {
+        pass_cli.write_output_bytes(opts.output_path, output)
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_CANT_CREATE, "io", "output_write_failed", "document", err)
+    }
+}
+
+main {
+    mut pass_cli.CliOptions opts ← pass_cli.CliOptions {}
+
+    do {
+        opts ← pass_cli.parse_args(process.argv())
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_USAGE, "cli", "invalid_cli_args", "argv", err)
+    }
+
+    switch opts.command {
+        case "capabilities" then run_capabilities()
+        case "help" then console.out ⇇ "§\n"(pass_cli.usage_text(BINARY_NAME))
+        case "version" then console.out ⇇ "§ §\n"(BINARY_NAME, PASS_VERSION)
+        case "transform" then run_transform(opts)
+        default then fail_and_exit(pass_proto.EXIT_USAGE, "cli", "unknown_command", "argv", "unknown command: §"(opts.command))
+    }
+}
+
++++ faber test
+import from "./main" let identity
+import from "faber:hir/envelope"
+import from "faber:json" let json_codec
+import from "faber:pass/protocol" let pass_proto
+import from "faber:value"
+
+fn minimal_hir_body(signed schema, string shape) → string {
+    return ("(artifact (header § §) "(schema, shape) + «(source "abc123" "test.fab") (interner "x") (type-table (next-index-var 0) (unspecified-shape ~nil) (authored-bits 0) (authored-page-width ~f) (indices) (types (primitive signed))) (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items) (block (statements) ~nil (span 0 0) (discipline ~false ~false ~false) ~nil ~nil) (annotations) ~nil ~false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit ~nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) ~nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) ~nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering ~nil) (ordering-bindings) (closing ~nil) (sinking ~nil) (sinking-bindings)) (kernel-eligibility) (display-tokens "true" "false" "none" "tuple") ~nil (deprecations (module ~nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))»).replace("~", "#")
+}
+
+fn transform_outcome(list<b8> raw) → string {
+    do {
+        let list<b8> out ← identity.transform_unit_bytes(raw)
+        if out ≡ raw then return "ok:unchanged"
+
+        return "ok:mutated"
+    }
+    catch err {
+        return "refused:§:§"(err.status, err.refusal.code)
+    }
+}
+
+describe "faber-pass-identity capabilities" {
+    test "advertises v1 pass capabilities with live HIR schema and shape hash" {
+        let pass_proto.PassCapabilities caps ← identity.identity_capabilities()
+        let string wire ← pass_proto.capabilities_json(caps) ⊥ ""
+        let json ∪ none parsed ← json_codec.parse(wire) ⊥ null
+        assert parsed ≢ null
+        let json doc ↤ parsed
+        let value root ↤ doc
+
+        assert value.get(root, "protocol_version") ↦ signed ⊥ -1 ≡ 1
+        assert value.get(root, "role") ↦ string ⊥ "" ≡ "pass"
+        assert value.get(root, "name") ↦ string ⊥ "" ≡ "identity"
+        assert ¬ (value.get(root, "supports_package") ↦ bool ⊥ true)
+        assert value.get(root, "deterministic") ↦ bool ⊥ false
+        assert value.get(root, "cacheable") ↦ bool ⊥ false
+
+        let value input_obj ← value.get(root, "input")
+        assert value.get(input_obj, "tier") ↦ string ⊥ "" ≡ "hir"
+        assert value.get(input_obj, "schema_version") ↦ signed ⊥ -1 ≡ envelope.schema_version()
+        assert value.get(input_obj, "shape_hash") ↦ string ⊥ "" ≡ envelope.shape_hash()
+
+        let value output_obj ← value.get(root, "output")
+        assert value.get(output_obj, "tier") ↦ string ⊥ "" ≡ "hir"
+        assert value.get(output_obj, "schema_version") ↦ signed ⊥ -1 ≡ envelope.schema_version()
+        assert value.get(output_obj, "shape_hash") ↦ string ⊥ "" ≡ envelope.shape_hash()
+    }
+}
+
+describe "faber-pass-identity transform" {
+    test "passes valid framed HIR documents through byte-identically" {
+        let string body ← minimal_hir_body(envelope.schema_version(), envelope.shape_hash())
+        let string framed ← «+++ toml↵locale = "en"↵↵+++ sexp hir sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef↵§↵»(body)
+        let string bare_hir ← "+++ sexp hir\n§\n"(body)
+
+        assert transform_outcome(framed ↦ list<b8>) ≡ "ok:unchanged"
+        assert transform_outcome(bare_hir ↦ list<b8>) ≡ "ok:unchanged"
+    }
+
+    test "refuses empty, extra-section, wrong-schema, wrong-shape, and malformed inputs" {
+        let string body ← minimal_hir_body(envelope.schema_version(), envelope.shape_hash())
+        let signed current ← envelope.schema_version()
+        let list<b8> empty_bytes ← empty
+
+        assert transform_outcome(empty_bytes) ≡ "refused:66:empty_input"
+        assert transform_outcome(body ↦ list<b8>) ≡ "refused:65:invalid_hir_unit_framing"
+        assert transform_outcome("+++ sexp hir\n§\n+++ sexp mir\n(mir (schema 2))\n"(body) ↦ list<b8>) ≡ "refused:65:invalid_hir_unit_framing"
+        assert transform_outcome("+++ sexp hir\n§\n+++ sexp hir\n§\n"(body, body) ↦ list<b8>) ≡ "refused:65:invalid_hir_unit_framing"
+        assert transform_outcome("+++ sexp hir\n§\n"(minimal_hir_body(current - 1, envelope.shape_hash())) ↦ list<b8>) ≡ "refused:65:unsupported_hir_schema"
+        assert transform_outcome("+++ sexp hir\n§\n"(minimal_hir_body(current + 1, envelope.shape_hash())) ↦ list<b8>) ≡ "refused:65:unsupported_hir_schema"
+        assert transform_outcome("+++ sexp hir\n§\n"(minimal_hir_body(current, "9999999999999999999")) ↦ list<b8>) ≡ "refused:65:unsupported_hir_shape"
+        assert transform_outcome("+++ sexp hir\n(artifact (header\n" ↦ list<b8>) ≡ "refused:65:malformed_hir_artifact"
+        assert transform_outcome("+++ sexp hir\n(not-an-artifact (header 1 2))\n" ↦ list<b8>) ≡ "refused:65:malformed_hir_artifact"
+    }
+}

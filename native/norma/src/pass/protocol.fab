@@ -1,0 +1,490 @@
++++ toml
+locale = "en"
+
++++ faber
+# Shared external HIR pass plugin protocol v1 helpers.
+#
+# Mirrors `crates/faber-emitter-protocol/src/pass.rs` so pure-Faber HIR pass
+# plugins share exact capability descriptors, unit `+++ sexp hir` framing,
+# `faber:hir/envelope` validation, and structured JSON refusal envelopes.
+#
+# Self-contained (Norma-only imports; no relative `./` imports) so external
+# pass plugins can import `faber:pass/protocol` directly.
+
+import from "faber:console"
+import from "faber:emitter/protocol" let emitter_proto
+import from "faber:hir/envelope"
+import from "faber:ir/document"
+import from "faber:json" let json_codec
+import from "faber:sexp"
+
+# =============================================================================
+# CONSTANTS
+# =============================================================================
+@ public
+const signed PROTOCOL_MAJOR = 1
+
+@ public
+const string PASS_ROLE = "pass"
+
+@ public
+const string HIR_TIER = "hir"
+
+@ public
+const signed EXIT_OK = 0
+
+@ public
+const signed EXIT_USAGE = 64
+
+@ public
+const signed EXIT_DATA_ERROR = 65
+
+@ public
+const signed EXIT_NO_INPUT = 66
+
+@ public
+const signed EXIT_UNAVAILABLE = 69
+
+@ public
+const signed EXIT_SOFTWARE = 70
+
+@ public
+const signed EXIT_CANT_CREATE = 73
+
+@ public
+const signed EXIT_CONFIG = 78
+
+# =============================================================================
+# TYPES
+# =============================================================================
+@ public
+class PassHirContract {
+    let string tier = "hir"
+    let signed schema_version
+    let string shape_hash
+}
+
+@ public
+class PassCapabilities {
+    let signed protocol_version = 1
+    let string role = "pass"
+    let string name
+    let string description = ""
+    let bool supports_package = false
+    let bool deterministic = false
+    let bool cacheable = false
+    let PassHirContract input
+    let PassHirContract output
+}
+
+@ public
+class PassRefusal {
+    let signed status
+    let emitter_proto.Refusal refusal
+}
+
+@ public
+class ValidatedHirUnit {
+    let envelope.Envelope artifact
+    let document.Selection section
+}
+
+# =============================================================================
+# CONTRACT & CAPABILITIES HELPERS
+# =============================================================================
+@ public
+fn current_hir_contract() → PassHirContract {
+    return PassHirContract { tier ← HIR_TIER, schema_version ← envelope.schema_version(), shape_hash ← envelope.shape_hash() }
+}
+
+fn is_valid_name_byte(signed b) → bool {
+    return (b ≽ 48 and b ≼ 57) or (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or b ∈ [95, 45]
+}
+
+@ public
+fn valid_pass_name(string name) → bool {
+    if name ≡ "" then return false
+
+    ref list<b8> bytes ← name.bytes()
+
+    for from bytes let raw {
+        let signed b ↤ raw ↦ u8
+
+        if ¬ is_valid_name_byte(b) then return false
+    }
+
+    return true
+}
+
+@ public
+fn valid_shape_hash(string raw) → bool {
+    if raw ≡ "" then return false
+
+    if raw ≡ "0" then return true
+
+    ref list<b8> bytes ← raw.bytes()
+    let signed first ↤ bytes[0] ↦ u8
+
+    if first ≺ 49 or first ≻ 57 {
+        return false
+    }
+
+    for from bytes let raw_byte {
+        let signed b ↤ raw_byte ↦ u8
+
+        if b ≺ 48 or b ≻ 57 {
+            return false
+        }
+    }
+
+    mut u64 parsed ← 0
+
+    do {
+        parsed ↤ raw
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+
+    let _ ? ← parsed
+    return true
+}
+
+fn contract_to_map(string direction, PassHirContract contract) → map<string, value> ⇥ string {
+    if contract.tier ≢ HIR_TIER then throw "pass `§` tier must be `hir`, got `§`"(direction, contract.tier)
+
+    if contract.schema_version ≼ 0 then throw "pass `§` schema_version must be positive"(direction)
+
+    if ¬ valid_shape_hash(contract.shape_hash) then throw "pass `§` shape_hash `§` must be a canonical decimal u64 string"(direction, contract.shape_hash)
+
+    mut map<string, value> out ← empty
+    out.put("tier", contract.tier ↦ value)
+    out.put("schema_version", contract.schema_version ↦ value)
+    out.put("shape_hash", contract.shape_hash ↦ value)
+    return out
+}
+
+@ public
+fn capabilities_to_map(PassCapabilities caps) → map<string, value> ⇥ string {
+    if caps.protocol_version ≢ PROTOCOL_MAJOR then throw "unsupported protocol_version §"(caps.protocol_version)
+
+    if caps.role ≢ PASS_ROLE then throw "pass role must be `pass`, got `§`"(caps.role)
+
+    if ¬ valid_pass_name(caps.name) then throw "invalid pass name `§`"(caps.name)
+
+    let map<string, value> input_obj ← contract_to_map("input", caps.input)
+    let map<string, value> output_obj ← contract_to_map("output", caps.output)
+    mut map<string, value> out ← empty
+    out.put("protocol_version", caps.protocol_version ↦ value)
+    out.put("role", caps.role ↦ value)
+    out.put("name", caps.name ↦ value)
+    out.put("description", caps.description ↦ value)
+    out.put("supports_package", caps.supports_package ↦ value)
+    out.put("deterministic", caps.deterministic ↦ value)
+    out.put("cacheable", caps.cacheable ↦ value)
+    out.put("input", input_obj ↦ value)
+    out.put("output", output_obj ↦ value)
+    return out
+}
+
+@ public
+fn capabilities_json(PassCapabilities caps) → string ⇥ string {
+    let map<string, value> doc ← capabilities_to_map(caps)
+
+    do {
+        let value boxed ↤ doc
+        let json encoded ↤ boxed
+        return json_codec.stringify(encoded)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to serialize pass capabilities JSON"
+    }
+}
+
+@ public
+fn write_capabilities(PassCapabilities caps) → void ⇥ string {
+    let string text ← capabilities_json(caps)
+
+    do {
+        console.write_line(text)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write capabilities to stdout"
+    }
+}
+
+# =============================================================================
+# REFUSALS (STDERR ONLY)
+# =============================================================================
+@ public
+fn make_pass_refusal(string pass_name, string category, string issue, string shape, string message) → emitter_proto.Refusal {
+    return emitter_proto.Refusal { kind ← "refusal", category ← category, code ← issue, target ← pass_name, item ← shape, message ← message }
+}
+
+@ public
+fn write_refusal_record(string pass_name, emitter_proto.Refusal r) → void {
+    mut string target ← r.target
+
+    if target ≡ "" {
+        target ← pass_name
+    }
+
+    let emitter_proto.Refusal normalized ← emitter_proto.Refusal { kind ← "refusal", category ← r.category, code ← r.code, target ← target, item ← r.item, message ← r.message, file ← r.file, span_text ← r.span_text, span_start ← r.span_start, span_end ← r.span_end }
+    emitter_proto.write_refusal(normalized)
+}
+
+@ public
+fn write_pass_refusal(string pass_name, string category, string issue, string shape, string message) → void {
+    write_refusal_record(pass_name, make_pass_refusal(pass_name, category, issue, shape, message))
+}
+
+# =============================================================================
+# UNIT DOCUMENT VALIDATION (`+++ sexp hir`)
+# =============================================================================
+@ public
+fn default_hir_limits() → envelope.Limits {
+    let sexp.Limits wire ← sexp.Limits { bytes = 67108864, nodes = 4194304, children = 4194304, atom_bytes = 4194304, depth = 1024 }
+    return envelope.Limits { wire = wire, sections = 64 }
+}
+
+fn classify_unit_marker(string line, bool seen_toml, bool seen_hir) → signed ⇥ string {
+    if line ≡ "+++ toml" {
+        if seen_toml or seen_hir {
+            throw "misplaced +++ toml section"
+        }
+
+        return 1
+    }
+
+    if line ≡ "+++ sexp hir" or line.starts_with("+++ sexp hir ") {
+        if seen_hir then throw "duplicate +++ sexp hir section"
+
+        return 2
+    }
+
+    throw "unexpected section marker `§`; expected only +++ sexp hir"(line)
+}
+
+@ public
+fn validate_unit_framing_text(string doc) → void ⇥ string {
+    mut bool seen_marker ← false
+    mut bool seen_toml ← false
+    mut bool seen_hir ← false
+
+    for from doc.replace("\r\n", "\n").split("\n") let line {
+        if ¬ line.starts_with("+++") {
+            if ¬ seen_marker and line.trim() ≢ "" {
+                throw "unexpected content before +++ marker"
+            }
+
+            continue
+        }
+
+        seen_marker ← true
+        let signed kind ← classify_unit_marker(line, seen_toml, seen_hir)
+
+        if kind ≡ 1 {
+            seen_toml ← true
+        }
+        else {
+            seen_hir ← true
+        }
+    }
+
+    if ¬ seen_hir then throw "missing required +++ sexp hir section"
+}
+
+fn framing_refusal(string issue, string message) → PassRefusal {
+    return PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "section", issue, "document", message) }
+}
+
+fn hir_error_to_refusal(envelope.HirError err) → PassRefusal {
+    match err {
+        case envelope.HirError.UnsupportedSchema let reason then return PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "schema", "unsupported_hir_schema", "hir-header", reason) }
+        case envelope.HirError.UnsupportedShape let reason then return PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "schema", "unsupported_hir_shape", "hir-shape", reason) }
+        case envelope.HirError.UnsupportedFeature let reason then return PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "schema", "unsupported_hir_feature", "hir-feature", reason) }
+        case envelope.HirError.LimitExceeded let reason then return PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "limits", "hir_limit_exceeded", "hir-limits", reason) }
+        case envelope.HirError.UnsupportedConstruct let reason then return PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "hir", "unsupported_hir_construct", "hir-construct", reason) }
+        case envelope.HirError.InvalidReference let reason then return PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "hir", "invalid_hir_reference", "hir-reference", reason) }
+        case envelope.HirError.AliasCycle let reason then return PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "hir", "hir_alias_cycle", "hir-alias", reason) }
+        case envelope.HirError.WrongOwner let reason then return PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "hir", "hir_wrong_owner", "hir-owner", reason) }
+        case envelope.HirError.Malformed let reason, ? then return PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "hir", "malformed_hir_artifact", "hir-envelope", reason) }
+    }
+}
+
+fn decode_utf8_text(list<b8> raw) → string ⇥ string {
+    do {
+        let string doc ↤ raw
+        return doc
+    }
+    catch err {
+        let _ ? ← err
+        throw "invalid UTF-8"
+    }
+}
+
+fn check_unit_framing_bytes(list<b8> raw) → void ⇥ PassRefusal {
+    do {
+        let string doc ← decode_utf8_text(raw)
+        validate_unit_framing_text(doc)
+    }
+    catch err {
+        throw framing_refusal("invalid_hir_unit_framing", err)
+    }
+}
+
+fn select_unit_section(list<b8> raw, envelope.Limits limits) → document.Selection ⇥ PassRefusal {
+    do {
+        return document.select(raw, HIR_TIER, limits.wire.bytes, limits.sections)
+    }
+    catch err {
+        throw framing_refusal("invalid_hir_unit_framing", err)
+    }
+}
+
+@ public
+fn validate_hir_unit_bytes(list<b8> raw) → ValidatedHirUnit ⇥ PassRefusal {
+    if raw.length() ≡ 0 then throw PassRefusal { status ← EXIT_NO_INPUT, refusal ← make_pass_refusal("", "input", "empty_input", "document", "empty HIR unit document") }
+
+    let envelope.Limits limits ← default_hir_limits()
+    let document.Selection section ← select_unit_section(raw, limits)
+    check_unit_framing_bytes(raw)
+
+    mut envelope.Envelope env ← envelope.Envelope { tree = sexp.Tree { nodes = [], kids = [], root = 0 }, owner = envelope.OwnerId { value = 1 } }
+
+    do {
+        env ← envelope.decode_folded(raw, envelope.OwnerId { value = 1 }, limits)
+    }
+    catch err {
+        throw hir_error_to_refusal(err)
+    }
+
+    if envelope.is_canonical(env) then throw PassRefusal { status ← EXIT_DATA_ERROR, refusal ← make_pass_refusal("", "schema", "unsupported_hir_format", "hir-format", "canonical HIR format is unsupported by v1 pass; expected legacy schema §"(envelope.schema_version())) }
+
+    return ValidatedHirUnit { artifact ← env, section ← section }
+}
+
++++ faber test
+import from "./protocol" let proto
+import from "faber:emitter/protocol" let emitter_proto
+import from "faber:hir/envelope"
+import from "faber:json" let json_codec
+import from "faber:value"
+
+fn minimal_hir_body(signed schema, string shape) → string {
+    return ("(artifact (header § §) "(schema, shape) + «(source "abc123" "test.fab") (interner "x") (type-table (next-index-var 0) (unspecified-shape ~nil) (authored-bits 0) (authored-page-width ~f) (indices) (types (primitive signed))) (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items) (block (statements) ~nil (span 0 0) (discipline ~false ~false ~false) ~nil ~nil) (annotations) ~nil ~false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit ~nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) ~nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) ~nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering ~nil) (ordering-bindings) (closing ~nil) (sinking ~nil) (sinking-bindings)) (kernel-eligibility) (display-tokens "true" "false" "none" "tuple") ~nil (deprecations (module ~nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))»).replace("~", "#")
+}
+
+fn validate_status(list<b8> raw) → string {
+    do {
+        let proto.ValidatedHirUnit unit ← proto.validate_hir_unit_bytes(raw)
+        return "ok:" + unit.section.tier
+    }
+    catch err {
+        return "err:§:§"(err.status, err.refusal.code)
+    }
+}
+
+describe "pass protocol constants and validation" {
+    test "validates pass names and canonical decimal u64 shape hashes" {
+        assert proto.valid_pass_name("identity")
+        assert proto.valid_pass_name("normalize-bounds_2")
+        assert ¬ proto.valid_pass_name("")
+        assert ¬ proto.valid_pass_name("bad/name")
+        assert ¬ proto.valid_pass_name("bad.name")
+
+        assert proto.valid_shape_hash("0")
+        assert proto.valid_shape_hash(envelope.shape_hash())
+        assert proto.valid_shape_hash("18446744073709551615")
+        assert ¬ proto.valid_shape_hash("")
+        assert ¬ proto.valid_shape_hash("00")
+        assert ¬ proto.valid_shape_hash("0123")
+        assert ¬ proto.valid_shape_hash("+1")
+        assert ¬ proto.valid_shape_hash("-1")
+        assert ¬ proto.valid_shape_hash("0x10")
+        assert ¬ proto.valid_shape_hash("18446744073709551616")
+    }
+
+    test "serializes v1 pass capabilities JSON dynamically" {
+        let proto.PassHirContract contract ← proto.current_hir_contract()
+        assert contract.tier ≡ "hir"
+        assert contract.schema_version ≡ envelope.schema_version()
+        assert contract.shape_hash ≡ envelope.shape_hash()
+
+        let proto.PassCapabilities caps ← proto.PassCapabilities { name ← "identity", description ← "Reference identity pass", supports_package ← false, deterministic ← true, cacheable ← true, input ← contract, output ← contract }
+        let string wire ← proto.capabilities_json(caps) ⊥ ""
+        let json ∪ none parsed ← json_codec.parse(wire) ⊥ null
+        assert parsed ≢ null
+        let json doc ↤ parsed
+        let value root ↤ doc
+        assert value.get(root, "protocol_version") ↦ signed ⊥ -1 ≡ 1
+        assert value.get(root, "role") ↦ string ⊥ "" ≡ "pass"
+        assert value.get(root, "name") ↦ string ⊥ "" ≡ "identity"
+        assert ¬ (value.get(root, "supports_package") ↦ bool ⊥ true)
+        assert value.get(root, "deterministic") ↦ bool ⊥ false
+        assert value.get(root, "cacheable") ↦ bool ⊥ false
+
+        let value input_obj ← value.get(root, "input")
+        assert value.get(input_obj, "tier") ↦ string ⊥ "" ≡ "hir"
+        assert value.get(input_obj, "schema_version") ↦ signed ⊥ -1 ≡ envelope.schema_version()
+        assert value.get(input_obj, "shape_hash") ↦ string ⊥ "" ≡ envelope.shape_hash()
+
+        let value output_obj ← value.get(root, "output")
+        assert value.get(output_obj, "tier") ↦ string ⊥ "" ≡ "hir"
+        assert value.get(output_obj, "schema_version") ↦ signed ⊥ -1 ≡ envelope.schema_version()
+        assert value.get(output_obj, "shape_hash") ↦ string ⊥ "" ≡ envelope.shape_hash()
+    }
+
+    test "serializes pass refusal JSON record" {
+        let emitter_proto.Refusal r ← proto.make_pass_refusal("identity", "schema", "unsupported_hir_schema", "hir-header", "bad schema")
+        let string wire ← emitter_proto.refusal_json(r) ⊥ ""
+        assert wire.contains(«"kind":"refusal"»)
+        assert wire.contains(«"category":"schema"»)
+        assert wire.contains(«"issue":"unsupported_hir_schema"»)
+        assert wire.contains(«"target":"identity"»)
+        assert wire.contains(«"shape":"hir-header"»)
+        assert wire.contains(«"message":"bad schema"»)
+    }
+}
+
+describe "pass unit framing and HIR admission" {
+    test "accepts valid framed +++ sexp hir documents" {
+        let string body ← minimal_hir_body(envelope.schema_version(), envelope.shape_hash())
+        let string doc_with_toml ← «+++ toml↵locale = "en"↵↵+++ sexp hir↵§↵»(body)
+        let string doc_bare_hir ← "+++ sexp hir\n§\n"(body)
+        let string doc_stamped ← "+++ sexp hir sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n§\n"(body)
+
+        assert validate_status(doc_with_toml ↦ list<b8>) ≡ "ok:hir"
+        assert validate_status(doc_bare_hir ↦ list<b8>) ≡ "ok:hir"
+        assert validate_status(doc_stamped ↦ list<b8>) ≡ "ok:hir"
+    }
+
+    test "refuses empty, unframed, extra-section, wrong-schema, wrong-shape, and malformed inputs" {
+        let string body ← minimal_hir_body(envelope.schema_version(), envelope.shape_hash())
+        let signed current ← envelope.schema_version()
+        let list<b8> empty_bytes ← empty
+
+        assert validate_status(empty_bytes) ≡ "err:66:empty_input"
+        assert validate_status(body ↦ list<b8>) ≡ "err:65:invalid_hir_unit_framing"
+        assert validate_status("preamble\n+++ sexp hir\n§\n"(body) ↦ list<b8>) ≡ "err:65:invalid_hir_unit_framing"
+        assert validate_status("+++ sexp hir\n§\n+++ sexp mir\n(mir (schema 2))\n"(body) ↦ list<b8>) ≡ "err:65:invalid_hir_unit_framing"
+        assert validate_status("+++ sexp hir\n§\n+++ sexp hir\n§\n"(body, body) ↦ list<b8>) ≡ "err:65:invalid_hir_unit_framing"
+        assert validate_status("+++ sexp hir\n§\n+++ faber\nmain {}\n"(body) ↦ list<b8>) ≡ "err:65:invalid_hir_unit_framing"
+        assert validate_status(«+++ toml↵locale = "en"↵» ↦ list<b8>) ≡ "err:65:invalid_hir_unit_framing"
+
+        let string stale ← "+++ sexp hir\n§\n"(minimal_hir_body(current - 1, envelope.shape_hash()))
+        let string future ← "+++ sexp hir\n§\n"(minimal_hir_body(current + 1, envelope.shape_hash()))
+        let string bad_shape ← "+++ sexp hir\n§\n"(minimal_hir_body(current, "9999999999999999999"))
+        let string malformed_sexp ← "+++ sexp hir\n(artifact (header\n"
+        let string non_hir ← "+++ sexp hir\n(not-an-artifact (header 1 2))\n"
+
+        assert validate_status(stale ↦ list<b8>) ≡ "err:65:unsupported_hir_schema"
+        assert validate_status(future ↦ list<b8>) ≡ "err:65:unsupported_hir_schema"
+        assert validate_status(bad_shape ↦ list<b8>) ≡ "err:65:unsupported_hir_shape"
+        assert validate_status(malformed_sexp ↦ list<b8>) ≡ "err:65:malformed_hir_artifact"
+        assert validate_status(non_hir ↦ list<b8>) ≡ "err:65:malformed_hir_artifact"
+    }
+}

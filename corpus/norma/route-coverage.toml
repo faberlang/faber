@@ -35,3 +35,9 @@
 "norma:emitter/protocol.write_capabilities" = { path = "native/norma/src/emitter/protocol.fab", reason = "Thin stdout writer wrapper for plugin capabilities JSON." }
 "norma:emitter/protocol.write_refusal" = { path = "native/norma/src/emitter/protocol.fab", reason = "Thin stderr writer wrapper exercised by external emitter plugins (emitters/cuda, emitters/metal)." }
 "norma:emitter/protocol.write_refusal_fields" = { path = "native/norma/src/emitter/protocol.fab", reason = "Thin stderr writer wrapper over write_refusal." }
+"norma:pass/cli.read_all_stdin_bytes" = { path = "native/norma/src/pass/cli.fab", reason = "Thin stdin byte-reader wrapper exercised by external HIR pass plugins (native/passes/identity)." }
+"norma:pass/cli.read_input_bytes" = { path = "native/norma/src/pass/cli.fab", reason = "Thin file/stdin byte-reader wrapper exercised by external HIR pass plugins (native/passes/identity)." }
+"norma:pass/cli.write_output_bytes" = { path = "native/norma/src/pass/cli.fab", reason = "Thin file/stdout byte-writer wrapper exercised by external HIR pass plugins (native/passes/identity)." }
+"norma:pass/protocol.write_capabilities" = { path = "native/norma/src/pass/protocol.fab", reason = "Thin stdout writer wrapper for pass capabilities JSON." }
+"norma:pass/protocol.write_pass_refusal" = { path = "native/norma/src/pass/protocol.fab", reason = "Thin stderr writer wrapper exercised by external HIR pass plugins (native/passes/identity)." }
+"norma:pass/protocol.write_refusal_record" = { path = "native/norma/src/pass/protocol.fab", reason = "Thin stderr writer wrapper exercised by external HIR pass plugins (native/passes/identity)." }

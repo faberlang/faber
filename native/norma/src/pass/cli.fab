@@ -1,0 +1,284 @@
++++ toml
+locale = "en"
+
++++ faber
+# Canonical CLI argument parser and byte-preserving stdin/file/stdout I/O
+# helpers for external HIR pass plugins (`faber-pass-*`).
+#
+# Supports the Protocol v1 pass verbs (`capabilities`, `transform`, plus
+# `--capabilities`, `--help`/`-h`, `--version`/`-V`) and unit I/O flags
+# (`-o`/`--output`, positional `[path|-]`).
+#
+# Self-contained (Norma-only imports; no relative `./` imports) so external
+# pass plugins can import `faber:pass/cli` directly.
+
+import from "faber:console"
+import from "faber:fs"
+
+# =============================================================================
+# TYPES
+# =============================================================================
+@ public
+class CliOptions {
+    mut string command = ""
+    mut string input_path = ""
+    mut string output_path = ""
+}
+
+# =============================================================================
+# USAGE
+# =============================================================================
+@ public
+fn usage_text(string binary_name) → string {
+    return "usage: § <capabilities | transform> [-o|--output <path>] [path|-]"(binary_name)
+}
+
+# =============================================================================
+# ARGUMENT PARSING
+# =============================================================================
+fn require_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    if idx + 1 ≽ args.length() then throw "`§` requires a value"(flag)
+
+    return args[idx + 1]
+}
+
+fn require_non_empty_suffix(string arg, signed prefix_len, string flag) → string ⇥ string {
+    let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
+
+    if val ≡ "" then throw "`§` requires a non-empty value"(flag)
+
+    return val
+}
+
+fn parse_option(mut CliOptions opts, list<string> args, signed idx) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if ["-o", "--output"].contains(arg) {
+        opts.output_path ← require_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--output=") {
+        opts.output_path ← require_non_empty_suffix(arg, 9, "--output")
+        return idx + 1
+    }
+
+    switch arg {
+        case "--help" {
+            opts.command ← "help"
+            return args.length()
+        }
+        case "-h" {
+            opts.command ← "help"
+            return args.length()
+        }
+        case "--version" {
+            opts.command ← "version"
+            return args.length()
+        }
+        case "-V" {
+            opts.command ← "version"
+            return args.length()
+        }
+        default then throw "unknown flag: §"(arg)
+    }
+}
+
+fn assign_positional(mut CliOptions opts, string arg) → void ⇥ string {
+    if opts.input_path ≢ "" then throw "unexpected positional argument: §"(arg)
+
+    opts.input_path ← arg
+}
+
+fn parse_meta_command(list<string> args) → CliOptions ∪ none ⇥ string {
+    let string cmd ← args[0]
+
+    if ["--help", "-h", "help"].contains(cmd) then return CliOptions { command ← "help" }
+
+    if ["--version", "-V", "version"].contains(cmd) then return CliOptions { command ← "version" }
+
+    if ["capabilities", "--capabilities"].contains(cmd) {
+        if args.length() ≻ 1 then throw "unexpected argument after capabilities: §"(args[1])
+
+        return CliOptions { command ← "capabilities" }
+    }
+
+    return null
+}
+
+@ public
+fn parse_args(list<string> args) → CliOptions ⇥ string {
+    if args.length() ≡ 0 then throw "missing command"
+
+    let CliOptions ∪ none meta ← parse_meta_command(args)
+
+    if meta ≢ null {
+        let CliOptions resolved ↤ meta
+        return resolved
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≢ "transform" then throw "unknown command: §"(cmd)
+
+    mut CliOptions opts ← CliOptions { command ← "transform" }
+    mut bool positional_only ← false
+    mut signed i ← 1
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if positional_only {
+            assign_positional(mut opts, arg)
+            i ↑
+        }
+        elif arg ≡ "--" {
+            positional_only ← true
+            i ↑
+        }
+        elif arg.starts_with("-") and arg ≢ "-" {
+            i ← parse_option(mut opts, args, i)
+        }
+        else {
+            assign_positional(mut opts, arg)
+            i ↑
+        }
+    }
+
+    return opts
+}
+
+@ public
+fn uses_stdin(CliOptions opts) → bool {
+    return ["", "-"].contains(opts.input_path)
+}
+
+@ public
+fn uses_stdout(CliOptions opts) → bool {
+    return ["", "-"].contains(opts.output_path)
+}
+
+# =============================================================================
+# I/O HELPERS
+# =============================================================================
+@ public
+fn read_all_stdin_bytes() → list<b8> ⇥ string {
+    mut list<b8> out ← empty
+
+    for ∞ {
+        mut list<b8> ∪ none chunk ← null
+
+        do {
+            chunk ← console.read_bytes(1048576)
+        }
+        catch err {
+            let _ ? ← err
+            throw "failed to read stdin"
+        }
+
+        if chunk ⊨ none then break
+
+        let list<b8> part ↤ chunk
+
+        if part.length() ≡ 0 then break
+
+        out.extend(part)
+    }
+
+    return out
+}
+
+@ public
+fn read_input_bytes(string path) → list<b8> ⇥ string {
+    if ["", "-"].contains(path) then return read_all_stdin_bytes()
+
+    do {
+        return fs.read_bytes(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read input file `§`"(path)
+    }
+}
+
+@ public
+fn write_output_bytes(string output_path, list<b8> data) → void ⇥ string {
+    if ["", "-"].contains(output_path) {
+        do {
+            console.write_bytes(data)
+        }
+        catch err {
+            let _ ? ← err
+            throw "failed to write stdout"
+        }
+
+        return
+    }
+
+    do {
+        fs.write_bytes(output_path, data)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write output file `§`"(output_path)
+    }
+}
+
++++ faber test
+import from "./cli" let cli
+
+fn parse_err(list<string> args) → string {
+    do {
+        let _ ? ← cli.parse_args(args)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "pass CLI parser" {
+    test "parses capabilities and meta flags" {
+        assert cli.usage_text("faber-pass-identity").contains("faber-pass-identity")
+        let cli.CliOptions c ← cli.parse_args(["capabilities"]) ⊥ cli.CliOptions {}
+        assert c.command ≡ "capabilities"
+        let cli.CliOptions c2 ← cli.parse_args(["--capabilities"]) ⊥ cli.CliOptions {}
+        assert c2.command ≡ "capabilities"
+        let cli.CliOptions h ← cli.parse_args(["--help"]) ⊥ cli.CliOptions {}
+        assert h.command ≡ "help"
+        let cli.CliOptions v ← cli.parse_args(["--version"]) ⊥ cli.CliOptions {}
+        assert v.command ≡ "version"
+    }
+
+    test "parses transform with stdin, output, and positional paths" {
+        let cli.CliOptions bare ← cli.parse_args(["transform"]) ⊥ cli.CliOptions {}
+        assert bare.command ≡ "transform"
+        assert cli.uses_stdin(bare)
+        assert cli.uses_stdout(bare)
+
+        let cli.CliOptions opts ← cli.parse_args(["transform", "-o", "out.hir", "in.hir"]) ⊥ cli.CliOptions {}
+        assert opts.command ≡ "transform"
+        assert opts.output_path ≡ "out.hir"
+        assert opts.input_path ≡ "in.hir"
+        assert ¬ cli.uses_stdin(opts)
+        assert ¬ cli.uses_stdout(opts)
+
+        let cli.CliOptions dash ← cli.parse_args(["transform", "--output=out.hir", "-"]) ⊥ cli.CliOptions {}
+        assert dash.command ≡ "transform"
+        assert dash.output_path ≡ "out.hir"
+        assert dash.input_path ≡ "-"
+        assert cli.uses_stdin(dash)
+        assert ¬ cli.uses_stdout(dash)
+    }
+
+    test "refuses missing command, unknown flags, unknown verbs, and extra positionals" {
+        assert parse_err([]) ≢ ""
+        assert parse_err(["emit"]) ≢ ""
+        assert parse_err(["bogus"]) ≢ ""
+        assert parse_err(["transform", "-o"]) ≢ ""
+        assert parse_err(["transform", "--output="]) ≢ ""
+        assert parse_err(["transform", "--json"]) ≢ ""
+        assert parse_err(["transform", "a.hir", "b.hir"]) ≢ ""
+        assert parse_err(["capabilities", "--json"]) ≢ ""
+    }
+}
