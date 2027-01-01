@@ -27,6 +27,10 @@
 #[path = "tcp_test.rs"]
 mod tests;
 
+#[doc(hidden)]
+#[path = "tcp_mdns.rs"]
+pub mod mdns;
+
 #[path = "tcp_relay.rs"]
 mod relay;
 
@@ -113,6 +117,7 @@ fn insert_handle(handle: Handle) -> i64 {
 pub fn reset_handles() {
     with_handles(HashMap::clear);
     relay::reset_state();
+    mdns::reset_handles();
 }
 
 /// Route names this leaf serves. Must match the `serve` match arms below.
