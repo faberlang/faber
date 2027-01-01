@@ -178,6 +178,22 @@ ValidatedMir and stops before emit. Default output includes C0 sites.
 visible. `--json` emits the same records as a versioned machine contract.
 ";
 
+/// Long help explaining explicit bounded `capabilities` probing for `faber passes`.
+const PASSES_LONG_ABOUT: &str = "\
+List available HIR transformation passes and verify contract compatibility.
+
+Discovers linked in-process passes and external `faber-pass-<name>`
+executables in precedence order (retaining a single selected provider per
+pass name), executes bounded `capabilities` probes against each selected
+provider, and validates each descriptor against this binary's HIR protocol,
+schema version, and 64-bit structural shape hash.
+
+`faber passes` executes only bounded `capabilities` probes and never invokes
+`transform`. Unavailable or malformed providers remain visible with
+`available=no` (`\"available\": false` in `--json`) and an actionable refusal
+reason rather than falling through or aborting the inventory.
+";
+
 /// Grouped root help template organizing visible subcommands into logical sections.
 const ROOT_HELP_TEMPLATE: &str = "\
 {before-help}{about-with-newline}
@@ -223,6 +239,7 @@ Library & Verification:
   corpus     Verify a corpus case or suite against the sections in its input files
   perf       Run performance benchmarks on a corpus suite, scenario directory, or .fab file
   targets    Show supported targets and current capability notes
+  passes     List available HIR transformation passes and contract compatibility
 
 Toolchain & Runtime:
   doctor     Show resolved library home, probing provenance, and availability
@@ -307,6 +324,10 @@ pub enum Command {
 
     /// Show supported targets and current capability notes
     Targets(crate::commands::targets::TargetsArgs),
+
+    /// List available HIR transformation passes and contract compatibility
+    #[command(long_about = PASSES_LONG_ABOUT)]
+    Passes(crate::commands::passes::PassesArgs),
 
     /// Run semantic analysis on a file or package
     #[command(long_about = CHECK_LONG_ABOUT)]
