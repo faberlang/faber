@@ -146,6 +146,30 @@ fn pooled_runner_enforces_timeout() {
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
+#[cfg(unix)]
+#[test]
+fn run_check_cmd_caps_noisy_output_and_stays_encodable() {
+    let req = job("noisy", "swift", "main.swift", "let x = 1\n", 10_000);
+    let argv = vec![
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        "s=$(printf '%0*d' 81920 0); printf '%s' \"$s\"; printf '%s' \"$s\" >&2; exit 1".to_owned(),
+    ];
+    let resp = pool::run_check_cmd(&req, "swift", argv);
+    assert!(!resp.ok);
+    assert_eq!(resp.phase, "check");
+    assert_eq!(resp.exit_code, Some(1));
+    assert_eq!(resp.stdout.len(), pool::MAX_DIAG_BYTES);
+    assert_eq!(resp.stderr.len(), pool::MAX_DIAG_BYTES);
+    assert!(resp.diagnostics.ends_with("...(truncated)"));
+    let encoded = resp
+        .encode_reply()
+        .expect("capped response must remain wire-encodable");
+    let decoded = TargetJobResponse::decode_reply(&encoded).expect("round-trip decode");
+    assert_eq!(decoded.stdout.len(), pool::MAX_DIAG_BYTES);
+    assert_eq!(decoded.stderr.len(), pool::MAX_DIAG_BYTES);
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn metal_checker_omits_capability_off_macos() {
