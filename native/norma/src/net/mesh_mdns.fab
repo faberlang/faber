@@ -1,0 +1,514 @@
++++ toml
+locale = "en"
+
++++ faber
+# net/mesh_mdns.fab — explicit, opt-in bridge between private faber:mesh and local mDNS
+#
+# Public import: import from "faber:net/mesh_mdns"
+
+import from "faber:fault"
+
+import from "faber:mesh"
+
+import from "faber:net/mdns"
+
+@ conversion
+fn fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+# One explicitly selected and resolved local mDNS service observation.
+# Kept strictly separate from private mesh naming and routing.
+@ public
+class LocalObservation {
+    mut string instance = ""
+    mut string service_type = ""
+    mut string domain = ""
+    mut signed interface_index = 0
+    mut string host = ""
+    mut signed port = 0
+    mut list<mdns.TxtEntry> txt = empty
+    mut signed expires_at_ms = 0
+}
+
+fn require_open(bool closed) → void ⇥ fault.IoFault {
+    if closed then throw variant Closed { path ← "" }
+}
+
+fn clone_txt_entries(list<mdns.TxtEntry> entries) → list<mdns.TxtEntry> {
+    mut list<mdns.TxtEntry> out ← empty
+
+    for from entries let entry {
+        let list<b8> val ← [copy spread entry.value]
+        let list<b8> raw_bytes ← [copy spread entry.raw]
+        out.append(mdns.TxtEntry { key ← entry.key, value ← val, has_value ← entry.has_value, raw ← raw_bytes })
+    }
+
+    return out
+}
+
+fn validate_event_and_service(signed bridge_iface, mdns.BrowseEvent ev, mdns.ResolvedService svc, signed expires_at_ms) → void ⇥ fault.IoFault {
+    if ev.kind ≢ "added" then throw variant InvalidArgument { path ← ev.kind }
+
+    if ev.interface_index ≢ bridge_iface or svc.interface_index ≢ bridge_iface {
+        throw variant InvalidArgument { path ← ev.instance }
+    }
+
+    if ev.instance.is_empty() or ev.service_type.is_empty() or ev.domain.is_empty() {
+        throw variant InvalidArgument { path ← ev.instance }
+    }
+
+    if svc.instance ≢ ev.instance or svc.service_type ≢ ev.service_type or svc.domain ≢ ev.domain {
+        throw variant InvalidArgument { path ← ev.instance }
+    }
+
+    if svc.host.is_empty() or svc.port ≺ 1 or svc.port ≻ 65535 {
+        throw variant InvalidArgument { path ← svc.host }
+    }
+
+    if expires_at_ms ≺ 0 then throw variant InvalidArgument { path ← ev.instance }
+}
+
+fn matches_observation(LocalObservation obs, string instance, string service_type) → bool {
+    return obs.instance ≡ instance and obs.service_type ≡ service_type
+}
+
+# Explicit opt-in bridge holding one mesh.Node, one concrete interface index,
+# a separate local observation table, and owned mDNS Browser/Publication handles.
+@ public
+class Bridge {
+    mut mesh.Node node
+    mut signed interface_index = 0
+    mut bool closed = false
+    mut list<LocalObservation> observed = empty
+    mut list<mdns.Browser> browsers = empty
+    mut list<mdns.Publication> publications = empty
+
+    fn open_browser(string service_type) → mdns.Browser ⇥ fault.IoFault {
+        require_open(self.closed)
+        let mdns.Browser browser ← mdns.browse(service_type, self.interface_index)
+        self.browsers.append(browser)
+        return browser
+    }
+
+    fn import_selected(mdns.BrowseEvent ev, signed timeout_ms coalesce 1000) → LocalObservation ⇥ fault.IoFault {
+        require_open(self.closed)
+
+        if ev.kind ≢ "added" or ev.interface_index ≢ self.interface_index {
+            throw variant InvalidArgument { path ← ev.instance }
+        }
+
+        let mdns.ResolvedService svc ← mdns.resolve_service(ev.instance, ev.service_type, self.interface_index, timeout_ms)
+        return self.import_resolved(ev, svc, 0)
+    }
+
+    fn import_resolved(mdns.BrowseEvent ev, mdns.ResolvedService svc, signed expires_at_ms coalesce 0) → LocalObservation ⇥ fault.IoFault {
+        require_open(self.closed)
+        validate_event_and_service(self.interface_index, ev, svc, expires_at_ms)
+        let LocalObservation item ← LocalObservation { instance ← svc.instance, service_type ← svc.service_type, domain ← svc.domain, interface_index ← svc.interface_index, host ← svc.host, port ← svc.port, txt ← clone_txt_entries(svc.txt), expires_at_ms ← expires_at_ms }
+        mut list<LocalObservation> next_table ← empty
+
+        for from self.observed let existing {
+            if ¬ matches_observation(existing, item.instance, item.service_type) {
+                next_table.append(existing)
+            }
+        }
+
+        next_table.append(item)
+        self.observed ← next_table
+        return item
+    }
+
+    fn apply_removal(mdns.BrowseEvent ev) → bool {
+        if self.closed or ev.kind ≢ "removed" or ev.interface_index ≢ self.interface_index {
+            return false
+        }
+
+        mut bool removed ← false
+        mut list<LocalObservation> next_table ← empty
+
+        for from self.observed let existing {
+            if matches_observation(existing, ev.instance, ev.service_type) {
+                removed ← true
+            }
+            else {
+                next_table.append(existing)
+            }
+        }
+
+        self.observed ← next_table
+        return removed
+    }
+
+    fn expire(signed now_ms) → signed {
+        if self.closed then return 0
+
+        mut signed removed ← 0
+        mut list<LocalObservation> next_table ← empty
+
+        for from self.observed let existing {
+            if existing.expires_at_ms ≻ 0 and existing.expires_at_ms ≼ now_ms {
+                removed ← removed + 1
+            }
+            else {
+                next_table.append(existing)
+            }
+        }
+
+        self.observed ← next_table
+        return removed
+    }
+
+    fn observation(string instance, string service_type) → LocalObservation ∪ none {
+        for from self.observed let existing {
+            if matches_observation(existing, instance, service_type) then return existing
+        }
+
+        return null
+    }
+
+    fn observations() → list<LocalObservation> {
+        mut list<LocalObservation> out ← empty
+
+        for from self.observed let existing {
+            out.append(existing)
+        }
+
+        return out
+    }
+
+    fn export_listener_port() → signed ⇥ fault.IoFault {
+        require_open(self.closed)
+        let string addr ← self.node.addr()
+
+        if addr.is_empty() then throw variant Closed { path ← "" }
+
+        return check_listener(addr, self.interface_index)
+    }
+
+    fn export_local(string instance, string service_type, list<mdns.TxtEntry> txt coalesce empty, signed timeout_ms coalesce 5000) → mdns.Publication ⇥ fault.IoFault {
+        require_open(self.closed)
+        let signed port ← self.export_listener_port()
+        let mdns.Publication pub_handle ← mdns.publish(instance, service_type, self.interface_index, port, txt, timeout_ms)
+        self.publications.append(pub_handle)
+        return pub_handle
+    }
+
+    fn close() → void {
+        if self.closed then return
+
+        self.closed ← true
+
+        for from self.browsers let browser {
+            browser.close()
+        }
+
+        for from self.publications let pub_handle {
+            pub_handle.close()
+        }
+
+        self.browsers ← empty
+        self.publications ← empty
+        self.observed ← empty
+    }
+
+    fn stop() → void {
+        self.close()
+        let bool ? ← self.node.stop()
+    }
+}
+
+# Construct an explicit opt-in Bridge over an existing mesh.Node and concrete interface_index.
+@ public
+fn open(mesh.Node node, signed interface_index) → Bridge ⇥ fault.IoFault {
+    if interface_index ≺ 1 or interface_index ≻ 4294967295 {
+        throw variant InvalidArgument { path ← "" }
+    }
+
+    return Bridge { node ← node, interface_index ← interface_index, closed ← false }
+}
+
+# Validate that a network mesh listener address is reachable on the selected interface index
+# without loading DNS-SD or invoking mDNS providers.
+@ public
+fn check_listener(string addr, signed interface_index) → signed ⇥ fault.IoFault {
+    return call 'faber:tcp/mdns_check_listener' ([addr ↦ value, interface_index ↦ value]) ↦ signed
+}
+
++++ faber test
+
+import from "faber:crypto"
+
+import from "faber:fault"
+
+import from "faber:fs"
+
+import from "faber:mesh"
+
+import from "faber:net/mdns"
+
+import from "./mesh_mdns" let mesh_mdns
+
+import from "faber:process"
+
+import from "faber:random"
+
+fn fault_kind(fault.IoFault err) → string {
+    match err {
+        case fault.InvalidArgument let ? then return "InvalidArgument"
+        case fault.Closed let ? then return "Closed"
+        case fault.NotFound let ? then return "NotFound"
+        case fault.Permission let ? then return "Permission"
+        default then return "Other"
+    }
+}
+
+fn expect_open_invalid(mesh.Node node, signed iface) → bool {
+    do {
+        let mesh_mdns.Bridge ? ← mesh_mdns.open(node, iface)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ "InvalidArgument"
+    }
+}
+
+fn expect_check_invalid(string addr, signed iface) → bool {
+    do {
+        let signed ? ← check_listener(addr, iface)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ "InvalidArgument"
+    }
+}
+
+fn expect_import_resolved_invalid(Bridge bridge, mdns.BrowseEvent ev, mdns.ResolvedService svc, signed exp_ms) → bool {
+    do {
+        let LocalObservation ? ← bridge.import_resolved(ev, svc, exp_ms)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ "InvalidArgument"
+    }
+}
+
+fn check_open_and_listener() → bool {
+    do {
+        let mesh.Node node ← mesh.start_node(0, "tcp://127.0.0.1:0")
+
+        if ¬ expect_open_invalid(node, 0) or ¬ expect_open_invalid(node, -1) or ¬ expect_open_invalid(node, 4294967296) {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        if ¬ expect_check_invalid("tcp://127.0.0.1:8080", 1) or ¬ expect_check_invalid("ws://[::1]:8080/", 1) or ¬ expect_check_invalid("unix:///tmp/mesh.sock", 1) or ¬ expect_check_invalid("tcp://host.local:8080", 1) or ¬ expect_check_invalid("tcp://0.0.0.0:0", 1) or ¬ expect_check_invalid("tcp://0.0.0.0:8080", 0) {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        let mesh_mdns.Bridge bridge ← mesh_mdns.open(node, 2)
+        let bool ok ← bridge.interface_index ≡ 2 and ¬ bridge.closed
+        bridge.stop()
+        return ok and bridge.closed
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+fn check_import_removal_and_expiry() → bool {
+    do {
+        let mesh.Node node ← mesh.start_node(0, "tcp://127.0.0.1:0")
+        let mesh_mdns.Bridge bridge ← mesh_mdns.open(node, 3)
+
+        let mdns.BrowseEvent add_ev ← mdns.BrowseEvent { kind ← "added", interface_index ← 3, instance ← "printer-a", service_type ← "_http._tcp", domain ← "local." }
+        let mdns.ResolvedService svc_a ← mdns.ResolvedService { instance ← "printer-a", service_type ← "_http._tcp", domain ← "local.", interface_index ← 3, host ← "printer-a.local.", port ← 8080, txt ← [mdns.TxtEntry { key ← "ver", value ← |31|, has_value ← true, raw ← |76 65 72 3d 31| }] }
+        let LocalObservation obs_a ← bridge.import_resolved(add_ev, svc_a, 1000)
+
+        if obs_a.instance ≢ "printer-a" or obs_a.port ≢ 8080 or obs_a.expires_at_ms ≢ 1000 or bridge.observations().length() ≢ 1 {
+            bridge.stop()
+            return false
+        }
+
+        let mdns.BrowseEvent rem_ev ← mdns.BrowseEvent { kind ← "removed", interface_index ← 3, instance ← "printer-a", service_type ← "_http._tcp", domain ← "local." }
+        let mdns.BrowseEvent wrong_iface_ev ← mdns.BrowseEvent { kind ← "added", interface_index ← 4, instance ← "printer-a", service_type ← "_http._tcp", domain ← "local." }
+        let mdns.ResolvedService wrong_iface_svc ← mdns.ResolvedService { instance ← "printer-a", service_type ← "_http._tcp", domain ← "local.", interface_index ← 4, host ← "printer-a.local.", port ← 8080, txt ← empty }
+        let mdns.ResolvedService wrong_name_svc ← mdns.ResolvedService { instance ← "other", service_type ← "_http._tcp", domain ← "local.", interface_index ← 3, host ← "printer-a.local.", port ← 8080, txt ← empty }
+        let mdns.ResolvedService bad_port_svc ← mdns.ResolvedService { instance ← "printer-a", service_type ← "_http._tcp", domain ← "local.", interface_index ← 3, host ← "printer-a.local.", port ← 0, txt ← empty }
+
+        if ¬ expect_import_resolved_invalid(bridge, rem_ev, svc_a, 0) or ¬ expect_import_resolved_invalid(bridge, wrong_iface_ev, svc_a, 0) or ¬ expect_import_resolved_invalid(bridge, add_ev, wrong_iface_svc, 0) or ¬ expect_import_resolved_invalid(bridge, add_ev, wrong_name_svc, 0) or ¬ expect_import_resolved_invalid(bridge, add_ev, bad_port_svc, 0) or ¬ expect_import_resolved_invalid(bridge, add_ev, svc_a, -1) {
+            bridge.stop()
+            return false
+        }
+
+        let mdns.BrowseEvent wrong_rem ← mdns.BrowseEvent { kind ← "removed", interface_index ← 4, instance ← "printer-a", service_type ← "_http._tcp", domain ← "local." }
+
+        if bridge.apply_removal(wrong_rem) or bridge.observation("printer-a", "_http._tcp") ⊨ none {
+            bridge.stop()
+            return false
+        }
+
+        let mdns.BrowseEvent add_b ← mdns.BrowseEvent { kind ← "added", interface_index ← 3, instance ← "printer-b", service_type ← "_http._tcp", domain ← "local." }
+        let mdns.ResolvedService svc_b ← mdns.ResolvedService { instance ← "printer-b", service_type ← "_http._tcp", domain ← "local.", interface_index ← 3, host ← "printer-b.local.", port ← 9090, txt ← empty }
+        let LocalObservation ? ← bridge.import_resolved(add_b, svc_b, 0)
+
+        if bridge.expire(500) ≢ 0 or bridge.expire(1000) ≢ 1 or bridge.observation("printer-a", "_http._tcp") ⊭ none or bridge.observation("printer-b", "_http._tcp") ⊨ none {
+            bridge.stop()
+            return false
+        }
+
+        let mdns.BrowseEvent rem_b ← mdns.BrowseEvent { kind ← "removed", interface_index ← 3, instance ← "printer-b", service_type ← "_http._tcp", domain ← "local." }
+        let bool removed_ok ← bridge.apply_removal(rem_b) and ¬ bridge.apply_removal(rem_b) and bridge.observations().is_empty()
+        bridge.stop()
+        return removed_ok
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+fn check_private_identity_independence() → bool {
+    do {
+        let list<b8> seed ← random.random_bytes(32)
+        let list<b8> pk ← crypto.ed25519_public_key(seed) ⊥ empty
+        let list<b8> dir_key ← random.random_bytes(32)
+        mut map<signed, list<b8>> pins ← empty
+        pins[0] ← pk
+
+        let mesh.Node node ← mesh.start_node(0, "tcp://127.0.0.1:0")
+        node.configure_names(mesh.NameConfig { scope ← "corp", epoch ← 1, signing_key ← seed, directory_key ← dir_key, pins ← pins })
+        node.set_names("builder", ["primary-builder"])
+
+        let mesh_mdns.Bridge bridge ← mesh_mdns.open(node, 2)
+        let mdns.BrowseEvent lan_ev ← mdns.BrowseEvent { kind ← "added", interface_index ← 2, instance ← "builder", service_type ← "_faber._tcp", domain ← "local." }
+        let list<mdns.TxtEntry> spoof_txt ← [mdns.TxtEntry { key ← "member", value ← |74 72 75 65|, has_value ← true, raw ← |6d 65 6d 62 65 72 3d 74 72 75 65| }, mdns.TxtEntry { key ← "node_id", value ← |39 39|, has_value ← true, raw ← |6e 6f 64 65 5f 69 64 3d 39 39| }]
+        let mdns.ResolvedService lan_svc ← mdns.ResolvedService { instance ← "builder", service_type ← "_faber._tcp", domain ← "local.", interface_index ← 2, host ← "spoof.local.", port ← 4444, txt ← spoof_txt }
+        let LocalObservation ? ← bridge.import_resolved(lan_ev, lan_svc, 0)
+
+        let mesh.MachineIdentity priv ← node.resolve_name("builder")
+        let LocalObservation ∪ none obs ← bridge.observation("builder", "_faber._tcp")
+
+        if priv.node_id ≢ 0 or priv.primary ≢ "builder" or obs ⊨ none {
+            bridge.stop()
+            return false
+        }
+
+        let LocalObservation found ← obs ⁇ LocalObservation {}
+
+        if found.host ≢ "spoof.local." or found.port ≢ 4444 {
+            bridge.stop()
+            return false
+        }
+
+        let mdns.BrowseEvent lan_only_ev ← mdns.BrowseEvent { kind ← "added", interface_index ← 2, instance ← "lan-only", service_type ← "_faber._tcp", domain ← "local." }
+        let mdns.ResolvedService lan_only_svc ← mdns.ResolvedService { instance ← "lan-only", service_type ← "_faber._tcp", domain ← "local.", interface_index ← 2, host ← "lan-only.local.", port ← 5555, txt ← empty }
+        let LocalObservation ? ← bridge.import_resolved(lan_only_ev, lan_only_svc, 0)
+
+        mut bool private_miss ← false
+
+        do {
+            let mesh.MachineIdentity ? ← node.resolve_name("lan-only")
+            bridge.stop()
+            return false
+        }
+        catch err {
+            private_miss ← fault_kind(err) ≡ "NotFound"
+        }
+
+        bridge.stop()
+        return private_miss
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+fn check_invalid_exports_and_lifecycle() → bool {
+    do {
+        let mesh.Node tcp_loopback ← mesh.start_node(0, "tcp://127.0.0.1:0")
+        let mesh_mdns.Bridge b_loop ← mesh_mdns.open(tcp_loopback, 1)
+        mut bool loop_rejected ← false
+
+        do {
+            let mdns.Publication ? ← b_loop.export_local("public-demo", "_http._tcp")
+            b_loop.stop()
+            return false
+        }
+        catch err {
+            loop_rejected ← fault_kind(err) ≡ "InvalidArgument"
+        }
+
+        b_loop.close()
+        b_loop.close()
+
+        if ¬ loop_rejected or ¬ b_loop.closed or ¬ b_loop.observations().is_empty() {
+            let bool ? ← tcp_loopback.stop()
+            return false
+        }
+
+        mut bool port_closed ← false
+
+        do {
+            let signed ? ← b_loop.export_listener_port()
+            let bool ? ← tcp_loopback.stop()
+            return false
+        }
+        catch err {
+            port_closed ← fault_kind(err) ≡ "Closed"
+        }
+
+        let bool ? ← tcp_loopback.stop()
+
+        if ¬ port_closed {
+            return false
+        }
+
+        let string tmp ← fs.temp_dir()
+        let string dir ← fs.join([tmp, "norma-mesh-mdns-§"(process.pid())])
+        fs.create_dir(dir)
+        let string sock_path ← fs.join([dir, "node.sock"])
+        let mesh.Node unix_node ← mesh.start_node(0, "unix://§"(sock_path))
+        let mesh_mdns.Bridge b_unix ← mesh_mdns.open(unix_node, 1)
+        mut bool unix_rejected ← false
+
+        do {
+            let signed ? ← b_unix.export_listener_port()
+            b_unix.stop()
+            fs.remove_tree(dir)
+            return false
+        }
+        catch err {
+            unix_rejected ← fault_kind(err) ≡ "InvalidArgument"
+        }
+
+        b_unix.stop()
+        fs.remove_tree(dir)
+        return unix_rejected
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+describe "mesh_mdns bridge isolation and lifecycle" {
+    test "open validates interface_index and check_listener rejects loopback, unix, and unresolved addrs" {
+        assert check_open_and_listener()
+    }
+
+    test "explicit import_resolved, removal, expiry, and validation rules" {
+        assert check_import_removal_and_expiry()
+    }
+
+    test "keeps private mesh names independent of colliding LAN observations and TXT records" {
+        assert check_private_identity_independence()
+    }
+
+    test "rejects loopback and unix exports before DNS-SD and enforces closed state" {
+        assert check_invalid_exports_and_lifecycle()
+    }
+}

@@ -1,0 +1,293 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:fault"
+
+import from "norma:fs"
+
+import from "norma:mesh"
+
+import from "norma:net/mdns"
+
+import from "norma:net/mesh_mdns"
+
+import from "norma:process"
+
+import from "norma:random"
+
+# mdns-bridge: explicit opt-in bridge between private faber:mesh and local mDNS.
+fn nonzero_key_32() → list<b8> {
+    for exclusive 16 {
+        let list<b8> candidate ← random.random_bytes(32)
+
+        if candidate.any(fn (b8 b) capture ∴ b ≢ 0) then return candidate
+    }
+
+    assert false panic "failed to generate nonzero key"
+    return empty
+}
+
+fn fault_kind(fault.IoFault err) → string {
+    match err {
+        case fault.InvalidArgument let ? then return "InvalidArgument"
+        case fault.Closed let ? then return "Closed"
+        case fault.NotFound let ? then return "NotFound"
+        default then return "Other"
+    }
+}
+
+fn assert_invalid_open(mesh.Node node, signed iface) → void {
+    mut bool rejected ← false
+
+    do {
+        let mesh_mdns.Bridge ? ← mesh_mdns.open(node, iface)
+        assert false panic "expected InvalidArgument"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "InvalidArgument"
+        rejected ← true
+    }
+
+    assert rejected
+}
+
+fn assert_invalid_check(string addr, signed iface) → void {
+    mut bool rejected ← false
+
+    do {
+        let signed ? ← mesh_mdns.check_listener(addr, iface)
+        assert false panic "expected InvalidArgument"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "InvalidArgument"
+        rejected ← true
+    }
+
+    assert rejected
+}
+
+fn assert_bridge_closed_calls(mesh_mdns.Bridge bridge) → void {
+    let mdns.BrowseEvent ev ← mdns.BrowseEvent { kind ← "added", interface_index ← 2, instance ← "x", service_type ← "_http._tcp", domain ← "local." }
+    let mdns.ResolvedService svc ← mdns.ResolvedService { instance ← "x", service_type ← "_http._tcp", domain ← "local.", interface_index ← 2, host ← "x.local.", port ← 8080, txt ← empty }
+
+    mut bool browser_closed ← false
+
+    do {
+        let mdns.Browser ? ← bridge.open_browser("_http._tcp")
+        assert false panic "expected Closed"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "Closed"
+        browser_closed ← true
+    }
+
+    assert browser_closed
+
+    mut bool selected_closed ← false
+
+    do {
+        let mesh_mdns.LocalObservation ? ← bridge.import_selected(ev, 50)
+        assert false panic "expected Closed"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "Closed"
+        selected_closed ← true
+    }
+
+    assert selected_closed
+
+    mut bool resolved_closed ← false
+
+    do {
+        let mesh_mdns.LocalObservation ? ← bridge.import_resolved(ev, svc, 0)
+        assert false panic "expected Closed"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "Closed"
+        resolved_closed ← true
+    }
+
+    assert resolved_closed
+
+    mut bool port_closed ← false
+
+    do {
+        let signed ? ← bridge.export_listener_port()
+        assert false panic "expected Closed"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "Closed"
+        port_closed ← true
+    }
+
+    assert port_closed
+
+    mut bool export_closed ← false
+
+    do {
+        let mdns.Publication ? ← bridge.export_local("public-demo", "_http._tcp")
+        assert false panic "expected Closed"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "Closed"
+        export_closed ← true
+    }
+
+    assert export_closed
+}
+
+fn verify_selection_and_isolation(mesh.Node node, mesh_mdns.Bridge bridge) → void ⇥ fault.IoFault {
+    # Exercise open_browser and import_selected negative validation (no DNS-SD work).
+    mut bool bad_browser ← false
+
+    do {
+        let mdns.Browser ? ← bridge.open_browser("_services._dns-sd._udp")
+        assert false panic "expected InvalidArgument"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "InvalidArgument"
+        bad_browser ← true
+    }
+
+    assert bad_browser
+
+    let mdns.BrowseEvent wrong_ev ← mdns.BrowseEvent { kind ← "added", interface_index ← 9, instance ← "lan-peer", service_type ← "_faber._tcp", domain ← "local." }
+    mut bool bad_select ← false
+
+    do {
+        let mesh_mdns.LocalObservation ? ← bridge.import_selected(wrong_ev, 50)
+        assert false panic "expected InvalidArgument"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "InvalidArgument"
+        bad_select ← true
+    }
+
+    assert bad_select
+
+    # Explicit selection colliding with private mesh name "builder" plus spoofed TXT membership.
+    let mdns.BrowseEvent ev_builder ← mdns.BrowseEvent { kind ← "added", interface_index ← 2, instance ← "builder", service_type ← "_faber._tcp", domain ← "local." }
+    let list<mdns.TxtEntry> spoof_txt ← [mdns.TxtEntry { key ← "member", value ← |74 72 75 65|, has_value ← true, raw ← |6d 65 6d 62 65 72 3d 74 72 75 65| }, mdns.TxtEntry { key ← "node_id", value ← |39 39|, has_value ← true, raw ← |6e 6f 64 65 5f 69 64 3d 39 39| }]
+    let mdns.ResolvedService svc_builder ← mdns.ResolvedService { instance ← "builder", service_type ← "_faber._tcp", domain ← "local.", interface_index ← 2, host ← "spoof.local.", port ← 4444, txt ← spoof_txt }
+    let mesh_mdns.LocalObservation obs ← bridge.import_resolved(ev_builder, svc_builder, 2000)
+    assert obs.instance ≡ "builder"
+    assert obs.service_type ≡ "_faber._tcp"
+    assert obs.domain ≡ "local."
+    assert obs.interface_index ≡ 2
+    assert obs.host ≡ "spoof.local."
+    assert obs.port ≡ 4444
+    assert obs.txt.length() ≡ 2
+    assert obs.expires_at_ms ≡ 2000
+
+    # Private mesh identity for "builder" remains untouched.
+    let mesh.MachineIdentity priv ← node.resolve_name("builder")
+    assert priv.node_id ≡ 0
+    assert priv.primary ≡ "builder"
+
+    # Private lookup miss does not consult or trigger mDNS.
+    let mdns.BrowseEvent ev_lan ← mdns.BrowseEvent { kind ← "added", interface_index ← 2, instance ← "lan-only", service_type ← "_faber._tcp", domain ← "local." }
+    let mdns.ResolvedService svc_lan ← mdns.ResolvedService { instance ← "lan-only", service_type ← "_faber._tcp", domain ← "local.", interface_index ← 2, host ← "lan-only.local.", port ← 5555, txt ← empty }
+    let mesh_mdns.LocalObservation ? ← bridge.import_resolved(ev_lan, svc_lan, 0)
+
+    mut bool miss_ok ← false
+
+    do {
+        let mesh.MachineIdentity ? ← node.resolve_name("lan-only")
+        assert false panic "expected NotFound"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "NotFound"
+        miss_ok ← true
+    }
+
+    assert miss_ok
+
+    let mesh_mdns.LocalObservation ∪ none found ← bridge.observation("builder", "_faber._tcp")
+    assert found ⊭ none
+    assert bridge.observations().length() ≡ 2
+
+    # Wrong-interface removal is ignored; matching removal and expiry clean up local table.
+    let mdns.BrowseEvent wrong_rem ← mdns.BrowseEvent { kind ← "removed", interface_index ← 7, instance ← "lan-only", service_type ← "_faber._tcp", domain ← "local." }
+    assert ¬ bridge.apply_removal(wrong_rem)
+    let mdns.BrowseEvent ok_rem ← mdns.BrowseEvent { kind ← "removed", interface_index ← 2, instance ← "lan-only", service_type ← "_faber._tcp", domain ← "local." }
+    assert bridge.apply_removal(ok_rem)
+    assert bridge.expire(1500) ≡ 0
+    assert bridge.expire(2000) ≡ 1
+    assert bridge.observations().is_empty()
+}
+
+main {
+    let list<b8> seed ← random.random_bytes(32)
+    let list<b8> pk ← crypto.ed25519_public_key(seed) ⊥ empty
+    let list<b8> dir_key ← nonzero_key_32()
+    mut map<signed, list<b8>> pins ← empty
+    pins[0] ← pk
+
+    let mesh.Node node ← mesh.start_node(0, "tcp://127.0.0.1:0")
+    node.configure_names(mesh.NameConfig { scope ← "corp", epoch ← 1, signing_key ← seed, directory_key ← dir_key, pins ← pins })
+    node.set_names("builder", ["private-builder"])
+
+    assert_invalid_open(node, 0)
+    assert_invalid_open(node, -1)
+    assert_invalid_check("tcp://127.0.0.1:8080", 1)
+    assert_invalid_check("unix:///tmp/mesh.sock", 1)
+    assert_invalid_check("tcp://host.local:8080", 1)
+
+    let mesh_mdns.Bridge bridge ← mesh_mdns.open(node, 2)
+    verify_selection_and_isolation(node, bridge)
+
+    # Loopback mesh listener cannot be exported under any deliberate public instance label.
+    mut bool loopback_export_rejected ← false
+
+    do {
+        let mdns.Publication ? ← bridge.export_local("public-demo", "_http._tcp")
+        assert false panic "expected InvalidArgument"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "InvalidArgument"
+        loopback_export_rejected ← true
+    }
+
+    assert loopback_export_rejected
+
+    bridge.close()
+    bridge.close()
+    assert_bridge_closed_calls(bridge)
+    bridge.stop()
+
+    # Unix-bound node is also rejected cleanly before DNS-SD and cleaned up on stop.
+    let string tmp ← fs.temp_dir()
+    let string dir ← fs.join([tmp, "norma-mdns-bridge-§"(process.pid())])
+    fs.create_dir(dir)
+    let string sock_path ← fs.join([dir, "node.sock"])
+    let mesh.Node unix_node ← mesh.start_node(0, "unix://§"(sock_path))
+    let mesh_mdns.Bridge unix_bridge ← mesh_mdns.open(unix_node, 1)
+    mut bool unix_port_rejected ← false
+
+    do {
+        let signed ? ← unix_bridge.export_listener_port()
+        assert false panic "expected InvalidArgument"
+    }
+    catch err {
+        assert fault_kind(err) ≡ "InvalidArgument"
+        unix_port_rejected ← true
+    }
+
+    assert unix_port_rejected
+    unix_bridge.stop()
+    assert_bridge_closed_calls(unix_bridge)
+    fs.remove_tree(dir)
+
+    console.out ⇇ "§\n"("mdns-bridge-ok")
+}
+
++++ text stdout
+mdns-bridge-ok

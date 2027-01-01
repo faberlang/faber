@@ -191,6 +191,7 @@ pub const TCP_ROUTES: &[&str] = &[
     "caelum:mdns_close",
     "caelum:mdns_resolve",
     "caelum:mdns_publish",
+    "caelum:mdns_check_listener",
 ];
 
 /// HTTP/1.1 client and server routes (`http:*`).
