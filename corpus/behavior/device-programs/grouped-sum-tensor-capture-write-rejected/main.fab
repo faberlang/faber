@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Grouped tensor sums reject writing a captured tensor inside the term body."
+diagnostics = ["E0992"]
+
++++ faber
+@ public
+kernel bad_tensor_write<size B, size D>(tf32[B, D] r, mut tf32[D] q) → tf32[B] {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        q[[j]] ← 0.0
+        return x
+    }
+}
+
+main {}

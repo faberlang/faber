@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Grouped tensor sums reject a conflicting write through an alias of a captured tensor."
+diagnostics = ["E1535"]
+
++++ faber
+@ public
+kernel bad_alias<size B, size D>(tf32[B, D] r, mut tf32[D] q) → tf32[B] {
+    ref tf32[D] view ← q
+    q[[0]] ← 1.0
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        return x - view[[j]]
+    }
+}
+
+main {}

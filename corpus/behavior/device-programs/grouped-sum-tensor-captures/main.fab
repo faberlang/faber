@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Grouped tensor sums bind read-only tensor captures across glyph and keyword spellings, mutable caller updates, combined scalar and repeated tensor reads, and explicit row-lane parity."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel distances<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        let f32 d ← x - q[[j]]
+        return d * d
+    }
+}
+
+@ public
+kernel distances_word<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        let f32 d ← x - q[[j]]
+        return d * d
+    }
+}
+
+@ public
+kernel weighted_distances<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q, f32 bias) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        let f32 d ← x - q[[j]] + bias
+        return d * d + q[[j]]
+    }
+}
+
+@ public
+kernel distances_explicit<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q, mut tensor<f32, [B]> out) → void {
+    for from out at [i] thread lane {
+        mut f32 acc ← 0.0
+
+        for exclusive D let j {
+            let f32 d ← r[[i, j]] - q[[j]]
+            acc ← acc + d * d
+        }
+
+        out[[i]] ← acc
+    }
+}
+
+main {
+    let tensor<f32, [3, 2]> rows ↤ [1.0, 2.0, 4.0, 6.0, 0.0, 1.0]
+    mut tensor<f32, [2]> query ↤ [1.0, 2.0]
+    let _ first_glyph ← distances(rows, query)
+    let _ first_word ← distances_word(rows, query)
+    mut tensor<f32, [3]> explicit ← tensor<f32, [3]> {}
+    distances_explicit(rows, query, mut explicit)
+    console.out ⇇ "§ § §\n"(first_glyph[[0]], first_glyph[[1]], first_glyph[[2]])
+    console.out ⇇ "§ § §\n"(first_word[[0]], first_word[[1]], first_word[[2]])
+    console.out ⇇ "§ § §\n"(explicit[[0]], explicit[[1]], explicit[[2]])
+    let _ combined ← weighted_distances(rows, query, 1.0)
+    console.out ⇇ "§ § §\n"(combined[[0]], combined[[1]], combined[[2]])
+    query[[0]] ← 2.0
+    let _ updated ← distances(rows, query)
+    console.out ⇇ "§ § §\n"(updated[[0]], updated[[1]], updated[[2]])
+}
+
++++ text stdout
+0.0 25.0 2.0
+0.0 25.0 2.0
+0.0 25.0 2.0
+5.0 44.0 3.0
+1.0 20.0 5.0
