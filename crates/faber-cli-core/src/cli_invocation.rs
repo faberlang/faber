@@ -38,6 +38,7 @@ pub(crate) fn classify(cli: &crate::cli::Cli) -> Option<CliInvocation> {
         Command::Perf(_) => "perf",
         Command::Skill(_) => "skill",
         Command::Targets(_) => "targets",
+        Command::Passes(_) => "passes",
         Command::Check(_) => "check",
         Command::Library(_) => "library",
         Command::Lift(_) => "lift",

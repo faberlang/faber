@@ -118,6 +118,8 @@ mod migrate;
 #[path = "mir_dump_test.rs"]
 mod mir_dump_test;
 mod model;
+/// Discover and probe available HIR transformation passes for `faber passes`.
+pub(crate) mod passes;
 mod perf;
 pub(super) use faber_ir_driver::phase_counts;
 #[cfg(all(test, feature = "hir-faber"))]
@@ -188,6 +190,7 @@ use format::cmd_format;
 use host::cmd_host;
 use init::cmd_init;
 use model::cmd_model;
+use passes::cmd_passes;
 use perf::cmd_perf;
 #[cfg(feature = "run")]
 use run::cmd_run;
@@ -799,6 +802,7 @@ fn dispatch(command: Command) {
         Command::Perf(args) => cmd_perf(&args),
         Command::Skill(args) => skills::run(args),
         Command::Targets(args) => cmd_targets(&args),
+        Command::Passes(args) => cmd_passes(&args),
         Command::Library(args) => match args.command {
             crate::cli::LibraryCommand::Install(args) => library_links::install(args),
             crate::cli::LibraryCommand::List => library_links::list(),
