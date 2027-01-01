@@ -81,6 +81,103 @@ fn host_kernel_tensor_view_index_list_lowers_to_its_scalar_coordinate() {
 }
 
 #[test]
+fn tensor_bracket_get_preserves_element_type_when_widening_to_signed() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i8_ty = types.sized_numeric(Primitive::Int, NumericWidth::I8);
+    let signed_ty = types.primitive(Primitive::Signed);
+    let int_ty = types.primitive(Primitive::Int);
+    let opt_signed_ty = types.option(signed_ty);
+    let opt_i32_ty = types.option(i32_ty);
+    let shape = types.intern_index(IndexExpr::Literal(2));
+    let tensor_ty = types.tensor_with_shape(i32_ty, shape);
+    let dyn_dim = types.intern_index(IndexExpr::Param(Symbol(99)));
+    let dyn_tensor_ty = types.tensor_with_shape(i32_ty, dyn_dim);
+    let list_capacity = types.intern_index(IndexExpr::Literal(1));
+    let coord_list_ty = types.bounded_array(int_ty, list_capacity);
+
+    let lower_read = |recv_ty: TypeId, expr_ty: TypeId| {
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        let recv_def = DefId(17);
+        builder.add_test_binding(recv_def, MirType::semantic(recv_ty), false);
+        let object = HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Path(recv_def),
+            ty: Some(recv_ty),
+            span: Span::default(),
+        };
+        let index_elem = HirExpression {
+            id: HirId(2),
+            kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+            ty: Some(int_ty),
+            span: Span::default(),
+        };
+        let index = HirExpression {
+            id: HirId(3),
+            kind: HirExpressionKind::Array(vec![HirArrayElement::Expr(index_elem)]),
+            ty: Some(coord_list_ty),
+            span: Span::default(),
+        };
+        let expr = HirExpression {
+            id: HirId(4),
+            kind: HirExpressionKind::Index(Box::new(object.clone()), Box::new(index.clone())),
+            ty: Some(expr_ty),
+            span: Span::default(),
+        };
+        builder
+            .lower_tensor_bracket_get(&object, &index, &expr)
+            .expect("tensor bracket read lowers");
+        let calls: Vec<_> = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|stmt| match &stmt.kind {
+                MirStatementKind::RuntimeCall { call, .. } => Some(call.clone()),
+                _ => None,
+            })
+            .collect();
+        (calls, builder.errors)
+    };
+
+    // Widening i32 -> signed keeps TensorGet typed as i32 and appends a widening Convert.
+    let (widened, errors) = lower_read(tensor_ty, signed_ty);
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    assert_eq!(widened.len(), 2);
+    assert_eq!(widened[0].intrinsic, MirIntrinsic::Collection(MirCollectionOp::TensorGet));
+    assert_eq!(widened[0].return_ty.semantic_id(), i32_ty);
+    assert!(matches!(
+        &widened[1].intrinsic,
+        MirIntrinsic::Convert(conv)
+            if conv.source_ty.semantic_id() == i32_ty && conv.target_ty.semantic_id() == signed_ty
+    ));
+
+    // Checked optional widening i32 -> option<signed> keeps TensorGet typed as i32 and converts.
+    let (opt_widened, errors) = lower_read(tensor_ty, opt_signed_ty);
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    assert_eq!(opt_widened[0].intrinsic, MirIntrinsic::Collection(MirCollectionOp::TensorGet));
+    assert_eq!(opt_widened[0].return_ty.semantic_id(), i32_ty);
+    assert!(matches!(
+        &opt_widened[1].intrinsic,
+        MirIntrinsic::Convert(conv)
+            if conv.source_ty.semantic_id() == i32_ty && conv.target_ty.semantic_id() == signed_ty
+    ));
+
+    // Dynamic-shape optional read preserves option<i32> on TensorGet (no trapping unwrap).
+    let (dyn_opt, errors) = lower_read(dyn_tensor_ty, opt_i32_ty);
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    assert_eq!(dyn_opt.len(), 1);
+    assert_eq!(dyn_opt[0].return_ty.semantic_id(), opt_i32_ty);
+
+    // Invalid narrowing (i32 -> i8) is not rewritten into a widening conversion.
+    let (narrowed, errors) = lower_read(tensor_ty, i8_ty);
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    assert_eq!(narrowed.len(), 1);
+    assert_eq!(narrowed[0].return_ty.semantic_id(), i8_ty);
+}
+
+#[test]
 fn a_proven_tensor_coordinate_list_lowers_to_a_proven_index_projection() {
     let mut types = TypeTable::new();
     let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
