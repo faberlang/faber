@@ -782,7 +782,7 @@ describe "scalar_return HIR rewrite helper" {
         let list<b8> str_doc ← ("+++ sexp hir\n§\n"(base_fixture_hir(envelope.schema_version(), envelope.shape_hash(), "", "", str_items))) ↦ list<b8>
         assert rewrite_outcome(str_doc, variant AddOne) ≡ "err:65:incompatible_return_type"
 
-        let string bool_items ← " " + fn_item_expr(0, 0, "target", 2, "(literal (bool #true))")
+        let string bool_items ← " " + fn_item_expr(0, 0, "target", 2, "(literal (bool \u{0023}true))")
         let list<b8> bool_doc ← ("+++ sexp hir\n§\n"(base_fixture_hir(envelope.schema_version(), envelope.shape_hash(), "", "", bool_items))) ↦ list<b8>
         assert rewrite_outcome(bool_doc, variant Double) ≡ "err:65:incompatible_return_type"
 
