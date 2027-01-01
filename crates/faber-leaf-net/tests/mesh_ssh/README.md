@@ -91,6 +91,40 @@ cargo test --locked -p faber-leaf-net --test mesh_ssh -- --ignored --test-thread
   transit forwarding stats on `B` (`transit_forwarded > 0`, `local_served == 0`,
   `active_splices == 0`), route withdrawal on both `A` and `C` when `A–B`
   drops, and uninterrupted direct `B <-> C` RPC service afterward.
+- Negative fail-closed security controls (`security.rs`, with independent
+  `A <-> D` control link):
+  - `mesh_ssh_unknown_host_key_fails_closed`: verifies mismatched `known_hosts`
+    fails closed before touching ingress, preserves SSH pin, and keeps `A <-> D`
+    healthy.
+  - `mesh_ssh_changed_host_key_reconnect_fails_closed`: verifies retargeting
+    `TcpSshTap` from Fixture 1 to Fixture 2 fails reconnect closed without
+    reaching Fixture 2 ingress, withdraws routes, and keeps `A <-> D` healthy.
+  - `mesh_ssh_denied_client_key_fails_closed`: verifies unenrolled client key
+    fails closed (`accepted_publickey_count == 0`, `unix_conns == 0`, pin
+    preserved).
+  - `mesh_ssh_missing_subsystem_fails_closed`: verifies `restrict` key without
+    `command=...` + absent `Subsystem faber-mesh` fails closed after pubkey auth
+    without touching ingress.
+  - `mesh_ssh_wrong_peer_hello_fails_closed`: verifies both dialer-expected
+    (`77 != 2`) and ingress-expected (`99 != 1`) peer ID mismatches fail closed
+    with zero routes and `link_count == 0`.
+  - `mesh_ssh_protected_peer_blocks_ordinary_inbound_and_plain_retry`:
+    verifies ordinary inbound claiming a live or pinned/disconnected SSH peer ID
+    cannot displace it, and an SSH-pinned dialer never performs hidden plain
+    retries.
+- Lifecycle recovery controls (`recovery.rs`, with independent `A <-> D`
+  control link):
+  - `mesh_ssh_kill_during_stream_recovers_without_replay`: `SIGKILL`s the
+    fixture-owned `/usr/bin/ssh` child mid-stream, verifies single
+    `peer_disconnected` event, uninterrupted `A <-> D` RPCs, automatic SSH
+    reconnect, zero aborted-stream replay, and healthy post-recovery RPC/stream.
+  - `mesh_ssh_drop_during_setup_reaps_ssh_child`: calls `drop_link` while
+    `/usr/bin/ssh` is stalled in handshake against `StalledTcpListener`, verifies
+    idempotent drop, healthy `A <-> D`, and `ESRCH` child reaping.
+  - `mesh_ssh_stop_under_load_tears_down_cleanly`: calls `stop_node` under
+    active stream + RPC load, verifies single `shutdown` event, `active_splices
+    == 0` on peer, and full `ssh` + `sshd` reaping (`ESRCH`) and directory
+    cleanup.
 
 ## Observed Sanitized Verification Receipts (Loopback)
 

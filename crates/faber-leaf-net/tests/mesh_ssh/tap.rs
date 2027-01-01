@@ -9,7 +9,7 @@ use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -28,6 +28,7 @@ pub struct TcpTapSnapshot {
 }
 
 struct TcpTapShared {
+    target_port: AtomicU16,
     accepted_connections: AtomicUsize,
     client_to_server_bytes: AtomicU64,
     server_to_client_bytes: AtomicU64,
@@ -39,8 +40,9 @@ struct TcpTapShared {
 }
 
 impl TcpTapShared {
-    fn new() -> Self {
+    fn new(target_port: u16) -> Self {
         Self {
+            target_port: AtomicU16::new(target_port),
             accepted_connections: AtomicUsize::new(0),
             client_to_server_bytes: AtomicU64::new(0),
             server_to_client_bytes: AtomicU64::new(0),
@@ -78,12 +80,9 @@ impl TcpSshTap {
         listener
             .set_nonblocking(true)
             .map_err(|err| format!("failed setting TcpSshTap nonblocking: {err}"))?;
-        let target_addr: SocketAddr = format!("127.0.0.1:{target_sshd_port}")
-            .parse()
-            .map_err(|err| format!("invalid target sshd addr: {err}"))?;
 
         let stop = Arc::new(AtomicBool::new(false));
-        let shared = Arc::new(TcpTapShared::new());
+        let shared = Arc::new(TcpTapShared::new(target_sshd_port));
         let markers = Arc::new(forbidden_markers);
 
         let stop_flag = Arc::clone(&stop);
@@ -97,6 +96,8 @@ impl TcpSshTap {
                         shared_ref
                             .accepted_connections
                             .fetch_add(1, Ordering::Release);
+                        let port = shared_ref.target_port.load(Ordering::Acquire);
+                        let target_addr = SocketAddr::from(([127, 0, 0, 1], port));
                         let Ok(server_stream) =
                             TcpStream::connect_timeout(&target_addr, Duration::from_secs(3))
                         else {
@@ -180,6 +181,24 @@ impl TcpSshTap {
     /// Dial URI `ssh://127.0.0.1:<proxy_port>` targeting the tap.
     pub fn endpoint(&self) -> String {
         format!("ssh://127.0.0.1:{}", self.proxy_port)
+    }
+
+    /// Retarget future accepted connections to a different loopback `sshd` port.
+    pub fn set_target_port(&self, new_target_sshd_port: u16) {
+        self.shared
+            .target_port
+            .store(new_target_sshd_port, Ordering::Release);
+    }
+
+    /// Shut down currently open proxied TCP streams without stopping the tap listener.
+    pub fn drop_active_connections(&self) {
+        let streams = match self.shared.active_streams.lock() {
+            Ok(mut g) => std::mem::take(&mut *g),
+            Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+        };
+        for stream in streams {
+            drop(stream.shutdown(Shutdown::Both));
+        }
     }
 
     /// Snapshot observed TCP connection count, byte counts, banners, and leak hits.
@@ -453,6 +472,89 @@ impl Fch1HeaderParser {
         tally.trailing_partial_bytes = tally
             .trailing_partial_bytes
             .saturating_add(self.header_len.saturating_add(self.skip_remaining));
+    }
+}
+
+/// Loopback TCP listener that accepts connections and sends nothing, holding `/usr/bin/ssh` in setup.
+pub struct StalledTcpListener {
+    port: u16,
+    stop: Arc<AtomicBool>,
+    accepted: Arc<AtomicUsize>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl StalledTcpListener {
+    /// Bind an ephemeral `127.0.0.1:0` listener that holds every accepted TCP stream open silently.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if binding or setting nonblocking mode fails.
+    pub fn start() -> Result<Self, String> {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .map_err(|err| format!("failed binding StalledTcpListener: {err}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|err| format!("failed reading StalledTcpListener addr: {err}"))?
+            .port();
+        listener
+            .set_nonblocking(true)
+            .map_err(|err| format!("failed setting StalledTcpListener nonblocking: {err}"))?;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let stop_flag = Arc::clone(&stop);
+        let accepted_count = Arc::clone(&accepted);
+
+        let join = thread::spawn(move || {
+            let mut held: Vec<TcpStream> = Vec::new();
+            while !stop_flag.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        accepted_count.fetch_add(1, Ordering::Release);
+                        held.push(stream);
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+            drop(held);
+        });
+
+        Ok(Self {
+            port,
+            stop,
+            accepted,
+            join: Some(join),
+        })
+    }
+
+    /// Dial URI `ssh://127.0.0.1:<port>` targeting this stalled listener.
+    pub fn endpoint(&self) -> String {
+        format!("ssh://127.0.0.1:{}", self.port)
+    }
+
+    /// Number of accepted TCP connections held open so far.
+    pub fn accepted_count(&self) -> usize {
+        self.accepted.load(Ordering::Acquire)
+    }
+
+    /// Stop the stalled listener and join its accept thread.
+    pub fn stop(mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(join) = self.join.take() {
+            drop(join.join());
+        }
+    }
+}
+
+impl Drop for StalledTcpListener {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(join) = self.join.take() {
+            drop(join.join());
+        }
     }
 }
 

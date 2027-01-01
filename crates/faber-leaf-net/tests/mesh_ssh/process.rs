@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -299,6 +299,96 @@ pub fn assert_pid_reaped(pid: u32) -> Result<(), String> {
     }
     Err(format!(
         "unexpected error probing reaped process {pid}: {err}"
+    ))
+}
+
+/// Poll until `pid` has been reaped (`ESRCH`) or `timeout` expires.
+///
+/// # Errors
+///
+/// Returns an error if `pid` remains alive past `timeout`.
+pub fn wait_pid_reaped(pid: u32, timeout: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if assert_pid_reaped(pid).is_ok() {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return assert_pid_reaped(pid);
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+/// Find active `/usr/bin/ssh` child PIDs owned strictly by this test process and matching
+/// the unique `UserKnownHostsFile=<known_hosts_path>` argument.
+///
+/// # Errors
+///
+/// Returns an error if running `/bin/ps` fails or `known_hosts_path` is not valid UTF-8.
+pub fn find_owned_ssh_child_pids(known_hosts_path: &Path) -> Result<Vec<u32>, String> {
+    let kh_str = known_hosts_path
+        .to_str()
+        .ok_or_else(|| "known_hosts path is not valid UTF-8".to_owned())?;
+    let kh_flag = format!("UserKnownHostsFile={kh_str}");
+    let my_pid = std::process::id();
+
+    let output = Command::new("/bin/ps")
+        .args(["-eo", "pid=,ppid=,args="])
+        .env_clear()
+        .env("PATH", "/bin:/usr/bin")
+        .env("LC_ALL", "C")
+        .output()
+        .map_err(|err| format!("failed running /bin/ps: {err}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "/bin/ps failed with status {:?}",
+            output.status.code()
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut pids = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim_start();
+        let mut parts = trimmed.split_whitespace();
+        let Some(pid_tok) = parts.next() else {
+            continue;
+        };
+        let Some(ppid_tok) = parts.next() else {
+            continue;
+        };
+        let Ok(pid) = pid_tok.parse::<u32>() else {
+            continue;
+        };
+        let Ok(ppid) = ppid_tok.parse::<u32>() else {
+            continue;
+        };
+        if ppid != my_pid {
+            continue;
+        }
+        if trimmed.contains(OPENSSH_BIN) && trimmed.contains(&kh_flag) {
+            pids.push(pid);
+        }
+    }
+    Ok(pids)
+}
+
+/// Send `SIGKILL` to a specific verified child PID owned by this test.
+///
+/// # Errors
+///
+/// Returns an error if `pid` cannot be represented as `pid_t` or `libc::kill` fails.
+pub fn kill_pid_sigkill(pid: u32) -> Result<(), String> {
+    let pid_t = libc::pid_t::try_from(pid).map_err(|err| format!("invalid PID {pid}: {err}"))?;
+    // SAFETY: `pid` was matched strictly by `ppid == std::process::id()` and this fixture's unique `known_hosts` path.
+    let rc = unsafe { libc::kill(pid_t, libc::SIGKILL) };
+    if rc == 0 {
+        return Ok(());
+    }
+    Err(format!(
+        "SIGKILL on PID {pid} failed: {}",
+        io::Error::last_os_error()
     ))
 }
 

@@ -1,0 +1,303 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Operator CLI example for Faber Mesh over OpenSSH (`faber:mesh` SSH links).
+# Accepts explicit operator-supplied paths only; never reads or writes ambient SSH config.
+
+import from "faber:console"
+
+import from "faber:fault"
+
+import from "faber:mesh"
+
+import from "faber:process"
+
+import from "faber:time"
+
+class Options {
+    mut bool help = false
+    mut string role = ""
+    mut signed node_id = -1
+    mut signed peer_id = -1
+    mut string bind_addr = ""
+    mut string socket_path = ""
+    mut string endpoint = ""
+    mut string user = ""
+    mut string identity_file = ""
+    mut string known_hosts_file = ""
+    mut signed connect_timeout_secs = 10
+    mut string route = ""
+    mut signed mixed_peer_id = -1
+    mut string mixed_endpoint = ""
+    mut signed hold_ms = 5000
+}
+
+fn print_usage() → void {
+    console.out ⇇ "Usage: fsh --library-home native tools/mesh-ssh/main.fab [OPTIONS]\n"
+    console.out ⇇ "\nRoles (--role):\n"
+    console.out ⇇ "  ingress   Start node at --bind and accept peer SSH ingress on --socket\n"
+    console.out ⇇ "  dial      Start node at --bind and dial peer over SSH using SshConfig\n"
+    console.out ⇇ "\nRequired Options:\n"
+    console.out ⇇ "  --role <dial|ingress>          Link role\n"
+    console.out ⇇ "  --node-id <0..65535>           Local mesh node ID\n"
+    console.out ⇇ "  --peer-id <0..65535>           Remote SSH peer node ID\n"
+    console.out ⇇ "  --bind <endpoint>              Local primary mesh bind address\n"
+    console.out ⇇ "\nIngress Options:\n"
+    console.out ⇇ "  --socket <abs-path>            Private 0700-dir Unix socket for accept_link_ssh\n"
+    console.out ⇇ "\nDial Options:\n"
+    console.out ⇇ "  --endpoint <ssh://host[:port]> Remote SSH server endpoint\n"
+    console.out ⇇ "  --user <login>                 Remote SSH login user\n"
+    console.out ⇇ "  --identity-file <abs-path>     Client ed25519 private key path\n"
+    console.out ⇇ "  --known-hosts-file <abs-path>  Pinned known_hosts file path\n"
+    console.out ⇇ "  --connect-timeout-secs <1..60> OpenSSH ConnectTimeout (default: 10)\n"
+    console.out ⇇ "\nOptional & Mixed-Hop Options:\n"
+    console.out ⇇ "  --route <name>                 Local route to register and serve\n"
+    console.out ⇇ "  --mixed-peer-id <0..65535>     Optional non-SSH neighbor peer ID\n"
+    console.out ⇇ "  --mixed-endpoint <endpoint>    Optional non-SSH neighbor endpoint\n"
+    console.out ⇇ "  --hold-ms <1..60000>           Serve duration in ms before drop/stop (default: 5000)\n"
+    console.out ⇇ "  --help, -h                     Show usage and exit 0 with zero side effects\n"
+}
+
+fn parse_bounded_int(string raw, string flag, signed min_val, signed max_val) → signed ⇥ string {
+    mut signed parsed ← 0
+
+    do {
+        parsed ↤ raw
+    }
+    catch err {
+        let _ ? ← err
+        throw "invalid integer for §"(flag)
+    }
+
+    if parsed ≺ min_val or parsed ≻ max_val {
+        throw "§ out of range (§..§)"(flag, min_val, max_val)
+    }
+
+    return parsed
+}
+
+fn need_value(list<string> argv, signed idx, string flag) → string ⇥ string {
+    if idx + 1 ≽ argv.length() then throw "missing value for §"(flag)
+
+    return argv[idx + 1]
+}
+
+fn apply_node_flag(mut Options opts, string flag, string val) → bool ⇥ string {
+    switch flag {
+        case "--role" then opts.role ← val
+        case "--node-id" then opts.node_id ← parse_bounded_int(val, "--node-id", 0, 65535)
+        case "--peer-id" then opts.peer_id ← parse_bounded_int(val, "--peer-id", 0, 65535)
+        case "--bind" then opts.bind_addr ← val
+        case "--route" then opts.route ← val
+        case "--mixed-peer-id" then opts.mixed_peer_id ← parse_bounded_int(val, "--mixed-peer-id", 0, 65535)
+        case "--mixed-endpoint" then opts.mixed_endpoint ← val
+        case "--hold-ms" then opts.hold_ms ← parse_bounded_int(val, "--hold-ms", 1, 60000)
+        default then return false
+    }
+
+    return true
+}
+
+fn apply_ssh_flag(mut Options opts, string flag, string val) → bool ⇥ string {
+    switch flag {
+        case "--socket" then opts.socket_path ← val
+        case "--endpoint" then opts.endpoint ← val
+        case "--user" then opts.user ← val
+        case "--identity-file" then opts.identity_file ← val
+        case "--known-hosts-file" then opts.known_hosts_file ← val
+        case "--connect-timeout-secs" then opts.connect_timeout_secs ← parse_bounded_int(val, "--connect-timeout-secs", 1, 60)
+        default then return false
+    }
+
+    return true
+}
+
+fn parse_args(list<string> argv) → Options ⇥ string {
+    mut Options opts ← Options {}
+    mut signed i ← 0
+
+    for ∞ while i ≺ argv.length() {
+        let string arg ← argv[i]
+
+        if arg ∈ ["--help", "-h"] {
+            opts.help ← true
+            return opts
+        }
+
+        let string val ← need_value(argv, i, arg)
+
+        if ¬ apply_node_flag(mut opts, arg, val) and ¬ apply_ssh_flag(mut opts, arg, val) {
+            throw "unknown flag: §"(arg)
+        }
+
+        i ← i + 2
+    }
+
+    return opts
+}
+
+fn validate_mixed_options(Options opts) → void ⇥ string {
+    let bool has_id ← opts.mixed_peer_id ≽ 0
+    let bool has_ep ← ¬ opts.mixed_endpoint.is_empty()
+
+    if has_id ≢ has_ep then throw "--mixed-peer-id and --mixed-endpoint must be provided together"
+
+    if has_id and opts.mixed_peer_id ≡ opts.node_id {
+        throw "--mixed-peer-id must differ from --node-id"
+    }
+
+    if has_id and opts.mixed_peer_id ≡ opts.peer_id {
+        throw "--mixed-peer-id must differ from --peer-id"
+    }
+}
+
+fn validate_role_options(Options opts) → void ⇥ string {
+    if opts.role ≡ "ingress" {
+        if opts.socket_path.is_empty() then throw "missing required --socket for --role ingress"
+
+        return
+    }
+
+    if opts.role ≡ "dial" {
+        if opts.endpoint.is_empty() then throw "missing required --endpoint for --role dial"
+
+        if opts.user.is_empty() then throw "missing required --user for --role dial"
+
+        if opts.identity_file.is_empty() then throw "missing required --identity-file for --role dial"
+
+        if opts.known_hosts_file.is_empty() then throw "missing required --known-hosts-file for --role dial"
+
+        return
+    }
+
+    throw "invalid or missing --role (expected dial or ingress)"
+}
+
+fn validate_options(Options opts) → void ⇥ string {
+    if opts.node_id ≺ 0 then throw "missing required --node-id"
+
+    if opts.peer_id ≺ 0 then throw "missing required --peer-id"
+
+    if opts.node_id ≡ opts.peer_id then throw "--peer-id must differ from --node-id"
+
+    if opts.bind_addr.is_empty() then throw "missing required --bind"
+
+    validate_role_options(opts)
+    validate_mixed_options(opts)
+}
+
+fn fault_kind(fault.IoFault err) → string {
+    match err {
+        case InvalidArgument let ? then return "InvalidArgument"
+        case fault.AlreadyExists let ? then return "AlreadyExists"
+        case TimedOut let ? then return "TimedOut"
+        case fault.NotFound let ? then return "NotFound"
+        case fault.Permission let ? then return "Permission"
+        case fault.Closed let ? then return "Closed"
+        case fault.Unavailable let ? then return "Unavailable"
+        case Io let ? then return "Io"
+        default then return "IoFault"
+    }
+}
+
+fn setup_local_route_and_mixed(mesh.Node node, Options opts) → void ⇥ fault.IoFault {
+    if ¬ opts.route.is_empty() {
+        node.register_fn<string, string>(opts.route, fn (string req) capture → string ∴ "echo:§"(req))
+        console.out ⇇ "ROUTE_REGISTERED route=§\n"(opts.route)
+    }
+
+    if opts.mixed_peer_id ≽ 0 {
+        let bool linked ← node.add_link(opts.mixed_peer_id, opts.mixed_endpoint)
+        console.out ⇇ "MIXED_LINK_CONFIGURED peer_id=§ accepted=§\n"(opts.mixed_peer_id, linked)
+    }
+}
+
+fn configure_ssh_role(mesh.Node node, Options opts) → bool ⇥ fault.IoFault {
+    if opts.role ≡ "ingress" then return node.accept_link_ssh(opts.peer_id, opts.socket_path)
+
+    let mesh.SshConfig cfg ← mesh.SshConfig { user ← opts.user, identity_file ← opts.identity_file, known_hosts_file ← opts.known_hosts_file, connect_timeout_secs ← opts.connect_timeout_secs }
+    return node.add_link_ssh(opts.peer_id, opts.endpoint, cfg)
+}
+
+fn serve_for_window(mesh.Node node, signed hold_ms) → void ⇥ fault.IoFault {
+    let signed deadline ← time.monotonic_ms() + hold_ms
+
+    for ∞ while time.monotonic_ms() ≺ deadline {
+        let signed rem ← deadline - time.monotonic_ms()
+        let signed step ← when rem ≺ 50 then rem else 50
+        let bool keep_going ← node.serve_once(step, 64)
+
+        if ¬ keep_going then return
+    }
+}
+
+fn teardown_node(mesh.Node node, Options opts) → void {
+    let bool dropped_ssh ← node.drop_link(opts.peer_id)
+
+    if opts.mixed_peer_id ≽ 0 {
+        let bool ? ← node.drop_link(opts.mixed_peer_id)
+    }
+
+    let bool stopped ← node.stop()
+    console.out ⇇ "STOPPED node_id=§ dropped_ssh=§ stopped=§\n"(opts.node_id, dropped_ssh, stopped)
+}
+
+fn run_role(Options opts) → signed {
+    mut mesh.Node ∪ none maybe_node ← null
+
+    do {
+        let mesh.Node node ← mesh.start_node(opts.node_id, opts.bind_addr)
+        maybe_node ← node
+        setup_local_route_and_mixed(node, opts)
+        let bool accepted ← configure_ssh_role(node, opts)
+        console.out ⇇ "SSH_CONFIGURED role=§ node_id=§ peer_id=§ accepted=§\n"(opts.role, opts.node_id, opts.peer_id, accepted)
+        serve_for_window(node, opts.hold_ms)
+        let mesh.NodeStats st ← node.stats()
+        console.out ⇇ "STATS node_id=§ links=§ routes=§ transit=§ splices=§\n"(st.node_id, st.link_count, st.routes_count, st.transit_forwarded, st.active_splices)
+        teardown_node(node, opts)
+        return 0
+    }
+    catch err {
+        if maybe_node ⊭ none {
+            let mesh.Node n ← maybe_node
+            let bool ? ← n.drop_link(opts.peer_id)
+            let bool ? ← n.stop()
+        }
+
+        console.err ⇇ "mesh-ssh failed: §\n"(fault_kind(err))
+        return 1
+    }
+}
+
+main {
+    let list<string> argv ← process.argv()
+    mut Options opts ← Options {}
+
+    do {
+        opts ← parse_args(argv)
+    }
+    catch msg {
+        console.err ⇇ "error: §\n"(msg)
+        print_usage()
+        process.exit_process(64)
+    }
+
+    if opts.help {
+        print_usage()
+        process.exit_process(0)
+    }
+
+    do {
+        validate_options(opts)
+    }
+    catch msg {
+        console.err ⇇ "error: §\n"(msg)
+        print_usage()
+        process.exit_process(64)
+    }
+
+    let signed code ← run_role(opts)
+    process.exit_process(code)
+}

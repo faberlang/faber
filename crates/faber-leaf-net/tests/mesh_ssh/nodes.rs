@@ -47,6 +47,28 @@ pub fn mesh_call(route: &str, args: &[Arg]) -> Result<Reply, String> {
 ///
 /// Returns an error if `mesh:start_node` fails or returns an unexpected reply type.
 pub fn start_unix_node(node_id: u16, sock_path: &Path, routes: &[&str]) -> Result<i64, String> {
+    start_unix_node_with_accept(node_id, sock_path, routes, false)
+}
+
+/// Start a mesh node on a private Unix domain socket with `accept_peers = true`.
+///
+/// # Errors
+///
+/// Returns an error if `mesh:start_node` fails or returns an unexpected reply type.
+pub fn start_unix_node_accepting(
+    node_id: u16,
+    sock_path: &Path,
+    routes: &[&str],
+) -> Result<i64, String> {
+    start_unix_node_with_accept(node_id, sock_path, routes, true)
+}
+
+fn start_unix_node_with_accept(
+    node_id: u16,
+    sock_path: &Path,
+    routes: &[&str],
+    accept_peers: bool,
+) -> Result<i64, String> {
     let sock_str = sock_path
         .to_str()
         .ok_or_else(|| "unix socket path is not valid UTF-8".to_owned())?
@@ -58,12 +80,182 @@ pub fn start_unix_node(node_id: u16, sock_path: &Path, routes: &[&str]) -> Resul
             Arg::Int(i64::from(node_id)),
             Arg::Str(sock_str),
             Arg::Strs(route_list),
+            Arg::Nil,
+            Arg::Nil,
+            Arg::Bool(accept_peers),
         ],
     )?;
     match reply {
         Reply::Int(handle) => Ok(handle),
         other => Err(format!(
             "mesh:start_node returned unexpected reply: {other:?}"
+        )),
+    }
+}
+
+/// Link two nodes bidirectionally over their private Unix primary sockets.
+///
+/// # Errors
+///
+/// Returns an error if either `mesh:add_link` call fails.
+pub fn link_unix_pair(
+    h_a: i64,
+    id_a: u16,
+    sock_a: &Path,
+    h_b: i64,
+    id_b: u16,
+    sock_b: &Path,
+) -> Result<(), String> {
+    let a_str = sock_a
+        .to_str()
+        .ok_or_else(|| "sock_a is not valid UTF-8".to_owned())?
+        .to_owned();
+    let b_str = sock_b
+        .to_str()
+        .ok_or_else(|| "sock_b is not valid UTF-8".to_owned())?
+        .to_owned();
+    if mesh_call(
+        "mesh:add_link",
+        &[Arg::Int(h_a), Arg::Int(i64::from(id_b)), Arg::Str(b_str)],
+    )? != Reply::Bool(true)
+    {
+        return Err(format!("mesh:add_link failed linking {id_a} -> {id_b}"));
+    }
+    if mesh_call(
+        "mesh:add_link",
+        &[Arg::Int(h_b), Arg::Int(i64::from(id_a)), Arg::Str(a_str)],
+    )? != Reply::Bool(true)
+    {
+        return Err(format!("mesh:add_link failed linking {id_b} -> {id_a}"));
+    }
+    Ok(())
+}
+
+/// Assert `route` is currently absent from `handle`'s routing table.
+///
+/// # Errors
+///
+/// Returns an error if querying `mesh:routes` fails or `route` is present.
+pub fn assert_route_absent(handle: i64, route: &str) -> Result<(), String> {
+    let reply = mesh_call("mesh:routes", &[Arg::Int(handle)])?;
+    let Some(Reply::List(rows)) = field(&reply, "routes") else {
+        return Err(format!("mesh:routes missing list on handle {handle}"));
+    };
+    if rows
+        .iter()
+        .any(|row| field_str(row, "route") == Some(route))
+    {
+        return Err(format!(
+            "route `{route}` unexpectedly present on handle {handle}"
+        ));
+    }
+    Ok(())
+}
+
+/// Read an integer field from `mesh:stats` on `handle`.
+///
+/// # Errors
+///
+/// Returns an error if `mesh:stats` fails or the requested field is absent.
+pub fn stats_i64(handle: i64, key: &str) -> Result<i64, String> {
+    let stats = mesh_call("mesh:stats", &[Arg::Int(handle)])?;
+    field_i64(&stats, key)
+        .ok_or_else(|| format!("mesh:stats missing integer field `{key}` on handle {handle}"))
+}
+
+/// Configure `mesh:accept_link_ssh` for `(peer_id, sock)` on `handle`.
+///
+/// # Errors
+///
+/// Returns an error if the call fails or returns an unexpected reply.
+pub fn accept_link_ssh(handle: i64, peer_id: u16, sock: &Path) -> Result<bool, String> {
+    let sock_str = sock
+        .to_str()
+        .ok_or_else(|| "ingress socket path is not valid UTF-8".to_owned())?
+        .to_owned();
+    match mesh_call(
+        "mesh:accept_link_ssh",
+        &[
+            Arg::Int(handle),
+            Arg::Int(i64::from(peer_id)),
+            Arg::Str(sock_str),
+        ],
+    )? {
+        Reply::Bool(b) => Ok(b),
+        other => Err(format!(
+            "mesh:accept_link_ssh returned unexpected reply: {other:?}"
+        )),
+    }
+}
+
+/// Configure `mesh:add_link_ssh` for `(peer_id, endpoint, login, key, kh)` on `handle`.
+///
+/// # Errors
+///
+/// Returns an error if the call fails or returns an unexpected reply.
+pub fn add_link_ssh(
+    handle: i64,
+    peer_id: u16,
+    endpoint: &str,
+    login: &str,
+    identity_file: &Path,
+    known_hosts_file: &Path,
+) -> Result<bool, String> {
+    let cfg = ssh_config_arg(login, identity_file, known_hosts_file)?;
+    match mesh_call(
+        "mesh:add_link_ssh",
+        &[
+            Arg::Int(handle),
+            Arg::Int(i64::from(peer_id)),
+            Arg::Str(endpoint.to_owned()),
+            cfg,
+        ],
+    )? {
+        Reply::Bool(b) => Ok(b),
+        other => Err(format!(
+            "mesh:add_link_ssh returned unexpected reply: {other:?}"
+        )),
+    }
+}
+
+/// Drop `peer_id` on `handle` via `mesh:drop_link`.
+///
+/// # Errors
+///
+/// Returns an error if the call fails or returns an unexpected reply.
+pub fn drop_link(handle: i64, peer_id: u16) -> Result<bool, String> {
+    match mesh_call(
+        "mesh:drop_link",
+        &[Arg::Int(handle), Arg::Int(i64::from(peer_id))],
+    )? {
+        Reply::Bool(b) => Ok(b),
+        other => Err(format!(
+            "mesh:drop_link returned unexpected reply: {other:?}"
+        )),
+    }
+}
+
+/// Add an ordinary link via `mesh:add_link`.
+///
+/// # Errors
+///
+/// Returns an error if `mesh:add_link` rejects the request or path is invalid.
+pub fn add_link_plain(handle: i64, peer_id: u16, endpoint: &Path) -> Result<bool, String> {
+    let ep_str = endpoint
+        .to_str()
+        .ok_or_else(|| "endpoint path is not valid UTF-8".to_owned())?
+        .to_owned();
+    match mesh_call(
+        "mesh:add_link",
+        &[
+            Arg::Int(handle),
+            Arg::Int(i64::from(peer_id)),
+            Arg::Str(ep_str),
+        ],
+    )? {
+        Reply::Bool(b) => Ok(b),
+        other => Err(format!(
+            "mesh:add_link returned unexpected reply: {other:?}"
         )),
     }
 }
