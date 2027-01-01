@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Computed grouped tensor sums refuse a key whose bucket bound cannot be established."
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "not proven to land in its bucket"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel sum_squares_shifted<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [4]> {
+    return ∑ from r at [i, j] per [i + 1] thread lane let x ∴ x * x
+}
+
+main {
+    let tensor<f32, [3, 2]> rows ↤ [1.0, 2.0, 4.0, 6.0, 0.0, 1.0]
+    let _ scores ← sum_squares_shifted(rows)
+    console.out ⇇ "§\n"(scores[[0]])
+}

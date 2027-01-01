@@ -1050,7 +1050,7 @@ fn lower_group(
             .filter(|key| key.offset == 0 && key.modulus <= *extent)
         {
             remainder.value(&coords)
-        } else if let Some((axis, divisor)) = (coordinate_keys || cpu_quotient_keys)
+        } else if let Some((axis, divisor)) = cpu_quotient_keys
             .then(|| quotient_key(function, rank, source_dims, *extent))
             .flatten()
         {
@@ -1514,7 +1514,7 @@ fn analyze_grid_operands(
                 context,
                 Some(&domain.extents),
                 true,
-                false,
+                true,
             )?;
             (Some(group), captures, cpu_only)
         } else {
@@ -1800,8 +1800,9 @@ fn analyze_grid_operands(
                 context,
                 dims.as_deref(),
                 matches!(op, MirReduceOp::Max | MirReduceOp::Min)
+                    || (op == MirReduceOp::Sum && (term.is_none() || returned.is_some())),
+                matches!(op, MirReduceOp::Max | MirReduceOp::Min)
                     || (op == MirReduceOp::Sum && term.is_none()),
-                op == MirReduceOp::Sum && term.is_none(),
             )?;
             (Some(group), captures, cpu_only)
         }

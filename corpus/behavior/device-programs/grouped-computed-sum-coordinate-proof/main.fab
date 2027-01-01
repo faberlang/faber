@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Computed grouped tensor sums reuse coordinate proofs for both glyph and keyword spellings."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel sum_squares<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x * x
+}
+
+@ public
+kernel sum_squares_word<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x * x
+}
+
+@ public
+kernel sum_identity<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x
+}
+
+main {
+    let tensor<f32, [3, 2]> rows ↤ [1.0, 2.0, 4.0, 6.0, 0.0, 1.0]
+    let _ glyph ← sum_squares(rows)
+    let _ word ← sum_squares_word(rows)
+    let _ identity ← sum_identity(rows)
+    console.out ⇇ "§ § §\n"(glyph[[0]], glyph[[1]], glyph[[2]])
+    console.out ⇇ "§ § §\n"(word[[0]], word[[1]], word[[2]])
+    console.out ⇇ "§ § §\n"(identity[[0]], identity[[1]], identity[[2]])
+}
+
++++ text stdout
+5.0 52.0 1.0
+5.0 52.0 1.0
+3.0 10.0 1.0
