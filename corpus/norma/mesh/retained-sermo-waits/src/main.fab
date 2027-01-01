@@ -1,0 +1,75 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:mesh"
+
+fn text_field(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string result ↤ raw ⊥ ""
+    return result
+}
+
+fn spawn_child(string id) → bool {
+    let list<string> argv ← ["/bin/sh", "-c", "exit 7"]
+    let list<value> args ← [id ↦ value, "" ↦ value, argv ↦ value]
+    let value raw ↤ call 'faber:process/pool_spawn' (args)
+    let map<string, value> fields ↤ raw ⊥ empty
+    let value ∪ none pid_value ← fields.get("pid")
+
+    if pid_value ⊨ none then return false
+
+    let signed pid ↤ pid_value ⊥ 0
+    return pid ≻ 0
+}
+
+fn saw_exit(string target) → bool {
+    for exclusive 100 {
+        let value raw ↤ call 'faber:process/pool_next_events' ([100 ↦ value, 64 ↦ value])
+        let list<value> events ↤ raw ↦ list<value> ⊥ [null ↦ value]
+
+        for from events let event {
+            let map<string, value> fields ↤ event ⊥ empty
+
+            if text_field(fields, "id") ≡ target and text_field(fields, "stream") ≡ "exit" {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn stale_lookup_rejected(mesh.Node node) → bool {
+    do {
+        let list<mesh.Event> ? ← node.next_events(1, 1)
+        return false
+    }
+    catch err {
+        let _ ? ← err
+        return true
+    }
+}
+
+main {
+    let mesh.Node node ← mesh.start_node(4748, "tcp://127.0.0.1:0", [], null, empty, false)
+    let value mesh_raw ↤ call 'faber:mesh/next_events' ([node.handle ↦ value, 1 ↦ value, 1 ↦ value])
+    let list<value> mesh_events ↤ mesh_raw
+    assert mesh_events.length() ≡ 0
+    let value channel_raw ↤ call 'faber:channel/next_events' ([1 ↦ value, 64 ↦ value])
+    let list<value> channel_events ↤ channel_raw
+    assert channel_events.length() ≡ 0
+
+    assert spawn_child("retained")
+    assert saw_exit("retained")
+    assert node.stop()
+    assert stale_lookup_rejected(node)
+    let void ? ← call 'faber:process/pool_shutdown' (true) ↦ void
+    let void ? ← call 'faber:console/dic' ("retained-sermo-waits-ok\n") ↦ void
+}
+
++++ text stdout
+retained-sermo-waits-ok

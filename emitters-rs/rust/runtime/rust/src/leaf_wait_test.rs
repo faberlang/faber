@@ -508,3 +508,30 @@ fn http_wait_simultaneous_unrelated_sources_bounded_worker_and_peak_metrics() {
     stop_listener(listeners[1].0);
     stop_listener(listeners[3].0);
 }
+
+#[test]
+fn retained_wait_route_parsing_preserves_defaults_and_polling() {
+    use super::{MeshReadinessFilter, ParsedSource, WaitTimeout, parse_wait_request};
+    use faber_leaf::Arg;
+
+    let mesh = parse_wait_request("mesh:next_events", &[Arg::Int(7), Arg::Int(-1)])
+        .expect("negative timeout means no deadline");
+    assert!(matches!(
+        mesh.source,
+        ParsedSource::MeshNode(7, MeshReadinessFilter::General)
+    ));
+    assert_eq!(mesh.timeout, WaitTimeout::Infinite);
+    assert_eq!(mesh.max_events, 128);
+
+    let channel = parse_wait_request("channel:next_events", &[Arg::Int(3)])
+        .expect("positive channel timeout parks");
+    assert_eq!(channel.timeout, WaitTimeout::Millis(3));
+    assert_eq!(channel.max_events, 64);
+
+    let process = parse_wait_request("processus:pool_next_events", &[Arg::Int(2)])
+        .expect("positive pool timeout parks");
+    assert_eq!(process.timeout, WaitTimeout::Millis(2));
+    assert_eq!(process.max_events, 64);
+
+    assert!(parse_wait_request("channel:next_events", &[Arg::Int(0)]).is_none());
+}
