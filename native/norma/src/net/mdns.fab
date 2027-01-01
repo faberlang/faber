@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-# net/mdns.fab — link-local mDNS (.local) host resolution
+# net/mdns.fab — link-local mDNS (.local) host resolution, browsing, and service resolution
 #
 # Public import: import from "faber:net/mdns"
 
@@ -27,9 +27,71 @@ class HostAddress {
 }
 
 @ public
+class BrowseEvent {
+    mut string kind = ""
+    mut signed interface_index = 0
+    mut string instance = ""
+    mut string service_type = ""
+    mut string domain = ""
+}
+
+@ public
+class TxtEntry {
+    mut string key = ""
+    mut list<b8> value = empty
+    mut bool has_value = false
+    mut list<b8> raw = empty
+}
+
+@ public
+class ResolvedService {
+    mut string instance = ""
+    mut string service_type = ""
+    mut string domain = ""
+    mut signed interface_index = 0
+    mut string host = ""
+    mut signed port = 0
+    mut list<TxtEntry> txt = empty
+}
+
+@ public
+class Browser {
+    mut signed id = 0
+
+    fn next(signed timeout_ms coalesce 1000) → BrowseEvent ⇥ fault.IoFault {
+        return browser_next(self, timeout_ms)
+    }
+
+    fn close() → void {
+        return browser_close(self)
+    }
+}
+
+@ public
 fn resolve_host(string host, signed interface_index, signed timeout_ms coalesce 1000) → list<HostAddress> ⇥ fault.IoFault {
     let value raw ↤ call 'faber:tcp/mdns_host' ([host ↦ value, interface_index ↦ value, timeout_ms ↦ value])
     return parse_host_addresses(raw)
+}
+
+@ public
+fn browse(string service_type, signed interface_index) → Browser ⇥ fault.IoFault {
+    let signed id ↤ call 'faber:tcp/mdns_browse' ([service_type ↦ value, interface_index ↦ value])
+    return Browser { id ← id }
+}
+
+@ public
+fn resolve_service(string instance, string service_type, signed interface_index, signed timeout_ms coalesce 1000) → ResolvedService ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:tcp/mdns_resolve' ([instance ↦ value, service_type ↦ value, interface_index ↦ value, timeout_ms ↦ value])
+    return parse_resolved_service(raw)
+}
+
+fn browser_next(Browser browser, signed timeout_ms) → BrowseEvent ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:tcp/mdns_next' ([browser.id ↦ value, timeout_ms ↦ value])
+    return parse_browse_event(raw)
+}
+
+fn browser_close(Browser browser) → void {
+    return call 'faber:tcp/mdns_close' (browser.id) ↦ void
 }
 
 fn map_str(map<string, value> fields, string key) → string {
@@ -47,6 +109,15 @@ fn map_int(map<string, value> fields, string key) → signed {
     if raw ⊨ none then return 0
 
     let signed out ↤ raw ⊥ 0
+    return out
+}
+
+fn map_bool(map<string, value> fields, string key) → bool {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return false
+
+    let bool out ↤ raw ⊥ false
     return out
 }
 
@@ -73,6 +144,34 @@ fn parse_host_addresses(value raw) → list<HostAddress> {
     }
 
     return out
+}
+
+fn parse_browse_event(value raw) → BrowseEvent {
+    let map<string, value> f ↤ raw ⊥ empty
+    return BrowseEvent { kind ← map_str(f, "kind"), interface_index ← map_int(f, "interface_index"), instance ← map_str(f, "instance"), service_type ← map_str(f, "service_type"), domain ← map_str(f, "domain") }
+}
+
+fn parse_txt_entry(value raw) → TxtEntry {
+    let map<string, value> f ↤ raw ⊥ empty
+    return TxtEntry { key ← map_str(f, "key"), value ← map_bytes(f, "value"), has_value ← map_bool(f, "has_value"), raw ← map_bytes(f, "raw") }
+}
+
+fn parse_txt_entries(value ∪ none raw) → list<TxtEntry> {
+    if raw ⊨ none then return empty
+
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<TxtEntry> out ← empty
+
+    for from rows let row {
+        out.append(parse_txt_entry(row))
+    }
+
+    return out
+}
+
+fn parse_resolved_service(value raw) → ResolvedService {
+    let map<string, value> f ↤ raw ⊥ empty
+    return ResolvedService { instance ← map_str(f, "instance"), service_type ← map_str(f, "service_type"), domain ← map_str(f, "domain"), interface_index ← map_int(f, "interface_index"), host ← map_str(f, "host"), port ← map_int(f, "port"), txt ← parse_txt_entries(f.get("txt")) }
 }
 
 +++ faber test
@@ -172,5 +271,147 @@ describe "mdns host resolution" {
         }
 
         assert saw_timeout
+
+        mut map<string, value> closed_rec ← empty
+        closed_rec["kind"] ← "Closed" ↦ value
+        closed_rec["path"] ← "" ↦ value
+        let fault.IoFault closed_fault ← fault.io_fault_from(closed_rec ↦ value)
+        mut bool saw_closed ← false
+
+        match closed_fault {
+            case fault.Closed let ? then saw_closed ← true
+            default then saw_closed ← false
+        }
+
+        assert saw_closed
+    }
+}
+
+describe "mdns service browsing and resolution" {
+    test "constructs BrowseEvent, TxtEntry, and ResolvedService records" {
+        let BrowseEvent ev ← BrowseEvent { kind ← "added", interface_index ← 3, instance ← "My Printer.v2 (Lab)", service_type ← "_ipp._tcp", domain ← "local." }
+        assert ev.kind ≡ "added"
+        assert ev.interface_index ≡ 3
+        assert ev.instance ≡ "My Printer.v2 (Lab)"
+        assert ev.service_type ≡ "_ipp._tcp"
+        assert ev.domain ≡ "local."
+
+        let TxtEntry bin_entry ← TxtEntry { key ← "bin", value ← |ff 00 ab|, has_value ← true, raw ← |62 69 6e 3d ff 00 ab| }
+        let TxtEntry flag_entry ← TxtEntry { key ← "duplex", value ← empty, has_value ← false, raw ← |64 75 70 6c 65 78| }
+        assert bin_entry.key ≡ "bin"
+        assert bin_entry.value ≡ |ff 00 ab|
+        assert bin_entry.has_value
+        assert bin_entry.raw.length() ≡ 7
+        assert flag_entry.key ≡ "duplex"
+        assert flag_entry.value.length() ≡ 0
+        assert ¬flag_entry.has_value
+
+        let ResolvedService svc ← ResolvedService { instance ← "My Printer.v2 (Lab)", service_type ← "_ipp._tcp", domain ← "local.", interface_index ← 3, host ← "lab-printer.local.", port ← 631, txt ← [bin_entry, flag_entry] }
+        assert svc.instance ≡ "My Printer.v2 (Lab)"
+        assert svc.service_type ≡ "_ipp._tcp"
+        assert svc.domain ≡ "local."
+        assert svc.interface_index ≡ 3
+        assert svc.host ≡ "lab-printer.local."
+        assert svc.port ≡ 631
+        assert svc.txt.length() ≡ 2
+    }
+
+    test "rejects malformed service types, instances, interfaces, and timeouts via IoFault" {
+        for from ["_services._dns-sd._udp", "_http._tcp,_sub", "http._tcp", "_http._sctp", "_a--b._tcp"] let bad_svc {
+            mut bool browse_rejected ← false
+
+            do {
+                let Browser ? ← browse(bad_svc, 1)
+                assert false panic "expected InvalidArgument"
+            }
+            catch err {
+                match err {
+                    case fault.InvalidArgument let ? then browse_rejected ← true
+                    default then assert false panic "expected fault.InvalidArgument"
+                }
+            }
+
+            assert browse_rejected
+
+            mut bool resolve_rejected ← false
+
+            do {
+                let ResolvedService ? ← resolve_service("Printer", bad_svc, 1, 50)
+                assert false panic "expected InvalidArgument"
+            }
+            catch err {
+                match err {
+                    case fault.InvalidArgument let ? then resolve_rejected ← true
+                    default then assert false panic "expected fault.InvalidArgument"
+                }
+            }
+
+            assert resolve_rejected
+        }
+
+        mut bool bad_instance ← false
+
+        do {
+            let ResolvedService ? ← resolve_service("", "_http._tcp", 1, 50)
+            assert false panic "expected InvalidArgument"
+        }
+        catch err {
+            match err {
+                case fault.InvalidArgument let ? then bad_instance ← true
+                default then assert false panic "expected fault.InvalidArgument"
+            }
+        }
+
+        assert bad_instance
+
+        mut bool bad_iface ← false
+
+        do {
+            let Browser ? ← browse("_http._tcp", 0)
+            assert false panic "expected InvalidArgument"
+        }
+        catch err {
+            match err {
+                case fault.InvalidArgument let ? then bad_iface ← true
+                default then assert false panic "expected fault.InvalidArgument"
+            }
+        }
+
+        assert bad_iface
+
+        mut bool bad_timeout ← false
+
+        do {
+            let ResolvedService ? ← resolve_service("Printer", "_http._tcp", 1, -1)
+            assert false panic "expected InvalidArgument"
+        }
+        catch err {
+            match err {
+                case fault.InvalidArgument let ? then bad_timeout ← true
+                default then assert false panic "expected fault.InvalidArgument"
+            }
+        }
+
+        assert bad_timeout
+    }
+
+    test "unopened Browser.next returns Closed and Browser.close is idempotent" {
+        let Browser browser ← Browser { id ← 0 }
+        mut bool saw_closed ← false
+
+        do {
+            let BrowseEvent ? ← browser.next(10)
+            assert false panic "expected Closed"
+        }
+        catch err {
+            match err {
+                case fault.Closed let ? then saw_closed ← true
+                default then assert false panic "expected fault.Closed"
+            }
+        }
+
+        assert saw_closed
+        browser.close()
+        browser.close()
     }
 }

@@ -186,6 +186,10 @@ pub const TCP_ROUTES: &[&str] = &[
     "caelum:udp_set_timeout",
     "caelum:udp_set_broadcast",
     "caelum:mdns_host",
+    "caelum:mdns_browse",
+    "caelum:mdns_next",
+    "caelum:mdns_close",
+    "caelum:mdns_resolve",
 ];
 
 /// HTTP/1.1 client and server routes (`http:*`).
