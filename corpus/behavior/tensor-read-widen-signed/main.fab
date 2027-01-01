@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let tensor<i32, [2]> samples ↤ [-7, 13]
+    let signed direct_neg ← samples[[0]]
+    let signed direct_pos ← samples[[1]]
+    let i32 elem_neg ← samples[[0]]
+    let i32 elem_pos ← samples[[1]]
+    let signed widened_neg ← elem_neg
+    let signed widened_pos ← elem_pos
+    assert direct_neg ≡ -7
+    assert direct_pos ≡ 13
+    assert direct_neg ≡ widened_neg
+    assert direct_pos ≡ widened_pos
+}

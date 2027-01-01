@@ -1194,11 +1194,26 @@ impl FunctionBuilder<'_> {
         matches!(self.normalized_type(ty), Type::Vector(..))
     }
 
+    /// Return the tensor or matrix element type after peeling access markers, refs, and aliases.
+    fn tensor_bracket_element_type(&self, receiver_ty: Option<TypeId>) -> Option<TypeId> {
+        let mut ty = self.types.peel_access_marker(receiver_ty?).1;
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Tensor(element, _) | Type::Matrix(element, _) => return Some(*element),
+                _ => return None,
+            }
+        }
+    }
+
     /// Lower a host tensor or matrix coordinate read through `TensorGet`.
     ///
     /// The receiver lowers before the index list. `expr` supplies the result type; when
     /// `checked_read_result_type` selects a nonnullable call result for a declared literal shape,
     /// it is wrapped back into `Some` if the HIR result still requires the optional carrier.
+    /// When contextual typing widened the bracket read past the tensor element type (for example,
+    /// binding `tensor<i32, [2]>[[0]]` directly to `signed`), preserve the element type on
+    /// `TensorGet` so MIR validation stays strict and widen the read result afterward.
     fn lower_tensor_bracket_get(
         &mut self,
         object: &HirExpression,
@@ -1208,16 +1223,34 @@ impl FunctionBuilder<'_> {
         let receiver = self.lower_expr_value(object)?;
         let index_list = self.lower_tensor_index_list_operand(index)?;
         let ty = self.expr_ty(expr)?;
-        let call_ty = self
-            .checked_read_result_type(MirCollectionOp::TensorGet, object.ty, ty)
-            .unwrap_or(ty);
-        let value = self.runtime_call_value(
+        let element = self.tensor_bracket_element_type(object.ty);
+        let checked_inner = self.checked_read_result_type(MirCollectionOp::TensorGet, object.ty, ty);
+        let target_payload = checked_inner.unwrap_or(ty);
+        // Only widen non-optional target payloads here; when `checked_inner` is `None`, an
+        // optional `ty` denotes a dynamic-shape read that must keep `option<element>`.
+        let widened_from_element = element
+            .filter(|element| {
+                let target = self
+                    .types
+                    .peel_access_marker(target_payload.semantic_id())
+                    .1;
+                self.types.nullable_inner(target).is_none()
+                    && !self.types.equals(*element, target)
+                    && self.types.is_assignable(*element, target)
+            })
+            .map(MirType::semantic);
+        let call_ty = widened_from_element.or(checked_inner).unwrap_or(ty);
+        let mut value = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::TensorGet),
             vec![receiver, index_list],
             call_ty,
             expr.span,
         );
-        if call_ty != ty && self.types.nullable_inner(ty.semantic_id()) == Some(call_ty.semantic_id()) {
+        if widened_from_element.is_some() {
+            value = self.convert_operand_to(value, call_ty, target_payload.semantic_id(), expr.span);
+        }
+        if checked_inner.is_some() && self.types.nullable_inner(ty.semantic_id()) == Some(target_payload.semantic_id())
+        {
             return Some(self.assign_temp(MirValueKind::Option(MirOptionOp::Some(value)), ty, expr.span));
         }
         Some(value)
