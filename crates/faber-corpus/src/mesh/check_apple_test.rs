@@ -55,6 +55,29 @@ fn swift_checker_typechecks_valid_and_rejects_invalid_source() {
 }
 
 #[test]
+fn swift_checker_rejects_swift6_only_sendable_violation() {
+    let checker = SwiftChecker::new(None);
+    if checker.capabilities().is_empty() {
+        return;
+    }
+    // Accepted under `-swift-version 5`, rejected only under `-swift-version 6`.
+    let src = "\
+final class Box { var x: Int = 0 }
+let shared = Box()
+func useSendable(_ f: @Sendable () -> Int) -> Int { f() }
+let _ = useSendable { shared.x }
+";
+    let resp = checker.check(&job("swift-6-only", "swift", "main.swift", src, 15_000));
+    assert!(
+        !resp.ok,
+        "expected Swift 6 mode to reject Sendable violation"
+    );
+    assert_eq!(resp.phase, "check");
+    assert!(!resp.diagnostics.is_empty());
+    assert!(resp.exit_code.is_some_and(|c| c != 0));
+}
+
+#[test]
 fn swift_checker_builds_and_reuses_faber_runtime_module() {
     let sources_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../emitters-rs/swift/runtime/Sources/FaberRuntime");
