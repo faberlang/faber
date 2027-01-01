@@ -5,10 +5,15 @@
 //! `/usr/bin/ssh` invocation targeting the `faber-mesh` subsystem over
 //! bidirectional stdin/stdout.
 
+pub mod client;
 mod ingress;
 mod policy;
 mod profile;
 
+pub use client::{
+    CMD_CHANNEL_CAPACITY, EVENT_CHANNEL_CAPACITY, LazySshSupervisor, MAX_STDERR_CAPTURE,
+    SshClientFailure, SshSupervisor, SshSupervisorError, SshSupervisorEvent, SshWakeCallback,
+};
 pub use ingress::{
     MAX_PENDING_SSH_INGRESS_PER_PEER, MAX_SSH_INGRESS_ACCEPTS_PER_TURN, SshIngressBinding,
     SshIngressError, SshIngressTable,
