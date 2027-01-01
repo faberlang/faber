@@ -1,0 +1,99 @@
++++ toml
+locale = "en"
+
++++ faber
+fn text_field(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string result ↤ raw ⊥ ""
+    return result
+}
+
+fn saw_route(string expected) → bool {
+    for exclusive 100 {
+        let value raw ↤ call 'faber:channel/next_events' ([20 ↦ value, 64 ↦ value])
+        let list<value> events ↤ raw ⊥ empty
+
+        for from events let event {
+            let map<string, value> fields ↤ event ⊥ empty
+
+            if text_field(fields, "kind") ≡ "inbound_open" and text_field(fields, "route") ≡ expected {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn listen(string name) → bool {
+    let map<string, string> headers ← empty
+    let list<value> args ← [name ↦ value, "tcp://127.0.0.1:0" ↦ value, true ↦ value, false ↦ value, null ↦ value, headers ↦ value]
+    let value raw ↤ call 'faber:channel/listen' (args)
+    let bool bound ↤ raw ⊥ false
+    return bound
+}
+
+fn address(string name) → string {
+    let value raw ↤ call 'faber:channel/listener_addr' (name ↦ value)
+    let string result ↤ raw ⊥ ""
+    return result
+}
+
+fn connect(string peer, string endpoint) → bool {
+    let map<string, string> headers ← empty
+    let list<value> args ← [peer ↦ value, endpoint ↦ value, null ↦ value, headers ↦ value]
+    let value raw ↤ call 'faber:channel/connect' (args)
+    let bool connected ↤ raw ⊥ false
+    return connected
+}
+
+fn stop(string name) → bool {
+    let value raw ↤ call 'faber:channel/stop_listen' (name ↦ value)
+    let bool stopped ↤ raw ⊥ false
+    return stopped
+}
+
+fn disconnect(string peer) → bool {
+    let value raw ↤ call 'faber:channel/disconnect' (peer ↦ value)
+    let bool stopped ↤ raw ⊥ false
+    return stopped
+}
+
+fn open_route(string peer, string expected) → bool {
+    let list<value> args ← [peer ↦ value, expected ↦ value, expected ↦ value]
+    let value raw ↤ call 'faber:channel/open' (args)
+    let signed stream_id ↤ raw ⊥ 0
+
+    if stream_id ≼ 0 then return false
+
+    let bool found ← saw_route(expected)
+    let void ? ← call 'faber:channel/close' (stream_id ↦ value) ↦ void ⊥ pass
+    return found
+}
+
+main {
+    let bool first_bound ← listen("reused")
+    let bool first_connected ← connect("first_peer", address("reused"))
+    let bool first_seen ← open_route("first_peer", "@test/first")
+
+    let bool steady_bound ← listen("steady")
+    let bool steady_connected ← connect("steady_peer", address("steady"))
+    let bool steady_seen ← open_route("steady_peer", "@test/steady")
+
+    let bool stopped ← stop("reused")
+    let bool disconnected ← disconnect("first_peer")
+    let bool replacement_bound ← listen("reused")
+    let bool replacement_connected ← connect("replacement_peer", address("reused"))
+    let bool replacement_seen ← open_route("replacement_peer", "@test/replacement")
+
+    let bool steady_again ← open_route("steady_peer", "@test/steady-again")
+    let bool replacement_stopped ← stop("reused")
+    let bool steady_stopped ← stop("steady")
+    let void ? ← call 'faber:console/dic' ("§ § § § § § §\n"(first_bound and first_connected and first_seen, steady_bound and steady_connected and steady_seen, stopped and disconnected, replacement_bound and replacement_connected and replacement_seen, steady_again, replacement_stopped, steady_stopped) ↦ value) ↦ void
+}
+
++++ text stdout
+true true true true true true true

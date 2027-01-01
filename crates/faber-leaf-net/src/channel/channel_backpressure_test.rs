@@ -481,3 +481,28 @@ fn inbox_managed_opens_stay_queued_until_released() {
         (vec![open, Value::Int(2)], vec![(12, 3), (13, 4)])
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn inbox_reset_and_listener_reuse_advance_wait_identity() {
+    use super::types::EventInbox;
+    use crate::readiness::WakeBatch;
+
+    let mut inbox = EventInbox::default();
+    let first = inbox.bind_listener_identity("reused");
+    inbox.register_listener_identity("reused");
+    assert!(std::sync::Arc::ptr_eq(
+        inbox.listener_identities.get("reused").unwrap(),
+        &first
+    ));
+    let generation = inbox.generation;
+    let mut wakes = WakeBatch::new();
+    inbox.clear_with_wakes(&mut wakes);
+    wakes.flush();
+    assert_ne!(inbox.generation, generation);
+    assert!(!inbox.listener_identities.contains_key("reused"));
+    assert!(!first.load(std::sync::atomic::Ordering::Acquire));
+    let replacement = inbox.bind_listener_identity("reused");
+    inbox.register_listener_identity("reused");
+    assert!(!std::sync::Arc::ptr_eq(&replacement, &first));
+}
