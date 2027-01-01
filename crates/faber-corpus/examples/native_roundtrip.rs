@@ -2,6 +2,7 @@
 
 use clap::{Parser, Subcommand};
 use faber_corpus::native_roundtrip::inventory::{run_inventory, write_inventory_outputs};
+use faber_corpus::native_roundtrip::reference::{run_reference, write_reference_outputs};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -27,6 +28,21 @@ enum Command {
         #[arg(long)]
         case: Option<PathBuf>,
     },
+    /// Capture genuine same-locale Rust HIR re-emission reference rows for a corpus suite.
+    Reference {
+        /// Path to the corpus suite directory (must contain `corpus.toml`).
+        #[arg(long)]
+        suite: PathBuf,
+        /// Output directory where `reference.jsonl`, `reference_summary.json`, and `blobs/` are written.
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional exact repo-relative path to capture a single case.
+        #[arg(long)]
+        case: Option<PathBuf>,
+        /// Optional library-home override (defaults to `<repo_root>/native`).
+        #[arg(long)]
+        library_home: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -34,6 +50,13 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Inventory { suite, out, case } => run_inventory(&suite, case.as_deref())
             .and_then(|output| write_inventory_outputs(&out, &output)),
+        Command::Reference {
+            suite,
+            out,
+            case,
+            library_home,
+        } => run_reference(&suite, case.as_deref(), library_home.as_deref())
+            .and_then(|output| write_reference_outputs(&out, &output)),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

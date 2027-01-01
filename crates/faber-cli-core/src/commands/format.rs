@@ -1190,6 +1190,50 @@ fn wrap_preserves_program(
     again.output.is_some_and(|output| output.code == canonical)
 }
 
+/// Prepared single-module same-locale format session for batch callers.
+#[cfg(feature = "hir-faber")]
+#[doc(hidden)]
+pub struct PreparedFormatSession {
+    /// Context path resolved against the working directory for package/import discovery.
+    pub context_path: PathBuf,
+    /// Isolated per-file session configured for `Target::HirFaber`, `FormatStyle::Preserve`,
+    /// `format_width = None`, preserved parameter access markers, and package templates.
+    pub session: Session,
+}
+
+/// Prepare an isolated same-locale `format_session` using the same path resolution, package
+/// import templates, and parameter-access-marker setup as `faber format`.
+///
+/// # Errors
+///
+/// Returns boxed diagnostics from source peeling, frontmatter locale validation, package/pack
+/// loading, or unresolved reader locale selection.
+#[cfg(feature = "hir-faber")]
+#[doc(hidden)]
+pub fn prepare_format_session(
+    path: &Path,
+    source: &str,
+) -> Result<PreparedFormatSession, Box<radix::module::diagnostics::Diagnostic>> {
+    let context_path = format_context_path(path);
+    let mut session = format_session(&context_path, None, source)?;
+    session.config.preserve_imported_param_access_markers = true;
+    session.config.format_style = radix::module::driver::FormatStyle::Preserve;
+    session.config.format_width = None;
+    if let Ok(spec) = faber_cli::package::discover_package(&context_path)
+        && !spec.templates.is_empty()
+    {
+        let mut templates = std::collections::BTreeMap::new();
+        for (name, target) in &spec.templates {
+            templates.insert(name.clone(), target.display().to_string());
+        }
+        session.config.import_path_templates = Some(templates);
+    }
+    Ok(PreparedFormatSession {
+        context_path,
+        session,
+    })
+}
+
 /// Resolve an existing relative input against the CLI's working directory
 /// before package/import discovery. Discovery needs an absolute path to locate
 /// the package root; passing `src/main.fab` directly loses that context and
