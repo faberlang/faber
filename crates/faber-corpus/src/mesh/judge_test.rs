@@ -183,6 +183,21 @@ fn capability_refusals_classify_not_yet_and_never_and_ignore_spoofed_designed() 
     spoof.diagnostics = "error: unexpected crash".to_owned();
     let v3 = judge_target_response("c", None, &contract, Tier::Check, &spoof);
     assert_eq!(v3.status, CaseStatus::Fail);
+
+    // An `error[E1765]` wrapper line must not override a structured `never` JSON refusal.
+    let mut wrapped_never = job_resp(false, "emit", None);
+    wrapped_never.diagnostics = "error[E1765] codegen\n{\"kind\":\"refusal\",\"category\":\"never\",\"issue\":\"threads_never\",\"target\":\"evm\",\"shape\":\"thread\",\"message\":\"never\"}\n".to_owned();
+    let v4 = judge_target_response("c", None, &contract, Tier::Check, &wrapped_never);
+    assert_eq!(v4.status, CaseStatus::Refused);
+    assert_eq!(v4.refusal, Some(RefusalClass::Never));
+    assert_eq!(v4.refusal_feature.as_deref(), Some("threads_never"));
+
+    // Explicit `E1765` reject token still matches through the wrapper prefix.
+    let mut reject_contract = base_contract("evm");
+    reject_contract.reject_tokens = vec!["E1765".to_owned()];
+    let v5 = judge_target_response("c", None, &reject_contract, Tier::Check, &wrapped_never);
+    assert_eq!(v5.status, CaseStatus::Refused);
+    assert_eq!(v5.refusal, Some(RefusalClass::Designed));
 }
 
 #[test]

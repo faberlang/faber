@@ -20,7 +20,9 @@ use self::compile_stage_hir::{default_ext, fan_out_hir_targets};
 use self::compile_stage_mir::fan_out_mir_targets;
 use super::super::RefusalClass;
 use super::super::manifest::{ManifestCase, ResolvedOutcome, TargetApplicability, TargetContract};
-use super::super::unified_targets::{EmitBytesOutcome, classify_text_emit_error};
+use super::super::unified_targets::{
+    EmitBytesOutcome, classify_text_emit_error, parse_capability_refusal,
+};
 use super::cache::{self, CacheProfile, CacheStatus, CacheTelemetry};
 use super::protocol::{
     ArtifactContent, ArtifactFile, CompileCaseRequest, CompileCaseResponse, PreJudgedOutcome,
@@ -186,9 +188,10 @@ pub(super) fn outcome_from_emit_err(
     timing_ms: u64,
 ) -> PreJudgedOutcome {
     match classify_text_emit_error(text) {
-        EmitBytesOutcome::Refused { class, diagnostics } => {
-            outcome_fail(target, phase, Some(class), diagnostics, timing_ms)
-        }
+        EmitBytesOutcome::Refused { class, diagnostics } => PreJudgedOutcome {
+            refusal_feature: parse_capability_refusal(&diagnostics).map(|(name, _)| name),
+            ..outcome_fail(target, phase, Some(class), diagnostics, timing_ms)
+        },
         EmitBytesOutcome::Unavailable(diagnostics) => outcome_fail(
             target,
             phase,

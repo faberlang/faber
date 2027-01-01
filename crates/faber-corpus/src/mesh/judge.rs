@@ -508,7 +508,7 @@ fn resolve_refusal(
     wc: Option<RefusalClass>,
     wf: Option<&str>,
 ) -> Option<(String, RefusalClass)> {
-    let parsed = parse_capability_refusal(diag);
+    let parsed = super::super::unified_targets::parse_capability_refusal(diag);
     let Some(rc) = wc else {
         return parsed;
     };
@@ -519,42 +519,6 @@ fn resolve_refusal(
         .or_else(|| extract_feature(diag))
         .unwrap_or_else(|| rc.label().to_owned());
     Some((f, rc))
-}
-
-fn parse_capability_refusal(diag: &str) -> Option<(String, RefusalClass)> {
-    if let Some(found) = named_capability_refusal(diag) {
-        return Some(found);
-    }
-    for r in faber_cli_core::emitter_protocol::parse_refusals(diag).0 {
-        let (issue, shape) = (
-            r.issue.as_str().filter(|s| !s.is_empty()),
-            r.shape.as_deref().filter(|s| !s.is_empty()),
-        );
-        let has = |sfx: &str| {
-            issue.is_some_and(|s| s.ends_with(sfx)) || shape.is_some_and(|s| s.ends_with(sfx))
-        };
-        let rc = match r.category.as_str() {
-            "not_yet" => RefusalClass::NotYet,
-            "never" => RefusalClass::Never,
-            "unsupported" => {
-                if has("_not_yet") {
-                    RefusalClass::NotYet
-                } else {
-                    RefusalClass::Never
-                }
-            }
-            "target_refusal" => {
-                if has("_not_yet") || has("_deferred") {
-                    RefusalClass::NotYet
-                } else {
-                    RefusalClass::Never
-                }
-            }
-            _ => continue,
-        };
-        return Some((issue.or(shape).unwrap_or(&r.category).to_owned(), rc));
-    }
-    None
 }
 
 fn extract_feature(reason: &str) -> Option<String> {
