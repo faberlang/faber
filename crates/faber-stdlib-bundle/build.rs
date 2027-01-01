@@ -92,7 +92,7 @@ fn stamp_matches(stamp_path: &Path, expected: &str) -> bool {
     fs::read_to_string(stamp_path).is_ok_and(|stored| stored == expected)
 }
 
-fn collect_runtime_files(dir: &Path, files: &mut Vec<PathBuf>) {
+fn collect_runtime_paths(dir: &Path, dirs: &mut Vec<PathBuf>, files: &mut Vec<PathBuf>) {
     let entries = fs::read_dir(dir).unwrap_or_else(|err| {
         panic!("read {}: {err}", dir.display());
     });
@@ -103,7 +103,8 @@ fn collect_runtime_files(dir: &Path, files: &mut Vec<PathBuf>) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if path.is_dir() {
             if !matches!(name, "target" | "node_modules" | ".git") {
-                collect_runtime_files(&path, files);
+                dirs.push(path.clone());
+                collect_runtime_paths(&path, dirs, files);
             }
         } else if path.is_file() {
             files.push(path);
@@ -160,14 +161,19 @@ fn generate(repo: &Path, out: &Path) {
         repo.join("locale/en"),
     ];
     println!("cargo:rerun-if-changed=build.rs");
+    let mut dirs = Vec::new();
     let mut inputs = Vec::new();
     for path in &watched {
         println!("cargo:rerun-if-changed={}", path.display());
         if path.is_dir() {
-            collect_runtime_files(path, &mut inputs);
+            collect_runtime_paths(path, &mut dirs, &mut inputs);
         } else {
             inputs.push(path.clone());
         }
+    }
+    dirs.sort();
+    for dir in &dirs {
+        println!("cargo:rerun-if-changed={}", dir.display());
     }
     inputs.sort();
     for path in &inputs {
