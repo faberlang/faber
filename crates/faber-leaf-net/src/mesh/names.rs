@@ -11,6 +11,7 @@ use std::fmt;
 
 pub mod auth;
 pub mod publish;
+pub mod resolve;
 
 /// Maximum byte length of a normalized machine label (after stripping an optional trailing `.`).
 pub const MAX_LABEL_LEN: usize = 63;
@@ -401,13 +402,31 @@ impl NameIndex {
     /// Retains the latest version recorded per origin so stale replays are
     /// still rejected after pruning. Returns the number of pruned records.
     pub fn prune(&mut self, now: u64) -> usize {
-        let expired: Vec<u16> = self
+        self.retain_origins(|_, record| record.expires_at > now)
+    }
+
+    /// Remove any active record and key mappings for `origin` while preserving
+    /// its `latest` version history so stale replays remain rejected.
+    pub fn evict_origin(&mut self, origin: u16) -> bool {
+        if !self.records.contains_key(&origin) {
+            return false;
+        }
+        self.remove_active_record(origin);
+        true
+    }
+
+    /// Retain only active records for which `keep(origin, record)` returns `true`.
+    ///
+    /// Removes failing active records and their keys while preserving `latest`
+    /// version history for all origins. Returns the number of removed records.
+    pub fn retain_origins(&mut self, mut keep: impl FnMut(u16, &NameRecord) -> bool) -> usize {
+        let evicted: Vec<u16> = self
             .records
             .iter()
-            .filter_map(|(&origin, record)| (record.expires_at <= now).then_some(origin))
+            .filter_map(|(&origin, record)| (!keep(origin, record)).then_some(origin))
             .collect();
-        let count = expired.len();
-        for origin in expired {
+        let count = evicted.len();
+        for origin in evicted {
             self.remove_active_record(origin);
         }
         count

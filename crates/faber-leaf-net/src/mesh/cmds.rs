@@ -1,7 +1,9 @@
 //! Local node command handling (`AddLink`, `DropLink`, `CallAsync`, `CallSync`,
 //! `Reply`, `ReplyError`, `Routes`, `Stats`, `Stop`) for `NodeState`.
 
-use super::node::NodeState;
+use super::names::auth::NameTrustConfig;
+use super::names::publish::NamePublishError;
+use super::node::{NodeState, current_wall_ms};
 use super::types::{
     BestRoute, CALL_TTL, DesiredPeer, NodeCmd, OutboundCall, OutboundReplySink, push_node_event,
     push_shutdown_and_close_events,
@@ -120,17 +122,7 @@ impl NodeState {
                 tx.send(changed).ok();
             }
             NodeCmd::ConfigureNames { config, tx } => {
-                let res = match self.names.configure(self.my_id, config) {
-                    Ok(needs_lsa) => {
-                        if needs_lsa {
-                            self.mark_my_lsa_dirty();
-                        }
-                        self.sync_name_renew_timer();
-                        Ok(())
-                    }
-                    Err(err) => Err(err),
-                };
-                tx.send(res).ok();
+                drop(tx.send(self.configure_names_at(config, current_wall_ms())));
             }
             NodeCmd::SetNames {
                 primary,
@@ -159,6 +151,9 @@ impl NodeState {
                 }
                 tx.send(changed).ok();
             }
+            NodeCmd::ResolveName { name, tx } => {
+                drop(tx.send(self.resolve_name(&name)));
+            }
             NodeCmd::Endpoints { tx } => {
                 let val = self.build_endpoints_value();
                 drop(tx.send(val));
@@ -173,6 +168,20 @@ impl NodeState {
             }
             NodeCmd::Stop { tx } => self.cmd_stop(&tx),
         }
+    }
+
+    pub(super) fn configure_names_at(
+        &mut self,
+        config: NameTrustConfig,
+        now_wall_ms: u64,
+    ) -> Result<(), NamePublishError> {
+        let needs_lsa = self.names.configure(self.my_id, config)?;
+        if needs_lsa {
+            self.mark_my_lsa_dirty();
+        }
+        self.reconcile_names_at(now_wall_ms);
+        self.sync_name_renew_timer();
+        Ok(())
     }
 
     // A true result confirms only local removal and a cancellation request,

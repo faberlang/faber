@@ -1,6 +1,7 @@
 //! OSPF-lite Link-State control plane (`LSA` + `DBD` sync), symmetric adjacency
 //! validation, zero-alloc reusable BFS SPF, coalescing timers, and live snapshots.
 
+use super::names::auth::EnclosingLsa;
 use super::node::{MeshTimerKind, NodeState, current_wall_ms};
 use super::types::{BestRoute, LSA_COALESCE_MS, LsaEntry, SPF_COALESCE_MS};
 use faber_channel_wire::protocol::{FrameKind, RawFrame, Value};
@@ -330,6 +331,10 @@ impl NodeState {
     }
 
     pub(super) fn handle_lsa(&mut self, from_peer: u16, payload: &[u8]) {
+        self.handle_lsa_at(from_peer, payload, current_wall_ms());
+    }
+
+    pub(super) fn handle_lsa_at(&mut self, from_peer: u16, payload: &[u8], now_wall_ms: u64) {
         self.stats.gossip_rx = self.stats.gossip_rx.saturating_add(1);
         let Some(mut decoded) = decode_extended_lsa(payload) else {
             return;
@@ -370,12 +375,14 @@ impl NodeState {
         let Some(raw_payload) = encode_extended_lsa(&stored) else {
             return;
         };
+        let incarnation = stored.base.incarnation;
+        let seq = stored.base.seq;
         self.lsdb.insert(
             origin,
             LsaEntry {
                 origin,
-                incarnation: stored.base.incarnation,
-                seq: stored.base.seq,
+                incarnation,
+                seq,
                 neighbors: stored.base.neighbors,
                 routes: stored.base.routes,
                 endpoints: stored.base.endpoints,
@@ -383,6 +390,28 @@ impl NodeState {
                 raw_payload,
             },
         );
+        if let Some(wire) = self
+            .lsdb
+            .get(&origin)
+            .and_then(|entry| entry.names_record.as_deref())
+        {
+            drop(self.names.verify_and_apply_remote(
+                EnclosingLsa {
+                    origin,
+                    incarnation,
+                    seq,
+                },
+                wire,
+                now_wall_ms,
+            ));
+        } else if self
+            .names
+            .index()
+            .get(origin)
+            .is_some_and(|record| record.incarnation < incarnation)
+        {
+            self.names.index_mut().evict_origin(origin);
+        }
         self.ls_dirty = true;
         self.sync_ls_timers();
         self.flood_lsa(origin, Some(from_peer));
@@ -427,6 +456,11 @@ impl NodeState {
     /// Recompute shortest-path next hops in-place using reusable flat-`Vec<u32>` BFS scratch buffers.
     /// Uses `u32::MAX` sentinels so all `u16` node IDs (`0..=65535`) remain valid transit routers.
     pub(super) fn recompute_ls_routes(&mut self) {
+        self.recompute_ls_routes_at(current_wall_ms());
+    }
+
+    /// Recompute shortest-path next hops and reconcile private machine names at `now_wall_ms`.
+    pub(super) fn recompute_ls_routes_at(&mut self, now_wall_ms: u64) {
         self.ls_dirty = false;
         self.last_spf = Instant::now();
         self.sync_ls_timers();
@@ -521,6 +555,7 @@ impl NodeState {
             }
         }
         self.best_routes.retain(|_, b| b.route_gen == cur_gen);
+        self.reconcile_names_at(now_wall_ms);
     }
 
     pub(super) fn flush_ls_updates(&mut self, force: bool) {
@@ -540,7 +575,7 @@ impl NodeState {
                 || now_mono.saturating_duration_since(self.last_spf)
                     >= Duration::from_millis(SPF_COALESCE_MS);
             if spf_ready {
-                self.recompute_ls_routes();
+                self.recompute_ls_routes_at(now_wall_ms);
             }
         }
     }
