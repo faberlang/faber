@@ -1,6 +1,6 @@
 # Space conformance evidence
 
-> **Current evidence vs. target specification:** This page records **measured** conformance on implemented ordinary spaces (`#3064`), finite function spaces (`#4278`), **repeated-domain structured point axes** (`#4395` / `#4411`: Rulings 1–7 on the CLIF host), and the **independent finite observation and horizon oracle** (`#4673`). The design contract for Rulings 2–5 lives in [`docs/design/structured-point-axes.md`](../design/structured-point-axes.md); source emitters (`c`, `go`, `python`, `rust`, `swift`, `ts`) and device lanes/kernels remain explicitly refused as documented below.
+> **Current evidence vs. target specification:** This page records **measured** conformance on implemented ordinary spaces (`#3064`), finite function spaces (`#4278`), **repeated-domain structured point axes** (`#4395` / `#4411`: Rulings 1–7 on the CLIF host), and the **independent finite observation and horizon oracle** (`#4673`). Qualification of numeric and finite endomap powers in both superscript and `.power(n)` spellings (`#4691`, P5 of `#4656`) lives in [`docs/verification/finite-power-qualification.md`](./finite-power-qualification.md). The design contract for Rulings 2–5 lives in [`docs/design/structured-point-axes.md`](../design/structured-point-axes.md); source emitters (`c`, `go`, `python`, `rust`, `swift`, `ts`) and device lanes/kernels remain explicitly refused as documented below.
 
 ## Independent finite observation and horizon oracle (#4673)
 

@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.metal]
+diagnostics = ["E1741"]
+
+[case.targets.clif-jit]
+diagnostics = ["E1741"]
+
++++ faber
+space State {
+    axis u64 i ∈ 0 ‥ 4
+}
+
+space Endo = State → State
+
+@ public
+kernel pow_step(i32 ord, i32 s) → u64 {
+    let point<Endo> f ← Endo[ord]
+    let point<Endo> g ← f²
+    return g(State[s]).i
+}

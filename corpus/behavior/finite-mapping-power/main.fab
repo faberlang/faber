@@ -1,0 +1,180 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+space State {
+    axis u64 i ∈ 0 ‥ 4
+}
+
+space Endo = State → State
+
+space Bit {
+    axis bool flag ∈ [false, true]
+}
+
+space BitEndo = Bit → Bit
+
+fn direct_step(u64 ord, u64 exp, u64 seed) → u64 {
+    mut u64 cur ← seed
+
+    for exclusive exp {
+        let u64 shift ← (3 - cur) * 2
+        cur ← (ord ⇒ shift) ∧ 3
+    }
+
+    return cur
+}
+
+fn check_three_spellings(point<Endo> f, u64 ord) → void {
+    let point<Endo> b0 ← f⁰
+    let point<Endo> m0 ← f.power(0)
+    let point<Endo> b1 ← f¹
+    let point<Endo> m1 ← f.power(1)
+    let point<Endo> b2 ← f²
+    let point<Endo> m2 ← f.power(2)
+    let point<Endo> b10 ← f¹⁰
+    let point<Endo> m10 ← f.power(10)
+
+    assert b0.ordinal() ≡ 27
+    assert m0.ordinal() ≡ 27
+    assert b1.ordinal() ≡ ord ↦ inf
+    assert m1.ordinal() ≡ ord ↦ inf
+    assert b2.ordinal() ≡ m2.ordinal()
+    assert b10.ordinal() ≡ m10.ordinal()
+
+    for exclusive 4 let s {
+        let point<State> pt ← State[s]
+        assert f⁰(pt).i ≡ direct_step(ord, 0, s)
+        assert b0(pt).i ≡ m0(pt).i
+        assert f.power(0)(pt).i ≡ f⁰(pt).i
+
+        assert f¹(pt).i ≡ direct_step(ord, 1, s)
+        assert b1(pt).i ≡ m1(pt).i
+        assert f.power(1)(pt).i ≡ f¹(pt).i
+
+        assert f²(pt).i ≡ direct_step(ord, 2, s)
+        assert b2(pt).i ≡ m2(pt).i
+        assert f.power(2)(pt).i ≡ f²(pt).i
+
+        assert f¹⁰(pt).i ≡ direct_step(ord, 10, s)
+        assert b10(pt).i ≡ m10(pt).i
+        assert f.power(10)(pt).i ≡ f¹⁰(pt).i
+    }
+}
+
+main {
+    # 2-cycle on Bit: flip(false) = true (not fixed), flip²(false) = false.
+    let point<BitEndo> flip ← BitEndo[2]
+    let point<BitEndo> flip_sq ← flip²
+    let point<BitEndo> flip_ten ← flip¹⁰
+    let point<BitEndo> flip_m2 ← flip.power(2)
+    let point<BitEndo> flip_m10 ← flip.power(10)
+    assert flip¹(Bit[0]).flag ≢ Bit[0].flag
+    assert flip.power(1)(Bit[0]).flag ≡ true
+    assert flip²(Bit[0]).flag ≡ Bit[0].flag
+    assert flip_sq(Bit[0]).flag ≡ false
+    assert flip_m2(Bit[0]).flag ≡ false
+    assert flip_sq.ordinal() ≡ 1
+    assert flip¹.ordinal() ≡ 2
+    assert flip_sq.ordinal() ≢ flip¹.ordinal()
+    assert flip¹⁰(Bit[0]).flag ≡ false
+    assert flip_ten.ordinal() ≡ flip_m10.ordinal()
+    assert flip.power(11)(Bit[0]).flag ≡ true
+
+    # Closure-backed 2-cycle matches indexed 2-cycle in both spellings.
+    let point<BitEndo> flip_fn ← fn (point<Bit> p) ∴ when p.flag then Bit[0] else Bit[1]
+    assert flip_fn¹(Bit[0]).flag ≡ true
+    assert flip_fn²(Bit[0]).flag ≡ false
+    assert flip_fn¹⁰(Bit[0]).flag ≡ false
+    assert flip_fn.power(2)(Bit[0]).flag ≡ false
+    assert flip_fn.power(10).ordinal() ≡ 1
+
+    # Disjoint 2-cycles on State (ordinal 78: 0↔1, 2↔3).
+    let point<Endo> swap ← Endo[78]
+    check_three_spellings(swap, 78)
+    assert swap¹(State[0]).i ≡ 1
+    assert swap¹(State[0]).i ≢ 0
+    assert swap²(State[0]).i ≡ 0
+    assert swap²(State[2]).i ≡ 2
+    assert swap².ordinal() ≡ 27
+    assert swap¹.ordinal() ≡ 78
+    assert swap².ordinal() ≢ swap¹.ordinal()
+    assert swap¹⁰(State[1]).i ≡ 1
+    assert swap.power(11)(State[1]).i ≡ 0
+
+    # 4-cycle on State (ordinal 108: 0→1→2→3→0).
+    let point<Endo> cyc ← Endo[108]
+    check_three_spellings(cyc, 108)
+    let u64 exp_two ← 2
+    let u64 exp_three ← 3
+    let point<Endo> cyc_two ← cyc.power(exp_two)
+    let point<Endo> cyc_three ← cyc.power(exp_three)
+
+    # Addition and multiplication laws for iteration (superscript and method forms).
+    for exclusive 4 let s {
+        let point<State> pt ← State[s]
+        assert cyc.power(exp_two + exp_three)(pt).i ≡ cyc²(cyc³(pt)).i
+        assert cyc.power(exp_two + exp_three)(pt).i ≡ cyc_two(cyc_three(pt)).i
+        assert cyc.power(exp_two + exp_three)(pt).i ≡ cyc.power(5)(pt).i
+        assert (cyc²)³(pt).i ≡ cyc⁶(pt).i
+        assert cyc.power(2).power(3)(pt).i ≡ cyc.power(6)(pt).i
+        assert cyc¹⁰(pt).i ≡ cyc.power(10)(pt).i
+        assert cyc¹⁰(pt).i ≡ cyc²(pt).i
+    }
+
+    assert (cyc²)³.ordinal() ≡ cyc⁶.ordinal()
+    assert cyc.power(2).power(3).ordinal() ≡ cyc.power(6).ordinal()
+
+    # Tail into fixed point (ordinal 111: 0→1→2→3→3).
+    let point<Endo> tail ← Endo[111]
+    check_three_spellings(tail, 111)
+    assert tail²(State[0]).i ≡ 2
+    assert tail¹⁰(State[0]).i ≡ 3
+
+    # Numeric powers agree across superscript and explicit .power(n) spellings.
+    let signed x ← 3
+    let f64 r ← 2.0
+    let d64 d ← 1.5
+    assert (x⁰ ⊥ 0) ≡ (x.power(0) ⊥ 0)
+    assert (x¹ ⊥ 0) ≡ (x.power(1) ⊥ 0)
+    assert (x² ⊥ 0) ≡ (x.power(2) ⊥ 0)
+    assert (x¹⁰ ⊥ 0) ≡ (x.power(10) ⊥ 0)
+    assert (x² ⊥ 0) ≡ 9
+    assert (x¹⁰ ⊥ 0) ≡ 59049
+    assert (r⁰ ⊥ 0.0) ≡ (r.power(0) ⊥ 0.0)
+    assert (r² ⊥ 0.0) ≡ (r.power(2) ⊥ 0.0)
+    assert (r¹⁰ ⊥ 0.0) ≡ (r.power(10) ⊥ 0.0)
+    assert (r⁻¹ ⊥ 0.0) ≡ (r.power(-1) ⊥ 0.0)
+    assert (r⁻¹ ⊥ 0.0) ≡ 0.5
+    assert (d⁰ ⊥ 0.0) ≡ (d.power(0) ⊥ 0.0)
+    assert (d² ⊥ 0.0) ≡ (d.power(2) ⊥ 0.0)
+    assert (d¹⁰ ⊥ 0.0) ≡ (d.power(10) ⊥ 0.0)
+
+    console.out ⇇ "swap1=§ swap2=§ cyc6=§ cyc10=§ x10=§ r_inv=§\n"(swap¹.ordinal(), swap².ordinal(), (cyc²)³.ordinal(), cyc¹⁰.ordinal(), x¹⁰ ⊥ 0, r⁻¹ ⊥ 0.0)
+}
+
++++ text stdout
+swap1=78 swap2=27 cyc6=177 cyc10=177 x10=59049 r_inv=0.5
