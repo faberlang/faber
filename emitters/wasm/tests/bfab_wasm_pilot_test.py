@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import stat
 import struct
@@ -39,6 +40,13 @@ RUNTIME_DIR = WASM_DIR / "runtime"
 
 sys.path.insert(0, str(HERE))
 import bfab_v1_vectors_test as ref  # noqa: E402
+
+
+def _expected_hir_schema() -> int:
+    envelope = (REPO_ROOT / "native" / "norma" / "src" / "hir" / "envelope.fab").read_text(encoding="utf-8")
+    match = re.search(r"fn\s+schema_version\(\)\s*→\s*signed\s*\{\s*return\s+(\d+)\s*\}", envelope)
+    assert match is not None, "could not read schema_version() from native/norma/src/hir/envelope.fab"
+    return int(match.group(1))
 
 
 def _resolve_faber() -> str:
@@ -312,7 +320,7 @@ class BfabWasmPilotTests(unittest.TestCase):
         self.assertTrue(caps["package_compact_hir"])
         self.assertEqual(caps["package_bfab_versions"], [1])
         self.assertEqual(caps["input_tiers"], ["hir"])
-        self.assertEqual(caps["schema_versions"]["hir"], 169)
+        self.assertEqual(caps["schema_versions"]["hir"], _expected_hir_schema())
 
     def test_four_way_matrix_carriage_independence_and_wasm_parity(self) -> None:
         root = pathlib.Path(self._tmpdir.name)

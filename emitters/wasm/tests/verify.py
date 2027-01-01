@@ -4,6 +4,7 @@
 import json
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -150,6 +151,13 @@ process.stdout.write(lines.join("\\n") + (lines.length ? "\\n" : ""));
     return r.stdout
 
 
+def expected_hir_schema() -> int:
+    envelope = (WASM_DIR.parent.parent / "native" / "norma" / "src" / "hir" / "envelope.fab").read_text(encoding="utf-8")
+    match = re.search(r"fn\s+schema_version\(\)\s*→\s*signed\s*\{\s*return\s+(\d+)\s*\}", envelope)
+    assert match is not None, "could not read schema_version() from native/norma/src/hir/envelope.fab"
+    return int(match.group(1))
+
+
 def test_capabilities():
     r = subprocess.run(
         [PLUGIN, "capabilities"],
@@ -167,7 +175,7 @@ def test_capabilities():
     assert cap["package_compact_hir"] is True, cap
     assert cap["package_module_digests"] is True, cap
     assert cap["input_tiers"] == ["hir"], cap
-    assert cap["schema_versions"]["hir"] == 169, cap
+    assert cap["schema_versions"]["hir"] == expected_hir_schema(), cap
     print("[PASS] capabilities handshake")
 
 
