@@ -19,7 +19,7 @@ use std::fmt;
 
 use handroll::Sha256;
 use radix_hir::HirId;
-use radix_lexer::Span;
+use radix_lexer::{Span, Symbol};
 use radix_types::{DefId, TypeId};
 
 use crate::artifact::{HirArtifact, SCHEMA_VERSION};
@@ -33,6 +33,7 @@ use crate::validate::{
 
 mod delta;
 mod spans;
+mod synthesis;
 
 use delta::classify_hir_delta;
 use spans::validate_all_spans;
@@ -106,16 +107,44 @@ pub struct ScalarIntReturnLiteralEdit {
     pub span: Span,
 }
 
+/// Record of one admitted bounded synthesized private helper function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SynthesizedPrivateHelper {
+    /// Fresh module-local definition identity of the synthesized helper.
+    pub def_id: DefId,
+    /// Fresh HIR item identity of the synthesized helper.
+    pub item_id: HirId,
+    /// Appended interner symbol of the helper's unique name.
+    pub name_symbol: Symbol,
+    /// Exact name string of the synthesized helper.
+    pub name: String,
+    /// Existing scalar signed integer return type referenced in `previous.types`.
+    pub ret_ty: TypeId,
+    /// Canonical decimal spelling of the direct returned signed integer literal value.
+    pub return_value: String,
+    /// Source span of the synthesized item (derived from an existing declaration span in `previous`).
+    pub span: Span,
+}
+
 /// Semantic change admitted by the pass-result validation policy.
 ///
-/// New transformation rules (such as bounded synthesized functions) extend this enum alongside an
-/// explicit verifier in the delta classifier rather than trusting pass names.
+/// New transformation rules extend this enum alongside an explicit verifier in the delta
+/// classifier rather than trusting pass names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdmittedPassDelta {
     /// No semantic change relative to the previous artifact.
     Identity,
     /// One or more type-preserving in-range integer literal edits in ordinary direct scalar returns.
     ScalarIntReturnLiteralEdits(Vec<ScalarIntReturnLiteralEdit>),
+    /// One or more bounded synthesized private helper functions appended with coherent minimal metadata.
+    SynthesizedPrivateHelpers(Vec<SynthesizedPrivateHelper>),
+    /// Both scalar integer return literal edits and bounded synthesized private helper functions.
+    Combined {
+        /// Admitted scalar integer literal edits on pre-existing functions.
+        literal_edits: Vec<ScalarIntReturnLiteralEdit>,
+        /// Admitted bounded synthesized private helper functions appended to the module.
+        synthesized_helpers: Vec<SynthesizedPrivateHelper>,
+    },
 }
 
 /// Validated pass replacement paired with its reconstructed [`LoadedUnit`] and classified delta.
@@ -568,20 +597,54 @@ fn validate_decoded_replacement(
     // 3. Enforce immutability of type/symbol arenas, presentation, and retained proof/analysis tables.
     //    `kernel_eligibility` is checked after structural item-count classification so adding/removing
     //    a function reports `added_or_removed_item` rather than its accompanying eligibility row.
+    //    When items are appended, `interner` prefix, `function_facts`, `callable_discipline`, and
+    //    `kernel_eligibility` are checked under the bounded synthesized-helper rules.
     check_retained_tables_before_delta(previous, &proposed, source_path, stage)?;
+    if proposed.hir.items.len() <= previous.hir.items.len() {
+        check_conditional_retained_tables_unchanged(previous, &proposed, source_path, stage)?;
+    } else {
+        synthesis::check_interner_append_only_prefix(previous, &proposed, source_path, stage)?;
+        if proposed.function_facts.entry != previous.function_facts.entry {
+            return Err(PassResultError::new(
+                PassResultErrorKind::RetainedFactMutation,
+                "mutated_function_facts",
+                source_path,
+                None,
+                stage,
+                "pass mutated function_facts entry metadata",
+            ));
+        }
+    }
 
     // 4. Classify and validate the semantic delta against the admitted delta policy.
     let delta = classify_hir_delta(previous, &proposed, stage)?;
 
-    if proposed.kernel_eligibility != previous.kernel_eligibility {
-        return Err(PassResultError::new(
-            PassResultErrorKind::RetainedFactMutation,
-            "mutated_kernel_eligibility",
-            source_path,
-            None,
-            stage,
-            "pass mutated kernel_eligibility table",
-        ));
+    match &delta {
+        AdmittedPassDelta::Identity | AdmittedPassDelta::ScalarIntReturnLiteralEdits(_) => {
+            if proposed.kernel_eligibility != previous.kernel_eligibility {
+                return Err(PassResultError::new(
+                    PassResultErrorKind::RetainedFactMutation,
+                    "mutated_kernel_eligibility",
+                    source_path,
+                    None,
+                    stage,
+                    "pass mutated kernel_eligibility table",
+                ));
+            }
+        }
+        AdmittedPassDelta::SynthesizedPrivateHelpers(helpers)
+        | AdmittedPassDelta::Combined {
+            synthesized_helpers: helpers,
+            ..
+        } => {
+            synthesis::validate_synthesized_kernel_eligibility(
+                previous,
+                &proposed,
+                helpers,
+                source_path,
+                stage,
+            )?;
+        }
     }
 
     // 5. Assign normalized source identity: preserve original `relative_path`; for `Identity` require
@@ -599,7 +662,9 @@ fn validate_decoded_replacement(
                 ));
             }
         }
-        AdmittedPassDelta::ScalarIntReturnLiteralEdits(_) => {
+        AdmittedPassDelta::ScalarIntReturnLiteralEdits(_)
+        | AdmittedPassDelta::SynthesizedPrivateHelpers(_)
+        | AdmittedPassDelta::Combined { .. } => {
             proposed
                 .source_identity
                 .relative_path
@@ -667,13 +732,6 @@ fn check_retained_tables_before_delta(
         ))
     };
 
-    if proposed.interner != previous.interner {
-        return reject(
-            "mutated_interner",
-            None,
-            "pass mutated symbol interner table",
-        );
-    }
     if proposed.types != previous.types {
         return reject("mutated_types", None, "pass mutated type/index snapshot");
     }
@@ -716,20 +774,6 @@ fn check_retained_tables_before_delta(
     }
     if proposed.libraries != previous.libraries {
         return reject("mutated_libraries", None, "pass mutated libraries registry");
-    }
-    if proposed.function_facts != previous.function_facts {
-        return reject(
-            "mutated_function_facts",
-            None,
-            "pass mutated function_facts table",
-        );
-    }
-    if proposed.callable_discipline != previous.callable_discipline {
-        return reject(
-            "mutated_callable_discipline",
-            None,
-            "pass mutated callable_discipline table",
-        );
     }
     if proposed.resolved_uses != previous.resolved_uses {
         return reject(
@@ -839,6 +883,46 @@ fn check_retained_tables_before_delta(
     Ok(())
 }
 
+#[allow(clippy::result_large_err)]
+fn check_conditional_retained_tables_unchanged(
+    previous: &HirArtifact,
+    proposed: &HirArtifact,
+    source_path: &str,
+    stage: Option<&PassStageContext>,
+) -> Result<(), PassResultError> {
+    let reject = |delta_kind: &'static str, detail: &str| {
+        Err(PassResultError::new(
+            PassResultErrorKind::RetainedFactMutation,
+            delta_kind,
+            source_path,
+            None,
+            stage,
+            detail.to_owned(),
+        ))
+    };
+
+    if proposed.interner != previous.interner {
+        return reject("mutated_interner", "pass mutated symbol interner table");
+    }
+    if proposed.function_facts != previous.function_facts {
+        return reject(
+            "mutated_function_facts",
+            "pass mutated function_facts table",
+        );
+    }
+    if proposed.callable_discipline != previous.callable_discipline {
+        return reject(
+            "mutated_callable_discipline",
+            "pass mutated callable_discipline table",
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "pass_result_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "pass_synthesis_test.rs"]
+mod pass_synthesis_test;

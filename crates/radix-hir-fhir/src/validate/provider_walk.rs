@@ -269,8 +269,11 @@ pub(super) fn validate_resolver(
     resolver: &crate::artifact::ResolverSnapshot,
     checks: &IntegrityChecks<'_>,
 ) -> Result<(), HirArtifactError> {
-    for (sym, _) in &resolver.namespace_exports {
+    for (sym, members) in &resolver.namespace_exports {
         checks.check_symbol(*sym)?;
+        for member in members {
+            checks.check_symbol(*member)?;
+        }
     }
     for (sym, iface) in &resolver.file_interfaces {
         checks.check_symbol(*sym)?;
@@ -289,6 +292,9 @@ pub(super) fn validate_resolver(
     for ((_, sym), ty) in &resolver.imported_nominal_types {
         checks.check_symbol(*sym)?;
         checks.check_type(*ty)?;
+    }
+    for (_, sym) in &resolver.ambiguous_imported_nominal_types {
+        checks.check_symbol(*sym)?;
     }
     for row in &resolver.conversion_rows {
         if let Some(fn_def_id) = row.fn_def_id {

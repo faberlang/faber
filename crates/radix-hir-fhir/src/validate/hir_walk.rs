@@ -363,9 +363,23 @@ pub(super) fn validate_items(
     items: &[radix_hir::HirItem],
     checks: &IntegrityChecks<'_>,
 ) -> Result<(), HirArtifactError> {
+    let mut seen_defs = FxHashSet::default();
+    let mut seen_ids = FxHashSet::default();
     for item in items {
         checks.check_hir(item.id)?;
         checks.check_def(item.def_id)?;
+        if !seen_defs.insert(item.def_id) {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "hir",
+                detail: format!("duplicate top-level item DefId({})", item.def_id.0),
+            });
+        }
+        if !seen_ids.insert(item.id) {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "hir",
+                detail: format!("duplicate top-level item HirId({})", item.id.0),
+            });
+        }
         for ann in &item.annotations {
             validate_annotation(ann, checks)?;
         }
@@ -1032,10 +1046,12 @@ pub(super) fn validate_expr(
         }
         HirExpressionKind::Path(def_id) => checks.check_def(*def_id)?,
         HirExpressionKind::Literal(lit) => match lit {
-            radix_hir::HirLiteral::String(s)
-            | radix_hir::HirLiteral::Ascii(s)
-            | radix_hir::HirLiteral::Bytes(s)
-            | radix_hir::HirLiteral::Regex(s, None) => checks.check_symbol(*s)?,
+            radix_hir::HirLiteral::IntText { text, .. }
+            | radix_hir::HirLiteral::FloatText { text, .. }
+            | radix_hir::HirLiteral::String(text)
+            | radix_hir::HirLiteral::Ascii(text)
+            | radix_hir::HirLiteral::Bytes(text)
+            | radix_hir::HirLiteral::Regex(text, None) => checks.check_symbol(*text)?,
             radix_hir::HirLiteral::Regex(s, Some(f)) => {
                 checks.check_symbol(*s)?;
                 checks.check_symbol(*f)?;

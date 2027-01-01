@@ -34,8 +34,8 @@ pub mod loaded;
 pub mod pass_result;
 pub use pass_result::{
     AdmittedPassDelta, PassResultError, PassResultErrorKind, PassResultInput, PassStageContext,
-    ScalarIntReturnLiteralEdit, ValidatedPassResult, validate_pass_result,
-    validate_pass_result_artifact, validate_pass_result_sexp,
+    ScalarIntReturnLiteralEdit, SynthesizedPrivateHelper, ValidatedPassResult,
+    validate_pass_result, validate_pass_result_artifact, validate_pass_result_sexp,
 };
 /// Authoritative package-generation validation boundary for multi-module HIR pass outputs.
 pub mod pass_package;
