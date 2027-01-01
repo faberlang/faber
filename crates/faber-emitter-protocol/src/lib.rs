@@ -10,6 +10,8 @@
 pub mod cli_reentry;
 mod discovery;
 mod exit_status;
+/// External HIR pass plugin protocol (`role: "pass"`).
+pub mod pass;
 
 pub use discovery::{
     Discovered, ProviderKind, TOOLCHAIN_DIR_ENV, allows_linked_target, canonical_exe_parent_root,
@@ -20,6 +22,13 @@ pub use discovery::{
     search_dirs, search_dirs_for, search_dirs_from, search_dirs_from_for, valid_name,
 };
 pub use faber_emitter_api;
+pub use pass::{
+    HostHirIdentity, PASS_CAPABILITIES_VERB, PASS_ROLE, PASS_SECTION_MARKER, PASS_TRANSFORM_VERB,
+    PassCapabilities, PassContractMismatch, PassContractMismatchKind, PassDescriptorError,
+    PassDescriptorErrorKind, PassHirContract, PassProviderIdentity, PassStageFailure,
+    PassStageFailureKind, negotiate_pass_stage, parse_pass_capabilities,
+    validate_hir_unit_document,
+};
 
 use std::io::Write;
 use std::path::Path;
