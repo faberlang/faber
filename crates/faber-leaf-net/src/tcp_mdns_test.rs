@@ -1,7 +1,7 @@
 use super::{
     CallbackToken, DnsSdProvider, DnsServiceBrowseReply, DnsServiceErrorType, DnsServiceFlags,
-    DnsServiceQueryRecordReply, DnsServiceRef, DnsServiceResolveReply, K_DNS_SERVICE_CLASS_IN,
-    K_DNS_SERVICE_ERR_ALREADY_REGISTERED, K_DNS_SERVICE_ERR_BAD_FLAGS,
+    DnsServiceQueryRecordReply, DnsServiceRef, DnsServiceRegisterReply, DnsServiceResolveReply,
+    K_DNS_SERVICE_CLASS_IN, K_DNS_SERVICE_ERR_ALREADY_REGISTERED, K_DNS_SERVICE_ERR_BAD_FLAGS,
     K_DNS_SERVICE_ERR_BAD_INTERFACE_INDEX, K_DNS_SERVICE_ERR_BAD_PARAM,
     K_DNS_SERVICE_ERR_BAD_REFERENCE, K_DNS_SERVICE_ERR_BAD_STATE, K_DNS_SERVICE_ERR_INVALID,
     K_DNS_SERVICE_ERR_NAME_CONFLICT, K_DNS_SERVICE_ERR_NO_ERROR, K_DNS_SERVICE_ERR_NO_MEMORY,
@@ -195,6 +195,25 @@ impl DnsSdProvider for FakeDnsSdProvider {
         Err(super::LeafError::unavailable(
             route,
             "resolve not configured in base fake provider",
+        ))
+    }
+
+    fn register(
+        &self,
+        route: &'static str,
+        _flags: DnsServiceFlags,
+        _interface_index: u32,
+        _name: &CStr,
+        _regtype: &CStr,
+        _domain: &CStr,
+        _port_be: u16,
+        _txt_record: &[u8],
+        _callback: DnsServiceRegisterReply,
+        _context: *mut c_void,
+    ) -> Result<RawServiceRef, super::LeafError> {
+        Err(super::LeafError::unavailable(
+            route,
+            "register not configured in base fake provider",
         ))
     }
 
@@ -449,6 +468,38 @@ unsafe extern "C" fn dummy_resolve_callback(
 ) {
 }
 
+unsafe extern "C" fn dummy_register(
+    sd_ref: *mut DnsServiceRef,
+    _flags: DnsServiceFlags,
+    _interface_index: u32,
+    _name: *const c_char,
+    _regtype: *const c_char,
+    _domain: *const c_char,
+    _host: *const c_char,
+    _port: u16,
+    _txt_len: u16,
+    _txt_record: *const c_void,
+    _callback: DnsServiceRegisterReply,
+    _context: *mut c_void,
+) -> DnsServiceErrorType {
+    // SAFETY: Caller passes a valid non-null out-pointer `sd_ref`.
+    unsafe {
+        *sd_ref = 0x3030 as DnsServiceRef;
+    }
+    K_DNS_SERVICE_ERR_NO_ERROR
+}
+
+unsafe extern "C" fn dummy_register_callback(
+    _sd_ref: DnsServiceRef,
+    _flags: DnsServiceFlags,
+    _error_code: DnsServiceErrorType,
+    _name: *const c_char,
+    _regtype: *const c_char,
+    _domain: *const c_char,
+    _context: *mut c_void,
+) {
+}
+
 unsafe extern "C" fn dummy_sock_fd(_sd_ref: DnsServiceRef) -> c_int {
     7
 }
@@ -466,6 +517,7 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
         "DNSServiceQueryRecord",
         "DNSServiceBrowse",
         "DNSServiceResolve",
+        "DNSServiceRegister",
         "DNSServiceRefSockFD",
         "DNSServiceProcessResult",
         "DNSServiceRefDeallocate",
@@ -482,6 +534,7 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
                     "DNSServiceQueryRecord" => Some(dummy_query_record as *const c_void),
                     "DNSServiceBrowse" => Some(dummy_browse as *const c_void),
                     "DNSServiceResolve" => Some(dummy_resolve as *const c_void),
+                    "DNSServiceRegister" => Some(dummy_register as *const c_void),
                     "DNSServiceRefSockFD" => Some(dummy_sock_fd as *const c_void),
                     "DNSServiceProcessResult" => Some(dummy_process_result as *const c_void),
                     "DNSServiceRefDeallocate" => Some(dummy_deallocate as *const c_void),
@@ -502,6 +555,7 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
             "DNSServiceQueryRecord" => Some(dummy_query_record as *const c_void),
             "DNSServiceBrowse" => Some(dummy_browse as *const c_void),
             "DNSServiceResolve" => Some(dummy_resolve as *const c_void),
+            "DNSServiceRegister" => Some(dummy_register as *const c_void),
             "DNSServiceRefSockFD" => Some(dummy_sock_fd as *const c_void),
             "DNSServiceProcessResult" => Some(dummy_process_result as *const c_void),
             "DNSServiceRefDeallocate" => Some(dummy_deallocate as *const c_void),
@@ -547,6 +601,22 @@ fn unavailable_provider_missing_symbols_and_error_mapping() {
         .expect("resolve");
     assert_eq!(resolve_ref.as_ptr() as usize, 0x3020);
     table.deallocate(resolve_ref);
+    let register_ref = table
+        .register(
+            TEST_ROUTE,
+            super::K_DNS_SERVICE_FLAGS_NO_AUTO_RENAME,
+            1,
+            c"My Service",
+            c"_http._tcp",
+            c"local.",
+            8080u16.to_be(),
+            b"\x07path=/a",
+            dummy_register_callback,
+            std::ptr::null_mut(),
+        )
+        .expect("register");
+    assert_eq!(register_ref.as_ptr() as usize, 0x3030);
+    table.deallocate(register_ref);
     let fake_ref = RawServiceRef::new(0x2000 as DnsServiceRef).expect("non-null");
     assert_eq!(table.sock_fd(TEST_ROUTE, &fake_ref).expect("fd"), 7);
     table

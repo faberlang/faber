@@ -17,6 +17,8 @@ mod tests;
 pub mod browse;
 #[path = "tcp_mdns/host.rs"]
 pub mod host;
+#[path = "tcp_mdns/publish.rs"]
+pub mod publish;
 
 use crate::error::{LeafError, LeafErrorKind};
 use crate::value::{Arg, Reply};
@@ -76,10 +78,23 @@ pub type DnsServiceResolveReply = unsafe extern "C" fn(
     context: *mut c_void,
 );
 
+/// `DNSServiceRegisterReply` callback signature from `dns_sd.h`.
+pub type DnsServiceRegisterReply = unsafe extern "C" fn(
+    sd_ref: DnsServiceRef,
+    flags: DnsServiceFlags,
+    error_code: DnsServiceErrorType,
+    name: *const std::os::raw::c_char,
+    regtype: *const std::os::raw::c_char,
+    domain: *const std::os::raw::c_char,
+    context: *mut c_void,
+);
+
 /// `kDNSServiceFlagsMoreComing`
 pub const K_DNS_SERVICE_FLAGS_MORE_COMING: DnsServiceFlags = 0x1;
 /// `kDNSServiceFlagsAdd`
 pub const K_DNS_SERVICE_FLAGS_ADD: DnsServiceFlags = 0x2;
+/// `kDNSServiceFlagsNoAutoRename`
+pub const K_DNS_SERVICE_FLAGS_NO_AUTO_RENAME: DnsServiceFlags = 0x8;
 /// `kDNSServiceType_A`
 pub const K_DNS_SERVICE_TYPE_A: u16 = 1;
 /// `kDNSServiceType_AAAA`
@@ -263,6 +278,27 @@ pub trait DnsSdProvider: Send + Sync {
         context: *mut c_void,
     ) -> Result<RawServiceRef, LeafError>;
 
+    /// Open a `DNSServiceRegister` operation on `interface_index` for `(name, regtype, domain, port_be, txt_record)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeafError`] when the daemon rejects the registration, `txt_record` exceeds
+    /// `u16::MAX` bytes, or the daemon returns a null handle.
+    #[allow(clippy::too_many_arguments)]
+    fn register(
+        &self,
+        route: &'static str,
+        flags: DnsServiceFlags,
+        interface_index: u32,
+        name: &CStr,
+        regtype: &CStr,
+        domain: &CStr,
+        port_be: u16,
+        txt_record: &[u8],
+        callback: DnsServiceRegisterReply,
+        context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError>;
+
     /// Return the underlying socket descriptor for `sd_ref` without taking ownership.
     ///
     /// # Errors
@@ -314,6 +350,21 @@ pub struct DnsSdApiTable {
         regtype: *const std::os::raw::c_char,
         domain: *const std::os::raw::c_char,
         callback: DnsServiceResolveReply,
+        context: *mut c_void,
+    ) -> DnsServiceErrorType,
+    /// `DNSServiceRegister`
+    pub register: unsafe extern "C" fn(
+        sd_ref: *mut DnsServiceRef,
+        flags: DnsServiceFlags,
+        interface_index: u32,
+        name: *const std::os::raw::c_char,
+        regtype: *const std::os::raw::c_char,
+        domain: *const std::os::raw::c_char,
+        host: *const std::os::raw::c_char,
+        port: u16,
+        txt_len: u16,
+        txt_record: *const c_void,
+        callback: DnsServiceRegisterReply,
         context: *mut c_void,
     ) -> DnsServiceErrorType,
     /// `DNSServiceRefSockFD`
@@ -436,6 +487,57 @@ impl DnsSdProvider for DnsSdApiTable {
             .ok_or_else(|| LeafError::unavailable(route, "DNSServiceResolve returned null ref"))
     }
 
+    fn register(
+        &self,
+        route: &'static str,
+        flags: DnsServiceFlags,
+        interface_index: u32,
+        name: &CStr,
+        regtype: &CStr,
+        domain: &CStr,
+        port_be: u16,
+        txt_record: &[u8],
+        callback: DnsServiceRegisterReply,
+        context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError> {
+        let (txt_len, txt_ptr): (u16, *const c_void) = if txt_record.is_empty() {
+            (0, std::ptr::null())
+        } else {
+            let len = u16::try_from(txt_record.len())
+                .map_err(|_| LeafError::invalid_argument(route, "TXT record exceeds u16 length"))?;
+            (len, txt_record.as_ptr().cast::<c_void>())
+        };
+        let mut sd_ref: DnsServiceRef = std::ptr::null_mut();
+        // SAFETY: `sd_ref` is a valid out-pointer, `name`, `regtype`, and `domain` are
+        // NUL-terminated for the call, `host` is null (local host default), `txt_ptr` is either
+        // null or valid for `txt_len` bytes during the call, and `callback` / `context` remain
+        // valid until `deallocate` completes.
+        let err = unsafe {
+            (self.register)(
+                &raw mut sd_ref,
+                flags,
+                interface_index,
+                name.as_ptr(),
+                regtype.as_ptr(),
+                domain.as_ptr(),
+                std::ptr::null(),
+                port_be,
+                txt_len,
+                txt_ptr,
+                callback,
+                context,
+            )
+        };
+        if err != K_DNS_SERVICE_ERR_NO_ERROR {
+            if let Some(raw) = RawServiceRef::new(sd_ref) {
+                self.deallocate(raw);
+            }
+            return Err(map_dns_sd_error(route, err));
+        }
+        RawServiceRef::new(sd_ref)
+            .ok_or_else(|| LeafError::unavailable(route, "DNSServiceRegister returned null ref"))
+    }
+
     fn sock_fd(&self, route: &'static str, sd_ref: &RawServiceRef) -> Result<ServiceFd, LeafError> {
         // SAFETY: `sd_ref` is a live single-owner `DNSServiceRef` for the duration of this call.
         let fd = unsafe { (self.sock_fd)(sd_ref.as_ptr()) };
@@ -475,9 +577,9 @@ impl DnsSdProvider for DnsSdApiTable {
 /// # Safety
 ///
 /// Any non-null pointer returned by `lookup` for `"DNSServiceQueryRecord"`,
-/// `"DNSServiceBrowse"`, `"DNSServiceResolve"`, `"DNSServiceRefSockFD"`,
-/// `"DNSServiceProcessResult"`, or `"DNSServiceRefDeallocate"` must match the exact `dns_sd.h`
-/// C ABI function signature and remain valid for the process lifetime.
+/// `"DNSServiceBrowse"`, `"DNSServiceResolve"`, `"DNSServiceRegister"`,
+/// `"DNSServiceRefSockFD"`, `"DNSServiceProcessResult"`, or `"DNSServiceRefDeallocate"` must
+/// match the exact `dns_sd.h` C ABI function signature and remain valid for the process lifetime.
 pub unsafe fn resolve_dns_sd_table<F>(
     route: &'static str,
     mut lookup: F,
@@ -496,6 +598,9 @@ where
     let resolve_ptr = lookup(c"DNSServiceResolve")
         .filter(|ptr| !ptr.is_null())
         .ok_or_else(|| LeafError::unavailable(route, "missing dns_sd symbol DNSServiceResolve"))?;
+    let register_ptr = lookup(c"DNSServiceRegister")
+        .filter(|ptr| !ptr.is_null())
+        .ok_or_else(|| LeafError::unavailable(route, "missing dns_sd symbol DNSServiceRegister"))?;
     let sock_ptr = lookup(c"DNSServiceRefSockFD")
         .filter(|ptr| !ptr.is_null())
         .ok_or_else(|| {
@@ -553,6 +658,23 @@ where
                     *mut c_void,
                 ) -> DnsServiceErrorType,
             >(resolve_ptr),
+            register: std::mem::transmute::<
+                *const c_void,
+                unsafe extern "C" fn(
+                    *mut DnsServiceRef,
+                    DnsServiceFlags,
+                    u32,
+                    *const std::os::raw::c_char,
+                    *const std::os::raw::c_char,
+                    *const std::os::raw::c_char,
+                    *const std::os::raw::c_char,
+                    u16,
+                    u16,
+                    *const c_void,
+                    DnsServiceRegisterReply,
+                    *mut c_void,
+                ) -> DnsServiceErrorType,
+            >(register_ptr),
             sock_fd: std::mem::transmute::<
                 *const c_void,
                 unsafe extern "C" fn(DnsServiceRef) -> c_int,
@@ -572,7 +694,7 @@ where
 mod platform_provider {
     use super::{
         DnsSdApiTable, DnsSdProvider, DnsServiceBrowseReply, DnsServiceErrorType, DnsServiceFlags,
-        DnsServiceQueryRecordReply, DnsServiceRef, DnsServiceResolveReply,
+        DnsServiceQueryRecordReply, DnsServiceRef, DnsServiceRegisterReply, DnsServiceResolveReply,
     };
     use crate::error::LeafError;
     use std::os::raw::{c_char, c_int, c_void};
@@ -608,6 +730,20 @@ mod platform_provider {
             callback: DnsServiceResolveReply,
             context: *mut c_void,
         ) -> DnsServiceErrorType;
+        fn DNSServiceRegister(
+            sd_ref: *mut DnsServiceRef,
+            flags: DnsServiceFlags,
+            interface_index: u32,
+            name: *const c_char,
+            regtype: *const c_char,
+            domain: *const c_char,
+            host: *const c_char,
+            port: u16,
+            txt_len: u16,
+            txt_record: *const c_void,
+            callback: DnsServiceRegisterReply,
+            context: *mut c_void,
+        ) -> DnsServiceErrorType;
         fn DNSServiceRefSockFD(sd_ref: DnsServiceRef) -> c_int;
         fn DNSServiceProcessResult(sd_ref: DnsServiceRef) -> DnsServiceErrorType;
         fn DNSServiceRefDeallocate(sd_ref: DnsServiceRef);
@@ -618,6 +754,7 @@ mod platform_provider {
             query_record: DNSServiceQueryRecord,
             browse: DNSServiceBrowse,
             resolve: DNSServiceResolve,
+            register: DNSServiceRegister,
             sock_fd: DNSServiceRefSockFD,
             process_result: DNSServiceProcessResult,
             deallocate: DNSServiceRefDeallocate,
