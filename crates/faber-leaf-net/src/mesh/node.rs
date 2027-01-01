@@ -30,17 +30,8 @@ pub(super) enum MeshTimerKind {
     RetryPeers,
 }
 
-pub(super) fn ceiling_wait_ms(wait: Duration) -> u64 {
-    if wait.is_zero() {
-        return 0;
-    }
-    let ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
-    if wait.subsec_nanos() % 1_000_000 != 0 {
-        ms.saturating_add(1)
-    } else {
-        ms
-    }
-}
+#[cfg(test)]
+pub(super) use crate::deadline_heap::duration_to_wait_ms as ceiling_wait_ms;
 
 /// Inbound peer admission policy for a mesh listener.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -467,9 +458,7 @@ impl NodeState {
         if self.buffered_reads.has_ready() {
             return Some(0);
         }
-        self.deadlines
-            .next_deadline()
-            .map(|dl| ceiling_wait_ms(dl.saturating_duration_since(now)))
+        self.deadlines.next_wait_ms(now)
     }
 
     pub(super) fn fire_expired_timers(&mut self, now: Instant) {
@@ -571,10 +560,17 @@ impl NodeState {
                 break;
             }
             self.fire_expired_timers(Instant::now());
-            let wait_ms = if cmd_rx.is_pending() {
+            let deadline_timeout = if cmd_rx.is_pending() {
                 Some(0)
             } else {
                 self.next_wait_ms(Instant::now())
+            };
+            let wait_ms = if wake_registered {
+                deadline_timeout
+            } else {
+                // Wake fd is deregistered after EOF to avoid hot-spinning; poll
+                // at a bounded interval so future commands and close still progress.
+                Some(deadline_timeout.map_or(50, |ms| ms.min(50)))
             };
             if self.reactor.wait(&mut evs, wait_ms).is_err() {
                 break;

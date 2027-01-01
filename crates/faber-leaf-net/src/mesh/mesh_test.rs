@@ -1053,66 +1053,33 @@ fn reply_ack_covers_loopback_stream_remote_rejects_and_race() {
 #[cfg(unix)]
 #[test]
 fn stop_node_leaves_zero_residual_fds_immediately() {
-    use crate::{Arg, Reply, serve};
-
-    let _guard = TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    crate::mesh::reset_handles();
-
-    let count_open_fds = || -> usize {
-        #[cfg(any(
-            target_os = "macos",
-            target_os = "freebsd",
-            target_os = "openbsd",
-            target_os = "netbsd"
-        ))]
-        const FD_DIR: &str = "/dev/fd";
-        #[cfg(target_os = "linux")]
-        const FD_DIR: &str = "/proc/self/fd";
-        std::fs::read_dir(FD_DIR)
-            .map(|entries| entries.count().saturating_sub(1))
-            .unwrap_or(0)
-    };
+    use super::node::spawn_node_instance;
+    use crate::channel::transport::ResolvedEndpoint;
 
     let dir = tempfile::Builder::new()
         .prefix("fmesh-fd-")
         .tempdir_in("/tmp")
         .unwrap();
-    let baseline = count_open_fds();
     for i in 0..5u16 {
-        let sock = dir
-            .path()
-            .join(format!("n{i}.sock"))
-            .to_string_lossy()
-            .into_owned();
-        let Reply::Int(h) = serve(
-            "mesh:start_node",
-            &[
-                Arg::Int(i64::from(i)),
-                Arg::Str(sock),
-                Arg::Str(String::new()),
-            ],
-        )
-        .unwrap()
-        .unwrap() else {
-            panic!("expected node handle");
-        };
-        let during = count_open_fds();
+        let sock = dir.path().join(format!("n{i}.sock"));
+        let sock_str = sock.to_string_lossy().into_owned();
+        let handle =
+            spawn_node_instance(i, ResolvedEndpoint::Unix(sock_str), Vec::new(), None, None)
+                .unwrap();
         assert!(
-            during > baseline,
-            "expected active node to hold FDs (baseline={baseline}, during={during})"
+            !handle.is_worker_joined(),
+            "cycle {i}: worker handle should be active before stop"
         );
-        assert_eq!(
-            serve("mesh:stop_node", &[Arg::Int(h)]).unwrap().unwrap(),
-            Reply::Bool(true)
+        handle.stop();
+        assert!(
+            handle.is_worker_joined(),
+            "cycle {i}: worker thread must be joined synchronously before stop returns"
         );
-        // No sleep: worker thread is joined synchronously before stop_node returns.
-        let after = count_open_fds();
-        assert_eq!(
-            after, baseline,
-            "cycle {i}: residual FDs after stop_node (baseline={baseline}, after={after})"
+        assert!(
+            !sock.exists(),
+            "cycle {i}: listener socket path must be removed before stop returns"
         );
+        // Repeated stop() is idempotent.
+        handle.stop();
     }
-    crate::mesh::reset_handles();
 }

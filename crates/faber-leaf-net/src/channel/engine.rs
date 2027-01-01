@@ -20,20 +20,7 @@ use std::collections::HashMap;
 use std::io;
 use std::os::unix::io::RawFd;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
-
-fn ceiling_wait_ms(wait: Duration) -> u64 {
-    if wait.is_zero() {
-        return 0;
-    }
-    let ms = wait.as_millis();
-    let ceil_ms = if wait.subsec_nanos() % 1_000_000 != 0 {
-        ms.saturating_add(1)
-    } else {
-        ms
-    };
-    u64::try_from(ceil_ms).unwrap_or(u64::MAX).max(1)
-}
+use std::time::Instant;
 
 /// Reactor state owned exclusively by the `faber-channel` background thread.
 pub(super) struct ChannelEngine {
@@ -262,7 +249,7 @@ impl ChannelEngine {
         }
         let scids: Vec<u64> = self.server_clients.keys().copied().collect();
         for scid in scids {
-            self.drop_server_client(scid);
+            self.drop_server_client_with_notify(scid, false);
         }
         let lnames: Vec<String> = self.name_to_listener.keys().cloned().collect();
         for name in lnames {
@@ -333,9 +320,7 @@ impl ChannelEngine {
         if self.read_queue.has_ready() {
             return Some(0);
         }
-        self.retry_deadlines
-            .next_deadline()
-            .map(|dl| ceiling_wait_ms(dl.saturating_duration_since(now)))
+        self.retry_deadlines.next_wait_ms(now)
     }
 
     pub(super) fn run(mut self, cmd_rx: &mut CommandReceiver<ChannelCmd>) {
@@ -362,7 +347,14 @@ impl ChannelEngine {
             if cmd_rx.is_pending() {
                 continue;
             }
-            let timeout_ms = self.next_wait_ms(now);
+            let deadline_timeout = self.next_wait_ms(now);
+            let timeout_ms = if wake_registered {
+                deadline_timeout
+            } else {
+                // Wake fd is deregistered after EOF to avoid hot-spinning; poll
+                // at a bounded interval so future commands and close still progress.
+                Some(deadline_timeout.map_or(50, |ms| ms.min(50)))
+            };
             if self.reactor.wait(&mut os_events, timeout_ms).is_err() {
                 continue;
             }

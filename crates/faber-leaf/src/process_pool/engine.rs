@@ -19,6 +19,8 @@ mod engine_test;
 mod readiness_test;
 
 use crate::deadline_heap::DeadlineHeap;
+#[cfg(test)]
+use crate::deadline_heap::duration_to_wait_ms;
 use crate::reactor_wake::{CommandReceiver, DrainOutcome};
 #[cfg(test)]
 use crate::readiness::HubStats;
@@ -63,19 +65,6 @@ const fn reap_retry_delay(attempts: u8) -> Duration {
         ms
     };
     Duration::from_millis(capped)
-}
-
-fn duration_to_wait_ms(rem: Duration) -> u64 {
-    if rem.is_zero() {
-        return 0;
-    }
-    let ms = rem.as_millis();
-    let rounded = if rem.subsec_nanos() % 1_000_000 != 0 {
-        ms.saturating_add(1)
-    } else {
-        ms
-    };
-    u64::try_from(rounded).unwrap_or(u64::MAX)
 }
 
 /// Unique monotonic key identifying one spawned child instance.
@@ -486,9 +475,7 @@ impl PoolEngine {
     }
 
     fn next_wait_timeout_ms(&mut self, now: Instant) -> Option<u64> {
-        self.deadlines
-            .next_deadline()
-            .map(|deadline| duration_to_wait_ms(deadline.saturating_duration_since(now)))
+        self.deadlines.next_wait_ms(now)
     }
 
     fn push_control_events(&mut self, lagged: Option<Reply>, exit: Reply) {

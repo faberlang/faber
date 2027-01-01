@@ -65,12 +65,3 @@ pub(crate) fn serve_external_fallback(
     }
     channel::call_default_peer(route, args).or_else(|| mesh::call_external_route(route, args))
 }
-
-#[cfg(test)]
-pub(crate) fn reset_execution_state() {
-    tcp::reset_handles();
-    http::reset_handles();
-    websocket::reset_handles();
-    channel::reset_handles();
-    mesh::reset_handles();
-}

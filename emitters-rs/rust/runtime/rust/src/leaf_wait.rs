@@ -309,6 +309,7 @@ fn is_empty_list(reply: &Reply) -> bool {
 }
 
 /// Snapshot of driver occupancy and completion counters.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WaitDriverStats {
     pub worker_threads: usize,
@@ -328,6 +329,7 @@ pub(crate) struct WaitDriverStats {
 #[derive(Default)]
 struct DriverMetrics {
     worker_threads: AtomicUsize,
+    #[cfg(test)]
     total_submitted: AtomicU64,
     total_registered: AtomicU64,
     active_registrations: AtomicUsize,
@@ -342,6 +344,7 @@ struct DriverMetrics {
 }
 
 impl DriverMetrics {
+    #[cfg(test)]
     fn snapshot(&self) -> WaitDriverStats {
         WaitDriverStats {
             worker_threads: self.worker_threads.load(Ordering::Acquire),
@@ -534,6 +537,7 @@ impl WaitDriver {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn stats(&self) -> WaitDriverStats {
         self.shared.metrics.snapshot()
     }

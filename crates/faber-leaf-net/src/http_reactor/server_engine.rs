@@ -107,6 +107,22 @@ impl ListenerEntry {
         }
         close_inbox(&self.inbox);
     }
+
+    #[cfg(test)]
+    pub(super) fn is_fully_torn_down(&self) -> bool {
+        let guard = match self.teardown.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.acceptor_wake_tx.is_none()
+            && guard.acceptor_join.is_none()
+            && guard.shard_joins.is_empty()
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(super) fn listener_entry_for_test(id: i64) -> Option<Arc<ListenerEntry>> {
+    with_engine(|eng| eng.listeners.get(&id).cloned())
 }
 
 #[cfg(unix)]

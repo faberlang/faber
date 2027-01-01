@@ -1,8 +1,7 @@
 #![cfg(unix)]
 
 use crate::{
-    Arg, LeafErrorKind, Reply, TEST_LOCK, has_external_fallback, reset_execution_state, serve,
-    serve_external_fallback,
+    Arg, LeafErrorKind, Reply, TEST_LOCK, has_external_fallback, serve, serve_external_fallback,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,10 +35,15 @@ impl Drop for TempDir {
     }
 }
 
+fn reset_channel_and_mesh() {
+    crate::channel::reset_handles();
+    crate::mesh::reset_handles();
+}
+
 struct ResetGuard;
 impl Drop for ResetGuard {
     fn drop(&mut self) {
-        reset_execution_state();
+        reset_channel_and_mesh();
     }
 }
 
@@ -113,7 +117,7 @@ fn single_node_auto_fallback_and_clear_policy() {
     let _lock = TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    reset_execution_state();
+    reset_channel_and_mesh();
     let _reset = ResetGuard;
     let dir = TempDir::new("single");
 
@@ -185,7 +189,7 @@ fn multihop_mesh_fallback_roundtrip_and_structured_errors() {
     let _lock = TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    reset_execution_state();
+    reset_channel_and_mesh();
     let _reset = ResetGuard;
     let dir = TempDir::new("multihop");
 
@@ -345,7 +349,7 @@ fn channel_default_peer_takes_precedence_over_active_mesh_node() {
     let _lock = TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    reset_execution_state();
+    reset_channel_and_mesh();
     let _reset = ResetGuard;
     let dir = TempDir::new("precedence");
 
@@ -448,7 +452,7 @@ fn hosted_fallback_isolation_and_inbound_with_reply_backlog() {
     let _lock = TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    reset_execution_state();
+    reset_channel_and_mesh();
     let _reset = ResetGuard;
     let dir = TempDir::new("hosted");
     let s0 = dir.sock("host.sock");

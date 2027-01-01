@@ -581,6 +581,14 @@ impl NodeHandle {
         }
         self.cmd_sender.close_write_fd();
     }
+
+    #[cfg(test)]
+    pub(super) fn is_worker_joined(&self) -> bool {
+        self.worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_none()
+    }
 }
 
 impl Drop for NodeHandle {

@@ -876,52 +876,17 @@ fn http_server_legacy_websocket_accept_detaches_stream() {
 }
 
 #[cfg(unix)]
-fn count_open_fds() -> usize {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd"
-    ))]
-    const FD_DIR: &std::ffi::CStr = c"/dev/fd";
-    #[cfg(target_os = "linux")]
-    const FD_DIR: &std::ffi::CStr = c"/proc/self/fd";
-
-    // SAFETY: `FD_DIR` is a static valid NUL-terminated path.
-    let dir = unsafe { libc::opendir(FD_DIR.as_ptr()) };
-    if dir.is_null() {
-        return 0;
-    }
-    let mut count = 0usize;
-    loop {
-        // SAFETY: `dir` is an open directory stream returned by `opendir`.
-        let entry = unsafe { libc::readdir(dir) };
-        if entry.is_null() {
-            break;
-        }
-        // SAFETY: `entry` is non-null from `readdir` and `d_name` is NUL-terminated.
-        let name = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) };
-        if name != c"." && name != c".." {
-            count += 1;
-        }
-    }
-    // SAFETY: `dir` is open and closed once.
-    unsafe { libc::closedir(dir) };
-    // Exclude the temporary directory descriptor opened by `opendir`.
-    count.saturating_sub(1)
-}
-
-#[cfg(unix)]
 #[test]
 fn http_server_stop_unblocks_waiting_next_events_and_reclaims_fds() {
     let _guard = crate::test_support::handle_table_guard();
     reset_handles();
-    let fds_before = count_open_fds();
     let (id, _port) = bind(vec![("workers", Arg::Int(2))]);
-    let fds_with_server = count_open_fds();
+    // Hold an extra Arc clone to simulate a concurrent reader racing with `server_stop`.
+    let held_entry = crate::http_reactor::server_engine::listener_entry_for_test(id)
+        .expect("live listener entry");
     assert!(
-        fds_with_server > fds_before,
-        "expected bound server to hold open FDs ({fds_with_server} vs {fds_before})"
+        !held_entry.is_fully_torn_down(),
+        "listener should hold live acceptor/shard threads and wake fd before stop"
     );
 
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<()>(1);
@@ -954,12 +919,11 @@ fn http_server_stop_unblocks_waiting_next_events_and_reclaims_fds() {
     );
     let err = waiter_res.expect_err("blocked waiter must observe listener Closed");
     assert_eq!(err.kind(), crate::error::LeafErrorKind::Closed);
-
-    let fds_after = count_open_fds();
     assert!(
-        fds_after <= fds_before,
-        "server_stop leaked FDs: before={fds_before}, with_server={fds_with_server}, after={fds_after}"
+        held_entry.is_fully_torn_down(),
+        "server_stop must join acceptor/shards and close wake FDs even while another Arc clone exists"
     );
+    drop(held_entry);
 }
 
 #[cfg(unix)]

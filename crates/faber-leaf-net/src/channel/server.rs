@@ -28,6 +28,10 @@ pub(super) struct ListenSpec {
 
 impl ChannelEngine {
     pub(super) fn drop_server_client(&mut self, scid: u64) {
+        self.drop_server_client_with_notify(scid, true);
+    }
+
+    pub(super) fn drop_server_client_with_notify(&mut self, scid: u64, notify_events: bool) {
         let Some(mut sc) = self.server_clients.remove(&scid) else {
             return;
         };
@@ -37,14 +41,16 @@ impl ChannelEngine {
         drop(self.reactor.set_write(fd, sc.conn.token, false));
         for (_, in_id) in sc.convs.drain() {
             self.inbound_convs.remove(&in_id);
-            self.push_event(
-                Value::Map(vec![
-                    ("kind".to_owned(), Value::Str("inbound_cancel".to_owned())),
-                    ("listener".to_owned(), Value::Str(sc.listener_name.clone())),
-                    ("in_id".to_owned(), Value::Int(in_id)),
-                ]),
-                None,
-            );
+            if notify_events {
+                self.push_event(
+                    Value::Map(vec![
+                        ("kind".to_owned(), Value::Str("inbound_cancel".to_owned())),
+                        ("listener".to_owned(), Value::Str(sc.listener_name.clone())),
+                        ("in_id".to_owned(), Value::Int(in_id)),
+                    ]),
+                    None,
+                );
+            }
         }
     }
 
