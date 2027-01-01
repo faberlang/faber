@@ -8,8 +8,30 @@ pub(super) fn prefer_chunks(target: &Target, rows: u64, width: u64) -> bool {
     target.kind == TargetKind::Metal && rows < 32 && width >= 4096
 }
 
-/// The proof supplies constant row-major dimensions. Only the rank-two case is
-/// admitted here; the flattened row calculation also applies to longer prefixes.
+/// Recover the row-major coordinates within either half of the shape.
+/// The shape proof bounds all suffix products and all coordinates.
+fn bind_coordinates(kernel: &mut KernelBuilder, flat: Expr, dims: &[u64], vars: &[VarId]) {
+    let mut stride = 1;
+    for axis in (0..dims.len()).rev() {
+        let quotient = if stride == 1 {
+            flat.clone()
+        } else {
+            div(flat.clone(), lit_u64(stride))
+        };
+        let value = if axis == 0 {
+            quotient
+        } else {
+            rem(quotient, lit_u64(dims[axis]))
+        };
+        kernel.push(Stmt::Let {
+            var: vars[axis],
+            value,
+        });
+        stride *= dims[axis];
+    }
+}
+
+/// The proof supplies constant row-major dimensions and a contiguous prefix.
 pub(crate) fn build_rows(
     spec: &GridReduceSpec,
     prefix: &crate::grid_recipe::RetainedPrefix,
@@ -18,13 +40,13 @@ pub(crate) fn build_rows(
 ) -> Option<Program> {
     let term = spec.term.as_ref()?;
     let group = spec.group.as_ref()?;
-    if prefix.dims.len() != 2
-        || prefix.retained != 1
+    if prefix.dims.len() < 2
+        || prefix.retained == 0
+        || prefix.retained >= prefix.dims.len()
         || prefix.rows == 0
         || prefix.width == 0
         || prefer_chunks(target, prefix.rows, prefix.width)
-        || prefix.dims != [prefix.rows, prefix.width]
-        || term.coords.len() != 2
+        || term.coords.len() != prefix.dims.len()
         || term.element_lanes != 1
         || contains_fault(&term.block)
         || spec.elem != ScalarType::F32
@@ -34,11 +56,22 @@ pub(crate) fn build_rows(
         || spec.op != FoldOp::Sum
         || spec.ordered
         || !spec.group_captures.is_empty()
-        || group.axes.len() != 1
-        || group.axes[0].coords.len() != 2
-        || group.axes[0].extent != prefix.rows
+        || group.axes.len() != prefix.retained
+        || group
+            .axes
+            .iter()
+            .zip(&prefix.dims)
+            .any(|(axis, dim)| axis.coords.len() != prefix.dims.len() || axis.extent != *dim)
         || spec.combine != GridCombine::TwoStage
         || !matches!(spec.out_index, OutIndex::Const(0))
+    {
+        return None;
+    }
+    // Recheck the static proof before using literal strides or loop bounds.
+    let product = |dims: &[u64]| dims.iter().try_fold(1_u64, |n, d| n.checked_mul(*d));
+    if prefix.dims.contains(&0)
+        || product(&prefix.dims[..prefix.retained])? != prefix.rows
+        || product(&prefix.dims[prefix.retained..])? != prefix.width
     {
         return None;
     }
@@ -68,23 +101,21 @@ pub(crate) fn build_rows(
         ),
         convert(thread_x(), ScalarType::U64),
     ));
+    let (outer, inner) = prefix.dims.split_at(prefix.retained);
+    let (row_coords, element_coords) = term.coords.split_at(prefix.retained);
     kernel.if_then(lt(row.clone(), lit_u64(prefix.rows)), |kernel| {
         let start = kernel.bind(mul(row.clone(), lit_u64(prefix.width)));
         let end = kernel.bind(add(start.clone(), lit_u64(prefix.width)));
+        // Retained coordinates depend only on the row, so bind their term
+        // variables once outside both the chunk and element loops.
+        bind_coordinates(kernel, row.clone(), outer, row_coords);
         let total = kernel.var(ScalarType::F32, lit_f32(0.0));
         let fold_chunk = |kernel: &mut KernelBuilder, lo: Expr, hi: Expr| {
             let partial = kernel.var(ScalarType::F32, lit_f32(0.0));
             kernel.for_range(lo, hi, Size::lit(1), |kernel, position| {
-                kernel.push(Stmt::Let {
-                    var: term.coords[0],
-                    value: row.clone(),
-                });
-                kernel.push(Stmt::Let {
-                    var: term.coords[1],
-                    // Both loop forms intersect the chunk with this row.
-                    // The position is at least start, so subtraction is exact.
-                    value: Expr::arith(ArithOp::WrapSub, position.clone(), start.clone()),
-                });
+                // Each position is inside this row, so the offset cannot underflow.
+                let offset = Expr::arith(ArithOp::WrapSub, position.clone(), start.clone());
+                bind_coordinates(kernel, offset, inner, element_coords);
                 kernel.push(Stmt::Let {
                     var: term.element,
                     value: input.load(position),
