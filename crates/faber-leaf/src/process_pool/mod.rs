@@ -36,14 +36,13 @@ pub(crate) const ROUTES: &[&str] = &[
 mod unix_client {
     use super::engine::{EventQueue, PoolCmd, SpawnSpec, run_pool_thread};
     use crate::error::LeafError;
+    use crate::reactor_wake::{CommandSender, wake_channel};
     #[cfg(test)]
     use crate::readiness::HubStats;
     use crate::readiness::{
         RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
     };
     use crate::value::{Arg, Reply};
-    use faber_channel_wire::sys::{make_wake_pipe, trigger_wake};
-    use std::os::unix::io::RawFd;
     use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
     use std::time::{Duration, Instant};
 
@@ -52,8 +51,7 @@ mod unix_client {
     const DEFAULT_GRACE_MS: u64 = 1_500;
 
     struct PoolClient {
-        cmd_tx: Mutex<mpsc::Sender<PoolCmd>>,
-        wake_tx: RawFd,
+        cmd_sender: CommandSender<PoolCmd>,
         events: Arc<(Mutex<EventQueue>, Condvar)>,
     }
 
@@ -61,35 +59,28 @@ mod unix_client {
 
     impl PoolClient {
         fn start() -> Result<Self, String> {
-            let (wake_rx, wake_tx) =
-                make_wake_pipe().map_err(|err| format!("pool wake pipe: {err}"))?;
-            let (cmd_tx, cmd_rx) = mpsc::channel::<PoolCmd>();
+            let (cmd_sender, mut cmd_rx) =
+                wake_channel::<PoolCmd>().map_err(|err| format!("pool wake pipe: {err}"))?;
             let events = Arc::new((Mutex::new(EventQueue::new()), Condvar::new()));
             let events_bg = Arc::clone(&events);
 
-            std::thread::Builder::new()
+            if let Err(err) = std::thread::Builder::new()
                 .name("faber-process-pool".to_owned())
-                .spawn(move || run_pool_thread(wake_rx, cmd_rx, events_bg))
-                .map_err(|err| format!("spawn faber-process-pool: {err}"))?;
+                .spawn(move || run_pool_thread(&mut cmd_rx, events_bg))
+            {
+                cmd_sender.close_write_fd();
+                return Err(format!("spawn faber-process-pool: {err}"));
+            }
 
-            Ok(Self {
-                cmd_tx: Mutex::new(cmd_tx),
-                wake_tx,
-                events,
-            })
+            Ok(Self { cmd_sender, events })
         }
 
         fn send_cmd(&self, cmd: PoolCmd) -> Result<(), String> {
-            let guard = match self.cmd_tx.lock() {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            guard
-                .send(cmd)
-                .map_err(|_| "process pool reactor stopped".to_owned())?;
-            drop(guard);
-            trigger_wake(self.wake_tx);
-            Ok(())
+            if self.cmd_sender.send(cmd).is_accepted() {
+                Ok(())
+            } else {
+                Err("process pool reactor stopped".to_owned())
+            }
         }
 
         fn next_events(&self, timeout_ms: i64, max_batch: usize) -> Vec<Reply> {

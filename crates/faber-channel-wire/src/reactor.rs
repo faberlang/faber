@@ -90,6 +90,9 @@ mod imp {
     use std::io;
     use std::os::unix::io::RawFd;
 
+    /// Maximum `tv_sec` passed to `kevent` so huge timeouts never trigger `EINVAL`.
+    const MAX_KQUEUE_TIMEOUT_SECS: u64 = 86_400 * 365;
+
     /// Non-blocking `kqueue` reactor.
     pub struct Reactor {
         kq: RawFd,
@@ -282,9 +285,17 @@ mod imp {
         /// Returns any non-`EINTR` OS error reported by `kevent`.
         pub fn wait(&mut self, out: &mut Vec<Event>, timeout_ms: Option<u64>) -> io::Result<()> {
             out.clear();
-            let ts = timeout_ms.map(|ms| libc::timespec {
-                tv_sec: libc::time_t::try_from(ms / 1000).unwrap_or(libc::time_t::MAX),
-                tv_nsec: libc::c_long::try_from((ms % 1000) * 1_000_000).unwrap_or(0),
+            let ts = timeout_ms.map(|ms| {
+                let secs = ms / 1000;
+                let (sec, rem_nsec) = if secs >= MAX_KQUEUE_TIMEOUT_SECS {
+                    (MAX_KQUEUE_TIMEOUT_SECS, 0)
+                } else {
+                    (secs, (ms % 1000) * 1_000_000)
+                };
+                libc::timespec {
+                    tv_sec: libc::time_t::try_from(sec).unwrap_or(libc::time_t::MAX),
+                    tv_nsec: libc::c_long::try_from(rem_nsec).unwrap_or(0),
+                }
             });
             let ts_ptr = ts.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
             let cap = libc::c_int::try_from(self.buf.len()).unwrap_or(libc::c_int::MAX);
@@ -309,7 +320,7 @@ mod imp {
             let count = usize::try_from(n).unwrap_or(0);
             for ev in &self.buf[..count] {
                 let token = ev.udata.expose_provenance() as u64;
-                let hup = (ev.flags & libc::EV_EOF) != 0;
+                let hup = (ev.flags & (libc::EV_EOF | libc::EV_ERROR)) != 0;
                 match ev.filter {
                     libc::EVFILT_READ => out.push(Event::readable(token, hup)),
                     libc::EVFILT_WRITE => out.push(Event::writable(token, hup)),
@@ -341,7 +352,7 @@ mod imp {
         buf: Vec<libc::epoll_event>,
         fd_masks: HashMap<RawFd, (u64, u32)>,
         sigchld_fd: Option<(RawFd, u64)>,
-        pidfds: HashMap<i32, RawFd>,
+        pidfds: HashMap<i32, (RawFd, u64)>,
         pidfd_tokens: HashMap<u64, i32>,
     }
 
@@ -391,7 +402,21 @@ mod imp {
             // SAFETY: `ev` is valid for the `epoll_ctl` call.
             let rc = unsafe { libc::epoll_ctl(self.ep, op, fd, &raw mut ev) };
             if rc < 0 {
-                return Err(io::Error::last_os_error());
+                let err = io::Error::last_os_error();
+                let retry_op = match (op, err.raw_os_error()) {
+                    (libc::EPOLL_CTL_MOD, Some(libc::ENOENT)) => Some(libc::EPOLL_CTL_ADD),
+                    (libc::EPOLL_CTL_ADD, Some(libc::EEXIST)) => Some(libc::EPOLL_CTL_MOD),
+                    _ => None,
+                };
+                if let Some(next_op) = retry_op {
+                    // SAFETY: `ev` is valid for the retry `epoll_ctl` call.
+                    let retry_rc = unsafe { libc::epoll_ctl(self.ep, next_op, fd, &raw mut ev) };
+                    if retry_rc < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                } else {
+                    return Err(err);
+                }
             }
             self.fd_masks.insert(fd, (token, mask));
             Ok(())
@@ -438,6 +463,9 @@ mod imp {
         ///
         /// Returns any OS error reported by `pidfd_open` or `epoll_ctl`.
         pub fn add_proc_exit(&mut self, pid: i32, token: u64) -> io::Result<()> {
+            if self.pidfds.contains_key(&pid) {
+                self.del_proc_exit(pid);
+            }
             // SAFETY: `SYS_pidfd_open` takes `(pid_t, unsigned int flags)` and returns an owned fd.
             let raw = unsafe {
                 libc::syscall(
@@ -456,17 +484,15 @@ mod imp {
                 crate::sys::close_fd(pfd);
                 return Err(err);
             }
-            self.pidfds.insert(pid, pfd);
+            self.pidfds.insert(pid, (pfd, token));
             self.pidfd_tokens.insert(token, pid);
             Ok(())
         }
 
         /// Remove and close the `pidfd` associated with `pid` (best-effort).
         pub fn del_proc_exit(&mut self, pid: i32) {
-            if let Some(pfd) = self.pidfds.remove(&pid) {
-                if let Some((tok, _)) = self.fd_masks.get(&pfd).copied() {
-                    self.pidfd_tokens.remove(&tok);
-                }
+            if let Some((pfd, tok)) = self.pidfds.remove(&pid) {
+                self.pidfd_tokens.remove(&tok);
                 self.del_read(pfd);
                 crate::sys::close_fd(pfd);
             }
@@ -563,7 +589,7 @@ mod imp {
 
     impl Drop for Reactor {
         fn drop(&mut self) {
-            for (_, pfd) in self.pidfds.drain() {
+            for (_, (pfd, _)) in self.pidfds.drain() {
                 crate::sys::close_fd(pfd);
             }
             if let Some((sfd, _)) = self.sigchld_fd.take() {

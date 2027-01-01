@@ -8,6 +8,7 @@ use super::types::{
 };
 use crate::channel::tls::{TlsClientBundle, TlsServerBundle};
 use crate::channel::transport::{ResolvedEndpoint, TransportListener};
+use crate::deadline_heap::DeadlineHeap;
 use crate::reactor_wake::{CommandReceiver, DrainOutcome, wake_channel};
 use crate::ready_queue::{ReadyQueue, ReadyToken};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
@@ -18,6 +19,19 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const RETRY_PEERS_MS: u64 = 10;
+
+/// Timer category tracked by [`NodeState::deadlines`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum MeshTimerKind {
+    LsaFlush,
+    SpfRecompute,
+    RetryPeers,
+}
+
+#[cfg(test)]
+pub(super) use crate::deadline_heap::duration_to_wait_ms as ceiling_wait_ms;
 
 /// Inbound peer admission policy for a mesh listener.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +98,10 @@ pub(super) struct NodeState {
     pub(super) pending_drops: Vec<u64>,
     pub(super) buffered_reads: ReadyQueue<u64>,
     buffered_batch: Vec<ReadyToken>,
+    pub(super) deadlines: DeadlineHeap<u8, MeshTimerKind>,
+    pub(super) lsa_timer_armed: bool,
+    pub(super) spf_timer_armed: bool,
+    pub(super) retry_timer_armed: bool,
     pub(super) stopping: bool,
 }
 
@@ -221,6 +239,10 @@ impl NodeState {
             pending_drops: Vec::new(),
             buffered_reads: ReadyQueue::new(),
             buffered_batch: Vec::new(),
+            deadlines: DeadlineHeap::new(),
+            lsa_timer_armed: false,
+            spf_timer_armed: false,
+            retry_timer_armed: false,
             stopping: false,
         })
     }
@@ -397,6 +419,7 @@ impl NodeState {
         match conn.role {
             NodeConnRole::ConnectingMesh { peer_id, .. } => {
                 self.pending_dials.remove(&peer_id);
+                self.sync_retry_timer(Instant::now());
             }
             NodeConnRole::Mesh { peer_id, .. } => {
                 self.pending_dials.remove(&peer_id);
@@ -404,8 +427,73 @@ impl NodeState {
                     self.peer_to_conn.remove(&peer_id);
                     self.mark_my_lsa_dirty();
                 }
+                self.sync_retry_timer(Instant::now());
             }
             NodeConnRole::PendingAccept => {}
+        }
+    }
+
+    pub(super) fn sync_retry_timer(&mut self, now: Instant) {
+        let needs_retry = self.desired_peers.iter().any(|(&pid, desired)| {
+            self.should_dial(pid, &desired.target)
+                && !self.peer_to_conn.contains_key(&pid)
+                && !self.pending_dials.contains(&pid)
+        });
+        if needs_retry {
+            if !self.retry_timer_armed {
+                self.deadlines.schedule(
+                    0u8,
+                    MeshTimerKind::RetryPeers,
+                    now + Duration::from_millis(RETRY_PEERS_MS),
+                );
+                self.retry_timer_armed = true;
+            }
+        } else if self.retry_timer_armed {
+            self.deadlines.cancel(0u8, MeshTimerKind::RetryPeers);
+            self.retry_timer_armed = false;
+        }
+    }
+
+    pub(super) fn next_wait_ms(&mut self, now: Instant) -> Option<u64> {
+        if self.buffered_reads.has_ready() {
+            return Some(0);
+        }
+        self.deadlines.next_wait_ms(now)
+    }
+
+    pub(super) fn fire_expired_timers(&mut self, now: Instant) {
+        let expired = self.deadlines.pop_expired(now);
+        if expired.is_empty() {
+            return;
+        }
+        let mut run_ls = false;
+        let mut run_retry = false;
+        for (_, kind) in expired {
+            match kind {
+                MeshTimerKind::LsaFlush => {
+                    self.lsa_timer_armed = false;
+                    run_ls = true;
+                }
+                MeshTimerKind::SpfRecompute => {
+                    self.spf_timer_armed = false;
+                    run_ls = true;
+                }
+                MeshTimerKind::RetryPeers => {
+                    self.retry_timer_armed = false;
+                    run_retry = true;
+                }
+            }
+        }
+        if run_ls {
+            self.flush_ls_updates(false);
+            self.sync_ls_timers();
+        }
+        if run_retry {
+            self.retry_desired_peers();
+            self.drain_pending_drops();
+            self.flush_ls_updates(false);
+            self.sync_ls_timers();
+            self.sync_retry_timer(Instant::now());
         }
     }
 
@@ -466,18 +554,25 @@ impl NodeState {
 
     fn run(mut self, cmd_rx: &mut CommandReceiver<NodeCmd>) {
         let mut evs: Vec<Event> = Vec::with_capacity(256);
-        let mut last_retry = Instant::now();
         let mut wake_registered = true;
         while !self.stopping {
             if self.drain_commands(cmd_rx, false, &mut wake_registered) {
                 break;
             }
-            let wait_ms = if self.buffered_reads.has_ready() || cmd_rx.is_pending() {
-                0
+            self.fire_expired_timers(Instant::now());
+            let deadline_timeout = if cmd_rx.is_pending() {
+                Some(0)
             } else {
-                10
+                self.next_wait_ms(Instant::now())
             };
-            if self.reactor.wait(&mut evs, Some(wait_ms)).is_err() {
+            let wait_ms = if wake_registered {
+                deadline_timeout
+            } else {
+                // Wake fd is deregistered after EOF to avoid hot-spinning; poll
+                // at a bounded interval so future commands and close still progress.
+                Some(deadline_timeout.map_or(50, |ms| ms.min(50)))
+            };
+            if self.reactor.wait(&mut evs, wait_ms).is_err() {
                 break;
             }
             for ev in &evs {
@@ -499,12 +594,7 @@ impl NodeState {
             self.drain_buffered_reads();
             self.drain_pending_drops();
             self.flush_ls_updates(false);
-            if last_retry.elapsed() >= Duration::from_millis(10) {
-                last_retry = Instant::now();
-                self.retry_desired_peers();
-                self.drain_pending_drops();
-                self.flush_ls_updates(false);
-            }
+            self.fire_expired_timers(Instant::now());
         }
         if wake_registered && let Some(fd) = cmd_rx.read_fd() {
             self.reactor.del_read(fd);
@@ -620,24 +710,30 @@ pub(super) fn spawn_node_instance_with_options(
             };
             state.run(&mut cmd_rx);
         });
-    if let Err(err) = spawn_res {
-        cmd_sender.close_write_fd();
-        return Err(err);
-    }
+    let join_handle = match spawn_res {
+        Ok(handle) => handle,
+        Err(err) => {
+            cmd_sender.close_write_fd();
+            return Err(err);
+        }
+    };
 
     match ready_rx.recv() {
         Ok(Ok(bound_addr)) => Ok(Arc::new(NodeHandle::new(
             cmd_sender,
             events,
+            join_handle,
             bound_addr,
             has_tls_client,
         ))),
         Ok(Err(err)) => {
             cmd_sender.close_write_fd();
+            join_handle.join().ok();
             Err(err)
         }
         Err(_) => {
             cmd_sender.close_write_fd();
+            join_handle.join().ok();
             Err(io::Error::other("mesh node thread exited during startup"))
         }
     }

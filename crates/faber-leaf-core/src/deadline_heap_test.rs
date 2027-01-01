@@ -243,3 +243,45 @@ fn reschedule_storm_and_repeated_cancel_storage_bounds() {
          before_peek_heap_len={steady_before_peek} next_deadline_stale_pops={steady_pops_performed}"
     );
 }
+
+#[test]
+fn duration_to_wait_ms_rounding_and_saturation() {
+    assert_eq!(duration_to_wait_ms(Duration::ZERO), 0);
+    assert_eq!(duration_to_wait_ms(Duration::from_nanos(1)), 1);
+    assert_eq!(duration_to_wait_ms(Duration::from_millis(5)), 5);
+    assert_eq!(
+        duration_to_wait_ms(Duration::from_millis(5) + Duration::from_nanos(1)),
+        6
+    );
+    assert_eq!(
+        duration_to_wait_ms(Duration::from_secs(1) + Duration::from_nanos(999_999_999)),
+        2_000
+    );
+    assert_eq!(
+        duration_to_wait_ms(Duration::from_millis(u64::MAX)),
+        u64::MAX
+    );
+    assert_eq!(duration_to_wait_ms(Duration::MAX), u64::MAX);
+}
+
+#[test]
+fn next_wait_ms_handles_empty_expired_and_sub_ms_deadlines() {
+    let base = Instant::now();
+    let mut heap = DeadlineHeap::new();
+
+    assert_eq!(heap.next_wait_ms(base), None);
+
+    let key = DomainKey::new(1, 0);
+    heap.schedule(key, DomainKind::Reap, base + Duration::from_millis(5));
+    assert_eq!(heap.next_wait_ms(base + Duration::from_millis(10)), Some(0));
+    assert_eq!(heap.next_wait_ms(base + Duration::from_millis(5)), Some(0));
+    assert_eq!(heap.next_wait_ms(base), Some(5));
+
+    heap.schedule(
+        key,
+        DomainKind::Reap,
+        base + Duration::from_millis(5) + Duration::from_nanos(1),
+    );
+    assert_eq!(heap.next_wait_ms(base), Some(6));
+    assert_eq!(heap.next_wait_ms(base + Duration::from_millis(5)), Some(1));
+}

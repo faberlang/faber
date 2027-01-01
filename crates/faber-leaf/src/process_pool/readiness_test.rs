@@ -1,29 +1,32 @@
 use super::*;
+use crate::reactor_wake::{CommandSender, wake_channel};
 use crate::readiness::{
     ReadyEvent, SourceId, SubscriptionLease, WaitSet, WaitStatus, WakeReason, WakeSignal,
 };
 use crate::{Arg, TEST_LOCK, process, serve};
-use faber_channel_wire::sys::{make_wake_pipe, trigger_wake};
 use std::sync::{Arc, Condvar, Mutex};
 
 const POOL_SOURCE: SourceId = SourceId(401);
 
 struct EngineHarness {
     engine: PoolEngine,
-    wake_rx: RawFd,
-    wake_tx: RawFd,
+    cmd_sender: CommandSender<PoolCmd>,
+    cmd_rx: CommandReceiver<PoolCmd>,
+    wake_registered: bool,
     events: Arc<(Mutex<EventQueue>, Condvar)>,
 }
 
 impl EngineHarness {
     fn new() -> Self {
-        let (wake_rx, wake_tx) = make_wake_pipe().unwrap();
+        let (cmd_sender, cmd_rx) = wake_channel::<PoolCmd>().unwrap();
+        let wake_rx = cmd_rx.read_fd().unwrap();
         let events = Arc::new((Mutex::new(EventQueue::new()), Condvar::new()));
         let engine = PoolEngine::new(wake_rx, Arc::clone(&events)).unwrap();
         Self {
             engine,
-            wake_rx,
-            wake_tx,
+            cmd_sender,
+            cmd_rx,
+            wake_registered: true,
             events,
         }
     }
@@ -90,10 +93,11 @@ impl EngineHarness {
         {
             return;
         }
+        let mut saw_wake = false;
         let mut saw_sigchld = false;
         for ev in &os_events {
             if ev.token == TOKEN_WAKE {
-                drain_wake(self.wake_rx);
+                saw_wake = true;
                 continue;
             }
             if ev.token == TOKEN_SIGCHLD {
@@ -110,6 +114,18 @@ impl EngineHarness {
                     saw_sigchld = true;
                 }
                 _ => {}
+            }
+        }
+        if saw_wake {
+            let outcome = self.cmd_rx.drain_commands(true, |cmd| {
+                self.engine.handle_cmd(cmd);
+            });
+            if outcome == DrainOutcome::WakePipeClosed
+                && self.wake_registered
+                && let Some(fd) = self.cmd_rx.read_fd()
+            {
+                self.engine.reactor.del_read(fd);
+                self.wake_registered = false;
             }
         }
         if saw_sigchld {
@@ -146,9 +162,14 @@ impl EngineHarness {
 impl Drop for EngineHarness {
     fn drop(&mut self) {
         self.engine.shutdown_all(true);
-        trigger_wake(self.wake_tx);
-        close_fd(self.wake_rx);
-        close_fd(self.wake_tx);
+        if self.wake_registered
+            && let Some(fd) = self.cmd_rx.read_fd()
+        {
+            self.engine.reactor.del_read(fd);
+            self.wake_registered = false;
+        }
+        self.cmd_rx.close_read_fd();
+        self.cmd_sender.close_write_fd();
     }
 }
 

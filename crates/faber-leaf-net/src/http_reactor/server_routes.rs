@@ -4,6 +4,7 @@ use crate::error::LeafError;
 use crate::value::{Arg, Reply};
 
 /// Exact route names served by the sharded HTTP/SSE/WebSocket server reactor.
+#[cfg(not(unix))]
 pub(crate) const SERVER_ROUTES: &[&str] = &[
     "http:server_bind",
     "http:server_next_events",

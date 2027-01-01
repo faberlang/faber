@@ -323,10 +323,10 @@ mod unix_engine {
                 if cmd_rx.is_pending() {
                     continue;
                 }
-                let timeout_ms = self.timers.next_deadline().map(|dl| {
-                    let dur = dl.saturating_duration_since(Instant::now());
-                    u64::try_from(dur.as_millis()).unwrap_or(u64::MAX).max(1)
-                });
+                let timeout_ms = self
+                    .timers
+                    .next_deadline()
+                    .map(|dl| super::super::deadline_wait_ms(dl, Instant::now()));
                 if self.reactor.wait(&mut events, timeout_ms).is_err() {
                     continue;
                 }

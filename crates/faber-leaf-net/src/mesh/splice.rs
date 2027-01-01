@@ -102,6 +102,7 @@ impl NodeState {
             c.init_parity(self.my_id, peer_id);
         }
         self.peer_to_conn.insert(peer_id, cid);
+        self.sync_retry_timer(std::time::Instant::now());
         self.send_hello_mesh(cid);
         self.on_mesh_link_up(cid);
     }
@@ -126,6 +127,7 @@ impl NodeState {
             c.lsa_endpoints = val.get_i64("lsa_endpoints") == Some(1);
         }
         self.peer_to_conn.insert(peer_id, cid);
+        self.sync_retry_timer(std::time::Instant::now());
         self.on_mesh_link_up(cid);
     }
 

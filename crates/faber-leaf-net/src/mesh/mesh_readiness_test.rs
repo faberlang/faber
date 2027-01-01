@@ -628,3 +628,167 @@ fn mesh_filtered_readiness_mixed_two_hop_partial_credit_and_stale() {
     let _ = h1;
     reset_handles();
 }
+
+#[cfg(unix)]
+#[test]
+fn server_only_prefix_drain_large_backlog_preserves_fifo_credits_and_count() {
+    use super::types::{NodeCmd, NodeHandle};
+    use crate::reactor_wake::{DrainOutcome, wake_channel};
+
+    let (cmd_sender, mut cmd_rx) = wake_channel::<NodeCmd>().unwrap();
+    let events = Arc::new((Mutex::new(NodeEventQueue::default()), Condvar::new()));
+    let worker = std::thread::spawn(|| {});
+    let handle = NodeHandle::new(
+        cmd_sender,
+        Arc::clone(&events),
+        worker,
+        String::new(),
+        false,
+    );
+
+    // Enqueue 2,000 non-server items with credit; ServerOnly must stay unready in O(1).
+    for i in 0..2000i64 {
+        push_node_event_with_credit(
+            &events,
+            Value::Map(vec![
+                ("kind".to_owned(), Value::Str("item".to_owned())),
+                ("seq".to_owned(), Value::Int(i)),
+            ]),
+            Some((10, 1)),
+        );
+    }
+    {
+        let guard = events.0.lock().unwrap();
+        assert_eq!(guard.server_event_count(), 0);
+        assert!(!guard.is_ready(MeshReadinessFilter::ServerOnly));
+        assert!(guard.is_ready(MeshReadinessFilter::General));
+    }
+    assert!(handle.next_events_filtered(0, 8, true).is_empty());
+
+    // Interleave 3 server events with 501 more non-server items.
+    push_node_event_with_credit(
+        &events,
+        Value::Map(vec![
+            ("kind".to_owned(), Value::Str("request".to_owned())),
+            ("in_id".to_owned(), Value::Int(1)),
+        ]),
+        None,
+    );
+    for i in 2000..2250i64 {
+        push_node_event_with_credit(
+            &events,
+            Value::Map(vec![
+                ("kind".to_owned(), Value::Str("reply".to_owned())),
+                ("seq".to_owned(), Value::Int(i)),
+            ]),
+            Some((20, 2)),
+        );
+    }
+    push_node_event_with_credit(
+        &events,
+        Value::Map(vec![
+            ("kind".to_owned(), Value::Str("request".to_owned())),
+            ("in_id".to_owned(), Value::Int(2)),
+        ]),
+        None,
+    );
+    for i in 2250..2500i64 {
+        push_node_event_with_credit(
+            &events,
+            Value::Map(vec![
+                ("kind".to_owned(), Value::Str("item".to_owned())),
+                ("seq".to_owned(), Value::Int(i)),
+            ]),
+            Some((30, 3)),
+        );
+    }
+    push_node_event_with_credit(
+        &events,
+        Value::Map(vec![
+            ("kind".to_owned(), Value::Str("inbound_send".to_owned())),
+            ("in_id".to_owned(), Value::Int(3)),
+        ]),
+        None,
+    );
+    push_node_event_with_credit(
+        &events,
+        Value::Map(vec![
+            ("kind".to_owned(), Value::Str("reply".to_owned())),
+            ("seq".to_owned(), Value::Int(2500)),
+        ]),
+        Some((40, 4)),
+    );
+
+    assert_eq!(events.0.lock().unwrap().server_event_count(), 3);
+    assert!(
+        events
+            .0
+            .lock()
+            .unwrap()
+            .is_ready(MeshReadinessFilter::ServerOnly)
+    );
+
+    // Partial server_only drain pops only in_id=1, leaving exact count and suffix.
+    let first = handle.next_events_filtered(0, 1, true);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].get_str("kind"), Some("request"));
+    assert_eq!(first[0].get_i64("in_id"), Some(1));
+    assert_eq!(events.0.lock().unwrap().server_event_count(), 2);
+
+    // Cancel in_id=2 via retain_items and confirm server_event_count decrements accurately.
+    events.0.lock().unwrap().retain_items(|ev| {
+        !(ev.value.get_str("kind") == Some("request") && ev.value.get_i64("in_id") == Some(2))
+    });
+    assert_eq!(events.0.lock().unwrap().server_event_count(), 1);
+
+    // Drain remaining server events; must yield only in_id=3 and zero GrantCredit commands.
+    let rest_srv = handle.next_events_filtered(0, 8, true);
+    assert_eq!(rest_srv.len(), 1);
+    assert_eq!(rest_srv[0].get_str("kind"), Some("inbound_send"));
+    assert_eq!(rest_srv[0].get_i64("in_id"), Some(3));
+    {
+        let guard = events.0.lock().unwrap();
+        assert_eq!(guard.server_event_count(), 0);
+        assert!(!guard.is_ready(MeshReadinessFilter::ServerOnly));
+    }
+
+    let mut grants_after_srv = Vec::new();
+    let _outcome = cmd_rx.drain_commands(false, |cmd| {
+        if let NodeCmd::GrantCredit { grants } = cmd {
+            grants_after_srv.extend(grants);
+        }
+    });
+    assert!(
+        grants_after_srv.is_empty(),
+        "server_only drain must not grant non-server credits"
+    );
+
+    // General drain returns all 2,501 non-server events in exact FIFO order and all credits.
+    let all_client = handle.next_events_filtered(0, 4000, false);
+    assert_eq!(all_client.len(), 2501);
+    for (idx, ev) in all_client.iter().enumerate() {
+        assert_eq!(ev.get_i64("seq"), Some(i64::try_from(idx).unwrap()));
+    }
+    let mut grants_after_gen = Vec::new();
+    let outcome = cmd_rx.drain_commands(false, |cmd| {
+        if let NodeCmd::GrantCredit { grants } = cmd {
+            grants_after_gen.extend(grants);
+        }
+    });
+    assert_ne!(outcome, DrainOutcome::Closed);
+    let total_credit: u64 = grants_after_gen.iter().map(|&(_, c)| u64::from(c)).sum();
+    assert_eq!(total_credit, 2000 + 250 * 2 + 250 * 3 + 4);
+
+    // Verify events_handle helper stays consistent after empty queue.
+    assert_eq!(
+        handle
+            .events_handle()
+            .0
+            .lock()
+            .unwrap()
+            .server_event_count(),
+        0
+    );
+    handle.stop();
+    cmd_rx.close_read_fd();
+}

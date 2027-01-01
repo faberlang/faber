@@ -143,11 +143,16 @@ fn nonblocking_drain(source: QueueSource, max_events: i64) -> Result<Reply, Leaf
     }
 }
 
+fn is_earlier_deadline(prev: Option<Instant>, next: Option<Instant>) -> bool {
+    matches!((prev, next), (None, Some(_))) || matches!((prev, next), (Some(p), Some(n)) if n < p)
+}
+
 fn is_empty_list(reply: &Reply) -> bool {
     matches!(reply, Reply::List(items) if items.is_empty())
 }
 
 /// Snapshot of driver occupancy and completion counters.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WaitDriverStats {
     pub worker_threads: usize,
@@ -167,6 +172,7 @@ pub(crate) struct WaitDriverStats {
 #[derive(Default)]
 struct DriverMetrics {
     worker_threads: AtomicUsize,
+    #[cfg(test)]
     total_submitted: AtomicU64,
     total_registered: AtomicU64,
     active_registrations: AtomicUsize,
@@ -181,6 +187,7 @@ struct DriverMetrics {
 }
 
 impl DriverMetrics {
+    #[cfg(test)]
     fn snapshot(&self) -> WaitDriverStats {
         WaitDriverStats {
             worker_threads: self.worker_threads.load(Ordering::Acquire),
@@ -373,6 +380,7 @@ impl WaitDriver {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn stats(&self) -> WaitDriverStats {
         self.shared.metrics.snapshot()
     }
@@ -715,11 +723,7 @@ fn complete_or_arm(
                         || entry.flags.saw_closed.load(Ordering::Acquire);
                     let notifier = entry.notifier.clone();
                     state.entries.insert(entry_id, entry);
-                    let wake_control = matches!((prev_earliest, new_deadline), (None, Some(_)))
-                        || matches!(
-                            (prev_earliest, new_deadline),
-                            (Some(prev), Some(next)) if next < prev
-                        );
+                    let wake_control = is_earlier_deadline(prev_earliest, new_deadline);
                     (wake_control, needs_renotify.then_some(notifier))
                 };
                 if let Some(notifier) = renotify {
@@ -740,18 +744,25 @@ fn complete_or_arm(
                         finish_cancelled(shared, entry);
                         return;
                     }
-                    let mut state = shared.lock_state();
-                    if state.shutdown {
-                        drop(state);
-                        finish_cancelled(shared, entry);
-                        return;
-                    }
-                    if let Some(deadline) = entry.deadline {
-                        state.deadlines.insert((deadline, entry_id), ());
-                    }
-                    state.entries.insert(entry_id, entry);
-                    drop(state);
+                    let wake_control = {
+                        let mut state = shared.lock_state();
+                        if state.shutdown {
+                            drop(state);
+                            finish_cancelled(shared, entry);
+                            return;
+                        }
+                        let prev_earliest = state.earliest_deadline();
+                        let new_deadline = entry.deadline;
+                        if let Some(deadline) = new_deadline {
+                            state.deadlines.insert((deadline, entry_id), ());
+                        }
+                        state.entries.insert(entry_id, entry);
+                        is_earlier_deadline(prev_earliest, new_deadline)
+                    };
                     notify_best_effort(&notifier);
+                    if wake_control {
+                        notify_best_effort(&shared.control_notifier);
+                    }
                     return;
                 }
             }

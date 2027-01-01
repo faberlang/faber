@@ -236,7 +236,26 @@ mod unix_pool {
                 };
             }
             let take = guard.events.len().min(limit);
-            guard.events.drain(..take).collect()
+            let out = guard.events.drain(..take).collect();
+            if guard.events.is_empty() && guard.events.capacity() > 4096 {
+                guard.events.shrink_to(1024);
+            }
+            out
+        }
+
+        #[cfg(test)]
+        pub(crate) fn push_events_for_test(&self, events: &mut Vec<ClientEvent>) {
+            push_client_events(&self.events, events);
+        }
+
+        #[cfg(test)]
+        pub(crate) fn event_queue_capacity(&self) -> usize {
+            let (lock, _) = &*self.events;
+            let guard = match lock.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.events.capacity()
         }
 
         /// Register a readiness subscription on the client pool event queue under its lock.

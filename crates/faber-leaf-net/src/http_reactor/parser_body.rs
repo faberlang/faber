@@ -106,6 +106,7 @@ impl HttpBodyDecoder {
     ///
     /// Returns `Ok(Some(leftover_offset))` when body decoding finishes, or `Ok(None)` when
     /// more transport bytes are required.
+    #[cfg(test)]
     pub(crate) fn push_and_collect(
         &mut self,
         input: &[u8],

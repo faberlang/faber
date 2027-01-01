@@ -78,11 +78,13 @@ impl<T> Slab<T> {
     }
 
     /// Number of currently occupied entries.
+    #[cfg(test)]
     pub(crate) const fn len(&self) -> usize {
         self.len
     }
 
     /// Whether the slab contains zero live entries.
+    #[cfg(test)]
     pub(crate) const fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -234,6 +236,7 @@ impl ByteQueue {
     }
 
     /// Current underlying vector allocation capacity.
+    #[cfg(test)]
     pub(crate) const fn capacity(&self) -> usize {
         self.buf.capacity()
     }

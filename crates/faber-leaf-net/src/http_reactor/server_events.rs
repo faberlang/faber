@@ -284,11 +284,11 @@ pub(crate) fn push_events(inbox: &SharedInbox, events: &mut Vec<ServerEvent>) {
     guard.events.extend(events.drain(..));
     guard.hub.collect_key(&(), &mut batch);
     drop(guard);
-    cv.notify_one();
+    cv.notify_all();
     batch.flush();
 }
 
-/// Mark the inbox closed so blocked `next_events` / `accept_blocking` waiters wake up.
+/// Mark the inbox closed so blocked `next_events` waiters wake up.
 pub(crate) fn close_inbox(inbox: &SharedInbox) {
     let mut batch = WakeBatch::new();
     let (lock, cv) = &**inbox;

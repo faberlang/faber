@@ -57,6 +57,7 @@ pub(crate) fn encode_binary(out: &mut Vec<u8>, role: Role, data: &[u8]) -> Resul
 }
 
 /// Encode a Ping control frame into `out`.
+#[cfg(test)]
 pub(crate) fn encode_ping(out: &mut Vec<u8>, role: Role, data: &[u8]) -> Result<(), WsError> {
     encode_frame(out, role, 9, data, true)
 }

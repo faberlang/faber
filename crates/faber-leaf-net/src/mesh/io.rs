@@ -189,9 +189,11 @@ impl NodeState {
             if has_next {
                 self.dial_peer_from(peer_id, next_idx);
             }
+            self.sync_retry_timer(std::time::Instant::now());
             return;
         }
         self.activate_dialed_stream(peer_id, conn.raw.stream);
+        self.sync_retry_timer(std::time::Instant::now());
     }
 
     pub(super) fn retry_desired_peers(&mut self) {
@@ -208,6 +210,7 @@ impl NodeState {
         for pid in to_try {
             self.dial_peer(pid);
         }
+        self.sync_retry_timer(std::time::Instant::now());
     }
 
     pub(super) fn accept_pending(&mut self) {

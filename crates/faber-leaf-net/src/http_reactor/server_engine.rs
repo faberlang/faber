@@ -2,6 +2,8 @@
 //! dedicated bounded-burst acceptor with `EMFILE`/`ENFILE` backoff, and shard spawning.
 
 #[cfg(unix)]
+use super::deadline_wait_ms;
+#[cfg(unix)]
 use super::server_events::{cancel_inbox, rearm_inbox, subscribe_inbox};
 #[cfg(unix)]
 use super::server_shard::{Shard, ShardInit};
@@ -17,7 +19,6 @@ use super::sys::{
 };
 #[cfg(unix)]
 use crate::error::LeafError;
-#[cfg(unix)]
 #[cfg(unix)]
 use crate::reactor_wake::{CommandSender, WakeDrain, drain_wake_fd, signal_wake_fd, wake_channel};
 #[cfg(unix)]
@@ -55,16 +56,10 @@ const LISTENER_TOKEN: u64 = 1;
 const WAKE_TOKEN: u64 = 2;
 
 #[cfg(unix)]
-pub(super) struct ShardHandle {
-    pub cmd: Arc<CommandSender<ShardCmd>>,
-    pub join: Option<JoinHandle<()>>,
-}
-
-#[cfg(unix)]
-impl ShardHandle {
-    pub(super) fn send(&self, cmd: ShardCmd) -> bool {
-        self.cmd.send(cmd).is_accepted()
-    }
+struct ListenerTeardown {
+    acceptor_wake_tx: Option<RawFd>,
+    acceptor_join: Option<JoinHandle<()>>,
+    shard_joins: Vec<JoinHandle<()>>,
 }
 
 #[cfg(unix)]
@@ -72,10 +67,69 @@ pub(super) struct ListenerEntry {
     pub port: u16,
     pub stats: Arc<ServerStats>,
     pub inbox: SharedInbox,
-    pub shards: Vec<ShardHandle>,
+    pub shards: Vec<Arc<CommandSender<ShardCmd>>>,
     pub acceptor_stop: Arc<AtomicBool>,
-    pub acceptor_wake_tx: RawFd,
-    pub acceptor_join: Option<JoinHandle<()>>,
+    teardown: Mutex<ListenerTeardown>,
+}
+
+#[cfg(unix)]
+impl ListenerEntry {
+    fn shutdown_and_join(&self) {
+        self.acceptor_stop.store(true, Ordering::Release);
+        let mut guard = match self.teardown.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if guard.acceptor_wake_tx.is_none()
+            && guard.acceptor_join.is_none()
+            && guard.shard_joins.is_empty()
+        {
+            return;
+        }
+        if let Some(wake_tx) = guard.acceptor_wake_tx {
+            signal_wake_fd(wake_tx);
+        }
+        for cmd in &self.shards {
+            cmd.begin_shutdown(Some(ShardCmd::Shutdown));
+        }
+        close_inbox(&self.inbox);
+        if let Some(join) = guard.acceptor_join.take() {
+            drop(join.join());
+        }
+        if let Some(wake_tx) = guard.acceptor_wake_tx.take() {
+            close_fd(wake_tx);
+        }
+        for join in guard.shard_joins.drain(..) {
+            drop(join.join());
+        }
+        for cmd in &self.shards {
+            cmd.close_write_fd();
+        }
+        close_inbox(&self.inbox);
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_fully_torn_down(&self) -> bool {
+        let guard = match self.teardown.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.acceptor_wake_tx.is_none()
+            && guard.acceptor_join.is_none()
+            && guard.shard_joins.is_empty()
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(super) fn listener_entry_for_test(id: i64) -> Option<Arc<ListenerEntry>> {
+    with_engine(|eng| eng.listeners.get(&id).cloned())
+}
+
+#[cfg(unix)]
+impl Drop for ListenerEntry {
+    fn drop(&mut self) {
+        self.shutdown_and_join();
+    }
 }
 
 #[cfg(unix)]
@@ -143,13 +197,14 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
         websockets,
     });
     let worker_count = config.workers.max(1);
-    let mut shards = Vec::with_capacity(worker_count);
+    let mut shard_cmds = Vec::with_capacity(worker_count);
+    let mut shard_joins = Vec::with_capacity(worker_count);
     let mut dispatch = Vec::with_capacity(worker_count);
     for shard_idx in 0..worker_count {
         let (cmd_sender, cmd_rx) = match wake_channel::<ShardCmd>() {
             Ok(pair) => pair,
             Err(err) => {
-                shutdown_shards(shards);
+                shutdown_shards(&shard_cmds, &mut shard_joins);
                 close_fd(listener_fd);
                 return Err(LeafError::from_io(ROUTE, "", &err));
             }
@@ -184,7 +239,7 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
             Ok(h) => h,
             Err(err) => {
                 cmd_sender.close_write_fd();
-                shutdown_shards(shards);
+                shutdown_shards(&shard_cmds, &mut shard_joins);
                 close_fd(listener_fd);
                 return Err(LeafError::from_io(ROUTE, "", &err));
             }
@@ -194,29 +249,27 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
             Ok(Err(err)) => {
                 drop(join.join());
                 cmd_sender.close_write_fd();
-                shutdown_shards(shards);
+                shutdown_shards(&shard_cmds, &mut shard_joins);
                 close_fd(listener_fd);
                 return Err(LeafError::from_io(ROUTE, "", &err));
             }
             Err(_) => {
                 drop(join.join());
                 cmd_sender.close_write_fd();
-                shutdown_shards(shards);
+                shutdown_shards(&shard_cmds, &mut shard_joins);
                 close_fd(listener_fd);
                 return Err(LeafError::unavailable(ROUTE, "shard failed to initialize"));
             }
         }
         dispatch.push(Arc::clone(&cmd_sender));
-        shards.push(ShardHandle {
-            cmd: cmd_sender,
-            join: Some(join),
-        });
+        shard_cmds.push(cmd_sender);
+        shard_joins.push(join);
     }
 
     let (acc_wake_rx, acc_wake_tx) = match make_wake_pipe() {
         Ok(pair) => pair,
         Err(err) => {
-            shutdown_shards(shards);
+            shutdown_shards(&shard_cmds, &mut shard_joins);
             close_fd(listener_fd);
             return Err(LeafError::from_io(ROUTE, "", &err));
         }
@@ -241,7 +294,7 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
         Err(err) => {
             close_fd(acc_wake_rx);
             close_fd(acc_wake_tx);
-            shutdown_shards(shards);
+            shutdown_shards(&shard_cmds, &mut shard_joins);
             close_fd(listener_fd);
             return Err(LeafError::from_io(ROUTE, "", &err));
         }
@@ -251,10 +304,13 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
         port: local_addr.port(),
         stats,
         inbox,
-        shards,
+        shards: shard_cmds,
         acceptor_stop,
-        acceptor_wake_tx: acc_wake_tx,
-        acceptor_join: Some(acceptor_join),
+        teardown: Mutex::new(ListenerTeardown {
+            acceptor_wake_tx: Some(acc_wake_tx),
+            acceptor_join: Some(acceptor_join),
+            shard_joins,
+        }),
     });
     with_engine(|eng| {
         eng.listeners.insert(handle_id, entry);
@@ -290,10 +346,7 @@ fn run_acceptor(
     let mut paused_until: Option<Instant> = None;
 
     while !stop.load(Ordering::Acquire) {
-        let timeout_ms = paused_until.map(|deadline| {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            u64::try_from(rem.as_millis()).unwrap_or(0)
-        });
+        let timeout_ms = paused_until.map(|deadline| deadline_wait_ms(deadline, Instant::now()));
         if reactor.wait(&mut events, timeout_ms).is_err() {
             break;
         }
@@ -379,43 +432,21 @@ fn run_acceptor(
 }
 
 #[cfg(unix)]
-fn shutdown_shards(shards: Vec<ShardHandle>) {
-    for shard in &shards {
-        shard.cmd.begin_shutdown(Some(ShardCmd::Shutdown));
+fn shutdown_shards(cmds: &[Arc<CommandSender<ShardCmd>>], joins: &mut Vec<JoinHandle<()>>) {
+    for cmd in cmds {
+        cmd.begin_shutdown(Some(ShardCmd::Shutdown));
     }
-    for mut shard in shards {
-        if let Some(join) = shard.join.take() {
-            drop(join.join());
-        }
-        shard.cmd.close_write_fd();
-    }
-}
-
-#[cfg(unix)]
-fn shutdown_entry(mut entry: ListenerEntry) {
-    entry.acceptor_stop.store(true, Ordering::Release);
-    signal_wake_fd(entry.acceptor_wake_tx);
-    if let Some(join) = entry.acceptor_join.take() {
+    for join in joins.drain(..) {
         drop(join.join());
     }
-    close_fd(entry.acceptor_wake_tx);
-    shutdown_shards(entry.shards);
-    close_inbox(&entry.inbox);
+    for cmd in cmds {
+        cmd.close_write_fd();
+    }
 }
 
 #[cfg(unix)]
-fn stop_arc(arc: Arc<ListenerEntry>) {
-    match Arc::try_unwrap(arc) {
-        Ok(owned) => shutdown_entry(owned),
-        Err(shared) => {
-            shared.acceptor_stop.store(true, Ordering::Release);
-            signal_wake_fd(shared.acceptor_wake_tx);
-            for shard in &shared.shards {
-                shard.cmd.begin_shutdown(Some(ShardCmd::Shutdown));
-            }
-            close_inbox(&shared.inbox);
-        }
-    }
+fn stop_arc(arc: &Arc<ListenerEntry>) {
+    arc.shutdown_and_join();
 }
 
 #[cfg(unix)]
@@ -428,7 +459,7 @@ pub(crate) fn server_stop(id: i64) -> bool {
     let Some(arc) = with_engine(|eng| eng.listeners.remove(&id)) else {
         return false;
     };
-    stop_arc(arc);
+    stop_arc(&arc);
     true
 }
 
@@ -437,7 +468,7 @@ pub(crate) fn reset_server_handles() {
     let entries: Vec<Arc<ListenerEntry>> =
         with_engine(|eng| eng.listeners.drain().map(|(_, v)| v).collect());
     for arc in entries {
-        stop_arc(arc);
+        stop_arc(&arc);
     }
     with_engine(|eng| {
         if let Ok(mut r) = eng.requests.lock() {
@@ -454,9 +485,9 @@ pub(crate) fn reset_server_handles() {
 
 #[cfg(unix)]
 pub(crate) fn server_stats(id: i64) -> Result<crate::value::Reply, LeafError> {
-    let entry = with_engine(|eng| eng.listeners.get(&id).cloned())
+    let stats = with_engine(|eng| eng.listeners.get(&id).map(|entry| Arc::clone(&entry.stats)))
         .ok_or_else(|| LeafError::closed("http:server_stats", "listener closed"))?;
-    Ok(entry.stats.snapshot_reply())
+    Ok(stats.snapshot_reply())
 }
 
 #[cfg(unix)]
@@ -465,26 +496,32 @@ pub(crate) fn subscribe_listener_readiness(
     mode: SubscriptionMode,
     target: WakeTarget,
 ) -> RegisterStatus {
-    let Some(entry) = with_engine(|eng| eng.listeners.get(&id).cloned()) else {
+    let Some(inbox) =
+        with_engine(|eng| eng.listeners.get(&id).map(|entry| Arc::clone(&entry.inbox)))
+    else {
         return RegisterStatus::Closed;
     };
-    subscribe_inbox(&entry.inbox, mode, target)
+    subscribe_inbox(&inbox, mode, target)
 }
 
 #[cfg(unix)]
 pub(crate) fn rearm_listener_readiness(id: i64, lease: SubscriptionLease) -> RearmStatus {
-    let Some(entry) = with_engine(|eng| eng.listeners.get(&id).cloned()) else {
+    let Some(inbox) =
+        with_engine(|eng| eng.listeners.get(&id).map(|entry| Arc::clone(&entry.inbox)))
+    else {
         return RearmStatus::Closed;
     };
-    rearm_inbox(&entry.inbox, lease)
+    rearm_inbox(&inbox, lease)
 }
 
 #[cfg(unix)]
 pub(crate) fn cancel_listener_readiness(id: i64, lease: SubscriptionLease) -> bool {
-    let Some(entry) = with_engine(|eng| eng.listeners.get(&id).cloned()) else {
+    let Some(inbox) =
+        with_engine(|eng| eng.listeners.get(&id).map(|entry| Arc::clone(&entry.inbox)))
+    else {
         return false;
     };
-    cancel_inbox(&entry.inbox, lease)
+    cancel_inbox(&inbox, lease)
 }
 
 #[cfg(unix)]
@@ -493,10 +530,10 @@ pub(crate) fn next_events(
     timeout_ms: u64,
     max_events: usize,
 ) -> Result<Vec<ServerEvent>, LeafError> {
-    let entry = with_engine(|eng| eng.listeners.get(&id).cloned())
+    let inbox = with_engine(|eng| eng.listeners.get(&id).map(|entry| Arc::clone(&entry.inbox)))
         .ok_or_else(|| LeafError::closed("http:server_next_events", "listener closed"))?;
     let limit = max_events.max(1);
-    let (lock, cv) = &*entry.inbox;
+    let (lock, cv) = &*inbox;
     let mut guard = match lock.lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
@@ -527,6 +564,9 @@ pub(crate) fn next_events(
             break;
         };
         out.push(ev);
+    }
+    if guard.events.is_empty() && guard.events.capacity() > 4096 {
+        guard.events.shrink_to(1024);
     }
     Ok(out)
 }

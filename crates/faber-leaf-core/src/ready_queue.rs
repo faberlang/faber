@@ -12,9 +12,6 @@
 //! - Protocol state remains with the owner (stored as `T` or in owner-local tables keyed by
 //!   [`ReadyToken`]).
 
-// Staged internal primitive landing ahead of channel, mesh, HTTP, and pool migrations.
-#![allow(dead_code)]
-
 #[cfg(test)]
 #[path = "ready_queue_test.rs"]
 mod ready_queue_test;

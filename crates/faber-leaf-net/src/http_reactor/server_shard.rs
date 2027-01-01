@@ -2,6 +2,8 @@
 //! fairness quanta, deadlines, outbound backpressure, inbound credit, and in-place WS.
 
 #[cfg(unix)]
+use super::deadline_wait_ms;
+#[cfg(unix)]
 use super::server_shard_io::{
     Conn, ConnState, ShardEnv, StepOutcome, active_ids, cancel_conn_timers, decrement_state_stat,
     drive_read_step, flush_conn, process_buffered,
@@ -152,14 +154,8 @@ impl Shard {
         if self.ready_queue.has_ready() {
             return Some(0);
         }
-        let now = Instant::now();
         let next = self.timers.next_deadline()?;
-        let wait = next.saturating_duration_since(now);
-        if wait.is_zero() {
-            Some(0)
-        } else {
-            Some(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX).max(1))
-        }
+        Some(deadline_wait_ms(next, Instant::now()))
     }
 
     pub(super) fn enqueue_fair(&mut self, key: SlabKey) {

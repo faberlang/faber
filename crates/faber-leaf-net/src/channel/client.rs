@@ -8,9 +8,9 @@ use super::engine::ChannelEngine;
 use super::tls::TlsClientBundle;
 use super::transport::{ResolvedEndpoint, TransportStream, start_nonblocking_tcp_connect};
 use super::types::{
-    CONNECT_RETRY_TIMEOUT_MS, CallWaiter, ClientPeer, ClientStreamMeta, ConnectStage,
-    ConnectingPeer, KIND_CLIENT_PEER, KIND_CONNECTING_PEER, ReadPeer, RetryConnect, SinkEvent,
-    make_token,
+    CONNECT_RETRY_INTERVAL_MS, CONNECT_RETRY_TIMEOUT_MS, CallWaiter, ClientPeer, ClientStreamMeta,
+    ConnectStage, ConnectingPeer, KIND_CLIENT_PEER, KIND_CONNECTING_PEER, ReadPeer, RetryConnect,
+    SinkEvent, make_token,
 };
 use faber_channel_wire::protocol::{
     FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_window_update,
@@ -101,18 +101,21 @@ impl ChannelEngine {
                 ))));
             }
         }
-        let mut remaining = Vec::with_capacity(self.retry_connects.len());
-        for retry in self.retry_connects.drain(..) {
-            if retry.name == name {
+        let retry_ids: Vec<u64> = self
+            .retry_connects
+            .iter()
+            .filter(|(_, r)| r.name == name)
+            .map(|(&id, _)| id)
+            .collect();
+        for retry_id in retry_ids {
+            self.retry_deadlines.cancel(retry_id, ());
+            if let Some(retry) = self.retry_connects.remove(&retry_id) {
                 drop(retry.tx.send(Err(io::Error::new(
                     io::ErrorKind::ConnectionAborted,
                     "connect replaced",
                 ))));
-            } else {
-                remaining.push(retry);
             }
         }
-        self.retry_connects = remaining;
     }
 
     pub(super) fn activate_client_peer(
@@ -169,19 +172,32 @@ impl ChannelEngine {
             self.drop_peer(old_id, false);
         }
         self.cancel_connecting_by_name(&name);
-        self.begin_connect(ConnectSpec {
-            name,
-            endpoint,
-            target,
-            addr_idx: 0,
-            tls,
-            headers,
-            deadline: None,
-            tx,
-        });
+        self.begin_connect(
+            ConnectSpec {
+                name,
+                endpoint,
+                target,
+                addr_idx: 0,
+                tls,
+                headers,
+                deadline: None,
+                tx,
+            },
+            Instant::now(),
+        );
     }
 
-    fn begin_connect(&mut self, mut spec: ConnectSpec) {
+    pub(super) fn schedule_retry_connect(&mut self, retry: RetryConnect, now: Instant) -> u64 {
+        let retry_id = self.next_retry_id;
+        self.next_retry_id = self.next_retry_id.saturating_add(1);
+        let next_attempt =
+            (now + Duration::from_millis(CONNECT_RETRY_INTERVAL_MS)).min(retry.deadline);
+        self.retry_connects.insert(retry_id, retry);
+        self.retry_deadlines.schedule(retry_id, (), next_attempt);
+        retry_id
+    }
+
+    fn begin_connect(&mut self, mut spec: ConnectSpec, now: Instant) {
         loop {
             let attempt = match &spec.target {
                 ResolvedEndpoint::Unix(path) => start_nonblocking_connect(path),
@@ -228,25 +244,28 @@ impl ChannelEngine {
                     return;
                 }
                 Ok(NonBlockingConnect::BacklogFull) => {
-                    let dl = spec.deadline.unwrap_or_else(|| {
-                        Instant::now() + Duration::from_millis(CONNECT_RETRY_TIMEOUT_MS)
-                    });
-                    if Instant::now() >= dl {
+                    let dl = spec
+                        .deadline
+                        .unwrap_or_else(|| now + Duration::from_millis(CONNECT_RETRY_TIMEOUT_MS));
+                    if now >= dl {
                         drop(spec.tx.send(Err(io::Error::new(
                             io::ErrorKind::WouldBlock,
                             "listener accept queue saturated",
                         ))));
                     } else {
-                        self.retry_connects.push(RetryConnect {
-                            name: spec.name,
-                            endpoint: spec.endpoint,
-                            target: spec.target,
-                            addr_idx: spec.addr_idx,
-                            tls: spec.tls,
-                            headers: spec.headers,
-                            deadline: dl,
-                            tx: spec.tx,
-                        });
+                        self.schedule_retry_connect(
+                            RetryConnect {
+                                name: spec.name,
+                                endpoint: spec.endpoint,
+                                target: spec.target,
+                                addr_idx: spec.addr_idx,
+                                tls: spec.tls,
+                                headers: spec.headers,
+                                deadline: dl,
+                                tx: spec.tx,
+                            },
+                            now,
+                        );
                     }
                     return;
                 }
@@ -381,16 +400,19 @@ impl ChannelEngine {
                             .tcp_addrs()
                             .is_some_and(|addrs| pending.addr_idx + 1 < addrs.len())
                         {
-                            self.begin_connect(ConnectSpec {
-                                name: pending.name,
-                                endpoint: pending.endpoint,
-                                target: pending.target,
-                                addr_idx: pending.addr_idx + 1,
-                                tls: pending.tls,
-                                headers: pending.headers,
-                                deadline: None,
-                                tx: pending.tx,
-                            });
+                            self.begin_connect(
+                                ConnectSpec {
+                                    name: pending.name,
+                                    endpoint: pending.endpoint,
+                                    target: pending.target,
+                                    addr_idx: pending.addr_idx + 1,
+                                    tls: pending.tls,
+                                    headers: pending.headers,
+                                    deadline: None,
+                                    tx: pending.tx,
+                                },
+                                Instant::now(),
+                            );
                         } else {
                             drop(pending.tx.send(Err(err)));
                         }
@@ -426,22 +448,32 @@ impl ChannelEngine {
         }
     }
 
-    pub(super) fn poll_retry_connects(&mut self) {
-        if self.retry_connects.is_empty() {
-            return;
-        }
-        let batch = std::mem::take(&mut self.retry_connects);
-        for item in batch {
-            self.begin_connect(ConnectSpec {
-                name: item.name,
-                endpoint: item.endpoint,
-                target: item.target,
-                addr_idx: item.addr_idx,
-                tls: item.tls,
-                headers: item.headers,
-                deadline: Some(item.deadline),
-                tx: item.tx,
-            });
+    pub(super) fn poll_retry_connects(&mut self, now: Instant) {
+        let due = self.retry_deadlines.pop_expired(now);
+        for (retry_id, ()) in due {
+            let Some(item) = self.retry_connects.remove(&retry_id) else {
+                continue;
+            };
+            if now >= item.deadline {
+                drop(item.tx.send(Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "listener accept queue saturated",
+                ))));
+                continue;
+            }
+            self.begin_connect(
+                ConnectSpec {
+                    name: item.name,
+                    endpoint: item.endpoint,
+                    target: item.target,
+                    addr_idx: item.addr_idx,
+                    tls: item.tls,
+                    headers: item.headers,
+                    deadline: Some(item.deadline),
+                    tx: item.tx,
+                },
+                now,
+            );
         }
     }
 

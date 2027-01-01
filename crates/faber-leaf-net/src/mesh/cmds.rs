@@ -32,6 +32,7 @@ impl NodeState {
                     if dial {
                         self.dial_peer(peer_id);
                     }
+                    self.sync_retry_timer(std::time::Instant::now());
                 }
                 drop(tx.send(Ok(true)));
             }
@@ -43,6 +44,7 @@ impl NodeState {
                     self.drop_conn(cid);
                     true
                 });
+                self.sync_retry_timer(std::time::Instant::now());
                 tx.send(existed || dropped).ok();
             }
             NodeCmd::AddRoute { route, tx } => {
@@ -87,7 +89,7 @@ impl NodeState {
             } => self.cmd_call(OutboundReplySink::Event { req_id }, route, payload),
             NodeCmd::CancelCall { req_id, tx } => {
                 let cancelled = self.cancel_call(req_id);
-                drop(tx.send(cancelled));
+                tx.send(cancelled).ok();
             }
             NodeCmd::CallSync { route, payload, tx } => {
                 self.cmd_call(OutboundReplySink::Sync { tx }, route, payload);

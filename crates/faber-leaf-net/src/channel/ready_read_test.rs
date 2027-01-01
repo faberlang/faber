@@ -557,3 +557,137 @@ fn command_wake_helper_handles_reset_and_closed_sender_cleanly() {
     worker.join().unwrap();
     cmd_sender.close_write_fd();
 }
+
+#[cfg(unix)]
+#[test]
+fn idle_engine_waits_indefinitely_and_retry_deadlines_bound_wait() {
+    use super::transport::ResolvedEndpoint;
+    use super::types::RetryConnect;
+
+    let mut t = TestEngine::new();
+    let now = Instant::now();
+
+    // Completely idle engine has zero periodic wakeups.
+    assert_eq!(t.engine.next_wait_ms(now), None);
+
+    let make_retry = |name: &str, path: &str, deadline: Instant| {
+        let (tx, rx) = mpsc::channel();
+        (
+            RetryConnect {
+                name: name.to_owned(),
+                endpoint: format!("unix://{path}"),
+                target: ResolvedEndpoint::Unix(path.to_owned()),
+                addr_idx: 0,
+                tls: None,
+                headers: Vec::new(),
+                deadline,
+                tx,
+            },
+            rx,
+        )
+    };
+
+    // Armed retry schedules min(now + 10ms, deadline) and uses ceiling ms wait.
+    let (r1, rx1) = make_retry(
+        "r1",
+        "/tmp/fch-nonexistent-r1.sock",
+        now + Duration::from_millis(50),
+    );
+    t.engine.schedule_retry_connect(r1, now);
+    assert_eq!(t.engine.next_wait_ms(now), Some(10));
+    assert_eq!(
+        t.engine.next_wait_ms(now + Duration::from_micros(8_500)),
+        Some(2)
+    );
+    assert_eq!(
+        t.engine.next_wait_ms(now + Duration::from_micros(9_500)),
+        Some(1)
+    );
+    assert_eq!(
+        t.engine.next_wait_ms(now + Duration::from_millis(10)),
+        Some(0)
+    );
+
+    // Polling before due time leaves the retry armed.
+    t.engine.poll_retry_connects(now + Duration::from_millis(5));
+    assert!(matches!(rx1.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert_eq!(
+        t.engine.next_wait_ms(now + Duration::from_millis(5)),
+        Some(5)
+    );
+
+    // Cancellation removes both map entry and heap deadline, returning wait to None.
+    t.engine.cancel_connecting_by_name("r1");
+    let err = rx1.try_recv().unwrap().unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionAborted);
+    assert!(t.engine.retry_connects.is_empty());
+    assert!(t.engine.retry_deadlines.is_empty());
+    assert_eq!(t.engine.next_wait_ms(now), None);
+
+    // Deadline shorter than 10ms caps the scheduled wake and expires cleanly.
+    let (r2, rx2) = make_retry(
+        "r2",
+        "/tmp/fch-nonexistent-r2.sock",
+        now + Duration::from_millis(4),
+    );
+    t.engine.schedule_retry_connect(r2, now);
+    assert_eq!(t.engine.next_wait_ms(now), Some(4));
+    t.engine.poll_retry_connects(now + Duration::from_millis(4));
+    let err = rx2.try_recv().unwrap().unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+    assert!(t.engine.retry_connects.is_empty());
+    assert!(t.engine.retry_deadlines.is_empty());
+    assert_eq!(t.engine.next_wait_ms(now), None);
+
+    // Only due retry entries fire while later entries stay scheduled.
+    let (early, rx_early) = make_retry(
+        "early",
+        "/tmp/fch-nonexistent-early.sock",
+        now + Duration::from_millis(100),
+    );
+    let (late, rx_late) = make_retry(
+        "late",
+        "/tmp/fch-nonexistent-late.sock",
+        now + Duration::from_millis(100),
+    );
+    t.engine.schedule_retry_connect(early, now);
+    t.engine
+        .schedule_retry_connect(late, now + Duration::from_millis(5));
+    t.engine
+        .poll_retry_connects(now + Duration::from_millis(10));
+    assert!(rx_early.try_recv().unwrap().is_err());
+    assert!(matches!(rx_late.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert_eq!(
+        t.engine.next_wait_ms(now + Duration::from_millis(10)),
+        Some(5)
+    );
+
+    // Reset clears remaining retries and returns wait to None.
+    t.engine.reset_all();
+    let err = rx_late.try_recv().unwrap().unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionAborted);
+    assert!(t.engine.retry_connects.is_empty());
+    assert!(t.engine.retry_deadlines.is_empty());
+    assert_eq!(t.engine.next_wait_ms(now), None);
+
+    // Ready reads override scheduled retry deadline with immediate poll (Some(0)).
+    let (later, _rx_later) = make_retry(
+        "later",
+        "/tmp/fch-nonexistent-later.sock",
+        now + Duration::from_secs(5),
+    );
+    t.engine.schedule_retry_connect(later, now);
+    assert_eq!(t.engine.next_wait_ms(now), Some(10));
+    let (a, _b) = UnixStream::pair().unwrap();
+    set_nonblocking(a.as_raw_fd()).unwrap();
+    t.engine
+        .activate_client_peer(
+            "ready-peer".to_owned(),
+            "unix:///ready".to_owned(),
+            TransportStream::Unix(a),
+        )
+        .unwrap();
+    let pid = *t.engine.name_to_peer.get("ready-peer").unwrap();
+    t.engine.mark_client_ready(pid);
+    assert_eq!(t.engine.next_wait_ms(now), Some(0));
+}

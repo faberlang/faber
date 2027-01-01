@@ -13,7 +13,21 @@ mod deadline_heap_test;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::hash::Hash;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Convert a remaining duration to a whole-millisecond poller timeout.
+///
+/// Returns `0` when `rem` is zero; otherwise rounds sub-millisecond remainders
+/// up to at least `1` ms, saturating at `u64::MAX`.
+pub const fn duration_to_wait_ms(rem: Duration) -> u64 {
+    if rem.is_zero() {
+        return 0;
+    }
+    let whole_ms = rem.as_secs().saturating_mul(1_000);
+    let [b0, b1, b2, b3] = rem.subsec_nanos().div_ceil(1_000_000).to_le_bytes();
+    let subsec_ms = u64::from_le_bytes([b0, b1, b2, b3, 0, 0, 0, 0]);
+    whole_ms.saturating_add(subsec_ms)
+}
 
 /// Minimum raw heap size before stale-entry compaction runs.
 const COMPACT_FLOOR: usize = 1024;
@@ -126,6 +140,16 @@ where
             self.heap.pop();
         }
         None
+    }
+
+    /// Return the milliseconds to wait until the earliest live deadline from `now`.
+    ///
+    /// Returns `None` when no live timers exist, `Some(0)` when the earliest
+    /// deadline is at or before `now`, and otherwise rounds sub-millisecond
+    /// remainders up to at least `1` ms (saturating at `u64::MAX`).
+    pub fn next_wait_ms(&mut self, now: Instant) -> Option<u64> {
+        self.next_deadline()
+            .map(|dl| duration_to_wait_ms(dl.saturating_duration_since(now)))
     }
 
     /// Pop all live timers whose deadline is `<= now` in deterministic order.
