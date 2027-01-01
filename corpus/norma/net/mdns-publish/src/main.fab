@@ -1,0 +1,98 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fault"
+
+import from "norma:net/mdns"
+
+# mdns-publish: validation and lifecycle boundary for caelum:mdns_publish (mdns.publish / Publication.close).
+fn assert_invalid(fault.IoFault err) → void {
+    mut bool rejected ← false
+
+    match err {
+        case fault.InvalidArgument let ? then rejected ← true
+        default then assert false panic "expected fault.InvalidArgument"
+    }
+
+    assert rejected
+}
+
+fn expect_invalid_publish(string instance, string service_type, signed interface_index, signed port, list<mdns.TxtEntry> txt, signed timeout_ms) → void {
+    mut bool failed ← false
+
+    do {
+        let mdns.Publication ? ← mdns.publish(instance, service_type, interface_index, port, txt, timeout_ms)
+        assert false panic "expected InvalidArgument rejection"
+    }
+    catch err {
+        assert_invalid(err)
+        failed ← true
+    }
+
+    assert failed
+}
+
+fn repeat_byte(list<b8> seed, signed count) → list<b8> {
+    let b8 byte_val ← seed[0]
+    mut list<b8> out ← empty
+
+    for exclusive count {
+        out.append(byte_val)
+    }
+
+    return out
+}
+
+main {
+    let mdns.Publication pub_handle ← mdns.Publication { id ← 0, instance ← "Lab API", service_type ← "_http._tcp", domain ← "local.", interface_index ← 1, port ← 8080 }
+    assert pub_handle.id ≡ 0
+    assert pub_handle.instance ≡ "Lab API"
+    assert pub_handle.service_type ≡ "_http._tcp"
+    assert pub_handle.domain ≡ "local."
+    assert pub_handle.interface_index ≡ 1
+    assert pub_handle.port ≡ 8080
+    pub_handle.close()
+    pub_handle.close()
+
+    let string long_instance ← "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    expect_invalid_publish("", "_http._tcp", 1, 8080, empty, 50)
+    expect_invalid_publish(long_instance, "_http._tcp", 1, 8080, empty, 50)
+    expect_invalid_publish("bad\nname", "_http._tcp", 1, 8080, empty, 50)
+
+    expect_invalid_publish("Svc", "_services._dns-sd._udp", 1, 8080, empty, 50)
+    expect_invalid_publish("Svc", "http._tcp", 1, 8080, empty, 50)
+
+    expect_invalid_publish("Svc", "_http._tcp", 0, 8080, empty, 50)
+    expect_invalid_publish("Svc", "_http._tcp", -1, 8080, empty, 50)
+
+    expect_invalid_publish("Svc", "_http._tcp", 1, 0, empty, 50)
+    expect_invalid_publish("Svc", "_http._tcp", 1, -1, empty, 50)
+    expect_invalid_publish("Svc", "_http._tcp", 1, 65536, empty, 50)
+
+    for from ["", "a=b", "café"] let bad_key {
+        let list<mdns.TxtEntry> bad_txt ← [mdns.TxtEntry { key ← bad_key, value ← empty, has_value ← false, raw ← empty }]
+        expect_invalid_publish("Svc", "_http._tcp", 1, 8080, bad_txt, 50)
+    }
+
+    let list<b8> val_252 ← repeat_byte(|78|, 252)
+    let list<mdns.TxtEntry> over_entry ← [mdns.TxtEntry { key ← "key", value ← val_252, has_value ← true, raw ← empty }]
+    expect_invalid_publish("Svc", "_http._tcp", 1, 8080, over_entry, 50)
+
+    let list<b8> val_247 ← repeat_byte(|61|, 247)
+    let list<b8> val_40 ← repeat_byte(|62|, 40)
+    let list<mdns.TxtEntry> over_total ← [mdns.TxtEntry { key ← "k0", value ← val_247, has_value ← true, raw ← empty }, mdns.TxtEntry { key ← "k1", value ← val_247, has_value ← true, raw ← empty }, mdns.TxtEntry { key ← "k2", value ← val_247, has_value ← true, raw ← empty }, mdns.TxtEntry { key ← "k3", value ← val_247, has_value ← true, raw ← empty }, mdns.TxtEntry { key ← "k4", value ← val_247, has_value ← true, raw ← empty }, mdns.TxtEntry { key ← "tail", value ← val_40, has_value ← true, raw ← empty }]
+    expect_invalid_publish("Svc", "_http._tcp", 1, 8080, over_total, 50)
+
+    expect_invalid_publish("Svc", "_http._tcp", 1, 8080, empty, -5)
+
+    console.out ⇇ "§\n"("mdns-publish-ok")
+}
+
++++ text stdout
+mdns-publish-ok

@@ -68,6 +68,20 @@ class Browser {
 }
 
 @ public
+class Publication {
+    mut signed id = 0
+    mut string instance = ""
+    mut string service_type = ""
+    mut string domain = ""
+    mut signed interface_index = 0
+    mut signed port = 0
+
+    fn close() → void {
+        return call 'faber:tcp/mdns_close' (self.id) ↦ void
+    }
+}
+
+@ public
 fn resolve_host(string host, signed interface_index, signed timeout_ms coalesce 1000) → list<HostAddress> ⇥ fault.IoFault {
     let value raw ↤ call 'faber:tcp/mdns_host' ([host ↦ value, interface_index ↦ value, timeout_ms ↦ value])
     return parse_host_addresses(raw)
@@ -83,6 +97,12 @@ fn browse(string service_type, signed interface_index) → Browser ⇥ fault.IoF
 fn resolve_service(string instance, string service_type, signed interface_index, signed timeout_ms coalesce 1000) → ResolvedService ⇥ fault.IoFault {
     let value raw ↤ call 'faber:tcp/mdns_resolve' ([instance ↦ value, service_type ↦ value, interface_index ↦ value, timeout_ms ↦ value])
     return parse_resolved_service(raw)
+}
+
+@ public
+fn publish(string instance, string service_type, signed interface_index, signed port, list<TxtEntry> txt coalesce empty, signed timeout_ms coalesce 5000) → Publication ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:tcp/mdns_publish' ([instance ↦ value, service_type ↦ value, interface_index ↦ value, port ↦ value, txt_entries_to_value(txt), timeout_ms ↦ value])
+    return parse_publication(raw)
 }
 
 fn browser_next(Browser browser, signed timeout_ms) → BrowseEvent ⇥ fault.IoFault {
@@ -172,6 +192,25 @@ fn parse_txt_entries(value ∪ none raw) → list<TxtEntry> {
 fn parse_resolved_service(value raw) → ResolvedService {
     let map<string, value> f ↤ raw ⊥ empty
     return ResolvedService { instance ← map_str(f, "instance"), service_type ← map_str(f, "service_type"), domain ← map_str(f, "domain"), interface_index ← map_int(f, "interface_index"), host ← map_str(f, "host"), port ← map_int(f, "port"), txt ← parse_txt_entries(f.get("txt")) }
+}
+
+fn txt_entries_to_value(list<TxtEntry> entries) → value {
+    mut list<value> out ← empty
+
+    for from entries let entry {
+        mut map<string, value> doc ← empty
+        doc["key"] ↤ entry.key
+        doc["value"] ↤ entry.value
+        doc["has_value"] ↤ entry.has_value
+        out.append(doc ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn parse_publication(value raw) → Publication {
+    let map<string, value> f ↤ raw ⊥ empty
+    return Publication { id ← map_int(f, "id"), instance ← map_str(f, "instance"), service_type ← map_str(f, "service_type"), domain ← map_str(f, "domain"), interface_index ← map_int(f, "interface_index"), port ← map_int(f, "port") }
 }
 
 +++ faber test
@@ -413,5 +452,123 @@ describe "mdns service browsing and resolution" {
         assert saw_closed
         browser.close()
         browser.close()
+    }
+}
+
+describe "mdns service publication" {
+    test "constructs Publication record and Publication.close is idempotent" {
+        let Publication pub_handle ← Publication { id ← 0, instance ← "Lab API", service_type ← "_http._tcp", domain ← "local.", interface_index ← 4, port ← 8080 }
+        assert pub_handle.id ≡ 0
+        assert pub_handle.instance ≡ "Lab API"
+        assert pub_handle.service_type ≡ "_http._tcp"
+        assert pub_handle.domain ≡ "local."
+        assert pub_handle.interface_index ≡ 4
+        assert pub_handle.port ≡ 8080
+        pub_handle.close()
+        pub_handle.close()
+    }
+
+    test "rejects invalid instance, service_type, interface, port, txt, and timeout via IoFault" {
+        let string long_instance ← "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+        for from ["", long_instance, "bad\nname"] let bad_inst {
+            mut bool rejected ← false
+
+            do {
+                let Publication ? ← publish(bad_inst, "_http._tcp", 1, 8080)
+                assert false panic "expected InvalidArgument"
+            }
+            catch err {
+                match err {
+                    case fault.InvalidArgument let ? then rejected ← true
+                    default then assert false panic "expected fault.InvalidArgument"
+                }
+            }
+
+            assert rejected
+        }
+
+        for from ["_services._dns-sd._udp", "http._tcp", "_http._sctp"] let bad_svc {
+            mut bool rejected ← false
+
+            do {
+                let Publication ? ← publish("Svc", bad_svc, 1, 8080)
+                assert false panic "expected InvalidArgument"
+            }
+            catch err {
+                match err {
+                    case fault.InvalidArgument let ? then rejected ← true
+                    default then assert false panic "expected fault.InvalidArgument"
+                }
+            }
+
+            assert rejected
+        }
+
+        for from [0, -1] let bad_iface {
+            mut bool rejected ← false
+
+            do {
+                let Publication ? ← publish("Svc", "_http._tcp", bad_iface, 8080)
+                assert false panic "expected InvalidArgument"
+            }
+            catch err {
+                match err {
+                    case fault.InvalidArgument let ? then rejected ← true
+                    default then assert false panic "expected fault.InvalidArgument"
+                }
+            }
+
+            assert rejected
+        }
+
+        for from [0, -1, 65536] let bad_port {
+            mut bool rejected ← false
+
+            do {
+                let Publication ? ← publish("Svc", "_http._tcp", 1, bad_port)
+                assert false panic "expected InvalidArgument"
+            }
+            catch err {
+                match err {
+                    case fault.InvalidArgument let ? then rejected ← true
+                    default then assert false panic "expected fault.InvalidArgument"
+                }
+            }
+
+            assert rejected
+        }
+
+        for from ["", "a=b", "café"] let bad_key {
+            mut bool rejected ← false
+
+            do {
+                let Publication ? ← publish("Svc", "_http._tcp", 1, 8080, [TxtEntry { key ← bad_key, value ← empty, has_value ← false, raw ← empty }])
+                assert false panic "expected InvalidArgument"
+            }
+            catch err {
+                match err {
+                    case fault.InvalidArgument let ? then rejected ← true
+                    default then assert false panic "expected fault.InvalidArgument"
+                }
+            }
+
+            assert rejected
+        }
+
+        mut bool bad_timeout ← false
+
+        do {
+            let Publication ? ← publish("Svc", "_http._tcp", 1, 8080, empty, -5)
+            assert false panic "expected InvalidArgument"
+        }
+        catch err {
+            match err {
+                case fault.InvalidArgument let ? then bad_timeout ← true
+                default then assert false panic "expected fault.InvalidArgument"
+            }
+        }
+
+        assert bad_timeout
     }
 }

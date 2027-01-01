@@ -155,6 +155,7 @@ pub(crate) const ROUTES: &[&str] = &[
     "caelum:mdns_next",
     "caelum:mdns_close",
     "caelum:mdns_resolve",
+    "caelum:mdns_publish",
 ];
 
 /// Whether `route` is an exact, case-sensitive registered TCP name; opens no socket.
@@ -238,6 +239,7 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "caelum:mdns_next" => mdns::browse::next_route(args),
         "caelum:mdns_close" => mdns::close_route(args),
         "caelum:mdns_resolve" => mdns::browse::resolve_service_route(args),
+        "caelum:mdns_publish" => mdns::publish::publish_route(args),
         _ => return None,
     };
     Some(result)

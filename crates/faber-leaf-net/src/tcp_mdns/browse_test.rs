@@ -8,10 +8,10 @@ use super::{
 };
 use crate::tcp::mdns::{
     DnsSdProvider, DnsServiceBrowseReply, DnsServiceErrorType, DnsServiceFlags,
-    DnsServiceQueryRecordReply, DnsServiceRef, DnsServiceResolveReply, K_DNS_SERVICE_ERR_NO_ERROR,
-    K_DNS_SERVICE_ERR_NO_SUCH_NAME, K_DNS_SERVICE_ERR_SERVICE_NOT_RUNNING, K_DNS_SERVICE_FLAGS_ADD,
-    MAX_TIMEOUT_MS, RawServiceRef, ServiceFd, active_handle_count, close_handle, close_route,
-    reset_handles, system_load_count,
+    DnsServiceQueryRecordReply, DnsServiceRef, DnsServiceRegisterReply, DnsServiceResolveReply,
+    K_DNS_SERVICE_ERR_NO_ERROR, K_DNS_SERVICE_ERR_NO_SUCH_NAME,
+    K_DNS_SERVICE_ERR_SERVICE_NOT_RUNNING, K_DNS_SERVICE_FLAGS_ADD, MAX_TIMEOUT_MS, RawServiceRef,
+    ServiceFd, active_handle_count, close_handle, close_route, reset_handles, system_load_count,
 };
 use crate::{Arg, LeafError, LeafErrorKind, Reply};
 use std::collections::HashMap;
@@ -363,6 +363,25 @@ impl DnsSdProvider for FakeServiceProvider {
             },
         );
         Ok(RawServiceRef::new(key as DnsServiceRef).expect("non-null fake ref"))
+    }
+
+    fn register(
+        &self,
+        route: &'static str,
+        _flags: DnsServiceFlags,
+        _interface_index: u32,
+        _name: &CStr,
+        _regtype: &CStr,
+        _domain: &CStr,
+        _port_be: u16,
+        _txt_record: &[u8],
+        _callback: DnsServiceRegisterReply,
+        _context: *mut c_void,
+    ) -> Result<RawServiceRef, LeafError> {
+        Err(LeafError::unavailable(
+            route,
+            "register not configured in fake service provider",
+        ))
     }
 
     fn sock_fd(&self, route: &'static str, sd_ref: &RawServiceRef) -> Result<ServiceFd, LeafError> {
