@@ -75,6 +75,8 @@ mod ir_cache_wasm_fragments_test;
 #[doc(hidden)]
 pub mod ir_export;
 #[doc(hidden)]
+pub mod linked_pass;
+#[doc(hidden)]
 pub mod pass_emit;
 #[doc(hidden)]
 pub mod pass_pipeline;

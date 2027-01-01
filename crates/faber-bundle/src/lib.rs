@@ -9,7 +9,20 @@ const _: () = assert!(
     "stale Norma artifact. Rebuild faber-thin and run scripta/generate-fab-emitters"
 );
 
-/// Install the full bundle's emitters and runtime-cache providers.
+/// Install the bundle's linked in-process HIR passes idempotently.
+///
+/// Pass registration is independent of emitter registration and does not require
+/// Stage-1-generated emitters. Repeated calls reuse the initial registration
+/// without installing duplicate or colliding pass handlers.
+pub fn register_passes() {
+    static INSTALLED_PASSES: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    INSTALLED_PASSES.get_or_init(|| {
+        const LINKED_PASSES: &[&'static dyn faber_emitter_api::InProcessPass] = &[];
+        faber_emitter_api::register_passes(LINKED_PASSES);
+    });
+}
+
+/// Install the full bundle's emitters, linked passes, and runtime-cache providers.
 ///
 /// Call this before using the CLI or querying its in-process targets. Generated
 /// emitters must be available when this function is linked. Repeated calls
@@ -61,4 +74,9 @@ fn install() {
     faber_emitter_api::register(&faber_gen_odin::PLUGIN);
     faber_emitter_api::register(&faber_gen_wasm::PLUGIN);
     faber_emitter_api::register(&faber_gen_wgsl::PLUGIN);
+    register_passes();
 }
+
+#[cfg(test)]
+#[path = "lib_test.rs"]
+mod tests;

@@ -787,6 +787,35 @@ pub fn register_pass(pass: &'static dyn InProcessPass) {
     map.insert(pass.name(), pass);
 }
 
+/// Register an in-process HIR pass only if no pass with the same canonical
+/// [`InProcessPass::name`] is currently registered.
+///
+/// Returns `true` if `pass` was newly installed, or `false` if an existing
+/// registration was preserved without modification.
+pub fn register_pass_if_absent(pass: &'static dyn InProcessPass) -> bool {
+    let mut map = pass_registry()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    if map.contains_key(pass.name()) {
+        return false;
+    }
+    map.insert(pass.name(), pass);
+    true
+}
+
+/// Register a slice of in-process HIR passes idempotently.
+///
+/// Each pass is installed if absent; existing registrations with the same
+/// canonical [`InProcessPass::name`] are preserved.
+pub fn register_passes(passes: &[&'static dyn InProcessPass]) {
+    let mut map = pass_registry()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    for &pass in passes {
+        map.entry(pass.name()).or_insert(pass);
+    }
+}
+
 /// Look up a registered in-process HIR pass by canonical pass name.
 #[must_use]
 pub fn get_pass(name: &str) -> Option<&'static dyn InProcessPass> {
