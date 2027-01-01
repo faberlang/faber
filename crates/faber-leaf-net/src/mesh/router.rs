@@ -5,8 +5,9 @@ use super::node::{MeshTimerKind, NodeState};
 use super::types::{BestRoute, LSA_COALESCE_MS, LsaEntry, SPF_COALESCE_MS};
 use faber_channel_wire::protocol::{FrameKind, RawFrame, Value};
 use faber_channel_wire::routing::{
-    decode_dbd_summary, decode_endpoint_dbd, decode_lsa, encode_dbd_summary, encode_endpoint_dbd,
-    encode_lsa, encode_lsa_with_endpoints, fnv1a_64,
+    ExtendedDbdEntry, decode_dbd_summary, decode_endpoint_dbd, decode_extended_dbd,
+    decode_extended_lsa, encode_extended_lsa, encode_lsa, encode_lsa_with_endpoints, fnv1a_64,
+    merge_extended_lsa, peer_needs_extended_lsa, project_extended_dbd, project_extended_lsa,
 };
 use faber_channel_wire::sys::current_rss_bytes;
 use std::collections::HashMap;
@@ -16,28 +17,40 @@ use std::time::{Duration, Instant};
 #[path = "mesh_endpoint_compat_test.rs"]
 mod endpoint_compat_tests;
 
-fn lsa_payload_for_peer(entry: &LsaEntry, supports_endpoints: bool) -> Vec<u8> {
-    if supports_endpoints {
+fn lsa_payload_for_peer(
+    entry: &LsaEntry,
+    supports_endpoints: bool,
+    supports_names: bool,
+) -> Vec<u8> {
+    let allow_names = supports_endpoints && supports_names;
+    if supports_endpoints && allow_names {
         entry.raw_payload.clone()
     } else {
-        encode_lsa(
-            entry.origin,
-            entry.incarnation,
-            entry.seq,
-            &entry.neighbors,
-            &entry.routes,
-        )
+        project_extended_lsa(&entry.to_extended_lsa(), supports_endpoints, allow_names)
+            .unwrap_or_else(|| {
+                encode_lsa(
+                    entry.origin,
+                    entry.incarnation,
+                    entry.seq,
+                    &entry.neighbors,
+                    &entry.routes,
+                )
+            })
     }
 }
 
-fn should_accept_lsa(prev: &LsaEntry, decoded: &faber_channel_wire::routing::LsaData) -> bool {
-    faber_channel_wire::routing::should_accept_lsa_parts(
-        (prev.incarnation, prev.seq),
-        &prev.neighbors,
-        &prev.routes,
-        &prev.endpoints,
-        decoded,
-    )
+fn lsa_frame(payload: Vec<u8>) -> RawFrame {
+    RawFrame {
+        kind: FrameKind::Lsa,
+        flags: 0,
+        ttl: 1,
+        hops: 0,
+        conv_id: 0,
+        seq: 0,
+        deadline_ms: 0,
+        route: String::new(),
+        payload,
+    }
 }
 
 /// Sentinel for unvisited nodes in `bfs_dist` (disjoint from all `u16` hop counts).
@@ -126,6 +139,7 @@ impl NodeState {
                 neighbors,
                 routes: self.local_routes_sorted.clone(),
                 endpoints: self.local_endpoints.clone(),
+                names_record: None,
                 raw_payload,
             },
         );
@@ -140,68 +154,66 @@ impl NodeState {
         self.conns.get(&cid).is_some_and(|c| c.lsa_endpoints)
     }
 
+    fn peer_supports_names(&self, cid: u64) -> bool {
+        self.conns
+            .get(&cid)
+            .is_some_and(|c| c.lsa_endpoints && c.lsa_names)
+    }
+
     fn payload_for_peer(&self, entry: &LsaEntry, cid: u64) -> Vec<u8> {
-        lsa_payload_for_peer(entry, self.peer_supports_endpoints(cid))
+        lsa_payload_for_peer(
+            entry,
+            self.peer_supports_endpoints(cid),
+            self.peer_supports_names(cid),
+        )
     }
 
     fn flood_lsa(&mut self, origin: u16, skip_peer: Option<u16>) {
-        let Some(entry) = self.lsdb.get(&origin) else {
+        if !self.lsdb.contains_key(&origin) {
             return;
-        };
-        let frame = RawFrame {
-            kind: FrameKind::Lsa,
-            flags: 0,
-            ttl: 1,
-            hops: 0,
-            conv_id: 0,
-            seq: 0,
-            deadline_ms: 0,
-            route: String::new(),
-            payload: entry.raw_payload.clone(),
-        };
-        let has_endpoints = !entry.endpoints.is_empty();
-        let mut legacy = None;
+        }
+        let mut full: Option<RawFrame> = None;
+        let mut ep_only: Option<RawFrame> = None;
+        let mut legacy: Option<RawFrame> = None;
         for (peer_id, cid) in self.active_mesh_peers() {
             if Some(peer_id) == skip_peer {
                 continue;
             }
-            let downgrade = has_endpoints && !self.peer_supports_endpoints(cid);
-            if downgrade
-                && legacy.is_none()
-                && let Some(entry) = self.lsdb.get(&origin)
-            {
-                let mut downgraded = frame.clone();
-                downgraded.payload = lsa_payload_for_peer(entry, false);
-                legacy = Some(downgraded);
+            let ep = self.peer_supports_endpoints(cid);
+            let nm = self.peer_supports_names(cid);
+            let slot = match (ep, nm) {
+                (true, true) => &mut full,
+                (true, false) => &mut ep_only,
+                (false, _) => &mut legacy,
+            };
+            if slot.is_none() {
+                let Some(entry) = self.lsdb.get(&origin) else {
+                    return;
+                };
+                *slot = Some(lsa_frame(lsa_payload_for_peer(entry, ep, nm)));
             }
-            self.stats.gossip_tx = self.stats.gossip_tx.saturating_add(1);
-            self.send_frame_to_cid(
-                cid,
-                if downgrade {
-                    legacy.as_ref().unwrap_or(&frame)
-                } else {
-                    &frame
-                },
-            );
+            if let Some(frame) = slot.as_ref() {
+                self.stats.gossip_tx = self.stats.gossip_tx.saturating_add(1);
+                self.send_frame_to_cid(cid, frame);
+            }
         }
     }
 
     fn send_dbd_summary_to(&mut self, cid: u64) {
-        let payload = if self.peer_supports_endpoints(cid) {
-            let summary: Vec<_> = self
-                .lsdb
-                .values()
-                .map(|e| (e.origin, e.incarnation, e.seq, !e.endpoints.is_empty()))
-                .collect();
-            encode_endpoint_dbd(&summary)
-        } else {
-            let summary: Vec<_> = self
-                .lsdb
-                .values()
-                .map(|e| (e.origin, e.incarnation, e.seq))
-                .collect();
-            encode_dbd_summary(&summary)
-        };
+        let ep = self.peer_supports_endpoints(cid);
+        let nm = self.peer_supports_names(cid);
+        let summary: Vec<ExtendedDbdEntry> = self
+            .lsdb
+            .values()
+            .map(|e| ExtendedDbdEntry {
+                origin: e.origin,
+                incarnation: e.incarnation,
+                seq: e.seq,
+                has_endpoints: !e.endpoints.is_empty(),
+                has_names: e.names_record.is_some(),
+            })
+            .collect();
+        let payload = project_extended_dbd(&summary, ep, nm);
         let frame = RawFrame {
             kind: FrameKind::Dbd,
             flags: 0,
@@ -222,93 +234,119 @@ impl NodeState {
         if self.my_lsa_dirty_since.is_some() {
             self.originate_my_lsa(None);
         }
-        let supports = self.peer_supports_endpoints(cid);
-        let peer_list = if supports {
-            let Some(list) = decode_endpoint_dbd(payload) else {
-                return;
-            };
-            list
-        } else {
-            let Some(list) = decode_dbd_summary(payload) else {
-                return;
-            };
-            list.into_iter().map(|(o, i, s)| (o, i, s, false)).collect()
+        let ep = self.peer_supports_endpoints(cid);
+        let nm = self.peer_supports_names(cid);
+        let peer_list: Vec<ExtendedDbdEntry> = match (ep, nm) {
+            (true, true) => {
+                let Some(list) = decode_extended_dbd(payload) else {
+                    return;
+                };
+                list
+            }
+            (true, false) => {
+                let Some(list) = decode_endpoint_dbd(payload) else {
+                    return;
+                };
+                list.into_iter()
+                    .map(
+                        |(origin, incarnation, seq, has_endpoints)| ExtendedDbdEntry {
+                            origin,
+                            incarnation,
+                            seq,
+                            has_endpoints,
+                            has_names: false,
+                        },
+                    )
+                    .collect()
+            }
+            (false, _) => {
+                let Some(list) = decode_dbd_summary(payload) else {
+                    return;
+                };
+                list.into_iter()
+                    .map(|(origin, incarnation, seq)| ExtendedDbdEntry {
+                        origin,
+                        incarnation,
+                        seq,
+                        has_endpoints: false,
+                        has_names: false,
+                    })
+                    .collect()
+            }
         };
-        let peer_map: HashMap<_, _> = peer_list
-            .into_iter()
-            .map(|(o, i, s, has)| (o, (i, s, has)))
-            .collect();
-        let to_send: Vec<_> = self
+        let peer_map: HashMap<u16, ExtendedDbdEntry> =
+            peer_list.into_iter().map(|e| (e.origin, e)).collect();
+        let to_send: Vec<Vec<u8>> = self
             .lsdb
             .values()
             .filter(|e| {
-                peer_map.get(&e.origin).is_none_or(|&(i, s, has)| {
-                    (e.incarnation, e.seq) > (i, s)
-                        || (supports
-                            && (e.incarnation, e.seq) == (i, s)
-                            && !e.endpoints.is_empty()
-                            && !has)
-                })
+                peer_needs_extended_lsa(
+                    &e.to_extended_lsa(),
+                    peer_map.get(&e.origin).copied(),
+                    ep,
+                    nm,
+                )
             })
             .map(|e| self.payload_for_peer(e, cid))
             .collect();
         for raw in to_send {
-            let frame = RawFrame {
-                kind: FrameKind::Lsa,
-                flags: 0,
-                ttl: 1,
-                hops: 0,
-                conv_id: 0,
-                seq: 0,
-                deadline_ms: 0,
-                route: String::new(),
-                payload: raw,
-            };
             self.stats.gossip_tx = self.stats.gossip_tx.saturating_add(1);
-            self.send_frame_to_cid(cid, &frame);
+            self.send_frame_to_cid(cid, &lsa_frame(raw));
         }
     }
 
     pub(super) fn handle_lsa(&mut self, from_peer: u16, payload: &[u8]) {
         self.stats.gossip_rx = self.stats.gossip_rx.saturating_add(1);
-        let Some(mut decoded) = decode_lsa(payload) else {
+        let Some(mut decoded) = decode_extended_lsa(payload) else {
             return;
         };
-        if !decoded.endpoints.is_empty()
-            && !self
-                .peer_to_conn
-                .get(&from_peer)
-                .is_some_and(|&cid| self.peer_supports_endpoints(cid))
-        {
+        let (ep, nm) = self
+            .peer_to_conn
+            .get(&from_peer)
+            .map_or((false, false), |&cid| {
+                (
+                    self.peer_supports_endpoints(cid),
+                    self.peer_supports_names(cid),
+                )
+            });
+        if (!decoded.base.endpoints.is_empty() && !ep) || (decoded.names_record.is_some() && !nm) {
             return;
         }
-        if decoded.origin == self.my_id {
-            if (decoded.incarnation, decoded.seq) > (self.my_incarnation, self.my_lsa_seq) {
-                self.my_incarnation = decoded.incarnation.saturating_add(1);
+        if decoded.base.origin == self.my_id {
+            if (decoded.base.incarnation, decoded.base.seq) > (self.my_incarnation, self.my_lsa_seq)
+            {
+                self.my_incarnation = decoded.base.incarnation.saturating_add(1);
                 self.mark_my_lsa_dirty();
             }
             return;
         }
-        decoded.neighbors.sort_unstable();
-        decoded.neighbors.dedup();
-        if let Some(prev) = self.lsdb.get(&decoded.origin)
-            && !should_accept_lsa(prev, &decoded)
-        {
+        decoded.base.neighbors.sort_unstable();
+        decoded.base.neighbors.dedup();
+        decoded.base.endpoints.sort();
+        decoded.base.endpoints.dedup();
+        let origin = decoded.base.origin;
+        let stored = if let Some(prev) = self.lsdb.get(&origin) {
+            let Some(merged) = merge_extended_lsa(&prev.to_extended_lsa(), &decoded) else {
+                return;
+            };
+            merged
+        } else {
+            decoded
+        };
+        let Some(raw_payload) = encode_extended_lsa(&stored) else {
             return;
-        }
-        decoded.endpoints.sort();
-        decoded.endpoints.dedup();
-        let origin = decoded.origin;
+        };
         self.lsdb.insert(
             origin,
             LsaEntry {
                 origin,
-                incarnation: decoded.incarnation,
-                seq: decoded.seq,
-                neighbors: decoded.neighbors,
-                routes: decoded.routes,
-                endpoints: decoded.endpoints,
-                raw_payload: payload.to_vec(),
+                incarnation: stored.base.incarnation,
+                seq: stored.base.seq,
+                neighbors: stored.base.neighbors,
+                routes: stored.base.routes,
+                endpoints: stored.base.endpoints,
+                names_record: stored.names_record,
+                raw_payload,
             },
         );
         self.ls_dirty = true;
