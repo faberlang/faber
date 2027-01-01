@@ -1,24 +1,27 @@
 use super::*;
-use faber_channel_wire::sys::{make_wake_pipe, trigger_wake};
+use crate::reactor_wake::{CommandSender, SendStatus, WakeWrite, wake_channel};
 use std::process::Stdio;
 use std::sync::{Arc, Condvar, Mutex};
 
 struct TestEngine {
     engine: PoolEngine,
-    wake_rx: RawFd,
-    wake_tx: RawFd,
+    cmd_sender: CommandSender<PoolCmd>,
+    cmd_rx: CommandReceiver<PoolCmd>,
+    wake_registered: bool,
     events: Arc<(Mutex<EventQueue>, Condvar)>,
 }
 
 impl TestEngine {
     fn new() -> Self {
-        let (wake_rx, wake_tx) = make_wake_pipe().unwrap();
+        let (cmd_sender, cmd_rx) = wake_channel::<PoolCmd>().unwrap();
+        let wake_rx = cmd_rx.read_fd().unwrap();
         let events = Arc::new((Mutex::new(EventQueue::new()), Condvar::new()));
         let engine = PoolEngine::new(wake_rx, Arc::clone(&events)).unwrap();
         Self {
             engine,
-            wake_rx,
-            wake_tx,
+            cmd_sender,
+            cmd_rx,
+            wake_registered: true,
             events,
         }
     }
@@ -41,10 +44,11 @@ impl TestEngine {
         {
             return;
         }
+        let mut saw_wake = false;
         let mut saw_sigchld = false;
         for ev in &os_events {
             if ev.token == TOKEN_WAKE {
-                drain_wake(self.wake_rx);
+                saw_wake = true;
                 continue;
             }
             if ev.token == TOKEN_SIGCHLD {
@@ -61,6 +65,18 @@ impl TestEngine {
                     saw_sigchld = true;
                 }
                 _ => {}
+            }
+        }
+        if saw_wake {
+            let outcome = self.cmd_rx.drain_commands(true, |cmd| {
+                self.engine.handle_cmd(cmd);
+            });
+            if outcome == DrainOutcome::WakePipeClosed
+                && self.wake_registered
+                && let Some(fd) = self.cmd_rx.read_fd()
+            {
+                self.engine.reactor.del_read(fd);
+                self.wake_registered = false;
             }
         }
         if saw_sigchld {
@@ -165,9 +181,14 @@ impl TestEngine {
 impl Drop for TestEngine {
     fn drop(&mut self) {
         self.engine.shutdown_all(true);
-        trigger_wake(self.wake_tx);
-        close_fd(self.wake_rx);
-        close_fd(self.wake_tx);
+        if self.wake_registered
+            && let Some(fd) = self.cmd_rx.read_fd()
+        {
+            self.engine.reactor.del_read(fd);
+            self.wake_registered = false;
+        }
+        self.cmd_rx.close_read_fd();
+        self.cmd_sender.close_write_fd();
     }
 }
 
@@ -678,4 +699,124 @@ fn stdin_barrier_children_all_exit_and_are_acknowledged() {
     assert!(t.engine.deadlines.is_empty());
     assert_eq!(t.engine.deadlines.heap_len(), 0);
     assert_eq!(t.engine.next_wait_timeout_ms(Instant::now()), None);
+}
+
+#[test]
+fn command_burst_coalesces_wakes_and_delivers_all_commands() {
+    const BURST: usize = 64;
+    let mut t = TestEngine::new();
+    let mut replies = Vec::with_capacity(BURST);
+
+    for i in 0..BURST {
+        let (tx, rx) = mpsc::channel();
+        let status = t.cmd_sender.send(PoolCmd::List { tx });
+        if i == 0 {
+            assert_eq!(status, SendStatus::Accepted(WakeWrite::Signaled));
+        } else {
+            assert_eq!(status, SendStatus::Accepted(WakeWrite::Coalesced));
+        }
+        replies.push(rx);
+    }
+    assert!(t.cmd_rx.is_pending());
+
+    // One wake readiness event drains the entire burst without stranding any command.
+    t.poll_once(Some(100));
+    assert!(!t.cmd_rx.is_pending());
+    for rx in replies {
+        assert_eq!(rx.try_recv(), Ok(Reply::List(Vec::new())));
+    }
+
+    // After draining clears the pending bit, the next command signals again.
+    let (tx, rx) = mpsc::channel();
+    assert_eq!(
+        t.cmd_sender.send(PoolCmd::List { tx }),
+        SendStatus::Accepted(WakeWrite::Signaled)
+    );
+    t.poll_once(Some(100));
+    assert_eq!(rx.try_recv(), Ok(Reply::List(Vec::new())));
+    assert!(!t.cmd_rx.is_pending());
+}
+
+#[test]
+fn wake_pipe_closed_deregisters_fd_without_hot_spin_and_exits_on_close() {
+    // 1. Direct reactor check: WakePipeClosed deregisters the wake fd so subsequent
+    //    waits block for the requested timeout instead of hot-spinning on EOF.
+    let mut t = TestEngine::new();
+    t.cmd_sender.close_write_fd();
+    t.poll_once(Some(100));
+    assert!(!t.wake_registered);
+
+    let mut os_events = Vec::with_capacity(8);
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(40);
+    let mut non_sigchld_wakeups = 0usize;
+    while Instant::now() < deadline {
+        let rem = duration_to_wait_ms(deadline.saturating_duration_since(Instant::now()));
+        os_events.clear();
+        t.engine.reactor.wait(&mut os_events, Some(rem)).unwrap();
+        assert!(
+            !os_events.iter().any(|ev| ev.token == TOKEN_WAKE),
+            "wake fd should be deregistered after EOF, got {os_events:?}"
+        );
+        // Ignore unrelated process-wide SIGCHLD deliveries from parallel tests.
+        let saw_sigchld = os_events.iter().any(|ev| ev.token == TOKEN_SIGCHLD);
+        if saw_sigchld {
+            t.engine.reactor.drain_sigchld();
+        }
+        if !saw_sigchld || os_events.len() > 1 {
+            non_sigchld_wakeups += 1;
+            assert!(
+                non_sigchld_wakeups < 4,
+                "reactor.wait returned {non_sigchld_wakeups} non-SIGCHLD times in {:?}: {os_events:?}",
+                started.elapsed()
+            );
+        }
+    }
+
+    // Commands still drain cleanly even after the wake pipe write end closed.
+    let (tx, rx) = mpsc::channel();
+    assert_eq!(
+        t.cmd_sender.send(PoolCmd::List { tx }),
+        SendStatus::Accepted(WakeWrite::Closed)
+    );
+    let outcome = t.cmd_rx.drain_commands(false, |cmd| {
+        t.engine.handle_cmd(cmd);
+    });
+    assert_eq!(outcome, DrainOutcome::WakePipeClosed);
+    assert_eq!(rx.try_recv(), Ok(Reply::List(Vec::new())));
+
+    // Dropping/shutting down the sender transitions cleanly to DrainOutcome::Closed.
+    assert_eq!(t.cmd_sender.begin_shutdown(None), WakeWrite::Closed);
+    assert_eq!(
+        t.cmd_rx.drain_commands(false, |cmd| {
+            t.engine.handle_cmd(cmd);
+        }),
+        DrainOutcome::Closed
+    );
+
+    // 2. End-to-end background thread check: survives wake-pipe EOF and exits cleanly.
+    let (cmd_sender, mut cmd_rx) = wake_channel::<PoolCmd>().unwrap();
+    let events = Arc::new((Mutex::new(EventQueue::new()), Condvar::new()));
+    let worker = std::thread::spawn(move || run_pool_thread(&mut cmd_rx, events));
+
+    let (tx1, rx1) = mpsc::channel();
+    assert!(cmd_sender.send(PoolCmd::List { tx: tx1 }).is_accepted());
+    assert_eq!(
+        rx1.recv_timeout(Duration::from_secs(3)),
+        Ok(Reply::List(Vec::new()))
+    );
+
+    cmd_sender.close_write_fd();
+    let (tx2, rx2) = mpsc::channel();
+    assert_eq!(
+        cmd_sender.send(PoolCmd::List { tx: tx2 }),
+        SendStatus::Accepted(WakeWrite::Closed)
+    );
+    assert_eq!(
+        rx2.recv_timeout(Duration::from_secs(3)),
+        Ok(Reply::List(Vec::new()))
+    );
+
+    assert_eq!(cmd_sender.begin_shutdown(None), WakeWrite::Closed);
+    worker.join().unwrap();
 }

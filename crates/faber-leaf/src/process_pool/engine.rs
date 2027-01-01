@@ -19,6 +19,7 @@ mod engine_test;
 mod readiness_test;
 
 use crate::deadline_heap::DeadlineHeap;
+use crate::reactor_wake::{CommandReceiver, DrainOutcome};
 #[cfg(test)]
 use crate::readiness::HubStats;
 use crate::readiness::{
@@ -27,7 +28,7 @@ use crate::readiness::{
 };
 use crate::value::Reply;
 use faber_channel_wire::reactor::{Event, Reactor};
-use faber_channel_wire::sys::{close_fd, drain_wake, ignore_sigpipe, set_nonblocking};
+use faber_channel_wire::sys::{ignore_sigpipe, set_nonblocking};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -1290,15 +1291,37 @@ impl PoolEngine {
         }
     }
 
-    fn run(mut self, wake_rx: RawFd, cmd_rx: &mpsc::Receiver<PoolCmd>) {
+    fn run(mut self, cmd_rx: &mut CommandReceiver<PoolCmd>) {
         ignore_sigpipe();
         let mut os_events: Vec<Event> = Vec::with_capacity(256);
+        let mut saw_wake = false;
+        let mut wake_registered = true;
         loop {
-            while let Ok(cmd) = cmd_rx.try_recv() {
+            let outcome = cmd_rx.drain_commands(saw_wake, |cmd| {
                 self.handle_cmd(cmd);
+            });
+            saw_wake = false;
+            if outcome == DrainOutcome::WakePipeClosed && wake_registered {
+                if let Some(fd) = cmd_rx.read_fd() {
+                    self.reactor.del_read(fd);
+                }
+                wake_registered = false;
+            }
+            if outcome == DrainOutcome::Closed {
+                break;
             }
             self.process_timers(Instant::now());
-            let timeout_ms = self.next_wait_timeout_ms(Instant::now());
+            if cmd_rx.is_pending() {
+                continue;
+            }
+            let deadline_timeout = self.next_wait_timeout_ms(Instant::now());
+            let timeout_ms = if wake_registered {
+                deadline_timeout
+            } else {
+                // Wake fd is deregistered after EOF to avoid hot-spinning; poll
+                // at a bounded interval so future commands and close still progress.
+                Some(deadline_timeout.map_or(50, |ms| ms.min(50)))
+            };
 
             if self.reactor.wait(&mut os_events, timeout_ms).is_err() {
                 continue;
@@ -1306,7 +1329,7 @@ impl PoolEngine {
             let mut saw_sigchld = false;
             for ev in &os_events {
                 if ev.token == TOKEN_WAKE {
-                    drain_wake(wake_rx);
+                    saw_wake = true;
                     continue;
                 }
                 if ev.token == TOKEN_SIGCHLD {
@@ -1329,6 +1352,10 @@ impl PoolEngine {
                 self.reap_pending(Instant::now());
             }
         }
+        if wake_registered && let Some(fd) = cmd_rx.read_fd() {
+            self.reactor.del_read(fd);
+        }
+        cmd_rx.close_read_fd();
     }
 }
 
@@ -1345,12 +1372,16 @@ fn send_pgid_signal(pgid: i32, pid: i32, signal: i32) {
 
 /// Entry point spawned on the background process-pool reactor thread.
 pub(super) fn run_pool_thread(
-    wake_rx: RawFd,
-    cmd_rx: mpsc::Receiver<PoolCmd>,
+    cmd_rx: &mut CommandReceiver<PoolCmd>,
     events: Arc<(Mutex<EventQueue>, Condvar)>,
 ) {
+    let Some(wake_rx) = cmd_rx.read_fd() else {
+        cmd_rx.close_read_fd();
+        return;
+    };
     if let Ok(engine) = PoolEngine::new(wake_rx, events) {
-        engine.run(wake_rx, &cmd_rx);
+        engine.run(cmd_rx);
+    } else {
+        cmd_rx.close_read_fd();
     }
-    close_fd(wake_rx);
 }
