@@ -756,6 +756,12 @@ pub(super) fn bit_pattern_flow(
                 };
                 if derived {
                     if !place.projections.is_empty() {
+                        // Storing an exact `u64` into a `tensor<u64, [...]>` element checks
+                        // `[0, u64::MAX]` in `FunctionLower::assign` and keeps all 64 bits
+                        // (including bit 63) through `write_projected`.
+                        if u64_tensor_element_destination(table, function, place) {
+                            continue;
+                        }
                         return None;
                     }
                     // Arithmetic into a wide (`> 64`-bit) integer destination consumes the exact
@@ -887,8 +893,9 @@ fn is_comparison(op: MirBinOp) -> bool {
 /// read from a tracked exact operand is promoted whole into it (`WIDE_LIMBS_FROM_I128`), so the
 /// exact value survives without an `I128` slot and later consumers narrow it only through the
 /// limbs' own checked conversions.
-fn wide_int_destination(table: &TypeTable, function: &MirFunction, place: &MirPlace) -> bool {
-    let ty = match place.base {
+/// The declared semantic type of `place`'s base local, parameter, or temporary.
+fn place_base_type(function: &MirFunction, place: &MirPlace) -> Option<MirType> {
+    match place.base {
         MirPlaceBase::Temp(id) => function
             .temps
             .iter()
@@ -906,7 +913,39 @@ fn wide_int_destination(table: &TypeTable, function: &MirFunction, place: &MirPl
                     .find(|param| param.local == id)
                     .map(|param| param.ty)
             }),
+    }
+}
+
+/// Whether `place` addresses a single element of a `tensor<u64, [...]>` whose store checks
+/// `[0, u64::MAX]` and preserves the full 64-bit pattern.
+fn u64_tensor_element_destination(
+    table: &TypeTable,
+    function: &MirFunction,
+    place: &MirPlace,
+) -> bool {
+    if !matches!(
+        place.projections.as_slice(),
+        [radix_mir_core::MirProjection::Index(_) | radix_mir_core::MirProjection::ProvenIndex(_)]
+    ) {
+        return false;
+    }
+    let Some(base_ty) = place_base_type(function, place) else {
+        return false;
     };
+    let mut ty = table.peel_access_marker(base_ty.semantic_id()).1;
+    loop {
+        match table.get(ty) {
+            Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+            Type::Tensor(element, _) => {
+                return is_u64_sized(table, MirType::semantic(*element));
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn wide_int_destination(table: &TypeTable, function: &MirFunction, place: &MirPlace) -> bool {
+    let ty = place_base_type(function, place);
     ty.is_some_and(|ty| {
         matches!(
             resolve(table, ty.semantic_id()),

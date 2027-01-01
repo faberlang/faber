@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    mut tensor<u64, [1]> high ← empty
+    let signed shift63 ← 63
+    high[[0]] ↤ (1 ∷ u64 ↦ b64) ⇐ shift63
+    assert high[[0]] ⇒ 63 ≡ 1 ∷ u64
+    assert high[[0]] ∧ 1 ≡ 0 ∷ u64
+
+    mut tensor<u64, [1]> words ← empty
+    mut tensor<u64, [1]> control ← empty
+
+    for exclusive 64 let shift {
+        let b64 bit ← (1 ∷ u64 ↦ b64) ⇐ shift
+        words[[0]] ↤ (words[[0]] ↦ b64) ∨ bit
+        let u64 ctrl_bit ← 1 ∷ u64 ⇐ shift
+        control[[0]] ← control[[0]] ∨ ctrl_bit
+    }
+
+    assert words[[0]] ⇒ 1 ≡ 9223372036854775807 ∷ u64
+    assert words[[0]] ∧ 1 ≡ 1 ∷ u64
+    assert words[[0]] ≡ control[[0]]
+}
