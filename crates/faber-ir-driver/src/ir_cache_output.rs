@@ -90,6 +90,9 @@ pub(super) struct OutputTargetOptions {
     /// Whether `--with-tests` test emission was requested.
     #[serde(default)]
     pub(super) with_tests: bool,
+    /// Domain-separated SHA-256 fingerprint of the ordered HIR pass pipeline (`None` when zero passes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pass_pipeline_fingerprint: Option<Sha256Hex>,
 }
 
 impl OutputTargetOptions {
@@ -112,6 +115,11 @@ impl OutputTargetOptions {
                 hash_len_prefixed_str(hasher, name);
             }
             None => hasher.update(&[0]),
+        }
+        // Preserve zero-pass key digests byte-for-byte when `pass_pipeline_fingerprint` is `None`.
+        if let Some(fingerprint) = &self.pass_pipeline_fingerprint {
+            hasher.update(&[1]);
+            hash_len_prefixed_str(hasher, fingerprint.as_str());
         }
     }
 }
@@ -171,6 +179,11 @@ impl EmittedOutputKey {
         self.digest
             .validate("emitted_output.key.digest")
             .map_err(|err| err.to_string())?;
+        if let Some(fingerprint) = &self.options.pass_pipeline_fingerprint {
+            fingerprint
+                .validate("emitted_output.key.options.pass_pipeline_fingerprint")
+                .map_err(|err| err.to_string())?;
+        }
         let expected = compute_output_key_digest(
             self.schema_version,
             &self.exact_key_digest,
@@ -1883,7 +1896,7 @@ fn write_index_atomically(
     Ok(())
 }
 
-fn hash_len_prefixed_str(hasher: &mut handroll::Sha256, value: &str) {
+pub(super) fn hash_len_prefixed_str(hasher: &mut handroll::Sha256, value: &str) {
     hasher.update(&(value.len() as u64).to_be_bytes());
     hasher.update(value.as_bytes());
 }
@@ -1894,7 +1907,7 @@ fn hash_payload_digest(hasher: &mut handroll::Sha256, digest: &PayloadDigest) {
     hash_len_prefixed_str(hasher, digest.encoding.as_str());
 }
 
-fn compute_output_key_digest(
+pub(super) fn compute_output_key_digest(
     schema_version: u32,
     exact_key_digest: &Sha256Hex,
     emitter_sha256: &Sha256Hex,

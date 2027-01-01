@@ -1206,7 +1206,7 @@ pub(super) fn prepare_sealed_hir_package(
     ),
     Failure,
 > {
-    prepare_sealed_hir_package_inner(
+    let (pkg, artifacts, _warnings) = prepare_sealed_hir_package_inner(
         input,
         library_home,
         host_float_widen,
@@ -1219,15 +1219,17 @@ pub(super) fn prepare_sealed_hir_package(
         carriage,
         preflight_package,
         false,
-    )
+    )?;
+    Ok((pkg, artifacts))
 }
 
-/// Prepare a validated in-memory `(EmitterPackage, Vec<HirArtifact>)` once
-/// for package-mode HIR pass pipelines (`faber emit --package -p ...`),
-/// recording the single graph analysis under `phase_counts::measure_preflight`.
+/// Prepare a validated in-memory `(EmitterPackage, Vec<HirArtifact>, warning_replay_stderr)`
+/// once for package-mode HIR pass pipelines (`faber emit --package -p ...`),
+/// recording the single graph analysis under `phase_counts::measure_preflight` and
+/// capturing replayable warning bytes when clean.
 #[cfg(feature = "hir-fhir")]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn prepare_sealed_hir_package_for_passes(
+pub(super) fn prepare_sealed_hir_package_for_passes_with_warnings(
     input: &str,
     library_home: Option<&Path>,
     host_float_widen: bool,
@@ -1240,6 +1242,7 @@ pub(super) fn prepare_sealed_hir_package_for_passes(
     (
         radix_hir_fhir::emitter_package::EmitterPackage,
         Vec<radix_hir_fhir::HirArtifact>,
+        Option<Vec<u8>>,
     ),
     Failure,
 > {
@@ -1278,6 +1281,7 @@ fn prepare_sealed_hir_package_inner(
     (
         radix_hir_fhir::emitter_package::EmitterPackage,
         Vec<radix_hir_fhir::HirArtifact>,
+        Option<Vec<u8>>,
     ),
     Failure,
 > {
@@ -1332,9 +1336,26 @@ fn prepare_sealed_hir_package_inner(
                 .map_err(emitter_plugin::rational_failure)?;
         }
     }
-    for diagnostic in &package.diagnostics {
-        eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
-    }
+    let warning_replay_stderr = if package.diagnostics.is_empty() {
+        Some(Vec::new())
+    } else {
+        let mut buf = String::new();
+        let mut cacheable_warnings = true;
+        for diagnostic in &package.diagnostics {
+            let line = radix::module::diagnostics::render_plain(diagnostic);
+            eprintln!("{line}");
+            if diagnostic.is_error()
+                || diagnostic.severity != radix::module::diagnostics::Severity::Warning
+                || !diagnostic.fixes.is_empty()
+            {
+                cacheable_warnings = false;
+            } else if cacheable_warnings {
+                buf.push_str(&line);
+                buf.push('\n');
+            }
+        }
+        cacheable_warnings.then(|| buf.into_bytes())
+    };
     for output in [build_output, browser_output].into_iter().flatten() {
         for node in package.nodes.values() {
             emitter_plugin::check_build_collision(output, &node.path)?;
@@ -1473,7 +1494,7 @@ fn prepare_sealed_hir_package_inner(
         test_focus: None,
     };
     envelope.validate().map_err(source_error)?;
-    Ok((envelope, artifacts))
+    Ok((envelope, artifacts, warning_replay_stderr))
 }
 
 #[allow(clippy::too_many_arguments)]

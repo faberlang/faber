@@ -702,6 +702,40 @@ pub(super) fn prepare_sealed_hir_artifact(
 pub(super) struct PreparedPassInputHir {
     pub(super) artifact: radix_hir_fhir::HirArtifact,
     pub(super) edition: Option<String>,
+    pub(super) warning_replay_stderr: Option<Vec<u8>>,
+}
+
+/// Resolve the exact compiler configuration and optional diagnostic locale pack used by
+/// single-unit HIR pass preparation (`prepare_pass_input_hir`).
+#[cfg(feature = "hir-fhir")]
+pub(super) fn resolve_pass_input_config(
+    args: &crate::cli::EmitArgs,
+    file_path: Option<&Path>,
+) -> Result<
+    (
+        radix::module::Config,
+        Option<radix::module::locale::LocalePack>,
+    ),
+    super::emitter_plugin::Failure,
+> {
+    let diagnostic_policy = args.diagnostics.diagnostic_policy();
+    let kernel = KernelPolicy {
+        device_mode: args.kernel.device_mode.to_compiler(),
+        safe: args.kernel.safe,
+        deterministic: args.kernel.deterministic,
+        providers: args.kernel.providers.map(crate::cli::Providers::choice),
+    };
+    try_build_portable_hir_config(&PortableHirConfigRequest {
+        input: &args.input,
+        file_path,
+        locale: args.source.locale.as_deref(),
+        diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
+        diagnostic_policy: &diagnostic_policy,
+        edition: None,
+        kernel,
+        no_package: args.routing.no_package,
+        library_home: args.library.library_home.as_deref(),
+    })
 }
 
 /// Prepare one single-file or stdin unit's [`radix_hir_fhir::HirArtifact`] once
@@ -741,25 +775,8 @@ pub(super) fn prepare_pass_input_hir(
         .and_then(|split| split.frontmatter_text)
         .and_then(|text| radix::module::driver::parse_file_frontmatter(text).ok())
         .and_then(|frontmatter| frontmatter.edition().map(str::to_owned));
-    let diagnostic_policy = args.diagnostics.diagnostic_policy();
     let mode = super::diagnostic_mode(args.diagnostics.no_diagnostics);
-    let kernel = KernelPolicy {
-        device_mode: args.kernel.device_mode.to_compiler(),
-        safe: args.kernel.safe,
-        deterministic: args.kernel.deterministic,
-        providers: args.kernel.providers.map(crate::cli::Providers::choice),
-    };
-    let (config, diagnostic_pack) = try_build_portable_hir_config(&PortableHirConfigRequest {
-        input: &args.input,
-        file_path,
-        locale: args.source.locale.as_deref(),
-        diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
-        diagnostic_policy: &diagnostic_policy,
-        edition: None,
-        kernel,
-        no_package: args.routing.no_package,
-        library_home: args.library.library_home.as_deref(),
-    })?;
+    let (config, diagnostic_pack) = resolve_pass_input_config(args, file_path)?;
     let prepared = super::phase_counts::measure_preflight(|| {
         prepare_executable_hir_artifact_with_fallback(&config, &name, &source, host_float_widen)
     })
@@ -771,16 +788,25 @@ pub(super) fn prepare_pass_input_hir(
             rendered: true,
         }
     })?;
-    if !prepared.diagnostics.is_empty() {
+    let warning_replay_stderr = if prepared.diagnostics.is_empty() {
+        Some(Vec::new())
+    } else {
         faber_cli::postprocess::print_diagnostics(
             &prepared.diagnostics,
             mode,
             diagnostic_pack.as_ref(),
         );
-    }
+        faber_cli::postprocess::render_warning_replay_text(
+            &prepared.diagnostics,
+            mode,
+            diagnostic_pack.as_ref(),
+        )
+        .map(String::into_bytes)
+    };
     Ok(PreparedPassInputHir {
         artifact: prepared.artifact,
         edition,
+        warning_replay_stderr,
     })
 }
 

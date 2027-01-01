@@ -25,6 +25,7 @@ fn base_options() -> OutputTargetOptions {
         entry_file_name: Some("sample.wasm".to_owned()),
         experimental_bfab: false,
         with_tests: false,
+        pass_pipeline_fingerprint: None,
     }
 }
 

@@ -31,6 +31,8 @@ use faber_cli::emitter_protocol::{
 };
 
 #[cfg(feature = "hir-fhir")]
+use super::pass_cache::{self, PassCacheLookupOutcome};
+#[cfg(feature = "hir-fhir")]
 use super::pass_pipeline;
 #[cfg(feature = "hir-fhir")]
 use super::pass_process::TransformLimits;
@@ -193,6 +195,13 @@ fn validate_diagnostic_selectors(flag: &str, selectors: &[String]) {
 }
 
 #[cfg(feature = "hir-fhir")]
+fn merge_warning_replay(prep_warnings: Option<Vec<u8>>, emitter_stderr: &[u8]) -> Option<Vec<u8>> {
+    let mut combined = prep_warnings?;
+    combined.extend_from_slice(emitter_stderr);
+    Some(combined)
+}
+
+#[cfg(feature = "hir-fhir")]
 fn run_planned_pass_emit(args: &crate::cli::EmitArgs, plan: &PassPlan) -> Result<(), Failure> {
     let Some(terminal) = plan.terminal() else {
         return Err(Failure::new(
@@ -221,6 +230,13 @@ fn run_planned_pass_emit(args: &crate::cli::EmitArgs, plan: &PassPlan) -> Result
             negotiated_hir.family != WireFamily::Canonical && capabilities.host_float_widen
         }
     };
+
+    let publish_plan =
+        match pass_cache::try_hit_pass_output_cache(args, plan, terminal, host_float_widen, false)?
+        {
+            PassCacheLookupOutcome::Hit => return Ok(()),
+            PassCacheLookupOutcome::Miss { publish_plan } => publish_plan,
+        };
 
     let input = args.input.first().map_or("-", String::as_str);
     let stdin_bytes = if input == "-" {
@@ -258,12 +274,15 @@ fn run_planned_pass_emit(args: &crate::cli::EmitArgs, plan: &PassPlan) -> Result
     )
     .map_err(|err| err.to_failure())?;
 
-    match terminal {
-        PlannedTerminalTarget::BuiltinHir => deliver_builtin_hir(
-            &pipeline_output.artifact,
-            prepared.edition.as_deref(),
-            args.output.as_deref(),
-        ),
+    let (output_bytes, warning_replay) = match terminal {
+        PlannedTerminalTarget::BuiltinHir => {
+            let bytes = deliver_builtin_hir(
+                &pipeline_output.artifact,
+                prepared.edition.as_deref(),
+                args.output.as_deref(),
+            )?;
+            (bytes, prepared.warning_replay_stderr)
+        }
         PlannedTerminalTarget::ExternalEmitter {
             canonical_target,
             identity,
@@ -276,7 +295,7 @@ fn run_planned_pass_emit(args: &crate::cli::EmitArgs, plan: &PassPlan) -> Result
                 capabilities,
                 *negotiated_hir,
             )?;
-            deliver_external_hir(
+            let (stdout, stderr) = deliver_external_hir(
                 canonical_target,
                 identity,
                 capabilities,
@@ -284,9 +303,18 @@ fn run_planned_pass_emit(args: &crate::cli::EmitArgs, plan: &PassPlan) -> Result
                 &pipeline_output.artifact,
                 args.emit_library,
                 args.output.as_deref(),
+            )?;
+            (
+                stdout,
+                merge_warning_replay(prepared.warning_replay_stderr, &stderr),
             )
         }
+    };
+
+    if let Some(cache_plan) = publish_plan {
+        pass_cache::publish_pass_output(&cache_plan, &output_bytes, warning_replay.as_deref());
     }
+    Ok(())
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -333,18 +361,30 @@ fn run_planned_package_pass_emit(
     };
     let allow_entryless = args.emit_library || capabilities.library_output_extension.is_some();
 
-    super::configure_embedded_library_fallback_if_needed(true);
-    let input = args.input.first().map_or("", String::as_str);
-    let (package, artifacts) = super::emitter_package::prepare_sealed_hir_package_for_passes(
-        input,
-        args.library.library_home.as_deref(),
+    let publish_plan = match pass_cache::try_hit_pass_output_cache(
+        args,
+        plan,
+        terminal,
         host_float_widen,
         allow_entryless,
-        canonical_target,
-        hir_supports_rational || hir_canonical,
-        hir_canonical,
-        carriage,
-    )?;
+    )? {
+        PassCacheLookupOutcome::Hit => return Ok(()),
+        PassCacheLookupOutcome::Miss { publish_plan } => publish_plan,
+    };
+
+    super::configure_embedded_library_fallback_if_needed(true);
+    let input = args.input.first().map_or("", String::as_str);
+    let (package, artifacts, prep_warnings) =
+        super::emitter_package::prepare_sealed_hir_package_for_passes_with_warnings(
+            input,
+            args.library.library_home.as_deref(),
+            host_float_widen,
+            allow_entryless,
+            canonical_target,
+            hir_supports_rational || hir_canonical,
+            hir_canonical,
+            carriage,
+        )?;
 
     for artifact in &artifacts {
         check_terminal_hir_admission(artifact, canonical_target, capabilities, *negotiated_hir)?;
@@ -363,7 +403,7 @@ fn run_planned_package_pass_emit(
         check_terminal_hir_admission(artifact, canonical_target, capabilities, *negotiated_hir)?;
     }
 
-    deliver_external_hir_package(
+    let (output_bytes, emitter_stderr) = deliver_external_hir_package(
         canonical_target,
         identity,
         capabilities,
@@ -372,7 +412,13 @@ fn run_planned_package_pass_emit(
         pipeline_output.artifacts,
         args.emit_library,
         args.output.as_deref(),
-    )
+    )?;
+
+    if let Some(cache_plan) = publish_plan {
+        let warning_replay = merge_warning_replay(prep_warnings, &emitter_stderr);
+        pass_cache::publish_pass_output(&cache_plan, &output_bytes, warning_replay.as_deref());
+    }
+    Ok(())
 }
 
 #[cfg(not(feature = "hir-fhir"))]
@@ -446,9 +492,10 @@ fn deliver_builtin_hir(
     artifact: &radix_hir_fhir::HirArtifact,
     edition: Option<&str>,
     output: Option<&Path>,
-) -> Result<(), Failure> {
+) -> Result<Vec<u8>, Failure> {
     let doc = encode_framed_hir_document(artifact, edition, false)?;
-    write_output_destination(output, doc.as_bytes())
+    write_output_destination(output, doc.as_bytes())?;
+    Ok(doc.into_bytes())
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -572,7 +619,7 @@ fn finalize_emitter_outcome(
     identity: &PassProviderIdentity,
     outcome: RawEmitterOutcome,
     output: Option<&Path>,
-) -> Result<(), Failure> {
+) -> Result<(Vec<u8>, Vec<u8>), Failure> {
     if let Some(diagnostic) = unsupported_emission(
         canonical_target,
         outcome.exit_code,
@@ -605,7 +652,8 @@ fn finalize_emitter_outcome(
         )
     })?;
 
-    write_output_destination(output, &outcome.stdout)
+    write_output_destination(output, &outcome.stdout)?;
+    Ok((outcome.stdout, outcome.stderr))
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -617,7 +665,7 @@ fn deliver_external_hir(
     artifact: &radix_hir_fhir::HirArtifact,
     emit_library: bool,
     output: Option<&Path>,
-) -> Result<(), Failure> {
+) -> Result<(Vec<u8>, Vec<u8>), Failure> {
     let library = emit_library && capabilities.supports_emit_library;
     let canonical_wire = negotiated_hir.family == WireFamily::Canonical;
 
@@ -750,7 +798,7 @@ fn deliver_external_hir_package(
     artifacts: Vec<radix_hir_fhir::HirArtifact>,
     emit_library: bool,
     output: Option<&Path>,
-) -> Result<(), Failure> {
+) -> Result<(Vec<u8>, Vec<u8>), Failure> {
     let library = emit_library && capabilities.supports_emit_library;
     let canonical_wire = negotiated_hir.family == WireFamily::Canonical;
     let mut staged_guard: Option<tempfile::TempDir> = None;
