@@ -2,7 +2,12 @@
 
 use super::names::delivery::{internal_delivery_route, is_reserved_internal_delivery_route};
 use super::names::publish::LocalNameState;
-use super::ssh::{SshIngressTable, SshPolicyTable};
+#[cfg(test)]
+use super::ssh::client::TestSupervisorConfig;
+use super::ssh::{
+    LazySshSupervisor, SshIngressTable, SshPeerTarget, SshPolicyTable, SshSupervisorEvent,
+    SshWakeCallback,
+};
 use super::types::{
     BestRoute, CALL_TTL, ConnProvenance, DesiredPeer, FIRST_CONN_TOKEN, InboundReq,
     LocalLoopbackStream, LsaEntry, NodeCmd, NodeConn, NodeConnRole, NodeEventQueue, NodeHandle,
@@ -10,16 +15,19 @@ use super::types::{
     TOKEN_LISTENER, TOKEN_WAKE, is_ssh_ingress_token, push_node_event,
 };
 use crate::channel::tls::{TlsClientBundle, TlsServerBundle};
-use crate::channel::transport::{ResolvedEndpoint, TransportListener};
+use crate::channel::transport::{ResolvedEndpoint, TransportListener, TransportStream};
 use crate::deadline_heap::DeadlineHeap;
 use crate::reactor_wake::{CommandReceiver, DrainOutcome, wake_channel};
 use crate::ready_queue::{ReadyQueue, ReadyToken};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::reactor::{Event, Reactor};
 use faber_channel_wire::routing::{encode_lsa, fnv1a_64};
-use faber_channel_wire::sys::{current_uid, ignore_sigpipe};
+use faber_channel_wire::sys::{
+    DEFAULT_UDS_BUF_BYTES, current_uid, ignore_sigpipe, tune_socket_buffers,
+};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
+use std::os::unix::io::AsRawFd;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -101,6 +109,7 @@ pub(super) struct NodeState {
     pub(super) desired_peers: HashMap<u16, DesiredPeer>,
     pub(super) ssh_policies: SshPolicyTable,
     pub(super) ssh_ingress: SshIngressTable,
+    pub(super) ssh_supervisor: LazySshSupervisor,
 
     pub(super) local_routes: HashMap<String, u64>,
     pub(super) local_routes_sorted: Vec<String>,
@@ -152,6 +161,9 @@ struct NodeBindOptions {
     ws_headers: Vec<(String, String)>,
     peer_admission: PeerAdmission,
     inbound_limits: Option<InboundLimits>,
+    ssh_wake: Option<SshWakeCallback>,
+    #[cfg(test)]
+    ssh_test_config: Option<TestSupervisorConfig>,
 }
 
 impl NodeState {
@@ -168,6 +180,8 @@ impl NodeState {
                 ws_headers: Vec::new(),
                 peer_admission: PeerAdmission::Dynamic,
                 inbound_limits: None,
+                ssh_wake: None,
+                ssh_test_config: None,
             },
             events,
         )
@@ -246,6 +260,14 @@ impl NodeState {
             .checked_sub(Duration::from_secs(1))
             .unwrap_or_else(Instant::now);
 
+        #[cfg(not(test))]
+        let ssh_supervisor = LazySshSupervisor::new(opts.ssh_wake);
+        #[cfg(test)]
+        let ssh_supervisor = match opts.ssh_test_config {
+            Some(cfg) => LazySshSupervisor::with_test_config(opts.ssh_wake, cfg),
+            None => LazySshSupervisor::new(opts.ssh_wake),
+        };
+
         Ok(Self {
             my_id,
             my_uid: current_uid(),
@@ -261,6 +283,7 @@ impl NodeState {
             desired_peers: HashMap::new(),
             ssh_policies: SshPolicyTable::new(),
             ssh_ingress: SshIngressTable::new(),
+            ssh_supervisor,
             local_routes,
             local_routes_sorted,
             local_endpoints: Vec::new(),
@@ -500,6 +523,24 @@ impl NodeState {
             self.send_error_frame(peer_cid, peer_conv, 0, "peer_disconnected");
         }
 
+        if let ConnProvenance::SshDial {
+            peer_id,
+            generation,
+            attempt_id,
+        } = conn.provenance
+            && !self
+                .conns
+                .values()
+                .any(|other| other.provenance == conn.provenance)
+        {
+            if self.ssh_policies.get(peer_id).is_some_and(|policy| {
+                policy.generation == generation && policy.active_attempt_id == Some(attempt_id)
+            }) {
+                self.ssh_policies.clear_attempt(peer_id, attempt_id);
+            }
+            let _cancelled = self.ssh_supervisor.cancel(attempt_id);
+        }
+
         match conn.role {
             NodeConnRole::ConnectingMesh { peer_id, .. } => {
                 if !self.has_pending_dial_conn(peer_id) {
@@ -644,6 +685,118 @@ impl NodeState {
         self.stopping || outcome == DrainOutcome::Closed
     }
 
+    pub(super) fn drain_ssh_events(&mut self) {
+        if !self.ssh_supervisor.is_running() {
+            return;
+        }
+        loop {
+            match self.ssh_supervisor.try_recv() {
+                Ok(event) => {
+                    self.handle_ssh_event(event);
+                    self.drain_pending_drops();
+                }
+                Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => break,
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn handle_ssh_event_for_test(&mut self, event: SshSupervisorEvent) {
+        self.handle_ssh_event(event);
+        self.drain_pending_drops();
+    }
+
+    fn handle_ssh_event(&mut self, event: SshSupervisorEvent) {
+        match event {
+            SshSupervisorEvent::Started {
+                peer_id,
+                generation,
+                attempt_id,
+                stream,
+            } => {
+                let is_current = !self.stopping
+                    && self.ssh_policies.get(peer_id).is_some_and(|policy| {
+                        matches!(policy.target, SshPeerTarget::Dial(_))
+                            && policy.generation == generation
+                            && policy.active_attempt_id == Some(attempt_id)
+                    });
+                if !is_current {
+                    drop(stream);
+                    let _cancelled = self.ssh_supervisor.cancel(attempt_id);
+                    return;
+                }
+                tune_socket_buffers(stream.as_raw_fd(), DEFAULT_UDS_BUF_BYTES);
+                let installed = self.install_outbound_mesh_stream(
+                    peer_id,
+                    TransportStream::Unix(stream),
+                    ConnProvenance::SshDial {
+                        peer_id,
+                        generation,
+                        attempt_id,
+                    },
+                );
+                if installed.is_none() {
+                    self.ssh_policies.clear_attempt(peer_id, attempt_id);
+                    let _cancelled = self.ssh_supervisor.cancel(attempt_id);
+                }
+            }
+            SshSupervisorEvent::Failed {
+                peer_id,
+                generation,
+                attempt_id,
+                reason: _,
+            } => {
+                let is_current = self.ssh_policies.get(peer_id).is_some_and(|policy| {
+                    matches!(policy.target, SshPeerTarget::Dial(_))
+                        && policy.generation == generation
+                        && policy.active_attempt_id == Some(attempt_id)
+                });
+                if is_current {
+                    self.ssh_policies.clear_attempt(peer_id, attempt_id);
+                }
+            }
+            SshSupervisorEvent::Exited {
+                peer_id,
+                generation,
+                attempt_id,
+                ..
+            } => {
+                let is_current = self.ssh_policies.get(peer_id).is_some_and(|policy| {
+                    matches!(policy.target, SshPeerTarget::Dial(_))
+                        && policy.generation == generation
+                        && policy.active_attempt_id == Some(attempt_id)
+                });
+                if !is_current {
+                    return;
+                }
+                self.ssh_policies.clear_attempt(peer_id, attempt_id);
+                let unhandshaked: Vec<u64> = self
+                    .conns
+                    .iter()
+                    .filter_map(|(&cid, conn)| {
+                        let matches_prov = conn.provenance
+                            == ConnProvenance::SshDial {
+                                peer_id,
+                                generation,
+                                attempt_id,
+                            };
+                        let not_done = matches!(
+                            conn.role,
+                            NodeConnRole::Mesh {
+                                peer_id: p,
+                                handshake_done: false,
+                            } if p == peer_id
+                        );
+                        (matches_prov && not_done).then_some(cid)
+                    })
+                    .collect();
+                for cid in unhandshaked {
+                    self.drop_conn(cid);
+                }
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(in crate::mesh) fn dispatch_event_for_test(&mut self, ev: &Event) {
         self.dispatch_event(ev);
@@ -686,12 +839,22 @@ impl NodeState {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn run_for_test(self, cmd_rx: &mut CommandReceiver<NodeCmd>) {
+        self.run(cmd_rx);
+    }
+
     fn run(mut self, cmd_rx: &mut CommandReceiver<NodeCmd>) {
         let mut evs: Vec<Event> = Vec::with_capacity(256);
         let mut wake_registered = true;
         let mut failure = None;
         while !self.stopping {
             if self.drain_commands(cmd_rx, false, &mut wake_registered) {
+                break;
+            }
+            self.drain_ssh_events();
+            self.drain_pending_drops();
+            if self.stopping {
                 break;
             }
             self.fire_expired_timers(Instant::now());
@@ -717,6 +880,8 @@ impl NodeState {
                         self.stopping = true;
                         break;
                     }
+                    self.drain_ssh_events();
+                    self.drain_pending_drops();
                     continue;
                 }
                 self.dispatch_event(ev);
@@ -732,6 +897,7 @@ impl NodeState {
             self.flush_ls_updates(false);
             self.fire_expired_timers(Instant::now());
         }
+        self.ssh_supervisor.shutdown();
         if wake_registered && let Some(fd) = cmd_rx.read_fd() {
             self.reactor.del_read(fd);
         }
@@ -809,12 +975,63 @@ pub(super) fn spawn_node_instance_with_options(
     accept_peers: bool,
     inbound_limits: Option<InboundLimits>,
 ) -> io::Result<Arc<NodeHandle>> {
+    spawn_node_instance_inner(
+        my_id,
+        target,
+        local_routes,
+        tls_server,
+        tls_client,
+        ws_headers,
+        accept_peers,
+        inbound_limits,
+        #[cfg(test)]
+        None,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn spawn_node_instance_with_ssh_test_config(
+    my_id: u16,
+    target: ResolvedEndpoint,
+    local_routes: Vec<String>,
+    accept_peers: bool,
+    ssh_test_config: TestSupervisorConfig,
+) -> io::Result<Arc<NodeHandle>> {
+    spawn_node_instance_inner(
+        my_id,
+        target,
+        local_routes,
+        None,
+        None,
+        Vec::new(),
+        accept_peers,
+        None,
+        Some(ssh_test_config),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_node_instance_inner(
+    my_id: u16,
+    target: ResolvedEndpoint,
+    local_routes: Vec<String>,
+    tls_server: Option<TlsServerBundle>,
+    tls_client: Option<TlsClientBundle>,
+    ws_headers: Vec<(String, String)>,
+    accept_peers: bool,
+    inbound_limits: Option<InboundLimits>,
+    #[cfg(test)] ssh_test_config: Option<TestSupervisorConfig>,
+) -> io::Result<Arc<NodeHandle>> {
     ignore_sigpipe();
     let (cmd_sender, mut cmd_rx) = wake_channel::<NodeCmd>()?;
     let events = Arc::new((Mutex::new(NodeEventQueue::default()), Condvar::new()));
     let (ready_tx, ready_rx) = mpsc::channel::<io::Result<String>>();
     let ev_clone = Arc::clone(&events);
     let has_tls_client = tls_client.is_some();
+    let wake_notifier = cmd_sender.wake().clone();
+    let ssh_wake: SshWakeCallback = Arc::new(move || {
+        let _woke = wake_notifier.notify();
+    });
 
     let bind_opts = NodeBindOptions {
         tls_server,
@@ -826,6 +1043,9 @@ pub(super) fn spawn_node_instance_with_options(
         } else {
             PeerAdmission::DesiredOnly
         },
+        ssh_wake: Some(ssh_wake),
+        #[cfg(test)]
+        ssh_test_config,
     };
 
     let spawn_res = std::thread::Builder::new()

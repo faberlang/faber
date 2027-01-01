@@ -26,3 +26,7 @@ pub use profile::{
     MIN_CONNECT_TIMEOUT_SECS, OPENSSH_BIN, SshDialProfile, SshEndpoint, SshLaunchPlan,
     SshProfileError,
 };
+
+#[cfg(test)]
+#[path = "dial_test.rs"]
+mod dial_tests;
