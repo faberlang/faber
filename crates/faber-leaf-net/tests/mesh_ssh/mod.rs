@@ -1,20 +1,23 @@
 //! Reusable disposable loopback OpenSSH (`sshd` + `/usr/bin/ssh`) fixture for
 //! `faber-mesh-stdio` and upcoming peer mesh SSH tests.
 
+pub mod nodes;
 pub mod process;
+pub mod scenarios;
+pub mod tap;
 
 use faber_leaf_net::mesh::ssh::{MESH_SSH_SUBSYSTEM, SshDialProfile, SshProfileError};
 use process::{ChildGuard, SshPrerequisites, current_login, detect_prerequisites};
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -272,11 +275,22 @@ impl SshFixtureBuilder {
             let stderr_pipe = guard
                 .take_stderr()
                 .ok_or_else(|| "sshd missing piped stderr".to_owned())?;
+            let stderr_lines = Arc::new(Mutex::new(Vec::new()));
+            let stderr_sink = Arc::clone(&stderr_lines);
             let stderr_reader = thread::spawn(move || {
-                let mut reader = stderr_pipe;
-                let mut buf = Vec::new();
-                drop(reader.read_to_end(&mut buf));
-                String::from_utf8_lossy(&buf).into_owned()
+                let reader = BufReader::new(stderr_pipe);
+                for line_res in reader.lines() {
+                    match line_res {
+                        Ok(line) => {
+                            let mut locked = match stderr_sink.lock() {
+                                Ok(g) => g,
+                                Err(poisoned) => poisoned.into_inner(),
+                            };
+                            locked.push(line);
+                        }
+                        Err(_) => break,
+                    }
+                }
             });
 
             match wait_for_sshd_ready(&mut guard, port, SSHD_READY_TIMEOUT) {
@@ -286,17 +300,19 @@ impl SshFixtureBuilder {
                         prereqs: self.prereqs,
                         login: self.login,
                         port,
+                        host_pubkey: self.host_pubkey,
                         known_hosts_path,
                         wrong_known_hosts_path,
                         sshd: guard,
+                        stderr_lines,
                         sshd_stderr: Some(stderr_reader),
                     });
                 }
                 Err(reason) => {
                     drop(guard.kill_and_wait());
-                    let sshd_err = stderr_reader.join().unwrap_or_default();
+                    drop(stderr_reader.join());
                     last_err = format!(
-                        "sshd startup attempt {} on 127.0.0.1:{port} failed ({reason}); stderr: {sshd_err}",
+                        "sshd startup attempt {} on 127.0.0.1:{port} failed ({reason})",
                         attempt + 1
                     );
                 }
@@ -307,16 +323,60 @@ impl SshFixtureBuilder {
     }
 }
 
+/// Sanitized cryptographic session evidence extracted from `sshd -D -e` (`LogLevel DEBUG1`) logs.
+///
+/// Retains only algorithm/cipher names and authentication counts — never raw log lines,
+/// usernames, hostnames, keys, or payloads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SshSessionSecurityEvidence {
+    /// Negotiated key-exchange algorithm(s) observed from `kex: algorithm: ...`.
+    pub kex_algorithms: Vec<String>,
+    /// Negotiated `client->server` cipher(s).
+    pub client_to_server_ciphers: Vec<String>,
+    /// Negotiated `server->client` cipher(s).
+    pub server_to_client_ciphers: Vec<String>,
+    /// Count of `Accepted publickey` authentication events observed by `sshd`.
+    pub accepted_publickey_count: usize,
+}
+
+/// Parse sanitized KEX, cipher, and publickey-auth evidence from `sshd` stderr lines.
+pub fn parse_ssh_security_evidence(lines: &[String]) -> SshSessionSecurityEvidence {
+    let mut evidence = SshSessionSecurityEvidence::default();
+    for line in lines {
+        if let Some((_, rest)) = line.split_once("kex: algorithm:")
+            && let Some(algo) = rest.split_whitespace().next()
+            && !algo.is_empty()
+        {
+            evidence.kex_algorithms.push(algo.to_owned());
+        } else if let Some((_, rest)) = line.split_once("kex: client->server cipher:")
+            && let Some(cipher) = rest.split_whitespace().next()
+            && !cipher.is_empty()
+        {
+            evidence.client_to_server_ciphers.push(cipher.to_owned());
+        } else if let Some((_, rest)) = line.split_once("kex: server->client cipher:")
+            && let Some(cipher) = rest.split_whitespace().next()
+            && !cipher.is_empty()
+        {
+            evidence.server_to_client_ciphers.push(cipher.to_owned());
+        } else if line.contains("Accepted publickey") {
+            evidence.accepted_publickey_count = evidence.accepted_publickey_count.saturating_add(1);
+        }
+    }
+    evidence
+}
+
 /// Live isolated loopback OpenSSH `sshd` fixture that cleans up `sshd` and temp files on drop.
 pub struct SshLoopbackFixture {
     dir: PrivateDir,
     prereqs: SshPrerequisites,
     login: String,
     port: u16,
+    host_pubkey: String,
     known_hosts_path: PathBuf,
     wrong_known_hosts_path: PathBuf,
     sshd: ChildGuard,
-    sshd_stderr: Option<JoinHandle<String>>,
+    stderr_lines: Arc<Mutex<Vec<String>>>,
+    sshd_stderr: Option<JoinHandle<()>>,
 }
 
 impl SshLoopbackFixture {
@@ -358,6 +418,75 @@ impl SshLoopbackFixture {
     /// OS PID of the running `sshd` child, if still active.
     pub fn sshd_pid(&self) -> Option<u32> {
         self.sshd.id()
+    }
+
+    /// Write a `known_hosts` file inside the `0700` fixture directory pinned to `[127.0.0.1]:<port>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be written or permissions cannot be set.
+    pub fn write_known_hosts_for_port(
+        &self,
+        port: u16,
+        file_name: &str,
+    ) -> Result<PathBuf, String> {
+        let path = self.dir.path().join(file_name);
+        let contents = format!("[127.0.0.1]:{port} {}\n", self.host_pubkey);
+        write_private_file(&path, contents.as_bytes())?;
+        Ok(path)
+    }
+
+    /// Snapshot sanitized KEX, bidirectional cipher, and publickey authentication counts.
+    pub fn security_evidence(&self) -> SshSessionSecurityEvidence {
+        let lines = match self.stderr_lines.lock() {
+            Ok(g) => g.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        parse_ssh_security_evidence(&lines)
+    }
+
+    /// Wait until `sshd` logs negotiated KEX + bidirectional non-`"none"` ciphers and at least
+    /// `expected_auth_count` accepted publickey authentications.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the timeout expires before evidence is complete or if `"none"` cipher
+    /// appears in either direction.
+    pub fn wait_for_security_evidence(
+        &self,
+        expected_auth_count: usize,
+        timeout: Duration,
+    ) -> Result<SshSessionSecurityEvidence, String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let evidence = self.security_evidence();
+            if evidence
+                .client_to_server_ciphers
+                .iter()
+                .any(|c| c == "none")
+                || evidence
+                    .server_to_client_ciphers
+                    .iter()
+                    .any(|c| c == "none")
+            {
+                return Err(format!(
+                    "sshd negotiated prohibited \"none\" cipher: {evidence:?}"
+                ));
+            }
+            if !evidence.kex_algorithms.is_empty()
+                && !evidence.client_to_server_ciphers.is_empty()
+                && !evidence.server_to_client_ciphers.is_empty()
+                && evidence.accepted_publickey_count >= expected_auth_count
+            {
+                return Ok(evidence);
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "timed out waiting for sshd security evidence (expected_auth={expected_auth_count}): {evidence:?}"
+                ));
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
     }
 
     /// Build a production [`SshDialProfile`] pinned to this fixture's `known_hosts`.
@@ -449,6 +578,7 @@ HostKey {host_key}
 PidFile {pid_file}
 AuthorizedKeysFile {auth_keys}
 StrictModes no
+LogLevel DEBUG1
 UsePAM no
 PubkeyAuthentication yes
 PasswordAuthentication no

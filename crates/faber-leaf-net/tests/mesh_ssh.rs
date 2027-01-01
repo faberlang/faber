@@ -3,11 +3,16 @@
 #[path = "mesh_ssh/mod.rs"]
 mod mesh_ssh;
 
+use faber_leaf_net::faber_channel_wire::protocol::{
+    FLAG_END_STREAM, FrameKind, RawFrame, encode_raw_frame,
+};
 use faber_leaf_net::mesh::ssh::{MESH_SSH_SUBSYSTEM, OPENSSH_BIN, SshDialProfile};
 use mesh_ssh::process::{assert_pid_reaped, detect_prerequisites_with, run_ssh_exchange};
+use mesh_ssh::scenarios::{drive_mixed_link_relay, drive_two_node_encrypted_hop};
+use mesh_ssh::tap::{Fch1DirectionTally, Fch1HeaderParser, WireMarkerScanner};
 use mesh_ssh::{
     PrivateDir, SshFixtureBuilder, SshdConfigParams, format_authorized_keys_entry,
-    render_sshd_config, spawn_echo_server, spawn_stalled_server,
+    parse_ssh_security_evidence, render_sshd_config, spawn_echo_server, spawn_stalled_server,
 };
 use std::ffi::OsStr;
 use std::fs;
@@ -36,6 +41,7 @@ fn fixture_config_and_profile_launch_plan_sanity() -> Result<(), String> {
         allow_user: "mesh_peer",
     })?;
     assert!(cfg.contains("ListenAddress 127.0.0.1\n"));
+    assert!(cfg.contains("LogLevel DEBUG1\n"));
     assert!(cfg.contains("UsePAM no\n"));
     assert!(cfg.contains("PasswordAuthentication no\n"));
     assert!(cfg.contains(&format!("Subsystem {MESH_SSH_SUBSYSTEM} /usr/bin/false\n")));
@@ -385,4 +391,144 @@ fn openssh_cleans_up_children_on_timeout_and_error() -> Result<(), String> {
         fixture_dir.display()
     );
     Ok(())
+}
+
+#[test]
+fn sshd_security_evidence_parser_extracts_sanitized_fields_only() {
+    let lines = vec![
+        "debug1: kex: algorithm: mlkem768x25519-sha256".to_owned(),
+        "debug1: kex: host key algorithm: ssh-ed25519".to_owned(),
+        "debug1: kex: client->server cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none".to_owned(),
+        "debug1: kex: server->client cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none".to_owned(),
+        "Accepted publickey for sensitive_user from 127.0.0.1 port 55555 ssh2: ED25519 SHA256:REDACTEDKEY".to_owned(),
+    ];
+    let evidence = parse_ssh_security_evidence(&lines);
+    assert_eq!(
+        evidence.kex_algorithms,
+        vec!["mlkem768x25519-sha256".to_owned()]
+    );
+    assert_eq!(
+        evidence.client_to_server_ciphers,
+        vec!["chacha20-poly1305@openssh.com".to_owned()]
+    );
+    assert_eq!(
+        evidence.server_to_client_ciphers,
+        vec!["chacha20-poly1305@openssh.com".to_owned()]
+    );
+    assert_eq!(evidence.accepted_publickey_count, 1);
+    let rendered = format!("{evidence:?}");
+    assert!(!rendered.contains("sensitive_user"));
+    assert!(!rendered.contains("REDACTEDKEY"));
+    assert!(!rendered.contains("55555"));
+}
+
+#[test]
+fn wire_marker_scanner_and_fch1_header_parser_handle_split_chunks() -> Result<(), String> {
+    let markers = vec![b"FCH1".to_vec(), b"MARKER_SPLIT_BOUNDARY".to_vec()];
+    let mut scanner = WireMarkerScanner::new(&markers);
+    let stream = b"prefix-FC\
+H1-middle-MARKER_SPLIT_\
+BOUNDARY-suffix";
+    let mut total_hits = 0usize;
+    for chunk in stream.chunks(3) {
+        total_hits += scanner.scan_chunk(chunk);
+    }
+    assert_eq!(total_hits, 2);
+
+    let frames = vec![
+        RawFrame {
+            kind: FrameKind::Hello,
+            flags: 0,
+            ttl: 1,
+            hops: 0,
+            conv_id: 0,
+            seq: 0,
+            deadline_ms: 0,
+            route: String::new(),
+            payload: vec![1, 2, 3],
+        },
+        RawFrame {
+            kind: FrameKind::Dbd,
+            flags: 0,
+            ttl: 1,
+            hops: 0,
+            conv_id: 0,
+            seq: 0,
+            deadline_ms: 0,
+            route: String::new(),
+            payload: vec![4, 5],
+        },
+        RawFrame {
+            kind: FrameKind::Open,
+            flags: FLAG_END_STREAM,
+            ttl: 128,
+            hops: 1,
+            conv_id: 1,
+            seq: 0,
+            deadline_ms: 0,
+            route: "@test/unit:op".to_owned(),
+            payload: vec![0xaa; 300],
+        },
+        RawFrame {
+            kind: FrameKind::WindowUpdate,
+            flags: 0,
+            ttl: 1,
+            hops: 0,
+            conv_id: 3,
+            seq: 0,
+            deadline_ms: 0,
+            route: String::new(),
+            payload: 262_144u32.to_le_bytes().to_vec(),
+        },
+        RawFrame {
+            kind: FrameKind::Cancel,
+            flags: 0,
+            ttl: 128,
+            hops: 1,
+            conv_id: 5,
+            seq: 0,
+            deadline_ms: 0,
+            route: String::new(),
+            payload: Vec::new(),
+        },
+    ];
+    let mut encoded = Vec::new();
+    for frame in &frames {
+        encode_raw_frame(frame, &mut encoded)
+            .map_err(|err| format!("encode_raw_frame failed: {err}"))?;
+    }
+
+    let mut parser = Fch1HeaderParser::default();
+    let mut tally = Fch1DirectionTally::default();
+    for chunk in encoded.chunks(5) {
+        parser.feed(chunk, &mut tally);
+    }
+    parser.finish(&mut tally);
+    assert_eq!(tally.parse_errors, 0);
+    assert_eq!(tally.trailing_partial_bytes, 0);
+    assert_eq!(tally.hello, 1);
+    assert_eq!(tally.dbd, 1);
+    assert_eq!(tally.open, 1);
+    assert_eq!(tally.open_end_stream, 1);
+    assert_eq!(tally.window_update, 1);
+    assert_eq!(tally.cancel, 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_two_node_encrypted_hop_low_to_high_id() -> Result<(), String> {
+    drive_two_node_encrypted_hop(1, 2)
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_two_node_encrypted_hop_high_to_low_id() -> Result<(), String> {
+    drive_two_node_encrypted_hop(65535, 0)
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_mixed_link_relay_a_ssh_b_non_ssh_c() -> Result<(), String> {
+    drive_mixed_link_relay()
 }
