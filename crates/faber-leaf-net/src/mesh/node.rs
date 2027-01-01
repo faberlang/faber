@@ -20,6 +20,31 @@ use std::io;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub(super) struct WorkerEventGuard(Arc<(Mutex<NodeEventQueue>, Condvar)>);
+
+impl WorkerEventGuard {
+    pub(super) fn new(events: Arc<(Mutex<NodeEventQueue>, Condvar)>) -> Self {
+        Self(events)
+    }
+}
+
+impl Drop for WorkerEventGuard {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.0;
+        let mut batch = crate::readiness::WakeBatch::new();
+        let mut guard = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.close(
+            Some("mesh worker exited unexpectedly".to_owned()),
+            &mut batch,
+        );
+        cv.notify_all();
+        drop(guard);
+        batch.flush();
+    }
+}
+
 const RETRY_PEERS_MS: u64 = 10;
 
 /// Timer category tracked by [`NodeState::deadlines`].
@@ -555,6 +580,7 @@ impl NodeState {
     fn run(mut self, cmd_rx: &mut CommandReceiver<NodeCmd>) {
         let mut evs: Vec<Event> = Vec::with_capacity(256);
         let mut wake_registered = true;
+        let mut failure = None;
         while !self.stopping {
             if self.drain_commands(cmd_rx, false, &mut wake_registered) {
                 break;
@@ -572,7 +598,8 @@ impl NodeState {
                 // at a bounded interval so future commands and close still progress.
                 Some(deadline_timeout.map_or(50, |ms| ms.min(50)))
             };
-            if self.reactor.wait(&mut evs, wait_ms).is_err() {
+            if let Err(err) = self.reactor.wait(&mut evs, wait_ms) {
+                failure = Some(format!("mesh worker reactor failed: {err}"));
                 break;
             }
             for ev in &evs {
@@ -601,6 +628,17 @@ impl NodeState {
         }
         self.cleanup_listener();
         cmd_rx.close_read_fd();
+        if let Some(message) = failure {
+            let (lock, cv) = &*self.events;
+            let mut batch = crate::readiness::WakeBatch::new();
+            let mut guard = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.close(Some(message), &mut batch);
+            cv.notify_all();
+            drop(guard);
+            batch.flush();
+        }
     }
 
     pub(super) fn drain_buffered_reads(&mut self) {
@@ -684,6 +722,7 @@ pub(super) fn spawn_node_instance_with_options(
     let spawn_res = std::thread::Builder::new()
         .name(format!("faber-mesh-n{my_id}"))
         .spawn(move || {
+            let _event_guard = WorkerEventGuard::new(Arc::clone(&ev_clone));
             let state = match NodeState::new(my_id, &target, local_routes, bind_opts, ev_clone) {
                 Ok(mut s) => {
                     let Some(wake_rx) = cmd_rx.read_fd() else {

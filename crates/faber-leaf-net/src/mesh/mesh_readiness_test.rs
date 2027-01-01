@@ -4,6 +4,8 @@ use super::types::{
     push_shutdown_and_close_events,
 };
 #[cfg(unix)]
+use super::{MeshWait, bind_wait};
+#[cfg(unix)]
 use super::{cancel_readiness, rearm_readiness, reset_handles, subscribe_readiness};
 #[cfg(unix)]
 use crate::readiness::{
@@ -192,8 +194,18 @@ fn mesh_filtered_readiness_mixed_two_hop_partial_credit_and_stale() {
         let mut guard = queue.0.lock().unwrap();
         assert_eq!(
             guard.rearm_readiness(lease_srv, MeshReadinessFilter::ServerOnly),
+            RearmStatus::Ready
+        );
+        assert_eq!(
+            guard.rearm_readiness(lease_gen, MeshReadinessFilter::General),
+            RearmStatus::Ready
+        );
+        assert_eq!(guard.drain(MeshReadinessFilter::ServerOnly, 8).len(), 2);
+        assert_eq!(
+            guard.rearm_readiness(lease_srv, MeshReadinessFilter::ServerOnly),
             RearmStatus::Closed
         );
+        assert_eq!(guard.drain(MeshReadinessFilter::General, 8).len(), 2);
         assert_eq!(
             guard.rearm_readiness(lease_gen, MeshReadinessFilter::General),
             RearmStatus::Closed
@@ -791,4 +803,34 @@ fn server_only_prefix_drain_large_backlog_preserves_fifo_credits_and_count() {
     );
     handle.stop();
     cmd_rx.close_read_fd();
+}
+
+#[cfg(unix)]
+#[test]
+fn attached_mesh_waits_survive_stop_all_and_share_one_shutdown_marker() {
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    reset_handles();
+    let Reply::Int(handle) = serve(
+        "faber:mesh/start_node",
+        &[
+            Arg::Int(4745),
+            Arg::Str("tcp://127.0.0.1:0".into()),
+            Arg::Strs(Vec::new()),
+        ],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected mesh handle");
+    };
+    let general: MeshWait = bind_wait(handle, MeshReadinessFilter::General).unwrap();
+    let server = bind_wait(handle, MeshReadinessFilter::ServerOnly).unwrap();
+    reset_handles();
+    let events = general.drain(1).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(field_str(&events[0], "kind"), Some("shutdown"));
+    assert!(server.drain(1).unwrap().is_empty());
+    assert!(bind_wait(handle, MeshReadinessFilter::General).is_err());
+    reset_handles();
 }

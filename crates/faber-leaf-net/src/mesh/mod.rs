@@ -57,9 +57,12 @@ mod tests;
 #[cfg(test)]
 #[path = "mesh_transport_test.rs"]
 mod transport_tests;
+#[cfg(all(test, unix))]
+#[path = "mesh_worker_terminal_test.rs"]
+mod worker_terminal_tests;
 
 #[cfg(unix)]
-pub use types::MeshReadinessFilter;
+pub use types::{MeshReadinessFilter, MeshWait};
 
 /// Predicate selecting which queued Mesh node events satisfy a readiness subscription.
 #[cfg(not(unix))]
@@ -72,11 +75,49 @@ pub enum MeshReadinessFilter {
     General,
 }
 
+#[cfg(not(unix))]
+#[derive(Clone)]
+pub struct MeshWait;
+
 use crate::error::LeafError;
 use crate::readiness::{
     RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
 };
 use crate::value::{Arg, Reply};
+
+/// Bind a cloneable wait attachment to a live Mesh node and readiness filter.
+#[cfg(unix)]
+pub fn bind_wait(handle_id: i64, filter: MeshReadinessFilter) -> Result<MeshWait, LeafError> {
+    dispatch::bind_wait(handle_id, filter)
+}
+
+/// Non-Unix stub for attaching to a Mesh node.
+#[cfg(not(unix))]
+pub fn bind_wait(_handle_id: i64, _filter: MeshReadinessFilter) -> Result<MeshWait, LeafError> {
+    Err(LeafError::unavailable(
+        "mesh:next_events",
+        "mesh transport requires Unix",
+    ))
+}
+
+#[cfg(not(unix))]
+impl MeshWait {
+    pub fn drain(&self, _max_events: usize) -> Result<Vec<Reply>, LeafError> {
+        Err(LeafError::unavailable(
+            "mesh:next_events",
+            "mesh transport requires Unix",
+        ))
+    }
+    pub fn subscribe(&self, _mode: SubscriptionMode, _target: WakeTarget) -> RegisterStatus {
+        RegisterStatus::Closed
+    }
+    pub fn rearm(&self, _lease: SubscriptionLease) -> RearmStatus {
+        RearmStatus::Rejected
+    }
+    pub fn cancel(&self, _lease: SubscriptionLease) -> bool {
+        false
+    }
+}
 
 /// Route names owned by the mesh routing leaf under `mesh:*`.
 pub(crate) const ROUTES: &[&str] = &[

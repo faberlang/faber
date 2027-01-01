@@ -1,14 +1,17 @@
 //! Internal routing, splice, command, and event-inbox state types for `faber:mesh`.
 
 pub(super) use super::wire::{MeshConn, WirePacket};
+use crate::channel::codec::value_to_reply;
 use crate::channel::tls::TlsClientBundle;
 use crate::channel::transport::{ResolvedEndpoint, TransportStream};
+use crate::error::LeafError;
 use crate::reactor_wake::{CommandSender, WakeWrite};
 use crate::readiness::{
     ReadinessHub, RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeBatch,
     WakeTarget,
 };
 use crate::ready_queue::ReadyToken;
+use crate::value::Reply;
 use faber_channel_wire::protocol::{DECODER_SHRINK_THRESHOLD, DEFAULT_TTL, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -284,6 +287,7 @@ pub(super) struct NodeEventQueue {
     server_event_count: usize,
     server_readiness: ReadinessHub<()>,
     general_readiness: ReadinessHub<()>,
+    pub(super) terminal: Option<Option<String>>,
 }
 
 impl NodeEventQueue {
@@ -330,9 +334,19 @@ impl NodeEventQueue {
     }
 
     pub(super) fn is_ready(&self, filter: MeshReadinessFilter) -> bool {
+        if self.terminal.is_some() {
+            return true;
+        }
         match filter {
             MeshReadinessFilter::ServerOnly => self.server_event_count > 0,
             MeshReadinessFilter::General => !self.items.is_empty(),
+        }
+    }
+
+    fn has_matching_data(&self, filter: MeshReadinessFilter) -> bool {
+        match filter {
+            MeshReadinessFilter::General => !self.items.is_empty(),
+            MeshReadinessFilter::ServerOnly => self.server_event_count > 0,
         }
     }
 
@@ -343,7 +357,7 @@ impl NodeEventQueue {
         target: WakeTarget,
     ) -> RegisterStatus {
         let ready = self.is_ready(filter);
-        match filter {
+        let status = match filter {
             MeshReadinessFilter::ServerOnly => {
                 self.server_readiness
                     .register_and_recheck((), mode, target, ready)
@@ -352,7 +366,8 @@ impl NodeEventQueue {
                 self.general_readiness
                     .register_and_recheck((), mode, target, ready)
             }
-        }
+        };
+        status
     }
 
     pub(super) fn rearm_readiness(
@@ -360,6 +375,13 @@ impl NodeEventQueue {
         lease: SubscriptionLease,
         filter: MeshReadinessFilter,
     ) -> RearmStatus {
+        if self.terminal.is_some() {
+            return if self.has_matching_data(filter) {
+                RearmStatus::Ready
+            } else {
+                RearmStatus::Closed
+            };
+        }
         let ready = self.is_ready(filter);
         match filter {
             MeshReadinessFilter::ServerOnly => self.server_readiness.rearm(lease, ready),
@@ -368,17 +390,51 @@ impl NodeEventQueue {
     }
 
     pub(super) fn cancel_readiness(&mut self, lease: SubscriptionLease) -> bool {
-        if self.server_readiness.is_live(lease) {
+        let cancelled = if self.server_readiness.is_live(lease) {
             self.server_readiness.cancel(lease)
         } else {
             self.general_readiness.cancel(lease)
+        };
+        cancelled
+    }
+
+    pub(super) fn drain(
+        &mut self,
+        filter: MeshReadinessFilter,
+        limit: usize,
+    ) -> Vec<QueuedNodeEvent> {
+        let mut matched = Vec::new();
+        let mut skipped = Vec::new();
+        while matched.len() < limit && self.has_matching_data(filter) {
+            let Some(event) = self.pop_front() else { break };
+            if filter == MeshReadinessFilter::General || is_server_event(&event.value) {
+                matched.push(event);
+                if filter == MeshReadinessFilter::General && matched.len() >= limit {
+                    break;
+                }
+            } else {
+                skipped.push(event);
+            }
         }
+        for event in skipped.into_iter().rev() {
+            self.push_front(event);
+        }
+        matched
+    }
+
+    pub(super) fn close(&mut self, failure: Option<String>, batch: &mut WakeBatch) {
+        if self.terminal.is_some() {
+            return;
+        }
+        self.terminal = Some(failure);
+        self.server_readiness.close(batch);
+        self.general_readiness.close(batch);
     }
 }
 
 pub(super) struct NodeHandle {
-    cmd_sender: CommandSender<NodeCmd>,
-    events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
+    cmd_sender: Arc<CommandSender<NodeCmd>>,
+    pub(super) events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     bound_addr: String,
     has_tls_client: bool,
@@ -410,7 +466,7 @@ impl NodeHandle {
         has_tls_client: bool,
     ) -> Self {
         Self {
-            cmd_sender,
+            cmd_sender: Arc::new(cmd_sender),
             events,
             worker: Mutex::new(Some(worker)),
             bound_addr,
@@ -477,6 +533,16 @@ impl NodeHandle {
         max_batch: usize,
         server_only: bool,
     ) -> Vec<Value> {
+        self.next_events_filtered_result(timeout_ms, max_batch, server_only)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn next_events_filtered_result(
+        &self,
+        timeout_ms: i64,
+        max_batch: usize,
+        server_only: bool,
+    ) -> Result<Vec<Value>, LeafError> {
         let filter = if server_only {
             MeshReadinessFilter::ServerOnly
         } else {
@@ -515,45 +581,18 @@ impl NodeHandle {
                 }
             }
         }
-        let limit = max_batch.max(1);
+        let events = guard.drain(filter, max_batch.max(1));
+        let failure = guard.terminal.as_ref().and_then(Clone::clone);
         let mut credits = Vec::new();
-        let out = if server_only {
-            if guard.server_event_count == 0 {
-                Vec::new()
-            } else {
-                let mut matched = Vec::new();
-                let mut skipped = Vec::new();
-                while matched.len() < limit && guard.server_event_count > 0 {
-                    let Some(ev) = guard.pop_front() else {
-                        break;
-                    };
-                    if is_server_event(&ev.value) {
-                        if let Some(c) = ev.credit {
-                            credits.push(c);
-                        }
-                        matched.push(ev.value);
-                    } else {
-                        skipped.push(ev);
-                    }
+        let out: Vec<Value> = events
+            .into_iter()
+            .map(|ev| {
+                if let Some(c) = ev.credit {
+                    credits.push(c);
                 }
-                for ev in skipped.into_iter().rev() {
-                    guard.push_front(ev);
-                }
-                matched
-            }
-        } else {
-            let n = guard.items.len().min(limit);
-            let mut batch = Vec::with_capacity(n);
-            for _ in 0..n {
-                if let Some(ev) = guard.pop_front() {
-                    if let Some(c) = ev.credit {
-                        credits.push(c);
-                    }
-                    batch.push(ev.value);
-                }
-            }
-            batch
-        };
+                ev.value
+            })
+            .collect();
         if guard.items.is_empty() && guard.items.capacity() > 4096 {
             guard.items.shrink_to(1024);
         }
@@ -561,7 +600,12 @@ impl NodeHandle {
         if !credits.is_empty() {
             let _sent = self.send_cmd(NodeCmd::GrantCredit { grants: credits });
         }
-        out
+        if out.is_empty()
+            && let Some(message) = failure
+        {
+            return Err(LeafError::unavailable("mesh:next_events", message));
+        }
+        Ok(out)
     }
 
     pub(super) fn stop(&self) {
@@ -588,6 +632,79 @@ impl NodeHandle {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_none()
+    }
+}
+
+/// Cloneable attachment to one Mesh event queue. It remains valid after registry removal.
+#[derive(Clone)]
+pub struct MeshWait {
+    events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
+    cmd_sender: Arc<CommandSender<NodeCmd>>,
+    filter: MeshReadinessFilter,
+}
+
+impl MeshWait {
+    pub(super) fn new(node: &NodeHandle, filter: MeshReadinessFilter) -> Self {
+        Self {
+            events: Arc::clone(&node.events),
+            cmd_sender: Arc::clone(&node.cmd_sender),
+            filter,
+        }
+    }
+
+    /// Drain at most `max_events` matching replies without blocking.
+    pub fn drain(&self, max_events: usize) -> Result<Vec<Reply>, LeafError> {
+        let (lock, _) = &*self.events;
+        let mut guard = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let events = guard.drain(self.filter, max_events);
+        let failure = guard.terminal.as_ref().and_then(Clone::clone);
+        drop(guard);
+        let mut credits = Vec::new();
+        let replies = events
+            .into_iter()
+            .map(|event| {
+                if let Some(credit) = event.credit {
+                    credits.push(credit);
+                }
+                value_to_reply(event.value)
+            })
+            .collect::<Vec<_>>();
+        if !credits.is_empty() {
+            match self
+                .cmd_sender
+                .send(NodeCmd::GrantCredit { grants: credits })
+            {
+                crate::reactor_wake::SendStatus::Accepted(_) => {}
+                crate::reactor_wake::SendStatus::Closed => {}
+            }
+        }
+        if replies.is_empty()
+            && let Some(message) = failure
+        {
+            return Err(LeafError::unavailable("mesh:next_events", message));
+        }
+        Ok(replies)
+    }
+
+    pub fn subscribe(&self, mode: SubscriptionMode, target: WakeTarget) -> RegisterStatus {
+        let (lock, _) = &*self.events;
+        lock.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .subscribe_readiness(self.filter, mode, target)
+    }
+    pub fn rearm(&self, lease: SubscriptionLease) -> RearmStatus {
+        let (lock, _) = &*self.events;
+        lock.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .rearm_readiness(lease, self.filter)
+    }
+    pub fn cancel(&self, lease: SubscriptionLease) -> bool {
+        let (lock, _) = &*self.events;
+        lock.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cancel_readiness(lease)
     }
 }
 
@@ -640,12 +757,13 @@ pub(super) fn push_shutdown_and_close_events(
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    guard.push_back(QueuedNodeEvent {
-        value: ev,
-        credit: None,
-    });
-    guard.server_readiness.close(&mut batch);
-    guard.general_readiness.close(&mut batch);
+    if guard.terminal.is_none() {
+        guard.push_back(QueuedNodeEvent {
+            value: ev,
+            credit: None,
+        });
+    }
+    guard.close(None, &mut batch);
     cv.notify_all();
     drop(guard);
     batch.flush();

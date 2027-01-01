@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:mesh"
+
+fn stale_lookup_rejected(mesh.Node node) → bool {
+    do {
+        let list<mesh.Event> ? ← node.next_events(0, 1)
+        return false
+    }
+    catch err {
+        let _ ? ← err
+        return true
+    }
+}
+
+main {
+    let mesh.Node node ← mesh.start_node(4745, "tcp://127.0.0.1:0", [], null, empty, false)
+    assert node.stop()
+    assert stale_lookup_rejected(node)
+    let void ? ← call 'faber:console/dic' ("mesh-stop-waits-ok\n") ↦ void
+}
+
++++ text stdout
+mesh-stop-waits-ok
