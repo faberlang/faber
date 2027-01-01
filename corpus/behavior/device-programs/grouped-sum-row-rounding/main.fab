@@ -1,7 +1,7 @@
 +++ toml
 locale = "en"
 category = "device-program"
-summary = "Grouped row sums preserve global block rounding for aligned rows."
+summary = "Grouped row sums preserve global block rounding for aligned and misaligned rows."
 
 [case.targets.c]
 diagnostics = ["E1765"]
@@ -34,7 +34,48 @@ main {
     let _ a ← distances(aligned, q256)
     let _ aw ← distances_word(aligned, q256)
     console.out ⇇ "§ § §\n"(a[[0]], aw[[0]], a[[1]])
+
+    # One more row increases the global chunk length from 64 to 65.
+    # The two unit terms now enter separate partials and both round away.
+    mut tensor<f32, [1025, 256]> taller ← tensor<f32, [1025, 256]> {}
+    taller[[0, 0]] ← 4096.0
+    taller[[0, 64]] ← 1.0
+    taller[[0, 65]] ← 1.0
+    let _ resized ← distances(taller, q256)
+    console.out ⇇ "§\n"(resized[[0]])
+
+    mut tensor<f32, [2, 63]> below ← tensor<f32, [2, 63]> {}
+    let tensor<f32, [63]> q63 ← tensor<f32, [63]> {}
+    below[[1, 62]] ← 3.0
+    let _ c ← distances(below, q63)
+    mut tensor<f32, [2, 64]> boundary ← tensor<f32, [2, 64]> {}
+    let tensor<f32, [64]> q64 ← tensor<f32, [64]> {}
+    boundary[[1, 63]] ← 4.0
+    let _ d ← distances_word(boundary, q64)
+    console.out ⇇ "§ § § §\n"(c[[0]], c[[1]], d[[0]], d[[1]])
+
+    let tensor<f32, [65]> q65 ← tensor<f32, [65]> {}
+    mut tensor<f32, [4, 65]> special ← tensor<f32, [4, 65]> {}
+    special[[0, 0]] ← -0.0
+    special[[1, 0]] ← ∞
+    special[[2, 64]] ← -∞
+    special[[3, 63]] ← NaN
+    let _ e ← distances(special, q65)
+    let _ ew ← distances_word(special, q65)
+    console.out ⇇ "§ § § § § § § §\n"(e[[0]], e[[1]], e[[2]], e[[3]], ew[[0]], ew[[1]], ew[[2]], ew[[3]])
+
+    mut tensor<f32, [5, 65]> misaligned ← tensor<f32, [5, 65]> {}
+    misaligned[[1, 0]] ← 4096.0
+    misaligned[[1, 63]] ← 1.0
+    misaligned[[1, 64]] ← 1.0
+    let _ b ← distances(misaligned, q65)
+    let _ bw ← distances_word(misaligned, q65)
+    console.out ⇇ "§ § § §\n"(b[[1]], bw[[1]], b[[0]], b[[2]])
 }
 
 +++ text stdout
 16777218.0 16777218.0 0.0
+16777216.0
+0.0 9.0 0.0 16.0
+0.0 inf inf NaN 0.0 inf inf NaN
+16777218.0 16777218.0 0.0 0.0
