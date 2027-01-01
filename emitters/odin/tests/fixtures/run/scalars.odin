@@ -12,5 +12,6 @@ main :: proc() {
 	fmt.println("say \"hi\"\tand\\done")
 	l_answer: i64 = 42
 	l_greeting: string = "h\U000000e9llo"
-	fmt.println(l_answer, l_greeting)
+	fmt.println(l_answer)
+	fmt.println(l_greeting)
 }
