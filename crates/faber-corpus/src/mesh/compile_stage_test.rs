@@ -770,3 +770,49 @@ fn emitter_panic_is_isolated_to_panicking_target_and_refusal_formats_e1765() {
     assert!(formatted.starts_with("error[E1765] codegen\n"));
     assert!(formatted.contains("sample_not_yet"));
 }
+
+#[test]
+fn never_and_unsupported_emitter_refusals_preserve_class_and_feature_with_e1765_prefix() {
+    struct RefusalEmitter(EmitterRefusal);
+    impl InProcessEmitter for RefusalEmitter {
+        fn target(&self) -> &'static str {
+            "refusal-test"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok("{}".to_owned())
+        }
+        fn execute(&self, _request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            Err(EmitterError::Refusal(self.0.clone()))
+        }
+    }
+
+    for (category, issue, expected_class) in [
+        ("never", "target_feature_never", "never"),
+        ("unsupported", "target_feature_absent", "never"),
+        ("unsupported", "target_feature_not_yet", "not-yet"),
+    ] {
+        let emitter = RefusalEmitter(EmitterRefusal {
+            status: 65,
+            kind: "refusal".to_owned(),
+            category: category.to_owned(),
+            issue: issue.to_owned(),
+            target: "c".to_owned(),
+            shape: "sample".to_owned(),
+            message: "refused".to_owned(),
+        });
+        let req = EmitterRequest {
+            verb: EmitterVerb::Emit,
+            input: EmitterInput::Document(""),
+            options: faber_cli_core::emitter_protocol::faber_emitter_api::EmitterOptions::default(),
+        };
+        let err = execute_emitter_isolated(&emitter, req).expect_err("refusal must become Err");
+        assert!(
+            err.starts_with("error[E1765] codegen\n"),
+            "missing E1765 prefix: {err}"
+        );
+        let outcome = outcome_from_emit_err("c", "emit", &err, 1);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.refusal_class.as_deref(), Some(expected_class));
+        assert_eq!(outcome.refusal_feature.as_deref(), Some(issue));
+    }
+}

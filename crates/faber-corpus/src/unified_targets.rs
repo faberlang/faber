@@ -481,12 +481,13 @@ pub(super) fn classify_text_emit_error(text: &str) -> EmitBytesOutcome {
     }
 }
 
-/// Recognize a capability refusal from either rendered diagnostic text or raw protocol-1 JSON
-/// refusal lines emitted in-process by `faber_emitter_api` / external plugins.
-fn parse_capability_refusal(text: &str) -> Option<(String, RefusalClass)> {
-    if let Some(found) = named_capability_refusal(text) {
-        return Some(found);
-    }
+/// Recognize a capability refusal from either protocol-1 JSON refusal lines emitted in-process
+/// by `faber_emitter_api` / external plugins or rendered diagnostic text.
+///
+/// Protocol-1 JSON lines are checked before named diagnostic tokens so an `error[E1765]` wrapper
+/// prefix added for reject-token matching never overrides a structured `never`/`unsupported`
+/// refusal category or hides its issue feature.
+pub(super) fn parse_capability_refusal(text: &str) -> Option<(String, RefusalClass)> {
     let (refusals, _) = faber_cli_core::emitter_protocol::parse_refusals(text);
     for refusal in refusals {
         let issue = refusal.issue.as_str().filter(|s| !s.is_empty());
@@ -500,7 +501,7 @@ fn parse_capability_refusal(text: &str) -> Option<(String, RefusalClass)> {
             .to_owned();
         return Some((name, class));
     }
-    None
+    named_capability_refusal(text)
 }
 
 /// Map a protocol-1 refusal category and optional issue/shape tags onto a corpus [`RefusalClass`].
