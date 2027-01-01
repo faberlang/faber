@@ -12,6 +12,7 @@ refusals.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,13 @@ EMITTER = ROOT / "src" / "main.fab"
 FIXTURES = ROOT / "tests" / "fixtures"
 RECEIPT = ROOT / "tests" / "receipts" / "contract-abi.jsonl"
 FABER = os.environ.get("FABER", "faber")
+
+def expected_hir_schema() -> int:
+    envelope = (ROOT.parents[1] / "native" / "norma" / "src" / "hir" / "envelope.fab").read_text(encoding="utf-8")
+    match = re.search(r"fn\s+schema_version\(\)\s*→\s*signed\s*\{\s*return\s+(\d+)\s*\}", envelope)
+    assert match is not None, "could not read schema_version() from native/norma/src/hir/envelope.fab"
+    return int(match.group(1))
+
 
 MASK256 = (1 << 256) - 1
 SIGN256 = 1 << 255
@@ -773,7 +781,7 @@ def main() -> int:
         assert caps["protocol_version"] == 1
         assert caps["target"] == "evm"
         assert caps["input_tiers"] == ["hir", "mir"]
-        assert caps["schema_versions"] == {"hir": 176, "mir": 2}
+        assert caps["schema_versions"] == {"hir": expected_hir_schema(), "mir": 2}, caps
         env = dict(os.environ)
         env["PATH"] = f"{out_dir}{os.pathsep}{env.get('PATH', '')}"
         tgt = subprocess.run([FABER, "targets"], capture_output=True, text=True, env=env)

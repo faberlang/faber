@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Exercise HIR 176, package dispatch, build, and explicit refusals."""
+"""Exercise live HIR schema, package dispatch, build, and explicit refusals."""
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
+
+HEADER_RE = re.compile(r"\(header\s+(\d+)\s+(\d+)\)")
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = Path(os.environ.get("PYTHON_EMITTER", ROOT / "target/faber-emit-python"))
@@ -31,7 +34,7 @@ def refuse(doc, expect=None):
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     caps = json.loads(run(PLUGIN, "capabilities").stdout)
-    assert caps["schema_versions"] == {"hir": 176}
+    assert isinstance(caps["schema_versions"].get("hir"), int), caps
     assert caps["host_float_widen"] is True
     assert "library_output_extension" not in caps
     assert "package_omit_local_providers" not in caps
@@ -44,6 +47,10 @@ fn greeting() → string { return "hello" }
 main { console.out ⇇ "§\\n"(greeting()) }
 ''')
     hir = run(FABER, "emit", "--target", "hir", source).stdout
+    hir_hdr = HEADER_RE.search(hir)
+    assert hir_hdr is not None, hir[:200]
+    hir_ver, hir_shape = int(hir_hdr.group(1)), hir_hdr.group(2)
+    assert caps["schema_versions"] == {"hir": hir_ver}, (caps["schema_versions"], hir_ver)
     code = run(PLUGIN, "emit", data=hir).stdout
     script = root / "program.py"
     script.write_text(code)
@@ -57,8 +64,8 @@ main { console.out ⇇ "§\\n"(greeting()) }
     scalar_script.write_text(run(PLUGIN, "emit", data=scalar_hir).stdout)
     check = "import runpy,sys; m=runpy.run_path(sys.argv[1]); assert m['fab_4096'](21)==42"
     run("python3", "-c", check, scalar_script)
-    refuse(hir.replace("(header 176 ", "(header 999 ", 1))
-    refuse(hir.replace("(header 176 13998333498519506865)", "(header 169 8636301201451487047)", 1))
+    refuse(hir.replace(f"(header {hir_ver} ", "(header 999 ", 1))
+    refuse(hir.replace(f"(header {hir_ver} {hir_shape})", "(header 169 8636301201451487047)", 1))
     refuse(hir + hir)
     refuse(hir.replace("+++ sexp hir sha256:", "+++ sexp hir sha256:bad", 1))
     refuse("+++ sexp hir\n(artifact)")
@@ -95,10 +102,10 @@ main { console.out ⇇ "§\\n"(greeting()) }
         refuse(f"{prefix}+++ sexp hir sha256:{digest}\n{body}", expect=expect)
 
     refuse(scalar_hir.replace("(int 21)", "(int 22)", 1), expect="digest mismatch")
-    mutate(scalar_hir, "(header 176 ", "(header 999 ", expect="unsupported HIR schema")
-    mutate(scalar_hir, "(header 176 13998333498519506865)", "(header 169 8636301201451487047)", expect="unsupported HIR schema")
-    mutate(scalar_hir, "(header 176 13998333498519506865)", "(header 176 8636301201451487047)", expect="unsupported HIR shape")
-    mutate(scalar_hir, "(header 176 13998333498519506865)", "(header 176 0)", expect="unsupported HIR shape")
+    mutate(scalar_hir, f"(header {hir_ver} ", "(header 999 ", expect="unsupported HIR schema")
+    mutate(scalar_hir, f"(header {hir_ver} {hir_shape})", "(header 169 8636301201451487047)", expect="unsupported HIR schema")
+    mutate(scalar_hir, f"(header {hir_ver} {hir_shape})", f"(header {hir_ver} 8636301201451487047)", expect="unsupported HIR shape")
+    mutate(scalar_hir, f"(header {hir_ver} {hir_shape})", f"(header {hir_ver} 0)", expect="unsupported HIR shape")
     for bad in ("(def user 995904)", "(def hir-synthetic 1073741824)", "(def builtin 0)"):
         mutate(scalar_hir, "(path (def hir-synthetic 0))", f"(path {bad})", expect="definition offset outside band")
     mutate(scalar_hir, "(path (def hir-synthetic 0))", "(path (def hir-synthetic 99))", expect="unresolved definition")
@@ -1641,4 +1648,4 @@ main {
             generated = run("python3", program)
             assert generated.stdout == reference.stdout and not generated.stderr, (name, generated, reference)
         print("Two corpus cases matched the host output")
-    print("HIR 176 single-file and package emit/build execution and refusals passed")
+    print(f"HIR {hir_ver} single-file and package emit/build execution and refusals passed")

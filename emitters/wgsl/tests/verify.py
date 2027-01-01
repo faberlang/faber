@@ -24,6 +24,13 @@ KIR_FIXTURES = (
 TOKEN_RE = re.compile(r'\s*(?:([()])|"((?:\\.|[^"\\])*)"|([^\s()"]+))')
 
 
+def expected_hir_schema() -> int:
+    envelope = (ROOT.parents[1] / "native" / "norma" / "src" / "hir" / "envelope.fab").read_text(encoding="utf-8")
+    match = re.search(r"fn\s+schema_version\(\)\s*→\s*signed\s*\{\s*return\s+(\d+)\s*\}", envelope)
+    assert match is not None, "could not read schema_version() from native/norma/src/hir/envelope.fab"
+    return int(match.group(1))
+
+
 def run(cmd, stdin_text=None):
     return subprocess.run(cmd, input=stdin_text, text=True, capture_output=True)
 
@@ -198,7 +205,7 @@ def check_hir_plugin():
     assert meta["target"] == "wgsl"
     assert meta["output_extension"] == "wgsl"
     assert meta["input_tiers"] == ["hir"]
-    assert meta["schema_versions"] == {"hir": 176}
+    assert meta["schema_versions"] == {"hir": expected_hir_schema()}, meta
     assert "kir" not in meta["input_tiers"]
     assert "kir_target" not in meta
     print("PASS capabilities handshake")

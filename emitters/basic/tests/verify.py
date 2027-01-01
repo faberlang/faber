@@ -22,6 +22,13 @@ MARK = re.compile(r"^#\s*diffcheck:\s*(run|trap)\s*$", re.M)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 INTEGER = re.compile(r"^-?\d+$")
 
+def expected_hir_schema() -> int:
+    envelope = (ROOT.parents[1] / "native" / "norma" / "src" / "hir" / "envelope.fab").read_text(encoding="utf-8")
+    match = re.search(r"fn\s+schema_version\(\)\s*→\s*signed\s*\{\s*return\s+(\d+)\s*\}", envelope)
+    assert match is not None, "could not read schema_version() from native/norma/src/hir/envelope.fab"
+    return int(match.group(1))
+
+
 EXPECTED_REJECTS = {
     "authored_i64_reject.fab": ("unsupported", "integer width I64 exceeds the 32-bit BASIC float mantissa"),
     "float_to_int.fab": ("not_yet", "failable conversion of a float to int"),
@@ -111,7 +118,7 @@ def main() -> int:
             assert cap["target"] == "basic"
             assert cap["output_extension"] == "bas"
             assert cap["input_tiers"] == ["hir", "mir"]
-            assert cap.get("schema_versions", {}).get("hir") == 176
+            assert cap.get("schema_versions", {}).get("hir") == expected_hir_schema(), cap
             assert cap.get("schema_versions", {}).get("mir") == 2
             assert "mir_options" not in cap
         print("PASS capabilities handshake (native + JIT)")

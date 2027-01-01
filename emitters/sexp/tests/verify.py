@@ -65,12 +65,11 @@ with tempfile.TemporaryDirectory() as tmp:
     caps = json.loads(run(PLUGIN, "capabilities").stdout)
     assert caps["target"] == "sexp" and caps["output_extension"] == "rkt"
     assert caps["supports_build"] and caps["supports_package"]
-    assert caps["schema_versions"] == {"hir": 176, "mir": 4}
     # A separate probe name keeps the test independent of target registration.
-    # Older compilers can provide schema 4 only through a package.
+    # Older compilers can provide schema 5 only through a package.
     hir = run(FABER, "emit", "--target", "hir", "-", data="main {}\n").stdout
     version = int(re.search(r"\(header (\d+)", hir)[1])
-    assert version == caps["schema_versions"]["hir"], version
+    assert caps["schema_versions"] == {"hir": version, "mir": 5}, (caps["schema_versions"], version)
     caps["target"] = "rktprobe"
     probe = root / "faber-emit-rktprobe"
     probe.write_text("""#!/bin/sh
@@ -87,7 +86,7 @@ fi
     probe.chmod(0o755)
     env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
                CAPABILITIES=json.dumps(caps), PLUGIN=str(PLUGIN))
-    print(f"Testing HIR {version} and MIR 4")
+    print(f"Testing HIR {version} and MIR 5")
     cli = '''@ cli { name = "tool" }
 @ option { binding = count, short = "c", long = "count", type = int, coalesce = 2 }
 main args args exit args.count {}
@@ -109,7 +108,7 @@ main args args exit args.count {}
     ]:
         bad_mir2 = run(FABER, "emit", "--target", "mir", "-", data=snippet).stdout
         refuse(bad_mir2)
-    refuse(doc.replace("(schema 4)", "(schema 99)"))
+    refuse(doc.replace("(schema 5)", "(schema 99)"))
     refuse(doc.replace(f"(header {version}", "(header 999"))
     refuse(doc + doc)
     refuse(doc.split("+++ sexp mir")[0])

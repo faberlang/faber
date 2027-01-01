@@ -14,7 +14,14 @@ ROOT = Path(__file__).resolve().parent.parent
 FABER = os.environ.get("FABER", "faber")
 PLUGIN = shlex.split(os.environ.get("FABER_EMIT_HASKELL_BIN", "faber-emit-haskell"))
 GHC = shutil.which("ghc")
-HEADER_RE = re.compile(r"\(header\s+\d+\s+\d+\)")
+HEADER_RE = re.compile(r"\(header\s+(\d+)\s+\d+\)")
+
+
+def expected_hir_schema() -> int:
+    envelope = (ROOT.parents[1] / "native" / "norma" / "src" / "hir" / "envelope.fab").read_text(encoding="utf-8")
+    match = re.search(r"fn\s+schema_version\(\)\s*→\s*signed\s*\{\s*return\s+(\d+)\s*\}", envelope)
+    assert match is not None, "could not read schema_version() from native/norma/src/hir/envelope.fab"
+    return int(match.group(1))
 
 
 def run(cmd, stdin_text=None):
@@ -53,7 +60,8 @@ def main() -> int:
     assert meta["target"] == "haskell"
     assert meta["output_extension"] == "hs"
     assert meta["input_tiers"] == ["hir"]
-    assert meta["schema_versions"]["hir"] == 176
+    hir_schema = expected_hir_schema()
+    assert meta["schema_versions"]["hir"] == hir_schema, meta
     print("PASS capabilities handshake")
 
     sample_hir = None
@@ -99,7 +107,9 @@ def main() -> int:
     assert_refusal(rc, err, expected_issue="haskell_schema_error", expected_shape="hir-header")
     print("PASS reject stale schema 169")
 
-    bad_shape = HEADER_RE.sub("(header 176 999)", sample_hir, count=1)
+    sample_hdr = HEADER_RE.search(sample_hir)
+    assert sample_hdr is not None and int(sample_hdr.group(1)) == hir_schema, (sample_hdr and sample_hdr.group(0), hir_schema)
+    bad_shape = HEADER_RE.sub(f"(header {hir_schema} 999)", sample_hir, count=1)
     assert bad_shape != sample_hir
     rc, _, err = emit_haskell(bad_shape)
     assert_refusal(rc, err, expected_issue="haskell_schema_error", expected_shape="hir-header")
