@@ -71,7 +71,7 @@ The descriptor parser (`crates/faber-emitter-protocol/src/pass.rs`) rejects:
 - Wrong `protocol_version` (`!= 1`).
 - Missing or non-`"pass"` `role` (including emitter descriptors).
 - Invalid or mismatched pass `name` (exact byte-for-byte match against the requested name; no aliases).
-- Extra or unsupported tier declarations (`input_tiers`, `output_tiers`, `tiers`, `extra_tiers`, or non-`"hir"` `tier`).
+- Extra or unsupported tier declarations (`input_tiers`, `output_tiers`, `tiers`, `extra_tiers`, `schema_versions`, or non-`"hir"` `tier`).
 - Emitter-only capability keys (`target`, `output_extension`, `library_output_extension`, `supports_build`, `distinct_build_verb`, `supports_run`, `package_files_v1`, `standalone_air`, `mir_options`, `kir_target`, `test_emission`).
 - Non-boolean `supports_package`, `deterministic`, or `cacheable`.
 
@@ -89,12 +89,12 @@ The descriptor parser (`crates/faber-emitter-protocol/src/pass.rs`) rejects:
   "input": {
     "tier": "hir",
     "schema_version": 181,
-    "shape_hash": "8636301201451487047"
+    "shape_hash": "1102591725344453730"
   },
   "output": {
     "tier": "hir",
     "schema_version": 181,
-    "shape_hash": "8636301201451487047"
+    "shape_hash": "1102591725344453730"
   }
 }
 ```
@@ -110,12 +110,12 @@ Minimal descriptor (omitting optional `description`, `deterministic`, and `cache
   "input": {
     "tier": "hir",
     "schema_version": 181,
-    "shape_hash": "8636301201451487047"
+    "shape_hash": "1102591725344453730"
   },
   "output": {
     "tier": "hir",
     "schema_version": 181,
-    "shape_hash": "8636301201451487047"
+    "shape_hash": "1102591725344453730"
   }
 }
 ```

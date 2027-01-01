@@ -255,6 +255,7 @@ fn pass_descriptor_rejects_extra_and_unsupported_tiers() {
         r#","output_tiers":["mir"]"#,
         r#","tiers":["hir","lir"]"#,
         r#","extra_tiers":["air"]"#,
+        r#","schema_versions":{"hir":181,"mir":2}"#,
     ] {
         let json = valid_descriptor_json("p", false, extra_tier_field);
         let err = PassCapabilities::parse_str(&json).expect_err("extra tier list rejected");

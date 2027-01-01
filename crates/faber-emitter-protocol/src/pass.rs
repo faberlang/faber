@@ -28,7 +28,13 @@ pub const PASS_TRANSFORM_VERB: &str = "transform";
 /// Required section prefix for unit-stream HIR framing (`+++ sexp hir`).
 pub const PASS_SECTION_MARKER: &str = "sexp hir";
 
-const FORBIDDEN_TIER_LIST_KEYS: &[&str] = &["input_tiers", "output_tiers", "tiers", "extra_tiers"];
+const FORBIDDEN_TIER_LIST_KEYS: &[&str] = &[
+    "input_tiers",
+    "output_tiers",
+    "tiers",
+    "extra_tiers",
+    "schema_versions",
+];
 
 const FORBIDDEN_EMITTER_KEYS: &[&str] = &[
     "target",
