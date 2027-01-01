@@ -66,6 +66,7 @@ fn check_protocol() → void {
 
     let string body ← minimal_hir_body(envelope.schema_version(), envelope.shape_hash())
     let string framed ← "+++ sexp hir\n§\n"(body)
+
     do {
         proto.validate_unit_framing_text(framed)
         let proto.ValidatedHirUnit unit ← proto.validate_hir_unit_bytes(framed ↦ list<b8>)
