@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub mod auth;
+pub mod delivery;
 pub mod publish;
 pub mod resolve;
 

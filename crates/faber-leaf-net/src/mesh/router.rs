@@ -2,6 +2,7 @@
 //! validation, zero-alloc reusable BFS SPF, coalescing timers, and live snapshots.
 
 use super::names::auth::EnclosingLsa;
+use super::names::delivery::{is_reserved_internal_delivery_route, parse_internal_delivery_route};
 use super::node::{MeshTimerKind, NodeState, current_wall_ms};
 use super::types::{BestRoute, LSA_COALESCE_MS, LsaEntry, SPF_COALESCE_MS};
 use faber_channel_wire::protocol::{FrameKind, RawFrame, Value};
@@ -131,12 +132,18 @@ impl NodeState {
             now_wall_ms,
             now_mono,
         );
+        let mut routes = self.local_routes_sorted.clone();
+        if let Some(internal_route) = self.local_internal_delivery_route() {
+            routes.push(internal_route);
+            routes.sort();
+            routes.dedup();
+        }
         let base = LsaData {
             origin: self.my_id,
             incarnation: self.my_incarnation,
             seq: self.my_lsa_seq,
             neighbors,
-            routes: self.local_routes_sorted.clone(),
+            routes,
             endpoints: self.local_endpoints.clone(),
         };
         let raw_payload = if let Some(encoded) = encode_extended_lsa(&ExtendedLsaData {
@@ -356,6 +363,7 @@ impl NodeState {
             {
                 self.my_incarnation = decoded.base.incarnation.saturating_add(1);
                 self.mark_my_lsa_dirty();
+                self.recompute_ls_routes_at(now_wall_ms);
             }
             return;
         }
@@ -512,6 +520,27 @@ impl NodeState {
                 );
             }
         }
+        if let Some(internal_route) = self.local_internal_delivery_route() {
+            let sig = fnv1a_64(&internal_route);
+            if let Some(existing) = self.best_routes.get_mut(&internal_route) {
+                existing.next_hop = None;
+                existing.origin = self.my_id;
+                existing.sig_hash = sig;
+                existing.hops = 0;
+                existing.route_gen = cur_gen;
+            } else {
+                self.best_routes.insert(
+                    internal_route,
+                    BestRoute {
+                        next_hop: None,
+                        origin: self.my_id,
+                        sig_hash: sig,
+                        hops: 0,
+                        route_gen: cur_gen,
+                    },
+                );
+            }
+        }
 
         // Sort visited remote nodes by `(dist, origin_id)` for deterministic anycast tie-breaks.
         let mut nodes: Vec<(u16, u16, u32)> = Vec::with_capacity(self.bfs_visited.len());
@@ -532,6 +561,11 @@ impl NodeState {
                     u16::try_from(fh).ok()
                 };
                 for r in &lsa.routes {
+                    if is_reserved_internal_delivery_route(r)
+                        && parse_internal_delivery_route(r) != Some((v, lsa.incarnation))
+                    {
+                        continue;
+                    }
                     if let Some(existing) = self.best_routes.get_mut(r) {
                         if existing.route_gen != cur_gen {
                             existing.next_hop = nh;
@@ -604,7 +638,15 @@ impl NodeState {
             ),
             (
                 "routes_count".to_owned(),
-                Value::Int(i64::try_from(self.best_routes.len()).unwrap_or(i64::MAX)),
+                Value::Int(
+                    i64::try_from(
+                        self.best_routes
+                            .keys()
+                            .filter(|route| !is_reserved_internal_delivery_route(route))
+                            .count(),
+                    )
+                    .unwrap_or(i64::MAX),
+                ),
             ),
             (
                 "gossip_tx".to_owned(),
@@ -637,7 +679,11 @@ impl NodeState {
     /// Build a live routing-table snapshot returned by `faber:mesh/routes`.
     pub(super) fn build_routes_value(&mut self) -> Value {
         self.flush_ls_updates(true);
-        let mut rows: Vec<(&String, &BestRoute)> = self.best_routes.iter().collect();
+        let mut rows: Vec<(&String, &BestRoute)> = self
+            .best_routes
+            .iter()
+            .filter(|(route, _)| !is_reserved_internal_delivery_route(route))
+            .collect();
         rows.sort_by(|a, b| a.0.cmp(b.0));
         let mut list = Vec::with_capacity(rows.len());
         for (route, best) in rows {

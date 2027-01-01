@@ -2,6 +2,10 @@
 //! for `NodeState`. Transit hops mutate only `conv_id`, `ttl`, and `hops` in-place
 //! on the owned [`WirePacket`] buffer without copying or decoding payload bytes.
 
+use super::names::delivery::{
+    DeliveryError, is_reserved_internal_delivery_route, parse_internal_delivery_route,
+    unwrap_named_open,
+};
 use super::node::{NodeState, PeerAdmission};
 use super::types::{
     INITIAL_STREAM_WINDOW, InboundReq, NodeConnRole, SplicePeer, WirePacket, push_node_event,
@@ -135,58 +139,190 @@ impl NodeState {
         self.on_mesh_link_up(cid);
     }
 
+    fn check_inbound_limits(
+        &self,
+        in_cid: u64,
+        flags: u8,
+        payload_len: usize,
+    ) -> Option<&'static str> {
+        let limits = self.inbound_limits?;
+        if (flags & FLAG_END_STREAM) == 0 || payload_len > limits.payload_bytes {
+            return Some("hosted_payload_or_stream_refused");
+        }
+        let (global, peer) = {
+            let events = self
+                .events
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut global = self.inbound_reqs.len();
+            let mut peer = self
+                .inbound_reqs
+                .values()
+                .filter(|req| req.cid == in_cid)
+                .count();
+            for queued in events.iter_items() {
+                if queued.value.get_str("kind") != Some("request")
+                    || queued.value.get_i64("hosted_connection").is_none()
+                {
+                    continue;
+                }
+                let id = queued.value.get_i64("in_id");
+                if id.is_some_and(|id| self.inbound_reqs.contains_key(&id)) {
+                    continue;
+                }
+                global += 1;
+                if queued.value.get_i64("hosted_connection") == i64::try_from(in_cid).ok() {
+                    peer += 1;
+                }
+            }
+            (global, peer)
+        };
+        if global >= limits.global || peer >= limits.per_connection {
+            return Some("hosted_inbound_limit");
+        }
+        None
+    }
+
+    fn enqueue_inbound_open(
+        &mut self,
+        in_cid: u64,
+        in_conv: u32,
+        hops: u8,
+        single_reply: bool,
+        route: String,
+        payload: Value,
+    ) {
+        let req_in_id = self.next_in_id;
+        self.next_in_id = self.next_in_id.saturating_add(1);
+        self.stats.local_served = self.stats.local_served.saturating_add(1);
+        self.inbound_reqs.insert(
+            req_in_id,
+            InboundReq {
+                cid: in_cid,
+                conv_id: in_conv,
+                hops,
+                seq: 0,
+                peer_credit: INITIAL_STREAM_WINDOW,
+            },
+        );
+        if let Some(conn) = self.conns.get_mut(&in_cid) {
+            conn.active_inbound.insert(in_conv, req_in_id);
+        }
+        let mut event = vec![
+            ("kind".to_owned(), Value::Str("request".to_owned())),
+            ("in_id".to_owned(), Value::Int(req_in_id)),
+            ("route".to_owned(), Value::Str(route)),
+            ("hops".to_owned(), Value::Int(i64::from(hops))),
+            ("single_reply".to_owned(), Value::Bool(single_reply)),
+            ("payload".to_owned(), payload),
+        ];
+        if self.inbound_limits.is_some() {
+            event.push((
+                "hosted_connection".to_owned(),
+                Value::Int(i64::try_from(in_cid).unwrap_or(i64::MAX)),
+            ));
+        }
+        push_node_event(&self.events, Value::Map(event));
+    }
+
+    fn handle_local_named_open(
+        &mut self,
+        in_cid: u64,
+        in_conv: u32,
+        hops: u8,
+        dest_inc: u64,
+        packet: &WirePacket,
+    ) {
+        if !self.names.is_enabled() {
+            self.send_error_frame(
+                in_cid,
+                in_conv,
+                hops,
+                DeliveryError::NamingDisabled.as_error_str(),
+            );
+            return;
+        }
+        if dest_inc != self.my_incarnation {
+            self.send_error_frame(
+                in_cid,
+                in_conv,
+                hops,
+                DeliveryError::StaleIncarnation.as_error_str(),
+            );
+            return;
+        }
+        if let Some(reason) =
+            self.check_inbound_limits(in_cid, packet.flags(), packet.payload().len())
+        {
+            self.send_error_frame(in_cid, in_conv, hops, reason);
+            return;
+        }
+        let Ok(outer_val) = decode_value(packet.payload()) else {
+            self.send_error_frame(
+                in_cid,
+                in_conv,
+                hops,
+                DeliveryError::Malformed.as_error_str(),
+            );
+            return;
+        };
+        let (inner_route, inner_payload) =
+            match unwrap_named_open(&outer_val, self.my_id, self.my_incarnation) {
+                Ok(parts) => parts,
+                Err(err) => {
+                    self.send_error_frame(in_cid, in_conv, hops, err.as_error_str());
+                    return;
+                }
+            };
+        if !self.local_routes.contains_key(&inner_route) {
+            self.send_error_frame(
+                in_cid,
+                in_conv,
+                hops,
+                DeliveryError::MissingLocalOperation.as_error_str(),
+            );
+            return;
+        }
+        let single_reply = (packet.flags() & FLAG_END_STREAM) != 0;
+        self.enqueue_inbound_open(
+            in_cid,
+            in_conv,
+            hops,
+            single_reply,
+            inner_route,
+            inner_payload,
+        );
+    }
+
     fn handle_mesh_open(&mut self, in_cid: u64, mut packet: WirePacket) {
         let in_conv = packet.conv_id();
         let hops = packet.hops();
         let route = packet.route();
 
-        // 1. Local route delivery.
-        if self.local_routes.contains_key(route) {
-            if let Some(limits) = self.inbound_limits {
-                if (packet.flags() & FLAG_END_STREAM) == 0
-                    || packet.payload().len() > limits.payload_bytes
-                {
-                    self.send_error_frame(
-                        in_cid,
-                        in_conv,
-                        hops,
-                        "hosted_payload_or_stream_refused",
-                    );
-                    return;
-                }
-                let (global, peer) = {
-                    let events = self
-                        .events
-                        .0
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let mut global = self.inbound_reqs.len();
-                    let mut peer = self
-                        .inbound_reqs
-                        .values()
-                        .filter(|req| req.cid == in_cid)
-                        .count();
-                    for queued in events.iter_items() {
-                        if queued.value.get_str("kind") != Some("request")
-                            || queued.value.get_i64("hosted_connection").is_none()
-                        {
-                            continue;
-                        }
-                        let id = queued.value.get_i64("in_id");
-                        if id.is_some_and(|id| self.inbound_reqs.contains_key(&id)) {
-                            continue;
-                        }
-                        global += 1;
-                        if queued.value.get_i64("hosted_connection") == i64::try_from(in_cid).ok() {
-                            peer += 1;
-                        }
-                    }
-                    (global, peer)
-                };
-                if global >= limits.global || peer >= limits.per_connection {
-                    self.send_error_frame(in_cid, in_conv, hops, "hosted_inbound_limit");
-                    return;
-                }
+        // 0. Internal single-destination delivery route check (before local_routes or transit).
+        if is_reserved_internal_delivery_route(route) {
+            let Some((dest_id, dest_inc)) = parse_internal_delivery_route(route) else {
+                self.send_error_frame(
+                    in_cid,
+                    in_conv,
+                    hops,
+                    DeliveryError::Malformed.as_error_str(),
+                );
+                return;
+            };
+            if dest_id == self.my_id {
+                self.handle_local_named_open(in_cid, in_conv, hops, dest_inc, &packet);
+                return;
+            }
+            // dest_id != self.my_id: transit hop; proceed straight to zero-copy splice.
+        } else if self.local_routes.contains_key(route) {
+            // 1. Local route delivery.
+            if let Some(reason) =
+                self.check_inbound_limits(in_cid, packet.flags(), packet.payload().len())
+            {
+                self.send_error_frame(in_cid, in_conv, hops, reason);
+                return;
             }
             let Ok(payload) = decode_value(packet.payload()) else {
                 self.send_error_frame(in_cid, in_conv, hops, "bad_payload");
@@ -194,37 +330,7 @@ impl NodeState {
             };
             let single_reply = (packet.flags() & FLAG_END_STREAM) != 0;
             let route_owned = route.to_owned();
-            let req_in_id = self.next_in_id;
-            self.next_in_id = self.next_in_id.saturating_add(1);
-            self.stats.local_served = self.stats.local_served.saturating_add(1);
-            self.inbound_reqs.insert(
-                req_in_id,
-                InboundReq {
-                    cid: in_cid,
-                    conv_id: in_conv,
-                    hops,
-                    seq: 0,
-                    peer_credit: INITIAL_STREAM_WINDOW,
-                },
-            );
-            if let Some(conn) = self.conns.get_mut(&in_cid) {
-                conn.active_inbound.insert(in_conv, req_in_id);
-            }
-            let mut event = vec![
-                ("kind".to_owned(), Value::Str("request".to_owned())),
-                ("in_id".to_owned(), Value::Int(req_in_id)),
-                ("route".to_owned(), Value::Str(route_owned)),
-                ("hops".to_owned(), Value::Int(i64::from(hops))),
-                ("single_reply".to_owned(), Value::Bool(single_reply)),
-                ("payload".to_owned(), payload),
-            ];
-            if self.inbound_limits.is_some() {
-                event.push((
-                    "hosted_connection".to_owned(),
-                    Value::Int(i64::try_from(in_cid).unwrap_or(i64::MAX)),
-                ));
-            }
-            push_node_event(&self.events, Value::Map(event));
+            self.enqueue_inbound_open(in_cid, in_conv, hops, single_reply, route_owned, payload);
             return;
         }
 
