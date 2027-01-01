@@ -9,13 +9,15 @@ use super::names::delivery::{
 use super::names::publish::NamePublishError;
 use super::names::resolve::ResolveError;
 use super::node::{NodeState, current_wall_ms};
+use super::ssh::{SshConfigureOutcome, SshDialProfile, SshPeerTarget, SshPolicyError};
 use super::types::{
-    BestRoute, CALL_TTL, DesiredPeer, LocalLoopbackStream, NodeCmd, OutboundCall,
-    OutboundReplySink, OutboundStream, StreamTarget, push_node_event,
+    BestRoute, CALL_TTL, ConnProvenance, DesiredPeer, LocalLoopbackStream, NodeCmd, NodeConnRole,
+    OutboundCall, OutboundReplySink, OutboundStream, StreamTarget, push_node_event,
     push_shutdown_and_close_events,
 };
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::routing::fnv1a_64;
+use std::path::PathBuf;
 
 impl NodeState {
     pub(super) fn handle_cmd(&mut self, cmd: NodeCmd) {
@@ -27,6 +29,12 @@ impl NodeState {
                 headers,
                 tx,
             } => {
+                if self.ssh_policies.is_protected(peer_id) {
+                    drop(tx.send(Err(
+                        "peer requires SSH; drop link before changing transport".to_owned(),
+                    )));
+                    return;
+                }
                 if peer_id != self.my_id {
                     let dial = self.should_dial(peer_id, &target);
                     self.desired_peers.insert(
@@ -45,15 +53,18 @@ impl NodeState {
                 drop(tx.send(Ok(true)));
             }
             NodeCmd::DropLink { peer_id, tx } => {
+                let had_ssh = self.ssh_policies.remove(peer_id).is_some();
                 let existed = self.desired_peers.remove(&peer_id).is_some()
                     | self.pending_dials.contains(&peer_id);
                 self.drop_pending_dial_conn(peer_id);
-                let dropped = self.peer_to_conn.get(&peer_id).copied().is_some_and(|cid| {
+                let dropped_live = self.peer_to_conn.get(&peer_id).copied().is_some_and(|cid| {
                     self.drop_conn(cid);
                     true
                 });
+                let dropped_ssh = self.drop_ssh_conns_for_peer(peer_id);
                 self.sync_retry_timer(std::time::Instant::now());
-                tx.send(existed || dropped).ok();
+                tx.send(existed || had_ssh || dropped_live || dropped_ssh)
+                    .ok();
             }
             NodeCmd::AddRoute { route, tx } => {
                 if is_reserved_internal_delivery_route(&route) {
@@ -316,6 +327,7 @@ impl NodeState {
                 ]),
             );
         }
+        self.ssh_policies.clear();
         self.names.disable();
         self.sync_name_renew_timer();
         push_shutdown_and_close_events(
@@ -657,6 +669,112 @@ impl NodeState {
         };
         self.send_frame_to_cid(cid, &frame);
         Ok(stream_id)
+    }
+
+    /// Pin `peer_id` to an outbound SSH dial profile, replacing any prior
+    /// ordinary peer configuration atomically without leaving parallel plaintext
+    /// dials or links active.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(in crate::mesh) fn configure_ssh_dial(
+        &mut self,
+        peer_id: u16,
+        profile: SshDialProfile,
+    ) -> Result<SshConfigureOutcome, SshPolicyError> {
+        self.configure_ssh_target(peer_id, SshPeerTarget::Dial(profile))
+    }
+
+    /// Pin `peer_id` to an inbound peer-specific SSH ingress Unix socket,
+    /// replacing any prior ordinary peer configuration atomically.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(in crate::mesh) fn configure_ssh_ingress(
+        &mut self,
+        peer_id: u16,
+        socket_path: PathBuf,
+    ) -> Result<SshConfigureOutcome, SshPolicyError> {
+        self.configure_ssh_target(peer_id, SshPeerTarget::Ingress { socket_path })
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn configure_ssh_target(
+        &mut self,
+        peer_id: u16,
+        target: SshPeerTarget,
+    ) -> Result<SshConfigureOutcome, SshPolicyError> {
+        if peer_id == self.my_id {
+            return Err(SshPolicyError::SelfPeer);
+        }
+        let outcome = self.ssh_policies.configure(peer_id, target)?;
+        if matches!(outcome, SshConfigureOutcome::Installed { .. }) {
+            self.retire_ordinary_peer_state(peer_id);
+            self.sync_retry_timer(std::time::Instant::now());
+        }
+        Ok(outcome)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn retire_ordinary_peer_state(&mut self, peer_id: u16) {
+        self.desired_peers.remove(&peer_id);
+        let ordinary_pending: Vec<u64> = self
+            .conns
+            .iter()
+            .filter_map(|(&cid, conn)| {
+                if conn.provenance != ConnProvenance::Ordinary {
+                    return None;
+                }
+                match conn.role {
+                    NodeConnRole::ConnectingMesh { peer_id: p, .. }
+                    | NodeConnRole::Mesh {
+                        peer_id: p,
+                        handshake_done: false,
+                    } if p == peer_id => Some(cid),
+                    _ => None,
+                }
+            })
+            .collect();
+        for cid in ordinary_pending {
+            self.drop_conn(cid);
+        }
+        if !self.conns.values().any(|conn| {
+            matches!(
+                conn.role,
+                NodeConnRole::ConnectingMesh { peer_id: p, .. }
+                    | NodeConnRole::Mesh {
+                        peer_id: p,
+                        handshake_done: false,
+                    } if p == peer_id
+            )
+        }) {
+            self.pending_dials.remove(&peer_id);
+        }
+        if let Some(cid) = self.peer_to_conn.get(&peer_id).copied()
+            && self
+                .conns
+                .get(&cid)
+                .is_some_and(|conn| conn.provenance == ConnProvenance::Ordinary)
+        {
+            self.drop_conn(cid);
+        }
+    }
+
+    fn drop_ssh_conns_for_peer(&mut self, peer_id: u16) -> bool {
+        let stale: Vec<u64> = self
+            .conns
+            .iter()
+            .filter_map(|(&cid, conn)| match conn.provenance {
+                ConnProvenance::SshDial { peer_id: p, .. }
+                | ConnProvenance::SshIngress { peer_id: p, .. }
+                    if p == peer_id =>
+                {
+                    Some(cid)
+                }
+                _ => None,
+            })
+            .collect();
+        let dropped = !stale.is_empty();
+        for cid in stale {
+            self.drop_conn(cid);
+        }
+        dropped
     }
 
     // Ok(()) confirms only local acceptance into the reactor queue/outbound buffer,

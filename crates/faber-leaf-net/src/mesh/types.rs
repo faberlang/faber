@@ -50,9 +50,28 @@ pub(super) enum NodeConnRole {
     Mesh { peer_id: u16, handshake_done: bool },
 }
 
+/// Trusted local origin of a mesh transport connection, assigned strictly at
+/// [`NodeConn`] creation time and never derived from `FCH1` wire bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnProvenance {
+    /// Direct listener accept or ordinary `desired_peers` outbound dial.
+    Ordinary,
+    /// Outbound SSH subsystem client launch pinned to one peer, policy generation, and attempt.
+    #[cfg_attr(not(test), allow(dead_code))]
+    SshDial {
+        peer_id: u16,
+        generation: u64,
+        attempt_id: u64,
+    },
+    /// Inbound connection accepted on a peer-specific SSH ingress Unix socket.
+    #[cfg_attr(not(test), allow(dead_code))]
+    SshIngress { peer_id: u16, generation: u64 },
+}
+
 pub(super) struct NodeConn {
     pub raw: MeshConn,
     pub role: NodeConnRole,
+    pub(super) provenance: ConnProvenance,
     pub lsa_endpoints: bool,
     pub lsa_names: bool,
     pub buffered_read_token: Option<ReadyToken>,
@@ -65,9 +84,19 @@ pub(super) struct NodeConn {
 
 impl NodeConn {
     pub(super) fn new(id: u64, stream: TransportStream, role: NodeConnRole) -> Self {
+        Self::with_provenance(id, stream, role, ConnProvenance::Ordinary)
+    }
+
+    pub(super) fn with_provenance(
+        id: u64,
+        stream: TransportStream,
+        role: NodeConnRole,
+        provenance: ConnProvenance,
+    ) -> Self {
         Self {
             raw: MeshConn::new(id, stream),
             role,
+            provenance,
             lsa_endpoints: false,
             lsa_names: false,
             buffered_read_token: None,
