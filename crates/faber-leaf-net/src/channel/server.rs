@@ -54,18 +54,6 @@ impl ChannelEngine {
         }
     }
 
-    fn set_managed_listener(&mut self, name: String, managed: bool) {
-        let (lock, cvar) = &*self.events;
-        let mut guard = match lock.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        guard.set_managed_listener_with_wakes(name, managed, &mut self.wake_batch);
-        cvar.notify_all();
-        drop(guard);
-        self.wake_batch.flush();
-    }
-
     pub(super) fn cmd_listen(&mut self, spec: ListenSpec, tx: &mpsc::Sender<io::Result<bool>>) {
         let ListenSpec {
             name,
@@ -94,7 +82,18 @@ impl ChannelEngine {
             return;
         }
         self.name_to_listener.insert(name.clone(), lid);
-        self.set_managed_listener(name.clone(), managed);
+        {
+            let (lock, _) = &*self.events;
+            let mut inbox = match lock.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            inbox.set_managed_listener_with_wakes(name.clone(), managed, &mut self.wake_batch);
+            inbox.register_listener_identity(&name);
+            let (_, cvar) = &*self.events;
+            cvar.notify_all();
+        }
+        self.wake_batch.flush();
         self.listeners.insert(
             lid,
             ListenerEntry {
@@ -114,10 +113,21 @@ impl ChannelEngine {
     }
 
     pub(super) fn stop_listener_by_name(&mut self, name: &str) -> bool {
-        self.set_managed_listener(name.to_owned(), false);
         let Some(lid) = self.name_to_listener.remove(name) else {
             return false;
         };
+        {
+            let (lock, _) = &*self.events;
+            let mut inbox = match lock.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            inbox.stop_listener_with_wakes(name, &mut self.wake_batch);
+            inbox.remove_listener_identity(name);
+            let (_, cvar) = &*self.events;
+            cvar.notify_all();
+        }
+        self.wake_batch.flush();
         if let Some(mut entry) = self.listeners.remove(&lid) {
             self.reactor.del_read(entry.listener.as_raw_fd());
             entry.listener.cleanup();

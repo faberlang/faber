@@ -11,7 +11,8 @@ use crate::ready_queue::ReadyToken;
 use faber_channel_wire::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak, mpsc};
 use std::time::Instant;
 
 /// Reactor wake-pipe token.
@@ -274,6 +275,9 @@ pub enum ChannelReadinessFilter {
 /// Condvar- and readiness-hub-backed event inbox shared between the reactor thread and callers.
 #[derive(Default)]
 pub(super) struct EventInbox {
+    pub(super) generation: u64,
+    pub(super) listener_identities: HashMap<String, Arc<AtomicBool>>,
+    pub(super) pending_listener_identities: HashMap<String, Weak<AtomicBool>>,
     items: VecDeque<QueuedEvent>,
     managed_listeners: HashSet<String>,
     listener_open_counts: HashMap<String, usize>,
@@ -311,6 +315,47 @@ fn decrement_open_counts(
 }
 
 impl EventInbox {
+    pub(super) fn bind_listener_identity(&mut self, name: &str) -> Arc<AtomicBool> {
+        if let Some(identity) = self.listener_identities.get(name) {
+            return Arc::clone(identity);
+        }
+        if let Some(identity) = self
+            .pending_listener_identities
+            .get(name)
+            .and_then(Weak::upgrade)
+        {
+            return identity;
+        }
+        self.pending_listener_identities
+            .retain(|_, token| token.strong_count() > 0);
+        let identity = Arc::new(AtomicBool::new(true));
+        self.pending_listener_identities
+            .insert(name.to_owned(), Arc::downgrade(&identity));
+        identity
+    }
+
+    pub(super) fn register_listener_identity(&mut self, name: &str) {
+        let identity = self
+            .pending_listener_identities
+            .remove(name)
+            .and_then(|token| token.upgrade())
+            .unwrap_or_else(|| Arc::new(AtomicBool::new(true)));
+        self.listener_identities.insert(name.to_owned(), identity);
+    }
+
+    pub(super) fn remove_listener_identity(&mut self, name: &str) {
+        if let Some(identity) = self.listener_identities.remove(name) {
+            identity.store(false, Ordering::Release);
+        }
+        if let Some(identity) = self
+            .pending_listener_identities
+            .remove(name)
+            .and_then(|token| token.upgrade())
+        {
+            identity.store(false, Ordering::Release);
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn push(&mut self, value: Value, credit_stream_id: Option<(i64, u32)>) {
         let mut batch = WakeBatch::new();
@@ -411,12 +456,19 @@ impl EventInbox {
         let was_managed = self.managed_listeners.remove(&name);
         if was_managed {
             self.managed_open_count = self.managed_open_count.saturating_sub(open_count);
-        }
-        if let Some(mut hub) = self.listener_readiness.remove(&name) {
-            hub.close(batch);
+            if let Some(mut hub) = self.listener_readiness.remove(&name) {
+                hub.close(batch);
+            }
         }
         if was_managed && open_count > 0 {
             self.unmanaged_readiness.collect_key(&(), batch);
+        }
+    }
+
+    pub(super) fn stop_listener_with_wakes(&mut self, name: &str, batch: &mut WakeBatch) {
+        self.set_managed_listener_with_wakes(name.to_owned(), false, batch);
+        if let Some(mut hub) = self.listener_readiness.remove(name) {
+            hub.close(batch);
         }
     }
 
@@ -499,6 +551,21 @@ impl EventInbox {
     }
 
     pub(super) fn clear_with_wakes(&mut self, batch: &mut WakeBatch) {
+        self.generation = self.generation.wrapping_add(1);
+        for identity in self
+            .listener_identities
+            .drain()
+            .map(|(_, identity)| identity)
+        {
+            identity.store(false, Ordering::Release);
+        }
+        for identity in self
+            .pending_listener_identities
+            .drain()
+            .filter_map(|(_, token)| token.upgrade())
+        {
+            identity.store(false, Ordering::Release);
+        }
         self.items.clear();
         self.managed_listeners.clear();
         self.listener_open_counts.clear();

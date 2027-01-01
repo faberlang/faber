@@ -53,6 +53,9 @@ mod tests;
 #[cfg(test)]
 #[path = "transport_test.rs"]
 pub(crate) mod transport_tests;
+#[cfg(all(test, unix))]
+#[path = "channel_wait_test.rs"]
+mod wait_tests;
 #[cfg(test)]
 #[path = "ws_test.rs"]
 mod ws_tests;
@@ -60,6 +63,8 @@ mod ws_tests;
 pub use stream::{ChannelStream, StreamEvent, open_external_stream, stream_error};
 #[cfg(unix)]
 pub use types::ChannelReadinessFilter;
+#[cfg(unix)]
+pub use unix_client::ChannelWait;
 
 /// Predicate selecting which queued channel events satisfy a readiness subscription.
 #[cfg(not(unix))]
@@ -69,6 +74,26 @@ pub enum ChannelReadinessFilter {
     Listener(String),
     /// Ready when at least one event not owned by a managed listener is queued.
     Unmanaged,
+}
+
+#[cfg(not(unix))]
+#[derive(Clone, Debug)]
+pub struct ChannelWait;
+
+#[cfg(not(unix))]
+impl ChannelWait {
+    pub fn drain(&self, _max_events: usize) -> Result<Vec<Reply>, LeafError> {
+        Ok(Vec::new())
+    }
+    pub fn subscribe(&self, _mode: SubscriptionMode, _target: WakeTarget) -> RegisterStatus {
+        RegisterStatus::Closed
+    }
+    pub fn rearm(&self, _lease: SubscriptionLease) -> RearmStatus {
+        RearmStatus::Rejected
+    }
+    pub fn cancel(&self, _lease: SubscriptionLease) -> bool {
+        false
+    }
 }
 
 use crate::error::LeafError;
@@ -119,6 +144,7 @@ mod unix_client {
         RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
     };
     use faber_channel_wire::Value;
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
     use std::time::{Duration, Instant};
 
@@ -126,6 +152,131 @@ mod unix_client {
         cmd_sender: CommandSender<ChannelCmd>,
         events: Arc<(Mutex<EventInbox>, Condvar)>,
         default_peer: Mutex<Option<String>>,
+    }
+
+    /// Cloneable, source-bound nonblocking handle to the channel event inbox.
+    #[derive(Clone)]
+    pub struct ChannelWait {
+        pub(super) events: Arc<(Mutex<EventInbox>, Condvar)>,
+        pub(super) filter: ChannelReadinessFilter,
+        pub(super) generation: u64,
+        pub(super) listener_identity: Option<Arc<std::sync::atomic::AtomicBool>>,
+    }
+
+    impl ChannelWait {
+        pub(super) fn valid(&self, inbox: &EventInbox) -> bool {
+            inbox.generation == self.generation
+                && match (&self.filter, self.listener_identity.as_ref()) {
+                    (ChannelReadinessFilter::Listener(name), Some(identity)) => {
+                        identity.load(Ordering::Acquire)
+                            && (inbox
+                                .listener_identities
+                                .get(name)
+                                .is_some_and(|current| Arc::ptr_eq(current, &identity))
+                                || inbox.listener_identities.get(name).is_none()
+                                    && inbox
+                                        .pending_listener_identities
+                                        .get(name)
+                                        .and_then(std::sync::Weak::upgrade)
+                                        .is_some_and(|current| Arc::ptr_eq(&current, &identity)))
+                    }
+                    _ => true,
+                }
+        }
+
+        pub(super) fn should_wait(&self, inbox: &EventInbox) -> bool {
+            self.valid(inbox) && !inbox.is_ready(&self.filter)
+        }
+
+        /// Consume up to `max_events` matching events without waiting.
+        pub fn drain(&self, max_events: usize) -> Result<Vec<crate::Reply>, LeafError> {
+            let (lock, _) = &*self.events;
+            let mut inbox = match lock.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if !self.valid(&inbox) {
+                return Ok(Vec::new());
+            }
+            let (events, grants) = match &self.filter {
+                ChannelReadinessFilter::Listener(name) => {
+                    inbox.pop_listener_batch(name, max_events)
+                }
+                ChannelReadinessFilter::Unmanaged => inbox.pop_batch(max_events),
+            };
+            drop(inbox);
+            if !grants.is_empty()
+                && let Some(Ok(client)) = CLIENT.get()
+            {
+                drop(client.send_cmd(ChannelCmd::GrantCredit { grants }));
+            }
+            Ok(events
+                .into_iter()
+                .map(super::codec::value_to_reply)
+                .collect())
+        }
+
+        /// Register a readiness notification while retaining this source identity.
+        pub fn subscribe(&self, mode: SubscriptionMode, target: WakeTarget) -> RegisterStatus {
+            let (lock, _) = &*self.events;
+            let mut inbox = match lock.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if !self.valid(&inbox) {
+                return RegisterStatus::Closed;
+            }
+            inbox.subscribe_readiness(&self.filter, mode, target)
+        }
+
+        /// Rearm a persistent readiness subscription on this source.
+        pub fn rearm(&self, lease: SubscriptionLease) -> RearmStatus {
+            let (lock, _) = &*self.events;
+            let mut inbox = match lock.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if !self.valid(&inbox) {
+                return RearmStatus::Closed;
+            }
+            inbox.rearm_readiness(lease, &self.filter)
+        }
+
+        /// Cancel a readiness subscription on this source.
+        pub fn cancel(&self, lease: SubscriptionLease) -> bool {
+            let (lock, _) = &*self.events;
+            let mut inbox = match lock.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            self.valid(&inbox) && inbox.cancel_readiness(lease, &self.filter)
+        }
+    }
+
+    impl Drop for ChannelWait {
+        fn drop(&mut self) {
+            let (ChannelReadinessFilter::Listener(name), Some(identity)) =
+                (&self.filter, self.listener_identity.as_ref())
+            else {
+                return;
+            };
+            let (lock, _) = &*self.events;
+            let mut inbox = match lock.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if Arc::strong_count(identity) != 1 {
+                return;
+            }
+            if inbox
+                .pending_listener_identities
+                .get(name)
+                .and_then(std::sync::Weak::upgrade)
+                .is_some_and(|pending| Arc::ptr_eq(&pending, identity))
+            {
+                inbox.pending_listener_identities.remove(name);
+            }
+        }
     }
 
     static CLIENT: OnceLock<Result<ChannelClient, String>> = OnceLock::new();
@@ -206,18 +357,29 @@ mod unix_client {
             max_batch: usize,
             listener: Option<&str>,
         ) -> Vec<Value> {
-            let is_ready = |inbox: &EventInbox| match listener {
-                Some(name) => inbox.has_listener_open(name),
-                None => inbox.has_unmanaged_events(),
-            };
             let (lock, cvar) = &*self.events;
             let mut guard = match lock.lock() {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            if !is_ready(&guard) && timeout_ms != 0 {
+            let filter = match listener {
+                Some(name) => ChannelReadinessFilter::Listener(name.to_owned()),
+                None => ChannelReadinessFilter::Unmanaged,
+            };
+            let listener_identity = match &filter {
+                ChannelReadinessFilter::Listener(name) => Some(guard.bind_listener_identity(name)),
+                ChannelReadinessFilter::Unmanaged => None,
+            };
+            let wait = ChannelWait {
+                events: Arc::clone(&self.events),
+                filter,
+                generation: guard.generation,
+                listener_identity,
+            };
+            let should_wait = |inbox: &EventInbox| wait.should_wait(inbox);
+            if should_wait(&guard) && timeout_ms != 0 {
                 if timeout_ms < 0 {
-                    while !is_ready(&guard) {
+                    while should_wait(&guard) {
                         guard = match cvar.wait(guard) {
                             Ok(g) => g,
                             Err(poisoned) => poisoned.into_inner(),
@@ -225,7 +387,7 @@ mod unix_client {
                     }
                 } else if let Ok(ms) = u64::try_from(timeout_ms) {
                     let deadline = Instant::now() + Duration::from_millis(ms);
-                    while !is_ready(&guard) {
+                    while should_wait(&guard) {
                         let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
                             break;
                         };
@@ -243,11 +405,17 @@ mod unix_client {
                     }
                 }
             }
+            if !wait.valid(&guard) {
+                drop(guard);
+                drop(wait);
+                return Vec::new();
+            }
             let (out, grants) = match listener {
                 Some(name) => guard.pop_listener_batch(name, max_batch),
                 None => guard.pop_batch(max_batch),
             };
             drop(guard);
+            drop(wait);
             if !grants.is_empty() {
                 drop(self.send_cmd(ChannelCmd::GrantCredit { grants }));
             }
@@ -260,6 +428,25 @@ mod unix_client {
             Ok(c) => Ok(c),
             Err(msg) => Err(LeafError::unavailable(route, msg.clone())),
         }
+    }
+
+    pub(super) fn bind_wait(filter: ChannelReadinessFilter) -> Result<ChannelWait, LeafError> {
+        let ch = client("channel:wait")?;
+        let (lock, _) = &*ch.events;
+        let mut inbox = match lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let listener_identity = match &filter {
+            ChannelReadinessFilter::Listener(name) => Some(inbox.bind_listener_identity(name)),
+            ChannelReadinessFilter::Unmanaged => None,
+        };
+        Ok(ChannelWait {
+            events: Arc::clone(&ch.events),
+            filter,
+            generation: inbox.generation,
+            listener_identity,
+        })
     }
 
     pub(super) fn set_default_peer(
@@ -430,6 +617,21 @@ pub fn cancel_readiness(lease: SubscriptionLease, filter: &ChannelReadinessFilte
 #[must_use]
 pub fn cancel_readiness(_lease: SubscriptionLease, _filter: &ChannelReadinessFilter) -> bool {
     false
+}
+
+/// Attach a cloneable nonblocking wait handle to the current channel inbox source.
+#[cfg(unix)]
+pub fn bind_wait(filter: ChannelReadinessFilter) -> Result<ChannelWait, LeafError> {
+    unix_client::bind_wait(filter)
+}
+
+/// Non-Unix channel waits are closed because the transport requires Unix.
+#[cfg(not(unix))]
+pub fn bind_wait(_filter: ChannelReadinessFilter) -> Result<ChannelWait, LeafError> {
+    Err(LeafError::unavailable(
+        "channel:wait",
+        "channel UDS transport requires Unix",
+    ))
 }
 
 /// Reset active channel listeners, connections, and default peer between executions.
