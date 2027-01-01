@@ -10,30 +10,37 @@ import from "norma:process"
 
 fn exit_code(string target) → signed {
     mut signed rounds ← 0
+
     for ∞ while rounds ≺ 100 {
         rounds ↑
         let list<process.PoolEvent> events ← process.pool_next_events(50, 64)
+
         for from events let event {
             assert event.id ≢ "discarded"
+
             if event.id ≡ target and event.stream ≡ "exit" {
                 return event.exit_code
             }
         }
     }
+
     return -1
 }
 
 fn await_discarded_exit() → bool {
     mut signed rounds ← 0
+
     for ∞ while rounds ≺ 10000 {
         rounds ↑
         let list<process.PoolSummary> children ← process.pool_list() ⊥ empty
+
         for from children let child {
             if child.id ≡ "discarded" and child.state ≡ "exited" {
                 return true
             }
         }
     }
+
     return false
 }
 
