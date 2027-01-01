@@ -135,7 +135,7 @@ main {
     # 8. Floats: finite, then beyond the float range.
     console.out ⇇ "§\n"(small ↦ float)
     console.out ⇇ "§\n"(big ↦ float)
-    let inf huge ← pow * pow * pow * pow * pow * pow * pow * pow * pow * pow
+    let inf huge ← pow¹⁰
     console.out ⇇ "§\n"(huge ↦ float)
     let inf below ← 0 - huge
     console.out ⇇ "§\n"(below ↦ float)

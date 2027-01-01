@@ -32,7 +32,7 @@ main {
     mut tf32[4] input ← tf32[4] {}
 
     for exclusive 4 let i {
-        input[[i]] ← (i + 1) * (i + 1) ↦ f32
+        input[[i]] ↤ (i + 1)²
     }
 
     mut tf32[4] output ← tf32[4] {}
