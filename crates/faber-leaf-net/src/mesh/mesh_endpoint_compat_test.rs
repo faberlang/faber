@@ -1009,3 +1009,622 @@ fn raw_peers_merge_equal_version_enrichment_both_orders_and_reset_on_reconnect()
 
     node.stop();
 }
+
+#[cfg(unix)]
+mod relay_name_boundary_tests {
+    use crate::TEST_LOCK;
+    use crate::channel::transport::{ResolvedEndpoint, TransportStream, resolve_endpoint};
+    use crate::mesh::names::auth::NameTrustConfig;
+    use crate::mesh::names::resolve::{ResolveError, ResolvedMachine};
+    use crate::mesh::node::{NodeState, current_wall_ms, spawn_node_instance};
+    use crate::mesh::tests::{find_route_entry, query_routes};
+    use crate::mesh::types::{NodeCmd, NodeConn, NodeConnRole, NodeHandle};
+    use crate::tcp::mdns::{active_handle_count, system_load_count};
+    use faber_channel_wire::relay::{Action, ConnectionId, Relay};
+    use ring::rand::{SecureRandom, SystemRandom};
+    use ring::signature::{self, KeyPair};
+    use std::collections::BTreeMap;
+    use std::io::{self, Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    struct TestKeyring {
+        scope_id: String,
+        epoch: u64,
+        directory_key: [u8; 32],
+        seeds: BTreeMap<u16, [u8; 32]>,
+        pins: BTreeMap<u16, [u8; 32]>,
+    }
+
+    fn random_32() -> Result<[u8; 32], String> {
+        let mut out = [0u8; 32];
+        SystemRandom::new()
+            .fill(&mut out)
+            .map_err(|_| "system RNG failed".to_owned())?;
+        Ok(out)
+    }
+
+    fn random_nonzero_32() -> Result<[u8; 32], String> {
+        for _ in 0..16 {
+            let candidate = random_32()?;
+            if candidate.iter().any(|&b| b != 0) {
+                return Ok(candidate);
+            }
+        }
+        Err("failed to generate nonzero 32-byte key".to_owned())
+    }
+
+    impl TestKeyring {
+        fn new(scope_id: &str, epoch: u64, origins: &[u16]) -> Result<Self, String> {
+            let directory_key = random_nonzero_32()?;
+            let mut seeds = BTreeMap::new();
+            let mut pins = BTreeMap::new();
+            for &origin in origins {
+                let seed = random_32()?;
+                let kp = signature::Ed25519KeyPair::from_seed_unchecked(&seed)
+                    .map_err(|_| "invalid generated Ed25519 seed".to_owned())?;
+                let pubkey: [u8; 32] = kp
+                    .public_key()
+                    .as_ref()
+                    .try_into()
+                    .map_err(|_| "unexpected Ed25519 public key length".to_owned())?;
+                seeds.insert(origin, seed);
+                pins.insert(origin, pubkey);
+            }
+            Ok(Self {
+                scope_id: scope_id.to_owned(),
+                epoch,
+                directory_key,
+                seeds,
+                pins,
+            })
+        }
+
+        fn config_for(&self, origin: u16) -> Result<NameTrustConfig, String> {
+            let signing_seed = *self
+                .seeds
+                .get(&origin)
+                .ok_or_else(|| format!("missing seed for origin {origin}"))?;
+            Ok(NameTrustConfig {
+                scope_id: self.scope_id.clone(),
+                epoch: self.epoch,
+                local_origin: origin,
+                signing_seed,
+                directory_key: self.directory_key,
+                pins: self.pins.clone(),
+            })
+        }
+    }
+
+    struct BridgedNode {
+        node_id: u16,
+        state: NodeState,
+        cid: u64,
+        relay_conn: ConnectionId,
+        remote: UnixStream,
+        connected: bool,
+    }
+
+    fn spawn_bridged_node(
+        dir: &tempfile::TempDir,
+        node_id: u16,
+        slot: u64,
+        relay: &mut Relay,
+    ) -> Result<BridgedNode, String> {
+        let sock = dir
+            .path()
+            .join(format!("node-{node_id}.sock"))
+            .to_string_lossy()
+            .into_owned();
+        let mut state = NodeState::new_for_test(node_id, &ResolvedEndpoint::Unix(sock))
+            .map_err(|e| format!("NodeState::new_for_test({node_id}): {e}"))?;
+        let (local, remote) =
+            UnixStream::pair().map_err(|e| format!("UnixStream::pair({node_id}): {e}"))?;
+        local
+            .set_nonblocking(true)
+            .map_err(|e| format!("set_nonblocking local({node_id}): {e}"))?;
+        remote
+            .set_nonblocking(true)
+            .map_err(|e| format!("set_nonblocking remote({node_id}): {e}"))?;
+        let cid = state.next_conn_id;
+        state.next_conn_id = state.next_conn_id.saturating_add(1);
+        state
+            .reactor
+            .add_read(std::os::unix::io::AsRawFd::as_raw_fd(&local), cid)
+            .map_err(|e| format!("reactor add_read({node_id}): {e}"))?;
+        let conn = NodeConn::new(
+            cid,
+            TransportStream::Unix(local),
+            NodeConnRole::PendingAccept,
+        );
+        state.register_conn(conn);
+
+        let relay_conn = ConnectionId {
+            slot,
+            generation: 1,
+        };
+        relay
+            .connect(relay_conn, Some(node_id))
+            .map_err(|e| format!("relay.connect({node_id}): {e:?}"))?;
+
+        Ok(BridgedNode {
+            node_id,
+            state,
+            cid,
+            relay_conn,
+            remote,
+            connected: true,
+        })
+    }
+
+    fn pump_mesh(
+        relay: &mut Relay,
+        nodes: &mut [BridgedNode],
+        wire_trace: &mut Vec<u8>,
+        now_mono: Instant,
+        now_wall_ms: u64,
+    ) -> Result<(), String> {
+        let mut buf = [0u8; 16_384];
+        for _ in 0..64 {
+            let mut progressed = false;
+
+            let actions = relay.take_actions();
+            if !actions.is_empty() {
+                progressed = true;
+            }
+            for action in actions {
+                match action {
+                    Action::Send { connection, bytes } => {
+                        wire_trace.extend_from_slice(&bytes);
+                        if let Some(node) = nodes
+                            .iter_mut()
+                            .find(|n| n.connected && n.relay_conn == connection)
+                        {
+                            node.remote
+                                .write_all(&bytes)
+                                .map_err(|e| format!("write to node {}: {e}", node.node_id))?;
+                        }
+                    }
+                    Action::Close { connection } => {
+                        if let Some(node) = nodes
+                            .iter_mut()
+                            .find(|n| n.connected && n.relay_conn == connection)
+                        {
+                            node.connected = false;
+                            node.state.drop_conn(node.cid);
+                        }
+                    }
+                }
+            }
+
+            for node in nodes.iter_mut() {
+                if !node.connected {
+                    continue;
+                }
+                node.state.read_conn(node.cid);
+                node.state.drain_buffered_reads();
+                node.state.drain_pending_drops();
+                node.state.flush_ls_updates_at(true, now_mono, now_wall_ms);
+                node.state.flush_conn(node.cid);
+
+                loop {
+                    match node.remote.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            progressed = true;
+                            wire_trace.extend_from_slice(&buf[..n]);
+                            relay
+                                .input(node.relay_conn, &buf[..n])
+                                .map_err(|e| format!("relay.input({}): {e:?}", node.node_id))?;
+                        }
+                        Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(err) => {
+                            return Err(format!("read from node {}: {err}", node.node_id));
+                        }
+                    }
+                }
+            }
+
+            if !progressed {
+                return Ok(());
+            }
+        }
+        Err("relay bridge pump did not reach quiescence".to_owned())
+    }
+
+    fn assert_no_plaintext_substrings(
+        haystack: &[u8],
+        labels: &[&str],
+        context: &str,
+    ) -> Result<(), String> {
+        for &label in labels {
+            let needle = label.as_bytes();
+            if !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle) {
+                return Err(format!("plaintext label '{label}' leaked in {context}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn native_nodes_exchange_private_names_across_checkpointed_relay_without_plaintext_or_mdns()
+    -> Result<(), String> {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let loads_before = system_load_count();
+        let handles_before = active_handle_count();
+
+        let dir = tempfile::Builder::new()
+            .prefix("mesh-relay-names-")
+            .tempdir_in("/tmp")
+            .map_err(|e| format!("tempdir: {e}"))?;
+        let now_mono = Instant::now();
+        let now_wall_ms = current_wall_ms();
+
+        let ring_a = TestKeyring::new("mesh-alpha", 1, &[10, 20, 30])?;
+        let ring_b = TestKeyring::new("mesh-beta", 2, &[40, 50])?;
+
+        let mut relay = Relay::new(1, 1);
+        let mut wire_trace = Vec::new();
+
+        let mut node_a = spawn_bridged_node(&dir, 10, 1, &mut relay)?;
+        node_a
+            .state
+            .configure_names_at(ring_a.config_for(10)?, now_wall_ms)
+            .map_err(|e| format!("configure node_a: {e}"))?;
+        node_a
+            .state
+            .names
+            .set(
+                "worker-10",
+                &["gpu-alpha".to_owned(), "render-10".to_owned()],
+            )
+            .map_err(|e| format!("set node_a names: {e}"))?;
+        node_a.state.mark_my_lsa_dirty();
+
+        let mut node_b = spawn_bridged_node(&dir, 20, 2, &mut relay)?;
+        node_b
+            .state
+            .configure_names_at(ring_a.config_for(20)?, now_wall_ms)
+            .map_err(|e| format!("configure node_b: {e}"))?;
+
+        let mut nodes = vec![node_a, node_b];
+        pump_mesh(
+            &mut relay,
+            &mut nodes,
+            &mut wire_trace,
+            now_mono,
+            now_wall_ms,
+        )?;
+
+        let expected_a = ResolvedMachine {
+            node_id: 10,
+            incarnation: nodes[0].state.my_incarnation,
+            primary: "worker-10".to_owned(),
+            aliases: vec!["gpu-alpha".to_owned(), "render-10".to_owned()],
+        };
+        for label in ["worker-10", "gpu-alpha", "RENDER-10."] {
+            let resolved = nodes[1]
+                .state
+                .resolve_name_at(label, now_mono, now_wall_ms)
+                .map_err(|e| format!("node_b resolve '{label}' pre-checkpoint: {e}"))?;
+            if resolved != expected_a {
+                return Err(format!("unexpected resolution on node_b: {resolved:?}"));
+            }
+        }
+        if nodes[1]
+            .state
+            .resolve_name_at("missing-host", now_mono, now_wall_ms)
+            != Err(ResolveError::Missing)
+        {
+            return Err("expected Missing for unknown host on node_b".to_owned());
+        }
+
+        // Checkpoint the portable relay mid-flight and verify zero plaintext leakage.
+        let ckpt_1 = relay
+            .checkpoint()
+            .map_err(|e| format!("relay checkpoint 1: {e}"))?;
+        let secrets = [
+            "worker-10",
+            "gpu-alpha",
+            "render-10",
+            "late-30",
+            "batch",
+            "spool",
+        ];
+        assert_no_plaintext_substrings(&wire_trace, &secrets, "pre-checkpoint wire frames")?;
+        assert_no_plaintext_substrings(&ckpt_1, &secrets, "relay checkpoint 1")?;
+
+        drop(relay);
+        let mut relay = Relay::restore(&ckpt_1).map_err(|e| format!("relay restore: {e}"))?;
+
+        // Late-joining node C (id=30) connects after checkpoint restore and learns A via DBD sync.
+        let mut node_c = spawn_bridged_node(&dir, 30, 3, &mut relay)?;
+        node_c
+            .state
+            .configure_names_at(ring_a.config_for(30)?, now_wall_ms)
+            .map_err(|e| format!("configure node_c: {e}"))?;
+        nodes.push(node_c);
+        pump_mesh(
+            &mut relay,
+            &mut nodes,
+            &mut wire_trace,
+            now_mono,
+            now_wall_ms,
+        )?;
+
+        for label in ["worker-10", "gpu-alpha", "render-10"] {
+            let resolved = nodes[2]
+                .state
+                .resolve_name_at(label, now_mono, now_wall_ms)
+                .map_err(|e| format!("late-joiner node_c resolve '{label}': {e}"))?;
+            if resolved != expected_a {
+                return Err(format!("late-joiner mismatch for '{label}': {resolved:?}"));
+            }
+        }
+
+        // C publishes its own primary + two aliases through the restored relay.
+        nodes[2]
+            .state
+            .names
+            .set("late-30", &["batch".to_owned(), "spool".to_owned()])
+            .map_err(|e| format!("set node_c names: {e}"))?;
+        nodes[2].state.mark_my_lsa_dirty();
+        pump_mesh(
+            &mut relay,
+            &mut nodes,
+            &mut wire_trace,
+            now_mono,
+            now_wall_ms,
+        )?;
+
+        let expected_c = ResolvedMachine {
+            node_id: 30,
+            incarnation: nodes[2].state.my_incarnation,
+            primary: "late-30".to_owned(),
+            aliases: vec!["batch".to_owned(), "spool".to_owned()],
+        };
+        for label in ["late-30", "batch", "spool"] {
+            let res_a = nodes[0]
+                .state
+                .resolve_name_at(label, now_mono, now_wall_ms)
+                .map_err(|e| format!("node_a resolve '{label}': {e}"))?;
+            let res_b = nodes[1]
+                .state
+                .resolve_name_at(label, now_mono, now_wall_ms)
+                .map_err(|e| format!("node_b resolve '{label}': {e}"))?;
+            if res_a != expected_c || res_b != expected_c {
+                return Err(format!("post-restore propagation mismatch for '{label}'"));
+            }
+        }
+
+        // Isolated second mesh (distinct directory_key, scope, epoch, pins) shares the same Relay
+        // and reuses exact same primary + two aliases without cross-mesh leakage.
+        let mut node_d = spawn_bridged_node(&dir, 40, 4, &mut relay)?;
+        node_d
+            .state
+            .configure_names_at(ring_b.config_for(40)?, now_wall_ms)
+            .map_err(|e| format!("configure node_d: {e}"))?;
+        node_d
+            .state
+            .names
+            .set("late-30", &["batch".to_owned(), "spool".to_owned()])
+            .map_err(|e| format!("set node_d names: {e}"))?;
+        node_d.state.mark_my_lsa_dirty();
+
+        let mut node_e = spawn_bridged_node(&dir, 50, 5, &mut relay)?;
+        node_e
+            .state
+            .configure_names_at(ring_b.config_for(50)?, now_wall_ms)
+            .map_err(|e| format!("configure node_e: {e}"))?;
+
+        nodes.push(node_d);
+        nodes.push(node_e);
+        pump_mesh(
+            &mut relay,
+            &mut nodes,
+            &mut wire_trace,
+            now_mono,
+            now_wall_ms,
+        )?;
+
+        let expected_d = ResolvedMachine {
+            node_id: 40,
+            incarnation: nodes[3].state.my_incarnation,
+            primary: "late-30".to_owned(),
+            aliases: vec!["batch".to_owned(), "spool".to_owned()],
+        };
+        for label in ["late-30", "batch", "spool"] {
+            let mesh1_res = nodes[1]
+                .state
+                .resolve_name_at(label, now_mono, now_wall_ms)
+                .map_err(|e| format!("mesh1 node_b resolve '{label}': {e}"))?;
+            let mesh2_res = nodes[4]
+                .state
+                .resolve_name_at(label, now_mono, now_wall_ms)
+                .map_err(|e| format!("mesh2 node_e resolve '{label}': {e}"))?;
+            if mesh1_res != expected_c || mesh2_res != expected_d {
+                return Err(format!("isolated mesh leakage for '{label}'"));
+            }
+        }
+        if nodes[4]
+            .state
+            .resolve_name_at("worker-10", now_mono, now_wall_ms)
+            != Err(ResolveError::Missing)
+        {
+            return Err("mesh2 unexpectedly resolved mesh1 label".to_owned());
+        }
+
+        // Dropping node A's link on Relay makes origin 10 unreachable -> Missing on B & C.
+        relay
+            .close(nodes[0].relay_conn)
+            .map_err(|e| format!("relay.close(node_a): {e:?}"))?;
+        nodes[0].connected = false;
+        let cid_a = nodes[0].cid;
+        nodes[0].state.drop_conn(cid_a);
+        pump_mesh(
+            &mut relay,
+            &mut nodes,
+            &mut wire_trace,
+            now_mono,
+            now_wall_ms,
+        )?;
+
+        for label in ["worker-10", "gpu-alpha", "render-10"] {
+            if nodes[1].state.resolve_name_at(label, now_mono, now_wall_ms)
+                != Err(ResolveError::Missing)
+            {
+                return Err(format!(
+                    "node_b still resolved dropped origin for '{label}'"
+                ));
+            }
+            if nodes[2].state.resolve_name_at(label, now_mono, now_wall_ms)
+                != Err(ResolveError::Missing)
+            {
+                return Err(format!(
+                    "node_c still resolved dropped origin for '{label}'"
+                ));
+            }
+        }
+
+        let ckpt_2 = relay
+            .checkpoint()
+            .map_err(|e| format!("relay checkpoint 2: {e}"))?;
+        assert_no_plaintext_substrings(&wire_trace, &secrets, "full wire frames")?;
+        assert_no_plaintext_substrings(&ckpt_2, &secrets, "relay checkpoint 2")?;
+
+        for node in &mut nodes {
+            node.state.cleanup_listener();
+        }
+
+        if system_load_count() != loads_before {
+            return Err("mDNS system provider was loaded during private mesh naming".to_owned());
+        }
+        if active_handle_count() != handles_before {
+            return Err("mDNS handle count changed during private mesh naming".to_owned());
+        }
+        Ok(())
+    }
+
+    fn cmd_configure(node: &NodeHandle, config: NameTrustConfig) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        if !node.send_cmd(NodeCmd::ConfigureNames { config, tx }) {
+            return Err("ConfigureNames send_cmd failed".to_owned());
+        }
+        rx.recv()
+            .map_err(|e| format!("ConfigureNames recv: {e}"))?
+            .map_err(|e| format!("ConfigureNames: {e}"))
+    }
+
+    fn cmd_set_names(node: &NodeHandle, primary: &str, aliases: &[&str]) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        if !node.send_cmd(NodeCmd::SetNames {
+            primary: primary.to_owned(),
+            aliases: aliases.iter().map(|s| (*s).to_owned()).collect(),
+            tx,
+        }) {
+            return Err("SetNames send_cmd failed".to_owned());
+        }
+        rx.recv()
+            .map_err(|e| format!("SetNames recv: {e}"))?
+            .map_err(|e| format!("SetNames: {e}"))?;
+        Ok(())
+    }
+
+    fn cmd_resolve(node: &NodeHandle, name: &str) -> Result<ResolvedMachine, ResolveError> {
+        let (tx, rx) = mpsc::channel();
+        if !node.send_cmd(NodeCmd::ResolveName {
+            name: name.to_owned(),
+            tx,
+        }) {
+            return Err(ResolveError::Denied);
+        }
+        rx.recv().unwrap_or(Err(ResolveError::Denied))
+    }
+
+    fn add_link_endpoint(node: &NodeHandle, peer_id: u16, endpoint: &str) -> Result<(), String> {
+        let target =
+            resolve_endpoint(endpoint).map_err(|e| format!("resolve_endpoint({endpoint}): {e}"))?;
+        let (tx, rx) = mpsc::channel();
+        if !node.send_cmd(NodeCmd::AddLink {
+            peer_id,
+            target,
+            tls: None,
+            headers: Vec::new(),
+            tx,
+        }) {
+            return Err("AddLink send_cmd failed".to_owned());
+        }
+        rx.recv()
+            .map_err(|e| format!("AddLink recv: {e}"))?
+            .map_err(|e| format!("AddLink: {e}"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn live_tcp_loopback_private_names_never_invoke_mdns_or_dns() -> Result<(), String> {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::mesh::reset_handles();
+        let loads_before = system_load_count();
+        let handles_before = active_handle_count();
+
+        let keyring = TestKeyring::new("tcp-loopback-names", 1, &[1, 2])?;
+        let tcp_ep = ResolvedEndpoint::Tcp {
+            host: "127.0.0.1".to_owned(),
+            addrs: vec!["127.0.0.1:0".parse().map_err(|e| format!("parse: {e}"))?],
+            tls: false,
+        };
+        let n1 = spawn_node_instance(1, tcp_ep.clone(), Vec::new(), None, None)
+            .map_err(|e| format!("spawn n1: {e}"))?;
+        let n2 = spawn_node_instance(2, tcp_ep, vec!["@mesh/n2:ready".to_owned()], None, None)
+            .map_err(|e| format!("spawn n2: {e}"))?;
+
+        cmd_configure(&n1, keyring.config_for(1)?)?;
+        cmd_configure(&n2, keyring.config_for(2)?)?;
+        cmd_set_names(&n2, "loopback-two", &["cache", "index"])?;
+        add_link_endpoint(&n1, 2, n2.bound_addr())?;
+        add_link_endpoint(&n2, 1, n1.bound_addr())?;
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut found = None;
+        while Instant::now() < deadline {
+            let routes = query_routes(&n1);
+            if find_route_entry(&routes, "@mesh/n2:ready").is_some()
+                && let Ok(machine) = cmd_resolve(&n1, "cache")
+            {
+                found = Some(machine);
+                break;
+            }
+            std::thread::yield_now();
+        }
+        let machine = found.ok_or_else(|| "timed out resolving loopback-two".to_owned())?;
+        if machine.node_id != 2
+            || machine.primary != "loopback-two"
+            || machine.aliases != vec!["cache".to_owned(), "index".to_owned()]
+        {
+            return Err(format!("unexpected resolved identity: {machine:?}"));
+        }
+        if cmd_resolve(&n1, "INDEX.") != Ok(machine) {
+            return Err("alias INDEX. mismatch".to_owned());
+        }
+        if cmd_resolve(&n1, "no-such-node") != Err(ResolveError::Missing) {
+            return Err("expected Missing for unknown host".to_owned());
+        }
+
+        n1.stop();
+        n2.stop();
+        crate::mesh::reset_handles();
+
+        if system_load_count() != loads_before {
+            return Err("mDNS system provider loaded during TCP loopback lookup".to_owned());
+        }
+        if active_handle_count() != handles_before {
+            return Err("mDNS handles opened during TCP loopback lookup".to_owned());
+        }
+        Ok(())
+    }
+}
