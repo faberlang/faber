@@ -5,21 +5,47 @@ locale = "en"
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
-import from "norma:process"
+fn spawn(string id, string command) → void {
+    let list<string> argv ← ["/bin/sh", "-c", command]
+    let list<value> args ← [id ↦ value, "" ↦ value, argv ↦ value]
+    let value result ↤ call 'faber:process/pool_spawn' (args)
+    let map<string, value> fields ↤ result ⊥ empty
+    assert number_field(fields, "pid") ≻ 0
+}
+
+fn text_field(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string result ↤ raw ⊥ ""
+    return result
+}
+
+fn number_field(map<string, value> fields, string key) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return -1
+
+    let signed result ↤ raw ⊥ -1
+    return result
+}
 
 fn exit_code(string target) → signed {
     mut signed rounds ← 0
 
     for ∞ while rounds ≺ 100 {
         rounds ↑
-        let list<process.PoolEvent> events ← process.pool_next_events(50, 64)
+        let value raw ↤ call 'faber:process/pool_next_events' ([50 ↦ value, 64 ↦ value])
+        let list<value> events ↤ raw ⊥ empty
 
         for from events let event {
-            assert event.id ≢ "discarded"
+            let map<string, value> fields ↤ event ⊥ empty
+            let string id ← text_field(fields, "id")
+            assert id ≢ "discarded"
 
-            if event.id ≡ target and event.stream ≡ "exit" {
-                return event.exit_code
+            if id ≡ target and text_field(fields, "stream") ≡ "exit" {
+                return number_field(fields, "exit_code")
             }
         }
     }
@@ -32,10 +58,13 @@ fn await_discarded_exit() → bool {
 
     for ∞ while rounds ≺ 10000 {
         rounds ↑
-        let list<process.PoolSummary> children ← process.pool_list() ⊥ empty
+        let value raw ↤ call 'faber:process/pool_list'
+        let list<value> children ↤ raw ⊥ empty
 
         for from children let child {
-            if child.id ≡ "discarded" and child.state ≡ "exited" {
+            let map<string, value> fields ↤ child ⊥ empty
+
+            if text_field(fields, "id") ≡ "discarded" and text_field(fields, "state") ≡ "exited" {
                 return true
             }
         }
@@ -45,18 +74,15 @@ fn await_discarded_exit() → bool {
 }
 
 main {
-    let process.PoolSummary first ← process.pool_spawn("first", ["/bin/sh", "-c", "exit 7"], process.PoolSpawnOptions {})
-    assert first.pid ≻ 0
+    spawn("first", "exit 7")
     assert exit_code("first") ≡ 7
-    let process.PoolSummary discarded ← process.pool_spawn("discarded", ["/bin/sh", "-c", "exit 8"], process.PoolSpawnOptions {})
-    assert discarded.pid ≻ 0
+    spawn("discarded", "exit 8")
     assert await_discarded_exit()
-    process.pool_shutdown(true)
-    let process.PoolSummary second ← process.pool_spawn("second", ["/bin/sh", "-c", "exit 9"], process.PoolSpawnOptions {})
-    assert second.pid ≻ 0
+    let void ? ← call 'faber:process/pool_shutdown' (true) ↦ void
+    spawn("second", "exit 9")
     assert exit_code("second") ≡ 9
-    process.pool_shutdown(true)
-    console.out ⇇ "§\n"("process-pool-reuse-ok")
+    let void ? ← call 'faber:process/pool_shutdown' (true) ↦ void
+    let void ? ← call 'faber:console/dic' ("process-pool-reuse-ok\n") ↦ void
 }
 
 +++ text stdout
