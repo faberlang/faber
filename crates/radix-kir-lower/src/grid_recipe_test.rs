@@ -2723,3 +2723,221 @@ fn computed_grouped_sum_preserves_coordinate_proof_and_existing_refusals() {
         })
     ));
 }
+
+#[test]
+fn grouped_sum_binds_read_only_scalar_captures_without_staging_and_refuses_others() {
+    let (mut emission, plan, types, key, _) = grouped_coordinate_key_emission(3);
+    let span = emission.function.span;
+    let f32_ty = emission.signature.input.element_ty;
+    let i64_ty = key.return_ty;
+    let param = |local, ty| MirParam {
+        local: MirLocalId(local),
+        name: None,
+        ty,
+        mode: MirParamMode::Owned,
+        span,
+    };
+    emission.function.params.push(param(4, f32_ty));
+    emission.function.locals.push(MirLocal {
+        id: MirLocalId(4),
+        name: None,
+        ty: f32_ty,
+        mutable: false,
+        span,
+    });
+    emission
+        .signature
+        .extra_inputs
+        .push(radix_mir::MirKernelResource {
+            group: 0,
+            binding: 2,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role: MirKernelResourceRole::Input,
+            access: MirKernelResourceAccess::Read,
+            element_ty: f32_ty,
+            element_count: 1,
+            source_local: Some(MirLocalId(4)),
+            source_name: Some("b2".to_owned()),
+            reduced_projection: None,
+            class_origin: None,
+        });
+    let term_helper = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: None,
+        params: vec![
+            param(0, f32_ty),
+            param(1, i64_ty),
+            param(2, i64_ty),
+            param(3, f32_ty),
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: f32_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: i64_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: i64_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: None,
+                ty: f32_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: f32_ty,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: temp(0),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Binary {
+                            op: radix_mir::MirBinOp::Sub,
+                            lhs: MirOperand::Place(local(3)),
+                            rhs: MirOperand::Place(local(0)),
+                        },
+                        ty: f32_ty,
+                        span,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: f32_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut emission.function.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let MirIntrinsic::ThreadReduce(reduce) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    reduce.term_captures = Some(1);
+    call.args.insert(3, MirOperand::Place(local(4)));
+    call.args.insert(
+        4,
+        MirOperand::Constant(MirConstant::Function(MirFunctionId(2))),
+    );
+
+    let context = MirValidationContext::new(&types);
+    let functions = vec![emission.function.clone(), key.clone(), term_helper.clone()];
+    let operands = super::grid_operands(&emission, &plan, &functions, &context)
+        .unwrap_or_else(|error| panic!("grouped sum scalar capture: {error}"));
+    let elems = BTreeMap::from([
+        (0, ScalarType::F32),
+        (1, ScalarType::F32),
+        (2, ScalarType::F32),
+    ]);
+    for target in [Target::cranelift(), Target::metal()] {
+        let [program] = super::lower_grid_kernel(
+            "shifted_sum",
+            &operands,
+            &elems,
+            &target,
+            KernelTier::Default,
+            Determinism::Bounded,
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", target.id))
+        .try_into()
+        .unwrap();
+        radix_kir::validate(&program, &target)
+            .unwrap_or_else(|error| panic!("{}: invalid KIR: {error:?}", target.id));
+        assert!(
+            program.scratch.iter().all(|s| s.name != "terms"),
+            "{}: scalar capture must not allocate terms scratch",
+            target.id
+        );
+        assert_eq!(program.stages.len(), 3, "{}: no extra dispatch", target.id);
+        let chunks = program.stages[1].kernel().expect("chunks kernel");
+        let scalar_binds = chunks
+            .params
+            .iter()
+            .filter(|p| matches!(p, radix_kir::Param::Scalar { name, .. } if name == "b2"))
+            .count();
+        assert_eq!(
+            scalar_binds, 1,
+            "{}: scalar bound once to chunks",
+            target.id
+        );
+    }
+
+    // Non-sum grouped reductions with scalar captures remain refused.
+    let mut prod = emission.clone();
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut prod.function.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let MirIntrinsic::ThreadReduce(reduce) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    reduce.op = MirReduceOp::Product;
+    assert!(matches!(
+        super::grid_operands(
+            &prod,
+            &plan,
+            &[prod.function.clone(), key.clone(), term_helper.clone()],
+            &context,
+        ),
+        Err(crate::LowerError::NotYet {
+            recipe: "a grouped grid reduction whose term captures",
+        })
+    ));
+
+    // Ordered grouped sums with scalar captures remain refused.
+    let mut ordered = emission.clone();
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut ordered.function.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let MirIntrinsic::ThreadReduce(reduce) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    reduce.ordered = true;
+    assert!(matches!(
+        super::grid_operands(
+            &ordered,
+            &plan,
+            &[ordered.function.clone(), key, term_helper],
+            &context,
+        ),
+        Err(crate::LowerError::NotYet {
+            recipe: "a grouped grid reduction whose term captures",
+        })
+    ));
+}

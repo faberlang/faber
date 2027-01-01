@@ -1628,7 +1628,10 @@ fn analyze_grid_operands(
     };
     let (term, keys, prefix_len) = if let Some(captures) = reduce.term_captures {
         let captures = usize::try_from(captures).map_err(|_| shape("too many captures"))?;
-        if captures > 0 && grouped {
+        if captures > 0
+            && grouped
+            && !(op == MirReduceOp::Sum && !reduce.ordered && returned.is_some())
+        {
             return Err(refuse("a grouped grid reduction whose term captures"));
         }
         let term_at = rest
@@ -1649,9 +1652,19 @@ fn analyze_grid_operands(
         let term = if returns_its_element(helper, *rank) {
             None
         } else {
-            Some(lower_term_helper(
+            let lowered = lower_term_helper(
                 helper, *rank, captured, emission, functions, context, reduce.op,
-            )?)
+            )?;
+            if grouped
+                && !lowered
+                    .stage
+                    .captures
+                    .iter()
+                    .all(|capture| matches!(capture, TermCapture::Scalar { .. }))
+            {
+                return Err(refuse("a grouped grid reduction whose term captures"));
+            }
+            Some(lowered)
         };
         (term, &rest[term_at + 1..], term_at - captures)
     } else {
