@@ -59,26 +59,27 @@ The theoretical minimum width of an ordinal is distinct from the host object rep
 
 ---
 
-## Device pre-lowering classification and refusal matrix (#4455, #4401)
+## Device pre-lowering classification and verified Track 7 admission boundary (`#4455`, `#4401`, `#4463`)
 
-Before device lowering, `crates/radix-types/src/space_mapping_device.rs` classifies finite mapping spaces without allocating lookup tables or materializing oversized powers:
+Before device lowering, `crates/radix-types/src/space_mapping_device.rs` classifies finite mapping spaces without allocating lookup tables or materializing oversized powers. See [`docs/design/domain-indexed-fields.md`](domain-indexed-fields.md) for the field layout contract, [`docs/verification/automaton-ring-oracle.md`](../verification/automaton-ring-oracle.md) for the host oracle, and [`docs/verification/track7-metal-qualification.md`](../verification/track7-metal-qualification.md) for executed **real Metal (`Apple M5 Max`)** and **CPU KIR** counts, transfers, KIR/MSL inspection, and discrepancies (`0`).
 
-| Classification | Condition | Example | Current device lowering / KIR status |
+| Classification | Condition | Example | Verified device lowering / KIR status (`#4463`) |
 | --- | --- | --- | --- |
-| `BoundedOrdinalTable` (`u8`/`u16`/`u32`/`u64`) | Concrete `|domain| ≥ 1`, `|codomain| ≥ 2`, `|codomain|^|domain| ≤ 2^64` (`LastInputFastest`) | `Cell8 → Bit` (`2^8 = 256`, `u8`) | Classified; still refused with `MirError::not_yet` / `function_space_device_value_not_yet` until `#4401` |
-| `Singleton` | `|domain| = 0` or `|codomain| = 1` (ordinal `0`) | `Empty → Bit` | Classified; still refused before device lowering |
-| `Empty` | `|domain| > 0` and `|codomain| = 0` | `Worker → Empty` | Classified; still refused before device lowering |
-| `OversizedCarrier` | Cardinality `> 2^64` | `Topology = Link → Bit` (`2^224`) | Refused with classification label, e.g. `unsupported MIR lowering: device mapping point lookup (oversized mapping carrier)` |
+| `BoundedOrdinalTable` (`u8`/`u16`/`u32`/`u64`) | Concrete `|domain| ≥ 1`, `|codomain| ≥ 2`, `|codomain|^|domain| ≤ 2^64` (`LastInputFastest`) | `Cell8 → Bit` (`2^8 = 256`, `u8`) | **Verified via `SessionKernelDispatcher::dispatch_field_kir` on CPU KIR and real Metal (`Apple M5 Max`)** for compact `u8` transition fields (`65,536` gen-1 / gen-128 / gen-256, `0` doubling transfers, `0` discrepancies). Non-lane authored kernel lookup/application remains refused with `E1741`. Authored `corpus/device/automaton-ring-kir` passes on CPU (`11` launches) and is refused by Metal target-width admission (`ring_init`: `i64` has no native Metal lane). **CUDA, WGSL, and AMD are NOT qualified.** |
+| `Singleton` | `|domain| = 0` or `|codomain| = 1` (ordinal `0`) | `Empty → Bit` | Classified; refused before device lowering |
+| `Empty` | `|domain| > 0` and `|codomain| = 0` | `Worker → Empty` | Classified; refused before device lowering |
+| `OversizedCarrier` | Cardinality `> 2^64` | `Topology = Link → Bit` (`2^224`), `Cell65 → Bit` (`2^65`) | Refused (`ScalarFieldViewError::OversizedMappingCarrier` / `oversized mapping carrier`) |
 | `UnknownExtent` | Symbolic, unresolved, or deferred predicate extent | `Generic<N> → Bit` | Refused with `(unknown mapping extent)` |
-| `ClosureBacked` | Closure-defined mapping value | `fn (point<Link> ?) ∴ Bit[1]` | Refused with `(closure-backed mapping)` |
+| `ClosureBacked` | Closure-defined mapping value | `fn (point<Link> ?) ∴ Bit[1]` | Refused (`ScalarFieldViewError::ClosureMappingRefused` / `closure-backed mapping`) |
 | `UnresolvedOperands` | Unresolved operands or scoped refinements | Refined specialization | Refused with `(unresolved mapping operands)` |
 
-Device MIR lowering checks lookup (`device mapping point lookup`), ordinal (`device mapping point ordinal`), application (`device mapping application`), and closures (`device closure-backed mapping`). Device execution remains tracked in `#4401`.
+Additional verified Track 7 refusals and boundaries:
 
-Source-emitter refusal summary (unchanged for composite mappings):
-
-- `c`, `go`, `python`, `rust`, `swift`, `ts`: `E1765` on live mapping values and queries.
-- `metal` / device emission: `E1741` pinned by [`corpus/behavior/function-space-device-reject/main.fab`](../../corpus/behavior/function-space-device-reject/main.fab).
+- **Mapping-domain keys & packed-word writes:** `ScalarFieldViewDescriptor::from_mapping_point_domain` rejects a mapping-valued key domain (`ScalarFieldViewError::MappingDomain`), and `lower_scalar_field_binding` rejects writable packed-word carriers such as `u4`.
+- **Filtered nested `argmax` winners (`#4461`):** Verified on both **real Metal (`Apple M5 Max`)** and **CPU KIR** through `VirtualPointResult::reconstruct_checked` (`0` discrepancies across unique, tied first-admitted, and hole-dominated score tables).
+- **Source emitters (`c`, `go`, `python`, `rust`, `swift`, `ts`):** `E1765` on live mapping values and queries (re-verified on `corpus/behavior/composite-mapping-config/main.fab` with `--no-ir-cache`).
+- **Non-lane device MIR emission (`metal` and `check --device cpu`):** `E1741` pinned by [`corpus/behavior/function-space-device-reject/main.fab`](../../corpus/behavior/function-space-device-reject/main.fab).
+- **Unqualified backends:** CUDA, WGSL, and AMD remain unqualified by `#4463`.
 
 ---
 
@@ -86,6 +87,8 @@ Source-emitter refusal summary (unchanged for composite mappings):
 
 | Fixture | Locale / kind | What it pins | Stated support level |
 | --- | --- | --- | --- |
+| [`automaton-ring-kir`](../../corpus/device/automaton-ring-kir/src/main.fab) | `en` device package | Complete `256 × 256` `u8` transition field, 8 doubling rounds, gen-1 snapshot, partial-tile `250/256` cover | CPU KIR `exit 0` (`65536 65536 35190 32640 250`, `11` launches). Authored `ring_init` refused on Metal (`i64` lane index); KIR-level `u8`/`u32` transition kernels verified on **real Metal (`Apple M5 Max`)** and **CPU KIR** in [`track7-metal-qualification.md`](../verification/track7-metal-qualification.md). |
+| [`virtual-space-parity`](../../corpus/device/virtual-space-parity/src/main.fab) | `en` device package | Virtual writes, nested row sums, generic kernels, direct/grouped arg-extrema, winning points | CPU KIR `exit 0` (`22` launches, `0` refusals); `metal_refused_kernels = []`. Filtered nested `Link` `argmax` winner verified on **real Metal** and **CPU KIR** in [`track7-metal-qualification.md`](../verification/track7-metal-qualification.md). |
 | [`composite-mapping-config`](../../corpus/behavior/composite-mapping-config/main.fab) | `en` behavior | 224-link `Topology` inside `Config` & `ConfigRev`: counts, low/high-bit/last ordinals, direct projection & call, direct-call-only closure | CLIF host `exit 0`; `E1765` on `c`, `go`, `python`, `rust`, `swift`, `ts` |
 | [`composite-mapping-config-la`](../../corpus/behavior/composite-mapping-config-la/main.fab) | `la` behavior | Latin counterpart of `composite-mapping-config` | CLIF host `exit 0`; `E1765` on `c`, `go`, `python`, `rust`, `swift`, `ts` |
 | [`composite-mapping-inverse-budget`](../../corpus/behavior/composite-mapping-inverse-budget/main.fab) | `en` behavior | `Config.ordinal` on closure-backed `Topology` (`224 ≤ 256` admitted inputs, `1,024 > 256` dense positions) | CLIF host `exit 70` (`mapping ordinal: closure evaluation exceeds`); `E1765` on source emitters |

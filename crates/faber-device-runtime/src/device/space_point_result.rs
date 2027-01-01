@@ -12,7 +12,7 @@ use radix_types::{
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum SpacePointResultError {
+pub enum SpacePointResultError {
     Decode(SpaceDecodeError),
     Excluded,
     UnsupportedAxis {
@@ -87,7 +87,11 @@ impl VirtualPointResult {
         Self::new_for_space(spec, SpaceRef::Named(spec.space_def_id), types)
     }
 
-    pub(super) fn new_for_space(
+    /// Build a concrete point-result decoder for `space` without retaining an arena type table.
+    ///
+    /// # Errors
+    /// Returns [`SpacePointResultError`] if the domain is symbolic, cyclic, or has an unsupported axis carrier.
+    pub fn new_for_space(
         spec: &SpaceDomainSpec,
         space: SpaceRef,
         types: &TypeTable,
@@ -143,7 +147,11 @@ impl VirtualPointResult {
         self.decode_position(ordinal).map(|(value, _, _, _)| value)
     }
 
-    pub(super) fn reconstruct_checked(
+    /// Reconstruct a winning point after confirming the domain extents match `expected_extents`.
+    ///
+    /// # Errors
+    /// Returns [`SpacePointResultError`] if extents mismatch, `ordinal` is excluded, or decoding fails.
+    pub fn reconstruct_checked(
         &self,
         expected_extents: &[u64],
         ordinal: u128,
