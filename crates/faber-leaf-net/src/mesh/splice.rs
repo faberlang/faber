@@ -135,6 +135,11 @@ impl NodeState {
             c.init_parity(self.my_id, peer_id);
         }
         self.peer_to_conn.insert(peer_id, cid);
+        if matches!(provenance, ConnProvenance::SshIngress { .. })
+            && self.ssh_lifecycle.on_ingress_established(cid)
+        {
+            self.sync_ssh_lifecycle_timer();
+        }
         self.sync_retry_timer(std::time::Instant::now());
         self.send_hello_mesh(cid);
         self.on_mesh_link_up(cid);
@@ -173,7 +178,19 @@ impl NodeState {
             c.lsa_names = hello.lsa_names;
         }
         self.peer_to_conn.insert(peer_id, cid);
-        self.sync_retry_timer(std::time::Instant::now());
+        let now = std::time::Instant::now();
+        if let ConnProvenance::SshDial {
+            peer_id: prov_peer,
+            generation,
+            attempt_id,
+        } = provenance
+            && self
+                .ssh_lifecycle
+                .on_dial_established(prov_peer, generation, attempt_id, cid, now)
+        {
+            self.sync_ssh_lifecycle_timer();
+        }
+        self.sync_retry_timer(now);
         self.on_mesh_link_up(cid);
     }
 

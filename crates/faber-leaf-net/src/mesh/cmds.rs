@@ -71,6 +71,10 @@ impl NodeState {
                 drop(tx.send(self.cmd_accept_link_ssh(peer_id, socket_path)));
             }
             NodeCmd::DropLink { peer_id, tx } => {
+                let had_lifecycle = self.ssh_lifecycle.remove_peer(peer_id);
+                if had_lifecycle {
+                    self.sync_ssh_lifecycle_timer();
+                }
                 let had_ingress = self
                     .ssh_ingress
                     .unregister_and_remove(peer_id, &mut self.reactor);
@@ -90,8 +94,15 @@ impl NodeState {
                 });
                 let dropped_ssh = self.drop_ssh_conns_for_peer(peer_id);
                 self.sync_retry_timer(std::time::Instant::now());
-                tx.send(existed || had_ssh || had_ingress || dropped_live || dropped_ssh)
-                    .ok();
+                tx.send(
+                    existed
+                        || had_ssh
+                        || had_lifecycle
+                        || had_ingress
+                        || dropped_live
+                        || dropped_ssh,
+                )
+                .ok();
             }
             NodeCmd::AddRoute { route, tx } => {
                 if is_reserved_internal_delivery_route(&route) {
@@ -331,38 +342,7 @@ impl NodeState {
     }
 
     fn cmd_stop(&mut self, tx: &std::sync::mpsc::Sender<()>) {
-        let cids: Vec<u64> = self.conns.keys().copied().collect();
-        for cid in cids {
-            self.drop_conn(cid);
-        }
-        let pending_local: Vec<OutboundReplySink> =
-            self.local_loopback.drain().map(|(_, sink)| sink).collect();
-        for sink in pending_local {
-            self.deliver_outbound_err(sink, 0, "peer_disconnected");
-        }
-        let pending_streams: Vec<i64> = self
-            .local_loopback_streams
-            .drain()
-            .map(|(_, ls)| ls.stream_id)
-            .collect();
-        for stream_id in pending_streams {
-            self.stream_to_target.remove(&stream_id);
-            push_node_event(
-                &self.events,
-                Value::Map(vec![
-                    ("kind".to_owned(), Value::Str("error".to_owned())),
-                    ("stream_id".to_owned(), Value::Int(stream_id)),
-                    ("hops".to_owned(), Value::Int(0)),
-                    (
-                        "error".to_owned(),
-                        Value::Str("peer_disconnected".to_owned()),
-                    ),
-                ]),
-            );
-        }
-        self.ssh_supervisor.shutdown();
-        self.ssh_ingress.unregister_and_clear(&mut self.reactor);
-        self.ssh_policies.clear();
+        self.teardown_connections_and_ssh();
         self.names.disable();
         self.sync_name_renew_timer();
         push_shutdown_and_close_events(
@@ -745,6 +725,7 @@ impl NodeState {
             self.ssh_policies.remove(peer_id);
             return Err("ssh dial generation mismatch".to_owned());
         }
+        let connect_timeout_secs = profile.connect_timeout_secs();
         if let Err(err) = self
             .ssh_supervisor
             .launch(peer_id, generation, attempt_id, profile)
@@ -752,8 +733,15 @@ impl NodeState {
             self.ssh_policies.remove(peer_id);
             return Err(err.to_string());
         }
+        let now = std::time::Instant::now();
+        let deadline = self
+            .ssh_lifecycle
+            .dial_deadline_at(connect_timeout_secs, now);
+        self.ssh_lifecycle
+            .on_dial_launched(peer_id, generation, attempt_id, deadline);
+        self.sync_ssh_lifecycle_timer();
         self.retire_ordinary_peer_state(peer_id);
-        self.sync_retry_timer(std::time::Instant::now());
+        self.sync_retry_timer(now);
         Ok(true)
     }
 

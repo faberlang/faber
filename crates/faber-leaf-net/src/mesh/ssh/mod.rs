@@ -7,6 +7,7 @@
 
 pub mod client;
 mod ingress;
+pub mod lifecycle;
 mod policy;
 mod profile;
 
@@ -17,6 +18,12 @@ pub use client::{
 pub use ingress::{
     MAX_PENDING_SSH_INGRESS_PER_PEER, MAX_SSH_INGRESS_ACCEPTS_PER_TURN, SshIngressBinding,
     SshIngressError, SshIngressTable,
+};
+pub use lifecycle::{
+    ExpiredSshActions, PendingIngressHandshake, SSH_HANDSHAKE_GRACE_SECS,
+    SSH_INGRESS_HANDSHAKE_TIMEOUT_SECS, SSH_RETRY_BASE_MS, SSH_RETRY_JITTER_PCT, SSH_RETRY_MAX_MS,
+    SSH_STABLE_LIVE_SECS, SshDialLifecycleState, SshDialPeerEntry, SshLifecycleConfig,
+    SshLifecycleTable,
 };
 pub use policy::{
     SshConfigureOutcome, SshLinkRole, SshPeerPolicy, SshPeerTarget, SshPolicyError, SshPolicyTable,
