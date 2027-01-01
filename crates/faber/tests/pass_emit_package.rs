@@ -862,6 +862,8 @@ mod real_package_parity_f1 {
         LinkedPkgPass::new("lp-pkg-identity-4870", LinkedPkgKind::Identity);
     static LINKED_ADD_ONE: LinkedPkgPass =
         LinkedPkgPass::new("lp-pkg-add-one-4870", LinkedPkgKind::AddOne);
+    static LINKED_NEG_ADD_ONE: LinkedPkgPass =
+        LinkedPkgPass::new("lp-pkg-neg-add-one-4870", LinkedPkgKind::AddOne);
     static LINKED_FORGE_IFACE: LinkedPkgPass = LinkedPkgPass::new(
         "lp-pkg-forge-iface-4870",
         LinkedPkgKind::RedirectInterfaceIdentity,
@@ -870,6 +872,7 @@ mod real_package_parity_f1 {
     fn register_f1_passes() {
         let _ = register_pass_if_absent(&LINKED_IDENTITY);
         let _ = register_pass_if_absent(&LINKED_ADD_ONE);
+        let _ = register_pass_if_absent(&LINKED_NEG_ADD_ONE);
         let _ = register_pass_if_absent(&LINKED_FORGE_IFACE);
     }
 
@@ -1387,7 +1390,7 @@ mod real_package_parity_f1 {
         );
 
         // Negative control D: D1 rejects altered external-definition ownership and redirected
-        // file-interface identity on real `diamond` prepared package BEFORE stage 2 (`LINKED_ADD_ONE`) runs.
+        // file-interface identity on real `diamond` prepared package BEFORE stage 2 (`LINKED_NEG_ADD_ONE`) runs.
         let diamond_prepared = prepare_sealed_hir_package_for_target(
             &diamond_fixture.display().to_string(),
             Some(&native_home),
@@ -1401,9 +1404,9 @@ mod real_package_parity_f1 {
             ..PassPlanOptions::default()
         };
 
-        let prev_add_calls = LINKED_ADD_ONE.calls.load(Ordering::Relaxed);
+        let prev_add_calls = LINKED_NEG_ADD_ONE.calls.load(Ordering::Relaxed);
         let forged_plan = plan_hir_pass_chain_with(
-            &[LINKED_FORGE_IFACE.name, LINKED_ADD_ONE.name],
+            &[LINKED_FORGE_IFACE.name, LINKED_NEG_ADD_ONE.name],
             "swift",
             true,
             &plan_opts,
@@ -1427,7 +1430,7 @@ mod real_package_parity_f1 {
             PassPackageErrorKind::StaleDependentMetadata
         );
         assert_eq!(
-            LINKED_ADD_ONE.calls.load(Ordering::Relaxed),
+            LINKED_NEG_ADD_ONE.calls.load(Ordering::Relaxed),
             prev_add_calls,
             "stage 2 must not run after D1 rejects altered ownership"
         );
@@ -1465,7 +1468,7 @@ mod real_package_parity_f1 {
         wrong_ext_defs.insert("src/right.fab".to_owned(), right_ext);
 
         let id_plan = plan_hir_pass_chain_with(
-            &[LINKED_IDENTITY.name, LINKED_ADD_ONE.name],
+            &[LINKED_IDENTITY.name, LINKED_NEG_ADD_ONE.name],
             "swift",
             true,
             &plan_opts,
@@ -1489,7 +1492,7 @@ mod real_package_parity_f1 {
             PassPackageErrorKind::ExternalReferenceViolation
         );
         assert_eq!(
-            LINKED_ADD_ONE.calls.load(Ordering::Relaxed),
+            LINKED_NEG_ADD_ONE.calls.load(Ordering::Relaxed),
             prev_add_calls,
             "stage 2 must not run after ExternalReferenceViolation"
         );
