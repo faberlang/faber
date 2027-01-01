@@ -4025,6 +4025,14 @@ impl SpaceAxisSpec {
         axis_concrete_extent(self, types)
     }
 
+    /// Whether `self` and `other` identify the same declared axis, matching
+    /// either consumer-local [`DefId`] or portable [`SpaceMemberOrigin`] across
+    /// imports and aliases.
+    #[must_use]
+    pub fn same_identity(&self, other: &Self) -> bool {
+        same_space_member(self.def_id, &self.origin, other.def_id, &other.origin)
+    }
+
     /// Decode zero-based index `idx` (`0..extent`) on this axis into its typed coordinate
     /// value, preserving authored value order for list domains.
     ///
@@ -4292,7 +4300,10 @@ fn space_set_specialize_error(error: SpaceSetError) -> SpaceSpecializeError {
     }
 }
 
-fn same_space_member(
+/// Whether two space member declarations denote the same axis or method,
+/// matching either consumer-local [`DefId`] or portable [`SpaceMemberOrigin`].
+#[must_use]
+pub fn same_space_member(
     a: DefId,
     a_origin: &Option<SpaceMemberOrigin>,
     b: DefId,

@@ -1,0 +1,71 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4945"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+space Span {
+    axis i32 year ∈ [2010, 2012]
+}
+
+space YearsWithHole {
+    axis i32 year ∈ [2010, 2011, 2012]
+
+    without year ≡ 2011
+}
+
+space Steps {
+    axis i32 step ∈ [0, 1]
+}
+
+fn accept_layouts(field<YearsWithHole, f32> compact, field<YearsWithHole, f32, via masked> masked) → void {}
+
+main {
+    let point<Span> second ← Span[1]
+    assert second.year ≡ 2012
+    assert second.indices() ≡ [1]
+    assert second.ordinal() ≡ 1
+
+    assert YearsWithHole.rank() ≡ 1
+    assert YearsWithHole.shape() ≡ [3]
+    assert YearsWithHole.capacity() ≡ 3
+    assert YearsWithHole.length() ≡ 2
+
+    let point<YearsWithHole> after_hole ← YearsWithHole[1]
+    assert after_hole.year ≡ 2012
+    assert after_hole.indices() ≡ [2]
+    assert after_hole.ordinal() ≡ 1
+
+    let point<Steps> other ← Steps[1]
+    assert other.step ≡ 1
+
+    let record<year: i32> row ← _ { year ← 2012 }
+    assert row.year ≡ 2012
+
+    console.out ⇇ "span=§ pos=§ hole_ord=§ hole_pos=§ rec=§\n"(second.year, second.indices()[0], after_hole.ordinal(), after_hole.indices()[0], row.year)
+}
+
++++ text stdout
+span=2012 pos=1 hole_ord=1 hole_pos=2 rec=2012
