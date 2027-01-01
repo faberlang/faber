@@ -776,6 +776,7 @@ impl<'a> Lowerer<'a> {
 
         self.attach_program_end(program);
 
+        let builtin_start = items.len();
         crate::builtins::inject_hir_items(
             &mut items,
             program,
@@ -784,6 +785,13 @@ impl<'a> Lowerer<'a> {
             self.interner,
             self.locale_pack,
         );
+        // Builtin injectors leave `HirId(0)` as a placeholder; assign unique
+        // IDs here so canonical portable HIR validation rejects real duplicates.
+        for item in &mut items[builtin_start..] {
+            if item.id == HirId(0) {
+                item.id = self.next_hir_id();
+            }
+        }
 
         HirModule {
             items,

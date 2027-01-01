@@ -124,7 +124,9 @@ fn parse_nonneg_int(string raw) → signed ∪ none {
 
     mut signed acc ← 0
 
-    for from raw.bytes() let raw_byte {
+    ref list<b8> bytes ← raw.bytes()
+
+    for from bytes let raw_byte {
         let signed b ↤ raw_byte ↦ u8
 
         if b ≺ 48 or b ≻ 57 {
