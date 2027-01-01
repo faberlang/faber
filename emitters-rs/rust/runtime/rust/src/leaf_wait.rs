@@ -1,11 +1,14 @@
-//! Shared readiness-driven wait owner for non-blocking HTTP event queue routes.
+//! Shared readiness-driven wait owner for non-blocking leaf event queue routes.
 //!
-//! Instead of spawning one OS thread per blocked `http:server_next_events` or
-//! `http:client_next_events` request, this module parks pending Sermo
+//! Instead of spawning one OS thread per blocked `http:server_next_events`,
+//! `http:client_next_events`, `channel:next_events`, `mesh:next_events`, or
+//! `processus:pool_next_events` request, this module parks pending Sermo
 //! [`ResponseSender`] instances on a single lazily-started [`WaitSet`] worker
 //! backed by `faber_leaf::readiness` subscriptions.
 
 use crate::{Cancellation, DispatchError, ResponseSender};
+use faber_leaf::channel::ChannelReadinessFilter;
+use faber_leaf::mesh::MeshReadinessFilter;
 use faber_leaf::readiness::{
     RegisterStatus, SourceId, SubscriptionLease, SubscriptionMode, WaitKey, WaitNotifier, WaitSet,
     WaitStatus, WakeReason, WakeSignal, WakeTarget,
@@ -23,67 +26,127 @@ const MAX_IMMEDIATE_REDRAINS: usize = 4;
 
 const SERVER_NEXT_EVENTS_ROUTE: &str = "http:server_next_events";
 const CLIENT_NEXT_EVENTS_ROUTE: &str = "http:client_next_events";
+const CHANNEL_NEXT_EVENTS_ROUTE: &str = "channel:next_events";
+const MESH_NEXT_EVENTS_ROUTE: &str = "mesh:next_events";
+const PROCESS_POOL_NEXT_EVENTS_ROUTE: &str = "processus:pool_next_events";
 
 /// Whether `route` (already normalized via `faber_leaf::normalize_route`) is
 /// eligible for readiness-driven queue waiting.
 pub(crate) fn is_wait_route(route: &str) -> bool {
-    matches!(route, SERVER_NEXT_EVENTS_ROUTE | CLIENT_NEXT_EVENTS_ROUTE)
+    matches!(
+        route,
+        SERVER_NEXT_EVENTS_ROUTE
+            | CLIENT_NEXT_EVENTS_ROUTE
+            | CHANNEL_NEXT_EVENTS_ROUTE
+            | MESH_NEXT_EVENTS_ROUTE
+            | PROCESS_POOL_NEXT_EVENTS_ROUTE
+    )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum QueueSource {
     HttpListener(i64),
     HttpClientPool(i64),
+    Channel(ChannelReadinessFilter),
+    MeshNode {
+        handle_id: i64,
+        filter: MeshReadinessFilter,
+    },
+    ProcessPool,
 }
 
 impl QueueSource {
-    const fn route(self) -> &'static str {
+    const fn route(&self) -> &'static str {
         match self {
             Self::HttpListener(_) => SERVER_NEXT_EVENTS_ROUTE,
             Self::HttpClientPool(_) => CLIENT_NEXT_EVENTS_ROUTE,
+            Self::Channel(_) => CHANNEL_NEXT_EVENTS_ROUTE,
+            Self::MeshNode { .. } => MESH_NEXT_EVENTS_ROUTE,
+            Self::ProcessPool => PROCESS_POOL_NEXT_EVENTS_ROUTE,
         }
     }
 
-    const fn id(self) -> i64 {
+    fn subscribe(
+        &self,
+        mode: SubscriptionMode,
+        target: WakeTarget,
+    ) -> Result<RegisterStatus, LeafError> {
         match self {
-            Self::HttpListener(id) | Self::HttpClientPool(id) => id,
+            Self::HttpListener(id) => Ok(faber_leaf::http::subscribe_listener_readiness(
+                *id, mode, target,
+            )),
+            Self::HttpClientPool(id) => Ok(faber_leaf::http::subscribe_pool_readiness(
+                *id, mode, target,
+            )),
+            Self::Channel(filter) => Ok(faber_leaf::channel::subscribe_readiness(
+                filter, mode, target,
+            )),
+            Self::MeshNode { handle_id, filter } => Ok(faber_leaf::mesh::subscribe_readiness(
+                *handle_id, *filter, mode, target,
+            )),
+            Self::ProcessPool => faber_leaf::process::subscribe_pool_readiness(mode, target),
         }
     }
 
-    fn subscribe(self, mode: SubscriptionMode, target: WakeTarget) -> RegisterStatus {
+    fn cancel(&self, lease: SubscriptionLease) -> bool {
         match self {
-            Self::HttpListener(id) => {
-                faber_leaf::http::subscribe_listener_readiness(id, mode, target)
+            Self::HttpListener(id) => faber_leaf::http::cancel_listener_readiness(*id, lease),
+            Self::HttpClientPool(id) => faber_leaf::http::cancel_pool_readiness(*id, lease),
+            Self::Channel(filter) => faber_leaf::channel::cancel_readiness(lease, filter),
+            Self::MeshNode { handle_id, .. } => {
+                faber_leaf::mesh::cancel_readiness(*handle_id, lease)
             }
-            Self::HttpClientPool(id) => {
-                faber_leaf::http::subscribe_pool_readiness(id, mode, target)
-            }
+            Self::ProcessPool => faber_leaf::process::cancel_pool_readiness(lease).unwrap_or(false),
         }
     }
 
-    fn cancel(self, lease: SubscriptionLease) -> bool {
+    fn closed_result(&self) -> Result<Reply, LeafError> {
         match self {
-            Self::HttpListener(id) => faber_leaf::http::cancel_listener_readiness(id, lease),
-            Self::HttpClientPool(id) => faber_leaf::http::cancel_pool_readiness(id, lease),
-        }
-    }
-
-    fn closed_error(self) -> LeafError {
-        match self {
-            Self::HttpListener(_) => LeafError::closed(SERVER_NEXT_EVENTS_ROUTE, "listener closed"),
-            Self::HttpClientPool(id) => LeafError::closed(
+            Self::HttpListener(_) => Err(LeafError::closed(
+                SERVER_NEXT_EVENTS_ROUTE,
+                "listener closed",
+            )),
+            Self::HttpClientPool(id) => Err(LeafError::closed(
                 CLIENT_NEXT_EVENTS_ROUTE,
                 format!("unknown client pool {id}"),
-            ),
+            )),
+            Self::Channel(_) | Self::MeshNode { .. } | Self::ProcessPool => {
+                Ok(Reply::List(Vec::new()))
+            }
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitTimeout {
+    Millis(u64),
+    Infinite,
+}
+
+impl WaitTimeout {
+    fn deadline(self) -> Option<Instant> {
+        match self {
+            Self::Millis(ms) => Instant::now().checked_add(Duration::from_millis(ms)),
+            Self::Infinite => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 struct WaitRequest {
     source: QueueSource,
-    timeout_ms: u64,
+    timeout: WaitTimeout,
     max_events: i64,
+}
+
+fn parse_optional_timeout(arg: Option<&Arg>, default_ms: u64) -> Option<WaitTimeout> {
+    match arg {
+        Some(Arg::Int(0)) => None,
+        Some(Arg::Int(v)) if *v < 0 => Some(WaitTimeout::Infinite),
+        Some(Arg::Int(v)) => Some(WaitTimeout::Millis(u64::try_from(*v).unwrap_or(0))),
+        None | Some(Arg::Nil) => Some(WaitTimeout::Millis(default_ms)),
+        Some(_) => None,
+    }
 }
 
 fn parse_wait_request(route: &str, args: &[Arg]) -> Option<WaitRequest> {
@@ -108,7 +171,7 @@ fn parse_wait_request(route: &str, args: &[Arg]) -> Option<WaitRequest> {
             };
             Some(WaitRequest {
                 source: QueueSource::HttpListener(*listener_id),
-                timeout_ms,
+                timeout: WaitTimeout::Millis(timeout_ms),
                 max_events,
             })
         }
@@ -124,22 +187,116 @@ fn parse_wait_request(route: &str, args: &[Arg]) -> Option<WaitRequest> {
             let timeout_ms = u64::try_from(*timeout_i64).unwrap_or(0);
             Some(WaitRequest {
                 source: QueueSource::HttpClientPool(*pool_id),
-                timeout_ms,
+                timeout: WaitTimeout::Millis(timeout_ms),
                 max_events: *max_events,
+            })
+        }
+        CHANNEL_NEXT_EVENTS_ROUTE => {
+            let timeout = parse_optional_timeout(args.first(), 100)?;
+            let max_events = match args.get(1) {
+                Some(Arg::Int(v)) if *v > 0 => *v,
+                None | Some(Arg::Nil | Arg::Int(_)) => 64,
+                Some(_) => return None,
+            };
+            let filter = match args.get(2) {
+                None | Some(Arg::Nil) => ChannelReadinessFilter::Unmanaged,
+                Some(Arg::Str(s)) if s.is_empty() => ChannelReadinessFilter::Unmanaged,
+                Some(Arg::Str(s)) => ChannelReadinessFilter::Listener(s.clone()),
+                Some(_) => return None,
+            };
+            Some(WaitRequest {
+                source: QueueSource::Channel(filter),
+                timeout,
+                max_events,
+            })
+        }
+        MESH_NEXT_EVENTS_ROUTE => {
+            let Some(Arg::Int(handle_id)) = args.first() else {
+                return None;
+            };
+            let timeout = parse_optional_timeout(args.get(1), 50)?;
+            let max_events = match args.get(2) {
+                Some(Arg::Int(v)) if *v > 0 => *v,
+                None | Some(Arg::Nil | Arg::Int(_)) => 128,
+                Some(_) => return None,
+            };
+            let filter = match args.get(3) {
+                None | Some(Arg::Nil | Arg::Bool(false)) => MeshReadinessFilter::General,
+                Some(Arg::Bool(true)) => MeshReadinessFilter::ServerOnly,
+                Some(_) => return None,
+            };
+            Some(WaitRequest {
+                source: QueueSource::MeshNode {
+                    handle_id: *handle_id,
+                    filter,
+                },
+                timeout,
+                max_events,
+            })
+        }
+        PROCESS_POOL_NEXT_EVENTS_ROUTE => {
+            let timeout = parse_optional_timeout(args.first(), 100)?;
+            let max_events = match args.get(1) {
+                Some(Arg::Int(v)) if *v > 0 => *v,
+                None | Some(Arg::Nil | Arg::Int(_)) => 64,
+                Some(_) => return None,
+            };
+            Some(WaitRequest {
+                source: QueueSource::ProcessPool,
+                timeout,
+                max_events,
             })
         }
         _ => None,
     }
 }
 
-fn nonblocking_drain(source: QueueSource, max_events: i64) -> Result<Reply, LeafError> {
-    let drain_args = [Arg::Int(source.id()), Arg::Int(0), Arg::Int(max_events)];
-    match faber_leaf::serve(source.route(), &drain_args) {
+fn nonblocking_drain(source: &QueueSource, max_events: i64) -> Result<Reply, LeafError> {
+    let route = source.route();
+    let result = match source {
+        QueueSource::HttpListener(id) | QueueSource::HttpClientPool(id) => {
+            let drain_args = [Arg::Int(*id), Arg::Int(0), Arg::Int(max_events)];
+            faber_leaf::serve(route, &drain_args)
+        }
+        QueueSource::Channel(filter) => {
+            let listener_arg = match filter {
+                ChannelReadinessFilter::Unmanaged => Arg::Nil,
+                ChannelReadinessFilter::Listener(name) => Arg::Str(name.clone()),
+            };
+            let drain_args = [Arg::Int(0), Arg::Int(max_events), listener_arg];
+            faber_leaf::serve(route, &drain_args)
+        }
+        QueueSource::MeshNode { handle_id, filter } => {
+            let server_only = matches!(filter, MeshReadinessFilter::ServerOnly);
+            let drain_args = [
+                Arg::Int(*handle_id),
+                Arg::Int(0),
+                Arg::Int(max_events),
+                Arg::Bool(server_only),
+            ];
+            faber_leaf::serve(route, &drain_args)
+        }
+        QueueSource::ProcessPool => {
+            let drain_args = [Arg::Int(0), Arg::Int(max_events)];
+            faber_leaf::serve(route, &drain_args)
+        }
+    };
+    match result {
         Some(result) => result,
         None => Err(LeafError::unavailable(
-            source.route(),
-            format!("unsupported leaf route `{}`", source.route()),
+            route,
+            format!("unsupported leaf route `{route}`"),
         )),
+    }
+}
+
+fn static_wait_route(route: &str) -> &'static str {
+    match route {
+        SERVER_NEXT_EVENTS_ROUTE => SERVER_NEXT_EVENTS_ROUTE,
+        CLIENT_NEXT_EVENTS_ROUTE => CLIENT_NEXT_EVENTS_ROUTE,
+        CHANNEL_NEXT_EVENTS_ROUTE => CHANNEL_NEXT_EVENTS_ROUTE,
+        MESH_NEXT_EVENTS_ROUTE => MESH_NEXT_EVENTS_ROUTE,
+        _ => PROCESS_POOL_NEXT_EVENTS_ROUTE,
     }
 }
 
@@ -569,6 +726,31 @@ fn finish_cancelled(shared: &DriverShared, mut entry: PendingWait) {
     retire_registration(shared, &entry);
 }
 
+fn finish_closed_after_drain(shared: &DriverShared, entry: PendingWait) {
+    let result = match nonblocking_drain(&entry.source, entry.max_events) {
+        Ok(reply) if !is_empty_list(&reply) => Ok(reply),
+        Err(error) => Err(error),
+        Ok(_) => entry.source.closed_result(),
+    };
+    if is_cancelled(&entry) {
+        finish_cancelled(shared, entry);
+        return;
+    }
+    let delivered = crate::leaf::deliver_leaf_result(&entry.responses, &entry.cancellation, result);
+    if delivered {
+        shared
+            .metrics
+            .closed_completions
+            .fetch_add(1, Ordering::AcqRel);
+    } else {
+        shared
+            .metrics
+            .cancelled_completions
+            .fetch_add(1, Ordering::AcqRel);
+    }
+    retire_registration(shared, &entry);
+}
+
 fn complete_or_arm(
     shared: &DriverShared,
     entry_id: u64,
@@ -587,7 +769,7 @@ fn complete_or_arm(
         entry.flags.ready.store(false, Ordering::Release);
 
         if !from_caller || immediate_redrains > 0 {
-            let drained = nonblocking_drain(entry.source, entry.max_events);
+            let drained = nonblocking_drain(&entry.source, entry.max_events);
             if is_cancelled(&entry) {
                 finish_cancelled(shared, entry);
                 return;
@@ -649,24 +831,7 @@ fn complete_or_arm(
                 }
             }
             if entry.flags.saw_closed.load(Ordering::Acquire) {
-                let error = entry.source.closed_error();
-                let delivered = crate::leaf::deliver_leaf_result(
-                    &entry.responses,
-                    &entry.cancellation,
-                    Err(error),
-                );
-                if delivered {
-                    shared
-                        .metrics
-                        .closed_completions
-                        .fetch_add(1, Ordering::AcqRel);
-                } else {
-                    shared
-                        .metrics
-                        .cancelled_completions
-                        .fetch_add(1, Ordering::AcqRel);
-                }
-                retire_registration(shared, &entry);
+                finish_closed_after_drain(shared, entry);
                 return;
             }
             if entry.deadline.is_some_and(|dl| dl <= Instant::now()) {
@@ -696,7 +861,7 @@ fn complete_or_arm(
             flags: Arc::clone(&entry.flags),
         }));
         match entry.source.subscribe(SubscriptionMode::OneShot, target) {
-            RegisterStatus::Armed(lease) => {
+            Ok(RegisterStatus::Armed(lease)) => {
                 entry.lease = Some(lease);
                 shared.metrics.inc_lease();
                 if is_cancelled(&entry) {
@@ -734,13 +899,12 @@ fn complete_or_arm(
                 }
                 return;
             }
-            RegisterStatus::Ready(_) => {
+            Ok(RegisterStatus::Ready(_)) => {
                 immediate_redrains += 1;
                 if immediate_redrains > MAX_IMMEDIATE_REDRAINS {
                     // Re-check once more on the driver thread by nudging self.
                     let notifier = entry.notifier.clone();
-                    let cancelled_now = is_cancelled(&entry);
-                    if cancelled_now {
+                    if is_cancelled(&entry) {
                         finish_cancelled(shared, entry);
                         return;
                     }
@@ -766,14 +930,24 @@ fn complete_or_arm(
                     return;
                 }
             }
-            RegisterStatus::Closed => {
-                let result = nonblocking_drain(entry.source, entry.max_events);
-                let delivered =
-                    crate::leaf::deliver_leaf_result(&entry.responses, &entry.cancellation, result);
+            Ok(RegisterStatus::Closed) => {
+                finish_closed_after_drain(shared, entry);
+                return;
+            }
+            Ok(RegisterStatus::Full) => {
+                let error = LeafError::unavailable(
+                    entry.source.route(),
+                    "readiness subscription table is full",
+                );
+                let delivered = crate::leaf::deliver_leaf_result(
+                    &entry.responses,
+                    &entry.cancellation,
+                    Err(error),
+                );
                 if delivered {
                     shared
                         .metrics
-                        .closed_completions
+                        .delayed_completions
                         .fetch_add(1, Ordering::AcqRel);
                 } else {
                     shared
@@ -784,11 +958,7 @@ fn complete_or_arm(
                 retire_registration(shared, &entry);
                 return;
             }
-            RegisterStatus::Full => {
-                let error = LeafError::unavailable(
-                    entry.source.route(),
-                    "readiness subscription table is full",
-                );
+            Err(error) => {
                 let delivered = crate::leaf::deliver_leaf_result(
                     &entry.responses,
                     &entry.cancellation,
@@ -830,7 +1000,7 @@ fn global_driver() -> Result<&'static WaitDriver, DispatchError> {
     })
 }
 
-/// Snapshot global HTTP wait driver stats (including requests handled without
+/// Snapshot global leaf wait driver stats (including requests handled without
 /// waking the driver thread).
 #[cfg(test)]
 pub(crate) fn global_stats() -> WaitDriverStats {
@@ -843,7 +1013,7 @@ pub(crate) fn global_stats() -> WaitDriverStats {
     stats
 }
 
-/// Wake a registered HTTP wait entry immediately when its [`Cancellation`] fires.
+/// Wake a registered leaf wait entry immediately when its [`Cancellation`] fires.
 pub(crate) fn notify_cancellation(cancellation: &Cancellation) {
     let registration = cancellation
         .wait_cancel
@@ -854,8 +1024,9 @@ pub(crate) fn notify_cancellation(cancellation: &Cancellation) {
     }
 }
 
-/// Dispatch an eligible HTTP queue wait route (`http:server_next_events` or
-/// `http:client_next_events`) using non-blocking drain and the shared wait set.
+/// Dispatch an eligible queue wait route (`http:server_next_events`,
+/// `http:client_next_events`, `channel:next_events`, `mesh:next_events`, or
+/// `processus:pool_next_events`) using non-blocking drain and the shared wait set.
 pub(crate) fn start(
     route: &str,
     args: &[Arg],
@@ -869,21 +1040,14 @@ pub(crate) fn start(
         return Ok(());
     }
     let Some(wait_req) = parse_wait_request(route, args) else {
-        // Invalid openers, non-Unix platforms, and non-blocking timeout_ms <= 0
+        // Invalid openers, non-Unix platforms, and non-blocking timeout_ms == 0
         // all complete immediately via the authoritative leaf handler.
         let result = match faber_leaf::serve(route, args) {
             Some(result) => result,
-            None => {
-                let static_route = if route == SERVER_NEXT_EVENTS_ROUTE {
-                    SERVER_NEXT_EVENTS_ROUTE
-                } else {
-                    CLIENT_NEXT_EVENTS_ROUTE
-                };
-                Err(LeafError::unavailable(
-                    static_route,
-                    format!("unsupported leaf route `{route}`"),
-                ))
-            }
+            None => Err(LeafError::unavailable(
+                static_wait_route(route),
+                format!("unsupported leaf route `{route}`"),
+            )),
         };
         if crate::leaf::deliver_leaf_result(&responses, &cancellation, result) {
             GLOBAL_IMMEDIATE_COMPLETIONS.fetch_add(1, Ordering::AcqRel);
@@ -892,7 +1056,7 @@ pub(crate) fn start(
         }
         return Ok(());
     };
-    let fast_result = nonblocking_drain(wait_req.source, wait_req.max_events);
+    let fast_result = nonblocking_drain(&wait_req.source, wait_req.max_events);
     if cancellation.is_cancelled() {
         GLOBAL_CANCELLED_COMPLETIONS.fetch_add(1, Ordering::AcqRel);
         drop(responses.cancel());
@@ -917,7 +1081,7 @@ pub(crate) fn start(
         }
         Ok(_) => {}
     }
-    let deadline = Instant::now().checked_add(Duration::from_millis(wait_req.timeout_ms));
+    let deadline = wait_req.timeout.deadline();
     let driver = global_driver()?;
     driver.enqueue(
         wait_req.source,
