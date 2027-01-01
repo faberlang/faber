@@ -297,6 +297,16 @@ fn full_registry_matches_canonical_and_legacy_routes() {
             ServiceFamily::Channel,
         ),
         ("faber:mesh/routes", "mesh:routes", ServiceFamily::Mesh),
+        (
+            "faber:mesh/add_link_ssh",
+            "mesh:add_link_ssh",
+            ServiceFamily::Mesh,
+        ),
+        (
+            "faber:mesh/accept_link_ssh",
+            "mesh:accept_link_ssh",
+            ServiceFamily::Mesh,
+        ),
     ];
 
     for (raw, expected_norm, expected_family) in cases {
@@ -509,6 +519,8 @@ fn leaf_routes_crate_matches_full_registry() {
         "faber:websocket/connect",
         "faber:channel/connect",
         "faber:mesh/routes",
+        "faber:mesh/add_link_ssh",
+        "faber:mesh/accept_link_ssh",
         "faber:unknown/op",
         "faber:echo",
     ] {
@@ -523,4 +535,82 @@ fn leaf_routes_crate_matches_full_registry() {
             "is_route mismatch for `{canonical}`"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn canonical_and_legacy_mesh_ssh_routes_dispatch_end_to_end() {
+    let _guard = match crate::TEST_LOCK.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    crate::reset_execution_state();
+
+    let full = full_registry();
+
+    // Both canonical and legacy spellings are claimed and reject invalid arity cleanly.
+    for route in [
+        "faber:mesh/add_link_ssh",
+        "mesh:add_link_ssh",
+        "faber:mesh/accept_link_ssh",
+        "mesh:accept_link_ssh",
+    ] {
+        let Some(Err(err)) = full.serve(route, &[]) else {
+            assert!(false, "expected InvalidArgument for {route}");
+            return;
+        };
+        assert_eq!(err.kind(), crate::error::LeafErrorKind::InvalidArgument);
+        assert!(err.path().is_empty());
+    }
+
+    // End-to-end canonical dispatch with a real unhosted node and ingress socket.
+    let dir = tempfile::Builder::new()
+        .prefix("fmesh-reg-ssh-")
+        .tempdir_in("/tmp");
+    let Ok(dir) = dir else {
+        assert!(false, "tempdir creation failed");
+        return;
+    };
+    use std::os::unix::fs::PermissionsExt;
+    if std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).is_err() {
+        assert!(false, "chmod 0700 failed");
+        return;
+    }
+    let primary_sock = dir.path().join("primary.sock");
+    let ingress_sock = dir.path().join("peer2.sock");
+    let Some(Ok(Reply::Int(handle))) = full.serve(
+        "faber:mesh/start_node",
+        &[
+            Arg::Int(1),
+            Arg::Str(primary_sock.to_string_lossy().into_owned()),
+        ],
+    ) else {
+        assert!(false, "start_node failed");
+        return;
+    };
+
+    let ingress_str = ingress_sock.to_string_lossy().into_owned();
+    assert_eq!(
+        full.serve(
+            "faber:mesh/accept_link_ssh",
+            &[Arg::Int(handle), Arg::Int(2), Arg::Str(ingress_str.clone())],
+        ),
+        Some(Ok(Reply::Bool(true)))
+    );
+    assert_eq!(
+        full.serve(
+            "mesh:accept_link_ssh",
+            &[Arg::Int(handle), Arg::Int(2), Arg::Str(ingress_str)],
+        ),
+        Some(Ok(Reply::Bool(false)))
+    );
+    assert_eq!(
+        full.serve("faber:mesh/drop_link", &[Arg::Int(handle), Arg::Int(2)]),
+        Some(Ok(Reply::Bool(true)))
+    );
+    assert_eq!(
+        full.serve("faber:mesh/stop_node", &[Arg::Int(handle)]),
+        Some(Ok(Reply::Bool(true)))
+    );
+    crate::reset_execution_state();
 }

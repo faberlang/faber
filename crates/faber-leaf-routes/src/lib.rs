@@ -290,6 +290,8 @@ pub const MESH_ROUTES: &[&str] = &[
     "mesh:addr",
     "mesh:set_default_node",
     "mesh:add_link",
+    "mesh:add_link_ssh",
+    "mesh:accept_link_ssh",
     "mesh:drop_link",
     "mesh:set_endpoints",
     "mesh:endpoints",
