@@ -50,49 +50,70 @@ fn build_portable_hir_config(
     radix::module::Config,
     Option<radix::module::locale::LocalePack>,
 ) {
+    match try_build_portable_hir_config(request) {
+        Ok(pair) => pair,
+        Err(failure) => {
+            failure.report();
+            exit_status::exit_with(failure.status);
+        }
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn try_build_portable_hir_config(
+    request: &PortableHirConfigRequest<'_>,
+) -> Result<
+    (
+        radix::module::Config,
+        Option<radix::module::locale::LocalePack>,
+    ),
+    super::emitter_plugin::Failure,
+> {
     let locale_input: &[String] = if request.no_package || request.file_path.is_none() {
         &[]
     } else {
         request.input
     };
-    let code_pack =
-        match package::locale_pack_for_emit_with_diagnostic(locale_input, request.locale) {
-            Ok(pack) => pack,
-            Err(diagnostic) => {
-                if diagnostic.issue() == Some("package_path_missing") {
-                    eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
-                } else {
-                    eprintln!("error: {}", diagnostic.message);
-                }
-                exit_status::exit_for_diagnostic(&diagnostic);
+    let code_pack = package::locale_pack_for_emit_with_diagnostic(locale_input, request.locale)
+        .map_err(|diagnostic| {
+            let message = if diagnostic.issue() == Some("package_path_missing") {
+                radix::module::diagnostics::render_plain(&diagnostic)
+            } else {
+                diagnostic.message.clone()
+            };
+            super::emitter_plugin::Failure {
+                message,
+                status: exit_status::status_for_diagnostic(&diagnostic),
+                rendered: diagnostic.issue() == Some("package_path_missing"),
             }
-        };
+        })?;
     let diagnostic_pack = match request.diagnostics_locale {
-        Some(locale) => {
-            match package::locale_pack_for_emit_with_diagnostic(locale_input, Some(locale)) {
-                Ok(pack) => pack,
-                Err(diagnostic) => {
-                    eprintln!("error: {}", diagnostic.message);
-                    exit_status::exit_for_diagnostic(&diagnostic);
-                }
-            }
-        }
+        Some(locale) => package::locale_pack_for_emit_with_diagnostic(locale_input, Some(locale))
+            .map_err(|diagnostic| {
+            super::emitter_plugin::Failure::new(
+                exit_status::status_for_diagnostic(&diagnostic),
+                diagnostic.message.clone(),
+            )
+        })?,
         None => code_pack.clone(),
     };
     let effective_policy = match request.file_path {
         Some(path) if !request.no_package => {
-            match package::resolve_diagnostic_policy(request.diagnostic_policy, path) {
-                Ok(policy) => policy,
-                Err(diagnostic) => {
+            package::resolve_diagnostic_policy(request.diagnostic_policy, path).map_err(
+                |diagnostic| {
                     let diagnostic = *diagnostic;
                     faber_cli::postprocess::print_diagnostics(
                         std::slice::from_ref(&diagnostic),
                         request.diagnostic_mode,
                         diagnostic_pack.as_ref(),
                     );
-                    exit_status::exit_for_diagnostic(&diagnostic);
-                }
-            }
+                    super::emitter_plugin::Failure {
+                        message: radix::module::diagnostics::render_plain(&diagnostic),
+                        status: exit_status::status_for_diagnostic(&diagnostic),
+                        rendered: true,
+                    }
+                },
+            )?
         }
         _ => request.diagnostic_policy.clone(),
     };
@@ -113,7 +134,7 @@ fn build_portable_hir_config(
         Some(pack) => base.with_locale_pack(pack),
         None => base,
     };
-    (config, diagnostic_pack)
+    Ok((config, diagnostic_pack))
 }
 
 /// Validate the explicit Format 2 HIR opt-in before analysis or any output write.
@@ -683,6 +704,94 @@ pub(super) fn prepare_sealed_hir_artifact(
         );
     }
     Ok(prepared.artifact)
+}
+
+/// Prepared single-unit HIR artifact plus source frontmatter edition for pass pipelines.
+#[cfg(feature = "hir-fhir")]
+pub(super) struct PreparedPassInputHir {
+    pub(super) artifact: radix_hir_fhir::HirArtifact,
+    pub(super) edition: Option<String>,
+}
+
+/// Prepare one single-file or stdin unit's [`radix_hir_fhir::HirArtifact`] once
+/// for pass-bearing `faber emit`, honoring full CLI policy, locale, kernel,
+/// library-home, and `host_float_widen` options.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn prepare_pass_input_hir(
+    args: &crate::cli::EmitArgs,
+    stdin: Option<&[u8]>,
+    host_float_widen: bool,
+) -> Result<PreparedPassInputHir, super::emitter_plugin::Failure> {
+    super::configure_embedded_library_fallback_if_needed(true);
+    let input = args.input.first().map_or("-", String::as_str);
+    let (name, source, file_path) = match stdin {
+        Some(bytes) => {
+            let text = std::str::from_utf8(bytes).map_err(|error| {
+                super::emitter_plugin::Failure::new(
+                    exit_status::DATA_ERROR,
+                    format!("stdin is not valid UTF-8: {error}"),
+                )
+            })?;
+            ("<stdin>".to_owned(), text.to_owned(), None)
+        }
+        None => {
+            let path = Path::new(input);
+            let text = std::fs::read_to_string(path).map_err(|error| {
+                super::emitter_plugin::Failure::new(
+                    exit_status::NO_INPUT,
+                    format!("cannot read `{}`: {error}", path.display()),
+                )
+            })?;
+            (input.to_owned(), text, Some(path))
+        }
+    };
+    let edition = radix::module::driver::split_frontmatter(&source)
+        .ok()
+        .and_then(|split| split.frontmatter_text)
+        .and_then(|text| radix::module::driver::parse_file_frontmatter(text).ok())
+        .and_then(|frontmatter| frontmatter.edition().map(str::to_owned));
+    let diagnostic_policy = args.diagnostics.diagnostic_policy();
+    let mode = super::diagnostic_mode(args.diagnostics.no_diagnostics);
+    let kernel = KernelPolicy {
+        device_mode: args.kernel.device_mode.to_compiler(),
+        safe: args.kernel.safe,
+        deterministic: args.kernel.deterministic,
+        providers: args.kernel.providers.map(crate::cli::Providers::choice),
+    };
+    let (config, diagnostic_pack) = try_build_portable_hir_config(&PortableHirConfigRequest {
+        input: &args.input,
+        file_path,
+        locale: args.source.locale.as_deref(),
+        diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
+        diagnostic_mode: mode,
+        diagnostic_policy: &diagnostic_policy,
+        edition: None,
+        kernel,
+        no_package: args.routing.no_package,
+        library_home: args.library.library_home.as_deref(),
+    })?;
+    let prepared = super::phase_counts::measure_preflight(|| {
+        prepare_executable_hir_artifact_with_fallback(&config, &name, &source, host_float_widen)
+    })
+    .map_err(|diagnostics| {
+        faber_cli::postprocess::print_diagnostics(&diagnostics, mode, diagnostic_pack.as_ref());
+        super::emitter_plugin::Failure {
+            message: "preparing the HIR tier failed".to_owned(),
+            status: exit_status::status_for_compile_failure(&diagnostics),
+            rendered: true,
+        }
+    })?;
+    if !prepared.diagnostics.is_empty() {
+        faber_cli::postprocess::print_diagnostics(
+            &prepared.diagnostics,
+            mode,
+            diagnostic_pack.as_ref(),
+        );
+    }
+    Ok(PreparedPassInputHir {
+        artifact: prepared.artifact,
+        edition,
+    })
 }
 
 #[cfg(all(feature = "hir-fhir", feature = "mir-clif"))]

@@ -164,6 +164,9 @@ mod check_stdin_locale_test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "cli_test.rs"]
 mod cli_test;
+#[cfg(test)]
+#[path = "pass_args_test.rs"]
+mod pass_args_test;
 #[cfg(all(test, feature = "run"))]
 mod test_command_test;
 #[cfg(all(test, feature = "run"))]

@@ -179,6 +179,10 @@ pub struct EmitArgs {
     #[arg(long = "out-dir", value_name = "DIR")]
     pub out_dir: Option<PathBuf>,
 
+    /// Ordered HIR transformation pass to run before target emission (repeatable; preserves order).
+    #[arg(short = 'p', long = "pass", value_name = "NAME", action = clap::ArgAction::Append)]
+    pub passes: Vec<String>,
+
     /// Input file or package path, or `-` to read one source document from stdin.
     /// Consumers use the first element, not a batch of sources.
     #[arg(required = true, value_name = "PATH")]
