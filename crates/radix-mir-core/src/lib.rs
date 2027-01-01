@@ -143,7 +143,8 @@ pub use rank2_reduction_readiness::{
 };
 pub use reachability::{
     ArtifactRootKind, ArtifactRoots, DependencyClass, DependencySite, DependencyTarget,
-    MirReachability, ReachabilityDependency, ReachabilityReason, program_reachability,
+    MirReachability, ReachabilityDependency, ReachabilityReason, ReachabilityRouteDiagnostic,
+    ReachabilityRoutes, program_reachability, program_reachability_with_routes,
 };
 pub use struct_layout::{
     MAX_STRUCT_LAYOUT_BYTES, MirStructField, MirStructLayout, StructLayoutRefusal, is_struct_type,

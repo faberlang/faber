@@ -96,12 +96,12 @@
 //!    recovery/struct-default operands and destination-place index projections,
 //!    but omits `MirEdgePolicy::Custom` callbacks, `Switch` case constants, and
 //!    `MirIntrinsic::ThreadReduce::term_body` statements. On a resolved
-//!    `MirProgram` without `ChannelOpen` route dispatch,
-//!    [`program_reachability`] matches LIR's `def_index` multi-specialization
-//!    resolution (in deterministic `BTreeMap`/`BTreeSet` order) and
-//!    additionally supports `SelectedTests` and `LibraryExports` roots,
-//!    `MirEdgePolicy::Custom` callbacks, `Switch` case constants, and
-//!    `ThreadReduce::term_body` statements.
+//!    `MirProgram`, [`program_reachability_with_routes`] additionally resolves
+//!    `ChannelOpen` routes from plain-data `ad_routes` evidence (retaining the
+//!    resolved handler for literal routes, all registered handlers fail-closed
+//!    for dynamic routes, and recording unresolved/dynamic diagnostics on
+//!    [`MirReachability::route_diagnostics`]), while [`program_reachability`]
+//!    omits route dispatch when no evidence is supplied.
 
 use crate::visit::{MirVisitor, walk_callee, walk_runtime_call, walk_terminator, walk_value};
 use crate::{
@@ -110,7 +110,10 @@ use crate::{
     MirOptionOp, MirPlace, MirProgram, MirProjection, MirRuntimeCall, MirStatement,
     MirStatementKind, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueKind,
 };
+use handroll::FxHashMap;
 use radix_hir::DefId;
+use radix_lexer::Interner;
+use radix_lexer::string_literal::decode_textus_literal;
 use radix_types::TypeId;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
@@ -259,6 +262,13 @@ pub enum ReachabilityReason {
         /// Generator definition resolved against the program's functions.
         callee: DefId,
     },
+    /// Retained as a `@ ad` handler for a `MirIntrinsic::ChannelOpen` in `caller`.
+    ChannelOpenHandler {
+        /// Enclosing caller opening the channel.
+        caller: MirFunctionId,
+        /// True when retained fail-closed for a dynamic (non-literal) route operand.
+        dynamic: bool,
+    },
 }
 
 impl ReachabilityReason {
@@ -274,9 +284,37 @@ impl ReachabilityReason {
             | Self::FunctionConstant { caller }
             | Self::HostLaneLaunch { caller }
             | Self::EdgePolicyCallback { caller }
-            | Self::CursorStream { caller, .. } => Some(caller),
+            | Self::CursorStream { caller, .. }
+            | Self::ChannelOpenHandler { caller, .. } => Some(caller),
         }
     }
+}
+
+/// Plain-data route-handler evidence supplied to [`program_reachability_with_routes`].
+///
+/// Mirrors `MirValidationContext::ad_routes` without borrowing a validation context.
+pub struct ReachabilityRoutes<'a> {
+    /// Exact `@ ad` route text to handler source definition.
+    pub ad_routes: &'a FxHashMap<String, DefId>,
+    /// Interner used to decode literal `MirConstant::String` route operands.
+    pub interner: &'a Interner,
+}
+
+/// Diagnostic recorded when a `MirIntrinsic::ChannelOpen` route cannot be resolved uniquely.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ReachabilityRouteDiagnostic {
+    /// A literal route had no matching entry in `ad_routes` or no matching handler body in `program`.
+    UnresolvedRoute {
+        /// Retained function containing the `ChannelOpen` site.
+        caller: MirFunctionId,
+        /// Decoded route text.
+        route: String,
+    },
+    /// A non-literal (dynamic) route caused all registered handlers to be retained fail-closed.
+    DynamicRoute {
+        /// Retained function containing the `ChannelOpen` site.
+        caller: MirFunctionId,
+    },
 }
 
 /// How a reference observed in a retained function body constrains the artifact.
@@ -350,6 +388,7 @@ pub struct MirReachability {
     reasons: BTreeMap<MirFunctionId, ReachabilityReason>,
     discovery_order: Vec<MirFunctionId>,
     dependencies: Vec<ReachabilityDependency>,
+    route_diagnostics: Vec<ReachabilityRouteDiagnostic>,
 }
 
 impl MirReachability {
@@ -443,6 +482,12 @@ impl MirReachability {
         })
     }
 
+    /// Diagnostics recorded for unresolved or dynamic `MirIntrinsic::ChannelOpen` routes.
+    #[must_use]
+    pub fn route_diagnostics(&self) -> &[ReachabilityRouteDiagnostic] {
+        &self.route_diagnostics
+    }
+
     /// Return the retention chain from an artifact root to `id`, ordered from root to `id`.
     /// Returns an empty vector when `id` is unreachable.
     #[must_use]
@@ -468,9 +513,26 @@ impl MirReachability {
 /// Compute deterministic reachability over `program` starting from `roots`.
 ///
 /// Scans all blocks of each reached function in structural order without mutating
-/// MIR or consulting target emission state.
+/// MIR or consulting target emission state. Does not dispatch `MirIntrinsic::ChannelOpen`
+/// routes; use [`program_reachability_with_routes`] when `ad_routes` evidence is available.
 #[must_use]
 pub fn program_reachability(program: &MirProgram, roots: &ArtifactRoots) -> MirReachability {
+    program_reachability_with_routes(program, roots, None)
+}
+
+/// Compute deterministic reachability over `program` starting from `roots`, optionally
+/// resolving `MirIntrinsic::ChannelOpen` routes through plain-data `routes` evidence.
+///
+/// When `routes` is supplied, a literal route retains only its resolved handler (recording
+/// [`ReachabilityRouteDiagnostic::UnresolvedRoute`] if missing from `ad_routes` or `program`),
+/// and a dynamic/non-literal route retains all registered handlers fail-closed (recording
+/// [`ReachabilityRouteDiagnostic::DynamicRoute`]).
+#[must_use]
+pub fn program_reachability_with_routes(
+    program: &MirProgram,
+    roots: &ArtifactRoots,
+    routes: Option<&ReachabilityRoutes<'_>>,
+) -> MirReachability {
     let function_index = program.function_index();
     let mut def_index: BTreeMap<u32, BTreeSet<MirFunctionId>> = BTreeMap::new();
     for function in &program.functions {
@@ -482,6 +544,7 @@ pub fn program_reachability(program: &MirProgram, roots: &ArtifactRoots) -> MirR
     let mut reasons: BTreeMap<MirFunctionId, ReachabilityReason> = BTreeMap::new();
     let mut discovery_order = Vec::new();
     let mut dependencies = Vec::new();
+    let mut route_diagnostics = Vec::new();
     let mut queue = VecDeque::new();
     let root_kind = roots.kind();
     for &root in roots.ids() {
@@ -501,11 +564,14 @@ pub fn program_reachability(program: &MirProgram, roots: &ArtifactRoots) -> MirR
         let mut collector = EdgeCollector {
             caller: caller_id,
             def_index: &def_index,
+            routes,
             edges: Vec::new(),
+            route_diagnostics: &mut route_diagnostics,
         };
         collector.visit_function(caller);
         let mut dependency_collector = DependencyCollector {
             owner: caller_id,
+            routes,
             seen: HashSet::new(),
             out: &mut dependencies,
         };
@@ -524,22 +590,74 @@ pub fn program_reachability(program: &MirProgram, roots: &ArtifactRoots) -> MirR
         reasons,
         discovery_order,
         dependencies,
+        route_diagnostics,
     }
 }
 
 struct EdgeCollector<'a> {
     caller: MirFunctionId,
     def_index: &'a BTreeMap<u32, BTreeSet<MirFunctionId>>,
+    routes: Option<&'a ReachabilityRoutes<'a>>,
     edges: Vec<(MirFunctionId, ReachabilityReason)>,
+    route_diagnostics: &'a mut Vec<ReachabilityRouteDiagnostic>,
 }
 
 impl EdgeCollector<'_> {
-    fn push_definition_edges(&mut self, source: DefId, reason: ReachabilityReason) {
+    fn push_definition_edges(&mut self, source: DefId, reason: ReachabilityReason) -> bool {
         if let Some(targets) = self.def_index.get(&source.0) {
             for &target in targets {
                 self.edges.push((target, reason));
             }
+            !targets.is_empty()
+        } else {
+            false
         }
+    }
+
+    fn visit_channel_open(&mut self, call: &MirRuntimeCall) {
+        let Some(routes) = self.routes else {
+            return;
+        };
+        if let [MirOperand::Constant(MirConstant::String(sym))] = call.args.as_slice() {
+            let route = decode_textus_literal(routes.interner.resolve(*sym));
+            let resolved = routes
+                .ad_routes
+                .get(&route)
+                .copied()
+                .is_some_and(|handler| {
+                    self.push_definition_edges(
+                        handler,
+                        ReachabilityReason::ChannelOpenHandler {
+                            caller: self.caller,
+                            dynamic: false,
+                        },
+                    )
+                });
+            if !resolved {
+                self.route_diagnostics
+                    .push(ReachabilityRouteDiagnostic::UnresolvedRoute {
+                        caller: self.caller,
+                        route,
+                    });
+            }
+            return;
+        }
+        // Fail closed for dynamic/non-literal routes: retain every registered handler in
+        // deterministic ascending DefId/MirFunctionId order.
+        let handler_defs: BTreeSet<u32> = routes.ad_routes.values().map(|def| def.0).collect();
+        for def_id in handler_defs {
+            self.push_definition_edges(
+                DefId(def_id),
+                ReachabilityReason::ChannelOpenHandler {
+                    caller: self.caller,
+                    dynamic: true,
+                },
+            );
+        }
+        self.route_diagnostics
+            .push(ReachabilityRouteDiagnostic::DynamicRoute {
+                caller: self.caller,
+            });
     }
 }
 
@@ -637,6 +755,9 @@ impl MirVisitor for EdgeCollector<'_> {
                     },
                 );
             }
+            MirIntrinsic::ChannelOpen => {
+                self.visit_channel_open(call);
+            }
             MirIntrinsic::ThreadReduce(reduce_op) => {
                 for stmt in &reduce_op.term_body {
                     self.visit_stmt(stmt);
@@ -672,6 +793,7 @@ impl MirVisitor for EdgeCollector<'_> {
 /// failure-only, implicit-default, literal, and compile-time-only references.
 struct DependencyCollector<'a> {
     owner: MirFunctionId,
+    routes: Option<&'a ReachabilityRoutes<'a>>,
     seen: HashSet<(DependencyClass, DependencySite, DependencyTarget)>,
     out: &'a mut Vec<ReachabilityDependency>,
 }
@@ -815,6 +937,32 @@ impl DependencyCollector<'_> {
                     site,
                     DependencyTarget::Definition(stream.callee),
                 );
+            }
+            MirIntrinsic::ChannelOpen => {
+                if let Some(routes) = self.routes {
+                    if let [MirOperand::Constant(MirConstant::String(sym))] = call.args.as_slice() {
+                        let route = decode_textus_literal(routes.interner.resolve(*sym));
+                        if let Some(&handler) = routes.ad_routes.get(&route) {
+                            self.push(
+                                DependencyClass::Effect,
+                                site,
+                                DependencyTarget::Definition(handler),
+                            );
+                        } else {
+                            self.push(
+                                DependencyClass::Effect,
+                                DependencySite::Unknown,
+                                DependencyTarget::Payload,
+                            );
+                        }
+                    } else {
+                        self.push(
+                            DependencyClass::Effect,
+                            DependencySite::Unknown,
+                            DependencyTarget::Payload,
+                        );
+                    }
+                }
             }
             MirIntrinsic::ThreadReduce(reduce_op) => {
                 for statement in &reduce_op.term_body {
