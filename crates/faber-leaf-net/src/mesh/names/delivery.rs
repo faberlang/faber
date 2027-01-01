@@ -127,7 +127,6 @@ pub(crate) fn validate_named_open_parts(
 
 /// Wrap `(expected_node_id, expected_incarnation, operation, payload)` into a version-1
 /// named-open envelope [`Value::Map`].
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn wrap_named_open(
     expected_node_id: u16,
     expected_incarnation: u64,

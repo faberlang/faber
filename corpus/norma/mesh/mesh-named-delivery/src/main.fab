@@ -1,0 +1,430 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:fault"
+
+import from "norma:fs"
+
+import from "norma:mesh"
+
+import from "norma:random"
+
+import from "norma:time"
+
+fn nonzero_key_32() → list<b8> {
+    for exclusive 16 {
+        let list<b8> candidate ← random.random_bytes(32)
+
+        if candidate.any(fn (b8 b) capture ∴ b ≢ 0) then return candidate
+    }
+
+    assert false panic "failed to generate nonzero key"
+    return empty
+}
+
+fn pubkey_32(list<b8> seed) → list<b8> {
+    return crypto.ed25519_public_key(seed) ⊥ empty
+}
+
+fn fault_kind(fault.IoFault err) → string {
+    match err {
+        case fault.Permission let ? then return "Permission"
+        case fault.InvalidArgument let ? then return "InvalidArgument"
+        case fault.NotFound let ? then return "NotFound"
+        case fault.AlreadyExists let ? then return "AlreadyExists"
+        default then return "Other"
+    }
+}
+
+fn link_pair(mesh.Node a, signed a_id, string a_addr, mesh.Node b, signed b_id, string b_addr) → bool {
+    let bool ok_a ← a.add_link(b_id, b_addr) ⊥ false
+    let bool ok_b ← b.add_link(a_id, a_addr) ⊥ false
+    return ok_a and ok_b
+}
+
+fn link_ws_pair(mesh.Node client, signed server_id, string ws_addr, mesh.Node server, signed client_id, string client_addr) → bool {
+    let bool ok_c ← client.add_link_ws(server_id, ws_addr, empty) ⊥ false
+    let bool ok_s ← server.add_link(client_id, client_addr) ⊥ false
+    return ok_c and ok_s
+}
+
+fn wait_resolved_id(mesh.Node observer, string label, signed want_id) → bool {
+    for exclusive 300 {
+        do {
+            let mesh.MachineIdentity ident ← observer.resolve_name(label)
+
+            if ident.node_id ≡ want_id then return true
+        }
+        catch err {
+            let _ ? ← err
+        }
+
+        time.sleep(10)
+    }
+
+    return false
+}
+
+fn wait_resolve_kind(mesh.Node observer, string label, string want_kind) → bool {
+    for exclusive 300 {
+        do {
+            let mesh.MachineIdentity ? ← observer.resolve_name(label)
+        }
+        catch err {
+            if fault_kind(err) ≡ want_kind then return true
+        }
+
+        time.sleep(10)
+    }
+
+    return false
+}
+
+fn wait_route_hop(mesh.Node observer, string target, signed want_nh) → bool {
+    for exclusive 300 {
+        let list<mesh.RouteEntry> rows ← observer.routes() ⊥ empty
+
+        if rows.any(fn (mesh.RouteEntry r) capture ∴ r.route ≡ target and r.next_hop ≡ want_nh) {
+            return true
+        }
+
+        time.sleep(10)
+    }
+
+    return false
+}
+
+fn has_no_extra_req(mesh.Node observer, signed req_id) → bool {
+    let list<mesh.Event> extra ← observer.next_events(10, 16) ⊥ empty
+
+    for from extra let ev {
+        if ev.req_id ≡ req_id then return false
+    }
+
+    return true
+}
+
+fn expect_single_error_reply(mesh.Node observer, signed req_id, string want_error, signed want_hops) → bool {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← observer.next_events(15, 16) ⊥ empty
+        mut signed count ← 0
+        mut bool matched ← false
+
+        for from evs let ev {
+            if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+                count ← count + 1
+                matched ← ¬ ev.ok and ev.error ≡ want_error and ev.hops ≡ want_hops
+            }
+        }
+
+        if count ≻ 0 then return count ≡ 1 and matched and has_no_extra_req(observer, req_id)
+    }
+
+    return false
+}
+
+fn expect_single_ok_reply(mesh.Node observer, signed req_id, string want_data, signed want_hops) → bool {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← observer.next_events(15, 16) ⊥ empty
+        mut signed count ← 0
+        mut bool matched ← false
+
+        for from evs let ev {
+            if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+                count ← count + 1
+                let string got ↤ ev.data ⊥ ""
+                matched ← ev.ok and got ≡ want_data and ev.hops ≡ want_hops
+            }
+        }
+
+        if count ≻ 0 then return count ≡ 1 and matched and has_no_extra_req(observer, req_id)
+    }
+
+    return false
+}
+
+fn try_serve_echo(mesh.Node target, string reply_tag, string want_payload, bool fail_reply) → bool {
+    let list<mesh.Event> evs ← target.next_events(15, 16) ⊥ empty
+
+    for from evs let ev {
+        if ev.kind ≡ "request" {
+            let string got ↤ ev.payload ⊥ "<non-str>"
+
+            if ev.route ≢ "@mesh/work:echo" or got ≢ want_payload or ¬ ev.single_reply {
+                return false
+            }
+
+            if fail_reply {
+                target.reply_error(ev.in_id, reply_tag) ⊥ pass
+            }
+            else {
+                target.reply(ev.in_id, reply_tag ↦ value) ⊥ pass
+            }
+
+            return true
+        }
+    }
+
+    return false
+}
+
+fn serve_echo_ok(mesh.Node caller, mesh.Node target, signed req_id, string reply_tag, string want_payload, signed want_hops) → bool {
+    for exclusive 200 {
+        if try_serve_echo(target, reply_tag, want_payload, false) then return expect_single_ok_reply(caller, req_id, reply_tag, want_hops)
+    }
+
+    return false
+}
+
+fn serve_echo_err(mesh.Node caller, mesh.Node target, signed req_id, string err_tag, string want_payload, signed want_hops) → bool {
+    for exclusive 200 {
+        if try_serve_echo(target, err_tag, want_payload, true) then return expect_single_error_reply(caller, req_id, err_tag, want_hops)
+    }
+
+    return false
+}
+
+fn local_served_count(mesh.Node node) → signed {
+    let mesh.NodeStats st ← node.stats() ⊥ mesh.NodeStats {}
+    return st.local_served
+}
+
+fn wait_inbound_request(mesh.Node target, string want_route) → signed {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← target.next_events(15, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "request" and ev.route ≡ want_route {
+                return ev.in_id
+            }
+        }
+    }
+
+    return 0
+}
+
+fn check_anycast_vs_named(mesh.Node na, mesh.Node nb, mesh.Node nc) → bool {
+    na.call_async(1, "@mesh/work:echo", "anycast" ↦ value) ⊥ pass
+
+    if ¬ serve_echo_ok(na, nb, 1, "from-B", "anycast", 1) then return false
+
+    if local_served_count(nb) ≢ 1 then return false
+
+    na.call_named(2, "compute-c", "@mesh/work:echo", "p1" ↦ value) ⊥ pass
+
+    if ¬ serve_echo_ok(na, nc, 2, "from-C", "p1", 2) then return false
+
+    mesh.call_named(na.handle, 3, "builder", "@mesh/work:echo", "p2" ↦ value) ⊥ pass
+
+    if ¬ serve_echo_ok(na, nc, 3, "from-C", "p2", 2) then return false
+
+    na.call_named(4, "BUILDER.", "@mesh/work:echo") ⊥ pass
+
+    if ¬ serve_echo_ok(na, nc, 4, "from-C-nil", "<non-str>", 2) then return false
+
+    let list<mesh.Event> b_leftover ← nb.next_events(10, 8) ⊥ empty
+    return local_served_count(nb) ≡ 1 and b_leftover.is_empty()
+}
+
+fn serve_local_loopback(mesh.Node na, signed req_id, string want_payload, string reply_tag) → bool {
+    let list<mesh.Event> evs ← na.next_events(100, 8) ⊥ empty
+
+    if evs.length() ≢ 1 or evs[0].kind ≢ "request" or evs[0].route ≢ "@mesh/local:echo" or evs[0].hops ≢ 0 {
+        return false
+    }
+
+    let string got ↤ evs[0].payload ⊥ ""
+
+    if got ≢ want_payload then return false
+
+    na.reply(evs[0].in_id, reply_tag ↦ value) ⊥ pass
+    return expect_single_ok_reply(na, req_id, reply_tag, 0)
+}
+
+fn check_loopback(mesh.Node na, mesh.Node nb, mesh.Node nc) → bool {
+    na.call_named(10, "edge-a", "@mesh/local:echo", "self-1" ↦ value) ⊥ pass
+
+    if ¬ serve_local_loopback(na, 10, "self-1", "self-ok-1") then return false
+
+    mesh.call_named(na.handle, 11, "alpha", "@mesh/local:echo", "self-2" ↦ value) ⊥ pass
+
+    if ¬ serve_local_loopback(na, 11, "self-2", "self-ok-2") then return false
+
+    let signed b_before ← local_served_count(nb)
+    let signed c_before ← local_served_count(nc)
+    na.call_named(12, "alpha", "@mesh/work:echo", "stay-local" ↦ value) ⊥ pass
+
+    if ¬ expect_single_error_reply(na, 12, "missing_local_operation", 0) then return false
+
+    return local_served_count(nb) ≡ b_before and local_served_count(nc) ≡ c_before
+}
+
+fn check_missing_and_ambiguous(mesh.Node na, mesh.Node nc) → bool {
+    na.call_named(20, "does-not-exist", "@mesh/work:echo", "x" ↦ value) ⊥ pass
+
+    if ¬ expect_single_error_reply(na, 20, "name_not_found", 0) then return false
+
+    na.call_named(21, "", "@mesh/work:echo", "x" ↦ value) ⊥ pass
+
+    if ¬ expect_single_error_reply(na, 21, "invalid_name", 0) then return false
+
+    na.set_names("edge-a", ["alpha", "shared-alias"]) ⊥ pass
+    nc.set_names("compute-c", ["builder", "shared-alias"]) ⊥ pass
+
+    if ¬ wait_resolve_kind(na, "shared-alias", "AlreadyExists") then return false
+
+    na.call_named(22, "shared-alias", "@mesh/work:echo", "x" ↦ value) ⊥ pass
+
+    if ¬ expect_single_error_reply(na, 22, "name_ambiguous", 0) then return false
+
+    na.set_names("edge-a", ["alpha"]) ⊥ pass
+
+    if ¬ wait_resolved_id(na, "shared-alias", 2) then return false
+
+    na.call_named(23, "shared-alias", "@mesh/work:echo", "after-resolve" ↦ value) ⊥ pass
+    return serve_echo_ok(na, nc, 23, "resolved-C", "after-resolve", 2)
+}
+
+fn check_withdraw_missing_op_and_error(mesh.Node na, mesh.Node nc) → bool {
+    if ¬ (nc.clear_names() ⊥ false) then return false
+
+    if ¬ wait_resolve_kind(na, "builder", "NotFound") then return false
+
+    na.call_named(24, "builder", "@mesh/work:echo", "withdrawn" ↦ value) ⊥ pass
+
+    if ¬ expect_single_error_reply(na, 24, "name_not_found", 0) then return false
+
+    nc.set_names("compute-c", ["builder"]) ⊥ pass
+
+    if ¬ wait_resolved_id(na, "builder", 2) then return false
+
+    na.call_named(25, "builder", "@mesh/b-only:ping", "nope" ↦ value) ⊥ pass
+
+    if ¬ expect_single_error_reply(na, 25, "missing_local_operation", 2) then return false
+
+    na.call_named(26, "builder", "@mesh/work:echo", "err-me" ↦ value) ⊥ pass
+    return serve_echo_err(na, nc, 26, "boom", "err-me", 2)
+}
+
+fn check_cancel_named(mesh.Node na, mesh.Node nc) → bool {
+    na.call_named(27, "builder", "@mesh/work:echo", "cancel-me" ↦ value) ⊥ pass
+    let signed in_id ← wait_inbound_request(nc, "@mesh/work:echo")
+
+    if in_id ≼ 0 then return false
+
+    let bool cancelled ↤ (call 'faber:mesh/cancel_call' ([na.handle ↦ value, 27 ↦ value])) ⊥ false
+
+    if ¬ cancelled then return false
+
+    nc.reply(in_id, "late-reply" ↦ value) ⊥ pass
+    na.call_named(28, "builder", "@mesh/work:echo", "after-cancel" ↦ value) ⊥ pass
+
+    if ¬ serve_echo_ok(na, nc, 28, "post-cancel-C", "after-cancel", 2) then return false
+
+    return has_no_extra_req(na, 27)
+}
+
+fn check_failures_and_cancel(mesh.Node na, mesh.Node nb, mesh.Node nc) → bool {
+    let signed b_before ← local_served_count(nb)
+
+    if ¬ check_missing_and_ambiguous(na, nc) then return false
+
+    if ¬ check_withdraw_missing_op_and_error(na, nc) then return false
+
+    if ¬ check_cancel_named(na, nc) then return false
+
+    let list<mesh.Event> b_leftover ← nb.next_events(10, 8) ⊥ empty
+    return local_served_count(nb) ≡ b_before and b_leftover.is_empty()
+}
+
+fn check_path_change(mesh.Node na, mesh.Node nb, mesh.Node nc) → bool {
+    let mesh.Node ∪ none maybe_nd ← mesh.start_node(3, "tcp://127.0.0.1:0") ⊥ null
+
+    if maybe_nd ⊨ none then return false
+
+    let mesh.Node nd ← maybe_nd
+
+    if ¬ link_pair(na, 0, na.addr(), nd, 3, nd.addr()) or ¬ link_pair(nd, 3, nd.addr(), nc, 2, nc.addr()) {
+        let bool ? ← nd.stop()
+        return false
+    }
+
+    if ¬ wait_route_hop(nd, "@mesh/c:probe", 2) or ¬ wait_route_hop(nd, "@mesh/local:echo", 0) {
+        let bool ? ← nd.stop()
+        return false
+    }
+
+    let bool ? ← na.drop_link(1)
+    let bool ? ← nb.drop_link(0)
+
+    if ¬ wait_route_hop(na, "@mesh/c:probe", 3) or ¬ wait_resolved_id(na, "builder", 2) {
+        let bool ? ← nd.stop()
+        return false
+    }
+
+    na.call_named(40, "builder", "@mesh/work:echo", "via-tcp-d" ↦ value) ⊥ pass
+    let bool delivered ← serve_echo_ok(na, nc, 40, "from-C-via-D", "via-tcp-d", 2)
+    let mesh.NodeStats st_d ← nd.stats() ⊥ mesh.NodeStats {}
+    let bool ? ← nd.drop_link(0)
+    let bool ? ← nd.drop_link(2)
+    let bool ? ← na.drop_link(3)
+    let bool ? ← nc.drop_link(3)
+    let bool ? ← nd.stop()
+    return delivered and st_d.transit_forwarded ≽ 2 and st_d.local_served ≡ 0
+}
+
+main {
+    let string dir ← fs.create_temp_dir("", "fmesh-named-deliv-")
+    let string unix_c ← "unix://" + fs.join([dir, "c.sock"])
+    let list<b8> seed0 ← random.random_bytes(32)
+    let list<b8> seed1 ← random.random_bytes(32)
+    let list<b8> seed2 ← random.random_bytes(32)
+    let list<b8> dir_key ← nonzero_key_32()
+    mut map<signed, list<b8>> pins ← empty
+    pins[0] ← pubkey_32(seed0)
+    pins[1] ← pubkey_32(seed1)
+    pins[2] ← pubkey_32(seed2)
+
+    let mesh.Node na ← mesh.start_node(0, "tcp://127.0.0.1:0", ["@mesh/local:echo"])
+    let mesh.Node nb ← mesh.start_node(1, "ws://127.0.0.1:0/v0/mesh", ["@mesh/work:echo", "@mesh/b-only:ping"])
+    let mesh.Node nc ← mesh.start_node(2, unix_c, ["@mesh/work:echo", "@mesh/c:probe"], null, empty, true)
+    assert link_ws_pair(na, 1, nb.addr(), nb, 0, na.addr())
+    assert nb.add_link(2, unix_c)
+
+    let mesh.NameConfig cfg0 ← mesh.NameConfig { scope ← "named-delivery", epoch ← 1, signing_key ← seed0, directory_key ← dir_key, pins ← pins }
+    let mesh.NameConfig cfg1 ← mesh.NameConfig { scope ← "named-delivery", epoch ← 1, signing_key ← seed1, directory_key ← dir_key, pins ← pins }
+    let mesh.NameConfig cfg2 ← mesh.NameConfig { scope ← "named-delivery", epoch ← 1, signing_key ← seed2, directory_key ← dir_key, pins ← pins }
+    na.configure_names(cfg0)
+    nb.configure_names(cfg1)
+    nc.configure_names(cfg2)
+    na.set_names("edge-a", ["alpha"])
+    nb.set_names("relay-b")
+    nc.set_names("compute-c", ["builder"])
+
+    assert wait_route_hop(na, "@mesh/work:echo", 1)
+    assert wait_route_hop(na, "@mesh/c:probe", 1)
+    assert wait_resolved_id(na, "compute-c", 2)
+    assert wait_resolved_id(na, "builder", 2)
+
+    assert check_anycast_vs_named(na, nb, nc)
+    assert check_loopback(na, nb, nc)
+    assert check_failures_and_cancel(na, nb, nc)
+    assert check_path_change(na, nb, nc)
+
+    assert na.stop()
+    assert nb.stop()
+    assert nc.stop()
+    let void ? ← fs.remove_tree(dir) ⊥ pass
+    console.out ⇇ "§\n"("mesh-named-delivery-ok")
+}
+
++++ text stdout
+mesh-named-delivery-ok

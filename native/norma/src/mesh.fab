@@ -226,6 +226,10 @@ class Node {
         return call_async(self.handle, req_id, route, payload)
     }
 
+    fn call_named(signed req_id, string name, string route, value payload coalesce null) → void ⇥ fault.IoFault {
+        return call_named(self.handle, req_id, name, route, payload)
+    }
+
     fn open_stream(string route, value payload coalesce null) → signed ⇥ fault.IoFault {
         return open_stream(self.handle, route, payload)
     }
@@ -462,6 +466,12 @@ fn add_link(signed handle, signed peer_id, string endpoint, TlsConfig ∪ none t
 @ public
 fn call_async(signed handle, signed req_id, string route, value payload coalesce null) → void ⇥ fault.IoFault {
     return call 'faber:mesh/call_async' ([handle ↦ value, req_id ↦ value, route ↦ value, payload]) ↦ void
+}
+
+# Send an asynchronous single-turn mesh RPC addressed to a named machine `name` from node `handle` (safe inside scoped `arena` functions).
+@ public
+fn call_named(signed handle, signed req_id, string name, string route, value payload coalesce null) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/call_named' ([handle ↦ value, req_id ↦ value, name ↦ value, route ↦ value, payload]) ↦ void
 }
 
 # Open a bidirectional multiplexed stream across the mesh from node `handle`, returning `stream_id` (safe inside `arena`).
@@ -741,6 +751,67 @@ fn check_name_lifecycle() → bool {
     }
 }
 
+fn check_call_named_loopback() → bool {
+    do {
+        let mesh.Node node ← mesh.start_node(0, "tcp://127.0.0.1:0", ["@mesh/local:echo"])
+        node.call_named(1, "edge-zero", "@mesh/local:echo")
+        let list<mesh.Event> disabled_evs ← node.next_events(200, 8)
+
+        if disabled_evs.length() ≢ 1 or disabled_evs[0].kind ≢ "reply" or disabled_evs[0].req_id ≢ 1 or disabled_evs[0].ok or disabled_evs[0].error ≢ "naming_disabled" {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        let list<b8> seed ← random.random_bytes(32)
+        let list<b8> pk ← crypto.ed25519_public_key(seed) ⊥ empty
+        let list<b8> dir_key ← nonzero_key_32()
+        mut map<signed, list<b8>> pins ← empty
+        pins[0] ← pk
+        node.configure_names(mesh.NameConfig { scope ← "unit-call-named", epoch ← 1, signing_key ← seed, directory_key ← dir_key, pins ← pins })
+        node.set_names("edge-zero", ["alpha"])
+
+        mesh.call_named(node.handle, 2, "missing", "@mesh/local:echo", "hi" ↦ value)
+        let list<mesh.Event> missing_evs ← node.next_events(200, 8)
+
+        if missing_evs.length() ≢ 1 or missing_evs[0].req_id ≢ 2 or missing_evs[0].ok or missing_evs[0].error ≢ "name_not_found" {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        node.call_named(3, "alpha", "@mesh/local:absent")
+        let list<mesh.Event> absent_evs ← node.next_events(200, 8)
+
+        if absent_evs.length() ≢ 1 or absent_evs[0].req_id ≢ 3 or absent_evs[0].ok or absent_evs[0].error ≢ "missing_local_operation" {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        node.call_named(4, "ALPHA.", "@mesh/local:echo", "hello" ↦ value)
+        let list<mesh.Event> req_evs ← node.next_events(200, 8)
+
+        if req_evs.length() ≢ 1 or req_evs[0].kind ≢ "request" or req_evs[0].route ≢ "@mesh/local:echo" {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        node.reply(req_evs[0].in_id, "loopback-ok" ↦ value)
+        let list<mesh.Event> rep_evs ← node.next_events(200, 8)
+
+        if rep_evs.length() ≢ 1 or rep_evs[0].kind ≢ "reply" or rep_evs[0].req_id ≢ 4 or ¬ rep_evs[0].ok {
+            let bool ? ← node.stop()
+            return false
+        }
+
+        let string got ↤ rep_evs[0].data ⊥ ""
+        let bool stopped ← node.stop()
+        return stopped and got ≡ "loopback-ok"
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
 describe "mesh machine names" {
     test "constructs NameConfig and MachineIdentity defaults" {
         let mesh.NameConfig cfg ← mesh.NameConfig {}
@@ -758,5 +829,9 @@ describe "mesh machine names" {
 
     test "enforces disabled permissions, config validation, resolution, withdrawal, and disable" {
         assert check_name_lifecycle()
+    }
+
+    test "call_named handles disabled naming, missing name, missing local op, and local loopback" {
+        assert check_call_named_loopback()
     }
 }

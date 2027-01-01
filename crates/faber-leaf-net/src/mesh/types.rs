@@ -227,6 +227,12 @@ pub(super) enum NodeCmd {
         route: String,
         payload: Value,
     },
+    CallNamed {
+        req_id: i64,
+        name: String,
+        route: String,
+        payload: Value,
+    },
     CancelCall {
         req_id: i64,
         tx: mpsc::Sender<bool>,
