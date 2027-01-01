@@ -280,26 +280,21 @@ pub(super) enum NodeCmd {
         endpoints: Vec<String>,
         tx: mpsc::Sender<bool>,
     },
-    #[cfg_attr(not(test), allow(dead_code))]
     ConfigureNames {
         config: NameTrustConfig,
         tx: mpsc::Sender<Result<(), NamePublishError>>,
     },
-    #[cfg_attr(not(test), allow(dead_code))]
     SetNames {
         primary: String,
         aliases: Vec<String>,
         tx: mpsc::Sender<Result<MachineNames, NamePublishError>>,
     },
-    #[cfg_attr(not(test), allow(dead_code))]
     ClearNames {
         tx: mpsc::Sender<Result<bool, NamePublishError>>,
     },
-    #[cfg_attr(not(test), allow(dead_code))]
     DisableNames {
         tx: mpsc::Sender<bool>,
     },
-    #[cfg_attr(not(test), allow(dead_code))]
     ResolveName {
         name: String,
         tx: mpsc::Sender<Result<ResolvedMachine, ResolveError>>,
@@ -481,6 +476,7 @@ impl NodeEventQueue {
 }
 
 pub(super) struct NodeHandle {
+    node_id: u16,
     cmd_sender: Arc<CommandSender<NodeCmd>>,
     pub(super) events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -506,6 +502,7 @@ impl NodeHandle {
         Arc::clone(&self.events)
     }
 
+    #[cfg(test)]
     pub(super) fn new(
         cmd_sender: CommandSender<NodeCmd>,
         events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
@@ -513,13 +510,29 @@ impl NodeHandle {
         bound_addr: String,
         has_tls_client: bool,
     ) -> Self {
+        Self::with_node_id(0, cmd_sender, events, worker, bound_addr, has_tls_client)
+    }
+
+    pub(super) fn with_node_id(
+        node_id: u16,
+        cmd_sender: CommandSender<NodeCmd>,
+        events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
+        worker: std::thread::JoinHandle<()>,
+        bound_addr: String,
+        has_tls_client: bool,
+    ) -> Self {
         Self {
+            node_id,
             cmd_sender: Arc::new(cmd_sender),
             events,
             worker: Mutex::new(Some(worker)),
             bound_addr,
             has_tls_client,
         }
+    }
+
+    pub(super) const fn node_id(&self) -> u16 {
+        self.node_id
     }
 
     pub(super) fn subscribe_readiness(

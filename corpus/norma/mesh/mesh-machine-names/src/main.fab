@@ -1,0 +1,234 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:fault"
+
+import from "norma:mesh"
+
+import from "norma:random"
+
+import from "norma:time"
+
+fn nonzero_key_32() → list<b8> {
+    for exclusive 16 {
+        let list<b8> candidate ← random.random_bytes(32)
+
+        if candidate.any(fn (b8 b) capture ∴ b ≢ 0) then return candidate
+    }
+
+    assert false panic "failed to generate nonzero key"
+    return empty
+}
+
+fn fault_kind(fault.IoFault err) → string {
+    match err {
+        case fault.Permission let ? then return "Permission"
+        case fault.InvalidArgument let ? then return "InvalidArgument"
+        case fault.NotFound let ? then return "NotFound"
+        case fault.AlreadyExists let ? then return "AlreadyExists"
+        default then return "Other"
+    }
+}
+
+fn link_pair(mesh.Node a, signed a_id, string a_addr, mesh.Node b, signed b_id, string b_addr) → bool {
+    let bool ok_a ← a.add_link(b_id, b_addr) ⊥ false
+    let bool ok_b ← b.add_link(a_id, a_addr) ⊥ false
+    return ok_a and ok_b
+}
+
+fn expect_resolve_kind(mesh.Node node, string label, string want_kind) → bool {
+    do {
+        let mesh.MachineIdentity ? ← node.resolve_name(label)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ want_kind
+    }
+}
+
+fn expect_disabled_errors(mesh.Node node) → bool {
+    mut bool set_denied ← false
+    mut bool clear_denied ← false
+
+    do {
+        node.set_names("edge-zero")
+    }
+    catch err {
+        set_denied ← fault_kind(err) ≡ "Permission"
+    }
+
+    do {
+        let bool ? ← node.clear_names()
+    }
+    catch err {
+        clear_denied ← fault_kind(err) ≡ "Permission"
+    }
+
+    return set_denied and clear_denied and expect_resolve_kind(node, "edge-zero", "Permission")
+}
+
+fn expect_bad_config(mesh.Node node, mesh.NameConfig cfg) → bool {
+    do {
+        node.configure_names(cfg)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ "InvalidArgument"
+    }
+}
+
+fn check_malformed_configs(mesh.Node node, list<b8> seed, list<b8> dir_key, map<signed, list<b8>> pins) → bool {
+    let mesh.NameConfig bad_len ← mesh.NameConfig { scope ← "corp", epoch ← 1, signing_key ← |01 02 03|, directory_key ← dir_key, pins ← pins }
+    let mesh.NameConfig missing_pin ← mesh.NameConfig { scope ← "corp", epoch ← 1, signing_key ← seed, directory_key ← dir_key, pins ← empty }
+    let mesh.NameConfig empty_scope ← mesh.NameConfig { scope ← "", epoch ← 1, signing_key ← seed, directory_key ← dir_key, pins ← pins }
+
+    if ¬ expect_bad_config(node, bad_len) then return false
+
+    if ¬ expect_bad_config(node, missing_pin) then return false
+
+    if ¬ expect_bad_config(node, empty_scope) then return false
+
+    return expect_resolve_kind(node, "edge-zero", "Permission")
+}
+
+fn wait_resolved(signed handle, string label, signed want_id, string want_primary, list<string> want_aliases) arena → mesh.MachineIdentity ∪ none {
+    for exclusive 250 {
+        do {
+            let mesh.MachineIdentity ident ← mesh.resolve_name(handle, label)
+
+            if ident.node_id ≡ want_id and ident.primary ≡ want_primary and ident.aliases ≡ want_aliases and ¬ ident.incarnation.is_empty() {
+                return ident
+            }
+        }
+        catch err {
+            let _ ? ← err
+        }
+
+        time.sleep(15)
+    }
+
+    return null
+}
+
+fn wait_resolve_kind(mesh.Node node, string label, string want_kind) → bool {
+    for exclusive 250 {
+        if expect_resolve_kind(node, label, want_kind) then return true
+
+        time.sleep(15)
+    }
+
+    return false
+}
+
+fn check_initial_resolution(mesh.Node n0) → bool {
+    let mesh.MachineIdentity self_p ← n0.resolve_name("edge-zero") ⊥ mesh.MachineIdentity {}
+    let mesh.MachineIdentity self_a ← n0.resolve_name("alpha") ⊥ mesh.MachineIdentity {}
+    let list<string> want_alpha ← ["alpha"]
+
+    if self_p.node_id ≢ 0 or self_p.incarnation.is_empty() or self_p.primary ≢ "edge-zero" or self_p.aliases ≢ want_alpha {
+        return false
+    }
+
+    if self_a.node_id ≢ 0 or self_a.incarnation ≢ self_p.incarnation {
+        return false
+    }
+
+    let mesh.MachineIdentity ∪ none w_p ← wait_resolved(n0.handle, "worker-2", 2, "worker-2", ["builder", "compile"])
+
+    if w_p ⊨ none then return false
+
+    let mesh.MachineIdentity wp ← w_p
+    let mesh.MachineIdentity wa ← n0.resolve_name("builder") ⊥ mesh.MachineIdentity {}
+    let mesh.MachineIdentity wc ← n0.resolve_name("COMPILE.") ⊥ mesh.MachineIdentity {}
+    let list<string> want_worker ← ["builder", "compile"]
+    return wa.node_id ≡ 2 and wa.incarnation ≡ wp.incarnation and wc.node_id ≡ 2 and wc.incarnation ≡ wp.incarnation and wc.primary ≡ "worker-2" and wc.aliases ≡ want_worker
+}
+
+fn check_replacement_conflict_and_withdrawal(mesh.Node n0, mesh.Node n2) → bool {
+    n2.set_names("worker-2b", ["runner"]) ⊥ pass
+
+    if wait_resolved(n0.handle, "worker-2b", 2, "worker-2b", ["runner"]) ⊨ none then return false
+
+    if wait_resolved(n0.handle, "runner", 2, "worker-2b", ["runner"]) ⊨ none then return false
+
+    if ¬ expect_resolve_kind(n0, "worker-2", "NotFound") then return false
+
+    if ¬ expect_resolve_kind(n0, "builder", "NotFound") then return false
+
+    if ¬ expect_resolve_kind(n0, "compile", "NotFound") then return false
+
+    n0.set_names("edge-zero", ["runner"]) ⊥ pass
+
+    if ¬ wait_resolve_kind(n0, "runner", "AlreadyExists") then return false
+
+    let mesh.MachineIdentity ok0 ← n0.resolve_name("edge-zero") ⊥ mesh.MachineIdentity {}
+    let mesh.MachineIdentity ok2 ← n0.resolve_name("worker-2b") ⊥ mesh.MachineIdentity {}
+
+    if ok0.node_id ≢ 0 or ok2.node_id ≢ 2 {
+        return false
+    }
+
+    if ¬ expect_resolve_kind(n0, "bad.local", "InvalidArgument") or ¬ expect_resolve_kind(n0, "", "InvalidArgument") {
+        return false
+    }
+
+    let bool first_clear ← mesh.clear_names(n2.handle) ⊥ false
+    let bool second_clear ← n2.clear_names() ⊥ true
+
+    if ¬ first_clear or second_clear {
+        return false
+    }
+
+    if ¬ wait_resolve_kind(n0, "worker-2b", "NotFound") then return false
+
+    return wait_resolved(n0.handle, "runner", 0, "edge-zero", ["runner"]) ⊭ none
+}
+
+main {
+    let list<b8> seed0 ← random.random_bytes(32)
+    let list<b8> seed2 ← random.random_bytes(32)
+    let list<b8> pk0 ← crypto.ed25519_public_key(seed0) ⊥ empty
+    let list<b8> pk2 ← crypto.ed25519_public_key(seed2) ⊥ empty
+    let list<b8> dir_key ← nonzero_key_32()
+    mut map<signed, list<b8>> pins ← empty
+    pins[0] ← pk0
+    pins[2] ← pk2
+
+    let mesh.Node n0 ← mesh.start_node(0, "tcp://127.0.0.1:0")
+    let mesh.Node n1 ← mesh.start_node(1, "tcp://127.0.0.1:0")
+    let mesh.Node n2 ← mesh.start_node(2, "tcp://127.0.0.1:0")
+    assert link_pair(n0, 0, n0.addr(), n1, 1, n1.addr())
+    assert link_pair(n1, 1, n1.addr(), n2, 2, n2.addr())
+
+    assert expect_disabled_errors(n0)
+    assert check_malformed_configs(n0, seed0, dir_key, pins)
+
+    let mesh.NameConfig cfg0 ← mesh.NameConfig { scope ← "corp-mesh", epoch ← 1, signing_key ← seed0, directory_key ← dir_key, pins ← pins }
+    let mesh.NameConfig cfg2 ← mesh.NameConfig { scope ← "corp-mesh", epoch ← 1, signing_key ← seed2, directory_key ← dir_key, pins ← pins }
+    n0.configure_names(cfg0)
+    mesh.configure_names(n2.handle, cfg2)
+    n0.set_names("edge-zero", ["alpha"])
+    mesh.set_names(n2.handle, "worker-2", ["builder", "compile"])
+
+    assert check_initial_resolution(n0)
+    assert check_replacement_conflict_and_withdrawal(n0, n2)
+
+    n0.configure_names(null)
+    assert expect_resolve_kind(n0, "edge-zero", "Permission")
+
+    assert n0.stop()
+    assert n1.stop()
+    assert n2.stop()
+    console.out ⇇ "§\n"("mesh-machine-names-ok")
+}
+
++++ text stdout
+mesh-machine-names-ok

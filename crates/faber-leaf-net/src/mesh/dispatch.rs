@@ -1,6 +1,9 @@
 //! Multi-node handle registry, default-node fallback selection, argument validation,
 //! and command dispatch for `faber:mesh/*`.
 
+use super::names::auth::NameTrustConfig;
+use super::names::publish::NamePublishError;
+use super::names::resolve::ResolveError;
 use super::node::{InboundLimits, spawn_node_instance_with_options};
 use super::types::{MeshReadinessFilter, MeshWait, NodeCmd, NodeHandle};
 use crate::channel::codec::{
@@ -16,7 +19,7 @@ use crate::readiness::{
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
 use faber_channel_wire::routing::{MAX_LSA_ENDPOINTS, valid_mesh_endpoint};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
@@ -304,6 +307,10 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "mesh:drop_link" => serve_drop_link(&args),
         "mesh:set_endpoints" => serve_set_endpoints(&args),
         "mesh:endpoints" => serve_endpoints(&args),
+        "mesh:configure_names" => serve_configure_names(&args),
+        "mesh:set_names" => serve_set_names(&args),
+        "mesh:clear_names" => serve_clear_names(&args),
+        "mesh:resolve_name" => serve_resolve_name(&args),
         "mesh:add_route" => serve_add_route(&args),
         "mesh:remove_route" => serve_remove_route(&args),
         "mesh:call_async" => serve_call_async(&args),
@@ -846,6 +853,284 @@ fn serve_endpoints(args: &[Arg]) -> Result<Reply, LeafError> {
     rx.recv()
         .map(value_to_reply)
         .map_err(|_| LeafError::unavailable(R, "mesh node stopped"))
+}
+
+fn map_publish_error(route: &'static str, err: &NamePublishError) -> LeafError {
+    let kind = match err {
+        NamePublishError::NotConfigured => LeafErrorKind::Permission,
+        NamePublishError::OriginMismatch
+        | NamePublishError::InvalidConfig(_)
+        | NamePublishError::InvalidNames(_) => LeafErrorKind::InvalidArgument,
+        NamePublishError::SealFailed(_) => LeafErrorKind::Io,
+    };
+    LeafError::with_kind_and_path(kind, route, "", err.to_string())
+}
+
+fn map_resolve_error(route: &'static str, err: &ResolveError) -> LeafError {
+    let kind = match err {
+        ResolveError::Invalid(_) => LeafErrorKind::InvalidArgument,
+        ResolveError::Denied => LeafErrorKind::Permission,
+        ResolveError::Missing => LeafErrorKind::NotFound,
+        ResolveError::Ambiguous(_) => LeafErrorKind::AlreadyExists,
+    };
+    LeafError::with_kind_and_path(kind, route, "", err.to_string())
+}
+
+fn parse_key_32(route: &'static str, arg: &Arg, field: &str) -> Result<[u8; 32], LeafError> {
+    let Arg::Bytes(bytes) = arg else {
+        return Err(LeafError::invalid_argument(
+            route,
+            format!("{field} must be 32 bytes"),
+        ));
+    };
+    bytes.as_slice().try_into().map_err(|_| {
+        LeafError::invalid_argument(route, format!("{field} must be exactly 32 bytes"))
+    })
+}
+
+fn parse_pin_origin(route: &'static str, key: &str) -> Result<u16, LeafError> {
+    if key.is_empty()
+        || !key.bytes().all(|b| b.is_ascii_digit())
+        || (key.len() > 1 && key.starts_with('0'))
+    {
+        return Err(LeafError::invalid_argument(
+            route,
+            "config.pins keys must be canonical decimal u16 strings",
+        ));
+    }
+    key.parse::<u16>().map_err(|_| {
+        LeafError::invalid_argument(
+            route,
+            "config.pins keys must be canonical decimal u16 strings",
+        )
+    })
+}
+
+fn parse_name_config(
+    route: &'static str,
+    entries: &[(String, Arg)],
+    local_origin: u16,
+) -> Result<NameTrustConfig, LeafError> {
+    let mut scope_id: Option<String> = None;
+    let mut epoch: Option<u64> = None;
+    let mut signing_seed: Option<[u8; 32]> = None;
+    let mut directory_key: Option<[u8; 32]> = None;
+    let mut pins: Option<BTreeMap<u16, [u8; 32]>> = None;
+
+    for (key, val) in entries {
+        match key.as_str() {
+            "scope" => {
+                if scope_id.is_some() {
+                    return Err(LeafError::invalid_argument(route, "duplicate config.scope"));
+                }
+                let Arg::Str(s) = val else {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "config.scope must be string",
+                    ));
+                };
+                if s.is_empty() {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "config.scope must be non-empty",
+                    ));
+                }
+                scope_id = Some(s.clone());
+            }
+            "epoch" => {
+                if epoch.is_some() {
+                    return Err(LeafError::invalid_argument(route, "duplicate config.epoch"));
+                }
+                let Arg::Int(n) = val else {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "config.epoch must be non-negative int",
+                    ));
+                };
+                let parsed = u64::try_from(*n).map_err(|_| {
+                    LeafError::invalid_argument(route, "config.epoch must be non-negative int")
+                })?;
+                epoch = Some(parsed);
+            }
+            "signing_key" => {
+                if signing_seed.is_some() {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "duplicate config.signing_key",
+                    ));
+                }
+                signing_seed = Some(parse_key_32(route, val, "config.signing_key")?);
+            }
+            "directory_key" => {
+                if directory_key.is_some() {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "duplicate config.directory_key",
+                    ));
+                }
+                directory_key = Some(parse_key_32(route, val, "config.directory_key")?);
+            }
+            "pins" => {
+                if pins.is_some() {
+                    return Err(LeafError::invalid_argument(route, "duplicate config.pins"));
+                }
+                let Arg::Map(pin_entries) = val else {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "config.pins must be map",
+                    ));
+                };
+                let mut map = BTreeMap::new();
+                for (origin_str, key_arg) in pin_entries {
+                    let origin = parse_pin_origin(route, origin_str)?;
+                    let key_bytes = parse_key_32(route, key_arg, "config.pins entry")?;
+                    if map.insert(origin, key_bytes).is_some() {
+                        return Err(LeafError::invalid_argument(
+                            route,
+                            "duplicate origin in config.pins",
+                        ));
+                    }
+                }
+                pins = Some(map);
+            }
+            _ => {
+                return Err(LeafError::invalid_argument(
+                    route,
+                    "unexpected field in config",
+                ));
+            }
+        }
+    }
+
+    Ok(NameTrustConfig {
+        scope_id: scope_id
+            .ok_or_else(|| LeafError::invalid_argument(route, "missing config.scope"))?,
+        epoch: epoch.ok_or_else(|| LeafError::invalid_argument(route, "missing config.epoch"))?,
+        local_origin,
+        signing_seed: signing_seed
+            .ok_or_else(|| LeafError::invalid_argument(route, "missing config.signing_key"))?,
+        directory_key: directory_key
+            .ok_or_else(|| LeafError::invalid_argument(route, "missing config.directory_key"))?,
+        pins: pins.ok_or_else(|| LeafError::invalid_argument(route, "missing config.pins"))?,
+    })
+}
+
+fn serve_configure_names(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:configure_names";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let node = lookup_node(R, handle_id)?;
+    match args.get(1) {
+        None | Some(Arg::Nil) => {
+            let (tx, rx) = mpsc::channel();
+            if !node.send_cmd(NodeCmd::DisableNames { tx }) {
+                return Err(LeafError::unavailable(R, "mesh node stopped"));
+            }
+            rx.recv()
+                .map(|_| Reply::Unit)
+                .map_err(|_| LeafError::unavailable(R, "mesh node stopped"))
+        }
+        Some(Arg::Map(entries)) => {
+            let config = parse_name_config(R, entries, node.node_id())?;
+            let (tx, rx) = mpsc::channel();
+            if !node.send_cmd(NodeCmd::ConfigureNames { config, tx }) {
+                return Err(LeafError::unavailable(R, "mesh node stopped"));
+            }
+            match rx.recv() {
+                Ok(Ok(())) => Ok(Reply::Unit),
+                Ok(Err(err)) => Err(map_publish_error(R, &err)),
+                Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+            }
+        }
+        Some(_) => Err(LeafError::invalid_argument(
+            R,
+            "config must be a NameConfig record or nil",
+        )),
+    }
+}
+
+fn serve_set_names(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:set_names";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let primary = arg_str(R, args, 1, "primary")?.to_owned();
+    let aliases = match args.get(2) {
+        None | Some(Arg::Nil) => Vec::new(),
+        Some(Arg::Strs(v)) => v.clone(),
+        Some(Arg::List(items)) => items
+            .iter()
+            .map(|item| match item {
+                Arg::Str(s) => Ok(s.clone()),
+                _ => Err(LeafError::invalid_argument(
+                    R,
+                    "aliases must contain only strings",
+                )),
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(_) => {
+            return Err(LeafError::invalid_argument(
+                R,
+                "aliases must be a string list or nil",
+            ));
+        }
+    };
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::SetNames {
+        primary,
+        aliases,
+        tx,
+    }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(_names)) => Ok(Reply::Unit),
+        Ok(Err(err)) => Err(map_publish_error(R, &err)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
+}
+
+fn serve_clear_names(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:clear_names";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::ClearNames { tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(changed)) => Ok(Reply::Bool(changed)),
+        Ok(Err(err)) => Err(map_publish_error(R, &err)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
+}
+
+fn serve_resolve_name(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:resolve_name";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let name = arg_str(R, args, 1, "name")?.to_owned();
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::ResolveName { name, tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(identity)) => Ok(Reply::Map(vec![
+            (
+                "node_id".to_owned(),
+                Reply::Int(i64::from(identity.node_id)),
+            ),
+            (
+                "incarnation".to_owned(),
+                Reply::Str(identity.incarnation.to_string()),
+            ),
+            ("primary".to_owned(), Reply::Str(identity.primary)),
+            (
+                "aliases".to_owned(),
+                Reply::List(identity.aliases.into_iter().map(Reply::Str).collect()),
+            ),
+        ])),
+        Ok(Err(err)) => Err(map_resolve_error(R, &err)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
 }
 
 fn serve_routes(args: &[Arg]) -> Result<Reply, LeafError> {

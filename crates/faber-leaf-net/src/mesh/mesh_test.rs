@@ -1083,3 +1083,417 @@ fn stop_node_leaves_zero_residual_fds_immediately() {
         handle.stop();
     }
 }
+
+#[test]
+fn mesh_route_catalog_matches_faber_leaf_routes() {
+    assert_eq!(super::ROUTES, faber_leaf_routes::MESH_ROUTES);
+    for op in [
+        "configure_names",
+        "set_names",
+        "clear_names",
+        "resolve_name",
+    ] {
+        let canonical = format!("faber:mesh/{op}");
+        let legacy = format!("mesh:{op}");
+        assert_eq!(faber_leaf_routes::normalize_route(&canonical), legacy);
+        assert!(super::is_route(&legacy));
+        assert!(faber_leaf_routes::is_route(&canonical));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn dispatch_machine_names_validation_errors_resolution_and_teardown() {
+    use crate::{Arg, LeafErrorKind, serve};
+    use ring::rand::{SecureRandom, SystemRandom};
+    use ring::signature::{self, KeyPair};
+
+    fn rand_32() -> Vec<u8> {
+        let mut out = vec![0u8; 32];
+        SystemRandom::new().fill(&mut out).unwrap();
+        out
+    }
+
+    fn rand_nonzero_32() -> Vec<u8> {
+        loop {
+            let v = rand_32();
+            if v.iter().any(|&b| b != 0) {
+                return v;
+            }
+        }
+    }
+
+    fn gen_id() -> (Vec<u8>, Vec<u8>) {
+        let seed = rand_32();
+        let kp = signature::Ed25519KeyPair::from_seed_unchecked(&seed).unwrap();
+        (seed, kp.public_key().as_ref().to_vec())
+    }
+
+    fn start_tcp(id: i64) -> (i64, String) {
+        let Reply::Int(handle) = serve(
+            "faber:mesh/start_node",
+            &[Arg::Int(id), Arg::Str("tcp://127.0.0.1:0".into())],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("expected handle");
+        };
+        let Reply::Str(addr) = serve("faber:mesh/addr", &[Arg::Int(handle)])
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected addr");
+        };
+        (handle, addr)
+    }
+
+    fn valid_cfg(
+        scope: &str,
+        epoch: i64,
+        seed: &[u8],
+        dir_key: &[u8],
+        pins: Vec<(String, Arg)>,
+    ) -> Arg {
+        Arg::Map(vec![
+            ("scope".into(), Arg::Str(scope.into())),
+            ("epoch".into(), Arg::Int(epoch)),
+            ("signing_key".into(), Arg::Bytes(seed.to_vec())),
+            ("directory_key".into(), Arg::Bytes(dir_key.to_vec())),
+            ("pins".into(), Arg::Map(pins)),
+        ])
+    }
+
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::mesh::reset_handles();
+
+    let (n0, a0) = start_tcp(0);
+    let (n1, a1) = start_tcp(1);
+    let (n2, a2) = start_tcp(2);
+    serve(
+        "faber:mesh/add_link",
+        &[Arg::Int(n0), Arg::Int(1), Arg::Str(a1.clone())],
+    )
+    .unwrap()
+    .unwrap();
+    serve(
+        "faber:mesh/add_link",
+        &[Arg::Int(n1), Arg::Int(0), Arg::Str(a0)],
+    )
+    .unwrap()
+    .unwrap();
+    serve(
+        "faber:mesh/add_link",
+        &[Arg::Int(n1), Arg::Int(2), Arg::Str(a2)],
+    )
+    .unwrap()
+    .unwrap();
+    serve(
+        "faber:mesh/add_link",
+        &[Arg::Int(n2), Arg::Int(1), Arg::Str(a1)],
+    )
+    .unwrap()
+    .unwrap();
+
+    // Unconfigured nodes deny set_names, clear_names, and resolve_name with Permission.
+    assert_eq!(
+        serve(
+            "faber:mesh/set_names",
+            &[Arg::Int(n0), Arg::Str("edge-zero".into())],
+        )
+        .unwrap()
+        .unwrap_err()
+        .kind(),
+        LeafErrorKind::Permission
+    );
+    assert_eq!(
+        serve("faber:mesh/clear_names", &[Arg::Int(n0)])
+            .unwrap()
+            .unwrap_err()
+            .kind(),
+        LeafErrorKind::Permission
+    );
+    assert_eq!(
+        serve(
+            "faber:mesh/resolve_name",
+            &[Arg::Int(n0), Arg::Str("edge-zero".into())],
+        )
+        .unwrap()
+        .unwrap_err()
+        .kind(),
+        LeafErrorKind::Permission
+    );
+
+    let (seed0, pk0) = gen_id();
+    let (seed2, pk2) = gen_id();
+    let dir_key = rand_nonzero_32();
+    let pins = vec![
+        ("0".into(), Arg::Bytes(pk0.clone())),
+        ("2".into(), Arg::Bytes(pk2.clone())),
+    ];
+
+    // Strict validation: wrong key sizes, non-canonical pins keys, missing/extra fields,
+    // and ensure secret bytes never appear in error strings.
+    let mut bad_configs = vec![
+        Arg::Int(7),
+        Arg::Map(vec![("scope".into(), Arg::Str("s".into()))]),
+        valid_cfg("", 1, &seed0, &dir_key, pins.clone()),
+        valid_cfg("s", -1, &seed0, &dir_key, pins.clone()),
+        valid_cfg("s", 1, &seed0[..31], &dir_key, pins.clone()),
+        valid_cfg("s", 1, &seed0, &dir_key[..31], pins.clone()),
+        valid_cfg("s", 1, &seed0, &[0u8; 32], pins.clone()),
+        valid_cfg(
+            "s",
+            1,
+            &seed0,
+            &dir_key,
+            vec![("2".into(), Arg::Bytes(pk2.clone()))],
+        ),
+    ];
+    for bad_pin_key in ["", "+0", "00", "01", " 2", "2 ", "65536", "-1"] {
+        bad_configs.push(valid_cfg(
+            "s",
+            1,
+            &seed0,
+            &dir_key,
+            vec![
+                ("0".into(), Arg::Bytes(pk0.clone())),
+                (bad_pin_key.into(), Arg::Bytes(pk2.clone())),
+            ],
+        ));
+    }
+    bad_configs.push(valid_cfg(
+        "s",
+        1,
+        &seed0,
+        &dir_key,
+        vec![
+            ("0".into(), Arg::Bytes(pk0.clone())),
+            ("0".into(), Arg::Bytes(pk0.clone())),
+        ],
+    ));
+    bad_configs.push(valid_cfg(
+        "s",
+        1,
+        &seed0,
+        &dir_key,
+        vec![
+            ("0".into(), Arg::Bytes(pk0)),
+            ("2".into(), Arg::Bytes(vec![1u8; 31])),
+        ],
+    ));
+    bad_configs.push(Arg::Map(vec![
+        ("scope".into(), Arg::Str("s".into())),
+        ("epoch".into(), Arg::Int(1)),
+        ("signing_key".into(), Arg::Bytes(seed0.clone())),
+        ("directory_key".into(), Arg::Bytes(dir_key.clone())),
+        ("pins".into(), Arg::Map(pins.clone())),
+        ("extra".into(), Arg::Int(1)),
+    ]));
+
+    let secret_hex = format!("{:02x}{:02x}", seed0[0], seed0[1]);
+    let dir_debug = format!("{:?}", &dir_key[..4]);
+    for bad in bad_configs {
+        let err = serve("faber:mesh/configure_names", &[Arg::Int(n0), bad])
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.kind(), LeafErrorKind::InvalidArgument);
+        let msg = err.to_string();
+        assert!(!msg.contains(&dir_debug));
+        assert!(!msg.contains(&format!("{:?}", &seed0[..4])));
+        let _ = &secret_hex;
+    }
+
+    // Configure node 0 and node 2 (leaving relay node 1 unconfigured).
+    assert_eq!(
+        serve(
+            "faber:mesh/configure_names",
+            &[
+                Arg::Int(n0),
+                valid_cfg("mesh-scope", 1, &seed0, &dir_key, pins.clone()),
+            ],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+    assert_eq!(
+        serve(
+            "faber:mesh/configure_names",
+            &[
+                Arg::Int(n2),
+                valid_cfg("mesh-scope", 1, &seed2, &dir_key, pins)
+            ],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+
+    assert_eq!(
+        serve(
+            "faber:mesh/set_names",
+            &[
+                Arg::Int(n0),
+                Arg::Str("edge-zero".into()),
+                Arg::Strs(vec!["alpha".into()]),
+            ],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+    assert_eq!(
+        serve(
+            "faber:mesh/set_names",
+            &[
+                Arg::Int(n2),
+                Arg::Str("worker-2".into()),
+                Arg::List(vec![Arg::Str("builder".into()), Arg::Str("compile".into())]),
+            ],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Unit
+    );
+
+    // Invalid aliases / labels map to InvalidArgument.
+    assert_eq!(
+        serve(
+            "faber:mesh/set_names",
+            &[
+                Arg::Int(n0),
+                Arg::Str("edge-zero".into()),
+                Arg::List(vec![Arg::Int(1)]),
+            ],
+        )
+        .unwrap()
+        .unwrap_err()
+        .kind(),
+        LeafErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        serve(
+            "faber:mesh/resolve_name",
+            &[Arg::Int(n0), Arg::Str("bad.local".into())],
+        )
+        .unwrap()
+        .unwrap_err()
+        .kind(),
+        LeafErrorKind::InvalidArgument
+    );
+
+    // Poll boundedly on node 0 for worker-2 across unconfigured relay node 1.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let resolved = loop {
+        match serve(
+            "faber:mesh/resolve_name",
+            &[Arg::Int(n0), Arg::Str("COMPILE.".into())],
+        )
+        .unwrap()
+        {
+            Ok(reply) => break reply,
+            Err(err) => {
+                assert_eq!(err.kind(), LeafErrorKind::NotFound);
+                assert!(Instant::now() < deadline, "timed out resolving worker-2");
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
+    };
+    assert_eq!(field_i64(&resolved, "node_id"), Some(2));
+    assert_eq!(field_str(&resolved, "primary"), Some("worker-2"));
+    let inc = field_str(&resolved, "incarnation").unwrap();
+    assert!(!inc.is_empty() && inc.parse::<u64>().is_ok());
+    assert_eq!(
+        field(&resolved, "aliases"),
+        Some(&Reply::List(vec![
+            Reply::Str("builder".into()),
+            Reply::Str("compile".into()),
+        ]))
+    );
+
+    // Conflict -> AlreadyExists, withdrawal -> true then false + recovery.
+    serve(
+        "faber:mesh/set_names",
+        &[
+            Arg::Int(n0),
+            Arg::Str("edge-zero".into()),
+            Arg::Strs(vec!["builder".into()]),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        serve(
+            "faber:mesh/resolve_name",
+            &[Arg::Int(n0), Arg::Str("builder".into())],
+        )
+        .unwrap()
+        .unwrap_err()
+        .kind(),
+        LeafErrorKind::AlreadyExists
+    );
+
+    assert_eq!(
+        serve("faber:mesh/clear_names", &[Arg::Int(n2)])
+            .unwrap()
+            .unwrap(),
+        Reply::Bool(true)
+    );
+    assert_eq!(
+        serve("faber:mesh/clear_names", &[Arg::Int(n2)])
+            .unwrap()
+            .unwrap(),
+        Reply::Bool(false)
+    );
+
+    let recover_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match serve(
+            "faber:mesh/resolve_name",
+            &[Arg::Int(n0), Arg::Str("builder".into())],
+        )
+        .unwrap()
+        {
+            Ok(reply) if field_i64(&reply, "node_id") == Some(0) => break,
+            Ok(_) | Err(_) => {
+                assert!(
+                    Instant::now() < recover_deadline,
+                    "timed out recovering conflict"
+                );
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
+    }
+    assert_eq!(
+        serve(
+            "faber:mesh/resolve_name",
+            &[Arg::Int(n0), Arg::Str("worker-2".into())],
+        )
+        .unwrap()
+        .unwrap_err()
+        .kind(),
+        LeafErrorKind::NotFound
+    );
+
+    // Disable with Nil -> Permission.
+    assert_eq!(
+        serve("faber:mesh/configure_names", &[Arg::Int(n0), Arg::Nil])
+            .unwrap()
+            .unwrap(),
+        Reply::Unit
+    );
+    assert_eq!(
+        serve(
+            "faber:mesh/resolve_name",
+            &[Arg::Int(n0), Arg::Str("edge-zero".into())],
+        )
+        .unwrap()
+        .unwrap_err()
+        .kind(),
+        LeafErrorKind::Permission
+    );
+
+    crate::mesh::reset_handles();
+}
