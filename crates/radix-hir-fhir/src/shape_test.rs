@@ -26,7 +26,8 @@ fn mapping_space_variant_is_directly_reflected() {
             "Binary",
             "Mapping",
             "Relation",
-            "Apply"
+            "Apply",
+            "Binder"
         ]
     );
     let mapping = variants
@@ -64,6 +65,27 @@ fn mapping_space_variant_is_directly_reflected() {
     assert_eq!(fields[1].name, "right");
     assert_eq!(fields[1].value, Format::TypeName("HirSpaceExpr".into()));
 
+    let binder = variants
+        .get(&8)
+        .expect("Binder is appended at wire index 8");
+    let VariantFormat::Struct(fields) = &binder.value else {
+        panic!("Binder must have named fields");
+    };
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "op",
+            "binder_def_id",
+            "binder",
+            "binder_span",
+            "domain",
+            "body"
+        ]
+    );
+
     // The current artifact-root tracer does not reach this enum: it leaves
     // HirItemKind with only the provisional Function variant. Consequently
     // the schema-174 artifact hash pin is unchanged; this direct trace proves
@@ -77,6 +99,7 @@ fn mapping_space_variant_is_directly_reflected() {
         assert_eq!(artifact_variants.get(&5), Some(mapping));
         assert_eq!(artifact_variants.get(&6), Some(relation));
         assert_eq!(artifact_variants.get(&7), Some(apply));
+        assert_eq!(artifact_variants.get(&8), Some(binder));
     }
 }
 
