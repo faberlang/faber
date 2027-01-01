@@ -52,7 +52,7 @@ pub use compile::{
 pub use compile::{
     ReemitGeneratorMode, reemit_faber_staged_with_mode, reemit_faber_with_extra_contract,
 };
-pub use test_section::reemit_faber_test_section;
+pub use test_section::{reemit_faber_test_section, reemit_faber_test_section_staged};
 
 #[cfg(test)]
 mod canonical_style_test;

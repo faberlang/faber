@@ -25,7 +25,10 @@ use crate::semantic::passes::visibility_annotation::VisibilityTier;
 use crate::syntax::{ImportKind, Program, StmtKind};
 use crate::{Diagnostic, FaberOutput};
 
-use super::compile::{FaberReemitResult, reemit_faber_with_extra_contract};
+use super::compile::{
+    FaberReemitResult, FaberReemitStage, ReemitGeneratorMode, StagedFaberReemitResult,
+    reemit_faber_staged_inner,
+};
 
 /// Prefix for collision-free synthetic import specifiers linking a `+++ faber test` section
 /// to its sibling program section during re-emission.
@@ -63,12 +66,36 @@ pub fn reemit_faber_test_section(
     name: &str,
     source: &str,
 ) -> Option<FaberReemitResult> {
+    reemit_faber_test_section_staged(source_session, emit_pack, name, source)
+        .map(StagedFaberReemitResult::into_reemit_result)
+}
+
+/// Analyze and re-emit the `+++ faber test` section of `source` through `emit_pack` in its
+/// sibling program context, returning exact stage completion flags and separated source vs.
+/// post-source diagnostics.
+///
+/// Returns `None` only when `source` peels cleanly and carries no `+++ faber test` section.
+/// Returns `Some(StagedFaberReemitResult)` whenever a `+++ faber test` section is present, or
+/// when frontmatter peeling or reader/edition resolution fails.
+#[must_use]
+pub fn reemit_faber_test_section_staged(
+    source_session: &Session,
+    emit_pack: &LocalePack,
+    name: &str,
+    source: &str,
+) -> Option<StagedFaberReemitResult> {
     let peeled = match peel_raw_source(name, source) {
         Ok(peeled) => peeled,
         Err(error) => {
-            return Some(FaberReemitResult {
+            return Some(StagedFaberReemitResult {
+                stage: FaberReemitStage::Prepare,
+                analysis_ran: false,
+                generator_invoked: false,
+                reanalysis_ran: false,
+                reanalysis_passed: false,
                 output: None,
-                diagnostics: vec![source_load_diagnostic(name, &error)],
+                source_diagnostics: vec![source_load_diagnostic(name, &error)],
+                post_source_diagnostics: Vec::new(),
             });
         }
     };
@@ -76,23 +103,41 @@ pub fn reemit_faber_test_section(
 
     let mut prep_diagnostics = Vec::new();
     if check_peeled_faber_version(source_session, &peeled, name, &mut prep_diagnostics).is_err() {
-        return Some(FaberReemitResult {
+        return Some(StagedFaberReemitResult {
+            stage: FaberReemitStage::Prepare,
+            analysis_ran: false,
+            generator_invoked: false,
+            reanalysis_ran: false,
+            reanalysis_passed: false,
             output: None,
-            diagnostics: prep_diagnostics,
+            source_diagnostics: prep_diagnostics,
+            post_source_diagnostics: Vec::new(),
         });
     }
     let Ok(source_pack) = resolve_peeled_lex_pack(source_session, &peeled, &mut prep_diagnostics)
     else {
-        return Some(FaberReemitResult {
+        return Some(StagedFaberReemitResult {
+            stage: FaberReemitStage::Prepare,
+            analysis_ran: false,
+            generator_invoked: false,
+            reanalysis_ran: false,
+            reanalysis_passed: false,
             output: None,
-            diagnostics: prep_diagnostics,
+            source_diagnostics: prep_diagnostics,
+            post_source_diagnostics: Vec::new(),
         });
     };
     let Ok(edition) = resolve_peeled_edition(source_session, &peeled, name, &mut prep_diagnostics)
     else {
-        return Some(FaberReemitResult {
+        return Some(StagedFaberReemitResult {
+            stage: FaberReemitStage::Prepare,
+            analysis_ran: false,
+            generator_invoked: false,
+            reanalysis_ran: false,
+            reanalysis_passed: false,
             output: None,
-            diagnostics: prep_diagnostics,
+            source_diagnostics: prep_diagnostics,
+            post_source_diagnostics: Vec::new(),
         });
     };
 
@@ -112,25 +157,34 @@ pub fn reemit_faber_test_section(
         test.content,
     );
 
-    let mut result = reemit_faber_with_extra_contract(
+    let mut result = reemit_faber_staged_inner(
         &test_session,
         emit_pack,
         name,
         &ctx.source_with_self_import,
         ctx.contract.as_ref(),
+        true,
+        &ReemitGeneratorMode::Normal,
     );
 
     // Drop non-error diagnostics (such as WARN002 unused_import) anchored on the compiler-owned
     // synthetic self-import line, while always preserving errors and authored test diagnostics.
     if let Some(synth_offset) = ctx.synthesized_import_offset {
-        result.diagnostics.retain(|diag| {
+        let keep = |diag: &Diagnostic| {
             diag.is_error()
                 || diag
                     .span
                     .is_none_or(|span| (span.start as usize) < synth_offset)
-        });
+        };
+        result.source_diagnostics.retain(keep);
+        result.post_source_diagnostics.retain(keep);
     }
-    adjust_diagnostic_lines_for_body(&mut result.diagnostics, source, test.byte_offset);
+    adjust_diagnostic_lines_for_body(&mut result.source_diagnostics, source, test.byte_offset);
+    adjust_diagnostic_lines_for_body(
+        &mut result.post_source_diagnostics,
+        source,
+        test.byte_offset,
+    );
 
     if let Some(output) = result.output.take() {
         if let Some(specifier) = ctx.synthesized_self_import_specifier.as_deref() {
@@ -139,8 +193,10 @@ pub fn reemit_faber_test_section(
                     result.output = Some(FaberOutput { code: stripped });
                 }
                 Err(reason) => {
+                    result.stage = FaberReemitStage::Emit;
+                    result.reanalysis_passed = false;
                     result
-                        .diagnostics
+                        .post_source_diagnostics
                         .push(Diagnostic::codegen_error(&reason).with_file(name.to_owned()));
                 }
             }
