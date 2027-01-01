@@ -1,6 +1,7 @@
 //! Native-frontend roundtrip harness modules.
 //!
-//! Currently provides deterministic corpus inventory and filesystem/discovery reconciliation
-//! (`inventory`). Subsequent stages add reference capture, baseline checks, and verification.
+//! Currently provides deterministic corpus inventory (`inventory`) and same-locale Rust HIR
+//! re-emission reference capture (`reference`).
 
 pub mod inventory;
+pub mod reference;

@@ -43,10 +43,15 @@ pub mod test_gate;
 /// Checked re-emission for `+++ faber test` sections in sibling-program context.
 mod test_section;
 
+/// Re-emission entry points and result carriers, defined in `compile` and `test_section`.
+pub use compile::{
+    FaberReemitResult, FaberReemitStage, StagedFaberReemitResult, emit_from_analyzed, reemit_faber,
+    reemit_faber_staged,
+};
 #[doc(hidden)]
-pub use compile::reemit_faber_with_extra_contract;
-/// Re-emission entry points and result carrier, defined in `compile` and `test_section`.
-pub use compile::{FaberReemitResult, emit_from_analyzed, reemit_faber};
+pub use compile::{
+    ReemitGeneratorMode, reemit_faber_staged_with_mode, reemit_faber_with_extra_contract,
+};
 pub use test_section::reemit_faber_test_section;
 
 #[cfg(test)]
