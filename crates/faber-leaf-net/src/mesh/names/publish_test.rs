@@ -328,7 +328,7 @@ mod node_tests {
         // Originating an LSA before `set` produces no names_record and arms no renewal timer.
         let t0 = Instant::now();
         state.originate_my_lsa_at(None, t0, 1_700_000_000_000);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(1_700_000_000_000);
         assert!(state.lsdb.get(&10).unwrap().names_record.is_none());
         assert_no_name_renew_timer(&mut state);
         state.cleanup_listener();
@@ -474,7 +474,7 @@ mod node_tests {
         let t1 = t0 + Duration::from_secs(10);
         let wall1 = wall0 + 10_000;
         state.originate_my_lsa_at(None, t1, wall1);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(wall1);
         assert_no_name_renew_timer(&mut state);
 
         let e2 = state.lsdb.get(&10).unwrap().clone();
@@ -509,7 +509,7 @@ mod node_tests {
         let t0 = Instant::now();
         let wall0 = 1_700_000_000_000;
         state.originate_my_lsa_at(None, t0, wall0);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(wall0);
         assert!(state.name_renew_timer_armed);
         assert_eq!(state.deadlines.len(), 1);
         assert_eq!(state.names.index().active_len(), 1);
@@ -524,7 +524,7 @@ mod node_tests {
         assert!(state.my_lsa_dirty_since.is_some());
 
         state.originate_my_lsa_at(None, t0 + Duration::from_secs(1), wall0 + 1_000);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(wall0 + 1_000);
         assert_no_name_renew_timer(&mut state);
         let entry = state.lsdb.get(&10).unwrap();
         assert!(entry.names_record.is_none());
@@ -535,7 +535,7 @@ mod node_tests {
         cmd_configure(&mut state, cfg_10).unwrap();
         cmd_set(&mut state, "ephemeral-2", &[]).unwrap();
         state.originate_my_lsa_at(None, t0 + Duration::from_secs(2), wall0 + 2_000);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(wall0 + 2_000);
         assert!(state.name_renew_timer_armed);
         assert_eq!(state.deadlines.len(), 1);
 
@@ -562,7 +562,7 @@ mod node_tests {
         let t0 = Instant::now();
         let wall0 = 1_700_000_000_000;
         state.originate_my_lsa_at(None, t0, wall0);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(wall0);
 
         let e1 = state.lsdb.get(&10).unwrap().clone();
         let wire1 = e1.names_record.clone().unwrap();
@@ -585,7 +585,7 @@ mod node_tests {
         let t_60 = due1;
         let wall_60 = wall0 + NAME_RENEW_INTERVAL_MS;
         state.fire_expired_timers_at(t_60, wall_60);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(wall_60);
 
         let e2 = state.lsdb.get(&10).unwrap().clone();
         assert_eq!(e2.seq, e1.seq + 1);
@@ -618,7 +618,7 @@ mod node_tests {
         let t_120 = due2;
         let wall_120 = wall_60 + NAME_RENEW_INTERVAL_MS;
         state.fire_expired_timers_at(t_120, wall_120);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(wall_120);
         let e3 = state.lsdb.get(&10).unwrap().clone();
         assert_eq!(e3.seq, e2.seq + 1);
         assert_eq!(
@@ -686,7 +686,7 @@ mod node_tests {
         let t1 = t0 + Duration::from_secs(10);
         let wall1 = wall0 + 10_000;
         state.originate_my_lsa_at(None, t1, wall1);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(wall1);
         let entry2 = state.lsdb.get(&10).unwrap().clone();
         assert_eq!(entry2.seq, entry1.seq + 1);
         assert_ne!(entry2.names_record, entry1.names_record);
@@ -764,7 +764,7 @@ mod node_tests {
         let t0 = Instant::now();
         let wall0 = 1_700_000_000_000;
         state.originate_my_lsa_at(None, t0, wall0);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(wall0);
         assert!(state.name_renew_timer_armed);
 
         // Simulate nonce exhaustion on the next route change.
@@ -781,7 +781,7 @@ mod node_tests {
         let t1 = t0 + Duration::from_secs(2);
         let wall1 = wall0 + 2_000;
         state.originate_my_lsa_at(None, t1, wall1);
-        state.recompute_ls_routes();
+        state.recompute_ls_routes_at(wall1);
 
         let entry = state.lsdb.get(&10).unwrap();
         assert_eq!(entry.routes, vec!["core.route".to_owned()]);

@@ -9,8 +9,8 @@
 //! clocks directly (callers inject `now_wall_ms` and `now_mono`), and never
 //! exposes plaintext labels, signing seeds, or directory keys in errors.
 
-use super::auth::{AuthError, NameTrust, NameTrustConfig};
-use super::{MachineNames, NameError, NameIndex};
+use super::auth::{AuthError, EnclosingLsa, NameTrust, NameTrustConfig};
+use super::{MachineNames, NameError, NameIndex, NameRecord};
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -184,6 +184,43 @@ impl LocalNameState {
     /// Mutably borrow the node's private [`NameIndex`].
     pub const fn index_mut(&mut self) -> &mut NameIndex {
         &mut self.index
+    }
+
+    /// Verify a remote LSA's sealed name claim and atomically apply it to the local index.
+    ///
+    /// Leaves the index untouched when naming is disabled or verification fails.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthError::UnknownOrigin`] if local trust is not configured,
+    /// or any [`AuthError`] returned by [`NameTrust::verify_and_apply`].
+    pub fn verify_and_apply_remote(
+        &mut self,
+        enclosing: EnclosingLsa,
+        wire: &[u8],
+        now_wall_ms: u64,
+    ) -> Result<(), AuthError> {
+        let Some(trust) = self.trust.as_ref() else {
+            return Err(AuthError::UnknownOrigin);
+        };
+        trust
+            .verify_and_apply(&mut self.index, enclosing, wire, now_wall_ms)
+            .map(|_| ())
+    }
+
+    /// Prune expired records and retain only active records whose origin still
+    /// holds a pinned signing key and satisfies `keep(origin, record)`.
+    pub fn reconcile_active(
+        &mut self,
+        now_wall_ms: u64,
+        mut keep: impl FnMut(u16, &NameRecord) -> bool,
+    ) {
+        let Some(trust) = self.trust.as_ref() else {
+            return;
+        };
+        self.index.prune(now_wall_ms);
+        self.index
+            .retain_origins(|origin, record| trust.has_pin(origin) && keep(origin, record));
     }
 
     /// Validate and install `config` for `my_id` without mutating state on failure.

@@ -3,6 +3,7 @@
 use super::names::MachineNames;
 use super::names::auth::NameTrustConfig;
 use super::names::publish::NamePublishError;
+use super::names::resolve::{ResolveError, ResolvedMachine};
 pub(super) use super::wire::{MeshConn, WirePacket};
 use crate::channel::codec::value_to_reply;
 use crate::channel::tls::TlsClientBundle;
@@ -297,6 +298,11 @@ pub(super) enum NodeCmd {
     #[cfg_attr(not(test), allow(dead_code))]
     DisableNames {
         tx: mpsc::Sender<bool>,
+    },
+    #[cfg_attr(not(test), allow(dead_code))]
+    ResolveName {
+        name: String,
+        tx: mpsc::Sender<Result<ResolvedMachine, ResolveError>>,
     },
     Endpoints {
         tx: mpsc::Sender<Value>,
