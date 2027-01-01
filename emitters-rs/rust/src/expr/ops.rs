@@ -115,7 +115,9 @@ pub(super) fn rust_binop_rank(op: HirBinOp) -> u8 {
         | HirBinOp::InRange
         | HirBinOp::Between
         | HirBinOp::NotInRange
-        | HirBinOp::NotBetween => RANK_COMPARISON,
+        | HirBinOp::NotBetween
+        | HirBinOp::Contains
+        | HirBinOp::NotContains => RANK_COMPARISON,
         HirBinOp::Dot
         | HirBinOp::Cross
         | HirBinOp::TensorProduct
@@ -215,9 +217,9 @@ fn binary_emission_shape(
     types: &TypeTable,
 ) -> ExprEmissionShape {
     use HirBinOp::{
-        Add, Between, Coalesce, Cross, Div, Dot, Eq, Gt, GtEq, Hadamard, HadamardDiv, InRange, Is,
-        IsNot, Lt, LtEq, Mod, Mul, NotBetween, NotEq, NotInRange, Shl, Shr, StrictEq, StrictNotEq,
-        Sub, TensorProduct,
+        Add, Between, Coalesce, Contains, Cross, Div, Dot, Eq, Gt, GtEq, Hadamard, HadamardDiv,
+        InRange, Is, IsNot, Lt, LtEq, Mod, Mul, NotBetween, NotContains, NotEq, NotInRange, Shl,
+        Shr, StrictEq, StrictNotEq, Sub, TensorProduct,
     };
     match op {
         Dot | Cross | TensorProduct | Hadamard | HadamardDiv => ExprEmissionShape::Block,
@@ -232,7 +234,9 @@ fn binary_emission_shape(
         {
             ExprEmissionShape::Block
         }
-        Coalesce | InRange | Between | NotInRange | NotBetween => ExprEmissionShape::Value,
+        Coalesce | InRange | Between | NotInRange | NotBetween | Contains | NotContains => {
+            ExprEmissionShape::Value
+        }
         Add | Sub
             if is_list_arithmetic_operand(lhs, rhs, types)
                 || is_addita_family_operand(lhs, types)
@@ -638,6 +642,10 @@ pub(super) fn binop_to_rust(op: HirBinOp) -> Result<&'static str, CodegenError> 
                 args: Vec::new(),
             })
         }
+        HirBinOp::Contains | HirBinOp::NotContains => Err(CodegenError {
+            message: "reverse membership `∋` / `∌` is not yet supported on Rust".to_owned(),
+            args: Vec::new(),
+        }),
         // WHY: glyph products have no Rust token. `generate_binary_expr_with_emitter`
         // routes the four ops to the rank-rule emitters before the token map;
         // reaching here is a codegen contract failure (typecheck rejects the

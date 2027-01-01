@@ -694,3 +694,64 @@ fn logical_not_emits_glyph_unconditionally() {
     );
     assert_eq!(render(&codegen, &glyph_not, &names), "¬ flag");
 }
+
+#[test]
+fn reverse_membership_emits_preserving_order_and_comparison_precedence() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_xs = interner.intern("xs");
+    let sym_a = interner.intern("a");
+    let sym_b = interner.intern("b");
+    let mut names = FxHashMap::default();
+    names.insert(DefId(1), sym_xs);
+    names.insert(DefId(2), sym_a);
+    names.insert(DefId(3), sym_b);
+
+    let contains = expr(
+        10,
+        HirExpressionKind::Binary(
+            HirBinOp::Contains,
+            Box::new(expr(11, HirExpressionKind::Path(DefId(1)))),
+            Box::new(expr(12, HirExpressionKind::Path(DefId(2)))),
+        ),
+    );
+    let not_contains = expr(
+        13,
+        HirExpressionKind::Binary(
+            HirBinOp::NotContains,
+            Box::new(expr(14, HirExpressionKind::Path(DefId(1)))),
+            Box::new(expr(15, HirExpressionKind::Path(DefId(3)))),
+        ),
+    );
+    let nested = expr(
+        16,
+        HirExpressionKind::Binary(
+            HirBinOp::And,
+            Box::new(contains.clone()),
+            Box::new(expr(
+                17,
+                HirExpressionKind::Unary(radix_hir::HirUnOp::Not, Box::new(not_contains.clone())),
+            )),
+        ),
+    );
+    let chained = expr(
+        18,
+        HirExpressionKind::Binary(
+            HirBinOp::NotContains,
+            Box::new(contains.clone()),
+            Box::new(expr(19, HirExpressionKind::Path(DefId(3)))),
+        ),
+    );
+
+    for style in [
+        crate::FormatStyle::Common,
+        crate::FormatStyle::Canonical,
+        crate::FormatStyle::Compact,
+    ] {
+        let codegen = FaberCodegen::new(&types, &interner).with_format_style(style);
+        assert_eq!(render(&codegen, &contains, &names), "xs ∋ a");
+        assert_eq!(render(&codegen, &not_contains, &names), "xs ∌ b");
+        assert_eq!(render(&codegen, &nested, &names), "xs ∋ a et ¬ (xs ∌ b)");
+        assert_eq!(render(&codegen, &chained, &names), "(xs ∋ a) ∌ b");
+    }
+}

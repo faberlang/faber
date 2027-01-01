@@ -919,6 +919,10 @@ fn binop_to_ts(op: HirBinOp) -> Result<&'static str, CodegenError> {
             message: "membership `∈` / `∉` has no TypeScript operator token".to_owned(),
             args: Vec::new(),
         }),
+        Contains | NotContains => Err(CodegenError {
+            message: "reverse membership `∋` / `∌` is not yet supported on TypeScript".to_owned(),
+            args: Vec::new(),
+        }),
         // Interim 1A: glyph products fail closed on the TS lane; Phase 3 parity.
         Dot | Cross | TensorProduct | Hadamard | HadamardDiv | TrueDiv => {
             Err(unsupported::glyph_binop(op, Target::HirTypeScript))
@@ -947,7 +951,7 @@ fn list_lift_operation(op: HirBinOp) -> Result<&'static str, CodegenError> {
         And => "and",
         Or => "or",
         Dot | Cross | TensorProduct | Coalesce | BitAnd | BitOr | BitXor | Shl | Shr | InRange
-        | Between | NotInRange | NotBetween => {
+        | Between | NotInRange | NotBetween | Contains | NotContains => {
             return Err(CodegenError {
                 message: format!("unsupported TypeScript list lift operation: {op:?}"),
                 args: Vec::new(),

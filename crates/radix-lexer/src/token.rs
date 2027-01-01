@@ -545,6 +545,10 @@ pub enum TokenKind {
     ElementOf, // ∈ membership over a range or collection
     /// Non-membership glyph `∉`; has no ASCII alias in the scanner.
     NotElementOf, // ∉ non-membership over a range or collection
+    /// Reverse membership glyph `∋` (`U+220B`); has no ASCII alias in the scanner.
+    ContainsMember, // ∋ reverse membership (carrier on the left)
+    /// Negated reverse membership glyph `∌` (`U+220C`); has no ASCII alias in the scanner.
+    NotContainsMember, // ∌ negated reverse membership (carrier on the left)
     /// Strict subset glyph `⊂` (`U+2282`); has no ASCII alias in the scanner.
     Subset, // ⊂ strict subset / sub-interval
     /// Subset-or-equal glyph `⊆` (`U+2286`); has no ASCII alias in the scanner.

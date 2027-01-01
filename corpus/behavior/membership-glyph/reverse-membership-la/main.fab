@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+category = "comparison"
+summary = "Glyphs inversae appartinentiae ∋ et ∌ per E2064 explicite recusantur donec semantica effecta sit."
+diagnostics = ["E2064"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit lista<signatus> xs ← [1, 2, 3]
+    sit bivalens mix ← (xs ∋ 2) et ¬(xs ∌ 4)
+}

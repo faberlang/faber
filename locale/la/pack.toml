@@ -8941,6 +8941,10 @@ help = "scribe signum minus superscribum `⁻` ad libitum et deinde unam vel plu
 message = "exponens superscribus modum numeri integri sustentati excedit"
 help = "utere exponente superscribo minore aut `.power(n)` cum valore computato voca"
 
+[diagnostics.E2064]
+message = "appartinentia inversa `{glyph}` nondum effecta est"
+help = "rescribe per appartinentiam directam (`∈` aut `∉`) donec semantica continentiae inversae effecta sit"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

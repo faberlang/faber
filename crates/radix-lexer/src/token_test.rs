@@ -119,6 +119,8 @@ fn glyph_product_tokens_are_operators_not_registered_keywords() {
         TokenKind::SubsetEq,
         TokenKind::Supset,
         TokenKind::SupsetEq,
+        TokenKind::ContainsMember,
+        TokenKind::NotContainsMember,
         TokenKind::SquareBelow,
         TokenKind::SquareBelowEq,
         TokenKind::SquareAbove,

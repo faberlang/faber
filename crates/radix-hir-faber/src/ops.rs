@@ -219,7 +219,9 @@ impl super::FaberCodegen<'_> {
             | HirBinOp::InRange
             | HirBinOp::Between
             | HirBinOp::NotInRange
-            | HirBinOp::NotBetween => 5,
+            | HirBinOp::NotBetween
+            | HirBinOp::Contains
+            | HirBinOp::NotContains => 5,
             HirBinOp::BitOr => 6,
             HirBinOp::BitXor => 7,
             HirBinOp::BitAnd => 8,
@@ -282,6 +284,8 @@ impl super::FaberCodegen<'_> {
             // than trying to recover which source alias produced the operator.
             HirBinOp::InRange | HirBinOp::Between => "∈".to_owned(),
             HirBinOp::NotInRange | HirBinOp::NotBetween => "∉".to_owned(),
+            HirBinOp::Contains => "∋".to_owned(),
+            HirBinOp::NotContains => "∌".to_owned(),
         }
     }
 }

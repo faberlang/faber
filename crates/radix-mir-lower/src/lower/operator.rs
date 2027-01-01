@@ -362,6 +362,13 @@ impl FunctionBuilder<'_> {
         if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
             return self.lower_range_membership(op == HirBinOp::NotInRange, lhs, rhs, expr);
         }
+        if matches!(op, HirBinOp::Contains | HirBinOp::NotContains) {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                "reverse membership (`∋` / `∌`) before host lowering is implemented",
+            ));
+            return None;
+        }
         // Glyph products dispatch by operand family before the primitive `mir_bin_op` fallback
         // (which fails them closed).
         if op.is_glyph_product() {
@@ -905,7 +912,9 @@ impl FunctionBuilder<'_> {
             | HirBinOp::InRange
             | HirBinOp::Between
             | HirBinOp::NotInRange
-            | HirBinOp::NotBetween => None,
+            | HirBinOp::NotBetween
+            | HirBinOp::Contains
+            | HirBinOp::NotContains => None,
         }
     }
 

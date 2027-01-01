@@ -2997,6 +2997,54 @@ fn lexes_not_element_of_membership_glyph() {
 }
 
 #[test]
+fn lexes_reverse_membership_glyphs_and_exact_spans() {
+    // `xs ∋ x ∌ y` uses U+220B / U+220C; locale-invariant with no word twin.
+    let source = "xs ∋ x ∌ y";
+    let result = lex(source);
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let contains = &result.tokens[1];
+    let not_contains = &result.tokens[3];
+    assert_eq!(contains.kind, TokenKind::ContainsMember);
+    assert_eq!(
+        &source[contains.span.start as usize..contains.span.end as usize],
+        "∋"
+    );
+    assert_eq!(not_contains.kind, TokenKind::NotContainsMember);
+    assert_eq!(
+        &source[not_contains.span.start as usize..not_contains.span.end as usize],
+        "∌"
+    );
+    assert!(result.reader_keyword_latin_keys.is_empty());
+}
+
+#[test]
+fn reverse_membership_lexical_neighbors_stay_distinct() {
+    let result = lex("a∈b∉c∋d∌e⊂f⊃g");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let kinds: Vec<_> = result.tokens.iter().map(|t| t.kind.clone()).collect();
+    assert_eq!(kinds[1], TokenKind::ElementOf);
+    assert_eq!(kinds[3], TokenKind::NotElementOf);
+    assert_eq!(kinds[5], TokenKind::ContainsMember);
+    assert_eq!(kinds[7], TokenKind::NotContainsMember);
+    assert_eq!(kinds[9], TokenKind::Subset);
+    assert_eq!(kinds[11], TokenKind::Supset);
+}
+
+#[test]
+fn reverse_membership_glyphs_in_comment_and_string_are_not_scanned() {
+    let result = lex("# a ∋ b ∌ c\n\"∋ ∌\"");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert!(
+        result.tokens.iter().all(|t| !matches!(
+            t.kind,
+            TokenKind::ContainsMember | TokenKind::NotContainsMember
+        )),
+        "{:?}",
+        result.tokens
+    );
+}
+
+#[test]
 fn membership_glyphs_in_comment_and_string_are_not_scanned() {
     let result = lex("# a ∈ b ∉ c\n\"∈ ∉\"");
     assert!(result.errors.is_empty(), "{:?}", result.errors);

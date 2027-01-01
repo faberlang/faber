@@ -117,6 +117,7 @@ pub(super) fn binary_name(op: HirBinOp) -> &'static str {
         HirBinOp::InRange | HirBinOp::NotInRange | HirBinOp::Between | HirBinOp::NotBetween => {
             "range membership"
         }
+        HirBinOp::Contains | HirBinOp::NotContains => "reverse membership",
     }
 }
 
