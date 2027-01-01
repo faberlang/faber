@@ -3,7 +3,9 @@
 
 pub mod nodes;
 pub mod process;
+pub mod recovery;
 pub mod scenarios;
+pub mod security;
 pub mod tap;
 
 use faber_leaf_net::mesh::ssh::{MESH_SSH_SUBSYSTEM, SshDialProfile, SshProfileError};
@@ -93,7 +95,7 @@ impl Drop for PrivateDir {
 
 struct EnrolledKey {
     public_key_line: String,
-    socket_path: PathBuf,
+    socket_path: Option<PathBuf>,
 }
 
 /// Builder for an isolated loopback OpenSSH `sshd` fixture with per-key forced-command sockets.
@@ -104,6 +106,7 @@ pub struct SshFixtureBuilder {
     host_key: PathBuf,
     host_pubkey: String,
     wrong_host_pubkey: String,
+    include_mesh_subsystem: bool,
     enrolled: Vec<EnrolledKey>,
 }
 
@@ -133,8 +136,15 @@ impl SshFixtureBuilder {
             host_key,
             host_pubkey,
             wrong_host_pubkey,
+            include_mesh_subsystem: true,
             enrolled: Vec::new(),
         })
+    }
+
+    /// Omit `Subsystem faber-mesh` from `sshd_config` for negative missing-subsystem tests.
+    pub fn without_mesh_subsystem(mut self) -> Self {
+        self.include_mesh_subsystem = false;
+        self
     }
 
     /// Allocate a short socket path directly inside the `0700` fixture directory.
@@ -166,7 +176,47 @@ impl SshFixtureBuilder {
         let key = self.generate_unenrolled_key(name)?;
         self.enrolled.push(EnrolledKey {
             public_key_line: key.public_key_line.clone(),
-            socket_path: socket_path.to_path_buf(),
+            socket_path: Some(socket_path.to_path_buf()),
+        });
+        Ok(key)
+    }
+
+    /// Enroll an already-generated OpenSSH public key bound to `socket_path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `socket_path` or `public_key_line` fails validation.
+    pub fn enroll_public_key(
+        &mut self,
+        public_key_line: String,
+        socket_path: &Path,
+    ) -> Result<(), String> {
+        validate_safe_command_path(socket_path, "enrolled socket path")?;
+        let trimmed = public_key_line.trim();
+        if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
+            return Err("invalid OpenSSH public key line".to_owned());
+        }
+        self.enrolled.push(EnrolledKey {
+            public_key_line: trimmed.to_owned(),
+            socket_path: Some(socket_path.to_path_buf()),
+        });
+        Ok(())
+    }
+
+    /// Generate an ephemeral `ed25519` client key and enroll it with `restrict <pubkey>`
+    /// (without a forced `command=...`) for missing-subsystem fail-closed tests.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if key generation fails.
+    pub fn enroll_restricted_key_without_command(
+        &mut self,
+        name: &str,
+    ) -> Result<ClientKey, String> {
+        let key = self.generate_unenrolled_key(name)?;
+        self.enrolled.push(EnrolledKey {
+            public_key_line: key.public_key_line.clone(),
+            socket_path: None,
         });
         Ok(key)
     }
@@ -199,11 +249,12 @@ impl SshFixtureBuilder {
         let auth_keys_path = self.dir.path().join("authorized_keys");
         let mut auth_contents = String::new();
         for entry in &self.enrolled {
-            let line = format_authorized_keys_entry(
-                mesh_stdio,
-                &entry.socket_path,
-                &entry.public_key_line,
-            )?;
+            let line = match &entry.socket_path {
+                Some(socket_path) => {
+                    format_authorized_keys_entry(mesh_stdio, socket_path, &entry.public_key_line)?
+                }
+                None => format!("restrict {}", entry.public_key_line.trim()),
+            };
             auth_contents.push_str(&line);
             auth_contents.push('\n');
         }
@@ -217,13 +268,16 @@ impl SshFixtureBuilder {
         let mut last_err = String::new();
         for attempt in 0..SSHD_PORT_RACE_RETRIES {
             let port = pick_loopback_port()?;
-            let cfg = render_sshd_config(SshdConfigParams {
-                port,
-                host_key: &self.host_key,
-                pid_file: &pid_file_path,
-                authorized_keys_file: &auth_keys_path,
-                allow_user: &self.login,
-            })?;
+            let cfg = render_sshd_config_with_subsystem(
+                SshdConfigParams {
+                    port,
+                    host_key: &self.host_key,
+                    pid_file: &pid_file_path,
+                    authorized_keys_file: &auth_keys_path,
+                    allow_user: &self.login,
+                },
+                self.include_mesh_subsystem,
+            )?;
             write_private_file(&sshd_config_path, cfg.as_bytes())?;
 
             let kh = format!("[127.0.0.1]:{port} {}\n", self.host_pubkey);
@@ -301,6 +355,7 @@ impl SshFixtureBuilder {
                         login: self.login,
                         port,
                         host_pubkey: self.host_pubkey,
+                        wrong_host_pubkey: self.wrong_host_pubkey,
                         known_hosts_path,
                         wrong_known_hosts_path,
                         sshd: guard,
@@ -372,6 +427,7 @@ pub struct SshLoopbackFixture {
     login: String,
     port: u16,
     host_pubkey: String,
+    wrong_host_pubkey: String,
     known_hosts_path: PathBuf,
     wrong_known_hosts_path: PathBuf,
     sshd: ChildGuard,
@@ -431,9 +487,44 @@ impl SshLoopbackFixture {
         file_name: &str,
     ) -> Result<PathBuf, String> {
         let path = self.dir.path().join(file_name);
-        let contents = format!("[127.0.0.1]:{port} {}\n", self.host_pubkey);
-        write_private_file(&path, contents.as_bytes())?;
+        self.write_known_hosts_into_path(port, &path, false)?;
         Ok(path)
+    }
+
+    /// Write a mismatched `known_hosts` file inside the `0700` fixture directory pinned to
+    /// `[127.0.0.1]:<port>` with the wrong host key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be written or permissions cannot be set.
+    pub fn write_wrong_known_hosts_for_port(
+        &self,
+        port: u16,
+        file_name: &str,
+    ) -> Result<PathBuf, String> {
+        let path = self.dir.path().join(file_name);
+        self.write_known_hosts_into_path(port, &path, true)?;
+        Ok(path)
+    }
+
+    /// Write this fixture's `known_hosts` entry for `port` to an explicit `0600` destination path.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if writing or setting `0600` permissions fails.
+    pub fn write_known_hosts_into_path(
+        &self,
+        port: u16,
+        dest: &Path,
+        use_wrong_key: bool,
+    ) -> Result<(), String> {
+        let pubkey = if use_wrong_key {
+            &self.wrong_host_pubkey
+        } else {
+            &self.host_pubkey
+        };
+        let contents = format!("[127.0.0.1]:{port} {pubkey}\n");
+        write_private_file(dest, contents.as_bytes())
     }
 
     /// Snapshot sanitized KEX, bidirectional cipher, and publickey authentication counts.
@@ -554,6 +645,18 @@ pub struct SshdConfigParams<'a> {
 ///
 /// Returns an error if any embedded path or login contains whitespace or control bytes.
 pub fn render_sshd_config(params: SshdConfigParams<'_>) -> Result<String, String> {
+    render_sshd_config_with_subsystem(params, true)
+}
+
+/// Render an isolated loopback-only `sshd_config`, optionally omitting `Subsystem faber-mesh`.
+///
+/// # Errors
+///
+/// Returns an error if any embedded path or login contains whitespace or control bytes.
+pub fn render_sshd_config_with_subsystem(
+    params: SshdConfigParams<'_>,
+    include_mesh_subsystem: bool,
+) -> Result<String, String> {
     validate_safe_command_path(params.host_key, "host_key")?;
     validate_safe_command_path(params.pid_file, "pid_file")?;
     validate_safe_command_path(params.authorized_keys_file, "authorized_keys_file")?;
@@ -565,6 +668,12 @@ pub fn render_sshd_config(params: SshdConfigParams<'_>) -> Result<String, String
     {
         return Err("invalid allow_user for sshd_config".to_owned());
     }
+
+    let subsystem_line = if include_mesh_subsystem {
+        format!("Subsystem {MESH_SSH_SUBSYSTEM} /usr/bin/false\n")
+    } else {
+        String::new()
+    };
 
     // `StrictModes no` is required when the temp directory ancestor chain includes `/private/tmp`
     // (`1777` sticky-bit directory on macOS) or `/tmp`, which OpenSSH `StrictModes yes` rejects
@@ -593,14 +702,12 @@ PermitTTY no
 PermitUserEnvironment no
 PrintMotd no
 PrintLastLog no
-Subsystem {subsystem} /usr/bin/false
-",
+{subsystem_line}",
         port = params.port,
         host_key = params.host_key.display(),
         pid_file = params.pid_file.display(),
         auth_keys = params.authorized_keys_file.display(),
         allow_user = params.allow_user,
-        subsystem = MESH_SSH_SUBSYSTEM,
     ))
 }
 

@@ -8,7 +8,17 @@ use faber_leaf_net::faber_channel_wire::protocol::{
 };
 use faber_leaf_net::mesh::ssh::{MESH_SSH_SUBSYSTEM, OPENSSH_BIN, SshDialProfile};
 use mesh_ssh::process::{assert_pid_reaped, detect_prerequisites_with, run_ssh_exchange};
+use mesh_ssh::recovery::{
+    drive_drop_during_setup_reaps_child, drive_kill_during_stream_recovers_without_replay,
+    drive_stop_under_load_tears_down_cleanly,
+};
 use mesh_ssh::scenarios::{drive_mixed_link_relay, drive_two_node_encrypted_hop};
+use mesh_ssh::security::{
+    drive_changed_host_key_fails_closed, drive_denied_client_key_fails_closed,
+    drive_missing_subsystem_fails_closed,
+    drive_protected_peer_blocks_ordinary_inbound_and_plain_retry,
+    drive_unknown_host_key_fails_closed, drive_wrong_peer_hello_fails_closed,
+};
 use mesh_ssh::tap::{Fch1DirectionTally, Fch1HeaderParser, WireMarkerScanner};
 use mesh_ssh::{
     PrivateDir, SshFixtureBuilder, SshdConfigParams, format_authorized_keys_entry,
@@ -531,4 +541,58 @@ fn mesh_ssh_two_node_encrypted_hop_high_to_low_id() -> Result<(), String> {
 #[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
 fn mesh_ssh_mixed_link_relay_a_ssh_b_non_ssh_c() -> Result<(), String> {
     drive_mixed_link_relay()
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_unknown_host_key_fails_closed() -> Result<(), String> {
+    drive_unknown_host_key_fails_closed()
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_changed_host_key_reconnect_fails_closed() -> Result<(), String> {
+    drive_changed_host_key_fails_closed()
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_denied_client_key_fails_closed() -> Result<(), String> {
+    drive_denied_client_key_fails_closed()
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_missing_subsystem_fails_closed() -> Result<(), String> {
+    drive_missing_subsystem_fails_closed()
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_wrong_peer_hello_fails_closed() -> Result<(), String> {
+    drive_wrong_peer_hello_fails_closed()
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_protected_peer_blocks_ordinary_inbound_and_plain_retry() -> Result<(), String> {
+    drive_protected_peer_blocks_ordinary_inbound_and_plain_retry()
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_kill_during_stream_recovers_without_replay() -> Result<(), String> {
+    drive_kill_during_stream_recovers_without_replay()
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_drop_during_setup_reaps_ssh_child() -> Result<(), String> {
+    drive_drop_during_setup_reaps_child()
+}
+
+#[test]
+#[ignore = "opt-in OpenSSH loopback integration test; run with -- --ignored --test-threads=1"]
+fn mesh_ssh_stop_under_load_tears_down_cleanly() -> Result<(), String> {
+    drive_stop_under_load_tears_down_cleanly()
 }
