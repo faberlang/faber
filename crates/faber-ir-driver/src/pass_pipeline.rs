@@ -32,7 +32,13 @@ pub use radix_hir_fhir::{
     ScalarIntReturnLiteralEdit,
 };
 
-pub use super::linked_pass::{DispatchingUnitPassAdapter, PassTransportCounters};
+pub use super::linked_pass::{
+    DispatchingPackagePassAdapter, DispatchingUnitPassAdapter, LinkedPackagePassAdapter,
+    PackagePassPipelineError, PackagePassPipelineErrorKind, PackagePassPipelineOutput,
+    PackagePassStageAdapter, PackageStageCandidate, PackageStageExecutionRecord,
+    PassTransportCounters, SealedHirPackage, execute_package_pass_pipeline,
+    execute_package_pass_pipeline_tracked, execute_package_pass_pipeline_with,
+};
 pub use super::pass_plan::{PassPlan, PlannedPassStage, ResolvedPassProvider};
 pub use super::pass_process::{PassProcessError, PassProcessErrorKind, TransformLimits};
 
