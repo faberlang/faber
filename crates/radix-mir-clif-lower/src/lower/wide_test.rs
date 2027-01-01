@@ -494,3 +494,99 @@ fn wide_int_arithmetic_keeps_the_b64_to_u64_pattern_plan() {
     assert!(!plan.contains(&Slot::Temp(MirTempId(2))));
     assert!(!plan.contains(&Slot::Local(MirLocalId(0))));
 }
+
+/// Storing a `b64 ↦ u64` result directly into a `tensor<u64, [1]>` element keeps the exact flow
+/// plan admitted, while smaller element types (`i32`) remain rejected.
+#[test]
+fn u64_tensor_element_store_keeps_b64_to_u64_pattern_plan() {
+    use radix_mir::{
+        MirConversion, MirConversionFlavor, MirLocal, MirLocalId, MirProjection, MirRuntimeCall,
+    };
+    let mut table = TypeTable::new();
+    let bits64 = MirType::semantic(table.intern(Type::Bits(BitsWidth::B64)));
+    let u64_ty =
+        MirType::semantic(table.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64)));
+    let i32_ty =
+        MirType::semantic(table.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I32)));
+    let extent = table.intern_index(radix_types::IndexExpr::Literal(1));
+    let u64_tensor_ty = MirType::semantic(table.tensor_with_shape(u64_ty.semantic_id(), extent));
+    let i32_tensor_ty = MirType::semantic(table.tensor_with_shape(i32_ty.semantic_id(), extent));
+    let span = Span::default();
+
+    let build = |tensor_ty: MirType| MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: tensor_ty,
+            mutable: true,
+            span,
+        }],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: u64_ty,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: bits64,
+                                target_ty: u64_ty,
+                                params: vec![],
+                                recovery: None,
+                                recovery_block: None,
+                                struct_defaults: vec![],
+                            }),
+                            args: vec![MirOperand::Constant(MirConstant::UInt(1 << 63))],
+                            return_ty: u64_ty,
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![MirProjection::Index(MirOperand::Constant(
+                                MirConstant::Int(0),
+                            ))],
+                        },
+                        value: MirValue {
+                            id: MirValueId(0),
+                            ty: u64_ty,
+                            span,
+                            kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
+                        },
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        }],
+        return_ty: MirType::semantic(table.primitive(Primitive::Void)),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+
+    let facts = PatternFacts::default();
+    assert!(bit_pattern_admitted(&table, &build(u64_tensor_ty), &facts));
+    assert!(!bit_pattern_admitted(&table, &build(i32_tensor_ty), &facts));
+}
