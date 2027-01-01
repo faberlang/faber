@@ -5473,3 +5473,21 @@ fn read_device(field<Patch, point<Board>> f, point<Patch> p) → point<Board> {
         "device kernel with mapping-point field parameter must stay refused until #4460"
     );
 }
+
+#[test]
+fn mapping_power_lowers_to_explicit_not_yet_error() {
+    let source = r#"
+space S { axis u64 i ∈ 0 ‥ 3 }
+space Endo = S → S
+fn step(point<Endo> f, point<S> seed) → point<S> {
+    return f.power(2)(seed)
+}
+"#;
+    let err = try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
+        .expect_err("mapping power must fail explicitly in MIR until P4 (#4690)");
+    assert!(
+        err.iter()
+            .any(|e| e.message.contains("mapping power is not yet implemented") && e.issue.ends_with("_not_yet")),
+        "expected MirError::not_yet for mapping power, got: {err:?}"
+    );
+}

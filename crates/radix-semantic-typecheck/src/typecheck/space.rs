@@ -448,6 +448,91 @@ impl TypeChecker<'_> {
         self.types.array(elem_ty)
     }
 
+    /// Typecheck nonnegative integer powers `f.power(n)` on a selected finite endomap `point<M>`.
+    ///
+    /// Requires `M` to be a direct mapping whose domain and codomain are provably equivalent
+    /// (`SpaceRelation::Equal`), returning `point<M>` (the original mapping space).
+    /// Mirrors numeric checked-power rules: foldable negative exponents fail with
+    /// `PowerExponentNegative`, while unresolved-sign integer exponents are admitted for
+    /// runtime nonnegativity checking during lowering (P4).
+    pub(in crate::typecheck) fn check_mapping_power(
+        &mut self,
+        receiver_payload_ty: TypeId,
+        explicit_type_args: &[TypeId],
+        args: &mut [radix_hir::HirCallArg],
+        span: Span,
+    ) -> TypeId {
+        let Type::Point(space_ref) = self.types.get(receiver_payload_ty).clone() else {
+            self.typecheck_call_arg_exprs(args);
+            self.undefined_member(DiagnosticId::UnknownMethod, span);
+            return self.error_type;
+        };
+        if !radix_types::space_mapping::is_mapping_ref(&space_ref, self.types) {
+            self.typecheck_call_arg_exprs(args);
+            self.undefined_member(DiagnosticId::UnknownMethod, span);
+            return self.error_type;
+        }
+        if !self.require_mapping_operation_ref(&space_ref, span) {
+            self.typecheck_call_arg_exprs(args);
+            return self.error_type;
+        }
+        let Ok(Some(ops)) = radix_types::space_mapping::mapping_operands(&space_ref, self.types)
+        else {
+            self.typecheck_call_arg_exprs(args);
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceMappingNotImplemented,
+                span,
+            );
+            return self.error_type;
+        };
+        if self.reject_explicit_type_args_on_dynamic_callee(
+            explicit_type_args,
+            args,
+            span,
+            DiagnosticId::CalleeTypeArgsUnsupported,
+        ) {
+            return self.error_type;
+        }
+        let [arg] = args else {
+            self.typecheck_call_arg_exprs(args);
+            self.wrong_arity(DiagnosticId::WrongNumberOfArguments, span);
+            return self.error_type;
+        };
+        let arg_ty = self.check_expr(&mut arg.expr);
+        let arg_ty = self.resolve_inferred_type(arg_ty);
+        if self.types.equals(arg_ty, self.error_type) {
+            return self.error_type;
+        }
+        if self.types.space_ref_relation(
+            &ops.domain,
+            &ops.codomain,
+            radix_types::space::SpaceRelation::Equal,
+        ) != Some(true)
+        {
+            self.error_id_with_args(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceRelationNotProvable,
+                span,
+                &[("op", "≡".to_owned())],
+            );
+            return self.error_type;
+        }
+        if !self.is_integer_step_carrier(arg_ty) {
+            self.invalid_operand_types(DiagnosticId::SemanticArgumentTypeMismatch011, arg.span);
+            return self.error_type;
+        }
+        if super::integer_range::const_int_exact(&arg.expr).is_some_and(|n| n.is_negative()) {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::PowerExponentNegative,
+                arg.expr.span,
+            );
+            return self.error_type;
+        }
+        receiver_payload_ty
+    }
+
     /// Type two named space operands without treating a space as an ordinary value.
     pub(in crate::typecheck) fn check_space_relation_operands(
         &mut self,

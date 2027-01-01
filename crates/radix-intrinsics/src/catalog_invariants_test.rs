@@ -1845,3 +1845,17 @@ fn relation_fiber_rows_are_allocating_and_non_mutating() {
         assert!(lookup_method(IntrinsicReceiver::Point, name, 2).is_none());
     }
 }
+
+#[test]
+fn point_power_row_is_non_allocating_non_mutating_and_single_arity() {
+    let row = lookup_method(IntrinsicReceiver::Point, "power", 1)
+        .expect("expected Point power intrinsic row");
+    assert_eq!(row.mir_kind, IntrinsicMirKind::CodegenOnly);
+    assert_eq!(row.return_kind, IntrinsicReturnKind::SameAsReceiver);
+    assert_eq!(row.params, &[IntrinsicParamKind::IntIndex]);
+    assert!(!row.failable);
+    assert!(!is_allocating_intrinsic(row));
+    assert!(!is_mutating_receiver(row));
+    assert!(lookup_method(IntrinsicReceiver::Point, "power", 0).is_none());
+    assert!(lookup_method(IntrinsicReceiver::Point, "power", 2).is_none());
+}

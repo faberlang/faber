@@ -1949,6 +1949,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         CodegenOnly
     ),
     intrinsic!(
+        Point,
+        "power",
+        1,
+        &[IntrinsicParamKind::IntIndex],
+        SameAsReceiver,
+        CodegenOnly
+    ),
+    intrinsic!(
         Tensor,
         "reshape",
         1,
