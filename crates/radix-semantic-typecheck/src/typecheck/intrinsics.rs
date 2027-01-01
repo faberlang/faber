@@ -1273,12 +1273,14 @@ pub(super) fn check_intrinsic_method_call(
         }
     } else if entry.receiver == IntrinsicReceiver::Point
         && (entry.faber_name == "paria"
-            || (matches!(entry.faber_name, "fibra_sinistra" | "fibra_dextra")
-                && !matches!(
-                    checker.types.get(payload_ty),
-                    Type::Point(space_ref)
-                        if radix_types::space_mapping::is_mapping_ref(space_ref, checker.types)
-                )))
+            || (matches!(
+                entry.faber_name,
+                "fibra_sinistra" | "fibra_dextra" | "power"
+            ) && !matches!(
+                checker.types.get(payload_ty),
+                Type::Point(space_ref)
+                    if radix_types::space_mapping::is_mapping_ref(space_ref, checker.types)
+            )))
     {
         checker.undefined_member(radix_diagnostics::DiagnosticId::UnknownMethod, span);
         checker.typecheck_call_arg_exprs(args);
@@ -1321,7 +1323,7 @@ pub(super) fn check_intrinsic_method_call(
         && let Type::Point(space_ref) = checker.types.get(payload_ty).clone()
         && radix_types::space_mapping::is_mapping_ref(&space_ref, checker.types)
     {
-        if !matches!(entry.faber_name, "ordinalis" | "fibra_dextra") {
+        if !matches!(entry.faber_name, "ordinalis" | "fibra_dextra" | "power") {
             checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
@@ -1456,6 +1458,11 @@ pub(super) fn check_intrinsic_method_call(
             span,
             id == IntrinsicId::RightFiber,
         ));
+    }
+    if entry.receiver == IntrinsicReceiver::Point
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Power)
+    {
+        return Some(checker.check_mapping_power(payload_ty, explicit_type_args, args, span));
     }
     if let IntrinsicMirKind::WordBit(op) = entry.mir_kind {
         return Some(super::intrinsics_word_bit::check_word_bit_intrinsic(

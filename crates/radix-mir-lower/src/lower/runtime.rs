@@ -745,6 +745,14 @@ impl FunctionBuilder<'_> {
                 {
                     return self.lower_mapping_right_fiber(receiver, &args[0].expr, &space_ref, expr);
                 }
+                if name == "power"
+                    && args.len() == 1
+                    && radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)
+                {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "mapping power is not yet implemented"));
+                    return None;
+                }
                 if args.is_empty() && matches!(name.as_str(), "ordinalis" | "indices" | "paria") {
                     if self.types.is_dependent_sum_ref(&space_ref) {
                         if name == "ordinalis" {

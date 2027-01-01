@@ -2181,3 +2181,344 @@ functio proba(punctum<AB> r, punctum<MapAB> f, punctum<A> a, punctum<B> b) → s
         res.result.diagnostics
     );
 }
+
+#[test]
+fn endomap_power_typechecks_equivalent_domains_and_rejects_invalid_uses() {
+    let prefix = r#"
+space S { axis u64 i ∈ 0 ‥ 3 }
+space AliasS = S
+space SameSize { axis u64 j ∈ 0 ‥ 3 }
+space SubS = S { without i ≡ 2 }
+space MapSS = S → S
+space AliasMapSS = MapSS
+space AliasEndo = S → AliasS
+space MapSameSize = S → SameSize
+space MapSubToBase = SubS → S
+space MapBaseToSub = S → SubS
+space RelSS = S ↔ S
+space ProdS = ∏ t ∈ S { S }
+space SumS = ∑ t ∈ S { S }
+"#;
+
+    // Positive: zero, one, larger literals, computed integer exponents (unsigned,
+    // unresolved-sign signed mirroring numeric checked power, integer expressions),
+    // named aliases, equivalent alias endpoints, and preserving domain evidence
+    // through a subsequent call `f.power(2)(seed)`.
+    let ok = analyze_ok_en(&format!(
+        r#"{prefix}
+fn ok(
+    point<MapSS> f,
+    point<AliasMapSS> af,
+    point<AliasEndo> ef,
+    point<S> seed,
+    unsigned u,
+    signed s,
+    u8 narrow
+) → point<S> {{
+    let point<MapSS> f0 ← f.power(0)
+    let point<MapSS> f1 ← f.power(1)
+    let point<MapSS> f2 ← f.power(2)
+    let point<MapSS> f10 ← f.power(10)
+    let point<MapSS> fu ← f.power(u)
+    let point<MapSS> fs ← f.power(s)
+    let point<MapSS> fnarrow ← f.power(narrow)
+    let point<MapSS> fexpr ← f.power(1 + 2)
+    let point<AliasMapSS> af2 ← af.power(2)
+    let point<AliasEndo> ef3 ← ef.power(3)
+    let point<S> out ← f0(seed)
+    let point<S> out2 ← f2(seed)
+    let point<S> out_direct ← f.power(2)(seed)
+    let point<S> out_alias ← af2(ef3(f1(f10(fu(fs(fnarrow(fexpr(out))))))))
+    return out_alias
+}}
+"#
+    ));
+    assert!(ok.success(), "{:?}", ok.result.diagnostics);
+
+    // Negative: non-equivalent equal-size endpoints, strict subsets, space of all
+    // functions, non-mapping points, negative constants, non-integers, explicit
+    // type arguments.
+    for (label, body, expected_diag) in [
+        (
+            "unrelated_equal_size_endpoints",
+            "fn bad(point<MapSameSize> f) → point<MapSameSize> { return f.power(2) }",
+            DiagnosticId::SpaceRelationNotProvable,
+        ),
+        (
+            "strict_subset_to_base",
+            "fn bad(point<MapSubToBase> f) → point<MapSubToBase> { return f.power(2) }",
+            DiagnosticId::SpaceRelationNotProvable,
+        ),
+        (
+            "base_to_strict_subset",
+            "fn bad(point<MapBaseToSub> f) → point<MapBaseToSub> { return f.power(2) }",
+            DiagnosticId::SpaceRelationNotProvable,
+        ),
+        (
+            "space_of_all_functions_rejected",
+            "fn bad() → signed { return MapSS.power(2).ordinal() }",
+            DiagnosticId::UnknownMethod,
+        ),
+        (
+            "ordinary_point_rejected",
+            "fn bad(point<S> p) → point<S> { return p.power(2) }",
+            DiagnosticId::UnknownMethod,
+        ),
+        (
+            "relation_point_rejected",
+            "fn bad(point<RelSS> r) → point<RelSS> { return r.power(2) }",
+            DiagnosticId::SpaceRelationNotImplemented,
+        ),
+        (
+            "product_binder_point_rejected",
+            "fn bad(point<ProdS> p) → point<ProdS> { return p.power(2) }",
+            DiagnosticId::SpaceBinderLiveUnsupported,
+        ),
+        (
+            "sum_binder_point_rejected",
+            "fn bad(point<SumS> p) → point<SumS> { return p.power(2) }",
+            DiagnosticId::SpaceBinderLiveUnsupported,
+        ),
+        (
+            "negative_constant_literal",
+            "fn bad(point<MapSS> f) → point<MapSS> { return f.power(-1) }",
+            DiagnosticId::PowerExponentNegative,
+        ),
+        (
+            "negative_constant_expr",
+            "fn bad(point<MapSS> f) → point<MapSS> { return f.power(1 - 2) }",
+            DiagnosticId::PowerExponentNegative,
+        ),
+        (
+            "float_exponent",
+            "fn bad(point<MapSS> f) → point<MapSS> { return f.power(1.5) }",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
+        ),
+        (
+            "bool_exponent",
+            "fn bad(point<MapSS> f) → point<MapSS> { return f.power(true) }",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
+        ),
+        (
+            "string_exponent",
+            "fn bad(point<MapSS> f) → point<MapSS> { return f.power(\"2\") }",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
+        ),
+        (
+            "decimal_exponent",
+            "fn bad(point<MapSS> f, d64 d) → point<MapSS> { return f.power(d) }",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
+        ),
+        (
+            "point_exponent",
+            "fn bad(point<MapSS> f, point<S> s) → point<MapSS> { return f.power(s) }",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
+        ),
+        (
+            "explicit_type_arg",
+            "fn bad(point<MapSS> f) → point<MapSS> { return f.power<bool>(2) }",
+            DiagnosticId::IntrinsicMethodTypeArgs,
+        ),
+    ] {
+        let bad = analyze_source_en(&format!("{prefix}\n{body}"));
+        expect_error_diag(&bad, expected_diag);
+        assert!(!bad.success(), "{label} must fail");
+    }
+
+    // Wrong arity on mapping power.
+    for call in ["f.power()", "f.power(1, 2)"] {
+        let bad = analyze_source_en(&format!(
+            "{prefix}\nfn bad(point<MapSS> f) → point<MapSS> {{ return {call} }}"
+        ));
+        assert!(!bad.success(), "wrong arity `{call}` must fail");
+    }
+
+    // Reserved method collision on space, free on unrelated classes.
+    let collision = analyze_source_en(
+        r#"
+space S {
+    axis unsigned i ∈ 0 ‥ 2
+    fn power() → signed ∴ 0
+}
+"#,
+    );
+    expect_error_diag(&collision, DiagnosticId::SpaceIntrinsicMethodCollision);
+    let class_ok = analyze_source_en(
+        r#"
+class Engine {
+    let signed hp
+    fn power() → signed { return self.hp }
+}
+"#,
+    );
+    assert!(class_ok.success(), "{:?}", class_ok.result.diagnostics);
+
+    // Numeric `.power(n)` dispatch and diagnostics remain unchanged.
+    let num_ok = analyze_ok_en(
+        r#"
+fn ok(signed n) → signed {
+    let float half ← 2.0
+    let float ignored ← half.power(-1.0) ⊥ 0.0
+    return (2.power(3) ⊥ 0) + (0.power(0) ⊥ 0) + (2.power(n) ⊥ 0)
+}
+"#,
+    );
+    assert!(num_ok.success(), "{:?}", num_ok.result.diagnostics);
+    let num_neg = analyze_source_en("fn bad() → signed { return 2.power(-1) }");
+    expect_error_diag(&num_neg, DiagnosticId::PowerExponentNegative);
+
+    // Latin surface uses the canonical standard math name `power` (no `potentia` alias in `locale/la/pack.toml`).
+    let la_src = r#"
+spatium S { axis u64 i ∈ 0 ‥ 3 }
+spatium AliasS = S
+spatium Endo = S → AliasS
+spatium SameSize { axis u64 j ∈ 0 ‥ 3 }
+spatium NonEndo = S → SameSize
+functio proba(punctum<Endo> f, punctum<S> seed, signatus k) → punctum<S> {
+    sit punctum<Endo> f0 ← f.power(0)
+    sit punctum<Endo> f2 ← f.power(2)
+    sit punctum<Endo> fk ← f.power(k)
+    redde fk(f2(f0(seed)))
+}
+"#;
+    let la_ok = crate::test_support::analyze_source_la(la_src);
+    assert!(
+        la_ok.success(),
+        "la endomap power failed: {:?}",
+        la_ok.result.diagnostics
+    );
+    let la_bad = crate::test_support::analyze_source_la(
+        r#"
+spatium S { axis u64 i ∈ 0 ‥ 3 }
+spatium SameSize { axis u64 j ∈ 0 ‥ 3 }
+spatium NonEndo = S → SameSize
+functio bad(punctum<NonEndo> f) → punctum<NonEndo> {
+    redde f.power(2)
+}
+"#,
+    );
+    expect_error_diag(&la_bad, DiagnosticId::SpaceRelationNotProvable);
+}
+
+#[test]
+fn imported_endomap_power_typechecks_and_rejects_unequal_domains() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, InterfaceIndexSnapshot, InterfaceLibraryIdentity,
+        InterfaceNominalKind, InterfaceNominalType, InterfaceSpaceAxisDomain,
+        InterfaceSpaceAxisValue, InterfaceSpaceDomain, InterfaceSpaceDomainAxis,
+        InterfaceSpaceExport, InterfaceSpaceMapping, InterfaceSpacePredicateExpr,
+        InterfaceSpaceRef, InterfaceTypeSnapshot,
+    };
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use std::collections::BTreeMap;
+
+    let identity = InterfaceLibraryIdentity {
+        provider: "test".to_owned(),
+        package: Some("dom".to_owned()),
+        module_path: vec!["dom".to_owned()],
+    };
+    let make_nom = |name: &str| InterfaceNominalType {
+        kind: InterfaceNominalKind::Space,
+        name: name.to_owned(),
+        identity: Some(identity.clone()),
+        kind_guessed: false,
+    };
+    let make_axis_space = |name: &str, axis_name: &str| FileExport {
+        name: name.to_owned(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: name.to_owned(),
+            params: vec![],
+            witness_kinds: vec![],
+            value_params: vec![],
+            axes: vec![],
+            methods: vec![],
+            is_derived: false,
+            domain: Some(InterfaceSpaceDomain {
+                type_param_names: vec![],
+                axes: vec![InterfaceSpaceDomainAxis {
+                    name: axis_name.to_owned(),
+                    origin: None,
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+                    domain: InterfaceSpaceAxisDomain::IntRange {
+                        start: InterfaceSpaceAxisValue::Int(0),
+                        end: InterfaceSpaceAxisValue::Int(3),
+                        inclusive: false,
+                        step: 1,
+                    },
+                    extent: InterfaceIndexSnapshot::Literal(3),
+                    requires_runtime_uniqueness_check: false,
+                }],
+                methods: vec![],
+                predicate: InterfaceSpacePredicateExpr::Value(InterfaceSpaceAxisValue::Bool(true)),
+            }),
+            mapping: None,
+            relation: None,
+            family: None,
+            binder: None,
+        }),
+    };
+    let make_mapping = |name: &str, dom: &str, cod: &str| FileExport {
+        name: name.to_owned(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: name.to_owned(),
+            params: vec![],
+            witness_kinds: vec![],
+            value_params: vec![],
+            axes: vec![],
+            methods: vec![],
+            is_derived: true,
+            domain: None,
+            mapping: Some(InterfaceSpaceMapping {
+                type_param_names: vec![],
+                domain: InterfaceSpaceRef::Named(make_nom(dom)),
+                codomain: InterfaceSpaceRef::Named(make_nom(cod)),
+                alias: None,
+            }),
+            relation: None,
+            family: None,
+            binder: None,
+        }),
+    };
+
+    let mut interface = crate::file_interface::FileInterface::new().with_identity(identity.clone());
+    interface.insert(make_axis_space("S", "i"));
+    interface.insert(make_axis_space("Other", "j"));
+    interface.insert(make_mapping("Endo", "S", "S"));
+    interface.insert(make_mapping("NonEndo", "S", "Other"));
+
+    let exports = BTreeMap::from([(
+        "dom".to_owned(),
+        BTreeMap::from([
+            ("S".to_owned(), VisibilityTier::Public),
+            ("Other".to_owned(), VisibilityTier::Public),
+            ("Endo".to_owned(), VisibilityTier::Public),
+            ("NonEndo".to_owned(), VisibilityTier::Public),
+        ]),
+    )]);
+    let interfaces = BTreeMap::from([("dom".to_owned(), interface)]);
+
+    let ok = crate::test_support::analyze_source_with_import_contract_la(
+        "importa ex \"./dom\" dom\n\n\
+         functio proba(punctum<dom.Endo> f, punctum<dom.S> s) → punctum<dom.S> {\n\
+             sit punctum<dom.Endo> f2 ← f.power(2)\n\
+             redde f2(s)\n\
+         }\n",
+        exports.clone(),
+        interfaces.clone(),
+    );
+    assert!(
+        ok.success(),
+        "imported endomap power failed: {:?}",
+        ok.result.diagnostics
+    );
+
+    let bad = crate::test_support::analyze_source_with_import_contract_la(
+        "importa ex \"./dom\" dom\n\n\
+         functio proba(punctum<dom.NonEndo> f) → punctum<dom.NonEndo> {\n\
+             redde f.power(2)\n\
+         }\n",
+        exports,
+        interfaces,
+    );
+    expect_error_diag(&bad, DiagnosticId::SpaceRelationNotProvable);
+}
