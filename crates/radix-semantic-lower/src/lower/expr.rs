@@ -4802,7 +4802,11 @@ fn via_target_takes_rounding_hint(lowerer: &Lowerer<'_>, target: &HirConversionT
     let HirConversionTarget::Type(ty) = target;
     match lowerer.types.get(*ty) {
         crate::Type::Primitive(
-            Primitive::Int | Primitive::Signed | Primitive::Float | Primitive::Decimal,
+            Primitive::Int
+            | Primitive::Signed
+            | Primitive::Unsigned
+            | Primitive::Float
+            | Primitive::Decimal,
         )
         | crate::Type::ModularWord(_)
         | crate::Type::SaturatingWord(_)
