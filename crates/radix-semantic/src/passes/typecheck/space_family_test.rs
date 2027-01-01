@@ -680,3 +680,132 @@ functio utere(punctum<Turma> t) → vacuum {
     );
     assert!(la_fixture.success(), "{:?}", la_fixture.result.diagnostics);
 }
+
+#[test]
+fn imported_partial_family_alias_rejected_as_point_domain() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceGenericParam, InterfaceLibraryIdentity,
+        InterfaceSpaceExport, InterfaceSpaceValueParam, snapshot_interface_type_with_params,
+        snapshot_space_domain_with_identity, snapshot_space_family_with_identity,
+    };
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use crate::test_support::analyze_source_with_import_contract_la;
+    use radix_hir::HirItemKind;
+    use std::collections::BTreeMap;
+
+    let identity = InterfaceLibraryIdentity {
+        provider: "test".to_owned(),
+        package: Some("fam".to_owned()),
+        module_path: vec!["fam".to_owned()],
+    };
+    let producer = super::test_support::analyze_ok_la(
+        r#"
+spatium Turma { axis insignatus id ∈ ante 2 }
+spatium Opifex<magnitudo N>(punctum<Turma> turma) { axis insignatus locus ∈ ante N }
+spatium Grex = Opifex<magnitudo 8>
+"#,
+    );
+    let mut iface = FileInterface::new().with_identity(identity.clone());
+    let types = &producer.result.types;
+    let resolver = &producer.result.resolver;
+    for item in &producer.result.hir.as_ref().unwrap().items {
+        let HirItemKind::Space(space) = &item.kind else {
+            continue;
+        };
+        let name = producer.interner.resolve(space.name).to_owned();
+        let domain = types.space_domain(item.def_id).map(|spec| {
+            snapshot_space_domain_with_identity(
+                spec,
+                types,
+                &producer.interner,
+                resolver,
+                Some(&identity),
+            )
+            .unwrap()
+        });
+        let space_param_defs: Vec<_> = space.type_params.iter().map(|p| p.def_id).collect();
+        let value_params = space
+            .value_params
+            .iter()
+            .map(|vp| InterfaceSpaceValueParam {
+                name: producer.interner.resolve(vp.name).to_owned(),
+                ty: snapshot_interface_type_with_params(
+                    vp.ty,
+                    types,
+                    &producer.interner,
+                    resolver,
+                    Some(&identity),
+                    &space_param_defs,
+                )
+                .unwrap(),
+                used: types
+                    .space_family(item.def_id)
+                    .and_then(|fam| fam.value_params.iter().find(|p| p.def_id == vp.def_id))
+                    .is_some_and(|p| p.used),
+            })
+            .collect();
+        let family = types.space_family(item.def_id).map(|spec| {
+            snapshot_space_family_with_identity(
+                spec,
+                types,
+                &producer.interner,
+                resolver,
+                Some(&identity),
+            )
+            .unwrap()
+        });
+        let params = space
+            .type_params
+            .iter()
+            .map(|tp| InterfaceGenericParam::new(producer.interner.resolve(tp.name), tp.kind))
+            .collect();
+        iface.insert(FileExport {
+            name: name.clone(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name,
+                params,
+                witness_kinds: space.witness_kinds.clone(),
+                value_params,
+                axes: vec![],
+                methods: vec![],
+                is_derived: space.derived.is_some(),
+                domain,
+                mapping: None,
+                relation: None,
+                family,
+                binder: None,
+            }),
+        });
+    }
+
+    let exports = BTreeMap::from([(
+        "g".to_owned(),
+        BTreeMap::from([
+            ("Turma".to_owned(), VisibilityTier::Public),
+            ("Opifex".to_owned(), VisibilityTier::Public),
+            ("Grex".to_owned(), VisibilityTier::Public),
+        ]),
+    )]);
+    let interfaces = BTreeMap::from([("g".to_owned(), iface)]);
+
+    for shape in [
+        "g.Grex",
+        "g.Grex × g.Turma",
+        "g.Grex → g.Turma",
+        "g.Grex { cum verum }",
+    ] {
+        let consumer = analyze_source_with_import_contract_la(
+            &format!("importa ex \"./fam\" g\nfunctio mala(punctum<{shape}> w) → vacuum {{}}\n"),
+            exports.clone(),
+            interfaces.clone(),
+        );
+        expect_error_diag(&consumer, DiagnosticId::SpaceFamilyPartial);
+    }
+
+    let applied = analyze_source_with_import_contract_la(
+        "importa ex \"./fam\" g\nfunctio bona(punctum<g.Turma> turma, punctum<g.Grex(turma)> w) → vacuum {}\n",
+        exports,
+        interfaces,
+    );
+    assert!(applied.success(), "{:?}", applied.result.diagnostics);
+}

@@ -33,22 +33,45 @@ pub(super) enum StaticValueError {
 }
 
 impl TypeChecker<'_> {
+    /// Return whether `id` denotes a local or imported unapplied space family or partial alias.
+    pub(in crate::typecheck) fn is_family_space(&self, id: DefId) -> bool {
+        let resolved = self.resolver.bare_space_def_id(id).unwrap_or(id);
+        self.family_spaces.contains(&id)
+            || self.family_spaces.contains(&resolved)
+            || self.types.space_family(resolved).is_some()
+    }
+
     /// Record families and partial aliases without manufacturing a concrete domain.
     pub(super) fn collect_family_spaces(&mut self, hir: &radix_hir::HirModule) {
-        fn partial(expr: &HirSpaceExpr, families: &FxHashSet<DefId>) -> bool {
+        fn partial(
+            expr: &HirSpaceExpr,
+            families: &FxHashSet<DefId>,
+            resolver: &Resolver,
+            types: &TypeTable,
+        ) -> bool {
             match &expr.kind {
                 HirSpaceExprKind::Named {
                     def_id: Some(id), ..
-                } => families.contains(id),
+                } => {
+                    let resolved = resolver.bare_space_def_id(*id).unwrap_or(*id);
+                    families.contains(id)
+                        || families.contains(&resolved)
+                        || types.space_family(resolved).is_some()
+                }
                 HirSpaceExprKind::Paren(inner)
                 | HirSpaceExprKind::Specialize { base: inner, .. }
-                | HirSpaceExprKind::Refine { base: inner, .. } => partial(inner, families),
+                | HirSpaceExprKind::Refine { base: inner, .. } => {
+                    partial(inner, families, resolver, types)
+                }
                 HirSpaceExprKind::Binary { left, right, .. }
                 | HirSpaceExprKind::Relation { left, right }
                 | HirSpaceExprKind::Mapping {
                     domain: left,
                     codomain: right,
-                } => partial(left, families) || partial(right, families),
+                } => {
+                    partial(left, families, resolver, types)
+                        || partial(right, families, resolver, types)
+                }
                 HirSpaceExprKind::Binder { .. } => false,
                 _ => false,
             }
@@ -66,7 +89,7 @@ impl TypeChecker<'_> {
             for item in &hir.items {
                 if let radix_hir::HirItemKind::Space(space) = &item.kind
                     && let Some(derived) = &space.derived
-                    && partial(derived, &self.family_spaces)
+                    && partial(derived, &self.family_spaces, self.resolver, self.types)
                 {
                     changed |= self.family_spaces.insert(item.def_id);
                 }
@@ -1112,7 +1135,7 @@ impl TypeChecker<'_> {
         let binder_name = *binder;
         let domain_ref = hir_space_reference(domain)?;
         self.validate_space_ref(&domain_ref, domain.span);
-        if matches!(&domain.kind, HirSpaceExprKind::Named { def_id: Some(id), .. } if self.family_spaces.contains(id))
+        if matches!(&domain.kind, HirSpaceExprKind::Named { def_id: Some(id), .. } if self.is_family_space(*id))
         {
             return None;
         }
@@ -1188,7 +1211,7 @@ impl TypeChecker<'_> {
                 Some(radix_types::SpaceBinderFiber::Nested)
             }
             _ => {
-                if matches!(&body.kind, HirSpaceExprKind::Named { def_id: Some(id), .. } if self.family_spaces.contains(id))
+                if matches!(&body.kind, HirSpaceExprKind::Named { def_id: Some(id), .. } if self.is_family_space(*id))
                 {
                     self.error_id(
                         SemanticErrorKind::TypeMismatch,
@@ -1459,11 +1482,11 @@ impl TypeChecker<'_> {
     /// Validate specialization and rectangular capacity metrics of a [`SpaceRef`] inside
     /// `Type::Point` or `Type::Field`.
     pub fn validate_space_ref(&mut self, space_ref: &SpaceRef, span: Span) {
-        fn partial(space: &SpaceRef, families: &FxHashSet<DefId>) -> bool {
+        fn partial(space: &SpaceRef, checker: &TypeChecker<'_>) -> bool {
             match space {
-                SpaceRef::Named(id) => families.contains(id),
+                SpaceRef::Named(id) => checker.is_family_space(*id),
                 SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
-                    partial(base, families)
+                    partial(base, checker)
                 }
                 SpaceRef::Apply { .. } | SpaceRef::Binder { .. } => false,
                 SpaceRef::Mapping {
@@ -1472,11 +1495,11 @@ impl TypeChecker<'_> {
                 }
                 | SpaceRef::Binary { left, right, .. }
                 | SpaceRef::Relation { left, right } => {
-                    partial(left, families) || partial(right, families)
+                    partial(left, checker) || partial(right, checker)
                 }
             }
         }
-        if partial(space_ref, &self.family_spaces) {
+        if partial(space_ref, self) {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
                 DiagnosticId::SpaceFamilyPartial,
