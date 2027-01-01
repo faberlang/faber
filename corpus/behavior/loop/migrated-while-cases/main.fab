@@ -73,13 +73,13 @@ main {
     console.out ⇇ "§\n"(back * 0.5)
 
     # Independent odd-square oracle over n in -2..=40:
-    # sum of odd integers in 1..=n equals ((max(n, 0) + 1) / 2)^2.
+    # sum of odd integers in 1..=n equals ((max(n, 0) + 1) / 2)².
     mut bool all_match ← true
 
     for range -2 … 40 let n {
         let signed clamped ← n ≺ 0 ✓ 0 ✗ n
         let signed k ← (clamped + 1) / 2
-        let signed expected ← k * k
+        let signed expected ← k²
 
         if odd_sum_up_to(n) ≢ expected {
             all_match ← false
