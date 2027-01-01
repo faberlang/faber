@@ -11,6 +11,8 @@ import from "norma:crypto"
 
 import from "norma:fault"
 
+import from "norma:fs"
+
 import from "norma:mesh"
 
 import from "norma:random"
@@ -26,6 +28,10 @@ fn nonzero_key_32() → list<b8> {
 
     assert false panic "failed to generate nonzero key"
     return empty
+}
+
+fn pubkey_32(list<b8> seed) → list<b8> {
+    return crypto.ed25519_public_key(seed) ⊥ empty
 }
 
 fn fault_kind(fault.IoFault err) → string {
@@ -44,6 +50,12 @@ fn link_pair(mesh.Node a, signed a_id, string a_addr, mesh.Node b, signed b_id, 
     return ok_a and ok_b
 }
 
+fn link_ws_pair(mesh.Node client, signed server_id, string ws_addr, mesh.Node server, signed client_id, string client_addr) → bool {
+    let bool ok_c ← client.add_link_ws(server_id, ws_addr, empty) ⊥ false
+    let bool ok_s ← server.add_link(client_id, client_addr) ⊥ false
+    return ok_c and ok_s
+}
+
 fn expect_resolve_kind(mesh.Node node, string label, string want_kind) → bool {
     do {
         let mesh.MachineIdentity ? ← node.resolve_name(label)
@@ -59,7 +71,7 @@ fn expect_disabled_errors(mesh.Node node) → bool {
     mut bool clear_denied ← false
 
     do {
-        node.set_names("edge-zero")
+        node.set_names("edge-a")
     }
     catch err {
         set_denied ← fault_kind(err) ≡ "Permission"
@@ -72,7 +84,7 @@ fn expect_disabled_errors(mesh.Node node) → bool {
         clear_denied ← fault_kind(err) ≡ "Permission"
     }
 
-    return set_denied and clear_denied and expect_resolve_kind(node, "edge-zero", "Permission")
+    return set_denied and clear_denied and expect_resolve_kind(node, "edge-a", "Permission")
 }
 
 fn expect_bad_config(mesh.Node node, mesh.NameConfig cfg) → bool {
@@ -96,11 +108,11 @@ fn check_malformed_configs(mesh.Node node, list<b8> seed, list<b8> dir_key, map<
 
     if ¬ expect_bad_config(node, empty_scope) then return false
 
-    return expect_resolve_kind(node, "edge-zero", "Permission")
+    return expect_resolve_kind(node, "edge-a", "Permission")
 }
 
 fn wait_resolved(signed handle, string label, signed want_id, string want_primary, list<string> want_aliases) arena → mesh.MachineIdentity ∪ none {
-    for exclusive 250 {
+    for exclusive 300 {
         do {
             let mesh.MachineIdentity ident ← mesh.resolve_name(handle, label)
 
@@ -112,121 +124,328 @@ fn wait_resolved(signed handle, string label, signed want_id, string want_primar
             let _ ? ← err
         }
 
-        time.sleep(15)
+        time.sleep(10)
     }
 
     return null
 }
 
 fn wait_resolve_kind(mesh.Node node, string label, string want_kind) → bool {
-    for exclusive 250 {
+    for exclusive 300 {
         if expect_resolve_kind(node, label, want_kind) then return true
 
-        time.sleep(15)
+        time.sleep(10)
     }
 
     return false
 }
 
-fn check_initial_resolution(mesh.Node n0) → bool {
-    let mesh.MachineIdentity self_p ← n0.resolve_name("edge-zero") ⊥ mesh.MachineIdentity {}
-    let mesh.MachineIdentity self_a ← n0.resolve_name("alpha") ⊥ mesh.MachineIdentity {}
+fn wait_route_present(mesh.Node node, string target) → bool {
+    for exclusive 300 {
+        let list<mesh.RouteEntry> rows ← node.routes() ⊥ empty
+
+        if rows.any(fn (mesh.RouteEntry r) capture ∴ r.route ≡ target) then return true
+
+        time.sleep(10)
+    }
+
+    return false
+}
+
+fn verify_primary_and_two_aliases(mesh.Node observer, signed want_id, string want_primary, list<string> want_aliases, string alias_query_b) → mesh.MachineIdentity ∪ none {
+    let mesh.MachineIdentity ∪ none res_p ← wait_resolved(observer.handle, want_primary, want_id, want_primary, want_aliases)
+
+    if res_p ⊨ none then return null
+
+    let mesh.MachineIdentity base ← res_p
+    let mesh.MachineIdentity res_a ← observer.resolve_name(want_aliases[0]) ⊥ mesh.MachineIdentity {}
+    let mesh.MachineIdentity res_b ← observer.resolve_name(alias_query_b) ⊥ mesh.MachineIdentity {}
+
+    if res_a.node_id ≢ want_id or res_a.incarnation ≢ base.incarnation or res_a.primary ≢ want_primary or res_a.aliases ≢ want_aliases {
+        return null
+    }
+
+    if res_b.node_id ≢ want_id or res_b.incarnation ≢ base.incarnation or res_b.primary ≢ want_primary or res_b.aliases ≢ want_aliases {
+        return null
+    }
+
+    return base
+}
+
+fn check_self_and_mixed_transport(mesh.Node na) → mesh.MachineIdentity ∪ none {
+    let mesh.MachineIdentity self_p ← na.resolve_name("edge-a") ⊥ mesh.MachineIdentity {}
+    let mesh.MachineIdentity self_a ← na.resolve_name("alpha") ⊥ mesh.MachineIdentity {}
     let list<string> want_alpha ← ["alpha"]
 
-    if self_p.node_id ≢ 0 or self_p.incarnation.is_empty() or self_p.primary ≢ "edge-zero" or self_p.aliases ≢ want_alpha {
-        return false
+    if self_p.node_id ≢ 0 or self_p.incarnation.is_empty() or self_p.primary ≢ "edge-a" or self_p.aliases ≢ want_alpha {
+        return null
     }
 
     if self_a.node_id ≢ 0 or self_a.incarnation ≢ self_p.incarnation {
+        return null
+    }
+
+    return verify_primary_and_two_aliases(na, 2, "compute-c", ["gpu-east", "render"], "RENDER.")
+}
+
+fn check_path_change_and_unreachable(mesh.Node na, mesh.Node nb, mesh.Node nc, string orig_incarnation) → bool {
+    let mesh.Node ∪ none maybe_nd ← mesh.start_node(3, "tcp://127.0.0.1:0") ⊥ null
+
+    if maybe_nd ⊨ none then return false
+
+    let mesh.Node nd ← maybe_nd
+    let bool linked_ad ← link_pair(na, 0, na.addr(), nd, 3, nd.addr())
+    let bool linked_cd ← nc.add_link(3, nd.addr()) ⊥ false
+    let bool linked_dc ← nd.add_link(2, nc.addr()) ⊥ false
+
+    if ¬ linked_ad or ¬ linked_cd or ¬ linked_dc {
+        let bool ? ← nd.stop()
         return false
     }
 
-    let mesh.MachineIdentity ∪ none w_p ← wait_resolved(n0.handle, "worker-2", 2, "worker-2", ["builder", "compile"])
+    if ¬ wait_route_present(nd, "@mesh/a:probe") or ¬ wait_route_present(nd, "@mesh/c:probe") {
+        let bool ? ← nd.stop()
+        return false
+    }
 
-    if w_p ⊨ none then return false
+    let bool dropped_ab ← na.drop_link(1) and nb.drop_link(0)
 
-    let mesh.MachineIdentity wp ← w_p
-    let mesh.MachineIdentity wa ← n0.resolve_name("builder") ⊥ mesh.MachineIdentity {}
-    let mesh.MachineIdentity wc ← n0.resolve_name("COMPILE.") ⊥ mesh.MachineIdentity {}
-    let list<string> want_worker ← ["builder", "compile"]
-    return wa.node_id ≡ 2 and wa.incarnation ≡ wp.incarnation and wc.node_id ≡ 2 and wc.incarnation ≡ wp.incarnation and wc.primary ≡ "worker-2" and wc.aliases ≡ want_worker
+    if ¬ dropped_ab then return false
+
+    let mesh.MachineIdentity ∪ none via_tcp ← verify_primary_and_two_aliases(na, 2, "compute-c", ["gpu-east", "render"], "render")
+
+    if via_tcp ⊨ none then return false
+
+    let mesh.MachineIdentity surviving ← via_tcp
+
+    if surviving.incarnation ≢ orig_incarnation then return false
+
+    let bool dropped_ad ← na.drop_link(3) and nd.drop_link(0)
+
+    if ¬ dropped_ad then return false
+
+    if ¬ wait_resolve_kind(na, "compute-c", "NotFound") or ¬ wait_resolve_kind(na, "gpu-east", "NotFound") or ¬ wait_resolve_kind(na, "render", "NotFound") {
+        let bool ? ← nd.stop()
+        return false
+    }
+
+    let bool ? ← nd.drop_link(2)
+    let bool ? ← nc.drop_link(3)
+    let bool ? ← nd.stop()
+
+    if ¬ link_ws_pair(na, 1, nb.addr(), nb, 0, na.addr()) then return false
+
+    return verify_primary_and_two_aliases(na, 2, "compute-c", ["gpu-east", "render"], "render") ⊭ none
 }
 
-fn check_replacement_conflict_and_withdrawal(mesh.Node n0, mesh.Node n2) → bool {
-    n2.set_names("worker-2b", ["runner"]) ⊥ pass
+fn check_late_join(mesh.Node nb, mesh.NameConfig cfg4, string orig_incarnation) → mesh.Node ∪ none {
+    let mesh.Node ∪ none maybe_ne ← mesh.start_node(4, "tcp://127.0.0.1:0") ⊥ null
 
-    if wait_resolved(n0.handle, "worker-2b", 2, "worker-2b", ["runner"]) ⊨ none then return false
+    if maybe_ne ⊨ none then return null
 
-    if wait_resolved(n0.handle, "runner", 2, "worker-2b", ["runner"]) ⊨ none then return false
+    let mesh.Node ne ← maybe_ne
+    ne.configure_names(cfg4) ⊥ pass
 
-    if ¬ expect_resolve_kind(n0, "worker-2", "NotFound") then return false
+    if ¬ link_ws_pair(ne, 1, nb.addr(), nb, 4, ne.addr()) {
+        let bool ? ← ne.stop()
+        return null
+    }
 
-    if ¬ expect_resolve_kind(n0, "builder", "NotFound") then return false
+    let mesh.MachineIdentity ∪ none synced_c ← verify_primary_and_two_aliases(ne, 2, "compute-c", ["gpu-east", "render"], "render")
 
-    if ¬ expect_resolve_kind(n0, "compile", "NotFound") then return false
+    if synced_c ⊨ none {
+        let bool ? ← ne.stop()
+        return null
+    }
 
-    n0.set_names("edge-zero", ["runner"]) ⊥ pass
+    let mesh.MachineIdentity ident_c ← synced_c
 
-    if ¬ wait_resolve_kind(n0, "runner", "AlreadyExists") then return false
+    if ident_c.incarnation ≢ orig_incarnation {
+        let bool ? ← ne.stop()
+        return null
+    }
 
-    let mesh.MachineIdentity ok0 ← n0.resolve_name("edge-zero") ⊥ mesh.MachineIdentity {}
-    let mesh.MachineIdentity ok2 ← n0.resolve_name("worker-2b") ⊥ mesh.MachineIdentity {}
+    if wait_resolved(ne.handle, "edge-a", 0, "edge-a", ["alpha"]) ⊨ none {
+        let bool ? ← ne.stop()
+        return null
+    }
+
+    return ne
+}
+
+fn check_isolated_meshes(mesh.Node na, mesh.Node nb, mesh.Node ne) → bool {
+    let list<b8> seed10 ← random.random_bytes(32)
+    let list<b8> seed11 ← random.random_bytes(32)
+    let list<b8> dir_key2 ← nonzero_key_32()
+    mut map<signed, list<b8>> pins2 ← empty
+    pins2[10] ← pubkey_32(seed10)
+    pins2[11] ← pubkey_32(seed11)
+    let mesh.NameConfig cfg10 ← mesh.NameConfig { scope ← "isolated-mesh", epoch ← 2, signing_key ← seed10, directory_key ← dir_key2, pins ← pins2 }
+    let mesh.NameConfig cfg11 ← mesh.NameConfig { scope ← "isolated-mesh", epoch ← 2, signing_key ← seed11, directory_key ← dir_key2, pins ← pins2 }
+
+    let mesh.Node ∪ none maybe_m10 ← mesh.start_node(10, "tcp://127.0.0.1:0") ⊥ null
+    let mesh.Node ∪ none maybe_m11 ← mesh.start_node(11, "tcp://127.0.0.1:0") ⊥ null
+
+    if maybe_m10 ⊨ none or maybe_m11 ⊨ none {
+        return false
+    }
+
+    let mesh.Node m10 ← maybe_m10
+    let mesh.Node m11 ← maybe_m11
+    m10.configure_names(cfg10) ⊥ pass
+    m11.configure_names(cfg11) ⊥ pass
+    m11.set_names("compute-c", ["gpu-east", "render"]) ⊥ pass
+
+    let bool linked ← link_pair(m10, 10, m10.addr(), m11, 11, m11.addr()) and link_ws_pair(m10, 1, nb.addr(), nb, 10, m10.addr())
+
+    if ¬ linked {
+        let bool ? ← m10.stop()
+        let bool ? ← m11.stop()
+        return false
+    }
+
+    let bool m2_ok ← verify_primary_and_two_aliases(m10, 11, "compute-c", ["gpu-east", "render"], "render") ⊭ none
+    let bool m1_a_ok ← verify_primary_and_two_aliases(na, 2, "compute-c", ["gpu-east", "render"], "render") ⊭ none
+    let bool m1_e_ok ← verify_primary_and_two_aliases(ne, 2, "compute-c", ["gpu-east", "render"], "render") ⊭ none
+    let bool m2_no_a ← expect_resolve_kind(m10, "edge-a", "NotFound")
+
+    let bool ? ← m10.drop_link(1)
+    let bool ? ← nb.drop_link(10)
+    let bool ? ← m10.stop()
+    let bool ? ← m11.stop()
+    return m2_ok and m1_a_ok and m1_e_ok and m2_no_a
+}
+
+fn check_rename_and_conflict(mesh.Node na, mesh.Node nc, mesh.Node ne) → bool {
+    nc.set_names("compute-c2", ["gpu-west", "bake"]) ⊥ pass
+
+    if verify_primary_and_two_aliases(na, 2, "compute-c2", ["bake", "gpu-west"], "GPU-WEST.") ⊨ none then return false
+
+    if verify_primary_and_two_aliases(ne, 2, "compute-c2", ["bake", "gpu-west"], "bake") ⊨ none then return false
+
+    if ¬ expect_resolve_kind(na, "compute-c", "NotFound") or ¬ expect_resolve_kind(na, "gpu-east", "NotFound") or ¬ expect_resolve_kind(na, "render", "NotFound") {
+        return false
+    }
+
+    na.set_names("edge-a", ["bake"]) ⊥ pass
+
+    if ¬ wait_resolve_kind(na, "bake", "AlreadyExists") or ¬ wait_resolve_kind(ne, "bake", "AlreadyExists") {
+        return false
+    }
+
+    let mesh.MachineIdentity ok0 ← na.resolve_name("edge-a") ⊥ mesh.MachineIdentity {}
+    let mesh.MachineIdentity ok2 ← na.resolve_name("compute-c2") ⊥ mesh.MachineIdentity {}
 
     if ok0.node_id ≢ 0 or ok2.node_id ≢ 2 {
         return false
     }
 
-    if ¬ expect_resolve_kind(n0, "bad.local", "InvalidArgument") or ¬ expect_resolve_kind(n0, "", "InvalidArgument") {
+    if ¬ expect_resolve_kind(na, "bad.local", "InvalidArgument") or ¬ expect_resolve_kind(na, "", "InvalidArgument") {
         return false
     }
 
-    let bool first_clear ← mesh.clear_names(n2.handle) ⊥ false
-    let bool second_clear ← n2.clear_names() ⊥ true
+    let bool first_clear ← mesh.clear_names(nc.handle) ⊥ false
+    let bool second_clear ← nc.clear_names() ⊥ true
 
     if ¬ first_clear or second_clear {
         return false
     }
 
-    if ¬ wait_resolve_kind(n0, "worker-2b", "NotFound") then return false
+    if ¬ wait_resolve_kind(na, "compute-c2", "NotFound") or ¬ wait_resolve_kind(na, "gpu-west", "NotFound") {
+        return false
+    }
 
-    return wait_resolved(n0.handle, "runner", 0, "edge-zero", ["runner"]) ⊭ none
+    return wait_resolved(na.handle, "bake", 0, "edge-a", ["bake"]) ⊭ none and wait_resolved(ne.handle, "bake", 0, "edge-a", ["bake"]) ⊭ none
+}
+
+fn check_restart(mesh.Node na, mesh.Node nb, mesh.Node nc, string unix_c2, mesh.NameConfig cfg2, string orig_incarnation) → mesh.Node ∪ none {
+    if ¬ nc.stop() then return null
+
+    let bool ? ← nb.drop_link(2)
+    let mesh.Node ∪ none maybe_nc2 ← mesh.start_node(2, unix_c2, empty, null, empty, true) ⊥ null
+
+    if maybe_nc2 ⊨ none then return null
+
+    let mesh.Node nc2 ← maybe_nc2
+    nc2.configure_names(cfg2) ⊥ pass
+    nc2.set_names("compute-c-reborn", ["gpu-v2", "render-v2"]) ⊥ pass
+
+    if ¬ (nb.add_link(2, unix_c2) ⊥ false) {
+        let bool ? ← nc2.stop()
+        return null
+    }
+
+    let mesh.MachineIdentity ∪ none reborn ← verify_primary_and_two_aliases(na, 2, "compute-c-reborn", ["gpu-v2", "render-v2"], "render-v2")
+
+    if reborn ⊨ none {
+        let bool ? ← nc2.stop()
+        return null
+    }
+
+    let mesh.MachineIdentity ident ← reborn
+
+    if ident.incarnation ≡ orig_incarnation {
+        let bool ? ← nc2.stop()
+        return null
+    }
+
+    return nc2
 }
 
 main {
+    let string dir ← fs.create_temp_dir("", "fmesh-names-")
+    let string unix_c ← "unix://" + fs.join([dir, "c.sock"])
+    let string unix_c2 ← "unix://" + fs.join([dir, "c2.sock"])
     let list<b8> seed0 ← random.random_bytes(32)
     let list<b8> seed2 ← random.random_bytes(32)
-    let list<b8> pk0 ← crypto.ed25519_public_key(seed0) ⊥ empty
-    let list<b8> pk2 ← crypto.ed25519_public_key(seed2) ⊥ empty
+    let list<b8> seed4 ← random.random_bytes(32)
     let list<b8> dir_key ← nonzero_key_32()
     mut map<signed, list<b8>> pins ← empty
-    pins[0] ← pk0
-    pins[2] ← pk2
+    pins[0] ← pubkey_32(seed0)
+    pins[2] ← pubkey_32(seed2)
+    pins[4] ← pubkey_32(seed4)
 
-    let mesh.Node n0 ← mesh.start_node(0, "tcp://127.0.0.1:0")
-    let mesh.Node n1 ← mesh.start_node(1, "tcp://127.0.0.1:0")
-    let mesh.Node n2 ← mesh.start_node(2, "tcp://127.0.0.1:0")
-    assert link_pair(n0, 0, n0.addr(), n1, 1, n1.addr())
-    assert link_pair(n1, 1, n1.addr(), n2, 2, n2.addr())
+    let mesh.Node na ← mesh.start_node(0, "tcp://127.0.0.1:0", ["@mesh/a:probe"])
+    let mesh.Node nb ← mesh.start_node(1, "ws://127.0.0.1:0/v0/mesh")
+    let mesh.Node nc ← mesh.start_node(2, unix_c, ["@mesh/c:probe"], null, empty, true)
+    assert link_ws_pair(na, 1, nb.addr(), nb, 0, na.addr())
+    assert nb.add_link(2, unix_c)
 
-    assert expect_disabled_errors(n0)
-    assert check_malformed_configs(n0, seed0, dir_key, pins)
+    assert expect_disabled_errors(na)
+    assert check_malformed_configs(na, seed0, dir_key, pins)
 
     let mesh.NameConfig cfg0 ← mesh.NameConfig { scope ← "corp-mesh", epoch ← 1, signing_key ← seed0, directory_key ← dir_key, pins ← pins }
     let mesh.NameConfig cfg2 ← mesh.NameConfig { scope ← "corp-mesh", epoch ← 1, signing_key ← seed2, directory_key ← dir_key, pins ← pins }
-    n0.configure_names(cfg0)
-    mesh.configure_names(n2.handle, cfg2)
-    n0.set_names("edge-zero", ["alpha"])
-    mesh.set_names(n2.handle, "worker-2", ["builder", "compile"])
+    let mesh.NameConfig cfg4 ← mesh.NameConfig { scope ← "corp-mesh", epoch ← 1, signing_key ← seed4, directory_key ← dir_key, pins ← pins }
+    na.configure_names(cfg0)
+    mesh.configure_names(nc.handle, cfg2)
+    na.set_names("edge-a", ["alpha"])
+    mesh.set_names(nc.handle, "compute-c", ["gpu-east", "render"])
 
-    assert check_initial_resolution(n0)
-    assert check_replacement_conflict_and_withdrawal(n0, n2)
+    let mesh.MachineIdentity ∪ none initial ← check_self_and_mixed_transport(na)
+    assert initial ⊭ none
+    let mesh.MachineIdentity ident_c ← initial
 
-    n0.configure_names(null)
-    assert expect_resolve_kind(n0, "edge-zero", "Permission")
+    assert check_path_change_and_unreachable(na, nb, nc, ident_c.incarnation)
+    let mesh.Node ∪ none maybe_ne ← check_late_join(nb, cfg4, ident_c.incarnation)
+    assert maybe_ne ⊭ none
+    let mesh.Node ne ← maybe_ne
 
-    assert n0.stop()
-    assert n1.stop()
-    assert n2.stop()
+    assert check_isolated_meshes(na, nb, ne)
+    assert check_rename_and_conflict(na, nc, ne)
+
+    let mesh.Node ∪ none maybe_nc2 ← check_restart(na, nb, nc, unix_c2, cfg2, ident_c.incarnation)
+    assert maybe_nc2 ⊭ none
+    let mesh.Node nc2 ← maybe_nc2
+
+    na.configure_names(null)
+    assert expect_resolve_kind(na, "edge-a", "Permission")
+
+    assert na.stop()
+    assert nb.stop()
+    assert nc2.stop()
+    assert ne.stop()
+    let void ? ← fs.remove_tree(dir) ⊥ pass
     console.out ⇇ "§\n"("mesh-machine-names-ok")
 }
 
