@@ -304,6 +304,7 @@ fn rational_conversions_and_explicit_rounding() {
         "functio f(rationalis r) → f64 { redde r ↦ f64 via ceil }",
         "functio f(rationalis r) → f64 { redde r ↦ f64 via trunc }",
         "functio f(rationalis r) → i64 { redde r ↦ i64 via floor ⊥ 0 }",
+        "functio f(rationalis r) → insignatus { redde r ↦ insignatus via trunc ⊥ 0 }",
         "functio f(rationalis r) → i32 ⇥ textus { redde r ↦ i32 via half_even }",
         "functio f(rationalis r) → d64 { redde r ↦ d64 via half_even ⊥ 0 }",
         "functio f(rationalis r) → modulus<u64> { redde r ↦ modulus<u64> via trunc }",
