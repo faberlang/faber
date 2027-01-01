@@ -5,6 +5,10 @@ use super::names::auth::NameTrustConfig;
 use super::names::publish::NamePublishError;
 use super::names::resolve::ResolveError;
 use super::node::{InboundLimits, spawn_node_instance_with_options};
+use super::ssh::{
+    DEFAULT_CONNECT_TIMEOUT_SECS, SshDialProfile, SshIngressError, SshPeerTarget, SshPolicyError,
+    SshSupervisorError,
+};
 use super::types::{MeshReadinessFilter, MeshWait, NodeCmd, NodeHandle, OpenNamedError};
 use crate::channel::codec::{
     arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
@@ -21,6 +25,7 @@ use faber_channel_wire::Value;
 use faber_channel_wire::routing::{MAX_LSA_ENDPOINTS, valid_mesh_endpoint};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +100,61 @@ fn lookup_node(route: &'static str, handle_id: i64) -> Result<Arc<NodeHandle>, L
     guard.nodes.get(&handle_id).cloned().ok_or_else(|| {
         LeafError::unavailable(route, format!("unknown mesh node handle {handle_id}"))
     })
+}
+
+fn lookup_unhosted_node(route: &'static str, handle_id: i64) -> Result<Arc<NodeHandle>, LeafError> {
+    let guard = match registry().lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if guard.hosted_nodes.contains(&handle_id) {
+        return Err(LeafError::unavailable(
+            route,
+            format!("unknown mesh node handle {handle_id}"),
+        ));
+    }
+    guard.nodes.get(&handle_id).cloned().ok_or_else(|| {
+        LeafError::unavailable(route, format!("unknown mesh node handle {handle_id}"))
+    })
+}
+
+#[cfg(test)]
+pub(super) fn start_node_with_ssh_test_config(
+    node_id: u16,
+    raw_endpoint: &str,
+    routes: Vec<String>,
+    accept_peers: bool,
+    ssh_test_config: super::ssh::client::TestSupervisorConfig,
+) -> Result<i64, LeafError> {
+    const R: &str = "mesh:start_node";
+    let target = resolve_bind_endpoint(raw_endpoint).map_err(|err| {
+        if err.kind() == io::ErrorKind::InvalidInput {
+            LeafError::invalid_argument(R, err.to_string())
+        } else {
+            LeafError::from_io(R, raw_endpoint, &err)
+        }
+    })?;
+    let handle = super::node::spawn_node_instance_with_ssh_test_config(
+        node_id,
+        target,
+        routes,
+        accept_peers,
+        ssh_test_config,
+    )
+    .map_err(|err| LeafError::from_io(R, raw_endpoint, &err))?;
+    let mut guard = match registry().lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if guard.nodes.len() == guard.hosted_nodes.len()
+        && guard.default_policy == DefaultNodePolicy::Cleared
+    {
+        guard.default_policy = DefaultNodePolicy::AutoSingle;
+    }
+    let handle_id = guard.next_id;
+    guard.next_id = guard.next_id.saturating_add(1);
+    guard.nodes.insert(handle_id, handle);
+    Ok(handle_id)
 }
 
 #[cfg(test)]
@@ -304,6 +364,8 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "mesh:addr" => serve_addr(&args),
         "mesh:set_default_node" => serve_set_default_node(&args),
         "mesh:add_link" => serve_add_link(&args),
+        "mesh:add_link_ssh" => serve_add_link_ssh(&args),
+        "mesh:accept_link_ssh" => serve_accept_link_ssh(&args),
         "mesh:drop_link" => serve_drop_link(&args),
         "mesh:set_endpoints" => serve_set_endpoints(&args),
         "mesh:endpoints" => serve_endpoints(&args),
@@ -551,6 +613,219 @@ fn serve_add_link(args: &[Arg]) -> Result<Reply, LeafError> {
     match rx.recv() {
         Ok(Ok(ok)) => Ok(Reply::Bool(ok)),
         Ok(Err(msg)) => Err(io_err(R, msg)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
+}
+
+fn parse_ssh_dial_config(
+    route: &'static str,
+    raw_endpoint: &str,
+    config_arg: &Arg,
+) -> Result<SshDialProfile, LeafError> {
+    let Arg::Map(entries) = config_arg else {
+        return Err(LeafError::invalid_argument(
+            route,
+            "ssh config must be a map",
+        ));
+    };
+    let mut user: Option<&str> = None;
+    let mut identity_file: Option<&str> = None;
+    let mut known_hosts_file: Option<&str> = None;
+    let mut connect_timeout_secs: Option<Option<u16>> = None;
+
+    for (key, val) in entries {
+        match key.as_str() {
+            "user" => {
+                if user.is_some() {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "duplicate user in ssh config",
+                    ));
+                }
+                let Arg::Str(s) = val else {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "ssh config user must be string",
+                    ));
+                };
+                user = Some(s.as_str());
+            }
+            "identity_file" => {
+                if identity_file.is_some() {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "duplicate identity_file in ssh config",
+                    ));
+                }
+                let Arg::Str(s) = val else {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "ssh config identity_file must be string",
+                    ));
+                };
+                identity_file = Some(s.as_str());
+            }
+            "known_hosts_file" => {
+                if known_hosts_file.is_some() {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "duplicate known_hosts_file in ssh config",
+                    ));
+                }
+                let Arg::Str(s) = val else {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "ssh config known_hosts_file must be string",
+                    ));
+                };
+                known_hosts_file = Some(s.as_str());
+            }
+            "connect_timeout_secs" => {
+                if connect_timeout_secs.is_some() {
+                    return Err(LeafError::invalid_argument(
+                        route,
+                        "duplicate connect_timeout_secs in ssh config",
+                    ));
+                }
+                match val {
+                    Arg::Nil => connect_timeout_secs = Some(None),
+                    Arg::Int(v) => {
+                        let secs = u16::try_from(*v).map_err(|_| {
+                            LeafError::invalid_argument(
+                                route,
+                                "ssh connect timeout must be between 1 and 60 seconds",
+                            )
+                        })?;
+                        connect_timeout_secs = Some(Some(secs));
+                    }
+                    _ => {
+                        return Err(LeafError::invalid_argument(
+                            route,
+                            "ssh config connect_timeout_secs must be int or nil",
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return Err(LeafError::invalid_argument(
+                    route,
+                    "unexpected field in ssh config",
+                ));
+            }
+        }
+    }
+
+    let user =
+        user.ok_or_else(|| LeafError::invalid_argument(route, "missing user in ssh config"))?;
+    let identity_file = identity_file
+        .ok_or_else(|| LeafError::invalid_argument(route, "missing identity_file in ssh config"))?;
+    let known_hosts_file = known_hosts_file.ok_or_else(|| {
+        LeafError::invalid_argument(route, "missing known_hosts_file in ssh config")
+    })?;
+
+    let profile = SshDialProfile::new(raw_endpoint, user, identity_file, known_hosts_file)
+        .map_err(|err| LeafError::invalid_argument(route, err.to_string()))?;
+    let timeout = connect_timeout_secs
+        .flatten()
+        .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS);
+    profile
+        .with_connect_timeout_secs(timeout)
+        .map_err(|err| LeafError::invalid_argument(route, err.to_string()))
+}
+
+fn map_ssh_cmd_error(route: &'static str, msg: &str) -> LeafError {
+    let (kind, text): (LeafErrorKind, String) = if msg == SshPolicyError::SelfPeer.to_string()
+        || msg == SshPolicyError::InvalidSocketPath.to_string()
+        || msg == SshIngressError::InvalidSocketPath.to_string()
+    {
+        (LeafErrorKind::InvalidArgument, msg.to_owned())
+    } else if msg == SshPolicyError::RoleConflict.to_string()
+        || msg == SshIngressError::PathAlreadyExists.to_string()
+    {
+        (LeafErrorKind::AlreadyExists, msg.to_owned())
+    } else if msg == SshIngressError::PathAlreadyBound.to_string() {
+        (LeafErrorKind::AddrInUse, msg.to_owned())
+    } else if msg == SshIngressError::ParentMissing.to_string() {
+        (LeafErrorKind::NotFound, msg.to_owned())
+    } else if msg == SshIngressError::ParentNotDirectory.to_string() {
+        (LeafErrorKind::NotADirectory, msg.to_owned())
+    } else if msg == SshIngressError::ParentWrongOwner.to_string()
+        || msg == SshIngressError::ParentUnsafePermissions.to_string()
+        || msg == SshIngressError::PermissionFailed.to_string()
+    {
+        (LeafErrorKind::Permission, msg.to_owned())
+    } else if msg == SshIngressError::TokenExhausted.to_string()
+        || msg == SshSupervisorError::QueueFull.to_string()
+        || msg == SshSupervisorError::Closed.to_string()
+        || msg == SshSupervisorError::InitFailed.to_string()
+    {
+        (LeafErrorKind::Unavailable, msg.to_owned())
+    } else if msg == SshIngressError::MetadataFailed.to_string()
+        || msg == SshIngressError::BindFailed.to_string()
+        || msg == "failed to allocate ssh dial attempt"
+        || msg == "ssh dial generation mismatch"
+        || msg == "failed to register ssh ingress listener with reactor"
+    {
+        (LeafErrorKind::Io, msg.to_owned())
+    } else {
+        (LeafErrorKind::Io, "ssh link operation failed".to_owned())
+    };
+    LeafError::with_kind_and_path(kind, route, "", text)
+}
+
+fn serve_add_link_ssh(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:add_link_ssh";
+    if args.len() != 4 {
+        return Err(LeafError::invalid_argument(
+            R,
+            "mesh:add_link_ssh requires exactly 4 arguments",
+        ));
+    }
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let peer_id = arg_u16(R, args, 1, "peer_id")?;
+    let raw_endpoint = arg_str(R, args, 2, "endpoint")?;
+    let profile = parse_ssh_dial_config(R, raw_endpoint, &args[3])?;
+    let node = lookup_unhosted_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::AddLinkSsh {
+        peer_id,
+        profile,
+        tx,
+    }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(ok)) => Ok(Reply::Bool(ok)),
+        Ok(Err(msg)) => Err(map_ssh_cmd_error(R, &msg)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
+}
+
+fn serve_accept_link_ssh(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:accept_link_ssh";
+    if args.len() != 3 {
+        return Err(LeafError::invalid_argument(
+            R,
+            "mesh:accept_link_ssh requires exactly 3 arguments",
+        ));
+    }
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let peer_id = arg_u16(R, args, 1, "peer_id")?;
+    let raw_socket_path = arg_str(R, args, 2, "socket_path")?;
+    let socket_path = SshPeerTarget::validate_ingress_socket_path(Path::new(raw_socket_path))
+        .map_err(|err| LeafError::invalid_argument(R, err.to_string()))?;
+    let node = lookup_unhosted_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::AcceptLinkSsh {
+        peer_id,
+        socket_path,
+        tx,
+    }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(ok)) => Ok(Reply::Bool(ok)),
+        Ok(Err(msg)) => Err(map_ssh_cmd_error(R, &msg)),
         Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
     }
 }

@@ -37,3 +37,6 @@ pub use profile::{
 #[cfg(test)]
 #[path = "dial_test.rs"]
 mod dial_tests;
+#[cfg(test)]
+#[path = "dispatch_test.rs"]
+mod dispatch_tests;

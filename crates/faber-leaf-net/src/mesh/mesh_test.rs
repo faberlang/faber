@@ -1088,6 +1088,8 @@ fn stop_node_leaves_zero_residual_fds_immediately() {
 fn mesh_route_catalog_matches_faber_leaf_routes() {
     assert_eq!(super::ROUTES, faber_leaf_routes::MESH_ROUTES);
     for op in [
+        "add_link_ssh",
+        "accept_link_ssh",
         "configure_names",
         "set_names",
         "clear_names",
