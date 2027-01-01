@@ -11,12 +11,14 @@ main {
 
     mut tensor<u64, [1]> words ← empty
     mut tensor<u64, [1]> control ← empty
+
     for exclusive 64 let shift {
         let b64 bit ← (1 ∷ u64 ↦ b64) ⇐ shift
         words[[0]] ↤ (words[[0]] ↦ b64) ∨ bit
         let u64 ctrl_bit ← 1 ∷ u64 ⇐ shift
         control[[0]] ← control[[0]] ∨ ctrl_bit
     }
+
     assert words[[0]] ⇒ 1 ≡ 9223372036854775807 ∷ u64
     assert words[[0]] ∧ 1 ≡ 1 ∷ u64
     assert words[[0]] ≡ control[[0]]
