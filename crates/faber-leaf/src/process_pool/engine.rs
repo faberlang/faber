@@ -179,6 +179,7 @@ pub(super) struct EventQueue {
     items: VecDeque<(Reply, usize)>,
     queued_bytes: usize,
     readiness: ReadinessHub<()>,
+    generation: u64,
 }
 
 impl EventQueue {
@@ -187,7 +188,12 @@ impl EventQueue {
             items: VecDeque::new(),
             queued_bytes: 0,
             readiness: ReadinessHub::new(),
+            generation: 0,
         }
+    }
+
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub(super) fn can_accept_stream(&self) -> bool {
@@ -255,6 +261,7 @@ impl EventQueue {
     /// while stale leases from the prior epoch are rejected by `hub_id`.
     /// Flush `batch` strictly after unlocking.
     pub(super) fn close_and_reset_readiness(&mut self, batch: &mut WakeBatch) -> usize {
+        self.generation = self.generation.wrapping_add(1);
         let mut old_hub = std::mem::replace(&mut self.readiness, ReadinessHub::new());
         old_hub.close(batch)
     }

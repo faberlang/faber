@@ -131,6 +131,17 @@ pub fn reset_script_path() {
     *lock_script_path() = ScriptPathSlot::Uninstalled;
 }
 
+/// A wait attachment scoped to the current supervised process pool generation.
+pub use crate::process_pool::PoolWait;
+
+/// Bind a wait to the current supervised process pool generation.
+///
+/// # Errors
+/// Returns an error if the pool cannot be initialized on this host.
+pub fn bind_pool_wait() -> Result<PoolWait, LeafError> {
+    crate::process_pool::bind_pool_wait()
+}
+
 /// Subscribe to readiness notifications for the supervised process pool event queue.
 ///
 /// Registers `target` against the process-wide supervised child pool without moving child

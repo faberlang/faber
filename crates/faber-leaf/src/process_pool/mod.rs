@@ -89,9 +89,10 @@ mod unix_client {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
             };
+            let generation = guard.generation();
             if guard.is_empty() && timeout_ms != 0 {
                 if timeout_ms < 0 {
-                    while guard.is_empty() {
+                    while guard.is_empty() && guard.generation() == generation {
                         guard = match cvar.wait(guard) {
                             Ok(g) => g,
                             Err(poisoned) => poisoned.into_inner(),
@@ -99,7 +100,7 @@ mod unix_client {
                     }
                 } else if let Ok(ms) = u64::try_from(timeout_ms) {
                     let deadline = Instant::now() + Duration::from_millis(ms);
-                    while guard.is_empty() {
+                    while guard.is_empty() && guard.generation() == generation {
                         let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
                             break;
                         };
@@ -117,9 +118,71 @@ mod unix_client {
                     }
                 }
             }
-            guard.pop_batch(max_batch)
+            if guard.generation() == generation {
+                guard.pop_batch(max_batch)
+            } else {
+                Vec::new()
+            }
         }
     }
+
+    /// A handle bound to one pool queue generation.
+    #[derive(Clone)]
+    pub struct PoolWait {
+        events: Arc<(Mutex<EventQueue>, Condvar)>,
+        generation: u64,
+    }
+
+    impl PoolWait {
+        /// Drain events only while the attached generation remains live.
+        pub fn drain(&self, max_events: usize) -> Result<Vec<Reply>, LeafError> {
+            let mut queue = self.events.0.lock().unwrap_or_else(|e| e.into_inner());
+            Ok(if queue.generation() == self.generation {
+                queue.pop_batch(max_events)
+            } else {
+                Vec::new()
+            })
+        }
+
+        /// Subscribe to this generation's readiness.
+        pub fn subscribe(&self, mode: SubscriptionMode, target: WakeTarget) -> RegisterStatus {
+            let mut queue = self.events.0.lock().unwrap_or_else(|e| e.into_inner());
+            if queue.generation() == self.generation {
+                queue.subscribe(mode, target)
+            } else {
+                RegisterStatus::Closed
+            }
+        }
+
+        /// Rearm a subscription belonging to this generation.
+        pub fn rearm(&self, lease: SubscriptionLease) -> RearmStatus {
+            let mut queue = self.events.0.lock().unwrap_or_else(|e| e.into_inner());
+            if queue.generation() == self.generation {
+                queue.rearm(lease)
+            } else {
+                RearmStatus::Closed
+            }
+        }
+
+        /// Cancel a subscription belonging to this generation.
+        pub fn cancel(&self, lease: SubscriptionLease) -> bool {
+            let mut queue = self.events.0.lock().unwrap_or_else(|e| e.into_inner());
+            queue.generation() == self.generation && queue.cancel(lease)
+        }
+    }
+
+    pub(super) fn bind_pool_wait() -> Result<PoolWait, LeafError> {
+        let pool = client(READINESS_ROUTE)?;
+        let queue = pool.events.0.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(PoolWait {
+            events: Arc::clone(&pool.events),
+            generation: queue.generation(),
+        })
+    }
+
+    #[cfg(test)]
+    #[path = "attachment_test.rs"]
+    mod attachment_tests;
 
     fn not_found(route: &'static str, msg: String) -> LeafError {
         LeafError::from_io(
@@ -637,4 +700,48 @@ pub(crate) fn cancel_readiness(_lease: SubscriptionLease) -> Result<bool, LeafEr
 #[cfg(all(test, unix))]
 pub(super) fn readiness_stats() -> Option<crate::readiness::HubStats> {
     unix_client::readiness_stats()
+}
+
+#[cfg(unix)]
+pub use unix_client::PoolWait;
+
+#[cfg(unix)]
+pub(crate) fn bind_pool_wait() -> Result<PoolWait, LeafError> {
+    unix_client::bind_pool_wait()
+}
+
+/// A process pool wait attachment on unsupported platforms.
+#[cfg(not(unix))]
+#[derive(Clone)]
+pub struct PoolWait;
+
+#[cfg(not(unix))]
+impl PoolWait {
+    /// Drain events from the attachment.
+    pub fn drain(&self, _max_events: usize) -> Result<Vec<Reply>, LeafError> {
+        Err(LeafError::unavailable(
+            "processus:pool_next_events",
+            "non-blocking process pool requires Unix",
+        ))
+    }
+    /// Subscribe to readiness.
+    pub fn subscribe(&self, _mode: SubscriptionMode, _target: WakeTarget) -> RegisterStatus {
+        RegisterStatus::Closed
+    }
+    /// Rearm a subscription.
+    pub fn rearm(&self, _lease: SubscriptionLease) -> RearmStatus {
+        RearmStatus::Closed
+    }
+    /// Cancel a subscription.
+    pub fn cancel(&self, _lease: SubscriptionLease) -> bool {
+        false
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn bind_pool_wait() -> Result<PoolWait, LeafError> {
+    Err(LeafError::unavailable(
+        "processus:pool_next_events",
+        "non-blocking process pool requires Unix",
+    ))
 }

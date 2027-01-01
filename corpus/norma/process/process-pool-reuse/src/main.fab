@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:process"
+
+fn exit_code(string target) → signed {
+    mut signed rounds ← 0
+    for ∞ while rounds ≺ 100 {
+        rounds ↑
+        let list<process.PoolEvent> events ← process.pool_next_events(50, 64)
+        for from events let event {
+            assert event.id ≢ "discarded"
+            if event.id ≡ target and event.stream ≡ "exit" {
+                return event.exit_code
+            }
+        }
+    }
+    return -1
+}
+
+fn await_discarded_exit() → bool {
+    mut signed rounds ← 0
+    for ∞ while rounds ≺ 10000 {
+        rounds ↑
+        let list<process.PoolSummary> children ← process.pool_list() ⊥ empty
+        for from children let child {
+            if child.id ≡ "discarded" and child.state ≡ "exited" {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+main {
+    let process.PoolSummary first ← process.pool_spawn("first", ["/bin/sh", "-c", "exit 7"], process.PoolSpawnOptions {})
+    assert first.pid ≻ 0
+    assert exit_code("first") ≡ 7
+    let process.PoolSummary discarded ← process.pool_spawn("discarded", ["/bin/sh", "-c", "exit 8"], process.PoolSpawnOptions {})
+    assert discarded.pid ≻ 0
+    assert await_discarded_exit()
+    process.pool_shutdown(true)
+    let process.PoolSummary second ← process.pool_spawn("second", ["/bin/sh", "-c", "exit 9"], process.PoolSpawnOptions {})
+    assert second.pid ≻ 0
+    assert exit_code("second") ≡ 9
+    process.pool_shutdown(true)
+    console.out ⇇ "§\n"("process-pool-reuse-ok")
+}
+
++++ text stdout
+process-pool-reuse-ok
