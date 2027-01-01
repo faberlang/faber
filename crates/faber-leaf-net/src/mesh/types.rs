@@ -357,7 +357,7 @@ impl NodeEventQueue {
         target: WakeTarget,
     ) -> RegisterStatus {
         let ready = self.is_ready(filter);
-        match filter {
+        let status = match filter {
             MeshReadinessFilter::ServerOnly => {
                 self.server_readiness
                     .register_and_recheck((), mode, target, ready)
@@ -366,7 +366,8 @@ impl NodeEventQueue {
                 self.general_readiness
                     .register_and_recheck((), mode, target, ready)
             }
-        }
+        };
+        status
     }
 
     pub(super) fn rearm_readiness(
@@ -389,11 +390,12 @@ impl NodeEventQueue {
     }
 
     pub(super) fn cancel_readiness(&mut self, lease: SubscriptionLease) -> bool {
-        if self.server_readiness.is_live(lease) {
+        let cancelled = if self.server_readiness.is_live(lease) {
             self.server_readiness.cancel(lease)
         } else {
             self.general_readiness.cancel(lease)
-        }
+        };
+        cancelled
     }
 
     pub(super) fn drain(
@@ -403,7 +405,7 @@ impl NodeEventQueue {
     ) -> Vec<QueuedNodeEvent> {
         let mut matched = Vec::new();
         let mut skipped = Vec::new();
-        while matched.len() < limit && self.is_ready(filter) {
+        while matched.len() < limit && self.has_matching_data(filter) {
             let Some(event) = self.pop_front() else { break };
             if filter == MeshReadinessFilter::General || is_server_event(&event.value) {
                 matched.push(event);
@@ -670,9 +672,13 @@ impl MeshWait {
             })
             .collect::<Vec<_>>();
         if !credits.is_empty() {
-            let _ = self
+            match self
                 .cmd_sender
-                .send(NodeCmd::GrantCredit { grants: credits });
+                .send(NodeCmd::GrantCredit { grants: credits })
+            {
+                crate::reactor_wake::SendStatus::Accepted(_) => {}
+                crate::reactor_wake::SendStatus::Closed => {}
+            }
         }
         if replies.is_empty()
             && let Some(message) = failure

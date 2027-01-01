@@ -57,7 +57,7 @@ mod tests;
 #[cfg(test)]
 #[path = "mesh_transport_test.rs"]
 mod transport_tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "mesh_worker_terminal_test.rs"]
 mod worker_terminal_tests;
 
