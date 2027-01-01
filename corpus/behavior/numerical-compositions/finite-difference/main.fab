@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+summary = "Apply two time steps of a clamped five-point heat stencil."
+
++++ faber
+import from "faber:console"
+
+# One heat step averages the four neighbors, with clamp at each edge.
+# Two unequal corner impulses exercise every edge on a non-square grid.
+@ public
+kernel diffuse(tensor<f32, [3, 4]> src, mut tensor<f32, [3, 4]> dst) → void {
+    let tensor<f32, [3, 4]> up ← src.shift([-1, 0]).edge<via clamp>()
+    let tensor<f32, [3, 4]> down ← src.shift([1, 0]).edge<via clamp>()
+    let tensor<f32, [3, 4]> left ← src.shift([0, -1]).edge<via clamp>()
+    let tensor<f32, [3, 4]> right ← src.shift([0, 1]).edge<via clamp>()
+    dst ⇇ (up + down + left + right) * 0.25
+}
+
+main {
+    let tensor<f32, [3, 4]> initial ↤ [16.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 8.0]
+    mut tensor<f32, [3, 4]> first ← tensor<f32, [3, 4]> {}
+    mut tensor<f32, [3, 4]> second ← tensor<f32, [3, 4]> {}
+
+    do device {
+        diffuse(initial, mut first)
+        diffuse(first, mut second)
+    }
+
+    console.out ⇇ "§\n"(first.flatten())
+    console.out ⇇ "§\n"(second.flatten())
+}
+
++++ text stdout
+[8.0, 4.0, 0.0, 0.0, 4.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 4.0]
+[6.0, 3.0, 1.0, 0.5, 3.0, 2.0, 1.0, 1.5, 1.0, 0.5, 1.5, 3.0]

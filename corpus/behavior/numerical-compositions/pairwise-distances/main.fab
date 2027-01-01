@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+summary = "Reduce the squared coordinate differences of every pair of points in two sets."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel distances(tensor<f32, [2, 2]> a, tensor<f32, [3, 2]> b, mut tensor<f32, [2, 3]> out) → void {
+    for from out at [i, j] thread lane {
+        let f32 total ← ∑ from 0 ‥ 2 let k {
+            let f32 delta ← a[[i, k]] - b[[j, k]]
+            return delta * delta
+        }
+
+        out[[i, j]] ← total
+    }
+}
+
+main {
+    let tensor<f32, [2, 2]> a ↤ [0.0, 0.0, 3.0, 0.0]
+    let tensor<f32, [3, 2]> b ↤ [0.0, 2.0, 2.0, 0.0, 5.0, 0.0]
+    mut tensor<f32, [2, 3]> out ← tensor<f32, [2, 3]> {}
+    distances(a, b, mut out)
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+[4.0, 4.0, 25.0, 13.0, 1.0, 4.0]

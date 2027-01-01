@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+diagnostics = ["E0679"]
+summary = "A kernel expands row means over columns before subtraction."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel center(tf32[2, 3] x, tf32[2, 1] means) → tf32[2, 3] {
+    let tf32[2, 3] repeated ← means.expanded([2, 3])
+    return x - repeated
+}
+
+main {
+    let tf32[2, 3] x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tf32[2, 1] means ↤ [3.0, 8.0]
+    console.out ⇇ "§\n"(center(x, means))
+}
+
++++ text stdout
+[-2.0, 2.0, 0.0, 0.0, 0.0, 0.0]

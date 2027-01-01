@@ -8,6 +8,29 @@ and `corpus/simulations/`, and is the suite at `corpus/behavior/`.
 Graduation into `corpus/reference/` happens later, family by family, as
 export-worthiness is decided.
 
+## Numerical compositions
+
+Run the [numerical compositions](numerical-compositions/) together from the
+repository root. Each command reports a separate result for every case.
+
+```sh
+faber corpus corpus/behavior --filter numerical-compositions/ --device cpu
+faber corpus corpus/behavior --filter numerical-compositions/ --device metal
+```
+
+The five workloads are row normalization, pairwise squared distances,
+nearest-neighbor selection, stable softmax and two steps of heat diffusion.
+The `host-*` cases exercise tensor expressions on the host even when a device
+is selected. The `axis-sum-center` case isolates an axis sum consumed by a
+second kernel. Compare it with the explicit grouped sum in row normalization.
+
+Read the individual `status` and `reason` fields as well as the summary. A
+successful suite can contain `refused` cases. The three `kernel-*` cases check
+specific diagnostics for expanded views, grouped argmin and superscript powers
+inside a reduction. Their stdout sections give the expected numerical answers
+for use when support lands. Remove the corresponding diagnostic expectation
+when converting one of these cases to an execution test.
+
 ## The standard (operator rulings 2026-11-04)
 
 - **The unit is the case directory**, named for what it tests:
