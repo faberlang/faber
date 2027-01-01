@@ -281,24 +281,57 @@ pub enum MeshReadinessFilter {
 #[derive(Default)]
 pub(super) struct NodeEventQueue {
     items: VecDeque<QueuedNodeEvent>,
+    server_event_count: usize,
     server_readiness: ReadinessHub<()>,
     general_readiness: ReadinessHub<()>,
 }
 
 impl NodeEventQueue {
+    #[cfg(test)]
+    pub(super) const fn server_event_count(&self) -> usize {
+        self.server_event_count
+    }
+
     pub(super) fn iter_items(&self) -> impl Iterator<Item = &QueuedNodeEvent> {
         self.items.iter()
     }
 
-    pub(super) fn retain_items(&mut self, f: impl FnMut(&QueuedNodeEvent) -> bool) {
-        self.items.retain(f);
+    pub(super) fn retain_items(&mut self, mut f: impl FnMut(&QueuedNodeEvent) -> bool) {
+        let server_event_count = &mut self.server_event_count;
+        self.items.retain(|ev| {
+            let keep = f(ev);
+            if !keep && is_server_event(&ev.value) {
+                *server_event_count = server_event_count.saturating_sub(1);
+            }
+            keep
+        });
+    }
+
+    fn push_back(&mut self, ev: QueuedNodeEvent) {
+        if is_server_event(&ev.value) {
+            self.server_event_count = self.server_event_count.saturating_add(1);
+        }
+        self.items.push_back(ev);
+    }
+
+    fn push_front(&mut self, ev: QueuedNodeEvent) {
+        if is_server_event(&ev.value) {
+            self.server_event_count = self.server_event_count.saturating_add(1);
+        }
+        self.items.push_front(ev);
+    }
+
+    fn pop_front(&mut self) -> Option<QueuedNodeEvent> {
+        let ev = self.items.pop_front()?;
+        if is_server_event(&ev.value) {
+            self.server_event_count = self.server_event_count.saturating_sub(1);
+        }
+        Some(ev)
     }
 
     pub(super) fn is_ready(&self, filter: MeshReadinessFilter) -> bool {
         match filter {
-            MeshReadinessFilter::ServerOnly => {
-                self.items.iter().any(|ev| is_server_event(&ev.value))
-            }
+            MeshReadinessFilter::ServerOnly => self.server_event_count > 0,
             MeshReadinessFilter::General => !self.items.is_empty(),
         }
     }
@@ -346,6 +379,7 @@ impl NodeEventQueue {
 pub(super) struct NodeHandle {
     cmd_sender: CommandSender<NodeCmd>,
     events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     bound_addr: String,
     has_tls_client: bool,
 }
@@ -363,15 +397,22 @@ impl NodeHandle {
             .count()
     }
 
+    #[cfg(test)]
+    pub(super) fn events_handle(&self) -> Arc<(Mutex<NodeEventQueue>, Condvar)> {
+        Arc::clone(&self.events)
+    }
+
     pub(super) fn new(
         cmd_sender: CommandSender<NodeCmd>,
         events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
+        worker: std::thread::JoinHandle<()>,
         bound_addr: String,
         has_tls_client: bool,
     ) -> Self {
         Self {
             cmd_sender,
             events,
+            worker: Mutex::new(Some(worker)),
             bound_addr,
             has_tls_client,
         }
@@ -477,25 +518,34 @@ impl NodeHandle {
         let limit = max_batch.max(1);
         let mut credits = Vec::new();
         let out = if server_only {
-            let mut matched = Vec::new();
-            let mut remaining = VecDeque::with_capacity(guard.items.len());
-            while let Some(ev) = guard.items.pop_front() {
-                if matched.len() < limit && is_server_event(&ev.value) {
-                    if let Some(c) = ev.credit {
-                        credits.push(c);
+            if guard.server_event_count == 0 {
+                Vec::new()
+            } else {
+                let mut matched = Vec::new();
+                let mut skipped = Vec::new();
+                while matched.len() < limit && guard.server_event_count > 0 {
+                    let Some(ev) = guard.pop_front() else {
+                        break;
+                    };
+                    if is_server_event(&ev.value) {
+                        if let Some(c) = ev.credit {
+                            credits.push(c);
+                        }
+                        matched.push(ev.value);
+                    } else {
+                        skipped.push(ev);
                     }
-                    matched.push(ev.value);
-                } else {
-                    remaining.push_back(ev);
                 }
+                for ev in skipped.into_iter().rev() {
+                    guard.push_front(ev);
+                }
+                matched
             }
-            guard.items = remaining;
-            matched
         } else {
             let n = guard.items.len().min(limit);
             let mut batch = Vec::with_capacity(n);
             for _ in 0..n {
-                if let Some(ev) = guard.items.pop_front() {
+                if let Some(ev) = guard.pop_front() {
                     if let Some(c) = ev.credit {
                         credits.push(c);
                     }
@@ -519,13 +569,23 @@ impl NodeHandle {
         if self.cmd_sender.begin_shutdown(Some(NodeCmd::Stop { tx })) != WakeWrite::Closed {
             rx.recv_timeout(Duration::from_secs(5)).ok();
         }
+        let worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(handle) = worker
+            && handle.thread().id() != std::thread::current().id()
+        {
+            handle.join().ok();
+        }
         self.cmd_sender.close_write_fd();
     }
 }
 
 impl Drop for NodeHandle {
     fn drop(&mut self) {
-        self.cmd_sender.close_write_fd();
+        self.stop();
     }
 }
 
@@ -552,7 +612,7 @@ pub(super) fn push_node_event_with_credit(
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    guard.items.push_back(QueuedNodeEvent { value: ev, credit });
+    guard.push_back(QueuedNodeEvent { value: ev, credit });
     if is_server {
         guard.server_readiness.collect_key(&(), &mut batch);
     }
@@ -572,7 +632,7 @@ pub(super) fn push_shutdown_and_close_events(
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    guard.items.push_back(QueuedNodeEvent {
+    guard.push_back(QueuedNodeEvent {
         value: ev,
         credit: None,
     });

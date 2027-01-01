@@ -1,5 +1,5 @@
 #[cfg(unix)]
-use super::node::{NodeState, spawn_node_instance};
+use super::node::{NodeState, ceiling_wait_ms, spawn_node_instance};
 #[cfg(unix)]
 use super::tests::{
     add_bidirectional_link, add_bidirectional_link_ids, drop_bidirectional_link, find_route_entry,
@@ -805,4 +805,110 @@ fn forwarding_after_dropped_link_succeeds_without_leaked_splices() {
         node.stop();
     }
     crate::mesh::reset_handles();
+}
+
+#[cfg(unix)]
+#[test]
+fn idle_converged_node_has_no_deadline_and_arms_exact_timers() {
+    use super::types::{DesiredPeer, LSA_COALESCE_MS, SPF_COALESCE_MS};
+
+    assert_eq!(ceiling_wait_ms(Duration::ZERO), 0);
+    assert_eq!(ceiling_wait_ms(Duration::from_nanos(1)), 1);
+    assert_eq!(ceiling_wait_ms(Duration::from_millis(1)), 1);
+    assert_eq!(ceiling_wait_ms(Duration::from_micros(1500)), 2);
+    assert_eq!(ceiling_wait_ms(Duration::from_millis(5)), 5);
+
+    let dir = tempfile::Builder::new()
+        .prefix("fmesh-rq-timers-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let sock = dir.path().join("n0.sock").to_string_lossy().into_owned();
+    let peer_sock = dir.path().join("n1.sock").to_string_lossy().into_owned();
+    let mut state = NodeState::new_for_test(0, &ResolvedEndpoint::Unix(sock)).unwrap();
+
+    let now = Instant::now();
+    // Fresh idle node has zero armed timers (blocks indefinitely until IO/command).
+    assert_eq!(state.next_wait_ms(now), None);
+
+    // Dirtying local LSA with a recent last_spf arms LsaFlush (5 ms) before SpfRecompute (15 ms).
+    state.last_spf = Instant::now();
+    state.mark_my_lsa_dirty();
+    let wait_lsa = state
+        .next_wait_ms(Instant::now())
+        .expect("expected LSA timer");
+    assert!((1..=LSA_COALESCE_MS).contains(&wait_lsa));
+
+    // Flushing cancels both timers and returns to None.
+    state.flush_ls_updates(true);
+    assert_eq!(state.next_wait_ms(Instant::now()), None);
+
+    // Dirtying local LSA with an expired last_spf makes SpfRecompute due immediately (0 ms);
+    // firing it leaves only LsaFlush armed, and firing after LSA_COALESCE_MS settles to None.
+    state.last_spf = Instant::now() - Duration::from_secs(1);
+    state.mark_my_lsa_dirty();
+    assert_eq!(state.next_wait_ms(Instant::now()), Some(0));
+    state.fire_expired_timers(Instant::now());
+    let wait_after_spf = state
+        .next_wait_ms(Instant::now())
+        .expect("expected LsaFlush timer after immediate SPF");
+    assert!((1..=LSA_COALESCE_MS).contains(&wait_after_spf));
+    state.my_lsa_dirty_since = Some(Instant::now() - Duration::from_millis(LSA_COALESCE_MS + 1));
+    state.fire_expired_timers(Instant::now() + Duration::from_millis(LSA_COALESCE_MS + 1));
+    // originate_my_lsa marks ls_dirty=true, so SpfRecompute is now armed until SPF_COALESCE_MS.
+    let wait_after_lsa = state
+        .next_wait_ms(Instant::now())
+        .expect("expected SpfRecompute timer after LSA origination");
+    assert!((1..=SPF_COALESCE_MS).contains(&wait_after_lsa));
+    state.last_spf = Instant::now() - Duration::from_millis(SPF_COALESCE_MS + 1);
+    state.fire_expired_timers(Instant::now() + Duration::from_millis(SPF_COALESCE_MS + 1));
+    assert_eq!(state.next_wait_ms(Instant::now()), None);
+
+    // Dirty remote LSA with recent last_spf arms SpfRecompute <= SPF_COALESCE_MS.
+    state.last_spf = Instant::now();
+    state.ls_dirty = true;
+    state.sync_ls_timers();
+    let wait_spf = state
+        .next_wait_ms(Instant::now())
+        .expect("expected SPF timer");
+    assert!((1..=SPF_COALESCE_MS).contains(&wait_spf));
+    state.recompute_ls_routes();
+    assert_eq!(state.next_wait_ms(Instant::now()), None);
+
+    // Disconnected desired peer (my_id 0 < peer_id 1) arms RetryPeers at 10 ms.
+    let base = Instant::now();
+    state.desired_peers.insert(
+        1,
+        DesiredPeer {
+            target: ResolvedEndpoint::Unix(peer_sock),
+            tls: None,
+            headers: Vec::new(),
+        },
+    );
+    state.sync_retry_timer(base);
+    assert_eq!(state.next_wait_ms(base), Some(10));
+
+    // While dial is in flight, RetryPeers is disarmed.
+    state.pending_dials.insert(1);
+    state.sync_retry_timer(base);
+    assert_eq!(state.next_wait_ms(base), None);
+
+    // Once connected, RetryPeers remains disarmed.
+    state.pending_dials.remove(&1);
+    let _peer_end = register_mesh_peer(&mut state, FIRST_CONN_TOKEN, 1);
+    state.sync_retry_timer(base);
+    assert_eq!(state.next_wait_ms(base), None);
+
+    // Dropping the link re-arms RetryPeers (and marks LSA dirty).
+    state.drop_conn(FIRST_CONN_TOKEN);
+    assert!(state.retry_timer_armed);
+    assert!(state.next_wait_ms(Instant::now()).is_some());
+
+    // Removing the desired peer cancels RetryPeers; flushing LSA returns to None.
+    state.desired_peers.remove(&1);
+    state.sync_retry_timer(Instant::now());
+    assert!(!state.retry_timer_armed);
+    state.flush_ls_updates(true);
+    assert_eq!(state.next_wait_ms(Instant::now()), None);
+
+    state.cleanup_listener();
 }

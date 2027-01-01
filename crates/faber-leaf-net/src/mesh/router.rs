@@ -1,7 +1,7 @@
 //! OSPF-lite Link-State control plane (`LSA` + `DBD` sync), symmetric adjacency
 //! validation, zero-alloc reusable BFS SPF, coalescing timers, and live snapshots.
 
-use super::node::NodeState;
+use super::node::{MeshTimerKind, NodeState};
 use super::types::{BestRoute, LSA_COALESCE_MS, LsaEntry, SPF_COALESCE_MS};
 use faber_channel_wire::protocol::{FrameKind, RawFrame, Value};
 use faber_channel_wire::routing::{
@@ -52,11 +52,41 @@ impl NodeState {
         out
     }
 
+    pub(super) fn sync_ls_timers(&mut self) {
+        if let Some(since) = self.my_lsa_dirty_since {
+            if !self.lsa_timer_armed {
+                self.deadlines.schedule(
+                    0u8,
+                    MeshTimerKind::LsaFlush,
+                    since + Duration::from_millis(LSA_COALESCE_MS),
+                );
+                self.lsa_timer_armed = true;
+            }
+        } else if self.lsa_timer_armed {
+            self.deadlines.cancel(0u8, MeshTimerKind::LsaFlush);
+            self.lsa_timer_armed = false;
+        }
+        if self.ls_dirty {
+            if !self.spf_timer_armed {
+                self.deadlines.schedule(
+                    0u8,
+                    MeshTimerKind::SpfRecompute,
+                    self.last_spf + Duration::from_millis(SPF_COALESCE_MS),
+                );
+                self.spf_timer_armed = true;
+            }
+        } else if self.spf_timer_armed {
+            self.deadlines.cancel(0u8, MeshTimerKind::SpfRecompute);
+            self.spf_timer_armed = false;
+        }
+    }
+
     pub(super) fn mark_my_lsa_dirty(&mut self) {
         if self.my_lsa_dirty_since.is_none() {
             self.my_lsa_dirty_since = Some(Instant::now());
         }
         self.ls_dirty = true;
+        self.sync_ls_timers();
     }
 
     pub(super) fn on_mesh_link_up(&mut self, cid: u64) {
@@ -101,6 +131,7 @@ impl NodeState {
         );
         self.my_lsa_dirty_since = None;
         self.ls_dirty = true;
+        self.sync_ls_timers();
 
         self.flood_lsa(self.my_id, skip_peer);
     }
@@ -281,6 +312,7 @@ impl NodeState {
             },
         );
         self.ls_dirty = true;
+        self.sync_ls_timers();
         self.flood_lsa(origin, Some(from_peer));
     }
 
@@ -325,6 +357,7 @@ impl NodeState {
     pub(super) fn recompute_ls_routes(&mut self) {
         self.ls_dirty = false;
         self.last_spf = Instant::now();
+        self.sync_ls_timers();
 
         let max_id = usize::from(
             self.lsdb
