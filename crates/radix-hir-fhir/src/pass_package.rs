@@ -1146,13 +1146,17 @@ fn reconcile_module_digest(
             }
             Ok(Some(prev_digest.clone()))
         }
-        (Some(prev_digest), Some(_), AdmittedPassDelta::ScalarIntReturnLiteralEdits(_)) => {
-            Ok(Some(compute_transformed_module_digest(
-                prev_digest,
-                prev_mod,
-                validated_artifact,
-            )))
-        }
+        (
+            Some(prev_digest),
+            Some(_),
+            AdmittedPassDelta::ScalarIntReturnLiteralEdits(_)
+            | AdmittedPassDelta::SynthesizedPrivateHelpers(_)
+            | AdmittedPassDelta::Combined { .. },
+        ) => Ok(Some(compute_transformed_module_digest(
+            prev_digest,
+            prev_mod,
+            validated_artifact,
+        ))),
         (None, Some(_), _) => Err(PassPackageError::new(
             PassPackageErrorKind::DigestViolation,
             "forged_module_digest",

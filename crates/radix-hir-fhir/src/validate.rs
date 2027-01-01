@@ -1320,7 +1320,14 @@ fn validate_referential_integrity_inner(
 
     // Facts must keep their callable/capture/type references through reconstruction.
     // Entry facts have no callable key; neither branch recomputes effects or captures.
+    let mut seen_fact_defs = FxHashSet::default();
     for (def_id, fact) in &artifact.function_facts.entries {
+        if !seen_fact_defs.insert(*def_id) {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "function facts",
+                detail: format!("duplicate function facts row for DefId({})", def_id.0),
+            });
+        }
         checks.check_def_with_kinds(
             *def_id,
             &[ExternalDefKind::Function, ExternalDefKind::Method],
@@ -1825,6 +1832,260 @@ fn validate_referential_integrity_inner(
 ///
 mod reduction_preludes;
 use reduction_preludes::*;
+
+/// Collect every `DefId` referenced or declared anywhere in `artifact` for fresh-ID collision checks.
+pub(crate) fn collect_all_def_ids_for_pass(
+    artifact: &HirArtifact,
+) -> FxHashSet<radix_types::DefId> {
+    let mut defs = collect_def_registry(artifact);
+    collect_carried_provider_defs(&artifact.provider_units, &mut defs);
+    for &(path, base, _) in artifact.types.assoc_size_value_indices() {
+        defs.insert(path);
+        defs.insert(base);
+    }
+    for index in artifact.types.indices() {
+        if let radix_types::IndexExpr::Runtime(source) = index {
+            match source {
+                radix_types::RuntimeExtentId::ScalarBinding(id)
+                | radix_types::RuntimeExtentId::TensorBindingElementAxis { binding: id, .. }
+                | radix_types::RuntimeExtentId::TensorBindingAxis { binding: id, .. }
+                | radix_types::RuntimeExtentId::TensorFieldAxis { binding: id, .. } => {
+                    defs.insert(*id);
+                }
+                _ => {}
+            }
+        }
+    }
+    for row in &artifact.resolved_generic_calls {
+        if let Some(callee) = row.callee {
+            defs.insert(callee);
+        }
+    }
+    for row in &artifact.resolver.conversion_rows {
+        if let Some(fn_def) = row.fn_def_id {
+            defs.insert(fn_def);
+        }
+    }
+    for (def_id, _) in &artifact.resolver.module_bindings {
+        defs.insert(*def_id);
+    }
+    for (def_id, _) in &artifact.resolver.selective_shader_contract_roles {
+        defs.insert(*def_id);
+    }
+    for (def_id, fact) in &artifact.function_facts.entries {
+        defs.insert(*def_id);
+        defs.extend(fact.call_edges.iter().copied());
+        defs.extend(fact.captures.iter().map(|c| c.def_id));
+        defs.extend(fact.param_modes.iter().map(|(id, _)| *id));
+    }
+    if let Some(entry) = &artifact.function_facts.entry {
+        defs.extend(entry.call_edges.iter().copied());
+        defs.extend(entry.captures.iter().map(|c| c.def_id));
+        defs.extend(entry.param_modes.iter().map(|(id, _)| *id));
+    }
+    for (def_id, row) in &artifact.kernel_eligibility.functions {
+        defs.insert(*def_id);
+        defs.extend(row.dependencies.iter().copied());
+        for reason in &row.reasons {
+            match reason {
+                crate::artifact::EligibilityReasonWire::Dependency(id)
+                | crate::artifact::EligibilityReasonWire::UnresolvedDependency(id) => {
+                    defs.insert(*id);
+                }
+                _ => {}
+            }
+        }
+    }
+    for kernel in &artifact.kernel_requirements.kernels {
+        defs.insert(kernel.def_id);
+        for report in &kernel.target_reports {
+            defs.extend(report.callees.iter().copied());
+        }
+    }
+    for row in &artifact.capability_provenance.functions {
+        defs.insert(row.function);
+        for rel in &row.required_regions {
+            defs.insert(rel.from);
+            defs.insert(rel.to);
+        }
+        for last in &row.last_uses {
+            defs.insert(last.borrower);
+        }
+    }
+    for entry in &artifact.radix_lanes {
+        defs.insert(entry.def_id);
+    }
+    for (def_id, _) in &artifact.gpu_builtins {
+        defs.insert(*def_id);
+    }
+    for u in &artifact.resolved_uses {
+        if let crate::artifact::ResolvedUseKeyWire::Local(id) = u.key {
+            defs.insert(id);
+        }
+        if let Some(id) = u.enclosing {
+            defs.insert(id);
+        }
+        if let Some(id) = u.local {
+            defs.insert(id);
+        }
+    }
+    for fact in &artifact.local_constant_facts {
+        defs.insert(fact.owner);
+        defs.insert(fact.local);
+        defs.extend(fact.dependencies.iter().copied());
+    }
+    for row in &artifact.shape_obligations.functions {
+        defs.insert(row.function);
+    }
+    for row in &artifact.shape_obligations.function_size_bindings {
+        defs.insert(row.function);
+    }
+    for row in &artifact.tensor_edge_policies.function_requirements {
+        defs.insert(row.function);
+    }
+    defs.extend(
+        artifact
+            .tensor_edge_policies
+            .shifted_bindings
+            .iter()
+            .copied(),
+    );
+    defs.extend(
+        artifact
+            .tensor_edge_policies
+            .shifted_view_bindings
+            .iter()
+            .map(|(id, _)| *id),
+    );
+    let roles = &artifact.contract_roles;
+    for id in [roles.ordering, roles.closing, roles.sinking]
+        .into_iter()
+        .flatten()
+    {
+        defs.insert(id);
+    }
+    defs.extend(roles.ordering_bindings.iter().copied());
+    defs.extend(roles.sinking_bindings.iter().copied());
+    defs.extend(artifact.deprecations.defs.iter().map(|(id, _)| *id));
+    defs.extend(
+        artifact
+            .deprecations
+            .members
+            .iter()
+            .map(|(owner, _, _)| *owner),
+    );
+    if let Some(ctor) = artifact.conversation_constructor {
+        defs.insert(ctor);
+    }
+    for mark in &artifact.presentation.decls.marks {
+        defs.insert(mark.def_id());
+    }
+    for binding in &artifact.presentation.bindings.function_modifiers {
+        defs.insert(binding.local);
+    }
+    for owner in &artifact.presentation.trivia.owners {
+        if let Some(radix_hir::HirOwnerRef::Def(id)) = owner.semantic {
+            defs.insert(id);
+        }
+    }
+    for row in &artifact.callable_discipline {
+        match row.key {
+            crate::CallableDisciplineKeyWire::Function(id)
+            | crate::CallableDisciplineKeyWire::Method(id, _)
+            | crate::CallableDisciplineKeyWire::InterfaceMethod(id, _) => {
+                defs.insert(id);
+            }
+            crate::CallableDisciplineKeyWire::Closure(_) => {}
+        }
+    }
+    defs
+}
+
+/// Collect every `HirId` referenced or declared anywhere in `artifact` for fresh-ID collision checks.
+pub(crate) fn collect_all_hir_ids_for_pass(artifact: &HirArtifact) -> FxHashSet<radix_hir::HirId> {
+    let mut ids = collect_hir_registry(artifact);
+    ids.extend(artifact.discard_binding_exprs.iter().copied());
+    for row in &artifact.resolved_generic_calls {
+        if let Some(id) = row.call_id {
+            ids.insert(id);
+        }
+    }
+    for row in &artifact.shape_obligations.calls {
+        ids.insert(row.call);
+    }
+    for row in &artifact.shape_obligations.call_size_bindings {
+        ids.insert(row.call);
+    }
+    for row in &artifact.shape_obligations.stores {
+        ids.insert(row.initializer);
+    }
+    ids.extend(artifact.shape_obligations.proven_indexes.iter().copied());
+    ids.extend(artifact.shape_obligations.proven_slices.iter().copied());
+    ids.extend(artifact.shape_obligations.proven_ats.iter().copied());
+    ids.extend(artifact.shape_obligations.suffix_slices.iter().copied());
+    for row in &artifact.tensor_edge_policies.calls {
+        ids.insert(row.call);
+    }
+    ids.extend(
+        artifact
+            .tensor_edge_policies
+            .shifted_expressions
+            .iter()
+            .copied(),
+    );
+    for (id, ctx) in &artifact.tensor_edge_policies.shifted_view_expressions {
+        ids.insert(*id);
+        ids.insert(ctx.shift_expression);
+    }
+    for (id, ctx) in &artifact.tensor_edge_policies.limes_contexts {
+        ids.insert(*id);
+        ids.insert(ctx.shift_expression);
+    }
+    for row in &artifact.tensor_edge_policies.ordo_order {
+        ids.insert(row.lhs);
+    }
+    for row in &artifact.tensor_edge_policies.word_routes {
+        ids.insert(row.site);
+    }
+    for row in &artifact.capability_provenance.functions {
+        for last in &row.last_uses {
+            ids.insert(last.site);
+        }
+    }
+    for kernel in &artifact.kernel_requirements.kernels {
+        ids.extend(kernel.carried_intermediates.iter().copied());
+    }
+    for row in &artifact.callable_discipline {
+        if let crate::CallableDisciplineKeyWire::Closure(id) = row.key {
+            ids.insert(id);
+        }
+    }
+    for (id, _) in &artifact.conversion_policy_verdicts {
+        ids.insert(*id);
+    }
+    for payload in &artifact.presentation.exprs.payloads {
+        ids.insert(payload.expr_id());
+    }
+    for mark in &artifact.presentation.exprs.marks {
+        ids.insert(mark.id());
+    }
+    for owner in &artifact.presentation.trivia.owners {
+        if let Some(radix_hir::HirOwnerRef::Hir(id)) = owner.semantic {
+            ids.insert(id);
+        }
+    }
+    for index in artifact.types.indices() {
+        if let radix_types::IndexExpr::Runtime(
+            radix_types::RuntimeExtentId::ScalarExpression { expression }
+            | radix_types::RuntimeExtentId::ExpressionAxis { expression, .. }
+            | radix_types::RuntimeExtentId::ExpressionFieldAxis { expression, .. },
+        ) = index
+        {
+            ids.insert(radix_hir::HirId(*expression));
+        }
+    }
+    ids
+}
 
 #[cfg(test)]
 #[path = "validate_test.rs"]

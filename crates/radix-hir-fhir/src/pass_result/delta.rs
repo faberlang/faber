@@ -66,18 +66,17 @@ pub(super) fn classify_hir_delta(
         ));
     }
 
-    if proposed.hir.items.len() != previous.hir.items.len() {
-        let extra_span = proposed
+    if proposed.hir.items.len() < previous.hir.items.len() {
+        let missing_span = previous
             .hir
             .items
-            .get(previous.hir.items.len())
-            .or_else(|| previous.hir.items.get(proposed.hir.items.len()))
+            .get(proposed.hir.items.len())
             .map(|item| item.span);
         return Err(PassResultError::new(
             PassResultErrorKind::UnsupportedSemanticDelta,
             "added_or_removed_item",
             source_path,
-            extra_span,
+            missing_span,
             stage,
             format!(
                 "pass changed module item count from {} to {}",
@@ -88,7 +87,12 @@ pub(super) fn classify_hir_delta(
     }
 
     let mut edits = Vec::new();
-    for (prev_item, next_item) in previous.hir.items.iter().zip(&proposed.hir.items) {
+    for (prev_item, next_item) in previous
+        .hir
+        .items
+        .iter()
+        .zip(&proposed.hir.items[..previous.hir.items.len()])
+    {
         classify_item_delta(
             previous,
             prev_item,
@@ -99,10 +103,22 @@ pub(super) fn classify_hir_delta(
         )?;
     }
 
-    if edits.is_empty() {
-        Ok(AdmittedPassDelta::Identity)
+    let synthesized_helpers = if proposed.hir.items.len() > previous.hir.items.len() {
+        super::synthesis::validate_synthesized_private_helpers(previous, proposed, stage)?
     } else {
-        Ok(AdmittedPassDelta::ScalarIntReturnLiteralEdits(edits))
+        Vec::new()
+    };
+
+    match (edits.is_empty(), synthesized_helpers.is_empty()) {
+        (true, true) => Ok(AdmittedPassDelta::Identity),
+        (false, true) => Ok(AdmittedPassDelta::ScalarIntReturnLiteralEdits(edits)),
+        (true, false) => Ok(AdmittedPassDelta::SynthesizedPrivateHelpers(
+            synthesized_helpers,
+        )),
+        (false, false) => Ok(AdmittedPassDelta::Combined {
+            literal_edits: edits,
+            synthesized_helpers,
+        }),
     }
 }
 
@@ -624,7 +640,13 @@ fn diff_return_expr(
             {
                 let (ret_ty, domain) =
                     check_ordinary_scalar_int_return(prev_expr, next_expr.span, ctx)?;
-                let new_val = parse_signed_int_literal(next_lit, true, next_expr.span, ctx)?;
+                let new_val = parse_signed_int_literal(
+                    next_lit,
+                    true,
+                    next_expr.span,
+                    ctx.source_path,
+                    ctx.stage,
+                )?;
                 if !domain.contains(&new_val) {
                     return Err(PassResultError::new(
                         PassResultErrorKind::IntegerLiteralOutOfRange,
@@ -727,16 +749,17 @@ fn check_expr_envelope_unchanged(
     Ok(())
 }
 
-fn is_plain_int_literal(lit: &HirLiteral) -> bool {
+pub(super) fn is_plain_int_literal(lit: &HirLiteral) -> bool {
     matches!(lit, HirLiteral::Int(_) | HirLiteral::BigInt(_))
 }
 
 #[allow(clippy::result_large_err)]
-fn parse_signed_int_literal(
+pub(super) fn parse_signed_int_literal(
     lit: &HirLiteral,
     negated: bool,
     span: Span,
-    ctx: &FnEditContext<'_>,
+    source_path: &str,
+    stage: Option<&PassStageContext>,
 ) -> Result<Magnus, PassResultError> {
     let magnitude = match lit {
         HirLiteral::Int(value) => Magnus::from_u64(*value),
@@ -745,9 +768,9 @@ fn parse_signed_int_literal(
                 return Err(PassResultError::new(
                     PassResultErrorKind::ArtifactIntegrity,
                     "invalid_bigint_literal",
-                    ctx.source_path,
+                    source_path,
                     Some(span),
-                    ctx.stage,
+                    stage,
                     format!("invalid BigInt decimal digits `{digits}`"),
                 ));
             }
@@ -755,9 +778,9 @@ fn parse_signed_int_literal(
                 PassResultError::new(
                     PassResultErrorKind::ArtifactIntegrity,
                     "invalid_bigint_literal",
-                    ctx.source_path,
+                    source_path,
                     Some(span),
-                    ctx.stage,
+                    stage,
                     format!("invalid BigInt literal `{digits}`: {err}"),
                 )
             })?
@@ -766,9 +789,9 @@ fn parse_signed_int_literal(
             return Err(PassResultError::new(
                 PassResultErrorKind::UnsupportedSemanticDelta,
                 "unsupported_literal_kind",
-                ctx.source_path,
+                source_path,
                 Some(span),
-                ctx.stage,
+                stage,
                 "expected plain integer literal",
             ));
         }
@@ -777,7 +800,7 @@ fn parse_signed_int_literal(
 }
 
 #[derive(Clone, Copy)]
-enum ScalarIntDomain {
+pub(super) enum ScalarIntDomain {
     Width(NumericWidth),
     Ranged {
         width: NumericWidth,
@@ -787,7 +810,7 @@ enum ScalarIntDomain {
 }
 
 impl ScalarIntDomain {
-    fn contains(self, value: &Magnus) -> bool {
+    pub(super) fn contains(self, value: &Magnus) -> bool {
         match self {
             Self::Width(width) => width.contains_magnus(value),
             Self::Ranged { width, lo, hi } => {
@@ -797,7 +820,33 @@ impl ScalarIntDomain {
     }
 }
 
-fn resolve_scalar_int_domain(
+pub(super) fn is_signed_scalar_int_domain(domain: ScalarIntDomain) -> bool {
+    match domain {
+        ScalarIntDomain::Width(width) => width.is_signed_int() || width == NumericWidth::Inf,
+        ScalarIntDomain::Ranged { width, .. } => width.is_signed_int(),
+    }
+}
+
+pub(super) fn scalar_int_domains_match(a: ScalarIntDomain, b: ScalarIntDomain) -> bool {
+    match (a, b) {
+        (ScalarIntDomain::Width(wa), ScalarIntDomain::Width(wb)) => wa == wb,
+        (
+            ScalarIntDomain::Ranged {
+                width: wa,
+                lo: loa,
+                hi: hia,
+            },
+            ScalarIntDomain::Ranged {
+                width: wb,
+                lo: lob,
+                hi: hib,
+            },
+        ) => wa == wb && loa == lob && hia == hib,
+        _ => false,
+    }
+}
+
+pub(super) fn resolve_scalar_int_domain(
     snapshot: &TypeTableSnapshot,
     mut ty: TypeId,
 ) -> Option<ScalarIntDomain> {
@@ -867,7 +916,7 @@ fn peel_type_aliases(snapshot: &TypeTableSnapshot, mut ty: TypeId) -> Option<Typ
     None
 }
 
-fn describe_scalar_int_domain(
+pub(super) fn describe_scalar_int_domain(
     snapshot: &TypeTableSnapshot,
     ty: TypeId,
     domain: ScalarIntDomain,
@@ -949,23 +998,7 @@ fn check_ordinary_scalar_int_return(
                 ),
             ));
         };
-        let same_base = match (domain, expr_domain) {
-            (ScalarIntDomain::Width(a), ScalarIntDomain::Width(b)) => a == b,
-            (
-                ScalarIntDomain::Ranged {
-                    width: wa,
-                    lo: loa,
-                    hi: hia,
-                },
-                ScalarIntDomain::Ranged {
-                    width: wb,
-                    lo: lob,
-                    hi: hib,
-                },
-            ) => wa == wb && loa == lob && hia == hib,
-            _ => false,
-        };
-        if !same_base {
+        if !scalar_int_domains_match(domain, expr_domain) {
             return Err(PassResultError::new(
                 PassResultErrorKind::IncompatibleReturnType,
                 "mismatched_return_expr_type",
@@ -1030,8 +1063,20 @@ fn validate_scalar_int_literal_edit(
     }
 
     let (ret_ty, domain) = check_ordinary_scalar_int_return(prev_expr, next_expr.span, ctx)?;
-    let prev_val = parse_signed_int_literal(prev_lit, negated, prev_expr.span, ctx)?;
-    let next_val = parse_signed_int_literal(next_lit, negated, next_expr.span, ctx)?;
+    let prev_val = parse_signed_int_literal(
+        prev_lit,
+        negated,
+        prev_expr.span,
+        ctx.source_path,
+        ctx.stage,
+    )?;
+    let next_val = parse_signed_int_literal(
+        next_lit,
+        negated,
+        next_expr.span,
+        ctx.source_path,
+        ctx.stage,
+    )?;
 
     if !domain.contains(&next_val) {
         return Err(PassResultError::new(
