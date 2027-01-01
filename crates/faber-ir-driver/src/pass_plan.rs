@@ -14,12 +14,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+use super::pass_process::{BoundedProcessError, format_stderr_failure_reason, run_bounded_process};
 
 pub use faber_cli::emitter_protocol::{
     Capabilities, Failure, HIR_CANONICAL_FORMAT, HostHirIdentity, HostTierSupport, NegotiatedTier,
@@ -1148,227 +1147,49 @@ fn probe_in_process_capabilities(
     }
 }
 
-struct BoundedRead {
-    bytes: Vec<u8>,
-    truncated: bool,
-}
-
-fn read_bounded<R: Read>(
-    mut reader: R,
-    max_bytes: usize,
-    overflow_flag: Option<&Arc<AtomicBool>>,
-) -> std::io::Result<BoundedRead> {
-    let mut bytes = Vec::new();
-    let limit = u64::try_from(max_bytes)
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    reader.by_ref().take(limit).read_to_end(&mut bytes)?;
-    let truncated = bytes.len() > max_bytes;
-    if truncated && let Some(flag) = overflow_flag {
-        flag.store(true, Ordering::Release);
-    }
-    Ok(BoundedRead { bytes, truncated })
-}
-
 fn probe_external_capabilities(
     provider: &PassProviderIdentity,
     verb: &str,
     limits: ProbeLimits,
 ) -> Result<String, RawProbeFailure> {
     let mut command = Command::new(&provider.path);
-    command
-        .arg(verb)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.arg(verb);
 
-    let mut child = command
-        .spawn()
-        .map_err(|err| RawProbeFailure::SpawnFailed {
-            reason: format!("cannot run `{} {verb}`: {err}", provider.path.display()),
-        })?;
-
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let stdout_overflow = Arc::new(AtomicBool::new(false));
-    let stdout_overflow_reader = Arc::clone(&stdout_overflow);
-    let max_stdout = limits.max_capabilities_bytes;
-    let max_stderr = limits.max_stderr_bytes;
-
-    let stdout_thread = std::thread::spawn(move || -> std::io::Result<BoundedRead> {
-        match stdout_pipe {
-            Some(pipe) => read_bounded(pipe, max_stdout, Some(&stdout_overflow_reader)),
-            None => Ok(BoundedRead {
-                bytes: Vec::new(),
-                truncated: false,
-            }),
-        }
-    });
-    let stderr_thread = std::thread::spawn(move || -> std::io::Result<BoundedRead> {
-        match stderr_pipe {
-            Some(pipe) => read_bounded(pipe, max_stderr, None),
-            None => Ok(BoundedRead {
-                bytes: Vec::new(),
-                truncated: false,
-            }),
-        }
-    });
-
-    let deadline = Instant::now().checked_add(limits.timeout);
-    let mut pause = Duration::from_millis(1);
-    let mut timed_out = false;
-    let mut stdout_overflowed = false;
-
-    let wait_result = loop {
-        if stdout_overflow.load(Ordering::Acquire) {
-            stdout_overflowed = true;
-            drop(child.kill());
-            break child.wait();
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) => {
-                if deadline.is_some_and(|limit| Instant::now() >= limit) {
-                    timed_out = true;
-                    drop(child.kill());
-                    break child.wait();
-                }
-                std::thread::sleep(pause);
-                pause = (pause * 2).min(Duration::from_millis(10));
-            }
-            Err(err) => break Err(err),
-        }
-    };
-
-    let stdout_read = stdout_thread
-        .join()
-        .map_err(|_| RawProbeFailure::SpawnFailed {
-            reason: "capabilities stdout reader thread panicked".to_owned(),
-        })?
-        .map_err(|err| RawProbeFailure::SpawnFailed {
-            reason: format!("cannot read capabilities stdout: {err}"),
-        })?;
-    let mut stderr_read = stderr_thread
-        .join()
-        .map_err(|_| RawProbeFailure::SpawnFailed {
-            reason: "capabilities stderr reader thread panicked".to_owned(),
-        })?
-        .map_err(|err| RawProbeFailure::SpawnFailed {
-            reason: format!("cannot read capabilities stderr: {err}"),
-        })?;
-
-    if timed_out {
-        return Err(RawProbeFailure::Timeout {
-            timeout: limits.timeout,
-        });
-    }
-    if stdout_overflowed || stdout_read.truncated {
-        return Err(RawProbeFailure::OversizedOutput {
-            limit_bytes: limits.max_capabilities_bytes,
-            observed_bytes: stdout_read.bytes.len(),
-        });
-    }
-
-    let exit_status = wait_result.map_err(|err| RawProbeFailure::SpawnFailed {
-        reason: format!(
-            "cannot wait for `{} {verb}`: {err}",
-            provider.path.display()
-        ),
-    })?;
-
-    if stderr_read.truncated {
-        stderr_read.bytes.truncate(limits.max_stderr_bytes);
-    }
-    let stderr_text = String::from_utf8_lossy(&stderr_read.bytes);
-    let (refusals, stderr_lines) = parse_refusals(&stderr_text);
-    let malformed_refusal = has_malformed_refusal_json(&stderr_text);
-
-    if !exit_status.success() || !refusals.is_empty() || malformed_refusal {
-        let status = plugin_exit_failure_status(exit_status.code());
-        let reason = format_stderr_failure_reason(
-            &provider.path,
-            verb,
-            exit_status.code(),
-            status,
-            &refusals,
-            &stderr_lines,
-            malformed_refusal,
-        );
-        return Err(RawProbeFailure::StderrOrExit {
+    let output = run_bounded_process(
+        &mut command,
+        &provider.path,
+        verb,
+        None,
+        limits.timeout,
+        limits.max_capabilities_bytes,
+        limits.max_stderr_bytes,
+    )
+    .map_err(|err| match err {
+        BoundedProcessError::SpawnFailed { reason } => RawProbeFailure::SpawnFailed { reason },
+        BoundedProcessError::Timeout { timeout } => RawProbeFailure::Timeout { timeout },
+        BoundedProcessError::OversizedStdout {
+            limit_bytes,
+            observed_bytes,
+        } => RawProbeFailure::OversizedOutput {
+            limit_bytes,
+            observed_bytes,
+        },
+        BoundedProcessError::StderrOrExit {
             status,
             refusals,
             stderr_lines,
             reason,
-        });
-    }
+        } => RawProbeFailure::StderrOrExit {
+            status,
+            refusals,
+            stderr_lines,
+            reason,
+        },
+    })?;
 
-    String::from_utf8(stdout_read.bytes).map_err(|err| RawProbeFailure::InvalidUtf8 {
+    String::from_utf8(output.stdout).map_err(|err| RawProbeFailure::InvalidUtf8 {
         valid_up_to: err.utf8_error().valid_up_to(),
     })
-}
-
-fn has_malformed_refusal_json(stderr: &str) -> bool {
-    for line in stderr.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let (refusals, _) = parse_refusals(trimmed);
-        if !refusals.is_empty() {
-            continue;
-        }
-        let malformed = serde_json::from_str::<serde_json::Value>(trimmed)
-            .ok()
-            .is_some_and(|value| match value.get("kind") {
-                Some(kind) => match kind.as_str() {
-                    Some(kind) => kind.is_empty() || matches!(kind, "refusal" | "target_refusal"),
-                    None => value.get("category").is_some() && value.get("message").is_some(),
-                },
-                None => value.get("category").is_some() && value.get("message").is_some(),
-            });
-        if malformed {
-            return true;
-        }
-    }
-    false
-}
-
-fn format_stderr_failure_reason(
-    path: &Path,
-    verb: &str,
-    exit_code: Option<i32>,
-    mapped_status: i32,
-    refusals: &[Refusal],
-    stderr_lines: &[String],
-    malformed_refusal: bool,
-) -> String {
-    if let Some(first) = refusals.first() {
-        return format!(
-            "`{} {verb}` refused: [{}] {}",
-            path.display(),
-            first.category,
-            first.message
-        );
-    }
-    if malformed_refusal {
-        return format!(
-            "`{} {verb}` emitted malformed refusal record",
-            path.display()
-        );
-    }
-    if let Some(first_line) = stderr_lines.first() {
-        let code_text =
-            exit_code.map_or_else(|| "signal".to_owned(), |code| format!("exit code {code}"));
-        return format!(
-            "`{} {verb}` failed ({code_text}): {first_line}",
-            path.display()
-        );
-    }
-    let code_text = exit_code.map_or_else(
-        || format!("signal, status {mapped_status}"),
-        |code| format!("exit code {code}"),
-    );
-    format!("`{} {verb}` failed ({code_text})", path.display())
 }
 
 #[cfg(test)]
