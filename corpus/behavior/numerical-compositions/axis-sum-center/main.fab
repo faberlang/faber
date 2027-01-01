@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+summary = "Reduce along the last axis and subtract the row mean using the returned tensor."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel totals(tensor<f32, [2, 3]> x) → tensor<f32, [2]> {
+    return x.sum(axis 1)
+}
+
+@ public
+kernel center(tensor<f32, [2, 3]> x, tensor<f32, [2]> sums, mut tensor<f32, [2, 3]> result) → void {
+    for from x at [i, j] thread lane let v {
+        result[[i, j]] ← v - sums[[i]] / 3.0
+    }
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    mut tensor<f32, [2, 3]> out ← empty
+
+    do device {
+        let _ sums ← totals(x)
+        center(x, sums, mut out)
+    }
+    catch err {
+        panic err
+    }
+
+    console.out ⇇ "§\n"(out.flatten())
+}
+
++++ text stdout
+[-2.0, 2.0, 0.0, 0.0, 0.0, 0.0]

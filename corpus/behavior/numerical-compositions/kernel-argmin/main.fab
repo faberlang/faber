@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+diagnostics = ["E1010"]
+summary = "Select the first nearest column from a tensor of pairwise distances."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel nearest(tf32[2, 3] d) → tensor<i32, [2]> {
+    return reduce via argmin from d at [i, j] per [i] thread lane let v { return v } ⁇ each -1
+}
+
+main {
+    let tf32[2, 3] d ↤ [4.0, 4.0, 25.0, 13.0, 1.0, 4.0]
+    console.out ⇇ "§\n"(nearest(d))
+}
+
++++ text stdout
+[0, 1]

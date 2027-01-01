@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+summary = "Center three rows, sum squared deviations, then scale by the population variance with epsilon one."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel sums(tensor<f32, [3, 4]> x) → tensor<f32, [3]> {
+    return ∑ from x at [i, j] per [i] thread lane let v ∴ v
+}
+
+@ public
+kernel centered(tensor<f32, [3, 4]> x, tensor<f32, [3]> totals, mut tensor<f32, [3, 4]> out) → void {
+    for from out at [i, j] thread lane {
+        out[[i, j]] ← x[[i, j]] - totals[[i]] / 4.0
+    }
+}
+
+@ public
+kernel squares(tensor<f32, [3, 4]> x) → tensor<f32, [3]> {
+    return ∑ from x at [i, j] per [i] thread lane let v ∴ v * v
+}
+
+@ public
+kernel scale(tensor<f32, [3, 4]> x, tensor<f32, [3]> totals, mut tensor<f32, [3, 4]> out) → void {
+    for from out at [i, j] thread lane {
+        out[[i, j]] ← x[[i, j]] / √ (totals[[i]] / 4.0 + 1.0)
+    }
+}
+
+main {
+    let tensor<f32, [3, 4]> x ↤ [1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0, -2.0, 0.0, 2.0, 4.0]
+    let tensor<f32, [3, 4]> expected ↤ [-1.0, -0.3333333, 0.3333333, 1.0, 0.0, 0.0, 0.0, 0.0, -1.2247449, -0.4082483, 0.4082483, 1.2247449]
+    mut tensor<f32, [3, 4]> center ← tensor<f32, [3, 4]> {}
+    mut tensor<f32, [3, 4]> result ← tensor<f32, [3, 4]> {}
+
+    do device {
+        let tensor<f32, [3]> totals ← sums(x)
+        centered(x, totals, mut center)
+        let tensor<f32, [3]> variance ← squares(center)
+        scale(center, variance, mut result)
+    }
+    catch err {
+        panic err
+    }
+
+    for from result at [i, j] let value {
+        let f32 delta ← abs(value - expected[[i, j]])
+        assert delta ≼ 0.00001
+    }
+
+    console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+ok

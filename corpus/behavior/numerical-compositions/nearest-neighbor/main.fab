@@ -1,0 +1,62 @@
++++ toml
+locale = "en"
+summary = "Select a first-index tie and a unique non-first winner from computed distances."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel distances(tensor<f32, [2, 2]> a, tensor<f32, [3, 2]> b, mut tensor<f32, [2, 3]> out) → void {
+    for from out at [i, j] thread lane {
+        let f32 total ← ∑ from 0 ‥ 2 let k {
+            let f32 delta ← a[[i, k]] - b[[j, k]]
+            return delta * delta
+        }
+
+        out[[i, j]] ← total
+    }
+}
+
+# Strict improvement preserves the first column on a tie.
+@ public
+kernel nearest(tensor<f32, [2, 3]> d, mut tensor<i32, [2]> winners, mut tensor<f32, [2]> values) → void {
+    for from values at [i] thread lane {
+        mut f32 best ← d[[i, 0]]
+        mut i32 winner ← 0
+
+        for range 1 ‥ 3 let j {
+            if d[[i, j]] ≺ best {
+                best ← d[[i, j]]
+                winner ← j ↦ i32
+            }
+        }
+
+        winners[i] ← winner
+        values[i] ← best
+    }
+}
+
+main {
+    let tensor<f32, [2, 2]> a ↤ [0.0, 0.0, 3.0, 0.0]
+    let tensor<f32, [3, 2]> b ↤ [0.0, 2.0, 2.0, 0.0, 5.0, 0.0]
+    mut tensor<f32, [2, 3]> d ← tensor<f32, [2, 3]> {}
+    mut tensor<i32, [2]> winners ← tensor<i32, [2]> {}
+    mut tensor<f32, [2]> values ← tensor<f32, [2]> {}
+
+    do device {
+        distances(a, b, mut d)
+        nearest(d, mut winners, mut values)
+    }
+    catch err {
+        panic err
+    }
+
+    console.out ⇇ "§\n"(d)
+    console.out ⇇ "§\n"(values)
+    console.out ⇇ "§\n"(winners)
+}
+
++++ text stdout
+[4.0, 4.0, 25.0, 13.0, 1.0, 4.0]
+[4.0, 1.0]
+[0, 1]

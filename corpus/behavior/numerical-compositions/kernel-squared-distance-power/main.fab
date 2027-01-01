@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+diagnostics = ["E1137", "E0991"]
+summary = "Use a numeric superscript inside the grouped tensor distance reduction."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel distances<size B, size D>(tf32[B, D] r, tf32[D] q) → tf32[B] {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        return (x - q[[j]])²
+    }
+}
+
+main {
+    let tf32[3, 2] r ↤ [1.0, 2.0, 4.0, 6.0, 0.0, 1.0]
+    let tf32[2] q ↤ [1.0, 2.0]
+    console.out ⇇ "§\n"(distances(r, q))
+}
+
++++ text stdout
+[0.0, 25.0, 2.0]

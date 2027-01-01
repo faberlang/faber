@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+summary = "Subtract the row maximum, exponentiate and divide by the sum on the device."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel maxima(tensor<f32, [3, 4]> x) → tensor<f32, [3]> {
+    return x.max(axis 1)
+}
+
+@ public
+kernel exponentials(tensor<f32, [3, 4]> x, tensor<f32, [3]> maxima, mut tensor<f32, [3, 4]> out) → void {
+    for from out at [i, j] thread lane {
+        out[[i, j]] ← exp(x[[i, j]] - maxima[[i]])
+    }
+}
+
+@ public
+kernel sums(tensor<f32, [3, 4]> x) → tensor<f32, [3]> {
+    return ∑ from x at [i, j] per [i] thread lane let v ∴ v
+}
+
+@ public
+kernel scale(tensor<f32, [3, 4]> x, tensor<f32, [3]> totals, mut tensor<f32, [3, 4]> out) → void {
+    for from out at [i, j] thread lane {
+        out[[i, j]] ← x[[i, j]] / totals[[i]]
+    }
+}
+
+main {
+    let tensor<f32, [3, 4]> x ↤ [1000.0, 1001.0, 1002.0, 1003.0, 5.0, 5.0, 5.0, 5.0, -2.0, 0.0, 2.0, 4.0]
+    let tensor<f32, [3, 4]> expected ↤ [0.0320586, 0.0871443, 0.2368828, 0.6439143, 0.25, 0.25, 0.25, 0.25, 0.0021440, 0.0158422, 0.1170589, 0.8649549]
+    mut tensor<f32, [3, 4]> exps ← tensor<f32, [3, 4]> {}
+    mut tensor<f32, [3, 4]> result ← tensor<f32, [3, 4]> {}
+
+    do device {
+        let tensor<f32, [3]> maxes ← maxima(x)
+        exponentials(x, maxes, mut exps)
+        let tensor<f32, [3]> totals ← sums(exps)
+        scale(exps, totals, mut result)
+    }
+    catch err {
+        panic err
+    }
+
+    for from result at [i, j] let value {
+        let f32 delta ← abs(value - expected[[i, j]])
+        assert delta ≼ 0.00001
+    }
+
+    console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+ok

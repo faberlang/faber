@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+summary = "Compute row means and variances and broadcast each result back over the feature axis."
+
++++ faber
+import from "faber:console"
+
+fn normalize(tensor<f32, [3, 4]> x) → tensor<f32, [3, 4]> {
+    let tensor<f32, [3]> means ← x.sum(axis 1) / 4.0
+    let tensor<f32, [3, 1]> mean_column ← means.reshape([3, 1])
+    let tensor<f32, [3, 4]> centered ← x - mean_column.expanded([3, 4])
+    let tensor<f32, [3, 4]> squares ← centered ⊙ centered
+    let tensor<f32, [3]> variances ← squares.sum(axis 1) / 4.0
+    let tensor<f32, [3]> scales ← √ (variances + 3.0)
+    let tensor<f32, [3, 1]> scale_column ← scales.reshape([3, 1])
+    return centered ⊘ scale_column.expanded([3, 4])
+}
+
+main {
+    let tensor<f32, [3, 4]> x ↤ [-2.0, 0.0, -2.0, 0.0, 4.0, 4.0, 4.0, 4.0, 7.0, 5.0, 7.0, 5.0]
+    console.out ⇇ "§\n"(normalize(x).flatten())
+}
+
++++ text stdout
+[-0.5, 0.5, -0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.5, -0.5, 0.5, -0.5]
