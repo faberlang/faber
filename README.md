@@ -778,10 +778,11 @@ without S-expression serialization):
 | **GPU & ML IR** | `metal`, `cuda`, `wgsl`, `stablehlo` | `emitters/metal` (MSL from KIR), `emitters/cuda` (PTX from KIR), `emitters/wgsl` (WebGPU shaders from HIR; Stage-2 `emitters-gen/wgsl`), `emitters/stablehlo` (AIR → StableHLO) |
 | **Host & specialist** | `fortran`, `haskell`, `python`, `odin`, `blood`, `basic`, `evm`, `cobol`, `pascal`, `sexp` | Standalone pure-Faber plugins (`fortran`, `haskell`, and `basic` also Stage-2 bundled in `emitters-gen/`; see [emitters/README.md](emitters/README.md) for per-target status) |
 
-Inspect live capabilities or sync optional external plugins:
+Inspect live capabilities, discover HIR pass plugins, or sync optional external emitters:
 
 ```sh
 faber targets                             # live built-in targets, in-process/external plugins, and capabilities
+faber passes                              # discovered HIR transformation passes (faber-pass-*) and host compatibility
 faber update --with-emitters rust,ts,go   # optionally sync external emitter plugins alongside an update
 ```
 
@@ -796,6 +797,12 @@ faber update --with-emitters rust,ts,go   # optionally sync external emitter plu
 - **Host vs. device execution:** Ordinary host tensors and matrices execute
   directly under plain `faber run` (Cranelift JIT); `kernel` dispatch uses
   `--device cpu` (default), `--device metal`, `--device cuda`, or `--device amd`.
+- **HIR transformation passes (`faber emit -p <name>`):** Run ordered HIR-to-HIR
+  passes before `--target hir` or any single-HIR-input emitter via repeatable
+  `-p, --pass <NAME>` flags (no-op when omitted). Discover passes with
+  `faber passes [--json]`, and see [native/passes/README.md](native/passes/README.md)
+  (and [docs/design/hir-passes.md](docs/design/hir-passes.md)) for building,
+  authoring, and running `faber-pass-*` plugins.
 - **Building in-tree plugins locally:** Build Rust plugins into
   `target/emitters/` with `./scripta/build-emitters [--release] [<target>...]`
   (discovered automatically from `<exe_dir>/../emitters/`), or build any
