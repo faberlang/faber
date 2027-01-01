@@ -66,6 +66,8 @@ mod metal_dispatch;
 mod metal_process;
 mod metal_scheduler;
 pub(crate) mod metal_worker;
+#[cfg(feature = "hir-faber")]
+pub mod native_roundtrip;
 #[cfg(test)]
 #[path = "reference_discovery_test.rs"]
 mod reference_discovery_test;
