@@ -59,6 +59,8 @@ pub mod instant_precision;
 pub mod numeric_range;
 /// Numeric width vocabulary, lowering helpers, and carrier compatibility.
 pub mod numeric_width;
+/// Bounded, observation-local observed-group key table and field carrier (`#5052`).
+pub mod observed_group;
 /// Ordering capability classification for semantic types.
 pub mod ordering;
 /// Constraint storage for policy inference.
@@ -179,6 +181,11 @@ pub use numeric_width::{
     tensor_media_width, tensor_method_requires_numeric_element, tensor_sugar_width_marker,
     vector_sugar_width_marker,
 };
+/// Bounded observed-group key table and field carrier, defined in `observed_group.rs`.
+pub use observed_group::{
+    ObservedGroupError, ObservedGroupField, ObservedGroupKeyError, ObservedGroupKeyTable,
+    classify_observed_group_key_type,
+};
 /// Ordered relational schema metadata from `schema.rs`, carrying symbols and type handles.
 pub use schema::{SchemaColumnDef, SchemaDef};
 /// Relational input/output compatibility checks, defined in `schema_subset.rs`.
@@ -267,3 +274,6 @@ mod assoc_size_projection_test;
 
 #[cfg(test)]
 mod space_decode_test;
+
+#[cfg(test)]
+mod observed_group_test;
