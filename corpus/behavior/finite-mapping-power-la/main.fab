@@ -1,0 +1,75 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+spatium Status {
+    axis u64 i ∈ 0 ‥ 4
+}
+
+spatium Endo = Status → Status
+
+spatium Bit {
+    axis bivalens valor ∈ [falsum, verum]
+}
+
+spatium BitEndo = Bit → Bit
+
+incipit {
+    # Cyclus longitudinis duo in Bit: flip¹(falsum) = verum, flip²(falsum) = falsum.
+    sit punctum<BitEndo> flip ← BitEndo[2]
+    sit punctum<BitEndo> flip_sq ← flip²
+    sit punctum<BitEndo> flip_ten ← flip¹⁰
+    adfirma flip¹(Bit[0]).valor ≢ Bit[0].valor
+    adfirma flip²(Bit[0]).valor ≡ Bit[0].valor
+    adfirma flip_sq.ordinalis() ≡ flip.power(2).ordinalis()
+    adfirma flip_sq.ordinalis() ≢ flip¹.ordinalis()
+    adfirma flip_ten.ordinalis() ≡ flip.power(10).ordinalis()
+
+    # Cyclus longitudinis quattuor in Status (108: 0→1→2→3→0).
+    sit punctum<Endo> cyc ← Endo[108]
+    sit punctum<Endo> b2 ← cyc²
+    sit punctum<Endo> m2 ← cyc.power(2)
+    sit punctum<Endo> b10 ← cyc¹⁰
+    sit punctum<Endo> m10 ← cyc.power(10)
+    adfirma cyc⁰.ordinalis() ≡ 27
+    adfirma cyc¹.ordinalis() ≡ 108
+    adfirma b2.ordinalis() ≡ m2.ordinalis()
+    adfirma b10.ordinalis() ≡ m10.ordinalis()
+    adfirma (cyc²)³(Status[0]).i ≡ cyc⁶(Status[0]).i
+    adfirma cyc.power(2).power(3)(Status[0]).i ≡ cyc.power(6)(Status[0]).i
+    adfirma cyc²(cyc³(Status[0])).i ≡ cyc.power(5)(Status[0]).i
+    adfirma cyc¹⁰(Status[0]).i ≡ cyc.power(10)(Status[0]).i
+
+    # Exempla numerica in utraque forma scriptionis.
+    sit signatus x ← 3
+    sit fractus r ← 2.0
+    sit d64 d ← 1.5
+    adfirma (x⁰ ⊥ 0) ≡ (x.power(0) ⊥ 0)
+    adfirma (x² ⊥ 0) ≡ (x.power(2) ⊥ 0)
+    adfirma (x¹⁰ ⊥ 0) ≡ (x.power(10) ⊥ 0)
+    adfirma (r⁻¹ ⊥ 0.0) ≡ (r.power(-1) ⊥ 0.0)
+    adfirma (r⁻¹ ⊥ 0.0) ≡ 0.5
+    adfirma (d² ⊥ 0.0) ≡ (d.power(2) ⊥ 0.0)
+    adfirma (d¹⁰ ⊥ 0.0) ≡ (d.power(10) ⊥ 0.0)
+}

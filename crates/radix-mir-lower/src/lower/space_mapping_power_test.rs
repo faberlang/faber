@@ -548,3 +548,97 @@ fn demo() → void {
             .expect("right_fiber on powered mappings must not trap");
     assert!(stdout.is_empty(), "unexpected stdout: {stdout:?}");
 }
+
+#[test]
+fn mapping_power_superscript_matches_direct_step_oracle_and_method_on_clif_jit() {
+    let source = r#"
+space S { axis u64 i ∈ 0 ‥ 4 }
+space Endo = S → S
+
+space Bit { axis bool flag ∈ [false, true] }
+space BitEndo = Bit → Bit
+
+fn direct_step(u64 ord, u64 exp, u64 seed) → u64 {
+    mut u64 cur ← seed
+    for exclusive exp let ? {
+        let u64 shift ← (3 - cur) * 2
+        cur ← (ord ⇒ shift) ∧ 3
+    }
+    return cur
+}
+
+fn demo() → void {
+    # Disjoint 2-cycles (ordinal 78: 0↔1, 2↔3): square returns without fixed point.
+    let point<Endo> swap ← Endo[78]
+    let point<Endo> swap_b2 ← swap²
+    let point<Endo> swap_b10 ← swap¹⁰
+    assert swap¹.ordinal() ≡ 78
+    assert swap².ordinal() ≡ 27
+    assert swap².ordinal() ≢ swap¹.ordinal()
+    assert swap_b2.ordinal() ≡ swap.power(2).ordinal()
+    assert swap_b10.ordinal() ≡ swap.power(10).ordinal()
+
+    # 4-cycle (ordinal 108: 0→1→2→3→0) and tail-into-fixed-point (ordinal 111: 0→1→2→3→3).
+    let point<Endo> cyc ← Endo[108]
+    let point<Endo> tail ← Endo[111]
+    let point<Endo> cyc_b2 ← cyc²
+    let point<Endo> cyc_b10 ← cyc¹⁰
+    let point<Endo> tail_b10 ← tail¹⁰
+    let u64 exp_two ← 2
+    let u64 exp_three ← 3
+
+    for exclusive 4 let s {
+        let point<S> pt ← S[s]
+
+        assert swap⁰(pt).i ≡ direct_step(78, 0, s)
+        assert swap¹(pt).i ≡ direct_step(78, 1, s)
+        assert swap²(pt).i ≡ direct_step(78, 2, s)
+        assert swap¹⁰(pt).i ≡ direct_step(78, 10, s)
+        assert swap²(pt).i ≡ swap_b2(pt).i
+        assert swap_b2(pt).i ≡ swap.power(2)(pt).i
+        assert swap¹⁰(pt).i ≡ swap_b10(pt).i
+        assert swap_b10(pt).i ≡ swap.power(10)(pt).i
+        assert swap¹(pt).i ≢ pt.i
+        assert swap²(pt).i ≡ pt.i
+
+        assert cyc⁰(pt).i ≡ direct_step(108, 0, s)
+        assert cyc¹(pt).i ≡ direct_step(108, 1, s)
+        assert cyc²(pt).i ≡ direct_step(108, 2, s)
+        assert cyc¹⁰(pt).i ≡ direct_step(108, 10, s)
+        assert cyc²(pt).i ≡ cyc_b2(pt).i
+        assert cyc_b2(pt).i ≡ cyc.power(2)(pt).i
+        assert cyc¹⁰(pt).i ≡ cyc_b10(pt).i
+        assert cyc_b10(pt).i ≡ cyc.power(10)(pt).i
+
+        # Iteration addition and multiplication laws across both spellings.
+        assert cyc.power(exp_two + exp_three)(pt).i ≡ cyc²(cyc³(pt)).i
+        assert cyc.power(exp_two + exp_three)(pt).i ≡ direct_step(108, 5, s)
+        assert (cyc²)³(pt).i ≡ cyc⁶(pt).i
+        assert cyc.power(2).power(3)(pt).i ≡ cyc.power(6)(pt).i
+        assert cyc⁶(pt).i ≡ direct_step(108, 6, s)
+
+        assert tail⁰(pt).i ≡ direct_step(111, 0, s)
+        assert tail¹(pt).i ≡ direct_step(111, 1, s)
+        assert tail²(pt).i ≡ direct_step(111, 2, s)
+        assert tail¹⁰(pt).i ≡ direct_step(111, 10, s)
+        assert tail¹⁰(pt).i ≡ tail_b10(pt).i
+        assert tail_b10(pt).i ≡ tail.power(10)(pt).i
+    }
+
+    assert (cyc²)³.ordinal() ≡ cyc⁶.ordinal()
+    assert cyc.power(2).power(3).ordinal() ≡ cyc.power(6).ordinal()
+
+    # Closure-backed 2-cycle on Bit in both spellings.
+    let point<BitEndo> flip ← fn(point<Bit> p) ∴ when p.flag then Bit[0] else Bit[1]
+    assert flip⁰(Bit[0]).flag ≡ false
+    assert flip¹(Bit[0]).flag ≡ true
+    assert flip²(Bit[0]).flag ≡ false
+    assert flip¹⁰(Bit[0]).flag ≡ false
+    assert flip¹⁰.ordinal() ≡ flip.power(10).ordinal()
+}
+"#;
+    let lowered = lower_source_to_mir(source);
+    let demo = find_fn(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty(), "unexpected stdout: {stdout:?}");
+}

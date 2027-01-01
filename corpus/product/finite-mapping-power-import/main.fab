@@ -1,0 +1,57 @@
++++ toml
+[case]
+category = "package"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./domain"
+import from "faber:console"
+
+main {
+    let point<domain.BitEndo> flip ← domain.BitEndo[2]
+    let point<domain.BitEndo> flip_sq ← flip²
+    assert flip¹(domain.Bit[0]).flag ≢ domain.Bit[0].flag
+    assert flip_sq(domain.Bit[0]).flag ≡ domain.Bit[0].flag
+    assert flip_sq.ordinal() ≡ flip.power(2).ordinal()
+
+    let point<domain.Endo> cyc ← domain.Endo[108]
+    let point<domain.Endo> bound_ten ← cyc¹⁰
+    let u64 exp_two ← 2
+    let u64 exp_three ← 3
+    let point<domain.Endo> method_five ← cyc.power(exp_two + exp_three)
+
+    assert bound_ten.ordinal() ≡ cyc.power(10).ordinal()
+    assert cyc²(cyc³(domain.State[0])).i ≡ method_five(domain.State[0]).i
+    assert (cyc²)³(domain.State[0]).i ≡ cyc⁶(domain.State[0]).i
+    assert cyc¹⁰(domain.State[0]).i ≡ cyc.power(10)(domain.State[0]).i
+
+    let signed base ← 3
+    let f64 ratio ← 2.0
+    assert (base¹⁰ ⊥ 0) ≡ (base.power(10) ⊥ 0)
+    assert (ratio⁻¹ ⊥ 0.0) ≡ (ratio.power(-1) ⊥ 0.0)
+
+    console.out ⇇ "flip2=§ cyc10=§ base10=§ ratio_inv=§\n"(flip_sq.ordinal(), bound_ten.ordinal(), base¹⁰ ⊥ 0, ratio⁻¹ ⊥ 0.0)
+}
+
++++ text stdout
+flip2=1 cyc10=177 base10=59049 ratio_inv=0.5

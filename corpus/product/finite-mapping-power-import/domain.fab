@@ -1,0 +1,16 @@
++++ faber
+@ public
+space State {
+    axis u64 i ∈ 0 ‥ 4
+}
+
+@ public
+space Endo = State → State
+
+@ public
+space Bit {
+    axis bool flag ∈ [false, true]
+}
+
+@ public
+space BitEndo = Bit → Bit
