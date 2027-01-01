@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E0777"]
+
++++ faber
+main {
+    let tuple<_, _> plain ← tuple<total: _, lowest: _> [60, 10]
+    assert plain.total ≡ 60
+}

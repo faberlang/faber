@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E0777"]
+
++++ faber
+main {
+    {
+        let _ summary ← tuple<total: _, lowest: _> [60, 10]
+        assert summary.total ≡ 60
+    }
+    {
+        let _ summary ← tuple<_, _> [1, 2]
+        assert summary.total ≡ 1
+    }
+}

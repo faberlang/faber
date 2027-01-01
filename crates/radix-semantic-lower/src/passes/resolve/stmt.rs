@@ -1413,10 +1413,12 @@ pub(super) fn subject_member_set(resolver: &Resolver, subject: &Expr) -> Option<
     resolver.subject_member_set(def_id).map(<[String]>::to_vec)
 }
 
-/// Record annotation hints only for an explicitly typed, single-name variable.
+/// Record annotation hints for a single-name variable declaration.
 ///
-/// Destructuring and unannotated declarations contribute no tuple/member facts;
-/// this helper never infers them from an initializer.
+/// Explicit annotations remain authoritative for tuple labels and closed-set
+/// subject hints. A whole-type hole (`_`) additionally recovers outer tuple
+/// labels from a direct labeled `iuncta<…>` constructor initializer.
+/// Destructuring and unannotated declarations contribute no hints.
 fn record_iuncta_labels_for_var(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -1428,7 +1430,10 @@ fn record_iuncta_labels_for_var(
     let BindingPattern::Ident(ident) = &decl.binding else {
         return;
     };
-    record_iuncta_labels_for_name(resolver, interner, ident.name, ty);
+    if let Some(def_id) = resolver.lookup(ident.name) {
+        crate::tuple_labels::record_from_var_decl(resolver, interner, def_id, decl);
+        record_subject_member_set(resolver, interner, def_id, ty);
+    }
 }
 
 /// Allocate an initially untyped nested symbol and bind it in the current scope.

@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E0777"]
+
++++ faber
+main {
+    let _ summary ← tuple<total: _, lowest: _, highest: _> [60, 10, 30]
+    assert summary.missing ≡ 0
+}

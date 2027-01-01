@@ -1050,12 +1050,13 @@ impl Lowerer<'_> {
         })
     }
 
-    /// Clone the resolver's position-aligned tuple-label row for a binding subject.
+    /// Clone the position-aligned tuple-label row for a destructuring subject.
     ///
-    /// Parentheses are peeled recursively. `None` means the expression is not a
-    /// direct binding reference, lookup failed, or that binding has no label row;
-    /// callers then use record-field reads. `Some` can be empty or all unlabeled.
-    /// This does not inspect the binding's inferred semantic type.
+    /// Parentheses are peeled recursively. Binding subjects look up the resolver's
+    /// recorded row; direct `iuncta<…>` constructor expressions recover their outer
+    /// labels through `crate::tuple_labels::from_tuple_expr`. `None` means no
+    /// tuple-label metadata is available, so callers use record-field reads. `Some`
+    /// can be empty or all unlabeled. This does not inspect inferred semantic types.
     fn tuple_labels_for_subject(
         &self,
         expr: &radix_syntax::Expr,
@@ -1066,6 +1067,7 @@ impl Lowerer<'_> {
                 .and_then(|def_id| self.resolver.tuple_element_labels(def_id))
                 .map(ToOwned::to_owned),
             radix_syntax::ExprKind::Paren(inner) => self.tuple_labels_for_subject(inner),
+            radix_syntax::ExprKind::Tuple(_) => crate::tuple_labels::from_tuple_expr(expr),
             _ => None,
         }
     }
@@ -1181,11 +1183,11 @@ impl Lowerer<'_> {
                         .mark(def_id, radix_hir::HirDefMarkKind::CompileTimeLocal);
                 }
                 if let Some(ty) = &decl.ty {
-                    crate::tuple_labels::record_from_type_expr(
+                    crate::tuple_labels::record_from_var_decl(
                         self.resolver,
                         self.interner,
                         def_id,
-                        ty,
+                        decl,
                     );
                     if let Some(labels) = list_element_labels(ty, self.interner) {
                         self.list_element_labels.insert(def_id, labels);

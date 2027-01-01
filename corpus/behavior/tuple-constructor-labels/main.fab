@@ -1,0 +1,111 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let _ summary ← tuple<total: _, lowest: _, highest: _> [60, 10, 30]
+    assert summary.total ≡ 60
+    assert summary.lowest ≡ 10
+    assert summary.highest ≡ 30
+    assert summary[0] ≡ summary.total
+    assert summary[1] ≡ summary.lowest
+    assert summary[2] ≡ summary.highest
+    console.out ⇇ "§ § §\n"(summary.total, summary.lowest, summary.highest)
+
+    let {total, lowest, highest} ← summary
+    assert total ≡ 60
+    assert lowest ≡ 10
+    assert highest ≡ 30
+
+    let {total as first_total, rest bounds} ← summary
+    assert first_total ≡ 60
+    assert bounds[0] ≡ 10
+    assert bounds[1] ≡ 30
+
+    let _ paren_summary ← tuple<total: _, lowest: _, highest: _> [60, 10, 30]
+    assert paren_summary.total ≡ 60
+    assert paren_summary.lowest ≡ 10
+    assert paren_summary.highest ≡ 30
+
+    let _ typed_summary ← tuple<total: signed, lowest: signed, highest: signed> [60, 10, 30]
+    assert typed_summary.total ≡ 60
+    assert typed_summary.lowest ≡ 10
+    assert typed_summary.highest ≡ 30
+
+    let _ hetero ← tuple<name: _, count: _, score: _, ok: _> ["alpha", 7, 1.5, true]
+    assert hetero.name ≡ "alpha"
+    assert hetero.count ≡ 7
+    assert hetero.score ≡ 1.5
+    assert hetero.ok ≡ true
+    console.out ⇇ "§ § § §\n"(hetero.name, hetero.count, hetero.score, hetero.ok)
+
+    let _ partial ← tuple<label: _, _> ["ok", 9]
+    assert partial.label ≡ "ok"
+    assert partial[1] ≡ 9
+    console.out ⇇ "§ §\n"(partial.label, partial[1])
+
+    let _ nested ← tuple<inner: tuple<a: _, b: _>, count: _> [tuple<a: _, b: _> [1, 2], 3]
+    assert nested.inner[0] ≡ 1
+    assert nested.inner[1] ≡ 2
+    assert nested.count ≡ 3
+
+    let {total as direct_total, rest direct_rest} ← tuple<total: _, lowest: _, highest: _> [60, 10, 30]
+    assert direct_total ≡ 60
+    assert direct_rest[0] ≡ 10
+    assert direct_rest[1] ≡ 30
+
+    let tuple<a: _, b: _> rebound ← tuple<x: _, y: _> [11, 22]
+    assert rebound.a ≡ 11
+    assert rebound.b ≡ 22
+
+    {
+        let _ scoped ← tuple<first: _, second: _> [1, 2]
+        assert scoped.first ≡ 1
+        assert scoped.second ≡ 2
+    }
+    {
+        let _ scoped ← tuple<left: _, right: _> [3, 4]
+        assert scoped.left ≡ 3
+        assert scoped.right ≡ 4
+    }
+    {
+        let _ scoped ← tuple<_, _> [5, 6]
+        assert scoped[0] ≡ 5
+        assert scoped[1] ≡ 6
+    }
+    {
+        let _ scoped ← 99
+        assert scoped ≡ 99
+    }
+
+    let tuple<signed, signed, signed> unlabeled ← summary
+    assert unlabeled[0] ≡ 60
+    assert unlabeled[1] ≡ 10
+    assert unlabeled[2] ≡ 30
+    let tuple<a: signed, b: signed, c: signed> relabeled ← unlabeled
+    assert relabeled.a ≡ 60
+    assert relabeled.b ≡ 10
+    assert relabeled.c ≡ 30
+    let tuple<x: signed, y: signed, z: signed> from_labeled ← summary
+    assert from_labeled.x ≡ 60
+    assert from_labeled.y ≡ 10
+    assert from_labeled.z ≡ 30
+
+    let tensor<signed, [3]> values ↤ [10, 20, 30]
+    let _ stats ← tuple<total: _, lowest: _, highest: _> [∑ from values let x ∴ x, 10, 30]
+    assert stats.total ≡ 60
+    assert stats.lowest ≡ 10
+    assert stats.highest ≡ 30
+    console.out ⇇ "§ § §\n"(stats.total, stats.lowest, stats.highest)
+}
+
++++ text stdout
+60 10 30
+alpha 7 1.5 true
+ok 9
+60 10 30
