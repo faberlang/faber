@@ -1244,3 +1244,180 @@ fn dependencies_stay_deterministic_across_function_reordering() {
     assert_eq!(forward.dependencies(), reversed.dependencies());
     assert!(!forward.dependencies().is_empty());
 }
+
+#[test]
+fn channel_open_literal_route_retains_only_resolved_handler() {
+    let mut interner = Interner::new();
+    let sym = interner.intern("demo.alpha");
+    let open = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::ChannelOpen,
+                args: vec![MirOperand::Constant(MirConstant::String(sym))],
+                return_ty: MirType::semantic(TypeId(0)),
+            },
+        },
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![
+            fn_with_source(0, Some(10), vec![open], MirTerminatorKind::Return(None)),
+            fn_with_source(1, Some(11), Vec::new(), MirTerminatorKind::Return(None)),
+            fn_with_source(2, Some(12), Vec::new(), MirTerminatorKind::Return(None)),
+        ],
+    };
+    let mut ad_routes = FxHashMap::default();
+    ad_routes.insert("demo.alpha".to_owned(), DefId(11));
+    ad_routes.insert("demo.beta".to_owned(), DefId(12));
+    let routes = ReachabilityRoutes {
+        ad_routes: &ad_routes,
+        interner: &interner,
+    };
+    let roots = ArtifactRoots::executable([MirFunctionId(0)]);
+
+    // Without route evidence, ChannelOpen does not dispatch handlers.
+    let without_evidence = program_reachability(&program, &roots);
+    assert_eq!(
+        without_evidence.reachable_ids().collect::<Vec<_>>(),
+        vec![MirFunctionId(0)]
+    );
+    assert!(without_evidence.route_diagnostics().is_empty());
+
+    // With route evidence, only the matching handler is retained.
+    let with_evidence = program_reachability_with_routes(&program, &roots, Some(&routes));
+    assert_eq!(
+        with_evidence.reachable_ids().collect::<Vec<_>>(),
+        vec![MirFunctionId(0), MirFunctionId(1)]
+    );
+    assert_eq!(
+        with_evidence.reason(MirFunctionId(1)),
+        Some(ReachabilityReason::ChannelOpenHandler {
+            caller: MirFunctionId(0),
+            dynamic: false,
+        })
+    );
+    assert!(with_evidence.route_diagnostics().is_empty());
+    assert!(with_evidence.dependencies().iter().any(|dep| {
+        dep.class == DependencyClass::Effect
+            && dep.site == DependencySite::Call
+            && dep.target == DependencyTarget::Definition(DefId(11))
+    }));
+}
+
+#[test]
+fn channel_open_dynamic_route_retains_all_handlers_fail_closed() {
+    let interner = Interner::new();
+    let open = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::ChannelOpen,
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                return_ty: MirType::semantic(TypeId(0)),
+            },
+        },
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![
+            fn_with_source(0, Some(10), vec![open], MirTerminatorKind::Return(None)),
+            fn_with_source(1, Some(11), Vec::new(), MirTerminatorKind::Return(None)),
+            fn_with_source(2, Some(12), Vec::new(), MirTerminatorKind::Return(None)),
+            fn_with_source(3, Some(13), Vec::new(), MirTerminatorKind::Return(None)),
+        ],
+    };
+    let mut ad_routes = FxHashMap::default();
+    ad_routes.insert("demo.beta".to_owned(), DefId(12));
+    ad_routes.insert("demo.alpha".to_owned(), DefId(11));
+    let routes = ReachabilityRoutes {
+        ad_routes: &ad_routes,
+        interner: &interner,
+    };
+
+    let reached = program_reachability_with_routes(
+        &program,
+        &ArtifactRoots::executable([MirFunctionId(0)]),
+        Some(&routes),
+    );
+    assert_eq!(
+        reached.reachable_ids().collect::<Vec<_>>(),
+        vec![MirFunctionId(0), MirFunctionId(1), MirFunctionId(2)]
+    );
+    assert!(!reached.is_reachable(MirFunctionId(3)));
+    for id in [MirFunctionId(1), MirFunctionId(2)] {
+        assert_eq!(
+            reached.reason(id),
+            Some(ReachabilityReason::ChannelOpenHandler {
+                caller: MirFunctionId(0),
+                dynamic: true,
+            })
+        );
+    }
+    assert_eq!(
+        reached.route_diagnostics(),
+        &[ReachabilityRouteDiagnostic::DynamicRoute {
+            caller: MirFunctionId(0),
+        }]
+    );
+    assert!(reached.unresolved_effects().next().is_some());
+}
+
+#[test]
+fn channel_open_unresolved_route_records_diagnostic() {
+    let mut interner = Interner::new();
+    let missing_sym = interner.intern("demo.missing");
+    let dangling_sym = interner.intern("demo.dangling");
+    let open = |sym| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::ChannelOpen,
+                args: vec![MirOperand::Constant(MirConstant::String(sym))],
+                return_ty: MirType::semantic(TypeId(0)),
+            },
+        },
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![
+            fn_with_source(
+                0,
+                Some(10),
+                vec![open(missing_sym), open(dangling_sym)],
+                MirTerminatorKind::Return(None),
+            ),
+            fn_with_source(1, Some(11), Vec::new(), MirTerminatorKind::Return(None)),
+        ],
+    };
+    let mut ad_routes = FxHashMap::default();
+    ad_routes.insert("demo.live".to_owned(), DefId(11));
+    ad_routes.insert("demo.dangling".to_owned(), DefId(99));
+    let routes = ReachabilityRoutes {
+        ad_routes: &ad_routes,
+        interner: &interner,
+    };
+
+    let reached = program_reachability_with_routes(
+        &program,
+        &ArtifactRoots::executable([MirFunctionId(0)]),
+        Some(&routes),
+    );
+    assert_eq!(
+        reached.reachable_ids().collect::<Vec<_>>(),
+        vec![MirFunctionId(0)]
+    );
+    assert_eq!(
+        reached.route_diagnostics(),
+        &[
+            ReachabilityRouteDiagnostic::UnresolvedRoute {
+                caller: MirFunctionId(0),
+                route: "demo.missing".to_owned(),
+            },
+            ReachabilityRouteDiagnostic::UnresolvedRoute {
+                caller: MirFunctionId(0),
+                route: "demo.dangling".to_owned(),
+            },
+        ]
+    );
+}
