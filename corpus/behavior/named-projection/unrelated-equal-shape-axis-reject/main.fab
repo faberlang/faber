@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4945"
+diagnostics = ["E2024"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Span {
+    axis i32 year ∈ [2010, 2012]
+}
+
+space Steps {
+    axis i32 step ∈ [0, 1]
+}
+
+fn read_wrong_axis(point<Steps> p) → i32 {
+    return p.year
+}

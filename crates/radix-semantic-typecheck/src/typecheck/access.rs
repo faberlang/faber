@@ -848,16 +848,21 @@ impl TypeChecker<'_> {
         if matches!(self.types.get(resolved), Type::Rational) {
             return self.check_rational_member(name, span);
         }
-        if let Type::Record(fields) = self.types.get(resolved) {
-            if let Some(field_ty) = fields.get(&name).copied() {
-                return field_ty;
+        if matches!(self.types.get(resolved), Type::Record(_)) {
+            match self.lookup_named_projection(resolved, name) {
+                super::projection_lookup::ProjectionLookup::Resolved(proj) => {
+                    return proj.value_ty;
+                }
+                super::projection_lookup::ProjectionLookup::Absent
+                | super::projection_lookup::ProjectionLookup::Ambiguous(_) => {
+                    self.error_id(
+                        SemanticErrorKind::VariableUndefined,
+                        radix_diagnostics::DiagnosticId::UnknownRecordField,
+                        span,
+                    );
+                    return self.error_type;
+                }
             }
-            self.error_id(
-                SemanticErrorKind::VariableUndefined,
-                radix_diagnostics::DiagnosticId::UnknownRecordField,
-                span,
-            );
-            return self.error_type;
         }
         if matches!(self.types.get(resolved), Type::Tuple(_)) {
             self.undefined_member(
@@ -872,6 +877,11 @@ impl TypeChecker<'_> {
             return self.project_dependent_binder_field(&spec, None, name, span);
         }
         if let Type::Point(space_ref) = self.types.get(payload).clone() {
+            if let super::projection_lookup::ProjectionLookup::Resolved(proj) =
+                self.lookup_named_projection(payload, name)
+            {
+                return self.project_ref_view(object_ty, proj.value_ty);
+            }
             if let Some(domain) = self
                 .types
                 .resolve_space_ref_domain(&space_ref)

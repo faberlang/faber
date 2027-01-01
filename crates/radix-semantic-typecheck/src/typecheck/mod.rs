@@ -162,6 +162,8 @@ mod member_privacy;
 mod numeric_twin;
 mod pages;
 mod projection_inference;
+/// Side-effect-free typed projection lookup for declared axes and readable members.
+pub mod projection_lookup;
 mod rational;
 /// Source-family admission and key/result typing for sort expressions.
 mod sort_expr;
@@ -1616,3 +1618,7 @@ mod infer_test;
 #[cfg(test)]
 #[path = "register_shape_finalize_test.rs"]
 mod register_shape_finalize_test;
+
+#[cfg(test)]
+#[path = "projection_lookup_test.rs"]
+mod projection_lookup_test;

@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4945"
+diagnostics = ["E0543"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn read_tensor_axis(tensor<f32, [2]> t) → f32 {
+    return t.year
+}
