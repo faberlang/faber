@@ -18,7 +18,7 @@ const POOL_RING_BYTES: i64 = 512 * 1024;
 const POOL_TOMBSTONE_MS: i64 = 30_000;
 const POOL_POLL_MS: u64 = 25;
 const POOL_CANCEL_GRACE_MS: i64 = 100;
-const MAX_DIAG_BYTES: usize = 64 * 1024;
+pub(super) const MAX_DIAG_BYTES: usize = 64 * 1024;
 
 static NEXT_PROC_ID: AtomicU64 = AtomicU64::new(1);
 static POOL_DEMUX: OnceLock<(Mutex<DemuxState>, Condvar)> = OnceLock::new();
