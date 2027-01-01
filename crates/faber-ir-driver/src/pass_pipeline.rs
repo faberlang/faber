@@ -32,6 +32,7 @@ pub use radix_hir_fhir::{
     ScalarIntReturnLiteralEdit,
 };
 
+pub use super::linked_pass::{DispatchingUnitPassAdapter, PassTransportCounters};
 pub use super::pass_plan::{PassPlan, PlannedPassStage, ResolvedPassProvider};
 pub use super::pass_process::{PassProcessError, PassProcessErrorKind, TransformLimits};
 
@@ -347,7 +348,11 @@ impl Error for PassPipelineError {
 }
 
 /// Execute an ordered single-unit HIR pass pipeline over an immutable checked
-/// [`HirArtifact`] using [`ExternalUnitPassAdapter`].
+/// [`HirArtifact`] using [`DispatchingUnitPassAdapter`].
+///
+/// Routes linked passes (`supports_sealed_ir() == true`) directly in-process via
+/// `PassInput::SealedIr` with zero S-expression serialization, while external
+/// executables and text-only passes run through `pass_process`.
 ///
 /// # Errors
 ///
@@ -359,8 +364,26 @@ pub fn execute_unit_pass_pipeline(
     initial: &HirArtifact,
     limits: TransformLimits,
 ) -> Result<PassPipelineOutput, PassPipelineError> {
-    let mut adapter = ExternalUnitPassAdapter::new(limits);
+    let mut adapter = DispatchingUnitPassAdapter::new(limits);
     execute_unit_pass_pipeline_with(plan, initial, &mut adapter)
+}
+
+/// Execute an ordered single-unit HIR pass pipeline via [`DispatchingUnitPassAdapter`]
+/// and return both the pipeline output and transport instrumentation counters.
+///
+/// # Errors
+///
+/// Returns [`PassPipelineError`] if `plan` is a package plan, or if any stage fails
+/// execution or C1 validation. Subsequent stages are never invoked after an error.
+#[allow(clippy::result_large_err)]
+pub fn execute_unit_pass_pipeline_tracked(
+    plan: &PassPlan,
+    initial: &HirArtifact,
+    limits: TransformLimits,
+) -> Result<(PassPipelineOutput, PassTransportCounters), PassPipelineError> {
+    let mut adapter = DispatchingUnitPassAdapter::new(limits);
+    let output = execute_unit_pass_pipeline_with(plan, initial, &mut adapter)?;
+    Ok((output, adapter.counters()))
 }
 
 /// Execute an ordered single-unit HIR pass pipeline over an immutable checked

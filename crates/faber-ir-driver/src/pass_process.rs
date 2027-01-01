@@ -18,7 +18,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use faber_cli::emitter_protocol::faber_emitter_api::{PassOutput, PassRequest};
+use faber_cli::emitter_protocol::faber_emitter_api::{
+    EmitterError, InProcessPass, PassOptions, PassOutput, PassRequest,
+};
 pub use faber_cli::emitter_protocol::{
     Failure, PASS_SECTION_MARKER, PASS_TRANSFORM_VERB, PassProviderIdentity, PassStageFailure,
     PassStageFailureKind, Refusal, in_process_pass, parse_refusals, plugin_exit_failure_status,
@@ -433,35 +435,151 @@ pub fn transform_hir_unit_document(
     )
 }
 
-fn run_in_process_transform(
-    stage_index: usize,
-    requested_pass: &str,
-    provider: &PassProviderIdentity,
+#[derive(Clone, Copy)]
+pub(crate) struct StageTarget<'a> {
+    pub(crate) stage_index: usize,
+    pub(crate) requested_pass: &'a str,
+    pub(crate) provider: &'a PassProviderIdentity,
+}
+
+pub(crate) fn missing_in_process_pass_error(target: StageTarget<'_>) -> PassProcessError {
+    PassProcessError {
+        stage_index: target.stage_index,
+        requested_pass: target.requested_pass.to_owned(),
+        provider: target.provider.clone(),
+        kind: PassProcessErrorKind::SpawnFailed,
+        expected_contract: Some("registered in-process HIR pass".to_owned()),
+        actual_contract: Some(format!("missing `{}`", target.provider.path.display())),
+        reason: format!(
+            "in-process pass `{}` at `{}` is not registered",
+            target.provider.name,
+            target.provider.path.display()
+        ),
+        refusals: Vec::new(),
+        stderr_lines: Vec::new(),
+        status: exit_status::UNAVAILABLE,
+    }
+}
+
+pub(crate) fn emitter_error_to_process_error(
+    target: StageTarget<'_>,
+    err: &EmitterError,
+    expected_contract: &str,
+    limits: TransformLimits,
+) -> PassProcessError {
+    let status = plugin_exit_failure_status(Some(i32::from(err.status())));
+    let stderr_bytes = err.to_stderr_bytes();
+    let capped_len = stderr_bytes.len().min(limits.max_stderr_bytes);
+    let stderr_text = String::from_utf8_lossy(&stderr_bytes[..capped_len]);
+    let (refusals, stderr_lines) = parse_refusals(&stderr_text);
+    let malformed_refusal = has_malformed_refusal_json(&stderr_text);
+    let kind = if refusals.is_empty() {
+        PassProcessErrorKind::ExecutionFailed
+    } else {
+        PassProcessErrorKind::Refusal
+    };
+    let reason = format_stderr_failure_reason(
+        &target.provider.path,
+        PASS_TRANSFORM_VERB,
+        Some(i32::from(err.status())),
+        status,
+        &refusals,
+        &stderr_lines,
+        malformed_refusal,
+    );
+    let actual_contract = refusals
+        .first()
+        .map(|first| format!("refusal [{}]: {}", first.category, first.message))
+        .or_else(|| Some(reason.clone()));
+    PassProcessError {
+        stage_index: target.stage_index,
+        requested_pass: target.requested_pass.to_owned(),
+        provider: target.provider.clone(),
+        kind,
+        expected_contract: Some(expected_contract.to_owned()),
+        actual_contract,
+        reason,
+        refusals,
+        stderr_lines,
+        status,
+    }
+}
+
+pub(crate) fn invoke_in_process_pass_guarded(
+    target: StageTarget<'_>,
+    pass: &dyn InProcessPass,
+    request: PassRequest<'_>,
+    expected_contract: &str,
+    limits: TransformLimits,
+) -> Result<PassOutput, PassProcessError> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pass.transform(request))) {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(err)) => Err(emitter_error_to_process_error(
+            target,
+            &err,
+            expected_contract,
+            limits,
+        )),
+        Err(payload) => {
+            let panic_message = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "runtime trap".to_owned());
+            let err = EmitterError::Message {
+                status: 1,
+                message: format!(
+                    "internal {} pass trap: {panic_message}",
+                    target.provider.name
+                ),
+            };
+            Err(emitter_error_to_process_error(
+                target,
+                &err,
+                expected_contract,
+                limits,
+            ))
+        }
+    }
+}
+
+pub(crate) fn encode_hir_unit_document_for_stage(
+    target: StageTarget<'_>,
+    toml_header: Option<&str>,
+    input_artifact: &HirArtifact,
+) -> Result<String, PassProcessError> {
+    encode_hir_unit_document(toml_header, input_artifact).map_err(|reason| PassProcessError {
+        stage_index: target.stage_index,
+        requested_pass: target.requested_pass.to_owned(),
+        provider: target.provider.clone(),
+        kind: PassProcessErrorKind::InvalidInput,
+        expected_contract: Some("valid encodable HirArtifact".to_owned()),
+        actual_contract: Some(reason.clone()),
+        reason,
+        refusals: Vec::new(),
+        stderr_lines: Vec::new(),
+        status: exit_status::DATA_ERROR,
+    })
+}
+
+pub(crate) fn run_in_process_document_transform(
+    target: StageTarget<'_>,
+    pass: &dyn InProcessPass,
     input_document: &str,
     input_artifact: Option<(Option<&str>, &HirArtifact)>,
+    pass_options: &PassOptions,
     limits: TransformLimits,
 ) -> Result<PassTransformCandidate, PassProcessError> {
-    let Some(pass) = in_process_pass(&provider.path) else {
-        return Err(PassProcessError {
-            stage_index,
-            requested_pass: requested_pass.to_owned(),
-            provider: provider.clone(),
-            kind: PassProcessErrorKind::SpawnFailed,
-            expected_contract: Some("registered in-process HIR pass".to_owned()),
-            actual_contract: Some(format!("missing `{}`", provider.path.display())),
-            reason: format!(
-                "in-process pass `{}` at `{}` is not registered",
-                provider.name,
-                provider.path.display()
-            ),
-            refusals: Vec::new(),
-            stderr_lines: Vec::new(),
-            status: exit_status::UNAVAILABLE,
-        });
-    };
+    let output = invoke_in_process_pass_guarded(
+        target,
+        pass,
+        PassRequest::document(input_document).with_options(pass_options.clone()),
+        "exit status 0 with one framed `+++ sexp hir` document",
+        limits,
+    )?;
 
-    match pass.transform(PassRequest::document(input_document)) {
-        Ok(PassOutput::Unchanged) => {
+    match output {
+        PassOutput::Unchanged => {
             if let Some((toml_header, artifact)) = input_artifact {
                 return Ok(PassTransformCandidate {
                     toml_header: toml_header.map(str::to_owned),
@@ -472,9 +590,9 @@ fn run_in_process_transform(
             }
             let (toml_header, artifact) =
                 decode_hir_unit_document(input_document).map_err(|reason| PassProcessError {
-                    stage_index,
-                    requested_pass: requested_pass.to_owned(),
-                    provider: provider.clone(),
+                    stage_index: target.stage_index,
+                    requested_pass: target.requested_pass.to_owned(),
+                    provider: target.provider.clone(),
                     kind: PassProcessErrorKind::InvalidInput,
                     expected_contract: Some("valid decodable HIR input document".to_owned()),
                     actual_contract: Some(reason.clone()),
@@ -490,12 +608,12 @@ fn run_in_process_transform(
                 unchanged: true,
             })
         }
-        Ok(PassOutput::Document(output_doc)) => {
+        PassOutput::Document(output_doc) => {
             if output_doc.len() > limits.max_stdout_bytes {
                 return Err(PassProcessError {
-                    stage_index,
-                    requested_pass: requested_pass.to_owned(),
-                    provider: provider.clone(),
+                    stage_index: target.stage_index,
+                    requested_pass: target.requested_pass.to_owned(),
+                    provider: target.provider.clone(),
                     kind: PassProcessErrorKind::OversizedOutput,
                     expected_contract: Some(format!(
                         "transform output <= {} bytes",
@@ -513,17 +631,17 @@ fn run_in_process_transform(
                 });
             }
             decode_candidate_stdout(
-                stage_index,
-                requested_pass,
-                provider,
+                target.stage_index,
+                target.requested_pass,
+                target.provider,
                 &output_doc,
                 Vec::new(),
             )
         }
-        Ok(PassOutput::PackageWritten | PassOutput::SealedIr(_)) => Err(PassProcessError {
-            stage_index,
-            requested_pass: requested_pass.to_owned(),
-            provider: provider.clone(),
+        PassOutput::PackageWritten | PassOutput::SealedIr(_) => Err(PassProcessError {
+            stage_index: target.stage_index,
+            requested_pass: target.requested_pass.to_owned(),
+            provider: target.provider.clone(),
             kind: PassProcessErrorKind::InvalidOutput,
             expected_contract: Some("unit `+++ sexp hir` document or `Unchanged`".to_owned()),
             actual_contract: Some("non-unit pass output".to_owned()),
@@ -532,50 +650,36 @@ fn run_in_process_transform(
             stderr_lines: Vec::new(),
             status: exit_status::DATA_ERROR,
         }),
-        Err(err) => {
-            let status = plugin_exit_failure_status(Some(i32::from(err.status())));
-            let stderr_bytes = err.to_stderr_bytes();
-            let capped_len = stderr_bytes.len().min(limits.max_stderr_bytes);
-            let stderr_text = String::from_utf8_lossy(&stderr_bytes[..capped_len]);
-            let (refusals, stderr_lines) = parse_refusals(&stderr_text);
-            let malformed_refusal = has_malformed_refusal_json(&stderr_text);
-            let kind = if refusals.is_empty() {
-                PassProcessErrorKind::ExecutionFailed
-            } else {
-                PassProcessErrorKind::Refusal
-            };
-            let reason = format_stderr_failure_reason(
-                &provider.path,
-                PASS_TRANSFORM_VERB,
-                Some(i32::from(err.status())),
-                status,
-                &refusals,
-                &stderr_lines,
-                malformed_refusal,
-            );
-            let actual_contract = refusals
-                .first()
-                .map(|first| format!("refusal [{}]: {}", first.category, first.message))
-                .or_else(|| Some(reason.clone()));
-            Err(PassProcessError {
-                stage_index,
-                requested_pass: requested_pass.to_owned(),
-                provider: provider.clone(),
-                kind,
-                expected_contract: Some(
-                    "exit status 0 with one framed `+++ sexp hir` document".to_owned(),
-                ),
-                actual_contract,
-                reason,
-                refusals,
-                stderr_lines,
-                status,
-            })
-        }
     }
 }
 
-fn run_external_transform(
+fn run_in_process_transform(
+    stage_index: usize,
+    requested_pass: &str,
+    provider: &PassProviderIdentity,
+    input_document: &str,
+    input_artifact: Option<(Option<&str>, &HirArtifact)>,
+    limits: TransformLimits,
+) -> Result<PassTransformCandidate, PassProcessError> {
+    let target = StageTarget {
+        stage_index,
+        requested_pass,
+        provider,
+    };
+    let Some(pass) = in_process_pass(&provider.path) else {
+        return Err(missing_in_process_pass_error(target));
+    };
+    run_in_process_document_transform(
+        target,
+        pass,
+        input_document,
+        input_artifact,
+        &PassOptions::default(),
+        limits,
+    )
+}
+
+pub(crate) fn run_external_transform(
     stage_index: usize,
     requested_pass: &str,
     provider: &PassProviderIdentity,

@@ -24,8 +24,8 @@ pub use faber_cli::emitter_protocol::{
     Capabilities, Failure, HIR_CANONICAL_FORMAT, HostHirIdentity, HostTierSupport, NegotiatedTier,
     PASS_CAPABILITIES_VERB, PassCapabilities, PassDescriptorError, PassProviderIdentity,
     PassStageFailure, PassStageFailureKind, Refusal, Tier, TierRequest, canonical_external_target,
-    discover, discover_in, discover_pass, discover_pass_in, in_process_emitter, in_process_pass,
-    parse_refusals, plugin_exit_failure_status,
+    discover, discover_in, discover_pass, discover_pass_in, faber_emitter_api, in_process_emitter,
+    in_process_pass, in_process_pass_path, parse_refusals, plugin_exit_failure_status, valid_name,
 };
 
 use faber_cli::exit_status;
@@ -229,6 +229,8 @@ pub struct PassPlanOptions {
     pub probe_limits: ProbeLimits,
     /// Explicit pass search directories (bypasses ambient registry/HOME/PATH when `Some`).
     pub pass_search_dirs: Option<Vec<PathBuf>>,
+    /// Also consult the linked in-process pass registry before `pass_search_dirs`.
+    pub resolve_linked_with_search_dirs: bool,
     /// Explicit external emitter search directories (bypasses ambient registry/HOME/PATH when `Some`).
     pub emitter_search_dirs: Option<Vec<PathBuf>>,
 }
@@ -239,6 +241,7 @@ impl Default for PassPlanOptions {
             host: HostHirIdentity::current(),
             probe_limits: ProbeLimits::default(),
             pass_search_dirs: None,
+            resolve_linked_with_search_dirs: false,
             emitter_search_dirs: None,
         }
     }
@@ -651,6 +654,15 @@ fn resolve_pass_identity(
     requested_name: &str,
     options: &PassPlanOptions,
 ) -> Result<PassProviderIdentity, PassPlanError> {
+    if options.resolve_linked_with_search_dirs
+        && valid_name(requested_name)
+        && faber_emitter_api::get_pass(requested_name).is_some()
+    {
+        return Ok(PassProviderIdentity::in_process(
+            requested_name,
+            in_process_pass_path(requested_name),
+        ));
+    }
     let path_result = match &options.pass_search_dirs {
         Some(dirs) => discover_pass_in(requested_name, dirs),
         None => discover_pass(requested_name),

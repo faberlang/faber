@@ -148,6 +148,7 @@ fn isolated_options(pass_dirs: Vec<PathBuf>, emitter_dirs: Vec<PathBuf>) -> Pass
         host: host(),
         probe_limits: ProbeLimits::default(),
         pass_search_dirs: Some(pass_dirs),
+        resolve_linked_with_search_dirs: false,
         emitter_search_dirs: Some(emitter_dirs),
     }
 }

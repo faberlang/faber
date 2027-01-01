@@ -697,3 +697,82 @@ fn pass_registry_replaces_existing_handler_and_defaults_sealed_ir_false() {
         1
     );
 }
+
+#[test]
+fn pass_registry_if_absent_and_batch_register_passes_are_idempotent() {
+    struct FirstPass;
+    impl InProcessPass for FirstPass {
+        fn name(&self) -> &'static str {
+            "idempotent-pass-test"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok("first".to_owned())
+        }
+        fn transform(&self, _: PassRequest<'_>) -> Result<PassOutput, EmitterError> {
+            Ok(PassOutput::Unchanged)
+        }
+    }
+
+    struct CollidingPass;
+    impl InProcessPass for CollidingPass {
+        fn name(&self) -> &'static str {
+            "idempotent-pass-test"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok("colliding".to_owned())
+        }
+        fn transform(&self, _: PassRequest<'_>) -> Result<PassOutput, EmitterError> {
+            Ok(PassOutput::Document("colliding".to_owned()))
+        }
+    }
+
+    struct BatchPass;
+    impl InProcessPass for BatchPass {
+        fn name(&self) -> &'static str {
+            "batch-pass-test"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok("batch".to_owned())
+        }
+        fn transform(&self, _: PassRequest<'_>) -> Result<PassOutput, EmitterError> {
+            Ok(PassOutput::Unchanged)
+        }
+    }
+
+    static FIRST: FirstPass = FirstPass;
+    static COLLIDING: CollidingPass = CollidingPass;
+    static BATCH: BatchPass = BatchPass;
+
+    assert!(register_pass_if_absent(&FIRST));
+    assert!(!register_pass_if_absent(&COLLIDING));
+    assert_eq!(
+        get_pass("idempotent-pass-test")
+            .expect("first preserved")
+            .capabilities_json()
+            .expect("caps"),
+        "first"
+    );
+
+    register_passes(&[&COLLIDING, &BATCH, &BATCH]);
+    assert_eq!(
+        get_pass("idempotent-pass-test")
+            .expect("existing preserved by register_passes")
+            .capabilities_json()
+            .expect("caps"),
+        "first"
+    );
+    assert_eq!(
+        get_pass("batch-pass-test")
+            .expect("batch pass installed")
+            .capabilities_json()
+            .expect("caps"),
+        "batch"
+    );
+    assert_eq!(
+        registered_passes()
+            .into_iter()
+            .filter(|name| *name == "batch-pass-test")
+            .count(),
+        1
+    );
+}
