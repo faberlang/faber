@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Grouped computed tensor sums reject writing an outer mutable binding."
+diagnostics = ["E0992"]
+
++++ faber
+@ public
+kernel bad_write<size B, size D>(tf32[B, D] r, mut f32 acc) → tf32[B] {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        acc ← x
+        return x * x
+    }
+}
+
+main {}

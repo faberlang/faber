@@ -2512,3 +2512,214 @@ fn grouped_grid_reduction_follows_an_identity_coordinate_copy() {
         ),
     );
 }
+
+#[test]
+fn computed_grouped_sum_preserves_coordinate_proof_and_existing_refusals() {
+    let (mut emission, plan, types, key, _) = grouped_coordinate_key_emission(3);
+    let span = emission.function.span;
+    let f32_ty = emission.signature.input.element_ty;
+    let i64_ty = key.return_ty;
+    let param = |local, ty| MirParam {
+        local: MirLocalId(local),
+        name: None,
+        ty,
+        mode: MirParamMode::Owned,
+        span,
+    };
+    let term_helper = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: None,
+        params: vec![param(0, i64_ty), param(1, i64_ty), param(2, f32_ty)],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: i64_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: i64_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: f32_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: f32_ty,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: temp(0),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Binary {
+                            op: radix_mir::MirBinOp::Mul,
+                            lhs: MirOperand::Place(local(2)),
+                            rhs: MirOperand::Place(local(2)),
+                        },
+                        ty: f32_ty,
+                        span,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: f32_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut emission.function.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let MirIntrinsic::ThreadReduce(reduce) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    reduce.term_captures = Some(0);
+    call.args.insert(
+        3,
+        MirOperand::Constant(MirConstant::Function(MirFunctionId(2))),
+    );
+
+    let context = MirValidationContext::new(&types);
+    let functions = vec![emission.function.clone(), key.clone(), term_helper.clone()];
+    let operands = super::grid_operands(&emission, &plan, &functions, &context)
+        .unwrap_or_else(|error| panic!("returned computed sum coordinate key: {error}"));
+    assert!(operands.term.is_some());
+    assert!(!operands.cpu_only_group_key);
+    assert!(!operands.cpu_only_group_copy);
+    let elems = BTreeMap::from([(0, ScalarType::F32), (1, ScalarType::F32)]);
+    for target in [Target::cranelift(), Target::metal()] {
+        let [program] = super::lower_grid_kernel(
+            "sum_squares",
+            &operands,
+            &elems,
+            &target,
+            KernelTier::Default,
+            Determinism::Bounded,
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", target.id))
+        .try_into()
+        .unwrap();
+        radix_kir::validate(&program, &target)
+            .unwrap_or_else(|error| panic!("{}: invalid KIR: {error:?}", target.id));
+    }
+
+    // Quotient key remains refused for computed sums.
+    let mut quot_key = key.clone();
+    let MirStatementKind::Assign { value, .. } = &mut quot_key.blocks[0].statements[0].kind else {
+        unreachable!()
+    };
+    value.kind = MirValueKind::Binary {
+        op: radix_mir::MirBinOp::Div,
+        lhs: MirOperand::Place(local(2)),
+        rhs: MirOperand::Constant(MirConstant::Int(1)),
+    };
+    assert!(matches!(
+        super::grid_operands(
+            &emission,
+            &plan,
+            &[emission.function.clone(), quot_key, term_helper.clone()],
+            &context,
+        ),
+        Err(crate::LowerError::NotYet {
+            recipe: "a grouped grid reduction whose key is not proven to land in its bucket",
+        })
+    ));
+
+    // Product with a coordinate key remains refused.
+    let mut prod_emission = emission.clone();
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut prod_emission.function.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let MirIntrinsic::ThreadReduce(reduce) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    reduce.op = MirReduceOp::Product;
+    assert!(matches!(
+        super::grid_operands(
+            &prod_emission,
+            &plan,
+            &[
+                prod_emission.function.clone(),
+                key.clone(),
+                term_helper.clone()
+            ],
+            &context,
+        ),
+        Err(crate::LowerError::NotYet {
+            recipe: "a grouped grid reduction whose key is not proven to land in its bucket",
+        })
+    ));
+
+    // Copy-into with a computed term remains refused for coordinate keys.
+    let mut copy_emission = emission.clone();
+    let output_ty = copy_emission.function.return_ty;
+    copy_emission.function.params.push(MirParam {
+        local: MirLocalId(9),
+        name: None,
+        ty: output_ty,
+        mode: MirParamMode::MutRef,
+        span,
+    });
+    copy_emission.function.locals.push(MirLocal {
+        id: MirLocalId(9),
+        name: None,
+        ty: output_ty,
+        mutable: true,
+        span,
+    });
+    copy_emission.signature.output.source_local = Some(MirLocalId(9));
+    copy_emission.function.blocks[0]
+        .statements
+        .push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: local(9),
+                value: MirValue {
+                    id: MirValueId(1),
+                    kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
+                    ty: output_ty,
+                    span,
+                },
+            },
+            span,
+        });
+    copy_emission.function.blocks[0].terminator.kind = MirTerminatorKind::Return(None);
+    assert!(matches!(
+        super::grid_operands(
+            &copy_emission,
+            &plan,
+            &[copy_emission.function.clone(), key, term_helper],
+            &context,
+        ),
+        Err(crate::LowerError::NotYet {
+            recipe: "a grouped grid reduction whose key is not proven to land in its bucket",
+        })
+    ));
+}
