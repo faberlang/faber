@@ -1,0 +1,89 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+fn spawn(string id, string command) → void {
+    let list<string> argv ← ["/bin/sh", "-c", command]
+    let list<value> args ← [id ↦ value, "" ↦ value, argv ↦ value]
+    let value result ↤ call 'faber:process/pool_spawn' (args)
+    let map<string, value> fields ↤ result ⊥ empty
+    assert number_field(fields, "pid") ≻ 0
+}
+
+fn text_field(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string result ↤ raw ⊥ ""
+    return result
+}
+
+fn number_field(map<string, value> fields, string key) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return -1
+
+    let signed result ↤ raw ⊥ -1
+    return result
+}
+
+fn exit_code(string target) → signed {
+    mut signed rounds ← 0
+
+    for ∞ while rounds ≺ 100 {
+        rounds ↑
+        let value raw ↤ call 'faber:process/pool_next_events' ([50 ↦ value, 64 ↦ value])
+        let list<value> events ↤ raw ⊥ empty
+
+        for from events let event {
+            let map<string, value> fields ↤ event ⊥ empty
+            let string id ← text_field(fields, "id")
+            assert id ≢ "discarded"
+
+            if id ≡ target and text_field(fields, "stream") ≡ "exit" {
+                return number_field(fields, "exit_code")
+            }
+        }
+    }
+
+    return -1
+}
+
+fn await_discarded_exit() → bool {
+    mut signed rounds ← 0
+
+    for ∞ while rounds ≺ 10000 {
+        rounds ↑
+        let value raw ↤ call 'faber:process/pool_list'
+        let list<value> children ↤ raw ⊥ empty
+
+        for from children let child {
+            let map<string, value> fields ↤ child ⊥ empty
+
+            if text_field(fields, "id") ≡ "discarded" and text_field(fields, "state") ≡ "exited" {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+main {
+    spawn("first", "exit 7")
+    assert exit_code("first") ≡ 7
+    spawn("discarded", "exit 8")
+    assert await_discarded_exit()
+    let void ? ← call 'faber:process/pool_shutdown' (true) ↦ void
+    spawn("second", "exit 9")
+    assert exit_code("second") ≡ 9
+    let void ? ← call 'faber:process/pool_shutdown' (true) ↦ void
+    let void ? ← call 'faber:console/dic' ("process-pool-reuse-ok\n") ↦ void
+}
+
++++ text stdout
+process-pool-reuse-ok
