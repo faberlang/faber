@@ -7,6 +7,7 @@ use super::types::{
     KIND_CONNECTING_PEER, KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, READ_CHUNK_BYTES,
     ReadPeer, RetryConnect, ServerClient, TOKEN_WAKE, split_token,
 };
+use crate::deadline_heap::DeadlineHeap;
 use crate::reactor_wake::{CommandReceiver, DrainOutcome};
 use crate::readiness::WakeBatch;
 #[cfg(test)]
@@ -19,6 +20,20 @@ use std::collections::HashMap;
 use std::io;
 use std::os::unix::io::RawFd;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+fn ceiling_wait_ms(wait: Duration) -> u64 {
+    if wait.is_zero() {
+        return 0;
+    }
+    let ms = wait.as_millis();
+    let ceil_ms = if wait.subsec_nanos() % 1_000_000 != 0 {
+        ms.saturating_add(1)
+    } else {
+        ms
+    };
+    u64::try_from(ceil_ms).unwrap_or(u64::MAX).max(1)
+}
 
 /// Reactor state owned exclusively by the `faber-channel` background thread.
 pub(super) struct ChannelEngine {
@@ -28,7 +43,9 @@ pub(super) struct ChannelEngine {
     // Client side
     pub(super) peers: HashMap<u64, ClientPeer>,
     pub(super) connecting_peers: HashMap<u64, ConnectingPeer>,
-    pub(super) retry_connects: Vec<RetryConnect>,
+    pub(super) retry_connects: HashMap<u64, RetryConnect>,
+    pub(super) retry_deadlines: DeadlineHeap<u64, ()>,
+    pub(super) next_retry_id: u64,
     pub(super) name_to_peer: HashMap<String, u64>,
     pub(super) stream_to_peer: HashMap<i64, (u64, u32)>,
     pub(super) next_peer_id: u64,
@@ -60,7 +77,9 @@ impl ChannelEngine {
             my_uid: current_uid(),
             peers: HashMap::new(),
             connecting_peers: HashMap::new(),
-            retry_connects: Vec::new(),
+            retry_connects: HashMap::new(),
+            retry_deadlines: DeadlineHeap::new(),
+            next_retry_id: 1,
             name_to_peer: HashMap::new(),
             stream_to_peer: HashMap::new(),
             next_peer_id: 1,
@@ -219,7 +238,7 @@ impl ChannelEngine {
         }
     }
 
-    fn reset_all(&mut self) {
+    pub(super) fn reset_all(&mut self) {
         let peer_ids: Vec<u64> = self.peers.keys().copied().collect();
         for pid in peer_ids {
             self.drop_peer(pid, false);
@@ -234,7 +253,8 @@ impl ChannelEngine {
                 ))));
             }
         }
-        for retry in self.retry_connects.drain(..) {
+        self.retry_deadlines = DeadlineHeap::new();
+        for (_, retry) in self.retry_connects.drain() {
             drop(retry.tx.send(Err(io::Error::new(
                 io::ErrorKind::ConnectionAborted,
                 "channel reset",
@@ -309,6 +329,15 @@ impl ChannelEngine {
         }
     }
 
+    pub(super) fn next_wait_ms(&mut self, now: Instant) -> Option<u64> {
+        if self.read_queue.has_ready() {
+            return Some(0);
+        }
+        self.retry_deadlines
+            .next_deadline()
+            .map(|dl| ceiling_wait_ms(dl.saturating_duration_since(now)))
+    }
+
     pub(super) fn run(mut self, cmd_rx: &mut CommandReceiver<ChannelCmd>) {
         ignore_sigpipe();
         let mut os_events: Vec<Event> = Vec::with_capacity(256);
@@ -328,18 +357,13 @@ impl ChannelEngine {
             if outcome == DrainOutcome::Closed {
                 break;
             }
-            self.poll_retry_connects();
+            let now = Instant::now();
+            self.poll_retry_connects(now);
             if cmd_rx.is_pending() {
                 continue;
             }
-            let timeout_ms = if self.read_queue.has_ready() {
-                0
-            } else if !self.retry_connects.is_empty() {
-                10
-            } else {
-                50
-            };
-            if self.reactor.wait(&mut os_events, Some(timeout_ms)).is_err() {
+            let timeout_ms = self.next_wait_ms(now);
+            if self.reactor.wait(&mut os_events, timeout_ms).is_err() {
                 continue;
             }
             for ev in &os_events {

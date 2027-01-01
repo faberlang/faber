@@ -31,6 +31,8 @@ pub(super) const MAX_READ_BYTES_PER_TURN: usize = 256 * 1024;
 pub(super) const READ_CHUNK_BYTES: usize = 64 * 1024;
 /// Maximum wall-clock duration to retry an `EAGAIN` saturated-backlog connect.
 pub(super) const CONNECT_RETRY_TIMEOUT_MS: u64 = 5_000;
+/// Delay between `EAGAIN` saturated-backlog connect retry attempts.
+pub(super) const CONNECT_RETRY_INTERVAL_MS: u64 = 10;
 
 pub(super) const fn make_token(kind: u64, id: u64) -> u64 {
     (kind << 56) | (id & 0x00ff_ffff_ffff_ffff)
@@ -274,8 +276,38 @@ pub enum ChannelReadinessFilter {
 pub(super) struct EventInbox {
     items: VecDeque<QueuedEvent>,
     managed_listeners: HashSet<String>,
+    listener_open_counts: HashMap<String, usize>,
+    managed_open_count: usize,
     unmanaged_readiness: ReadinessHub<()>,
     listener_readiness: HashMap<String, ReadinessHub<()>>,
+}
+
+fn inbound_open_listener(value: &Value) -> Option<&str> {
+    if value.get_str("kind") == Some("inbound_open") {
+        value.get_str("listener")
+    } else {
+        None
+    }
+}
+
+fn decrement_open_counts(
+    listener_open_counts: &mut HashMap<String, usize>,
+    managed_listeners: &HashSet<String>,
+    managed_open_count: &mut usize,
+    listener: &str,
+) {
+    let remove = if let Some(count) = listener_open_counts.get_mut(listener) {
+        *count = count.saturating_sub(1);
+        *count == 0
+    } else {
+        false
+    };
+    if remove {
+        listener_open_counts.remove(listener);
+    }
+    if managed_listeners.contains(listener) {
+        *managed_open_count = managed_open_count.saturating_sub(1);
+    }
 }
 
 impl EventInbox {
@@ -286,21 +318,46 @@ impl EventInbox {
         batch.flush();
     }
 
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn managed_open_count(&self) -> usize {
+        self.managed_open_count
+    }
+
+    #[cfg(test)]
+    pub(super) fn listener_open_count(&self, listener_name: &str) -> usize {
+        self.listener_open_counts
+            .get(listener_name)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn listener_open_keys_len(&self) -> usize {
+        self.listener_open_counts.len()
+    }
+
     pub(super) fn push_with_wakes(
         &mut self,
         value: Value,
         credit_stream_id: Option<(i64, u32)>,
         batch: &mut WakeBatch,
     ) {
-        let (listener_hub_present, managed) = if value.get_str("kind") == Some("inbound_open") {
-            if let Some(name) = value.get_str("listener") {
-                (
-                    self.listener_readiness.contains_key(name),
-                    self.managed_listeners.contains(name),
-                )
+        let (listener_hub_present, managed) = if let Some(name) = inbound_open_listener(&value) {
+            if let Some(count) = self.listener_open_counts.get_mut(name) {
+                *count += 1;
             } else {
-                (false, false)
+                self.listener_open_counts.insert(name.to_owned(), 1);
             }
+            let is_managed = self.managed_listeners.contains(name);
+            if is_managed {
+                self.managed_open_count += 1;
+            }
+            (self.listener_readiness.contains_key(name), is_managed)
         } else {
             (false, false)
         };
@@ -314,7 +371,7 @@ impl EventInbox {
             && let Some(name) = self
                 .items
                 .back()
-                .and_then(|ev| ev.value.get_str("listener"))
+                .and_then(|ev| inbound_open_listener(&ev.value))
         {
             let empty_after = if let Some(hub) = self.listener_readiness.get_mut(name) {
                 hub.collect_key(&(), batch);
@@ -344,25 +401,27 @@ impl EventInbox {
         managed: bool,
         batch: &mut WakeBatch,
     ) {
+        let open_count = self.listener_open_counts.get(&name).copied().unwrap_or(0);
         if managed {
-            self.managed_listeners.insert(name);
+            if self.managed_listeners.insert(name) {
+                self.managed_open_count = self.managed_open_count.saturating_add(open_count);
+            }
             return;
         }
         let was_managed = self.managed_listeners.remove(&name);
+        if was_managed {
+            self.managed_open_count = self.managed_open_count.saturating_sub(open_count);
+        }
         if let Some(mut hub) = self.listener_readiness.remove(&name) {
             hub.close(batch);
         }
-        if was_managed && self.has_listener_open(&name) {
+        if was_managed && open_count > 0 {
             self.unmanaged_readiness.collect_key(&(), batch);
         }
     }
 
     fn is_managed_listener_open(&self, ev: &QueuedEvent) -> bool {
-        ev.value.get_str("kind") == Some("inbound_open")
-            && ev
-                .value
-                .get_str("listener")
-                .is_some_and(|name| self.managed_listeners.contains(name))
+        inbound_open_listener(&ev.value).is_some_and(|name| self.managed_listeners.contains(name))
     }
 
     pub(super) fn is_ready(&self, filter: &ChannelReadinessFilter) -> bool {
@@ -436,14 +495,14 @@ impl EventInbox {
     }
 
     pub(super) fn has_unmanaged_events(&self) -> bool {
-        self.items
-            .iter()
-            .any(|ev| !self.is_managed_listener_open(ev))
+        self.items.len() > self.managed_open_count
     }
 
     pub(super) fn clear_with_wakes(&mut self, batch: &mut WakeBatch) {
         self.items.clear();
         self.managed_listeners.clear();
+        self.listener_open_counts.clear();
+        self.managed_open_count = 0;
         self.unmanaged_readiness.close(batch);
         self.unmanaged_readiness = ReadinessHub::new();
         for (_, mut hub) in self.listener_readiness.drain() {
@@ -452,37 +511,55 @@ impl EventInbox {
     }
 
     pub(super) fn has_listener_open(&self, listener_name: &str) -> bool {
-        self.items.iter().any(|ev| {
-            ev.value.get_str("kind") == Some("inbound_open")
-                && ev.value.get_str("listener") == Some(listener_name)
-        })
+        self.listener_open_counts
+            .get(listener_name)
+            .copied()
+            .unwrap_or(0)
+            > 0
     }
 
     /// Pop up to `max_batch` `"inbound_open"` events belonging to `listener_name`,
-    /// preserving all unrelated listener and client events in FIFO order.
+    /// preserving all unrelated listener and client events in FIFO order without
+    /// scanning or copying past the matched prefix.
     pub(super) fn pop_listener_batch(
         &mut self,
         listener_name: &str,
         max_batch: usize,
     ) -> (Vec<Value>, Vec<(i64, u32)>) {
-        let limit = max_batch.max(1);
+        let open_count = self
+            .listener_open_counts
+            .get(listener_name)
+            .copied()
+            .unwrap_or(0);
+        if open_count == 0 {
+            return (Vec::new(), Vec::new());
+        }
+        let target = max_batch.max(1).min(open_count);
         let mut out = Vec::new();
         let mut credits = Vec::new();
-        let mut remaining = VecDeque::with_capacity(self.items.len());
-        while let Some(ev) = self.items.pop_front() {
-            let matches = out.len() < limit
-                && ev.value.get_str("kind") == Some("inbound_open")
-                && ev.value.get_str("listener") == Some(listener_name);
-            if matches {
+        let mut skipped = Vec::new();
+        while out.len() < target {
+            let Some(ev) = self.items.pop_front() else {
+                break;
+            };
+            if inbound_open_listener(&ev.value) == Some(listener_name) {
+                decrement_open_counts(
+                    &mut self.listener_open_counts,
+                    &self.managed_listeners,
+                    &mut self.managed_open_count,
+                    listener_name,
+                );
                 out.push(ev.value);
                 if let Some(credit) = ev.credit_stream_id {
                     credits.push(credit);
                 }
             } else {
-                remaining.push_back(ev);
+                skipped.push(ev);
             }
         }
-        self.items = remaining;
+        for ev in skipped.into_iter().rev() {
+            self.items.push_front(ev);
+        }
         if self.items.is_empty() && self.items.capacity() > 4096 {
             self.items.shrink_to(1024);
         }
@@ -490,7 +567,8 @@ impl EventInbox {
     }
 
     /// Pop up to `max_batch` unmanaged events and return `(events, credit_grants)`,
-    /// preserving `"inbound_open"` events owned by managed listeners in FIFO order.
+    /// preserving `"inbound_open"` events owned by managed listeners in FIFO order
+    /// without scanning or copying past the matched prefix.
     pub(super) fn pop_batch(&mut self, max_batch: usize) -> (Vec<Value>, Vec<(i64, u32)>) {
         let limit = max_batch.max(1);
         let mut out = Vec::new();
@@ -500,7 +578,18 @@ impl EventInbox {
         if self.managed_listeners.is_empty() {
             let count = limit.min(self.items.len());
             out.reserve(count);
-            for ev in self.items.drain(..count) {
+            for _ in 0..count {
+                let Some(ev) = self.items.pop_front() else {
+                    break;
+                };
+                if let Some(name) = inbound_open_listener(&ev.value) {
+                    decrement_open_counts(
+                        &mut self.listener_open_counts,
+                        &self.managed_listeners,
+                        &mut self.managed_open_count,
+                        name,
+                    );
+                }
                 out.push(ev.value);
                 if let Some(credit) = ev.credit_stream_id {
                     credits.push(credit);
@@ -511,18 +600,36 @@ impl EventInbox {
             }
             return (out, credits);
         }
-        let mut remaining = VecDeque::with_capacity(self.items.len());
-        while let Some(ev) = self.items.pop_front() {
-            if out.len() < limit && !self.is_managed_listener_open(&ev) {
+        let remaining_unmanaged = self.items.len().saturating_sub(self.managed_open_count);
+        if remaining_unmanaged == 0 {
+            return (out, credits);
+        }
+        let target = limit.min(remaining_unmanaged);
+        let mut skipped = Vec::new();
+        while out.len() < target {
+            let Some(ev) = self.items.pop_front() else {
+                break;
+            };
+            if !self.is_managed_listener_open(&ev) {
+                if let Some(name) = inbound_open_listener(&ev.value) {
+                    decrement_open_counts(
+                        &mut self.listener_open_counts,
+                        &self.managed_listeners,
+                        &mut self.managed_open_count,
+                        name,
+                    );
+                }
                 out.push(ev.value);
                 if let Some(credit) = ev.credit_stream_id {
                     credits.push(credit);
                 }
             } else {
-                remaining.push_back(ev);
+                skipped.push(ev);
             }
         }
-        self.items = remaining;
+        for ev in skipped.into_iter().rev() {
+            self.items.push_front(ev);
+        }
         if self.items.is_empty() && self.items.capacity() > 4096 {
             self.items.shrink_to(1024);
         }

@@ -498,3 +498,224 @@ fn channel_filtered_readiness_mixed_removal_partial_credit_and_stale() {
 
     reset_handles();
 }
+
+#[cfg(unix)]
+#[test]
+fn event_inbox_counters_stay_exact_across_transitions_and_large_mixed_backlog() {
+    let mut inbox = EventInbox::default();
+    let mut batch = WakeBatch::new();
+
+    assert!(!inbox.has_unmanaged_events());
+    assert!(!inbox.has_listener_open("alpha"));
+    assert_eq!(inbox.managed_open_count(), 0);
+    assert_eq!(inbox.listener_open_keys_len(), 0);
+
+    // Push opens before marking managed, then toggle managed true twice (no double count).
+    inbox.push_with_wakes(inbound_open("alpha", 1), None, &mut batch);
+    inbox.push_with_wakes(inbound_open("alpha", 2), None, &mut batch);
+    inbox.push_with_wakes(inbound_open("beta", 3), None, &mut batch);
+    assert_eq!(inbox.listener_open_count("alpha"), 2);
+    assert_eq!(inbox.listener_open_count("beta"), 1);
+    assert_eq!(inbox.managed_open_count(), 0);
+    assert!(inbox.has_unmanaged_events());
+
+    inbox.set_managed_listener_with_wakes("alpha".to_owned(), true, &mut batch);
+    assert_eq!(inbox.managed_open_count(), 2);
+    inbox.set_managed_listener_with_wakes("alpha".to_owned(), true, &mut batch);
+    assert_eq!(inbox.managed_open_count(), 2);
+    assert!(inbox.has_unmanaged_events()); // beta is still unmanaged
+
+    // Mark beta managed too -> zero unmanaged events remain.
+    inbox.set_managed_listener_with_wakes("beta".to_owned(), true, &mut batch);
+    assert_eq!(inbox.managed_open_count(), 3);
+    assert!(!inbox.has_unmanaged_events());
+    assert_eq!(inbox.pop_batch(8), (Vec::new(), Vec::new()));
+
+    // Inbound open without a listener field counts as unmanaged and never pollutes key map.
+    inbox.push_with_wakes(
+        Value::Map(vec![
+            ("kind".to_owned(), Value::Str("inbound_open".to_owned())),
+            ("in_id".to_owned(), Value::Int(999)),
+        ]),
+        None,
+        &mut batch,
+    );
+    assert!(inbox.has_unmanaged_events());
+    assert_eq!(inbox.managed_open_count(), 3);
+    assert_eq!(inbox.listener_open_keys_len(), 2);
+    let (anon, anon_credits) = inbox.pop_batch(4);
+    assert_eq!(anon.len(), 1);
+    assert_eq!(anon[0].get_i64("in_id"), Some(999));
+    assert!(anon_credits.is_empty());
+    assert!(!inbox.has_unmanaged_events());
+
+    // Toggle alpha unmanaged twice (no underflow), then re-manage and clear.
+    inbox.set_managed_listener_with_wakes("alpha".to_owned(), false, &mut batch);
+    assert_eq!(inbox.managed_open_count(), 1);
+    assert!(inbox.has_unmanaged_events());
+    inbox.set_managed_listener_with_wakes("alpha".to_owned(), false, &mut batch);
+    assert_eq!(inbox.managed_open_count(), 1);
+
+    // Popping unmanaged with managed_listeners non-empty drains alpha opens cleanly.
+    let (popped, _) = inbox.pop_batch(10);
+    assert_eq!(popped.len(), 2);
+    assert_eq!(inbox.listener_open_count("alpha"), 0);
+    assert!(!inbox.has_listener_open("alpha"));
+    assert_eq!(inbox.listener_open_keys_len(), 1);
+    assert!(!inbox.has_unmanaged_events());
+
+    // clear_with_wakes resets all counters and keys.
+    inbox.clear_with_wakes(&mut batch);
+    assert_eq!(inbox.len(), 0);
+    assert_eq!(inbox.managed_open_count(), 0);
+    assert_eq!(inbox.listener_open_keys_len(), 0);
+    assert!(!inbox.has_unmanaged_events());
+    assert!(!inbox.has_listener_open("beta"));
+
+    // Fast path (managed_listeners empty) still maintains listener_open_counts.
+    inbox.push_with_wakes(inbound_open("gamma", 10), None, &mut batch);
+    assert_eq!(inbox.listener_open_count("gamma"), 1);
+    let (g, _) = inbox.pop_batch(1);
+    assert_eq!(g.len(), 1);
+    assert_eq!(inbox.listener_open_count("gamma"), 0);
+    assert_eq!(inbox.listener_open_keys_len(), 0);
+    batch.flush();
+
+    // Large mixed backlog: preserve exact FIFO order and credit grants.
+    let mut inbox = EventInbox::default();
+    let mut batch = WakeBatch::new();
+    inbox.set_managed_listener_with_wakes("alpha".to_owned(), true, &mut batch);
+    inbox.set_managed_listener_with_wakes("beta".to_owned(), true, &mut batch);
+
+    let mut expected_alpha = Vec::new();
+    let mut expected_beta = Vec::new();
+    let mut expected_unmanaged = Vec::new();
+    let mut expected_credits = Vec::new();
+
+    // Place mixed prefix items before a large unrelated tail.
+    let prefix_spec = [
+        ("alpha", 1i64),
+        ("item", 100),
+        ("beta", 2),
+        ("alpha", 3),
+        ("item", 101),
+        ("beta", 4),
+        ("item", 102),
+        ("gamma", 5),
+    ];
+    for (kind, id) in prefix_spec {
+        match kind {
+            "alpha" => {
+                inbox.push_with_wakes(inbound_open("alpha", id), None, &mut batch);
+                expected_alpha.push(id);
+            }
+            "beta" => {
+                inbox.push_with_wakes(inbound_open("beta", id), None, &mut batch);
+                expected_beta.push(id);
+            }
+            "gamma" => {
+                inbox.push_with_wakes(inbound_open("gamma", id), None, &mut batch);
+                expected_unmanaged.push(("inbound_open", id));
+            }
+            _ => {
+                let bytes = u32::try_from(id).unwrap();
+                inbox.push_with_wakes(client_item(7, id, 4), Some((7, bytes)), &mut batch);
+                expected_unmanaged.push(("item", id));
+                expected_credits.push((7, bytes));
+            }
+        }
+    }
+
+    const TAIL_ITEMS: i64 = 5_000;
+    for i in 0..TAIL_ITEMS {
+        let seq = 1_000 + i;
+        let bytes = u32::try_from((i % 97) + 1).unwrap();
+        inbox.push_with_wakes(client_item(9, seq, 1), Some((9, bytes)), &mut batch);
+        expected_unmanaged.push(("item", seq));
+        expected_credits.push((9, bytes));
+    }
+    batch.flush();
+
+    // Drain alpha in prefix order without disturbing beta or unmanaged items.
+    let (a_evs, a_credits) = inbox.pop_listener_batch("alpha", 1);
+    assert_eq!(a_evs.len(), 1);
+    assert_eq!(a_evs[0].get_i64("in_id"), Some(expected_alpha[0]));
+    assert!(a_credits.is_empty());
+    assert_eq!(inbox.listener_open_count("alpha"), 1);
+
+    let (a_rest, _) = inbox.pop_listener_batch("alpha", 4);
+    assert_eq!(a_rest.len(), 1);
+    assert_eq!(a_rest[0].get_i64("in_id"), Some(expected_alpha[1]));
+    assert!(!inbox.has_listener_open("alpha"));
+    assert_eq!(inbox.listener_open_count("alpha"), 0);
+    assert!(inbox.pop_listener_batch("missing", 10).0.is_empty());
+
+    // Partial filtered pop_batch skips managed beta opens and preserves FIFO + credits.
+    let mut got_unmanaged = Vec::new();
+    let mut got_credits = Vec::new();
+    let (u1, c1) = inbox.pop_batch(4);
+    assert_eq!(u1.len(), 4);
+    for ev in u1 {
+        let kind = ev.get_str("kind").unwrap();
+        let id = if kind == "inbound_open" {
+            ev.get_i64("in_id").unwrap()
+        } else {
+            ev.get_i64("seq").unwrap()
+        };
+        got_unmanaged.push((
+            if kind == "inbound_open" {
+                "inbound_open"
+            } else {
+                "item"
+            },
+            id,
+        ));
+    }
+    got_credits.extend(c1);
+
+    // Beta opens must still be intact and in exact FIFO order.
+    assert_eq!(inbox.listener_open_count("beta"), 2);
+    assert_eq!(inbox.managed_open_count(), 2);
+
+    // Drain remaining unmanaged in batches, verifying exact order and credits.
+    while inbox.has_unmanaged_events() {
+        let (u, c) = inbox.pop_batch(256);
+        assert!(!u.is_empty());
+        for ev in u {
+            let kind = ev.get_str("kind").unwrap();
+            let id = if kind == "inbound_open" {
+                ev.get_i64("in_id").unwrap()
+            } else {
+                ev.get_i64("seq").unwrap()
+            };
+            got_unmanaged.push((
+                if kind == "inbound_open" {
+                    "inbound_open"
+                } else {
+                    "item"
+                },
+                id,
+            ));
+        }
+        got_credits.extend(c);
+    }
+    assert_eq!(got_unmanaged, expected_unmanaged);
+    assert_eq!(got_credits, expected_credits);
+
+    // Now only the 2 managed beta opens remain.
+    assert_eq!(inbox.len(), 2);
+    assert_eq!(inbox.managed_open_count(), 2);
+    assert!(!inbox.has_unmanaged_events());
+    let (b_evs, b_credits) = inbox.pop_listener_batch("beta", 10);
+    assert_eq!(
+        b_evs
+            .iter()
+            .map(|ev| ev.get_i64("in_id").unwrap())
+            .collect::<Vec<_>>(),
+        expected_beta
+    );
+    assert!(b_credits.is_empty());
+    assert_eq!(inbox.len(), 0);
+    assert_eq!(inbox.managed_open_count(), 0);
+    assert_eq!(inbox.listener_open_keys_len(), 0);
+}
