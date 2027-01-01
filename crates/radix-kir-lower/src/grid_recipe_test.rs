@@ -2941,3 +2941,284 @@ fn grouped_sum_binds_read_only_scalar_captures_without_staging_and_refuses_other
         })
     ));
 }
+
+#[test]
+fn grouped_sum_binds_read_only_tensor_captures_with_dedup_and_fault_staging() {
+    let (mut emission, plan, mut types, key, _) = grouped_coordinate_key_emission(3);
+    let span = emission.function.span;
+    let f32_ty = emission.signature.input.element_ty;
+    let f32_id = f32_ty.semantic_id();
+    let i64_ty = key.return_ty;
+    let q_shape = types.intern_index(IndexExpr::Literal(3));
+    let q_tensor = MirType::semantic(types.tensor_with_shape(f32_id, q_shape));
+    let param = |local, ty| MirParam {
+        local: MirLocalId(local),
+        name: None,
+        ty,
+        mode: MirParamMode::Owned,
+        span,
+    };
+    emission.function.params.push(param(4, q_tensor));
+    emission.function.locals.push(MirLocal {
+        id: MirLocalId(4),
+        name: None,
+        ty: q_tensor,
+        mutable: false,
+        span,
+    });
+    emission
+        .signature
+        .extra_inputs
+        .push(radix_mir::MirKernelResource {
+            group: 0,
+            binding: 2,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role: MirKernelResourceRole::Input,
+            access: MirKernelResourceAccess::Read,
+            element_ty: f32_ty,
+            element_count: 3,
+            source_local: Some(MirLocalId(4)),
+            source_name: Some("b2".to_owned()),
+            reduced_projection: None,
+            class_origin: None,
+        });
+    let build_term = |proven: bool| {
+        let proj = if proven {
+            MirProjection::ProvenIndex(MirOperand::Place(local(3)))
+        } else {
+            MirProjection::Index(MirOperand::Place(local(3)))
+        };
+        let q_place = |l| MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(l)),
+            projections: vec![proj.clone()],
+        };
+        // Captures the same tensor twice (locals 0 and 1) to verify deduplication.
+        MirFunction {
+            id: MirFunctionId(2),
+            source: None,
+            name: None,
+            params: vec![
+                param(0, q_tensor),
+                param(1, q_tensor),
+                param(2, i64_ty),
+                param(3, i64_ty),
+                param(4, f32_ty),
+            ],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: q_tensor,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: q_tensor,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: i64_ty,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(3),
+                    name: None,
+                    ty: i64_ty,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(4),
+                    name: None,
+                    ty: f32_ty,
+                    mutable: false,
+                    span,
+                },
+            ],
+            temps: vec![
+                MirTemp {
+                    id: MirTempId(0),
+                    ty: f32_ty,
+                    span,
+                },
+                MirTemp {
+                    id: MirTempId(1),
+                    ty: f32_ty,
+                    span,
+                },
+            ],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: temp(0),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Binary {
+                                    op: radix_mir::MirBinOp::Sub,
+                                    lhs: MirOperand::Place(local(4)),
+                                    rhs: MirOperand::Place(q_place(0)),
+                                },
+                                ty: f32_ty,
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: temp(1),
+                            value: MirValue {
+                                id: MirValueId(1),
+                                kind: MirValueKind::Binary {
+                                    op: radix_mir::MirBinOp::Add,
+                                    lhs: MirOperand::Temp(MirTempId(0)),
+                                    rhs: MirOperand::Place(q_place(1)),
+                                },
+                                ty: f32_ty,
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1)))),
+                    span,
+                },
+                span,
+            }],
+            return_ty: f32_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        }
+    };
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut emission.function.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let MirIntrinsic::ThreadReduce(reduce) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    reduce.term_captures = Some(2);
+    call.args.insert(3, MirOperand::Place(local(4)));
+    call.args.insert(4, MirOperand::Place(local(4)));
+    call.args.insert(
+        5,
+        MirOperand::Constant(MirConstant::Function(MirFunctionId(2))),
+    );
+
+    let context = MirValidationContext::new(&types);
+    let elems = BTreeMap::from([
+        (0, ScalarType::F32),
+        (1, ScalarType::F32),
+        (2, ScalarType::F32),
+    ]);
+
+    // Proven direct read: no input-sized `terms` scratch, 3 stages, deduplicated buffer bind.
+    let proven_term = build_term(true);
+    let operands = super::grid_operands(
+        &emission,
+        &plan,
+        &[emission.function.clone(), key.clone(), proven_term.clone()],
+        &context,
+    )
+    .unwrap_or_else(|error| panic!("proven tensor capture: {error}"));
+    for target in [Target::cranelift(), Target::metal()] {
+        let [program] = super::lower_grid_kernel(
+            "distances_proven",
+            &operands,
+            &elems,
+            &target,
+            KernelTier::Default,
+            Determinism::Bounded,
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", target.id))
+        .try_into()
+        .unwrap();
+        radix_kir::validate(&program, &target)
+            .unwrap_or_else(|error| panic!("{}: invalid KIR: {error:?}", target.id));
+        assert!(
+            program.scratch.iter().all(|s| s.name != "terms"),
+            "{}: proven direct read must not allocate terms scratch",
+            target.id
+        );
+        assert_eq!(program.stages.len(), 3, "{}: 3 stages", target.id);
+        let chunks = program.stages[1].kernel().expect("chunks kernel");
+        let q_binds = chunks
+            .params
+            .iter()
+            .filter(|p| matches!(p, radix_kir::Param::Buffer { name, .. } if name == "b2"))
+            .count();
+        assert_eq!(q_binds, 1, "{}: repeated tensor bound once", target.id);
+    }
+
+    // Unproven read: emits element-indexed `.terms` stage to preserve lowest-faulting-element.
+    let checked_term = build_term(false);
+    let checked_operands = super::grid_operands(
+        &emission,
+        &plan,
+        &[emission.function.clone(), key.clone(), checked_term],
+        &context,
+    )
+    .unwrap_or_else(|error| panic!("checked tensor capture: {error}"));
+    for target in [Target::cranelift(), Target::metal()] {
+        let [program] = super::lower_grid_kernel(
+            "distances_checked",
+            &checked_operands,
+            &elems,
+            &target,
+            KernelTier::Default,
+            Determinism::Bounded,
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", target.id))
+        .try_into()
+        .unwrap();
+        radix_kir::validate(&program, &target)
+            .unwrap_or_else(|error| panic!("{}: invalid KIR: {error:?}", target.id));
+        assert_eq!(
+            program.stages.len(),
+            4,
+            "{}: checked term stages element-indexed .terms first",
+            target.id
+        );
+        let terms_stage = program.stages[0].kernel().expect("terms kernel");
+        let q_binds = terms_stage
+            .params
+            .iter()
+            .filter(|p| matches!(p, radix_kir::Param::Buffer { name, .. } if name == "b2"))
+            .count();
+        assert_eq!(
+            q_binds, 1,
+            "{}: repeated tensor bound once in .terms",
+            target.id
+        );
+    }
+
+    // Writable tensor capture remains explicitly refused by name.
+    let mut writable = emission;
+    writable.signature.extra_inputs[0].access = MirKernelResourceAccess::ReadWrite;
+    assert!(matches!(
+        super::grid_operands(
+            &writable,
+            &plan,
+            &[writable.function.clone(), key, proven_term],
+            &context,
+        ),
+        Err(crate::LowerError::NotYet {
+            recipe: "a grid reduction term capturing a tensor the kernel writes",
+        })
+    ));
+}

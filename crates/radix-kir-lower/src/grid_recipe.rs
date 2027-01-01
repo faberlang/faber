@@ -1656,11 +1656,12 @@ fn analyze_grid_operands(
                 helper, *rank, captured, emission, functions, context, reduce.op,
             )?;
             if grouped
-                && !lowered
-                    .stage
-                    .captures
-                    .iter()
-                    .all(|capture| matches!(capture, TermCapture::Scalar { .. }))
+                && !lowered.stage.captures.iter().all(|capture| {
+                    matches!(
+                        capture,
+                        TermCapture::Scalar { .. } | TermCapture::Tensor { .. }
+                    )
+                })
             {
                 return Err(refuse("a grouped grid reduction whose term captures"));
             }

@@ -908,10 +908,12 @@ fn check(spec: &GridReduceSpec) -> Result<(), LowerError> {
             !term.captures.is_empty()
                 && !(spec.op == FoldOp::Sum
                     && !spec.ordered
-                    && term
-                        .captures
-                        .iter()
-                        .all(|capture| matches!(capture, TermCapture::Scalar { .. })))
+                    && term.captures.iter().all(|capture| {
+                        matches!(
+                            capture,
+                            TermCapture::Scalar { .. } | TermCapture::Tensor { .. }
+                        )
+                    }))
         })
     {
         return Err(shape("a grouped grid reduction whose term captures"));
@@ -2142,26 +2144,8 @@ fn emit_terms_stage(
     let lanes = u64::from(group_lanes);
     let mut kernel = KernelBuilder::new(&format!("{}.terms", spec.name));
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
-    for capture in &term.captures {
-        match capture {
-            TermCapture::Tensor {
-                name, elem, axes, ..
-            } => {
-                if name != &spec.input {
-                    kernel.buffer(name, *elem, Access::Read);
-                }
-                for axis in axes {
-                    kernel.extent(name, *axis);
-                }
-            }
-            TermCapture::Scalar { name, ty } => {
-                kernel.scalar(name, *ty);
-            }
-            TermCapture::Record { name, record } => {
-                kernel.scalar(name, radix_kir::Type::Record(record.clone()));
-            }
-        }
-    }
+    let mut bound = std::collections::BTreeSet::new();
+    bind_unique_captures(&mut kernel, &spec.input, &term.captures, &mut bound);
     let n = size_expr(&mut kernel, &spec.count)?;
     let n = kernel.bind(n);
     let lane = kernel.bind(add(
@@ -3082,6 +3066,17 @@ fn build_grouped(
     };
     let mut program = ProgramBuilder::new(&spec.name, target, tier);
     program.determinism(spec.determinism);
+    // Only terms that can fault need element-indexed lanes (preserving the
+    // lowest-faulting-element rule). Proven direct reads evaluate inline in
+    // `.chunks` with no input-sized temporary.
+    let staged_terms = match &spec.term {
+        Some(term) if contains_fault(&term.block) => {
+            let values = program.scratch("terms", compute, count.clone(), ScratchInit::Undefined);
+            emit_terms_stage(spec, term, &values, &mut program, GRID_LANES, compute)?;
+            Some(values)
+        }
+        _ => None,
+    };
     let partials = program.scratch("partials", compute, slots.clone(), ScratchInit::Undefined);
     // An empty partial must not replace a NaN or a signed-zero winner.
     let seen = extremum.then(|| {
@@ -3117,7 +3112,11 @@ fn build_grouped(
     // Phase 2: lane `c` walks chunk `c`.
     let mut kernel = KernelBuilder::new(&format!("{}.chunks", spec.name));
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
-    bind_grouped_term_captures(&mut kernel, spec);
+    if staged_terms.is_some() {
+        bind_group_captures(&mut kernel, spec);
+    } else {
+        bind_grouped_term_captures(&mut kernel, spec);
+    }
     let n = size_expr(&mut kernel, &count)?;
     let n = kernel.bind(n);
     let b = size_expr(&mut kernel, &block)?;
@@ -3140,28 +3139,32 @@ fn build_grouped(
             // computed term reads them, so no stage recomputes them.
             let keys = coordinates(kernel, &spec.input, rank, &position);
             let bucket = group_bucket(kernel, group, &keys);
-            let loaded = input.load(position.clone());
-            let value = match &spec.term {
-                None => widened(loaded, spec.elem, compute),
-                Some(term) => {
-                    for (var, coord) in term.coords.iter().zip(keys) {
+            let value = if let Some(terms) = &staged_terms {
+                terms.load(position.clone())
+            } else {
+                let loaded = input.load(position.clone());
+                match &spec.term {
+                    None => widened(loaded, spec.elem, compute),
+                    Some(term) => {
+                        for (var, coord) in term.coords.iter().zip(keys) {
+                            kernel.push(Stmt::Let {
+                                var: *var,
+                                value: coord,
+                            });
+                        }
                         kernel.push(Stmt::Let {
-                            var: *var,
-                            value: coord,
+                            var: term.element,
+                            value: if spec.elem == term.element_scalar {
+                                loaded
+                            } else {
+                                convert(loaded, term.element_scalar)
+                            },
                         });
+                        for stmt in &term.block {
+                            kernel.push(stmt.clone());
+                        }
+                        widened(term.value.clone(), term.value_scalar, compute)
                     }
-                    kernel.push(Stmt::Let {
-                        var: term.element,
-                        value: if spec.elem == term.element_scalar {
-                            loaded
-                        } else {
-                            convert(loaded, term.element_scalar)
-                        },
-                    });
-                    for stmt in &term.block {
-                        kernel.push(stmt.clone());
-                    }
-                    widened(term.value.clone(), term.value_scalar, compute)
                 }
             };
             let slot = kernel.bind(add(lane_base.clone(), bucket));

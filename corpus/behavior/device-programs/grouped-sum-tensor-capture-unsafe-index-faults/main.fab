@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Grouped tensor sums preserve checked indexing and lowest-faulting-element bounds faults on unsafe captured tensor reads."
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "index out of range"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel unsafe_read<size B, size D, size M>(tensor<f32, [B, D]> r, tensor<f32, [M]> q) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        let f32 d ← x - q[[i]]
+        return d * d
+    }
+}
+
+main {
+    let tensor<f32, [3, 2]> rows ↤ [1.0, 2.0, 4.0, 6.0, 0.0, 1.0]
+    let tensor<f32, [2]> query ↤ [1.0, 2.0]
+    let _ scores ← unsafe_read(rows, query)
+    console.out ⇇ "§\n"(scores[[0]])
+}

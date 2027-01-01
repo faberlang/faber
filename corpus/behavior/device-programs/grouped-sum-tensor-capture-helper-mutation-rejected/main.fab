@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Grouped tensor sums reject mutating a captured tensor through a helper."
+diagnostics = ["E0992"]
+
++++ faber
+kernel dirty(mut tf32[2] q) → f32 {
+    q[[0]] ← 0.0
+    return q[[0]]
+}
+
+@ public
+kernel bad_tensor_helper<size B, size D>(tf32[B, D] r, mut tf32[2] q) → tf32[B] {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        return x - dirty(mut q)
+    }
+}
+
+main {}
