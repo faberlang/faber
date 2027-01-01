@@ -19,7 +19,7 @@ impl Relay {
         let mut queue = VecDeque::new();
         crate::routing::shortest_paths(
             self.node_id,
-            |id| self.lsdb.get(&id).map(|lsa| lsa.neighbors.as_slice()),
+            |id| self.lsdb.get(&id).map(|lsa| lsa.base.neighbors.as_slice()),
             |id| self.peers.contains_key(&id),
             &mut dist,
             &mut first,
@@ -40,11 +40,12 @@ impl Relay {
         let reachable = self.reachable();
         let mut endpoints = Vec::new();
         for lsa in self.lsdb.values() {
-            if let Some(&(hops, Some(first))) = reachable.get(&lsa.origin) {
+            if let Some(&(hops, Some(first))) = reachable.get(&lsa.base.origin) {
                 endpoints.extend(
-                    lsa.endpoints
+                    lsa.base
+                        .endpoints
                         .iter()
-                        .map(|endpoint| (lsa.origin, endpoint.clone(), hops, first)),
+                        .map(|endpoint| (lsa.base.origin, endpoint.clone(), hops, first)),
                 );
             }
         }
@@ -59,16 +60,16 @@ impl Relay {
                 .lsdb
                 .values()
                 .filter_map(|lsa| {
-                    let &(distance, Some(first)) = seen.get(&lsa.origin)? else {
+                    let &(distance, Some(first)) = seen.get(&lsa.base.origin)? else {
                         return None;
                     };
-                    Some((distance, lsa.origin, first, lsa))
+                    Some((distance, lsa.base.origin, first, lsa))
                 })
                 .collect();
             nodes.sort_unstable_by_key(|&(distance, origin, _, _)| (distance, origin));
             let mut routes = HashMap::new();
             for (_, _, first, lsa) in nodes {
-                for name in &lsa.routes {
+                for name in &lsa.base.routes {
                     routes.entry(name.clone()).or_insert(first);
                 }
             }

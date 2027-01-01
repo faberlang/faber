@@ -1,14 +1,15 @@
 //! Bounded, deterministic snapshots of host-owned relay state.
 use super::{Connection, ConnectionId, Relay, Role, Splice};
 use crate::protocol::FrameDecoder;
-use crate::routing::{decode_lsa, encode_lsa_with_endpoints};
+use crate::routing::{ExtendedLsaData, decode_extended_lsa, decode_lsa, encode_extended_lsa};
 use std::collections::HashMap;
 
 #[cfg(test)]
 #[path = "checkpoint_test.rs"]
 mod tests;
 
-const MAGIC: &[u8; 8] = b"FREL\x01\0\0\0";
+const MAGIC_V1: &[u8; 8] = b"FREL\x01\0\0\0";
+const MAGIC_V2: &[u8; 8] = b"FREL\x02\0\0\0";
 const MAX_SNAPSHOT: usize = 64 * 1024 * 1024;
 
 /// Checkpoint creation or validation failed.
@@ -144,7 +145,7 @@ impl Relay {
             return Err(CheckpointError::PendingActions);
         }
         let mut w = Writer(Vec::new());
-        w.bytes(MAGIC)?;
+        w.bytes(MAGIC_V2)?;
         w.u16(self.node_id)?;
         w.u64(self.incarnation)?;
         w.u64(self.seq)?;
@@ -156,19 +157,14 @@ impl Relay {
             w.u64(generation)?;
         }
         let mut lsas: Vec<_> = self.lsdb.values().collect();
-        lsas.sort_unstable_by_key(|l| l.origin);
+        lsas.sort_unstable_by_key(|l| l.base.origin);
         w.count(lsas.len())?;
         for l in lsas {
-            let bytes = encode_lsa_with_endpoints(
-                l.origin,
-                l.incarnation,
-                l.seq,
-                &l.neighbors,
-                &l.routes,
-                &l.endpoints,
-            )
-            .ok_or(CheckpointError::Invalid)?;
-            if decode_lsa(&bytes).as_ref() != Some(l) {
+            if l.base.origin == self.node_id && l.names_record.is_some() {
+                return Err(CheckpointError::Invalid);
+            }
+            let bytes = encode_extended_lsa(l).ok_or(CheckpointError::Invalid)?;
+            if decode_extended_lsa(&bytes).as_ref() != Some(l) {
                 return Err(CheckpointError::Invalid);
             }
             w.blob(&bytes)?;
@@ -177,6 +173,9 @@ impl Relay {
         conns.sort_unstable_by_key(|(id, _)| **id);
         w.count(conns.len())?;
         for (&id, c) in conns {
+            if (c.names && !c.endpoints) || (c.endpoints && !matches!(c.role, Role::Mesh(_))) {
+                return Err(CheckpointError::Invalid);
+            }
             w.id(id)?;
             match c.role {
                 Role::Pending => {
@@ -193,6 +192,7 @@ impl Relay {
                 }
             }
             w.u8(u8::from(c.endpoints))?;
+            w.u8(u8::from(c.names))?;
             w.u32(c.next_conv)?;
             w.blob(c.decoder.pending_bytes())?;
         }
@@ -220,9 +220,14 @@ impl Relay {
             return Err(CheckpointError::TooLarge);
         }
         let mut r = Reader { bytes, pos: 0 };
-        if r.take(MAGIC.len())? != MAGIC {
+        let magic = r.take(MAGIC_V2.len())?;
+        let version = if magic == MAGIC_V1 {
+            1u8
+        } else if magic == MAGIC_V2 {
+            2u8
+        } else {
             return Err(CheckpointError::Invalid);
-        }
+        };
         let node_id = r.u16()?;
         let incarnation = r.u64()?;
         let seq = r.u64()?;
@@ -236,27 +241,41 @@ impl Relay {
         }
         let mut lsdb = HashMap::new();
         for _ in 0..r.count(4)? {
-            let l = decode_lsa(r.blob()?).ok_or(CheckpointError::Invalid)?;
-            if l.neighbors.windows(2).any(|w| w[0] >= w[1])
-                || l.endpoints.windows(2).any(|w| w[0] >= w[1])
-                || lsdb.insert(l.origin, l).is_some()
+            let blob = r.blob()?;
+            let l = if version == 1 {
+                let base = decode_lsa(blob).ok_or(CheckpointError::Invalid)?;
+                ExtendedLsaData {
+                    base,
+                    names_record: None,
+                }
+            } else {
+                decode_extended_lsa(blob).ok_or(CheckpointError::Invalid)?
+            };
+            if l.base.neighbors.windows(2).any(|w| w[0] >= w[1])
+                || l.base.endpoints.windows(2).any(|w| w[0] >= w[1])
+                || lsdb.insert(l.base.origin, l).is_some()
             {
                 return Err(CheckpointError::Invalid);
             }
         }
         let mut conns = HashMap::new();
         let mut peers = HashMap::new();
-        for _ in 0..r.count(28)? {
+        let min_conn = if version == 1 { 28 } else { 29 };
+        for _ in 0..r.count(min_conn)? {
             let id = r.id()?;
             let tag = r.u8()?;
             let peer = r.u16()?;
             let endpoints = r.boolean()?;
+            let names = if version == 1 { false } else { r.boolean()? };
             let next_conv = r.u32()?;
             let decoder =
                 FrameDecoder::from_partial(r.blob()?).map_err(|_| CheckpointError::Invalid)?;
+            if names && !endpoints {
+                return Err(CheckpointError::Invalid);
+            }
             let role = match tag {
-                0 if peer == 0 && !endpoints && next_conv == 1 => Role::Pending,
-                1 if peer != node_id && !endpoints => Role::Dialing(peer),
+                0 if peer == 0 && !endpoints && !names && next_conv == 1 => Role::Pending,
+                1 if peer != node_id && !endpoints && !names => Role::Dialing(peer),
                 2 if peer != node_id => {
                     if peers.insert(peer, id).is_some() {
                         return Err(CheckpointError::Invalid);
@@ -274,6 +293,7 @@ impl Relay {
                             decoder,
                             role,
                             endpoints,
+                            names,
                             next_conv,
                         },
                     )
@@ -340,14 +360,15 @@ impl Relay {
         let own = lsdb.get(&node_id).ok_or(CheckpointError::Invalid)?;
         let mut neighbors: Vec<_> = peers.keys().copied().collect();
         neighbors.sort_unstable();
-        if own.incarnation != incarnation
-            || own.seq != seq
-            || own.neighbors != neighbors
-            || !own.routes.is_empty()
+        if own.base.incarnation != incarnation
+            || own.base.seq != seq
+            || own.base.neighbors != neighbors
+            || !own.base.routes.is_empty()
+            || own.names_record.is_some()
         {
             return Err(CheckpointError::Invalid);
         }
-        let endpoints = own.endpoints.clone();
+        let endpoints = own.base.endpoints.clone();
         Ok(Self {
             node_id,
             incarnation,
