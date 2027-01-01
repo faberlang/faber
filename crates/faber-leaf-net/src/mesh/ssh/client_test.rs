@@ -200,8 +200,8 @@ fn assert_event_redacted(event: &SshSupervisorEvent) {
         "Host key verification",
         "Connection refused",
         "Operation timed out",
-        "/Users/",
-        "/home/",
+        "/srv/mesh-op/",
+        "/var/lib/mesh-op/",
     ] {
         assert!(!dbg.contains(needle), "Debug leaked {needle:?}: {dbg}");
         assert!(!disp.contains(needle), "Display leaked {needle:?}: {disp}");
@@ -438,7 +438,7 @@ fn early_exit_stderr_maps_to_redacted_failure_categories_and_spawn_failed() {
     let cases = [
         (
             "hostkey",
-            "printf 'Host key verification failed.\\nOffending ED25519 key in /Users/op/.ssh/known_hosts:1\\n' >&2; exit 255",
+            "printf 'Host key verification failed.\\nOffending ED25519 key in /srv/mesh-op/.ssh/known_hosts:1\\n' >&2; exit 255",
             SshClientFailure::HostKeyRejected,
         ),
         (
