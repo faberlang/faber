@@ -12,6 +12,35 @@ use super::types::{
 };
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, decode_value};
 
+struct ParsedMeshHello {
+    peer_id: u16,
+    lsa_endpoints: bool,
+    lsa_names: bool,
+}
+
+fn decode_mesh_hello(packet: &WirePacket, local_id: u16) -> Option<ParsedMeshHello> {
+    if packet.kind() != FrameKind::Hello {
+        return None;
+    }
+    let Ok(val @ Value::Map(_)) = decode_value(packet.payload()) else {
+        return None;
+    };
+    if val.get_str("kind") != Some("mesh") {
+        return None;
+    }
+    let peer_id = val
+        .get_i64("node_id")
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|&pid| pid != local_id)?;
+    let lsa_endpoints = val.get_i64("lsa_endpoints") == Some(1);
+    let lsa_names = lsa_endpoints && val.get_i64("lsa_names") == Some(1);
+    Some(ParsedMeshHello {
+        peer_id,
+        lsa_endpoints,
+        lsa_names,
+    })
+}
+
 impl NodeState {
     pub(super) fn handle_packet(&mut self, cid: u64, packet: WirePacket) {
         let Some(role) = self.conns.get(&cid).map(|c| c.role.clone()) else {
@@ -60,23 +89,11 @@ impl NodeState {
     }
 
     fn handle_pending_accept(&mut self, cid: u64, packet: &WirePacket) {
-        if packet.kind() != FrameKind::Hello {
-            self.drop_conn(cid);
-            return;
-        }
-        let val = decode_value(packet.payload()).unwrap_or(Value::Nil);
-        if val.get_str("kind") != Some("mesh") {
-            self.drop_conn(cid);
-            return;
-        }
-        let Some(peer_id) = val
-            .get_i64("node_id")
-            .and_then(|v| u16::try_from(v).ok())
-            .filter(|&pid| pid != self.my_id)
-        else {
+        let Some(hello) = decode_mesh_hello(packet, self.my_id) else {
             self.drop_conn(cid);
             return;
         };
+        let peer_id = hello.peer_id;
         if self.peer_admission == PeerAdmission::DesiredOnly
             && !self.desired_peers.contains_key(&peer_id)
         {
@@ -102,9 +119,8 @@ impl NodeState {
                 peer_id,
                 handshake_done: true,
             };
-            let lsa_endpoints = val.get_i64("lsa_endpoints") == Some(1);
-            c.lsa_endpoints = lsa_endpoints;
-            c.lsa_names = lsa_endpoints && val.get_i64("lsa_names") == Some(1);
+            c.lsa_endpoints = hello.lsa_endpoints;
+            c.lsa_names = hello.lsa_names;
             c.init_parity(self.my_id, peer_id);
         }
         self.peer_to_conn.insert(peer_id, cid);
@@ -114,11 +130,14 @@ impl NodeState {
     }
 
     fn handle_mesh_handshake_reply(&mut self, cid: u64, peer_id: u16, packet: &WirePacket) {
-        if packet.kind() != FrameKind::Hello {
+        let Some(hello) = decode_mesh_hello(packet, self.my_id) else {
+            self.drop_conn(cid);
+            return;
+        };
+        if hello.peer_id != peer_id {
             self.drop_conn(cid);
             return;
         }
-        let val = decode_value(packet.payload()).unwrap_or(Value::Nil);
         self.pending_dials.remove(&peer_id);
         if let Some(old_cid) = self.peer_to_conn.get(&peer_id).copied()
             && old_cid != cid
@@ -130,9 +149,8 @@ impl NodeState {
                 peer_id,
                 handshake_done: true,
             };
-            let lsa_endpoints = val.get_i64("lsa_endpoints") == Some(1);
-            c.lsa_endpoints = lsa_endpoints;
-            c.lsa_names = lsa_endpoints && val.get_i64("lsa_names") == Some(1);
+            c.lsa_endpoints = hello.lsa_endpoints;
+            c.lsa_names = hello.lsa_names;
         }
         self.peer_to_conn.insert(peer_id, cid);
         self.sync_retry_timer(std::time::Instant::now());

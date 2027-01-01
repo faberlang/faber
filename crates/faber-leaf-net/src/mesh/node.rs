@@ -407,6 +407,19 @@ impl NodeState {
         self.try_send_frame_to_cid(cid, &frame)
     }
 
+    fn has_pending_dial_conn(&self, peer_id: u16) -> bool {
+        self.conns.values().any(|conn| {
+            matches!(
+                conn.role,
+                NodeConnRole::ConnectingMesh { peer_id: p, .. }
+                    | NodeConnRole::Mesh {
+                        peer_id: p,
+                        handshake_done: false,
+                    } if p == peer_id
+            )
+        })
+    }
+
     pub(super) fn drop_conn(&mut self, cid: u64) {
         let Some(conn) = self.conns.remove(&cid) else {
             return;
@@ -474,11 +487,18 @@ impl NodeState {
 
         match conn.role {
             NodeConnRole::ConnectingMesh { peer_id, .. } => {
-                self.pending_dials.remove(&peer_id);
+                if !self.has_pending_dial_conn(peer_id) {
+                    self.pending_dials.remove(&peer_id);
+                }
                 self.sync_retry_timer(Instant::now());
             }
-            NodeConnRole::Mesh { peer_id, .. } => {
-                self.pending_dials.remove(&peer_id);
+            NodeConnRole::Mesh {
+                peer_id,
+                handshake_done,
+            } => {
+                if !handshake_done && !self.has_pending_dial_conn(peer_id) {
+                    self.pending_dials.remove(&peer_id);
+                }
                 if self.peer_to_conn.get(&peer_id) == Some(&cid) {
                     self.peer_to_conn.remove(&peer_id);
                     self.mark_my_lsa_dirty();
