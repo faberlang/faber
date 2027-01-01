@@ -4,7 +4,10 @@ use crate::manifest::{
     BehaviorDiagnostic, BehaviorStatus, ExitExpectation, ManifestCase, ResolvedOutcome,
     TargetContract,
 };
-use crate::mesh::coordinator::{CoordEndpointInfo, CoordinatorConfig, run_coordinator};
+use crate::mesh::coordinator::{
+    CoordEndpointInfo, CoordinatorConfig, RequiredSource, finish_source_status, run_coordinator,
+    should_fail_source_loss,
+};
 use crate::mesh::coordinator_cli::{
     DEFAULT_MESH_TARGETS, build_tls_options, exit_code_for_summaries, expand_targets,
     parse_ws_headers, validate_mesh_args,
@@ -34,6 +37,141 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+
+#[test]
+fn unexpected_mesh_and_pool_source_loss_is_reported_only_while_required() {
+    for status in [RearmStatus::Closed, RearmStatus::Rejected] {
+        assert_eq!(
+            finish_source_status(status, RequiredSource::CoordinatorMesh, true),
+            Err("coordinator mesh source closed while work remained".to_owned())
+        );
+        assert_eq!(
+            finish_source_status(status, RequiredSource::WorkerPool, true),
+            Err("local worker pool source closed while work remained".to_owned())
+        );
+        assert_eq!(
+            finish_source_status(status, RequiredSource::CoordinatorMesh, false),
+            Ok(true)
+        );
+        assert_eq!(
+            finish_source_status(status, RequiredSource::WorkerPool, false),
+            Ok(true)
+        );
+    }
+    assert_eq!(
+        finish_source_status(RearmStatus::Armed, RequiredSource::CoordinatorMesh, true),
+        Ok(false)
+    );
+    assert!(should_fail_source_loss(true, false, false));
+    assert!(!should_fail_source_loss(true, true, false));
+    assert!(!should_fail_source_loss(true, false, true));
+    assert!(!should_fail_source_loss(false, false, false));
+}
+
+#[test]
+#[cfg(unix)]
+fn bound_mesh_stop_and_pool_reset_reach_the_source_loss_handler() {
+    const CHILD_ENV: &str = "FABER_COORDINATOR_SOURCE_LOSS_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let test_name = std::thread::current()
+            .name()
+            .expect("named Rust test thread")
+            .to_owned();
+        let status = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", test_name.as_str()])
+            .env(CHILD_ENV, "1")
+            .status()
+            .expect("run isolated source-loss test child");
+        assert!(
+            status.success(),
+            "isolated source-loss test failed: {status}"
+        );
+        return;
+    }
+
+    let mut owner = MixedWaitOwner::new();
+    let tmp = tempfile::Builder::new()
+        .prefix("faber-coord-close-")
+        .tempdir_in("/tmp")
+        .expect("temp mesh socket directory");
+    let mesh_handle = match faber_leaf::serve(
+        "mesh:start_node",
+        &[
+            Arg::Int(4_100),
+            Arg::Str(format!("unix://{}/coord.sock", tmp.path().display())),
+            Arg::Strs(Vec::new()),
+            Arg::Nil,
+            Arg::Nil,
+            Arg::Bool(false),
+        ],
+    )
+    .expect("mesh:start_node present")
+    .expect("mesh:start_node succeeds")
+    {
+        Reply::Int(handle) => handle,
+        other => panic!("expected mesh handle, got {other:?}"),
+    };
+    let mesh_source = owner
+        .register_mesh(mesh_handle, MeshReadinessFilter::General, 8)
+        .expect("bind coordinator mesh source");
+    assert_eq!(
+        faber_leaf::serve("mesh:stop_node", &[Arg::Int(mesh_handle)])
+            .expect("mesh:stop_node present")
+            .expect("stop node succeeds"),
+        Reply::Bool(true)
+    );
+    let mesh_status = drain_closed_bound_source(&mut owner, mesh_source);
+    assert_eq!(
+        finish_source_status(mesh_status, RequiredSource::CoordinatorMesh, true),
+        Err("coordinator mesh source closed while work remained".to_owned())
+    );
+
+    let pool_source = owner
+        .register_process_pool(8)
+        .expect("bind isolated test process pool generation");
+    assert_eq!(
+        faber_leaf::serve("processus:pool_shutdown", &[Arg::Bool(true)])
+            .expect("pool shutdown present")
+            .expect("pool shutdown succeeds"),
+        Reply::Unit
+    );
+    let pool_status = drain_closed_bound_source(&mut owner, pool_source);
+    assert_eq!(
+        finish_source_status(pool_status, RequiredSource::WorkerPool, true),
+        Err("local worker pool source closed while work remained".to_owned())
+    );
+    drop(owner.shutdown());
+}
+
+fn drain_closed_bound_source(
+    owner: &mut MixedWaitOwner,
+    source: faber_leaf::readiness::SourceId,
+) -> RearmStatus {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut ready = Vec::new();
+    loop {
+        match owner
+            .wait_into(Some(deadline), 4, &mut ready)
+            .expect("wait on bound source")
+        {
+            faber_leaf::readiness::WaitStatus::Ready(_) => {
+                assert!(
+                    ready.iter().any(|item| item.source == source),
+                    "closed source became ready"
+                );
+                let events = owner
+                    .drain_source(source)
+                    .expect("drain closed source attachment");
+                owner.record_drained(source, events.len());
+                return owner
+                    .finish_source_turn(source)
+                    .expect("finish closed source turn");
+            }
+            faber_leaf::readiness::WaitStatus::TimedOut => panic!("closed source did not wake"),
+            faber_leaf::readiness::WaitStatus::Closed => panic!("owner closed before source wake"),
+        }
+    }
+}
 
 struct SharedBuf(Arc<Mutex<Vec<u8>>>);
 
