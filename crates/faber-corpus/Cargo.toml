@@ -109,3 +109,7 @@ lir = ["radix/lir", "faber-cli-core/lir", "faber-device-cli?/lir", "faber-packag
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
+
+[[example]]
+name = "native_roundtrip"
+required-features = ["hir-faber"]
