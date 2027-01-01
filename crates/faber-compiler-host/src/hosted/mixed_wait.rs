@@ -2,6 +2,7 @@
 //! preserving [`SourceKind::HostedDriverWake`] and [`Copy`] ergonomics for
 //! [`super::driver::HostedDriver`] and existing host tests.
 
+use faber_leaf::Reply;
 use faber_leaf::mesh::MeshReadinessFilter;
 pub use faber_leaf::mixed_wait::SourceStats;
 use faber_leaf::mixed_wait::{
@@ -217,6 +218,11 @@ impl MixedWaitOwner {
     /// Record how many events the owner drained from `source` during the current turn.
     pub fn record_drained(&mut self, source: SourceId, count: usize) {
         self.inner.record_drained(source, count);
+    }
+
+    /// Drain the bounded event batch from a supported attached source.
+    pub fn drain_source(&mut self, source: SourceId) -> Result<Vec<Reply>, String> {
+        self.inner.drain_source(source)
     }
 
     /// Re-arm a persistent leaf source after a bounded drain, requeueing it at

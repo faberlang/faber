@@ -74,9 +74,16 @@ pub struct SourceStats {
 
 struct RegisteredSource {
     kind: SourceKind,
+    attachment: Option<BoundWait>,
     key: WaitKey,
     lease: Option<SubscriptionLease>,
     stats: SourceStats,
+}
+
+enum BoundWait {
+    Mesh(mesh::MeshWait),
+    Channel(channel::ChannelWait),
+    Process(process::PoolWait),
 }
 
 /// Single-owner multiplexer binding mixed leaf readiness sources onto one [`WaitSet`].
@@ -151,7 +158,7 @@ impl MixedWaitOwner {
         max_events: usize,
     ) -> Result<SourceId, String> {
         let kind = SourceKind::HttpListener { listener_id };
-        self.register_subscribed(kind, max_events, |target| {
+        self.register_subscribed(kind, max_events, None, |_, target| {
             Ok(subscribe_listener_readiness(
                 listener_id,
                 SubscriptionMode::Persistent,
@@ -170,7 +177,7 @@ impl MixedWaitOwner {
         max_events: usize,
     ) -> Result<SourceId, String> {
         let kind = SourceKind::HttpClientPool { pool_id };
-        self.register_subscribed(kind, max_events, |target| {
+        self.register_subscribed(kind, max_events, None, |_, target| {
             Ok(subscribe_pool_readiness(
                 pool_id,
                 SubscriptionMode::Persistent,
@@ -189,15 +196,20 @@ impl MixedWaitOwner {
         filter: MeshReadinessFilter,
         max_events: usize,
     ) -> Result<SourceId, String> {
+        self.validate_registration(max_events)?;
         let kind = SourceKind::MeshNode { node_id, filter };
-        self.register_subscribed(kind, max_events, |target| {
-            Ok(mesh::subscribe_readiness(
-                node_id,
-                filter,
-                SubscriptionMode::Persistent,
-                target,
-            ))
-        })
+        let wait = mesh::bind_wait(node_id, filter).map_err(|err| err.to_string())?;
+        self.register_subscribed(
+            kind,
+            max_events,
+            Some(BoundWait::Mesh(wait)),
+            |attachment, target| match attachment {
+                Some(BoundWait::Mesh(wait)) => {
+                    Ok(wait.subscribe(SubscriptionMode::Persistent, target))
+                }
+                _ => Err("mesh wait attachment missing".into()),
+            },
+        )
     }
 
     /// Register a channel event-inbox filter with persistent readiness notifications.
@@ -209,16 +221,22 @@ impl MixedWaitOwner {
         filter: ChannelReadinessFilter,
         max_events: usize,
     ) -> Result<SourceId, String> {
+        self.validate_registration(max_events)?;
         let kind = SourceKind::Channel {
             filter: filter.clone(),
         };
-        self.register_subscribed(kind, max_events, |target| {
-            Ok(channel::subscribe_readiness(
-                &filter,
-                SubscriptionMode::Persistent,
-                target,
-            ))
-        })
+        let wait = channel::bind_wait(filter).map_err(|err| err.to_string())?;
+        self.register_subscribed(
+            kind,
+            max_events,
+            Some(BoundWait::Channel(wait)),
+            |attachment, target| match attachment {
+                Some(BoundWait::Channel(wait)) => {
+                    Ok(wait.subscribe(SubscriptionMode::Persistent, target))
+                }
+                _ => Err("channel wait attachment missing".into()),
+            },
+        )
     }
 
     /// Register the supervised child-process pool with persistent readiness notifications.
@@ -226,10 +244,19 @@ impl MixedWaitOwner {
     /// # Errors
     /// Errors off the owner thread, if `max_events == 0`, or if registration fails.
     pub fn register_process_pool(&mut self, max_events: usize) -> Result<SourceId, String> {
-        self.register_subscribed(SourceKind::ProcessPool, max_events, |target| {
-            process::subscribe_pool_readiness(SubscriptionMode::Persistent, target)
-                .map_err(|err| err.to_string())
-        })
+        self.validate_registration(max_events)?;
+        let wait = process::bind_pool_wait().map_err(|err| err.to_string())?;
+        self.register_subscribed(
+            SourceKind::ProcessPool,
+            max_events,
+            Some(BoundWait::Process(wait)),
+            |attachment, target| match attachment {
+                Some(BoundWait::Process(wait)) => {
+                    Ok(wait.subscribe(SubscriptionMode::Persistent, target))
+                }
+                _ => Err("process wait attachment missing".into()),
+            },
+        )
     }
 
     /// Register a caller-driven wake slot backed by a [`WaitNotifier`].
@@ -247,6 +274,7 @@ impl MixedWaitOwner {
             source,
             RegisteredSource {
                 kind: SourceKind::ExternalWake,
+                attachment: None,
                 key,
                 lease: None,
                 stats: SourceStats {
@@ -296,6 +324,34 @@ impl MixedWaitOwner {
         }
     }
 
+    /// Drain a bounded batch from the source attachment selected at registration.
+    /// The caller concludes the readiness turn after consuming the returned batch.
+    pub fn drain_source(&mut self, source: SourceId) -> Result<Vec<crate::Reply>, String> {
+        self.assert_owner_thread()?;
+        let max_events = self
+            .sources
+            .get(&source)
+            .map(|entry| entry.stats.max_events)
+            .ok_or_else(|| "source is not registered".to_owned())?;
+        let result = match self
+            .sources
+            .get(&source)
+            .and_then(|entry| entry.attachment.as_ref())
+        {
+            Some(BoundWait::Mesh(wait)) => wait.drain(max_events),
+            Some(BoundWait::Channel(wait)) => wait.drain(max_events),
+            Some(BoundWait::Process(wait)) => wait.drain(max_events),
+            None => return Err("source does not support draining".to_owned()),
+        };
+        match result {
+            Ok(events) => Ok(events),
+            Err(err) => {
+                self.cancel(source)?;
+                Err(err.to_string())
+            }
+        }
+    }
+
     /// Re-arm a persistent leaf source, requeueing at the FIFO tail if still ready.
     ///
     /// # Errors
@@ -304,38 +360,57 @@ impl MixedWaitOwner {
         self.assert_owner_thread()?;
         let entry = self
             .sources
-            .get_mut(&source)
+            .get(&source)
             .ok_or_else(|| "source is not registered".to_owned())?;
         let Some(lease) = entry.lease else {
             return Err("source has no readiness lease".to_owned());
         };
-        let status = match &entry.kind {
+        let key = entry.key;
+        let status_result = match &entry.kind {
             SourceKind::HttpListener { listener_id } => {
-                rearm_listener_readiness(*listener_id, lease)
+                Ok(rearm_listener_readiness(*listener_id, lease))
             }
-            SourceKind::HttpClientPool { pool_id } => rearm_pool_readiness(*pool_id, lease),
-            SourceKind::MeshNode { node_id, filter } => {
-                mesh::rearm_readiness(*node_id, lease, *filter)
-            }
-            SourceKind::Channel { filter } => channel::rearm_readiness(lease, filter),
-            SourceKind::ProcessPool => {
-                process::rearm_pool_readiness(lease).map_err(|err| err.to_string())?
-            }
+            SourceKind::HttpClientPool { pool_id } => Ok(rearm_pool_readiness(*pool_id, lease)),
+            SourceKind::MeshNode { .. } => match &entry.attachment {
+                Some(BoundWait::Mesh(wait)) => Ok(wait.rearm(lease)),
+                _ => Err("mesh wait attachment missing".to_owned()),
+            },
+            SourceKind::Channel { .. } => match &entry.attachment {
+                Some(BoundWait::Channel(wait)) => Ok(wait.rearm(lease)),
+                _ => Err("channel wait attachment missing".to_owned()),
+            },
+            SourceKind::ProcessPool => match &entry.attachment {
+                Some(BoundWait::Process(wait)) => Ok(wait.rearm(lease)),
+                _ => Err("process wait attachment missing".to_owned()),
+            },
             SourceKind::ExternalWake => {
                 return Err("use finish_external_wake_turn for external wake sources".to_owned());
             }
         };
+        let status = match status_result {
+            Ok(status) => status,
+            Err(err) => {
+                if let Some(entry) = self.sources.remove(&source) {
+                    self.wait_set.cancel(entry.key);
+                }
+                return Err(err);
+            }
+        };
         match status {
             RearmStatus::Ready => {
-                if self.wait_set.finish_turn(entry.key, true) {
-                    entry.stats.requeues += 1;
+                if self.wait_set.finish_turn(key, true) {
+                    if let Some(entry) = self.sources.get_mut(&source) {
+                        entry.stats.requeues += 1;
+                    }
                 }
             }
             RearmStatus::Armed | RearmStatus::AlreadyArmed => {
-                self.wait_set.finish_turn(entry.key, false);
+                self.wait_set.finish_turn(key, false);
             }
             RearmStatus::Closed | RearmStatus::Rejected => {
-                entry.lease = None;
+                if let Some(entry) = self.sources.remove(&source) {
+                    self.wait_set.cancel(entry.key);
+                }
             }
         }
         Ok(status)
@@ -406,7 +481,8 @@ impl MixedWaitOwner {
         &mut self,
         kind: SourceKind,
         max_events: usize,
-        subscribe: impl FnOnce(WakeTarget) -> Result<RegisterStatus, String>,
+        attachment: Option<BoundWait>,
+        subscribe: impl FnOnce(Option<&BoundWait>, WakeTarget) -> Result<RegisterStatus, String>,
     ) -> Result<SourceId, String> {
         self.assert_owner_thread()?;
         if max_events == 0 {
@@ -417,7 +493,7 @@ impl MixedWaitOwner {
             .wait_set
             .register_with_notifier(source)
             .ok_or_else(|| "wait set closed or full".to_owned())?;
-        let status = match subscribe(WakeTarget::WaitSet(notifier)) {
+        let status = match subscribe(attachment.as_ref(), WakeTarget::WaitSet(notifier)) {
             Ok(status) => status,
             Err(err) => {
                 self.wait_set.cancel(key);
@@ -447,6 +523,7 @@ impl MixedWaitOwner {
             source,
             RegisteredSource {
                 kind,
+                attachment,
                 key,
                 lease: Some(lease),
                 stats: SourceStats {
@@ -462,6 +539,14 @@ impl MixedWaitOwner {
         let id = SourceId(self.next_source_id);
         self.next_source_id = self.next_source_id.saturating_add(1);
         id
+    }
+
+    fn validate_registration(&self, max_events: usize) -> Result<(), String> {
+        self.assert_owner_thread()?;
+        if max_events == 0 {
+            return Err("max_events must be nonzero".to_owned());
+        }
+        Ok(())
     }
 
     fn assert_owner_thread(&self) -> Result<(), String> {
@@ -481,15 +566,18 @@ impl Drop for MixedWaitOwner {
 
 fn cancel_entry(wait_set: &WaitSet, entry: RegisteredSource) -> bool {
     let lease_cancelled = match entry.lease {
-        Some(lease) => match &entry.kind {
-            SourceKind::HttpListener { listener_id } => {
+        Some(lease) => match (&entry.kind, &entry.attachment) {
+            (SourceKind::HttpListener { listener_id }, _) => {
                 cancel_listener_readiness(*listener_id, lease)
             }
-            SourceKind::HttpClientPool { pool_id } => cancel_pool_readiness(*pool_id, lease),
-            SourceKind::MeshNode { node_id, .. } => mesh::cancel_readiness(*node_id, lease),
-            SourceKind::Channel { filter } => channel::cancel_readiness(lease, filter),
-            SourceKind::ProcessPool => process::cancel_pool_readiness(lease).unwrap_or(false),
-            SourceKind::ExternalWake => true,
+            (SourceKind::HttpClientPool { pool_id }, _) => cancel_pool_readiness(*pool_id, lease),
+            (SourceKind::MeshNode { .. }, Some(BoundWait::Mesh(wait))) => wait.cancel(lease),
+            (SourceKind::Channel { .. }, Some(BoundWait::Channel(wait))) => wait.cancel(lease),
+            (SourceKind::ProcessPool, Some(BoundWait::Process(wait))) => wait.cancel(lease),
+            (SourceKind::MeshNode { .. }, _) => false,
+            (SourceKind::Channel { .. }, _) => false,
+            (SourceKind::ProcessPool, _) => false,
+            (SourceKind::ExternalWake, _) => true,
         },
         None => true,
     };

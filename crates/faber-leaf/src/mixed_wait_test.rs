@@ -129,6 +129,7 @@ fn mixed_wait_multiplexes_channel_mesh_process_and_external_wake_without_leaks()
     // Calling finish_source_turn on ExternalWake and finish_external_wake_turn on Channel fail cleanly.
     assert!(owner.finish_source_turn(wake_src).is_err());
     assert!(owner.finish_external_wake_turn(ch_src, false).is_err());
+    assert!(owner.drain_source(wake_src).is_err());
 
     // Produce one event on each source.
     assert!(wake_notifier.notify().is_accepted());
@@ -176,12 +177,7 @@ fn mixed_wait_multiplexes_channel_mesh_process_and_external_wake_without_leaks()
         &mut |owner, ready| match &ready.kind {
             SourceKind::Channel { filter } => {
                 assert_eq!(filter, &ch_filter);
-                let Reply::List(events) = leaf(
-                    "faber:channel/next_events",
-                    &[Arg::Int(0), Arg::Int(4), Arg::Str("coord".into())],
-                ) else {
-                    panic!("expected channel event list");
-                };
+                let events = owner.drain_source(ready.source).unwrap();
                 ch_events += events.len();
                 owner.record_drained(ready.source, events.len());
                 for event in events {
@@ -200,22 +196,13 @@ fn mixed_wait_multiplexes_channel_mesh_process_and_external_wake_without_leaks()
             } => {
                 assert_eq!(*ready_node, node_id);
                 assert_eq!(*filter, MeshReadinessFilter::General);
-                let Reply::List(events) = leaf(
-                    "mesh:next_events",
-                    &[Arg::Int(node_id), Arg::Int(0), Arg::Int(4)],
-                ) else {
-                    panic!("expected mesh event list");
-                };
+                let events = owner.drain_source(ready.source).unwrap();
                 mesh_events += events.len();
                 owner.record_drained(ready.source, events.len());
                 let _ = owner.finish_source_turn(ready.source).unwrap();
             }
             SourceKind::ProcessPool => {
-                let Reply::List(events) =
-                    leaf("processus:pool_next_events", &[Arg::Int(0), Arg::Int(4)])
-                else {
-                    panic!("expected process event list");
-                };
+                let events = owner.drain_source(ready.source).unwrap();
                 proc_events += events.len();
                 owner.record_drained(ready.source, events.len());
                 let _ = owner.finish_source_turn(ready.source).unwrap();
@@ -251,6 +238,14 @@ fn mixed_wait_multiplexes_channel_mesh_process_and_external_wake_without_leaks()
     assert!(!owner.is_registered(ch_src));
     assert_eq!(owner.active_sources(), 3);
     assert_eq!(owner.wait_stats().active, 3);
+
+    // Repeatedly rebind the same named channel while the owner stays alive.
+    for _ in 0..3 {
+        let rebound = owner.register_channel(ch_filter.clone(), 4).unwrap();
+        assert!(owner.cancel(rebound).unwrap());
+        assert_eq!(owner.active_sources(), 3);
+        assert_eq!(owner.wait_stats().active, 3);
+    }
 
     // Shutdown releases all remaining live leases with zero leaked registrations.
     let cancelled = owner.shutdown().unwrap();
