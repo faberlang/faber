@@ -92,6 +92,8 @@ cases = [
     "eligible-scope",
     "eligible-tensor-scope",
     "grouped-rank3-prefix",
+    "grouped-record-sum",
+    "grouped-record-sum-bad-layout",
     "gt13-adjoint-numeric",
     "k-for-range",
     "kernel-eligibility-spike",

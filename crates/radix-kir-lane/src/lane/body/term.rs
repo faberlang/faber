@@ -40,6 +40,13 @@ pub(in crate::lane) enum TermArg {
     TensorFields(Option<RecordParam>, Vec<(Symbol, Buffer, Vec<u8>)>),
     /// A record the stage binds as one packed parameter.
     Record(RecordParam),
+    /// One element of a packable record-element tensor buffer, addressed by `row`.
+    RecordCell {
+        buffer_name: String,
+        record: super::RecordTensor,
+        row: Expr,
+        in_domain: bool,
+    },
     /// A vector, given lane by lane: each lane's expression and its scalar type.
     Vector(Vec<(Expr, ScalarType)>),
 }
@@ -144,6 +151,7 @@ pub(super) struct TermCursor {
     pub(super) assumptions: Vec<Expr>,
     pub(super) record_args:
         HashMap<MirLocalId, (radix_mir::MirType, Vec<super::record::InlineRecordValue>)>,
+    pub(super) record_views: Vec<(MirLocalId, super::record_cell::RecordView)>,
 }
 
 /// Arguments marshaled for one inlined helper call.
@@ -174,6 +182,7 @@ pub(in crate::lane) fn lower_term(request: TermLowering<'_>) -> Result<Term, Low
     }
     let mut bindings = Bindings::for_term(request.counts, request.float64, request.faults_ok);
     let mut presets = HashMap::new();
+    let mut record_views = Vec::new();
     let mut params = Vec::with_capacity(request.args.len());
     for (param, arg) in function.params.iter().zip(request.args) {
         match arg {
@@ -203,6 +212,29 @@ pub(in crate::lane) fn lower_term(request: TermLowering<'_>) -> Result<Term, Low
                 // A record has no scalar of its own: it is read by field.
                 params.push(None);
                 bindings.params.records.insert(param.local, record);
+            }
+            TermArg::RecordCell {
+                buffer_name,
+                record,
+                row,
+                in_domain,
+            } => {
+                // The row parameter enters the lowered term as its `i64` flat
+                // row index; field reads decode directly from the packed buffer.
+                params.push(Some(ScalarType::I64));
+                record_views.push((
+                    param.local,
+                    super::record_cell::RecordView {
+                        buffer_name,
+                        record,
+                        row: Val {
+                            expr: row,
+                            carrier: Carrier::Int,
+                        },
+                        row_var: None,
+                        in_domain,
+                    },
+                ));
             }
             TermArg::Vector(lanes) => {
                 // A vector has no scalar of its own: it is read by lane.
@@ -246,6 +278,7 @@ pub(in crate::lane) fn lower_term(request: TermLowering<'_>) -> Result<Term, Low
             aggregate_result: false,
             assumptions: Vec::new(),
             record_args: HashMap::new(),
+            record_views,
         },
     )?;
     if !request.allow_const_private && !term.carry.private_arrays.is_empty() {
@@ -318,12 +351,16 @@ fn run_term(
         .into_iter()
         .map(|(local, value)| (*local, value.clone()))
         .collect();
+    let record_views = cursor.record_views.clone();
     let assumptions = cursor.assumptions.clone();
     let mut body = Body::new_term(
         kernel, types, interner, bindings, functions, presets, cursor,
     );
     body.record_prologue()?;
     body.vector_prologue()?;
+    for (local, view) in record_views {
+        body.records.views.insert(super::Slot::Local(local), view);
+    }
     for (local, (ty, values)) in record_args {
         body.store_inline_record(&MirPlace::local(local), ty, values)?;
     }
@@ -621,6 +658,7 @@ impl Body<'_> {
                 aggregate_result: true,
                 assumptions: inline_args.assumptions,
                 record_args: inline_args.record_values,
+                record_views: Vec::new(),
                 call_stack: {
                     let mut stack = self.call_stack.clone();
                     stack.push(*id);

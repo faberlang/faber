@@ -112,6 +112,7 @@ fn lower(target: &Target, returns_value: bool, nested_workgroup: Option<u32>) ->
         cpu_only_group_key: false,
         cpu_only_group_copy: false,
         source: Some(0),
+        input_record: false,
         virtual_domain: None,
         output: 1,
         op: radix_mir::MirReduceOp::Sum,

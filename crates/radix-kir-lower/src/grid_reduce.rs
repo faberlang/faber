@@ -2144,9 +2144,26 @@ fn emit_terms_stage(
     group_lanes: u32,
     compute: ScalarType,
 ) -> Result<(), LowerError> {
+    emit_terms_stage_inner(spec, term, terms, program, group_lanes, compute, false)
+}
+
+fn emit_terms_stage_inner(
+    spec: &GridReduceSpec,
+    term: &TermStage,
+    terms: &radix_kir::build::ScratchRef,
+    program: &mut ProgramBuilder,
+    group_lanes: u32,
+    compute: ScalarType,
+    input_packed: bool,
+) -> Result<(), LowerError> {
     let lanes = u64::from(group_lanes);
     let mut kernel = KernelBuilder::new(&format!("{}.terms", spec.name));
-    let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
+    let input_elem = if input_packed {
+        radix_kir::types::ElemType::Packed(radix_kir::types::Packed { bits: 8, block: 1 })
+    } else {
+        radix_kir::types::ElemType::Value(Type::Scalar(spec.elem))
+    };
+    let input = kernel.buffer(&spec.input, input_elem, Access::Read);
     let mut bound = std::collections::BTreeSet::new();
     bind_unique_captures(&mut kernel, &spec.input, &term.captures, &mut bound);
     let n = size_expr(&mut kernel, &spec.count)?;
@@ -2167,24 +2184,31 @@ fn emit_terms_stage(
                 value: coord,
             });
         }
-        for k in 0..term.element_lanes {
-            let cell = if term.element_lanes == 1 {
-                lane.clone()
-            } else {
-                add(
-                    mul(lane.clone(), lit_u64(u64::from(term.element_lanes))),
-                    lit_u64(u64::from(k)),
-                )
-            };
-            let loaded = input.load(cell);
+        if input_packed {
             kernel.push(Stmt::Let {
-                var: VarId(term.element.0 + u32::from(k)),
-                value: if spec.elem == term.element_scalar {
-                    loaded
-                } else {
-                    convert(loaded, term.element_scalar)
-                },
+                var: term.element,
+                value: convert(lane.clone(), term.element_scalar),
             });
+        } else {
+            for k in 0..term.element_lanes {
+                let cell = if term.element_lanes == 1 {
+                    lane.clone()
+                } else {
+                    add(
+                        mul(lane.clone(), lit_u64(u64::from(term.element_lanes))),
+                        lit_u64(u64::from(k)),
+                    )
+                };
+                let loaded = input.load(cell);
+                kernel.push(Stmt::Let {
+                    var: VarId(term.element.0 + u32::from(k)),
+                    value: if spec.elem == term.element_scalar {
+                        loaded
+                    } else {
+                        convert(loaded, term.element_scalar)
+                    },
+                });
+            }
         }
         for stmt in &term.block {
             kernel.push(stmt.clone());
@@ -2947,10 +2971,53 @@ fn build_grouped(
     target: &Target,
     tier: KernelTier,
 ) -> Result<Program, LowerError> {
+    build_grouped_inner(spec, target, tier, false)
+}
+
+/// Lower a grouped sum whose source buffer is a packed byte view of a record
+/// tensor (`ElemType::Packed { bits: 8, block: 1 }`). The lowered term helper
+/// receives the flat row index in `term.element` and decodes its projected
+/// scalar `i64` field through `PackedLoad`, preserving the source buffer and
+/// struct stride including padding.
+pub(crate) fn build_grouped_record(
+    spec: &GridReduceSpec,
+    target: &Target,
+    tier: KernelTier,
+) -> Result<Program, LowerError> {
+    if spec.op != FoldOp::Sum || spec.elem != ScalarType::I64 || spec.term.is_none() {
+        return Err(LowerError::Shape {
+            reason: "a packed record grouped reduction that is not an i64 sum term",
+            class: crate::RefusalClass::Impossible,
+        });
+    }
+    if spec.ordered || spec.group.is_none() {
+        return Err(LowerError::Shape {
+            reason: "a packed record grouped reduction that is not an unordered grouped sum",
+            class: crate::RefusalClass::Impossible,
+        });
+    }
+    build_grouped_inner(spec, target, tier, true)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "three stages of one reduction, written once"
+)]
+fn build_grouped_inner(
+    spec: &GridReduceSpec,
+    target: &Target,
+    tier: KernelTier,
+    input_packed: bool,
+) -> Result<Program, LowerError> {
     use crate::scan::{coordinates, group_bucket};
     let shape = |reason| LowerError::Shape {
         reason,
         class: crate::RefusalClass::Impossible,
+    };
+    let input_elem = if input_packed {
+        radix_kir::types::ElemType::Packed(radix_kir::types::Packed { bits: 8, block: 1 })
+    } else {
+        radix_kir::types::ElemType::Value(Type::Scalar(spec.elem))
     };
     let Some(group) = &spec.group else {
         return Err(shape("a grouped reduction with no group"));
@@ -3077,7 +3144,15 @@ fn build_grouped(
     let staged_terms = match &spec.term {
         Some(term) if contains_fault(&term.block) => {
             let values = program.scratch("terms", compute, count.clone(), ScratchInit::Undefined);
-            emit_terms_stage(spec, term, &values, &mut program, GRID_LANES, compute)?;
+            emit_terms_stage_inner(
+                spec,
+                term,
+                &values,
+                &mut program,
+                GRID_LANES,
+                compute,
+                input_packed,
+            )?;
             Some(values)
         }
         _ => None,
@@ -3095,7 +3170,7 @@ fn build_grouped(
 
     // Phase 1: every partial takes the identity.
     let mut kernel = KernelBuilder::new(&format!("{}.init", spec.name));
-    kernel.buffer(&spec.input, spec.elem, Access::Read);
+    kernel.buffer(&spec.input, input_elem.clone(), Access::Read);
     let slot_count = size_expr(&mut kernel, &slots)?;
     let slot_count = kernel.bind(slot_count);
     let lane = lane_id(&mut kernel);
@@ -3116,7 +3191,7 @@ fn build_grouped(
 
     // Phase 2: lane `c` walks chunk `c`.
     let mut kernel = KernelBuilder::new(&format!("{}.chunks", spec.name));
-    let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
+    let input = kernel.buffer(&spec.input, input_elem.clone(), Access::Read);
     if staged_terms.is_some() {
         bind_group_captures(&mut kernel, spec);
     } else {
@@ -3147,9 +3222,8 @@ fn build_grouped(
             let value = if let Some(terms) = &staged_terms {
                 terms.load(position.clone())
             } else {
-                let loaded = input.load(position.clone());
                 match &spec.term {
-                    None => widened(loaded, spec.elem, compute),
+                    None => widened(input.load(position.clone()), spec.elem, compute),
                     Some(term) => {
                         for (var, coord) in term.coords.iter().zip(keys) {
                             kernel.push(Stmt::Let {
@@ -3157,14 +3231,22 @@ fn build_grouped(
                                 value: coord,
                             });
                         }
-                        kernel.push(Stmt::Let {
-                            var: term.element,
-                            value: if spec.elem == term.element_scalar {
-                                loaded
-                            } else {
-                                convert(loaded, term.element_scalar)
-                            },
-                        });
+                        if input_packed {
+                            kernel.push(Stmt::Let {
+                                var: term.element,
+                                value: convert(position.clone(), term.element_scalar),
+                            });
+                        } else {
+                            let loaded = input.load(position.clone());
+                            kernel.push(Stmt::Let {
+                                var: term.element,
+                                value: if spec.elem == term.element_scalar {
+                                    loaded
+                                } else {
+                                    convert(loaded, term.element_scalar)
+                                },
+                            });
+                        }
                         for stmt in &term.block {
                             kernel.push(stmt.clone());
                         }
@@ -3199,7 +3281,7 @@ fn build_grouped(
 
     // Phase 3: lane `g` folds the chunk totals of bucket `g`.
     let mut kernel = KernelBuilder::new(&format!("{}.combine", spec.name));
-    kernel.buffer(&spec.input, spec.elem, Access::Read);
+    kernel.buffer(&spec.input, input_elem, Access::Read);
     let out = kernel.buffer(&spec.output, spec.output_elem, Access::Write);
     let chunk_count = size_expr(&mut kernel, &chunks)?;
     let chunk_count = convert(kernel.bind(chunk_count), ScalarType::U32);

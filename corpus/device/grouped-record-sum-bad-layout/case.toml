@@ -1,0 +1,9 @@
+version = 1
+input = "."
+
+[expect]
+exit_nonzero = true
+stderr_contains = "kernel device view element: f64 field"
+
+[targets.c]
+diagnostics = ["E1765"]
