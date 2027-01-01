@@ -37,6 +37,14 @@ pub use pass_result::{
     ScalarIntReturnLiteralEdit, ValidatedPassResult, validate_pass_result,
     validate_pass_result_artifact, validate_pass_result_sexp,
 };
+/// Authoritative package-generation validation boundary for multi-module HIR pass outputs.
+pub mod pass_package;
+pub use pass_package::{
+    PackagePassDelta, PassPackageCandidate, PassPackageError, PassPackageErrorKind,
+    ValidatedPassPackage, ValidatedPassPackageUnit, validate_pass_package,
+    validate_pass_package_artifacts, validate_pass_package_documents,
+    validate_pass_package_with_loader,
+};
 mod step_fact;
 mod validate;
 /// Direct typed validation of in-memory [`HirArtifact`] snapshots matching [`decode_sexp`],
