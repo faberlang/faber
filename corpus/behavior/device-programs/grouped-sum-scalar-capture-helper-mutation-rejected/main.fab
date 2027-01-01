@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Grouped tensor sums reject mutating an outer scalar through a helper."
+diagnostics = ["E0992"]
+
++++ faber
+kernel bump(mut f32 value) → f32 {
+    value ← value + 1.0
+    return value
+}
+
+@ public
+kernel bad_helper<size B, size D>(tf32[B, D] r, mut f32 offset) → tf32[B] {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        return x - bump(mut offset)
+    }
+}
+
+main {}

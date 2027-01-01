@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Grouped tensor sums bind read-only scalar captures across glyph and keyword spellings, mutable caller updates, dual scalars, and term-local state."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel shifted_squares<size B, size D>(tensor<f32, [B, D]> r, f32 offset) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        let f32 d ← x - offset
+        return d * d
+    }
+}
+
+@ public
+kernel shifted_squares_word<size B, size D>(tensor<f32, [B, D]> r, f32 offset) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        let f32 d ← x - offset
+        return d * d
+    }
+}
+
+@ public
+kernel scaled_shifted_squares<size B, size D>(tensor<f32, [B, D]> r, f32 offset, f32 scale) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        mut f32 d ← x - offset
+        d ← d * scale
+        return d * d
+    }
+}
+
+main {
+    let tensor<f32, [3, 2]> rows ↤ [1.0, 2.0, 4.0, 6.0, 0.0, 1.0]
+    mut f32 offset ← 1.0
+    let _ first_glyph ← shifted_squares(rows, offset)
+    let _ first_word ← shifted_squares_word(rows, offset)
+    console.out ⇇ "§ § §\n"(first_glyph[[0]], first_glyph[[1]], first_glyph[[2]])
+    console.out ⇇ "§ § §\n"(first_word[[0]], first_word[[1]], first_word[[2]])
+    offset ← 0.0
+    let _ second_glyph ← shifted_squares(rows, offset)
+    let _ second_word ← shifted_squares_word(rows, offset)
+    console.out ⇇ "§ § §\n"(second_glyph[[0]], second_glyph[[1]], second_glyph[[2]])
+    console.out ⇇ "§ § §\n"(second_word[[0]], second_word[[1]], second_word[[2]])
+    let _ dual ← scaled_shifted_squares(rows, 1.0, 2.0)
+    console.out ⇇ "§ § §\n"(dual[[0]], dual[[1]], dual[[2]])
+}
+
++++ text stdout
+1.0 34.0 1.0
+1.0 34.0 1.0
+5.0 52.0 1.0
+5.0 52.0 1.0
+4.0 136.0 4.0

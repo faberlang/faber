@@ -904,10 +904,15 @@ fn check(spec: &GridReduceSpec) -> Result<(), LowerError> {
         ));
     }
     if spec.group.is_some()
-        && spec
-            .term
-            .as_ref()
-            .is_some_and(|term| !term.captures.is_empty())
+        && spec.term.as_ref().is_some_and(|term| {
+            !term.captures.is_empty()
+                && !(spec.op == FoldOp::Sum
+                    && !spec.ordered
+                    && term
+                        .captures
+                        .iter()
+                        .all(|capture| matches!(capture, TermCapture::Scalar { .. })))
+        })
     {
         return Err(shape("a grouped grid reduction whose term captures"));
     }
@@ -2858,16 +2863,21 @@ fn store_final(
     });
 }
 
-/// Bind the group keys' captures to `kernel` (read-only), as the terms stage
-/// binds a term's: a tensor is a buffer with its extents, a scalar or record
-/// one parameter.
-fn bind_group_captures(kernel: &mut KernelBuilder, spec: &GridReduceSpec) {
-    for capture in &spec.group_captures {
+/// Bind read-only captures to `kernel` once per unique parameter name: a tensor
+/// is a read-only buffer with its extents, and a scalar or record is one
+/// by-value parameter.
+fn bind_unique_captures<'a>(
+    kernel: &mut KernelBuilder,
+    input: &'a str,
+    captures: &'a [TermCapture],
+    bound: &mut std::collections::BTreeSet<&'a str>,
+) {
+    for capture in captures {
         match capture {
             TermCapture::Tensor {
                 name, elem, axes, ..
             } => {
-                if name != &spec.input {
+                if name != input && bound.insert(name.as_str()) {
                     kernel.buffer(name, *elem, Access::Read);
                 }
                 for axis in axes {
@@ -2875,12 +2885,34 @@ fn bind_group_captures(kernel: &mut KernelBuilder, spec: &GridReduceSpec) {
                 }
             }
             TermCapture::Scalar { name, ty } => {
-                kernel.scalar(name, *ty);
+                if bound.insert(name.as_str()) {
+                    kernel.scalar(name, *ty);
+                }
             }
             TermCapture::Record { name, record } => {
-                kernel.scalar(name, radix_kir::Type::Record(record.clone()));
+                if bound.insert(name.as_str()) {
+                    kernel.scalar(name, radix_kir::Type::Record(record.clone()));
+                }
             }
         }
+    }
+}
+
+/// Bind the group keys' captures to `kernel` (read-only), as the terms stage
+/// binds a term's: a tensor is a buffer with its extents, a scalar or record
+/// one parameter.
+fn bind_group_captures(kernel: &mut KernelBuilder, spec: &GridReduceSpec) {
+    let mut bound = std::collections::BTreeSet::new();
+    bind_unique_captures(kernel, &spec.input, &spec.group_captures, &mut bound);
+}
+
+/// Bind both group-key captures and term captures to `kernel` without duplicate
+/// parameter declarations.
+fn bind_grouped_term_captures(kernel: &mut KernelBuilder, spec: &GridReduceSpec) {
+    let mut bound = std::collections::BTreeSet::new();
+    bind_unique_captures(kernel, &spec.input, &spec.group_captures, &mut bound);
+    if let Some(term) = &spec.term {
+        bind_unique_captures(kernel, &spec.input, &term.captures, &mut bound);
     }
 }
 
@@ -3085,7 +3117,7 @@ fn build_grouped(
     // Phase 2: lane `c` walks chunk `c`.
     let mut kernel = KernelBuilder::new(&format!("{}.chunks", spec.name));
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
-    bind_group_captures(&mut kernel, spec);
+    bind_grouped_term_captures(&mut kernel, spec);
     let n = size_expr(&mut kernel, &count)?;
     let n = kernel.bind(n);
     let b = size_expr(&mut kernel, &block)?;

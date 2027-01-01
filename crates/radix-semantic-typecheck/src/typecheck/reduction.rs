@@ -3551,7 +3551,14 @@ impl ReductionBodyState {
             }
         }
         for arg in args {
-            self.walk_expr(checker, &arg.expr);
+            if matches!(
+                arg.marker,
+                Some(radix_hir::HirArgMarker::Mut | radix_hir::HirArgMarker::Own)
+            ) {
+                self.walk_place(checker, &arg.expr);
+            } else {
+                self.walk_expr(checker, &arg.expr);
+            }
         }
     }
 
@@ -3632,7 +3639,14 @@ impl ReductionBodyState {
         }
         self.walk_expr(checker, receiver);
         for arg in args {
-            self.walk_expr(checker, &arg.expr);
+            if matches!(
+                arg.marker,
+                Some(radix_hir::HirArgMarker::Mut | radix_hir::HirArgMarker::Own)
+            ) {
+                self.walk_place(checker, &arg.expr);
+            } else {
+                self.walk_expr(checker, &arg.expr);
+            }
         }
     }
 
