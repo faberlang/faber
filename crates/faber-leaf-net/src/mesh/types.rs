@@ -13,6 +13,7 @@ use crate::readiness::{
 use crate::ready_queue::ReadyToken;
 use crate::value::Reply;
 use faber_channel_wire::protocol::{DECODER_SHRINK_THRESHOLD, DEFAULT_TTL, Value};
+use faber_channel_wire::routing::{ExtendedLsaData, LsaData};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -49,6 +50,7 @@ pub(super) struct NodeConn {
     pub raw: MeshConn,
     pub role: NodeConnRole,
     pub lsa_endpoints: bool,
+    pub lsa_names: bool,
     pub buffered_read_token: Option<ReadyToken>,
     next_conv_id: u32,
     pub active_outbound: HashSet<u32>,
@@ -63,6 +65,7 @@ impl NodeConn {
             raw: MeshConn::new(id, stream),
             role,
             lsa_endpoints: false,
+            lsa_names: false,
             buffered_read_token: None,
             next_conv_id: 1,
             active_outbound: HashSet::new(),
@@ -96,7 +99,24 @@ pub(super) struct LsaEntry {
     pub neighbors: Vec<u16>,
     pub routes: Vec<String>,
     pub endpoints: Vec<String>,
+    pub names_record: Option<Vec<u8>>,
     pub raw_payload: Vec<u8>,
+}
+
+impl LsaEntry {
+    pub(super) fn to_extended_lsa(&self) -> ExtendedLsaData {
+        ExtendedLsaData {
+            base: LsaData {
+                origin: self.origin,
+                incarnation: self.incarnation,
+                seq: self.seq,
+                neighbors: self.neighbors.clone(),
+                routes: self.routes.clone(),
+                endpoints: self.endpoints.clone(),
+            },
+            names_record: self.names_record.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

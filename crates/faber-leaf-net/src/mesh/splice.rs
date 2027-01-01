@@ -98,7 +98,9 @@ impl NodeState {
                 peer_id,
                 handshake_done: true,
             };
-            c.lsa_endpoints = val.get_i64("lsa_endpoints") == Some(1);
+            let lsa_endpoints = val.get_i64("lsa_endpoints") == Some(1);
+            c.lsa_endpoints = lsa_endpoints;
+            c.lsa_names = lsa_endpoints && val.get_i64("lsa_names") == Some(1);
             c.init_parity(self.my_id, peer_id);
         }
         self.peer_to_conn.insert(peer_id, cid);
@@ -124,7 +126,9 @@ impl NodeState {
                 peer_id,
                 handshake_done: true,
             };
-            c.lsa_endpoints = val.get_i64("lsa_endpoints") == Some(1);
+            let lsa_endpoints = val.get_i64("lsa_endpoints") == Some(1);
+            c.lsa_endpoints = lsa_endpoints;
+            c.lsa_names = lsa_endpoints && val.get_i64("lsa_names") == Some(1);
         }
         self.peer_to_conn.insert(peer_id, cid);
         self.sync_retry_timer(std::time::Instant::now());

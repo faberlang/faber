@@ -214,6 +214,7 @@ impl NodeState {
                 neighbors: Vec::new(),
                 routes: local_routes_sorted.clone(),
                 endpoints: Vec::new(),
+                names_record: None,
                 raw_payload: init_raw,
             },
         );
@@ -335,6 +336,7 @@ impl NodeState {
         let payload = encode_value_vec(&Value::Map(vec![
             ("kind".to_owned(), Value::Str("mesh".to_owned())),
             ("lsa_endpoints".to_owned(), Value::Int(1)),
+            ("lsa_names".to_owned(), Value::Int(1)),
             ("node_id".to_owned(), Value::Int(i64::from(self.my_id))),
         ]));
         let frame = RawFrame {
