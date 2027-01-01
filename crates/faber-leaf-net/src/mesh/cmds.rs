@@ -9,7 +9,9 @@ use super::names::delivery::{
 use super::names::publish::NamePublishError;
 use super::names::resolve::ResolveError;
 use super::node::{NodeState, current_wall_ms};
-use super::ssh::{SshConfigureOutcome, SshDialProfile, SshPeerTarget, SshPolicyError};
+use super::ssh::{
+    SshConfigureOutcome, SshDialProfile, SshIngressError, SshPeerTarget, SshPolicyError,
+};
 use super::types::{
     BestRoute, CALL_TTL, ConnProvenance, DesiredPeer, LocalLoopbackStream, NodeCmd, NodeConnRole,
     OpenNamedError, OutboundCall, OutboundReplySink, OutboundStream, StreamTarget, push_node_event,
@@ -53,7 +55,17 @@ impl NodeState {
                 }
                 drop(tx.send(Ok(true)));
             }
+            NodeCmd::AcceptLinkSsh {
+                peer_id,
+                socket_path,
+                tx,
+            } => {
+                drop(tx.send(self.cmd_accept_link_ssh(peer_id, socket_path)));
+            }
             NodeCmd::DropLink { peer_id, tx } => {
+                let had_ingress = self
+                    .ssh_ingress
+                    .unregister_and_remove(peer_id, &mut self.reactor);
                 let had_ssh = self.ssh_policies.remove(peer_id).is_some();
                 let existed = self.desired_peers.remove(&peer_id).is_some()
                     | self.pending_dials.contains(&peer_id);
@@ -64,7 +76,7 @@ impl NodeState {
                 });
                 let dropped_ssh = self.drop_ssh_conns_for_peer(peer_id);
                 self.sync_retry_timer(std::time::Instant::now());
-                tx.send(existed || had_ssh || dropped_live || dropped_ssh)
+                tx.send(existed || had_ssh || had_ingress || dropped_live || dropped_ssh)
                     .ok();
             }
             NodeCmd::AddRoute { route, tx } => {
@@ -334,6 +346,7 @@ impl NodeState {
                 ]),
             );
         }
+        self.ssh_ingress.unregister_and_clear(&mut self.reactor);
         self.ssh_policies.clear();
         self.names.disable();
         self.sync_name_renew_timer();
@@ -693,6 +706,49 @@ impl NodeState {
         Ok(stream_id)
     }
 
+    fn cmd_accept_link_ssh(&mut self, peer_id: u16, socket_path: PathBuf) -> Result<bool, String> {
+        if peer_id == self.my_id {
+            return Err(SshPolicyError::SelfPeer.to_string());
+        }
+        let validated = SshPeerTarget::validate_ingress_socket_path(&socket_path)
+            .map_err(|err| err.to_string())?;
+        if let Some(existing) = self.ssh_policies.get(peer_id) {
+            if matches!(
+                &existing.target,
+                SshPeerTarget::Ingress { socket_path: p } if p == &validated
+            ) && self.ssh_ingress.has_peer(peer_id)
+            {
+                return Ok(false);
+            }
+            return Err(SshPolicyError::RoleConflict.to_string());
+        }
+        if self.ssh_ingress.is_raw_path_occupied(&validated) {
+            return Err(SshIngressError::PathAlreadyBound.to_string());
+        }
+
+        let prepared = self
+            .ssh_ingress
+            .prepare_bind(peer_id, &validated)
+            .map_err(|err| err.to_string())?;
+        let fd = prepared.as_raw_fd();
+        let token = prepared.token();
+        if self.reactor.add_read(fd, token).is_err() {
+            drop(prepared);
+            return Err("failed to register ssh ingress listener with reactor".to_owned());
+        }
+
+        let outcome = match self.configure_ssh_ingress(peer_id, validated) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.reactor.del_read(fd);
+                drop(prepared);
+                return Err(err.to_string());
+            }
+        };
+        self.ssh_ingress.commit(prepared, outcome.generation());
+        Ok(true)
+    }
+
     /// Pin `peer_id` to an outbound SSH dial profile, replacing any prior
     /// ordinary peer configuration atomically without leaving parallel plaintext
     /// dials or links active.
@@ -707,7 +763,6 @@ impl NodeState {
 
     /// Pin `peer_id` to an inbound peer-specific SSH ingress Unix socket,
     /// replacing any prior ordinary peer configuration atomically.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::mesh) fn configure_ssh_ingress(
         &mut self,
         peer_id: u16,
@@ -716,7 +771,6 @@ impl NodeState {
         self.configure_ssh_target(peer_id, SshPeerTarget::Ingress { socket_path })
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     fn configure_ssh_target(
         &mut self,
         peer_id: u16,
@@ -733,7 +787,6 @@ impl NodeState {
         Ok(outcome)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     fn retire_ordinary_peer_state(&mut self, peer_id: u16) {
         self.desired_peers.remove(&peer_id);
         let ordinary_pending: Vec<u64> = self

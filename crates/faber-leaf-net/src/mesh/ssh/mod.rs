@@ -5,9 +5,14 @@
 //! `/usr/bin/ssh` invocation targeting the `faber-mesh` subsystem over
 //! bidirectional stdin/stdout.
 
+mod ingress;
 mod policy;
 mod profile;
 
+pub use ingress::{
+    MAX_PENDING_SSH_INGRESS_PER_PEER, MAX_SSH_INGRESS_ACCEPTS_PER_TURN, SshIngressBinding,
+    SshIngressError, SshIngressTable,
+};
 pub use policy::{
     SshConfigureOutcome, SshLinkRole, SshPeerPolicy, SshPeerTarget, SshPolicyError, SshPolicyTable,
 };

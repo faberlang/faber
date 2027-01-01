@@ -19,12 +19,19 @@ use crate::value::Reply;
 use faber_channel_wire::protocol::{DECODER_SHRINK_THRESHOLD, DEFAULT_TTL, Value};
 use faber_channel_wire::routing::{ExtendedLsaData, LsaData};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 pub(super) const TOKEN_WAKE: u64 = 0;
 pub(super) const TOKEN_LISTENER: u64 = 1;
 pub(super) const FIRST_CONN_TOKEN: u64 = 2;
+pub(in crate::mesh) const SSH_INGRESS_TOKEN_BIT: u64 = 1u64 << 63;
+
+#[inline]
+pub(in crate::mesh) const fn is_ssh_ingress_token(token: u64) -> bool {
+    (token & SSH_INGRESS_TOKEN_BIT) != 0
+}
 pub(super) const CALL_TTL: u8 = DEFAULT_TTL;
 pub(super) const OUTBOUND_SHRINK_TARGET: usize = DECODER_SHRINK_THRESHOLD;
 pub(super) const STREAM_HIGH_WATER: usize = 1024 * 1024;
@@ -64,7 +71,6 @@ pub enum ConnProvenance {
         attempt_id: u64,
     },
     /// Inbound connection accepted on a peer-specific SSH ingress Unix socket.
-    #[cfg_attr(not(test), allow(dead_code))]
     SshIngress { peer_id: u16, generation: u64 },
 }
 
@@ -242,6 +248,11 @@ pub(super) enum NodeCmd {
         target: ResolvedEndpoint,
         tls: Option<TlsClientBundle>,
         headers: Vec<(String, String)>,
+        tx: mpsc::Sender<Result<bool, String>>,
+    },
+    AcceptLinkSsh {
+        peer_id: u16,
+        socket_path: PathBuf,
         tx: mpsc::Sender<Result<bool, String>>,
     },
     DropLink {
@@ -627,6 +638,28 @@ impl NodeHandle {
 
     pub(super) fn send_cmd(&self, cmd: NodeCmd) -> bool {
         self.cmd_sender.send(cmd).is_accepted()
+    }
+
+    /// Bind and authorize a peer-specific SSH ingress Unix socket for `peer_id`.
+    ///
+    /// Returns `Ok(true)` when newly bound, `Ok(false)` on an idempotent repeat
+    /// for the same `peer_id` and `socket_path`, or `Err(...)` on validation,
+    /// permission, occupancy, or policy conflict failures.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn accept_link_ssh(
+        &self,
+        peer_id: u16,
+        socket_path: PathBuf,
+    ) -> Result<bool, String> {
+        let (tx, rx) = mpsc::channel();
+        if !self.send_cmd(NodeCmd::AcceptLinkSsh {
+            peer_id,
+            socket_path,
+            tx,
+        }) {
+            return Err("mesh node stopped".to_owned());
+        }
+        rx.recv().map_err(|_| "mesh node stopped".to_owned())?
     }
 
     #[allow(dead_code)]
