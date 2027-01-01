@@ -2,7 +2,7 @@
 //! and command dispatch for `faber:mesh/*`.
 
 use super::node::{InboundLimits, spawn_node_instance_with_options};
-use super::types::{MeshReadinessFilter, NodeCmd, NodeHandle};
+use super::types::{MeshReadinessFilter, MeshWait, NodeCmd, NodeHandle};
 use crate::channel::codec::{
     arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
 };
@@ -92,6 +92,22 @@ fn lookup_node(route: &'static str, handle_id: i64) -> Result<Arc<NodeHandle>, L
     guard.nodes.get(&handle_id).cloned().ok_or_else(|| {
         LeafError::unavailable(route, format!("unknown mesh node handle {handle_id}"))
     })
+}
+
+pub(super) fn bind_wait(
+    handle_id: i64,
+    filter: MeshReadinessFilter,
+) -> Result<MeshWait, LeafError> {
+    let guard = registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let node = guard.nodes.get(&handle_id).ok_or_else(|| {
+        LeafError::unavailable(
+            "mesh:next_events",
+            format!("unknown mesh node handle {handle_id}"),
+        )
+    })?;
+    Ok(MeshWait::new(node, filter))
 }
 
 #[cfg(test)]
@@ -757,7 +773,7 @@ fn serve_next_events(args: &[Arg]) -> Result<Reply, LeafError> {
         Some(_) => return Err(LeafError::invalid_argument(R, "server_only must be bool")),
     };
     let node = lookup_node(R, handle_id)?;
-    let evs = node.next_events_filtered(timeout_ms, max_batch, server_only);
+    let evs = node.next_events_filtered_result(timeout_ms, max_batch, server_only)?;
     Ok(Reply::List(evs.into_iter().map(value_to_reply).collect()))
 }
 
