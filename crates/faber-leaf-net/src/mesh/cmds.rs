@@ -2,10 +2,15 @@
 //! `Reply`, `ReplyError`, `Routes`, `Stats`, `Stop`) for `NodeState`.
 
 use super::names::auth::NameTrustConfig;
+use super::names::delivery::{
+    DeliveryError, internal_delivery_route, is_reserved_internal_delivery_route,
+    validate_named_open_parts, wrap_named_open,
+};
 use super::names::publish::NamePublishError;
 use super::node::{NodeState, current_wall_ms};
 use super::types::{
-    BestRoute, CALL_TTL, DesiredPeer, NodeCmd, OutboundCall, OutboundReplySink, push_node_event,
+    BestRoute, CALL_TTL, DesiredPeer, LocalLoopbackStream, NodeCmd, OutboundCall,
+    OutboundReplySink, OutboundStream, StreamTarget, push_node_event,
     push_shutdown_and_close_events,
 };
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
@@ -50,6 +55,10 @@ impl NodeState {
                 tx.send(existed || dropped).ok();
             }
             NodeCmd::AddRoute { route, tx } => {
+                if is_reserved_internal_delivery_route(&route) {
+                    tx.send(false).ok();
+                    return;
+                }
                 let sig = fnv1a_64(&route);
                 let inserted = self.local_routes.insert(route.clone(), sig).is_none();
                 if inserted {
@@ -71,6 +80,10 @@ impl NodeState {
                 tx.send(inserted).ok();
             }
             NodeCmd::RemoveRoute { route, tx } => {
+                if is_reserved_internal_delivery_route(&route) {
+                    tx.send(false).ok();
+                    return;
+                }
                 let removed = self.local_routes.remove(&route).is_some();
                 if removed {
                     if let Ok(pos) = self.local_routes_sorted.binary_search(&route) {
@@ -88,15 +101,31 @@ impl NodeState {
                 req_id,
                 route,
                 payload,
-            } => self.cmd_call(OutboundReplySink::Event { req_id }, route, payload),
+            } => {
+                if is_reserved_internal_delivery_route(&route) {
+                    self.deliver_outbound_err(OutboundReplySink::Event { req_id }, 0, "no_route");
+                } else {
+                    self.cmd_call(OutboundReplySink::Event { req_id }, route, payload);
+                }
+            }
             NodeCmd::CancelCall { req_id, tx } => {
                 let cancelled = self.cancel_call(req_id);
                 tx.send(cancelled).ok();
             }
             NodeCmd::CallSync { route, payload, tx } => {
-                self.cmd_call(OutboundReplySink::Sync { tx }, route, payload);
+                if is_reserved_internal_delivery_route(&route) {
+                    self.deliver_outbound_err(OutboundReplySink::Sync { tx }, 0, "no_route");
+                } else {
+                    self.cmd_call(OutboundReplySink::Sync { tx }, route, payload);
+                }
             }
-            NodeCmd::Open { route, payload, tx } => self.cmd_open(route, payload, &tx),
+            NodeCmd::Open { route, payload, tx } => {
+                if is_reserved_internal_delivery_route(&route) {
+                    drop(tx.send(Err("no_route".to_owned())));
+                } else {
+                    self.cmd_open(route, payload, &tx);
+                }
+            }
             NodeCmd::Send {
                 stream_id,
                 payload,
@@ -147,6 +176,7 @@ impl NodeState {
                 let changed = self.names.disable();
                 if changed {
                     self.mark_my_lsa_dirty();
+                    self.recompute_ls_routes();
                     self.sync_name_renew_timer();
                 }
                 tx.send(changed).ok();
@@ -175,11 +205,29 @@ impl NodeState {
         config: NameTrustConfig,
         now_wall_ms: u64,
     ) -> Result<(), NamePublishError> {
+        let internal_route = internal_delivery_route(self.my_id, self.my_incarnation);
+        if self
+            .local_routes
+            .keys()
+            .any(|route| is_reserved_internal_delivery_route(route))
+            || self
+                .best_routes
+                .get(&internal_route)
+                .is_some_and(|best| best.origin != self.my_id)
+            || self.lsdb.iter().any(|(&origin, entry)| {
+                origin != self.my_id && entry.routes.iter().any(|route| route == &internal_route)
+            })
+        {
+            return Err(NamePublishError::InvalidConfig(
+                "internal delivery destination collision",
+            ));
+        }
+        let was_enabled = self.names.is_enabled();
         let needs_lsa = self.names.configure(self.my_id, config)?;
-        if needs_lsa {
+        if !was_enabled || needs_lsa {
             self.mark_my_lsa_dirty();
         }
-        self.reconcile_names_at(now_wall_ms);
+        self.recompute_ls_routes_at(now_wall_ms);
         self.sync_name_renew_timer();
         Ok(())
     }
@@ -320,6 +368,73 @@ impl NodeState {
         }
     }
 
+    fn enqueue_local_loopback_call(
+        &mut self,
+        sink: OutboundReplySink,
+        route: String,
+        payload: Value,
+    ) {
+        let in_id = self.next_in_id;
+        self.next_in_id = self.next_in_id.saturating_add(1);
+        self.stats.local_served = self.stats.local_served.saturating_add(1);
+        self.local_loopback.insert(in_id, sink);
+        push_node_event(
+            &self.events,
+            Value::Map(vec![
+                ("kind".to_owned(), Value::Str("request".to_owned())),
+                ("in_id".to_owned(), Value::Int(in_id)),
+                ("route".to_owned(), Value::Str(route)),
+                ("hops".to_owned(), Value::Int(0)),
+                ("single_reply".to_owned(), Value::Bool(true)),
+                ("payload".to_owned(), payload),
+            ]),
+        );
+    }
+
+    fn send_outbound_open_call(
+        &mut self,
+        sink: OutboundReplySink,
+        next_peer: u16,
+        route: String,
+        payload: &Value,
+    ) {
+        let Some(&cid) = self.peer_to_conn.get(&next_peer) else {
+            self.deliver_outbound_err(sink, 0, "no_route");
+            return;
+        };
+        let Some(conv_id) = self
+            .conns
+            .get_mut(&cid)
+            .map(|c| c.alloc_conv(self.my_id, next_peer))
+        else {
+            self.deliver_outbound_err(sink, 0, "no_route");
+            return;
+        };
+        self.outbound_calls.insert(
+            (cid, conv_id),
+            OutboundCall {
+                sink,
+                item: None,
+                hops: 0,
+            },
+        );
+        if let Some(c) = self.conns.get_mut(&cid) {
+            c.active_outbound.insert(conv_id);
+        }
+        let frame = RawFrame {
+            kind: FrameKind::Open,
+            flags: FLAG_END_STREAM,
+            ttl: CALL_TTL,
+            hops: 1,
+            conv_id,
+            seq: 0,
+            deadline_ms: 0,
+            route,
+            payload: encode_value_vec(payload),
+        };
+        self.send_frame_to_cid(cid, &frame);
+    }
+
     fn cmd_call(&mut self, sink: OutboundReplySink, route: String, payload: Value) {
         if !self.best_routes.contains_key(&route) && self.ls_dirty {
             self.flush_ls_updates(true);
@@ -331,61 +446,184 @@ impl NodeState {
             return;
         };
         match best.next_hop {
-            None => {
-                let in_id = self.next_in_id;
-                self.next_in_id = self.next_in_id.saturating_add(1);
-                self.stats.local_served = self.stats.local_served.saturating_add(1);
-                self.local_loopback.insert(in_id, sink);
-                push_node_event(
-                    &self.events,
-                    Value::Map(vec![
-                        ("kind".to_owned(), Value::Str("request".to_owned())),
-                        ("in_id".to_owned(), Value::Int(in_id)),
-                        ("route".to_owned(), Value::Str(route)),
-                        ("hops".to_owned(), Value::Int(0)),
-                        ("single_reply".to_owned(), Value::Bool(true)),
-                        ("payload".to_owned(), payload),
-                    ]),
-                );
-            }
-            Some(next_peer) => {
-                let Some(&cid) = self.peer_to_conn.get(&next_peer) else {
-                    self.deliver_outbound_err(sink, 0, "no_route");
-                    return;
-                };
-                let Some(conv_id) = self
-                    .conns
-                    .get_mut(&cid)
-                    .map(|c| c.alloc_conv(self.my_id, next_peer))
-                else {
-                    self.deliver_outbound_err(sink, 0, "no_route");
-                    return;
-                };
-                self.outbound_calls.insert(
-                    (cid, conv_id),
-                    OutboundCall {
-                        sink,
-                        item: None,
-                        hops: 0,
-                    },
-                );
-                if let Some(c) = self.conns.get_mut(&cid) {
-                    c.active_outbound.insert(conv_id);
-                }
-                let frame = RawFrame {
-                    kind: FrameKind::Open,
-                    flags: FLAG_END_STREAM,
-                    ttl: CALL_TTL,
-                    hops: 1,
-                    conv_id,
-                    seq: 0,
-                    deadline_ms: 0,
-                    route,
-                    payload: encode_value_vec(&payload),
-                };
-                self.send_frame_to_cid(cid, &frame);
-            }
+            None => self.enqueue_local_loopback_call(sink, route, payload),
+            Some(next_peer) => self.send_outbound_open_call(sink, next_peer, route, &payload),
         }
+    }
+
+    /// Deliver a single-reply opening call directly to one resolved `(target_origin, target_incarnation)`.
+    ///
+    /// Local loopback validates local naming enablement, matching incarnation,
+    /// operation syntax/nesting, and local operation registration without ever
+    /// forwarding elsewhere. Remote delivery wraps `(operation, payload)` into a
+    /// version-1 opening envelope and sends a normal `FrameKind::Open` frame to
+    /// `@faber/mesh-node-<target_origin>:i<target_incarnation>`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(in crate::mesh) fn deliver_named_call(
+        &mut self,
+        sink: OutboundReplySink,
+        target_origin: u16,
+        target_incarnation: u64,
+        operation: String,
+        payload: Value,
+    ) {
+        if !self.names.is_enabled() {
+            self.deliver_outbound_err(sink, 0, DeliveryError::NamingDisabled.as_error_str());
+            return;
+        }
+        if let Err(err) = validate_named_open_parts(&operation, &payload) {
+            self.deliver_outbound_err(sink, 0, err.as_error_str());
+            return;
+        }
+        if target_origin == self.my_id {
+            if target_incarnation != self.my_incarnation {
+                self.deliver_outbound_err(sink, 0, DeliveryError::StaleIncarnation.as_error_str());
+                return;
+            }
+            if !self.local_routes.contains_key(&operation) {
+                self.deliver_outbound_err(
+                    sink,
+                    0,
+                    DeliveryError::MissingLocalOperation.as_error_str(),
+                );
+                return;
+            }
+            self.enqueue_local_loopback_call(sink, operation, payload);
+            return;
+        }
+
+        let wrapped = match wrap_named_open(target_origin, target_incarnation, &operation, payload)
+        {
+            Ok(val) => val,
+            Err(err) => {
+                self.deliver_outbound_err(sink, 0, err.as_error_str());
+                return;
+            }
+        };
+        let dest_route = internal_delivery_route(target_origin, target_incarnation);
+        if !self.best_routes.contains_key(&dest_route) && self.ls_dirty {
+            self.flush_ls_updates(true);
+        } else {
+            self.flush_ls_updates(false);
+        }
+        let Some(best) = self.best_routes.get(&dest_route).cloned() else {
+            self.deliver_outbound_err(sink, 0, DeliveryError::NoRoute.as_error_str());
+            return;
+        };
+        let Some(next_peer) = best.next_hop.filter(|_| best.origin == target_origin) else {
+            self.deliver_outbound_err(sink, 0, DeliveryError::NoRoute.as_error_str());
+            return;
+        };
+        self.send_outbound_open_call(sink, next_peer, dest_route, &wrapped);
+    }
+
+    /// Open a bidirectional stream directly to one resolved `(target_origin, target_incarnation)`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(in crate::mesh) fn open_named_stream(
+        &mut self,
+        target_origin: u16,
+        target_incarnation: u64,
+        operation: String,
+        payload: Value,
+    ) -> Result<i64, String> {
+        if !self.names.is_enabled() {
+            return Err(DeliveryError::NamingDisabled.as_error_str().to_owned());
+        }
+        if let Err(err) = validate_named_open_parts(&operation, &payload) {
+            return Err(err.as_error_str().to_owned());
+        }
+        if target_origin == self.my_id {
+            if target_incarnation != self.my_incarnation {
+                return Err(DeliveryError::StaleIncarnation.as_error_str().to_owned());
+            }
+            if !self.local_routes.contains_key(&operation) {
+                return Err(DeliveryError::MissingLocalOperation
+                    .as_error_str()
+                    .to_owned());
+            }
+            let stream_id = self.next_stream_id;
+            self.next_stream_id = self.next_stream_id.saturating_add(1);
+            let in_id = self.next_in_id;
+            self.next_in_id = self.next_in_id.saturating_add(1);
+            self.stats.local_served = self.stats.local_served.saturating_add(1);
+            self.stream_to_target
+                .insert(stream_id, StreamTarget::Local { in_id });
+            self.local_loopback_streams.insert(
+                in_id,
+                LocalLoopbackStream {
+                    stream_id,
+                    send_seq: 0,
+                    item_seq: 0,
+                    send_finished: false,
+                },
+            );
+            push_node_event(
+                &self.events,
+                Value::Map(vec![
+                    ("kind".to_owned(), Value::Str("request".to_owned())),
+                    ("in_id".to_owned(), Value::Int(in_id)),
+                    ("route".to_owned(), Value::Str(operation)),
+                    ("hops".to_owned(), Value::Int(0)),
+                    ("single_reply".to_owned(), Value::Bool(false)),
+                    ("payload".to_owned(), payload),
+                ]),
+            );
+            return Ok(stream_id);
+        }
+
+        let wrapped = wrap_named_open(target_origin, target_incarnation, &operation, payload)
+            .map_err(|err| err.as_error_str().to_owned())?;
+        let dest_route = internal_delivery_route(target_origin, target_incarnation);
+        if !self.best_routes.contains_key(&dest_route) && self.ls_dirty {
+            self.flush_ls_updates(true);
+        } else {
+            self.flush_ls_updates(false);
+        }
+        let Some(best) = self.best_routes.get(&dest_route).cloned() else {
+            return Err(DeliveryError::NoRoute.as_error_str().to_owned());
+        };
+        let Some(next_peer) = best.next_hop.filter(|_| best.origin == target_origin) else {
+            return Err(DeliveryError::NoRoute.as_error_str().to_owned());
+        };
+        let Some(&cid) = self.peer_to_conn.get(&next_peer) else {
+            return Err(DeliveryError::NoRoute.as_error_str().to_owned());
+        };
+        let Some(conv_id) = self
+            .conns
+            .get_mut(&cid)
+            .map(|c| c.alloc_conv(self.my_id, next_peer))
+        else {
+            return Err(DeliveryError::NoRoute.as_error_str().to_owned());
+        };
+        let stream_id = self.next_stream_id;
+        self.next_stream_id = self.next_stream_id.saturating_add(1);
+        self.outbound_streams.insert(
+            (cid, conv_id),
+            OutboundStream {
+                stream_id,
+                send_seq: 0,
+                unacked_bytes: 0,
+                send_finished: false,
+            },
+        );
+        self.stream_to_target
+            .insert(stream_id, StreamTarget::Remote { cid, conv_id });
+        if let Some(c) = self.conns.get_mut(&cid) {
+            c.active_outbound_streams.insert(conv_id);
+        }
+        let frame = RawFrame {
+            kind: FrameKind::Open,
+            flags: 0,
+            ttl: CALL_TTL,
+            hops: 1,
+            conv_id,
+            seq: 0,
+            deadline_ms: 0,
+            route: dest_route,
+            payload: encode_value_vec(&wrapped),
+        };
+        self.send_frame_to_cid(cid, &frame);
+        Ok(stream_id)
     }
 
     // Ok(()) confirms only local acceptance into the reactor queue/outbound buffer,

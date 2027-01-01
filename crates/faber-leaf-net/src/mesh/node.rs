@@ -1,5 +1,6 @@
 //! Mesh node initialization, reactor event loop, connection teardown, and thread spawn.
 
+use super::names::delivery::{internal_delivery_route, is_reserved_internal_delivery_route};
 use super::names::publish::LocalNameState;
 use super::types::{
     BestRoute, CALL_TTL, DesiredPeer, FIRST_CONN_TOKEN, InboundReq, LocalLoopbackStream, LsaEntry,
@@ -176,6 +177,14 @@ impl NodeState {
         opts: NodeBindOptions,
         events: Arc<(Mutex<NodeEventQueue>, Condvar)>,
     ) -> io::Result<Self> {
+        for route in &local_routes_list {
+            if is_reserved_internal_delivery_route(route) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "reserved internal delivery route cannot be registered",
+                ));
+            }
+        }
         let mut listener = TransportListener::bind(target, opts.tls_server, opts.ws_headers)?;
         let mut reactor = match Reactor::new() {
             Ok(r) => r,
@@ -285,6 +294,12 @@ impl NodeState {
             name_renew_scheduled_at: None,
             stopping: false,
         })
+    }
+
+    pub(super) fn local_internal_delivery_route(&self) -> Option<String> {
+        self.names
+            .is_enabled()
+            .then(|| internal_delivery_route(self.my_id, self.my_incarnation))
     }
 
     pub(super) fn register_conn(&mut self, mut conn: NodeConn) -> u64 {

@@ -323,7 +323,10 @@ mod node_tests {
         assert_eq!(cmd_configure(&mut state, cfg_10), Ok(()));
         assert!(state.names.is_enabled());
         assert!(!state.names.is_active());
-        assert_no_name_renew_timer(&mut state);
+        assert!(!state.name_renew_timer_armed);
+        assert!(state.name_renew_scheduled_at.is_none());
+        assert!(state.names.renewal_due().is_none());
+        assert!(state.lsa_timer_armed);
 
         // Originating an LSA before `set` produces no names_record and arms no renewal timer.
         let t0 = Instant::now();
@@ -783,8 +786,13 @@ mod node_tests {
         state.originate_my_lsa_at(None, t1, wall1);
         state.recompute_ls_routes_at(wall1);
 
+        let expected_internal =
+            crate::mesh::names::delivery::internal_delivery_route(10, state.my_incarnation);
         let entry = state.lsdb.get(&10).unwrap();
-        assert_eq!(entry.routes, vec!["core.route".to_owned()]);
+        assert_eq!(
+            entry.routes,
+            vec![expected_internal, "core.route".to_owned()]
+        );
         assert!(entry.names_record.is_none());
         assert!(state.best_routes.contains_key("core.route"));
         let err_tag = state.names.last_seal_error().unwrap();
