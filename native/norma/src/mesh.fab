@@ -23,6 +23,17 @@ class TlsConfig {
     mut list<string> pinned_peers = empty
 }
 
+# Local SSH dial credentials for `add_link_ssh`.
+# Carries local filesystem paths only (`identity_file`, `known_hosts_file`);
+# never accepts command strings or inline private keys.
+@ public
+class SshConfig {
+    mut string user = ""
+    mut string identity_file = ""
+    mut string known_hosts_file = ""
+    mut signed connect_timeout_secs = 10
+}
+
 # One event drained from `next_events`.
 # Server kinds: `"request"`, `"inbound_send"`, `"inbound_done"`, `"inbound_cancel"`, `"shutdown"`.
 # Client kinds: `"reply"`, `"item"`, `"done"`, `"error"`.
@@ -120,6 +131,24 @@ class Node {
 
     fn add_link_wss(signed peer_id, string endpoint, TlsConfig tls, map<string, string> headers) → bool ⇥ fault.IoFault {
         return add_link(self.handle, peer_id, endpoint, tls, headers)
+    }
+
+    # Configure an outbound SSH peer link using local `SshConfig` filesystem paths
+    # (credentials remain local and are never transmitted over the mesh).
+    # Returning `true` confirms local configuration acceptance (and `false` confirms
+    # an identical repeat), not completed SSH authentication or remote reachability.
+    # Use `drop_link(peer_id)` to retire the SSH link and clear the SSH peer pin.
+    fn add_link_ssh(signed peer_id, string endpoint, SshConfig config) → bool ⇥ fault.IoFault {
+        return call 'faber:mesh/add_link_ssh' ([self.handle ↦ value, peer_id ↦ value, endpoint ↦ value, ssh_to_value(config)]) ↦ bool
+    }
+
+    # Configure a private `0700` local Unix ingress socket to accept an SSH peer link
+    # (local authorization and credentials stay local and are never transmitted over the mesh).
+    # Returning `true` confirms local configuration acceptance (and `false` confirms
+    # an identical repeat), not completed SSH authentication or remote reachability.
+    # Use `drop_link(peer_id)` to retire the ingress and clear the SSH peer pin.
+    fn accept_link_ssh(signed peer_id, string socket_path) → bool ⇥ fault.IoFault {
+        return call 'faber:mesh/accept_link_ssh' ([self.handle ↦ value, peer_id ↦ value, socket_path ↦ value]) ↦ bool
     }
 
     fn drop_link(signed peer_id) → bool {
@@ -427,6 +456,16 @@ fn tls_to_value(TlsConfig ∪ none tls) → value {
     return doc ↦ value
 }
 
+@ internal
+fn ssh_to_value(SshConfig ssh) → value {
+    mut map<string, value> doc ← empty
+    doc["user"] ↤ ssh.user
+    doc["identity_file"] ↤ ssh.identity_file
+    doc["known_hosts_file"] ↤ ssh.known_hosts_file
+    doc["connect_timeout_secs"] ↤ ssh.connect_timeout_secs
+    return doc ↦ value
+}
+
 fn headers_to_value(map<string, string> headers) → value {
     if headers.is_empty() then return null ↦ value
 
@@ -628,9 +667,13 @@ import from "./crypto" let crypto
 
 import from "./fault" let fault
 
+import from "./fs" let fs
+
 import from "./mesh" let mesh
 
 import from "./random" let random
+
+import from "./value" let value
 
 fn nonzero_key_32() → list<b8> {
     for exclusive 16 {
@@ -959,5 +1002,165 @@ describe "mesh machine names" {
 
     test "open_named_stream handles disabled naming, validation, missing local op, and local loopback" {
         assert check_open_named_stream_loopback()
+    }
+}
+
+fn fault_path(fault.IoFault err) → string {
+    match err {
+        case fault.Permission let p then return p
+        case fault.InvalidArgument let p then return p
+        case fault.NotFound let p then return p
+        case fault.AlreadyExists let p then return p
+        case fault.Unavailable let p then return p
+        default then return ""
+    }
+}
+
+fn fault_has_secret(fault.IoFault err) → bool {
+    let string p ← fault_path(err)
+    let string msg ← "§"(err)
+    let list<string> secrets ← ["secret-host.example", "secret_op", "/srv/mesh-op/secret_id", "/srv/mesh-op/secret_kh"]
+
+    for from secrets let secret {
+        if p.contains(secret) or msg.contains(secret) then return true
+    }
+
+    return false
+}
+
+fn sample_ssh_config(signed timeout_secs coalesce 10) → mesh.SshConfig {
+    return mesh.SshConfig { user ← "secret_op", identity_file ← "/srv/mesh-op/secret_id", known_hosts_file ← "/srv/mesh-op/secret_kh", connect_timeout_secs ← timeout_secs }
+}
+
+fn expect_add_link_ssh_err(mesh.Node node, signed peer_id, string endpoint, mesh.SshConfig cfg, string want_kind) → bool {
+    do {
+        let bool ? ← node.add_link_ssh(peer_id, endpoint, cfg)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ want_kind and ¬ fault_has_secret(err)
+    }
+}
+
+fn expect_accept_link_ssh_err(mesh.Node node, signed peer_id, string socket_path, string want_kind) → bool {
+    do {
+        let bool ? ← node.accept_link_ssh(peer_id, socket_path)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ want_kind and ¬ fault_has_secret(err)
+    }
+}
+
+fn check_ssh_config_encoding(mesh.SshConfig cfg, signed want_timeout) → bool {
+    let value encoded ← mesh.ssh_to_value(cfg)
+    let string user ↤ (value.get(encoded, "user")) ⊥ ""
+    let string id_file ↤ (value.get(encoded, "identity_file")) ⊥ ""
+    let string kh_file ↤ (value.get(encoded, "known_hosts_file")) ⊥ ""
+    let signed timeout ↤ (value.get(encoded, "connect_timeout_secs")) ⊥ -1
+    return user ≡ cfg.user and id_file ≡ cfg.identity_file and kh_file ≡ cfg.known_hosts_file and timeout ≡ want_timeout
+}
+
+fn check_invalid_add_link_ssh_paths(mesh.Node node, string endpoint) → bool {
+    if ¬ expect_add_link_ssh_err(node, 2, endpoint, mesh.SshConfig { user ← "", identity_file ← "/srv/mesh-op/secret_id", known_hosts_file ← "/srv/mesh-op/secret_kh" }, "InvalidArgument") then return false
+
+    if ¬ expect_add_link_ssh_err(node, 2, endpoint, mesh.SshConfig { user ← "secret_op", identity_file ← "relative/secret_id", known_hosts_file ← "/srv/mesh-op/secret_kh" }, "InvalidArgument") then return false
+
+    if ¬ expect_add_link_ssh_err(node, 2, endpoint, mesh.SshConfig { user ← "secret_op", identity_file ← "/srv/mesh-op/../secret_id", known_hosts_file ← "/srv/mesh-op/secret_kh" }, "InvalidArgument") then return false
+
+    if ¬ expect_add_link_ssh_err(node, 2, endpoint, mesh.SshConfig { user ← "secret_op", identity_file ← "/srv/mesh-op/secret_id", known_hosts_file ← "relative/secret_kh" }, "InvalidArgument") then return false
+
+    if ¬ expect_add_link_ssh_err(node, 2, endpoint, sample_ssh_config(0), "InvalidArgument") then return false
+
+    return expect_add_link_ssh_err(node, 2, endpoint, sample_ssh_config(61), "InvalidArgument")
+}
+
+fn check_invalid_add_link_ssh(mesh.Node node) → bool {
+    let mesh.SshConfig cfg ← sample_ssh_config()
+    let string ep ← "ssh://secret-host.example:22"
+
+    if ¬ expect_add_link_ssh_err(node, 2, "tcp://127.0.0.1:22", cfg, "InvalidArgument") then return false
+
+    if ¬ expect_add_link_ssh_err(node, 2, "ssh://secret_op@secret-host.example:22", cfg, "InvalidArgument") then return false
+
+    if ¬ expect_add_link_ssh_err(node, 2, "SSH://secret-host.example:22", cfg, "InvalidArgument") then return false
+
+    if ¬ expect_add_link_ssh_err(node, -1, ep, cfg, "InvalidArgument") then return false
+
+    if ¬ expect_add_link_ssh_err(node, 65536, ep, cfg, "InvalidArgument") then return false
+
+    if ¬ expect_add_link_ssh_err(node, 1, ep, cfg, "InvalidArgument") then return false
+
+    return check_invalid_add_link_ssh_paths(node, ep)
+}
+
+fn check_accept_link_ssh(mesh.Node node, string dir) → bool {
+    do {
+        fs.set_mode(dir, 448)
+        let string open_dir ← fs.join([dir, "open"])
+        fs.create_dir(open_dir)
+        fs.set_mode(open_dir, 493)
+        let string unsafe_sock ← fs.join([open_dir, "p2.sock"])
+
+        if ¬ expect_accept_link_ssh_err(node, 2, "relative.sock", "InvalidArgument") then return false
+
+        if ¬ expect_accept_link_ssh_err(node, 2, unsafe_sock, "Permission") then return false
+
+        let string ingress_sock ← fs.join([dir, "p2.sock"])
+
+        if ¬ expect_accept_link_ssh_err(node, 1, ingress_sock, "InvalidArgument") then return false
+
+        if ¬ node.accept_link_ssh(2, ingress_sock) then return false
+
+        if node.accept_link_ssh(2, ingress_sock) then return false
+
+        if ¬ node.drop_link(2) or node.drop_link(2) then return false
+
+        return true
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+fn check_ssh_link_setup_lifecycle() → bool {
+    mut string dir ← ""
+
+    do {
+        dir ← fs.create_temp_dir("/tmp", "fmesh-ssh-")
+        let mesh.Node node ← mesh.start_node(1, "tcp://127.0.0.1:0")
+        let bool invalid_ok ← check_invalid_add_link_ssh(node)
+        let bool accept_ok ← check_accept_link_ssh(node, dir)
+        let bool stopped ← node.stop()
+        let bool closed_add_ok ← expect_add_link_ssh_err(node, 2, "ssh://peer.example:22", sample_ssh_config(), "Other")
+        let bool closed_accept_ok ← expect_accept_link_ssh_err(node, 2, fs.join([dir, "closed.sock"]), "Other")
+        let void ? ← fs.remove_tree(dir) ⊥ pass
+        return invalid_ok and accept_ok and stopped and closed_add_ok and closed_accept_ok
+    }
+    catch err {
+        let _ ? ← err
+
+        if ¬ dir.is_empty() {
+            let void ? ← fs.remove_tree(dir) ⊥ pass
+        }
+
+        return false
+    }
+}
+
+describe "mesh ssh config and validation" {
+    test "defaults SshConfig and encodes all four ssh_to_value keys" {
+        let mesh.SshConfig def ← mesh.SshConfig {}
+        assert def.user ≡ ""
+        assert def.identity_file ≡ ""
+        assert def.known_hosts_file ≡ ""
+        assert def.connect_timeout_secs ≡ 10
+        assert check_ssh_config_encoding(sample_ssh_config(), 10)
+        assert check_ssh_config_encoding(sample_ssh_config(25), 25)
+    }
+
+    test "validates add_link_ssh, accept_link_ssh, drop_link, and closed handle offline without secret leakage" {
+        assert check_ssh_link_setup_lifecycle()
     }
 }
