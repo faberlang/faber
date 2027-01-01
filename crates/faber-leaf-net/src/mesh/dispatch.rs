@@ -5,7 +5,7 @@ use super::names::auth::NameTrustConfig;
 use super::names::publish::NamePublishError;
 use super::names::resolve::ResolveError;
 use super::node::{InboundLimits, spawn_node_instance_with_options};
-use super::types::{MeshReadinessFilter, MeshWait, NodeCmd, NodeHandle};
+use super::types::{MeshReadinessFilter, MeshWait, NodeCmd, NodeHandle, OpenNamedError};
 use crate::channel::codec::{
     arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
 };
@@ -317,6 +317,7 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "mesh:call_named" => serve_call_named(&args),
         "mesh:cancel_call" => serve_cancel_call(&args),
         "mesh:open" => serve_open(&args),
+        "mesh:open_named" => serve_open_named(&args),
         "mesh:send" => serve_send(&args),
         "mesh:finish_send" => serve_finish_send(&args),
         "mesh:close" => serve_close(&args),
@@ -664,6 +665,61 @@ fn serve_open(args: &[Arg]) -> Result<Reply, LeafError> {
     match rx.recv() {
         Ok(Ok(stream_id)) => Ok(Reply::Int(stream_id)),
         Ok(Err(msg)) => Err(transport_call_error(R, &target_route, msg)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
+}
+
+fn map_open_named_error(
+    route: &'static str,
+    name: &str,
+    operation: &str,
+    err: OpenNamedError,
+) -> LeafError {
+    match err {
+        OpenNamedError::Resolve(resolve_err) => {
+            let (kind, msg) = match &resolve_err {
+                ResolveError::Denied => (LeafErrorKind::Permission, "naming_disabled"),
+                ResolveError::Invalid(_) => (LeafErrorKind::InvalidArgument, "invalid_name"),
+                ResolveError::Missing => (LeafErrorKind::NotFound, "name_not_found"),
+                ResolveError::Ambiguous(_) => (LeafErrorKind::AlreadyExists, "name_ambiguous"),
+            };
+            LeafError::with_kind_and_path(kind, route, name, msg)
+        }
+        OpenNamedError::Delivery(msg) => {
+            let kind = match msg.as_str() {
+                "naming_disabled" => LeafErrorKind::Permission,
+                "malformed_named_open" | "nested_named_open" | "wrong_node_id" => {
+                    LeafErrorKind::InvalidArgument
+                }
+                "stale_incarnation" | "missing_local_operation" | "no_route" => {
+                    LeafErrorKind::NotFound
+                }
+                _ => LeafErrorKind::Io,
+            };
+            LeafError::with_kind_and_path(kind, route, operation, msg)
+        }
+    }
+}
+
+fn serve_open_named(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:open_named";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let name = arg_str(R, args, 1, "name")?.to_owned();
+    let operation = arg_str(R, args, 2, "operation")?.to_owned();
+    let payload = args.get(3).map_or(Value::Nil, arg_to_value);
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::OpenNamed {
+        name: name.clone(),
+        route: operation.clone(),
+        payload,
+        tx,
+    }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(stream_id)) => Ok(Reply::Int(stream_id)),
+        Ok(Err(err)) => Err(map_open_named_error(R, &name, &operation, err)),
         Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
     }
 }

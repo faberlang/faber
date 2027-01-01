@@ -231,6 +231,11 @@ pub(super) struct NodeStats {
     pub local_served: u64,
 }
 
+pub(super) enum OpenNamedError {
+    Resolve(ResolveError),
+    Delivery(String),
+}
+
 pub(super) enum NodeCmd {
     AddLink {
         peer_id: u16,
@@ -275,6 +280,12 @@ pub(super) enum NodeCmd {
         route: String,
         payload: Value,
         tx: mpsc::Sender<Result<i64, String>>,
+    },
+    OpenNamed {
+        name: String,
+        route: String,
+        payload: Value,
+        tx: mpsc::Sender<Result<i64, OpenNamedError>>,
     },
     Send {
         stream_id: i64,

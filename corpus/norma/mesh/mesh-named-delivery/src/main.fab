@@ -381,21 +381,446 @@ fn check_path_change(mesh.Node na, mesh.Node nb, mesh.Node nc) → bool {
     return delivered and st_d.transit_forwarded ≽ 2 and st_d.local_served ≡ 0
 }
 
+class StreamDrain {
+    mut list<string> items = empty
+
+    fn step(mesh.Event ev, signed sid, signed want_hops) → signed {
+        if ev.stream_id ≢ sid then return 0
+
+        if ev.kind ≡ "item" {
+            if ev.hops ≢ want_hops then return -1
+
+            let string txt ↤ ev.data ⊥ "<non-str>"
+            self.items.append(txt)
+            return 0
+        }
+
+        if ev.kind ≡ "done" {
+            if ev.hops ≢ want_hops then return -1
+
+            return 1
+        }
+
+        if ev.kind ≡ "error" then return -1
+
+        return 0
+    }
+}
+
+fn drain_stream_to_done(mesh.Node caller, signed sid, list<string> want_items, signed want_hops) → bool {
+    mut StreamDrain drain ← StreamDrain {}
+
+    for exclusive 200 {
+        let list<mesh.Event> evs ← caller.next_events(15, 16) ⊥ empty
+
+        for from evs let ev {
+            let signed st ← drain.step(ev, sid, want_hops)
+
+            if st ≺ 0 then return false
+
+            if st ≡ 1 then return drain.items ≡ want_items
+        }
+    }
+
+    return false
+}
+
+fn wait_stream_error(mesh.Node caller, signed sid, string want_err) → bool {
+    for exclusive 250 {
+        let list<mesh.Event> evs ← caller.next_events(15, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.stream_id ≡ sid and ev.kind ≡ "error" {
+                return ev.error ≡ want_err
+            }
+        }
+    }
+
+    return false
+}
+
+class ServerStreamProgress {
+    mut signed in_id = 0
+    mut bool saw_open = false
+    mut bool saw_done = false
+    mut bool failed = false
+    mut list<string> sends = empty
+
+    fn step(mesh.Event ev, string want_route, string want_open_payload, signed want_hops) → void {
+        if ev.kind ≡ "request" and ev.route ≡ want_route and ¬ ev.single_reply {
+            let string open_txt ↤ ev.payload ⊥ "<non-str>"
+
+            if ev.hops ≢ want_hops or open_txt ≢ want_open_payload {
+                self.failed ← true
+                return
+            }
+
+            self.in_id ← ev.in_id
+            self.saw_open ← true
+            return
+        }
+
+        if ev.kind ≡ "inbound_send" and ev.in_id ≡ self.in_id {
+            let string send_txt ↤ ev.payload ⊥ "<non-str>"
+            self.sends.append(send_txt)
+            return
+        }
+
+        if ev.kind ≡ "inbound_done" and ev.in_id ≡ self.in_id {
+            self.saw_done ← true
+        }
+    }
+}
+
+fn send_server_stream_reply(mesh.Node target, signed in_id, list<string> reply_items) → bool {
+    for from reply_items let item {
+        if ¬ (target.push_item(in_id, item ↦ value) ⊥ false) then return false
+    }
+
+    target.finish(in_id) ⊥ pass
+    return true
+}
+
+fn wait_server_stream_exchange(mesh.Node target, string want_route, string want_open_payload, list<string> want_sends, list<string> reply_items, signed want_hops) → bool {
+    mut ServerStreamProgress p ← ServerStreamProgress {}
+
+    for exclusive 200 {
+        let list<mesh.Event> evs ← target.next_events(15, 16) ⊥ empty
+
+        for from evs let ev {
+            p.step(ev, want_route, want_open_payload, want_hops)
+
+            if p.failed then return false
+        }
+
+        if p.saw_open and p.saw_done {
+            if p.sends ≢ want_sends then return false
+
+            return send_server_stream_reply(target, p.in_id, reply_items)
+        }
+    }
+
+    return false
+}
+
+fn wait_inbound_stream_request(mesh.Node target, string want_route, string want_open_payload, signed want_hops) → signed {
+    for exclusive 200 {
+        let list<mesh.Event> evs ← target.next_events(15, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "request" and ev.route ≡ want_route and ¬ ev.single_reply {
+                let string open_txt ↤ ev.payload ⊥ "<non-str>"
+
+                if ev.hops ≡ want_hops and open_txt ≡ want_open_payload {
+                    return ev.in_id
+                }
+            }
+        }
+    }
+
+    return 0
+}
+
+fn wait_inbound_cancel(mesh.Node target, signed in_id) → bool {
+    for exclusive 200 {
+        let list<mesh.Event> evs ← target.next_events(15, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "inbound_cancel" and ev.in_id ≡ in_id {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn check_named_stream_anycast_and_bidi(mesh.Node na, mesh.Node nb, mesh.Node nc) → bool {
+    let signed b_start ← local_served_count(nb)
+    let signed sid_any ← na.open_stream("@mesh/work:stream", "anycast-open" ↦ value) ⊥ 0
+
+    if sid_any ≼ 0 then return false
+
+    na.send_frame(sid_any, "any-1" ↦ value) ⊥ pass
+    na.finish_send(sid_any) ⊥ pass
+
+    if ¬ wait_server_stream_exchange(nb, "@mesh/work:stream", "anycast-open", ["any-1"], ["from-B-stream"], 1) then return false
+
+    if ¬ drain_stream_to_done(na, sid_any, ["from-B-stream"], 1) then return false
+
+    let signed b_after_any ← local_served_count(nb)
+
+    if b_after_any ≢ b_start + 1 then return false
+
+    let signed sid_primary ← na.open_named_stream("compute-c", "@mesh/work:stream", "via-primary" ↦ value) ⊥ 0
+
+    if sid_primary ≼ 0 then return false
+
+    na.send_frame(sid_primary, "p-1" ↦ value) ⊥ pass
+    na.send_frame(sid_primary, "p-2" ↦ value) ⊥ pass
+    na.finish_send(sid_primary) ⊥ pass
+
+    if ¬ wait_server_stream_exchange(nc, "@mesh/work:stream", "via-primary", ["p-1", "p-2"], ["c-1", "c-2"], 2) then return false
+
+    if ¬ drain_stream_to_done(na, sid_primary, ["c-1", "c-2"], 2) then return false
+
+    let signed sid_alias ← mesh.open_named_stream(na.handle, "builder", "@mesh/work:stream", "via-alias" ↦ value) ⊥ 0
+
+    if sid_alias ≼ 0 then return false
+
+    na.send_frame(sid_alias, "a-1" ↦ value) ⊥ pass
+    na.finish_send(sid_alias) ⊥ pass
+
+    if ¬ wait_server_stream_exchange(nc, "@mesh/work:stream", "via-alias", ["a-1"], ["c-alias"], 2) then return false
+
+    if ¬ drain_stream_to_done(na, sid_alias, ["c-alias"], 2) then return false
+
+    let signed sid_nil ← na.open_named_stream("BUILDER.", "@mesh/work:stream") ⊥ 0
+
+    if sid_nil ≼ 0 then return false
+
+    na.finish_send(sid_nil) ⊥ pass
+
+    if ¬ wait_server_stream_exchange(nc, "@mesh/work:stream", "<non-str>", empty, ["c-nil"], 2) then return false
+
+    if ¬ drain_stream_to_done(na, sid_nil, ["c-nil"], 2) then return false
+
+    let signed sid_cancel ← na.open_named_stream("builder", "@mesh/work:stream", "cancel-open" ↦ value) ⊥ 0
+
+    if sid_cancel ≼ 0 then return false
+
+    let signed in_cancel ← wait_inbound_stream_request(nc, "@mesh/work:stream", "cancel-open", 2)
+
+    if in_cancel ≼ 0 then return false
+
+    na.close_stream(sid_cancel)
+
+    if ¬ wait_inbound_cancel(nc, in_cancel) then return false
+
+    let list<mesh.Event> b_leftover ← nb.next_events(10, 8) ⊥ empty
+    return local_served_count(nb) ≡ b_after_any and b_leftover.is_empty()
+}
+
+fn check_named_stream_loopback(mesh.Node na, mesh.Node nb, mesh.Node nc) → bool {
+    let signed sid1 ← na.open_named_stream("edge-a", "@mesh/local:stream", "loop-open-1" ↦ value) ⊥ 0
+
+    if sid1 ≼ 0 then return false
+
+    na.send_frame(sid1, "loop-c2s" ↦ value) ⊥ pass
+    na.finish_send(sid1) ⊥ pass
+
+    if ¬ wait_server_stream_exchange(na, "@mesh/local:stream", "loop-open-1", ["loop-c2s"], ["loop-s2c-1", "loop-s2c-2"], 0) then return false
+
+    if ¬ drain_stream_to_done(na, sid1, ["loop-s2c-1", "loop-s2c-2"], 0) then return false
+
+    let signed sid2 ← mesh.open_named_stream(na.handle, "alpha", "@mesh/local:stream", "loop-open-2" ↦ value) ⊥ 0
+
+    if sid2 ≼ 0 then return false
+
+    na.finish_send(sid2) ⊥ pass
+
+    if ¬ wait_server_stream_exchange(na, "@mesh/local:stream", "loop-open-2", empty, ["loop-s2c-alias"], 0) then return false
+
+    if ¬ drain_stream_to_done(na, sid2, ["loop-s2c-alias"], 0) then return false
+
+    let signed b_before ← local_served_count(nb)
+    let signed c_before ← local_served_count(nc)
+    mut bool threw_not_found ← false
+
+    do {
+        let signed ? ← na.open_named_stream("alpha", "@mesh/work:stream", "stay-local" ↦ value)
+    }
+    catch err {
+        threw_not_found ← fault_kind(err) ≡ "NotFound"
+    }
+
+    return threw_not_found and local_served_count(nb) ≡ b_before and local_served_count(nc) ≡ c_before
+}
+
+fn expect_open_named_fault(mesh.Node node, string label, string op, string want_kind) → bool {
+    do {
+        let signed ? ← node.open_named_stream(label, op, "x" ↦ value)
+        return false
+    }
+    catch err {
+        return fault_kind(err) ≡ want_kind
+    }
+}
+
+class InboundSendState {
+    mut bool saw_send = false
+    mut bool saw_done = false
+
+    fn step(mesh.Event ev, signed in_id, string want_payload) → void {
+        if ev.in_id ≢ in_id then return
+
+        if ev.kind ≡ "inbound_send" {
+            let string txt ↤ ev.payload ⊥ ""
+            self.saw_send ← txt ≡ want_payload
+            return
+        }
+
+        if ev.kind ≡ "inbound_done" {
+            self.saw_done ← true
+        }
+    }
+}
+
+fn wait_inbound_send_and_done(mesh.Node target, signed in_id, string want_payload) → bool {
+    mut InboundSendState st ← InboundSendState {}
+
+    for exclusive 200 {
+        let list<mesh.Event> evs ← target.next_events(15, 16) ⊥ empty
+
+        for from evs let ev {
+            st.step(ev, in_id, want_payload)
+        }
+
+        if st.saw_send and st.saw_done {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn verify_renamed_builder_on_d(mesh.Node na, mesh.Node nc, mesh.Node nd) → bool {
+    let signed sid2 ← na.open_named_stream("builder", "@mesh/work:stream", "s2-fresh" ↦ value) ⊥ 0
+
+    if sid2 ≼ 0 then return false
+
+    na.send_frame(sid2, "to-d" ↦ value) ⊥ pass
+    na.finish_send(sid2) ⊥ pass
+
+    if ¬ wait_server_stream_exchange(nd, "@mesh/work:stream", "s2-fresh", ["to-d"], ["from-d"], 1) then return false
+
+    if ¬ drain_stream_to_done(na, sid2, ["from-d"], 1) then return false
+
+    let list<mesh.Event> c_stray ← nc.next_events(15, 8) ⊥ empty
+
+    if ¬ c_stray.is_empty() then return false
+
+    if ¬ (nd.clear_names() ⊥ false) or ¬ wait_resolve_kind(na, "builder", "NotFound") {
+        return false
+    }
+
+    return expect_open_named_fault(na, "builder", "@mesh/work:stream", "NotFound")
+}
+
+fn check_named_stream_rename_and_new_owner(mesh.Node na, mesh.Node nb, mesh.Node nc, list<b8> dir_key, list<b8> seed3, map<signed, list<b8>> pins) → bool {
+    let signed b_before ← local_served_count(nb)
+    let signed sid1 ← na.open_named_stream("builder", "@mesh/work:stream", "s1-open" ↦ value) ⊥ 0
+
+    if sid1 ≼ 0 then return false
+
+    let signed in_s1 ← wait_inbound_stream_request(nc, "@mesh/work:stream", "s1-open", 2)
+
+    if in_s1 ≼ 0 then return false
+
+    let mesh.Node ∪ none maybe_nd ← mesh.start_node(3, "tcp://127.0.0.1:0", ["@mesh/work:stream"]) ⊥ null
+
+    if maybe_nd ⊨ none then return false
+
+    let mesh.Node nd ← maybe_nd
+
+    if ¬ link_pair(na, 0, na.addr(), nd, 3, nd.addr()) {
+        let bool ? ← nd.stop()
+        return false
+    }
+
+    let mesh.NameConfig cfg3 ← mesh.NameConfig { scope ← "named-delivery", epoch ← 1, signing_key ← seed3, directory_key ← dir_key, pins ← pins }
+    nd.configure_names(cfg3) ⊥ pass
+    nc.set_names("compute-c2") ⊥ pass
+    nd.set_names("compute-d", ["builder"]) ⊥ pass
+
+    if ¬ wait_resolved_id(na, "builder", 3) or ¬ wait_resolved_id(na, "compute-c2", 2) {
+        let bool ? ← nd.stop()
+        return false
+    }
+
+    na.send_frame(sid1, "still-to-c" ↦ value) ⊥ pass
+    na.finish_send(sid1) ⊥ pass
+
+    if ¬ wait_inbound_send_and_done(nc, in_s1, "still-to-c") {
+        let bool ? ← nd.stop()
+        return false
+    }
+
+    let bool pushed_c ← nc.push_item(in_s1, "c-after-rename" ↦ value) ⊥ false
+    nc.finish(in_s1) ⊥ pass
+
+    if ¬ pushed_c or ¬ drain_stream_to_done(na, sid1, ["c-after-rename"], 2) {
+        let bool ? ← nd.stop()
+        return false
+    }
+
+    let bool ok_d ← verify_renamed_builder_on_d(na, nc, nd)
+    let bool ? ← na.drop_link(3)
+    let bool ? ← nd.drop_link(0)
+    let bool stopped_d ← nd.stop()
+    return ok_d and stopped_d and local_served_count(nb) ≡ b_before
+}
+
+fn check_named_stream_failures_and_node_loss(mesh.Node na, mesh.Node nb, mesh.Node nc) → bool {
+    let signed b_before ← local_served_count(nb)
+
+    if ¬ expect_open_named_fault(na, "does-not-exist", "@mesh/work:stream", "NotFound") then return false
+
+    if ¬ expect_open_named_fault(na, "", "@mesh/work:stream", "InvalidArgument") then return false
+
+    if ¬ expect_open_named_fault(na, "compute-c2", "@faber/mesh-node-2:i1", "InvalidArgument") then return false
+
+    na.set_names("edge-a", ["alpha", "dup-stream"]) ⊥ pass
+    nc.set_names("compute-c2", ["dup-stream"]) ⊥ pass
+
+    if ¬ wait_resolve_kind(na, "dup-stream", "AlreadyExists") then return false
+
+    if ¬ expect_open_named_fault(na, "dup-stream", "@mesh/work:stream", "AlreadyExists") then return false
+
+    nc.set_names("compute-c2", ["builder"]) ⊥ pass
+    na.set_names("edge-a", ["alpha"]) ⊥ pass
+
+    if ¬ wait_resolved_id(na, "compute-c2", 2) then return false
+
+    let signed sid3 ← na.open_named_stream("compute-c2", "@mesh/work:stream", "s3-loss" ↦ value) ⊥ 0
+
+    if sid3 ≼ 0 then return false
+
+    let signed in_s3 ← wait_inbound_stream_request(nc, "@mesh/work:stream", "s3-loss", 2)
+
+    if in_s3 ≼ 0 then return false
+
+    if ¬ nc.stop() then return false
+
+    if ¬ wait_stream_error(na, sid3, "peer_disconnected") then return false
+
+    let list<mesh.Event> b_leftover ← nb.next_events(25, 8) ⊥ empty
+
+    if local_served_count(nb) ≢ b_before or ¬ b_leftover.is_empty() {
+        return false
+    }
+
+    na.configure_names(null) ⊥ pass
+    return expect_open_named_fault(na, "edge-a", "@mesh/local:stream", "Permission")
+}
+
 main {
     let string dir ← fs.create_temp_dir("", "fmesh-named-deliv-")
     let string unix_c ← "unix://" + fs.join([dir, "c.sock"])
     let list<b8> seed0 ← random.random_bytes(32)
     let list<b8> seed1 ← random.random_bytes(32)
     let list<b8> seed2 ← random.random_bytes(32)
+    let list<b8> seed3 ← random.random_bytes(32)
     let list<b8> dir_key ← nonzero_key_32()
     mut map<signed, list<b8>> pins ← empty
     pins[0] ← pubkey_32(seed0)
     pins[1] ← pubkey_32(seed1)
     pins[2] ← pubkey_32(seed2)
+    pins[3] ← pubkey_32(seed3)
 
-    let mesh.Node na ← mesh.start_node(0, "tcp://127.0.0.1:0", ["@mesh/local:echo"])
-    let mesh.Node nb ← mesh.start_node(1, "ws://127.0.0.1:0/v0/mesh", ["@mesh/work:echo", "@mesh/b-only:ping"])
-    let mesh.Node nc ← mesh.start_node(2, unix_c, ["@mesh/work:echo", "@mesh/c:probe"], null, empty, true)
+    let mesh.Node na ← mesh.start_node(0, "tcp://127.0.0.1:0", ["@mesh/local:echo", "@mesh/local:stream"])
+    let mesh.Node nb ← mesh.start_node(1, "ws://127.0.0.1:0/v0/mesh", ["@mesh/work:echo", "@mesh/work:stream", "@mesh/b-only:ping"])
+    let mesh.Node nc ← mesh.start_node(2, unix_c, ["@mesh/work:echo", "@mesh/work:stream", "@mesh/c:probe"], null, empty, true)
     assert link_ws_pair(na, 1, nb.addr(), nb, 0, na.addr())
     assert nb.add_link(2, unix_c)
 
@@ -419,9 +844,18 @@ main {
     assert check_failures_and_cancel(na, nb, nc)
     assert check_path_change(na, nb, nc)
 
+    assert link_ws_pair(na, 1, nb.addr(), nb, 0, na.addr())
+    assert wait_route_hop(na, "@mesh/c:probe", 1)
+    assert wait_resolved_id(na, "compute-c", 2)
+    assert wait_resolved_id(na, "builder", 2)
+
+    assert check_named_stream_anycast_and_bidi(na, nb, nc)
+    assert check_named_stream_loopback(na, nb, nc)
+    assert check_named_stream_rename_and_new_owner(na, nb, nc, dir_key, seed3, pins)
+    assert check_named_stream_failures_and_node_loss(na, nb, nc)
+
     assert na.stop()
     assert nb.stop()
-    assert nc.stop()
     let void ? ← fs.remove_tree(dir) ⊥ pass
     console.out ⇇ "§\n"("mesh-named-delivery-ok")
 }

@@ -375,6 +375,7 @@ pub fn transport_destination_slots(canonical: &str) -> Option<&'static [usize]> 
         "faber:channel/call" | "faber:channel/open" => Some(&[0, 1]),
         "faber:mesh/call_async" => Some(&[2]),
         "faber:mesh/call_named" => Some(&[3]),
+        "faber:mesh/open_named" => Some(&[2]),
         _ => None,
     }
 }
