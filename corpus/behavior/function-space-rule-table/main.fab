@@ -1,0 +1,95 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Features {
+    axis bool first ∈ [false, true]
+    axis bool second ∈ [false, true]
+}
+
+space Classification = Features → Bit
+
+# Explicit rule-table materialization (Option B): evaluate the bounded
+# two-feature Boolean mapping on the host, store its four truth values in a
+# tensor, and perform a guarded indexed read inside a thread-lane kernel.
+fn tabulate_rule(point<Classification> rule) → tensor<u32, [4]> {
+    mut tensor<u32, [4]> table ← tensor<u32, [4]> {}
+
+    for from Features let input {
+        table[[Features.ordinal(input)]] ← when rule(input).value then 1 else 0
+    }
+
+    return table
+}
+
+@ public
+kernel apply_rule_table<size N>(tensor<u32, [4]> table, tensor<u32, [N]> codes, mut tensor<u32, [N]> out) → void {
+    for from codes at [i] thread lane let code {
+        if code ≺ 4 {
+            out[[i]] ← table[[code]]
+        }
+        else {
+            out[[i]] ← 0
+        }
+    }
+}
+
+main {
+    assert Features.length() ≡ 4
+    assert Classification.length() ≡ 16
+
+    # Ordinal 11 (binary 1011): 00→1, 01→0, 10→1, 11→1.
+    let point<Classification> rule ← Classification[11]
+    assert rule(Features[0]).value
+    assert ¬ rule(Features[1]).value
+    assert rule(Features[2]).value
+    assert rule(Features[3]).value
+
+    let tensor<u32, [4]> table ← tabulate_rule(rule)
+    let tensor<u32, [8]> codes ↤ [0, 1, 2, 3, 3, 1, 0, 2]
+    mut tensor<u32, [8]> out ← tensor<u32, [8]> {}
+    apply_rule_table(table, codes, mut out)
+
+    for from codes at [i] let code {
+        let unsigned expected ← when rule(Features[code]).value then 1 else 0
+        assert out[[i]] ≡ expected
+        console.out ⇇ "§→§\n"(code, out[[i]])
+    }
+}
+
++++ text stdout
+0→1
+1→0
+2→1
+3→1
+3→1
+1→0
+0→1
+2→1
