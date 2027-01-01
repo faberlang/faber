@@ -5,7 +5,9 @@
 #[path = "client_test.rs"]
 mod tests;
 
+#[cfg(not(unix))]
 use crate::error::LeafError;
+#[cfg(not(unix))]
 use crate::value::{Arg, Reply};
 
 #[cfg(unix)]

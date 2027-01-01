@@ -874,3 +874,193 @@ fn http_server_legacy_websocket_accept_detaches_stream() {
     wait_for_stat(id, "active_conns", 0, Duration::from_secs(2));
     call_ok("http:stop", &[Arg::Int(id)]);
 }
+
+#[cfg(unix)]
+fn count_open_fds() -> usize {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))]
+    const FD_DIR: &std::ffi::CStr = c"/dev/fd";
+    #[cfg(target_os = "linux")]
+    const FD_DIR: &std::ffi::CStr = c"/proc/self/fd";
+
+    // SAFETY: `FD_DIR` is a static valid NUL-terminated path.
+    let dir = unsafe { libc::opendir(FD_DIR.as_ptr()) };
+    if dir.is_null() {
+        return 0;
+    }
+    let mut count = 0usize;
+    loop {
+        // SAFETY: `dir` is an open directory stream returned by `opendir`.
+        let entry = unsafe { libc::readdir(dir) };
+        if entry.is_null() {
+            break;
+        }
+        // SAFETY: `entry` is non-null from `readdir` and `d_name` is NUL-terminated.
+        let name = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) };
+        if name != c"." && name != c".." {
+            count += 1;
+        }
+    }
+    // SAFETY: `dir` is open and closed once.
+    unsafe { libc::closedir(dir) };
+    // Exclude the temporary directory descriptor opened by `opendir`.
+    count.saturating_sub(1)
+}
+
+#[cfg(unix)]
+#[test]
+fn http_server_stop_unblocks_waiting_next_events_and_reclaims_fds() {
+    let _guard = crate::test_support::handle_table_guard();
+    reset_handles();
+    let fds_before = count_open_fds();
+    let (id, _port) = bind(vec![("workers", Arg::Int(2))]);
+    let fds_with_server = count_open_fds();
+    assert!(
+        fds_with_server > fds_before,
+        "expected bound server to hold open FDs ({fds_with_server} vs {fds_before})"
+    );
+
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let waiter = std::thread::spawn(move || {
+        ready_tx.send(()).expect("ready signal");
+        let start = Instant::now();
+        let res = serve(
+            "http:server_next_events",
+            &[Arg::Int(id), Arg::Int(5_000), Arg::Int(16)],
+        )
+        .expect("route registered");
+        (res, start.elapsed())
+    });
+
+    ready_rx.recv().expect("waiter started");
+    std::thread::sleep(Duration::from_millis(50));
+
+    let stop_start = Instant::now();
+    call_ok("http:stop", &[Arg::Int(id)]);
+    let stop_elapsed = stop_start.elapsed();
+
+    let (waiter_res, waiter_elapsed) = waiter.join().expect("waiter thread must not panic");
+    assert!(
+        stop_elapsed < Duration::from_secs(1),
+        "server_stop took too long: {stop_elapsed:?}"
+    );
+    assert!(
+        waiter_elapsed < Duration::from_secs(1),
+        "blocked next_events waiter did not unblock promptly: {waiter_elapsed:?}"
+    );
+    let err = waiter_res.expect_err("blocked waiter must observe listener Closed");
+    assert_eq!(err.kind(), crate::error::LeafErrorKind::Closed);
+
+    let fds_after = count_open_fds();
+    assert!(
+        fds_after <= fds_before,
+        "server_stop leaked FDs: before={fds_before}, with_server={fds_with_server}, after={fds_after}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn http_server_two_concurrent_next_events_waiters_both_wake_on_burst() {
+    let _guard = crate::test_support::handle_table_guard();
+    reset_handles();
+    let (id, port) = bind(vec![("workers", Arg::Int(1))]);
+
+    let barrier = Arc::new(std::sync::Barrier::new(3));
+    let mut waiters = Vec::with_capacity(2);
+    for _ in 0..2 {
+        let b = Arc::clone(&barrier);
+        waiters.push(std::thread::spawn(move || {
+            b.wait();
+            let start = Instant::now();
+            let events = next_events(id, 2_000, 1);
+            (events, start.elapsed())
+        }));
+    }
+
+    barrier.wait();
+    std::thread::sleep(Duration::from_millis(50));
+
+    let mut c1 = connect(port);
+    let mut c2 = connect(port);
+    c1.write_all(b"GET /a HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("req a");
+    c2.write_all(b"GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("req b");
+
+    let mut seen_paths = Vec::new();
+    for waiter in waiters {
+        let (events, elapsed) = waiter.join().expect("waiter join");
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "waiter timed out or stalled on burst: {elapsed:?}"
+        );
+        assert_eq!(events.len(), 1, "expected 1 event, got {events:?}");
+        seen_paths.push(field_str(&events[0], "path").to_owned());
+    }
+    seen_paths.sort();
+    assert_eq!(seen_paths, vec!["/a".to_owned(), "/b".to_owned()]);
+
+    // Also verify deterministically that a single `push_events` batch wakes both waiters.
+    let inbox: crate::http_reactor::server_types::SharedInbox = Arc::new((
+        std::sync::Mutex::new(crate::http_reactor::server_types::EventInbox::default()),
+        std::sync::Condvar::new(),
+    ));
+    let batch_barrier = Arc::new(std::sync::Barrier::new(3));
+    let mut batch_waiters = Vec::with_capacity(2);
+    for _ in 0..2 {
+        let ib = Arc::clone(&inbox);
+        let b = Arc::clone(&batch_barrier);
+        batch_waiters.push(std::thread::spawn(move || {
+            b.wait();
+            let start = Instant::now();
+            let (lock, cv) = &*ib;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            let deadline = start + Duration::from_secs(2);
+            while guard.events.is_empty() && !guard.closed {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                guard = match cv.wait_timeout(guard, rem) {
+                    Ok((g, _)) => g,
+                    Err(p) => p.into_inner().0,
+                };
+            }
+            let ev = guard.events.pop_front();
+            (ev, start.elapsed())
+        }));
+    }
+    batch_barrier.wait();
+    std::thread::sleep(Duration::from_millis(50));
+    let mut burst = vec![
+        crate::http_reactor::server_types::ServerEvent::RequestEnd {
+            id: "r1".to_owned(),
+            connection: 1,
+        },
+        crate::http_reactor::server_types::ServerEvent::RequestEnd {
+            id: "r2".to_owned(),
+            connection: 2,
+        },
+    ];
+    crate::http_reactor::server_events::push_events(&inbox, &mut burst);
+    for waiter in batch_waiters {
+        let (ev, elapsed) = waiter.join().expect("batch waiter join");
+        assert!(
+            ev.is_some(),
+            "waiter missed event from single push_events batch"
+        );
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "waiter stalled despite notify_all: {elapsed:?}"
+        );
+    }
+
+    call_ok("http:stop", &[Arg::Int(id)]);
+}

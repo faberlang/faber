@@ -11,7 +11,9 @@ mod tls;
 pub(crate) use tls::AsyncTlsStream;
 pub(crate) use tls::{IoStep, build_http_client_tls, build_http_server_tls};
 
+#[cfg(any(test, not(unix)))]
 use std::io;
+#[cfg(not(unix))]
 use std::net::SocketAddr;
 
 /// Default `listen(2)` backlog for HTTP reactor listeners.

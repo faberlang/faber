@@ -855,6 +855,8 @@ fn process_cpu_micros() -> u64 {
     to_us(ru.ru_utime).saturating_add(to_us(ru.ru_stime))
 }
 
+// Fields are printed via `Debug` in test output.
+#[allow(dead_code)]
 #[derive(Debug)]
 struct CohortReport {
     mode: &'static str,

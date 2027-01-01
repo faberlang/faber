@@ -23,8 +23,8 @@ mod unix_state {
     use std::io;
     use std::net::SocketAddr;
     use std::os::unix::io::RawFd;
+    use std::sync::Arc;
     use std::sync::atomic::Ordering;
-    use std::sync::{Arc, Condvar, Mutex};
     use std::time::{Duration, Instant};
 
     /// Compact per-request boolean flags split by lifecycle role.

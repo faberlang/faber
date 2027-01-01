@@ -10,9 +10,9 @@ mod handshake;
 mod tests;
 
 use encode::parse_close_payload;
-pub(crate) use encode::{
-    encode_binary, encode_close, encode_frame, encode_ping, encode_pong, encode_text,
-};
+pub(crate) use encode::{encode_binary, encode_close, encode_pong, encode_text};
+#[cfg(test)]
+pub(crate) use encode::{encode_frame, encode_ping};
 pub(crate) use handshake::{
     build_client_upgrade_request, serialize_server_upgrade_response,
     validate_client_upgrade_response, validate_server_upgrade_headers,

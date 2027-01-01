@@ -2,8 +2,7 @@
 //! deadline timer heap, shrink-on-drain byte queue, cross-Unix socket/TLS
 //! primitives, and the sharded HTTP/1.1, SSE, and WebSocket server reactor.
 
-// Client reactor primitives land ahead of the client event-loop integration; keep builds quiet until wired.
-#![allow(dead_code, unused_imports)]
+// Client reactor primitives land ahead of the client event-loop integration.
 
 #[cfg(all(test, unix))]
 #[path = "chaos_test.rs"]
@@ -40,6 +39,21 @@ pub(crate) mod server_types;
 pub(crate) mod slab;
 pub(crate) mod sys;
 pub(crate) mod ws_codec;
+
+#[cfg(unix)]
+pub(crate) fn duration_to_wait_ms_ceil(dur: std::time::Duration) -> u64 {
+    if dur.is_zero() {
+        return 0;
+    }
+    let whole_ms = dur.as_secs().saturating_mul(1_000);
+    let subsec_ms = u64::from(dur.subsec_nanos()).div_ceil(1_000_000);
+    whole_ms.saturating_add(subsec_ms)
+}
+
+#[cfg(unix)]
+pub(crate) fn deadline_wait_ms(deadline: std::time::Instant, now: std::time::Instant) -> u64 {
+    duration_to_wait_ms_ceil(deadline.saturating_duration_since(now))
+}
 
 #[cfg(unix)]
 pub(crate) use server_engine::{

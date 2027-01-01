@@ -9,7 +9,7 @@ mod unix_tests {
     use crate::value::{Arg, Reply};
     use rustls::{ServerConfig, ServerConnection, StreamOwned};
     use std::io::{Read, Write};
-    use std::net::{TcpListener, TcpStream};
+    use std::net::TcpListener;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::thread;
@@ -2068,5 +2068,69 @@ mod unix_tests {
         drop(state);
         close_fd(wake_r);
         close_fd(wake_w);
+    }
+
+    #[test]
+    fn deadline_wait_ms_handles_zero_and_sub_millisecond_remainders() {
+        let now = Instant::now();
+        assert_eq!(crate::http_reactor::deadline_wait_ms(now, now), 0);
+        assert_eq!(
+            crate::http_reactor::deadline_wait_ms(now - Duration::from_millis(5), now),
+            0
+        );
+        assert_eq!(
+            crate::http_reactor::deadline_wait_ms(now + Duration::from_nanos(1), now),
+            1
+        );
+        assert_eq!(
+            crate::http_reactor::deadline_wait_ms(now + Duration::from_micros(999), now),
+            1
+        );
+        assert_eq!(
+            crate::http_reactor::deadline_wait_ms(now + Duration::from_millis(1), now),
+            1
+        );
+        assert_eq!(
+            crate::http_reactor::deadline_wait_ms(now + Duration::from_micros(1_001), now),
+            2
+        );
+        assert_eq!(
+            crate::http_reactor::duration_to_wait_ms_ceil(Duration::ZERO),
+            0
+        );
+        assert_eq!(
+            crate::http_reactor::duration_to_wait_ms_ceil(Duration::MAX),
+            u64::MAX
+        );
+    }
+
+    #[test]
+    fn client_pool_next_events_shrinks_oversized_queue_when_drained() {
+        use crate::http_reactor::client_pool::ClientPool;
+        use crate::http_reactor::client_types::{ClientEvent, ClientPoolConfig};
+
+        let pool = ClientPool::open(ClientPoolConfig::default()).expect("open pool");
+        let mut burst: Vec<ClientEvent> = (0..5_000)
+            .map(|i| ClientEvent::Error {
+                req_id: i,
+                ws_id: 0,
+                error_kind: "Closed".to_owned(),
+                message: "burst".to_owned(),
+            })
+            .collect();
+        pool.push_events_for_test(&mut burst);
+        assert!(
+            pool.event_queue_capacity() > 4096,
+            "expected burst capacity > 4096, got {}",
+            pool.event_queue_capacity()
+        );
+        let drained = pool.next_events(0, 6_000);
+        assert_eq!(drained.len(), 5_000);
+        assert!(
+            pool.event_queue_capacity() <= 1024,
+            "expected drained queue capacity <= 1024, got {}",
+            pool.event_queue_capacity()
+        );
+        pool.close();
     }
 }
