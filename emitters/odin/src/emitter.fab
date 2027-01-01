@@ -1066,6 +1066,14 @@ class OdinEmitter {
             case "for" { self.emit_for_single(mut out, kk) }
             case "for-range" { self.emit_for_product(mut out, kk) }
             case "for-lockstep" { self.emit_lockstep(mut out, kind_id) }
+            case "block-expr" {
+                if kk.length() ≽ 2 {
+                    self.emit_block(mut out, kk[1])
+                }
+                else {
+                    let _ ? ← self.fail_unsupported("malformed block expression")
+                }
+            }
             default { let _ ? ← self.fail_not_yet(hir.construct_name(tag)) }
         }
     }
