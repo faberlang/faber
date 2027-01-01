@@ -581,8 +581,7 @@ fn shared_reachability_matches_package_library_prune_on_equivalent_inputs() {
         })
     );
 
-    // Conservative difference: package pruning's custom scanner ignores CursorStream,
-    // whereas program_reachability (via MirVisitor) conservatively retains its producer.
+    // Package pruning aligns with program_reachability on CursorStream producers.
     let mut with_cursor = program;
     with_cursor
         .functions
@@ -628,9 +627,8 @@ fn shared_reachability_matches_package_library_prune_on_equivalent_inputs() {
             .and_then(|function| function.source.map(|source| source.0))
     })
     .collect();
-    assert!(pkg_cursor_sources.is_subset(&shared_cursor_sources));
-    assert!(!pkg_cursor_sources.contains(&109));
-    assert!(shared_cursor_sources.contains(&109));
+    assert_eq!(pkg_cursor_sources, shared_cursor_sources);
+    assert!(pkg_cursor_sources.contains(&109));
 }
 
 #[test]
@@ -749,4 +747,194 @@ fn package_prune_keeps_conversion_default_and_recovery_dependencies() {
             && dependency.site == DependencySite::Failure
             && dependency.target == DependencyTarget::Function(MirFunctionId(3))
     }));
+}
+
+#[test]
+fn package_prune_matches_shared_reachability_for_term_body_and_place_projections() {
+    use radix_mir::{
+        ArtifactRoots, MirBlockId, MirConstant, MirCursorStream, MirFilumForm, MirFilumReduceOp,
+        MirIntrinsic, MirLocalId, MirPlaceBase, MirProjection, MirReduceOp, MirRuntimeCall,
+        MirTerminator, MirTerminatorKind, MirValueId, program_reachability,
+    };
+    use radix_module::lexer::Span;
+    use std::collections::BTreeSet;
+
+    let span = Span::default();
+    let ty = MirType::semantic(TypeId(0));
+    let indexed_place = |fn_id: u32| MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![MirProjection::Index(MirOperand::Constant(
+            MirConstant::Function(MirFunctionId(fn_id)),
+        ))],
+    };
+
+    // Exported fn 0 (DefId 700) references:
+    // - fn 2 (DefId 702) via CursorStream
+    // - fn 3 (DefId 703) via ThreadReduce::term_body
+    // - fn 4 (DefId 704) via statement destination place index projection
+    // - fn 5 (DefId 705) via TryCall destination place index projection
+    // - fn 6 (DefId 706) via TryCall error_place index projection
+    // Unrelated fn 1 (DefId 701) is dropped, forcing ID compaction on every kept reference.
+    let term_stmt = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(1)),
+            value: MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Function(
+                    MirFunctionId(3),
+                ))),
+                ty,
+                span,
+            },
+        },
+        span,
+    };
+    let cursor_stmt = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::CursorStream(MirCursorStream {
+                    callee: DefId(702),
+                    stepped: false,
+                }),
+                args: Vec::new(),
+                return_ty: ty,
+            },
+        },
+        span,
+    };
+    let reduce_stmt = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                    virtual_domain: None,
+                    ordered: false,
+                    op: MirReduceOp::Sum,
+                    form: MirFilumForm::Declared,
+                    filum_binder: None,
+                    term_ty: ty,
+                    group: None,
+                    term_binder: MirLocalId(0),
+                    term_binder_name: None,
+                    coordinates: Vec::new(),
+                    lane_width: 1,
+                    term_body: vec![term_stmt],
+                    term_captures: None,
+                    term_result: MirLocalId(1),
+                }),
+                args: Vec::new(),
+                return_ty: ty,
+            },
+        },
+        span,
+    };
+    let dest_proj_stmt = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: indexed_place(4),
+            value: MirValue {
+                id: MirValueId(1),
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                ty,
+                span,
+            },
+        },
+        span,
+    };
+    let mut entry = reachability_function(0, 700, vec![cursor_stmt, reduce_stmt, dest_proj_stmt]);
+    entry.blocks[0].terminator = MirTerminator {
+        kind: MirTerminatorKind::TryCall {
+            destination: Some(indexed_place(5)),
+            callee: MirCallee::Function(MirFunctionId(0)),
+            args: Vec::new(),
+            ok_block: MirBlockId(0),
+            error_block: MirBlockId(0),
+            error_place: indexed_place(6),
+        },
+        span,
+    };
+    let program = MirProgram {
+        functions: vec![
+            entry,
+            reachability_function(1, 701, Vec::new()),
+            reachability_function(2, 702, Vec::new()),
+            reachability_function(3, 703, Vec::new()),
+            reachability_function(4, 704, Vec::new()),
+            reachability_function(5, 705, Vec::new()),
+            reachability_function(6, 706, Vec::new()),
+        ],
+    };
+
+    let mut libraries = vec![reachability_library(program.functions.clone(), Vec::new())];
+    let mut seed = HashSet::from([DefId(700)]);
+    prune_unreachable_library_functions(&mut libraries, &mut seed);
+    let pkg_sources: BTreeSet<u32> = libraries[0]
+        .program
+        .functions
+        .iter()
+        .filter_map(|function| function.source.map(|source| source.0))
+        .collect();
+    let shared_sources: BTreeSet<u32> = program_reachability(
+        &program,
+        &ArtifactRoots::library_exports_for_defs(&program, [DefId(700)]),
+    )
+    .reachable_ids()
+    .filter_map(|id| {
+        program
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .and_then(|function| function.source.map(|source| source.0))
+    })
+    .collect();
+    assert_eq!(pkg_sources, shared_sources);
+    assert_eq!(pkg_sources, BTreeSet::from([700, 702, 703, 704, 705, 706]));
+
+    // Verify compaction updated all remapped MirFunctionIds (2,3,4,5,6 -> 1,2,3,4,5).
+    let kept_entry = &libraries[0].program.functions[0];
+    let MirStatementKind::RuntimeCall { call, .. } = &kept_entry.blocks[0].statements[1].kind
+    else {
+        panic!("missing ThreadReduce statement");
+    };
+    let MirIntrinsic::ThreadReduce(reduce_op) = &call.intrinsic else {
+        panic!("missing ThreadReduce intrinsic");
+    };
+    let MirStatementKind::Assign { value, .. } = &reduce_op.term_body[0].kind else {
+        panic!("missing term_body assign");
+    };
+    assert_eq!(
+        value.kind,
+        MirValueKind::Operand(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+            2
+        ))))
+    );
+    let MirStatementKind::Assign { place, .. } = &kept_entry.blocks[0].statements[2].kind else {
+        panic!("missing destination-projection assign");
+    };
+    assert_eq!(
+        place.projections,
+        vec![MirProjection::Index(MirOperand::Constant(
+            MirConstant::Function(MirFunctionId(3))
+        ))]
+    );
+    let MirTerminatorKind::TryCall {
+        destination,
+        error_place,
+        ..
+    } = &kept_entry.blocks[0].terminator.kind
+    else {
+        panic!("missing TryCall terminator");
+    };
+    assert_eq!(
+        destination.as_ref().map(|p| &p.projections),
+        Some(&vec![MirProjection::Index(MirOperand::Constant(
+            MirConstant::Function(MirFunctionId(4))
+        ))])
+    );
+    assert_eq!(
+        error_place.projections,
+        vec![MirProjection::Index(MirOperand::Constant(
+            MirConstant::Function(MirFunctionId(5))
+        ))]
+    );
 }
