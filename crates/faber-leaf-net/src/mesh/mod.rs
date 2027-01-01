@@ -21,6 +21,8 @@ mod router;
 #[cfg(unix)]
 mod splice;
 #[cfg(unix)]
+pub mod ssh;
+#[cfg(unix)]
 mod stream;
 #[cfg(unix)]
 mod types;
