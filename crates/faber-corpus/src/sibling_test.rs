@@ -397,3 +397,29 @@ fn bundled_sibling_imports_are_qualified_for_stdin() {
     let qualified = super::qualify_embedded_imports(&path, source);
     assert_eq!(qualified, "import from \"norma:value\" let value\n");
 }
+
+#[test]
+fn bundled_sibling_import_rewrite_preserves_matching_literals_and_comments() {
+    faber_cli_core::library::install_stdlib_bundle();
+    let path = Path::new(radix::module::driver::EMBEDDED_NORMA_ROOT).join("json.fab");
+    let source = "\
++++ toml
+locale = \"en\"
+
++++ faber
+# decoy comment: \"./value\"
+import from \"./value\" let value # trailing \"./value\"
+const string decoy = \"./value\"
+";
+    let expected = "\
++++ toml
+locale = \"en\"
+
++++ faber
+# decoy comment: \"./value\"
+import from \"norma:value\" let value # trailing \"./value\"
+const string decoy = \"./value\"
+";
+    let qualified = super::qualify_embedded_imports(&path, source);
+    assert_eq!(qualified, expected);
+}

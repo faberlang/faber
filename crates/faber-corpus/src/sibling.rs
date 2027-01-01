@@ -160,11 +160,11 @@ fn emit_sibling(
 }
 
 fn qualify_embedded_imports(path: &Path, source: &str) -> String {
-    let mut result = source.to_owned();
-    let Ok(imports) = source_imports(path, source) else {
-        return result;
+    let Ok(imports) = source_imports_with_spans(path, source) else {
+        return source.to_owned();
     };
-    for import in imports {
+    let mut edits = Vec::<(std::ops::Range<usize>, String)>::new();
+    for (import, span) in imports {
         if !import.starts_with("./") && !import.starts_with("../") {
             continue;
         }
@@ -177,13 +177,35 @@ fn qualify_embedded_imports(path: &Path, source: &str) -> String {
         };
         let name = relative.with_extension("");
         let Some(name) = name.to_str() else { continue };
-        result = result.replace(&format!("\"{import}\""), &format!("\"norma:{name}\""));
+        let Some(stmt_src) = source.get(span.clone()) else {
+            continue;
+        };
+        let needle = format!("\"{import}\"");
+        let Some(rel_pos) = stmt_src.find(&needle) else {
+            continue;
+        };
+        let start = span.start + rel_pos;
+        edits.push((start..start + needle.len(), format!("\"norma:{name}\"")));
+    }
+    edits.sort_by_key(|(range, _)| range.start);
+    let mut result = source.to_owned();
+    for (range, replacement) in edits.into_iter().rev() {
+        result.replace_range(range, &replacement);
     }
     result
 }
 
 /// Parse direct file-backed imports from one Faber source document.
 fn source_imports(source_path: &Path, raw_source: &str) -> Result<Vec<String>, String> {
+    source_imports_with_spans(source_path, raw_source)
+        .map(|imports| imports.into_iter().map(|(path, _)| path).collect())
+}
+
+/// Parse direct file-backed imports together with their raw-source statement byte spans.
+fn source_imports_with_spans(
+    source_path: &Path,
+    raw_source: &str,
+) -> Result<Vec<(String, std::ops::Range<usize>)>, String> {
     let name = source_path.display().to_string();
     let peeled = radix::module::driver::peel_raw_source(&name, raw_source).map_err(|error| {
         format!(
@@ -191,6 +213,7 @@ fn source_imports(source_path: &Path, raw_source: &str) -> Result<Vec<String>, S
             source_path.display()
         )
     })?;
+    let body_offset = peeled.body_byte_offset as usize;
     let locale = radix::module::driver::split_frontmatter(raw_source)
         .ok()
         .and_then(|frontmatter| frontmatter.frontmatter_text)
@@ -230,7 +253,11 @@ fn source_imports(source_path: &Path, raw_source: &str) -> Result<Vec<String>, S
         .statements
         .iter()
         .filter_map(|statement| match &statement.kind {
-            StmtKind::Import(import) => Some(parsed.interner.resolve(import.path).to_owned()),
+            StmtKind::Import(import) => Some((
+                parsed.interner.resolve(import.path).to_owned(),
+                (body_offset + statement.span.start as usize)
+                    ..(body_offset + statement.span.end as usize),
+            )),
             _ => None,
         })
         .collect())
