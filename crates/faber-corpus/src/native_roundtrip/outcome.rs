@@ -1,0 +1,1228 @@
+//! Structured outcome classification separating expected source errors from failed baseline
+//! stages, capability refusals, missing context, unsupported documents, and infrastructure errors.
+//!
+//! Reuses `crate::resolve_case`, `crate::diagnostic_tokens_match`,
+//! `crate::judge_reject_diagnostic_tokens`, and `crate::RefusalClass::from_diagnostic_id` on the
+//! `"faber"` route (never `"roundtrip"` Latin applicability drops or unrelated backend target
+//! overrides such as `[case.targets.c]`).
+//!
+//! Diagnostics are identified structurally by `(phase, code, diagnostic_id, issue, sorted args)`
+//! with multiplicity tracked explicitly; localized prose (`message` / `help`) is never inspected.
+//! Warnings and advisories (`severity` of `"warning"` or `"info"`) are always recorded separately
+//! from error diagnostics.
+
+#[cfg(test)]
+#[path = "outcome_test.rs"]
+mod tests;
+
+use crate::fixture::InputSections;
+use crate::native_roundtrip::inventory::{InventoryEntry, TargetOverrideSummary};
+use crate::native_roundtrip::reference::{
+    RecordedDiagnostic, RecordedSpan, ReferenceEntry, ReferenceStage, ReferenceStatus,
+};
+use crate::{
+    CaseSpec, RefusalClass, TargetExpectation, diagnostic_tokens_match,
+    judge_reject_diagnostic_tokens, resolve_case,
+};
+use radix::module::diagnostics::{DiagnosticId, is_flat_diagnostic_code, lookup_by_code};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// Schema version written into every judged outcome record.
+pub const OUTCOME_SCHEMA_VERSION: u32 = 1;
+
+/// Route name passed to `crate::resolve_case` when resolving Faber frontend expectations.
+///
+/// Using `"faber"` avoids `"roundtrip"` Latin applicability drops and ignores unrelated backend
+/// target overrides (for example `[case.targets.c]`).
+pub const FABER_ROUTE: &str = "faber";
+
+/// Coarse compiler phase family used for strict phase-compatible reject judging.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhaseFamily {
+    /// Filesystem or source-loading phase.
+    Io,
+    /// Lexing / tokenization phase.
+    Lex,
+    /// Parsing / grammar phase.
+    Parse,
+    /// Semantic analysis phases (`resolve`, `lower`, `typecheck`, `analysis`).
+    Semantic,
+    /// MIR lowering or validation phase.
+    Mir,
+    /// Target code generation phase.
+    Codegen,
+    /// Tooling, packaging, locale, or document-policy phase.
+    Tool,
+}
+
+impl PhaseFamily {
+    /// Map a lowercase compiler phase label (`RecordedDiagnostic::phase`) to its family.
+    #[must_use]
+    pub fn from_phase(phase: &str) -> Option<Self> {
+        match phase {
+            "io" => Some(Self::Io),
+            "lex" => Some(Self::Lex),
+            "parse" => Some(Self::Parse),
+            "resolve" | "lower" | "typecheck" | "analysis" => Some(Self::Semantic),
+            "mir" => Some(Self::Mir),
+            "codegen" => Some(Self::Codegen),
+            "tool" => Some(Self::Tool),
+            _ => None,
+        }
+    }
+
+    /// Return the stable lowercase string identifier for this phase family.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Io => "io",
+            Self::Lex => "lex",
+            Self::Parse => "parse",
+            Self::Semantic => "semantic",
+            Self::Mir => "mir",
+            Self::Codegen => "codegen",
+            Self::Tool => "tool",
+        }
+    }
+
+    /// Return whether this phase family belongs to source-analysis front-end stages.
+    #[must_use]
+    pub const fn is_source_phase(self) -> bool {
+        matches!(self, Self::Lex | Self::Parse | Self::Semantic)
+    }
+}
+
+/// Top-level judged outcome classification for one corpus case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeKind {
+    /// Source accepted, emitted, revalidated, and (when supplied) normalized cleanly on a positive
+    /// case.
+    Emitted,
+    /// Source-phase rejection satisfying every expected source reject token with compatible phase
+    /// and structured diagnostic identity.
+    ExpectedReject,
+    /// Case declared expected source reject token(s), but the frontend accepted/emitted it.
+    UnexpectedAccept,
+    /// Positive case failed in source analysis with an ordinary error, or a reject case produced
+    /// missing, wrong, wrong-phase, or post-source-only diagnostics.
+    UnexpectedReject,
+    /// Source or prepare capability refusal (`RefusalClass::NotYet` / `RefusalClass::Never`),
+    /// distinct from ordinary unexpected rejects.
+    CapabilityRefusal,
+    /// Missing file, import, library home, locale pack, or I/O context.
+    MissingContext,
+    /// Unsupported or protected document structure (for example `HeaderOnly`, signed immutable
+    /// documents, missing Faber section, or deferred test-only input without normalization).
+    UnsupportedDocument,
+    /// Post-source pipeline failure (`Emit`, `CommentPreserve`, `Revalidate`), formatter /
+    /// normalization failure on previously accepted input, or harness integrity error.
+    InfrastructureFailure,
+}
+
+impl OutcomeKind {
+    /// Return the stable lowercase string identifier for this outcome.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Emitted => "emitted",
+            Self::ExpectedReject => "expected_reject",
+            Self::UnexpectedAccept => "unexpected_accept",
+            Self::UnexpectedReject => "unexpected_reject",
+            Self::CapabilityRefusal => "capability_refusal",
+            Self::MissingContext => "missing_context",
+            Self::UnsupportedDocument => "unsupported_document",
+            Self::InfrastructureFailure => "infrastructure_failure",
+        }
+    }
+}
+
+/// Canonical named diagnostic argument stored inside [`DiagnosticKey`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct DiagnosticKeyArg {
+    /// Static template key (for example `issue`, `expected`, `name`).
+    pub name: String,
+    /// Owned argument value.
+    pub value: String,
+}
+
+/// Prose-free structural diagnostic identity used for equality and multiset comparison.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct DiagnosticKey {
+    /// Lowercase compiler phase label.
+    pub phase: String,
+    /// Flat `[EWI]nnnn` or legacy diagnostic code, when present.
+    pub code: Option<String>,
+    /// Central registry identifier, when present.
+    pub diagnostic_id: Option<String>,
+    /// First `issue` argument value, when present.
+    pub issue: Option<String>,
+    /// Canonical sorted `(name, value)` arguments preserving duplicate entries.
+    pub args: Vec<DiagnosticKeyArg>,
+}
+
+impl DiagnosticKey {
+    /// Construct a prose-free key from a [`RecordedDiagnostic`], omitting spans and line numbers.
+    #[must_use]
+    pub fn from_recorded(diagnostic: &RecordedDiagnostic) -> Self {
+        let mut args: Vec<DiagnosticKeyArg> = diagnostic
+            .args
+            .iter()
+            .map(|arg| DiagnosticKeyArg {
+                name: arg.name.clone(),
+                value: arg.value.clone(),
+            })
+            .collect();
+        args.sort();
+        Self {
+            phase: diagnostic.phase.clone(),
+            code: diagnostic.code.clone(),
+            diagnostic_id: diagnostic.diagnostic_id.clone(),
+            issue: diagnostic.issue.clone(),
+            args,
+        }
+    }
+}
+
+/// Original location metadata retained outside [`DiagnosticKey`] equality identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiagnosticLocation {
+    /// Optional byte-offset span.
+    pub span: Option<RecordedSpan>,
+    /// Optional one-based physical line number.
+    pub line: Option<u32>,
+}
+
+/// Grouped summary of identical [`DiagnosticKey`] entries with explicit multiplicity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StructuredDiagnosticSummary {
+    /// Canonical prose-free identity.
+    pub key: DiagnosticKey,
+    /// Number of occurrences matching `key`.
+    pub multiplicity: usize,
+    /// Original source locations retained for diagnostics and diffs.
+    pub locations: Vec<DiagnosticLocation>,
+}
+
+/// Key and occurrence count reported in [`DiagnosticMultisetDiff`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiagnosticKeyCount {
+    /// Canonical prose-free diagnostic identity.
+    pub key: DiagnosticKey,
+    /// Occurrence count.
+    pub count: usize,
+}
+
+/// Multiplicity discrepancy for a key present on both sides with different counts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiagnosticMultiplicityMismatch {
+    /// Canonical prose-free diagnostic identity.
+    pub key: DiagnosticKey,
+    /// Expected occurrence count.
+    pub expected_count: usize,
+    /// Observed occurrence count.
+    pub observed_count: usize,
+}
+
+/// Exact multiset comparison result between expected and observed [`DiagnosticKey`] lists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiagnosticMultisetDiff {
+    /// `true` iff `missing`, `extra`, and `count_mismatches` are all empty.
+    pub matches: bool,
+    /// Keys present in `expected` and absent from `observed`.
+    pub missing: Vec<DiagnosticKeyCount>,
+    /// Keys present in `observed` and absent from `expected`.
+    pub extra: Vec<DiagnosticKeyCount>,
+    /// Keys present in both sides with differing occurrence counts.
+    pub count_mismatches: Vec<DiagnosticMultiplicityMismatch>,
+}
+
+/// Optional status reported by A3 normalization / canonicalization into A4's judge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NormalizationStatus {
+    /// Normalization completed cleanly.
+    Succeeded,
+    /// Normalization/formatter failed on previously accepted input.
+    Failed,
+    /// Normalization preserved headers only because the document is intentionally header-only.
+    HeaderOnly,
+    /// Document structure is unsupported for normalization (for example signed immutable content).
+    UnsupportedDocument,
+    /// Harness or I/O integrity failure while running normalization.
+    HarnessFailure,
+}
+
+/// Explicit normalization stage outcome passed by A5 (`snapshot.rs`) into [`judge_case_outcome`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NormalizationOutcomeInput {
+    /// Normalization status.
+    pub status: NormalizationStatus,
+    /// Pipeline stage label (for example `"canonicalize"`, `"format"`, `"revalidate"`).
+    pub stage: String,
+    /// Optional structured reason string.
+    pub reason: Option<String>,
+    /// Diagnostics emitted during normalization (errors and warnings kept separated by judge).
+    pub diagnostics: Vec<RecordedDiagnostic>,
+}
+
+/// Match result for one expected source reject token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenMatchStatus {
+    /// Matched a source-phase error diagnostic with a compatible phase family.
+    Matched,
+    /// Did not appear in source or post-source error diagnostics.
+    Missing,
+    /// Matched a source-phase error diagnostic whose phase family conflicted with the expected
+    /// phase family.
+    WrongPhase,
+    /// Appeared only in post-source error diagnostics (cannot satisfy a source reject).
+    PostSourceOnly,
+}
+
+/// Per-token audit record for expected source reject evaluation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExpectedRejectDetail {
+    /// Expected token from the source header (`diagnostic` / `diagnostics`).
+    pub token: String,
+    /// Expected phase family resolved from caller hints, legacy prefix, or registry metadata.
+    pub expected_phase: Option<PhaseFamily>,
+    /// Observed diagnostic phase when a candidate match was seen.
+    pub matched_phase: Option<String>,
+    /// Observed diagnostic code when a candidate match was seen.
+    pub matched_code: Option<String>,
+    /// Match verdict for this token.
+    pub status: TokenMatchStatus,
+}
+
+/// Source-route expectations derived from an [`InventoryEntry`] via `crate::resolve_case`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSourceExpectations {
+    /// Deduplicated expected source reject tokens (never backend target overrides).
+    pub expected_reject_tokens: Vec<String>,
+    /// Case `[build].target` metadata preserved without dropping source expectations.
+    pub bound_target: Option<String>,
+    /// Non-Faber `[case.targets.*]` overrides kept separate from source expectations.
+    pub ignored_target_overrides: BTreeMap<String, TargetOverrideSummary>,
+}
+
+/// Complete judged outcome for one corpus case.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JudgedCaseOutcome {
+    /// Schema version (`1`).
+    pub schema: u32,
+    /// Slash-separated relative path matching `inventory.jsonl` and `reference.jsonl`.
+    pub path: String,
+    /// Suite-relative corpus identifier.
+    pub case_id: String,
+    /// SHA-256 hex digest of the raw input file bytes.
+    pub input_sha256: String,
+    /// Resolved reader locale.
+    pub locale: String,
+    /// Final outcome classification.
+    pub outcome: OutcomeKind,
+    /// Human-readable classification explanation (never parsed as machine truth).
+    pub reason: Option<String>,
+    /// Refusal class label (`"designed"`, `"not-yet"`, or `"never"`) when applicable.
+    pub refusal_class: Option<String>,
+    /// Underlying reference capture status.
+    pub reference_status: ReferenceStatus,
+    /// Underlying reference capture stage.
+    pub reference_stage: ReferenceStage,
+    /// Underlying normalization status when supplied.
+    pub normalization_status: Option<NormalizationStatus>,
+    /// Informational `[build].target` declared in frontmatter.
+    pub bound_target: Option<String>,
+    /// Expected source reject tokens evaluated on the `"faber"` route.
+    pub expected_reject_tokens: Vec<String>,
+    /// Backend `[case.targets.*]` overrides ignored for the `"faber"` route.
+    pub ignored_target_overrides: BTreeMap<String, TargetOverrideSummary>,
+    /// Per-token audit trail when `expected_reject_tokens` is non-empty.
+    pub reject_checks: Vec<ExpectedRejectDetail>,
+    /// Structured summary of source-stage error diagnostics.
+    pub source_errors: Vec<StructuredDiagnosticSummary>,
+    /// Structured summary of post-source (`Emit`, `CommentPreserve`, `Revalidate`) error
+    /// diagnostics.
+    pub post_source_errors: Vec<StructuredDiagnosticSummary>,
+    /// Structured summary of normalization-stage error diagnostics.
+    pub normalization_errors: Vec<StructuredDiagnosticSummary>,
+    /// Non-error warnings and advisories across all stages, separated from errors.
+    pub warnings: Vec<RecordedDiagnostic>,
+    /// Raw source-stage diagnostics preserved from `ReferenceEntry`.
+    pub source_diagnostics: Vec<RecordedDiagnostic>,
+    /// Raw post-source diagnostics preserved from `ReferenceEntry`.
+    pub post_source_diagnostics: Vec<RecordedDiagnostic>,
+    /// Raw normalization diagnostics preserved when supplied.
+    pub normalization_diagnostics: Vec<RecordedDiagnostic>,
+}
+
+/// Resolve source-header expectations for `inv` on the `"faber"` route using
+/// `crate::resolve_case`.
+///
+/// Clears `bound_target` on the temporary `CaseSpec` passed into `resolve_case` so package build
+/// targets do not drop source expectations, and keeps non-`"faber"` `[case.targets.*]` entries in
+/// `ignored_target_overrides`.
+///
+/// # Errors
+///
+/// Returns an error if `crate::resolve_case` rejects the synthesized case specification.
+pub fn resolve_source_expectations(
+    inv: &InventoryEntry,
+) -> Result<ResolvedSourceExpectations, String> {
+    let mut targets = BTreeMap::new();
+    let mut ignored_target_overrides = BTreeMap::new();
+    for (name, override_summary) in &inv.target_overrides {
+        let mut pin = TargetExpectation::pass();
+        pin.rejects = override_summary.rejects;
+        pin.reject_tokens.clone_from(&override_summary.diagnostics);
+        targets.insert(name.clone(), pin);
+        if name != FABER_ROUTE {
+            ignored_target_overrides.insert(name.clone(), override_summary.clone());
+        }
+    }
+
+    let spec = CaseSpec {
+        id: inv.case_id.clone(),
+        input: PathBuf::from(&inv.path),
+        dir: PathBuf::from(&inv.path)
+            .parent()
+            .map_or_else(|| PathBuf::from("."), PathBuf::from),
+        rooted: false,
+        single_file: true,
+        group: None,
+        category: inv.category.clone(),
+        domain: inv.domain.clone(),
+        args: Vec::new(),
+        expect: None,
+        targets,
+        diagnostics: inv.reject_tokens.clone(),
+        // Preserve frontmatter [build].target as metadata instead of letting resolve_case mark the
+        // Faber frontend route as NotApplicable and clear source reject_tokens.
+        bound_target: None,
+        needs_device_only: false,
+        frontmatter_category: None,
+        sections: InputSections::default(),
+    };
+
+    let resolved = resolve_case(spec, FABER_ROUTE, &BTreeMap::new(), None)?;
+    Ok(ResolvedSourceExpectations {
+        expected_reject_tokens: resolved.target.reject_tokens,
+        bound_target: inv.bound_target.clone(),
+        ignored_target_overrides,
+    })
+}
+
+/// Group `diagnostics` into sorted, prose-free [`StructuredDiagnosticSummary`] rows preserving
+/// multiplicity and keeping original locations outside key equality.
+#[must_use]
+pub fn summarize_diagnostics(
+    diagnostics: &[RecordedDiagnostic],
+) -> Vec<StructuredDiagnosticSummary> {
+    let mut grouped: BTreeMap<DiagnosticKey, (usize, Vec<DiagnosticLocation>)> = BTreeMap::new();
+    for diagnostic in diagnostics {
+        let key = DiagnosticKey::from_recorded(diagnostic);
+        let entry = grouped.entry(key).or_insert_with(|| (0, Vec::new()));
+        entry.0 += 1;
+        entry.1.push(DiagnosticLocation {
+            span: diagnostic.span,
+            line: diagnostic.line,
+        });
+    }
+    grouped
+        .into_iter()
+        .map(
+            |(key, (multiplicity, locations))| StructuredDiagnosticSummary {
+                key,
+                multiplicity,
+                locations,
+            },
+        )
+        .collect()
+}
+
+/// Compare two [`DiagnosticKey`] slices as exact multisets preserving multiplicity.
+#[must_use]
+pub fn compare_diagnostic_multisets(
+    expected: &[DiagnosticKey],
+    observed: &[DiagnosticKey],
+) -> DiagnosticMultisetDiff {
+    let mut exp_counts: BTreeMap<&DiagnosticKey, usize> = BTreeMap::new();
+    for key in expected {
+        *exp_counts.entry(key).or_insert(0) += 1;
+    }
+    let mut obs_counts: BTreeMap<&DiagnosticKey, usize> = BTreeMap::new();
+    for key in observed {
+        *obs_counts.entry(key).or_insert(0) += 1;
+    }
+
+    let mut missing = Vec::new();
+    let mut extra = Vec::new();
+    let mut count_mismatches = Vec::new();
+
+    for (key, &expected_count) in &exp_counts {
+        match obs_counts.get(key).copied() {
+            None => missing.push(DiagnosticKeyCount {
+                key: (*key).clone(),
+                count: expected_count,
+            }),
+            Some(observed_count) if observed_count != expected_count => {
+                count_mismatches.push(DiagnosticMultiplicityMismatch {
+                    key: (*key).clone(),
+                    expected_count,
+                    observed_count,
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    for (key, &observed_count) in &obs_counts {
+        if !exp_counts.contains_key(key) {
+            extra.push(DiagnosticKeyCount {
+                key: (*key).clone(),
+                count: observed_count,
+            });
+        }
+    }
+
+    let matches = missing.is_empty() && extra.is_empty() && count_mismatches.is_empty();
+    DiagnosticMultisetDiff {
+        matches,
+        missing,
+        extra,
+        count_mismatches,
+    }
+}
+
+/// Resolve the expected [`PhaseFamily`] for a canonical diagnostic token when determinable.
+///
+/// Inspects legacy `CODE:issue` prefixes (`LEX*`, `PARSE*`, `SEM*`, `RESOLVE*`, `TYPE*`, `LOWER*`,
+/// `WARN*`, `MIR*`, `CODEGEN*`, `IO*`, `LOCALE*`, `PKG*`, `TOOL*`) and flat `[EWI]nnnn` entries
+/// via `radix::module::diagnostics::lookup_by_code`.
+///
+/// Because `radix_diagnostics::DiagnosticEntry` does not yet store a `DiagnosticPhase` field (and
+/// flat numbers carry no phase meaning), unmapped flat codes return `None`. Callers comparing
+/// against a captured reference row may supply exact per-token phases via
+/// [`judge_case_outcome_with_phases`].
+#[must_use]
+pub fn expected_phase_family(token: &str) -> Option<PhaseFamily> {
+    if is_flat_diagnostic_code(token) {
+        let entry = lookup_by_code(token)?;
+        return phase_family_for_diagnostic_id(entry.id);
+    }
+    let prefix = token
+        .split_once(':')
+        .map_or(token, |(code, _)| code)
+        .to_ascii_uppercase();
+    if prefix.starts_with("LEX") {
+        Some(PhaseFamily::Lex)
+    } else if prefix.starts_with("PARSE") {
+        Some(PhaseFamily::Parse)
+    } else if prefix.starts_with("SEM")
+        || prefix.starts_with("RESOLVE")
+        || prefix.starts_with("TYPE")
+        || prefix.starts_with("LOWER")
+        || prefix.starts_with("WARN")
+    {
+        Some(PhaseFamily::Semantic)
+    } else if prefix.starts_with("MIR") {
+        Some(PhaseFamily::Mir)
+    } else if prefix.starts_with("CODEGEN") {
+        Some(PhaseFamily::Codegen)
+    } else if prefix.starts_with("IO") {
+        Some(PhaseFamily::Io)
+    } else if prefix.starts_with("LOCALE")
+        || prefix.starts_with("PKG")
+        || prefix.starts_with("TOOL")
+    {
+        Some(PhaseFamily::Tool)
+    } else {
+        None
+    }
+}
+
+/// Map known central-registry [`DiagnosticId`] variants onto their [`PhaseFamily`].
+///
+/// Never infers phase from numeric code ranges.
+fn phase_family_for_diagnostic_id(id: DiagnosticId) -> Option<PhaseFamily> {
+    if matches!(
+        id,
+        DiagnosticId::SourceReadFailed
+            | DiagnosticId::StdinReadFailed
+            | DiagnosticId::LoadFailed
+            | DiagnosticId::LibraryLocalePackLoadFailed
+    ) {
+        return Some(PhaseFamily::Io);
+    }
+    if matches!(
+        id,
+        DiagnosticId::LocaleKeywordSuggestion
+            | DiagnosticId::MixedScriptIdentifier
+            | DiagnosticId::LocaleSpellingDeprecated
+            | DiagnosticId::RadixAnnotationDeprecated
+            | DiagnosticId::PackageBuildFailed
+            | DiagnosticId::PackageFeatureNotYet
+            | DiagnosticId::ImportTargetBound
+            | DiagnosticId::Unresolved
+            | DiagnosticId::MissingFaberSection
+            | DiagnosticId::SignedDocumentImmutable
+    ) {
+        return Some(PhaseFamily::Tool);
+    }
+    if matches!(
+        id,
+        DiagnosticId::UnterminatedStringLiteral | DiagnosticId::UnknownEscape
+    ) {
+        return Some(PhaseFamily::Lex);
+    }
+    if matches!(
+        id,
+        DiagnosticId::ExpectedKeyword | DiagnosticId::ParseResultMissingProgram
+    ) {
+        return Some(PhaseFamily::Parse);
+    }
+    let name = id.name();
+    if name.starts_with("Mir") || name.starts_with("UnsupportedMirLowering") {
+        return Some(PhaseFamily::Mir);
+    }
+    if name.starts_with("Codegen")
+        || matches!(
+            RefusalClass::from_diagnostic_id(id),
+            Some(RefusalClass::NotYet | RefusalClass::Never)
+        )
+    {
+        return Some(PhaseFamily::Codegen);
+    }
+    if matches!(
+        id,
+        DiagnosticId::FormatTypeUnsupported
+            | DiagnosticId::ConversionViaUnknownHint
+            | DiagnosticId::ConversionViaMissingHint
+            | DiagnosticId::UnsupportedConversion
+            | DiagnosticId::TypeMismatch
+            | DiagnosticId::ExpressionTypeMismatch
+            | DiagnosticId::ExpressionTypeMismatchArity
+            | DiagnosticId::PureCaptureMutationForbidden
+            | DiagnosticId::StoreConstantOutOfRange
+            | DiagnosticId::SemanticResultMissingAccessFacts
+            | DiagnosticId::SemanticResultMissingHir
+            | DiagnosticId::WriteWhileBorrowed
+            | DiagnosticId::AssignThroughRef
+            | DiagnosticId::PossiblyUninitialized
+            | DiagnosticId::BoundedBufferCapture
+            | DiagnosticId::BoundedBufferNamedPlace
+            | DiagnosticId::ExplicitValueNeedsMarker
+            | DiagnosticId::LoopCollectionShapeChange
+            | DiagnosticId::BitsConversionWidthMismatch
+            | DiagnosticId::BitsViaClauseNotAllowed
+            | DiagnosticId::MathWordShadowed
+            | DiagnosticId::OutputWordShadowed
+            | DiagnosticId::ForLoopLockstepLengthMismatch
+            | DiagnosticId::LaneIndependenceUnproven
+            | DiagnosticId::ReductionBodyEffect
+            | DiagnosticId::ReductionLockstepUnsupported
+            | DiagnosticId::ScanOperatorUnsupported
+            | DiagnosticId::KernelFragmentModeRetired
+            | DiagnosticId::LockstepAndRetired
+    ) {
+        return Some(PhaseFamily::Semantic);
+    }
+    None
+}
+
+/// Judge one corpus case outcome from its inventory record, captured reference row, and optional
+/// normalization outcome.
+#[must_use]
+pub fn judge_case_outcome(
+    inv: &InventoryEntry,
+    reference: &ReferenceEntry,
+    normalization: Option<&NormalizationOutcomeInput>,
+) -> JudgedCaseOutcome {
+    judge_case_outcome_with_phases(inv, reference, normalization, None)
+}
+
+/// Judge one corpus case outcome with optional caller-supplied expected phase families per token.
+#[must_use]
+pub fn judge_case_outcome_with_phases(
+    inv: &InventoryEntry,
+    reference: &ReferenceEntry,
+    normalization: Option<&NormalizationOutcomeInput>,
+    expected_phases: Option<&BTreeMap<String, PhaseFamily>>,
+) -> JudgedCaseOutcome {
+    let source_error_diags: Vec<RecordedDiagnostic> = reference
+        .source_diagnostics
+        .iter()
+        .filter(|diag| is_error_severity(diag))
+        .cloned()
+        .collect();
+    let post_source_error_diags: Vec<RecordedDiagnostic> = reference
+        .post_source_diagnostics
+        .iter()
+        .filter(|diag| is_error_severity(diag))
+        .cloned()
+        .collect();
+    let norm_diags: Vec<RecordedDiagnostic> = normalization
+        .map(|norm| norm.diagnostics.clone())
+        .unwrap_or_default();
+    let norm_error_diags: Vec<RecordedDiagnostic> = norm_diags
+        .iter()
+        .filter(|diag| is_error_severity(diag))
+        .cloned()
+        .collect();
+
+    let warnings: Vec<RecordedDiagnostic> = reference
+        .source_diagnostics
+        .iter()
+        .chain(reference.post_source_diagnostics.iter())
+        .chain(norm_diags.iter())
+        .filter(|diag| is_warning_or_info(diag))
+        .cloned()
+        .collect();
+
+    let source_errors = summarize_diagnostics(&source_error_diags);
+    let post_source_errors = summarize_diagnostics(&post_source_error_diags);
+    let normalization_errors = summarize_diagnostics(&norm_error_diags);
+    let normalization_status = normalization.map(|norm| norm.status);
+
+    let mut outcome_row = JudgedCaseOutcome {
+        schema: OUTCOME_SCHEMA_VERSION,
+        path: inv.path.clone(),
+        case_id: inv.case_id.clone(),
+        input_sha256: inv.input_sha256.clone(),
+        locale: inv.locale.clone(),
+        outcome: OutcomeKind::InfrastructureFailure,
+        reason: None,
+        refusal_class: None,
+        reference_status: reference.status,
+        reference_stage: reference.stage,
+        normalization_status,
+        bound_target: inv.bound_target.clone(),
+        expected_reject_tokens: Vec::new(),
+        ignored_target_overrides: BTreeMap::new(),
+        reject_checks: Vec::new(),
+        source_errors,
+        post_source_errors,
+        normalization_errors,
+        warnings,
+        source_diagnostics: reference.source_diagnostics.clone(),
+        post_source_diagnostics: reference.post_source_diagnostics.clone(),
+        normalization_diagnostics: norm_diags,
+    };
+
+    let expectations = match resolve_source_expectations(inv) {
+        Ok(expectations) => expectations,
+        Err(error) => {
+            outcome_row.outcome = OutcomeKind::InfrastructureFailure;
+            outcome_row.reason = Some(format!("failed to resolve source expectations: {error}"));
+            return outcome_row;
+        }
+    };
+    outcome_row.bound_target = expectations.bound_target;
+    outcome_row
+        .expected_reject_tokens
+        .clone_from(&expectations.expected_reject_tokens);
+    outcome_row.ignored_target_overrides = expectations.ignored_target_overrides;
+
+    if inv.path != reference.path || inv.input_sha256 != reference.input_sha256 {
+        outcome_row.outcome = OutcomeKind::InfrastructureFailure;
+        outcome_row.reason = Some(format!(
+            "inventory/reference identity mismatch: inv=({}, {}) ref=({}, {})",
+            inv.path, inv.input_sha256, reference.path, reference.input_sha256
+        ));
+        return outcome_row;
+    }
+
+    let expected_tokens = &outcome_row.expected_reject_tokens;
+
+    if reference.test_only || reference.status == ReferenceStatus::TestOnlyDeferred {
+        let (kind, reason) = classify_test_only(normalization, &norm_error_diags, expected_tokens);
+        outcome_row.outcome = kind;
+        outcome_row.reason = Some(reason);
+        return outcome_row;
+    }
+
+    if reference.status == ReferenceStatus::Emitted {
+        let (kind, reason) = classify_emitted(
+            &post_source_error_diags,
+            normalization,
+            &norm_error_diags,
+            expected_tokens,
+        );
+        outcome_row.outcome = kind;
+        outcome_row.reason = reason;
+        return outcome_row;
+    }
+
+    // Reference status is Failed. Separate stage families explicitly.
+    match reference.stage {
+        ReferenceStage::Emit | ReferenceStage::CommentPreserve | ReferenceStage::Revalidate => {
+            outcome_row.outcome = OutcomeKind::InfrastructureFailure;
+            let suffix = if expected_tokens.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " (cannot credit expected reject token(s): {})",
+                    expected_tokens.join(", ")
+                )
+            };
+            outcome_row.reason = Some(format!(
+                "post-source failure at stage {}{suffix}",
+                reference.stage.as_str()
+            ));
+            outcome_row
+        }
+        ReferenceStage::Io => {
+            outcome_row.outcome = OutcomeKind::MissingContext;
+            outcome_row.reason = Some("source I/O failure during reference capture".to_owned());
+            outcome_row
+        }
+        ReferenceStage::Complete | ReferenceStage::TestOnly => {
+            outcome_row.outcome = OutcomeKind::InfrastructureFailure;
+            outcome_row.reason = Some(format!(
+                "inconsistent failed reference row at stage {}",
+                reference.stage.as_str()
+            ));
+            outcome_row
+        }
+        ReferenceStage::Prepare | ReferenceStage::SourceAnalysis => {
+            if source_error_diags.is_empty() {
+                outcome_row.outcome = OutcomeKind::InfrastructureFailure;
+                outcome_row.reason = Some(format!(
+                    "failed reference row at stage {} carried no error diagnostics",
+                    reference.stage.as_str()
+                ));
+                return outcome_row;
+            }
+            if !expected_tokens.is_empty() {
+                let (kind, reason, refusal_class, checks) = judge_expected_source_reject(
+                    expected_tokens,
+                    &source_error_diags,
+                    &post_source_error_diags,
+                    normalization,
+                    expected_phases,
+                );
+                outcome_row.outcome = kind;
+                outcome_row.reason = Some(reason);
+                outcome_row.refusal_class = refusal_class;
+                outcome_row.reject_checks = checks;
+                return outcome_row;
+            }
+            let (kind, reason, refusal_class) = classify_unexpected_source_error(
+                &source_error_diags,
+                reference.stage,
+                normalization,
+            );
+            outcome_row.outcome = kind;
+            outcome_row.reason = Some(reason);
+            outcome_row.refusal_class = refusal_class;
+            outcome_row
+        }
+    }
+}
+
+/// Classify a deferred test-only row with optional normalization outcome.
+fn classify_test_only(
+    normalization: Option<&NormalizationOutcomeInput>,
+    norm_error_diags: &[RecordedDiagnostic],
+    expected_tokens: &[String],
+) -> (OutcomeKind, String) {
+    let Some(norm) = normalization else {
+        return (
+            OutcomeKind::UnsupportedDocument,
+            "test_only_deferred".to_owned(),
+        );
+    };
+    match norm.status {
+        NormalizationStatus::HeaderOnly | NormalizationStatus::UnsupportedDocument => (
+            OutcomeKind::UnsupportedDocument,
+            norm.reason
+                .clone()
+                .unwrap_or_else(|| "unsupported test-only document".to_owned()),
+        ),
+        NormalizationStatus::Failed | NormalizationStatus::HarnessFailure => (
+            OutcomeKind::InfrastructureFailure,
+            norm.reason
+                .clone()
+                .unwrap_or_else(|| format!("normalization failed at stage {}", norm.stage)),
+        ),
+        NormalizationStatus::Succeeded => {
+            if !norm_error_diags.is_empty() {
+                (
+                    OutcomeKind::InfrastructureFailure,
+                    "normalization reported succeeded with error diagnostics".to_owned(),
+                )
+            } else if !expected_tokens.is_empty() {
+                (
+                    OutcomeKind::UnexpectedAccept,
+                    format!(
+                        "expected reject token(s) {} but test-only input succeeded",
+                        expected_tokens.join(", ")
+                    ),
+                )
+            } else {
+                (
+                    OutcomeKind::Emitted,
+                    "test-only input normalized cleanly".to_owned(),
+                )
+            }
+        }
+    }
+}
+
+/// Classify an emitted reference row, ensuring normalization or post-source errors always surface
+/// as discrepancies and never as `ExpectedReject` or `Emitted`.
+fn classify_emitted(
+    post_source_error_diags: &[RecordedDiagnostic],
+    normalization: Option<&NormalizationOutcomeInput>,
+    norm_error_diags: &[RecordedDiagnostic],
+    expected_tokens: &[String],
+) -> (OutcomeKind, Option<String>) {
+    if !post_source_error_diags.is_empty() {
+        return (
+            OutcomeKind::InfrastructureFailure,
+            Some("emitted row carried post-source error diagnostics".to_owned()),
+        );
+    }
+    if let Some(norm) = normalization {
+        match norm.status {
+            NormalizationStatus::HeaderOnly | NormalizationStatus::UnsupportedDocument => {
+                return (
+                    OutcomeKind::UnsupportedDocument,
+                    Some(
+                        norm.reason
+                            .clone()
+                            .unwrap_or_else(|| format!("unsupported document at {}", norm.stage)),
+                    ),
+                );
+            }
+            NormalizationStatus::Failed | NormalizationStatus::HarnessFailure => {
+                return (
+                    OutcomeKind::InfrastructureFailure,
+                    Some(norm.reason.clone().unwrap_or_else(|| {
+                        format!("normalization failed at stage {}", norm.stage)
+                    })),
+                );
+            }
+            NormalizationStatus::Succeeded => {
+                if !norm_error_diags.is_empty() {
+                    return (
+                        OutcomeKind::InfrastructureFailure,
+                        Some(format!(
+                            "normalization reported succeeded at stage {} with error diagnostics",
+                            norm.stage
+                        )),
+                    );
+                }
+            }
+        }
+    }
+    if !expected_tokens.is_empty() {
+        return (
+            OutcomeKind::UnexpectedAccept,
+            Some(format!(
+                "expected source rejection ({}) but frontend emitted output",
+                expected_tokens.join(", ")
+            )),
+        );
+    }
+    (OutcomeKind::Emitted, None)
+}
+
+/// Evaluate expected source reject tokens against source-phase errors only, enforcing phase
+/// compatibility and reusing `crate::judge_reject_diagnostic_tokens`.
+fn judge_expected_source_reject(
+    expected_tokens: &[String],
+    source_error_diags: &[RecordedDiagnostic],
+    post_source_error_diags: &[RecordedDiagnostic],
+    normalization: Option<&NormalizationOutcomeInput>,
+    expected_phases: Option<&BTreeMap<String, PhaseFamily>>,
+) -> (
+    OutcomeKind,
+    String,
+    Option<String>,
+    Vec<ExpectedRejectDetail>,
+) {
+    if let Some(norm) = normalization
+        && matches!(
+            norm.status,
+            NormalizationStatus::Failed | NormalizationStatus::HarnessFailure
+        )
+    {
+        return (
+            OutcomeKind::InfrastructureFailure,
+            norm.reason.clone().unwrap_or_else(|| {
+                format!("normalization failure at {} on reject case", norm.stage)
+            }),
+            None,
+            Vec::new(),
+        );
+    }
+
+    let source_token_bag = format_diagnostic_token_bag(source_error_diags);
+    let baseline_verdict =
+        judge_reject_diagnostic_tokens(expected_tokens, false, &source_token_bag);
+
+    let mut details = Vec::with_capacity(expected_tokens.len());
+    let mut failures = Vec::new();
+
+    for token in expected_tokens {
+        let expected_phase = expected_phases
+            .and_then(|map| map.get(token).copied())
+            .or_else(|| expected_phase_family(token));
+
+        let matching_source: Vec<&RecordedDiagnostic> = source_error_diags
+            .iter()
+            .filter(|diag| diagnostic_matches_token(diag, token))
+            .collect();
+
+        if let Some(matched) = matching_source
+            .iter()
+            .find(|diag| phase_is_compatible(expected_phase, &diag.phase))
+        {
+            details.push(ExpectedRejectDetail {
+                token: token.clone(),
+                expected_phase,
+                matched_phase: Some(matched.phase.clone()),
+                matched_code: matched.code.clone(),
+                status: TokenMatchStatus::Matched,
+            });
+            continue;
+        }
+
+        if let Some(wrong_phase_diag) = matching_source.first() {
+            details.push(ExpectedRejectDetail {
+                token: token.clone(),
+                expected_phase,
+                matched_phase: Some(wrong_phase_diag.phase.clone()),
+                matched_code: wrong_phase_diag.code.clone(),
+                status: TokenMatchStatus::WrongPhase,
+            });
+            failures.push(format!(
+                "{token}: wrong phase '{}' (expected {})",
+                wrong_phase_diag.phase,
+                expected_phase.map_or("source phase", PhaseFamily::as_str)
+            ));
+            continue;
+        }
+
+        if let Some(post_diag) = post_source_error_diags
+            .iter()
+            .find(|diag| diagnostic_matches_token(diag, token))
+        {
+            details.push(ExpectedRejectDetail {
+                token: token.clone(),
+                expected_phase,
+                matched_phase: Some(post_diag.phase.clone()),
+                matched_code: post_diag.code.clone(),
+                status: TokenMatchStatus::PostSourceOnly,
+            });
+            failures.push(format!(
+                "{token}: appeared only in post-source diagnostics (phase '{}')",
+                post_diag.phase
+            ));
+            continue;
+        }
+
+        details.push(ExpectedRejectDetail {
+            token: token.clone(),
+            expected_phase,
+            matched_phase: None,
+            matched_code: None,
+            status: TokenMatchStatus::Missing,
+        });
+        failures.push(format!("{token}: missing from source diagnostics"));
+    }
+
+    if !failures.is_empty() {
+        return (
+            OutcomeKind::UnexpectedReject,
+            format!("expected source reject mismatch: {}", failures.join("; ")),
+            None,
+            details,
+        );
+    }
+
+    if let Some((verdict, reason, refusal_class)) = baseline_verdict {
+        if verdict == "refused" {
+            return (
+                OutcomeKind::ExpectedReject,
+                reason.unwrap_or_else(|| expected_tokens.join(", ")),
+                refusal_class.map(|class| class.label().to_owned()),
+                details,
+            );
+        }
+        return (
+            OutcomeKind::UnexpectedReject,
+            reason.unwrap_or_else(|| "reject token check failed".to_owned()),
+            None,
+            details,
+        );
+    }
+
+    (
+        OutcomeKind::UnexpectedReject,
+        "expected reject check returned no verdict".to_owned(),
+        None,
+        details,
+    )
+}
+
+/// Classify a source-phase failure on a positive case into `UnsupportedDocument`,
+/// `MissingContext`, `CapabilityRefusal`, or `UnexpectedReject`.
+fn classify_unexpected_source_error(
+    source_error_diags: &[RecordedDiagnostic],
+    stage: ReferenceStage,
+    normalization: Option<&NormalizationOutcomeInput>,
+) -> (OutcomeKind, String, Option<String>) {
+    if let Some(norm) = normalization
+        && matches!(
+            norm.status,
+            NormalizationStatus::Failed | NormalizationStatus::HarnessFailure
+        )
+    {
+        return (
+            OutcomeKind::InfrastructureFailure,
+            norm.reason.clone().unwrap_or_else(|| {
+                format!(
+                    "normalization failure at stage {} combined with source failure",
+                    norm.stage
+                )
+            }),
+            None,
+        );
+    }
+
+    for diag in source_error_diags {
+        if let Some(id) = resolve_diagnostic_id(diag)
+            && matches!(
+                id,
+                DiagnosticId::SignedDocumentImmutable | DiagnosticId::MissingFaberSection
+            )
+        {
+            return (
+                OutcomeKind::UnsupportedDocument,
+                format!("unsupported document diagnostic {}", id.code()),
+                None,
+            );
+        }
+    }
+
+    for diag in source_error_diags {
+        if diag.phase == "io" {
+            return (
+                OutcomeKind::MissingContext,
+                "missing context (io phase error)".to_owned(),
+                None,
+            );
+        }
+        if let Some(id) = resolve_diagnostic_id(diag)
+            && matches!(
+                id,
+                DiagnosticId::SourceReadFailed
+                    | DiagnosticId::StdinReadFailed
+                    | DiagnosticId::LoadFailed
+                    | DiagnosticId::LibraryLocalePackLoadFailed
+            )
+        {
+            return (
+                OutcomeKind::MissingContext,
+                format!("missing context diagnostic {}", id.code()),
+                None,
+            );
+        }
+    }
+
+    for diag in source_error_diags {
+        if let Some(id) = resolve_diagnostic_id(diag)
+            && let Some(class) = RefusalClass::from_diagnostic_id(id)
+        {
+            return (
+                OutcomeKind::CapabilityRefusal,
+                format!("capability refusal {} ({})", id.code(), class.label()),
+                Some(class.label().to_owned()),
+            );
+        }
+    }
+
+    let first_label = source_error_diags
+        .first()
+        .and_then(|diag| diag.code.as_deref().or(diag.diagnostic_id.as_deref()))
+        .unwrap_or("unknown");
+    (
+        OutcomeKind::UnexpectedReject,
+        format!(
+            "unexpected source error at stage {} ({first_label})",
+            stage.as_str()
+        ),
+        None,
+    )
+}
+
+/// Match one structured diagnostic against an expected canonical token without reading prose.
+fn diagnostic_matches_token(diag: &RecordedDiagnostic, expected: &str) -> bool {
+    if let Some(code) = diag.code.as_deref() {
+        if diagnostic_tokens_match(expected, code) {
+            return true;
+        }
+        if let Some(issue) = diag.issue.as_deref() {
+            let legacy = format!("{code}:{issue}");
+            if diagnostic_tokens_match(expected, &legacy) {
+                return true;
+            }
+        }
+    }
+    if let Some(id_text) = diag.diagnostic_id.as_deref()
+        && diagnostic_tokens_match(expected, id_text)
+    {
+        return true;
+    }
+    false
+}
+
+/// Check strict phase-family compatibility between an expected phase and observed phase label.
+fn phase_is_compatible(expected: Option<PhaseFamily>, observed_phase: &str) -> bool {
+    let Some(observed) = PhaseFamily::from_phase(observed_phase) else {
+        return false;
+    };
+    match expected {
+        Some(expected_family) => observed == expected_family,
+        None => observed.is_source_phase(),
+    }
+}
+
+/// Render structured diagnostic codes/issues (never localized prose) for
+/// `crate::judge_reject_diagnostic_tokens`.
+fn format_diagnostic_token_bag(diagnostics: &[RecordedDiagnostic]) -> String {
+    let mut tokens = Vec::new();
+    for diag in diagnostics {
+        if let Some(code) = diag.code.as_deref() {
+            tokens.push(code.to_owned());
+            if let Some(issue) = diag.issue.as_deref() {
+                tokens.push(format!("{code}:{issue}"));
+            }
+        }
+        if let Some(id_text) = diag.diagnostic_id.as_deref() {
+            tokens.push(id_text.to_owned());
+        }
+    }
+    tokens.join(" ")
+}
+
+/// Resolve a [`DiagnosticId`] from a recorded diagnostic's `diagnostic_id` or `code` fields.
+fn resolve_diagnostic_id(diag: &RecordedDiagnostic) -> Option<DiagnosticId> {
+    diag.diagnostic_id
+        .as_deref()
+        .and_then(DiagnosticId::from_code)
+        .or_else(|| diag.code.as_deref().and_then(DiagnosticId::from_code))
+}
+
+fn is_error_severity(diag: &RecordedDiagnostic) -> bool {
+    diag.severity == "error"
+}
+
+fn is_warning_or_info(diag: &RecordedDiagnostic) -> bool {
+    diag.severity == "warning" || diag.severity == "info"
+}
