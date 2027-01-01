@@ -12,6 +12,7 @@ impl Parser {
     ///   call := [type-args] `(` args `)`
     ///   member := `.` ident
     ///   index := `[` expr `]`
+    ///   superscript-power := `⁻? [⁰¹²³⁴⁵⁶⁷⁸⁹]+`
     ///   transpose := `⊺`
     ///   imaginary := `ⅈ`
     ///   gradient := '∇' ['[' expression (',' expression)* ']']
@@ -50,6 +51,7 @@ impl Parser {
                 || self.check(&TokenKind::LParen)
                 || at_member_dot
                 || self.check(&TokenKind::LBracket)
+                || matches!(self.peek().kind, TokenKind::SuperscriptInt { .. })
                 || self.check(&TokenKind::Transpose)
                 || self.check(&TokenKind::Imaginary)
                 || matches!(
@@ -93,6 +95,8 @@ impl Parser {
             } else if self.check(&TokenKind::LBracket) {
                 self.warn_unindented_postfix();
                 expr = self.parse_index_postfix(start, expr)?;
+            } else if let TokenKind::SuperscriptInt { negative, value } = self.peek().kind {
+                expr = self.parse_superscript_power_postfix(start, expr, negative, value);
             } else if let TokenKind::RetiredGlyph {
                 canonical: radix_lexer::CanonicalGlyphToken::Transpose,
                 id,
@@ -430,6 +434,70 @@ impl Parser {
                 args: Vec::new(),
             }),
             span: start.merge(glyph_span),
+        }
+    }
+
+    /// Consume a superscript integer token and wrap `object` in a single-argument
+    /// call of the power marker method (`object.power(n)` / `object.power(-n)`).
+    ///
+    /// GRAMMAR: `superscript_power_suffix := SUPERSCRIPT_INT` in `call_expr`.
+    /// The receiver is stored once as the method-call object (no duplicate evaluation).
+    /// Receiver-specific exponent validation stays in semantic typechecking.
+    pub(super) fn parse_superscript_power_postfix(
+        &mut self,
+        start: Span,
+        object: Expr,
+        negative: bool,
+        value: u64,
+    ) -> Expr {
+        let sup_span = self.current_span();
+        self.advance();
+        let method = Ident {
+            name: self.power_marker_glyph_method,
+            span: sup_span,
+        };
+        let callee = Expr {
+            id: self.next_id(),
+            kind: ExprKind::Member(MemberExpr {
+                size_projection: None,
+                object: Box::new(object),
+                member: method,
+            }),
+            span: start.merge(sup_span),
+        };
+        let magnitude = Expr {
+            id: self.next_id(),
+            kind: ExprKind::Literal(Literal::Int(value)),
+            span: sup_span,
+        };
+        let exp_expr = if negative {
+            Expr {
+                id: self.next_id(),
+                kind: ExprKind::Unary(UnaryExpr {
+                    op: UnOp::Neg,
+                    operand: Box::new(magnitude),
+                }),
+                span: sup_span,
+            }
+        } else {
+            magnitude
+        };
+        let arg = Argument {
+            label: None,
+            is_spread: false,
+            marker: None,
+            axis: false,
+            value: Box::new(exp_expr),
+            span: sup_span,
+        };
+        Expr {
+            id: self.next_id(),
+            kind: ExprKind::Call(CallExpr {
+                callee: Box::new(callee),
+                type_args: Vec::new(),
+                args: vec![arg],
+            }),
+            span: start.merge(sup_span),
         }
     }
 

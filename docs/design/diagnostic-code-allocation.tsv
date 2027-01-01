@@ -2147,3 +2147,5 @@ E2058	SpaceBinderArity	Error			active
 E2059	SpaceBinderDomainExpected	Error			active
 E2060	SpaceBinderBodyDelimiter	Error			active
 E2061	SpaceBinderLiveUnsupported	Error			active
+E2062	InvalidSuperscriptExponent	Error			active
+E2063	SuperscriptExponentOverflow	Error			active

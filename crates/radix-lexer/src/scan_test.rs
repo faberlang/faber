@@ -3665,3 +3665,189 @@ fn ascii_logical_or_and_empty_byte_literal_boundaries() {
         .count();
     assert_eq!(byte_count, 4_000);
 }
+
+#[test]
+fn lexes_superscript_integer_exponents() {
+    let cases = [
+        ("x⁰", false, 0),
+        ("x¹", false, 1),
+        ("x²", false, 2),
+        ("evolve¹⁰", false, 10),
+        ("x⁻¹", true, 1),
+        ("x⁻¹²", true, 12),
+        ("x⁻⁰", true, 0),
+        ("x¹⁸⁴⁴⁶⁷⁴⁴⁰⁷³⁷⁰⁹⁵⁵¹⁶¹⁵", false, u64::MAX),
+    ];
+    for (source, expected_neg, expected_val) in cases {
+        let result = lex(source);
+        assert!(result.errors.is_empty(), "{source}: {:?}", result.errors);
+        let tokens: Vec<_> = result
+            .tokens
+            .iter()
+            .filter(|t| !t.kind.is_trivia() && t.kind != TokenKind::Eof)
+            .collect();
+        assert_eq!(tokens.len(), 2, "{source}: {tokens:?}");
+        assert!(
+            matches!(tokens[0].kind, TokenKind::Ident(_)),
+            "{source}: {tokens:?}"
+        );
+        assert_eq!(
+            tokens[1].kind,
+            TokenKind::SuperscriptInt {
+                negative: expected_neg,
+                value: expected_val,
+            },
+            "{source}"
+        );
+        let sup_slice = &source[tokens[1].span.start as usize..tokens[1].span.end as usize];
+        let expected_sup = &source[source
+            .find(|c| matches!(c, '⁻' | '⁰' | '¹' | '²' | '³' | '⁴'..='⁹'))
+            .unwrap()..];
+        assert_eq!(sup_slice, expected_sup, "{source}");
+    }
+
+    // All ten digits in order
+    let all = lex("x⁰¹²³⁴⁵⁶⁷⁸⁹");
+    assert!(all.errors.is_empty(), "{:?}", all.errors);
+    assert_eq!(
+        all.tokens[1].kind,
+        TokenKind::SuperscriptInt {
+            negative: false,
+            value: 123_456_789
+        }
+    );
+
+    // Boundary splitting with identifiers, numbers, and literals
+    let split = lex("x²y");
+    assert!(split.errors.is_empty(), "{:?}", split.errors);
+    assert!(matches!(
+        split.tokens.as_slice(),
+        [
+            crate::Token {
+                kind: TokenKind::Ident(_),
+                ..
+            },
+            crate::Token {
+                kind: TokenKind::SuperscriptInt {
+                    negative: false,
+                    value: 2
+                },
+                ..
+            },
+            crate::Token {
+                kind: TokenKind::Ident(_),
+                ..
+            },
+            crate::Token {
+                kind: TokenKind::Eof,
+                ..
+            },
+        ]
+    ));
+
+    let num_sup = lex("2²");
+    assert!(num_sup.errors.is_empty(), "{:?}", num_sup.errors);
+    assert!(matches!(
+        num_sup.tokens.as_slice(),
+        [
+            crate::Token {
+                kind: TokenKind::Integer(2),
+                ..
+            },
+            crate::Token {
+                kind: TokenKind::SuperscriptInt {
+                    negative: false,
+                    value: 2
+                },
+                ..
+            },
+            crate::Token {
+                kind: TokenKind::Eof,
+                ..
+            },
+        ]
+    ));
+
+    // Whitespace-separated superscripts produce two distinct tokens
+    let chained = lex("x² ³");
+    assert!(chained.errors.is_empty(), "{:?}", chained.errors);
+    let chained_kinds: Vec<_> = chained
+        .tokens
+        .iter()
+        .filter(|t| !t.kind.is_trivia())
+        .map(|t| &t.kind)
+        .collect();
+    assert!(matches!(
+        chained_kinds.as_slice(),
+        [
+            TokenKind::Ident(_),
+            TokenKind::SuperscriptInt {
+                negative: false,
+                value: 2
+            },
+            TokenKind::SuperscriptInt {
+                negative: false,
+                value: 3
+            },
+            TokenKind::Eof,
+        ]
+    ));
+
+    // Text literals preserve superscript characters verbatim
+    for literal in ["\"x²\"", "'x²'", "`x²`"] {
+        let lit = lex(literal);
+        assert!(lit.errors.is_empty(), "{literal}: {:?}", lit.errors);
+        assert!(
+            !lit.tokens
+                .iter()
+                .any(|t| matches!(t.kind, TokenKind::SuperscriptInt { .. })),
+            "{literal}: {:?}",
+            lit.tokens
+        );
+    }
+
+    // ASCII caret remains rejected
+    let caret = lex("x^2");
+    assert!(
+        caret
+            .errors
+            .iter()
+            .any(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnexpectedCharacter)),
+        "expected UnexpectedCharacter for '^', got {:?}",
+        caret.errors
+    );
+}
+
+#[test]
+fn rejects_malformed_and_oversized_superscript_exponents_with_exact_spans() {
+    let malformed = [("x⁻", "⁻"), ("x⁻⁻²", "⁻⁻²"), ("x²⁻³", "²⁻³"), ("x²⁻", "²⁻")];
+    for (source, expected_span_text) in malformed {
+        let result = lex(source);
+        assert_eq!(result.errors.len(), 1, "{source}: {:?}", result.errors);
+        let err = &result.errors[0];
+        assert_eq!(
+            err.diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::InvalidSuperscriptExponent),
+            "{source}: {err:?}"
+        );
+        let slice = &source[err.span.start as usize..err.span.end as usize];
+        assert_eq!(slice, expected_span_text, "{source}");
+    }
+
+    let overflow = [
+        ("x¹⁸⁴⁴⁶⁷⁴⁴⁰⁷³⁷⁰⁹⁵⁵¹⁶¹⁶", "¹⁸⁴⁴⁶⁷⁴⁴⁰⁷³⁷⁰⁹⁵⁵¹⁶¹⁶"),
+        ("x⁻⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹", "⁻⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹"),
+    ];
+    for (source, expected_span_text) in overflow {
+        let result = lex(source);
+        assert_eq!(result.errors.len(), 1, "{source}: {:?}", result.errors);
+        let err = &result.errors[0];
+        assert_eq!(
+            err.diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::SuperscriptExponentOverflow),
+            "{source}: {err:?}"
+        );
+        let slice = &source[err.span.start as usize..err.span.end as usize];
+        assert_eq!(slice, expected_span_text, "{source}");
+    }
+}

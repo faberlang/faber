@@ -622,6 +622,13 @@ pub enum TokenKind {
     Transpose, // ⊺ U+22BA rank-2 postfix transpose sugar
     /// Postfix imaginary glyph `ⅈ` (U+2148).
     Imaginary,
+    /// Postfix superscript integer power exponent (`⁰`–`⁹`, optional leading `⁻`).
+    SuperscriptInt {
+        /// Whether a leading superscript minus (`⁻`, U+207B) was authored.
+        negative: bool,
+        /// Unsigned exponent magnitude (`0..=u64::MAX`).
+        value: u64,
+    },
 
     // === Generic retired operator glyph ===
     /// Retired operator glyph retained for clean parser recovery and fix-it diagnostics.

@@ -1884,6 +1884,18 @@ function that `redde`s.
 
 **Postfix tensor transpose (`⊺`, U+22BA):** `value ⊺` sugars `transpose`/`Transpose`, swapping last two axes: `[...,M,N]` to `[...,N,M]`; leading dimensions preserved. Rank-one refused with `E1162`. `ᵗ`/`⊤` lookalikes; `ᵀ` retired. `a ⋅ b ⊺ ∇ [x]` parses `(a ⋅ b ⊺) ∇ [x]`.
 
+**Postfix superscript integer powers (`x²`, `r⁻¹`, `evolve¹⁰`):** a superscript integer exponent is an optional superscript minus `⁻` (U+207B) followed by one or more Unicode superscript decimal digits `⁰¹²³⁴⁵⁶⁷⁸⁹` (U+2070, U+00B9, U+00B2, U+00B3, U+2074–U+2079). It is parsed at the postfix tier (`call_expr`), desugars directly to the same single-argument `.power(n)` intrinsic (with the receiver evaluated once), and preserves its authored superscript spelling in formatting and HIR-to-Faber round trips. Receiver-specific exponent rules (such as rejecting negative integer exponents with `E0978`, allowing negative exponents on floats/rationals, and mapping power typing) remain in typechecking. There is **no** ASCII caret (`^`) power operator; use `.power(n)` for computed exponents.
+
+- **Precedence and adjacency:**
+  - `x⁰`, `x¹`, `x²`, `evolve¹⁰` — single- and multi-digit non-negative exponents (`x.power(0)`, `x.power(1)`, `x.power(2)`, `evolve.power(10)`).
+  - `x⁻¹`, `x⁻¹²` — superscript minus with digits (`x.power(-1)`, `x.power(-12)`).
+  - `-x²` vs `(-x)²` — unary minus binds looser than postfix, so `-x²` parses as `-(x²)` and `(-x)²` applies the power to `-x`.
+  - `(a + b)²` — parenthesized receiver; `x² + y²` parses as `(x²) + (y²)`.
+  - `f(x)²`, `a.b²`, `a[i]²`, `evolve²(seed)` — left-to-right postfix chaining (`(f(x))²`, `(a.b)²`, `(a[i])²`, `(evolve²)(seed)`).
+  - `x²³` vs `x² ³` / `(x²)³` — adjacent superscript digits form one multi-digit exponent (`23`); whitespace-separated or parenthesized superscripts chain left-to-right as `(x²)³` (and the formatter emits `(x²)³` to prevent collapsing).
+  - Text/string/template literals (`"x²"`, `` `x²` ``) and ordinary identifiers are unaffected.
+- **Malformed and oversized exponents:** bare `⁻`, repeated `⁻⁻²`, or embedded minus `²⁻³` fail in the lexer with `E2062` covering the contiguous superscript span; magnitudes exceeding `u64::MAX` fail with `E2063`.
+
 **Tensor permute and concat (zero underscores in both packs; no alias):** `x.permute<T>()` (la `x.permuta<T>()`) takes one target tensor type, like `view<T>()`, and yields a zero-copy strided view: axes match by `size` identity, then by distinct static extent; two moving equal extents with no unique match are `E1914` (`TensorPermuteDuplicateExtentAmbiguous`). `x.transpose(axis i, axis j)` overloads zero-argument transpose and swaps two constant static axes, equal extents included. `tensor.concat(axis k, [a, b, ...])` joins two or more peers on constant static axis `k`; off-axis extents agree statically or at runtime, and reverse-mode splits the cotangent into slices.
 
 **Hadamard divide (`⊘`):** `a ⊘ b` is element-wise division, the divide
@@ -2871,7 +2883,7 @@ typing, and lowering work is complete; each row records that state.
 
 | Construct | State |
 | --------- | ----- |
-| Superscript powers `x²`, `r⁻¹` | planned goal; the lexer rejects the superscript digits (`LEX004`) |
+| Superscript powers `x²`, `r⁻¹` | parsed as postfix `power` intrinsic and preserved on round-trip formatting (P1, `#4687`); numeric/mapping verification follows in `#4688` / `#4668` |
 | Multi-subject `discerne` lowering | parses and is coverage-checked; lowered only by the Rust emitter |
 | Run-time capacities for bounded strings and collections | target-dependent; consult the target capability matrix for support |
 | Computational spaces and typed points (`spatium`, `punctum<S>`, `space_expr`) | planned (`@status planned` in grammar; parser AST and lowering follow separately) |

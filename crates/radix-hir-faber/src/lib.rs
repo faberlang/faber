@@ -183,3 +183,6 @@ mod assoc_size_projection_test;
 
 #[cfg(test)]
 mod space_roundtrip_test;
+
+#[cfg(test)]
+mod superscript_power_roundtrip_test;

@@ -186,6 +186,9 @@ pub struct Parser {
     /// `ⅈ` postfix method marker, interned once at construction so
     /// `parse_imaginary_postfix` does no per-occurrence interning.
     imaginary_marker_glyph_method: Symbol,
+    /// Superscript power postfix method marker, interned once at construction so
+    /// `parse_superscript_power_postfix` does no per-occurrence interning.
+    power_marker_glyph_method: Symbol,
     /// Declaration admission policy supplied by the frontend.
     options: ParseOptions,
     /// Whether undeclared source spellings may claim canonical registry keywords.
@@ -557,6 +560,7 @@ impl Parser {
         interner.intern("transpose");
         let transpose_marker_glyph_method = interner.intern(expr::GLYPH_TRANSPOSE_METHOD);
         let imaginary_marker_glyph_method = interner.intern(expr::GLYPH_IMAGINARY_METHOD);
+        let power_marker_glyph_method = interner.intern(expr::GLYPH_POWER_METHOD);
         let mut parser = Self {
             tokens,
             source: String::new(),
@@ -571,6 +575,7 @@ impl Parser {
             interner,
             transpose_marker_glyph_method,
             imaginary_marker_glyph_method,
+            power_marker_glyph_method,
             options,
             keyword_surface,
             english_retired_syntax_hints: false,

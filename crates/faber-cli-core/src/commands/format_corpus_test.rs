@@ -154,6 +154,7 @@ fn operator_kind(kind: &TokenKind) -> Option<&'static str> {
         TokenKind::Maximum => Some("maximum"),
         TokenKind::Minimum => Some("minimum"),
         TokenKind::Transpose => Some("transpose"),
+        TokenKind::SuperscriptInt { .. } => Some("superscript-int"),
         TokenKind::Nabla => Some("nabla"),
         TokenKind::Eq => Some("equals"),
         TokenKind::Assign => Some("assign"),
