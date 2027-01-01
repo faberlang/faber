@@ -94,6 +94,23 @@ fn lookup_node(route: &'static str, handle_id: i64) -> Result<Arc<NodeHandle>, L
     })
 }
 
+#[cfg(test)]
+pub(super) fn queued_item_count(handle_id: i64, stream_id: i64) -> usize {
+    let Ok(node) = lookup_node("mesh:test", handle_id) else {
+        return 0;
+    };
+    node.events
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter_items()
+        .filter(|event| {
+            event.value.get_str("kind") == Some("item")
+                && event.value.get_i64("stream_id") == Some(stream_id)
+        })
+        .count()
+}
+
 pub(super) fn bind_wait(
     handle_id: i64,
     filter: MeshReadinessFilter,

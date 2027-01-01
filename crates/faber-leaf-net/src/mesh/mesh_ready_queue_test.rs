@@ -218,14 +218,25 @@ fn sparse_topology_buffered_reads_visit_only_ready_connections() {
     let mut wire = Vec::new();
     encode_raw_frame(&big_ping, &mut wire).unwrap();
     peer_end.set_nonblocking(false).unwrap();
-    peer_end.write_all(&wire).unwrap();
+    peer_end
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
     peer_end
         .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+
+    // Feed one read budget, let the node consume it, then provide the tail before
+    // its buffered continuation. This keeps the writer bounded by Linux UDS caps.
+    peer_end
+        .write_all(&wire[..MAX_READ_BYTES_PER_TURN])
         .unwrap();
 
     // Initial OS-edge read hits BudgetHit and enqueues only the active connection.
     state.read_conn(active_cid);
     assert_eq!(state.buffered_reads.ready_len(), 1);
+    peer_end
+        .write_all(&wire[MAX_READ_BYTES_PER_TURN..])
+        .unwrap();
 
     // Duplicate notifications coalesce into a single ready-queue entry.
     assert!(!state.mark_buffered_read_ready(active_cid));
@@ -271,9 +282,13 @@ fn sparse_topology_buffered_reads_visit_only_ready_connections() {
     };
     wire.clear();
     encode_raw_frame(&burst_ping, &mut wire).unwrap();
-    peer_end.write_all(&wire).unwrap();
-
+    peer_end
+        .write_all(&wire[..MAX_READ_BYTES_PER_TURN])
+        .unwrap();
     state.read_conn(active_cid);
+    peer_end
+        .write_all(&wire[MAX_READ_BYTES_PER_TURN..])
+        .unwrap();
     while state.buffered_reads.has_ready() {
         state.drain_buffered_reads();
     }

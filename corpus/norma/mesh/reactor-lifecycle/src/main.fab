@@ -1,0 +1,133 @@
++++ toml
+locale = "en"
+
++++ faber
+fn field_text(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string result ↤ raw ⊥ ""
+    return result
+}
+
+fn field_signed(map<string, value> fields, string key) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return -1
+
+    let signed result ↤ raw ⊥ -1
+    return result
+}
+
+fn spawn(string id, signed code) → bool {
+    let list<string> argv ← ["/bin/sh", "-c", "exit §"(code)]
+    let value raw ↤ call 'faber:process/pool_spawn' ([id ↦ value, "" ↦ value, argv ↦ value])
+    let map<string, value> fields ↤ raw ⊥ empty
+    return field_signed(fields, "pid") ≻ 0
+}
+
+fn consume_exit(string id, signed expected) → bool {
+    for exclusive 100 {
+        let value raw ↤ call 'faber:process/pool_next_events' ([25 ↦ value, 1 ↦ value])
+        let list<value> events ↤ raw ⊥ [null ↦ value]
+        assert events.length() ≼ 1
+
+        for from events let event {
+            let map<string, value> fields ↤ event ⊥ empty
+
+            if field_text(fields, "id") ≡ id and field_text(fields, "stream") ≡ "exit" {
+                return field_signed(fields, "exit_code") ≡ expected
+            }
+
+            return false
+        }
+    }
+
+    return false
+}
+
+fn cycle(signed index) → bool {
+    let string id ← "reactor-cycle-§"(index)
+    let bool launched ← spawn(id, index)
+
+    if ¬ launched then return false
+
+    let bool consumed ← consume_exit(id, index)
+    let void ? ← call 'faber:process/pool_shutdown' (true) ↦ void
+    return consumed
+}
+
+fn stop_mesh(signed index) → bool {
+    let list<string> routes ← empty
+    let signed handle ↤ call 'faber:mesh/start_node' ([index ↦ value, "tcp://127.0.0.1:0" ↦ value, routes ↦ value])
+
+    if handle ≼ 0 then return false
+
+    let value events_raw ↤ call 'faber:mesh/next_events' ([handle ↦ value, 25 ↦ value, 1 ↦ value])
+    let list<value> events ↤ events_raw ⊥ [null ↦ value]
+    let bool stopped ↤ call 'faber:mesh/stop_node' (handle ↦ value)
+    return events.length() ≡ 0 and stopped
+}
+
+fn saw_route(string route) → bool {
+    for exclusive 100 {
+        let value raw ↤ call 'faber:channel/next_events' ([25 ↦ value, 1 ↦ value])
+        let list<value> events ↤ raw ⊥ [null ↦ value]
+        assert events.length() ≼ 1
+
+        for from events let event {
+            let map<string, value> fields ↤ event ⊥ empty
+
+            # Closing the previous stream can leave a cancellation ahead of the next open.
+            if field_text(fields, "kind") ≡ "inbound_open" then return field_text(fields, "route") ≡ route
+        }
+    }
+
+    return false
+}
+
+fn channel_cycle(signed index) → bool {
+    let string name ← "reactor-channel"
+    let string peer ← "reactor-peer-§"(index)
+    let string route ← "@test/reactor-§"(index)
+    let map<string, string> headers ← empty
+    let bool bound ↤ call 'faber:channel/listen' ([name ↦ value, "tcp://127.0.0.1:0" ↦ value, true ↦ value, false ↦ value, null ↦ value, headers ↦ value])
+
+    if ¬ bound then return false
+
+    let value address_raw ↤ call 'faber:channel/listener_addr' (name ↦ value)
+    let string endpoint ↤ address_raw ⊥ ""
+    let bool connected ↤ call 'faber:channel/connect' ([peer ↦ value, endpoint ↦ value, null ↦ value, headers ↦ value])
+
+    if ¬ connected then return false
+
+    let value opened_raw ↤ call 'faber:channel/open' ([peer ↦ value, route ↦ value, route ↦ value])
+    let signed stream_id ↤ opened_raw ⊥ 0
+    let bool received ← stream_id ≻ 0 and saw_route(route)
+    let void ? ← call 'faber:channel/close' (stream_id ↦ value) ↦ void
+    let bool disconnected ↤ call 'faber:channel/disconnect' (peer ↦ value)
+    let bool stopped ↤ call 'faber:channel/stop_listen' (name ↦ value)
+    return received and disconnected and stopped
+}
+
+main {
+    let map<string, value> http_config ← { "host": "127.0.0.1", "port": 0, "workers": 1 }
+    let signed http_handle ↤ call 'faber:http/server_bind' (http_config ↦ value)
+    assert http_handle ≻ 0
+
+    for from [3, 5, 7] let index {
+        assert cycle(index)
+        assert stop_mesh(index)
+        assert channel_cycle(index)
+    }
+
+    let value http_raw ↤ call 'faber:http/server_next_events' ([http_handle ↦ value, 25 ↦ value, 1 ↦ value])
+    let list<value> http_events ↤ http_raw
+    assert http_events.length() ≡ 0
+    let void ? ← call 'faber:http/stop' (http_handle ↦ value) ↦ void
+    let void ? ← call 'faber:console/dic' ("reactor-lifecycle-ok\n") ↦ void
+}
+
++++ text stdout
+reactor-lifecycle-ok

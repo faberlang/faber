@@ -1,4 +1,6 @@
 #[cfg(unix)]
+use super::dispatch::queued_item_count;
+#[cfg(unix)]
 use super::types::{
     MeshReadinessFilter, NodeEventQueue, push_node_event_with_credit,
     push_shutdown_and_close_events,
@@ -526,6 +528,14 @@ fn mesh_filtered_readiness_mixed_two_hop_partial_credit_and_stale() {
     }
     assert!(stream_wakes.iter().any(|e| e.key == k0_gen));
     assert!(!stream_wakes.iter().any(|e| e.key == k0_srv));
+
+    // A readiness wake may arrive after the first pushed item; wait until the full
+    // three-item backlog exists before checking wrong-filter and partial-drain behavior.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while queued_item_count(h0, stream_id) < 3 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(queued_item_count(h0, stream_id), 3);
 
     // Wrong-filter drain (server_only = true) and non-consuming rearm MUST NOT grant credit.
     assert_eq!(
