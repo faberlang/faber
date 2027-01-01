@@ -2605,13 +2605,7 @@ fn prepare_with_options_inner(
     if let Some(providers) = mir_providers {
         metadata["mir_providers"] = providers.into();
     }
-    let envelope: radix_hir_fhir::emitter_package::EmitterPackage =
-        serde_json::from_value(metadata.clone()).map_err(|e| source_error(e.to_string()))?;
-    envelope.validate().map_err(source_error)?;
-    let manifest_json = metadata.to_string();
-    std::fs::write(temp.path().join("package.json"), &manifest_json)
-        .map_err(|e| transport_error("write", e))?;
-    phase_counts::record_manifest_write(manifest_json.len());
+    write_validated_package_manifest(temp.path(), &metadata)?;
     #[cfg(feature = "hir-fhir")]
     if let (Some(capture), Some((spec, package_name, package_version, package_kind, edition))) =
         (cache_capture, captured_spec_and_meta)
@@ -3000,13 +2994,7 @@ pub(super) fn prepare_from_incremental_package(
         "modules": module_records,
         "device": serde_json::Value::Null,
     });
-    let envelope: radix_hir_fhir::emitter_package::EmitterPackage =
-        serde_json::from_value(metadata.clone()).map_err(|e| source_error(e.to_string()))?;
-    envelope.validate().map_err(source_error)?;
-    let manifest_json = metadata.to_string();
-    std::fs::write(temp.path().join("package.json"), &manifest_json)
-        .map_err(|e| transport_error("write", e))?;
-    phase_counts::record_manifest_write(manifest_json.len());
+    write_validated_package_manifest(temp.path(), &metadata)?;
 
     if let Some(capture) = cache_capture.as_deref_mut() {
         capture.spec = incremental.spec.clone();
@@ -3162,6 +3150,19 @@ pub(super) fn collect_observed_hir_imports(
             });
         }
     }
+}
+
+fn write_validated_package_manifest(
+    root: &Path,
+    metadata: &serde_json::Value,
+) -> Result<(), Failure> {
+    let manifest_json =
+        super::pass_package_transport::validate_and_serialize_package_manifest(metadata)
+            .map_err(source_error)?;
+    std::fs::write(root.join("package.json"), &manifest_json)
+        .map_err(|e| transport_error("write", e))?;
+    phase_counts::record_manifest_write(manifest_json.len());
+    Ok(())
 }
 
 fn transport_error(operation: &str, error: std::io::Error) -> Failure {
