@@ -5,8 +5,8 @@ use super::names::publish::LocalNameState;
 #[cfg(test)]
 use super::ssh::client::TestSupervisorConfig;
 use super::ssh::{
-    LazySshSupervisor, SshIngressTable, SshPeerTarget, SshPolicyTable, SshSupervisorEvent,
-    SshWakeCallback,
+    LazySshSupervisor, SshIngressTable, SshLifecycleTable, SshPeerTarget, SshPolicyTable,
+    SshSupervisorEvent, SshWakeCallback,
 };
 use super::types::{
     BestRoute, CALL_TTL, ConnProvenance, DesiredPeer, FIRST_CONN_TOKEN, InboundReq,
@@ -65,6 +65,7 @@ pub(super) enum MeshTimerKind {
     SpfRecompute,
     RetryPeers,
     NameRenew,
+    SshLifecycle,
 }
 
 pub(super) fn current_wall_ms() -> u64 {
@@ -110,6 +111,7 @@ pub(super) struct NodeState {
     pub(super) ssh_policies: SshPolicyTable,
     pub(super) ssh_ingress: SshIngressTable,
     pub(super) ssh_supervisor: LazySshSupervisor,
+    pub(super) ssh_lifecycle: SshLifecycleTable,
 
     pub(super) local_routes: HashMap<String, u64>,
     pub(super) local_routes_sorted: Vec<String>,
@@ -151,6 +153,8 @@ pub(super) struct NodeState {
     pub(super) retry_timer_armed: bool,
     pub(super) name_renew_timer_armed: bool,
     pub(super) name_renew_scheduled_at: Option<Instant>,
+    pub(super) ssh_lifecycle_timer_armed: bool,
+    pub(super) ssh_lifecycle_scheduled_at: Option<Instant>,
     pub(super) stopping: bool,
 }
 
@@ -164,6 +168,8 @@ struct NodeBindOptions {
     ssh_wake: Option<SshWakeCallback>,
     #[cfg(test)]
     ssh_test_config: Option<TestSupervisorConfig>,
+    #[cfg(test)]
+    ssh_lifecycle_config: Option<super::ssh::SshLifecycleConfig>,
 }
 
 impl NodeState {
@@ -182,6 +188,7 @@ impl NodeState {
                 inbound_limits: None,
                 ssh_wake: None,
                 ssh_test_config: None,
+                ssh_lifecycle_config: None,
             },
             events,
         )
@@ -268,6 +275,14 @@ impl NodeState {
             None => LazySshSupervisor::new(opts.ssh_wake),
         };
 
+        #[cfg(not(test))]
+        let ssh_lifecycle = SshLifecycleTable::new();
+        #[cfg(test)]
+        let ssh_lifecycle = match opts.ssh_lifecycle_config {
+            Some(cfg) => SshLifecycleTable::with_config(cfg),
+            None => SshLifecycleTable::new(),
+        };
+
         Ok(Self {
             my_id,
             my_uid: current_uid(),
@@ -284,6 +299,7 @@ impl NodeState {
             ssh_policies: SshPolicyTable::new(),
             ssh_ingress: SshIngressTable::new(),
             ssh_supervisor,
+            ssh_lifecycle,
             local_routes,
             local_routes_sorted,
             local_endpoints: Vec::new(),
@@ -320,6 +336,8 @@ impl NodeState {
             retry_timer_armed: false,
             name_renew_timer_armed: false,
             name_renew_scheduled_at: None,
+            ssh_lifecycle_timer_armed: false,
+            ssh_lifecycle_scheduled_at: None,
             stopping: false,
         })
     }
@@ -523,22 +541,10 @@ impl NodeState {
             self.send_error_frame(peer_cid, peer_conv, 0, "peer_disconnected");
         }
 
-        if let ConnProvenance::SshDial {
-            peer_id,
-            generation,
-            attempt_id,
-        } = conn.provenance
-            && !self
-                .conns
-                .values()
-                .any(|other| other.provenance == conn.provenance)
+        if matches!(conn.provenance, ConnProvenance::SshIngress { .. })
+            && self.ssh_lifecycle.on_ingress_dropped(cid)
         {
-            if self.ssh_policies.get(peer_id).is_some_and(|policy| {
-                policy.generation == generation && policy.active_attempt_id == Some(attempt_id)
-            }) {
-                self.ssh_policies.clear_attempt(peer_id, attempt_id);
-            }
-            let _cancelled = self.ssh_supervisor.cancel(attempt_id);
+            self.sync_ssh_lifecycle_timer();
         }
 
         match conn.role {
@@ -562,6 +568,35 @@ impl NodeState {
                 self.sync_retry_timer(Instant::now());
             }
             NodeConnRole::PendingAccept => {}
+        }
+
+        if let ConnProvenance::SshDial {
+            peer_id,
+            generation,
+            attempt_id,
+        } = conn.provenance
+            && !self
+                .conns
+                .values()
+                .any(|other| other.provenance == conn.provenance)
+        {
+            if !self.stopping {
+                let policy_matches = self.ssh_policies.get(peer_id).is_some_and(|policy| {
+                    matches!(policy.target, SshPeerTarget::Dial(_))
+                        && policy.generation == generation
+                });
+                if policy_matches {
+                    self.on_ssh_dial_attempt_ended(
+                        peer_id,
+                        generation,
+                        attempt_id,
+                        Some(cid),
+                        Instant::now(),
+                    );
+                } else {
+                    let _cancelled = self.ssh_supervisor.cancel(attempt_id);
+                }
+            }
         }
     }
 
@@ -603,6 +638,24 @@ impl NodeState {
         }
     }
 
+    pub(super) fn sync_ssh_lifecycle_timer(&mut self) {
+        if let Some(due) = self.ssh_lifecycle.next_deadline() {
+            if !self.ssh_lifecycle_timer_armed || self.ssh_lifecycle_scheduled_at != Some(due) {
+                if self.ssh_lifecycle_timer_armed {
+                    self.deadlines.cancel(0u8, MeshTimerKind::SshLifecycle);
+                }
+                self.deadlines
+                    .schedule(0u8, MeshTimerKind::SshLifecycle, due);
+                self.ssh_lifecycle_timer_armed = true;
+                self.ssh_lifecycle_scheduled_at = Some(due);
+            }
+        } else if self.ssh_lifecycle_timer_armed {
+            self.deadlines.cancel(0u8, MeshTimerKind::SshLifecycle);
+            self.ssh_lifecycle_timer_armed = false;
+            self.ssh_lifecycle_scheduled_at = None;
+        }
+    }
+
     pub(super) fn next_wait_ms(&mut self, now: Instant) -> Option<u64> {
         if self.buffered_reads.has_ready() {
             return Some(0);
@@ -622,6 +675,7 @@ impl NodeState {
         let mut run_ls = false;
         let mut run_retry = false;
         let mut run_name_renew = false;
+        let mut run_ssh_lifecycle = false;
         for (_, kind) in expired {
             match kind {
                 MeshTimerKind::LsaFlush => {
@@ -640,6 +694,11 @@ impl NodeState {
                     self.name_renew_timer_armed = false;
                     self.name_renew_scheduled_at = None;
                     run_name_renew = true;
+                }
+                MeshTimerKind::SshLifecycle => {
+                    self.ssh_lifecycle_timer_armed = false;
+                    self.ssh_lifecycle_scheduled_at = None;
+                    run_ssh_lifecycle = true;
                 }
             }
         }
@@ -661,6 +720,206 @@ impl NodeState {
             self.sync_ls_timers();
             self.sync_retry_timer(now_mono);
         }
+        if run_ssh_lifecycle {
+            self.run_ssh_lifecycle_tick(now_mono);
+            self.drain_pending_drops();
+            self.flush_ls_updates_at(false, now_mono, now_wall_ms);
+            self.sync_ls_timers();
+        }
+    }
+
+    pub(super) fn run_ssh_lifecycle_tick(&mut self, now: Instant) {
+        let actions = self.ssh_lifecycle.take_expired(now);
+        for cid in actions.expired_ingress_cids {
+            if self
+                .conns
+                .get(&cid)
+                .is_some_and(|conn| conn.role == NodeConnRole::PendingAccept)
+            {
+                self.drop_conn(cid);
+            }
+        }
+        for (peer_id, generation, attempt_id, cid) in actions.expired_dial_attempts {
+            self.retire_expired_ssh_dial_attempt(peer_id, generation, attempt_id, cid);
+        }
+        for (peer_id, generation) in actions.due_retries {
+            self.launch_due_ssh_retry(peer_id, generation, now);
+        }
+        self.sync_ssh_lifecycle_timer();
+    }
+
+    fn retire_expired_ssh_dial_attempt(
+        &mut self,
+        peer_id: u16,
+        generation: u64,
+        attempt_id: u64,
+        cid: Option<u64>,
+    ) {
+        let policy_matches = !self.stopping
+            && self.ssh_policies.get(peer_id).is_some_and(|policy| {
+                matches!(policy.target, SshPeerTarget::Dial(_)) && policy.generation == generation
+            });
+        if !policy_matches {
+            return;
+        }
+        self.ssh_policies.clear_attempt(peer_id, attempt_id);
+        let _cancelled = self.ssh_supervisor.cancel(attempt_id);
+        let expected_prov = ConnProvenance::SshDial {
+            peer_id,
+            generation,
+            attempt_id,
+        };
+        if let Some(target_cid) = cid
+            && self
+                .conns
+                .get(&target_cid)
+                .is_some_and(|conn| conn.provenance == expected_prov)
+        {
+            self.drop_conn(target_cid);
+        }
+        let extra_cids: Vec<u64> = self
+            .conns
+            .iter()
+            .filter_map(|(&c, conn)| (conn.provenance == expected_prov).then_some(c))
+            .collect();
+        for c in extra_cids {
+            self.drop_conn(c);
+        }
+    }
+
+    fn launch_due_ssh_retry(&mut self, peer_id: u16, generation: u64, now: Instant) {
+        if self.stopping || self.peer_to_conn.contains_key(&peer_id) {
+            return;
+        }
+        let Some(profile) = self.ssh_policies.get(peer_id).and_then(|policy| {
+            if policy.generation == generation && policy.active_attempt_id.is_none() {
+                match &policy.target {
+                    SshPeerTarget::Dial(profile) => Some(profile.clone()),
+                    SshPeerTarget::Ingress { .. } => None,
+                }
+            } else {
+                None
+            }
+        }) else {
+            return;
+        };
+        let Some((alloc_gen, attempt_id)) = self.ssh_policies.allocate_attempt(peer_id) else {
+            return;
+        };
+        if alloc_gen != generation {
+            return;
+        }
+        let connect_timeout_secs = profile.connect_timeout_secs();
+        if self
+            .ssh_supervisor
+            .launch(peer_id, generation, attempt_id, profile)
+            .is_ok()
+        {
+            let deadline = self
+                .ssh_lifecycle
+                .dial_deadline_at(connect_timeout_secs, now);
+            self.ssh_lifecycle
+                .on_dial_launched(peer_id, generation, attempt_id, deadline);
+        } else {
+            self.ssh_policies.clear_attempt(peer_id, attempt_id);
+            let _recorded = self
+                .ssh_lifecycle
+                .on_dial_failed(peer_id, generation, attempt_id, now);
+        }
+    }
+
+    pub(super) fn on_ssh_dial_attempt_ended(
+        &mut self,
+        peer_id: u16,
+        generation: u64,
+        attempt_id: u64,
+        dropped_cid: Option<u64>,
+        now: Instant,
+    ) {
+        let policy_matches = !self.stopping
+            && self.ssh_policies.get(peer_id).is_some_and(|policy| {
+                matches!(policy.target, SshPeerTarget::Dial(_)) && policy.generation == generation
+            });
+        if !policy_matches {
+            return;
+        }
+        self.ssh_policies.clear_attempt(peer_id, attempt_id);
+        let newly_recorded = self
+            .ssh_lifecycle
+            .on_dial_failed(peer_id, generation, attempt_id, now);
+        if newly_recorded {
+            let _cancelled = self.ssh_supervisor.cancel(attempt_id);
+            self.sync_ssh_lifecycle_timer();
+        }
+        if dropped_cid.is_none() {
+            let expected_prov = ConnProvenance::SshDial {
+                peer_id,
+                generation,
+                attempt_id,
+            };
+            let matching_cids: Vec<u64> = self
+                .conns
+                .iter()
+                .filter_map(|(&cid, conn)| (conn.provenance == expected_prov).then_some(cid))
+                .collect();
+            for cid in matching_cids {
+                self.drop_conn(cid);
+            }
+        }
+    }
+
+    pub(super) fn teardown_connections_and_ssh(&mut self) {
+        // 1. Disarm SSH lifecycle and all pending deadlines.
+        self.ssh_lifecycle.clear();
+        self.sync_ssh_lifecycle_timer();
+        self.deadlines = DeadlineHeap::new();
+        self.lsa_timer_armed = false;
+        self.spf_timer_armed = false;
+        self.retry_timer_armed = false;
+        self.name_renew_timer_armed = false;
+        self.name_renew_scheduled_at = None;
+
+        // 2. Unregister and clean up peer-specific SSH ingress listeners.
+        self.ssh_ingress.unregister_and_clear(&mut self.reactor);
+
+        // 3. Clear policies and desired peers before dropping connections so
+        //    connection teardown emits single terminal errors without re-arming timers.
+        self.ssh_policies.clear();
+        self.desired_peers.clear();
+        self.pending_dials.clear();
+
+        let cids: Vec<u64> = self.conns.keys().copied().collect();
+        for cid in cids {
+            self.drop_conn(cid);
+        }
+        let pending_local: Vec<OutboundReplySink> =
+            self.local_loopback.drain().map(|(_, sink)| sink).collect();
+        for sink in pending_local {
+            self.deliver_outbound_err(sink, 0, "peer_disconnected");
+        }
+        let pending_streams: Vec<i64> = self
+            .local_loopback_streams
+            .drain()
+            .map(|(_, ls)| ls.stream_id)
+            .collect();
+        for stream_id in pending_streams {
+            self.stream_to_target.remove(&stream_id);
+            push_node_event(
+                &self.events,
+                Value::Map(vec![
+                    ("kind".to_owned(), Value::Str("error".to_owned())),
+                    ("stream_id".to_owned(), Value::Int(stream_id)),
+                    ("hops".to_owned(), Value::Int(0)),
+                    (
+                        "error".to_owned(),
+                        Value::Str("peer_disconnected".to_owned()),
+                    ),
+                ]),
+            );
+        }
+
+        // 4. Terminate and reap every owned SSH child process.
+        self.ssh_supervisor.shutdown();
     }
 
     fn drain_commands(
@@ -707,6 +966,7 @@ impl NodeState {
     }
 
     fn handle_ssh_event(&mut self, event: SshSupervisorEvent) {
+        let now = Instant::now();
         match event {
             SshSupervisorEvent::Started {
                 peer_id,
@@ -735,9 +995,11 @@ impl NodeState {
                         attempt_id,
                     },
                 );
-                if installed.is_none() {
-                    self.ssh_policies.clear_attempt(peer_id, attempt_id);
-                    let _cancelled = self.ssh_supervisor.cancel(attempt_id);
+                if let Some(cid) = installed {
+                    self.ssh_lifecycle
+                        .on_dial_stream_attached(peer_id, generation, attempt_id, cid);
+                } else {
+                    self.on_ssh_dial_attempt_ended(peer_id, generation, attempt_id, None, now);
                 }
             }
             SshSupervisorEvent::Failed {
@@ -745,54 +1007,14 @@ impl NodeState {
                 generation,
                 attempt_id,
                 reason: _,
-            } => {
-                let is_current = self.ssh_policies.get(peer_id).is_some_and(|policy| {
-                    matches!(policy.target, SshPeerTarget::Dial(_))
-                        && policy.generation == generation
-                        && policy.active_attempt_id == Some(attempt_id)
-                });
-                if is_current {
-                    self.ssh_policies.clear_attempt(peer_id, attempt_id);
-                }
             }
-            SshSupervisorEvent::Exited {
+            | SshSupervisorEvent::Exited {
                 peer_id,
                 generation,
                 attempt_id,
                 ..
             } => {
-                let is_current = self.ssh_policies.get(peer_id).is_some_and(|policy| {
-                    matches!(policy.target, SshPeerTarget::Dial(_))
-                        && policy.generation == generation
-                        && policy.active_attempt_id == Some(attempt_id)
-                });
-                if !is_current {
-                    return;
-                }
-                self.ssh_policies.clear_attempt(peer_id, attempt_id);
-                let unhandshaked: Vec<u64> = self
-                    .conns
-                    .iter()
-                    .filter_map(|(&cid, conn)| {
-                        let matches_prov = conn.provenance
-                            == ConnProvenance::SshDial {
-                                peer_id,
-                                generation,
-                                attempt_id,
-                            };
-                        let not_done = matches!(
-                            conn.role,
-                            NodeConnRole::Mesh {
-                                peer_id: p,
-                                handshake_done: false,
-                            } if p == peer_id
-                        );
-                        (matches_prov && not_done).then_some(cid)
-                    })
-                    .collect();
-                for cid in unhandshaked {
-                    self.drop_conn(cid);
-                }
+                self.on_ssh_dial_attempt_ended(peer_id, generation, attempt_id, None, now);
             }
         }
     }
@@ -897,6 +1119,9 @@ impl NodeState {
             self.flush_ls_updates(false);
             self.fire_expired_timers(Instant::now());
         }
+        if !self.stopping {
+            self.teardown_connections_and_ssh();
+        }
         self.ssh_supervisor.shutdown();
         if wake_registered && let Some(fd) = cmd_rx.read_fd() {
             self.reactor.del_read(fd);
@@ -986,6 +1211,8 @@ pub(super) fn spawn_node_instance_with_options(
         inbound_limits,
         #[cfg(test)]
         None,
+        #[cfg(test)]
+        None,
     )
 }
 
@@ -1007,6 +1234,30 @@ pub(super) fn spawn_node_instance_with_ssh_test_config(
         accept_peers,
         None,
         Some(ssh_test_config),
+        None,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn spawn_node_instance_with_ssh_lifecycle_test_config(
+    my_id: u16,
+    target: ResolvedEndpoint,
+    local_routes: Vec<String>,
+    accept_peers: bool,
+    ssh_test_config: TestSupervisorConfig,
+    ssh_lifecycle_config: super::ssh::SshLifecycleConfig,
+) -> io::Result<Arc<NodeHandle>> {
+    spawn_node_instance_inner(
+        my_id,
+        target,
+        local_routes,
+        None,
+        None,
+        Vec::new(),
+        accept_peers,
+        None,
+        Some(ssh_test_config),
+        Some(ssh_lifecycle_config),
     )
 }
 
@@ -1021,6 +1272,7 @@ fn spawn_node_instance_inner(
     accept_peers: bool,
     inbound_limits: Option<InboundLimits>,
     #[cfg(test)] ssh_test_config: Option<TestSupervisorConfig>,
+    #[cfg(test)] ssh_lifecycle_config: Option<super::ssh::SshLifecycleConfig>,
 ) -> io::Result<Arc<NodeHandle>> {
     ignore_sigpipe();
     let (cmd_sender, mut cmd_rx) = wake_channel::<NodeCmd>()?;
@@ -1046,6 +1298,8 @@ fn spawn_node_instance_inner(
         ssh_wake: Some(ssh_wake),
         #[cfg(test)]
         ssh_test_config,
+        #[cfg(test)]
+        ssh_lifecycle_config,
     };
 
     let spawn_res = std::thread::Builder::new()

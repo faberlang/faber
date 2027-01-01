@@ -232,21 +232,21 @@ impl NodeState {
         &mut self,
         stream: TransportStream,
         provenance: ConnProvenance,
-    ) -> bool {
+    ) -> Option<u64> {
         let fd = stream.as_raw_fd();
         if stream.is_unix() {
             if peer_uid(fd).ok() != Some(self.my_uid) {
-                return false;
+                return None;
             }
             if set_nonblocking(fd).is_err() {
-                return false;
+                return None;
             }
             tune_socket_buffers(fd, DEFAULT_UDS_BUF_BYTES);
         }
         let cid = self.next_conn_id;
         self.next_conn_id = self.next_conn_id.saturating_add(1);
         if self.reactor.add_read(fd, cid).is_err() {
-            return false;
+            return None;
         }
         self.register_conn(NodeConn::with_provenance(
             cid,
@@ -254,7 +254,7 @@ impl NodeState {
             NodeConnRole::PendingAccept,
             provenance,
         ));
-        true
+        Some(cid)
     }
 
     pub(super) fn accept_pending(&mut self) {
@@ -299,6 +299,8 @@ impl NodeState {
             })
             .count();
 
+        let now = std::time::Instant::now();
+        let mut armed_ingress = false;
         for _ in 0..MAX_SSH_INGRESS_ACCEPTS_PER_TURN {
             let Some(accept_res) = self
                 .ssh_ingress
@@ -314,7 +316,7 @@ impl NodeState {
                         drop(stream);
                         continue;
                     }
-                    if self.register_accepted_stream(
+                    if let Some(cid) = self.register_accepted_stream(
                         TransportStream::Unix(stream),
                         ConnProvenance::SshIngress {
                             peer_id,
@@ -322,12 +324,18 @@ impl NodeState {
                         },
                     ) {
                         pending_candidates += 1;
+                        self.ssh_lifecycle
+                            .on_ingress_pending(cid, peer_id, generation, now);
+                        armed_ingress = true;
                     }
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => break,
             }
+        }
+        if armed_ingress {
+            self.sync_ssh_lifecycle_timer();
         }
     }
 
