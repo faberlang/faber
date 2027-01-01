@@ -3,4 +3,5 @@ members = [
     "identity",
     "add-one",
     "double",
+    "synthesize",
 ]

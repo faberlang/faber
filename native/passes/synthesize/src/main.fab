@@ -1,0 +1,194 @@
++++ toml
+locale = "en"
+
++++ faber
+# External HIR helper synthesis pass (`faber-pass-synthesize`).
+#
+# Protocol v1 HIR pass that validates single-unit `+++ sexp hir` documents,
+# derives a separate module-private signed scalar helper function from an
+# ordinary signed literal-return function, and preserves the original API.
+
+import from "faber:console"
+import from "faber:pass/cli" let pass_cli
+import from "faber:pass/protocol" let pass_proto
+import from "faber:pass/synthesize" let pass_synth
+import from "faber:process"
+
+const string BINARY_NAME = "faber-pass-synthesize"
+const string PASS_NAME = "synthesize"
+const string PASS_VERSION = "0.1.0"
+const string PASS_DESCRIPTION = "Pure-Faber HIR private helper synthesis pass"
+
+@ public
+fn synthesize_capabilities() → pass_proto.PassCapabilities {
+    let pass_proto.PassHirContract contract ← pass_proto.current_hir_contract()
+    return pass_proto.PassCapabilities { name ← PASS_NAME, description ← PASS_DESCRIPTION, supports_package ← false, deterministic ← true, cacheable ← true, input ← contract, output ← contract }
+}
+
+@ public
+fn transform_unit_bytes(list<b8> raw) → list<b8> ⇥ pass_proto.PassRefusal {
+    do {
+        return pass_synth.synthesize_unit_bytes(raw)
+    }
+    catch err {
+        let _ r ← err.refusal
+        throw pass_proto.PassRefusal { status ← err.status, refusal ← pass_proto.make_pass_refusal(PASS_NAME, r.category, r.code, r.item, r.message) }
+    }
+}
+
+fn fail_and_exit(signed status, string category, string issue, string shape, string message) → void {
+    pass_proto.write_pass_refusal(PASS_NAME, category, issue, shape, message)
+    process.exit_process(status)
+}
+
+fn run_capabilities() → void {
+    do {
+        pass_proto.write_capabilities(synthesize_capabilities())
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_SOFTWARE, "protocol", "capabilities_write_failed", "capabilities", err)
+    }
+}
+
+fn run_transform(pass_cli.CliOptions opts) → void {
+    mut list<b8> raw ← empty
+
+    do {
+        raw ← pass_cli.read_input_bytes(opts.input_path)
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_NO_INPUT, "io", "input_read_failed", "document", err)
+    }
+
+    mut list<b8> output ← empty
+
+    do {
+        output ← transform_unit_bytes(raw)
+    }
+    catch err {
+        pass_proto.write_refusal_record(PASS_NAME, err.refusal)
+        process.exit_process(err.status)
+    }
+
+    do {
+        pass_cli.write_output_bytes(opts.output_path, output)
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_CANT_CREATE, "io", "output_write_failed", "document", err)
+    }
+}
+
+main {
+    mut pass_cli.CliOptions opts ← pass_cli.CliOptions {}
+
+    do {
+        opts ← pass_cli.parse_args(process.argv())
+    }
+    catch err {
+        fail_and_exit(pass_proto.EXIT_USAGE, "cli", "invalid_cli_args", "argv", err)
+    }
+
+    switch opts.command {
+        case "capabilities" then run_capabilities()
+        case "help" then console.out ⇇ "§\n"(pass_cli.usage_text(BINARY_NAME))
+        case "version" then console.out ⇇ "§ §\n"(BINARY_NAME, PASS_VERSION)
+        case "transform" then run_transform(opts)
+        default then fail_and_exit(pass_proto.EXIT_USAGE, "cli", "unknown_command", "argv", "unknown command: §"(opts.command))
+    }
+}
+
++++ faber test
+import from "./main" let synth_pass
+import from "faber:hir/envelope"
+import from "faber:hir/module"
+import from "faber:hir/types"
+import from "faber:json" let json_codec
+import from "faber:pass/protocol" let pass_proto
+import from "faber:value"
+
+fn hir_doc(string interner_extra, string types_list, string items_list, string ff_entries, string ke_entries, string cd_entries) → list<b8> {
+    let signed schema ← envelope.schema_version()
+    let string shape ← envelope.shape_hash()
+    let string body ← ("(artifact (header § §) "(schema, shape) + «(source "abc123" "test.fab") (interner "seed"§) (type-table (next-index-var 0) (unspecified-shape ~nil) (authored-bits 0) (authored-page-width ~f) (indices) (types §)) (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items §) (block (statements) ~nil (span 0 0) (discipline ~false ~false ~false) ~nil ~nil) (annotations) ~nil ~false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit ~nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) ~nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries §) ~nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering ~nil) (ordering-bindings) (closing ~nil) (sinking ~nil) (sinking-bindings)) (kernel-eligibility §) (display-tokens "true" "false" "none" "tuple") ~nil (deprecations (module ~nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline §) (conversion-policy-verdicts) (local-constant-facts))»(interner_extra, types_list, items_list, ff_entries, ke_entries, cd_entries)).replace("~", "#")
+    return («+++ toml↵locale = "en"↵↵+++ sexp hir↵§↵»(body)) ↦ list<b8>
+}
+
+fn seed_item(string ret_ty_idx, string expr_s, string def_node) → string {
+    return («(item 2 § (annotations) (function "seed" (type-params) (parameters) ~nil § ~nil (block (statements (statement 0 (span 20 35) (return §))) ~nil (span 15 38) (discipline ~false ~false ~false) ~nil ~nil) sync-finite (flags ~false ~false ~false ~false ~false ~false ~false ~false ~false ~false) ~nil) (span 0 38))»(def_node, ret_ty_idx, expr_s)).replace("~", "#")
+}
+
+fn transform_outcome(list<b8> raw) → string {
+    do {
+        let list<b8> out ← synth_pass.transform_unit_bytes(raw)
+        let string text ← out ↦ string ⊥ ""
+        if text.contains("seed_synthesized") then return "ok:synthesized"
+
+        return "ok:other"
+    }
+    catch err {
+        return "refused:§:§"(err.status, err.refusal.code)
+    }
+}
+
+describe "faber-pass-synthesize capabilities" {
+    test "advertises v1 pass capabilities with live HIR schema and shape hash" {
+        let pass_proto.PassCapabilities caps ← synth_pass.synthesize_capabilities()
+        let string wire ← pass_proto.capabilities_json(caps) ⊥ ""
+        let json ∪ none parsed ← json_codec.parse(wire) ⊥ null
+        assert parsed ≢ null
+        let json doc ↤ parsed
+        let value root ↤ doc
+
+        assert value.get(root, "protocol_version") ↦ signed ⊥ -1 ≡ 1
+        assert value.get(root, "role") ↦ string ⊥ "" ≡ "pass"
+        assert value.get(root, "name") ↦ string ⊥ "" ≡ "synthesize"
+        assert ¬ (value.get(root, "supports_package") ↦ bool ⊥ true)
+        assert value.get(root, "deterministic") ↦ bool ⊥ false
+        assert value.get(root, "cacheable") ↦ bool ⊥ false
+
+        let value input_obj ← value.get(root, "input")
+        assert value.get(input_obj, "schema_version") ↦ signed ⊥ -1 ≡ envelope.schema_version()
+        assert value.get(input_obj, "shape_hash") ↦ string ⊥ "" ≡ envelope.shape_hash()
+    }
+}
+
+describe "faber-pass-synthesize transform" {
+    test "produces valid HIR with distinct helper body and preserved original function" {
+        let string item0 ← seed_item("0", "(expression 1 (span 27 29) 0 (literal (int 41)))", "(def user 0)")
+        let string ff0 ← "(entry (def user 0) (fact ~false ~false ~false ~false ~false (calls) (captures) (parameters) ~nil))".replace("~", "#")
+        let string ke0 ← "(elig (def user 0) unproven (reasons (missing-analysis)) (dependencies))"
+        let string cd0 ← "(row (function (def user 0)) ~false ~false ~false ~false)".replace("~", "#")
+        let list<b8> raw ← hir_doc("", "(primitive signed)", item0, ff0, ke0, cd0)
+
+        assert transform_outcome(raw) ≡ "ok:synthesized"
+
+        do {
+            let list<b8> out ← synth_pass.transform_unit_bytes(raw)
+            let envelope.Envelope env ← envelope.decode(out, envelope.OwnerId { value = 1 }, pass_proto.default_hir_limits())
+            let module.Module decoded ← module.decode(env, 64, 64)
+            let module.Unit root ← decoded.units[0]
+            assert root.functions.length() ≡ 2
+            assert types.symbol(root.tables, root.functions[0].name) ≡ "seed"
+            assert types.symbol(root.tables, root.functions[1].name) ≡ "seed_synthesized"
+        }
+        catch err {
+            let _ ? ← err
+            assert false
+        }
+    }
+
+    test "refuses name collision, ID exhaustion, and incompatible inputs cleanly" {
+        let string item0 ← seed_item("0", "(expression 1 (span 27 29) 0 (literal (int 41)))", "(def user 0)")
+        assert transform_outcome(hir_doc(« "seed_synthesized"», "(primitive signed)", item0, "", "", "")) ≡ "refused:65:helper_name_collision"
+
+        let string def_max ← seed_item("0", "(expression 1 (span 27 29) 0 (literal (int 41)))", "(def hir-synthetic 1072741823)")
+        assert transform_outcome(hir_doc("", "(primitive signed)", def_max, "", "", "")) ≡ "refused:65:def_id_exhausted"
+
+        let string hir_max ← seed_item("0", "(expression 4294967294 (span 27 29) 0 (literal (int 41)))", "(def user 0)")
+        assert transform_outcome(hir_doc("", "(primitive signed)", hir_max, "", "", "")) ≡ "refused:65:hir_id_exhausted"
+
+        assert transform_outcome(hir_doc("", "(primitive unsigned)", item0, "", "", "")) ≡ "refused:65:incompatible_input"
+        assert transform_outcome("+++ sexp hir\n(artifact (header\n" ↦ list<b8>) ≡ "refused:65:malformed_hir_artifact"
+        assert transform_outcome(empty) ≡ "refused:66:empty_input"
+    }
+}

@@ -105,6 +105,8 @@ mod pass_emit;
 mod pass_emit_package;
 #[cfg(all(feature = "hir-fhir", feature = "run"))]
 mod pass_order;
+#[cfg(all(unix, feature = "hir-fhir", feature = "run"))]
+mod pass_synthesis;
 #[cfg(all(feature = "hir-fhir", feature = "run"))]
 mod pass_wire_identity;
 mod phase_counts_test;
