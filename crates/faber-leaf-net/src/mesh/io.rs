@@ -2,7 +2,8 @@
 //! listener accept with peer-UID enforcement on Unix sockets, and bounded incremental reads.
 
 use super::node::NodeState;
-use super::types::{MAX_READ_BYTES_PER_TURN, NodeConn, NodeConnRole};
+use super::ssh::{MAX_PENDING_SSH_INGRESS_PER_PEER, MAX_SSH_INGRESS_ACCEPTS_PER_TURN, SshLinkRole};
+use super::types::{ConnProvenance, MAX_READ_BYTES_PER_TURN, NodeConn, NodeConnRole};
 use super::wire::ReadOutcome;
 use crate::channel::conn::{NonBlockingConnect, start_nonblocking_connect, take_socket_error};
 use crate::channel::transport::{ResolvedEndpoint, TransportStream, start_nonblocking_tcp_connect};
@@ -213,26 +214,101 @@ impl NodeState {
         self.sync_retry_timer(std::time::Instant::now());
     }
 
+    fn register_accepted_stream(
+        &mut self,
+        stream: TransportStream,
+        provenance: ConnProvenance,
+    ) -> bool {
+        let fd = stream.as_raw_fd();
+        if stream.is_unix() {
+            if peer_uid(fd).ok() != Some(self.my_uid) {
+                return false;
+            }
+            if set_nonblocking(fd).is_err() {
+                return false;
+            }
+            tune_socket_buffers(fd, DEFAULT_UDS_BUF_BYTES);
+        }
+        let cid = self.next_conn_id;
+        self.next_conn_id = self.next_conn_id.saturating_add(1);
+        if self.reactor.add_read(fd, cid).is_err() {
+            return false;
+        }
+        self.register_conn(NodeConn::with_provenance(
+            cid,
+            stream,
+            NodeConnRole::PendingAccept,
+            provenance,
+        ));
+        true
+    }
+
     pub(super) fn accept_pending(&mut self) {
         loop {
             match self.listener.accept() {
                 Ok(stream) => {
-                    let fd = stream.as_raw_fd();
-                    if stream.is_unix() {
-                        if peer_uid(fd).ok() != Some(self.my_uid) {
-                            continue;
+                    let _registered =
+                        self.register_accepted_stream(stream, ConnProvenance::Ordinary);
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    }
+
+    pub(super) fn accept_ssh_ingress(&mut self, token: u64) {
+        let Some((peer_id, generation)) = self
+            .ssh_ingress
+            .get_by_token(token)
+            .map(|b| (b.peer_id, b.generation))
+        else {
+            return;
+        };
+        let policy_matches = self.ssh_policies.get(peer_id).is_some_and(|policy| {
+            policy.generation == generation && policy.role() == SshLinkRole::Ingress
+        });
+        if !policy_matches {
+            return;
+        }
+
+        let mut pending_candidates = self
+            .conns
+            .values()
+            .filter(|conn| {
+                conn.role == NodeConnRole::PendingAccept
+                    && conn.provenance
+                        == ConnProvenance::SshIngress {
+                            peer_id,
+                            generation,
                         }
-                        if set_nonblocking(fd).is_err() {
-                            continue;
-                        }
-                        tune_socket_buffers(fd, DEFAULT_UDS_BUF_BYTES);
-                    }
-                    let cid = self.next_conn_id;
-                    self.next_conn_id = self.next_conn_id.saturating_add(1);
-                    if self.reactor.add_read(fd, cid).is_err() {
+            })
+            .count();
+
+        for _ in 0..MAX_SSH_INGRESS_ACCEPTS_PER_TURN {
+            let Some(accept_res) = self
+                .ssh_ingress
+                .get_by_token(token)
+                .and_then(|binding| binding.listener())
+                .map(std::os::unix::net::UnixListener::accept)
+            else {
+                break;
+            };
+            match accept_res {
+                Ok((stream, _)) => {
+                    if pending_candidates >= MAX_PENDING_SSH_INGRESS_PER_PEER {
+                        drop(stream);
                         continue;
                     }
-                    self.register_conn(NodeConn::new(cid, stream, NodeConnRole::PendingAccept));
+                    if self.register_accepted_stream(
+                        TransportStream::Unix(stream),
+                        ConnProvenance::SshIngress {
+                            peer_id,
+                            generation,
+                        },
+                    ) {
+                        pending_candidates += 1;
+                    }
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}

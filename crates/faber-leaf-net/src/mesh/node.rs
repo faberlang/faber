@@ -2,12 +2,12 @@
 
 use super::names::delivery::{internal_delivery_route, is_reserved_internal_delivery_route};
 use super::names::publish::LocalNameState;
-use super::ssh::SshPolicyTable;
+use super::ssh::{SshIngressTable, SshPolicyTable};
 use super::types::{
     BestRoute, CALL_TTL, ConnProvenance, DesiredPeer, FIRST_CONN_TOKEN, InboundReq,
     LocalLoopbackStream, LsaEntry, NodeCmd, NodeConn, NodeConnRole, NodeEventQueue, NodeHandle,
     NodeStats, OutboundCall, OutboundReplySink, OutboundStream, SplicePeer, StreamTarget,
-    TOKEN_LISTENER, TOKEN_WAKE, push_node_event,
+    TOKEN_LISTENER, TOKEN_WAKE, is_ssh_ingress_token, push_node_event,
 };
 use crate::channel::tls::{TlsClientBundle, TlsServerBundle};
 use crate::channel::transport::{ResolvedEndpoint, TransportListener};
@@ -100,6 +100,7 @@ pub(super) struct NodeState {
     pub(super) pending_dials: HashSet<u16>,
     pub(super) desired_peers: HashMap<u16, DesiredPeer>,
     pub(super) ssh_policies: SshPolicyTable,
+    pub(super) ssh_ingress: SshIngressTable,
 
     pub(super) local_routes: HashMap<String, u64>,
     pub(super) local_routes_sorted: Vec<String>,
@@ -259,6 +260,7 @@ impl NodeState {
             pending_dials: HashSet::new(),
             desired_peers: HashMap::new(),
             ssh_policies: SshPolicyTable::new(),
+            ssh_ingress: SshIngressTable::new(),
             local_routes,
             local_routes_sorted,
             local_endpoints: Vec::new(),
@@ -330,6 +332,7 @@ impl NodeState {
 
     pub(super) fn cleanup_listener(&mut self) {
         self.listener.cleanup();
+        self.ssh_ingress.unregister_and_clear(&mut self.reactor);
     }
 
     pub(super) fn send_packet_to_cid(&mut self, cid: u64, bytes: Vec<u8>) {
@@ -641,35 +644,44 @@ impl NodeState {
         self.stopping || outcome == DrainOutcome::Closed
     }
 
+    #[cfg(test)]
+    pub(in crate::mesh) fn dispatch_event_for_test(&mut self, ev: &Event) {
+        self.dispatch_event(ev);
+    }
+
     fn dispatch_event(&mut self, ev: &Event) {
-        match ev.token {
-            TOKEN_LISTENER => self.accept_pending(),
-            cid => {
-                if let Some(NodeConnRole::ConnectingMesh { peer_id, addr_idx }) =
-                    self.conns.get(&cid).map(|c| c.role.clone())
-                {
-                    if ev.is_writable() || ev.is_hup() || ev.is_readable() {
-                        self.finish_connecting_mesh(cid, peer_id, addr_idx);
-                        self.drain_pending_drops();
-                    }
-                    return;
-                }
-                if ev.is_readable() {
-                    self.read_conn(cid);
-                    self.drain_pending_drops();
-                }
-                if ev.is_writable() && self.conns.contains_key(&cid) {
-                    self.flush_conn(cid);
-                    self.drain_pending_drops();
-                }
-                if ev.is_hup() && self.conns.contains_key(&cid) {
-                    self.read_conn(cid);
-                    self.drain_pending_drops();
-                    if self.conns.contains_key(&cid) {
-                        self.drop_conn(cid);
-                        self.drain_pending_drops();
-                    }
-                }
+        if ev.token == TOKEN_LISTENER {
+            self.accept_pending();
+            return;
+        }
+        if is_ssh_ingress_token(ev.token) {
+            self.accept_ssh_ingress(ev.token);
+            return;
+        }
+        let cid = ev.token;
+        if let Some(NodeConnRole::ConnectingMesh { peer_id, addr_idx }) =
+            self.conns.get(&cid).map(|c| c.role.clone())
+        {
+            if ev.is_writable() || ev.is_hup() || ev.is_readable() {
+                self.finish_connecting_mesh(cid, peer_id, addr_idx);
+                self.drain_pending_drops();
+            }
+            return;
+        }
+        if ev.is_readable() {
+            self.read_conn(cid);
+            self.drain_pending_drops();
+        }
+        if ev.is_writable() && self.conns.contains_key(&cid) {
+            self.flush_conn(cid);
+            self.drain_pending_drops();
+        }
+        if ev.is_hup() && self.conns.contains_key(&cid) {
+            self.read_conn(cid);
+            self.drain_pending_drops();
+            if self.conns.contains_key(&cid) {
+                self.drop_conn(cid);
+                self.drain_pending_drops();
             }
         }
     }
