@@ -1,13 +1,13 @@
-//! Pass-bearing `faber emit` orchestration for single-unit HIR pipelines.
+//! Pass-bearing `faber emit` orchestration for single-unit and package HIR pipelines.
 //!
 //! Invoked when `EmitArgs.passes` is non-empty, leaving zero-pass `faber emit`
 //! dispatch untouched. Enforces early route/flag validation and full preflight
 //! planning (`pass_plan::plan_hir_pass_chain`) before any frontend analysis or
 //! `transform` subprocess runs, prepares the single unit (including stdin `-`)
-//! at most once, executes the ordered pass pipeline over checked `HirArtifact`
-//! values, and delivers the final artifact once to either built-in `--target hir`
-//! or a single-HIR external/linked emitter without reading or writing transformed
-//! IR/output caches.
+//! or package graph at most once, executes the ordered pass pipeline over checked
+//! `HirArtifact` / `SealedHirPackage` values, and delivers the final accepted
+//! output once to either built-in `--target hir` (single-unit) or an external/linked
+//! emitter without reading or writing transformed IR/output caches.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -25,7 +25,7 @@ use std::process::{Command, Stdio};
 
 #[cfg(feature = "hir-fhir")]
 use faber_cli::emitter_protocol::{
-    Capabilities, NegotiatedTier, PassProviderIdentity, RequiredFeature, WireFamily,
+    Capabilities, NegotiatedTier, PassProviderIdentity, RequiredFeature, Tier, WireFamily,
     faber_emitter_api, in_process_emitter, plugin_exit_failure_status, render_plugin_stderr,
     unsupported_emission,
 };
@@ -53,9 +53,9 @@ pub fn dispatch_pass_emit(args: &crate::cli::EmitArgs) -> ! {
     };
     phase_counts::begin_from_env("emit", target_label);
 
-    validate_pass_emit_args(args);
+    let is_package = validate_pass_emit_args(args);
 
-    let plan = match plan_hir_pass_chain(&args.passes, &args.target, false) {
+    let plan = match plan_hir_pass_chain(&args.passes, &args.target, is_package) {
         Ok(plan) => plan,
         Err(err) => {
             let failure = err.to_failure();
@@ -70,7 +70,7 @@ pub fn dispatch_pass_emit(args: &crate::cli::EmitArgs) -> ! {
     ) {
         phase_counts::record_plugin_capability_probe();
     }
-    phase_counts::set_package_mode(false);
+    phase_counts::set_package_mode(is_package);
 
     match run_planned_pass_emit(args, &plan) {
         Ok(()) => {
@@ -89,21 +89,31 @@ pub fn dispatch_pass_emit(args: &crate::cli::EmitArgs) -> ! {
     }
 }
 
-fn validate_pass_emit_args(args: &crate::cli::EmitArgs) {
+fn validate_pass_emit_args(args: &crate::cli::EmitArgs) -> bool {
     if args.input.len() != 1 {
-        refuse_usage("HIR `--pass` requires a single source file or `-`");
+        refuse_usage("HIR `--pass` requires a single source file, package path, or `-`");
     }
     let input = &args.input[0];
-    let is_package_input = args.routing.package
-        || (input != "-"
-            && (Path::new(input).is_dir()
-                || Path::new(input)
-                    .file_name()
-                    .is_some_and(|name| name == "faber.toml")));
-    if is_package_input {
+    if args.routing.no_package
+        && input != "-"
+        && (Path::new(input).is_dir()
+            || Path::new(input)
+                .file_name()
+                .is_some_and(|name| name == "faber.toml"))
+    {
         refuse_usage(
-            "HIR `--pass` does not support package inputs yet; pass a single `.fab` file or `-`",
+            "`emit --no-package` requires a single source file, not a directory or manifest",
         );
+    }
+    let is_package_input = !args.routing.no_package
+        && (args.routing.package
+            || (input != "-"
+                && (Path::new(input).is_dir()
+                    || Path::new(input)
+                        .file_name()
+                        .is_some_and(|name| name == "faber.toml"))));
+    if is_package_input && input == "-" {
+        refuse_usage("HIR `--pass` package mode requires a path, not stdin");
     }
 
     if args.with_tests {
@@ -169,6 +179,7 @@ fn validate_pass_emit_args(args: &crate::cli::EmitArgs) {
     } else if !super::emitter_plugin::is_builtin_target(&args.target) {
         super::emitter_plugin::validate::validate_emit_args(&args.target, args);
     }
+    is_package_input
 }
 
 fn validate_diagnostic_selectors(flag: &str, selectors: &[String]) {
@@ -189,6 +200,10 @@ fn run_planned_pass_emit(args: &crate::cli::EmitArgs, plan: &PassPlan) -> Result
             "pass plan has no terminal target",
         ));
     };
+
+    if plan.package() {
+        return run_planned_package_pass_emit(args, plan, terminal);
+    }
 
     let host_float_widen = match terminal {
         PlannedTerminalTarget::BuiltinHir => false,
@@ -274,6 +289,92 @@ fn run_planned_pass_emit(args: &crate::cli::EmitArgs, plan: &PassPlan) -> Result
     }
 }
 
+#[cfg(feature = "hir-fhir")]
+fn run_planned_package_pass_emit(
+    args: &crate::cli::EmitArgs,
+    plan: &PassPlan,
+    terminal: &PlannedTerminalTarget,
+) -> Result<(), Failure> {
+    let PlannedTerminalTarget::ExternalEmitter {
+        canonical_target,
+        identity,
+        capabilities,
+        negotiated_hir,
+    } = terminal
+    else {
+        return Err(Failure::new(
+            exit_status::UNAVAILABLE,
+            "built-in `hir` inspection sink does not support package mode",
+        ));
+    };
+
+    if args.emit_library && !capabilities.supports_emit_library {
+        return Err(Failure::new(
+            exit_status::USAGE,
+            "`--library` is not supported for this target",
+        ));
+    }
+
+    let hir_canonical = negotiated_hir.family == WireFamily::Canonical;
+    let host_float_widen = !hir_canonical && capabilities.host_float_widen;
+    let hir_supports_rational = if hir_canonical {
+        capabilities
+            .input_tiers
+            .iter()
+            .find(|req| req.tier == Tier::Hir)
+            .is_some_and(|req| req.supports_feature(radix_hir_fhir::FEATURE_RATIONAL_V1))
+    } else {
+        capabilities.supports_rational
+    };
+    let carriage = if capabilities.package_omit_local_providers {
+        super::emitter_package::PackageProviderCarriage::OmitLocalDocuments
+    } else {
+        super::emitter_package::PackageProviderCarriage::Full
+    };
+    let allow_entryless = args.emit_library || capabilities.library_output_extension.is_some();
+
+    super::configure_embedded_library_fallback_if_needed(true);
+    let input = args.input.first().map_or("", String::as_str);
+    let (package, artifacts) = super::emitter_package::prepare_sealed_hir_package_for_passes(
+        input,
+        args.library.library_home.as_deref(),
+        host_float_widen,
+        allow_entryless,
+        canonical_target,
+        hir_supports_rational || hir_canonical,
+        hir_canonical,
+        carriage,
+    )?;
+
+    for artifact in &artifacts {
+        check_terminal_hir_admission(artifact, canonical_target, capabilities, *negotiated_hir)?;
+    }
+
+    let pipeline_output = pass_pipeline::execute_package_pass_pipeline(
+        plan,
+        &package,
+        &artifacts,
+        None,
+        TransformLimits::default(),
+    )
+    .map_err(|err| err.to_failure())?;
+
+    for artifact in &pipeline_output.artifacts {
+        check_terminal_hir_admission(artifact, canonical_target, capabilities, *negotiated_hir)?;
+    }
+
+    deliver_external_hir_package(
+        canonical_target,
+        identity,
+        capabilities,
+        *negotiated_hir,
+        pipeline_output.package,
+        pipeline_output.artifacts,
+        args.emit_library,
+        args.output.as_deref(),
+    )
+}
+
 #[cfg(not(feature = "hir-fhir"))]
 fn run_planned_pass_emit(_args: &crate::cli::EmitArgs, _plan: &PassPlan) -> Result<(), Failure> {
     faber_cli::package::target_gate::exit_target_not_in_this_build(
@@ -351,6 +452,163 @@ fn deliver_builtin_hir(
 }
 
 #[cfg(feature = "hir-fhir")]
+struct RawEmitterOutcome {
+    exit_success: bool,
+    exit_code: Option<i32>,
+    status_display: String,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    write_result: std::io::Result<()>,
+}
+
+#[cfg(feature = "hir-fhir")]
+fn execute_in_process_emitter(
+    emitter: &'static dyn faber_emitter_api::InProcessEmitter,
+    request: faber_emitter_api::EmitterRequest<'_>,
+) -> RawEmitterOutcome {
+    match emitter.execute(request) {
+        Ok(payload) => RawEmitterOutcome {
+            exit_success: true,
+            exit_code: Some(0),
+            status_display: "exit status: 0".to_owned(),
+            stdout: payload.bytes,
+            stderr: Vec::new(),
+            write_result: Ok(()),
+        },
+        Err(err) => {
+            let status = i32::from(err.status());
+            RawEmitterOutcome {
+                exit_success: false,
+                exit_code: Some(status),
+                status_display: format!("exit status: {status}"),
+                stdout: Vec::new(),
+                stderr: err.to_stderr_bytes(),
+                write_result: Ok(()),
+            }
+        }
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn execute_external_emitter_subprocess(
+    identity: &PassProviderIdentity,
+    plugin_args: &[String],
+    stdin_bytes: &[u8],
+) -> Result<RawEmitterOutcome, Failure> {
+    let mut command = Command::new(&identity.path);
+    command
+        .env_remove(phase_counts::ENV_VAR)
+        .args(plugin_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    phase_counts::record_plugin_launch();
+    let mut child = command.spawn().map_err(|error| {
+        Failure::new(
+            exit_status::UNAVAILABLE,
+            format!("cannot run `{} emit`: {error}", identity.path.display()),
+        )
+    })?;
+    let plugin_stdout = child.stdout.take();
+    let plugin_stderr = child.stderr.take();
+    let stdout_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+        let mut buffer = Vec::new();
+        if let Some(mut pipe) = plugin_stdout {
+            pipe.read_to_end(&mut buffer)?;
+        }
+        Ok(buffer)
+    });
+    let stderr_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+        let mut buffer = Vec::new();
+        if let Some(mut pipe) = plugin_stderr {
+            pipe.read_to_end(&mut buffer)?;
+        }
+        Ok(buffer)
+    });
+    let write_result = match child.stdin.take() {
+        Some(mut pipe) => pipe.write_all(stdin_bytes),
+        None => Err(std::io::Error::other("plugin stdin unavailable")),
+    };
+    let result = child.wait().map_err(|error| {
+        Failure::new(
+            exit_status::UNAVAILABLE,
+            format!(
+                "cannot wait for `{}` emit: {error}",
+                identity.path.display()
+            ),
+        )
+    })?;
+    let stdout = stdout_thread
+        .join()
+        .map_err(|_| Failure::new(exit_status::SOFTWARE, "plugin stdout reader panicked"))?
+        .map_err(|error| {
+            Failure::new(
+                exit_status::SOFTWARE,
+                format!("cannot read plugin stdout: {error}"),
+            )
+        })?;
+    let stderr = stderr_thread
+        .join()
+        .map_err(|_| Failure::new(exit_status::SOFTWARE, "plugin stderr reader panicked"))?
+        .map_err(|error| {
+            Failure::new(
+                exit_status::SOFTWARE,
+                format!("cannot read plugin stderr: {error}"),
+            )
+        })?;
+    Ok(RawEmitterOutcome {
+        exit_success: result.success(),
+        exit_code: result.code(),
+        status_display: result.to_string(),
+        stdout,
+        stderr,
+        write_result,
+    })
+}
+
+#[cfg(feature = "hir-fhir")]
+fn finalize_emitter_outcome(
+    canonical_target: &str,
+    identity: &PassProviderIdentity,
+    outcome: RawEmitterOutcome,
+    output: Option<&Path>,
+) -> Result<(), Failure> {
+    if let Some(diagnostic) = unsupported_emission(
+        canonical_target,
+        outcome.exit_code,
+        &outcome.stdout,
+        &outcome.stderr,
+    ) {
+        return Err(Failure::unsupported(&diagnostic));
+    }
+    let refused = render_plugin_stderr(&outcome.stderr).map_err(|error| {
+        Failure::new(
+            exit_status::SOFTWARE,
+            format!("cannot write plugin diagnostics: {error}"),
+        )
+    })?;
+    if !outcome.exit_success || refused {
+        return Err(Failure::new(
+            plugin_exit_failure_status(outcome.exit_code),
+            format!(
+                "`{} emit` failed with {}{}",
+                identity.path.display(),
+                outcome.status_display,
+                if refused { " (plugin refusal)" } else { "" }
+            ),
+        ));
+    }
+    outcome.write_result.map_err(|error| {
+        Failure::new(
+            exit_status::SOFTWARE,
+            format!("cannot write the plugin document: {error}"),
+        )
+    })?;
+
+    write_output_destination(output, &outcome.stdout)
+}
+
+#[cfg(feature = "hir-fhir")]
 fn deliver_external_hir(
     canonical_target: &str,
     identity: &PassProviderIdentity,
@@ -363,150 +621,178 @@ fn deliver_external_hir(
     let library = emit_library && capabilities.supports_emit_library;
     let canonical_wire = negotiated_hir.family == WireFamily::Canonical;
 
-    let (exit_success, exit_code, status_display, stdout, stderr, write_result) =
-        if let Some(emitter) = in_process_emitter(&identity.path) {
-            phase_counts::record_plugin_launch();
-            let document;
-            let emitter_input = if emitter.supports_sealed_ir() {
-                faber_emitter_api::EmitterInput::SealedIr(artifact)
-            } else {
-                document = encode_framed_hir_document(artifact, None, canonical_wire)?;
-                faber_emitter_api::EmitterInput::Document(&document)
-            };
-            let request = faber_emitter_api::EmitterRequest {
-                verb: faber_emitter_api::EmitterVerb::Emit,
-                input: emitter_input,
-                options: faber_emitter_api::EmitterOptions {
-                    library,
-                    output_format: faber_emitter_api::OutputFormat::Default,
-                    ..faber_emitter_api::EmitterOptions::default()
-                },
-            };
-            match emitter.execute(request) {
-                Ok(payload) => (
-                    true,
-                    Some(0),
-                    "exit status: 0".to_owned(),
-                    payload.bytes,
-                    Vec::new(),
-                    Ok(()),
-                ),
-                Err(err) => {
-                    let status = i32::from(err.status());
-                    (
-                        false,
-                        Some(status),
-                        format!("exit status: {status}"),
-                        Vec::new(),
-                        err.to_stderr_bytes(),
-                        Ok(()),
-                    )
-                }
-            }
+    let outcome = if let Some(emitter) = in_process_emitter(&identity.path) {
+        phase_counts::record_plugin_launch();
+        let document;
+        let emitter_input = if emitter.supports_sealed_ir() {
+            faber_emitter_api::EmitterInput::SealedIr(artifact)
         } else {
-            let document = encode_framed_hir_document(artifact, None, canonical_wire)?;
-            let mut plugin_args = vec!["emit".to_owned()];
-            if library {
-                plugin_args.push("--library".to_owned());
-            }
-            let mut command = Command::new(&identity.path);
-            command
-                .env_remove(phase_counts::ENV_VAR)
-                .args(&plugin_args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            phase_counts::record_plugin_launch();
-            let mut child = command.spawn().map_err(|error| {
-                Failure::new(
-                    exit_status::UNAVAILABLE,
-                    format!("cannot run `{} emit`: {error}", identity.path.display()),
-                )
-            })?;
-            let plugin_stdout = child.stdout.take();
-            let plugin_stderr = child.stderr.take();
-            let stdout_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
-                let mut buffer = Vec::new();
-                if let Some(mut pipe) = plugin_stdout {
-                    pipe.read_to_end(&mut buffer)?;
-                }
-                Ok(buffer)
-            });
-            let stderr_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
-                let mut buffer = Vec::new();
-                if let Some(mut pipe) = plugin_stderr {
-                    pipe.read_to_end(&mut buffer)?;
-                }
-                Ok(buffer)
-            });
-            let write_result = match child.stdin.take() {
-                Some(mut pipe) => pipe.write_all(document.as_bytes()),
-                None => Err(std::io::Error::other("plugin stdin unavailable")),
-            };
-            let result = child.wait().map_err(|error| {
-                Failure::new(
-                    exit_status::UNAVAILABLE,
-                    format!(
-                        "cannot wait for `{}` emit: {error}",
-                        identity.path.display()
-                    ),
-                )
-            })?;
-            let stdout = stdout_thread
-                .join()
-                .map_err(|_| Failure::new(exit_status::SOFTWARE, "plugin stdout reader panicked"))?
-                .map_err(|error| {
-                    Failure::new(
-                        exit_status::SOFTWARE,
-                        format!("cannot read plugin stdout: {error}"),
-                    )
-                })?;
-            let stderr = stderr_thread
-                .join()
-                .map_err(|_| Failure::new(exit_status::SOFTWARE, "plugin stderr reader panicked"))?
-                .map_err(|error| {
-                    Failure::new(
-                        exit_status::SOFTWARE,
-                        format!("cannot read plugin stderr: {error}"),
-                    )
-                })?;
-            (
-                result.success(),
-                result.code(),
-                result.to_string(),
-                stdout,
-                stderr,
-                write_result,
-            )
+            document = encode_framed_hir_document(artifact, None, canonical_wire)?;
+            faber_emitter_api::EmitterInput::Document(&document)
         };
+        let request = faber_emitter_api::EmitterRequest {
+            verb: faber_emitter_api::EmitterVerb::Emit,
+            input: emitter_input,
+            options: faber_emitter_api::EmitterOptions {
+                library,
+                output_format: faber_emitter_api::OutputFormat::Default,
+                ..faber_emitter_api::EmitterOptions::default()
+            },
+        };
+        execute_in_process_emitter(emitter, request)
+    } else {
+        let document = encode_framed_hir_document(artifact, None, canonical_wire)?;
+        let mut plugin_args = vec!["emit".to_owned()];
+        if library {
+            plugin_args.push("--library".to_owned());
+        }
+        execute_external_emitter_subprocess(identity, &plugin_args, document.as_bytes())?
+    };
 
-    if let Some(diagnostic) = unsupported_emission(canonical_target, exit_code, &stdout, &stderr) {
-        return Err(Failure::unsupported(&diagnostic));
-    }
-    let refused = render_plugin_stderr(&stderr).map_err(|error| {
+    finalize_emitter_outcome(canonical_target, identity, outcome, output)
+}
+
+#[cfg(feature = "hir-fhir")]
+fn stage_accepted_hir_package(
+    package: &radix_hir_fhir::emitter_package::EmitterPackage,
+    artifacts: &[radix_hir_fhir::HirArtifact],
+    canonical_wire: bool,
+) -> Result<tempfile::TempDir, Failure> {
+    package.validate().map_err(|err| {
         Failure::new(
-            exit_status::SOFTWARE,
-            format!("cannot write plugin diagnostics: {error}"),
+            exit_status::DATA_ERROR,
+            format!("invalid accepted package envelope: {err}"),
         )
     })?;
-    if !exit_success || refused {
+    if package.modules.len() != artifacts.len() {
         return Err(Failure::new(
-            plugin_exit_failure_status(exit_code),
+            exit_status::SOFTWARE,
             format!(
-                "`{} emit` failed with {status_display}{}",
-                identity.path.display(),
-                if refused { " (plugin refusal)" } else { "" }
+                "accepted package declares {} module(s) but produced {} artifact(s)",
+                package.modules.len(),
+                artifacts.len()
             ),
         ));
     }
-    write_result.map_err(|error| {
+
+    let temp = tempfile::Builder::new()
+        .prefix("faber-pass-emit-pkg-")
+        .tempdir()
+        .map_err(|err| {
+            Failure::new(
+                exit_status::CANT_CREATE,
+                format!("cannot create package emitter staging directory: {err}"),
+            )
+        })?;
+
+    for (module, artifact) in package.modules.iter().zip(artifacts) {
+        if !super::pass_package_transport::is_safe_relative_package_path(&module.document)
+            || module.document == super::pass_package_transport::PACKAGE_MANIFEST_FILE_NAME
+        {
+            return Err(Failure::new(
+                exit_status::DATA_ERROR,
+                format!(
+                    "unsafe module document path `{}` in accepted package",
+                    module.document
+                ),
+            ));
+        }
+        let doc = encode_framed_hir_document(artifact, None, canonical_wire)?;
+        let dest = temp.path().join(&module.document);
+        if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                Failure::new(
+                    exit_status::CANT_CREATE,
+                    format!(
+                        "cannot create staging directory `{}`: {err}",
+                        parent.display()
+                    ),
+                )
+            })?;
+        }
+        std::fs::write(&dest, doc.as_bytes()).map_err(|err| {
+            Failure::new(
+                exit_status::CANT_CREATE,
+                format!("cannot write staged module `{}`: {err}", module.document),
+            )
+        })?;
+        phase_counts::record_document_write(doc.len());
+    }
+
+    let metadata = super::pass_package_transport::emitter_package_to_json_value(package);
+    let manifest_json =
+        super::pass_package_transport::validate_and_serialize_package_manifest(&metadata)
+            .map_err(|err| Failure::new(exit_status::DATA_ERROR, err))?;
+    std::fs::write(
+        temp.path()
+            .join(super::pass_package_transport::PACKAGE_MANIFEST_FILE_NAME),
+        manifest_json.as_bytes(),
+    )
+    .map_err(|err| {
         Failure::new(
-            exit_status::SOFTWARE,
-            format!("cannot write the plugin document: {error}"),
+            exit_status::CANT_CREATE,
+            format!("cannot write staged `package.json`: {err}"),
         )
     })?;
+    phase_counts::record_manifest_write(manifest_json.len());
 
-    write_output_destination(output, &stdout)
+    Ok(temp)
+}
+
+#[cfg(feature = "hir-fhir")]
+#[allow(clippy::too_many_arguments)]
+fn deliver_external_hir_package(
+    canonical_target: &str,
+    identity: &PassProviderIdentity,
+    capabilities: &Capabilities,
+    negotiated_hir: NegotiatedTier,
+    package: radix_hir_fhir::emitter_package::EmitterPackage,
+    artifacts: Vec<radix_hir_fhir::HirArtifact>,
+    emit_library: bool,
+    output: Option<&Path>,
+) -> Result<(), Failure> {
+    let library = emit_library && capabilities.supports_emit_library;
+    let canonical_wire = negotiated_hir.family == WireFamily::Canonical;
+    let mut staged_guard: Option<tempfile::TempDir> = None;
+
+    let outcome = if let Some(emitter) = in_process_emitter(&identity.path) {
+        phase_counts::record_plugin_launch();
+        let options = faber_emitter_api::EmitterOptions {
+            library,
+            output_format: faber_emitter_api::OutputFormat::Default,
+            ..faber_emitter_api::EmitterOptions::default()
+        };
+        if emitter.supports_sealed_ir() {
+            let sealed_payload = (package, artifacts);
+            let request = faber_emitter_api::EmitterRequest {
+                verb: faber_emitter_api::EmitterVerb::Emit,
+                input: faber_emitter_api::EmitterInput::SealedIr(&sealed_payload),
+                options,
+            };
+            execute_in_process_emitter(emitter, request)
+        } else {
+            let temp = stage_accepted_hir_package(&package, &artifacts, canonical_wire)?;
+            let staged_dir = staged_guard.insert(temp).path();
+            let request = faber_emitter_api::EmitterRequest {
+                verb: faber_emitter_api::EmitterVerb::Emit,
+                input: faber_emitter_api::EmitterInput::PackageDir(staged_dir),
+                options,
+            };
+            execute_in_process_emitter(emitter, request)
+        }
+    } else {
+        let temp = stage_accepted_hir_package(&package, &artifacts, canonical_wire)?;
+        let mut plugin_args = vec!["emit".to_owned()];
+        if library {
+            plugin_args.push("--library".to_owned());
+        }
+        plugin_args.push(temp.path().to_string_lossy().into_owned());
+        staged_guard = Some(temp);
+        execute_external_emitter_subprocess(identity, &plugin_args, &[])?
+    };
+
+    drop(staged_guard);
+    finalize_emitter_outcome(canonical_target, identity, outcome, output)
 }
 
 #[cfg(feature = "hir-fhir")]

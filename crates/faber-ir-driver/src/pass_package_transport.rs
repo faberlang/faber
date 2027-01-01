@@ -265,7 +265,7 @@ pub(crate) fn validate_and_serialize_package_manifest(
     Ok(metadata.to_string())
 }
 
-fn emitter_package_to_json_value(package: &EmitterPackage) -> serde_json::Value {
+pub(super) fn emitter_package_to_json_value(package: &EmitterPackage) -> serde_json::Value {
     let modules: Vec<serde_json::Value> = package
         .modules
         .iter()
@@ -1644,7 +1644,7 @@ fn open_regular_nofollow(path: &Path, rel_label: &str) -> Result<fs::File, Strin
     Ok(file)
 }
 
-fn is_safe_relative_package_path(path: &str) -> bool {
+pub(super) fn is_safe_relative_package_path(path: &str) -> bool {
     !path.is_empty()
         && !path.contains(['\\', ':', '\0'])
         && !Path::new(path).is_absolute()

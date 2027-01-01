@@ -30,11 +30,15 @@ use faber_cli::exit_status;
 use radix_hir_fhir::emitter_package::EmitterPackage;
 use radix_hir_fhir::loaded::LoadedUnit;
 use radix_hir_fhir::pass_package::{
-    PackagePassDelta, PassPackageError, validate_pass_package_artifacts,
+    PackagePassDelta, PassPackageError, ValidatedPassPackage, validate_pass_package_artifacts,
 };
 use radix_hir_fhir::pass_result::{PassResultErrorKind, PassStageContext};
 use radix_hir_fhir::{ExternalDefinitionMap, HirArtifact};
 
+use super::pass_package_transport::{
+    PackageTransformLimits, PassPackageTransportError, PassPackageTransportErrorKind,
+    transform_planned_package_stage,
+};
 use super::pass_pipeline::{StageCandidate, UnitPassStageAdapter};
 use super::pass_plan::{PassPlan, PlannedPassStage, ResolvedPassProvider};
 use super::pass_process::{
@@ -335,6 +339,43 @@ pub trait PackagePassStageAdapter {
         provider: &ResolvedPassProvider,
         input: &SealedHirPackage,
     ) -> Result<PackageStageCandidate, PassProcessError>;
+
+    /// Execute and atomically D1-validate one planned stage with caller-supplied
+    /// `external_defs` context.
+    ///
+    /// Default implementation delegates to [`Self::execute_package_stage`] and
+    /// validates the resulting candidate through [`validate_pass_package_artifacts`].
+    #[doc(hidden)]
+    #[allow(clippy::result_large_err)]
+    fn execute_validated_package_stage(
+        &mut self,
+        stage: &PlannedPassStage,
+        provider: &ResolvedPassProvider,
+        input: &SealedHirPackage,
+        external_defs: Option<&BTreeMap<String, ExternalDefinitionMap>>,
+    ) -> Result<ValidatedPassPackage, PackagePassPipelineError> {
+        let stage_ctx = PassStageContext::for_stage(
+            stage.stage_index,
+            &stage.requested_name,
+            provider.identity.to_string(),
+        );
+        let candidate = self
+            .execute_package_stage(stage, provider, input)
+            .map_err(PackagePassPipelineError::from_process_error)?;
+        let (candidate_pkg, candidate_artifacts) = match candidate {
+            PackageStageCandidate::Unchanged => (input.package.clone(), input.artifacts.clone()),
+            PackageStageCandidate::Package(sealed) => (sealed.package, sealed.artifacts),
+        };
+        validate_pass_package_artifacts(
+            &input.package,
+            &input.artifacts,
+            candidate_pkg,
+            candidate_artifacts,
+            external_defs,
+            Some(&stage_ctx),
+        )
+        .map_err(|err| PackagePassPipelineError::from_package_error(stage, &provider.identity, err))
+    }
 }
 
 /// Invoke one linked [`InProcessPass`] over a compiler-owned [`SealedHirPackage`]
@@ -495,6 +536,238 @@ impl PackagePassStageAdapter for LinkedPackagePassAdapter {
             self.limits,
             &mut self.counters,
         )
+    }
+}
+
+fn transport_error_to_process_error(err: PassPackageTransportError) -> PassProcessError {
+    let kind = match err.kind {
+        PassPackageTransportErrorKind::InvalidInput => PassProcessErrorKind::InvalidInput,
+        PassPackageTransportErrorKind::StagingFailed
+        | PassPackageTransportErrorKind::SpawnFailed => PassProcessErrorKind::SpawnFailed,
+        PassPackageTransportErrorKind::Timeout => PassProcessErrorKind::Timeout,
+        PassPackageTransportErrorKind::OversizedOutput => PassProcessErrorKind::OversizedOutput,
+        PassPackageTransportErrorKind::InvalidUtf8 => PassProcessErrorKind::InvalidUtf8,
+        PassPackageTransportErrorKind::Refusal => PassProcessErrorKind::Refusal,
+        PassPackageTransportErrorKind::ExecutionFailed
+        | PassPackageTransportErrorKind::InputClobbered => PassProcessErrorKind::ExecutionFailed,
+        PassPackageTransportErrorKind::InvalidOutputLayout
+        | PassPackageTransportErrorKind::ValidationRejected => PassProcessErrorKind::InvalidOutput,
+    };
+    PassProcessError {
+        stage_index: err.stage_index,
+        requested_pass: err.requested_pass,
+        provider: err.provider,
+        kind,
+        expected_contract: err.expected_contract,
+        actual_contract: err.actual_contract,
+        reason: err.reason,
+        refusals: err.refusals,
+        stderr_lines: err.stderr_lines,
+        status: err.status,
+    }
+}
+
+/// Unified package-mode [`PackagePassStageAdapter`] routing linked
+/// `supports_sealed_ir()` passes via [`LinkedPackagePassAdapter`] (`SealedIr`,
+/// zero S-expression round-trips) and external or non-sealed passes via
+/// [`super::pass_package_transport::transform_planned_package_stage`]
+/// (`transform --package <in> --out-dir <out>` + D1).
+#[derive(Clone, Debug, Default)]
+pub struct DispatchingPackagePassAdapter {
+    limits: PackageTransformLimits,
+    pass_options: PassOptions,
+    counters: PassTransportCounters,
+}
+
+impl DispatchingPackagePassAdapter {
+    /// Construct a new unified package adapter applying `limits` to process execution.
+    #[must_use]
+    pub fn new(limits: TransformLimits) -> Self {
+        Self {
+            limits: PackageTransformLimits {
+                process: limits,
+                ..PackageTransformLimits::default()
+            },
+            pass_options: PassOptions::default(),
+            counters: PassTransportCounters::default(),
+        }
+    }
+
+    /// Override full package transport limits (timeouts, stdout/stderr, and manifest/module caps).
+    #[must_use]
+    pub fn with_package_limits(mut self, limits: PackageTransformLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Attach typed [`PassOptions`] forwarded to linked pass invocations.
+    #[must_use]
+    pub fn with_pass_options(mut self, options: PassOptions) -> Self {
+        self.pass_options = options;
+        self
+    }
+
+    /// Bounded process limits applied to each stage invocation.
+    #[must_use]
+    pub fn limits(&self) -> TransformLimits {
+        self.limits.process
+    }
+
+    /// Full package transport limits applied to external/non-sealed stages.
+    #[must_use]
+    pub fn package_limits(&self) -> PackageTransformLimits {
+        self.limits
+    }
+
+    /// Typed [`PassOptions`] forwarded to linked pass invocations.
+    #[must_use]
+    pub fn pass_options(&self) -> &PassOptions {
+        &self.pass_options
+    }
+
+    /// Transport instrumentation counters accumulated across executed package stages.
+    #[must_use]
+    pub fn counters(&self) -> PassTransportCounters {
+        self.counters
+    }
+
+    /// Reset accumulated transport instrumentation counters to zero.
+    pub fn reset_counters(&mut self) {
+        self.counters = PassTransportCounters::default();
+    }
+
+    fn should_route_sealed_linked(provider: &PassProviderIdentity) -> bool {
+        match in_process_pass(&provider.path) {
+            Some(pass) => pass.supports_sealed_ir(),
+            None => provider.in_process,
+        }
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn run_transport_stage(
+        &mut self,
+        stage: &PlannedPassStage,
+        provider: &ResolvedPassProvider,
+        input: &SealedHirPackage,
+        external_defs: Option<&BTreeMap<String, ExternalDefinitionMap>>,
+    ) -> Result<super::pass_package_transport::PassPackageTransformResult, PassPackageTransportError>
+    {
+        if in_process_pass(&provider.identity.path).is_some() {
+            self.counters.linked_document_calls += 1;
+        } else {
+            self.counters.external_process_calls += 1;
+        }
+        self.counters.sexp_encodes += input.artifacts.len() as u64;
+        let result = transform_planned_package_stage(
+            stage,
+            provider,
+            &input.package,
+            &input.artifacts,
+            external_defs,
+            self.limits,
+        )?;
+        if !result.unchanged {
+            self.counters.sexp_decodes += result.validated.units.len() as u64;
+        }
+        Ok(result)
+    }
+}
+
+impl PackagePassStageAdapter for DispatchingPackagePassAdapter {
+    fn execute_package_stage(
+        &mut self,
+        stage: &PlannedPassStage,
+        provider: &ResolvedPassProvider,
+        input: &SealedHirPackage,
+    ) -> Result<PackageStageCandidate, PassProcessError> {
+        if Self::should_route_sealed_linked(&provider.identity) {
+            return execute_linked_package_stage(
+                stage.stage_index,
+                &stage.requested_name,
+                &provider.identity,
+                input,
+                &self.pass_options,
+                self.limits.process,
+                &mut self.counters,
+            );
+        }
+
+        let result = self
+            .run_transport_stage(stage, provider, input, None)
+            .map_err(transport_error_to_process_error)?;
+        if result.unchanged {
+            return Ok(PackageStageCandidate::Unchanged);
+        }
+        let artifacts = result
+            .validated
+            .units
+            .into_iter()
+            .map(|unit| unit.artifact)
+            .collect();
+        Ok(PackageStageCandidate::Package(SealedHirPackage {
+            package: result.validated.package,
+            artifacts,
+        }))
+    }
+
+    fn execute_validated_package_stage(
+        &mut self,
+        stage: &PlannedPassStage,
+        provider: &ResolvedPassProvider,
+        input: &SealedHirPackage,
+        external_defs: Option<&BTreeMap<String, ExternalDefinitionMap>>,
+    ) -> Result<ValidatedPassPackage, PackagePassPipelineError> {
+        if Self::should_route_sealed_linked(&provider.identity) {
+            let stage_ctx = PassStageContext::for_stage(
+                stage.stage_index,
+                &stage.requested_name,
+                provider.identity.to_string(),
+            );
+            let candidate = execute_linked_package_stage(
+                stage.stage_index,
+                &stage.requested_name,
+                &provider.identity,
+                input,
+                &self.pass_options,
+                self.limits.process,
+                &mut self.counters,
+            )
+            .map_err(PackagePassPipelineError::from_process_error)?;
+            let (candidate_pkg, candidate_artifacts) = match candidate {
+                PackageStageCandidate::Unchanged => {
+                    (input.package.clone(), input.artifacts.clone())
+                }
+                PackageStageCandidate::Package(sealed) => (sealed.package, sealed.artifacts),
+            };
+            return validate_pass_package_artifacts(
+                &input.package,
+                &input.artifacts,
+                candidate_pkg,
+                candidate_artifacts,
+                external_defs,
+                Some(&stage_ctx),
+            )
+            .map_err(|err| {
+                PackagePassPipelineError::from_package_error(stage, &provider.identity, err)
+            });
+        }
+
+        let result = self
+            .run_transport_stage(stage, provider, input, external_defs)
+            .map_err(|mut err| {
+                if let Some(pkg_err) = err.package_error.take() {
+                    PackagePassPipelineError::from_package_error(
+                        stage,
+                        &provider.identity,
+                        *pkg_err,
+                    )
+                } else {
+                    PackagePassPipelineError::from_process_error(transport_error_to_process_error(
+                        err,
+                    ))
+                }
+            })?;
+        Ok(result.validated)
     }
 }
 
@@ -707,7 +980,11 @@ impl Error for PackagePassPipelineError {
 }
 
 /// Execute an ordered package-mode HIR pass pipeline over immutable checked
-/// package inputs using [`LinkedPackagePassAdapter`].
+/// package inputs using [`DispatchingPackagePassAdapter`].
+///
+/// Routes linked `supports_sealed_ir()` package passes directly in-process via
+/// [`PassInput::SealedIr`] with zero S-expression serialization, while external
+/// executables and non-sealed passes run through `pass_package_transport`.
 ///
 /// # Errors
 ///
@@ -721,7 +998,7 @@ pub fn execute_package_pass_pipeline(
     external_defs: Option<&BTreeMap<String, ExternalDefinitionMap>>,
     limits: TransformLimits,
 ) -> Result<PackagePassPipelineOutput, PackagePassPipelineError> {
-    let mut adapter = LinkedPackagePassAdapter::new(limits);
+    let mut adapter = DispatchingPackagePassAdapter::new(limits);
     execute_package_pass_pipeline_with(
         plan,
         initial_package,
@@ -731,7 +1008,7 @@ pub fn execute_package_pass_pipeline(
     )
 }
 
-/// Execute an ordered package-mode HIR pass pipeline via [`LinkedPackagePassAdapter`]
+/// Execute an ordered package-mode HIR pass pipeline via [`DispatchingPackagePassAdapter`]
 /// and return both the validated output and transport instrumentation counters.
 ///
 /// # Errors
@@ -746,7 +1023,7 @@ pub fn execute_package_pass_pipeline_tracked(
     external_defs: Option<&BTreeMap<String, ExternalDefinitionMap>>,
     limits: TransformLimits,
 ) -> Result<(PackagePassPipelineOutput, PassTransportCounters), PackagePassPipelineError> {
-    let mut adapter = LinkedPackagePassAdapter::new(limits);
+    let mut adapter = DispatchingPackagePassAdapter::new(limits);
     let output = execute_package_pass_pipeline_with(
         plan,
         initial_package,
@@ -762,7 +1039,7 @@ pub fn execute_package_pass_pipeline_tracked(
 ///
 /// Never mutates `initial_package` or `initial_artifacts`. Runs each stage in
 /// exact [`PassPlan::stages`] order and validates every candidate generation
-/// atomically through D1 ([`validate_pass_package_artifacts`]) before advancing.
+/// atomically through D1 before advancing.
 ///
 /// # Errors
 ///
@@ -802,33 +1079,8 @@ pub fn execute_package_pass_pipeline_with<A: PackagePassStageAdapter + ?Sized>(
             return Err(PackagePassPipelineError::missing_provider(stage));
         };
 
-        let candidate = adapter
-            .execute_package_stage(stage, provider, &current)
-            .map_err(PackagePassPipelineError::from_process_error)?;
-
-        let stage_ctx = PassStageContext::for_stage(
-            stage.stage_index,
-            &stage.requested_name,
-            provider.identity.to_string(),
-        );
-        let (candidate_pkg, candidate_artifacts) = match candidate {
-            PackageStageCandidate::Unchanged => {
-                (current.package.clone(), current.artifacts.clone())
-            }
-            PackageStageCandidate::Package(sealed) => (sealed.package, sealed.artifacts),
-        };
-
-        let validated = validate_pass_package_artifacts(
-            &current.package,
-            &current.artifacts,
-            candidate_pkg,
-            candidate_artifacts,
-            external_defs,
-            Some(&stage_ctx),
-        )
-        .map_err(|err| {
-            PackagePassPipelineError::from_package_error(stage, &provider.identity, err)
-        })?;
+        let validated =
+            adapter.execute_validated_package_stage(stage, provider, &current, external_defs)?;
 
         let mut next_artifacts = Vec::with_capacity(validated.units.len());
         let mut next_loaded = Vec::with_capacity(validated.units.len());

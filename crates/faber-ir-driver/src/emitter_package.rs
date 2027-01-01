@@ -1206,6 +1206,81 @@ pub(super) fn prepare_sealed_hir_package(
     ),
     Failure,
 > {
+    prepare_sealed_hir_package_inner(
+        input,
+        library_home,
+        host_float_widen,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        hir_canonical,
+        carriage,
+        preflight_package,
+        false,
+    )
+}
+
+/// Prepare a validated in-memory `(EmitterPackage, Vec<HirArtifact>)` once
+/// for package-mode HIR pass pipelines (`faber emit --package -p ...`),
+/// recording the single graph analysis under `phase_counts::measure_preflight`.
+#[cfg(feature = "hir-fhir")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_sealed_hir_package_for_passes(
+    input: &str,
+    library_home: Option<&Path>,
+    host_float_widen: bool,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    hir_canonical: bool,
+    carriage: PackageProviderCarriage,
+) -> Result<
+    (
+        radix_hir_fhir::emitter_package::EmitterPackage,
+        Vec<radix_hir_fhir::HirArtifact>,
+    ),
+    Failure,
+> {
+    prepare_sealed_hir_package_inner(
+        input,
+        library_home,
+        host_float_widen,
+        None,
+        None,
+        allow_entryless,
+        target,
+        supports_rational,
+        hir_canonical,
+        carriage,
+        None,
+        true,
+    )
+}
+
+#[cfg(feature = "hir-fhir")]
+#[allow(clippy::too_many_arguments)]
+fn prepare_sealed_hir_package_inner(
+    input: &str,
+    library_home: Option<&Path>,
+    host_float_widen: bool,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    hir_canonical: bool,
+    carriage: PackageProviderCarriage,
+    preflight_package: Option<AnalyzedPreflightPackage>,
+    measure_as_preflight: bool,
+) -> Result<
+    (
+        radix_hir_fhir::emitter_package::EmitterPackage,
+        Vec<radix_hir_fhir::HirArtifact>,
+    ),
+    Failure,
+> {
     let input = faber_cli::package::absolutize_path(Path::new(input));
     let config = package_analysis_config(&input, library_home);
     let prepare_key = PreflightPackageConfigKey::from_config(
@@ -1230,14 +1305,21 @@ pub(super) fn prepare_sealed_hir_package(
             let (pkg, cache, _, _, _) = reusable.into_parts_with_captures();
             (pkg, cache)
         }
-        Some(_) | None => phase_counts::measure_prepare(|| {
-            radix::program::analyze::analyze_package_retaining_library_cache(
-                &config,
-                &input,
-                &faber_cli::package::faber_analysis_seams(),
-            )
-        })
-        .map_err(diagnostics)?,
+        Some(_) | None => {
+            let analyze = || {
+                radix::program::analyze::analyze_package_retaining_library_cache(
+                    &config,
+                    &input,
+                    &faber_cli::package::faber_analysis_seams(),
+                )
+            };
+            if measure_as_preflight {
+                phase_counts::measure_preflight(analyze)
+            } else {
+                phase_counts::measure_prepare(analyze)
+            }
+            .map_err(diagnostics)?
+        }
     };
     #[cfg(feature = "mir-clif")]
     radix::program::qualify::evaluate_emitter_initializers(&mut package, &config)

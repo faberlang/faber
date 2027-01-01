@@ -1437,6 +1437,165 @@ fn linked_pass_package_rejects_wrong_payload_and_d1_violations_before_next_stage
     assert_eq!(PKG_STAGE2_SENTINEL.calls.load(Ordering::Relaxed), 0);
 }
 
+#[cfg(unix)]
+fn install_external_pkg_helper_pass(
+    dir: &Path,
+    name: &str,
+    awk_expr: &str,
+    log_path: &Path,
+) -> PathBuf {
+    fs::create_dir_all(dir).expect("create pass dir");
+    let shape = wire_shape_hash();
+    let caps_path = dir.join(format!("{name}.pass.caps.json"));
+    let caps = format!(
+        r#"{{"protocol_version":{PROTOCOL_MAJOR},"role":"pass","name":"{name}","description":"external pkg pass {name}","supports_package":true,"deterministic":true,"cacheable":true,"input":{{"tier":"hir","schema_version":{HIR_SCHEMA},"shape_hash":"{shape}"}},"output":{{"tier":"hir","schema_version":{HIR_SCHEMA},"shape_hash":"{shape}"}}}}"#
+    );
+    fs::write(&caps_path, caps).expect("write pass caps");
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n  capabilities)\n    cat {}\n    ;;\n  transform)\n    if [ \"$2\" != \"--package\" ] || [ \"$4\" != \"--out-dir\" ]; then\n      echo \"bad args: $*\" >&2\n      exit 64\n    fi\n    in_dir=\"$3\"\n    out_dir=\"$5\"\n    printf 'transform\\n' >> {}\n    cp \"$in_dir/package.json\" \"$out_dir/package.json\"\n    cp \"$in_dir/module-0.fab\" \"$out_dir/module-0.fab\"\n    awk '{{\n      if (match($0, /\\(literal \\(int [0-9]+\\)\\)/)) {{\n        before = substr($0, 1, RSTART - 1)\n        seg = substr($0, RSTART, RLENGTH)\n        after = substr($0, RSTART + RLENGTH)\n        sub(/\\(literal \\(int /, \"\", seg)\n        sub(/\\)\\)/, \"\", seg)\n        val = {awk_expr}\n        printf \"%s(literal (int %d))%s\\n\", before, val, after\n      }} else {{\n        print $0\n      }}\n    }}' \"$in_dir/module-1.fab\" > \"$out_dir/module-1.fab\"\n    ;;\n  *)\n    echo \"unexpected verb: $1\" >&2\n    exit 64\n    ;;\nesac\n",
+        shell_quote(&caps_path),
+        shell_quote(log_path),
+    );
+    write_executable(dir, &format!("faber-pass-{name}"), &script)
+}
+
+#[cfg(unix)]
+#[test]
+fn dispatching_package_pass_pipeline_supports_external_and_mixed_chains() {
+    register_package_test_passes();
+    let tmp = TempDir::new("pkg-dispatching-mixed");
+    let pass_dir = tmp.path().join("passes");
+    let emitter_dir = tmp.path().join("emitters");
+    install_stub_package_emitter(&emitter_dir, "pkgstub");
+
+    let ext_log = tmp.path().join("ext.log");
+    install_external_pkg_helper_pass(&pass_dir, "pkg_ext_add1", "seg + 1", &ext_log);
+
+    let fixture = two_module_package_fixture();
+    let mixed_opts = PassPlanOptions {
+        pass_search_dirs: Some(vec![pass_dir]),
+        resolve_linked_with_search_dirs: true,
+        emitter_search_dirs: Some(vec![emitter_dir]),
+        ..PassPlanOptions::default()
+    };
+
+    // 1. Purely external package pass: helper 10 -> 11.
+    let ext_only_plan = plan_hir_pass_chain_with(&["pkg_ext_add1"], "pkgstub", true, &mixed_opts)
+        .expect("plan external-only package pass");
+    let (ext_out, ext_cnt) = execute_package_pass_pipeline_tracked(
+        &ext_only_plan,
+        &fixture.package,
+        &fixture.artifacts,
+        Some(&fixture.external_defs),
+        TransformLimits::default(),
+    )
+    .expect("external-only package pass succeeds");
+    assert_eq!(read_return_int_literal(&ext_out.artifacts[0]), Some(0));
+    assert_eq!(read_return_int_literal(&ext_out.artifacts[1]), Some(11));
+    assert_eq!(
+        ext_cnt,
+        PassTransportCounters {
+            sexp_encodes: 2,
+            sexp_decodes: 2,
+            linked_sealed_calls: 0,
+            linked_document_calls: 0,
+            external_process_calls: 1,
+        }
+    );
+
+    // 2. Mixed [linked_add1, external_add1, linked_double] -> ((10 + 1) + 1) * 2 = 24.
+    let plan_lel = plan_hir_pass_chain_with(
+        &[PKG_HELPER_ADD1.name, "pkg_ext_add1", PKG_HELPER_DOUBLE.name],
+        "pkgstub",
+        true,
+        &mixed_opts,
+    )
+    .expect("plan [linked, external, linked]");
+    let (out_lel, cnt_lel) = execute_package_pass_pipeline_tracked(
+        &plan_lel,
+        &fixture.package,
+        &fixture.artifacts,
+        Some(&fixture.external_defs),
+        TransformLimits::default(),
+    )
+    .expect("mixed [linked, external, linked] succeeds");
+    assert_eq!(read_return_int_literal(&out_lel.artifacts[0]), Some(0));
+    assert_eq!(read_return_int_literal(&out_lel.artifacts[1]), Some(24));
+    assert!(out_lel.stages[0].provider.in_process);
+    assert!(!out_lel.stages[1].provider.in_process);
+    assert!(out_lel.stages[2].provider.in_process);
+    assert_eq!(
+        cnt_lel,
+        PassTransportCounters {
+            sexp_encodes: 2,
+            sexp_decodes: 2,
+            linked_sealed_calls: 2,
+            linked_document_calls: 0,
+            external_process_calls: 1,
+        }
+    );
+
+    // 3. Mixed [external_add1, linked_double] -> (10 + 1) * 2 = 22.
+    let plan_el = plan_hir_pass_chain_with(
+        &["pkg_ext_add1", PKG_HELPER_DOUBLE.name],
+        "pkgstub",
+        true,
+        &mixed_opts,
+    )
+    .expect("plan [external, linked]");
+    let (out_el, cnt_el) = execute_package_pass_pipeline_tracked(
+        &plan_el,
+        &fixture.package,
+        &fixture.artifacts,
+        Some(&fixture.external_defs),
+        TransformLimits::default(),
+    )
+    .expect("mixed [external, linked] succeeds");
+    assert_eq!(read_return_int_literal(&out_el.artifacts[0]), Some(0));
+    assert_eq!(read_return_int_literal(&out_el.artifacts[1]), Some(22));
+    assert!(!out_el.stages[0].provider.in_process);
+    assert!(out_el.stages[1].provider.in_process);
+    assert_eq!(
+        cnt_el,
+        PassTransportCounters {
+            sexp_encodes: 2,
+            sexp_decodes: 2,
+            linked_sealed_calls: 1,
+            linked_document_calls: 0,
+            external_process_calls: 1,
+        }
+    );
+
+    // 4. Forged external_defs rejected at the external stage with ValidationRejected.
+    let mut forged_defs = fixture.external_defs.clone();
+    forged_defs
+        .get_mut("src/main.fab")
+        .expect("main external defs")
+        .insert(
+            DefId(USER_DEF_ID_BASE + 777),
+            ExternalDefExpectation {
+                kind: ExternalDefKind::Struct,
+                provider: "src/helper.fab".to_owned(),
+                target: "struct:Phantom".to_owned(),
+            },
+        )
+        .expect("insert forged external def");
+    let err = execute_package_pass_pipeline(
+        &plan_el,
+        &fixture.package,
+        &fixture.artifacts,
+        Some(&forged_defs),
+        TransformLimits::default(),
+    )
+    .expect_err("forged external_defs must fail external stage with ValidationRejected");
+    assert_eq!(err.kind, PackagePassPipelineErrorKind::ValidationRejected);
+    assert_eq!(err.stage_index, Some(0));
+    assert_eq!(
+        err.package_error.as_ref().expect("D1 error").kind,
+        PassPackageErrorKind::ExternalReferenceViolation
+    );
+}
+
 #[test]
 fn linked_pass_registration_collision_replacement_and_idempotency() {
     struct CollidePassA;
