@@ -67,6 +67,8 @@ fn encode_binary_op(op: HirBinOp) -> Sexp {
             HirBinOp::Between => "between",
             HirBinOp::NotInRange => "not-in-range",
             HirBinOp::NotBetween => "not-between",
+            HirBinOp::Contains => "contains",
+            HirBinOp::NotContains => "not-contains",
         }
         .into(),
     )

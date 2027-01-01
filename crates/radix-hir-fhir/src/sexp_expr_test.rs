@@ -1316,3 +1316,42 @@ fn space_map_bindings_and_marker_roundtrip_without_changing_field_map_wire() {
         space
     );
 }
+
+#[test]
+fn reverse_membership_binops_roundtrip_preserving_operand_order() {
+    let mut symbols = Interner::new();
+    let types = TypeTable::new();
+    for (op, wire_name) in [
+        (HirBinOp::Contains, "contains"),
+        (HirBinOp::NotContains, "not-contains"),
+    ] {
+        let expr = HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Binary(
+                op,
+                Box::new(HirExpression {
+                    id: HirId(2),
+                    kind: HirExpressionKind::Path(DefId(USER_DEF_ID_BASE + 1)),
+                    ty: None,
+                    span: Span::new(10, 12),
+                }),
+                Box::new(HirExpression {
+                    id: HirId(3),
+                    kind: HirExpressionKind::Path(DefId(USER_DEF_ID_BASE + 2)),
+                    ty: None,
+                    span: Span::new(15, 16),
+                }),
+            ),
+            ty: None,
+            span: Span::new(10, 16),
+        };
+        let wire = encode_hir_expression(&expr, &symbols).unwrap();
+        assert!(
+            wire.to_string_compact().contains(wire_name),
+            "{wire_name} missing in {}",
+            wire.to_string_compact()
+        );
+        let decoded = decode_hir_expression(&wire, &mut symbols, &types).unwrap();
+        assert_eq!(decoded, expr);
+    }
+}

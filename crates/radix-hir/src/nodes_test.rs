@@ -90,6 +90,8 @@ fn non_glyph_ops_do_not_classify_as_glyph_products() {
         HirBinOp::Between,
         HirBinOp::NotInRange,
         HirBinOp::NotBetween,
+        HirBinOp::Contains,
+        HirBinOp::NotContains,
     ] {
         assert!(
             !op.is_glyph_product(),

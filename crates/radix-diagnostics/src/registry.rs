@@ -2243,6 +2243,7 @@ define_diagnostic_registry! {
     (SpaceBinderLiveUnsupported, "E2061", Error),
     (InvalidSuperscriptExponent, "E2062", Error),
     (SuperscriptExponentOverflow, "E2063", Error),
+    (ReverseMembershipNotImplemented, "E2064", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

@@ -3002,6 +3002,12 @@ fn write_binary_inner(
     ) {
         return write_membership(codegen, op, lhs, rhs, writer);
     }
+    if matches!(op, HirBinOp::Contains | HirBinOp::NotContains) {
+        return Err(not_yet(
+            "reverse_membership",
+            "reverse membership `∋` / `∌`",
+        ));
+    }
     if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq) {
         return write_fuzzy_comparison(codegen, op, lhs, rhs, writer);
     }

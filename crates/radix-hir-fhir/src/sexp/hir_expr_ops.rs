@@ -41,6 +41,8 @@ pub(super) fn encode_binary(op: HirBinOp) -> Sexp {
             HirBinOp::Between => "between",
             HirBinOp::NotInRange => "not-in-range",
             HirBinOp::NotBetween => "not-between",
+            HirBinOp::Contains => "contains",
+            HirBinOp::NotContains => "not-contains",
         }
         .into(),
     )
@@ -84,6 +86,8 @@ pub(super) fn decode_binary(v: &Sexp) -> Result<HirBinOp, HirArtifactError> {
         Sexp::Symbol(s) if s == "between" => Ok(HirBinOp::Between),
         Sexp::Symbol(s) if s == "not-in-range" => Ok(HirBinOp::NotInRange),
         Sexp::Symbol(s) if s == "not-between" => Ok(HirBinOp::NotBetween),
+        Sexp::Symbol(s) if s == "contains" => Ok(HirBinOp::Contains),
+        Sexp::Symbol(s) if s == "not-contains" => Ok(HirBinOp::NotContains),
         _ => Err(invalid("unknown binary operator")),
     }
 }

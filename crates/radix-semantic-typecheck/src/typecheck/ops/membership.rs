@@ -12,6 +12,40 @@ use radix_hir::{HirBinOp, HirExpression};
 use radix_lexer::Span;
 
 impl TypeChecker<'_> {
+    /// Refuse reverse membership (`∋`/`∌`) explicitly pending C3/C4 host semantics.
+    ///
+    /// Both operands are checked in written order (preserving space-source handling
+    /// on the left carrier) without rewriting the operator or swapping operands.
+    pub(in crate::typecheck) fn check_reverse_membership(
+        &mut self,
+        op: HirBinOp,
+        lhs: &mut HirExpression,
+        rhs: &mut HirExpression,
+        span: Span,
+    ) -> TypeId {
+        let lhs_ty = if let Some(space_ty) = self.space_iteration_source_type(lhs) {
+            lhs.ty = Some(space_ty);
+            space_ty
+        } else if self.is_bound_family_call_expr(lhs) {
+            self.with_bound_space_source(|tc| tc.check_expr(lhs))
+        } else {
+            self.check_expr(lhs)
+        };
+        let rhs_ty = self.check_expr(rhs);
+        let glyph = match op {
+            HirBinOp::NotContains => "∌",
+            _ => "∋",
+        };
+        self.error_id_with_args(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::ReverseMembershipNotImplemented,
+            span,
+            &[("glyph", glyph.to_owned())],
+        );
+        self.eager_bottom(lhs_ty, rhs_ty)
+            .unwrap_or_else(|| self.bool_type())
+    }
+
     /// Resolve `∈`/`∉` from the right operand's static carrier.
     ///
     /// The caller supplies a membership operator and mutable resolved-HIR operands.

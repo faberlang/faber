@@ -1053,7 +1053,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 179 adds domain-indexed field types and their authored presentation.
 /// Version 180 adds space family parameters and value applications.
 /// Version 181 adds dependent sum and product space binders.
-pub const SCHEMA_VERSION: u32 = 181;
+/// Version 182 adds reverse membership binary operators (`Contains` / `NotContains`).
+pub const SCHEMA_VERSION: u32 = 182;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

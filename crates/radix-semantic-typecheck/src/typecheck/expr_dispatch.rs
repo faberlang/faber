@@ -166,6 +166,15 @@ impl TypeChecker<'_> {
                 // when a previously resolved range-membership node is rechecked.
                 self.check_membership(op, lhs, rhs)
             }
+            HirExpressionKind::Binary(
+                op @ (HirBinOp::Contains | HirBinOp::NotContains),
+                lhs,
+                rhs,
+            ) => {
+                // Reverse membership preserves written operand order and negation;
+                // refuse pending host semantics (C3/C4).
+                self.check_reverse_membership(*op, lhs, rhs, expr.span)
+            }
             HirExpressionKind::Binary(op, lhs, rhs) => {
                 let ty = if *op == HirBinOp::Coalesce && self.coalesce_each_ids.contains(&expr.id) {
                     self.check_coalesce_each(lhs, rhs)

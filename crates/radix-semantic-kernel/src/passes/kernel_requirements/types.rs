@@ -336,6 +336,8 @@ pub(super) fn is_non_homomorphic_observer(op: HirBinOp) -> bool {
             | HirBinOp::Between
             | HirBinOp::NotInRange
             | HirBinOp::NotBetween
+            | HirBinOp::Contains
+            | HirBinOp::NotContains
             | HirBinOp::Div
             | HirBinOp::Mod
             | HirBinOp::Shr

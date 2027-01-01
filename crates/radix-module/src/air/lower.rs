@@ -2893,7 +2893,9 @@ fn lower_bin_op(op: HirBinOp) -> Option<AirBinOp> {
         | HirBinOp::TensorProduct
         | HirBinOp::Hadamard
         | HirBinOp::HadamardDiv
-        | HirBinOp::TrueDiv => None,
+        | HirBinOp::TrueDiv
+        | HirBinOp::Contains
+        | HirBinOp::NotContains => None,
     }
 }
 

@@ -561,6 +561,20 @@ role = "comparison"
 claiming_slots = ["comparison"]
 
 [[glyphs]]
+glyph = "∋"
+codepoint = "U+220B"
+unicode_name = "CONTAINS AS MEMBER"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "∌"
+codepoint = "U+220C"
+unicode_name = "DOES NOT CONTAIN AS MEMBER"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
 glyph = "⊂"
 codepoint = "U+2282"
 unicode_name = "SUBSET OF"
@@ -1953,9 +1967,11 @@ equality   := comparison equality_tail*
 # type test (`⊨` / `⊭`) with a *type* on the right.
 equality_tail := ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison
                | ('⊨' | '⊭') type_annotation
-comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
+comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '∋' | '∌' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
 # Ordering operators use the canonical Unicode glyphs `≺`/`≻`/`≼`/`≽`;
-# membership uses the glyphs `∈`/`∉` (element of / not an element of);
+# membership uses the glyphs `∈`/`∉` (element of / not an element of) and
+# reverse membership uses `∋`/`∌` (contains / does not contain as member),
+# preserving written operand order and negation;
 # set inclusion uses the curved glyphs `⊂`/`⊆`/`⊃`/`⊇` (strict subset, subset
 # or equal, strict superset, superset or equal), backed 1-to-1 by the set
 # intrinsic methods `subset`, `subseteq`, `supset`, and `supseteq`;

@@ -190,6 +190,15 @@ pub(super) fn resolve_expr(
             }
             if matches!(
                 binary.op,
+                radix_syntax::BinOp::Contains | radix_syntax::BinOp::NotContains
+            ) && let Some(namespace) = lhs_space
+            {
+                mark_space_operand(resolver, namespace);
+                resolve_expr(resolver, interner, &binary.rhs, errors);
+                return;
+            }
+            if matches!(
+                binary.op,
                 radix_syntax::BinOp::Eq
                     | radix_syntax::BinOp::NotEq
                     | radix_syntax::BinOp::Subset

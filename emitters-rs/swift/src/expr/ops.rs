@@ -284,6 +284,10 @@ fn binop_to_swift(op: HirBinOp, modular: bool) -> Result<&'static str, CodegenEr
             message: "negated membership `∉` has no Swift operator token".to_owned(),
             args: Vec::new(),
         }),
+        Contains | NotContains => Err(CodegenError {
+            message: "reverse membership `∋` / `∌` is not yet supported on Swift".to_owned(),
+            args: Vec::new(),
+        }),
         // Interim 1A: glyph products fail closed on the Swift lane; Phase 3 parity.
         Dot | Cross | TensorProduct | Hadamard | HadamardDiv | TrueDiv => {
             Err(unsupported::glyph_binop(op, Target::HirSwift))

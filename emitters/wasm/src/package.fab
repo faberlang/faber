@@ -320,5 +320,5 @@ test "parse_hir_document delegates to shared schema and shape validation" {
     assert check_pkg_doc("+++ sexp hir\n(artifact (header § 1102591725344453730))"(ver)).contains("unsupported HIR shape hash")
     assert check_pkg_doc("+++ sexp hir\n(artifact (header §))"(ver)) ≡ "missing or invalid HIR artifact header"
     assert check_pkg_doc(«+++ sexp hir
-(artifact (header "181" 1731164610147263631))») ≡ "invalid HIR schema version"
+(artifact (header "182" 27405319432013268))») ≡ "invalid HIR schema version"
 }

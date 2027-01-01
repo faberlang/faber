@@ -557,10 +557,13 @@ impl<'a> Lexer<'a> {
             '∪' => TokenKind::Cup,
             '∩' => TokenKind::Cap,
             '∖' => TokenKind::SetMinus,
-            // Membership `x ∈ xs` / `x ∉ xs` and inclusion `a ⊂ b` / `a ⊆ b` / `a ⊃ b` / `a ⊇ b`.
+            // Membership `x ∈ xs` / `x ∉ xs`, reverse membership `xs ∋ x` / `xs ∌ x`,
+            // and inclusion `a ⊂ b` / `a ⊆ b` / `a ⊃ b` / `a ⊇ b`.
             // One spelling in every locale, no ASCII alias.
             '∈' => TokenKind::ElementOf,
             '∉' => TokenKind::NotElementOf,
+            '∋' => TokenKind::ContainsMember,
+            '∌' => TokenKind::NotContainsMember,
             '⊂' => TokenKind::Subset,
             '⊆' => TokenKind::SubsetEq,
             '⊃' => TokenKind::Supset,
