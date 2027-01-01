@@ -17,6 +17,7 @@ Verifies:
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,8 @@ EMITTER = ROOT / "src" / "main.fab"
 FIXTURES = ROOT / "tests" / "fixtures"
 FABER = os.environ.get("FABER", "faber")
 COBC = os.environ.get("COBC", "cobc")
+HEADER_RE = re.compile(r"\(header\s+(\d+)\s+\d+\)")
+STALE_HIR_HEADER = "(header 169 8636301201451487047)"
 
 # Inline source refusal checks mirroring the COBOL target's refusal contract.
 INLINE_REFUSALS = [
@@ -241,6 +244,46 @@ def verify_fixtures(plugin_bin: Path, tmpdir: Path) -> int:
     return ran
 
 
+def emit_schema_probe() -> tuple[str, int]:
+    hir = subprocess.run(
+        [FABER, "emit", "--target", "hir", "--no-package", "-"],
+        input="main {}\n",
+        capture_output=True,
+        text=True,
+    )
+    if hir.returncode != 0:
+        raise AssertionError(f"hir emit failed for schema probe:\n{hir.stderr}")
+    match = HEADER_RE.search(hir.stdout)
+    if match is None:
+        raise AssertionError(f"missing (header <version> <hash>) in HIR probe:\n{hir.stdout[:200]}")
+    return hir.stdout, int(match.group(1))
+
+
+def verify_stale_schema_refusal(plugin_bin: Path, probe_hir: str) -> None:
+    stale_hir, count = HEADER_RE.subn(STALE_HIR_HEADER, probe_hir, count=1)
+    assert count == 1 and stale_hir != probe_hir, "failed to substitute HIR header for stale-schema probe"
+    proc = subprocess.run(
+        [str(plugin_bin), "emit", "-"],
+        input=stale_hir,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 2 or proc.stdout != "":
+        raise AssertionError(
+            f"stale_schema: expected exit 2 with empty stdout, got rc={proc.returncode}\n"
+            f"stdout={proc.stdout}\nstderr={proc.stderr}"
+        )
+    rec = json.loads(proc.stderr.strip().splitlines()[-1])
+    if (
+        rec.get("kind") != "refusal"
+        or rec.get("issue") != "cobol_schema_error"
+        or rec.get("category") != "schema"
+        or rec.get("shape") != "hir-schema"
+    ):
+        raise AssertionError(f"stale_schema: unexpected refusal payload: {rec}")
+    print("ok   refusal/stale_schema_169 (issue=cobol_schema_error, category=schema, shape='hir-schema')")
+
+
 def verify_inline_refusals(plugin_bin: Path, tmpdir: Path) -> int:
     count = 0
     for name, source, exp_issue, exp_shape_sub in INLINE_REFUSALS:
@@ -439,7 +482,10 @@ def main() -> int:
         assert caps["target"] == "cobol"
         assert caps["output_extension"] == "cob"
         assert caps["input_tiers"] == ["hir"]
-        assert caps["schema_versions"] == {"hir": 176}
+        probe_hir, expected_hir_schema = emit_schema_probe()
+        assert caps["schema_versions"] == {"hir": expected_hir_schema}, (
+            f"capability schema {caps['schema_versions']} != host HIR {expected_hir_schema}"
+        )
         env = dict(os.environ)
         env["PATH"] = f"{out_dir}{os.pathsep}{env.get('PATH', '')}"
         tgt = subprocess.run([FABER, "targets"], capture_output=True, text=True, env=env)
@@ -456,10 +502,11 @@ def main() -> int:
         verify_direct_decimal_store_bounds(plugin_bin, work_dir)
         print("ok   direct d64 literal out-of-range store traps")
         ref_inline = verify_inline_refusals(plugin_bin, work_dir)
+        verify_stale_schema_refusal(plugin_bin, probe_hir)
 
         print(
             f"\nALL PASSED: golden sum_and_floor.cob, {ran} fixture + {ran_inline} inline differential cobc tests, "
-            f"{ref_inline} structured refusals."
+            f"{ref_inline} structured refusals + stale-schema refusal."
         )
     return 0
 
