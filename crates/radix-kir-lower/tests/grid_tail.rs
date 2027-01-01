@@ -102,6 +102,7 @@ fn lower(target: &Target, returns_value: bool, nested_workgroup: Option<u32>) ->
         checked_slots: &[],
     };
     let operands = GridOperands {
+        retained_prefix: None,
         ordered: false,
         declared_body: false,
         term: None,
