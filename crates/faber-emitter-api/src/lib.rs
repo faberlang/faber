@@ -401,6 +401,123 @@ pub trait InProcessEmitter: Send + Sync + 'static {
     fn execute(&self, request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError>;
 }
 
+/// Typed options controlling an in-process HIR pass invocation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PassOptions {
+    /// Target name when the pass runs ahead of a specific compilation target, if any.
+    pub target: Option<String>,
+    /// Include package test units (`--with-tests`).
+    pub with_tests: bool,
+    /// Optional pass-specific configuration JSON string.
+    pub config_json: Option<String>,
+}
+
+/// Input payload passed to an in-process HIR pass.
+#[derive(Debug, Clone, Copy)]
+pub enum PassInput<'a> {
+    /// Single `+++ sexp hir` text document.
+    Document(&'a str),
+    /// On-disk package transport directories (`input` read-only, `output` writable).
+    PackageDir {
+        /// Read-only input package transport directory (`package.json` + per-module files).
+        input: &'a Path,
+        /// Writable output package transport directory for transformed module files.
+        output: &'a Path,
+    },
+    /// Sealed in-memory IR payload for zero-serialization in-process dispatch.
+    ///
+    /// Callers pass a reference to compiler-owned HIR (e.g.
+    /// `&radix_hir_fhir::loaded::LoadedUnit` or a package unit envelope) without
+    /// `faber-emitter-api` depending on compiler IR crates. Linked passes sharing
+    /// that IR crate downcast via `Any::downcast_ref`.
+    SealedIr(&'a dyn Any),
+}
+
+/// Complete typed request for one in-process HIR pass call.
+#[derive(Debug, Clone)]
+pub struct PassRequest<'a> {
+    /// Single document, package directory pair, or sealed in-memory IR input.
+    pub input: PassInput<'a>,
+    /// Typed invocation options.
+    pub options: PassOptions,
+}
+
+impl<'a> PassRequest<'a> {
+    /// Construct a pass request for a single HIR document with default options.
+    #[must_use]
+    pub fn document(document: &'a str) -> Self {
+        Self {
+            input: PassInput::Document(document),
+            options: PassOptions::default(),
+        }
+    }
+
+    /// Construct a pass request for an input/output package directory pair with default options.
+    #[must_use]
+    pub fn package_dir(input: &'a Path, output: &'a Path) -> Self {
+        Self {
+            input: PassInput::PackageDir { input, output },
+            options: PassOptions::default(),
+        }
+    }
+
+    /// Construct a pass request for a sealed in-memory HIR value with default options.
+    #[must_use]
+    pub fn sealed_ir(ir: &'a dyn Any) -> Self {
+        Self {
+            input: PassInput::SealedIr(ir),
+            options: PassOptions::default(),
+        }
+    }
+
+    /// Attach explicit invocation options.
+    #[must_use]
+    pub fn with_options(mut self, options: PassOptions) -> Self {
+        self.options = options;
+        self
+    }
+}
+
+/// Successful output produced by an in-process HIR pass.
+#[derive(Debug)]
+pub enum PassOutput {
+    /// Pass made no changes; the caller keeps its input HIR untouched.
+    Unchanged,
+    /// Transformed single `+++ sexp hir` text document.
+    Document(String),
+    /// Transformed package unit files were written into the request's output directory.
+    PackageWritten,
+    /// Owned replacement for a [`PassInput::SealedIr`] input.
+    SealedIr(Box<dyn Any + Send>),
+}
+
+/// One HIR pass library that can be linked into any Faber binary composition and
+/// invoked directly in-process via typed requests.
+pub trait InProcessPass: Send + Sync + 'static {
+    /// Canonical pass name (e.g. `"inline-const"`, `"my-pass"`).
+    fn name(&self) -> &'static str;
+
+    /// Whether this pass supports zero-copy [`PassInput::SealedIr`] inputs.
+    fn supports_sealed_ir(&self) -> bool {
+        false
+    }
+
+    /// Return the versioned capabilities JSON descriptor for this pass.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EmitterError`] if the pass cannot serve capabilities.
+    fn capabilities_json(&self) -> Result<String, EmitterError>;
+
+    /// Execute one typed pass transformation request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EmitterError`] on unsupported inputs/options, malformed IR input,
+    /// or pass refusals.
+    fn transform(&self, request: PassRequest<'_>) -> Result<PassOutput, EmitterError>;
+}
+
 /// Validated input accepted by pure-Faber package-capable emitters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FabPackageInput<'a> {
@@ -649,6 +766,42 @@ pub fn get(target: &str) -> Option<&'static dyn InProcessEmitter> {
 #[must_use]
 pub fn registered_targets() -> Vec<&'static str> {
     let map = registry().read().unwrap_or_else(PoisonError::into_inner);
+    map.keys().copied().collect()
+}
+
+static PASS_REGISTRY: OnceLock<RwLock<BTreeMap<&'static str, &'static dyn InProcessPass>>> =
+    OnceLock::new();
+
+fn pass_registry() -> &'static RwLock<BTreeMap<&'static str, &'static dyn InProcessPass>> {
+    PASS_REGISTRY.get_or_init(|| RwLock::new(BTreeMap::new()))
+}
+
+/// Register an in-process HIR pass for its canonical [`InProcessPass::name`].
+///
+/// Re-registering the same pass name replaces the previous handler.
+/// Pass registration is independent of emitter registration.
+pub fn register_pass(pass: &'static dyn InProcessPass) {
+    let mut map = pass_registry()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    map.insert(pass.name(), pass);
+}
+
+/// Look up a registered in-process HIR pass by canonical pass name.
+#[must_use]
+pub fn get_pass(name: &str) -> Option<&'static dyn InProcessPass> {
+    let map = pass_registry()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    map.get(name).copied()
+}
+
+/// Return all registered in-process pass names in sorted order.
+#[must_use]
+pub fn registered_passes() -> Vec<&'static str> {
+    let map = pass_registry()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
     map.keys().copied().collect()
 }
 

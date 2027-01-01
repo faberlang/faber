@@ -427,3 +427,273 @@ fn runtime_assets_defaults_empty_and_supports_override() {
         &[("host.mjs", "export {};\n")]
     );
 }
+
+#[derive(Debug, PartialEq, Eq)]
+struct SealedHirFixture {
+    tag: String,
+    count: u64,
+}
+
+struct MockPass;
+
+impl InProcessPass for MockPass {
+    fn name(&self) -> &'static str {
+        "mock-pass"
+    }
+
+    fn supports_sealed_ir(&self) -> bool {
+        true
+    }
+
+    fn capabilities_json(&self) -> Result<String, EmitterError> {
+        Ok(r#"{"protocol_version":1,"pass":"mock-pass"}"#.to_owned())
+    }
+
+    fn transform(&self, request: PassRequest<'_>) -> Result<PassOutput, EmitterError> {
+        match request.input {
+            PassInput::Document("noop") => Ok(PassOutput::Unchanged),
+            PassInput::Document("fail") => Err(EmitterError::refusal(
+                2,
+                "mock-pass",
+                "target_refusal",
+                "mock_pass_refused",
+                "document",
+                "refused by mock pass",
+            )),
+            PassInput::Document(doc) => Ok(PassOutput::Document(format!(
+                "{doc}|target={}|tests={}",
+                request.options.target.as_deref().unwrap_or("none"),
+                request.options.with_tests
+            ))),
+            PassInput::PackageDir { input, output } => {
+                if input == output {
+                    return Err(EmitterError::usage(
+                        "mock-pass",
+                        "input and output package dirs must differ",
+                    ));
+                }
+                Ok(PassOutput::PackageWritten)
+            }
+            PassInput::SealedIr(ir) => {
+                let value = ir
+                    .downcast_ref::<SealedHirFixture>()
+                    .ok_or_else(|| EmitterError::usage("mock-pass", "expected SealedHirFixture"))?;
+                if value.count == 0 {
+                    return Ok(PassOutput::Unchanged);
+                }
+                Ok(PassOutput::SealedIr(Box::new(SealedHirFixture {
+                    tag: format!("{}:rewritten", value.tag),
+                    count: value.count + 1,
+                })))
+            }
+        }
+    }
+}
+
+static MOCK_PASS: MockPass = MockPass;
+
+#[test]
+fn pass_registry_round_trip_document_package_dir_and_sealed_ir() {
+    register_pass(&MOCK_PASS);
+    let pass = get_pass("mock-pass").expect("registered mock pass");
+    assert!(registered_passes().contains(&"mock-pass"));
+    assert!(pass.supports_sealed_ir());
+    assert!(
+        pass.capabilities_json()
+            .expect("capabilities")
+            .contains("\"mock-pass\"")
+    );
+
+    let unchanged = pass
+        .transform(PassRequest::document("noop"))
+        .expect("noop document");
+    assert!(matches!(unchanged, PassOutput::Unchanged));
+
+    let transformed = pass
+        .transform(PassRequest::document("(hir)").with_options(PassOptions {
+            target: Some("rust".to_owned()),
+            with_tests: true,
+            config_json: Some("{}".to_owned()),
+        }))
+        .expect("transformed document");
+    match transformed {
+        PassOutput::Document(doc) => assert_eq!(doc, "(hir)|target=rust|tests=true"),
+        other => panic!("unexpected pass output: {other:?}"),
+    }
+
+    let pkg = pass
+        .transform(PassRequest::package_dir(
+            Path::new("/tmp/in-pkg"),
+            Path::new("/tmp/out-pkg"),
+        ))
+        .expect("package dir");
+    assert!(matches!(pkg, PassOutput::PackageWritten));
+
+    let sealed_zero = SealedHirFixture {
+        tag: "keep".to_owned(),
+        count: 0,
+    };
+    let sealed_unchanged = pass
+        .transform(PassRequest::sealed_ir(&sealed_zero))
+        .expect("sealed unchanged");
+    assert!(matches!(sealed_unchanged, PassOutput::Unchanged));
+
+    let sealed_in = SealedHirFixture {
+        tag: "unit".to_owned(),
+        count: 41,
+    };
+    let sealed_out = pass
+        .transform(PassRequest::sealed_ir(&sealed_in))
+        .expect("sealed replacement");
+    match sealed_out {
+        PassOutput::SealedIr(boxed) => {
+            let replaced = boxed
+                .downcast::<SealedHirFixture>()
+                .expect("expected SealedHirFixture replacement");
+            assert_eq!(
+                *replaced,
+                SealedHirFixture {
+                    tag: "unit:rewritten".to_owned(),
+                    count: 42,
+                }
+            );
+        }
+        other => panic!("unexpected sealed pass output: {other:?}"),
+    }
+
+    let err = pass
+        .transform(PassRequest::document("fail"))
+        .expect_err("refusal");
+    assert_eq!(err.status(), 2);
+}
+
+#[test]
+fn pass_registry_is_independent_from_emitter_registry_with_shared_short_name() {
+    struct SharedEmitter;
+    impl InProcessEmitter for SharedEmitter {
+        fn target(&self) -> &'static str {
+            "shared-short"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok(r#"{"kind":"emitter"}"#.to_owned())
+        }
+        fn execute(&self, _: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            Ok(EmitterPayload::text("emitter".to_owned()))
+        }
+    }
+
+    struct SharedPass;
+    impl InProcessPass for SharedPass {
+        fn name(&self) -> &'static str {
+            "shared-short"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok(r#"{"kind":"pass"}"#.to_owned())
+        }
+        fn transform(&self, _: PassRequest<'_>) -> Result<PassOutput, EmitterError> {
+            Ok(PassOutput::Document("pass".to_owned()))
+        }
+    }
+
+    struct PassOnly;
+    impl InProcessPass for PassOnly {
+        fn name(&self) -> &'static str {
+            "pass-only-registry-test"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok("{}".to_owned())
+        }
+        fn transform(&self, _: PassRequest<'_>) -> Result<PassOutput, EmitterError> {
+            Ok(PassOutput::Unchanged)
+        }
+    }
+
+    struct EmitterOnly;
+    impl InProcessEmitter for EmitterOnly {
+        fn target(&self) -> &'static str {
+            "emitter-only-registry-test"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok("{}".to_owned())
+        }
+        fn execute(&self, _: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            Ok(EmitterPayload::bytes(Vec::new()))
+        }
+    }
+
+    static SHARED_EMITTER: SharedEmitter = SharedEmitter;
+    static SHARED_PASS: SharedPass = SharedPass;
+    static PASS_ONLY: PassOnly = PassOnly;
+    static EMITTER_ONLY: EmitterOnly = EmitterOnly;
+
+    register(&SHARED_EMITTER);
+    register_pass(&SHARED_PASS);
+    register_pass(&PASS_ONLY);
+    register(&EMITTER_ONLY);
+
+    let emitter = get("shared-short").expect("shared emitter");
+    assert_eq!(
+        emitter.capabilities_json().expect("emitter caps"),
+        r#"{"kind":"emitter"}"#
+    );
+    let pass = get_pass("shared-short").expect("shared pass");
+    assert_eq!(
+        pass.capabilities_json().expect("pass caps"),
+        r#"{"kind":"pass"}"#
+    );
+
+    assert!(get("pass-only-registry-test").is_none());
+    assert!(!registered_targets().contains(&"pass-only-registry-test"));
+    assert!(get_pass("emitter-only-registry-test").is_none());
+    assert!(!registered_passes().contains(&"emitter-only-registry-test"));
+    assert!(registered_targets().contains(&"shared-short"));
+    assert!(registered_passes().contains(&"shared-short"));
+}
+
+#[test]
+fn pass_registry_replaces_existing_handler_and_defaults_sealed_ir_false() {
+    struct PassV1;
+    impl InProcessPass for PassV1 {
+        fn name(&self) -> &'static str {
+            "replace-pass-test"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok("v1".to_owned())
+        }
+        fn transform(&self, _: PassRequest<'_>) -> Result<PassOutput, EmitterError> {
+            Ok(PassOutput::Document("v1".to_owned()))
+        }
+    }
+
+    struct PassV2;
+    impl InProcessPass for PassV2 {
+        fn name(&self) -> &'static str {
+            "replace-pass-test"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok("v2".to_owned())
+        }
+        fn transform(&self, _: PassRequest<'_>) -> Result<PassOutput, EmitterError> {
+            Ok(PassOutput::Document("v2".to_owned()))
+        }
+    }
+
+    static V1: PassV1 = PassV1;
+    static V2: PassV2 = PassV2;
+
+    register_pass(&V1);
+    let first = get_pass("replace-pass-test").expect("v1 registered");
+    assert!(!first.supports_sealed_ir());
+    assert_eq!(first.capabilities_json().expect("v1 caps"), "v1");
+
+    register_pass(&V2);
+    let second = get_pass("replace-pass-test").expect("v2 replaces v1");
+    assert_eq!(second.capabilities_json().expect("v2 caps"), "v2");
+    assert_eq!(
+        registered_passes()
+            .into_iter()
+            .filter(|name| *name == "replace-pass-test")
+            .count(),
+        1
+    );
+}
