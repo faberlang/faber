@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E0132"]
+
++++ faber
+main {
+    let _ bad ← tuple<total: _, total: _> [1, 2]
+}

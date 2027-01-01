@@ -17,7 +17,7 @@
 use crate::Resolver;
 use radix_hir::DefId;
 use radix_lexer::{Interner, Symbol};
-use radix_syntax::{GenericArgExpr, TypeExpr, TypeExprKind};
+use radix_syntax::{Expr, ExprKind, GenericArgExpr, TypeExpr, TypeExprKind, VarDecl};
 
 /// Extract per-position labels from an `iuncta<…>` type annotation.
 ///
@@ -57,6 +57,42 @@ pub fn from_type_expr(ty: &TypeExpr, _interner: &Interner) -> Option<Vec<Option<
     )
 }
 
+/// Extract per-position labels from a direct `iuncta<…>` constructor expression.
+///
+/// Transparent enclosing parentheses are peeled recursively. Returns `None` for any
+/// other expression shape or a synthetic tuple constructor with no type arguments.
+/// Returns `Some` even when every slot is unlabeled so callers can distinguish an
+/// unlabeled tuple from a binding with no tuple-label metadata. Only outer `type_args`
+/// labels are read; nested tuple constructors are not flattened.
+#[must_use]
+pub fn from_tuple_expr(expr: &Expr) -> Option<Vec<Option<Symbol>>> {
+    match &expr.kind {
+        ExprKind::Paren(inner) => from_tuple_expr(inner),
+        ExprKind::Tuple(tuple) if !tuple.type_args.is_empty() => Some(
+            tuple
+                .type_args
+                .iter()
+                .map(|ty| ty.iuncta_label.as_ref().map(|ident| ident.name))
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
+/// Extract per-position labels for a variable declaration.
+///
+/// Explicit binding annotations remain authoritative. Only an unmoded, non-nullable
+/// whole-type hole (`_`) recovers outer position-aligned labels from a direct
+/// `iuncta<…>` constructor initializer (peeling transparent parentheses).
+#[must_use]
+pub fn from_var_decl(decl: &VarDecl, interner: &Interner) -> Option<Vec<Option<Symbol>>> {
+    let ty = decl.ty.as_ref()?;
+    if matches!(ty.kind, TypeExprKind::Infer) && ty.mode.is_none() && !ty.nullable {
+        return decl.init.as_deref().and_then(from_tuple_expr);
+    }
+    from_type_expr(ty, interner)
+}
+
 /// Replace `def_id`'s resolver label row when `ty` directly names `iuncta`.
 ///
 /// A matching annotation records even an empty or all-unlabeled vector. A nonmatching one
@@ -76,6 +112,25 @@ pub fn record_from_type_expr(
     ty: &TypeExpr,
 ) {
     if let Some(labels) = from_type_expr(ty, interner) {
+        resolver.record_tuple_element_labels(def_id, labels);
+    }
+}
+
+/// Replace `def_id`'s resolver label row from `decl`'s annotation or whole-hole constructor.
+///
+/// Behaves like [`record_from_type_expr`] when `decl` has an explicit annotation, and like
+/// recording [`from_tuple_expr`] when `decl`'s annotation is an unmoded, non-nullable `_`.
+/// A nonmatching declaration is a no-op and does not remove any previous row.
+///
+/// # Panics
+/// Panics under the same invalid-name-symbol condition as `from_type_expr`.
+pub fn record_from_var_decl(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    def_id: DefId,
+    decl: &VarDecl,
+) {
+    if let Some(labels) = from_var_decl(decl, interner) {
         resolver.record_tuple_element_labels(def_id, labels);
     }
 }
