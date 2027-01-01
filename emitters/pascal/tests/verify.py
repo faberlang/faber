@@ -22,6 +22,7 @@ Verifies:
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,6 +34,16 @@ EMITTER = ROOT / "src" / "main.fab"
 FIXTURES = ROOT / "tests" / "fixtures"
 FABER = os.environ.get("FABER", "faber")
 FPC = os.environ.get("FPC") or shutil.which("fpc") or "/opt/homebrew/bin/fpc"
+
+HEADER_RE = re.compile(r"\(header\s+(\d+)\s+(\d+)\)")
+
+
+def expected_hir_schema() -> int:
+    envelope = (ROOT.parents[1] / "native" / "norma" / "src" / "hir" / "envelope.fab").read_text(encoding="utf-8")
+    match = re.search(r"fn\s+schema_version\(\)\s*→\s*signed\s*\{\s*return\s+(\d+)\s*\}", envelope)
+    assert match is not None, "could not read schema_version() from native/norma/src/hir/envelope.fab"
+    return int(match.group(1))
+
 
 # Pinned-stdout fixtures whose exact-widened behavior is checked directly
 # against their embedded `+++ text stdout` section (and expected trap status).
@@ -463,9 +474,12 @@ def check_hir_header_refusals(plugin_bin: Path, tmpdir: Path) -> list[str]:
     if hir.returncode != 0:
         raise AssertionError(f"hir emit failed for header refusal fixture:\n{hir.stderr}")
 
+    hdr = HEADER_RE.search(hir.stdout)
+    assert hdr is not None, f"missing (header <version> <hash>) in host HIR output:\n{hir.stdout[:200]}"
+    hir_ver = int(hdr.group(1))
     cases = [
-        ("stale_169", "(header 176 13998333498519506865)", "(header 169 8636301201451487047)", "unsupported HIR schema"),
-        ("bad_shape", "(header 176 13998333498519506865)", "(header 176 8636301201451487047)", "unsupported HIR shape"),
+        ("stale_169", hdr.group(0), "(header 169 8636301201451487047)", "unsupported HIR schema"),
+        ("bad_shape", hdr.group(0), f"(header {hir_ver} 8636301201451487047)", "unsupported HIR shape"),
     ]
     for name, old, new, msg_sub in cases:
         assert old in hir.stdout, f"expected {old!r} in host HIR output"
@@ -535,7 +549,7 @@ def main() -> int:
         assert caps["target"] == "pascal"
         assert caps["output_extension"] == "pas"
         assert caps["input_tiers"] == ["hir"]
-        assert caps["schema_versions"] == {"hir": 176}
+        assert caps["schema_versions"] == {"hir": expected_hir_schema()}, caps
         env = dict(os.environ)
         env["PATH"] = f"{out_dir}{os.pathsep}{env.get('PATH', '')}"
         tgt = subprocess.run([FABER, "targets"], capture_output=True, text=True, env=env)

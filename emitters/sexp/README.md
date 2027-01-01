@@ -1,15 +1,15 @@
 # Racket validation emitter
 
 `faber-emit-sexp` produces a single `#lang racket` module. This plugin
-advertises protocol 1, HIR schema derived from `norma:hir/envelope` (176),
-and self-contained MIR 4. Entry HIR sections (including `sha256:`-framed
+advertises protocol 1, HIR schema derived from `norma:hir/envelope` (181),
+and self-contained MIR 5. Entry HIR sections (including `sha256:`-framed
 headers) are validated through `norma:hir/envelope` against the approved
 schema version, shape hash, and payload rules before CLI planning.
 Standalone MIR 2 documents from `faber emit -t mir` are also accepted when
 arena tables are not required; arena-dependent constructs (integer/decimal
 constant assignments, array construction, parameterized receiver writeback,
 structs, method calls, and CLI plans) fail closed when `types` or `metadata`
-arenas are absent, requiring MIR 4.
+arenas are absent, requiring MIR 5.
 
 ## Build and verify
 
@@ -24,7 +24,7 @@ The suite uses a temporary target name to obtain real compiler documents
 without changing the installed target. It executes the generated programs
 and checks status codes, output and structured refusals. Set `FABER` to
 select the compiler. Set `TEST_SINGLE_MIR=1` to additionally exercise
-single-file plugin dispatch on compilers that offer MIR 4 for that route.
+single-file plugin dispatch on compilers that offer MIR 5 for that route.
 
 ## Direct use
 
