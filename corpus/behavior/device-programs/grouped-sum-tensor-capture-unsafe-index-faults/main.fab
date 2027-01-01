@@ -7,6 +7,10 @@ summary = "Grouped tensor sums preserve checked indexing and lowest-faulting-ele
 exit_nonzero = true
 stderr_contains = "index out of range"
 
+[case.targets.clif-jit.expect]
+exit_nonzero = true
+stderr_contains = ["E0474", "lane 4", "index out of range"]
+
 [case.targets.c]
 diagnostics = ["E1765"]
 
