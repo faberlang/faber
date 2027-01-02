@@ -1,0 +1,649 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Owns braced statement blocks, block-end trivia anchors, lexical block scope
+entry/exit, missing-terminator recovery onto subsequent valid statements or
+declarations, and wired hook assembly connecting \texttt{./stmt} with
+\texttt{./decl}, \texttt{./expr}, \texttt{./types}, \texttt{./aggregate}, and
+\texttt{./pattern} for the native Faber frontend (\texttt{radix\_parser}).
+Mirrors braced-block handling in \texttt{crates/radix-parser/src/decl/blocks.rs}
+and \texttt{stmt.rs} (freeze \texttt{34b581a89}).
+
+\subsection*{Acyclic Wiring}
+\texttt{block.fab} imports \texttt{./stmt} (never the reverse) and exposes
+\texttt{make\_wired\_stmt\_hooks(special\_head\_reader)} so \texttt{\#5021}
+can connect \texttt{./special} (\texttt{\#5020}) and complete full frontend
+dispatch without circular imports or single-implementor interfaces.
+
+\subsection*{Invariants}
+\begin{itemize}
+  \item Empty blocks (\texttt{\{\}}) store \texttt{statements = []} and never
+        synthesize a \texttt{PassStmt}.
+  \item Opener inline comments attach to \texttt{BlockStmt.opener\_comment};
+        trailing comments and blank lines before \texttt{\}} attach to
+        \texttt{BlockStmt.end\_trivia}.
+  \item Every recovery loop charges \texttt{charge\_recovery\_step} and calls
+        \texttt{ensure\_progress} so malformed input terminates finitely.
+\end{itemize}
+
++++ faber
+# Braced statement blocks, block-end anchors, recovery, and wired hooks for `radix_parser`.
+# Mirrors braced-block logic in `crates/radix-parser/src/{stmt,decl/blocks}.rs` (freeze `34b581a89`).
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "radix-syntax:trivia"
+import from "./decl" let parser_decl
+import from "./parser"
+import from "./stmt" let parser_stmt
+
+@ public
+const unsigned MAX_BLOCK_STATEMENTS = 4096
+
+# Result bundle from parsing a braced block including recovery counters.
+@ public
+class BlockParseOutcome {
+    let ast.BlockStmt ∪ none block
+    let unsigned recovered_count
+    let bool had_missing_terminator
+}
+
+# =========================================================================
+# Token helpers
+# =========================================================================
+fn span_of_tok(token.Token tok) → span_mod.Span {
+    if tok.end ≺ tok.start then return span_mod.span_empty(tok.start)
+
+    return span_mod.span_new(tok.start, tok.end)
+}
+
+fn tok_is_rbrace(token.Token tok) → bool {
+    match tok.kind {
+        case RBrace then return true
+        default then return false
+    }
+}
+
+fn tok_is_semicolon(token.Token tok) → bool {
+    match tok.kind {
+        case Semicolon then return true
+        default then return false
+    }
+}
+
+fn skip_stray_semicolons(mut parser.Parser p) → void {
+    for ∞ while tok_is_semicolon(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        p.advance()
+    }
+}
+
+# =========================================================================
+# Statement sequences, braced blocks & recovery
+# =========================================================================
+# Parse a sequence of statements until EOF (or `}` when `stop_at_rbrace` is true).
+# Synchronizes cleanly after malformed statements so subsequent valid declarations parse.
+@ public
+fn parse_statement_sequence(mut parser.Parser p, mut parser_stmt.StmtContext ctx, parser_stmt.StmtHooks hooks, bool stop_at_rbrace, ids.NodeId ∪ none parent) → list<ids.StmtId> ⇥ storage.StorageError {
+    mut list<ids.StmtId> stmts ← []
+    mut unsigned count ← 0
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted and count ≺ MAX_BLOCK_STATEMENTS {
+        if stop_at_rbrace and tok_is_rbrace(p.peek()) then break
+
+        skip_stray_semicolons(mut p)
+
+        if p.is_at_end() then break
+
+        if stop_at_rbrace and tok_is_rbrace(p.peek()) then break
+
+        let unsigned before ← p.pos
+        let ids.StmtId ∪ none sid ← hooks.parse_stmt(mut p, mut ctx, parent)
+
+        if sid ⊭ none {
+            stmts.append(sid)
+        }
+        else {
+            ctx.error_recovery_events ↑
+            p.synchronize(stop_at_rbrace)
+        }
+
+        count ↑
+
+        if ¬ p.ensure_progress(before, "block_sequence") then break
+    }
+
+    return stmts
+}
+
+# Parse a braced statement block `{ ... }`, recording opener/end trivia and lexical scope.
+@ public
+fn parse_block_detailed(mut parser.Parser p, mut parser_stmt.StmtContext ctx, parser_stmt.StmtHooks hooks, ids.NodeId ∪ none parent) → BlockParseOutcome ⇥ storage.StorageError {
+    let unsigned entry_pos ← p.pos
+    let unsigned recovery_before ← ctx.error_recovery_events
+    let token.Token ∪ none open_tok ← p.expect_lbrace()
+
+    if open_tok ⊨ none {
+        return BlockParseOutcome { block ← null, recovered_count ← 0, had_missing_terminator ← false }
+    }
+
+    let span_mod.Span open_span ← span_of_tok(open_tok)
+
+    if ¬ p.enter_nested(diagnostic.StatementInvalid, open_span) {
+        return BlockParseOutcome { block ← null, recovered_count ← 0, had_missing_terminator ← false }
+    }
+
+    ctx.push_scope("block", false, false, false, false, false, entry_pos, open_span)
+    let trivia.CommentLine ∪ none opener_comment ← p.parse_inline_comment()
+    let list<ids.StmtId> stmts ← parse_statement_sequence(mut p, mut ctx, hooks, true, parent)
+    let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
+    let token.Token ∪ none close_tok ← p.expect_rbrace()
+    let bool missing_close ← close_tok ⊨ none
+    let span_mod.Span close_span ← when close_tok ⊭ none then span_of_tok(close_tok) else p.previous_span()
+    p.leave_nested()
+    ctx.pop_scope(p.pos, close_span)
+    ctx.record_block_handoff(entry_pos, p.pos)
+    let unsigned recovered ← ctx.error_recovery_events - recovery_before
+    let ast.BlockStmt blk ← ast.block_stmt_new(stmts, end_trivia, opener_comment, span_mod.span_merge(open_span, close_span))
+    return BlockParseOutcome { block ← blk, recovered_count ← recovered, had_missing_terminator ← missing_close }
+}
+
+# Parse a braced statement block `{ ... }`, returning the `ast.BlockStmt` or null on missing `{`.
+# Empty blocks produce `statements = []` and never synthesize a `PassStmt`.
+@ public
+fn parse_block(mut parser.Parser p, mut parser_stmt.StmtContext ctx, parser_stmt.StmtHooks hooks, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+    let BlockParseOutcome outcome ← parse_block_detailed(mut p, mut ctx, hooks, parent)
+    return outcome.block
+}
+
+# Parse a standalone braced block statement wrapped as `ast.BlockStmtNode`.
+@ public
+fn parse_block_stmt(mut parser.Parser p, mut parser_stmt.StmtContext ctx, parser_stmt.StmtHooks hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    let list<trivia.Trivia> leading ← p.parse_leading_trivia()
+    let ast.BlockStmt ∪ none blk ← parse_block(mut p, mut ctx, hooks, parent)
+
+    if blk ⊨ none then return null
+
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let ast.StmtKind kind ← variant BlockStmtNode { block ← blk }
+    return p.ast.insert_stmt(ast.stmt_node_new(kind, blk.span, [], leading, trailing), parent)
+}
+
+# Parse a complete EOF-terminated token stream into an `ast.Program` preserving end trivia.
+@ public
+fn parse_program_blocks(mut parser.Parser p, mut parser_stmt.StmtContext ctx, parser_stmt.StmtHooks hooks) → ast.Program ⇥ storage.StorageError {
+    let span_mod.Span start_span ← p.current_span()
+    let list<ids.StmtId> stmts ← parse_statement_sequence(mut p, mut ctx, hooks, false, null)
+    let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
+    let span_mod.Span end_span ← p.previous_span()
+    let span_mod.Span prog_span ← when stmts.length() ≡ 0 and end_trivia.length() ≡ 0 then start_span else span_mod.span_merge(start_span, end_span)
+    return ast.program_new(p.unit, null, stmts, ctx.expr_ctx.shaped_operator_spans, end_trivia, prog_span)
+}
+
+# =========================================================================
+# Block-end anchor inspection helpers
+# =========================================================================
+# Return the count of trivia entries (comments + newlines) anchored before `}`.
+@ public
+fn block_end_trivia_count(ast.BlockStmt blk) → unsigned {
+    return blk.end_trivia.length() ↦ unsigned ⊥ 0
+}
+
+# Extract spans of `#` line comments anchored in `blk.end_trivia`.
+@ public
+fn block_end_comment_spans(ast.BlockStmt blk) → list<span_mod.Span> {
+    return trivia.collect_comment_spans(blk.end_trivia)
+}
+
+# Whether `blk` carries an inline opener comment immediately after `{`.
+@ public
+fn block_has_opener_comment(ast.BlockStmt blk) → bool {
+    return blk.opener_comment ⊭ none
+}
+
+# =========================================================================
+# Wired hook adapters connecting `block.fab`, `stmt.fab`, and `decl.fab`
+# =========================================================================
+# `StmtHooks.block_reader` callback wired to `block.parse_block`.
+@ public
+fn wired_block_reader(mut parser.Parser p, mut parser_stmt.StmtContext ctx, parser_stmt.StmtHooks hooks, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+    return parse_block(mut p, mut ctx, hooks, parent)
+}
+
+fn decl_block_bridge(mut parser.Parser p, mut parser_decl.DeclContext dctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_new()
+    sctx.decl_ctx ← dctx
+    let parser_stmt.StmtHooks hooks ← default_wired_stmt_hooks()
+    let ast.BlockStmt ∪ none blk ← parse_block(mut p, mut sctx, hooks, parent)
+    dctx ← sctx.decl_ctx
+    return blk
+}
+
+fn decl_stmt_bridge(mut parser.Parser p, mut parser_decl.DeclContext dctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_new()
+    sctx.decl_ctx ← dctx
+    let parser_stmt.StmtHooks hooks ← default_wired_stmt_hooks()
+    let ids.StmtId ∪ none sid ← parser_stmt.parse_stmt(mut p, mut sctx, hooks, parent)
+    dctx ← sctx.decl_ctx
+    return sid
+}
+
+# `StmtHooks.decl_stmt_reader` callback wiring D7 declaration bodies back to `block.parse_block`.
+@ public
+fn wired_decl_stmt_reader(mut parser.Parser p, mut parser_stmt.StmtContext ctx, parser_stmt.StmtHooks hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    let parser_decl.DeclHooks dh ← parser_decl.make_decl_hooks(decl_block_bridge, parser_decl.default_expr_reader, parser_decl.default_type_reader, decl_stmt_bridge)
+    return parser_decl.parse_decl_stmt(mut p, mut ctx.decl_ctx, dh, parent)
+}
+
+# Build a complete `stmt.StmtHooks` bundle wired to `block.parse_block`, `./stmt`,
+# `./decl`, `./expr`, `./types`, `./aggregate`, `./pattern`, and a caller-supplied
+# `special_head_reader` (`#5021` connects `./special` from `#5020` here).
+@ public
+fn make_wired_stmt_hooks((mut parser.Parser, mut parser_stmt.StmtContext, parser_stmt.StmtHooks, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError special_head_reader) → parser_stmt.StmtHooks {
+    return parser_stmt.make_stmt_hooks(wired_block_reader, parser_stmt.default_expr_reader, parser_stmt.default_expr_before_block_reader, parser_stmt.default_type_reader, parser_stmt.default_pattern_reader, parser_stmt.default_binding_pattern_reader, wired_decl_stmt_reader, special_head_reader, parser_stmt.default_implied_range_reader, parser_stmt.default_reverse_range_reader, parser_stmt.default_stmt_reader)
+}
+
+# Build the default fully-wired `stmt.StmtHooks` bundle using D7 fallback for special heads.
+@ public
+fn default_wired_stmt_hooks() → parser_stmt.StmtHooks {
+    return make_wired_stmt_hooks(parser_stmt.default_special_head_reader)
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "./parser"
+import from "./stmt" let parser_stmt
+
+class BlockTestStream {
+    mut symbol.Interner interner
+    mut list<token.Token> tokens = []
+    mut unsigned offset = 0
+
+    fn push_tok(token.TokenKind kind, unsigned len) → void {
+        self.tokens.append(token.token_new(kind, self.offset, self.offset + len))
+        self.offset ← self.offset + len + 1
+    }
+
+    fn ident(string text) → void {
+        let symbol.SymbolId sym ← self.interner.intern(text)
+        let list<b8> raw ↤ text
+        self.push_tok(variant Ident { symbol_id ← sym }, raw.length() ↦ unsigned ⊥ 1)
+    }
+
+    fn int_lit(u64 val) → void {
+        self.tokens.append(token.token_integer(val, self.offset, self.offset + 1))
+        self.offset ← self.offset + 2
+    }
+
+    fn str_lit(string text) → void {
+        let symbol.SymbolId sym ← self.interner.intern(text)
+        let list<b8> raw ↤ text
+        self.push_tok(variant StringLit { symbol_id ← sym }, (raw.length() ↦ unsigned ⊥ 0) + 2)
+    }
+
+    fn lbrace() → void {
+        self.push_tok(variant LBrace, 1)
+    }
+
+    fn rbrace() → void {
+        self.push_tok(variant RBrace, 1)
+    }
+
+    fn lparen() → void {
+        self.push_tok(variant LParen, 1)
+    }
+
+    fn rparen() → void {
+        self.push_tok(variant RParen, 1)
+    }
+
+    fn comma() → void {
+        self.push_tok(variant Comma, 1)
+    }
+
+    fn arrow() → void {
+        self.push_tok(variant Arrow, 1)
+    }
+
+    fn assign() → void {
+        self.push_tok(variant Assign, 1)
+    }
+
+    fn nl() → void {
+        self.push_tok(variant Newline, 1)
+    }
+
+    fn question() → void {
+        self.push_tok(variant Question, 1)
+    }
+
+    fn comment(string text) → void {
+        let symbol.SymbolId sym ← self.interner.intern(text)
+        let list<b8> raw ↤ text
+        self.push_tok(variant LineComment { symbol_id ← sym }, raw.length() ↦ unsigned ⊥ 1)
+    }
+
+    fn inline_comment(string text) → void {
+        let symbol.SymbolId sym ← self.interner.intern(text)
+        let list<b8> raw ↤ text
+        self.push_tok(variant InlineLineComment { symbol_id ← sym }, raw.length() ↦ unsigned ⊥ 1)
+    }
+
+    fn finish() → parser.Parser {
+        self.tokens.append(token.token_eof(self.offset))
+        return parser.parser_new(ids.make_unit_id(0), self.tokens, self.interner, parser.default_parse_options())
+    }
+}
+
+fn new_bstream() → BlockTestStream {
+    return BlockTestStream { interner ← symbol.interner_new(0) }
+}
+
+describe "D8 block parsing, anchors, recovery, and nested control flow" {
+    test "preserves opener comment, block-end trivia, and empty blocks without PassStmt" {
+        mut BlockTestStream empty_s ← new_bstream()
+        empty_s.lbrace()
+        empty_s.rbrace()
+        mut parser.Parser ep ← empty_s.finish()
+        mut parser_stmt.StmtContext ectx ← parser_stmt.stmt_context_new()
+        do {
+            let ast.BlockStmt ∪ none eblk ← parse_block(mut ep, mut ectx, default_wired_stmt_hooks(), null)
+            assert eblk ⊭ none
+            assert eblk.statements.length() ≡ 0
+            assert ¬ block_has_opener_comment(eblk)
+            assert block_end_trivia_count(eblk) ≡ 0
+            assert ep.diagnostics.length() ≡ 0
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut BlockTestStream s ← new_bstream()
+        s.lbrace()
+        s.inline_comment("opener")
+        s.nl()
+        s.ident("pass")
+        s.nl()
+        s.comment("end anchor")
+        s.nl()
+        s.rbrace()
+        mut parser.Parser p ← s.finish()
+        mut parser_stmt.StmtContext ctx ← parser_stmt.stmt_context_new()
+
+        do {
+            let ast.BlockStmt ∪ none blk ← parse_block(mut p, mut ctx, default_wired_stmt_hooks(), null)
+            assert blk ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            assert blk.statements.length() ≡ 1
+            assert block_has_opener_comment(blk)
+            assert block_end_trivia_count(blk) ≽ 2
+            assert block_end_comment_spans(blk).length() ≡ 1
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "parses deeply nested control flow (do/catch > for > if > match > switch)" {
+        mut BlockTestStream s ← new_bstream()
+        s.lbrace()
+        s.ident("do")
+        s.lbrace()
+        s.ident("for")
+        s.ident("from")
+        s.ident("items")
+        s.ident("let")
+        s.ident("x")
+        s.ident("if")
+        s.ident("ok")
+        s.lbrace()
+        s.ident("if")
+        s.ident("ready")
+        s.lbrace()
+        s.ident("match")
+        s.ident("x")
+        s.lbrace()
+        s.ident("case")
+        s.ident("Some")
+        s.ident("let")
+        s.ident("v")
+        s.lbrace()
+        s.ident("switch")
+        s.ident("v")
+        s.lbrace()
+        s.ident("case")
+        s.int_lit(1)
+        s.ident("then")
+        s.ident("break")
+        s.ident("default")
+        s.ident("then")
+        s.ident("continue")
+        s.rbrace()
+        s.rbrace()
+        s.rbrace()
+        s.rbrace()
+        s.rbrace()
+        s.rbrace()
+        s.ident("catch")
+        s.ident("err")
+        s.lbrace()
+        s.ident("return")
+        s.int_lit(0)
+        s.rbrace()
+        s.rbrace()
+        mut parser.Parser p ← s.finish()
+        mut parser_stmt.StmtContext ctx ← parser_stmt.stmt_context_new()
+        do {
+            let ast.BlockStmt ∪ none blk ← parse_block(mut p, mut ctx, default_wired_stmt_hooks(), null)
+            assert blk ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            assert blk.statements.length() ≡ 1
+            assert ctx.recorded_scopes.length() ≽ 5
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "recovers from missing terminator and malformed statement onto valid declaration" {
+        mut BlockTestStream s ← new_bstream()
+        s.lbrace()
+        s.ident("if")
+        s.ident("bad")
+        s.nl()
+        s.ident("fn")
+        s.ident("ok")
+        s.lparen()
+        s.rparen()
+        s.arrow()
+        s.ident("void")
+        s.lbrace()
+        s.ident("pass")
+        s.rbrace()
+        s.rbrace()
+        mut parser.Parser p ← s.finish()
+        mut parser_stmt.StmtContext ctx ← parser_stmt.stmt_context_new()
+        do {
+            let BlockParseOutcome out ← parse_block_detailed(mut p, mut ctx, default_wired_stmt_hooks(), null)
+            assert out.block ⊭ none
+            assert out.recovered_count ≽ 1
+            assert ¬ out.had_missing_terminator
+            assert p.diagnostics.length() ≻ 0
+            assert out.block.statements.length() ≽ 1
+            let ids.StmtId last_id ← out.block.statements[out.block.statements.length() - 1]
+            let ast.StmtNode last_node ← p.ast.stmt(last_id)
+            assert parser_stmt.stmt_kind_tag(last_node.kind) ≡ "decl"
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "reports missing closing brace finitely without hanging" {
+        mut BlockTestStream s ← new_bstream()
+        s.lbrace()
+        s.ident("pass")
+        mut parser.Parser p ← s.finish()
+        mut parser_stmt.StmtContext ctx ← parser_stmt.stmt_context_new()
+        do {
+            let BlockParseOutcome out ← parse_block_detailed(mut p, mut ctx, default_wired_stmt_hooks(), null)
+            assert out.block ⊭ none
+            assert out.had_missing_terminator
+            assert p.diagnostics.length() ≻ 0
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "parses discarded values, comptime/trap/embed helpers, and program blocks" {
+        mut BlockTestStream s ← new_bstream()
+        s.ident("for")
+        s.ident("from")
+        s.ident("xs")
+        s.ident("let")
+        s.question()
+        s.lbrace()
+        s.ident("pass")
+        s.rbrace()
+        s.nl()
+        s.ident("for")
+        s.ident("exclusive")
+        s.int_lit(4)
+        s.lbrace()
+        s.ident("pass")
+        s.rbrace()
+        mut parser.Parser p ← s.finish()
+        mut parser_stmt.StmtContext ctx ← parser_stmt.stmt_context_new()
+        do {
+            let ast.Program prog ← parse_program_blocks(mut p, mut ctx, default_wired_stmt_hooks())
+            assert p.diagnostics.length() ≡ 0
+            assert prog.statements.length() ≡ 2
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut BlockTestStream cs ← new_bstream()
+        cs.ident("comptime")
+        cs.lbrace()
+        cs.ident("pass")
+        cs.rbrace()
+        mut parser.Parser cp ← cs.finish()
+        mut parser_stmt.StmtContext cctx ← parser_stmt.stmt_context_new()
+
+        do {
+            let ids.ExprId ∪ none ce ← parser_stmt.parse_comptime_expr(mut cp, mut cctx, default_wired_stmt_hooks(), null)
+            assert ce ⊭ none
+            assert cp.diagnostics.length() ≡ 0
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut BlockTestStream ts ← new_bstream()
+        ts.ident("trap")
+        ts.lbrace()
+        ts.ident("pass")
+        ts.rbrace()
+        mut parser.Parser tp ← ts.finish()
+        mut parser_stmt.StmtContext tctx ← parser_stmt.stmt_context_new()
+
+        do {
+            let ids.ExprId ∪ none te ← parser_stmt.parse_trap_expr(mut tp, mut tctx, default_wired_stmt_hooks(), null)
+            assert te ⊭ none
+            assert tp.diagnostics.length() ≡ 0
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut BlockTestStream es ← new_bstream()
+        es.ident("embed")
+        let symbol.SymbolId path_sym ← es.interner.intern("data.bin")
+        es.str_lit("data.bin")
+        mut parser.Parser emp ← es.finish()
+        mut parser_stmt.StmtContext emctx ← parser_stmt.stmt_context_new()
+
+        do {
+            let ids.ExprId ∪ none ee ← parser_stmt.parse_embed_expr(mut emp, emctx, path_sym, null)
+            assert ee ⊭ none
+            assert emp.diagnostics.length() ≡ 0
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "wires do/catch with nested switch and decl body through block.parse_block" {
+        mut BlockTestStream s ← new_bstream()
+        s.ident("do")
+        s.ident("device")
+        s.ident("pure")
+        s.lbrace()
+        s.ident("switch")
+        s.ident("k")
+        s.lbrace()
+        s.ident("case")
+        s.int_lit(1)
+        s.comma()
+        s.int_lit(2)
+        s.ident("then")
+        s.ident("break")
+        s.ident("default")
+        s.ident("then")
+        s.ident("continue")
+        s.rbrace()
+        s.rbrace()
+        s.ident("catch")
+        s.ident("err")
+        s.lbrace()
+        s.ident("throw")
+        s.ident("err")
+        s.rbrace()
+        mut parser.Parser p ← s.finish()
+        mut parser_stmt.StmtContext ctx ← parser_stmt.stmt_context_new()
+
+        do {
+            let ids.StmtId ∪ none sid ← parser_stmt.parse_stmt(mut p, mut ctx, default_wired_stmt_hooks(), null)
+            assert sid ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            let ast.StmtNode snode ← p.ast.stmt(sid)
+
+            match snode.kind {
+                case DoStmt let modifier, disc, ?, catch_c {
+                    assert disc.is_pure
+                    assert catch_c ⊭ none
+                    match modifier {
+                        case DoDevice then pass
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+}

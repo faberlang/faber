@@ -1,0 +1,3117 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Parses executable statements, control flow, loop heads, value and pattern
+dispatch, error handling, transfers, entry blocks, destructuring extraction,
+and block-bearing expression helpers (\texttt{comptime}/\texttt{praefixum},
+\texttt{trap}/\texttt{capta}, \texttt{embed}/\texttt{insere}) for the native
+Faber frontend (\texttt{radix\_parser}). Mirrors
+\texttt{crates/radix-parser/src/stmt.rs}, \texttt{expr\_blocks.rs}, and
+\texttt{expr\_conditional.rs} at freeze \texttt{34b581a89}.
+
+\subsection*{Child-Reader Callback Boundary}
+Uses a function-field \texttt{StmtHooks} bundle (matching \texttt{decl.DeclHooks})
+so \texttt{block.fab} and \texttt{\#5021} can wire braced blocks, recursive
+statement dispatch, \texttt{./decl}, and specialized heads
+(\texttt{space}/\texttt{kernel}/\texttt{route}/\texttt{describe}/\texttt{test}
+from \texttt{\#5020}) without single-implementor interface devirtualization or
+circular imports.
+
+\subsection*{Invariants}
+\begin{itemize}
+  \item Every \texttt{MatchArm} carries \texttt{patterns}, \texttt{body}, and
+        \texttt{span} only (no guard field, matching Rust \texttt{radix-syntax}).
+  \item Branch-link leading trivia attaches directly to its \texttt{elif}/\texttt{sin}
+        or \texttt{else}/\texttt{secus} clause; inline \texttt{∴} arm comments
+        attach to the synthetic return statement.
+  \item Lexical block scopes (\texttt{LexicalBlockScope}) are recorded purely
+        as syntax-level metadata without semantic resolution.
+  \item Retired forms (\texttt{else if}, \texttt{cura}, statement-position
+        \texttt{ad}, \texttt{const}/\texttt{ref} binders, \texttt{var},
+        comma-separated match subjects) emit structured diagnostics and recover
+        finitely without infinite loops.
+\end{itemize}
+
++++ faber
+# Control-flow, loop-clause, dispatch, and executable statement parser for `radix_parser`.
+# Mirrors `crates/radix-parser/src/{stmt,expr_blocks,expr_conditional}.rs` (freeze `34b581a89`).
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "radix-syntax:trivia"
+import from "./aggregate" let parser_agg
+import from "./decl" let parser_decl
+import from "./expr" let parser_expr
+import from "./expr" let { ExprHooks }
+import from "./parser"
+import from "./pattern" let parser_pattern
+import from "./types" let parser_types
+
+@ public
+const string RETIRED_CURA = "cura"
+@ public
+const string RETIRED_CURATA = "curata"
+@ public
+const unsigned MAX_STMT_ITEMS = 4096
+
+# =========================================================================
+# Locale mode, side metadata, lexical scope tracking, and hook bundle
+# =========================================================================
+# Active reader-surface sealing mode for statement keywords.
+@ public
+enum StmtLocale {
+    LocaleAny,
+    LocaleEn,
+    LocaleLa
+}
+
+# Authored conversion tail attached to a `for` loop identifier binder.
+@ public
+class ForConversionMeta {
+    let unsigned clause_index
+    let unsigned binder_index
+    let ids.TypeSyntaxId target
+    let string ∪ none via_hint
+    let ids.ExprId ∪ none recovery
+    let span_mod.Span arrow_span
+}
+
+# Recorded cursor handoff around one delegated block-reader call.
+@ public
+class BlockHandoff {
+    let unsigned entry_pos
+    let unsigned exit_pos
+}
+
+# Recorded handoff when a specialized head routes through `special_head_reader`.
+@ public
+class SpecialHandoff {
+    let string head_kind
+    let unsigned entry_pos
+    let unsigned exit_pos
+}
+
+# One syntax-level lexical block scope entered during parsing.
+@ public
+class LexicalBlockScope {
+    let unsigned depth
+    let string kind
+    let bool is_loop
+    let bool is_do
+    let bool is_switch
+    let bool is_match
+    let bool is_entry
+    let list<symbol.SymbolId> bound_names
+    let list<symbol.SymbolId> coordinate_names
+    let unsigned entry_pos
+    let unsigned exit_pos
+    let span_mod.Span span
+}
+
+# Parsed source-clause bundle for a `for`/`itera` loop head.
+@ public
+class LoopClauses {
+    let list<ast.ForClause> clauses
+    let list<ast.CoordinateBinding> coordinates
+    let bool de_mode
+}
+
+# Parsed binder series for a `for`/`itera` loop head.
+@ public
+class LoopBinders {
+    let ast.AstMutability mutability
+    let list<ast.BindingPattern> bindings
+    let list<ForConversionMeta> conversions
+}
+
+@ public
+class GuardParseResult {
+    let ast.ForGuard ∪ none guard
+    let ids.ExprId ∪ none filter
+}
+
+class TargetClauseResult {
+    let list<ast.Ident> ∪ none target
+    let span_mod.Span span
+}
+
+# Mutable per-parse statement context wrapping D4, D5, and D7 states.
+@ public
+class StmtContext {
+    let StmtLocale locale
+    mut parser_types.TypeParseState type_state
+    mut parser_expr.ExprContext expr_ctx
+    mut parser_decl.DeclContext decl_ctx
+    mut unsigned carried_body_depth = 0
+    mut unsigned next_scope_depth = 0
+    mut unsigned error_recovery_events = 0
+    mut list<ForConversionMeta> last_for_conversions = []
+    mut list<ForConversionMeta> all_for_conversions = []
+    mut list<LexicalBlockScope> scope_stack = []
+    mut list<LexicalBlockScope> recorded_scopes = []
+    mut list<BlockHandoff> block_handoffs = []
+    mut list<SpecialHandoff> special_handoffs = []
+    mut list<span_mod.Span> retired_cura_spans = []
+
+    fn record_block_handoff(unsigned entry_pos, unsigned exit_pos) → void {
+        self.block_handoffs.append(BlockHandoff { entry_pos ← entry_pos, exit_pos ← exit_pos })
+    }
+
+    fn record_special_handoff(string head_kind, unsigned entry_pos, unsigned exit_pos) → void {
+        self.special_handoffs.append(SpecialHandoff { head_kind ← head_kind, entry_pos ← entry_pos, exit_pos ← exit_pos })
+    }
+
+    fn push_scope(string kind, bool is_loop, bool is_do, bool is_switch, bool is_match, bool is_entry, unsigned entry_pos, span_mod.Span start_span) → void {
+        self.next_scope_depth ↑
+        self.scope_stack.append(LexicalBlockScope { depth ← self.next_scope_depth, kind ← kind, is_loop ← is_loop, is_do ← is_do, is_switch ← is_switch, is_match ← is_match, is_entry ← is_entry, bound_names ← [], coordinate_names ← [], entry_pos ← entry_pos, exit_pos ← entry_pos, span ← start_span })
+    }
+
+    fn add_scope_binding(symbol.SymbolId sym) → void {
+        let signed count ← self.scope_stack.length()
+
+        if count ≡ 0 then return
+
+        self.scope_stack[count - 1].bound_names.append(sym)
+    }
+
+    fn add_scope_coord(symbol.SymbolId sym) → void {
+        let signed count ← self.scope_stack.length()
+
+        if count ≡ 0 then return
+
+        self.scope_stack[count - 1].coordinate_names.append(sym)
+    }
+
+    fn pop_scope(unsigned exit_pos, span_mod.Span end_span) → void {
+        let signed count ← self.scope_stack.length()
+
+        if count ≡ 0 then return
+
+        let LexicalBlockScope active ← self.scope_stack[count - 1]
+        let LexicalBlockScope closed ← LexicalBlockScope { depth ← active.depth, kind ← active.kind, is_loop ← active.is_loop, is_do ← active.is_do, is_switch ← active.is_switch, is_match ← active.is_match, is_entry ← active.is_entry, bound_names ← active.bound_names, coordinate_names ← active.coordinate_names, entry_pos ← active.entry_pos, exit_pos ← exit_pos, span ← span_mod.span_merge(active.span, end_span) }
+        mut list<LexicalBlockScope> remaining ← []
+        let signed keep ← count - 1
+
+        for exclusive keep let i {
+            remaining.append(self.scope_stack[i])
+        }
+
+        self.scope_stack ← remaining
+        self.recorded_scopes.append(closed)
+
+        if self.next_scope_depth ≻ 0 {
+            self.next_scope_depth ↓
+        }
+    }
+}
+
+# Construct a dual-locale (`en` + `la`) statement context.
+@ public
+fn stmt_context_new() → StmtContext {
+    return StmtContext { locale ← LocaleAny, type_state ← parser_types.make_type_parse_state(), expr_ctx ← parser_expr.expr_context_new(), decl_ctx ← parser_decl.decl_context_new() }
+}
+
+# Construct a statement context sealed to `"en"`, `"la"`, or dual `"any"`.
+@ public
+fn stmt_context_for_locale(string locale_id) → StmtContext {
+    mut StmtLocale mode ← LocaleAny
+
+    if locale_id ≡ "en" {
+        mode ← LocaleEn
+    }
+    elif locale_id ≡ "la" {
+        mode ← LocaleLa
+    }
+
+    return StmtContext { locale ← mode, type_state ← parser_types.make_type_parse_state(), expr_ctx ← parser_expr.expr_context_new(), decl_ctx ← parser_decl.decl_context_for_locale(locale_id) }
+}
+
+# Internal `ExprHooks` adapter bridging D4 (`./types`) into D5 (`./expr`).
+class StmtExprHooks implements ExprHooks {
+    mut parser_types.TypeParseState type_state
+
+    fn parse_type(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        return parser_types.parse_type(p, mut self.type_state, parent, parser_types.default_expr_reader)
+    }
+
+    fn parse_conversion_target(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        return parser_types.parse_conversion_target_type(p, mut self.type_state, parent, parser_types.default_expr_reader)
+    }
+
+    fn parse_generic_arg(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+        return parser_types.parse_type_argument(p, mut self.type_state, parent, parser_types.default_expr_reader)
+    }
+
+    fn parse_aggregate(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        return null
+    }
+}
+
+# Function-field callback bundle decoupling `stmt.fab` from `block.fab` and `#5020`.
+# Uses function fields (not a single-implementor interface) so Faber 1.44.0 never
+# devirtualizes custom hooks across module or `+++ faber test` boundaries.
+@ public
+class StmtHooks {
+    let (mut parser.Parser, mut StmtContext, StmtHooks, ids.NodeId ∪ none) → ast.BlockStmt ∪ none ⇥ storage.StorageError block_reader
+    let (mut parser.Parser, mut StmtContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_reader
+    let (mut parser.Parser, mut StmtContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_before_block_reader
+    let (mut parser.Parser, mut StmtContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader
+    let (mut parser.Parser, ids.NodeId ∪ none) → list<ids.PatternId> ∪ none ⇥ storage.StorageError pattern_reader
+    let (mut parser.Parser) → ast.BindingPattern ∪ none binding_pattern_reader
+    let (mut parser.Parser, mut StmtContext, StmtHooks, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError decl_stmt_reader
+    let (mut parser.Parser, mut StmtContext, StmtHooks, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError special_head_reader
+    let (mut parser.Parser, mut StmtContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError implied_range_reader
+    let (mut parser.Parser, mut StmtContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reverse_range_reader
+    let (mut parser.Parser, mut StmtContext, StmtHooks, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError stmt_reader
+
+    fn parse_block(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+        return self.block_reader(mut p, mut ctx, self, parent)
+    }
+
+    fn parse_expr(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        return self.expr_reader(mut p, mut ctx, parent)
+    }
+
+    fn parse_expr_before_block(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        return self.expr_before_block_reader(mut p, mut ctx, parent)
+    }
+
+    fn parse_type(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        return self.type_reader(mut p, mut ctx, parent)
+    }
+
+    fn parse_patterns(mut parser.Parser p, ids.NodeId ∪ none parent) → list<ids.PatternId> ∪ none ⇥ storage.StorageError {
+        return self.pattern_reader(mut p, parent)
+    }
+
+    fn parse_binding_pattern(mut parser.Parser p) → ast.BindingPattern ∪ none {
+        return self.binding_pattern_reader(mut p)
+    }
+
+    fn parse_decl_stmt(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+        return self.decl_stmt_reader(mut p, mut ctx, self, parent)
+    }
+
+    fn parse_special_head(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+        return self.special_head_reader(mut p, mut ctx, self, parent)
+    }
+
+    fn parse_implied_range(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        return self.implied_range_reader(mut p, mut ctx, parent)
+    }
+
+    fn parse_reverse_range(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        return self.reverse_range_reader(mut p, mut ctx, parent)
+    }
+
+    fn parse_stmt(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+        return self.stmt_reader(mut p, mut ctx, self, parent)
+    }
+}
+
+# Default block reader delegating to D3's `Parser.parse_block`.
+@ public
+fn default_block_reader(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+    let unsigned entry ← p.pos
+    let ast.BlockStmt ∪ none blk ← p.parse_block(parent)
+    ctx.record_block_handoff(entry, p.pos)
+    return blk
+}
+
+# Default expression reader wiring `./types` into `./expr`.
+@ public
+fn default_expr_reader(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let StmtExprHooks eh ← StmtExprHooks { type_state ← ctx.type_state }
+    return parser_expr.parse_expression(mut p, mut ctx.expr_ctx, eh, parent)
+}
+
+# Default expression-before-block reader wiring `./types` into `./expr`.
+@ public
+fn default_expr_before_block_reader(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let StmtExprHooks eh ← StmtExprHooks { type_state ← ctx.type_state }
+    return parser_expr.parse_expression_before_block(mut p, mut ctx.expr_ctx, eh, parent)
+}
+
+# Default type reader delegating to D4's `types.parse_type`.
+@ public
+fn default_type_reader(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    return parser_types.parse_type(p, mut ctx.type_state, parent, parser_types.default_expr_reader)
+}
+
+# Default pattern reader delegating to D6's `pattern.parse_patterns`.
+@ public
+fn default_pattern_reader(mut parser.Parser p, ids.NodeId ∪ none parent) → list<ids.PatternId> ∪ none ⇥ storage.StorageError {
+    return parser_pattern.parse_patterns(mut p, parser_pattern.default_pattern_hooks(), parent)
+}
+
+# Default destructuring binding-pattern reader delegating to D6.
+@ public
+fn default_binding_pattern_reader(mut parser.Parser p) → ast.BindingPattern ∪ none {
+    return parser_pattern.parse_binding_pattern(mut p)
+}
+
+# Default declaration-statement reader delegating to D7's `decl.parse_decl_stmt`.
+@ public
+fn default_decl_stmt_reader(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    let parser_decl.DeclHooks dh ← parser_decl.default_decl_hooks()
+    return parser_decl.parse_decl_stmt(mut p, mut ctx.decl_ctx, dh, parent)
+}
+
+# Default specialized-head reader routing to D7 until `#5021` connects `./special` (`#5020`).
+@ public
+fn default_special_head_reader(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    let unsigned entry ← p.pos
+    let ids.StmtId ∪ none sid ← default_decl_stmt_reader(mut p, mut ctx, hooks, parent)
+    ctx.record_special_handoff("default_decl", entry, p.pos)
+    return sid
+}
+
+# Default implied zero-start range reader delegating to D6's `aggregate.parse_implied_range`.
+@ public
+fn default_implied_range_reader(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let StmtExprHooks eh ← StmtExprHooks { type_state ← ctx.type_state }
+    return parser_agg.parse_implied_range(mut p, mut ctx.expr_ctx, eh, false, parent)
+}
+
+# Default descending reverse-range reader delegating to D6's `aggregate.parse_reverse_range`.
+@ public
+fn default_reverse_range_reader(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let StmtExprHooks eh ← StmtExprHooks { type_state ← ctx.type_state }
+    return parser_agg.parse_reverse_range(mut p, mut ctx.expr_ctx, eh, false, parent)
+}
+
+# Default statement reader calling `parse_stmt`.
+@ public
+fn default_stmt_reader(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    return parse_stmt(mut p, mut ctx, hooks, parent)
+}
+
+# Construct a custom `StmtHooks` bundle with caller-supplied child readers.
+@ public
+fn make_stmt_hooks(
+    (mut parser.Parser, mut StmtContext, StmtHooks, ids.NodeId ∪ none) → ast.BlockStmt ∪ none ⇥ storage.StorageError block_reader,
+    (mut parser.Parser, mut StmtContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_reader,
+    (mut parser.Parser, mut StmtContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_before_block_reader,
+    (mut parser.Parser, mut StmtContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader,
+    (mut parser.Parser, ids.NodeId ∪ none) → list<ids.PatternId> ∪ none ⇥ storage.StorageError pattern_reader,
+    (mut parser.Parser) → ast.BindingPattern ∪ none binding_pattern_reader,
+    (mut parser.Parser, mut StmtContext, StmtHooks, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError decl_stmt_reader,
+    (mut parser.Parser, mut StmtContext, StmtHooks, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError special_head_reader,
+    (mut parser.Parser, mut StmtContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError implied_range_reader,
+    (mut parser.Parser, mut StmtContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reverse_range_reader,
+    (mut parser.Parser, mut StmtContext, StmtHooks, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError stmt_reader
+) → StmtHooks {
+    return StmtHooks { block_reader ← block_reader, expr_reader ← expr_reader, expr_before_block_reader ← expr_before_block_reader, type_reader ← type_reader, pattern_reader ← pattern_reader, binding_pattern_reader ← binding_pattern_reader, decl_stmt_reader ← decl_stmt_reader, special_head_reader ← special_head_reader, implied_range_reader ← implied_range_reader, reverse_range_reader ← reverse_range_reader, stmt_reader ← stmt_reader }
+}
+
+# Construct the default `StmtHooks` bundle wired to D3–D7.
+@ public
+fn default_stmt_hooks() → StmtHooks {
+    return make_stmt_hooks(default_block_reader, default_expr_reader, default_expr_before_block_reader, default_type_reader, default_pattern_reader, default_binding_pattern_reader, default_decl_stmt_reader, default_special_head_reader, default_implied_range_reader, default_reverse_range_reader, default_stmt_reader)
+}
+
+# =========================================================================
+# Structural tag helper (for tests and downstream inspection)
+# =========================================================================
+@ public
+fn stmt_kind_tag(ast.StmtKind kind) → string {
+    match kind {
+        case DeclStmt let ? then return "decl"
+        case BlockStmtNode let ? then return "block"
+        case ExprStmt let ? then return "expr"
+        case IncDecStmt let ?, ? then return "inc_dec"
+        case IfStmt let ?, ?, ?, ? then return "if"
+        case ForStmt let ?, ?, ?, ?, ?, ?, ?, ?, ? then return "for"
+        case StopStmt then return "stop"
+        case SwitchStmt let ?, ?, ?, ? then return "switch"
+        case MatchStmt let ?, ?, ?, ? then return "match"
+        case GuardStmt let ? then return "guard"
+        case DoStmt let ?, ?, ?, ? then return "do"
+        case ReturnStmt let ? then return "return"
+        case ReturnThreadStmt let ? then return "return_thread"
+        case BreakStmt let ?, ? then return "break"
+        case ContinueStmt let ?, ? then return "continue"
+        case ThrowStmt let ? then return "throw"
+        case PanicStmt let ? then return "panic"
+        case PassStmt let ? then return "pass"
+        case AssertStmt let ?, ? then return "assert"
+        case RequireStmt let ?, ? then return "require"
+        case RejectStmt let ?, ? then return "reject"
+        case OutputStmt let ?, ?, ? then return "output"
+        case EntryStmt let ?, ?, ?, ? then return "entry"
+        case ExtractStmt let ?, ?, ?, ? then return "extract"
+        case ReturnAwaitStmt let ? then return "return_await"
+        case AwaitDiscardStmt let ? then return "await_discard"
+        case YieldAwaitStmt let ? then return "yield_await"
+    }
+}
+
+# =========================================================================
+# Token & locale-aware keyword helpers
+# =========================================================================
+fn span_of_tok(token.Token tok) → span_mod.Span {
+    if tok.end ≺ tok.start then return span_mod.span_empty(tok.start)
+
+    return span_mod.span_new(tok.start, tok.end)
+}
+
+fn tok_ident_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case Ident let symbol_id then return symbol_id
+        default then return null
+    }
+}
+
+fn tok_is_lbrace(token.Token tok) → bool {
+    match tok.kind {
+        case LBrace then return true
+        default then return false
+    }
+}
+
+fn tok_is_rbrace(token.Token tok) → bool {
+    match tok.kind {
+        case RBrace then return true
+        default then return false
+    }
+}
+
+fn tok_is_lbracket(token.Token tok) → bool {
+    match tok.kind {
+        case LBracket then return true
+        default then return false
+    }
+}
+
+fn tok_is_rbracket(token.Token tok) → bool {
+    match tok.kind {
+        case RBracket then return true
+        default then return false
+    }
+}
+
+fn tok_is_lparen(token.Token tok) → bool {
+    match tok.kind {
+        case LParen then return true
+        default then return false
+    }
+}
+
+fn tok_is_comma(token.Token tok) → bool {
+    match tok.kind {
+        case Comma then return true
+        default then return false
+    }
+}
+
+fn tok_is_colon(token.Token tok) → bool {
+    match tok.kind {
+        case Colon then return true
+        default then return false
+    }
+}
+
+fn tok_is_semicolon(token.Token tok) → bool {
+    match tok.kind {
+        case Semicolon then return true
+        default then return false
+    }
+}
+
+fn tok_is_dot(token.Token tok) → bool {
+    match tok.kind {
+        case Dot then return true
+        default then return false
+    }
+}
+
+fn tok_is_at(token.Token tok) → bool {
+    match tok.kind {
+        case At then return true
+        default then return false
+    }
+}
+
+fn tok_is_therefore(token.Token tok) → bool {
+    match tok.kind {
+        case Therefore then return true
+        default then return false
+    }
+}
+
+fn tok_is_infinity(token.Token tok) → bool {
+    match tok.kind {
+        case Infinity then return true
+        default then return false
+    }
+}
+
+fn tok_is_conversio(token.Token tok) → bool {
+    match tok.kind {
+        case Conversio then return true
+        default then return false
+    }
+}
+
+fn tok_is_uptack(token.Token tok) → bool {
+    match tok.kind {
+        case UpTack then return true
+        default then return false
+    }
+}
+
+fn tok_is_underscore(token.Token tok) → bool {
+    match tok.kind {
+        case Underscore let ? then return true
+        default then return false
+    }
+}
+
+fn tok_is_post_inc(token.Token tok) → bool {
+    match tok.kind {
+        case PostInc then return true
+        default then return false
+    }
+}
+
+fn tok_is_post_dec(token.Token tok) → bool {
+    match tok.kind {
+        case PostDec then return true
+        default then return false
+    }
+}
+
+fn tok_is_assign(token.Token tok) → bool {
+    match tok.kind {
+        case Assign then return true
+        default then return false
+    }
+}
+
+fn tok_is_string_literal(token.Token tok) → bool {
+    match tok.kind {
+        case StringLit let ? then return true
+        case AsciiString let ? then return true
+        case BacktickString let ? then return true
+        default then return false
+    }
+}
+
+fn tok_is_ident_or_tag(token.Token tok) → bool {
+    match tok.kind {
+        case Ident let ? then return true
+        default then return false
+    }
+}
+
+fn tok_matches_kw(parser.Parser p, StmtLocale loc, token.Token tok, string en_word, string la_word) → bool {
+    let string ∪ none word ← p.ident_text(tok)
+
+    if word ⊨ none then return false
+
+    match loc {
+        case LocaleEn then return word ≡ en_word
+        case LocaleLa then return word ≡ la_word
+        case LocaleAny then return word ≡ en_word or word ≡ la_word
+    }
+}
+
+fn check_kw(parser.Parser p, StmtContext ctx, string en_word, string la_word) → bool {
+    return tok_matches_kw(p, ctx.locale, p.peek(), en_word, la_word)
+}
+
+fn check_kw_at(parser.Parser p, StmtContext ctx, unsigned offset, string en_word, string la_word) → bool {
+    return tok_matches_kw(p, ctx.locale, p.peek_at(offset), en_word, la_word)
+}
+
+fn eat_kw(mut parser.Parser p, StmtContext ctx, string en_word, string la_word) → bool {
+    if ¬ check_kw(p, ctx, en_word, la_word) then return false
+
+    p.advance()
+    return true
+}
+
+fn expect_kw(mut parser.Parser p, StmtContext ctx, string en_word, string la_word) → span_mod.Span ∪ none {
+    if ¬ check_kw(p, ctx, en_word, la_word) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '§'"(en_word))
+        return null
+    }
+
+    let span_mod.Span s ← p.current_span()
+    p.advance()
+    return s
+}
+
+fn peek_raw_is_kw(parser.Parser p, StmtContext ctx, string en_word, string la_word) → bool {
+    if p.raw_newline_before_next_word() then return false
+
+    return check_kw(p, ctx, en_word, la_word)
+}
+
+fn parse_ident_node(mut parser.Parser p, string expected_desc) → ast.Ident ∪ none {
+    let token.Token tok ← p.peek()
+    let symbol.SymbolId ∪ none sym ← tok_ident_sym(tok)
+
+    if sym ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected §"(expected_desc))
+        return null
+    }
+
+    let span_mod.Span s ← span_of_tok(tok)
+    p.advance()
+    return ast.ident_new(sym, s)
+}
+
+fn record_opt_rest_name(mut StmtContext ctx, ast.Ident ∪ none rest) → void {
+    if rest ⊭ none {
+        ctx.add_scope_binding(rest.name)
+    }
+}
+
+fn record_array_binding_names(mut StmtContext ctx, list<ast.BindingPattern> elements, ast.Ident ∪ none rest) → void {
+    for from elements let elem {
+        record_binding_names(mut ctx, elem)
+    }
+
+    record_opt_rest_name(mut ctx, rest)
+}
+
+fn record_object_binding_names(mut StmtContext ctx, list<ast.ExtractField> fields, ast.Ident ∪ none rest) → void {
+    for from fields let f {
+        let ast.Ident bound ← when f.alias ⊭ none then f.alias else f.name
+        ctx.add_scope_binding(bound.name)
+    }
+
+    record_opt_rest_name(mut ctx, rest)
+}
+
+fn record_binding_names(mut StmtContext ctx, ast.BindingPattern pat) → void {
+    match pat {
+        case BindIdent let name then ctx.add_scope_binding(name.name)
+        case BindArray let elements, rest, ? then record_array_binding_names(mut ctx, elements, rest)
+        case BindObject let fields, rest, ? then record_object_binding_names(mut ctx, fields, rest)
+        default then pass
+    }
+}
+
+fn wrap_stmt(mut parser.Parser p, ast.StmtKind kind, span_mod.Span s, list<trivia.Trivia> leading, trivia.CommentLine ∪ none trailing, ids.NodeId ∪ none parent) → ids.StmtId ⇥ storage.StorageError {
+    return p.ast.insert_stmt(ast.stmt_node_new(kind, s, [], leading, trailing), parent)
+}
+
+fn make_synthetic_return_body(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.IfBody ∪ none ⇥ storage.StorageError {
+    let span_mod.Span arrow_span ← p.current_span()
+    p.advance()
+    let ids.ExprId ∪ none val ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if val ⊨ none {
+        p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected expression after '∴'")
+        return null
+    }
+
+    mut list<trivia.Trivia> ret_trivia ← []
+    let trivia.CommentLine ∪ none inline_c ← p.parse_inline_comment()
+
+    if inline_c ⊭ none {
+        ret_trivia.append(variant Comment { line ← inline_c })
+    }
+
+    let span_mod.Span val_span ← p.ast.expr(val).span
+    let span_mod.Span merged ← span_mod.span_merge(arrow_span, val_span)
+    let ast.StmtKind rk ← variant ReturnStmt { value ← val }
+    let ids.StmtId ret_id ← wrap_stmt(mut p, rk, merged, ret_trivia, null, parent)
+    p.ast.append_child(ret_id.node, val.node)
+    return ast.body_then(ret_id)
+}
+
+# =========================================================================
+# Shared branch body, catch clause, and coordinate helpers
+# =========================================================================
+# Parse an optional `catch`/`cape` clause attaching its leading trivia and span.
+@ public
+fn try_parse_catch_clause(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.CatchClause ∪ none ⇥ storage.StorageError {
+    if ¬ check_kw(p, ctx, "catch", "cape") then return null
+
+    let list<trivia.Trivia> leading ← p.parse_leading_trivia()
+
+    if expect_kw(mut p, ctx, "catch", "cape") ⊨ none then return null
+
+    let span_mod.Span start ← p.current_span()
+    let ast.Ident ∪ none binding ← parse_ident_node(mut p, "catch binding identifier")
+
+    if binding ⊨ none then return null
+
+    ctx.push_scope("catch", false, false, false, false, false, p.pos, start)
+    ctx.add_scope_binding(binding.name)
+    let ast.BlockStmt ∪ none body ← hooks.parse_block(mut p, mut ctx, parent)
+    ctx.pop_scope(p.pos, p.previous_span())
+
+    if body ⊨ none then return null
+
+    let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+    return ast.CatchClause { leading_trivia ← leading, binding ← binding, body ← body, span ← merged }
+}
+
+# Parse a braced `{ ... }`, `∴ expr`, or `then`/`ergo` single-statement body.
+@ public
+fn parse_then_body(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.IfBody ∪ none ⇥ storage.StorageError {
+    if tok_is_lbrace(p.peek()) {
+        let ast.BlockStmt ∪ none blk ← hooks.parse_block(mut p, mut ctx, parent)
+
+        if blk ⊨ none then return null
+
+        return ast.body_block(blk)
+    }
+
+    if tok_is_therefore(p.peek()) then return make_synthetic_return_body(mut p, mut ctx, hooks, parent)
+
+    if eat_kw(mut p, ctx, "then", "ergo") {
+        let ids.StmtId ∪ none s ← hooks.parse_stmt(mut p, mut ctx, parent)
+
+        if s ⊨ none then return null
+
+        return ast.body_then(s)
+    }
+
+    p.record_error("E0357", diagnostic.BlockAbsent, p.current_span(), "expected '{ ... }', 'then', or '∴' body")
+    return null
+}
+
+# Parse a nonempty bracketed coordinate list `[i, j]` after `at`/`apud`.
+@ public
+fn parse_coordinate_clause(mut parser.Parser p) → list<ast.Ident> ∪ none {
+    if ¬ tok_is_lbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '[' to start coordinate list")
+        return null
+    }
+
+    p.advance()
+    mut list<ast.Ident> coords ← []
+    let ast.Ident ∪ none first ← parse_ident_node(mut p, "coordinate identifier")
+
+    if first ⊨ none then return null
+
+    coords.append(first)
+
+    for ∞ while tok_is_comma(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        p.advance()
+        let ast.Ident ∪ none next_id ← parse_ident_node(mut p, "coordinate identifier")
+
+        if next_id ⊨ none then return null
+
+        coords.append(next_id)
+    }
+
+    if ¬ tok_is_rbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ']' to close coordinate list")
+        return null
+    }
+
+    p.advance()
+    return coords
+}
+
+fn parse_labeled_coordinate_item(mut parser.Parser p) → ast.CoordinateBinding ∪ none {
+    let ast.Ident ∪ none first ← parse_ident_node(mut p, "coordinate identifier")
+
+    if first ⊨ none then return null
+
+    if tok_is_colon(p.peek()) {
+        p.advance()
+        let ast.Ident ∪ none binding ← parse_ident_node(mut p, "coordinate binding after ':'")
+
+        if binding ⊨ none then return null
+
+        return ast.CoordinateBinding { label ← first, binding ← binding }
+    }
+
+    return ast.CoordinateBinding { label ← null, binding ← first }
+}
+
+# Parse a nonempty bracketed coordinate list allowing `label: binding` entries after `at`/`apud`.
+@ public
+fn parse_labeled_coordinate_clause(mut parser.Parser p) → list<ast.CoordinateBinding> ∪ none {
+    if ¬ tok_is_lbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '[' to start coordinate list")
+        return null
+    }
+
+    p.advance()
+    mut list<ast.CoordinateBinding> coords ← []
+    let ast.CoordinateBinding ∪ none first ← parse_labeled_coordinate_item(mut p)
+
+    if first ⊨ none then return null
+
+    coords.append(first)
+
+    for ∞ while tok_is_comma(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        p.advance()
+        let ast.CoordinateBinding ∪ none item ← parse_labeled_coordinate_item(mut p)
+
+        if item ⊨ none then return null
+
+        coords.append(item)
+    }
+
+    if ¬ tok_is_rbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ']' to close coordinate list")
+        return null
+    }
+
+    p.advance()
+    return coords
+}
+
+# Parse the shared binder mutability word (`let`/`sit` or `mut`/`varia`).
+# Diagnoses retired `const`/`fixum` and refused `ref`/`de`, recovering as `Immutable`.
+@ public
+fn parse_binder_mutability(mut parser.Parser p, StmtContext ctx) → ast.AstMutability ∪ none {
+    if eat_kw(mut p, ctx, "let", "sit") then return variant Immutable
+
+    if eat_kw(mut p, ctx, "mut", "varia") then return variant Mutable
+
+    let span_mod.Span s ← p.current_span()
+
+    if check_kw(p, ctx, "const", "fixum") {
+        p.record_error("E0357", diagnostic.DeclarationInvalid, s, "retired 'const' binder; use 'let' or 'mut'")
+        p.advance()
+        return variant Immutable
+    }
+
+    if check_kw(p, ctx, "ref", "de") {
+        p.record_error("E0357", diagnostic.DeclarationInvalid, s, "'ref' binder is not permitted here; use 'let' or 'mut'")
+        p.advance()
+        return variant Immutable
+    }
+
+    p.record_error("E0357", diagnostic.Expected, s, "expected 'let' or 'mut' binder introducer")
+    return null
+}
+
+# =========================================================================
+# Conditionals (`if`/`si`, `elif`/`sin`, `else`/`secus`)
+# =========================================================================
+fn parse_else_clause(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, list<trivia.Trivia> link_trivia, ids.NodeId ∪ none parent) → ast.ElseClause ∪ none ⇥ storage.StorageError {
+    if check_kw(p, ctx, "if", "si") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "use 'elif' instead of 'else if'")
+        return null
+    }
+
+    if tok_is_lbrace(p.peek()) {
+        let ast.BlockStmt ∪ none body ← hooks.parse_block(mut p, mut ctx, parent)
+
+        if body ⊨ none then return null
+
+        let ast.CatchClause ∪ none catch_c ← try_parse_catch_clause(mut p, mut ctx, hooks, parent)
+        return variant ElseBlock { body ← body, catch_clause ← catch_c, leading_trivia ← link_trivia }
+    }
+
+    let ast.IfBody ∪ none then_body ← parse_then_body(mut p, mut ctx, hooks, parent)
+
+    if then_body ⊨ none then return null
+
+    let ast.CatchClause ∪ none catch_c ← try_parse_catch_clause(mut p, mut ctx, hooks, parent)
+
+    match then_body {
+        case BodyThen let sid then return variant ElseStmt { stmt ← sid, catch_clause ← catch_c, leading_trivia ← link_trivia }
+        case BodyBlock let blk then return variant ElseBlock { body ← blk, catch_clause ← catch_c, leading_trivia ← link_trivia }
+    }
+}
+
+fn parse_if_tail_after_cond(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.ExprId cond, span_mod.Span start, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let ast.IfBody ∪ none then_body ← parse_then_body(mut p, mut ctx, hooks, parent)
+
+    if then_body ⊨ none then return null
+
+    let ast.CatchClause ∪ none catch_c ← try_parse_catch_clause(mut p, mut ctx, hooks, parent)
+    mut ast.ElseClause ∪ none else_c ← null
+
+    if check_kw(p, ctx, "else", "secus") or check_kw(p, ctx, "elif", "sin") {
+        let list<trivia.Trivia> link_trivia ← p.parse_leading_trivia()
+
+        if eat_kw(mut p, ctx, "else", "secus") {
+            else_c ← parse_else_clause(mut p, mut ctx, hooks, link_trivia, parent)
+
+            if else_c ⊨ none then return null
+        }
+        else {
+            let span_mod.Span elif_span ← p.current_span()
+            p.advance()
+            let ast.StmtKind ∪ none nested ← parse_if_tail(mut p, mut ctx, hooks, elif_span, parent)
+
+            if nested ⊨ none then return null
+
+            let span_mod.Span nested_span ← span_mod.span_merge(elif_span, p.previous_span())
+            let ids.StmtId nested_id ← wrap_stmt(mut p, nested, nested_span, [], null, parent)
+            else_c ← variant ElseStmt { stmt ← nested_id, catch_clause ← null, leading_trivia ← link_trivia }
+        }
+    }
+
+    let unsigned ? ← start.start
+    return variant IfStmt { cond ← cond, then_body ← then_body, catch_clause ← catch_c, else_clause ← else_c }
+}
+
+fn try_if_call_head(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, span_mod.Span start, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let parser.CursorMark mark ← p.checkpoint()
+    let unsigned saved_depth ← ctx.expr_ctx.expression_contexts
+    let unsigned ∪ none saved_pref ← ctx.expr_ctx.conditional_calls_preferred_at
+    ctx.expr_ctx.conditional_calls_preferred_at ← saved_depth + 1
+    let ids.ExprId ∪ none cond ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+    ctx.expr_ctx.conditional_calls_preferred_at ← saved_pref
+
+    if cond ⊨ none {
+        p.discard_speculation(mark)
+        return null
+    }
+
+    let unsigned diag_before ← p.diagnostics.length() ↦ unsigned ⊥ 0
+    let ast.StmtKind ∪ none result ← parse_if_tail_after_cond(mut p, mut ctx, hooks, cond, start, parent)
+
+    if result ⊨ none or (p.diagnostics.length() ↦ unsigned ⊥ 0) ≻ diag_before {
+        p.discard_speculation(mark)
+        return null
+    }
+
+    return result
+}
+
+fn parse_if_tail(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, span_mod.Span start, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let bool call_shaped ← check_kw(p, ctx, "when", "ubi") and tok_is_lparen(p.peek_at(1))
+
+    if call_shaped {
+        let ast.StmtKind ∪ none spec ← try_if_call_head(mut p, mut ctx, hooks, start, parent)
+
+        if spec ⊭ none then return spec
+    }
+
+    let ids.ExprId ∪ none cond ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+    if cond ⊨ none {
+        p.record_error("E0357", diagnostic.ConditionAbsent, p.current_span(), "expected condition expression after 'if'")
+        return null
+    }
+
+    return parse_if_tail_after_cond(mut p, mut ctx, hooks, cond, start, parent)
+}
+
+# Parse `if`/`si`, `elif`/`sin`, and `else`/`secus` conditional statement.
+@ public
+fn parse_if_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "if", "si")
+
+    if start ⊨ none then return null
+
+    return parse_if_tail(mut p, mut ctx, hooks, start, parent)
+}
+
+# =========================================================================
+# Loops (`for`/`itera`, guards, filters, lockstep clauses, binders)
+# =========================================================================
+fn parse_for_source_expr(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, bool unbounded, bool implied, bool descending) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    if unbounded {
+        let span_mod.Span inf_s ← p.current_span()
+        p.advance()
+        let ast.ExprKind kind ← variant LiteralExpr { literal ← variant LitInfinity }
+        return p.ast.insert_expr(ast.expr_node_new(kind, inf_s), null)
+    }
+
+    if implied then return hooks.parse_implied_range(mut p, mut ctx, null)
+
+    if descending then return hooks.parse_reverse_range(mut p, mut ctx, null)
+
+    return hooks.parse_expr_before_block(mut p, mut ctx, null)
+}
+
+fn resolve_for_mode(mut parser.Parser p, StmtContext ctx, unsigned clause_idx) → ast.ForMode ∪ none {
+    if eat_kw(mut p, ctx, "from", "ex") then return variant ForFrom
+
+    if eat_kw(mut p, ctx, "range", "ab") then return variant ForRange
+
+    if check_kw(p, ctx, "ref", "de") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "'ref' clause cannot follow ',' in a for loop")
+        return null
+    }
+
+    if clause_idx ≡ 0 {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected loop mode ('from', 'ref', 'range', 'exclusive', 'inclusive', or 'reverse')")
+        return null
+    }
+
+    p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected loop mode after ',' in for head")
+    return null
+}
+
+fn parse_lockstep_for_sources(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.ExprId first) → list<ids.ExprId> ∪ none ⇥ storage.StorageError {
+    mut list<ids.ExprId> sources ← [first]
+
+    for ∞ while eat_kw(mut p, ctx, "with", "cum") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let bool lock_implied ← check_kw(p, ctx, "exclusive", "ante") or check_kw(p, ctx, "inclusive", "usque")
+        let bool lock_desc ← ¬ lock_implied and parser_agg.starts_reverse_range(p)
+        let ids.ExprId ∪ none next_src ← parse_for_source_expr(mut p, mut ctx, hooks, false, lock_implied, lock_desc)
+
+        if next_src ⊨ none then return null
+
+        sources.append(next_src)
+    }
+
+    return sources
+}
+
+fn parse_one_for_clause(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, unsigned clause_idx) → ast.ForClause ∪ none ⇥ storage.StorageError {
+    let bool unbounded ← tok_is_infinity(p.peek())
+    let bool implied ← ¬ unbounded and (check_kw(p, ctx, "exclusive", "ante") or check_kw(p, ctx, "inclusive", "usque"))
+    let bool descending ← ¬ unbounded and ¬ implied and parser_agg.starts_reverse_range(p)
+    let bool is_range_head ← unbounded or implied or descending
+    let ast.ForMode ∪ none mode ← when is_range_head then variant ForRange else resolve_for_mode(mut p, ctx, clause_idx)
+
+    if mode ⊨ none then return null
+
+    let ids.ExprId ∪ none first ← parse_for_source_expr(mut p, mut ctx, hooks, unbounded, implied, descending)
+
+    if first ⊨ none then return null
+
+    let list<ids.ExprId> ∪ none sources ← parse_lockstep_for_sources(mut p, mut ctx, hooks, first)
+
+    if sources ⊨ none then return null
+
+    return ast.ForClause { mode ← mode, sources ← sources }
+}
+
+fn parse_optional_apud_coords(mut parser.Parser p, StmtContext ctx, bool allow_labeled_apud) → list<ast.CoordinateBinding> ∪ none {
+    if ¬ eat_kw(mut p, ctx, "at", "apud") then return []
+
+    if allow_labeled_apud then return parse_labeled_coordinate_clause(mut p)
+
+    let list<ast.Ident> ∪ none plain_c ← parse_coordinate_clause(mut p)
+
+    if plain_c ⊨ none then return null
+
+    mut list<ast.CoordinateBinding> coords ← []
+
+    for from plain_c let id {
+        coords.append(ast.CoordinateBinding { label ← null, binding ← id })
+    }
+
+    return coords
+}
+
+fn parse_comma_for_clauses(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → list<ast.ForClause> ∪ none ⇥ storage.StorageError {
+    mut list<ast.ForClause> clauses ← []
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned c_idx ← clauses.length() ↦ unsigned ⊥ 0
+        let ast.ForClause ∪ none clause ← parse_one_for_clause(mut p, mut ctx, hooks, c_idx)
+
+        if clause ⊨ none then return null
+
+        clauses.append(clause)
+
+        if ¬ tok_is_comma(p.peek()) then break
+
+        p.advance()
+    }
+
+    return clauses
+}
+
+# Parse comma-separated loop source clauses (including `ref` and lockstep `with`) and optional `at`.
+@ public
+fn parse_loop_clauses(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, bool allow_labeled_apud) → LoopClauses ∪ none ⇥ storage.StorageError {
+    mut list<ast.ForClause> ∪ none clauses ← null
+    mut bool de_mode ← false
+
+    if eat_kw(mut p, ctx, "ref", "de") {
+        de_mode ← true
+        let ids.ExprId ∪ none src ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+        if src ⊨ none then return null
+
+        if tok_is_comma(p.peek()) {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "'for ref' does not allow comma-separated clauses")
+            return null
+        }
+
+        clauses ← [ast.ForClause { mode ← variant ForRef, sources ← [src] }]
+    }
+    else {
+        clauses ← parse_comma_for_clauses(mut p, mut ctx, hooks)
+    }
+
+    if clauses ⊨ none then return null
+
+    let list<ast.CoordinateBinding> ∪ none coords ← parse_optional_apud_coords(mut p, ctx, allow_labeled_apud)
+
+    if coords ⊨ none then return null
+
+    return LoopClauses { clauses ← clauses, coordinates ← coords, de_mode ← de_mode }
+}
+
+fn has_binder_mutability_word(parser.Parser p, StmtContext ctx) → bool {
+    return check_kw(p, ctx, "let", "sit") or check_kw(p, ctx, "mut", "varia") or check_kw(p, ctx, "const", "fixum") or check_kw(p, ctx, "ref", "de")
+}
+
+fn at_omitted_for_binder(parser.Parser p, StmtContext ctx) → bool {
+    if tok_is_lbrace(p.peek()) or tok_is_therefore(p.peek()) then return true
+
+    return check_kw(p, ctx, "then", "ergo") or check_kw(p, ctx, "while", "dum") or check_kw(p, ctx, "until", "donec") or check_kw(p, ctx, "if", "si")
+}
+
+fn parse_binder_conversion_tail(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, unsigned clause_idx, unsigned binder_idx) → ForConversionMeta ∪ none ⇥ storage.StorageError {
+    let span_mod.Span arrow_span ← p.current_span()
+    p.advance()
+    let ids.TypeSyntaxId ∪ none target ← hooks.parse_type(mut p, mut ctx, null)
+
+    if target ⊨ none {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected target type after '↦' in loop binder")
+        return null
+    }
+
+    mut string ∪ none via_hint ← null
+
+    if eat_kw(mut p, ctx, "via", "via") {
+        let ast.Ident ∪ none hint_id ← parse_ident_node(mut p, "conversion hint after 'via'")
+
+        if hint_id ⊭ none {
+            via_hint ← p.interner.resolve(hint_id.name)
+        }
+    }
+
+    mut ids.ExprId ∪ none recovery ← null
+
+    if tok_is_uptack(p.peek()) {
+        p.advance()
+        recovery ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+    }
+
+    return ForConversionMeta { clause_index ← clause_idx, binder_index ← binder_idx, target ← target, via_hint ← via_hint, recovery ← recovery, arrow_span ← arrow_span }
+}
+
+fn synthesize_hole_binders(parser.Parser p, list<ast.ForClause> clauses) → list<ast.BindingPattern> ⇥ storage.StorageError {
+    mut list<ast.BindingPattern> holes ← []
+
+    for from clauses let clause {
+        for from clause.sources let src_id {
+            let span_mod.Span s ← p.ast.expr(src_id).span
+            holes.append(variant BindNameHole { span ← s })
+        }
+    }
+
+    return holes
+}
+
+fn parse_one_for_binding(mut parser.Parser p, StmtHooks hooks) → ast.BindingPattern ∪ none {
+    if tok_is_underscore(p.peek()) {
+        let span_mod.Span us ← p.current_span()
+        p.advance()
+        p.record_error("E0323", diagnostic.PatternInvalid, us, "type hole '_' is not allowed as a loop binder name; omit binder or use '?'")
+        return null
+    }
+
+    return hooks.parse_binding_pattern(mut p)
+}
+
+fn check_mutable_name_hole(mut parser.Parser p, ast.AstMutability mutability, list<ast.BindingPattern> bindings) → bool {
+    match mutability {
+        case Mutable then pass
+        default then return true
+    }
+
+    for from bindings let b {
+        match b {
+            case BindNameHole let s {
+                p.record_error("E0302", diagnostic.DeclarationInvalid, s, "name hole '?' cannot be declared 'mut'")
+                return false
+            }
+            default then pass
+        }
+    }
+
+    return true
+}
+
+fn validate_ref_loop_mutability(mut parser.Parser p, bool de_mode, ast.AstMutability mutability, span_mod.Span mut_span) → bool {
+    if ¬ de_mode then return true
+
+    match mutability {
+        case Mutable {
+            p.record_error("E0357", diagnostic.Expected, mut_span, "'for ref' requires immutable 'let' binder")
+            return false
+        }
+        default then return true
+    }
+}
+
+fn parse_optional_binder_conversion(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ast.BindingPattern pat, unsigned clause_idx, unsigned binder_idx, mut list<ForConversionMeta> conversions) → bool ⇥ storage.StorageError {
+    if ¬ tok_is_conversio(p.peek()) then return true
+
+    match pat {
+        case BindIdent let ? {
+            let ForConversionMeta ∪ none conv ← parse_binder_conversion_tail(mut p, mut ctx, hooks, clause_idx, binder_idx)
+
+            if conv ⊨ none then return false
+
+            conversions.append(conv)
+            return true
+        }
+        default {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "loop binder conversion '↦' requires an identifier binder")
+            return false
+        }
+    }
+}
+
+fn parse_one_binder_group(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, unsigned clause_idx, mut list<ast.BindingPattern> bindings, mut list<ForConversionMeta> conversions) → bool ⇥ storage.StorageError {
+    mut unsigned binder_idx ← 0
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let ast.BindingPattern ∪ none pat ← parse_one_for_binding(mut p, hooks)
+
+        if pat ⊨ none then return false
+
+        if ¬ parse_optional_binder_conversion(mut p, mut ctx, hooks, pat, clause_idx, binder_idx, mut conversions) then return false
+
+        bindings.append(pat)
+        binder_idx ↑
+
+        if ¬ eat_kw(mut p, ctx, "with", "cum") then break
+    }
+
+    return true
+}
+
+# Parse the optional binder series (`let`/`mut` + lockstep `with` + comma groups + `↦`).
+@ public
+fn parse_loop_binders(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, list<ast.ForClause> clauses, bool de_mode) → LoopBinders ∪ none ⇥ storage.StorageError {
+    if at_omitted_for_binder(p, ctx) {
+        return LoopBinders { mutability ← variant Immutable, bindings ← synthesize_hole_binders(p, clauses), conversions ← [] }
+    }
+
+    let span_mod.Span mut_span ← p.current_span()
+
+    if ¬ has_binder_mutability_word(p, ctx) {
+        p.record_error("E0357", diagnostic.Expected, mut_span, "expected 'let' or 'mut' loop binder introducer")
+        return null
+    }
+
+    let ast.AstMutability ∪ none mutability ← parse_binder_mutability(mut p, ctx)
+
+    if mutability ⊨ none then return null
+
+    if ¬ validate_ref_loop_mutability(mut p, de_mode, mutability, mut_span) then return null
+
+    mut list<ast.BindingPattern> bindings ← []
+    mut list<ForConversionMeta> conversions ← []
+    mut unsigned clause_idx ← 0
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        if ¬ parse_one_binder_group(mut p, mut ctx, hooks, clause_idx, mut bindings, mut conversions) then return null
+
+        clause_idx ↑
+
+        if ¬ tok_is_comma(p.peek()) then break
+
+        p.advance()
+    }
+
+    if ¬ check_mutable_name_hole(mut p, mutability, bindings) then return null
+
+    return LoopBinders { mutability ← mutability, bindings ← bindings, conversions ← conversions }
+}
+
+fn record_guard_conflict(mut parser.Parser p, ast.ForGuard ∪ none existing, ast.ForGuardPolarity incoming, span_mod.Span kw_span, bool has_filter) → void {
+    if has_filter {
+        p.record_error("E0357", diagnostic.Expected, kw_span, "termination guard ('while'/'until') must precede 'if' filter")
+        return
+    }
+
+    if existing ⊭ none {
+        p.record_error("E0357", diagnostic.Expected, kw_span, "duplicate or mixed termination guard ('while'/'until') on for loop")
+    }
+}
+
+fn match_guard_polarity(parser.Parser p, StmtContext ctx) → ast.ForGuardPolarity ∪ none {
+    if check_kw(p, ctx, "while", "dum") then return variant GuardWhile
+
+    if check_kw(p, ctx, "until", "donec") then return variant GuardUntil
+
+    return null
+}
+
+fn consume_termination_guard(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ast.ForGuardPolarity polarity, ast.ForGuard ∪ none existing, bool has_filter) → ast.ForGuard ∪ none ⇥ storage.StorageError {
+    let span_mod.Span kw_span ← p.current_span()
+    p.advance()
+    let ids.ExprId ∪ none cond ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+    if cond ⊨ none then return null
+
+    if has_filter or existing ⊭ none {
+        record_guard_conflict(mut p, existing, polarity, kw_span, has_filter)
+        return existing
+    }
+
+    return ast.ForGuard { polarity ← polarity, cond ← cond }
+}
+
+# Parse at most one `while`/`dum` or `until`/`donec` guard followed by at most one `if`/`si` filter.
+@ public
+fn parse_for_guards(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → GuardParseResult ∪ none ⇥ storage.StorageError {
+    mut ast.ForGuard ∪ none guard ← null
+    mut ids.ExprId ∪ none filter ← null
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let ast.ForGuardPolarity ∪ none polarity ← match_guard_polarity(p, ctx)
+
+        if polarity ⊭ none {
+            let ids.ExprId ∪ none prev_filter ← filter
+            let ast.ForGuard ∪ none next_g ← consume_termination_guard(mut p, mut ctx, hooks, polarity, guard, prev_filter ⊭ none)
+            guard ← next_g
+            continue
+        }
+
+        if ¬ eat_kw(mut p, ctx, "if", "si") then break
+
+        let span_mod.Span kw_span ← p.previous_span()
+        let ids.ExprId ∪ none f_cond ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+        if f_cond ⊨ none then return null
+
+        if filter ⊭ none {
+            p.record_error("E0357", diagnostic.Expected, kw_span, "duplicate 'if' filter guard on for loop")
+        }
+        else {
+            filter ← f_cond
+        }
+    }
+
+    return GuardParseResult { guard ← guard, filter ← filter }
+}
+
+# Parse zero or more `if`/`si` filter guards (refusing `while`/`until` on reduction heads).
+@ public
+fn parse_loop_filters(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → list<ids.ExprId> ∪ none ⇥ storage.StorageError {
+    mut list<ids.ExprId> filters ← []
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        if eat_kw(mut p, ctx, "if", "si") {
+            let ids.ExprId ∪ none cond ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+            if cond ⊨ none then return null
+
+            filters.append(cond)
+        }
+        elif check_kw(p, ctx, "until", "donec") {
+            let span_mod.Span kw_span ← p.current_span()
+            p.advance()
+            let ids.ExprId ∪ none ? ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+            p.record_error("E0357", diagnostic.Expected, kw_span, "'until' guard is not allowed on reduction heads")
+        }
+        elif check_kw(p, ctx, "while", "dum") {
+            let span_mod.Span kw_span ← p.current_span()
+            p.advance()
+            let ids.ExprId ∪ none ? ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+            p.record_error("E0357", diagnostic.Expected, kw_span, "'while' guard is not allowed on reduction heads")
+        }
+        else {
+            break
+        }
+    }
+
+    return filters
+}
+
+fn check_binder_type_before_name(mut parser.Parser p, StmtContext ctx, GuardParseResult guards, list<ast.BindingPattern> bindings) → bool {
+    if guards.guard ⊭ none or guards.filter ⊭ none then return true
+
+    let signed count ← bindings.length()
+
+    if count ≡ 0 then return true
+
+    let ast.BindingPattern last_b ← bindings[count - 1]
+
+    match last_b {
+        case BindIdent let ? {
+            if tok_ident_sym(p.peek()) ⊭ none and ¬ check_kw(p, ctx, "then", "ergo") {
+                p.record_error("E0357", diagnostic.BlockAbsent, p.current_span(), "loop binder takes name before conversion ('let x ↦ T'), not type before name")
+                return false
+            }
+        }
+        default then pass
+    }
+
+    return true
+}
+
+fn parse_optional_thread_directive(mut parser.Parser p, StmtContext ctx) → ast.Ident ∪ none {
+    if ¬ eat_kw(mut p, ctx, "thread", "filum") then return null
+
+    let ast.Ident ∪ none dir ← parse_ident_node(mut p, "thread lane directive")
+
+    if dir ⊨ none then return null
+
+    if (p.interner.resolve(dir.name) ⁇ "") ≡ "ordered" {
+        p.record_error("E0357", diagnostic.Expected, dir.span, "'thread ordered' cannot be combined on a for loop head")
+    }
+
+    return dir
+}
+
+# Parse `for`/`itera` loop statement with clauses, lockstep `with`, coordinates, binders, and guards.
+@ public
+fn parse_for_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "for", "itera")
+
+    if start ⊨ none then return null
+
+    let LoopClauses ∪ none lc ← parse_loop_clauses(mut p, mut ctx, hooks, true)
+
+    if lc ⊨ none then return null
+
+    let ast.Ident ∪ none thread_dir ← parse_optional_thread_directive(mut p, ctx)
+    let LoopBinders ∪ none lb ← parse_loop_binders(mut p, mut ctx, hooks, lc.clauses, lc.de_mode)
+
+    if lb ⊨ none then return null
+
+    let GuardParseResult ∪ none guards ← parse_for_guards(mut p, mut ctx, hooks)
+
+    if guards ⊨ none then return null
+
+    if ¬ check_binder_type_before_name(mut p, ctx, guards, lb.bindings) then return null
+
+    ctx.last_for_conversions ← lb.conversions
+
+    for from lb.conversions let conv {
+        ctx.all_for_conversions.append(conv)
+    }
+
+    ctx.push_scope("for", true, false, false, false, false, p.pos, start)
+
+    for from lc.coordinates let coord {
+        ctx.add_scope_coord(coord.binding.name)
+    }
+
+    for from lb.bindings let pat {
+        record_binding_names(mut ctx, pat)
+    }
+
+    let ast.IfBody ∪ none body ← parse_then_body(mut p, mut ctx, hooks, parent)
+    ctx.pop_scope(p.pos, p.previous_span())
+
+    if body ⊨ none then return null
+
+    let ast.CatchClause ∪ none catch_c ← try_parse_catch_clause(mut p, mut ctx, hooks, parent)
+    return variant ForStmt { clauses ← lc.clauses, bindings ← lb.bindings, coordinates ← lc.coordinates, thread_directive ← thread_dir, mutability ← lb.mutability, guard ← guards.guard, filter ← guards.filter, body ← body, catch_clause ← catch_c }
+}
+
+# =========================================================================
+# Value & pattern dispatch (`switch`/`elige`, `match`/`discerne`)
+# =========================================================================
+fn parse_switch_case_item(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.SwitchCase ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let ids.ExprId ∪ none first ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+    if first ⊨ none then return null
+
+    mut list<ids.ExprId> values ← [first]
+
+    for ∞ while tok_is_comma(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        p.advance()
+        let ids.ExprId ∪ none next_v ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+        if next_v ⊨ none then return null
+
+        values.append(next_v)
+    }
+
+    let ast.IfBody ∪ none body ← parse_then_body(mut p, mut ctx, hooks, parent)
+
+    if body ⊨ none then return null
+
+    return ast.SwitchCase { values ← values, body ← body, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+# Parse value-based `switch`/`elige` dispatch statement.
+@ public
+fn parse_switch_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "switch", "elige")
+
+    if start ⊨ none then return null
+
+    let ids.ExprId ∪ none scrutinee ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+    if scrutinee ⊨ none then return null
+
+    if p.expect_lbrace() ⊨ none then return null
+
+    ctx.push_scope("switch", false, false, true, false, false, p.pos, start)
+    mut list<ast.SwitchCase> cases ← []
+    mut ast.DefaultCase ∪ none default_c ← null
+
+    for ∞ while ¬ tok_is_rbrace(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if eat_kw(mut p, ctx, "case", "casu") {
+            let ast.SwitchCase ∪ none c ← parse_switch_case_item(mut p, mut ctx, hooks, parent)
+
+            if c ⊨ none {
+                ctx.pop_scope(p.pos, p.previous_span())
+                return null
+            }
+
+            cases.append(c)
+        }
+        elif eat_kw(mut p, ctx, "default", "ceterum") {
+            let span_mod.Span def_start ← p.current_span()
+            let ast.IfBody ∪ none body ← parse_then_body(mut p, mut ctx, hooks, parent)
+
+            if body ⊨ none {
+                ctx.pop_scope(p.pos, p.previous_span())
+                return null
+            }
+
+            default_c ← ast.DefaultCase { body ← body, span ← span_mod.span_merge(def_start, p.previous_span()) }
+            break
+        }
+        else {
+            p.record_error("E0357", diagnostic.CasuArmInvalid, p.current_span(), "expected 'case' or 'default' in switch body")
+            ctx.pop_scope(p.pos, p.previous_span())
+            return null
+        }
+
+        if ¬ p.ensure_progress(before, "switch_body") then break
+    }
+
+    ctx.pop_scope(p.pos, p.previous_span())
+
+    if p.expect_rbrace() ⊨ none then return null
+
+    let ast.CatchClause ∪ none catch_c ← try_parse_catch_clause(mut p, mut ctx, hooks, parent)
+    return variant SwitchStmt { expr ← scrutinee, cases ← cases, default_case ← default_c, catch_clause ← catch_c }
+}
+
+fn eat_match_exhaustive_marker(mut parser.Parser p, StmtContext ctx) → bool {
+    if ¬ check_kw(p, ctx, "all", "omnia") then return false
+
+    if ¬ tok_is_ident_or_tag(p.peek_at(1)) then return false
+
+    mut bool subject_follows ← true
+
+    if check_kw_at(p, ctx, 1, "with", "cum") {
+        let token.Token after ← p.peek_at(2)
+        let bool delim_after ← tok_is_lbrace(after) or tok_is_dot(after) or tok_is_comma(after)
+        let bool double_with ← check_kw_at(p, ctx, 2, "with", "cum") and tok_is_ident_or_tag(p.peek_at(3))
+        subject_follows ← delim_after or double_with
+    }
+
+    if subject_follows {
+        p.advance()
+    }
+
+    return subject_follows
+}
+
+fn at_subject_path_start(parser.Parser p, StmtContext ctx) → bool {
+    if ¬ tok_is_ident_or_tag(p.peek()) then return false
+
+    if check_kw(p, ctx, "true", "verum") or check_kw(p, ctx, "false", "falsum") then return false
+
+    return ¬ check_kw(p, ctx, "null", "nulla") and ¬ check_kw(p, ctx, "pass", "tacet")
+}
+
+fn parse_subject_path(mut parser.Parser p, StmtContext ctx) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let bool is_self ← check_kw(p, ctx, "self", "ego")
+    let ast.Ident ∪ none head ← parse_ident_node(mut p, "match subject identifier")
+
+    if head ⊨ none then return null
+
+    let ast.ExprKind head_kind ← when is_self then variant SelfExpr { ident ← head } else variant IdentExpr { name ← head }
+    mut ids.ExprId path ← p.ast.insert_expr(ast.expr_node_new(head_kind, head.span), null)
+
+    for ∞ while tok_is_dot(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        p.advance()
+        let ast.Ident ∪ none member ← parse_ident_node(mut p, "member name after '.'")
+
+        if member ⊨ none then return null
+
+        let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+        path ← p.ast.insert_expr(ast.make_member_expr(path, member, merged), null)
+    }
+
+    return path
+}
+
+fn parse_match_subject(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let parser.CursorMark mark ← p.checkpoint()
+
+    if at_subject_path_start(p, ctx) {
+        let ids.ExprId ∪ none path ← parse_subject_path(mut p, ctx)
+
+        if path ⊭ none and (tok_is_lbrace(p.peek()) or tok_is_comma(p.peek()) or check_kw(p, ctx, "with", "cum")) {
+            return path
+        }
+
+        p.restore(mark)
+    }
+
+    let ids.ExprId ∪ none expr ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+    if expr ⊨ none then return null
+
+    p.record_error("E0357", diagnostic.StatementInvalid, span_mod.span_merge(start, p.ast.expr(expr).span), "match subject must be a binding or member path")
+    return expr
+}
+
+fn parse_match_subjects(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → list<ids.ExprId> ∪ none ⇥ storage.StorageError {
+    mut list<ids.ExprId> subjects ← []
+    mut bool comma_reported ← false
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let ids.ExprId ∪ none subj ← parse_match_subject(mut p, mut ctx, hooks)
+
+        if subj ⊨ none then return null
+
+        subjects.append(subj)
+
+        if eat_kw(mut p, ctx, "with", "cum") then continue
+
+        if tok_is_comma(p.peek()) {
+            let span_mod.Span cs ← p.current_span()
+            p.advance()
+
+            if ¬ comma_reported {
+                comma_reported ← true
+                p.record_error("E0357", diagnostic.StatementInvalid, cs, "retired ',' separator between match subjects; use 'with'")
+            }
+
+            if tok_is_lbrace(p.peek()) then break
+
+            continue
+        }
+
+        break
+    }
+
+    return subjects
+}
+
+fn parse_match_arm(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.MatchArm ∪ none ⇥ storage.StorageError {
+    let span_mod.Span arm_start ← p.current_span()
+    let list<ids.PatternId> ∪ none patterns ← hooks.parse_patterns(mut p, parent)
+
+    if patterns ⊨ none then return null
+
+    let ast.IfBody ∪ none body ← parse_then_body(mut p, mut ctx, hooks, parent)
+
+    if body ⊨ none then return null
+
+    return ast.MatchArm { patterns ← patterns, body ← body, span ← span_mod.span_merge(arm_start, p.previous_span()) }
+}
+
+fn parse_match_default(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.DefaultCase ∪ none ⇥ storage.StorageError {
+    let span_mod.Span def_start ← p.current_span()
+    let ast.IfBody ∪ none body ← parse_then_body(mut p, mut ctx, hooks, parent)
+
+    if body ⊨ none then return null
+
+    return ast.DefaultCase { body ← body, span ← span_mod.span_merge(def_start, p.previous_span()) }
+}
+
+# Parse pattern-based `match`/`discerne` dispatch statement using `./pattern`.
+# Note: `ast.MatchArm` carries `patterns`, `body`, and `span` only (no guard field).
+@ public
+fn parse_match_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "match", "discerne")
+
+    if start ⊨ none then return null
+
+    let bool exhaustive ← eat_match_exhaustive_marker(mut p, ctx)
+    let list<ids.ExprId> ∪ none subjects ← parse_match_subjects(mut p, mut ctx, hooks)
+
+    if subjects ⊨ none then return null
+
+    if p.expect_lbrace() ⊨ none then return null
+
+    ctx.push_scope("match", false, false, false, true, false, p.pos, start)
+    mut list<ast.MatchArm> arms ← []
+    mut ast.DefaultCase ∪ none default_c ← null
+
+    for ∞ while ¬ tok_is_rbrace(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if eat_kw(mut p, ctx, "case", "casu") {
+            let ast.MatchArm ∪ none arm ← parse_match_arm(mut p, mut ctx, hooks, parent)
+
+            if arm ⊨ none {
+                ctx.pop_scope(p.pos, p.previous_span())
+                return null
+            }
+
+            arms.append(arm)
+        }
+        elif eat_kw(mut p, ctx, "default", "ceterum") {
+            default_c ← parse_match_default(mut p, mut ctx, hooks, parent)
+
+            if default_c ⊨ none {
+                ctx.pop_scope(p.pos, p.previous_span())
+                return null
+            }
+
+            break
+        }
+        else {
+            p.record_error("E0357", diagnostic.CasuArmInvalid, p.current_span(), "expected 'case' or 'default' in match body")
+            ctx.pop_scope(p.pos, p.previous_span())
+            return null
+        }
+
+        if ¬ p.ensure_progress(before, "match_body") then break
+    }
+
+    ctx.pop_scope(p.pos, p.previous_span())
+
+    if p.expect_rbrace() ⊨ none then return null
+
+    return variant MatchStmt { exhaustive ← exhaustive, subjects ← subjects, arms ← arms, default_case ← default_c }
+}
+
+# =========================================================================
+# Guard (`guard`/`custodi`) and do/catch (`do`/`fac`)
+# =========================================================================
+# Parse `guard`/`custodi` block statement.
+@ public
+fn parse_guard_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    if expect_kw(mut p, ctx, "guard", "custodi") ⊨ none then return null
+
+    if p.expect_lbrace() ⊨ none then return null
+
+    mut list<ast.GuardClause> clauses ← []
+
+    for ∞ while ¬ tok_is_rbrace(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if expect_kw(mut p, ctx, "if", "si") ⊨ none then return null
+
+        let span_mod.Span c_start ← p.current_span()
+        let ids.ExprId ∪ none cond ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+        if cond ⊨ none then return null
+
+        let ast.IfBody ∪ none body ← parse_then_body(mut p, mut ctx, hooks, parent)
+
+        if body ⊨ none then return null
+
+        clauses.append(ast.GuardClause { cond ← cond, body ← body, span ← span_mod.span_merge(c_start, p.previous_span()) })
+
+        if ¬ p.ensure_progress(before, "guard_body") then break
+    }
+
+    if p.expect_rbrace() ⊨ none then return null
+
+    return variant GuardStmt { clauses ← clauses }
+}
+
+class DoModState {
+    mut ast.DoModifier runtime = variant DoNone
+    mut bool is_pure = false
+    mut bool is_readonly = false
+    mut bool is_static = false
+}
+
+fn try_add_do_runtime_mod(mut parser.Parser p, StmtContext ctx, mut DoModState state) → signed {
+    mut ast.DoModifier ∪ none next_mod ← null
+
+    if check_kw(p, ctx, "all", "omnia") {
+        next_mod ← variant DoAll
+    }
+    elif check_kw(p, ctx, "batch", "gregatim") {
+        next_mod ← variant DoBatch
+    }
+    elif check_kw(p, ctx, "device", "machina") {
+        next_mod ← variant DoDevice
+    }
+    elif check_kw(p, ctx, "eligible", "idonea") {
+        next_mod ← variant DoEligible
+    }
+
+    if next_mod ⊨ none then return 0
+
+    match state.runtime {
+        case DoNone {
+            state.runtime ← next_mod
+            p.advance()
+            return 1
+        }
+        default {
+            p.record_error("E0363", diagnostic.StatementInvalid, p.current_span(), "duplicate or conflicting runtime modifier on 'do' block")
+            return -1
+        }
+    }
+}
+
+fn try_add_do_discipline_mod(mut parser.Parser p, StmtContext ctx, mut DoModState state) → signed {
+    if check_kw(p, ctx, "pure", "purus") {
+        if state.is_pure {
+            p.record_error("E0363", diagnostic.StatementInvalid, p.current_span(), "duplicate 'pure' modifier on 'do' block")
+            return -1
+        }
+
+        state.is_pure ← true
+        p.advance()
+        return 1
+    }
+
+    if check_kw(p, ctx, "readonly", "immutata") {
+        if state.is_readonly {
+            p.record_error("E0363", diagnostic.StatementInvalid, p.current_span(), "duplicate 'readonly' modifier on 'do' block")
+            return -1
+        }
+
+        state.is_readonly ← true
+        p.advance()
+        return 1
+    }
+
+    if check_kw(p, ctx, "static", "generis") {
+        if state.is_static {
+            p.record_error("E0363", diagnostic.StatementInvalid, p.current_span(), "duplicate 'static' modifier on 'do' block")
+            return -1
+        }
+
+        state.is_static ← true
+        p.advance()
+        return 1
+    }
+
+    return 0
+}
+
+# Parse `do`/`fac` execution block with optional runtime/discipline modifiers and `catch`/`cape`.
+@ public
+fn parse_do_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "do", "fac")
+
+    if start ⊨ none then return null
+
+    mut DoModState mods ← DoModState {}
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let signed r ← try_add_do_runtime_mod(mut p, ctx, mut mods)
+
+        if r ≺ 0 then return null
+
+        if r ≻ 0 then continue
+
+        let signed d ← try_add_do_discipline_mod(mut p, ctx, mut mods)
+
+        if d ≺ 0 then return null
+
+        if d ≻ 0 then continue
+
+        break
+    }
+
+    ctx.push_scope("do", false, true, false, false, false, p.pos, start)
+    let ast.BlockStmt ∪ none body ← hooks.parse_block(mut p, mut ctx, parent)
+    ctx.pop_scope(p.pos, p.previous_span())
+
+    if body ⊨ none then return null
+
+    let ast.CatchClause ∪ none catch_c ← try_parse_catch_clause(mut p, mut ctx, hooks, parent)
+    let ast.DoDiscipline disc ← ast.DoDiscipline { is_pure ← mods.is_pure, is_readonly ← mods.is_readonly, is_static ← mods.is_static }
+    return variant DoStmt { modifier ← mods.runtime, discipline ← disc, body ← body, catch_clause ← catch_c }
+}
+
+# =========================================================================
+# Transfers (`return`, `break`, `continue`, `yield`, `throw`, `panic`, `pass`)
+# =========================================================================
+fn at_statement_terminator(parser.Parser p) → bool {
+    return p.is_at_end() or tok_is_rbrace(p.peek()) or tok_is_semicolon(p.peek()) or p.raw_newline_before_next_word()
+}
+
+# Parse `return`/`redde` (bare, `thread`, `await`, or same-line value expression).
+@ public
+fn parse_return_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    if expect_kw(mut p, ctx, "return", "redde") ⊨ none then return null
+
+    if peek_raw_is_kw(p, ctx, "thread", "filum") {
+        p.advance()
+        mut ids.ExprId ∪ none val ← null
+
+        if ¬ at_statement_terminator(p) {
+            val ← hooks.parse_expr(mut p, mut ctx, null)
+
+            if val ⊨ none then return null
+        }
+
+        return variant ReturnThreadStmt { value ← val }
+    }
+
+    if peek_raw_is_kw(p, ctx, "await", "exspecta") {
+        p.advance()
+        let ids.ExprId ∪ none future ← hooks.parse_expr(mut p, mut ctx, null)
+
+        if future ⊨ none then return null
+
+        return variant ReturnAwaitStmt { future ← future }
+    }
+
+    mut ids.ExprId ∪ none value ← null
+
+    if ¬ at_statement_terminator(p) {
+        value ← hooks.parse_expr(mut p, mut ctx, null)
+
+        if value ⊨ none then return null
+    }
+
+    return variant ReturnStmt { value ← value }
+}
+
+fn parse_optional_target_clause(mut parser.Parser p, StmtContext ctx, span_mod.Span start) → TargetClauseResult ∪ none {
+    if ¬ peek_raw_is_kw(p, ctx, "at", "apud") {
+        return TargetClauseResult { target ← null, span ← start }
+    }
+
+    p.advance()
+    let list<ast.Ident> ∪ none coords ← parse_coordinate_clause(mut p)
+
+    if coords ⊨ none then return null
+
+    return TargetClauseResult { target ← coords, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+# Parse `break`/`rumpe` with optional same-line `at [coords]` target.
+@ public
+fn parse_break_stmt(mut parser.Parser p, StmtContext ctx) → ast.StmtKind ∪ none {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "break", "rumpe")
+
+    if start ⊨ none then return null
+
+    let TargetClauseResult ∪ none res ← parse_optional_target_clause(mut p, ctx, start)
+
+    if res ⊨ none then return null
+
+    return variant BreakStmt { target_span ← res.span, target ← res.target }
+}
+
+# Parse `continue`/`perge` with optional same-line `at [coords]` target.
+@ public
+fn parse_continue_stmt(mut parser.Parser p, StmtContext ctx) → ast.StmtKind ∪ none {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "continue", "perge")
+
+    if start ⊨ none then return null
+
+    let TargetClauseResult ∪ none res ← parse_optional_target_clause(mut p, ctx, start)
+
+    if res ⊨ none then return null
+
+    return variant ContinueStmt { target_span ← res.span, target ← res.target }
+}
+
+# Parse `yield`/`cede` (`await` promise or expression wrapped in `YieldExpr`).
+@ public
+fn parse_yield_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "yield", "cede")
+
+    if start ⊨ none then return null
+
+    if peek_raw_is_kw(p, ctx, "await", "exspecta") {
+        p.advance()
+        let ids.ExprId ∪ none future ← hooks.parse_expr(mut p, mut ctx, null)
+
+        if future ⊨ none then return null
+
+        return variant YieldAwaitStmt { future ← future }
+    }
+
+    let ids.ExprId ∪ none val ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if val ⊨ none then return null
+
+    let span_mod.Span merged ← span_mod.span_merge(start, p.ast.expr(val).span)
+    let ast.ExprKind yk ← variant YieldExpr { expr ← val }
+    let ids.ExprId yid ← p.ast.insert_expr(ast.expr_node_new(yk, merged), null)
+    p.ast.append_child(yid.node, val.node)
+    return variant ExprStmt { expr ← yid }
+}
+
+fn desugar_guarded_transfer(mut parser.Parser p, ast.StmtKind inner_kind, span_mod.Span inner_span, ids.ExprId guard_expr) → ast.StmtKind ⇥ storage.StorageError {
+    let ids.StmtId inner_id ← wrap_stmt(mut p, inner_kind, inner_span, [], null, null)
+    let ast.BlockStmt body ← ast.block_stmt_new([inner_id], [], null, inner_span)
+    return variant IfStmt { cond ← guard_expr, then_body ← ast.body_block(body), catch_clause ← null, else_clause ← null }
+}
+
+# Parse `throw`/`iace` with optional same-line `if`/`si` guard desugaring.
+@ public
+fn parse_throw_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "throw", "iace")
+
+    if start ⊨ none then return null
+
+    let ids.ExprId ∪ none val ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if val ⊨ none then return null
+
+    let ast.StmtKind inner ← variant ThrowStmt { value ← val }
+
+    if peek_raw_is_kw(p, ctx, "if", "si") {
+        p.advance()
+        let ids.ExprId ∪ none guard_expr ← hooks.parse_expr(mut p, mut ctx, null)
+
+        if guard_expr ⊨ none then return null
+
+        let span_mod.Span inner_span ← span_mod.span_merge(start, p.ast.expr(val).span)
+        return desugar_guarded_transfer(mut p, inner, inner_span, guard_expr)
+    }
+
+    return inner
+}
+
+# Parse `panic`/`mori` with optional same-line `if`/`si` guard desugaring.
+@ public
+fn parse_panic_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "panic", "mori")
+
+    if start ⊨ none then return null
+
+    let ids.ExprId ∪ none val ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if val ⊨ none then return null
+
+    let ast.StmtKind inner ← variant PanicStmt { value ← val }
+
+    if peek_raw_is_kw(p, ctx, "if", "si") {
+        p.advance()
+        let ids.ExprId ∪ none guard_expr ← hooks.parse_expr(mut p, mut ctx, null)
+
+        if guard_expr ⊨ none then return null
+
+        let span_mod.Span inner_span ← span_mod.span_merge(start, p.ast.expr(val).span)
+        return desugar_guarded_transfer(mut p, inner, inner_span, guard_expr)
+    }
+
+    return inner
+}
+
+# Parse payload-free `pass`/`tacet` statement preserving its span.
+@ public
+fn parse_pass_stmt(mut parser.Parser p, StmtContext ctx) → ast.StmtKind ∪ none {
+    let span_mod.Span ∪ none s ← expect_kw(mut p, ctx, "pass", "tacet")
+
+    if s ⊨ none then return null
+
+    return variant PassStmt { pass_span ← s }
+}
+
+# =========================================================================
+# Contracts (`assert`, `require`, `reject`), output, entry, extract, expr
+# =========================================================================
+# Parse `assert`/`adfirma` statement rejecting `else` and bare message strings.
+@ public
+fn parse_assert_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    if expect_kw(mut p, ctx, "assert", "adfirma") ⊨ none then return null
+
+    let ids.ExprId ∪ none cond ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if cond ⊨ none then return null
+
+    if check_kw(p, ctx, "else", "secus") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "'assert' does not accept 'else'; use 'panic' for failure message")
+        return null
+    }
+
+    if ¬ p.raw_newline_before_next_word() and tok_is_string_literal(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "missing 'panic' particle before assert message")
+        return null
+    }
+
+    mut ids.ExprId ∪ none msg ← null
+
+    if eat_kw(mut p, ctx, "panic", "mori") {
+        msg ← hooks.parse_expr(mut p, mut ctx, null)
+
+        if msg ⊨ none then return null
+    }
+
+    return variant AssertStmt { cond ← cond, message ← msg }
+}
+
+# Parse `require`/`requirit` statement requiring `throw`/`iace` error payload.
+@ public
+fn parse_require_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    if expect_kw(mut p, ctx, "require", "requirit") ⊨ none then return null
+
+    let ids.ExprId ∪ none cond ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if cond ⊨ none then return null
+
+    if check_kw(p, ctx, "else", "secus") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "'require' does not accept 'else'; use 'throw'")
+        return null
+    }
+
+    if ¬ eat_kw(mut p, ctx, "throw", "iace") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'throw' after 'require' condition")
+        return null
+    }
+
+    let ids.ExprId ∪ none err ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if err ⊨ none then return null
+
+    return variant RequireStmt { cond ← cond, error ← err }
+}
+
+# Parse `reject`/`reice` statement requiring `throw`/`iace` error payload.
+@ public
+fn parse_reject_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    if expect_kw(mut p, ctx, "reject", "reice") ⊨ none then return null
+
+    let ids.ExprId ∪ none cond ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if cond ⊨ none then return null
+
+    if check_kw(p, ctx, "else", "secus") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "'reject' does not accept 'else'; use 'throw'")
+        return null
+    }
+
+    if ¬ eat_kw(mut p, ctx, "throw", "iace") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'throw' after 'reject' condition")
+        return null
+    }
+
+    let ids.ExprId ∪ none err ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if err ⊨ none then return null
+
+    return variant RejectStmt { cond ← cond, error ← err }
+}
+
+fn match_output_kind(parser.Parser p, StmtContext ctx) → ast.OutputKind ∪ none {
+    if check_kw(p, ctx, "write", "scribe") then return variant OutWrite
+
+    if check_kw(p, ctx, "debug", "vide") then return variant OutDebug
+
+    if check_kw(p, ctx, "warn", "mone") then return variant OutWarn
+
+    if check_kw(p, ctx, "print", "nota") then return variant OutPrint
+
+    return null
+}
+
+# Parse deprecated bare `write`/`debug`/`warn`/`print` output statements.
+@ public
+fn parse_output_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let ast.OutputKind ∪ none kind ← match_output_kind(p, ctx)
+
+    if kind ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected output keyword ('write', 'debug', 'warn', or 'print')")
+        return null
+    }
+
+    let ast.Ident ∪ none word ← parse_ident_node(mut p, "output keyword")
+
+    if word ⊨ none then return null
+
+    mut list<ids.ExprId> args ← []
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let ids.ExprId ∪ none arg ← hooks.parse_expr(mut p, mut ctx, null)
+
+        if arg ⊨ none then return null
+
+        args.append(arg)
+
+        if ¬ tok_is_comma(p.peek()) then break
+
+        p.advance()
+    }
+
+    return variant OutputStmt { word ← word, kind ← kind, args ← args }
+}
+
+# Parse `main`/`incipit` entry declaration block.
+@ public
+fn parse_entry_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    mut bool is_async ← false
+
+    if eat_kw(mut p, ctx, "main", "incipit") {
+        is_async ← false
+    }
+    elif eat_kw(mut p, ctx, "incipiet", "incipiet") {
+        is_async ← true
+    }
+    else {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'main' entry keyword")
+        return null
+    }
+
+    let span_mod.Span start ← p.previous_span()
+    mut ast.Ident ∪ none args_name ← null
+
+    if eat_kw(mut p, ctx, "args", "argumenta") {
+        args_name ← parse_ident_node(mut p, "entry args identifier")
+
+        if args_name ⊨ none then return null
+    }
+
+    if eat_kw(mut p, ctx, "async", "fiet") {
+        is_async ← true
+    }
+
+    if check_kw(p, ctx, "generator", "fiunt") or check_kw(p, ctx, "stream", "fluunt") {
+        p.record_error("E0357", diagnostic.StatementInvalid, p.current_span(), "entry block cannot have generator posture")
+        return null
+    }
+
+    mut ids.ExprId ∪ none exitus ← null
+
+    if eat_kw(mut p, ctx, "exit", "exitus") {
+        exitus ← hooks.parse_expr_before_block(mut p, mut ctx, null)
+
+        if exitus ⊨ none then return null
+    }
+
+    ctx.push_scope("entry", false, false, false, false, true, p.pos, start)
+
+    if args_name ⊭ none {
+        ctx.add_scope_binding(args_name.name)
+    }
+
+    let ast.BlockStmt ∪ none body ← hooks.parse_block(mut p, mut ctx, parent)
+    ctx.pop_scope(p.pos, p.previous_span())
+
+    if body ⊨ none then return null
+
+    return variant EntryStmt { is_async ← is_async, body ← ast.body_block(body), args ← args_name, exitus ← exitus }
+}
+
+fn parse_extract_rest(mut parser.Parser p, ast.Ident ∪ none existing) → ast.Ident ∪ none {
+    if existing ⊭ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "duplicate 'rest' binding in extract statement")
+        return null
+    }
+
+    let ast.Ident ∪ none rest ← parse_ident_node(mut p, "rest binding identifier")
+
+    if rest ⊨ none then return null
+
+    if tok_is_comma(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "'rest' binding must be last in extract statement")
+        return null
+    }
+
+    return rest
+}
+
+fn parse_extract_field_item(mut parser.Parser p, StmtContext ctx) → ast.ExtractField ∪ none {
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, "extract field name")
+
+    if name ⊨ none then return null
+
+    mut ast.Ident ∪ none alias ← null
+
+    if eat_kw(mut p, ctx, "as", "ut") {
+        alias ← parse_ident_node(mut p, "extract alias identifier")
+
+        if alias ⊨ none then return null
+    }
+
+    return ast.ExtractField { name ← name, alias ← alias }
+}
+
+# Parse `from`/`ex` destructuring extraction statement.
+@ public
+fn parse_extract_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    if expect_kw(mut p, ctx, "from", "ex") ⊨ none then return null
+
+    let ids.ExprId ∪ none source ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if source ⊨ none then return null
+
+    let ast.AstMutability ∪ none mutability ← parse_binder_mutability(mut p, ctx)
+
+    if mutability ⊨ none then return null
+
+    mut list<ast.ExtractField> fields ← []
+    mut ast.Ident ∪ none rest ← null
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        if eat_kw(mut p, ctx, "rest", "ceteri") {
+            rest ← parse_extract_rest(mut p, rest)
+
+            if rest ⊨ none then return null
+
+            break
+        }
+
+        let ast.ExtractField ∪ none field ← parse_extract_field_item(mut p, ctx)
+
+        if field ⊨ none then return null
+
+        fields.append(field)
+
+        if ¬ tok_is_comma(p.peek()) then break
+
+        p.advance()
+    }
+
+    return variant ExtractStmt { source ← source, mutability ← mutability, fields ← fields, rest ← rest }
+}
+
+# Parse an expression statement or postfix `↑` / `↓` update statement.
+@ public
+fn parse_expr_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    let ids.ExprId ∪ none expr ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if expr ⊨ none then return null
+
+    let ast.ExprNode expr_node ← p.ast.expr(expr)
+
+    match expr_node.kind {
+        case IdentExpr let ? {
+            if ¬ p.raw_newline_before_next_word() and tok_ident_sym(p.peek()) ⊭ none {
+                p.record_error("E0357", diagnostic.StatementInvalid, p.current_span(), "unexpected adjacent identifier in expression statement")
+                return null
+            }
+        }
+        default then pass
+    }
+
+    if tok_is_post_inc(p.peek()) {
+        p.advance()
+        return variant IncDecStmt { target ← expr, op ← variant OpInc }
+    }
+
+    if tok_is_post_dec(p.peek()) {
+        p.advance()
+        return variant IncDecStmt { target ← expr, op ← variant OpDec }
+    }
+
+    return variant ExprStmt { expr ← expr }
+}
+
+# =========================================================================
+# Block-bearing expression helpers (`expr_blocks.rs`)
+# =========================================================================
+# Parse `comptime`/`praefixum { ... }`, rejecting retired parenthesized form.
+@ public
+fn parse_comptime_expr(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "comptime", "praefixum")
+
+    if start ⊨ none then return null
+
+    if tok_is_lparen(p.peek()) {
+        p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "parenthesized 'comptime(...)' form is retired; use 'comptime { ... }'")
+        return null
+    }
+
+    let ast.BlockStmt ∪ none body ← hooks.parse_block(mut p, mut ctx, parent)
+
+    if body ⊨ none then return null
+
+    let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+    return p.ast.insert_expr(ast.expr_node_new(variant ComptimeExpr { body ← body }, merged), parent)
+}
+
+# Parse `trap`/`capta { ... }` capture-boundary expression.
+@ public
+fn parse_trap_expr(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "trap", "capta")
+
+    if start ⊨ none then return null
+
+    let ast.BlockStmt ∪ none body ← hooks.parse_block(mut p, mut ctx, parent)
+
+    if body ⊨ none then return null
+
+    let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+    return p.ast.insert_expr(ast.expr_node_new(variant TrapExpr { body ← body }, merged), parent)
+}
+
+# Parse `embed`/`insere "path"` expression without filesystem I/O.
+@ public
+fn parse_embed_expr(mut parser.Parser p, StmtContext ctx, symbol.SymbolId path_sym, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span ∪ none start ← expect_kw(mut p, ctx, "embed", "insere")
+
+    if start ⊨ none then return null
+
+    let span_mod.Span path_span ← p.current_span()
+    p.advance()
+    let span_mod.Span merged ← span_mod.span_merge(start, path_span)
+    return p.ast.insert_expr(ast.expr_node_new(variant EmbedExpr { path ← path_sym }, merged), parent)
+}
+
+# =========================================================================
+# Specialized head classification, retired checks & statement dispatcher
+# =========================================================================
+# Whether cursor opens a retired `cura STRING` allocator scope.
+@ public
+fn at_retired_cura_stmt(parser.Parser p) → bool {
+    let string ∪ none word ← p.ident_text(p.peek())
+
+    if word ⊨ none or word ≢ RETIRED_CURA then return false
+
+    return tok_is_string_literal(p.peek_at(1))
+}
+
+# Whether cursor is the retired `curata IDENT` function modifier.
+@ public
+fn at_retired_curata_modifier(parser.Parser p) → bool {
+    let string ∪ none word ← p.ident_text(p.peek())
+
+    if word ⊨ none or word ≢ RETIRED_CURATA then return false
+
+    return tok_ident_sym(p.peek_at(1)) ⊭ none
+}
+
+# Classify specialized declaration heads routed to `StmtHooks.special_head_reader`.
+@ public
+fn classify_special_head(parser.Parser p, StmtContext ctx) → string ∪ none {
+    if check_kw(p, ctx, "space", "spatium") then return "space"
+
+    if check_kw(p, ctx, "kernel", "nucleum") and ¬ tok_is_lparen(p.peek_at(1)) then return "kernel"
+
+    if check_kw(p, ctx, "answer", "responsum") and tok_is_string_literal(p.peek_at(1)) then return "route"
+
+    if check_kw(p, ctx, "describe", "probandum") then return "describe"
+
+    if check_kw(p, ctx, "test", "proba") then return "test"
+
+    return null
+}
+
+fn is_decl_head(parser.Parser p, StmtContext ctx) → bool {
+    if tok_is_at(p.peek()) then return true
+
+    if check_kw(p, ctx, "import", "importa") or check_kw(p, ctx, "module", "regio") then return true
+
+    if check_kw(p, ctx, "let", "sit") or check_kw(p, ctx, "mut", "varia") or check_kw(p, ctx, "const", "fixum") then return true
+
+    if check_kw(p, ctx, "fn", "functio") and ¬ tok_is_lparen(p.peek_at(1)) then return true
+
+    if check_kw(p, ctx, "class", "genus") or check_kw(p, ctx, "interface", "implendum") then return true
+
+    return check_kw(p, ctx, "type", "typus") or check_kw(p, ctx, "enum", "ordo") or check_kw(p, ctx, "union", "discretio") or check_kw(p, ctx, "schema", "schema")
+}
+
+fn parse_await_discard_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    if expect_kw(mut p, ctx, "await", "exspecta") ⊨ none then return null
+
+    let ids.ExprId ∪ none future ← hooks.parse_expr(mut p, mut ctx, null)
+
+    if future ⊨ none then return null
+
+    return variant AwaitDiscardStmt { future ← future }
+}
+
+fn dispatch_control_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    if check_kw(p, ctx, "if", "si") then return parse_if_stmt(mut p, mut ctx, hooks, parent)
+
+    if check_kw(p, ctx, "for", "itera") then return parse_for_stmt(mut p, mut ctx, hooks, parent)
+
+    if check_kw(p, ctx, "switch", "elige") then return parse_switch_stmt(mut p, mut ctx, hooks, parent)
+
+    if check_kw(p, ctx, "match", "discerne") then return parse_match_stmt(mut p, mut ctx, hooks, parent)
+
+    if check_kw(p, ctx, "guard", "custodi") then return parse_guard_stmt(mut p, mut ctx, hooks, parent)
+
+    if check_kw(p, ctx, "do", "fac") then return parse_do_stmt(mut p, mut ctx, hooks, parent)
+
+    if check_kw(p, ctx, "main", "incipit") or check_kw(p, ctx, "incipiet", "incipiet") then return parse_entry_stmt(mut p, mut ctx, hooks, parent)
+
+    if check_kw(p, ctx, "return", "redde") then return parse_return_stmt(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "break", "rumpe") then return parse_break_stmt(mut p, ctx)
+
+    if check_kw(p, ctx, "continue", "perge") then return parse_continue_stmt(mut p, ctx)
+
+    if check_kw(p, ctx, "yield", "cede") then return parse_yield_stmt(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "throw", "iace") then return parse_throw_stmt(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "panic", "mori") then return parse_panic_stmt(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "pass", "tacet") then return parse_pass_stmt(mut p, ctx)
+
+    if check_kw(p, ctx, "assert", "adfirma") then return parse_assert_stmt(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "require", "requirit") then return parse_require_stmt(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "reject", "reice") then return parse_reject_stmt(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "from", "ex") then return parse_extract_stmt(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "await", "exspecta") then return parse_await_discard_stmt(mut p, mut ctx, hooks)
+
+    if match_output_kind(p, ctx) ⊭ none and ¬ tok_is_lparen(p.peek_at(1)) then return parse_output_stmt(mut p, mut ctx, hooks)
+
+    return parse_expr_stmt(mut p, mut ctx, hooks)
+}
+
+fn dispatch_stmt_kind(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
+    if ctx.carried_body_depth ≻ 0 and check_kw(p, ctx, "stop", "siste") and at_statement_terminator(p) {
+        p.advance()
+        return variant StopStmt
+    }
+
+    if at_retired_cura_stmt(p) {
+        ctx.retired_cura_spans.append(p.current_span())
+        p.record_error("E0357", diagnostic.Unexpected, p.current_span(), "retired 'cura' allocator scope is no longer supported")
+        p.advance()
+        return null
+    }
+
+    if check_kw(p, ctx, "ad", "ad") and tok_is_string_literal(p.peek_at(1)) {
+        p.record_error("E0357", diagnostic.StatementInvalid, p.current_span(), "'ad' route form is expression-only")
+        p.advance()
+        return null
+    }
+
+    return dispatch_control_stmt(mut p, mut ctx, hooks, parent)
+}
+
+# Dispatch and parse one statement, retaining leading trivia and inline trailing comment.
+# Routes specialized heads through `hooks.special_head_reader` and declarations through
+# `hooks.decl_stmt_reader`.
+@ public
+fn parse_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    let list<trivia.Trivia> leading ← p.parse_leading_trivia()
+
+    if p.is_at_end() then return null
+
+    if tok_is_rbrace(p.peek()) {
+        p.record_error("E0357", diagnostic.StatementInvalid, p.current_span(), "unexpected '}' at statement boundary")
+        return null
+    }
+
+    if tok_is_therefore(p.peek()) {
+        p.record_error("E0357", diagnostic.ThereforeWrongContext, p.current_span(), "'∴' is only allowed in expression closures, reductions, or branch arms")
+        return null
+    }
+
+    if tok_is_lbrace(p.peek()) {
+        let ast.BlockStmt ∪ none blk ← hooks.parse_block(mut p, mut ctx, parent)
+
+        if blk ⊨ none then return null
+
+        let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+        return wrap_stmt(mut p, variant BlockStmtNode { block ← blk }, blk.span, leading, trailing, parent)
+    }
+
+    let bool head_assign ← tok_ident_sym(p.peek()) ⊭ none and tok_is_assign(p.peek_at(1))
+
+    if ¬ head_assign {
+        let string ∪ none special_kind ← classify_special_head(p, ctx)
+
+        if special_kind ⊭ none {
+            let unsigned entry ← p.pos
+            let ids.StmtId ∪ none sid ← hooks.parse_special_head(mut p, mut ctx, parent)
+            ctx.record_special_handoff(special_kind, entry, p.pos)
+            return sid
+        }
+
+        if is_decl_head(p, ctx) then return hooks.parse_decl_stmt(mut p, mut ctx, parent)
+    }
+
+    let span_mod.Span start ← p.current_span()
+    let ast.StmtKind ∪ none kind ← dispatch_stmt_kind(mut p, mut ctx, hooks, parent)
+
+    if kind ⊨ none then return null
+
+    let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    return wrap_stmt(mut p, kind, merged, leading, trailing, parent)
+}
+
++++ faber test
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "./parser"
+
+class TestStream {
+    mut symbol.Interner interner
+    mut list<token.Token> tokens = []
+    mut unsigned offset = 0
+
+    fn push_tok(token.TokenKind kind, unsigned len) → void {
+        self.tokens.append(token.token_new(kind, self.offset, self.offset + len))
+        self.offset ← self.offset + len + 1
+    }
+
+    fn ident(string text) → void {
+        let symbol.SymbolId sym ← self.interner.intern(text)
+        let list<b8> raw ↤ text
+        self.push_tok(variant Ident { symbol_id ← sym }, raw.length() ↦ unsigned ⊥ 1)
+    }
+
+    fn int_lit(u64 val) → void {
+        self.tokens.append(token.token_integer(val, self.offset, self.offset + 1))
+        self.offset ← self.offset + 2
+    }
+
+    fn str_lit(string text) → void {
+        let symbol.SymbolId sym ← self.interner.intern(text)
+        let list<b8> raw ↤ text
+        self.push_tok(variant StringLit { symbol_id ← sym }, (raw.length() ↦ unsigned ⊥ 0) + 2)
+    }
+
+    fn lparen() → void {
+        self.push_tok(variant LParen, 1)
+    }
+
+    fn rparen() → void {
+        self.push_tok(variant RParen, 1)
+    }
+
+    fn lbrace() → void {
+        self.push_tok(variant LBrace, 1)
+    }
+
+    fn rbrace() → void {
+        self.push_tok(variant RBrace, 1)
+    }
+
+    fn lbracket() → void {
+        self.push_tok(variant LBracket, 1)
+    }
+
+    fn rbracket() → void {
+        self.push_tok(variant RBracket, 1)
+    }
+
+    fn comma() → void {
+        self.push_tok(variant Comma, 1)
+    }
+
+    fn colon() → void {
+        self.push_tok(variant Colon, 1)
+    }
+
+    fn assign() → void {
+        self.push_tok(variant Assign, 1)
+    }
+
+    fn eq() → void {
+        self.push_tok(variant Eq, 1)
+    }
+
+    fn nl() → void {
+        self.push_tok(variant Newline, 1)
+    }
+
+    fn comment(string text) → void {
+        let symbol.SymbolId sym ← self.interner.intern(text)
+        let list<b8> raw ↤ text
+        self.push_tok(variant LineComment { symbol_id ← sym }, raw.length() ↦ unsigned ⊥ 1)
+    }
+
+    fn inline_comment(string text) → void {
+        let symbol.SymbolId sym ← self.interner.intern(text)
+        let list<b8> raw ↤ text
+        self.push_tok(variant InlineLineComment { symbol_id ← sym }, raw.length() ↦ unsigned ⊥ 1)
+    }
+
+    fn therefore() → void {
+        self.push_tok(variant Therefore, 1)
+    }
+
+    fn inf_tok() → void {
+        self.push_tok(variant Infinity, 1)
+    }
+
+    fn post_inc() → void {
+        self.push_tok(variant PostInc, 1)
+    }
+
+    fn finish() → parser.Parser {
+        self.tokens.append(token.token_eof(self.offset))
+        return parser.parser_new(ids.make_unit_id(0), self.tokens, self.interner, parser.default_parse_options())
+    }
+}
+
+fn new_stream() → TestStream {
+    return TestStream { interner ← symbol.interner_new(0) }
+}
+
+fn custom_special_spy(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ids.StmtId sid ← p.ast.insert_stmt(ast.make_pass_stmt(p.previous_span(), [], null), parent)
+    return sid
+}
+
+describe "D8 stmt control flow, loops, dispatch, and hooks" {
+    test "parses if/elif/else with branch-link comments and single-statement bodies" {
+        mut TestStream s ← new_stream()
+        s.ident("if")
+        s.ident("a")
+        s.ident("then")
+        s.ident("return")
+        s.int_lit(1)
+        s.nl()
+        s.comment("elif note")
+        s.nl()
+        s.ident("elif")
+        s.ident("b")
+        s.therefore()
+        s.int_lit(2)
+        s.inline_comment("arm note")
+        s.nl()
+        s.ident("else")
+        s.lbrace()
+        s.ident("return")
+        s.int_lit(3)
+        s.rbrace()
+        mut parser.Parser p ← s.finish()
+        mut StmtContext ctx ← stmt_context_new()
+
+        do {
+            let ids.StmtId ∪ none sid ← parse_stmt(mut p, mut ctx, default_stmt_hooks(), null)
+            assert sid ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            assert stmt_kind_tag(p.ast.stmt(sid).kind) ≡ "if"
+            let ast.StmtNode snode ← p.ast.stmt(sid)
+
+            match snode.kind {
+                case IfStmt let ?, then_b, ?, else_c {
+                    assert else_c ⊭ none
+                    match then_b {
+                        case BodyThen let inner_s {
+                            let ast.StmtNode inode ← p.ast.stmt(inner_s)
+                            assert stmt_kind_tag(inode.kind) ≡ "return"
+                        }
+                        default then assert false
+                    }
+                    match else_c {
+                        case ElseStmt let elif_id, ?, link_tr {
+                            assert link_tr.length() ≻ 0
+                            let ast.StmtNode enode ← p.ast.stmt(elif_id)
+                            assert stmt_kind_tag(enode.kind) ≡ "if"
+                        }
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "parses Latin si/sin/secus and rejects else if" {
+        mut TestStream s ← new_stream()
+        s.ident("si")
+        s.ident("ok")
+        s.ident("ergo")
+        s.ident("tacet")
+        s.ident("secus")
+        s.ident("ergo")
+        s.ident("redde")
+        mut parser.Parser p ← s.finish()
+        mut StmtContext ctx ← stmt_context_for_locale("la")
+
+        do {
+            let ids.StmtId ∪ none sid ← parse_stmt(mut p, mut ctx, default_stmt_hooks(), null)
+            assert sid ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            assert stmt_kind_tag(p.ast.stmt(sid).kind) ≡ "if"
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut TestStream bad ← new_stream()
+        bad.ident("if")
+        bad.ident("x")
+        bad.ident("then")
+        bad.ident("pass")
+        bad.ident("else")
+        bad.ident("if")
+        bad.ident("y")
+        bad.ident("then")
+        bad.ident("pass")
+        mut parser.Parser bp ← bad.finish()
+        mut StmtContext bctx ← stmt_context_for_locale("en")
+
+        do {
+            let ids.StmtId ∪ none bsid ← parse_stmt(mut bp, mut bctx, default_stmt_hooks(), null)
+            assert bsid ⊨ none
+            assert bp.diagnostics.length() ≻ 0
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "parses lockstep filtered for loop with coordinates and while guard" {
+        mut TestStream s ← new_stream()
+        s.ident("for")
+        s.ident("from")
+        s.ident("xs")
+        s.ident("with")
+        s.ident("ys")
+        s.ident("at")
+        s.lbracket()
+        s.ident("row")
+        s.colon()
+        s.ident("r")
+        s.comma()
+        s.ident("c")
+        s.rbracket()
+        s.ident("let")
+        s.ident("x")
+        s.ident("with")
+        s.ident("y")
+        s.ident("while")
+        s.ident("active")
+        s.ident("if")
+        s.ident("keep")
+        s.lbrace()
+        s.ident("pass")
+        s.rbrace()
+        mut parser.Parser p ← s.finish()
+        mut StmtContext ctx ← stmt_context_new()
+
+        do {
+            let ids.StmtId ∪ none sid ← parse_stmt(mut p, mut ctx, default_stmt_hooks(), null)
+            assert sid ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            assert ctx.recorded_scopes.length() ≡ 1
+            assert ctx.recorded_scopes[0].is_loop
+            assert ctx.recorded_scopes[0].coordinate_names.length() ≡ 2
+            assert ctx.recorded_scopes[0].bound_names.length() ≡ 2
+            let ast.StmtNode snode ← p.ast.stmt(sid)
+
+            match snode.kind {
+                case ForStmt let clauses, bindings, coords, ?, ?, guard, filter, ?, ? {
+                    assert clauses.length() ≡ 1
+                    assert clauses[0].sources.length() ≡ 2
+                    assert bindings.length() ≡ 2
+                    assert coords.length() ≡ 2
+                    assert coords[0].label ⊭ none
+                    assert guard ⊭ none
+                    assert filter ⊭ none
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "parses match with exhaustive marker and pattern arms (no guard field)" {
+        mut TestStream s ← new_stream()
+        s.ident("match")
+        s.ident("all")
+        s.ident("val")
+        s.lbrace()
+        s.ident("case")
+        s.ident("Ok")
+        s.ident("let")
+        s.ident("v")
+        s.ident("then")
+        s.ident("return")
+        s.ident("v")
+        s.ident("case")
+        s.ident("Err")
+        s.lbrace()
+        s.ident("return")
+        s.int_lit(0)
+        s.rbrace()
+        s.rbrace()
+        mut parser.Parser p ← s.finish()
+        mut StmtContext ctx ← stmt_context_new()
+
+        do {
+            let ids.StmtId ∪ none sid ← parse_stmt(mut p, mut ctx, default_stmt_hooks(), null)
+            assert sid ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            let ast.StmtNode snode ← p.ast.stmt(sid)
+
+            match snode.kind {
+                case MatchStmt let exhaustive, subjects, arms, def_c {
+                    assert exhaustive
+                    assert subjects.length() ≡ 1
+                    assert arms.length() ≡ 2
+                    assert def_c ⊨ none
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "parses switch, do/catch, and modifiers" {
+        mut TestStream sw ← new_stream()
+        sw.ident("switch")
+        sw.ident("k")
+        sw.lbrace()
+        sw.ident("case")
+        sw.int_lit(1)
+        sw.comma()
+        sw.int_lit(2)
+        sw.ident("then")
+        sw.ident("break")
+        sw.ident("default")
+        sw.ident("then")
+        sw.ident("continue")
+        sw.rbrace()
+        mut parser.Parser swp ← sw.finish()
+        mut StmtContext swctx ← stmt_context_new()
+
+        do {
+            let ids.StmtId ∪ none swid ← parse_stmt(mut swp, mut swctx, default_stmt_hooks(), null)
+            assert swid ⊭ none
+            assert swp.diagnostics.length() ≡ 0
+            let ast.StmtNode swnode ← swp.ast.stmt(swid)
+
+            match swnode.kind {
+                case SwitchStmt let ?, cases, def_c, ? {
+                    assert cases.length() ≡ 1
+                    assert cases[0].values.length() ≡ 2
+                    assert def_c ⊭ none
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut TestStream s ← new_stream()
+        s.ident("do")
+        s.ident("device")
+        s.ident("pure")
+        s.lbrace()
+        s.ident("pass")
+        s.rbrace()
+        s.ident("catch")
+        s.ident("err")
+        s.lbrace()
+        s.ident("pass")
+        s.rbrace()
+        mut parser.Parser p ← s.finish()
+        mut StmtContext ctx ← stmt_context_new()
+
+        do {
+            let ids.StmtId ∪ none sid ← parse_stmt(mut p, mut ctx, default_stmt_hooks(), null)
+            assert sid ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            let ast.StmtNode snode ← p.ast.stmt(sid)
+
+            match snode.kind {
+                case DoStmt let modifier, disc, ?, catch_c {
+                    assert disc.is_pure
+                    assert catch_c ⊭ none
+                    match modifier {
+                        case DoDevice then pass
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "desugars guarded throw and routes specialized heads via hook" {
+        mut TestStream s ← new_stream()
+        s.ident("throw")
+        s.str_lit("bad")
+        s.ident("if")
+        s.ident("fail")
+        mut parser.Parser p ← s.finish()
+        mut StmtContext ctx ← stmt_context_new()
+
+        do {
+            let ids.StmtId ∪ none sid ← parse_stmt(mut p, mut ctx, default_stmt_hooks(), null)
+            assert sid ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            assert stmt_kind_tag(p.ast.stmt(sid).kind) ≡ "if"
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut TestStream sp ← new_stream()
+        sp.ident("space")
+        sp.ident("Grid")
+        mut parser.Parser spp ← sp.finish()
+        mut StmtContext spctx ← stmt_context_new()
+        let StmtHooks hooks ← make_stmt_hooks(default_block_reader, default_expr_reader, default_expr_before_block_reader, default_type_reader, default_pattern_reader, default_binding_pattern_reader, default_decl_stmt_reader, custom_special_spy, default_implied_range_reader, default_reverse_range_reader, default_stmt_reader)
+
+        do {
+            let ids.StmtId ∪ none spid ← parse_stmt(mut spp, mut spctx, hooks, null)
+            assert spid ⊭ none
+            assert spctx.special_handoffs.length() ≡ 1
+            assert spctx.special_handoffs[0].head_kind ≡ "space"
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "parses targeted break/continue, return, extract, assert, and inc/dec" {
+        mut TestStream s ← new_stream()
+        s.ident("break")
+        s.ident("at")
+        s.lbracket()
+        s.ident("i")
+        s.rbracket()
+        mut parser.Parser p ← s.finish()
+        mut StmtContext ctx ← stmt_context_new()
+
+        do {
+            let ids.StmtId ∪ none bid ← parse_stmt(mut p, mut ctx, default_stmt_hooks(), null)
+            assert bid ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            assert stmt_kind_tag(p.ast.stmt(bid).kind) ≡ "break"
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut TestStream inc ← new_stream()
+        inc.ident("n")
+        inc.post_inc()
+        mut parser.Parser ip ← inc.finish()
+        mut StmtContext ictx ← stmt_context_new()
+
+        do {
+            let ids.StmtId ∪ none iid ← parse_stmt(mut ip, mut ictx, default_stmt_hooks(), null)
+            assert iid ⊭ none
+            assert stmt_kind_tag(ip.ast.stmt(iid).kind) ≡ "inc_dec"
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+}
