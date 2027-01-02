@@ -580,6 +580,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             }
         }
         ExprKind::Sort(sort) => lower_sort(lowerer, sort),
+        ExprKind::SortKeys(sort) => lower_sort_keys(lowerer, sort),
         // `⇇` copy-into lowers to the typed HIR node; typecheck owns the
         // tensor-storage, exact-type and alias rules.
         ExprKind::CopyInto(copy) => lowerer.lower_copy_into(copy),
@@ -967,6 +968,55 @@ fn lower_sort(lowerer: &mut Lowerer, sort: &radix_syntax::SortExpr) -> HirExpres
         binding,
         body,
         mutable: sort.mutability == radix_syntax::AstMutability::Mutable,
+    }
+}
+
+/// Lower a triangle-keyed sort expression with optional trailing observation range.
+///
+/// Key projections are resolved and typed in typecheck via `lookup_named_projection`;
+/// lowering preserves authored order, triangle directions, and trailing range verbatim.
+fn lower_sort_keys(lowerer: &mut Lowerer, sort: &radix_syntax::SortKeysExpr) -> HirExpressionKind {
+    let source = Box::new(lower_expr(lowerer, &sort.source));
+    let keys = sort
+        .keys
+        .iter()
+        .map(|key| radix_hir::HirSortKey {
+            name: key.key.name,
+            direction: match key.direction {
+                radix_syntax::SortKeyDirection::AscNullsLast => {
+                    radix_hir::HirSortKeyDirection::AscNullsLast
+                }
+                radix_syntax::SortKeyDirection::DescNullsLast => {
+                    radix_hir::HirSortKeyDirection::DescNullsLast
+                }
+                radix_syntax::SortKeyDirection::AscNullsFirst => {
+                    radix_hir::HirSortKeyDirection::AscNullsFirst
+                }
+                radix_syntax::SortKeyDirection::DescNullsFirst => {
+                    radix_hir::HirSortKeyDirection::DescNullsFirst
+                }
+            },
+            ty: None,
+            span: key.span,
+        })
+        .collect();
+    let range = sort.range.as_ref().map(|range| radix_hir::HirSortRange {
+        mode: match range.mode {
+            radix_syntax::SortRangeMode::Range => radix_hir::HirSortRangeMode::Range,
+            radix_syntax::SortRangeMode::Exclusive => radix_hir::HirSortRangeMode::Exclusive,
+            radix_syntax::SortRangeMode::Inclusive => radix_hir::HirSortRangeMode::Inclusive,
+        },
+        expr: Box::new(lower_expr(lowerer, &range.expr)),
+        span: range.span,
+    });
+    HirExpressionKind::SortKeys {
+        source_mode: match sort.source_mode {
+            radix_syntax::SortSourceMode::Values => radix_hir::HirSortSource::Values,
+            radix_syntax::SortSourceMode::Keys => radix_hir::HirSortSource::Keys,
+        },
+        source,
+        keys,
+        range,
     }
 }
 

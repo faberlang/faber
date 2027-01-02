@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4981"
+diagnostics = ["E2070"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Book {
+    mut signed year
+}
+
+fn bad_range(list<Book> books) → list<Book> {
+    let list<Book> a ← sort from books by [year ▼] range 20
+    let list<Book> b ← sort from books by [year ▼] exclusive 20 ‥ 40
+    let list<Book> c ← sort from books by [year ▼] inclusive "bad"
+    return a
+}

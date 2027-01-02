@@ -92,7 +92,8 @@ impl super::FaberCodegen<'_> {
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::Scan { .. }
-            | HirExpressionKind::Sort { .. } => 2,
+            | HirExpressionKind::Sort { .. }
+            | HirExpressionKind::SortKeys { .. } => 2,
             // Open-tailed closures (`∴ expr` or `ergo stmt`) absorb trailing tokens unless grouped.
             HirExpressionKind::Closure(_, _, _, body)
                 if self.closure_has_open_tail(expr.id, body) =>

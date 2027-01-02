@@ -725,6 +725,16 @@ pub enum TokenKind {
     /// Postfix decrement glyph `↓`; statement-only admission is enforced after scanning.
     PostDec, // ↓
 
+    // === Sort key triangles (postfix direction and missing-value placement) ===
+    /// Ascending, absent values last: `▲` (`U+25B2`).
+    TriangleUpFilled, // ▲ U+25B2
+    /// Descending, absent values last: `▼` (`U+25BC`).
+    TriangleDownFilled, // ▼ U+25BC
+    /// Ascending, absent values first: `△` (`U+25B3`).
+    TriangleUpHollow, // △ U+25B3
+    /// Descending, absent values first: `▽` (`U+25BD`).
+    TriangleDownHollow, // ▽ U+25BD
+
     // === Optional chaining ===
     /// Adjacent `?[` optional indexing joint, including the opening bracket.
     QuestionBracket, // ?[

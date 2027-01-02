@@ -884,6 +884,9 @@ pub enum KeywordOwner {
     /// Direction word after `ordinata via` (`ascendens` / `descendens`).
     SortDirection,
 
+    /// Key-list introducer in `ordinata ex|de source secundum [...]` (`secundum`, en `by`).
+    SortKeyClause,
+
     /// Pairing / lockstep separator (`cum`) in `itera`, `reducta`, `discerne`,
     /// and positive constraint clause in `spatium` / space refinements.
     PairingSeparator,
@@ -1191,6 +1194,8 @@ pub enum KeywordId {
     Ascendens,
     /// Canonical registry key `descendens`.
     Descendens,
+    /// Canonical registry key `secundum` (en `by`).
+    Secundum,
     /// Canonical registry key `inferior` (bisect lower bound).
     Inferior,
     /// Canonical registry key `superior` (bisect upper bound).
@@ -1459,7 +1464,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 240] = [
+    pub const ALL: [Self; 241] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1568,6 +1573,7 @@ impl KeywordId {
         Self::Ordinata,
         Self::Ascendens,
         Self::Descendens,
+        Self::Secundum,
         Self::Inferior,
         Self::Superior,
         Self::Scan,
@@ -1832,6 +1838,7 @@ impl KeywordId {
             Self::Ordinata => "ordinata",
             Self::Ascendens => "ascendens",
             Self::Descendens => "descendens",
+            Self::Secundum => "secundum",
             Self::Inferior => "inferior",
             Self::Superior => "superior",
             Self::Scan => "scan",
@@ -2128,6 +2135,7 @@ const REDUCTION_SCAN_GROUP: &[KeywordOwner] =
     &[KeywordOwner::ReductionGroup, KeywordOwner::ScanGroup];
 const SORT_HEAD: &[KeywordOwner] = &[KeywordOwner::SortHead];
 const SORT_DIRECTION: &[KeywordOwner] = &[KeywordOwner::SortDirection];
+const SORT_KEY_CLAUSE: &[KeywordOwner] = &[KeywordOwner::SortKeyClause];
 const PAIRING_SEPARATOR: &[KeywordOwner] = &[KeywordOwner::PairingSeparator];
 const SPACE_CONSTRAINT: &[KeywordOwner] = &[KeywordOwner::SpaceConstraint];
 const CARRIED_REDUCTION_CARRY: &[KeywordOwner] = &[KeywordOwner::CarriedReductionCarry];
@@ -3042,6 +3050,13 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "descendens",
         token_kind: None,
         scope: KeywordScope::Contextual(SORT_DIRECTION),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        id: KeywordId::Secundum,
+        text: "secundum",
+        token_kind: None,
+        scope: KeywordScope::Contextual(SORT_KEY_CLAUSE),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
@@ -4239,6 +4254,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::ScanGroup
         | KeywordOwner::SortHead
         | KeywordOwner::SortDirection
+        | KeywordOwner::SortKeyClause
         | KeywordOwner::PairingSeparator
         | KeywordOwner::SpaceConstraint
         | KeywordOwner::CarriedReductionCarry

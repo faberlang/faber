@@ -675,6 +675,12 @@ pub(super) fn collect_expr_defs(
                 collect_block_defs(body, registry);
             }
         }
+        HirExpressionKind::SortKeys { source, range, .. } => {
+            collect_expr_defs(source, registry);
+            if let Some(range) = range {
+                collect_expr_defs(&range.expr, registry);
+            }
+        }
         HirExpressionKind::ShapedCompare(compare) => {
             collect_expr_defs(compare.operands.left(), registry);
             collect_expr_defs(compare.operands.right(), registry);

@@ -346,7 +346,10 @@ impl Parser {
             for source in &clause.sources {
                 if matches!(
                     source.kind,
-                    ExprKind::Sort(_) | ExprKind::Reduce(_) | ExprKind::CarriedReduce(_)
+                    ExprKind::Sort(_)
+                        | ExprKind::SortKeys(_)
+                        | ExprKind::Reduce(_)
+                        | ExprKind::CarriedReduce(_)
                 ) {
                     self.errors.push(ParseError::from_id(
                         DiagnosticId::ForLoopSourceSortReduceUnbound,

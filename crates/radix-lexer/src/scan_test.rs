@@ -871,6 +871,17 @@ fn minmax_confusable_arrows_do_not_suggest_retired_glyphs() {
     let downward = lex("↓");
     assert_eq!(downward.tokens[0].kind, TokenKind::PostDec);
     assert!(downward.errors.is_empty());
+
+    for (glyph, expected) in [
+        ("▲", TokenKind::TriangleUpFilled),
+        ("▼", TokenKind::TriangleDownFilled),
+        ("△", TokenKind::TriangleUpHollow),
+        ("▽", TokenKind::TriangleDownHollow),
+    ] {
+        let lexed = lex(glyph);
+        assert!(lexed.errors.is_empty(), "{glyph}: {:?}", lexed.errors);
+        assert_eq!(lexed.tokens[0].kind, expected, "{glyph}");
+    }
 }
 
 #[test]

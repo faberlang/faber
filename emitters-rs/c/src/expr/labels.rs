@@ -161,6 +161,7 @@ pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::CarriedReduce { .. } => "carried_reduce",
         HirExpressionKind::Scan { .. } => "scan",
         HirExpressionKind::Sort { .. } => "sort expression",
+        HirExpressionKind::SortKeys { .. } => "triangle_sort_keys_not_lowered",
         HirExpressionKind::ShapedConversion(_) | HirExpressionKind::ShapedConversionAssign(_) => {
             "shaped_conversion_target_unsupported"
         }

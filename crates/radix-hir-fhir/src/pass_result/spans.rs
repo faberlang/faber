@@ -906,6 +906,21 @@ fn validate_expr_spans(
                 validate_block_spans(b, source_path, stage)?;
             }
         }
+        HirExpressionKind::SortKeys {
+            source,
+            keys,
+            range,
+            ..
+        } => {
+            validate_expr_spans(source, source_path, stage)?;
+            for key in keys {
+                check_span(key.span, "sort key", source_path, stage)?;
+            }
+            if let Some(range) = range {
+                check_span(range.span, "sort range", source_path, stage)?;
+                validate_expr_spans(&range.expr, source_path, stage)?;
+            }
+        }
         HirExpressionKind::ShapedCompare(cmp) => {
             validate_expr_spans(cmp.operands.left(), source_path, stage)?;
             validate_expr_spans(cmp.operands.right(), source_path, stage)?;

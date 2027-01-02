@@ -721,6 +721,13 @@ impl AirPurityChecker<'_> {
                     self.check_block(body);
                 }
             }
+            HirExpressionKind::SortKeys { source, range, .. } => {
+                self.reject(expr.span, DiagnosticId::SortExpressionUnsupported);
+                self.check_expr(source);
+                if let Some(range) = range {
+                    self.check_expr(&range.expr);
+                }
+            }
             HirExpressionKind::ShapedConversion(conversion) => {
                 use radix_types::shaped_conversion::{ShapedFamily, lane_float, parts};
                 let supported = conversion.params.is_empty()

@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4981"
+diagnostics = ["E2068"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Book {
+    mut signed year
+    mut string title
+}
+
+fn bad_unknown(list<Book> books) → list<Book> {
+    return sort from books by [missing ▲]
+}

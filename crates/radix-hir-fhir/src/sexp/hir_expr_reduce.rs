@@ -343,6 +343,67 @@ pub(super) fn encode_reduce(v: &HirExpressionKind, i: &Interner) -> Result<Sexp,
                 Sexp::Bool(*mutable),
             ],
         )),
+        K::SortKeys {
+            source_mode,
+            source,
+            keys,
+            range,
+        } => {
+            let encoded_keys = keys
+                .iter()
+                .map(|key| {
+                    let dir = match key.direction {
+                        HirSortKeyDirection::AscNullsLast => "asc-nulls-last",
+                        HirSortKeyDirection::DescNullsLast => "desc-nulls-last",
+                        HirSortKeyDirection::AscNullsFirst => "asc-nulls-first",
+                        HirSortKeyDirection::DescNullsFirst => "desc-nulls-first",
+                    };
+                    let ty = key.ty.map_or(Sexp::Nil, |ty| encode_u64(ty.0.into()));
+                    node(
+                        "sort-key",
+                        [
+                            encode_symbol(key.name, i),
+                            Sexp::Symbol(dir.into()),
+                            ty,
+                            encode_span(key.span),
+                        ],
+                    )
+                })
+                .collect::<Vec<_>>();
+            let encoded_range = match range {
+                None => Sexp::Nil,
+                Some(r) => {
+                    let mode = match r.mode {
+                        HirSortRangeMode::Range => "range",
+                        HirSortRangeMode::Exclusive => "exclusive",
+                        HirSortRangeMode::Inclusive => "inclusive",
+                    };
+                    node(
+                        "sort-range",
+                        [
+                            Sexp::Symbol(mode.into()),
+                            encode_hir_expression(&r.expr, i)?,
+                            encode_span(r.span),
+                        ],
+                    )
+                }
+            };
+            Ok(node(
+                "sort-keys",
+                [
+                    Sexp::Symbol(
+                        match source_mode {
+                            HirSortSource::Values => "values",
+                            HirSortSource::Keys => "keys",
+                        }
+                        .into(),
+                    ),
+                    encode_hir_expression(source, i)?,
+                    Sexp::List(encoded_keys),
+                    encoded_range,
+                ],
+            ))
+        }
         _ => Err(invalid("expected reduction, scan or sort")),
     }
 }
@@ -483,6 +544,63 @@ pub(super) fn decode_reduce(
                     Some(read_block(body, i, types)?)
                 },
                 mutable: *mutable,
+            }
+        }
+        ("sort-keys", [mode, source, Sexp::List(encoded_keys), encoded_range]) => {
+            let source_mode = match mode {
+                Sexp::Symbol(s) if s == "values" => HirSortSource::Values,
+                Sexp::Symbol(s) if s == "keys" => HirSortSource::Keys,
+                _ => return Err(invalid("unknown sort source")),
+            };
+            let mut keys = Vec::with_capacity(encoded_keys.len());
+            for item in encoded_keys {
+                let parts = children(item, "sort-key", 4)?;
+                let name = decode_symbol(&parts[0], i)?;
+                let direction = match &parts[1] {
+                    Sexp::Symbol(s) if s == "asc-nulls-last" => HirSortKeyDirection::AscNullsLast,
+                    Sexp::Symbol(s) if s == "desc-nulls-last" => HirSortKeyDirection::DescNullsLast,
+                    Sexp::Symbol(s) if s == "asc-nulls-first" => HirSortKeyDirection::AscNullsFirst,
+                    Sexp::Symbol(s) if s == "desc-nulls-first" => {
+                        HirSortKeyDirection::DescNullsFirst
+                    }
+                    _ => return Err(invalid("unknown sort key direction")),
+                };
+                let ty = if matches!(parts[2], Sexp::Nil) {
+                    None
+                } else {
+                    let id = TypeId(index_number(&parts[2])?);
+                    if id.0 as usize >= types.type_count() {
+                        return Err(invalid("sort key type outside table"));
+                    }
+                    Some(id)
+                };
+                let span = decode_span(&parts[3])?;
+                keys.push(HirSortKey {
+                    name,
+                    direction,
+                    ty,
+                    span,
+                });
+            }
+            let range = if matches!(encoded_range, Sexp::Nil) {
+                None
+            } else {
+                let parts = children(encoded_range, "sort-range", 3)?;
+                let mode = match &parts[0] {
+                    Sexp::Symbol(s) if s == "range" => HirSortRangeMode::Range,
+                    Sexp::Symbol(s) if s == "exclusive" => HirSortRangeMode::Exclusive,
+                    Sexp::Symbol(s) if s == "inclusive" => HirSortRangeMode::Inclusive,
+                    _ => return Err(invalid("unknown sort range mode")),
+                };
+                let expr = Box::new(decode_hir_expression(&parts[1], i, types)?);
+                let span = decode_span(&parts[2])?;
+                Some(HirSortRange { mode, expr, span })
+            };
+            K::SortKeys {
+                source_mode,
+                source: Box::new(decode_hir_expression(source, i, types)?),
+                keys,
+                range,
             }
         }
         _ => return Err(invalid("unknown reduction, scan or sort arity")),

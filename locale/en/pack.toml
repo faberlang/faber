@@ -248,6 +248,7 @@ singula = "each"
 ordinata = "sort"
 ascendens = "asc"
 descendens = "desc"
+secundum = "by"
 # Bisect bound policy (`.biseca<via superior>`).
 inferior = "lower"
 superior = "upper"
@@ -9260,6 +9261,34 @@ help = "use a smaller superscript exponent or call `.power(n)` with a computed v
 [diagnostics.E2064]
 message = "reverse membership `{glyph}` is not yet implemented"
 help = "rewrite using forward membership (`∈` or `∉`) until reverse containment semantics are implemented"
+
+[diagnostics.E2065]
+message = "observation range must follow the sort keys, not precede `{ex}`"
+help = "write `{ordinata} {ex} source {secundum} [key ▲] {ab} start ‥ end` (or trailing `{ante}` / `{usque}`)"
+
+[diagnostics.E2066]
+message = "sort key `{key}` requires a triangle direction glyph"
+help = "append `▲` (asc, absent last), `▼` (desc, absent last), `△` (asc, absent first), or `▽` (desc, absent first)"
+
+[diagnostics.E2067]
+message = "sort key `{key}` specifies more than one direction glyph"
+help = "keep exactly one triangle direction glyph (`▲`, `▼`, `△`, or `▽`) on each sort key"
+
+[diagnostics.E2068]
+message = "unknown sort key `{key}` on source type"
+help = "use a named axis or readable member present on the source elements"
+
+[diagnostics.E2069]
+message = "ambiguous sort key `{key}` on source type"
+help = "disambiguate the source type so `{key}` resolves to a single axis or member"
+
+[diagnostics.E2070]
+message = "invalid trailing observation range in sort expression"
+help = "use `{ab} start ‥ end` with integer bounds, or `{ante}` / `{usque}` with a finite integer bound"
+
+[diagnostics.E2071]
+message = "sort key list cannot be empty"
+help = "provide at least one key with a triangle direction glyph, such as `[year ▼]`"
 
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"

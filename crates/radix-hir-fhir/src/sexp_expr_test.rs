@@ -664,6 +664,32 @@ fn expression_codec_sort_and_carried_reductions() {
                 nest: Box::new(sort),
             },
         ),
+        expr(
+            8,
+            HirExpressionKind::SortKeys {
+                source_mode: HirSortSource::Values,
+                source: Box::new(value()),
+                keys: vec![
+                    HirSortKey {
+                        name: i.intern("year"),
+                        direction: HirSortKeyDirection::DescNullsLast,
+                        ty: Some(TypeId(0)),
+                        span: Span::new(0, 0),
+                    },
+                    HirSortKey {
+                        name: i.intern("title"),
+                        direction: HirSortKeyDirection::AscNullsFirst,
+                        ty: None,
+                        span: Span::new(0, 0),
+                    },
+                ],
+                range: Some(HirSortRange {
+                    mode: HirSortRangeMode::Exclusive,
+                    expr: Box::new(expr(9, HirExpressionKind::Literal(HirLiteral::Int(20)))),
+                    span: Span::new(0, 0),
+                }),
+            },
+        ),
     ];
     for e in cases {
         let wire = encode_hir_expression(&e, &i).unwrap();

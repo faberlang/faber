@@ -1370,6 +1370,7 @@ GLYPH_ROLE_BASELINE: dict[str, str] = {
     "⊺": "transpose", "⊻": "bitwise", "⌈": "rounding", "⌉": "rounding",
     "⌊": "rounding", "⌋": "rounding", "✓": "conditional", "✗": "conditional",
     "⊔": "arithmetic", "⊓": "arithmetic",
+    "▲": "sort_direction", "△": "sort_direction", "▼": "sort_direction", "▽": "sort_direction",
 }
 
 

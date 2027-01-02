@@ -169,3 +169,83 @@ fn sort_key_brackets_stay_arrays_and_parenthesized_commas_stay_refused() {
         radix_diagnostics::DiagnosticId::ParenthesizedExpressionEnd,
     );
 }
+
+#[test]
+fn sort_triangle_keys_and_trailing_ranges_parse_faithfully() {
+    use radix_syntax::{SortKeyDirection, SortRangeMode};
+
+    let cases = [
+        (
+            "functio t(lista<Liber> libri) → lista<Liber> { ordinata ex libri secundum [annus ▼, titulus ▲, id ▲] ab 20 ‥ 40 }",
+            vec![
+                ("annus", SortKeyDirection::DescNullsLast),
+                ("titulus", SortKeyDirection::AscNullsLast),
+                ("id", SortKeyDirection::AscNullsLast),
+            ],
+            Some(SortRangeMode::Range),
+        ),
+        (
+            "functio t(lista<Liber> libri) → lista<Liber> { ordinata ex libri secundum [pretium △] ante 20 }",
+            vec![("pretium", SortKeyDirection::AscNullsFirst)],
+            Some(SortRangeMode::Exclusive),
+        ),
+        (
+            "functio t(lista<Liber> libri) → lista<Liber> { ordinata ex libri secundum [pretium ▽] usque 19 }",
+            vec![("pretium", SortKeyDirection::DescNullsFirst)],
+            Some(SortRangeMode::Inclusive),
+        ),
+    ];
+
+    for (source, expected_keys, expected_range) in cases {
+        let result = parse_ok_la(source);
+        let program = result.program.expect("program");
+        let interner = result.interner;
+        let StmtKind::Func(function) = &program.statements[0].kind else {
+            panic!("expected function");
+        };
+        let StmtKind::Expr(statement) = &function.body.as_ref().expect("body").statements[0].kind
+        else {
+            panic!("expected expression statement");
+        };
+        let ExprKind::SortKeys(sort) = &statement.expr.kind else {
+            panic!("expected SortKeys node");
+        };
+        assert_eq!(sort.source_mode, SortSourceMode::Values);
+        let actual_keys: Vec<_> = sort
+            .keys
+            .iter()
+            .map(|k| (interner.resolve(k.key.name), k.direction))
+            .collect();
+        assert_eq!(actual_keys, expected_keys);
+        assert_eq!(sort.range.as_ref().map(|r| r.mode), expected_range);
+    }
+
+    assert!(
+        parse_program_la("functio t(signatus secundum) → signatus { redde secundum }").success(),
+        "`secundum` stays an ordinary identifier outside the sort slot"
+    );
+}
+
+#[test]
+fn sort_triangle_keys_reject_bad_heads_duplicate_dirs_arrows_and_empty() {
+    for (source, id) in [
+        (
+            "functio t(lista<Liber> libri) → lista<Liber> { ordinata ab 20 ‥ 40 ex libri }",
+            radix_diagnostics::DiagnosticId::SortRangeBeforeSource,
+        ),
+        (
+            "functio t(lista<Liber> libri) → lista<Liber> { ordinata ex libri secundum [annus ▼ ▲] }",
+            radix_diagnostics::DiagnosticId::SortKeyDuplicateDirection,
+        ),
+        (
+            "functio t(lista<Liber> libri) → lista<Liber> { ordinata ex libri secundum [annus ↑] }",
+            radix_diagnostics::DiagnosticId::SortKeyMissingDirection,
+        ),
+        (
+            "functio t(lista<Liber> libri) → lista<Liber> { ordinata ex libri secundum [] }",
+            radix_diagnostics::DiagnosticId::SortKeysEmpty,
+        ),
+    ] {
+        assert_parse_error_id_la(source, id);
+    }
+}

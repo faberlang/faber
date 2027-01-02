@@ -4025,6 +4025,31 @@ impl HirVisitor for BodyHashCtx<'_> {
                 self.str(mode_tag);
                 self.bools(&[body.is_some(), *mutable]);
             }
+            HirExpressionKind::SortKeys {
+                source_mode,
+                keys,
+                range,
+                ..
+            } => {
+                self.str("sort_keys");
+                let mode_tag = match source_mode {
+                    HirSortSource::Values => "values",
+                    HirSortSource::Keys => "keys",
+                };
+                self.str(mode_tag);
+                self.usize(keys.len());
+                for key in keys {
+                    self.str(self.analysis.interner.resolve(key.name));
+                    self.str(key.direction.glyph());
+                }
+                match range {
+                    Some(range) => {
+                        self.bool(true);
+                        self.str(&format!("{:?}", range.mode));
+                    }
+                    None => self.bool(false),
+                }
+            }
             HirExpressionKind::Ref(kind, _) => {
                 self.str("ref");
                 self.str(&format!("{kind:?}"));

@@ -898,6 +898,12 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_block(body);
             }
         }
+        HirExpressionKind::SortKeys { source, range, .. } => {
+            visitor.visit_expr(source);
+            if let Some(range) = range {
+                visitor.visit_expr(&range.expr);
+            }
+        }
         HirExpressionKind::ShapedConversion(conversion) => {
             walk_shaped_conversion(visitor, conversion)
         }
@@ -1927,6 +1933,12 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             }
             if let Some(body) = body {
                 visitor.visit_block_mut(body);
+            }
+        }
+        HirExpressionKind::SortKeys { source, range, .. } => {
+            visitor.visit_expr_mut(source);
+            if let Some(range) = range {
+                visitor.visit_expr_mut(&mut range.expr);
             }
         }
         HirExpressionKind::ShapedConversion(conversion) => {

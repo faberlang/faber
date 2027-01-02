@@ -414,6 +414,12 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 scan_rust_block(body, file, diagnostics);
             }
         }
+        ExprKind::SortKeys(sort) => {
+            scan_rust_expr(&sort.source, file, diagnostics);
+            if let Some(range) = &sort.range {
+                scan_rust_expr(&range.expr, file, diagnostics);
+            }
+        }
         // `⇇` copy-into: same contract as the Go scanner — walk
         // subexpressions only.
         ExprKind::CopyInto(copy) => {

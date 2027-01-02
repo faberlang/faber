@@ -1054,7 +1054,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 180 adds space family parameters and value applications.
 /// Version 181 adds dependent sum and product space binders.
 /// Version 182 adds reverse membership binary operators (`Contains` / `NotContains`).
-pub const SCHEMA_VERSION: u32 = 182;
+/// Version 183 adds triangle-keyed sort expressions (`SortKeys`) with trailing observation ranges.
+pub const SCHEMA_VERSION: u32 = 183;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

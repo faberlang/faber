@@ -3377,6 +3377,21 @@ pub enum HirExpressionKind {
         /// Resolved space expression carrying its base `DefId` and applied arguments.
         space: HirSpaceExpr,
     },
+    /// Keyed sort expression `sort from|ref <source> by [<key> <triangle>, ...] [range|exclusive|inclusive <expr>]`.
+    ///
+    /// Preserves source order, resolved key bindings/types, postfix triangle directions
+    /// (including missing-value placement), and optional trailing observation range for
+    /// downstream execution (#4982, #4983). Appended to preserve existing FHIR discriminants.
+    SortKeys {
+        /// Whether the sort orders values (`ex`) or map keys (`de`).
+        source_mode: HirSortSource,
+        /// The sorted source collection.
+        source: Box<HirExpression>,
+        /// Nonempty ordered list of triangle sort keys.
+        keys: Vec<HirSortKey>,
+        /// Optional trailing positional range restricting the ordered observation.
+        range: Option<HirSortRange>,
+    },
 }
 
 /// Sort direction; locale packs own the words.
@@ -3451,6 +3466,91 @@ impl HirSortSource {
     pub const fn keyword_key(self) -> &'static str {
         self.keyword_id().canonical_key()
     }
+}
+
+/// Direction and missing-value placement for a postfix triangle sort key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HirSortKeyDirection {
+    /// `▲` (U+25B2): ascending, absent values last.
+    AscNullsLast,
+    /// `▼` (U+25BC): descending, absent values last.
+    DescNullsLast,
+    /// `△` (U+25B3): ascending, absent values first.
+    AscNullsFirst,
+    /// `▽` (U+25BD): descending, absent values first.
+    DescNullsFirst,
+}
+
+impl HirSortKeyDirection {
+    /// Surface triangle glyph for this direction and missing-value placement.
+    #[must_use]
+    pub const fn glyph(self) -> &'static str {
+        match self {
+            Self::AscNullsLast => "▲",
+            Self::DescNullsLast => "▼",
+            Self::AscNullsFirst => "△",
+            Self::DescNullsFirst => "▽",
+        }
+    }
+
+    /// True when present values are ordered descending (`▼` or `▽`).
+    #[must_use]
+    pub const fn is_descending(self) -> bool {
+        matches!(self, Self::DescNullsLast | Self::DescNullsFirst)
+    }
+
+    /// True when absent values are placed first (`△` or `▽`).
+    #[must_use]
+    pub const fn nulls_first(self) -> bool {
+        matches!(self, Self::AscNullsFirst | Self::DescNullsFirst)
+    }
+}
+
+/// One named projection key paired with its triangle direction and resolved type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirSortKey {
+    /// Authored projection key name.
+    pub name: Symbol,
+    /// Postfix triangle direction and missing-value placement.
+    pub direction: HirSortKeyDirection,
+    /// Resolved projection value type populated by typecheck (`None` before typecheck).
+    pub ty: Option<TypeId>,
+    /// Source span covering `<name> <triangle>`.
+    pub span: Span,
+}
+
+/// Mode of a trailing observation range after triangle sort keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HirSortRangeMode {
+    /// `range <range-expr>` (la `ab`), e.g. `range 20 ‥ 40`.
+    Range,
+    /// `exclusive <expr>` (la `ante`), e.g. `exclusive 20`.
+    Exclusive,
+    /// `inclusive <expr>` (la `usque`), e.g. `inclusive 19`.
+    Inclusive,
+}
+
+impl HirSortRangeMode {
+    /// Typed keyword identity (`ab` / `ante` / `usque`).
+    #[must_use]
+    pub const fn keyword_id(self) -> radix_lexer::KeywordId {
+        match self {
+            Self::Range => radix_lexer::KeywordId::Ab,
+            Self::Exclusive => radix_lexer::KeywordId::Ante,
+            Self::Inclusive => radix_lexer::KeywordId::Usque,
+        }
+    }
+}
+
+/// Trailing positional range restricting an ordered observation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirSortRange {
+    /// Authored range keyword mode preserved verbatim for formatting/locale round-trip.
+    pub mode: HirSortRangeMode,
+    /// Authored range or bound expression.
+    pub expr: Box<HirExpression>,
+    /// Source span covering the range keyword and expression.
+    pub span: Span,
 }
 
 /// Reduction identities are stable; locale packs own their words.

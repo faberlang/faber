@@ -108,7 +108,14 @@ impl Parser {
         if self.is_keyword_key(radix_lexer::KeywordId::Ordinata)
             && matches!(
                 self.keyword_ident_at(1),
-                Some(TokenKind::Via | TokenKind::Ex)
+                Some(
+                    TokenKind::Via
+                        | TokenKind::Ex
+                        | TokenKind::De
+                        | TokenKind::Ab
+                        | TokenKind::Ante
+                        | TokenKind::Usque
+                )
             )
         {
             return self.parse_sort_expr();

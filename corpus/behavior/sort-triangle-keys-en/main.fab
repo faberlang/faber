@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4981"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Book {
+    mut signed year
+    mut string title
+    mut signed id
+    mut signed ∪ none price
+}
+
+fn check_cases(list<Book> books) → list<Book> {
+    let list<Book> a ← sort from books by [year ▼, title ▲, id ▲] range 20 ‥ 40
+    let list<Book> b ← sort from books by [price ▲] exclusive 20
+    let list<Book> c ← sort from books by [price ▼] inclusive 19
+    let list<Book> d ← sort from books by [price △, year ▽]
+    let list<Book> e ← sort from books by [year ▲] range -10 ‥ 35
+    let signed by ← 1
+    return a
+}

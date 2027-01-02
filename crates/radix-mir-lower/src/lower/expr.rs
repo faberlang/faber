@@ -202,6 +202,7 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::Sort { direction, source_mode, source, binding, body, .. } => {
                 self.visit_sort_expr(*direction, *source_mode, source, binding.as_ref(), body.as_ref(), expr)
             }
+            HirExpressionKind::SortKeys { .. } => self.visit_unsupported_expr(&expr.kind, expr),
             HirExpressionKind::ShapedCompare(compare) => self.visit_shaped_compare_expr(compare, expr),
             // `src ↠ U via … ⊥ d` keeps its container family and shape; the fallback runs the
             // same per-element `↦` the typed whole-shape conversion would, evaluating `src` once.

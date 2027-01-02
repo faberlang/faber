@@ -641,7 +641,34 @@ impl Parser {
     pub(super) fn parse_sort_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
+        if self.is_keyword_key(radix_lexer::KeywordId::Ab)
+            || self.is_keyword_key(radix_lexer::KeywordId::Ante)
+            || self.is_keyword_key(radix_lexer::KeywordId::Usque)
+        {
+            return Err(ParseError::from_id(
+                DiagnosticId::SortRangeBeforeSource,
+                ParseErrorKind::Unexpected,
+                self.current_span(),
+            ));
+        }
         if !self.eat_keyword_ident(TokenKind::Via) {
+            let source_span = self.current_span();
+            let source_mode = if self.eat_keyword_ident(TokenKind::Ex) {
+                Some(SortSourceMode::Values)
+            } else if self.eat_keyword_ident(TokenKind::De) {
+                Some(SortSourceMode::Keys)
+            } else {
+                None
+            };
+            if let Some(source_mode) = source_mode {
+                let source = self.parse_expression()?;
+                if self.is_keyword_key(radix_lexer::KeywordId::Secundum) {
+                    return self.parse_sort_keys_after_by(start, source_mode, source);
+                }
+                let mut err = self.sort_error(DiagnosticId::SortRequiresVia, "directions");
+                err.span = source_span;
+                return Err(err);
+            }
             return Err(self.sort_error(DiagnosticId::SortRequiresVia, "directions"));
         }
         let direction = match self.peek().kind {
@@ -702,6 +729,100 @@ impl Parser {
             })),
             span: start.merge(self.previous_span()),
         })
+    }
+
+    /// Parse `secundum [<key> <triangle>, ...] [ab|ante|usque <expr>]` after `ordinata ex|de <source>`.
+    fn parse_sort_keys_after_by(
+        &mut self,
+        start: Span,
+        source_mode: SortSourceMode,
+        source: Expr,
+    ) -> Result<Expr, ParseError> {
+        self.advance(); // consume `secundum` / `by`
+        if !self.eat(&TokenKind::LBracket) {
+            return Err(ParseError::from_id(
+                DiagnosticId::SortKeysEmpty,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        if self.check(&TokenKind::RBracket) {
+            return Err(ParseError::from_id(
+                DiagnosticId::SortKeysEmpty,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        let mut keys = Vec::new();
+        loop {
+            let key = self.parse_ident()?;
+            let key_name = self.interner.resolve(key.name).to_owned();
+            let Some(direction) = Self::sort_triangle_direction(&self.peek().kind) else {
+                return Err(ParseError::from_id(
+                    DiagnosticId::SortKeyMissingDirection,
+                    ParseErrorKind::Expected,
+                    self.current_span(),
+                )
+                .with_arg("key", key_name));
+            };
+            let dir_span = self.current_span();
+            self.advance();
+            if Self::sort_triangle_direction(&self.peek().kind).is_some() {
+                return Err(ParseError::from_id(
+                    DiagnosticId::SortKeyDuplicateDirection,
+                    ParseErrorKind::Unexpected,
+                    self.current_span(),
+                )
+                .with_arg("key", key_name));
+            }
+            keys.push(SortKeySpec {
+                span: key.span.merge(dir_span),
+                key,
+                direction,
+            });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect_issue(&TokenKind::RBracket, DiagnosticId::ArrayLiteralEnd)?;
+        let range_mode = if self.is_keyword_key(radix_lexer::KeywordId::Ab) {
+            Some(SortRangeMode::Range)
+        } else if self.is_keyword_key(radix_lexer::KeywordId::Ante) {
+            Some(SortRangeMode::Exclusive)
+        } else if self.is_keyword_key(radix_lexer::KeywordId::Usque) {
+            Some(SortRangeMode::Inclusive)
+        } else {
+            None
+        };
+        let range = if let Some(mode) = range_mode {
+            let range_start = self.current_span();
+            self.advance();
+            let expr = Box::new(self.parse_expression()?);
+            let span = range_start.merge(self.previous_span());
+            Some(SortRangeClause { mode, expr, span })
+        } else {
+            None
+        };
+        Ok(Expr {
+            id: self.next_id(),
+            kind: ExprKind::SortKeys(Box::new(SortKeysExpr {
+                source_mode,
+                source: Box::new(source),
+                keys,
+                range,
+            })),
+            span: start.merge(self.previous_span()),
+        })
+    }
+
+    const fn sort_triangle_direction(kind: &TokenKind) -> Option<SortKeyDirection> {
+        match kind {
+            TokenKind::TriangleUpFilled => Some(SortKeyDirection::AscNullsLast),
+            TokenKind::TriangleDownFilled => Some(SortKeyDirection::DescNullsLast),
+            TokenKind::TriangleUpHollow => Some(SortKeyDirection::AscNullsFirst),
+            TokenKind::TriangleDownHollow => Some(SortKeyDirection::DescNullsFirst),
+            _ => None,
+        }
     }
 
     /// Malformed sort expression: a named `PARSE001` issue listing the words

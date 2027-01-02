@@ -2010,6 +2010,8 @@ pub enum ExprKind {
     Map(Box<MapExpr>),
     /// Owned sort expression: `ordinata via ascendens ex source [fixum x { key }]`.
     Sort(Box<SortExpr>),
+    /// Keyed sort expression: `ordinata ex|de source secundum [key ▲, ...] [range|exclusive|inclusive expr]`.
+    SortKeys(Box<SortKeysExpr>),
     /// Copy-into statement: `target ⇇ value` (U+21C7).
     ///
     /// Copies every value of `value` into the existing storage of `target`;
@@ -2269,6 +2271,90 @@ pub enum SortSourceMode {
     Values,
     /// Order source keys (`de`).
     Keys,
+}
+
+/// Direction and missing-value placement for a postfix triangle sort key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum SortKeyDirection {
+    /// `▲` (U+25B2): ascending, absent values last.
+    AscNullsLast,
+    /// `▼` (U+25BC): descending, absent values last.
+    DescNullsLast,
+    /// `△` (U+25B3): ascending, absent values first.
+    AscNullsFirst,
+    /// `▽` (U+25BD): descending, absent values first.
+    DescNullsFirst,
+}
+
+impl SortKeyDirection {
+    /// Surface triangle glyph for this direction and missing-value placement.
+    #[must_use]
+    pub const fn glyph(self) -> &'static str {
+        match self {
+            Self::AscNullsLast => "▲",
+            Self::DescNullsLast => "▼",
+            Self::AscNullsFirst => "△",
+            Self::DescNullsFirst => "▽",
+        }
+    }
+
+    /// True when present values are ordered descending (`▼` or `▽`).
+    #[must_use]
+    pub const fn is_descending(self) -> bool {
+        matches!(self, Self::DescNullsLast | Self::DescNullsFirst)
+    }
+
+    /// True when absent values are placed first (`△` or `▽`).
+    #[must_use]
+    pub const fn nulls_first(self) -> bool {
+        matches!(self, Self::AscNullsFirst | Self::DescNullsFirst)
+    }
+}
+
+/// One named projection key paired with its postfix triangle direction.
+#[derive(Debug, Serialize)]
+pub struct SortKeySpec {
+    /// Authored key identifier resolved against source element projections.
+    pub key: Ident,
+    /// Triangle direction and missing-value placement.
+    pub direction: SortKeyDirection,
+    /// Source span covering `<key> <triangle>`.
+    pub span: Span,
+}
+
+/// Mode of a trailing observation range after triangle sort keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum SortRangeMode {
+    /// `range <range-expr>` (la `ab`), e.g. `range 20 ‥ 40`.
+    Range,
+    /// `exclusive <expr>` (la `ante`), e.g. `exclusive 20`.
+    Exclusive,
+    /// `inclusive <expr>` (la `usque`), e.g. `inclusive 19`.
+    Inclusive,
+}
+
+/// Trailing positional range restricting an ordered observation.
+#[derive(Debug, Serialize)]
+pub struct SortRangeClause {
+    /// Authored range keyword mode.
+    pub mode: SortRangeMode,
+    /// Range or bound expression.
+    pub expr: Box<Expr>,
+    /// Source span covering the range keyword and expression.
+    pub span: Span,
+}
+
+/// Keyed sort expression: `sort from|ref <source> by [<key> <triangle>, ...] [range|exclusive|inclusive <expr>]`.
+#[derive(Debug, Serialize)]
+pub struct SortKeysExpr {
+    /// Whether the sort orders values (`ex`) or map keys (`de`).
+    pub source_mode: SortSourceMode,
+    /// Expression supplying the source sequence or collection.
+    pub source: Box<Expr>,
+    /// Nonempty ordered list of triangle sort keys.
+    pub keys: Vec<SortKeySpec>,
+    /// Optional trailing positional observation range.
+    pub range: Option<SortRangeClause>,
 }
 
 /// Tuple construction with explicit element types and ordered value expressions.

@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4981"
+diagnostics = ["E2069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class A {
+    mut signed year
+}
+
+class B {
+    mut string year
+}
+
+fn bad_ambiguous(list<A ∪ B> items) → list<A ∪ B> {
+    return sort from items by [year ▲]
+}
