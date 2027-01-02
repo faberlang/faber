@@ -17,20 +17,23 @@
 #[path = "snapshot_test.rs"]
 mod tests;
 
-use crate::native_roundtrip::inventory::{
-    INVENTORY_SCHEMA_VERSION, InventoryEntry, ReconciliationReport, run_inventory,
-};
+#[path = "snapshot_verify.rs"]
+mod verify;
+
+pub use verify::{compare_snapshots, verify_snapshot};
+
+use crate::native_roundtrip::inventory::{InventoryEntry, ReconciliationReport, run_inventory};
 use crate::native_roundtrip::normalize::{
     BlobRef, CANONICAL_STYLE_LABEL, NormalizeStage, NormalizeStatus, SectionEmitFlags,
-    canonicalize_document, emit_reference_sections_and_reconstruct, push_blob, verify_blob_ref,
+    canonicalize_document, emit_reference_sections_and_reconstruct, push_blob,
 };
 use crate::native_roundtrip::outcome::{
-    FABER_ROUTE, JudgedCaseOutcome, NormalizationOutcomeInput, NormalizationStatus,
-    OUTCOME_SCHEMA_VERSION, OutcomeKind, judge_case_outcome,
+    FABER_ROUTE, JudgedCaseOutcome, NormalizationOutcomeInput, NormalizationStatus, OutcomeKind,
+    judge_case_outcome,
 };
 use crate::native_roundtrip::reference::{
     REFERENCE_SCHEMA_VERSION, RecordedDiagnostic, ReferenceEntry, ReferenceStage, ReferenceStatus,
-    display_relative_path, find_repo_root, is_sha256_hex, resolve_cases_root, resolve_entry_path,
+    display_relative_path, find_repo_root, resolve_cases_root, resolve_entry_path,
     resolve_library_home,
 };
 use radix::module::driver::peel_raw_source;
@@ -55,6 +58,9 @@ pub const SNAPSHOT_FILE: &str = "snapshot.json";
 
 /// Filename for the volatile sidecar excluded from replay comparisons.
 pub const RUN_META_FILE: &str = "run_meta.json";
+
+/// Honest formatter mode recorded when canonicalization runs inside the harness binary.
+pub const IN_PROCESS_FORMATTER_MODE: &str = "in_process";
 
 /// Eligibility classification distinguishing clean reproducible baselines from diagnostic-only
 /// failing captures.
@@ -99,6 +105,8 @@ pub struct SnapshotOptions {
     pub width: Option<usize>,
     /// Whether locale translation occurred (`false` for same-locale baseline).
     pub translate: bool,
+    /// Formatter execution mode (`"in_process"` for this harness).
+    pub formatter_mode: String,
 }
 
 impl SnapshotOptions {
@@ -110,6 +118,7 @@ impl SnapshotOptions {
             canonical_style: CANONICAL_STYLE_LABEL.to_owned(),
             width: None,
             translate: false,
+            formatter_mode: IN_PROCESS_FORMATTER_MODE.to_owned(),
         }
     }
 }
@@ -178,7 +187,7 @@ pub struct SnapshotMetadata {
     pub case_filter: Option<String>,
     /// SHA-256 hex digest of the harness executable (`std::env::current_exe()`).
     pub runner_binary_sha256: String,
-    /// SHA-256 hex digest of `--formatter-bin` (or `runner_binary_sha256` when in-process).
+    /// SHA-256 hex digest of the in-process formatter binary (`runner_binary_sha256`).
     pub formatter_binary_sha256: String,
     /// Sorted Cargo features compiled into `faber-corpus`.
     pub cargo_features: Vec<String>,
@@ -248,8 +257,6 @@ pub struct BaselineOptions {
     pub case_filter: Option<PathBuf>,
     /// Optional library-home override (defaults to `<repo_root>/native`).
     pub library_home: Option<PathBuf>,
-    /// Optional external formatter binary path hashed into `formatter_binary_sha256`.
-    pub formatter_bin: Option<PathBuf>,
     /// Number of parallel worker processes (`1` runs in-process sequentially).
     pub jobs: usize,
 }
@@ -273,8 +280,9 @@ pub struct VerifyOptions {
     pub offline: bool,
     /// Optional library-home override used when computing live `library_content_sha256`.
     pub library_home: Option<PathBuf>,
-    /// Optional formatter binary path used when computing live `formatter_binary_sha256`.
-    pub formatter_bin: Option<PathBuf>,
+    /// Optional pinned source `manifest.jsonl` SHA-256 digest checked in both online and offline
+    /// modes.
+    pub expected_manifest_sha256: Option<String>,
     /// Explicit expected runner binary SHA-256 override (primarily for tests).
     pub expected_runner_binary_sha256: Option<String>,
     /// Explicit expected formatter binary SHA-256 override (primarily for tests).
@@ -348,10 +356,7 @@ pub fn capture_baseline(options: &BaselineOptions) -> Result<BaselineReport, Str
     let runner_exe = std::env::current_exe()
         .map_err(|error| format!("cannot resolve current runner executable: {error}"))?;
     let runner_binary_sha256 = sha256_file(&runner_exe)?;
-    let formatter_binary_sha256 = match options.formatter_bin.as_deref() {
-        Some(path) => sha256_file(path)?,
-        None => runner_binary_sha256.clone(),
-    };
+    let formatter_binary_sha256 = runner_binary_sha256.clone();
 
     let (git_revision, git_dirty) = query_git_state(&repo_root);
     let suite_label = display_relative_path(&suite_abs, Some(&repo_root), &suite_abs);
@@ -412,6 +417,8 @@ pub fn capture_baseline(options: &BaselineOptions) -> Result<BaselineReport, Str
         git_dirty,
         inventory.reconciliation.case_filter.as_deref(),
         &inventory.reconciliation,
+        inventory.entries.len(),
+        rows.len(),
         &counts_by_outcome,
     );
 
@@ -521,155 +528,6 @@ pub fn capture_baseline(options: &BaselineOptions) -> Result<BaselineReport, Str
     })
 }
 
-/// Verify internal integrity, row invariants, blob hashes, recomputed aggregates, and (unless
-/// `options.offline`) live runner/formatter/environment consistency for a snapshot directory.
-///
-/// # Errors
-///
-/// Fails closed on any missing file, incomplete snapshot, invalid JSON/JSONL, schema mismatch,
-/// hash mismatch, duplicate/unsorted/misaligned row, missing/corrupted blob, row invariant
-/// violation, aggregate mismatch, eligibility mismatch, or live configuration mismatch.
-pub fn verify_snapshot(
-    baseline_dir: &Path,
-    options: &VerifyOptions,
-) -> Result<VerifyReport, String> {
-    if !baseline_dir.is_dir() {
-        return Err(format!(
-            "baseline path is not a directory: {}",
-            baseline_dir.display()
-        ));
-    }
-
-    let snapshot_path = baseline_dir.join(SNAPSHOT_FILE);
-    let snapshot_bytes = fs::read(&snapshot_path)
-        .map_err(|error| format!("cannot read {}: {error}", snapshot_path.display()))?;
-    let metadata: SnapshotMetadata = serde_json::from_slice(&snapshot_bytes)
-        .map_err(|error| format!("invalid JSON in {}: {error}", snapshot_path.display()))?;
-    if metadata.schema != SNAPSHOT_SCHEMA_VERSION {
-        return Err(format!(
-            "snapshot schema mismatch: got {}, expected {SNAPSHOT_SCHEMA_VERSION}",
-            metadata.schema
-        ));
-    }
-    if !metadata.complete {
-        return Err("snapshot is incomplete (complete=false)".to_owned());
-    }
-
-    let manifest_path = baseline_dir.join(MANIFEST_FILE);
-    let manifest_bytes = fs::read(&manifest_path)
-        .map_err(|error| format!("cannot read {}: {error}", manifest_path.display()))?;
-    let actual_manifest_sha = handroll::sha256_hex(&manifest_bytes);
-    if actual_manifest_sha != metadata.manifest_sha256 {
-        return Err(format!(
-            "manifest.jsonl sha256 mismatch: actual {actual_manifest_sha} != recorded {}",
-            metadata.manifest_sha256
-        ));
-    }
-
-    let results_path = baseline_dir.join(RESULTS_FILE);
-    let results_bytes = fs::read(&results_path)
-        .map_err(|error| format!("cannot read {}: {error}", results_path.display()))?;
-    let actual_results_sha = handroll::sha256_hex(&results_bytes);
-    if actual_results_sha != metadata.results_sha256 {
-        return Err(format!(
-            "results.jsonl sha256 mismatch: actual {actual_results_sha} != recorded {}",
-            metadata.results_sha256
-        ));
-    }
-
-    let manifest_rows: Vec<InventoryEntry> = parse_jsonl(&manifest_bytes, MANIFEST_FILE)?;
-    let result_rows: Vec<BaselineResultRow> = parse_jsonl(&results_bytes, RESULTS_FILE)?;
-
-    verify_manifest_rows(&manifest_rows)?;
-    verify_result_rows(&result_rows)?;
-
-    if manifest_rows.len() != result_rows.len() {
-        return Err(format!(
-            "manifest/results row count mismatch: manifest={} results={}",
-            manifest_rows.len(),
-            result_rows.len()
-        ));
-    }
-
-    let mut verified_blobs = BTreeSet::new();
-    for (inv, row) in manifest_rows.iter().zip(result_rows.iter()) {
-        verify_row_alignment_and_invariants(inv, row, baseline_dir, &mut verified_blobs)?;
-    }
-
-    verify_snapshot_aggregates(&metadata, &manifest_rows, &result_rows)?;
-
-    if !options.offline {
-        verify_live_environment(baseline_dir, &metadata, options)?;
-    }
-
-    Ok(VerifyReport {
-        baseline_dir: baseline_dir.to_path_buf(),
-        case_count: result_rows.len(),
-        blob_count: verified_blobs.len(),
-        offline: options.offline,
-        metadata,
-    })
-}
-
-/// Verify both snapshots independently (offline internal integrity) and assert byte-for-byte
-/// equality of `manifest.jsonl`, `results.jsonl`, `snapshot.json`, and every referenced blob.
-///
-/// Excludes volatile `run_meta.json`.
-///
-/// # Errors
-///
-/// Returns an error if either snapshot fails verification or any compared file or blob differs.
-pub fn compare_snapshots(dir_a: &Path, dir_b: &Path) -> Result<(), String> {
-    let offline = VerifyOptions {
-        offline: true,
-        ..VerifyOptions::default()
-    };
-    verify_snapshot(dir_a, &offline)
-        .map_err(|error| format!("snapshot A ({}) invalid: {error}", dir_a.display()))?;
-    verify_snapshot(dir_b, &offline)
-        .map_err(|error| format!("snapshot B ({}) invalid: {error}", dir_b.display()))?;
-
-    for filename in [MANIFEST_FILE, RESULTS_FILE, SNAPSHOT_FILE] {
-        let bytes_a = fs::read(dir_a.join(filename))
-            .map_err(|error| format!("cannot read {}/{filename}: {error}", dir_a.display()))?;
-        let bytes_b = fs::read(dir_b.join(filename))
-            .map_err(|error| format!("cannot read {}/{filename}: {error}", dir_b.display()))?;
-        if bytes_a != bytes_b {
-            return Err(format!(
-                "{filename} differs between {} and {}",
-                dir_a.display(),
-                dir_b.display()
-            ));
-        }
-    }
-
-    let results_bytes = fs::read(dir_a.join(RESULTS_FILE))
-        .map_err(|error| format!("cannot read {RESULTS_FILE}: {error}"))?;
-    let rows: Vec<BaselineResultRow> = parse_jsonl(&results_bytes, RESULTS_FILE)?;
-    let mut blob_paths = BTreeSet::new();
-    for row in &rows {
-        for blob in present_blobs(row) {
-            blob_paths.insert(blob.blob.as_str());
-        }
-    }
-
-    for rel in blob_paths {
-        let bytes_a = fs::read(dir_a.join(rel))
-            .map_err(|error| format!("cannot read {}/{rel}: {error}", dir_a.display()))?;
-        let bytes_b = fs::read(dir_b.join(rel))
-            .map_err(|error| format!("cannot read {}/{rel}: {error}", dir_b.display()))?;
-        if bytes_a != bytes_b {
-            return Err(format!(
-                "blob {rel} differs between {} and {}",
-                dir_a.display(),
-                dir_b.display()
-            ));
-        }
-    }
-
-    Ok(())
-}
-
 /// Capture one inventory row through A3 (`emit_reference_sections_and_reconstruct` +
 /// `canonicalize_document`) and A4 (`judge_case_outcome`).
 pub(super) fn capture_single_row(
@@ -683,31 +541,8 @@ pub(super) fn capture_single_row(
         Ok(bytes) => bytes,
         Err(error) => {
             let reason = format!("cannot read {}: {error}", inv.path);
-            let reference = ReferenceEntry {
-                schema: REFERENCE_SCHEMA_VERSION,
-                path: inv.path.clone(),
-                case_id: inv.case_id.clone(),
-                input_sha256: inv.input_sha256.clone(),
-                locale: inv.locale.clone(),
-                has_program: inv.has_program,
-                has_test_section: inv.has_test_section,
-                test_only: inv.test_only,
-                status: ReferenceStatus::Failed,
-                stage: ReferenceStage::Io,
-                analysis_ran: false,
-                generator_invoked: false,
-                generator_substituted: false,
-                reanalysis_ran: false,
-                reanalysis_passed: false,
-                source_body_sha256: None,
-                raw_program_sha256: None,
-                raw_program_bytes: None,
-                raw_program_blob: None,
-                body_changed_from_source: None,
-                source_diagnostics: Vec::new(),
-                post_source_diagnostics: Vec::new(),
-                reanalysis_diagnostics: Vec::new(),
-            };
+            let reference =
+                failed_reference(inv, ReferenceStage::Io, None, None, Vec::new(), Vec::new());
             let norm_input = NormalizationOutcomeInput {
                 status: NormalizationStatus::HarnessFailure,
                 stage: "io".to_owned(),
@@ -718,35 +553,19 @@ pub(super) fn capture_single_row(
             return Ok((failed_empty_row(inv, None, None, judged), Vec::new()));
         }
     };
+    let actual_sha = handroll::sha256_hex(&raw_bytes);
+    if actual_sha != inv.input_sha256 {
+        return Err(format!(
+            "{}: input file changed after inventory (expected sha256 {}, got {actual_sha})",
+            inv.path, inv.input_sha256
+        ));
+    }
     let source = match String::from_utf8(raw_bytes) {
         Ok(text) => text,
         Err(error) => {
             let reason = format!("file is not valid UTF-8: {error}");
-            let reference = ReferenceEntry {
-                schema: REFERENCE_SCHEMA_VERSION,
-                path: inv.path.clone(),
-                case_id: inv.case_id.clone(),
-                input_sha256: inv.input_sha256.clone(),
-                locale: inv.locale.clone(),
-                has_program: inv.has_program,
-                has_test_section: inv.has_test_section,
-                test_only: inv.test_only,
-                status: ReferenceStatus::Failed,
-                stage: ReferenceStage::Io,
-                analysis_ran: false,
-                generator_invoked: false,
-                generator_substituted: false,
-                reanalysis_ran: false,
-                reanalysis_passed: false,
-                source_body_sha256: None,
-                raw_program_sha256: None,
-                raw_program_bytes: None,
-                raw_program_blob: None,
-                body_changed_from_source: None,
-                source_diagnostics: Vec::new(),
-                post_source_diagnostics: Vec::new(),
-                reanalysis_diagnostics: Vec::new(),
-            };
+            let reference =
+                failed_reference(inv, ReferenceStage::Io, None, None, Vec::new(), Vec::new());
             let norm_input = NormalizationOutcomeInput {
                 status: NormalizationStatus::HarnessFailure,
                 stage: "io".to_owned(),
@@ -771,39 +590,14 @@ pub(super) fn capture_single_row(
         match emit_reference_sections_and_reconstruct(&canonical_path, &source, library_home_abs) {
             Ok(reconstructed) => reconstructed,
             Err(failure) => {
-                let reference = ReferenceEntry {
-                    schema: REFERENCE_SCHEMA_VERSION,
-                    path: inv.path.clone(),
-                    case_id: inv.case_id.clone(),
-                    input_sha256: inv.input_sha256.clone(),
-                    locale: inv.locale.clone(),
-                    has_program: inv.has_program,
-                    has_test_section: inv.has_test_section,
-                    test_only: inv.test_only,
-                    status: ReferenceStatus::Failed,
-                    stage: reference_stage_from_normalize(failure.stage),
-                    analysis_ran: failure
-                        .program_flags
-                        .is_some_and(|flags| flags.analysis_ran),
-                    generator_invoked: failure
-                        .program_flags
-                        .is_some_and(|flags| flags.generator_invoked),
-                    generator_substituted: false,
-                    reanalysis_ran: failure
-                        .program_flags
-                        .is_some_and(|flags| flags.reanalysis_ran),
-                    reanalysis_passed: failure
-                        .program_flags
-                        .is_some_and(|flags| flags.reanalysis_passed),
+                let reference = failed_reference(
+                    inv,
+                    reference_stage_from_normalize(failure.stage),
+                    failure.program_flags,
                     source_body_sha256,
-                    raw_program_sha256: None,
-                    raw_program_bytes: None,
-                    raw_program_blob: None,
-                    body_changed_from_source: None,
-                    source_diagnostics: failure.source_diagnostics.clone(),
-                    post_source_diagnostics: failure.post_source_diagnostics.clone(),
-                    reanalysis_diagnostics: Vec::new(),
-                };
+                    failure.source_diagnostics.clone(),
+                    failure.post_source_diagnostics.clone(),
+                );
                 let norm_input = if inv.test_only
                     || matches!(
                         failure.status,
@@ -1023,31 +817,50 @@ fn build_emitted_reference_entry(
             reanalysis_diagnostics: Vec::new(),
         }
     } else {
-        ReferenceEntry {
-            schema: REFERENCE_SCHEMA_VERSION,
-            path: inv.path.clone(),
-            case_id: inv.case_id.clone(),
-            input_sha256: inv.input_sha256.clone(),
-            locale: inv.locale.clone(),
-            has_program: inv.has_program,
-            has_test_section: inv.has_test_section,
-            test_only: false,
-            status: ReferenceStatus::Failed,
-            stage: ReferenceStage::Prepare,
-            analysis_ran: flags.analysis_ran,
-            generator_invoked: flags.generator_invoked,
-            generator_substituted: false,
-            reanalysis_ran: flags.reanalysis_ran,
-            reanalysis_passed: flags.reanalysis_passed,
+        failed_reference(
+            inv,
+            ReferenceStage::Prepare,
+            Some(flags),
             source_body_sha256,
-            raw_program_sha256: None,
-            raw_program_bytes: None,
-            raw_program_blob: None,
-            body_changed_from_source: None,
-            source_diagnostics: reconstructed.source_diagnostics.clone(),
-            post_source_diagnostics: reconstructed.post_source_diagnostics.clone(),
-            reanalysis_diagnostics: Vec::new(),
-        }
+            reconstructed.source_diagnostics.clone(),
+            reconstructed.post_source_diagnostics.clone(),
+        )
+    }
+}
+
+fn failed_reference(
+    inv: &InventoryEntry,
+    stage: ReferenceStage,
+    program_flags: Option<SectionEmitFlags>,
+    source_body_sha256: Option<String>,
+    source_diagnostics: Vec<RecordedDiagnostic>,
+    post_source_diagnostics: Vec<RecordedDiagnostic>,
+) -> ReferenceEntry {
+    let flags = program_flags.unwrap_or(SectionEmitFlags::NONE);
+    ReferenceEntry {
+        schema: REFERENCE_SCHEMA_VERSION,
+        path: inv.path.clone(),
+        case_id: inv.case_id.clone(),
+        input_sha256: inv.input_sha256.clone(),
+        locale: inv.locale.clone(),
+        has_program: inv.has_program,
+        has_test_section: inv.has_test_section,
+        test_only: inv.test_only,
+        status: ReferenceStatus::Failed,
+        stage,
+        analysis_ran: flags.analysis_ran,
+        generator_invoked: flags.generator_invoked,
+        generator_substituted: false,
+        reanalysis_ran: flags.reanalysis_ran,
+        reanalysis_passed: flags.reanalysis_passed,
+        source_body_sha256,
+        raw_program_sha256: None,
+        raw_program_bytes: None,
+        raw_program_blob: None,
+        body_changed_from_source: None,
+        source_diagnostics,
+        post_source_diagnostics,
+        reanalysis_diagnostics: Vec::new(),
     }
 }
 
@@ -1156,385 +969,7 @@ fn write_staged_artifacts(
     Ok(())
 }
 
-fn verify_manifest_rows(rows: &[InventoryEntry]) -> Result<(), String> {
-    let mut prev_path: Option<&str> = None;
-    let mut seen_paths = BTreeSet::new();
-    let mut seen_case_ids = BTreeSet::new();
-    for entry in rows {
-        if entry.schema != INVENTORY_SCHEMA_VERSION {
-            return Err(format!(
-                "manifest {}: schema mismatch {} (expected {INVENTORY_SCHEMA_VERSION})",
-                entry.path, entry.schema
-            ));
-        }
-        if !seen_paths.insert(entry.path.as_str()) {
-            return Err(format!("duplicate path in {MANIFEST_FILE}: {}", entry.path));
-        }
-        if !seen_case_ids.insert(entry.case_id.as_str()) {
-            return Err(format!(
-                "duplicate case_id in {MANIFEST_FILE}: {}",
-                entry.case_id
-            ));
-        }
-        if let Some(previous) = prev_path
-            && entry.path.as_str() <= previous
-        {
-            return Err(format!(
-                "{MANIFEST_FILE} is not strictly sorted: '{}' after '{previous}'",
-                entry.path
-            ));
-        }
-        prev_path = Some(entry.path.as_str());
-    }
-    Ok(())
-}
-
-fn verify_result_rows(rows: &[BaselineResultRow]) -> Result<(), String> {
-    let mut prev_path: Option<&str> = None;
-    let mut seen_paths = BTreeSet::new();
-    let mut seen_case_ids = BTreeSet::new();
-    for row in rows {
-        if row.schema != SNAPSHOT_SCHEMA_VERSION {
-            return Err(format!(
-                "result {}: schema mismatch {} (expected {SNAPSHOT_SCHEMA_VERSION})",
-                row.path, row.schema
-            ));
-        }
-        if row.judged.schema != OUTCOME_SCHEMA_VERSION {
-            return Err(format!(
-                "result {}: judged schema mismatch {} (expected {OUTCOME_SCHEMA_VERSION})",
-                row.path, row.judged.schema
-            ));
-        }
-        if !seen_paths.insert(row.path.as_str()) {
-            return Err(format!("duplicate path in {RESULTS_FILE}: {}", row.path));
-        }
-        if !seen_case_ids.insert(row.case_id.as_str()) {
-            return Err(format!(
-                "duplicate case_id in {RESULTS_FILE}: {}",
-                row.case_id
-            ));
-        }
-        if let Some(previous) = prev_path
-            && row.path.as_str() <= previous
-        {
-            return Err(format!(
-                "{RESULTS_FILE} is not strictly sorted: '{}' after '{previous}'",
-                row.path
-            ));
-        }
-        prev_path = Some(row.path.as_str());
-    }
-    Ok(())
-}
-
-fn verify_row_alignment_and_invariants(
-    inv: &InventoryEntry,
-    row: &BaselineResultRow,
-    baseline_dir: &Path,
-    verified_blobs: &mut BTreeSet<String>,
-) -> Result<(), String> {
-    if inv.path != row.path
-        || inv.case_id != row.case_id
-        || inv.input_sha256 != row.input_sha256
-        || inv.locale != row.locale
-        || inv.has_program != row.has_program
-        || inv.has_test_section != row.has_test_section
-        || inv.test_only != row.test_only
-    {
-        return Err(format!(
-            "manifest/result mismatch at manifest='{}' result='{}'",
-            inv.path, row.path
-        ));
-    }
-    if row.judged.path != row.path
-        || row.judged.case_id != row.case_id
-        || row.judged.input_sha256 != row.input_sha256
-        || row.judged.locale != row.locale
-    {
-        return Err(format!("{}: judged outcome identity mismatch", row.path));
-    }
-
-    for (label, blob_ref) in named_present_blobs(row) {
-        verify_blob_ref(&row.path, label, blob_ref, baseline_dir)?;
-        verified_blobs.insert(blob_ref.blob.clone());
-    }
-
-    match row.judged.outcome {
-        OutcomeKind::Emitted => {
-            if row.judged.normalization_status != Some(NormalizationStatus::Succeeded) {
-                return Err(format!(
-                    "{}: emitted row must have normalization_status=succeeded",
-                    row.path
-                ));
-            }
-            if !row.judged.source_errors.is_empty()
-                || !row.judged.post_source_errors.is_empty()
-                || !row.judged.normalization_errors.is_empty()
-            {
-                return Err(format!(
-                    "{}: emitted row must not contain error diagnostics",
-                    row.path
-                ));
-            }
-            if row.has_program {
-                let flags = row.program_flags.ok_or_else(|| {
-                    format!("{}: emitted program row missing program_flags", row.path)
-                })?;
-                if !flags.all_passed() {
-                    return Err(format!(
-                        "{}: emitted program row has incomplete program_flags",
-                        row.path
-                    ));
-                }
-                if row.raw_program.is_none() || !row.canonical_program_reemitted {
-                    return Err(format!(
-                        "{}: emitted program row missing raw_program or canonical_program_reemitted",
-                        row.path
-                    ));
-                }
-            } else if row.raw_program.is_some() || row.canonical_program_reemitted {
-                return Err(format!(
-                    "{}: non-program emitted row must not carry raw_program or canonical_program_reemitted",
-                    row.path
-                ));
-            }
-            if row.has_test_section {
-                let flags = row
-                    .test_flags
-                    .ok_or_else(|| format!("{}: emitted test row missing test_flags", row.path))?;
-                if !flags.all_passed() {
-                    return Err(format!(
-                        "{}: emitted test row has incomplete test_flags",
-                        row.path
-                    ));
-                }
-                if row.raw_test.is_none() || !row.canonical_test_reemitted {
-                    return Err(format!(
-                        "{}: emitted test row missing raw_test or canonical_test_reemitted",
-                        row.path
-                    ));
-                }
-            } else if row.raw_test.is_some() || row.canonical_test_reemitted {
-                return Err(format!(
-                    "{}: non-test emitted row must not carry raw_test or canonical_test_reemitted",
-                    row.path
-                ));
-            }
-            if row.reconstructed.is_none() || row.canonical.is_none() {
-                return Err(format!(
-                    "{}: emitted row missing reconstructed or canonical blob",
-                    row.path
-                ));
-            }
-        }
-        OutcomeKind::UnexpectedAccept => {
-            // Unexpectedly emitted rows may legitimately carry canonical blobs (already verified).
-        }
-        OutcomeKind::ExpectedReject
-        | OutcomeKind::UnexpectedReject
-        | OutcomeKind::CapabilityRefusal
-        | OutcomeKind::MissingContext
-        | OutcomeKind::UnsupportedDocument
-        | OutcomeKind::InfrastructureFailure => {
-            if row.canonical.is_some()
-                || row.canonical_program_reemitted
-                || row.canonical_test_reemitted
-            {
-                return Err(format!(
-                    "{}: {} row must not carry canonical blob or reemitted flags",
-                    row.path,
-                    row.judged.outcome.as_str()
-                ));
-            }
-        }
-    }
-
-    Ok(())
-}
-
-fn verify_snapshot_aggregates(
-    metadata: &SnapshotMetadata,
-    manifest_rows: &[InventoryEntry],
-    result_rows: &[BaselineResultRow],
-) -> Result<(), String> {
-    let (counts_by_outcome, counts_by_locale, counts_by_stage) = compute_row_counts(result_rows);
-    if counts_by_outcome != metadata.counts_by_outcome {
-        return Err("snapshot counts_by_outcome mismatch against results.jsonl".to_owned());
-    }
-    if counts_by_locale != metadata.counts_by_locale {
-        return Err("snapshot counts_by_locale mismatch against results.jsonl".to_owned());
-    }
-    if counts_by_stage != metadata.counts_by_stage {
-        return Err("snapshot counts_by_stage mismatch against results.jsonl".to_owned());
-    }
-    let canonical_corpus_sha256 = compute_canonical_corpus_sha256(result_rows);
-    if canonical_corpus_sha256 != metadata.canonical_corpus_sha256 {
-        return Err(format!(
-            "snapshot canonical_corpus_sha256 mismatch: actual {canonical_corpus_sha256} != recorded {}",
-            metadata.canonical_corpus_sha256
-        ));
-    }
-    if metadata.reconciliation.inventoried_count != manifest_rows.len() {
-        return Err(format!(
-            "snapshot reconciliation.inventoried_count {} != manifest length {}",
-            metadata.reconciliation.inventoried_count,
-            manifest_rows.len()
-        ));
-    }
-    if metadata.reconciliation.counts_by_locale != counts_by_locale {
-        return Err("snapshot reconciliation.counts_by_locale mismatch".to_owned());
-    }
-    let (expected_eligibility, expected_blockers) = compute_eligibility(
-        metadata.git_dirty,
-        metadata.case_filter.as_deref(),
-        &metadata.reconciliation,
-        &counts_by_outcome,
-    );
-    if metadata.eligibility != expected_eligibility
-        || metadata.eligibility_blockers != expected_blockers
-    {
-        return Err(format!(
-            "snapshot eligibility mismatch: recorded=({:?}, {:?}) expected=({:?}, {:?})",
-            metadata.eligibility,
-            metadata.eligibility_blockers,
-            expected_eligibility,
-            expected_blockers
-        ));
-    }
-    if !is_sha256_hex(&metadata.runner_binary_sha256)
-        || !is_sha256_hex(&metadata.formatter_binary_sha256)
-        || !is_sha256_hex(&metadata.bootstrap_pin_sha256)
-        || !is_sha256_hex(&metadata.locale_content_sha256)
-        || !is_sha256_hex(&metadata.library_content_sha256)
-    {
-        return Err("snapshot metadata contains malformed SHA-256 digest".to_owned());
-    }
-    Ok(())
-}
-
-fn verify_live_environment(
-    baseline_dir: &Path,
-    metadata: &SnapshotMetadata,
-    options: &VerifyOptions,
-) -> Result<(), String> {
-    let expected_runner = match options.expected_runner_binary_sha256.as_deref() {
-        Some(value) => value.to_owned(),
-        None => {
-            let exe = std::env::current_exe()
-                .map_err(|error| format!("cannot resolve current runner executable: {error}"))?;
-            sha256_file(&exe)?
-        }
-    };
-    if metadata.runner_binary_sha256 != expected_runner {
-        return Err(format!(
-            "runner_binary_sha256 mismatch: snapshot={} live={expected_runner}",
-            metadata.runner_binary_sha256
-        ));
-    }
-
-    let expected_formatter = match options.expected_formatter_binary_sha256.as_deref() {
-        Some(value) => value.to_owned(),
-        None => match options.formatter_bin.as_deref() {
-            Some(path) => sha256_file(path)?,
-            None => expected_runner,
-        },
-    };
-    if metadata.formatter_binary_sha256 != expected_formatter {
-        return Err(format!(
-            "formatter_binary_sha256 mismatch: snapshot={} live={expected_formatter}",
-            metadata.formatter_binary_sha256
-        ));
-    }
-
-    let expected_features = options
-        .expected_cargo_features
-        .clone()
-        .unwrap_or_else(active_cargo_features);
-    if metadata.cargo_features != expected_features {
-        return Err(format!(
-            "cargo_features mismatch: snapshot={:?} live={expected_features:?}",
-            metadata.cargo_features
-        ));
-    }
-
-    let expected_options = options
-        .expected_options
-        .clone()
-        .unwrap_or_else(SnapshotOptions::canonical_default);
-    if metadata.options != expected_options {
-        return Err(format!(
-            "snapshot options mismatch: snapshot={:?} live={expected_options:?}",
-            metadata.options
-        ));
-    }
-
-    let needs_repo_root = options.expected_bootstrap_pin_sha256.is_none()
-        || options.expected_locale_content_sha256.is_none()
-        || (options.expected_library_content_sha256.is_none() && options.library_home.is_none());
-    let repo_root = if needs_repo_root {
-        let abs_dir = absolutize_path(baseline_dir)?;
-        find_repo_root(&abs_dir).or_else(|| {
-            std::env::current_dir()
-                .ok()
-                .and_then(|cwd| find_repo_root(&cwd))
-        })
-    } else {
-        None
-    };
-
-    let expected_bootstrap = match options.expected_bootstrap_pin_sha256.as_deref() {
-        Some(value) => value.to_owned(),
-        None => {
-            let root = repo_root.as_deref().ok_or_else(|| {
-                "cannot locate repository root for live bootstrap.toml check; pass --offline"
-                    .to_owned()
-            })?;
-            read_bootstrap_pin(root)?.0
-        }
-    };
-    if metadata.bootstrap_pin_sha256 != expected_bootstrap {
-        return Err(format!(
-            "bootstrap_pin_sha256 mismatch: snapshot={} live={expected_bootstrap}",
-            metadata.bootstrap_pin_sha256
-        ));
-    }
-
-    let expected_locale = match options.expected_locale_content_sha256.as_deref() {
-        Some(value) => value.to_owned(),
-        None => {
-            let root = repo_root.as_deref().ok_or_else(|| {
-                "cannot locate repository root for live locale/ check; pass --offline".to_owned()
-            })?;
-            hash_directory_tree(&root.join("locale"))?
-        }
-    };
-    if metadata.locale_content_sha256 != expected_locale {
-        return Err(format!(
-            "locale_content_sha256 mismatch: snapshot={} live={expected_locale}",
-            metadata.locale_content_sha256
-        ));
-    }
-
-    let expected_library = match options.expected_library_content_sha256.as_deref() {
-        Some(value) => value.to_owned(),
-        None => {
-            let lib_abs =
-                resolve_library_home(repo_root.as_deref(), options.library_home.as_deref())?;
-            hash_directory_tree(&lib_abs)?
-        }
-    };
-    if metadata.library_content_sha256 != expected_library {
-        return Err(format!(
-            "library_content_sha256 mismatch: snapshot={} live={expected_library}",
-            metadata.library_content_sha256
-        ));
-    }
-
-    Ok(())
-}
-
-fn compute_row_counts(
+pub(super) fn compute_row_counts(
     rows: &[BaselineResultRow],
 ) -> (
     BTreeMap<String, usize>,
@@ -1556,23 +991,42 @@ fn compute_row_counts(
     (counts_by_outcome, counts_by_locale, counts_by_stage)
 }
 
-fn compute_eligibility(
+pub(super) fn compute_eligibility(
     git_dirty: bool,
     case_filter: Option<&str>,
     reconciliation: &ReconciliationReport,
+    manifest_count: usize,
+    row_count: usize,
     counts_by_outcome: &BTreeMap<String, usize>,
 ) -> (BaselineEligibility, Vec<String>) {
     let mut blockers = Vec::new();
     if git_dirty {
         blockers.push("dirty working tree".to_owned());
     }
-    if case_filter.is_some() {
+    if case_filter.is_some() || reconciliation.case_filter.is_some() {
         blockers.push("partial --case filter".to_owned());
     }
     if !reconciliation.discrepancies.is_empty() {
         blockers.push(format!(
             "{} reconciliation discrepancy(ies)",
             reconciliation.discrepancies.len()
+        ));
+    }
+    if reconciliation.inventoried_count != reconciliation.discovered_case_count {
+        blockers.push("incomplete inventory vs discovered cases".to_owned());
+    }
+    if reconciliation.inventoried_count != reconciliation.filesystem_fab_count {
+        blockers.push("incomplete inventory vs filesystem files".to_owned());
+    }
+    if manifest_count != reconciliation.inventoried_count {
+        blockers.push(format!(
+            "manifest count mismatch ({manifest_count} != {})",
+            reconciliation.inventoried_count
+        ));
+    }
+    if row_count != manifest_count {
+        blockers.push(format!(
+            "result row count mismatch ({row_count} != {manifest_count})"
         ));
     }
     for (outcome, count) in counts_by_outcome {
@@ -1588,7 +1042,7 @@ fn compute_eligibility(
     (eligibility, blockers)
 }
 
-fn compute_canonical_corpus_sha256(rows: &[BaselineResultRow]) -> String {
+pub(super) fn compute_canonical_corpus_sha256(rows: &[BaselineResultRow]) -> String {
     let mut buf = String::new();
     for row in rows {
         let canon_sha = row
@@ -1603,40 +1057,6 @@ fn compute_canonical_corpus_sha256(rows: &[BaselineResultRow]) -> String {
         buf.push('\n');
     }
     handroll::sha256_hex(buf.as_bytes())
-}
-
-fn named_present_blobs(row: &BaselineResultRow) -> Vec<(&'static str, &BlobRef)> {
-    let mut out = Vec::new();
-    if let Some(blob) = row.raw_program.as_ref() {
-        out.push(("raw_program", blob));
-    }
-    if let Some(blob) = row.raw_test.as_ref() {
-        out.push(("raw_test", blob));
-    }
-    if let Some(blob) = row.reconstructed.as_ref() {
-        out.push(("reconstructed", blob));
-    }
-    if let Some(blob) = row.canonical.as_ref() {
-        out.push(("canonical", blob));
-    }
-    out
-}
-
-fn present_blobs(row: &BaselineResultRow) -> Vec<&BlobRef> {
-    let mut out = Vec::new();
-    if let Some(blob) = row.raw_program.as_ref() {
-        out.push(blob);
-    }
-    if let Some(blob) = row.raw_test.as_ref() {
-        out.push(blob);
-    }
-    if let Some(blob) = row.reconstructed.as_ref() {
-        out.push(blob);
-    }
-    if let Some(blob) = row.canonical.as_ref() {
-        out.push(blob);
-    }
-    out
 }
 
 fn capture_rows_in_process(
@@ -1733,13 +1153,13 @@ pub(super) fn parse_jsonl<T: for<'de> Deserialize<'de>>(
     Ok(rows)
 }
 
-fn sha256_file(path: &Path) -> Result<String, String> {
+pub(super) fn sha256_file(path: &Path) -> Result<String, String> {
     let bytes =
         fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     Ok(handroll::sha256_hex(&bytes))
 }
 
-fn read_bootstrap_pin(repo_root: &Path) -> Result<(String, Option<String>), String> {
+pub(super) fn read_bootstrap_pin(repo_root: &Path) -> Result<(String, Option<String>), String> {
     let path = repo_root.join("bootstrap.toml");
     let bytes =
         fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
@@ -1808,7 +1228,7 @@ fn query_rustc_version() -> Result<String, String> {
     Ok(text.trim().to_owned())
 }
 
-fn hash_directory_tree(root: &Path) -> Result<String, String> {
+pub(super) fn hash_directory_tree(root: &Path) -> Result<String, String> {
     let canonical = fs::canonicalize(root)
         .map_err(|error| format!("cannot resolve directory {}: {error}", root.display()))?;
     if !canonical.is_dir() {
@@ -1873,7 +1293,7 @@ fn relative_label(path: &Path, repo_root: &Path, suite_abs: &Path, fallback: &st
         .to_owned()
 }
 
-fn absolutize_path(path: &Path) -> Result<PathBuf, String> {
+pub(super) fn absolutize_path(path: &Path) -> Result<PathBuf, String> {
     if path.is_absolute() {
         Ok(path.to_path_buf())
     } else {
@@ -1883,7 +1303,29 @@ fn absolutize_path(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn active_cargo_features() -> Vec<String> {
+/// Exhaustive list of non-default Cargo features declared in `crates/faber-corpus/Cargo.toml`.
+#[cfg(test)]
+pub(super) const KNOWN_CARGO_FEATURES: &[&str] = &[
+    "corpus-rust",
+    "device",
+    "device-runtime",
+    "full-targets",
+    "hir-faber",
+    "hir-fhir",
+    "kir",
+    "kir-amdgcn",
+    "kir-amdgcn-direct",
+    "lir",
+    "mir-clif",
+    "mir-fmir",
+    "mir-metal",
+    "prebuilt-clif-runtime",
+    "private-tests",
+    "run",
+    "test-device",
+];
+
+pub(super) fn active_cargo_features() -> Vec<String> {
     let mut features = Vec::new();
     for (enabled, name) in [
         (cfg!(feature = "corpus-rust"), "corpus-rust"),
