@@ -49,12 +49,20 @@ impl FunctionLower<'_, '_> {
         let (key, key_rep) = self.element_operand(key, key_ty)?;
         let key_tag = self.cell_tag_value(key_rep, key_ty)?;
         let key = self.element_bits_unpinned(key, key_rep)?;
-        let result_rep = rep_of(self.state.input.types, self.place_type(destination)?)?;
+        let dest_ty = self.place_type(destination)?;
+        let result_rep = rep_of(self.state.input.types, dest_ty)?;
+        let direct_opt = result_rep == Rep::Opt
+            && rep_of(self.state.input.types, value_ty)? == Rep::Opt
+            && self
+                .state
+                .input
+                .types
+                .equals(value_ty.semantic_id(), dest_ty.semantic_id());
         let open_values = matches!(
             resolve(self.state.input.types, value_ty.semantic_id()),
             Type::Primitive(Primitive::Value | Primitive::Json)
         );
-        let result = if result_rep == Rep::Opt {
+        let result = if result_rep == Rep::Opt && !direct_opt {
             // An open-data map hands its stored box back; any other optional wraps the entry.
             let symbol = if open_values {
                 &abi::MAP_GET_OPEN

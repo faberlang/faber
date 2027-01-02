@@ -1092,7 +1092,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn is_float_space_type(&self, mut ty: TypeId) -> bool {
+    pub(super) fn is_float_space_type(&self, mut ty: TypeId) -> bool {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,

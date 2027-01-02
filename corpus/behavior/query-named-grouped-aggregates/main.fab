@@ -1,0 +1,365 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4976"
+summary = "Host named grouping (single- and multi-key) for count, min, max, sum, product across record lists, tensors, bounded spaces, and fields, including nullable measures (#4961), all-missing groups, all-false count groups, negative-only, observed zero, ties, floats, and empty/filtered-empty inputs."
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+class Row {
+    let i32 key
+    let i64 val
+}
+
+class OptRow {
+    let i32 key
+    let signed ∪ none val
+}
+
+class OptNarrowRow {
+    let i32 key
+    let i32 ∪ none val
+}
+
+class OptFloatRow {
+    let i32 key
+    let f64 ∪ none val
+}
+
+class MultiOptRow {
+    let i32 pub_id
+    let i32 year
+    let signed ∪ none val
+}
+
+space OracleSpace {
+    axis i32 grp ∈ [0, 2]
+    axis i32 slot ∈ [0, 1]
+}
+
+space HoleSpace {
+    axis i32 region ∈ [10, 20]
+    axis i32 year ∈ [2010, 2011, 2012]
+
+    without region ≡ 10 and year ≡ 2011
+}
+
+space TriSpace {
+    axis i32 grp ∈ [1, 2]
+    axis i32 idx ∈ [0, 1, 2]
+}
+
+fn legacy_sums(tensor<signed, [3]> bucket, tensor<signed, [3]> values) → tensor<signed, [3]> {
+    return reduce via sum from values at [i] per [bucket[i]]
+}
+
+fn legacy_counts(tensor<signed, [3]> bucket, tensor<bool, [3]> flags) → tensor<signed, [3]> {
+    return reduce via count from flags at [i] per [bucket[i]]
+}
+
+fn check_oracle() → void ⇥ ConversionFault {
+    let i32 k0 ← 0
+    let i32 k1 ← 1
+    let i32 k2 ← 2
+
+    # #4974/#4976 oracle: values [4, 3, 5] with keys [2, 0, 2].
+    let list<Row> rows ← [Row { key ← 2, val ← 4 }, Row { key ← 0, val ← 3 }, Row { key ← 2, val ← 5 }]
+
+    let map<i32, i64> sums ← ∑ from rows per [key] let r ∴ r.val
+    let map<i32, i64> prods ← ∏ from rows per [key] let r ∴ r.val
+    let map<i32, signed> counts ← reduce via count from rows per [key] let r ∴ true
+    let map<i32, i64> mins ← ⊓ from rows per [key] let r ∴ r.val
+    let map<i32, i64> maxs ← ⊔ from rows per [key] let r ∴ r.val
+
+    let map<i32, i64> g_sums ← ∑ from rows per [key] let r ∴ r.val
+    let map<i32, i64> g_prods ← ∏ from rows per [key] let r ∴ r.val
+    let map<i32, i64> g_mins ← ⊓ from rows per [key] let r ∴ r.val
+    let map<i32, i64> g_maxs ← ⊔ from rows per [key] let r ∴ r.val
+
+    assert sums.length() ≡ 2
+    assert prods.length() ≡ 2
+    assert counts.length() ≡ 2
+    assert mins.length() ≡ 2
+    assert maxs.length() ≡ 2
+
+    # Key 0: (3, 1, 3, 3)
+    assert k0 ∈ sums and sums[k0] ≡ 3 and g_sums[k0] ≡ 3
+    assert k0 ∈ prods and prods[k0] ≡ 3 and g_prods[k0] ≡ 3
+    assert k0 ∈ counts and counts[k0] ≡ 1
+    assert k0 ∈ mins and mins[k0] ≡ 3 and g_mins[k0] ≡ 3
+    assert k0 ∈ maxs and maxs[k0] ≡ 3 and g_maxs[k0] ≡ 3
+
+    # Key 2: (9, 2, 4, 5)
+    assert k2 ∈ sums and sums[k2] ≡ 9 and g_sums[k2] ≡ 9
+    assert k2 ∈ prods and prods[k2] ≡ 20 and g_prods[k2] ≡ 20
+    assert k2 ∈ counts and counts[k2] ≡ 2
+    assert k2 ∈ mins and mins[k2] ≡ 4 and g_mins[k2] ≡ 4
+    assert k2 ∈ maxs and maxs[k2] ≡ 5 and g_maxs[k2] ≡ 5
+
+    # Key 1 is absent in named grouping.
+    assert k1 ∉ sums and sums.get(k1) ≡ null
+    assert k1 ∉ prods and prods.get(k1) ≡ null
+    assert k1 ∉ counts and counts.get(k1) ≡ null
+    assert k1 ∉ mins and mins.get(k1) ≡ null
+    assert k1 ∉ maxs and maxs.get(k1) ≡ null
+
+    # Means via existing arithmetic: 3 and 4.5.
+    let f64 mean0 ← (sums[k0] ↦ f64) ÷ (counts[k0] ↦ f64)
+    let f64 mean2 ← (sums[k2] ↦ f64) ÷ (counts[k2] ↦ f64)
+    assert mean0 ≡ 3.0
+    assert mean2 ≡ 4.5
+
+    # Legacy dense fixed-bucket control includes explicit bucket 1.
+    let tensor<signed, [3]> bucket ↤ [2, 0, 2]
+    let tensor<signed, [3]> values ↤ [4, 3, 5]
+    let list<bool> fl ← [true, true, true]
+    let tensor<bool, [3]> flags ↤ fl
+    let tensor<signed, [3]> lsums ← legacy_sums(bucket, values)
+    let tensor<signed, [3]> lcounts ← legacy_counts(bucket, flags)
+    assert lsums[0] ≡ 3 and lsums[1] ≡ 0 and lsums[2] ≡ 9
+    assert lcounts[0] ≡ 1 and lcounts[1] ≡ 0 and lcounts[2] ≡ 2
+
+    # Tensor source matches list source.
+    let tensor<Row, [3]> row_tensor ↤ rows
+    let map<i32, signed> t_counts ← reduce via count from row_tensor per [key] let r ∴ true
+    let map<i32, i64> t_mins ← ⊓ from row_tensor per [key] let r ∴ r.val
+    let map<i32, i64> t_maxs ← ⊔ from row_tensor per [key] let r ∴ r.val
+    assert t_counts.length() ≡ 2 and t_counts[k2] ≡ 2 and k1 ∉ t_counts
+    assert t_mins[k0] ≡ 3 and t_mins[k2] ≡ 4 and k1 ∉ t_mins
+    assert t_maxs[k0] ≡ 3 and t_maxs[k2] ≡ 5 and k1 ∉ t_maxs
+}
+
+fn check_edge_groups() → void {
+    let i32 k_neg ← 1
+    let i32 k_zero ← 2
+    let i32 k_tie ← 3
+    let i32 k_allfalse ← 4
+    let i32 k_absent ← 99
+
+    let list<Row> rows ← [Row { key ← 1, val ← -8 }, Row { key ← 1, val ← -3 }, Row { key ← 2, val ← -3 }, Row { key ← 2, val ← 3 }, Row { key ← 3, val ← 5 }, Row { key ← 3, val ← 5 }, Row { key ← 4, val ← 10 }, Row { key ← 4, val ← 20 }]
+
+    let map<i32, i64> sums ← ∑ from rows per [key] let r ∴ r.val
+    let map<i32, signed> counts ← reduce via count from rows per [key] let r ∴ true
+    let map<i32, i64> mins ← ⊓ from rows per [key] let r ∴ r.val
+    let map<i32, i64> maxs ← ⊔ from rows per [key] let r ∴ r.val
+    let map<i32, signed> big_counts ← reduce via count from rows per [key] let r ∴ r.val ≻ 100
+
+    # Negative-only group: [-8, -3] -> (-11, 2, -8, -3)
+    assert sums[k_neg] ≡ -11 and counts[k_neg] ≡ 2 and mins[k_neg] ≡ -8 and maxs[k_neg] ≡ -3
+
+    # Observed zero group: [-3, 3] -> (0, 2, -3, 3), strictly distinct from absent.
+    assert k_zero ∈ sums and sums[k_zero] ≡ 0 and counts[k_zero] ≡ 2 and mins[k_zero] ≡ -3 and maxs[k_zero] ≡ 3
+    assert k_absent ∉ sums
+
+    # Ties: [5, 5] -> min 5, max 5
+    assert mins[k_tie] ≡ 5 and maxs[k_tie] ≡ 5
+
+    # All-false count group MUST remain present with value 0.
+    assert big_counts.length() ≡ 4
+    assert k_neg ∈ big_counts and big_counts[k_neg] ≡ 0
+    assert k_allfalse ∈ big_counts and big_counts[k_allfalse] ≡ 0
+    assert k_absent ∉ big_counts
+
+    # Empty source and all-filtered-out source yield length 0.
+    let list<Row> empty_rows ← []
+    let map<i32, signed> ec ← reduce via count from empty_rows per [key] let r ∴ true
+    let map<i32, i64> en ← ⊓ from empty_rows per [key] let r ∴ r.val
+    let map<i32, i64> ex ← ⊔ from empty_rows per [key] let r ∴ r.val
+    assert ec.length() ≡ 0 and en.length() ≡ 0 and ex.length() ≡ 0
+
+    let map<i32, signed> fc ← reduce via count from rows per [key] let r if r.val ≻ 999 ∴ true
+    let map<i32, i64> fn_min ← ⊓ from rows per [key] let r if r.val ≻ 999 ∴ r.val
+    let map<i32, i64> fx_max ← ⊔ from rows per [key] let r if r.val ≻ 999 ∴ r.val
+    assert fc.length() ≡ 0 and fn_min.length() ≡ 0 and fx_max.length() ≡ 0
+}
+
+fn check_nullable_measures() → void {
+    let i32 k_mix ← 1
+    let i32 k_all_none ← 2
+    let i32 k_zero_none ← 3
+    let i32 k_none_zero ← 4
+    let i32 k_lead_none ← 5
+    let i32 k_absent ← 9
+
+    # #4961: [10, 50, none] => card 3, present 2, sum 60, min 10, max 50, mean 30.
+    # All-missing group (key 2) stays present with null (no zero substitution).
+    # Observed zero vs none (keys 3, 4) stays present with 0 (distinct from null and absent).
+    # Leading/middle/trailing none (key 5) initializes on first present value.
+    let list<OptRow> rows ← [OptRow { key ← 1, val ← 10 }, OptRow { key ← 1, val ← 50 }, OptRow { key ← 1, val ← null }, OptRow { key ← 2, val ← null }, OptRow { key ← 2, val ← null }, OptRow { key ← 3, val ← 0 }, OptRow { key ← 3, val ← null }, OptRow { key ← 4, val ← null }, OptRow { key ← 4, val ← 0 }, OptRow { key ← 5, val ← null }, OptRow { key ← 5, val ← -8 }, OptRow { key ← 5, val ← null }, OptRow { key ← 5, val ← -3 }, OptRow { key ← 5, val ← null }]
+
+    let map<i32, signed> card ← reduce via count from rows per [key] let r ∴ true
+    let map<i32, signed> present ← reduce via count from rows per [key] let r ∴ r.val ≢ null
+    let map<i32, signed ∪ none> sums ← ∑ from rows per [key] let r ∴ r.val
+    let map<i32, signed ∪ none> prods ← ∏ from rows per [key] let r ∴ r.val
+    let map<i32, signed ∪ none> mins ← ⊓ from rows per [key] let r ∴ r.val
+    let map<i32, signed ∪ none> maxs ← ⊔ from rows per [key] let r ∴ r.val
+
+    assert card.length() ≡ 5 and present.length() ≡ 5 and sums.length() ≡ 5 and mins.length() ≡ 5 and maxs.length() ≡ 5
+
+    # Key 1: [10, 50, none]
+    assert card[k_mix] ≡ 3
+    assert present[k_mix] ≡ 2
+    assert sums[k_mix] ⁇ (-1) ≡ 60
+    assert prods[k_mix] ⁇ (-1) ≡ 500
+    assert mins[k_mix] ⁇ (-1) ≡ 10
+    assert maxs[k_mix] ⁇ (-1) ≡ 50
+    let signed sum1 ← sums[k_mix] ⁇ (-1)
+    let f64 mean1 ← (sum1 ↦ f64) ÷ (present[k_mix] ↦ f64)
+    assert mean1 ≡ 30.0
+
+    # Key 2: [none, none] — preserved with null, never zero.
+    assert card[k_all_none] ≡ 2
+    assert present[k_all_none] ≡ 0
+    assert k_all_none ∈ sums and sums[k_all_none] ≡ null
+    assert k_all_none ∈ prods and prods[k_all_none] ≡ null
+    assert k_all_none ∈ mins and mins[k_all_none] ≡ null
+    assert k_all_none ∈ maxs and maxs[k_all_none] ≡ null
+
+    # Key 3: [0, none] and Key 4: [none, 0] — genuine zero distinct from null and absent.
+    assert present[k_zero_none] ≡ 1 and sums[k_zero_none] ⁇ (-1) ≡ 0 and mins[k_zero_none] ⁇ (-1) ≡ 0 and maxs[k_zero_none] ⁇ (-1) ≡ 0
+    assert present[k_none_zero] ≡ 1 and sums[k_none_zero] ⁇ (-1) ≡ 0 and mins[k_none_zero] ⁇ (-1) ≡ 0 and maxs[k_none_zero] ⁇ (-1) ≡ 0
+
+    # Key 5: [none, -8, none, -3, none]
+    assert card[k_lead_none] ≡ 5 and present[k_lead_none] ≡ 2
+    assert sums[k_lead_none] ⁇ 0 ≡ -11 and prods[k_lead_none] ⁇ 0 ≡ 24
+    assert mins[k_lead_none] ⁇ 0 ≡ -8 and maxs[k_lead_none] ⁇ 0 ≡ -3
+
+    assert k_absent ∉ card and k_absent ∉ sums and k_absent ∉ mins and k_absent ∉ maxs
+
+    # Narrow integer widening: option<i32> sum widens to option<i64>, min/max stay option<i32>.
+    let list<OptNarrowRow> nrows ← [OptNarrowRow { key ← 1, val ← 10 }, OptNarrowRow { key ← 1, val ← null }, OptNarrowRow { key ← 1, val ← 50 }, OptNarrowRow { key ← 2, val ← null }]
+    let map<i32, i64 ∪ none> nsums ← ∑ from nrows per [key] let r ∴ r.val
+    let map<i32, i32 ∪ none> nmins ← ⊓ from nrows per [key] let r ∴ r.val
+    let map<i32, i32 ∪ none> nmaxs ← ⊔ from nrows per [key] let r ∴ r.val
+    assert nsums[k_mix] ⁇ (-1) ≡ 60 and nsums[k_all_none] ≡ null and k_all_none ∈ nsums
+    assert nmins[k_mix] ⁇ (-1) ≡ 10 and nmins[k_all_none] ≡ null and k_all_none ∈ nmins
+    assert nmaxs[k_mix] ⁇ (-1) ≡ 50 and nmaxs[k_all_none] ≡ null and k_all_none ∈ nmaxs
+
+    # Float optional measures including NaN replacement.
+    let f64 nan_val ← 0.0 ÷ 0.0
+    let list<OptFloatRow> frows ← [OptFloatRow { key ← 1, val ← nan_val }, OptFloatRow { key ← 1, val ← null }, OptFloatRow { key ← 1, val ← 2.5 }, OptFloatRow { key ← 1, val ← 1.5 }, OptFloatRow { key ← 2, val ← null }]
+    let map<i32, f64 ∪ none> fmins ← ⊓ from frows per [key] let r ∴ r.val
+    let map<i32, f64 ∪ none> fmaxs ← ⊔ from frows per [key] let r ∴ r.val
+    assert fmins[k_mix] ⁇ (-1.0) ≡ 1.5 and fmaxs[k_mix] ⁇ (-1.0) ≡ 2.5
+    assert k_all_none ∈ fmins and fmins[k_all_none] ≡ null
+    assert k_all_none ∈ fmaxs and fmaxs[k_all_none] ≡ null
+
+    # Filtered-empty nullable reduction.
+    let map<i32, signed ∪ none> femp ← ⊓ from rows per [key] let r if r.key ≻ 999 ∴ r.val
+    assert femp.length() ≡ 0
+}
+
+fn check_multikey_and_space_field() → void ⇥ ConversionFault {
+    let i32 p1 ← 1
+    let i32 p2 ← 2
+    let i32 y2010 ← 2010
+    let i32 y2012 ← 2012
+
+    # Multi-key nullable record grouping.
+    let list<MultiOptRow> mrows ← [MultiOptRow { pub_id ← 1, year ← 2010, val ← 10 }, MultiOptRow { pub_id ← 1, year ← 2010, val ← 50 }, MultiOptRow { pub_id ← 1, year ← 2010, val ← null }, MultiOptRow { pub_id ← 2, year ← 2012, val ← null }, MultiOptRow { pub_id ← 2, year ← 2012, val ← null }]
+    let _ mcard ← reduce via count from mrows per [pub_id, year] let r ∴ true
+    let _ mpres ← reduce via count from mrows per [pub_id, year] let r ∴ r.val ≢ null
+    let _ msums ← ∑ from mrows per [pub_id, year] let r ∴ r.val
+    let _ mmins ← ⊓ from mrows per [pub_id, year] let r ∴ r.val
+    let _ mmaxs ← ⊔ from mrows per [pub_id, year] let r ∴ r.val
+
+    assert mcard.length() ≡ 2 and mcard[[p1, y2010]] ≡ 3 and mcard[[p2, y2012]] ≡ 2
+    assert mpres[[p1, y2010]] ≡ 2 and mpres[[p2, y2012]] ≡ 0
+    assert msums[[p1, y2010]] ⁇ (-1) ≡ 60 and msums[[p2, y2012]] ≡ null
+    assert mmins[[p1, y2010]] ⁇ (-1) ≡ 10 and mmins[[p2, y2012]] ≡ null
+    assert mmaxs[[p1, y2010]] ⁇ (-1) ≡ 50 and mmaxs[[p2, y2012]] ≡ null
+    assert tuple<pub_id: i32, year: i32> [p1, y2012] ∉ mmins
+
+    # Space single-key count, min, max.
+    let i32 g0 ← 0
+    let i32 g1 ← 1
+    let i32 g2 ← 2
+    let _ s_cnt ← reduce via count from OracleSpace per [grp] let p ∴ p.slot ≡ 1
+    let _ s_min ← ⊓ from OracleSpace per [grp] let p ∴ p.grp + p.slot
+    let _ s_max ← ⊔ from OracleSpace per [grp] let p ∴ p.grp + p.slot
+    assert s_cnt.length() ≡ 2 and s_cnt[g0] ≡ 1 and s_cnt[g2] ≡ 1 and g1 ∉ s_cnt
+    assert s_min[g0] ≡ 0 and s_min[g2] ≡ 2 and g1 ∉ s_min
+    assert s_max[g0] ≡ 1 and s_max[g2] ≡ 3 and g1 ∉ s_max
+
+    # Space with hole, multi-key, and field<HoleSpace, i64>.
+    let i32 r10 ← 10
+    let i32 r20 ← 20
+    let i32 y2011 ← 2011
+    let tensor<i64, [5]> raw ↤ [4, 3, 5, 9, 2]
+    let field<HoleSpace, i64> vals ↤ raw
+    let _ f_cnt ← reduce via count from vals per [region, year] let v ∴ v ≽ 5
+    let _ f_min ← reduce via min from vals per [region, year]
+    let _ f_max ← reduce via max from vals per [region, year]
+    assert f_cnt.length() ≡ 5 and f_cnt[[r10, y2010]] ≡ 0 and f_cnt[[r10, y2012]] ≡ 0 and f_cnt[[r20, y2010]] ≡ 1 and f_cnt[[r20, y2011]] ≡ 1 and f_cnt[[r20, y2012]] ≡ 0
+    assert tuple<i32, i32> [r10, y2011] ∉ f_cnt
+    assert f_min[[r10, y2010]] ≡ 4 and f_min[[r20, y2012]] ≡ 2
+    assert f_max[[r20, y2011]] ≡ 9
+
+    # Field with nullable measures over TriSpace: grp 1 => [10, 50, none], grp 2 => [none, none, none].
+    let list<signed ∪ none> opt_list ← [10, 50, null, null, null, null]
+    let tensor<signed ∪ none, [6]> raw_opt ↤ opt_list
+    let field<TriSpace, signed ∪ none> opt_field ↤ raw_opt
+    let _ of_card ← reduce via count from opt_field per [grp] let v ∴ true
+    let _ of_pres ← reduce via count from opt_field per [grp] let v ∴ v ≢ null
+    let _ of_sum ← reduce via sum from opt_field per [grp]
+    let _ of_min ← reduce via min from opt_field per [grp]
+    let _ of_max ← reduce via max from opt_field per [grp]
+
+    let i32 grp1 ← 1
+    let i32 grp2 ← 2
+    assert of_card.length() ≡ 2 and of_card[grp1] ≡ 3 and of_card[grp2] ≡ 3
+    assert of_pres[grp1] ≡ 2 and of_pres[grp2] ≡ 0
+    assert of_sum[grp1] ⁇ (-1) ≡ 60 and grp2 ∈ of_sum and of_sum[grp2] ≡ null
+    assert of_min[grp1] ⁇ (-1) ≡ 10 and grp2 ∈ of_min and of_min[grp2] ≡ null
+    assert of_max[grp1] ⁇ (-1) ≡ 50 and grp2 ∈ of_max and of_max[grp2] ≡ null
+
+    # Boolean field bodyless count.
+    let list<bool> raw_bools_list ← [false, false, false, true, false, true]
+    let tensor<bool, [6]> raw_bools ↤ raw_bools_list
+    let field<TriSpace, bool> bool_field ↤ raw_bools
+    let _ bf_cnt ← reduce via count from bool_field per [grp]
+    assert bf_cnt.length() ≡ 2 and grp1 ∈ bf_cnt and bf_cnt[grp1] ≡ 0 and bf_cnt[grp2] ≡ 2
+
+    # Space nullable measure reduction via field lookup.
+    let _ sp_min ← ⊓ from TriSpace per [grp] let p ∴ opt_field[p]
+    let _ sp_max ← ⊔ from TriSpace per [grp] let p ∴ opt_field[p]
+    assert sp_min.length() ≡ 2 and sp_min[grp1] ⁇ (-1) ≡ 10 and grp2 ∈ sp_min and sp_min[grp2] ≡ null
+    assert sp_max.length() ≡ 2 and sp_max[grp1] ⁇ (-1) ≡ 50 and grp2 ∈ sp_max and sp_max[grp2] ≡ null
+}
+
+main {
+    do {
+        check_oracle()
+        check_edge_groups()
+        check_nullable_measures()
+        check_multikey_and_space_field()
+        console.out ⇇ "ok\n"
+    }
+    catch err {
+        panic "§"(err)
+    }
+}
+
++++ text stdout
+ok

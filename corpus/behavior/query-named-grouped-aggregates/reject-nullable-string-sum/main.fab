@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4976"
+diagnostics = ["E1031"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Row {
+    let i32 grp
+    let string ∪ none label
+}
+
+fn bad(list<Row> rows) → void {
+    let _ a ← reduce via sum from rows per [grp] let r ∴ r.label
+}

@@ -1040,7 +1040,14 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         }
-        if !matches!(op, radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Product) {
+        if !matches!(
+            op,
+            radix_hir::HirReductionOp::Sum
+                | radix_hir::HirReductionOp::Product
+                | radix_hir::HirReductionOp::Count
+                | radix_hir::HirReductionOp::Min
+                | radix_hir::HirReductionOp::Max
+        ) {
             self.errors
                 .push(MirError::not_yet(span, "named-key space reduction operator"));
             return None;
@@ -1407,7 +1414,7 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
-    fn init_observed_group_map(&mut self, result_ty: MirType, span: Span) -> MirLocalId {
+    pub(super) fn init_observed_group_map(&mut self, result_ty: MirType, span: Span) -> MirLocalId {
         let map_local = self.next_local_id();
         self.storage
             .locals
@@ -1417,8 +1424,27 @@ impl FunctionBuilder<'_> {
         map_local
     }
 
+    fn emit_observed_group_extremum_take(
+        &mut self,
+        prev: MirOperand,
+        candidate: MirOperand,
+        cmp: MirBinOp,
+        is_float: bool,
+        span: Span,
+    ) -> MirOperand {
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let better = self.binary_temp(cmp, candidate.clone(), prev.clone(), boolean, span);
+        if !is_float {
+            return better;
+        }
+        let prev_nan = self.binary_temp(MirBinOp::NotEq, prev.clone(), prev, boolean, span);
+        let val_num = self.binary_temp(MirBinOp::Eq, candidate.clone(), candidate, boolean, span);
+        let replaces_nan = self.binary_temp(MirBinOp::And, prev_nan, val_num, boolean, span);
+        self.binary_temp(MirBinOp::Or, better, replaces_nan, boolean, span)
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn emit_observed_group_map_update(
+    pub(super) fn emit_observed_group_map_update(
         &mut self,
         map_local: MirLocalId,
         key_val: MirOperand,
@@ -1428,20 +1454,205 @@ impl FunctionBuilder<'_> {
         op: radix_hir::HirReductionOp,
         span: Span,
     ) -> Option<()> {
+        use radix_hir::HirReductionOp as Op;
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
         let value_mir_ty = MirType::semantic(value_ty);
-        let term_converted = self.convert_space_operand(term_val, term_id, value_mir_ty, span)?;
-        let bin_op = match op {
-            radix_hir::HirReductionOp::Sum => MirBinOp::Add,
-            radix_hir::HirReductionOp::Product => MirBinOp::Mul,
-            _ => {
-                self.errors
-                    .push(MirError::not_yet(span, "named-key space reduction operator"));
-                return None;
-            }
-        };
         let map_op = MirOperand::Place(MirPlace::local(map_local));
+        let done_bb = self.fresh_block(span);
+
+        if op == Op::Count {
+            let zero = self.space_axis_int_constant(0, value_ty, span)?;
+            let one = self.space_axis_int_constant(1, value_ty, span)?;
+            let already = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Contains),
+                vec![map_op.clone(), key_val.clone()],
+                boolean,
+                span,
+            );
+            let existing_bb = self.fresh_block(span);
+            let insert_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: already, then_block: existing_bb, else_block: insert_bb },
+                span,
+            );
+            self.switch_to(existing_bb);
+            let inc_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: term_val.clone(), then_block: inc_bb, else_block: done_bb },
+                span,
+            );
+            self.switch_to(inc_bb);
+            let prev = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Index),
+                vec![map_op.clone(), key_val.clone()],
+                value_mir_ty,
+                span,
+            );
+            let next = self.binary_temp(MirBinOp::Add, prev, one.clone(), value_mir_ty, span);
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Put),
+                vec![map_op.clone(), key_val.clone(), next],
+                vacuum,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+
+            self.switch_to(insert_bb);
+            let ins_one_bb = self.fresh_block(span);
+            let ins_zero_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: term_val, then_block: ins_one_bb, else_block: ins_zero_bb },
+                span,
+            );
+            self.switch_to(ins_one_bb);
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Put),
+                vec![map_op.clone(), key_val.clone(), one],
+                vacuum,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+            self.switch_to(ins_zero_bb);
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Put),
+                vec![map_op, key_val, zero],
+                vacuum,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+            self.switch_to(done_bb);
+            return Some(());
+        }
+
+        if let (Type::Option(term_inner), Type::Option(value_inner)) =
+            (self.normalized_type(term_id).clone(), self.normalized_type(value_ty).clone())
+        {
+            let value_inner_mir_ty = MirType::semantic(value_inner);
+            let term_present =
+                self.assign_temp(MirValueKind::Option(MirOptionOp::IsNotNil(term_val.clone())), boolean, span);
+            let term_some_bb = self.fresh_block(span);
+            let term_none_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: term_present,
+                    then_block: term_some_bb,
+                    else_block: term_none_bb,
+                },
+                span,
+            );
+
+            // Absent measure: omit from numerical fold, but preserve key with `null` if unseen.
+            self.switch_to(term_none_bb);
+            let already_none = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Contains),
+                vec![map_op.clone(), key_val.clone()],
+                boolean,
+                span,
+            );
+            let insert_none_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: already_none, then_block: done_bb, else_block: insert_none_bb },
+                span,
+            );
+            self.switch_to(insert_none_bb);
+            let none_val = self.assign_temp(MirValueKind::Option(MirOptionOp::None), value_mir_ty, span);
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Put),
+                vec![map_op.clone(), key_val.clone(), none_val],
+                vacuum,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+
+            // Present measure: initialize key if unseen or previously `null`, otherwise fold.
+            self.switch_to(term_some_bb);
+            let unwrapped = self.assign_temp(
+                MirValueKind::Option(MirOptionOp::Unwrap { value: term_val, mode: MirOptionUnwrapMode::Assume }),
+                MirType::semantic(term_inner),
+                span,
+            );
+            let val_inner = self.convert_space_operand(unwrapped, term_inner, value_inner_mir_ty, span)?;
+            let val_some =
+                self.assign_temp(MirValueKind::Option(MirOptionOp::Some(val_inner.clone())), value_mir_ty, span);
+            let already = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Contains),
+                vec![map_op.clone(), key_val.clone()],
+                boolean,
+                span,
+            );
+            let existing_bb = self.fresh_block(span);
+            let insert_some_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: already, then_block: existing_bb, else_block: insert_some_bb },
+                span,
+            );
+            self.switch_to(existing_bb);
+            let prev_opt = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Index),
+                vec![map_op.clone(), key_val.clone()],
+                value_mir_ty,
+                span,
+            );
+            let prev_present =
+                self.assign_temp(MirValueKind::Option(MirOptionOp::IsNotNil(prev_opt.clone())), boolean, span);
+            let combine_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: prev_present,
+                    then_block: combine_bb,
+                    else_block: insert_some_bb,
+                },
+                span,
+            );
+            self.switch_to(combine_bb);
+            let prev_inner = self.assign_temp(
+                MirValueKind::Option(MirOptionOp::Unwrap { value: prev_opt, mode: MirOptionUnwrapMode::Assume }),
+                value_inner_mir_ty,
+                span,
+            );
+            match op {
+                Op::Sum | Op::Product => {
+                    let bin_op = if op == Op::Sum { MirBinOp::Add } else { MirBinOp::Mul };
+                    let combined = self.binary_temp(bin_op, prev_inner, val_inner, value_inner_mir_ty, span);
+                    let combined_opt =
+                        self.assign_temp(MirValueKind::Option(MirOptionOp::Some(combined)), value_mir_ty, span);
+                    self.runtime_call_value(
+                        MirIntrinsic::Collection(MirCollectionOp::Put),
+                        vec![map_op.clone(), key_val.clone(), combined_opt],
+                        vacuum,
+                        span,
+                    );
+                    self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+                }
+                Op::Min | Op::Max => {
+                    let cmp = if op == Op::Max { MirBinOp::Gt } else { MirBinOp::Lt };
+                    let is_float = self.is_float_space_type(value_inner);
+                    let take = self.emit_observed_group_extremum_take(prev_inner, val_inner, cmp, is_float, span);
+                    self.terminate_current(
+                        MirTerminatorKind::Branch { condition: take, then_block: insert_some_bb, else_block: done_bb },
+                        span,
+                    );
+                }
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(span, "named-key space reduction operator"));
+                    return None;
+                }
+            }
+            self.switch_to(insert_some_bb);
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Put),
+                vec![map_op, key_val, val_some],
+                vacuum,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+            self.switch_to(done_bb);
+            return Some(());
+        }
+
+        let term_converted = self.convert_space_operand(term_val, term_id, value_mir_ty, span)?;
         let already = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::Contains),
             vec![map_op.clone(), key_val.clone()],
@@ -1450,7 +1661,6 @@ impl FunctionBuilder<'_> {
         );
         let existing_bb = self.fresh_block(span);
         let insert_bb = self.fresh_block(span);
-        let done_bb = self.fresh_block(span);
         self.terminate_current(
             MirTerminatorKind::Branch { condition: already, then_block: existing_bb, else_block: insert_bb },
             span,
@@ -1462,14 +1672,33 @@ impl FunctionBuilder<'_> {
             value_mir_ty,
             span,
         );
-        let combined = self.binary_temp(bin_op, prev, term_converted.clone(), value_mir_ty, span);
-        self.runtime_call_value(
-            MirIntrinsic::Collection(MirCollectionOp::Put),
-            vec![map_op.clone(), key_val.clone(), combined],
-            vacuum,
-            span,
-        );
-        self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+        match op {
+            Op::Sum | Op::Product => {
+                let bin_op = if op == Op::Sum { MirBinOp::Add } else { MirBinOp::Mul };
+                let combined = self.binary_temp(bin_op, prev, term_converted.clone(), value_mir_ty, span);
+                self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Put),
+                    vec![map_op.clone(), key_val.clone(), combined],
+                    vacuum,
+                    span,
+                );
+                self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+            }
+            Op::Min | Op::Max => {
+                let cmp = if op == Op::Max { MirBinOp::Gt } else { MirBinOp::Lt };
+                let is_float = self.is_float_space_type(value_ty);
+                let take = self.emit_observed_group_extremum_take(prev, term_converted.clone(), cmp, is_float, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: take, then_block: insert_bb, else_block: done_bb },
+                    span,
+                );
+            }
+            _ => {
+                self.errors
+                    .push(MirError::not_yet(span, "named-key space reduction operator"));
+                return None;
+            }
+        }
         self.switch_to(insert_bb);
         self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::Put),
@@ -1498,7 +1727,12 @@ impl FunctionBuilder<'_> {
         term_ty: MirType,
         result_ty: MirType,
     ) -> Option<MirOperand> {
-        let ReductionExpr { op, coordinates, filter, conversion, expr, .. } = reduction;
+        let ReductionExpr { op, coordinates, filter, conversion, identity, expr, .. } = reduction;
+        if identity.is_some() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "named-key grouped reduction coalesce"));
+            return None;
+        }
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
         let map_local = self.init_observed_group_map(result_ty, expr.span);
@@ -1702,10 +1936,15 @@ impl FunctionBuilder<'_> {
     }
 
     pub(super) fn lower_field_reduction(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
-        let ReductionExpr { op, source, coordinates, binding, filter, body, expr, .. } = reduction;
+        let ReductionExpr { op, source, coordinates, binding, filter, body, identity, expr, .. } = reduction;
         if !reduction.lockstep.is_empty() || reduction.filum.is_some() {
             self.errors
                 .push(MirError::not_yet(expr.span, "field reduction form"));
+            return None;
+        }
+        if identity.is_some() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "named-key grouped reduction coalesce"));
             return None;
         }
         let source_ty = self.types.peel_access_marker(source.ty?).1;

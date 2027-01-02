@@ -7,7 +7,7 @@ use crate::layout::{
     AggregateLayoutKind, HandleKind, PhysicalLayout, RT_ARRAY_OPT_ARG_MAX, RT_ARRAY_OPT_ARG_MIN,
     RT_ARRAY_OPT_FIRST, RT_ARRAY_OPT_LAST, RT_ARRAY_OPT_REMOVE_FIRST, RT_ARRAY_OPT_REMOVE_LAST,
     RT_ARRAY_RANGE_DROP_FIRST, RT_ARRAY_RANGE_SLICE, RT_ARRAY_RANGE_TAKE, RT_ARRAY_RANGE_TAKE_LAST,
-    RuntimeArrayInfo, ValueRepr, classify_repr_with_channels,
+    RuntimeArrayInfo, ValueRepr, classify_repr_with_channels, peel_aliases,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
 use radix_lir::{
@@ -1822,10 +1822,15 @@ impl FnLowerer<'_> {
                     }) => Some(((**payload).clone(), *payload_offset, *size)),
                     _ => None,
                 };
-                if let (
-                    ResolvedPlace::Physical { addr: dst_addr, .. },
-                    Some((payload, payload_offset, layout_size)),
-                ) = (&dst, opt_info)
+                let direct_value = self
+                    .container_map_value_ty(recv_op)
+                    .zip(peel_aliases(self.mir_ctx, return_ty.semantic_id()))
+                    .is_some_and(|(val_ty, ret_ty)| self.types.equals(val_ty, ret_ty));
+                if !direct_value
+                    && let (
+                        ResolvedPlace::Physical { addr: dst_addr, .. },
+                        Some((payload, payload_offset, layout_size)),
+                    ) = (&dst, opt_info)
                 {
                     let out_slot = self.alloc_layout_slot(8, 8);
                     let out_addr = self.emit_stack_addr(&mut cursor.insts, out_slot);

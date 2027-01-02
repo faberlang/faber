@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4976"
+diagnostics = ["E1031"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(tensor<signed ∪ none, [3]> vals, tensor<signed, [3]> buckets) → tensor<signed ∪ none, [3]> {
+    return reduce via sum from vals at [i] per [buckets[i]]
+}
