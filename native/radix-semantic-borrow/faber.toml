@@ -1,0 +1,20 @@
+[package]
+name = "radix_semantic_borrow"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[library]
+provider = "radix-semantic-borrow"
+
+[locale]
+locale = "en"
+
+[format]
+style = "common"

@@ -1,0 +1,2464 @@
++++ toml
+locale = "en"
+
++++ faber
+# Binding origins, borrow-region liveness, provenance reduction, and artifact expression facts.
+# Mirrors radix-semantic-facts passes: borrow_origins.rs, borrow_region.rs, and artifact_expr_facts.rs
+# (#5035 / #5253). Uses #5023 HIR/type/diagnostic identities without source parsing.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag
+import from "radix-hir:module" let hir
+
+# Sentinel for the implicit method receiver origin; never a parameter index.
+@ public
+const unsigned RECEIVER_ORIGIN = 4294967295
+
+const unsigned MAX_PEEL_STEPS = 64
+
+# Diagnostic code from crates/radix-diagnostics/src/registry.rs.
+@ public
+const string CODE_REGION_FACTS_NOT_BUILT = "E0735"
+
+# --- Type-marker and storage classification ---
+
+@ public
+class AccessPeel {
+    let bool has_marker
+    let table.SemanticMutability mutability
+    let ids.TypeId inner
+}
+
+@ public
+class PlaceKey {
+    let ids.DefId root
+    let list<u32> path
+}
+
+@ public
+enum RegionBorrowKind {
+    Shared,
+    Mutable
+}
+
+@ public
+enum DeadSourceReason {
+    Moved,
+    ScopeEnd,
+    Rebound
+}
+
+@ public
+class DeadSourceFact {
+    let ids.DefId source
+    let ids.HirId site
+    let span_mod.Span span
+    let DeadSourceReason reason
+}
+
+@ public
+class BorrowRegion {
+    let ids.DefId borrower
+    let ids.DefId source
+    let list<u32> source_path
+    let RegionBorrowKind kind
+    let hir.HirStmtId ∪ none start_stmt
+    let hir.HirExprId ∪ none start_expr
+    let span_mod.Span start_span
+    mut hir.HirExprId ∪ none last_use_expr
+    mut hir.HirStmtId ∪ none last_use_stmt
+    mut span_mod.Span ∪ none last_use_span
+    mut list<u32> live_stmt_indices
+    mut list<u32> live_expr_indices
+}
+
+@ public
+union RegionError {
+    CfgUnsupportedShape {
+        string construct
+        span_mod.Span span
+    },
+    MissingLocation {
+        ids.HirId hir_id
+        span_mod.Span span
+    },
+    RegionModuleError {
+        string detail
+    }
+}
+
+@ public
+union ReturnedBorrowProvenance {
+    NoBorrow,
+    Parameter {
+        ids.DefId param
+    },
+    Parameters {
+        list<ids.DefId> params
+    },
+    Receiver {
+        ids.DefId receiver
+    },
+    ReceiverAndParameters {
+        ids.DefId receiver
+        list<ids.DefId> params
+    },
+    Definition {
+        ids.DefId def_id
+    }
+}
+
+@ public
+class RegionRelationship {
+    let ids.DefId from_def
+    let ids.DefId to_def
+}
+
+@ public
+class LastUseFact {
+    let ids.DefId borrower
+    let ids.HirId site
+}
+
+@ public
+class FunctionProvenanceSummary {
+    let ids.DefId function
+    let ReturnedBorrowProvenance returned_borrow
+    let list<RegionRelationship> required_regions
+    let list<LastUseFact> last_uses
+}
+
+@ public
+union ProvenanceError {
+    Unavailable {
+        ids.DefId function
+    },
+    Incoherent {
+        ids.DefId function
+    }
+}
+
+@ public
+class RegionFacts {
+    let ids.UnitId unit
+    mut list<BorrowRegion> regions
+    mut list<DeadSourceFact> dead_sources
+    mut list<u32> unknown_bounded_views
+    mut map<u32, list<u32>> stmt_order_by_index
+    mut map<u32, list<u32>> expr_order_by_index
+    mut map<u32, list<u32>> bounded_view_roots
+    mut unsigned fact_reads
+}
+
+@ public
+class ReturnOrigins {
+    let list<unsigned> indexes
+    let bool complete
+}
+
+@ public
+class CallOriginSummary {
+    let ids.DefId callee
+    let list<unsigned> param_indexes
+    let bool complete
+}
+
+# --- Artifact expression facts (#5253) ---
+
+@ public
+enum AbsenceReason {
+    NotQueryPredicate,
+    NoneCarrierOperand,
+    NonNullableField,
+    ClosureBoundary,
+    UnsupportedOperator,
+    NotRecorded
+}
+
+@ public
+union AbsenceFact {
+    Present {
+        bool lhs
+        bool rhs
+    },
+    Absent {
+        AbsenceReason reason
+    }
+}
+
+@ public
+class ArtifactExprFactError {
+    let string issue
+    let u32 anchor
+}
+
+@ public
+class ScaledFact {
+    let ids.TypeId peer
+    let ids.TypeId weights
+    let ids.TypeId scales
+    let ids.TypeId ∪ none biases
+}
+
+@ public
+class ArtifactExprFacts {
+    mut map<u32, ScaledFact> scaled_contractions
+    mut map<u32, list<u8>> tensor_permutations
+    mut map<u32, table.AbsenceAwarePredicate> absence_predicates
+    mut map<u32, AbsenceReason> typed_absences
+}
+
+# --- Type classification helpers (via injective table.structural_key) ---
+
+fn key_after_prefix(string key, string prefix) → string ∪ none {
+    if ¬ key.starts_with(prefix) then return null
+
+    return key.slice(prefix.length(), key.length()) ⊥ null
+}
+
+fn parse_u32_field(string s) → u32 ∪ none {
+    if s.length() ≡ 0 then return null
+
+    let list<b8> raw ↤ s
+    mut u32 acc ← 0
+
+    for exclusive raw.length() let i {
+        let signed idx ↤ i ⊥ 0
+        let u8 b ↤ raw[idx]
+
+        if b ≺ 48 or b ≻ 57 then return null
+
+        let u32 digit ↤ (b - 48) ⊥ 0
+
+        if acc ≻ 429496729 or (acc ≡ 429496729 and digit ≻ 5) then return null
+
+        acc ← acc * 10 + digit
+    }
+
+    return acc
+}
+
+fn parse_first_colon_field(string rest) → string {
+    let signed ∪ none pos ← rest.find(":")
+
+    if pos ⊨ none then return rest
+
+    return rest.slice(0, pos) ⊥ rest
+}
+
+fn parse_second_colon_field(string rest) → string ∪ none {
+    let signed ∪ none pos ← rest.find(":")
+
+    if pos ⊨ none then return null
+
+    let string after ← rest.slice(pos + 1, rest.length()) ⊥ ""
+    return parse_first_colon_field(after)
+}
+
+fn parse_third_colon_field(string rest) → string ∪ none {
+    let signed ∪ none p1 ← rest.find(":")
+
+    if p1 ⊨ none then return null
+
+    let string a1 ← rest.slice(p1 + 1, rest.length()) ⊥ ""
+    let signed ∪ none p2 ← a1.find(":")
+
+    if p2 ⊨ none then return null
+
+    let string a2 ← a1.slice(p2 + 1, a1.length()) ⊥ ""
+    return parse_first_colon_field(a2)
+}
+
+fn type_key_or_empty(table.TypeTable types, ids.TypeId id) → string {
+    let table.TypeForm ∪ none form ← table.table_get(types, id) ⊥ null
+
+    if form ⊨ none then return ""
+
+    return table.structural_key(form)
+}
+
+@ public
+fn mutability_from_tag(string tag) → table.SemanticMutability {
+    switch tag {
+        case "1" then return table.Mutable
+        case "2" then return table.Own
+        case "3" then return table.Copy
+        default then return table.Immutable
+    }
+}
+
+fn parse_ref_inner_index(string ref_rest) → u32 ∪ none {
+    let string ∪ none inner_str ← parse_second_colon_field(ref_rest)
+
+    if inner_str ⊨ none then return null
+
+    return parse_u32_field(inner_str)
+}
+
+fn peel_step_target(table.TypeTable types, ids.TypeId current) → u32 ∪ none {
+    let string key ← type_key_or_empty(types, current)
+    let string ∪ none ref_rest ← key_after_prefix(key, "REF:")
+
+    if ref_rest ⊭ none then return parse_ref_inner_index(ref_rest)
+
+    let string ∪ none alias_rest ← key_after_prefix(key, "AL:")
+
+    if alias_rest ⊨ none then return null
+
+    return parse_ref_inner_index(alias_rest)
+}
+
+@ public
+fn peel_access_marker(table.TypeTable types, ids.TypeId ty) → AccessPeel {
+    mut ids.TypeId current ← ty
+    mut bool found_marker ← false
+    mut table.SemanticMutability found_mut ← table.Immutable
+
+    for exclusive MAX_PEEL_STEPS {
+        let string key ← type_key_or_empty(types, current)
+        let string ∪ none ref_rest ← key_after_prefix(key, "REF:")
+
+        if ref_rest ⊭ none and ¬ found_marker {
+            found_marker ← true
+            found_mut ← mutability_from_tag(parse_first_colon_field(ref_rest))
+        }
+
+        let u32 ∪ none next_idx ← peel_step_target(types, current)
+
+        if next_idx ⊨ none then break
+
+        current ← ids.type_id_new(types.unit, next_idx)
+    }
+
+    return AccessPeel { has_marker ← found_marker, mutability ← found_mut, inner ← current }
+}
+
+@ public
+fn peel_carrier(table.TypeTable types, ids.TypeId ty) → ids.TypeId {
+    return peel_access_marker(types, ty).inner
+}
+
+fn mutability_tag(table.SemanticMutability value) → u32 {
+    if value ≡ table.Immutable then return 0
+
+    if value ≡ table.Mutable then return 1
+
+    if value ≡ table.Own then return 2
+
+    return 3
+}
+
+fn mutability_is(table.SemanticMutability actual, table.SemanticMutability wanted) → bool {
+    return mutability_tag(actual) ≡ mutability_tag(wanted)
+}
+
+@ public
+fn is_ref_view(table.TypeTable types, ids.TypeId ty) → bool {
+    let AccessPeel peel ← peel_access_marker(types, ty)
+    return peel.has_marker and mutability_is(peel.mutability, table.Immutable)
+}
+
+@ public
+fn is_mut_view(table.TypeTable types, ids.TypeId ty) → bool {
+    let AccessPeel peel ← peel_access_marker(types, ty)
+    return peel.has_marker and mutability_is(peel.mutability, table.Mutable)
+}
+
+@ public
+fn is_copy_view(table.TypeTable types, ids.TypeId ty) → bool {
+    let AccessPeel peel ← peel_access_marker(types, ty)
+    return peel.has_marker and mutability_is(peel.mutability, table.Copy)
+}
+
+@ public
+fn is_own_view(table.TypeTable types, ids.TypeId ty) → bool {
+    let AccessPeel peel ← peel_access_marker(types, ty)
+    return peel.has_marker and mutability_is(peel.mutability, table.Own)
+}
+
+@ public
+fn is_mut_or_own_view(table.TypeTable types, ids.TypeId ty) → bool {
+    return is_mut_view(types, ty) or is_own_view(types, ty)
+}
+
+@ public
+fn is_byte_elem(table.TypeTable types, u32 elem_idx) → bool {
+    return type_key_or_empty(types, ids.type_id_new(types.unit, elem_idx)) ≡ "BW:8"
+}
+
+@ public
+fn is_byte_list(table.TypeTable types, ids.TypeId ty) → bool {
+    let string key ← type_key_or_empty(types, peel_carrier(types, ty))
+
+    if key ≡ "P:8" then return true
+
+    let string ∪ none ar_rest ← key_after_prefix(key, "AR:")
+
+    if ar_rest ⊭ none {
+        let u32 ∪ none elem ← parse_u32_field(ar_rest)
+
+        if elem ⊭ none then return is_byte_elem(types, elem)
+    }
+
+    let string ∪ none ba_rest ← key_after_prefix(key, "BA:")
+
+    if ba_rest ⊭ none {
+        let u32 ∪ none elem ← parse_u32_field(parse_first_colon_field(ba_rest))
+
+        if elem ⊭ none then return is_byte_elem(types, elem)
+    }
+
+    return false
+}
+
+@ public
+fn is_unbounded_byte_ref(table.TypeTable types, ids.TypeId ty) → bool {
+    if ¬ is_ref_view(types, ty) then return false
+
+    let string key ← type_key_or_empty(types, peel_carrier(types, ty))
+
+    if key ≡ "P:8" then return true
+
+    let string ∪ none ar_rest ← key_after_prefix(key, "AR:")
+
+    if ar_rest ⊨ none then return false
+
+    let u32 ∪ none elem ← parse_u32_field(ar_rest)
+
+    if elem ⊨ none then return false
+
+    return is_byte_elem(types, elem)
+}
+
+@ public
+fn is_bounded_buffer(table.TypeTable types, ids.TypeId ty) → bool {
+    let string key ← type_key_or_empty(types, peel_carrier(types, ty))
+
+    if key.starts_with("BA:") then return true
+
+    let string ∪ none ra_rest ← key_after_prefix(key, "RA:")
+
+    if ra_rest ⊭ none then return (parse_third_colon_field(ra_rest) ⁇ "0") ≡ "1"
+
+    let string ∪ none hp_rest ← key_after_prefix(key, "HP:")
+
+    if hp_rest ⊭ none then return (parse_second_colon_field(hp_rest) ⁇ "0") ≡ "1"
+
+    return false
+}
+
+@ public
+fn is_exclusive_value(table.TypeTable types, ids.TypeId ty) → bool {
+    return is_own_view(types, ty) or is_bounded_buffer(types, ty)
+}
+
+@ public
+fn tracked_ref_view(table.TypeTable types, ids.TypeId ty) → bool {
+    if ¬ is_ref_view(types, ty) then return false
+
+    return is_bounded_buffer(types, ty) or is_unbounded_byte_ref(types, ty)
+}
+
+@ public
+fn is_tensor_type(table.TypeTable types, ids.TypeId ty) → bool {
+    return type_key_or_empty(types, peel_carrier(types, ty)).starts_with("TE:")
+}
+
+@ public
+fn is_tensor_or_matrix_type(table.TypeTable types, ids.TypeId ty) → bool {
+    let string key ← type_key_or_empty(types, peel_carrier(types, ty))
+    return key.starts_with("TE:") or key.starts_with("MX:")
+}
+
+@ public
+fn is_aliasing_type(table.TypeTable types, ids.TypeId ty) → bool {
+    let string key ← type_key_or_empty(types, peel_carrier(types, ty))
+
+    if key.starts_with("AR:") or key.starts_with("QU:") or key.starts_with("ST:") or key.starts_with("SE:") or key.starts_with("MP:") or key.starts_with("LG:") or key.starts_with("TE:") or key.starts_with("NS:") or key.starts_with("NI:") then return true
+
+    let string ∪ none ra_rest ← key_after_prefix(key, "RA:")
+
+    if ra_rest ⊭ none then return (parse_third_colon_field(ra_rest) ⁇ "0") ≡ "0"
+
+    let string ∪ none hp_rest ← key_after_prefix(key, "HP:")
+
+    if hp_rest ⊭ none then return (parse_second_colon_field(hp_rest) ⁇ "0") ≡ "0"
+
+    let string ∪ none op_rest ← key_after_prefix(key, "OP:")
+
+    if op_rest ⊭ none {
+        let u32 ∪ none inner ← parse_u32_field(op_rest)
+
+        if inner ⊭ none then return is_aliasing_type(types, ids.type_id_new(types.unit, inner))
+    }
+
+    return false
+}
+
+@ public
+fn is_scalar_for_access_marker(table.TypeTable types, ids.TypeId ty) → bool {
+    let string key ← type_key_or_empty(types, peel_carrier(types, ty))
+
+    if key ∈ ["P:1", "P:2", "P:3", "P:4", "P:5", "P:6", "P:14", "P:15", "P:16", "P:17", "R"] then return true
+
+    return key.starts_with("SN:") or key.starts_with("BW:") or key.starts_with("MW:") or key.starts_with("SW:") or key.starts_with("RI:") or key.starts_with("PF:") or key.starts_with("RF:") or key.starts_with("SI:") or key.starts_with("CX:") or key.starts_with("VE:") or key.starts_with("MX:")
+}
+
+@ public
+fn is_copy_assign_type(table.TypeTable types, ids.TypeId ty) → bool {
+    if is_scalar_for_access_marker(types, ty) then return true
+
+    let string key ← type_key_or_empty(types, peel_carrier(types, ty))
+
+    if key ∈ ["P:0", "P:13"] then return true
+
+    let string ∪ none op_rest ← key_after_prefix(key, "OP:")
+
+    if op_rest ⊭ none {
+        let u32 ∪ none inner ← parse_u32_field(op_rest)
+
+        if inner ⊭ none then return is_copy_assign_type(types, ids.type_id_new(types.unit, inner))
+    }
+
+    return false
+}
+
+@ public
+fn is_none_carrier(table.TypeTable types, ids.TypeId ty) → bool {
+    return type_key_or_empty(types, peel_carrier(types, ty)) ≡ "P:4"
+}
+
+@ public
+fn nullable_inner(table.TypeTable types, ids.TypeId ty) → ids.TypeId ∪ none {
+    let string key ← type_key_or_empty(types, peel_carrier(types, ty))
+    let string ∪ none op_rest ← key_after_prefix(key, "OP:")
+
+    if op_rest ⊭ none {
+        let u32 ∪ none inner ← parse_u32_field(op_rest)
+
+        if inner ⊭ none then return ids.type_id_new(types.unit, inner)
+    }
+
+    let string ∪ none un_rest ← key_after_prefix(key, "UN:2:")
+
+    if un_rest ⊨ none then return null
+
+    let signed ∪ none comma ← un_rest.find(",")
+
+    if comma ⊨ none then return null
+
+    let string m0_str ← un_rest.slice(0, comma) ⊥ ""
+    let string m1_str ← un_rest.slice(comma + 1, un_rest.length()) ⊥ ""
+    let u32 ∪ none m0_idx ← parse_u32_field(m0_str)
+    let u32 ∪ none m1_idx ← parse_u32_field(m1_str)
+
+    if m0_idx ⊨ none or m1_idx ⊨ none then return null
+
+    let ids.TypeId m0 ← ids.type_id_new(types.unit, m0_idx)
+    let ids.TypeId m1 ← ids.type_id_new(types.unit, m1_idx)
+
+    if is_none_carrier(types, m0) and ¬ is_none_carrier(types, m1) then return m1
+
+    if is_none_carrier(types, m1) and ¬ is_none_carrier(types, m0) then return m0
+
+    return null
+}
+
+@ public
+fn is_void_type(table.TypeTable types, ids.TypeId ty) → bool {
+    return type_key_or_empty(types, peel_carrier(types, ty)) ≡ "P:5"
+}
+
+# --- Intrinsic view and mutator classification ---
+
+@ public
+fn is_view_method_name(string name) → bool {
+    return name ∈ ["slice", "sectio", "shift", "disloco", "transpose", "transpone", "__faber_glyph_transpose", "permute", "reshape", "expanded", "expande", "edge", "limes"]
+}
+
+@ public
+fn is_text_bytes_view_name(string name) → bool {
+    return name ∈ ["bytes", "octeti"]
+}
+
+@ public
+fn is_mutating_method_name(string name) → bool {
+    return name ∈ ["append", "appende", "extend", "extende", "insert", "inserta", "remove", "remove_last", "detrahe", "pop", "pop_front", "pop_back", "push", "prepend", "clear", "sort", "ordina", "reverse", "verte", "swap", "fill", "imple", "set", "muta", "sink"]
+}
+
+@ public
+fn is_container_read_method_name(string name) → bool {
+    return name ∈ ["at", "apud", "get"]
+}
+
+@ public
+fn stable_text_receiver(hir.HirModule m, hir.HirExprId expr_id) → bool {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return false
+
+    match expr.kind {
+        case hir.HirExpressionKind.Path let ? then return true
+        case hir.HirExpressionKind.Field let target, ? then return stable_text_receiver(m, target)
+        case hir.HirExpressionKind.Index let target, ? then return stable_text_receiver(m, target)
+        default then return false
+    }
+}
+
+@ public
+fn tensor_view_method_name(hir.HirModule m, hir.HirExprId receiver_id, string method_name, unsigned arity) → string ∪ none {
+    let ids.TypeId ∪ none ty ← hir.module_expr_type(m, receiver_id) ⊥ null
+
+    if ty ⊨ none then return null
+
+    if is_byte_list(m.types, ty) and method_name ∈ ["slice", "sectio"] and arity ≡ 1 then return method_name
+
+    if is_tensor_or_matrix_type(m.types, ty) and is_view_method_name(method_name) then return method_name
+
+    return null
+}
+
+@ public
+fn method_retains_receiver_storage(hir.HirModule m, hir.HirExprId receiver_id, string method_name, unsigned arity) → bool {
+    let string ∪ none view_name ← tensor_view_method_name(m, receiver_id, method_name, arity)
+
+    if view_name ⊭ none then return true
+
+    if arity ≡ 0 and is_text_bytes_view_name(method_name) and stable_text_receiver(m, receiver_id) then return true
+
+    return false
+}
+
+# --- Place keys and root extraction ---
+
+@ public
+fn place_root_def_id(hir.HirModule m, hir.HirExprId expr_id) → ids.DefId ∪ none {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return null
+
+    match expr.kind {
+        case hir.HirExpressionKind.Path let def_id then return def_id
+        case hir.HirExpressionKind.Field let target, ? then return place_root_def_id(m, target)
+        case hir.HirExpressionKind.Index let target, ? then return place_root_def_id(m, target)
+        default then return null
+    }
+}
+
+fn pure_place_key_acc(hir.HirModule m, hir.HirExprId expr_id, mut list<u32> path_rev) → ids.DefId ∪ none {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return null
+
+    match expr.kind {
+        case hir.HirExpressionKind.Path let def_id then return def_id
+        case hir.HirExpressionKind.Field let target, name {
+            let u32 name_idx ↤ name.index ⊥ 0
+            path_rev.append(name_idx)
+            return pure_place_key_acc(m, target, mut path_rev)
+        }
+        default then return null
+    }
+}
+
+fn reverse_u32_list(list<u32> items) → list<u32> {
+    mut list<u32> out ← empty
+
+    if items.length() ≡ 0 then return out
+
+    for reverse 0 ‥ items.length() let i {
+        let signed idx ↤ i ⊥ 0
+        out.append(items[idx])
+    }
+
+    return out
+}
+
+@ public
+fn pure_place_key(hir.HirModule m, hir.HirExprId expr_id) → PlaceKey ∪ none {
+    mut list<u32> rev ← empty
+    let ids.DefId ∪ none root ← pure_place_key_acc(m, expr_id, mut rev)
+
+    if root ⊨ none then return null
+
+    return PlaceKey { root ← root, path ← reverse_u32_list(rev) }
+}
+
+@ public
+fn place_key_prefix(hir.HirModule m, hir.HirExprId expr_id) → PlaceKey ∪ none {
+    let PlaceKey ∪ none direct ← pure_place_key(m, expr_id)
+
+    if direct ⊭ none then return direct
+
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return null
+
+    match expr.kind {
+        case hir.HirExpressionKind.Index let target, ? then return place_key_prefix(m, target)
+        case hir.HirExpressionKind.Field let target, ? then return place_key_prefix(m, target)
+        default then return null
+    }
+}
+
+@ public
+fn is_projection(hir.HirModule m, hir.HirExprId expr_id) → bool {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return false
+
+    match expr.kind {
+        case hir.HirExpressionKind.Field let ?, ? or hir.HirExpressionKind.Index let ?, ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn place_paths_equal(list<u32> a, list<u32> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        let signed idx ↤ i ⊥ 0
+
+        if a[idx] ≢ b[idx] then return false
+    }
+
+    return true
+}
+
+@ public
+fn places_overlap(PlaceKey a, PlaceKey b) → bool {
+    if a.root.unit.value ≢ b.root.unit.value or a.root.raw ≢ b.root.raw then return false
+
+    let unsigned min_len ← a.path.length() ⊓ b.path.length()
+
+    for exclusive min_len let i {
+        let signed idx ↤ i ⊥ 0
+
+        if a.path[idx] ≢ b.path[idx] then return false
+    }
+
+    return true
+}
+
+# --- Returned-parameter origin inference (borrow_origins.rs) ---
+
+fn append_unique_unsigned(mut list<unsigned> dst, list<unsigned> src) → void {
+    for from src let value {
+        if value ∉ dst {
+            dst.append(value)
+        }
+    }
+}
+
+fn find_call_summary(list<CallOriginSummary> summaries, ids.DefId callee) → CallOriginSummary ∪ none {
+    for from summaries let s {
+        if s.callee.raw ≡ callee.raw and s.callee.unit.value ≡ callee.unit.value then return s
+    }
+
+    return null
+}
+
+class ReturnOriginState {
+    mut map<u32, list<unsigned>> bindings
+    mut list<unsigned> sources
+    mut bool saw_value_return
+    mut bool complete
+    mut unsigned block_depth
+}
+
+fn expr_sources_call(hir.HirModule m, list<CallOriginSummary> calls, ReturnOriginState st, hir.HirExprId callee_id, list<hir.HirCallArg> args) → list<unsigned> ∪ none {
+    let hir.HirExpression ∪ none callee ← hir.module_expr(m, callee_id) ⊥ null
+
+    if callee ⊨ none then return null
+
+    match callee.kind {
+        case Path let def_id {
+            let CallOriginSummary ∪ none summary ← find_call_summary(calls, def_id)
+
+            if summary ⊨ none or ¬ summary.complete then return null
+
+            mut list<unsigned> out ← empty
+
+            for from summary.param_indexes let p_idx {
+                if p_idx ≽ args.length() then return null
+
+                let signed arg_slot ↤ p_idx ⊥ 0
+
+                if args[arg_slot].spread or args[arg_slot].name ⊭ none then return null
+
+                let list<unsigned> ∪ none sub ← expr_sources(m, calls, st, args[arg_slot].expr)
+
+                if sub ⊨ none then return null
+
+                append_unique_unsigned(mut out, sub)
+            }
+
+            return out
+        }
+        default then return null
+    }
+}
+
+fn expr_sources_if(hir.HirModule m, list<CallOriginSummary> calls, ReturnOriginState st, hir.HirBlockId then_blk, hir.HirBlockId ∪ none else_blk) → list<unsigned> ∪ none {
+    if else_blk ⊨ none then return null
+
+    let hir.HirBlock ∪ none tb ← hir.module_block(m, then_blk) ⊥ null
+    let hir.HirBlock ∪ none eb ← hir.module_block(m, else_blk) ⊥ null
+
+    if tb ⊨ none or eb ⊨ none then return null
+
+    if tb.stmts.length() ≻ 0 or eb.stmts.length() ≻ 0 then return null
+
+    let hir.HirExprId ∪ none t_tail ← tb.tail_expr
+    let hir.HirExprId ∪ none e_tail ← eb.tail_expr
+
+    if t_tail ⊨ none or e_tail ⊨ none then return null
+
+    let list<unsigned> ∪ none left ← expr_sources(m, calls, st, t_tail)
+    let list<unsigned> ∪ none right ← expr_sources(m, calls, st, e_tail)
+
+    if left ⊨ none or right ⊨ none then return null
+
+    mut list<unsigned> merged ← empty
+    append_unique_unsigned(mut merged, left)
+    append_unique_unsigned(mut merged, right)
+    return merged
+}
+
+fn expr_sources(hir.HirModule m, list<CallOriginSummary> calls, ReturnOriginState st, hir.HirExprId expr_id) → list<unsigned> ∪ none {
+    let ids.DefId ∪ none root ← place_root_def_id(m, expr_id)
+
+    if root ⊭ none {
+        return st.bindings.get(root.raw)
+    }
+
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return null
+
+    match expr.kind {
+        case Call let callee, ?, args, ? then return expr_sources_call(m, calls, st, callee, args)
+        case MethodCall let receiver, method, ?, args, ? {
+            let string mname ← m.interner.resolve(method) ⁇ ""
+
+            if method_retains_receiver_storage(m, receiver, mname, args.length()) then return expr_sources(m, calls, st, receiver)
+
+            return null
+        }
+        case Ascribe let source, ? then return expr_sources(m, calls, st, source)
+        case Conversion let source, ?, ?, ? then return expr_sources(m, calls, st, source)
+        case BlockExpr let block_id {
+            let hir.HirBlock ∪ none blk ← hir.module_block(m, block_id) ⊥ null
+
+            if blk ⊨ none or blk.stmts.length() ≻ 0 then return null
+
+            let hir.HirExprId ∪ none tail ← blk.tail_expr
+
+            if tail ⊨ none then return null
+
+            return expr_sources(m, calls, st, tail)
+        }
+        case If let ?, then_blk, else_blk then return expr_sources_if(m, calls, st, then_blk, else_blk)
+        case hir.HirExpressionKind.Array let ? then return empty
+        default then return null
+    }
+}
+
+fn note_return_value(hir.HirModule m, list<CallOriginSummary> calls, mut ReturnOriginState st, hir.HirExprId val_id) → void {
+    st.saw_value_return ← true
+    let list<unsigned> ∪ none src ← expr_sources(m, calls, st, val_id)
+
+    if src ⊨ none {
+        st.complete ← false
+        return
+    }
+
+    append_unique_unsigned(mut st.sources, src)
+}
+
+fn scan_origin_local(hir.HirModule m, list<CallOriginSummary> calls, mut ReturnOriginState st, hir.HirLocal local) → void {
+    let hir.HirExprId ∪ none init_id ← local.init
+
+    if init_id ⊨ none {
+        st.bindings.delete(local.def_id.raw)
+        return
+    }
+
+    let list<unsigned> ∪ none src ← expr_sources(m, calls, st, init_id)
+
+    if src ⊭ none {
+        st.bindings[local.def_id.raw] ← src
+    }
+    else {
+        st.bindings.delete(local.def_id.raw)
+    }
+}
+
+fn scan_origin_assign(hir.HirModule m, list<CallOriginSummary> calls, mut ReturnOriginState st, hir.HirExprId expr_id) → void {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return
+
+    match expr.kind {
+        case Assign let target, source {
+            let PlaceKey ∪ none pk ← pure_place_key(m, target)
+
+            if st.block_depth ≢ 1 or pk ⊨ none or pk.path.length() ≢ 0 {
+                st.complete ← false
+                return
+            }
+
+            let list<unsigned> ∪ none src ← expr_sources(m, calls, st, source)
+
+            if src ⊭ none {
+                st.bindings[pk.root.raw] ← src
+            }
+            else {
+                st.bindings.delete(pk.root.raw)
+            }
+        }
+        default then pass
+    }
+}
+
+fn scan_origin_stmt(hir.HirModule m, list<CallOriginSummary> calls, mut ReturnOriginState st, hir.HirStmtId stmt_id) → void {
+    let hir.HirStatement ∪ none stmt ← hir.module_stmt(m, stmt_id) ⊥ null
+
+    if stmt ⊨ none then return
+
+    match stmt.kind {
+        case Local let local then scan_origin_local(m, calls, mut st, local)
+        case hir.HirStatementKind.Return let value {
+            if value ⊨ none {
+                st.complete ← false
+                return
+            }
+
+            note_return_value(m, calls, mut st, value)
+        }
+        case Expr let expr_id then scan_origin_assign(m, calls, mut st, expr_id)
+        default then pass
+    }
+}
+
+fn scan_origin_block(hir.HirModule m, list<CallOriginSummary> calls, mut ReturnOriginState st, hir.HirBlockId block_id) → void {
+    let hir.HirBlock ∪ none blk ← hir.module_block(m, block_id) ⊥ null
+
+    if blk ⊨ none then return
+
+    st.block_depth ↑
+
+    for from blk.stmts let sid {
+        scan_origin_stmt(m, calls, mut st, sid)
+    }
+
+    st.block_depth ↓
+}
+
+fn new_origin_state(list<hir.HirParam> params, ids.DefId ∪ none receiver) → ReturnOriginState {
+    mut map<u32, list<unsigned>> bindings ← empty
+
+    for from params at [i] let param {
+        bindings[param.def_id.raw] ← [i]
+    }
+
+    if receiver ⊭ none {
+        bindings[receiver.raw] ← [RECEIVER_ORIGIN]
+    }
+
+    return ReturnOriginState { bindings ← bindings, sources ← empty, saw_value_return ← false, complete ← true, block_depth ← 0 }
+}
+
+@ public
+fn returned_parameter_indexes_with_calls(hir.HirModule m, hir.HirFunction func, ids.DefId ∪ none receiver, list<CallOriginSummary> calls, bool include_tail) → ReturnOrigins ∪ none {
+    let hir.HirBlockId ∪ none body_id ← func.body
+
+    if body_id ⊨ none then return null
+
+    mut ReturnOriginState st ← new_origin_state(func.params, receiver)
+    scan_origin_block(m, calls, mut st, body_id)
+
+    if include_tail {
+        let hir.HirBlock ∪ none blk ← hir.module_block(m, body_id) ⊥ null
+
+        if blk ⊭ none and blk.tail_expr ⊭ none {
+            note_return_value(m, calls, mut st, blk.tail_expr)
+        }
+    }
+
+    if ¬ st.saw_value_return or ¬ st.complete then return null
+
+    return ReturnOrigins { indexes ← st.sources, complete ← true }
+}
+
+# --- Borrow-region analysis & liveness (borrow_region.rs) ---
+
+@ public
+fn fail_closed_diagnostic(RegionError err, unsigned unit_id, string file) → diag.Diagnostic ∪ none {
+    match err {
+        case CfgUnsupportedShape let construct, sp {
+            let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(CODE_REGION_FACTS_NOT_BUILT, diag.Analysis)
+
+            if base ⊨ none then return null
+
+            let diag.Diagnostic d1 ← diag.diagnostic_with_file_span(base, unit_id, file, sp)
+            let diag.Diagnostic d2 ← diag.diagnostic_with_arg(d1, "construct", construct)
+            return diag.diagnostic_with_arg(d2, "context", "borrow-region inference")
+        }
+        case MissingLocation let ?, sp {
+            let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(CODE_REGION_FACTS_NOT_BUILT, diag.Analysis)
+
+            if base ⊨ none then return null
+
+            let diag.Diagnostic d1 ← diag.diagnostic_with_file_span(base, unit_id, file, sp)
+            let diag.Diagnostic d2 ← diag.diagnostic_with_arg(d1, "construct", "borrow-region start location")
+            return diag.diagnostic_with_arg(d2, "context", "borrow-region inference")
+        }
+        case RegionModuleError let detail {
+            let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(CODE_REGION_FACTS_NOT_BUILT, diag.Analysis)
+
+            if base ⊨ none then return null
+
+            return diag.diagnostic_with_message(base, detail)
+        }
+    }
+}
+
+@ public
+fn region_facts_empty(ids.UnitId unit) → RegionFacts {
+    return RegionFacts { unit ← unit, regions ← empty, dead_sources ← empty, unknown_bounded_views ← empty, stmt_order_by_index ← empty, expr_order_by_index ← empty, bounded_view_roots ← empty, fact_reads ← 0 }
+}
+
+@ public
+fn region_is_live_at_stmt(BorrowRegion region, hir.HirStmtId stmt_id) → bool {
+    return stmt_id.index ∈ region.live_stmt_indices
+}
+
+@ public
+fn region_is_live_at_expr(BorrowRegion region, hir.HirExprId expr_id) → bool {
+    return expr_id.index ∈ region.live_expr_indices
+}
+
+@ public
+fn region_facts_for_borrower(RegionFacts facts, ids.DefId borrower) → list<BorrowRegion> {
+    mut list<BorrowRegion> out ← empty
+
+    for from facts.regions let r {
+        if r.borrower.raw ≡ borrower.raw and r.borrower.unit.value ≡ borrower.unit.value {
+            out.append(r)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn region_facts_overlaps(RegionFacts facts, signed left_idx, signed right_idx) → bool {
+    if left_idx ≺ 0 or right_idx ≺ 0 then return false
+
+    let unsigned total ← facts.regions.length()
+
+    if (left_idx ↦ unsigned ⊥ total) ≽ total or (right_idx ↦ unsigned ⊥ total) ≽ total then return false
+
+    let BorrowRegion left ← facts.regions[left_idx]
+    let BorrowRegion right ← facts.regions[right_idx]
+
+    if left.source.raw ≢ right.source.raw or left.source.unit.value ≢ right.source.unit.value then return false
+
+    for from left.live_stmt_indices let s {
+        if s ∈ right.live_stmt_indices then return true
+    }
+
+    return false
+}
+
+@ public
+fn region_facts_has_unknown_origin(RegionFacts facts, ids.DefId borrower) → bool {
+    return borrower.raw ∈ facts.unknown_bounded_views
+}
+
+fn append_unique_u32(mut list<u32> dst, u32 value) → void {
+    if value ∉ dst {
+        dst.append(value)
+    }
+}
+
+fn collect_view_roots_expr(hir.HirModule m, hir.HirExprId expr_id, map<u32, list<u32>> view_roots, mut list<u32> out) → void {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return
+
+    match expr.kind {
+        case Path let def_id {
+            let list<u32> ∪ none inherited ← view_roots.get(def_id.raw)
+
+            if inherited ⊭ none {
+                for from inherited let root {
+                    append_unique_u32(mut out, root)
+                }
+            }
+            else {
+                append_unique_u32(mut out, def_id.raw)
+            }
+        }
+        case hir.HirExpressionKind.Field let target, ? then collect_view_roots_expr(m, target, view_roots, mut out)
+        case hir.HirExpressionKind.Index let target, ? then collect_view_roots_expr(m, target, view_roots, mut out)
+        case Ascribe let source, ? then collect_view_roots_expr(m, source, view_roots, mut out)
+        case Conversion let source, ?, ?, ? then collect_view_roots_expr(m, source, view_roots, mut out)
+        case MethodCall let receiver, method, ?, args, ? {
+            let string mname ← m.interner.resolve(method) ⁇ ""
+
+            if method_retains_receiver_storage(m, receiver, mname, args.length()) {
+                collect_view_roots_expr(m, receiver, view_roots, mut out)
+            }
+        }
+        default then pass
+    }
+}
+
+fn collect_reads_call_args(hir.HirModule m, list<hir.HirCallArg> args, mut list<u32> out) → void {
+    for from args let a {
+        collect_reads_in_expr(m, a.expr, mut out)
+    }
+}
+
+fn collect_reads_expr_list(hir.HirModule m, list<hir.HirExprId> elems, mut list<u32> out) → void {
+    for from elems let el {
+        collect_reads_in_expr(m, el, mut out)
+    }
+}
+
+fn collect_reads_in_expr(hir.HirModule m, hir.HirExprId expr_id, mut list<u32> out) → void {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return
+
+    match expr.kind {
+        case Path let def_id then append_unique_u32(mut out, def_id.raw)
+        case hir.HirExpressionKind.Field let target, ? then collect_reads_in_expr(m, target, mut out)
+        case hir.HirExpressionKind.Index let target, index {
+            collect_reads_in_expr(m, target, mut out)
+            collect_reads_in_expr(m, index, mut out)
+        }
+        case Binary let ?, left, right {
+            collect_reads_in_expr(m, left, mut out)
+            collect_reads_in_expr(m, right, mut out)
+        }
+        case Unary let ?, operand then collect_reads_in_expr(m, operand, mut out)
+        case Call let callee, ?, args, ? {
+            collect_reads_in_expr(m, callee, mut out)
+            collect_reads_call_args(m, args, mut out)
+        }
+        case MethodCall let receiver, ?, ?, args, ? {
+            collect_reads_in_expr(m, receiver, mut out)
+            collect_reads_call_args(m, args, mut out)
+        }
+        case Assign let target, source {
+            collect_reads_in_expr(m, target, mut out)
+            collect_reads_in_expr(m, source, mut out)
+        }
+        case Ascribe let source, ? then collect_reads_in_expr(m, source, mut out)
+        case Conversion let source, ?, ?, recovery {
+            collect_reads_in_expr(m, source, mut out)
+
+            if recovery ⊭ none {
+                collect_reads_in_expr(m, recovery, mut out)
+            }
+        }
+        case hir.HirExpressionKind.Array let elems then collect_reads_expr_list(m, elems, mut out)
+        case hir.HirExpressionKind.Tuple let elems then collect_reads_expr_list(m, elems, mut out)
+        case Throw let val then collect_reads_in_expr(m, val, mut out)
+        case Assert let cond, msg {
+            collect_reads_in_expr(m, cond, mut out)
+
+            if msg ⊭ none {
+                collect_reads_in_expr(m, msg, mut out)
+            }
+        }
+        default then pass
+    }
+}
+
+fn borrow_kind_from_type(table.TypeTable types, ids.TypeId ty, bool tracked_only) → RegionBorrowKind ∪ none {
+    if is_mut_view(types, ty) then return Mutable
+
+    if tracked_only and tracked_ref_view(types, ty) then return Shared
+
+    if ¬ tracked_only and is_ref_view(types, ty) then return Shared
+
+    return null
+}
+
+fn is_view_method_call(hir.HirModule m, hir.HirExprId expr_id) → bool {
+    let hir.HirExpression ∪ none init_expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if init_expr ⊨ none then return false
+
+    match init_expr.kind {
+        case MethodCall let receiver, method, ?, args, ? {
+            let string mname ← m.interner.resolve(method) ⁇ ""
+            return method_retains_receiver_storage(m, receiver, mname, args.length())
+        }
+        default then return false
+    }
+}
+
+fn collect_borrow_kind_for_local(hir.HirModule m, hir.HirLocal local) → RegionBorrowKind ∪ none {
+    if local.ty ⊭ none {
+        let hir.HirTypeAnnotation ∪ none ann ← hir.module_type_ann(m, local.ty) ⊥ null
+
+        if ann ⊭ none {
+            let RegionBorrowKind ∪ none bk ← borrow_kind_from_type(m.types, ann.ty, false)
+
+            if bk ⊭ none then return bk
+        }
+    }
+
+    let hir.HirExprId ∪ none init_id ← local.init
+
+    if init_id ⊨ none then return null
+
+    let ids.TypeId ∪ none init_ty ← hir.module_expr_type(m, init_id) ⊥ null
+
+    if init_ty ⊭ none {
+        let RegionBorrowKind ∪ none bk ← borrow_kind_from_type(m.types, init_ty, true)
+
+        if bk ⊭ none then return bk
+    }
+
+    if is_view_method_call(m, init_id) then return Shared
+
+    return null
+}
+
+fn record_local_region_candidates(hir.HirModule m, hir.HirStmtId stmt_id, span_mod.Span stmt_span, hir.HirLocal local, mut RegionFacts facts, mut map<u32, list<u32>> local_regions) → void {
+    facts.fact_reads ← facts.fact_reads + 2
+    let hir.HirExprId ∪ none init_id ← local.init
+
+    if init_id ⊨ none then return
+
+    let RegionBorrowKind ∪ none kind ← collect_borrow_kind_for_local(m, local)
+
+    if kind ⊨ none then return
+
+    mut list<u32> roots ← empty
+    collect_view_roots_expr(m, init_id, facts.bounded_view_roots, mut roots)
+
+    if roots.length() ≡ 0 {
+        append_unique_u32(mut facts.unknown_bounded_views, local.def_id.raw)
+        return
+    }
+
+    facts.bounded_view_roots[local.def_id.raw] ← roots
+
+    for from roots let root_raw {
+        let unsigned r_idx_u ← facts.regions.length()
+        let BorrowRegion region ← BorrowRegion { borrower ← local.def_id, source ← ids.def_id_new(m.unit, root_raw), source_path ← empty, kind ← kind, start_stmt ← stmt_id, start_expr ← init_id, start_span ← stmt_span, last_use_expr ← null, last_use_stmt ← null, last_use_span ← null, live_stmt_indices ← empty, live_expr_indices ← empty }
+        facts.regions.append(region)
+        let list<u32> ∪ none existing ← local_regions.get(local.def_id.raw)
+        mut list<u32> idx_list ← empty
+
+        if existing ⊭ none {
+            for from existing let old_idx {
+                idx_list.append(old_idx)
+            }
+        }
+
+        let u32 idx_u32 ↤ r_idx_u ⊥ 0
+        idx_list.append(idx_u32)
+        local_regions[local.def_id.raw] ← idx_list
+    }
+}
+
+fn note_borrower_reads(list<u32> read_defs, map<u32, list<u32>> local_regions, signed pos_s, mut map<u32, signed> last_pos_by_borrower) → void {
+    for from read_defs let rd {
+        if local_regions.get(rd) ⊭ none {
+            last_pos_by_borrower[rd] ← pos_s
+        }
+    }
+}
+
+fn analyze_nested_region_expr(hir.HirModule m, hir.HirExprId expr_id, mut list<u32> read_defs, mut RegionFacts facts) → void {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return
+
+    match expr.kind {
+        case If let cond, tb, eb {
+            collect_reads_in_expr(m, cond, mut read_defs)
+            analyze_region_block(m, tb, mut facts)
+
+            if eb ⊭ none {
+                analyze_region_block(m, eb, mut facts)
+            }
+        }
+        case BlockExpr let inner_blk then analyze_region_block(m, inner_blk, mut facts)
+        default then pass
+    }
+}
+
+fn populate_one_region_liveness(hir.HirModule m, hir.HirBlock blk, signed r_idx, signed sp, signed lp, mut RegionFacts facts) → void {
+    let unsigned stmt_count ← blk.stmts.length()
+
+    for range sp … lp let p {
+        let signed p_idx ↤ p ⊥ 0
+
+        if p_idx ≽ 0 and (p_idx ↦ unsigned ⊥ stmt_count) ≺ stmt_count {
+            append_unique_u32(mut facts.regions[r_idx].live_stmt_indices, blk.stmts[p_idx].index)
+        }
+    }
+
+    if lp ≺ 0 or (lp ↦ unsigned ⊥ stmt_count) ≽ stmt_count then return
+
+    let hir.HirStmtId last_sid ← blk.stmts[lp]
+    facts.regions[r_idx].last_use_stmt ← last_sid
+    let hir.HirStatement ∪ none ls ← hir.module_stmt(m, last_sid) ⊥ null
+
+    if ls ⊭ none {
+        facts.regions[r_idx].last_use_span ← ls.span
+    }
+}
+
+fn populate_region_liveness(hir.HirModule m, hir.HirBlock blk, map<u32, signed> start_map, map<u32, signed> last_map, mut RegionFacts facts) → void {
+    for from facts.regions at [ri] let region {
+        let signed ∪ none sp_opt ← start_map.get(region.borrower.raw)
+        let signed ∪ none lp_opt ← last_map.get(region.borrower.raw)
+
+        if sp_opt ⊨ none or lp_opt ⊨ none then continue
+
+        let signed r_idx ↤ ri ⊥ 0
+        populate_one_region_liveness(m, blk, r_idx, sp_opt, lp_opt, mut facts)
+    }
+}
+
+fn analyze_region_stmt(hir.HirModule m, hir.HirStmtId sid, signed pos_s, mut RegionFacts facts, mut map<u32, list<u32>> local_regions, mut map<u32, signed> start_map, mut map<u32, signed> last_map) → void {
+    let hir.HirStatement ∪ none stmt ← hir.module_stmt(m, sid) ⊥ null
+
+    if stmt ⊨ none then return
+
+    mut list<u32> read_defs ← empty
+
+    match stmt.kind {
+        case Local let local {
+            if local.init ⊭ none {
+                collect_reads_in_expr(m, local.init, mut read_defs)
+            }
+
+            note_borrower_reads(read_defs, local_regions, pos_s, mut last_map)
+            let unsigned before ← facts.regions.length()
+            record_local_region_candidates(m, sid, stmt.span, local, mut facts, mut local_regions)
+
+            if facts.regions.length() ≻ before {
+                start_map[local.def_id.raw] ← pos_s
+            }
+        }
+        case Expr let expr_id {
+            collect_reads_in_expr(m, expr_id, mut read_defs)
+            analyze_nested_region_expr(m, expr_id, mut read_defs, mut facts)
+            note_borrower_reads(read_defs, local_regions, pos_s, mut last_map)
+        }
+        case hir.HirStatementKind.Return let val {
+            if val ⊭ none {
+                collect_reads_in_expr(m, val, mut read_defs)
+            }
+
+            note_borrower_reads(read_defs, local_regions, pos_s, mut last_map)
+        }
+        default then pass
+    }
+}
+
+fn analyze_region_block(hir.HirModule m, hir.HirBlockId block_id, mut RegionFacts facts) → void {
+    let hir.HirBlock ∪ none blk ← hir.module_block(m, block_id) ⊥ null
+
+    if blk ⊨ none then return
+
+    mut map<u32, list<u32>> local_regions ← empty
+    mut map<u32, signed> start_pos_by_borrower ← empty
+    mut map<u32, signed> last_pos_by_borrower ← empty
+
+    for from blk.stmts at [pos] let sid {
+        let signed pos_s ↤ pos ⊥ 0
+        analyze_region_stmt(m, sid, pos_s, mut facts, mut local_regions, mut start_pos_by_borrower, mut last_pos_by_borrower)
+    }
+
+    if blk.tail_expr ⊭ none {
+        mut list<u32> tail_reads ← empty
+        collect_reads_in_expr(m, blk.tail_expr, mut tail_reads)
+        let unsigned tail_len ← blk.stmts.length()
+        let signed tail_pos ← (tail_len ↦ signed ⊥ 0) - 1
+        note_borrower_reads(tail_reads, local_regions, tail_pos, mut last_pos_by_borrower)
+    }
+
+    populate_region_liveness(m, blk, start_pos_by_borrower, last_pos_by_borrower, mut facts)
+}
+
+fn analyze_item_regions(hir.HirModule m, hir.HirItem item, mut RegionFacts facts) → void {
+    match item.kind {
+        case hir.HirItemKind.Function let func {
+            if func.body ⊭ none {
+                analyze_region_block(m, func.body, mut facts)
+            }
+        }
+        case hir.HirItemKind.Struct let ?, ?, methods {
+            for from methods let method {
+                if method.func.body ⊭ none {
+                    analyze_region_block(m, method.func.body, mut facts)
+                }
+            }
+        }
+        default then pass
+    }
+}
+
+@ public
+fn analyze_regions(hir.HirModule m) → RegionFacts ⇥ RegionError {
+    mut RegionFacts facts ← region_facts_empty(m.unit)
+
+    for from m.root_items let item_id {
+        mut hir.HirItem ∪ none item_opt ← null
+
+        do {
+            item_opt ← hir.module_item(m, item_id)
+        }
+        catch err {
+            throw variant RegionModuleError { detail ← "invalid item id" }
+        }
+
+        if item_opt ⊨ none then throw variant RegionModuleError { detail ← "invalid item id" }
+
+        analyze_item_regions(m, item_opt, mut facts)
+    }
+
+    if m.entry ⊭ none {
+        analyze_region_block(m, m.entry, mut facts)
+    }
+
+    return facts
+}
+
+# --- Provenance reduction (borrow_region::reduce) ---
+
+fn param_mode_is_ref(hir.HirParamMode mode) → bool {
+    match mode {
+        case hir.HirParamMode.Ref then return true
+        default then return false
+    }
+}
+
+fn receiver_is_owned(hir.HirReceiver receiver) → bool {
+    match receiver {
+        case hir.HirReceiver.Owned then return true
+        default then return false
+    }
+}
+
+fn is_param_returnable(list<hir.HirParam> params, ids.DefId source, bool bounded_ref_return) → bool {
+    for from params let p {
+        if p.def_id.raw ≡ source.raw and p.def_id.unit.value ≡ source.unit.value {
+            if ¬ bounded_ref_return then return true
+
+            return param_mode_is_ref(p.mode)
+        }
+    }
+
+    return false
+}
+
+fn collect_expr_return_exprs(hir.HirModule m, hir.HirExprId eid, mut list<hir.HirExprId> out) → void {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, eid) ⊥ null
+
+    if expr ⊨ none then return
+
+    match expr.kind {
+        case If let ?, tb, eb {
+            collect_block_return_exprs(m, tb, false, mut out)
+
+            if eb ⊭ none {
+                collect_block_return_exprs(m, eb, false, mut out)
+            }
+        }
+        case BlockExpr let ib then collect_block_return_exprs(m, ib, false, mut out)
+        default then pass
+    }
+}
+
+fn collect_block_return_exprs(hir.HirModule m, hir.HirBlockId block_id, bool include_tail, mut list<hir.HirExprId> out) → void {
+    let hir.HirBlock ∪ none blk ← hir.module_block(m, block_id) ⊥ null
+
+    if blk ⊨ none then return
+
+    for from blk.stmts let sid {
+        let hir.HirStatement ∪ none stmt ← hir.module_stmt(m, sid) ⊥ null
+
+        if stmt ⊨ none then continue
+
+        match stmt.kind {
+            case hir.HirStatementKind.Return let val {
+                if val ⊭ none {
+                    out.append(val)
+                }
+            }
+            case Expr let eid then collect_expr_return_exprs(m, eid, mut out)
+            default then pass
+        }
+    }
+
+    if include_tail and blk.tail_expr ⊭ none {
+        out.append(blk.tail_expr)
+    }
+}
+
+fn classify_return_source(hir.HirFunction func, ids.DefId source, ids.DefId ∪ none receiver, bool bounded_ref_ret) → ReturnedBorrowProvenance ∪ none {
+    if is_param_returnable(func.params, source, bounded_ref_ret) then return variant Parameter { param ← source }
+
+    if bounded_ref_ret and receiver ⊭ none and receiver.raw ≡ source.raw then return variant Receiver { receiver ← source }
+
+    return null
+}
+
+fn record_region_provenance(hir.HirModule m, hir.HirFunction func, ids.DefId ∪ none receiver, bool bounded_ref_ret, BorrowRegion r, mut list<RegionRelationship> reqs, mut list<LastUseFact> last_uses) → ReturnedBorrowProvenance {
+    reqs.append(RegionRelationship { from_def ← r.source, to_def ← r.borrower })
+
+    if r.last_use_stmt ⊭ none {
+        let hir.HirStatement ∪ none ls ← hir.module_stmt(m, r.last_use_stmt) ⊥ null
+
+        if ls ⊭ none {
+            last_uses.append(LastUseFact { borrower ← r.borrower, site ← ls.hir_id })
+        }
+    }
+
+    let ReturnedBorrowProvenance ∪ none direct ← classify_return_source(func, r.source, receiver, bounded_ref_ret)
+
+    if direct ⊭ none then return direct
+
+    return variant Definition { def_id ← r.source }
+}
+
+fn def_id_lists_equal(list<ids.DefId> a, list<ids.DefId> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        let signed idx ↤ i ⊥ 0
+
+        if a[idx].raw ≢ b[idx].raw or a[idx].unit.value ≢ b[idx].unit.value then return false
+    }
+
+    return true
+}
+
+fn is_no_borrow(ReturnedBorrowProvenance value) → bool {
+    match value {
+        case NoBorrow then return true
+        default then return false
+    }
+}
+
+fn def_id_equal_raw(ids.DefId a, ids.DefId b) → bool {
+    return a.raw ≡ b.raw and a.unit.value ≡ b.unit.value
+}
+
+fn provenance_param_eq(ids.DefId pa, ReturnedBorrowProvenance b) → bool {
+    match b {
+        case Parameter let pb then return def_id_equal_raw(pa, pb)
+        default then return false
+    }
+}
+
+fn provenance_params_eq(list<ids.DefId> psa, ReturnedBorrowProvenance b) → bool {
+    match b {
+        case Parameters let psb then return def_id_lists_equal(psa, psb)
+        default then return false
+    }
+}
+
+fn provenance_recv_eq(ids.DefId ra, ReturnedBorrowProvenance b) → bool {
+    match b {
+        case Receiver let rb then return def_id_equal_raw(ra, rb)
+        default then return false
+    }
+}
+
+fn provenance_recv_params_eq(ids.DefId ra, list<ids.DefId> psa, ReturnedBorrowProvenance b) → bool {
+    match b {
+        case ReceiverAndParameters let rb, psb then return def_id_equal_raw(ra, rb) and def_id_lists_equal(psa, psb)
+        default then return false
+    }
+}
+
+fn provenance_def_eq(ids.DefId da, ReturnedBorrowProvenance b) → bool {
+    match b {
+        case Definition let db then return def_id_equal_raw(da, db)
+        default then return false
+    }
+}
+
+fn provenance_equal(ReturnedBorrowProvenance a, ReturnedBorrowProvenance b) → bool {
+    match a {
+        case NoBorrow then return is_no_borrow(b)
+        case Parameter let pa then return provenance_param_eq(pa, b)
+        case Parameters let psa then return provenance_params_eq(psa, b)
+        case Receiver let ra then return provenance_recv_eq(ra, b)
+        case ReceiverAndParameters let ra, psa then return provenance_recv_params_eq(ra, psa, b)
+        case Definition let da then return provenance_def_eq(da, b)
+    }
+}
+
+fn sort_dedup_def_ids(list<ids.DefId> items) → list<ids.DefId> {
+    let list<ids.DefId> sorted ← sort via asc from items let id ∴ id.raw
+    mut list<ids.DefId> out ← empty
+
+    for from sorted let id {
+        let unsigned len ← out.length()
+
+        if len ≡ 0 {
+            out.append(id)
+            continue
+        }
+
+        let signed last_idx ↤ (len - 1) ⊥ 0
+        let ids.DefId prev ← out[last_idx]
+
+        if prev.raw ≢ id.raw or prev.unit.value ≢ id.unit.value {
+            out.append(id)
+        }
+    }
+
+    return out
+}
+
+fn extract_merge_params(ReturnedBorrowProvenance current, ids.DefId fn_def) → list<ids.DefId> ⇥ ProvenanceError {
+    match current {
+        case Parameter let id then return [id]
+        case Parameters let ids_list then return ids_list
+        case Receiver let ? then return empty
+        case ReceiverAndParameters let ?, params then return params
+        default then throw variant Incoherent { function ← fn_def }
+    }
+}
+
+fn extract_merge_receiver(ReturnedBorrowProvenance current) → ids.DefId ∪ none {
+    match current {
+        case Receiver let id then return id
+        case ReceiverAndParameters let id, ? then return id
+        default then return null
+    }
+}
+
+fn build_merged_provenance(ids.DefId ∪ none recv, list<ids.DefId> params) → ReturnedBorrowProvenance {
+    let list<ids.DefId> deduped ← sort_dedup_def_ids(params)
+    let unsigned count ← deduped.length()
+
+    if recv ⊭ none {
+        if count ≡ 0 then return variant Receiver { receiver ← recv }
+
+        return variant ReceiverAndParameters { receiver ← recv, params ← deduped }
+    }
+
+    if count ≡ 1 then return variant Parameter { param ← deduped[0] }
+
+    return variant Parameters { params ← deduped }
+}
+
+@ public
+fn merge_returned_borrow(ReturnedBorrowProvenance current, ReturnedBorrowProvenance next, bool allow_multiple_origins, ids.DefId fn_def) → ReturnedBorrowProvenance ⇥ ProvenanceError {
+    if is_no_borrow(current) then return next
+
+    if provenance_equal(current, next) then return current
+
+    if ¬ allow_multiple_origins then throw variant Incoherent { function ← fn_def }
+
+    mut list<ids.DefId> merged_params ← empty
+
+    for from extract_merge_params(current, fn_def) let id {
+        merged_params.append(id)
+    }
+
+    mut ids.DefId ∪ none merged_recv ← extract_merge_receiver(current)
+
+    match next {
+        case Parameter let id then merged_params.append(id)
+        case Receiver let id {
+            if merged_recv ⊭ none and (merged_recv.raw ≢ id.raw or merged_recv.unit.value ≢ id.unit.value) {
+                throw variant Incoherent { function ← fn_def }
+            }
+
+            merged_recv ← id
+        }
+        default then throw variant Incoherent { function ← fn_def }
+    }
+
+    return build_merged_provenance(merged_recv, merged_params)
+}
+
+fn reduce_return_expr(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, ids.DefId ∪ none receiver, bool bounded_ref_ret, bool allow_multiple_origins, RegionFacts ∪ none facts, hir.HirExprId ret_expr, ReturnedBorrowProvenance current, mut list<RegionRelationship> reqs, mut list<LastUseFact> last_uses) → ReturnedBorrowProvenance ⇥ ProvenanceError {
+    let ids.DefId ∪ none root ← place_root_def_id(m, ret_expr)
+
+    if root ⊨ none then throw variant Incoherent { function ← fn_def }
+
+    if facts ⊭ none and region_facts_has_unknown_origin(facts, root) then throw variant Incoherent { function ← fn_def }
+
+    if facts ⊭ none {
+        let list<BorrowRegion> b_regions ← region_facts_for_borrower(facts, root)
+
+        if b_regions.length() ≻ 0 {
+            mut ReturnedBorrowProvenance acc ← current
+
+            for from b_regions let r {
+                let ReturnedBorrowProvenance next_prov ← record_region_provenance(m, func, receiver, bounded_ref_ret, r, mut reqs, mut last_uses)
+                acc ← merge_returned_borrow(acc, next_prov, allow_multiple_origins, fn_def)
+            }
+
+            return acc
+        }
+    }
+
+    let ReturnedBorrowProvenance ∪ none fallback ← classify_return_source(func, root, receiver, bounded_ref_ret)
+
+    if fallback ⊨ none then throw variant Incoherent { function ← fn_def }
+
+    return merge_returned_borrow(current, fallback, allow_multiple_origins, fn_def)
+}
+
+@ public
+fn reduce_function_provenance(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, ids.DefId ∪ none receiver, RegionFacts ∪ none facts, bool allow_multiple_origins, bool include_tail) → FunctionProvenanceSummary ⇥ ProvenanceError {
+    mut ReturnedBorrowProvenance returned ← variant NoBorrow
+    mut list<RegionRelationship> reqs ← empty
+    mut list<LastUseFact> last_uses ← empty
+    let hir.HirBlockId ∪ none body_id ← func.body
+
+    if body_id ⊨ none {
+        return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← returned, required_regions ← reqs, last_uses ← last_uses }
+    }
+
+    mut list<hir.HirExprId> rets ← empty
+    collect_block_return_exprs(m, body_id, include_tail, mut rets)
+
+    if facts ⊨ none and rets.length() ≻ 0 then throw variant Unavailable { function ← fn_def }
+
+    for from rets let ret_expr {
+        returned ← reduce_return_expr(m, fn_def, func, receiver, include_tail, allow_multiple_origins, facts, ret_expr, returned, mut reqs, mut last_uses)
+    }
+
+    return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← returned, required_regions ← reqs, last_uses ← last_uses }
+}
+
+fn reduce_one_function(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, ids.DefId ∪ none receiver, RegionFacts ∪ none facts) → FunctionProvenanceSummary ⇥ ProvenanceError {
+    let hir.HirBlockId ∪ none body_id ← func.body
+
+    if body_id ⊨ none {
+        return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
+    }
+
+    let hir.HirTypeAnnotation ∪ none ann ← when func.ret_ty ⊭ none then hir.module_type_ann(m, func.ret_ty) ⊥ null else null
+
+    if ann ⊨ none {
+        return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
+    }
+
+    let bool returns_borrow ← is_ref_view(m.types, ann.ty) or is_mut_view(m.types, ann.ty)
+
+    if ¬ returns_borrow {
+        return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
+    }
+
+    let bool bounded_ref_ret ← is_ref_view(m.types, ann.ty) and tracked_ref_view(m.types, ann.ty)
+    return reduce_function_provenance(m, fn_def, func, receiver, facts, bounded_ref_ret, bounded_ref_ret)
+}
+
+fn reduce_struct_methods(hir.HirModule m, ids.DefId struct_def, list<hir.HirMethod> methods, RegionFacts ∪ none facts, mut list<FunctionProvenanceSummary> out) → void ⇥ ProvenanceError {
+    for from methods let method {
+        let ids.DefId ∪ none recv ← when ¬ method.func.is_static and ¬ receiver_is_owned(method.receiver) then struct_def else null
+        let FunctionProvenanceSummary summary ← reduce_one_function(m, method.def_id, method.func, recv, facts)
+        out.append(summary)
+    }
+}
+
+@ public
+fn reduce_provenance(hir.HirModule m, RegionFacts ∪ none facts) → list<FunctionProvenanceSummary> ⇥ ProvenanceError {
+    mut list<FunctionProvenanceSummary> out ← empty
+
+    for from m.root_items let item_id {
+        let hir.HirItem ∪ none item ← hir.module_item(m, item_id) ⊥ null
+
+        if item ⊨ none then continue
+
+        match item.kind {
+            case Function let func {
+                let FunctionProvenanceSummary summary ← reduce_one_function(m, item.def_id, func, null, facts)
+                out.append(summary)
+            }
+            case hir.HirItemKind.Struct let ?, ?, methods then reduce_struct_methods(m, item.def_id, methods, facts, mut out)
+            default then pass
+        }
+    }
+
+    return out
+}
+
+# --- Artifact expression facts recovery & validation (#5253) ---
+
+@ public
+fn artifact_facts_empty() → ArtifactExprFacts {
+    return ArtifactExprFacts { scaled_contractions ← empty, tensor_permutations ← empty, absence_predicates ← empty, typed_absences ← empty }
+}
+
+fn binop_is_comparison(hir.HirBinOp op) → bool {
+    match op {
+        case Eq or NotEq or StrictEq or StrictNotEq or Lt or LtEq or Gt or GtEq then return true
+        default then return false
+    }
+}
+
+fn binop_is_range_membership(hir.HirBinOp op) → bool {
+    match op {
+        case InRange or NotInRange then return true
+        default then return false
+    }
+}
+
+fn binop_is_contains(hir.HirBinOp op) → bool {
+    match op {
+        case Contains or NotContains then return true
+        default then return false
+    }
+}
+
+fn expr_is_none_lit_or_carrier(hir.HirModule m, hir.HirExprId expr_id) → bool {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return false
+
+    match expr.kind {
+        case hir.HirExpressionKind.Literal let lit {
+            match lit {
+                case NullLit then return true
+                default then pass
+            }
+        }
+        default then pass
+    }
+
+    let ids.TypeId ∪ none ty ← hir.module_expr_type(m, expr_id) ⊥ null
+
+    if ty ⊨ none then return false
+
+    return is_none_carrier(m.types, ty)
+}
+
+fn expr_is_nullable_field_index(hir.HirModule m, hir.HirExprId expr_id, list<u32> nullable_field_defs) → bool {
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return false
+
+    match expr.kind {
+        case Ascribe let source, ? then return expr_is_nullable_field_index(m, source, nullable_field_defs)
+        case Index let target, ? {
+            let ids.TypeId ∪ none ty ← hir.module_expr_type(m, expr_id) ⊥ null
+
+            if ty ⊨ none or nullable_inner(m.types, ty) ⊨ none then return false
+
+            let ids.DefId ∪ none obj_root ← place_root_def_id(m, target)
+
+            if obj_root ⊨ none then return false
+
+            return obj_root.raw ∈ nullable_field_defs
+        }
+        default then return false
+    }
+}
+
+fn classify_absence_binary(hir.HirModule m, hir.HirBinOp op, hir.HirExprId lhs, hir.HirExprId rhs, list<u32> nullable_field_defs) → AbsenceFact {
+    if binop_is_comparison(op) {
+        if expr_is_none_lit_or_carrier(m, lhs) or expr_is_none_lit_or_carrier(m, rhs) then return variant Absent { reason ← NoneCarrierOperand }
+
+        let bool lhs_flag ← expr_is_nullable_field_index(m, lhs, nullable_field_defs)
+        let bool rhs_flag ← expr_is_nullable_field_index(m, rhs, nullable_field_defs)
+
+        if ¬ lhs_flag and ¬ rhs_flag then return variant Absent { reason ← NonNullableField }
+
+        return variant Present { lhs ← lhs_flag, rhs ← rhs_flag }
+    }
+
+    if binop_is_range_membership(op) {
+        if ¬ expr_is_nullable_field_index(m, rhs, nullable_field_defs) then return variant Absent { reason ← NonNullableField }
+
+        return variant Present { lhs ← false, rhs ← true }
+    }
+
+    if binop_is_contains(op) {
+        if ¬ expr_is_nullable_field_index(m, lhs, nullable_field_defs) then return variant Absent { reason ← NonNullableField }
+
+        return variant Present { lhs ← true, rhs ← false }
+    }
+
+    return variant Absent { reason ← UnsupportedOperator }
+}
+
+@ public
+fn classify_absence_predicate_expr(hir.HirModule m, hir.HirExprId expr_id, bool in_query_predicate, list<u32> nullable_field_defs) → AbsenceFact {
+    if ¬ in_query_predicate then return variant Absent { reason ← NotQueryPredicate }
+
+    let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
+
+    if expr ⊨ none then return variant Absent { reason ← NotRecorded }
+
+    match expr.kind {
+        case Binary let op, lhs, rhs then return classify_absence_binary(m, op, lhs, rhs, nullable_field_defs)
+        default then return variant Absent { reason ← UnsupportedOperator }
+    }
+}
+
+@ public
+fn query_absence_fact(ArtifactExprFacts facts, ids.HirId expr_hir_id) → AbsenceFact {
+    let table.AbsenceAwarePredicate ∪ none present ← facts.absence_predicates.get(expr_hir_id.raw)
+
+    if present ⊭ none then return variant Present { lhs ← present.lhs, rhs ← present.rhs }
+
+    let AbsenceReason ∪ none absent ← facts.typed_absences.get(expr_hir_id.raw)
+
+    if absent ⊭ none then return variant Absent { reason ← absent }
+
+    return variant Absent { reason ← NotRecorded }
+}
+
+fn record_binary_artifact_fact(hir.HirModule m, hir.HirExpression expr, mut table.TypeTable types, list<u32> query_predicate_expr_hirs, list<u32> nullable_field_defs, mut ArtifactExprFacts facts) → void ⇥ ArtifactExprFactError {
+    let bool in_query ← expr.hir_id.raw ∈ query_predicate_expr_hirs
+    let AbsenceFact classified ← classify_absence_predicate_expr(m, expr.id, in_query, nullable_field_defs)
+
+    match classified {
+        case Present let lhs, rhs {
+            let table.AbsenceAwarePredicate ∪ none existing ← facts.absence_predicates.get(expr.hir_id.raw)
+
+            if existing ⊭ none and (existing.lhs ≢ lhs or existing.rhs ≢ rhs) {
+                throw ArtifactExprFactError { issue ← "conflicting_absence_aware_predicate", anchor ← expr.hir_id.raw }
+            }
+
+            facts.absence_predicates[expr.hir_id.raw] ← table.AbsenceAwarePredicate { lhs ← lhs, rhs ← rhs }
+            table.table_record_absence_predicate(mut types, expr.hir_id, lhs, rhs) ⊥ pass
+        }
+        case Absent let reason {
+            facts.typed_absences[expr.hir_id.raw] ← reason
+        }
+    }
+}
+
+fn validate_permute_call_fact(hir.HirModule m, hir.HirExprId expr_id, hir.HirExprId receiver, symbol.SymbolId method, list<hir.HirCallArg> args) → void ⇥ ArtifactExprFactError {
+    let string mname ← m.interner.resolve(method) ⁇ ""
+
+    if mname ≢ "permute" then return
+
+    let ids.TypeId ∪ none recv_ty ← hir.module_expr_type(m, receiver) ⊥ null
+
+    if recv_ty ⊨ none then throw ArtifactExprFactError { issue ← "missing_permute_receiver_type", anchor ← receiver.index }
+
+    if ¬ is_tensor_type(m.types, recv_ty) then return
+
+    if args.length() ≻ 0 then throw ArtifactExprFactError { issue ← "invalid_tensor_permutation", anchor ← expr_id.index }
+
+    let ids.TypeId ∪ none res_ty ← hir.module_expr_type(m, expr_id) ⊥ null
+
+    if res_ty ⊨ none then throw ArtifactExprFactError { issue ← "missing_permute_result_type", anchor ← expr_id.index }
+}
+
+@ public
+fn restore_artifact_expr_facts_in_context(hir.HirModule m, mut table.TypeTable types, list<u32> query_predicate_expr_hirs, list<u32> nullable_field_defs) → ArtifactExprFacts ⇥ ArtifactExprFactError {
+    mut ArtifactExprFacts facts ← artifact_facts_empty()
+    types.absence_aware_predicates ← empty
+
+    for from m.exprs let expr {
+        match expr.kind {
+            case Binary let ?, ?, ? then record_binary_artifact_fact(m, expr, mut types, query_predicate_expr_hirs, nullable_field_defs, mut facts)
+            case MethodCall let receiver, method, ?, args, ? then validate_permute_call_fact(m, expr.id, receiver, method, args)
+            default then pass
+        }
+    }
+
+    return facts
+}
+
+@ public
+fn restore_artifact_expr_facts(hir.HirModule m, mut table.TypeTable types) → ArtifactExprFacts ⇥ ArtifactExprFactError {
+    return restore_artifact_expr_facts_in_context(m, mut types, empty, empty)
+}
+
+fn opt_type_id_equal(ids.TypeId ∪ none a, ids.TypeId ∪ none b) → bool {
+    if a ⊨ none then return b ⊨ none
+
+    if b ⊨ none then return false
+
+    return ids.type_id_equal(a, b)
+}
+
+fn scaled_fact_equal(ScaledFact a, ScaledFact b) → bool {
+    return ids.type_id_equal(a.peer, b.peer) and ids.type_id_equal(a.weights, b.weights) and ids.type_id_equal(a.scales, b.scales) and opt_type_id_equal(a.biases, b.biases)
+}
+
+fn permutation_equal(list<u8> a, list<u8> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        let signed idx ↤ i ⊥ 0
+
+        if a[idx] ≢ b[idx] then return false
+    }
+
+    return true
+}
+
+fn validate_scaled_facts(map<u32, ScaledFact> actual, map<u32, ScaledFact> expected) → void ⇥ ArtifactExprFactError {
+    for ref expected let key {
+        let ScaledFact ∪ none want ← expected.get(key)
+        let ScaledFact ∪ none got ← actual.get(key)
+
+        if got ⊨ none then throw ArtifactExprFactError { issue ← "missing_scaled_contraction", anchor ← key }
+
+        if want ⊭ none and ¬ scaled_fact_equal(got, want) {
+            throw ArtifactExprFactError { issue ← "mismatched_scaled_contraction", anchor ← key }
+        }
+    }
+
+    for ref actual let key {
+        if expected.get(key) ⊨ none then throw ArtifactExprFactError { issue ← "stale_scaled_contraction", anchor ← key }
+    }
+}
+
+fn validate_permutation_facts(map<u32, list<u8>> actual, map<u32, list<u8>> expected) → void ⇥ ArtifactExprFactError {
+    for ref expected let key {
+        let list<u8> ∪ none want ← expected.get(key)
+        let list<u8> ∪ none got ← actual.get(key)
+
+        if got ⊨ none then throw ArtifactExprFactError { issue ← "missing_tensor_permutation", anchor ← key }
+
+        if want ⊭ none and ¬ permutation_equal(got, want) {
+            throw ArtifactExprFactError { issue ← "mismatched_tensor_permutation", anchor ← key }
+        }
+    }
+
+    for ref actual let key {
+        if expected.get(key) ⊨ none then throw ArtifactExprFactError { issue ← "stale_tensor_permutation", anchor ← key }
+    }
+}
+
+fn validate_absence_facts(map<u32, table.AbsenceAwarePredicate> actual, map<u32, table.AbsenceAwarePredicate> expected) → void ⇥ ArtifactExprFactError {
+    for ref expected let key {
+        let table.AbsenceAwarePredicate ∪ none want ← expected.get(key)
+        let table.AbsenceAwarePredicate ∪ none got ← actual.get(key)
+
+        if got ⊨ none then throw ArtifactExprFactError { issue ← "missing_absence_aware_predicate", anchor ← key }
+
+        if want ⊭ none and (got.lhs ≢ want.lhs or got.rhs ≢ want.rhs) {
+            throw ArtifactExprFactError { issue ← "mismatched_absence_aware_predicate", anchor ← key }
+        }
+    }
+
+    for ref actual let key {
+        if expected.get(key) ⊨ none then throw ArtifactExprFactError { issue ← "stale_absence_aware_predicate", anchor ← key }
+    }
+}
+
+@ public
+fn validate_artifact_expr_facts(ArtifactExprFacts actual, ArtifactExprFacts expected) → void ⇥ ArtifactExprFactError {
+    validate_scaled_facts(actual.scaled_contractions, expected.scaled_contractions)
+    validate_permutation_facts(actual.tensor_permutations, expected.tensor_permutations)
+    validate_absence_facts(actual.absence_predicates, expected.absence_predicates)
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag
+import from "radix-hir:module" let hir
+
+describe "Type classification and view retention" {
+    test "distinguishes copy, bounded buffers, aliasing containers, byte carriers, and tensors" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable t ← table.table_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(t, table.Signed)
+        let ids.TypeId str_ty ← table.table_primitive(t, table.String)
+        let ids.TypeId bytes_ty ← table.table_primitive(t, table.Bytes)
+        let ids.TypeId f32_ty ← table.table_intern(mut t, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.IndexId cap4 ← table.table_intern_index(mut t, variant Unspecified)
+        let ids.TypeId bounded_list ← table.table_intern(mut t, variant BoundedArray { elem ← i64_ty.index, cap_idx ← cap4.index })
+        let ids.TypeId bounded_range ← table.table_intern(mut t, variant RangedArray { elem ← i64_ty.index, min ← 0, has_max ← true, max ← 8 })
+        let ids.TypeId unbounded_range ← table.table_intern(mut t, variant RangedArray { elem ← i64_ty.index, min ← 0, has_max ← false, max ← 0 })
+        let ids.TypeId queue_ty ← table.table_intern(mut t, variant Queue { elem ← i64_ty.index })
+        let ids.TypeId tensor_ty ← table.table_intern(mut t, variant Tensor { elem ← f32_ty.index, shape_idx ← cap4.index })
+        let ids.TypeId opt_i64 ← table.table_intern(mut t, variant Option { inner ← i64_ty.index })
+        let ids.TypeId none_ty ← table.table_primitive(t, table.None)
+
+        assert is_copy_assign_type(t, i64_ty)
+        assert is_copy_assign_type(t, str_ty)
+        assert is_copy_assign_type(t, opt_i64)
+        assert ¬ is_bounded_buffer(t, str_ty)
+        assert is_byte_list(t, bytes_ty)
+        assert is_bounded_buffer(t, bounded_list)
+        assert is_bounded_buffer(t, bounded_range)
+        assert ¬ is_bounded_buffer(t, unbounded_range)
+        assert is_exclusive_value(t, bounded_list)
+        assert ¬ is_aliasing_type(t, i64_ty)
+        assert is_aliasing_type(t, queue_ty)
+        assert is_aliasing_type(t, unbounded_range)
+        assert is_aliasing_type(t, tensor_ty)
+        assert is_none_carrier(t, none_ty)
+        assert nullable_inner(t, opt_i64) ⊭ none
+        assert ¬ is_ref_view(t, bounded_list)
+        assert ¬ is_mut_view(t, bounded_list)
+        assert ¬ is_own_view(t, bounded_list)
+        assert ¬ is_copy_view(t, bounded_list)
+        assert mutability_from_tag("0") ≡ table.Immutable
+        assert mutability_from_tag("1") ≡ table.Mutable
+        assert mutability_from_tag("2") ≡ table.Own
+        assert mutability_from_tag("3") ≡ table.Copy
+    }
+
+    test "method_retains_receiver_storage recognizes tensor views and byte views" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId f32_ty ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.IndexId shape ← table.table_intern_index(mut m.types, variant Unspecified)
+        let ids.TypeId tensor_ty ← table.table_intern(mut m.types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape.index })
+        let ids.TypeId bytes_ty ← table.table_primitive(m.types, table.Bytes)
+        let ids.TypeId str_ty ← table.table_primitive(m.types, table.String)
+        let ids.DefId x_def ← hir.module_alloc_user_def(mut m)
+        let hir.HirExprId tensor_recv ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← x_def }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId bytes_recv ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← x_def }, bytes_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 1 }
+        let hir.HirExprId str_recv ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← x_def }, str_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 2 }
+
+        assert method_retains_receiver_storage(m, tensor_recv, "slice", 2)
+        assert method_retains_receiver_storage(m, tensor_recv, "transpose", 0)
+        assert ¬ method_retains_receiver_storage(m, tensor_recv, "materialize", 0)
+        assert method_retains_receiver_storage(m, bytes_recv, "slice", 1)
+        assert ¬ method_retains_receiver_storage(m, bytes_recv, "slice", 2)
+        assert method_retains_receiver_storage(m, str_recv, "bytes", 0)
+        assert method_retains_receiver_storage(m, str_recv, "octeti", 0)
+        assert ¬ method_retains_receiver_storage(m, str_recv, "bytes", 1)
+    }
+
+    test "returned_parameter_indexes_with_calls tracks straight-line aliases and view returns" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId f32_ty ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.IndexId shape ← table.table_intern_index(mut m.types, variant Unspecified)
+        let ids.TypeId tensor_ty ← table.table_intern(mut m.types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape.index })
+        let ids.DefId p_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId v_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId p_name ← hir.module_intern(m, "p")
+        let symbol.SymbolId v_name ← hir.module_intern(m, "v")
+        let symbol.SymbolId slice_sym ← hir.module_intern(m, "slice")
+        let hir.HirTypeAnnId p_ann ← hir.module_add_type_ann(mut m, tensor_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+        let hir.HirExprId p_ref ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← p_def }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId view_call ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← p_ref, method ← slice_sym, type_args ← empty, args ← empty, err_conv ← null }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 1 }
+        let hir.HirStmtId local_v ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Local { local ← hir.HirLocal { def_id ← v_def, name ← v_name, ty ← p_ann, init ← view_call, mutable ← false, is_await ← false, runtime_provided ← false, size ← hir.HirLocalSize.None } }, s0)
+        let hir.HirExprId v_ref ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← v_def }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 2 }
+        let hir.HirStmtId ret_v ← hir.module_add_return_stmt(mut m, v_ref, s0) ⊥ hir.HirStmtId { unit ← u, index ← 1 }
+        let hir.HirBlockId body ← hir.module_add_block(mut m, [local_v, ret_v], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirParam param ← hir.HirParam { def_id ← p_def, name ← p_name, ty ← p_ann, mode ← hir.HirParamMode.Ref, optional ← false, default_expr ← null, span ← s0 }
+        let symbol.SymbolId fn_name ← hir.module_intern(m, "view_of")
+        let hir.HirFunction func ← hir.HirFunction { name ← fn_name, params ← [param], ret_ty ← p_ann, err_ty ← null, body ← body, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← false }
+
+        let ReturnOrigins ∪ none origins ← returned_parameter_indexes_with_calls(m, func, null, empty, false)
+        assert origins ⊭ none
+        if origins ⊭ none {
+            assert origins.complete
+            assert origins.indexes.length() ≡ 1
+            assert origins.indexes[0] ≡ 0
+        }
+    }
+}
+
+describe "Borrow regions and fail-closed diagnostic (#5035)" {
+    test "tracks exact last-use boundary so later statement is outside region" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_new(0, 10)
+        let span_mod.Span s1 ← span_mod.span_new(11, 20)
+        let span_mod.Span s2 ← span_mod.span_new(21, 30)
+        let ids.TypeId f32_ty ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.IndexId shape ← table.table_intern_index(mut m.types, variant Unspecified)
+        let ids.TypeId buf_ty ← table.table_intern(mut m.types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape.index })
+        let ids.DefId src_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId view_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId src_name ← hir.module_intern(m, "buf")
+        let symbol.SymbolId view_name ← hir.module_intern(m, "v")
+        let symbol.SymbolId slice_sym ← hir.module_intern(m, "slice")
+        let hir.HirTypeAnnId buf_ann ← hir.module_add_type_ann(mut m, buf_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+        let hir.HirExprId src_path ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← src_def }, buf_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId slice_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← src_path, method ← slice_sym, type_args ← empty, args ← empty, err_conv ← null }, buf_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 1 }
+        let hir.HirExprId view_path ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← view_def }, buf_ty, s1) ⊥ hir.HirExprId { unit ← u, index ← 2 }
+        let hir.HirStmtId st_bind ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Local { local ← hir.HirLocal { def_id ← view_def, name ← view_name, ty ← buf_ann, init ← slice_expr, mutable ← false, is_await ← false, runtime_provided ← false, size ← hir.HirLocalSize.None } }, s0)
+        let hir.HirStmtId st_use ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← view_path }, s1)
+        let hir.HirStmtId st_after ← hir.module_add_pass_stmt(mut m, s2)
+        let hir.HirBlockId body ← hir.module_add_block(mut m, [st_bind, st_use, st_after], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirParam src_param ← hir.HirParam { def_id ← src_def, name ← src_name, ty ← buf_ann, mode ← hir.HirParamMode.Mut, optional ← false, default_expr ← null, span ← s0 }
+        let ids.DefId fn_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId fn_name ← hir.module_intern(m, "last_use_demo")
+        let hir.HirItemId ? ← hir.module_add_fn(mut m, fn_def, fn_name, [src_param], null, null, body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        let RegionFacts facts ← analyze_regions(m) ⊥ region_facts_empty(u)
+        let list<BorrowRegion> regs ← region_facts_for_borrower(facts, view_def)
+        assert regs.length() ≡ 1
+        assert region_is_live_at_stmt(regs[0], st_bind)
+        assert region_is_live_at_stmt(regs[0], st_use)
+        assert ¬ region_is_live_at_stmt(regs[0], st_after)
+
+        let diag.Diagnostic ∪ none d ← fail_closed_diagnostic(variant RegionError.CfgUnsupportedShape { construct ← "match", span ← s1 }, 1, "sample.fab")
+        assert d ⊭ none
+        if d ⊭ none {
+            assert (d.code ⁇ "") ≡ "E0735"
+            assert d.span ⊭ none
+        }
+    }
+}
+
+describe "Artifact expression facts and typed absence (#5253)" {
+    test "classifies present absence-aware predicate and every typed-absence reason" {
+        let ids.UnitId u ← ids.unit_id_new(5)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId opt_i64 ← table.table_intern(mut m.types, variant Option { inner ← i64_ty.index })
+        let ids.TypeId none_ty ← table.table_primitive(m.types, table.None)
+        let ids.DefId field_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId plain_def ← hir.module_alloc_user_def(mut m)
+
+        let hir.HirExprId field_path ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← field_def }, opt_i64, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId idx_lit ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 1 }
+        let hir.HirExprId nullable_elem ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Index { target ← field_path, index ← idx_lit }, opt_i64, s0) ⊥ hir.HirExprId { unit ← u, index ← 2 }
+        let hir.HirExprId rhs_int ← hir.module_add_int_literal(mut m, 10, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 3 }
+        let hir.HirExprId null_lit ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.NullLit }, none_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 4 }
+        let hir.HirExprId plain_path ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← plain_def }, opt_i64, s0) ⊥ hir.HirExprId { unit ← u, index ← 5 }
+
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+        let hir.HirExprId present_cmp ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.Gt, left ← nullable_elem, right ← rhs_int }, bool_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 6 }
+        let hir.HirExprId null_cmp ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.Eq, left ← nullable_elem, right ← null_lit }, bool_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 7 }
+        let hir.HirExprId non_field_cmp ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.Eq, left ← plain_path, right ← rhs_int }, bool_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 8 }
+        let hir.HirExprId non_query_cmp ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.Gt, left ← nullable_elem, right ← rhs_int }, bool_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 9 }
+        let hir.HirExprId add_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.Add, left ← nullable_elem, right ← rhs_int }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 10 }
+
+        let hir.HirExpression p_node ← hir.module_expr(m, present_cmp) ⊥ hir.HirExpression { id ← present_cmp, hir_id ← ids.hir_id_new(u, 1), kind ← variant hir.HirExpressionKind.Error, ty ← null, span ← s0 }
+        let hir.HirExpression n_node ← hir.module_expr(m, null_cmp) ⊥ p_node
+        let hir.HirExpression nf_node ← hir.module_expr(m, non_field_cmp) ⊥ p_node
+        let hir.HirExpression nq_node ← hir.module_expr(m, non_query_cmp) ⊥ p_node
+        let hir.HirExpression add_node ← hir.module_expr(m, add_expr) ⊥ p_node
+
+        mut table.TypeTable out_types ← table.table_new(u)
+        let list<u32> query_ids ← [p_node.hir_id.raw, n_node.hir_id.raw, nf_node.hir_id.raw, add_node.hir_id.raw]
+        let list<u32> nullable_defs ← [field_def.raw]
+        let ArtifactExprFacts facts ← restore_artifact_expr_facts_in_context(m, mut out_types, query_ids, nullable_defs) ⊥ artifact_facts_empty()
+
+        # Present fact synced into TypeTable.
+        let AbsenceFact f_present ← query_absence_fact(facts, p_node.hir_id)
+        match f_present {
+            case Present let lhs, rhs {
+                assert lhs
+                assert ¬ rhs
+            }
+            default then assert false
+        }
+        assert table.table_absence_predicate_count(out_types) ≡ 1
+
+        # Typed absence: none-carrier operand.
+        let AbsenceFact f_null ← query_absence_fact(facts, n_node.hir_id)
+        match f_null {
+            case Absent let reason then assert reason ≡ NoneCarrierOperand
+            default then assert false
+        }
+
+        # Typed absence: non-field operand.
+        let AbsenceFact f_non_field ← query_absence_fact(facts, nf_node.hir_id)
+        match f_non_field {
+            case Absent let reason then assert reason ≡ NonNullableField
+            default then assert false
+        }
+
+        # Typed absence: outside query predicate context.
+        let AbsenceFact f_non_query ← query_absence_fact(facts, nq_node.hir_id)
+        match f_non_query {
+            case Absent let reason then assert reason ≡ NotQueryPredicate
+            default then assert false
+        }
+
+        # Typed absence: unsupported operator.
+        let AbsenceFact f_add ← query_absence_fact(facts, add_node.hir_id)
+        match f_add {
+            case Absent let reason then assert reason ≡ UnsupportedOperator
+            default then assert false
+        }
+
+        # Typed absence: unrecorded HirId.
+        let AbsenceFact f_missing ← query_absence_fact(facts, ids.hir_id_new(u, 9999))
+        match f_missing {
+            case Absent let reason then assert reason ≡ NotRecorded
+            default then assert false
+        }
+
+        # Validation accepts identical facts and rejects missing/stale entries.
+        let void ? ← validate_artifact_expr_facts(facts, facts) ⊥ pass
+        mut ArtifactExprFacts empty_facts ← artifact_facts_empty()
+        mut bool caught_missing ← false
+        do {
+            validate_artifact_expr_facts(empty_facts, facts)
+        }
+        catch err {
+            caught_missing ← err.issue ≡ "missing_absence_aware_predicate"
+        }
+        assert caught_missing
+    }
+
+    test "validate_artifact_expr_facts rejects mismatched permutation values and scaled contractions" {
+        let ids.UnitId u ← ids.unit_id_new(6)
+        let ids.TypeId t0 ← ids.type_id_new(u, 1)
+        let ids.TypeId t1 ← ids.type_id_new(u, 2)
+        let ids.TypeId t2 ← ids.type_id_new(u, 3)
+
+        mut ArtifactExprFacts want ← artifact_facts_empty()
+        want.tensor_permutations[7 ∷ u32] ← [0 ∷ u8, 2 ∷ u8, 1 ∷ u8]
+        want.scaled_contractions[9 ∷ u32] ← ScaledFact { peer ← t0, weights ← t1, scales ← t2, biases ← null }
+
+        # Exact match succeeds.
+        let void ? ← validate_artifact_expr_facts(want, want) ⊥ pass
+
+        # Mutated permutation value -> mismatched_tensor_permutation.
+        mut ArtifactExprFacts bad_perm ← artifact_facts_empty()
+        bad_perm.tensor_permutations[7 ∷ u32] ← [0 ∷ u8, 1 ∷ u8, 2 ∷ u8]
+        bad_perm.scaled_contractions[9 ∷ u32] ← ScaledFact { peer ← t0, weights ← t1, scales ← t2, biases ← null }
+        mut bool caught_perm_mismatch ← false
+        do {
+            validate_artifact_expr_facts(bad_perm, want)
+        }
+        catch err {
+            caught_perm_mismatch ← err.issue ≡ "mismatched_tensor_permutation" and err.anchor ≡ 7
+        }
+        assert caught_perm_mismatch
+
+        # Mutated scaled contraction biases -> mismatched_scaled_contraction.
+        mut ArtifactExprFacts bad_scaled ← artifact_facts_empty()
+        bad_scaled.tensor_permutations[7 ∷ u32] ← [0 ∷ u8, 2 ∷ u8, 1 ∷ u8]
+        bad_scaled.scaled_contractions[9 ∷ u32] ← ScaledFact { peer ← t0, weights ← t1, scales ← t2, biases ← t0 }
+        mut bool caught_scaled_mismatch ← false
+        do {
+            validate_artifact_expr_facts(bad_scaled, want)
+        }
+        catch err {
+            caught_scaled_mismatch ← err.issue ≡ "mismatched_scaled_contraction" and err.anchor ≡ 9
+        }
+        assert caught_scaled_mismatch
+
+        # Missing scaled contraction -> missing_scaled_contraction.
+        mut ArtifactExprFacts missing_scaled ← artifact_facts_empty()
+        missing_scaled.tensor_permutations[7 ∷ u32] ← [0 ∷ u8, 2 ∷ u8, 1 ∷ u8]
+        mut bool caught_scaled_missing ← false
+        do {
+            validate_artifact_expr_facts(missing_scaled, want)
+        }
+        catch err {
+            caught_scaled_missing ← err.issue ≡ "missing_scaled_contraction" and err.anchor ≡ 9
+        }
+        assert caught_scaled_missing
+
+        # Stale scaled contraction -> stale_scaled_contraction.
+        mut ArtifactExprFacts stale_scaled ← artifact_facts_empty()
+        stale_scaled.tensor_permutations[7 ∷ u32] ← [0 ∷ u8, 2 ∷ u8, 1 ∷ u8]
+        stale_scaled.scaled_contractions[9 ∷ u32] ← ScaledFact { peer ← t0, weights ← t1, scales ← t2, biases ← null }
+        stale_scaled.scaled_contractions[11 ∷ u32] ← ScaledFact { peer ← t0, weights ← t1, scales ← t2, biases ← null }
+        mut bool caught_scaled_stale ← false
+        do {
+            validate_artifact_expr_facts(stale_scaled, want)
+        }
+        catch err {
+            caught_scaled_stale ← err.issue ≡ "stale_scaled_contraction" and err.anchor ≡ 11
+        }
+        assert caught_scaled_stale
+    }
+}
+
+describe "Provenance merging across multiple returns (#5328)" {
+    test "merges two ref-param returns into sorted Parameters and merges ReceiverAndParameters" {
+        let ids.UnitId u ← ids.unit_id_new(7)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId f32_ty ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.IndexId shape ← table.table_intern_index(mut m.types, variant Unspecified)
+        let ids.TypeId tensor_ty ← table.table_intern(mut m.types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape.index })
+        let hir.HirTypeAnnId t_ann ← hir.module_add_type_ann(mut m, tensor_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+
+        let ids.DefId p1_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId p2_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId recv_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId other_recv ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId p1_name ← hir.module_intern(m, "a")
+        let symbol.SymbolId p2_name ← hir.module_intern(m, "b")
+        let hir.HirParam p1 ← hir.HirParam { def_id ← p1_def, name ← p1_name, ty ← t_ann, mode ← hir.HirParamMode.Ref, optional ← false, default_expr ← null, span ← s0 }
+        let hir.HirParam p2 ← hir.HirParam { def_id ← p2_def, name ← p2_name, ty ← t_ann, mode ← hir.HirParamMode.Ref, optional ← false, default_expr ← null, span ← s0 }
+
+        let hir.HirExprId p2_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← p2_def }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId p1_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← p1_def }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 1 }
+        let hir.HirStmtId ret_p2 ← hir.module_add_return_stmt(mut m, p2_expr, s0) ⊥ hir.HirStmtId { unit ← u, index ← 0 }
+        let hir.HirStmtId ret_p1 ← hir.module_add_return_stmt(mut m, p1_expr, s0) ⊥ hir.HirStmtId { unit ← u, index ← 1 }
+        let hir.HirBlockId body ← hir.module_add_block(mut m, [ret_p2, ret_p1], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let ids.DefId fn_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId fn_name ← hir.module_intern(m, "pick_param")
+        let hir.HirFunction func ← hir.HirFunction { name ← fn_name, params ← [p1, p2], ret_ty ← t_ann, err_ty ← null, body ← body, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← false }
+
+        let RegionFacts facts ← region_facts_empty(u)
+        let FunctionProvenanceSummary summary ← reduce_function_provenance(m, fn_def, func, null, facts, true, true) ⊥ FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
+        let ReturnedBorrowProvenance got ← summary.returned_borrow
+        match got {
+            case Parameters let params {
+                assert params.length() ≡ 2
+                assert params[0].raw ≡ p1_def.raw
+                assert params[1].raw ≡ p2_def.raw
+            }
+            default then assert false
+        }
+
+        # Direct merge_returned_borrow checks: ReceiverAndParameters + conflicting merge rejection.
+        let ReturnedBorrowProvenance r_a ← variant Receiver { receiver ← recv_def }
+        let ReturnedBorrowProvenance r_b ← variant Receiver { receiver ← other_recv }
+        let hir.HirBlockId b_p1 ← hir.module_add_block(mut m, [ret_p1], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 1 }
+        let hir.HirBlockId b_p2 ← hir.module_add_block(mut m, [ret_p2], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 2 }
+        let hir.HirFunction f_p1 ← hir.HirFunction { name ← fn_name, params ← [p1, p2], ret_ty ← t_ann, err_ty ← null, body ← b_p1, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← false }
+        let hir.HirFunction f_p2 ← hir.HirFunction { name ← fn_name, params ← [p1, p2], ret_ty ← t_ann, err_ty ← null, body ← b_p2, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← false }
+        let FunctionProvenanceSummary s_p1 ← reduce_function_provenance(m, fn_def, f_p1, null, facts, true, true) ⊥ FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
+        let FunctionProvenanceSummary s_p2 ← reduce_function_provenance(m, fn_def, f_p2, null, facts, true, true) ⊥ FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
+        let ReturnedBorrowProvenance p_a ← s_p1.returned_borrow
+        let ReturnedBorrowProvenance p_b ← s_p2.returned_borrow
+        let ReturnedBorrowProvenance rp ← merge_returned_borrow(r_a, p_a, true, fn_def) ⊥ variant NoBorrow
+        match rp {
+            case ReceiverAndParameters let receiver, params {
+                assert receiver.raw ≡ recv_def.raw
+                assert params.length() ≡ 1
+                assert params[0].raw ≡ p1_def.raw
+            }
+            default then assert false
+        }
+
+        mut bool rejected_conflict ← false
+
+        do {
+            let ReturnedBorrowProvenance ? ← merge_returned_borrow(r_a, r_b, true, fn_def)
+        }
+        catch err {
+            rejected_conflict ← true
+        }
+        assert rejected_conflict
+
+        mut bool rejected_disallow_multi ← false
+
+        do {
+            let ReturnedBorrowProvenance ? ← merge_returned_borrow(p_a, p_b, false, fn_def)
+        }
+        catch err {
+            rejected_disallow_multi ← true
+        }
+        assert rejected_disallow_multi
+    }
+}
