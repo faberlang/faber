@@ -683,13 +683,13 @@ fn check_callable_purity(PurityCallableFact callable, list<PurityEvent> events, 
 # =========================================================================
 
 @ public
-const list<string> DEVICE_EXCLUDED_METHODS = ["round", "max", "min", "argmax", "argmin", "reduce", "cumulate", "map", "filter", "attention"]
+const list<string> DEVICE_EXCLUDED_METHODS = ["round", "maxima", "minima", "argmaxima", "argminima", "reducta", "cumulata", "mappata", "filtrata", "attention"]
 
 @ public
-const list<string> AIR_TENSOR_INTRINSICS = ["add", "sub", "mul", "div", "dot", "matmul", "transpose", "reshape", "view", "shift", "edge", "slice", "expand", "exp", "ln", "sin", "cos", "tanh", "sigmoid", "rsqrt", "abs", "sqrt", "floor", "ceil", "round", "max", "min", "argmax", "argmin", "reduce", "cumulate", "map", "filter", "attention"]
+const list<string> AIR_TENSOR_INTRINSICS = ["addita", "addita_bias", "subtracta", "multiplicata", "divisa", "scaled", "routed", "nega", "abs", "round", "summa", "mean", "maxima", "minima", "argmaxima", "argminima", "matmul", "transpose", "reshape", "expande", "exp", "ln", "relu", "sqrt", "gelu", "silu", "sigmoid", "detach", "tanh", "softmax", "logsumexp", "permute", "attention", "layer_norm", "summa_axis", "cross_entropy", "rms_norm", "rope", "gather", "scatter", "reducta", "cumulata", "mappata", "filtrata"]
 
 @ public
-const list<string> RAW_LANE_ID_BUILTINS = ["global_invocation_id", "local_invocation_id", "workgroup_id", "num_workgroups", "local_size"]
+const list<string> RAW_LANE_ID_BUILTINS = ["global_invocation_x", "global_invocation_y", "global_invocation_z", "global_invocation_id", "workgroup_id_x", "workgroup_id_y", "workgroup_id_z", "workgroup_id", "local_invocation_id_x", "local_invocation_id_y", "local_invocation_id_z", "local_invocation_id", "workgroup_size_x", "workgroup_size_y", "workgroup_size_z"]
 
 @ public
 fn is_allowed_device_method(string method) → bool {
@@ -2088,12 +2088,87 @@ describe "Callable purity, readonly, and capture checks" {
 }
 
 describe "Kernel legality, type families, and cycle detection" {
-    test "derives allowed device method set excluding reduction and rounding family" {
+    test "derives allowed device method set from exact canonical keys" {
+        let list<string> air_list ← AIR_TENSOR_INTRINSICS
+        let list<string> excluded_list ← DEVICE_EXCLUDED_METHODS
+        assert air_list.length() ≡ 44
+        assert excluded_list.length() ≡ 10
+        assert is_allowed_device_method("addita")
+        assert is_allowed_device_method("addita_bias")
+        assert is_allowed_device_method("subtracta")
+        assert is_allowed_device_method("multiplicata")
+        assert is_allowed_device_method("divisa")
+        assert is_allowed_device_method("scaled")
+        assert is_allowed_device_method("routed")
+        assert is_allowed_device_method("nega")
         assert is_allowed_device_method("matmul")
-        assert is_allowed_device_method("shift")
+        assert is_allowed_device_method("expande")
+        assert is_allowed_device_method("summa")
+        assert is_allowed_device_method("layer_norm")
+        assert is_allowed_device_method("rms_norm")
+        assert is_allowed_device_method("gather")
+        assert is_allowed_device_method("scatter")
+        # Excluded canonical keys (DEVICE_EXCLUDED in kernel_legality.rs)
         assert ¬ is_allowed_device_method("round")
-        assert ¬ is_allowed_device_method("reduce")
+        assert ¬ is_allowed_device_method("maxima")
+        assert ¬ is_allowed_device_method("minima")
+        assert ¬ is_allowed_device_method("argmaxima")
+        assert ¬ is_allowed_device_method("argminima")
+        assert ¬ is_allowed_device_method("reducta")
+        assert ¬ is_allowed_device_method("cumulata")
+        assert ¬ is_allowed_device_method("mappata")
+        assert ¬ is_allowed_device_method("filtrata")
         assert ¬ is_allowed_device_method("attention")
+        # Non-canonical authored English spellings must be rejected
+        assert ¬ is_allowed_device_method("add")
+        assert ¬ is_allowed_device_method("sub")
+        assert ¬ is_allowed_device_method("mul")
+        assert ¬ is_allowed_device_method("div")
+        assert ¬ is_allowed_device_method("view")
+        assert ¬ is_allowed_device_method("shift")
+        assert ¬ is_allowed_device_method("edge")
+        assert ¬ is_allowed_device_method("slice")
+        assert ¬ is_allowed_device_method("expand")
+        assert ¬ is_allowed_device_method("reduce")
+        assert ¬ is_allowed_device_method("map")
+        assert ¬ is_allowed_device_method("filter")
+    }
+
+    test "matches exact 15 MirKernelBuiltin spellings and suppresses W0052 on builtin param" {
+        let list<string> builtin_list ← RAW_LANE_ID_BUILTINS
+        assert builtin_list.length() ≡ 15
+        assert is_raw_lane_id_builtin("global_invocation_x")
+        assert is_raw_lane_id_builtin("global_invocation_y")
+        assert is_raw_lane_id_builtin("global_invocation_z")
+        assert is_raw_lane_id_builtin("global_invocation_id")
+        assert is_raw_lane_id_builtin("workgroup_id_x")
+        assert is_raw_lane_id_builtin("workgroup_id_y")
+        assert is_raw_lane_id_builtin("workgroup_id_z")
+        assert is_raw_lane_id_builtin("workgroup_id")
+        assert is_raw_lane_id_builtin("local_invocation_id_x")
+        assert is_raw_lane_id_builtin("local_invocation_id_y")
+        assert is_raw_lane_id_builtin("local_invocation_id_z")
+        assert is_raw_lane_id_builtin("local_invocation_id")
+        assert is_raw_lane_id_builtin("workgroup_size_x")
+        assert is_raw_lane_id_builtin("workgroup_size_y")
+        assert is_raw_lane_id_builtin("workgroup_size_z")
+        assert ¬ is_raw_lane_id_builtin("num_workgroups")
+        assert ¬ is_raw_lane_id_builtin("local_size")
+
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        let ids.TypeId t_u32 ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← U32 })
+        let ids.TypeId t_void ← table.table_primitive(types, Void)
+        let ids.DefId k_id ← ids.def_id_new(u, 4200)
+        let span_mod.Span sp ← span_mod.span_new(0, 12)
+        mut ModuleFacts facts ← module_facts_new()
+        facts.kernels.append(KernelFact { def_id ← k_id, name ← "kern_builtin", is_public ← true })
+
+        let KernelCallableFact kern ← KernelCallableFact { def_id ← k_id, name ← "kern_builtin", is_kernel ← true, is_public ← true, is_async ← false, is_generator ← false, check_lane_abi ← true, in_region ← false, params ← [KernelParamFact { name ← "a", ty ← t_u32, is_mut ← false, span ← sp }, KernelParamFact { name ← "b", ty ← t_u32, is_mut ← false, span ← sp }, KernelParamFact { name ← "global_invocation_x", ty ← t_u32, is_mut ← false, span ← sp }], ret_ty ← t_void, err_ty ← null, events ← empty, span ← sp }
+        let KernelLegalityReport rep ← check_kernel_legality(types, [kern], facts, empty, sp)
+        assert rep.errors.length() ≡ 1
+        assert rep.errors[0].code ⁇ "" ≡ "E0686"
+        assert rep.warnings.length() ≡ 0
     }
 
     test "classifies host-only, workgroup, saturating float, ranged float, inf, and unbounded list" {
