@@ -221,11 +221,27 @@ class KeyValPair {
     let ids.TypeId val
 }
 
+@ public
+class PendingPolicyHole {
+    let string param_name
+    let u32 hole_id
+    let list<string> policy_domain
+    let span_mod.Span span
+}
+
+union PolicyArgEntry {
+    PArgWord {
+        string word
+    },
+    PArgHole {
+        u32 hole_id
+    }
+}
+
 class ExplicitGenericBuckets {
     mut list<ids.TypeId> type_args
     mut list<ids.IndexId> size_args
-    mut list<string> policy_args
-    mut list<u32> policy_holes
+    mut list<PolicyArgEntry> policy_entries
     mut bool saw_union_hole
 }
 
@@ -249,6 +265,7 @@ class CallContext {
     mut map<u32, ids.TypeId> infer_types
     mut map<u32, ids.IndexId> infer_sizes
     mut map<u32, string> infer_policies
+    mut list<PendingPolicyHole> pending_policy_holes
     mut u32 next_infer_var
     mut u32 next_index_var
     mut u32 next_policy_hole
@@ -259,12 +276,17 @@ class CallContext {
 
 @ public
 fn call_context_new(ids.UnitId unit) → CallContext {
-    return CallContext { unit ← unit, intrinsics ← intr.registry_default(), functions ← empty, imported_functions ← empty, methods ← empty, method_aliases ← empty, error_conversions ← empty, infer_types ← empty, infer_sizes ← empty, infer_policies ← empty, next_infer_var ← 0, next_index_var ← 0, next_policy_hole ← 0, diagnostics ← diag.bag_new() }
+    return CallContext { unit ← unit, intrinsics ← intr.registry_default(), functions ← empty, imported_functions ← empty, methods ← empty, method_aliases ← empty, error_conversions ← empty, infer_types ← empty, infer_sizes ← empty, infer_policies ← empty, pending_policy_holes ← [], next_infer_var ← 0, next_index_var ← 0, next_policy_hole ← 0, diagnostics ← diag.bag_new() }
 }
 
 @ public
 fn call_context_with_registry(ids.UnitId unit, intr.IntrinsicRegistry registry) → CallContext {
-    return CallContext { unit ← unit, intrinsics ← registry, functions ← empty, imported_functions ← empty, methods ← empty, method_aliases ← empty, error_conversions ← empty, infer_types ← empty, infer_sizes ← empty, infer_policies ← empty, next_infer_var ← 0, next_index_var ← 0, next_policy_hole ← 0, diagnostics ← diag.bag_new() }
+    return CallContext { unit ← unit, intrinsics ← registry, functions ← empty, imported_functions ← empty, methods ← empty, method_aliases ← empty, error_conversions ← empty, infer_types ← empty, infer_sizes ← empty, infer_policies ← empty, pending_policy_holes ← [], next_infer_var ← 0, next_index_var ← 0, next_policy_hole ← 0, diagnostics ← diag.bag_new() }
+}
+
+@ public
+fn call_pending_policy_holes(CallContext ctx) → list<PendingPolicyHole> {
+    return ctx.pending_policy_holes
 }
 
 fn imported_key(string namespace_name, string name) → string {
@@ -1029,7 +1051,7 @@ fn partition_declared_generics(list<GenericParamDecl> decls) → DeclaredGeneric
 }
 
 fn partition_explicit_generics(table.TypeTable types, list<ExplicitGenericArg> args) → ExplicitGenericBuckets {
-    mut ExplicitGenericBuckets out ← ExplicitGenericBuckets { type_args ← [], size_args ← [], policy_args ← [], policy_holes ← [], saw_union_hole ← false }
+    mut ExplicitGenericBuckets out ← ExplicitGenericBuckets { type_args ← [], size_args ← [], policy_entries ← [], saw_union_hole ← false }
 
     for from args let arg {
         match arg {
@@ -1041,8 +1063,8 @@ fn partition_explicit_generics(table.TypeTable types, list<ExplicitGenericArg> a
                 out.type_args.append(ty)
             }
             case ExplicitSize let sz then out.size_args.append(sz)
-            case ExplicitPolicy let word then out.policy_args.append(word)
-            case ExplicitPolicyHole let hole_id then out.policy_holes.append(hole_id)
+            case ExplicitPolicy let word then out.policy_entries.append(variant PArgWord { word ← word })
+            case ExplicitPolicyHole let hole_id then out.policy_entries.append(variant PArgHole { hole_id ← hole_id })
         }
     }
 
@@ -1064,7 +1086,7 @@ fn count_required_prefix(list<GenericParamDecl> params) → unsigned {
 
 fn check_explicit_generic_counts(mut CallContext ctx, DeclaredGenericBuckets decls, ExplicitGenericBuckets exp, span_mod.Span span) → bool {
     let unsigned total_decls ← decls.type_params.length() + decls.size_params.length() + decls.policy_params.length()
-    let unsigned total_exp ← exp.type_args.length() + exp.size_args.length() + exp.policy_args.length() + exp.policy_holes.length()
+    let unsigned total_exp ← exp.type_args.length() + exp.size_args.length() + exp.policy_entries.length()
 
     if total_exp ≡ 0 then return true
 
@@ -1078,7 +1100,7 @@ fn check_explicit_generic_counts(mut CallContext ctx, DeclaredGenericBuckets dec
         return false
     }
 
-    if decls.policy_params.length() ≡ 0 and (exp.policy_args.length() ≻ 0 or exp.policy_holes.length() ≻ 0) {
+    if decls.policy_params.length() ≡ 0 and exp.policy_entries.length() ≻ 0 {
         emit_error(mut ctx, CODE_VIA_MARKER_UNEXPECTED, span, "unexpected via policy argument")
         return false
     }
@@ -1094,7 +1116,7 @@ fn check_explicit_generic_counts(mut CallContext ctx, DeclaredGenericBuckets dec
         return false
     }
 
-    if exp.policy_args.length() + exp.policy_holes.length() ≻ decls.policy_params.length() {
+    if exp.policy_entries.length() ≻ decls.policy_params.length() {
         emit_error(mut ctx, CODE_WRONG_NUM_TYPE_ARGS, span, "wrong number of policy generic arguments")
         return false
     }
@@ -1117,7 +1139,7 @@ fn check_explicit_generic_minimums(mut CallContext ctx, DeclaredGenericBuckets d
         return false
     }
 
-    let unsigned provided_policies ← exp.policy_args.length() + exp.policy_holes.length()
+    let unsigned provided_policies ← exp.policy_entries.length()
 
     if provided_policies ≻ 0 and provided_policies ≺ policy_min {
         emit_error(mut ctx, CODE_WRONG_NUM_TYPE_ARGS, span, "too few explicit policy arguments")
@@ -1182,22 +1204,45 @@ fn bind_declared_size_params(mut table.TypeTable types, mut CallContext ctx, lis
     }
 }
 
-fn bind_declared_policy_params(mut CallContext ctx, list<GenericParamDecl> params, list<string> explicit_words, span_mod.Span span, mut GenericBindResult res) → void {
+fn bind_policy_word(mut CallContext ctx, GenericParamDecl decl, string word, span_mod.Span span, mut GenericBindResult res) → bool {
+    if decl.policy_domain.length() ≻ 0 and word ∉ decl.policy_domain {
+        emit_error_with_args(mut ctx, CODE_POLICY_ARG_OUTSIDE_DOMAIN, span, "policy argument outside declared domain", [diag.arg_new("policy", word)])
+        res.ok ← false
+        return false
+    }
+
+    res.policy_map[decl.name] ← word
+    res.applied_args.append(variant ArgPolicy { policy_id ← hash_param_name(word) })
+    return true
+}
+
+fn bind_policy_hole_entry(mut CallContext ctx, GenericParamDecl decl, u32 hole_id, span_mod.Span span, mut GenericBindResult res) → bool {
+    ctx.pending_policy_holes.append(PendingPolicyHole { param_name ← decl.name, hole_id ← hole_id, policy_domain ← decl.policy_domain, span ← span })
+    let string ∪ none solved ← ctx.infer_policies.get(hole_id)
+
+    if solved ⊭ none {
+        return bind_policy_word(mut ctx, decl, solved, span, mut res)
+    }
+
+    res.applied_args.append(variant ArgPolicy { policy_id ← hole_id })
+    return true
+}
+
+fn bind_one_policy_entry(mut CallContext ctx, GenericParamDecl decl, PolicyArgEntry entry, span_mod.Span span, mut GenericBindResult res) → bool {
+    match entry {
+        case PArgWord let word then return bind_policy_word(mut ctx, decl, word, span, mut res)
+        case PArgHole let hole_id then return bind_policy_hole_entry(mut ctx, decl, hole_id, span, mut res)
+    }
+}
+
+fn bind_declared_policy_params(mut CallContext ctx, list<GenericParamDecl> params, list<PolicyArgEntry> entries, span_mod.Span span, mut GenericBindResult res) → void {
     for exclusive params.length() let i {
         let signed idx ↤ i ⊥ 0
         let GenericParamDecl decl ← params[idx]
 
-        if i ≺ explicit_words.length() {
-            let string word ← explicit_words[idx]
+        if i ≺ entries.length() {
+            if ¬ bind_one_policy_entry(mut ctx, decl, entries[idx], span, mut res) then return
 
-            if decl.policy_domain.length() ≻ 0 and word ∉ decl.policy_domain {
-                emit_error_with_args(mut ctx, CODE_POLICY_ARG_OUTSIDE_DOMAIN, span, "policy argument outside declared domain", [diag.arg_new("policy", word)])
-                res.ok ← false
-                return
-            }
-
-            res.policy_map[decl.name] ← word
-            res.applied_args.append(variant ArgPolicy { policy_id ← hash_param_name(word) })
             continue
         }
 
@@ -1223,7 +1268,7 @@ fn bind_generics(mut table.TypeTable types, mut CallContext ctx, FuncSig sig, li
 
     bind_declared_type_params(mut types, mut ctx, decls.type_params, exp.type_args, mut res)
     bind_declared_size_params(mut types, mut ctx, decls.size_params, exp.size_args, mut res)
-    bind_declared_policy_params(mut ctx, decls.policy_params, exp.policy_args, span, mut res)
+    bind_declared_policy_params(mut ctx, decls.policy_params, exp.policy_entries, span, mut res)
     return res
 }
 
@@ -1547,6 +1592,7 @@ fn resolve_elem_return(mut table.TypeTable types, ids.TypeId receiver_ty, ids.Ty
     match kind {
         case RetInner then return inner
         case RetNumericInner then return inner
+        case RetNumericSum then return inner
         case RetOptionInner then return table.table_intern(mut types, variant Option { inner ← inner.index })
         case RetArrayInner then return table.table_intern(mut types, variant Array { elem ← inner.index })
         default then return null
@@ -1566,29 +1612,69 @@ fn resolve_kv_return(mut table.TypeTable types, ids.TypeId receiver_ty, KeyValPa
     }
 }
 
-fn resolve_special_return(mut table.TypeTable types, proj.ProjectionContext proj_ctx, CallContext ctx, ids.TypeId receiver_ty, intr.IntrinsicReturnKind kind, list<ExplicitGenericArg> explicit_args) → ids.TypeId {
+fn is_shaped_container_type(table.TypeTable types, proj.ProjectionContext proj_ctx, CallContext ctx, ids.TypeId ty) → bool {
+    let ids.TypeId payload ← peel_alias_and_ref(types, proj_ctx, ctx, ty)
+    let table.TypeForm ∪ none form ← safe_get_type(types, payload)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Tensor let ?, ? then return true
+        case Vector let ?, ? then return true
+        case Matrix let ?, ? then return true
+        default then return false
+    }
+}
+
+fn float_type_for_elem(mut table.TypeTable types, proj.ProjectionContext proj_ctx, CallContext ctx, ids.TypeId elem_ty) → ids.TypeId {
+    let ids.TypeId payload ← peel_alias_and_ref(types, proj_ctx, ctx, elem_ty)
+    let table.TypeForm ∪ none form ← safe_get_type(types, payload)
+
+    if form ⊭ none {
+        match form {
+            case SizedNumeric let prim, ? {
+                if table.primitive_tag(prim) ≡ 2 then return payload
+            }
+            default {}
+        }
+    }
+
+    return table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← F64 })
+}
+
+fn resolve_generic_type_return(ids.TypeId receiver_ty, list<ExplicitGenericArg> explicit_args) → ids.TypeId {
+    if explicit_args.length() ≡ 0 then return receiver_ty
+
+    let ExplicitGenericArg first_arg ← explicit_args[0]
+
+    match first_arg {
+        case ExplicitType let ty then return ty
+        default then return receiver_ty
+    }
+}
+
+fn resolve_special_return(mut table.TypeTable types, proj.ProjectionContext proj_ctx, CallContext ctx, ids.TypeId receiver_ty, ids.TypeId ∪ none elem, intr.IntrinsicReturnKind kind, list<ExplicitGenericArg> explicit_args) → ids.TypeId {
     match kind {
         case RetOptionInt {
             let ids.TypeId i_ty ← table.table_primitive(types, Int)
             return table.table_intern(mut types, variant Option { inner ← i_ty.index })
+        }
+        case RetOptionReceiver then return table.table_intern(mut types, variant Option { inner ← receiver_ty.index })
+        case RetIntFromFloat {
+            if is_shaped_container_type(types, proj_ctx, ctx, receiver_ty) then return receiver_ty
+
+            return table.table_primitive(types, Int)
+        }
+        case RetFloatFromElement {
+            let ids.TypeId src_elem ← when elem ⊭ none then elem else receiver_ty
+            return float_type_for_elem(mut types, proj_ctx, ctx, src_elem)
         }
         case RetSameWidthUnsigned {
             let ids.TypeId payload ← peel_alias_and_ref(types, proj_ctx, ctx, receiver_ty)
             let ids.TypeId ∪ none uw ← intr.same_width_unsigned(mut types, payload)
             return when uw ⊭ none then uw else receiver_ty
         }
-        case RetGenericType {
-            if explicit_args.length() ≻ 0 {
-                let ExplicitGenericArg first_arg ← explicit_args[0]
-
-                match first_arg {
-                    case ExplicitType let ty then return ty
-                    default {}
-                }
-            }
-
-            return receiver_ty
-        }
+        case RetGenericType then return resolve_generic_type_return(receiver_ty, explicit_args)
         default then return receiver_ty
     }
 }
@@ -1613,7 +1699,7 @@ fn resolve_intrinsic_return_type(mut table.TypeTable types, proj.ProjectionConte
 
     if kv_ret ⊭ none then return kv_ret
 
-    return resolve_special_return(mut types, proj_ctx, ctx, receiver_ty, row.return_kind, explicit_args)
+    return resolve_special_return(mut types, proj_ctx, ctx, receiver_ty, elem, row.return_kind, explicit_args)
 }
 
 fn find_intrinsic_row(CallContext ctx, table.TypeTable types, ids.TypeId payload, string canonical_name, unsigned generic_count, unsigned arg_count) → intr.MethodIntrinsic ∪ none {
@@ -1638,6 +1724,83 @@ fn find_intrinsic_row(CallContext ctx, table.TypeTable types, ids.TypeId payload
     return null
 }
 
+fn catalog_arity_code(string ∪ none slug, string fallback) → string {
+    if slug ⊨ none then return fallback
+
+    switch slug {
+        case "slice_view_size_required" then return "E1255"
+        case "tensor_formata_complete_type_arg_required" then return "E1271"
+        case "tensor_formata_forbids_value_args" then return "E1272"
+        case "rope_dim_required" then return "E1239"
+        case "rope_generic_arity" then return "E1240"
+        case "rope_value_arity" then return "E1244"
+        case "rope_half_dim_required", "rope_half_generic_arity", "rope_half_value_arity" then return "E1242"
+        case "tensor_limes_policy_required", "tensor_limes_policy_arity", "tensor_limes_value_arity" then return "E1278"
+        case "sermo_view_payload_type_arg_count" then return "E1249"
+        case "tensor_creata_complete_type_arg_required" then return "E1269"
+        case "tensor_topk_size_required" then return "E1936"
+        case "tensor_topk_generic_arity" then return "E1938"
+        case "tensor_topk_value_arity" then return "E1941"
+        default then return fallback
+    }
+}
+
+fn count_required_catalog_generics(list<intr.CatalogGenericParam> generics) → unsigned {
+    mut unsigned count ← 0
+
+    for from generics let g {
+        match g.default_value {
+            case DefaultNone then count ↑
+            default then return count
+        }
+    }
+
+    return count
+}
+
+fn check_catalog_generic_arity(mut CallContext ctx, list<intr.CatalogGenericParam> generics, string ∪ none missing_issue, string ∪ none excess_issue, list<ExplicitGenericArg> explicit_args, span_mod.Span span) → bool {
+    let unsigned supplied ← explicit_args.length()
+    let unsigned required ← count_required_catalog_generics(generics)
+    let unsigned declared ← generics.length()
+
+    if supplied ≺ required {
+        emit_error(mut ctx, catalog_arity_code(missing_issue, CODE_WRONG_NUM_TYPE_ARGS), span, "too few generic arguments for intrinsic")
+        return false
+    }
+
+    if supplied ≻ declared {
+        emit_error(mut ctx, catalog_arity_code(excess_issue, CODE_WRONG_NUM_TYPE_ARGS), span, "too many generic arguments for intrinsic")
+        return false
+    }
+
+    return true
+}
+
+fn explicit_args_to_applied(list<ExplicitGenericArg> explicit_args) → list<proj.AppliedArg> {
+    mut list<proj.AppliedArg> out ← []
+
+    for from explicit_args let arg {
+        match arg {
+            case ExplicitType let ty then out.append(variant ArgType { ty ← ty })
+            case ExplicitSize let sz then out.append(variant ArgSize { size_idx ← sz })
+            case ExplicitPolicy let word then out.append(variant ArgPolicy { policy_id ← hash_param_name(word) })
+            case ExplicitPolicyHole let hole_id then out.append(variant ArgPolicy { policy_id ← hole_id })
+        }
+    }
+
+    return out
+}
+
+fn arg_positions(unsigned count) → list<unsigned> {
+    mut list<unsigned> out ← []
+
+    for exclusive count let i {
+        out.append(i)
+    }
+
+    return out
+}
+
 fn check_intrinsic_axis_arg(mut CallContext ctx, intr.MethodIntrinsic row, list<CallArgInput> args) → bool {
     let unsigned ∪ none ax ← row.axis_arg
 
@@ -1656,9 +1819,13 @@ fn check_intrinsic_row(mut table.TypeTable types, proj.ProjectionContext proj_ct
         return failed_selection(mut types, origin, row.canonical_name)
     }
 
+    if ¬ check_catalog_generic_arity(mut ctx, row.generics, row.missing_generic_issue, row.excess_generic_issue, explicit_args, span) {
+        return failed_selection(mut types, origin, row.canonical_name)
+    }
+
     if args.length() ≢ row.arg_count {
-        let string code ← when row.arg_count ≡ 0 then CODE_METHOD_NO_ARGS else CODE_WRONG_NUM_ARGS
-        emit_error(mut ctx, code, span, "wrong argument count for intrinsic method")
+        let string fallback ← when row.arg_count ≡ 0 then CODE_METHOD_NO_ARGS else CODE_WRONG_NUM_ARGS
+        emit_error(mut ctx, catalog_arity_code(row.value_arity_issue, fallback), span, "wrong argument count for intrinsic method")
         return failed_selection(mut types, origin, row.canonical_name)
     }
 
@@ -1675,13 +1842,7 @@ fn check_intrinsic_row(mut table.TypeTable types, proj.ProjectionContext proj_ct
     }
 
     let ids.TypeId result_ty ← resolve_intrinsic_return_type(mut types, proj_ctx, ctx, receiver_ty, row, explicit_args)
-    mut list<unsigned> positions ← []
-
-    for exclusive args.length() let i {
-        positions.append(i)
-    }
-
-    return SelectedDefinition { origin ← origin, display_name ← row.canonical_name, sig ← null, intrinsic_row ← row, result_ty ← result_ty, error_ty ← err_ty, bound_args ← [], bound_policies ← empty, bound_arg_positions ← positions, filled_default_slots ← [], ok ← all_ok }
+    return SelectedDefinition { origin ← origin, display_name ← row.canonical_name, sig ← null, intrinsic_row ← row, result_ty ← result_ty, error_ty ← err_ty, bound_args ← explicit_args_to_applied(explicit_args), bound_policies ← empty, bound_arg_positions ← arg_positions(args.length()), filled_default_slots ← [], ok ← all_ok }
 }
 
 fn struct_def_from_type(table.TypeTable types, proj.ProjectionContext proj_ctx, CallContext ctx, ids.TypeId ty) → ids.DefId ∪ none {
@@ -1768,10 +1929,27 @@ fn resolve_method_call(mut table.TypeTable types, mut proj.ProjectionContext pro
 fn resolve_namespace_intrinsic_call(mut table.TypeTable types, mut CallContext ctx, string namespace_name, string method_spelling, list<ExplicitGenericArg> explicit_args, list<CallArgInput> args, span_mod.Span span) → SelectedDefinition {
     let string canonical ← canonicalize_method_spelling(ctx, method_spelling)
     let CalleeOrigin origin ← variant OriginNamespaceIntrinsic { namespace_name ← namespace_name, canonical_name ← canonical }
-    let intr.NamespaceIntrinsic ∪ none row ← intr.lookup_namespace_method(ctx.intrinsics, namespace_name, canonical, args.length())
+    let intr.NamespaceIntrinsic ∪ none exact ← intr.lookup_namespace_method(ctx.intrinsics, namespace_name, canonical, args.length())
+    let intr.NamespaceIntrinsic ∪ none row ← when exact ⊭ none then exact else intr.lookup_namespace_method_by_name(ctx.intrinsics, namespace_name, canonical)
 
     if row ⊨ none {
         emit_error_with_args(mut ctx, CODE_NAMESPACE_MISSING_EXPORT, span, "unknown namespace intrinsic", [diag.arg_new("name", "§.§"(namespace_name, canonical))])
+        return failed_selection(mut types, origin, canonical)
+    }
+
+    if intr.lifecycle_is_retired(row.lifecycle) {
+        let string code ← intr.lifecycle_diagnostic_code(row.lifecycle) coalesce CODE_NAMESPACE_MISSING_EXPORT
+        emit_error(mut ctx, code, span, "namespace intrinsic is retired")
+        return failed_selection(mut types, origin, canonical)
+    }
+
+    if ¬ check_catalog_generic_arity(mut ctx, row.generics, row.missing_generic_issue, row.excess_generic_issue, explicit_args, span) {
+        return failed_selection(mut types, origin, canonical)
+    }
+
+    if args.length() ≢ row.arg_count {
+        let string fallback ← when row.arg_count ≡ 0 then CODE_METHOD_NO_ARGS else CODE_WRONG_NUM_ARGS
+        emit_error(mut ctx, catalog_arity_code(row.value_arity_issue, fallback), span, "wrong argument count for namespace intrinsic")
         return failed_selection(mut types, origin, canonical)
     }
 
@@ -1786,7 +1964,7 @@ fn resolve_namespace_intrinsic_call(mut table.TypeTable types, mut CallContext c
         }
     }
 
-    return SelectedDefinition { origin ← origin, display_name ← canonical, sig ← null, intrinsic_row ← null, result_ty ← result_ty, error_ty ← null, bound_args ← [], bound_policies ← empty, bound_arg_positions ← [], filled_default_slots ← [], ok ← true }
+    return SelectedDefinition { origin ← origin, display_name ← canonical, sig ← null, intrinsic_row ← null, result_ty ← result_ty, error_ty ← null, bound_args ← explicit_args_to_applied(explicit_args), bound_policies ← empty, bound_arg_positions ← arg_positions(args.length()), filled_default_slots ← [], ok ← true }
 }
 
 +++ faber test
@@ -2047,5 +2225,119 @@ describe "Methods, imported functions, projection fields, and intrinsics" {
         let SelectedDefinition retired_sel ← resolve_method_call(mut types, mut proj_ctx, mut ctx, tensor_f32, ids.symbol_id_new(u, 3), "softmax_causal", [], [], ErrUnhandled, make_span())
         assert ¬ retired_sel.ok
         assert "E1257" ∈ call_error_codes(ctx)
+    }
+
+    test "validates intrinsic generic arity and slug diagnostic codes" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        mut CallContext ctx ← call_context_new(u)
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← F32 })
+        let ids.TypeId list_f32 ← table.table_intern(mut types, variant Array { elem ← f32_ty.index })
+        let ids.TypeId int_ty ← table.table_primitive(types, Int)
+        let ids.IndexId shape_idx ← table.table_intern_index(mut types, variant Unspecified)
+        let ids.TypeId tensor_f32 ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape_idx.index })
+
+        let SelectedDefinition missing_sz ← resolve_method_call(mut types, mut proj_ctx, mut ctx, list_f32, ids.symbol_id_new(u, 10), "sectio", [], [make_arg(int_ty, ArgNone)], ErrCatchHandler, make_span())
+        assert ¬ missing_sz.ok
+        assert "E1255" ∈ call_error_codes(ctx)
+
+        call_clear_diagnostics(mut ctx)
+        let SelectedDefinition excess_sm ← resolve_method_call(mut types, mut proj_ctx, mut ctx, tensor_f32, ids.symbol_id_new(u, 11), "softmax", [variant ExplicitPolicy { word ← "full" }, variant ExplicitPolicy { word ← "causal" }], [], ErrUnhandled, make_span())
+        assert ¬ excess_sm.ok
+        assert "E1324" ∈ call_error_codes(ctx)
+    }
+
+    test "resolves RetIntFromFloat, RetNumericSum, RetOptionReceiver, and RetFloatFromElement" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        mut CallContext ctx ← call_context_new(u)
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← F32 })
+        let ids.TypeId f64_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← F64 })
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← I32 })
+        let ids.TypeId int_ty ← table.table_primitive(types, Int)
+        let ids.TypeId list_f32 ← table.table_intern(mut types, variant Array { elem ← f32_ty.index })
+        let ids.IndexId shape_idx ← table.table_intern_index(mut types, variant Unspecified)
+        let ids.TypeId mat_f32 ← table.table_intern(mut types, variant Matrix { elem ← f32_ty.index, shape_idx ← shape_idx.index })
+        let ids.TypeId opt_mat ← table.table_intern(mut types, variant Option { inner ← mat_f32.index })
+        let ids.TypeId tensor_f32 ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape_idx.index })
+        let ids.TypeId tensor_i32 ← table.table_intern(mut types, variant Tensor { elem ← i32_ty.index, shape_idx ← shape_idx.index })
+
+        let SelectedDefinition fl ← resolve_method_call(mut types, mut proj_ctx, mut ctx, f32_ty, ids.symbol_id_new(u, 20), "floor", [], [], ErrUnhandled, make_span())
+        assert fl.ok
+        assert ids.type_id_equal(fl.result_ty, int_ty)
+
+        let SelectedDefinition tfl ← resolve_method_call(mut types, mut proj_ctx, mut ctx, tensor_f32, ids.symbol_id_new(u, 21), "floor", [], [], ErrUnhandled, make_span())
+        assert tfl.ok
+        assert ids.type_id_equal(tfl.result_ty, tensor_f32)
+
+        let SelectedDefinition sm ← resolve_method_call(mut types, mut proj_ctx, mut ctx, list_f32, ids.symbol_id_new(u, 22), "summa", [], [], ErrUnhandled, make_span())
+        assert sm.ok
+        assert ids.type_id_equal(sm.result_ty, f32_ty)
+
+        let SelectedDefinition inv ← resolve_method_call(mut types, mut proj_ctx, mut ctx, mat_f32, ids.symbol_id_new(u, 23), "inversa", [], [], ErrUnhandled, make_span())
+        assert inv.ok
+        assert ids.type_id_equal(inv.result_ty, opt_mat)
+
+        let SelectedDefinition mn_f32 ← resolve_method_call(mut types, mut proj_ctx, mut ctx, tensor_f32, ids.symbol_id_new(u, 24), "mean", [], [], ErrUnhandled, make_span())
+        assert mn_f32.ok
+        assert ids.type_id_equal(mn_f32.result_ty, f32_ty)
+
+        let SelectedDefinition mn_i32 ← resolve_method_call(mut types, mut proj_ctx, mut ctx, tensor_i32, ids.symbol_id_new(u, 25), "mean", [], [], ErrUnhandled, make_span())
+        assert mn_i32.ok
+        assert ids.type_id_equal(mn_i32.result_ty, f64_ty)
+    }
+
+    test "preserves ordered ExplicitPolicyHole slots and rejects later conflict with E1719" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        mut CallContext ctx ← call_context_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(types, Int)
+        let ids.DefId fn_id ← ids.def_id_new(u, 4400)
+        let GenericParamDecl p_a ← GenericParamDecl { name ← "A", kind ← ParamPolicy, default_value ← variant GDefaultNone, policy_domain ← ["ascendens", "descendens"] }
+        let GenericParamDecl p_b ← GenericParamDecl { name ← "B", kind ← ParamPolicy, default_value ← variant GDefaultNone, policy_domain ← ["full", "causal"] }
+        call_register_function(mut ctx, empty_func_sig(fn_id, "policy_pair", [p_a, p_b], [], int_ty, null))
+
+        let u32 hole ← fresh_policy_hole(mut ctx)
+        let SelectedDefinition sel ← resolve_function_call(mut types, proj_ctx, mut ctx, fn_id, [variant ExplicitPolicyHole { hole_id ← hole }, variant ExplicitPolicy { word ← "causal" }], [], ErrUnhandled, make_span())
+        assert sel.ok
+        assert sel.bound_args.length() ≡ 2
+        assert (sel.bound_policies.get("B") coalesce "") ≡ "causal"
+        let list<PendingPolicyHole> pending ← call_pending_policy_holes(ctx)
+        assert pending.length() ≡ 1
+        assert pending[0].param_name ≡ "A"
+        assert pending[0].hole_id ≡ hole
+        assert bind_policy_hole(mut ctx, hole, "ascendens", make_span())
+        assert ¬ bind_policy_hole(mut ctx, hole, "descendens", make_span())
+        assert "E1719" ∈ call_error_codes(ctx)
+    }
+
+    test "validates namespace intrinsic generic arity and populates bound positions" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut CallContext ctx ← call_context_new(u)
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← F32 })
+        let ids.IndexId shape_idx ← table.table_intern_index(mut types, variant Unspecified)
+        let ids.TypeId tensor_f32 ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape_idx.index })
+        let ids.TypeId int_ty ← table.table_primitive(types, Int)
+
+        let SelectedDefinition creata_missing ← resolve_namespace_intrinsic_call(mut types, mut ctx, "tensor", "creata", [], [make_arg(int_ty, ArgNone)], make_span())
+        assert ¬ creata_missing.ok
+        assert "E1269" ∈ call_error_codes(ctx)
+
+        call_clear_diagnostics(mut ctx)
+        let SelectedDefinition sermo_excess ← resolve_namespace_intrinsic_call(mut types, mut ctx, "sermo", "meus", [variant ExplicitType { ty ← int_ty }, variant ExplicitType { ty ← f32_ty }], [], make_span())
+        assert ¬ sermo_excess.ok
+        assert "E1249" ∈ call_error_codes(ctx)
+
+        call_clear_diagnostics(mut ctx)
+        let SelectedDefinition creata_ok ← resolve_namespace_intrinsic_call(mut types, mut ctx, "tensor", "creata", [variant ExplicitType { ty ← tensor_f32 }], [make_arg(int_ty, ArgNone)], make_span())
+        assert creata_ok.ok
+        assert ids.type_id_equal(creata_ok.result_ty, tensor_f32)
+        assert creata_ok.bound_args.length() ≡ 1
+        assert creata_ok.bound_arg_positions.length() ≡ 1
+        assert creata_ok.bound_arg_positions[0] ≡ 0
     }
 }
