@@ -804,6 +804,46 @@ fn table_get_index(TypeTable t, ids.IndexId id) → IndexExpr ⇥ TypeTableError
 }
 
 @ public
+fn table_intern_index_literal(mut TypeTable t, u64 value) → ids.IndexId {
+    return table_intern_index(mut t, variant Literal { value ← value })
+}
+
+@ public
+fn table_intern_index_affine(mut TypeTable t, u32 base, signed offset) → ids.IndexId {
+    return table_intern_index(mut t, variant Affine { base ← base, offset ← offset })
+}
+
+@ public
+fn table_index_literal(TypeTable t, ids.IndexId id) → u64 ∪ none {
+    let IndexExpr expr ← table_get_index(t, id) ⊥ variant Unspecified
+
+    match expr {
+        case Literal let value then return value
+        default then return null
+    }
+}
+
+@ public
+fn table_index_affine_base(TypeTable t, ids.IndexId id) → u32 ∪ none {
+    let IndexExpr expr ← table_get_index(t, id) ⊥ variant Unspecified
+
+    match expr {
+        case Affine let base, ? then return base
+        default then return null
+    }
+}
+
+@ public
+fn table_index_affine_offset(TypeTable t, ids.IndexId id) → signed ∪ none {
+    let IndexExpr expr ← table_get_index(t, id) ⊥ variant Unspecified
+
+    match expr {
+        case Affine let ?, offset then return offset
+        default then return null
+    }
+}
+
+@ public
 fn table_find_interned(TypeTable t, TypeForm form) → ids.TypeId ∪ none {
     let string key ← structural_key(form)
     let u32 ∪ none existing ← t.intern_map.get(key)
