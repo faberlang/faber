@@ -166,19 +166,27 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if ((!self.format_style.is_preserve() && !self.is_lane_protected(value.id))
-            || self
-                .presentation
-                .expr_surface
-                .has_flag(value.id, ExprWitnessFlags::FIELD_CONVERSION_ASSIGN))
-            && let HirExpressionKind::Conversion {
-                implicit: None,
-                source,
-                params,
-                recovery,
-                ..
-            } = &value.kind
+        let authored_conversion_assign = self
+            .presentation
+            .expr_surface
+            .has_flag(value.id, ExprWitnessFlags::FIELD_CONVERSION_ASSIGN);
+        if let HirExpressionKind::Conversion {
+            implicit: None,
+            source,
+            params,
+            recovery,
+            route,
+            ..
+        } = &value.kind
             && !self.is_direct_return_route_conversion(value.id, source, params)
+            && (authored_conversion_assign
+                || (!self.format_style.is_preserve()
+                    && self.can_collapse_conversion_assign(
+                        value.id,
+                        source,
+                        params,
+                        route.as_ref(),
+                    )))
         {
             writer.write(" ↤ ");
             self.write_conversion_assign_source(
