@@ -1,0 +1,198 @@
++++ toml
+locale = "la"
+origin = "faberlang/faber#5233"
+
++++ faber
+importa ex "norma:console"
+
+genus Ordo64 {
+    varia signatus id
+    varia f64 pretium
+}
+
+genus Ordo32 {
+    varia signatus id
+    varia f32 pretium
+}
+
+genus OptOrdo64 {
+    varia signatus id
+    varia f64 ∪ nihil pretium
+}
+
+genus OptOrdo32 {
+    varia signatus id
+    varia f32 ∪ nihil pretium
+}
+
+functio indices64(lista<Ordo64> ordines) → textus {
+    varia textus out ← ""
+
+    itera ex ordines sit r {
+        si out ≡ "" {
+            out ← "§"(r.id)
+        }
+        secus {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    redde out
+}
+
+functio indices32(lista<Ordo32> ordines) → textus {
+    varia textus out ← ""
+
+    itera ex ordines sit r {
+        si out ≡ "" {
+            out ← "§"(r.id)
+        }
+        secus {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    redde out
+}
+
+functio opt_indices64(lista<OptOrdo64> ordines) → textus {
+    varia textus out ← ""
+
+    itera ex ordines sit r {
+        si out ≡ "" {
+            out ← "§"(r.id)
+        }
+        secus {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    redde out
+}
+
+functio opt_indices32(lista<OptOrdo32> ordines) → textus {
+    varia textus out ← ""
+
+    itera ex ordines sit r {
+        si out ≡ "" {
+            out ← "§"(r.id)
+        }
+        secus {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    redde out
+}
+
+incipit {
+    sit f64 pnan64 ← 0.0 / 0.0
+    sit f64 nnan64 ← -pnan64
+    sit f64 pinf64 ← 1.0 / 0.0
+    sit f64 ninf64 ← -1.0 / 0.0
+    sit f64 pzero64 ← 0.0
+    sit f64 nzero64 ← -0.0
+
+    sit lista<Ordo64> ordines64 ← [Ordo64 { id = 1, pretium = pnan64 }, Ordo64 { id = 2, pretium = 20.0 }, Ordo64 { id = 3, pretium = pzero64 }, Ordo64 { id = 4, pretium = nnan64 }, Ordo64 { id = 5, pretium = nzero64 }, Ordo64 { id = 6, pretium = pinf64 }, Ordo64 { id = 7, pretium = ninf64 }, Ordo64 { id = 8, pretium = -10.0 }]
+    sit lista<Ordo64> tri64_asc ← ordinata ex ordines64 secundum [pretium ▲]
+    sit lista<Ordo64> sel64_asc ← ordinata via ascendens ex ordines64 sit r {
+        redde r.pretium
+    }
+    sit lista<Ordo64> tri64_desc ← ordinata ex ordines64 secundum [pretium ▼]
+    sit lista<Ordo64> sel64_desc ← ordinata via descendens ex ordines64 sit r {
+        redde r.pretium
+    }
+    console.out ⇇ "f64-asc: §\n"(indices64(tri64_asc))
+    console.out ⇇ "f64-asc-match: §\n"(indices64(tri64_asc) ≡ indices64(sel64_asc))
+    console.out ⇇ "f64-desc: §\n"(indices64(tri64_desc))
+    console.out ⇇ "f64-desc-match: §\n"(indices64(tri64_desc) ≡ indices64(sel64_desc))
+
+    sit f32 pnan32 ← 0.0 / 0.0
+    sit f32 nnan32 ← -pnan32
+    sit f32 pinf32 ← 1.0 / 0.0
+    sit f32 ninf32 ← -1.0 / 0.0
+    sit f32 pzero32 ← 0.0
+    sit f32 nzero32 ← -0.0
+
+    sit lista<Ordo32> ordines32 ← [Ordo32 { id = 1, pretium = pnan32 }, Ordo32 { id = 2, pretium = 20.0 }, Ordo32 { id = 3, pretium = pzero32 }, Ordo32 { id = 4, pretium = nnan32 }, Ordo32 { id = 5, pretium = nzero32 }, Ordo32 { id = 6, pretium = pinf32 }, Ordo32 { id = 7, pretium = ninf32 }, Ordo32 { id = 8, pretium = -10.0 }]
+    sit lista<Ordo32> tri32_asc ← ordinata ex ordines32 secundum [pretium ▲]
+    sit lista<Ordo32> sel32_asc ← ordinata via ascendens ex ordines32 sit r {
+        redde r.pretium
+    }
+    sit lista<Ordo32> tri32_desc ← ordinata ex ordines32 secundum [pretium ▼]
+    sit lista<Ordo32> sel32_desc ← ordinata via descendens ex ordines32 sit r {
+        redde r.pretium
+    }
+    console.out ⇇ "f32-asc: §\n"(indices32(tri32_asc))
+    console.out ⇇ "f32-asc-match: §\n"(indices32(tri32_asc) ≡ indices32(sel32_asc))
+    console.out ⇇ "f32-desc: §\n"(indices32(tri32_desc))
+    console.out ⇇ "f32-desc-match: §\n"(indices32(tri32_desc) ≡ indices32(sel32_desc))
+
+    sit lista<OptOrdo64> opt64 ← [OptOrdo64 { id = 1, pretium = pnan64 }, OptOrdo64 { id = 2, pretium = pzero64 }, OptOrdo64 { id = 3, pretium = nulla }, OptOrdo64 { id = 4, pretium = nzero64 }, OptOrdo64 { id = 5, pretium = pzero64 }, OptOrdo64 { id = 6, pretium = nnan64 }, OptOrdo64 { id = 7, pretium = 1.5 }, OptOrdo64 { id = 8, pretium = nzero64 }, OptOrdo64 { id = 9, pretium = nulla }, OptOrdo64 { id = 10, pretium = pnan64 }, OptOrdo64 { id = 11, pretium = nnan64 }]
+    sit lista<OptOrdo64> opt64_asc_last ← ordinata ex opt64 secundum [pretium ▲, id ▲]
+    sit lista<OptOrdo64> opt64_desc_last ← ordinata ex opt64 secundum [pretium ▼, id ▲]
+    sit lista<OptOrdo64> opt64_asc_first ← ordinata ex opt64 secundum [pretium △, id ▲]
+    sit lista<OptOrdo64> opt64_desc_first ← ordinata ex opt64 secundum [pretium ▽, id ▲]
+    sit lista<OptOrdo64> opt64_page_asc_last ← ordinata ex opt64 secundum [pretium ▲, id ▲] ab 0 ‥ 4
+    sit lista<OptOrdo64> opt64_page_asc_first ← ordinata ex opt64 secundum [pretium △, id ▲] ante 4
+    sit lista<OptOrdo64> opt64_page_desc_last ← ordinata ex opt64 secundum [pretium ▼, id ▲] ab 0 ‥ 4
+    sit lista<OptOrdo64> opt64_page_desc_first ← ordinata ex opt64 secundum [pretium ▽, id ▲] ante 4
+
+    console.out ⇇ "opt64-len: § § § §\n"(opt64_asc_last.longitudo(), opt64_desc_last.longitudo(), opt64_asc_first.longitudo(), opt64_desc_first.longitudo())
+    console.out ⇇ "opt64-asc-last: §\n"(opt_indices64(opt64_asc_last))
+    console.out ⇇ "opt64-desc-last: §\n"(opt_indices64(opt64_desc_last))
+    console.out ⇇ "opt64-asc-first: §\n"(opt_indices64(opt64_asc_first))
+    console.out ⇇ "opt64-desc-first: §\n"(opt_indices64(opt64_desc_first))
+    console.out ⇇ "opt64-page-asc-last: §\n"(opt_indices64(opt64_page_asc_last))
+    console.out ⇇ "opt64-page-asc-first: §\n"(opt_indices64(opt64_page_asc_first))
+    console.out ⇇ "opt64-page-desc-last: §\n"(opt_indices64(opt64_page_desc_last))
+    console.out ⇇ "opt64-page-desc-first: §\n"(opt_indices64(opt64_page_desc_first))
+
+    sit lista<OptOrdo32> opt32 ← [OptOrdo32 { id = 1, pretium = pnan32 }, OptOrdo32 { id = 2, pretium = pzero32 }, OptOrdo32 { id = 3, pretium = nulla }, OptOrdo32 { id = 4, pretium = nzero32 }, OptOrdo32 { id = 5, pretium = nnan32 }, OptOrdo32 { id = 6, pretium = nulla }, OptOrdo32 { id = 7, pretium = nnan32 }, OptOrdo32 { id = 8, pretium = pzero32 }]
+    sit lista<OptOrdo32> opt32_asc_last ← ordinata ex opt32 secundum [pretium ▲, id ▲]
+    sit lista<OptOrdo32> opt32_desc_last ← ordinata ex opt32 secundum [pretium ▼, id ▲]
+    sit lista<OptOrdo32> opt32_asc_first ← ordinata ex opt32 secundum [pretium △, id ▲]
+    sit lista<OptOrdo32> opt32_desc_first ← ordinata ex opt32 secundum [pretium ▽, id ▲]
+    sit lista<OptOrdo32> opt32_page_asc_last ← ordinata ex opt32 secundum [pretium ▲, id ▲] ab 0 ‥ 4
+    sit lista<OptOrdo32> opt32_page_desc_last ← ordinata ex opt32 secundum [pretium ▼, id ▲] ante 4
+    sit lista<OptOrdo32> opt32_page_asc_first ← ordinata ex opt32 secundum [pretium △, id ▲] ante 4
+    sit lista<OptOrdo32> opt32_page_desc_first ← ordinata ex opt32 secundum [pretium ▽, id ▲] ab 0 ‥ 4
+
+    console.out ⇇ "opt32-len: § § § §\n"(opt32_asc_last.longitudo(), opt32_desc_last.longitudo(), opt32_asc_first.longitudo(), opt32_desc_first.longitudo())
+    console.out ⇇ "opt32-asc-last: §\n"(opt_indices32(opt32_asc_last))
+    console.out ⇇ "opt32-desc-last: §\n"(opt_indices32(opt32_desc_last))
+    console.out ⇇ "opt32-asc-first: §\n"(opt_indices32(opt32_asc_first))
+    console.out ⇇ "opt32-desc-first: §\n"(opt_indices32(opt32_desc_first))
+    console.out ⇇ "opt32-page-asc-last: §\n"(opt_indices32(opt32_page_asc_last))
+    console.out ⇇ "opt32-page-desc-last: §\n"(opt_indices32(opt32_page_desc_last))
+    console.out ⇇ "opt32-page-asc-first: §\n"(opt_indices32(opt32_page_asc_first))
+    console.out ⇇ "opt32-page-desc-first: §\n"(opt_indices32(opt32_page_desc_first))
+}
+
++++ text stdout
+f64-asc: 4 7 8 5 3 2 6 1
+f64-asc-match: verum
+f64-desc: 1 6 2 3 5 8 7 4
+f64-desc-match: verum
+f32-asc: 4 7 8 5 3 2 6 1
+f32-asc-match: verum
+f32-desc: 1 6 2 3 5 8 7 4
+f32-desc-match: verum
+opt64-len: 11 11 11 11
+opt64-asc-last: 6 11 4 8 2 5 7 1 10 3 9
+opt64-desc-last: 1 10 7 2 5 4 8 6 11 3 9
+opt64-asc-first: 3 9 6 11 4 8 2 5 7 1 10
+opt64-desc-first: 3 9 1 10 7 2 5 4 8 6 11
+opt64-page-asc-last: 6 11 4 8
+opt64-page-asc-first: 3 9 6 11
+opt64-page-desc-last: 1 10 7 2
+opt64-page-desc-first: 3 9 1 10
+opt32-len: 8 8 8 8
+opt32-asc-last: 5 7 4 2 8 1 3 6
+opt32-desc-last: 1 2 8 4 5 7 3 6
+opt32-asc-first: 3 6 5 7 4 2 8 1
+opt32-desc-first: 3 6 1 2 8 4 5 7
+opt32-page-asc-last: 5 7 4 2
+opt32-page-desc-last: 1 2 8 4
+opt32-page-asc-first: 3 6 5 7
+opt32-page-desc-first: 3 6 1 2

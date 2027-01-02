@@ -1,0 +1,204 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5233"
+
++++ faber
+import from "norma:console"
+
+class Row64 {
+    mut signed id
+    mut f64 price
+}
+
+class Row32 {
+    mut signed id
+    mut f32 price
+}
+
+class OptRow64 {
+    mut signed id
+    mut f64 ∪ none price
+}
+
+class OptRow32 {
+    mut signed id
+    mut f32 ∪ none price
+}
+
+fn ids64(list<Row64> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn ids32(list<Row32> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn opt_ids64(list<OptRow64> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn opt_ids32(list<OptRow32> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+main {
+    let f64 pnan64 ← 0.0 / 0.0
+    let f64 nnan64 ← -pnan64
+    let f64 pinf64 ← 1.0 / 0.0
+    let f64 ninf64 ← -1.0 / 0.0
+    let f64 pzero64 ← 0.0
+    let f64 nzero64 ← -0.0
+
+    let list<Row64> rows64 ← [Row64 { id = 1, price = pnan64 }, Row64 { id = 2, price = 20.0 }, Row64 { id = 3, price = pzero64 }, Row64 { id = 4, price = nnan64 }, Row64 { id = 5, price = nzero64 }, Row64 { id = 6, price = pinf64 }, Row64 { id = 7, price = ninf64 }, Row64 { id = 8, price = -10.0 }]
+    let list<Row64> tri64_asc ← sort from rows64 by [price ▲]
+    let list<Row64> sel64_asc ← sort via asc from rows64 let r {
+        return r.price
+    }
+    let list<Row64> tri64_desc ← sort from rows64 by [price ▼]
+    let list<Row64> sel64_desc ← sort via desc from rows64 let r {
+        return r.price
+    }
+    console.out ⇇ "f64-asc: §\n"(ids64(tri64_asc))
+    console.out ⇇ "f64-asc-match: §\n"(ids64(tri64_asc) ≡ ids64(sel64_asc))
+    console.out ⇇ "f64-desc: §\n"(ids64(tri64_desc))
+    console.out ⇇ "f64-desc-match: §\n"(ids64(tri64_desc) ≡ ids64(sel64_desc))
+    console.out ⇇ "f64-orig: §\n"(ids64(rows64))
+
+    let f32 pnan32 ← 0.0 / 0.0
+    let f32 nnan32 ← -pnan32
+    let f32 pinf32 ← 1.0 / 0.0
+    let f32 ninf32 ← -1.0 / 0.0
+    let f32 pzero32 ← 0.0
+    let f32 nzero32 ← -0.0
+
+    let list<Row32> rows32 ← [Row32 { id = 1, price = pnan32 }, Row32 { id = 2, price = 20.0 }, Row32 { id = 3, price = pzero32 }, Row32 { id = 4, price = nnan32 }, Row32 { id = 5, price = nzero32 }, Row32 { id = 6, price = pinf32 }, Row32 { id = 7, price = ninf32 }, Row32 { id = 8, price = -10.0 }]
+    let list<Row32> tri32_asc ← sort from rows32 by [price ▲]
+    let list<Row32> sel32_asc ← sort via asc from rows32 let r {
+        return r.price
+    }
+    let list<Row32> tri32_desc ← sort from rows32 by [price ▼]
+    let list<Row32> sel32_desc ← sort via desc from rows32 let r {
+        return r.price
+    }
+    console.out ⇇ "f32-asc: §\n"(ids32(tri32_asc))
+    console.out ⇇ "f32-asc-match: §\n"(ids32(tri32_asc) ≡ ids32(sel32_asc))
+    console.out ⇇ "f32-desc: §\n"(ids32(tri32_desc))
+    console.out ⇇ "f32-desc-match: §\n"(ids32(tri32_desc) ≡ ids32(sel32_desc))
+    console.out ⇇ "f32-orig: §\n"(ids32(rows32))
+
+    let list<OptRow64> opt64 ← [OptRow64 { id = 1, price = pnan64 }, OptRow64 { id = 2, price = pzero64 }, OptRow64 { id = 3, price = null }, OptRow64 { id = 4, price = nzero64 }, OptRow64 { id = 5, price = pzero64 }, OptRow64 { id = 6, price = nnan64 }, OptRow64 { id = 7, price = 1.5 }, OptRow64 { id = 8, price = nzero64 }, OptRow64 { id = 9, price = null }, OptRow64 { id = 10, price = pnan64 }, OptRow64 { id = 11, price = nnan64 }]
+    let list<OptRow64> opt64_asc_last ← sort from opt64 by [price ▲, id ▲]
+    let list<OptRow64> opt64_desc_last ← sort from opt64 by [price ▼, id ▲]
+    let list<OptRow64> opt64_asc_first ← sort from opt64 by [price △, id ▲]
+    let list<OptRow64> opt64_desc_first ← sort from opt64 by [price ▽, id ▲]
+    let list<OptRow64> opt64_page_asc_last ← sort from opt64 by [price ▲, id ▲] range 0 ‥ 4
+    let list<OptRow64> opt64_page_asc_first ← sort from opt64 by [price △, id ▲] exclusive 4
+    let list<OptRow64> opt64_page_desc_last ← sort from opt64 by [price ▼, id ▲] range 0 ‥ 4
+    let list<OptRow64> opt64_page_desc_first ← sort from opt64 by [price ▽, id ▲] exclusive 4
+
+    console.out ⇇ "opt64-len: § § § §\n"(opt64_asc_last.length(), opt64_desc_last.length(), opt64_asc_first.length(), opt64_desc_first.length())
+    console.out ⇇ "opt64-asc-last: §\n"(opt_ids64(opt64_asc_last))
+    console.out ⇇ "opt64-desc-last: §\n"(opt_ids64(opt64_desc_last))
+    console.out ⇇ "opt64-asc-first: §\n"(opt_ids64(opt64_asc_first))
+    console.out ⇇ "opt64-desc-first: §\n"(opt_ids64(opt64_desc_first))
+    console.out ⇇ "opt64-page-asc-last: §\n"(opt_ids64(opt64_page_asc_last))
+    console.out ⇇ "opt64-page-asc-first: §\n"(opt_ids64(opt64_page_asc_first))
+    console.out ⇇ "opt64-page-desc-last: §\n"(opt_ids64(opt64_page_desc_last))
+    console.out ⇇ "opt64-page-desc-first: §\n"(opt_ids64(opt64_page_desc_first))
+    console.out ⇇ "opt64-orig: §\n"(opt_ids64(opt64))
+
+    let list<OptRow32> opt32 ← [OptRow32 { id = 1, price = pnan32 }, OptRow32 { id = 2, price = pzero32 }, OptRow32 { id = 3, price = null }, OptRow32 { id = 4, price = nzero32 }, OptRow32 { id = 5, price = nnan32 }, OptRow32 { id = 6, price = null }, OptRow32 { id = 7, price = nnan32 }, OptRow32 { id = 8, price = pzero32 }]
+    let list<OptRow32> opt32_asc_last ← sort from opt32 by [price ▲, id ▲]
+    let list<OptRow32> opt32_desc_last ← sort from opt32 by [price ▼, id ▲]
+    let list<OptRow32> opt32_asc_first ← sort from opt32 by [price △, id ▲]
+    let list<OptRow32> opt32_desc_first ← sort from opt32 by [price ▽, id ▲]
+    let list<OptRow32> opt32_page_asc_last ← sort from opt32 by [price ▲, id ▲] range 0 ‥ 4
+    let list<OptRow32> opt32_page_desc_last ← sort from opt32 by [price ▼, id ▲] exclusive 4
+    let list<OptRow32> opt32_page_asc_first ← sort from opt32 by [price △, id ▲] exclusive 4
+    let list<OptRow32> opt32_page_desc_first ← sort from opt32 by [price ▽, id ▲] range 0 ‥ 4
+
+    console.out ⇇ "opt32-len: § § § §\n"(opt32_asc_last.length(), opt32_desc_last.length(), opt32_asc_first.length(), opt32_desc_first.length())
+    console.out ⇇ "opt32-asc-last: §\n"(opt_ids32(opt32_asc_last))
+    console.out ⇇ "opt32-desc-last: §\n"(opt_ids32(opt32_desc_last))
+    console.out ⇇ "opt32-asc-first: §\n"(opt_ids32(opt32_asc_first))
+    console.out ⇇ "opt32-desc-first: §\n"(opt_ids32(opt32_desc_first))
+    console.out ⇇ "opt32-page-asc-last: §\n"(opt_ids32(opt32_page_asc_last))
+    console.out ⇇ "opt32-page-desc-last: §\n"(opt_ids32(opt32_page_desc_last))
+    console.out ⇇ "opt32-page-asc-first: §\n"(opt_ids32(opt32_page_asc_first))
+    console.out ⇇ "opt32-page-desc-first: §\n"(opt_ids32(opt32_page_desc_first))
+}
+
++++ text stdout
+f64-asc: 4 7 8 5 3 2 6 1
+f64-asc-match: true
+f64-desc: 1 6 2 3 5 8 7 4
+f64-desc-match: true
+f64-orig: 1 2 3 4 5 6 7 8
+f32-asc: 4 7 8 5 3 2 6 1
+f32-asc-match: true
+f32-desc: 1 6 2 3 5 8 7 4
+f32-desc-match: true
+f32-orig: 1 2 3 4 5 6 7 8
+opt64-len: 11 11 11 11
+opt64-asc-last: 6 11 4 8 2 5 7 1 10 3 9
+opt64-desc-last: 1 10 7 2 5 4 8 6 11 3 9
+opt64-asc-first: 3 9 6 11 4 8 2 5 7 1 10
+opt64-desc-first: 3 9 1 10 7 2 5 4 8 6 11
+opt64-page-asc-last: 6 11 4 8
+opt64-page-asc-first: 3 9 6 11
+opt64-page-desc-last: 1 10 7 2
+opt64-page-desc-first: 3 9 1 10
+opt64-orig: 1 2 3 4 5 6 7 8 9 10 11
+opt32-len: 8 8 8 8
+opt32-asc-last: 5 7 4 2 8 1 3 6
+opt32-desc-last: 1 2 8 4 5 7 3 6
+opt32-asc-first: 3 6 5 7 4 2 8 1
+opt32-desc-first: 3 6 1 2 8 4 5 7
+opt32-page-asc-last: 5 7 4 2
+opt32-page-desc-last: 1 2 8 4
+opt32-page-asc-first: 3 6 5 7
+opt32-page-desc-first: 3 6 1 2
