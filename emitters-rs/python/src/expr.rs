@@ -115,6 +115,7 @@ fn write_value(
         | HirExpressionKind::CarriedReduce { .. }
         | HirExpressionKind::Scan { .. }
         | HirExpressionKind::Sort { .. }
+        | HirExpressionKind::SortKeys { .. }
         | HirExpressionKind::ForLockstep { .. }
         | HirExpressionKind::ForFields { .. }
         | HirExpressionKind::MapFields { .. }
@@ -2276,6 +2277,12 @@ fn write_remaining_value(
         }
         HirExpressionKind::Sort { .. } => {
             crate::sort::generate_sort_expr(codegen, expr, writer)?;
+        }
+        HirExpressionKind::SortKeys { .. } => {
+            return Err(not_yet(
+                "triangle_sort_keys_not_lowered",
+                "triangle sort keys and trailing observation ranges",
+            ));
         }
         HirExpressionKind::ShapedConversion(_) | HirExpressionKind::ShapedConversionAssign(_) => {
             return Err(radix_codegen_shared::shaped_conversion_target_unsupported_named("python"));

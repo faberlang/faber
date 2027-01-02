@@ -1700,6 +1700,15 @@ pub fn generate_expr(
             writer.write(")()");
         }
         HirExpressionKind::Sort { .. } => sort::write_sort_expr(codegen, expr, writer)?,
+        HirExpressionKind::SortKeys { .. } => {
+            return Err(CodegenError {
+                message: "triangle sort keys and trailing observation ranges are not yet supported on TypeScript".into(),
+                args: vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "triangle_sort_keys_not_lowered",
+                )],
+            });
+        }
         HirExpressionKind::ShapedConversion(_) | HirExpressionKind::ShapedConversionAssign(_) => {
             return Err(radix_codegen_shared::shaped_conversion_target_unsupported_named("ts"));
         }

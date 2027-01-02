@@ -2604,6 +2604,15 @@ fn generate_expr_with_emitter_inner(
         HirExpressionKind::Sort { .. } => {
             return sort::generate_sort_expr(emitter, expr);
         }
+        HirExpressionKind::SortKeys { .. } => {
+            return Err(CodegenError {
+                message: "triangle sort keys and trailing observation ranges are not yet supported on Rust".into(),
+                args: vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "triangle_sort_keys_not_lowered",
+                )],
+            });
+        }
         HirExpressionKind::ShapedConversion(cast) => {
             return convert::generate_shaped_conversion(emitter, expr, cast);
         }
