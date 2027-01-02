@@ -1,0 +1,3163 @@
++++ toml
+locale = "en"
+
++++ faber
+# Finite domain, space member, dependent bound, family, mapping, relation, and field checking (#5034).
+# Mirrors crates/radix-types/src/{space,space_expr,space_mapping}.rs and
+# crates/radix-semantic-typecheck/src/typecheck/{space,space_family,space_dependent}.rs
+# plus convert/field.rs at 81146b3ac (incl. #5256, #5259). Symbolic domains stay symbolic.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag_mod
+import from "radix-hir:module" let hir_mod
+
+# =========================================================================
+# DIAGNOSTIC CODES (crates/radix-diagnostics/src/registry.rs)
+# =========================================================================
+
+@ public
+const string DIAG_STRUCT_FIELD_REQUIRES_VALUE = "E0542"
+
+@ public
+const string DIAG_UNKNOWN_METHOD = "E0547"
+
+@ public
+const string DIAG_TYPE_MISMATCH = "E0820"
+
+@ public
+const string DIAG_FIELD_INIT_TYPE_MISMATCH = "E0881"
+
+@ public
+const string DIAG_MEMBERSHIP_OPERAND_TYPE_MISMATCH = "E0962"
+
+@ public
+const string DIAG_POWER_EXPONENT_NEGATIVE = "E0978"
+
+@ public
+const string DIAG_SEMANTIC_ARGUMENT_TYPE_MISMATCH = "E1094"
+
+@ public
+const string DIAG_RANGE_OPERAND_MUST_BE_NUMERIC = "E1235"
+
+@ public
+const string DIAG_RANGE_STEP_MUST_BE_NUMERIC = "E1236"
+
+@ public
+const string DIAG_RANGE_STEP_NOT_POSITIVE = "E1237"
+
+@ public
+const string DIAG_STRUCT_COMPUTED_KEY_FORBIDDEN = "E1261"
+
+@ public
+const string DIAG_WRONG_NUMBER_OF_ARGUMENTS = "E1323"
+
+@ public
+const string DIAG_UNSUPPORTED_CONVERSION = "E1430"
+
+@ public
+const string DIAG_GENERIC_ARGUMENT_ARITY_MISMATCH = "E1700"
+
+@ public
+const string DIAG_GENERIC_ARGUMENT_KIND_MISMATCH = "E1701"
+
+@ public
+const string DIAG_SPACE_UNKNOWN = "E1995"
+
+@ public
+const string DIAG_SPACE_NAME_NOT_SPACE = "E1996"
+
+@ public
+const string DIAG_SPACE_DUPLICATE_AXIS = "E1997"
+
+@ public
+const string DIAG_SPACE_DUPLICATE_METHOD = "E1998"
+
+@ public
+const string DIAG_SPACE_DERIVED_CYCLE = "E1999"
+
+@ public
+const string DIAG_SPACE_REQUIRES_POINT_TYPE = "E2000"
+
+@ public
+const string DIAG_SPACE_AXIS_DUPLICATE_COORD = "E2001"
+
+@ public
+const string DIAG_SPACE_AXIS_DOMAIN_UNBOUNDED = "E2002"
+
+@ public
+const string DIAG_SPACE_AXIS_DOMAIN_RUNTIME = "E2003"
+
+@ public
+const string DIAG_SPACE_AXIS_DOMAIN_SHAPE = "E2004"
+
+@ public
+const string DIAG_SPACE_AXIS_RANGE_REQUIRES_INT = "E2005"
+
+@ public
+const string DIAG_SPACE_AXIS_ELEMENT_MISMATCH = "E2006"
+
+@ public
+const string DIAG_SPACE_SPECIALIZATION_INVALID = "E2007"
+
+@ public
+const string DIAG_SPACE_METHOD_INVALID_RET = "E2008"
+
+@ public
+const string DIAG_SPACE_METHOD_RET_MISMATCH = "E2009"
+
+@ public
+const string DIAG_SPACE_METHOD_CYCLE = "E2010"
+
+@ public
+const string DIAG_SPACE_METHOD_CALL_DISALLOWED = "E2011"
+
+@ public
+const string DIAG_SPACE_METHOD_EXTERNAL_CAPTURE = "E2012"
+
+@ public
+const string DIAG_SPACE_METHOD_MUTATION = "E2013"
+
+@ public
+const string DIAG_SPACE_METHOD_ALLOCATION = "E2014"
+
+@ public
+const string DIAG_SPACE_METHOD_CONTROL_FLOW = "E2015"
+
+@ public
+const string DIAG_SPACE_METHOD_NOT_WRITABLE = "E2016"
+
+@ public
+const string DIAG_SPACE_PRED_CALL_FORBIDDEN = "E2017"
+
+@ public
+const string DIAG_SPACE_PRED_RUNTIME_INPUT = "E2018"
+
+@ public
+const string DIAG_SPACE_PRED_MUTATION = "E2019"
+
+@ public
+const string DIAG_SPACE_PRED_NOT_BOOLEAN = "E2020"
+
+@ public
+const string DIAG_SPACE_PRED_UNSUPPORTED = "E2021"
+
+@ public
+const string DIAG_SPACE_CAPACITY_OVERFLOW = "E2022"
+
+@ public
+const string DIAG_SPACE_POINT_MISSING_COORD = "E2023"
+
+@ public
+const string DIAG_SPACE_POINT_UNKNOWN_AXIS = "E2024"
+
+@ public
+const string DIAG_SPACE_POINT_DUPLICATE_COORD = "E2025"
+
+@ public
+const string DIAG_SPACE_POINT_OUT_OF_DOMAIN = "E2026"
+
+@ public
+const string DIAG_SPACE_POINT_EXCLUDED = "E2027"
+
+@ public
+const string DIAG_SPACE_POINT_COORD_IMMUTABLE = "E2028"
+
+@ public
+const string DIAG_SPACE_LOOP_BINDER_ARITY = "E2029"
+
+@ public
+const string DIAG_SPACE_SET_INCOMPATIBLE = "E2030"
+
+@ public
+const string DIAG_SPACE_REDUCTION_BINDER_ARITY = "E2031"
+
+@ public
+const string DIAG_SPACE_MAP_ELEMENT_UNSUPPORTED = "E2036"
+
+@ public
+const string DIAG_SPACE_RELATION_NOT_PROVABLE = "E2037"
+
+@ public
+const string DIAG_SPACE_MAPPING_NOT_IMPL = "E2039"
+
+@ public
+const string DIAG_SPACE_RELATION_CHAIN = "E2045"
+
+@ public
+const string DIAG_SPACE_RELATION_NOT_IMPL = "E2046"
+
+@ public
+const string DIAG_FIELD_ELEMENT_UNSUPPORTED = "E2047"
+
+@ public
+const string DIAG_FIELD_LAYOUT_INVALID = "E2048"
+
+@ public
+const string DIAG_FIELD_DOMAIN_INVALID = "E2049"
+
+@ public
+const string DIAG_FIELD_OP_NOT_IMPL = "E2050"
+
+@ public
+const string DIAG_SPACE_FAMILY_PARTIAL = "E2051"
+
+@ public
+const string DIAG_SPACE_FAMILY_LIVE_UNSUPPORTED = "E2052"
+
+@ public
+const string DIAG_SPACE_FAMILY_WITNESS_MISMATCH = "E2053"
+
+@ public
+const string DIAG_SPACE_FAMILY_WITNESS_ESCAPE = "E2054"
+
+@ public
+const string DIAG_FIELD_KEY_MUST_BE_POINT = "E2055"
+
+@ public
+const string DIAG_FIELD_KEY_DOMAIN_MISMATCH = "E2056"
+
+@ public
+const string DIAG_FIELD_KEY_TRANSPORT_UNPROVED = "E2057"
+
+@ public
+const string DIAG_SPACE_BINDER_ARITY = "E2058"
+
+@ public
+const string DIAG_SPACE_BINDER_DOMAIN_EXPECTED = "E2059"
+
+@ public
+const string DIAG_SPACE_BINDER_LIVE_UNSUPPORTED = "E2061"
+
+@ public
+const u64 SPACE_EXACT_COUNT_BUDGET = 65536
+
+@ public
+const unsigned SPACE_MAX_RECURSION_DEPTH = 128
+
+const i128 I64_MAX_I128 = 9223372036854775807
+const b64 F64_ZERO_BITS = 0 ∷ b64
+
+@ public
+class OptI128 {
+    let bool present
+    let i128 value
+}
+
+@ public
+fn opt_i128_none() → OptI128 {
+    return OptI128 { present ← false, value ← 0 }
+}
+
+@ public
+fn opt_i128_some(i128 value) → OptI128 {
+    return OptI128 { present ← true, value ← value }
+}
+
+fn len_signed(unsigned len) → signed {
+    let signed s ↤ len ⊥ 0
+    return s
+}
+
+fn opt_bool_is(bool ∪ none v, bool expected) → bool {
+    if v ⊨ none then return false
+
+    return v ≡ expected
+}
+
+fn opt_u64_is(u64 ∪ none v, u64 expected) → bool {
+    if v ⊨ none then return false
+
+    return v ≡ expected
+}
+
+# =========================================================================
+# CORE SPACE TAXONOMY & MODELS
+# =========================================================================
+
+@ public
+enum SpaceBinOp {
+    Product,
+    Union,
+    Intersection,
+    Difference
+}
+
+@ public
+enum SpaceBinderOp {
+    BinderSum,
+    BinderProduct
+}
+
+@ public
+enum SpaceConstraintPolarity {
+    With,
+    Without
+}
+
+@ public
+enum SpaceParamKind {
+    SpaceKind,
+    PointKind
+}
+
+@ public
+enum FieldLayout {
+    Compact,
+    Masked
+}
+
+@ public
+enum SpaceRelation {
+    Equal,
+    NotEqual,
+    Subset,
+    SubsetEq,
+    Superset,
+    SupersetEq
+}
+
+@ public
+enum SpaceFamilyCompatibility {
+    FamEquivalent,
+    FamIncompatible,
+    FamUnknown
+}
+
+@ public
+enum PointStoreCompatibility {
+    ProvenFit,
+    ProvenViolation,
+    UnresolvedCompatible,
+    Incompatible
+}
+
+@ public
+enum MembershipCarrierKind {
+    RangeOnly,
+    ArrayOnly,
+    RangeOrArray
+}
+
+@ public
+enum CompactScalarFieldKind {
+    ScalarF32,
+    ScalarF64,
+    ScalarI32,
+    ScalarI64,
+    ScalarU8,
+    ScalarU32,
+    ScalarU64,
+    ScalarBool
+}
+
+@ public
+enum DomainQueryKind {
+    QueryRank,
+    QueryShape,
+    QueryCapacity,
+    QueryLength,
+    QueryIndex,
+    QueryOrdinal,
+    QueryIndices
+}
+
+@ public
+enum SpacePredUnOp {
+    PredNot,
+    PredNeg,
+    PredBitNot
+}
+
+@ public
+enum SpacePredBinOp {
+    PredAnd,
+    PredOr,
+    PredAdd,
+    PredSub,
+    PredMul,
+    PredDiv,
+    PredTrueDiv,
+    PredMod,
+    PredBitAnd,
+    PredBitOr,
+    PredBitXor,
+    PredShl,
+    PredShr,
+    PredEq,
+    PredNotEq,
+    PredLt,
+    PredLtEq,
+    PredGt,
+    PredGtEq
+}
+
+@ public
+enum SpacePredFail {
+    FailNonFinite,
+    FailRuntimeInput,
+    FailCallForbidden,
+    FailMutationForbidden,
+    FailUnsupportedExpr,
+    FailNotBoolean,
+    FailCycle,
+    FailElementTypeMismatch,
+    FailRangeOperandNotNumeric
+}
+
+@ public
+enum MembershipEvalOrder {
+    OrderLhsThenRhs,
+    OrderRhsThenLhs
+}
+
+@ public
+enum SpaceMethodErrorKind {
+    MethodOk,
+    MethodDuplicate,
+    MethodIntrinsicCollision,
+    MethodCycle,
+    MethodCallDisallowed,
+    MethodExternalCapture,
+    MethodMutationDisallowed,
+    MethodAllocationDisallowed,
+    MethodControlFlowDisallowed,
+    MethodInvalidReturnType,
+    MethodReturnTypeMismatch
+}
+
+@ public
+enum SpaceSetError {
+    SetOk,
+    SetUnspecialized,
+    SetIncompatibleAxes,
+    SetIncompatibleMethods
+}
+
+@ public
+enum SpaceSpecializeErrorKind {
+    SpecOk,
+    SpecArityMismatch,
+    SpecSortMismatch,
+    SpecIncompatibleOperands,
+    SpecArithmetic,
+    SpecValueOutOfRange,
+    SpecDuplicateCoordinate,
+    SpecPredicateArithmetic
+}
+
+@ public
+union SpaceAppliedArg {
+    AppliedSizeArg {
+        u32 index_raw
+    },
+    AppliedTypeArg {
+        u32 type_index
+    },
+    AppliedPolicyArg {
+        u32 policy_id
+    }
+}
+
+@ public
+union SpaceRef {
+    Named {
+        u32 def_raw
+    },
+    Specialize {
+        u32 base_id
+        list<SpaceAppliedArg> args
+    },
+    Refine {
+        u32 base_id
+        u32 span_start
+        u32 span_end
+    },
+    Apply {
+        u32 base_id
+        u32 span_start
+        u32 span_end
+    },
+    Mapping {
+        u32 domain_id
+        u32 codomain_id
+    },
+    Relation {
+        u32 left_id
+        u32 right_id
+    },
+    Binary {
+        SpaceBinOp op
+        u32 left_id
+        u32 right_id
+    },
+    Binder {
+        SpaceBinderOp op
+        u32 domain_id
+        u32 body_id
+        u32 span_start
+        u32 span_end
+    }
+}
+
+@ public
+union SpaceAxisValue {
+    IntVal {
+        i128 value
+    },
+    SizeParam {
+        u32 index_raw
+    },
+    FloatBits {
+        b64 bits
+    },
+    BoolVal {
+        bool value
+    },
+    TextVal {
+        u32 sym_raw
+    },
+    EnumVariantVal {
+        u32 def_raw
+    },
+    NilVal,
+    PointVal {
+        u32 space_ref_id
+        list<SpaceAxisValue> coords
+    }
+}
+
+@ public
+union SpaceAxisDomain {
+    Values {
+        list<SpaceAxisValue> values
+    },
+    IntRange {
+        SpaceAxisValue start
+        SpaceAxisValue end
+        bool inclusive
+        u64 step
+    },
+    NestedSpace {
+        u32 space_ref_id
+    }
+}
+
+@ public
+class SpaceAxisSpec {
+    let u32 def_raw
+    let u32 name_sym
+    let u32 order
+    let u32 ty_index
+    let SpaceAxisDomain domain
+    let bool requires_runtime_uniqueness_check
+    let u64 ∪ none static_extent
+}
+
+@ public
+class SpaceMethodSpec {
+    let u32 def_raw
+    let u32 name_sym
+    let u32 order
+    let u32 return_ty_index
+    let list<u32> axis_deps
+}
+
+@ public
+union SpaceBoundBinder {
+    ValueParamBinder {
+        u32 def_raw
+        u32 index
+    },
+    AxisBinder {
+        u32 def_raw
+        u32 order
+    }
+}
+
+@ public
+union SpacePredicateNode {
+    PredBool {
+        bool value
+    },
+    PredValue {
+        SpaceAxisValue value
+    },
+    PredAxis {
+        u32 order
+    },
+    PredBinder {
+        SpaceBoundBinder binder
+    },
+    PredUnary {
+        SpacePredUnOp op
+        u32 operand_id
+    },
+    PredBinary {
+        SpacePredBinOp op
+        u32 lhs_id
+        u32 rhs_id
+    },
+    PredInRange {
+        u32 value_id
+        u32 start_id
+        u32 end_id
+        bool inclusive
+        u64 step
+        bool negated
+    },
+    PredInList {
+        u32 value_id
+        list<u32> elem_ids
+        bool negated
+    },
+    PredProjection {
+        u32 root_id
+        list<u32> field_syms
+    }
+}
+
+@ public
+class SpaceDomainSpec {
+    let u32 space_def_raw
+    let list<u32> size_param_syms
+    let list<SpaceAxisSpec> axes
+    let list<SpaceMethodSpec> methods
+    let u32 predicate_id
+}
+
+@ public
+class SpaceMappingSpec {
+    let list<u32> size_param_syms
+    let u32 domain_ref_id
+    let u32 codomain_ref_id
+    let u32 ∪ none alias_ref_id
+}
+
+@ public
+class SpaceFamilyParam {
+    let u32 def_raw
+    let u32 name_sym
+    let SpaceParamKind ∪ none kind
+    let bool is_size
+}
+
+@ public
+class SpaceFamilyValueParam {
+    let u32 def_raw
+    let u32 name_sym
+    let u32 ty_index
+    let bool used
+}
+
+@ public
+class SpaceWitnessArg {
+    let u32 def_raw
+    let u32 ty_index
+}
+
+@ public
+class SpaceFamilySpec {
+    let u32 root_def_raw
+    let list<SpaceAppliedArg> partial_args
+    let list<SpaceFamilyParam> params
+    let list<SpaceFamilyValueParam> value_params
+    let SpaceDomainSpec ∪ none constant_domain
+    let bool has_dependent_domain
+}
+
+@ public
+class SpaceApplicationWitness {
+    let u32 root_def_raw
+    let list<SpaceAppliedArg> generic_args
+    let list<SpaceWitnessArg> value_args
+    let list<unsigned> dependent_value_args
+    let SpaceDomainSpec ∪ none constant_domain
+}
+
+@ public
+class MembershipClassifyResult {
+    let bool is_reverse
+    let bool negated
+    let MembershipCarrierKind carrier_kind
+}
+
+@ public
+union PredOperandExpr {
+    OpIntLit {
+        i128 value
+        u32 ty_index
+    },
+    OpFloatLit {
+        f64 value
+        u32 ty_index
+    },
+    OpBoolLit {
+        bool value
+        u32 ty_index
+    },
+    OpTextLit {
+        u32 sym_raw
+        u32 ty_index
+    },
+    OpNilLit {
+        u32 ty_index
+    },
+    OpNonFinite {
+        u32 ty_index
+    },
+    OpAxisRef {
+        u32 def_raw
+        u32 ty_index
+    },
+    OpBinderRef {
+        u32 def_raw
+        u32 ty_index
+    },
+    OpRuntimePath {
+        u32 def_raw
+        u32 ty_index
+    },
+    OpRange {
+        u32 start_idx
+        u32 end_idx
+        bool inclusive
+        bool end_unbounded
+        bool has_step
+        i128 step_const
+        bool step_is_runtime
+    },
+    OpArray {
+        list<u32> elem_idxs
+        bool has_spread
+        bool has_infer
+    },
+    OpCall,
+    OpAssign,
+    OpUnsupported
+}
+
+@ public
+class PredOperandNode {
+    let PredOperandExpr kind
+    let span_mod.Span span
+}
+
+@ public
+class MembershipCheckResult {
+    let bool ok
+    let u32 ∪ none predicate_id
+    let bool swapped_for_norm
+    let MembershipEvalOrder eval_order
+}
+
+@ public
+class DependentAxisInput {
+    let u32 def_raw
+    let string name
+    let list<u32> referenced_defs
+    let span_mod.Span span
+}
+
+@ public
+class PointFieldInput {
+    let u32 name_sym
+    let string name
+    let bool is_computed
+    let bool is_spread
+    let bool has_value
+    let u32 value_ty_index
+    let SpaceAxisValue ∪ none static_value
+    let span_mod.Span span
+}
+
+@ public
+class SpaceRegistry {
+    let unsigned unit_id
+    let string file
+    mut list<SpaceRef> refs
+    mut list<SpacePredicateNode> predicates
+    mut map<u32, SpaceDomainSpec> domains
+    mut map<u32, SpaceMappingSpec> mappings
+    mut map<u32, u32> relations
+    mut map<u32, SpaceFamilySpec> families
+    mut map<string, SpaceApplicationWitness> witnesses
+    mut map<string, u32> refinements
+    mut map<u32, string> space_names
+    mut map<u32, string> sym_names
+    mut u32 true_pred_id
+    mut u32 false_pred_id
+}
+
+@ public
+union SpaceCountNode {
+    CountConst {
+        u64 value
+    },
+    CountSym {
+        u32 sym_id
+    },
+    CountSum {
+        u32 lhs
+        u32 rhs
+    },
+    CountProd {
+        u32 lhs
+        u32 rhs
+    },
+    CountPow {
+        u32 base
+        u32 exp
+    }
+}
+
+@ public
+union SpaceMemberCount {
+    ExactCount {
+        u32 expr_id
+    },
+    UnknownPredicate
+}
+
+@ public
+class SpaceCountArena {
+    mut list<SpaceCountNode> nodes
+}
+
+# =========================================================================
+# DIAGNOSTIC HELPERS
+# =========================================================================
+
+@ public
+fn space_diag_emit(mut diag_mod.DiagnosticBag bag, string code, unsigned unit_id, string file, span_mod.Span span, list<diag_mod.DiagnosticArg> args) → void {
+    let diag_mod.Diagnostic ∪ none maybe_diag ← diag_mod.diagnostic_from_flat_id(code, diag_mod.Typecheck)
+    let diag_mod.Diagnostic base ← when maybe_diag ⊭ none then maybe_diag else diag_mod.diagnostic_error(diag_mod.Typecheck)
+    let diag_mod.Diagnostic located ← diag_mod.diagnostic_with_file_span(base, unit_id, file, span)
+    let diag_mod.Diagnostic with_args ← diag_mod.diagnostic_with_args(located, args)
+    bag.items.append(with_args)
+}
+
+@ public
+fn space_diag_simple(mut diag_mod.DiagnosticBag bag, string code, unsigned unit_id, string file, span_mod.Span span) → void {
+    space_diag_emit(mut bag, code, unit_id, file, span, [])
+}
+
+@ public
+fn space_diag_axis(mut diag_mod.DiagnosticBag bag, string code, unsigned unit_id, string file, span_mod.Span span, string axis) → void {
+    space_diag_emit(mut bag, code, unit_id, file, span, [diag_mod.arg_new("axis", axis)])
+}
+
+@ public
+fn space_diag_op(mut diag_mod.DiagnosticBag bag, string code, unsigned unit_id, string file, span_mod.Span span, string op_glyph) → void {
+    space_diag_emit(mut bag, code, unit_id, file, span, [diag_mod.arg_new("op", op_glyph)])
+}
+
+@ public
+fn space_relation_glyph(SpaceRelation rel) → string {
+    match rel {
+        case Equal then return "≡"
+        case NotEqual then return "≢"
+        case Subset then return "⊂"
+        case SubsetEq then return "⊆"
+        case Superset then return "⊃"
+        case SupersetEq then return "⊇"
+    }
+}
+
+# =========================================================================
+# VALUE, REGISTRY & ARENA CONSTRUCTORS
+# =========================================================================
+
+@ public
+fn canonical_f64_bits(f64 value) → b64 {
+    if value ≡ 0.0 then return F64_ZERO_BITS
+
+    let b64 raw_bits ← value ↦ b64
+    return raw_bits
+}
+
+@ public
+fn space_registry_new(unsigned unit_id, string file) → SpaceRegistry {
+    mut list<SpacePredicateNode> preds ← []
+    preds.append(variant PredBool { value ← true })
+    preds.append(variant PredBool { value ← false })
+    return SpaceRegistry { unit_id ← unit_id, file ← file, refs ← [], predicates ← preds, domains ← empty, mappings ← empty, relations ← empty, families ← empty, witnesses ← empty, refinements ← empty, space_names ← empty, sym_names ← empty, true_pred_id ← 0, false_pred_id ← 1 }
+}
+
+@ public
+fn space_intern_ref(mut SpaceRegistry reg, SpaceRef ref_node) → u32 {
+    let unsigned raw_len ← reg.refs.length()
+    let u32 out ↤ raw_len ⊥ 0
+    reg.refs.append(ref_node)
+    return out
+}
+
+@ public
+fn space_get_ref(SpaceRegistry reg, u32 ref_id) → SpaceRef ∪ none {
+    let signed idx ↤ ref_id ⊥ -1
+
+    if idx ≺ 0 or idx ≽ len_signed(reg.refs.length()) then return null
+
+    return reg.refs[idx]
+}
+
+@ public
+fn space_intern_pred(mut SpaceRegistry reg, SpacePredicateNode node) → u32 {
+    let unsigned raw_len ← reg.predicates.length()
+    let u32 out ↤ raw_len ⊥ 0
+    reg.predicates.append(node)
+    return out
+}
+
+@ public
+fn space_get_pred(SpaceRegistry reg, u32 pred_id) → SpacePredicateNode ∪ none {
+    let signed idx ↤ pred_id ⊥ -1
+
+    if idx ≺ 0 or idx ≽ len_signed(reg.predicates.length()) then return null
+
+    return reg.predicates[idx]
+}
+
+@ public
+fn space_register_domain(mut SpaceRegistry reg, SpaceDomainSpec spec, string name) → u32 {
+    reg.domains[spec.space_def_raw] ← spec
+    reg.space_names[spec.space_def_raw] ← name
+    return space_intern_ref(mut reg, variant Named { def_raw ← spec.space_def_raw })
+}
+
+@ public
+fn space_register_mapping(mut SpaceRegistry reg, u32 def_raw, SpaceMappingSpec spec, string name) → u32 {
+    reg.mappings[def_raw] ← spec
+    reg.space_names[def_raw] ← name
+    return space_intern_ref(mut reg, variant Named { def_raw ← def_raw })
+}
+
+@ public
+fn space_register_relation(mut SpaceRegistry reg, u32 def_raw, u32 rel_ref_id, string name) → u32 {
+    reg.relations[def_raw] ← rel_ref_id
+    reg.space_names[def_raw] ← name
+    return space_intern_ref(mut reg, variant Named { def_raw ← def_raw })
+}
+
+@ public
+fn space_register_family(mut SpaceRegistry reg, u32 def_raw, SpaceFamilySpec spec, string name) → void {
+    reg.families[def_raw] ← spec
+    reg.space_names[def_raw] ← name
+}
+
+@ public
+fn space_span_key(u32 start, u32 end) → string {
+    return "§:§"(start, end)
+}
+
+@ public
+fn space_register_refinement(mut SpaceRegistry reg, u32 base_id, u32 start, u32 end, u32 pred_id) → u32 {
+    reg.refinements[space_span_key(start, end)] ← pred_id
+    return space_intern_ref(mut reg, variant Refine { base_id ← base_id, span_start ← start, span_end ← end })
+}
+
+@ public
+fn space_register_witness(mut SpaceRegistry reg, u32 start, u32 end, SpaceApplicationWitness witness) → void {
+    reg.witnesses[space_span_key(start, end)] ← witness
+}
+
+@ public
+fn space_display_name(SpaceRegistry reg, u32 def_raw) → string {
+    let string ∪ none name ← reg.space_names.get(def_raw)
+
+    if name ⊭ none then return name
+
+    return "space#§"(def_raw)
+}
+
+# =========================================================================
+# AXIS VALUES, DUPLICATES & CARDINALITY (NO ENUMERATION)
+# =========================================================================
+
+fn axis_value_scalar_eq(SpaceAxisValue a, SpaceAxisValue b) → bool {
+    match a {
+        case IntVal let av {
+            match b {
+                case IntVal let bv then return av ≡ bv
+                default then return false
+            }
+        }
+        case SizeParam let ai {
+            match b {
+                case SizeParam let bi then return ai ≡ bi
+                default then return false
+            }
+        }
+        case FloatBits let ab {
+            match b {
+                case FloatBits let bb then return ab ≡ bb
+                default then return false
+            }
+        }
+        case BoolVal let ab {
+            match b {
+                case BoolVal let bb then return ab ≡ bb
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn axis_value_extra_eq(SpaceAxisValue a, SpaceAxisValue b) → bool {
+    match a {
+        case TextVal let as_ {
+            match b {
+                case TextVal let bs then return as_ ≡ bs
+                default then return false
+            }
+        }
+        case EnumVariantVal let ad {
+            match b {
+                case EnumVariantVal let bd then return ad ≡ bd
+                default then return false
+            }
+        }
+        case NilVal {
+            match b {
+                case NilVal then return true
+                default then return false
+            }
+        }
+        case PointVal let sa, ca {
+            match b {
+                case PointVal let sb, cb then return sa ≡ sb and axis_value_list_eq(ca, cb)
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+@ public
+fn axis_value_eq(SpaceAxisValue a, SpaceAxisValue b) → bool {
+    if axis_value_scalar_eq(a, b) then return true
+
+    return axis_value_extra_eq(a, b)
+}
+
+fn axis_value_list_eq(list<SpaceAxisValue> a, list<SpaceAxisValue> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    let signed n ← len_signed(a.length())
+
+    for exclusive n let i {
+        if ¬ axis_value_eq(a[i], b[i]) then return false
+    }
+
+    return true
+}
+
+fn find_dup_from(list<SpaceAxisValue> values, signed i, signed n) → unsigned ∪ none {
+    mut unsigned pos ← 0
+
+    for exclusive i + 1 let ? {
+        pos ↑
+    }
+
+    for range i + 1 ‥ n let j {
+        if axis_value_eq(values[i], values[j]) then return pos
+
+        pos ↑
+    }
+
+    return null
+}
+
+@ public
+fn axis_domain_find_duplicate(SpaceAxisDomain domain) → unsigned ∪ none {
+    match domain {
+        case Values let values {
+            let signed n ← len_signed(values.length())
+
+            for exclusive n let i {
+                let unsigned ∪ none found ← find_dup_from(values, i, n)
+
+                if found ⊭ none then return found
+            }
+
+            return null
+        }
+        default then return null
+    }
+}
+
+@ public
+fn int_range_count(i128 start, i128 end, bool inclusive, u64 step) → u64 ∪ none {
+    if step ≡ 0 then return null
+
+    let i128 effective_end ← when inclusive then end else end - 1
+
+    if effective_end ≺ start then return 0
+
+    let i128 span ← effective_end - start
+    let i128 step_i ← step ↦ i128
+    let i128 count_i ← (span / step_i) + 1
+    let u64 out ↤ count_i ⊥ 0
+
+    if out ↦ i128 ≢ count_i then return null
+
+    return out
+}
+
+fn int_range_contains_static(SpaceAxisValue start, SpaceAxisValue end, bool inclusive, u64 step, SpaceAxisValue val) → bool ∪ none {
+    if step ≡ 0 then return null
+
+    let OptI128 s ← axis_value_as_i128(start)
+    let OptI128 e ← axis_value_as_i128(end)
+    let OptI128 v ← axis_value_as_i128(val)
+
+    if ¬ s.present or ¬ e.present or ¬ v.present then return null
+
+    let bool upper_ok ← when inclusive then v.value ≼ e.value else v.value ≺ e.value
+
+    if v.value ≺ s.value or ¬ upper_ok then return false
+
+    let i128 step_i ↤ step
+    let bool hit ← (v.value - s.value) % step_i ≡ 0
+    return hit
+}
+
+@ public
+fn axis_domain_contains_static(SpaceAxisDomain domain, SpaceAxisValue val) → bool ∪ none {
+    match domain {
+        case Values let values {
+            for from values let item {
+                if axis_value_eq(item, val) then return true
+            }
+
+            return false
+        }
+        case IntRange let start, end, inclusive, step then return int_range_contains_static(start, end, inclusive, step, val)
+        case NestedSpace let ? then return null
+    }
+}
+
+fn axis_value_as_i128(SpaceAxisValue val) → OptI128 {
+    match val {
+        case IntVal let v then return opt_i128_some(v)
+        default then return opt_i128_none()
+    }
+}
+
+# =========================================================================
+# APPLIED ARGS, NOMINAL EQUALITY, SUBSETS & COMPATIBILITY
+# =========================================================================
+
+@ public
+fn applied_arg_eq(SpaceAppliedArg a, SpaceAppliedArg b) → bool {
+    match a {
+        case AppliedSizeArg let ia {
+            match b {
+                case AppliedSizeArg let ib then return ia ≡ ib
+                default then return false
+            }
+        }
+        case AppliedTypeArg let ta {
+            match b {
+                case AppliedTypeArg let tb then return ta ≡ tb
+                default then return false
+            }
+        }
+        case AppliedPolicyArg let pa {
+            match b {
+                case AppliedPolicyArg let pb then return pa ≡ pb
+                default then return false
+            }
+        }
+    }
+}
+
+fn applied_args_eq(list<SpaceAppliedArg> a, list<SpaceAppliedArg> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    let signed n ← len_signed(a.length())
+
+    for exclusive n let i {
+        if ¬ applied_arg_eq(a[i], b[i]) then return false
+    }
+
+    return true
+}
+
+fn witness_args_eq(list<SpaceWitnessArg> a, list<SpaceWitnessArg> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    let signed n ← len_signed(a.length())
+
+    for exclusive n let i {
+        if a[i].def_raw ≢ b[i].def_raw then return false
+    }
+
+    return true
+}
+
+fn unsigned_list_eq(list<unsigned> a, list<unsigned> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    let signed n ← len_signed(a.length())
+
+    for exclusive n let i {
+        if a[i] ≢ b[i] then return false
+    }
+
+    return true
+}
+
+fn space_refs_leaf_or_wrap_eq(SpaceRegistry reg, SpaceRef a, SpaceRef b, unsigned depth) → bool ∪ none {
+    match a {
+        case Named let da {
+            match b {
+                case Named let db {
+                    let bool eq ← da ≡ db
+                    return eq
+                }
+                default then return false
+            }
+        }
+        case Specialize let base_a, args_a {
+            match b {
+                case Specialize let base_b, args_b then return space_refs_equal(reg, base_a, base_b, depth + 1) and applied_args_eq(args_a, args_b)
+                default then return false
+            }
+        }
+        case Refine let base_a, sa, ea {
+            match b {
+                case Refine let base_b, sb, eb then return sa ≡ sb and ea ≡ eb and space_refs_equal(reg, base_a, base_b, depth + 1)
+                default then return false
+            }
+        }
+        case Apply let base_a, sa, ea {
+            match b {
+                case Apply let base_b, sb, eb then return sa ≡ sb and ea ≡ eb and space_refs_equal(reg, base_a, base_b, depth + 1)
+                default then return false
+            }
+        }
+        default then return null
+    }
+}
+
+fn space_refs_pair_eq(SpaceRegistry reg, SpaceRef a, SpaceRef b, unsigned depth) → bool {
+    match a {
+        case Mapping let da, ca {
+            match b {
+                case Mapping let db, cb then return space_refs_equal(reg, da, db, depth + 1) and space_refs_equal(reg, ca, cb, depth + 1)
+                default then return false
+            }
+        }
+        case Relation let la, ra {
+            match b {
+                case Relation let lb, rb then return space_refs_equal(reg, la, lb, depth + 1) and space_refs_equal(reg, ra, rb, depth + 1)
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn space_refs_op_eq(SpaceRegistry reg, SpaceRef a, SpaceRef b, unsigned depth) → bool {
+    match a {
+        case Binary let op_a, la, ra {
+            match b {
+                case Binary let op_b, lb, rb then return space_bin_op_tag(op_a) ≡ space_bin_op_tag(op_b) and space_refs_equal(reg, la, lb, depth + 1) and space_refs_equal(reg, ra, rb, depth + 1)
+                default then return false
+            }
+        }
+        case Binder let op_a, da, ba, sa, ea {
+            match b {
+                case Binder let op_b, db, bb, sb, eb then return space_binder_op_tag(op_a) ≡ space_binder_op_tag(op_b) and sa ≡ sb and ea ≡ eb and space_refs_equal(reg, da, db, depth + 1) and space_refs_equal(reg, ba, bb, depth + 1)
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn space_refs_compound_eq(SpaceRegistry reg, SpaceRef a, SpaceRef b, unsigned depth) → bool {
+    if space_refs_pair_eq(reg, a, b, depth) then return true
+
+    return space_refs_op_eq(reg, a, b, depth)
+}
+
+@ public
+fn space_refs_equal(SpaceRegistry reg, u32 a_id, u32 b_id, unsigned depth) → bool {
+    if depth ≽ SPACE_MAX_RECURSION_DEPTH then return false
+
+    let SpaceRef ∪ none a ← space_get_ref(reg, a_id)
+    let SpaceRef ∪ none b ← space_get_ref(reg, b_id)
+
+    if a ⊨ none or b ⊨ none then return false
+
+    let bool ∪ none simple ← space_refs_leaf_or_wrap_eq(reg, a, b, depth)
+
+    if simple ⊭ none then return simple
+
+    return space_refs_compound_eq(reg, a, b, depth)
+}
+
+fn space_bin_op_tag(SpaceBinOp op) → u32 {
+    match op {
+        case Product then return 0
+        case Union then return 1
+        case Intersection then return 2
+        case Difference then return 3
+    }
+}
+
+fn space_binder_op_tag(SpaceBinderOp op) → u32 {
+    match op {
+        case BinderSum then return 0
+        case BinderProduct then return 1
+    }
+}
+
+@ public
+fn space_ref_has_application(SpaceRegistry reg, u32 ref_id, unsigned depth) → bool {
+    if depth ≽ SPACE_MAX_RECURSION_DEPTH then return true
+
+    let SpaceRef ∪ none node ← space_get_ref(reg, ref_id)
+
+    if node ⊨ none then return false
+
+    match node {
+        case Apply let ?, ?, ? then return true
+        case Named let ? then return false
+        case Specialize let base_id, ? then return space_ref_has_application(reg, base_id, depth + 1)
+        case Refine let base_id, ?, ? then return space_ref_has_application(reg, base_id, depth + 1)
+        case Mapping let d, c then return space_ref_has_application(reg, d, depth + 1) or space_ref_has_application(reg, c, depth + 1)
+        case Relation let l, r then return space_ref_has_application(reg, l, depth + 1) or space_ref_has_application(reg, r, depth + 1)
+        case Binary let ?, l, r then return space_ref_has_application(reg, l, depth + 1) or space_ref_has_application(reg, r, depth + 1)
+        case Binder let ?, d, b, ?, ? then return space_ref_has_application(reg, d, depth + 1) or space_ref_has_application(reg, b, depth + 1)
+    }
+}
+
+@ public
+fn space_application_compatibility(SpaceRegistry reg, u32 a_start, u32 a_end, u32 b_start, u32 b_end) → SpaceFamilyCompatibility {
+    let SpaceApplicationWitness ∪ none wa ← reg.witnesses.get(space_span_key(a_start, a_end))
+    let SpaceApplicationWitness ∪ none wb ← reg.witnesses.get(space_span_key(b_start, b_end))
+
+    if wa ⊨ none or wb ⊨ none then return FamUnknown
+
+    if wa.root_def_raw ≢ wb.root_def_raw then return FamIncompatible
+
+    if ¬ applied_args_eq(wa.generic_args, wb.generic_args) then return FamIncompatible
+
+    if wa.dependent_value_args.length() ≡ 0 and wb.dependent_value_args.length() ≡ 0 {
+        return FamEquivalent
+    }
+
+    if ¬ unsigned_list_eq(wa.dependent_value_args, wb.dependent_value_args) then return FamUnknown
+
+    if witness_args_eq(wa.value_args, wb.value_args) then return FamEquivalent
+
+    return FamUnknown
+}
+
+fn space_domain_ref_base(SpaceRegistry reg, u32 ref_id, unsigned depth) → u32 ∪ none {
+    if depth ≽ SPACE_MAX_RECURSION_DEPTH then return null
+
+    let SpaceRef ∪ none node ← space_get_ref(reg, ref_id)
+
+    if node ⊨ none then return null
+
+    match node {
+        case Named let def_raw then return def_raw
+        case Refine let base_id, ?, ? then return space_domain_ref_base(reg, base_id, depth + 1)
+        default then return null
+    }
+}
+
+@ public
+fn space_ref_is_mapping(SpaceRegistry reg, u32 ref_id, unsigned depth) → bool {
+    if depth ≽ SPACE_MAX_RECURSION_DEPTH then return false
+
+    let SpaceRef ∪ none node ← space_get_ref(reg, ref_id)
+
+    if node ⊨ none then return false
+
+    match node {
+        case Mapping let ?, ? then return true
+        case Named let def_raw then return reg.mappings.get(def_raw) ⊭ none
+        case Specialize let base_id, ? then return space_ref_is_mapping(reg, base_id, depth + 1)
+        default then return false
+    }
+}
+
+@ public
+fn space_ref_is_direct_relation(SpaceRegistry reg, u32 ref_id, unsigned depth) → bool {
+    if depth ≽ SPACE_MAX_RECURSION_DEPTH then return false
+
+    let SpaceRef ∪ none node ← space_get_ref(reg, ref_id)
+
+    if node ⊨ none then return false
+
+    match node {
+        case Relation let ?, ? then return true
+        case Named let def_raw {
+            let u32 ∪ none next ← reg.relations.get(def_raw)
+
+            if next ⊨ none then return false
+
+            return space_ref_is_direct_relation(reg, next, depth + 1)
+        }
+        default then return false
+    }
+}
+
+@ public
+class RelationEndpoints {
+    let u32 left_id
+    let u32 right_id
+}
+
+@ public
+fn space_relation_endpoints(SpaceRegistry reg, u32 ref_id, unsigned depth) → RelationEndpoints ∪ none {
+    if depth ≽ SPACE_MAX_RECURSION_DEPTH then return null
+
+    let SpaceRef ∪ none node ← space_get_ref(reg, ref_id)
+
+    if node ⊨ none then return null
+
+    match node {
+        case Relation let left_id, right_id then return RelationEndpoints { left_id ← left_id, right_id ← right_id }
+        case Named let def_raw {
+            let u32 ∪ none next ← reg.relations.get(def_raw)
+
+            if next ⊨ none then return null
+
+            return space_relation_endpoints(reg, next, depth + 1)
+        }
+        default then return null
+    }
+}
+
+@ public
+class MappingEndpoints {
+    let u32 domain_id
+    let u32 codomain_id
+}
+
+@ public
+fn space_mapping_endpoints(SpaceRegistry reg, u32 ref_id, unsigned depth) → MappingEndpoints ∪ none {
+    if depth ≽ SPACE_MAX_RECURSION_DEPTH then return null
+
+    let SpaceRef ∪ none node ← space_get_ref(reg, ref_id)
+
+    if node ⊨ none then return null
+
+    match node {
+        case Mapping let domain_id, codomain_id then return MappingEndpoints { domain_id ← domain_id, codomain_id ← codomain_id }
+        case Named let def_raw {
+            let SpaceMappingSpec ∪ none spec ← reg.mappings.get(def_raw)
+
+            if spec ⊨ none then return null
+
+            let u32 ∪ none alias_id ← spec.alias_ref_id
+
+            if alias_id ⊭ none then return space_mapping_endpoints(reg, alias_id, depth + 1)
+
+            return MappingEndpoints { domain_id ← spec.domain_ref_id, codomain_id ← spec.codomain_ref_id }
+        }
+        default then return null
+    }
+}
+
+# Prove whether every member of `src_id` belongs to `dst_id`.
+# Distinct nominal domains NEVER match by equal cardinality alone.
+@ public
+fn space_ref_subset(SpaceRegistry reg, u32 src_id, u32 dst_id, unsigned depth) → bool ∪ none {
+    if depth ≽ SPACE_MAX_RECURSION_DEPTH then return null
+
+    if space_refs_equal(reg, src_id, dst_id, 0) then return true
+
+    let SpaceRef ∪ none src ← space_get_ref(reg, src_id)
+    let SpaceRef ∪ none dst ← space_get_ref(reg, dst_id)
+
+    if src ⊨ none or dst ⊨ none then return null
+
+    let bool ∪ none app_sub ← check_apply_pair_subset(reg, src, dst)
+
+    if app_sub ⊭ none then return app_sub
+
+    if space_ref_has_application(reg, src_id, 0) or space_ref_has_application(reg, dst_id, 0) {
+        return null
+    }
+
+    let RelationEndpoints ∪ none srel ← space_relation_endpoints(reg, src_id, 0)
+    let RelationEndpoints ∪ none drel ← space_relation_endpoints(reg, dst_id, 0)
+
+    if srel ⊭ none and drel ⊭ none {
+        return check_relation_pair_subset(reg, srel, drel, depth)
+    }
+
+    return check_nominal_ref_subset(reg, src, src_id, dst_id, depth)
+}
+
+fn check_apply_pair_subset(SpaceRegistry reg, SpaceRef src, SpaceRef dst) → bool ∪ none {
+    match src {
+        case Apply let ?, sa, ea {
+            match dst {
+                case Apply let ?, sb, eb {
+                    let SpaceFamilyCompatibility compat ← space_application_compatibility(reg, sa, ea, sb, eb)
+
+                    match compat {
+                        case FamEquivalent then return true
+                        case FamIncompatible then return false
+                        case FamUnknown then return null
+                    }
+                }
+                default then return null
+            }
+        }
+        default then return null
+    }
+}
+
+fn check_relation_pair_subset(SpaceRegistry reg, RelationEndpoints srel, RelationEndpoints drel, unsigned depth) → bool ∪ none {
+    if space_ref_is_direct_relation(reg, srel.left_id, 0) or space_ref_is_direct_relation(reg, srel.right_id, 0) {
+        return null
+    }
+
+    if space_ref_is_direct_relation(reg, drel.left_id, 0) or space_ref_is_direct_relation(reg, drel.right_id, 0) {
+        return null
+    }
+
+    let bool ∪ none left_eq ← space_ref_relation(reg, srel.left_id, drel.left_id, Equal, depth + 1)
+    let bool ∪ none right_eq ← space_ref_relation(reg, srel.right_id, drel.right_id, Equal, depth + 1)
+
+    if opt_bool_is(left_eq, true) and opt_bool_is(right_eq, true) then return true
+
+    return null
+}
+
+fn check_nominal_ref_subset(SpaceRegistry reg, SpaceRef src, u32 src_id, u32 dst_id, unsigned depth) → bool ∪ none {
+    # A refinement of `base` is always a subset of `base` when its span is registered.
+    match src {
+        case Refine let base_id, start, end {
+            if reg.refinements.get(space_span_key(start, end)) ⊨ none then return null
+
+            return space_ref_subset(reg, base_id, dst_id, depth + 1)
+        }
+        default {}
+    }
+
+    let u32 ∪ none src_base ← space_domain_ref_base(reg, src_id, 0)
+    let u32 ∪ none dst_base ← space_domain_ref_base(reg, dst_id, 0)
+
+    if src_base ⊭ none and dst_base ⊭ none {
+        if src_base ≢ dst_base then return false
+    }
+
+    return null
+}
+
+fn combine_eq_relation(bool ∪ none ab, bool ∪ none ba, bool negate) → bool ∪ none {
+    if opt_bool_is(ab, false) or opt_bool_is(ba, false) then return negate
+
+    if opt_bool_is(ab, true) and opt_bool_is(ba, true) {
+        let bool out ← ¬ negate
+        return out
+    }
+
+    return null
+}
+
+fn combine_strict_relation(bool ∪ none ab, bool ∪ none ba) → bool ∪ none {
+    if opt_bool_is(ab, false) or opt_bool_is(ba, true) then return false
+
+    if opt_bool_is(ab, true) and opt_bool_is(ba, false) then return true
+
+    return null
+}
+
+@ public
+fn space_ref_relation(SpaceRegistry reg, u32 lhs_id, u32 rhs_id, SpaceRelation rel, unsigned depth) → bool ∪ none {
+    match rel {
+        case SubsetEq then return space_ref_subset(reg, lhs_id, rhs_id, depth)
+        case SupersetEq then return space_ref_subset(reg, rhs_id, lhs_id, depth)
+        default {}
+    }
+
+    let bool ∪ none ab ← space_ref_subset(reg, lhs_id, rhs_id, depth)
+    let bool ∪ none ba ← space_ref_subset(reg, rhs_id, lhs_id, depth)
+
+    match rel {
+        case Equal then return combine_eq_relation(ab, ba, false)
+        case NotEqual then return combine_eq_relation(ab, ba, true)
+        case Subset then return combine_strict_relation(ab, ba)
+        case Superset then return combine_strict_relation(ba, ab)
+        default then return null
+    }
+}
+
+@ public
+fn space_refs_compatible(SpaceRegistry reg, u32 src_id, u32 dst_id) → bool {
+    let SpaceRef ∪ none src ← space_get_ref(reg, src_id)
+    let SpaceRef ∪ none dst ← space_get_ref(reg, dst_id)
+
+    if src ⊨ none or dst ⊨ none then return false
+
+    let bool ∪ none app_compat ← check_apply_pair_subset(reg, src, dst)
+
+    if app_compat ⊭ none then return app_compat
+
+    if space_ref_has_application(reg, src_id, 0) or space_ref_has_application(reg, dst_id, 0) {
+        return false
+    }
+
+    if space_refs_equal(reg, src_id, dst_id, 0) then return true
+
+    let u32 ∪ none src_base ← space_domain_ref_base(reg, src_id, 0)
+    let u32 ∪ none dst_base ← space_domain_ref_base(reg, dst_id, 0)
+
+    if src_base ⊨ none or dst_base ⊨ none then return false
+
+    return src_base ≡ dst_base
+}
+
+@ public
+fn check_point_store_compat(SpaceRegistry reg, u32 src_id, u32 dst_id, bool dst_has_predicate, bool src_known_member_of_dst, bool src_proven_violates_dst) → PointStoreCompatibility {
+    if opt_bool_is(space_ref_subset(reg, src_id, dst_id, 0), true) then return ProvenFit
+
+    if ¬ space_refs_compatible(reg, src_id, dst_id) then return Incompatible
+
+    if src_proven_violates_dst then return ProvenViolation
+
+    if src_known_member_of_dst and ¬ dst_has_predicate then return ProvenFit
+
+    return UnresolvedCompatible
+}
+
+# =========================================================================
+# MEMBERSHIP CLASSIFICATION, #5256 NORMALIZATION & #5259 EVAL ORDER
+# =========================================================================
+
+@ public
+fn classify_membership_op(hir_mod.HirBinOp op) → MembershipClassifyResult ∪ none {
+    match op {
+        case InRange then return MembershipClassifyResult { is_reverse ← false, negated ← false, carrier_kind ← RangeOnly }
+        case NotInRange then return MembershipClassifyResult { is_reverse ← false, negated ← true, carrier_kind ← RangeOnly }
+        case Contains then return MembershipClassifyResult { is_reverse ← true, negated ← false, carrier_kind ← RangeOrArray }
+        case NotContains then return MembershipClassifyResult { is_reverse ← true, negated ← true, carrier_kind ← RangeOrArray }
+        default then return null
+    }
+}
+
+@ public
+fn classify_membership_name(string op_name) → MembershipClassifyResult ∪ none {
+    switch op_name {
+        case "in_range" then return MembershipClassifyResult { is_reverse ← false, negated ← false, carrier_kind ← RangeOnly }
+        case "not_in_range" then return MembershipClassifyResult { is_reverse ← false, negated ← true, carrier_kind ← RangeOnly }
+        case "between" then return MembershipClassifyResult { is_reverse ← false, negated ← false, carrier_kind ← ArrayOnly }
+        case "not_between" then return MembershipClassifyResult { is_reverse ← false, negated ← true, carrier_kind ← ArrayOnly }
+        case "contains" then return MembershipClassifyResult { is_reverse ← true, negated ← false, carrier_kind ← RangeOrArray }
+        case "not_contains" then return MembershipClassifyResult { is_reverse ← true, negated ← true, carrier_kind ← RangeOrArray }
+        default then return null
+    }
+}
+
+# #5259 contract: forward nontext collection ∈/∉ evaluates RHS before LHS once each;
+# forward text ∈/∉, forward range ∈/∉, and all reverse ∋/∌ evaluate LHS then RHS.
+@ public
+fn membership_eval_order(bool is_reverse, bool is_range_carrier, bool is_text_carrier) → MembershipEvalOrder {
+    if is_reverse then return OrderLhsThenRhs
+
+    if is_range_carrier or is_text_carrier then return OrderLhsThenRhs
+
+    return OrderRhsThenLhs
+}
+
+fn pred_operand_at(list<PredOperandNode> nodes, u32 idx) → PredOperandNode ∪ none {
+    let signed s ↤ idx ⊥ -1
+
+    if s ≺ 0 or s ≽ len_signed(nodes.length()) then return null
+
+    return nodes[s]
+}
+
+fn type_is_integer_carrier(table.TypeTable types, u32 ty_index) → bool {
+    let ids.TypeId tid ← ids.type_id_new(types.unit, ty_index)
+    mut table.TypeForm ∪ none form ← null
+
+    do {
+        form ← table.table_get(types, tid)
+    }
+    catch err {
+        return false
+    }
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let prim then return table.primitive_tag(prim) ∈ [1, 15, 16]
+        case SizedNumeric let prim, ? then return table.primitive_tag(prim) ∈ [1, 15, 16]
+        case RangedInt let ?, ?, ?, ? then return true
+        default then return false
+    }
+}
+
+fn type_is_text_carrier(table.TypeTable types, u32 ty_index) → bool {
+    let ids.TypeId tid ← ids.type_id_new(types.unit, ty_index)
+    mut table.TypeForm ∪ none form ← null
+
+    do {
+        form ← table.table_get(types, tid)
+    }
+    catch err {
+        return false
+    }
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let prim {
+            match prim {
+                case String or Ascii then return true
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn normalize_pred_leaf(mut SpaceRegistry reg, list<PredOperandNode> nodes, u32 idx, map<u32, u32> axis_orders, mut diag_mod.DiagnosticBag bag, bool is_axis_bound) → u32 ∪ none {
+    let PredOperandNode ∪ none node ← pred_operand_at(nodes, idx)
+
+    if node ⊨ none then return null
+
+    let string rt_code ← when is_axis_bound then DIAG_SPACE_AXIS_DOMAIN_RUNTIME else DIAG_SPACE_PRED_RUNTIME_INPUT
+    let string bad_code ← when is_axis_bound then DIAG_SPACE_AXIS_DOMAIN_UNBOUNDED else DIAG_SPACE_PRED_UNSUPPORTED
+
+    match node.kind {
+        case OpIntLit let v, ? then return space_intern_pred(mut reg, variant PredValue { value ← variant IntVal { value ← v } })
+        case OpFloatLit let v, ? {
+            let b64 bits ← canonical_f64_bits(v)
+            return space_intern_pred(mut reg, variant PredValue { value ← variant FloatBits { bits ← bits } })
+        }
+        case OpBoolLit let v, ? then return space_intern_pred(mut reg, variant PredValue { value ← variant BoolVal { value ← v } })
+        case OpTextLit let sym, ? then return space_intern_pred(mut reg, variant PredValue { value ← variant TextVal { sym_raw ← sym } })
+        case OpNilLit let ? then return space_intern_pred(mut reg, variant PredValue { value ← variant NilVal })
+        case OpNonFinite let ? {
+            space_diag_simple(mut bag, bad_code, reg.unit_id, reg.file, node.span)
+            return null
+        }
+        case OpAxisRef let def_raw, ? {
+            let u32 ∪ none order ← axis_orders.get(def_raw)
+
+            if order ⊨ none {
+                space_diag_simple(mut bag, rt_code, reg.unit_id, reg.file, node.span)
+                return null
+            }
+
+            return space_intern_pred(mut reg, variant PredAxis { order ← order })
+        }
+        case OpBinderRef let def_raw, ? {
+            return space_intern_pred(mut reg, variant PredBinder { binder ← variant ValueParamBinder { def_raw ← def_raw, index ← 0 } })
+        }
+        case OpRuntimePath let ?, ? {
+            space_diag_simple(mut bag, rt_code, reg.unit_id, reg.file, node.span)
+            return null
+        }
+        case OpCall {
+            space_diag_simple(mut bag, DIAG_SPACE_PRED_CALL_FORBIDDEN, reg.unit_id, reg.file, node.span)
+            return null
+        }
+        case OpAssign {
+            space_diag_simple(mut bag, DIAG_SPACE_PRED_MUTATION, reg.unit_id, reg.file, node.span)
+            return null
+        }
+        default {
+            space_diag_simple(mut bag, DIAG_SPACE_PRED_UNSUPPORTED, reg.unit_id, reg.file, node.span)
+            return null
+        }
+    }
+}
+
+fn pred_operand_ty_index(list<PredOperandNode> nodes, u32 idx) → u32 ∪ none {
+    let PredOperandNode ∪ none node ← pred_operand_at(nodes, idx)
+
+    if node ⊨ none then return null
+
+    match node.kind {
+        case OpIntLit let ?, ty then return ty
+        case OpFloatLit let ?, ty then return ty
+        case OpBoolLit let ?, ty then return ty
+        case OpTextLit let ?, ty then return ty
+        case OpNilLit let ty then return ty
+        case OpNonFinite let ty then return ty
+        case OpAxisRef let ?, ty then return ty
+        case OpBinderRef let ?, ty then return ty
+        case OpRuntimePath let ?, ty then return ty
+        default then return null
+    }
+}
+
+fn validate_range_probe_and_step(SpaceRegistry reg, table.TypeTable types, list<PredOperandNode> nodes, bool end_unbounded, bool has_step, i128 step_const, bool step_is_runtime, span_mod.Span span, u32 probe_idx, mut diag_mod.DiagnosticBag bag, bool is_axis_bound) → bool {
+    if end_unbounded {
+        let string code ← when is_axis_bound then DIAG_SPACE_AXIS_DOMAIN_UNBOUNDED else DIAG_SPACE_PRED_UNSUPPORTED
+        space_diag_simple(mut bag, code, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if has_step and step_is_runtime {
+        space_diag_simple(mut bag, DIAG_SPACE_PRED_RUNTIME_INPUT, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if has_step and step_const ≼ 0 {
+        space_diag_simple(mut bag, DIAG_RANGE_STEP_NOT_POSITIVE, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    let u32 ∪ none probe_ty ← pred_operand_ty_index(nodes, probe_idx)
+
+    if probe_ty ⊭ none and ¬ type_is_integer_carrier(types, probe_ty) {
+        let PredOperandNode ∪ none pnode ← pred_operand_at(nodes, probe_idx)
+        let span_mod.Span pspan ← when pnode ⊭ none then pnode.span else span
+        space_diag_simple(mut bag, DIAG_RANGE_OPERAND_MUST_BE_NUMERIC, reg.unit_id, reg.file, pspan)
+        return false
+    }
+
+    return true
+}
+
+fn check_range_carrier(mut SpaceRegistry reg, table.TypeTable types, list<PredOperandNode> nodes, u32 start_idx, u32 end_idx, bool inclusive, bool end_unbounded, bool has_step, i128 step_const, bool step_is_runtime, span_mod.Span span, map<u32, u32> axis_orders, u32 probe_idx, bool negated, mut diag_mod.DiagnosticBag bag, bool is_axis_bound) → u32 ∪ none {
+    if ¬ validate_range_probe_and_step(reg, types, nodes, end_unbounded, has_step, step_const, step_is_runtime, span, probe_idx, mut bag, is_axis_bound) {
+        return null
+    }
+
+    let u32 ∪ none s_id ← normalize_pred_leaf(mut reg, nodes, start_idx, axis_orders, mut bag, is_axis_bound)
+    let u32 ∪ none e_id ← normalize_pred_leaf(mut reg, nodes, end_idx, axis_orders, mut bag, is_axis_bound)
+    let u32 ∪ none p_id ← normalize_pred_leaf(mut reg, nodes, probe_idx, axis_orders, mut bag, is_axis_bound)
+
+    if s_id ⊨ none or e_id ⊨ none or p_id ⊨ none then return null
+
+    mut u64 step_val ← 1
+
+    if has_step {
+        step_val ↤ step_const ⊥ 1
+    }
+
+    return space_intern_pred(mut reg, variant PredInRange { value_id ← p_id, start_id ← s_id, end_id ← e_id, inclusive ← inclusive, step ← step_val, negated ← negated })
+}
+
+fn validate_array_probe_type(SpaceRegistry reg, list<PredOperandNode> nodes, list<u32> elem_idxs, bool has_spread, bool has_infer, span_mod.Span span, u32 probe_idx, mut diag_mod.DiagnosticBag bag) → bool {
+    if has_spread {
+        space_diag_simple(mut bag, DIAG_SPACE_PRED_RUNTIME_INPUT, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if has_infer {
+        space_diag_simple(mut bag, DIAG_SPACE_PRED_UNSUPPORTED, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    let u32 ∪ none probe_ty ← pred_operand_ty_index(nodes, probe_idx)
+
+    if probe_ty ⊨ none or elem_idxs.length() ≡ 0 then return true
+
+    let u32 ∪ none first_elem_ty ← pred_operand_ty_index(nodes, elem_idxs[0])
+
+    if first_elem_ty ⊭ none and first_elem_ty ≢ probe_ty {
+        let PredOperandNode ∪ none pnode ← pred_operand_at(nodes, probe_idx)
+        let span_mod.Span pspan ← when pnode ⊭ none then pnode.span else span
+        space_diag_simple(mut bag, DIAG_MEMBERSHIP_OPERAND_TYPE_MISMATCH, reg.unit_id, reg.file, pspan)
+        return false
+    }
+
+    return true
+}
+
+fn check_array_carrier(mut SpaceRegistry reg, list<PredOperandNode> nodes, list<u32> elem_idxs, bool has_spread, bool has_infer, span_mod.Span span, map<u32, u32> axis_orders, u32 probe_idx, bool negated, mut diag_mod.DiagnosticBag bag, bool is_axis_bound) → u32 ∪ none {
+    if ¬ validate_array_probe_type(reg, nodes, elem_idxs, has_spread, has_infer, span, probe_idx, mut bag) {
+        return null
+    }
+
+    mut list<u32> norm_elems ← []
+    mut bool all_ok ← true
+
+    for from elem_idxs let eidx {
+        let u32 ∪ none eid ← normalize_pred_leaf(mut reg, nodes, eidx, axis_orders, mut bag, is_axis_bound)
+
+        if eid ⊨ none {
+            all_ok ← false
+        }
+        else {
+            norm_elems.append(eid)
+        }
+    }
+
+    let u32 ∪ none p_id ← normalize_pred_leaf(mut reg, nodes, probe_idx, axis_orders, mut bag, is_axis_bound)
+
+    if ¬ all_ok or p_id ⊨ none then return null
+
+    return space_intern_pred(mut reg, variant PredInList { value_id ← p_id, elem_ids ← norm_elems, negated ← negated })
+}
+
+# Normalize forward (∈/∉) and reverse (∋/∌) membership in space predicates and dependent bounds (#5256).
+@ public
+fn check_space_membership_predicate(mut SpaceRegistry reg, table.TypeTable types, MembershipClassifyResult cls, list<PredOperandNode> nodes, u32 lhs_idx, u32 rhs_idx, map<u32, u32> axis_orders, mut diag_mod.DiagnosticBag bag, bool is_axis_bound) → MembershipCheckResult {
+    let u32 probe_idx ← when cls.is_reverse then rhs_idx else lhs_idx
+    let u32 carrier_idx ← when cls.is_reverse then lhs_idx else rhs_idx
+    let PredOperandNode ∪ none cnode ← pred_operand_at(nodes, carrier_idx)
+
+    if cnode ⊨ none {
+        return MembershipCheckResult { ok ← false, predicate_id ← null, swapped_for_norm ← cls.is_reverse, eval_order ← OrderLhsThenRhs }
+    }
+
+    mut bool is_range ← false
+    mut bool is_text ← false
+    mut u32 ∪ none pred_id ← null
+
+    match cnode.kind {
+        case OpRange let start_idx, end_idx, inclusive, end_unbounded, has_step, step_const, step_is_runtime {
+            is_range ← true
+            pred_id ← check_range_carrier(mut reg, types, nodes, start_idx, end_idx, inclusive, end_unbounded, has_step, step_const, step_is_runtime, cnode.span, axis_orders, probe_idx, cls.negated, mut bag, is_axis_bound)
+        }
+        case OpArray let elem_idxs, has_spread, has_infer {
+            pred_id ← check_array_carrier(mut reg, nodes, elem_idxs, has_spread, has_infer, cnode.span, axis_orders, probe_idx, cls.negated, mut bag, is_axis_bound)
+        }
+        case OpAxisRef let ?, ty {
+            is_text ← type_is_text_carrier(types, ty)
+            space_diag_simple(mut bag, DIAG_SPACE_PRED_RUNTIME_INPUT, reg.unit_id, reg.file, cnode.span)
+        }
+        case OpRuntimePath let ?, ty {
+            is_text ← type_is_text_carrier(types, ty)
+            space_diag_simple(mut bag, DIAG_SPACE_PRED_RUNTIME_INPUT, reg.unit_id, reg.file, cnode.span)
+        }
+        case OpTextLit let ?, ? {
+            is_text ← true
+            space_diag_simple(mut bag, DIAG_SPACE_PRED_UNSUPPORTED, reg.unit_id, reg.file, cnode.span)
+        }
+        default {
+            space_diag_simple(mut bag, DIAG_SPACE_PRED_UNSUPPORTED, reg.unit_id, reg.file, cnode.span)
+        }
+    }
+
+    let MembershipEvalOrder order ← membership_eval_order(cls.is_reverse, is_range, is_text)
+    return MembershipCheckResult { ok ← pred_id ⊭ none, predicate_id ← pred_id, swapped_for_norm ← cls.is_reverse, eval_order ← order }
+}
+
+# =========================================================================
+# PREDICATE PARTIAL EVALUATION (THREE-VALUED, FOR STATIC ADMISSION)
+# =========================================================================
+
+fn eval_pred_in_range(SpaceRegistry reg, u32 value_id, u32 start_id, u32 end_id, bool inclusive, u64 step, bool negated, list<SpaceAxisValue ∪ none> coords) → bool ∪ none {
+    let OptI128 v ← eval_pred_int(reg, value_id, coords)
+    let OptI128 s ← eval_pred_int(reg, start_id, coords)
+    let OptI128 e ← eval_pred_int(reg, end_id, coords)
+
+    if ¬ v.present or ¬ s.present or ¬ e.present or step ≡ 0 then return null
+
+    let i128 step_i ↤ step
+    let bool upper_ok ← when inclusive then v.value ≼ e.value else v.value ≺ e.value
+    let bool hit ← v.value ≽ s.value and upper_ok and (v.value - s.value) % step_i ≡ 0
+    let bool out ← when negated then (¬ hit) else hit
+    return out
+}
+
+fn eval_pred_in_list(SpaceRegistry reg, u32 value_id, list<u32> elem_ids, bool negated, list<SpaceAxisValue ∪ none> coords) → bool ∪ none {
+    let SpaceAxisValue ∪ none v ← eval_pred_value(reg, value_id, coords)
+
+    if v ⊨ none then return null
+
+    mut bool found ← false
+
+    for from elem_ids let eid {
+        let SpaceAxisValue ∪ none item ← eval_pred_value(reg, eid, coords)
+
+        if item ⊨ none then return null
+
+        if axis_value_eq(v, item) {
+            found ← true
+        }
+    }
+
+    let bool out ← when negated then (¬ found) else found
+    return out
+}
+
+fn eval_pred_unary(SpaceRegistry reg, SpacePredUnOp op, u32 operand_id, list<SpaceAxisValue ∪ none> coords) → bool ∪ none {
+    let bool ∪ none inner ← eval_predicate_partial(reg, operand_id, coords)
+
+    if inner ⊨ none then return null
+
+    match op {
+        case PredNot {
+            let bool out ← ¬ inner
+            return out
+        }
+        default then return null
+    }
+}
+
+@ public
+fn eval_predicate_partial(SpaceRegistry reg, u32 pred_id, list<SpaceAxisValue ∪ none> coords) → bool ∪ none {
+    let SpacePredicateNode ∪ none node ← space_get_pred(reg, pred_id)
+
+    if node ⊨ none then return null
+
+    match node {
+        case PredBool let v then return v
+        case PredValue let val {
+            match val {
+                case BoolVal let b then return b
+                default then return null
+            }
+        }
+        case PredUnary let op, operand_id then return eval_pred_unary(reg, op, operand_id, coords)
+        case PredBinary let op, lhs_id, rhs_id then return eval_pred_binary(reg, op, lhs_id, rhs_id, coords)
+        case PredInRange let value_id, start_id, end_id, inclusive, step, negated then return eval_pred_in_range(reg, value_id, start_id, end_id, inclusive, step, negated, coords)
+        case PredInList let value_id, elem_ids, negated then return eval_pred_in_list(reg, value_id, elem_ids, negated, coords)
+        default then return null
+    }
+}
+
+fn eval_pred_value(SpaceRegistry reg, u32 pred_id, list<SpaceAxisValue ∪ none> coords) → SpaceAxisValue ∪ none {
+    let SpacePredicateNode ∪ none node ← space_get_pred(reg, pred_id)
+
+    if node ⊨ none then return null
+
+    match node {
+        case PredValue let val then return val
+        case PredAxis let order {
+            let signed idx ↤ order ⊥ -1
+
+            if idx ≺ 0 or idx ≽ len_signed(coords.length()) then return null
+
+            return coords[idx]
+        }
+        default then return null
+    }
+}
+
+fn eval_pred_int(SpaceRegistry reg, u32 pred_id, list<SpaceAxisValue ∪ none> coords) → OptI128 {
+    let SpaceAxisValue ∪ none val ← eval_pred_value(reg, pred_id, coords)
+
+    if val ⊨ none then return opt_i128_none()
+
+    return axis_value_as_i128(val)
+}
+
+fn eval_pred_logic(bool ∪ none l, bool ∪ none r, bool is_and) → bool ∪ none {
+    if is_and {
+        if opt_bool_is(l, false) or opt_bool_is(r, false) then return false
+
+        if opt_bool_is(l, true) and opt_bool_is(r, true) then return true
+
+        return null
+    }
+
+    if opt_bool_is(l, true) or opt_bool_is(r, true) then return true
+
+    if opt_bool_is(l, false) and opt_bool_is(r, false) then return false
+
+    return null
+}
+
+fn eval_pred_binary(SpaceRegistry reg, SpacePredBinOp op, u32 lhs_id, u32 rhs_id, list<SpaceAxisValue ∪ none> coords) → bool ∪ none {
+    match op {
+        case PredAnd then return eval_pred_logic(eval_predicate_partial(reg, lhs_id, coords), eval_predicate_partial(reg, rhs_id, coords), true)
+        case PredOr then return eval_pred_logic(eval_predicate_partial(reg, lhs_id, coords), eval_predicate_partial(reg, rhs_id, coords), false)
+        case PredEq {
+            let SpaceAxisValue ∪ none l ← eval_pred_value(reg, lhs_id, coords)
+            let SpaceAxisValue ∪ none r ← eval_pred_value(reg, rhs_id, coords)
+
+            if l ⊨ none or r ⊨ none then return null
+
+            return axis_value_eq(l, r)
+        }
+        case PredNotEq {
+            let SpaceAxisValue ∪ none l ← eval_pred_value(reg, lhs_id, coords)
+            let SpaceAxisValue ∪ none r ← eval_pred_value(reg, rhs_id, coords)
+
+            if l ⊨ none or r ⊨ none then return null
+
+            let bool out ← ¬ axis_value_eq(l, r)
+            return out
+        }
+        case PredLt or PredLtEq or PredGt or PredGtEq then return eval_pred_cmp(reg, op, lhs_id, rhs_id, coords)
+        default then return null
+    }
+}
+
+fn eval_pred_cmp(SpaceRegistry reg, SpacePredBinOp op, u32 lhs_id, u32 rhs_id, list<SpaceAxisValue ∪ none> coords) → bool ∪ none {
+    let OptI128 l ← eval_pred_int(reg, lhs_id, coords)
+    let OptI128 r ← eval_pred_int(reg, rhs_id, coords)
+
+    if ¬ l.present or ¬ r.present then return null
+
+    match op {
+        case PredLt {
+            let bool out ← l.value ≺ r.value
+            return out
+        }
+        case PredLtEq {
+            let bool out ← l.value ≼ r.value
+            return out
+        }
+        case PredGt {
+            let bool out ← l.value ≻ r.value
+            return out
+        }
+        case PredGtEq {
+            let bool out ← l.value ≽ r.value
+            return out
+        }
+        default then return null
+    }
+}
+
+# =========================================================================
+# DEPENDENT AXES, SPACE METHODS, FAMILIES & WITNESSES
+# =========================================================================
+
+@ public
+fn check_dependent_axis_order(list<DependentAxisInput> axes, unsigned unit_id, string file, mut diag_mod.DiagnosticBag bag) → bool {
+    mut map<u32, bool> seen ← empty
+    mut bool all_ok ← true
+
+    for from axes let axis {
+        for from axis.referenced_defs let dep {
+            if seen.get(dep) ⊨ none {
+                if is_axis_def_in_list(axes, dep) {
+                    space_diag_emit(mut bag, DIAG_SPACE_DERIVED_CYCLE, unit_id, file, axis.span, [diag_mod.arg_new("name", axis.name)])
+                    all_ok ← false
+                }
+            }
+        }
+
+        seen[axis.def_raw] ← true
+    }
+
+    return all_ok
+}
+
+fn is_axis_def_in_list(list<DependentAxisInput> axes, u32 target_def) → bool {
+    for from axes let axis {
+        if axis.def_raw ≡ target_def then return true
+    }
+
+    return false
+}
+
+@ public
+fn is_reserved_space_intrinsic(string method_name) → bool {
+    return method_name ∈ ["rank", "shape", "capacity", "length", "ordinal", "indices"]
+}
+
+@ public
+fn check_space_axis_registration(SpaceRegistry reg, SpaceAxisSpec axis, table.TypeTable types, string axis_name, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → bool {
+    let unsigned ∪ none dup_idx ← axis_domain_find_duplicate(axis.domain)
+
+    if dup_idx ⊭ none {
+        space_diag_axis(mut bag, DIAG_SPACE_AXIS_DUPLICATE_COORD, reg.unit_id, reg.file, span, axis_name)
+        return false
+    }
+
+    match axis.domain {
+        case IntRange let ?, ?, ?, step {
+            if ¬ type_is_integer_carrier(types, axis.ty_index) {
+                space_diag_axis(mut bag, DIAG_SPACE_AXIS_RANGE_REQUIRES_INT, reg.unit_id, reg.file, span, axis_name)
+                return false
+            }
+
+            if step ≡ 0 {
+                space_diag_simple(mut bag, DIAG_RANGE_STEP_NOT_POSITIVE, reg.unit_id, reg.file, span)
+                return false
+            }
+
+            return true
+        }
+        default then return true
+    }
+}
+
+@ public
+fn check_space_method_registration(SpaceRegistry reg, string method_name, bool is_duplicate, SpaceMethodErrorKind body_status, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → bool {
+    if is_duplicate {
+        space_diag_emit(mut bag, DIAG_SPACE_DUPLICATE_METHOD, reg.unit_id, reg.file, span, [diag_mod.arg_new("name", method_name)])
+        return false
+    }
+
+    if is_reserved_space_intrinsic(method_name) {
+        space_diag_emit(mut bag, DIAG_SPACE_INTRINSIC_COLLISION(), reg.unit_id, reg.file, span, [diag_mod.arg_new("name", method_name)])
+        return false
+    }
+
+    match body_status {
+        case MethodOk then return true
+        case MethodCycle {
+            space_diag_simple(mut bag, DIAG_SPACE_METHOD_CYCLE, reg.unit_id, reg.file, span)
+            return false
+        }
+        case MethodCallDisallowed {
+            space_diag_simple(mut bag, DIAG_SPACE_METHOD_CALL_DISALLOWED, reg.unit_id, reg.file, span)
+            return false
+        }
+        case MethodExternalCapture {
+            space_diag_simple(mut bag, DIAG_SPACE_METHOD_EXTERNAL_CAPTURE, reg.unit_id, reg.file, span)
+            return false
+        }
+        case MethodMutationDisallowed {
+            space_diag_simple(mut bag, DIAG_SPACE_METHOD_MUTATION, reg.unit_id, reg.file, span)
+            return false
+        }
+        case MethodAllocationDisallowed {
+            space_diag_simple(mut bag, DIAG_SPACE_METHOD_ALLOCATION, reg.unit_id, reg.file, span)
+            return false
+        }
+        case MethodControlFlowDisallowed {
+            space_diag_simple(mut bag, DIAG_SPACE_METHOD_CONTROL_FLOW, reg.unit_id, reg.file, span)
+            return false
+        }
+        case MethodInvalidReturnType {
+            space_diag_simple(mut bag, DIAG_SPACE_METHOD_INVALID_RET, reg.unit_id, reg.file, span)
+            return false
+        }
+        default {
+            space_diag_simple(mut bag, DIAG_SPACE_METHOD_RET_MISMATCH, reg.unit_id, reg.file, span)
+            return false
+        }
+    }
+}
+
+fn DIAG_SPACE_INTRINSIC_COLLISION() → string {
+    return "E2044"
+}
+
+@ public
+fn check_family_specialize_args(SpaceRegistry reg, SpaceFamilySpec family, list<SpaceAppliedArg> args, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → bool {
+    if family.params.length() ≢ args.length() {
+        space_diag_simple(mut bag, DIAG_SPACE_FAMILY_WITNESS_MISMATCH, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    let signed n ← len_signed(family.params.length())
+
+    for exclusive n let i {
+        if ¬ family_param_matches_arg(family.params[i], args[i]) {
+            space_diag_simple(mut bag, DIAG_SPACE_FAMILY_WITNESS_MISMATCH, reg.unit_id, reg.file, span)
+            return false
+        }
+    }
+
+    return true
+}
+
+fn family_param_matches_arg(SpaceFamilyParam param, SpaceAppliedArg arg) → bool {
+    if param.is_size {
+        match arg {
+            case AppliedSizeArg let ? then return true
+            default then return false
+        }
+    }
+
+    match arg {
+        case AppliedTypeArg let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn check_family_value_witnesses(SpaceRegistry reg, SpaceFamilySpec family, list<SpaceWitnessArg> value_args, list<bool> arg_is_mutable, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → SpaceApplicationWitness ∪ none {
+    if family.params.length() ≻ 0 or value_args.length() ≢ family.value_params.length() {
+        space_diag_simple(mut bag, DIAG_SPACE_FAMILY_WITNESS_MISMATCH, reg.unit_id, reg.file, span)
+        return null
+    }
+
+    mut list<unsigned> dep_indices ← []
+    let signed n ← len_signed(value_args.length())
+
+    for exclusive n let i {
+        let SpaceFamilyValueParam expected ← family.value_params[i]
+        let SpaceWitnessArg actual ← value_args[i]
+
+        if arg_is_mutable[i] or actual.ty_index ≢ expected.ty_index {
+            space_diag_simple(mut bag, DIAG_SPACE_FAMILY_WITNESS_MISMATCH, reg.unit_id, reg.file, span)
+            return null
+        }
+
+        if expected.used {
+            let unsigned ui ↤ i ⊥ 0
+            dep_indices.append(ui)
+        }
+    }
+
+    return SpaceApplicationWitness { root_def_raw ← family.root_def_raw, generic_args ← family.partial_args, value_args ← value_args, dependent_value_args ← dep_indices, constant_domain ← family.constant_domain }
+}
+
+@ public
+fn check_family_witness_escape(SpaceRegistry reg, bool escapes_scope, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → bool {
+    if escapes_scope {
+        space_diag_simple(mut bag, DIAG_SPACE_FAMILY_WITNESS_ESCAPE, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    return true
+}
+
+# =========================================================================
+# POINT CONSTRUCTION, SPACE ALGEBRA, RELATIONS & MAPPINGS
+# =========================================================================
+
+@ public
+fn check_point_construct(SpaceRegistry reg, SpaceDomainSpec domain, list<PointFieldInput> fields, span_mod.Span expr_span, mut diag_mod.DiagnosticBag bag) → bool {
+    let string space_label ← space_display_name(reg, domain.space_def_raw)
+    mut map<unsigned, bool> supplied ← empty
+    mut list<SpaceAxisValue ∪ none> const_coords ← []
+
+    for exclusive domain.axes.length() let ? {
+        const_coords.append(null)
+    }
+
+    mut bool has_source ← false
+    mut bool all_ok ← true
+
+    for from fields let field {
+        let bool f_ok ← check_single_point_field(reg, domain, field, space_label, mut supplied, mut const_coords, mut has_source, mut bag)
+
+        if ¬ f_ok {
+            all_ok ← false
+        }
+    }
+
+    if ¬ has_source {
+        let signed n ← len_signed(domain.axes.length())
+
+        for exclusive n let i {
+            let unsigned ui ↤ i ⊥ 0
+
+            if supplied.get(ui) ⊨ none {
+                space_diag_emit(mut bag, DIAG_SPACE_POINT_MISSING_COORD, reg.unit_id, reg.file, expr_span, [diag_mod.arg_new("axis", "axis#§"(i)), diag_mod.arg_new("spatium", space_label)])
+                all_ok ← false
+            }
+        }
+    }
+
+    if opt_bool_is(eval_predicate_partial(reg, domain.predicate_id, const_coords), false) {
+        space_diag_emit(mut bag, DIAG_SPACE_POINT_EXCLUDED, reg.unit_id, reg.file, expr_span, [diag_mod.arg_new("spatium", space_label)])
+        return false
+    }
+
+    return all_ok
+}
+
+fn find_axis_index(SpaceDomainSpec domain, u32 name_sym) → signed ∪ none {
+    let signed n ← len_signed(domain.axes.length())
+
+    for exclusive n let i {
+        if domain.axes[i].name_sym ≡ name_sym then return i
+    }
+
+    return null
+}
+
+fn find_method_exists(SpaceDomainSpec domain, u32 name_sym) → bool {
+    for from domain.methods let method {
+        if method.name_sym ≡ name_sym then return true
+    }
+
+    return false
+}
+
+fn check_single_point_field(SpaceRegistry reg, SpaceDomainSpec domain, PointFieldInput field, string space_label, mut map<unsigned, bool> supplied, mut list<SpaceAxisValue ∪ none> const_coords, mut bool has_source, mut diag_mod.DiagnosticBag bag) → bool {
+    if field.is_computed {
+        space_diag_simple(mut bag, DIAG_STRUCT_COMPUTED_KEY_FORBIDDEN, reg.unit_id, reg.file, field.span)
+        return false
+    }
+
+    if field.is_spread {
+        has_source ← true
+        return true
+    }
+
+    let signed ∪ none axis_idx ← find_axis_index(domain, field.name_sym)
+
+    if axis_idx ⊨ none {
+        if find_method_exists(domain, field.name_sym) {
+            space_diag_emit(mut bag, DIAG_SPACE_METHOD_NOT_WRITABLE, reg.unit_id, reg.file, field.span, [diag_mod.arg_new("method", field.name)])
+            return false
+        }
+
+        space_diag_emit(mut bag, DIAG_SPACE_POINT_UNKNOWN_AXIS, reg.unit_id, reg.file, field.span, [diag_mod.arg_new("spatium", space_label), diag_mod.arg_new("axis", field.name)])
+        return false
+    }
+
+    let unsigned u_idx ↤ axis_idx ⊥ 0
+
+    if supplied.get(u_idx) ⊭ none {
+        space_diag_emit(mut bag, DIAG_SPACE_POINT_DUPLICATE_COORD, reg.unit_id, reg.file, field.span, [diag_mod.arg_new("axis", field.name), diag_mod.arg_new("spatium", space_label)])
+        return false
+    }
+
+    supplied[u_idx] ← true
+
+    if ¬ field.has_value {
+        space_diag_simple(mut bag, DIAG_STRUCT_FIELD_REQUIRES_VALUE, reg.unit_id, reg.file, field.span)
+        return false
+    }
+
+    let SpaceAxisSpec axis ← domain.axes[axis_idx]
+
+    if field.value_ty_index ≢ axis.ty_index {
+        space_diag_simple(mut bag, DIAG_FIELD_INIT_TYPE_MISMATCH, reg.unit_id, reg.file, field.span)
+        return false
+    }
+
+    let SpaceAxisValue ∪ none sval ← field.static_value
+
+    if sval ⊭ none {
+        let bool ∪ none in_dom ← axis_domain_contains_static(axis.domain, sval)
+
+        if opt_bool_is(in_dom, false) {
+            space_diag_emit(mut bag, DIAG_SPACE_POINT_OUT_OF_DOMAIN, reg.unit_id, reg.file, field.span, [diag_mod.arg_new("axis", field.name), diag_mod.arg_new("spatium", space_label)])
+            return false
+        }
+
+        const_coords[axis_idx] ← sval
+    }
+
+    return true
+}
+
+fn domain_has_axis_sym(SpaceDomainSpec dom, u32 sym) → bool {
+    for from dom.axes let a {
+        if a.name_sym ≡ sym then return true
+    }
+
+    return false
+}
+
+fn domain_has_method_sym(SpaceDomainSpec dom, u32 sym) → bool {
+    for from dom.methods let m {
+        if m.name_sym ≡ sym then return true
+    }
+
+    return false
+}
+
+@ public
+fn check_space_product_compat(SpaceDomainSpec left, SpaceDomainSpec right) → SpaceSetError {
+    for from left.axes let la {
+        if domain_has_axis_sym(right, la.name_sym) then return SetIncompatibleAxes
+
+        if domain_has_method_sym(right, la.name_sym) then return SetIncompatibleMethods
+    }
+
+    for from left.methods let lm {
+        if domain_has_axis_sym(right, lm.name_sym) or domain_has_method_sym(right, lm.name_sym) {
+            return SetIncompatibleMethods
+        }
+    }
+
+    return SetOk
+}
+
+@ public
+fn check_space_set_op_compat(SpaceRegistry reg, u32 left_ref_id, u32 right_ref_id, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → bool {
+    if ¬ space_refs_compatible(reg, left_ref_id, right_ref_id) {
+        space_diag_simple(mut bag, DIAG_SPACE_SET_INCOMPATIBLE, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    return true
+}
+
+@ public
+fn check_mapping_op_allowed(SpaceRegistry reg, u32 ref_id, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → bool {
+    let MappingEndpoints ∪ none ops ← space_mapping_endpoints(reg, ref_id, 0)
+
+    if ops ⊨ none {
+        space_diag_simple(mut bag, DIAG_SPACE_MAPPING_NOT_IMPL, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    return true
+}
+
+@ public
+fn check_relation_op_allowed(SpaceRegistry reg, u32 ref_id, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → bool {
+    let RelationEndpoints ∪ none ops ← space_relation_endpoints(reg, ref_id, 0)
+
+    if ops ⊨ none {
+        space_diag_simple(mut bag, DIAG_SPACE_RELATION_NOT_IMPL, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if space_ref_is_direct_relation(reg, ops.left_id, 0) or space_ref_is_direct_relation(reg, ops.right_id, 0) {
+        space_diag_simple(mut bag, DIAG_SPACE_RELATION_NOT_IMPL, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    return true
+}
+
+@ public
+fn check_relation_converse(mut SpaceRegistry reg, u32 ref_id, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → u32 ∪ none {
+    if ¬ check_relation_op_allowed(reg, ref_id, span, mut bag) then return null
+
+    let RelationEndpoints ∪ none ops ← space_relation_endpoints(reg, ref_id, 0)
+
+    if ops ⊨ none then return null
+
+    return space_intern_ref(mut reg, variant Relation { left_id ← ops.right_id, right_id ← ops.left_id })
+}
+
+@ public
+fn check_relation_compose(mut SpaceRegistry reg, u32 first_ref_id, u32 second_ref_id, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → u32 ∪ none {
+    if ¬ check_relation_op_allowed(reg, first_ref_id, span, mut bag) then return null
+
+    if ¬ check_relation_op_allowed(reg, second_ref_id, span, mut bag) then return null
+
+    let RelationEndpoints ∪ none r1 ← space_relation_endpoints(reg, first_ref_id, 0)
+    let RelationEndpoints ∪ none r2 ← space_relation_endpoints(reg, second_ref_id, 0)
+
+    if r1 ⊨ none or r2 ⊨ none then return null
+
+    if ¬ opt_bool_is(space_ref_relation(reg, r1.right_id, r2.left_id, Equal, 0), true) {
+        space_diag_simple(mut bag, DIAG_TYPE_MISMATCH, reg.unit_id, reg.file, span)
+        return null
+    }
+
+    return space_intern_ref(mut reg, variant Relation { left_id ← r1.left_id, right_id ← r2.right_id })
+}
+
+@ public
+fn check_mapping_power(SpaceRegistry reg, table.TypeTable types, u32 mapping_ref_id, u32 exp_ty_index, OptI128 exp_const, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → bool {
+    if ¬ check_mapping_op_allowed(reg, mapping_ref_id, span, mut bag) then return false
+
+    let MappingEndpoints ∪ none ops ← space_mapping_endpoints(reg, mapping_ref_id, 0)
+
+    if ops ⊨ none then return false
+
+    if ¬ opt_bool_is(space_ref_relation(reg, ops.domain_id, ops.codomain_id, Equal, 0), true) {
+        space_diag_op(mut bag, DIAG_SPACE_RELATION_NOT_PROVABLE, reg.unit_id, reg.file, span, "≡")
+        return false
+    }
+
+    if ¬ type_is_integer_carrier(types, exp_ty_index) {
+        space_diag_simple(mut bag, DIAG_SEMANTIC_ARGUMENT_TYPE_MISMATCH, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if exp_const.present and exp_const.value ≺ 0 {
+        space_diag_simple(mut bag, DIAG_POWER_EXPONENT_NEGATIVE, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    return true
+}
+
+# =========================================================================
+# DOMAIN-INDEXED FIELD CHECKING (convert/field.rs & keyed access)
+# =========================================================================
+
+@ public
+fn compact_scalar_field_kind(table.TypeTable types, u32 ty_index) → CompactScalarFieldKind ∪ none {
+    let ids.TypeId tid ← ids.type_id_new(types.unit, ty_index)
+    mut table.TypeForm ∪ none form ← null
+
+    do {
+        form ← table.table_get(types, tid)
+    }
+    catch err {
+        return null
+    }
+
+    if form ⊨ none then return null
+
+    match form {
+        case Prim let prim then return scalar_field_kind_prim(prim)
+        case SizedNumeric let ?, width then return scalar_field_kind_width(width)
+        case Bits let width then return scalar_field_kind_bits(width)
+        default then return null
+    }
+}
+
+fn scalar_field_kind_prim(table.Primitive prim) → CompactScalarFieldKind ∪ none {
+    switch table.primitive_tag(prim) {
+        case 3 then return ScalarBool
+        case 2 then return ScalarF64
+        case 1, 15 then return ScalarI64
+        case 16 then return ScalarU64
+        default then return null
+    }
+}
+
+fn scalar_field_kind_width(table.NumericWidth width) → CompactScalarFieldKind ∪ none {
+    match width {
+        case F32 then return ScalarF32
+        case F64 then return ScalarF64
+        case I32 then return ScalarI32
+        case I64 then return ScalarI64
+        case U8 then return ScalarU8
+        case U32 then return ScalarU32
+        case U64 then return ScalarU64
+        default then return null
+    }
+}
+
+fn scalar_field_kind_bits(table.BitsWidth width) → CompactScalarFieldKind ∪ none {
+    match width {
+        case B8 then return ScalarU8
+        case B32 then return ScalarU32
+        case B64 then return ScalarU64
+        default then return null
+    }
+}
+
+@ public
+fn compact_scalar_elem_bytes(CompactScalarFieldKind kind) → u64 {
+    match kind {
+        case ScalarU8 or ScalarBool then return 1
+        case ScalarF32 or ScalarI32 or ScalarU32 then return 4
+        case ScalarF64 or ScalarI64 or ScalarU64 then return 8
+    }
+}
+
+@ public
+fn check_field_compact_layout(SpaceRegistry reg, table.TypeTable types, u32 domain_ref_id, u32 elem_ty_index, unsigned tensor_rank, u64 ∪ none tensor_len, u64 ∪ none domain_exact_len, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → bool {
+    let CompactScalarFieldKind ∪ none kind ← compact_scalar_field_kind(types, elem_ty_index)
+
+    if kind ⊨ none {
+        space_diag_simple(mut bag, DIAG_FIELD_ELEMENT_UNSUPPORTED, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if space_ref_is_mapping(reg, domain_ref_id, 0) {
+        space_diag_simple(mut bag, DIAG_FIELD_OP_NOT_IMPL, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if domain_exact_len ⊨ none {
+        space_diag_simple(mut bag, DIAG_FIELD_DOMAIN_INVALID, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if domain_exact_len ≻ SPACE_EXACT_COUNT_BUDGET or tensor_rank ≢ 1 {
+        space_diag_simple(mut bag, DIAG_FIELD_LAYOUT_INVALID, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if tensor_len ⊭ none and tensor_len ≢ domain_exact_len {
+        space_diag_simple(mut bag, DIAG_FIELD_LAYOUT_INVALID, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    return true
+}
+
+@ public
+fn check_field_key_access(SpaceRegistry reg, u32 field_domain_ref_id, bool key_is_point, u32 key_domain_ref_id, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → bool {
+    if ¬ key_is_point {
+        space_diag_simple(mut bag, DIAG_FIELD_KEY_MUST_BE_POINT, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if ¬ space_refs_compatible(reg, key_domain_ref_id, field_domain_ref_id) {
+        space_diag_simple(mut bag, DIAG_FIELD_KEY_DOMAIN_MISMATCH, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    if ¬ opt_bool_is(space_ref_subset(reg, key_domain_ref_id, field_domain_ref_id, 0), true) {
+        space_diag_simple(mut bag, DIAG_FIELD_KEY_TRANSPORT_UNPROVED, reg.unit_id, reg.file, span)
+        return false
+    }
+
+    return true
+}
+
+# =========================================================================
+# SYMBOLIC MEMBER COUNT ARENA (space_expr.rs / space_mapping.rs)
+# =========================================================================
+
+@ public
+fn count_arena_new() → SpaceCountArena {
+    return SpaceCountArena { nodes ← [] }
+}
+
+@ public
+fn count_const(mut SpaceCountArena arena, u64 value) → u32 {
+    let unsigned raw_len ← arena.nodes.length()
+    let u32 out ↤ raw_len ⊥ 0
+    arena.nodes.append(variant CountConst { value ← value })
+    return out
+}
+
+@ public
+fn count_sym(mut SpaceCountArena arena, u32 sym_id) → u32 {
+    let unsigned raw_len ← arena.nodes.length()
+    let u32 out ↤ raw_len ⊥ 0
+    arena.nodes.append(variant CountSym { sym_id ← sym_id })
+    return out
+}
+
+fn count_node_const(SpaceCountArena arena, u32 id) → u64 ∪ none {
+    let signed idx ↤ id ⊥ -1
+
+    if idx ≺ 0 or idx ≽ len_signed(arena.nodes.length()) then return null
+
+    let SpaceCountNode node ← arena.nodes[idx]
+
+    match node {
+        case CountConst let value then return value
+        default then return null
+    }
+}
+
+@ public
+fn count_mapping_expr(mut SpaceCountArena arena, SpaceMemberCount domain, SpaceMemberCount codomain) → SpaceMemberCount {
+    match domain {
+        case ExactCount let d {
+            if opt_u64_is(count_node_const(arena, d), 0) {
+                return variant ExactCount { expr_id ← count_const(mut arena, 1) }
+            }
+
+            match codomain {
+                case ExactCount let c {
+                    let unsigned raw_len ← arena.nodes.length()
+                    let u32 out ↤ raw_len ⊥ 0
+                    arena.nodes.append(variant CountPow { base ← c, exp ← d })
+                    return variant ExactCount { expr_id ← out }
+                }
+                case UnknownPredicate then return variant UnknownPredicate
+            }
+        }
+        case UnknownPredicate {
+            match codomain {
+                case ExactCount let c {
+                    if opt_u64_is(count_node_const(arena, c), 1) {
+                        return variant ExactCount { expr_id ← count_const(mut arena, 1) }
+                    }
+
+                    return variant UnknownPredicate
+                }
+                case UnknownPredicate then return variant UnknownPredicate
+            }
+        }
+    }
+}
+
+@ public
+fn count_relation_expr(mut SpaceCountArena arena, SpaceMemberCount left, SpaceMemberCount right) → SpaceMemberCount {
+    match left {
+        case ExactCount let l {
+            if opt_u64_is(count_node_const(arena, l), 0) {
+                return variant ExactCount { expr_id ← count_const(mut arena, 1) }
+            }
+
+            match right {
+                case ExactCount let r {
+                    if opt_u64_is(count_node_const(arena, r), 0) {
+                        return variant ExactCount { expr_id ← count_const(mut arena, 1) }
+                    }
+
+                    let unsigned raw_p ← arena.nodes.length()
+                    let u32 p_id ↤ raw_p ⊥ 0
+                    arena.nodes.append(variant CountProd { lhs ← l, rhs ← r })
+                    let u32 two_id ← count_const(mut arena, 2)
+                    let unsigned raw_e ← arena.nodes.length()
+                    let u32 e_id ↤ raw_e ⊥ 0
+                    arena.nodes.append(variant CountPow { base ← two_id, exp ← p_id })
+                    return variant ExactCount { expr_id ← e_id }
+                }
+                case UnknownPredicate then return variant UnknownPredicate
+            }
+        }
+        case UnknownPredicate {
+            match right {
+                case ExactCount let r {
+                    if opt_u64_is(count_node_const(arena, r), 0) {
+                        return variant ExactCount { expr_id ← count_const(mut arena, 1) }
+                    }
+
+                    return variant UnknownPredicate
+                }
+                case UnknownPredicate then return variant UnknownPredicate
+            }
+        }
+    }
+}
+
+@ public
+fn count_is_concrete(SpaceCountArena arena, u32 id, unsigned depth) → bool {
+    if depth ≽ SPACE_MAX_RECURSION_DEPTH then return false
+
+    let signed idx ↤ id ⊥ -1
+
+    if idx ≺ 0 or idx ≽ len_signed(arena.nodes.length()) then return false
+
+    let SpaceCountNode node ← arena.nodes[idx]
+
+    match node {
+        case CountConst let ? then return true
+        case CountSym let ? then return false
+        case CountSum let l, r then return count_is_concrete(arena, l, depth + 1) and count_is_concrete(arena, r, depth + 1)
+        case CountProd let l, r then return count_is_concrete(arena, l, depth + 1) and count_is_concrete(arena, r, depth + 1)
+        case CountPow let b, e then return count_is_concrete(arena, b, depth + 1) and count_is_concrete(arena, e, depth + 1)
+    }
+}
+
+@ public
+fn domain_query_result_kind(DomainQueryKind query) → string {
+    match query {
+        case QueryRank then return "unsigned"
+        case QueryShape then return "list<unsigned>"
+        case QueryCapacity then return "unsigned"
+        case QueryLength then return "unsigned"
+        case QueryIndex then return "point"
+        case QueryOrdinal then return "unsigned"
+        case QueryIndices then return "list<unsigned>"
+    }
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag_mod
+import from "radix-hir:module" let hir_mod
+
+fn is_bool_opt(bool ∪ none v, bool expected) → bool {
+    if v ⊨ none then return false
+
+    return v ≡ expected
+}
+
+fn is_code(string ∪ none actual, string expected) → bool {
+    if actual ⊨ none then return false
+
+    return actual ≡ expected
+}
+
+describe "Nominal domain identity vs equal cardinality" {
+    test "rejects equality and compatibility between distinct equal-size spaces" {
+        mut SpaceRegistry reg ← space_registry_new(1, "test.fab")
+        let u32 p0 ← reg.true_pred_id
+        let SpaceAxisSpec ax_a ← SpaceAxisSpec { def_raw ← 4100, name_sym ← 1, order ← 0, ty_index ← 15, domain ← variant IntRange { start ← variant IntVal { value ← 0 }, end ← variant IntVal { value ← 3 }, inclusive ← false, step ← 1 }, requires_runtime_uniqueness_check ← false, static_extent ← 3 }
+        let SpaceAxisSpec ax_b ← SpaceAxisSpec { def_raw ← 4101, name_sym ← 1, order ← 0, ty_index ← 15, domain ← variant IntRange { start ← variant IntVal { value ← 0 }, end ← variant IntVal { value ← 3 }, inclusive ← false, step ← 1 }, requires_runtime_uniqueness_check ← false, static_extent ← 3 }
+        let u32 ref_a ← space_register_domain(mut reg, SpaceDomainSpec { space_def_raw ← 4096, size_param_syms ← [], axes ← [ax_a], methods ← [], predicate_id ← p0 }, "A")
+        let u32 ref_b ← space_register_domain(mut reg, SpaceDomainSpec { space_def_raw ← 4097, size_param_syms ← [], axes ← [ax_b], methods ← [], predicate_id ← p0 }, "B")
+
+        let u64 ∪ none cnt ← int_range_count(0, 3, false, 1)
+        assert cnt ⊭ none and cnt ≡ 3
+        assert is_bool_opt(space_ref_relation(reg, ref_a, ref_a, Equal, 0), true)
+        assert is_bool_opt(space_ref_relation(reg, ref_a, ref_b, Equal, 0), false)
+        assert is_bool_opt(space_ref_relation(reg, ref_a, ref_b, NotEqual, 0), true)
+        assert ¬ space_refs_compatible(reg, ref_a, ref_b)
+        assert space_refs_compatible(reg, ref_a, ref_a)
+
+        let u32 ref_a_sub ← space_register_refinement(mut reg, ref_a, 10, 20, p0)
+        assert is_bool_opt(space_ref_subset(reg, ref_a_sub, ref_a, 0), true)
+        assert is_bool_opt(space_ref_subset(reg, ref_a_sub, ref_b, 0), false)
+        assert space_refs_compatible(reg, ref_a_sub, ref_a)
+        assert ¬ space_refs_compatible(reg, ref_a_sub, ref_b)
+    }
+
+    test "point store compatibility distinguishes fit, violation, unresolved, and incompatible" {
+        mut SpaceRegistry reg ← space_registry_new(1, "test.fab")
+        let u32 p0 ← reg.true_pred_id
+        let u32 ref_a ← space_register_domain(mut reg, SpaceDomainSpec { space_def_raw ← 4096, size_param_syms ← [], axes ← [], methods ← [], predicate_id ← p0 }, "A")
+        let u32 ref_b ← space_register_domain(mut reg, SpaceDomainSpec { space_def_raw ← 4097, size_param_syms ← [], axes ← [], methods ← [], predicate_id ← p0 }, "B")
+        let u32 ref_a_sub ← space_register_refinement(mut reg, ref_a, 0, 5, p0)
+
+        assert check_point_store_compat(reg, ref_a_sub, ref_a, false, true, false) ≡ ProvenFit
+        assert check_point_store_compat(reg, ref_a, ref_a_sub, true, false, true) ≡ ProvenViolation
+        assert check_point_store_compat(reg, ref_a, ref_a_sub, true, false, false) ≡ UnresolvedCompatible
+        assert check_point_store_compat(reg, ref_a, ref_b, false, false, false) ≡ Incompatible
+    }
+}
+
+describe "Reverse membership normalization (#5256) and eval order (#5259)" {
+    test "accepts reverse list, half-open, inclusive, and stepped range membership" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let table.TypeTable types ← table.table_new(u)
+        let u32 signed_ty ← table.primitive_tag(Signed)
+        mut SpaceRegistry reg ← space_registry_new(1, "space-predicates-en.fab")
+        mut diag_mod.DiagnosticBag bag ← diag_mod.bag_new()
+        let span_mod.Span sp ← span_mod.span_new(0, 10)
+        mut map<u32, u32> axis_orders ← empty
+        axis_orders[5000 ∷ u32] ← 0
+
+        let MembershipClassifyResult ∪ none cls_pos ← classify_membership_op(hir_mod.Contains)
+        let MembershipClassifyResult ∪ none cls_neg ← classify_membership_op(hir_mod.NotContains)
+        assert cls_pos ⊭ none and cls_pos.is_reverse and ¬ cls_pos.negated
+        assert cls_neg ⊭ none and cls_neg.is_reverse and cls_neg.negated
+
+        # 2 ‥ 4 ∋ team
+        let list<PredOperandNode> nodes_ho ← [
+            PredOperandNode { kind ← variant OpIntLit { value ← 2, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpIntLit { value ← 4, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpRange { start_idx ← 0, end_idx ← 1, inclusive ← false, end_unbounded ← false, has_step ← false, step_const ← 1, step_is_runtime ← false }, span ← sp },
+            PredOperandNode { kind ← variant OpAxisRef { def_raw ← 5000, ty_index ← signed_ty }, span ← sp }
+        ]
+        let MembershipCheckResult res_ho ← check_space_membership_predicate(mut reg, types, cls_pos, nodes_ho, 2, 3, axis_orders, mut bag, false)
+        assert res_ho.ok and res_ho.swapped_for_norm and res_ho.eval_order ≡ OrderLhsThenRhs
+        assert bag.items.length() ≡ 0
+        let u32 ∪ none ho_pred ← res_ho.predicate_id
+        assert ho_pred ⊭ none
+        assert is_bool_opt(eval_predicate_partial(reg, ho_pred, [variant IntVal { value ← 2 }]), true)
+        assert is_bool_opt(eval_predicate_partial(reg, ho_pred, [variant IntVal { value ← 4 }]), false)
+
+        # [2, 3] ∌ team
+        let list<PredOperandNode> nodes_list ← [
+            PredOperandNode { kind ← variant OpIntLit { value ← 2, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpIntLit { value ← 3, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpArray { elem_idxs ← [0, 1], has_spread ← false, has_infer ← false }, span ← sp },
+            PredOperandNode { kind ← variant OpAxisRef { def_raw ← 5000, ty_index ← signed_ty }, span ← sp }
+        ]
+        let MembershipCheckResult res_list ← check_space_membership_predicate(mut reg, types, cls_neg, nodes_list, 2, 3, axis_orders, mut bag, false)
+        assert res_list.ok and res_list.eval_order ≡ OrderLhsThenRhs
+        let u32 ∪ none list_pred ← res_list.predicate_id
+        assert list_pred ⊭ none
+        assert is_bool_opt(eval_predicate_partial(reg, list_pred, [variant IntVal { value ← 2 }]), false)
+        assert is_bool_opt(eval_predicate_partial(reg, list_pred, [variant IntVal { value ← 1 }]), true)
+
+        # Eval order contract (#5259)
+        assert membership_eval_order(false, false, false) ≡ OrderRhsThenLhs
+        assert membership_eval_order(false, false, true) ≡ OrderLhsThenRhs
+        assert membership_eval_order(false, true, false) ≡ OrderLhsThenRhs
+        assert membership_eval_order(true, false, false) ≡ OrderLhsThenRhs
+
+        # 2 … 3 ∋ team (inclusive) and 0 ‥ 4 step 2 ∋ team (stepped)
+        let list<PredOperandNode> nodes_inc ← [
+            PredOperandNode { kind ← variant OpIntLit { value ← 2, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpIntLit { value ← 3, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpRange { start_idx ← 0, end_idx ← 1, inclusive ← true, end_unbounded ← false, has_step ← false, step_const ← 1, step_is_runtime ← false }, span ← sp },
+            PredOperandNode { kind ← variant OpAxisRef { def_raw ← 5000, ty_index ← signed_ty }, span ← sp }
+        ]
+        let MembershipCheckResult res_inc ← check_space_membership_predicate(mut reg, types, cls_pos, nodes_inc, 2, 3, axis_orders, mut bag, false)
+        assert res_inc.ok
+        let u32 ∪ none inc_pred ← res_inc.predicate_id
+        assert inc_pred ⊭ none
+        assert is_bool_opt(eval_predicate_partial(reg, inc_pred, [variant IntVal { value ← 3 }]), true)
+        assert is_bool_opt(eval_predicate_partial(reg, inc_pred, [variant IntVal { value ← 4 }]), false)
+
+        let list<PredOperandNode> nodes_step ← [
+            PredOperandNode { kind ← variant OpIntLit { value ← 0, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpIntLit { value ← 4, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpRange { start_idx ← 0, end_idx ← 1, inclusive ← false, end_unbounded ← false, has_step ← true, step_const ← 2, step_is_runtime ← false }, span ← sp },
+            PredOperandNode { kind ← variant OpAxisRef { def_raw ← 5000, ty_index ← signed_ty }, span ← sp }
+        ]
+        let MembershipCheckResult res_step ← check_space_membership_predicate(mut reg, types, cls_pos, nodes_step, 2, 3, axis_orders, mut bag, false)
+        assert res_step.ok
+        let u32 ∪ none step_pred ← res_step.predicate_id
+        assert step_pred ⊭ none
+        assert is_bool_opt(eval_predicate_partial(reg, step_pred, [variant IntVal { value ← 2 }]), true)
+        assert is_bool_opt(eval_predicate_partial(reg, step_pred, [variant IntVal { value ← 3 }]), false)
+
+        # Unbounded range rejected with E2002 (axis bound) / E2021 (predicate), non-positive step with E1237
+        mut diag_mod.DiagnosticBag err_bag ← diag_mod.bag_new()
+        let list<PredOperandNode> nodes_unb ← [
+            PredOperandNode { kind ← variant OpIntLit { value ← 0, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpNonFinite { ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpRange { start_idx ← 0, end_idx ← 1, inclusive ← false, end_unbounded ← true, has_step ← false, step_const ← 1, step_is_runtime ← false }, span ← sp },
+            PredOperandNode { kind ← variant OpAxisRef { def_raw ← 5000, ty_index ← signed_ty }, span ← sp }
+        ]
+        assert ¬ check_space_membership_predicate(mut reg, types, cls_pos, nodes_unb, 2, 3, axis_orders, mut err_bag, true).ok
+        assert is_code(err_bag.items[0].code, "E2002")
+        assert ¬ check_space_membership_predicate(mut reg, types, cls_pos, nodes_unb, 2, 3, axis_orders, mut err_bag, false).ok
+        assert is_code(err_bag.items[1].code, "E2021")
+
+        let list<PredOperandNode> nodes_bad_step ← [
+            PredOperandNode { kind ← variant OpIntLit { value ← 0, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpIntLit { value ← 4, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpRange { start_idx ← 0, end_idx ← 1, inclusive ← false, end_unbounded ← false, has_step ← true, step_const ← 0, step_is_runtime ← false }, span ← sp },
+            PredOperandNode { kind ← variant OpAxisRef { def_raw ← 5000, ty_index ← signed_ty }, span ← sp }
+        ]
+        assert ¬ check_space_membership_predicate(mut reg, types, cls_pos, nodes_bad_step, 2, 3, axis_orders, mut err_bag, false).ok
+        assert is_code(err_bag.items[2].code, "E1237")
+        assert canonical_f64_bits(-0.0) ≡ canonical_f64_bits(0.0)
+    }
+
+    test "rejects all four #5256 refusal forms with exact diagnostic codes" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let table.TypeTable types ← table.table_new(u)
+        let u32 signed_ty ← table.primitive_tag(Signed)
+        let u32 str_ty ← table.primitive_tag(String)
+        let MembershipClassifyResult ∪ none cls_pos ← classify_membership_op(hir_mod.Contains)
+        assert cls_pos ⊭ none
+        mut map<u32, u32> axis_orders ← empty
+        axis_orders[5000 ∷ u32] ← 0
+        let span_mod.Span sp ← span_mod.span_new(0, 8)
+
+        # 1. Runtime axis string carrier: tag ∋ "a" -> E2018
+        mut SpaceRegistry r1 ← space_registry_new(1, "reject-runtime.fab")
+        mut diag_mod.DiagnosticBag b1 ← diag_mod.bag_new()
+        let list<PredOperandNode> n1 ← [
+            PredOperandNode { kind ← variant OpAxisRef { def_raw ← 5000, ty_index ← str_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpTextLit { sym_raw ← 10, ty_index ← str_ty }, span ← sp }
+        ]
+        assert ¬ check_space_membership_predicate(mut r1, types, cls_pos, n1, 0, 1, axis_orders, mut b1, false).ok
+        assert b1.items.length() ≡ 1 and is_code(b1.items[0].code, "E2018")
+
+        # 2. Unsupported string literal carrier: "abcd" ∋ tag -> E2021
+        mut SpaceRegistry r2 ← space_registry_new(1, "reject-unsupported.fab")
+        mut diag_mod.DiagnosticBag b2 ← diag_mod.bag_new()
+        let list<PredOperandNode> n2 ← [
+            PredOperandNode { kind ← variant OpTextLit { sym_raw ← 11, ty_index ← str_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpAxisRef { def_raw ← 5000, ty_index ← str_ty }, span ← sp }
+        ]
+        assert ¬ check_space_membership_predicate(mut r2, types, cls_pos, n2, 0, 1, axis_orders, mut b2, false).ok
+        assert b2.items.length() ≡ 1 and is_code(b2.items[0].code, "E2021")
+
+        # 3. Wrong element type in reverse list: [2, 3] ∋ "bad" -> E0962
+        mut SpaceRegistry r3 ← space_registry_new(1, "reject-list.fab")
+        mut diag_mod.DiagnosticBag b3 ← diag_mod.bag_new()
+        let list<PredOperandNode> n3 ← [
+            PredOperandNode { kind ← variant OpIntLit { value ← 2, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpIntLit { value ← 3, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpArray { elem_idxs ← [0, 1], has_spread ← false, has_infer ← false }, span ← sp },
+            PredOperandNode { kind ← variant OpTextLit { sym_raw ← 12, ty_index ← str_ty }, span ← sp }
+        ]
+        assert ¬ check_space_membership_predicate(mut r3, types, cls_pos, n3, 2, 3, axis_orders, mut b3, false).ok
+        assert b3.items.length() ≡ 1 and is_code(b3.items[0].code, "E0962")
+
+        # 4. Wrong element type in reverse range: 2 ‥ 4 ∋ "bad" -> E1235
+        mut SpaceRegistry r4 ← space_registry_new(1, "reject-range.fab")
+        mut diag_mod.DiagnosticBag b4 ← diag_mod.bag_new()
+        let list<PredOperandNode> n4 ← [
+            PredOperandNode { kind ← variant OpIntLit { value ← 2, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpIntLit { value ← 4, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpRange { start_idx ← 0, end_idx ← 1, inclusive ← false, end_unbounded ← false, has_step ← false, step_const ← 1, step_is_runtime ← false }, span ← sp },
+            PredOperandNode { kind ← variant OpTextLit { sym_raw ← 13, ty_index ← str_ty }, span ← sp }
+        ]
+        assert ¬ check_space_membership_predicate(mut r4, types, cls_pos, n4, 2, 3, axis_orders, mut b4, false).ok
+        assert b4.items.length() ≡ 1 and is_code(b4.items[0].code, "E1235")
+    }
+}
+
+describe "Families, witnesses, dependent axes, points, relations, and fields" {
+    test "validates family arguments, witness immutability, and escape" {
+        mut SpaceRegistry reg ← space_registry_new(1, "fam.fab")
+        mut diag_mod.DiagnosticBag bag ← diag_mod.bag_new()
+        let span_mod.Span sp ← span_mod.span_new(0, 5)
+        let SpaceFamilySpec fam ← SpaceFamilySpec { root_def_raw ← 4096, partial_args ← [], params ← [SpaceFamilyParam { def_raw ← 1, name_sym ← 10, kind ← null, is_size ← true }], value_params ← [], constant_domain ← null, has_dependent_domain ← false }
+        assert check_family_specialize_args(reg, fam, [variant AppliedSizeArg { index_raw ← 0 }], sp, mut bag)
+        assert ¬ check_family_specialize_args(reg, fam, [variant AppliedTypeArg { type_index ← 1 }], sp, mut bag)
+        assert is_code(bag.items[0].code, "E2053")
+
+        let SpaceFamilySpec applied_fam ← SpaceFamilySpec { root_def_raw ← 4096, partial_args ← [], params ← [], value_params ← [SpaceFamilyValueParam { def_raw ← 2, name_sym ← 11, ty_index ← 15, used ← true }], constant_domain ← null, has_dependent_domain ← true }
+        let SpaceApplicationWitness ∪ none w_ok ← check_family_value_witnesses(reg, applied_fam, [SpaceWitnessArg { def_raw ← 90, ty_index ← 15 }], [false], sp, mut bag)
+        assert w_ok ⊭ none and w_ok.dependent_value_args.length() ≡ 1
+        assert check_family_value_witnesses(reg, applied_fam, [SpaceWitnessArg { def_raw ← 90, ty_index ← 15 }], [true], sp, mut bag) ⊨ none
+        assert ¬ check_family_witness_escape(reg, true, sp, mut bag)
+        assert is_code(bag.items[2].code, "E2054")
+    }
+
+    test "rejects forward dependent axis cycles, duplicate coordinates, and invalid points" {
+        mut SpaceRegistry reg ← space_registry_new(1, "dep.fab")
+        mut diag_mod.DiagnosticBag bag ← diag_mod.bag_new()
+        let span_mod.Span sp ← span_mod.span_new(0, 4)
+
+        let bool order_ok ← check_dependent_axis_order([DependentAxisInput { def_raw ← 1, name ← "a", referenced_defs ← [2], span ← sp }, DependentAxisInput { def_raw ← 2, name ← "b", referenced_defs ← [], span ← sp }], 1, "dep.fab", mut bag)
+        assert ¬ order_ok and is_code(bag.items[0].code, "E1999")
+
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let table.TypeTable types ← table.table_new(u)
+        let SpaceAxisSpec dup_axis ← SpaceAxisSpec { def_raw ← 10, name_sym ← 1, order ← 0, ty_index ← 15, domain ← variant Values { values ← [variant IntVal { value ← 2 }, variant IntVal { value ← 2 }] }, requires_runtime_uniqueness_check ← false, static_extent ← 2 }
+        assert ¬ check_space_axis_registration(reg, dup_axis, types, "edge", sp, mut bag)
+        assert is_code(bag.items[1].code, "E2001")
+
+        let SpaceAxisSpec ok_axis ← SpaceAxisSpec { def_raw ← 11, name_sym ← 1, order ← 0, ty_index ← 15, domain ← variant Values { values ← [variant IntVal { value ← 2 }, variant IntVal { value ← 4 }] }, requires_runtime_uniqueness_check ← false, static_extent ← 2 }
+        let SpaceDomainSpec dom ← SpaceDomainSpec { space_def_raw ← 4096, size_param_syms ← [], axes ← [ok_axis], methods ← [], predicate_id ← reg.true_pred_id }
+        assert check_point_construct(reg, dom, [PointFieldInput { name_sym ← 1, name ← "edge", is_computed ← false, is_spread ← false, has_value ← true, value_ty_index ← 15, static_value ← variant IntVal { value ← 4 }, span ← sp }], sp, mut bag)
+        assert ¬ check_point_construct(reg, dom, [PointFieldInput { name_sym ← 1, name ← "edge", is_computed ← false, is_spread ← false, has_value ← true, value_ty_index ← 15, static_value ← variant IntVal { value ← 9 }, span ← sp }], sp, mut bag)
+        assert is_code(bag.items[2].code, "E2026")
+    }
+
+    test "checks relations, endomap power, compact fields, and symbolic counts" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        let list<table.Primitive> prims ← table.required_primitives()
+        let u32 f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← prims[2], width ← variant F32 }).index
+        let u32 str_ty ← table.primitive_tag(prims[0])
+        let u32 signed_ty ← table.primitive_tag(prims[15])
+        mut SpaceRegistry reg ← space_registry_new(1, "rel.fab")
+        mut diag_mod.DiagnosticBag bag ← diag_mod.bag_new()
+        let span_mod.Span sp ← span_mod.span_new(0, 6)
+        let u32 p0 ← reg.true_pred_id
+        let u32 a ← space_register_domain(mut reg, SpaceDomainSpec { space_def_raw ← 4096, size_param_syms ← [], axes ← [], methods ← [], predicate_id ← p0 }, "A")
+        let u32 b ← space_register_domain(mut reg, SpaceDomainSpec { space_def_raw ← 4097, size_param_syms ← [], axes ← [], methods ← [], predicate_id ← p0 }, "B")
+        let u32 rel_ab ← space_intern_ref(mut reg, variant Relation { left_id ← a, right_id ← b })
+        let u32 rel_ba ← space_intern_ref(mut reg, variant Relation { left_id ← b, right_id ← a })
+        let u32 ∪ none conv ← check_relation_converse(mut reg, rel_ab, sp, mut bag)
+        assert conv ⊭ none and space_refs_equal(reg, conv, rel_ba, 0)
+        assert check_relation_compose(mut reg, rel_ab, rel_ba, sp, mut bag) ⊭ none
+        assert check_relation_compose(mut reg, rel_ab, rel_ab, sp, mut bag) ⊨ none
+        assert is_code(bag.items[0].code, "E0820")
+
+        let u32 endo ← space_intern_ref(mut reg, variant Mapping { domain_id ← a, codomain_id ← a })
+        assert check_mapping_power(reg, types, endo, signed_ty, opt_i128_some(3), sp, mut bag)
+        assert ¬ check_mapping_power(reg, types, endo, signed_ty, opt_i128_some(-1), sp, mut bag)
+        assert is_code(bag.items[1].code, "E0978")
+
+        assert check_field_compact_layout(reg, types, a, f32_ty, 1, 4, 4, sp, mut bag)
+        assert ¬ check_field_compact_layout(reg, types, a, str_ty, 1, 4, 4, sp, mut bag)
+        assert is_code(bag.items[2].code, "E2047")
+        assert ¬ check_field_key_access(reg, a, true, b, sp, mut bag)
+        assert is_code(bag.items[3].code, "E2056")
+
+        mut SpaceCountArena carena ← count_arena_new()
+        let u32 sym_n ← count_sym(mut carena, 1)
+        let u32 two ← count_const(mut carena, 2)
+        let SpaceMemberCount mapped ← count_mapping_expr(mut carena, variant ExactCount { expr_id ← sym_n }, variant ExactCount { expr_id ← two })
+
+        match mapped {
+            case ExactCount let eid then assert ¬ count_is_concrete(carena, eid, 0)
+            case UnknownPredicate then assert false
+        }
+
+        let u32 zero ← count_const(mut carena, 0)
+        let SpaceMemberCount empty_rel ← count_relation_expr(mut carena, variant ExactCount { expr_id ← zero }, variant UnknownPredicate)
+
+        match empty_rel {
+            case ExactCount let eid then assert count_is_concrete(carena, eid, 0)
+            case UnknownPredicate then assert false
+        }
+    }
+
+    test "rejects set incompatibility, product collisions, intrinsic collisions, non-endomap power, and bad field keys" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let table.TypeTable types ← table.table_new(u)
+        let u32 signed_ty ← table.primitive_tag(Signed)
+        mut SpaceRegistry reg ← space_registry_new(1, "ops.fab")
+        mut diag_mod.DiagnosticBag bag ← diag_mod.bag_new()
+        let span_mod.Span sp ← span_mod.span_new(0, 5)
+        let u32 p0 ← reg.true_pred_id
+
+        let SpaceAxisSpec ax1 ← SpaceAxisSpec { def_raw ← 1, name_sym ← 42, order ← 0, ty_index ← signed_ty, domain ← variant IntRange { start ← variant IntVal { value ← 0 }, end ← variant IntVal { value ← 2 }, inclusive ← false, step ← 1 }, requires_runtime_uniqueness_check ← false, static_extent ← 2 }
+        let SpaceAxisSpec ax2 ← SpaceAxisSpec { def_raw ← 2, name_sym ← 43, order ← 0, ty_index ← signed_ty, domain ← variant IntRange { start ← variant IntVal { value ← 0 }, end ← variant IntVal { value ← 2 }, inclusive ← false, step ← 1 }, requires_runtime_uniqueness_check ← false, static_extent ← 2 }
+        let SpaceDomainSpec d1 ← SpaceDomainSpec { space_def_raw ← 4096, size_param_syms ← [], axes ← [ax1], methods ← [], predicate_id ← p0 }
+        let SpaceDomainSpec d2 ← SpaceDomainSpec { space_def_raw ← 4097, size_param_syms ← [], axes ← [ax1], methods ← [], predicate_id ← p0 }
+        let SpaceDomainSpec d3 ← SpaceDomainSpec { space_def_raw ← 4098, size_param_syms ← [], axes ← [ax2], methods ← [], predicate_id ← p0 }
+        assert check_space_product_compat(d1, d2) ≡ SetIncompatibleAxes
+        assert check_space_product_compat(d1, d3) ≡ SetOk
+
+        let u32 ref_a ← space_register_domain(mut reg, d1, "A")
+        let u32 ref_b ← space_register_domain(mut reg, d3, "B")
+        assert ¬ check_space_set_op_compat(reg, ref_a, ref_b, sp, mut bag)
+        assert is_code(bag.items[0].code, "E2030")
+
+        assert ¬ check_space_method_registration(reg, "length", false, MethodOk, sp, mut bag)
+        assert is_code(bag.items[1].code, "E2044")
+        assert check_space_method_registration(reg, "samples", false, MethodOk, sp, mut bag)
+
+        let u32 non_endo ← space_intern_ref(mut reg, variant Mapping { domain_id ← ref_a, codomain_id ← ref_b })
+        assert ¬ check_mapping_power(reg, types, non_endo, signed_ty, opt_i128_some(2), sp, mut bag)
+        assert is_code(bag.items[2].code, "E2037")
+
+        assert ¬ check_field_key_access(reg, ref_a, false, ref_a, sp, mut bag)
+        assert is_code(bag.items[3].code, "E2055")
+
+        let u32 ref_a_sub ← space_register_refinement(mut reg, ref_a, 1, 5, p0)
+        assert ¬ check_field_key_access(reg, ref_a_sub, true, ref_a, sp, mut bag)
+        assert is_code(bag.items[4].code, "E2057")
+    }
+}
