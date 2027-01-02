@@ -2228,6 +2228,11 @@ pub enum BatchReconstructError {
         section: &'static str,
         reason: String,
     },
+    /// A Faber section present in the original document was omitted from reconstruction.
+    MissingEmittedBody {
+        section: &'static str,
+        reason: String,
+    },
     /// Reconstruction would mutate a signed/protected document (`E1978`).
     ProtectedContent {
         reason: String,
@@ -2239,10 +2244,15 @@ pub enum BatchReconstructError {
 /// structure (header, comments, licenses, `latex explain`, expected streams, `lean`, etc.) in
 /// canonical section order without printing warnings or errors to stderr.
 ///
+/// Every Faber section present in `raw_original` (`+++ faber` and/or `+++ faber test`) MUST have
+/// a corresponding `Some(...)` emitted body supplied; omitting a present section fails closed with
+/// [`BatchReconstructError::MissingEmittedBody`] rather than silently preserving original bytes.
+///
 /// # Errors
 ///
 /// Returns [`BatchReconstructError`] when frontmatter/sections are invalid, a requested target
-/// section is absent, or reconstruction would mutate a signed/protected document.
+/// section is absent, a present Faber section's emitted body is omitted, no Faber section exists
+/// in `raw_original`, or reconstruction would mutate a signed/protected document.
 #[cfg(feature = "hir-faber")]
 #[doc(hidden)]
 pub fn reconstruct_document_for_batch(
@@ -2269,6 +2279,30 @@ pub fn reconstruct_document_for_batch(
         return Err(BatchReconstructError::MissingSection {
             section: "faber test",
             reason: format!("{name}: document has no `+++ faber test` section to replace"),
+        });
+    }
+    if !original_split.has_program && original_split.test.is_none() {
+        return Err(BatchReconstructError::MissingSection {
+            section: "faber",
+            reason: format!(
+                "{name}: document has neither a `+++ faber` program nor a `+++ faber test` section to reconstruct"
+            ),
+        });
+    }
+    if original_split.has_program && emitted_program_body.is_none() {
+        return Err(BatchReconstructError::MissingEmittedBody {
+            section: "faber",
+            reason: format!(
+                "{name}: emitted `+++ faber` program body is required to reconstruct this document"
+            ),
+        });
+    }
+    if original_split.test.is_some() && emitted_test_body.is_none() {
+        return Err(BatchReconstructError::MissingEmittedBody {
+            section: "faber test",
+            reason: format!(
+                "{name}: emitted `+++ faber test` body is required to reconstruct this document"
+            ),
         });
     }
 
@@ -2360,6 +2394,15 @@ pub enum BatchFormatOutcome {
 /// and the document's own source locale (no locale translation), failing closed on header-only
 /// fallbacks, layout-only recovery, invalid sections, protected content, or any program/test
 /// re-emission failure.
+///
+/// **Full-section canonical formatter contract:**
+/// - Program-only documents match `faber format --canonical --stdout`
+///   (`format_single_doc_with_style(..., FormatStyle::Canonical, ...)`) byte-for-byte on identical
+///   input.
+/// - Test-bearing documents (mixed and test-only) canonicalize BOTH `+++ faber` (when present) and
+///   `+++ faber test` via `reemit_faber_test_section_staged(..., FormatStyle::Canonical)`, whereas
+///   the existing `faber format` CLI leaves `+++ faber test` verbatim (CLI defaults remain
+///   unchanged).
 #[cfg(feature = "hir-faber")]
 #[doc(hidden)]
 #[must_use]
@@ -2510,7 +2553,8 @@ pub fn canonicalize_document_for_batch(path: &Path, document: &str) -> BatchForm
             post_source_diagnostics,
         },
         Err(BatchReconstructError::InvalidSections { reason })
-        | Err(BatchReconstructError::MissingSection { reason, .. }) => {
+        | Err(BatchReconstructError::MissingSection { reason, .. })
+        | Err(BatchReconstructError::MissingEmittedBody { reason, .. }) => {
             BatchFormatOutcome::InvalidSections { reason }
         }
         Err(BatchReconstructError::ProtectedContent {

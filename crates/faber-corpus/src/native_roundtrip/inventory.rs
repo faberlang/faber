@@ -152,6 +152,16 @@ pub fn run_inventory(suite: &Path, case_filter: Option<&Path>) -> Result<Invento
             suite_manifest.cases_dir.display()
         ));
     }
+    if suite_manifest
+        .cases_dir
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(format!(
+            "cases_dir must not escape via '..': {}",
+            suite_manifest.cases_dir.display()
+        ));
+    }
     let cases_root_abs =
         fs::canonicalize(suite_abs.join(&suite_manifest.cases_dir)).map_err(|error| {
             format!(
@@ -159,6 +169,13 @@ pub fn run_inventory(suite: &Path, case_filter: Option<&Path>) -> Result<Invento
                 suite_manifest.cases_dir.display()
             )
         })?;
+    if !cases_root_abs.starts_with(&suite_abs) {
+        return Err(format!(
+            "cases_dir escapes suite root: {} -> {}",
+            suite_manifest.cases_dir.display(),
+            cases_root_abs.display()
+        ));
+    }
     if !cases_root_abs.is_dir() {
         return Err(format!(
             "cases directory is not a directory: {}",

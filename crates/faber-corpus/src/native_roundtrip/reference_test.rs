@@ -8,7 +8,10 @@ use super::{
     run_reference, run_reference_with_mode, verify_reference_row_integrity,
     write_reference_outputs,
 };
-use radix::module::driver::faber_format::ReemitGeneratorMode;
+use faber_cli_core::commands::format::prepare_format_session;
+use faber_cli_core::library::reconfigure_library_home_for_input_with_override;
+use radix::module::driver::faber_format::{ReemitGeneratorMode, reemit_faber_staged_with_mode};
+use radix::module::driver::peel_raw_source;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -46,6 +49,7 @@ fn captures_english_latin_reject_and_test_only_fixtures() -> Result<(), String> 
     assert_eq!(en_row.stage, ReferenceStage::Complete);
     assert!(en_row.analysis_ran);
     assert!(en_row.generator_invoked);
+    assert!(!en_row.generator_substituted);
     assert!(en_row.reanalysis_ran);
     assert!(en_row.reanalysis_passed);
     assert!(en_row.raw_program_sha256.is_some());
@@ -163,12 +167,98 @@ fn disabled_generator_and_sentinel_injection_fail_closed() -> Result<(), String>
     assert_eq!(sentinel_row.status, ReferenceStatus::Failed);
     assert_eq!(sentinel_row.stage, ReferenceStage::Revalidate);
     assert!(sentinel_row.analysis_ran);
-    assert!(sentinel_row.generator_invoked);
+    assert!(!sentinel_row.generator_invoked);
+    assert!(sentinel_row.generator_substituted);
     assert!(sentinel_row.reanalysis_ran);
     assert!(!sentinel_row.reanalysis_passed);
     assert!(sentinel_row.raw_program_sha256.is_none());
     assert!(sentinel_row.raw_program_blob.is_none());
     assert!(!sentinel_row.post_source_diagnostics.is_empty());
+
+    // Exact peeled body substitution still fails closed because FaberCodegen did not execute.
+    let range_rel = Path::new("corpus/reference/type/intervallum/range-inclusion.fab");
+    let range_abs = repo_root().join(range_rel);
+    let range_src = fs::read_to_string(&range_abs).map_err(|error| error.to_string())?;
+    let peeled_body = peel_raw_source(&range_abs.display().to_string(), &range_src)
+        .map_err(|error| error.to_string())?
+        .body
+        .to_owned();
+    let exact_sub = run_reference_with_mode(
+        &suite,
+        Some(range_rel),
+        None,
+        &ReemitGeneratorMode::InjectSentinel(peeled_body),
+    )?;
+    let exact_row = exact_sub
+        .entries
+        .first()
+        .ok_or_else(|| "missing exact-body sentinel row".to_owned())?;
+    assert!(!exact_row.generator_invoked);
+    assert!(exact_row.generator_substituted);
+    assert_eq!(exact_row.status, ReferenceStatus::Failed);
+    assert_eq!(exact_row.stage, ReferenceStage::Emit);
+    assert!(exact_row.raw_program_sha256.is_none());
+    assert!(exact_row.raw_program_blob.is_none());
+
+    // Truncated real fixture body triggers E0049 and retains both failed_generated_body and
+    // underlying structured reanalysis diagnostics (never placed in `output`).
+    let case_abs = repo_root().join(case);
+    let case_src = fs::read_to_string(&case_abs).map_err(|error| error.to_string())?;
+    let case_body = peel_raw_source(&case_abs.display().to_string(), &case_src)
+        .map_err(|error| error.to_string())?
+        .body
+        .to_owned();
+    let (truncated_body, _) = case_body
+        .rsplit_once('}')
+        .ok_or_else(|| "expected closing brace in program-and-tests.fab".to_owned())?;
+    let broken_body = truncated_body.to_owned();
+    let lib_home = repo_root().join("native");
+    reconfigure_library_home_for_input_with_override(Some(&lib_home), &case_abs, true);
+    let prepared = prepare_format_session(&case_abs, &case_src)
+        .map_err(|diag| format!("prepare_format_session failed: {}", diag.message))?;
+    let emit_pack = prepared
+        .session
+        .config
+        .locale_pack
+        .clone()
+        .ok_or_else(|| "missing locale pack".to_owned())?;
+    let staged_broken = reemit_faber_staged_with_mode(
+        &prepared.session,
+        &emit_pack,
+        &prepared.context_path.display().to_string(),
+        &case_src,
+        &ReemitGeneratorMode::InjectSentinel(broken_body.clone()),
+    );
+    assert!(staged_broken.output.is_none());
+    assert!(!staged_broken.generator_invoked);
+    assert!(staged_broken.generator_substituted);
+    assert_eq!(
+        staged_broken.failed_generated_body.as_deref(),
+        Some(broken_body.as_str())
+    );
+    assert!(
+        staged_broken
+            .post_source_diagnostics
+            .iter()
+            .any(|diag| diag.code == Some("E0049"))
+    );
+    assert!(!staged_broken.reanalysis_diagnostics.is_empty());
+
+    let broken_ref = run_reference_with_mode(
+        &suite,
+        Some(case),
+        None,
+        &ReemitGeneratorMode::InjectSentinel(broken_body),
+    )?;
+    let broken_row = broken_ref
+        .entries
+        .first()
+        .ok_or_else(|| "missing broken-body sentinel row".to_owned())?;
+    assert_eq!(broken_row.status, ReferenceStatus::Failed);
+    assert_eq!(broken_row.stage, ReferenceStage::Revalidate);
+    assert!(!broken_row.generator_invoked);
+    assert!(broken_row.generator_substituted);
+    assert!(!broken_row.reanalysis_diagnostics.is_empty());
 
     Ok(())
 }
@@ -188,6 +278,11 @@ fn integrity_guard_rejects_tampered_rows_and_blobs() -> Result<(), String> {
     let mut no_gen = valid_row.clone();
     no_gen.generator_invoked = false;
     assert!(verify_reference_row_integrity(&no_gen, out_dir.path()).is_err());
+
+    // Generator output marked substituted on emitted row
+    let mut substituted = valid_row.clone();
+    substituted.generator_substituted = true;
+    assert!(verify_reference_row_integrity(&substituted, out_dir.path()).is_err());
 
     // Missing reanalysis_passed
     let mut no_reval = valid_row.clone();

@@ -91,11 +91,14 @@ pub fn reemit_faber_test_section_staged(
                 stage: FaberReemitStage::Prepare,
                 analysis_ran: false,
                 generator_invoked: false,
+                generator_substituted: false,
                 reanalysis_ran: false,
                 reanalysis_passed: false,
                 output: None,
+                failed_generated_body: None,
                 source_diagnostics: vec![source_load_diagnostic(name, &error)],
                 post_source_diagnostics: Vec::new(),
+                reanalysis_diagnostics: Vec::new(),
             });
         }
     };
@@ -107,11 +110,14 @@ pub fn reemit_faber_test_section_staged(
             stage: FaberReemitStage::Prepare,
             analysis_ran: false,
             generator_invoked: false,
+            generator_substituted: false,
             reanalysis_ran: false,
             reanalysis_passed: false,
             output: None,
+            failed_generated_body: None,
             source_diagnostics: prep_diagnostics,
             post_source_diagnostics: Vec::new(),
+            reanalysis_diagnostics: Vec::new(),
         });
     }
     let Ok(source_pack) = resolve_peeled_lex_pack(source_session, &peeled, &mut prep_diagnostics)
@@ -120,11 +126,14 @@ pub fn reemit_faber_test_section_staged(
             stage: FaberReemitStage::Prepare,
             analysis_ran: false,
             generator_invoked: false,
+            generator_substituted: false,
             reanalysis_ran: false,
             reanalysis_passed: false,
             output: None,
+            failed_generated_body: None,
             source_diagnostics: prep_diagnostics,
             post_source_diagnostics: Vec::new(),
+            reanalysis_diagnostics: Vec::new(),
         });
     };
     let Ok(edition) = resolve_peeled_edition(source_session, &peeled, name, &mut prep_diagnostics)
@@ -133,11 +142,14 @@ pub fn reemit_faber_test_section_staged(
             stage: FaberReemitStage::Prepare,
             analysis_ran: false,
             generator_invoked: false,
+            generator_substituted: false,
             reanalysis_ran: false,
             reanalysis_passed: false,
             output: None,
+            failed_generated_body: None,
             source_diagnostics: prep_diagnostics,
             post_source_diagnostics: Vec::new(),
+            reanalysis_diagnostics: Vec::new(),
         });
     };
 

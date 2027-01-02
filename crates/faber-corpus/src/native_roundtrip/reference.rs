@@ -174,6 +174,10 @@ pub struct ReferenceEntry {
     pub analysis_ran: bool,
     /// Whether the HIR-to-Faber generator step executed.
     pub generator_invoked: bool,
+    /// Whether generator output was substituted by a probe rather than emitted by
+    /// `FaberCodegen::generate`.
+    #[serde(default)]
+    pub generator_substituted: bool,
     /// Whether emitted-source reanalysis ran.
     pub reanalysis_ran: bool,
     /// Whether emitted-source reanalysis and preservation gates passed.
@@ -192,6 +196,10 @@ pub struct ReferenceEntry {
     pub source_diagnostics: Vec<RecordedDiagnostic>,
     /// Diagnostics emitted during `Emit`, `CommentPreserve`, or `Revalidate`.
     pub post_source_diagnostics: Vec<RecordedDiagnostic>,
+    /// Underlying structured diagnostics captured when emitted-source preparation or reanalysis
+    /// failed (for example beneath an `E0049` summary refusal).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reanalysis_diagnostics: Vec<RecordedDiagnostic>,
 }
 
 /// Deterministic summary written to `reference_summary.json`.
@@ -442,6 +450,7 @@ pub fn verify_reference_row_integrity(
         }
         if entry.analysis_ran
             || entry.generator_invoked
+            || entry.generator_substituted
             || entry.reanalysis_ran
             || entry.reanalysis_passed
         {
@@ -468,16 +477,23 @@ pub fn verify_reference_row_integrity(
                     entry.stage.as_str()
                 ));
             }
+            if entry.generator_substituted {
+                return Err(format!(
+                    "{}: emitted row must not have generator_substituted=true",
+                    entry.path
+                ));
+            }
             if !(entry.analysis_ran
                 && entry.generator_invoked
                 && entry.reanalysis_ran
                 && entry.reanalysis_passed)
             {
                 return Err(format!(
-                    "{}: emitted row missing required genuine-generation flags (analysis_ran={}, generator_invoked={}, reanalysis_ran={}, reanalysis_passed={})",
+                    "{}: emitted row missing required genuine-generation flags (analysis_ran={}, generator_invoked={}, generator_substituted={}, reanalysis_ran={}, reanalysis_passed={})",
                     entry.path,
                     entry.analysis_ran,
                     entry.generator_invoked,
+                    entry.generator_substituted,
                     entry.reanalysis_ran,
                     entry.reanalysis_passed
                 ));
@@ -617,6 +633,7 @@ fn capture_single_entry(
                 stage: ReferenceStage::TestOnly,
                 analysis_ran: false,
                 generator_invoked: false,
+                generator_substituted: false,
                 reanalysis_ran: false,
                 reanalysis_passed: false,
                 source_body_sha256: None,
@@ -626,6 +643,7 @@ fn capture_single_entry(
                 body_changed_from_source: None,
                 source_diagnostics: Vec::new(),
                 post_source_diagnostics: Vec::new(),
+                reanalysis_diagnostics: Vec::new(),
             },
             None,
         ));
@@ -678,6 +696,7 @@ fn capture_single_entry(
                     stage: ReferenceStage::Prepare,
                     analysis_ran: false,
                     generator_invoked: false,
+                    generator_substituted: false,
                     reanalysis_ran: false,
                     reanalysis_passed: false,
                     source_body_sha256,
@@ -687,6 +706,7 @@ fn capture_single_entry(
                     body_changed_from_source: None,
                     source_diagnostics: vec![record_diagnostic(&diagnostic)],
                     post_source_diagnostics: Vec::new(),
+                    reanalysis_diagnostics: Vec::new(),
                 },
                 None,
             ));
@@ -714,6 +734,7 @@ fn capture_single_entry(
                 stage: ReferenceStage::Prepare,
                 analysis_ran: false,
                 generator_invoked: false,
+                generator_substituted: false,
                 reanalysis_ran: false,
                 reanalysis_passed: false,
                 source_body_sha256,
@@ -723,6 +744,7 @@ fn capture_single_entry(
                 body_changed_from_source: None,
                 source_diagnostics: vec![record_diagnostic(&diag)],
                 post_source_diagnostics: Vec::new(),
+                reanalysis_diagnostics: Vec::new(),
             },
             None,
         ));
@@ -756,6 +778,11 @@ fn entry_from_staged(
         .iter()
         .map(record_diagnostic)
         .collect();
+    let reanalysis_diagnostics: Vec<RecordedDiagnostic> = staged
+        .reanalysis_diagnostics
+        .iter()
+        .map(record_diagnostic)
+        .collect();
     let has_error = staged
         .source_diagnostics
         .iter()
@@ -765,6 +792,7 @@ fn entry_from_staged(
         && !has_error
         && staged.analysis_ran
         && staged.generator_invoked
+        && !staged.generator_substituted
         && staged.reanalysis_ran
         && staged.reanalysis_passed;
 
@@ -791,6 +819,7 @@ fn entry_from_staged(
                 stage: ReferenceStage::Complete,
                 analysis_ran: staged.analysis_ran,
                 generator_invoked: staged.generator_invoked,
+                generator_substituted: staged.generator_substituted,
                 reanalysis_ran: staged.reanalysis_ran,
                 reanalysis_passed: staged.reanalysis_passed,
                 source_body_sha256: Some(source_sha),
@@ -800,12 +829,19 @@ fn entry_from_staged(
                 body_changed_from_source: Some(body_changed),
                 source_diagnostics,
                 post_source_diagnostics,
+                reanalysis_diagnostics,
             },
             Some((blob_rel, bytes)),
         );
     }
 
-    let stage = if staged.stage == FaberReemitStage::Complete {
+    let stage = if !staged.generator_invoked || staged.generator_substituted {
+        if staged.stage == FaberReemitStage::Complete || staged.stage == FaberReemitStage::Emit {
+            ReferenceStage::Emit
+        } else {
+            ReferenceStage::from(staged.stage)
+        }
+    } else if staged.stage == FaberReemitStage::Complete {
         ReferenceStage::Prepare
     } else {
         ReferenceStage::from(staged.stage)
@@ -824,6 +860,7 @@ fn entry_from_staged(
             stage,
             analysis_ran: staged.analysis_ran,
             generator_invoked: staged.generator_invoked,
+            generator_substituted: staged.generator_substituted,
             reanalysis_ran: staged.reanalysis_ran,
             reanalysis_passed: staged.reanalysis_passed,
             source_body_sha256,
@@ -833,6 +870,7 @@ fn entry_from_staged(
             body_changed_from_source: None,
             source_diagnostics,
             post_source_diagnostics,
+            reanalysis_diagnostics,
         },
         None,
     )
@@ -856,6 +894,7 @@ fn failed_io_entry(inv: &InventoryEntry, message: String) -> ReferenceEntry {
         stage: ReferenceStage::Io,
         analysis_ran: false,
         generator_invoked: false,
+        generator_substituted: false,
         reanalysis_ran: false,
         reanalysis_passed: false,
         source_body_sha256: None,
@@ -865,6 +904,7 @@ fn failed_io_entry(inv: &InventoryEntry, message: String) -> ReferenceEntry {
         body_changed_from_source: None,
         source_diagnostics: vec![record_diagnostic(&diag)],
         post_source_diagnostics: Vec::new(),
+        reanalysis_diagnostics: Vec::new(),
     }
 }
 
