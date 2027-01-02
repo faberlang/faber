@@ -2188,7 +2188,7 @@ import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-hir:module" let hir
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 
 describe "Numeric width and interval widening" {
     test "widens u8+u8 to u16, u8-u8 to i16, u64+u64 to u128, u64-u64 to i128" {

@@ -1384,7 +1384,7 @@ fn check_bounded_view_store_in(hir.HirModule m, mut CheckerState st, ids.TypeId 
 }
 
 @ public
-fn check_bounded_view_store(hir.HirModule m, ids.TypeId target_ty, hir.HirExprId source_id, span_mod.Span sp) → list<diag.Diagnostic> {
+fn check_bounded_view_store(hir.HirModule m, ids.TypeId target_ty, hir.HirExprId source_id, span_mod.Span sp) → list<diagnostic.Diagnostic> {
     mut CheckerState st ← new_checker(m.unit.value, RustLifetime, origins.region_facts_empty(m.unit), empty)
     let bool ? ← check_bounded_view_store_in(m, mut st, target_ty, source_id, sp)
     return st.diagnostics
@@ -1414,7 +1414,7 @@ fn check_copy_into_in(hir.HirModule m, mut CheckerState st, hir.HirExprId target
 }
 
 @ public
-fn check_copy_into(hir.HirModule m, hir.HirExprId target_id, hir.HirExprId source_id, span_mod.Span sp) → list<diag.Diagnostic> {
+fn check_copy_into(hir.HirModule m, hir.HirExprId target_id, hir.HirExprId source_id, span_mod.Span sp) → list<diagnostic.Diagnostic> {
     mut CheckerState st ← new_checker(m.unit.value, RustLifetime, origins.region_facts_empty(m.unit), empty)
     let bool ? ← check_copy_into_in(m, mut st, target_id, source_id, sp)
     return st.diagnostics
@@ -1436,7 +1436,7 @@ fn check_bounded_buffer_closure_capture_in(hir.HirModule m, mut CheckerState st,
 }
 
 @ public
-fn check_bounded_buffer_closure_capture(hir.HirModule m, list<ids.DefId> captures, span_mod.Span sp) → list<diag.Diagnostic> {
+fn check_bounded_buffer_closure_capture(hir.HirModule m, list<ids.DefId> captures, span_mod.Span sp) → list<diagnostic.Diagnostic> {
     mut CheckerState st ← new_checker(m.unit.value, RustLifetime, origins.region_facts_empty(m.unit), empty)
     let bool ? ← check_bounded_buffer_closure_capture_in(m, mut st, captures, sp)
     return st.diagnostics
@@ -2092,7 +2092,7 @@ import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-lexer:symbol"
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-hir:module" let hir
 import from "radix-semantic-facts:origins"
 
@@ -2706,7 +2706,7 @@ describe "Review regressions: nonmut agg E1502 and alias origin propagation (#53
         let hir.HirItemId ? ← hir.module_add_fn(mut m2, dir2_def, dir2_nm, empty, null, null, b2, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
         let BorrowResult r2 ← check_modes(m2)
         assert CODE_USE_AFTER_MOVE ∈ diagnostic_codes(r2)
-        assert diag.phase_name(r2.diagnostics[0].phase) ≡ "analysis"
+        assert diagnostic.phase_name(r2.diagnostics[0].phase) ≡ "analysis"
         assert (r2.diagnostics[0].diagnostic_id ⁇ "") ≡ (r2.diagnostics[0].code ⁇ "")
     }
 
@@ -2732,25 +2732,25 @@ describe "Review regressions: nonmut agg E1502 and alias origin propagation (#53
         let hir.HirExprId plain_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← src_def }, tensor_ty, s0) ⊥ src_bview
         let hir.HirExprId tview_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← plain_e, method ← slice_sym, type_args ← empty, args ← empty, err_conv ← null }, tensor_ty, s0) ⊥ src_bview
 
-        let list<diag.Diagnostic> d_1832 ← check_bounded_view_store(m, bounded_ty, src_bview, s0)
+        let list<diagnostic.Diagnostic> d_1832 ← check_bounded_view_store(m, bounded_ty, src_bview, s0)
         assert d_1832.length() ≡ 1
         assert (d_1832[0].code ⁇ "") ≡ CODE_REF_VIEW_ESCAPE_STORE
-        assert diag.phase_name(d_1832[0].phase) ≡ "analysis"
+        assert diagnostic.phase_name(d_1832[0].phase) ≡ "analysis"
         assert (d_1832[0].diagnostic_id ⁇ "") ≡ CODE_REF_VIEW_ESCAPE_STORE
 
-        let list<diag.Diagnostic> d_1553 ← check_copy_into(m, lit_e, plain_e, s0)
+        let list<diagnostic.Diagnostic> d_1553 ← check_copy_into(m, lit_e, plain_e, s0)
         assert d_1553.length() ≡ 1
         assert (d_1553[0].code ⁇ "") ≡ CODE_COPY_INTO_TARGET_NOT_STORAGE
 
-        let list<diag.Diagnostic> d_1554 ← check_copy_into(m, tview_e, lit_e, s0)
+        let list<diagnostic.Diagnostic> d_1554 ← check_copy_into(m, tview_e, lit_e, s0)
         assert d_1554.length() ≡ 1
         assert (d_1554[0].code ⁇ "") ≡ CODE_COPY_INTO_TARGET_VIEW
 
-        let list<diag.Diagnostic> d_1552 ← check_copy_into(m, plain_e, plain_e, s0)
+        let list<diagnostic.Diagnostic> d_1552 ← check_copy_into(m, plain_e, plain_e, s0)
         assert d_1552.length() ≡ 1
         assert (d_1552[0].code ⁇ "") ≡ CODE_COPY_INTO_ALIAS
 
-        let list<diag.Diagnostic> d_1664 ← check_bounded_buffer_closure_capture(m, [cap_def], s0)
+        let list<diagnostic.Diagnostic> d_1664 ← check_bounded_buffer_closure_capture(m, [cap_def], s0)
         assert d_1664.length() ≡ 1
         assert (d_1664[0].code ⁇ "") ≡ CODE_BOUNDED_BUFFER_CAPTURE
 

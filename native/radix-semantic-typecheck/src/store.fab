@@ -524,7 +524,7 @@ import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-hir:module" let hir
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "./scalar" let scalar
 
 describe "Constant store policies and out-of-range diagnostics" {

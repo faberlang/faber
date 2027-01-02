@@ -2152,7 +2152,7 @@ fn namespace_result_type(mut table.TypeTable types, intr.NamespaceReturnKind kin
 import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-intrinsics:registry" let intr
 import from "./projection" let proj
 
