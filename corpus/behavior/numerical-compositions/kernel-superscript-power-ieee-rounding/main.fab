@@ -30,12 +30,18 @@ kernel pow_inv2_elem<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]>
     return ∑ from r at [i, j] per [i] thread lane let x ∴ x⁻²
 }
 
+@ public
+kernel pow_inv3_elem<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x⁻³
+}
+
 main {
     let tensor<f32, [6, 1]> edge ↤ [-0.0, 0.0, -2.0, ∞, -∞, NaN]
     console.out ⇇ "§\n"(pow2_elem(edge))
     console.out ⇇ "§\n"(pow3_elem(edge))
     console.out ⇇ "§\n"(pow_inv1_elem(edge))
     console.out ⇇ "§\n"(pow_inv2_elem(edge))
+    console.out ⇇ "§\n"(pow_inv3_elem(edge))
 
     # Preserve #4816 64 vs 65 global block rounding boundaries with (x - q[[j]])².
     mut tensor<f32, [1024, 256]> aligned ← tensor<f32, [1024, 256]> {}
@@ -65,4 +71,5 @@ main {
 [0.0, 0.0, -8.0, inf, -inf, NaN]
 [-inf, inf, -0.5, 0.0, 0.0, NaN]
 [inf, inf, 0.25, 0.0, 0.0, NaN]
+[-inf, inf, -0.125, 0.0, 0.0, NaN]
 16777218.0 16777216.0 16777218.0

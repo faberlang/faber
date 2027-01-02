@@ -12,7 +12,9 @@ kernel dist_sum_glyph<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q)
 
 @ public
 kernel dist_sum_word<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q) → tensor<f32, [B]> {
-    return ∑ from r at [i, j] per [i] thread lane let x ∴ (x - q[[j]])²
+    return reduce via sum from r at [i, j] per [i] thread lane let x {
+        return (x - q[[j]])²
+    }
 }
 
 @ public
