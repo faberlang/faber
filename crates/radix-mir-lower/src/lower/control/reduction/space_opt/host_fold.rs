@@ -10,8 +10,8 @@ use super::deps::DependencyBudget;
 use super::host_prep::{HostFactorPrepRequest, HostFactorSource, HostPrepDecline, PreparedHostFactorTables};
 use super::normalize::NormalizeBudget;
 use super::range_proof::{
-    ExactIntRange, ExecutionTargetContract, IntegerRangeProof, ProvenIntWidth, prove_dynamic_row_sum_preflight,
-    prove_normalized_quadratic_ranges,
+    ExactIntRange, ExecutionTargetContract, FactorIntermediateRanges, IntegerRangeProof, ProvenIntWidth,
+    prove_dynamic_row_sum_preflight, prove_normalized_quadratic_ranges,
 };
 use super::row_factors::{RowAtomSource, RowExtentSpec, RowFactorPlan, RowWeightTerm};
 use super::safety::{InputStability, SafetyInputFacts, SpaceSafetyReport};
@@ -301,6 +301,179 @@ fn range_fits_bounds(range: ExactIntRange, lo: i128, hi: i128) -> bool {
     range.lo <= range.hi && range.lo >= lo && range.hi <= hi
 }
 
+struct RowSumFactorRangeSummary {
+    ranges: FactorIntermediateRanges,
+    unfactored_total: ExactIntRange,
+}
+
+fn compute_row_sum_factor_ranges_inner(
+    plan: &RowFactorPlan,
+    row_extent: u64,
+    weight: i128,
+    m: i128,
+    width_lo: i128,
+    width_hi: i128,
+) -> Option<RowSumFactorRangeSummary> {
+    if plan.constant_recipe.scalar_constant != 0 || plan.residuals.len() > 1 {
+        return None;
+    }
+    let x = m.checked_neg().and_then(|lo| ExactIntRange::new(lo, m))?;
+    if !range_fits_bounds(x, width_lo, width_hi) {
+        return None;
+    }
+    let zero = ExactIntRange::singleton(0);
+    if !range_fits_bounds(zero, width_lo, width_hi) {
+        return None;
+    }
+
+    let rows_i128 = i128::from(row_extent);
+    if rows_i128 == 0 || plan.residuals.is_empty() {
+        let mut unary_ranges = std::collections::BTreeMap::new();
+        for &axis_index in &plan.present_unary_axes {
+            unary_ranges.insert(axis_index, zero);
+        }
+        let mut pair_ranges = std::collections::BTreeMap::new();
+        for &(left, right) in &plan.present_pairs {
+            if left >= right {
+                return None;
+            }
+            pair_ranges.insert((left, right), zero);
+        }
+        return Some(RowSumFactorRangeSummary {
+            ranges: FactorIntermediateRanges {
+                constant_range: zero,
+                unary_ranges,
+                pair_ranges,
+                running_total_peak: zero,
+                final_score_range: zero,
+                overall_intermediate_hull: ExactIntRange::hull(zero, x),
+            },
+            unfactored_total: zero,
+        });
+    }
+
+    let res = &plan.residuals[0];
+    for atom in &res.constant_atoms {
+        if !matches!(atom.coeff, -1 | 1) || !matches!(atom.source, RowAtomSource::RowOnlyRead(_)) {
+            return None;
+        }
+    }
+    for atoms in res.axis_atoms.values() {
+        for atom in atoms {
+            if !matches!(atom.coeff, -1 | 1) || !matches!(atom.source, RowAtomSource::AxisRead(_)) {
+                return None;
+            }
+        }
+    }
+
+    let Ok(k_c) = i128::try_from(res.constant_atoms.len()) else {
+        return None;
+    };
+    let c_range = x.checked_scale_const(k_c)?;
+    let c_sq = c_range.checked_square()?;
+    let w_c_sq = c_sq.checked_scale_const(weight)?;
+    let const_total = w_c_sq.checked_scale_const(rows_i128)?;
+    let mut hull = x;
+    for part in [c_range, c_sq, w_c_sq, const_total] {
+        if !range_fits_bounds(part, width_lo, width_hi) {
+            return None;
+        }
+        hull = ExactIntRange::hull(hull, part);
+    }
+
+    let mut total_atoms = k_c;
+    let mut running = const_total;
+    let mut running_peak = const_total;
+    let mut axis_ranges = std::collections::BTreeMap::new();
+
+    for (&axis_index, atoms) in &res.axis_atoms {
+        let Ok(k_a) = i128::try_from(atoms.len()) else {
+            return None;
+        };
+        total_atoms = total_atoms.checked_add(k_a)?;
+        let u_a = x.checked_scale_const(k_a)?;
+        if !range_fits_bounds(u_a, width_lo, width_hi) {
+            return None;
+        }
+        hull = ExactIntRange::hull(hull, u_a);
+        axis_ranges.insert(axis_index, u_a);
+    }
+
+    let mut unary_ranges = std::collections::BTreeMap::new();
+    for &axis_index in &plan.present_unary_axes {
+        let &u_a = axis_ranges.get(&axis_index)?;
+        let u_sq = u_a.checked_square()?;
+        let c_u = c_range.checked_mul(u_a)?;
+        let two_c_u = c_u.checked_scale_const(2)?;
+        let unary_inner = u_sq.checked_add(two_c_u)?;
+        let w_unary = unary_inner.checked_scale_const(weight)?;
+        let unary_total = w_unary.checked_scale_const(rows_i128)?;
+        for part in [u_a, u_sq, c_u, two_c_u, unary_inner, w_unary, unary_total] {
+            if !range_fits_bounds(part, width_lo, width_hi) {
+                return None;
+            }
+            hull = ExactIntRange::hull(hull, part);
+        }
+        running = running.checked_add(unary_total)?;
+        if !range_fits_bounds(running, width_lo, width_hi) {
+            return None;
+        }
+        hull = ExactIntRange::hull(hull, running);
+        running_peak = ExactIntRange::hull(running_peak, running);
+        unary_ranges.insert(axis_index, unary_total);
+    }
+
+    let mut pair_ranges = std::collections::BTreeMap::new();
+    for &(left, right) in &plan.present_pairs {
+        if left >= right {
+            return None;
+        }
+        let (&u_l, &u_r) = (axis_ranges.get(&left)?, axis_ranges.get(&right)?);
+        let prod = u_l.checked_mul(u_r)?;
+        let two_prod = prod.checked_scale_const(2)?;
+        let w_pair = two_prod.checked_scale_const(weight)?;
+        let pair_total = w_pair.checked_scale_const(rows_i128)?;
+        for part in [prod, two_prod, w_pair, pair_total] {
+            if !range_fits_bounds(part, width_lo, width_hi) {
+                return None;
+            }
+            hull = ExactIntRange::hull(hull, part);
+        }
+        running = running.checked_add(pair_total)?;
+        if !range_fits_bounds(running, width_lo, width_hi) {
+            return None;
+        }
+        hull = ExactIntRange::hull(hull, running);
+        running_peak = ExactIntRange::hull(running_peak, running);
+        pair_ranges.insert((left, right), pair_total);
+    }
+
+    let res_sum = x.checked_scale_const(total_atoms)?;
+    let res_sq = res_sum.checked_square()?;
+    let w_res_sq = res_sq.checked_scale_const(weight)?;
+    let unfactored_total = w_res_sq.checked_scale_const(rows_i128)?;
+    for part in [res_sum, res_sq, w_res_sq, unfactored_total] {
+        if !range_fits_bounds(part, width_lo, width_hi) {
+            return None;
+        }
+        hull = ExactIntRange::hull(hull, part);
+    }
+
+    let final_score_range = ExactIntRange::hull(running, unfactored_total);
+    let running_total_peak = ExactIntRange::hull(running_peak, unfactored_total);
+    Some(RowSumFactorRangeSummary {
+        ranges: FactorIntermediateRanges {
+            constant_range: const_total,
+            unary_ranges,
+            pair_ranges,
+            running_total_peak,
+            final_score_range,
+            overall_intermediate_hull: hull,
+        },
+        unfactored_total,
+    })
+}
+
 fn check_row_sum_m_fits(
     plan: &RowFactorPlan,
     row_extent: u64,
@@ -311,147 +484,98 @@ fn check_row_sum_m_fits(
     score_lo: i128,
     score_hi: i128,
 ) -> bool {
-    let Some(x) = ExactIntRange::new(-m, m) else {
+    let Some(summary) = compute_row_sum_factor_ranges_inner(plan, row_extent, weight, m, width_lo, width_hi) else {
         return false;
     };
-    if !range_fits_bounds(x, width_lo, width_hi) {
-        return false;
+    range_fits_bounds(summary.unfactored_total, score_lo, score_hi)
+}
+
+/// Compute exact worst-case `FactorIntermediateRanges` keyed by actual space axes for a guarded
+/// `RowSum` plan over `row_extent` rows when every captured input element satisfies `|input| <= m`.
+pub(super) fn compute_row_sum_full_factor_ranges(
+    plan: &RowFactorPlan,
+    row_extent: u64,
+    weight: i128,
+    m: i128,
+    width: ProvenIntWidth,
+) -> Option<FactorIntermediateRanges> {
+    compute_row_sum_factor_ranges_inner(plan, row_extent, weight, m, width.min_value(), width.max_value())
+        .map(|summary| summary.ranges)
+}
+
+/// Derive full-summed axis-keyed `FactorIntermediateRanges` from a proven guarded `RowSum`
+/// [`IntegerRangeProof`] when `proof.preflight` bounds every captured tensor input.
+pub(super) fn compute_guarded_row_sum_full_ranges(
+    plan: &RowFactorPlan,
+    proof: &IntegerRangeProof,
+) -> Option<FactorIntermediateRanges> {
+    let guard = proof.preflight.as_ref()?;
+    if let RowExtentSpec::Static(n) = plan.row_extent
+        && n > guard.row_extent
+    {
+        return None;
     }
-    let rows_i128 = i128::from(row_extent);
-    if rows_i128 == 0 {
-        let zero = ExactIntRange::singleton(0);
-        return range_fits_bounds(zero, width_lo, width_hi) && range_fits_bounds(zero, score_lo, score_hi);
+    let weight = match plan.residuals.as_slice() {
+        [] => 1i128,
+        [res] => match &res.weight {
+            None => 1i128,
+            Some(RowWeightTerm::Constant(0)) if guard.row_extent > 0 => return None,
+            Some(RowWeightTerm::Constant(c)) => *c,
+            Some(RowWeightTerm::RowRead(_)) => return None,
+        },
+        _ => return None,
+    };
+
+    let mut max_abs = 0u128;
+    for input in &guard.input_guards {
+        if !input.provenance_safe_to_preflight || input.allowed_range.lo > input.allowed_range.hi {
+            return None;
+        }
+        let abs = input
+            .allowed_range
+            .lo
+            .unsigned_abs()
+            .max(input.allowed_range.hi.unsigned_abs());
+        max_abs = max_abs.max(abs);
     }
 
-    let Some(res) = plan.residuals.first() else {
-        let zero = ExactIntRange::singleton(0);
-        return range_fits_bounds(zero, width_lo, width_hi) && range_fits_bounds(zero, score_lo, score_hi);
+    let has_guard = |tensor_id: DefId| {
+        guard
+            .input_guards
+            .iter()
+            .any(|g| g.tensor_def_id == tensor_id)
     };
-
-    let Ok(k_c) = i128::try_from(res.constant_atoms.len()) else {
-        return false;
-    };
-    let Some(c_range) = x.checked_scale_const(k_c) else {
-        return false;
-    };
-    let Some(c_sq) = c_range.checked_square() else {
-        return false;
-    };
-    let Some(w_c_sq) = c_sq.checked_scale_const(weight) else {
-        return false;
-    };
-    let Some(const_total) = w_c_sq.checked_scale_const(rows_i128) else {
-        return false;
-    };
-    for part in [c_range, c_sq, w_c_sq, const_total] {
-        if !range_fits_bounds(part, width_lo, width_hi) {
-            return false;
+    for &tensor_id in &plan.captured_tensors {
+        if !has_guard(tensor_id) {
+            return None;
         }
     }
-
-    let mut total_atoms = k_c;
-    let mut running = const_total;
-    let mut axis_ranges = std::collections::BTreeMap::new();
-
-    for (&axis_index, atoms) in &res.axis_atoms {
-        let Ok(k_a) = i128::try_from(atoms.len()) else {
-            return false;
-        };
-        let Some(next_atoms) = total_atoms.checked_add(k_a) else {
-            return false;
-        };
-        total_atoms = next_atoms;
-        let Some(u_a) = x.checked_scale_const(k_a) else {
-            return false;
-        };
-        axis_ranges.insert(axis_index, u_a);
-    }
-
-    for &axis_index in &plan.present_unary_axes {
-        let Some(&u_a) = axis_ranges.get(&axis_index) else {
-            return false;
-        };
-        let Some(u_sq) = u_a.checked_square() else {
-            return false;
-        };
-        let Some(c_u) = c_range.checked_mul(u_a) else {
-            return false;
-        };
-        let Some(two_c_u) = c_u.checked_scale_const(2) else {
-            return false;
-        };
-        let Some(unary_inner) = u_sq.checked_add(two_c_u) else {
-            return false;
-        };
-        let Some(w_unary) = unary_inner.checked_scale_const(weight) else {
-            return false;
-        };
-        let Some(unary_total) = w_unary.checked_scale_const(rows_i128) else {
-            return false;
-        };
-        for part in [u_a, u_sq, c_u, two_c_u, unary_inner, w_unary, unary_total] {
-            if !range_fits_bounds(part, width_lo, width_hi) {
-                return false;
+    for res in &plan.residuals {
+        if let Some(RowWeightTerm::RowRead(read)) = &res.weight
+            && !has_guard(read.tensor_def_id)
+        {
+            return None;
+        }
+        for atom in &res.constant_atoms {
+            if let RowAtomSource::RowOnlyRead(read) = &atom.source
+                && !has_guard(read.tensor_def_id)
+            {
+                return None;
             }
         }
-        let Some(next_running) = running.checked_add(unary_total) else {
-            return false;
-        };
-        running = next_running;
-        if !range_fits_bounds(running, width_lo, width_hi) {
-            return false;
-        }
-    }
-
-    for &(left, right) in &plan.present_pairs {
-        let (Some(&u_l), Some(&u_r)) = (axis_ranges.get(&left), axis_ranges.get(&right)) else {
-            return false;
-        };
-        let Some(prod) = u_l.checked_mul(u_r) else {
-            return false;
-        };
-        let Some(two_prod) = prod.checked_scale_const(2) else {
-            return false;
-        };
-        let Some(w_pair) = two_prod.checked_scale_const(weight) else {
-            return false;
-        };
-        let Some(pair_total) = w_pair.checked_scale_const(rows_i128) else {
-            return false;
-        };
-        for part in [prod, two_prod, w_pair, pair_total] {
-            if !range_fits_bounds(part, width_lo, width_hi) {
-                return false;
+        for atoms in res.axis_atoms.values() {
+            for atom in atoms {
+                if let RowAtomSource::AxisRead(read) = &atom.source
+                    && !has_guard(read.tensor_def_id)
+                {
+                    return None;
+                }
             }
         }
-        let Some(next_running) = running.checked_add(pair_total) else {
-            return false;
-        };
-        running = next_running;
-        if !range_fits_bounds(running, width_lo, width_hi) {
-            return false;
-        }
     }
 
-    let Some(res_sum) = x.checked_scale_const(total_atoms) else {
-        return false;
-    };
-    let Some(res_sq) = res_sum.checked_square() else {
-        return false;
-    };
-    let Some(w_res_sq) = res_sq.checked_scale_const(weight) else {
-        return false;
-    };
-    let Some(unfactored_total) = w_res_sq.checked_scale_const(rows_i128) else {
-        return false;
-    };
-    for part in [res_sum, res_sq, w_res_sq, unfactored_total] {
-        if !range_fits_bounds(part, width_lo, width_hi) {
-            return false;
-        }
-    }
-
-    range_fits_bounds(unfactored_total, score_lo, score_hi)
+    let m = i128::try_from(max_abs).ok()?;
+    compute_row_sum_full_factor_ranges(plan, guard.row_extent, weight, m, proof.table_cell_width)
 }
 
 pub(super) fn prove_row_plan_for_host(

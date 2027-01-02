@@ -6,14 +6,16 @@
 //! space-reduction dispatch without emitting any MIR on declined or direct paths.
 
 use super::super::ReductionExpr;
-use super::candidate::SpaceExtremumDecline;
+use super::candidate::{ExtremumDirection, SpaceExtremumDecline};
 use super::deps::DependencyBudget;
-use super::host_fold::prove_row_plan_for_host_with_extent;
+use super::host_bounded::{HostBoundedCounters, HostBoundedFoldRequest, HostBoundedSeedMode, HostPrefixOrder};
+use super::host_fold::{compute_guarded_row_sum_full_ranges, prove_row_plan_for_host_with_extent};
 use super::host_prep::{HostFactorPrepRequest, HostFactorSource};
 use super::layout::{FactorLayoutConfig, FactorLayoutDecline, FactorLayoutRequest, FactorTableLayout};
 use super::normalize::{NormalizeBudget, NormalizedQuadratic};
+use super::prefix_bounds::{plan_prefix_bounds, plan_prefix_bounds_for_guarded_row_sum};
 use super::range_proof::{
-    DynamicPreflightGuard, ExecutionTargetContract, IntegerRangeProof, ProvenIntWidth,
+    DynamicPreflightGuard, ExecutionTargetContract, FactorIntermediateRanges, IntegerRangeProof, ProvenIntWidth,
     prove_normalized_quadratic_ranges,
 };
 use super::row_factors::{RowAtomSource, RowAxisIndexMode, RowExtentSpec, RowFactorPlan, RowTensorRead, RowWeightTerm};
@@ -46,11 +48,12 @@ pub const CROSSOVER_DENOMINATOR: u64 = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostPlanConfig {
     pub max_scratch_bytes: u64,
+    pub bounded_counters: Option<HostBoundedCounters>,
 }
 
 impl Default for HostPlanConfig {
     fn default() -> Self {
-        Self { max_scratch_bytes: DEFAULT_HOST_SCRATCH_BUDGET_BYTES }
+        Self { max_scratch_bytes: DEFAULT_HOST_SCRATCH_BUDGET_BYTES, bounded_counters: None }
     }
 }
 
@@ -128,11 +131,36 @@ pub enum HostPlanDeclineReason {
     LoweringPreconditionFailed,
 }
 
+/// Checked `u64` cost and scratch estimate for a selected bounded split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostBoundedPlanEstimate {
+    pub split_depth: usize,
+    pub prefix_count: u64,
+    pub suffix_size: u64,
+    pub row_extrema_cells: u64,
+    pub row_extrema_bytes: u64,
+    pub total_scratch_bytes: u64,
+    pub row_extrema_work: u64,
+    pub prefix_bound_work: u64,
+    pub worst_case_bounded_work: u64,
+    pub pilot_prefixes: Option<u64>,
+    pub candidate_splits_evaluated: usize,
+}
+
 /// Selected host execution route for a space extremum reduction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostSpaceOptSelection {
-    Direct { reason: HostPlanDeclineReason },
-    Factored { has_runtime_guard: bool },
+    Direct {
+        reason: HostPlanDeclineReason,
+    },
+    Factored {
+        has_runtime_guard: bool,
+    },
+    Bounded {
+        split_depth: usize,
+        has_runtime_guard: bool,
+        pilot_prefixes: Option<u64>,
+    },
 }
 
 /// Internal inspection record emitted on [`FunctionBuilder`] per space extremum decision.
@@ -142,7 +170,48 @@ pub struct HostSpaceOptDecisionRecord {
     pub selection: HostSpaceOptSelection,
     pub peak_scratch: Option<PeakScratchEstimate>,
     pub work_estimate: Option<HostWorkEstimate>,
+    pub bounded_estimate: Option<HostBoundedPlanEstimate>,
     pub min_crossover_rows: Option<u64>,
+}
+
+/// Accounting of legal exclusions across bounded prefix pruning.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExclusionCount {
+    Exact(u64),
+    Unknown {
+        pruned_prefixes: u64,
+        rectangular_capacity_skipped: u64,
+    },
+}
+
+/// Raw execution counters collected from bounded host execution for coverage reconciliation.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HostBoundedRawCounts {
+    pub prefixes_pruned: u64,
+    pub prefixes_retained: u64,
+    pub distinct_scored_members: u64,
+    pub seed_probes: u64,
+    pub pilot_prefixes_tested: u64,
+    pub refinements: u64,
+    pub switched_to_dense: bool,
+}
+
+/// Exact coverage and work accounting for a bounded host space extremum execution.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostSearchCoverage {
+    pub capacity: u64,
+    pub distinct_scored_members: u64,
+    pub certified_legal_exclusions: ExclusionCount,
+    pub static_holes: Option<u64>,
+    pub prefixes_pruned: u64,
+    pub prefixes_retained: u64,
+    pub seed_probes: u64,
+    pub pilot_prefixes_tested: u64,
+    pub refinements: u64,
+    pub switched_to_dense: bool,
 }
 
 fn add_u64(a: u64, b: u64) -> Result<u64, HostPlanDeclineReason> {
@@ -161,19 +230,13 @@ fn mul_u128(a: u128, b: u128) -> Result<u128, HostPlanDeclineReason> {
     a.checked_mul(b).ok_or(HostPlanDeclineReason::CostOverflow)
 }
 
-/// Estimate peak host scratch bytes and logical cell count using [`FactorTableLayout::plan`].
-///
-/// # Errors
-/// Returns [`HostPlanDeclineReason::ScratchBudgetExceeded`] when `padded_total_bytes` exceeds
-/// `config.max_scratch_bytes`, [`HostPlanDeclineReason::CostOverflow`] on arithmetic or address
-/// overflow, or [`HostPlanDeclineReason::LoweringPreconditionFailed`] on invalid layout geometry.
-pub fn estimate_peak_scratch_bytes(
+fn plan_host_factor_layout(
     extents: &[u64],
     present_unary_axes: &[usize],
     present_pairs: &[(usize, usize)],
     cell_width: ProvenIntWidth,
     config: HostPlanConfig,
-) -> Result<PeakScratchEstimate, HostPlanDeclineReason> {
+) -> Result<(FactorTableLayout, PeakScratchEstimate), HostPlanDeclineReason> {
     let layout_config = match cell_width {
         ProvenIntWidth::I32 | ProvenIntWidth::I64 => FactorLayoutConfig::host_i64(config.max_scratch_bytes),
         ProvenIntWidth::I128 => FactorLayoutConfig::host_i128(config.max_scratch_bytes),
@@ -197,12 +260,30 @@ pub fn estimate_peak_scratch_bytes(
         | FactorLayoutDecline::SelfPairNotAllowed(_) => HostPlanDeclineReason::LoweringPreconditionFailed,
     })?;
 
-    Ok(PeakScratchEstimate {
+    let estimate = PeakScratchEstimate {
         logical_cell_count: layout.logical_cell_count,
         logical_bytes: layout.logical_bytes,
         padded_total_bytes: layout.padded_total_bytes,
         budget_bytes: config.max_scratch_bytes,
-    })
+    };
+    Ok((layout, estimate))
+}
+
+/// Estimate peak host scratch bytes and logical cell count using [`FactorTableLayout::plan`].
+///
+/// # Errors
+/// Returns [`HostPlanDeclineReason::ScratchBudgetExceeded`] when `padded_total_bytes` exceeds
+/// `config.max_scratch_bytes`, [`HostPlanDeclineReason::CostOverflow`] on arithmetic or address
+/// overflow, or [`HostPlanDeclineReason::LoweringPreconditionFailed`] on invalid layout geometry.
+#[allow(dead_code)]
+pub fn estimate_peak_scratch_bytes(
+    extents: &[u64],
+    present_unary_axes: &[usize],
+    present_pairs: &[(usize, usize)],
+    cell_width: ProvenIntWidth,
+    config: HostPlanConfig,
+) -> Result<PeakScratchEstimate, HostPlanDeclineReason> {
+    plan_host_factor_layout(extents, present_unary_axes, present_pairs, cell_width, config).map(|(_, est)| est)
 }
 
 const fn conversion_cost(cell_width: ProvenIntWidth, accumulator_width: ProvenIntWidth) -> u64 {
@@ -449,6 +530,275 @@ pub fn compute_min_crossover_rows(input: &HostWorkInput, max_rows: u64) -> Resul
         });
     }
     Ok(min_r)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn estimate_bounded_split_candidate(
+    descriptor: &SpaceLoweringDescriptor,
+    layout: &FactorTableLayout,
+    proof: &IntegerRangeProof,
+    guarded_full_ranges: Option<&FactorIntermediateRanges>,
+    safety: &SpaceSafetyReport,
+    direction: ExtremumDirection,
+    factored_work_estimate: &HostWorkEstimate,
+    config: HostPlanConfig,
+    split_depth: usize,
+    prefix_count: u64,
+    suffix_size: u64,
+    words_per_cell: u64,
+) -> Option<HostBoundedPlanEstimate> {
+    let rank = descriptor.rank();
+    let extents = descriptor.extents();
+    let prefix_plan = match guarded_full_ranges {
+        Some(full_ranges) => plan_prefix_bounds_for_guarded_row_sum(
+            descriptor,
+            layout,
+            proof,
+            full_ranges,
+            safety,
+            split_depth,
+            direction,
+        ),
+        None => plan_prefix_bounds(descriptor, layout, proof, safety, split_depth, direction),
+    }
+    .ok()?;
+
+    let row_extrema_cells = prefix_plan.row_extrema_cell_count();
+    let row_extrema_bytes = row_extrema_cells
+        .checked_mul(words_per_cell)?
+        .checked_mul(8)?;
+    let total_scratch_bytes = layout.padded_total_bytes.checked_add(row_extrema_bytes)?;
+    if total_scratch_bytes > config.max_scratch_bytes {
+        return None;
+    }
+
+    let mut row_extrema_work = if row_extrema_cells > 0 { ALLOC_FIXED_OVERHEAD } else { 0 };
+    for &(left, right) in &prefix_plan.present_free_free_pairs {
+        let ext_l = extents[left];
+        let ext_r = extents[right];
+        let per_row = ext_r
+            .checked_mul(OP_TENSOR_LOAD + OP_ARITH)?
+            .checked_add(OP_TENSOR_STORE)?;
+        let pair_work = ext_l.checked_mul(per_row)?;
+        row_extrema_work = row_extrema_work.checked_add(pair_work)?;
+    }
+
+    let mut fixed_terms = 1u64;
+    for p in 0..split_depth {
+        if layout.unary.contains_key(&p) {
+            fixed_terms = fixed_terms.checked_add(1)?;
+        }
+        for q in (p + 1)..split_depth {
+            if layout.pairs.contains_key(&(p, q)) {
+                fixed_terms = fixed_terms.checked_add(1)?;
+            }
+        }
+    }
+    let mut per_prefix_work = fixed_terms.checked_mul(OP_TENSOR_LOAD + OP_ARITH)?;
+    for axis_i in split_depth..rank {
+        let mut reads_per_x = u64::from(layout.unary.contains_key(&axis_i));
+        for p in 0..split_depth {
+            if layout.pairs.contains_key(&(p, axis_i)) {
+                reads_per_x = reads_per_x.checked_add(1)?;
+            }
+        }
+        for j in (axis_i + 1)..rank {
+            if layout.pairs.contains_key(&(axis_i, j)) {
+                reads_per_x = reads_per_x.checked_add(1)?;
+            }
+        }
+        if reads_per_x > 0 {
+            let axis_work = extents[axis_i].checked_mul(reads_per_x.checked_mul(OP_TENSOR_LOAD + OP_ARITH)?)?;
+            per_prefix_work = per_prefix_work.checked_add(axis_work)?;
+        }
+    }
+    per_prefix_work = per_prefix_work.checked_add(OP_ARITH)?;
+    let prefix_bound_work = prefix_count.checked_mul(per_prefix_work)?;
+    let worst_case_bounded_work = factored_work_estimate
+        .factored_work
+        .checked_add(row_extrema_work)?
+        .checked_add(prefix_bound_work)?;
+    let pilot_prefixes = Some((prefix_count / 4).clamp(4, 16));
+
+    Some(HostBoundedPlanEstimate {
+        split_depth,
+        prefix_count,
+        suffix_size,
+        row_extrema_cells,
+        row_extrema_bytes,
+        total_scratch_bytes,
+        row_extrema_work,
+        prefix_bound_work,
+        worst_case_bounded_work,
+        pilot_prefixes,
+        candidate_splits_evaluated: 0,
+    })
+}
+
+/// Evaluate contiguous declaration-order splits `1..rank` and select the lowest-cost legal
+/// bounded host split within `config.max_scratch_bytes`.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn estimate_and_select_bounded_split(
+    descriptor: &SpaceLoweringDescriptor,
+    layout: &FactorTableLayout,
+    proof: &IntegerRangeProof,
+    guarded_full_ranges: Option<&FactorIntermediateRanges>,
+    safety: &SpaceSafetyReport,
+    direction: ExtremumDirection,
+    factored_work_estimate: &HostWorkEstimate,
+    config: HostPlanConfig,
+) -> Option<HostBoundedPlanEstimate> {
+    let rank = descriptor.rank();
+    if rank < 2 {
+        return None;
+    }
+    let capacity = u64::try_from(descriptor.capacity()).ok()?;
+    if capacity < 48 {
+        return None;
+    }
+    let extents = descriptor.extents();
+    let words_per_cell = if proof.accumulator_width == ProvenIntWidth::I128 {
+        2u64
+    } else {
+        1u64
+    };
+    let mut candidate_splits_evaluated = 0usize;
+    let mut best: Option<HostBoundedPlanEstimate> = None;
+
+    for split_depth in 1..rank {
+        let Some(prefix_count) = extents[..split_depth]
+            .iter()
+            .try_fold(1u64, |acc, &ext| acc.checked_mul(ext))
+        else {
+            continue;
+        };
+        let Some(suffix_size) = extents[split_depth..]
+            .iter()
+            .try_fold(1u64, |acc, &ext| acc.checked_mul(ext))
+        else {
+            continue;
+        };
+        if prefix_count < 8 || suffix_size < 6 {
+            continue;
+        }
+        candidate_splits_evaluated += 1;
+
+        let Some(candidate) = estimate_bounded_split_candidate(
+            descriptor,
+            layout,
+            proof,
+            guarded_full_ranges,
+            safety,
+            direction,
+            factored_work_estimate,
+            config,
+            split_depth,
+            prefix_count,
+            suffix_size,
+            words_per_cell,
+        ) else {
+            continue;
+        };
+        let replace = match best {
+            None => true,
+            Some(prev) => {
+                (
+                    candidate.worst_case_bounded_work,
+                    candidate.total_scratch_bytes,
+                    candidate.split_depth,
+                ) < (prev.worst_case_bounded_work, prev.total_scratch_bytes, prev.split_depth)
+            }
+        };
+        if replace {
+            best = Some(candidate);
+        }
+    }
+
+    best.map(|mut est| {
+        est.candidate_splits_evaluated = candidate_splits_evaluated;
+        est
+    })
+}
+
+/// Reconcile raw execution counters with descriptor capacity and membership constraints into
+/// [`HostSearchCoverage`].
+///
+/// # Errors
+/// Returns [`HostPlanDeclineReason::LoweringPreconditionFailed`] when `split_depth` is outside
+/// `1..rank` or [`HostPlanDeclineReason::CostOverflow`] when `capacity` or skipped capacity
+/// overflows `u64`.
+#[allow(dead_code)]
+pub fn build_host_search_coverage(
+    descriptor: &SpaceLoweringDescriptor,
+    split_depth: usize,
+    raw: HostBoundedRawCounts,
+) -> Result<HostSearchCoverage, HostPlanDeclineReason> {
+    let capacity = u64::try_from(descriptor.capacity()).map_err(|_| HostPlanDeclineReason::CostOverflow)?;
+    let extents = descriptor.extents();
+    if split_depth == 0 || split_depth >= extents.len() {
+        return Err(HostPlanDeclineReason::LoweringPreconditionFailed);
+    }
+    let mut suffix_size = 1u64;
+    for &ext in &extents[split_depth..] {
+        suffix_size = mul_u64(suffix_size, ext)?;
+    }
+    let rectangular_capacity_skipped = mul_u64(raw.prefixes_pruned, suffix_size)?;
+    let (certified_legal_exclusions, static_holes) = if descriptor.requires_membership_guard() {
+        (
+            ExclusionCount::Unknown { pruned_prefixes: raw.prefixes_pruned, rectangular_capacity_skipped },
+            None,
+        )
+    } else {
+        (ExclusionCount::Exact(rectangular_capacity_skipped), Some(0))
+    };
+
+    Ok(HostSearchCoverage {
+        capacity,
+        distinct_scored_members: raw.distinct_scored_members,
+        certified_legal_exclusions,
+        static_holes,
+        prefixes_pruned: raw.prefixes_pruned,
+        prefixes_retained: raw.prefixes_retained,
+        seed_probes: raw.seed_probes,
+        pilot_prefixes_tested: raw.pilot_prefixes_tested,
+        refinements: raw.refinements,
+        switched_to_dense: raw.switched_to_dense,
+    })
+}
+
+/// Verify exact conservation `distinct_scored_members + exact_exclusions == independent_legal_count`
+/// for unconstrained bounded host search spaces.
+///
+/// # Errors
+/// Returns an error string when `certified_legal_exclusions` is `Unknown`, `static_holes != Some(0)`,
+/// sums overflow, or total accounted members disagree with `independent_legal_count` or `capacity`.
+#[allow(dead_code)]
+pub fn reconcile_coverage_exact(coverage: &HostSearchCoverage, independent_legal_count: u64) -> Result<(), String> {
+    let ExclusionCount::Exact(exclusions) = coverage.certified_legal_exclusions else {
+        return Err(String::from(
+            "cannot reconcile exact coverage when certified_legal_exclusions is Unknown",
+        ));
+    };
+    let Some(accounted) = coverage.distinct_scored_members.checked_add(exclusions) else {
+        return Err(String::from("coverage sum overflowed u64"));
+    };
+    if coverage.static_holes != Some(0) {
+        return Err(format!("expected static_holes == Some(0), got {:?}", coverage.static_holes));
+    }
+    if accounted != independent_legal_count {
+        return Err(format!(
+            "coverage mismatch: distinct_scored_members ({}) + exact_exclusions ({}) = {} != independent_legal_count ({})",
+            coverage.distinct_scored_members, exclusions, accounted, independent_legal_count
+        ));
+    }
+    if accounted != coverage.capacity {
+        return Err(format!(
+            "unconstrained coverage ({accounted}) != capacity ({})",
+            coverage.capacity
+        ));
+    }
+    Ok(())
 }
 
 fn peel_aliases_and_access(types: &TypeTable, mut ty: TypeId) -> TypeId {
@@ -1142,8 +1492,50 @@ impl FunctionBuilder<'_> {
             selection: HostSpaceOptSelection::Direct { reason },
             peak_scratch,
             work_estimate,
+            bounded_estimate: None,
             min_crossover_rows,
         });
+    }
+
+    fn try_commit_staged_space_opt<T>(&mut self, emit: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let mut staged = self.reduction_snapshot();
+        staged.divergence_mark = None;
+        let queues = self.context.tensor_edges.clone();
+        staged.context.tensor_edges.pending_limes = Default::default();
+        staged.context.tensor_edges.pending_sort_directions = Default::default();
+        staged.context.tensor_edges.pending_tensor_policies = Default::default();
+        let error_count = self.errors.len();
+
+        let result = emit(&mut staged)?;
+        if staged.errors.len() != error_count || !staged.current_is_open() {
+            return None;
+        }
+
+        let staged_queues = staged.context.tensor_edges.clone();
+        let (
+            Ok(mut limes),
+            Ok(mut sorts),
+            Ok(mut policies),
+            Ok(mut new_limes),
+            Ok(mut new_sorts),
+            Ok(mut new_policies),
+        ) = (
+            queues.pending_limes.lock(),
+            queues.pending_sort_directions.lock(),
+            queues.pending_tensor_policies.lock(),
+            staged_queues.pending_limes.lock(),
+            staged_queues.pending_sort_directions.lock(),
+            staged_queues.pending_tensor_policies.lock(),
+        )
+        else {
+            return None;
+        };
+        limes.extend(new_limes.drain(..));
+        sorts.extend(new_sorts.drain(..));
+        policies.extend(new_policies.drain(..));
+        staged.context.tensor_edges = queues.clone();
+        *self = staged;
+        Some(result)
     }
 
     /// Record a `DeviceTarget` decline without emitting MIR.
@@ -1370,14 +1762,14 @@ impl FunctionBuilder<'_> {
             }
         };
 
-        let peak_scratch = match estimate_peak_scratch_bytes(
+        let (layout, peak_scratch) = match plan_host_factor_layout(
             descriptor.extents(),
             &present_unary_axes,
             &present_pairs,
             proof_ref.table_cell_width,
             self.space_opt_plan_config,
         ) {
-            Ok(est) => est,
+            Ok(pair) => pair,
             Err(reason) => {
                 self.push_space_opt_decline(reduction_expr_id, reason, None, None, None);
                 return None;
@@ -1398,6 +1790,7 @@ impl FunctionBuilder<'_> {
             .admitted_member_count
             .map(|c| u64::try_from(c).unwrap_or(capacity));
 
+        let is_scalar = matches!(&planned, PlannedFoldSource::Scalar { .. });
         let (has_runtime_preflight, work_source, dynamic_max_rows) = match &planned {
             PlannedFoldSource::Scalar { normalized, .. } => match build_scalar_work_source(normalized, &descriptor) {
                 Ok(ws) => (false, ws, None),
@@ -1465,7 +1858,7 @@ impl FunctionBuilder<'_> {
                     return None;
                 }
             };
-            if !est.economic {
+            if !is_scalar && !est.economic {
                 self.push_space_opt_decline(
                     reduction_expr_id,
                     HostPlanDeclineReason::Uneconomic {
@@ -1480,6 +1873,39 @@ impl FunctionBuilder<'_> {
             }
             (est, None)
         };
+
+        let guarded_full_ranges = match &planned {
+            PlannedFoldSource::RowSum { plan, proof, .. } if proof.preflight.is_some() => {
+                compute_guarded_row_sum_full_ranges(plan, proof)
+            }
+            _ => None,
+        };
+
+        let bounded_estimate = estimate_and_select_bounded_split(
+            &descriptor,
+            &layout,
+            proof_ref,
+            guarded_full_ranges.as_ref(),
+            &safety,
+            candidate.op.direction(),
+            &work_estimate,
+            self.space_opt_plan_config,
+        );
+
+        let can_try_factored = min_crossover_rows.is_some() || work_estimate.economic;
+        if bounded_estimate.is_none() && !can_try_factored {
+            self.push_space_opt_decline(
+                reduction_expr_id,
+                HostPlanDeclineReason::Uneconomic {
+                    direct_work: work_estimate.direct_work,
+                    factored_work: work_estimate.factored_work,
+                },
+                Some(peak_scratch),
+                Some(work_estimate),
+                min_crossover_rows,
+            );
+            return None;
+        }
 
         if !self.can_emit_stream_fold_static(reduction, &candidate, &descriptor, proof_ref) {
             self.push_space_opt_decline(
@@ -1521,74 +1947,88 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        let mut staged = self.reduction_snapshot();
-        staged.divergence_mark = None;
-        let queues = self.context.tensor_edges.clone();
-        staged.context.tensor_edges.pending_limes = Default::default();
-        staged.context.tensor_edges.pending_sort_directions = Default::default();
-        staged.context.tensor_edges.pending_tensor_policies = Default::default();
-        let error_count = self.errors.len();
-
-        let emitted = match staged.emit_prepare_host_factor_tables_with_crossover(&prep_request, min_crossover_rows) {
-            Ok(tables) => staged.emit_factored_branch(reduction, &candidate, &descriptor, &tables, None),
-            Err(_) => None,
-        };
-
-        let emission_ok = emitted.is_some() && staged.errors.len() == error_count && staged.current_is_open();
-
-        if !emission_ok {
-            self.push_space_opt_decline(
-                reduction_expr_id,
-                HostPlanDeclineReason::LoweringPreconditionFailed,
-                Some(peak_scratch),
-                Some(work_estimate),
-                min_crossover_rows,
-            );
-            return None;
-        }
-        let Some(result) = emitted else {
-            return None;
-        };
-
-        let staged_queues = staged.context.tensor_edges.clone();
-        let (
-            Ok(mut limes),
-            Ok(mut sorts),
-            Ok(mut policies),
-            Ok(mut new_limes),
-            Ok(mut new_sorts),
-            Ok(mut new_policies),
-        ) = (
-            queues.pending_limes.lock(),
-            queues.pending_sort_directions.lock(),
-            queues.pending_tensor_policies.lock(),
-            staged_queues.pending_limes.lock(),
-            staged_queues.pending_sort_directions.lock(),
-            staged_queues.pending_tensor_policies.lock(),
-        )
-        else {
-            self.push_space_opt_decline(
-                reduction_expr_id,
-                HostPlanDeclineReason::LoweringPreconditionFailed,
-                Some(peak_scratch),
-                Some(work_estimate),
-                min_crossover_rows,
-            );
-            return None;
-        };
-        limes.extend(new_limes.drain(..));
-        sorts.extend(new_sorts.drain(..));
-        policies.extend(new_policies.drain(..));
-        staged.context.tensor_edges = queues.clone();
         let has_runtime_guard = has_runtime_preflight || min_crossover_rows.is_some();
-        staged.space_opt_decisions.push(HostSpaceOptDecisionRecord {
+        if let Some(bounded_est) = bounded_estimate {
+            let counters = self
+                .space_opt_plan_config
+                .bounded_counters
+                .unwrap_or_default();
+            let max_scratch_bytes = self.space_opt_plan_config.max_scratch_bytes;
+            let bounded_operand = self.try_commit_staged_space_opt(|staged| {
+                let tables = staged
+                    .emit_prepare_host_factor_tables_with_crossover(&prep_request, min_crossover_rows)
+                    .ok()?;
+                let bounded_res = staged
+                    .emit_host_bounded_branch(HostBoundedFoldRequest {
+                        reduction,
+                        candidate: &candidate,
+                        descriptor: &descriptor,
+                        tables: &tables,
+                        proof: proof_ref,
+                        safety: &safety,
+                        guarded_full_ranges: guarded_full_ranges.as_ref(),
+                        split_depth: bounded_est.split_depth,
+                        max_scratch_bytes,
+                        prefix_order: HostPrefixOrder::Forward,
+                        seed_mode: HostBoundedSeedMode::FirstFeasibleInMir { max_probes: 64 },
+                        pilot_prefixes: bounded_est.pilot_prefixes,
+                        counters,
+                    })
+                    .ok()?;
+                Some(bounded_res.operand)
+            });
+            if let Some(operand) = bounded_operand {
+                self.space_opt_decisions.push(HostSpaceOptDecisionRecord {
+                    reduction_expr_id,
+                    selection: HostSpaceOptSelection::Bounded {
+                        split_depth: bounded_est.split_depth,
+                        has_runtime_guard,
+                        pilot_prefixes: bounded_est.pilot_prefixes,
+                    },
+                    peak_scratch: Some(peak_scratch),
+                    work_estimate: Some(work_estimate),
+                    bounded_estimate: Some(bounded_est),
+                    min_crossover_rows,
+                });
+                return Some(operand);
+            }
+            if !can_try_factored {
+                self.push_space_opt_decline(
+                    reduction_expr_id,
+                    HostPlanDeclineReason::LoweringPreconditionFailed,
+                    Some(peak_scratch),
+                    Some(work_estimate),
+                    min_crossover_rows,
+                );
+                return None;
+            }
+        }
+
+        let factored_result = self.try_commit_staged_space_opt(|staged| {
+            let tables = staged
+                .emit_prepare_host_factor_tables_with_crossover(&prep_request, min_crossover_rows)
+                .ok()?;
+            staged.emit_factored_branch(reduction, &candidate, &descriptor, &tables, None)
+        });
+        let Some(result) = factored_result else {
+            self.push_space_opt_decline(
+                reduction_expr_id,
+                HostPlanDeclineReason::LoweringPreconditionFailed,
+                Some(peak_scratch),
+                Some(work_estimate),
+                min_crossover_rows,
+            );
+            return None;
+        };
+
+        self.space_opt_decisions.push(HostSpaceOptDecisionRecord {
             reduction_expr_id,
             selection: HostSpaceOptSelection::Factored { has_runtime_guard },
             peak_scratch: Some(peak_scratch),
             work_estimate: Some(work_estimate),
+            bounded_estimate: None,
             min_crossover_rows,
         });
-        *self = staged;
         Some(result.operand)
     }
 }

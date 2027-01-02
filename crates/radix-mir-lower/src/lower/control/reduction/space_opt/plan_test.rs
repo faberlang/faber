@@ -1630,7 +1630,7 @@ fn run_static_6x5x4_jit(
     };
 
     let mut worker = FunctionBuilder::new(&fx.types);
-    worker.space_opt_plan_config = HostPlanConfig { max_scratch_bytes };
+    worker.space_opt_plan_config = HostPlanConfig { max_scratch_bytes, ..Default::default() };
     let _la = add_param(&mut worker, 0, Some(ids.a_tensor), ids.a_ty);
     let _lb = add_param(&mut worker, 1, Some(ids.b_tensor), ids.b_ty);
     let _lc = add_param(&mut worker, 2, Some(ids.c_tensor), ids.c_ty);
@@ -1966,6 +1966,7 @@ fn space_opt_3_3_cost_model_tiny_direct_vs_multi_row_factored_and_overflow_decli
                 },
                 peak_scratch: Some(dials_peak),
                 work_estimate: Some(dials_scalar_work),
+                bounded_estimate: None,
                 min_crossover_rows: None,
             }
         );
@@ -2020,6 +2021,7 @@ fn space_opt_3_3_cost_model_tiny_direct_vs_multi_row_factored_and_overflow_decli
                 },
                 peak_scratch: Some(dials_peak),
                 work_estimate: Some(dials_two_row_work),
+                bounded_estimate: None,
                 min_crossover_rows: None,
             }
         );

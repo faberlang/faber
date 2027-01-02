@@ -6,7 +6,9 @@
 
 use super::candidate::ExtremumDirection;
 use super::layout::{FactorIndexError, FactorTableLayout};
-use super::range_proof::{ExactIntRange, ExecutionTargetContract, IntegerRangeProof, ProvenIntWidth};
+use super::range_proof::{
+    ExactIntRange, ExecutionTargetContract, FactorIntermediateRanges, IntegerRangeProof, ProvenIntWidth,
+};
 use super::safety::{ReuseLegality, SafetyDeclineReason, SpaceSafetyReport};
 use super::seed::IncumbentState;
 use crate::lower::space::SpaceLoweringDescriptor;
@@ -256,13 +258,11 @@ fn width_allowed_for_target(target: ExecutionTargetContract, width: ProvenIntWid
     }
 }
 
-fn validate_proof_against_layout(
+fn validate_proof_common(
     layout: &FactorTableLayout,
     proof: &IntegerRangeProof,
+    ranges: &FactorIntermediateRanges,
 ) -> Result<(), PrefixBoundDecline> {
-    if proof.preflight.is_some() {
-        return Err(PrefixBoundDecline::DynamicPreflightNotSupported);
-    }
     if !proof.original_store_proven_equivalent {
         return Err(PrefixBoundDecline::UnprovenOriginalStoreEquivalence);
     }
@@ -292,12 +292,11 @@ fn validate_proof_against_layout(
         });
     }
 
-    let r = &proof.ranges;
-    if r.constant_range.lo > r.constant_range.hi {
+    if ranges.constant_range.lo > ranges.constant_range.hi {
         return Err(PrefixBoundDecline::InvalidProofRange);
     }
     let zero = ExactIntRange::singleton(0);
-    for (&axis, &range) in &r.unary_ranges {
+    for (&axis, &range) in &ranges.unary_ranges {
         if range.lo > range.hi {
             return Err(PrefixBoundDecline::InvalidProofRange);
         }
@@ -305,7 +304,7 @@ fn validate_proof_against_layout(
             return Err(PrefixBoundDecline::FactorProofLayoutMismatch);
         }
     }
-    for (&(left, right), &range) in &r.pair_ranges {
+    for (&(left, right), &range) in &ranges.pair_ranges {
         if range.lo > range.hi {
             return Err(PrefixBoundDecline::InvalidProofRange);
         }
@@ -314,6 +313,16 @@ fn validate_proof_against_layout(
         }
     }
     Ok(())
+}
+
+fn validate_proof_against_layout(
+    layout: &FactorTableLayout,
+    proof: &IntegerRangeProof,
+) -> Result<(), PrefixBoundDecline> {
+    if proof.preflight.is_some() {
+        return Err(PrefixBoundDecline::DynamicPreflightNotSupported);
+    }
+    validate_proof_common(layout, proof, &proof.ranges)
 }
 
 const fn full_cell_range(width: ProvenIntWidth) -> ExactIntRange {
@@ -344,22 +353,27 @@ fn add_checked_interval(
     Ok(sum)
 }
 
-fn proven_unary_range(layout: &FactorTableLayout, proof: &IntegerRangeProof, axis: usize) -> ExactIntRange {
+fn proven_unary_range(
+    layout: &FactorTableLayout,
+    ranges: &FactorIntermediateRanges,
+    cell_width: ProvenIntWidth,
+    axis: usize,
+) -> ExactIntRange {
     if !layout.unary.contains_key(&axis) {
         ExactIntRange::singleton(0)
     } else {
-        proof
-            .ranges
+        ranges
             .unary_ranges
             .get(&axis)
             .copied()
-            .unwrap_or_else(|| full_cell_range(proof.table_cell_width))
+            .unwrap_or_else(|| full_cell_range(cell_width))
     }
 }
 
 fn proven_pair_range(
     layout: &FactorTableLayout,
-    proof: &IntegerRangeProof,
+    ranges: &FactorIntermediateRanges,
+    cell_width: ProvenIntWidth,
     left: usize,
     right: usize,
 ) -> ExactIntRange {
@@ -367,50 +381,51 @@ fn proven_pair_range(
     if !layout.pairs.contains_key(&key) {
         ExactIntRange::singleton(0)
     } else {
-        proof
-            .ranges
+        ranges
             .pair_ranges
             .get(&key)
             .copied()
-            .unwrap_or_else(|| full_cell_range(proof.table_cell_width))
+            .unwrap_or_else(|| full_cell_range(cell_width))
     }
 }
 
-/// Statically prove that every intermediate sum in the conservative prefix-bound recipe fits
-/// within `proof.accumulator_width`, including inconsistent independent free-axis choices.
-///
-/// # Errors
-/// Returns [`PrefixBoundDecline`] when `proof` violates target/width/preflight/layout invariants,
-/// `split_depth > layout.extents.len()`, or any intermediate interval overflows `i128` or exceeds
-/// `proof.accumulator_width`.
-#[allow(dead_code)] // Consumed by downstream optimization phases and tests.
-pub fn prove_prefix_bound_ranges(
+fn prove_prefix_bound_ranges_with_ranges(
     layout: &FactorTableLayout,
     proof: &IntegerRangeProof,
+    ranges: &FactorIntermediateRanges,
     split_depth: usize,
 ) -> Result<PrefixBoundRangeSummary, PrefixBoundDecline> {
-    validate_proof_against_layout(layout, proof)?;
     let rank = layout.extents.len();
     if split_depth > rank {
         return Err(PrefixBoundDecline::InvalidSplitDepth { split_depth, rank });
     }
     let acc_width = proof.accumulator_width;
+    let cell_width = proof.table_cell_width;
     let has_empty_suffix = layout.extents[split_depth..]
         .iter()
         .any(|&extent| extent == 0);
 
-    let mut fixed_acc = proof.ranges.constant_range;
+    let mut fixed_acc = ranges.constant_range;
     check_interval_fits(acc_width, fixed_acc)?;
     let mut hull = fixed_acc;
 
     for p in 0..split_depth {
         if layout.unary.contains_key(&p) {
-            fixed_acc = add_checked_interval(fixed_acc, proven_unary_range(layout, proof, p), acc_width, &mut hull)?;
+            fixed_acc = add_checked_interval(
+                fixed_acc,
+                proven_unary_range(layout, ranges, cell_width, p),
+                acc_width,
+                &mut hull,
+            )?;
         }
         for q in (p + 1)..split_depth {
             if layout.pairs.contains_key(&(p, q)) {
-                fixed_acc =
-                    add_checked_interval(fixed_acc, proven_pair_range(layout, proof, p, q), acc_width, &mut hull)?;
+                fixed_acc = add_checked_interval(
+                    fixed_acc,
+                    proven_pair_range(layout, ranges, cell_width, p, q),
+                    acc_width,
+                    &mut hull,
+                )?;
             }
         }
     }
@@ -420,7 +435,7 @@ pub fn prove_prefix_bound_ranges(
     if !has_empty_suffix {
         for i in split_depth..rank {
             let mut contrib_acc = if layout.unary.contains_key(&i) {
-                let u_range = proven_unary_range(layout, proof, i);
+                let u_range = proven_unary_range(layout, ranges, cell_width, i);
                 check_interval_fits(acc_width, u_range)?;
                 hull = ExactIntRange::hull(hull, u_range);
                 u_range
@@ -435,7 +450,7 @@ pub fn prove_prefix_bound_ranges(
                 if layout.pairs.contains_key(&(p, i)) {
                     contrib_acc = add_checked_interval(
                         contrib_acc,
-                        proven_pair_range(layout, proof, p, i),
+                        proven_pair_range(layout, ranges, cell_width, p, i),
                         acc_width,
                         &mut hull,
                     )?;
@@ -446,7 +461,7 @@ pub fn prove_prefix_bound_ranges(
                     // Every row extremum lies within the pair's proven value range.
                     contrib_acc = add_checked_interval(
                         contrib_acc,
-                        proven_pair_range(layout, proof, i, j),
+                        proven_pair_range(layout, ranges, cell_width, i, j),
                         acc_width,
                         &mut hull,
                     )?;
@@ -465,29 +480,30 @@ pub fn prove_prefix_bound_ranges(
     })
 }
 
-/// Plan and statically validate a conservative prefix-bound recipe over `layout` and `proof`.
+/// Statically prove that every intermediate sum in the conservative prefix-bound recipe fits
+/// within `proof.accumulator_width`, including inconsistent independent free-axis choices.
 ///
 /// # Errors
-/// Returns [`PrefixBoundDecline`] when safety forbids superset speculation, layout/descriptor
-/// invariants mismatch, `split_depth > rank`, `proof` fails validation, or static worst-case
-/// intermediate bounds exceed `proof.accumulator_width`.
+/// Returns [`PrefixBoundDecline`] when `proof` violates target/width/preflight/layout invariants,
+/// `split_depth > layout.extents.len()`, or any intermediate interval overflows `i128` or exceeds
+/// `proof.accumulator_width`.
 #[allow(dead_code)] // Consumed by downstream optimization phases and tests.
-pub fn plan_prefix_bounds(
-    descriptor: &SpaceLoweringDescriptor,
+pub fn prove_prefix_bound_ranges(
     layout: &FactorTableLayout,
     proof: &IntegerRangeProof,
-    safety: &SpaceSafetyReport,
+    split_depth: usize,
+) -> Result<PrefixBoundRangeSummary, PrefixBoundDecline> {
+    validate_proof_against_layout(layout, proof)?;
+    prove_prefix_bound_ranges_with_ranges(layout, proof, &proof.ranges, split_depth)
+}
+
+fn build_prefix_bound_plan(
+    layout: &FactorTableLayout,
+    proof: &IntegerRangeProof,
     split_depth: usize,
     direction: ExtremumDirection,
+    range_summary: PrefixBoundRangeSummary,
 ) -> Result<PrefixBoundPlan, PrefixBoundDecline> {
-    validate_safety_for_superset_bounds(descriptor, safety)?;
-    validate_layout_against_descriptor(descriptor, layout)?;
-    let rank = layout.extents.len();
-    if split_depth > rank {
-        return Err(PrefixBoundDecline::InvalidSplitDepth { split_depth, rank });
-    }
-
-    let range_summary = prove_prefix_bound_ranges(layout, proof, split_depth)?;
     let has_empty_suffix = layout.extents[split_depth..]
         .iter()
         .any(|&extent| extent == 0);
@@ -517,6 +533,88 @@ pub fn plan_prefix_bounds(
         range_summary,
         row_extrema_cells,
     })
+}
+
+/// Plan and statically validate a conservative prefix-bound recipe over `layout` and `proof`.
+///
+/// # Errors
+/// Returns [`PrefixBoundDecline`] when safety forbids superset speculation, layout/descriptor
+/// invariants mismatch, `split_depth > rank`, `proof` fails validation, or static worst-case
+/// intermediate bounds exceed `proof.accumulator_width`.
+#[allow(dead_code)] // Consumed by downstream optimization phases and tests.
+pub fn plan_prefix_bounds(
+    descriptor: &SpaceLoweringDescriptor,
+    layout: &FactorTableLayout,
+    proof: &IntegerRangeProof,
+    safety: &SpaceSafetyReport,
+    split_depth: usize,
+    direction: ExtremumDirection,
+) -> Result<PrefixBoundPlan, PrefixBoundDecline> {
+    validate_safety_for_superset_bounds(descriptor, safety)?;
+    validate_layout_against_descriptor(descriptor, layout)?;
+    let rank = layout.extents.len();
+    if split_depth > rank {
+        return Err(PrefixBoundDecline::InvalidSplitDepth { split_depth, rank });
+    }
+
+    let range_summary = prove_prefix_bound_ranges(layout, proof, split_depth)?;
+    build_prefix_bound_plan(layout, proof, split_depth, direction, range_summary)
+}
+
+/// Plan and statically validate a conservative prefix-bound recipe for a guarded `RowSum` proof
+/// using proven full-summed axis-keyed [`FactorIntermediateRanges`].
+///
+/// Keeps [`plan_prefix_bounds`] strictly closed to preflighted proofs while validating the same
+/// target, store-equivalence, safety, layout-key coverage, and worst-case inconsistent-minimizer
+/// accumulator bounds.
+///
+/// # Errors
+/// Returns [`PrefixBoundDecline`] when `proof.preflight` is absent, safety/layout checks fail,
+/// `full_ranges` omits or mismatches any layout slice, or intermediate bounds exceed
+/// `proof.accumulator_width`.
+#[allow(dead_code)]
+pub fn plan_prefix_bounds_for_guarded_row_sum(
+    descriptor: &SpaceLoweringDescriptor,
+    layout: &FactorTableLayout,
+    proof: &IntegerRangeProof,
+    full_ranges: &FactorIntermediateRanges,
+    safety: &SpaceSafetyReport,
+    split_depth: usize,
+    direction: ExtremumDirection,
+) -> Result<PrefixBoundPlan, PrefixBoundDecline> {
+    let Some(guard) = &proof.preflight else {
+        return Err(PrefixBoundDecline::DynamicPreflightNotSupported);
+    };
+    for input in &guard.input_guards {
+        if !input.provenance_safe_to_preflight {
+            return Err(PrefixBoundDecline::SafetyNotAdmitted(
+                SafetyDeclineReason::MutableOrAliasedInput(input.tensor_def_id),
+            ));
+        }
+        if input.allowed_range.lo > input.allowed_range.hi {
+            return Err(PrefixBoundDecline::InvalidProofRange);
+        }
+    }
+    validate_safety_for_superset_bounds(descriptor, safety)?;
+    validate_layout_against_descriptor(descriptor, layout)?;
+    let rank = layout.extents.len();
+    if split_depth > rank {
+        return Err(PrefixBoundDecline::InvalidSplitDepth { split_depth, rank });
+    }
+    validate_proof_common(layout, proof, full_ranges)?;
+    for &axis in layout.unary.keys() {
+        if !full_ranges.unary_ranges.contains_key(&axis) {
+            return Err(PrefixBoundDecline::FactorProofLayoutMismatch);
+        }
+    }
+    for &pair in layout.pairs.keys() {
+        if !full_ranges.pair_ranges.contains_key(&pair) {
+            return Err(PrefixBoundDecline::FactorProofLayoutMismatch);
+        }
+    }
+
+    let range_summary = prove_prefix_bound_ranges_with_ranges(layout, proof, full_ranges, split_depth)?;
+    build_prefix_bound_plan(layout, proof, split_depth, direction, range_summary)
 }
 
 /// Plan and materialize precomputed free-free row extrema from factor-table `cells`.
