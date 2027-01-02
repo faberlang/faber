@@ -43,7 +43,7 @@ Mirrors the contracts in:
 import from "radix-diagnostics:span" let span_mod
 import from "radix-diagnostics:diagnostic"
 import from "radix-lexer:symbol"
-import from "radix-types:ids" let { UnitId as TypeUnitId, DefId }
+import from "radix-types:ids" let { DefId }
 import from "radix-semantic-core:scope"
 import from "radix-semantic-lower:collect"
 import from "radix-locale:pack" let pk
@@ -285,6 +285,7 @@ class ImportResolveState {
     mut list<string> bound_default_modules
     mut map<string, span_mod.Span> bound_default_spans
     let bool match_canonical
+    let list<scope.ImportedBinding> precollected_imports
 }
 
 # =========================================================================
@@ -330,7 +331,7 @@ fn importability_name(Importability imp) → string {
 # DIAGNOSTIC HELPERS (exact registry.rs flat codes & original spans)
 # =========================================================================
 fn make_resolve_diag(string code, unsigned unit_id, string file, span_mod.Span sp) → diagnostic.Diagnostic {
-    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Resolve)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Analysis)
     assert base ⊭ none
     return diagnostic.diagnostic_with_file_span(base, unit_id, file, sp)
 }
@@ -351,14 +352,13 @@ fn diag_missing_member(unsigned unit_id, string file, span_mod.Span sp, string m
 
 fn diag_unavailable(string code, unsigned unit_id, string file, span_mod.Span sp, string name_val, UnavailableGate gate) → diagnostic.Diagnostic {
     let diagnostic.Diagnostic d0 ← make_resolve_diag(code, unit_id, file, sp)
-    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "name", name_val)
-    let string target_text ← gate.target ⁇ "all"
-    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "target", target_text)
+    let string name_key ← when code ≡ "E1440" then "method" else "function"
+    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, name_key, name_val)
     let string ∪ none reason ← gate.reason
 
-    if reason ⊭ none then return diagnostic.diagnostic_with_arg(d2, "reason", reason)
+    if reason ⊭ none then return diagnostic.diagnostic_with_arg(d1, "reason", reason)
 
-    return d2
+    return d1
 }
 
 fn member_visibility_code(bool is_internal, MemberAccessKind kind) → string {
@@ -1090,9 +1090,7 @@ fn document_error_code(document.DocumentError err) → string {
 fn push_document_error(mut diagnostic.DiagnosticBag diags, unsigned unit_id, string logical_path, document.DocumentError err) → void {
     let string code ← document_error_code(err)
     let span_mod.Span sp ← span_mod.span_new(err.byte_offset ↦ unsigned ⊥ 0, err.byte_end ↦ unsigned ⊥ 0)
-    let diagnostic.Diagnostic d0 ← make_resolve_diag(code, unit_id, logical_path, sp)
-    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "issue", document.document_error_issue(err))
-    diagnostic.bag_push(mut diags, d1)
+    diagnostic.bag_push(mut diags, make_resolve_diag(code, unit_id, logical_path, sp))
 }
 
 @ public
@@ -1152,13 +1150,48 @@ fn push_diag(mut ImportResolveState st, diagnostic.Diagnostic diag) → void {
     diagnostic.bag_push(mut st.diagnostics, diag)
 }
 
-fn push_collision_diag(mut ImportResolveState st, string code, string name_text, span_mod.Span first_span, span_mod.Span dup_span) → void {
-    let diagnostic.Diagnostic d0 ← make_resolve_diag(code, st.ctx.unit_id, st.ctx.logical_path, dup_span)
-    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "name", name_text)
-    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "first_start", "§"(first_span.start))
-    let diagnostic.Diagnostic d3 ← diagnostic.diagnostic_with_arg(d2, "first_end", "§"(first_span.end))
-    let diagnostic.Diagnostic d4 ← diagnostic.diagnostic_with_arg(d3, "duplicate_start", "§"(dup_span.start))
-    push_diag(mut st, diagnostic.diagnostic_with_arg(d4, "duplicate_end", "§"(dup_span.end)))
+fn push_collision_diag(mut ImportResolveState st, string code, span_mod.Span dup_span) → void {
+    let diagnostic.Diagnostic d ← make_resolve_diag(code, st.ctx.unit_id, st.ctx.logical_path, dup_span)
+    push_diag(mut st, d)
+}
+
+fn find_precollected_import(list<scope.ImportedBinding> precollected, symbol.SymbolId local_sym, span_mod.Span sp, bool is_selective, scope.Namespace target_ns) → scope.ImportedBinding ∪ none {
+    for from precollected let imp {
+        if imp.local_name.index ≡ local_sym.index and imp.is_selective ≡ is_selective and span_mod.span_eq(imp.span, sp) and scope.namespace_eq(imp.namespace, target_ns) {
+            return imp
+        }
+    }
+
+    return null
+}
+
+fn update_or_register_imported_binding(mut scope.ScopeTable scopes, scope.ImportedBinding imp) → void ⇥ scope.ScopeError {
+    let unsigned ∪ none slot ← scopes.imported_by_def.get(imp.def_id.raw)
+
+    if slot ⊭ none {
+        scopes.imported_order[slot ↦ signed ⊥ 0] ← imp
+        return
+    }
+
+    scope.scope_table_register_imported_binding(mut scopes, imp)
+}
+
+fn try_reuse_precollected(mut ImportResolveState st, symbol.SymbolId local_sym, symbol.SymbolId canon_sym, symbol.SymbolId path_sym, string local_name, string canonical_name, string module_key, scope.SymbolKind kind, scope.VisibilityTier vis, bool is_selective, bool is_inferred, bool is_public, bool is_self_test, span_mod.Span sp) → bool ⇥ scope.ScopeError {
+    let scope.Namespace target_ns ← scope.symbol_kind_namespace(kind)
+    let scope.ImportedBinding ∪ none pre ← find_precollected_import(st.precollected_imports, local_sym, sp, is_selective, target_ns)
+
+    if pre ⊨ none then return false
+
+    let scope.DeclBinding ∪ none existing ← scope.scope_table_get_binding(st.scopes, pre.def_id)
+
+    if existing ⊨ none then return false
+
+    let scope.DeclBinding updated_decl ← scope.DeclBinding { def_id ← existing.def_id, name ← existing.name, kind ← kind, namespace ← existing.namespace, visibility ← vis, annotations ← existing.annotations, is_mutable ← existing.is_mutable, span ← existing.span, scope ← existing.scope, ty ← existing.ty, parent_def ← existing.parent_def }
+    st.scopes.bindings_by_def[existing.def_id.raw] ← updated_decl
+    let scope.ImportedBinding updated_imp ← scope.ImportedBinding { local_name ← local_sym, canonical_name ← canon_sym, module_path ← path_sym, def_id ← existing.def_id, kind ← kind, namespace ← target_ns, visibility ← vis, is_selective ← is_selective, is_inferred ← is_inferred, is_public_reexport ← is_public, span ← sp }
+    update_or_register_imported_binding(mut st.scopes, updated_imp)
+    st.resolved.append(ResolvedMemberBinding { local_name ← local_name, canonical_name ← canonical_name, module_key ← module_key, def_id ← existing.def_id, kind ← kind, visibility ← vis, is_selective ← is_selective, is_self_test ← is_self_test, span ← sp })
+    return true
 }
 
 fn define_and_register(mut ImportResolveState st, string local_name, string canonical_name, string module_key, scope.SymbolKind kind, scope.VisibilityTier vis, bool is_selective, bool is_inferred, bool is_public, bool is_self_test, span_mod.Span sp) → void {
@@ -1167,6 +1200,10 @@ fn define_and_register(mut ImportResolveState st, string local_name, string cano
     let symbol.SymbolId path_sym ← st.interner.intern(module_key)
 
     do {
+        if try_reuse_precollected(mut st, local_sym, canon_sym, path_sym, local_name, canonical_name, module_key, kind, vis, is_selective, is_inferred, is_public, is_self_test, sp) {
+            return
+        }
+
         let scope.DeclBinding decl ← scope.scope_table_define_fresh(mut st.scopes, local_sym, kind, vis, [], false, sp)
         let scope.ImportedBinding imp ← scope.ImportedBinding { local_name ← local_sym, canonical_name ← canon_sym, module_path ← path_sym, def_id ← decl.def_id, kind ← kind, namespace ← scope.symbol_kind_namespace(kind), visibility ← vis, is_selective ← is_selective, is_inferred ← is_inferred, is_public_reexport ← is_public, span ← sp }
         scope.scope_table_register_imported_binding(mut st.scopes, imp)
@@ -1177,19 +1214,18 @@ fn define_and_register(mut ImportResolveState st, string local_name, string cano
 
         if dup ⊭ none {
             let diagnostic.Diagnostic d ← scope.duplicate_diagnostic(dup, local_name, st.ctx.unit_id, st.ctx.logical_path)
-            push_diag(mut st, d)
+            push_diag(mut st, diagnostic.diagnostic_with_phase(d, Analysis))
             return
         }
 
-        let diagnostic.Diagnostic err_d ← diagnostic.diagnostic_with_arg(make_resolve_diag("E0762", st.ctx.unit_id, st.ctx.logical_path, sp), "reason", scope.scope_error_detail(err))
+        let diagnostic.Diagnostic err_d ← make_resolve_diag("E0762", st.ctx.unit_id, st.ctx.logical_path, sp)
         push_diag(mut st, err_d)
     }
 }
 
 fn check_namespace_collision(mut ImportResolveState st, string local_name, bool is_default, span_mod.Span sp) → bool {
     if local_name ∈ st.bound_default_modules {
-        let span_mod.Span first_sp ← st.bound_default_spans.get(local_name) ⁇ sp
-        push_collision_diag(mut st, "E0557", local_name, first_sp, sp)
+        push_collision_diag(mut st, "E0557", sp)
         return true
     }
 
@@ -1197,7 +1233,7 @@ fn check_namespace_collision(mut ImportResolveState st, string local_name, bool 
     let scope.DeclBinding ∪ none existing_val ← scope.scope_table_lookup_value(st.scopes, local_sym)
 
     if is_default and existing_val ⊭ none {
-        push_collision_diag(mut st, "E0560", local_name, existing_val.span, sp)
+        push_collision_diag(mut st, "E0560", sp)
         return true
     }
 
@@ -1291,7 +1327,7 @@ fn bind_selective_members(mut ImportResolveState st, ResolvedImportPath rpath, F
         let span_mod.Span ∪ none prior_sp ← seen_aliases.get(target_name)
 
         if prior_sp ⊭ none {
-            push_collision_diag(mut st, "E0563", target_name, prior_sp, member.span)
+            push_collision_diag(mut st, "E0563", member.span)
             continue
         }
 
@@ -1318,8 +1354,7 @@ fn push_cached_load_failure(mut ImportResolveState st, ResolvedImportPath rpath,
 
     let diagnostic.Diagnostic d0 ← make_resolve_diag(code, st.ctx.unit_id, st.ctx.logical_path, req.span)
     let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "path", req.raw_path)
-    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "reason", cached.failure_detail ⁇ "import_failed")
-    push_diag(mut st, d2)
+    push_diag(mut st, d1)
 }
 
 fn process_import_request(mut ImportResolveState st, ImportRequest req) → void {
@@ -1353,8 +1388,8 @@ fn process_import_request(mut ImportResolveState st, ImportRequest req) → void
     }
 }
 
-fn resolve_imports_inner(ImportContext ctx, symbol.Interner interner, scope.ScopeTable scopes, list<ImportRequest> requests, map<string, FileInterfaceSnapshot> sources, mut InterfaceCache cache, bool match_canonical) → ModuleGraphResult {
-    mut ImportResolveState st ← ImportResolveState { ctx ← ctx, interner ← interner, scopes ← scopes, resolved ← [], diagnostics ← diagnostic.bag_new(), cache ← cache, sources ← sources, bound_default_modules ← [], bound_default_spans ← empty, match_canonical ← match_canonical }
+fn resolve_imports_inner(ImportContext ctx, symbol.Interner interner, scope.ScopeTable scopes, list<ImportRequest> requests, map<string, FileInterfaceSnapshot> sources, mut InterfaceCache cache, bool match_canonical, list<scope.ImportedBinding> precollected_imports) → ModuleGraphResult {
+    mut ImportResolveState st ← ImportResolveState { ctx ← ctx, interner ← interner, scopes ← scopes, resolved ← [], diagnostics ← diagnostic.bag_new(), cache ← cache, sources ← sources, bound_default_modules ← [], bound_default_spans ← empty, match_canonical ← match_canonical, precollected_imports ← precollected_imports }
 
     for from requests let req {
         process_import_request(mut st, req)
@@ -1372,7 +1407,7 @@ fn resolve_imports_inner(ImportContext ctx, symbol.Interner interner, scope.Scop
 
 @ public
 fn resolve_imports_into_scope(ImportContext ctx, symbol.Interner interner, scope.ScopeTable scopes, list<ImportRequest> requests, map<string, FileInterfaceSnapshot> sources, mut InterfaceCache cache) → ModuleGraphResult {
-    return resolve_imports_inner(ctx, interner, scopes, requests, sources, mut cache, false)
+    return resolve_imports_inner(ctx, interner, scopes, requests, sources, mut cache, false, [])
 }
 
 fn imported_binding_to_request(symbol.Interner interner, scope.ImportedBinding imp) → ImportRequest {
@@ -1392,8 +1427,9 @@ fn imported_binding_to_request(symbol.Interner interner, scope.ImportedBinding i
 }
 
 # Resolve imports directly from an E3 CollectOutput (#5024) for #5037 wiring.
-# Selective ImportedBinding entries carry canonical names rather than reader-surface
-# spellings, so resolution validates canonical membership in the active LocalePack.
+# Selective ImportedBinding entries carry reader-surface spellings (matching
+# collect.fab), so resolution matches against the active LocalePack surface
+# while preserving collected.scopes and its pre-collected DefId allocations.
 @ public
 fn resolve_collected_imports(ImportContext ctx, symbol.Interner interner, collect.CollectOutput collected, map<string, FileInterfaceSnapshot> sources, mut InterfaceCache cache) → ModuleGraphResult {
     mut list<ImportRequest> requests ← []
@@ -1402,9 +1438,7 @@ fn resolve_collected_imports(ImportContext ctx, symbol.Interner interner, collec
         requests.append(imported_binding_to_request(interner, imp))
     }
 
-    let TypeUnitId fresh_unit ← collected.unit
-    let scope.ScopeTable fresh_scopes ← scope.scope_table_new(fresh_unit)
-    return resolve_imports_inner(ctx, interner, fresh_scopes, requests, sources, mut cache, true)
+    return resolve_imports_inner(ctx, interner, collected.scopes, requests, sources, mut cache, false, collected.imports)
 }
 
 # Build directed dependency edges for #5037 module-graph ordering and cycle checks.
@@ -1613,43 +1647,76 @@ describe "E4 Norma locale-aware imports, aliases, and unavailable gates" {
         let list<diagnostic.Diagnostic> errs ← diagnostic.bag_errors(out.diagnostics)
         assert errs.length() ≡ 5
         assert (diagnostic.diagnostic_effective_code(errs[0]) ⁇ "") ≡ "E0568"
+        assert diagnostic.phase_eq(errs[0].phase, Analysis)
+        assert (errs[0].diagnostic_id ⁇ "") ≡ "E0568"
         assert (diagnostic.diagnostic_effective_code(errs[1]) ⁇ "") ≡ "E0567"
+        assert diagnostic.phase_eq(errs[1].phase, Analysis)
         assert (diagnostic.diagnostic_effective_code(errs[2]) ⁇ "") ≡ "E1439"
+        assert diagnostic.phase_eq(errs[2].phase, Analysis)
+        assert (diagnostic.arg_value(errs[2].args, "function") ⁇ "") ≡ "host_only"
         assert (diagnostic.arg_value(errs[2].args, "reason") ⁇ "") ≡ "no host buffer"
+        assert (diagnostic.arg_value(errs[2].args, "target") ⊨ none)
         assert (diagnostic.diagnostic_effective_code(errs[3]) ⁇ "") ≡ "E1739"
+        assert diagnostic.phase_eq(errs[3].phase, Analysis)
         assert (diagnostic.arg_value(errs[3].args, "specifier") ⁇ "") ≡ "./does_not_exist"
         assert (diagnostic.arg_value(errs[3].args, "provider") ⁇ "") ≡ "relative"
         assert (diagnostic.arg_value(errs[3].args, "cause_issue") ⁇ "") ≡ "import_resolve_file_not_found"
         assert_diag_span(errs[3], span_mod.span_new(50, 68))
         assert (diagnostic.diagnostic_effective_code(errs[4]) ⁇ "") ≡ "E0055"
+        assert diagnostic.phase_eq(errs[4].phase, Analysis)
+        assert (diagnostic.arg_value(errs[4].args, "reason") ⊨ none)
         assert_diag_span(errs[0], span_mod.span_new(10, 21))
         assert_diag_span(errs[4], span_mod.span_new(70, 78))
     }
 
-    test "resolves collected canonical LA selective Norma imports via resolve_collected_imports" {
+    test "resolves localized LA selective Norma imports and preserves collected.scopes (C-B3-5)" {
         let pk.LocalePackStore store ← load_locale_store()
         let pk.LocalePack la_pack ← select_pack_by_id(store, "la")
         let TypeUnitId u ← unit_id_new(13)
         let symbol.Interner interner ← symbol.interner_new(13)
         mut scope.ScopeTable scopes ← scope.scope_table_new(u)
+        let symbol.SymbolId local_fn_sym ← interner.intern("text")
         let symbol.SymbolId path_sym ← interner.intern("norma:text")
-        let symbol.SymbolId canon_sym ← interner.intern("reverse")
+        let symbol.SymbolId surface_sym ← interner.intern("retorta")
         let symbol.SymbolId local_sym ← interner.intern("vertere")
+        let symbol.SymbolId en_sym ← interner.intern("reverse")
         mut map<string, FileInterfaceSnapshot> sources ← empty
         sources["norma:text"] ← make_norma_text_snapshot()
 
         do {
+            # Pre-existing local declaration occupies DefId 4096.
+            let scope.DeclBinding local_fn ← scope.scope_table_define_fresh(mut scopes, local_fn_sym, scope.sym_function(), scope.vis_private(), [], false, span_mod.span_new(0, 8))
             let scope.DeclBinding decl ← scope.scope_table_define_fresh(mut scopes, local_sym, scope.sym_local(), scope.vis_private(), [], false, span_mod.span_new(10, 17))
-            let scope.ImportedBinding imp ← scope.ImportedBinding { local_name ← local_sym, canonical_name ← canon_sym, module_path ← path_sym, def_id ← decl.def_id, kind ← scope.sym_local(), namespace ← scope.ns_value(), visibility ← scope.vis_private(), is_selective ← true, is_inferred ← false, is_public_reexport ← false, span ← span_mod.span_new(10, 17) }
-            let collect.CollectOutput collected ← collect.CollectOutput { unit ← u, scopes ← scopes, bindings ← [decl], imports ← [imp], duplicates ← [], diagnostics ← diagnostic.bag_new(), ok ← true }
+            let scope.ImportedBinding imp ← scope.ImportedBinding { local_name ← local_sym, canonical_name ← surface_sym, module_path ← path_sym, def_id ← decl.def_id, kind ← scope.sym_local(), namespace ← scope.ns_value(), visibility ← scope.vis_private(), is_selective ← true, is_inferred ← false, is_public_reexport ← false, span ← span_mod.span_new(10, 17) }
+            scope.scope_table_register_imported_binding(mut scopes, imp)
+            let scope.DeclBinding bad_decl ← scope.scope_table_define_fresh(mut scopes, en_sym, scope.sym_local(), scope.vis_private(), [], false, span_mod.span_new(20, 27))
+            let scope.ImportedBinding bad_imp ← scope.ImportedBinding { local_name ← en_sym, canonical_name ← en_sym, module_path ← path_sym, def_id ← bad_decl.def_id, kind ← scope.sym_local(), namespace ← scope.ns_value(), visibility ← scope.vis_private(), is_selective ← true, is_inferred ← false, is_public_reexport ← false, span ← span_mod.span_new(20, 27) }
+            scope.scope_table_register_imported_binding(mut scopes, bad_imp)
+            let scope.DeclBinding mod_decl ← scope.scope_table_define_fresh(mut scopes, local_fn_sym, scope.sym_module(), scope.vis_private(), [], false, span_mod.span_new(30, 40))
+            let scope.ImportedBinding collide_imp ← scope.ImportedBinding { local_name ← local_fn_sym, canonical_name ← local_fn_sym, module_path ← path_sym, def_id ← mod_decl.def_id, kind ← scope.sym_module(), namespace ← scope.ns_module(), visibility ← scope.vis_private(), is_selective ← false, is_inferred ← true, is_public_reexport ← false, span ← span_mod.span_new(30, 40) }
+            scope.scope_table_register_imported_binding(mut scopes, collide_imp)
+
+            let collect.CollectOutput collected ← collect.CollectOutput { unit ← u, scopes ← scopes, bindings ← [local_fn, decl, bad_decl, mod_decl], imports ← [imp, bad_imp, collide_imp], duplicates ← [], diagnostics ← diagnostic.bag_new(), ok ← true }
             let ImportContext ctx_la ← import_context_new(13, "app/main.fab", "app", la_pack, "clif")
             mut InterfaceCache cache_la ← interface_cache_new()
             let ModuleGraphResult out ← resolve_collected_imports(ctx_la, interner, collected, sources, mut cache_la)
 
-            assert out.ok
+            assert ¬ out.ok
             assert out.resolved_imports.length() ≡ 1
             assert out.resolved_imports[0].local_name ≡ "vertere"
             assert out.resolved_imports[0].canonical_name ≡ "reverse"
+            assert out.resolved_imports[0].def_id.raw ≡ decl.def_id.raw
+            assert out.resolved_imports[0].def_id.raw ≢ local_fn.def_id.raw
+            assert scope.scope_table_lookup_value(out.scopes, local_fn_sym) ⊭ none
+            let list<diagnostic.Diagnostic> errs ← diagnostic.bag_errors(out.diagnostics)
+            assert errs.length() ≡ 2
+            # English spelling `reverse` is rejected in sealed LA pack with E0578.
+            assert (diagnostic.diagnostic_effective_code(errs[0]) ⁇ "") ≡ "E0578"
+            assert diagnostic.phase_eq(errs[0].phase, Analysis)
+            # Default import `norma:text` collides with pre-collected local `fn text` -> E0560.
+            assert (diagnostic.diagnostic_effective_code(errs[1]) ⁇ "") ≡ "E0560"
+            assert diagnostic.phase_eq(errs[1].phase, Analysis)
+            assert errs[1].args.length() ≡ 0
         }
         catch err {
             panic "unexpected scope failure: §"(err)
@@ -1677,7 +1744,11 @@ describe "E4 Norma locale-aware imports, aliases, and unavailable gates" {
         let list<diagnostic.Diagnostic> errs ← diagnostic.bag_errors(out.diagnostics)
         assert errs.length() ≡ 2
         assert (diagnostic.diagnostic_effective_code(errs[0]) ⁇ "") ≡ "E0563"
+        assert diagnostic.phase_eq(errs[0].phase, Analysis)
+        assert errs[0].args.length() ≡ 0
         assert (diagnostic.diagnostic_effective_code(errs[1]) ⁇ "") ≡ "E0557"
+        assert diagnostic.phase_eq(errs[1].phase, Analysis)
+        assert errs[1].args.length() ≡ 0
     }
 }
 
