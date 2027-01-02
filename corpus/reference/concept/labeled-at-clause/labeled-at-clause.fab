@@ -1,7 +1,7 @@
 +++ toml
 locale = "en"
 kind = "concept"
-category = "iteration"
+category = "loop"
 grammar = ["labeled_apud_clause", "labeled_apud_item", "itera_stmt"]
 summary = "Labeled at-clauses bind both a declared space axis coordinate and its zero-based position."
 
