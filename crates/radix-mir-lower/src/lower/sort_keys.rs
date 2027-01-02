@@ -7,7 +7,8 @@
 //! both values on an earlier key are absent). Present values compare directly
 //! with `<` / `>` (never negating signed integers, so `i64::MIN` cannot overflow);
 //! booleans compare with `false < true` using logical ops because the Cranelift
-//! backend does not lower ordering operators on `bool`.
+//! backend does not lower ordering operators on `bool`; floating-point keys route
+//! through `MirCollectionOp::Compare` (IEEE 754 total order, matching selector sort).
 //!
 //! Optional trailing observation ranges (`range`/`exclusive`/`inclusive`, #4983)
 //! apply after sorting, intersecting the requested zero-based positions with
@@ -23,6 +24,7 @@ struct SortKeyPlan {
     field_ty: TypeId,
     option_inner: Option<TypeId>,
     is_bool: bool,
+    is_float: bool,
 }
 
 impl FunctionBuilder<'_> {
@@ -66,7 +68,14 @@ impl FunctionBuilder<'_> {
             }
         }
         let is_bool = matches!(self.types.get(scalar), Type::Primitive(Primitive::Bool));
-        Some(SortKeyPlan { name: key.name, direction: key.direction, field_ty, option_inner, is_bool })
+        let is_float = matches!(
+            self.types.get(scalar),
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
+        );
+        Some(SortKeyPlan { name: key.name, direction: key.direction, field_ty, option_inner, is_bool, is_float })
     }
 
     /// Lower a triangle-keyed sort expression without mutating its source.
@@ -466,6 +475,7 @@ impl FunctionBuilder<'_> {
                 take_right,
                 decided_block,
                 next_key_block,
+                int_ty,
                 bool_ty,
                 span,
             );
@@ -842,6 +852,7 @@ impl FunctionBuilder<'_> {
         take_right: MirLocalId,
         decided_block: MirBlockId,
         next_key_block: MirBlockId,
+        int_ty: MirType,
         bool_ty: MirType,
         span: Span,
     ) {
@@ -948,7 +959,38 @@ impl FunctionBuilder<'_> {
         };
 
         // Compare present values directly (no negation, so i64::MIN descending cannot overflow).
-        let right_wins = self.emit_scalar_strictly_precedes(vb_local, va_local, is_desc, plan.is_bool, bool_ty, span);
+        // Floating-point keys route through `MirCollectionOp::Compare` (IEEE 754 total order,
+        // matching selector sort) rather than paired `Lt`/`Gt`, so `±NaN`, `±0.0`, infinities,
+        // and ordinary floats order totally and only genuine ties (`cmp == 0`) fall through.
+        let cmp_local = if plan.is_float {
+            let cmp = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Compare),
+                vec![
+                    MirOperand::Place(MirPlace::local(va_local)),
+                    MirOperand::Place(MirPlace::local(vb_local)),
+                ],
+                int_ty,
+                span,
+            );
+            let local = self.push_sort_local(int_ty, span);
+            self.assign(MirPlace::local(local), cmp, int_ty, span);
+            Some(local)
+        } else {
+            None
+        };
+
+        let right_wins = if let Some(cmp_local) = cmp_local {
+            let op = if is_desc { MirBinOp::Lt } else { MirBinOp::Gt };
+            self.binary_temp(
+                op,
+                MirOperand::Place(MirPlace::local(cmp_local)),
+                MirOperand::Constant(MirConstant::Int(0)),
+                bool_ty,
+                span,
+            )
+        } else {
+            self.emit_scalar_strictly_precedes(vb_local, va_local, is_desc, plan.is_bool, bool_ty, span)
+        };
         let right_wins_block = self.fresh_block(span);
         let check_left_wins = self.fresh_block(span);
         let left_wins_block = self.fresh_block(span);
@@ -971,7 +1013,18 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(decided_block), span);
 
         self.switch_to(check_left_wins);
-        let left_wins = self.emit_scalar_strictly_precedes(va_local, vb_local, is_desc, plan.is_bool, bool_ty, span);
+        let left_wins = if let Some(cmp_local) = cmp_local {
+            let op = if is_desc { MirBinOp::Gt } else { MirBinOp::Lt };
+            self.binary_temp(
+                op,
+                MirOperand::Place(MirPlace::local(cmp_local)),
+                MirOperand::Constant(MirConstant::Int(0)),
+                bool_ty,
+                span,
+            )
+        } else {
+            self.emit_scalar_strictly_precedes(va_local, vb_local, is_desc, plan.is_bool, bool_ty, span)
+        };
         self.terminate_current(
             MirTerminatorKind::Branch { condition: left_wins, then_block: left_wins_block, else_block: next_key_block },
             span,
