@@ -6,7 +6,7 @@ locale = "en"
 # return-path/exit analysis, and error-channel propagation for native E10 (#5031).
 # Mirrors crates/radix-semantic-typecheck/src/typecheck/{pattern,control,stmt}.rs
 # and crates/radix-semantic-core/src/passes/{exhaustive,coverage,normal_exit,return_path}.rs.
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-diagnostics:span" let span_mod
 import from "radix-lexer:symbol"
 import from "radix-types:ids"
@@ -289,7 +289,7 @@ fn emit_ctrl(mut ControlEnv env, string code, span_mod.Span span) → void {
     agg.emit_diag(mut env.agg_env, code, span)
 }
 
-fn emit_ctrl_args(mut ControlEnv env, string code, span_mod.Span span, list<diag.DiagnosticArg> args) → void {
+fn emit_ctrl_args(mut ControlEnv env, string code, span_mod.Span span, list<diagnostic.DiagnosticArg> args) → void {
     agg.emit_diag_args(mut env.agg_env, code, span, args)
 }
 
@@ -361,7 +361,7 @@ fn warn_dead_type_test(mut ControlEnv env, ids.TypeId operand_ty, ids.TypeId tar
 
     if type_pattern_in_closed_set(env.agg_env.types, operand_ty, target_ty) then return
 
-    emit_ctrl_args(mut env, "W0041", span, [diag.arg_new("type", type_label(target_ty)), diag.arg_new("union", type_label(operand_ty))])
+    emit_ctrl_args(mut env, "W0041", span, [diagnostic.arg_new("type", type_label(target_ty)), diagnostic.arg_new("union", type_label(operand_ty))])
 }
 
 # =========================================================================
@@ -491,7 +491,7 @@ fn check_type_test_pattern(mut ControlEnv env, ids.TypeId ty, ids.DefId ∪ none
     let ids.TypeId target ← agg.peel_alias_and_ref(env.agg_env.types, ty)
 
     if ¬ type_pattern_in_closed_set(env.agg_env.types, expected, target) {
-        emit_ctrl_args(mut env, "E0870", span, [diag.arg_new("pattern", type_label(target)), diag.arg_new("scrutinee", type_label(expected))])
+        emit_ctrl_args(mut env, "E0870", span, [diagnostic.arg_new("pattern", type_label(target)), diagnostic.arg_new("scrutinee", type_label(expected))])
     }
 
     if bdef ⊭ none and bname ⊭ none {
@@ -754,21 +754,21 @@ fn type_list_contains(table.TypeTable types, list<ids.TypeId> items, ids.TypeId 
 
 fn check_omnia_contract(mut ControlEnv env, PatternArena arena, MatchCheckInput input) → bool {
     if input.scrutinee_tys.length() ≢ 1 {
-        emit_ctrl_args(mut env, "E1523", input.span, [diag.arg_new("keyword", "omnia")])
+        emit_ctrl_args(mut env, "E1523", input.span, [diagnostic.arg_new("keyword", "omnia")])
         return true
     }
 
     let ids.DefId ∪ none enum_def ← agg.enum_def_of(env.agg_env.types, input.scrutinee_tys[0])
 
     if enum_def ⊨ none {
-        emit_ctrl_args(mut env, "E1522", input.span, [diag.arg_new("keyword", "omnia")])
+        emit_ctrl_args(mut env, "E1522", input.span, [diagnostic.arg_new("keyword", "omnia")])
         return true
     }
 
     for from input.arms let arm {
         for from arm.pattern_indices let p {
             if is_catchall_pattern(arena, p) {
-                emit_ctrl_args(mut env, "E1524", arm.span, [diag.arg_new("keyword", "omnia")])
+                emit_ctrl_args(mut env, "E1524", arm.span, [diagnostic.arg_new("keyword", "omnia")])
             }
         }
     }
@@ -783,7 +783,7 @@ fn check_multi_subject_closed(mut ControlEnv env, MatchCheckInput input) → voi
         let signed idx ↤ i ⊥ 0
 
         if is_open_value_subject(env.agg_env.types, input.scrutinee_tys[idx]) {
-            emit_ctrl_args(mut env, "E0871", input.span, [diag.arg_new("position", "§"(i + 1))])
+            emit_ctrl_args(mut env, "E0871", input.span, [diagnostic.arg_new("position", "§"(i + 1))])
         }
     }
 }
@@ -1205,7 +1205,7 @@ fn record_arm_literal_or_catchall(mut ControlEnv env, PatternArena arena, unsign
 
     if lkey ⊭ none {
         if list_has_string(seen_literals, lkey) {
-            emit_ctrl_args(mut env, "E1519", arm_span, [diag.arg_new("value", pattern_literal_spelling(arena, p))])
+            emit_ctrl_args(mut env, "E1519", arm_span, [diagnostic.arg_new("value", pattern_literal_spelling(arena, p))])
         }
         else {
             seen_literals.append(lkey)
@@ -1266,13 +1266,13 @@ fn emit_coverage_result(mut ControlEnv env, list<ids.TypeId> scrutinee_tys, bool
             let string missing_str ← when witness.length() ≡ 1 then witness[0] else "(§)"(witness.join(", "))
 
             if scrutinee_tys.length() ≡ 1 and agg.enum_def_of(env.agg_env.types, scrutinee_tys[0]) ⊭ none {
-                emit_ctrl_args(mut env, "E1517", span, [diag.arg_new("missing", missing_str)])
+                emit_ctrl_args(mut env, "E1517", span, [diagnostic.arg_new("missing", missing_str)])
             }
             elif scrutinee_tys.length() ≡ 1 and agg.union_members_of(env.agg_env.types, scrutinee_tys[0]) ⊭ none {
-                emit_ctrl_args(mut env, "E1516", span, [diag.arg_new("missing", missing_str)])
+                emit_ctrl_args(mut env, "E1516", span, [diagnostic.arg_new("missing", missing_str)])
             }
             else {
-                emit_ctrl_args(mut env, "E1515", span, [diag.arg_new("missing", missing_str)])
+                emit_ctrl_args(mut env, "E1515", span, [diagnostic.arg_new("missing", missing_str)])
             }
         }
     }
@@ -1303,7 +1303,7 @@ fn check_match_duplicates_and_null_warn(mut ControlEnv env, PatternArena arena, 
     }
 
     if has_catchall and ¬ explicit_null and input.scrutinee_tys.length() ≡ 1 and check_scrutinee_has_null(env.agg_env.types, input.scrutinee_tys[0]) {
-        emit_ctrl_args(mut env, "W0024", catchall_span, [diag.arg_new("casu", "casu")])
+        emit_ctrl_args(mut env, "W0024", catchall_span, [diagnostic.arg_new("casu", "casu")])
     }
 }
 
@@ -1380,7 +1380,7 @@ fn check_condition_type(mut ControlEnv env, ids.TypeId cond_ty, bool is_bool_agg
     if agg.type_is_bool(env.agg_env.types, cond_ty) or agg.type_is_unknown(env.agg_env.types, cond_ty) then return true
 
     if is_bool_aggregate_mask {
-        emit_ctrl_args(mut env, "E1092", span, [diag.arg_new("kind", mask_kind)])
+        emit_ctrl_args(mut env, "E1092", span, [diagnostic.arg_new("kind", mask_kind)])
         return false
     }
 
@@ -1485,7 +1485,7 @@ fn join_inferred_return(mut ControlEnv env, ids.TypeId existing, ids.TypeId ret_
 @ public
 fn check_return_stmt(mut ControlEnv env, ids.TypeId ∪ none value_ty, span_mod.Span span) → bool {
     if ¬ env.allows_return {
-        emit_ctrl_args(mut env, "E1513", span, [diag.arg_new("keyword", "redde")])
+        emit_ctrl_args(mut env, "E1513", span, [diagnostic.arg_new("keyword", "redde")])
         return false
     }
 
@@ -1686,7 +1686,7 @@ fn check_failable_call(mut ControlEnv env, ids.TypeId err_ty, span_mod.Span span
                 return true
             }
 
-            emit_ctrl_args(mut env, "E1136", span, [diag.arg_new("source", type_label(err_ty)), diag.arg_new("destination", type_label(func_err_ty))])
+            emit_ctrl_args(mut env, "E1136", span, [diagnostic.arg_new("source", type_label(err_ty)), diagnostic.arg_new("destination", type_label(func_err_ty))])
             return false
         }
     }

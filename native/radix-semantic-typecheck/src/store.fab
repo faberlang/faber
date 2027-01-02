@@ -548,9 +548,9 @@ describe "Constant store policies and out-of-range diagnostics" {
         assert (d_sat.diagnostic_code ⁇ "") ≡ "E1069"
         assert (d_wrap.diagnostic_code ⁇ "") ≡ "E1069"
         assert scalar.context_has_code(ctx, "E1069")
-        let list<diag.Diagnostic> items ← diag.bag_items(ctx.bag)
+        let list<diagnostic.Diagnostic> items ← diagnostic.bag_items(ctx.bag)
         assert items.length() ≻ 0
-        assert diag.phase_name(items[0].phase) ≡ "analysis"
+        assert diagnostic.phase_name(items[0].phase) ≡ "analysis"
         assert (items[0].diagnostic_id ⁇ "") ≡ "E1069"
     }
 

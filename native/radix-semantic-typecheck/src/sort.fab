@@ -8,7 +8,7 @@ locale = "en"
 import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag_mod
+import from "radix-diagnostics:diagnostic"
 import from "radix-semantic-typecheck:projection" let proj
 
 # --- Registry diagnostic codes (crates/radix-diagnostics/src/registry.rs) ---
@@ -144,14 +144,14 @@ class SortContext {
     let string file
     mut map<u32, NumericParamKind> numeric_params
     let ids.TypeId error_ty
-    mut diag_mod.DiagnosticBag diagnostics
+    mut diagnostic.DiagnosticBag diagnostics
 }
 
 # --- Context lifecycle and diagnostic recording ---
 
 @ public
 fn sort_context_new(ids.UnitId unit, string file, ids.TypeId error_ty) → SortContext {
-    return SortContext { unit ← unit, file ← file, numeric_params ← empty, error_ty ← error_ty, diagnostics ← diag_mod.bag_new() }
+    return SortContext { unit ← unit, file ← file, numeric_params ← empty, error_ty ← error_ty, diagnostics ← diagnostic.bag_new() }
 }
 
 @ public
@@ -162,17 +162,17 @@ fn sort_register_numeric_param(mut SortContext ctx, ids.SymbolId sym, NumericPar
 
 @ public
 fn sort_clear_diagnostics(mut SortContext ctx) → void {
-    ctx.diagnostics ← diag_mod.bag_new()
+    ctx.diagnostics ← diagnostic.bag_new()
 }
 
 @ public
-fn sort_diagnostics(SortContext ctx) → list<diag_mod.Diagnostic> {
-    return diag_mod.bag_items(ctx.diagnostics)
+fn sort_diagnostics(SortContext ctx) → list<diagnostic.Diagnostic> {
+    return diagnostic.bag_items(ctx.diagnostics)
 }
 
 @ public
 fn sort_error_count(SortContext ctx) → unsigned {
-    return diag_mod.bag_error_count(ctx.diagnostics)
+    return diagnostic.bag_error_count(ctx.diagnostics)
 }
 
 fn check_unit(ids.UnitId expected, ids.UnitId actual) → void ⇥ SortError {
@@ -199,20 +199,20 @@ fn map_proj_err(proj.ProjectionError err) → SortError {
 }
 
 fn emit_sort_error(mut SortContext ctx, string code, span_mod.Span span) → void {
-    let diag_mod.Diagnostic ∪ none base_opt ← diag_mod.diagnostic_from_flat_id(code, Typecheck)
+    let diagnostic.Diagnostic ∪ none base_opt ← diagnostic.diagnostic_from_flat_id(code, Typecheck)
     assert base_opt ⊭ none
-    let diag_mod.Diagnostic with_kind ← diag_mod.diagnostic_with_error_kind(base_opt, variant SemanticFailure { kind_name ← "TypeMismatch" })
-    let diag_mod.Diagnostic located ← diag_mod.diagnostic_with_file_span(with_kind, ctx.unit.value, ctx.file, span)
-    diag_mod.bag_push(mut ctx.diagnostics, located)
+    let diagnostic.Diagnostic with_kind ← diagnostic.diagnostic_with_error_kind(base_opt, variant SemanticFailure { kind_name ← "TypeMismatch" })
+    let diagnostic.Diagnostic located ← diagnostic.diagnostic_with_file_span(with_kind, ctx.unit.value, ctx.file, span)
+    diagnostic.bag_push(mut ctx.diagnostics, located)
 }
 
 fn emit_sort_key_error(mut SortContext ctx, string code, span_mod.Span span, string key_name) → void {
-    let diag_mod.Diagnostic ∪ none base_opt ← diag_mod.diagnostic_from_flat_id(code, Typecheck)
+    let diagnostic.Diagnostic ∪ none base_opt ← diagnostic.diagnostic_from_flat_id(code, Typecheck)
     assert base_opt ⊭ none
-    let diag_mod.Diagnostic with_kind ← diag_mod.diagnostic_with_error_kind(base_opt, variant SemanticFailure { kind_name ← "TypeMismatch" })
-    let diag_mod.Diagnostic located ← diag_mod.diagnostic_with_file_span(with_kind, ctx.unit.value, ctx.file, span)
-    let diag_mod.Diagnostic with_arg ← diag_mod.diagnostic_with_arg(located, "key", key_name)
-    diag_mod.bag_push(mut ctx.diagnostics, with_arg)
+    let diagnostic.Diagnostic with_kind ← diagnostic.diagnostic_with_error_kind(base_opt, variant SemanticFailure { kind_name ← "TypeMismatch" })
+    let diagnostic.Diagnostic located ← diagnostic.diagnostic_with_file_span(with_kind, ctx.unit.value, ctx.file, span)
+    let diagnostic.Diagnostic with_arg ← diagnostic.diagnostic_with_arg(located, "key", key_name)
+    diagnostic.bag_push(mut ctx.diagnostics, with_arg)
 }
 
 # --- Table & overlay peeling helpers ---
@@ -923,7 +923,7 @@ fn check_sort_keys_expr(mut table.TypeTable types, mut proj.ProjectionContext pr
 import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag_mod
+import from "radix-diagnostics:diagnostic"
 import from "radix-semantic-typecheck:projection" let proj
 
 fn make_field_info(ids.TypeId ty, bool opt, span_mod.Span sp) → proj.StructFieldInfo {
@@ -940,9 +940,9 @@ fn assert_key_ty_eq(SortKeyOperand key, ids.TypeId expected) → void {
     assert ids.type_id_equal(got, expected)
 }
 
-fn assert_diag(diag_mod.Diagnostic d, string code, span_mod.Span sp, string ∪ none key_arg) → void {
-    assert diag_mod.severity_eq(d.severity, diag_mod.Severity.Error)
-    assert diag_mod.phase_eq(d.phase, Typecheck)
+fn assert_diag(diagnostic.Diagnostic d, string code, span_mod.Span sp, string ∪ none key_arg) → void {
+    assert diagnostic.severity_eq(d.severity, diagnostic.Severity.Error)
+    assert diagnostic.phase_eq(d.phase, Typecheck)
     let string ∪ none got_code ← d.code
     assert got_code ⊭ none
     assert got_code ≡ code
@@ -953,7 +953,7 @@ fn assert_diag(diag_mod.Diagnostic d, string code, span_mod.Span sp, string ∪ 
     assert got_sp ⊭ none
     assert span_mod.span_eq(got_sp, sp)
 
-    let diag_mod.PhaseErrorKind ∪ none ek ← d.error_kind
+    let diagnostic.PhaseErrorKind ∪ none ek ← d.error_kind
     assert ek ⊭ none
 
     match ek {
@@ -1070,7 +1070,7 @@ describe "sort source selection and selector typing" {
         assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Keys, list_ty, sp_src, null, sp_sort), err_ty)
         assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Keys, set_ty, sp_src, null, sp_sort), err_ty)
 
-        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        let list<diagnostic.Diagnostic> diags ← sort_diagnostics(sort_ctx)
         assert diags.length() ≡ 6
         assert_diag(diags[0], SORT_TENSOR_UNSUPPORTED_CODE, sp_src, null)
         assert_diag(diags[1], SORT_TENSOR_UNSUPPORTED_CODE, sp_src, null)
@@ -1124,7 +1124,7 @@ describe "sort source selection and selector typing" {
         # Error key stays exempt from E1061 and returns Array(element).
         assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, err_sel, sp_sort), rows_ty)
 
-        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        let list<diagnostic.Diagnostic> diags ← sort_diagnostics(sort_ctx)
         assert diags.length() ≡ 5
         assert_diag(diags[0], SORT_BODY_REQUIRES_RETURN_CODE, sp_body, null)
         assert_diag(diags[1], SORT_KEY_UNORDERED_CODE, sp_sort, null)
@@ -1195,7 +1195,7 @@ describe "#5252 decimal counts and range endpoints" {
         let SortRangeOperand scalar_as_range ← SortRangeOperand { mode ← PageRange, expr ← variant ScalarExpr { expr_ty ← i64_ty }, span ← sp_range }
         assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut ks3, scalar_as_range), err_ty)
 
-        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        let list<diagnostic.Diagnostic> diags ← sort_diagnostics(sort_ctx)
         assert diags.length() ≡ 16
 
         for from diags let d {
@@ -1277,7 +1277,7 @@ describe "#5255 optional and applied generic struct fields" {
         mut list<SortKeyOperand> k_gen_list ← [make_key(price_sym, "price", AscNullsLast, sp_key)]
         assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, gen_list_rows, sp_src, mut k_gen_list, null), err_ty)
         assert_key_ty_eq(k_gen_list[0], list_i64)
-        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        let list<diagnostic.Diagnostic> diags ← sort_diagnostics(sort_ctx)
         assert diags.length() ≡ 1
         assert_diag(diags[0], SORT_KEY_UNORDERED_CODE, sp_key, null)
     }
@@ -1300,7 +1300,7 @@ describe "#5262 invalid source refusal" {
         let SortRangeOperand range ← SortRangeOperand { mode ← PageRange, expr ← variant RangeLiteral { start_ty ← i64_ty, end_ty ← u64_ty, has_step ← false }, span ← sp_range }
 
         assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, i64_ty, sp_src, mut keys, range), err_ty)
-        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        let list<diagnostic.Diagnostic> diags ← sort_diagnostics(sort_ctx)
         assert diags.length() ≡ 1
         assert_diag(diags[0], SORT_SOURCE_NOT_COLLECTION_CODE, sp_src, null)
     }
@@ -1374,7 +1374,7 @@ describe "#5274 all four union-key rejections" {
         assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, u_shared_nested_list, sp_src, mut k4c, null), err_ty)
         assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, u_shared_ref_list, sp_src, mut k4d, null), err_ty)
 
-        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        let list<diagnostic.Diagnostic> diags ← sort_diagnostics(sort_ctx)
         assert diags.length() ≡ 7
         assert_diag(diags[0], SORT_KEY_AMBIGUOUS_CODE, sp_key, "id")
         assert_diag(diags[1], SORT_KEY_AMBIGUOUS_CODE, sp_key, "id")
@@ -1493,7 +1493,7 @@ describe "#5276 tuple-key regressions and selector/triangle order agreement" {
             assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, mut keys, null), err_ty)
         }
 
-        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        let list<diagnostic.Diagnostic> diags ← sort_diagnostics(sort_ctx)
         assert diags.length() ≡ 9
 
         for from diags let d {
@@ -1508,7 +1508,7 @@ describe "#5276 tuple-key regressions and selector/triangle order agreement" {
         mut list<SortKeyOperand> multi ← [make_key(missing_sym, "missing", AscNullsLast, sp_k1), make_key(bad_sym, "bad", DescNullsLast, sp_k2)]
         let SortRangeOperand dec_range ← SortRangeOperand { mode ← PageExclusive, expr ← variant ScalarExpr { expr_ty ← d64_ty }, span ← sp_r }
         assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, mut multi, dec_range), err_ty)
-        let list<diag_mod.Diagnostic> ordered ← sort_diagnostics(sort_ctx)
+        let list<diagnostic.Diagnostic> ordered ← sort_diagnostics(sort_ctx)
         assert ordered.length() ≡ 3
         assert_diag(ordered[0], SORT_KEY_UNKNOWN_CODE, sp_k1, "missing")
         assert_diag(ordered[1], SORT_KEY_UNORDERED_CODE, sp_k2, null)
@@ -1606,7 +1606,7 @@ describe "numeric param families, policy words, and triangle source/range edge c
         assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Keys, rows_ty, sp_src, mut k_ref_list, null), err_ty)
         assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, mut k_null_end, null_end_range), err_ty)
 
-        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        let list<diagnostic.Diagnostic> diags ← sort_diagnostics(sort_ctx)
         assert diags.length() ≡ 3
         assert_diag(diags[0], SORT_TENSOR_UNSUPPORTED_CODE, sp_src, null)
         assert_diag(diags[1], SORT_REF_REQUIRES_MAP_CODE, sp_src, null)

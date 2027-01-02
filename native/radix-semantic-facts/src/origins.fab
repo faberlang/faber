@@ -9,7 +9,7 @@ import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-lexer:symbol"
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-hir:module" let hir
 
 # Sentinel for the implicit method receiver origin; never a parameter index.
@@ -997,32 +997,32 @@ fn returned_parameter_indexes_with_calls(hir.HirModule m, hir.HirFunction func, 
 # --- Borrow-region analysis & liveness (borrow_region.rs) ---
 
 @ public
-fn fail_closed_diagnostic(RegionError err, unsigned unit_id, string file) → diag.Diagnostic ∪ none {
+fn fail_closed_diagnostic(RegionError err, unsigned unit_id, string file) → diagnostic.Diagnostic ∪ none {
     match err {
         case CfgUnsupportedShape let construct, sp {
-            let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(CODE_REGION_FACTS_NOT_BUILT, diag.Analysis)
+            let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(CODE_REGION_FACTS_NOT_BUILT, diagnostic.Analysis)
 
             if base ⊨ none then return null
 
-            let diag.Diagnostic d1 ← diag.diagnostic_with_file_span(base, unit_id, file, sp)
-            let diag.Diagnostic d2 ← diag.diagnostic_with_arg(d1, "construct", construct)
-            return diag.diagnostic_with_arg(d2, "context", "borrow-region inference")
+            let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_file_span(base, unit_id, file, sp)
+            let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "construct", construct)
+            return diagnostic.diagnostic_with_arg(d2, "context", "borrow-region inference")
         }
         case MissingLocation let ?, sp {
-            let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(CODE_REGION_FACTS_NOT_BUILT, diag.Analysis)
+            let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(CODE_REGION_FACTS_NOT_BUILT, diagnostic.Analysis)
 
             if base ⊨ none then return null
 
-            let diag.Diagnostic d1 ← diag.diagnostic_with_file_span(base, unit_id, file, sp)
-            let diag.Diagnostic d2 ← diag.diagnostic_with_arg(d1, "construct", "borrow-region start location")
-            return diag.diagnostic_with_arg(d2, "context", "borrow-region inference")
+            let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_file_span(base, unit_id, file, sp)
+            let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "construct", "borrow-region start location")
+            return diagnostic.diagnostic_with_arg(d2, "context", "borrow-region inference")
         }
         case RegionModuleError let detail {
-            let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(CODE_REGION_FACTS_NOT_BUILT, diag.Analysis)
+            let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(CODE_REGION_FACTS_NOT_BUILT, diagnostic.Analysis)
 
             if base ⊨ none then return null
 
-            return diag.diagnostic_with_message(base, detail)
+            return diagnostic.diagnostic_with_message(base, detail)
         }
     }
 }
@@ -2112,7 +2112,7 @@ import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-lexer:symbol"
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-hir:module" let hir
 
 describe "Type classification and view retention" {
@@ -2249,7 +2249,7 @@ describe "Borrow regions and fail-closed diagnostic (#5035)" {
         assert region_is_live_at_stmt(regs[0], st_use)
         assert ¬ region_is_live_at_stmt(regs[0], st_after)
 
-        let diag.Diagnostic ∪ none d ← fail_closed_diagnostic(variant RegionError.CfgUnsupportedShape { construct ← "match", span ← s1 }, 1, "sample.fab")
+        let diagnostic.Diagnostic ∪ none d ← fail_closed_diagnostic(variant RegionError.CfgUnsupportedShape { construct ← "match", span ← s1 }, 1, "sample.fab")
         assert d ⊭ none
         if d ⊭ none {
             assert (d.code ⁇ "") ≡ "E0735"

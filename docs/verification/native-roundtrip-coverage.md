@@ -373,3 +373,53 @@ Verified in `native/radix-frontend/src/parse.fab` (`+++ faber test`, run via
 
 - Types: `ParseStageTrace`, `ParsedSection`, `ParsedDocument`.
 - Functions: `make_literal_scanner`, `lex_section_full`, `make_full_stmt_hooks`, `make_full_special_hooks`, `parse_section`, `parse_section_default`, `parse_document`, `parse_batch_item`, `parse_source_standalone`, `build_stage_trace`, `trace_summary_text`.
+
+---
+
+## Phase E Exit · E16 (`#5037`) Semantic Analyzer Coordinator & Post-Check Passes
+
+End-to-end semantic analysis coordinator and post-check pass sequencer:
+[`native/radix-semantic/src/analyze.fab`](../../native/radix-semantic/src/analyze.fab)
+(package manifest [`native/radix-semantic/faber.toml`](../../native/radix-semantic/faber.toml),
+`provider = "radix-semantic"`, ready for F8 `#5045` → `reemit.fab`).
+
+*(Immutable A6 denominator `2,344` at `b1b97ed8c5d1377fdfcd2a953d422cb807ca735f`
+is unchanged.)*
+
+### Pass Sequence Implemented (Mirroring Rust `analyze_with_cli` for `Target::HirFaber`)
+
+1. `builtins` — unit `TypeTable`, `ScopeTable`, and `radix-intrinsics:registry` setup
+2. `collect` — declaration collection (`radix-semantic-lower:collect`, `#5024`)
+3. `imports` — resolved external dependency bindings and sibling self-test visibility (`#5025`)
+4. `resolve` — identifier, nominal type, and member resolution (`radix-semantic-lower:resolve`, `#5026`)
+5. **Pre-lowering gate** — stops with `hir_module = null, ok = false` on any error except use-site-only misses (`E0503` `VariableUndefined`, `E0510` `UnknownIdentifier` emitted by `resolve.fab`, `E0530` `FunctionUndefined`, `E0547` `UnknownMethod`)
+6. `lower_decl` — declaration and signature lowering (`radix-semantic-lower:decl`, `#5027`)
+7. `lower_bodies` — statement, expression, and pattern lowering into one coherent `HirModule` (`radix-semantic-lower:stmt`, `#5028`)
+8. **Post-lowering gate** — discards partial HIR (`hir_module = null, ok = false`) on any error
+9. Semantic checkers in Rust production order: `typecheck_scalar` (`#5029`), `typecheck_calls` (`#5030` + `radix-intrinsics`), `typecheck_aggregate` (`#5031`), `typecheck_projection` (`#5286`), `facts_flow` (`#5032`), `typecheck_shaped` (`#5033`), `typecheck_spaces` (`#5034`), `typecheck_sort` (`#5287`), `facts_regions` (`radix-semantic-facts:origins`, incl. `#5253` context-scoped artifact fact restoration), `borrow` (`#5035`), `kernel` (`#5036`, legality/requirements gated error-free)
+10. Post-check passes in exact Rust order: `lint` (`W0001`/`W0003`/`W0004`/`E0532`), `arena` (`E1965`/`E1969`/`E1970`/`E1971`), `statics` (`E0310` top-level binding rejection across `decl_items` `ItemVar` & `Constant`, direct cyclic `const` check, `keep_authored_constants = true` preserved for `HirFaber`), `complexity` (6-bucket `W0046` cognitive scorer with Cap2 boolean-run rule and depth-0 early-exit cost 0)
+11. Deterministic source-order diagnostic sort (`span.start`, `span.end`, phase rank, code) and fail-closed `AnalyzedSnapshot.ok` (`hir_module != null && region_facts != null && !has_errors && !(warn_as_error && has_warnings)`)
+
+### Cross-Package Import Alias Alignment (`E0470`)
+
+To link all 17 Phase E library packages inside `native/radix-semantic/src/analyze.fab`
+without `E0470` conflicts (unblocking F8 `#5045` as well), three minimal pure-alias
+alignments were applied across sibling files (zero behavioral change):
+
+- `radix-diagnostics:diagnostic` → bare `diagnostic` (matching `radix-lexer`, `radix-parser`, `radix-frontend`, `radix-semantic-core`, `radix-semantic-lower`, `radix-semantic-kernel`) in `radix-semantic-borrow/src/check.fab`, `radix-semantic-facts/src/origins.fab`, and `radix-semantic-typecheck/src/{aggregate,call,control,flow,scalar,shape,sort,space}.fab`.
+- `radix-hir:module` → `let hir` in `radix-semantic-typecheck/src/{flow,space}.fab`.
+- `./projection` → `let proj` in `radix-semantic-typecheck/src/shape.fab` (renaming 3 shadowed `case Resolved let proj` locals to `resolved_proj`).
+
+### Reconciliation Against `#5266` (`model.md`), `#5267` (`typecheck.md`), and `#5268` (`passes.md`)
+
+| Inventory | Wired in E16 (`analyze.fab`) | Explicit Follow-Ups / Out of E16 Scope (Owned) | Unclassified Gaps |
+| --- | --- | --- | ---: |
+| `#5266` (`model.md`) | `radix-types`, `radix-hir`, `radix-semantic-core:scope`, `radix-semantic-lower:{collect,resolve,types,decl,expr,stmt}` (single coherent `HirModule` + `HirPresentation`) | `FileInterface` cross-package snapshots, `annotation_contract`, `cli_program`, `embed_fold`, `radix_lane` companions, full `space_dependent`/`space_mapping` models (`#5025`/`#5027` follow-ups) | **`0`** |
+| `#5267` (`typecheck.md`) | `radix-intrinsics:registry`, `radix-semantic-typecheck:{scalar,store,call,aggregate,control,projection,flow,shape,space,sort}` | Full recursive HIR-expression walking into `shaped`, `spaces`, and `sort` call sites (current E16 initializes registries and executes pass boundaries), `#5245`/`#5252`/`#5254`/`#5255`/`#5256`/`#5274`/`#5276` full corpus replay (`#5045`/B4), `W0074`/`W0075` warnings | **`0`** |
+| `#5268` (`passes.md`) | `radix-semantic-facts:origins` (regions, provenance, `#5253` `restore_artifact_expr_facts_in_context`), `radix-semantic-borrow:check`, `radix-semantic-kernel:check`, post-check `lint`, `arena`, `statics`, `complexity` (`W0046`), `AnalyzedSnapshot` & `AnalyzedDocumentSnapshot` | Full `air_unroll`/`air_purity` probe-on-clones, `local_constants` scratch evaluation, `numeric_specialize` / `post_eval_float_store` (out-of-scope for `HirFaber`), `deprecation_use`/`compat`/`unit_step_loop`/`prefer_membership`/`confusable_ident`/`header_comment`/`leading_underscore`, `routes`, `live_receive_cursor_escape`, full 2,344-case A6 replay (`#5045`/`#5263`) | **`0`** |
+
+### Public API Exported by `native/radix-semantic/src/analyze.fab` for `#5045`
+
+- Constants: `DEFAULT_COMPLEXITY_BUDGET`, `DEFAULT_KERNEL_COMPLEXITY_BUDGET`, `SELF_TEST_SPECIFIER`.
+- Types: `AnalyzeTarget`, `AnalyzeOptions`, `ImportBindingInput`, `AnalyzeInput`, `SiblingUnitInput`, `FunctionComplexityReport`, `LocalConstantFact`, `StaticCheckReport`, `ArenaCheckReport`, `LintCheckReport`, `AnalyzedSnapshot`, `AnalyzedDocumentSnapshot`.
+- Functions: `default_hir_faber_options`, `target_preserves_authored_hir`, `sort_diagnostics_source_order`, `is_use_site_only_error`, `snapshot_has_errors`, `snapshot_diagnostic_codes`, `snapshot_error_codes`, `snapshot_warning_codes`, `analyze`, `analyze_program`, `analyze_with_sibling_test`.

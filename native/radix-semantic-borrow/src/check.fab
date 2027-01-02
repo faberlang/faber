@@ -9,7 +9,7 @@ import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-lexer:symbol"
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-hir:module" let hir
 import from "radix-semantic-facts:origins"
 
@@ -206,7 +206,7 @@ class CallableContract {
 @ public
 class BorrowResult {
     let bool ok
-    let list<diag.Diagnostic> diagnostics
+    let list<diagnostic.Diagnostic> diagnostics
     let origins.RegionFacts regions
     let list<origins.FunctionProvenanceSummary> provenance
 }
@@ -221,7 +221,7 @@ class CheckerState {
     mut list<u32> module_consts
     mut list<u32> loop_binders
     mut list<CallableContract> contracts
-    mut list<diag.Diagnostic> diagnostics
+    mut list<diagnostic.Diagnostic> diagnostics
     mut map<u32, BorrowState> ledger
     mut list<list<ScopeEntry>> scopes
     mut map<u32, u32> flags
@@ -373,21 +373,21 @@ fn paths_overlap(list<u32> a, list<u32> b) → bool {
 # --- Diagnostic emission attached to original use-site span ---
 
 fn emit_diag(mut CheckerState st, string code, span_mod.Span sp) → void {
-    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, diag.Analysis)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.Analysis)
 
     if base ⊨ none then return
 
-    let diag.Diagnostic located ← diag.diagnostic_with_file_span(base, st.unit_id, "", sp)
+    let diagnostic.Diagnostic located ← diagnostic.diagnostic_with_file_span(base, st.unit_id, "", sp)
     st.diagnostics.append(located)
 }
 
 fn emit_diag_arg(mut CheckerState st, string code, span_mod.Span sp, string k, string v) → void {
-    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, diag.Analysis)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.Analysis)
 
     if base ⊨ none then return
 
-    let diag.Diagnostic d1 ← diag.diagnostic_with_file_span(base, st.unit_id, "", sp)
-    let diag.Diagnostic d2 ← diag.diagnostic_with_arg(d1, k, v)
+    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_file_span(base, st.unit_id, "", sp)
+    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, k, v)
     st.diagnostics.append(d2)
 }
 
@@ -2002,8 +2002,8 @@ fn check_item(hir.HirModule m, mut CheckerState st, hir.HirItem item) → void {
 
 # --- Public API for #5037 coordinator ---
 
-fn diag_is_error_code(diag.Diagnostic d) → bool {
-    let string ∪ none code ← diag.diagnostic_effective_code(d)
+fn diag_is_error_code(diagnostic.Diagnostic d) → bool {
+    let string ∪ none code ← diagnostic.diagnostic_effective_code(d)
 
     if code ⊨ none then return false
 
@@ -2024,7 +2024,7 @@ fn diagnostic_codes(BorrowResult res) → list<string> {
     mut list<string> out ← empty
 
     for from res.diagnostics let d {
-        let string ∪ none code ← diag.diagnostic_effective_code(d)
+        let string ∪ none code ← diagnostic.diagnostic_effective_code(d)
 
         if code ⊭ none {
             out.append(code)
