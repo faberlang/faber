@@ -2,11 +2,14 @@
 
 pub mod candidate;
 pub mod deps;
+pub mod safety;
 
 #[allow(unused_imports)]
 pub use candidate::*;
 #[allow(unused_imports)]
 pub use deps::*;
+#[allow(unused_imports)]
+pub use safety::*;
 
 #[cfg(test)]
 #[path = "candidate_test.rs"]
@@ -15,3 +18,7 @@ mod candidate_test;
 #[cfg(test)]
 #[path = "deps_test.rs"]
 mod deps_test;
+
+#[cfg(test)]
+#[path = "safety_test.rs"]
+mod safety_test;
