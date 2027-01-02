@@ -298,15 +298,30 @@ fn write_shaped_binary_expr(ShapedEnv env, ShapedBinOp op, hir.HirExprId left, h
     emit_child_expr(env, right, mut out)
 }
 
-@ public
-fn write_shaped_conversion_expr(ShapedEnv env, ShapedConvDir dir, hir.HirExprId target, hir.HirExprId source, list<symbol.SymbolId> via_hints, hir.HirExprId ∪ none recovery, mut w.CodeWriter out) → void ⇥ st.PrinterError {
-    emit_child_expr(env, target, mut out)
-
-    match dir {
-        case IntoTarget then out.write(" ↠ ")
-        case FromSource then out.write(" ↞ ")
+fn write_shaped_conversion_into(ShapedEnv env, ids.HirId ∪ none owner, ids.TypeId ∪ none target_ty, hir.HirExprId source, list<symbol.SymbolId> via_hints, hir.HirExprId ∪ none recovery, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if owner ⊨ none or target_ty ⊨ none {
+        throw lookup_err("shaped conversion IntoTarget requires owner HirId and target TypeId")
     }
 
+    emit_child_expr(env, source, mut out)
+    out.write(" ↠ ")
+    agg.write_conversion_target_tail(agg_env(env), owner, target_ty, via_hints, recovery, mut out)
+}
+
+@ public
+fn write_shaped_conversion_expr(ShapedEnv env, ShapedConvDir dir, ids.HirId ∪ none owner, ids.TypeId ∪ none target_ty, hir.HirExprId ∪ none target, hir.HirExprId source, list<symbol.SymbolId> via_hints, hir.HirExprId ∪ none recovery, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match dir {
+        case IntoTarget {
+            write_shaped_conversion_into(env, owner, target_ty, source, via_hints, recovery, mut out)
+            return
+        }
+        case FromSource then pass
+    }
+
+    if target ⊨ none then throw lookup_err("shaped conversion assignment FromSource requires target expression")
+
+    emit_child_expr(env, target, mut out)
+    out.write(" ↞ ")
     emit_child_expr(env, source, mut out)
     agg.write_conversion_assign_via(env.ctx, via_hints, mut out)
 
@@ -1554,6 +1569,7 @@ describe "indexing, slicing, and shaped expressions" {
         register_def(mut m, p_def, p_sym, e0)
 
         let ShapedEnv en ← make_env(m, names, "en", st.FormatStyle.Canonical)
+        let ShapedEnv la ← make_env(m, names, "la", st.FormatStyle.Canonical)
         let ShapedEnv cmp ← make_env(m, names, "en", st.FormatStyle.Compact)
 
         mut w.CodeWriter o_midx ← w.new_writer()
@@ -1564,6 +1580,8 @@ describe "indexing, slicing, and shaped expressions" {
         mut w.CodeWriter o_dot ← w.new_writer()
         mut w.CodeWriter o_tr ← w.new_writer()
         mut w.CodeWriter o_conv ← w.new_writer()
+        mut w.CodeWriter o_conv_into_en ← w.new_writer()
+        mut w.CodeWriter o_conv_into_la ← w.new_writer()
         mut w.CodeWriter o_zero_can ← w.new_writer()
         mut w.CodeWriter o_zero_cmp ← w.new_writer()
 
@@ -1575,7 +1593,9 @@ describe "indexing, slicing, and shaped expressions" {
             write_index_expr(en, e_lbl_idx, mut o_lbl)
             write_shaped_binary_expr(en, shaped_binop_dot(), e_t, e_t, mut o_dot)
             write_shaped_unary_expr(en, shaped_unary_transpose(), e_t, mut o_tr)
-            write_shaped_conversion_expr(en, FromSource, e_t, e_p, [le_sym], e0, mut o_conv)
+            write_shaped_conversion_expr(en, FromSource, null, null, e_t, e_p, [le_sym], e0, mut o_conv)
+            write_shaped_conversion_expr(en, IntoTarget, ids.hir_id_new(u, 42), i64_ty, null, e_p, [le_sym], e0, mut o_conv_into_en)
+            write_shaped_conversion_expr(la, IntoTarget, ids.hir_id_new(u, 42), i64_ty, null, e_p, [le_sym], e0, mut o_conv_into_la)
             write_typed_zero_tensor(en, ids.hir_id_new(u, 40), tf32_23, mut o_zero_can)
             write_typed_zero_tensor(cmp, ids.hir_id_new(u, 41), tf32_23, mut o_zero_cmp)
         }
@@ -1591,8 +1611,22 @@ describe "indexing, slicing, and shaped expressions" {
         assert o_dot.finish() ≡ "t ⋅ t"
         assert o_tr.finish() ≡ "t ⊺"
         assert o_conv.finish() ≡ "t ↞ pair via le ⊥ 0"
+        assert o_conv_into_en.finish() ≡ "pair ↠ signed via le ⊥ 0"
+        assert o_conv_into_la.finish() ≡ "pair ↠ signatus via le ⊥ 0"
         assert o_zero_can.finish() ≡ "tensor<f32, [2, 3]> {}"
         assert o_zero_cmp.finish() ≡ "tf32[2, 3] {}"
+
+        mut bool caught_missing_target ← false
+
+        do {
+            write_shaped_conversion_expr(en, IntoTarget, null, null, null, e_p, [le_sym], e0, mut o_conv_into_en)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_missing_target ← true
+        }
+
+        assert caught_missing_target
     }
 }
 
