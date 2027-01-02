@@ -827,10 +827,12 @@ fn parse_assignment_open_inner(mut parser.Parser p, mut ExprContext ctx, ExprHoo
 fn parse_assignment_tail(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks, ids.ExprId target, span_mod.Span start) → ids.ExprId ∪ none ⇥ storage.StorageError {
     let token.Token next ← p.peek()
     mut ast.AssignOp ∪ none op ← null
+    mut bool is_plain_assign ← false
     mut bool is_conversion_assign ← false
 
     if tok_is_assign(next) {
         op ← variant AssignPlain
+        is_plain_assign ← true
     }
     elif tok_is_conversio_assign(next) {
         op ← variant AssignConversion
@@ -851,6 +853,7 @@ fn parse_assignment_tail(mut parser.Parser p, mut ExprContext ctx, ExprHooks hoo
         return parse_conversion_assign_tail(mut p, mut ctx, hooks, target, op, start)
     }
 
+    let ast.TypeMode ∪ none value_marker ← when is_plain_assign then parse_copy_value_marker(mut p) else null
     let ids.ExprId ∪ none value ← parse_assignment_inner(mut p, mut ctx, hooks)
 
     if value ⊨ none {
@@ -859,7 +862,7 @@ fn parse_assignment_tail(mut parser.Parser p, mut ExprContext ctx, ExprHooks hoo
     }
 
     let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
-    let ast.ExprKind kind ← variant AssignExpr { op ← op, target ← target, value ← value, value_marker ← null, recovery ← null, via_hint ← null }
+    let ast.ExprKind kind ← variant AssignExpr { op ← op, target ← target, value ← value, value_marker ← value_marker, recovery ← null, via_hint ← null }
     let ids.ExprId id ← insert_expr_node(mut p, kind, merged)
     p.ast.append_child(id.node, target.node)
     p.ast.append_child(id.node, value.node)
@@ -2533,6 +2536,14 @@ fn has_label(list<symbol.SymbolId> seen, symbol.SymbolId candidate) → bool {
     return false
 }
 
+fn parse_copy_value_marker(mut parser.Parser p) → ast.TypeMode ∪ none {
+    if ¬ marker_precedes_operand(p) then return null
+
+    if p.eat_word_pair("copy", "copy") then return variant ModeCopy
+
+    return null
+}
+
 fn parse_argument_marker(mut parser.Parser p) → ast.TypeMode ∪ none {
     if ¬ marker_precedes_operand(p) then return null
 
@@ -2768,20 +2779,71 @@ fn parse_paren_primary(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks
     return id
 }
 
+fn tok_regex_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case RegexString let symbol_id then return symbol_id
+        default then return null
+    }
+}
+
+fn parse_regex_primary(mut parser.Parser p, token.Token head_tok, span_mod.Span head_span, symbol.SymbolId pattern) → ids.ExprId ⇥ storage.StorageError {
+    let bool is_inferred ← tok_is_underscore(head_tok)
+    p.advance()
+    p.advance()
+    let span_mod.Span merged ← span_mod.span_merge(head_span, p.previous_span())
+    let ids.ExprId lit_id ← insert_expr_node(mut p, variant LiteralExpr { literal ← variant LitRegex { text ← pattern } }, merged)
+
+    if ¬ is_inferred then return lit_id
+
+    let ast.TypeSyntaxNode ty_node ← ast.type_syntax_node_new(variant InferType, head_span, null, false, ast.form_level(ast.FORM_LONG), null)
+    let ids.TypeSyntaxId ty_id ← p.ast.insert_type_syntax(ty_node, null)
+    let ids.ExprId asc_id ← insert_expr_node(mut p, variant AscribeExpr { expr ← lit_id, ty ← ty_id }, merged)
+    p.ast.append_child(asc_id.node, lit_id.node)
+    p.ast.append_child(asc_id.node, ty_id.node)
+    return asc_id
+}
+
+fn parse_array_element(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks) → ast.ArrayElement ∪ none ⇥ storage.StorageError {
+    let ast.TypeMode ∪ none marker ← parse_copy_value_marker(mut p)
+
+    if p.eat_word_pair("spread", "sparge") {
+        let ids.ExprId ∪ none elem ← parse_expression(mut p, mut ctx, hooks, null)
+
+        if elem ⊨ none {
+            p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected expression after 'spread'")
+            return null
+        }
+
+        return variant ElemSpread { marker ← marker, expr ← elem }
+    }
+
+    if marker ⊨ none and tok_is_underscore(p.peek()) {
+        let span_mod.Span hole_span ← p.current_span()
+        p.advance()
+        return variant ElemInfer { span ← hole_span }
+    }
+
+    let ids.ExprId ∪ none elem ← parse_expression(mut p, mut ctx, hooks, null)
+
+    if elem ⊨ none {
+        p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected element expression inside '[' ... ']'")
+        return null
+    }
+
+    return variant ElemExpr { marker ← marker, expr ← elem }
+}
+
 fn parse_array_primary(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks) → ids.ExprId ∪ none ⇥ storage.StorageError {
     let span_mod.Span start ← p.current_span()
     p.advance()
     mut list<ast.ArrayElement> elements ← []
 
     for ∞ while ¬ p.is_at_end() and ¬ tok_is_rbracket(p.peek()) and ¬ p.budget_exhausted {
-        let ids.ExprId ∪ none elem ← parse_expression(mut p, mut ctx, hooks, null)
+        let ast.ArrayElement ∪ none elem ← parse_array_element(mut p, mut ctx, hooks)
 
-        if elem ⊨ none {
-            p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected element expression inside '[' ... ']'")
-            return null
-        }
+        if elem ⊨ none then return null
 
-        elements.append(variant ElemExpr { marker ← null, expr ← elem })
+        elements.append(elem)
 
         if tok_is_comma(p.peek()) {
             p.advance()
@@ -2818,6 +2880,12 @@ fn parse_primary_inner(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks
 
     let token.Token tok ← p.peek()
     let span_mod.Span tok_s ← tok_span(tok)
+    let symbol.SymbolId ∪ none regex_pat ← tok_regex_sym(p.peek_at(1))
+
+    if regex_pat ⊭ none and (tok_ident_sym(tok) ⊭ none or tok_is_underscore(tok)) {
+        return parse_regex_primary(mut p, tok, tok_s, regex_pat)
+    }
+
     let ast.Literal ∪ none lit ← match_literal_token(mut p, tok)
 
     if lit ⊭ none {
@@ -3783,6 +3851,228 @@ describe "D5 expression precedence, calls, postfix, and #5217" {
             assert p_par.diagnostics.length() ≡ 0
             let list<ids.NodeId> kids ← p_par.ast.children_of(parent_stmt.node)
             assert kids.length() ≡ 1 and kids[0].same(root.node)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses regex literals and underscore regex holes, rejects standalone RegexString" {
+        let symbol.Interner interner ← symbol.interner_new(33)
+        let symbol.SymbolId regex_sym ← interner.intern("regex")
+        let symbol.SymbolId under_sym ← interner.intern("_")
+        let symbol.SymbolId pat_sym ← interner.intern("^[a-z]+$")
+
+        # regex /^[a-z]+$/
+        let list<token.Token> explicit_regex ← [
+            token.token_ident(regex_sym, 0, 5),
+            token.token_regex_string(pat_sym, 6, 16),
+            token.token_eof(16)
+        ]
+
+        # _ /^[a-z]+$/
+        let list<token.Token> inferred_regex ← [
+            token.token_underscore(under_sym, 0, 1),
+            token.token_regex_string(pat_sym, 2, 12),
+            token.token_eof(12)
+        ]
+
+        # standalone /^[a-z]+$/ must fail
+        let list<token.Token> standalone_regex ← [
+            token.token_regex_string(pat_sym, 0, 10),
+            token.token_eof(10)
+        ]
+
+        let _ r_exp ← test_parse_ok(33, explicit_regex, interner)
+        let _ r_inf ← test_parse_ok(34, inferred_regex, interner)
+        assert test_parse_has_error(35, standalone_regex, interner)
+
+        do {
+            let ast.ExprNode exp_node ← r_exp[1].expr(r_exp[0])
+            mut bool exp_ok ← false
+
+            match exp_node.kind {
+                case LiteralExpr let lit {
+                    match lit {
+                        case LitRegex let text then exp_ok ← symbol.symbol_equal(text, pat_sym)
+                        default then pass
+                    }
+                }
+                default then pass
+            }
+
+            assert exp_ok
+
+            let ast.ExprNode inf_node ← r_inf[1].expr(r_inf[0])
+            mut bool inf_ok ← false
+
+            match inf_node.kind {
+                case AscribeExpr let expr_id, ty_id {
+                    let ast.ExprNode inner ← r_inf[1].expr(expr_id)
+                    let ast.TypeSyntaxNode ty ← r_inf[1].type_syntax(ty_id)
+                    mut bool lit_ok ← false
+
+                    match inner.kind {
+                        case LiteralExpr let lit {
+                            match lit {
+                                case LitRegex let text then lit_ok ← symbol.symbol_equal(text, pat_sym)
+                                default then pass
+                            }
+                        }
+                        default then pass
+                    }
+
+                    match ty.kind {
+                        case InferType then inf_ok ← lit_ok
+                        default then pass
+                    }
+                }
+                default then pass
+            }
+
+            assert inf_ok
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "claims copy value_marker on plain assignment RHS" {
+        let symbol.Interner interner ← symbol.interner_new(36)
+        let symbol.SymbolId a ← interner.intern("a")
+        let symbol.SymbolId copy_sym ← interner.intern("copy")
+        let symbol.SymbolId b ← interner.intern("b")
+
+        # a ← copy b
+        let list<token.Token> tokens ← [
+            token.token_ident(a, 0, 1),
+            token.token_new(variant Assign, 2, 3),
+            token.token_ident(copy_sym, 4, 8),
+            token.token_ident(b, 9, 10),
+            token.token_eof(10)
+        ]
+
+        let _ r ← test_parse_ok(36, tokens, interner)
+
+        do {
+            let ast.ExprNode node ← r[1].expr(r[0])
+            mut bool ok ← false
+
+            match node.kind {
+                case AssignExpr let ?, ?, value, value_marker, ?, ? {
+                    mut bool marker_is_copy ← false
+
+                    if value_marker ⊭ none {
+                        match value_marker {
+                            case ModeCopy then marker_is_copy ← true
+                            default then pass
+                        }
+                    }
+
+                    let ast.ExprNode val_node ← r[1].expr(value)
+                    mut bool val_is_b ← false
+
+                    match val_node.kind {
+                        case IdentExpr let ident then val_is_b ← symbol.symbol_equal(ident.name, b)
+                        default then pass
+                    }
+
+                    ok ← marker_is_copy and val_is_b
+                }
+                default then pass
+            }
+
+            assert ok
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses copy-marked, spread, and underscore-infer array elements" {
+        let symbol.Interner interner ← symbol.interner_new(37)
+        let symbol.SymbolId copy_sym ← interner.intern("copy")
+        let symbol.SymbolId x ← interner.intern("x")
+        let symbol.SymbolId spread_sym ← interner.intern("spread")
+        let symbol.SymbolId xs ← interner.intern("xs")
+        let symbol.SymbolId under_sym ← interner.intern("_")
+
+        # [copy x, spread xs, _]
+        let list<token.Token> tokens ← [
+            token.token_new(variant LBracket, 0, 1),
+            token.token_ident(copy_sym, 1, 5),
+            token.token_ident(x, 6, 7),
+            token.token_new(variant Comma, 7, 8),
+            token.token_ident(spread_sym, 9, 15),
+            token.token_ident(xs, 16, 18),
+            token.token_new(variant Comma, 18, 19),
+            token.token_underscore(under_sym, 20, 21),
+            token.token_new(variant RBracket, 21, 22),
+            token.token_eof(22)
+        ]
+
+        let _ r ← test_parse_ok(37, tokens, interner)
+
+        do {
+            let ast.ExprNode node ← r[1].expr(r[0])
+            mut bool ok ← false
+
+            match node.kind {
+                case ArrayExpr let elements {
+                    if elements.length() ≡ 3 {
+                        mut bool e0_ok ← false
+                        mut bool e1_ok ← false
+                        mut bool e2_ok ← false
+
+                        let ast.ArrayElement el0 ← elements[0]
+                        let ast.ArrayElement el1 ← elements[1]
+                        let ast.ArrayElement el2 ← elements[2]
+
+                        match el0 {
+                            case ElemExpr let marker, expr_id {
+                                mut bool copy_ok ← false
+
+                                if marker ⊭ none {
+                                    match marker {
+                                        case ModeCopy then copy_ok ← true
+                                        default then pass
+                                    }
+                                }
+
+                                let ast.ExprNode inner ← r[1].expr(expr_id)
+
+                                match inner.kind {
+                                    case IdentExpr let ident then e0_ok ← copy_ok and symbol.symbol_equal(ident.name, x)
+                                    default then pass
+                                }
+                            }
+                            default then pass
+                        }
+
+                        match el1 {
+                            case ElemSpread let marker, expr_id {
+                                let ast.ExprNode inner ← r[1].expr(expr_id)
+
+                                match inner.kind {
+                                    case IdentExpr let ident then e1_ok ← marker ⊨ none and symbol.symbol_equal(ident.name, xs)
+                                    default then pass
+                                }
+                            }
+                            default then pass
+                        }
+
+                        match el2 {
+                            case ElemInfer let ? then e2_ok ← true
+                            default then pass
+                        }
+
+                        ok ← e0_ok and e1_ok and e2_ok
+                    }
+                }
+                default then pass
+            }
+
+            assert ok
         }
         catch err {
             assert false
