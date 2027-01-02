@@ -428,6 +428,15 @@ impl<'a> FunctionBuilder<'a> {
                 return None;
             }
         };
+        if group.is_some()
+            && expr
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Primitive(Primitive::Unknown)))
+        {
+            self.errors
+                .push(MirError::not_yet(expr.span, "named-key grouped reduction pending #4947/#4948"));
+            return None;
+        }
         match self.route_reduction(reduction)? {
             ReductionRoute::Lowered(value) => return Some(value),
             ReductionRoute::Sequential => {}

@@ -922,7 +922,10 @@ fn walk_reducta_expr<V: Visitor>(visitor: &mut V, reduction: &ReduceExpr) {
         visitor.visit_expr(source);
     }
     for coordinate in &reduction.apud {
-        visitor.visit_ident(coordinate);
+        if let Some(label) = &coordinate.label {
+            visitor.visit_ident(label);
+        }
+        visitor.visit_ident(&coordinate.binding);
     }
     if let Some(group) = &reduction.group {
         visitor.visit_expr(group);

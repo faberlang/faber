@@ -2162,3 +2162,5 @@ E2073	LabeledApudIncompleteOrMixed	Error			active
 E2074	LabeledApudAxisOrderMismatch	Error			active
 E2075	LabeledApudBindingCollision	Error			active
 E2076	LabeledApudAxisAmbiguous	Error			active
+E2077	GroupKeyUnknown	Error			active
+E2078	GroupKeyAmbiguous	Error			active

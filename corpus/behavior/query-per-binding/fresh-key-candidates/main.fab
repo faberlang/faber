@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4946"
+
+[case.expect]
+check_only = true
+
++++ faber
+space Span {
+    axis i32 year ∈ [2010, 2012]
+}
+
+fn by_year(field<Span, f32> vals) → void {
+    let _ a ← reduce via sum from vals per [year]
+    let _ b ← reduce via sum from Span at [year: i] per [year] let p {
+        return year + i
+    }
+}

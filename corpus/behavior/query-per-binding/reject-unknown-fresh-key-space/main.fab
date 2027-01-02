@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4946"
+diagnostics = ["E2077"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Span {
+    axis i32 year ∈ [2010, 2012]
+}
+
+fn bad() → void {
+    let _ a ← reduce via sum from Span per [bogus] let p {
+        return 1
+    }
+}

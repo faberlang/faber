@@ -155,7 +155,13 @@ impl crate::FaberCodegen<'_> {
             writer.write(" ");
             self.write_reduction_source(&extra.source, false, env, writer);
         }
-        self.write_apud_coordinates(coordinates, env.surface, writer);
+        self.write_apud_coordinates_for_opt(
+            expr.id,
+            coordinates,
+            body.as_ref(),
+            env.surface,
+            writer,
+        );
         if let Some(group) = group {
             writer.write(" ");
             writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Pro));

@@ -663,6 +663,7 @@ impl TypeChecker<'_> {
                 let expected_rank = self.axis_reduction_ranks.remove(&expr.id);
                 super::reduction::check_reduction_expr(
                     self,
+                    expr.id,
                     *op,
                     source,
                     lockstep,

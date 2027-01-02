@@ -87,10 +87,26 @@ pub(in crate::sexp) fn presentation(
                 [
                     hir_id(coordinate.expr),
                     encode_u64(u64::from(coordinate.slot)),
-                    hir_id(coordinate.stmt_id),
+                    coordinate.stmt_id.map_or(Sexp::Nil, hir_id),
                     encode_def_id(coordinate.label_local)?,
                     encode_symbol(coordinate.label, interner),
                     encode_def_id(coordinate.position_local)?,
+                ],
+            ))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let group_key_candidates = v
+        .loops
+        .group_key_candidates
+        .iter()
+        .map(|candidate| {
+            Ok(node(
+                "group-key-candidate",
+                [
+                    hir_id(candidate.expr),
+                    encode_u64(u64::from(candidate.slot)),
+                    encode_def_id(candidate.def_id)?,
+                    encode_symbol(candidate.name, interner),
                 ],
             ))
         })
@@ -312,6 +328,7 @@ pub(in crate::sexp) fn presentation(
                     node("scan-conversions", scan_conversions),
                     node("range-coords", range_coordinates),
                     node("labeled-coords", labeled_coordinates),
+                    node("group-key-candidates", group_key_candidates),
                 ],
             ),
             node(
@@ -362,7 +379,7 @@ pub(in crate::sexp) fn read_presentation(
         HirExprPresentation { marks, payloads }
     };
     let loops = {
-        let fields = children(&args[2], "loops", 5)?;
+        let fields = children(&args[2], "loops", 6)?;
         let read_list = |value: &Sexp| -> Result<Vec<Sexp>, HirArtifactError> {
             let (_tag, rest) = index_tag(value)?;
             Ok(rest.to_vec())
@@ -431,10 +448,27 @@ pub(in crate::sexp) fn read_presentation(
                     expr: read_hir_id(&entry[0])?,
                     slot: u32::try_from(index_number(&entry[1])?)
                         .map_err(|_| invalid("labeled coordinate slot overflow"))?,
-                    stmt_id: read_hir_id(&entry[2])?,
+                    stmt_id: if matches!(&entry[2], Sexp::Nil) {
+                        None
+                    } else {
+                        Some(read_hir_id(&entry[2])?)
+                    },
                     label_local: decode_def_id(&entry[3])?,
                     label: decode_symbol(&entry[4], interner)?,
                     position_local: decode_def_id(&entry[5])?,
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let group_key_candidates = read_list(&fields[5])?
+            .iter()
+            .map(|candidate| {
+                let entry = children(candidate, "group-key-candidate", 4)?;
+                Ok(HirGroupKeyCandidate {
+                    expr: read_hir_id(&entry[0])?,
+                    slot: u32::try_from(index_number(&entry[1])?)
+                        .map_err(|_| invalid("group key candidate slot overflow"))?,
+                    def_id: decode_def_id(&entry[2])?,
+                    name: decode_symbol(&entry[3], interner)?,
                 })
             })
             .collect::<Result<_, _>>()?;
@@ -445,6 +479,7 @@ pub(in crate::sexp) fn read_presentation(
             scan_binder_conversions,
             range_coordinates,
             labeled_coordinates,
+            group_key_candidates,
         }
     };
     let bindings = {

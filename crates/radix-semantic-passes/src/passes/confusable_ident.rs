@@ -700,7 +700,10 @@ impl Visitor for Checker<'_> {
                 }
                 self.push_scope();
                 for coord in &reduce.apud {
-                    self.declare_ident(coord);
+                    if let Some(label) = &coord.label {
+                        self.declare_ident(label);
+                    }
+                    self.declare_ident(&coord.binding);
                 }
                 if let Some(binding) = &reduce.binding {
                     self.declare_ident(binding);

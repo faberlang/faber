@@ -1922,8 +1922,10 @@ pub struct PresentationOutputs {
     /// leading immutable locals during typecheck.
     pub range_coordinates: Vec<radix_hir::HirRangeCoordinate>,
     /// Presentation witnesses for labeled `apud` (`at [axis: pos]`) coordinates
-    /// materialized as leading immutable locals during lowering.
+    /// recorded during lowering for `itera`, `mapa`, and `reducta`.
     pub labeled_coordinates: Vec<radix_hir::HirLabeledCoordinate>,
+    /// Fresh bare-identifier grouping key candidates in reduction `per [name]` clauses (#4946).
+    pub group_key_candidates: Vec<radix_hir::HirGroupKeyCandidate>,
     pub control_destinations: Vec<(HirId, radix_hir::ControlDestinations)>,
 
     /// All discard-binding initializer expression ids seeded from lowering.

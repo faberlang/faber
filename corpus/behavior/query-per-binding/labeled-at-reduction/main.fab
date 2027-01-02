@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4946"
+
+[case.expect]
+check_only = true
+
++++ faber
+space Span {
+    axis i32 year ∈ [2010, 2012]
+}
+
+space Grid {
+    axis i32 row ∈ [10, 20]
+    axis i32 col ∈ [100, 200]
+}
+
+class Sale {
+    let i32 year
+    let i32 amount
+}
+
+fn check_labeled_and_fresh(field<Span, f32> vals, list<Sale> sales, tensor<Sale, [3]> row_tensor) → void {
+    # Labeled `at [year: i]` binds semantic `year` and position `i`.
+    let i32 a ← reduce via sum from Span at [year: i] let p {
+        return year + i
+    }
+
+    # Reusing `year` from `at [year: i]` in `per [year]` does not define a second `year`.
+    let _ b ← reduce via sum from Span at [year: i] per [year] let p {
+        return year + i
+    }
+
+    # Complete in-order multi-axis labeled `at` in a reduction.
+    let _ c ← reduce via sum from Grid at [row: r, col: c_idx] per [row] let p {
+        return row + col + r + c_idx
+    }
+
+    # Fresh bare `per [year]` candidate on a space source.
+    let _ d ← reduce via sum from Span per [year] let p {
+        return year
+    }
+
+    # Fresh bare `per [year]` candidate on a field source (inherits axes from owning space).
+    let _ e ← reduce via sum from vals per [year]
+
+    # Fresh bare `per [year]` candidate on a list of records/classes.
+    let _ f ← reduce via sum from sales per [year] let s {
+        return s.amount + year
+    }
+
+    # Fresh bare `per [year]` candidate on a tensor of classes.
+    let _ g ← reduce via sum from row_tensor per [year] let s {
+        return s.amount
+    }
+}

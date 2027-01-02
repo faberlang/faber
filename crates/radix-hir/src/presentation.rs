@@ -812,8 +812,10 @@ pub struct HirLoopPresentation {
     /// Range-clause `apud` coordinates materialized as a leading immutable local.
     pub range_coordinates: Vec<HirRangeCoordinate>,
     /// Labeled `apud` coordinates (`at [axis: pos]`) whose semantic value local
-    /// is materialized as a leading immutable local in the loop body.
+    /// is recorded for data traversal heads (`itera`, `mapa`, and `reducta`).
     pub labeled_coordinates: Vec<HirLabeledCoordinate>,
+    /// Fresh bare-identifier grouping key candidates in reduction `per [name]` clauses (#4946).
+    pub group_key_candidates: Vec<HirGroupKeyCandidate>,
 }
 
 impl HirLoopPresentation {
@@ -842,9 +844,12 @@ impl HirLoopPresentation {
         });
         self.labeled_coordinates.retain(|record| {
             !removed_hirs.contains(&record.expr)
-                && !removed_hirs.contains(&record.stmt_id)
+                && record.stmt_id.is_none_or(|id| !removed_hirs.contains(&id))
                 && !removed_defs.contains(&record.label_local)
                 && !removed_defs.contains(&record.position_local)
+        });
+        self.group_key_candidates.retain(|record| {
+            !removed_hirs.contains(&record.expr) && !removed_defs.contains(&record.def_id)
         });
     }
 }
@@ -1186,26 +1191,47 @@ pub struct HirRangeCoordinate {
 }
 
 /// One labeled `apud` (`at [label: pos]`) coordinate binding whose semantic
-/// axis value local is materialized as a leading immutable local in the body.
+/// axis value local is materialized as a leading immutable local in the body
+/// (for `For`/`MapFields`) or held at head scope (for `Reduction`).
 ///
-/// The loop's `coordinates` vector keeps the position local (`pos`), while the
-/// materialized body prelude local (`let label = point.label`) recovers the
-/// exact decoded semantic coordinate value from the selected point; Faber
-/// re-emission restores `at [label: pos]` and omits the synthesized local.
+/// The head's `coordinates` vector keeps the position local (`pos`), while the
+/// materialized body prelude local (`let label = point.label`) or reduction
+/// coordinate scope exposes the decoded semantic coordinate value; Faber
+/// re-emission restores `at [label: pos]` and omits any synthesized local.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HirLabeledCoordinate {
-    /// Owning `For` or `MapFields` expression id.
+    /// Owning `For`, `MapFields`, or `Reduction` expression id.
     pub expr: HirId,
     /// Zero-based slot index within the head's coordinate list.
     pub slot: u32,
-    /// Statement id of the leading immutable `HirLocal` inside the loop body.
-    pub stmt_id: HirId,
+    /// Statement id of the leading immutable `HirLocal` inside the loop body,
+    /// or `None` for reductions (whose `group`/`filter`/`body` share head scope).
+    pub stmt_id: Option<HirId>,
     /// Definition id of the semantic axis value local.
     pub label_local: DefId,
     /// Authored axis label symbol (e.g. `year` in `at [year: i]`).
     pub label: Symbol,
     /// Definition id of the zero-based physical position local (e.g. `i`).
     pub position_local: DefId,
+}
+
+/// Fresh bare-identifier grouping key candidate in a reduction's `per [name]` clause (#4946).
+///
+/// Distinguishes an unbound named grouping key (resolved in typecheck against
+/// the source's declared space axes or readable record/struct members via
+/// `lookup_named_projection`) from an outer-scope or `at`-bound expression path.
+/// The reduction's `group` expression keeps `Path(def_id)` so visitors,
+/// formatters, and FHIR round-tripping traverse it naturally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirGroupKeyCandidate {
+    /// Owning `Reduction` expression id.
+    pub expr: HirId,
+    /// Zero-based slot index within `reduction_group_keys(group)`.
+    pub slot: u32,
+    /// Synthetic `DefId` used by the `Path(def_id)` node in `group` (and any filter/body refs).
+    pub def_id: DefId,
+    /// Authored bare identifier symbol (e.g. `year` in `per [year]`).
+    pub name: Symbol,
 }
 
 /// Which function modifier introduced a runtime-provided binding local.

@@ -454,7 +454,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                     .exprs
                     .mark(id, radix_hir::HirExprMarkKind::Glyph);
             }
-            lower_reducta(lowerer, reduction)
+            lower_reducta(lowerer, id, reduction)
         }
         ExprKind::CarriedReduce(reduction) => lower_carried_reducta(lowerer, reduction, span),
         ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr, id),
@@ -613,7 +613,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                         radix_hir::HirLabeledCoordinate {
                             expr: id,
                             slot,
-                            stmt_id,
+                            stmt_id: Some(stmt_id),
                             label_local: label_def,
                             label: label_name,
                             position_local: pos_def,
@@ -688,7 +688,103 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
 /// body. The temporary scope is popped before returning. Absent identity,
 /// grouping, or body stays `None`, and no coordinates yields an empty list;
 /// typecheck determines which combinations are valid for the chosen operator.
-fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) -> HirExpressionKind {
+/// Lower a reduction's `pro` grouping expression, preserving fresh bare
+/// identifiers as named-group-key candidates in `HirLoopPresentation` (#4946).
+///
+/// Identifiers already bound in outer scope or `at` (including labeled
+/// `at [year: i]` axis bindings), size/space/index parameters, and bare union
+/// variants lower through ordinary `lower_expr` and never define a second local.
+fn lower_reducta_group(lowerer: &mut Lowerer, expr_id: HirId, group: &Expr) -> HirExpression {
+    let mut fresh_defs: Vec<(radix_lexer::Symbol, radix_hir::DefId)> = Vec::new();
+    let mut lower_key =
+        |lowerer: &mut Lowerer, key: &Expr, slot: usize| -> HirExpression {
+            if let ExprKind::Ident(ident) = &key.kind
+                && lowerer.lookup_name(ident.name).is_none()
+                && !matches!(
+                    lowerer.lexical_type_param(ident.name),
+                    Some((_, radix_syntax::GenericParamKind::Size))
+                )
+                && !(lowerer.lexical_space_param_kind(ident.name)
+                    == Some(radix_syntax::SpaceParamKind::Space)
+                    && lowerer.lexical_type_param(ident.name).is_some())
+                && !lowerer
+                    .resolver
+                    .lookup(ident.name)
+                    .and_then(|def_id| lowerer.resolver.get_symbol(def_id))
+                    .is_some_and(|symbol| symbol.kind == crate::SymbolKind::IndexParam)
+                && matches!(
+                    lowerer.resolver.lookup_variant_bare(ident.name),
+                    crate::BareVariantLookup::None
+                )
+            {
+                let def_id = if let Some((_, existing)) =
+                    fresh_defs.iter().find(|(name, _)| *name == ident.name)
+                {
+                    *existing
+                } else {
+                    let id = lowerer.next_def_id();
+                    fresh_defs.push((ident.name, id));
+                    id
+                };
+                lowerer.presentation.loops.group_key_candidates.push(
+                    radix_hir::HirGroupKeyCandidate {
+                        expr: expr_id,
+                        slot: u32::try_from(slot).unwrap_or(u32::MAX),
+                        def_id,
+                        name: ident.name,
+                    },
+                );
+                return HirExpression {
+                    id: lowerer.next_hir_id(),
+                    kind: HirExpressionKind::Path(def_id),
+                    ty: None,
+                    span: ident.span,
+                };
+            }
+            lower_expr(lowerer, key)
+        };
+
+    let lowered = if let ExprKind::Array(array) = &group.kind {
+        let mut slot = 0usize;
+        let elements = array
+            .elements
+            .iter()
+            .map(|element| match element {
+                radix_syntax::ArrayElement::Expr { expr, marker: None } => {
+                    let current = slot;
+                    slot += 1;
+                    HirArrayElement::Expr(lower_key(lowerer, expr, current))
+                }
+                radix_syntax::ArrayElement::Expr { expr, .. } => {
+                    HirArrayElement::Expr(lower_expr(lowerer, expr))
+                }
+                radix_syntax::ArrayElement::Spread { expr, .. } => {
+                    HirArrayElement::Spread(lower_expr(lowerer, expr))
+                }
+                radix_syntax::ArrayElement::Infer(hole_span) => HirArrayElement::Infer(*hole_span),
+            })
+            .collect();
+        HirExpression {
+            id: lowerer.next_hir_id(),
+            kind: HirExpressionKind::Array(elements),
+            ty: None,
+            span: group.span,
+        }
+    } else {
+        lower_key(lowerer, group, 0)
+    };
+
+    for (name, def_id) in fresh_defs {
+        lowerer.bind_local(name, def_id);
+    }
+    lowered
+}
+
+fn lower_reducta(
+    lowerer: &mut Lowerer,
+    expr_id: HirId,
+    reduction: &radix_syntax::ReduceExpr,
+) -> HirExpressionKind {
     let directive = reduction
         .filum
         .as_ref()
@@ -704,19 +800,32 @@ fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) ->
         .as_ref()
         .map(|e| Box::new(lower_expr(lowerer, e)));
     lowerer.push_scope();
-    let coordinates = reduction
-        .apud
-        .iter()
-        .map(|ident| {
-            let id = lowerer.next_def_id();
-            lowerer.bind_local(ident.name, id);
-            (id, ident.name)
-        })
-        .collect();
+    let mut coordinates = Vec::with_capacity(reduction.apud.len());
+    for (slot, item) in reduction.apud.iter().enumerate() {
+        let pos_id = lowerer.next_def_id();
+        lowerer.bind_local(item.binding.name, pos_id);
+        coordinates.push((pos_id, item.binding.name));
+        if let Some(label_ident) = &item.label {
+            let label_id = lowerer.next_def_id();
+            lowerer.bind_local(label_ident.name, label_id);
+            lowerer
+                .presentation
+                .loops
+                .labeled_coordinates
+                .push(radix_hir::HirLabeledCoordinate {
+                    expr: expr_id,
+                    slot: u32::try_from(slot).unwrap_or(u32::MAX),
+                    stmt_id: None,
+                    label_local: label_id,
+                    label: label_ident.name,
+                    position_local: pos_id,
+                });
+        }
+    }
     let group = reduction
         .group
         .as_ref()
-        .map(|e| Box::new(lower_expr(lowerer, e)));
+        .map(|e| Box::new(lower_reducta_group(lowerer, expr_id, e)));
     // The `filum` word is a directive, not a binding: it enters no scope, so a
     // body reference resolves outside the head (an outer `lane` stays itself).
     let mut prelude = Vec::new();

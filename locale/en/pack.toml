@@ -9310,6 +9310,14 @@ help = "give each axis label and position binding a distinct name"
 message = "axis `{axis}` is ambiguous on `{spatium}`"
 help = "rename or disambiguate the axis on `{spatium}` before binding it with labeled `at`"
 
+[diagnostics.E2077]
+message = "unknown grouping key `{key}` on reduction source"
+help = "use a declared space axis, a readable member on the source element type, or an explicit expression bound in scope"
+
+[diagnostics.E2078]
+message = "ambiguous grouping key `{key}` on reduction source"
+help = "disambiguate `{key}` on the source or pass an explicit grouping expression"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

@@ -792,6 +792,19 @@ impl crate::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
+        self.write_apud_coordinates_for_opt(expr_id, coordinates, Some(body), surface, writer);
+    }
+
+    /// Emit a coordinate-binding clause for a reduction (which may have no body
+    /// block or may hold labeled axis bindings at head scope).
+    pub(crate) fn write_apud_coordinates_for_opt(
+        &self,
+        expr_id: HirId,
+        coordinates: &[(DefId, Symbol)],
+        body: Option<&HirBlock>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
         if coordinates.is_empty() {
             return;
         }
@@ -809,7 +822,12 @@ impl crate::FaberCodegen<'_> {
                     .labeled_coordinates
                     .get(&(expr_id, slot))
                 && witness.position_local == *pos_def
-                && body.statements.iter().any(|s| s.id == witness.stmt_id)
+                && match witness.stmt_id {
+                    Some(stmt_id) => {
+                        body.is_some_and(|b| b.statements.iter().any(|s| s.id == stmt_id))
+                    }
+                    None => true,
+                }
             {
                 writer.write(&self.symbol_to_string(witness.label));
                 writer.write(": ");
@@ -828,7 +846,7 @@ impl crate::FaberCodegen<'_> {
                 .loops
                 .labeled_coordinates
                 .values()
-                .any(|w| w.expr == expr_id && w.stmt_id == stmt.id);
+                .any(|w| w.expr == expr_id && w.stmt_id == Some(stmt.id));
             if is_labeled_prelude {
                 skipped += 1;
             } else {

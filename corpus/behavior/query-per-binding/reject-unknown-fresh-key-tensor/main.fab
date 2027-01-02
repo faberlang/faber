@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4946"
+diagnostics = ["E2077"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(tensor<f32, [3]> xs) → void {
+    let _ a ← reduce via sum from xs per [year]
+}

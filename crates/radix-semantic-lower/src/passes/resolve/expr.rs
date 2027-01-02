@@ -634,6 +634,58 @@ fn resolve_clausura_expr(
 }
 
 /// Resolve a reduction expression's sources, coordinates, binders, filters, and body.
+fn resolve_reducta_group<'a>(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    group: &'a Expr,
+    errors: &mut Vec<SemanticError>,
+) {
+    let mut fresh_keys: Vec<&'a radix_syntax::Ident> = Vec::new();
+    let resolve_key = |key: &'a Expr,
+                       resolver: &mut Resolver,
+                       fresh_keys: &mut Vec<&'a radix_syntax::Ident>,
+                       errors: &mut Vec<SemanticError>| {
+        if let ExprKind::Ident(ident) = &key.kind
+            && resolver.lookup(ident.name).is_none()
+            && matches!(
+                resolver.lookup_variant_bare(ident.name),
+                BareVariantLookup::None
+            )
+        {
+            fresh_keys.push(ident);
+            return;
+        }
+        resolve_expr(resolver, interner, key, errors);
+    };
+    if let ExprKind::Array(array) = &group.kind {
+        for element in &array.elements {
+            match element {
+                radix_syntax::ArrayElement::Expr { expr, marker: None } => {
+                    resolve_key(expr, resolver, &mut fresh_keys, errors);
+                }
+                radix_syntax::ArrayElement::Expr { expr, .. }
+                | radix_syntax::ArrayElement::Spread { expr, .. } => {
+                    resolve_expr(resolver, interner, expr, errors);
+                }
+                radix_syntax::ArrayElement::Infer(_) => {}
+            }
+        }
+    } else {
+        resolve_key(group, resolver, &mut fresh_keys, errors);
+    }
+    // Register each unique fresh named-group-key candidate once in the reduction
+    // scope so filters and term bodies can read it without emitting `E0768`.
+    // Existing outer bindings and `at [axis: pos]` labels were already found by
+    // `resolver.lookup(...)` above and never define a second local.
+    let mut seen: Vec<radix_lexer::Symbol> = Vec::with_capacity(fresh_keys.len());
+    for ident in fresh_keys {
+        if !seen.contains(&ident.name) {
+            seen.push(ident.name);
+            super::stmt::define_apud_symbol(resolver, ident.name, ident.span, errors);
+        }
+    }
+}
+
 fn resolve_reducta_expr(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -652,11 +704,11 @@ fn resolve_reducta_expr(
         resolve_expr(resolver, interner, identity, errors);
     }
     resolver.enter_scope(ScopeKind::Block);
-    for coordinate in &reducta.apud {
-        super::stmt::define_apud_symbol(resolver, coordinate.name, coordinate.span, errors);
+    if !reducta.apud.is_empty() {
+        super::stmt::define_labeled_apud_coordinates(resolver, interner, &reducta.apud, errors);
     }
     if let Some(group) = &reducta.group {
-        resolve_expr(resolver, interner, group, errors);
+        resolve_reducta_group(resolver, interner, group, errors);
     }
     let mutable = reducta.mutability == radix_syntax::AstMutability::Mutable;
     if let Some(pattern) = &reducta.binding_pattern {

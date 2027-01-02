@@ -905,6 +905,7 @@ pub fn grouped_arg_reduced_axis(
 #[doc(hidden)]
 pub fn check_reduction_expr(
     checker: &mut TypeChecker<'_>,
+    expr_id: radix_hir::HirId,
     op: HirReductionOp,
     source: &mut HirExpression,
     lockstep: &mut [radix_hir::HirReductionLockstep],
@@ -1060,6 +1061,30 @@ pub fn check_reduction_expr(
         );
         return checker.error_type;
     }
+    let owned_candidates: Vec<radix_hir::HirGroupKeyCandidate> = checker
+        .presentation
+        .group_key_candidates
+        .iter()
+        .copied()
+        .filter(|c| c.expr == expr_id)
+        .collect();
+    let owned_labels: Vec<radix_hir::HirLabeledCoordinate> = {
+        let mut labels: Vec<radix_hir::HirLabeledCoordinate> = checker
+            .presentation
+            .labeled_coordinates
+            .iter()
+            .copied()
+            .filter(|w| w.expr == expr_id)
+            .collect();
+        labels.sort_by_key(|w| w.slot);
+        labels
+    };
+    let is_field_source = matches!(checker.types.get(source_dispatch), Type::Field { .. });
+    let is_named_array_source = !owned_candidates.is_empty()
+        && matches!(
+            checker.types.get(source_dispatch),
+            Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
+        );
     let (element, shape, dispatch) = if let Some(domain) = &space_domain {
         let element = checker
             .types
@@ -1076,6 +1101,41 @@ pub fn check_reduction_expr(
             .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
         // This synthetic shape only supplies rank to the existing reduction checker;
         // traversal uses the exact mapping count and checks its host limit in MIR.
+        let extent = checker
+            .types
+            .intern_index(radix_types::IndexExpr::Unspecified);
+        let shape = checker
+            .types
+            .intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+        let dispatch = checker.types.intern(Type::Tensor(element, shape));
+        (element, shape, dispatch)
+    } else if let Type::Field {
+        domain, element, ..
+    } = checker.types.get(source_dispatch).clone()
+        && !owned_candidates.is_empty()
+    {
+        let extent = checker
+            .types
+            .intern_index(radix_types::IndexExpr::Unspecified);
+        let rank = match &domain {
+            radix_types::SpaceRef::Named(def) => checker
+                .types
+                .space_domain(*def)
+                .map_or(1, |spec| spec.axes.len().max(1)),
+            _ => 1,
+        };
+        let shape = checker
+            .types
+            .intern_index(radix_types::IndexExpr::Tuple(vec![extent; rank]));
+        let dispatch = checker.types.intern(Type::Tensor(element, shape));
+        (element, shape, dispatch)
+    } else if is_named_array_source {
+        let element = match checker.types.get(source_dispatch) {
+            Type::Array(elem)
+            | Type::BoundedArray { element: elem, .. }
+            | Type::RangedArray { element: elem, .. } => *elem,
+            _ => checker.error_type,
+        };
         let extent = checker
             .types
             .intern_index(radix_types::IndexExpr::Unspecified);
@@ -1264,12 +1324,169 @@ pub fn check_reduction_expr(
             _ => None,
         }
     });
+    // Validate any labeled `at [axis: pos]` coordinates on this reduction and bind
+    // their semantic axis locals in scope before checking `group`, `filter`, and `body`.
+    let mut labeled_defs: Vec<DefId> = Vec::with_capacity(owned_labels.len());
+    if !owned_labels.is_empty() {
+        if owned_labels.len() != coordinates.len() {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::LabeledApudIncompleteOrMixed,
+                source.span,
+            );
+            for w in &owned_labels {
+                checker.insert_binding_with_scalar(w.label_local, checker.error_type, false, false);
+                labeled_defs.push(w.label_local);
+            }
+        } else if !matches!(checker.types.get(source_dispatch), Type::Space(_)) {
+            if !matches!(checker.types.get(source_dispatch), Type::Error) {
+                checker.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::LabeledApudRequiresSpace,
+                    source.span,
+                );
+            }
+            for w in &owned_labels {
+                checker.insert_binding_with_scalar(w.label_local, checker.error_type, false, false);
+                labeled_defs.push(w.label_local);
+            }
+        } else {
+            let Type::Space(space_def) = checker.types.get(source_dispatch).clone() else {
+                unreachable!();
+            };
+            let space_name = checker.space_def_display_name(space_def);
+            let axis_names: Vec<Symbol> = checker
+                .space_axis_summary(space_def)
+                .map(|(_, axes)| axes.into_iter().map(|(name, _)| name).collect())
+                .unwrap_or_default();
+            let arity_matches = axis_names.len() == coordinates.len();
+            for w in &owned_labels {
+                let axis_spelling = checker
+                    .interner
+                    .map_or("", |i| i.resolve(w.label))
+                    .to_owned();
+                let label_ty = match checker.lookup_named_projection(source_dispatch, w.label) {
+                    super::projection_lookup::ProjectionLookup::Absent => {
+                        checker.error_id_with_args(
+                            SemanticErrorKind::TypeMismatch,
+                            radix_diagnostics::DiagnosticId::SpacePointUnknownAxis,
+                            source.span,
+                            &[("spatium", space_name.clone()), ("axis", axis_spelling)],
+                        );
+                        checker.error_type
+                    }
+                    super::projection_lookup::ProjectionLookup::Ambiguous(_) => {
+                        checker.error_id_with_args(
+                            SemanticErrorKind::TypeMismatch,
+                            radix_diagnostics::DiagnosticId::LabeledApudAxisAmbiguous,
+                            source.span,
+                            &[("spatium", space_name.clone()), ("axis", axis_spelling)],
+                        );
+                        checker.error_type
+                    }
+                    super::projection_lookup::ProjectionLookup::Resolved(proj) => {
+                        let Some(mapping) = proj.domain_mapping else {
+                            checker.error_id(
+                                SemanticErrorKind::TypeMismatch,
+                                radix_diagnostics::DiagnosticId::LabeledApudRequiresSpace,
+                                source.span,
+                            );
+                            checker.insert_binding_with_scalar(
+                                w.label_local,
+                                checker.error_type,
+                                false,
+                                false,
+                            );
+                            labeled_defs.push(w.label_local);
+                            continue;
+                        };
+                        if arity_matches && mapping.axis_order != w.slot {
+                            let expected_name = axis_names
+                                .get(w.slot as usize)
+                                .and_then(|sym| checker.interner.map(|i| i.resolve(*sym)))
+                                .unwrap_or("?")
+                                .to_owned();
+                            checker.error_id_with_args(
+                                SemanticErrorKind::TypeMismatch,
+                                radix_diagnostics::DiagnosticId::LabeledApudAxisOrderMismatch,
+                                source.span,
+                                &[
+                                    ("expected", expected_name),
+                                    ("actual", axis_spelling),
+                                    ("index", w.slot.to_string()),
+                                ],
+                            );
+                        }
+                        proj.value_ty
+                    }
+                };
+                checker.insert_binding_with_scalar(w.label_local, label_ty, false, false);
+                labeled_defs.push(w.label_local);
+            }
+        }
+    }
+    // Resolve fresh `per [name]` named-group-key candidates via #4945 `lookup_named_projection`.
+    let mut candidate_defs: Vec<DefId> = Vec::with_capacity(owned_candidates.len());
+    let mut candidate_failed = false;
+    if !owned_candidates.is_empty() {
+        let mut bound_candidates: Vec<(DefId, TypeId)> = Vec::new();
+        for cand in &owned_candidates {
+            let key_spelling = checker
+                .interner
+                .map_or("", |i| i.resolve(cand.name))
+                .to_owned();
+            let lookup = if is_space || is_field_source {
+                checker.lookup_named_projection(source_dispatch, cand.name)
+            } else {
+                match checker.lookup_named_projection(source_dispatch, cand.name) {
+                    super::projection_lookup::ProjectionLookup::Absent => {
+                        checker.lookup_named_projection(element, cand.name)
+                    }
+                    other => other,
+                }
+            };
+            let cand_ty = match lookup {
+                super::projection_lookup::ProjectionLookup::Resolved(proj) => proj.value_ty,
+                super::projection_lookup::ProjectionLookup::Absent => {
+                    candidate_failed = true;
+                    checker.error_id_with_args(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::GroupKeyUnknown,
+                        group.as_deref().map_or(span, |g| g.span),
+                        &[("key", key_spelling)],
+                    );
+                    checker.error_type
+                }
+                super::projection_lookup::ProjectionLookup::Ambiguous(_) => {
+                    candidate_failed = true;
+                    checker.error_id_with_args(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::GroupKeyAmbiguous,
+                        group.as_deref().map_or(span, |g| g.span),
+                        &[("key", key_spelling)],
+                    );
+                    checker.error_type
+                }
+            };
+            if !bound_candidates.iter().any(|(def, _)| *def == cand.def_id) {
+                checker.insert_binding_with_scalar(cand.def_id, cand_ty, false, false);
+                bound_candidates.push((cand.def_id, cand_ty));
+                candidate_defs.push(cand.def_id);
+            }
+        }
+    }
+    let group_uses_labeled_coord = group.as_deref().is_some_and(|g| {
+        radix_hir::reduction_group_keys(g).iter().any(
+            |key| matches!(key.kind, HirExpressionKind::Path(id) if labeled_defs.contains(&id)),
+        )
+    });
+    let has_named_group = !owned_candidates.is_empty() || group_uses_labeled_coord;
     let grouped = group.is_some();
     let grouped_arg_axis = group
         .as_deref()
         .and_then(|group| grouped_arg_reduced_axis(group, coordinates));
     if let Some(group) = group {
-        if coordinates.is_empty() {
+        if coordinates.is_empty() && !has_named_group {
             checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::ReductionGroupRequiresApud,
@@ -1278,10 +1495,18 @@ pub fn check_reduction_expr(
         }
         let group_ty = checker.check_expr(group);
         let group_ty = checker.resolve_inferred_type(group_ty);
-        let key_count = check_group_keys(checker, group, group_ty);
-        if space_domain.is_some()
+        let key_count = if has_named_group {
+            // Fresh named keys and labeled-axis keys are validated via `lookup_named_projection`
+            // above; skip legacy integer-bucket tensor rank enforcement until #4947/#4948 wire
+            // ObservedKeyField execution.
+            Some(radix_hir::reduction_group_keys(group).len())
+        } else {
+            check_group_keys(checker, group, group_ty)
+        };
+        if !has_named_group
+            && space_domain.is_some()
             && radix_hir::reduction_group_keys(group).iter().any(|key| {
-                !matches!(key.kind, HirExpressionKind::Path(id) if coordinates.iter().any(|(coordinate, _)| *coordinate == id))
+                !matches!(key.kind, HirExpressionKind::Path(id) if coordinates.iter().any(|(coordinate, _)| *coordinate == id) || labeled_defs.contains(&id) || candidate_defs.contains(&id))
             })
         {
             checker.error_id(
@@ -1300,21 +1525,24 @@ pub fn check_reduction_expr(
                 _ => None,
             })
         });
-        if expected_rank.is_none() {
-            checker.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::ReductionGroupExtentUnknown,
-                span,
-            );
-        } else if key_count.is_some_and(|keys| Some(keys) != expected_rank) {
-            checker.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::ReductionGroupRankMismatch,
-                span,
-            );
+        if !has_named_group {
+            if expected_rank.is_none() {
+                checker.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::ReductionGroupExtentUnknown,
+                    span,
+                );
+            } else if key_count.is_some_and(|keys| Some(keys) != expected_rank) {
+                checker.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::ReductionGroupRankMismatch,
+                    span,
+                );
+            }
         }
         if op == HirReductionOp::First
             || (matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
+                && !has_named_group
                 && ((space_domain.is_some() && grouped_arg_axis.is_none())
                     || (checker.body.posture.is_device_function() && space_domain.is_none())
                     || (rank > 1 && grouped_arg_axis.is_none())))
@@ -1552,6 +1780,14 @@ pub fn check_reduction_expr(
         return nullable;
     }
     if grouped {
+        if has_named_group {
+            // Named-key grouped reductions (#4946) resolve to the pending
+            // ObservedKeyField carrier (#5052) rather than a fixed bucket tensor.
+            if candidate_failed {
+                return checker.error_type;
+            }
+            return checker.types.primitive(Primitive::Unknown);
+        }
         if let Some((_, shape)) = expected_group {
             // The grouped result is the bucket tensor: element types above,
             // shape from the expected bucket. The list type is interned for

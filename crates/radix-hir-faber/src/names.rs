@@ -343,6 +343,18 @@ impl super::FaberCodegen<'_> {
                 collector.names.insert(instance_def_id, template_sym);
             }
         }
+        for coord in &presentation.loops.labeled_coordinates {
+            collector
+                .names
+                .entry(coord.label_local)
+                .or_insert(coord.label);
+        }
+        for candidate in &presentation.loops.group_key_candidates {
+            collector
+                .names
+                .entry(candidate.def_id)
+                .or_insert(candidate.name);
+        }
         collector.names
     }
 

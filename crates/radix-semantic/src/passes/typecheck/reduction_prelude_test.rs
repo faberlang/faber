@@ -156,6 +156,7 @@ fn run_shaped_with_op(
     let mut body = body;
     check_reduction_expr(
         checker,
+        radix_hir::HirId(0),
         op,
         &mut source,
         &mut [],
@@ -194,6 +195,7 @@ fn run_range(
     let mut body = body;
     check_reduction_expr(
         checker,
+        radix_hir::HirId(0),
         HirReductionOp::Sum,
         &mut source,
         &mut [],
