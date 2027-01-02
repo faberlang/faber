@@ -219,9 +219,10 @@ impl<'a, 'lowerer, 'unit> MonomorphizationState<'a, 'lowerer, 'unit> {
     }
 
     /// Compute the supported projection's result type for witness inference.
-    /// Shared cells keep the base type; index operations use the common MIR type
-    /// helper. Variant/capture/vector/matrix projections fail with explicit
-    /// diagnostics rather than approximating an element or field type.
+    /// Shared cells keep the base type; tuple index projections resolve via
+    /// `tuple_index_projection`, and non-tuple index operations use the common
+    /// MIR type helper. Variant/capture/vector/matrix projections fail with
+    /// explicit diagnostics rather than approximating an element or field type.
     pub(super) fn projection_ty(
         &mut self,
         base_ty: MirType,
@@ -230,8 +231,14 @@ impl<'a, 'lowerer, 'unit> MonomorphizationState<'a, 'lowerer, 'unit> {
     ) -> Option<MirType> {
         match projection {
             MirProjection::Field(field) => self.field_projection_ty(base_ty, *field, span),
-            MirProjection::Index(_) | MirProjection::ProvenIndex(_) => {
-                index_projection_result_ty(base_ty, self.types())
+            MirProjection::Index(operand) | MirProjection::ProvenIndex(operand) => {
+                let result =
+                    match radix_mir::ty::tuple_index_projection(operand, base_ty, self.types()) {
+                        Ok(Some((_, ty))) => Ok(ty),
+                        Ok(None) => index_projection_result_ty(base_ty, self.types()),
+                        Err(err) => Err(err),
+                    };
+                result
                     .map_err(|err| {
                         self.lowerer
                             .errors

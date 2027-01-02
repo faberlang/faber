@@ -306,12 +306,65 @@ fn check_multikey_space_field_tuples() → void ⇥ ConversionFault {
     assert g9 ∉ fsummary.total and fsummary.total.get(g9) ≡ null
 }
 
+fn identity<T>(T value) → T {
+    return value
+}
+
+fn verify_grouped_min_map(map<i32, i64> actual, map<i32, i64> expected) → void {
+    let i32 y2022 ← 2022
+    let i32 y2023 ← 2023
+    let i32 y2024 ← 2024
+    let i32 y2025 ← 2025
+    let i32 y2026 ← 2026
+
+    assert actual[y2022] ≡ expected[y2022]
+    assert actual[y2023] ≡ expected[y2023]
+    assert actual[y2024] ≡ expected[y2024]
+    assert actual[y2025] ≡ expected[y2025]
+    assert y2026 ∉ actual
+    assert actual.get(y2026) ≡ null
+}
+
+fn check_grouped_min_generic_pass() → void {
+    let list<Activity> activity ← [Activity { year ← 2024, sales ← 4 }, Activity { year ← 2022, sales ← 3 }, Activity { year ← 2024, sales ← 5 }, Activity { year ← 2023, sales ← -3 }, Activity { year ← 2023, sales ← 3 }, Activity { year ← 2025, sales ← 2 }, Activity { year ← 2025, sales ← 2 }]
+    let i32 y2022 ← 2022
+    let i32 y2023 ← 2023
+    let i32 y2024 ← 2024
+    let i32 y2025 ← 2025
+
+    mut Trace trace ← Trace { count ← 0, tags ← [] }
+    let _ summary ← tuple<total: _, low: _> [∑ from take_activity(mut trace, 1, activity) per [year] let a ∴ a.sales, ⊓ from take_activity(mut trace, 2, activity) per [year] let a ∴ a.sales]
+
+    assert trace.count ≡ 2
+    assert trace.tags.length() ≡ 2
+    assert trace.tags[0] ≡ 1
+    assert trace.tags[1] ≡ 2
+
+    let _ local_low ← summary.low
+    let _ direct_by_label ← identity(summary.low)
+    let _ direct_by_index ← identity(summary[1])
+    let _ via_local ← identity(local_low)
+
+    # Generic projection pass does not re-evaluate the tuple source.
+    assert trace.count ≡ 2
+
+    assert summary.low[y2022] ≡ 3
+    assert summary.low[y2023] ≡ -3
+    assert summary.low[y2024] ≡ 4
+    assert summary.low[y2025] ≡ 2
+    verify_grouped_min_map(summary[1], summary.low)
+    verify_grouped_min_map(direct_by_label, summary.low)
+    verify_grouped_min_map(direct_by_index, summary.low)
+    verify_grouped_min_map(via_local, summary.low)
+}
+
 main {
     do {
         check_activity_tuple()
         check_tensor_product_tuple()
         check_nullable_tuple()
         check_multikey_space_field_tuples()
+        check_grouped_min_generic_pass()
         console.out ⇇ "ok\n"
     }
     catch err {
