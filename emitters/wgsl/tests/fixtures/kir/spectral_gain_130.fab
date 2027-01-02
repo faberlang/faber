@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
++++ faber
+kernel clamp_gain(f32 g, f32 min_gain) → f32 {
+    let f32 upper ← when g ≻ 1.0 then 1.0 else g
+    return when g ≺ min_gain then min_gain else upper
+}
+
+@ public
+kernel spectral_gain_130(tensor<f32, [130]> power, tensor<f32, [130]> noise, tensor<f32, [2]> settings, mut tensor<f32, [130]> gain_out) → void {
+    for from gain_out at [i] thread lane {
+        let f32 oversub ← settings[[0]]
+        let f32 min_gain ← settings[[1]]
+        let f32 p ← power[[i]]
+        let f32 n ← noise[[i]]
+        let f32 safe_p ← when p ≻ 0.0 then p else 1.0
+        let f32 clean ← p - oversub * n
+        let f32 ratio ← clean ÷ safe_p
+        let f32 safe_r ← when clean ≻ 0.0 then ratio else 0.0
+        let f32 g ← √ safe_r
+        let f32 clamped ← clamp_gain(g, min_gain)
+        gain_out[[i]] ← when p ≻ 0.0 then clamped else min_gain
+    }
+}
