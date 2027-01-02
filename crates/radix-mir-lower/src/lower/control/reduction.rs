@@ -199,7 +199,7 @@ struct TensorReductionResult<'a> {
 impl<'a> FunctionBuilder<'a> {
     /// Copy the complete function-local construction state. Deferred queues are replaced
     /// before lowering because the context's queue handles are shared across builders.
-    fn reduction_snapshot(&self) -> Self {
+    pub(in crate::lower) fn reduction_snapshot(&self) -> Self {
         Self {
             space_projection_caches: self.space_projection_caches.clone(),
             captured_head_values: self.captured_head_values.clone(),
@@ -225,6 +225,8 @@ impl<'a> FunctionBuilder<'a> {
             closures: self.closures.clone(),
             synthetics: self.synthetics.clone(),
             aux: self.aux.clone(),
+            space_opt_plan_config: self.space_opt_plan_config,
+            space_opt_decisions: self.space_opt_decisions.clone(),
             divergence_mark: self.divergence_mark,
         }
     }
@@ -777,6 +779,13 @@ impl<'a> FunctionBuilder<'a> {
                 } else {
                     self.errors.extend(staged.errors.drain(error_count..));
                 }
+                if staged.space_opt_decisions.len() > self.space_opt_decisions.len() {
+                    self.space_opt_decisions.extend(
+                        staged
+                            .space_opt_decisions
+                            .drain(self.space_opt_decisions.len()..),
+                    );
+                }
                 return None;
             }
         };
@@ -818,7 +827,11 @@ impl<'a> FunctionBuilder<'a> {
             .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
         {
             if self.is_device_lowering() {
+                self.record_space_opt_device_target(reduction);
                 return self.lower_virtual_space_reduction(reduction, false);
+            }
+            if let Some(operand) = self.try_lower_planned_host_space_extremum(reduction) {
+                return Some(operand);
             }
             return self.lower_space_reduction(reduction);
         }

@@ -1804,7 +1804,7 @@ impl<'a> SafetyAnalyzer<'a> {
     #[allow(clippy::too_many_arguments)]
     fn eval_index(
         &mut self,
-        _expr: &HirExpression,
+        expr: &HirExpression,
         base: &HirExpression,
         idx: &HirExpression,
         scope: &mut SafetyScope,
@@ -1903,7 +1903,15 @@ impl<'a> SafetyAnalyzer<'a> {
                         return SafetyEval::decline(SafetyDeclineReason::UnprovenIndexBounds);
                     }
                 }
-                SafetyEval { safety: overall, bounds: TripleBounds::default() }
+                let mut bounds = TripleBounds::default();
+                if let Some(ty) = expr.ty
+                    && let NumericCarrier::ExactInt { lo, hi, .. } = classify_numeric_carrier(self.types, ty)
+                    && lo <= hi
+                {
+                    let fact = RegionFact::from_interval(IntInterval { lo, hi });
+                    bounds = TripleBounds { dense: fact, admitted: fact, reached: fact };
+                }
+                SafetyEval { safety: overall, bounds }
             }
             _ => {
                 let idx_ev = self.eval_expr(idx, scope, axis_bounds, axis_reached, call_depth);
