@@ -69,6 +69,7 @@ pub mod reduce_tail;
 pub mod routed_contraction;
 pub mod scan;
 pub mod shaped_compare;
+pub mod space_opt_prep;
 pub mod tensor_topk_recipe;
 
 #[cfg(test)]
@@ -88,6 +89,8 @@ mod runtime_empty_rope_test;
 mod scatter_add_test;
 #[cfg(test)]
 mod shaped_compare_test;
+#[cfg(test)]
+mod space_opt_prep_test;
 
 #[cfg(test)]
 mod device_program_lane_suite_test;
