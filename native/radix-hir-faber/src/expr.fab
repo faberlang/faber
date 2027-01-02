@@ -1,0 +1,1493 @@
++++ toml
+locale = "en"
+
++++ faber
+# Precedence-aware expression, call, conversion, and glyph-sugar emission for F3 (#5040).
+# Mirrors `crates/radix-hir-faber/src/expr/{mod,calls}.rs` against native E1/E2/C5 packages.
+# Fails explicitly via `PrinterError` on missing children, unknown IDs, or HIR error nodes.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:lookup" let locale_lookup
+import from "./writer" let w
+import from "./state" let st
+import from "./literal" let lit_mod
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./types" let types_mod
+import from "./ops" let ops_mod
+
+const u8 BYTE_ZERO = 48
+const u8 BYTE_NINE = 57
+const u64 U64_MAX_VAL = 18446744073709551615
+
+# --- Strict integer exponent parsing for #5217 superscript powers ---
+
+@ public
+fn parse_strict_u64(string text) → u64 ∪ none {
+    let list<b8> raw ↤ text
+    let signed total ← raw.length()
+
+    if total ≡ 0 then return null
+
+    mut u64 acc ← 0
+
+    for from raw let b {
+        let u8 ch ↤ b
+
+        if ch ≺ BYTE_ZERO or ch ≻ BYTE_NINE then return null
+
+        let u64 digit ↤ ch - BYTE_ZERO ⊥ 99
+        let u64 limit ← (U64_MAX_VAL - digit) / 10
+
+        if acc ≻ limit then return null
+
+        acc ← acc * 10 + digit
+    }
+
+    return acc
+}
+
+class SuperscriptExp {
+    let bool negative
+    let u64 value
+}
+
+fn superscript_digit_glyph(u8 ch) → string {
+    switch ch {
+        case 48 then return "⁰"
+        case 49 then return "¹"
+        case 50 then return "²"
+        case 51 then return "³"
+        case 52 then return "⁴"
+        case 53 then return "⁵"
+        case 54 then return "⁶"
+        case 55 then return "⁷"
+        case 56 then return "⁸"
+        case 57 then return "⁹"
+        default then return ""
+    }
+}
+
+@ public
+fn write_superscript_exponent(bool negative, u64 value, mut w.CodeWriter out) → void {
+    if negative {
+        out.write("⁻")
+    }
+
+    let list<b8> digits ↤ "§"(value)
+
+    for from digits let b {
+        out.write(superscript_digit_glyph(b ↦ u8))
+    }
+}
+
+fn superscript_magnitude(st.PrinterContext ctx, hir.HirExprId expr_id) → u64 ∪ none ⇥ st.PrinterError {
+    let hir.HirExpression node ← ctx.lookup_expr(expr_id)
+
+    match node.kind {
+        case hir.HirExpressionKind.Literal let lit {
+            match lit {
+                case hir.HirLiteral.Int let value then return value
+                case hir.HirLiteral.FloatText let ?, text then return parse_strict_u64(ctx.resolve_symbol(text))
+                default then return null
+            }
+        }
+        default then return null
+    }
+}
+
+# Matches ONLY `__faber_glyph_power:direct` (#5217), ignoring `EXPR_FLAG_GLYPH`
+# and `FormatStyle`, so explicit `.power(n)` and user `__faber_glyph_power` methods
+# always remain ordinary method calls.
+fn superscript_power_exponent(st.PrinterContext ctx, symbol.SymbolId method, list<ids.TypeId> type_args, list<hir.HirCallArg> args) → SuperscriptExp ∪ none ⇥ st.PrinterError {
+    if type_args.length() ≻ 0 or args.length() ≢ 1 then return null
+
+    if ctx.resolve_symbol(method) ≢ ops_mod.GLYPH_POWER_DIRECT then return null
+
+    let hir.HirCallArg arg ← args[0]
+
+    if arg.name ⊭ none or arg.spread or arg.marker ⊭ none then return null
+
+    let hir.HirExpression arg_expr ← ctx.lookup_expr(arg.expr)
+
+    match arg_expr.kind {
+        case hir.HirExpressionKind.Unary let op, inner {
+            match op {
+                case Neg {
+                    let u64 ∪ none mag ← superscript_magnitude(ctx, inner)
+
+                    if mag ⊨ none then return null
+
+                    return SuperscriptExp { negative ← true, value ← mag }
+                }
+                default then return null
+            }
+        }
+        default then pass
+    }
+
+    let u64 ∪ none mag ← superscript_magnitude(ctx, arg.expr)
+
+    if mag ⊨ none then return null
+
+    return SuperscriptExp { negative ← false, value ← mag }
+}
+
+@ public
+fn is_superscript_power_call(st.PrinterContext ctx, hir.HirExpression expr) → bool ⇥ st.PrinterError {
+    match expr.kind {
+        case hir.HirExpressionKind.MethodCall let ?, method, type_args, args, ? {
+            let SuperscriptExp ∪ none exp ← superscript_power_exponent(ctx, method, type_args, args)
+            return exp ⊭ none
+        }
+        default then return false
+    }
+}
+
+# --- Shared argument, marker, and type-argument helpers ---
+
+@ public
+fn write_arg_marker(hir.HirArgMarker marker, st.LocaleSurface surface, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ops_mod.arg_marker_spelling(marker, surface))
+    out.write(" ")
+}
+
+@ public
+fn write_call_type_args(st.PrinterContext ctx, names_mod.NameTable names, list<ids.TypeId> type_args, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if type_args.length() ≡ 0 then return
+
+    out.write("<")
+
+    for from type_args at [i] let ty {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        out.write(types_mod.type_to_faber(ctx, names, ty))
+    }
+
+    out.write(">")
+}
+
+@ public
+fn write_call_args(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<hir.HirCallArg> args, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from args at [i] let arg {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        if arg.marker ⊭ none {
+            write_arg_marker(arg.marker, ctx.surface, mut out)
+        }
+
+        if arg.spread {
+            out.write(ctx.surface.keyword("sparge"))
+            out.write(" ")
+        }
+
+        write_expr(ctx, names, hooks, arg.expr, mut out)
+    }
+}
+
+# --- Conversion / ascription helpers ---
+
+fn type_site_for_expr(ids.HirId owner, pres.HirTypeSlot slot) → pres.HirTypeSite {
+    return pres.HirTypeSite { owner ← variant Hir { id ← owner }, slot ← slot }
+}
+
+fn write_conversion_policy_word(st.PrinterContext ctx, symbol.SymbolId sym, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string raw ← ctx.resolve_symbol(sym)
+
+    do {
+        out.write(names_mod.policy_word_spelling(ctx.surface, raw))
+    }
+    catch err {
+        out.write(raw)
+    }
+}
+
+fn write_conversion_tail(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<symbol.SymbolId> params, hir.HirExprId ∪ none recovery, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if params.length() ≻ 0 {
+        out.write(" ")
+        out.write(ctx.surface.keyword("via"))
+
+        for from params let sym {
+            out.write(" ")
+            write_conversion_policy_word(ctx, sym, mut out)
+        }
+    }
+
+    if recovery ⊭ none {
+        out.write(" ⊥ ")
+        write_expr_prec(ctx, names, hooks, recovery, ops_mod.PREC_MUL, mut out)
+    }
+}
+
+fn peel_ref_type_key(st.PrinterContext ctx, ids.TypeId ty) → string ⇥ st.PrinterError {
+    mut ids.TypeId cur ← ty
+
+    for exclusive 8 {
+        let table.TypeForm form ← ctx.lookup_type(cur)
+        let string key ← table.structural_key(form)
+
+        if key.starts_with("REF:") {
+            let list<string> parts ← key.split(":")
+
+            if parts.length() ≽ 3 {
+                let u32 inner_idx ↤ parts[2] ⊥ cur.index
+                cur ← ids.type_id_new(cur.unit, inner_idx)
+                continue
+            }
+        }
+
+        return key
+    }
+
+    return table.structural_key(ctx.lookup_type(cur))
+}
+
+fn can_collapse_conversion_assign(st.PrinterContext ctx, hir.HirExpression assign_expr, hir.HirExprId target_id, hir.HirExprId source_id) → bool ⇥ st.PrinterError {
+    if st.format_style_is_preserve(ctx.format_style) then return false
+
+    if ctx.is_lane_protected(assign_expr.hir_id) then return false
+
+    let hir.HirExpression target_expr ← ctx.lookup_expr(target_id)
+    let hir.HirExpression source_expr ← ctx.lookup_expr(source_id)
+    let ids.TypeId ∪ none target_ty ← target_expr.ty
+
+    if target_ty ⊨ none then return false
+
+    match source_expr.kind {
+        case hir.HirExpressionKind.Conversion let ?, conv_ty, ?, ? {
+            if ctx.has_expr_flag(source_expr.hir_id, st.EXPR_FLAG_INFERRED_CONSTRUCTOR) then return false
+
+            let string target_key ← peel_ref_type_key(ctx, target_ty)
+            let string conv_key ← table.structural_key(ctx.lookup_type(conv_ty))
+            return target_key ≡ conv_key
+        }
+        default then return false
+    }
+}
+
+# --- Template, literal, path, and variant emitters ---
+
+fn write_path_expr(st.PrinterContext ctx, names_mod.NameTable names, ids.DefId def_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    names_mod.check_def_unit(ctx.module_ref.unit, def_id)
+
+    if ctx.module_defs.is_self(def_id) {
+        out.write(ctx.surface.keyword("ego"))
+        return
+    }
+
+    let bool is_var ← ctx.module_defs.is_variant(def_id) or ctx.presentation.authored_variant_spelling(def_id) ⊭ none or names.qualified_local_variants.get(def_id.raw) ⊭ none
+
+    if is_var {
+        out.write(names_mod.resolve_variant_spelling(ctx, names, def_id, false))
+        return
+    }
+
+    out.write(names_mod.name_for_def_imported(ctx, names, def_id))
+}
+
+fn write_literal_expr(st.PrinterContext ctx, hir.HirExpression expr, hir.HirLiteral lit, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match lit {
+        case hir.HirLiteral.Int let value {
+            let symbol.SymbolId ∪ none witnessed ← ctx.presentation.int_literal_text(expr.hir_id)
+
+            if witnessed ⊭ none {
+                let string spelling ← ctx.resolve_symbol(witnessed)
+                let u64 ∪ none parsed ← lit_mod.parse_authored_u64(spelling)
+
+                if parsed ⊭ none and parsed ≡ value {
+                    out.write(spelling)
+                    return
+                }
+            }
+
+            out.write("§"(value))
+        }
+        default then lit_mod.write_literal(lit, ctx, mut out)
+    }
+}
+
+fn write_template_args(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<hir.HirCallArg> args, list<symbol.SymbolId> hole_labels, list<u32> hole_slots, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write("(")
+
+    for from args at [i] let arg {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        let u32 slot_u32 ↤ i ⊥ 0
+        let string ∪ none label ← find_hole_label(ctx, slot_u32, hole_labels, hole_slots)
+
+        if label ⊭ none {
+            out.write(label)
+            out.write(": ")
+        }
+
+        write_expr(ctx, names, hooks, arg.expr, mut out)
+    }
+
+    out.write(")")
+}
+
+fn find_hole_label(st.PrinterContext ctx, u32 slot, list<symbol.SymbolId> labels, list<u32> slots) → string ∪ none ⇥ st.PrinterError {
+    let signed n ← labels.length() ⊓ slots.length()
+
+    for exclusive n let i {
+        if slots[i] ≡ slot then return ctx.resolve_symbol(labels[i])
+    }
+
+    return null
+}
+
+fn try_write_template_call(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.HirId expr_id, list<hir.HirCallArg> args, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let pres.HirExprPayload ∪ none payload ← ctx.presentation.expr_payload(expr_id)
+
+    if payload ⊨ none then return false
+
+    match payload {
+        case TemplateHoles let ?, template_sym, hole_labels, hole_slots {
+            let string raw_template ← ctx.resolve_symbol(template_sym)
+            lit_mod.write_text_literal(raw_template, ctx.format_style, mut out)
+            write_template_args(ctx, names, hooks, args, hole_labels, hole_slots, mut out)
+            return true
+        }
+        default then return false
+    }
+}
+
+fn write_variant_construction(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.DefId variant_def, list<ids.TypeId> type_args, list<hir.HirCallArg> fields, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string spelling ← names_mod.resolve_variant_spelling(ctx, names, variant_def, false)
+    let bool has_unnamed ← fields.any(fn (hir.HirCallArg f) ∴ f.name ⊨ none)
+
+    if has_unnamed {
+        out.write(spelling)
+        write_call_type_args(ctx, names, type_args, mut out)
+        out.write("(")
+        write_call_args(ctx, names, hooks, fields, mut out)
+        out.write(")")
+        return
+    }
+
+    out.write(ctx.surface.keyword("finge"))
+    out.write(" ")
+    out.write(spelling)
+
+    if fields.length() ≡ 0 then return
+
+    out.write(" { ")
+
+    for from fields at [i] let field {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        let symbol.SymbolId ∪ none field_name ← field.name
+
+        if field_name ⊨ none then throw variant MissingSymbol { message ← "variant construction field missing name", symbol_index ← 0 }
+
+        out.write(ctx.resolve_symbol(field_name))
+        out.write(" ← ")
+        write_expr(ctx, names, hooks, field.expr, mut out)
+    }
+
+    out.write(" }")
+}
+
+fn write_call_expr(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.HirId expr_id, hir.HirExprId callee_id, list<ids.TypeId> type_args, list<hir.HirCallArg> args, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if try_write_template_call(ctx, names, hooks, expr_id, args, mut out) then return
+
+    let hir.HirExpression callee ← ctx.lookup_expr(callee_id)
+
+    match callee.kind {
+        case hir.HirExpressionKind.Path let def_id {
+            if ctx.module_defs.is_variant(def_id) {
+                write_variant_construction(ctx, names, hooks, def_id, type_args, args, mut out)
+                return
+            }
+        }
+        default then pass
+    }
+
+    write_expr_prec(ctx, names, hooks, callee_id, ops_mod.PREC_POSTFIX_INNER, mut out)
+    write_call_type_args(ctx, names, type_args, mut out)
+    out.write("(")
+    write_call_args(ctx, names, hooks, args, mut out)
+    out.write(")")
+}
+
+# --- Glyph-sugar and standard method calls ---
+
+fn write_superscript_call(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExprId receiver_id, SuperscriptExp exp, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression receiver ← ctx.lookup_expr(receiver_id)
+
+    # Parenthesize chained superscript powers (`(x²)³`) so adjacent superscript
+    # glyphs never merge into one multi-digit exponent (`x²³`).
+    if is_superscript_power_call(ctx, receiver) {
+        out.write("(")
+        write_expr(ctx, names, hooks, receiver_id, mut out)
+        out.write(")")
+    }
+    else {
+        write_expr_prec(ctx, names, hooks, receiver_id, ops_mod.PREC_POSTFIX_INNER, mut out)
+    }
+
+    write_superscript_exponent(exp.negative, exp.value, mut out)
+}
+
+fn try_write_rounding_or_radical(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.HirId expr_id, hir.HirExprId receiver_id, hir.HirExpression receiver, string method_name, bool is_glyph, bool prefer_glyph, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let ops_mod.RoundingDelims ∪ none round_delims ← ops_mod.rounding_delims_for(method_name)
+
+    if round_delims ⊭ none and (is_glyph or (prefer_glyph and ops_mod.is_rounding_glyph_receiver(ctx, receiver))) {
+        out.write(round_delims.open)
+        write_expr(ctx, names, hooks, receiver_id, mut out)
+        out.write(round_delims.close)
+        return true
+    }
+
+    if ctx.has_expr_flag(expr_id, st.EXPR_FLAG_RADICAL_QUARTA) {
+        return try_write_fourth_root(ctx, names, hooks, receiver, mut out)
+    }
+
+    let string ∪ none rad_prefix ← ops_mod.radical_prefix_for(method_name)
+
+    if rad_prefix ⊭ none and (is_glyph or (prefer_glyph and ops_mod.is_radical_glyph_receiver(ctx, receiver, rad_prefix ≡ "√"))) {
+        out.write(rad_prefix)
+        out.write(" ")
+        write_expr_prec(ctx, names, hooks, receiver_id, ops_mod.PREC_UNARY, mut out)
+        return true
+    }
+
+    return false
+}
+
+fn try_write_fourth_root(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExpression receiver, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    match receiver.kind {
+        case hir.HirExpressionKind.MethodCall let inner_recv, ?, inner_targs, inner_args, ? {
+            if inner_targs.length() ≡ 0 and inner_args.length() ≡ 0 {
+                out.write("∜ ")
+                write_expr_prec(ctx, names, hooks, inner_recv, ops_mod.PREC_UNARY, mut out)
+                return true
+            }
+        }
+        default then pass
+    }
+
+    return false
+}
+
+fn path_starts_with_math_prefix_atom(st.PrinterContext ctx, names_mod.NameTable names, ids.DefId def_id) → bool ⇥ st.PrinterError {
+    if ctx.module_defs.is_self(def_id) then return false
+
+    let string spelling ← names_mod.name_for_def_imported(ctx, names, def_id)
+    let list<string> parts ← spelling.split(".")
+    let string head ← when parts.length() ≻ 0 then parts[0] else spelling
+    return locale_lookup.keyword_id_opt(ctx.surface.pack, head) ⊨ none
+}
+
+fn literal_starts_with_math_prefix_atom(hir.HirLiteral lit) → bool {
+    match lit {
+        case hir.HirLiteral.Int let ? then return true
+        case hir.HirLiteral.Float let v then return ¬ v.nan() and ¬ v.infinite() and v ≽ 0.0
+        case hir.HirLiteral.BigInt let digits then return ¬ digits.starts_with("-")
+        default then return false
+    }
+}
+
+fn method_starts_with_math_prefix_atom(st.PrinterContext ctx, names_mod.NameTable names, hir.HirExpression expr, hir.HirExprId recv_id, symbol.SymbolId method, list<ids.TypeId> type_args, list<hir.HirCallArg> args) → bool ⇥ st.PrinterError {
+    let string method_name ← ctx.resolve_symbol(method)
+    let bool is_glyph ← ctx.has_expr_flag(expr.hir_id, st.EXPR_FLAG_GLYPH)
+    let bool prefer_glyph ← ¬ st.format_style_is_preserve(ctx.format_style)
+    let hir.HirExpression recv ← ctx.lookup_expr(recv_id)
+
+    if type_args.length() ≡ 0 and args.length() ≡ 0 {
+        let bool is_round ← ops_mod.rounding_delims_for(method_name) ⊭ none and (is_glyph or (prefer_glyph and ops_mod.is_rounding_glyph_receiver(ctx, recv)))
+
+        if is_round then return true
+
+        if ops_mod.emits_radical_glyph(ctx, expr.hir_id, recv_id, method, type_args, args) then return true
+
+        if ops_mod.emits_math_prefix(ctx, expr.hir_id, recv_id, method, type_args, args) then return true
+    }
+
+    if ops_mod.operand_needs_parens(ctx, recv, ops_mod.PREC_POSTFIX_INNER) then return true
+
+    return receiver_starts_with_math_prefix_atom(ctx, names, recv_id)
+}
+
+fn receiver_starts_with_math_prefix_atom(st.PrinterContext ctx, names_mod.NameTable names, hir.HirExprId expr_id) → bool ⇥ st.PrinterError {
+    let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+    match expr.kind {
+        case hir.HirExpressionKind.Path let def_id then return path_starts_with_math_prefix_atom(ctx, names, def_id)
+        case hir.HirExpressionKind.Literal let lit then return literal_starts_with_math_prefix_atom(lit)
+        case hir.HirExpressionKind.Field let base, ? {
+            let hir.HirExpression base_expr ← ctx.lookup_expr(base)
+            return ops_mod.operand_needs_parens(ctx, base_expr, ops_mod.PREC_POSTFIX_INNER) or receiver_starts_with_math_prefix_atom(ctx, names, base)
+        }
+        case hir.HirExpressionKind.Index let base, ? {
+            let hir.HirExpression base_expr ← ctx.lookup_expr(base)
+            return ops_mod.operand_needs_parens(ctx, base_expr, ops_mod.PREC_POSTFIX_INNER) or receiver_starts_with_math_prefix_atom(ctx, names, base)
+        }
+        case hir.HirExpressionKind.Call let callee, ?, ?, ? then return call_starts_with_math_prefix_atom(ctx, names, callee)
+        case hir.HirExpressionKind.MethodCall let recv, method, type_args, args, ? then return method_starts_with_math_prefix_atom(ctx, names, expr, recv, method, type_args, args)
+        default then return false
+    }
+}
+
+fn call_starts_with_math_prefix_atom(st.PrinterContext ctx, names_mod.NameTable names, hir.HirExprId callee_id) → bool ⇥ st.PrinterError {
+    let hir.HirExpression callee ← ctx.lookup_expr(callee_id)
+
+    match callee.kind {
+        case hir.HirExpressionKind.Path let def_id {
+            if ctx.module_defs.is_variant(def_id) then return false
+        }
+        default then pass
+    }
+
+    if ops_mod.operand_needs_parens(ctx, callee, ops_mod.PREC_POSTFIX_INNER) then return true
+
+    return receiver_starts_with_math_prefix_atom(ctx, names, callee_id)
+}
+
+fn is_bare_prefix_operand(st.PrinterContext ctx, hir.HirExprId expr_id) → bool ⇥ st.PrinterError {
+    let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+    match expr.kind {
+        case hir.HirExpressionKind.MethodCall let recv, method, type_args, args, ? {
+            return ops_mod.emits_math_prefix(ctx, expr.hir_id, recv, method, type_args, args) or ops_mod.emits_radical_glyph(ctx, expr.hir_id, recv, method, type_args, args)
+        }
+        default then return false
+    }
+}
+
+fn style_keeps_math_call_parens(st.FormatStyle style) → bool {
+    match style {
+        case st.FormatStyle.Preserve then return true
+        case st.FormatStyle.Common then return true
+        default then return false
+    }
+}
+
+fn try_write_math_prefix_call(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.HirId expr_id, hir.HirExprId receiver_id, string method_name, bool is_glyph, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    if st.format_style_is_canonical(ctx.format_style) or ¬ is_glyph or ¬ ops_mod.is_math_prefix_key(method_name) then return false
+
+    out.write(method_name)
+
+    let bool keep_style ← style_keeps_math_call_parens(ctx.format_style)
+    let hir.HirExpression recv_expr ← ctx.lookup_expr(receiver_id)
+
+    if keep_style and ctx.has_expr_flag(expr_id, st.EXPR_FLAG_PARENTHESIZED_CALL) {
+        out.write("(")
+        write_expr(ctx, names, hooks, receiver_id, mut out)
+        out.write(")")
+        return true
+    }
+
+    let bool starts_atom ← receiver_starts_with_math_prefix_atom(ctx, names, receiver_id)
+
+    if keep_style and starts_atom and ¬ ops_mod.operand_needs_parens(ctx, recv_expr, ops_mod.PREC_MUL) {
+        out.write(" ")
+        write_expr_prec(ctx, names, hooks, receiver_id, ops_mod.PREC_MUL, mut out)
+        return true
+    }
+
+    if is_bare_prefix_operand(ctx, receiver_id) {
+        out.write(" ")
+        write_expr_prec(ctx, names, hooks, receiver_id, ops_mod.PREC_MUL, mut out)
+        return true
+    }
+
+    let bool needs_unary_parens ← ops_mod.operand_needs_parens(ctx, recv_expr, ops_mod.PREC_UNARY)
+
+    if ¬ needs_unary_parens and ¬ starts_atom {
+        out.write("(")
+        write_expr(ctx, names, hooks, receiver_id, mut out)
+        out.write(")")
+        return true
+    }
+
+    if ¬ needs_unary_parens {
+        out.write(" ")
+    }
+
+    write_expr_prec(ctx, names, hooks, receiver_id, ops_mod.PREC_UNARY, mut out)
+    return true
+}
+
+fn try_write_unary_glyph_method(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.HirId expr_id, hir.HirExprId receiver_id, string method_name, list<ids.TypeId> type_args, list<hir.HirCallArg> args, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    if type_args.length() ≻ 0 or args.length() ≻ 0 then return false
+
+    let bool is_glyph ← ctx.has_expr_flag(expr_id, st.EXPR_FLAG_GLYPH)
+    let bool prefer_glyph ← ¬ st.format_style_is_preserve(ctx.format_style)
+    let hir.HirExpression receiver ← ctx.lookup_expr(receiver_id)
+
+    if try_write_rounding_or_radical(ctx, names, hooks, expr_id, receiver_id, receiver, method_name, is_glyph, prefer_glyph, mut out) then return true
+
+    if try_write_math_prefix_call(ctx, names, hooks, expr_id, receiver_id, method_name, is_glyph, mut out) then return true
+
+    if is_glyph and method_name ≡ ops_mod.GLYPH_IMAGINARY_MARKER {
+        write_expr_prec(ctx, names, hooks, receiver_id, ops_mod.PREC_POSTFIX_INNER, mut out)
+        out.write(" ⅈ")
+        return true
+    }
+
+    if ops_mod.is_transpose_method_name(method_name) and (is_glyph or (prefer_glyph and ops_mod.is_transpose_glyph_receiver(ctx, receiver))) {
+        write_expr_prec(ctx, names, hooks, receiver_id, ops_mod.PREC_POSTFIX_INNER, mut out)
+        out.write(" ⊺")
+        return true
+    }
+
+    return false
+}
+
+fn try_write_glyph_method_call(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.HirId expr_id, hir.HirExprId receiver_id, symbol.SymbolId method, list<ids.TypeId> type_args, list<hir.HirCallArg> args, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let SuperscriptExp ∪ none sup ← superscript_power_exponent(ctx, method, type_args, args)
+
+    if sup ⊭ none {
+        write_superscript_call(ctx, names, hooks, receiver_id, sup, mut out)
+        return true
+    }
+
+    if ops_mod.emits_extrema_glyph(ctx, expr_id, receiver_id, method, type_args, args) {
+        let string glyph ← when ctx.resolve_symbol(method) ≡ "maximus" then " ⊔ " else " ⊓ "
+        write_expr_prec(ctx, names, hooks, receiver_id, ops_mod.PREC_CONVERT, mut out)
+        out.write(glyph)
+        write_expr_prec(ctx, names, hooks, args[0].expr, ops_mod.PREC_ADD, mut out)
+        return true
+    }
+
+    if ops_mod.emits_inclusion_glyph(ctx, expr_id, receiver_id, method, type_args, args) {
+        let string ∪ none inc_op ← ops_mod.inclusion_glyph_op(ctx.resolve_symbol(method))
+
+        if inc_op ⊭ none {
+            write_expr_prec(ctx, names, hooks, receiver_id, ops_mod.PREC_CMP, mut out)
+            out.write(inc_op)
+            write_expr_prec(ctx, names, hooks, args[0].expr, ops_mod.PREC_CMP, mut out)
+            return true
+        }
+    }
+
+    return try_write_unary_glyph_method(ctx, names, hooks, expr_id, receiver_id, ctx.resolve_symbol(method), type_args, args, mut out)
+}
+
+fn write_method_call_expr(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.HirId expr_id, hir.HirExprId receiver_id, symbol.SymbolId method, list<ids.TypeId> type_args, list<hir.HirCallArg> args, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if try_write_glyph_method_call(ctx, names, hooks, expr_id, receiver_id, method, type_args, args, mut out) then return
+
+    let string raw_name ← ctx.resolve_symbol(method)
+    let string method_name ← ops_mod.strip_prefix_exact(raw_name, ops_mod.GLYPH_ROUND_PREFIX)
+    write_expr_prec(ctx, names, hooks, receiver_id, ops_mod.PREC_POSTFIX_INNER, mut out)
+    out.write(".")
+    out.write(method_name)
+    write_call_type_args(ctx, names, type_args, mut out)
+    out.write("(")
+    write_call_args(ctx, names, hooks, args, mut out)
+    out.write(")")
+}
+
+# --- Field, index, list/tuple, assignment, and control-expression helpers ---
+
+fn write_index_expr(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.HirId expr_id, hir.HirExprId target_id, hir.HirExprId index_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_expr_prec(ctx, names, hooks, target_id, ops_mod.PREC_POSTFIX_INNER, mut out)
+
+    let symbol.SymbolId ∪ none label ← ctx.presentation.tuple_label(expr_id)
+
+    if label ⊭ none {
+        out.write(".")
+        out.write(ctx.resolve_symbol(label))
+        return
+    }
+
+    let hir.HirExpression target_expr ← ctx.lookup_expr(target_id)
+    let hir.HirExpression index_expr ← ctx.lookup_expr(index_id)
+
+    match index_expr.kind {
+        case hir.HirExpressionKind.Tuple let elements {
+            if ops_mod.is_tuple_keyed_map(ctx, target_expr) {
+                out.write("[[")
+                write_expr_list(ctx, names, hooks, elements, mut out)
+                out.write("]]")
+                return
+            }
+        }
+        default then pass
+    }
+
+    out.write("[")
+    write_expr(ctx, names, hooks, index_id, mut out)
+    out.write("]")
+}
+
+fn write_expr_list(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<hir.HirExprId> elems, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from elems at [i] let elem_id {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        write_expr(ctx, names, hooks, elem_id, mut out)
+    }
+}
+
+# Mirrors Rust `expr_absorbs_trailing_uptack`: true when a trailing `⊥` recovery
+# with no `via` params would attach to `expr_id` instead of an enclosing `↤`.
+fn expr_absorbs_trailing_uptack(st.PrinterContext ctx, hir.HirExprId expr_id) → bool ⇥ st.PrinterError {
+    let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+    match expr.kind {
+        case hir.HirExpressionKind.Call let ?, ?, ?, ? then return true
+        case hir.HirExpressionKind.MethodCall let ?, ?, ?, ?, ? then return true
+        case hir.HirExpressionKind.Conversion let ?, ?, ?, recovery {
+            if recovery ⊨ none then return true
+
+            return expr_absorbs_trailing_uptack(ctx, recovery)
+        }
+        case hir.HirExpressionKind.Binary let ?, ?, right then return expr_absorbs_trailing_uptack(ctx, right)
+        case hir.HirExpressionKind.Assign let ?, source then return expr_absorbs_trailing_uptack(ctx, source)
+        case hir.HirExpressionKind.Unary let ?, operand then return expr_absorbs_trailing_uptack(ctx, operand)
+        case hir.HirExpressionKind.Await let inner then return expr_absorbs_trailing_uptack(ctx, inner)
+        case hir.HirExpressionKind.Yield let inner then return expr_absorbs_trailing_uptack(ctx, inner)
+        case hir.HirExpressionKind.ReturnAwait let inner then return expr_absorbs_trailing_uptack(ctx, inner)
+        case hir.HirExpressionKind.If let ?, ?, else_block {
+            if else_block ⊨ none then return false
+
+            let hir.HirBlock blk ← ctx.lookup_block(else_block)
+            let hir.HirExprId ∪ none tail ← blk.tail_expr
+
+            if blk.stmts.length() ≡ 0 and tail ⊭ none then return expr_absorbs_trailing_uptack(ctx, tail)
+
+            return false
+        }
+        default then return false
+    }
+}
+
+fn write_assign_expr(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExpression expr, hir.HirExprId target_id, hir.HirExprId source_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if can_collapse_conversion_assign(ctx, expr, target_id, source_id) {
+        let hir.HirExpression conv_expr ← ctx.lookup_expr(source_id)
+
+        match conv_expr.kind {
+            case hir.HirExpressionKind.Conversion let inner_src, ?, params, recovery {
+                write_expr_prec(ctx, names, hooks, target_id, ops_mod.PREC_ASSIGN, mut out)
+                out.write(" ↤ ")
+
+                let bool wrap_source ← recovery ⊭ none and params.length() ≡ 0 and expr_absorbs_trailing_uptack(ctx, inner_src)
+
+                if wrap_source {
+                    out.write("(")
+                    write_expr_prec(ctx, names, hooks, inner_src, ops_mod.PREC_ASSIGN, mut out)
+                    out.write(")")
+                }
+                else {
+                    write_expr_prec(ctx, names, hooks, inner_src, ops_mod.PREC_ASSIGN, mut out)
+                }
+
+                write_conversion_tail(ctx, names, hooks, params, recovery, mut out)
+                return
+            }
+            default then pass
+        }
+    }
+
+    write_expr_prec(ctx, names, hooks, target_id, ops_mod.PREC_ASSIGN, mut out)
+    out.write(" ← ")
+    write_expr_prec(ctx, names, hooks, source_id, ops_mod.PREC_ASSIGN, mut out)
+}
+
+fn write_binary_expr(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.HirId expr_id, hir.HirBinOp op, hir.HirExprId left_id, hir.HirExprId right_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let u8 prec ← ops_mod.binop_precedence(op)
+    let u8 left_prec ← when ops_mod.binop_left_associative(op) then prec - 1 else prec
+
+    # Strictly preserve written LHS-then-RHS order (#5259 membership evaluation order).
+    write_expr_prec(ctx, names, hooks, left_id, left_prec, mut out)
+    out.write(" ")
+    out.write(ops_mod.binop_to_faber(op, ctx.surface))
+
+    if op ≡ hir.HirBinOp.Coalesce and ctx.has_expr_flag(expr_id, st.EXPR_FLAG_COALESCE_EACH) {
+        out.write(" ")
+        out.write(ctx.surface.keyword("singula"))
+    }
+
+    out.write(" ")
+    write_expr_prec(ctx, names, hooks, right_id, prec, mut out)
+}
+
+fn write_if_expr(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExprId cond_id, hir.HirBlockId then_block, hir.HirBlockId ∪ none else_block, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("si"))
+    out.write(" ")
+    write_expr(ctx, names, hooks, cond_id, mut out)
+    mod.emit_block_node(ctx, hooks, then_block, mut out)
+
+    if else_block ⊭ none {
+        out.strip_final_newline()
+        out.write(" ")
+        out.write(ctx.surface.keyword("secus"))
+        mod.emit_block_node(ctx, hooks, else_block, mut out)
+    }
+
+    out.strip_final_newline()
+}
+
+# --- Main expression dispatcher ---
+
+fn write_expr_core_kind(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExpression expr, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match expr.kind {
+        case hir.HirExpressionKind.Path let def_id then write_path_expr(ctx, names, def_id, mut out)
+        case hir.HirExpressionKind.Literal let lit then write_literal_expr(ctx, expr, lit, mut out)
+        case hir.HirExpressionKind.Empty then out.write(ctx.surface.keyword("vacua"))
+        case hir.HirExpressionKind.Binary let op, left, right then write_binary_expr(ctx, names, hooks, expr.hir_id, op, left, right, mut out)
+        case hir.HirExpressionKind.Unary let op, operand {
+            out.write(ops_mod.unop_to_faber(op, ctx.surface))
+            write_expr_prec(ctx, names, hooks, operand, ops_mod.PREC_UNARY, mut out)
+        }
+        case hir.HirExpressionKind.Call let callee, type_args, args, ? then write_call_expr(ctx, names, hooks, expr.hir_id, callee, type_args, args, mut out)
+        case hir.HirExpressionKind.MethodCall let receiver, method, type_args, args, ? then write_method_call_expr(ctx, names, hooks, expr.hir_id, receiver, method, type_args, args, mut out)
+        case hir.HirExpressionKind.Field let target, name {
+            write_expr_prec(ctx, names, hooks, target, ops_mod.PREC_POSTFIX_INNER, mut out)
+            out.write(".")
+            out.write(ctx.resolve_symbol(name))
+        }
+        case hir.HirExpressionKind.Index let target, index then write_index_expr(ctx, names, hooks, expr.hir_id, target, index, mut out)
+        default then write_expr_compound_kind(ctx, names, hooks, expr, mut out)
+    }
+}
+
+fn write_expr_compound_kind(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExpression expr, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match expr.kind {
+        case hir.HirExpressionKind.BlockExpr let block {
+            mod.emit_block_node(ctx, hooks, block, mut out)
+            out.strip_final_newline()
+        }
+        case hir.HirExpressionKind.If let cond, then_block, else_block then write_if_expr(ctx, names, hooks, cond, then_block, else_block, mut out)
+        case hir.HirExpressionKind.Assign let target, source then write_assign_expr(ctx, names, hooks, expr, target, source, mut out)
+        case hir.HirExpressionKind.Conversion let source, target, params, recovery {
+            write_expr_prec(ctx, names, hooks, source, ops_mod.PREC_ADD, mut out)
+            out.write(" ↦ ")
+            let pres.HirTypeSite site ← type_site_for_expr(expr.hir_id, pres.HirTypeSlot.ConversionTarget)
+            out.write(types_mod.type_to_faber_at(ctx, names, site, target))
+            write_conversion_tail(ctx, names, hooks, params, recovery, mut out)
+        }
+        case hir.HirExpressionKind.Ascribe let source, target {
+            write_expr_prec(ctx, names, hooks, source, ops_mod.PREC_POSTFIX_INNER, mut out)
+            out.write(" ∷ ")
+            let pres.HirTypeSite site ← type_site_for_expr(expr.hir_id, pres.HirTypeSlot.AscriptionTarget)
+            out.write(types_mod.type_to_faber_at(ctx, names, site, target))
+        }
+        case hir.HirExpressionKind.Array let elements {
+            out.write("[")
+            write_expr_list(ctx, names, hooks, elements, mut out)
+            out.write("]")
+        }
+        case hir.HirExpressionKind.Tuple let elements {
+            out.write("[")
+            write_expr_list(ctx, names, hooks, elements, mut out)
+            out.write("]")
+        }
+        case hir.HirExpressionKind.Error then throw variant HirErrorNode { message ← "HIR contains an error expression node (hir_id=§)"(expr.hir_id.raw), hir_id ← expr.hir_id.raw }
+        default then write_expr_effect_kind(ctx, names, hooks, expr, mut out)
+    }
+}
+
+fn write_expr_effect_kind(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExpression expr, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match expr.kind {
+        case hir.HirExpressionKind.ReturnAwait let inner {
+            out.write(ctx.surface.keyword("redde"))
+            out.write(" ")
+            out.write(ctx.surface.keyword("exspecta"))
+            out.write(" ")
+            write_expr_prec(ctx, names, hooks, inner, ops_mod.PREC_POSTFIX_INNER, mut out)
+        }
+        case hir.HirExpressionKind.Await let inner {
+            out.write(ctx.surface.keyword("exspecta"))
+            out.write(" ")
+            write_expr_prec(ctx, names, hooks, inner, ops_mod.PREC_POSTFIX_INNER, mut out)
+        }
+        case hir.HirExpressionKind.Yield let inner {
+            out.write(ctx.surface.keyword("cede"))
+            out.write(" ")
+            write_expr(ctx, names, hooks, inner, mut out)
+        }
+        case hir.HirExpressionKind.Throw let value {
+            out.write(ctx.surface.keyword("iace"))
+            out.write(" ")
+            write_expr(ctx, names, hooks, value, mut out)
+        }
+        case hir.HirExpressionKind.Panic let message {
+            out.write(ctx.surface.keyword("mori"))
+            out.write(" ")
+            write_expr(ctx, names, hooks, message, mut out)
+        }
+        case hir.HirExpressionKind.Assert let cond, message {
+            out.write(ctx.surface.keyword("adfirma"))
+            out.write(" ")
+            write_expr(ctx, names, hooks, cond, mut out)
+
+            if message ⊭ none {
+                out.write(", ")
+                write_expr(ctx, names, hooks, message, mut out)
+            }
+        }
+        default then throw variant UnknownNodeKind { message ← "unhandled expression kind (hir_id=§)"(expr.hir_id.raw), family ← "expression", detail ← "unhandled", node_id ← expr.hir_id.raw }
+    }
+}
+
+fn has_ascription_site(st.PrinterContext ctx, ids.HirId expr_id) → bool {
+    let pres.HirTypeSite site ← type_site_for_expr(expr_id, pres.HirTypeSlot.AscriptionTarget)
+    return ctx.presentation.authored_type_form(site) ⊭ none
+}
+
+fn try_write_inferred_prefix(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExpression expr, u8 parent_prec, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    if ¬ ctx.has_expr_flag(expr.hir_id, st.EXPR_FLAG_INFERRED_CONSTRUCTOR) then return false
+
+    match expr.kind {
+        case hir.HirExpressionKind.Empty {
+            out.write("_ {}")
+            return true
+        }
+        case hir.HirExpressionKind.Array let ? {
+            if has_ascription_site(ctx, expr.hir_id) {
+                out.write("_ ")
+            }
+
+            return false
+        }
+        case hir.HirExpressionKind.Tuple let ? {
+            if has_ascription_site(ctx, expr.hir_id) {
+                out.write("_ ")
+            }
+
+            return false
+        }
+        case hir.HirExpressionKind.Conversion let source, ?, ?, ? {
+            if has_ascription_site(ctx, expr.hir_id) {
+                out.write("_ ")
+            }
+
+            write_expr_prec(ctx, names, hooks, source, parent_prec, mut out)
+            return true
+        }
+        default then return false
+    }
+}
+
+# --- Public API for F4-F7 (#5041-#5044) ---
+
+@ public
+fn write_expr_prec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExprId expr_id, u8 parent_prec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+    if try_write_inferred_prefix(ctx, names, hooks, expr, parent_prec, mut out) then return
+
+    if ctx.has_expr_flag(expr.hir_id, st.EXPR_FLAG_EMPTY_DENSE) {
+        out.write(ctx.surface.keyword("vacua"))
+        return
+    }
+
+    let u8 expr_prec ← ops_mod.expr_precedence(ctx, expr)
+    let bool needs_parens ← expr_prec ≼ parent_prec and parent_prec ≢ ops_mod.PREC_ROOT
+
+    if needs_parens {
+        out.write("(")
+    }
+
+    write_expr_core_kind(ctx, names, hooks, expr, mut out)
+
+    if needs_parens {
+        out.write(")")
+    }
+}
+
+@ public
+fn write_expr(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_expr_prec(ctx, names, hooks, expr_id, ops_mod.PREC_ROOT, mut out)
+}
+
+@ public
+fn emit_expr_with_collected_names(st.PrinterContext ctx, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    write_expr(ctx, names, mod.default_hooks(), expr_id, mut out)
+}
+
+@ public
+fn make_emit_expr_hook() → mod.EmitExprHook {
+    return emit_expr_with_collected_names
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./figura" let fig
+import from "./ops" let ops_mod
+
+fn load_surface(string locale_id) → st.LocaleSurface {
+    do {
+        return st.locale_surface_from_pack(pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id))))
+    }
+    catch err {
+        panic "failed to load locale pack '§': §"(locale_id, err)
+    }
+}
+
+fn make_ctx(hir.HirModule m, string locale_id, st.FormatStyle style) → st.PrinterContext {
+    let st.LocaleSurface surface ← load_surface(locale_id)
+    let st.PresentationIndex pidx ← st.presentation_index_from(m.presentation, m.interner)
+    let st.ModuleDefIndex midx ← st.module_def_index_from(m, st.imported_spellings_empty())
+    return st.printer_context_new(m, surface, style, null, st.imported_spellings_empty(), st.normalizer_set_empty(), pidx, midx, st.render_state_new())
+}
+
+fn render_ok(hir.HirModule m, hir.HirExprId expr_id, string locale_id, st.FormatStyle style) → string {
+    let st.PrinterContext ctx ← make_ctx(m, locale_id, style)
+    mut w.CodeWriter out ← w.new_writer()
+
+    do {
+        let names_mod.NameTable names ← names_mod.collect_names_with_imported(m, st.imported_spellings_empty())
+        write_expr(ctx, names, mod.default_hooks(), expr_id, mut out)
+    }
+    catch err {
+        panic "unexpected expr render error: §"(err)
+    }
+
+    return out.finish()
+}
+
+fn add_named_var(mut hir.HirModule m, string var_name, ids.TypeId ty, mut names_mod.NameTable names) → hir.HirExprId {
+    let span_mod.Span s0 ← span_mod.span_default()
+    let ids.DefId d ← hir.module_alloc_user_def(mut m)
+    let symbol.SymbolId sym ← hir.module_intern(m, var_name)
+    names.defs[d.raw] ← sym
+    return hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← d }, ty, s0) ⊥ hir.HirExprId { unit ← m.unit, index ← 0 }
+}
+
+fn add_bin(mut hir.HirModule m, hir.HirBinOp op, hir.HirExprId left, hir.HirExprId right) → hir.HirExprId {
+    let span_mod.Span s0 ← span_mod.span_default()
+    return hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← op, left ← left, right ← right }, null, s0) ⊥ hir.HirExprId { unit ← m.unit, index ← 0 }
+}
+
+fn render_with_names(hir.HirModule m, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExprId expr_id, string locale_id, st.FormatStyle style) → string {
+    let st.PrinterContext ctx ← make_ctx(m, locale_id, style)
+    mut w.CodeWriter out ← w.new_writer()
+
+    do {
+        write_expr(ctx, names, hooks, expr_id, mut out)
+    }
+    catch err {
+        panic "unexpected expr render error: §"(err)
+    }
+
+    return out.finish()
+}
+
+fn plain_arg(hir.HirExprId expr_id) → hir.HirCallArg {
+    return hir.HirCallArg { name ← null, spread ← false, marker ← null, expr ← expr_id, span ← span_mod.span_default() }
+}
+
+describe "precedence-aware operators and operand order" {
+    test "nested non-associative and left-associative grouping produces byte differences" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let hir.HirExprId a ← add_named_var(mut m, "a", i64_ty, mut names)
+        let hir.HirExprId b ← add_named_var(mut m, "b", i64_ty, mut names)
+        let hir.HirExprId c ← add_named_var(mut m, "c", i64_ty, mut names)
+
+        let hir.HirExprId ab_sub ← add_bin(mut m, hir.HirBinOp.Sub, a, b)
+        let hir.HirExprId bc_sub ← add_bin(mut m, hir.HirBinOp.Sub, b, c)
+        let hir.HirExprId sub_left ← add_bin(mut m, hir.HirBinOp.Sub, ab_sub, c)
+        let hir.HirExprId sub_right ← add_bin(mut m, hir.HirBinOp.Sub, a, bc_sub)
+        let string s_left ← render_with_names(m, names, mod.default_hooks(), sub_left, "en", st.FormatStyle.Canonical)
+        let string s_right ← render_with_names(m, names, mod.default_hooks(), sub_right, "en", st.FormatStyle.Canonical)
+        assert s_left ≡ "a - b - c"
+        assert s_right ≡ "a - (b - c)"
+        assert s_left ≢ s_right
+
+        let hir.HirExprId ab_add ← add_bin(mut m, hir.HirBinOp.Add, a, b)
+        let hir.HirExprId bc_mul ← add_bin(mut m, hir.HirBinOp.Mul, b, c)
+        let hir.HirExprId mul_after_add ← add_bin(mut m, hir.HirBinOp.Mul, ab_add, c)
+        let hir.HirExprId add_then_mul ← add_bin(mut m, hir.HirBinOp.Add, a, bc_mul)
+        assert render_with_names(m, names, mod.default_hooks(), mul_after_add, "en", st.FormatStyle.Canonical) ≡ "(a + b) * c"
+        assert render_with_names(m, names, mod.default_hooks(), add_then_mul, "en", st.FormatStyle.Canonical) ≡ "a + b * c"
+
+        let hir.HirExprId ab_lt ← add_bin(mut m, hir.HirBinOp.Lt, a, b)
+        let hir.HirExprId bc_lt ← add_bin(mut m, hir.HirBinOp.Lt, b, c)
+        let hir.HirExprId cmp_left ← add_bin(mut m, hir.HirBinOp.Lt, ab_lt, c)
+        let hir.HirExprId cmp_right ← add_bin(mut m, hir.HirBinOp.Lt, a, bc_lt)
+        assert render_with_names(m, names, mod.default_hooks(), cmp_left, "en", st.FormatStyle.Canonical) ≡ "(a ≺ b) ≺ c"
+        assert render_with_names(m, names, mod.default_hooks(), cmp_right, "en", st.FormatStyle.Canonical) ≡ "a ≺ (b ≺ c)"
+
+        let hir.HirExprId ab_coal ← add_bin(mut m, hir.HirBinOp.Coalesce, a, b)
+        let hir.HirExprId ab_or ← add_bin(mut m, hir.HirBinOp.Or, a, b)
+        let hir.HirExprId coal_left ← add_bin(mut m, hir.HirBinOp.Coalesce, ab_coal, c)
+        let hir.HirExprId logic_en ← add_bin(mut m, hir.HirBinOp.And, ab_or, c)
+        assert render_with_names(m, names, mod.default_hooks(), coal_left, "en", st.FormatStyle.Canonical) ≡ "(a ⁇ b) ⁇ c"
+        assert render_with_names(m, names, mod.default_hooks(), logic_en, "en", st.FormatStyle.Canonical) ≡ "(a or b) and c"
+        assert render_with_names(m, names, mod.default_hooks(), logic_en, "la", st.FormatStyle.Canonical) ≡ "(a aut b) et c"
+    }
+
+    test "preserves #5259 membership operand order verbatim" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let hir.HirExprId probe ← add_named_var(mut m, "probe", i64_ty, mut names)
+        let hir.HirExprId container ← add_named_var(mut m, "items", i64_ty, mut names)
+
+        let hir.HirExprId fwd_in ← add_bin(mut m, hir.HirBinOp.InRange, probe, container)
+        let hir.HirExprId fwd_nin ← add_bin(mut m, hir.HirBinOp.NotInRange, probe, container)
+        let hir.HirExprId rev_in ← add_bin(mut m, hir.HirBinOp.Contains, container, probe)
+        let hir.HirExprId rev_nin ← add_bin(mut m, hir.HirBinOp.NotContains, container, probe)
+
+        assert render_with_names(m, names, mod.default_hooks(), fwd_in, "en", st.FormatStyle.Canonical) ≡ "probe ∈ items"
+        assert render_with_names(m, names, mod.default_hooks(), fwd_nin, "en", st.FormatStyle.Canonical) ≡ "probe ∉ items"
+        assert render_with_names(m, names, mod.default_hooks(), rev_in, "en", st.FormatStyle.Canonical) ≡ "items ∋ probe"
+        assert render_with_names(m, names, mod.default_hooks(), rev_nin, "en", st.FormatStyle.Canonical) ≡ "items ∌ probe"
+    }
+}
+
+describe "literals, escapes, templates, conversions, and ascriptions" {
+    test "emits escaped strings, guillemets, IntLiteralText witnesses, and TemplateHoles" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId str_ty ← table.table_primitive(m.types, table.String)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let symbol.SymbolId esc_sym ← hir.module_intern(m, «say \"hi\"\nline2»)
+        let hir.HirExprId esc_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.StringLit { value ← esc_sym } }, str_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_ok(m, esc_expr, "en", st.FormatStyle.Preserve) ≡ «"say \"hi\"\nline2"»
+
+        let symbol.SymbolId q_sym ← hir.module_intern(m, «she said \"ok\"»)
+        let hir.HirExprId q_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.StringLit { value ← q_sym } }, str_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_ok(m, q_expr, "en", st.FormatStyle.Preserve) ≡ «"she said \"ok\""»
+        assert render_ok(m, q_expr, "en", st.FormatStyle.Canonical) ≡ ««she said "ok"»»
+
+        let symbol.SymbolId hex_sym ← hir.module_intern(m, "0x2a")
+        let hir.HirExprId int_expr ← hir.module_add_int_literal(mut m, 42, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression int_node ← hir.module_expr(m, int_expr) ⊥ hir.HirExpression { id ← int_expr, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        pres.presentation_push_expr_payload(mut m.presentation, variant IntLiteralText { expr_id ← int_node.hir_id, text ← hex_sym }) ⊥ pass
+        assert render_ok(m, int_expr, "en", st.FormatStyle.Canonical) ≡ "0x2a"
+
+        let hir.HirExprId fmt_callee ← add_named_var(mut m, "fmt", str_ty, mut names)
+        let hir.HirExprId val_x ← add_named_var(mut m, "x", i64_ty, mut names)
+        let hir.HirExprId tmpl_call ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Call { callee ← fmt_callee, type_args ← empty, args ← [plain_arg(val_x)], err_conv ← null }, str_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression tmpl_node ← hir.module_expr(m, tmpl_call) ⊥ hir.HirExpression { id ← tmpl_call, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        let symbol.SymbolId tmpl_sym ← hir.module_intern(m, "n=§{k}")
+        let symbol.SymbolId lbl_k ← hir.module_intern(m, "k")
+        pres.presentation_push_expr_payload(mut m.presentation, variant TemplateHoles { expr_id ← tmpl_node.hir_id, template ← tmpl_sym, hole_labels ← [lbl_k], hole_slots ← [0 ∷ u32] }) ⊥ pass
+        assert render_with_names(m, names, mod.default_hooks(), tmpl_call, "en", st.FormatStyle.Canonical) ≡ «"n=§{k}"(k: x)»
+    }
+
+    test "emits explicit conversions with policy and recovery, ascriptions, and ↤ collapse" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId f64_ty ← table.table_primitive(m.types, table.Float)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let hir.HirExprId x ← add_named_var(mut m, "x", f64_ty, mut names)
+        let hir.HirExprId dest ← add_named_var(mut m, "dest", i64_ty, mut names)
+        let hir.HirExprId zero ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let symbol.SymbolId pol_trunc ← hir.module_intern(m, "trunc")
+
+        let hir.HirExprId conv_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Conversion { source ← x, target ← i64_ty, params ← [pol_trunc], recovery ← zero }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), conv_expr, "en", st.FormatStyle.Canonical) ≡ "x ↦ signed via trunc ⊥ 0"
+        assert render_with_names(m, names, mod.default_hooks(), conv_expr, "la", st.FormatStyle.Canonical) ≡ "x ↦ signatus via trunc ⊥ 0"
+
+        let hir.HirExprId ascr_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Ascribe { source ← x, target ← f64_ty }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), ascr_expr, "en", st.FormatStyle.Canonical) ≡ "x ∷ float"
+
+        let hir.HirExprId assign_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Assign { target ← dest, source ← conv_expr }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), assign_expr, "en", st.FormatStyle.Preserve) ≡ "dest ← x ↦ signed via trunc ⊥ 0"
+        assert render_with_names(m, names, mod.default_hooks(), assign_expr, "en", st.FormatStyle.Canonical) ≡ "dest ↤ x via trunc ⊥ 0"
+    }
+}
+
+describe "calls, markers, chains, indexing, and #5217 superscript powers" {
+    test "emits call modes, spread, nested calls, method chains, tuple labels, and composite map keys" {
+        let ids.UnitId u ← ids.unit_id_new(5)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId tuple_key_ty ← fig.intern_tuple_type(mut m.types, [i64_ty.index, i64_ty.index])
+        let ids.TypeId map_ty ← table.table_intern(mut m.types, variant Map { key ← tuple_key_ty.index, val ← i64_ty.index })
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let hir.HirExprId fn_f ← add_named_var(mut m, "f", i64_ty, mut names)
+        let hir.HirExprId a ← add_named_var(mut m, "a", i64_ty, mut names)
+        let hir.HirExprId b ← add_named_var(mut m, "b", i64_ty, mut names)
+        let hir.HirExprId c ← add_named_var(mut m, "c", i64_ty, mut names)
+        let hir.HirExprId d ← add_named_var(mut m, "d", i64_ty, mut names)
+        let hir.HirExprId xs ← add_named_var(mut m, "xs", i64_ty, mut names)
+        let hir.HirExprId mp ← add_named_var(mut m, "m", map_ty, mut names)
+
+        let list<hir.HirCallArg> mode_args ← [hir.HirCallArg { name ← null, spread ← false, marker ← hir.HirArgMarker.Copy, expr ← a, span ← s0 }, hir.HirCallArg { name ← null, spread ← false, marker ← hir.HirArgMarker.Own, expr ← b, span ← s0 }, hir.HirCallArg { name ← null, spread ← false, marker ← hir.HirArgMarker.Ref, expr ← c, span ← s0 }, hir.HirCallArg { name ← null, spread ← false, marker ← hir.HirArgMarker.Mut, expr ← d, span ← s0 }, hir.HirCallArg { name ← null, spread ← true, marker ← null, expr ← xs, span ← s0 }]
+        let hir.HirExprId call_modes ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Call { callee ← fn_f, type_args ← [i64_ty], args ← mode_args, err_conv ← null }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), call_modes, "en", st.FormatStyle.Canonical) ≡ "f<signed>(copy a, own b, ref c, mut d, spread xs)"
+        assert render_with_names(m, names, mod.default_hooks(), call_modes, "la", st.FormatStyle.Canonical) ≡ "f<signatus>(exemplum a, penes b, de c, varia d, sparge xs)"
+
+        let symbol.SymbolId m_step ← hir.module_intern(m, "step")
+        let symbol.SymbolId m_done ← hir.module_intern(m, "done")
+        let hir.HirExprId step_call ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← a, method ← m_step, type_args ← empty, args ← [plain_arg(call_modes)], err_conv ← null }, i64_ty, s0) ⊥ a
+        let hir.HirExprId chained ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← step_call, method ← m_done, type_args ← empty, args ← empty, err_conv ← null }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), chained, "en", st.FormatStyle.Canonical) ≡ "a.step(f<signed>(copy a, own b, ref c, mut d, spread xs)).done()"
+
+        let hir.HirExprId pair_idx ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Tuple { elements ← [a, b] }, tuple_key_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId map_lookup ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Index { target ← mp, index ← pair_idx }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), map_lookup, "en", st.FormatStyle.Canonical) ≡ "m[[a, b]]"
+
+        let hir.HirExprId zero_idx ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId lbl_lookup ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Index { target ← a, index ← zero_idx }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression lbl_node ← hir.module_expr(m, lbl_lookup) ⊥ hir.HirExpression { id ← lbl_lookup, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        let symbol.SymbolId gw_sym ← hir.module_intern(m, "gw")
+        pres.presentation_push_expr_payload(mut m.presentation, variant TupleLabel { expr_id ← lbl_node.hir_id, label ← gw_sym }) ⊥ pass
+        assert render_with_names(m, names, mod.default_hooks(), lbl_lookup, "en", st.FormatStyle.Canonical) ≡ "a.gw"
+    }
+
+    test "distinguishes #5217 superscript powers from explicit .power() and spoofed __faber_glyph_power" {
+        let ids.UnitId u ← ids.unit_id_new(6)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId f64_ty ← table.table_primitive(m.types, table.Float)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let hir.HirExprId evolve ← add_named_var(mut m, "evolve", f64_ty, mut names)
+        let hir.HirExprId seed ← add_named_var(mut m, "seed", f64_ty, mut names)
+        let symbol.SymbolId direct_sym ← hir.module_intern(m, ops_mod.GLYPH_POWER_DIRECT)
+        let symbol.SymbolId power_sym ← hir.module_intern(m, "power")
+        let symbol.SymbolId spoof_sym ← hir.module_intern(m, "__faber_glyph_power")
+
+        let hir.HirExprId lit_two ← hir.module_add_int_literal(mut m, 2, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId lit_three ← hir.module_add_int_literal(mut m, 3, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId lit_zero ← hir.module_add_int_literal(mut m, 0, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId neg_zero ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.Neg, operand ← lit_zero }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let symbol.SymbolId two_txt ← hir.module_intern(m, "2")
+        let hir.HirExprId float_two ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.FloatText { value ← 2.0, text ← two_txt } }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        # evolve²(seed) with NO GLYPH flag still emits superscript.
+        let hir.HirExprId evolve_sq ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← evolve, method ← direct_sym, type_args ← empty, args ← [plain_arg(lit_two)], err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId call_sq ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Call { callee ← evolve_sq, type_args ← empty, args ← [plain_arg(seed)], err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), call_sq, "en", st.FormatStyle.Canonical) ≡ "evolve²(seed)"
+
+        # Chained superscripts `(seed²)³` stay grouped instead of collapsing to `seed²³`.
+        let hir.HirExprId seed_sq ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← seed, method ← direct_sym, type_args ← empty, args ← [plain_arg(float_two)], err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId chained_pow ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← seed_sq, method ← direct_sym, type_args ← empty, args ← [plain_arg(lit_three)], err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), chained_pow, "en", st.FormatStyle.Canonical) ≡ "(seed²)³"
+
+        # Negative zero exponent preserves sign: `seed⁻⁰`.
+        let hir.HirExprId neg_zero_pow ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← seed, method ← direct_sym, type_args ← empty, args ← [plain_arg(neg_zero)], err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), neg_zero_pow, "en", st.FormatStyle.Canonical) ≡ "seed⁻⁰"
+
+        # Explicit `.power(2)` stays method syntax even WITH `GLYPH` flag.
+        let hir.HirExprId method_pow ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← seed, method ← power_sym, type_args ← empty, args ← [plain_arg(lit_two)], err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression mp_node ← hir.module_expr(m, method_pow) ⊥ hir.HirExpression { id ← method_pow, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        pres.presentation_mark_expr(mut m.presentation, mp_node.hir_id, pres.HirExprMarkKind.Glyph) ⊥ pass
+        assert render_with_names(m, names, mod.default_hooks(), method_pow, "en", st.FormatStyle.Canonical) ≡ "seed.power(2)"
+
+        # User-defined lookalike `__faber_glyph_power(2)` stays method syntax across ALL styles even WITH `GLYPH` flag.
+        let hir.HirExprId spoof_pow ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← seed, method ← spoof_sym, type_args ← empty, args ← [plain_arg(lit_two)], err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression sp_node ← hir.module_expr(m, spoof_pow) ⊥ hir.HirExpression { id ← spoof_pow, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        pres.presentation_mark_expr(mut m.presentation, sp_node.hir_id, pres.HirExprMarkKind.Glyph) ⊥ pass
+
+        for from [st.FormatStyle.Preserve, st.FormatStyle.Common, st.FormatStyle.Canonical, st.FormatStyle.Compact] let style {
+            assert render_with_names(m, names, mod.default_hooks(), spoof_pow, "en", style) ≡ "seed.__faber_glyph_power(2)"
+        }
+    }
+}
+
+describe "hooks delegation and fail-closed missing-child errors" {
+    test "delegates BlockExpr and If branches through PrinterHooks" {
+        let ids.UnitId u ← ids.unit_id_new(7)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let hir.HirExprId one ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirStmtId p ← hir.module_add_pass_stmt(mut m, s0)
+        let hir.HirBlockId blk ← hir.module_add_block(mut m, [p], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirExprId if_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.If { cond ← one, then_block ← blk, else_block ← blk }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        let mod.PrinterHooks custom ← mod.PrinterHooks { emit_type ← null, emit_expr ← null, emit_stmt ← null, emit_block ← fn (st.PrinterContext ctx, hir.HirBlockId id, mut w.CodeWriter out) → void ⇥ st.PrinterError { out.writeln(" { /*blk:§*/ }"(id.index)) }, emit_item ← null }
+        assert render_with_names(m, names_mod.name_table_empty(u), custom, if_expr, "en", st.FormatStyle.Canonical) ≡ "if 1 { /*blk:0*/ } else { /*blk:0*/ }"
+        assert render_with_names(m, names_mod.name_table_empty(u), custom, if_expr, "la", st.FormatStyle.Canonical) ≡ "si 1 { /*blk:0*/ } secus { /*blk:0*/ }"
+    }
+
+    test "fails explicitly on missing child expression, missing def, and HirErrorNode" {
+        let ids.UnitId u ← ids.unit_id_new(8)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let hir.HirExprId missing_child ← hir.HirExprId { unit ← u, index ← 999 }
+        let hir.HirExprId dangling_bin ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.HirBinOp.Add, left ← missing_child, right ← missing_child }, null, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId err_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Error, null, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let ids.DefId unknown_def ← hir.module_alloc_user_def(mut m)
+        let hir.HirExprId unknown_path ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← unknown_def }, null, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        let st.PrinterContext ctx ← make_ctx(m, "en", st.FormatStyle.Canonical)
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        mut bool caught_child ← false
+
+        do {
+            mut w.CodeWriter out ← w.new_writer()
+            write_expr(ctx, names, mod.default_hooks(), dangling_bin, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_child ← true
+        }
+
+        assert caught_child
+
+        mut bool caught_err_node ← false
+
+        do {
+            mut w.CodeWriter out ← w.new_writer()
+            write_expr(ctx, names, mod.default_hooks(), err_expr, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "hir_error_node"
+            caught_err_node ← true
+        }
+
+        assert caught_err_node
+
+        mut bool caught_def ← false
+
+        do {
+            mut w.CodeWriter out ← w.new_writer()
+            write_expr(ctx, names, mod.default_hooks(), unknown_path, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "missing_symbol"
+            caught_def ← true
+        }
+
+        assert caught_def
+    }
+}
+
+describe "PR #5349 review regressions" {
+    test "groups shift conversion source, additive recovery, and call-absorbing ↤ source" {
+        let ids.UnitId u ← ids.unit_id_new(9)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let hir.HirExprId a ← add_named_var(mut m, "a", i64_ty, mut names)
+        let hir.HirExprId b ← add_named_var(mut m, "b", i64_ty, mut names)
+        let hir.HirExprId x ← add_named_var(mut m, "x", i64_ty, mut names)
+        let hir.HirExprId dest ← add_named_var(mut m, "dest", i64_ty, mut names)
+        let hir.HirExprId fn_f ← add_named_var(mut m, "f", i64_ty, mut names)
+        let hir.HirExprId zero ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let symbol.SymbolId pol_trunc ← hir.module_intern(m, "trunc")
+
+        # Finding 1: shift source under `↦` must be parenthesized (`PREC_ADD` = 10).
+        let hir.HirExprId shl ← add_bin(mut m, hir.HirBinOp.Shl, a, b)
+        let hir.HirExprId conv_shl ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Conversion { source ← shl, target ← i64_ty, params ← empty, recovery ← null }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), conv_shl, "en", st.FormatStyle.Canonical) ≡ "(a ⇐ b) ↦ signed"
+
+        # Finding 2: additive recovery under `⊥` must be parenthesized (`PREC_MUL` = 11).
+        let hir.HirExprId add_ab ← add_bin(mut m, hir.HirBinOp.Add, a, b)
+        let hir.HirExprId conv_rec ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Conversion { source ← x, target ← i64_ty, params ← empty, recovery ← add_ab }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), conv_rec, "en", st.FormatStyle.Canonical) ≡ "x ↦ signed ⊥ (a + b)"
+
+        # Finding 3: collapsed `↤` wraps trailing-`⊥`-absorbing source when `params` is empty.
+        let hir.HirExprId call_f ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Call { callee ← fn_f, type_args ← empty, args ← empty, err_conv ← null }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId conv_call ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Conversion { source ← call_f, target ← i64_ty, params ← empty, recovery ← zero }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId assign_call ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Assign { target ← dest, source ← conv_call }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), assign_call, "en", st.FormatStyle.Canonical) ≡ "dest ↤ (f()) ⊥ 0"
+
+        let symbol.SymbolId m_g ← hir.module_intern(m, "g")
+        let hir.HirExprId method_g ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← a, method ← m_g, type_args ← empty, args ← empty, err_conv ← null }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId conv_method ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Conversion { source ← method_g, target ← i64_ty, params ← empty, recovery ← zero }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId assign_method ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Assign { target ← dest, source ← conv_method }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), assign_method, "en", st.FormatStyle.Canonical) ≡ "dest ↤ (a.g()) ⊥ 0"
+
+        # With an intervening `via` clause, `f()` stays unparenthesized.
+        let hir.HirExprId conv_call_via ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Conversion { source ← call_f, target ← i64_ty, params ← [pol_trunc], recovery ← zero }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId assign_call_via ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Assign { target ← dest, source ← conv_call_via }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        assert render_with_names(m, names, mod.default_hooks(), assign_call_via, "en", st.FormatStyle.Canonical) ≡ "dest ↤ f() via trunc ⊥ 0"
+    }
+
+    test "parenthesizes unary and self-headed receivers under math prefix words" {
+        let ids.UnitId u ← ids.unit_id_new(10)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId f64_ty ← table.table_primitive(m.types, table.Float)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let ids.DefId self_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId self_name ← hir.module_intern(m, "Point")
+        let hir.HirItemId ? ← hir.module_add_item(mut m, self_def, variant hir.HirItemKind.Struct { name ← self_name, fields ← empty, methods ← empty }, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let hir.HirExprId self_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← self_def }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let symbol.SymbolId sym_x ← hir.module_intern(m, "x")
+        let hir.HirExprId self_x ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Field { target ← self_expr, name ← sym_x }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId var_x ← add_named_var(mut m, "x", f64_ty, mut names)
+        let hir.HirExprId neg_x ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.Neg, operand ← var_x }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        let symbol.SymbolId sym_sin ← hir.module_intern(m, "sin")
+        let symbol.SymbolId sym_cos ← hir.module_intern(m, "cos")
+
+        let hir.HirExprId sin_neg ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← neg_x, method ← sym_sin, type_args ← empty, args ← empty, err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression sin_neg_node ← hir.module_expr(m, sin_neg) ⊥ hir.HirExpression { id ← sin_neg, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        pres.presentation_mark_expr(mut m.presentation, sin_neg_node.hir_id, pres.HirExprMarkKind.Glyph) ⊥ pass
+
+        let hir.HirExprId sin_self ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← self_x, method ← sym_sin, type_args ← empty, args ← empty, err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression sin_self_node ← hir.module_expr(m, sin_self) ⊥ hir.HirExpression { id ← sin_self, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        pres.presentation_mark_expr(mut m.presentation, sin_self_node.hir_id, pres.HirExprMarkKind.Glyph) ⊥ pass
+
+        let hir.HirExprId sin_var ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← var_x, method ← sym_sin, type_args ← empty, args ← empty, err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression sin_var_node ← hir.module_expr(m, sin_var) ⊥ hir.HirExpression { id ← sin_var, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        pres.presentation_mark_expr(mut m.presentation, sin_var_node.hir_id, pres.HirExprMarkKind.Glyph) ⊥ pass
+
+        let hir.HirExprId cos_var ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← var_x, method ← sym_cos, type_args ← empty, args ← empty, err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression cos_var_node ← hir.module_expr(m, cos_var) ⊥ hir.HirExpression { id ← cos_var, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        pres.presentation_mark_expr(mut m.presentation, cos_var_node.hir_id, pres.HirExprMarkKind.Glyph) ⊥ pass
+
+        let hir.HirExprId sin_cos ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← cos_var, method ← sym_sin, type_args ← empty, args ← empty, err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression sin_cos_node ← hir.module_expr(m, sin_cos) ⊥ hir.HirExpression { id ← sin_cos, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        pres.presentation_mark_expr(mut m.presentation, sin_cos_node.hir_id, pres.HirExprMarkKind.Glyph) ⊥ pass
+
+        assert render_with_names(m, names, mod.default_hooks(), sin_neg, "en", st.FormatStyle.Common) ≡ "sin(-x)"
+        assert render_with_names(m, names, mod.default_hooks(), sin_self, "en", st.FormatStyle.Common) ≡ "sin(self.x)"
+        assert render_with_names(m, names, mod.default_hooks(), sin_self, "la", st.FormatStyle.Common) ≡ "sin(ego.x)"
+        assert render_with_names(m, names, mod.default_hooks(), sin_var, "en", st.FormatStyle.Common) ≡ "sin x"
+        assert render_with_names(m, names, mod.default_hooks(), sin_cos, "en", st.FormatStyle.Common) ≡ "sin cos x"
+    }
+
+    test "preserves EXPR_FLAG_COALESCE_EACH modifier in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(11)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let hir.HirExprId a ← add_named_var(mut m, "a", i64_ty, mut names)
+        let hir.HirExprId b ← add_named_var(mut m, "b", i64_ty, mut names)
+        let hir.HirExprId coal_plain ← add_bin(mut m, hir.HirBinOp.Coalesce, a, b)
+        let hir.HirExprId coal_each ← add_bin(mut m, hir.HirBinOp.Coalesce, a, b)
+        let hir.HirExpression ce_node ← hir.module_expr(m, coal_each) ⊥ hir.HirExpression { id ← coal_each, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        pres.presentation_mark_expr(mut m.presentation, ce_node.hir_id, pres.HirExprMarkKind.CoalesceEach) ⊥ pass
+
+        assert render_with_names(m, names, mod.default_hooks(), coal_plain, "en", st.FormatStyle.Canonical) ≡ "a ⁇ b"
+        assert render_with_names(m, names, mod.default_hooks(), coal_each, "en", st.FormatStyle.Canonical) ≡ "a ⁇ each b"
+        assert render_with_names(m, names, mod.default_hooks(), coal_each, "la", st.FormatStyle.Canonical) ≡ "a ⁇ singula b"
+    }
+}

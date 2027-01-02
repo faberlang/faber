@@ -1,0 +1,783 @@
++++ toml
+locale = "en"
+
++++ faber
+# Printer binding strengths, associativity, and operator spellings for F3 (#5040).
+# Mirrors `crates/radix-hir-faber/src/ops.rs` against native E1/E2/C5 packages.
+# Precedence follows the printed form so grouping matches re-parsed surface syntax.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "./state" let st
+
+@ public
+const u8 PREC_ROOT = 0
+@ public
+const u8 PREC_ASSIGN = 1
+@ public
+const u8 PREC_TERNARY = 2
+@ public
+const u8 PREC_OR = 2
+@ public
+const u8 PREC_AND = 3
+@ public
+const u8 PREC_EQ = 4
+@ public
+const u8 PREC_CMP = 5
+@ public
+const u8 PREC_BIT_OR = 6
+@ public
+const u8 PREC_BIT_XOR = 7
+@ public
+const u8 PREC_BIT_AND = 8
+@ public
+const u8 PREC_SHIFT = 9
+@ public
+const u8 PREC_CONVERT = 9
+@ public
+const u8 PREC_ADD = 10
+@ public
+const u8 PREC_MUL = 11
+@ public
+const u8 PREC_UNARY = 12
+@ public
+const u8 PREC_COALESCE = 12
+@ public
+const u8 PREC_POSTFIX_INNER = 13
+@ public
+const u8 PREC_POSTFIX = 14
+
+@ public
+const string GLYPH_POWER_DIRECT = "__faber_glyph_power:direct"
+@ public
+const string GLYPH_ROUND_PREFIX = "__faber_glyph_round:"
+@ public
+const string GLYPH_INCLUSION_PREFIX = "__faber_glyph_inclusion:"
+@ public
+const string GLYPH_TRANSPOSE_MARKER = "__faber_glyph_transpose"
+@ public
+const string GLYPH_IMAGINARY_MARKER = "__faber_glyph_imaginary"
+
+@ public
+const list<string> MATH_PREFIX_KEYS = ["sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "ln", "abs", "sigmoid", "rsqrt"]
+
+@ public
+class RoundingDelims {
+    let string open
+    let string close
+}
+
+# --- Pure operator tables ---
+
+@ public
+fn binop_precedence(hir.HirBinOp op) → u8 {
+    match op {
+        case hir.HirBinOp.Or then return PREC_OR
+        case And then return PREC_AND
+        case Eq then return PREC_EQ
+        case NotEq then return PREC_EQ
+        case ApproxEq then return PREC_EQ
+        case ApproxNotEq then return PREC_EQ
+        case FuzzyEq then return PREC_EQ
+        case FuzzyNotEq then return PREC_EQ
+        case StrictEq then return PREC_EQ
+        case StrictNotEq then return PREC_EQ
+        case Is then return PREC_EQ
+        case IsNot then return PREC_EQ
+        case Lt then return PREC_CMP
+        case Gt then return PREC_CMP
+        case LtEq then return PREC_CMP
+        case GtEq then return PREC_CMP
+        case InRange then return PREC_CMP
+        case NotInRange then return PREC_CMP
+        case Contains then return PREC_CMP
+        case NotContains then return PREC_CMP
+        case BitOr then return PREC_BIT_OR
+        case BitXor then return PREC_BIT_XOR
+        case BitAnd then return PREC_BIT_AND
+        case Shl then return PREC_SHIFT
+        case Shr then return PREC_SHIFT
+        case Add then return PREC_ADD
+        case Sub then return PREC_ADD
+        case Mul then return PREC_MUL
+        case Div then return PREC_MUL
+        case TrueDiv then return PREC_MUL
+        case Mod then return PREC_MUL
+        case Dot then return PREC_MUL
+        case Cross then return PREC_MUL
+        case TensorProduct then return PREC_MUL
+        case Hadamard then return PREC_MUL
+        case HadamardDiv then return PREC_MUL
+        case Coalesce then return PREC_COALESCE
+    }
+}
+
+# Whether the parser folds this operator tier left-to-right so only the right
+# operand needs equal-precedence parentheses (`a - (b - c)` keeps grouping).
+@ public
+fn binop_left_associative(hir.HirBinOp op) → bool {
+    match op {
+        case Add then return true
+        case Sub then return true
+        case Mul then return true
+        case Div then return true
+        case TrueDiv then return true
+        case Mod then return true
+        case Dot then return true
+        case Cross then return true
+        case TensorProduct then return true
+        case Hadamard then return true
+        case HadamardDiv then return true
+        case Shl then return true
+        case Shr then return true
+        case And then return true
+        case hir.HirBinOp.Or then return true
+        case BitAnd then return true
+        case BitOr then return true
+        case BitXor then return true
+        default then return false
+    }
+}
+
+@ public
+fn binop_needs_parens(hir.HirBinOp parent, hir.HirBinOp child, bool is_right) → bool {
+    let u8 parent_prec ← binop_precedence(parent)
+    let u8 threshold ← when (¬ is_right and binop_left_associative(parent)) then parent_prec - 1 else parent_prec
+    return binop_precedence(child) ≼ threshold
+}
+
+@ public
+fn unop_to_faber(hir.HirUnOp op, st.LocaleSurface ?) → string {
+    match op {
+        case Neg then return "-"
+        case Not then return "¬ "
+        case BitNot then return "∼ "
+    }
+}
+
+fn binop_arith_glyph(hir.HirBinOp op) → string ∪ none {
+    match op {
+        case Add then return "+"
+        case Sub then return "-"
+        case Mul then return "*"
+        case Div then return "/"
+        case TrueDiv then return "÷"
+        case Mod then return "%"
+        case Dot then return "⋅"
+        case Cross then return "×"
+        case TensorProduct then return "⊗"
+        case Hadamard then return "⊙"
+        case HadamardDiv then return "⊘"
+        default then return null
+    }
+}
+
+fn binop_compare_glyph(hir.HirBinOp op) → string ∪ none {
+    match op {
+        case Eq then return "≡"
+        case StrictEq then return "≡"
+        case ApproxEq then return "≅"
+        case ApproxNotEq then return "≇"
+        case FuzzyEq then return "≈"
+        case FuzzyNotEq then return "≉"
+        case NotEq then return "≢"
+        case StrictNotEq then return "≢"
+        case Lt then return "≺"
+        case Gt then return "≻"
+        case LtEq then return "≼"
+        case GtEq then return "≽"
+        case Is then return "⊨"
+        case IsNot then return "⊭"
+        case InRange then return "∈"
+        case NotInRange then return "∉"
+        case Contains then return "∋"
+        case NotContains then return "∌"
+        default then return null
+    }
+}
+
+@ public
+fn binop_to_faber(hir.HirBinOp op, st.LocaleSurface surface) → string ⇥ st.PrinterError {
+    let string ∪ none arith ← binop_arith_glyph(op)
+
+    if arith ⊭ none then return arith
+
+    let string ∪ none cmp ← binop_compare_glyph(op)
+
+    if cmp ⊭ none then return cmp
+
+    match op {
+        case And then return surface.keyword("et")
+        case hir.HirBinOp.Or then return surface.keyword("aut")
+        case Coalesce then return "⁇"
+        case BitAnd then return "∧"
+        case BitOr then return "∨"
+        case BitXor then return "⊻"
+        case Shl then return "⇐"
+        case Shr then return "⇒"
+        default then throw variant UnknownNodeKind { message ← "unhandled binary operator", family ← "binop", detail ← "binop", node_id ← 0 }
+    }
+}
+
+@ public
+fn arg_marker_spelling(hir.HirArgMarker marker, st.LocaleSurface surface) → string ⇥ st.PrinterError {
+    match marker {
+        case hir.HirArgMarker.Ref then return surface.keyword("de")
+        case hir.HirArgMarker.Mut then return surface.keyword("in")
+        case hir.HirArgMarker.Own then return surface.keyword("own")
+        case hir.HirArgMarker.Copy then return surface.keyword("copy")
+        case hir.HirArgMarker.Axis then return surface.keyword("axis")
+    }
+}
+
+# --- Glyph-method classification helpers shared with expr.fab ---
+
+@ public
+fn is_math_prefix_key(string spelling) → bool {
+    return spelling ∈ MATH_PREFIX_KEYS
+}
+
+@ public
+fn strip_prefix_exact(string text, string prefix) → string {
+    if ¬ text.starts_with(prefix) then return text
+
+    let signed p_len ← prefix.length()
+    let signed t_len ← text.length()
+    return text.slice(p_len, t_len) ⊥ text
+}
+
+@ public
+fn inclusion_glyph_op(string raw_name) → string ∪ none {
+    let string canonical ← strip_prefix_exact(raw_name, GLYPH_INCLUSION_PREFIX)
+
+    switch canonical {
+        case "subset" then return " ⊂ "
+        case "subseteq" then return " ⊆ "
+        case "supset" then return " ⊃ "
+        case "supseteq" then return " ⊇ "
+        default then return null
+    }
+}
+
+@ public
+fn radical_prefix_for(string raw_name) → string ∪ none {
+    switch raw_name {
+        case "sqrt" then return "√"
+        case "cbrt" then return "∛"
+        default then return null
+    }
+}
+
+@ public
+fn rounding_delims_for(string raw_name) → RoundingDelims ∪ none {
+    let string canonical ← strip_prefix_exact(raw_name, GLYPH_ROUND_PREFIX)
+
+    switch canonical {
+        case "floor" then return RoundingDelims { open ← "⌊", close ← "⌋" }
+        case "ceiling" then return RoundingDelims { open ← "⌈", close ← "⌉" }
+        case "round" then return RoundingDelims { open ← "⌊", close ← "⌉" }
+        default then return null
+    }
+}
+
+@ public
+fn is_extrema_method_name(string raw_name) → bool {
+    return raw_name ∈ ["maximus", "minimus"]
+}
+
+@ public
+fn is_transpose_method_name(string raw_name) → bool {
+    return raw_name ∈ ["transpose", GLYPH_TRANSPOSE_MARKER]
+}
+
+# --- Type-key receiver predicates (collision-free via structural_key) ---
+
+fn peel_underlying_key(st.PrinterContext ctx, ids.TypeId start_ty) → string ∪ none ⇥ st.PrinterError {
+    mut ids.TypeId cur ← start_ty
+
+    for exclusive 16 {
+        let table.TypeForm form ← ctx.lookup_type(cur)
+        let string key ← table.structural_key(form)
+
+        if key.starts_with("REF:") {
+            let list<string> parts ← key.split(":")
+
+            if parts.length() ≺ 3 then return key
+
+            let u32 inner_idx ↤ parts[2] ⊥ cur.index
+            cur ← ids.type_id_new(cur.unit, inner_idx)
+            continue
+        }
+
+        if key.starts_with("AL:") {
+            let list<string> parts ← key.split(":")
+
+            if parts.length() ≺ 3 then return key
+
+            let u32 inner_idx ↤ parts[2] ⊥ cur.index
+            cur ← ids.type_id_new(cur.unit, inner_idx)
+            continue
+        }
+
+        return key
+    }
+
+    let table.TypeForm final_form ← ctx.lookup_type(cur)
+    return table.structural_key(final_form)
+}
+
+fn is_float_prim_tag(u32 tag) → bool {
+    return tag ≡ table.primitive_tag(table.Float)
+}
+
+fn is_int_or_dec_prim_tag(u32 tag) → bool {
+    return tag ≡ table.primitive_tag(table.Int) or tag ≡ table.primitive_tag(table.Signed) or tag ≡ table.primitive_tag(table.Unsigned) or tag ≡ table.primitive_tag(table.Decimal)
+}
+
+fn key_is_float_scalar(string key) → bool {
+    if key.starts_with("PF:") or key.starts_with("RF:") then return true
+
+    if key.starts_with("P:") {
+        let list<string> parts ← key.split(":")
+
+        if parts.length() ≽ 2 {
+            let u32 tag ↤ parts[1] ⊥ 999
+            return is_float_prim_tag(tag)
+        }
+    }
+
+    if key.starts_with("SN:") {
+        let list<string> parts ← key.split(":")
+
+        if parts.length() ≽ 2 {
+            let u32 tag ↤ parts[1] ⊥ 999
+            return is_float_prim_tag(tag)
+        }
+    }
+
+    return false
+}
+
+fn key_is_numeric_scalar(string key) → bool {
+    if key_is_float_scalar(key) then return true
+
+    if key ≡ "R" or key.starts_with("MW:") or key.starts_with("SW:") or key.starts_with("RI:") then return true
+
+    if key.starts_with("P:") or key.starts_with("SN:") {
+        let list<string> parts ← key.split(":")
+
+        if parts.length() ≽ 2 {
+            let u32 tag ↤ parts[1] ⊥ 999
+            return is_int_or_dec_prim_tag(tag)
+        }
+    }
+
+    return false
+}
+
+fn shaped_elem_key(st.PrinterContext ctx, ids.UnitId unit, string key) → string ∪ none ⇥ st.PrinterError {
+    if ¬ (key.starts_with("TE:") or key.starts_with("VE:") or key.starts_with("MX:")) then return null
+
+    let list<string> parts ← key.split(":")
+
+    if parts.length() ≺ 2 then return null
+
+    let u32 elem_idx ↤ parts[1] ⊥ 0
+    return peel_underlying_key(ctx, ids.type_id_new(unit, elem_idx))
+}
+
+@ public
+fn is_extrema_glyph_receiver(st.PrinterContext ctx, hir.HirExpression receiver) → bool ⇥ st.PrinterError {
+    let ids.TypeId ∪ none ty ← receiver.ty
+
+    if ty ⊨ none then return false
+
+    let string ∪ none key ← peel_underlying_key(ctx, ty)
+
+    if key ⊨ none then return false
+
+    if key_is_numeric_scalar(key) then return true
+
+    let string ∪ none elem ← shaped_elem_key(ctx, ty.unit, key)
+
+    if elem ⊨ none then return false
+
+    return key_is_numeric_scalar(elem)
+}
+
+@ public
+fn is_inclusion_glyph_receiver(st.PrinterContext ctx, hir.HirExpression receiver) → bool ⇥ st.PrinterError {
+    let ids.TypeId ∪ none ty ← receiver.ty
+
+    if ty ⊨ none then return false
+
+    let string ∪ none key ← peel_underlying_key(ctx, ty)
+
+    if key ⊨ none then return false
+
+    return key.starts_with("SE:")
+}
+
+@ public
+fn is_rounding_glyph_receiver(st.PrinterContext ctx, hir.HirExpression receiver) → bool ⇥ st.PrinterError {
+    let ids.TypeId ∪ none ty ← receiver.ty
+
+    if ty ⊨ none then return false
+
+    let string ∪ none key ← peel_underlying_key(ctx, ty)
+
+    if key ⊨ none then return false
+
+    if key_is_float_scalar(key) then return true
+
+    let string ∪ none elem ← shaped_elem_key(ctx, ty.unit, key)
+
+    if elem ⊨ none then return false
+
+    return key_is_float_scalar(elem)
+}
+
+@ public
+fn is_radical_glyph_receiver(st.PrinterContext ctx, hir.HirExpression receiver, bool is_sqrt) → bool ⇥ st.PrinterError {
+    let ids.TypeId ∪ none ty ← receiver.ty
+
+    if ty ⊨ none then return false
+
+    let string ∪ none key ← peel_underlying_key(ctx, ty)
+
+    if key ⊨ none then return false
+
+    if key_is_float_scalar(key) then return true
+
+    if is_sqrt and key.starts_with("CX:") then return true
+
+    let string ∪ none elem ← shaped_elem_key(ctx, ty.unit, key)
+
+    if elem ⊨ none then return false
+
+    return key_is_float_scalar(elem)
+}
+
+@ public
+fn is_transpose_glyph_receiver(st.PrinterContext ctx, hir.HirExpression receiver) → bool ⇥ st.PrinterError {
+    let ids.TypeId ∪ none ty ← receiver.ty
+
+    if ty ⊨ none then return false
+
+    let string ∪ none key ← peel_underlying_key(ctx, ty)
+
+    if key ⊨ none then return false
+
+    return key.starts_with("TE:") or key.starts_with("MX:")
+}
+
+@ public
+fn is_tuple_keyed_map(st.PrinterContext ctx, hir.HirExpression obj) → bool ⇥ st.PrinterError {
+    let ids.TypeId ∪ none ty ← obj.ty
+
+    if ty ⊨ none then return false
+
+    let string ∪ none key ← peel_underlying_key(ctx, ty)
+
+    if key ⊨ none or ¬ key.starts_with("MP:") then return false
+
+    let list<string> parts ← key.split(":")
+
+    if parts.length() ≺ 3 then return false
+
+    let u32 map_key_idx ↤ parts[1] ⊥ 0
+    let string ∪ none map_key ← peel_underlying_key(ctx, ids.type_id_new(ty.unit, map_key_idx))
+
+    if map_key ⊨ none then return false
+
+    return map_key.starts_with("TU:")
+}
+
+# --- Shared glyph-method emission predicates used by both ops.fab and expr.fab ---
+
+@ public
+fn emits_extrema_glyph(st.PrinterContext ctx, ids.HirId expr_id, hir.HirExprId receiver_id, symbol.SymbolId method, list<ids.TypeId> type_args, list<hir.HirCallArg> args) → bool ⇥ st.PrinterError {
+    if type_args.length() ≻ 0 or args.length() ≢ 1 then return false
+
+    let string name ← ctx.resolve_symbol(method)
+
+    if ¬ is_extrema_method_name(name) then return false
+
+    if ctx.has_expr_flag(expr_id, st.EXPR_FLAG_GLYPH) then return true
+
+    if st.format_style_is_preserve(ctx.format_style) then return false
+
+    let hir.HirExpression receiver ← ctx.lookup_expr(receiver_id)
+    return is_extrema_glyph_receiver(ctx, receiver)
+}
+
+@ public
+fn emits_inclusion_glyph(st.PrinterContext ctx, ids.HirId expr_id, hir.HirExprId receiver_id, symbol.SymbolId method, list<ids.TypeId> type_args, list<hir.HirCallArg> args) → bool ⇥ st.PrinterError {
+    if type_args.length() ≻ 0 or args.length() ≢ 1 then return false
+
+    let string name ← ctx.resolve_symbol(method)
+
+    if inclusion_glyph_op(name) ⊨ none then return false
+
+    if ctx.has_expr_flag(expr_id, st.EXPR_FLAG_GLYPH) then return true
+
+    if st.format_style_is_preserve(ctx.format_style) then return false
+
+    let hir.HirExpression receiver ← ctx.lookup_expr(receiver_id)
+    return is_inclusion_glyph_receiver(ctx, receiver)
+}
+
+@ public
+fn emits_radical_glyph(st.PrinterContext ctx, ids.HirId expr_id, hir.HirExprId receiver_id, symbol.SymbolId method, list<ids.TypeId> type_args, list<hir.HirCallArg> args) → bool ⇥ st.PrinterError {
+    if type_args.length() ≻ 0 or args.length() ≻ 0 then return false
+
+    if ctx.has_expr_flag(expr_id, st.EXPR_FLAG_RADICAL_QUARTA) then return true
+
+    let string name ← ctx.resolve_symbol(method)
+    let string ∪ none prefix ← radical_prefix_for(name)
+
+    if prefix ⊨ none then return false
+
+    if ctx.has_expr_flag(expr_id, st.EXPR_FLAG_GLYPH) then return true
+
+    if st.format_style_is_preserve(ctx.format_style) then return false
+
+    let hir.HirExpression receiver ← ctx.lookup_expr(receiver_id)
+    return is_radical_glyph_receiver(ctx, receiver, prefix ≡ "√")
+}
+
+@ public
+fn emits_math_prefix(st.PrinterContext ctx, ids.HirId expr_id, hir.HirExprId ?, symbol.SymbolId method, list<ids.TypeId> type_args, list<hir.HirCallArg> args) → bool ⇥ st.PrinterError {
+    if st.format_style_is_canonical(ctx.format_style) then return false
+
+    if type_args.length() ≻ 0 or args.length() ≻ 0 then return false
+
+    let string name ← ctx.resolve_symbol(method)
+
+    if ¬ is_math_prefix_key(name) then return false
+
+    return ctx.has_expr_flag(expr_id, st.EXPR_FLAG_GLYPH)
+}
+
+fn method_call_precedence(st.PrinterContext ctx, ids.HirId expr_id, hir.HirExprId receiver_id, symbol.SymbolId method, list<ids.TypeId> type_args, list<hir.HirCallArg> args) → u8 ⇥ st.PrinterError {
+    if emits_math_prefix(ctx, expr_id, receiver_id, method, type_args, args) then return PREC_UNARY
+
+    if emits_radical_glyph(ctx, expr_id, receiver_id, method, type_args, args) then return PREC_UNARY
+
+    if emits_extrema_glyph(ctx, expr_id, receiver_id, method, type_args, args) then return PREC_ADD
+
+    if emits_inclusion_glyph(ctx, expr_id, receiver_id, method, type_args, args) then return PREC_CMP
+
+    return PREC_POSTFIX
+}
+
+# --- Printed-form expression precedence ---
+
+@ public
+fn expr_precedence(st.PrinterContext ctx, hir.HirExpression expr) → u8 ⇥ st.PrinterError {
+    match expr.kind {
+        case hir.HirExpressionKind.Assign let ?, ? then return PREC_ASSIGN
+        case hir.HirExpressionKind.If let ?, ?, ? then return PREC_TERNARY
+        case hir.HirExpressionKind.Conversion let ?, ?, ?, ? then return PREC_CONVERT
+        case hir.HirExpressionKind.Binary let op, ?, ? then return binop_precedence(op)
+        case hir.HirExpressionKind.Unary let ?, ? then return PREC_UNARY
+        case hir.HirExpressionKind.Ascribe let ?, ? then return PREC_POSTFIX_INNER
+        case hir.HirExpressionKind.MethodCall let receiver, method, type_args, args, ? then return method_call_precedence(ctx, expr.hir_id, receiver, method, type_args, args)
+        default then return PREC_POSTFIX
+    }
+}
+
+@ public
+fn operand_needs_parens(st.PrinterContext ctx, hir.HirExpression expr, u8 parent_prec) → bool ⇥ st.PrinterError {
+    if parent_prec ≡ PREC_ROOT then return false
+
+    return expr_precedence(ctx, expr) ≼ parent_prec
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./state" let st
+
+fn load_surface(string locale_id) → st.LocaleSurface {
+    do {
+        return st.locale_surface_from_pack(pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id))))
+    }
+    catch err {
+        panic "failed to load locale pack '§': §"(locale_id, err)
+    }
+}
+
+fn make_ctx(hir.HirModule m, string locale_id, st.FormatStyle style) → st.PrinterContext {
+    let st.LocaleSurface surface ← load_surface(locale_id)
+    let st.PresentationIndex pidx ← st.presentation_index_from(m.presentation, m.interner)
+    return st.printer_context_new(m, surface, style, null, st.imported_spellings_empty(), st.normalizer_set_empty(), pidx, st.module_def_index_empty(), st.render_state_new())
+}
+
+fn must_binop(hir.HirBinOp op, st.LocaleSurface surface) → string {
+    do {
+        return binop_to_faber(op, surface)
+    }
+    catch err {
+        panic "unexpected binop error: §"(err)
+    }
+}
+
+fn must_marker(hir.HirArgMarker marker, st.LocaleSurface surface) → string {
+    do {
+        return arg_marker_spelling(marker, surface)
+    }
+    catch err {
+        panic "unexpected marker error: §"(err)
+    }
+}
+
+describe "operator spellings across en and la" {
+    test "emits arithmetic, tensor, equality, comparison, logical, bitwise, and membership glyphs" {
+        let st.LocaleSurface en ← load_surface("en")
+        let st.LocaleSurface la ← load_surface("la")
+
+        assert must_binop(hir.HirBinOp.Add, en) ≡ "+"
+        assert must_binop(hir.HirBinOp.Sub, en) ≡ "-"
+        assert must_binop(hir.HirBinOp.Mul, en) ≡ "*"
+        assert must_binop(hir.HirBinOp.Div, en) ≡ "/"
+        assert must_binop(hir.HirBinOp.TrueDiv, en) ≡ "÷"
+        assert must_binop(hir.HirBinOp.Mod, en) ≡ "%"
+        assert must_binop(hir.HirBinOp.Dot, en) ≡ "⋅"
+        assert must_binop(hir.HirBinOp.Cross, en) ≡ "×"
+        assert must_binop(hir.HirBinOp.TensorProduct, en) ≡ "⊗"
+        assert must_binop(hir.HirBinOp.Hadamard, en) ≡ "⊙"
+        assert must_binop(hir.HirBinOp.HadamardDiv, en) ≡ "⊘"
+
+        assert must_binop(hir.HirBinOp.Eq, en) ≡ "≡"
+        assert must_binop(hir.HirBinOp.StrictEq, en) ≡ "≡"
+        assert must_binop(hir.HirBinOp.NotEq, en) ≡ "≢"
+        assert must_binop(hir.HirBinOp.StrictNotEq, en) ≡ "≢"
+        assert must_binop(hir.HirBinOp.ApproxEq, en) ≡ "≅"
+        assert must_binop(hir.HirBinOp.ApproxNotEq, en) ≡ "≇"
+        assert must_binop(hir.HirBinOp.FuzzyEq, en) ≡ "≈"
+        assert must_binop(hir.HirBinOp.FuzzyNotEq, en) ≡ "≉"
+        assert must_binop(hir.HirBinOp.Lt, en) ≡ "≺"
+        assert must_binop(hir.HirBinOp.Gt, en) ≡ "≻"
+        assert must_binop(hir.HirBinOp.LtEq, en) ≡ "≼"
+        assert must_binop(hir.HirBinOp.GtEq, en) ≡ "≽"
+        assert must_binop(hir.HirBinOp.Is, en) ≡ "⊨"
+        assert must_binop(hir.HirBinOp.IsNot, en) ≡ "⊭"
+        assert must_binop(hir.HirBinOp.InRange, en) ≡ "∈"
+        assert must_binop(hir.HirBinOp.NotInRange, en) ≡ "∉"
+        assert must_binop(hir.HirBinOp.Contains, en) ≡ "∋"
+        assert must_binop(hir.HirBinOp.NotContains, en) ≡ "∌"
+
+        assert must_binop(hir.HirBinOp.Coalesce, en) ≡ "⁇"
+        assert must_binop(hir.HirBinOp.BitAnd, en) ≡ "∧"
+        assert must_binop(hir.HirBinOp.BitOr, en) ≡ "∨"
+        assert must_binop(hir.HirBinOp.BitXor, en) ≡ "⊻"
+        assert must_binop(hir.HirBinOp.Shl, en) ≡ "⇐"
+        assert must_binop(hir.HirBinOp.Shr, en) ≡ "⇒"
+
+        assert must_binop(hir.HirBinOp.And, en) ≡ "and"
+        assert must_binop(hir.HirBinOp.Or, en) ≡ "or"
+        assert must_binop(hir.HirBinOp.And, la) ≡ "et"
+        assert must_binop(hir.HirBinOp.Or, la) ≡ "aut"
+
+        assert unop_to_faber(hir.HirUnOp.Neg, en) ≡ "-"
+        assert unop_to_faber(hir.HirUnOp.Not, en) ≡ "¬ "
+        assert unop_to_faber(hir.HirUnOp.BitNot, en) ≡ "∼ "
+    }
+
+    test "localizes call argument markers in en and la" {
+        let st.LocaleSurface en ← load_surface("en")
+        let st.LocaleSurface la ← load_surface("la")
+
+        assert must_marker(hir.HirArgMarker.Ref, en) ≡ "ref"
+        assert must_marker(hir.HirArgMarker.Mut, en) ≡ "mut"
+        assert must_marker(hir.HirArgMarker.Own, en) ≡ "own"
+        assert must_marker(hir.HirArgMarker.Copy, en) ≡ "copy"
+        assert must_marker(hir.HirArgMarker.Axis, en) ≡ "axis"
+
+        assert must_marker(hir.HirArgMarker.Ref, la) ≡ "de"
+        assert must_marker(hir.HirArgMarker.Mut, la) ≡ "varia"
+        assert must_marker(hir.HirArgMarker.Own, la) ≡ "penes"
+        assert must_marker(hir.HirArgMarker.Copy, la) ≡ "exemplum"
+        assert must_marker(hir.HirArgMarker.Axis, la) ≡ "axis"
+    }
+}
+
+describe "precedence and associativity" {
+    test "enforces strict tier ordering and non-associative comparison/coalesce rules" {
+        assert binop_precedence(hir.HirBinOp.Or) ≺ binop_precedence(hir.HirBinOp.And)
+        assert binop_precedence(hir.HirBinOp.And) ≺ binop_precedence(hir.HirBinOp.Eq)
+        assert binop_precedence(hir.HirBinOp.Eq) ≺ binop_precedence(hir.HirBinOp.Lt)
+        assert binop_precedence(hir.HirBinOp.Lt) ≺ binop_precedence(hir.HirBinOp.BitOr)
+        assert binop_precedence(hir.HirBinOp.BitOr) ≺ binop_precedence(hir.HirBinOp.BitXor)
+        assert binop_precedence(hir.HirBinOp.BitXor) ≺ binop_precedence(hir.HirBinOp.BitAnd)
+        assert binop_precedence(hir.HirBinOp.BitAnd) ≺ binop_precedence(hir.HirBinOp.Shl)
+        assert binop_precedence(hir.HirBinOp.Shl) ≺ binop_precedence(hir.HirBinOp.Add)
+        assert binop_precedence(hir.HirBinOp.Add) ≺ binop_precedence(hir.HirBinOp.Mul)
+        assert binop_precedence(hir.HirBinOp.Mul) ≺ binop_precedence(hir.HirBinOp.Coalesce)
+
+        assert binop_left_associative(hir.HirBinOp.Sub)
+        assert ¬ binop_left_associative(hir.HirBinOp.Eq)
+        assert ¬ binop_left_associative(hir.HirBinOp.Lt)
+        assert ¬ binop_left_associative(hir.HirBinOp.InRange)
+        assert ¬ binop_left_associative(hir.HirBinOp.Coalesce)
+
+        # Left-associative: `(a - b) - c` omits parens, `a - (b - c)` keeps them.
+        assert ¬ binop_needs_parens(hir.HirBinOp.Sub, hir.HirBinOp.Sub, false)
+        assert binop_needs_parens(hir.HirBinOp.Sub, hir.HirBinOp.Sub, true)
+        # Non-associative: both sides of `≺` or `⁇` keep parens.
+        assert binop_needs_parens(hir.HirBinOp.Lt, hir.HirBinOp.Lt, false)
+        assert binop_needs_parens(hir.HirBinOp.Lt, hir.HirBinOp.Lt, true)
+        assert binop_needs_parens(hir.HirBinOp.Coalesce, hir.HirBinOp.Coalesce, false)
+        assert binop_needs_parens(hir.HirBinOp.Coalesce, hir.HirBinOp.Coalesce, true)
+    }
+
+    test "expr_precedence follows printed glyph forms and rejects missing method symbol" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId f64_ty ← table.table_primitive(m.types, table.Float)
+        let hir.HirExprId x ← hir.module_add_int_literal(mut m, 1, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let symbol.SymbolId sin_sym ← hir.module_intern(m, "sin")
+        let hir.HirExprId sin_id ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← x, method ← sin_sym, type_args ← empty, args ← empty, err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let symbol.SymbolId bogus_sym ← symbol.SymbolId { unit ← u.value, index ← 9999 }
+        let hir.HirExprId bad_id ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← x, method ← bogus_sym, type_args ← empty, args ← empty, err_conv ← null }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        do {
+            let hir.HirExpression sin_node ← hir.module_expr(m, sin_id)
+            let st.PrinterContext plain_ctx ← make_ctx(m, "en", st.FormatStyle.Common)
+            assert expr_precedence(plain_ctx, sin_node) ≡ PREC_POSTFIX
+
+            pres.presentation_mark_expr(mut m.presentation, sin_node.hir_id, pres.HirExprMarkKind.Glyph) ⊥ pass
+            let st.PrinterContext glyph_common ← make_ctx(m, "en", st.FormatStyle.Common)
+            assert expr_precedence(glyph_common, sin_node) ≡ PREC_UNARY
+
+            let st.PrinterContext glyph_canon ← make_ctx(m, "en", st.FormatStyle.Canonical)
+            assert expr_precedence(glyph_canon, sin_node) ≡ PREC_POSTFIX
+        }
+        catch err {
+            panic "unexpected precedence error: §"(err)
+        }
+
+        mut bool caught_missing_sym ← false
+        let hir.HirExpression bad_node ← hir.module_expr(m, bad_id) ⊥ hir.HirExpression { id ← bad_id, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+
+        do {
+            let st.PrinterContext ctx ← make_ctx(m, "en", st.FormatStyle.Common)
+            let u8 ? ← expr_precedence(ctx, bad_node)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "missing_symbol"
+            caught_missing_sym ← true
+        }
+
+        assert caught_missing_sym
+    }
+}
