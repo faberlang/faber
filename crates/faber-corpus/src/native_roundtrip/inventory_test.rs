@@ -233,3 +233,48 @@ fn reference_single_case_distinguishes_header_and_target_diagnostics() -> Result
 
     Ok(())
 }
+
+#[test]
+fn cases_dir_parent_escape_and_symlink_escape_fail_closed() -> Result<(), String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let suite = temp.path().join("suite");
+    let other = temp.path().join("other");
+    fs::create_dir_all(&suite).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&other).map_err(|error| error.to_string())?;
+
+    let fixture_bytes =
+        fs::read(repo_root().join("corpus/reference/case/sections/license-sections.fab"))
+            .map_err(|error| error.to_string())?;
+    fs::write(other.join("escape.fab"), &fixture_bytes).map_err(|error| error.to_string())?;
+
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \"../other\"\n",
+    )
+    .map_err(|error| error.to_string())?;
+    let parent_err = run_inventory(&suite, None);
+    assert!(
+        parent_err.is_err(),
+        "expected cases_dir = \"../other\" to fail closed"
+    );
+
+    #[cfg(unix)]
+    {
+        let link_suite = temp.path().join("link-suite");
+        fs::create_dir_all(&link_suite).map_err(|error| error.to_string())?;
+        fs::write(
+            link_suite.join("corpus.toml"),
+            "version = 1\ncases_dir = \"linked\"\n",
+        )
+        .map_err(|error| error.to_string())?;
+        std::os::unix::fs::symlink(&other, link_suite.join("linked"))
+            .map_err(|error| error.to_string())?;
+        let symlink_err = run_inventory(&link_suite, None);
+        assert!(
+            symlink_err.is_err(),
+            "expected symlink cases_dir escaping suite root to fail closed"
+        );
+    }
+
+    Ok(())
+}

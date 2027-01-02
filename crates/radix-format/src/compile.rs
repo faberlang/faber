@@ -176,16 +176,25 @@ pub struct StagedFaberReemitResult {
     pub analysis_ran: bool,
     /// Whether the HIR-to-Faber generator step executed.
     pub generator_invoked: bool,
+    /// Whether generator output was substituted by a probe rather than emitted by
+    /// `FaberCodegen::generate`.
+    pub generator_substituted: bool,
     /// Whether emitted-source reanalysis executed.
     pub reanalysis_ran: bool,
     /// Whether emitted-source reanalysis and all preservation gates passed.
     pub reanalysis_passed: bool,
     /// Checked Faber body (`Some` only when `stage == Complete` and no error diagnostics exist).
     pub output: Option<FaberOutput>,
+    /// Failing generated body captured when `CommentPreserve`, `Revalidate`, or generator
+    /// substitution fails. Never placed in `output`.
+    pub failed_generated_body: Option<String>,
     /// Diagnostics produced during `Prepare` or `SourceAnalysis`.
     pub source_diagnostics: Vec<Diagnostic>,
     /// Diagnostics produced during `Emit`, `CommentPreserve`, or `Revalidate`.
     pub post_source_diagnostics: Vec<Diagnostic>,
+    /// Underlying structured diagnostics captured when emitted-source preparation or reanalysis
+    /// fails (for example beneath an `E0049` summary refusal).
+    pub reanalysis_diagnostics: Vec<Diagnostic>,
 }
 
 impl StagedFaberReemitResult {
@@ -193,6 +202,8 @@ impl StagedFaberReemitResult {
     #[must_use]
     pub fn success(&self) -> bool {
         self.stage == FaberReemitStage::Complete
+            && self.generator_invoked
+            && !self.generator_substituted
             && self.output.is_some()
             && !self
                 .source_diagnostics
@@ -290,11 +301,14 @@ pub(super) fn reemit_faber_staged_inner(
                 stage: FaberReemitStage::Prepare,
                 analysis_ran: false,
                 generator_invoked: false,
+                generator_substituted: false,
                 reanalysis_ran: false,
                 reanalysis_passed: false,
                 output: None,
+                failed_generated_body: None,
                 source_diagnostics: vec![*diagnostic],
                 post_source_diagnostics: Vec::new(),
+                reanalysis_diagnostics: Vec::new(),
             };
         }
     };
@@ -335,11 +349,14 @@ pub(super) fn reemit_faber_staged_inner(
                 stage: FaberReemitStage::SourceAnalysis,
                 analysis_ran: true,
                 generator_invoked: false,
+                generator_substituted: false,
                 reanalysis_ran: false,
                 reanalysis_passed: false,
                 output: None,
+                failed_generated_body: None,
                 source_diagnostics: diagnostics,
                 post_source_diagnostics: Vec::new(),
+                reanalysis_diagnostics: Vec::new(),
             };
         }
     };
@@ -369,9 +386,11 @@ pub(super) fn reemit_faber_staged_inner(
             stage: FaberReemitStage::Emit,
             analysis_ran: true,
             generator_invoked: false,
+            generator_substituted: false,
             reanalysis_ran: false,
             reanalysis_passed: false,
             output: None,
+            failed_generated_body: None,
             source_diagnostics: Vec::new(),
             post_source_diagnostics: vec![
                 Diagnostic::from_id_bridged_with_message(
@@ -384,6 +403,7 @@ pub(super) fn reemit_faber_staged_inner(
                 .with_phase(crate::diagnostics::DiagnosticPhase::Lex)
                 .with_file(name.to_owned()),
             ],
+            reanalysis_diagnostics: Vec::new(),
         };
     }
 
@@ -420,8 +440,8 @@ pub(super) fn reemit_faber_staged_inner(
         by_def.entry(def_id).or_insert(spelling);
     }
     let source_diagnostics = std::mem::take(&mut analysis.diagnostics);
-    let generated = match generator_mode {
-        ReemitGeneratorMode::Normal => {
+    let (generated, generator_invoked, generator_substituted) = match generator_mode {
+        ReemitGeneratorMode::Normal => (
             crate::codegen::faber::FaberCodegen::new(&analysis.types, &analysis.interner)
                 .with_imported_spellings(
                     &imported_spellings.by_type,
@@ -438,23 +458,28 @@ pub(super) fn reemit_faber_staged_inner(
                     &analysis.presentation,
                     &crate::codegen::faber::LocaleKeywordBridge(surface),
                 )
-                .map(|output| output.code)
-        }
+                .map(|output| output.code),
+            true,
+            false,
+        ),
         ReemitGeneratorMode::Disabled => {
             return StagedFaberReemitResult {
                 stage: FaberReemitStage::Emit,
                 analysis_ran: true,
                 generator_invoked: false,
+                generator_substituted: false,
                 reanalysis_ran: false,
                 reanalysis_passed: false,
                 output: None,
+                failed_generated_body: None,
                 source_diagnostics,
                 post_source_diagnostics: vec![Diagnostic::codegen_error(
                     "Faber generator disabled by probe",
                 )],
+                reanalysis_diagnostics: Vec::new(),
             };
         }
-        ReemitGeneratorMode::InjectSentinel(sentinel) => Ok(sentinel.clone()),
+        ReemitGeneratorMode::InjectSentinel(sentinel) => (Ok(sentinel.clone()), false, true),
     };
     match generated {
         Ok(generated_code) => {
@@ -470,12 +495,15 @@ pub(super) fn reemit_faber_staged_inner(
                     return StagedFaberReemitResult {
                         stage: FaberReemitStage::CommentPreserve,
                         analysis_ran: true,
-                        generator_invoked: true,
+                        generator_invoked,
+                        generator_substituted,
                         reanalysis_ran: false,
                         reanalysis_passed: false,
                         output: None,
+                        failed_generated_body: Some(generated_code),
                         source_diagnostics,
                         post_source_diagnostics: vec![Diagnostic::codegen_error(&message)],
+                        reanalysis_diagnostics: Vec::new(),
                     };
                 }
             };
@@ -484,6 +512,7 @@ pub(super) fn reemit_faber_staged_inner(
             // parse; it stays out of `revalidate_emitted_output`, which compares
             // analyzed facts and not statement structure.
             let mut reanalysis_ran = false;
+            let mut reanalysis_diagnostics = Vec::new();
             let checked = revalidate_emitted_output_with_extra_contract_tracked(
                 &session,
                 name,
@@ -492,6 +521,7 @@ pub(super) fn reemit_faber_staged_inner(
                 &effective_emit_pack,
                 extra_contract,
                 &mut reanalysis_ran,
+                &mut reanalysis_diagnostics,
             )
             .and_then(|()| {
                 // Non-preserve styles (`Canonical`, `Compact`) intentionally reshape
@@ -510,23 +540,45 @@ pub(super) fn reemit_faber_staged_inner(
                         StagedFaberReemitResult {
                             stage: FaberReemitStage::SourceAnalysis,
                             analysis_ran: true,
-                            generator_invoked: true,
+                            generator_invoked,
+                            generator_substituted,
                             reanalysis_ran,
                             reanalysis_passed: true,
                             output: None,
+                            failed_generated_body: None,
                             source_diagnostics,
                             post_source_diagnostics: Vec::new(),
+                            reanalysis_diagnostics,
+                        }
+                    } else if !generator_invoked || generator_substituted {
+                        StagedFaberReemitResult {
+                            stage: FaberReemitStage::Emit,
+                            analysis_ran: true,
+                            generator_invoked,
+                            generator_substituted,
+                            reanalysis_ran,
+                            reanalysis_passed: true,
+                            output: None,
+                            failed_generated_body: Some(output.code),
+                            source_diagnostics,
+                            post_source_diagnostics: vec![Diagnostic::codegen_error(
+                                "Faber generator output substituted by probe",
+                            )],
+                            reanalysis_diagnostics,
                         }
                     } else {
                         StagedFaberReemitResult {
                             stage: FaberReemitStage::Complete,
                             analysis_ran: true,
-                            generator_invoked: true,
+                            generator_invoked,
+                            generator_substituted,
                             reanalysis_ran,
                             reanalysis_passed: true,
                             output: Some(output),
+                            failed_generated_body: None,
                             source_diagnostics,
                             post_source_diagnostics: Vec::new(),
+                            reanalysis_diagnostics,
                         }
                     }
                 }
@@ -544,12 +596,15 @@ pub(super) fn reemit_faber_staged_inner(
                     StagedFaberReemitResult {
                         stage: FaberReemitStage::Revalidate,
                         analysis_ran: true,
-                        generator_invoked: true,
+                        generator_invoked,
+                        generator_substituted,
                         reanalysis_ran,
                         reanalysis_passed: false,
                         output: None,
+                        failed_generated_body: Some(output.code),
                         source_diagnostics,
                         post_source_diagnostics: vec![diagnostic],
+                        reanalysis_diagnostics,
                     }
                 }
             }
@@ -557,14 +612,17 @@ pub(super) fn reemit_faber_staged_inner(
         Err(err) => StagedFaberReemitResult {
             stage: FaberReemitStage::Emit,
             analysis_ran: true,
-            generator_invoked: true,
+            generator_invoked,
+            generator_substituted,
             reanalysis_ran: false,
             reanalysis_passed: false,
             output: None,
+            failed_generated_body: None,
             source_diagnostics,
             post_source_diagnostics: vec![
                 Diagnostic::codegen_error(&err.message).with_args(err.args),
             ],
+            reanalysis_diagnostics: Vec::new(),
         },
     }
 }
@@ -1391,6 +1449,7 @@ fn revalidate_emitted_output_with_extra_contract(
     extra_contract: Option<&ModuleImportContract>,
 ) -> Result<(), Box<Diagnostic>> {
     let mut reanalysis_ran = false;
+    let mut reanalysis_diagnostics = Vec::new();
     revalidate_emitted_output_with_extra_contract_tracked(
         session,
         name,
@@ -1399,9 +1458,11 @@ fn revalidate_emitted_output_with_extra_contract(
         emit_pack,
         extra_contract,
         &mut reanalysis_ran,
+        &mut reanalysis_diagnostics,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn revalidate_emitted_output_with_extra_contract_tracked(
     session: &Session,
     name: &str,
@@ -1410,6 +1471,7 @@ fn revalidate_emitted_output_with_extra_contract_tracked(
     emit_pack: &LocalePack,
     extra_contract: Option<&ModuleImportContract>,
     reanalysis_ran: &mut bool,
+    reanalysis_diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(), Box<Diagnostic>> {
     let config = session
         .config
@@ -1420,10 +1482,12 @@ fn revalidate_emitted_output_with_extra_contract_tracked(
     let expected_types = authored_type_form_fingerprint(input);
     let mut prepared = prepare_program_module_for_name(name, emitted, &revalidation_session)
         .map_err(|diagnostic| {
+            let detail = format!("preparing emitted output failed: {}", diagnostic.message);
+            reanalysis_diagnostics.push(*diagnostic);
             Box::new(revalidation_failure(
                 name,
                 crate::diagnostics::DiagnosticId::VariantPathSpellingReanalysisFailed,
-                format!("preparing emitted output failed: {}", diagnostic.message),
+                detail,
                 expected_variants.len(),
                 None,
             ))
@@ -1445,6 +1509,7 @@ fn revalidate_emitted_output_with_extra_contract_tracked(
     );
     let mut reanalysis = match reanalysis {
         Ok(reanalysis) if reanalysis.diagnostics.iter().any(Diagnostic::is_error) => {
+            reanalysis_diagnostics.extend(reanalysis.diagnostics.iter().cloned());
             return Err(Box::new(revalidation_failure(
                 name,
                 crate::diagnostics::DiagnosticId::VariantPathSpellingReanalysisFailed,
@@ -1455,6 +1520,7 @@ fn revalidate_emitted_output_with_extra_contract_tracked(
         }
         Ok(reanalysis) => reanalysis,
         Err(diagnostics) => {
+            reanalysis_diagnostics.extend(diagnostics.iter().cloned());
             return Err(Box::new(revalidation_failure(
                 name,
                 crate::diagnostics::DiagnosticId::VariantPathSpellingReanalysisFailed,

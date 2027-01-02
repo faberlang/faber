@@ -81,6 +81,7 @@ fn base_reference(status: ReferenceStatus, stage: ReferenceStage) -> ReferenceEn
         stage,
         analysis_ran: true,
         generator_invoked: emitted,
+        generator_substituted: false,
         reanalysis_ran: emitted,
         reanalysis_passed: emitted,
         source_body_sha256: Some(source_sha),
@@ -90,6 +91,7 @@ fn base_reference(status: ReferenceStatus, stage: ReferenceStage) -> ReferenceEn
         body_changed_from_source: emitted.then_some(true),
         source_diagnostics: Vec::new(),
         post_source_diagnostics: Vec::new(),
+        reanalysis_diagnostics: Vec::new(),
     }
 }
 

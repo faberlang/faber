@@ -696,6 +696,7 @@ pub(super) fn capture_single_row(
                 stage: ReferenceStage::Io,
                 analysis_ran: false,
                 generator_invoked: false,
+                generator_substituted: false,
                 reanalysis_ran: false,
                 reanalysis_passed: false,
                 source_body_sha256: None,
@@ -705,6 +706,7 @@ pub(super) fn capture_single_row(
                 body_changed_from_source: None,
                 source_diagnostics: Vec::new(),
                 post_source_diagnostics: Vec::new(),
+                reanalysis_diagnostics: Vec::new(),
             };
             let norm_input = NormalizationOutcomeInput {
                 status: NormalizationStatus::HarnessFailure,
@@ -733,6 +735,7 @@ pub(super) fn capture_single_row(
                 stage: ReferenceStage::Io,
                 analysis_ran: false,
                 generator_invoked: false,
+                generator_substituted: false,
                 reanalysis_ran: false,
                 reanalysis_passed: false,
                 source_body_sha256: None,
@@ -742,6 +745,7 @@ pub(super) fn capture_single_row(
                 body_changed_from_source: None,
                 source_diagnostics: Vec::new(),
                 post_source_diagnostics: Vec::new(),
+                reanalysis_diagnostics: Vec::new(),
             };
             let norm_input = NormalizationOutcomeInput {
                 status: NormalizationStatus::HarnessFailure,
@@ -784,6 +788,7 @@ pub(super) fn capture_single_row(
                     generator_invoked: failure
                         .program_flags
                         .is_some_and(|flags| flags.generator_invoked),
+                    generator_substituted: false,
                     reanalysis_ran: failure
                         .program_flags
                         .is_some_and(|flags| flags.reanalysis_ran),
@@ -797,6 +802,7 @@ pub(super) fn capture_single_row(
                     body_changed_from_source: None,
                     source_diagnostics: failure.source_diagnostics.clone(),
                     post_source_diagnostics: failure.post_source_diagnostics.clone(),
+                    reanalysis_diagnostics: Vec::new(),
                 };
                 let norm_input = if inv.test_only
                     || matches!(
@@ -969,6 +975,7 @@ fn build_emitted_reference_entry(
             stage: ReferenceStage::TestOnly,
             analysis_ran: false,
             generator_invoked: false,
+            generator_substituted: false,
             reanalysis_ran: false,
             reanalysis_passed: false,
             source_body_sha256: None,
@@ -978,6 +985,7 @@ fn build_emitted_reference_entry(
             body_changed_from_source: None,
             source_diagnostics: reconstructed.source_diagnostics.clone(),
             post_source_diagnostics: reconstructed.post_source_diagnostics.clone(),
+            reanalysis_diagnostics: Vec::new(),
         };
     }
 
@@ -1002,6 +1010,7 @@ fn build_emitted_reference_entry(
             stage: ReferenceStage::Complete,
             analysis_ran: flags.analysis_ran,
             generator_invoked: flags.generator_invoked,
+            generator_substituted: false,
             reanalysis_ran: flags.reanalysis_ran,
             reanalysis_passed: flags.reanalysis_passed,
             source_body_sha256: Some(source_sha),
@@ -1011,6 +1020,7 @@ fn build_emitted_reference_entry(
             body_changed_from_source: Some(body_changed),
             source_diagnostics: reconstructed.source_diagnostics.clone(),
             post_source_diagnostics: reconstructed.post_source_diagnostics.clone(),
+            reanalysis_diagnostics: Vec::new(),
         }
     } else {
         ReferenceEntry {
@@ -1026,6 +1036,7 @@ fn build_emitted_reference_entry(
             stage: ReferenceStage::Prepare,
             analysis_ran: flags.analysis_ran,
             generator_invoked: flags.generator_invoked,
+            generator_substituted: false,
             reanalysis_ran: flags.reanalysis_ran,
             reanalysis_passed: flags.reanalysis_passed,
             source_body_sha256,
@@ -1035,6 +1046,7 @@ fn build_emitted_reference_entry(
             body_changed_from_source: None,
             source_diagnostics: reconstructed.source_diagnostics.clone(),
             post_source_diagnostics: reconstructed.post_source_diagnostics.clone(),
+            reanalysis_diagnostics: Vec::new(),
         }
     }
 }

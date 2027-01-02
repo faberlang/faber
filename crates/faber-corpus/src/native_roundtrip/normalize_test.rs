@@ -9,9 +9,11 @@ use super::{
 };
 use crate::native_roundtrip::reference::RecordedDiagnostic;
 use faber_cli_core::commands::format::{
-    BatchReconstructError, BatchSingleDocProbe, probe_single_doc_canonical,
+    BatchReconstructError, BatchSingleDocProbe, prepare_format_session, probe_single_doc_canonical,
     reconstruct_document_for_batch,
 };
+use radix::module::driver::faber_format::reemit_faber_test_section_staged;
+use radix::module::driver::{FormatStyle, split_frontmatter};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -186,30 +188,25 @@ fn mixed_and_non_faber_sections_preserved_in_canonical_order() -> Result<(), Str
 fn canonical_matches_format_single_doc_with_style_byte_for_byte() -> Result<(), String> {
     let lib = library_home();
 
+    // Program-only documents must match `format_single_doc_with_style(Canonical)` byte-for-byte
+    // on the EXACT same input (`&reconstructed.reconstructed`).
     for rel in [
         "corpus/reference/case/sections/license-sections.fab",
         "corpus/reference/case/sections/lean-sections.fab",
         "corpus/reference/case/sections/latin-sections.fab",
         "corpus/reference/type/intervallum/range-inclusion.fab",
-        "corpus/reference/case/sections/program-and-tests.fab",
-        "corpus/reference/case/sections/module-with-tests.fab",
     ] {
         let abs = repo_root().join(rel);
         let source = fs::read_to_string(&abs).map_err(|error| error.to_string())?;
         let reconstructed = emit_reference_sections_and_reconstruct(&abs, &source, &lib)
             .map_err(|err| format!("{rel}: reconstruct failed: {err:?}"))?;
+        assert!(
+            reconstructed.raw_test.is_none(),
+            "{rel}: expected program-only fixture"
+        );
         let canon = canonicalize_document(&abs, &reconstructed.reconstructed, &lib)
             .map_err(|err| format!("{rel}: canonicalize failed: {err:?}"))?;
-
-        let probe_input = if reconstructed.raw_test.is_some() {
-            // `format_single_doc_with_style` only re-emits the program section, whereas
-            // `canonicalize_document` also canonicalizes `+++ faber test`. Compare on the
-            // already-canonicalized document so both paths agree byte-for-byte on every section.
-            &canon.document
-        } else {
-            &reconstructed.reconstructed
-        };
-        let probed = probe_single_doc_canonical(&abs, probe_input)
+        let probed = probe_single_doc_canonical(&abs, &reconstructed.reconstructed)
             .map_err(|status| format!("{rel}: probe_single_doc_canonical failed with {status}"))?;
         match probed {
             BatchSingleDocProbe::Full(expected) => {
@@ -230,6 +227,189 @@ fn canonical_matches_format_single_doc_with_style_byte_for_byte() -> Result<(), 
             .map_err(|err| format!("{rel}: idempotent canonicalize failed: {err:?}"))?;
         assert_eq!(again.document, canon.document, "{rel}: not idempotent");
     }
+
+    Ok(())
+}
+
+#[test]
+fn test_bearing_full_section_canonical_contract_same_input() -> Result<(), String> {
+    let lib = library_home();
+
+    for (rel, expects_cli_diff_in_test_section) in [
+        (
+            "corpus/reference/case/sections/program-and-tests.fab",
+            false,
+        ),
+        (
+            "corpus/reference/case/sections/module-with-tests.fab",
+            false,
+        ),
+        ("corpus/reference/keyword/genus/privata.fab", false),
+        ("corpus/reference/case/sections/test-only-file.fab", false),
+        ("corpus/reference/case/tensor/host-tensor-test.fab", true),
+        (
+            "corpus/reference/operator-group/store-rule/store-overflow-trap.fab",
+            true,
+        ),
+        (
+            "corpus/reference/operator-group/store-rule/store-rule-narrow-trap.fab",
+            true,
+        ),
+    ] {
+        let abs = repo_root().join(rel);
+        let source = fs::read_to_string(&abs).map_err(|error| error.to_string())?;
+        let reconstructed = emit_reference_sections_and_reconstruct(&abs, &source, &lib)
+            .map_err(|err| format!("{rel}: reconstruct failed: {err:?}"))?;
+        assert!(
+            reconstructed.raw_test.is_some(),
+            "{rel}: expected test-bearing fixture"
+        );
+
+        let same_input = &reconstructed.reconstructed;
+        let canon = canonicalize_document(&abs, same_input, &lib)
+            .map_err(|err| format!("{rel}: canonicalize failed: {err:?}"))?;
+        let probed = probe_single_doc_canonical(&abs, same_input)
+            .map_err(|status| format!("{rel}: probe_single_doc_canonical failed with {status}"))?;
+        let expected = match probed {
+            BatchSingleDocProbe::Full(expected) => expected,
+            BatchSingleDocProbe::HeaderOnly { reason, .. } => {
+                return Err(format!(
+                    "{rel}: expected Full from probe, got HeaderOnly: {reason}"
+                ));
+            }
+        };
+
+        // Idempotency on all 7 test-bearing fixtures.
+        let again = canonicalize_document(&abs, &canon.document, &lib)
+            .map_err(|err| format!("{rel}: idempotent canonicalize failed: {err:?}"))?;
+        assert_eq!(again.document, canon.document, "{rel}: not idempotent");
+
+        if expects_cli_diff_in_test_section {
+            // CLI preserves raw `+++ faber test` whereas full-section canonicalizer formats it.
+            assert_ne!(
+                canon.document, expected,
+                "{rel}: expected full-section canonicalizer to differ from CLI inside `+++ faber test`"
+            );
+
+            let canon_split = split_frontmatter(&canon.document)
+                .map_err(|error| format!("{rel}: split canonical failed: {error}"))?;
+            let probe_split = split_frontmatter(&expected)
+                .map_err(|error| format!("{rel}: split probed failed: {error}"))?;
+            let canon_test = canon_split
+                .test
+                .ok_or_else(|| format!("{rel}: missing test section in canonical doc"))?;
+            let probe_test = probe_split
+                .test
+                .ok_or_else(|| format!("{rel}: missing test section in probed doc"))?;
+
+            let canon_before = &canon.document[..canon_test.byte_offset as usize];
+            let canon_after =
+                &canon.document[canon_test.byte_offset as usize + canon_test.content.len()..];
+            let probe_before = &expected[..probe_test.byte_offset as usize];
+            let probe_after =
+                &expected[probe_test.byte_offset as usize + probe_test.content.len()..];
+            assert_eq!(
+                canon_before, probe_before,
+                "{rel}: non-test prefix drifted from CLI"
+            );
+            assert_eq!(
+                canon_after, probe_after,
+                "{rel}: non-test suffix drifted from CLI"
+            );
+
+            // Verify `+++ faber test` matches `reemit_faber_test_section_staged(Canonical)`.
+            let mut prepared = prepare_format_session(&abs, same_input).map_err(|diag| {
+                format!("{rel}: prepare_format_session failed: {}", diag.message)
+            })?;
+            prepared.session.config.format_style = FormatStyle::Canonical;
+            prepared.session.config.format_width = None;
+            let emit_pack = prepared
+                .session
+                .config
+                .locale_pack
+                .clone()
+                .ok_or_else(|| format!("{rel}: missing locale pack"))?;
+            let staged_test = reemit_faber_test_section_staged(
+                &prepared.session,
+                &emit_pack,
+                &prepared.context_path.display().to_string(),
+                same_input,
+            )
+            .ok_or_else(|| format!("{rel}: missing staged test re-emission"))?;
+            assert!(
+                staged_test.success(),
+                "{rel}: staged test re-emission failed"
+            );
+            let emitted_test = staged_test
+                .output
+                .ok_or_else(|| format!("{rel}: missing staged test output"))?
+                .code;
+            let trimmed = emitted_test.trim_end_matches('\n');
+            let normalized_test = if trimmed.is_empty() {
+                String::new()
+            } else {
+                format!("{trimmed}\n")
+            };
+            assert_eq!(
+                canon_test.content, normalized_test,
+                "{rel}: canonical `+++ faber test` body drifted from staged canonical re-emission"
+            );
+        } else {
+            assert_eq!(
+                canon.document, expected,
+                "{rel}: already-canonical test-bearing fixture drifted from CLI on identical input"
+            );
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn omitted_emitted_body_fails_closed_in_reconstruct() -> Result<(), String> {
+    let mixed_path = repo_root().join("corpus/reference/case/sections/program-and-tests.fab");
+    let mixed_src = fs::read_to_string(&mixed_path).map_err(|error| error.to_string())?;
+    assert!(matches!(
+        reconstruct_document_for_batch(&mixed_path, &mixed_src, None, None),
+        Err(BatchReconstructError::MissingEmittedBody {
+            section: "faber",
+            ..
+        })
+    ));
+    assert!(matches!(
+        reconstruct_document_for_batch(&mixed_path, &mixed_src, Some(""), None),
+        Err(BatchReconstructError::MissingEmittedBody {
+            section: "faber test",
+            ..
+        })
+    ));
+    assert!(matches!(
+        reconstruct_document_for_batch(&mixed_path, &mixed_src, None, Some("")),
+        Err(BatchReconstructError::MissingEmittedBody {
+            section: "faber",
+            ..
+        })
+    ));
+
+    let test_only_path = repo_root().join("corpus/reference/case/sections/test-only-file.fab");
+    let test_only_src = fs::read_to_string(&test_only_path).map_err(|error| error.to_string())?;
+    assert!(matches!(
+        reconstruct_document_for_batch(&test_only_path, &test_only_src, None, None),
+        Err(BatchReconstructError::MissingEmittedBody {
+            section: "faber test",
+            ..
+        })
+    ));
+
+    let prog_only_path = repo_root().join("corpus/reference/case/sections/license-sections.fab");
+    let prog_only_src = fs::read_to_string(&prog_only_path).map_err(|error| error.to_string())?;
+    assert!(matches!(
+        reconstruct_document_for_batch(&prog_only_path, &prog_only_src, None, None),
+        Err(BatchReconstructError::MissingEmittedBody {
+            section: "faber",
+            ..
+        })
+    ));
 
     Ok(())
 }

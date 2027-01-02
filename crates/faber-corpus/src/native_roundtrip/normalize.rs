@@ -343,6 +343,15 @@ pub struct NormalizeOutput {
 /// Frozen canonicalizer entry point (`canonical(doc)`): format any complete UTF-8 document with
 /// pinned `FormatStyle::Canonical`, `width = None`, and the document's own source locale.
 ///
+/// **Full-section canonical formatter contract:**
+/// - Program-only documents match `faber format --canonical --stdout`
+///   (`format_single_doc_with_style(..., FormatStyle::Canonical, ...)`) byte-for-byte on identical
+///   input.
+/// - Test-bearing documents (mixed and test-only) canonicalize BOTH `+++ faber` (when present) and
+///   `+++ faber test` via `reemit_faber_test_section_staged(..., FormatStyle::Canonical)`, whereas
+///   the existing `faber format` CLI leaves `+++ faber test` verbatim (CLI defaults remain
+///   unchanged).
+///
 /// Fails closed on `HeaderOnly` fallbacks, layout-only recovery, invalid sections, protected
 /// content (`E1978`), or any program/test re-emission failure. Never silently reuses a program or
 /// test body on error.
@@ -612,7 +621,8 @@ pub fn emit_reference_sections_and_reconstruct(
             post_source_diagnostics,
         }),
         Err(BatchReconstructError::InvalidSections { reason })
-        | Err(BatchReconstructError::MissingSection { reason, .. }) => {
+        | Err(BatchReconstructError::MissingSection { reason, .. })
+        | Err(BatchReconstructError::MissingEmittedBody { reason, .. }) => {
             Err(ReconstructReferenceFailure {
                 status: NormalizeStatus::InvalidSections,
                 stage: NormalizeStage::Reconstruct,
