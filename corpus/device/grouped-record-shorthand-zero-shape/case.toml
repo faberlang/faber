@@ -1,0 +1,9 @@
+version = 1
+input = "."
+
+[expect]
+exit_nonzero = true
+stderr_contains = ["E0478", "kernel tensor shape requires positive literal dimensions"]
+
+[targets.c]
+diagnostics = ["E1765"]

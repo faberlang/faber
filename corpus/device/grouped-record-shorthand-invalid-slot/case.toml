@@ -1,0 +1,9 @@
+version = 1
+input = "."
+
+[expect]
+exit_nonzero = true
+stderr_contains = "index out of range"
+
+[targets.c]
+diagnostics = ["E1765"]

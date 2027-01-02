@@ -1,0 +1,147 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Query B8 (#5225): isolated nonempty control routed through the shared
+# prepared-key and row-slot dispatch path. Covers shuffled rows with a missing
+# gap key, moved rows covering all keys, and a present zero-total group, with
+# key/identity parity against the host reference.
+class Row {
+    let i32 year
+    let i64 checkouts
+}
+
+@ public
+kernel record_slot_sum<size N, size K>(tensor<Row, [N]> rows, tensor<i32, [N]> slots) → tensor<i64, [K]> {
+    return ∑ from rows at [i] per [slots[i]] thread lane let a ∴ a.checkouts
+}
+
+fn host_sum(list<Row> rows) → map<i32, i64> {
+    return ∑ from rows per [year] let a ∴ a.checkouts
+}
+
+fn filter_min_year(list<Row> rows, i32 min_year) → list<Row> {
+    mut list<Row> admitted ← []
+
+    for from rows let row {
+        if row.year ≻ min_year {
+            admitted.append(row)
+        }
+    }
+
+    return admitted
+}
+
+fn prepare_observed_keys(list<Row> rows) → list<i32> {
+    mut list<i32> keys ← []
+    mut map<i32, i32> seen ← empty
+
+    for from rows let row {
+        if row.year ∉ seen {
+            seen[row.year] ↤ (keys.length()) ⊥ 0
+            keys.append(row.year)
+        }
+    }
+
+    return keys
+}
+
+fn prepare_row_slots(list<Row> rows, list<i32> keys) → list<i32> {
+    mut map<i32, i32> slot_of ← empty
+    mut i32 idx ← 0
+
+    for from keys let key {
+        slot_of[key] ← idx
+        idx ↑
+    }
+
+    mut list<i32> slots ← []
+
+    for from rows let row {
+        slots.append(slot_of[row.year])
+    }
+
+    return slots
+}
+
+fn collect_keyed_totals(list<i32> keys, list<i64> totals) → map<i32, i64> {
+    mut map<i32, i64> out ← empty
+
+    for exclusive keys.length() let idx {
+        out[keys[idx]] ← totals[idx]
+    }
+
+    return out
+}
+
+fn dispatch_record_sum(list<Row> rows, i32 min_year) → map<i32, i64> ⇥ string ∪ ConversionFault {
+    let list<Row> admitted ← filter_min_year(rows, min_year)
+    let list<i32> keys ← prepare_observed_keys(admitted)
+    let list<i32> slot_list ← prepare_row_slots(admitted, keys)
+
+    if admitted.length() ≡ 0 or keys.length() ≡ 0 {
+        return empty
+    }
+
+    let size N ← admitted.length()
+    let tensor<Row, [size N]> row_tensor ↤ admitted
+    let tensor<i32, [size N]> slot_tensor ↤ slot_list
+
+    switch keys.length() {
+        case 1 then return collect_keyed_totals(keys, record_slot_sum<size N, size 1>(row_tensor, slot_tensor).flatten())
+        case 2 then return collect_keyed_totals(keys, record_slot_sum<size N, size 2>(row_tensor, slot_tensor).flatten())
+        case 3 then return collect_keyed_totals(keys, record_slot_sum<size N, size 3>(row_tensor, slot_tensor).flatten())
+        default then throw "unsupported key count"
+    }
+}
+
+fn assert_map_parity(map<i32, i64> dev_map, map<i32, i64> host_map) → void {
+    assert dev_map.length() ≡ host_map.length()
+
+    for ref host_map let k {
+        assert k ∈ dev_map
+        assert dev_map[k] ≡ host_map[k]
+    }
+
+    for ref dev_map let k {
+        assert k ∈ host_map
+    }
+}
+
+main {
+    let i32 y2010 ← 2010
+    let i32 y2011 ← 2011
+    let i32 y2012 ← 2012
+    let i32 y2015 ← 2015
+
+    let list<Row> shuffled ← [Row { year ← 2012, checkouts ← 4 }, Row { year ← 2010, checkouts ← 3 }, Row { year ← 2012, checkouts ← 5 }]
+    let map<i32, i64> shuf_dev ← dispatch_record_sum(shuffled, 0)
+    let map<i32, i64> shuf_host ← host_sum(shuffled)
+    assert y2011 ∉ shuf_dev
+    assert shuf_dev.get(y2011) ≡ null
+    assert_map_parity(shuf_dev, shuf_host)
+
+    let list<Row> moved ← [Row { year ← 2011, checkouts ← 4 }, Row { year ← 2010, checkouts ← 3 }, Row { year ← 2012, checkouts ← 5 }]
+    let map<i32, i64> moved_dev ← dispatch_record_sum(moved, 0)
+    let map<i32, i64> moved_host ← host_sum(moved)
+    assert_map_parity(moved_dev, moved_host)
+
+    let list<Row> zero_rows ← [Row { year ← 2015, checkouts ← 3 }, Row { year ← 2015, checkouts ← -3 }]
+    let map<i32, i64> zero_dev ← dispatch_record_sum(zero_rows, 0)
+    let map<i32, i64> zero_host ← host_sum(zero_rows)
+    assert y2015 ∈ zero_dev
+    assert zero_dev[y2015] ≡ 0
+    assert y2011 ∉ zero_dev
+    assert_map_parity(zero_dev, zero_host)
+
+    console.out ⇇ "shuf: 2010=§ 2012=§\n"(shuf_dev[y2010], shuf_dev[y2012])
+    console.out ⇇ "moved: 2010=§ 2011=§ 2012=§\n"(moved_dev[y2010], moved_dev[y2011], moved_dev[y2012])
+    console.out ⇇ "zero: 2015=§ present=§\n"(zero_dev[y2015], y2015 ∈ zero_dev)
+}
+
++++ text stdout
+shuf: 2010=3 2012=9
+moved: 2010=3 2011=4 2012=5
+zero: 2015=0 present=true
