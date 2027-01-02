@@ -1,0 +1,854 @@
++++ toml
+locale = "en"
+
++++ faber
+# Validate admitted WGSL shader plans and deterministically serialize WebGPU
+# reflection metadata, embedded DispatchRecord JSON, and emit envelopes.
+
+import from "faber:kir/program"
+import from "faber:kir/record"
+import from "faber:kir/target"
+import from "faber:sexp"
+import from "./kir_admit"
+import from "./kir_bindings"
+import from "./kir_entry"
+import from "./protocol"
+
+@ public
+class ReflectError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+}
+
+fn reflect_error(string shape, string message) → ReflectError {
+    return ReflectError { category ← "invalid", issue ← "wgsl_kir_reflect_error", shape ← shape, message ← message }
+}
+
+fn target_error_reason(target.TargetError err) → string {
+    match err {
+        case target.TargetError.Malformed let reason then return reason
+        case target.TargetError.UnsupportedSchema let reason then return reason
+        case target.TargetError.LimitExceeded let reason then return reason
+        case target.TargetError.InvalidReference let reason then return reason
+        case target.TargetError.UnsupportedConstruct let reason then return reason
+    }
+}
+
+fn escape_byte(signed b) → string {
+    switch b {
+        case 34 then return «\"»
+        case 92 then return "\\\\"
+        case 8 then return "\\b"
+        case 12 then return "\\f"
+        case 10 then return "\\n"
+        case 13 then return "\\r"
+        case 9 then return "\\t"
+        default then return "\\u00§"(b ¶ "02x")
+    }
+}
+
+fn json_string(string s) → string {
+    mut list<string> parts ← [«"»]
+    let list<b8> bytes ↤ s
+    mut signed start ← 0
+
+    for from bytes at [i] let raw {
+        let signed b ↤ raw ↦ u8
+
+        if b ≡ 34 or b ≡ 92 or b ≺ 32 {
+            if i ≻ start {
+                parts.append(bytes[start ‥ i] ↦ string ⊥ "")
+            }
+
+            parts.append(escape_byte(b))
+            start ← i + 1
+        }
+    }
+
+    if start ≺ bytes.length() {
+        parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "")
+    }
+
+    parts.append(«"»)
+    return parts.join("")
+}
+
+fn validate_program_and_entry(program.Program prog, kir_entry.EntryPlan entry, kir_bindings.BindingPlan binding_plan) → program.Stage ⇥ ReflectError {
+    if prog.target ≢ protocol.TARGET then throw reflect_error("reflect-program", "program `§`: unsupported target `§` (expected `§`)"(prog.name, prog.target, protocol.TARGET))
+
+    if prog.stages.length() ≢ 1 then throw reflect_error("reflect-program", "program `§`: expected 1 stage for WGSL reflection, got §"(prog.name, prog.stages.length()))
+
+    let program.Stage st ← prog.stages[0]
+
+    if prog.name ≢ entry.program_name then throw reflect_error("reflect-program", "program name `§` does not match entry plan program_name `§`"(prog.name, entry.program_name))
+
+    if st.work.kind ≢ "Kernel" then throw reflect_error("reflect-stage", "stage `§`: unsupported stage kind `§` (expected `Kernel`)"(st.work.name, st.work.kind))
+
+    if st.work.domain ≢ "Lane" then throw reflect_error("reflect-stage", "stage `§`: unsupported kernel domain `§` (expected `Lane`)"(st.work.name, st.work.domain))
+
+    if st.work.name ≢ entry.logical_name then throw reflect_error("reflect-stage", "stage name `§` does not match entry plan logical_name `§`"(st.work.name, entry.logical_name))
+
+    if binding_plan.stage_name ≢ entry.logical_name then throw reflect_error("reflect-stage", "binding plan stage_name `§` does not match entry plan logical_name `§`"(binding_plan.stage_name, entry.logical_name))
+
+    if entry.wgsl_name.length() ≡ 0 then throw reflect_error("reflect-entry", "program `§`, stage `§`: entry plan wgsl_name must not be empty"(prog.name, entry.logical_name))
+
+    if entry.uses_group_id and entry.group_id_param ≡ "" {
+        throw reflect_error("reflect-entry", "program `§`, stage `§`: entry plan uses_group_id is true with empty group_id_param"(prog.name, entry.logical_name))
+    }
+
+    if entry.uses_thread_id and entry.thread_id_param ≡ "" {
+        throw reflect_error("reflect-entry", "program `§`, stage `§`: entry plan uses_thread_id is true with empty thread_id_param"(prog.name, entry.logical_name))
+    }
+
+    return st
+}
+
+fn validate_launch_axis_match(string prog_name, string stage_name, string axis_name, program.SizeExpr expr, signed entry_val) → void ⇥ ReflectError {
+    if expr.kind ≢ "Literal" then throw reflect_error("reflect-launch", "program `§`, stage `§`: KIR launch § must be `Literal`, got `§`"(prog_name, stage_name, axis_name, expr.kind))
+
+    if expr.literal ≢ entry_val then throw reflect_error("reflect-launch", "program `§`, stage `§`: KIR launch § (§) does not match entry plan (§)"(prog_name, stage_name, axis_name, expr.literal, entry_val))
+}
+
+fn validate_launch_dim(string prog_name, string stage_name, string axis_name, signed val, signed max_val) → void ⇥ ReflectError {
+    if val ≼ 0 then throw reflect_error("reflect-launch", "program `§`, stage `§`: launch § must be positive (got §)"(prog_name, stage_name, axis_name, val))
+
+    if val ≻ max_val then throw reflect_error("reflect-launch", "program `§`, stage `§`: launch § (§) exceeds WGSL limit §"(prog_name, stage_name, axis_name, val, max_val))
+}
+
+fn validate_launch(kir_entry.EntryPlan entry, program.Launch kir_launch) → inf ⇥ ReflectError {
+    if kir_launch.grid.length() ≢ 3 or kir_launch.workgroup.length() ≢ 3 {
+        throw reflect_error("reflect-launch", "program `§`, stage `§`: expected 3D KIR launch dimensions (grid=§, workgroup=§)"(entry.program_name, entry.logical_name, kir_launch.grid.length(), kir_launch.workgroup.length()))
+    }
+
+    let kir_admit.AdmittedLaunch l ← entry.launch
+    validate_launch_axis_match(entry.program_name, entry.logical_name, "grid.x", kir_launch.grid[0], l.grid_x)
+    validate_launch_axis_match(entry.program_name, entry.logical_name, "grid.y", kir_launch.grid[1], l.grid_y)
+    validate_launch_axis_match(entry.program_name, entry.logical_name, "grid.z", kir_launch.grid[2], l.grid_z)
+    validate_launch_axis_match(entry.program_name, entry.logical_name, "workgroup.x", kir_launch.workgroup[0], l.workgroup_x)
+    validate_launch_axis_match(entry.program_name, entry.logical_name, "workgroup.y", kir_launch.workgroup[1], l.workgroup_y)
+    validate_launch_axis_match(entry.program_name, entry.logical_name, "workgroup.z", kir_launch.workgroup[2], l.workgroup_z)
+    validate_launch_dim(entry.program_name, entry.logical_name, "grid.x", l.grid_x, kir_admit.WGSL_MAX_GRID_DIM)
+    validate_launch_dim(entry.program_name, entry.logical_name, "grid.y", l.grid_y, kir_admit.WGSL_MAX_GRID_DIM)
+    validate_launch_dim(entry.program_name, entry.logical_name, "grid.z", l.grid_z, kir_admit.WGSL_MAX_GRID_DIM)
+    validate_launch_dim(entry.program_name, entry.logical_name, "workgroup.x", l.workgroup_x, kir_admit.WGSL_MAX_WORKGROUP_X)
+    validate_launch_dim(entry.program_name, entry.logical_name, "workgroup.y", l.workgroup_y, kir_admit.WGSL_MAX_WORKGROUP_Y)
+    validate_launch_dim(entry.program_name, entry.logical_name, "workgroup.z", l.workgroup_z, kir_admit.WGSL_MAX_WORKGROUP_Z)
+    let inf wg_threads ← (l.workgroup_x ↦ inf) * (l.workgroup_y ↦ inf) * (l.workgroup_z ↦ inf)
+    let inf declared_threads ↤ l.workgroup_threads
+
+    if declared_threads ≢ wg_threads then throw reflect_error("reflect-launch", "program `§`, stage `§`: workgroup_threads (§) does not match §×§×§=§"(entry.program_name, entry.logical_name, l.workgroup_threads, l.workgroup_x, l.workgroup_y, l.workgroup_z, wg_threads))
+
+    let inf inv_cap ↤ kir_admit.WGSL_MAX_WORKGROUP_INVOCATIONS
+
+    if wg_threads ≻ inv_cap then throw reflect_error("reflect-launch", "program `§`, stage `§`: workgroup invocations § exceed WGSL limit §"(entry.program_name, entry.logical_name, wg_threads, inv_cap))
+
+    return (l.grid_x ↦ inf) * (l.grid_y ↦ inf) * (l.grid_z ↦ inf) * wg_threads
+}
+
+fn expected_wgsl_elem(string kir_scalar) → string {
+    switch kir_scalar {
+        case "F32" then return "f32"
+        case "I32" then return "i32"
+        case "U32" then return "u32"
+        default then return ""
+    }
+}
+
+fn expected_wgsl_access(string kir_access) → string {
+    switch kir_access {
+        case "Read" then return "read"
+        case "Write", "ReadWrite" then return "read_write"
+        default then return ""
+    }
+}
+
+fn validate_param_types_and_access(string stage_name, kir_bindings.PlannedParam p, program.Param wp) → void ⇥ ReflectError {
+    if p.wgsl_elem_type ∉ ["f32", "i32", "u32"] then throw reflect_error("reflect-param", "stage `§`, param `§`: unsupported WGSL element type `§`"(stage_name, p.logical_name, p.wgsl_elem_type))
+
+    if p.elem_stride_bytes ≢ 4 then throw reflect_error("reflect-param", "stage `§`, param `§`: expected elem_stride_bytes 4, got §"(stage_name, p.logical_name, p.elem_stride_bytes))
+
+    if expected_wgsl_elem(p.kir_scalar) ≢ p.wgsl_elem_type then throw reflect_error("reflect-param", "stage `§`, param `§`: kir_scalar `§` does not match wgsl_elem_type `§`"(stage_name, p.logical_name, p.kir_scalar, p.wgsl_elem_type))
+
+    if p.wgsl_access ∉ ["read", "read_write"] then throw reflect_error("reflect-param", "stage `§`, param `§`: unsupported WGSL access `§`"(stage_name, p.logical_name, p.wgsl_access))
+
+    if p.kir_access ∉ ["Read", "Write", "ReadWrite"] then throw reflect_error("reflect-param", "stage `§`, param `§`: unsupported KIR access `§`"(stage_name, p.logical_name, p.kir_access))
+
+    if expected_wgsl_access(p.kir_access) ≢ p.wgsl_access then throw reflect_error("reflect-param", "stage `§`, param `§`: kir_access `§` does not match wgsl_access `§`"(stage_name, p.logical_name, p.kir_access, p.wgsl_access))
+
+    if p.kir_access ≢ wp.access then throw reflect_error("reflect-param", "stage `§`, param `§`: planned kir_access `§` does not match KIR param access `§`"(stage_name, p.logical_name, p.kir_access, wp.access))
+}
+
+fn validate_param_alignment(string stage_name, kir_bindings.PlannedParam p, program.Param wp) → void ⇥ ReflectError {
+    if p.align ≢ wp.align or p.align_bytes ≢ wp.align_bytes {
+        throw reflect_error("reflect-param", "stage `§`, param `§`: planned alignment (§, §) does not match KIR param (§, §)"(stage_name, p.logical_name, p.align, p.align_bytes, wp.align, wp.align_bytes))
+    }
+
+    if p.align ≡ "Element" then return
+
+    if p.align ≢ "Bytes" then throw reflect_error("reflect-param", "stage `§`, param `§`: unsupported alignment kind `§`"(stage_name, p.logical_name, p.align))
+
+    if p.align_bytes ≺ 4 or p.align_bytes % 4 ≢ 0 {
+        throw reflect_error("reflect-param", "stage `§`, param `§`: invalid byte alignment §"(stage_name, p.logical_name, p.align_bytes))
+    }
+}
+
+fn validate_param_treatment(string stage_name, kir_bindings.PlannedParam p) → void ⇥ ReflectError {
+    if p.is_bound {
+        if p.treatment ≢ "bound" or ¬ p.used_in_body or p.group ≢ kir_bindings.WGSL_DEFAULT_BIND_GROUP or p.binding ≺ 0 or p.wgsl_name.length() ≡ 0 {
+            throw reflect_error("reflect-param", "stage `§`, param `§`: inconsistent bound parameter state"(stage_name, p.logical_name))
+        }
+
+        return
+    }
+
+    if p.treatment ≢ "omitted_unused_carrier" or p.used_in_body or p.group ≢ -1 or p.binding ≢ -1 or p.wgsl_name ≢ "" {
+        throw reflect_error("reflect-param", "stage `§`, param `§`: inconsistent omitted parameter state"(stage_name, p.logical_name))
+    }
+}
+
+fn decode_element_checked(sexp.Tree tree, string stage_name, string param_name, signed type_node) → program.ElementType ⇥ ReflectError {
+    do {
+        return program.decode_element(tree, type_node)
+    }
+    catch err {
+        throw reflect_error("reflect-param", "stage `§`, param `§`: invalid KIR element type node § (§)"(stage_name, param_name, type_node, target_error_reason(err)))
+    }
+}
+
+fn decode_type_checked(sexp.Tree tree, string stage_name, string param_name, signed type_node) → program.TypeInfo ⇥ ReflectError {
+    do {
+        return program.decode_type(tree, type_node)
+    }
+    catch err {
+        throw reflect_error("reflect-param", "stage `§`, param `§`: invalid KIR value type node § (§)"(stage_name, param_name, type_node, target_error_reason(err)))
+    }
+}
+
+fn validate_param_type_node(sexp.Tree tree, string stage_name, kir_bindings.PlannedParam p, program.Param wp) → void ⇥ ReflectError {
+    if p.type_node ≢ wp.type_node then throw reflect_error("reflect-param", "stage `§`, param `§`: planned type_node (§) does not match KIR param type_node (§)"(stage_name, p.logical_name, p.type_node, wp.type_node))
+
+    if wp.type_node ≺ 0 then throw reflect_error("reflect-param", "stage `§`, param `§`: missing KIR param type_node (§)"(stage_name, p.logical_name, wp.type_node))
+
+    let program.ElementType elem ← decode_element_checked(tree, stage_name, p.logical_name, wp.type_node)
+
+    if elem.kind ≢ "Value" then throw reflect_error("reflect-param", "stage `§`, param `§`: unsupported KIR element kind `§` (expected `Value`)"(stage_name, p.logical_name, elem.kind))
+
+    let program.TypeInfo ty ← decode_type_checked(tree, stage_name, p.logical_name, elem.type_node)
+
+    if ty.kind ≢ "Scalar" then throw reflect_error("reflect-param", "stage `§`, param `§`: unsupported KIR value type kind `§` (expected `Scalar`)"(stage_name, p.logical_name, ty.kind))
+
+    if ty.scalar ≢ p.kir_scalar then throw reflect_error("reflect-param", "stage `§`, param `§`: KIR scalar `§` does not match planned kir_scalar `§`"(stage_name, p.logical_name, ty.scalar, p.kir_scalar))
+}
+
+fn validate_one_param(sexp.Tree tree, string stage_name, signed idx, kir_bindings.PlannedParam p, program.Param wp, mut set<string> seen_logical) → void ⇥ ReflectError {
+    if p.param_index ≢ idx then throw reflect_error("reflect-param", "stage `§`: expected param_index §, got §"(stage_name, idx, p.param_index))
+
+    if wp.kind ≢ "Buffer" then throw reflect_error("reflect-param", "stage `§`: parameter § has unsupported kind `§`"(stage_name, idx, wp.kind))
+
+    if p.logical_name ≡ "" or p.logical_name ≢ wp.name {
+        throw reflect_error("reflect-param", "stage `§`: param § logical_name `§` does not match KIR param name `§`"(stage_name, idx, p.logical_name, wp.name))
+    }
+
+    if seen_logical.has(p.logical_name) then throw reflect_error("reflect-param", "stage `§`: duplicate logical parameter name `§`"(stage_name, p.logical_name))
+
+    seen_logical.add(p.logical_name)
+    validate_param_types_and_access(stage_name, p, wp)
+    validate_param_type_node(tree, stage_name, p, wp)
+    validate_param_alignment(stage_name, p, wp)
+    validate_param_treatment(stage_name, p)
+}
+
+fn validate_all_params(sexp.Tree tree, string stage_name, kir_bindings.BindingPlan binding_plan, list<program.Param> work_params) → void ⇥ ReflectError {
+    if binding_plan.all_params.length() ≢ work_params.length() then throw reflect_error("reflect-param", "stage `§`: binding plan all_params count (§) does not match KIR param count (§)"(stage_name, binding_plan.all_params.length(), work_params.length()))
+
+    if binding_plan.bindings.length() + binding_plan.unused_carriers.length() ≢ binding_plan.all_params.length() then throw reflect_error("reflect-binding", "stage `§`: bindings (§) + unused_carriers (§) does not equal all_params (§)"(stage_name, binding_plan.bindings.length(), binding_plan.unused_carriers.length(), binding_plan.all_params.length()))
+
+    if binding_plan.bindings.length() ≻ kir_bindings.WGSL_MAX_STORAGE_BUFFERS then throw reflect_error("reflect-binding", "stage `§`: bound buffer count (§) exceeds WGSL limit §"(stage_name, binding_plan.bindings.length(), kir_bindings.WGSL_MAX_STORAGE_BUFFERS))
+
+    mut set<string> seen_logical ← empty
+    mut signed bound_count ← 0
+
+    for range 0 ‥ binding_plan.all_params.length() let i {
+        let kir_bindings.PlannedParam p ← binding_plan.all_params[i]
+        validate_one_param(tree, stage_name, i, p, work_params[i], mut seen_logical)
+
+        if p.is_bound {
+            bound_count ↑
+        }
+    }
+
+    if bound_count ≢ binding_plan.bindings.length() then throw reflect_error("reflect-binding", "stage `§`: bound param count in all_params (§) does not match bindings count (§)"(stage_name, bound_count, binding_plan.bindings.length()))
+}
+
+fn same_planned_param(kir_bindings.PlannedParam a, kir_bindings.PlannedParam b) → bool {
+    if a.param_index ≢ b.param_index or a.logical_name ≢ b.logical_name or a.wgsl_name ≢ b.wgsl_name {
+        return false
+    }
+
+    if a.kir_scalar ≢ b.kir_scalar or a.wgsl_elem_type ≢ b.wgsl_elem_type or a.elem_stride_bytes ≢ b.elem_stride_bytes {
+        return false
+    }
+
+    if a.kir_access ≢ b.kir_access or a.wgsl_access ≢ b.wgsl_access or a.used_in_body ≢ b.used_in_body {
+        return false
+    }
+
+    if a.is_bound ≢ b.is_bound or a.treatment ≢ b.treatment or a.group ≢ b.group or a.binding ≢ b.binding {
+        return false
+    }
+
+    return a.type_node ≡ b.type_node and a.align ≡ b.align and a.align_bytes ≡ b.align_bytes
+}
+
+fn validate_bound_slots(kir_bindings.BindingPlan binding_plan, string entry_wgsl_name) → void ⇥ ReflectError {
+    mut set<string> seen_wgsl ← empty
+    mut set<string> seen_logical ← empty
+
+    for range 0 ‥ binding_plan.bindings.length() let slot_idx {
+        let kir_bindings.PlannedParam b ← binding_plan.bindings[slot_idx]
+
+        if ¬ b.is_bound or b.treatment ≢ "bound" {
+            throw reflect_error("reflect-binding", "stage `§`: binding slot § (`§`) must have is_bound=true and treatment=`bound`"(binding_plan.stage_name, slot_idx, b.logical_name))
+        }
+
+        if b.group ≢ kir_bindings.WGSL_DEFAULT_BIND_GROUP or b.binding ≢ slot_idx {
+            throw reflect_error("reflect-binding", "stage `§`: expected @group(§) @binding(§) for `§`, got @group(§) @binding(§)"(binding_plan.stage_name, kir_bindings.WGSL_DEFAULT_BIND_GROUP, slot_idx, b.logical_name, b.group, b.binding))
+        }
+
+        if b.wgsl_name.length() ≡ 0 then throw reflect_error("reflect-binding", "stage `§`: binding slot § (`§`) has empty wgsl_name"(binding_plan.stage_name, slot_idx, b.logical_name))
+
+        if b.wgsl_name ≡ entry_wgsl_name then throw reflect_error("reflect-binding", "stage `§`: bound buffer `§` WGSL name `§` collides with entry name"(binding_plan.stage_name, b.logical_name, b.wgsl_name))
+
+        if seen_wgsl.has(b.wgsl_name) then throw reflect_error("reflect-binding", "stage `§`: duplicate WGSL binding name `§`"(binding_plan.stage_name, b.wgsl_name))
+
+        if seen_logical.has(b.logical_name) then throw reflect_error("reflect-binding", "stage `§`: duplicate logical binding name `§`"(binding_plan.stage_name, b.logical_name))
+
+        seen_wgsl.add(b.wgsl_name)
+        seen_logical.add(b.logical_name)
+
+        if b.param_index ≺ 0 or b.param_index ≽ binding_plan.all_params.length() {
+            throw reflect_error("reflect-binding", "stage `§`: binding `§` param_index § out of bounds"(binding_plan.stage_name, b.logical_name, b.param_index))
+        }
+
+        if ¬ same_planned_param(b, binding_plan.all_params[b.param_index]) then throw reflect_error("reflect-binding", "stage `§`: binding `§` does not match all_params[§]"(binding_plan.stage_name, b.logical_name, b.param_index))
+    }
+}
+
+fn validate_unused_carriers(kir_bindings.BindingPlan binding_plan) → void ⇥ ReflectError {
+    mut set<string> seen_logical ← empty
+
+    for from binding_plan.unused_carriers let u {
+        if u.is_bound or u.treatment ≢ "omitted_unused_carrier" {
+            throw reflect_error("reflect-binding", "stage `§`: unused carrier `§` must have is_bound=false and treatment=`omitted_unused_carrier`"(binding_plan.stage_name, u.logical_name))
+        }
+
+        if u.group ≢ -1 or u.binding ≢ -1 or u.wgsl_name ≢ "" {
+            throw reflect_error("reflect-binding", "stage `§`: unused carrier `§` must have group=-1, binding=-1, wgsl_name=``"(binding_plan.stage_name, u.logical_name))
+        }
+
+        if seen_logical.has(u.logical_name) then throw reflect_error("reflect-binding", "stage `§`: duplicate unused carrier `§`"(binding_plan.stage_name, u.logical_name))
+
+        seen_logical.add(u.logical_name)
+
+        if u.param_index ≺ 0 or u.param_index ≽ binding_plan.all_params.length() {
+            throw reflect_error("reflect-binding", "stage `§`: unused carrier `§` param_index § out of bounds"(binding_plan.stage_name, u.logical_name, u.param_index))
+        }
+
+        if ¬ same_planned_param(u, binding_plan.all_params[u.param_index]) then throw reflect_error("reflect-binding", "stage `§`: unused carrier `§` does not match all_params[§]"(binding_plan.stage_name, u.logical_name, u.param_index))
+    }
+}
+
+fn encode_dispatch_json(program.Program prog, program.Stage st, kir_entry.EntryPlan entry, kir_bindings.BindingPlan binding_plan, bool no_buffer_reads) → string ⇥ ReflectError {
+    mut list<record.Binding> rec_bindings ← []
+
+    for from binding_plan.bindings let b {
+        rec_bindings.append(record.binding_buffer(b.binding, st.work.params[b.param_index]))
+    }
+
+    let list<record.StageSpec> specs ← [record.StageSpec { entry ← entry.wgsl_name, bindings ← rec_bindings, no_buffer_reads ← no_buffer_reads }]
+
+    do {
+        return record.encode_json(prog, specs)
+    }
+    catch err {
+        throw reflect_error("reflect-record", "program `§`: failed to encode DispatchRecord (§)"(prog.name, target_error_reason(err)))
+    }
+}
+
+fn encode_param_json(kir_bindings.PlannedParam p) → string {
+    return «{"param_index":§{idx},"logical_name":§{lname},"wgsl_name":§{wname},"group":§{grp},"binding":§{bind},"address_space":"storage","access":§{acc},"kir_access":§{kacc},"element_type":§{elem},"kir_scalar":§{ksc},"elem_stride_bytes":§{stride},"align":§{al},"align_bytes":§{alb},"used_in_body":§{used},"is_bound":§{bound},"treatment":§{treat}}»(idx: p.param_index, lname: json_string(p.logical_name), wname: json_string(p.wgsl_name), grp: p.group, bind: p.binding, acc: json_string(p.wgsl_access), kacc: json_string(p.kir_access), elem: json_string(p.wgsl_elem_type), ksc: json_string(p.kir_scalar), stride: p.elem_stride_bytes, al: json_string(p.align), alb: p.align_bytes, used: p.used_in_body, bound: p.is_bound, treat: json_string(p.treatment))
+}
+
+fn encode_param_array(list<kir_bindings.PlannedParam> params) → string {
+    mut list<string> items ← []
+
+    for from params let p {
+        items.append(encode_param_json(p))
+    }
+
+    return "[§]"(items.join(","))
+}
+
+fn caller_supplied_json() → string {
+    return «{"buffer_element_counts":true,"buffer_byte_lengths":true,"minimum_size_rule":"caller_element_count * elem_stride_bytes (at least elem_stride_bytes per accessed element, 4-byte aligned)"}»
+}
+
+# Validate consistency across the admitted KIR program, entry plan, and binding
+# plan, then deterministically serialize WebGPU reflection metadata JSON.
+@ public
+fn encode_reflection_json(program.Program prog, kir_entry.EntryPlan entry, kir_bindings.BindingPlan binding_plan, bool no_buffer_reads) → string ⇥ ReflectError {
+    let program.Stage st ← validate_program_and_entry(prog, entry, binding_plan)
+    let inf total_lanes ← validate_launch(entry, st.launch)
+    validate_all_params(prog.tree, entry.logical_name, binding_plan, st.work.params)
+    validate_bound_slots(binding_plan, entry.wgsl_name)
+    validate_unused_carriers(binding_plan)
+    let string dispatch_json ← encode_dispatch_json(prog, st, entry, binding_plan, no_buffer_reads)
+    let kir_admit.AdmittedLaunch l ← entry.launch
+    let string wg_size ← "[§,§,§]"(l.workgroup_x, l.workgroup_y, l.workgroup_z)
+    let string grid_size ← "[§,§,§]"(l.grid_x, l.grid_y, l.grid_z)
+    return «{"schema":1,"target":§{target},"program":§{prog},"entry":§{entry},"logical_entry":§{lentry},"tier":§{tier},"determinism":§{det},"workgroup_size":§{wg},"dispatch_workgroups":§{grid},"workgroup_threads":§{wgt},"total_lanes":§{lanes},"caller_supplied":§{caller},"bindings":§{binds},"parameters":§{params},"unused_carriers":§{unused},"dispatch":§{disp}}»(target: json_string(protocol.TARGET), prog: json_string(prog.name), entry: json_string(entry.wgsl_name), lentry: json_string(entry.logical_name), tier: json_string(prog.tier), det: json_string(prog.determinism), wg: wg_size, grid: grid_size, wgt: l.workgroup_threads, lanes: total_lanes, caller: caller_supplied_json(), binds: encode_param_array(binding_plan.bindings), params: encode_param_array(binding_plan.all_params), unused: encode_param_array(binding_plan.unused_carriers), disp: dispatch_json)
+}
+
+# Wrap emitted WGSL source and serialized reflection JSON into the `--json` emit envelope.
+@ public
+fn encode_emit_envelope_json(string wgsl_code, string reflection_json) → string {
+    return «{"schema":1,"target":§{target},"wgsl":§{wgsl},"reflection":§{refl}}»(target: json_string(protocol.TARGET), wgsl: json_string(wgsl_code), refl: reflection_json)
+}
+
++++ faber test
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:kir"
+import from "faber:kir/body"
+import from "faber:kir/body_decode"
+import from "faber:kir/program"
+import from "faber:kir/target"
+import from "faber:sexp"
+import from "faber:value"
+import from "./kir_admit"
+import from "./kir_bindings"
+import from "./kir_entry"
+import from "./kir_names"
+
+class PlannedBundle {
+    let program.Program program
+    let kir_entry.EntryPlan entry
+    let kir_bindings.BindingPlan binding_plan
+    let string header_wgsl
+    let string decls_wgsl
+}
+
+fn read_fixture_bytes(string name) → list<b8> {
+    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+
+    if fs.exists(repo_rel) {
+        return fs.read_bytes(repo_rel) ⊥ []
+    }
+
+    let string pkg_rel ← path.join(["tests", "fixtures", "kir", name])
+    return fs.read_bytes(pkg_rel) ⊥ []
+}
+
+fn plan_from_raw(list<b8> raw) → PlannedBundle {
+    assert raw.length() ≻ 0
+    let sexp.Limits wire ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire ← wire, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
+    let body.Limits blim ← body.Limits { nodes ← 524288, depth ← 128 }
+    let list<kir.Envelope> envs ← kir.decode(raw, limits) ⊥ []
+    assert envs.length() ≡ 1
+    let kir.Envelope env ← envs[0]
+    let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), limits.target_bytes, limits.target_depth) ⊥ target.Target { schema ← 0, id ← "", kind ← "", subgroup_width ← 0, max_workgroup ← 0, max_grid ← [], shared_bytes ← 0, shared_banks ← null, shared_pad ← 0, vector_width_bytes ← 0, vector_align ← "", uniform_control_required ← false, fragments ← [], routines ← [], math_library ← "", fill ← target.FillRules { grid_partial_cap ← 0, gemv_rows_per_workgroup ← 0 }, max_private_bytes ← null, features ← [] }
+    let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id) ⊥ program.Program { tree ← env.tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }
+    let kir_admit.AdmittedStage admitted ← kir_admit.admit_program(prog, tgt) ⊥ kir_admit.AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← kir_admit.AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
+    let body.Body decoded ← body_decode.decode(env.tree, prog.stages[0].work.body, blim) ⊥ body.Body { nodes ← [], roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(admitted, decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← "", logical_name ← "", wgsl_name ← "", launch ← admitted.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+    let kir_bindings.BindingPlan binding_plan ← kir_bindings.plan_bindings(env.tree, prog.stages[0], decoded, mut mod_names) ⊥ kir_bindings.BindingPlan { stage_name ← "", all_params ← [], bindings ← [], unused_carriers ← [] }
+    let string header_wgsl ← kir_entry.emit_entry_header(entry)
+    let string decls_wgsl ← kir_bindings.emit_binding_decls(binding_plan)
+    return PlannedBundle { program ← prog, entry ← entry, binding_plan ← binding_plan, header_wgsl ← header_wgsl, decls_wgsl ← decls_wgsl }
+}
+
+fn plan_fixture(string name) → PlannedBundle {
+    return plan_from_raw(read_fixture_bytes(name))
+}
+
+fn sexp_buffer_param(string name, string access, string align_sexp, string elem_sexp) → string {
+    return «(object ("Buffer" (object ("access" (string "§")) ("align" §) ("elem" §) ("name" (string "§")))))»(access, align_sexp, elem_sexp, name)
+}
+
+fn sexp_scalar_elem(string scalar_name) → string {
+    return «(object ("Value" (object ("Scalar" (string "§")))))»(scalar_name)
+}
+
+fn sexp_body_for_buffers(list<string> read_names, list<string> write_names) → string {
+    mut list<string> stmts ← []
+
+    for from read_names at [i] let rname {
+        stmts.append(«(object ("Let" (object ("value" (object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "I32")) ("value" (string "0")))))))) ("param" (string "§")))))) ("width" (string "W1")))))) ("var" (number §)))))»(rname, i))
+    }
+
+    for from write_names let wname {
+        stmts.append(«(object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "I32")) ("value" (string "0")))))))) ("param" (string "§")))))) ("value" (object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number 0)))))))) ("width" (string "W1")))))»(wname))
+    }
+
+    stmts.append(«(string "Return")»)
+    return «(array §)»(stmts.join(" "))
+}
+
+fn build_synthetic_bundle(string prog_name, string stage_name, list<signed> grid, list<signed> wg, list<string> param_sexps, list<string> read_names, list<string> write_names) → PlannedBundle {
+    let string params_arr ← «(array §)»(param_sexps.join(" "))
+    let string body_arr ← sexp_body_for_buffers(read_names, write_names)
+    let string launch_sexp ← «(object ("grid" (array (object ("Literal" (number §))) (object ("Literal" (number §))) (object ("Literal" (number §))))) ("workgroup" (array (object ("Literal" (number §))) (object ("Literal" (number §))) (object ("Literal" (number §))))))»(grid[0], grid[1], grid[2], wg[0], wg[1], wg[2])
+    let string tgt_json ← «"{\"schema\":1,\"id\":\"wgsl\",\"kind\":\"wgsl\",\"subgroup_width\":1,\"max_workgroup\":256,\"max_grid\":[65535,65535,65535],\"shared_bytes\":16384,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"natural\",\"uniform_control_required\":true,\"fragments\":[],\"routines\":[],\"math_library\":\"wgsl-builtins\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[\"shared-memory\",\"workgroup-barrier\",\"subgroup-fold\",\"atomic-workgroup\",\"atomic-device\",\"dot\",\"packed\"]}"»
+    let string doc ← «+++ toml
+
++++ sexp kir
+(kir-programs
+(kir (object ("program" (object ("determinism" (string "Bounded")) ("extent_map" (object ("entries" (array)))) ("name" (string "§")) ("scratch" (array)) ("selection" (null)) ("stages" (array (object ("launch" §) ("span" (object ("First" (object ("reason" (string "Unstated")))))) ("work" (object ("Kernel" (object ("assumptions" (array)) ("body" §) ("domain" (string "Lane")) ("name" (string "§")) ("params" §) ("private" (array)) ("shared" (array)) ("signature" §)))))))) ("target" (string "wgsl")) ("tier" (string "Default")))) ("schema" (number 1)) ("target" (string §))))
+)
+»(prog_name, launch_sexp, body_arr, stage_name, params_arr, params_arr, tgt_json)
+    let list<b8> raw ↤ doc
+    return plan_from_raw(raw)
+}
+
+fn parse_json(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value v ↤ doc
+        return v
+    }
+    catch err {
+        let _ ? ← err
+        panic "failed to parse JSON"
+    }
+}
+
+fn json_int(value obj, string key) → signed {
+    return value.get(obj, key) ↦ signed ⊥ -99
+}
+
+fn json_idx_int(value arr, signed idx) → signed {
+    return value.get_index(arr, idx) ↦ signed ⊥ -99
+}
+
+fn json_str(value obj, string key) → string {
+    return value.get(obj, key) ↦ string ⊥ "<err>"
+}
+
+fn json_bool(value obj, string key, bool fallback) → bool {
+    return value.get(obj, key) ↦ bool ⊥ fallback
+}
+
+fn assert_int_array(value arr_v, signed a, signed b, signed c) → void {
+    assert value.is_list(arr_v)
+    assert json_idx_int(arr_v, 0) ≡ a
+    assert json_idx_int(arr_v, 1) ≡ b
+    assert json_idx_int(arr_v, 2) ≡ c
+}
+
+fn assert_param_json(value item, kir_bindings.PlannedParam expected) → void {
+    assert json_int(item, "param_index") ≡ expected.param_index
+    assert json_str(item, "logical_name") ≡ expected.logical_name
+    assert json_str(item, "wgsl_name") ≡ expected.wgsl_name
+    assert json_int(item, "group") ≡ expected.group
+    assert json_int(item, "binding") ≡ expected.binding
+    assert json_str(item, "address_space") ≡ "storage"
+    assert json_str(item, "access") ≡ expected.wgsl_access
+    assert json_str(item, "kir_access") ≡ expected.kir_access
+    assert json_str(item, "element_type") ≡ expected.wgsl_elem_type
+    assert json_str(item, "kir_scalar") ≡ expected.kir_scalar
+    assert json_int(item, "elem_stride_bytes") ≡ expected.elem_stride_bytes
+    assert json_str(item, "align") ≡ expected.align
+    assert json_int(item, "align_bytes") ≡ expected.align_bytes
+    assert json_bool(item, "used_in_body", ¬ expected.used_in_body) ≡ expected.used_in_body
+    assert json_bool(item, "is_bound", ¬ expected.is_bound) ≡ expected.is_bound
+    assert json_str(item, "treatment") ≡ expected.treatment
+}
+
+fn expect_reflect_error(program.Program prog, kir_entry.EntryPlan entry, kir_bindings.BindingPlan binding_plan, bool no_buffer_reads) → ReflectError {
+    do {
+        let _ ? ← encode_reflection_json(prog, entry, binding_plan, no_buffer_reads)
+        panic "expected ReflectError"
+    }
+    catch err {
+        return err
+    }
+}
+
+test "serializes real flat_copy and nondiv_transform fixtures and round-trips envelope JSON" {
+    for from ["flat_copy.kir", "nondiv_transform.kir"] with [1, 2] let fname with expected_gx {
+        let PlannedBundle b ← plan_fixture(fname)
+        let string refl_json ← encode_reflection_json(b.program, b.entry, b.binding_plan, false) ⊥ ""
+        assert refl_json.length() ≻ 0
+
+        let value parsed ← parse_json(refl_json)
+        assert json_int(parsed, "schema") ≡ 1
+        assert json_str(parsed, "target") ≡ "wgsl"
+        assert json_str(parsed, "program") ≡ b.program.name
+        assert json_str(parsed, "entry") ≡ b.entry.wgsl_name
+        assert json_str(parsed, "logical_entry") ≡ b.entry.logical_name
+        assert json_str(parsed, "tier") ≡ b.program.tier
+        assert json_str(parsed, "determinism") ≡ b.program.determinism
+
+        assert b.header_wgsl.contains("@compute @workgroup_size(64, 1, 1)\nfn §("(b.entry.wgsl_name))
+        assert_int_array(value.get(parsed, "workgroup_size"), 64, 1, 1)
+        assert_int_array(value.get(parsed, "dispatch_workgroups"), expected_gx, 1, 1)
+        assert json_int(parsed, "workgroup_threads") ≡ 64
+        assert json_int(parsed, "total_lanes") ≡ expected_gx * 64
+
+        let value caller ← value.get(parsed, "caller_supplied")
+        assert json_bool(caller, "buffer_element_counts", false) ≡ true
+        assert json_bool(caller, "buffer_byte_lengths", false) ≡ true
+        assert json_str(caller, "minimum_size_rule") ≡ "caller_element_count * elem_stride_bytes (at least elem_stride_bytes per accessed element, 4-byte aligned)"
+
+        let value bindings_v ← value.get(parsed, "bindings")
+        let value params_v ← value.get(parsed, "parameters")
+        let value unused_v ← value.get(parsed, "unused_carriers")
+        assert value.get_index(unused_v, 0) ≡ null
+        assert value.get_index(bindings_v, 2) ≡ null
+        assert value.get_index(params_v, 2) ≡ null
+
+        for range 0 ‥ 2 let i {
+            let kir_bindings.PlannedParam bp ← b.binding_plan.bindings[i]
+            assert_param_json(value.get_index(bindings_v, i), bp)
+            assert_param_json(value.get_index(params_v, i), bp)
+            assert b.decls_wgsl.contains("@group(§) @binding(§) var<storage, §> §: array<§>;"(bp.group, bp.binding, bp.wgsl_access, bp.wgsl_name, bp.wgsl_elem_type))
+        }
+
+        let value disp ← value.get(parsed, "dispatch")
+        assert json_str(disp, "program") ≡ b.program.name
+        assert json_str(disp, "target") ≡ "wgsl"
+        let value disp_st0 ← value.get_index(value.get(disp, "stages"), 0)
+        assert json_str(disp_st0, "entry") ≡ b.entry.wgsl_name
+        assert json_bool(disp_st0, "no_buffer_reads", true) ≡ false
+        let value disp_binds ← value.get(disp_st0, "bindings")
+        assert json_int(value.get_index(disp_binds, 0), "slot") ≡ 0
+        assert json_int(value.get_index(disp_binds, 1), "slot") ≡ 1
+
+        let string wgsl_code ← "§\n§ {\n    return;\n}\n"(b.decls_wgsl, b.header_wgsl)
+        let string env_json ← encode_emit_envelope_json(wgsl_code, refl_json)
+        let value env_parsed ← parse_json(env_json)
+        assert json_int(env_parsed, "schema") ≡ 1
+        assert json_str(env_parsed, "target") ≡ "wgsl"
+        assert json_str(env_parsed, "wgsl") ≡ wgsl_code
+        assert json_str(value.get(env_parsed, "reflection"), "entry") ≡ b.entry.wgsl_name
+        assert json_str(value.get(value.get(env_parsed, "reflection"), "dispatch"), "program") ≡ b.program.name
+    }
+}
+
+test "tracks renamed entry, reordered mixed-type args, and omitted unused lane carrier" {
+    let list<string> p_sexps ← [sexp_buffer_param("out_buf", "Write", «(object ("Bytes" (number 16)))», sexp_scalar_elem("F32")), sexp_buffer_param("unused_carrier", "Read", «(string "Element")», sexp_scalar_elem("I32")), sexp_buffer_param("in_u32", "Read", «(object ("Bytes" (number 4)))», sexp_scalar_elem("U32")), sexp_buffer_param("in_i32", "Read", «(string "Element")», sexp_scalar_elem("I32"))]
+    let PlannedBundle b ← build_synthetic_bundle("prog_reordered", "fn", [3, 2, 1], [8, 4, 2], p_sexps, ["in_i32", "in_u32"], ["out_buf"])
+
+    assert b.entry.logical_name ≡ "fn"
+    assert b.entry.wgsl_name ≡ "k_fn"
+    assert b.binding_plan.all_params.length() ≡ 4
+    assert b.binding_plan.bindings.length() ≡ 3
+    assert b.binding_plan.unused_carriers.length() ≡ 1
+
+    let string refl_json ← encode_reflection_json(b.program, b.entry, b.binding_plan, false) ⊥ ""
+    let value parsed ← parse_json(refl_json)
+
+    assert json_str(parsed, "entry") ≡ "k_fn"
+    assert json_str(parsed, "logical_entry") ≡ "fn"
+    assert b.header_wgsl.contains("fn k_fn(")
+    assert_int_array(value.get(parsed, "workgroup_size"), 8, 4, 2)
+    assert_int_array(value.get(parsed, "dispatch_workgroups"), 3, 2, 1)
+    assert json_int(parsed, "workgroup_threads") ≡ 64
+    assert json_int(parsed, "total_lanes") ≡ 384
+
+    let value bindings_v ← value.get(parsed, "bindings")
+    let value params_v ← value.get(parsed, "parameters")
+    let value unused_v ← value.get(parsed, "unused_carriers")
+
+    assert value.get_index(bindings_v, 3) ≡ null
+    assert value.get_index(params_v, 4) ≡ null
+    assert value.get_index(unused_v, 1) ≡ null
+
+    for range 0 ‥ 3 let slot {
+        let kir_bindings.PlannedParam bp ← b.binding_plan.bindings[slot]
+        assert_param_json(value.get_index(bindings_v, slot), bp)
+        assert b.decls_wgsl.contains("@group(0) @binding(§) var<storage, §> §: array<§>;"(slot, bp.wgsl_access, bp.wgsl_name, bp.wgsl_elem_type))
+    }
+
+    assert ¬ b.decls_wgsl.contains("unused_carrier")
+    assert_param_json(value.get_index(unused_v, 0), b.binding_plan.unused_carriers[0])
+
+    for range 0 ‥ 4 let idx {
+        assert_param_json(value.get_index(params_v, idx), b.binding_plan.all_params[idx])
+    }
+
+    let value disp_st0 ← value.get_index(value.get(value.get(parsed, "dispatch"), "stages"), 0)
+    assert json_str(disp_st0, "entry") ≡ "k_fn"
+    let value disp_binds ← value.get(disp_st0, "bindings")
+    assert value.get_index(disp_binds, 3) ≡ null
+    assert json_int(value.get_index(disp_binds, 0), "slot") ≡ 0
+    assert json_int(value.get_index(disp_binds, 1), "slot") ≡ 1
+    assert json_int(value.get_index(disp_binds, 2), "slot") ≡ 2
+}
+
+test "produces byte-identical deterministic JSON and escapes control bytes and quotes" {
+    let PlannedBundle b ← plan_fixture("flat_copy.kir")
+    let string first ← encode_reflection_json(b.program, b.entry, b.binding_plan, true) ⊥ ""
+    let string second ← encode_reflection_json(b.program, b.entry, b.binding_plan, true) ⊥ ""
+    assert first ≡ second
+    assert first.contains(«"no_buffer_reads":true»)
+
+    let string wgsl_with_escapes ← "§\t\n@compute @workgroup_size(64, 1, 1)\nfn k0() {\n    return;\n}\n"(«// quote " and slash \ and tab »)
+    let string env_json ← encode_emit_envelope_json(wgsl_with_escapes, first)
+    let value env_parsed ← parse_json(env_json)
+    assert json_str(env_parsed, "wgsl") ≡ wgsl_with_escapes
+
+    let list<u8> ctrl_u8 ← [97, 8, 12, 10, 13, 9, 1, 122]
+    mut list<b8> ctrl_b8 ← []
+
+    for from ctrl_u8 let ub {
+        ctrl_b8.append(ub ↦ b8)
+    }
+
+    let string ctrl_wgsl ← ctrl_b8 ↦ string ⊥ ""
+    let string ctrl_env ← encode_emit_envelope_json(ctrl_wgsl, "{}")
+    assert ctrl_env.contains(«\b\f\n\r\t\u0001»)
+    let value ctrl_parsed ← parse_json(ctrl_env)
+    assert json_str(ctrl_parsed, "wgsl") ≡ ctrl_wgsl
+}
+
+fn lit_dim(signed n) → program.SizeExpr {
+    return program.SizeExpr { kind ← "Literal", literal ← n, buffer ← "", axis ← 0, left ← -1, right ← -1 }
+}
+
+fn make_kir_launch(signed gx, signed gy, signed gz, signed wx, signed wy, signed wz) → program.Launch {
+    return program.Launch { grid ← [lit_dim(gx), lit_dim(gy), lit_dim(gz)], workgroup ← [lit_dim(wx), lit_dim(wy), lit_dim(wz)] }
+}
+
+test "computes max total_lanes with inf without signed 64-bit overflow" {
+    let PlannedBundle base ← plan_fixture("flat_copy.kir")
+    let kir_admit.AdmittedLaunch max_launch ← kir_admit.AdmittedLaunch { grid_x ← 65535, grid_y ← 65535, grid_z ← 65535, workgroup_x ← 256, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← 256 }
+    let kir_entry.EntryPlan max_entry ← kir_entry.EntryPlan { launch ← max_launch } from base.entry
+    let program.Stage st0 ← base.program.stages[0]
+    let program.Stage max_st ← program.Stage { launch ← make_kir_launch(65535, 65535, 65535, 256, 1, 1) } from st0
+    let program.Program max_prog ← program.Program { stages ← [max_st] } from base.program
+    let string refl_json ← encode_reflection_json(max_prog, max_entry, base.binding_plan, false) ⊥ ""
+    assert refl_json.contains(«"total_lanes":72054295553376000»)
+    let value parsed ← parse_json(refl_json)
+    assert json_int(parsed, "total_lanes") ≡ 72054295553376000
+    let value disp_launch ← value.get(value.get_index(value.get(value.get(parsed, "dispatch"), "stages"), 0), "launch")
+    assert json_int(value.get_index(value.get(disp_launch, "grid"), 0), "Literal") ≡ 65535
+    assert json_int(value.get_index(value.get(disp_launch, "workgroup"), 0), "Literal") ≡ 256
+}
+
+test "refuses mismatched layout, scalar/access inconsistencies, slot gaps, and name/count mismatches" {
+    let PlannedBundle base ← plan_fixture("flat_copy.kir")
+    let kir_bindings.PlannedParam p0 ← base.binding_plan.all_params[0]
+    let kir_bindings.PlannedParam p1 ← base.binding_plan.all_params[1]
+    let program.Stage st0 ← base.program.stages[0]
+
+    # Mismatched elem_stride_bytes (e.g. 8 for f32)
+    let kir_bindings.PlannedParam bad_stride_p ← kir_bindings.PlannedParam { elem_stride_bytes ← 8 } from p0
+    let kir_bindings.BindingPlan bad_stride_bp ← kir_bindings.BindingPlan { all_params ← [bad_stride_p, p1], bindings ← [bad_stride_p, p1] } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, bad_stride_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Mismatched kir_scalar vs wgsl_elem_type ("F32" vs "u32")
+    let kir_bindings.PlannedParam bad_scalar_p ← kir_bindings.PlannedParam { wgsl_elem_type ← "u32" } from p0
+    let kir_bindings.BindingPlan bad_scalar_bp ← kir_bindings.BindingPlan { all_params ← [bad_scalar_p, p1], bindings ← [bad_scalar_p, p1] } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, bad_scalar_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Consistent U32/u32 in BindingPlan but disagrees with F32 in prog.stages[0].work.params[0]
+    let kir_bindings.PlannedParam mismatch_scalar_p ← kir_bindings.PlannedParam { kir_scalar ← "U32", wgsl_elem_type ← "u32" } from p0
+    let kir_bindings.BindingPlan mismatch_scalar_bp ← kir_bindings.BindingPlan { all_params ← [mismatch_scalar_p, p1], bindings ← [mismatch_scalar_p, p1] } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, mismatch_scalar_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Mismatched p.type_node vs prog.stages[0].work.params[0].type_node
+    let kir_bindings.PlannedParam bad_tn_p ← kir_bindings.PlannedParam { type_node ← p0.type_node + 1 } from p0
+    let kir_bindings.BindingPlan bad_tn_bp ← kir_bindings.BindingPlan { all_params ← [bad_tn_p, p1], bindings ← [bad_tn_p, p1] } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, bad_tn_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Mismatched kir_access vs wgsl_access
+    let kir_bindings.PlannedParam bad_acc_p ← kir_bindings.PlannedParam { wgsl_access ← "read_write" } from p0
+    let kir_bindings.BindingPlan bad_acc_bp ← kir_bindings.BindingPlan { all_params ← [bad_acc_p, p1], bindings ← [bad_acc_p, p1] } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, bad_acc_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Non-sequential binding slot (binding: 2 when expecting 0)
+    let kir_bindings.PlannedParam gap_p ← kir_bindings.PlannedParam { binding ← 2 } from p0
+    let kir_bindings.BindingPlan gap_bp ← kir_bindings.BindingPlan { all_params ← [gap_p, p1], bindings ← [gap_p, p1] } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, gap_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Stage name mismatch between EntryPlan and BindingPlan
+    let kir_bindings.BindingPlan bad_stage_bp ← kir_bindings.BindingPlan { stage_name ← "other_stage" } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, bad_stage_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Empty entry.wgsl_name
+    let kir_entry.EntryPlan empty_wgsl_entry ← kir_entry.EntryPlan { wgsl_name ← "" } from base.entry
+    assert expect_reflect_error(base.program, empty_wgsl_entry, base.binding_plan, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Mismatched all_params count vs prog.stages[0].work.params
+    let kir_bindings.BindingPlan short_bp ← kir_bindings.BindingPlan { all_params ← [p0], bindings ← [p0] } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, short_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # EntryPlan launch disagrees with prog.stages[0].launch
+    let kir_admit.AdmittedLaunch diverged_l ← kir_admit.AdmittedLaunch { grid_x ← 4 } from base.entry.launch
+    let kir_entry.EntryPlan diverged_entry ← kir_entry.EntryPlan { launch ← diverged_l } from base.entry
+    assert expect_reflect_error(base.program, diverged_entry, base.binding_plan, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Non-Literal KIR launch axis
+    let program.SizeExpr ext_dim ← program.SizeExpr { kind ← "Extent", literal ← 0, buffer ← "b0", axis ← 0, left ← -1, right ← -1 }
+    let program.Launch ext_launch ← program.Launch { grid ← [ext_dim, lit_dim(1), lit_dim(1)], workgroup ← st0.launch.workgroup }
+    let program.Program ext_prog ← program.Program { stages ← [program.Stage { launch ← ext_launch } from st0] } from base.program
+    assert expect_reflect_error(ext_prog, base.entry, base.binding_plan, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Mismatched workgroup_threads (with matching KIR launch so thread check fires)
+    let kir_admit.AdmittedLaunch bad_threads_l ← kir_admit.AdmittedLaunch { workgroup_threads ← 32 } from base.entry.launch
+    let kir_entry.EntryPlan bad_threads_entry ← kir_entry.EntryPlan { launch ← bad_threads_l } from base.entry
+    assert expect_reflect_error(base.program, bad_threads_entry, base.binding_plan, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Out-of-bounds workgroup dim (with matching KIR launch so limit check fires)
+    let kir_admit.AdmittedLaunch oob_wg_l ← kir_admit.AdmittedLaunch { workgroup_x ← 257, workgroup_threads ← 257 } from base.entry.launch
+    let kir_entry.EntryPlan oob_wg_entry ← kir_entry.EntryPlan { launch ← oob_wg_l } from base.entry
+    let program.Program oob_prog ← program.Program { stages ← [program.Stage { launch ← make_kir_launch(1, 1, 1, 257, 1, 1) } from st0] } from base.program
+    assert expect_reflect_error(oob_prog, oob_wg_entry, base.binding_plan, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Program name, target, stage kind, and kernel domain mismatches
+    let program.Program bad_prog_name ← program.Program { name ← "other_prog" } from base.program
+    assert expect_reflect_error(bad_prog_name, base.entry, base.binding_plan, false).issue ≡ "wgsl_kir_reflect_error"
+
+    let program.Program bad_target ← program.Program { target ← "metal" } from base.program
+    assert expect_reflect_error(bad_target, base.entry, base.binding_plan, false).issue ≡ "wgsl_kir_reflect_error"
+
+    let program.Program bad_kind ← program.Program { stages ← [program.Stage { work ← program.Work { kind ← "Routine" } from st0.work } from st0] } from base.program
+    assert expect_reflect_error(bad_kind, base.entry, base.binding_plan, false).issue ≡ "wgsl_kir_reflect_error"
+
+    let program.Program bad_domain ← program.Program { stages ← [program.Stage { work ← program.Work { domain ← "Group" } from st0.work } from st0] } from base.program
+    assert expect_reflect_error(bad_domain, base.entry, base.binding_plan, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Stage count != 1
+    let program.Program zero_stages ← program.Program { stages ← [] } from base.program
+    assert expect_reflect_error(zero_stages, base.entry, base.binding_plan, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Duplicate wgsl_name in bindings and entry wgsl_name collision
+    let kir_bindings.PlannedParam dup_wgsl_p1 ← kir_bindings.PlannedParam { wgsl_name ← p0.wgsl_name } from p1
+    let kir_bindings.BindingPlan dup_wgsl_bp ← kir_bindings.BindingPlan { all_params ← [p0, dup_wgsl_p1], bindings ← [p0, dup_wgsl_p1] } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, dup_wgsl_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    let kir_bindings.PlannedParam col_wgsl_p0 ← kir_bindings.PlannedParam { wgsl_name ← base.entry.wgsl_name } from p0
+    let kir_bindings.BindingPlan col_wgsl_bp ← kir_bindings.BindingPlan { all_params ← [col_wgsl_p0, p1], bindings ← [col_wgsl_p0, p1] } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, col_wgsl_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Invalid unused_carriers entry
+    let kir_bindings.PlannedParam bad_unused ← kir_bindings.PlannedParam { is_bound ← false, treatment ← "omitted_unused_carrier", group ← -1, binding ← 0, wgsl_name ← "" } from p0
+    let kir_bindings.BindingPlan bad_unused_bp ← kir_bindings.BindingPlan { all_params ← [bad_unused, p1], bindings ← [p1], unused_carriers ← [bad_unused] } from base.binding_plan
+    assert expect_reflect_error(base.program, base.entry, bad_unused_bp, false).issue ≡ "wgsl_kir_reflect_error"
+
+    # Maps TargetError from type_node decode into ReflectError
+    let program.Param bad_type_param ← program.Param { type_node ← 999999 } from st0.work.params[0]
+    let program.Work bad_work ← program.Work { params ← [bad_type_param, st0.work.params[1]] } from st0.work
+    let program.Program bad_rec_prog ← program.Program { stages ← [program.Stage { work ← bad_work } from st0] } from base.program
+    let kir_bindings.PlannedParam bad_tn_match ← kir_bindings.PlannedParam { type_node ← 999999 } from p0
+    let kir_bindings.BindingPlan bad_tn_match_bp ← kir_bindings.BindingPlan { all_params ← [bad_tn_match, p1], bindings ← [bad_tn_match, p1] } from base.binding_plan
+    assert expect_reflect_error(bad_rec_prog, base.entry, bad_tn_match_bp, false).issue ≡ "wgsl_kir_reflect_error"
+}
