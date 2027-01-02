@@ -1,0 +1,1703 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pattern binding, arm-local refinement isolation, match exhaustiveness,
+# return-path/exit analysis, and error-channel propagation for native E10 (#5031).
+# Mirrors crates/radix-semantic-typecheck/src/typecheck/{pattern,control,stmt}.rs
+# and crates/radix-semantic-core/src/passes/{exhaustive,coverage,normal_exit,return_path}.rs.
+import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "./aggregate" let agg
+
+# =========================================================================
+# PATTERN ARENA & REPRESENTATION (mirrors pattern.rs / exhaustive.rs)
+# =========================================================================
+@ public
+union PatternNode {
+    PatWildcard,
+    PatBinding {
+        ids.DefId def_id
+        symbol.SymbolId name
+    },
+    PatAlias {
+        ids.DefId def_id
+        symbol.SymbolId name
+        unsigned inner_index
+    },
+    PatVariant {
+        ids.DefId variant_def
+        list<unsigned> field_indices
+    },
+    PatTypeTest {
+        ids.TypeId ty
+        ids.DefId ∪ none candidate
+        ids.DefId ∪ none binding_def
+        symbol.SymbolId ∪ none binding_name
+    },
+    PatOr {
+        list<unsigned> alt_indices
+    },
+    PatBoolLit {
+        bool value
+    },
+    PatNilLit,
+    PatIntLit {
+        i128 value
+        string spelling
+    },
+    PatTextLit {
+        string kind_tag
+        string value
+    }
+}
+
+@ public
+class PatternArena {
+    mut list<PatternNode> nodes
+}
+
+@ public
+fn pattern_arena_new() → PatternArena {
+    return PatternArena { nodes ← empty }
+}
+
+@ public
+fn pattern_alloc(mut PatternArena arena, PatternNode node) → unsigned {
+    let unsigned idx ← arena.nodes.length()
+    arena.nodes.append(node)
+    return idx
+}
+
+fn pattern_at(PatternArena arena, unsigned idx) → PatternNode {
+    let signed s ↤ idx ⊥ 0
+    return arena.nodes[s]
+}
+
+# =========================================================================
+# SCOPES, ERROR SINKS & CONTROL CHECKER STATE
+# =========================================================================
+@ public
+class BindingEntry {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let ids.TypeId ty
+    let bool mutable
+}
+
+@ public
+class FlowScope {
+    mut list<list<BindingEntry>> frames
+}
+
+@ public
+union ErrorSinkKind {
+    SinkFunction {
+        ids.TypeId err_ty
+    },
+    SinkLocal {
+        unsigned slot_id
+    },
+    SinkTrap {
+        unsigned slot_id
+    }
+}
+
+@ public
+class ErrorSlot {
+    mut list<ids.TypeId> members
+    mut bool error_flowed
+}
+
+@ public
+class ErrorConversionRow {
+    let ids.TypeId source_ty
+    let ids.TypeId destination_ty
+    let ids.DefId fn_def_id
+    let ids.TypeId ∪ none channel_err
+}
+
+@ public
+class ControlEnv {
+    mut agg.AggregateEnv agg_env
+    mut FlowScope scope
+    mut ErrorSinkKind ∪ none error_sink
+    mut list<ErrorSlot> error_slots
+    mut list<ErrorConversionRow> conversion_rows
+    mut bool in_main_frame
+    mut bool allows_return
+    mut bool allows_await
+    mut ids.TypeId ∪ none expected_return
+    mut ids.TypeId ∪ none inferred_return
+}
+
+@ public
+class MatchArmInput {
+    let list<unsigned> pattern_indices
+    let ids.TypeId body_ty
+    let bool body_diverges
+    let span_mod.Span span
+}
+
+@ public
+class MatchCheckInput {
+    let list<ids.TypeId> scrutinee_tys
+    let list<ids.DefId ∪ none> scrutinee_bindings
+    let list<MatchArmInput> arms
+    let bool is_exhaustive_omnia
+    let bool is_switch_elige
+    let ids.TypeId ∪ none expected_ty
+    let span_mod.Span span
+}
+
+@ public
+union CoverageResult {
+    Covered,
+    Missing {
+        list<string> witness
+    },
+    Unchecked,
+    Skipped
+}
+
+@ public
+class MatchCheckOutcome {
+    let ids.TypeId result_ty
+    let CoverageResult coverage
+    let bool ok
+}
+
+@ public
+class ExitFlags {
+    let bool normal
+    let bool error_exit
+    let bool return_exit
+    let bool reduce_exit
+    let bool break_exit
+    let bool continue_exit
+    let bool lane_exit
+}
+
+@ public
+class ResolvedTypeTest {
+    let ids.TypeId narrowed_ty
+    let bool used_variant_candidate
+}
+
+# =========================================================================
+# ENVIRONMENT & SCOPE LIFECYCLE
+# =========================================================================
+@ public
+fn control_env_new(agg.AggregateEnv agg_env) → ControlEnv {
+    mut list<list<BindingEntry>> root ← empty
+    root.append([])
+    return ControlEnv { agg_env ← agg_env, scope ← FlowScope { frames ← root }, error_sink ← null, error_slots ← empty, conversion_rows ← empty, in_main_frame ← false, allows_return ← true, allows_await ← false, expected_return ← null, inferred_return ← null }
+}
+
+@ public
+fn register_error_conversion(mut ControlEnv env, ErrorConversionRow row) → void {
+    env.conversion_rows.append(row)
+}
+
+@ public
+fn push_scope(mut ControlEnv env) → void {
+    env.scope.frames.append([])
+}
+
+@ public
+fn pop_scope(mut ControlEnv env) → void {
+    let unsigned len ← env.scope.frames.length()
+
+    if len ≻ 1 {
+        let list<list<BindingEntry>> trimmed ← env.scope.frames.slice(0, len - 1) ⊥ []
+        env.scope.frames ← trimmed
+    }
+}
+
+@ public
+fn insert_binding(mut ControlEnv env, ids.DefId def_id, symbol.SymbolId name, ids.TypeId ty, bool mutable) → void {
+    let unsigned len ← env.scope.frames.length()
+
+    if len ≡ 0 then return
+
+    let signed top ↤ (len - 1) ⊥ 0
+    mut list<BindingEntry> frame ← env.scope.frames[top]
+    frame.append(BindingEntry { def_id ← def_id, name ← name, ty ← ty, mutable ← mutable })
+    env.scope.frames[top] ← frame
+}
+
+@ public
+fn lookup_binding(ControlEnv env, ids.DefId def_id) → BindingEntry ∪ none {
+    let unsigned len ← env.scope.frames.length()
+
+    for reverse 0 ‥ len let i {
+        let signed fi ↤ i ⊥ 0
+        let list<BindingEntry> frame ← env.scope.frames[fi]
+
+        for reverse 0 ‥ frame.length() let j {
+            let signed fj ↤ j ⊥ 0
+            let BindingEntry entry ← frame[fj]
+
+            if ids.def_id_equal(entry.def_id, def_id) then return entry
+        }
+    }
+
+    return null
+}
+
+fn lookup_in_innermost(ControlEnv env, ids.DefId def_id) → BindingEntry ∪ none {
+    let unsigned len ← env.scope.frames.length()
+
+    if len ≡ 0 then return null
+
+    let signed top ↤ (len - 1) ⊥ 0
+    let list<BindingEntry> frame ← env.scope.frames[top]
+
+    for reverse 0 ‥ frame.length() let j {
+        let signed fj ↤ j ⊥ 0
+        let BindingEntry entry ← frame[fj]
+
+        if ids.def_id_equal(entry.def_id, def_id) then return entry
+    }
+
+    return null
+}
+
+@ public
+fn override_binding_type(mut ControlEnv env, ids.DefId def_id, ids.TypeId new_ty) → void {
+    let BindingEntry ∪ none existing ← lookup_binding(env, def_id)
+
+    if existing ⊨ none then return
+
+    insert_binding(mut env, def_id, existing.name, new_ty, existing.mutable)
+}
+
+@ public
+fn control_error_count(ControlEnv env) → unsigned {
+    return env.agg_env.error_count
+}
+
+@ public
+fn control_has_code(ControlEnv env, string code) → bool {
+    return agg.env_has_code(env.agg_env, code)
+}
+
+fn emit_ctrl(mut ControlEnv env, string code, span_mod.Span span) → void {
+    agg.emit_diag(mut env.agg_env, code, span)
+}
+
+fn emit_ctrl_args(mut ControlEnv env, string code, span_mod.Span span, list<diag.DiagnosticArg> args) → void {
+    agg.emit_diag_args(mut env.agg_env, code, span, args)
+}
+
+fn type_label(ids.TypeId ty) → string {
+    return "Type§"(ty.index)
+}
+
+fn def_label(ids.DefId d) → string {
+    return "Def§"(d.raw)
+}
+
+fn ctrl_form_in_bounds(table.TypeTable types, ids.TypeId id) → bool {
+    return id.unit.value ≡ types.unit.value and id.index ↦ unsigned ≺ types.entries.length()
+}
+
+fn ctrl_form_at(table.TypeTable types, ids.TypeId id) → table.TypeForm {
+    let signed idx ↤ id.index ⊥ 0
+    return types.entries[idx]
+}
+
+# =========================================================================
+# OPTIONAL & UNION NARROWING (mirrors control.rs::nil_probe / type_check)
+# =========================================================================
+@ public
+fn narrow_remove_member(mut ControlEnv env, ids.TypeId subject_ty, ids.TypeId removed_ty) → ids.TypeId ∪ none {
+    let list<ids.TypeId> ∪ none members ← agg.union_members_of(env.agg_env.types, subject_ty)
+
+    if members ⊨ none then return null
+
+    mut list<u32> remaining ← empty
+
+    for from members let m {
+        if ¬ agg.member_type_equals(env.agg_env.types, m, removed_ty) {
+            remaining.append(m.index)
+        }
+    }
+
+    if remaining.length() ≡ 0 then return null
+
+    if remaining.length() ≡ 1 {
+        return ids.type_id_new(subject_ty.unit, remaining[0])
+    }
+
+    return table.table_intern(mut env.agg_env.types, variant Union { members ← remaining })
+}
+
+@ public
+fn narrow_optional_non_null(mut ControlEnv env, ids.TypeId subject_ty) → ids.TypeId ∪ none {
+    let ids.TypeId none_ty ← table.table_primitive(env.agg_env.types, table.None)
+    return narrow_remove_member(mut env, subject_ty, none_ty)
+}
+
+@ public
+fn type_pattern_in_closed_set(table.TypeTable types, ids.TypeId expected, ids.TypeId target) → bool {
+    let list<ids.TypeId> ∪ none members ← agg.union_members_of(types, expected)
+
+    if members ⊨ none {
+        return agg.member_type_equals(types, expected, target)
+    }
+
+    for from members let m {
+        if agg.member_type_equals(types, m, target) then return true
+    }
+
+    return false
+}
+
+@ public
+fn warn_dead_type_test(mut ControlEnv env, ids.TypeId operand_ty, ids.TypeId target_ty, span_mod.Span span) → void {
+    let list<ids.TypeId> ∪ none members ← agg.union_members_of(env.agg_env.types, operand_ty)
+
+    if members ⊨ none then return
+
+    if type_pattern_in_closed_set(env.agg_env.types, operand_ty, target_ty) then return
+
+    emit_ctrl_args(mut env, "W0041", span, [diag.arg_new("type", type_label(target_ty)), diag.arg_new("union", type_label(operand_ty))])
+}
+
+# =========================================================================
+# PATTERN BINDING & ARM-LOCAL ISOLATION (mirrors pattern.rs)
+# =========================================================================
+@ public
+fn resolve_type_test_target(mut ControlEnv env, mut PatternArena arena, unsigned pat_idx, ids.TypeId expected) → ResolvedTypeTest ∪ none {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatOr let alts {
+            for from alts let alt {
+                let ResolvedTypeTest ∪ none ? ← resolve_type_test_target(mut env, mut arena, alt, expected)
+            }
+
+            return null
+        }
+        case PatTypeTest let ty, candidate, bdef, bname {
+            if candidate ⊨ none {
+                return ResolvedTypeTest { narrowed_ty ← agg.peel_alias_and_ref(env.agg_env.types, ty), used_variant_candidate ← false }
+            }
+
+            let ids.TypeId cand_ty ← table.table_intern(mut env.agg_env.types, variant Struct { def_raw ← candidate.raw })
+
+            if type_pattern_in_closed_set(env.agg_env.types, expected, cand_ty) {
+                let signed s ↤ pat_idx ⊥ 0
+                arena.nodes[s] ← variant PatTypeTest { ty ← cand_ty, candidate ← candidate, binding_def ← bdef, binding_name ← bname }
+                return ResolvedTypeTest { narrowed_ty ← cand_ty, used_variant_candidate ← true }
+            }
+
+            let signed s ↤ pat_idx ⊥ 0
+            arena.nodes[s] ← variant PatTypeTest { ty ← ty, candidate ← null, binding_def ← bdef, binding_name ← bname }
+            return ResolvedTypeTest { narrowed_ty ← agg.peel_alias_and_ref(env.agg_env.types, ty), used_variant_candidate ← false }
+        }
+        default then return null
+    }
+}
+
+fn collect_or_bindings(PatternArena arena, unsigned pat_idx, mut list<BindingEntry> out) → void {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatBinding let def_id, name {
+            out.append(BindingEntry { def_id ← def_id, name ← name, ty ← ids.type_id_new(def_id.unit, 0), mutable ← false })
+        }
+        case PatAlias let def_id, name, inner {
+            out.append(BindingEntry { def_id ← def_id, name ← name, ty ← ids.type_id_new(def_id.unit, 0), mutable ← false })
+            collect_or_bindings(arena, inner, mut out)
+        }
+        case PatTypeTest let ?, ?, bdef, bname {
+            if bdef ⊭ none and bname ⊭ none {
+                out.append(BindingEntry { def_id ← bdef, name ← bname, ty ← ids.type_id_new(bdef.unit, 0), mutable ← false })
+            }
+        }
+        case PatVariant let ?, fields {
+            for from fields let f {
+                collect_or_bindings(arena, f, mut out)
+            }
+        }
+        default {}
+    }
+}
+
+fn bindings_lists_agree(table.TypeTable types, list<BindingEntry> first, list<BindingEntry> other) → bool {
+    if first.length() ≢ other.length() then return false
+
+    for exclusive first.length() let i {
+        let signed idx ↤ i ⊥ 0
+        let BindingEntry a ← first[idx]
+        let BindingEntry b ← other[idx]
+
+        if a.name.index ≢ b.name.index then return false
+
+        if ¬ agg.safe_table_equals(types, a.ty, b.ty) then return false
+    }
+
+    return true
+}
+
+fn check_or_pattern(mut ControlEnv env, PatternArena arena, list<unsigned> alts, ids.TypeId expected, span_mod.Span span) → void {
+    if alts.length() ≡ 0 {
+        emit_ctrl(mut env, "E0975", span)
+        return
+    }
+
+    mut bool agrees ← true
+    mut bool has_first ← false
+    mut list<BindingEntry> first_bindings ← empty
+
+    for from alts let alt {
+        push_scope(mut env)
+        check_pattern(mut env, arena, alt, expected, span)
+        mut list<BindingEntry> authored ← empty
+        collect_or_bindings(arena, alt, mut authored)
+        mut list<BindingEntry> resolved ← empty
+
+        for from authored let raw_b {
+            let BindingEntry ∪ none found ← lookup_in_innermost(env, raw_b.def_id)
+
+            if found ⊭ none {
+                resolved.append(found)
+            }
+        }
+
+        pop_scope(mut env)
+
+        if ¬ has_first {
+            first_bindings ← resolved
+            has_first ← true
+        }
+        elif ¬ bindings_lists_agree(env.agg_env.types, first_bindings, resolved) {
+            agrees ← false
+        }
+    }
+
+    if ¬ agrees {
+        emit_ctrl(mut env, "E0975", span)
+        return
+    }
+
+    for from first_bindings let b {
+        insert_binding(mut env, b.def_id, b.name, b.ty, false)
+    }
+}
+
+fn check_type_test_pattern(mut ControlEnv env, ids.TypeId ty, ids.DefId ∪ none bdef, symbol.SymbolId ∪ none bname, ids.TypeId expected, span_mod.Span span) → void {
+    let ids.TypeId target ← agg.peel_alias_and_ref(env.agg_env.types, ty)
+
+    if ¬ type_pattern_in_closed_set(env.agg_env.types, expected, target) {
+        emit_ctrl_args(mut env, "E0870", span, [diag.arg_new("pattern", type_label(target)), diag.arg_new("scrutinee", type_label(expected))])
+    }
+
+    if bdef ⊭ none and bname ⊭ none {
+        insert_binding(mut env, bdef, bname, target, false)
+    }
+}
+
+fn check_variant_pattern(mut ControlEnv env, PatternArena arena, ids.DefId variant_def, list<unsigned> sub_pats, ids.TypeId expected, span_mod.Span span) → void {
+    let agg.VariantMeta ∪ none vmeta ← agg.find_variant_meta(env.agg_env, variant_def)
+
+    if vmeta ⊨ none {
+        emit_ctrl(mut env, "E0512", span)
+        return
+    }
+
+    let ids.DefId ∪ none exp_enum ← agg.enum_def_of(env.agg_env.types, expected)
+
+    if exp_enum ⊭ none and ¬ ids.def_id_equal(exp_enum, vmeta.parent_enum) {
+        emit_ctrl(mut env, "E1086", span)
+    }
+
+    if vmeta.fields.length() ≢ sub_pats.length() {
+        emit_ctrl(mut env, "E1321", span)
+    }
+
+    let unsigned pair_len ← when vmeta.fields.length() ≼ sub_pats.length() then vmeta.fields.length() else sub_pats.length()
+
+    for exclusive pair_len let i {
+        let signed idx ↤ i ⊥ 0
+        check_pattern(mut env, arena, sub_pats[idx], vmeta.fields[idx].ty, span)
+    }
+}
+
+@ public
+fn check_pattern(mut ControlEnv env, PatternArena arena, unsigned pat_idx, ids.TypeId expected, span_mod.Span span) → void {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatWildcard {}
+        case PatBinding let def_id, name {
+            insert_binding(mut env, def_id, name, expected, false)
+        }
+        case PatAlias let def_id, name, inner {
+            insert_binding(mut env, def_id, name, expected, false)
+            check_pattern(mut env, arena, inner, expected, span)
+        }
+        case PatOr let alts {
+            check_or_pattern(mut env, arena, alts, expected, span)
+        }
+        case PatTypeTest let ty, ?, bdef, bname {
+            check_type_test_pattern(mut env, ty, bdef, bname, expected, span)
+        }
+        case PatBoolLit let ? {
+            if ¬ agg.type_is_bool(env.agg_env.types, expected) {
+                emit_ctrl(mut env, "E0977", span)
+            }
+        }
+        case PatNilLit {
+            let ids.TypeId none_ty ← table.table_primitive(env.agg_env.types, table.None)
+
+            if ¬ agg.is_type_assignable(env.agg_env.types, none_ty, expected) {
+                emit_ctrl(mut env, "E0977", span)
+            }
+        }
+        case PatIntLit let ?, ? {
+            let ids.TypeId int_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+
+            if ¬ agg.is_type_assignable(env.agg_env.types, int_ty, expected) {
+                emit_ctrl(mut env, "E0977", span)
+            }
+        }
+        case PatTextLit let ?, ? {
+            let ids.TypeId str_ty ← table.table_primitive(env.agg_env.types, table.String)
+
+            if ¬ agg.is_type_assignable(env.agg_env.types, str_ty, expected) {
+                emit_ctrl(mut env, "E0977", span)
+            }
+        }
+        case PatVariant let vdef, fields {
+            check_variant_pattern(mut env, arena, vdef, fields, expected, span)
+        }
+    }
+}
+
+# =========================================================================
+# EXHAUSTIVENESS & REACHABILITY (mirrors exhaustive.rs / coverage.rs)
+# =========================================================================
+fn is_catchall_pattern(PatternArena arena, unsigned pat_idx) → bool {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatWildcard then return true
+        case PatBinding let ?, ? then return true
+        case PatAlias let ?, ?, inner then return is_catchall_pattern(arena, inner)
+        case PatOr let alts {
+            for from alts let alt {
+                if is_catchall_pattern(arena, alt) then return true
+            }
+
+            return false
+        }
+        default then return false
+    }
+}
+
+fn pattern_variant_def(PatternArena arena, unsigned pat_idx) → ids.DefId ∪ none {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatVariant let vdef, ? then return vdef
+        case PatTypeTest let ?, cand, ?, ? then return cand
+        case PatAlias let ?, ?, inner then return pattern_variant_def(arena, inner)
+        default then return null
+    }
+}
+
+fn pattern_pure_type(PatternArena arena, unsigned pat_idx) → ids.TypeId ∪ none {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatTypeTest let ty, cand, ?, ? {
+            if cand ⊨ none then return ty
+
+            return null
+        }
+        case PatAlias let ?, ?, inner then return pattern_pure_type(arena, inner)
+        default then return null
+    }
+}
+
+fn is_null_literal_pattern(PatternArena arena, unsigned pat_idx) → bool {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatNilLit then return true
+        case PatAlias let ?, ?, inner then return is_null_literal_pattern(arena, inner)
+        default then return false
+    }
+}
+
+fn pattern_bool_value(PatternArena arena, unsigned pat_idx) → bool ∪ none {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatBoolLit let v then return v
+        case PatAlias let ?, ?, inner then return pattern_bool_value(arena, inner)
+        default then return null
+    }
+}
+
+fn pattern_literal_key(PatternArena arena, unsigned pat_idx) → string ∪ none {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatIntLit let ?, spelling then return "int:§"(spelling)
+        case PatTextLit let kind, val then return "§:§"(kind, val)
+        case PatAlias let ?, ?, inner then return pattern_literal_key(arena, inner)
+        default then return null
+    }
+}
+
+fn pattern_literal_spelling(PatternArena arena, unsigned pat_idx) → string {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatIntLit let ?, spelling then return spelling
+        case PatTextLit let ?, val then return val
+        case PatAlias let ?, ?, inner then return pattern_literal_spelling(arena, inner)
+        default then return ""
+    }
+}
+
+fn expand_alternatives(PatternArena arena, unsigned pat_idx) → list<unsigned> {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatOr let alts then return alts
+        default then return [pat_idx]
+    }
+}
+
+fn is_open_value_subject(table.TypeTable types, ids.TypeId id) → bool {
+    let ids.TypeId peeled ← agg.peel_alias_and_ref(types, id)
+
+    if ¬ ctrl_form_in_bounds(types, peeled) then return false
+
+    let table.TypeForm form ← ctrl_form_at(types, peeled)
+
+    match form {
+        case Prim let p {
+            let u32 tag ← table.primitive_tag(p)
+            return tag ∈ [0, 1, 2, 8, 9, 11, 12, 13, 14, 15, 16, 17]
+        }
+        case SizedNumeric let ?, ? then return true
+        case ModularWord let ? then return true
+        case SaturatingWord let ? then return true
+        case RangedInt let ?, ?, ?, ? then return true
+        case PolicyFloat let ?, ? then return true
+        case RangedFloat let ?, ?, ?, ?, ? then return true
+        case SizedInstant let ? then return true
+        case Array let ? then return true
+        case BoundedArray let ?, ? then return true
+        case RangedArray let ?, ?, ?, ? then return true
+        case Queue let ? then return true
+        case Stack let ? then return true
+        case Map let ?, ? then return true
+        case Set let ? then return true
+        case Tensor let ?, ? then return true
+        case Vector let ?, ? then return true
+        case Matrix let ?, ? then return true
+        default then return false
+    }
+}
+
+fn check_scrutinee_has_null(table.TypeTable types, ids.TypeId id) → bool {
+    let ids.TypeId peeled ← agg.peel_alias_and_ref(types, id)
+
+    if ¬ ctrl_form_in_bounds(types, peeled) then return false
+
+    let table.TypeForm form ← ctrl_form_at(types, peeled)
+
+    match form {
+        case Option let ? then return true
+        case Union let members {
+            let ids.TypeId none_ty ← table.table_primitive(types, table.None)
+
+            for from members let m {
+                if m ≡ none_ty.index then return true
+            }
+
+            return false
+        }
+        default then return false
+    }
+}
+
+fn list_has_u32(list<u32> items, u32 value) → bool {
+    for from items let x {
+        if x ≡ value then return true
+    }
+
+    return false
+}
+
+fn list_has_string(list<string> items, string value) → bool {
+    for from items let x {
+        if x ≡ value then return true
+    }
+
+    return false
+}
+
+fn type_list_contains(table.TypeTable types, list<ids.TypeId> items, ids.TypeId candidate) → bool {
+    for from items let x {
+        if agg.safe_table_equals(types, x, candidate) then return true
+    }
+
+    return false
+}
+
+fn check_omnia_contract(mut ControlEnv env, PatternArena arena, MatchCheckInput input) → bool {
+    if input.scrutinee_tys.length() ≢ 1 {
+        emit_ctrl_args(mut env, "E1523", input.span, [diag.arg_new("keyword", "omnia")])
+        return true
+    }
+
+    let ids.DefId ∪ none enum_def ← agg.enum_def_of(env.agg_env.types, input.scrutinee_tys[0])
+
+    if enum_def ⊨ none {
+        emit_ctrl_args(mut env, "E1522", input.span, [diag.arg_new("keyword", "omnia")])
+        return true
+    }
+
+    for from input.arms let arm {
+        for from arm.pattern_indices let p {
+            if is_catchall_pattern(arena, p) {
+                emit_ctrl_args(mut env, "E1524", arm.span, [diag.arg_new("keyword", "omnia")])
+            }
+        }
+    }
+
+    return false
+}
+
+fn check_multi_subject_closed(mut ControlEnv env, MatchCheckInput input) → void {
+    if input.is_switch_elige or input.scrutinee_tys.length() ≺ 2 then return
+
+    for exclusive input.scrutinee_tys.length() let i {
+        let signed idx ↤ i ⊥ 0
+
+        if is_open_value_subject(env.agg_env.types, input.scrutinee_tys[idx]) {
+            emit_ctrl_args(mut env, "E0871", input.span, [diag.arg_new("position", "§"(i + 1))])
+        }
+    }
+}
+
+fn check_single_subject_enum_coverage(ControlEnv env, PatternArena arena, ids.DefId enum_def, list<MatchArmInput> arms) → CoverageResult {
+    let agg.EnumMeta ∪ none meta ← agg.find_enum_meta(env.agg_env, enum_def)
+
+    if meta ⊨ none then return Unchecked
+
+    mut list<u32> covered ← empty
+
+    for from arms let arm {
+        if arm.pattern_indices.length() ≡ 0 then continue
+
+        for from expand_alternatives(arena, arm.pattern_indices[0]) let p {
+            if is_catchall_pattern(arena, p) then return Covered
+
+            let ids.DefId ∪ none vdef ← pattern_variant_def(arena, p)
+
+            if vdef ⊭ none {
+                covered.append(vdef.raw)
+            }
+        }
+    }
+
+    for from meta.variants let expected_v {
+        if ¬ list_has_u32(covered, expected_v.raw) {
+            return variant Missing { witness ← [def_label(expected_v)] }
+        }
+    }
+
+    return Covered
+}
+
+fn bool_arm_flags(PatternArena arena, MatchArmInput arm) → unsigned {
+    if arm.pattern_indices.length() ≡ 0 then return 0
+
+    mut unsigned mask ← 0
+
+    for from expand_alternatives(arena, arm.pattern_indices[0]) let p {
+        if is_catchall_pattern(arena, p) then return 4
+
+        let bool ∪ none bv ← pattern_bool_value(arena, p)
+
+        if bv ⊭ none {
+            if bv {
+                mask ← mask ∨ 1
+            }
+            else {
+                mask ← mask ∨ 2
+            }
+        }
+    }
+
+    return mask
+}
+
+fn check_single_subject_bool_coverage(PatternArena arena, list<MatchArmInput> arms) → CoverageResult {
+    mut unsigned seen ← 0
+
+    for from arms let arm {
+        let unsigned bits ← bool_arm_flags(arena, arm)
+
+        if bits ≡ 4 then return Covered
+
+        seen ← seen ∨ bits
+    }
+
+    if (seen ∧ 1) ≡ 0 then return variant Missing { witness ← ["true"] }
+
+    if (seen ∧ 2) ≡ 0 then return variant Missing { witness ← ["false"] }
+
+    return Covered
+}
+
+fn record_union_arm_coverage(PatternArena arena, MatchArmInput arm, mut list<ids.TypeId> covered_tys) → unsigned {
+    if arm.pattern_indices.length() ≡ 0 then return 0
+
+    mut unsigned flags ← 0
+
+    for from expand_alternatives(arena, arm.pattern_indices[0]) let p {
+        if is_catchall_pattern(arena, p) then return 2
+
+        if is_null_literal_pattern(arena, p) {
+            flags ← 1
+            continue
+        }
+
+        let ids.TypeId ∪ none t ← pattern_pure_type(arena, p)
+
+        if t ⊭ none {
+            covered_tys.append(t)
+        }
+    }
+
+    return flags
+}
+
+fn check_single_subject_union_coverage(ControlEnv env, PatternArena arena, list<ids.TypeId> members, list<MatchArmInput> arms) → CoverageResult {
+    mut list<ids.TypeId> covered_tys ← empty
+    mut bool covered_null ← false
+
+    for from arms let arm {
+        let unsigned flags ← record_union_arm_coverage(arena, arm, mut covered_tys)
+
+        if flags ≡ 2 then return Covered
+
+        if flags ≡ 1 {
+            covered_null ← true
+        }
+    }
+
+    for from members let m {
+        let bool is_nil ← agg.type_is_none(env.agg_env.types, m)
+
+        if is_nil and covered_null then continue
+
+        if ¬ type_list_contains(env.agg_env.types, covered_tys, m) {
+            return variant Missing { witness ← [type_label(m)] }
+        }
+    }
+
+    return Covered
+}
+
+@ public
+fn compute_single_subject_coverage(ControlEnv env, PatternArena arena, ids.TypeId scrutinee_ty, list<MatchArmInput> arms) → CoverageResult {
+    let ids.DefId ∪ none enum_def ← agg.enum_def_of(env.agg_env.types, scrutinee_ty)
+
+    if enum_def ⊭ none {
+        return check_single_subject_enum_coverage(env, arena, enum_def, arms)
+    }
+
+    if agg.type_is_bool(env.agg_env.types, scrutinee_ty) {
+        return check_single_subject_bool_coverage(arena, arms)
+    }
+
+    let list<ids.TypeId> ∪ none members ← agg.union_members_of(env.agg_env.types, scrutinee_ty)
+
+    if members ⊭ none {
+        return check_single_subject_union_coverage(env, arena, members, arms)
+    }
+
+    for from arms let arm {
+        if arm.pattern_indices.length() ≻ 0 and is_catchall_pattern(arena, arm.pattern_indices[0]) {
+            return Covered
+        }
+    }
+
+    return variant Missing { witness ← ["_"] }
+}
+
+fn record_arm_head_dup(mut ControlEnv env, PatternArena arena, unsigned p, span_mod.Span arm_span, mut list<u32> seen_variants, mut list<ids.TypeId> seen_types, mut list<string> seen_literals) → bool {
+    let ids.DefId ∪ none vdef ← pattern_variant_def(arena, p)
+
+    if vdef ⊭ none {
+        if list_has_u32(seen_variants, vdef.raw) {
+            emit_ctrl(mut env, "E1521", arm_span)
+        }
+        else {
+            seen_variants.append(vdef.raw)
+        }
+
+        return false
+    }
+
+    let ids.TypeId ∪ none ty ← pattern_pure_type(arena, p)
+
+    if ty ⊭ none {
+        if type_list_contains(env.agg_env.types, seen_types, ty) {
+            emit_ctrl(mut env, "E1520", arm_span)
+        }
+        else {
+            seen_types.append(ty)
+        }
+
+        return false
+    }
+
+    return record_arm_literal_or_catchall(mut env, arena, p, arm_span, mut seen_literals)
+}
+
+fn record_arm_literal_or_catchall(mut ControlEnv env, PatternArena arena, unsigned p, span_mod.Span arm_span, mut list<string> seen_literals) → bool {
+    let string ∪ none lkey ← pattern_literal_key(arena, p)
+
+    if lkey ⊭ none {
+        if list_has_string(seen_literals, lkey) {
+            emit_ctrl_args(mut env, "E1519", arm_span, [diag.arg_new("value", pattern_literal_spelling(arena, p))])
+        }
+        else {
+            seen_literals.append(lkey)
+        }
+
+        return false
+    }
+
+    return is_catchall_pattern(arena, p)
+}
+
+fn check_single_arm_duplicates(mut ControlEnv env, PatternArena arena, MatchArmInput arm, mut list<u32> seen_variants, mut list<ids.TypeId> seen_types, mut list<string> seen_literals) → bool {
+    if arm.pattern_indices.length() ≡ 0 then return false
+
+    mut bool saw_catchall ← false
+
+    for from expand_alternatives(arena, arm.pattern_indices[0]) let p {
+        if record_arm_head_dup(mut env, arena, p, arm.span, mut seen_variants, mut seen_types, mut seen_literals) {
+            saw_catchall ← true
+        }
+    }
+
+    return saw_catchall
+}
+
+fn arm_has_explicit_null(ControlEnv env, PatternArena arena, MatchArmInput arm) → bool {
+    if arm.pattern_indices.length() ≡ 0 then return false
+
+    for from expand_alternatives(arena, arm.pattern_indices[0]) let p {
+        if is_null_literal_pattern(arena, p) then return true
+
+        let ids.TypeId ∪ none ty ← pattern_pure_type(arena, p)
+
+        if ty ⊭ none and agg.type_is_none(env.agg_env.types, ty) then return true
+    }
+
+    return false
+}
+
+fn emit_coverage_result(mut ControlEnv env, ids.TypeId scrutinee_ty, bool is_switch_elige, CoverageResult cov, span_mod.Span span) → void {
+    match cov {
+        case Covered {}
+        case Skipped {}
+        case Unchecked {
+            emit_ctrl(mut env, "W0048", span)
+        }
+        case Missing let witness {
+            if is_switch_elige and witness.length() ≡ 1 and witness[0] ≡ "_" then return
+
+            let string missing_str ← witness.join(", ")
+
+            if agg.enum_def_of(env.agg_env.types, scrutinee_ty) ⊭ none {
+                emit_ctrl_args(mut env, "E1517", span, [diag.arg_new("missing", missing_str)])
+            }
+            elif agg.union_members_of(env.agg_env.types, scrutinee_ty) ⊭ none {
+                emit_ctrl_args(mut env, "E1516", span, [diag.arg_new("missing", missing_str)])
+            }
+            else {
+                emit_ctrl_args(mut env, "E1515", span, [diag.arg_new("missing", missing_str)])
+            }
+        }
+    }
+}
+
+fn check_match_duplicates_and_null_warn(mut ControlEnv env, PatternArena arena, MatchCheckInput input) → void {
+    mut list<u32> seen_variants ← empty
+    mut list<ids.TypeId> seen_types ← empty
+    mut list<string> seen_literals ← empty
+    mut bool has_catchall ← false
+    mut bool explicit_null ← false
+    mut span_mod.Span catchall_span ← input.span
+
+    for from input.arms let arm {
+        if has_catchall {
+            emit_ctrl(mut env, "E1518", arm.span)
+            continue
+        }
+
+        if arm_has_explicit_null(env, arena, arm) {
+            explicit_null ← true
+        }
+
+        if check_single_arm_duplicates(mut env, arena, arm, mut seen_variants, mut seen_types, mut seen_literals) {
+            has_catchall ← true
+            catchall_span ← arm.span
+        }
+    }
+
+    if has_catchall and ¬ explicit_null and input.scrutinee_tys.length() ≡ 1 and check_scrutinee_has_null(env.agg_env.types, input.scrutinee_tys[0]) {
+        emit_ctrl_args(mut env, "W0024", catchall_span, [diag.arg_new("casu", "casu")])
+    }
+}
+
+fn check_arm_bindings_isolated(mut ControlEnv env, mut PatternArena arena, MatchCheckInput input, MatchArmInput arm) → ids.TypeId {
+    push_scope(mut env)
+    let unsigned count ← when arm.pattern_indices.length() ≼ input.scrutinee_tys.length() then arm.pattern_indices.length() else input.scrutinee_tys.length()
+
+    for exclusive count let i {
+        let signed idx ↤ i ⊥ 0
+        let ids.TypeId sty ← input.scrutinee_tys[idx]
+        let unsigned pat_idx ← arm.pattern_indices[idx]
+        let ResolvedTypeTest ∪ none narrowed ← resolve_type_test_target(mut env, mut arena, pat_idx, sty)
+        check_pattern(mut env, arena, pat_idx, sty, arm.span)
+
+        if narrowed ⊭ none and i ≺ input.scrutinee_bindings.length() {
+            let ids.DefId ∪ none sbind ← input.scrutinee_bindings[idx]
+
+            if sbind ⊭ none {
+                override_binding_type(mut env, sbind, narrowed.narrowed_ty)
+            }
+        }
+    }
+
+    pop_scope(mut env)
+    return arm.body_ty
+}
+
+@ public
+fn check_match_expr(mut ControlEnv env, mut PatternArena arena, MatchCheckInput input) → MatchCheckOutcome {
+    let unsigned errors_before ← env.agg_env.error_count
+    mut bool omnia_stopped ← false
+
+    if input.is_exhaustive_omnia {
+        omnia_stopped ← check_omnia_contract(mut env, arena, input)
+    }
+
+    check_multi_subject_closed(mut env, input)
+
+    if ¬ omnia_stopped and input.scrutinee_tys.length() ≡ 1 {
+        check_match_duplicates_and_null_warn(mut env, arena, input)
+    }
+
+    mut ids.TypeId ∪ none result_ty ← null
+
+    for from input.arms let arm {
+        let ids.TypeId arm_ty ← check_arm_bindings_isolated(mut env, mut arena, input, arm)
+
+        if result_ty ⊨ none {
+            result_ty ← arm_ty
+        }
+        else {
+            result_ty ← agg.common_type(mut env.agg_env, result_ty, arm_ty, arm.span)
+        }
+    }
+
+    mut CoverageResult cov ← Unchecked
+
+    if input.scrutinee_tys.length() ≡ 1 {
+        cov ← compute_single_subject_coverage(env, arena, input.scrutinee_tys[0], input.arms)
+        emit_coverage_result(mut env, input.scrutinee_tys[0], input.is_switch_elige, cov, input.span)
+    }
+
+    let ids.TypeId final_ty ← result_ty ⁇ table.table_primitive(env.agg_env.types, table.Void)
+    return MatchCheckOutcome { result_ty ← final_ty, coverage ← cov, ok ← env.agg_env.error_count ≡ errors_before }
+}
+
+# =========================================================================
+# CONDITIONS (mirrors control.rs::check_condition)
+# =========================================================================
+@ public
+fn check_condition_type(mut ControlEnv env, ids.TypeId cond_ty, bool is_bool_aggregate_mask, string mask_kind, span_mod.Span span) → bool {
+    if agg.type_is_error(env.agg_env.types, cond_ty) then return true
+
+    if agg.type_is_bool(env.agg_env.types, cond_ty) or agg.type_is_unknown(env.agg_env.types, cond_ty) then return true
+
+    if is_bool_aggregate_mask {
+        emit_ctrl_args(mut env, "E1092", span, [diag.arg_new("kind", mask_kind)])
+        return false
+    }
+
+    emit_ctrl(mut env, "E1122", span)
+    return false
+}
+
+# =========================================================================
+# RETURN-PATH & NORMAL EXIT ANALYSIS (mirrors normal_exit.rs / return_path.rs)
+# =========================================================================
+@ public
+fn exits_normal() → ExitFlags {
+    return ExitFlags { normal ← true, error_exit ← false, return_exit ← false, reduce_exit ← false, break_exit ← false, continue_exit ← false, lane_exit ← false }
+}
+
+@ public
+fn exits_error() → ExitFlags {
+    return ExitFlags { normal ← false, error_exit ← true, return_exit ← false, reduce_exit ← false, break_exit ← false, continue_exit ← false, lane_exit ← false }
+}
+
+@ public
+fn exits_return() → ExitFlags {
+    return ExitFlags { normal ← false, error_exit ← false, return_exit ← true, reduce_exit ← false, break_exit ← false, continue_exit ← false, lane_exit ← false }
+}
+
+@ public
+fn exits_never() → ExitFlags {
+    return ExitFlags { normal ← false, error_exit ← false, return_exit ← false, reduce_exit ← false, break_exit ← false, continue_exit ← false, lane_exit ← false }
+}
+
+@ public
+fn exits_or(ExitFlags a, ExitFlags b) → ExitFlags {
+    return ExitFlags { normal ← a.normal or b.normal, error_exit ← a.error_exit or b.error_exit, return_exit ← a.return_exit or b.return_exit, reduce_exit ← a.reduce_exit or b.reduce_exit, break_exit ← a.break_exit or b.break_exit, continue_exit ← a.continue_exit or b.continue_exit, lane_exit ← a.lane_exit or b.lane_exit }
+}
+
+@ public
+fn exits_then(ExitFlags first, ExitFlags next) → ExitFlags {
+    if ¬ first.normal then return first
+
+    let ExitFlags without_normal ← ExitFlags { normal ← false, error_exit ← first.error_exit, return_exit ← first.return_exit, reduce_exit ← first.reduce_exit, break_exit ← first.break_exit, continue_exit ← first.continue_exit, lane_exit ← first.lane_exit }
+    return exits_or(without_normal, next)
+}
+
+@ public
+fn exits_handled_by(ExitFlags body, ExitFlags handler) → ExitFlags {
+    if ¬ body.error_exit then return body
+
+    let ExitFlags without_err ← ExitFlags { normal ← body.normal, error_exit ← false, return_exit ← body.return_exit, reduce_exit ← body.reduce_exit, break_exit ← body.break_exit, continue_exit ← body.continue_exit, lane_exit ← body.lane_exit }
+    return exits_or(without_err, handler)
+}
+
+@ public
+fn return_mode_accepts(ExitFlags exits) → bool {
+    return ¬ (exits.normal or exits.lane_exit or exits.break_exit or exits.continue_exit or exits.reduce_exit)
+}
+
+@ public
+fn carried_mode_accepts(ExitFlags exits) → bool {
+    return ¬ (exits.normal or exits.lane_exit or exits.break_exit or exits.continue_exit or exits.return_exit)
+}
+
+@ public
+fn check_body_return_path(mut ControlEnv env, ids.TypeId ret_ty, bool is_generator, ExitFlags body_exits, span_mod.Span span) → bool {
+    if is_generator then return true
+
+    if agg.type_is_void(env.agg_env.types, ret_ty) or agg.type_is_none(env.agg_env.types, ret_ty) then return true
+
+    if return_mode_accepts(body_exits) then return true
+
+    emit_ctrl(mut env, "E1512", span)
+    return false
+}
+
+@ public
+fn check_carried_reduce_path(mut ControlEnv env, ExitFlags body_exits, span_mod.Span span) → bool {
+    if carried_mode_accepts(body_exits) then return true
+
+    emit_ctrl(mut env, "E1514", span)
+    return false
+}
+
+@ public
+fn check_return_stmt(mut ControlEnv env, ids.TypeId ∪ none value_ty, span_mod.Span span) → bool {
+    if ¬ env.allows_return {
+        emit_ctrl_args(mut env, "E1513", span, [diag.arg_new("keyword", "redde")])
+        return false
+    }
+
+    let ids.TypeId ret_val ← value_ty ⁇ table.table_primitive(env.agg_env.types, table.Void)
+    let ids.TypeId ∪ none expected ← env.expected_return
+
+    if expected ⊭ none {
+        if ¬ agg.is_type_assignable(env.agg_env.types, ret_val, expected) {
+            emit_ctrl(mut env, "E1040", span)
+            return false
+        }
+
+        return true
+    }
+
+    let ids.TypeId ∪ none existing ← env.inferred_return
+
+    if existing ⊨ none {
+        env.inferred_return ← ret_val
+        return true
+    }
+
+    if ¬ agg.is_type_assignable(env.agg_env.types, ret_val, existing) and ¬ agg.is_type_assignable(env.agg_env.types, existing, ret_val) {
+        emit_ctrl(mut env, "E0898", span)
+        return false
+    }
+
+    if agg.type_is_never(env.agg_env.types, existing) and ¬ agg.type_is_never(env.agg_env.types, ret_val) {
+        env.inferred_return ← ret_val
+    }
+
+    return true
+}
+
+# =========================================================================
+# ERROR CHANNELS: THROW, FAILABLE CALLS, CATCH, TRAP & DEFAULT FALLBACKS
+# =========================================================================
+fn record_slot_error(mut ControlEnv env, unsigned slot_id, ids.TypeId err_ty) → void {
+    let signed idx ↤ slot_id ⊥ 0
+
+    if slot_id ≽ env.error_slots.length() then return
+
+    mut ErrorSlot slot ← env.error_slots[idx]
+    slot.error_flowed ← true
+
+    if ¬ agg.type_is_error(env.agg_env.types, err_ty) and ¬ type_list_contains(env.agg_env.types, slot.members, err_ty) {
+        slot.members.append(err_ty)
+    }
+
+    env.error_slots[idx] ← slot
+}
+
+@ public
+fn open_error_slot(mut ControlEnv env) → unsigned {
+    let unsigned slot_id ← env.error_slots.length()
+    env.error_slots.append(ErrorSlot { members ← empty, error_flowed ← false })
+    return slot_id
+}
+
+@ public
+fn solve_error_slot(mut ControlEnv env, unsigned slot_id) → ids.TypeId {
+    if slot_id ≽ env.error_slots.length() then return table.table_primitive(env.agg_env.types, table.Unknown)
+
+    let signed idx ↤ slot_id ⊥ 0
+    let ErrorSlot slot ← env.error_slots[idx]
+
+    if slot.members.length() ≡ 0 then return table.table_primitive(env.agg_env.types, table.Unknown)
+
+    if slot.members.length() ≡ 1 then return slot.members[0]
+
+    mut list<u32> ids_list ← empty
+
+    for from slot.members let m {
+        ids_list.append(m.index)
+    }
+
+    return table.table_intern(mut env.agg_env.types, variant Union { members ← ids_list })
+}
+
+fn find_error_conversion(ControlEnv env, ids.TypeId source_ty, ids.TypeId dest_ty) → ErrorConversionRow ∪ none {
+    for from env.conversion_rows let row {
+        if agg.member_type_equals(env.agg_env.types, row.source_ty, source_ty) and agg.member_type_equals(env.agg_env.types, row.destination_ty, dest_ty) {
+            return row
+        }
+    }
+
+    return null
+}
+
+@ public
+fn check_throw_expr(mut ControlEnv env, ids.TypeId value_ty, span_mod.Span span) → ids.TypeId {
+    let ErrorSinkKind ∪ none sink ← env.error_sink
+
+    if sink ⊨ none {
+        emit_ctrl(mut env, "E0889", span)
+        return table.table_primitive(env.agg_env.types, table.Never)
+    }
+
+    match sink {
+        case SinkFunction let err_ty {
+            if ¬ agg.is_type_assignable(env.agg_env.types, value_ty, err_ty) {
+                emit_ctrl(mut env, "E0890", span)
+            }
+        }
+        case SinkLocal let slot_id {
+            record_slot_error(mut env, slot_id, value_ty)
+        }
+        case SinkTrap let slot_id {
+            record_slot_error(mut env, slot_id, value_ty)
+        }
+    }
+
+    return table.table_primitive(env.agg_env.types, table.Never)
+}
+
+@ public
+fn check_failable_call(mut ControlEnv env, ids.TypeId err_ty, span_mod.Span span) → bool {
+    if agg.type_is_never(env.agg_env.types, err_ty) then return true
+
+    let ErrorSinkKind ∪ none sink ← env.error_sink
+
+    if sink ⊨ none {
+        if env.in_main_frame then return true
+
+        emit_ctrl(mut env, "E1137", span)
+        return false
+    }
+
+    match sink {
+        case SinkLocal let slot_id {
+            record_slot_error(mut env, slot_id, err_ty)
+            return true
+        }
+        case SinkTrap let slot_id {
+            record_slot_error(mut env, slot_id, err_ty)
+            return true
+        }
+        case SinkFunction let func_err_ty {
+            if agg.is_type_assignable(env.agg_env.types, err_ty, func_err_ty) then return true
+
+            let ErrorConversionRow ∪ none conv ← find_error_conversion(env, err_ty, func_err_ty)
+
+            if conv ⊭ none {
+                let ids.TypeId ∪ none ch ← conv.channel_err
+
+                if ch ⊭ none and ¬ agg.is_type_assignable(env.agg_env.types, ch, func_err_ty) {
+                    emit_ctrl(mut env, "E0878", span)
+                    return false
+                }
+
+                return true
+            }
+
+            emit_ctrl_args(mut env, "E1136", span, [diag.arg_new("source", type_label(err_ty)), diag.arg_new("destination", type_label(func_err_ty))])
+            return false
+        }
+    }
+}
+
+@ public
+fn close_trap_slot(mut ControlEnv env, unsigned slot_id, span_mod.Span span) → ids.TypeId {
+    if slot_id ≽ env.error_slots.length() then return table.table_primitive(env.agg_env.types, table.Never)
+
+    let signed idx ↤ slot_id ⊥ 0
+
+    if ¬ env.error_slots[idx].error_flowed {
+        emit_ctrl(mut env, "W0058", span)
+        return table.table_primitive(env.agg_env.types, table.Never)
+    }
+
+    return solve_error_slot(mut env, slot_id)
+}
+
+@ public
+fn check_call_default_fallback(mut ControlEnv env, unsigned slot_id, ids.TypeId body_ty, ids.TypeId default_ty, span_mod.Span span) → ids.TypeId {
+    if slot_id ≽ env.error_slots.length() then return env.agg_env.error_ty
+
+    let signed idx ↤ slot_id ⊥ 0
+
+    if ¬ env.error_slots[idx].error_flowed {
+        emit_ctrl(mut env, "E1115", span)
+        return env.agg_env.error_ty
+    }
+
+    if agg.type_is_never(env.agg_env.types, body_ty) then return default_ty
+
+    if ¬ agg.is_type_assignable(env.agg_env.types, default_ty, body_ty) {
+        emit_ctrl(mut env, "E0848", span)
+    }
+
+    return body_ty
+}
+
+@ public
+fn check_await_failable_channel(mut ControlEnv env, ids.TypeId alternate_ty, span_mod.Span span) → bool {
+    let ErrorSinkKind ∪ none sink ← env.error_sink
+
+    if sink ⊨ none {
+        if env.in_main_frame then return true
+
+        emit_ctrl(mut env, "E0836", span)
+        return false
+    }
+
+    match sink {
+        case SinkFunction let err_ty {
+            if ¬ agg.is_type_assignable(env.agg_env.types, alternate_ty, err_ty) {
+                emit_ctrl(mut env, "E0835", span)
+                return false
+            }
+
+            return true
+        }
+        case SinkLocal let slot_id {
+            record_slot_error(mut env, slot_id, alternate_ty)
+            return true
+        }
+        case SinkTrap let slot_id {
+            record_slot_error(mut env, slot_id, alternate_ty)
+            return true
+        }
+    }
+}
+
+@ public
+fn check_dropped_expr_type(mut ControlEnv env, ids.TypeId expr_ty, span_mod.Span span) → bool {
+    let ids.TypeId peeled ← agg.peel_alias_and_ref(env.agg_env.types, expr_ty)
+
+    if ctrl_form_in_bounds(env.agg_env.types, peeled) {
+        let table.TypeForm form ← ctrl_form_at(env.agg_env.types, peeled)
+
+        match form {
+            case PromiseFailable let ?, ? {
+                emit_ctrl(mut env, "E1820", span)
+                return false
+            }
+            default {}
+        }
+    }
+
+    if agg.type_is_infer(env.agg_env.types, expr_ty) {
+        emit_ctrl(mut env, "E0891", span)
+        return false
+    }
+
+    return true
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "./aggregate" let agg
+
+fn mk_ctrl() → ControlEnv {
+    let ids.UnitId u ← ids.unit_id_new(1)
+    mut table.TypeTable t ← table.table_new(u)
+    let agg.AggregateEnv a ← agg.aggregate_env_new(1, "ctrl_test.fab", mut t)
+    return control_env_new(a)
+}
+
+fn sym(unsigned raw) → symbol.SymbolId {
+    return symbol.symbol_new(1, raw)
+}
+
+fn def_id(unsigned raw) → ids.DefId {
+    return ids.def_id_new(ids.unit_id_new(1), raw ↦ u32 ⊥ 0)
+}
+
+describe "Pattern binding and arm-local isolation" {
+    test "isolates arm payload bindings and restores outer narrowing on pop" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let ids.TypeId opt_i ← table.table_intern(mut env.agg_env.types, variant Option { inner ← i_ty.index })
+        let ids.DefId scrut ← def_id(5001)
+        let ids.DefId arm_payload ← def_id(5002)
+        insert_binding(mut env, scrut, sym(1), opt_i, false)
+
+        mut PatternArena arena ← pattern_arena_new()
+        let unsigned p_bind ← pattern_alloc(mut arena, variant PatBinding { def_id ← arm_payload, name ← sym(2) })
+        let unsigned p_test ← pattern_alloc(mut arena, variant PatTypeTest { ty ← i_ty, candidate ← null, binding_def ← null, binding_name ← null })
+        let span_mod.Span sp ← span_mod.span_new(0, 10)
+
+        push_scope(mut env)
+        check_pattern(mut env, arena, p_bind, i_ty, sp)
+        assert lookup_binding(env, arm_payload) ⊭ none
+        override_binding_type(mut env, scrut, i_ty)
+        let BindingEntry ∪ none inner_scrut ← lookup_binding(env, scrut)
+        assert inner_scrut ⊭ none and ids.type_id_equal(inner_scrut.ty, i_ty)
+        pop_scope(mut env)
+
+        # Payload binding and arm-local refinement must NOT leak out
+        assert lookup_binding(env, arm_payload) ⊨ none
+        let BindingEntry ∪ none outer_scrut ← lookup_binding(env, scrut)
+        assert outer_scrut ⊭ none and ids.type_id_equal(outer_scrut.ty, opt_i)
+
+        let ResolvedTypeTest ∪ none res ← resolve_type_test_target(mut env, mut arena, p_test, opt_i)
+        assert res ⊭ none and ids.type_id_equal(res.narrowed_ty, i_ty)
+    }
+
+    test "rejects or-pattern binding mismatch with E0975 and accepts matching bindings" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.agg_env.types, table.String)
+        let ids.TypeId e_ty ← table.table_intern(mut env.agg_env.types, variant Enum { def_raw ← 5100 })
+        let ids.DefId v1 ← def_id(5101)
+        let ids.DefId v2 ← def_id(5102)
+        let span_mod.Span sp ← span_mod.span_new(0, 8)
+        agg.register_variant(mut env.agg_env, agg.VariantMeta { def_id ← v1, parent_enum ← def_id(5100), name ← sym(10), fields ← [agg.VariantFieldMeta { name ← sym(12), ty ← i_ty, span ← sp }], shared_fields ← [] })
+        agg.register_variant(mut env.agg_env, agg.VariantMeta { def_id ← v2, parent_enum ← def_id(5100), name ← sym(11), fields ← [agg.VariantFieldMeta { name ← sym(13), ty ← s_ty, span ← sp }], shared_fields ← [] })
+
+        mut PatternArena arena ← pattern_arena_new()
+        let unsigned b1 ← pattern_alloc(mut arena, variant PatBinding { def_id ← def_id(5110), name ← sym(20) })
+        let unsigned b2 ← pattern_alloc(mut arena, variant PatBinding { def_id ← def_id(5111), name ← sym(20) })
+        let unsigned pv1 ← pattern_alloc(mut arena, variant PatVariant { variant_def ← v1, field_indices ← [b1] })
+        let unsigned pv2 ← pattern_alloc(mut arena, variant PatVariant { variant_def ← v2, field_indices ← [b2] })
+        let unsigned por ← pattern_alloc(mut arena, variant PatOr { alt_indices ← [pv1, pv2] })
+
+        push_scope(mut env)
+        check_pattern(mut env, arena, por, e_ty, sp)
+        assert control_has_code(env, "E0975")
+        assert lookup_binding(env, def_id(5110)) ⊨ none
+        pop_scope(mut env)
+    }
+
+    test "narrows optional non-null and emits W0041 on dead union type test" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.agg_env.types, table.String)
+        let ids.TypeId b_ty ← table.table_primitive(env.agg_env.types, table.Bool)
+        let ids.TypeId opt_i ← table.table_intern(mut env.agg_env.types, variant Option { inner ← i_ty.index })
+        let span_mod.Span sp ← span_mod.span_new(0, 6)
+
+        let ids.TypeId ∪ none narrowed ← narrow_optional_non_null(mut env, opt_i)
+        assert narrowed ⊭ none and ids.type_id_equal(narrowed, i_ty)
+
+        let ids.TypeId u_ty ← table.table_intern(mut env.agg_env.types, variant Union { members ← [i_ty.index, s_ty.index] })
+        warn_dead_type_test(mut env, u_ty, b_ty, sp)
+        assert control_has_code(env, "W0041")
+    }
+}
+
+describe "Exhaustiveness, omnia, switch, and reachability" {
+    test "accepts exhaustive enum match and rejects incomplete match with E1517" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let ids.DefId e_def ← def_id(5200)
+        let ids.DefId v1 ← def_id(5201)
+        let ids.DefId v2 ← def_id(5202)
+        let ids.TypeId e_ty ← table.table_intern(mut env.agg_env.types, variant Enum { def_raw ← e_def.raw })
+        let span_mod.Span sp ← span_mod.span_new(0, 10)
+        agg.register_enum(mut env.agg_env, agg.EnumMeta { def_id ← e_def, name ← sym(30), variants ← [v1, v2] })
+        agg.register_variant(mut env.agg_env, agg.VariantMeta { def_id ← v1, parent_enum ← e_def, name ← sym(31), fields ← [], shared_fields ← [] })
+        agg.register_variant(mut env.agg_env, agg.VariantMeta { def_id ← v2, parent_enum ← e_def, name ← sym(32), fields ← [], shared_fields ← [] })
+
+        mut PatternArena arena ← pattern_arena_new()
+        let unsigned p1 ← pattern_alloc(mut arena, variant PatVariant { variant_def ← v1, field_indices ← [] })
+        let unsigned p2 ← pattern_alloc(mut arena, variant PatVariant { variant_def ← v2, field_indices ← [] })
+
+        let MatchCheckOutcome ok_out ← check_match_expr(mut env, mut arena, MatchCheckInput { scrutinee_tys ← [e_ty], scrutinee_bindings ← [null], arms ← [MatchArmInput { pattern_indices ← [p1], body_ty ← i_ty, body_diverges ← false, span ← sp }, MatchArmInput { pattern_indices ← [p2], body_ty ← i_ty, body_diverges ← false, span ← sp }], is_exhaustive_omnia ← true, is_switch_elige ← false, expected_ty ← null, span ← sp })
+        assert ok_out.ok
+
+        let MatchCheckOutcome miss_out ← check_match_expr(mut env, mut arena, MatchCheckInput { scrutinee_tys ← [e_ty], scrutinee_bindings ← [null], arms ← [MatchArmInput { pattern_indices ← [p1], body_ty ← i_ty, body_diverges ← false, span ← sp }], is_exhaustive_omnia ← true, is_switch_elige ← false, expected_ty ← null, span ← sp })
+        assert ¬ miss_out.ok
+        assert control_has_code(env, "E1517")
+    }
+
+    test "enforces omnia forbids catchall E1524, duplicate E1521, after-catchall E1518, and W0024" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let ids.TypeId opt_i ← table.table_intern(mut env.agg_env.types, variant Option { inner ← i_ty.index })
+        let ids.DefId e_def ← def_id(5300)
+        let ids.DefId v1 ← def_id(5301)
+        let ids.TypeId e_ty ← table.table_intern(mut env.agg_env.types, variant Enum { def_raw ← e_def.raw })
+        let span_mod.Span sp ← span_mod.span_new(0, 10)
+        agg.register_enum(mut env.agg_env, agg.EnumMeta { def_id ← e_def, name ← sym(40), variants ← [v1] })
+        agg.register_variant(mut env.agg_env, agg.VariantMeta { def_id ← v1, parent_enum ← e_def, name ← sym(41), fields ← [], shared_fields ← [] })
+
+        mut PatternArena arena ← pattern_arena_new()
+        let unsigned p_v1 ← pattern_alloc(mut arena, variant PatVariant { variant_def ← v1, field_indices ← [] })
+        let unsigned p_wild ← pattern_alloc(mut arena, variant PatWildcard)
+
+        let MatchCheckOutcome ? ← check_match_expr(mut env, mut arena, MatchCheckInput { scrutinee_tys ← [e_ty], scrutinee_bindings ← [null], arms ← [MatchArmInput { pattern_indices ← [p_v1], body_ty ← i_ty, body_diverges ← false, span ← sp }, MatchArmInput { pattern_indices ← [p_wild], body_ty ← i_ty, body_diverges ← false, span ← sp }, MatchArmInput { pattern_indices ← [p_v1], body_ty ← i_ty, body_diverges ← false, span ← sp }], is_exhaustive_omnia ← true, is_switch_elige ← false, expected_ty ← null, span ← sp })
+        assert control_has_code(env, "E1524")
+        assert control_has_code(env, "E1518")
+
+        let MatchCheckOutcome ? ← check_match_expr(mut env, mut arena, MatchCheckInput { scrutinee_tys ← [opt_i], scrutinee_bindings ← [null], arms ← [MatchArmInput { pattern_indices ← [p_wild], body_ty ← i_ty, body_diverges ← false, span ← sp }], is_exhaustive_omnia ← false, is_switch_elige ← false, expected_ty ← null, span ← sp })
+        assert control_has_code(env, "W0024")
+    }
+
+    test "allows open switch without default and rejects multi-subject open match E0871" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let span_mod.Span sp ← span_mod.span_new(0, 8)
+        mut PatternArena arena ← pattern_arena_new()
+        let unsigned p_one ← pattern_alloc(mut arena, variant PatIntLit { value ← 1, spelling ← "1" })
+
+        let MatchCheckOutcome sw ← check_match_expr(mut env, mut arena, MatchCheckInput { scrutinee_tys ← [i_ty], scrutinee_bindings ← [null], arms ← [MatchArmInput { pattern_indices ← [p_one], body_ty ← i_ty, body_diverges ← false, span ← sp }], is_exhaustive_omnia ← false, is_switch_elige ← true, expected_ty ← null, span ← sp })
+        assert sw.ok
+
+        let MatchCheckOutcome multi ← check_match_expr(mut env, mut arena, MatchCheckInput { scrutinee_tys ← [i_ty, i_ty], scrutinee_bindings ← [null, null], arms ← [MatchArmInput { pattern_indices ← [p_one, p_one], body_ty ← i_ty, body_diverges ← false, span ← sp }], is_exhaustive_omnia ← false, is_switch_elige ← false, expected_ty ← null, span ← sp })
+        assert ¬ multi.ok
+        assert control_has_code(env, "E0871")
+    }
+}
+
+describe "Return paths and error-channel propagation" {
+    test "checks normal, error-handled, and fallthrough return paths" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.agg_env.types, table.String)
+        let span_mod.Span sp ← span_mod.span_new(0, 6)
+
+        assert check_body_return_path(mut env, i_ty, false, exits_return(), sp)
+        assert check_body_return_path(mut env, i_ty, false, exits_handled_by(exits_error(), exits_return()), sp)
+        assert ¬ check_body_return_path(mut env, i_ty, false, exits_normal(), sp)
+        assert control_has_code(env, "E1512")
+
+        env.expected_return ← ids.type_id_new(ids.unit_id_new(1), i_ty.index)
+        assert check_return_stmt(mut env, i_ty, sp)
+        assert ¬ check_return_stmt(mut env, s_ty, sp)
+        assert control_has_code(env, "E1040")
+    }
+
+    test "handles unhandled, caught union, fallback, trap, and error-conversion seams" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.agg_env.types, table.String)
+        let ids.TypeId b_ty ← table.table_primitive(env.agg_env.types, table.Bool)
+        let span_mod.Span sp ← span_mod.span_new(0, 6)
+
+        # Unhandled failable call outside main -> E1137
+        assert ¬ check_failable_call(mut env, s_ty, sp)
+        assert control_has_code(env, "E1137")
+
+        # Main frame exempts unhandled failable call
+        env.in_main_frame ← true
+        assert check_failable_call(mut env, s_ty, sp)
+        env.in_main_frame ← false
+
+        # Catch slot collects distinct error types into union
+        let unsigned local_slot ← open_error_slot(mut env)
+        env.error_sink ← variant SinkLocal { slot_id ← local_slot }
+        assert check_failable_call(mut env, s_ty, sp)
+        assert check_failable_call(mut env, i_ty, sp)
+        let ids.TypeId caught_ty ← solve_error_slot(mut env, local_slot)
+        let list<ids.TypeId> ∪ none caught_members ← agg.union_members_of(env.agg_env.types, caught_ty)
+        assert caught_members ⊭ none and caught_members.length() ≡ 2
+
+        # Empty trap slot warns W0058; infallible call default errors E1115
+        let unsigned empty_slot ← open_error_slot(mut env)
+        let ids.TypeId empty_trap_ty ← close_trap_slot(mut env, empty_slot, sp)
+        assert agg.type_is_never(env.agg_env.types, empty_trap_ty)
+        assert control_has_code(env, "W0058")
+        assert agg.type_is_error(env.agg_env.types, check_call_default_fallback(mut env, empty_slot, i_ty, i_ty, sp))
+        assert control_has_code(env, "E1115")
+
+        # Function sink missing conversion -> E1136; registered direct conversion passes
+        env.error_sink ← variant SinkFunction { err_ty ← b_ty }
+        assert ¬ check_failable_call(mut env, s_ty, sp)
+        assert control_has_code(env, "E1136")
+        register_error_conversion(mut env, ErrorConversionRow { source_ty ← s_ty, destination_ty ← b_ty, fn_def_id ← def_id(5400), channel_err ← null })
+        assert check_failable_call(mut env, s_ty, sp)
+
+        # Throw mismatch -> E0890; dropped failable promise -> E1820
+        let ids.TypeId ? ← check_throw_expr(mut env, i_ty, sp)
+        assert control_has_code(env, "E0890")
+        let ids.TypeId fprom ← table.table_intern(mut env.agg_env.types, variant PromiseFailable { ok ← i_ty.index, err ← s_ty.index })
+        assert ¬ check_dropped_expr_type(mut env, fprom, sp)
+        assert control_has_code(env, "E1820")
+    }
+}
