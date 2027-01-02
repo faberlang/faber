@@ -5,6 +5,7 @@ pub mod deps;
 pub mod device_plan;
 pub mod float_contract;
 pub mod float_enclosure;
+pub mod float_refine;
 pub mod float_screen;
 pub mod host_bounded;
 pub mod host_fold;
@@ -28,6 +29,8 @@ pub use device_plan::*;
 pub use float_contract::*;
 #[allow(unused_imports)]
 pub use float_enclosure::*;
+#[allow(unused_imports)]
+pub use float_refine::*;
 #[allow(unused_imports)]
 pub use float_screen::*;
 #[allow(unused_imports)]
@@ -72,6 +75,10 @@ mod float_contract_test;
 #[cfg(test)]
 #[path = "float_enclosure_test.rs"]
 mod float_enclosure_test;
+
+#[cfg(test)]
+#[path = "float_refine_test.rs"]
+mod float_refine_test;
 
 #[cfg(test)]
 #[path = "float_screen_test.rs"]
