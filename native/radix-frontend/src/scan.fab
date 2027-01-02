@@ -12,7 +12,7 @@ import from "radix-diagnostics:span" let span_mod
 import from "radix-diagnostics:diagnostic"
 import from "radix-locale:pack" let pk
 import from "radix-locale:lookup"
-import from "radix-lexer:cursor"
+import from "radix-lexer:cursor" let lex_cursor
 import from "./document"
 import from "./request"
 import from "./response"
@@ -358,7 +358,7 @@ fn merge_last_span(span_mod.Span ∪ none current, span_mod.Span ∪ none next) 
 fn scan_section_smoke(unsigned unit_id, string logical_path, string content, signed base_offset, mut diagnostic.DiagnosticBag bag) → SectionSmokeStats {
     let unsigned offset ↤ base_offset ⊔ 0
     let list<b8> content_bytes ↤ content
-    let cursor.CursorSmokeReport report ← cursor.cursor_smoke(unit_id, content_bytes)
+    let lex_cursor.CursorSmokeReport report ← lex_cursor.cursor_smoke(unit_id, content_bytes)
     mut span_mod.Span ∪ none first_span ← null
     mut span_mod.Span ∪ none last_span ← null
 
@@ -370,7 +370,7 @@ fn scan_section_smoke(unsigned unit_id, string logical_path, string content, sig
         last_span ← merge_last_span(last_span, doc_span)
 
         if tok.is_error() {
-            let cursor.CursorStep ∪ none step ← cursor.decode_utf8_at(content_bytes, tok.start)
+            let lex_cursor.CursorStep ∪ none step ← lex_cursor.decode_utf8_at(content_bytes, tok.start)
 
             if step ⊭ none and ¬ step.valid {
                 let diagnostic.Diagnostic base ← diagnostic.diagnostic_from_flat_id("E0080", diagnostic.DiagnosticPhase.Lex) ⁇ diagnostic.diagnostic_with_code(diagnostic.diagnostic_error(diagnostic.DiagnosticPhase.Lex), "E0080")

@@ -233,24 +233,26 @@ fn stmt_context_for_locale(string locale_id) → StmtContext {
 }
 
 # Internal `ExprHooks` adapter bridging D4 (`./types`) into D5 (`./expr`).
-class StmtExprHooks implements ExprHooks {
-    mut parser_types.TypeParseState type_state
+fn stmt_expr_type_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let parser_expr.ExprContext ? ← ctx
+    mut parser_types.TypeParseState ts ← parser_types.make_type_parse_state()
+    return parser_types.parse_type(p, mut ts, parent, parser_types.default_expr_reader)
+}
 
-    fn parse_type(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
-        return parser_types.parse_type(p, mut self.type_state, parent, parser_types.default_expr_reader)
-    }
+fn stmt_expr_conv_target_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let parser_expr.ExprContext ? ← ctx
+    mut parser_types.TypeParseState ts ← parser_types.make_type_parse_state()
+    return parser_types.parse_conversion_target_type(p, mut ts, parent, parser_types.default_expr_reader)
+}
 
-    fn parse_conversion_target(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
-        return parser_types.parse_conversion_target_type(p, mut self.type_state, parent, parser_types.default_expr_reader)
-    }
+fn stmt_expr_generic_arg_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    let parser_expr.ExprContext ? ← ctx
+    mut parser_types.TypeParseState ts ← parser_types.make_type_parse_state()
+    return parser_types.parse_type_argument(p, mut ts, parent, parser_types.default_expr_reader)
+}
 
-    fn parse_generic_arg(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ast.GenericArg ∪ none ⇥ storage.StorageError {
-        return parser_types.parse_type_argument(p, mut self.type_state, parent, parser_types.default_expr_reader)
-    }
-
-    fn parse_aggregate(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
-        return null
-    }
+fn make_stmt_expr_hooks() → ExprHooks {
+    return parser_expr.make_expr_hooks(stmt_expr_type_reader, stmt_expr_conv_target_reader, stmt_expr_generic_arg_reader, parser_expr.default_aggregate_reader)
 }
 
 # Function-field callback bundle decoupling `stmt.fab` from `block.fab` and `#5020`.
@@ -327,14 +329,14 @@ fn default_block_reader(mut parser.Parser p, mut StmtContext ctx, StmtHooks hook
 # Default expression reader wiring `./types` into `./expr`.
 @ public
 fn default_expr_reader(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
-    let StmtExprHooks eh ← StmtExprHooks { type_state ← ctx.type_state }
+    let ExprHooks eh ← make_stmt_expr_hooks()
     return parser_expr.parse_expression(mut p, mut ctx.expr_ctx, eh, parent)
 }
 
 # Default expression-before-block reader wiring `./types` into `./expr`.
 @ public
 fn default_expr_before_block_reader(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
-    let StmtExprHooks eh ← StmtExprHooks { type_state ← ctx.type_state }
+    let ExprHooks eh ← make_stmt_expr_hooks()
     return parser_expr.parse_expression_before_block(mut p, mut ctx.expr_ctx, eh, parent)
 }
 
@@ -375,14 +377,14 @@ fn default_special_head_reader(mut parser.Parser p, mut StmtContext ctx, StmtHoo
 # Default implied zero-start range reader delegating to D6's `aggregate.parse_implied_range`.
 @ public
 fn default_implied_range_reader(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
-    let StmtExprHooks eh ← StmtExprHooks { type_state ← ctx.type_state }
+    let ExprHooks eh ← make_stmt_expr_hooks()
     return parser_agg.parse_implied_range(mut p, mut ctx.expr_ctx, eh, false, parent)
 }
 
 # Default descending reverse-range reader delegating to D6's `aggregate.parse_reverse_range`.
 @ public
 fn default_reverse_range_reader(mut parser.Parser p, mut StmtContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
-    let StmtExprHooks eh ← StmtExprHooks { type_state ← ctx.type_state }
+    let ExprHooks eh ← make_stmt_expr_hooks()
     return parser_agg.parse_reverse_range(mut p, mut ctx.expr_ctx, eh, false, parent)
 }
 

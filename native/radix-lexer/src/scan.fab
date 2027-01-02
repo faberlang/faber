@@ -11,9 +11,9 @@ locale = "en"
 
 import from "./symbol" let symbol
 import from "./token" let token
-import from "./cursor" let cur
+import from "./cursor" let lex_cursor
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-locale:pack" let pk
 import from "radix-locale:lookup" let lk
 
@@ -63,14 +63,14 @@ enum LiteralKind {
 class LiteralResult {
     let bool handled
     let token.Token ∪ none emitted
-    let list<diag.Diagnostic> diagnostics
+    let list<diagnostic.Diagnostic> diagnostics
     let bool has_authored_int
     let symbol.SymbolId ∪ none authored_int_sym
 }
 
 @ public
 class LiteralScanner {
-    let (LiteralKind, unsigned, u32, cur.Cursor, symbol.Interner) → LiteralResult scan
+    let (LiteralKind, unsigned, u32, lex_cursor.Cursor, symbol.Interner) → LiteralResult scan
 }
 
 @ public
@@ -94,8 +94,8 @@ class DeprecatedGlyphSpec {
     let string canonical
     let string replacement
     let string code
-    let diag.Edition ∪ none retired
-    let diag.Edition ∪ none purged
+    let diagnostic.Edition ∪ none retired
+    let diagnostic.Edition ∪ none purged
 }
 
 @ public
@@ -115,7 +115,7 @@ union GlyphLexAction {
 class LexOptions {
     let unsigned unit_id
     let string file
-    let diag.Edition edition
+    let diagnostic.Edition edition
 }
 
 @ public
@@ -123,7 +123,7 @@ class LexResult {
     let string source
     let unsigned byte_len
     let list<token.Token> tokens
-    let list<diag.Diagnostic> diagnostics
+    let list<diagnostic.Diagnostic> diagnostics
     let list<LexAdvisory> advisories
     let map<string, string> reader_keyword_latin_keys
     let map<string, string> reader_math_prefix_keys
@@ -136,11 +136,11 @@ class LexResult {
     let symbol.Interner interner
 
     fn success() → bool {
-        # Match non-error variants instead of `diag.diagnostic_is_error`:
+        # Match non-error variants instead of `diagnostic.diagnostic_is_error`:
         # faber 1.44.0 clif-jit mis-lowers `case Error` in `severity_name`
         # when `token.TokenKind` (which also has `Error`) is linked in.
         for from self.diagnostics let d {
-            let diag.Severity sev ← d.severity
+            let diagnostic.Severity sev ← d.severity
 
             match sev {
                 case Warning then pass
@@ -159,7 +159,7 @@ fn default_lex_options() → LexOptions {
 }
 
 @ public
-fn lex_options(unsigned unit_id, string file, diag.Edition edition) → LexOptions {
+fn lex_options(unsigned unit_id, string file, diagnostic.Edition edition) → LexOptions {
     return LexOptions { unit_id ← unit_id, file ← file, edition ← edition }
 }
 
@@ -169,12 +169,12 @@ fn literal_unhandled() → LiteralResult {
 }
 
 @ public
-fn literal_handled(token.Token emitted, list<diag.Diagnostic> diagnostics) → LiteralResult {
+fn literal_handled(token.Token emitted, list<diagnostic.Diagnostic> diagnostics) → LiteralResult {
     return LiteralResult { handled ← true, emitted ← emitted, diagnostics ← diagnostics, has_authored_int ← false, authored_int_sym ← null }
 }
 
 @ public
-fn literal_handled_int(token.Token emitted, list<diag.Diagnostic> diagnostics, symbol.SymbolId authored_sym) → LiteralResult {
+fn literal_handled_int(token.Token emitted, list<diagnostic.Diagnostic> diagnostics, symbol.SymbolId authored_sym) → LiteralResult {
     return LiteralResult { handled ← true, emitted ← emitted, diagnostics ← diagnostics, has_authored_int ← true, authored_int_sym ← authored_sym }
 }
 
@@ -238,16 +238,16 @@ fn canonical_glyph_token_kind(string canonical) → token.TokenKind {
 }
 
 @ public
-fn classify_deprecated_glyph(DeprecatedGlyphSpec spec, diag.Edition edition, span_mod.Span span) → GlyphLexAction {
-    let diag.Edition ∪ none purged_at ← spec.purged
+fn classify_deprecated_glyph(DeprecatedGlyphSpec spec, diagnostic.Edition edition, span_mod.Span span) → GlyphLexAction {
+    let diagnostic.Edition ∪ none purged_at ← spec.purged
 
-    if purged_at ⊭ none and diag.edition_at_least(edition, purged_at) {
+    if purged_at ⊭ none and diagnostic.edition_at_least(edition, purged_at) {
         return variant Purged
     }
 
-    let diag.Edition ∪ none retired_at ← spec.retired
+    let diagnostic.Edition ∪ none retired_at ← spec.retired
 
-    if retired_at ⊭ none and diag.edition_at_least(edition, retired_at) {
+    if retired_at ⊭ none and diagnostic.edition_at_least(edition, retired_at) {
         return variant Retired { kind ← variant RetiredGlyph { canonical ← spec.canonical, code ← spec.code }, spec ← spec }
     }
 
@@ -468,11 +468,11 @@ fn normalize_identifier(string raw) → string {
 
     if ¬ needs_fold then return raw
 
-    let cur.Cursor local_cur ← cur.cursor_from_bytes(bytes)
+    let lex_cursor.Cursor local_cur ← lex_cursor.cursor_from_bytes(bytes)
     mut string out ← ""
 
     for ∞ {
-        let cur.CursorStep ∪ none step ← local_cur.advance()
+        let lex_cursor.CursorStep ∪ none step ← local_cur.advance()
 
         if step ⊨ none then break
 
@@ -507,7 +507,7 @@ fn trim_end_ascii_ws(string text) → string {
 # =========================================================================
 # OPERATOR MAPPING (`crates/radix-lexer/src/scan.rs:scan_operator`)
 # =========================================================================
-fn scan_operator_ascii(cur.Cursor c, u32 scalar) → token.TokenKind ∪ none {
+fn scan_operator_ascii(lex_cursor.Cursor c, u32 scalar) → token.TokenKind ∪ none {
     switch scalar {
         case 46 then return variant Dot
         case 43 then return variant Plus
@@ -644,7 +644,7 @@ fn scan_operator_punct(u32 scalar) → token.TokenKind ∪ none {
     }
 }
 
-fn scan_operator(cur.Cursor c, u32 scalar) → token.TokenKind ∪ none {
+fn scan_operator(lex_cursor.Cursor c, u32 scalar) → token.TokenKind ∪ none {
     let token.TokenKind ∪ none asc ← scan_operator_ascii(c, scalar)
 
     if asc ⊭ none then return asc
@@ -720,14 +720,14 @@ fn init_type_surfaces(pk.LocalePack ∪ none pack) → map<string, string> {
     return out
 }
 
-fn make_flat_diag(LexOptions options, string code, diag.LexErrorKind ∪ none lex_kind, unsigned start, unsigned end, list<diag.DiagnosticArg> args) → diag.Diagnostic {
-    let diag.CatalogEntry ∪ none entry ← diag.lookup_lex_parse_entry(code)
-    let diag.DiagnosticPhase phase ← when entry ⊭ none then entry.phase else diag.DiagnosticPhase.Lex
-    let diag.Diagnostic base ← diag.diagnostic_from_flat_id(code, phase) ⁇ diag.diagnostic_error(phase)
-    let diag.Diagnostic with_code ← diag.diagnostic_with_code(diag.diagnostic_with_diagnostic_id(base, code), code)
-    let diag.Diagnostic with_kind ← when lex_kind ⊭ none then diag.diagnostic_with_lex_kind(with_code, lex_kind) else with_code
-    let diag.Diagnostic with_args ← diag.diagnostic_with_args(with_kind, args)
-    return diag.diagnostic_with_file_span(with_args, options.unit_id, options.file, span_mod.span_new(start, end))
+fn make_flat_diag(LexOptions options, string code, diagnostic.LexErrorKind ∪ none lex_kind, unsigned start, unsigned end, list<diagnostic.DiagnosticArg> args) → diagnostic.Diagnostic {
+    let diagnostic.CatalogEntry ∪ none entry ← diagnostic.lookup_lex_parse_entry(code)
+    let diagnostic.DiagnosticPhase phase ← when entry ⊭ none then entry.phase else diagnostic.DiagnosticPhase.Lex
+    let diagnostic.Diagnostic base ← diagnostic.diagnostic_from_flat_id(code, phase) ⁇ diagnostic.diagnostic_error(phase)
+    let diagnostic.Diagnostic with_code ← diagnostic.diagnostic_with_code(diagnostic.diagnostic_with_diagnostic_id(base, code), code)
+    let diagnostic.Diagnostic with_kind ← when lex_kind ⊭ none then diagnostic.diagnostic_with_lex_kind(with_code, lex_kind) else with_code
+    let diagnostic.Diagnostic with_args ← diagnostic.diagnostic_with_args(with_kind, args)
+    return diagnostic.diagnostic_with_file_span(with_args, options.unit_id, options.file, span_mod.span_new(start, end))
 }
 
 class ScannerState {
@@ -736,10 +736,10 @@ class ScannerState {
     let pk.LocalePack ∪ none pack
     let LiteralScanner ∪ none literal_scanner
     let KeywordSurfaceMode keyword_surface
-    mut cur.Cursor cursor
+    mut lex_cursor.Cursor cursor
     mut symbol.Interner interner
     mut list<token.Token> tokens
-    mut list<diag.Diagnostic> diagnostics
+    mut list<diagnostic.Diagnostic> diagnostics
     mut list<LexAdvisory> advisories
     mut map<string, string> reader_keyword_latin_keys
     mut map<string, string> reader_math_prefix_keys
@@ -755,26 +755,26 @@ class ScannerState {
 
 fn scanner_new(string source, pk.LocalePack ∪ none pack, LexOptions options, LiteralScanner ∪ none literal_scanner) → ScannerState {
     let string ∪ none pack_id ← when pack ⊭ none then pack.id else null
-    return ScannerState { source ← source, options ← options, pack ← pack, literal_scanner ← literal_scanner, keyword_surface ← keyword_surface_mode_from_pack_id(pack_id), cursor ← cur.cursor_from_source(source), interner ← symbol.interner_new(options.unit_id), tokens ← [], diagnostics ← [], advisories ← [], reader_keyword_latin_keys ← empty, reader_math_prefix_keys ← init_math_prefix_keys(pack), reader_keyword_surfaces ← init_keyword_surfaces(pack), reader_type_latin_keys ← empty, reader_type_surfaces ← init_type_surfaces(pack), authored_int_spellings ← [], line_has_code ← false, delimiters ← [], condition_head_depth ← null, last_non_trivia_ends_expr ← false }
+    return ScannerState { source ← source, options ← options, pack ← pack, literal_scanner ← literal_scanner, keyword_surface ← keyword_surface_mode_from_pack_id(pack_id), cursor ← lex_cursor.cursor_from_source(source), interner ← symbol.interner_new(options.unit_id), tokens ← [], diagnostics ← [], advisories ← [], reader_keyword_latin_keys ← empty, reader_math_prefix_keys ← init_math_prefix_keys(pack), reader_keyword_surfaces ← init_keyword_surfaces(pack), reader_type_latin_keys ← empty, reader_type_surfaces ← init_type_surfaces(pack), authored_int_spellings ← [], line_has_code ← false, delimiters ← [], condition_head_depth ← null, last_non_trivia_ends_expr ← false }
 }
 
-fn scanner_emit_error(mut ScannerState state, string code, diag.LexErrorKind lex_kind, unsigned start, unsigned end, list<diag.DiagnosticArg> args) → void {
+fn scanner_emit_error(mut ScannerState state, string code, diagnostic.LexErrorKind lex_kind, unsigned start, unsigned end, list<diagnostic.DiagnosticArg> args) → void {
     state.diagnostics.append(make_flat_diag(state.options, code, lex_kind, start, end, args))
 }
 
 fn scanner_emit_bidi_error(mut ScannerState state, u32 scalar, unsigned start, unsigned end) → void {
-    let list<diag.DiagnosticArg> args ← [diag.arg_new("char", format_unicode_escape(scalar))]
-    scanner_emit_error(mut state, "E1887", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+    let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("char", format_unicode_escape(scalar))]
+    scanner_emit_error(mut state, "E1887", diagnostic.LexErrorKind.CharacterUnexpected, start, end, args)
 }
 
 fn scanner_check_bidi_range(mut ScannerState state, unsigned range_start, unsigned range_end) → void {
-    mut cur.Cursor sub ← cur.cursor_from_bytes(state.cursor.bytes)
+    mut lex_cursor.Cursor sub ← lex_cursor.cursor_from_bytes(state.cursor.bytes)
     sub.offset ← range_start
 
     for ∞ {
         if sub.pos() ≽ range_end then break
 
-        let cur.CursorStep ∪ none step ← sub.advance()
+        let lex_cursor.CursorStep ∪ none step ← sub.advance()
 
         if step ⊨ none then break
 
@@ -940,7 +940,7 @@ fn scanner_keyword_or_ident(mut ScannerState state, string text) → token.Token
 }
 
 fn scanner_scan_identifier(mut ScannerState state, unsigned start) → void {
-    let unsigned ? ← state.cursor.eat_while(fn (cur.CursorStep step) → bool ∴ step.valid and is_ident_continue_scalar(step.scalar))
+    let unsigned ? ← state.cursor.eat_while(fn (lex_cursor.CursorStep step) → bool ∴ step.valid and is_ident_continue_scalar(step.scalar))
     let string raw ← state.cursor.slice_text(start, state.cursor.pos()) ⁇ ""
     let string normalized ← normalize_identifier(raw)
     let token.TokenKind kind ← scanner_keyword_or_ident(mut state, normalized)
@@ -949,7 +949,7 @@ fn scanner_scan_identifier(mut ScannerState state, unsigned start) → void {
 
 fn scanner_scan_hash_comment(mut ScannerState state, unsigned start) → void {
     let bool is_inline ← state.line_has_code
-    let unsigned ? ← state.cursor.eat_while(fn (cur.CursorStep step) → bool ∴ ¬ step.valid or (step.scalar ≢ 10 and step.scalar ≢ 13))
+    let unsigned ? ← state.cursor.eat_while(fn (lex_cursor.CursorStep step) → bool ∴ ¬ step.valid or (step.scalar ≢ 10 and step.scalar ≢ 13))
     let unsigned comment_end ← state.cursor.pos()
     scanner_check_bidi_range(mut state, start + 1, comment_end)
     let string body ← state.cursor.slice_text(start + 1, comment_end) ⁇ ""
@@ -1026,26 +1026,26 @@ fn scanner_dispatch_literal(mut ScannerState state, LiteralKind kind, unsigned s
     }
 
     let unsigned end ← state.cursor.pos()
-    let list<diag.DiagnosticArg> args ← [diag.arg_new("issue", LITERAL_UNWIRED_ISSUE), diag.arg_new("literal", literal_kind_name(kind))]
-    scanner_emit_error(mut state, "E0080", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+    let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("issue", LITERAL_UNWIRED_ISSUE), diagnostic.arg_new("literal", literal_kind_name(kind))]
+    scanner_emit_error(mut state, "E0080", diagnostic.LexErrorKind.CharacterUnexpected, start, end, args)
     scanner_emit_invalid(mut state, start)
 }
 
 fn scanner_scan_c_line_comment(mut ScannerState state, unsigned start) → void {
-    let cur.CursorStep ∪ none ? ← state.cursor.advance()
-    let unsigned ? ← state.cursor.eat_while(fn (cur.CursorStep step) → bool ∴ ¬ step.valid or (step.scalar ≢ 10 and step.scalar ≢ 13))
+    let lex_cursor.CursorStep ∪ none ? ← state.cursor.advance()
+    let unsigned ? ← state.cursor.eat_while(fn (lex_cursor.CursorStep step) → bool ∴ ¬ step.valid or (step.scalar ≢ 10 and step.scalar ≢ 13))
     let unsigned end ← state.cursor.pos()
     scanner_check_bidi_range(mut state, start + 2, end)
-    scanner_emit_error(mut state, "E0082", diag.LexErrorKind.CommentSyntaxInvalid, start, end, [])
+    scanner_emit_error(mut state, "E0082", diagnostic.LexErrorKind.CommentSyntaxInvalid, start, end, [])
     scanner_emit_invalid(mut state, start)
 }
 
 fn scanner_scan_c_block_comment(mut ScannerState state, unsigned start) → void {
-    let cur.CursorStep ∪ none ? ← state.cursor.advance()
+    let lex_cursor.CursorStep ∪ none ? ← state.cursor.advance()
     mut bool terminated ← false
 
     for ∞ {
-        let cur.CursorStep ∪ none step ← state.cursor.advance()
+        let lex_cursor.CursorStep ∪ none step ← state.cursor.advance()
 
         if step ⊨ none then break
 
@@ -1058,7 +1058,7 @@ fn scanner_scan_c_block_comment(mut ScannerState state, unsigned start) → void
     let unsigned end ← state.cursor.pos()
     scanner_check_bidi_range(mut state, start + 2, end)
     let string code ← when terminated then "E0081" else "E0083"
-    scanner_emit_error(mut state, code, diag.LexErrorKind.CommentSyntaxInvalid, start, end, [])
+    scanner_emit_error(mut state, code, diagnostic.LexErrorKind.CommentSyntaxInvalid, start, end, [])
     scanner_emit_invalid(mut state, start)
 }
 
@@ -1138,8 +1138,8 @@ fn scanner_scan_pipe(mut ScannerState state, unsigned start) → void {
         let u8 ∪ none ? ← state.cursor.advance_byte()
         let unsigned end ← state.cursor.pos()
         let string word ← state.reader_keyword_surfaces.get("aut") ⁇ "aut"
-        let list<diag.DiagnosticArg> args ← [diag.arg_new("char", "||"), diag.arg_new("keyword", "aut")]
-        scanner_emit_error(mut state, "E0080", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("char", "||"), diagnostic.arg_new("keyword", "aut")]
+        scanner_emit_error(mut state, "E0080", diagnostic.LexErrorKind.CharacterUnexpected, start, end, args)
         let token.TokenKind kind ← scanner_keyword_or_ident(mut state, word)
         scanner_emit_token(mut state, kind, start)
         return
@@ -1147,8 +1147,8 @@ fn scanner_scan_pipe(mut ScannerState state, unsigned start) → void {
 
     if scanner_prev_decl_head_and_ident(state) {
         let unsigned end ← state.cursor.pos()
-        let list<diag.DiagnosticArg> args ← [diag.arg_new("operator", "|"), diag.arg_new("glyph", "∪")]
-        scanner_emit_error(mut state, "E1851", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("operator", "|"), diagnostic.arg_new("glyph", "∪")]
+        scanner_emit_error(mut state, "E1851", diagnostic.LexErrorKind.CharacterUnexpected, start, end, args)
         scanner_emit_token(mut state, variant Cup, start)
         return
     }
@@ -1163,16 +1163,16 @@ class SuperscriptAcc {
     mut bool overflow
 }
 
-fn read_superscript_tail(cur.Cursor c, mut SuperscriptAcc acc) → void {
+fn read_superscript_tail(lex_cursor.Cursor c, mut SuperscriptAcc acc) → void {
     for ∞ {
-        let cur.CursorStep ∪ none next ← c.peek()
+        let lex_cursor.CursorStep ∪ none next ← c.peek()
 
         if next ⊨ none or ¬ next.valid then break
 
         let u64 ∪ none digit ← superscript_digit_value(next.scalar)
 
         if digit ⊭ none {
-            let cur.CursorStep ∪ none ? ← c.advance()
+            let lex_cursor.CursorStep ∪ none ? ← c.advance()
             acc.saw_digit ← true
 
             if acc.value ≻ (MAX_U64 - digit) / 10 {
@@ -1187,7 +1187,7 @@ fn read_superscript_tail(cur.Cursor c, mut SuperscriptAcc acc) → void {
 
         if next.scalar ≢ 8315 then break
 
-        let cur.CursorStep ∪ none ? ← c.advance()
+        let lex_cursor.CursorStep ∪ none ? ← c.advance()
         acc.malformed ← true
     }
 }
@@ -1200,13 +1200,13 @@ fn scanner_scan_superscript_int(mut ScannerState state, unsigned start, u32 firs
     let unsigned end ← state.cursor.pos()
 
     if acc.malformed or ¬ acc.saw_digit {
-        scanner_emit_error(mut state, "E2062", diag.LexErrorKind.NumberInvalid, start, end, [])
+        scanner_emit_error(mut state, "E2062", diagnostic.LexErrorKind.NumberInvalid, start, end, [])
         scanner_emit_invalid(mut state, start)
         return
     }
 
     if acc.overflow {
-        scanner_emit_error(mut state, "E2063", diag.LexErrorKind.NumberInvalid, start, end, [])
+        scanner_emit_error(mut state, "E2063", diagnostic.LexErrorKind.NumberInvalid, start, end, [])
         scanner_emit_invalid(mut state, start)
         return
     }
@@ -1235,8 +1235,8 @@ fn scanner_handle_ascii_recovery(mut ScannerState state, unsigned start, u32 sca
     if scalar ≡ 38 and state.cursor.eat_byte(38 ∷ u8) {
         let unsigned end ← state.cursor.pos()
         let string word ← state.reader_keyword_surfaces.get("et") ⁇ "et"
-        let list<diag.DiagnosticArg> args ← [diag.arg_new("char", "&&"), diag.arg_new("keyword", "et")]
-        scanner_emit_error(mut state, "E0080", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("char", "&&"), diagnostic.arg_new("keyword", "et")]
+        scanner_emit_error(mut state, "E0080", diagnostic.LexErrorKind.CharacterUnexpected, start, end, args)
         let token.TokenKind kind ← scanner_keyword_or_ident(mut state, word)
         scanner_emit_token(mut state, kind, start)
         return true
@@ -1244,16 +1244,16 @@ fn scanner_handle_ascii_recovery(mut ScannerState state, unsigned start, u32 sca
 
     if scalar ≡ 126 {
         let unsigned end ← state.cursor.pos()
-        let list<diag.DiagnosticArg> args ← [diag.arg_new("operator", "~"), diag.arg_new("glyph", "∼")]
-        scanner_emit_error(mut state, "E1851", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("operator", "~"), diagnostic.arg_new("glyph", "∼")]
+        scanner_emit_error(mut state, "E1851", diagnostic.LexErrorKind.CharacterUnexpected, start, end, args)
         scanner_emit_token(mut state, variant BitwiseNot, start)
         return true
     }
 
     if scalar ≡ 63 and state.cursor.eat_byte(63 ∷ u8) {
         let unsigned end ← state.cursor.pos()
-        let list<diag.DiagnosticArg> args ← [diag.arg_new("operator", "??"), diag.arg_new("glyph", "⁇")]
-        scanner_emit_error(mut state, "E1851", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("operator", "??"), diagnostic.arg_new("glyph", "⁇")]
+        scanner_emit_error(mut state, "E1851", diagnostic.LexErrorKind.CharacterUnexpected, start, end, args)
         scanner_emit_token(mut state, variant Coalesce, start)
         return true
     }
@@ -1294,27 +1294,27 @@ fn scanner_scan_unknown_or_op(mut ScannerState state, unsigned start, u32 scalar
     let string ∪ none suggestion ← homoglyph_suggestion(scalar)
 
     if suggestion ⊭ none {
-        let list<diag.DiagnosticArg> args ← [diag.arg_new("char", raw_text), diag.arg_new("suggestion", suggestion), diag.arg_new("issue", HOMOGLYPH_ISSUE)]
-        scanner_emit_error(mut state, "E0079", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("char", raw_text), diagnostic.arg_new("suggestion", suggestion), diagnostic.arg_new("issue", HOMOGLYPH_ISSUE)]
+        scanner_emit_error(mut state, "E0079", diagnostic.LexErrorKind.CharacterUnexpected, start, end, args)
         scanner_emit_invalid(mut state, start)
         return
     }
 
-    let list<diag.DiagnosticArg> args ← [diag.arg_new("char", diagnostic_char(scalar, raw_text))]
-    scanner_emit_error(mut state, "E0080", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+    let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("char", diagnostic_char(scalar, raw_text))]
+    scanner_emit_error(mut state, "E0080", diagnostic.LexErrorKind.CharacterUnexpected, start, end, args)
     scanner_emit_invalid(mut state, start)
 }
 
 fn scanner_scan_token(mut ScannerState state) → void {
-    let cur.CursorStep ∪ none step ← state.cursor.advance()
+    let lex_cursor.CursorStep ∪ none step ← state.cursor.advance()
 
     if step ⊨ none then return
 
     let unsigned start ← step.start
 
     if ¬ step.valid {
-        let list<diag.DiagnosticArg> args ← [diag.arg_new("char", "invalid UTF-8 byte")]
-        scanner_emit_error(mut state, "E0080", diag.LexErrorKind.CharacterUnexpected, start, step.end, args)
+        let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("char", "invalid UTF-8 byte")]
+        scanner_emit_error(mut state, "E0080", diagnostic.LexErrorKind.CharacterUnexpected, start, step.end, args)
         scanner_emit_invalid(mut state, start)
         return
     }
@@ -1396,9 +1396,9 @@ fn lex(string source) → LexResult {
 import from "faber:fs"
 import from "./symbol" let symbol
 import from "./token" let token
-import from "./cursor" let cur
+import from "./cursor" let lex_cursor
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-locale:pack" let pk
 
 fn load_pack(string locale_id) → pk.LocalePack {
@@ -1721,8 +1721,8 @@ describe "D1 trivia, comments, newlines, bidi, and literal hook" {
         let LexResult res ← lex("1 + 2")
         assert ¬ res.success()
         assert res.diagnostics.length() ≡ 2
-        assert (diag.arg_value(res.diagnostics[0].args, "issue") ⁇ "") ≡ LITERAL_UNWIRED_ISSUE
-        assert (diag.arg_value(res.diagnostics[0].args, "literal") ⁇ "") ≡ "number"
+        assert (diagnostic.arg_value(res.diagnostics[0].args, "issue") ⁇ "") ≡ LITERAL_UNWIRED_ISSUE
+        assert (diagnostic.arg_value(res.diagnostics[0].args, "literal") ⁇ "") ≡ "number"
         assert res.tokens[res.tokens.length() - 1].is_eof()
         assert res.tokens[res.tokens.length() - 1].start ≡ res.byte_len
     }
@@ -1730,15 +1730,15 @@ describe "D1 trivia, comments, newlines, bidi, and literal hook" {
     test "d1.lit.hook_boundary_and_regex_precedence" {
         let pk.LocalePack en_pack ← load_pack("en")
         let LiteralScanner hook ← LiteralScanner {
-            scan ← fn (LiteralKind kind, unsigned start, u32 first, cur.Cursor c, symbol.Interner i) → LiteralResult {
+            scan ← fn (LiteralKind kind, unsigned start, u32 first, lex_cursor.Cursor c, symbol.Interner i) → LiteralResult {
                 match kind {
                     case LitNumber {
-                        let unsigned ? ← c.eat_while(fn (cur.CursorStep s) → bool ∴ s.valid and s.scalar ≽ 48 and s.scalar ≼ 57)
+                        let unsigned ? ← c.eat_while(fn (lex_cursor.CursorStep s) → bool ∴ s.valid and s.scalar ≽ 48 and s.scalar ≼ 57)
                         let symbol.SymbolId id ← i.intern_raw(c.slice_text(start, c.pos()) ⁇ "")
                         return literal_handled_int(token.token_integer(42 ∷ u64, start, c.pos()), [], id)
                     }
                     case LitRegexBody {
-                        let cur.CursorStep ∪ none ? ← c.advance()
+                        let lex_cursor.CursorStep ∪ none ? ← c.advance()
                         let symbol.SymbolId id ← i.intern_raw("")
                         return literal_handled(token.token_regex_string(id, start, c.pos()), [])
                     }
@@ -1762,10 +1762,10 @@ describe "D1 trivia, comments, newlines, bidi, and literal hook" {
         assert ¬ res.success()
         assert res.diagnostics.length() ≡ 4
         assert (res.diagnostics[0].code ⁇ "") ≡ "E0079"
-        assert (diag.arg_value(res.diagnostics[0].args, "suggestion") ⁇ "") ≡ "⋅"
-        assert (diag.arg_value(res.diagnostics[1].args, "suggestion") ⁇ "") ≡ "⊙"
-        assert (diag.arg_value(res.diagnostics[2].args, "suggestion") ⁇ "") ≡ ".rms_norm(...)"
-        assert (diag.arg_value(res.diagnostics[3].args, "suggestion") ⁇ "") ≡ "…"
+        assert (diagnostic.arg_value(res.diagnostics[0].args, "suggestion") ⁇ "") ≡ "⋅"
+        assert (diagnostic.arg_value(res.diagnostics[1].args, "suggestion") ⁇ "") ≡ "⊙"
+        assert (diagnostic.arg_value(res.diagnostics[2].args, "suggestion") ⁇ "") ≡ ".rms_norm(...)"
+        assert (diagnostic.arg_value(res.diagnostics[3].args, "suggestion") ⁇ "") ≡ "…"
         assert res.tokens[res.tokens.length() - 1].is_eof()
     }
 }

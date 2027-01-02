@@ -11,7 +11,7 @@ declarations (\texttt{decl\_testsuite.rs}).
 
 \subsection*{Hook Boundary}
 Nested blocks, expressions, types, and statements delegate through
-\texttt{SpecialHooks} (wrapping \texttt{decl.DeclHooks} with function fields,
+\texttt{SpecialHooks} (wrapping \texttt{parser_decl.DeclHooks} with function fields,
 never single-implementor interfaces) so \texttt{\#5021} can supply
 \texttt{\#5019} control-flow block parsing cleanly.
 
@@ -35,7 +35,7 @@ never single-implementor interfaces) so \texttt{\#5021} can supply
 +++ faber
 # Specialized declaration heads: space algebra, kernel/route heads, and testsuites.
 # Mirrors `crates/radix-parser/src/{decl_space_sum,decl_testsuite}.rs` and
-# specialized head dispatch in `crates/radix-parser/src/decl.rs`.
+# specialized head dispatch in `crates/radix-parser/src/parser_decl.rs`.
 import from "radix-diagnostics:diagnostic"
 import from "radix-diagnostics:span" let span_mod
 import from "radix-lexer:symbol"
@@ -44,7 +44,7 @@ import from "radix-syntax:ast"
 import from "radix-syntax:ids"
 import from "radix-syntax:storage"
 import from "radix-syntax:trivia"
-import from "./decl"
+import from "./decl" let parser_decl
 import from "./parser"
 
 @ public
@@ -261,47 +261,47 @@ class SpecialHeadRecord {
 }
 
 # =========================================================================
-# Hooks (function fields matching `decl.DeclHooks`) and SpecialContext
+# Hooks (function fields matching `parser_decl.DeclHooks`) and SpecialContext
 # =========================================================================
 @ public
 class SpecialHooks {
-    let decl.DeclHooks decl_hooks
+    let parser_decl.DeclHooks decl_hooks
 
-    fn parse_block(mut parser.Parser p, mut decl.DeclContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+    fn parse_block(mut parser.Parser p, mut parser_decl.DeclContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
         return self.decl_hooks.parse_block(mut p, mut ctx, parent)
     }
 
-    fn parse_expr(mut parser.Parser p, mut decl.DeclContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    fn parse_expr(mut parser.Parser p, mut parser_decl.DeclContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
         return self.decl_hooks.parse_expr(mut p, mut ctx, parent)
     }
 
-    fn parse_type(mut parser.Parser p, mut decl.DeclContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    fn parse_type(mut parser.Parser p, mut parser_decl.DeclContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
         return self.decl_hooks.parse_type(mut p, mut ctx, parent)
     }
 
-    fn parse_stmt(mut parser.Parser p, mut decl.DeclContext ctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    fn parse_stmt(mut parser.Parser p, mut parser_decl.DeclContext ctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
         return self.decl_hooks.parse_stmt(mut p, mut ctx, parent)
     }
 }
 
 @ public
-fn special_hooks_from_decl(decl.DeclHooks hooks) → SpecialHooks {
+fn special_hooks_from_decl(parser_decl.DeclHooks hooks) → SpecialHooks {
     return SpecialHooks { decl_hooks ← hooks }
 }
 
 @ public
-fn make_special_hooks((mut parser.Parser, mut decl.DeclContext, ids.NodeId ∪ none) → ast.BlockStmt ∪ none ⇥ storage.StorageError block_reader, (mut parser.Parser, mut decl.DeclContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_reader, (mut parser.Parser, mut decl.DeclContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader, (mut parser.Parser, mut decl.DeclContext, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError stmt_reader) → SpecialHooks {
-    return SpecialHooks { decl_hooks ← decl.make_decl_hooks(block_reader, expr_reader, type_reader, stmt_reader) }
+fn make_special_hooks((mut parser.Parser, mut parser_decl.DeclContext, ids.NodeId ∪ none) → ast.BlockStmt ∪ none ⇥ storage.StorageError block_reader, (mut parser.Parser, mut parser_decl.DeclContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_reader, (mut parser.Parser, mut parser_decl.DeclContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader, (mut parser.Parser, mut parser_decl.DeclContext, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError stmt_reader) → SpecialHooks {
+    return SpecialHooks { decl_hooks ← parser_decl.make_decl_hooks(block_reader, expr_reader, type_reader, stmt_reader) }
 }
 
 @ public
 fn default_special_hooks() → SpecialHooks {
-    return SpecialHooks { decl_hooks ← decl.default_decl_hooks() }
+    return SpecialHooks { decl_hooks ← parser_decl.default_decl_hooks() }
 }
 
 @ public
 class SpecialContext {
-    mut decl.DeclContext decl_ctx
+    mut parser_decl.DeclContext decl_ctx
     mut bool in_test_body = false
     mut list<SpaceExprNode> space_exprs = []
     mut list<SpaceDeclMeta> space_meta = []
@@ -333,12 +333,12 @@ class SpecialContext {
 
 @ public
 fn special_context_new() → SpecialContext {
-    return SpecialContext { decl_ctx ← decl.decl_context_new() }
+    return SpecialContext { decl_ctx ← parser_decl.decl_context_new() }
 }
 
 @ public
 fn special_context_for_locale(string locale_id) → SpecialContext {
-    return SpecialContext { decl_ctx ← decl.decl_context_for_locale(locale_id) }
+    return SpecialContext { decl_ctx ← parser_decl.decl_context_for_locale(locale_id) }
 }
 
 # =========================================================================
@@ -424,8 +424,8 @@ fn route_head_for(SpecialContext ctx, ids.DeclId decl_id) → RouteHeadMeta ∪ 
 }
 
 @ public
-fn kernel_meta_for(SpecialContext ctx, ids.DeclId decl_id) → decl.KernelMeta ∪ none {
-    return decl.kernel_meta_for(ctx.decl_ctx, decl_id)
+fn kernel_meta_for(SpecialContext ctx, ids.DeclId decl_id) → parser_decl.KernelMeta ∪ none {
+    return parser_decl.kernel_meta_for(ctx.decl_ctx, decl_id)
 }
 
 @ public
@@ -560,7 +560,7 @@ fn tok_is(token.Token tok, string tag) → bool {
     }
 }
 
-fn tok_is_kw(parser.Parser p, decl.DeclLocale locale, token.Token tok, string en_word, string la_word) → bool {
+fn tok_is_kw(parser.Parser p, parser_decl.DeclLocale locale, token.Token tok, string en_word, string la_word) → bool {
     let string ∪ none text ← p.ident_text(tok)
 
     if text ⊨ none then return false
@@ -1038,7 +1038,7 @@ fn at_refinement_stop(parser.Parser p, SpecialContext ctx) → bool {
 fn parse_one_refinement_item(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → ast.SpaceConstraint ∪ none ⇥ storage.StorageError {
     let list<trivia.Trivia> ? ← p.parse_leading_trivia()
     let span_mod.Span item_start ← p.current_span()
-    let list<ast.Annotation> ? ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+    let list<ast.Annotation> ? ← parser_decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
 
     if check_kw(p, ctx, "with", "cum") {
         return parse_space_constraint_item(mut p, mut ctx, hooks, ast.SpaceWith, item_start, parent)
@@ -1516,7 +1516,7 @@ fn parse_space_method_member(mut parser.Parser p, mut SpecialContext ctx, Specia
 fn parse_one_space_member(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent, mut SpaceBodyCollector col) → void ⇥ storage.StorageError {
     let list<trivia.Trivia> m_lead ← p.parse_leading_trivia()
     let span_mod.Span m_start ← p.current_span()
-    let list<ast.Annotation> m_anns ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+    let list<ast.Annotation> m_anns ← parser_decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
 
     if check_kw(p, ctx, "axis", "axis") {
         parse_space_axis_member(mut p, mut ctx, hooks, m_lead, m_anns, m_start, parent, mut col)
@@ -1929,7 +1929,7 @@ fn parse_describe_decl_core(mut parser.Parser p, mut SpecialContext ctx, Special
 # =========================================================================
 # Kernel & route post-checks, unified head classification, and entry points
 # =========================================================================
-fn find_route_ann_in_range(decl.DeclContext dctx, unsigned meta_start) → decl.AnnotationMeta ∪ none {
+fn find_route_ann_in_range(parser_decl.DeclContext dctx, unsigned meta_start) → parser_decl.AnnotationMeta ∪ none {
     let signed total ← dctx.annotation_meta.length()
 
     for range (meta_start ↦ signed ⊥ 0) ‥ total let i {
@@ -1941,7 +1941,7 @@ fn find_route_ann_in_range(decl.DeclContext dctx, unsigned meta_start) → decl.
     return null
 }
 
-fn find_kernel_ann_in_range(decl.DeclContext dctx, unsigned meta_start) → decl.AnnotationMeta ∪ none {
+fn find_kernel_ann_in_range(parser_decl.DeclContext dctx, unsigned meta_start) → parser_decl.AnnotationMeta ∪ none {
     let signed total ← dctx.annotation_meta.length()
 
     for range (meta_start ↦ signed ⊥ 0) ‥ total let i {
@@ -1958,7 +1958,7 @@ fn classify_decl_and_check_heads(mut parser.Parser p, mut SpecialContext ctx, id
 
     match dnode.kind {
         case FuncDecl let ?, ?, ?, ?, ?, ?, ?, ?, kernel_head, is_arena {
-            let decl.RouteMeta ∪ none rmeta ← decl.route_meta_for(ctx.decl_ctx, decl_id)
+            let parser_decl.RouteMeta ∪ none rmeta ← parser_decl.route_meta_for(ctx.decl_ctx, decl_id)
 
             if rmeta ⊭ none {
                 ctx.route_heads.append(RouteHeadMeta { decl ← decl_id, route ← rmeta.route, route_span ← rmeta.route_span, head_form ← rmeta.head_form, external ← rmeta.external })
@@ -1966,7 +1966,7 @@ fn classify_decl_and_check_heads(mut parser.Parser p, mut SpecialContext ctx, id
                 return
             }
 
-            let decl.AnnotationMeta ∪ none route_ann ← find_route_ann_in_range(ctx.decl_ctx, ann_meta_start)
+            let parser_decl.AnnotationMeta ∪ none route_ann ← find_route_ann_in_range(ctx.decl_ctx, ann_meta_start)
 
             if route_ann ⊭ none {
                 ctx.route_heads.append(RouteHeadMeta { decl ← decl_id, route ← route_ann.route, route_span ← route_ann.span, head_form ← false, external ← false })
@@ -1979,7 +1979,7 @@ fn classify_decl_and_check_heads(mut parser.Parser p, mut SpecialContext ctx, id
                 return
             }
 
-            let decl.AnnotationMeta ∪ none kern_ann ← find_kernel_ann_in_range(ctx.decl_ctx, ann_meta_start)
+            let parser_decl.AnnotationMeta ∪ none kern_ann ← find_kernel_ann_in_range(ctx.decl_ctx, ann_meta_start)
 
             if kern_ann ⊭ none {
                 if is_arena {
@@ -2011,8 +2011,8 @@ fn classify_decl_and_check_heads(mut parser.Parser p, mut SpecialContext ctx, id
     }
 }
 
-fn truncate_decl_ann_meta(mut decl.DeclContext dctx, unsigned keep_meta, unsigned keep_radix) → void {
-    mut list<decl.AnnotationMeta> next_meta ← []
+fn truncate_decl_ann_meta(mut parser_decl.DeclContext dctx, unsigned keep_meta, unsigned keep_radix) → void {
+    mut list<parser_decl.AnnotationMeta> next_meta ← []
     let unsigned meta_limit ← when keep_meta ≼ dctx.annotation_meta.length() ↦ unsigned ⊥ 0 then keep_meta else dctx.annotation_meta.length() ↦ unsigned ⊥ 0
 
     for exclusive meta_limit let i {
@@ -2057,7 +2057,7 @@ fn parse_special_decl(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks 
     if p.is_at_end() then return null
 
     let span_mod.Span start ← p.current_span()
-    let list<ast.Annotation> anns ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+    let list<ast.Annotation> anns ← parser_decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
     let ids.DeclId ∪ none special_id ← dispatch_annotated_special(mut p, mut ctx, hooks, anns, leading, start, parent)
 
     if special_id ⊭ none then return special_id
@@ -2068,7 +2068,7 @@ fn parse_special_decl(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks 
 
     p.discard_speculation(mark)
     truncate_decl_ann_meta(mut ctx.decl_ctx, ann_meta_start, radix_start)
-    let ids.DeclId ∪ none decl_id ← decl.parse_declaration(mut p, mut ctx.decl_ctx, hooks.decl_hooks, parent)
+    let ids.DeclId ∪ none decl_id ← parser_decl.parse_declaration(mut p, mut ctx.decl_ctx, hooks.decl_hooks, parent)
 
     if decl_id ⊭ none {
         classify_decl_and_check_heads(mut p, mut ctx, decl_id, ann_meta_start)
@@ -2082,7 +2082,7 @@ fn parse_special_decl(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks 
 fn parse_space_decl_entry(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
     let list<trivia.Trivia> leading ← p.parse_leading_trivia()
     let span_mod.Span start ← p.current_span()
-    let list<ast.Annotation> anns ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+    let list<ast.Annotation> anns ← parser_decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
     return parse_space_decl_core(mut p, mut ctx, hooks, anns, leading, start, parent)
 }
 
@@ -2091,7 +2091,7 @@ fn parse_space_decl_entry(mut parser.Parser p, mut SpecialContext ctx, SpecialHo
 fn parse_describe_decl_entry(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
     let list<trivia.Trivia> leading ← p.parse_leading_trivia()
     let span_mod.Span start ← p.current_span()
-    let list<ast.Annotation> anns ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+    let list<ast.Annotation> anns ← parser_decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
     return parse_describe_decl_core(mut p, mut ctx, hooks, anns, leading, start, parent)
 }
 
@@ -2100,7 +2100,7 @@ fn parse_describe_decl_entry(mut parser.Parser p, mut SpecialContext ctx, Specia
 fn parse_test_case_entry(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
     let list<trivia.Trivia> leading ← p.parse_leading_trivia()
     let span_mod.Span start ← p.current_span()
-    let list<ast.Annotation> anns ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+    let list<ast.Annotation> anns ← parser_decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
     return parse_test_case_core(mut p, mut ctx, hooks, anns, leading, start, parent)
 }
 
@@ -2110,7 +2110,7 @@ fn parse_special_unit(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks 
     mut list<ids.DeclId> decls ← []
     mut unsigned count ← 0
 
-    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted and count ≺ decl.MAX_DECL_ITEMS {
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted and count ≺ parser_decl.MAX_DECL_ITEMS {
         let unsigned before ← p.pos
         let ids.DeclId ∪ none d ← parse_special_decl(mut p, mut ctx, hooks, null)
 
@@ -2137,10 +2137,10 @@ import from "radix-lexer:token"
 import from "radix-syntax:ast"
 import from "radix-syntax:ids"
 import from "radix-syntax:storage"
-import from "./decl"
+import from "./decl" let parser_decl
 import from "./parser"
 
-fn recording_block_reader(mut parser.Parser p, mut decl.DeclContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+fn recording_block_reader(mut parser.Parser p, mut parser_decl.DeclContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
     let unsigned entry_pos ← p.pos
     let ast.BlockStmt ∪ none blk ← p.parse_block(parent)
     ctx.record_block_handoff(entry_pos, p.pos)
@@ -2148,7 +2148,7 @@ fn recording_block_reader(mut parser.Parser p, mut decl.DeclContext ctx, ids.Nod
 }
 
 fn make_recording_hooks() → SpecialHooks {
-    return make_special_hooks(recording_block_reader, decl.default_expr_reader, decl.default_type_reader, decl.default_stmt_reader)
+    return make_special_hooks(recording_block_reader, parser_decl.default_expr_reader, parser_decl.default_type_reader, parser_decl.default_stmt_reader)
 }
 
 fn has_diag_code(list<diagnostic.Diagnostic> diags, string code) → bool {
@@ -2377,8 +2377,8 @@ describe "D9 specialized heads: space, kernel, route, and testsuite" {
             assert decls.length() ≡ 3
             assert ctx.decl_ctx.block_handoffs.length() ≡ 2
 
-            let decl.KernelMeta ∪ none km ← kernel_meta_for(ctx, decls[0])
-            assert km ⊭ none and decl.kernel_tier_tag(km.tier) ≡ "relaxed"
+            let parser_decl.KernelMeta ∪ none km ← kernel_meta_for(ctx, decls[0])
+            assert km ⊭ none and parser_decl.kernel_tier_tag(km.tier) ≡ "relaxed"
             let SpecialHeadRecord ∪ none h0 ← special_head_for(ctx, decls[0])
             assert h0 ⊭ none and special_head_kind_tag(h0.kind) ≡ "kernel"
 
@@ -2577,8 +2577,8 @@ describe "D9 specialized heads: space, kernel, route, and testsuite" {
             assert h4 ⊭ none and special_head_kind_tag(h4.kind) ≡ "union"
             assert h5 ⊭ none and special_head_kind_tag(h5.kind) ≡ "describe"
 
-            let decl.KernelMeta ∪ none km ← kernel_meta_for(ctx, decls[1])
-            assert km ⊭ none and decl.kernel_tier_tag(km.tier) ≡ "unsafe"
+            let parser_decl.KernelMeta ∪ none km ← kernel_meta_for(ctx, decls[1])
+            assert km ⊭ none and parser_decl.kernel_tier_tag(km.tier) ≡ "unsafe"
 
             let list<TestHookMeta> la_hooks ← test_hooks_for_suite(ctx, decls[5])
             assert la_hooks.length() ≡ 1 and la_hooks[0].all and la_hooks[0].is_async

@@ -90,44 +90,79 @@ class ExprMark {
     let unsigned shaped_span_count
 }
 
-# Child-reader callback interface allowing `#5015` (types), `#5017` (aggregates,
-# closures, ranges), and `#5021` (integration) to plug into expression parsing.
+# Child-reader callback bundle using function fields (matching `DeclHooks`,
+# `StmtHooks`, and `SpecialHooks`) so cross-module wiring in `#5021` never hits
+# multi-implementor interface `E1744` during Faber 1.44.0 MIR lowering.
 @ public
-interface ExprHooks {
-    fn parse_type(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError
-    fn parse_conversion_target(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError
-    fn parse_generic_arg(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ast.GenericArg ∪ none ⇥ storage.StorageError
-    fn parse_aggregate(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError
-}
+class ExprHooks {
+    let (mut parser.Parser, mut ExprContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader
+    let (mut parser.Parser, mut ExprContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError conversion_target_reader
+    let (mut parser.Parser, mut ExprContext, ids.NodeId ∪ none) → ast.GenericArg ∪ none ⇥ storage.StorageError generic_arg_reader
+    let (mut parser.Parser, mut ExprContext, ExprHooks, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError aggregate_reader
 
-# Fallback child-reader supporting standalone identifiers, `_`, and `∪` holes.
-@ public
-class DefaultExprHooks implements ExprHooks {
     fn parse_type(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
-        return parse_simple_type_ref(mut p, parent)
+        return self.type_reader(mut p, mut ctx, parent)
     }
 
     fn parse_conversion_target(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
-        return parse_simple_type_ref(mut p, parent)
+        return self.conversion_target_reader(mut p, mut ctx, parent)
     }
 
     fn parse_generic_arg(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ast.GenericArg ∪ none ⇥ storage.StorageError {
-        let ids.TypeSyntaxId ∪ none ty ← parse_simple_type_ref(mut p, parent)
-
-        if ty ⊨ none then return null
-
-        return variant ArgType { ty ← ty }
+        return self.generic_arg_reader(mut p, mut ctx, parent)
     }
 
     fn parse_aggregate(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
-        return null
+        return self.aggregate_reader(mut p, mut ctx, self, parent)
     }
+}
+
+@ public
+fn default_type_reader(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let ExprContext ? ← ctx
+    return parse_simple_type_ref(mut p, parent)
+}
+
+@ public
+fn default_conversion_target_reader(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let ExprContext ? ← ctx
+    return parse_simple_type_ref(mut p, parent)
+}
+
+@ public
+fn default_generic_arg_reader(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    let ExprContext ? ← ctx
+    let ids.TypeSyntaxId ∪ none ty ← parse_simple_type_ref(mut p, parent)
+
+    if ty ⊨ none then return null
+
+    return variant ArgType { ty ← ty }
+}
+
+@ public
+fn default_aggregate_reader(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let parser.Parser ? ← p
+    let ExprContext ? ← ctx
+    let ExprHooks ? ← hooks
+    let ids.NodeId ∪ none ? ← parent
+    return null
+}
+
+# Construct a custom `ExprHooks` bundle with caller-supplied child readers.
+@ public
+fn make_expr_hooks(
+    (mut parser.Parser, mut ExprContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader,
+    (mut parser.Parser, mut ExprContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError conversion_target_reader,
+    (mut parser.Parser, mut ExprContext, ids.NodeId ∪ none) → ast.GenericArg ∪ none ⇥ storage.StorageError generic_arg_reader,
+    (mut parser.Parser, mut ExprContext, ExprHooks, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError aggregate_reader
+) → ExprHooks {
+    return ExprHooks { type_reader ← type_reader, conversion_target_reader ← conversion_target_reader, generic_arg_reader ← generic_arg_reader, aggregate_reader ← aggregate_reader }
 }
 
 # Create the standalone default child-reader callbacks.
 @ public
-fn default_expr_hooks() → DefaultExprHooks {
-    return DefaultExprHooks {}
+fn default_expr_hooks() → ExprHooks {
+    return make_expr_hooks(default_type_reader, default_conversion_target_reader, default_generic_arg_reader, default_aggregate_reader)
 }
 
 # =========================================================================
@@ -2922,7 +2957,7 @@ import from "./parser"
 fn test_parse_ok(unsigned unit_num, list<token.Token> tokens, symbol.Interner interner) → tuple<ids.ExprId, ast.AstStore> {
     mut parser.Parser p ← parser.parser_new(ids.make_unit_id(unit_num ↦ signed ⊥ 0), tokens, interner, parser.default_parse_options())
     mut ExprContext ctx ← expr_context_new()
-    let DefaultExprHooks hooks ← default_expr_hooks()
+    let ExprHooks hooks ← default_expr_hooks()
 
     do {
         let ids.ExprId ∪ none root ← parse_expression(mut p, mut ctx, hooks, null)
@@ -2940,7 +2975,7 @@ fn test_parse_ok(unsigned unit_num, list<token.Token> tokens, symbol.Interner in
 fn test_parse_has_error(unsigned unit_num, list<token.Token> tokens, symbol.Interner interner) → bool {
     mut parser.Parser p ← parser.parser_new(ids.make_unit_id(unit_num ↦ signed ⊥ 0), tokens, interner, parser.default_parse_options())
     mut ExprContext ctx ← expr_context_new()
-    let DefaultExprHooks hooks ← default_expr_hooks()
+    let ExprHooks hooks ← default_expr_hooks()
 
     do {
         let ids.ExprId ∪ none ? ← parse_expression(mut p, mut ctx, hooks, null)
@@ -3805,7 +3840,7 @@ describe "D5 expression precedence, calls, postfix, and #5217" {
         let parser.ParseOptions tight_ops ← parser.ParseOptions { allow_bodyless_functions ← false, edition ← diagnostic.edition_parse("balbus") ⁇ diagnostic.Balbus, max_depth ← 8, max_operators ← 1, max_errors ← 16, max_recovery_steps ← 32 }
         mut parser.Parser p_ops ← parser.parser_new(ids.make_unit_id(30), chain, interner, tight_ops)
         mut ExprContext ctx_ops ← expr_context_new()
-        let DefaultExprHooks hooks ← default_expr_hooks()
+        let ExprHooks hooks ← default_expr_hooks()
 
         do {
             let ids.ExprId ∪ none ? ← parse_expression(mut p_ops, mut ctx_ops, hooks, null)
