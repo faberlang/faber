@@ -27,6 +27,13 @@ struct SortKeyPlan {
     is_float: bool,
 }
 
+struct SortRangeBound {
+    local: MirLocalId,
+    cmp_ty: MirType,
+    is_unsigned: bool,
+    span: Span,
+}
+
 impl FunctionBuilder<'_> {
     fn push_sort_local(&mut self, ty: MirType, span: Span) -> MirLocalId {
         let id = self.next_local_id();
@@ -584,26 +591,231 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(MirPlace::local(cur_buf)))
     }
 
-    fn lower_sort_range_bound(&mut self, expr: &HirExpression, int_ty: MirType) -> Option<MirLocalId> {
-        let int_id = int_ty.semantic_id();
+    /// Select a lossless comparison domain for a sort observation-range bound so
+    /// clamping against `[0, n]` runs before narrowing to host `int_ty` (`i64`).
+    fn sort_range_bound_cmp_type(&self, src_ty: MirType, int_ty: MirType) -> (MirType, bool) {
+        let mut ty_id = self.types.peel_access_marker(src_ty.semantic_id()).1;
+        for _ in 0..64 {
+            let peeled = self.types.peel_access_marker(ty_id).1;
+            match self.types.get(peeled) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty_id = *inner,
+                _ => {
+                    ty_id = peeled;
+                    break;
+                }
+            }
+        }
+        let width_fits_i64 = |width: NumericWidth| {
+            matches!(
+                width,
+                NumericWidth::I8
+                    | NumericWidth::I16
+                    | NumericWidth::I32
+                    | NumericWidth::I64
+                    | NumericWidth::U8
+                    | NumericWidth::U16
+                    | NumericWidth::U32
+                    | NumericWidth::D64
+                    | NumericWidth::DecimalBits(_)
+            ) || matches!(width, NumericWidth::SignedBits(bits) if bits <= 64)
+                || matches!(width, NumericWidth::UnsignedBits(bits) if bits <= 63)
+        };
+        let u64_cmp_ty = || {
+            MirType::semantic(
+                self.types
+                    .find_sized_numeric(Primitive::Int, NumericWidth::U64)
+                    .unwrap_or_else(|| self.types.primitive(Primitive::Unsigned)),
+            )
+        };
+        let wide_or_inf_cmp_ty = |width: NumericWidth, fallback: TypeId| {
+            if matches!(width, NumericWidth::U64 | NumericWidth::UnsignedBits(64)) {
+                (u64_cmp_ty(), true)
+            } else if let Some(plain) = self.types.find_sized_numeric(Primitive::Int, width) {
+                (MirType::semantic(plain), width.is_unsigned_int())
+            } else if let Some(inf_id) = self
+                .types
+                .find_sized_numeric(Primitive::Int, NumericWidth::Inf)
+            {
+                (MirType::semantic(inf_id), false)
+            } else {
+                (MirType::semantic(fallback), width.is_unsigned_int())
+            }
+        };
+        match self.types.get(ty_id) {
+            Type::Primitive(Primitive::Unsigned) => (MirType::semantic(ty_id), true),
+            Type::SizedNumeric(Primitive::Int, width) if !width_fits_i64(*width) => {
+                if *width == NumericWidth::U64 {
+                    (MirType::semantic(ty_id), true)
+                } else if *width == NumericWidth::UnsignedBits(64) {
+                    (u64_cmp_ty(), true)
+                } else if width.is_wide_int() {
+                    (MirType::semantic(ty_id), width.is_unsigned_int())
+                } else if *width == NumericWidth::Inf {
+                    (MirType::semantic(ty_id), false)
+                } else {
+                    (int_ty, false)
+                }
+            }
+            Type::ModularWord(width) | Type::SaturatingWord(width) if !width_fits_i64(*width) => {
+                wide_or_inf_cmp_ty(*width, ty_id)
+            }
+            Type::RangedInt { width, lo, hi, .. }
+                if !width_fits_i64(*width) && !(*lo >= i128::from(i64::MIN) && *hi <= i128::from(i64::MAX)) =>
+            {
+                wide_or_inf_cmp_ty(*width, int_ty.semantic_id())
+            }
+            Type::WitnessRangedInt { width, .. } if !width_fits_i64(*width) => {
+                wide_or_inf_cmp_ty(*width, int_ty.semantic_id())
+            }
+            Type::Param(_) => {
+                if let Some(inf_id) = self
+                    .types
+                    .find_sized_numeric(Primitive::Int, NumericWidth::Inf)
+                {
+                    (MirType::semantic(inf_id), false)
+                } else {
+                    (int_ty, false)
+                }
+            }
+            _ => (int_ty, false),
+        }
+    }
+
+    fn lower_sort_range_bound(&mut self, expr: &HirExpression, int_ty: MirType) -> Option<SortRangeBound> {
         let src_ty = self.expr_ty(expr)?;
+        let (cmp_ty, is_unsigned) = self.sort_range_bound_cmp_type(src_ty, int_ty);
         let value = self.lower_expr_value(expr)?;
-        let value = if self.types.equals(src_ty.semantic_id(), int_id) {
+        if !self.current_is_open() {
+            return None;
+        }
+        let value = if self
+            .types
+            .equals(src_ty.semantic_id(), cmp_ty.semantic_id())
+        {
             value
         } else {
-            self.convert_operand_to(value, src_ty, int_id, expr.span)
+            let value = if matches!(value, MirOperand::Constant(MirConstant::UInt(_)))
+                && self
+                    .types
+                    .find_sized_numeric(Primitive::Int, NumericWidth::U64)
+                    .is_none()
+            {
+                self.assign_temp(MirValueKind::Operand(value), src_ty, expr.span)
+            } else {
+                value
+            };
+            self.convert_operand_to(value, src_ty, cmp_ty.semantic_id(), expr.span)
         };
-        let local = self.push_sort_local(int_ty, expr.span);
-        self.assign(MirPlace::local(local), value, int_ty, expr.span);
-        Some(local)
+        let local = self.push_sort_local(cmp_ty, expr.span);
+        self.assign(MirPlace::local(local), value, cmp_ty, expr.span);
+        Some(SortRangeBound { local, cmp_ty, is_unsigned, span: expr.span })
+    }
+
+    /// Intersect `bound` with `[0, n_local]` in `bound.cmp_ty` before narrowing to `int_ty`.
+    ///
+    /// When `inclusive_upper` is true (`range lo ‥= hi` / `inclusive n`), any
+    /// bound `>= n` clamps directly to `n` without computing `hi + 1`, and only
+    /// bounds proven to satisfy `0 <= bound < n` narrow to `int_ty` and add `1`.
+    fn clamp_sort_range_bound(
+        &mut self,
+        bound: SortRangeBound,
+        n_local: MirLocalId,
+        int_ty: MirType,
+        bool_ty: MirType,
+        inclusive_upper: bool,
+    ) -> MirLocalId {
+        let span = bound.span;
+        let out = self.push_sort_local(int_ty, span);
+        let int_id = int_ty.semantic_id();
+        let same_as_int = self.types.equals(bound.cmp_ty.semantic_id(), int_id);
+        let ready = self.fresh_block(span);
+
+        if !bound.is_unsigned {
+            let zero_cmp = if same_as_int {
+                MirOperand::Constant(MirConstant::Int(0))
+            } else {
+                self.convert_operand_to(
+                    MirOperand::Constant(MirConstant::Int(0)),
+                    int_ty,
+                    bound.cmp_ty.semantic_id(),
+                    span,
+                )
+            };
+            let is_neg = self.binary_temp(
+                MirBinOp::Lt,
+                MirOperand::Place(MirPlace::local(bound.local)),
+                zero_cmp,
+                bool_ty,
+                span,
+            );
+            let neg_block = self.fresh_block(span);
+            let nonneg_block = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: is_neg, then_block: neg_block, else_block: nonneg_block },
+                span,
+            );
+
+            self.switch_to(neg_block);
+            self.assign(MirPlace::local(out), MirOperand::Constant(MirConstant::Int(0)), int_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(ready), span);
+
+            self.switch_to(nonneg_block);
+        }
+
+        let n_cmp = if same_as_int {
+            MirOperand::Place(MirPlace::local(n_local))
+        } else {
+            self.convert_operand_to(
+                MirOperand::Place(MirPlace::local(n_local)),
+                int_ty,
+                bound.cmp_ty.semantic_id(),
+                span,
+            )
+        };
+        let at_or_over_n = self.binary_temp(
+            MirBinOp::GtEq,
+            MirOperand::Place(MirPlace::local(bound.local)),
+            n_cmp,
+            bool_ty,
+            span,
+        );
+        let over_n_block = self.fresh_block(span);
+        let in_range_block = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: at_or_over_n, then_block: over_n_block, else_block: in_range_block },
+            span,
+        );
+
+        self.switch_to(over_n_block);
+        self.assign(MirPlace::local(out), MirOperand::Place(MirPlace::local(n_local)), int_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(ready), span);
+
+        self.switch_to(in_range_block);
+        let narrowed = if same_as_int {
+            MirOperand::Place(MirPlace::local(bound.local))
+        } else {
+            self.convert_operand_to(MirOperand::Place(MirPlace::local(bound.local)), bound.cmp_ty, int_id, span)
+        };
+        if inclusive_upper {
+            let plus_one =
+                self.binary_temp(MirBinOp::Add, narrowed, MirOperand::Constant(MirConstant::Int(1)), int_ty, span);
+            self.assign(MirPlace::local(out), plus_one, int_ty, span);
+        } else {
+            self.assign(MirPlace::local(out), narrowed, int_ty, span);
+        }
+        self.terminate_current(MirTerminatorKind::Goto(ready), span);
+
+        self.switch_to(ready);
+        out
     }
 
     /// Restrict the sorted `cur_buf` list to the requested zero-based positional
     /// range intersected with `[0, len)`.
     ///
     /// Negative bounds never count from the end: clamping directly against `0`
-    /// and `n` handles arbitrary `i64` bounds (including `i64::MIN` and `i64::MAX`)
-    /// without computing `hi + 1` unless `0 <= hi < n`, so arithmetic never overflows.
+    /// and `n` in each bound's lossless comparison domain handles arbitrary signed
+    /// and unsigned bounds (`u64::MAX`, `i64::MIN`, `i128`, `u128`, `inf`) before
+    /// narrowing to `i64`, and never computes `hi + 1` unless `0 <= hi < n`.
     #[allow(clippy::too_many_arguments)]
     fn lower_sort_range_slice(
         &mut self,
@@ -616,12 +828,12 @@ impl FunctionBuilder<'_> {
         void_ty: MirType,
         span: Span,
     ) -> Option<MirOperand> {
-        let (lo_local, hi_local, inclusive) = match range.mode {
+        let (lo_bound, hi_bound, inclusive) = match range.mode {
             radix_hir::HirSortRangeMode::Range => match &range.expr.kind {
                 HirExpressionKind::Range { start, end, step: None, kind, .. } => {
-                    let lo_local = self.lower_sort_range_bound(start, int_ty)?;
-                    let hi_local = self.lower_sort_range_bound(end, int_ty)?;
-                    (lo_local, hi_local, matches!(kind, HirRangeKind::Inclusive))
+                    let lo_bound = self.lower_sort_range_bound(start, int_ty)?;
+                    let hi_bound = self.lower_sort_range_bound(end, int_ty)?;
+                    (Some(lo_bound), hi_bound, matches!(kind, HirRangeKind::Inclusive))
                 }
                 HirExpressionKind::Range { step: Some(_), .. } => {
                     self.errors
@@ -635,156 +847,30 @@ impl FunctionBuilder<'_> {
                 }
             },
             radix_hir::HirSortRangeMode::Exclusive | radix_hir::HirSortRangeMode::Inclusive => {
-                let lo_local = self.push_sort_local(int_ty, range.span);
-                self.assign(
-                    MirPlace::local(lo_local),
-                    MirOperand::Constant(MirConstant::Int(0)),
-                    int_ty,
-                    range.span,
-                );
-                let hi_local = self.lower_sort_range_bound(&range.expr, int_ty)?;
-                (lo_local, hi_local, matches!(range.mode, radix_hir::HirSortRangeMode::Inclusive))
+                let hi_bound = self.lower_sort_range_bound(&range.expr, int_ty)?;
+                (None, hi_bound, matches!(range.mode, radix_hir::HirSortRangeMode::Inclusive))
             }
         };
         if !self.current_is_open() {
             return None;
         }
 
-        // eff_start = clamp(lo, 0, n)
-        let eff_start = self.push_sort_local(int_ty, span);
-        let lo_neg = self.binary_temp(
-            MirBinOp::Lt,
-            MirOperand::Place(MirPlace::local(lo_local)),
-            MirOperand::Constant(MirConstant::Int(0)),
-            bool_ty,
-            span,
-        );
-        let lo_is_neg = self.fresh_block(span);
-        let lo_nonneg = self.fresh_block(span);
-        let lo_over_n = self.fresh_block(span);
-        let lo_in_range = self.fresh_block(span);
-        let start_ready = self.fresh_block(span);
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: lo_neg, then_block: lo_is_neg, else_block: lo_nonneg },
-            span,
-        );
-
-        self.switch_to(lo_is_neg);
-        self.assign(
-            MirPlace::local(eff_start),
-            MirOperand::Constant(MirConstant::Int(0)),
-            int_ty,
-            span,
-        );
-        self.terminate_current(MirTerminatorKind::Goto(start_ready), span);
-
-        self.switch_to(lo_nonneg);
-        let lo_gt_n = self.binary_temp(
-            MirBinOp::Gt,
-            MirOperand::Place(MirPlace::local(lo_local)),
-            MirOperand::Place(MirPlace::local(n_local)),
-            bool_ty,
-            span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: lo_gt_n, then_block: lo_over_n, else_block: lo_in_range },
-            span,
-        );
-
-        self.switch_to(lo_over_n);
-        self.assign(
-            MirPlace::local(eff_start),
-            MirOperand::Place(MirPlace::local(n_local)),
-            int_ty,
-            span,
-        );
-        self.terminate_current(MirTerminatorKind::Goto(start_ready), span);
-
-        self.switch_to(lo_in_range);
-        self.assign(
-            MirPlace::local(eff_start),
-            MirOperand::Place(MirPlace::local(lo_local)),
-            int_ty,
-            span,
-        );
-        self.terminate_current(MirTerminatorKind::Goto(start_ready), span);
-
-        // eff_end (exclusive upper bound in [0, n]):
-        //   exclusive: if hi < 0 { 0 } else if hi > n { n } else { hi }
-        //   inclusive: if hi < 0 { 0 } else if hi >= n { n } else { hi + 1 }
-        self.switch_to(start_ready);
-        let eff_end = self.push_sort_local(int_ty, span);
-        let hi_neg = self.binary_temp(
-            MirBinOp::Lt,
-            MirOperand::Place(MirPlace::local(hi_local)),
-            MirOperand::Constant(MirConstant::Int(0)),
-            bool_ty,
-            span,
-        );
-        let hi_is_neg = self.fresh_block(span);
-        let hi_nonneg = self.fresh_block(span);
-        let hi_over_n = self.fresh_block(span);
-        let hi_in_range = self.fresh_block(span);
-        let end_ready = self.fresh_block(span);
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: hi_neg, then_block: hi_is_neg, else_block: hi_nonneg },
-            span,
-        );
-
-        self.switch_to(hi_is_neg);
-        self.assign(
-            MirPlace::local(eff_end),
-            MirOperand::Constant(MirConstant::Int(0)),
-            int_ty,
-            span,
-        );
-        self.terminate_current(MirTerminatorKind::Goto(end_ready), span);
-
-        self.switch_to(hi_nonneg);
-        let hi_cmp_op = if inclusive { MirBinOp::GtEq } else { MirBinOp::Gt };
-        let hi_at_or_over_n = self.binary_temp(
-            hi_cmp_op,
-            MirOperand::Place(MirPlace::local(hi_local)),
-            MirOperand::Place(MirPlace::local(n_local)),
-            bool_ty,
-            span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: hi_at_or_over_n, then_block: hi_over_n, else_block: hi_in_range },
-            span,
-        );
-
-        self.switch_to(hi_over_n);
-        self.assign(
-            MirPlace::local(eff_end),
-            MirOperand::Place(MirPlace::local(n_local)),
-            int_ty,
-            span,
-        );
-        self.terminate_current(MirTerminatorKind::Goto(end_ready), span);
-
-        self.switch_to(hi_in_range);
-        if inclusive {
-            let plus_one = self.binary_temp(
-                MirBinOp::Add,
-                MirOperand::Place(MirPlace::local(hi_local)),
-                MirOperand::Constant(MirConstant::Int(1)),
-                int_ty,
-                span,
-            );
-            self.assign(MirPlace::local(eff_end), plus_one, int_ty, span);
-        } else {
-            self.assign(
-                MirPlace::local(eff_end),
-                MirOperand::Place(MirPlace::local(hi_local)),
-                int_ty,
-                span,
-            );
-        }
-        self.terminate_current(MirTerminatorKind::Goto(end_ready), span);
+        let eff_start = match lo_bound {
+            Some(lo_bound) => self.clamp_sort_range_bound(lo_bound, n_local, int_ty, bool_ty, false),
+            None => {
+                let start_local = self.push_sort_local(int_ty, range.span);
+                self.assign(
+                    MirPlace::local(start_local),
+                    MirOperand::Constant(MirConstant::Int(0)),
+                    int_ty,
+                    range.span,
+                );
+                start_local
+            }
+        };
+        let eff_end = self.clamp_sort_range_bound(hi_bound, n_local, int_ty, bool_ty, inclusive);
 
         // Build fresh output list containing cur_buf[eff_start .. eff_end].
-        self.switch_to(end_ready);
         let out_buf = self.push_sort_local(list_ty, span);
         let empty_out =
             self.construct_temp(MirAggregateKind::Array, MirAggregateFields::Ordered(Vec::new()), list_ty, span);

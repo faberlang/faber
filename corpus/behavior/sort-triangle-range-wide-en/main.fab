@@ -1,0 +1,175 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5234"
+
++++ faber
+import from "norma:console"
+
+class Row {
+    let signed id
+}
+
+fn ids(list<Row> rows) → string {
+    mut string out ← "["
+    mut signed idx ← 0
+
+    for from rows let r {
+        if idx ≻ 0 {
+            out ← "§, "(out)
+        }
+
+        out ← "§§"(out, r.id)
+        idx ← idx + 1
+    }
+
+    return "§]"(out)
+}
+
+fn make_two() → list<Row> {
+    return [Row { id = 2 }, Row { id = 1 }]
+}
+
+fn make_many(signed count) → list<Row> {
+    mut list<Row> rows ← []
+
+    for range 0 ‥ count let i {
+        rows.append(Row { id = count - i })
+    }
+
+    return rows
+}
+
+fn log_u64(mut list<string> log, string label, u64 value) → u64 {
+    log.append(label)
+    return value
+}
+
+fn log_signed(mut list<string> log, string label, signed value) → signed {
+    log.append(label)
+    return value
+}
+
+fn take_generic<unsigned U>(list<Row> rows, U hi) → list<Row> {
+    return sort from rows by [id ▲] range 0 ‥ hi
+}
+
+main {
+    let list<Row> rows ← make_two()
+    let list<Row> empty_rows ← []
+
+    let u64 u64_zero ← 0
+    let u64 u64_one ← 1
+    let u64 u64_two ← 2
+    let u64 pow2_63 ← 9223372036854775808
+    let u64 u64_max ← 18446744073709551615
+    let unsigned uns_pow2_63 ← 9223372036854775808
+    let unsigned uns_max ← 18446744073709551615
+
+    console.out ⇇ "u64-all: §\n"(ids(sort from rows by [id ▲] range 0 ‥ u64_max))
+    console.out ⇇ "u64-pow63: §\n"(ids(sort from rows by [id ▲] range 0 ‥ pow2_63))
+    console.out ⇇ "u64-incl-max: §\n"(ids(sort from rows by [id ▲] range 0 … u64_max))
+    console.out ⇇ "u64-excl-max: §\n"(ids(sort from rows by [id ▲] exclusive u64_max))
+    console.out ⇇ "u64-incl-kw-max: §\n"(ids(sort from rows by [id ▲] inclusive u64_max))
+    console.out ⇇ "u64-incl-1-to-max: §\n"(ids(sort from rows by [id ▲] range u64_one … u64_max))
+    console.out ⇇ "u64-past-lo: §\n"(ids(sort from rows by [id ▲] range pow2_63 ‥ u64_max))
+    console.out ⇇ "u64-eq-hi: §\n"(ids(sort from rows by [id ▲] range u64_max ‥ u64_max))
+    console.out ⇇ "u64-eq-hi-incl: §\n"(ids(sort from rows by [id ▲] range u64_max … u64_max))
+    console.out ⇇ "u64-rev: §\n"(ids(sort from rows by [id ▲] range u64_max ‥ u64_zero))
+    console.out ⇇ "u64-in-range: §\n"(ids(sort from rows by [id ▲] range u64_zero … u64_zero))
+    console.out ⇇ "u64-exact-two: §\n"(ids(sort from rows by [id ▲] range u64_zero ‥ u64_two))
+    console.out ⇇ "uns-max: §\n"(ids(sort from rows by [id ▲] range 0 ‥ uns_max))
+    console.out ⇇ "uns-pow63: §\n"(ids(sort from rows by [id ▲] exclusive uns_pow2_63))
+
+    let signed i64_min ← -9223372036854775808
+    let signed i64_max ← 9223372036854775807
+    console.out ⇇ "i64-extrema-excl: §\n"(ids(sort from rows by [id ▲] range i64_min ‥ i64_max))
+    console.out ⇇ "i64-extrema-incl: §\n"(ids(sort from rows by [id ▲] range i64_min … i64_max))
+    console.out ⇇ "i64-disjoint-neg: §\n"(ids(sort from rows by [id ▲] range i64_min ‥ -5))
+
+    let i128 i128_min ← -170141183460469231731687303715884105728
+    let i128 i128_max ← 170141183460469231731687303715884105727
+    let i128 i128_pow63 ← 9223372036854775808
+    let i128 i128_one ← 1
+    let u128 u128_max ← 340282366920938463463374607431768211455
+    let u128 u128_zero ← 0
+    console.out ⇇ "i128-extrema: §\n"(ids(sort from rows by [id ▲] range i128_min ‥ i128_max))
+    console.out ⇇ "i128-incl-max: §\n"(ids(sort from rows by [id ▲] range i128_min … i128_max))
+    console.out ⇇ "i128-incl-1: §\n"(ids(sort from rows by [id ▲] inclusive i128_one))
+    console.out ⇇ "i128-neg-disjoint: §\n"(ids(sort from rows by [id ▲] range i128_min … -5))
+    console.out ⇇ "i128-past-disjoint: §\n"(ids(sort from rows by [id ▲] range i128_pow63 ‥ i128_max))
+    console.out ⇇ "u128-max: §\n"(ids(sort from rows by [id ▲] range u128_zero ‥ u128_max))
+    console.out ⇇ "u128-incl-max: §\n"(ids(sort from rows by [id ▲] inclusive u128_max))
+    console.out ⇇ "u128-excl-max: §\n"(ids(sort from rows by [id ▲] exclusive u128_max))
+    console.out ⇇ "u128-disjoint: §\n"(ids(sort from rows by [id ▲] range u128_max … u128_max))
+
+    let inf inf_min ← -999999999999999999999999999999999999999
+    let inf inf_max ← 999999999999999999999999999999999999999
+    let inf inf_zero ← 0
+    console.out ⇇ "inf-extrema: §\n"(ids(sort from rows by [id ▲] range inf_min … inf_max))
+    console.out ⇇ "inf-neg-excl: §\n"(ids(sort from rows by [id ▲] exclusive inf_min))
+    console.out ⇇ "inf-pos-incl: §\n"(ids(sort from rows by [id ▲] inclusive inf_max))
+    console.out ⇇ "inf-zero-incl: §\n"(ids(sort from rows by [id ▲] inclusive inf_zero))
+
+    let u8 u8_hi ← 200
+    let i8 i8_lo ← -5
+    let list<Row> many ← make_many(300)
+    console.out ⇇ "i8-u8-two: §\n"(ids(sort from rows by [id ▲] range i8_lo ‥ u8_hi))
+    console.out ⇇ "u8-many-len: §\n"((sort from many by [id ▲] exclusive u8_hi).length())
+    console.out ⇇ "generic-u64: §\n"(ids(take_generic(rows, u64_max)))
+    console.out ⇇ "generic-u8: §\n"(ids(take_generic(rows, u8_hi)))
+
+    console.out ⇇ "empty-u64: §\n"(ids(sort from empty_rows by [id ▲] range 0 ‥ u64_max))
+    console.out ⇇ "empty-i128: §\n"(ids(sort from empty_rows by [id ▲] range i128_min … i128_max))
+    console.out ⇇ "empty-u128: §\n"(ids(sort from empty_rows by [id ▲] inclusive u128_max))
+    console.out ⇇ "empty-inf: §\n"(ids(sort from empty_rows by [id ▲] exclusive inf_max))
+
+    mut list<string> eval_log ← []
+    let list<Row> eff1 ← sort from rows by [id ▲] range log_signed(mut eval_log, "lo", -5) ‥ log_u64(mut eval_log, "hi", u64_max)
+    let list<Row> eff2 ← sort from rows by [id ▲] range log_u64(mut eval_log, "lo2", u64_one) … log_u64(mut eval_log, "hi2", u64_max)
+    let list<Row> eff3 ← sort from rows by [id ▲] exclusive log_u64(mut eval_log, "ex", pow2_63)
+    let list<Row> eff4 ← sort from rows by [id ▲] inclusive log_u64(mut eval_log, "in", u64_zero)
+    console.out ⇇ "eff-counts: § § § §\n"(eff1.length(), eff2.length(), eff3.length(), eff4.length())
+    console.out ⇇ "eval-log: §, §, §, §, §, § (len=§)\n"(eval_log[0], eval_log[1], eval_log[2], eval_log[3], eval_log[4], eval_log[5], eval_log.length())
+}
+
++++ text stdout
+u64-all: [1, 2]
+u64-pow63: [1, 2]
+u64-incl-max: [1, 2]
+u64-excl-max: [1, 2]
+u64-incl-kw-max: [1, 2]
+u64-incl-1-to-max: [2]
+u64-past-lo: []
+u64-eq-hi: []
+u64-eq-hi-incl: []
+u64-rev: []
+u64-in-range: [1]
+u64-exact-two: [1, 2]
+uns-max: [1, 2]
+uns-pow63: [1, 2]
+i64-extrema-excl: [1, 2]
+i64-extrema-incl: [1, 2]
+i64-disjoint-neg: []
+i128-extrema: [1, 2]
+i128-incl-max: [1, 2]
+i128-incl-1: [1, 2]
+i128-neg-disjoint: []
+i128-past-disjoint: []
+u128-max: [1, 2]
+u128-incl-max: [1, 2]
+u128-excl-max: [1, 2]
+u128-disjoint: []
+inf-extrema: [1, 2]
+inf-neg-excl: []
+inf-pos-incl: [1, 2]
+inf-zero-incl: [1]
+i8-u8-two: [1, 2]
+u8-many-len: 200
+generic-u64: [1, 2]
+generic-u8: [1, 2]
+empty-u64: []
+empty-i128: []
+empty-u128: []
+empty-inf: []
+eff-counts: 2 1 2 1
+eval-log: lo, hi, lo2, hi2, ex, in (len=6)

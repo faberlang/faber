@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5234"
+diagnostics = ["E1063"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Row {
+    let signed id
+}
+
+fn bad_source(u64 hi) → list<Row> {
+    return sort from 42 by [id ▲] range 0 ‥ hi
+}
