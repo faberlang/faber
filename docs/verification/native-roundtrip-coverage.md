@@ -423,3 +423,141 @@ alignments were applied across sibling files (zero behavioral change):
 - Constants: `DEFAULT_COMPLEXITY_BUDGET`, `DEFAULT_KERNEL_COMPLEXITY_BUDGET`, `SELF_TEST_SPECIFIER`.
 - Types: `AnalyzeTarget`, `AnalyzeOptions`, `ImportBindingInput`, `AnalyzeInput`, `SiblingUnitInput`, `FunctionComplexityReport`, `LocalConstantFact`, `StaticCheckReport`, `ArenaCheckReport`, `LintCheckReport`, `AnalyzedSnapshot`, `AnalyzedDocumentSnapshot`.
 - Functions: `default_hir_faber_options`, `target_preserves_authored_hir`, `sort_diagnostics_source_order`, `is_use_site_only_error`, `snapshot_has_errors`, `snapshot_diagnostic_codes`, `snapshot_error_codes`, `snapshot_warning_codes`, `analyze`, `analyze_program`, `analyze_with_sibling_test`.
+
+---
+
+## Phase F Exit · F8 (`#5045`) End-to-End Candidate Wiring & `#5269` Reconciliation
+
+Complete end-to-end native roundtrip pipeline wired into the B1 batch worker:
+[`native/radix-frontend/src/reemit.fab`](../../native/radix-frontend/src/reemit.fab)
+(`run_native_roundtrip_source`, `reemit_batch_item`),
+[`native/radix-frontend/src/batch.fab`](../../native/radix-frontend/src/batch.fab)
+(`process_case_with_env`), and
+[`native/radix-frontend/src/main.fab`](../../native/radix-frontend/src/main.fab)
+(`batch` subcommand). C7 `scan.scan_document_smoke` remains intact so all
+`scan.fab` smoke tests keep passing.
+
+*(Immutable A6 denominator `2,344` at `b1b97ed8c5d1377fdfcd2a953d422cb807ca735f`
+is unchanged.)*
+
+### End-to-End Native Pipeline Wired in F8 (No Mocks, No Rust Calls)
+
+1. **Peel & sealed locale selection** — `document.peel_document`, frontmatter
+   locale-type check (`E0090`), and sealed `en`/`la` pack lookup
+   (`E0087`/`E0088`/`E0089`), keeping `provenance.effective_locale = item.locale`
+   and preserving document warnings in `source_diagnostics`.
+2. **Lex & parse** — `parse.parse_section_default` (real `radix-lexer` +
+   `radix-parser` hooks); stops on lex/parse failure and emits
+   `outcome = "source_error"`, `stage = "source_analysis"`, `raw_program = null`,
+   `post_source_diagnostics = []`, and `SectionEmitFlags` all `false`.
+3. **Semantic analysis** — real `radix-semantic:analyze`
+   (`default_hir_faber_options` with `keep_authored_constants = true`,
+   `analyze_program` for program-only/test-only, `analyze_with_sibling_test`
+   for mixed program + `+++ faber test`); stops on failure with
+   `outcome = "source_error"`, `stage = "source_analysis"`,
+   `analysis_ran = true, generator_invoked = false`.
+4. **HIR re-emission** — `reemit_document_hir` across all 15 `radix-hir-faber`
+   family modules (`FormatStyle.Canonical` by default, zero source-byte copying);
+   printer failures emit `outcome = "failed"`, `stage = "emit"` with
+   `post_source_diagnostics` kept separate from `source_diagnostics`.
+5. **Fresh-session re-admission** — re-lexes, re-parses, and re-analyzes the
+   emitted `raw_program` (and `raw_test`, resolved against the **generated**
+   program, never the original source) using disjoint fresh unit IDs; failures
+   emit `outcome = "failed"`, `stage = "revalidate"` with
+   `post_source_diagnostics`.
+6. **B1 response validation** — emits validated `CandidateCaseResponse` records
+   (`outcome = "emitted"`, `stage = "complete"`, all `SectionEmitFlags` `true`,
+   `generator_substituted = false`, LF-only JSONL ending in terminal `end`).
+
+### Integration Fixes Landed During F8 Wiring
+
+- `native/radix-semantic-lower/src/stmt.fab` — extracted
+  `lower_default_case_body` to work around a `faber 1.44.0` MIR lowering error
+  when passing narrowed optional `default_case.body` directly into
+  `lower_if_body` (previously blocked `main.fab` `faber check`).
+- `native/radix-semantic/src/analyze.fab`:
+  - `lower_block_for_owner` now calls `hir.module_set_entry_explicit` so
+    authored `main { ... }` / `incipit { ... }` blocks stay explicit in HIR
+    presentation instead of spilling statements to top level (caught live by
+    fresh-session re-admission emitting `E0310`).
+  - Added `bind_sibling_imports_into_scopes` for `is_test_section = true` so
+    sibling `+++ faber test` sections resolve `@ public` program exports during
+    both initial analysis and fresh-session re-admission.
+
+### Reconciliation Against `#5269` (`docs/verification/native-roundtrip/printer.md`)
+
+| Scope | Tracked Files / Groups | Wired in F8 | Remaining Pre-Retirement Gaps / Owners | Unclassified Gaps |
+| --- | --- | --- | --- | ---: |
+| `crates/radix-hir-faber` + `crates/radix-format` (`#5269`) | `131` files (`71` + `60`), `8` groups (`G01`–`G08`), F1–F8 (`#5038`–`#5045`) | `G01`–`G08` native pipeline wired in `reemit.fab`, `batch.fab`, `main.fab` (`Canonical` raw bodies, EN/LA, mixed/test-only boundaries, `#5289` trivia, synthetic self-import stripping, fresh-session re-admission, B1 validation) | `Preserve`/`Compact`/`Common` + `--width` wrapping (`wrap_faber_source`), `HeaderOnly` / `recover_section_layout` / `E1978` signed-doc guard, `collision.rs` counterfactual attribution (`faber convert`), `MIGRATION_NORMALIZE_KERNEL_HEADS` (`radix-services::migrate::tier2`), `emit_from_analyzed` / `radix::faber_format`, full `check_structure` gate, `TestDecl`/`DescribeDecl` HIR item emission & `@ public` modifier roundtrip in `raw_test`/`raw_program`, `meaning.rs` semantic equivalence judge | **`0`** |
+
+### `#5217` End-to-End Status (Separate Supplemental Evidence Outside A6)
+
+- `corpus/reference/operator-group/superscript-power/superscript-power.fab`
+  (A6 fixture) parses cleanly through `run_native_roundtrip_source`
+  (`parse_ok = true`, B1 response valid).
+- Supplemental spoof fixtures (kept outside the immutable `2,344` A6 denominator):
+  - `corpus/behavior/potentia/direct-numeric-power-reject-marker-spoof-en/main.fab`
+    → rejected as `outcome = "source_error"`, `raw_program = null`, diagnostic
+    `E0774` (`reason = "spoofed_compiler_power_marker"` from E7 lowering;
+    parity note: Rust reports `E0547` from typecheck).
+  - `corpus/behavior/potentia/direct-numeric-power-reject-marker-spoof-la/main.fab`
+    → rejected as `outcome = "source_error"`, `raw_program = null`, diagnostic
+    `E0774` (`reason = "spoofed_compiler_power_marker"`).
+
+### B3 Controls & Real EN/LA Replay Results
+
+Verified in `native/radix-frontend/src/reemit.fab` (`F8-01`–`F8-08`),
+`native/radix-frontend/src/batch.fab`, and live `faber run` CLI execution:
+
+- **EN roundtrip (`F8-01` + CLI `a_en.fab`):** `emitted` / `complete`,
+  `fn add(signed a, signed b) → signed` + `main { ... }` preserved, fresh
+  re-admission passed, B1 validated (`96` bytes, matching SHA-256).
+- **LA roundtrip (`F8-02` + CLI `b_la.fab`):** `emitted` / `complete`,
+  `functio adde(signatus a, signatus b) → signatus` + `incipit { ... }`
+  preserved, fresh re-admission passed, B1 validated (`112` bytes, matching
+  SHA-256).
+- **Genuine rejects (`F8-03` + CLI `d_err.fab`):** parse failure, `E0510`
+  undefined identifier, `E1040` return type mismatch, and `E1517`
+  non-exhaustive match all report `outcome = "source_error"`,
+  `raw_program = null`, `post_source_diagnostics = []`.
+- **Mixed & test-only (`F8-04`, `F8-05`, CLI `c_mixed.fab`):** both sections
+  pass analysis, reemit, fresh re-admission against the generated program, and
+  B1 validation with synthetic self-import stripped. **Known parity gap:**
+  `c_mixed.fab` currently emits `raw_test.body = ""` (`0` bytes) and omits
+  `@ public` on `raw_program`'s `fn dbl` because `TestDecl` items are not yet
+  emitted as `HirItem`s by `radix-semantic-lower:decl` / `radix-hir-faber:decl`.
+- **B3 controls (`F8-07`):**
+  - Setting `generator_substituted = true` on an `emitted` response is rejected
+    by `response.validate_response_against_request` with `invalid_schema`.
+  - Mutating `HirLiteral.Int(7)` → `HirLiteral.Int(99)` inside the analyzed
+    `HirModule` changes emitted output from `return 7` to `return 99`, proving
+    output derives from HIR rather than source copying.
+- **Locale provenance (`F8-08`):** `item.locale` retained in
+  `provenance.effective_locale` on frontmatter mismatch; unknown locale emits
+  `E0088`.
+- **Test suite status (`main.fab::test`):** `faber check --deny W0046`,
+  `faber check -t clif`, `faber run` (`version` & full `batch` subcommand),
+  and `faber test --library-home native native/radix-frontend/src/main.fab` all
+  exit `0` (`92 passed; 0 failed; 0 blocked; 0 skipped` across `batch.fab`,
+  `document.fab`, `imports.fab`, `main.fab`, `parse.fab`, `reemit.fab`
+  including all `F8-01`–`F8-08`, `request.fab`, `response.fab`, and `scan.fab`
+  including all C7 tests). `main.fab` calls route-backed `console.write_line` /
+  `console.warn_line` inline inside `run_action` / `run_batch_action` instead
+  of the `console.out` / `console.err` singletons to avoid a `faber 1.44.0` MIR
+  test-link aggregate collision on `ConsoleOut {}`
+  (`native/norma/src/console.fab:209`, bytes `7356..7369`) once
+  `radix-semantic-lower:collect` enters the package dependency graph (and
+  without adding top-level functions that shift MIR `DefId`s under `faber 1.44.0`).
+
+### Switched vs Remaining Rust Callers (Retirement Blockers)
+
+| Caller | Status | Blocker / Next Step |
+| --- | --- | --- |
+| `radix-frontend batch` (`native/radix-frontend/src/{main,batch,reemit}.fab`) | **Switched (MVP pipeline)** | Full 2,344-case A6 batch replay requires untracked B4 snapshots (`#5263`). |
+| `faber format` CLI (`crates/faber-cli-core/src/commands/format.rs`) | Rust authoritative | Requires `Preserve`/`Compact`/`Common`, `--width`, `HeaderOnly`, layout recovery, `E1978`. |
+| `faber convert` CLI (`crates/faber-cli-core/src/commands/convert.rs`) | Rust authoritative | Requires cross-locale projection and `collision.rs` counterfactual probing. |
+| `radix-services::migrate::tier2` | Rust authoritative | Requires `MIGRATION_NORMALIZE_KERNEL_HEADS` normalizer. |
+| `radix-module/src/codegen/faber/mod.rs` (`Target::HirFaber`) | Rust authoritative | Shared by `faber format`, `faber convert`, and `radix-format`. |
+| `radix-format::compile::emit_from_analyzed` & `radix::faber_format` | Rust authoritative | Used by `radix-program` / `radix-program-mir` tests and public crate API. |
+| Pinned A6 judge & corpus checks (`faber-corpus/src/native_roundtrip/*`, `external.rs`, `mesh/in_process_check.rs`) | Intentionally pinned to Rust | Must remain isolated from the native candidate during Phase B–F verification. |
+| Tooling & hygiene (`tools/charon-import/tests/scale_clif_test.fab`, `crates/radix-hygiene/tests/trap_text_english.rs`) | Rust authoritative | Direct references to `crates/radix-hir-faber`. |

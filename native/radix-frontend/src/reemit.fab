@@ -8,10 +8,14 @@ locale = "en"
 # independent program/test section bodies with HIR provenance ready for F8 (#5045) / B1.
 import from "radix-types:ids"
 import from "radix-types:table"
+import from "radix-syntax:ids" let { UnitId as SynUnitId, make_unit_id }
 import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
 import from "radix-hir:module" let hir
 import from "radix-hir:presentation" let pres
 import from "radix-locale:pack" let pk
+import from "radix-semantic:analyze" let sem_analyze
 import from "radix-hir-faber:writer" let w
 import from "radix-hir-faber:state" let st
 import from "radix-hir-faber:literal" let lit_mod
@@ -28,6 +32,10 @@ import from "radix-hir-faber:pattern" let pat_mod
 import from "radix-hir-faber:aggregate" let agg
 import from "radix-hir-faber:shaped" let shaped_mod
 import from "./document" let doc
+import from "./request"
+import from "./response"
+import from "./scan"
+import from "./parse" let fe_parse
 
 const string SELF_TEST_SPECIFIER_PREFIX = "./__faber_convert_self"
 const string PROVENANCE_HIR_EMISSION = "hir_emission"
@@ -1196,6 +1204,553 @@ fn reemit_document_hir(DocumentHirInput input, pk.LocalePack pack, st.FormatStyl
     return reemit_document_with_surface(input, st.locale_surface_from_pack(pack), style, width, imported, normalizers)
 }
 
+# =========================================================================
+# F8 (#5045): End-to-End Native Roundtrip Pipeline & B1 Batch Adapter
+# parse.fab -> radix-semantic:analyze -> reemit_document_hir -> fresh re-admission
+# =========================================================================
+
+@ public
+class NativeRoundtripResult {
+    let response.CandidateCaseResponse response
+    let string ∪ none selected_locale
+    let string ∪ none selection_origin
+    let bool has_program
+    let bool has_test_section
+    let bool test_only
+    let bool parse_ok
+    let bool analysis_ok
+    let bool emit_ok
+    let bool readmission_ok
+    let sem_analyze.AnalyzedDocumentSnapshot ∪ none analyzed_snapshot
+    let ReemitResult ∪ none reemit_result
+    let sem_analyze.AnalyzedDocumentSnapshot ∪ none readmitted_snapshot
+    let list<response.RecordedDiagnostic> source_diagnostics
+    let list<response.RecordedDiagnostic> post_source_diagnostics
+}
+
+class PrepareOutcome {
+    let doc.PeeledDocument ∪ none peeled
+    let pk.SelectedPack ∪ none selected
+    let list<diagnostic.Diagnostic> source_diags
+    let bool ok
+}
+
+class ParsedPair {
+    let fe_parse.ParsedSection ∪ none program_sec
+    let fe_parse.ParsedSection ∪ none test_sec
+    let list<diagnostic.Diagnostic> diags
+    let bool ok
+}
+
+class FlagsPair {
+    let response.SectionEmitFlags ∪ none program_flags
+    let response.SectionEmitFlags ∪ none test_flags
+}
+
+fn make_section_flags(bool analysis_ran, bool generator_invoked, bool reanalysis_ran, bool reanalysis_passed) → response.SectionEmitFlags {
+    return response.SectionEmitFlags { analysis_ran ← analysis_ran, generator_invoked ← generator_invoked, reanalysis_ran ← reanalysis_ran, reanalysis_passed ← reanalysis_passed }
+}
+
+fn make_flags_pair(request.SectionRoles roles, bool analysis_ran, bool generator_invoked, bool reanalysis_ran, bool reanalysis_passed) → FlagsPair {
+    let response.SectionEmitFlags ∪ none pf ← when roles.has_program then make_section_flags(analysis_ran, generator_invoked, reanalysis_ran, reanalysis_passed) else null
+    let response.SectionEmitFlags ∪ none tf ← when roles.has_test_section then make_section_flags(analysis_ran, generator_invoked, reanalysis_ran, reanalysis_passed) else null
+    return FlagsPair { program_flags ← pf, test_flags ← tf }
+}
+
+fn make_provenance(request.BatchCaseRequest item, string lane) → response.ResponseProvenance {
+    return response.ResponseProvenance { library_context_sha256 ← item.library_context_sha256, effective_locale ← item.locale, generator_substituted ← false, lane ← lane }
+}
+
+fn is_diagnostic_error(diagnostic.Diagnostic d) → bool {
+    match d.severity {
+        case Warning then return false
+        case Info then return false
+        default then return true
+    }
+}
+
+fn filter_non_error_diags(list<diagnostic.Diagnostic> items) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> kept ← empty
+
+    for from items let d {
+        if ¬ is_diagnostic_error(d) {
+            kept.append(d)
+        }
+    }
+
+    return kept
+}
+
+fn has_any_diag_error(list<diagnostic.Diagnostic> items) → bool {
+    for from items let d {
+        if is_diagnostic_error(d) then return true
+    }
+
+    return false
+}
+
+fn doc_error_flat_code(doc.DocumentError err) → string {
+    match err {
+        case ByteOrderMark let ?, ?, ?, ?, ? then return "E0453"
+        case InvalidUtf8 let ?, ?, ?, ?, ?, ? then return "E0459"
+        case UnterminatedLegacyHeader let ?, ?, ?, ?, ? then return "E0468"
+        case SourceTooLarge let ?, ?, ?, ?, ? then return "E0462"
+        case MalformedMarker let ?, ?, ?, ?, ?, ? then return "E0459"
+        case UnknownFormat let ?, ?, ?, ?, ?, ? then return "E0466"
+        case UnknownName let ?, ?, ?, ?, ?, format, ? then return when format ≡ "sexp" then "E0459" else "E0467"
+        case DuplicateSection let ?, ?, ?, ?, ?, ? then return "E0454"
+        case TomlNotFirstLine let ?, ?, ?, ?, ? then return "E0465"
+        case StrayBareMarker let ?, ?, ?, ?, ? then return "E0463"
+        case MarkerInsideLegacyHeader let ?, ?, ?, ?, ? then return "E0460"
+        case TomlClosedByBareMarker let ?, ?, ?, ?, ? then return "E0464"
+        case MissingProgram let ?, ?, ?, ?, ? then return "E0461"
+        case EmptyProgram let ?, ?, ?, ?, ? then return "E0455"
+        case EmptyTest let ?, ?, ?, ?, ? then return "E0456"
+        case EmptySexpIrSection let ?, ?, ?, ?, ? then return "E1833"
+        case EmptyLeanSection let ?, ?, ?, ?, ? then return "E1890"
+        case EmptyLicenseSection let ?, ?, ?, ?, ? then return "E1911"
+        case EmptySection let ?, ?, ?, ?, ?, ? then return "E1946"
+        case Base64HashMissing let ?, ?, ?, ?, ?, ? then return "E0452"
+        case Base64HashMismatch let ?, ?, ?, ?, ?, ? then return "E0451"
+        case InvalidBase64 let ?, ?, ?, ?, ?, ? then return "E0457"
+        case SectionAfterSignature let ?, ?, ?, ?, ?, ? then return "E1977"
+        case SignedDocumentImmutable let ?, ?, ?, ?, ? then return "E1978"
+        case InvalidToml let ?, ?, ?, ?, ?, ? then return "E0458"
+    }
+}
+
+fn doc_error_facts(doc.DocumentError err) → list<diagnostic.DiagnosticArg> {
+    match err {
+        case MalformedMarker let ?, ?, ?, ?, ?, marker then return [diagnostic.DiagnosticArg { name ← "marker", value ← marker }]
+        case UnknownFormat let ?, ?, ?, ?, ?, format then return [diagnostic.DiagnosticArg { name ← "format", value ← format }]
+        case EmptySection let ?, ?, ?, ?, ?, format then return [diagnostic.DiagnosticArg { name ← "format", value ← format }]
+        case UnknownName let ?, ?, ?, ?, ?, format, name then return [diagnostic.DiagnosticArg { name ← "format", value ← format }, diagnostic.DiagnosticArg { name ← "name", value ← name }]
+        case DuplicateSection let ?, ?, ?, ?, ?, section then return [diagnostic.DiagnosticArg { name ← "section", value ← section }]
+        case Base64HashMissing let ?, ?, ?, ?, ?, actual then return [diagnostic.DiagnosticArg { name ← "actual", value ← actual }]
+        case Base64HashMismatch let ?, ?, ?, ?, ?, actual then return [diagnostic.DiagnosticArg { name ← "actual", value ← actual }]
+        case InvalidBase64 let ?, ?, ?, ?, ?, reason then return [diagnostic.DiagnosticArg { name ← "reason", value ← reason }]
+        case SectionAfterSignature let ?, ?, ?, ?, ?, section then return [diagnostic.DiagnosticArg { name ← "section", value ← section }]
+        default then return empty
+    }
+}
+
+fn attach_reemit_doc_loc(diagnostic.Diagnostic base, unsigned unit_id, string path, signed start_off, signed end_off, signed ∪ none line_no) → diagnostic.Diagnostic {
+    let unsigned s ↤ start_off ⊔ 0
+    let unsigned e ↤ end_off ⊔ start_off ⊔ 0
+    let diagnostic.Diagnostic with_span ← diagnostic.diagnostic_with_file_span(base, unit_id, path, span_mod.span_new(s, e))
+
+    if line_no ⊨ none then return with_span
+
+    return diagnostic.diagnostic_with_line(with_span, line_no ⊔ 1 ↦ unsigned ⊥ 1)
+}
+
+fn make_doc_err_diag(unsigned unit_id, string logical_path, doc.DocumentError err) → diagnostic.Diagnostic {
+    let string code ← doc_error_flat_code(err)
+    mut diagnostic.Diagnostic cur ← diagnostic.diagnostic_from_flat_id(code, diagnostic.DiagnosticPhase.Parse) ⁇ diagnostic.diagnostic_with_code(diagnostic.diagnostic_error(diagnostic.DiagnosticPhase.Parse), code)
+
+    for from doc_error_facts(err) let fact {
+        cur ← diagnostic.diagnostic_with_arg(cur, fact.name, fact.value)
+    }
+
+    return attach_reemit_doc_loc(cur, unit_id, logical_path, err.byte_offset, err.byte_end, err.line)
+}
+
+fn make_doc_warn_diag(unsigned unit_id, string logical_path, doc.DocumentWarning warn) → diagnostic.Diagnostic {
+    let string issue ← doc.document_warning_issue(warn)
+    let string code ← when issue ≡ "base64_section_over_cap" then "W0006" else "W0005"
+    let diagnostic.Diagnostic base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.DiagnosticPhase.Parse) ⁇ diagnostic.diagnostic_with_code(diagnostic.diagnostic_warning(diagnostic.DiagnosticPhase.Parse), code)
+    return attach_reemit_doc_loc(base, unit_id, logical_path, warn.byte_offset, warn.byte_end, warn.line)
+}
+
+fn make_locale_err_diag(unsigned unit_id, string logical_path, string code, string ∪ none locale_id, string ∪ none detail, span_mod.Span ∪ none sp) → diagnostic.Diagnostic {
+    mut diagnostic.Diagnostic cur ← diagnostic.diagnostic_from_flat_id(code, diagnostic.DiagnosticPhase.Lex) ⁇ diagnostic.diagnostic_with_code(diagnostic.diagnostic_error(diagnostic.DiagnosticPhase.Lex), code)
+
+    if locale_id ⊭ none {
+        cur ← diagnostic.diagnostic_with_arg(cur, "locale_id", locale_id)
+    }
+
+    if code ≡ "E0088" and detail ⊭ none {
+        cur ← diagnostic.diagnostic_with_arg(cur, "detail", detail)
+    }
+
+    return diagnostic.diagnostic_with_file_span(cur, unit_id, logical_path, sp ⁇ span_mod.span_default())
+}
+
+fn fm_span(doc.PeeledDocument peeled) → span_mod.Span ∪ none {
+    let doc.ByteRange ∪ none r ← peeled.frontmatter_range
+
+    if r ⊨ none then return null
+
+    let unsigned s ↤ r.start ⊔ 0
+    let unsigned e ↤ r.end ⊔ r.start ⊔ 0
+    return span_mod.span_new(s, e)
+}
+
+fn select_pack_for_peeled(scan.LocaleEnv env, request.BatchCaseRequest item, doc.PeeledDocument peeled, unsigned unit_id, mut list<diagnostic.Diagnostic> diags) → pk.SelectedPack ∪ none {
+    let span_mod.Span ∪ none sp ← fm_span(peeled)
+    let pk.LocalePackStore ∪ none store ← env.store
+
+    if store ⊨ none {
+        let string target ← peeled.effective_locale ⁇ item.locale
+        let string code ← when env.load_error ⊨ none then "E0089" else "E0088"
+        diags.append(make_locale_err_diag(unit_id, item.logical_path, code, target, env.load_error, sp))
+        return null
+    }
+
+    let pk.LocaleSelector selector ← pk.make_selector(null, peeled.effective_locale, item.locale, pk.DEFAULT_PRODUCT_LOCALE)
+
+    do {
+        return pk.select_pack(store, selector)
+    }
+    catch err {
+        let string code ← when err.message.contains("invalid") then "E0087" else "E0088"
+        mut string ∪ none bad_id ← peeled.effective_locale ⁇ item.locale
+
+        match err {
+            case InvalidLocaleId let ?, id {
+                bad_id ← id
+                diags.append(make_locale_err_diag(unit_id, item.logical_path, "E0087", bad_id, null, sp))
+            }
+            case UnknownPack let ?, id {
+                bad_id ← id
+                diags.append(make_locale_err_diag(unit_id, item.logical_path, "E0088", bad_id, err.message, sp))
+            }
+            default then diags.append(make_locale_err_diag(unit_id, item.logical_path, code, bad_id, err.message, sp))
+        }
+
+        return null
+    }
+}
+
+fn prepare_document_and_pack(unsigned unit_id, request.BatchCaseRequest item, string raw_source, scan.LocaleEnv locale_env) → PrepareOutcome {
+    let unsigned doc_unit ← unit_id * 16
+    mut list<diagnostic.Diagnostic> source_diags ← empty
+    let doc.PeeledDocument peeled
+
+    do {
+        peeled ← doc.peel_document(item.logical_path, raw_source, doc.default_document_context())
+    }
+    catch err {
+        source_diags.append(make_doc_err_diag(doc_unit, item.logical_path, err))
+        return PrepareOutcome { peeled ← null, selected ← null, source_diags ← source_diags, ok ← false }
+    }
+
+    for from peeled.warnings let warn {
+        source_diags.append(make_doc_warn_diag(doc_unit, item.logical_path, warn))
+    }
+
+    let doc.FileFrontmatter ∪ none fm ← peeled.frontmatter
+
+    if fm ⊭ none {
+        let doc.MetadataFieldResult fm_res ← doc.fm_locale_result(fm)
+
+        match fm_res {
+            case WrongType {
+                source_diags.append(make_locale_err_diag(doc_unit, item.logical_path, "E0090", null, null, fm_span(peeled)))
+                return PrepareOutcome { peeled ← peeled, selected ← null, source_diags ← source_diags, ok ← false }
+            }
+            default then pass
+        }
+    }
+
+    let pk.SelectedPack ∪ none selected ← select_pack_for_peeled(locale_env, item, peeled, doc_unit, mut source_diags)
+
+    if selected ⊨ none {
+        return PrepareOutcome { peeled ← peeled, selected ← null, source_diags ← source_diags, ok ← false }
+    }
+
+    return PrepareOutcome { peeled ← peeled, selected ← selected, source_diags ← source_diags, ok ← true }
+}
+
+fn parse_one_section_safe(unsigned unit_raw, string role, string logical_path, string content, unsigned base_offset, pk.LocalePack pack, mut list<diagnostic.Diagnostic> out_diags) → fe_parse.ParsedSection ∪ none {
+    let SynUnitId sec_unit ← make_unit_id(unit_raw ↦ signed ⊥ 1)
+
+    do {
+        let fe_parse.ParsedSection parsed ← fe_parse.parse_section_default(sec_unit, role, logical_path, content, base_offset, pack)
+
+        for from parsed.diagnostics let d {
+            out_diags.append(d)
+        }
+
+        return parsed
+    }
+    catch err {
+        let _ ? ← err
+        let diagnostic.Diagnostic st_err ← diagnostic.diagnostic_with_code(diagnostic.diagnostic_error(diagnostic.DiagnosticPhase.Parse), "E0357")
+        out_diags.append(diagnostic.diagnostic_with_file_span(st_err, unit_raw, logical_path, span_mod.span_empty(base_offset)))
+        return null
+    }
+}
+
+fn parse_section_pair(unsigned prog_unit, unsigned test_unit, string logical_path, string ∪ none prog_body, unsigned prog_offset, string ∪ none test_body, unsigned test_offset, pk.LocalePack pack) → ParsedPair {
+    mut list<diagnostic.Diagnostic> diags ← empty
+    mut fe_parse.ParsedSection ∪ none prog_sec ← null
+    mut fe_parse.ParsedSection ∪ none test_sec ← null
+    mut bool ok ← true
+
+    if prog_body ⊭ none {
+        prog_sec ← parse_one_section_safe(prog_unit, "program", logical_path, prog_body, prog_offset, pack, mut diags)
+
+        if prog_sec ⊨ none or prog_sec.has_errors or prog_sec.budget_exhausted {
+            ok ← false
+        }
+    }
+
+    if test_body ⊭ none {
+        test_sec ← parse_one_section_safe(test_unit, "test", logical_path, test_body, test_offset, pack, mut diags)
+
+        if test_sec ⊨ none or test_sec.has_errors or test_sec.budget_exhausted {
+            ok ← false
+        }
+    }
+
+    if has_any_diag_error(diags) {
+        ok ← false
+    }
+
+    return ParsedPair { program_sec ← prog_sec, test_sec ← test_sec, diags ← sem_analyze.sort_diagnostics_source_order(diags), ok ← ok }
+}
+
+fn analyze_parsed_pair(unsigned prog_unit_raw, unsigned test_unit_raw, string logical_path, pk.LocalePack pack, ParsedPair pair) → sem_analyze.AnalyzedDocumentSnapshot {
+    let fe_parse.ParsedSection ∪ none prog_sec ← pair.program_sec
+    let fe_parse.ParsedSection ∪ none test_sec ← pair.test_sec
+
+    if prog_sec ⊭ none and test_sec ⊭ none {
+        let ids.UnitId p_uid ← ids.unit_id_new(prog_unit_raw)
+        let ids.UnitId t_uid ← ids.unit_id_new(test_unit_raw)
+        let sem_analyze.AnalyzeOptions p_opts ← sem_analyze.default_hir_faber_options(prog_unit_raw, logical_path, pack, false, null)
+        let sem_analyze.AnalyzeInput p_in ← sem_analyze.AnalyzeInput { unit ← p_uid, file_path ← logical_path, ast_store ← prog_sec.ast, program ← prog_sec.program, interner ← prog_sec.interner, imports ← empty, options ← p_opts }
+        let sem_analyze.SiblingUnitInput t_in ← sem_analyze.SiblingUnitInput { unit ← t_uid, file_path ← logical_path, ast_store ← test_sec.ast, program ← test_sec.program, interner ← test_sec.interner, self_test_specifier ← sem_analyze.SELF_TEST_SPECIFIER }
+        return sem_analyze.analyze_with_sibling_test(p_in, t_in)
+    }
+
+    if prog_sec ⊭ none {
+        let ids.UnitId p_uid ← ids.unit_id_new(prog_unit_raw)
+        let sem_analyze.AnalyzeOptions p_opts ← sem_analyze.default_hir_faber_options(prog_unit_raw, logical_path, pack, false, null)
+        let sem_analyze.AnalyzedSnapshot p_snap ← sem_analyze.analyze_program(p_uid, logical_path, prog_sec.ast, prog_sec.program, prog_sec.interner, p_opts)
+        return sem_analyze.AnalyzedDocumentSnapshot { program_snapshot ← p_snap, test_snapshot ← null, self_test_specifier ← null, sibling_exported_names ← p_snap.sibling_exported_names, executed_passes ← p_snap.executed_passes, diagnostics ← p_snap.diagnostics, ok ← p_snap.ok }
+    }
+
+    if test_sec ⊭ none {
+        let ids.UnitId t_uid ← ids.unit_id_new(test_unit_raw)
+        let sem_analyze.AnalyzeOptions t_opts ← sem_analyze.default_hir_faber_options(test_unit_raw, logical_path, pack, true, null)
+        let sem_analyze.AnalyzedSnapshot t_snap ← sem_analyze.analyze_program(t_uid, logical_path, test_sec.ast, test_sec.program, test_sec.interner, t_opts)
+        return sem_analyze.AnalyzedDocumentSnapshot { program_snapshot ← null, test_snapshot ← t_snap, self_test_specifier ← null, sibling_exported_names ← t_snap.sibling_exported_names, executed_passes ← t_snap.executed_passes, diagnostics ← t_snap.diagnostics, ok ← t_snap.ok }
+    }
+
+    return sem_analyze.AnalyzedDocumentSnapshot { program_snapshot ← null, test_snapshot ← null, self_test_specifier ← null, sibling_exported_names ← empty, executed_passes ← empty, diagnostics ← empty, ok ← false }
+}
+
+fn post_error_diag(string phase, string code, string issue) → response.RecordedDiagnostic {
+    return response.RecordedDiagnostic { severity ← "error", phase ← phase, code ← code, diagnostic_id ← null, issue ← issue, args ← empty, span ← null, line ← null }
+}
+
+fn make_source_error_result(request.BatchCaseRequest item, response.ProviderInfo provider, string lane, response.CandidateStage stage, FlagsPair flags, string ∪ none sel_locale, string ∪ none sel_origin, bool has_prog, bool has_test, bool test_only, bool parse_ok, sem_analyze.AnalyzedDocumentSnapshot ∪ none snap, list<diagnostic.Diagnostic> source_diags) → NativeRoundtripResult {
+    let list<response.RecordedDiagnostic> wire_src ← scan.encode_diagnostics(sem_analyze.sort_diagnostics_source_order(source_diags))
+    let response.CandidateCaseResponse resp ← response.CandidateCaseResponse { schema ← request.PROTOCOL_SCHEMA_VERSION, case_id ← item.case_id, logical_path ← item.logical_path, original_sha256 ← item.original_sha256, locale ← item.locale, provider ← provider, provenance ← make_provenance(item, lane), outcome ← response.CandidateOutcome.SourceError, stage ← stage, program_flags ← flags.program_flags, test_flags ← flags.test_flags, raw_program ← null, raw_test ← null, source_diagnostics ← wire_src, post_source_diagnostics ← empty, reason ← null }
+    return NativeRoundtripResult { response ← resp, selected_locale ← sel_locale, selection_origin ← sel_origin, has_program ← has_prog, has_test_section ← has_test, test_only ← test_only, parse_ok ← parse_ok, analysis_ok ← false, emit_ok ← false, readmission_ok ← false, analyzed_snapshot ← snap, reemit_result ← null, readmitted_snapshot ← null, source_diagnostics ← wire_src, post_source_diagnostics ← empty }
+}
+
+fn make_failed_result(request.BatchCaseRequest item, response.ProviderInfo provider, string lane, response.CandidateStage stage, FlagsPair flags, string ∪ none sel_locale, string ∪ none sel_origin, bool has_prog, bool has_test, bool test_only, bool parse_ok, bool analysis_ok, bool emit_ok, sem_analyze.AnalyzedDocumentSnapshot ∪ none snap, ReemitResult ∪ none re_res, sem_analyze.AnalyzedDocumentSnapshot ∪ none readmit_snap, list<response.RecordedDiagnostic> wire_src, list<response.RecordedDiagnostic> wire_post, string reason) → NativeRoundtripResult {
+    let response.CandidateCaseResponse resp ← response.CandidateCaseResponse { schema ← request.PROTOCOL_SCHEMA_VERSION, case_id ← item.case_id, logical_path ← item.logical_path, original_sha256 ← item.original_sha256, locale ← item.locale, provider ← provider, provenance ← make_provenance(item, lane), outcome ← response.CandidateOutcome.Failed, stage ← stage, program_flags ← flags.program_flags, test_flags ← flags.test_flags, raw_program ← null, raw_test ← null, source_diagnostics ← wire_src, post_source_diagnostics ← wire_post, reason ← reason }
+    return NativeRoundtripResult { response ← resp, selected_locale ← sel_locale, selection_origin ← sel_origin, has_program ← has_prog, has_test_section ← has_test, test_only ← test_only, parse_ok ← parse_ok, analysis_ok ← analysis_ok, emit_ok ← emit_ok, readmission_ok ← false, analyzed_snapshot ← snap, reemit_result ← re_res, readmitted_snapshot ← readmit_snap, source_diagnostics ← wire_src, post_source_diagnostics ← wire_post }
+}
+
+fn build_doc_hir_input(doc.PeeledDocument peeled, sem_analyze.AnalyzedDocumentSnapshot snap) → DocumentHirInput {
+    mut hir.HirModule ∪ none prog_hir ← null
+    mut pres.HirPresentation ∪ none prog_pres ← null
+    let sem_analyze.AnalyzedSnapshot ∪ none p_snap ← snap.program_snapshot
+
+    if p_snap ⊭ none and p_snap.hir_module ⊭ none {
+        prog_hir ← p_snap.hir_module
+        prog_pres ← p_snap.presentation
+    }
+
+    mut list<hir.HirModule> test_hirs ← empty
+    mut list<pres.HirPresentation> test_pres ← empty
+    let sem_analyze.AnalyzedSnapshot ∪ none t_snap ← snap.test_snapshot
+
+    if t_snap ⊭ none and t_snap.hir_module ⊭ none {
+        test_hirs.append(t_snap.hir_module)
+        test_pres.append(t_snap.presentation)
+    }
+
+    return document_input_from_peeled(peeled, prog_hir, prog_pres, test_hirs, test_pres, snap.self_test_specifier, false)
+}
+
+fn check_section_roles_match(request.BatchCaseRequest item, doc.PeeledDocument peeled) → string ∪ none {
+    let bool doc_has_test ← peeled.test_section ⊭ none
+
+    if item.section_roles.has_program ≢ peeled.has_program {
+        return "section_roles.has_program mismatch against peeled document"
+    }
+
+    if item.section_roles.has_test_section ≢ doc_has_test {
+        return "section_roles.has_test_section mismatch against peeled document"
+    }
+
+    return null
+}
+
+fn emitted_section_code(ReemittedSection ∪ none sec, bool enabled) → string ∪ none {
+    if ¬ enabled or sec ⊨ none then return null
+
+    return sec.code
+}
+
+fn emitted_test_code(list<ReemittedSection> tests, bool enabled) → string ∪ none {
+    if ¬ enabled or tests.length() ≡ 0 then return null
+
+    return tests[0].code
+}
+
+fn run_fresh_readmission(unsigned unit_id, request.BatchCaseRequest item, pk.LocalePack pack, ReemitResult emitted, bool has_prog, bool has_test, mut list<response.RecordedDiagnostic> post_diags) → sem_analyze.AnalyzedDocumentSnapshot ∪ none {
+    let string ∪ none prog_code ← emitted_section_code(emitted.program, has_prog)
+    let string ∪ none test_code ← emitted_test_code(emitted.tests, has_test)
+    let unsigned fresh_p_unit ← unit_id * 16 + 9
+    let unsigned fresh_t_unit ← unit_id * 16 + 10
+    let ParsedPair reparsed ← parse_section_pair(fresh_p_unit, fresh_t_unit, item.logical_path, prog_code, 0, test_code, 0, pack)
+
+    if ¬ reparsed.ok {
+        post_diags.extend(scan.encode_diagnostics(reparsed.diags))
+        return null
+    }
+
+    let sem_analyze.AnalyzedDocumentSnapshot re_snap ← analyze_parsed_pair(fresh_p_unit, fresh_t_unit, item.logical_path, pack, reparsed)
+
+    if ¬ re_snap.ok or ¬ snapshot_has_required_hir(re_snap, has_prog, has_test) {
+        post_diags.extend(scan.encode_diagnostics(re_snap.diagnostics))
+
+        if post_diags.length() ≡ 0 {
+            post_diags.append(post_error_diag("analysis", "E0774", "fresh_readmission_failed"))
+        }
+    }
+
+    return re_snap
+}
+
+fn encode_raw_bodies(ReemitResult emitted, bool has_prog, bool has_test) → tuple<response.RawSectionBody ∪ none, response.RawSectionBody ∪ none> ⇥ request.ProtocolError {
+    mut response.RawSectionBody ∪ none raw_prog ← null
+    mut response.RawSectionBody ∪ none raw_test ← null
+
+    if has_prog and emitted.program ⊭ none {
+        raw_prog ← response.raw_section_body_from_utf8(emitted.program.code)
+    }
+
+    if has_test and emitted.tests.length() ≻ 0 {
+        raw_test ← response.raw_section_body_from_utf8(emitted.tests[0].code)
+    }
+
+    return [raw_prog, raw_test]
+}
+
+fn snapshot_has_required_hir(sem_analyze.AnalyzedDocumentSnapshot snap, bool has_prog, bool has_test) → bool {
+    if has_prog and (snap.program_snapshot ⊨ none or snap.program_snapshot.hir_module ⊨ none) then return false
+
+    if has_test and (snap.test_snapshot ⊨ none or snap.test_snapshot.hir_module ⊨ none) then return false
+
+    return true
+}
+
+fn fail_prepare_outcome(request.BatchCaseRequest item, response.ProviderInfo provider, string lane, PrepareOutcome prep) → NativeRoundtripResult {
+    let bool hp ← when prep.peeled ⊨ none then item.section_roles.has_program else prep.peeled.has_program
+    let bool ht ← when prep.peeled ⊨ none then item.section_roles.has_test_section else prep.peeled.test_section ⊭ none
+    let bool to ← when prep.peeled ⊨ none then item.section_roles.test_only else doc.is_test_only(prep.peeled)
+    return make_source_error_result(item, provider, lane, response.CandidateStage.Prepare, FlagsPair { program_flags ← null, test_flags ← null }, null, null, hp, ht, to, false, null, prep.source_diags)
+}
+
+fn emit_and_readmit_analyzed(unsigned unit_id, request.BatchCaseRequest item, response.ProviderInfo provider, string lane, doc.PeeledDocument peeled, pk.SelectedPack selected, sem_analyze.AnalyzedDocumentSnapshot analyzed, list<diagnostic.Diagnostic> src_diags, st.FormatStyle ∪ none style, unsigned ∪ none width) → NativeRoundtripResult {
+    let string sel_locale ← selected.pack.id
+    let string sel_origin ← pk.selection_source_as_str(selected.origin)
+    let bool has_prog ← peeled.has_program
+    let bool has_test ← peeled.test_section ⊭ none
+    let bool test_only ← doc.is_test_only(peeled)
+    let list<response.RecordedDiagnostic> src_warn_wire ← scan.encode_diagnostics(sem_analyze.sort_diagnostics_source_order(filter_non_error_diags(src_diags)))
+    let DocumentHirInput hir_input ← build_doc_hir_input(peeled, analyzed)
+    let st.FormatStyle eff_style ← style ⁇ st.FormatStyle.Canonical
+    let ReemitResult emitted
+
+    do {
+        emitted ← reemit_document_hir(hir_input, selected.pack, eff_style, width)
+    }
+    catch err {
+        let string issue ← reemit_error_issue(err)
+        let list<response.RecordedDiagnostic> post_err ← [post_error_diag("codegen", "E0774", issue)]
+        return make_failed_result(item, provider, lane, response.CandidateStage.Emit, make_flags_pair(item.section_roles, true, false, false, false), sel_locale, sel_origin, has_prog, has_test, test_only, true, true, false, analyzed, null, null, src_warn_wire, post_err, issue)
+    }
+
+    mut list<response.RecordedDiagnostic> post_diags ← empty
+    let sem_analyze.AnalyzedDocumentSnapshot ∪ none readmitted ← run_fresh_readmission(unit_id, item, selected.pack, emitted, has_prog, has_test, mut post_diags)
+
+    if readmitted ⊨ none or ¬ readmitted.ok or post_diags.length() ≻ 0 {
+        return make_failed_result(item, provider, lane, response.CandidateStage.Revalidate, make_flags_pair(item.section_roles, true, true, true, false), sel_locale, sel_origin, has_prog, has_test, test_only, true, true, true, analyzed, emitted, readmitted, src_warn_wire, post_diags, "emitted output failed fresh-session re-admission")
+    }
+
+    let tuple<response.RawSectionBody ∪ none, response.RawSectionBody ∪ none> raw_bodies
+
+    do {
+        raw_bodies ← encode_raw_bodies(emitted, has_prog, has_test)
+    }
+    catch err {
+        let list<response.RecordedDiagnostic> post_err ← [post_error_diag("io", "E0774", request.error_kind(err))]
+        return make_failed_result(item, provider, lane, response.CandidateStage.Emit, make_flags_pair(item.section_roles, true, true, true, false), sel_locale, sel_origin, has_prog, has_test, test_only, true, true, true, analyzed, emitted, readmitted, src_warn_wire, post_err, err.message)
+    }
+
+    let FlagsPair ok_flags ← make_flags_pair(item.section_roles, true, true, true, true)
+    let response.CandidateCaseResponse ok_resp ← response.CandidateCaseResponse { schema ← request.PROTOCOL_SCHEMA_VERSION, case_id ← item.case_id, logical_path ← item.logical_path, original_sha256 ← item.original_sha256, locale ← item.locale, provider ← provider, provenance ← make_provenance(item, lane), outcome ← response.CandidateOutcome.Emitted, stage ← response.CandidateStage.Complete, program_flags ← ok_flags.program_flags, test_flags ← ok_flags.test_flags, raw_program ← raw_bodies[0], raw_test ← raw_bodies[1], source_diagnostics ← src_warn_wire, post_source_diagnostics ← empty, reason ← null }
+    return NativeRoundtripResult { response ← ok_resp, selected_locale ← sel_locale, selection_origin ← sel_origin, has_program ← has_prog, has_test_section ← has_test, test_only ← test_only, parse_ok ← true, analysis_ok ← true, emit_ok ← true, readmission_ok ← true, analyzed_snapshot ← analyzed, reemit_result ← emitted, readmitted_snapshot ← readmitted, source_diagnostics ← src_warn_wire, post_source_diagnostics ← empty }
+}
+
+@ public
+fn run_native_roundtrip_source(unsigned unit_id, request.BatchCaseRequest item, string raw_source, scan.LocaleEnv locale_env, response.ProviderInfo provider, string lane, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null) → NativeRoundtripResult {
+    let PrepareOutcome prep ← prepare_document_and_pack(unit_id, item, raw_source, locale_env)
+
+    if ¬ prep.ok or prep.peeled ⊨ none or prep.selected ⊨ none {
+        return fail_prepare_outcome(item, provider, lane, prep)
+    }
+
+    let doc.PeeledDocument peeled ← prep.peeled
+    let pk.SelectedPack selected ← prep.selected
+    let string sel_locale ← selected.pack.id
+    let string sel_origin ← pk.selection_source_as_str(selected.origin)
+    let bool has_prog ← peeled.has_program
+    let bool has_test ← peeled.test_section ⊭ none
+    let bool test_only ← doc.is_test_only(peeled)
+    let string ∪ none role_err ← check_section_roles_match(item, peeled)
+
+    if role_err ⊭ none {
+        let list<response.RecordedDiagnostic> prep_warn ← scan.encode_diagnostics(filter_non_error_diags(prep.source_diags))
+        return make_failed_result(item, provider, lane, response.CandidateStage.Prepare, FlagsPair { program_flags ← null, test_flags ← null }, sel_locale, sel_origin, has_prog, has_test, test_only, false, false, false, null, null, null, prep_warn, empty, role_err)
+    }
+
+    let string ∪ none prog_body ← when has_prog then peeled.body else null
+    let unsigned prog_off ↤ peeled.body_byte_offset ⊔ 0
+    let doc.SectionSpan ∪ none raw_test ← peeled.test_section
+    let string ∪ none test_body ← when raw_test ⊭ none then raw_test.content else null
+    let unsigned test_off ↤ when raw_test ⊭ none then raw_test.payload_range.start ⊔ 0 else 0
+    let ParsedPair parsed ← parse_section_pair(unit_id * 16 + 1, unit_id * 16 + 2, item.logical_path, prog_body, prog_off, test_body, test_off, selected.pack)
+    mut list<diagnostic.Diagnostic> src_diags ← copy prep.source_diags
+    src_diags.extend(parsed.diags)
+
+    if ¬ parsed.ok {
+        return make_source_error_result(item, provider, lane, response.CandidateStage.SourceAnalysis, make_flags_pair(item.section_roles, false, false, false, false), sel_locale, sel_origin, has_prog, has_test, test_only, false, null, src_diags)
+    }
+
+    let sem_analyze.AnalyzedDocumentSnapshot analyzed ← analyze_parsed_pair(unit_id * 16 + 1, unit_id * 16 + 2, item.logical_path, selected.pack, parsed)
+    src_diags.extend(analyzed.diagnostics)
+
+    if ¬ analyzed.ok or ¬ snapshot_has_required_hir(analyzed, has_prog, has_test) {
+        return make_source_error_result(item, provider, lane, response.CandidateStage.SourceAnalysis, make_flags_pair(item.section_roles, true, false, false, false), sel_locale, sel_origin, has_prog, has_test, test_only, true, analyzed, src_diags)
+    }
+
+    return emit_and_readmit_analyzed(unit_id, item, provider, lane, peeled, selected, analyzed, src_diags, style, width)
+}
+
+@ public
+fn reemit_batch_item(unsigned unit_id, request.BatchCaseRequest item, string raw_source, scan.LocaleEnv locale_env, response.ProviderInfo provider, string lane) → response.CandidateCaseResponse {
+    return run_native_roundtrip_source(unit_id, item, raw_source, locale_env, provider, lane).response
+}
+
 +++ faber test
 import from "faber:fs"
 import from "radix-types:ids"
@@ -1213,7 +1768,11 @@ import from "radix-hir-faber:decl" let decl_mod
 import from "radix-hir-faber:pattern" let pat_mod
 import from "radix-hir-faber:aggregate" let agg
 import from "radix-hir-faber:shaped" let shaped_mod
+import from "radix-semantic:analyze" let sem_analyze
 import from "./document" let doc
+import from "./request"
+import from "./response"
+import from "./scan"
 import from "./reemit" let re
 
 fn load_surface(string locale_id) → st.LocaleSurface {
@@ -1901,5 +2460,275 @@ describe "F7-08..F7-14 document boundaries, self-import stripping, and negative 
         assert en_sec.stripped_self_imports ≡ 1
         assert ¬ en_sec.code.contains("./__faber_convert_self_1")
         assert en_sec.code.contains("# trailing test note\n")
+    }
+}
+
+fn f8_provider() → response.ProviderInfo {
+    return response.ProviderInfo { name ← "native_faber", version ← "0.1.0", revision ← "f8-test" }
+}
+
+fn f8_case(string case_id, string logical_path, string body, string locale, bool has_prog, bool has_test) → request.BatchCaseRequest {
+    let list<b8> raw ↤ body
+    let string sha ← request.sha256_hex_bytes(raw) ⊥ ""
+    let string ctx_sha ← "1111111111111111111111111111111111111111111111111111111111111111"
+    return request.BatchCaseRequest { schema ← 1, case_id ← case_id, logical_path ← logical_path, original_sha256 ← sha, locale ← locale, relative_input_path ← case_id, library_context_sha256 ← ctx_sha, section_roles ← request.SectionRoles { has_program ← has_prog, has_test_section ← has_test, test_only ← (¬ has_prog) and has_test } }
+}
+
+fn f8_read_fixture(string rel_path) → string {
+    do {
+        return fs.read_file<string>(rel_path)
+    }
+    catch err {
+        panic "failed to read fixture §: §"(rel_path, err)
+    }
+}
+
+fn f8_validate_kind(request.BatchCaseRequest item, response.CandidateCaseResponse resp, response.ProviderInfo prov) → string {
+    do {
+        response.validate_response_against_request(item, resp, prov, request.default_limits())
+        return "ok"
+    }
+    catch err {
+        return request.error_kind(err)
+    }
+}
+
+fn f8_has_code(list<response.RecordedDiagnostic> diags, string target) → bool {
+    for from diags let d {
+        if (d.code ⁇ "") ≡ target then return true
+    }
+
+    return false
+}
+
+fn f8_fmt_diags(list<response.RecordedDiagnostic> diags) → string {
+    mut list<string> parts ← empty
+
+    for from diags let d {
+        mut list<string> arg_parts ← empty
+
+        for from d.args let a {
+            arg_parts.append("§=§"(a.name, a.value))
+        }
+
+        parts.append("§:§:§(§)"(d.severity, d.phase, d.code ⁇ "none", arg_parts.join(";")))
+    }
+
+    return parts.join(",")
+}
+
+describe "F8 (#5045) end-to-end native roundtrip pipeline" {
+    test "F8-01 EN program roundtrips through parse -> analyze -> reemit -> fresh re-admission" {
+        let scan.LocaleEnv env ← scan.load_locale_env("locale", "native/norma/locale")
+        let response.ProviderInfo prov ← f8_provider()
+        let string src ← "fn add(signed a, signed b) → signed {\n    return a + b\n}\n\nmain {\n    let signed total ← add(2, 3)\n    assert total ≡ 5\n}\n"
+        let request.BatchCaseRequest item ← f8_case("add_en.fab", "add_en.fab", src, "en", true, false)
+        let re.NativeRoundtripResult res ← re.run_native_roundtrip_source(1 ↦ unsigned, item, src, env, prov, "native_worker")
+        if response.outcome_name(res.response.outcome) ≢ "emitted" {
+            let string emitted_code ← when (res.reemit_result ⊭ none and res.reemit_result.program ⊭ none) then res.reemit_result.program.code else "<none>"
+            panic "EN outcome=§ stage=§ reason=§ src=[§] post=[§] code=«§»"(response.outcome_name(res.response.outcome), response.stage_name(res.response.stage), res.response.reason ⁇ "none", f8_fmt_diags(res.source_diagnostics), f8_fmt_diags(res.post_source_diagnostics), emitted_code)
+        }
+        assert res.parse_ok
+        assert res.analysis_ok
+        assert res.emit_ok
+        assert res.readmission_ok
+        assert res.response.stage ≡ response.CandidateStage.Complete
+        assert ¬ res.response.provenance.generator_substituted
+        assert res.response.program_flags ⊭ none
+        assert response.all_flags_passed(res.response.program_flags)
+        assert res.response.raw_program ⊭ none
+        assert res.response.raw_program.body.contains("fn add(signed a, signed b) → signed")
+        assert res.response.raw_program.body.contains("return a + b")
+        assert res.response.raw_test ⊨ none
+        assert res.response.post_source_diagnostics.length() ≡ 0
+        assert f8_validate_kind(item, res.response, prov) ≡ "ok"
+    }
+
+    test "F8-02 LA program roundtrips in canonical Latin with fresh re-admission" {
+        let scan.LocaleEnv env ← scan.load_locale_env("locale", "native/norma/locale")
+        let response.ProviderInfo prov ← f8_provider()
+        let string src ← "functio adde(signatus a, signatus b) → signatus {\n    redde a + b\n}\n\nincipit {\n    adfirma adde(4, 5) ≡ 9\n}\n"
+        let request.BatchCaseRequest item ← f8_case("adde_la.fab", "adde_la.fab", src, "la", true, false)
+        let re.NativeRoundtripResult res ← re.run_native_roundtrip_source(2 ↦ unsigned, item, src, env, prov, "native_worker")
+        if response.outcome_name(res.response.outcome) ≢ "emitted" then panic "LA outcome=§ stage=§ reason=§"(response.outcome_name(res.response.outcome), response.stage_name(res.response.stage), res.response.reason ⁇ "none")
+        assert res.readmission_ok
+        assert (res.selected_locale ⁇ "") ≡ "la"
+        assert res.response.raw_program ⊭ none
+        if ¬ res.response.raw_program.body.contains("functio adde(signatus a, signatus b) → signatus") then panic "LA BODY: «§»"(res.response.raw_program.body)
+        if ¬ res.response.raw_program.body.contains("redde a + b") then panic "LA BODY: «§»"(res.response.raw_program.body)
+        if ¬ res.response.raw_program.body.contains("incipit") then panic "LA BODY: «§»"(res.response.raw_program.body)
+        assert f8_validate_kind(item, res.response, prov) ≡ "ok"
+    }
+
+    test "F8-03 preserves genuine parse and semantic rejections separately from post-source errors" {
+        let scan.LocaleEnv env ← scan.load_locale_env("locale", "native/norma/locale")
+        let response.ProviderInfo prov ← f8_provider()
+
+        let string bad_parse ← "fn broken( {\n    return\n}\n"
+        let request.BatchCaseRequest c_parse ← f8_case("bad_parse.fab", "bad_parse.fab", bad_parse, "en", true, false)
+        let re.NativeRoundtripResult r_parse ← re.run_native_roundtrip_source(3 ↦ unsigned, c_parse, bad_parse, env, prov, "native_worker")
+        assert response.outcome_name(r_parse.response.outcome) ≡ "source_error"
+        assert r_parse.response.stage ≡ response.CandidateStage.SourceAnalysis
+        assert ¬ r_parse.parse_ok
+        assert r_parse.response.raw_program ⊨ none
+        assert r_parse.response.post_source_diagnostics.length() ≡ 0
+        assert r_parse.response.source_diagnostics.length() ≽ 1
+        assert f8_validate_kind(c_parse, r_parse.response, prov) ≡ "ok"
+
+        let string bad_undef ← "main {\n    let signed x ← missing_var\n    assert x ≡ 0\n}\n"
+        let request.BatchCaseRequest c_undef ← f8_case("bad_undef.fab", "bad_undef.fab", bad_undef, "en", true, false)
+        let re.NativeRoundtripResult r_undef ← re.run_native_roundtrip_source(4 ↦ unsigned, c_undef, bad_undef, env, prov, "native_worker")
+        assert response.outcome_name(r_undef.response.outcome) ≡ "source_error"
+        assert r_undef.parse_ok and ¬ r_undef.analysis_ok
+        assert r_undef.response.raw_program ⊨ none
+        assert r_undef.response.post_source_diagnostics.length() ≡ 0
+        assert f8_has_code(r_undef.response.source_diagnostics, "E0510")
+        assert f8_validate_kind(c_undef, r_undef.response, prov) ≡ "ok"
+
+        let string bad_ret ← "fn bad_ret() → signed {\n    return \"oops\"\n}\n"
+        let request.BatchCaseRequest c_ret ← f8_case("bad_ret.fab", "bad_ret.fab", bad_ret, "en", true, false)
+        let re.NativeRoundtripResult r_ret ← re.run_native_roundtrip_source(5 ↦ unsigned, c_ret, bad_ret, env, prov, "native_worker")
+        assert response.outcome_name(r_ret.response.outcome) ≡ "source_error"
+        assert r_ret.response.raw_program ⊨ none
+        assert f8_has_code(r_ret.response.source_diagnostics, "E1040")
+        assert f8_validate_kind(c_ret, r_ret.response, prov) ≡ "ok"
+
+        let string bad_match ← "enum Color {\n    Red,\n    Blue\n}\n\nfn miss(Color c) → signed {\n    match c {\n        case Red then return 1\n    }\n}\n"
+        let request.BatchCaseRequest c_match ← f8_case("bad_match.fab", "bad_match.fab", bad_match, "en", true, false)
+        let re.NativeRoundtripResult r_match ← re.run_native_roundtrip_source(6 ↦ unsigned, c_match, bad_match, env, prov, "native_worker")
+        assert response.outcome_name(r_match.response.outcome) ≡ "source_error"
+        assert r_match.response.raw_program ⊨ none
+        assert f8_has_code(r_match.response.source_diagnostics, "E1517")
+        assert f8_validate_kind(c_match, r_match.response, prov) ≡ "ok"
+    }
+
+    test "F8-04 mixed program + sibling +++ faber test resolves against generated program" {
+        let scan.LocaleEnv env ← scan.load_locale_env("locale", "native/norma/locale")
+        let response.ProviderInfo prov ← f8_provider()
+        let string mixed_src ← "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn double_val(signed x) → signed {\n    return x * 2\n}\n\n+++ faber test\ntest \"doubles six\" {\n    let signed y ← double_val(6)\n    assert y ≡ 12\n}\n"
+        let request.BatchCaseRequest item ← f8_case("mixed.fab", "mixed.fab", mixed_src, "en", true, true)
+        let re.NativeRoundtripResult res ← re.run_native_roundtrip_source(7 ↦ unsigned, item, mixed_src, env, prov, "native_worker")
+        if response.outcome_name(res.response.outcome) ≢ "emitted" then panic "MIXED outcome=§ stage=§ reason=§ src=[§] post=[§]"(response.outcome_name(res.response.outcome), response.stage_name(res.response.stage), res.response.reason ⁇ "none", f8_fmt_diags(res.source_diagnostics), f8_fmt_diags(res.post_source_diagnostics))
+        assert res.has_program and res.has_test_section and ¬ res.test_only
+        assert res.readmission_ok
+        assert res.response.raw_program ⊭ none
+        assert res.response.raw_test ⊭ none
+        assert ¬ res.response.raw_test.body.contains("__faber_convert_self")
+        assert res.response.program_flags ⊭ none and response.all_flags_passed(res.response.program_flags)
+        assert res.response.test_flags ⊭ none and response.all_flags_passed(res.response.test_flags)
+        assert f8_validate_kind(item, res.response, prov) ≡ "ok"
+    }
+
+    test "F8-05 test-only +++ faber test document emits raw_test with null raw_program" {
+        let scan.LocaleEnv env ← scan.load_locale_env("locale", "native/norma/locale")
+        let response.ProviderInfo prov ← f8_provider()
+        let string test_only_src ← "+++ toml\nlocale = \"en\"\n\n+++ faber test\ntest \"standalone\" {\n    assert 1 + 1 ≡ 2\n}\n"
+        let request.BatchCaseRequest item ← f8_case("test_only.fab", "test_only.fab", test_only_src, "en", false, true)
+        let re.NativeRoundtripResult res ← re.run_native_roundtrip_source(8 ↦ unsigned, item, test_only_src, env, prov, "native_worker")
+        if response.outcome_name(res.response.outcome) ≢ "emitted" then panic "TEST_ONLY outcome=§ stage=§ reason=§ src=§ post=§"(response.outcome_name(res.response.outcome), response.stage_name(res.response.stage), res.response.reason ⁇ "none", res.source_diagnostics.length(), res.post_source_diagnostics.length())
+        assert res.test_only
+        assert res.response.raw_program ⊨ none
+        assert res.response.program_flags ⊨ none
+        assert res.response.raw_test ⊭ none
+        assert res.response.test_flags ⊭ none and response.all_flags_passed(res.response.test_flags)
+        assert f8_validate_kind(item, res.response, prov) ≡ "ok"
+    }
+
+    test "F8-06 replays #5217 genuine superscript and spoofed marker fixtures through real pipeline" {
+        let scan.LocaleEnv env ← scan.load_locale_env("locale", "native/norma/locale")
+        let response.ProviderInfo prov ← f8_provider()
+
+        let string sup_path ← "corpus/reference/operator-group/superscript-power/superscript-power.fab"
+        let string sup_src ← f8_read_fixture(sup_path)
+        let request.BatchCaseRequest c_sup ← f8_case("sup-5217.fab", sup_path, sup_src, "en", true, false)
+        let re.NativeRoundtripResult r_sup ← re.run_native_roundtrip_source(10 ↦ unsigned, c_sup, sup_src, env, prov, "native_worker")
+        assert f8_validate_kind(c_sup, r_sup.response, prov) ≡ "ok"
+        assert r_sup.parse_ok
+
+        let string spoof_en_path ← "corpus/behavior/potentia/direct-numeric-power-reject-marker-spoof-en/main.fab"
+        let string spoof_en_src ← f8_read_fixture(spoof_en_path)
+        let request.BatchCaseRequest c_sp_en ← f8_case("spoof-en.fab", spoof_en_path, spoof_en_src, "en", true, false)
+        let re.NativeRoundtripResult r_sp_en ← re.run_native_roundtrip_source(11 ↦ unsigned, c_sp_en, spoof_en_src, env, prov, "native_worker")
+        if response.outcome_name(r_sp_en.response.outcome) ≢ "source_error" then panic "SPOOF_EN outcome=§ stage=§ reason=§ src=[§] post=[§]"(response.outcome_name(r_sp_en.response.outcome), response.stage_name(r_sp_en.response.stage), r_sp_en.response.reason ⁇ "none", f8_fmt_diags(r_sp_en.source_diagnostics), f8_fmt_diags(r_sp_en.post_source_diagnostics))
+        assert r_sp_en.response.raw_program ⊨ none
+        if ¬ (f8_has_code(r_sp_en.response.source_diagnostics, "E0774") or f8_has_code(r_sp_en.response.source_diagnostics, "E0547")) then panic "SPOOF_EN src=[§]"(f8_fmt_diags(r_sp_en.response.source_diagnostics))
+        assert f8_validate_kind(c_sp_en, r_sp_en.response, prov) ≡ "ok"
+
+        let string spoof_la_path ← "corpus/behavior/potentia/direct-numeric-power-reject-marker-spoof-la/main.fab"
+        let string spoof_la_src ← f8_read_fixture(spoof_la_path)
+        let request.BatchCaseRequest c_sp_la ← f8_case("spoof-la.fab", spoof_la_path, spoof_la_src, "la", true, false)
+        let re.NativeRoundtripResult r_sp_la ← re.run_native_roundtrip_source(12 ↦ unsigned, c_sp_la, spoof_la_src, env, prov, "native_worker")
+        if response.outcome_name(r_sp_la.response.outcome) ≢ "source_error" then panic "SPOOF_LA outcome=§ stage=§ src=[§]"(response.outcome_name(r_sp_la.response.outcome), response.stage_name(r_sp_la.response.stage), f8_fmt_diags(r_sp_la.source_diagnostics))
+        assert r_sp_la.response.raw_program ⊨ none
+        if ¬ (f8_has_code(r_sp_la.response.source_diagnostics, "E0774") or f8_has_code(r_sp_la.response.source_diagnostics, "E0547")) then panic "SPOOF_LA src=[§]"(f8_fmt_diags(r_sp_la.source_diagnostics))
+        assert f8_validate_kind(c_sp_la, r_sp_la.response, prov) ≡ "ok"
+    }
+
+    test "F8-07 B3 controls reject generator_substituted and prove emitted output tracks HIR mutation" {
+        let scan.LocaleEnv env ← scan.load_locale_env("locale", "native/norma/locale")
+        let response.ProviderInfo prov ← f8_provider()
+        let string src ← "fn answer() → signed {\n    return 7\n}\n"
+        let request.BatchCaseRequest item ← f8_case("b3_ctrl.fab", "b3_ctrl.fab", src, "en", true, false)
+        let re.NativeRoundtripResult res ← re.run_native_roundtrip_source(20 ↦ unsigned, item, src, env, prov, "native_worker")
+        assert response.outcome_name(res.response.outcome) ≡ "emitted"
+        assert res.response.raw_program ⊭ none
+        assert res.response.raw_program.body.contains("return 7")
+
+        # Control 1: B1 rejects generator_substituted = true on emitted response
+        let response.ResponseProvenance bad_prov ← response.ResponseProvenance { generator_substituted ← true } from res.response.provenance
+        let response.CandidateCaseResponse bad_resp ← response.CandidateCaseResponse { provenance ← bad_prov } from res.response
+        assert f8_validate_kind(item, bad_resp, prov) ≡ "invalid_schema"
+
+        # Control 2: HIR mutation probe proves output comes from HIR, not source bytes
+        let sem_analyze.AnalyzedDocumentSnapshot ∪ none snap ← res.analyzed_snapshot
+        assert snap ⊭ none
+        let sem_analyze.AnalyzedSnapshot ∪ none p_snap ← snap.program_snapshot
+        assert p_snap ⊭ none
+        let hir.HirModule ∪ none orig_hir ← p_snap.hir_module
+        assert orig_hir ⊭ none
+        mut hir.HirModule mutated ← copy orig_hir
+        mut bool did_mutate ← false
+
+        for exclusive mutated.exprs.length() let idx {
+            let hir.HirExpression expr ← mutated.exprs[idx]
+
+            match expr.kind {
+                case hir.HirExpressionKind.Literal let lit {
+                    match lit {
+                        case hir.HirLiteral.Int let val {
+                            if val ≡ 7 {
+                                mutated.exprs[idx] ← hir.HirExpression { kind ← variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Int { value ← 99 } } } from expr
+                                did_mutate ← true
+                            }
+                        }
+                        default then pass
+                    }
+                }
+                default then pass
+            }
+        }
+
+        assert did_mutate
+        let re.ReemittedSection mutated_sec ← must_reemit_program(mutated, p_snap.presentation, load_surface("en"))
+        assert mutated_sec.code.contains("return 99")
+        assert ¬ mutated_sec.code.contains("return 7")
+    }
+
+    test "F8-08 keeps item.locale in effective_locale provenance and enforces locale pack errors" {
+        let scan.LocaleEnv env ← scan.load_locale_env("locale", "native/norma/locale")
+        let response.ProviderInfo prov ← f8_provider()
+        let string la_src ← "+++ toml\nlocale = \"la\"\n\n+++ faber\nincipit {}\n"
+        let request.BatchCaseRequest req_en ← f8_case("mismatch.fab", "mismatch.fab", la_src, "en", true, false)
+        let re.NativeRoundtripResult res ← re.run_native_roundtrip_source(30 ↦ unsigned, req_en, la_src, env, prov, "native_worker")
+        assert (res.selected_locale ⁇ "") ≡ "la"
+        assert res.response.provenance.effective_locale ≡ "en"
+        assert f8_validate_kind(req_en, res.response, prov) ≡ "ok"
+
+        let string bad_src ← "+++ toml\nlocale = \"zz\"\n\n+++ faber\nmain {}\n"
+        let request.BatchCaseRequest c_unk ← f8_case("unk.fab", "unk.fab", bad_src, "en", true, false)
+        let re.NativeRoundtripResult r_unk ← re.run_native_roundtrip_source(31 ↦ unsigned, c_unk, bad_src, env, prov, "native_worker")
+        assert response.outcome_name(r_unk.response.outcome) ≡ "source_error"
+        assert f8_has_code(r_unk.response.source_diagnostics, "E0088")
+        assert f8_validate_kind(c_unk, r_unk.response, prov) ≡ "ok"
     }
 }

@@ -587,6 +587,37 @@ fn install_imports(ids.UnitId unit, symbol.Interner interner, list<ImportBinding
     return ext
 }
 
+fn symbol_kind_for_export(resolve.ExportKind kind) → scope.SymbolKind {
+    match kind {
+        case ExportFunc then return scope.sym_function()
+        case ExportType then return scope.sym_struct()
+        case ExportEnum then return scope.sym_enum()
+        case ExportSpace then return scope.sym_space()
+        default then return scope.sym_local()
+    }
+}
+
+fn bind_sibling_imports_into_scopes(ids.UnitId unit_val, symbol.Interner interner, mut collect.CollectOutput collected, list<ImportBindingInput> in_imports, string ∪ none self_spec) → void {
+    if self_spec ⊨ none then return
+
+    mut u32 next_raw ← 800000
+
+    for from in_imports let imp {
+        if imp.namespace_name ≢ self_spec then continue
+
+        let symbol.SymbolId exp_sym ← interner.intern(imp.export_name)
+        let ids.DefId local_def ← ids.def_id_new(unit_val, next_raw)
+        next_raw ← next_raw + 1
+
+        do {
+            let _ ? ← scope.scope_table_bind_decl(mut collected.scopes, local_def, exp_sym, symbol_kind_for_export(imp.kind), scope.vis_public(), [], false, imp.span)
+        }
+        catch err {
+            let _ ? ← err
+        }
+    }
+}
+
 fn collect_exported_names(list<sem_decl.LoweredDeclRecord> items, symbol.Interner interner) → list<string> {
     mut list<string> out ← []
 
@@ -684,7 +715,7 @@ fn lower_block_for_owner(ast.AstStore ast_store, symbol.Interner interner, resol
     }
 
     if body_kind ≡ "entry" {
-        hir.module_set_entry(mut out_mod, entry_blk, false, null) ⊥ pass
+        hir.module_set_entry_explicit(mut out_mod, entry_blk, false, null, null) ⊥ pass
     } else {
         attach_body_to_item(mut out_mod, owner_copy, entry_blk)
     }
@@ -4074,12 +4105,17 @@ fn analyze(AnalyzeInput input) → AnalyzedSnapshot {
     mark_pass(mut ps, "builtins")
 
     # 2. Declaration collection (#5024).
-    let collect.CollectOutput collected ← collect.collect_program(ast_store, program, src_interner, scopes, base_types, file_path)
+    mut collect.CollectOutput collected ← collect.collect_program(ast_store, program, src_interner, scopes, base_types, file_path)
     record_diags(mut ps, diagnostic.bag_items(collected.diagnostics))
     mark_pass(mut ps, "collect")
 
     # 3. Imports & sibling test visibility (#5025).
     let resolve.ExternalModuleTable ext_mods ← install_imports(unit_val, src_interner, in_imports, self_spec)
+
+    if opts.is_test_section {
+        bind_sibling_imports_into_scopes(unit_val, src_interner, mut collected, in_imports, self_spec)
+    }
+
     mark_pass(mut ps, "imports")
 
     # 4. Identifier, nominal type & member resolution (#5026).
