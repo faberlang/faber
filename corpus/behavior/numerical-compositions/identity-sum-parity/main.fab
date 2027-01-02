@@ -114,9 +114,11 @@ fn check_chunk_boundaries() → void {
 
 fn check_special_values() → void {
     mut tensor<f32, [6, 4]> special ← tensor<f32, [6, 4]> {}
+
     for exclusive 4 let j {
         special[[0, j]] ← -0.0
     }
+
     special[[1, 0]] ← -0.0
     special[[2, 0]] ← ∞
     special[[2, 1]] ← 1.0
