@@ -117,6 +117,8 @@ fn emit_unary_op(string op, kir_locals.TypedExpr val) → kir_locals.TypedExpr �
         case "Neg" {
             if val.wgsl_ty ∉ ["f32", "i32"] then throw op_error("unsupported-op", "unary `Neg` is unsupported on `§` in WGSL"(val.wgsl_ty))
 
+            if val.code.starts_with("-") then return kir_locals.TypedExpr { code ← "(-(§))"(val.code), wgsl_ty ← val.wgsl_ty }
+
             return kir_locals.TypedExpr { code ← "(-§)"(val.code), wgsl_ty ← val.wgsl_ty }
         }
         case "Not" {
@@ -1026,4 +1028,44 @@ test "refuses unsafe or wide scalar Convert policies and unknown KIR kinds" {
     let kir_locals.CodegenError stmt_err ← expect_module_error(w_stmt.entry, w_stmt.names, bad_stmt_body)
     assert stmt_err.issue ≡ "wgsl_kir_not_implemented"
     assert stmt_err.shape ≡ "Store"
+}
+
+test "parenthesizes negative operands in Unary(Neg) to avoid -- token" {
+    assert (emit_unary_op("Neg", typed("-5i", "i32")) ⊥ typed("", "")).code ≡ "(-(-5i))"
+    assert (emit_unary_op("Neg", typed("5i", "i32")) ⊥ typed("", "")).code ≡ "(-5i)"
+
+    mut list<body.Node> nodes ← []
+    # 0: Block([1, 2, 5, 8, 12])
+    nodes.append(block_node([1, 2, 5, 8, 12]))
+    # 1: var v_0: i32
+    nodes.append(var_stmt_node(0, "Scalar", "I32"))
+    # 2..4: let v_1: i32 = (-(-5i))
+    nodes.append(let_stmt_node(1, 4))
+    nodes.append(const_node("Int", "I32", "-5"))
+    nodes.append(unary_node("Neg", 3))
+    # 5..7: let v_2: i32 = (-5i)
+    nodes.append(let_stmt_node(2, 7))
+    nodes.append(const_node("Int", "I32", "5"))
+    nodes.append(unary_node("Neg", 6))
+    # 8..11: v_0 = (-(-v_0))
+    nodes.append(assign_stmt_node(0, 11))
+    nodes.append(var_expr_node(0))
+    nodes.append(unary_node("Neg", 9))
+    nodes.append(unary_node("Neg", 10))
+    # 12: return
+    nodes.append(body.leaf_node("Return", "stmt"))
+
+    let body.Body decoded ← make_body(nodes)
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 64, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← 64 }
+    let kir_admit.AdmittedStage stage ← kir_admit.AdmittedStage { program_name ← "p_neg", stage_name ← "k_neg", tier ← "Default", determinism ← "Bounded", launch ← launch }
+    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← "p_neg", logical_name ← "k_neg", wgsl_name ← "k_neg", launch ← launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+
+    let string wgsl ← emit_pure_module(entry, k_names, decoded) ⊥ ""
+    assert wgsl.contains("let v_1: i32 = (-(-5i));\n")
+    assert wgsl.contains("let v_2: i32 = (-5i);\n")
+    assert wgsl.contains("v_0 = (-(-v_0));\n")
+    assert ¬ wgsl.contains("--")
+    validate_with_naga_if_present(wgsl)
 }
