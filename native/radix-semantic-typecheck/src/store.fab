@@ -1,0 +1,661 @@
++++ toml
+locale = "en"
+
++++ faber
+# Destination-policy decision logic for typed storage boundaries (#5029).
+# Mirrors crates/radix-semantic-typecheck/src/typecheck/store.rs
+# at freeze SHA 81146b3acc60905e7d9eaf24b5b4e73cdf69dcd3.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-hir:module" let hir
+import from "radix-diagnostics:span" let span_mod
+import from "./scalar" let scalar
+
+@ public
+enum StoreKind {
+    StoreDecl,
+    StoreAssign,
+    StoreArg,
+    StoreReturn,
+    StoreField,
+    StoreElement
+}
+
+@ public
+class StoreSite {
+    let StoreKind kind
+    let string ∪ none slot_name
+    let bool compile_time
+    let bool optional_slot
+    let bool hole_decl
+    let bool mutable_hole
+}
+
+@ public
+class IntSlot {
+    let table.IntPolicy policy
+    let table.NumericWidth width
+    let bool has_range
+    let i128 lo
+    let i128 hi
+    let bool is_ranged
+}
+
+@ public
+enum StoreAction {
+    AcceptDirect,
+    WrapImplicitStore,
+    FoldConstant,
+    RejectOutOfRange,
+    RejectOptionalIntoPlain,
+    RejectInferredMutPolicy,
+    RejectPolicyMismatch,
+    RejectFloatWrapping,
+    RejectKernelRangedFloat,
+    RejectTypeMismatch
+}
+
+@ public
+class StoreDecision {
+    let StoreAction action
+    let ids.TypeId target_ty
+    let string ∪ none diagnostic_code
+    let i128 ∪ none folded_int
+    let bool needs_runtime_check
+}
+
+@ public
+fn store_site_new(StoreKind kind) → StoreSite {
+    return StoreSite { kind ← kind, slot_name ← null, compile_time ← false, optional_slot ← false, hole_decl ← false, mutable_hole ← false }
+}
+
+@ public
+fn store_site_named(StoreSite site, string name) → StoreSite {
+    return StoreSite { kind ← site.kind, slot_name ← name, compile_time ← site.compile_time, optional_slot ← site.optional_slot, hole_decl ← site.hole_decl, mutable_hole ← site.mutable_hole }
+}
+
+@ public
+fn store_site_compile_time(StoreSite site) → StoreSite {
+    return StoreSite { kind ← site.kind, slot_name ← site.slot_name, compile_time ← true, optional_slot ← site.optional_slot, hole_decl ← site.hole_decl, mutable_hole ← site.mutable_hole }
+}
+
+@ public
+fn store_site_optional(StoreSite site) → StoreSite {
+    return StoreSite { kind ← site.kind, slot_name ← site.slot_name, compile_time ← site.compile_time, optional_slot ← true, hole_decl ← site.hole_decl, mutable_hole ← site.mutable_hole }
+}
+
+@ public
+fn store_site_hole_decl(StoreSite site, bool mutable) → StoreSite {
+    return StoreSite { kind ← site.kind, slot_name ← site.slot_name, compile_time ← site.compile_time, optional_slot ← site.optional_slot, hole_decl ← true, mutable_hole ← mutable }
+}
+
+@ public
+fn store_action_tag(StoreAction action) → unsigned {
+    match action {
+        case AcceptDirect then return 0
+        case WrapImplicitStore then return 1
+        case FoldConstant then return 2
+        case RejectOutOfRange then return 3
+        case RejectOptionalIntoPlain then return 4
+        case RejectInferredMutPolicy then return 5
+        case RejectPolicyMismatch then return 6
+        case RejectFloatWrapping then return 7
+        case RejectKernelRangedFloat then return 8
+        case RejectTypeMismatch then return 9
+    }
+}
+
+@ public
+fn store_action_is_accepted(StoreAction action) → bool {
+    match action {
+        case AcceptDirect or WrapImplicitStore or FoldConstant then return true
+        default then return false
+    }
+}
+
+fn int_policy_word(table.IntPolicy policy) → string {
+    match policy {
+        case IntTrapping then return "trapping"
+        case IntWrapping then return "wrapping"
+        case IntSaturating then return "saturating"
+    }
+}
+
+fn int_policy_is_plain(table.IntPolicy policy) → bool {
+    match policy {
+        case IntTrapping then return true
+        default then return false
+    }
+}
+
+fn int_policy_is_wrapping(table.IntPolicy policy) → bool {
+    match policy {
+        case IntWrapping then return true
+        default then return false
+    }
+}
+
+@ public
+fn extract_int_slot(table.TypeTable t, ids.TypeId ty) → IntSlot ∪ none {
+    let ids.TypeId resolved ← scalar.peel_access_and_alias(t, ty)
+    let table.TypeForm ∪ none form ← table.table_get(t, resolved) ⊥ null
+
+    if form ⊨ none then return null
+
+    match form {
+        case Prim let prim {
+            switch table.primitive_tag(prim) {
+                case 1, 15 then return IntSlot { policy ← table.IntTrapping, width ← variant I64, has_range ← false, lo ← 0, hi ← 0, is_ranged ← false }
+                case 16 then return IntSlot { policy ← table.IntTrapping, width ← variant U64, has_range ← false, lo ← 0, hi ← 0, is_ranged ← false }
+                default then return null
+            }
+        }
+        case SizedNumeric let prim, width {
+            if prim ≢ table.Int or scalar.numeric_width_is_decimal(width) then return null
+
+            return IntSlot { policy ← table.IntTrapping, width ← width, has_range ← false, lo ← 0, hi ← 0, is_ranged ← false }
+        }
+        case ModularWord let width then return IntSlot { policy ← table.IntWrapping, width ← width, has_range ← false, lo ← 0, hi ← 0, is_ranged ← false }
+        case SaturatingWord let width then return IntSlot { policy ← table.IntSaturating, width ← width, has_range ← false, lo ← 0, hi ← 0, is_ranged ← false }
+        case RangedInt let policy, width, lo, hi then return IntSlot { policy ← policy, width ← width, has_range ← true, lo ← lo, hi ← hi, is_ranged ← true }
+        default then return null
+    }
+}
+
+@ public
+fn int_slot_holds(IntSlot slot, i128 value) → bool {
+    if slot.has_range {
+        return value ≽ slot.lo and value ≼ slot.hi
+    }
+
+    return scalar.numeric_width_contains_i128(slot.width, value)
+}
+
+@ public
+fn int_slot_spelling(IntSlot slot) → string {
+    let string w ← scalar.numeric_width_spelling(slot.width)
+
+    if slot.has_range {
+        return "§<§, § … §>"(int_policy_word(slot.policy), w, slot.lo, slot.hi)
+    }
+
+    if int_policy_is_plain(slot.policy) then return w
+
+    return "§<§>"(int_policy_word(slot.policy), w)
+}
+
+fn clamp_i128(i128 value, i128 lo, i128 hi) → i128 {
+    if value ≺ lo then return lo
+
+    if value ≻ hi then return hi
+
+    return value
+}
+
+fn wrap_into_range(i128 value, i128 lo, i128 hi) → i128 {
+    let i128 span ← hi - lo + 1
+
+    if span ≼ 0 then return lo
+
+    let i128 rem ← (value - lo) % span
+    let i128 nonneg ← when rem ≺ 0 then rem + span else rem
+    return lo + nonneg
+}
+
+@ public
+fn apply_int_slot_policy(IntSlot slot, i128 value) → i128 {
+    if slot.has_range {
+        if int_policy_is_wrapping(slot.policy) {
+            return wrap_into_range(value, slot.lo, slot.hi)
+        }
+
+        return clamp_i128(value, slot.lo, slot.hi)
+    }
+
+    let scalar.IntInterval ∪ none rng ← scalar.numeric_width_int_range(slot.width)
+
+    if rng ⊨ none then return value
+
+    if int_policy_is_wrapping(slot.policy) {
+        return wrap_into_range(value, rng.lo, rng.hi)
+    }
+
+    return clamp_i128(value, rng.lo, rng.hi)
+}
+
+# Ruling 51: strip non-Plain integer store policy to its plain integer width.
+@ public
+fn plain_int_strip(mut table.TypeTable t, ids.TypeId ty) → ids.TypeId ∪ none {
+    let IntSlot ∪ none slot ← extract_int_slot(t, ty)
+
+    if slot ⊨ none or int_policy_is_plain(slot.policy) {
+        return null
+    }
+
+    return scalar.intern_sized_int(mut t, slot.width)
+}
+
+fn is_ranged_float_type(table.TypeTable t, ids.TypeId ty) → bool {
+    let ids.TypeId resolved ← scalar.peel_access_and_alias(t, ty)
+    let table.TypeForm ∪ none form ← table.table_get(t, resolved) ⊥ null
+
+    if form ⊨ none then return false
+
+    match form {
+        case RangedFloat let ?, ?, ?, ?, ? then return true
+        default then return false
+    }
+}
+
+# E0974: Reject storing `T ∪ none` into a plain cell that cannot hold `none`.
+@ public
+fn reject_optional_into_plain_cell(mut scalar.ScalarContext ctx, table.TypeTable t, ids.TypeId value_ty, ids.TypeId slot_ty, span_mod.Span sp) → bool {
+    let ids.TypeId ∪ none inner ← scalar.nullable_inner(t, value_ty)
+
+    if inner ⊨ none then return false
+
+    let ids.TypeId none_ty ← table.table_primitive(t, table.None)
+    let ids.TypeId slot_resolved ← scalar.peel_access_and_alias(t, slot_ty)
+
+    if scalar.is_none_carrier(t, slot_resolved) or scalar.nullable_inner(t, slot_resolved) ⊭ none {
+        return false
+    }
+
+    let bool same_inner ← table.table_equals(t, scalar.peel_access_and_alias(t, inner), slot_resolved) ⊥ false
+
+    if ¬ same_inner {
+        let bool slot_is_none ← table.table_equals(t, slot_resolved, none_ty) ⊥ false
+
+        if slot_is_none then return false
+    }
+
+    scalar.emit_scalar_error(mut ctx, "E0974", "OptionalIntoPlainCell", sp, "cannot store optional value into non-optional cell")
+    return true
+}
+
+# Compile-time and runtime constant integer store policy check.
+# Compile-time (=) out-of-range ALWAYS emits E1069 even on saturating/wrapping slots.
+@ public
+fn check_constant_int_store(mut scalar.ScalarContext ctx, table.TypeTable t, i128 value, ids.TypeId slot_ty, StoreSite site, span_mod.Span sp) → StoreDecision {
+    let IntSlot ∪ none slot ← extract_int_slot(t, slot_ty)
+
+    if slot ⊨ none {
+        scalar.emit_scalar_error(mut ctx, "E0877", "ExpressionTypeMismatch", sp, "cannot store integer constant into non-integer slot")
+        return StoreDecision { action ← RejectTypeMismatch, target_ty ← slot_ty, diagnostic_code ← "E0877", folded_int ← null, needs_runtime_check ← false }
+    }
+
+    if int_slot_holds(slot, value) {
+        if int_policy_is_plain(slot.policy) {
+            return StoreDecision { action ← AcceptDirect, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← value, needs_runtime_check ← false }
+        }
+
+        return StoreDecision { action ← FoldConstant, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← value, needs_runtime_check ← false }
+    }
+
+    if int_policy_is_plain(slot.policy) or site.compile_time {
+        scalar.emit_scalar_error(mut ctx, "E1069", "StoreConstantOutOfRange", sp, "constant § out of range for §"(value, int_slot_spelling(slot)))
+        return StoreDecision { action ← RejectOutOfRange, target_ty ← slot_ty, diagnostic_code ← "E1069", folded_int ← null, needs_runtime_check ← false }
+    }
+
+    let i128 folded ← apply_int_slot_policy(slot, value)
+    return StoreDecision { action ← FoldConstant, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← folded, needs_runtime_check ← false }
+}
+
+# Constant float store check against trapping / saturating float slots.
+@ public
+fn check_constant_float_store(mut scalar.ScalarContext ctx, table.TypeTable t, f64 value, bool is_nan, bool is_inf, ids.TypeId slot_ty, StoreSite site, span_mod.Span sp) → StoreDecision {
+    if ctx.is_device and is_ranged_float_type(t, slot_ty) {
+        scalar.emit_scalar_error(mut ctx, "E0684", "KernelRangedPolicyNotBuilt", sp, "ranged float policy is not supported in kernels")
+        return StoreDecision { action ← RejectKernelRangedFloat, target_ty ← slot_ty, diagnostic_code ← "E0684", folded_int ← null, needs_runtime_check ← false }
+    }
+
+    let scalar.NumericShape ∪ none shape ← scalar.classify_numeric_shape(t, slot_ty)
+
+    if shape ⊨ none or shape.prim ≢ table.Float {
+        scalar.emit_scalar_error(mut ctx, "E0877", "ExpressionTypeMismatch", sp, "cannot store float constant into non-float slot")
+        return StoreDecision { action ← RejectTypeMismatch, target_ty ← slot_ty, diagnostic_code ← "E0877", folded_int ← null, needs_runtime_check ← false }
+    }
+
+    let bool overflows ← shape.has_width and scalar.float_width_overflows(shape.width, value)
+    let bool is_sat ← scalar.scalar_family_equal(shape.family, scalar.PolicySaturating)
+
+    if is_nan {
+        scalar.emit_scalar_error(mut ctx, "E0886", "FloatConstantOutOfRange", sp, "NaN is rejected by float store policy")
+        return StoreDecision { action ← RejectOutOfRange, target_ty ← slot_ty, diagnostic_code ← "E0886", folded_int ← null, needs_runtime_check ← false }
+    }
+
+    if (is_inf or overflows) and (¬ is_sat or site.compile_time) {
+        scalar.emit_scalar_error(mut ctx, "E0886", "FloatConstantOutOfRange", sp, "float constant out of range for destination slot")
+        return StoreDecision { action ← RejectOutOfRange, target_ty ← slot_ty, diagnostic_code ← "E0886", folded_int ← null, needs_runtime_check ← false }
+    }
+
+    if is_sat and (is_inf or overflows) {
+        return StoreDecision { action ← WrapImplicitStore, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← true }
+    }
+
+    return StoreDecision { action ← AcceptDirect, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← false }
+}
+
+fn decide_int_to_int_store(mut scalar.ScalarContext ctx, table.TypeTable t, ids.TypeId src_ty, ids.TypeId slot_ty, scalar.NumericShape ls, scalar.NumericShape rs, span_mod.Span sp) → StoreDecision {
+    let bool same_ty ← table.table_equals(t, scalar.peel_access_and_alias(t, src_ty), scalar.peel_access_and_alias(t, slot_ty)) ⊥ false
+
+    if same_ty {
+        return StoreDecision { action ← AcceptDirect, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← false }
+    }
+
+    let bool dst_plain ← scalar.scalar_family_equal(rs.family, scalar.Plain)
+    let bool src_plain ← scalar.scalar_family_equal(ls.family, scalar.Plain)
+
+    if dst_plain and src_plain and ls.has_width and rs.has_width and scalar.numeric_width_is_widening_assignable(ls.width, rs.width) {
+        return StoreDecision { action ← AcceptDirect, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← false }
+    }
+
+    if ¬ dst_plain or ¬ src_plain or (ls.has_width and rs.has_width) {
+        return StoreDecision { action ← WrapImplicitStore, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← true }
+    }
+
+    scalar.emit_scalar_error(mut ctx, "E0877", "ExpressionTypeMismatch", sp, "incompatible integer store types")
+    return StoreDecision { action ← RejectTypeMismatch, target_ty ← slot_ty, diagnostic_code ← "E0877", folded_int ← null, needs_runtime_check ← false }
+}
+
+fn decide_float_to_float_store(mut scalar.ScalarContext ctx, table.TypeTable t, ids.TypeId src_ty, ids.TypeId slot_ty, scalar.NumericShape ls, scalar.NumericShape rs, span_mod.Span sp) → StoreDecision {
+    if ctx.is_device and is_ranged_float_type(t, slot_ty) {
+        scalar.emit_scalar_error(mut ctx, "E0684", "KernelRangedPolicyNotBuilt", sp, "ranged float policy is not supported in kernels")
+        return StoreDecision { action ← RejectKernelRangedFloat, target_ty ← slot_ty, diagnostic_code ← "E0684", folded_int ← null, needs_runtime_check ← false }
+    }
+
+    let bool same_ty ← table.table_equals(t, scalar.peel_access_and_alias(t, src_ty), scalar.peel_access_and_alias(t, slot_ty)) ⊥ false
+
+    if same_ty {
+        return StoreDecision { action ← AcceptDirect, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← false }
+    }
+
+    let bool src_policy ← scalar.scalar_family_is_policy_float(ls.family)
+    let bool dst_policy ← scalar.scalar_family_is_policy_float(rs.family)
+
+    if (src_policy or dst_policy) and (¬ scalar.scalar_family_equal(ls.family, rs.family) or ls.has_width ≢ rs.has_width or ¬ scalar.numeric_width_equal(ls.width, rs.width)) {
+        if ¬ (¬ src_policy and dst_policy and ls.has_width and rs.has_width and scalar.numeric_width_equal(ls.width, rs.width)) {
+            scalar.emit_scalar_error(mut ctx, "E1231", "PolicyFloatFamilyMismatch", sp, "policy float family or width mismatch at destination store")
+            return StoreDecision { action ← RejectPolicyMismatch, target_ty ← slot_ty, diagnostic_code ← "E1231", folded_int ← null, needs_runtime_check ← false }
+        }
+    }
+
+    if dst_policy {
+        return StoreDecision { action ← WrapImplicitStore, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← true }
+    }
+
+    if ls.has_width and rs.has_width and scalar.numeric_width_is_widening_assignable(ls.width, rs.width) {
+        return StoreDecision { action ← AcceptDirect, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← false }
+    }
+
+    return StoreDecision { action ← WrapImplicitStore, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← true }
+}
+
+fn is_plain_int_shape(scalar.NumericShape s) → bool {
+    return s.prim ≡ table.Int and ¬ s.is_decimal
+}
+
+fn record_accepted_store(mut hir.HirModule m, hir.HirExprId expr_id, StoreDecision d) → StoreDecision {
+    if store_action_is_accepted(d.action) {
+        hir.module_set_expr_type(mut m, expr_id, d.target_ty) ⊥ pass
+    }
+
+    return d
+}
+
+fn decide_numeric_store(mut hir.HirModule m, mut scalar.ScalarContext ctx, hir.HirExprId expr_id, ids.TypeId src_ty, ids.TypeId slot_ty, scalar.NumericShape ls, scalar.NumericShape rs, span_mod.Span sp) → StoreDecision {
+    if is_plain_int_shape(ls) and is_plain_int_shape(rs) {
+        let StoreDecision d ← decide_int_to_int_store(mut ctx, m.types, src_ty, slot_ty, ls, rs, sp)
+        return record_accepted_store(mut m, expr_id, d)
+    }
+
+    if ls.prim ≡ table.Float and rs.prim ≡ table.Float {
+        let StoreDecision d ← decide_float_to_float_store(mut ctx, m.types, src_ty, slot_ty, ls, rs, sp)
+        return record_accepted_store(mut m, expr_id, d)
+    }
+
+    if is_plain_int_shape(ls) and rs.prim ≡ table.Float {
+        scalar.emit_scalar_error(mut ctx, "E0905", "IntegerToFloatRequiresConversion", sp, "integer to float requires explicit ↦ conversion")
+        return StoreDecision { action ← RejectTypeMismatch, target_ty ← slot_ty, diagnostic_code ← "E0905", folded_int ← null, needs_runtime_check ← false }
+    }
+
+    scalar.emit_scalar_error(mut ctx, "E1204", "NumericFamilyCrossingRequiresConversion", sp, "crossing numeric families requires explicit ↦ conversion")
+    return StoreDecision { action ← RejectTypeMismatch, target_ty ← slot_ty, diagnostic_code ← "E1204", folded_int ← null, needs_runtime_check ← false }
+}
+
+# Single destination-policy decision for a typed store boundary.
+@ public
+fn decide_store(mut hir.HirModule m, mut scalar.ScalarContext ctx, hir.HirExprId expr_id, ids.TypeId src_ty, ids.TypeId slot_ty, StoreSite site) → StoreDecision {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return StoreDecision { action ← RejectTypeMismatch, target_ty ← slot_ty, diagnostic_code ← "E0877", folded_int ← null, needs_runtime_check ← false }
+
+    if scalar.is_error_type(m.types, src_ty) or scalar.is_error_type(m.types, slot_ty) {
+        return StoreDecision { action ← AcceptDirect, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← false }
+    }
+
+    if site.hole_decl and site.mutable_hole {
+        let ids.TypeId ∪ none stripped ← plain_int_strip(mut m.types, src_ty)
+
+        if stripped ⊭ none {
+            scalar.emit_scalar_error(mut ctx, "E1807", "InferredMutPolicyValue", node.span, "mut _ binding cannot infer a policy-typed integer value")
+            hir.module_set_expr_type(mut m, expr_id, stripped) ⊥ pass
+            return StoreDecision { action ← RejectInferredMutPolicy, target_ty ← stripped, diagnostic_code ← "E1807", folded_int ← null, needs_runtime_check ← false }
+        }
+    }
+
+    if ¬ site.optional_slot and reject_optional_into_plain_cell(mut ctx, m.types, src_ty, slot_ty, node.span) {
+        return StoreDecision { action ← RejectOptionalIntoPlain, target_ty ← slot_ty, diagnostic_code ← "E0974", folded_int ← null, needs_runtime_check ← false }
+    }
+
+    let bool same_exact ← table.table_equals(m.types, scalar.peel_access_and_alias(m.types, src_ty), scalar.peel_access_and_alias(m.types, slot_ty)) ⊥ false
+
+    if same_exact {
+        return StoreDecision { action ← AcceptDirect, target_ty ← slot_ty, diagnostic_code ← null, folded_int ← null, needs_runtime_check ← false }
+    }
+
+    let scalar.NumericShape ∪ none ls ← scalar.classify_numeric_shape(m.types, src_ty)
+    let scalar.NumericShape ∪ none rs ← scalar.classify_numeric_shape(m.types, slot_ty)
+
+    if ls ⊭ none and rs ⊭ none {
+        return decide_numeric_store(mut m, mut ctx, expr_id, src_ty, slot_ty, ls, rs, node.span)
+    }
+
+    scalar.emit_scalar_error(mut ctx, "E0877", "ExpressionTypeMismatch", node.span, "value type does not match destination slot")
+    return StoreDecision { action ← RejectTypeMismatch, target_ty ← slot_ty, diagnostic_code ← "E0877", folded_int ← null, needs_runtime_check ← false }
+}
+
+fn check_literal_store_fast(mut hir.HirModule m, mut scalar.ScalarContext ctx, hir.HirExprId expr_id, ids.TypeId slot_ty, StoreSite site) → StoreDecision ∪ none {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return null
+
+    match node.kind {
+        case hir.HirExpressionKind.Literal let lit {
+            match lit {
+                case hir.HirLiteral.Int let value {
+                    let StoreDecision d ← check_constant_int_store(mut ctx, m.types, value, slot_ty, site, node.span)
+
+                    if store_action_is_accepted(d.action) {
+                        hir.module_set_expr_type(mut m, expr_id, d.target_ty) ⊥ pass
+                    }
+
+                    return d
+                }
+                case hir.HirLiteral.Float let value {
+                    let StoreDecision d ← check_constant_float_store(mut ctx, m.types, value, false, false, slot_ty, site, node.span)
+
+                    if store_action_is_accepted(d.action) {
+                        hir.module_set_expr_type(mut m, expr_id, d.target_ty) ⊥ pass
+                    }
+
+                    return d
+                }
+                case hir.HirLiteral.Infinity {
+                    return check_constant_float_store(mut ctx, m.types, 0.0, false, true, slot_ty, site, node.span)
+                }
+                case hir.HirLiteral.NaN {
+                    return check_constant_float_store(mut ctx, m.types, 0.0, true, false, slot_ty, site, node.span)
+                }
+                default then return null
+            }
+        }
+        default then return null
+    }
+}
+
+# Entry point: checks expression with expected-type propagation (unless hole_decl)
+# and applies one destination-policy decision at the store boundary.
+@ public
+fn check_store_expr(mut hir.HirModule m, mut scalar.ScalarContext ctx, hir.HirExprId expr_id, ids.TypeId slot_ty, StoreSite site) → StoreDecision {
+    if ¬ site.hole_decl {
+        let StoreDecision ∪ none lit_decision ← check_literal_store_fast(mut m, mut ctx, expr_id, slot_ty, site)
+
+        if lit_decision ⊭ none then return lit_decision
+    }
+
+    let ids.TypeId ∪ none expected ← when site.hole_decl then null else slot_ty
+    let ids.TypeId expr_ty ← scalar.check_scalar_expr(mut m, mut ctx, expr_id, expected)
+    return decide_store(mut m, mut ctx, expr_id, expr_ty, slot_ty, site)
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-hir:module" let hir
+import from "radix-diagnostics:span" let span_mod
+import from "./scalar" let scalar
+
+describe "Constant store policies and out-of-range diagnostics" {
+    test "compile-time store rejects out-of-range even on saturating/wrapping with E1069" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut scalar.ScalarContext ctx ← scalar.context_new(1, "store.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId u8_ty ← scalar.intern_sized_int(mut m.types, variant U8)
+        let ids.TypeId sat_u8 ← table.table_intern(mut m.types, variant SaturatingWord { width ← variant U8 })
+        let ids.TypeId wrap_u8 ← table.table_intern(mut m.types, variant ModularWord { width ← variant U8 })
+
+        let StoreSite comptime_site ← store_site_compile_time(store_site_new(StoreDecl))
+        let StoreDecision d_plain ← check_constant_int_store(mut ctx, m.types, 300, u8_ty, comptime_site, sp)
+        let StoreDecision d_sat ← check_constant_int_store(mut ctx, m.types, 300, sat_u8, comptime_site, sp)
+        let StoreDecision d_wrap ← check_constant_int_store(mut ctx, m.types, 300, wrap_u8, comptime_site, sp)
+        assert d_plain.action ⊨ RejectOutOfRange
+        assert d_sat.action ⊨ RejectOutOfRange
+        assert d_wrap.action ⊨ RejectOutOfRange
+        assert (d_plain.diagnostic_code ⁇ "") ≡ "E1069"
+        assert (d_sat.diagnostic_code ⁇ "") ≡ "E1069"
+        assert (d_wrap.diagnostic_code ⁇ "") ≡ "E1069"
+        assert scalar.context_has_code(ctx, "E1069")
+    }
+
+    test "runtime saturating clamps and wrapping reduces modulo width or range" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut scalar.ScalarContext ctx ← scalar.context_new(1, "store.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId sat_u8 ← table.table_intern(mut m.types, variant SaturatingWord { width ← variant U8 })
+        let ids.TypeId wrap_u8 ← table.table_intern(mut m.types, variant ModularWord { width ← variant U8 })
+        let ids.TypeId ranged_wrap ← table.table_intern(mut m.types, variant RangedInt { policy ← table.IntWrapping, width ← variant U8, lo ← 10, hi ← 19 })
+        let StoreSite rt_site ← store_site_new(StoreDecl)
+
+        let StoreDecision d_sat ← check_constant_int_store(mut ctx, m.types, 300, sat_u8, rt_site, sp)
+        assert d_sat.action ⊨ FoldConstant
+        let i128 ∪ none sat_val ← d_sat.folded_int
+        assert sat_val ⊭ none
+        if sat_val ⊭ none {
+            assert sat_val ≡ 255
+        }
+
+        let StoreDecision d_wrap ← check_constant_int_store(mut ctx, m.types, 260, wrap_u8, rt_site, sp)
+        assert d_wrap.action ⊨ FoldConstant
+        let i128 ∪ none wrap_val ← d_wrap.folded_int
+        assert wrap_val ⊭ none
+        if wrap_val ⊭ none {
+            assert wrap_val ≡ 4
+        }
+
+        let StoreDecision d_ranged ← check_constant_int_store(mut ctx, m.types, 22, ranged_wrap, rt_site, sp)
+        assert d_ranged.action ⊨ FoldConstant
+        let i128 ∪ none ranged_val ← d_ranged.folded_int
+        assert ranged_val ⊭ none
+        if ranged_val ⊭ none {
+            assert ranged_val ≡ 12
+        }
+        assert scalar.context_error_count(ctx) ≡ 0
+    }
+}
+
+describe "Single destination-policy decisions and diagnostics" {
+    test "applies one implicit store for widened arithmetic landing in narrow slot" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut scalar.ScalarContext ctx ← scalar.context_new(1, "store.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId u8_ty ← scalar.intern_sized_int(mut m.types, variant U8)
+        let ids.TypeId sat_u8 ← table.table_intern(mut m.types, variant SaturatingWord { width ← variant U8 })
+
+        let hir.HirExprId a ← hir.module_add_int_literal(mut m, 200, u8_ty, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let hir.HirExprId b ← hir.module_add_int_literal(mut m, 100, u8_ty, sp) ⊥ a
+        let hir.HirExprId sum ← hir.module_add_expr(mut m, variant Binary { op ← Add, left ← a, right ← b }, null, sp) ⊥ a
+
+        let StoreDecision d ← check_store_expr(mut m, mut ctx, sum, sat_u8, store_site_new(StoreDecl))
+        assert d.action ⊨ WrapImplicitStore
+        assert d.needs_runtime_check
+        assert ids.type_id_equal(d.target_ty, sat_u8)
+        assert ids.type_id_equal((hir.module_expr_type(m, sum) ⊥ null) ⁇ ctx.error_ty, sat_u8)
+        assert scalar.context_error_count(ctx) ≡ 0
+    }
+
+    test "rejects policy float mismatch E1231, optional into plain E0974, and mut _ policy E1807" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut scalar.ScalarContext ctx ← scalar.context_new(1, "store.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId f32_trap ← table.table_intern(mut m.types, variant PolicyFloat { policy ← table.FloatTrapping, width ← variant F32 })
+        let ids.TypeId f64_sat ← table.table_intern(mut m.types, variant PolicyFloat { policy ← table.FloatSaturating, width ← variant F64 })
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId opt_i64 ← table.table_intern(mut m.types, variant Option { inner ← i64_ty.index })
+        let ids.TypeId wrap_u8 ← table.table_intern(mut m.types, variant ModularWord { width ← variant U8 })
+
+        let hir.HirExprId e_flt ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Error, f32_trap, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let ids.DefId d_flt ← hir.module_alloc_user_def(mut m)
+        hir.module_set_def_type(mut m, d_flt, f32_trap) ⊥ pass
+        let hir.HirExprId p_flt ← hir.module_add_expr(mut m, variant Path { def_id ← d_flt }, f32_trap, sp) ⊥ e_flt
+
+        let StoreDecision d_pol ← decide_store(mut m, mut ctx, p_flt, f32_trap, f64_sat, store_site_new(StoreAssign))
+        assert d_pol.action ⊨ RejectPolicyMismatch
+        assert (d_pol.diagnostic_code ⁇ "") ≡ "E1231"
+
+        let StoreDecision d_opt ← decide_store(mut m, mut ctx, p_flt, opt_i64, i64_ty, store_site_new(StoreDecl))
+        assert d_opt.action ⊨ RejectOptionalIntoPlain
+        assert (d_opt.diagnostic_code ⁇ "") ≡ "E0974"
+
+        let StoreDecision d_mut_pol ← decide_store(mut m, mut ctx, p_flt, wrap_u8, i64_ty, store_site_hole_decl(store_site_new(StoreDecl), true))
+        assert d_mut_pol.action ⊨ RejectInferredMutPolicy
+        assert (d_mut_pol.diagnostic_code ⁇ "") ≡ "E1807"
+
+        assert scalar.context_has_code(ctx, "E1231")
+        assert scalar.context_has_code(ctx, "E0974")
+        assert scalar.context_has_code(ctx, "E1807")
+    }
+
+    test "rejects int to float implicit store E0905 and kernel ranged float E0684" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut scalar.ScalarContext kctx ← scalar.context_new(1, "kernel.fab", true, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId f64_ty ← table.table_primitive(m.types, table.Float)
+        let ids.TypeId ranged_f32 ← table.table_intern(mut m.types, variant RangedFloat { policy ← table.FloatTrapping, width ← variant F32, lo_bits ← 0, hi_bits ← 0, hi_inclusive ← true })
+
+        let hir.HirExprId lit_i ← hir.module_add_int_literal(mut m, 7, i64_ty, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let StoreDecision d_cross ← decide_store(mut m, mut kctx, lit_i, i64_ty, f64_ty, store_site_new(StoreDecl))
+        assert d_cross.action ⊨ RejectTypeMismatch
+        assert (d_cross.diagnostic_code ⁇ "") ≡ "E0905"
+
+        let StoreDecision d_krf ← check_constant_float_store(mut kctx, m.types, 1.0, false, false, ranged_f32, store_site_new(StoreDecl), sp)
+        assert d_krf.action ⊨ RejectKernelRangedFloat
+        assert (d_krf.diagnostic_code ⁇ "") ≡ "E0684"
+    }
+}
