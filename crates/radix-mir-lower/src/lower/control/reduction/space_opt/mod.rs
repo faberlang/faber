@@ -4,6 +4,7 @@ pub mod candidate;
 pub mod deps;
 pub mod float_contract;
 pub mod float_enclosure;
+pub mod float_screen;
 pub mod host_bounded;
 pub mod host_fold;
 pub mod host_prep;
@@ -24,6 +25,8 @@ pub use deps::*;
 pub use float_contract::*;
 #[allow(unused_imports)]
 pub use float_enclosure::*;
+#[allow(unused_imports)]
+pub use float_screen::*;
 #[allow(unused_imports)]
 pub use host_bounded::*;
 #[allow(unused_imports)]
@@ -62,6 +65,10 @@ mod float_contract_test;
 #[cfg(test)]
 #[path = "float_enclosure_test.rs"]
 mod float_enclosure_test;
+
+#[cfg(test)]
+#[path = "float_screen_test.rs"]
+mod float_screen_test;
 
 #[cfg(test)]
 #[path = "host_bounded_test.rs"]

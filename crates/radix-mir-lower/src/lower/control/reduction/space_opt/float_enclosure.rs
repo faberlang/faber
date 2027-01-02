@@ -1578,6 +1578,14 @@ impl FloatEnclosurePlan {
         self.prefix_table.plan.direction
     }
 
+    pub(super) fn layout(&self) -> &FactorTableLayout {
+        &self.layout
+    }
+
+    pub(super) fn cells(&self) -> &[i128] {
+        &self.cells
+    }
+
     /// Enclose the exact factored point score for full coordinates `axis_indices`.
     #[must_use]
     pub fn enclose_point(&self, axis_indices: &[u64]) -> EnclosureOutcome {
