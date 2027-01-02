@@ -1448,6 +1448,7 @@ fn analyze_grid_operands(
     let mut constants: BTreeMap<Slot, i64> = BTreeMap::new();
     let mut float_constants: BTreeMap<Slot, f64> = BTreeMap::new();
     let mut call_constants = BTreeMap::new();
+    let mut call_int_constants = BTreeMap::new();
     let mut call = None;
     let mut conversion = None;
     // MIR may bind the reduction/conversion result through plain temps or locals; only aliases
@@ -1540,6 +1541,7 @@ fn analyze_grid_operands(
             } => match &runtime.intrinsic {
                 MirIntrinsic::ThreadReduce(_) => {
                     call_constants.clone_from(&float_constants);
+                    call_int_constants.clone_from(&constants);
                     if call.replace((destination, runtime)).is_some() {
                         return Err(fused());
                     }
@@ -1578,7 +1580,9 @@ fn analyze_grid_operands(
         | (MirReduceOp::Count, false)
         | (MirReduceOp::All | MirReduceOp::Any, false)
         | (MirReduceOp::ArgMax | MirReduceOp::ArgMin, false) => reduce.op,
-        (MirReduceOp::ArgMax | MirReduceOp::ArgMin, true) if reduce.virtual_domain.is_some() => {
+        (MirReduceOp::ArgMax | MirReduceOp::ArgMin, true)
+            if reduce.virtual_domain.is_some() || !reduce.ordered =>
+        {
             reduce.op
         }
         (MirReduceOp::ArgMax | MirReduceOp::ArgMin, true) => {
@@ -1789,7 +1793,7 @@ fn analyze_grid_operands(
         });
     }
     let mut arg_coords = crate::grid_reduce::ArgCoords::Flat;
-    if matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) && *rank != 1 {
+    if matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) && *rank != 1 && !grouped {
         // The winner of a higher-rank source is its row-major coordinate tuple, which the result
         // layout must carry as `rank` cells; the layout rules own the named refusals for a result
         // the kernel ABI does not admit (for example an optional with no scalar or tuple payload).
@@ -1915,7 +1919,14 @@ fn analyze_grid_operands(
         // A declared identity body has no helper. Only a grouped sum or
         // extremum can derive its term directly from the source element.
         if !grouped
-            || !matches!(op, MirReduceOp::Sum | MirReduceOp::Max | MirReduceOp::Min)
+            || !matches!(
+                op,
+                MirReduceOp::Sum
+                    | MirReduceOp::Max
+                    | MirReduceOp::Min
+                    | MirReduceOp::ArgMax
+                    | MirReduceOp::ArgMin
+            )
             || reduce.term_result != reduce.term_binder
         {
             return Err(refuse("a grid reduction whose term is a declared body"));
@@ -1942,9 +1953,15 @@ fn analyze_grid_operands(
         return Err(shape("a reduction call with another operand list"));
     }
     if grouped {
-        let identities = usize::from(matches!(op, MirReduceOp::Max | MirReduceOp::Min));
-        if prefix_len != rank_usize + identities {
-            return Err(shape("a grouped reduction call with another operand list"));
+        if matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) {
+            if !(rank_usize..=rank_usize + 1).contains(&prefix_len) {
+                return Err(shape("a grouped reduction call with another operand list"));
+            }
+        } else {
+            let identities = usize::from(matches!(op, MirReduceOp::Max | MirReduceOp::Min));
+            if prefix_len != rank_usize + identities {
+                return Err(shape("a grouped reduction call with another operand list"));
+            }
         }
     }
     // The fallback is used only for empty buckets, not as a fold seed. A
@@ -1952,22 +1969,21 @@ fn analyze_grid_operands(
     let group_empty = if grouped && matches!(op, MirReduceOp::Max | MirReduceOp::Min) {
         Some(
             rest.get(rank_usize)
-                .and_then(|operand| match operand {
-                    MirOperand::Constant(MirConstant::Float(value)) => Some(*value),
-                    // An integer fallback folds in the integer compute type, so
-                    // it is read exactly: an `i64`/`u64` literal whose `f64`
-                    // carrier rounds is not a constant this recipe can bake.
-                    MirOperand::Constant(MirConstant::Int(value)) => {
-                        let rounded = *value as f64;
-                        ((rounded as i128) == i128::from(*value)).then_some(rounded)
-                    }
-                    MirOperand::Constant(MirConstant::UInt(value)) => {
-                        let rounded = *value as f64;
-                        ((rounded as i128) == *value as i128).then_some(rounded)
-                    }
-                    _ => slot_of_operand(operand)
-                        .and_then(|slot| call_constants.get(&slot))
-                        .copied(),
+                .and_then(|operand| {
+                    constant_group_empty(operand, &call_constants, &call_int_constants)
+                })
+                .ok_or_else(|| {
+                    refuse("a grouped grid extremum with a non-constant empty-bucket value")
+                })?,
+        )
+    } else if grouped
+        && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+        && prefix_len == rank_usize + 1
+    {
+        Some(
+            rest.get(rank_usize)
+                .and_then(|operand| {
+                    constant_group_empty(operand, &call_constants, &call_int_constants)
                 })
                 .ok_or_else(|| {
                     refuse("a grouped grid extremum with a non-constant empty-bucket value")
@@ -2041,13 +2057,16 @@ fn analyze_grid_operands(
     if grouped && matches!(op, MirReduceOp::Max | MirReduceOp::Min) && term.is_some() {
         return Err(refuse("a grouped grid extremum with a computed term"));
     }
+    if grouped && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) && term.is_some() {
+        return Err(refuse("a grouped grid reduction of an arg extremum"));
+    }
     if reduce.op == MirReduceOp::Count && term.is_none() {
         return Err(refuse("a grid count without a boolean indicator term"));
     }
     let signature = &emission.signature;
     let dims = source_dimensions(emission, source_local, context);
     let retained_prefix = if source_field.is_none()
-        && op == MirReduceOp::Sum
+        && (op == MirReduceOp::Sum || matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin))
         && !reduce.ordered
         && returned.is_some()
     {
@@ -2055,7 +2074,10 @@ fn analyze_grid_operands(
             .zip(reduce.group.as_ref())
             .and_then(|(dims, group)| {
                 let proof = retained_prefix(dims, group, keys, functions)?;
-                (dims.len() == rank_usize
+                let arg_ok = !matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+                    || (dims.len() == 2 && proof.retained == 1);
+                (arg_ok
+                    && dims.len() == rank_usize
                     && group_shape.as_deref() == Some(group.dimensions.as_slice())
                     && proof.rows.checked_mul(proof.width) == Some(source_resource.element_count))
                 .then_some(proof)
@@ -2073,8 +2095,10 @@ fn analyze_grid_operands(
                 functions,
                 context,
                 dims.as_deref(),
-                matches!(op, MirReduceOp::Max | MirReduceOp::Min)
-                    || (op == MirReduceOp::Sum && (term.is_none() || returned.is_some())),
+                matches!(
+                    op,
+                    MirReduceOp::Max | MirReduceOp::Min | MirReduceOp::ArgMax | MirReduceOp::ArgMin
+                ) || (op == MirReduceOp::Sum && (term.is_none() || returned.is_some())),
                 matches!(op, MirReduceOp::Max | MirReduceOp::Min)
                     || (op == MirReduceOp::Sum && term.is_none()),
             )?;
@@ -2199,6 +2223,48 @@ fn analyze_grid_operands(
         return Err(refuse(
             "a record-element grouped grid reduction without a proven positional group key",
         ));
+    }
+    if grouped && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) {
+        let scalar_of = |ty: radix_mir::MirType| match captured_kind(context, ty) {
+            Ok(CapturedKind::Scalar(scalar)) => Some(scalar),
+            _ => None,
+        };
+        let valid_types = scalar_of(source_resource.element_ty) == Some(ScalarType::F32)
+            && scalar_of(signature.output.element_ty) == Some(ScalarType::I32);
+        let valid_prefix = retained_prefix.as_ref().is_some_and(|prefix| {
+            prefix.dims.len() == 2
+                && prefix.retained == 1
+                && prefix.rows > 0
+                && prefix.width > 0
+                && prefix.width - 1 <= i32::MAX as u64
+                && prefix
+                    .rows
+                    .checked_mul(prefix.width)
+                    .is_some_and(|total| total <= radix_kir::program::INDEX_LIMIT)
+        });
+        let valid_group = group.as_ref().is_some_and(|group| {
+            group.axes.len() == 1
+                && crate::grid_reduce::arg_rows::is_direct_axis0_key(&group.axes[0])
+        });
+        let valid_fallback =
+            group_empty.is_none_or(crate::grid_reduce::arg_rows::is_valid_i32_fallback);
+        if !valid_types
+            || !valid_prefix
+            || !valid_group
+            || !valid_fallback
+            || *rank != 2
+            || reduce.ordered
+            || term.is_some()
+            || cpu_only_group_key
+            || returned.is_none()
+            || input_record
+            || !group_captures.is_empty()
+            || !preconditions.is_empty()
+            || !matches!(out_index, OutOperand::Const(0))
+            || !matches!(arg_coords, crate::grid_reduce::ArgCoords::Flat)
+        {
+            return Err(refuse("a grouped grid reduction of an arg extremum"));
+        }
     }
     Ok(GridOperands {
         retained_prefix,
@@ -2329,6 +2395,35 @@ fn is_checked_runtime_i32_key_record_sum(
             .group
             .as_ref()
             .is_some_and(|group| has_single_checked_i32_tensor_key(group, &operands.group_captures))
+}
+
+fn constant_group_empty(
+    operand: &MirOperand,
+    call_constants: &BTreeMap<Slot, f64>,
+    call_int_constants: &BTreeMap<Slot, i64>,
+) -> Option<f64> {
+    match operand {
+        MirOperand::Constant(MirConstant::Float(value)) => Some(*value),
+        // An integer fallback folds in the integer compute type, so it is read
+        // exactly: an `i64`/`u64` literal whose `f64` carrier rounds is not a
+        // constant this recipe can bake.
+        MirOperand::Constant(MirConstant::Int(value)) => {
+            let rounded = *value as f64;
+            ((rounded as i128) == i128::from(*value)).then_some(rounded)
+        }
+        MirOperand::Constant(MirConstant::UInt(value)) => {
+            let rounded = *value as f64;
+            ((rounded as i128) == *value as i128).then_some(rounded)
+        }
+        _ => slot_of_operand(operand).and_then(|slot| {
+            call_constants.get(&slot).copied().or_else(|| {
+                call_int_constants.get(&slot).and_then(|value| {
+                    let rounded = *value as f64;
+                    ((rounded as i128) == i128::from(*value)).then_some(rounded)
+                })
+            })
+        }),
+    }
 }
 
 /// The grid-reduce spec of a plan over its operands, each typed by `elems`
@@ -2540,14 +2635,18 @@ pub fn grid_spec(
             "a grouped grid reduction whose key is not proven to land in its bucket",
         ));
     }
+    if operands.group.is_some()
+        && arg
+        && operands.virtual_domain.is_none()
+        && !crate::grid_reduce::arg_rows::is_valid_grouped_arg_operands(operands, elems)
+    {
+        return Err(refuse("a grouped grid reduction of an arg extremum"));
+    }
     // A grouped extremum folds any number family: a float follows the NaN law
     // (a number beats a NaN) and an integer compares directly, its empty
     // buckets answered from its `coalesce` constant. On a GPU the ordinary
     // grouped recipe still requires its native identity as the fallback.
-    if operands.group.is_some()
-        && !(arg && operands.virtual_domain.is_some())
-        && output_elem != value
-    {
+    if operands.group.is_some() && !arg && output_elem != value {
         return Err(refuse("a grouped grid reduction that widens its buckets"));
     }
     let input = operands.source.map(buffer_name).unwrap_or_default();
@@ -2696,6 +2795,22 @@ pub fn lower_grid_kernel(
         }
     }
     let spec = grid_spec(name, operands, elems, determinism, target)?;
+    if operands.group.is_some()
+        && matches!(operands.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+        && operands.virtual_domain.is_none()
+    {
+        let prefix = operands
+            .retained_prefix
+            .as_ref()
+            .ok_or_else(|| refuse("a grouped grid reduction of an arg extremum"))?;
+        let program = crate::grid_reduce::build_arg_rows(&spec, prefix, target, tier)?;
+        return Ok(vec![precondition::prepend_preconditions(
+            program,
+            &operands.preconditions,
+            elems,
+            target,
+        )?]);
+    }
     if operands.retained_prefix.is_some() && operands.virtual_domain.is_none() {
         crate::grid_reduce::check(&spec)?;
     }
