@@ -1,0 +1,4229 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Parses declaration headers, annotations, import contracts, variable/size/ref
+bindings, callable signatures, and type declarations (\texttt{class}/\texttt{struct}
+diagnostic, \texttt{interface}, \texttt{enum}, \texttt{union}, \texttt{type},
+\texttt{schema}, \texttt{space}) for the native Faber frontend
+(\texttt{radix\_parser}). Mirrors \texttt{crates/radix-parser/src/decl.rs},
+\texttt{decl\_annotation.rs}, \texttt{decl\_space\_sum.rs}, and
+\texttt{decl/\{annotations,bindings,functions,imports,types\}.rs} at freeze
+\texttt{f18aa812b}.
+
+\subsection*{Block-Reader Callback Boundary}
+This leaf does not import unmerged control-flow/block code (\texttt{\#5019}).
+Every function, kernel, answer, method, and space-method body delegates to
+\texttt{DeclHooks.parse\_block} (or \texttt{parse\_expr}/\texttt{parse\_stmt}
+for \texttt{∴}/\texttt{then} bodies). \texttt{DefaultDeclHooks} wires
+\texttt{./types} into \texttt{./expr} via \texttt{DeclExprHooks} and delegates
+blocks to D3's \texttt{Parser.parse\_block}.
+
+\subsection*{Invariants}
+\begin{itemize}
+  \item Unresolved authored names and declaration order are preserved verbatim;
+        no semantic resolution or runtime evaluation occurs here.
+  \item Compile-time \texttt{=} initializers are strictly distinguished from
+        runtime \texttt{←}/\texttt{↤}/\texttt{↢} stores.
+  \item Annotation parse failures stay in the parser as structured
+        \texttt{E####} diagnostics matching \texttt{crates/radix-diagnostics}.
+  \item Both English (\texttt{en}) and Latin (\texttt{la}) surfaces are
+        supported, with strict single-locale sealing when \texttt{DeclLocale}
+        is pinned to \texttt{LocaleEn} or \texttt{LocaleLa}.
+\end{itemize}
+
++++ faber
+# Declaration, annotation, binding, import, and type-declaration parser for `radix_parser`.
+# Mirrors `crates/radix-parser/src/decl*.rs` (freeze `f18aa812b`).
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "radix-syntax:trivia"
+import from "./expr" let parser_expr
+import from "./expr" let { ExprHooks }
+import from "./parser"
+import from "./types" let parser_types
+
+@ public
+const unsigned MAX_DECL_ITEMS = 4096
+
+# =========================================================================
+# Public locale mode, side metadata, context, and hook interfaces
+# =========================================================================
+# Active reader-surface sealing mode for declaration keywords.
+@ public
+enum DeclLocale {
+    LocaleAny,
+    LocaleEn,
+    LocaleLa
+}
+
+# Authored import clause shape retained alongside `ast.ImportDecl`.
+@ public
+enum ImportClause {
+    ClauseOmitted,
+    ClauseBare,
+    ClauseBind,
+    ClauseWildcard,
+    ClauseConst,
+    ClauseRecord
+}
+
+# Kernel execution tier parsed from `@ kernel` or a `kernel` head.
+@ public
+enum KernelTier {
+    TierDefault,
+    TierRelaxed,
+    TierUnsafe
+}
+
+# Side metadata for one `ImportDecl` (preserves target, clause, wildcard).
+@ public
+class ImportMeta {
+    let ids.DeclId decl
+    let ImportClause clause
+    let ast.Ident ∪ none target
+    let bool is_inferred
+    let bool is_wildcard
+}
+
+# Side metadata for one kernel declaration head.
+@ public
+class KernelMeta {
+    let ids.DeclId decl
+    let KernelTier tier
+    let span_mod.Span ∪ none mode_span
+}
+
+# Side metadata for one route (`answer` / `@ answer`) declaration.
+@ public
+class RouteMeta {
+    let ids.DeclId decl
+    let symbol.SymbolId route
+    let span_mod.Span route_span
+    let bool head_form
+    let bool external
+}
+
+# Side classification for one parsed annotation node.
+@ public
+class AnnotationMeta {
+    let span_mod.Span span
+    let string family
+    let bool is_bare_sugar
+    let bool is_shared
+    let bool is_unstable
+    let bool is_public
+    let bool is_private
+    let bool is_protected
+    let bool is_internal
+    let bool is_conversion
+    let KernelTier ∪ none kernel_tier
+    let symbol.SymbolId ∪ none route
+}
+
+# Derived space alias metadata (`space Name = expr`).
+@ public
+class SpaceDerivedMeta {
+    let ids.DeclId decl
+    let ids.ExprId expr
+}
+
+class LocalePair {
+    let string en
+    let string la
+}
+
+class AnnWithMeta {
+    let ast.Annotation ann
+    let AnnotationMeta meta
+}
+
+class FuncModsResult {
+    let list<ast.FuncModifier> mods
+    let bool is_arena
+}
+
+class FieldModResult {
+    let ast.FieldModifier ∪ none modifier
+    let bool retired
+}
+
+class ParamTypeAndName {
+    let ids.TypeSyntaxId ty
+    let ast.Ident ∪ none name
+}
+
+class ImportTailResult {
+    let ast.ImportKind kind
+    let ImportClause clause
+    let list<ast.ImportBinding> bindings
+    let bool inferred
+    let bool wildcard
+}
+
+class ImportRecordState {
+    mut symbol.SymbolId ∪ none path_sym = null
+    mut span_mod.Span path_span
+    mut bool is_public = false
+    mut ast.Ident ∪ none name = null
+    mut ast.Ident ∪ none alias = null
+    mut ast.Ident ∪ none wildcard_alias = null
+    mut list<string> seen = []
+}
+
+class VarInitResult {
+    let bool compile_time
+    let ast.AwaitBindingForm ∪ none await_form
+    let ids.ExprId ∪ none init
+}
+
+class UnionBodyState {
+    mut list<ast.UnionField> shared_fields = []
+    mut list<ast.VariantDecl> variants = []
+    mut bool shared_started = false
+    mut bool parsing_variants = false
+}
+
+class InterfaceBodyState {
+    mut list<ast.InterfaceMethod> methods = []
+    mut list<ast.InterfaceSize> sizes = []
+}
+
+class SpaceBodyState {
+    mut list<ast.SpaceAxis> axes = []
+    mut list<ast.SpaceConstraint> constraints = []
+    mut list<ast.SpaceMethod> methods = []
+}
+
+# Recorded cursor handoff around one delegated block-reader call.
+@ public
+class BlockHandoff {
+    let unsigned entry_pos
+    let unsigned exit_pos
+}
+
+# Per-parse declaration context wrapping `./types` and `./expr` state.
+@ public
+class DeclContext {
+    let DeclLocale locale
+    mut parser_types.TypeParseState type_state
+    mut parser_expr.ExprContext expr_ctx
+    mut bool nondum_function_pending = false
+    mut bool head_under_authored_annotations = false
+    mut unsigned next_answer_decl_ordinal = 0
+    mut list<ImportMeta> import_meta = []
+    mut list<KernelMeta> kernel_meta = []
+    mut list<RouteMeta> route_meta = []
+    mut list<AnnotationMeta> annotation_meta = []
+    mut list<span_mod.Span> deprecated_radix_annotations = []
+    mut list<SpaceDerivedMeta> space_derived_meta = []
+    mut list<BlockHandoff> block_handoffs = []
+
+    fn record_import(ids.DeclId decl, ImportClause clause, ast.Ident ∪ none target, bool inferred, bool wildcard) → void {
+        self.import_meta.append(ImportMeta { decl ← decl, clause ← clause, target ← target, is_inferred ← inferred, is_wildcard ← wildcard })
+    }
+
+    fn record_kernel(ids.DeclId decl, KernelTier tier, span_mod.Span ∪ none mode_span) → void {
+        self.kernel_meta.append(KernelMeta { decl ← decl, tier ← tier, mode_span ← mode_span })
+    }
+
+    fn record_route(ids.DeclId decl, symbol.SymbolId route, span_mod.Span route_span, bool head_form, bool external) → void {
+        self.route_meta.append(RouteMeta { decl ← decl, route ← route, route_span ← route_span, head_form ← head_form, external ← external })
+    }
+
+    fn record_annotation_meta(AnnotationMeta meta) → void {
+        self.annotation_meta.append(meta)
+    }
+
+    fn record_space_derived(ids.DeclId decl, ids.ExprId expr_id) → void {
+        self.space_derived_meta.append(SpaceDerivedMeta { decl ← decl, expr ← expr_id })
+    }
+
+    fn record_block_handoff(unsigned entry_pos, unsigned exit_pos) → void {
+        self.block_handoffs.append(BlockHandoff { entry_pos ← entry_pos, exit_pos ← exit_pos })
+    }
+}
+
+# Construct a dual-locale (`en` + `la`) declaration context.
+@ public
+fn decl_context_new() → DeclContext {
+    return DeclContext { locale ← LocaleAny, type_state ← parser_types.make_type_parse_state(), expr_ctx ← parser_expr.expr_context_new() }
+}
+
+# Construct a declaration context sealed to `"en"`, `"la"`, or dual `"any"`.
+@ public
+fn decl_context_for_locale(string locale_id) → DeclContext {
+    mut DeclLocale mode ← LocaleAny
+
+    if locale_id ≡ "en" {
+        mode ← LocaleEn
+    }
+    elif locale_id ≡ "la" {
+        mode ← LocaleLa
+    }
+
+    return DeclContext { locale ← mode, type_state ← parser_types.make_type_parse_state(), expr_ctx ← parser_expr.expr_context_new() }
+}
+
+# Look up import metadata for `decl_id`, if recorded.
+@ public
+fn import_meta_for(DeclContext ctx, ids.DeclId decl_id) → ImportMeta ∪ none {
+    for from ctx.import_meta let entry {
+        if entry.decl.same(decl_id) then return entry
+    }
+
+    return null
+}
+
+# Look up kernel metadata for `decl_id`, if recorded.
+@ public
+fn kernel_meta_for(DeclContext ctx, ids.DeclId decl_id) → KernelMeta ∪ none {
+    for from ctx.kernel_meta let entry {
+        if entry.decl.same(decl_id) then return entry
+    }
+
+    return null
+}
+
+# Look up route metadata for `decl_id`, if recorded.
+@ public
+fn route_meta_for(DeclContext ctx, ids.DeclId decl_id) → RouteMeta ∪ none {
+    for from ctx.route_meta let entry {
+        if entry.decl.same(decl_id) then return entry
+    }
+
+    return null
+}
+
+# Look up derived space expression metadata for `decl_id`, if recorded.
+@ public
+fn space_derived_for(DeclContext ctx, ids.DeclId decl_id) → ids.ExprId ∪ none {
+    for from ctx.space_derived_meta let entry {
+        if entry.decl.same(decl_id) then return entry.expr
+    }
+
+    return null
+}
+
+# Expression child-reader adapter wiring `./types` into `./expr`.
+@ public
+class DeclExprHooks implements ExprHooks {
+    mut parser_types.TypeParseState type_state
+
+    fn parse_type(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        return parser_types.parse_type(p, mut self.type_state, parent, parser_types.default_expr_reader)
+    }
+
+    fn parse_conversion_target(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        return parser_types.parse_conversion_target_type(p, mut self.type_state, parent, parser_types.default_expr_reader)
+    }
+
+    fn parse_generic_arg(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+        return parser_types.parse_type_argument(p, mut self.type_state, parent, parser_types.default_expr_reader)
+    }
+
+    fn parse_aggregate(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        return null
+    }
+}
+
+# Construct the `./types`-backed `ExprHooks` adapter.
+@ public
+fn make_decl_expr_hooks(parser_types.TypeParseState type_state) → DeclExprHooks {
+    return DeclExprHooks { type_state ← type_state }
+}
+
+# Default block reader delegating to D3's `Parser.parse_block`.
+@ public
+fn default_block_reader(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+    let unsigned entry ← p.pos
+    let ast.BlockStmt ∪ none blk ← p.parse_block(parent)
+    ctx.record_block_handoff(entry, p.pos)
+    return blk
+}
+
+# Default expression reader wiring `./types` into `./expr`.
+@ public
+fn default_expr_reader(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let DeclExprHooks expr_hooks ← make_decl_expr_hooks(ctx.type_state)
+    return parser_expr.parse_expression(mut p, mut ctx.expr_ctx, expr_hooks, parent)
+}
+
+# Default type reader delegating to D4's `types.parse_type`.
+@ public
+fn default_type_reader(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    return parser_types.parse_type(p, mut ctx.type_state, parent, parser_types.default_expr_reader)
+}
+
+# Default statement reader delegating to D3's `Parser.parse_statement`.
+@ public
+fn default_stmt_reader(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    let ids.StmtId ∪ none sid ← p.parse_statement(parent)
+    let unsigned ? ← ctx.next_answer_decl_ordinal
+    return sid
+}
+
+# Callback bundle decoupling `#5018` from unmerged `#5019` blocks.
+# Uses function fields (not a single-impl interface) so cross-section and
+# cross-module callers never hit single-impl devirtualization on Faber 1.44.0.
+@ public
+class DeclHooks {
+    let (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ast.BlockStmt ∪ none ⇥ storage.StorageError block_reader
+    let (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_reader
+    let (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader
+    let (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError stmt_reader
+
+    fn parse_block(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+        return self.block_reader(mut p, mut ctx, parent)
+    }
+
+    fn parse_expr(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        return self.expr_reader(mut p, mut ctx, parent)
+    }
+
+    fn parse_type(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        return self.type_reader(mut p, mut ctx, parent)
+    }
+
+    fn parse_stmt(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+        return self.stmt_reader(mut p, mut ctx, parent)
+    }
+}
+
+# Construct a custom `DeclHooks` bundle supplying a caller block/expr/type/stmt reader.
+@ public
+fn make_decl_hooks((mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ast.BlockStmt ∪ none ⇥ storage.StorageError block_reader, (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_reader, (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader, (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError stmt_reader) → DeclHooks {
+    return DeclHooks { block_reader ← block_reader, expr_reader ← expr_reader, type_reader ← type_reader, stmt_reader ← stmt_reader }
+}
+
+# Construct the default declaration hooks wired to D3, D4, and D5.
+@ public
+fn default_decl_hooks() → DeclHooks {
+    return make_decl_hooks(default_block_reader, default_expr_reader, default_type_reader, default_stmt_reader)
+}
+
+# =========================================================================
+# Structural tag helpers (for tests and downstream consumers)
+# =========================================================================
+@ public
+fn decl_kind_tag(ast.DeclKind kind) → string {
+    match kind {
+        case VarDecl let ?, ?, ?, ?, ?, ? then return "var"
+        case SizeDecl let ?, ?, ? then return "size"
+        case FieldDecl let ?, ?, ?, ?, ? then return "field"
+        case FuncDecl let ?, ?, ?, ?, ?, ?, ?, ?, ?, ? then return "func"
+        case ClassDecl let ?, ?, ?, ?, ?, ? then return "class"
+        case InterfaceDecl let ?, ?, ?, ? then return "interface"
+        case TypeAliasDecl let ?, ?, ? then return "type_alias"
+        case SchemaDecl let ?, ?, ? then return "schema"
+        case SpaceDecl let ?, ?, ?, ?, ?, ? then return "space"
+        case EnumDecl let ?, ?, ? then return "enum"
+        case UnionDecl let ?, ?, ?, ?, ? then return "union"
+        case ImportDecl let ?, ?, ?, ? then return "import"
+        case DescribeDecl let ?, ?, ?, ? then return "describe"
+        case TestDecl let ?, ?, ? then return "test"
+    }
+}
+
+@ public
+fn import_kind_tag(ast.ImportKind kind) → string {
+    match kind {
+        case ImportBare then return "bare"
+        case ImportAlias then return "alias"
+        case ImportSelective then return "selective"
+        case ImportRecord then return "record"
+    }
+}
+
+@ public
+fn import_clause_tag(ImportClause clause) → string {
+    match clause {
+        case ClauseOmitted then return "omitted"
+        case ClauseBare then return "bare"
+        case ClauseBind then return "bind"
+        case ClauseWildcard then return "wildcard"
+        case ClauseConst then return "const"
+        case ClauseRecord then return "record"
+    }
+}
+
+@ public
+fn kernel_tier_tag(KernelTier tier) → string {
+    match tier {
+        case TierDefault then return "default"
+        case TierRelaxed then return "relaxed"
+        case TierUnsafe then return "unsafe"
+    }
+}
+
+@ public
+fn callable_posture_tag(ast.CallablePosture posture) → string {
+    match posture {
+        case SyncFinite then return "sync_finite"
+        case AsyncFinite then return "async_finite"
+        case SyncStream then return "sync_stream"
+        case AsyncStream then return "async_stream"
+    }
+}
+
+# =========================================================================
+# Token inspection & locale-aware keyword helpers
+# =========================================================================
+fn span_of_tok(token.Token tok) → span_mod.Span {
+    if tok.end ≺ tok.start then return span_mod.span_empty(tok.start)
+
+    return span_mod.span_new(tok.start, tok.end)
+}
+
+fn tok_ident_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case Ident let symbol_id then return symbol_id
+        default then return null
+    }
+}
+
+fn tok_string_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case StringLit let symbol_id then return symbol_id
+        default then return null
+    }
+}
+
+fn tok_ascii_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case AsciiString let symbol_id then return symbol_id
+        default then return null
+    }
+}
+
+fn tok_is_kind(token.Token tok, string tag) → bool {
+    match tok.kind {
+        case LParen then return tag ≡ "("
+        case RParen then return tag ≡ ")"
+        case LBrace then return tag ≡ "{"
+        case RBrace then return tag ≡ "}"
+        case LBracket then return tag ≡ "["
+        case RBracket then return tag ≡ "]"
+        case Comma then return tag ≡ ","
+        case Colon then return tag ≡ ":"
+        case Dot then return tag ≡ "."
+        case Eq then return tag ≡ "="
+        case Assign then return tag ≡ "←"
+        case ConversioAssign then return tag ≡ "↤"
+        case ConversioShapedAssign then return tag ≡ "↞"
+        case token.TokenKind.AwaitAssign then return tag ≡ "↢"
+        case Arrow then return tag ≡ "→"
+        case ExitArrow then return tag ≡ "⇥"
+        case At then return tag ≡ "@"
+        case Star then return tag ≡ "*"
+        case Minus then return tag ≡ "-"
+        case Question then return tag ≡ "?"
+        case Underscore let ? then return tag ≡ "_"
+        case Cap then return tag ≡ "∩"
+        case Cup then return tag ≡ "∪"
+        case LtAscii then return tag ≡ "<"
+        case GtAscii then return tag ≡ ">"
+        case ElementOf then return tag ≡ "∈"
+        case Therefore then return tag ≡ "∴"
+        case Eof then return tag ≡ "eof"
+        case Newline then return tag ≡ "nl"
+        default then return false
+    }
+}
+
+fn tok_is_init_op(token.Token tok) → bool {
+    match tok.kind {
+        case Assign then return true
+        case Eq then return true
+        case ConversioAssign then return true
+        case ConversioShapedAssign then return true
+        case token.TokenKind.AwaitAssign then return true
+        default then return false
+    }
+}
+
+fn tok_is_word_match(parser.Parser p, DeclContext ctx, token.Token tok, string en_word, string la_word) → bool {
+    let string ∪ none text ← p.ident_text(tok)
+
+    if text ⊨ none then return false
+
+    match ctx.locale {
+        case LocaleEn then return text ≡ en_word
+        case LocaleLa then return text ≡ la_word
+        case LocaleAny then return text ≡ en_word or text ≡ la_word
+    }
+}
+
+fn check_kw(parser.Parser p, DeclContext ctx, string en_word, string la_word) → bool {
+    return tok_is_word_match(p, ctx, p.peek(), en_word, la_word)
+}
+
+fn check_kw_at(parser.Parser p, DeclContext ctx, unsigned offset, string en_word, string la_word) → bool {
+    return tok_is_word_match(p, ctx, p.peek_at(offset), en_word, la_word)
+}
+
+fn eat_kw(mut parser.Parser p, DeclContext ctx, string en_word, string la_word) → bool {
+    if ¬ check_kw(p, ctx, en_word, la_word) then return false
+
+    p.advance()
+    return true
+}
+
+fn expected_kw(DeclContext ctx, string en_word, string la_word) → string {
+    match ctx.locale {
+        case LocaleLa then return la_word
+        default then return en_word
+    }
+}
+
+fn foreign_kw_hit(parser.Parser p, DeclContext ctx, token.Token tok, string en_word, string la_word) → string ∪ none {
+    if en_word ≡ la_word then return null
+
+    let string ∪ none text ← p.ident_text(tok)
+
+    if text ⊨ none then return null
+
+    match ctx.locale {
+        case LocaleEn {
+            if text ≡ la_word then return en_word
+        }
+        case LocaleLa {
+            if text ≡ en_word then return la_word
+        }
+        case LocaleAny then return null
+    }
+
+    return null
+}
+
+fn current_word_text(parser.Parser p) → string {
+    return p.ident_text(p.peek()) ⁇ ""
+}
+
+fn eat_tok(mut parser.Parser p, string tag) → bool {
+    if ¬ tok_is_kind(p.peek(), tag) then return false
+
+    p.advance()
+    return true
+}
+
+fn expect_tok(mut parser.Parser p, string tag, diagnostic.ParseErrorKind kind, string code, string msg) → token.Token ∪ none {
+    if tok_is_kind(p.peek(), tag) then return p.advance()
+
+    p.record_error(code, kind, p.current_span(), msg)
+    return null
+}
+
+fn parse_ident_node(mut parser.Parser p, diagnostic.ParseErrorKind kind, string expected_desc) → ast.Ident ∪ none {
+    let token.Token tok ← p.peek()
+    let symbol.SymbolId ∪ none sym ← tok_ident_sym(tok)
+
+    if sym ⊨ none {
+        p.record_error("E0357", kind, p.current_span(), "expected §"(expected_desc))
+        return null
+    }
+
+    p.advance()
+    return ast.ident_new(sym, span_of_tok(tok))
+}
+
+fn parse_name_or_underscore(mut parser.Parser p) → ast.Ident ∪ none {
+    let token.Token tok ← p.peek()
+
+    match tok.kind {
+        case Ident let sym {
+            p.advance()
+            return ast.ident_new(sym, span_of_tok(tok))
+        }
+        case Underscore let sym {
+            p.advance()
+            return ast.ident_new(sym, span_of_tok(tok))
+        }
+        default {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected identifier")
+            return null
+        }
+    }
+}
+
+fn synthetic_ident(mut parser.Parser p, string spelling, span_mod.Span id_span) → ast.Ident {
+    let symbol.SymbolId sym ← p.interner.intern(spelling)
+    return ast.ident_new(sym, id_span)
+}
+
+fn insert_decl_node(mut parser.Parser p, ast.DeclKind kind, span_mod.Span decl_span, list<ast.Annotation> anns, list<trivia.Trivia> leading, trivia.CommentLine ∪ none trailing, ids.NodeId ∪ none parent) → ids.DeclId ⇥ storage.StorageError {
+    return p.ast.insert_decl(ast.decl_node_new(kind, decl_span, anns, leading, trailing), parent)
+}
+
+fn raw_newline_between(parser.Parser p, unsigned first_off, unsigned second_off) → bool {
+    let token.Token a ← p.peek_at(first_off)
+    let token.Token b ← p.peek_at(second_off)
+
+    if tok_is_kind(a, "eof") or tok_is_kind(b, "eof") then return true
+
+    mut unsigned probe ← 0
+
+    for ∞ while probe ≺ 256 {
+        let token.Token raw ← p.peek_raw_at(probe)
+
+        if tok_is_kind(raw, "eof") then return true
+
+        if raw.start ≽ b.start then return false
+
+        if raw.start ≽ a.end and tok_is_kind(raw, "nl") then return true
+
+        probe ↑
+    }
+
+    return false
+}
+
+fn is_valid_import_target(string word) → bool {
+    return word ∈ ["rust", "js", "ts", "python", "py", "go", "swift", "c", "cpp", "llvm", "clif", "isa", "wgsl", "metal", "cuda", "rocm", "amd", "zig"]
+}
+
+fn last_segment_after_sep(string text, u8 sep_byte) → string {
+    let list<b8> raw ↤ text
+    let signed total ← raw.length()
+    mut signed start ← 0
+
+    for exclusive total let i {
+        let u8 b ↤ raw[i]
+
+        if b ≡ sep_byte {
+            start ← i + 1
+        }
+    }
+
+    if start ≡ 0 then return text
+
+    if start ≽ total then return ""
+
+    return text.slice(start, total) ⊥ text
+}
+
+fn strip_fab_suffix(string name) → string {
+    if name.ends_with(".fab") and name.length() ≽ 4 {
+        return name.slice(0, name.length() - 4) ⊥ name
+    }
+
+    return name
+}
+
+fn is_ascii_ident_head(u8 b) → bool {
+    return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or b ≡ 95
+}
+
+fn is_ascii_ident_tail(u8 b) → bool {
+    return is_ascii_ident_head(b) or (b ≽ 48 and b ≼ 57)
+}
+
+fn valid_inferred_name(string name) → bool {
+    let list<b8> raw ↤ name
+    let signed total ← raw.length()
+
+    if total ≡ 0 then return false
+
+    let u8 first ↤ raw[0]
+
+    if first ≺ 128 and ¬ is_ascii_ident_head(first) then return false
+
+    for range 1 ‥ total let i {
+        let u8 b ↤ raw[i]
+
+        if b ≺ 128 and ¬ is_ascii_ident_tail(b) then return false
+    }
+
+    return true
+}
+
+fn is_reserved_decl_word(string word) → bool {
+    return word ∈ ["fn", "functio", "class", "genus", "interface", "implendum", "enum", "ordo", "union", "discretio", "type", "typus", "schema", "space", "spatium", "import", "importa", "let", "sit", "mut", "varia", "const", "fixum", "main", "incipit", "return", "redde", "if", "si", "else", "secus", "for", "itera", "switch", "elige", "match", "discerne"]
+}
+
+fn is_annotation_arg_token(token.Token tok) → bool {
+    match tok.kind {
+        case Ident let ? then return true
+        case StringLit let ? then return true
+        case AsciiString let ? then return true
+        case token.TokenKind.Integer let ? then return true
+        case FloatText let ?, ? then return true
+        case Underscore let ? then return true
+        default then return false
+    }
+}
+
+fn make_empty_ann_meta(span_mod.Span sp, string family, bool bare_sugar) → AnnotationMeta {
+    return AnnotationMeta { span ← sp, family ← family, is_bare_sugar ← bare_sugar, is_shared ← false, is_unstable ← false, is_public ← false, is_private ← false, is_protected ← false, is_internal ← false, is_conversion ← false, kernel_tier ← null, route ← null }
+}
+
+fn clone_ann_meta_with_flag(AnnotationMeta m, string flag) → AnnotationMeta {
+    let bool is_sh ← m.is_shared or flag ≡ "shared"
+    let bool is_un ← m.is_unstable or flag ≡ "unstable"
+    let bool is_pub ← m.is_public or flag ≡ "public"
+    let bool is_priv ← m.is_private or flag ≡ "private"
+    let bool is_prot ← m.is_protected or flag ≡ "protected"
+    let bool is_int ← m.is_internal or flag ≡ "internal"
+    let bool is_conv ← m.is_conversion or flag ≡ "conversion"
+    return AnnotationMeta { span ← m.span, family ← m.family, is_bare_sugar ← m.is_bare_sugar, is_shared ← is_sh, is_unstable ← is_un, is_public ← is_pub, is_private ← is_priv, is_protected ← is_prot, is_internal ← is_int, is_conversion ← is_conv, kernel_tier ← m.kernel_tier, route ← m.route }
+}
+
+fn check_foreign_annotation_name(parser.Parser p, DeclContext ctx, token.Token tok) → string ∪ none {
+    let list<LocalePair> pairs ← [
+        LocalePair { en ← "public", la ← "publica" },
+        LocalePair { en ← "private", la ← "privata" },
+        LocalePair { en ← "protected", la ← "protecta" },
+        LocalePair { en ← "internal", la ← "interna" },
+        LocalePair { en ← "shared", la ← "commune" },
+        LocalePair { en ← "conversion", la ← "conversio" },
+        LocalePair { en ← "kernel", la ← "nucleum" },
+        LocalePair { en ← "answer", la ← "responsum" },
+        LocalePair { en ← "unstable", la ← "nondum" },
+        LocalePair { en ← "description", la ← "descriptio" },
+        LocalePair { en ← "version", la ← "versio" },
+        LocalePair { en ← "option", la ← "optio" },
+        LocalePair { en ← "operand", la ← "operandus" },
+        LocalePair { en ← "command", la ← "imperium" }
+    ]
+
+    for from pairs let pair {
+        let string ∪ none hit ← foreign_kw_hit(p, ctx, tok, pair.en, pair.la)
+
+        if hit ⊭ none then return hit
+    }
+
+    return null
+}
+
+fn canonical_annotation_family(string raw) → string {
+    switch raw {
+        case "public", "publica" then return "publica"
+        case "private", "privata" then return "privata"
+        case "protected", "protecta" then return "protecta"
+        case "internal", "interna" then return "interna"
+        case "shared", "commune" then return "commune"
+        case "conversion", "conversio" then return "conversio"
+        case "kernel", "nucleum" then return "nucleum"
+        case "answer", "responsum", "ad" then return "responsum"
+        case "unstable", "nondum" then return "nondum"
+        case "description", "descriptio" then return "descriptio"
+        case "version", "versio" then return "versio"
+        case "faber" then return "faber"
+        case "radix" then return "radix"
+        case "option", "optio" then return "optio"
+        case "operand", "operandus" then return "operandus"
+        case "command", "imperium" then return "imperium"
+        case "cli" then return "cli"
+        default then return raw
+    }
+}
+
+fn flag_for_ann_family(string family) → string {
+    switch family {
+        case "publica" then return "public"
+        case "privata" then return "private"
+        case "protecta" then return "protected"
+        case "interna" then return "internal"
+        case "commune" then return "shared"
+        case "conversio" then return "conversion"
+        case "nondum" then return "unstable"
+        default then return ""
+    }
+}
+
+# =========================================================================
+# Declaration-head lookahead predicates
+# =========================================================================
+fn at_answer_head_at(parser.Parser p, DeclContext ctx, unsigned offset) → bool {
+    if ¬ check_kw_at(p, ctx, offset, "answer", "responsum") then return false
+
+    let token.Token next ← p.peek_at(offset + 1)
+
+    if tok_ascii_sym(next) ⊨ none then return false
+
+    return ¬ raw_newline_between(p, offset, offset + 1)
+}
+
+fn at_kernel_head(parser.Parser p, DeclContext ctx) → bool {
+    if ¬ check_kw(p, ctx, "kernel", "nucleum") then return false
+
+    let token.Token next ← p.peek_at(1)
+
+    if tok_ident_sym(next) ⊭ none then return true
+
+    return tok_is_kind(next, "_")
+}
+
+fn at_space_head(parser.Parser p, DeclContext ctx) → bool {
+    if ¬ check_kw(p, ctx, "space", "spatium") then return false
+
+    if raw_newline_between(p, 0, 1) then return false
+
+    let token.Token next ← p.peek_at(1)
+
+    if tok_ident_sym(next) ⊭ none then return true
+
+    return tok_is_kind(next, "{")
+}
+
+fn at_ref_local_head(parser.Parser p, DeclContext ctx) → bool {
+    if ¬ check_kw(p, ctx, "ref", "de") then return false
+
+    let token.Token next ← p.peek_at(1)
+    return tok_ident_sym(next) ⊭ none or tok_is_kind(next, "_")
+}
+
+fn at_retired_var_head(parser.Parser p, DeclContext ctx) → bool {
+    if ¬ p.check_word("var") then return false
+
+    if ctx.locale ≡ LocaleLa then return false
+
+    let token.Token next ← p.peek_at(1)
+    return tok_ident_sym(next) ⊭ none or tok_is_kind(next, "_") or tok_is_kind(next, "[") or tok_is_kind(next, "{")
+}
+
+fn at_struct_or_record_head(parser.Parser p) → bool {
+    let string word ← current_word_text(p)
+
+    if word ∉ ["struct", "record"] then return false
+
+    return tok_ident_sym(p.peek_at(1)) ⊭ none and tok_is_kind(p.peek_at(2), "{")
+}
+
+fn at_foreign_fn_head(parser.Parser p) → bool {
+    let string word ← current_word_text(p)
+
+    if word ∉ ["def", "func", "function"] then return false
+
+    return tok_ident_sym(p.peek_at(1)) ⊭ none and tok_is_kind(p.peek_at(2), "(")
+}
+
+fn check_decl_keyword(parser.Parser p, DeclContext ctx) → bool {
+    if check_kw(p, ctx, "fn", "functio") and ¬ tok_is_kind(p.peek_at(1), "(") then return true
+
+    if at_kernel_head(p, ctx) or at_answer_head_at(p, ctx, 0) or at_space_head(p, ctx) then return true
+
+    if check_kw(p, ctx, "class", "genus") or check_kw(p, ctx, "interface", "implendum") then return true
+
+    if check_kw(p, ctx, "type", "typus") or check_kw(p, ctx, "enum", "ordo") then return true
+
+    if check_kw(p, ctx, "union", "discretio") or check_kw(p, ctx, "schema", "schema") then return true
+
+    if check_kw(p, ctx, "import", "importa") then return true
+
+    if check_kw(p, ctx, "let", "sit") or check_kw(p, ctx, "mut", "varia") or check_kw(p, ctx, "const", "fixum") then return true
+
+    if at_ref_local_head(p, ctx) or at_retired_var_head(p, ctx) then return true
+
+    return at_struct_or_record_head(p) or at_foreign_fn_head(p)
+}
+
+# Whether the parser cursor currently sits at a declaration or annotation introducer.
+@ public
+fn is_declaration_start(parser.Parser p, DeclContext ctx) → bool {
+    if tok_is_kind(p.peek(), "@") then return true
+
+    if check_decl_keyword(p, ctx) then return true
+
+    if check_kw(p, ctx, "size", "magnitudo") then return true
+
+    return false
+}
+
+fn check_wrong_locale_decl_head(parser.Parser p, DeclContext ctx) → string ∪ none {
+    let list<LocalePair> heads ← [
+        LocalePair { en ← "fn", la ← "functio" },
+        LocalePair { en ← "kernel", la ← "nucleum" },
+        LocalePair { en ← "class", la ← "genus" },
+        LocalePair { en ← "interface", la ← "implendum" },
+        LocalePair { en ← "type", la ← "typus" },
+        LocalePair { en ← "enum", la ← "ordo" },
+        LocalePair { en ← "union", la ← "discretio" },
+        LocalePair { en ← "import", la ← "importa" },
+        LocalePair { en ← "let", la ← "sit" },
+        LocalePair { en ← "mut", la ← "varia" },
+        LocalePair { en ← "const", la ← "fixum" },
+        LocalePair { en ← "space", la ← "spatium" },
+        LocalePair { en ← "answer", la ← "responsum" }
+    ]
+
+    for from heads let pair {
+        let string ∪ none expected ← foreign_kw_hit(p, ctx, p.peek(), pair.en, pair.la)
+
+        if expected ⊭ none then return expected
+    }
+
+    return null
+}
+
+# =========================================================================
+# Annotation parsing (`@ ...`, keeps annotation failures in the parser)
+# =========================================================================
+fn parse_raw_arg_symbol(mut parser.Parser p) → symbol.SymbolId ∪ none {
+    let token.Token tok ← p.peek()
+
+    match tok.kind {
+        case Ident let sym {
+            p.advance()
+            return sym
+        }
+        case StringLit let sym {
+            p.advance()
+            return sym
+        }
+        case AsciiString let sym {
+            p.advance()
+            return sym
+        }
+        case Underscore let sym {
+            p.advance()
+            return sym
+        }
+        case token.TokenKind.Integer let value {
+            p.advance()
+            return p.interner.intern("§"(value))
+        }
+        case FloatText let ?, text {
+            p.advance()
+            return text
+        }
+        default then return null
+    }
+}
+
+fn parse_one_ann_field(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, string family) → ast.AnnotationField ∪ none ⇥ storage.StorageError {
+    let span_mod.Span f_start ← p.current_span()
+    let ast.Ident ∪ none fname ← parse_name_or_underscore(mut p)
+
+    if fname ⊨ none {
+        p.synchronize(true)
+        return null
+    }
+
+    if expect_tok(mut p, "=", diagnostic.AnnotationInvalid, "E0357", "expected '=' in annotation field") ⊨ none {
+        p.synchronize(true)
+        return null
+    }
+
+    let string f_text ← p.interner.resolve(fname.name) ⁇ ""
+    let bool is_type_field ← (family ∈ ["optio", "operandus"] and f_text ∈ ["type", "typus"]) or (family ∈ ["faber", "radix"] and f_text ≡ "allowed")
+    mut string raw_val ← ""
+
+    if is_type_field {
+        let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx, null)
+        raw_val ← when ty ⊭ none then "type" else ""
+    }
+    else {
+        let ids.ExprId ∪ none expr_id ← hooks.parse_expr(mut p, mut ctx, null)
+        raw_val ← when expr_id ⊭ none then "expr" else ""
+    }
+
+    return ast.AnnotationField { name ← fname, raw_value ← raw_val, span ← span_mod.span_merge(f_start, p.previous_span()) }
+}
+
+fn check_list_sep_rbrace(mut parser.Parser p, diagnostic.ParseErrorKind kind, string label) → bool {
+    if eat_tok(mut p, ",") {
+        if tok_is_kind(p.peek(), "}") {
+            p.record_error("E0357", kind, p.current_span(), "trailing comma in §"(label))
+            return false
+        }
+
+        return true
+    }
+
+    if tok_is_kind(p.peek(), "}") then return false
+
+    p.record_error("E0357", kind, p.current_span(), "expected ',' or '}' in §"(label))
+    return false
+}
+
+fn parse_braced_annotation_fields(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, string family) → list<ast.AnnotationField> ⇥ storage.StorageError {
+    mut list<ast.AnnotationField> fields ← []
+    p.advance()
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.AnnotationField ∪ none field ← parse_one_ann_field(mut p, mut ctx, hooks, family)
+
+        if field ⊨ none then break
+
+        fields.append(field)
+
+        if ¬ check_list_sep_rbrace(mut p, diagnostic.AnnotationInvalid, "annotation fields") then break
+
+        if ¬ p.ensure_progress(before, "annotation_fields") then break
+    }
+
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0357", "expected '}' to close annotation fields")
+    return fields
+}
+
+fn parse_kernel_tier_word(mut parser.Parser p, DeclContext ctx, bool in_annotation) → KernelTier ∪ none {
+    if check_kw(p, ctx, "relaxed", "laxus") {
+        p.advance()
+        return TierRelaxed
+    }
+
+    if check_kw(p, ctx, "unsafe", "intutus") {
+        p.advance()
+        return TierUnsafe
+    }
+
+    if ¬ in_annotation and (check_kw(p, ctx, "async", "fiet") or check_kw(p, ctx, "generator", "fiunt") or check_kw(p, ctx, "stream", "flumen")) {
+        return TierDefault
+    }
+
+    let token.Token cur ← p.peek()
+
+    if tok_ident_sym(cur) ⊨ none then return TierDefault
+
+    p.record_error("E0354", diagnostic.AnnotationInvalid, p.current_span(), "unknown kernel tier '§'"(current_word_text(p)))
+    p.advance()
+    return null
+}
+
+fn parse_kernel_annotation_payload(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ast.Ident ann_name, span_mod.Span start) → AnnWithMeta ⇥ storage.StorageError {
+    if tok_is_kind(p.peek(), "{") {
+        let list<ast.AnnotationField> fields ← parse_braced_annotation_fields(mut p, mut ctx, hooks, "nucleum")
+        let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+        let AnnotationMeta meta ← AnnotationMeta { span ← sp, family ← "nucleum", is_bare_sugar ← false, is_shared ← false, is_unstable ← false, is_public ← false, is_private ← false, is_protected ← false, is_internal ← false, is_conversion ← false, kernel_tier ← TierDefault, route ← null }
+        return AnnWithMeta { ann ← ast.Annotation { name ← ann_name, fields ← fields, raw_args ← [], span ← sp }, meta ← meta }
+    }
+
+    mut KernelTier tier ← TierDefault
+    mut bool wrote_tier ← false
+    mut list<symbol.SymbolId> raw_args ← []
+
+    for ∞ while is_annotation_arg_token(p.peek()) and ¬ raw_newline_between(p, 0, 0) {
+        if ¬ (check_kw(p, ctx, "relaxed", "laxus") or check_kw(p, ctx, "unsafe", "intutus")) {
+            break
+        }
+
+        let symbol.SymbolId ∪ none sym ← tok_ident_sym(p.peek())
+        let KernelTier ∪ none next ← parse_kernel_tier_word(mut p, ctx, true)
+
+        if wrote_tier {
+            p.record_error("E0345", diagnostic.AnnotationInvalid, p.previous_span(), "duplicate kernel tier")
+        }
+        elif next ⊭ none {
+            tier ← next
+            wrote_tier ← true
+        }
+
+        if sym ⊭ none {
+            raw_args.append(sym)
+        }
+    }
+
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let AnnotationMeta meta ← AnnotationMeta { span ← sp, family ← "nucleum", is_bare_sugar ← true, is_shared ← false, is_unstable ← false, is_public ← false, is_private ← false, is_protected ← false, is_internal ← false, is_conversion ← false, kernel_tier ← tier, route ← null }
+    return AnnWithMeta { ann ← ast.Annotation { name ← ann_name, fields ← [], raw_args ← raw_args, span ← sp }, meta ← meta }
+}
+
+fn parse_route_annotation_payload(mut parser.Parser p, DeclContext ctx, ast.Ident ann_name, span_mod.Span start) → AnnWithMeta {
+    if p.check_word("sed") {
+        p.record_error("E0342", diagnostic.AnnotationInvalid, p.current_span(), "pattern routes are not yet supported")
+        p.advance()
+    }
+
+    let symbol.SymbolId ∪ none route_sym ← tok_ascii_sym(p.peek())
+    mut list<symbol.SymbolId> raw_args ← []
+
+    if route_sym ⊨ none {
+        p.record_error("E0341", diagnostic.AnnotationInvalid, p.current_span(), "expected single-quoted ASCII route literal")
+    }
+    else {
+        p.advance()
+        raw_args.append(route_sym)
+    }
+
+    if ¬ p.is_at_end() and ¬ tok_is_kind(p.peek(), "@") and ¬ check_kw(p, ctx, "fn", "functio") {
+        p.record_error("E0340", diagnostic.AnnotationInvalid, p.current_span(), "route annotation must precede a function declaration")
+    }
+
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let AnnotationMeta meta ← AnnotationMeta { span ← sp, family ← "responsum", is_bare_sugar ← true, is_shared ← false, is_unstable ← false, is_public ← false, is_private ← false, is_protected ← false, is_internal ← false, is_conversion ← false, kernel_tier ← null, route ← route_sym }
+    return AnnWithMeta { ann ← ast.Annotation { name ← ann_name, fields ← [], raw_args ← raw_args, span ← sp }, meta ← meta }
+}
+
+fn check_conversion_annotation_target(mut parser.Parser p, DeclContext ctx) → void {
+    if eat_tok(mut p, "{") {
+        if ¬ eat_tok(mut p, "}") {
+            p.record_error("E0353", diagnostic.AnnotationInvalid, p.current_span(), "unexpected token inside '@ conversion'")
+            p.synchronize(true)
+            eat_tok(mut p, "}")
+        }
+    }
+
+    if at_kernel_head(p, ctx) {
+        p.record_error("E0343", diagnostic.AnnotationInvalid, p.current_span(), "'@ conversion' cannot annotate a kernel declaration")
+        return
+    }
+
+    if ¬ check_kw(p, ctx, "fn", "functio") {
+        p.record_error("E0353", diagnostic.AnnotationInvalid, p.current_span(), "'@ conversion' must annotate a function declaration")
+    }
+}
+
+fn parse_annotation_args(mut parser.Parser p, mut DeclContext ctx, string family, ast.Ident ann_name) → list<symbol.SymbolId> {
+    mut list<symbol.SymbolId> raw_args ← []
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.raw_newline_before_next_word() and is_annotation_arg_token(p.peek()) {
+        if check_decl_keyword(p, ctx) and ¬ (family ∈ ["optio", "operandus"]) {
+            break
+        }
+
+        let symbol.SymbolId ∪ none sym ← parse_raw_arg_symbol(mut p)
+
+        if sym ⊨ none then break
+
+        raw_args.append(sym)
+    }
+
+    if family ≡ "descriptio" and raw_args.length() ≡ 0 {
+        p.record_error("E0353", diagnostic.AnnotationInvalid, ann_name.span, "expected string literal after '@ description'")
+    }
+
+    return raw_args
+}
+
+fn parse_one_annotation(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) → ast.Annotation ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    p.advance()
+    let token.Token name_tok ← p.peek()
+    let string ∪ none expected_local ← check_foreign_annotation_name(p, ctx, name_tok)
+
+    if expected_local ⊭ none {
+        p.record_error("E0355", diagnostic.AnnotationInvalid, span_of_tok(name_tok), "wrong-locale annotation '@ §', expected '@ §'"(current_word_text(p), expected_local))
+    }
+
+    let ast.Ident ∪ none ann_name ← parse_name_or_underscore(mut p)
+
+    if ann_name ⊨ none {
+        p.record_error("E0353", diagnostic.AnnotationInvalid, p.current_span(), "expected annotation name after '@'")
+        return null
+    }
+
+    let string raw_spelling ← p.interner.resolve(ann_name.name) ⁇ ""
+    let string family ← canonical_annotation_family(raw_spelling)
+
+    if family ≡ "radix" {
+        ctx.deprecated_radix_annotations.append(ann_name.span)
+    }
+
+    if family ≡ "nucleum" {
+        let AnnWithMeta pair ← parse_kernel_annotation_payload(mut p, mut ctx, hooks, ann_name, start)
+        ctx.record_annotation_meta(pair.meta)
+        return pair.ann
+    }
+
+    if family ≡ "responsum" and (raw_spelling ≢ "call" or ctx.locale ≡ LocaleLa) {
+        let AnnWithMeta pair ← parse_route_annotation_payload(mut p, ctx, ann_name, start)
+        ctx.record_annotation_meta(pair.meta)
+        return pair.ann
+    }
+
+    if family ≡ "conversio" {
+        check_conversion_annotation_target(mut p, ctx)
+        let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+        ctx.record_annotation_meta(clone_ann_meta_with_flag(make_empty_ann_meta(sp, family, true), "conversion"))
+        return ast.Annotation { name ← ann_name, fields ← [], raw_args ← [], span ← sp }
+    }
+
+    if tok_is_kind(p.peek(), "{") {
+        let list<ast.AnnotationField> fields ← parse_braced_annotation_fields(mut p, mut ctx, hooks, family)
+        let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+        let string flag ← flag_for_ann_family(family)
+        ctx.record_annotation_meta(clone_ann_meta_with_flag(make_empty_ann_meta(sp, family, false), flag))
+        return ast.Annotation { name ← ann_name, fields ← fields, raw_args ← [], span ← sp }
+    }
+
+    let list<symbol.SymbolId> raw_args ← parse_annotation_args(mut p, mut ctx, family, ann_name)
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let bool bare_sugar ← raw_args.length() ≡ 0
+    let string flag ← flag_for_ann_family(family)
+    ctx.record_annotation_meta(clone_ann_meta_with_flag(make_empty_ann_meta(sp, family, bare_sugar), flag))
+
+    if bare_sugar and ¬ p.is_at_end() and ¬ p.raw_newline_before_next_word() {
+        p.record_error("E0353", diagnostic.AnnotationInvalid, p.current_span(), "unexpected token after '@ §'"(raw_spelling))
+    }
+
+    return ast.Annotation { name ← ann_name, fields ← [], raw_args ← raw_args, span ← sp }
+}
+
+fn check_kernel_stack_conflicts(mut parser.Parser p, DeclContext ctx, unsigned ann_meta_start) → void {
+    mut unsigned kernel_count ← 0
+    let signed total ← ctx.annotation_meta.length()
+
+    for range (ann_meta_start ↦ signed ⊥ 0) ‥ total let i {
+        if ctx.annotation_meta[i].family ≡ "nucleum" {
+            kernel_count ↑
+
+            if kernel_count ≻ 1 {
+                p.record_error("E0349", diagnostic.AnnotationInvalid, ctx.annotation_meta[i].span, "duplicate kernel annotation on declaration")
+            }
+        }
+    }
+}
+
+fn ann_list_has_family(DeclContext ctx, unsigned ann_meta_start, string target) → bool {
+    let signed total ← ctx.annotation_meta.length()
+
+    for range (ann_meta_start ↦ signed ⊥ 0) ‥ total let i {
+        if ctx.annotation_meta[i].family ≡ target then return true
+    }
+
+    return false
+}
+
+# Parse zero or more leading `@` annotations, retaining source order and spans.
+@ public
+fn parse_annotations(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) → list<ast.Annotation> ⇥ storage.StorageError {
+    mut list<ast.Annotation> anns ← []
+    let unsigned meta_start ↤ ctx.annotation_meta.length()
+
+    for ∞ while tok_is_kind(p.peek(), "@") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.Annotation ∪ none ann ← parse_one_annotation(mut p, mut ctx, hooks)
+
+        if ann ⊭ none {
+            anns.append(ann)
+        }
+
+        if ¬ p.ensure_progress(before, "annotations") then break
+    }
+
+    check_kernel_stack_conflicts(mut p, ctx, meta_start)
+    return anns
+}
+
+# =========================================================================
+# Generic parameters, contract references, and function parameters
+# =========================================================================
+fn parse_contract_ref(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) → ast.ContractRef ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.Expected, "contract name")
+
+    if name ⊨ none then return null
+
+    mut list<ids.TypeSyntaxId> args ← []
+
+    if eat_tok(mut p, "<") {
+        for ∞ while ¬ tok_is_kind(p.peek(), ">") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+            let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx, null)
+
+            if ty ⊭ none {
+                args.append(ty)
+            }
+
+            if ¬ eat_tok(mut p, ",") then break
+        }
+
+        expect_tok(mut p, ">", diagnostic.UnterminatedTypeParams, "E0357", "expected '>' in contract reference")
+    }
+
+    return ast.ContractRef { name ← name, args ← args, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_numeric_param_kind(mut parser.Parser p, DeclContext ctx) → ast.NumericParamKind ∪ none {
+    if eat_kw(mut p, ctx, "float", "fractus") then return ast.NumFloat
+
+    if eat_kw(mut p, ctx, "signed", "signatus") then return ast.NumSigned
+
+    if eat_kw(mut p, ctx, "unsigned", "insignatus") then return ast.NumUnsigned
+
+    if eat_kw(mut p, ctx, "bits", "octeti") then return ast.NumBits
+
+    if eat_kw(mut p, ctx, "word", "verbum") then return ast.NumWord
+
+    if eat_kw(mut p, ctx, "page", "pagina") then return ast.NumPage
+
+    if eat_kw(mut p, ctx, "decimal", "decimalis") then return ast.NumDecimal
+
+    return null
+}
+
+fn parse_one_type_param(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) → ast.TypeParam ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    mut ast.GenericParamKind kind ← ast.GenericType
+    mut ast.SpaceParamKind ∪ none space_kind ← null
+    mut ast.NumericParamKind ∪ none num_kind ← null
+
+    if eat_kw(mut p, ctx, "size", "magnitudo") {
+        kind ← ast.GenericSize
+    }
+    elif eat_kw(mut p, ctx, "via", "via") {
+        kind ← ast.GenericPolicy
+    }
+    elif eat_kw(mut p, ctx, "space", "spatium") {
+        space_kind ← ast.SpaceWitness
+    }
+    elif eat_kw(mut p, ctx, "point", "punctum") {
+        space_kind ← ast.PointWitness
+    }
+    else {
+        num_kind ← parse_numeric_param_kind(mut p, ctx)
+    }
+
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.TypeParameterInvalid, "type parameter name")
+
+    if name ⊨ none then return null
+
+    mut list<ast.ContractRef> bounds ← []
+
+    if eat_tok(mut p, ":") or eat_kw(mut p, ctx, "implements", "implet") {
+        let ast.ContractRef ∪ none cref ← parse_contract_ref(mut p, mut ctx, hooks)
+
+        if cref ⊭ none {
+            bounds.append(cref)
+        }
+    }
+
+    mut ids.TypeSyntaxId ∪ none default_ty ← null
+
+    if eat_tok(mut p, "=") {
+        default_ty ← hooks.parse_type(mut p, mut ctx, null)
+    }
+
+    return ast.TypeParam { kind ← kind, space_kind ← space_kind, name ← name, numeric_kind ← num_kind, default_type ← default_ty, bounds ← bounds, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_generic_params(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) → list<ast.TypeParam> ⇥ storage.StorageError {
+    mut list<ast.TypeParam> params ← []
+
+    if ¬ eat_tok(mut p, "<") then return params
+
+    for ∞ while ¬ tok_is_kind(p.peek(), ">") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.TypeParam ∪ none tp ← parse_one_type_param(mut p, mut ctx, hooks)
+
+        if tp ⊭ none {
+            params.append(tp)
+        }
+
+        if eat_tok(mut p, ",") {
+            if tok_is_kind(p.peek(), ">") {
+                p.record_error("E0357", diagnostic.TypeParameterInvalid, p.current_span(), "trailing comma in type parameter list")
+                break
+            }
+        }
+        elif ¬ tok_is_kind(p.peek(), ">") {
+            p.record_error("E0357", diagnostic.TypeParameterInvalid, p.current_span(), "expected ',' or '>' in type parameter list")
+            break
+        }
+
+        if ¬ p.ensure_progress(before, "generic_params") then break
+    }
+
+    expect_tok(mut p, ">", diagnostic.UnterminatedTypeParams, "E0357", "expected '>' to close type parameters")
+    return params
+}
+
+fn resolve_param_type_and_name(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ids.TypeSyntaxId parsed_ty) → ParamTypeAndName ⇥ storage.StorageError {
+    if tok_is_kind(p.peek(), ":") {
+        let span_mod.Span colon_sp ← p.current_span()
+        p.advance()
+        p.record_error("E1867", diagnostic.DeclarationInvalid, span_mod.span_merge(p.ast.type_syntax(parsed_ty).span, colon_sp), "use type-before-name instead of 'name: Type'")
+        let ids.TypeSyntaxId ∪ none actual_ty ← hooks.parse_type(mut p, mut ctx, null)
+        let ast.TypeSyntaxNode first_node ← p.ast.type_syntax(parsed_ty)
+        mut ast.Ident recovered_name ← synthetic_ident(mut p, "_", first_node.span)
+
+        match first_node.kind {
+            case NamedType let ident, args {
+                if args.length() ≡ 0 {
+                    recovered_name ← ident
+                }
+            }
+            default then pass
+        }
+
+        return ParamTypeAndName { ty ← actual_ty ⁇ parsed_ty, name ← recovered_name }
+    }
+
+    if tok_is_kind(p.peek(), "?") {
+        let span_mod.Span q_sp ← span_of_tok(p.advance())
+        return ParamTypeAndName { ty ← parsed_ty, name ← synthetic_ident(mut p, "?", q_sp) }
+    }
+
+    return ParamTypeAndName { ty ← parsed_ty, name ← parse_ident_node(mut p, diagnostic.ParameterInvalid, "parameter name") }
+}
+
+fn parse_one_param(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) → ast.Param ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let bool is_rest ← eat_kw(mut p, ctx, "rest", "ceteri")
+    let bool is_axis ← eat_kw(mut p, ctx, "axis", "axis")
+    let ids.TypeSyntaxId ∪ none parsed_ty ← hooks.parse_type(mut p, mut ctx, null)
+
+    if parsed_ty ⊨ none {
+        p.record_error("E0357", diagnostic.ParameterInvalid, p.current_span(), "expected parameter type")
+        return null
+    }
+
+    let ParamTypeAndName tn ← resolve_param_type_and_name(mut p, mut ctx, hooks, parsed_ty)
+    let ast.Ident ∪ none param_name ← tn.name
+
+    if param_name ⊨ none then return null
+
+    if check_kw(p, ctx, "optional", "sponte") {
+        p.record_error("E1889", diagnostic.DeclarationInvalid, p.current_span(), "retired 'optional' parameter marker; use 'T ∪ none x coalesce null'")
+        p.advance()
+    }
+
+    let ast.Ident ∪ none alias ← when eat_kw(mut p, ctx, "as", "ut") then parse_ident_node(mut p, diagnostic.ParameterInvalid, "parameter alias") else null
+    let ids.ExprId ∪ none default_expr ← when eat_kw(mut p, ctx, "coalesce", "vel") then hooks.parse_expr(mut p, mut ctx, null) else null
+    let ast.ParamMode mode ← when is_axis then ast.ParamAxis else ast.ParamOwned
+    return ast.Param { is_optional ← false, mode ← mode, is_rest ← is_rest, ty ← tn.ty, name ← param_name, alias ← alias, default_expr ← default_expr, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_param_list(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) → list<ast.Param> ⇥ storage.StorageError {
+    mut list<ast.Param> params ← []
+
+    for ∞ while ¬ tok_is_kind(p.peek(), ")") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.Param ∪ none param ← parse_one_param(mut p, mut ctx, hooks)
+
+        if param ⊭ none {
+            params.append(param)
+        }
+
+        if eat_tok(mut p, ",") {
+            if tok_is_kind(p.peek(), ")") {
+                p.record_error("E0357", diagnostic.ParameterInvalid, p.current_span(), "trailing comma in parameter list")
+                break
+            }
+        }
+        elif ¬ tok_is_kind(p.peek(), ")") {
+            p.record_error("E0357", diagnostic.ParameterInvalid, p.current_span(), "expected ',' or ')' in parameter list")
+            break
+        }
+
+        if ¬ p.ensure_progress(before, "param_list") then break
+    }
+
+    return params
+}
+
+# =========================================================================
+# Function modifiers, postures, and callable bodies
+# =========================================================================
+fn has_func_mod(list<ast.FuncModifier> mods, ast.FuncModifier target) → bool {
+    for from mods let m {
+        if m ≡ target then return true
+    }
+
+    return false
+}
+
+fn consume_simple_func_mod(mut parser.Parser p, DeclContext ctx, mut list<ast.FuncModifier> mods) → bool {
+    if eat_kw(mut p, ctx, "pure", "purus") {
+        mods.append(ast.ModPure)
+        return true
+    }
+
+    if eat_kw(mut p, ctx, "readonly", "immutata") {
+        mods.append(ast.ModReadonly)
+        return true
+    }
+
+    if eat_kw(mut p, ctx, "throws", "iacit") {
+        mods.append(ast.ModThrows)
+        return true
+    }
+
+    if eat_kw(mut p, ctx, "static", "generis") {
+        if has_func_mod(mods, ast.ModStatic) {
+            p.record_error("E0356", diagnostic.ModifierDuplicate, p.previous_span(), "duplicate 'static' modifier")
+        }
+
+        mods.append(ast.ModStatic)
+        return true
+    }
+
+    return false
+}
+
+fn consume_arg_func_mod(mut parser.Parser p, DeclContext ctx) → bool {
+    if eat_kw(mut p, ctx, "capture", "captura") {
+        p.record_error("E1795", diagnostic.Expected, p.previous_span(), "'capture' is only allowed on closures, not declarations")
+        return true
+    }
+
+    if eat_kw(mut p, ctx, "args", "argumenta") or eat_kw(mut p, ctx, "errors", "errata") or eat_kw(mut p, ctx, "options", "optiones") {
+        parse_ident_node(mut p, diagnostic.ModifierInvalid, "modifier binding name")
+        return true
+    }
+
+    if eat_kw(mut p, ctx, "exit", "exitus") {
+        p.advance()
+        return true
+    }
+
+    return false
+}
+
+fn parse_func_modifiers(mut parser.Parser p, DeclContext ctx, string ∪ none arena_reject_code) → FuncModsResult {
+    mut list<ast.FuncModifier> mods ← []
+    mut bool is_arena ← false
+
+    for ∞ while ¬ p.is_at_end() {
+        if consume_simple_func_mod(mut p, ctx, mut mods) then continue
+
+        if eat_kw(mut p, ctx, "arena", "arena") {
+            if arena_reject_code ⊭ none {
+                p.record_error(arena_reject_code, diagnostic.DeclarationInvalid, p.previous_span(), "'arena' modifier is not allowed on this declaration")
+            }
+            elif is_arena {
+                p.record_error("E0356", diagnostic.ModifierDuplicate, p.previous_span(), "duplicate 'arena' modifier")
+            }
+            else {
+                is_arena ← true
+            }
+
+            continue
+        }
+
+        if ¬ consume_arg_func_mod(mut p, ctx) then break
+    }
+
+    return FuncModsResult { mods ← mods, is_arena ← is_arena }
+}
+
+fn parse_callable_posture(mut parser.Parser p, DeclContext ctx) → ast.CallablePosture {
+    if p.check_word("async_generator") and ctx.locale ≢ LocaleLa {
+        p.record_error("E0282", diagnostic.DeclarationInvalid, p.current_span(), "retired 'async_generator' posture; use 'stream'")
+        p.advance()
+        return ast.AsyncStream
+    }
+
+    if eat_kw(mut p, ctx, "async", "fiet") {
+        if check_kw(p, ctx, "generator", "fiunt") {
+            p.record_error("E0282", diagnostic.DeclarationInvalid, p.current_span(), "retired 'async generator' posture; use 'stream'")
+            p.advance()
+            return ast.AsyncStream
+        }
+
+        return ast.AsyncFinite
+    }
+
+    if eat_kw(mut p, ctx, "generator", "fiunt") {
+        if check_kw(p, ctx, "async", "fiet") {
+            p.record_error("E0289", diagnostic.DeclarationInvalid, p.current_span(), "reversed callable posture order")
+            p.advance()
+            return ast.AsyncStream
+        }
+
+        return ast.SyncStream
+    }
+
+    if eat_kw(mut p, ctx, "stream", "flumen") then return ast.AsyncStream
+
+    return ast.SyncFinite
+}
+
+fn parse_callable_body(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, bool body_optional, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+    if tok_is_kind(p.peek(), "{") {
+        return hooks.parse_block(mut p, mut ctx, parent)
+    }
+
+    if tok_is_kind(p.peek(), "∴") {
+        let span_mod.Span start ← span_of_tok(p.advance())
+        let ids.ExprId ∪ none expr_id ← hooks.parse_expr(mut p, mut ctx, parent)
+
+        if expr_id ⊨ none {
+            p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected expression after '∴'")
+            return ast.block_stmt_empty(start, [], null)
+        }
+
+        let span_mod.Span end_sp ← p.previous_span()
+        let ast.StmtKind ret_kind ← variant ReturnStmt { value ← expr_id }
+        let ids.StmtId sid ← p.ast.insert_stmt(ast.stmt_node_new(ret_kind, span_mod.span_merge(start, end_sp), [], [], null), parent)
+        return ast.block_stmt_new([sid], [], null, span_mod.span_merge(start, end_sp))
+    }
+
+    if check_kw(p, ctx, "then", "ergo") {
+        let span_mod.Span start ← span_of_tok(p.advance())
+        let ids.StmtId ∪ none sid ← hooks.parse_stmt(mut p, mut ctx, parent)
+
+        if sid ⊨ none then return ast.block_stmt_empty(start, [], null)
+
+        let span_mod.Span end_sp ← p.previous_span()
+        return ast.block_stmt_new([sid], [], null, span_mod.span_merge(start, end_sp))
+    }
+
+    if body_optional then return null
+
+    p.record_error("E0327", diagnostic.FunctionBodyAbsent, p.current_span(), "expected '{ ... }' body for function declaration")
+    return null
+}
+
+fn parse_func_decl_core(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, bool is_kernel, bool nondum_allowed, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.FunctionNameAbsent, "function name")
+
+    if name ⊨ none then return null
+
+    let list<ast.TypeParam> type_params ← parse_generic_params(mut p, mut ctx, hooks)
+    expect_tok(mut p, "(", diagnostic.Expected, "E0357", "expected '(' after function name")
+    let list<ast.Param> params ← parse_param_list(mut p, mut ctx, hooks)
+    expect_tok(mut p, ")", diagnostic.UnterminatedGroup, "E0357", "expected ')' after parameter list")
+    let string ∪ none arena_reject ← when is_kernel then "E1965" else null
+    let FuncModsResult mod_pair ← parse_func_modifiers(mut p, ctx, arena_reject)
+    mut KernelTier tier ← TierDefault
+    mut span_mod.Span ∪ none mode_span ← null
+
+    if is_kernel {
+        let span_mod.Span m_start ← p.current_span()
+        let KernelTier ∪ none parsed_tier ← parse_kernel_tier_word(mut p, ctx, false)
+
+        if parsed_tier ⊭ none and parsed_tier ≢ TierDefault {
+            tier ← parsed_tier
+            mode_span ← span_mod.span_merge(m_start, p.previous_span())
+        }
+    }
+
+    let ast.CallablePosture posture ← parse_callable_posture(mut p, ctx)
+    mut ids.TypeSyntaxId ∪ none ret ← null
+
+    if eat_tok(mut p, "→") {
+        ret ← hooks.parse_type(mut p, mut ctx, null)
+    }
+
+    mut ids.TypeSyntaxId ∪ none err ← null
+
+    if eat_tok(mut p, "⇥") {
+        err ← hooks.parse_type(mut p, mut ctx, null)
+    }
+
+    let bool optional_body ← p.options.allow_bodyless_functions or nondum_allowed
+    let ast.BlockStmt ∪ none body ← parse_callable_body(mut p, mut ctx, hooks, optional_body, parent)
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant FuncDecl { name ← name, type_params ← type_params, params ← params, modifiers ← mod_pair.mods, posture ← posture, ret ← ret, err ← err, body ← body, kernel_head ← is_kernel, is_arena ← mod_pair.is_arena }
+    let ids.DeclId decl_id ← insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+
+    if is_kernel {
+        ctx.record_kernel(decl_id, tier, mode_span)
+    }
+
+    return decl_id
+}
+
+fn parse_func_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, bool is_kernel, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let bool nondum ← ctx.nondum_function_pending
+    ctx.nondum_function_pending ← false
+    p.advance()
+    return parse_func_decl_core(mut p, mut ctx, hooks, is_kernel, nondum, anns, leading, start, parent)
+}
+
+fn parse_answer_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let bool nondum ← ctx.nondum_function_pending
+    ctx.nondum_function_pending ← false
+    p.advance()
+    let token.Token route_tok ← p.peek()
+    let symbol.SymbolId ∪ none route_sym ← tok_ascii_sym(route_tok)
+    let span_mod.Span route_span ← span_of_tok(route_tok)
+
+    if route_sym ⊨ none {
+        p.record_error("E0341", diagnostic.AnnotationInvalid, route_span, "expected single-quoted ASCII route literal")
+        return null
+    }
+
+    p.advance()
+    let unsigned ord ← ctx.next_answer_decl_ordinal
+    ctx.next_answer_decl_ordinal ↑
+    let ast.Ident synth_name ← synthetic_ident(mut p, "__answer_§"(ord), route_span)
+    expect_tok(mut p, "(", diagnostic.Expected, "E0357", "expected '(' in answer route declaration")
+    let list<ast.Param> params ← parse_param_list(mut p, mut ctx, hooks)
+    expect_tok(mut p, ")", diagnostic.UnterminatedGroup, "E0357", "expected ')' after answer route parameters")
+    let FuncModsResult mod_pair ← parse_func_modifiers(mut p, ctx, "E1966")
+    let bool external ← eat_kw(mut p, ctx, "external", "externa")
+    let ast.CallablePosture posture ← parse_callable_posture(mut p, ctx)
+    mut ids.TypeSyntaxId ∪ none ret ← null
+
+    if eat_tok(mut p, "→") {
+        ret ← hooks.parse_type(mut p, mut ctx, null)
+    }
+
+    mut ids.TypeSyntaxId ∪ none err ← null
+
+    if eat_tok(mut p, "⇥") {
+        err ← hooks.parse_type(mut p, mut ctx, null)
+    }
+
+    mut ast.BlockStmt ∪ none body ← null
+
+    if tok_is_kind(p.peek(), "{") or tok_is_kind(p.peek(), "∴") or check_kw(p, ctx, "then", "ergo") {
+        if external {
+            p.record_error("E1958", diagnostic.DeclarationInvalid, p.current_span(), "'answer ... external' cannot have a body")
+        }
+
+        body ← parse_callable_body(mut p, mut ctx, hooks, external, parent)
+    }
+    elif ¬ external and ¬ p.options.allow_bodyless_functions and ¬ nondum {
+        p.record_error("E0327", diagnostic.FunctionBodyAbsent, p.current_span(), "expected '{ ... }' body for answer declaration")
+    }
+
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant FuncDecl { name ← synth_name, type_params ← [], params ← params, modifiers ← mod_pair.mods, posture ← posture, ret ← ret, err ← err, body ← body, kernel_head ← false, is_arena ← false }
+    let ids.DeclId decl_id ← insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+    ctx.record_route(decl_id, route_sym, route_span, true, external)
+    return decl_id
+}
+
+# =========================================================================
+# Import declarations (bare, named, alias, selective, wildcard, record)
+# =========================================================================
+fn infer_import_ident(mut parser.Parser p, symbol.SymbolId path_sym, span_mod.Span path_span) → ast.Ident ∪ none {
+    let string full ← p.interner.resolve(path_sym) ⁇ ""
+    let string after_slash ← last_segment_after_sep(full, 47 ∷ u8)
+    let string after_colon ← last_segment_after_sep(after_slash, 58 ∷ u8)
+    let string stem ← strip_fab_suffix(after_colon)
+
+    if ¬ valid_inferred_name(stem) or is_reserved_decl_word(stem) {
+        p.record_error("E0442", diagnostic.ImportInvalid, path_span, "cannot infer import binding name from '§'"(full))
+        return null
+    }
+
+    return ast.ident_new(p.interner.intern(stem), path_span)
+}
+
+fn parse_one_import_value_binding(mut parser.Parser p, DeclContext ctx) → ast.ImportBinding ∪ none {
+    let span_mod.Span start ← p.current_span()
+
+    if tok_is_kind(p.peek(), "*") {
+        p.record_error("E1689", diagnostic.ImportInvalid, p.current_span(), "cannot mix '*' wildcard with selective import bindings")
+        p.advance()
+        return null
+    }
+
+    if check_kw(p, ctx, "as", "ut") {
+        p.record_error("E1685", diagnostic.ImportInvalid, p.current_span(), "expected imported member name before 'as'")
+        return null
+    }
+
+    let ast.Ident ∪ none name ← parse_name_or_underscore(mut p)
+
+    if name ⊨ none {
+        p.record_error("E1685", diagnostic.ImportInvalid, p.current_span(), "expected import binding name")
+        return null
+    }
+
+    mut ast.Ident ∪ none alias ← null
+
+    if eat_kw(mut p, ctx, "as", "ut") {
+        alias ← parse_name_or_underscore(mut p)
+
+        if alias ⊨ none {
+            p.record_error("E1685", diagnostic.ImportInvalid, p.current_span(), "expected alias name after 'as'")
+        }
+    }
+
+    return ast.ImportBinding { name ← name, alias ← alias, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_braced_selective_members(mut parser.Parser p, DeclContext ctx) → list<ast.ImportBinding> {
+    mut list<ast.ImportBinding> members ← []
+    p.advance()
+
+    if tok_is_kind(p.peek(), "}") {
+        p.record_error("E1686", diagnostic.ImportInvalid, p.current_span(), "selective import requires at least one member")
+        p.advance()
+        return members
+    }
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if check_kw(p, ctx, "rest", "ceteri") {
+            p.record_error("E1687", diagnostic.ImportInvalid, p.current_span(), "rest binding is not permitted in selective imports")
+            p.advance()
+            break
+        }
+
+        let ast.ImportBinding ∪ none b ← parse_one_import_value_binding(mut p, ctx)
+
+        if b ⊭ none {
+            members.append(b)
+        }
+
+        if eat_tok(mut p, ",") {
+            if tok_is_kind(p.peek(), "}") {
+                p.record_error("E1688", diagnostic.ImportInvalid, p.current_span(), "trailing comma is not permitted in selective imports")
+                break
+            }
+        }
+        elif tok_is_kind(p.peek(), "*") {
+            p.record_error("E1689", diagnostic.ImportInvalid, p.current_span(), "cannot mix '*' wildcard with selective import bindings")
+            p.advance()
+            break
+        }
+        elif ¬ tok_is_kind(p.peek(), "}") {
+            p.record_error("E1677", diagnostic.ImportInvalid, p.current_span(), "expected ',' or '}' in selective import")
+            break
+        }
+
+        if ¬ p.ensure_progress(before, "selective_import") then break
+    }
+
+    expect_tok(mut p, "}", diagnostic.ImportInvalid, "E1677", "expected '}' to close selective import")
+    return members
+}
+
+fn parse_legacy_selective_members(mut parser.Parser p, DeclContext ctx) → list<ast.ImportBinding> {
+    mut list<ast.ImportBinding> members ← []
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.ImportBinding ∪ none b ← parse_one_import_value_binding(mut p, ctx)
+
+        if b ⊭ none {
+            members.append(b)
+        }
+
+        if ¬ eat_tok(mut p, ",") then break
+
+        if tok_ident_sym(p.peek()) ⊨ none and ¬ tok_is_kind(p.peek(), "*") then break
+
+        if check_decl_keyword(p, ctx) then break
+
+        if ¬ p.ensure_progress(before, "legacy_selective_import") then break
+    }
+
+    return members
+}
+
+fn import_field_key(parser.Parser p, DeclContext ctx, token.Token tok) → string ∪ none {
+    if tok_is_word_match(p, ctx, tok, "from", "ex") then return "ex"
+
+    if tok_is_word_match(p, ctx, tok, "visibility", "visibilitas") then return "visibilitas"
+
+    if tok_is_word_match(p, ctx, tok, "name", "nomen") then return "nomen"
+
+    if tok_is_word_match(p, ctx, tok, "as", "ut") then return "ut"
+
+    if tok_is_word_match(p, ctx, tok, "all", "omnia") then return "omnia"
+
+    return null
+}
+
+fn foreign_import_field_expected(parser.Parser p, DeclContext ctx, token.Token tok) → string ∪ none {
+    let list<LocalePair> fields ← [
+        LocalePair { en ← "from", la ← "ex" },
+        LocalePair { en ← "visibility", la ← "visibilitas" },
+        LocalePair { en ← "name", la ← "nomen" },
+        LocalePair { en ← "as", la ← "ut" },
+        LocalePair { en ← "all", la ← "omnia" }
+    ]
+
+    for from fields let pair {
+        let string ∪ none hit ← foreign_kw_hit(p, ctx, tok, pair.en, pair.la)
+
+        if hit ⊭ none then return hit
+    }
+
+    return null
+}
+
+fn assign_import_record_field(mut parser.Parser p, DeclContext ctx, string f_key, mut ImportRecordState st) → void {
+    switch f_key {
+        case "ex" {
+            let token.Token str_tok ← p.peek()
+            st.path_sym ← tok_string_sym(str_tok)
+            st.path_span ← span_of_tok(str_tok)
+
+            if st.path_sym ⊭ none {
+                p.advance()
+            }
+            else {
+                p.record_error("E0447", diagnostic.ImportInvalid, st.path_span, "expected string literal for import source")
+            }
+        }
+        case "visibilitas" {
+            if eat_kw(mut p, ctx, "public", "publica") {
+                st.is_public ← true
+            }
+            else {
+                p.record_error("E0443", diagnostic.ImportInvalid, p.current_span(), "only 'public' is valid for import visibility")
+                p.advance()
+            }
+        }
+        case "nomen" then st.name ← parse_name_or_underscore(mut p)
+        case "ut" then st.alias ← parse_name_or_underscore(mut p)
+        case "omnia" then st.wildcard_alias ← parse_name_or_underscore(mut p)
+        default then pass
+    }
+}
+
+fn parse_one_import_record_field(mut parser.Parser p, DeclContext ctx, mut ImportRecordState st) → bool {
+    let token.Token field_tok ← p.peek()
+    let string ∪ none f_key ← import_field_key(p, ctx, field_tok)
+
+    if f_key ⊨ none {
+        let string ∪ none expected ← foreign_import_field_expected(p, ctx, field_tok)
+
+        if expected ⊭ none {
+            p.record_error("E0450", diagnostic.ImportInvalid, span_of_tok(field_tok), "wrong-locale import field '§', expected '§'"(current_word_text(p), expected))
+        }
+        else {
+            p.record_error("E0449", diagnostic.ImportInvalid, span_of_tok(field_tok), "unknown import record field '§'"(current_word_text(p)))
+        }
+
+        p.advance()
+        return false
+    }
+
+    p.advance()
+
+    if f_key ∈ st.seen {
+        p.record_error("E0441", diagnostic.ImportInvalid, span_of_tok(field_tok), "duplicate import field '§'"(f_key))
+    }
+    else {
+        st.seen.append(f_key)
+    }
+
+    expect_tok(mut p, "=", diagnostic.ImportInvalid, "E0357", "expected '=' after import record field")
+    assign_import_record_field(mut p, ctx, f_key, mut st)
+    return true
+}
+
+fn finalize_import_record_bindings(mut parser.Parser p, ImportRecordState st, symbol.SymbolId path_sym, span_mod.Span start) → ImportTailResult {
+    mut list<ast.ImportBinding> bindings ← []
+    let ast.Ident ∪ none wc ← st.wildcard_alias
+
+    if wc ⊭ none {
+        if st.name ⊭ none or st.alias ⊭ none {
+            p.record_error("E0448", diagnostic.ImportInvalid, start, "cannot mix wildcard 'all' with 'name'/'as' in import record")
+        }
+
+        bindings.append(ast.ImportBinding { name ← synthetic_ident(mut p, "*", wc.span), alias ← wc, span ← wc.span })
+        return ImportTailResult { kind ← ast.ImportRecord, clause ← ClauseRecord, bindings ← bindings, inferred ← false, wildcard ← true }
+    }
+
+    let ast.Ident ∪ none rec_name ← st.name
+
+    if rec_name ⊭ none {
+        let ast.Ident ∪ none rec_alias ← st.alias
+        let span_mod.Span b_sp ← when rec_alias ⊭ none then span_mod.span_merge(rec_name.span, rec_alias.span) else rec_name.span
+        bindings.append(ast.ImportBinding { name ← rec_name, alias ← rec_alias, span ← b_sp })
+        return ImportTailResult { kind ← ast.ImportRecord, clause ← ClauseRecord, bindings ← bindings, inferred ← false, wildcard ← false }
+    }
+
+    let ast.Ident ∪ none inf_name ← infer_import_ident(mut p, path_sym, st.path_span)
+
+    if inf_name ⊭ none {
+        bindings.append(ast.ImportBinding { name ← inf_name, alias ← st.alias, span ← inf_name.span })
+    }
+
+    return ImportTailResult { kind ← ast.ImportRecord, clause ← ClauseRecord, bindings ← bindings, inferred ← true, wildcard ← false }
+}
+
+fn parse_import_record_body(mut parser.Parser p, mut DeclContext ctx, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    mut ImportRecordState st ← ImportRecordState { path_span ← start }
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if ¬ parse_one_import_record_field(mut p, ctx, mut st) then break
+
+        if ¬ check_list_sep_rbrace(mut p, diagnostic.ImportInvalid, "import record") then break
+
+        if ¬ p.ensure_progress(before, "import_record") then break
+    }
+
+    expect_tok(mut p, "}", diagnostic.ImportInvalid, "E0357", "expected '}' to close import record")
+    let symbol.SymbolId ∪ none path_sym ← st.path_sym
+
+    if path_sym ⊨ none {
+        p.record_error("E0447", diagnostic.ImportInvalid, p.current_span(), "import record requires source path")
+        return null
+    }
+
+    let ImportTailResult tail ← finalize_import_record_bindings(mut p, st, path_sym, start)
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant ImportDecl { path ← path_sym, is_public ← st.is_public, kind ← tail.kind, bindings ← tail.bindings }
+    let ids.DeclId decl_id ← insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+    ctx.record_import(decl_id, tail.clause, null, tail.inferred, tail.wildcard)
+    return decl_id
+}
+
+fn parse_import_target_opt(mut parser.Parser p, DeclContext ctx) → ast.Ident ∪ none {
+    let token.Token cur ← p.peek()
+
+    if tok_ident_sym(cur) ⊨ none then return null
+
+    if check_kw(p, ctx, "from", "ex") then return null
+
+    if tok_string_sym(p.peek_at(1)) ⊨ none then return null
+
+    let ast.Ident ∪ none word ← parse_ident_node(mut p, diagnostic.ImportInvalid, "import target")
+
+    if word ⊨ none then return null
+
+    let string spelled ← p.interner.resolve(word.name) ⁇ ""
+
+    if ¬ is_valid_import_target(spelled) {
+        p.record_error("E0445", diagnostic.ImportInvalid, word.span, "unknown import target '§'"(spelled))
+    }
+
+    return word
+}
+
+fn at_import_bare_name_stop(parser.Parser p, DeclContext ctx) → bool {
+    let token.Token cur ← p.peek()
+
+    if p.is_at_end() or tok_is_kind(cur, "@") or tok_is_kind(cur, "}") then return true
+
+    if raw_newline_between(p, 0, 0) then return false
+
+    if check_decl_keyword(p, ctx) then return true
+
+    if check_kw(p, ctx, "main", "incipit") or check_kw(p, ctx, "test", "proba") or check_kw(p, ctx, "describe", "probandum") then return true
+
+    return false
+}
+
+fn parse_import_let_tail(mut parser.Parser p, DeclContext ctx) → ImportTailResult {
+    if tok_is_kind(p.peek(), "{") {
+        let list<ast.ImportBinding> members ← parse_braced_selective_members(mut p, ctx)
+        return ImportTailResult { kind ← ast.ImportSelective, clause ← ClauseBind, bindings ← members, inferred ← false, wildcard ← false }
+    }
+
+    mut list<ast.ImportBinding> bindings ← []
+    let ast.Ident ∪ none bound ← parse_name_or_underscore(mut p)
+
+    if bound ⊭ none {
+        if tok_is_kind(p.peek(), ",") {
+            p.record_error("E1866", diagnostic.ImportInvalid, p.current_span(), "selective imports require braces: 'let { a, b }'")
+        }
+
+        bindings.append(ast.ImportBinding { name ← bound, alias ← null, span ← bound.span })
+    }
+
+    return ImportTailResult { kind ← ast.ImportAlias, clause ← ClauseBind, bindings ← bindings, inferred ← false, wildcard ← false }
+}
+
+fn parse_import_wildcard_tail(mut parser.Parser p, DeclContext ctx, span_mod.Span star_sp) → ImportTailResult {
+    if ¬ eat_kw(mut p, ctx, "as", "ut") {
+        p.record_error("E0357", diagnostic.ImportInvalid, p.current_span(), "expected '§' after '*'"(expected_kw(ctx, "as", "ut")))
+    }
+
+    mut list<ast.ImportBinding> bindings ← []
+    let ast.Ident ∪ none alias ← parse_ident_node(mut p, diagnostic.ImportInvalid, "wildcard import alias")
+
+    if alias ⊭ none {
+        bindings.append(ast.ImportBinding { name ← synthetic_ident(mut p, "*", star_sp), alias ← alias, span ← span_mod.span_merge(star_sp, alias.span) })
+    }
+
+    return ImportTailResult { kind ← ast.ImportAlias, clause ← ClauseWildcard, bindings ← bindings, inferred ← false, wildcard ← true }
+}
+
+fn parse_import_bare_tail(mut parser.Parser p, DeclContext ctx) → ImportTailResult {
+    mut list<ast.ImportBinding> bindings ← []
+    let ast.Ident ∪ none bound ← parse_ident_node(mut p, diagnostic.ImportInvalid, "import binding name")
+
+    if bound ⊨ none {
+        return ImportTailResult { kind ← ast.ImportBare, clause ← ClauseBare, bindings ← bindings, inferred ← false, wildcard ← false }
+    }
+
+    let ast.Ident ∪ none alias ← when eat_kw(mut p, ctx, "as", "ut") then parse_ident_node(mut p, diagnostic.ImportInvalid, "import alias name") else null
+    let span_mod.Span b_sp ← when alias ⊭ none then span_mod.span_merge(bound.span, alias.span) else bound.span
+    bindings.append(ast.ImportBinding { name ← bound, alias ← alias, span ← b_sp })
+    let ast.ImportKind kind ← when alias ⊭ none then ast.ImportAlias else ast.ImportBare
+    return ImportTailResult { kind ← kind, clause ← ClauseBare, bindings ← bindings, inferred ← false, wildcard ← false }
+}
+
+fn parse_import_sugar_tail(mut parser.Parser p, DeclContext ctx, bool targeted, symbol.SymbolId path_sym, span_mod.Span path_span) → ImportTailResult {
+    if eat_kw(mut p, ctx, "let", "sit") then return parse_import_let_tail(mut p, ctx)
+
+    if ¬ p.raw_newline_before_next_word() and tok_is_kind(p.peek(), "{") {
+        p.record_error("E1866", diagnostic.ImportInvalid, p.current_span(), "selective imports require braces with 'let { ... }'")
+        return ImportTailResult { kind ← ast.ImportSelective, clause ← ClauseOmitted, bindings ← parse_braced_selective_members(mut p, ctx), inferred ← false, wildcard ← false }
+    }
+
+    if eat_tok(mut p, "*") {
+        let span_mod.Span star_sp ← p.previous_span()
+        return parse_import_wildcard_tail(mut p, ctx, star_sp)
+    }
+
+    if eat_kw(mut p, ctx, "const", "fixum") {
+        return ImportTailResult { kind ← ast.ImportSelective, clause ← ClauseConst, bindings ← parse_legacy_selective_members(mut p, ctx), inferred ← false, wildcard ← false }
+    }
+
+    if tok_ident_sym(p.peek()) ⊭ none and ¬ at_import_bare_name_stop(p, ctx) {
+        return parse_import_bare_tail(mut p, ctx)
+    }
+
+    if targeted {
+        p.record_error("E0444", diagnostic.ImportInvalid, p.current_span(), "target-native import requires an explicit binding name")
+        return ImportTailResult { kind ← ast.ImportBare, clause ← ClauseOmitted, bindings ← [], inferred ← false, wildcard ← false }
+    }
+
+    mut list<ast.ImportBinding> bindings ← []
+    let ast.Ident ∪ none inf_name ← infer_import_ident(mut p, path_sym, path_span)
+
+    if inf_name ⊭ none {
+        bindings.append(ast.ImportBinding { name ← inf_name, alias ← null, span ← inf_name.span })
+    }
+
+    return ImportTailResult { kind ← ast.ImportBare, clause ← ClauseOmitted, bindings ← bindings, inferred ← true, wildcard ← false }
+}
+
+fn parse_import_decl(mut parser.Parser p, mut DeclContext ctx, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none target ← parse_import_target_opt(mut p, ctx)
+
+    if target ⊨ none and tok_is_kind(p.peek(), "{") {
+        return parse_import_record_body(mut p, mut ctx, anns, leading, start, parent)
+    }
+
+    if target ⊨ none and ¬ eat_kw(mut p, ctx, "from", "ex") {
+        p.record_error("E0357", diagnostic.ImportInvalid, p.current_span(), "expected '§' after import keyword"(expected_kw(ctx, "from", "ex")))
+    }
+
+    let token.Token path_tok ← p.peek()
+    let symbol.SymbolId ∪ none path_sym ← tok_string_sym(path_tok)
+    let span_mod.Span path_span ← span_of_tok(path_tok)
+
+    if path_sym ⊨ none {
+        p.record_error("E0447", diagnostic.ImportInvalid, path_span, "expected string literal import source")
+        return null
+    }
+
+    p.advance()
+    let string path_text ← p.interner.resolve(path_sym) ⁇ ""
+
+    if path_text.length() ≡ 0 {
+        p.record_error("E0442", diagnostic.ImportInvalid, path_span, "import path cannot be empty")
+    }
+
+    if check_kw(p, ctx, "private", "privata") {
+        p.record_error("E0443", diagnostic.ImportInvalid, p.current_span(), "'private' import modifier was removed; privacy is default")
+        p.advance()
+    }
+
+    let bool is_public ← eat_kw(mut p, ctx, "public", "publica")
+    let ImportTailResult tail ← parse_import_sugar_tail(mut p, ctx, target ⊭ none, path_sym, path_span)
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant ImportDecl { path ← path_sym, is_public ← is_public, kind ← tail.kind, bindings ← tail.bindings }
+    let ids.DeclId decl_id ← insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+    ctx.record_import(decl_id, tail.clause, target, tail.inferred, tail.wildcard)
+    return decl_id
+}
+
+# =========================================================================
+# Variable, size, ref, and destructuring binding declarations
+# =========================================================================
+fn parse_one_array_binding_elem(mut parser.Parser p, DeclContext ctx) → ast.BindingPattern ∪ none {
+    if tok_is_kind(p.peek(), "?") {
+        let span_mod.Span q_sp ← span_of_tok(p.advance())
+        return variant BindNameHole { span ← q_sp }
+    }
+
+    if tok_is_kind(p.peek(), "_") {
+        p.record_error("E0259", diagnostic.DeclarationInvalid, p.current_span(), "use '?' instead of '_' in a binding name slot")
+        p.advance()
+        return null
+    }
+
+    if tok_is_kind(p.peek(), "[") then return parse_array_binding_pattern(mut p, ctx)
+
+    let ast.Ident ∪ none id ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "binding name")
+
+    if id ⊨ none then return null
+
+    return variant BindIdent { name ← id }
+}
+
+fn check_binding_sep(mut parser.Parser p, string closer, string label) → bool {
+    if eat_tok(mut p, ",") then return ¬ tok_is_kind(p.peek(), closer)
+
+    if tok_is_kind(p.peek(), closer) then return false
+
+    p.record_error("E0357", diagnostic.DeclarationInvalid, p.current_span(), "expected ',' or '§' in §"(closer, label))
+    return false
+}
+
+fn parse_array_binding_pattern(mut parser.Parser p, DeclContext ctx) → ast.BindingPattern ∪ none {
+    let span_mod.Span start ← p.current_span()
+    p.advance()
+    mut list<ast.BindingPattern> elements ← []
+    mut ast.Ident ∪ none rest ← null
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "]") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if eat_kw(mut p, ctx, "rest", "ceteri") {
+            rest ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "rest binding name")
+            break
+        }
+
+        let ast.BindingPattern ∪ none elem ← parse_one_array_binding_elem(mut p, ctx)
+
+        if elem ⊭ none {
+            elements.append(elem)
+        }
+
+        if ¬ check_binding_sep(mut p, "]", "array binding pattern") then break
+
+        if ¬ p.ensure_progress(before, "array_binding") then break
+    }
+
+    expect_tok(mut p, "]", diagnostic.UnterminatedGroup, "E0357", "expected ']' to close array binding pattern")
+    return variant BindArray { elements ← elements, rest ← rest, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_object_binding_pattern(mut parser.Parser p, DeclContext ctx) → ast.BindingPattern ∪ none {
+    let span_mod.Span start ← p.current_span()
+    p.advance()
+    mut list<ast.ExtractField> fields ← []
+    mut ast.Ident ∪ none rest ← null
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if eat_kw(mut p, ctx, "rest", "ceteri") {
+            rest ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "rest binding name")
+            break
+        }
+
+        let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "field binding name")
+
+        if name ⊨ none then break
+
+        mut ast.Ident ∪ none alias ← null
+
+        if eat_kw(mut p, ctx, "as", "ut") {
+            alias ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "field binding alias")
+        }
+
+        fields.append(ast.ExtractField { name ← name, alias ← alias })
+
+        if eat_tok(mut p, ",") {
+            if tok_is_kind(p.peek(), "}") then break
+        }
+        elif ¬ tok_is_kind(p.peek(), "}") {
+            p.record_error("E0357", diagnostic.DeclarationInvalid, p.current_span(), "expected ',' or '}' in object binding pattern")
+            break
+        }
+
+        if ¬ p.ensure_progress(before, "object_binding") then break
+    }
+
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0357", "expected '}' to close object binding pattern")
+    return variant BindObject { fields ← fields, rest ← rest, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_binding_pattern(mut parser.Parser p, DeclContext ctx) → ast.BindingPattern ∪ none {
+    if tok_is_kind(p.peek(), "[") then return parse_array_binding_pattern(mut p, ctx)
+
+    if tok_is_kind(p.peek(), "{") then return parse_object_binding_pattern(mut p, ctx)
+
+    if tok_is_kind(p.peek(), "?") {
+        let span_mod.Span q_sp ← span_of_tok(p.advance())
+        return variant BindNameHole { span ← q_sp }
+    }
+
+    if tok_is_kind(p.peek(), "_") {
+        p.record_error("E0259", diagnostic.DeclarationInvalid, p.current_span(), "use '?' instead of '_' in a binding name slot")
+        p.advance()
+        return null
+    }
+
+    let ast.Ident ∪ none ident ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "binding name")
+
+    if ident ⊨ none then return null
+
+    return variant BindIdent { name ← ident }
+}
+
+fn binding_is_ident(ast.BindingPattern pat) → bool {
+    match pat {
+        case BindIdent let ? then return true
+        default then return false
+    }
+}
+
+fn binding_is_name_hole(ast.BindingPattern pat) → bool {
+    match pat {
+        case BindNameHole let ? then return true
+        default then return false
+    }
+}
+
+fn parse_size_is_static(mut parser.Parser p, bool allow_static, span_mod.Span size_sp) → bool {
+    if eat_tok(mut p, "=") {
+        if ¬ allow_static {
+            p.record_error("E0315", diagnostic.DeclarationInvalid, size_sp, "static '=' size initializer requires 'const size'")
+        }
+
+        return true
+    }
+
+    if eat_tok(mut p, "←") or (allow_static and eat_tok(mut p, "↢")) {
+        if allow_static {
+            p.record_error("E0310", diagnostic.DeclarationInvalid, size_sp, "runtime 'const size' is retired; use 'let size'")
+        }
+
+        return false
+    }
+
+    let string err_code ← when allow_static then "E0314" else "E0317"
+    p.record_error(err_code, diagnostic.DeclarationInvalid, p.current_span(), "size binding requires an initializer")
+    return false
+}
+
+fn parse_size_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ast.AstMutability mutability, bool allow_static, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span size_sp ← span_of_tok(p.advance())
+
+    if mutability ≡ ast.Mutable {
+        p.record_error("E0313", diagnostic.DeclarationInvalid, size_sp, "size bindings are write-once; use 'let size' or 'const size'")
+        return null
+    }
+
+    mut ast.Ident ∪ none name ← null
+
+    if tok_is_kind(p.peek(), "?") and ¬ allow_static {
+        let span_mod.Span q_sp ← span_of_tok(p.advance())
+        name ← synthetic_ident(mut p, "?", q_sp)
+    }
+    else {
+        name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "size binding name")
+    }
+
+    if name ⊨ none then return null
+
+    let bool is_static ← parse_size_is_static(mut p, allow_static, size_sp)
+    let ids.ExprId ∪ none init ← hooks.parse_expr(mut p, mut ctx, parent)
+
+    if init ⊨ none {
+        p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected initializer expression for size binding")
+        return null
+    }
+
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant SizeDecl { name ← name, init ← init, is_static ← is_static }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+fn type_is_infer(parser.Parser p, ids.TypeSyntaxId ∪ none ty_id) → bool {
+    if ty_id ⊨ none then return true
+
+    let ast.TypeSyntaxNode ∪ none node ← (p.ast.type_syntax(ty_id) ⊥ null)
+
+    if node ⊨ none then return true
+
+    match node.kind {
+        case InferType then return true
+        default then return false
+    }
+}
+
+fn check_var_type_slot(mut parser.Parser p, ids.TypeSyntaxId ty, string kw_word, span_mod.Span first_sp) → bool ⇥ storage.StorageError {
+    let ast.TypeSyntaxNode first_node ← p.ast.type_syntax(ty)
+
+    match first_node.kind {
+        case NamedType let ident, args {
+            if args.length() ≢ 0 then return true
+
+            if tok_is_kind(p.peek(), ":") {
+                p.record_error("E1852", diagnostic.DeclarationInvalid, p.current_span(), "use type-before-name instead of 'name: Type'")
+                return false
+            }
+
+            if tok_is_init_op(p.peek()) {
+                let string missing_name ← p.interner.resolve(ident.name) ⁇ ""
+                p.record_error("E0288", diagnostic.DeclarationInvalid, first_sp, "'§' requires a type slot before '§'"(kw_word, missing_name))
+                return false
+            }
+
+            return true
+        }
+        default then return true
+    }
+}
+
+fn check_eq_var_init(mut parser.Parser p, ast.AstMutability mutability, ast.BindingPattern binding) → void {
+    if mutability ≡ ast.Mutable {
+        p.record_error("E0325", diagnostic.DeclarationInvalid, p.previous_span(), "mutable binding cannot use compile-time '=' initializer")
+        return
+    }
+
+    if ¬ binding_is_ident(binding) {
+        p.record_error("E0290", diagnostic.DeclarationInvalid, p.previous_span(), "compile-time '=' initializer requires a simple name")
+    }
+}
+
+fn check_conv_var_init(mut parser.Parser p, ids.TypeSyntaxId ∪ none ty, ast.BindingPattern binding) → void {
+    if binding_is_ident(binding) and ¬ type_is_infer(p, ty) then return
+
+    p.record_error("E0268", diagnostic.Unexpected, p.previous_span(), "conversion-directed assignment requires a concrete destination type")
+}
+
+fn check_await_var_init(mut parser.Parser p, ast.BindingPattern binding) → void {
+    if binding_is_ident(binding) or binding_is_name_hole(binding) then return
+
+    p.record_error("E0357", diagnostic.DeclarationInvalid, p.previous_span(), "await binding requires a single name")
+}
+
+fn parse_var_initializer(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ast.AstMutability mutability, ids.TypeSyntaxId ∪ none ty, ast.BindingPattern binding, ids.NodeId ∪ none parent) → VarInitResult ⇥ storage.StorageError {
+    if eat_tok(mut p, "←") {
+        let ast.AwaitBindingForm ∪ none form ← when eat_kw(mut p, ctx, "await", "exspecta") then ast.AwaitArrow else null
+        return VarInitResult { compile_time ← false, await_form ← form, init ← hooks.parse_expr(mut p, mut ctx, parent) }
+    }
+
+    if eat_tok(mut p, "=") {
+        check_eq_var_init(mut p, mutability, binding)
+        return VarInitResult { compile_time ← true, await_form ← null, init ← hooks.parse_expr(mut p, mut ctx, parent) }
+    }
+
+    if eat_tok(mut p, "↤") or eat_tok(mut p, "↞") {
+        check_conv_var_init(mut p, ty, binding)
+        return VarInitResult { compile_time ← false, await_form ← null, init ← hooks.parse_expr(mut p, mut ctx, parent) }
+    }
+
+    if eat_tok(mut p, "↢") {
+        check_await_var_init(mut p, binding)
+        return VarInitResult { compile_time ← false, await_form ← ast.AwaitAssign, init ← hooks.parse_expr(mut p, mut ctx, parent) }
+    }
+
+    return VarInitResult { compile_time ← false, await_form ← null, init ← null }
+}
+
+fn parse_var_decl_rest(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ast.AstMutability mutability, string kw_word, bool allow_compile_time, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    mut ids.TypeSyntaxId ∪ none ty ← null
+
+    if ¬ tok_is_kind(p.peek(), "[") and ¬ tok_is_kind(p.peek(), "{") {
+        let span_mod.Span first_sp ← p.current_span()
+        ty ← hooks.parse_type(mut p, mut ctx, null)
+
+        if ty ⊨ none {
+            p.record_error("E0288", diagnostic.DeclarationInvalid, first_sp, "binding requires a type slot (use '_' to infer)")
+            return null
+        }
+
+        if ¬ check_var_type_slot(mut p, ty, kw_word, first_sp) then return null
+    }
+
+    let ast.BindingPattern ∪ none binding ← parse_binding_pattern(mut p, ctx)
+
+    if binding ⊨ none then return null
+
+    if (mutability ≡ ast.Mutable or allow_compile_time) and binding_is_name_hole(binding) {
+        p.record_error("E0302", diagnostic.DeclarationInvalid, p.previous_span(), "'?' name hole is not allowed on '§'"(kw_word))
+    }
+
+    let VarInitResult init_res ← parse_var_initializer(mut p, mut ctx, hooks, mutability, ty, binding, parent)
+
+    if allow_compile_time and mutability ≡ ast.Immutable and ¬ init_res.compile_time {
+        p.record_error("E0310", diagnostic.DeclarationInvalid, start, "runtime 'const' is retired; use 'let'")
+    }
+
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant VarDecl { mutability ← mutability, await_form ← init_res.await_form, ty ← ty, binding ← binding, init ← init_res.init, compile_time ← init_res.compile_time }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+fn parse_let_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let string kw_word ← current_word_text(p)
+    p.advance()
+
+    if check_kw(p, ctx, "mut", "varia") {
+        p.record_error("E1858", diagnostic.DeclarationInvalid, p.current_span(), "cannot combine 'let' and 'mut'")
+        p.advance()
+        return parse_var_decl_rest(mut p, mut ctx, hooks, ast.Mutable, kw_word, false, anns, leading, start, parent)
+    }
+
+    if check_kw(p, ctx, "size", "magnitudo") and (tok_ident_sym(p.peek_at(1)) ⊭ none or tok_is_kind(p.peek_at(1), "?")) {
+        return parse_size_decl(mut p, mut ctx, hooks, ast.Immutable, false, anns, leading, start, parent)
+    }
+
+    return parse_var_decl_rest(mut p, mut ctx, hooks, ast.Immutable, kw_word, false, anns, leading, start, parent)
+}
+
+fn parse_var_or_const_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ast.AstMutability mutability, bool allow_compile_time, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let string kw_word ← current_word_text(p)
+    p.advance()
+
+    if check_kw(p, ctx, "size", "magnitudo") {
+        return parse_size_decl(mut p, mut ctx, hooks, mutability, allow_compile_time, anns, leading, start, parent)
+    }
+
+    return parse_var_decl_rest(mut p, mut ctx, hooks, mutability, kw_word, allow_compile_time, anns, leading, start, parent)
+}
+
+fn parse_ref_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    if check_kw_at(p, ctx, 1, "size", "magnitudo") {
+        p.record_error("E0318", diagnostic.DeclarationInvalid, start, "size witnesses require 'let size', not 'ref size'")
+        p.advance()
+        return null
+    }
+
+    let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx, null)
+
+    if ty ⊨ none then return null
+
+    let ast.BindingPattern ∪ none binding ← parse_binding_pattern(mut p, ctx)
+
+    if binding ⊨ none then return null
+
+    if ¬ binding_is_ident(binding) {
+        p.record_error("E0307", diagnostic.DeclarationInvalid, start, "'ref' binding requires a single identifier")
+    }
+
+    if ¬ eat_tok(mut p, "←") {
+        p.record_error("E0306", diagnostic.DeclarationInvalid, p.current_span(), "'ref' binding requires '←' initializer")
+    }
+
+    let ids.ExprId ∪ none init ← hooks.parse_expr(mut p, mut ctx, parent)
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant VarDecl { mutability ← ast.Mutable, await_form ← null, ty ← ty, binding ← binding, init ← init, compile_time ← false }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+# =========================================================================
+# Type declarations: class, interface, type alias, schema, space, enum, union
+# =========================================================================
+fn parse_field_modifier(mut parser.Parser p, DeclContext ctx, bool class_member) → FieldModResult {
+    if eat_kw(mut p, ctx, "let", "sit") then return FieldModResult { modifier ← ast.FieldLet, retired ← false }
+
+    if eat_kw(mut p, ctx, "mut", "varia") then return FieldModResult { modifier ← ast.FieldMut, retired ← false }
+
+    if eat_kw(mut p, ctx, "const", "fixum") then return FieldModResult { modifier ← ast.FieldConst, retired ← false }
+
+    if check_kw(p, ctx, "static", "generis") {
+        p.record_error("E0320", diagnostic.DeclarationInvalid, p.current_span(), "'static' class member modifier is retired; use 'const'")
+        p.advance()
+        return FieldModResult { modifier ← ast.FieldConst, retired ← true }
+    }
+
+    if class_member and check_kw(p, ctx, "ref", "de") {
+        p.record_error("E0305", diagnostic.DeclarationInvalid, p.current_span(), "'ref' is not allowed as a class field modifier")
+        p.advance()
+        return FieldModResult { modifier ← ast.FieldLet, retired ← true }
+    }
+
+    return FieldModResult { modifier ← null, retired ← false }
+}
+
+fn check_repeated_field_mod(mut parser.Parser p, DeclContext ctx, ast.FieldModifier ∪ none modifier) → void {
+    if modifier ⊨ none then return
+
+    if check_kw(p, ctx, "let", "sit") or check_kw(p, ctx, "mut", "varia") or check_kw(p, ctx, "const", "fixum") {
+        p.record_error("E0296", diagnostic.DeclarationInvalid, p.current_span(), "repeated field modifier")
+    }
+}
+
+fn field_mod_is_const(ast.FieldModifier ∪ none modifier) → bool {
+    if modifier ⊨ none then return false
+
+    return modifier ≡ ast.FieldConst
+}
+
+fn parse_field_init(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, bool is_const, ast.Ident name, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    if eat_tok(mut p, "=") then return hooks.parse_expr(mut p, mut ctx, parent)
+
+    if eat_tok(mut p, "←") {
+        let string err_code ← when is_const then "E0291" else "E1868"
+        p.record_error(err_code, diagnostic.DeclarationInvalid, p.previous_span(), "field defaults and const members use '=', not '←'")
+        return hooks.parse_expr(mut p, mut ctx, parent)
+    }
+
+    if is_const {
+        p.record_error("E0292", diagnostic.DeclarationInvalid, name.span, "'const' class member requires an '=' initializer")
+    }
+
+    return null
+}
+
+fn parse_field_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, bool class_member, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let FieldModResult mod_res ← parse_field_modifier(mut p, ctx, class_member)
+    check_repeated_field_mod(mut p, ctx, mod_res.modifier)
+    let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx, null)
+
+    if ty ⊨ none {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected field type")
+        return null
+    }
+
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "field name")
+
+    if name ⊨ none then return null
+
+    let bool is_optional ← eat_kw(mut p, ctx, "optional", "sponte")
+    let bool is_const ← field_mod_is_const(mod_res.modifier) and ¬ mod_res.retired
+    let ids.ExprId ∪ none init ← parse_field_init(mut p, mut ctx, hooks, is_const, name, parent)
+
+    if class_member and mod_res.modifier ⊨ none {
+        p.record_error("E0295", diagnostic.DeclarationInvalid, start, "class field requires 'let', 'mut', or 'const'")
+    }
+
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant FieldDecl { modifier ← mod_res.modifier, is_optional ← is_optional, ty ← ty, name ← name, init ← init }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+fn parse_class_member(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ids.NodeId ∪ none parent) → ast.ClassMember ∪ none ⇥ storage.StorageError {
+    let list<trivia.Trivia> leading ← p.parse_leading_trivia()
+    let span_mod.Span start ← p.current_span()
+    let unsigned meta_start ↤ ctx.annotation_meta.length()
+    let list<ast.Annotation> anns ← parse_annotations(mut p, mut ctx, hooks)
+    let bool nondum ← ann_list_has_family(ctx, meta_start, "nondum")
+    mut ids.DeclId ∪ none decl_id ← null
+
+    if check_kw(p, ctx, "fn", "functio") {
+        ctx.nondum_function_pending ← nondum
+        decl_id ← parse_func_decl(mut p, mut ctx, hooks, false, anns, leading, start, parent)
+    }
+    elif at_kernel_head(p, ctx) {
+        ctx.nondum_function_pending ← nondum
+        decl_id ← parse_func_decl(mut p, mut ctx, hooks, true, anns, leading, start, parent)
+    }
+    elif check_kw(p, ctx, "const", "fixum") and check_kw_at(p, ctx, 1, "size", "magnitudo") {
+        p.advance()
+        decl_id ← parse_size_decl(mut p, mut ctx, hooks, ast.Immutable, true, anns, leading, start, parent)
+    }
+    else {
+        decl_id ← parse_field_decl(mut p, mut ctx, hooks, true, anns, leading, start, parent)
+    }
+
+    if decl_id ⊨ none then return null
+
+    let ast.DeclNode dnode ← p.ast.decl(decl_id)
+    return ast.ClassMember { leading_trivia ← leading, annotations ← anns, decl ← decl_id, span ← dnode.span, trailing_comment ← dnode.trailing_comment }
+}
+
+fn parse_class_implements(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) → list<ast.ContractRef> ⇥ storage.StorageError {
+    mut list<ast.ContractRef> out ← []
+
+    if ¬ eat_kw(mut p, ctx, "implements", "implet") then return out
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "{") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if tok_is_kind(p.peek(), "_") {
+            p.record_error("E0160", diagnostic.Expected, p.current_span(), "'implements' requires a named contract, not '_'")
+            p.advance()
+            break
+        }
+
+        let ast.ContractRef ∪ none cref ← parse_contract_ref(mut p, mut ctx, hooks)
+
+        if cref ⊭ none {
+            out.append(cref)
+        }
+
+        if eat_tok(mut p, "∩") or eat_tok(mut p, ",") then continue
+
+        if ¬ tok_is_kind(p.peek(), "{") {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected ',' or '∩' or '{' in implements clause")
+            break
+        }
+
+        if ¬ p.ensure_progress(before, "class_implements") then break
+    }
+
+    return out
+}
+
+fn parse_class_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.ClassNameAbsent, "class name")
+
+    if name ⊨ none then return null
+
+    let list<ast.TypeParam> type_params ← parse_generic_params(mut p, mut ctx, hooks)
+
+    if p.check_word("sub") {
+        p.record_error("E0274", diagnostic.Unexpected, p.current_span(), "class inheritance ('sub') was removed; use 'implements'")
+        p.advance()
+        p.advance()
+    }
+
+    let list<ast.ContractRef> impls ← parse_class_implements(mut p, mut ctx, hooks)
+
+    if ¬ tok_is_kind(p.peek(), "{") {
+        p.record_error("E0329", diagnostic.ClassBodyAbsent, p.current_span(), "expected '{' to begin class body")
+        return null
+    }
+
+    p.advance()
+    let trivia.CommentLine ∪ none opener_comment ← p.parse_inline_comment()
+    mut list<ast.ClassMember> members ← []
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.ClassMember ∪ none m ← parse_class_member(mut p, mut ctx, hooks, parent)
+
+        if m ⊭ none {
+            members.append(m)
+        }
+        else {
+            p.synchronize(true)
+        }
+
+        if ¬ p.ensure_progress(before, "class_body") then break
+    }
+
+    let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0357", "expected '}' to close class body")
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant ClassDecl { name ← name, type_params ← type_params, implements ← impls, members ← members, end_trivia ← end_trivia, opener_comment ← opener_comment }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+fn parse_interface_assoc_size(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<trivia.Trivia> m_lead, list<ast.Annotation> m_anns, span_mod.Span m_start) → ast.InterfaceSize ∪ none ⇥ storage.StorageError {
+    p.advance()
+    p.advance()
+    let ast.Ident ∪ none sname ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "associated size name")
+
+    if sname ⊨ none then return null
+
+    if tok_is_kind(p.peek(), "=") or tok_is_kind(p.peek(), "←") {
+        p.record_error("E0299", diagnostic.DeclarationInvalid, p.current_span(), "interface associated size cannot have an initializer")
+        p.advance()
+        hooks.parse_expr(mut p, mut ctx, null)
+    }
+
+    return ast.InterfaceSize { leading_trivia ← m_lead, annotations ← m_anns, name ← sname, span ← span_mod.span_merge(m_start, p.previous_span()) }
+}
+
+fn parse_interface_method(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<trivia.Trivia> m_lead, list<ast.Annotation> m_anns, span_mod.Span m_start) → ast.InterfaceMethod ∪ none ⇥ storage.StorageError {
+    let ast.Ident ∪ none mname ← parse_ident_node(mut p, diagnostic.FunctionNameAbsent, "interface method name")
+
+    if mname ⊨ none then return null
+
+    expect_tok(mut p, "(", diagnostic.Expected, "E0357", "expected '(' in interface method")
+    let list<ast.Param> params ← parse_param_list(mut p, mut ctx, hooks)
+    expect_tok(mut p, ")", diagnostic.UnterminatedGroup, "E0357", "expected ')' in interface method")
+    let FuncModsResult mod_pair ← parse_func_modifiers(mut p, ctx, "E1964")
+    let ast.CallablePosture posture ← parse_callable_posture(mut p, ctx)
+    let ids.TypeSyntaxId ∪ none ret ← when eat_tok(mut p, "→") then hooks.parse_type(mut p, mut ctx, null) else null
+    let ids.TypeSyntaxId ∪ none err ← when eat_tok(mut p, "⇥") then hooks.parse_type(mut p, mut ctx, null) else null
+    return ast.InterfaceMethod { leading_trivia ← m_lead, annotations ← m_anns, name ← mname, params ← params, modifiers ← mod_pair.mods, posture ← posture, ret ← ret, err ← err, span ← span_mod.span_merge(m_start, p.previous_span()) }
+}
+
+fn parse_one_interface_member(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, mut InterfaceBodyState st) → bool ⇥ storage.StorageError {
+    let list<trivia.Trivia> m_lead ← p.parse_leading_trivia()
+    let span_mod.Span m_start ← p.current_span()
+    let list<ast.Annotation> m_anns ← parse_annotations(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "const", "fixum") and check_kw_at(p, ctx, 1, "size", "magnitudo") {
+        let ast.InterfaceSize ∪ none sz ← parse_interface_assoc_size(mut p, mut ctx, hooks, m_lead, m_anns, m_start)
+
+        if sz ⊭ none {
+            st.sizes.append(sz)
+        }
+
+        return true
+    }
+
+    if eat_kw(mut p, ctx, "fn", "functio") {
+        let ast.InterfaceMethod ∪ none m ← parse_interface_method(mut p, mut ctx, hooks, m_lead, m_anns, m_start)
+
+        if m ⊭ none {
+            st.methods.append(m)
+        }
+
+        return true
+    }
+
+    p.record_error("E0357", diagnostic.DeclarationInvalid, p.current_span(), "expected 'fn' or 'const size' in interface body")
+    p.synchronize(true)
+    return true
+}
+
+fn parse_interface_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "interface name")
+
+    if name ⊨ none then return null
+
+    let list<ast.TypeParam> type_params ← parse_generic_params(mut p, mut ctx, hooks)
+
+    if expect_tok(mut p, "{", diagnostic.DeclarationInvalid, "E0171", "expected '{' to begin interface body") ⊨ none {
+        return null
+    }
+
+    mut InterfaceBodyState st ← InterfaceBodyState {}
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        parse_one_interface_member(mut p, mut ctx, hooks, mut st)
+
+        if ¬ p.ensure_progress(before, "interface_body") then break
+    }
+
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0357", "expected '}' to close interface body")
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant InterfaceDecl { name ← name, type_params ← type_params, methods ← st.methods, sizes ← st.sizes }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+fn parse_type_alias_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "type alias name")
+
+    if name ⊨ none then return null
+
+    let list<ast.TypeParam> type_params ← parse_generic_params(mut p, mut ctx, hooks)
+    expect_tok(mut p, "=", diagnostic.Expected, "E0357", "expected '=' in type alias declaration")
+    let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx, null)
+
+    if ty ⊨ none {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected target type in type alias")
+        return null
+    }
+
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant TypeAliasDecl { name ← name, type_params ← type_params, ty ← ty }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+fn parse_one_schema_column(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, mut list<ast.SchemaColumn> columns) → bool ⇥ storage.StorageError {
+    let span_mod.Span c_start ← p.current_span()
+
+    if check_kw(p, ctx, "fn", "functio") {
+        p.record_error("E0312", diagnostic.DeclarationInvalid, p.current_span(), "schemas cannot declare methods")
+        p.synchronize(true)
+        return false
+    }
+
+    if p.check_word("sub") or check_kw(p, ctx, "implements", "implet") {
+        p.record_error("E0311", diagnostic.DeclarationInvalid, p.current_span(), "schemas do not support inheritance")
+        return false
+    }
+
+    if ¬ eat_kw(mut p, ctx, "column", "columna") {
+        p.record_error("E0357", diagnostic.DeclarationInvalid, p.current_span(), "expected '§' in schema body"(expected_kw(ctx, "column", "columna")))
+        p.synchronize(true)
+        return false
+    }
+
+    if check_kw(p, ctx, "column", "columna") {
+        p.record_error("E1671", diagnostic.DeclarationInvalid, p.current_span(), "nested column declarations are not allowed")
+        return false
+    }
+
+    let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx, null)
+    let ast.Ident ∪ none col_name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "schema column name")
+
+    if check_kw(p, ctx, "column", "columna") and ¬ p.raw_newline_before_next_word() {
+        p.record_error("E1671", diagnostic.DeclarationInvalid, p.current_span(), "nested column declaration on same line")
+    }
+
+    let ast.Ident ∪ none source_name ← when eat_tok(mut p, ":") then parse_ident_node(mut p, diagnostic.DeclarationInvalid, "schema source column name") else null
+
+    if ty ⊭ none and col_name ⊭ none {
+        columns.append(ast.SchemaColumn { name ← col_name, source_name ← source_name, ty ← ty, span ← span_mod.span_merge(c_start, p.previous_span()) })
+    }
+
+    return true
+}
+
+fn parse_schema_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "schema name")
+
+    if name ⊨ none then return null
+
+    if p.check_word("sub") or check_kw(p, ctx, "implements", "implet") {
+        p.record_error("E0311", diagnostic.DeclarationInvalid, p.current_span(), "schemas do not support inheritance or implements")
+        return null
+    }
+
+    if expect_tok(mut p, "{", diagnostic.DeclarationInvalid, "E0240", "expected '{' to begin schema body") ⊨ none {
+        return null
+    }
+
+    mut list<ast.SchemaColumn> columns ← []
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if ¬ parse_one_schema_column(mut p, mut ctx, hooks, mut columns) then break
+
+        if ¬ p.ensure_progress(before, "schema_body") then break
+    }
+
+    let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0357", "expected '}' to close schema body")
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant SchemaDecl { name ← name, columns ← columns, end_trivia ← end_trivia }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+fn parse_space_type_slot(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    if check_kw(p, ctx, "size", "magnitudo") {
+        let span_mod.Span sp ← span_of_tok(p.advance())
+        let ast.Ident id ← synthetic_ident(mut p, "size", sp)
+        let ast.TypeSyntaxKind kind ← variant NamedType { name ← id, args ← [] }
+        return p.ast.insert_type_syntax(ast.type_syntax_node_new(kind, sp, null, false, ast.form_level(ast.FORM_LONG), null), null)
+    }
+
+    return hooks.parse_type(mut p, mut ctx, null)
+}
+
+fn parse_space_axis(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, span_mod.Span start, ids.NodeId ∪ none parent) → ast.SpaceAxis ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ids.TypeSyntaxId ∪ none ? ← parse_space_type_slot(mut p, mut ctx, hooks)
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "space axis name")
+
+    if name ⊨ none then return null
+
+    if ¬ eat_tok(mut p, "∈") {
+        p.record_error("E1984", diagnostic.Expected, p.current_span(), "expected '∈' after space axis name")
+        return null
+    }
+
+    let ids.ExprId ∪ none domain ← hooks.parse_expr(mut p, mut ctx, parent)
+
+    if domain ⊨ none {
+        p.record_error("E1985", diagnostic.Expected, p.current_span(), "expected domain expression for space axis")
+        return null
+    }
+
+    return ast.SpaceAxis { name ← name, domain ← domain, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_space_constraint(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ast.SpaceConstraintPolarity polarity, span_mod.Span start, ids.NodeId ∪ none parent) → ast.SpaceConstraint ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ids.ExprId ∪ none pred ← hooks.parse_expr(mut p, mut ctx, parent)
+
+    if pred ⊨ none {
+        p.record_error("E1986", diagnostic.Expected, p.current_span(), "expected predicate expression in space constraint")
+        return null
+    }
+
+    return ast.SpaceConstraint { polarity ← polarity, predicate ← pred, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_space_method(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, span_mod.Span start, ids.NodeId ∪ none parent) → ast.SpaceMethod ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.FunctionNameAbsent, "space method name")
+
+    if name ⊨ none then return null
+
+    expect_tok(mut p, "(", diagnostic.Expected, "E0357", "expected '(' in space method")
+
+    if ¬ tok_is_kind(p.peek(), ")") {
+        let list<ast.Param> bad_params ← parse_param_list(mut p, mut ctx, hooks)
+
+        if bad_params.length() ≻ 0 {
+            p.record_error("E1987", diagnostic.DeclarationInvalid, start, "space methods take no parameters")
+        }
+    }
+
+    expect_tok(mut p, ")", diagnostic.UnterminatedGroup, "E0357", "expected ')' in space method")
+
+    if ¬ eat_tok(mut p, "→") {
+        p.record_error("E1988", diagnostic.DeclarationInvalid, p.current_span(), "space method requires return type '→ T'")
+        return null
+    }
+
+    let ids.TypeSyntaxId ∪ none ret ← parse_space_type_slot(mut p, mut ctx, hooks)
+
+    if ¬ tok_is_kind(p.peek(), "∴") {
+        p.record_error("E1989", diagnostic.DeclarationInvalid, p.current_span(), "space method requires '∴ expr' body")
+        return null
+    }
+
+    let ast.BlockStmt ∪ none body ← parse_callable_body(mut p, mut ctx, hooks, false, parent)
+
+    if body ⊨ none then return null
+
+    return ast.SpaceMethod { name ← name, ret ← ret, body ← body, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_one_space_member(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ids.NodeId ∪ none parent, mut SpaceBodyState st) → void ⇥ storage.StorageError {
+    let list<trivia.Trivia> ? ← p.parse_leading_trivia()
+    let span_mod.Span m_start ← p.current_span()
+    let list<ast.Annotation> ? ← parse_annotations(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "axis", "axis") {
+        let ast.SpaceAxis ∪ none ax ← parse_space_axis(mut p, mut ctx, hooks, m_start, parent)
+
+        if ax ⊭ none {
+            st.axes.append(ax)
+        }
+
+        return
+    }
+
+    if check_kw(p, ctx, "with", "cum") {
+        let ast.SpaceConstraint ∪ none c ← parse_space_constraint(mut p, mut ctx, hooks, ast.SpaceWith, m_start, parent)
+
+        if c ⊭ none {
+            st.constraints.append(c)
+        }
+
+        return
+    }
+
+    if check_kw(p, ctx, "without", "sine") {
+        let ast.SpaceConstraint ∪ none c ← parse_space_constraint(mut p, mut ctx, hooks, ast.SpaceWithout, m_start, parent)
+
+        if c ⊭ none {
+            st.constraints.append(c)
+        }
+
+        return
+    }
+
+    if check_kw(p, ctx, "fn", "functio") {
+        let ast.SpaceMethod ∪ none m ← parse_space_method(mut p, mut ctx, hooks, m_start, parent)
+
+        if m ⊭ none {
+            st.methods.append(m)
+        }
+
+        return
+    }
+
+    p.record_error("E1983", diagnostic.DeclarationInvalid, p.current_span(), "unexpected member in space declaration")
+    p.synchronize(true)
+}
+
+fn parse_space_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "space name")
+
+    if name ⊨ none then return null
+
+    let list<ast.TypeParam> type_params ← parse_generic_params(mut p, mut ctx, hooks)
+
+    if eat_tok(mut p, "=") {
+        let ids.ExprId ∪ none derived ← hooks.parse_expr(mut p, mut ctx, parent)
+        let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+        let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+        let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← [], constraints ← [], methods ← [], end_trivia ← [] }
+        let ids.DeclId decl_id ← insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+
+        if derived ⊭ none {
+            ctx.record_space_derived(decl_id, derived)
+        }
+
+        return decl_id
+    }
+
+    if expect_tok(mut p, "{", diagnostic.Expected, "E1981", "expected '{' or '=' in space declaration") ⊨ none {
+        return null
+    }
+
+    mut SpaceBodyState st ← SpaceBodyState {}
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        parse_one_space_member(mut p, mut ctx, hooks, parent, mut st)
+
+        if ¬ p.ensure_progress(before, "space_body") then break
+    }
+
+    let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0357", "expected '}' to close space body")
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← st.axes, constraints ← st.constraints, methods ← st.methods, end_trivia ← end_trivia }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+fn parse_enum_member_value(mut parser.Parser p, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let token.Token tok ← p.peek()
+    let span_mod.Span val_sp ← span_of_tok(tok)
+
+    match tok.kind {
+        case token.TokenKind.Integer let n {
+            p.advance()
+
+            if n ≻ (9223372036854775807 ∷ u64) {
+                p.record_error("E0270", diagnostic.Unexpected, val_sp, "enum integer value exceeds signed 64-bit range")
+            }
+
+            return p.ast.insert_expr(ast.make_lit_int_expr(n, val_sp), parent)
+        }
+        case Minus {
+            p.advance()
+            let token.Token num_tok ← p.peek()
+
+            match num_tok.kind {
+                case token.TokenKind.Integer let n {
+                    p.advance()
+
+                    if n ≻ ((9223372036854775807 ∷ u64) + (1 ∷ u64)) {
+                        p.record_error("E0270", diagnostic.Unexpected, span_of_tok(num_tok), "negative enum integer exceeds signed 64-bit range")
+                    }
+
+                    let ids.ExprId mag ← p.ast.insert_expr(ast.make_lit_int_expr(n, span_of_tok(num_tok)), null)
+                    let ast.ExprKind neg_kind ← variant UnaryExpr { op ← ast.OpNeg, operand ← mag }
+                    return p.ast.insert_expr(ast.expr_node_new(neg_kind, span_mod.span_merge(val_sp, span_of_tok(num_tok))), parent)
+                }
+                default {
+                    p.record_error("E0138", diagnostic.Expected, p.current_span(), "expected integer after '-' in enum value")
+                    return null
+                }
+            }
+        }
+        case StringLit let sym {
+            p.advance()
+            let ast.ExprKind s_kind ← variant LiteralExpr { literal ← variant LitString { text ← sym } }
+            return p.ast.insert_expr(ast.expr_node_new(s_kind, val_sp), parent)
+        }
+        default {
+            p.record_error("E0137", diagnostic.Expected, val_sp, "expected integer or string literal in enum value")
+            return null
+        }
+    }
+}
+
+fn check_enum_member_sep(mut parser.Parser p, DeclContext ctx) → bool {
+    if eat_tok(mut p, ",") {
+        if tok_is_kind(p.peek(), "}") {
+            p.record_error("E0357", diagnostic.DeclarationInvalid, p.current_span(), "trailing comma in enum body")
+            return false
+        }
+
+        return true
+    }
+
+    if tok_is_kind(p.peek(), "}") or check_kw(p, ctx, "fn", "functio") then return ¬ tok_is_kind(p.peek(), "}")
+
+    p.record_error("E0357", diagnostic.DeclarationInvalid, p.current_span(), "expected ',' or '}' in enum body")
+    return false
+}
+
+fn parse_enum_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "enum name")
+
+    if name ⊨ none then return null
+
+    if check_kw(p, ctx, "implements", "implet") {
+        p.record_error("E0322", diagnostic.DeclarationInvalid, p.current_span(), "enums cannot declare 'implements'")
+        return null
+    }
+
+    if expect_tok(mut p, "{", diagnostic.DeclarationInvalid, "E0357", "expected '{' to begin enum body") ⊨ none {
+        return null
+    }
+
+    mut list<ast.EnumMember> members ← []
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let list<trivia.Trivia> m_lead ← p.parse_leading_trivia()
+        let span_mod.Span m_start ← p.current_span()
+
+        if check_kw(p, ctx, "fn", "functio") {
+            let ids.DeclId ∪ none ? ← parse_func_decl(mut p, mut ctx, hooks, false, [], m_lead, m_start, null)
+            p.record_error("E0321", diagnostic.DeclarationInvalid, m_start, "enums are data-only and cannot contain functions")
+            eat_tok(mut p, ",")
+            continue
+        }
+
+        let list<ast.Annotation> ? ← parse_annotations(mut p, mut ctx, hooks)
+        let ast.Ident ∪ none m_name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "enum member name")
+
+        if m_name ⊨ none {
+            p.synchronize(true)
+            break
+        }
+
+        let ids.ExprId ∪ none value ← when eat_tok(mut p, "=") then parse_enum_member_value(mut p, parent) else null
+        members.append(ast.EnumMember { leading_trivia ← m_lead, name ← m_name, value ← value, span ← span_mod.span_merge(m_start, p.previous_span()) })
+
+        if ¬ check_enum_member_sep(mut p, ctx) then break
+
+        if ¬ p.ensure_progress(before, "enum_body") then break
+    }
+
+    let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0357", "expected '}' to close enum body")
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant EnumDecl { name ← name, members ← members, end_trivia ← end_trivia }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+fn name_in_shared_fields(list<ast.UnionField> shared_fields, symbol.SymbolId target) → bool {
+    for from shared_fields let sf {
+        if symbol.symbol_equal(sf.name.name, target) then return true
+    }
+
+    return false
+}
+
+fn try_parse_union_shared_field(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, bool must_succeed) → ast.UnionField ∪ none ⇥ storage.StorageError {
+    let parser.CursorMark mark ← p.checkpoint()
+    let span_mod.Span start ← p.current_span()
+    let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx, null)
+    let token.Token name_tok ← p.peek()
+    let symbol.SymbolId ∪ none sym ← tok_ident_sym(name_tok)
+
+    if ty ⊨ none or sym ⊨ none {
+        if must_succeed {
+            p.record_error("E0357", diagnostic.DeclarationInvalid, start, "expected shared field declaration after '@ shared'")
+            return null
+        }
+
+        p.discard_speculation(mark)
+        return null
+    }
+
+    p.advance()
+    let ast.Ident fname ← ast.ident_new(sym, span_of_tok(name_tok))
+    return ast.UnionField { ty ← ty, name ← fname, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_variant_payload_fields(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.UnionField> shared_fields) → list<ast.UnionField> ⇥ storage.StorageError {
+    mut list<ast.UnionField> fields ← []
+    p.advance()
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let span_mod.Span f_start ← p.current_span()
+        let ids.TypeSyntaxId ∪ none f_ty ← hooks.parse_type(mut p, mut ctx, null)
+        let ast.Ident ∪ none f_name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "variant field name")
+
+        if f_ty ⊭ none and f_name ⊭ none {
+            if name_in_shared_fields(shared_fields, f_name.name) {
+                p.record_error("E1670", diagnostic.Expected, f_name.span, "variant field redeclares '@ shared' union field")
+            }
+
+            fields.append(ast.UnionField { ty ← f_ty, name ← f_name, span ← span_mod.span_merge(f_start, p.previous_span()) })
+        }
+
+        if tok_is_kind(p.peek(), ",") {
+            p.record_error("E0357", diagnostic.DeclarationInvalid, p.current_span(), "commas are not allowed between variant payload fields")
+            p.advance()
+        }
+
+        if ¬ p.ensure_progress(before, "variant_fields") then break
+    }
+
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0357", "expected '}' to close variant payload")
+    return fields
+}
+
+fn try_consume_union_shared(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, mut UnionBodyState st) → bool ⇥ storage.StorageError {
+    if st.parsing_variants then return false
+
+    if tok_is_kind(p.peek(), "@") {
+        let unsigned meta_start ↤ ctx.annotation_meta.length()
+        let list<ast.Annotation> ? ← parse_annotations(mut p, mut ctx, hooks)
+        let bool has_shared ← ann_list_has_family(ctx, meta_start, "commune")
+        let ast.UnionField ∪ none sf ← try_parse_union_shared_field(mut p, mut ctx, hooks, has_shared)
+
+        if sf ⊨ none then return false
+
+        st.shared_started ← true
+        st.shared_fields.append(sf)
+        return true
+    }
+
+    if ¬ st.shared_started then return false
+
+    let ast.UnionField ∪ none sf ← try_parse_union_shared_field(mut p, mut ctx, hooks, false)
+
+    if sf ⊨ none then return false
+
+    st.shared_fields.append(sf)
+    return true
+}
+
+fn parse_one_union_member(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, mut UnionBodyState st) → bool ⇥ storage.StorageError {
+    let list<trivia.Trivia> m_lead ← p.parse_leading_trivia()
+    let span_mod.Span m_start ← p.current_span()
+
+    if check_kw(p, ctx, "fn", "functio") {
+        let ids.DeclId ∪ none ? ← parse_func_decl(mut p, mut ctx, hooks, false, [], m_lead, m_start, null)
+        p.record_error("E0321", diagnostic.DeclarationInvalid, m_start, "unions are data-only and cannot contain functions")
+        eat_tok(mut p, ",")
+        return true
+    }
+
+    if try_consume_union_shared(mut p, mut ctx, hooks, mut st) then return true
+
+    st.parsing_variants ← true
+    let ast.Ident ∪ none v_name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "union variant name")
+
+    if v_name ⊨ none {
+        p.synchronize(true)
+        return false
+    }
+
+    let list<ast.UnionField> v_fields ← when tok_is_kind(p.peek(), "{") then parse_variant_payload_fields(mut p, mut ctx, hooks, st.shared_fields) else []
+    st.variants.append(ast.VariantDecl { leading_trivia ← m_lead, name ← v_name, fields ← v_fields, span ← span_mod.span_merge(m_start, p.previous_span()) })
+    return check_enum_member_sep(mut p, ctx)
+}
+
+fn parse_union_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "union name")
+
+    if name ⊨ none then return null
+
+    let list<ast.TypeParam> type_params ← parse_generic_params(mut p, mut ctx, hooks)
+
+    if check_kw(p, ctx, "implements", "implet") {
+        p.record_error("E0322", diagnostic.DeclarationInvalid, p.current_span(), "unions cannot declare 'implements'")
+        return null
+    }
+
+    let token.Token ∪ none open_tok ← expect_tok(mut p, "{", diagnostic.DeclarationInvalid, "E0357", "expected '{' to begin union body")
+
+    if open_tok ⊨ none then return null
+
+    let span_mod.Span body_start ← span_of_tok(open_tok)
+    mut UnionBodyState st ← UnionBodyState {}
+
+    for ∞ while ¬ tok_is_kind(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if ¬ parse_one_union_member(mut p, mut ctx, hooks, mut st) then break
+
+        if ¬ p.ensure_progress(before, "union_body") then break
+    }
+
+    let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0357", "expected '}' to close union body")
+
+    if st.variants.length() ≡ 0 {
+        p.record_error("E1880", diagnostic.DeclarationInvalid, span_mod.span_merge(body_start, p.previous_span()), "union declaration requires at least one variant")
+    }
+
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant UnionDecl { name ← name, type_params ← type_params, shared_fields ← st.shared_fields, variants ← st.variants, end_trivia ← end_trivia }
+    return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
+}
+
+# =========================================================================
+# Top-level declaration dispatcher and unit driver
+# =========================================================================
+fn dispatch_declaration_body(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, bool nondum, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    if at_foreign_fn_head(p) {
+        p.record_error("E1852", diagnostic.DeclarationInvalid, p.current_span(), "use 'fn' (or 'functio' in Latin) to declare functions")
+        return null
+    }
+
+    if at_struct_or_record_head(p) {
+        p.record_error("E1872", diagnostic.DeclarationInvalid, p.current_span(), "use 'class' (or 'genus' in Latin) instead of 'struct'/'record'")
+        return parse_class_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+    }
+
+    if at_answer_head_at(p, ctx, 0) {
+        ctx.nondum_function_pending ← nondum
+        return parse_answer_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+    }
+
+    if at_kernel_head(p, ctx) {
+        ctx.nondum_function_pending ← nondum
+        return parse_func_decl(mut p, mut ctx, hooks, true, anns, leading, start, parent)
+    }
+
+    if check_kw(p, ctx, "fn", "functio") and ¬ tok_is_kind(p.peek_at(1), "(") {
+        ctx.nondum_function_pending ← nondum
+        return parse_func_decl(mut p, mut ctx, hooks, false, anns, leading, start, parent)
+    }
+
+    if check_kw(p, ctx, "class", "genus") then return parse_class_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+
+    if check_kw(p, ctx, "interface", "implendum") then return parse_interface_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+
+    if check_kw(p, ctx, "type", "typus") then return parse_type_alias_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+
+    if check_kw(p, ctx, "schema", "schema") then return parse_schema_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+
+    if at_space_head(p, ctx) then return parse_space_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+
+    if check_kw(p, ctx, "enum", "ordo") then return parse_enum_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+
+    if check_kw(p, ctx, "union", "discretio") then return parse_union_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+
+    if check_kw(p, ctx, "import", "importa") then return parse_import_decl(mut p, mut ctx, anns, leading, start, parent)
+
+    if check_kw(p, ctx, "let", "sit") then return parse_let_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+
+    if check_kw(p, ctx, "mut", "varia") then return parse_var_or_const_decl(mut p, mut ctx, hooks, ast.Mutable, false, anns, leading, start, parent)
+
+    if check_kw(p, ctx, "const", "fixum") then return parse_var_or_const_decl(mut p, mut ctx, hooks, ast.Immutable, true, anns, leading, start, parent)
+
+    if at_ref_local_head(p, ctx) then return parse_ref_decl(mut p, mut ctx, hooks, anns, leading, start, parent)
+
+    if at_retired_var_head(p, ctx) {
+        p.record_error("E0324", diagnostic.DeclarationInvalid, p.current_span(), "retired 'var' declaration; use 'mut'")
+        return parse_var_or_const_decl(mut p, mut ctx, hooks, ast.Mutable, false, anns, leading, start, parent)
+    }
+
+    if check_kw(p, ctx, "size", "magnitudo") {
+        p.record_error("E0314", diagnostic.DeclarationInvalid, p.current_span(), "'size' declaration requires 'const size' or 'let size'")
+        return null
+    }
+
+    let string ∪ none expected_kw_name ← check_wrong_locale_decl_head(p, ctx)
+
+    if expected_kw_name ⊭ none {
+        p.record_error("E0411", diagnostic.ExpressionInvalid, p.current_span(), "wrong-locale keyword '§', expected '§'"(current_word_text(p), expected_kw_name))
+        return null
+    }
+
+    p.record_error("E0357", diagnostic.DeclarationInvalid, p.current_span(), "expected declaration")
+    return null
+}
+
+# Parse one declaration (with optional leading trivia and `@` annotations).
+@ public
+fn parse_declaration(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let list<trivia.Trivia> leading ← p.parse_leading_trivia()
+
+    if p.is_at_end() then return null
+
+    let span_mod.Span start ← p.current_span()
+    let unsigned meta_start ↤ ctx.annotation_meta.length()
+    let list<ast.Annotation> anns ← parse_annotations(mut p, mut ctx, hooks)
+    let bool nondum ← ann_list_has_family(ctx, meta_start, "nondum")
+    ctx.head_under_authored_annotations ← anns.length() ≻ 0
+    let ids.DeclId ∪ none result ← dispatch_declaration_body(mut p, mut ctx, hooks, anns, leading, start, nondum, parent)
+    ctx.head_under_authored_annotations ← false
+    ctx.nondum_function_pending ← false
+    return result
+}
+
+# Parse one declaration wrapped in an `ast.DeclStmt` statement node.
+@ public
+fn parse_decl_stmt(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    let ids.DeclId ∪ none decl_id ← parse_declaration(mut p, mut ctx, hooks, parent)
+
+    if decl_id ⊨ none then return null
+
+    let ast.DeclNode dnode ← p.ast.decl(decl_id)
+    let ast.StmtKind s_kind ← variant DeclStmt { decl ← decl_id }
+    return p.ast.insert_stmt(ast.stmt_node_new(s_kind, dnode.span, dnode.annotations, dnode.leading_trivia, dnode.trailing_comment), parent)
+}
+
+# Parse a sequence of declarations in exact source order with finite recovery.
+@ public
+fn parse_decl_unit(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) → list<ids.DeclId> ⇥ storage.StorageError {
+    mut list<ids.DeclId> decls ← []
+    mut unsigned count ← 0
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted and count ≺ MAX_DECL_ITEMS {
+        let unsigned before ← p.pos
+        let ids.DeclId ∪ none d ← parse_declaration(mut p, mut ctx, hooks, null)
+
+        if d ⊭ none {
+            decls.append(d)
+        }
+        else {
+            p.synchronize(false)
+        }
+
+        count ↑
+
+        if ¬ p.ensure_progress(before, "decl_unit") then break
+    }
+
+    return decls
+}
+
++++ faber test
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "./parser"
+
+fn recording_block_reader(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+    let unsigned entry_pos ← p.pos
+    let ast.BlockStmt ∪ none blk ← p.parse_block(parent)
+    ctx.record_block_handoff(entry_pos, p.pos)
+    return blk
+}
+
+fn make_recording_hooks() → DeclHooks {
+    return make_decl_hooks(recording_block_reader, default_expr_reader, default_type_reader, default_stmt_reader)
+}
+
+fn has_diag_code(list<diagnostic.Diagnostic> diags, string code) → bool {
+    for from diags let d {
+        if d.code ⊭ none and d.code ≡ code then return true
+    }
+
+    return false
+}
+
+fn sym_text(symbol.Interner interner, symbol.SymbolId sym) → string {
+    return interner.resolve(sym) ⁇ ""
+}
+
+fn make_tok_ident(symbol.Interner interner, string word, unsigned pos) → token.Token {
+    let unsigned len ← word.length() ↦ unsigned ⊥ 0
+    return token.token_ident(interner.intern(word), pos, pos + len)
+}
+
+fn make_tok_str(symbol.Interner interner, string text, unsigned pos) → token.Token {
+    let unsigned len ← text.length() ↦ unsigned ⊥ 0
+    return token.token_string(interner.intern(text), pos, pos + len + 2)
+}
+
+fn make_tok_ascii(symbol.Interner interner, string text, unsigned pos) → token.Token {
+    let unsigned len ← text.length() ↦ unsigned ⊥ 0
+    return token.token_ascii_string(interner.intern(text), pos, pos + len + 2)
+}
+
+describe "D7 declaration, annotation, binding, import, and type declarations" {
+    test "parses selective, alias, bare, wildcard, and record imports in en and la" {
+        let symbol.Interner i_en ← symbol.interner_new(1)
+        let list<token.Token> t_en ← [
+            make_tok_ident(i_en, "import", 0),
+            make_tok_ident(i_en, "from", 7),
+            make_tok_str(i_en, "faber:fs", 12),
+            token.token_newline(22, 23),
+            make_tok_ident(i_en, "import", 23),
+            make_tok_ident(i_en, "from", 30),
+            make_tok_str(i_en, "faber:text", 35),
+            make_tok_ident(i_en, "let", 48),
+            token.token_new(variant LBrace, 52, 53),
+            make_tok_ident(i_en, "trim", 54),
+            token.token_new(variant Comma, 58, 59),
+            make_tok_ident(i_en, "split", 60),
+            make_tok_ident(i_en, "as", 66),
+            make_tok_ident(i_en, "cut", 69),
+            token.token_new(variant RBrace, 73, 74),
+            token.token_newline(74, 75),
+            make_tok_ident(i_en, "import", 75),
+            token.token_new(variant LBrace, 82, 83),
+            make_tok_ident(i_en, "from", 84),
+            token.token_new(variant Eq, 89, 90),
+            make_tok_str(i_en, "./types", 91),
+            token.token_new(variant Comma, 100, 101),
+            make_tok_ident(i_en, "visibility", 102),
+            token.token_new(variant Eq, 113, 114),
+            make_tok_ident(i_en, "public", 115),
+            token.token_new(variant Comma, 121, 122),
+            make_tok_ident(i_en, "name", 123),
+            token.token_new(variant Eq, 128, 129),
+            make_tok_ident(i_en, "User", 130),
+            token.token_new(variant RBrace, 135, 136),
+            token.token_eof(136)
+        ]
+
+        mut parser.Parser p_en ← parser.parser_new(ids.make_unit_id(1), t_en, i_en, parser.default_parse_options())
+        mut DeclContext c_en ← decl_context_for_locale("en")
+        let DeclHooks hooks ← default_decl_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_decl_unit(mut p_en, mut c_en, hooks)
+            assert p_en.diagnostics.length() ≡ 0
+            assert decls.length() ≡ 3
+
+            let ast.DeclNode d0 ← p_en.ast.decl(decls[0])
+            let ast.DeclNode d1 ← p_en.ast.decl(decls[1])
+            let ast.DeclNode d2 ← p_en.ast.decl(decls[2])
+            assert decl_kind_tag(d0.kind) ≡ "import"
+            assert decl_kind_tag(d1.kind) ≡ "import"
+            assert decl_kind_tag(d2.kind) ≡ "import"
+
+            mut bool bare_ok ← false
+            match d0.kind {
+                case ImportDecl let ?, is_pub, kind, bindings {
+                    bare_ok ← ¬ is_pub and import_kind_tag(kind) ≡ "bare" and bindings.length() ≡ 1 and sym_text(p_en.interner, bindings[0].name.name) ≡ "fs"
+                }
+                default then pass
+            }
+            assert bare_ok
+
+            mut bool sel_ok ← false
+
+            match d1.kind {
+                case ImportDecl let ?, ?, kind, bindings {
+                    if import_kind_tag(kind) ≡ "selective" and bindings.length() ≡ 2 {
+                        let ast.Ident ∪ none al ← bindings[1].alias
+
+                        if al ⊭ none {
+                            sel_ok ← sym_text(p_en.interner, bindings[0].name.name) ≡ "trim" and sym_text(p_en.interner, al.name) ≡ "cut"
+                        }
+                    }
+                }
+                default then pass
+            }
+
+            assert sel_ok
+
+            mut bool rec_ok ← false
+            match d2.kind {
+                case ImportDecl let ?, is_pub, kind, bindings {
+                    rec_ok ← is_pub and import_kind_tag(kind) ≡ "record" and bindings.length() ≡ 1 and sym_text(p_en.interner, bindings[0].name.name) ≡ "User"
+                }
+                default then pass
+            }
+            assert rec_ok
+
+            let ImportMeta ∪ none m0 ← import_meta_for(c_en, decls[0])
+            assert m0 ⊭ none and m0.is_inferred
+        }
+        catch err {
+            assert false
+        }
+
+        # Latin mirror: `importa ex "faber:text" sit { trim, split ut cut }`
+        let symbol.Interner i_la ← symbol.interner_new(2)
+        let list<token.Token> t_la ← [
+            make_tok_ident(i_la, "importa", 0),
+            make_tok_ident(i_la, "ex", 8),
+            make_tok_str(i_la, "faber:text", 11),
+            make_tok_ident(i_la, "sit", 24),
+            token.token_new(variant LBrace, 28, 29),
+            make_tok_ident(i_la, "trim", 30),
+            token.token_new(variant Comma, 34, 35),
+            make_tok_ident(i_la, "split", 36),
+            make_tok_ident(i_la, "ut", 42),
+            make_tok_ident(i_la, "cut", 45),
+            token.token_new(variant RBrace, 49, 50),
+            token.token_eof(50)
+        ]
+
+        mut parser.Parser p_la ← parser.parser_new(ids.make_unit_id(2), t_la, i_la, parser.default_parse_options())
+        mut DeclContext c_la ← decl_context_for_locale("la")
+
+        do {
+            let list<ids.DeclId> decls ← parse_decl_unit(mut p_la, mut c_la, hooks)
+            assert p_la.diagnostics.length() ≡ 0
+            assert decls.length() ≡ 1
+
+            let ast.DeclNode d0 ← p_la.ast.decl(decls[0])
+            assert span_mod.span_eq(d0.span, span_mod.span_new(0, 50))
+            mut bool ok ← false
+
+            match d0.kind {
+                case ImportDecl let ?, ?, kind, bindings {
+                    if import_kind_tag(kind) ≡ "selective" and bindings.length() ≡ 2 {
+                        let ast.Ident ∪ none al ← bindings[1].alias
+
+                        if al ⊭ none {
+                            ok ← sym_text(p_la.interner, al.name) ≡ "cut"
+                        }
+                    }
+                }
+                default then pass
+            }
+
+            assert ok
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "delegates function body via DeclHooks and verifies exact handoff and resume cursor" {
+        let symbol.Interner interner ← symbol.interner_new(3)
+        let list<token.Token> tokens ← [
+            token.token_new(variant At, 0, 1),
+            make_tok_ident(interner, "public", 1),
+            token.token_newline(7, 8),
+            make_tok_ident(interner, "fn", 8),
+            make_tok_ident(interner, "add", 11),
+            token.token_new(variant LParen, 14, 15),
+            make_tok_ident(interner, "signed", 15),
+            make_tok_ident(interner, "a", 22),
+            token.token_new(variant Comma, 23, 24),
+            make_tok_ident(interner, "signed", 25),
+            make_tok_ident(interner, "b", 32),
+            token.token_new(variant RParen, 33, 34),
+            make_tok_ident(interner, "pure", 35),
+            make_tok_ident(interner, "arena", 40),
+            token.token_new(variant Arrow, 46, 49),
+            make_tok_ident(interner, "signed", 50),
+            token.token_new(variant LBrace, 57, 58),
+            make_tok_ident(interner, "pass", 59),
+            token.token_new(variant RBrace, 64, 65),
+            token.token_newline(65, 66),
+            make_tok_ident(interner, "let", 66),
+            token.token_underscore(interner.intern("_"), 70, 71),
+            make_tok_ident(interner, "next_val", 72),
+            token.token_new(variant Assign, 81, 84),
+            token.token_integer(42 ∷ u64, 85, 87),
+            token.token_eof(87)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(3), tokens, interner, parser.default_parse_options())
+        mut DeclContext ctx ← decl_context_for_locale("en")
+        let DeclHooks hooks ← make_recording_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_decl_unit(mut p, mut ctx, hooks)
+            assert p.diagnostics.length() ≡ 0
+            assert decls.length() ≡ 2
+            assert ctx.block_handoffs.length() ≡ 1
+            assert ctx.block_handoffs[0].entry_pos ≡ 16
+            assert ctx.block_handoffs[0].exit_pos ≡ 19
+
+            let ast.DeclNode fn_node ← p.ast.decl(decls[0])
+            assert fn_node.annotations.length() ≡ 1
+            mut bool fn_ok ← false
+            match fn_node.kind {
+                case FuncDecl let name, ?, params, mods, posture, ret, ?, body, is_kern, is_arena {
+                    fn_ok ← sym_text(p.interner, name.name) ≡ "add" and params.length() ≡ 2 and mods.length() ≡ 1 and is_arena and ¬ is_kern and callable_posture_tag(posture) ≡ "sync_finite" and ret ⊭ none and body ⊭ none
+                }
+                default then pass
+            }
+            assert fn_ok
+
+            let ast.DeclNode var_node ← p.ast.decl(decls[1])
+            mut bool var_ok ← false
+
+            match var_node.kind {
+                case VarDecl let mutability, ?, ty, binding, init, compile_time {
+                    mut bool infer_ok ← false
+
+                    if ty ⊭ none {
+                        let ast.TypeSyntaxNode ty_node ← p.ast.type_syntax(ty)
+
+                        match ty_node.kind {
+                            case InferType then infer_ok ← true
+                            default then pass
+                        }
+                    }
+
+                    mut bool bind_ok ← false
+
+                    match binding {
+                        case BindIdent let id then bind_ok ← sym_text(p.interner, id.name) ≡ "next_val"
+                        default then pass
+                    }
+
+                    var_ok ← mutability ≡ ast.Immutable and ¬ compile_time and infer_ok and bind_ok and init ⊭ none
+                }
+                default then pass
+            }
+
+            assert var_ok
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses Latin annotated function, inferred binding, const size, and async posture" {
+        let symbol.Interner interner ← symbol.interner_new(4)
+        let list<token.Token> tokens ← [
+            token.token_new(variant At, 0, 1),
+            make_tok_ident(interner, "publica", 1),
+            token.token_newline(8, 9),
+            make_tok_ident(interner, "functio", 9),
+            make_tok_ident(interner, "saluta", 17),
+            token.token_new(variant LParen, 23, 24),
+            make_tok_ident(interner, "textus", 24),
+            make_tok_ident(interner, "nomen", 31),
+            token.token_new(variant RParen, 36, 37),
+            make_tok_ident(interner, "purus", 38),
+            make_tok_ident(interner, "fiet", 44),
+            token.token_new(variant Arrow, 49, 52),
+            make_tok_ident(interner, "textus", 53),
+            token.token_new(variant LBrace, 60, 61),
+            token.token_new(variant RBrace, 61, 62),
+            token.token_newline(62, 63),
+            make_tok_ident(interner, "fixum", 63),
+            make_tok_ident(interner, "magnitudo", 69),
+            make_tok_ident(interner, "N", 79),
+            token.token_new(variant Eq, 81, 82),
+            token.token_integer(8 ∷ u64, 83, 84),
+            token.token_newline(84, 85),
+            make_tok_ident(interner, "sit", 85),
+            token.token_underscore(interner.intern("_"), 89, 90),
+            make_tok_ident(interner, "x", 91),
+            token.token_new(variant Assign, 93, 96),
+            token.token_integer(1 ∷ u64, 97, 98),
+            token.token_eof(98)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(4), tokens, interner, parser.default_parse_options())
+        mut DeclContext ctx ← decl_context_for_locale("la")
+        let DeclHooks hooks ← make_recording_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_decl_unit(mut p, mut ctx, hooks)
+            assert p.diagnostics.length() ≡ 0
+            assert decls.length() ≡ 3
+            assert ctx.block_handoffs.length() ≡ 1
+            assert decl_kind_tag(p.ast.decl(decls[0]).kind) ≡ "func"
+            assert decl_kind_tag(p.ast.decl(decls[1]).kind) ≡ "size"
+            assert decl_kind_tag(p.ast.decl(decls[2]).kind) ≡ "var"
+
+            let ast.DeclNode la_fn_node ← p.ast.decl(decls[0])
+            mut bool posture_ok ← false
+
+            match la_fn_node.kind {
+                case FuncDecl let ?, ?, ?, ?, posture, ?, ?, ?, ?, ? {
+                    posture_ok ← callable_posture_tag(posture) ≡ "async_finite"
+                }
+                default then pass
+            }
+
+            assert posture_ok
+
+            let ast.DeclNode la_sz_node ← p.ast.decl(decls[1])
+            mut bool size_ok ← false
+
+            match la_sz_node.kind {
+                case SizeDecl let name, ?, is_static {
+                    size_ok ← sym_text(p.interner, name.name) ≡ "N" and is_static
+                }
+                default then pass
+            }
+
+            assert size_ok
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses class, interface, enum, union, type alias, schema, and space in source order" {
+        let symbol.Interner interner ← symbol.interner_new(5)
+        let list<token.Token> tokens ← [
+            make_tok_ident(interner, "class", 0),
+            make_tok_ident(interner, "Point", 6),
+            token.token_new(variant LBrace, 12, 13),
+            make_tok_ident(interner, "let", 14),
+            make_tok_ident(interner, "signed", 18),
+            make_tok_ident(interner, "x", 25),
+            token.token_newline(26, 27),
+            make_tok_ident(interner, "mut", 27),
+            make_tok_ident(interner, "signed", 31),
+            make_tok_ident(interner, "y", 38),
+            token.token_new(variant RBrace, 39, 40),
+            token.token_newline(40, 41),
+            make_tok_ident(interner, "enum", 41),
+            make_tok_ident(interner, "Color", 46),
+            token.token_new(variant LBrace, 52, 53),
+            make_tok_ident(interner, "Red", 54),
+            token.token_new(variant Eq, 58, 59),
+            token.token_integer(0 ∷ u64, 60, 61),
+            token.token_new(variant Comma, 61, 62),
+            make_tok_ident(interner, "Blue", 63),
+            token.token_new(variant Eq, 68, 69),
+            token.token_integer(1 ∷ u64, 70, 71),
+            token.token_new(variant RBrace, 72, 73),
+            token.token_newline(73, 74),
+            make_tok_ident(interner, "union", 74),
+            make_tok_ident(interner, "Res", 80),
+            token.token_new(variant LBrace, 84, 85),
+            token.token_new(variant At, 86, 87),
+            make_tok_ident(interner, "shared", 87),
+            token.token_newline(93, 94),
+            make_tok_ident(interner, "string", 94),
+            make_tok_ident(interner, "msg", 101),
+            token.token_newline(104, 105),
+            make_tok_ident(interner, "Ok", 105),
+            token.token_new(variant Comma, 107, 108),
+            make_tok_ident(interner, "Err", 109),
+            token.token_new(variant LBrace, 113, 114),
+            make_tok_ident(interner, "signed", 115),
+            make_tok_ident(interner, "code", 122),
+            token.token_new(variant RBrace, 127, 128),
+            token.token_new(variant RBrace, 129, 130),
+            token.token_newline(130, 131),
+            make_tok_ident(interner, "type", 131),
+            make_tok_ident(interner, "Alias", 136),
+            token.token_new(variant Eq, 142, 143),
+            make_tok_ident(interner, "signed", 144),
+            token.token_newline(150, 151),
+            make_tok_ident(interner, "interface", 151),
+            make_tok_ident(interner, "Draw", 161),
+            token.token_new(variant LBrace, 166, 167),
+            make_tok_ident(interner, "fn", 168),
+            make_tok_ident(interner, "draw", 171),
+            token.token_new(variant LParen, 175, 176),
+            token.token_new(variant RParen, 176, 177),
+            token.token_new(variant Arrow, 178, 181),
+            make_tok_ident(interner, "void", 182),
+            token.token_new(variant RBrace, 187, 188),
+            token.token_newline(188, 189),
+            make_tok_ident(interner, "space", 189),
+            make_tok_ident(interner, "Grid", 195),
+            token.token_new(variant LBrace, 200, 201),
+            make_tok_ident(interner, "axis", 202),
+            make_tok_ident(interner, "size", 207),
+            make_tok_ident(interner, "x", 212),
+            token.token_new(variant ElementOf, 214, 217),
+            token.token_integer(4 ∷ u64, 218, 219),
+            make_tok_ident(interner, "with", 220),
+            make_tok_ident(interner, "x", 225),
+            token.token_new(variant RBrace, 227, 228),
+            token.token_newline(228, 229),
+            make_tok_ident(interner, "schema", 229),
+            make_tok_ident(interner, "Row", 236),
+            token.token_new(variant LBrace, 240, 241),
+            make_tok_ident(interner, "column", 242),
+            make_tok_ident(interner, "signed", 249),
+            make_tok_ident(interner, "id", 256),
+            token.token_new(variant Colon, 258, 259),
+            make_tok_ident(interner, "row_id", 260),
+            token.token_new(variant RBrace, 267, 268),
+            token.token_eof(268)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(5), tokens, interner, parser.default_parse_options())
+        mut DeclContext ctx ← decl_context_for_locale("en")
+        let DeclHooks hooks ← default_decl_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_decl_unit(mut p, mut ctx, hooks)
+            assert p.diagnostics.length() ≡ 0
+            assert decls.length() ≡ 7
+            assert decl_kind_tag(p.ast.decl(decls[0]).kind) ≡ "class"
+            assert decl_kind_tag(p.ast.decl(decls[1]).kind) ≡ "enum"
+            assert decl_kind_tag(p.ast.decl(decls[2]).kind) ≡ "union"
+            assert decl_kind_tag(p.ast.decl(decls[3]).kind) ≡ "type_alias"
+            assert decl_kind_tag(p.ast.decl(decls[4]).kind) ≡ "interface"
+            assert decl_kind_tag(p.ast.decl(decls[5]).kind) ≡ "space"
+            assert decl_kind_tag(p.ast.decl(decls[6]).kind) ≡ "schema"
+
+            let ast.DeclNode schema_node ← p.ast.decl(decls[6])
+            mut bool schema_ok ← false
+
+            match schema_node.kind {
+                case SchemaDecl let sname, cols, ? {
+                    if sym_text(p.interner, sname.name) ≡ "Row" and cols.length() ≡ 1 {
+                        let ast.Ident ∪ none src ← cols[0].source_name
+
+                        if src ⊭ none {
+                            schema_ok ← sym_text(p.interner, cols[0].name.name) ≡ "id" and sym_text(p.interner, src.name) ≡ "row_id"
+                        }
+                    }
+                }
+                default then pass
+            }
+
+            assert schema_ok
+
+            let ast.DeclNode union_node ← p.ast.decl(decls[2])
+            mut bool union_ok ← false
+
+            match union_node.kind {
+                case UnionDecl let ?, ?, shared_fields, variants, ? {
+                    union_ok ← shared_fields.length() ≡ 1 and variants.length() ≡ 2 and variants[1].fields.length() ≡ 1
+                }
+                default then pass
+            }
+
+            assert union_ok
+
+            let ast.DeclNode space_node ← p.ast.decl(decls[5])
+            mut bool space_ok ← false
+
+            match space_node.kind {
+                case SpaceDecl let ?, ?, axes, constraints, ?, ? {
+                    space_ok ← axes.length() ≡ 1 and constraints.length() ≡ 1
+                }
+                default then pass
+            }
+
+            assert space_ok
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "reports exact parser diagnostic codes on malformed headers in en and la" {
+        let symbol.Interner i_en ← symbol.interner_new(6)
+        let list<token.Token> t_en ← [
+            make_tok_ident(i_en, "struct", 0),
+            make_tok_ident(i_en, "Foo", 7),
+            token.token_new(variant LBrace, 11, 12),
+            token.token_new(variant RBrace, 12, 13),
+            token.token_newline(13, 14),
+            make_tok_ident(i_en, "let", 14),
+            make_tok_ident(i_en, "x", 18),
+            token.token_new(variant Assign, 20, 23),
+            token.token_integer(1 ∷ u64, 24, 25),
+            token.token_newline(25, 26),
+            make_tok_ident(i_en, "union", 26),
+            make_tok_ident(i_en, "Empty", 32),
+            token.token_new(variant LBrace, 38, 39),
+            token.token_new(variant RBrace, 39, 40),
+            token.token_newline(40, 41),
+            make_tok_ident(i_en, "fn", 41),
+            make_tok_ident(i_en, "no_body", 44),
+            token.token_new(variant LParen, 51, 52),
+            token.token_new(variant RParen, 52, 53),
+            token.token_eof(53)
+        ]
+
+        mut parser.Parser p_en ← parser.parser_new(ids.make_unit_id(6), t_en, i_en, parser.default_parse_options())
+        mut DeclContext c_en ← decl_context_for_locale("en")
+        let DeclHooks hooks ← default_decl_hooks()
+
+        do {
+            let list<ids.DeclId> ? ← parse_decl_unit(mut p_en, mut c_en, hooks)
+            assert has_diag_code(p_en.diagnostics, "E1872")
+            assert has_diag_code(p_en.diagnostics, "E0288")
+            assert has_diag_code(p_en.diagnostics, "E1880")
+            assert has_diag_code(p_en.diagnostics, "E0327")
+        }
+        catch err {
+            assert false
+        }
+
+        # Latin sealed surface rejects English `@ public` (E0355) and `fn` (E0411)
+        let symbol.Interner i_la ← symbol.interner_new(7)
+        let list<token.Token> t_la ← [
+            token.token_new(variant At, 0, 1),
+            make_tok_ident(i_la, "public", 1),
+            token.token_newline(7, 8),
+            make_tok_ident(i_la, "fn", 8),
+            make_tok_ident(i_la, "mala", 11),
+            token.token_eof(15)
+        ]
+
+        mut parser.Parser p_la ← parser.parser_new(ids.make_unit_id(7), t_la, i_la, parser.default_parse_options())
+        mut DeclContext c_la ← decl_context_for_locale("la")
+
+        do {
+            let list<ids.DeclId> ? ← parse_decl_unit(mut p_la, mut c_la, hooks)
+            assert has_diag_code(p_la.diagnostics, "E0355")
+            assert has_diag_code(p_la.diagnostics, "E0411")
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "keeps annotation failures in parser and validates answer external routes" {
+        let symbol.Interner interner ← symbol.interner_new(8)
+        let list<token.Token> tokens ← [
+            token.token_new(variant At, 0, 1),
+            make_tok_ident(interner, "conversion", 1),
+            token.token_newline(11, 12),
+            make_tok_ident(interner, "kernel", 12),
+            make_tok_ident(interner, "k", 19),
+            token.token_new(variant LParen, 20, 21),
+            token.token_new(variant RParen, 21, 22),
+            token.token_new(variant LBrace, 23, 24),
+            token.token_new(variant RBrace, 24, 25),
+            token.token_newline(25, 26),
+            make_tok_ident(interner, "answer", 26),
+            make_tok_ascii(interner, "@acme/app:ping", 33),
+            token.token_new(variant LParen, 50, 51),
+            token.token_new(variant RParen, 51, 52),
+            make_tok_ident(interner, "external", 53),
+            token.token_new(variant LBrace, 62, 63),
+            token.token_new(variant RBrace, 63, 64),
+            token.token_eof(64)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(8), tokens, interner, parser.default_parse_options())
+        mut DeclContext ctx ← decl_context_for_locale("en")
+        let DeclHooks hooks ← default_decl_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_decl_unit(mut p, mut ctx, hooks)
+            assert decls.length() ≡ 2
+            assert has_diag_code(p.diagnostics, "E0343")
+            assert has_diag_code(p.diagnostics, "E1958")
+            let RouteMeta ∪ none rm ← route_meta_for(ctx, decls[1])
+            assert rm ⊭ none and rm.external and rm.head_form
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "distinguishes compile-time '=' from runtime '←' and rejects invalid binding forms" {
+        let symbol.Interner interner ← symbol.interner_new(9)
+        let list<token.Token> tokens ← [
+            make_tok_ident(interner, "const", 0),
+            make_tok_ident(interner, "signed", 6),
+            make_tok_ident(interner, "LIMIT", 13),
+            token.token_new(variant Eq, 19, 20),
+            token.token_integer(10 ∷ u64, 21, 23),
+            token.token_newline(23, 24),
+            make_tok_ident(interner, "let", 24),
+            make_tok_ident(interner, "signed", 28),
+            make_tok_ident(interner, "val", 35),
+            token.token_new(variant Assign, 39, 42),
+            token.token_integer(10 ∷ u64, 43, 45),
+            token.token_newline(45, 46),
+            make_tok_ident(interner, "mut", 46),
+            make_tok_ident(interner, "signed", 50),
+            make_tok_ident(interner, "bad_mut", 57),
+            token.token_new(variant Eq, 65, 66),
+            token.token_integer(1 ∷ u64, 67, 68),
+            token.token_newline(68, 69),
+            make_tok_ident(interner, "mut", 69),
+            make_tok_ident(interner, "size", 73),
+            make_tok_ident(interner, "S", 78),
+            token.token_new(variant Eq, 80, 81),
+            token.token_integer(4 ∷ u64, 82, 83),
+            token.token_newline(83, 84),
+            make_tok_ident(interner, "fn", 84),
+            make_tok_ident(interner, "opt", 87),
+            token.token_new(variant LParen, 90, 91),
+            make_tok_ident(interner, "signed", 91),
+            make_tok_ident(interner, "p", 98),
+            make_tok_ident(interner, "optional", 100),
+            token.token_new(variant RParen, 109, 110),
+            token.token_new(variant LBrace, 111, 112),
+            token.token_new(variant RBrace, 112, 113),
+            token.token_eof(113)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(9), tokens, interner, parser.default_parse_options())
+        mut DeclContext ctx ← decl_context_for_locale("en")
+        let DeclHooks hooks ← default_decl_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_decl_unit(mut p, mut ctx, hooks)
+            assert decls.length() ≽ 2
+
+            let ast.DeclNode c_node ← p.ast.decl(decls[0])
+            mut bool c_ok ← false
+
+            match c_node.kind {
+                case VarDecl let mutability, ?, ?, ?, ?, compile_time {
+                    c_ok ← mutability ≡ ast.Immutable and compile_time
+                }
+                default then pass
+            }
+
+            let ast.DeclNode r_node ← p.ast.decl(decls[1])
+            mut bool r_ok ← false
+
+            match r_node.kind {
+                case VarDecl let mutability, ?, ?, ?, ?, compile_time {
+                    r_ok ← mutability ≡ ast.Immutable and ¬ compile_time
+                }
+                default then pass
+            }
+
+            assert c_ok and r_ok
+            assert has_diag_code(p.diagnostics, "E0325")
+            assert has_diag_code(p.diagnostics, "E0313")
+            assert has_diag_code(p.diagnostics, "E1889")
+        }
+        catch err {
+            assert false
+        }
+    }
+}
