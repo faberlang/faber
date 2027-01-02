@@ -18,7 +18,7 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 | `pascal/` | `faber-emit-pascal` | `+++ sexp hir` | Implemented |
 | `fortran/` | `faber-emit-fortran` | `+++ sexp hir` | Implemented |
 | `haskell/` | `faber-emit-haskell` | `+++ sexp hir` | Implemented |
-| `wgsl/` | `faber-emit-wgsl` | `+++ sexp hir` | Implemented |
+| `wgsl/` | `faber-emit-wgsl` | `+++ sexp hir` (default) + opt-in `+++ sexp kir` (`--input-tier kir`) | Implemented |
 | `wasm/` | `faber-emit-wasm` | `+++ sexp hir` (`.wasm` + JS host) | Implemented |
 | [`stablehlo/`](stablehlo/) | `faber-emit-stablehlo` | `+++ sexp air` | Preview, emit only |
 | [`python/`](python/) | `faber-emit-python` | `+++ sexp hir` | Preview, scalar subset |
