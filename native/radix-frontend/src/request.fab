@@ -1,0 +1,1007 @@
++++ toml
+locale = "en"
+
++++ faber
+# B1 batch request protocol reader and shared validation primitives.
+#
+# Implements the immutable request stream contract from
+# docs/verification/native-roundtrip-protocol.md (Schema v1). Enforces LF-only
+# framing, mandatory trailing newlines, bounded reads, exact key allow-lists,
+# duplicate rejection, path hygiene, and order-independent batch_digest checks.
+
+import from "faber:crypto"
+import from "faber:encoding"
+import from "faber:fs"
+import from "faber:json"
+
+@ public
+const signed PROTOCOL_SCHEMA_VERSION = 1
+
+@ public
+const signed MAX_RECORD_BYTES = 16777216
+
+@ public
+const signed MAX_BODY_BYTES = 4194304
+
+@ public
+const signed MAX_BATCH_CASES = 100000
+
+@ public
+const signed MAX_DIAGNOSTICS_PER_CASE = 1024
+
+@ public
+const signed MAX_FIELD_BYTES = 65536
+
+@ public
+const signed MAX_PATH_BYTES = 4096
+
+@ public
+const string INPUTS_SUBDIR = "inputs"
+
+@ public
+const string CONTEXT_SUBDIR = "context"
+
+@ public
+const string OUTPUT_SUBDIR = "output"
+
+@ public
+const string REQUESTS_FILE = "requests.jsonl"
+
+@ public
+const string RESPONSES_FILE = "responses.jsonl"
+
+@ public
+class ProtocolLimits {
+    let signed max_record_bytes = MAX_RECORD_BYTES
+    let signed max_body_bytes = MAX_BODY_BYTES
+    let signed max_batch_cases = MAX_BATCH_CASES
+    let signed max_diagnostics_per_case = MAX_DIAGNOSTICS_PER_CASE
+    let signed max_field_bytes = MAX_FIELD_BYTES
+    let signed max_path_bytes = MAX_PATH_BYTES
+}
+
+@ public
+class SectionRoles {
+    let bool has_program
+    let bool has_test_section
+    let bool test_only
+}
+
+@ public
+class BatchCaseRequest {
+    let signed schema
+    let string case_id
+    let string logical_path
+    let string original_sha256
+    let string locale
+    let string relative_input_path
+    let string library_context_sha256
+    let SectionRoles section_roles
+}
+
+@ public
+class BatchRequestEnd {
+    let signed schema
+    let signed case_count
+    let string manifest_sha256
+    let string library_context_sha256
+    let string batch_digest
+}
+
+@ public
+class BatchRequest {
+    let list<BatchCaseRequest> cases
+    let BatchRequestEnd end
+}
+
+@ public
+union ProtocolError {
+    @ shared
+    string message
+
+    InvalidFraming,
+    Oversized,
+    InvalidJson,
+    InvalidSchema,
+    UnknownField,
+    InvalidPath,
+    InvalidDigest,
+    InvalidLocale,
+    DuplicateEntry,
+    CountMismatch,
+    DigestMismatch,
+    MissingTerminal,
+    TrailingRecord,
+    SymlinkEscape,
+    IoFailure
+}
+
+@ public
+fn default_limits() → ProtocolLimits {
+    return ProtocolLimits {}
+}
+
+@ public
+fn invalid_framing(string msg) → ProtocolError {
+    return variant InvalidFraming { message ← msg }
+}
+
+@ public
+fn oversized(string msg) → ProtocolError {
+    return variant Oversized { message ← msg }
+}
+
+@ public
+fn invalid_json(string msg) → ProtocolError {
+    return variant InvalidJson { message ← msg }
+}
+
+@ public
+fn invalid_schema(string msg) → ProtocolError {
+    return variant InvalidSchema { message ← msg }
+}
+
+@ public
+fn invalid_path(string msg) → ProtocolError {
+    return variant InvalidPath { message ← msg }
+}
+
+@ public
+fn invalid_digest(string msg) → ProtocolError {
+    return variant InvalidDigest { message ← msg }
+}
+
+@ public
+fn invalid_locale(string msg) → ProtocolError {
+    return variant InvalidLocale { message ← msg }
+}
+
+@ public
+fn duplicate_entry(string msg) → ProtocolError {
+    return variant DuplicateEntry { message ← msg }
+}
+
+@ public
+fn count_mismatch(string msg) → ProtocolError {
+    return variant CountMismatch { message ← msg }
+}
+
+@ public
+fn digest_mismatch(string msg) → ProtocolError {
+    return variant DigestMismatch { message ← msg }
+}
+
+@ public
+fn symlink_escape(string msg) → ProtocolError {
+    return variant SymlinkEscape { message ← msg }
+}
+
+@ public
+fn io_failure(string msg) → ProtocolError {
+    return variant IoFailure { message ← msg }
+}
+
+@ public
+fn utf8_bytes(string text) → list<b8> {
+    let list<b8> raw ↤ text
+    return raw
+}
+
+@ public
+fn utf8_len(string text) → signed {
+    let list<b8> raw ↤ text
+    return raw.length()
+}
+
+fn is_phase_byte(signed b) → bool {
+    if b ≽ 97 and b ≼ 122 {
+        return true
+    }
+
+    if b ≽ 48 and b ≼ 57 {
+        return true
+    }
+
+    return b ≡ 95
+}
+
+@ public
+fn is_valid_phase(string phase) → bool {
+    let list<b8> raw ↤ phase
+
+    if raw.length() ≡ 0 or raw.length() ≻ 64 {
+        return false
+    }
+
+    for from raw let byte {
+        let signed b ↤ byte ↦ u8
+
+        if ¬ is_phase_byte(b) then return false
+    }
+
+    return true
+}
+
+@ public
+fn has_framed_prefix(string body) → bool {
+    let list<b8> raw ↤ body
+    mut signed pos ← 0
+
+    for ∞ while pos ≺ raw.length() {
+        let signed b ↤ raw[pos] ↦ u8
+
+        if b ∉ [9, 10, 11, 12, 13, 32] then break
+
+        pos ↑
+    }
+
+    if pos + 4 ≻ raw.length() then return false
+
+    let signed b0 ↤ raw[pos] ↦ u8
+    let signed b1 ↤ raw[pos + 1] ↦ u8
+    let signed b2 ↤ raw[pos + 2] ↦ u8
+    let signed b3 ↤ raw[pos + 3] ↦ u8
+    return b0 ≡ 43 and b1 ≡ 43 and b2 ≡ 43 and b3 ≡ 32
+}
+
+@ public
+fn val_str(string x) → value {
+    return x ↦ value
+}
+
+@ public
+fn val_opt_str(string ∪ none x) → value {
+    return x ↦ value
+}
+
+@ public
+fn val_bool(bool x) → value {
+    return x ↦ value
+}
+
+@ public
+fn val_int(signed x) → value {
+    return x ↦ value
+}
+
+@ public
+fn val_opt_int(signed ∪ none x) → value {
+    return x ↦ value
+}
+
+@ public
+fn val_map(map<string, value> x) → value {
+    return x ↦ value
+}
+
+@ public
+fn val_list(list<value> x) → value {
+    return x ↦ value
+}
+
+@ public
+fn stringify_value_map(map<string, value> obj, ProtocolLimits limits, string label) → string ⇥ ProtocolError {
+    let string line
+
+    do {
+        let json doc ↤ obj ↦ value
+        line ← json.stringify(doc)
+    }
+    catch err {
+        throw variant InvalidJson { message ← "failed to serialize protocol record §: §"(label, err) }
+    }
+
+    let signed line_len ← utf8_len(line)
+
+    if line_len + 1 ≻ limits.max_record_bytes then throw variant Oversized { message ← "protocol record § size § exceeds max_record_bytes §"(label, line_len + 1, limits.max_record_bytes) }
+
+    return line
+}
+
+@ public
+fn error_kind(ProtocolError err) → string {
+    match err {
+        case InvalidFraming let ? then return "invalid_framing"
+        case Oversized let ? then return "oversized"
+        case InvalidJson let ? then return "invalid_json"
+        case InvalidSchema let ? then return "invalid_schema"
+        case UnknownField let ? then return "unknown_field"
+        case InvalidPath let ? then return "invalid_path"
+        case InvalidDigest let ? then return "invalid_digest"
+        case InvalidLocale let ? then return "invalid_locale"
+        case DuplicateEntry let ? then return "duplicate_entry"
+        case CountMismatch let ? then return "count_mismatch"
+        case DigestMismatch let ? then return "digest_mismatch"
+        case MissingTerminal let ? then return "missing_terminal"
+        case TrailingRecord let ? then return "trailing_record"
+        case SymlinkEscape let ? then return "symlink_escape"
+        case IoFailure let ? then return "io_failure"
+    }
+}
+
+@ public
+fn sha256_hex_bytes(list<b8> data) → string ⇥ ProtocolError {
+    do {
+        let list<b8> digest_bytes ← crypto.digest<via sha256>(data)
+        return encoding.hex(digest_bytes)
+    }
+    catch err {
+        throw variant Oversized { message ← "sha256 digest failed: §"(err) }
+    }
+}
+
+@ public
+fn is_lower_hex_byte(signed b) → bool {
+    return (b ≽ 48 and b ≼ 57) or (b ≽ 97 and b ≼ 102)
+}
+
+@ public
+fn is_sha256_hex(string text) → bool {
+    let list<b8> raw ↤ text
+
+    if raw.length() ≢ 64 then return false
+
+    for from raw let byte {
+        let signed b ↤ byte ↦ u8
+
+        if ¬ is_lower_hex_byte(b) then return false
+    }
+
+    return true
+}
+
+@ public
+fn validate_sha256(string field, string text) → void ⇥ ProtocolError {
+    if ¬ is_sha256_hex(text) then throw variant InvalidDigest { message ← "§ must be a 64-character lowercase SHA-256 hex digest, got '§'"(field, text) }
+}
+
+fn is_control_byte(signed b) → bool {
+    return b ≺ 32 or b ≡ 127
+}
+
+fn is_trimmed_empty(string text) → bool {
+    let list<b8> raw ↤ text
+
+    for from raw let byte {
+        let signed b ↤ byte ↦ u8
+
+        if b ∉ [9, 10, 11, 12, 13, 32] then return false
+    }
+
+    return true
+}
+
+@ public
+fn validate_metadata_string(string field, string text, ProtocolLimits limits) → void ⇥ ProtocolError {
+    if is_trimmed_empty(text) then throw variant InvalidSchema { message ← "§ must not be empty"(field) }
+
+    let list<b8> raw ↤ text
+
+    if raw.length() ≻ limits.max_field_bytes then throw variant Oversized { message ← "§ length § exceeds max_field_bytes §"(field, raw.length(), limits.max_field_bytes) }
+
+    for from raw let byte {
+        let signed b ↤ byte ↦ u8
+
+        if is_control_byte(b) then throw variant InvalidSchema { message ← "§ must not contain control characters"(field) }
+    }
+}
+
+fn is_locale_byte(signed b) → bool {
+    if b ≽ 97 and b ≼ 122 {
+        return true
+    }
+
+    if b ≽ 48 and b ≼ 57 {
+        return true
+    }
+
+    return b ≡ 45 or b ≡ 95
+}
+
+@ public
+fn validate_locale(string locale, ProtocolLimits limits) → void ⇥ ProtocolError {
+    validate_metadata_string("locale", locale, limits)
+    let list<b8> raw ↤ locale
+
+    for from raw let byte {
+        let signed b ↤ byte ↦ u8
+
+        if ¬ is_locale_byte(b) then throw variant InvalidLocale { message ← "invalid locale identifier '§'"(locale) }
+    }
+}
+
+fn is_ascii_alpha(signed b) → bool {
+    return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
+}
+
+@ public
+fn looks_like_windows_drive(string text) → bool {
+    let list<b8> raw ↤ text
+
+    if raw.length() ≺ 2 then return false
+
+    let signed b0 ↤ raw[0] ↦ u8
+    let signed b1 ↤ raw[1] ↦ u8
+    return is_ascii_alpha(b0) and b1 ≡ 58
+}
+
+@ public
+fn looks_like_absolute_path(string text) → bool {
+    return text.starts_with("/") or text.starts_with("\\") or looks_like_windows_drive(text)
+}
+
+fn has_nul_or_backslash(string text) → bool {
+    let list<b8> raw ↤ text
+
+    for from raw let byte {
+        let signed b ↤ byte ↦ u8
+
+        if b ≡ 0 or b ≡ 92 {
+            return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn validate_relative_fab_path(string field, string text, ProtocolLimits limits) → void ⇥ ProtocolError {
+    if text ≡ "" then throw variant InvalidPath { message ← "§ must not be empty"(field) }
+
+    let list<b8> raw ↤ text
+
+    if raw.length() ≻ limits.max_path_bytes then throw variant Oversized { message ← "§ length § exceeds max_path_bytes §"(field, raw.length(), limits.max_path_bytes) }
+
+    if text.starts_with("/") or text.ends_with("/") or has_nul_or_backslash(text) {
+        throw variant InvalidPath { message ← "§ must be a clean slash-separated relative path: '§'"(field, text) }
+    }
+
+    if looks_like_windows_drive(text) then throw variant InvalidPath { message ← "§ must not contain a drive prefix: '§'"(field, text) }
+
+    for from text.split("/") let segment {
+        if segment ∈ ["", ".", ".."] then throw variant InvalidPath { message ← "§ contains disallowed path segment: '§'"(field, text) }
+    }
+
+    if ¬ text.ends_with(".fab") then throw variant InvalidPath { message ← "§ must end with '.fab': '§'"(field, text) }
+}
+
+@ public
+fn reject_unknown_keys(map<string, value> obj, list<string> allowed, string label) → void ⇥ ProtocolError {
+    for ref obj let key {
+        if key ∉ allowed then throw variant UnknownField { message ← "§ contains unexpected or forbidden field '§'"(label, key) }
+    }
+}
+
+@ public
+fn require_object(value raw, string label) → map<string, value> ⇥ ProtocolError {
+    if raw ⊭ map<string, value> then throw variant InvalidSchema { message ← "§ must be a JSON object"(label) }
+
+    do {
+        let map<string, value> obj ↤ raw
+        return obj
+    }
+    catch err {
+        throw variant InvalidSchema { message ← "§ must be a JSON object"(label) }
+    }
+}
+
+@ public
+fn require_list(value raw, string label) → list<value> ⇥ ProtocolError {
+    if raw ⊭ list<value> then throw variant InvalidSchema { message ← "§ must be a JSON array"(label) }
+
+    do {
+        let list<value> items ↤ raw
+        return items
+    }
+    catch err {
+        throw variant InvalidSchema { message ← "§ must be a JSON array"(label) }
+    }
+}
+
+@ public
+fn require_field(map<string, value> obj, string key, string label) → value ⇥ ProtocolError {
+    if key ∉ obj then throw variant InvalidSchema { message ← "§ missing required field '§'"(label, key) }
+
+    return obj.get(key)
+}
+
+@ public
+fn require_string_field(map<string, value> obj, string key, string label) → string ⇥ ProtocolError {
+    let value raw ← require_field(obj, key, label)
+
+    if raw ⊭ string then throw variant InvalidSchema { message ← "§.§ must be a string"(label, key) }
+
+    do {
+        let string out ↤ raw
+        return out
+    }
+    catch err {
+        throw variant InvalidSchema { message ← "§.§ must be a string"(label, key) }
+    }
+}
+
+@ public
+fn optional_string_field(map<string, value> obj, string key, string label) → string ∪ none ⇥ ProtocolError {
+    if key ∉ obj then return null
+
+    let value raw ← obj.get(key)
+
+    if raw ⊨ none then return null
+
+    if raw ⊭ string then throw variant InvalidSchema { message ← "§.§ must be a string or null"(label, key) }
+
+    do {
+        let string out ↤ raw
+        return out
+    }
+    catch err {
+        throw variant InvalidSchema { message ← "§.§ must be a string or null"(label, key) }
+    }
+}
+
+@ public
+fn require_bool_field(map<string, value> obj, string key, string label) → bool ⇥ ProtocolError {
+    let value raw ← require_field(obj, key, label)
+
+    if raw ⊭ bool then throw variant InvalidSchema { message ← "§.§ must be a boolean"(label, key) }
+
+    do {
+        let bool out ↤ raw
+        return out
+    }
+    catch err {
+        throw variant InvalidSchema { message ← "§.§ must be a boolean"(label, key) }
+    }
+}
+
+@ public
+fn require_unsigned_int_field(map<string, value> obj, string key, string label) → signed ⇥ ProtocolError {
+    let value raw ← require_field(obj, key, label)
+
+    if raw ⊭ signed then throw variant InvalidSchema { message ← "§.§ must be a non-negative integer"(label, key) }
+
+    do {
+        let signed out ↤ raw
+
+        if out ≺ 0 then throw variant InvalidSchema { message ← "§.§ must be a non-negative integer"(label, key) }
+
+        return out
+    }
+    catch err {
+        throw variant InvalidSchema { message ← "§.§ must be a non-negative integer"(label, key) }
+    }
+}
+
+@ public
+fn optional_unsigned_int_field(map<string, value> obj, string key, string label) → signed ∪ none ⇥ ProtocolError {
+    if key ∉ obj then return null
+
+    let value raw ← obj.get(key)
+
+    if raw ⊨ none then return null
+
+    if raw ⊭ signed then throw variant InvalidSchema { message ← "§.§ must be a non-negative integer or null"(label, key) }
+
+    do {
+        let signed out ↤ raw
+
+        if out ≺ 0 then throw variant InvalidSchema { message ← "§.§ must be a non-negative integer or null"(label, key) }
+
+        return out
+    }
+    catch err {
+        throw variant InvalidSchema { message ← "§.§ must be a non-negative integer or null"(label, key) }
+    }
+}
+
+@ public
+fn validate_case_request(BatchCaseRequest item, ProtocolLimits limits) → void ⇥ ProtocolError {
+    if item.schema ≢ PROTOCOL_SCHEMA_VERSION then throw variant InvalidSchema { message ← "§: request schema mismatch § (expected §)"(item.case_id, item.schema, PROTOCOL_SCHEMA_VERSION) }
+
+    validate_relative_fab_path("case_id", item.case_id, limits)
+    validate_relative_fab_path("logical_path", item.logical_path, limits)
+    validate_relative_fab_path("relative_input_path", item.relative_input_path, limits)
+    validate_sha256("original_sha256", item.original_sha256)
+    validate_sha256("library_context_sha256", item.library_context_sha256)
+    validate_locale(item.locale, limits)
+    let bool expected_test_only ← ¬ item.section_roles.has_program and item.section_roles.has_test_section
+
+    if item.section_roles.test_only ≢ expected_test_only then throw variant InvalidSchema { message ← "§: inconsistent section_roles (has_program=§, has_test_section=§, test_only=§)"(item.case_id, item.section_roles.has_program, item.section_roles.has_test_section, item.section_roles.test_only) }
+}
+
+fn validate_unique_case_keys(BatchCaseRequest item, mut set<string> seen_ids, mut set<string> seen_paths, mut set<string> seen_inputs) → void ⇥ ProtocolError {
+    if item.case_id ∈ seen_ids then throw variant DuplicateEntry { message ← "duplicate case_id in request batch: §"(item.case_id) }
+
+    if item.logical_path ∈ seen_paths then throw variant DuplicateEntry { message ← "duplicate logical_path in request batch: §"(item.logical_path) }
+
+    if item.relative_input_path ∈ seen_inputs then throw variant DuplicateEntry { message ← "duplicate relative_input_path in request batch: §"(item.relative_input_path) }
+
+    seen_ids.add(item.case_id)
+    seen_paths.add(item.logical_path)
+    seen_inputs.add(item.relative_input_path)
+}
+
+fn validate_case_request_set(list<BatchCaseRequest> cases, string expected_context_sha, ProtocolLimits limits) → void ⇥ ProtocolError {
+    mut set<string> seen_ids ← empty
+    mut set<string> seen_paths ← empty
+    mut set<string> seen_inputs ← empty
+
+    for from cases let item {
+        validate_case_request(item, limits)
+
+        if item.library_context_sha256 ≢ expected_context_sha then throw variant DigestMismatch { message ← "§: library_context_sha256 mismatch against batch terminal"(item.case_id) }
+
+        validate_unique_case_keys(item, mut seen_ids, mut seen_paths, mut seen_inputs)
+    }
+}
+
+fn case_before_for_digest(BatchCaseRequest left, BatchCaseRequest right) → bool {
+    if left.logical_path ≢ right.logical_path then return left.logical_path ≺ right.logical_path
+
+    return left.case_id ≺ right.case_id
+}
+
+fn sort_cases_for_digest(list<BatchCaseRequest> cases) → list<BatchCaseRequest> {
+    mut list<BatchCaseRequest> ordered ← copy cases
+    let signed count ← ordered.length()
+
+    for exclusive count let i {
+        mut signed j ← i
+
+        for ∞ while j ≻ 0 and case_before_for_digest(ordered[j], ordered[j - 1]) {
+            ordered.swap(j - 1, j) ⊥ pass
+            j ↓
+        }
+    }
+
+    return ordered
+}
+
+fn append_nul_field(mut list<b8> buf, string text) → void {
+    let list<b8> raw ↤ text
+    buf.extend(raw)
+    buf.append(0 ∷ b8)
+}
+
+fn flag_byte(bool flag) → b8 {
+    if flag then return 49 ∷ b8
+
+    return 48 ∷ b8
+}
+
+@ public
+fn compute_batch_digest(list<BatchCaseRequest> cases) → string ⇥ ProtocolError {
+    let list<BatchCaseRequest> ordered ← sort_cases_for_digest(cases)
+    mut list<b8> buf ← empty
+
+    for from ordered let item {
+        append_nul_field(mut buf, item.case_id)
+        append_nul_field(mut buf, item.logical_path)
+        append_nul_field(mut buf, item.original_sha256)
+        append_nul_field(mut buf, item.locale)
+        append_nul_field(mut buf, item.relative_input_path)
+        append_nul_field(mut buf, item.library_context_sha256)
+        buf.append(flag_byte(item.section_roles.has_program))
+        buf.append(flag_byte(item.section_roles.has_test_section))
+        buf.append(flag_byte(item.section_roles.test_only))
+        buf.append(10 ∷ b8)
+    }
+
+    return sha256_hex_bytes(buf)
+}
+
+@ public
+fn validate_batch_request(BatchRequest batch, ProtocolLimits limits) → void ⇥ ProtocolError {
+    if batch.end.schema ≢ PROTOCOL_SCHEMA_VERSION then throw variant InvalidSchema { message ← "request terminal schema mismatch: got §, expected §"(batch.end.schema, PROTOCOL_SCHEMA_VERSION) }
+
+    validate_sha256("manifest_sha256", batch.end.manifest_sha256)
+    validate_sha256("library_context_sha256", batch.end.library_context_sha256)
+    validate_sha256("batch_digest", batch.end.batch_digest)
+
+    if batch.cases.length() ≻ limits.max_batch_cases then throw variant Oversized { message ← "batch case count § exceeds max_batch_cases §"(batch.cases.length(), limits.max_batch_cases) }
+
+    if batch.end.case_count ≢ batch.cases.length() then throw variant CountMismatch { message ← "request terminal case_count mismatch: terminal=§, actual=§"(batch.end.case_count, batch.cases.length()) }
+
+    validate_case_request_set(batch.cases, batch.end.library_context_sha256, limits)
+    let string computed ← compute_batch_digest(batch.cases)
+
+    if batch.end.batch_digest ≢ computed then throw variant DigestMismatch { message ← "request batch_digest mismatch: terminal=§, computed=§"(batch.end.batch_digest, computed) }
+}
+
+fn parse_section_roles(map<string, value> obj, string label) → SectionRoles ⇥ ProtocolError {
+    let string roles_label ← "§.section_roles"(label)
+    let map<string, value> roles ← require_object(require_field(obj, "section_roles", label), roles_label)
+    reject_unknown_keys(roles, ["has_program", "has_test_section", "test_only"], roles_label)
+    return SectionRoles { has_program ← require_bool_field(roles, "has_program", roles_label), has_test_section ← require_bool_field(roles, "has_test_section", roles_label), test_only ← require_bool_field(roles, "test_only", roles_label) }
+}
+
+fn parse_case_record(map<string, value> obj, string label) → BatchCaseRequest ⇥ ProtocolError {
+    let list<string> allowed ← ["kind", "schema", "case_id", "logical_path", "original_sha256", "locale", "relative_input_path", "library_context_sha256", "section_roles"]
+    reject_unknown_keys(obj, allowed, label)
+    return BatchCaseRequest { schema ← require_unsigned_int_field(obj, "schema", label), case_id ← require_string_field(obj, "case_id", label), logical_path ← require_string_field(obj, "logical_path", label), original_sha256 ← require_string_field(obj, "original_sha256", label), locale ← require_string_field(obj, "locale", label), relative_input_path ← require_string_field(obj, "relative_input_path", label), library_context_sha256 ← require_string_field(obj, "library_context_sha256", label), section_roles ← parse_section_roles(obj, label) }
+}
+
+fn parse_end_record(map<string, value> obj, string label) → BatchRequestEnd ⇥ ProtocolError {
+    let list<string> allowed ← ["kind", "schema", "case_count", "manifest_sha256", "library_context_sha256", "batch_digest"]
+    reject_unknown_keys(obj, allowed, label)
+    return BatchRequestEnd { schema ← require_unsigned_int_field(obj, "schema", label), case_count ← require_unsigned_int_field(obj, "case_count", label), manifest_sha256 ← require_string_field(obj, "manifest_sha256", label), library_context_sha256 ← require_string_field(obj, "library_context_sha256", label), batch_digest ← require_string_field(obj, "batch_digest", label) }
+}
+
+fn parse_json_object_line(string line_text, string label) → map<string, value> ⇥ ProtocolError {
+    do {
+        let json parsed ← json.parse(line_text)
+        let value tree ↤ parsed
+        return require_object(tree, label)
+    }
+    catch err {
+        match err {
+            case ProtocolError then throw err
+            default then throw variant InvalidJson { message ← "malformed JSON in §: §"(label, err) }
+        }
+    }
+}
+
+class RequestParseState {
+    mut list<BatchCaseRequest> cases = empty
+    mut BatchRequestEnd ∪ none end = null
+    mut signed line_no = 0
+}
+
+fn consume_request_line(mut RequestParseState state, string line_text, ProtocolLimits limits) → void ⇥ ProtocolError {
+    state.line_no ↑
+    let string label ← "request line §"(state.line_no)
+
+    if state.end ⊭ none then throw variant TrailingRecord { message ← "unexpected trailing record after terminal 'end' at line §"(state.line_no) }
+
+    if line_text ≡ "" then throw variant InvalidFraming { message ← "unexpected empty line in request stream at line §"(state.line_no) }
+
+    let map<string, value> obj ← parse_json_object_line(line_text, label)
+    let string kind ← require_string_field(obj, "kind", label)
+
+    if kind ≡ "case" {
+        if state.cases.length() ≽ limits.max_batch_cases then throw variant Oversized { message ← "request stream exceeds max_batch_cases §"(limits.max_batch_cases) }
+
+        state.cases.append(parse_case_record(obj, label))
+        return
+    }
+
+    if kind ≡ "end" {
+        state.end ← parse_end_record(obj, label)
+        return
+    }
+
+    throw variant InvalidSchema { message ← "§ has unknown kind '§'"(label, kind) }
+}
+
+fn finalize_request_stream(RequestParseState state, ProtocolLimits limits) → BatchRequest ⇥ ProtocolError {
+    let BatchRequestEnd ∪ none terminal ← state.end
+
+    if terminal ⊨ none then throw variant MissingTerminal { message ← "request JSONL stream missing terminal 'end' record" }
+
+    let BatchRequest batch ← BatchRequest { cases ← state.cases, end ← terminal }
+    validate_batch_request(batch, limits)
+    return batch
+}
+
+fn decode_utf8_line(list<b8> line_bytes, signed line_no) → string ⇥ ProtocolError {
+    do {
+        return line_bytes ↦ string
+    }
+    catch err {
+        throw variant InvalidFraming { message ← "invalid UTF-8 in request line §: §"(line_no, err) }
+    }
+}
+
+fn push_line_byte(mut list<b8> current, b8 raw_byte, signed line_no, ProtocolLimits limits) → bool ⇥ ProtocolError {
+    let signed b ↤ raw_byte ↦ u8
+
+    if current.length() + 1 ≻ limits.max_record_bytes then throw variant Oversized { message ← "JSONL record exceeds max_record_bytes §"(limits.max_record_bytes) }
+
+    if b ≡ 13 then throw variant InvalidFraming { message ← "JSONL record at line § must use LF line endings without CR bytes"(line_no) }
+
+    if b ≡ 10 then return true
+
+    current.append(raw_byte)
+    return false
+}
+
+fn feed_chunk_to_request_parser(mut RequestParseState state, mut list<b8> current, list<b8> chunk, ProtocolLimits limits) → void ⇥ ProtocolError {
+    for from chunk let raw_byte {
+        let bool finished_line ← push_line_byte(mut current, raw_byte, state.line_no + 1, limits)
+
+        if finished_line {
+            let string line_text ← decode_utf8_line(current, state.line_no + 1)
+            current ← empty
+            consume_request_line(mut state, line_text, limits)
+        }
+    }
+}
+
+@ public
+fn parse_batch_requests_bytes(list<b8> raw, ProtocolLimits limits) → BatchRequest ⇥ ProtocolError {
+    mut RequestParseState state ← RequestParseState {}
+    mut list<b8> current ← empty
+    feed_chunk_to_request_parser(mut state, mut current, raw, limits)
+
+    if current.length() ≻ 0 then throw variant InvalidFraming { message ← "incomplete request JSONL write at line §: missing trailing newline"(state.line_no + 1) }
+
+    return finalize_request_stream(state, limits)
+}
+
+fn close_reader_quietly(mut fs.Reader reader) → void {
+    reader.close()
+}
+
+fn read_request_chunks(fs.Reader reader, mut RequestParseState state, mut list<b8> current, ProtocolLimits limits) → void ⇥ ProtocolError {
+    let signed chunk_cap ← limits.max_record_bytes ⊓ 65536 ⊔ 1
+
+    for ∞ {
+        let list<b8> ∪ none maybe_chunk
+
+        do {
+            maybe_chunk ← reader.next(chunk_cap)
+        }
+        catch err {
+            throw variant IoFailure { message ← "failed reading request stream: §"(err) }
+        }
+
+        if maybe_chunk ⊨ none then break
+
+        feed_chunk_to_request_parser(mut state, mut current, maybe_chunk, limits)
+    }
+}
+
+@ public
+fn read_batch_requests_file(string path, ProtocolLimits limits) → BatchRequest ⇥ ProtocolError {
+    if ¬ fs.exists(path) then throw variant IoFailure { message ← "requests file does not exist: §"(path) }
+
+    if fs.is_symlink(path) then throw variant SymlinkEscape { message ← "requests file must not be a symlink: §"(path) }
+
+    if ¬ fs.is_regular(path) then throw variant InvalidPath { message ← "requests file is not a regular file: §"(path) }
+
+    mut fs.Reader reader
+
+    do {
+        reader ← fs.reader(path)
+    }
+    catch err {
+        throw variant IoFailure { message ← "cannot open requests file §: §"(path, err) }
+    }
+
+    mut RequestParseState state ← RequestParseState {}
+    mut list<b8> current ← empty
+
+    do {
+        read_request_chunks(reader, mut state, mut current, limits)
+    }
+    catch err {
+        close_reader_quietly(mut reader)
+        throw err
+    }
+
+    close_reader_quietly(mut reader)
+
+    if current.length() ≻ 0 then throw variant InvalidFraming { message ← "incomplete request JSONL write at line §: missing trailing newline"(state.line_no + 1) }
+
+    return finalize_request_stream(state, limits)
+}
+
++++ faber test
+import from "./request"
+
+fn sample_case(string case_id, string logical_path, string locale, bool has_prog, bool has_test) → request.BatchCaseRequest {
+    let string sha_a ← "0000000000000000000000000000000000000000000000000000000000000000"
+    let string sha_ctx ← "1111111111111111111111111111111111111111111111111111111111111111"
+    return request.BatchCaseRequest {
+        schema ← 1,
+        case_id ← case_id,
+        logical_path ← logical_path,
+        original_sha256 ← sha_a,
+        locale ← locale,
+        relative_input_path ← case_id,
+        library_context_sha256 ← sha_ctx,
+        section_roles ← request.SectionRoles {
+            has_program ← has_prog,
+            has_test_section ← has_test,
+            test_only ← (¬ has_prog) and has_test
+        }
+    }
+}
+
+fn case_line(request.BatchCaseRequest item) → string {
+    return «{"kind":"case","schema":§,"case_id":"§","logical_path":"§","original_sha256":"§","locale":"§","relative_input_path":"§","library_context_sha256":"§","section_roles":{"has_program":§,"has_test_section":§,"test_only":§}}»(
+        item.schema,
+        item.case_id,
+        item.logical_path,
+        item.original_sha256,
+        item.locale,
+        item.relative_input_path,
+        item.library_context_sha256,
+        item.section_roles.has_program,
+        item.section_roles.has_test_section,
+        item.section_roles.test_only
+    )
+}
+
+fn end_line(signed count, string manifest_sha, string ctx_sha, string digest) → string {
+    return «{"kind":"end","schema":1,"case_count":§,"manifest_sha256":"§","library_context_sha256":"§","batch_digest":"§"}»(
+        count,
+        manifest_sha,
+        ctx_sha,
+        digest
+    )
+}
+
+fn parse_err_kind(string wire, request.ProtocolLimits limits) → string {
+    let list<b8> raw ↤ wire
+
+    do {
+        let request.BatchRequest ? ← request.parse_batch_requests_bytes(raw, limits)
+        return "ok"
+    }
+    catch err {
+        return request.error_kind(err)
+    }
+}
+
+fn must_parse_batch(list<b8> raw) → request.BatchRequest {
+    do {
+        return request.parse_batch_requests_bytes(raw, request.default_limits())
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+describe "B1 request validation and parsing" {
+    test "parses valid request batch independent of case order" {
+        let request.BatchCaseRequest a ← sample_case("a.fab", "corpus/reference/a.fab", "en", true, false)
+        let request.BatchCaseRequest b ← sample_case("b.fab", "corpus/reference/b.fab", "la", false, true)
+        let string m_sha ← "3333333333333333333333333333333333333333333333333333333333333333"
+        let string c_sha ← "1111111111111111111111111111111111111111111111111111111111111111"
+        let string d_ab ← request.compute_batch_digest([a, b]) ⊥ ""
+        let string d_ba ← request.compute_batch_digest([b, a]) ⊥ ""
+        assert d_ab ≡ d_ba
+        assert request.is_sha256_hex(d_ab)
+        let string wire ← "§\n§\n§\n"(case_line(b), case_line(a), end_line(2, m_sha, c_sha, d_ab))
+        let list<b8> raw ↤ wire
+        let request.BatchRequest parsed ← must_parse_batch(raw)
+        assert parsed.cases.length() ≡ 2
+        assert parsed.end.case_count ≡ 2
+        assert parsed.end.batch_digest ≡ d_ab
+    }
+
+    test "rejects missing trailing newline, missing end, CR, and trailing line" {
+        let request.BatchCaseRequest a ← sample_case("a.fab", "a.fab", "en", true, false)
+        let string m_sha ← "3333333333333333333333333333333333333333333333333333333333333333"
+        let string c_sha ← "1111111111111111111111111111111111111111111111111111111111111111"
+        let string d_a ← request.compute_batch_digest([a]) ⊥ ""
+        let request.ProtocolLimits lim ← request.default_limits()
+        let string valid_no_nl ← "§\n§"(case_line(a), end_line(1, m_sha, c_sha, d_a))
+        assert parse_err_kind(valid_no_nl, lim) ≡ "invalid_framing"
+        let string missing_end ← "§\n"(case_line(a))
+        assert parse_err_kind(missing_end, lim) ≡ "missing_terminal"
+        let string with_cr ← "§\r\n§\n"(case_line(a), end_line(1, m_sha, c_sha, d_a))
+        assert parse_err_kind(with_cr, lim) ≡ "invalid_framing"
+        let string with_trailing ← "§\n§\n§\n"(case_line(a), end_line(1, m_sha, c_sha, d_a), case_line(a))
+        assert parse_err_kind(with_trailing, lim) ≡ "trailing_record"
+    }
+
+    test "rejects duplicates, unknown fields, bad paths, and oversized lines" {
+        let request.BatchCaseRequest a ← sample_case("a.fab", "a.fab", "en", true, false)
+        let string m_sha ← "3333333333333333333333333333333333333333333333333333333333333333"
+        let string c_sha ← "1111111111111111111111111111111111111111111111111111111111111111"
+        let string d_dup ← request.compute_batch_digest([a, a]) ⊥ ""
+        let request.ProtocolLimits lim ← request.default_limits()
+        let string dup_wire ← "§\n§\n§\n"(case_line(a), case_line(a), end_line(2, m_sha, c_sha, d_dup))
+        assert parse_err_kind(dup_wire, lim) ≡ "duplicate_entry"
+        let string extra_field ← «{"kind":"end","schema":1,"case_count":0,"manifest_sha256":"§","library_context_sha256":"§","batch_digest":"§","expected":"cheat"}»(m_sha, c_sha, request.compute_batch_digest(empty) ⊥ "") + "\n"
+        assert parse_err_kind(extra_field, lim) ≡ "unknown_field"
+        let request.BatchCaseRequest bad_path ← sample_case("../escape.fab", "a.fab", "en", true, false)
+        let string d_bad ← request.compute_batch_digest([bad_path]) ⊥ ""
+        let string bad_wire ← "§\n§\n"(case_line(bad_path), end_line(1, m_sha, c_sha, d_bad))
+        assert parse_err_kind(bad_wire, lim) ≡ "invalid_path"
+        let request.ProtocolLimits tiny ← request.ProtocolLimits { max_record_bytes ← 32 }
+        assert parse_err_kind("§\n"(end_line(0, m_sha, c_sha, d_dup)), tiny) ≡ "oversized"
+    }
+}
