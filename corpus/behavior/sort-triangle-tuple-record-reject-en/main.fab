@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5237"
+diagnostics = ["E1061"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Item {
+    let signed id
+}
+
+class Row {
+    let tuple<signed, Item> pair
+}
+
+fn bad_record_tuple(list<Row> rows) → list<Row> {
+    return sort from rows by [pair ▲]
+}

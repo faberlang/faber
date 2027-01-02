@@ -1,0 +1,199 @@
++++ toml
+locale = "la"
+origin = "faberlang/faber#5237"
+
++++ faber
+importa ex "norma:console"
+
+genus Par {
+    sit iuncta<signatus, signatus> par
+    sit signatus id
+}
+
+genus Nidum {
+    sit iuncta<iuncta<signatus, textus>, signatus> clavis
+    sit signatus id
+}
+
+genus Mixtum {
+    sit iuncta<signatus, textus, bivalens> clavis
+    sit signatus id
+}
+
+genus Fluctus {
+    sit iuncta<f64, signatus> clavis
+    sit signatus id
+}
+
+genus NullPar {
+    sit iuncta<signatus, signatus> ∪ nihil par
+    sit signatus id
+}
+
+genus SpontePar {
+    sit iuncta<signatus, signatus> par sponte
+    sit signatus id
+}
+
+functio par_indices(lista<Par> ordines) → textus {
+    varia textus out ← ""
+
+    itera ex ordines sit r {
+        si out ≡ "" {
+            out ← "§"(r.id)
+        }
+        secus {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    redde out
+}
+
+functio nidum_indices(lista<Nidum> ordines) → textus {
+    varia textus out ← ""
+
+    itera ex ordines sit r {
+        si out ≡ "" {
+            out ← "§"(r.id)
+        }
+        secus {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    redde out
+}
+
+functio mixtum_indices(lista<Mixtum> ordines) → textus {
+    varia textus out ← ""
+
+    itera ex ordines sit r {
+        si out ≡ "" {
+            out ← "§"(r.id)
+        }
+        secus {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    redde out
+}
+
+functio fluctus_indices(lista<Fluctus> ordines) → textus {
+    varia textus out ← ""
+
+    itera ex ordines sit r {
+        si out ≡ "" {
+            out ← "§"(r.id)
+        }
+        secus {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    redde out
+}
+
+functio null_indices(lista<NullPar> ordines) → textus {
+    varia textus out ← ""
+
+    itera ex ordines sit r {
+        si out ≡ "" {
+            out ← "§"(r.id)
+        }
+        secus {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    redde out
+}
+
+functio sponte_indices(lista<SpontePar> ordines) → textus {
+    varia textus out ← ""
+
+    itera ex ordines sit r {
+        si out ≡ "" {
+            out ← "§"(r.id)
+        }
+        secus {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    redde out
+}
+
+incipit {
+    sit lista<Par> paria ← [Par { par ← [2, 1], id ← 3 }, Par { par ← [1, 2], id ← 2 }, Par { par ← [1, 1], id ← 4 }, Par { par ← [1, 1], id ← 1 }]
+    sit lista<Par> par_tri_asc ← ordinata ex paria secundum [par ▲]
+    sit lista<Par> par_sel_asc ← ordinata via ascendens ex paria sit r {
+        redde r.par
+    }
+    sit lista<Par> par_tri_desc ← ordinata ex paria secundum [par ▼]
+    sit lista<Par> par_sel_desc ← ordinata via descendens ex paria sit r {
+        redde r.par
+    }
+    adfirma par_indices(par_tri_asc) ≡ par_indices(par_sel_asc)
+    adfirma par_indices(par_tri_desc) ≡ par_indices(par_sel_desc)
+    console.out ⇇ "par-asc: §\n"(par_indices(par_tri_asc))
+    console.out ⇇ "par-desc: §\n"(par_indices(par_tri_desc))
+    console.out ⇇ "par-tie-asc: §\n"(par_indices(ordinata ex paria secundum [par ▲, id ▲]))
+    console.out ⇇ "par-orig: §\n"(par_indices(paria))
+
+    sit lista<Nidum> nida ← [Nidum { clavis ← [[1, "b"], 1], id ← 1 }, Nidum { clavis ← [[1, "a"], 2], id ← 2 }, Nidum { clavis ← [[1, "a"], 1], id ← 3 }]
+    adfirma nidum_indices(ordinata ex nida secundum [clavis ▲]) ≡ nidum_indices(ordinata via ascendens ex nida sit r {
+        redde r.clavis
+    })
+    console.out ⇇ "nidum-asc: §\n"(nidum_indices(ordinata ex nida secundum [clavis ▲]))
+
+    sit lista<Mixtum> mixta ← [Mixtum { clavis ← [1, "a", verum], id ← 1 }, Mixtum { clavis ← [1, "a", falsum], id ← 2 }, Mixtum { clavis ← [0, "z", verum], id ← 3 }]
+    adfirma mixtum_indices(ordinata ex mixta secundum [clavis ▲]) ≡ mixtum_indices(ordinata via ascendens ex mixta sit r {
+        redde r.clavis
+    })
+    console.out ⇇ "mixtum-asc: §\n"(mixtum_indices(ordinata ex mixta secundum [clavis ▲]))
+
+    sit f64 pnan ← 0.0 / 0.0
+    sit f64 nnan ← -pnan
+    sit f64 pzero ← 0.0
+    sit f64 nzero ← -0.0
+    sit lista<Fluctus> fluctus ← [Fluctus { clavis ← [pnan, 0], id ← 1 }, Fluctus { clavis ← [pzero, 1], id ← 2 }, Fluctus { clavis ← [nnan, 0], id ← 3 }, Fluctus { clavis ← [nzero, 2], id ← 4 }, Fluctus { clavis ← [pzero, 0], id ← 5 }]
+    adfirma fluctus_indices(ordinata ex fluctus secundum [clavis ▲]) ≡ fluctus_indices(ordinata via ascendens ex fluctus sit r {
+        redde r.clavis
+    })
+    adfirma fluctus_indices(ordinata ex fluctus secundum [clavis ▼]) ≡ fluctus_indices(ordinata via descendens ex fluctus sit r {
+        redde r.clavis
+    })
+    console.out ⇇ "f64-asc: §\n"(fluctus_indices(ordinata ex fluctus secundum [clavis ▲]))
+    console.out ⇇ "f64-desc: §\n"(fluctus_indices(ordinata ex fluctus secundum [clavis ▼]))
+
+    sit lista<NullPar> nulla_paria ← [NullPar { par ← [2, 0], id ← 1 }, NullPar { par ← nulla, id ← 4 }, NullPar { par ← [1, 1], id ← 2 }, NullPar { par ← nulla, id ← 3 }]
+    sit lista<SpontePar> sponte_paria ← [SpontePar { par ← [2, 0], id ← 1 }, SpontePar { id ← 4 }, SpontePar { par ← [1, 1], id ← 2 }, SpontePar { id ← 3 }]
+    sit textus asc_last ← null_indices(ordinata ex nulla_paria secundum [par ▲, id ▲])
+    sit textus desc_last ← null_indices(ordinata ex nulla_paria secundum [par ▼, id ▲])
+    sit textus asc_first ← null_indices(ordinata ex nulla_paria secundum [par △, id ▲])
+    sit textus desc_first ← null_indices(ordinata ex nulla_paria secundum [par ▽, id ▲])
+    adfirma sponte_indices(ordinata ex sponte_paria secundum [par ▲, id ▲]) ≡ asc_last
+    adfirma sponte_indices(ordinata ex sponte_paria secundum [par ▼, id ▲]) ≡ desc_last
+    adfirma sponte_indices(ordinata ex sponte_paria secundum [par △, id ▲]) ≡ asc_first
+    adfirma sponte_indices(ordinata ex sponte_paria secundum [par ▽, id ▲]) ≡ desc_first
+    console.out ⇇ "opt-asc-last: §\n"(asc_last)
+    console.out ⇇ "opt-desc-last: §\n"(desc_last)
+    console.out ⇇ "opt-asc-first: §\n"(asc_first)
+    console.out ⇇ "opt-desc-first: §\n"(desc_first)
+}
+
++++ text stdout
+par-asc: 4 1 2 3
+par-desc: 3 2 4 1
+par-tie-asc: 1 4 2 3
+par-orig: 3 2 4 1
+nidum-asc: 3 2 1
+mixtum-asc: 3 2 1
+f64-asc: 3 4 5 2 1
+f64-desc: 1 2 5 4 3
+opt-asc-last: 2 1 3 4
+opt-desc-last: 1 2 3 4
+opt-asc-first: 3 4 2 1
+opt-desc-first: 3 4 1 2
