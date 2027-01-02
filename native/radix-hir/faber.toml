@@ -1,0 +1,19 @@
+[package]
+name = "radix_hir"
+version = "0.1.0"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["rust", "clif"]
+
+[library]
+provider = "radix-hir"
+
+[locale]
+locale = "en"
+
+[format]
+style = "common"
