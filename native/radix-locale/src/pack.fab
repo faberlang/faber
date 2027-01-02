@@ -11,11 +11,15 @@ and \texttt{crates/radix-module/src/driver/mod.rs}.
 
 \subsection*{Separation and Sealing Contract}
 \begin{itemize}
-  \item \textbf{Four disjoint namespaces:} \texttt{Keyword},
-        \texttt{Annotation} (the 62 \texttt{KeywordKind::Annotation} keys from
-        \texttt{crates/radix-lexer/src/keywords.rs}), \texttt{Type}, and
-        \texttt{ProviderMember} (scoped by provider, package, module path,
-        optional owner, and member kind) keep separate forward and reverse maps.
+  \item \textbf{Namespaces:} \texttt{Keyword} retains every \texttt{[keywords]}
+        row (including annotation keys) in \texttt{keywords\_by\_*}, while
+        \texttt{Annotation} additionally projects the \texttt{KeywordKind::Annotation}
+        subset (62 keys in \texttt{crates/radix-lexer/src/keywords.rs}; 61 appear
+        in the core \texttt{en}/\texttt{la} packs because \texttt{"conversion"}
+        is registered as an alias of \texttt{"conversio"}). \texttt{Type},
+        \texttt{Intrinsic}, \texttt{Deprecated}, and \texttt{ProviderMember}
+        (scoped by provider, package, module path, optional owner, and member
+        kind) keep separate forward and reverse maps.
   \item \textbf{Exact spelling contract:} Reverse-lookup keys use the exact
         source spelling as supplied; callers must NFKC-normalize input before
         lookup, matching \texttt{LocalePack::keyword\_latin\_key}.
@@ -42,6 +46,8 @@ const string DEFAULT_PRODUCT_LOCALE = "en"
 @ public
 const list<string> SUPPORTED_CORE_LOCALES = ["en", "la"]
 
+# 62 KeywordKind::Annotation keys from crates/radix-lexer/src/keywords.rs.
+# 61 appear in core en/la packs: "conversion" is an alias of "conversio".
 const list<string> ANNOTATION_KEYWORD_KEYS = ["air", "alias", "allowed", "annotatio", "backward", "binding", "bound_resource_binding", "brevis", "cli", "closing", "commune", "contract", "conversio", "conversion", "cursor", "descriptio", "faber", "field", "forma", "fragment", "fragment_output", "futura", "hir-direct", "imperia", "imperium", "intutus", "json", "lane", "laxus", "longum", "meta", "methodus", "mir", "nega", "nomen", "nondum", "note", "nucleum", "obsoletum", "operandus", "optio", "ordering", "param", "permitte", "pipeline", "radix", "ratio", "replace", "resource_binding", "retired", "role", "route", "shader_contract", "since", "sinking", "target", "tier", "ubique", "varying", "versio", "verte", "vertex_layout"]
 
 const list<string> GROUP_CONDITIONAL = ["si", "sin", "secus"]
@@ -67,6 +73,7 @@ enum LocaleNamespace {
     Keyword,
     Annotation,
     TypeName,
+    Intrinsic,
     ProviderMember
 }
 
@@ -146,6 +153,22 @@ class MemberKey {
 class MemberEntry {
     let MemberKey key
     let string surface
+    let bool deprecated
+    let string ∪ none retired
+}
+
+@ public
+class DeprecatedMemberEntry {
+    let MemberKey key
+    let string surface
+    let string ∪ none retired
+}
+
+@ public
+class DeprecatedSpelling {
+    let string alias
+    let string canonical_key
+    let string ∪ none retired
 }
 
 @ public
@@ -183,7 +206,14 @@ class LocalePack {
     let map<string, string> types_by_id
     let map<string, string> types_by_spelling
     let map<string, list<string>> type_aliases_by_id
+    let map<string, string> intrinsics_by_id
+    let map<string, string> intrinsics_by_spelling
+    let map<string, list<string>> intrinsic_aliases_by_id
+    let map<string, DeprecatedSpelling> deprecated_keywords
+    let map<string, DeprecatedSpelling> deprecated_types
+    let map<string, DeprecatedSpelling> deprecated_intrinsics
     let list<MemberEntry> member_entries
+    let list<DeprecatedMemberEntry> deprecated_member_entries
     let map<string, string> members_by_canonical
     let map<string, string> members_by_surface
     let map<string, list<string>> member_surfaces_by_canonical
@@ -245,6 +275,7 @@ fn namespace_as_str(LocaleNamespace namespace) → string {
         case Keyword then return "keyword"
         case Annotation then return "annotation"
         case TypeName then return "type"
+        case Intrinsic then return "intrinsic"
         case ProviderMember then return "provider_member"
     }
 }
@@ -262,6 +293,11 @@ fn namespace_annotation() → LocaleNamespace {
 @ public
 fn namespace_type() → LocaleNamespace {
     return TypeName
+}
+
+@ public
+fn namespace_intrinsic() → LocaleNamespace {
+    return Intrinsic
 }
 
 @ public
@@ -444,10 +480,16 @@ class SurfaceRow {
     let list<string> aliases
 }
 
+fn require_nonempty_spelling(string section, string key, string field, string raw_value) → string ⇥ LocaleError {
+    if raw_value.trim().is_empty() then throw malformed("§.§.§ cannot be empty"(section, key, field))
+
+    return raw_value
+}
+
 fn parse_surface_row(string section, string key, value raw) → SurfaceRow ⇥ LocaleError {
     if raw ⊨ string {
         let string canonical ↤ raw ⊥ ""
-        return SurfaceRow { canonical ← canonical, aliases ← [] }
+        return SurfaceRow { canonical ← require_nonempty_spelling(section, key, "canonical", canonical), aliases ← [] }
     }
 
     if raw ⊭ map<string, value> then throw malformed("§.§ must be a string or { canonical, aliases } table"(section, key))
@@ -459,7 +501,7 @@ fn parse_surface_row(string section, string key, value raw) → SurfaceRow ⇥ L
         throw malformed("§.§.canonical must be a string"(section, key))
     }
 
-    let string canonical ↤ canon_node ⊥ ""
+    let string canonical ← require_nonempty_spelling(section, key, "canonical", canon_node ↦ string ⊥ "")
     let list<string> aliases ← parse_alias_list(section, key, table.get("aliases"))
     return SurfaceRow { canonical ← canonical, aliases ← aliases }
 }
@@ -475,7 +517,8 @@ fn parse_alias_list(string section, string key, value raw) → list<string> ⇥ 
     for from items let item {
         if item ⊭ string then throw malformed("§.§.aliases entries must be strings"(section, key))
 
-        out.append(item ↦ string ⊥ "")
+        let string alias ← require_nonempty_spelling(section, key, "aliases", item ↦ string ⊥ "")
+        out.append(alias)
     }
 
     return out
@@ -663,6 +706,28 @@ fn parse_member_owner(map<string, value> table, string provider) → string ∪ 
     return owner
 }
 
+fn parse_optional_bool(value raw, string label) → bool ⇥ LocaleError {
+    if raw ⊨ none then return false
+
+    if raw ⊭ bool then throw malformed("§ must be a boolean"(label))
+
+    return raw ↦ bool ⊥ false
+}
+
+fn parse_optional_retired(map<string, value> table, string provider) → string ∪ none ⇥ LocaleError {
+    let value raw ← table.get("retired")
+
+    if raw ⊨ none then return null
+
+    if raw ⊭ string then throw variant InvalidLibraryMember { message ← "library member '§' has invalid 'retired'"(provider), provider ← provider, field ← "retired" }
+
+    let string edition ↤ raw ⊥ ""
+
+    if edition.trim().is_empty() then throw variant InvalidLibraryMember { message ← "library member '§' has empty 'retired'"(provider), provider ← provider, field ← "retired" }
+
+    return edition
+}
+
 fn parse_member_entry(value raw) → MemberEntry ⇥ LocaleError {
     if raw ⊭ map<string, value> then throw malformed("[[library_members]] entry must be a table")
 
@@ -678,9 +743,15 @@ fn parse_member_entry(value raw) → MemberEntry ⇥ LocaleError {
 
     let string canonical ← require_nonempty_member_string(table, "canonical", provider)
     let string surface ← require_nonempty_member_string(table, "surface", provider)
+    let bool deprecated ← parse_optional_bool(table.get("deprecated"), "library_members.deprecated")
+    let string ∪ none retired ← parse_optional_retired(table, provider)
     let LibraryIdentity identity ← _ { provider ← provider, package ← package, module_path ← module_path }
     let MemberKey key ← _ { identity ← identity, owner ← owner, kind ← kind, canonical ← canonical }
-    return MemberEntry { key ← key, surface ← surface }
+    return MemberEntry { key ← key, surface ← surface, deprecated ← deprecated, retired ← retired }
+}
+
+fn is_inactive_member(MemberEntry entry) → bool {
+    return entry.deprecated or entry.retired ⊭ none
 }
 
 fn parse_library_entries(map<string, value> root) → list<MemberEntry> ⇥ LocaleError {
@@ -706,6 +777,8 @@ fn validate_member_entries(list<MemberEntry> entries) → void ⇥ LocaleError {
     mut map<string, string> canonical_for_scope ← empty
 
     for from entries let entry {
+        if is_inactive_member(entry) then continue
+
         let string scope ← member_scope_key(entry.key.identity, entry.key.owner, entry.surface)
         let string canon_id ← member_canonical_key(entry.key.identity, entry.key.owner, entry.key.kind, entry.key.canonical)
 
@@ -731,22 +804,42 @@ fn append_unique_surface(mut list<string> target, string surface) → void {
 
 class MemberIndexes {
     let list<MemberEntry> entries
+    let list<DeprecatedMemberEntry> deprecated_entries
     let map<string, string> by_canonical
     let map<string, string> by_surface
     let map<string, list<string>> surfaces_by_canonical
     let set<string> defined_identities
 }
 
+fn insert_primary_member_surface(mut map<string, string> by_canonical, string ckey, string canonical, string surface) → void {
+    let string ∪ none prior ← by_canonical.get(ckey)
+
+    if prior ⊨ none {
+        by_canonical[ckey] ← surface
+        return
+    }
+
+    if prior ≡ canonical and surface ≢ canonical {
+        by_canonical[ckey] ← surface
+    }
+}
+
 fn build_member_indexes(list<MemberEntry> entries) → MemberIndexes {
+    mut list<DeprecatedMemberEntry> deprecated_entries ← []
     mut map<string, string> by_canonical ← empty
     mut map<string, string> by_surface ← empty
     mut map<string, list<string>> surfaces_by_canonical ← empty
     mut set<string> defined_identities ← empty
 
     for from entries let entry {
+        if is_inactive_member(entry) {
+            deprecated_entries.append(DeprecatedMemberEntry { key ← entry.key, surface ← entry.surface, retired ← entry.retired })
+            continue
+        }
+
         let string ckey ← member_canonical_key(entry.key.identity, entry.key.owner, entry.key.kind, entry.key.canonical)
         let string skey ← member_surface_key(entry.key.identity, entry.key.owner, entry.key.kind, entry.surface)
-        by_canonical[ckey] ← entry.surface
+        insert_primary_member_surface(mut by_canonical, ckey, entry.key.canonical, entry.surface)
         by_surface[skey] ← entry.key.canonical
         defined_identities.add(identity_key(entry.key.identity))
         let list<string> ∪ none existing ← surfaces_by_canonical.get(ckey)
@@ -761,7 +854,100 @@ fn build_member_indexes(list<MemberEntry> entries) → MemberIndexes {
     }
 
     let list<MemberEntry> entries_copy ← copy entries
-    return MemberIndexes { entries ← entries_copy, by_canonical ← by_canonical, by_surface ← by_surface, surfaces_by_canonical ← surfaces_by_canonical, defined_identities ← defined_identities }
+    return MemberIndexes { entries ← entries_copy, deprecated_entries ← deprecated_entries, by_canonical ← by_canonical, by_surface ← by_surface, surfaces_by_canonical ← surfaces_by_canonical, defined_identities ← defined_identities }
+}
+
+class DeprecatedSection {
+    let map<string, DeprecatedSpelling> keywords
+    let map<string, DeprecatedSpelling> types
+    let map<string, DeprecatedSpelling> intrinsics
+}
+
+fn empty_deprecated_section() → DeprecatedSection {
+    return DeprecatedSection { keywords ← empty, types ← empty, intrinsics ← empty }
+}
+
+fn insert_deprecated_entries(string section_name, string section_label, value node, string ∪ none retired, mut map<string, DeprecatedSpelling> target) → void ⇥ LocaleError {
+    if node ⊨ none then return
+
+    if node ⊭ map<string, value> then throw malformed("[§] must be a table"(section_label))
+
+    let map<string, value> table ↤ node ⊥ empty
+
+    for ref table let alias {
+        let value raw_key ← table.get(alias)
+
+        if raw_key ⊭ string then throw malformed("§.§ must be a string"(section_label, alias))
+
+        let string valid_alias ← require_nonempty_spelling(section_label, alias, "alias", alias)
+        let string valid_key ← require_nonempty_spelling(section_label, alias, "key", raw_key ↦ string ⊥ "")
+
+        if target.has(valid_alias) then throw variant DuplicateSpelling { message ← "duplicate spelling '§' in [§]"(valid_alias, section_label), section ← section_name, spelling ← valid_alias }
+
+        target[valid_alias] ← DeprecatedSpelling { alias ← valid_alias, canonical_key ← valid_key, retired ← retired }
+    }
+}
+
+fn parse_deprecated_tables(map<string, value> table, string prefix, string ∪ none retired, mut map<string, DeprecatedSpelling> dep_kw, mut map<string, DeprecatedSpelling> dep_ty, mut map<string, DeprecatedSpelling> dep_in) → void ⇥ LocaleError {
+    for ref table let subkey {
+        let value subnode ← table.get(subkey)
+
+        switch subkey {
+            case "keywords" then insert_deprecated_entries("deprecated.keywords", "§.keywords"(prefix), subnode, retired, mut dep_kw)
+            case "types" then insert_deprecated_entries("deprecated.types", "§.types"(prefix), subnode, retired, mut dep_ty)
+            case "intrinsics" then insert_deprecated_entries("deprecated.intrinsics", "§.intrinsics"(prefix), subnode, retired, mut dep_in)
+            default then throw malformed("unknown table '§' in [§]"(subkey, prefix))
+        }
+    }
+}
+
+fn parse_deprecated_section(map<string, value> root) → DeprecatedSection ⇥ LocaleError {
+    let value node ← root.get("deprecated")
+
+    if node ⊨ none then return empty_deprecated_section()
+
+    if node ⊭ map<string, value> then throw malformed("[deprecated] must be a table")
+
+    let map<string, value> table ↤ node ⊥ empty
+    mut map<string, DeprecatedSpelling> dep_kw ← empty
+    mut map<string, DeprecatedSpelling> dep_ty ← empty
+    mut map<string, DeprecatedSpelling> dep_in ← empty
+
+    for ref table let key {
+        let value subnode ← table.get(key)
+
+        if key ≡ "keywords" {
+            insert_deprecated_entries("deprecated.keywords", "deprecated.keywords", subnode, null, mut dep_kw)
+        }
+        elif key ≡ "types" {
+            insert_deprecated_entries("deprecated.types", "deprecated.types", subnode, null, mut dep_ty)
+        }
+        elif key ≡ "intrinsics" {
+            insert_deprecated_entries("deprecated.intrinsics", "deprecated.intrinsics", subnode, null, mut dep_in)
+        }
+        else {
+            if key ∉ ["balbus", "hyginus"] then throw malformed("unknown deprecated edition '§'"(key))
+
+            if subnode ⊭ map<string, value> then throw malformed("[deprecated.§] must be a table"(key))
+
+            let map<string, value> ed_table ↤ subnode ⊥ empty
+            parse_deprecated_tables(ed_table, "deprecated.§"(key), key, mut dep_kw, mut dep_ty, mut dep_in)
+        }
+    }
+
+    return DeprecatedSection { keywords ← dep_kw, types ← dep_ty, intrinsics ← dep_in }
+}
+
+fn insert_reverse_row_first_wins(string key, SurfaceRow row, mut map<string, string> by_spelling) → void {
+    if ¬ by_spelling.has(row.canonical) {
+        by_spelling[row.canonical] ← key
+    }
+
+    for from row.aliases let alias {
+        if ¬ by_spelling.has(alias) {
+            by_spelling[alias] ← key
+        }
+    }
 }
 
 @ public
@@ -770,15 +956,17 @@ fn parse_reader_pack(string toml_text) → LocalePack ⇥ LocaleError {
     let PackHeader header ← parse_header(root)
     let map<string, SurfaceRow> all_keywords ← parse_surface_section(root, "keywords")
     let map<string, SurfaceRow> all_types ← parse_surface_section(root, "types")
+    let map<string, SurfaceRow> all_intrinsics ← parse_surface_section(root, "intrinsics")
+    let DeprecatedSection deprecated ← parse_deprecated_section(root)
     validate_keyword_groups(all_keywords)
     validate_unique_keyword_rows(all_keywords)
     validate_unique_type_rows(all_types)
     let list<MemberEntry> entries ← parse_library_entries(root)
     let MemberIndexes members ← build_member_indexes(entries)
-    return seal_reader_pack(header, all_keywords, all_types, members)
+    return seal_reader_pack(header, all_keywords, all_types, all_intrinsics, deprecated, members)
 }
 
-fn seal_reader_pack(PackHeader header, map<string, SurfaceRow> all_keywords, map<string, SurfaceRow> all_types, MemberIndexes members) → LocalePack {
+fn seal_reader_pack(PackHeader header, map<string, SurfaceRow> all_keywords, map<string, SurfaceRow> all_types, map<string, SurfaceRow> all_intrinsics, DeprecatedSection deprecated, MemberIndexes members) → LocalePack {
     mut map<string, string> kw_by_id ← empty
     mut map<string, string> kw_by_spelling ← empty
     mut map<string, list<string>> kw_aliases ← empty
@@ -791,18 +979,18 @@ fn seal_reader_pack(PackHeader header, map<string, SurfaceRow> all_keywords, map
 
         if row ⊨ none then continue
 
+        kw_by_id[key] ← row.canonical
+        kw_aliases[key] ← copy row.aliases
+        insert_reverse_row(key, row, mut kw_by_spelling)
+
         if is_annotation_keyword_key(key) {
             ann_by_id[key] ← row.canonical
             ann_aliases[key] ← copy row.aliases
             insert_reverse_row(key, row, mut ann_by_spelling)
         }
-        else {
-            kw_by_id[key] ← row.canonical
-            kw_aliases[key] ← copy row.aliases
-            insert_reverse_row(key, row, mut kw_by_spelling)
-        }
     }
 
+    pin_keyword_owner(all_keywords, "ager", mut kw_by_spelling)
     pin_keyword_owner(all_keywords, "varia", mut kw_by_spelling)
     pin_keyword_owner(all_keywords, "ante", mut kw_by_spelling)
     pin_keyword_owner(all_keywords, "usque", mut kw_by_spelling)
@@ -821,8 +1009,22 @@ fn seal_reader_pack(PackHeader header, map<string, SurfaceRow> all_keywords, map
         insert_reverse_row(key, row, mut ty_by_spelling)
     }
 
+    mut map<string, string> intr_by_id ← empty
+    mut map<string, string> intr_by_spelling ← empty
+    mut map<string, list<string>> intr_aliases ← empty
+
+    for ref all_intrinsics let key {
+        let SurfaceRow ∪ none row ← all_intrinsics.get(key)
+
+        if row ⊨ none then continue
+
+        intr_by_id[key] ← row.canonical
+        intr_aliases[key] ← copy row.aliases
+        insert_reverse_row_first_wins(key, row, mut intr_by_spelling)
+    }
+
     let list<string> fallback_copy ← copy header.fallback
-    return LocalePack { id ← header.id, schema_version ← header.schema_version, inherits ← header.inherits, fallback ← fallback_copy, keywords_by_id ← kw_by_id, keywords_by_spelling ← kw_by_spelling, keyword_aliases_by_id ← kw_aliases, annotations_by_id ← ann_by_id, annotations_by_spelling ← ann_by_spelling, annotation_aliases_by_id ← ann_aliases, types_by_id ← ty_by_id, types_by_spelling ← ty_by_spelling, type_aliases_by_id ← ty_aliases, member_entries ← members.entries, members_by_canonical ← members.by_canonical, members_by_surface ← members.by_surface, member_surfaces_by_canonical ← members.surfaces_by_canonical, defined_identities ← members.defined_identities }
+    return LocalePack { id ← header.id, schema_version ← header.schema_version, inherits ← header.inherits, fallback ← fallback_copy, keywords_by_id ← kw_by_id, keywords_by_spelling ← kw_by_spelling, keyword_aliases_by_id ← kw_aliases, annotations_by_id ← ann_by_id, annotations_by_spelling ← ann_by_spelling, annotation_aliases_by_id ← ann_aliases, types_by_id ← ty_by_id, types_by_spelling ← ty_by_spelling, type_aliases_by_id ← ty_aliases, intrinsics_by_id ← intr_by_id, intrinsics_by_spelling ← intr_by_spelling, intrinsic_aliases_by_id ← intr_aliases, deprecated_keywords ← deprecated.keywords, deprecated_types ← deprecated.types, deprecated_intrinsics ← deprecated.intrinsics, member_entries ← members.entries, deprecated_member_entries ← members.deprecated_entries, members_by_canonical ← members.by_canonical, members_by_surface ← members.by_surface, member_surfaces_by_canonical ← members.surfaces_by_canonical, defined_identities ← members.defined_identities }
 }
 
 @ public
@@ -857,7 +1059,13 @@ fn merge_library_members(LocalePack pack, LibraryMemberPack fragment) → Locale
     let map<string, string> ty_by_id ← copy pack.types_by_id
     let map<string, string> ty_by_spelling ← copy pack.types_by_spelling
     let map<string, list<string>> ty_aliases ← copy pack.type_aliases_by_id
-    return LocalePack { id ← pack.id, schema_version ← pack.schema_version, inherits ← pack.inherits, fallback ← fallback_copy, keywords_by_id ← kw_by_id, keywords_by_spelling ← kw_by_spelling, keyword_aliases_by_id ← kw_aliases, annotations_by_id ← ann_by_id, annotations_by_spelling ← ann_by_spelling, annotation_aliases_by_id ← ann_aliases, types_by_id ← ty_by_id, types_by_spelling ← ty_by_spelling, type_aliases_by_id ← ty_aliases, member_entries ← members.entries, members_by_canonical ← members.by_canonical, members_by_surface ← members.by_surface, member_surfaces_by_canonical ← members.surfaces_by_canonical, defined_identities ← members.defined_identities }
+    let map<string, string> intr_by_id ← copy pack.intrinsics_by_id
+    let map<string, string> intr_by_spelling ← copy pack.intrinsics_by_spelling
+    let map<string, list<string>> intr_aliases ← copy pack.intrinsic_aliases_by_id
+    let map<string, DeprecatedSpelling> dep_kw ← copy pack.deprecated_keywords
+    let map<string, DeprecatedSpelling> dep_ty ← copy pack.deprecated_types
+    let map<string, DeprecatedSpelling> dep_in ← copy pack.deprecated_intrinsics
+    return LocalePack { id ← pack.id, schema_version ← pack.schema_version, inherits ← pack.inherits, fallback ← fallback_copy, keywords_by_id ← kw_by_id, keywords_by_spelling ← kw_by_spelling, keyword_aliases_by_id ← kw_aliases, annotations_by_id ← ann_by_id, annotations_by_spelling ← ann_by_spelling, annotation_aliases_by_id ← ann_aliases, types_by_id ← ty_by_id, types_by_spelling ← ty_by_spelling, type_aliases_by_id ← ty_aliases, intrinsics_by_id ← intr_by_id, intrinsics_by_spelling ← intr_by_spelling, intrinsic_aliases_by_id ← intr_aliases, deprecated_keywords ← dep_kw, deprecated_types ← dep_ty, deprecated_intrinsics ← dep_in, member_entries ← members.entries, deprecated_member_entries ← members.deprecated_entries, members_by_canonical ← members.by_canonical, members_by_surface ← members.by_surface, member_surfaces_by_canonical ← members.surfaces_by_canonical, defined_identities ← members.defined_identities }
 }
 
 fn check_namespace_keys(string namespace, string expected_pack_id, string declared_pack_id, map<string, string> expected, map<string, string> actual) → void ⇥ LocaleError {
@@ -891,9 +1099,7 @@ fn has_latin_fallback(LocalePack pack) → bool {
 
 @ public
 fn validate_locale_id(string locale_id) → void ⇥ LocaleError {
-    if locale_id.is_empty() or locale_id.trim().is_empty() {
-        throw variant InvalidLocaleId { message ← "locale identifier cannot be empty", locale_id ← locale_id }
-    }
+    if locale_id.is_empty() then throw variant InvalidLocaleId { message ← "locale identifier cannot be empty", locale_id ← locale_id }
 
     if locale_id.contains("/") or locale_id.contains("\\") or locale_id ∈ [".", ".."] {
         throw variant InvalidLocaleId { message ← "invalid locale identifier '§'"(locale_id), locale_id ← locale_id }
@@ -996,11 +1202,17 @@ describe "pack loading and sealing" {
             assert la_pack.id ≡ "la"
             assert en_pack.schema_version ≡ 2
             assert la_pack.schema_version ≡ 2
-            assert en_pack.keywords_by_id.length() ≻ 150
+            assert en_pack.keywords_by_id.length() ≻ 210
+            assert en_pack.keywords_by_id.has("nucleum")
+            let string ∪ none kernel_id ← en_pack.keywords_by_spelling.get("kernel")
+            assert kernel_id ⊭ none and kernel_id ≡ "nucleum"
+            assert la_pack.keywords_by_id.has("nucleum")
             assert en_pack.annotations_by_id.length() ≡ 61
             assert la_pack.annotations_by_id.length() ≡ 61
             assert en_pack.types_by_id.length() ≡ 58
             assert la_pack.types_by_id.length() ≡ 58
+            assert en_pack.intrinsics_by_id.length() ≡ 223
+            assert la_pack.intrinsics_by_id.length() ≡ 36
             assert en_pack.member_entries.length() ≡ 426
             assert la_pack.member_entries.length() ≡ 462
             assert ¬ has_latin_fallback(en_pack)
@@ -1219,5 +1431,231 @@ describe "pack loading and sealing" {
         }
 
         assert saw_cross_merge
+    }
+
+    test "parses deprecated sections and rejects duplicate aliases and unknown editions" {
+        let string valid_toml ← «
+            [pack]
+            id = "en"
+            schema_version = 2
+
+            [keywords]
+            si = "if"
+            sin = "elif"
+            secus = "else"
+
+            [types]
+            textus = "string"
+
+            [intrinsics]
+            exime = "pop"
+
+            [deprecated.keywords]
+            when_old = "si"
+
+            [deprecated.types]
+            str_old = "textus"
+
+            [deprecated.hyginus.intrinsics]
+            remove_old = "exime"
+        »
+
+        do {
+            let LocalePack pack ← parse_reader_pack(valid_toml)
+            assert pack.deprecated_keywords.length() ≡ 1
+            assert pack.deprecated_types.length() ≡ 1
+            assert pack.deprecated_intrinsics.length() ≡ 1
+            let DeprecatedSpelling ∪ none kw_dep ← pack.deprecated_keywords.get("when_old")
+            assert kw_dep ⊭ none and kw_dep.canonical_key ≡ "si" and kw_dep.retired ⊨ none
+            let DeprecatedSpelling ∪ none intr_dep ← pack.deprecated_intrinsics.get("remove_old")
+            assert intr_dep ⊭ none and intr_dep.canonical_key ≡ "exime"
+            let string ∪ none intr_retired ← intr_dep.retired
+            assert intr_retired ⊭ none and intr_retired ≡ "hyginus"
+        }
+        catch err {
+            panic "unexpected deprecated parse failure: §"(err.message)
+        }
+
+        let string dup_dep ← «
+            [pack]
+            id = "en"
+            schema_version = 2
+
+            [deprecated.keywords]
+            old_if = "si"
+
+            [deprecated.hyginus.keywords]
+            old_if = "sin"
+        »
+        mut bool saw_dup ← false
+
+        do {
+            let LocalePack ? ← parse_reader_pack(dup_dep)
+        }
+        catch err {
+            match err {
+                case DuplicateSpelling let ?, section, spelling {
+                    saw_dup ← section ≡ "deprecated.keywords" and spelling ≡ "old_if"
+                }
+                default then pass
+            }
+        }
+
+        assert saw_dup
+
+        let string bad_ed ← «
+            [pack]
+            id = "en"
+            schema_version = 2
+
+            [deprecated.plautus.keywords]
+            old_if = "si"
+        »
+        mut bool saw_bad_ed ← false
+
+        do {
+            let LocalePack ? ← parse_reader_pack(bad_ed)
+        }
+        catch err {
+            match err {
+                case MalformedPack let ?, detail {
+                    saw_bad_ed ← detail.contains("plautus")
+                }
+                default then pass
+            }
+        }
+
+        assert saw_bad_ed
+    }
+
+    test "skips deprecated or retired library members and preserves translated primary surface" {
+        let string toml ← «
+            [pack]
+            id = "la"
+            schema_version = 2
+
+            [[library_members]]
+            provider = "norma"
+            module_path = ["text"]
+            kind = "function"
+            canonical = "reverse"
+            surface = "retorta"
+
+            [[library_members]]
+            provider = "norma"
+            module_path = ["text"]
+            kind = "function"
+            canonical = "reverse"
+            surface = "reverse"
+
+            [[library_members]]
+            provider = "norma"
+            module_path = ["text"]
+            kind = "function"
+            canonical = "reverse"
+            surface = "inversa"
+            deprecated = true
+
+            [[library_members]]
+            provider = "norma"
+            module_path = ["text"]
+            kind = "function"
+            canonical = "trim"
+            surface = "tonde_old"
+            retired = "hyginus"
+
+            [[library_members]]
+            provider = "norma"
+            module_path = ["text"]
+            kind = "function"
+            canonical = "upper"
+            surface = "upper"
+
+            [[library_members]]
+            provider = "norma"
+            module_path = ["text"]
+            kind = "function"
+            canonical = "upper"
+            surface = "maiuscula"
+        »
+
+        do {
+            let LocalePack pack ← parse_reader_pack(toml)
+            let LibraryIdentity id ← make_library_identity("norma", ["text"])
+            let string rev_key ← member_canonical_key(id, null, Function, "reverse")
+            let string trim_key ← member_canonical_key(id, null, Function, "trim")
+            let string up_key ← member_canonical_key(id, null, Function, "upper")
+            let string ∪ none rev_surface ← pack.members_by_canonical.get(rev_key)
+            let string ∪ none up_surface ← pack.members_by_canonical.get(up_key)
+            assert rev_surface ⊭ none and rev_surface ≡ "retorta"
+            assert up_surface ⊭ none and up_surface ≡ "maiuscula"
+            assert pack.members_by_canonical.get(trim_key) ⊨ none
+            assert pack.deprecated_member_entries.length() ≡ 2
+        }
+        catch err {
+            panic "unexpected library member parse failure: §"(err.message)
+        }
+    }
+
+    test "rejects empty spellings and routes whitespace-only locale id to UnknownPack" {
+        let string empty_short ← «
+            [pack]
+            id = "en"
+            schema_version = 2
+
+            [types]
+            textus = ""
+        »
+        mut bool saw_empty_short ← false
+
+        do {
+            let LocalePack ? ← parse_reader_pack(empty_short)
+        }
+        catch err {
+            match err {
+                case MalformedPack let ?, ? then saw_empty_short ← true
+                default then pass
+            }
+        }
+
+        assert saw_empty_short
+
+        let string empty_alias ← «
+            [pack]
+            id = "en"
+            schema_version = 2
+
+            [types]
+            textus = { canonical = "string", aliases = [""] }
+        »
+        mut bool saw_empty_alias ← false
+
+        do {
+            let LocalePack ? ← parse_reader_pack(empty_alias)
+        }
+        catch err {
+            match err {
+                case MalformedPack let ?, ? then saw_empty_alias ← true
+                default then pass
+            }
+        }
+
+        assert saw_empty_alias
+
+        mut bool saw_ws_unknown ← false
+
+        do {
+            let LocaleSelection ? ← resolve_locale_selection(make_selector(" ", null, null, "en"), ["en", "la"])
+        }
+        catch err {
+            match err {
+                case UnknownPack let ?, locale_id {
+                    saw_ws_unknown ← locale_id ≡ " "
+                }
+                default then pass
+            }
+        }
+
+        assert saw_ws_unknown
     }
 }

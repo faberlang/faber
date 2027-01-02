@@ -116,6 +116,81 @@ fn type_spelling_opt(pk.LocalePack pack, string canonical_id) → string ∪ non
 }
 
 @ public
+fn intrinsic_id_for_spelling(pk.LocalePack pack, string spelling) → string ⇥ LookupError {
+    return require_entry(pack, pk.namespace_intrinsic(), pack.intrinsics_by_spelling, spelling)
+}
+
+@ public
+fn intrinsic_spelling_for_id(pk.LocalePack pack, string canonical_id) → string ⇥ LookupError {
+    return require_entry(pack, pk.namespace_intrinsic(), pack.intrinsics_by_id, canonical_id)
+}
+
+@ public
+fn intrinsic_id_opt(pk.LocalePack pack, string spelling) → string ∪ none {
+    return pack.intrinsics_by_spelling.get(spelling)
+}
+
+@ public
+fn intrinsic_spelling_opt(pk.LocalePack pack, string canonical_id) → string ∪ none {
+    return pack.intrinsics_by_id.get(canonical_id)
+}
+
+@ public
+fn intrinsic_spelling(pk.LocalePack pack, string canonical_id) → string {
+    return pack.intrinsics_by_id.get(canonical_id) ⁇ canonical_id
+}
+
+@ public
+fn deprecated_keyword_opt(pk.LocalePack pack, string spelling) → pk.DeprecatedSpelling ∪ none {
+    return pack.deprecated_keywords.get(spelling)
+}
+
+@ public
+fn deprecated_type_opt(pk.LocalePack pack, string spelling) → pk.DeprecatedSpelling ∪ none {
+    return pack.deprecated_types.get(spelling)
+}
+
+@ public
+fn deprecated_intrinsic_opt(pk.LocalePack pack, string spelling) → pk.DeprecatedSpelling ∪ none {
+    return pack.deprecated_intrinsics.get(spelling)
+}
+
+@ public
+fn deprecated_replacement_opt(pk.LocalePack pack, pk.LocaleNamespace namespace, string spelling) → string ∪ none {
+    switch pk.namespace_as_str(namespace) {
+        case "keyword" {
+            let pk.DeprecatedSpelling ∪ none entry ← pack.deprecated_keywords.get(spelling)
+
+            if entry ⊨ none then return null
+
+            return pack.keywords_by_id.get(entry.canonical_key) ⁇ entry.canonical_key
+        }
+        case "annotation" {
+            let pk.DeprecatedSpelling ∪ none entry ← pack.deprecated_keywords.get(spelling)
+
+            if entry ⊨ none then return null
+
+            return (pack.annotations_by_id.get(entry.canonical_key) ⁇ pack.keywords_by_id.get(entry.canonical_key)) ⁇ entry.canonical_key
+        }
+        case "type" {
+            let pk.DeprecatedSpelling ∪ none entry ← pack.deprecated_types.get(spelling)
+
+            if entry ⊨ none then return null
+
+            return pack.types_by_id.get(entry.canonical_key) ⁇ entry.canonical_key
+        }
+        case "intrinsic" {
+            let pk.DeprecatedSpelling ∪ none entry ← pack.deprecated_intrinsics.get(spelling)
+
+            if entry ⊨ none then return null
+
+            return pack.intrinsics_by_id.get(entry.canonical_key) ⁇ entry.canonical_key
+        }
+        default then return null
+    }
+}
+
+@ public
 fn defines_library_identity(pk.LocalePack pack, pk.LibraryIdentity identity) → bool {
     return pk.identity_key(identity) ∈ pack.defined_identities
 }
@@ -180,6 +255,7 @@ fn lookup_id(pk.LocalePack pack, pk.LocaleNamespace namespace, string spelling) 
         case "keyword" then return keyword_id_for_spelling(pack, spelling)
         case "annotation" then return annotation_id_for_spelling(pack, spelling)
         case "type" then return type_id_for_spelling(pack, spelling)
+        case "intrinsic" then return intrinsic_id_for_spelling(pack, spelling)
         default then throw not_found(pack, pk.namespace_provider_member(), spelling)
     }
 }
@@ -190,6 +266,7 @@ fn lookup_spelling(pk.LocalePack pack, pk.LocaleNamespace namespace, string cano
         case "keyword" then return keyword_spelling_for_id(pack, canonical_id)
         case "annotation" then return annotation_spelling_for_id(pack, canonical_id)
         case "type" then return type_spelling_for_id(pack, canonical_id)
+        case "intrinsic" then return intrinsic_spelling_for_id(pack, canonical_id)
         default then throw not_found(pack, pk.namespace_provider_member(), canonical_id)
     }
 }
@@ -285,17 +362,10 @@ describe "bidirectional sealed lookup" {
 
             assert rejected_type_as_kw
 
-            mut bool rejected_ann_as_kw ← false
-
-            do {
-                let string ? ← keyword_id_for_spelling(en_pack, "description")
-            }
-            catch err {
-                assert_missing(pk.LocaleNamespace.Keyword, "en", "description", err)
-                rejected_ann_as_kw ← true
-            }
-
-            assert rejected_ann_as_kw
+            # Annotation keywords remain addressable in keywords_by_* (mirroring Rust LocalePack::keywords).
+            assert keyword_id_for_spelling(en_pack, "description") ≡ "descriptio"
+            assert keyword_id_for_spelling(en_pack, "kernel") ≡ "nucleum"
+            assert keyword_spelling_for_id(en_pack, "nucleum") ≡ "kernel"
 
             mut bool rejected_kw_as_type ← false
 
@@ -452,6 +522,80 @@ describe "bidirectional sealed lookup" {
         }
         catch err {
             panic "unexpected policy lookup failure: §"(err)
+        }
+    }
+
+    test "resolves intrinsics bidirectionally and deprecated replacements" {
+        let pk.LocalePackStore store ← load_store()
+
+        do {
+            let _ en_sel ← pk.select_pack(store, pk.make_selector("en", null, null))
+            let pk.LocalePack en_pack ← en_sel.pack
+            let string ∪ none en_bytes ← intrinsic_id_opt(en_pack, "bytes")
+            assert en_bytes ⊭ none and en_bytes ≡ "prospectus_octetorum"
+            assert intrinsic_spelling(en_pack, "prospectus_octetorum") ≡ "bytes"
+            let string ∪ none en_push ← intrinsic_id_opt(en_pack, "push")
+            assert en_push ⊭ none and en_push ≡ "inice"
+            assert intrinsic_spelling(en_pack, "inice") ≡ "push"
+            assert intrinsic_id_for_spelling(en_pack, "pop") ≡ "exime"
+            assert intrinsic_spelling_for_id(en_pack, "exime") ≡ "pop"
+            assert intrinsic_spelling(en_pack, "unknown_intrinsic") ≡ "unknown_intrinsic"
+            assert intrinsic_id_opt(en_pack, "octeti") ⊨ none
+
+            let _ la_sel ← pk.select_pack(store, pk.make_selector("la", null, null))
+            let pk.LocalePack la_pack ← la_sel.pack
+            let string ∪ none la_octeti ← intrinsic_id_opt(la_pack, "octeti")
+            assert la_octeti ⊭ none and la_octeti ≡ "prospectus_octetorum"
+            assert intrinsic_spelling(la_pack, "prospectus_octetorum") ≡ "octeti"
+            let string ∪ none la_permuta ← intrinsic_id_opt(la_pack, "permuta")
+            assert la_permuta ⊭ none and la_permuta ≡ "permute"
+            assert intrinsic_spelling(la_pack, "permute") ≡ "permuta"
+            assert lookup_id(la_pack, pk.namespace_intrinsic(), "octeti") ≡ "prospectus_octetorum"
+            assert lookup_spelling(la_pack, pk.namespace_intrinsic(), "permute") ≡ "permuta"
+        }
+        catch err {
+            panic "unexpected intrinsic lookup failure: §"(err)
+        }
+
+        let string dep_toml ← «
+            [pack]
+            id = "en"
+            schema_version = 2
+
+            [keywords]
+            si = "if"
+            sin = "elif"
+            secus = "else"
+
+            [types]
+            textus = "string"
+
+            [intrinsics]
+            exime = "pop"
+
+            [deprecated.keywords]
+            old_if = "si"
+
+            [deprecated.types]
+            old_str = "textus"
+
+            [deprecated.hyginus.intrinsics]
+            old_pop = "exime"
+        »
+
+        do {
+            let pk.LocalePack dep_pack ← pk.parse_reader_pack(dep_toml)
+            let string ∪ none kw_rep ← deprecated_replacement_opt(dep_pack, pk.namespace_keyword(), "old_if")
+            let string ∪ none ty_rep ← deprecated_replacement_opt(dep_pack, pk.namespace_type(), "old_str")
+            let string ∪ none in_rep ← deprecated_replacement_opt(dep_pack, pk.namespace_intrinsic(), "old_pop")
+            assert kw_rep ⊭ none and kw_rep ≡ "if"
+            assert ty_rep ⊭ none and ty_rep ≡ "string"
+            assert in_rep ⊭ none and in_rep ≡ "pop"
+            assert deprecated_replacement_opt(dep_pack, pk.namespace_keyword(), "missing") ⊨ none
+            assert deprecated_replacement_opt(dep_pack, pk.namespace_provider_member(), "old_if") ⊨ none
+        }
+        catch err {
+            panic "unexpected deprecated lookup failure: §"(err)
         }
     }
 }
