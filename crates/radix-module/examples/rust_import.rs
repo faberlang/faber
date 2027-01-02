@@ -391,7 +391,12 @@ impl Reader {
                 clauses: vec![ForClause { mode: ForMode::From, sources: vec![*self.expr(&v[2])] }],
                 bindings: vec![vec![BindingPattern::Ident(self.id(&v[1]))]],
                 conversions: vec![vec![None]],
-                apud: vec![v[3].as_str().map(|_| self.id(&v[3])).into_iter().collect()],
+                apud: vec![
+                    v[3].as_str()
+                        .map(|_| CoordinateBinding { label: None, binding: self.id(&v[3]) })
+                        .into_iter()
+                        .collect(),
+                ],
                 filum: None,
                 mutability: AstMutability::Immutable,
                 guard: None,

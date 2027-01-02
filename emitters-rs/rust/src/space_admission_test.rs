@@ -23,6 +23,8 @@ fn space_decl_module(name: &mut Interner, space: DefId, span: Span) -> HirModule
             kind: HirItemKind::Space(HirSpaceDecl {
                 name: decl_name,
                 type_params: vec![],
+                witness_kinds: vec![],
+                value_params: vec![],
                 derived: None,
                 axes: vec![],
                 axis_lookup: Default::default(),
