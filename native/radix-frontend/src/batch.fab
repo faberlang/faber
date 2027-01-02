@@ -12,6 +12,7 @@ locale = "en"
 import from "faber:fs"
 import from "./request"
 import from "./response"
+import from "./scan"
 
 @ public
 class WorkerConfig {
@@ -22,6 +23,8 @@ class WorkerConfig {
     let response.ProviderInfo provider
     let string lane = "native_worker"
     let request.ProtocolLimits limits = request.ProtocolLimits {}
+    let string ∪ none locale_root = null
+    let string ∪ none norma_locale_root = null
 }
 
 @ public
@@ -158,16 +161,185 @@ fn sort_cases_deterministic(list<request.BatchCaseRequest> cases) → list<reque
     return ordered
 }
 
-fn unsupported_reason(request.BatchCaseRequest item) → string {
-    return "native frontend pipeline not yet wired (#5011); section_roles: has_program=§, has_test_section=§, test_only=§"(item.section_roles.has_program, item.section_roles.has_test_section, item.section_roles.test_only)
+@ public
+fn process_case_with_env(unsigned unit_id, string inputs_dir, request.BatchCaseRequest item, scan.LocaleEnv locale_env, response.ProviderInfo provider, string lane, request.ProtocolLimits limits) → response.CandidateCaseResponse ⇥ request.ProtocolError {
+    # Every case reads its own verified input into fresh local state and shares
+    # no mutable state across cases in the shard.
+    let list<b8> raw_bytes ← read_verified_input_bytes(inputs_dir, item, limits)
+    let string raw_source
+
+    do {
+        raw_source ↤ raw_bytes
+    }
+    catch err {
+        throw request.invalid_framing("§: input is not valid UTF-8: §"(item.case_id, err))
+    }
+
+    let scan.ScanSmokeResult result ← scan.scan_document_smoke(unit_id, item, raw_source, locale_env, provider, lane)
+    return result.response
 }
 
 @ public
 fn process_case_isolated(string inputs_dir, request.BatchCaseRequest item, response.ProviderInfo provider, string lane, request.ProtocolLimits limits) → response.CandidateCaseResponse ⇥ request.ProtocolError {
-    # Every case reads its own verified input into fresh local state and shares
-    # no mutable state across cases in the shard.
-    let list<b8> ? ← read_verified_input_bytes(inputs_dir, item, limits)
-    return response.unsupported_response(item, provider, lane, response.stage_prepare(), unsupported_reason(item))
+    let scan.LocaleEnv locale_env ← scan.resolve_locale_env(fs.parent(inputs_dir), null, null)
+    return process_case_with_env(1 ↦ unsigned, inputs_dir, item, locale_env, provider, lane, limits)
+}
+
+fn safe_opt_str_val(string ∪ none x) → value {
+    # Workaround for faber 1.44.0 CLIF trap in request.val_opt_str when x is null.
+    if x ⊨ none {
+        let value n ← null
+        return n
+    }
+
+    return request.val_str(x)
+}
+
+fn safe_opt_int_val(signed ∪ none x) → value {
+    # Workaround for faber 1.44.0 CLIF trap in request.val_opt_int when x is null.
+    if x ⊨ none {
+        let value n ← null
+        return n
+    }
+
+    return request.val_int(x)
+}
+
+fn safe_diag_value(response.RecordedDiagnostic diag) → value {
+    mut map<string, value> obj ← empty
+    obj["severity"] ← request.val_str(diag.severity)
+    obj["phase"] ← request.val_str(diag.phase)
+    obj["code"] ← safe_opt_str_val(diag.code)
+    obj["diagnostic_id"] ← safe_opt_str_val(diag.diagnostic_id)
+    obj["issue"] ← safe_opt_str_val(diag.issue)
+    mut list<value> arg_items ← empty
+
+    for from diag.args let arg {
+        mut map<string, value> arg_obj ← empty
+        arg_obj["name"] ← request.val_str(arg.name)
+        arg_obj["value"] ← request.val_str(arg.value)
+        arg_items.append(request.val_map(arg_obj))
+    }
+
+    obj["args"] ← request.val_list(arg_items)
+    let response.DiagnosticSpan ∪ none span ← diag.span
+
+    if span ⊨ none {
+        let value n ← null
+        obj["span"] ← n
+    }
+    else {
+        mut map<string, value> span_obj ← empty
+        span_obj["start"] ← request.val_int(span.start)
+        span_obj["end"] ← request.val_int(span.end)
+        obj["span"] ← request.val_map(span_obj)
+    }
+
+    obj["line"] ← safe_opt_int_val(diag.line)
+    return request.val_map(obj)
+}
+
+fn safe_diags_value(list<response.RecordedDiagnostic> diags) → value {
+    mut list<value> items ← empty
+
+    for from diags let diag {
+        items.append(safe_diag_value(diag))
+    }
+
+    return request.val_list(items)
+}
+
+fn safe_provider_value(response.ProviderInfo provider) → value {
+    mut map<string, value> obj ← empty
+    obj["name"] ← request.val_str(provider.name)
+    obj["version"] ← request.val_str(provider.version)
+    obj["revision"] ← request.val_str(provider.revision)
+    let string ∪ none bin_sha ← provider.binary_sha256
+
+    if bin_sha ⊭ none {
+        obj["binary_sha256"] ← request.val_str(bin_sha)
+    }
+
+    return request.val_map(obj)
+}
+
+fn safe_provenance_value(response.ResponseProvenance prov) → value {
+    mut map<string, value> obj ← empty
+    obj["library_context_sha256"] ← request.val_str(prov.library_context_sha256)
+    obj["effective_locale"] ← request.val_str(prov.effective_locale)
+    obj["generator_substituted"] ← request.val_bool(prov.generator_substituted)
+    let string ∪ none lane ← prov.lane
+
+    if lane ⊭ none {
+        obj["lane"] ← request.val_str(lane)
+    }
+
+    return request.val_map(obj)
+}
+
+fn has_null_diag_field(response.CandidateCaseResponse resp) → bool {
+    for from resp.source_diagnostics let d {
+        if d.code ⊨ none or d.diagnostic_id ⊨ none or d.issue ⊨ none or d.span ⊨ none or d.line ⊨ none {
+            return true
+        }
+    }
+
+    for from resp.post_source_diagnostics let d {
+        if d.code ⊨ none or d.diagnostic_id ⊨ none or d.issue ⊨ none or d.span ⊨ none or d.line ⊨ none {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn serialize_response_safe(response.CandidateCaseResponse resp, request.ProtocolLimits limits) → string ⇥ request.ProtocolError {
+    if ¬ has_null_diag_field(resp) then return response.serialize_response_record(resp, limits)
+
+    mut map<string, value> obj ← empty
+    obj["kind"] ← request.val_str("response")
+    obj["schema"] ← request.val_int(resp.schema)
+    obj["case_id"] ← request.val_str(resp.case_id)
+    obj["logical_path"] ← request.val_str(resp.logical_path)
+    obj["original_sha256"] ← request.val_str(resp.original_sha256)
+    obj["locale"] ← request.val_str(resp.locale)
+    obj["provider"] ← safe_provider_value(resp.provider)
+    obj["provenance"] ← safe_provenance_value(resp.provenance)
+    obj["outcome"] ← request.val_str(response.outcome_name(resp.outcome))
+    obj["stage"] ← request.val_str(response.stage_name(resp.stage))
+    obj["source_diagnostics"] ← safe_diags_value(resp.source_diagnostics)
+    obj["post_source_diagnostics"] ← safe_diags_value(resp.post_source_diagnostics)
+    let string ∪ none reason ← resp.reason
+
+    if reason ⊭ none {
+        obj["reason"] ← request.val_str(reason)
+    }
+
+    return request.stringify_value_map(obj, limits, resp.logical_path)
+}
+
+fn write_responses_safe(string path, request.BatchRequest batch, response.BatchResponseSet response_set, request.ProtocolLimits limits) → void ⇥ request.ProtocolError {
+    response.validate_batch_response_set(batch, response_set, limits)
+    mut list<string> lines ← empty
+
+    for from response_set.responses let resp {
+        lines.append(serialize_response_safe(resp, limits))
+    }
+
+    lines.append(response.serialize_response_end(response_set.end, limits))
+    let string payload ← lines.join("\n") + "\n"
+    let string parent_dir ← fs.parent(path)
+
+    do {
+        if parent_dir ≢ "" and ¬ fs.exists(parent_dir) {
+            fs.create_dir(parent_dir)
+        }
+
+        fs.write_file_durably(path, payload)
+    }
+    catch err {
+        throw request.io_failure("cannot write responses file §: §"(path, err))
+    }
 }
 
 @ public
@@ -178,15 +350,18 @@ fn run_batch(WorkerConfig config) → BatchRunSummary ⇥ request.ProtocolError 
     if request.looks_like_absolute_path(config.lane) then throw request.invalid_path("lane must not contain an absolute path")
 
     let request.BatchRequest batch ← request.read_batch_requests_file(config.requests_path, config.limits)
+    let scan.LocaleEnv locale_env ← scan.resolve_locale_env(config.workspace_dir, config.locale_root, config.norma_locale_root)
     let list<request.BatchCaseRequest> ordered ← sort_cases_deterministic(batch.cases)
     mut list<response.CandidateCaseResponse> responses ← empty
     mut signed emitted_count ← 0
     mut signed source_error_count ← 0
     mut signed unsupported_count ← 0
     mut signed failed_count ← 0
+    mut unsigned unit_id ← 1
 
     for from ordered let item {
-        let response.CandidateCaseResponse resp ← process_case_isolated(config.inputs_dir, item, config.provider, config.lane, config.limits)
+        let response.CandidateCaseResponse resp ← process_case_with_env(unit_id, config.inputs_dir, item, locale_env, config.provider, config.lane, config.limits)
+        unit_id ← unit_id + 1
 
         switch response.outcome_name(resp.outcome) {
             case "emitted" then emitted_count ↑
@@ -199,7 +374,7 @@ fn run_batch(WorkerConfig config) → BatchRunSummary ⇥ request.ProtocolError 
     }
 
     let response.BatchResponseSet response_set ← response.BatchResponseSet { responses ← responses, end ← response.BatchResponseEnd { schema ← request.PROTOCOL_SCHEMA_VERSION, response_count ← responses.length(), manifest_sha256 ← batch.end.manifest_sha256, library_context_sha256 ← batch.end.library_context_sha256, provider ← config.provider } }
-    response.write_batch_responses_file(config.responses_path, batch, response_set, config.limits)
+    write_responses_safe(config.responses_path, batch, response_set, config.limits)
     return BatchRunSummary { case_count ← responses.length(), emitted_count ← emitted_count, source_error_count ← source_error_count, unsupported_count ← unsupported_count, failed_count ← failed_count, responses_path ← config.responses_path }
 }
 
@@ -339,6 +514,26 @@ describe "B1 batch worker" {
         let batch.WorkerConfig cfg ← batch.default_worker_config(root, prov)
         assert run_batch_error_kind(cfg) ≡ "invalid_digest"
         assert ¬ fs.exists(cfg.responses_path)
+        fs.remove_tree(root) ⊥ pass
+    }
+
+    test "serializes source_error diagnostics with null issue and line safely" {
+        let string root ← must_temp_dir("radix-c7-null-diag-")
+        let string bad_locale_src ← «+++ toml↵locale = "zz"↵↵+++ faber↵main {}↵»
+        write_text_checked(fs.join([root, "inputs", "unk.fab"]), bad_locale_src)
+        let request.BatchCaseRequest c_unk ← make_case("unk.fab", bad_locale_src, "en", true, false)
+        write_text_checked(fs.join([root, "requests.jsonl"]), make_requests_stream([c_unk]))
+        let response.ProviderInfo prov ← response.ProviderInfo { name ← "native_faber", version ← "0.1.0", revision ← "test" }
+        let batch.WorkerConfig cfg ← batch.default_worker_config(root, prov)
+        let batch.BatchRunSummary summary ← must_run_batch(cfg)
+        assert summary.case_count ≡ 1
+        assert summary.source_error_count ≡ 1
+        let string out ← fs.read_file<string>(cfg.responses_path) ⊥ ""
+        assert out.contains(«"outcome":"source_error"»)
+        assert out.contains(«"code":"E0088"»)
+        assert out.contains(«"issue":null»)
+        assert out.contains(«"line":null»)
+        assert ¬ out.contains(«"message"»)
         fs.remove_tree(root) ⊥ pass
     }
 }

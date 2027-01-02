@@ -47,7 +47,7 @@ fn version_text() → string {
 
 @ public
 fn usage_text() → string {
-    return "usage: § <version | --version | -V | help | --help | -h | batch --workspace <dir> [--requests <path>] [--inputs <dir>] [--responses <path>] [--lane <name>] [--revision <rev>] [--binary-sha256 <hex>]>"(BINARY_NAME)
+    return "usage: § <version | --version | -V | help | --help | -h | batch --workspace <dir> [--requests <path>] [--inputs <dir>] [--responses <path>] [--locale-root <dir>] [--norma-locale-root <dir>] [--lane <name>] [--revision <rev>] [--binary-sha256 <hex>]>"(BINARY_NAME)
 }
 
 fn unsupported_action(string reason) → Action {
@@ -63,6 +63,8 @@ class BatchFlags {
     mut string ∪ none requests = null
     mut string ∪ none inputs = null
     mut string ∪ none responses = null
+    mut string ∪ none locale_root = null
+    mut string ∪ none norma_locale_root = null
     mut string lane = DEFAULT_LANE
     mut string revision = DEFAULT_REVISION
     mut string ∪ none binary_sha256 = null
@@ -94,6 +96,18 @@ fn parse_batch_flag(mut BatchFlags flags, string flag, string value_text) → st
             flags.responses ← value_text
             return null
         }
+        case "--locale-root" {
+            if flags.locale_root ⊭ none then return "duplicate flag: --locale-root"
+
+            flags.locale_root ← value_text
+            return null
+        }
+        case "--norma-locale-root" {
+            if flags.norma_locale_root ⊭ none then return "duplicate flag: --norma-locale-root"
+
+            flags.norma_locale_root ← value_text
+            return null
+        }
         case "--lane" {
             flags.lane ← value_text
             return null
@@ -121,7 +135,7 @@ fn build_batch_action(BatchFlags flags) → Action {
     let string req_path ← flags.requests ⁇ fs.join([workspace, request.REQUESTS_FILE])
     let string in_dir ← flags.inputs ⁇ fs.join([workspace, request.INPUTS_SUBDIR])
     let string out_path ← flags.responses ⁇ fs.join([workspace, request.OUTPUT_SUBDIR, request.RESPONSES_FILE])
-    let batch.WorkerConfig cfg ← batch.WorkerConfig { workspace_dir ← workspace, requests_path ← req_path, inputs_dir ← in_dir, responses_path ← out_path, provider ← provider, lane ← flags.lane, limits ← request.default_limits() }
+    let batch.WorkerConfig cfg ← batch.WorkerConfig { workspace_dir ← workspace, requests_path ← req_path, inputs_dir ← in_dir, responses_path ← out_path, provider ← provider, lane ← flags.lane, limits ← request.default_limits(), locale_root ← flags.locale_root, norma_locale_root ← flags.norma_locale_root }
     return variant Batch { config ← cfg }
 }
 
@@ -243,10 +257,12 @@ describe "radix-frontend CLI" {
 
     test "classifies batch command and validates flags" {
         assert action_tag(frontend.classify_args(["batch", "--workspace", "/tmp/ws"])) ≡ "batch:/tmp/ws"
+        assert action_tag(frontend.classify_args(["batch", "--workspace", "/tmp/ws", "--locale-root", "locale", "--norma-locale-root", "native/norma/locale"])) ≡ "batch:/tmp/ws"
         assert action_tag(frontend.classify_args(["batch"])) ≡ "usage:batch requires --workspace <dir>"
         assert action_tag(frontend.classify_args(["batch", "--workspace"])) ≡ "usage:missing value for flag: --workspace"
         assert action_tag(frontend.classify_args(["batch", "--unknown", "x"])) ≡ "usage:unknown flag for batch: --unknown"
         assert action_tag(frontend.classify_args(["batch", "--workspace", "a", "--workspace", "b"])) ≡ "usage:duplicate flag: --workspace"
+        assert action_tag(frontend.classify_args(["batch", "--workspace", "a", "--locale-root", "l1", "--locale-root", "l2"])) ≡ "usage:duplicate flag: --locale-root"
     }
 
     test "returns explicit unsupported action for unknown commands" {
