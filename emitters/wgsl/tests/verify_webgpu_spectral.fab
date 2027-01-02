@@ -1,0 +1,877 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end WebGPU browser execution verifier for the 4-buffer spectral gain
+# WGSL compute kernels (`spectral_gain_64`, `spectral_gain_130`).
+# Separate from static Naga validation (`validate_kernels.fab`).
+
+import from "faber:console"
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:process"
+import from "faber:value"
+
+# W3C WGSL §15.7.4 specifies `sqrt(x)` via `1 / inverseSqrt(x)` (`inverseSqrt` <= 2 ULP,
+# `f32` division <= 2.5 ULP); combined with `f32` subtraction/multiplication rounding vs
+# `f64` host reference, `1.0e-5` bounds single-precision drift with headroom.
+const float SPECTRAL_TOLERANCE = 1.0e-5
+
+const float SENTINEL_VALUE = -999.0
+
+@ public
+class CliConfig {
+    let string faber_bin
+    let string plugin_bin
+    let string library_home
+    let string node_bin
+    let string chrome_bin
+}
+
+@ public
+class SpectralInputs {
+    let list<float> power
+    let list<float> noise
+}
+
+@ public
+class CompiledKernel {
+    let string wgsl
+    let value reflection
+    let string entry
+    let unsigned total_lanes
+    let string power_name
+    let string noise_name
+    let string settings_name
+    let string output_name
+}
+
+@ public
+class HarnessResult {
+    let string status
+    let signed exit_code
+    let string browser_ua
+    let string adapter_vendor
+    let string adapter_arch
+    let bool adapter_fallback
+    let string entry
+    let string dispatch_workgroups
+    let string output_buffer
+    let float max_abs_error
+    let signed mismatches
+    let signed sentinel_mismatches
+    let string sample_actual
+    let string validation_errors
+    let string error
+    let string reason
+}
+
+class BufferSummary {
+    let float max_err
+    let signed mismatches
+    let signed sentinel_mismatches
+    let string sample
+}
+
+fn io_error_text(fault.IoFault err) → string {
+    match err {
+        case fault.IoFault.NotFound let p then return "not found: §"(p)
+        case fault.IoFault.Permission let p then return "permission denied: §"(p)
+        case fault.IoFault.IsADirectory let p then return "is a directory: §"(p)
+        case fault.IoFault.NotADirectory let p then return "not a directory: §"(p)
+        default then return "I/O error"
+    }
+}
+
+fn resolve_tests_dir() → string {
+    let string ∪ none script ← process.script_path()
+
+    if script ⊭ none then return path.parent(script)
+
+    return path.join(["emitters", "wgsl", "tests"])
+}
+
+fn take_flag_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    require idx + 1 ≺ args.length() throw "§ requires a value"(flag)
+    let string val ← args[idx + 1]
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn split_flag_eq(string arg, string prefix) → string ∪ none {
+    if ¬ arg.starts_with(prefix) then return null
+
+    return arg.slice(prefix.length(), arg.length()) ⊥ ""
+}
+
+fn require_eq_value(string arg, string prefix, string flag) → string ⇥ string {
+    let string val ← split_flag_eq(arg, prefix) ⁇ ""
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn parse_cli_step(list<string> args, signed idx, mut list<string> opts) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--faber" {
+        opts[0] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--faber=") {
+        opts[0] ← require_eq_value(arg, "--faber=", "--faber")
+        return idx + 1
+    }
+
+    if arg ≡ "--plugin" {
+        opts[1] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--plugin=") {
+        opts[1] ← require_eq_value(arg, "--plugin=", "--plugin")
+        return idx + 1
+    }
+
+    if arg ≡ "--library-home" {
+        opts[2] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--library-home=") {
+        opts[2] ← require_eq_value(arg, "--library-home=", "--library-home")
+        return idx + 1
+    }
+
+    if arg ≡ "--node" {
+        opts[3] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--node=") {
+        opts[3] ← require_eq_value(arg, "--node=", "--node")
+        return idx + 1
+    }
+
+    if arg ≡ "--chrome" {
+        opts[4] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--chrome=") {
+        opts[4] ← require_eq_value(arg, "--chrome=", "--chrome")
+        return idx + 1
+    }
+
+    throw "unknown argument: §"(arg)
+}
+
+@ public
+fn parse_cli(list<string> args) → CliConfig ⇥ string {
+    let string default_plugin ← process.read_env("FABER_EMIT_WGSL_BIN") ⁇ "faber-emit-wgsl"
+    mut list<string> opts ← ["faber", default_plugin, "native", "node", ""]
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        i ← parse_cli_step(args, i, mut opts)
+    }
+
+    return CliConfig { faber_bin ← opts[0], plugin_bin ← opts[1], library_home ← opts[2], node_bin ← opts[3], chrome_bin ← opts[4] }
+}
+
+@ public
+fn spectral_gain_ref(float p, float n, float oversub, float min_gain) → float {
+    if p ≼ 0.0 then return min_gain
+
+    let float clean ← p - oversub * n
+
+    if clean ≼ 0.0 then return min_gain
+
+    let float g ← √ (clean ÷ p)
+    let float upper ← when g ≻ 1.0 then 1.0 else g
+    return when g ≺ min_gain then min_gain else upper
+}
+
+@ public
+fn compute_spectral_reference(SpectralInputs inputs, list<float> settings) → list<float> ⇥ string {
+    require settings.length() ≡ 2 throw "settings must have length 2, got §"(settings.length())
+    require inputs.power.length() ≡ inputs.noise.length() throw "power/noise length mismatch"
+    let float oversub ← settings[0]
+    let float min_gain ← settings[1]
+    let unsigned count ↤ (inputs.power.length()) ⊥ 0
+    mut list<float> expected ← []
+
+    for exclusive count let i {
+        expected.append(spectral_gain_ref(inputs.power[i], inputs.noise[i], oversub, min_gain))
+    }
+
+    return expected
+}
+
+@ public
+fn max_reference_diff(list<float> a, list<float> b) → float ⇥ string {
+    require a.length() ≡ b.length() throw "reference length mismatch: § vs §"(a.length(), b.length())
+    let unsigned count ↤ (a.length()) ⊥ 0
+    mut float max_diff ← 0.0
+
+    for exclusive count let i {
+        let float d ← abs(a[i] - b[i])
+
+        if d ≻ max_diff {
+            max_diff ← d
+        }
+    }
+
+    return max_diff
+}
+
+@ public
+fn deterministic_spectral_inputs(unsigned count) → SpectralInputs {
+    # First 10 bins explicitly cover all branch conditions:
+    # 0: zero power, positive noise -> zero-energy guard (`min_gain`)
+    # 1: zero power, zero noise -> zero-energy guard (`min_gain`)
+    # 2: negative power -> zero-energy guard (`min_gain`)
+    # 3: equal power and noise (`p == n > 0`) -> tests `oversub >= 1` vs `oversub < 1`
+    # 4: equal power and noise (`p == n = 1.0`)
+    # 5: interior unclamped (`0.2 < sqrt(r) < 1.0`) under both settings
+    # 6: lower clamp (`0 < sqrt(r) < min_gain`) under settings A (`[1.5, 0.2]`)
+    # 7: lower clamp (`0 < sqrt(r) < min_gain`) under settings B (`[0.4, 0.35]`)
+    # 8: zero noise (`r == 1.0`) -> upper boundary (`1.0`)
+    # 9: negative noise (`r > 1.0`) -> upper clamp (`1.0`)
+    let list<float> seed_p ← [0.0, 0.0, -0.5, 2.0, 1.0, 4.0, 10.0, 10.0, 4.0, 4.0]
+    let list<float> seed_n ← [1.0, 0.0, 0.25, 2.0, 1.0, 1.0, 6.5, 22.5, 0.0, -0.5]
+    mut list<float> power ← []
+    mut list<float> noise ← []
+
+    for exclusive count let i {
+        if i ≺ seed_p.length() {
+            power.append(seed_p[i])
+            noise.append(seed_n[i])
+        }
+        else {
+            let signed mod_p ← (i ↦ signed ⊥ 0) % 11
+            let signed mod_n ← (i ↦ signed ⊥ 0) % 7
+            let float p ← when mod_p ≡ 0 then 0.0 else (mod_p ↦ float) * 0.75
+            let float n ← ((mod_n ↦ float) - 1.0) * 0.5
+            power.append(p)
+            noise.append(n)
+        }
+    }
+
+    return SpectralInputs { power ← power, noise ← noise }
+}
+
+fn float_list_to_value(list<float> xs) → value {
+    mut list<value> out ← []
+
+    for from xs let x {
+        out.append(x ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn fill_float_value_list(unsigned count, float fill_val) → value {
+    mut list<value> out ← []
+
+    for exclusive count {
+        out.append(fill_val ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn clone_map(value obj, string label) → map<string, value> ⇥ string {
+    require obj ⊨ map<string, value> throw "expected JSON object for §"(label)
+
+    do {
+        let map<string, value> src ↤ obj
+        mut map<string, value> copy_map ← empty
+
+        for ref src let k {
+            copy_map[k] ← src[k]
+        }
+
+        return copy_map
+    }
+    catch err {
+        throw "failed to clone map for §: §"(label, err)
+    }
+}
+
+fn clone_list(value arr, string label) → list<value> ⇥ string {
+    require arr ⊨ list<value> throw "expected JSON array for §"(label)
+
+    do {
+        let list<value> src ↤ arr
+        mut list<value> copy_list ← []
+
+        for from src let item {
+            copy_list.append(item)
+        }
+
+        return copy_list
+    }
+    catch err {
+        throw "failed to clone list for §: §"(label, err)
+    }
+}
+
+fn stringify_value(value v) → string ⇥ string {
+    do {
+        let json doc ↤ v
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        throw "failed to serialize JSON value: §"(err)
+    }
+}
+
+fn parse_json_value(string raw, string label) → value ⇥ string {
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value v ↤ doc
+        return v
+    }
+    catch err {
+        throw "invalid § JSON: §"(label, err)
+    }
+}
+
+fn check_spectral_binding(value b, signed expected_slot, string expected_access) → string ⇥ string {
+    let string lname ↤ (value.get(b, "logical_name")) ⊥ ""
+    let string access ↤ (value.get(b, "access")) ⊥ ""
+    let string elem ↤ (value.get(b, "element_type")) ⊥ ""
+    let signed slot ↤ (value.get(b, "binding")) ⊥ -1
+    require lname.length() ≻ 0 throw "binding § missing logical_name"(expected_slot)
+    require elem ≡ "f32" throw "binding `§` expected f32, got `§`"(lname, elem)
+    require access ≡ expected_access throw "binding `§` expected access `§`, got `§`"(lname, expected_access, access)
+    require slot ≡ expected_slot throw "binding `§` expected slot §, got §"(lname, expected_slot, slot)
+    return lname
+}
+
+@ public
+fn parse_compiled_kernel(string envelope_json) → CompiledKernel ⇥ string {
+    let value env ← parse_json_value(envelope_json, "emitter envelope")
+    let string wgsl ↤ (value.get(env, "wgsl")) ⊥ ""
+    require wgsl.length() ≻ 0 throw "emitter envelope missing non-empty `wgsl`"
+    let value refl ← value.get(env, "reflection")
+    require refl ⊨ map<string, value> throw "emitter envelope missing `reflection` object"
+    let string entry ↤ (value.get(refl, "entry")) ⊥ ""
+    require entry.length() ≻ 0 throw "reflection missing non-empty `entry`"
+    let signed lanes_s ↤ (value.get(refl, "total_lanes")) ⊥ -1
+    require lanes_s ≻ 0 throw "reflection missing positive `total_lanes`"
+    let unsigned total_lanes ↤ lanes_s
+    let list<value> bindings ← clone_list(value.get(refl, "bindings"), "reflection.bindings")
+    require bindings.length() ≡ 4 throw "expected 4 reflected bindings, got §"(bindings.length())
+    let string power_name ← check_spectral_binding(bindings[0], 0, "read")
+    let string noise_name ← check_spectral_binding(bindings[1], 1, "read")
+    let string settings_name ← check_spectral_binding(bindings[2], 2, "read")
+    let string output_name ← check_spectral_binding(bindings[3], 3, "read_write")
+    return CompiledKernel { wgsl ← wgsl, reflection ← refl, entry ← entry, total_lanes ← total_lanes, power_name ← power_name, noise_name ← noise_name, settings_name ← settings_name, output_name ← output_name }
+}
+
+fn make_input_buffer(list<float> vals) → map<string, value> {
+    mut map<string, value> desc ← empty
+    desc["type"] ↤ "f32"
+    desc["values"] ← float_list_to_value(vals)
+    return desc
+}
+
+@ public
+fn build_spectral_job(CompiledKernel kernel_info, SpectralInputs inputs, list<float> settings, list<float> expected_vals) → value ⇥ string {
+    let unsigned elem_count ↤ (inputs.power.length()) ⊥ 0
+    require elem_count ≻ 0 throw "spectral inputs must be non-empty"
+    require inputs.noise.length() ≡ inputs.power.length() throw "power/noise length mismatch"
+    require expected_vals.length() ≡ inputs.power.length() throw "expected length mismatch"
+    require settings.length() ≡ 2 throw "settings must have length 2"
+    require kernel_info.total_lanes ≽ elem_count throw "total_lanes (§) < elem_count (§)"(kernel_info.total_lanes, elem_count)
+
+    mut map<string, value> buffers_map ← empty
+    buffers_map[kernel_info.power_name] ↤ make_input_buffer(inputs.power)
+    buffers_map[kernel_info.noise_name] ↤ make_input_buffer(inputs.noise)
+    buffers_map[kernel_info.settings_name] ↤ make_input_buffer(settings)
+
+    mut map<string, value> out_desc ← empty
+    out_desc["type"] ↤ "f32"
+    out_desc["values"] ← fill_float_value_list(kernel_info.total_lanes, SENTINEL_VALUE)
+    out_desc["readback"] ↤ true
+    buffers_map[kernel_info.output_name] ↤ out_desc
+
+    mut map<string, value> exp_desc ← empty
+    exp_desc["values"] ← float_list_to_value(expected_vals)
+    exp_desc["tolerance"] ↤ SPECTRAL_TOLERANCE
+
+    if kernel_info.total_lanes ≻ elem_count {
+        exp_desc["sentinel_start"] ↤ elem_count ↦ signed ⊥ 0
+        exp_desc["sentinel_value"] ↤ SENTINEL_VALUE
+    }
+
+    mut map<string, value> expected_map ← empty
+    expected_map[kernel_info.output_name] ↤ exp_desc
+
+    mut map<string, value> job_map ← empty
+    job_map["wgsl"] ↤ kernel_info.wgsl
+    job_map["reflection"] ← kernel_info.reflection
+    job_map["buffers"] ↤ buffers_map
+    job_map["expected"] ↤ expected_map
+    return job_map ↦ value
+}
+
+@ public
+fn corrupt_binding_slot(value job_val, signed binding_index, signed bad_binding) → value ⇥ string {
+    mut map<string, value> job_map ← clone_map(job_val, "job")
+    mut map<string, value> refl_map ← clone_map(job_map.get("reflection") ⁇ null, "job.reflection")
+    mut list<value> bindings ← clone_list(refl_map.get("bindings") ⁇ null, "reflection.bindings")
+    require binding_index ≽ 0 and binding_index ≺ bindings.length() throw "binding_index § out of bounds"(binding_index)
+    mut map<string, value> slot_map ← clone_map(bindings[binding_index], "reflection.bindings[i]")
+    slot_map["binding"] ↤ bad_binding
+    bindings[binding_index] ↤ slot_map
+    refl_map["bindings"] ↤ bindings
+    job_map["reflection"] ↤ refl_map
+    return job_map ↦ value
+}
+
+@ public
+fn corrupt_expected_value(value job_val, string buffer_name, signed value_index, float delta) → value ⇥ string {
+    mut map<string, value> job_map ← clone_map(job_val, "job")
+    mut map<string, value> exp_map ← clone_map(job_map.get("expected") ⁇ null, "job.expected")
+    require exp_map.has(buffer_name) throw "missing expected buffer `§`"(buffer_name)
+    mut map<string, value> buf_exp ← clone_map(exp_map.get(buffer_name) ⁇ null, "job.expected[buf]")
+    mut list<value> vals ← clone_list(buf_exp.get("values") ⁇ null, "expected.values")
+    require value_index ≽ 0 and value_index ≺ vals.length() throw "value_index § out of bounds"(value_index)
+    let float cur ↤ vals[value_index] ⊥ 0.0
+    vals[value_index] ↤ cur + delta
+    buf_exp["values"] ↤ vals
+    exp_map[buffer_name] ↤ buf_exp
+    job_map["expected"] ↤ exp_map
+    return job_map ↦ value
+}
+
+fn format_number_list(value list_val) → string {
+    if list_val ⊭ list<value> then return "[]"
+
+    let list<value> items ← clone_list(list_val, "list") ⊥ []
+    mut list<string> parts ← []
+
+    for from items let item {
+        if item ⊨ signed {
+            let signed n ↤ item ⊥ 0
+            parts.append("§"(n))
+        }
+        elif item ⊨ float {
+            let float f ↤ item ⊥ 0.0
+            parts.append("§"(f))
+        }
+        else {
+            parts.append("?")
+        }
+    }
+
+    return "[§]"(parts.join(", "))
+}
+
+fn format_string_list(value list_val) → string {
+    if list_val ⊭ list<value> then return ""
+
+    let list<value> items ← clone_list(list_val, "strings") ⊥ []
+    mut list<string> parts ← []
+
+    for from items let item {
+        let string s ↤ item ⊥ ""
+
+        if s.length() ≻ 0 {
+            parts.append(s)
+        }
+    }
+
+    return parts.join("; ")
+}
+
+fn extract_buffer_summary(value buffers_val, string output_name) → BufferSummary {
+    if buffers_val ⊭ map<string, value> then return BufferSummary { max_err ← 0.0, mismatches ← 0, sentinel_mismatches ← 0, sample ← "[]" }
+
+    let value buf_val ← value.get(buffers_val, output_name)
+
+    if buf_val ⊭ map<string, value> then return BufferSummary { max_err ← 0.0, mismatches ← 0, sentinel_mismatches ← 0, sample ← "[]" }
+
+    let float max_err ↤ (value.get(buf_val, "max_abs_error")) ⊥ 0.0
+    let signed mismatches ↤ (value.get(buf_val, "mismatches")) ⊥ 0
+    let signed sentinel_mismatches ↤ (value.get(buf_val, "sentinel_mismatches")) ⊥ 0
+    let string sample ← format_number_list(value.get(buf_val, "sample_actual"))
+    return BufferSummary { max_err ← max_err, mismatches ← mismatches, sentinel_mismatches ← sentinel_mismatches, sample ← sample }
+}
+
+@ public
+fn classify_harness_result(signed exit_code, string stdout_text, string output_name) → HarnessResult ⇥ string {
+    let string trimmed ← stdout_text.trim()
+    require trimmed.length() ≻ 0 throw "WebGPU harness produced empty stdout (exit §)"(exit_code)
+    let value res ← parse_json_value(trimmed, "harness result")
+    require res ⊨ map<string, value> throw "harness result must be a JSON object"
+    let string status ↤ (value.get(res, "status")) ⊥ ""
+    require status ∈ ["PASS", "FAIL", "UNAVAILABLE"] throw "unexpected harness status `§`"(status)
+
+    let value browser_val ← value.get(res, "browser")
+    let string browser_ua ↤ (value.get(browser_val, "userAgent")) ⊥ ""
+    let value adapter_val ← value.get(res, "adapter")
+    let string vendor ↤ (value.get(adapter_val, "vendor")) ⊥ ""
+    let string arch ↤ (value.get(adapter_val, "architecture")) ⊥ ""
+    let bool fallback ↤ (value.get(adapter_val, "isFallbackAdapter")) ⊥ false
+    let string entry ↤ (value.get(res, "entry")) ⊥ ""
+    let string dispatch ← format_number_list(value.get(res, "dispatch_workgroups"))
+    let string val_errs ← format_string_list(value.get(res, "validation_errors"))
+    let string err_msg ↤ (value.get(res, "error")) ⊥ ""
+    let string reason ↤ (value.get(res, "reason")) ⊥ ""
+    let BufferSummary buf_info ← extract_buffer_summary(value.get(res, "buffers"), output_name)
+
+    return HarnessResult { status ← status, exit_code ← exit_code, browser_ua ← browser_ua, adapter_vendor ← vendor, adapter_arch ← arch, adapter_fallback ← fallback, entry ← entry, dispatch_workgroups ← dispatch, output_buffer ← output_name, max_abs_error ← buf_info.max_err, mismatches ← buf_info.mismatches, sentinel_mismatches ← buf_info.sentinel_mismatches, sample_actual ← buf_info.sample, validation_errors ← val_errs, error ← err_msg, reason ← reason }
+}
+
+fn emit_kir_for_fab(CliConfig cfg, string fab_path) → string ⇥ string {
+    mut list<string> cmd ← [cfg.faber_bin, "emit"]
+
+    if cfg.library_home.length() ≻ 0 {
+        cmd.append("--library-home")
+        cmd.append(cfg.library_home)
+    }
+
+    cmd.extend(["-t", "kir", "--kir-target", "wgsl", fab_path])
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.faber_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "faber emit kir failed for § (exit §): §"(fab_path, status, stderr_text)
+    return stdout_text
+}
+
+fn emit_wgsl_json_envelope(CliConfig cfg, string kir_text) → string ⇥ string {
+    let list<string> cmd ← [cfg.plugin_bin, "emit", "--input-tier", "kir", "--json", "-"]
+    let process.CaptureOptions opts ← process.CaptureOptions { stdin ← kir_text }
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(cmd, opts)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.plugin_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "WGSL plugin emit --json failed (exit §): §"(status, stderr_text)
+    return stdout_text
+}
+
+fn compile_fixture_once(CliConfig cfg, string tests_dir, string fixture_name) → CompiledKernel ⇥ string {
+    let string fab_path ← path.join([tests_dir, "fixtures", "kir", "§.fab"(fixture_name)])
+    let string kir_text ← emit_kir_for_fab(cfg, fab_path)
+    let string env_json ← emit_wgsl_json_envelope(cfg, kir_text)
+    return parse_compiled_kernel(env_json)
+}
+
+fn run_webgpu_job(CliConfig cfg, string runner_js, string job_path, value job_val, string output_name) → HarnessResult ⇥ string {
+    let string job_json ← stringify_value(job_val)
+
+    do {
+        fs.write_file(job_path, job_json)
+    }
+    catch err {
+        throw "failed to write job file §: §"(job_path, io_error_text(err))
+    }
+
+    mut list<string> cmd ← [cfg.node_bin, runner_js, "--job", job_path]
+
+    if cfg.chrome_bin.length() ≻ 0 {
+        cmd.append("--chrome")
+        cmd.append(cfg.chrome_bin)
+    }
+
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.node_bin, io_error_text(err))
+    }
+
+    let signed exit_code ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+
+    do {
+        return classify_harness_result(exit_code, stdout_text, output_name)
+    }
+    catch err {
+        throw "§ (stderr: §)"(err, stderr_text.trim())
+    }
+}
+
+fn execute_positive_job(CliConfig cfg, string runner_js, string tmp_dir, string label, CompiledKernel compiled, SpectralInputs inputs, list<float> settings, list<float> expected) → value ⇥ string {
+    let value job_val ← build_spectral_job(compiled, inputs, settings, expected)
+    let string job_path ← path.join([tmp_dir, "§.json"(label)])
+    let HarnessResult res ← run_webgpu_job(cfg, runner_js, job_path, job_val, compiled.output_name)
+
+    if res.status ≡ "UNAVAILABLE" then throw "UNAVAILABLE: §"(res.reason)
+
+    require res.exit_code ≡ 0 and res.status ≡ "PASS" throw "§ expected WebGPU PASS (exit 0), got § (exit §): §"(label, res.status, res.exit_code, res.error)
+    require res.mismatches ≡ 0 throw "§ reported § mismatches"(label, res.mismatches)
+    require res.sentinel_mismatches ≡ 0 throw "§ reported § sentinel mismatches"(label, res.sentinel_mismatches)
+    require res.max_abs_error ≼ SPECTRAL_TOLERANCE throw "§ max_abs_error § exceeds tolerance §"(label, res.max_abs_error, SPECTRAL_TOLERANCE)
+
+    console.out ⇇ "PASS webgpu-exec (non-Naga): case=§ entry=§ dispatch=§ elems=§ lanes=§ settings=[§, §] adapter=§/§ fallback=§ max_abs_error=§ tol=§ sentinel_mismatches=§ sample_actual=§\n"(label, res.entry, res.dispatch_workgroups, inputs.power.length(), compiled.total_lanes, settings[0], settings[1], res.adapter_vendor, res.adapter_arch, res.adapter_fallback, res.max_abs_error, SPECTRAL_TOLERANCE, res.sentinel_mismatches, res.sample_actual)
+    console.out ⇇ "  browser: §\n"(res.browser_ua)
+    return job_val
+}
+
+fn verify_negative_control(CliConfig cfg, string runner_js, string tmp_dir, string label, value bad_job, string output_name, string expect_kind) → void ⇥ string {
+    let string job_path ← path.join([tmp_dir, "neg_§.json"(label)])
+    let HarnessResult res ← run_webgpu_job(cfg, runner_js, job_path, bad_job, output_name)
+
+    if res.status ≡ "UNAVAILABLE" then throw "UNAVAILABLE: §"(res.reason)
+
+    require res.exit_code ≡ 1 and res.status ≡ "FAIL" throw "negative control `§` expected FAIL (exit 1), got § (exit §)"(label, res.status, res.exit_code)
+
+    if expect_kind ≡ "validation" {
+        let bool has_val ← res.validation_errors.length() ≻ 0 or res.error.contains("Binding") or res.error.contains("BindGroup")
+        require has_val and res.mismatches ≡ 0 throw "negative control `§` expected WebGPU binding validation failure"(label)
+    }
+    elif expect_kind ≡ "mismatch" {
+        require res.mismatches ≻ 0 throw "negative control `§` expected output mismatches > 0"(label)
+    }
+
+    let string diag ← when res.error.length() ≻ 0 then res.error else res.validation_errors
+    require diag.length() ≻ 0 throw "negative control `§` failed without diagnostic message"(label)
+    console.out ⇇ "PASS negative-control [§]: status=§ exit=§ diagnostic=§\n"(label, res.status, res.exit_code, diag)
+}
+
+fn run_all_checks(CliConfig cfg, string tests_dir, string runner_js, string tmp_dir) → void ⇥ string {
+    # Compile spectral_gain_64 ONCE and swap settings A -> B without recompiling shader.
+    let CompiledKernel compiled_64 ← compile_fixture_once(cfg, tests_dir, "spectral_gain_64")
+    let SpectralInputs inputs_64 ← deterministic_spectral_inputs(64)
+    let list<float> settings_a ← [1.5, 0.2]
+    let list<float> settings_b ← [0.4, 0.35]
+    let list<float> ref_a ← compute_spectral_reference(inputs_64, settings_a)
+    let list<float> ref_b ← compute_spectral_reference(inputs_64, settings_b)
+    let float ref_diff ← max_reference_diff(ref_a, ref_b)
+    require ref_diff ≻ 0.1 throw "settings swap reference diff § must exceed 0.1"(ref_diff)
+    console.out ⇇ "INFO settings-swap reference delta (no recompile): max_diff=§\n"(ref_diff)
+
+    let value ? ← execute_positive_job(cfg, runner_js, tmp_dir, "spectral_64_settings_A", compiled_64, inputs_64, settings_a, ref_a)
+    let value job_64_b ← execute_positive_job(cfg, runner_js, tmp_dir, "spectral_64_settings_B_no_recompile", compiled_64, inputs_64, settings_b, ref_b)
+
+    # Verify partial last workgroup (130 bins in 3 * 64 = 192 lanes) with trailing -999.0 sentinel.
+    let CompiledKernel compiled_130 ← compile_fixture_once(cfg, tests_dir, "spectral_gain_130")
+    let SpectralInputs inputs_130 ← deterministic_spectral_inputs(130)
+    let list<float> ref_130 ← compute_spectral_reference(inputs_130, settings_a)
+    let value ? ← execute_positive_job(cfg, runner_js, tmp_dir, "spectral_130_partial_workgroup", compiled_130, inputs_130, settings_a, ref_130)
+
+    # Both negative controls executed through the real browser harness.
+    let value bad_binding ← corrupt_binding_slot(job_64_b, 0, 9)
+    verify_negative_control(cfg, runner_js, tmp_dir, "corrupted_binding", bad_binding, compiled_64.output_name, "validation")
+
+    let value bad_expected ← corrupt_expected_value(job_64_b, compiled_64.output_name, 0, 1.0)
+    verify_negative_control(cfg, runner_js, tmp_dir, "wrong_expected_value", bad_expected, compiled_64.output_name, "mismatch")
+}
+
+main {
+    mut string tmp_dir ← ""
+
+    do {
+        let CliConfig cfg ← parse_cli(process.argv())
+        let string tests_dir ← resolve_tests_dir()
+        let string runner_js ← path.join([tests_dir, "webgpu_harness", "run_webgpu.mjs"])
+
+        do {
+            tmp_dir ← fs.create_temp_dir("", "wgsl_webgpu_spectral_")
+        }
+        catch err {
+            throw "failed to create temp dir: §"(io_error_text(err))
+        }
+
+        run_all_checks(cfg, tests_dir, runner_js, tmp_dir)
+        fs.remove_tree(tmp_dir) ⊥ pass
+    }
+    catch err {
+        if tmp_dir.length() ≻ 0 {
+            fs.remove_tree(tmp_dir) ⊥ pass
+        }
+
+        let string msg ↤ err
+
+        if msg.starts_with("UNAVAILABLE:") {
+            console.err ⇇ "§\n"(msg)
+            process.exit_process(3)
+        }
+
+        console.err ⇇ "error: §\n"(msg)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "faber:value" let test_value
+import from "./verify_webgpu_spectral" let { CliConfig, CompiledKernel, HarnessResult, SpectralInputs, build_spectral_job, classify_harness_result, compute_spectral_reference, corrupt_binding_slot, corrupt_expected_value, deterministic_spectral_inputs, max_reference_diff, parse_cli, parse_compiled_kernel, spectral_gain_ref }
+
+fn synthetic_4buf_envelope(string entry, unsigned total_lanes, unsigned gx) → string {
+    return «{"schema":1,"target":"wgsl","wgsl":"@compute @workgroup_size(64, 1, 1)\nfn §() {}\n","reflection":{"schema":1,"target":"wgsl","entry":§,"dispatch_workgroups":[§,1,1],"total_lanes":§,"bindings":[{"logical_name":"b0","group":0,"binding":0,"address_space":"storage","access":"read","element_type":"f32","elem_stride_bytes":4},{"logical_name":"b1","group":0,"binding":1,"address_space":"storage","access":"read","element_type":"f32","elem_stride_bytes":4},{"logical_name":"b2","group":0,"binding":2,"address_space":"storage","access":"read","element_type":"f32","elem_stride_bytes":4},{"logical_name":"b3","group":0,"binding":3,"address_space":"storage","access":"read_write","element_type":"f32","elem_stride_bytes":4}]}}»(entry, «"§"»(entry), gx, total_lanes)
+}
+
+test "spectral_gain_ref exercises zero-energy, equal-energy, interior, lower-clamp, and upper-clamp branches" {
+    # Zero energy & negative energy -> min_gain
+    assert spectral_gain_ref(0.0, 1.0, 1.5, 0.2) ≡ 0.2
+    assert spectral_gain_ref(0.0, 0.0, 0.4, 0.35) ≡ 0.35
+    assert spectral_gain_ref(-0.5, 0.25, 1.5, 0.2) ≡ 0.2
+
+    # Equal power and noise -> lower-clamped at oversub >= 1.0, interior at oversub < 1.0
+    assert spectral_gain_ref(2.0, 2.0, 1.5, 0.2) ≡ 0.2
+    let float g_eq ← spectral_gain_ref(2.0, 2.0, 0.4, 0.35)
+    assert abs (g_eq - √ 0.6) ≺ 1.0e-12
+    assert g_eq ≻ 0.35 and g_eq ≺ 1.0
+
+    # Interior unclamped
+    let float g_int ← spectral_gain_ref(4.0, 1.0, 1.5, 0.2)
+    assert abs (g_int - √ 0.625) ≺ 1.0e-12
+    assert g_int ≻ 0.2 and g_int ≺ 1.0
+
+    # Lower clamp with 0 < sqrt(r) < min_gain
+    assert spectral_gain_ref(10.0, 6.5, 1.5, 0.2) ≡ 0.2
+    assert spectral_gain_ref(10.0, 22.5, 0.4, 0.35) ≡ 0.35
+
+    # Upper clamp (zero noise and negative noise)
+    assert spectral_gain_ref(4.0, 0.0, 1.5, 0.2) ≡ 1.0
+    assert spectral_gain_ref(4.0, -0.5, 1.5, 0.2) ≡ 1.0
+}
+
+test "deterministic inputs span all branches and settings swap yields substantial reference delta" {
+    let SpectralInputs in64 ← deterministic_spectral_inputs(64)
+    assert in64.power.length() ≡ 64
+    assert in64.noise.length() ≡ 64
+    let list<float> ref_a ← compute_spectral_reference(in64, [1.5, 0.2]) ⊥ []
+    let list<float> ref_b ← compute_spectral_reference(in64, [0.4, 0.35]) ⊥ []
+    assert ref_a.length() ≡ 64
+    assert ref_b.length() ≡ 64
+    let float diff ← max_reference_diff(ref_a, ref_b) ⊥ 0.0
+    assert diff ≻ 0.1
+    assert ref_a[0] ≡ 0.2
+    assert ref_a[3] ≡ 0.2
+    assert ref_b[3] ≻ 0.35 and ref_b[3] ≺ 1.0
+    assert ref_a[5] ≻ 0.2 and ref_a[5] ≺ 1.0
+    assert ref_a[6] ≡ 0.2
+    assert ref_b[7] ≡ 0.35
+    assert ref_a[9] ≡ 1.0
+
+    let SpectralInputs in130 ← deterministic_spectral_inputs(130)
+    assert in130.power.length() ≡ 130
+    assert in130.noise.length() ≡ 130
+}
+
+test "builds 4-buffer job JSON with settings reuse and 130-element sentinel padding" {
+    let CompiledKernel k64 ← parse_compiled_kernel(synthetic_4buf_envelope("k0", 64, 1)) ⊥ CompiledKernel { wgsl ← "", reflection ← null, entry ← "", total_lanes ← 0, power_name ← "", noise_name ← "", settings_name ← "", output_name ← "" }
+    assert k64.entry ≡ "k0"
+    assert k64.total_lanes ≡ 64
+    assert k64.power_name ≡ "b0"
+    assert k64.noise_name ≡ "b1"
+    assert k64.settings_name ≡ "b2"
+    assert k64.output_name ≡ "b3"
+
+    let SpectralInputs in64 ← deterministic_spectral_inputs(64)
+    let list<float> ref_a ← compute_spectral_reference(in64, [1.5, 0.2]) ⊥ []
+    let list<float> ref_b ← compute_spectral_reference(in64, [0.4, 0.35]) ⊥ []
+    let value job_a ← build_spectral_job(k64, in64, [1.5, 0.2], ref_a) ⊥ null
+    let value job_b ← build_spectral_job(k64, in64, [0.4, 0.35], ref_b) ⊥ null
+    let string wgsl_a ← test_value.get(job_a, "wgsl") ↦ string ⊥ ""
+    assert wgsl_a.length() ≻ 0
+    assert wgsl_a ≡ (test_value.get(job_b, "wgsl") ↦ string ⊥ "")
+    let value bufs_a ← test_value.get(job_a, "buffers")
+    let value bufs_b ← test_value.get(job_b, "buffers")
+    assert test_value.get(bufs_a, "b0") ≢ null
+    assert test_value.get(bufs_a, "b1") ≢ null
+    assert test_value.get(bufs_a, "b2") ≢ null
+    assert test_value.get(bufs_a, "b3") ≢ null
+    let value set_a ← test_value.get(test_value.get(bufs_a, "b2"), "values")
+    let value set_b ← test_value.get(test_value.get(bufs_b, "b2"), "values")
+    let float set_a0 ↤ (test_value.get_index(set_a, 0)) ⊥ 0.0
+    let float set_b0 ↤ (test_value.get_index(set_b, 0)) ⊥ 0.0
+    let float set_a1 ↤ (test_value.get_index(set_a, 1)) ⊥ 0.0
+    let float set_b1 ↤ (test_value.get_index(set_b, 1)) ⊥ 0.0
+    assert set_a0 ≡ 1.5 and set_b0 ≡ 0.4
+    assert set_a1 ≡ 0.2 and set_b1 ≡ 0.35
+    let value exp_a ← test_value.get(test_value.get(job_a, "expected"), "b3")
+    assert test_value.get(exp_a, "sentinel_start") ≡ null
+
+    let CompiledKernel k130 ← parse_compiled_kernel(synthetic_4buf_envelope("k1", 192, 3)) ⊥ CompiledKernel { wgsl ← "", reflection ← null, entry ← "", total_lanes ← 0, power_name ← "", noise_name ← "", settings_name ← "", output_name ← "" }
+    let SpectralInputs in130 ← deterministic_spectral_inputs(130)
+    let list<float> ref_130 ← compute_spectral_reference(in130, [1.5, 0.2]) ⊥ []
+    let value job_130 ← build_spectral_job(k130, in130, [1.5, 0.2], ref_130) ⊥ null
+    let value out_vals ← test_value.get(test_value.get(test_value.get(job_130, "buffers"), "b3"), "values")
+    let list<value> out_list ↤ out_vals ⊥ []
+    assert out_list.length() ≡ 192
+    let float tail191 ↤ (test_value.get_index(out_vals, 191)) ⊥ 0.0
+    assert tail191 ≡ -999.0
+    let value exp_130 ← test_value.get(test_value.get(job_130, "expected"), "b3")
+    assert (test_value.get(exp_130, "sentinel_start") ↦ signed ⊥ -1) ≡ 130
+    let float sent_val ↤ (test_value.get(exp_130, "sentinel_value")) ⊥ 0.0
+    assert sent_val ≡ -999.0
+}
+
+test "corrupts binding slot and expected value without mutating original job" {
+    let CompiledKernel k64 ← parse_compiled_kernel(synthetic_4buf_envelope("k0", 64, 1)) ⊥ CompiledKernel { wgsl ← "", reflection ← null, entry ← "", total_lanes ← 0, power_name ← "", noise_name ← "", settings_name ← "", output_name ← "" }
+    let SpectralInputs in64 ← deterministic_spectral_inputs(64)
+    let list<float> ref_a ← compute_spectral_reference(in64, [1.5, 0.2]) ⊥ []
+    let value job ← build_spectral_job(k64, in64, [1.5, 0.2], ref_a) ⊥ null
+
+    let value bad_bind ← corrupt_binding_slot(job, 0, 9) ⊥ null
+    let value bad_b0 ← test_value.get_index(test_value.get(test_value.get(bad_bind, "reflection"), "bindings"), 0)
+    let value orig_b0 ← test_value.get_index(test_value.get(test_value.get(job, "reflection"), "bindings"), 0)
+    assert (test_value.get(bad_b0, "binding") ↦ signed ⊥ -1) ≡ 9
+    assert (test_value.get(orig_b0, "binding") ↦ signed ⊥ -1) ≡ 0
+
+    let value bad_exp ← corrupt_expected_value(job, "b3", 0, 1.0) ⊥ null
+    let value bad_vals ← test_value.get(test_value.get(test_value.get(bad_exp, "expected"), "b3"), "values")
+    let value orig_vals ← test_value.get(test_value.get(test_value.get(job, "expected"), "b3"), "values")
+    let float bad0 ↤ (test_value.get_index(bad_vals, 0)) ⊥ 0.0
+    let float orig0 ↤ (test_value.get_index(orig_vals, 0)) ⊥ 0.0
+    assert bad0 ≡ orig0 + 1.0
+}
+
+test "classifies PASS, FAIL, and UNAVAILABLE harness result JSON" {
+    let string pass_json ← «{"status":"PASS","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k1","dispatch_workgroups":[3,1,1],"validation_errors":[],"buffers":{"b3":{"count":192,"max_abs_error":0.0000001,"mismatches":0,"sentinel_mismatches":0,"sample_actual":[0.2,0.2]}},"error":null}»
+    let HarnessResult pass_res ← classify_harness_result(0, pass_json, "b3") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← true, entry ← "", dispatch_workgroups ← "", output_buffer ← "", max_abs_error ← 1.0, mismatches ← 1, sentinel_mismatches ← 1, sample_actual ← "", validation_errors ← "", error ← "", reason ← "" }
+    assert pass_res.status ≡ "PASS"
+    assert pass_res.adapter_vendor ≡ "apple"
+    assert pass_res.mismatches ≡ 0
+    assert pass_res.sentinel_mismatches ≡ 0
+
+    let string fail_json ← «{"status":"FAIL","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k1","dispatch_workgroups":[1,1,1],"validation_errors":["validation: Binding does not exist"],"buffers":{},"error":"Validation failed"}»
+    let HarnessResult fail_res ← classify_harness_result(1, fail_json, "b3") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← false, entry ← "", dispatch_workgroups ← "", output_buffer ← "", max_abs_error ← 0.0, mismatches ← 0, sentinel_mismatches ← 0, sample_actual ← "", validation_errors ← "", error ← "", reason ← "" }
+    assert fail_res.status ≡ "FAIL"
+    assert fail_res.exit_code ≡ 1
+    assert fail_res.validation_errors.contains("Binding")
+
+    let string unavail_json ← «{"status":"UNAVAILABLE","reason":"No Chrome binary found","browser":null,"adapter":null,"entry":null,"dispatch_workgroups":null,"validation_errors":[],"buffers":{},"error":null}»
+    let HarnessResult unavail_res ← classify_harness_result(3, unavail_json, "b3") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← false, entry ← "", dispatch_workgroups ← "", output_buffer ← "", max_abs_error ← 0.0, mismatches ← 0, sentinel_mismatches ← 0, sample_actual ← "", validation_errors ← "", error ← "", reason ← "" }
+    assert unavail_res.status ≡ "UNAVAILABLE"
+    assert unavail_res.exit_code ≡ 3
+}
+
+test "parses CLI flags cleanly" {
+    let CliConfig cfg ← parse_cli(["--faber", "my-faber", "--plugin=my-plugin", "--library-home", "nat", "--node", "my-node", "--chrome=/path/chrome"]) ⊥ CliConfig { faber_bin ← "", plugin_bin ← "", library_home ← "", node_bin ← "", chrome_bin ← "" }
+    assert cfg.faber_bin ≡ "my-faber"
+    assert cfg.plugin_bin ≡ "my-plugin"
+    assert cfg.library_home ≡ "nat"
+    assert cfg.node_bin ≡ "my-node"
+    assert cfg.chrome_bin ≡ "/path/chrome"
+}
