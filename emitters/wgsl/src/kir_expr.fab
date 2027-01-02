@@ -67,7 +67,18 @@ fn int_arith_symbol(string op, string wgsl_ty) → string ⇥ kir_locals.Codegen
         case "BitAnd" then return "&"
         case "BitOr" then return "|"
         case "BitXor" then return "^"
-        case "Div", "Rem" then throw op_error("unsupported-int-div", "integer `§` on `§` is refused on WGSL (WGSL `/` truncates toward zero while Faber floors toward -inf)"(op, wgsl_ty))
+        case "Div" {
+            # W3C WGSL §8.3 defines u32 `/` on zero divisor without UB; for nonzero divisors it matches non-negative floor division.
+            if wgsl_ty ≡ "u32" then return "/"
+
+            throw op_error("unsupported-int-div", "integer `§` on `§` is refused on WGSL (WGSL `/` truncates toward zero while Faber floors toward -inf)"(op, wgsl_ty))
+        }
+        case "Rem" {
+            # W3C WGSL §8.3 defines u32 `%` on zero divisor without UB; for nonzero divisors it matches non-negative remainder.
+            if wgsl_ty ≡ "u32" then return "%"
+
+            throw op_error("unsupported-int-div", "integer `§` on `§` is refused on WGSL (WGSL `%` truncates toward zero while Faber floors toward -inf)"(op, wgsl_ty))
+        }
         case "WrapAdd", "WrapSub", "WrapMul", "WrapShl" then throw op_error("unsupported-overflow-op", "explicit wrapping op `§` on `§` is refused on WGSL"(op, wgsl_ty))
         case "Shl", "Shr" then throw op_error("unsupported-shift", "shift op `§` on `§` is refused on WGSL"(op, wgsl_ty))
         default then throw op_error("unsupported-op", "arithmetic op `§` is unsupported on `§` in WGSL"(op, wgsl_ty))
@@ -829,14 +840,21 @@ test "emits complete WGSL compute module with arithmetic, comparisons, boolean o
     validate_with_naga_if_present(wgsl)
 }
 
-test "refuses integer div/rem, wrapping/shift ops, and unsupported arith/unary/compare combinations" {
-    for from ["i32", "u32"] let int_ty {
-        for from ["Div", "Rem"] let bad_div {
-            let kir_locals.CodegenError err ← expect_arith_error(bad_div, typed("a", int_ty), typed("b", int_ty))
-            assert err.issue ≡ "wgsl_kir_op_refused"
-            assert err.shape ≡ "unsupported-int-div"
-        }
+test "refuses signed i32 div/rem, allows u32 div/rem, and refuses wrapping/shift/unsupported combinations" {
+    let kir_locals.TypedExpr u_div ← emit_arith_op("Div", typed("a", "u32"), typed("b", "u32")) ⊥ typed("", "")
+    assert u_div.wgsl_ty ≡ "u32"
+    assert u_div.code ≡ "(a / b)"
+    let kir_locals.TypedExpr u_rem ← emit_arith_op("Rem", typed("a", "u32"), typed("b", "u32")) ⊥ typed("", "")
+    assert u_rem.wgsl_ty ≡ "u32"
+    assert u_rem.code ≡ "(a % b)"
 
+    for from ["Div", "Rem"] let bad_div {
+        let kir_locals.CodegenError err ← expect_arith_error(bad_div, typed("a", "i32"), typed("b", "i32"))
+        assert err.issue ≡ "wgsl_kir_op_refused"
+        assert err.shape ≡ "unsupported-int-div"
+    }
+
+    for from ["i32", "u32"] let int_ty {
         for from ["WrapAdd", "WrapSub", "WrapMul", "WrapShl"] let wrap_op {
             let kir_locals.CodegenError err ← expect_arith_error(wrap_op, typed("a", int_ty), typed("b", int_ty))
             assert err.issue ≡ "wgsl_kir_op_refused"

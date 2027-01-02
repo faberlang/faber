@@ -278,13 +278,17 @@ function compareExpected(job, readbackValues) {
       failureReasons.push(firstMismatch);
     }
 
-    buffersResult[name] = {
+    const summary = {
       count: actual.length,
       max_abs_error: maxAbsError,
       mismatches,
       sentinel_mismatches: sentinelMismatches,
       sample_actual: actual.slice(0, 8),
     };
+    if (spec.include_actual === true) {
+      summary.actual = Array.from(actual);
+    }
+    buffersResult[name] = summary;
   }
 
   for (const expName of Object.keys(expectedMap)) {

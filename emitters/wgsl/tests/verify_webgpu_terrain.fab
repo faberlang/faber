@@ -1,0 +1,977 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end WebGPU browser execution verifier for 2D padded stencil kernels
+# (`terrain_relief_6x6` stride 8 and `terrain_relief_5x10` stride 12).
+# Separate from static Naga validation (`validate_kernels.fab`).
+
+import from "faber:console"
+
+import from "faber:fault"
+
+import from "faber:fs"
+
+import from "faber:fs/path"
+
+import from "faber:json" let json_codec
+
+import from "faber:process"
+
+import from "faber:value"
+
+# Bounds f32 1.0 / sqrt(gx^2 + gy^2 + gz^2) normalization error under W3C WGSL §15.7.4 (sqrt via 1.0 / inverseSqrt, f32 div, and FMA rounding).
+const float NORMAL_TOLERANCE = 1.0e-5
+
+@ public
+class CliConfig {
+    let string faber_bin
+    let string plugin_bin
+    let string library_home
+    let string node_bin
+    let string chrome_bin
+}
+
+@ public
+class ShapeSpec {
+    let string name
+    let string fixture
+    let signed rows
+    let signed cols
+    let signed stride
+}
+
+@ public
+class TerrainDataset {
+    let string label
+    let list<float> padded
+    let list<float> unpadded
+    let list<float> params
+    let list<float> expected
+}
+
+@ public
+class BuiltTerrainJob {
+    let value job_value
+    let string padded_name
+    let string unpadded_name
+    let string params_name
+    let string output_name
+    let string entry
+}
+
+class BufferSummary {
+    let float max_err
+    let signed mismatches
+    let string sample
+    let list<float> actual
+}
+
+@ public
+class HarnessResult {
+    let string status
+    let signed exit_code
+    let string browser_ua
+    let string adapter_vendor
+    let string adapter_arch
+    let bool adapter_fallback
+    let string entry
+    let string dispatch_workgroups
+    let string output_buffer
+    let float max_abs_error
+    let signed mismatches
+    let string sample_actual
+    let list<float> actual_values
+    let string validation_errors
+    let string error
+    let string reason
+}
+
+fn io_error_text(fault.IoFault err) → string {
+    match err {
+        case fault.IoFault.NotFound let p then return "not found: §"(p)
+        case fault.IoFault.Permission let p then return "permission denied: §"(p)
+        case fault.IoFault.IsADirectory let p then return "is a directory: §"(p)
+        case fault.IoFault.NotADirectory let p then return "not a directory: §"(p)
+        default then return "I/O error"
+    }
+}
+
+@ public
+fn resolve_tests_dir() → string {
+    let string ∪ none script ← process.script_path()
+
+    if script ⊭ none {
+        let string dir ← path.parent(script)
+
+        if fs.is_directory(path.join([dir, "webgpu_harness"])) then return dir
+    }
+
+    return path.join(["emitters", "wgsl", "tests"])
+}
+
+fn take_flag_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    require idx + 1 ≺ args.length() throw "§ requires a value"(flag)
+    let string val ← args[idx + 1]
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn split_eq_flag(string arg, string prefix, string flag) → string ⇥ string {
+    let string val ← arg.slice(prefix.length(), arg.length()) ⊥ ""
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn parse_cli_step(list<string> args, signed idx, mut list<string> opts) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--faber" {
+        opts[0] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--faber=") {
+        opts[0] ← split_eq_flag(arg, "--faber=", "--faber")
+        return idx + 1
+    }
+
+    if arg ≡ "--plugin" {
+        opts[1] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--plugin=") {
+        opts[1] ← split_eq_flag(arg, "--plugin=", "--plugin")
+        return idx + 1
+    }
+
+    if arg ≡ "--library-home" {
+        opts[2] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--library-home=") {
+        opts[2] ← split_eq_flag(arg, "--library-home=", "--library-home")
+        return idx + 1
+    }
+
+    if arg ≡ "--node" {
+        opts[3] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--node=") {
+        opts[3] ← split_eq_flag(arg, "--node=", "--node")
+        return idx + 1
+    }
+
+    if arg ≡ "--chrome" {
+        opts[4] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--chrome=") {
+        opts[4] ← split_eq_flag(arg, "--chrome=", "--chrome")
+        return idx + 1
+    }
+
+    throw "unknown argument: §"(arg)
+}
+
+@ public
+fn parse_cli(list<string> args) → CliConfig ⇥ string {
+    let string default_plugin ← process.read_env("FABER_EMIT_WGSL_BIN") ⁇ "faber-emit-wgsl"
+    mut list<string> opts ← ["faber", default_plugin, "native", "node", ""]
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        i ← parse_cli_step(args, i, mut opts)
+    }
+
+    return CliConfig { faber_bin ← opts[0], plugin_bin ← opts[1], library_home ← opts[2], node_bin ← opts[3], chrome_bin ← opts[4] }
+}
+
+@ public
+fn terrain_shapes() → list<ShapeSpec> {
+    return [ShapeSpec { name ← "6x6_stride8", fixture ← "terrain_relief_6x6", rows ← 6, cols ← 6, stride ← 8 }, ShapeSpec { name ← "5x10_stride12", fixture ← "terrain_relief_5x10", rows ← 5, cols ← 10, stride ← 12 }]
+}
+
+fn halo_or_interior_height(ShapeSpec shape, signed pr, signed pc) → float {
+    if pr ≡ 0 then return -4.0 + 0.625 * (pc ↦ float)
+
+    if pr ≡ shape.rows + 1 then return 6.5 - 0.5 * (pc ↦ float)
+
+    if pc ≡ 0 then return -3.0 - 0.75 * (pr ↦ float)
+
+    if pc ≡ shape.cols + 1 then return 5.25 + 0.875 * (pr ↦ float)
+
+    let signed r ← pr - 1
+    let signed c ← pc - 1
+    let float rf ↤ r
+    let float cf ↤ c
+    return 1.25 + 0.5 * rf - 0.375 * cf + 0.125 * rf * cf - 0.0625 * rf * rf
+}
+
+@ public
+fn compute_terrain_reference(ShapeSpec shape, list<float> padded, list<float> unpadded, list<float> params) → list<float> ⇥ string {
+    let signed expected_pad ← (shape.rows + 2) * shape.stride
+    let signed expected_cells ← shape.rows * shape.cols
+    require padded.length() ≡ expected_pad throw "padded length § != expected §"(padded.length(), expected_pad)
+    require unpadded.length() ≡ expected_cells throw "unpadded length § != expected §"(unpadded.length(), expected_cells)
+    require params.length() ≽ 2 throw "params length § < 2"(params.length())
+
+    let float spacing ← params[0]
+    let float vscale ← params[1]
+    mut list<float> out ← []
+
+    for range 0 ‥ shape.rows let r {
+        for range 0 ‥ shape.cols let c {
+            let signed idx ← r * shape.cols + c
+            let float left ← padded[(r + 1) * shape.stride + c]
+            let float right ← padded[(r + 1) * shape.stride + (c + 2)]
+            let float up ← padded[r * shape.stride + (c + 1)]
+            let float down ← padded[(r + 2) * shape.stride + (c + 1)]
+            let float center ← padded[(r + 1) * shape.stride + (c + 1)]
+            let float gx ← -((right - left) * vscale)
+            let float gy ← -((down - up) * vscale)
+            let float gz ← 2.0 * spacing
+            let float len ← √ (gx * gx + gy * gy + gz * gz)
+            require len ≻ 0.0 throw "degenerate zero normal length at (§, §)"(r, c)
+            let float inv_len ← 1.0 / len
+            let float nx ← gx * inv_len
+            let float ny ← gy * inv_len
+            let float nz ← gz * inv_len
+            let float norm_sq ← nx * nx + ny * ny + nz * nz
+            require abs(norm_sq - 1.0) ≺ 1.0e-6 throw "reference normal not unit-length at (§, §): §"(r, c, norm_sq)
+            require nz ≻ 0.0 throw "reference nz must be positive at (§, §)"(r, c)
+            out.append(nx)
+            out.append(ny)
+            out.append(nz)
+            out.append(center * unpadded[idx])
+        }
+    }
+
+    return out
+}
+
+@ public
+fn build_flat_dataset(ShapeSpec shape) → TerrainDataset ⇥ string {
+    let signed pad_rows ← shape.rows + 2
+    let signed pad_len ← pad_rows * shape.stride
+    let signed cells ← shape.rows * shape.cols
+    mut list<float> padded ← []
+    mut list<float> unpadded ← []
+
+    for exclusive pad_len {
+        padded.append(3.5)
+    }
+
+    for exclusive cells let idx {
+        unpadded.append(0.5 + 0.125 * (idx ↦ float))
+    }
+
+    let list<float> params ← [1.0, 2.0]
+    let list<float> expected ← compute_terrain_reference(shape, padded, unpadded, params)
+    return TerrainDataset { label ← "flat", padded ← padded, unpadded ← unpadded, params ← params, expected ← expected }
+}
+
+@ public
+fn build_sloped_dataset(ShapeSpec shape) → TerrainDataset ⇥ string {
+    let signed pad_rows ← shape.rows + 2
+    let signed cells ← shape.rows * shape.cols
+    mut list<float> padded ← []
+    mut list<float> unpadded ← []
+
+    for range 0 ‥ pad_rows let pr {
+        for range 0 ‥ shape.stride let pc {
+            padded.append(halo_or_interior_height(shape, pr, pc))
+        }
+    }
+
+    for exclusive cells let idx {
+        unpadded.append(0.75 + 0.125 * (idx % 7 ↦ float))
+    }
+
+    let list<float> params ← [0.75, 1.5]
+    let list<float> expected ← compute_terrain_reference(shape, padded, unpadded, params)
+    return TerrainDataset { label ← "sloped", padded ← padded, unpadded ← unpadded, params ← params, expected ← expected }
+}
+
+fn float_list_to_value(list<float> xs) → value {
+    mut list<value> out ← []
+
+    for from xs let x {
+        out.append(x ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn fill_float_value_list(unsigned count, float fill_val) → value {
+    mut list<value> out ← []
+
+    for exclusive count {
+        out.append(fill_val ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn clone_map(value obj, string label) → map<string, value> ⇥ string {
+    require obj ⊨ map<string, value> throw "expected JSON object for §"(label)
+
+    do {
+        let map<string, value> src ↤ obj
+        mut map<string, value> copy_map ← empty
+
+        for ref src let k {
+            copy_map[k] ← src[k]
+        }
+
+        return copy_map
+    }
+    catch err {
+        throw "failed to clone map for §: §"(label, err)
+    }
+}
+
+fn clone_list(value arr, string label) → list<value> ⇥ string {
+    require arr ⊨ list<value> throw "expected JSON array for §"(label)
+
+    do {
+        let list<value> src ↤ arr
+        mut list<value> copy_list ← []
+
+        for from src let item {
+            copy_list.append(item)
+        }
+
+        return copy_list
+    }
+    catch err {
+        throw "failed to clone list for §: §"(label, err)
+    }
+}
+
+fn stringify_value(value v) → string ⇥ string {
+    do {
+        let json doc ↤ v
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        throw "failed to serialize JSON value: §"(err)
+    }
+}
+
+fn parse_json_value(string raw, string label) → value ⇥ string {
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value v ↤ doc
+        return v
+    }
+    catch err {
+        throw "invalid § JSON: §"(label, err)
+    }
+}
+
+fn require_bound_f32_binding(value b, string expected_access, signed expected_idx) → string ⇥ string {
+    let string lname ↤ (value.get(b, "logical_name")) ⊥ ""
+    let string access ↤ (value.get(b, "access")) ⊥ ""
+    let string elem_type ↤ (value.get(b, "element_type")) ⊥ ""
+    let bool is_bound ↤ (value.get(b, "is_bound")) ⊥ false
+    let bool used_in_body ↤ (value.get(b, "used_in_body")) ⊥ false
+    let signed slot ↤ (value.get(b, "binding")) ⊥ -1
+    require lname.length() ≻ 0 throw "reflection binding § missing logical_name"(expected_idx)
+    require slot ≡ expected_idx throw "binding `§` expected slot §, got §"(lname, expected_idx, slot)
+    require access ≡ expected_access throw "binding `§` expected access `§`, got `§`"(lname, expected_access, access)
+    require elem_type ≡ "f32" throw "binding `§` expected element_type `f32`, got `§`"(lname, elem_type)
+    require is_bound and used_in_body throw "binding `§` must be bound and used_in_body"(lname)
+    return lname
+}
+
+fn make_buffer_desc(list<float> vals, bool readback) → value {
+    mut map<string, value> desc ← empty
+    desc["type"] ↤ "f32"
+    desc["values"] ← float_list_to_value(vals)
+
+    if readback {
+        desc["readback"] ↤ true
+    }
+
+    return desc ↦ value
+}
+
+@ public
+fn build_terrain_job_from_envelope(string envelope_json, TerrainDataset ds, float tolerance) → BuiltTerrainJob ⇥ string {
+    let value env ← parse_json_value(envelope_json, "emitter envelope")
+    let string wgsl ↤ (value.get(env, "wgsl")) ⊥ ""
+    require wgsl.length() ≻ 0 throw "emitter envelope is missing non-empty `wgsl`"
+    let value refl ← value.get(env, "reflection")
+    require refl ⊨ map<string, value> throw "emitter envelope is missing `reflection` object"
+    let string entry ↤ (value.get(refl, "entry")) ⊥ ""
+    require entry.length() ≻ 0 throw "reflection is missing non-empty `entry`"
+    let list<value> bindings ← clone_list(value.get(refl, "bindings"), "reflection.bindings")
+    require bindings.length() ≡ 4 throw "expected 4 reflected storage bindings (padded, unpadded, params, dst), got §"(bindings.length())
+
+    let string padded_name ← require_bound_f32_binding(bindings[0], "read", 0)
+    let string unpadded_name ← require_bound_f32_binding(bindings[1], "read", 1)
+    let string params_name ← require_bound_f32_binding(bindings[2], "read", 2)
+    let string output_name ← require_bound_f32_binding(bindings[3], "read_write", 3)
+    require padded_name ≢ unpadded_name throw "padded and unpadded bindings must be distinct"
+
+    mut map<string, value> buffers_map ← empty
+    buffers_map[padded_name] ← make_buffer_desc(ds.padded, false)
+    buffers_map[unpadded_name] ← make_buffer_desc(ds.unpadded, false)
+    buffers_map[params_name] ← make_buffer_desc(ds.params, false)
+
+    let unsigned out_count ↤ (ds.expected.length()) ⊥ 0
+    mut map<string, value> out_desc ← empty
+    out_desc["type"] ↤ "f32"
+    out_desc["values"] ← fill_float_value_list(out_count, -999.0)
+    out_desc["readback"] ↤ true
+    buffers_map[output_name] ↤ out_desc
+
+    mut map<string, value> exp_desc ← empty
+    exp_desc["values"] ← float_list_to_value(ds.expected)
+    exp_desc["tolerance"] ↤ tolerance
+    exp_desc["include_actual"] ↤ true
+    mut map<string, value> expected_map ← empty
+    expected_map[output_name] ↤ exp_desc
+
+    mut map<string, value> job_map ← empty
+    job_map["wgsl"] ↤ wgsl
+    job_map["reflection"] ← refl
+    job_map["buffers"] ← buffers_map
+    job_map["expected"] ↤ expected_map
+    return BuiltTerrainJob { job_value ↤ job_map, padded_name ← padded_name, unpadded_name ← unpadded_name, params_name ← params_name, output_name ← output_name, entry ← entry }
+}
+
+@ public
+fn swap_top_bottom_halo_in_job(value job_val, string padded_name, ShapeSpec shape) → value ⇥ string {
+    mut map<string, value> job_map ← clone_map(job_val, "job")
+    mut map<string, value> bufs ← clone_map(job_map.get("buffers") ⁇ null, "job.buffers")
+    require bufs.has(padded_name) throw "missing padded buffer `§`"(padded_name)
+    mut map<string, value> pad_desc ← clone_map(bufs.get(padded_name) ⁇ null, "job.buffers[padded]")
+    mut list<value> vals ← clone_list(pad_desc.get("values") ⁇ null, "padded.values")
+    let signed bottom_base ← (shape.rows + 1) * shape.stride
+    require vals.length() ≽ bottom_base + shape.stride throw "padded buffer too short for halo swap"
+
+    for range 0 ‥ shape.stride let c {
+        let value tmp ← vals[c]
+        vals[c] ← vals[bottom_base + c]
+        vals[bottom_base + c] ← tmp
+    }
+
+    pad_desc["values"] ↤ vals
+    bufs[padded_name] ↤ pad_desc
+    job_map["buffers"] ↤ bufs
+    return job_map ↦ value
+}
+
+@ public
+fn shift_padded_by_one_in_job(value job_val, string padded_name) → value ⇥ string {
+    mut map<string, value> job_map ← clone_map(job_val, "job")
+    mut map<string, value> bufs ← clone_map(job_map.get("buffers") ⁇ null, "job.buffers")
+    require bufs.has(padded_name) throw "missing padded buffer `§`"(padded_name)
+    mut map<string, value> pad_desc ← clone_map(bufs.get(padded_name) ⁇ null, "job.buffers[padded]")
+    let list<value> vals ← clone_list(pad_desc.get("values") ⁇ null, "padded.values")
+    require vals.length() ≽ 2 throw "padded buffer too short for off-by-one shift"
+
+    mut list<value> shifted ← [vals[vals.length() - 1]]
+
+    for range 0 ‥ vals.length() - 1 let i {
+        shifted.append(vals[i])
+    }
+
+    pad_desc["values"] ↤ shifted
+    bufs[padded_name] ↤ pad_desc
+    job_map["buffers"] ↤ bufs
+    return job_map ↦ value
+}
+
+fn format_number_list(value list_val) → string {
+    if list_val ⊭ list<value> then return "[]"
+
+    let list<value> items ← clone_list(list_val, "list") ⊥ []
+    mut list<string> parts ← []
+
+    for from items let item {
+        if item ⊨ signed {
+            let signed n ↤ item ⊥ 0
+            parts.append("§"(n))
+        }
+        elif item ⊨ float {
+            let float f ↤ item ⊥ 0.0
+            parts.append("§"(f))
+        }
+        else {
+            parts.append("?")
+        }
+    }
+
+    return "[§]"(parts.join(", "))
+}
+
+fn format_string_list(value list_val) → string {
+    if list_val ⊭ list<value> then return ""
+
+    let list<value> items ← clone_list(list_val, "strings") ⊥ []
+    mut list<string> parts ← []
+
+    for from items let item {
+        let string s ↤ item ⊥ ""
+
+        if s.length() ≻ 0 {
+            parts.append(s)
+        }
+    }
+
+    return parts.join("; ")
+}
+
+fn parse_nonneg_finite_float(value raw, string label) → float ⇥ string {
+    if raw ⊨ float {
+        let float f ↤ raw
+        require f.finite() and f ≽ 0.0 throw "§ must be finite and non-negative, got §"(label, f)
+        return f
+    }
+
+    if raw ⊨ signed {
+        let signed n ↤ raw
+        require n ≽ 0 throw "§ must be non-negative, got §"(label, n)
+        return n ↦ float
+    }
+
+    throw "§ must be a number"(label)
+}
+
+fn parse_nonneg_int(value raw, string label) → signed ⇥ string {
+    require raw ⊨ signed throw "§ must be an integer"(label)
+    let signed n ↤ raw
+    require n ≽ 0 throw "§ must be non-negative, got §"(label, n)
+    return n
+}
+
+fn parse_float_array(value raw, string label) → list<float> ⇥ string {
+    let list<value> items ← clone_list(raw, label)
+    mut list<float> out ← []
+
+    for from items let item {
+        if item ⊨ float {
+            let float f ↤ item
+            require f.finite() throw "§ contains non-finite float"(label)
+            out.append(f)
+        }
+        elif item ⊨ signed {
+            let signed n ↤ item
+            out.append(n ↦ float)
+        }
+        else {
+            throw "§ must contain only numbers"(label)
+        }
+    }
+
+    return out
+}
+
+fn extract_buffer_summary(value buffers_val, string output_name, bool require_complete) → BufferSummary ⇥ string {
+    if buffers_val ⊭ map<string, value> {
+        if require_complete then throw "missing `buffers` map in PASS harness result"
+
+        return BufferSummary { max_err ← 0.0, mismatches ← 0, sample ← "[]", actual ← [] }
+    }
+
+    let value buf_val ← value.get(buffers_val, output_name)
+
+    if buf_val ⊭ map<string, value> {
+        if require_complete then throw "missing buffer summary for `§` in PASS harness result"(output_name)
+
+        return BufferSummary { max_err ← 0.0, mismatches ← 0, sample ← "[]", actual ← [] }
+    }
+
+    let float max_err ← parse_nonneg_finite_float(value.get(buf_val, "max_abs_error"), "buffers.§.max_abs_error"(output_name))
+    let signed mismatches ← parse_nonneg_int(value.get(buf_val, "mismatches"), "buffers.§.mismatches"(output_name))
+    let string sample ← format_number_list(value.get(buf_val, "sample_actual"))
+    let value actual_raw ← value.get(buf_val, "actual")
+    mut list<float> actual_vals ← []
+
+    if actual_raw ≢ null {
+        actual_vals ← parse_float_array(actual_raw, "buffers.§.actual"(output_name))
+    }
+    elif require_complete {
+        throw "missing `actual` array for `§` in PASS harness result"(output_name)
+    }
+
+    return BufferSummary { max_err ← max_err, mismatches ← mismatches, sample ← sample, actual ← actual_vals }
+}
+
+@ public
+fn classify_harness_result(signed exit_code, string stdout_text, string output_name) → HarnessResult ⇥ string {
+    let string trimmed ← stdout_text.trim()
+    require trimmed.length() ≻ 0 throw "WebGPU harness produced empty stdout (exit §)"(exit_code)
+    let value res ← parse_json_value(trimmed, "harness result")
+    require res ⊨ map<string, value> throw "harness result must be a JSON object"
+    let string status ↤ (value.get(res, "status")) ⊥ ""
+    require status ∈ ["PASS", "FAIL", "UNAVAILABLE"] throw "unexpected harness status `§`"(status)
+
+    let value browser_val ← value.get(res, "browser")
+    let string browser_ua ↤ (value.get(browser_val, "userAgent")) ⊥ ""
+    let value adapter_val ← value.get(res, "adapter")
+    let string vendor ↤ (value.get(adapter_val, "vendor")) ⊥ ""
+    let string arch ↤ (value.get(adapter_val, "architecture")) ⊥ ""
+    let bool fallback ↤ (value.get(adapter_val, "isFallbackAdapter")) ⊥ false
+    let string entry ↤ (value.get(res, "entry")) ⊥ ""
+    let string dispatch ← format_number_list(value.get(res, "dispatch_workgroups"))
+    let string val_errs ← format_string_list(value.get(res, "validation_errors"))
+    let string err_msg ↤ (value.get(res, "error")) ⊥ ""
+    let string reason ↤ (value.get(res, "reason")) ⊥ ""
+    let BufferSummary buf_info ← extract_buffer_summary(value.get(res, "buffers"), output_name, status ≡ "PASS")
+
+    return HarnessResult { status ← status, exit_code ← exit_code, browser_ua ← browser_ua, adapter_vendor ← vendor, adapter_arch ← arch, adapter_fallback ← fallback, entry ← entry, dispatch_workgroups ← dispatch, output_buffer ← output_name, max_abs_error ← buf_info.max_err, mismatches ← buf_info.mismatches, sample_actual ← buf_info.sample, actual_values ← buf_info.actual, validation_errors ← val_errs, error ← err_msg, reason ← reason }
+}
+
+fn emit_kir_for_fab(CliConfig cfg, string fab_path) → string ⇥ string {
+    mut list<string> cmd ← [cfg.faber_bin, "emit"]
+
+    if cfg.library_home.length() ≻ 0 {
+        cmd.append("--library-home")
+        cmd.append(cfg.library_home)
+    }
+
+    cmd.extend(["-t", "kir", "--kir-target", "wgsl", fab_path])
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.faber_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "faber emit kir failed for § (exit §): §"(fab_path, status, stderr_text)
+    return stdout_text
+}
+
+fn emit_wgsl_json_envelope(CliConfig cfg, string kir_text) → string ⇥ string {
+    let list<string> cmd ← [cfg.plugin_bin, "emit", "--input-tier", "kir", "--json", "-"]
+    let process.CaptureOptions opts ← process.CaptureOptions { stdin ← kir_text }
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(cmd, opts)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.plugin_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "WGSL plugin emit --json failed (exit §): §"(status, stderr_text)
+    return stdout_text
+}
+
+fn run_webgpu_job(CliConfig cfg, string runner_js, string job_path, value job_val, string output_name) → HarnessResult ⇥ string {
+    let string job_json ← stringify_value(job_val)
+
+    do {
+        fs.write_file(job_path, job_json)
+    }
+    catch err {
+        throw "failed to write job file §: §"(job_path, io_error_text(err))
+    }
+
+    mut list<string> cmd ← [cfg.node_bin, runner_js, "--job", job_path]
+
+    if cfg.chrome_bin.length() ≻ 0 {
+        cmd.append("--chrome")
+        cmd.append(cfg.chrome_bin)
+    }
+
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.node_bin, io_error_text(err))
+    }
+
+    let signed exit_code ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+
+    do {
+        return classify_harness_result(exit_code, stdout_text, output_name)
+    }
+    catch err {
+        throw "§ (stderr: §)"(err, stderr_text.trim())
+    }
+}
+
+fn format_cell_tuple(list<float> vals, signed cols, signed r, signed c) → string {
+    let signed base ← (r * cols + c) * 4
+    return "(§, §, §, §)"(vals[base], vals[base + 1], vals[base + 2], vals[base + 3])
+}
+
+fn verify_actual_normals(ShapeSpec shape, TerrainDataset ds, list<float> actual) → void ⇥ string {
+    require actual.length() ≡ ds.expected.length() throw "§/§ readback length § != expected §"(shape.name, ds.label, actual.length(), ds.expected.length())
+    let signed cells ← shape.rows * shape.cols
+
+    for range 0 ‥ cells let cell {
+        let signed base ← cell * 4
+        let float nx ← actual[base]
+        let float ny ← actual[base + 1]
+        let float nz ← actual[base + 2]
+        let float fourth ← actual[base + 3]
+        let float norm_sq ← nx * nx + ny * ny + nz * nz
+        require abs(norm_sq - 1.0) ≺ 1.0e-4 throw "§/§ GPU normal not unit-length at cell §: §"(shape.name, ds.label, cell, norm_sq)
+        require nz ≻ 0.0 throw "§/§ GPU nz not positive at cell §: §"(shape.name, ds.label, cell, nz)
+        require abs(fourth - ds.expected[base + 3]) ≼ NORMAL_TOLERANCE throw "§/§ GPU 4th component mismatch at cell §: actual=§ expected=§"(shape.name, ds.label, cell, fourth, ds.expected[base + 3])
+    }
+}
+
+fn print_border_lane(string label, list<float> actual, list<float> expected, signed cols, signed r, signed c) → void {
+    let signed base ← (r * cols + c) * 4
+    mut float max_cell_err ← 0.0
+
+    for range 0 ‥ 4 let k {
+        let float d ← abs(actual[base + k] - expected[base + k])
+
+        if d ≻ max_cell_err {
+            max_cell_err ← d
+        }
+    }
+
+    console.out ⇇ "  border § [§,§]: actual=§ ref=§ abs_err=§\n"(label, r, c, format_cell_tuple(actual, cols, r, c), format_cell_tuple(expected, cols, r, c), max_cell_err)
+}
+
+fn print_border_summary(ShapeSpec shape, TerrainDataset ds, HarnessResult res) → void {
+    let signed r_last ← shape.rows - 1
+    let signed c_last ← shape.cols - 1
+    print_border_lane("top-left", res.actual_values, ds.expected, shape.cols, 0, 0)
+    print_border_lane("top-right", res.actual_values, ds.expected, shape.cols, 0, c_last)
+    print_border_lane("bottom-left", res.actual_values, ds.expected, shape.cols, r_last, 0)
+    print_border_lane("bottom-right", res.actual_values, ds.expected, shape.cols, r_last, c_last)
+    print_border_lane("left-edge", res.actual_values, ds.expected, shape.cols, 1, 0)
+    print_border_lane("right-edge", res.actual_values, ds.expected, shape.cols, 1, c_last)
+}
+
+fn verify_dataset(CliConfig cfg, string runner_js, string tmp_dir, ShapeSpec shape, string env_json, TerrainDataset ds) → BuiltTerrainJob ⇥ string {
+    let BuiltTerrainJob built ← build_terrain_job_from_envelope(env_json, ds, NORMAL_TOLERANCE)
+    let string job_path ← path.join([tmp_dir, "§_§_pass.json"(shape.name, ds.label)])
+    let HarnessResult res ← run_webgpu_job(cfg, runner_js, job_path, built.job_value, built.output_name)
+
+    if res.status ≡ "UNAVAILABLE" then throw "UNAVAILABLE: §"(res.reason)
+
+    require res.exit_code ≡ 0 and res.status ≡ "PASS" throw "§/§ expected WebGPU PASS (exit 0), got § (exit §): §"(shape.name, ds.label, res.status, res.exit_code, res.error)
+    require res.mismatches ≡ 0 throw "§/§ reported § mismatches"(shape.name, ds.label, res.mismatches)
+    require res.max_abs_error ≼ NORMAL_TOLERANCE throw "§/§ max_abs_error § exceeds tolerance §"(shape.name, ds.label, res.max_abs_error, NORMAL_TOLERANCE)
+    verify_actual_normals(shape, ds, res.actual_values)
+
+    console.out ⇇ "PASS webgpu-exec (non-Naga): shape=§ dataset=§ entry=§ dispatch=§ bindings=[§,§,§,§] adapter=§/§ fallback=§ max_abs_error=§ tolerance=§\n"(shape.name, ds.label, res.entry, res.dispatch_workgroups, built.padded_name, built.unpadded_name, built.params_name, built.output_name, res.adapter_vendor, res.adapter_arch, res.adapter_fallback, res.max_abs_error, NORMAL_TOLERANCE)
+    console.out ⇇ "  browser: §\n"(res.browser_ua)
+    print_border_summary(shape, ds, res)
+    return built
+}
+
+fn verify_negative_control(CliConfig cfg, string runner_js, string tmp_dir, string label, value bad_job, string output_name) → void ⇥ string {
+    let string job_path ← path.join([tmp_dir, "neg_§.json"(label)])
+    let HarnessResult res ← run_webgpu_job(cfg, runner_js, job_path, bad_job, output_name)
+
+    if res.status ≡ "UNAVAILABLE" then throw "UNAVAILABLE: §"(res.reason)
+
+    require res.exit_code ≡ 1 and res.status ≡ "FAIL" throw "negative control `§` expected FAIL (exit 1), got § (exit §)"(label, res.status, res.exit_code)
+    require res.validation_errors ≡ "" throw "negative control `§` hit unexpected WebGPU validation error: §"(label, res.validation_errors)
+    require res.mismatches ≻ 0 throw "negative control `§` expected mismatches > 0, got §"(label, res.mismatches)
+    require res.max_abs_error ≻ NORMAL_TOLERANCE throw "negative control `§` expected max_abs_error > §, got §"(label, NORMAL_TOLERANCE, res.max_abs_error)
+    require res.error.length() ≻ 0 throw "negative control `§` failed without diagnostic message"(label)
+    console.out ⇇ "PASS negative-control [§]: status=§ exit=§ mismatches=§ max_abs_error=§ diagnostic=§\n"(label, res.status, res.exit_code, res.mismatches, res.max_abs_error, res.error)
+}
+
+fn run_shape_suite(CliConfig cfg, string tests_dir, string runner_js, string tmp_dir, ShapeSpec shape, bool run_negatives) → void ⇥ string {
+    let string fab_path ← path.join([tests_dir, "fixtures", "kir", "§.fab"(shape.fixture)])
+    let string kir_text ← emit_kir_for_fab(cfg, fab_path)
+    let string env_json ← emit_wgsl_json_envelope(cfg, kir_text)
+    let TerrainDataset flat_ds ← build_flat_dataset(shape)
+    let TerrainDataset sloped_ds ← build_sloped_dataset(shape)
+    let BuiltTerrainJob ? ← verify_dataset(cfg, runner_js, tmp_dir, shape, env_json, flat_ds)
+    let BuiltTerrainJob sloped_job ← verify_dataset(cfg, runner_js, tmp_dir, shape, env_json, sloped_ds)
+
+    if run_negatives {
+        let value swapped_halo ← swap_top_bottom_halo_in_job(sloped_job.job_value, sloped_job.padded_name, shape)
+        verify_negative_control(cfg, runner_js, tmp_dir, "swapped_halo_§"(shape.name), swapped_halo, sloped_job.output_name)
+
+        let value shifted_pad ← shift_padded_by_one_in_job(sloped_job.job_value, sloped_job.padded_name)
+        verify_negative_control(cfg, runner_js, tmp_dir, "off_by_one_shift_§"(shape.name), shifted_pad, sloped_job.output_name)
+    }
+}
+
+fn run_all_checks(CliConfig cfg, string tests_dir, string runner_js, string tmp_dir) → void ⇥ string {
+    let list<ShapeSpec> shapes ← terrain_shapes()
+
+    for from shapes at [idx] let shape {
+        run_shape_suite(cfg, tests_dir, runner_js, tmp_dir, shape, idx ≡ 0)
+    }
+}
+
+main {
+    mut string tmp_dir ← ""
+
+    do {
+        let CliConfig cfg ← parse_cli(process.argv())
+        let string tests_dir ← resolve_tests_dir()
+        let string runner_js ← path.join([tests_dir, "webgpu_harness", "run_webgpu.mjs"])
+
+        do {
+            tmp_dir ← fs.create_temp_dir("", "wgsl_terrain_verify_")
+        }
+        catch err {
+            throw "failed to create temp dir: §"(io_error_text(err))
+        }
+
+        run_all_checks(cfg, tests_dir, runner_js, tmp_dir)
+        fs.remove_tree(tmp_dir) ⊥ pass
+    }
+    catch err {
+        if tmp_dir.length() ≻ 0 {
+            fs.remove_tree(tmp_dir) ⊥ pass
+        }
+
+        let string msg ↤ err
+
+        if msg.starts_with("UNAVAILABLE:") {
+            console.err ⇇ "§\n"(msg)
+            process.exit_process(3)
+        }
+
+        console.err ⇇ "error: §\n"(msg)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "faber:value" let test_value
+
+import from "./verify_webgpu_terrain" let { BuiltTerrainJob, CliConfig, HarnessResult, ShapeSpec, TerrainDataset, build_flat_dataset, build_sloped_dataset, build_terrain_job_from_envelope, classify_harness_result, parse_cli, shift_padded_by_one_in_job, swap_top_bottom_halo_in_job, terrain_shapes }
+
+fn empty_dataset() → TerrainDataset {
+    return TerrainDataset { label ← "", padded ← [], unpadded ← [], params ← [], expected ← [] }
+}
+
+fn synthetic_terrain_envelope() → string {
+    return «{"schema":1,"target":"wgsl","wgsl":"@compute @workgroup_size(64, 1, 1)\nfn k0() {}\n","reflection":{"schema":1,"target":"wgsl","entry":"k0","dispatch_workgroups":[1,1,1],"bindings":[{"logical_name":"b0","group":0,"binding":0,"address_space":"storage","access":"read","element_type":"f32","elem_stride_bytes":4,"is_bound":true,"used_in_body":true},{"logical_name":"b1","group":0,"binding":1,"address_space":"storage","access":"read","element_type":"f32","elem_stride_bytes":4,"is_bound":true,"used_in_body":true},{"logical_name":"b2","group":0,"binding":2,"address_space":"storage","access":"read","element_type":"f32","elem_stride_bytes":4,"is_bound":true,"used_in_body":true},{"logical_name":"b3","group":0,"binding":3,"address_space":"storage","access":"read_write","element_type":"f32","elem_stride_bytes":4,"is_bound":true,"used_in_body":true}]}}»
+}
+
+test "computes flat and sloped reference normals with unit length and exact fourth component" {
+    let list<ShapeSpec> shapes ← terrain_shapes()
+    assert shapes.length() ≡ 2
+
+    for from shapes let shape {
+        let TerrainDataset flat ← build_flat_dataset(shape) ⊥ empty_dataset()
+        assert flat.padded.length() ≡ (shape.rows + 2) * shape.stride
+        assert flat.unpadded.length() ≡ shape.rows * shape.cols
+        assert flat.expected.length() ≡ shape.rows * shape.cols * 4
+
+        for range 0 ‥ shape.rows * shape.cols let cell {
+            let signed base ← cell * 4
+            assert flat.expected[base] ≡ 0.0
+            assert flat.expected[base + 1] ≡ 0.0
+            assert flat.expected[base + 2] ≡ 1.0
+            assert flat.expected[base + 3] ≡ 3.5 * flat.unpadded[cell]
+        }
+
+        let TerrainDataset sloped ← build_sloped_dataset(shape) ⊥ empty_dataset()
+        assert sloped.expected.length() ≡ shape.rows * shape.cols * 4
+
+        for range 0 ‥ shape.rows * shape.cols let cell {
+            let signed base ← cell * 4
+            let float nx ← sloped.expected[base]
+            let float ny ← sloped.expected[base + 1]
+            let float nz ← sloped.expected[base + 2]
+            assert abs(nx * nx + ny * ny + nz * nz - 1.0) ≺ 1.0e-6
+            assert nz ≻ 0.0
+        }
+    }
+}
+
+test "builds 4-binding job JSON and constructs non-mutating swapped-halo and off-by-one negative controls" {
+    let ShapeSpec shape ← terrain_shapes()[0]
+    let TerrainDataset sloped ← build_sloped_dataset(shape) ⊥ empty_dataset()
+    let BuiltTerrainJob built ← build_terrain_job_from_envelope(synthetic_terrain_envelope(), sloped, 1.0e-5) ⊥ BuiltTerrainJob { job_value ← null, padded_name ← "", unpadded_name ← "", params_name ← "", output_name ← "", entry ← "" }
+    assert built.entry ≡ "k0"
+    assert built.padded_name ≡ "b0"
+    assert built.unpadded_name ≡ "b1"
+    assert built.params_name ≡ "b2"
+    assert built.output_name ≡ "b3"
+
+    let value swapped ← swap_top_bottom_halo_in_job(built.job_value, built.padded_name, shape) ⊥ null
+    let value orig_pad ← test_value.get(test_value.get(test_value.get(built.job_value, "buffers"), "b0"), "values")
+    let value swap_pad ← test_value.get(test_value.get(test_value.get(swapped, "buffers"), "b0"), "values")
+    let float orig_top0 ↤ (test_value.get_index(orig_pad, 0)) ⊥ 0.0
+    let float orig_bot0 ↤ (test_value.get_index(orig_pad, (shape.rows + 1) * shape.stride)) ⊥ 0.0
+    let float swap_top0 ↤ (test_value.get_index(swap_pad, 0)) ⊥ 0.0
+    let float swap_bot0 ↤ (test_value.get_index(swap_pad, (shape.rows + 1) * shape.stride)) ⊥ 0.0
+    assert orig_top0 ≢ orig_bot0
+    assert swap_top0 ≡ orig_bot0
+    assert swap_bot0 ≡ orig_top0
+
+    let value shifted ← shift_padded_by_one_in_job(built.job_value, built.padded_name) ⊥ null
+    let value shift_pad ← test_value.get(test_value.get(test_value.get(shifted, "buffers"), "b0"), "values")
+    let float orig_v1 ↤ (test_value.get_index(orig_pad, 1)) ⊥ 0.0
+    let float shift_v2 ↤ (test_value.get_index(shift_pad, 2)) ⊥ 0.0
+    assert shift_v2 ≡ orig_v1
+}
+
+fn classify_error(signed exit_code, string raw_json, string output_name) → string {
+    do {
+        let HarnessResult ? ← classify_harness_result(exit_code, raw_json, output_name)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+test "parses CLI flags and classifies valid PASS and FAIL harness results" {
+    let CliConfig cfg ← parse_cli(["--faber", "f1", "--plugin=p1", "--library-home", "nat", "--node", "n1", "--chrome", "/c"]) ⊥ CliConfig { faber_bin ← "", plugin_bin ← "", library_home ← "", node_bin ← "", chrome_bin ← "" }
+    assert cfg.faber_bin ≡ "f1"
+    assert cfg.plugin_bin ≡ "p1"
+    assert cfg.library_home ≡ "nat"
+    assert cfg.node_bin ≡ "n1"
+    assert cfg.chrome_bin ≡ "/c"
+
+    let string pass_json ← «{"status":"PASS","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k0","dispatch_workgroups":[1,1,1],"validation_errors":[],"buffers":{"b3":{"count":4,"max_abs_error":1e-7,"mismatches":0,"sentinel_mismatches":0,"sample_actual":[0,0,1,3.5],"actual":[0,0,1,3.5]}},"error":null}»
+    let HarnessResult pass_res ← classify_harness_result(0, pass_json, "b3") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← true, entry ← "", dispatch_workgroups ← "", output_buffer ← "", max_abs_error ← 1.0, mismatches ← 1, sample_actual ← "", actual_values ← [], validation_errors ← "", error ← "", reason ← "" }
+    assert pass_res.status ≡ "PASS"
+    assert pass_res.mismatches ≡ 0
+    assert pass_res.max_abs_error ≺ 1.0e-5
+    assert pass_res.actual_values.length() ≡ 4
+    assert pass_res.actual_values[3] ≡ 3.5
+
+    let string fail_buf_json ← «{"status":"FAIL","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k0","dispatch_workgroups":[1,1,1],"validation_errors":[],"buffers":{"b3":{"count":4,"max_abs_error":0.25,"mismatches":2,"sentinel_mismatches":0,"sample_actual":[0,0,1,3.5]}},"error":"mismatch"}»
+    let HarnessResult fail_buf_res ← classify_harness_result(1, fail_buf_json, "b3") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← true, entry ← "", dispatch_workgroups ← "", output_buffer ← "", max_abs_error ← 0.0, mismatches ← 0, sample_actual ← "", actual_values ← [], validation_errors ← "", error ← "", reason ← "" }
+    assert fail_buf_res.status ≡ "FAIL"
+    assert fail_buf_res.mismatches ≡ 2
+    assert fail_buf_res.max_abs_error ≡ 0.25
+
+    let string fail_pipe_json ← «{"status":"FAIL","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k0","dispatch_workgroups":[1,1,1],"validation_errors":["pipeline error"],"buffers":{},"error":"Pipeline failed"}»
+    let HarnessResult fail_pipe_res ← classify_harness_result(1, fail_pipe_json, "b3") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← true, entry ← "", dispatch_workgroups ← "", output_buffer ← "", max_abs_error ← 1.0, mismatches ← 1, sample_actual ← "", actual_values ← [], validation_errors ← "", error ← "", reason ← "" }
+    assert fail_pipe_res.status ≡ "FAIL"
+    assert fail_pipe_res.validation_errors.contains("pipeline error")
+}
+
+test "fails closed on PASS harness results with missing buffers, null error metrics, or missing actual readback" {
+    assert classify_error(0, «{"status":"PASS"}», "b3").contains("buffers")
+    assert classify_error(0, «{"status":"PASS","buffers":{}}», "b3").contains("b3")
+    assert classify_error(0, «{"status":"PASS","buffers":{"b3":{"max_abs_error":null,"mismatches":0,"actual":[0]}}}», "b3").contains("max_abs_error")
+    assert classify_error(0, «{"status":"PASS","buffers":{"b3":{"max_abs_error":-0.1,"mismatches":0,"actual":[0]}}}», "b3").contains("max_abs_error")
+    assert classify_error(0, «{"status":"PASS","buffers":{"b3":{"max_abs_error":0,"mismatches":null,"actual":[0]}}}», "b3").contains("mismatches")
+    assert classify_error(0, «{"status":"PASS","buffers":{"b3":{"max_abs_error":0,"mismatches":0}}}», "b3").contains("actual")
+    assert classify_error(0, «{"status":"PASS","buffers":{"b3":{"max_abs_error":0,"mismatches":0,"actual":["bad"]}}}», "b3").contains("actual")
+}

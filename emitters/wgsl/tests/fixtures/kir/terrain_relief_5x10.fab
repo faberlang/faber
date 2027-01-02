@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel terrain_relief(tensor<f32, [7, 12]> padded, tensor<f32, [5, 10]> unpadded, tensor<f32, [2]> params, mut tensor<f32, [5, 10, 4]> dst) → void {
+    for from unpadded at [r, c] thread lane let weight {
+        let f32 spacing ← params[[0]]
+        let f32 vscale ← params[[1]]
+        let f32 left ← padded[[r + 1, c]]
+        let f32 right ← padded[[r + 1, c + 2]]
+        let f32 up ← padded[[r, c + 1]]
+        let f32 down ← padded[[r + 2, c + 1]]
+        let f32 center ← padded[[r + 1, c + 1]]
+        let f32 gx ← -((right - left) * vscale)
+        let f32 gy ← -((down - up) * vscale)
+        let f32 gz ← 2.0 * spacing
+        let f32 inv_len ← 1.0 / √ (gx * gx + gy * gy + gz * gz)
+        dst[[r, c, 0]] ← gx * inv_len
+        dst[[r, c, 1]] ← gy * inv_len
+        dst[[r, c, 2]] ← gz * inv_len
+        dst[[r, c, 3]] ← center * weight
+    }
+}

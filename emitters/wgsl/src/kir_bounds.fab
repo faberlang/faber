@@ -605,13 +605,47 @@ fn eval_arith_bool(string op, NodeDraft a, NodeDraft b) → NodeDraft {
     return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← "Bool", narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
 }
 
+fn unproved_draft(string kir_ty) → NodeDraft {
+    return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← kir_ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn eval_arith_u32_div_rem(string op, string kir_ty, NodeDraft a, NodeDraft b) → NodeDraft {
+    if kir_ty ≢ "U32" {
+        if is_wide_ty(kir_ty) then return make_refused_node(kir_ty, "unsupported-wide-op", "wide arithmetic op `§` on § is unsupported for bounds proof"(op, kir_ty))
+
+        return unproved_draft(kir_ty)
+    }
+
+    if ¬ a.proved or ¬ b.proved or a.lo ≺ 0 or b.lo ≺ 1 {
+        return unproved_draft("U32")
+    }
+
+    mut inf lo ← 0
+    mut inf hi ← 0
+
+    if op ≡ "Div" {
+        lo ← a.lo / b.hi
+        hi ← a.hi / b.lo
+    }
+    else {
+        let inf rem_cap ← b.hi - 1
+        hi ← when a.hi ≺ rem_cap then a.hi else rem_cap
+    }
+
+    if fits_32bit_carrier("U32", lo, hi) then return make_proved_node("U32", lo, hi)
+
+    return unproved_draft("U32")
+}
+
 fn eval_arith_same_ty(string op, string kir_ty, NodeDraft a, NodeDraft b) → NodeDraft {
-    if ¬ is_int_ty(kir_ty) then return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← kir_ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+    if ¬ is_int_ty(kir_ty) then return unproved_draft(kir_ty)
+
+    if op ∈ ["Div", "Rem"] then return eval_arith_u32_div_rem(op, kir_ty, a, b)
 
     if op ∉ ["Add", "Sub", "Mul"] {
         if is_wide_ty(kir_ty) then return make_refused_node(kir_ty, "unsupported-wide-op", "wide arithmetic op `§` on § is unsupported for bounds proof"(op, kir_ty))
 
-        return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← kir_ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+        return unproved_draft(kir_ty)
     }
 
     return eval_arith_affine(op, a, b, kir_ty)
@@ -1016,6 +1050,27 @@ fn mark_var_eligible(mut Analyzer ctx, signed var_id, mut set<signed> seen_vars)
     }
 }
 
+fn is_eligible_u32_div_rem(Analyzer ctx, signed id, body.Node node) → bool {
+    if node.op ∉ ["Div", "Rem"] then return false
+
+    let NodeDraft self_b ← ctx.nodes[id]
+
+    if self_b.kir_ty ≢ "U32" or ¬ self_b.proved or self_b.lo ≺ 0 {
+        return false
+    }
+
+    let NodeDraft rhs_b ← ctx.nodes[node.children[1]]
+    return rhs_b.proved and rhs_b.lo ≽ 1
+}
+
+fn mark_arith_eligible(mut Analyzer ctx, signed id, body.Node node, mut set<signed> seen_vars) → void {
+    if node.op ∈ ["Add", "Sub", "Mul"] or is_eligible_u32_div_rem(ctx, id, node) {
+        ctx.nodes[id].eligible_use ← true
+        mark_eligible(mut ctx, node.children[0], mut seen_vars)
+        mark_eligible(mut ctx, node.children[1], mut seen_vars)
+    }
+}
+
 fn mark_eligible(mut Analyzer ctx, signed id, mut set<signed> seen_vars) → void {
     if id ≺ 0 or id ≽ ctx.decoded.nodes.length() {
         return
@@ -1041,13 +1096,7 @@ fn mark_eligible(mut Analyzer ctx, signed id, mut set<signed> seen_vars) → voi
                 mark_eligible(mut ctx, node.children[0], mut seen_vars)
             }
         }
-        case "Arith" {
-            if node.op ∈ ["Add", "Sub", "Mul"] {
-                ctx.nodes[id].eligible_use ← true
-                mark_eligible(mut ctx, node.children[0], mut seen_vars)
-                mark_eligible(mut ctx, node.children[1], mut seen_vars)
-            }
-        }
+        case "Arith" then mark_arith_eligible(mut ctx, id, node, mut seen_vars)
         default {}
     }
 }
@@ -2063,6 +2112,68 @@ test "refuses unsupported wide arithmetic/unary ops and handles query out-of-bou
     assert node_narrowed_type(r_div, -1) ≡ null
     assert node_narrowed_type(r_div, 9999) ≡ null
     assert var_narrowed_type(r_div, 9999) ≡ null
+}
+
+test "proves non-negative U32 Div/Rem with positive divisor and refuses zero divisor or signed I32 Div/Rem" {
+    mut BodyBuilder b_ok ← new_builder()
+    let signed lane_u64 ← add_lane_expr(mut b_ok, "U64")
+    let signed lane_u32 ← add_convert(mut b_ok, "U32", lane_u64, "Plain", false)
+    let signed six_u32 ← add_int(mut b_ok, "U32", "6")
+    let signed div_u32 ← add_arith(mut b_ok, "Div", lane_u32, six_u32)
+    let signed rem_u32 ← add_arith(mut b_ok, "Rem", lane_u32, six_u32)
+    let signed div_i64 ← add_convert(mut b_ok, "I64", div_u32, "Plain", false)
+    let signed rem_i64 ← add_convert(mut b_ok, "I64", rem_u32, "Plain", false)
+    let signed zf ← add_f32(mut b_ok, "0")
+    let signed st_d ← add_store(mut b_ok, "b0", div_i64, zf)
+    let signed st_r ← add_store(mut b_ok, "b1", rem_i64, zf)
+    let BoundsReport r_ok ← analyze_builder(mut b_ok, [st_d, st_r], make_launch(1, 64))
+    assert r_ok.ok
+    assert r_ok.nodes[div_u32].proved
+    assert r_ok.nodes[div_u32].lo ≡ 0
+    assert r_ok.nodes[div_u32].hi ≡ 10
+    assert r_ok.nodes[div_u32].eligible_use
+    assert r_ok.nodes[rem_u32].proved
+    assert r_ok.nodes[rem_u32].lo ≡ 0
+    assert r_ok.nodes[rem_u32].hi ≡ 5
+    assert r_ok.nodes[rem_u32].eligible_use
+    assert (node_narrowed_type(r_ok, div_i64) ⁇ "") ≡ "i32"
+    assert (node_narrowed_type(r_ok, rem_i64) ⁇ "") ≡ "i32"
+
+    mut BodyBuilder b_zero ← new_builder()
+    let signed lz_u64 ← add_lane_expr(mut b_zero, "U64")
+    let signed lz_u32 ← add_convert(mut b_zero, "U32", lz_u64, "Plain", false)
+    let signed zero_u32 ← add_int(mut b_zero, "U32", "0")
+    let signed div_zero ← add_arith(mut b_zero, "Div", lz_u32, zero_u32)
+    let signed dz_i64 ← add_convert(mut b_zero, "I64", div_zero, "Plain", false)
+    let signed zf_z ← add_f32(mut b_zero, "0")
+    let signed st_z ← add_store(mut b_zero, "b0", dz_i64, zf_z)
+    let BoundsReport r_zero ← analyze_builder(mut b_zero, [st_z], make_launch(1, 64))
+    assert ¬ r_zero.ok
+    assert r_zero.refusal_shape ≡ "unproved-range"
+
+    mut BodyBuilder b_rem_zero ← new_builder()
+    let signed lrz_u64 ← add_lane_expr(mut b_rem_zero, "U64")
+    let signed lrz_u32 ← add_convert(mut b_rem_zero, "U32", lrz_u64, "Plain", false)
+    let signed zero_rem_u32 ← add_int(mut b_rem_zero, "U32", "0")
+    let signed rem_zero ← add_arith(mut b_rem_zero, "Rem", lrz_u32, zero_rem_u32)
+    let signed rz_i64 ← add_convert(mut b_rem_zero, "I64", rem_zero, "Plain", false)
+    let signed zf_rz ← add_f32(mut b_rem_zero, "0")
+    let signed st_rz ← add_store(mut b_rem_zero, "b0", rz_i64, zf_rz)
+    let BoundsReport r_rem_zero ← analyze_builder(mut b_rem_zero, [st_rz], make_launch(1, 64))
+    assert ¬ r_rem_zero.ok
+    assert r_rem_zero.refusal_shape ≡ "unproved-range"
+
+    mut BodyBuilder b_i32 ← new_builder()
+    let signed l_i64 ← add_lane_expr(mut b_i32, "I64")
+    let signed l_i32 ← add_convert(mut b_i32, "I32", l_i64, "Plain", false)
+    let signed six_i32 ← add_int(mut b_i32, "I32", "6")
+    let signed div_i32 ← add_arith(mut b_i32, "Div", l_i32, six_i32)
+    let signed di_i64 ← add_convert(mut b_i32, "I64", div_i32, "Plain", false)
+    let signed zf_i ← add_f32(mut b_i32, "0")
+    let signed st_i ← add_store(mut b_i32, "b0", di_i64, zf_i)
+    let BoundsReport r_i32 ← analyze_builder(mut b_i32, [st_i], make_launch(1, 64))
+    assert ¬ r_i32.ok
+    assert r_i32.refusal_shape ≡ "unproved-range"
 }
 
 test "refuses non-wide var mutated inside Loop or For then converted to wide" {
