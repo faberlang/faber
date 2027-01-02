@@ -1,0 +1,3279 @@
++++ toml
+locale = "en"
+
++++ faber
+# Side-effect-free named projection lookup and effective read typing (#5286, E17).
+# Ports crates/radix-semantic-typecheck/src/typecheck/projection_lookup.rs including
+# #5245 (applied generic struct readonly substitution) and #5255 (effective_projection_read_type).
+# Reuses #5022/#5023 unit-owned ids.UnitId, DefId, TypeId, IndexId, SymbolId, and TypeTable.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-diagnostics:span" let span_mod
+
+# Maximum alias, reference, access-marker, and inference hops peeled per lookup.
+@ public
+const unsigned MAX_SOURCE_PEEL_STEPS = 64
+
+# Disjoint index base for overlay type wrappers not yet represented in E1 TypeTable.
+@ public
+const u32 EXT_TYPE_INDEX_BASE = 2147483648
+
+const u128 U64_MAX_WIDE = 18446744073709551615
+
+# --- Enums and value identities ---
+
+@ public
+enum FieldLayout {
+    LayoutCompact,
+    LayoutMasked
+}
+
+@ public
+enum MemberVisibility {
+    VisPublic,
+    VisInternal,
+    VisPrivate
+}
+
+@ public
+enum FieldModifier {
+    FieldLet,
+    FieldMut,
+    FieldConst
+}
+
+@ public
+enum AccessMarker {
+    MarkerRef,
+    MarkerMut,
+    MarkerOwn,
+    MarkerCopy
+}
+
+@ public
+enum SpaceBinOp {
+    OpProduct,
+    OpUnion,
+    OpIntersection,
+    OpDifference
+}
+
+@ public
+class SpaceRefId {
+    let ids.UnitId unit
+    let u32 index
+}
+
+@ public
+class SpaceMemberOrigin {
+    let string provider
+    let string ∪ none package_name
+    let list<string> module_path
+    let string space
+    let string member
+}
+
+@ public
+union SpaceAxisValue {
+    AxisInt {
+        i128 value
+    },
+    AxisBool {
+        bool value
+    },
+    AxisText {
+        ids.SymbolId symbol
+    }
+}
+
+@ public
+union SpacePredicateExpr {
+    PredBool {
+        bool value
+    },
+    PredAxis {
+        u32 axis_order
+    },
+    PredValue {
+        SpaceAxisValue value
+    },
+    PredNotEq {
+        u32 axis_order
+        SpaceAxisValue value
+    },
+    PredEq {
+        u32 axis_order
+        SpaceAxisValue value
+    }
+}
+
+@ public
+union SpaceAxisDomain {
+    DomainValues {
+        list<SpaceAxisValue> values
+    },
+    DomainIntRange {
+        i128 start
+        i128 end
+        bool inclusive
+        u64 step
+    },
+    DomainSymbolic
+}
+
+@ public
+class SpaceAxisSpec {
+    let ids.DefId def_id
+    let SpaceMemberOrigin ∪ none origin
+    let ids.SymbolId name
+    let u32 order
+    let ids.TypeId ty
+    let SpaceAxisDomain domain
+    let ids.IndexId extent
+    let bool requires_runtime_uniqueness_check
+}
+
+@ public
+class SpaceDomainSpec {
+    let ids.DefId space_def_id
+    let list<SpaceAxisSpec> axes
+    let SpacePredicateExpr predicate
+}
+
+@ public
+class DependentAxisSpec {
+    let ids.DefId def_id
+    let ids.SymbolId name
+    let u32 order
+    let ids.TypeId ty
+}
+
+@ public
+class DependentSpaceSpec {
+    let ids.DefId space_def_id
+    let list<DependentAxisSpec> axes
+}
+
+@ public
+class SpaceFamilySpec {
+    let ids.DefId space_def_id
+    let DependentSpaceSpec ∪ none dependent_domain
+    let SpaceDomainSpec ∪ none constant_domain
+}
+
+@ public
+union AppliedArg {
+    ArgType {
+        ids.TypeId ty
+    },
+    ArgSize {
+        ids.IndexId size_idx
+    },
+    ArgPolicy {
+        u32 policy_id
+    }
+}
+
+@ public
+union SpaceRefNode {
+    NamedSpace {
+        ids.DefId def_id
+    },
+    SpecializeSpace {
+        SpaceRefId base
+        list<AppliedArg> args
+    },
+    ApplySpace {
+        SpaceRefId base
+    },
+    RefineSpace {
+        SpaceRefId base
+        span_mod.Span span
+    },
+    MappingSpace {
+        SpaceRefId domain
+        SpaceRefId codomain
+    },
+    RelationSpace {
+        SpaceRefId left
+        SpaceRefId right
+    },
+    BinarySpace {
+        SpaceRefId left
+        SpaceBinOp op
+        SpaceRefId right
+    },
+    BinderSpace {
+        ids.SymbolId binder
+    }
+}
+
+@ public
+class StructFieldInfo {
+    let ids.TypeId ty
+    let bool optional
+    let bool required
+    let span_mod.Span span
+    let FieldModifier ∪ none modifier
+    let MemberVisibility visibility
+}
+
+@ public
+class StructInfo {
+    mut map<u32, StructFieldInfo> fields
+}
+
+# Overlay type forms for E1 TypeTable gaps (Applied, Field, Point, MarkerHole, ext Ref).
+@ public
+union ExtTypeForm {
+    ExtApplied {
+        ids.TypeId base
+        list<AppliedArg> args
+    },
+    ExtField {
+        SpaceRefId domain
+        ids.TypeId element
+        FieldLayout layout
+    },
+    ExtPoint {
+        SpaceRefId space
+    },
+    ExtMarkerHole {
+        u32 var_id
+        ids.TypeId inner
+    },
+    ExtRef {
+        table.SemanticMutability mutability
+        ids.TypeId inner
+    }
+}
+
+@ public
+class AccessMarkerPeel {
+    let AccessMarker ∪ none marker
+    let ids.TypeId inner
+}
+
+@ public
+union ProjectionError {
+    ProjForeignUnit {
+        unsigned expected_unit
+        unsigned actual_unit
+    },
+    ProjInvalidDefId {
+        u32 raw
+    },
+    ProjTypeOutOfRange {
+        u32 id
+        unsigned len
+    },
+    ProjIndexOutOfRange {
+        u32 id
+        unsigned len
+    },
+    ProjSpaceRefOutOfRange {
+        u32 id
+        unsigned len
+    },
+    ProjCyclicAlias {
+        u32 id
+    },
+    ProjTableError {
+        string detail
+    },
+    AxisIndexOutOfRange {
+        u32 axis_order
+        u64 index
+        u64 extent
+    },
+    CoordinateNotInDomain {
+        u32 axis_order
+    },
+    SymbolicDomain,
+    InvalidStep,
+    NotStaticAxis,
+    Overflow
+}
+
+# --- Projection result types ---
+
+@ public
+union ProjectionSource {
+    SpaceSource {
+        SpaceRefId ∪ none space
+        ids.DefId owner_def_id
+    },
+    FieldSource {
+        SpaceRefId domain
+        ids.DefId owner_def_id
+        ids.TypeId element_ty
+        FieldLayout layout
+    },
+    RecordSource,
+    StructSource {
+        ids.DefId owner_def_id
+    }
+}
+
+@ public
+union ProjectionDecl {
+    SpaceAxisDecl {
+        ids.DefId def_id
+        SpaceMemberOrigin ∪ none origin
+        u32 order
+    },
+    RecordMemberDecl {
+        ids.SymbolId name
+    },
+    StructMemberDecl {
+        ids.DefId owner_def_id
+        ids.SymbolId name
+        bool optional
+    }
+}
+
+@ public
+class AxisDomainMapping {
+    let u32 axis_order
+    let SpaceAxisDomain domain
+    let ids.IndexId extent
+    let SpacePredicateExpr ∪ none owner_predicate
+    let FieldLayout ∪ none field_layout
+}
+
+@ public
+class ResolvedProjection {
+    let ids.SymbolId name
+    let ProjectionSource source
+    let ProjectionDecl decl
+    let ids.TypeId value_ty
+    let AxisDomainMapping ∪ none domain_mapping
+}
+
+@ public
+union ProjectionLookup {
+    Resolved {
+        ResolvedProjection proj
+    },
+    Absent,
+    Ambiguous {
+        list<ResolvedProjection> candidates
+    }
+}
+
+# --- Unit-owned lookup context ---
+
+@ public
+class ProjectionContext {
+    let ids.UnitId unit
+    mut list<SpaceRefNode> space_refs
+    mut map<string, u32> space_ref_map
+    mut map<u32, SpaceDomainSpec> space_domains
+    mut map<u32, DependentSpaceSpec> dependent_spaces
+    mut map<u32, SpaceFamilySpec> space_families
+    mut map<u32, ids.DefId> space_aliases
+    mut map<u32, StructInfo> structs
+    mut map<u32, list<ids.SymbolId>> type_params_by_def
+    mut set<u32> other_module_structs
+    mut set<u32> cross_package_structs
+    mut map<u32, ids.TypeId> infer_subs
+    mut map<u32, ids.IndexId> index_infer_subs
+    mut map<u32, u32> policy_subs
+    mut list<ExtTypeForm> ext_types
+    mut map<string, u32> ext_type_map
+}
+
+class SubstBindings {
+    let map<u32, ids.TypeId> vars
+    let map<u32, ids.IndexId> shape_vars
+    let map<u32, u32> policy_vars
+}
+
+class SubstArgsResult {
+    let list<AppliedArg> args
+    let bool changed
+}
+
+class SubstIdsResult {
+    let list<u32> items
+    let bool changed
+}
+
+# --- Equality and identity helpers ---
+
+fn string_list_equal(list<string> a, list<string> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        let signed idx ↤ i ⊥ 0
+
+        if a[idx] ≢ b[idx] then return false
+    }
+
+    return true
+}
+
+fn u32_list_equal(list<u32> a, list<u32> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        let signed idx ↤ i ⊥ 0
+
+        if a[idx] ≢ b[idx] then return false
+    }
+
+    return true
+}
+
+fn u128_fits_u64(u128 v) → bool {
+    return v ≼ U64_MAX_WIDE
+}
+
+fn narrow_u128_to_u64(u128 v) → u64 {
+    return v ↦ u64 ⊥ 0
+}
+
+@ public
+fn space_member_origin_equal(SpaceMemberOrigin a, SpaceMemberOrigin b) → bool {
+    if a.provider ≢ b.provider then return false
+
+    if a.space ≢ b.space or a.member ≢ b.member then return false
+
+    let string ∪ none pa ← a.package_name
+    let string ∪ none pb ← b.package_name
+
+    if pa ⊨ none and pb ⊭ none then return false
+
+    if pa ⊭ none and pb ⊨ none then return false
+
+    if pa ⊭ none and pb ⊭ none and pa ≢ pb then return false
+
+    return string_list_equal(a.module_path, b.module_path)
+}
+
+@ public
+fn same_space_member(ids.DefId a, SpaceMemberOrigin ∪ none a_origin, ids.DefId b, SpaceMemberOrigin ∪ none b_origin) → bool {
+    if ids.def_id_equal(a, b) then return true
+
+    if a_origin ⊨ none or b_origin ⊨ none then return false
+
+    return space_member_origin_equal(a_origin, b_origin)
+}
+
+@ public
+fn axis_value_equal(SpaceAxisValue a, SpaceAxisValue b) → bool {
+    match a {
+        case AxisInt let va {
+            match b {
+                case AxisInt let vb then return va ≡ vb
+                default then return false
+            }
+        }
+        case AxisBool let va {
+            match b {
+                case AxisBool let vb then return va ≡ vb
+                default then return false
+            }
+        }
+        case AxisText let sa {
+            match b {
+                case AxisText let sb then return ids.symbol_id_equal(sa, sb)
+                default then return false
+            }
+        }
+    }
+}
+
+fn pred_cmp_equal(u32 oa, SpaceAxisValue va, u32 ob, SpaceAxisValue vb) → bool {
+    return oa ≡ ob and axis_value_equal(va, vb)
+}
+
+fn pred_bool_equal(bool va, SpacePredicateExpr b) → bool {
+    match b {
+        case PredBool let vb then return va ≡ vb
+        default then return false
+    }
+}
+
+fn pred_axis_equal(u32 oa, SpacePredicateExpr b) → bool {
+    match b {
+        case PredAxis let ob then return oa ≡ ob
+        default then return false
+    }
+}
+
+fn pred_value_equal(SpaceAxisValue va, SpacePredicateExpr b) → bool {
+    match b {
+        case PredValue let vb then return axis_value_equal(va, vb)
+        default then return false
+    }
+}
+
+@ public
+fn space_predicate_equal(SpacePredicateExpr a, SpacePredicateExpr b) → bool {
+    match a {
+        case PredBool let va then return pred_bool_equal(va, b)
+        case PredAxis let oa then return pred_axis_equal(oa, b)
+        case PredValue let va then return pred_value_equal(va, b)
+        case PredNotEq let oa, va {
+            match b {
+                case PredNotEq let ob, vb then return pred_cmp_equal(oa, va, ob, vb)
+                default then return false
+            }
+        }
+        case PredEq let oa, va {
+            match b {
+                case PredEq let ob, vb then return pred_cmp_equal(oa, va, ob, vb)
+                default then return false
+            }
+        }
+    }
+}
+
+@ public
+fn field_layout_equal(FieldLayout a, FieldLayout b) → bool {
+    match a {
+        case LayoutCompact {
+            match b {
+                case LayoutCompact then return true
+                default then return false
+            }
+        }
+        case LayoutMasked {
+            match b {
+                case LayoutMasked then return true
+                default then return false
+            }
+        }
+    }
+}
+
+@ public
+fn source_same_identity(ProjectionSource a, ProjectionSource b) → bool {
+    match a {
+        case SpaceSource let ?, owner_a {
+            match b {
+                case SpaceSource let ?, owner_b then return ids.def_id_equal(owner_a, owner_b)
+                default then return false
+            }
+        }
+        case StructSource let owner_a {
+            match b {
+                case StructSource let owner_b then return ids.def_id_equal(owner_a, owner_b)
+                default then return false
+            }
+        }
+        case FieldSource let ?, owner_a, elem_a, layout_a {
+            match b {
+                case FieldSource let ?, owner_b, elem_b, layout_b then return ids.def_id_equal(owner_a, owner_b) and ids.type_id_equal(elem_a, elem_b) and field_layout_equal(layout_a, layout_b)
+                default then return false
+            }
+        }
+        case RecordSource {
+            match b {
+                case RecordSource then return true
+                default then return false
+            }
+        }
+    }
+}
+
+@ public
+fn decl_same_declaration(ProjectionDecl a, ProjectionDecl b) → bool {
+    match a {
+        case SpaceAxisDecl let def_a, origin_a, ? {
+            match b {
+                case SpaceAxisDecl let def_b, origin_b, ? then return same_space_member(def_a, origin_a, def_b, origin_b)
+                default then return false
+            }
+        }
+        case RecordMemberDecl let name_a {
+            match b {
+                case RecordMemberDecl let name_b then return ids.symbol_id_equal(name_a, name_b)
+                default then return false
+            }
+        }
+        case StructMemberDecl let owner_a, name_a, ? {
+            match b {
+                case StructMemberDecl let owner_b, name_b, ? then return ids.def_id_equal(owner_a, owner_b) and ids.symbol_id_equal(name_a, name_b)
+                default then return false
+            }
+        }
+    }
+}
+
+# --- Unit validation and table error bridging ---
+
+fn check_unit(ids.UnitId expected, ids.UnitId actual) → void ⇥ ProjectionError {
+    if actual.value ≢ expected.value then throw variant ProjForeignUnit { expected_unit ← expected.value, actual_unit ← actual.value }
+}
+
+fn check_def_id(ids.UnitId expected, ids.DefId id) → void ⇥ ProjectionError {
+    check_unit(expected, id.unit)
+    reject ids.def_id_is_invalid(id) throw variant ProjInvalidDefId { raw ← id.raw }
+}
+
+fn map_table_error(table.TypeTableError err) → ProjectionError {
+    match err {
+        case TableForeignUnit let expected_unit, actual_unit then return variant ProjForeignUnit { expected_unit ← expected_unit, actual_unit ← actual_unit }
+        case TableInvalidDefId let raw then return variant ProjInvalidDefId { raw ← raw }
+        case TableOutOfRange let id, len then return variant ProjTypeOutOfRange { id ← id, len ← len }
+        case CyclicAlias let id then return variant ProjCyclicAlias { id ← id }
+        default then return variant ProjTableError { detail ← "type table error" }
+    }
+}
+
+fn safe_table_get(table.TypeTable types, ids.TypeId id) → table.TypeForm ⇥ ProjectionError {
+    do {
+        return table.table_get(types, id)
+    }
+    catch err {
+        throw map_table_error(err)
+    }
+}
+
+fn safe_table_get_index(table.TypeTable types, ids.IndexId id) → table.IndexExpr ⇥ ProjectionError {
+    do {
+        return table.table_get_index(types, id)
+    }
+    catch err {
+        match err {
+            case TableForeignUnit let expected_unit, actual_unit then throw variant ProjForeignUnit { expected_unit ← expected_unit, actual_unit ← actual_unit }
+            case TableOutOfRange let raw_id, len then throw variant ProjIndexOutOfRange { id ← raw_id, len ← len }
+            default then throw map_table_error(err)
+        }
+    }
+}
+
+fn safe_table_equals(table.TypeTable types, ids.TypeId a, ids.TypeId b) → bool ⇥ ProjectionError {
+    do {
+        return table.table_equals(types, a, b)
+    }
+    catch err {
+        throw map_table_error(err)
+    }
+}
+
+# --- Overlay keying and construction ---
+
+fn mutability_to_marker(table.SemanticMutability m) → AccessMarker {
+    match m {
+        case Immutable then return MarkerRef
+        case Mutable then return MarkerMut
+        case Own then return MarkerOwn
+        case Copy then return MarkerCopy
+    }
+}
+
+fn marker_to_mutability(AccessMarker m) → table.SemanticMutability {
+    match m {
+        case MarkerRef then return Immutable
+        case MarkerMut then return Mutable
+        case MarkerOwn then return Own
+        case MarkerCopy then return Copy
+    }
+}
+
+fn layout_key(FieldLayout layout) → string {
+    match layout {
+        case LayoutCompact then return "C"
+        case LayoutMasked then return "M"
+    }
+}
+
+fn bin_op_key(SpaceBinOp op) → string {
+    match op {
+        case OpProduct then return "P"
+        case OpUnion then return "U"
+        case OpIntersection then return "I"
+        case OpDifference then return "D"
+    }
+}
+
+fn applied_args_key(list<AppliedArg> args) → string {
+    mut list<string> parts ← empty
+
+    for from args let arg {
+        match arg {
+            case ArgType let ty then parts.append("T:§"(ty.index))
+            case ArgSize let sz then parts.append("S:§"(sz.index))
+            case ArgPolicy let pid then parts.append("P:§"(pid))
+        }
+    }
+
+    return "§:[§]"(args.length(), parts.join(","))
+}
+
+fn space_ref_key(SpaceRefNode node) → string {
+    match node {
+        case NamedSpace let def_id then return "N:§"(def_id.raw)
+        case SpecializeSpace let base, args then return "SP:§:§"(base.index, applied_args_key(args))
+        case ApplySpace let base then return "AP:§"(base.index)
+        case RefineSpace let base, span then return "RF:§:§:§"(base.index, span.start, span.end)
+        case MappingSpace let domain, codomain then return "MP:§:§"(domain.index, codomain.index)
+        case RelationSpace let left, right then return "RL:§:§"(left.index, right.index)
+        case BinarySpace let left, op, right then return "BI:§:§:§"(left.index, bin_op_key(op), right.index)
+        case BinderSpace let binder then return "BD:§"(binder.raw)
+    }
+}
+
+fn mutability_key(table.SemanticMutability m) → string {
+    match m {
+        case Immutable then return "0"
+        case Mutable then return "1"
+        case Own then return "2"
+        case Copy then return "3"
+    }
+}
+
+fn ext_type_key(ExtTypeForm form) → string {
+    match form {
+        case ExtApplied let base, args then return "EA:§:§"(base.index, applied_args_key(args))
+        case ExtField let domain, element, layout then return "EF:§:§:§"(domain.index, element.index, layout_key(layout))
+        case ExtPoint let space then return "EP:§"(space.index)
+        case ExtMarkerHole let var_id, inner then return "EM:§:§"(var_id, inner.index)
+        case ExtRef let mutability, inner then return "ER:§:§"(mutability_key(mutability), inner.index)
+    }
+}
+
+fn is_ext_type(ids.TypeId id) → bool {
+    return id.index ≽ EXT_TYPE_INDEX_BASE
+}
+
+fn get_ext_type(ProjectionContext ctx, ids.TypeId id) → ExtTypeForm ⇥ ProjectionError {
+    check_unit(ctx.unit, id.unit)
+    let unsigned slot ← (id.index - EXT_TYPE_INDEX_BASE) ↦ unsigned ⊥ 0
+    let unsigned len ← ctx.ext_types.length()
+    reject slot ≽ len throw variant ProjTypeOutOfRange { id ← id.index, len ← len }
+    return ctx.ext_types[slot ↦ signed ⊥ 0]
+}
+
+fn find_ext_type(ProjectionContext ctx, ExtTypeForm form) → ids.TypeId ∪ none {
+    let string key ← ext_type_key(form)
+    let u32 ∪ none raw ← ctx.ext_type_map.get(key)
+
+    if raw ⊨ none then return null
+
+    return ids.type_id_new(ctx.unit, raw)
+}
+
+fn intern_ext_type(mut ProjectionContext ctx, ExtTypeForm form) → ids.TypeId {
+    let string key ← ext_type_key(form)
+    let u32 ∪ none existing ← ctx.ext_type_map.get(key)
+
+    if existing ⊭ none then return ids.type_id_new(ctx.unit, existing)
+
+    let unsigned slot ← ctx.ext_types.length()
+    let u32 slot_u32 ↤ slot ⊥ 0
+    let u32 raw ← EXT_TYPE_INDEX_BASE + slot_u32
+    ctx.ext_types.append(form)
+    ctx.ext_type_map[key] ← raw
+    return ids.type_id_new(ctx.unit, raw)
+}
+
+# --- Public context construction and registration API ---
+
+@ public
+fn projection_context_new(ids.UnitId unit) → ProjectionContext {
+    return ProjectionContext { unit ← unit, space_refs ← empty, space_ref_map ← empty, space_domains ← empty, dependent_spaces ← empty, space_families ← empty, space_aliases ← empty, structs ← empty, type_params_by_def ← empty, other_module_structs ← empty, cross_package_structs ← empty, infer_subs ← empty, index_infer_subs ← empty, policy_subs ← empty, ext_types ← empty, ext_type_map ← empty }
+}
+
+@ public
+fn projection_ext_type_count(ProjectionContext ctx) → unsigned {
+    return ctx.ext_types.length()
+}
+
+@ public
+fn projection_space_ref_count(ProjectionContext ctx) → unsigned {
+    return ctx.space_refs.length()
+}
+
+@ public
+fn projection_intern_space_ref(mut ProjectionContext ctx, SpaceRefNode node) → SpaceRefId ⇥ ProjectionError {
+    match node {
+        case NamedSpace let def_id then check_def_id(ctx.unit, def_id)
+        case BinderSpace let binder then check_unit(ctx.unit, binder.unit)
+        case SpecializeSpace let base, ? then check_unit(ctx.unit, base.unit)
+        case ApplySpace let base then check_unit(ctx.unit, base.unit)
+        case RefineSpace let base, ? then check_unit(ctx.unit, base.unit)
+        case MappingSpace let domain, codomain {
+            check_unit(ctx.unit, domain.unit)
+            check_unit(ctx.unit, codomain.unit)
+        }
+        case RelationSpace let left, right {
+            check_unit(ctx.unit, left.unit)
+            check_unit(ctx.unit, right.unit)
+        }
+        case BinarySpace let left, ?, right {
+            check_unit(ctx.unit, left.unit)
+            check_unit(ctx.unit, right.unit)
+        }
+    }
+
+    let string key ← space_ref_key(node)
+    let u32 ∪ none existing ← ctx.space_ref_map.get(key)
+
+    if existing ⊭ none then return SpaceRefId { unit ← ctx.unit, index ← existing }
+
+    let unsigned raw_len ← ctx.space_refs.length()
+    let u32 idx ↤ raw_len ⊥ 0
+    ctx.space_refs.append(node)
+    ctx.space_ref_map[key] ← idx
+    return SpaceRefId { unit ← ctx.unit, index ← idx }
+}
+
+@ public
+fn projection_get_space_ref(ProjectionContext ctx, SpaceRefId id) → SpaceRefNode ⇥ ProjectionError {
+    check_unit(ctx.unit, id.unit)
+    let unsigned len ← ctx.space_refs.length()
+    reject id.index ≽ len throw variant ProjSpaceRefOutOfRange { id ← id.index, len ← len }
+    return ctx.space_refs[id.index ↦ signed ⊥ 0]
+}
+
+@ public
+fn projection_register_space_domain(mut ProjectionContext ctx, ids.DefId space_def_id, SpaceDomainSpec spec) → void ⇥ ProjectionError {
+    check_def_id(ctx.unit, space_def_id)
+    check_def_id(ctx.unit, spec.space_def_id)
+    ctx.space_domains[space_def_id.raw] ← spec
+}
+
+@ public
+fn projection_register_space_alias(mut ProjectionContext ctx, ids.DefId alias_def_id, ids.DefId target_def_id) → void ⇥ ProjectionError {
+    check_def_id(ctx.unit, alias_def_id)
+    check_def_id(ctx.unit, target_def_id)
+    ctx.space_aliases[alias_def_id.raw] ← target_def_id
+}
+
+@ public
+fn projection_register_dependent_space(mut ProjectionContext ctx, ids.DefId space_def_id, DependentSpaceSpec spec) → void ⇥ ProjectionError {
+    check_def_id(ctx.unit, space_def_id)
+    check_def_id(ctx.unit, spec.space_def_id)
+    ctx.dependent_spaces[space_def_id.raw] ← spec
+}
+
+@ public
+fn projection_register_space_family(mut ProjectionContext ctx, ids.DefId space_def_id, SpaceFamilySpec spec) → void ⇥ ProjectionError {
+    check_def_id(ctx.unit, space_def_id)
+    check_def_id(ctx.unit, spec.space_def_id)
+    ctx.space_families[space_def_id.raw] ← spec
+}
+
+@ public
+fn projection_register_struct_field(mut ProjectionContext ctx, ids.DefId owner_def_id, ids.SymbolId name, StructFieldInfo info) → void ⇥ ProjectionError {
+    check_def_id(ctx.unit, owner_def_id)
+    check_unit(ctx.unit, name.unit)
+    check_unit(ctx.unit, info.ty.unit)
+    let StructInfo ∪ none existing ← ctx.structs.get(owner_def_id.raw)
+
+    if existing ⊨ none {
+        mut map<u32, StructFieldInfo> fields ← empty
+        fields[name.raw] ← info
+        ctx.structs[owner_def_id.raw] ← StructInfo { fields ← fields }
+        return
+    }
+
+    mut StructInfo updated ← copy existing
+    updated.fields[name.raw] ← info
+    ctx.structs[owner_def_id.raw] ← updated
+}
+
+@ public
+fn projection_register_type_params(mut ProjectionContext ctx, ids.DefId owner_def_id, list<ids.SymbolId> params) → void ⇥ ProjectionError {
+    check_def_id(ctx.unit, owner_def_id)
+
+    for from params let sym {
+        check_unit(ctx.unit, sym.unit)
+    }
+
+    ctx.type_params_by_def[owner_def_id.raw] ← params
+}
+
+@ public
+fn projection_mark_other_module_struct(mut ProjectionContext ctx, ids.DefId def_id) → void ⇥ ProjectionError {
+    check_def_id(ctx.unit, def_id)
+    ctx.other_module_structs.add(def_id.raw)
+}
+
+@ public
+fn projection_mark_cross_package_struct(mut ProjectionContext ctx, ids.DefId def_id) → void ⇥ ProjectionError {
+    check_def_id(ctx.unit, def_id)
+    ctx.cross_package_structs.add(def_id.raw)
+}
+
+@ public
+fn projection_record_infer_sub(mut ProjectionContext ctx, u32 var_id, ids.TypeId ty) → void ⇥ ProjectionError {
+    check_unit(ctx.unit, ty.unit)
+    ctx.infer_subs[var_id] ← ty
+}
+
+@ public
+fn projection_record_index_infer_sub(mut ProjectionContext ctx, u32 var_id, ids.IndexId id) → void ⇥ ProjectionError {
+    check_unit(ctx.unit, id.unit)
+    ctx.index_infer_subs[var_id] ← id
+}
+
+@ public
+fn projection_record_policy_sub(mut ProjectionContext ctx, u32 policy_id, u32 resolved_id) → void {
+    ctx.policy_subs[policy_id] ← resolved_id
+}
+
+@ public
+fn projection_intern_applied(mut ProjectionContext ctx, ids.TypeId base, list<AppliedArg> args) → ids.TypeId ⇥ ProjectionError {
+    check_unit(ctx.unit, base.unit)
+
+    for from args let arg {
+        match arg {
+            case ArgType let ty then check_unit(ctx.unit, ty.unit)
+            case ArgSize let sz then check_unit(ctx.unit, sz.unit)
+            default {}
+        }
+    }
+
+    return intern_ext_type(mut ctx, variant ExtApplied { base ← base, args ← args })
+}
+
+@ public
+fn projection_intern_field(mut ProjectionContext ctx, SpaceRefId domain, ids.TypeId element, FieldLayout layout) → ids.TypeId ⇥ ProjectionError {
+    check_unit(ctx.unit, domain.unit)
+    check_unit(ctx.unit, element.unit)
+    return intern_ext_type(mut ctx, variant ExtField { domain ← domain, element ← element, layout ← layout })
+}
+
+@ public
+fn projection_intern_point(mut ProjectionContext ctx, SpaceRefId space) → ids.TypeId ⇥ ProjectionError {
+    check_unit(ctx.unit, space.unit)
+    return intern_ext_type(mut ctx, variant ExtPoint { space ← space })
+}
+
+@ public
+fn projection_intern_marker_hole(mut ProjectionContext ctx, u32 var_id, ids.TypeId inner) → ids.TypeId ⇥ ProjectionError {
+    check_unit(ctx.unit, inner.unit)
+    return intern_ext_type(mut ctx, variant ExtMarkerHole { var_id ← var_id, inner ← inner })
+}
+
+@ public
+fn projection_intern_access_marker(mut table.TypeTable types, mut ProjectionContext ctx, AccessMarker marker, ids.TypeId inner) → ids.TypeId ⇥ ProjectionError {
+    check_unit(types.unit, ctx.unit)
+    check_unit(ctx.unit, inner.unit)
+    let table.SemanticMutability mutability ← marker_to_mutability(marker)
+
+    if is_ext_type(inner) then return intern_ext_type(mut ctx, variant ExtRef { mutability ← mutability, inner ← inner })
+
+    return table.table_intern(mut types, variant Ref { mutability ← mutability, inner ← inner.index })
+}
+
+# --- Access-marker, nullability, and peeling helpers ---
+
+fn peel_ext_step(ProjectionContext ctx, ids.TypeId current, AccessMarker ∪ none marker) → AccessMarkerPeel ∪ none ⇥ ProjectionError {
+    let ExtTypeForm ext ← get_ext_type(ctx, current)
+
+    match ext {
+        case ExtRef let mutability, inner {
+            if marker ⊭ none then return null
+
+            return AccessMarkerPeel { marker ← mutability_to_marker(mutability), inner ← inner }
+        }
+        default then return null
+    }
+}
+
+fn peel_table_step(table.TypeTable types, ids.TypeId current, AccessMarker ∪ none marker) → AccessMarkerPeel ∪ none ⇥ ProjectionError {
+    let table.TypeForm form ← safe_table_get(types, current)
+
+    match form {
+        case Alias let ?, target then return AccessMarkerPeel { marker ← marker, inner ← ids.type_id_new(types.unit, target) }
+        case Ref let mutability, inner {
+            if marker ⊭ none then return null
+
+            return AccessMarkerPeel { marker ← mutability_to_marker(mutability), inner ← ids.type_id_new(types.unit, inner) }
+        }
+        default then return null
+    }
+}
+
+@ public
+fn peel_access_marker(table.TypeTable types, ProjectionContext ctx, ids.TypeId ty) → AccessMarkerPeel ⇥ ProjectionError {
+    check_unit(types.unit, ctx.unit)
+    check_unit(types.unit, ty.unit)
+    mut ids.TypeId current ← ty
+    mut AccessMarker ∪ none marker ← null
+
+    for exclusive MAX_SOURCE_PEEL_STEPS let ? {
+        let AccessMarkerPeel ∪ none step ← when is_ext_type(current) then peel_ext_step(ctx, current, marker) else peel_table_step(types, current, marker)
+
+        if step ⊨ none then return AccessMarkerPeel { marker ← marker, inner ← current }
+
+        marker ← step.marker
+        current ← step.inner
+    }
+
+    return AccessMarkerPeel { marker ← marker, inner ← current }
+}
+
+@ public
+fn is_ref_view(table.TypeTable types, ProjectionContext ctx, ids.TypeId ty) → bool ⇥ ProjectionError {
+    let AccessMarkerPeel peeled ← peel_access_marker(types, ctx, ty)
+    let AccessMarker ∪ none marker ← peeled.marker
+
+    if marker ⊨ none then return false
+
+    match marker {
+        case MarkerRef then return true
+        default then return false
+    }
+}
+
+fn is_primitive_scalar(table.Primitive prim) → bool {
+    match prim {
+        case Int or Signed or Unsigned or Float or Decimal or Bool or None or Void or Never or Instant then return true
+        default then return false
+    }
+}
+
+@ public
+fn is_scalar_for_access_marker(table.TypeTable types, ProjectionContext ctx, ids.TypeId ty) → bool ⇥ ProjectionError {
+    check_unit(types.unit, ctx.unit)
+    check_unit(types.unit, ty.unit)
+
+    if is_ext_type(ty) then return false
+
+    let table.TypeForm form ← safe_table_get(types, ty)
+
+    match form {
+        case Alias let ?, target then return is_scalar_for_access_marker(types, ctx, ids.type_id_new(types.unit, target))
+        case Prim let prim then return is_primitive_scalar(prim)
+        case Vector let ?, ? then return true
+        case Matrix let ?, ? then return true
+        case SizedNumeric let ?, ? then return true
+        case Bits let ? then return true
+        case ModularWord let ? then return true
+        case SaturatingWord let ? then return true
+        case RangedInt let ?, ?, ?, ? then return true
+        case PolicyFloat let ?, ? then return true
+        case RangedFloat let ?, ?, ?, ?, ? then return true
+        case Complex let ? then return true
+        case Rational then return true
+        case SizedInstant let ? then return true
+        default then return false
+    }
+}
+
+fn nullable_inner_seen(table.TypeTable types, ids.TypeId ty, mut set<u32> seen) → ids.TypeId ∪ none ⇥ ProjectionError {
+    if is_ext_type(ty) then return null
+
+    let table.TypeForm form ← safe_table_get(types, ty)
+
+    match form {
+        case Option let inner then return ids.type_id_new(types.unit, inner)
+        case Alias let ?, target {
+            if ty.index ∈ seen then return null
+
+            seen.add(ty.index)
+            return nullable_inner_seen(types, ids.type_id_new(types.unit, target), mut seen)
+        }
+        case Union let members {
+            let ids.TypeId none_ty ← table.table_primitive(types, None)
+            mut bool has_none ← false
+            mut list<ids.TypeId> others ← empty
+
+            for from members let m_raw {
+                let ids.TypeId m_ty ← ids.type_id_new(types.unit, m_raw)
+
+                if safe_table_equals(types, m_ty, none_ty) {
+                    has_none ← true
+                }
+                else {
+                    others.append(m_ty)
+                }
+            }
+
+            if has_none and others.length() ≡ 1 then return others[0]
+
+            return null
+        }
+        default then return null
+    }
+}
+
+@ public
+fn nullable_inner(table.TypeTable types, ids.TypeId ty) → ids.TypeId ∪ none ⇥ ProjectionError {
+    check_unit(types.unit, ty.unit)
+    mut set<u32> seen ← empty
+    return nullable_inner_seen(types, ty, mut seen)
+}
+
+fn infer_var_of(table.TypeTable types, ids.TypeId id) → u32 ∪ none ⇥ ProjectionError {
+    if is_ext_type(id) then return null
+
+    let table.TypeForm form ← safe_table_get(types, id)
+
+    match form {
+        case Infer let var_id then return var_id
+        case InferUnion let var_id then return var_id
+        default then return null
+    }
+}
+
+fn step_infer_sub(table.TypeTable types, ProjectionContext ctx, ids.TypeId current) → ids.TypeId ∪ none ⇥ ProjectionError {
+    let u32 ∪ none infer_var ← infer_var_of(types, current)
+
+    if infer_var ⊭ none then return ctx.infer_subs.get(infer_var)
+
+    if ¬ is_ext_type(current) then return null
+
+    let ExtTypeForm ext ← get_ext_type(ctx, current)
+
+    match ext {
+        case ExtMarkerHole let var_id, ? then return ctx.infer_subs.get(var_id)
+        default then return null
+    }
+}
+
+fn resolve_infer_only_readonly(table.TypeTable types, ProjectionContext ctx, ids.TypeId ty) → ids.TypeId ⇥ ProjectionError {
+    mut ids.TypeId current ← ty
+
+    for exclusive MAX_SOURCE_PEEL_STEPS let ? {
+        let ids.TypeId ∪ none subst ← step_infer_sub(types, ctx, current)
+
+        if subst ⊨ none then return current
+
+        current ← subst
+    }
+
+    return current
+}
+
+fn resolve_index_infer_only_readonly(table.TypeTable types, ProjectionContext ctx, ids.IndexId id) → ids.IndexId ⇥ ProjectionError {
+    mut ids.IndexId current ← id
+
+    for exclusive MAX_SOURCE_PEEL_STEPS let ? {
+        let table.IndexExpr expr ← safe_table_get_index(types, current)
+
+        match expr {
+            case IndexInfer let var_id {
+                let ids.IndexId ∪ none subst ← ctx.index_infer_subs.get(var_id)
+
+                if subst ⊨ none then return current
+
+                current ← subst
+            }
+            default then return current
+        }
+    }
+
+    return current
+}
+
+fn resolve_policy_readonly(ProjectionContext ctx, u32 policy_id) → u32 {
+    return ctx.policy_subs.get(policy_id) ⁇ policy_id
+}
+
+fn peel_source_type_readonly(table.TypeTable types, ProjectionContext ctx, ids.TypeId ty) → ids.TypeId ⇥ ProjectionError {
+    check_unit(types.unit, ctx.unit)
+    check_unit(types.unit, ty.unit)
+    mut ids.TypeId current ← ty
+
+    for exclusive MAX_SOURCE_PEEL_STEPS let ? {
+        let ids.TypeId resolved ← resolve_infer_only_readonly(types, ctx, current)
+
+        if ¬ ids.type_id_equal(resolved, current) {
+            current ← resolved
+            continue
+        }
+
+        let AccessMarkerPeel peeled ← peel_access_marker(types, ctx, current)
+
+        if ¬ ids.type_id_equal(peeled.inner, current) {
+            current ← peeled.inner
+            continue
+        }
+
+        return current
+    }
+
+    return current
+}
+
+# --- Static axis domain position <-> value mapping ---
+
+fn abs_diff_i128(i128 a, i128 b) → u128 {
+    if a ≽ b then return (a - b) ↦ u128 ⊥ 0
+
+    return (b - a) ↦ u128 ⊥ 0
+}
+
+@ public
+fn compute_int_range_count(i128 lo, i128 hi, bool inclusive, u64 step) → u64 ⇥ ProjectionError {
+    if step ≡ 0 then throw variant InvalidStep
+
+    let u128 step_wide ↤ step
+    mut u128 count_wide ← 0
+
+    if inclusive {
+        if hi ≽ lo {
+            let u128 diff ← abs_diff_i128(lo, hi)
+            count_wide ← (diff / step_wide) + 1
+        }
+    }
+    elif hi ≻ lo {
+        let u128 diff ← abs_diff_i128(lo, hi)
+        count_wide ← ((diff - 1) / step_wide) + 1
+    }
+
+    reject ¬ u128_fits_u64(count_wide) throw variant Overflow
+    return narrow_u128_to_u64(count_wide)
+}
+
+fn decode_domain_value(u32 axis_order, SpaceAxisDomain domain, u64 position) → SpaceAxisValue ⇥ ProjectionError {
+    match domain {
+        case DomainValues let values {
+            let u64 extent ← values.length() ↦ u64 ⊥ 0
+            reject position ≽ extent throw variant AxisIndexOutOfRange { axis_order ← axis_order, index ← position, extent ← extent }
+            let signed slot ↤ position ⊥ -1
+            reject slot ≺ 0 throw variant Overflow
+            return values[slot]
+        }
+        case DomainIntRange let start, end, inclusive, step {
+            let u64 extent ← compute_int_range_count(start, end, inclusive, step)
+            reject position ≽ extent throw variant AxisIndexOutOfRange { axis_order ← axis_order, index ← position, extent ← extent }
+            let i128 offset ← (position ↦ i128) * (step ↦ i128)
+            return variant AxisInt { value ← start + offset }
+        }
+        case DomainSymbolic then throw variant SymbolicDomain
+    }
+}
+
+fn encode_int_range_value(u32 axis_order, i128 start, i128 end, bool inclusive, u64 step, SpaceAxisValue value) → u64 ⇥ ProjectionError {
+    let u64 extent ← compute_int_range_count(start, end, inclusive, step)
+
+    match value {
+        case AxisInt let coord {
+            reject coord ≺ start throw variant CoordinateNotInDomain { axis_order ← axis_order }
+            let u128 diff ← abs_diff_i128(start, coord)
+            let u128 step_wide ↤ step
+            reject diff % step_wide ≢ 0 throw variant CoordinateNotInDomain { axis_order ← axis_order }
+            let u128 q ← diff / step_wide
+            reject ¬ u128_fits_u64(q) throw variant CoordinateNotInDomain { axis_order ← axis_order }
+            let u64 pos ← narrow_u128_to_u64(q)
+            reject pos ≽ extent throw variant CoordinateNotInDomain { axis_order ← axis_order }
+            return pos
+        }
+        default then throw variant CoordinateNotInDomain { axis_order ← axis_order }
+    }
+}
+
+fn encode_domain_value(u32 axis_order, SpaceAxisDomain domain, SpaceAxisValue value) → u64 ⇥ ProjectionError {
+    match domain {
+        case DomainValues let values {
+            for exclusive values.length() let i {
+                let signed idx ↤ i ⊥ 0
+
+                if axis_value_equal(values[idx], value) then return i ↦ u64 ⊥ 0
+            }
+
+            throw variant CoordinateNotInDomain { axis_order ← axis_order }
+        }
+        case DomainIntRange let start, end, inclusive, step then return encode_int_range_value(axis_order, start, end, inclusive, step, value)
+        case DomainSymbolic then throw variant SymbolicDomain
+    }
+}
+
+@ public
+fn projection_value_at_position(ResolvedProjection proj, u64 position) → SpaceAxisValue ⇥ ProjectionError {
+    let AxisDomainMapping ∪ none mapping ← proj.domain_mapping
+
+    if mapping ⊨ none then throw variant NotStaticAxis
+
+    return decode_domain_value(mapping.axis_order, mapping.domain, position)
+}
+
+@ public
+fn projection_position_of_value(ResolvedProjection proj, SpaceAxisValue value) → u64 ⇥ ProjectionError {
+    let AxisDomainMapping ∪ none mapping ← proj.domain_mapping
+
+    if mapping ⊨ none then throw variant NotStaticAxis
+
+    return encode_domain_value(mapping.axis_order, mapping.domain, value)
+}
+
+# --- Privacy and shared substitution helpers ---
+
+fn member_reachable(ProjectionContext ctx, ids.DefId owner_def, MemberVisibility vis) → bool {
+    match vis {
+        case VisPublic then return true
+        case VisPrivate then return ¬ (owner_def.raw ∈ ctx.other_module_structs)
+        case VisInternal then return ¬ (owner_def.raw ∈ ctx.cross_package_structs)
+    }
+}
+
+fn is_const_modifier(FieldModifier ∪ none modifier) → bool {
+    if modifier ⊨ none then return false
+
+    match modifier {
+        case FieldConst then return true
+        default then return false
+    }
+}
+
+fn bindings_is_empty(SubstBindings b) → bool {
+    return b.vars.length() ≡ 0 and b.shape_vars.length() ≡ 0 and b.policy_vars.length() ≡ 0
+}
+
+fn applied_bindings_readonly(table.TypeTable types, ProjectionContext ctx, list<ids.SymbolId> params, list<AppliedArg> args) → SubstBindings ⇥ ProjectionError {
+    mut map<u32, ids.TypeId> vars ← empty
+    mut map<u32, ids.IndexId> shape_vars ← empty
+    mut map<u32, u32> policy_vars ← empty
+    let unsigned count ← params.length() ⊓ args.length()
+
+    for exclusive count let i {
+        let signed idx ↤ i ⊥ 0
+        let u32 param_raw ← params[idx].raw
+        let AppliedArg arg ← args[idx]
+
+        match arg {
+            case ArgType let witness then vars[param_raw] ← resolve_infer_only_readonly(types, ctx, witness)
+            case ArgSize let witness then shape_vars[param_raw] ← resolve_index_infer_only_readonly(types, ctx, witness)
+            case ArgPolicy let policy then policy_vars[param_raw] ← resolve_policy_readonly(ctx, policy)
+        }
+    }
+
+    return SubstBindings { vars ← vars, shape_vars ← shape_vars, policy_vars ← policy_vars }
+}
+
+fn index_affine_equal(u32 ba, signed oa, table.IndexExpr b) → bool {
+    match b {
+        case Affine let bb, ob then return ba ≡ bb and oa ≡ ob
+        default then return false
+    }
+}
+
+fn index_expr_equal(table.IndexExpr a, table.IndexExpr b) → bool {
+    match a {
+        case Literal let va {
+            match b {
+                case Literal let vb then return va ≡ vb
+                default then return false
+            }
+        }
+        case IndexParam let sa {
+            match b {
+                case IndexParam let sb then return sa ≡ sb
+                default then return false
+            }
+        }
+        case Affine let ba, oa then return index_affine_equal(ba, oa, b)
+        case IndexTuple let ea {
+            match b {
+                case IndexTuple let eb then return u32_list_equal(ea, eb)
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn find_existing_index(table.TypeTable types, table.IndexExpr candidate) → ids.IndexId ∪ none {
+    for exclusive types.indices.length() let i {
+        let signed idx ↤ i ⊥ 0
+
+        if index_expr_equal(types.indices[idx], candidate) {
+            let u32 raw ↤ i ⊥ 0
+            return ids.index_id_new(types.unit, raw)
+        }
+    }
+
+    return null
+}
+
+fn fold_affine_literal(table.TypeTable types, ids.IndexId next_base, signed offset) → u64 ∪ none ⇥ ProjectionError {
+    let table.IndexExpr base_expr ← safe_table_get_index(types, next_base)
+
+    match base_expr {
+        case Literal let n {
+            let i128 sum ← (n ↦ i128) + (offset ↦ i128)
+
+            if sum ≺ 0 then return null
+
+            let u128 wide ← sum ↦ u128 ⊥ 0
+
+            if ¬ u128_fits_u64(wide) then return null
+
+            return narrow_u128_to_u64(wide)
+        }
+        default then return null
+    }
+}
+
+# --- Strictly read-only substitution (#5245) ---
+
+fn subst_index_ro(table.TypeTable types, ProjectionContext ctx, ids.IndexId id, SubstBindings b) → ids.IndexId ⇥ ProjectionError {
+    if b.shape_vars.length() ≡ 0 then return id
+
+    let ids.IndexId current ← resolve_index_infer_only_readonly(types, ctx, id)
+    let table.IndexExpr expr ← safe_table_get_index(types, current)
+
+    match expr {
+        case IndexParam let sym_raw then return b.shape_vars.get(sym_raw) ⁇ current
+        case IndexTuple let dims then return subst_index_tuple_ro(types, ctx, current, dims, b)
+        case Affine let base_raw, offset then return subst_index_affine_ro(types, ctx, current, base_raw, offset, b)
+        default then return current
+    }
+}
+
+fn subst_index_tuple_ro(table.TypeTable types, ProjectionContext ctx, ids.IndexId current, list<u32> dims, SubstBindings b) → ids.IndexId ⇥ ProjectionError {
+    mut list<u32> next_dims ← empty
+    mut bool changed ← false
+
+    for from dims let dim_raw {
+        let ids.IndexId next_dim ← subst_index_ro(types, ctx, ids.index_id_new(types.unit, dim_raw), b)
+
+        if next_dim.index ≢ dim_raw {
+            changed ← true
+        }
+
+        next_dims.append(next_dim.index)
+    }
+
+    if ¬ changed then return current
+
+    return find_existing_index(types, variant IndexTuple { elems ← next_dims }) ⁇ current
+}
+
+fn subst_index_affine_ro(table.TypeTable types, ProjectionContext ctx, ids.IndexId current, u32 base_raw, signed offset, SubstBindings b) → ids.IndexId ⇥ ProjectionError {
+    let ids.IndexId next_base ← subst_index_ro(types, ctx, ids.index_id_new(types.unit, base_raw), b)
+
+    if next_base.index ≡ base_raw then return current
+
+    if offset ≡ 0 then return next_base
+
+    let u64 ∪ none lit ← fold_affine_literal(types, next_base, offset)
+
+    if lit ⊭ none {
+        let ids.IndexId ∪ none folded ← find_existing_index(types, variant Literal { value ← lit })
+
+        if folded ⊭ none then return folded
+    }
+
+    return find_existing_index(types, variant Affine { base ← next_base.index, offset ← offset }) ⁇ current
+}
+
+fn subst_applied_args_ro(table.TypeTable types, ProjectionContext ctx, list<AppliedArg> args, SubstBindings b) → SubstArgsResult ⇥ ProjectionError {
+    mut list<AppliedArg> out ← empty
+    mut bool changed ← false
+
+    for from args let arg {
+        match arg {
+            case ArgType let ty {
+                let ids.TypeId next_ty ← subst_type_ro(types, ctx, ty, b)
+
+                if ¬ ids.type_id_equal(next_ty, ty) {
+                    changed ← true
+                }
+
+                out.append(variant ArgType { ty ← next_ty })
+            }
+            case ArgSize let sz {
+                let ids.IndexId next_sz ← subst_index_ro(types, ctx, sz, b)
+
+                if next_sz.index ≢ sz.index {
+                    changed ← true
+                }
+
+                out.append(variant ArgSize { size_idx ← next_sz })
+            }
+            case ArgPolicy let pid {
+                let u32 next_pid ← b.policy_vars.get(pid) ⁇ pid
+
+                if next_pid ≢ pid {
+                    changed ← true
+                }
+
+                out.append(variant ArgPolicy { policy_id ← next_pid })
+            }
+        }
+    }
+
+    return SubstArgsResult { args ← out, changed ← changed }
+}
+
+fn subst_ext_type_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId current, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    let ExtTypeForm ext ← get_ext_type(ctx, current)
+
+    match ext {
+        case ExtApplied let base, args {
+            let ids.TypeId next_base ← subst_type_ro(types, ctx, base, b)
+            let SubstArgsResult res ← subst_applied_args_ro(types, ctx, args, b)
+
+            if ids.type_id_equal(next_base, base) and ¬ res.changed then return current
+
+            return find_ext_type(ctx, variant ExtApplied { base ← next_base, args ← res.args }) ⁇ current
+        }
+        case ExtField let domain, element, layout {
+            let ids.TypeId next_elem ← subst_type_ro(types, ctx, element, b)
+
+            if ids.type_id_equal(next_elem, element) then return current
+
+            return find_ext_type(ctx, variant ExtField { domain ← domain, element ← next_elem, layout ← layout }) ⁇ current
+        }
+        case ExtRef let mutability, inner {
+            let ids.TypeId next_inner ← subst_type_ro(types, ctx, inner, b)
+
+            if ids.type_id_equal(next_inner, inner) then return current
+
+            return find_ext_type(ctx, variant ExtRef { mutability ← mutability, inner ← next_inner }) ⁇ current
+        }
+        default then return current
+    }
+}
+
+fn subst_type_list_ro(table.TypeTable types, ProjectionContext ctx, list<u32> members, SubstBindings b) → SubstIdsResult ⇥ ProjectionError {
+    mut list<u32> out ← empty
+    mut bool changed ← false
+
+    for from members let m_raw {
+        let ids.TypeId next_ty ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, m_raw), b)
+
+        if next_ty.index ≢ m_raw {
+            changed ← true
+        }
+
+        out.append(next_ty.index)
+    }
+
+    return SubstIdsResult { items ← out, changed ← changed }
+}
+
+fn subst_union_ro(table.TypeTable types, list<u32> members, ids.TypeId current) → ids.TypeId ⇥ ProjectionError {
+    let ids.TypeId never_ty ← table.table_primitive(types, Never)
+    mut list<u32> non_never ← empty
+
+    for from members let m_raw {
+        if ¬ safe_table_equals(types, ids.type_id_new(types.unit, m_raw), never_ty) {
+            non_never.append(m_raw)
+        }
+    }
+
+    if non_never.length() ≡ 0 and members.length() ≻ 0 then return ids.type_id_new(types.unit, members[0])
+
+    if non_never.length() ≡ 1 then return ids.type_id_new(types.unit, non_never[0])
+
+    let list<u32> kept ← when non_never.length() ≻ 0 then non_never else members
+    return table.table_find_interned(types, variant Union { members ← kept }) ⁇ current
+}
+
+fn subst_record_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId current, list<table.RecordFieldKey> fields, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    mut list<table.RecordFieldKey> next_fields ← empty
+    mut bool changed ← false
+
+    for from fields let f {
+        let ids.TypeId next_ty ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, f.type_index), b)
+
+        if next_ty.index ≢ f.type_index {
+            changed ← true
+        }
+
+        next_fields.append(table.RecordFieldKey { symbol_raw ← f.symbol_raw, type_index ← next_ty.index })
+    }
+
+    if ¬ changed then return current
+
+    return table.table_find_interned(types, variant Record { fields ← next_fields }) ⁇ current
+}
+
+fn subst_func_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId current, list<u32> params, u32 ret, bool has_err, u32 err, bool is_async, bool is_generator, bool is_pure, bool is_readonly, bool is_static, bool is_capturing, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    let SubstIdsResult res ← subst_type_list_ro(types, ctx, params, b)
+    let ids.TypeId next_ret ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, ret), b)
+    mut u32 next_err ← err
+    mut bool changed ← res.changed or next_ret.index ≢ ret
+
+    if has_err {
+        let ids.TypeId resolved_err ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, err), b)
+        next_err ← resolved_err.index
+        changed ← changed or next_err ≢ err
+    }
+
+    if ¬ changed then return current
+
+    return table.table_find_interned(types, variant Func { params ← res.items, ret ← next_ret.index, has_err ← has_err, err ← next_err, is_async ← is_async, is_generator ← is_generator, is_pure ← is_pure, is_readonly ← is_readonly, is_static ← is_static, is_capturing ← is_capturing }) ⁇ current
+}
+
+fn subst_simple_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId current, table.TypeForm form, SubstBindings b) → ids.TypeId ∪ none ⇥ ProjectionError {
+    match form {
+        case Param let sym_raw then return b.vars.get(sym_raw) ⁇ current
+        case Array let elem {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+
+            if next.index ≡ elem then return current
+
+            return table.table_find_interned(types, variant Array { elem ← next.index }) ⁇ current
+        }
+        case Set let elem {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+
+            if next.index ≡ elem then return current
+
+            return table.table_find_interned(types, variant Set { elem ← next.index }) ⁇ current
+        }
+        case Option let inner {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, inner), b)
+
+            if next.index ≡ inner then return current
+
+            if safe_table_equals(types, next, table.table_primitive(types, Never)) then return table.table_primitive(types, None)
+
+            return table.table_find_interned(types, variant Option { inner ← next.index }) ⁇ current
+        }
+        case Alias let def_raw, target {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, target), b)
+
+            if next.index ≡ target then return current
+
+            return table.table_find_interned(types, variant Alias { def_raw ← def_raw, target ← next.index }) ⁇ next
+        }
+        case Ref let mutability, inner {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, inner), b)
+
+            if next.index ≡ inner then return current
+
+            return table.table_find_interned(types, variant Ref { mutability ← mutability, inner ← next.index }) ⁇ current
+        }
+        default then return null
+    }
+}
+
+fn subst_more_unary_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId current, table.TypeForm form, SubstBindings b) → ids.TypeId ∪ none ⇥ ProjectionError {
+    match form {
+        case Queue let elem {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+
+            if next.index ≡ elem then return current
+
+            return table.table_find_interned(types, variant Queue { elem ← next.index }) ⁇ current
+        }
+        case Stack let elem {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+
+            if next.index ≡ elem then return current
+
+            return table.table_find_interned(types, variant Stack { elem ← next.index }) ⁇ current
+        }
+        case Promise let inner {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, inner), b)
+
+            if next.index ≡ inner then return current
+
+            return table.table_find_interned(types, variant Promise { inner ← next.index }) ⁇ current
+        }
+        case Cursor let elem {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+
+            if next.index ≡ elem then return current
+
+            return table.table_find_interned(types, variant Cursor { elem ← next.index }) ⁇ current
+        }
+        case Atomic let inner {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, inner), b)
+
+            if next.index ≡ inner then return current
+
+            return table.table_find_interned(types, variant Atomic { inner ← next.index }) ⁇ current
+        }
+        case Complex let component {
+            let ids.TypeId next ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, component), b)
+
+            if next.index ≡ component then return current
+
+            return table.table_find_interned(types, variant Complex { component ← next.index }) ⁇ current
+        }
+        default then return null
+    }
+}
+
+fn subst_binary_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId current, table.TypeForm form, SubstBindings b) → ids.TypeId ∪ none ⇥ ProjectionError {
+    match form {
+        case Map let k, v {
+            let ids.TypeId nk ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, k), b)
+            let ids.TypeId nv ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, v), b)
+
+            if nk.index ≡ k and nv.index ≡ v then return current
+
+            return table.table_find_interned(types, variant Map { key ← nk.index, val ← nv.index }) ⁇ current
+        }
+        case Ledger let k, v {
+            let ids.TypeId nk ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, k), b)
+            let ids.TypeId nv ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, v), b)
+
+            if nk.index ≡ k and nv.index ≡ v then return current
+
+            return table.table_find_interned(types, variant Ledger { key ← nk.index, val ← nv.index }) ⁇ current
+        }
+        case PromiseFailable let ok, err {
+            let ids.TypeId nok ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, ok), b)
+            let ids.TypeId nerr ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, err), b)
+
+            if nok.index ≡ ok and nerr.index ≡ err then return current
+
+            return table.table_find_interned(types, variant PromiseFailable { ok ← nok.index, err ← nerr.index }) ⁇ current
+        }
+        case AsyncCursor let elem, err {
+            let ids.TypeId ne ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+            let ids.TypeId nerr ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, err), b)
+
+            if ne.index ≡ elem and nerr.index ≡ err then return current
+
+            return table.table_find_interned(types, variant AsyncCursor { elem ← ne.index, err ← nerr.index }) ⁇ current
+        }
+        default then return null
+    }
+}
+
+fn subst_bounded_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId current, u32 elem, u32 cap_idx, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    let ids.TypeId ne ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+    let ids.IndexId nc ← subst_index_ro(types, ctx, ids.index_id_new(types.unit, cap_idx), b)
+
+    if ne.index ≡ elem and nc.index ≡ cap_idx then return current
+
+    return table.table_find_interned(types, variant BoundedArray { elem ← ne.index, cap_idx ← nc.index }) ⁇ current
+}
+
+fn subst_heap_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId current, u32 elem, bool has_cap, u32 cap_idx, table.HeapDirection direction, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    let ids.TypeId ne ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+    let u32 next_cap ← when has_cap then subst_index_ro(types, ctx, ids.index_id_new(types.unit, cap_idx), b).index else cap_idx
+
+    if ne.index ≡ elem and next_cap ≡ cap_idx then return current
+
+    return table.table_find_interned(types, variant Heap { elem ← ne.index, has_cap ← has_cap, cap_idx ← next_cap, direction ← direction }) ⁇ current
+}
+
+fn subst_shaped_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId current, table.TypeForm form, SubstBindings b) → ids.TypeId ∪ none ⇥ ProjectionError {
+    match form {
+        case BoundedArray let elem, cap_idx then return subst_bounded_ro(types, ctx, current, elem, cap_idx, b)
+        case RangedArray let elem, min, has_max, max {
+            let ids.TypeId ne ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+
+            if ne.index ≡ elem then return current
+
+            return table.table_find_interned(types, variant RangedArray { elem ← ne.index, min ← min, has_max ← has_max, max ← max }) ⁇ current
+        }
+        case Tensor let elem, shape_idx {
+            let ids.TypeId ne ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+            let ids.IndexId ns ← subst_index_ro(types, ctx, ids.index_id_new(types.unit, shape_idx), b)
+
+            if ne.index ≡ elem and ns.index ≡ shape_idx then return current
+
+            return table.table_find_interned(types, variant Tensor { elem ← ne.index, shape_idx ← ns.index }) ⁇ current
+        }
+        case Vector let elem, shape_idx {
+            let ids.TypeId ne ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+            let ids.IndexId ns ← subst_index_ro(types, ctx, ids.index_id_new(types.unit, shape_idx), b)
+
+            if ne.index ≡ elem and ns.index ≡ shape_idx then return current
+
+            return table.table_find_interned(types, variant Vector { elem ← ne.index, shape_idx ← ns.index }) ⁇ current
+        }
+        case Matrix let elem, shape_idx {
+            let ids.TypeId ne ← subst_type_ro(types, ctx, ids.type_id_new(types.unit, elem), b)
+            let ids.IndexId ns ← subst_index_ro(types, ctx, ids.index_id_new(types.unit, shape_idx), b)
+
+            if ne.index ≡ elem and ns.index ≡ shape_idx then return current
+
+            return table.table_find_interned(types, variant Matrix { elem ← ne.index, shape_idx ← ns.index }) ⁇ current
+        }
+        case Heap let elem, has_cap, cap_idx, direction then return subst_heap_ro(types, ctx, current, elem, has_cap, cap_idx, direction, b)
+        default then return null
+    }
+}
+
+fn subst_compound_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId current, table.TypeForm form, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    match form {
+        case Tuple let members {
+            let SubstIdsResult res ← subst_type_list_ro(types, ctx, members, b)
+
+            if ¬ res.changed then return current
+
+            return table.table_find_interned(types, variant Tuple { members ← res.items }) ⁇ current
+        }
+        case Intersection let members {
+            let SubstIdsResult res ← subst_type_list_ro(types, ctx, members, b)
+
+            if ¬ res.changed then return current
+
+            return table.table_find_interned(types, variant Intersection { members ← res.items }) ⁇ current
+        }
+        case Union let members {
+            let SubstIdsResult res ← subst_type_list_ro(types, ctx, members, b)
+
+            if ¬ res.changed then return current
+
+            return subst_union_ro(types, res.items, current)
+        }
+        case Record let fields then return subst_record_ro(types, ctx, current, fields, b)
+        case Func let params, ret, has_err, err, is_async, is_generator, is_pure, is_readonly, is_static, is_capturing then return subst_func_ro(types, ctx, current, params, ret, has_err, err, is_async, is_generator, is_pure, is_readonly, is_static, is_capturing, b)
+        default then return current
+    }
+}
+
+fn subst_type_ro(table.TypeTable types, ProjectionContext ctx, ids.TypeId ty, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    let ids.TypeId current ← resolve_infer_only_readonly(types, ctx, ty)
+
+    if is_ext_type(current) then return subst_ext_type_ro(types, ctx, current, b)
+
+    let table.TypeForm form ← safe_table_get(types, current)
+    let ids.TypeId ∪ none simple ← subst_simple_ro(types, ctx, current, form, b)
+
+    if simple ⊭ none then return simple
+
+    let ids.TypeId ∪ none more ← subst_more_unary_ro(types, ctx, current, form, b)
+
+    if more ⊭ none then return more
+
+    let ids.TypeId ∪ none binary ← subst_binary_ro(types, ctx, current, form, b)
+
+    if binary ⊭ none then return binary
+
+    let ids.TypeId ∪ none shaped ← subst_shaped_ro(types, ctx, current, form, b)
+
+    if shaped ⊭ none then return shaped
+
+    return subst_compound_ro(types, ctx, current, form, b)
+}
+
+fn applied_field_type_readonly(table.TypeTable types, ProjectionContext ctx, ids.DefId struct_def, list<AppliedArg> args, ids.TypeId field_ty) → ids.TypeId ⇥ ProjectionError {
+    if args.length() ≡ 0 then return field_ty
+
+    let list<ids.SymbolId> ∪ none params ← ctx.type_params_by_def.get(struct_def.raw)
+
+    if params ⊨ none then return field_ty
+
+    let SubstBindings bindings ← applied_bindings_readonly(types, ctx, params, args)
+
+    if bindings_is_empty(bindings) then return field_ty
+
+    return subst_type_ro(types, ctx, field_ty, bindings)
+}
+
+# --- Interning substitution for effective_projection_read_type (#5255) ---
+
+fn subst_index_intern(mut table.TypeTable types, ProjectionContext ctx, ids.IndexId id, SubstBindings b) → ids.IndexId ⇥ ProjectionError {
+    if b.shape_vars.length() ≡ 0 then return id
+
+    let ids.IndexId current ← resolve_index_infer_only_readonly(types, ctx, id)
+    let table.IndexExpr expr ← safe_table_get_index(types, current)
+
+    match expr {
+        case IndexParam let sym_raw then return b.shape_vars.get(sym_raw) ⁇ current
+        case IndexTuple let dims then return subst_index_tuple_intern(mut types, ctx, current, dims, b)
+        case Affine let base_raw, offset then return subst_index_affine_intern(mut types, ctx, current, base_raw, offset, b)
+        default then return current
+    }
+}
+
+fn subst_index_tuple_intern(mut table.TypeTable types, ProjectionContext ctx, ids.IndexId current, list<u32> dims, SubstBindings b) → ids.IndexId ⇥ ProjectionError {
+    let ids.UnitId unit ← types.unit
+    mut list<u32> next_dims ← empty
+    mut bool changed ← false
+
+    for from dims let dim_raw {
+        let ids.IndexId dim_id ← ids.index_id_new(unit, dim_raw)
+        let ids.IndexId next_dim ← subst_index_intern(mut types, ctx, dim_id, b)
+
+        if next_dim.index ≢ dim_raw {
+            changed ← true
+        }
+
+        next_dims.append(next_dim.index)
+    }
+
+    if ¬ changed then return current
+
+    let table.IndexExpr cand ← variant IndexTuple { elems ← next_dims }
+    return find_existing_index(types, cand) ⁇ table.table_intern_index(mut types, cand)
+}
+
+fn subst_index_affine_intern(mut table.TypeTable types, ProjectionContext ctx, ids.IndexId current, u32 base_raw, signed offset, SubstBindings b) → ids.IndexId ⇥ ProjectionError {
+    let ids.UnitId unit ← types.unit
+    let ids.IndexId base_id ← ids.index_id_new(unit, base_raw)
+    let ids.IndexId next_base ← subst_index_intern(mut types, ctx, base_id, b)
+
+    if next_base.index ≡ base_raw then return current
+
+    if offset ≡ 0 then return next_base
+
+    let u64 ∪ none lit ← fold_affine_literal(types, next_base, offset)
+
+    if lit ⊭ none {
+        let table.IndexExpr lit_expr ← variant Literal { value ← lit }
+        return find_existing_index(types, lit_expr) ⁇ table.table_intern_index(mut types, lit_expr)
+    }
+
+    let table.IndexExpr cand ← variant Affine { base ← next_base.index, offset ← offset }
+    return find_existing_index(types, cand) ⁇ table.table_intern_index(mut types, cand)
+}
+
+fn subst_applied_args_intern(mut table.TypeTable types, mut ProjectionContext ctx, list<AppliedArg> args, SubstBindings b) → SubstArgsResult ⇥ ProjectionError {
+    mut list<AppliedArg> out ← empty
+    mut bool changed ← false
+
+    for from args let arg {
+        match arg {
+            case ArgType let ty {
+                let ids.TypeId next_ty ← subst_type_intern(mut types, mut ctx, ty, b)
+
+                if ¬ ids.type_id_equal(next_ty, ty) {
+                    changed ← true
+                }
+
+                out.append(variant ArgType { ty ← next_ty })
+            }
+            case ArgSize let sz {
+                let ids.IndexId next_sz ← subst_index_intern(mut types, ctx, sz, b)
+
+                if next_sz.index ≢ sz.index {
+                    changed ← true
+                }
+
+                out.append(variant ArgSize { size_idx ← next_sz })
+            }
+            case ArgPolicy let pid {
+                let u32 next_pid ← b.policy_vars.get(pid) ⁇ pid
+
+                if next_pid ≢ pid {
+                    changed ← true
+                }
+
+                out.append(variant ArgPolicy { policy_id ← next_pid })
+            }
+        }
+    }
+
+    return SubstArgsResult { args ← out, changed ← changed }
+}
+
+fn subst_ext_type_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId current, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    let ExtTypeForm ext ← get_ext_type(ctx, current)
+
+    match ext {
+        case ExtApplied let base, args {
+            let ids.TypeId next_base ← subst_type_intern(mut types, mut ctx, base, b)
+            let SubstArgsResult res ← subst_applied_args_intern(mut types, mut ctx, args, b)
+
+            if ids.type_id_equal(next_base, base) and ¬ res.changed then return current
+
+            return intern_ext_type(mut ctx, variant ExtApplied { base ← next_base, args ← res.args })
+        }
+        case ExtField let domain, element, layout {
+            let ids.TypeId next_elem ← subst_type_intern(mut types, mut ctx, element, b)
+
+            if ids.type_id_equal(next_elem, element) then return current
+
+            return intern_ext_type(mut ctx, variant ExtField { domain ← domain, element ← next_elem, layout ← layout })
+        }
+        case ExtRef let mutability, inner {
+            let ids.TypeId next_inner ← subst_type_intern(mut types, mut ctx, inner, b)
+
+            if ids.type_id_equal(next_inner, inner) then return current
+
+            return intern_ext_type(mut ctx, variant ExtRef { mutability ← mutability, inner ← next_inner })
+        }
+        default then return current
+    }
+}
+
+fn subst_type_list_intern(mut table.TypeTable types, mut ProjectionContext ctx, list<u32> members, SubstBindings b) → SubstIdsResult ⇥ ProjectionError {
+    let ids.UnitId unit ← types.unit
+    mut list<u32> out ← empty
+    mut bool changed ← false
+
+    for from members let m_raw {
+        let ids.TypeId m_ty ← ids.type_id_new(unit, m_raw)
+        let ids.TypeId next_ty ← subst_type_intern(mut types, mut ctx, m_ty, b)
+
+        if next_ty.index ≢ m_raw {
+            changed ← true
+        }
+
+        out.append(next_ty.index)
+    }
+
+    return SubstIdsResult { items ← out, changed ← changed }
+}
+
+fn subst_union_intern(mut table.TypeTable types, list<u32> members) → ids.TypeId ⇥ ProjectionError {
+    let ids.UnitId unit ← types.unit
+    let ids.TypeId never_ty ← table.table_primitive(types, Never)
+    mut list<u32> non_never ← empty
+
+    for from members let m_raw {
+        if ¬ safe_table_equals(types, ids.type_id_new(unit, m_raw), never_ty) {
+            non_never.append(m_raw)
+        }
+    }
+
+    if non_never.length() ≡ 0 and members.length() ≻ 0 then return ids.type_id_new(unit, members[0])
+
+    if non_never.length() ≡ 1 then return ids.type_id_new(unit, non_never[0])
+
+    let list<u32> kept ← when non_never.length() ≻ 0 then non_never else members
+    return table.table_intern(mut types, variant Union { members ← kept })
+}
+
+fn subst_record_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId current, list<table.RecordFieldKey> fields, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    let ids.UnitId unit ← types.unit
+    mut list<table.RecordFieldKey> next_fields ← empty
+    mut bool changed ← false
+
+    for from fields let f {
+        let ids.TypeId f_ty ← ids.type_id_new(unit, f.type_index)
+        let ids.TypeId next_ty ← subst_type_intern(mut types, mut ctx, f_ty, b)
+
+        if next_ty.index ≢ f.type_index {
+            changed ← true
+        }
+
+        next_fields.append(table.RecordFieldKey { symbol_raw ← f.symbol_raw, type_index ← next_ty.index })
+    }
+
+    if ¬ changed then return current
+
+    return table.table_intern(mut types, variant Record { fields ← next_fields })
+}
+
+fn subst_func_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId current, list<u32> params, u32 ret, bool has_err, u32 err, bool is_async, bool is_generator, bool is_pure, bool is_readonly, bool is_static, bool is_capturing, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    let ids.UnitId unit ← types.unit
+    let SubstIdsResult res ← subst_type_list_intern(mut types, mut ctx, params, b)
+    let ids.TypeId ret_ty ← ids.type_id_new(unit, ret)
+    let ids.TypeId next_ret ← subst_type_intern(mut types, mut ctx, ret_ty, b)
+    mut u32 next_err ← err
+    mut bool changed ← res.changed or next_ret.index ≢ ret
+
+    if has_err {
+        let ids.TypeId err_ty ← ids.type_id_new(unit, err)
+        let ids.TypeId resolved_err ← subst_type_intern(mut types, mut ctx, err_ty, b)
+        next_err ← resolved_err.index
+        changed ← changed or next_err ≢ err
+    }
+
+    if ¬ changed then return current
+
+    return table.table_intern(mut types, variant Func { params ← res.items, ret ← next_ret.index, has_err ← has_err, err ← next_err, is_async ← is_async, is_generator ← is_generator, is_pure ← is_pure, is_readonly ← is_readonly, is_static ← is_static, is_capturing ← is_capturing })
+}
+
+fn subst_simple_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId current, table.TypeForm form, SubstBindings b) → ids.TypeId ∪ none ⇥ ProjectionError {
+    let unsigned unit_val ← types.unit.value
+
+    match form {
+        case Param let sym_raw then return b.vars.get(sym_raw) ⁇ current
+        case Array let elem {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+
+            if next.index ≡ elem then return current
+
+            return table.table_intern(mut types, variant Array { elem ← next.index })
+        }
+        case Set let elem {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+
+            if next.index ≡ elem then return current
+
+            return table.table_intern(mut types, variant Set { elem ← next.index })
+        }
+        case Option let inner {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), inner), b)
+
+            if next.index ≡ inner then return current
+
+            if safe_table_equals(types, next, table.table_primitive(types, Never)) then return table.table_primitive(types, None)
+
+            return table.table_intern(mut types, variant Option { inner ← next.index })
+        }
+        case Alias let def_raw, target {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), target), b)
+
+            if next.index ≡ target then return current
+
+            return table.table_intern(mut types, variant Alias { def_raw ← def_raw, target ← next.index })
+        }
+        case Ref let mutability, inner {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), inner), b)
+
+            if next.index ≡ inner then return current
+
+            return table.table_intern(mut types, variant Ref { mutability ← mutability, inner ← next.index })
+        }
+        default then return null
+    }
+}
+
+fn subst_more_unary_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId current, table.TypeForm form, SubstBindings b) → ids.TypeId ∪ none ⇥ ProjectionError {
+    let unsigned unit_val ← types.unit.value
+
+    match form {
+        case Queue let elem {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+
+            if next.index ≡ elem then return current
+
+            return table.table_intern(mut types, variant Queue { elem ← next.index })
+        }
+        case Stack let elem {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+
+            if next.index ≡ elem then return current
+
+            return table.table_intern(mut types, variant Stack { elem ← next.index })
+        }
+        case Promise let inner {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), inner), b)
+
+            if next.index ≡ inner then return current
+
+            return table.table_intern(mut types, variant Promise { inner ← next.index })
+        }
+        case Cursor let elem {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+
+            if next.index ≡ elem then return current
+
+            return table.table_intern(mut types, variant Cursor { elem ← next.index })
+        }
+        case Atomic let inner {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), inner), b)
+
+            if next.index ≡ inner then return current
+
+            return table.table_intern(mut types, variant Atomic { inner ← next.index })
+        }
+        case Complex let component {
+            let ids.TypeId next ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), component), b)
+
+            if next.index ≡ component then return current
+
+            return table.table_intern(mut types, variant Complex { component ← next.index })
+        }
+        default then return null
+    }
+}
+
+fn subst_binary_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId current, table.TypeForm form, SubstBindings b) → ids.TypeId ∪ none ⇥ ProjectionError {
+    let unsigned unit_val ← types.unit.value
+
+    match form {
+        case Map let k, v {
+            let ids.TypeId nk ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), k), b)
+            let ids.TypeId nv ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), v), b)
+
+            if nk.index ≡ k and nv.index ≡ v then return current
+
+            return table.table_intern(mut types, variant Map { key ← nk.index, val ← nv.index })
+        }
+        case Ledger let k, v {
+            let ids.TypeId nk ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), k), b)
+            let ids.TypeId nv ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), v), b)
+
+            if nk.index ≡ k and nv.index ≡ v then return current
+
+            return table.table_intern(mut types, variant Ledger { key ← nk.index, val ← nv.index })
+        }
+        case PromiseFailable let ok, err {
+            let ids.TypeId nok ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), ok), b)
+            let ids.TypeId nerr ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), err), b)
+
+            if nok.index ≡ ok and nerr.index ≡ err then return current
+
+            return table.table_intern(mut types, variant PromiseFailable { ok ← nok.index, err ← nerr.index })
+        }
+        case AsyncCursor let elem, err {
+            let ids.TypeId ne ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+            let ids.TypeId nerr ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), err), b)
+
+            if ne.index ≡ elem and nerr.index ≡ err then return current
+
+            return table.table_intern(mut types, variant AsyncCursor { elem ← ne.index, err ← nerr.index })
+        }
+        default then return null
+    }
+}
+
+fn subst_heap_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId current, u32 elem, bool has_cap, u32 cap_idx, table.HeapDirection direction, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    let unsigned unit_val ← types.unit.value
+    let ids.TypeId ne ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+    mut u32 next_cap ← cap_idx
+
+    if has_cap {
+        let ids.IndexId nc ← subst_index_intern(mut types, ctx, ids.index_id_new(ids.unit_id_new(unit_val), cap_idx), b)
+        next_cap ← nc.index
+    }
+
+    if ne.index ≡ elem and next_cap ≡ cap_idx then return current
+
+    return table.table_intern(mut types, variant Heap { elem ← ne.index, has_cap ← has_cap, cap_idx ← next_cap, direction ← direction })
+}
+
+fn subst_shaped_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId current, table.TypeForm form, SubstBindings b) → ids.TypeId ∪ none ⇥ ProjectionError {
+    let unsigned unit_val ← types.unit.value
+
+    match form {
+        case BoundedArray let elem, cap_idx {
+            let ids.TypeId ne ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+            let ids.IndexId nc ← subst_index_intern(mut types, ctx, ids.index_id_new(ids.unit_id_new(unit_val), cap_idx), b)
+
+            if ne.index ≡ elem and nc.index ≡ cap_idx then return current
+
+            return table.table_intern(mut types, variant BoundedArray { elem ← ne.index, cap_idx ← nc.index })
+        }
+        case RangedArray let elem, min, has_max, max {
+            let ids.TypeId ne ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+
+            if ne.index ≡ elem then return current
+
+            return table.table_intern(mut types, variant RangedArray { elem ← ne.index, min ← min, has_max ← has_max, max ← max })
+        }
+        case Tensor let elem, shape_idx {
+            let ids.TypeId ne ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+            let ids.IndexId ns ← subst_index_intern(mut types, ctx, ids.index_id_new(ids.unit_id_new(unit_val), shape_idx), b)
+
+            if ne.index ≡ elem and ns.index ≡ shape_idx then return current
+
+            return table.table_intern(mut types, variant Tensor { elem ← ne.index, shape_idx ← ns.index })
+        }
+        case Vector let elem, shape_idx {
+            let ids.TypeId ne ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+            let ids.IndexId ns ← subst_index_intern(mut types, ctx, ids.index_id_new(ids.unit_id_new(unit_val), shape_idx), b)
+
+            if ne.index ≡ elem and ns.index ≡ shape_idx then return current
+
+            return table.table_intern(mut types, variant Vector { elem ← ne.index, shape_idx ← ns.index })
+        }
+        case Matrix let elem, shape_idx {
+            let ids.TypeId ne ← subst_type_intern(mut types, mut ctx, ids.type_id_new(ids.unit_id_new(unit_val), elem), b)
+            let ids.IndexId ns ← subst_index_intern(mut types, ctx, ids.index_id_new(ids.unit_id_new(unit_val), shape_idx), b)
+
+            if ne.index ≡ elem and ns.index ≡ shape_idx then return current
+
+            return table.table_intern(mut types, variant Matrix { elem ← ne.index, shape_idx ← ns.index })
+        }
+        case Heap let elem, has_cap, cap_idx, direction then return subst_heap_intern(mut types, mut ctx, current, elem, has_cap, cap_idx, direction, b)
+        default then return null
+    }
+}
+
+fn subst_compound_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId current, table.TypeForm form, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    match form {
+        case Tuple let members {
+            let SubstIdsResult res ← subst_type_list_intern(mut types, mut ctx, members, b)
+
+            if ¬ res.changed then return current
+
+            return table.table_intern(mut types, variant Tuple { members ← res.items })
+        }
+        case Intersection let members {
+            let SubstIdsResult res ← subst_type_list_intern(mut types, mut ctx, members, b)
+
+            if ¬ res.changed then return current
+
+            return table.table_intern(mut types, variant Intersection { members ← res.items })
+        }
+        case Union let members {
+            let SubstIdsResult res ← subst_type_list_intern(mut types, mut ctx, members, b)
+
+            if ¬ res.changed then return current
+
+            return subst_union_intern(mut types, res.items)
+        }
+        case Record let fields then return subst_record_intern(mut types, mut ctx, current, fields, b)
+        case Func let params, ret, has_err, err, is_async, is_generator, is_pure, is_readonly, is_static, is_capturing then return subst_func_intern(mut types, mut ctx, current, params, ret, has_err, err, is_async, is_generator, is_pure, is_readonly, is_static, is_capturing, b)
+        default then return current
+    }
+}
+
+fn subst_type_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId ty, SubstBindings b) → ids.TypeId ⇥ ProjectionError {
+    let ids.TypeId current ← resolve_infer_only_readonly(types, ctx, ty)
+
+    if is_ext_type(current) then return subst_ext_type_intern(mut types, mut ctx, current, b)
+
+    let table.TypeForm form ← safe_table_get(types, current)
+    let ids.TypeId ∪ none simple ← subst_simple_intern(mut types, mut ctx, current, form, b)
+
+    if simple ⊭ none then return simple
+
+    let ids.TypeId ∪ none more ← subst_more_unary_intern(mut types, mut ctx, current, form, b)
+
+    if more ⊭ none then return more
+
+    let ids.TypeId ∪ none binary ← subst_binary_intern(mut types, mut ctx, current, form, b)
+
+    if binary ⊭ none then return binary
+
+    let ids.TypeId ∪ none shaped ← subst_shaped_intern(mut types, mut ctx, current, form, b)
+
+    if shaped ⊭ none then return shaped
+
+    return subst_compound_intern(mut types, mut ctx, current, form, b)
+}
+
+fn applied_field_type_intern(mut table.TypeTable types, mut ProjectionContext ctx, ids.DefId struct_def, list<AppliedArg> args, ids.TypeId field_ty) → ids.TypeId ⇥ ProjectionError {
+    if args.length() ≡ 0 then return field_ty
+
+    let list<ids.SymbolId> ∪ none params ← ctx.type_params_by_def.get(struct_def.raw)
+
+    if params ⊨ none then return field_ty
+
+    let SubstBindings bindings ← applied_bindings_readonly(types, ctx, params, args)
+
+    if bindings_is_empty(bindings) then return field_ty
+
+    return subst_type_intern(mut types, mut ctx, field_ty, bindings)
+}
+
+# --- Space and member lookup helpers ---
+
+fn projection_source_for_space(SpaceRefId ∪ none space_ref, ids.DefId owner_def_id, ids.TypeId ∪ none field_elem, FieldLayout ∪ none field_layout) → ProjectionSource {
+    if space_ref ⊭ none and field_elem ⊭ none and field_layout ⊭ none {
+        return variant FieldSource { domain ← space_ref, owner_def_id ← owner_def_id, element_ty ← field_elem, layout ← field_layout }
+    }
+
+    return variant SpaceSource { space ← space_ref, owner_def_id ← owner_def_id }
+}
+
+fn resolve_axis_from_domain(SpaceDomainSpec spec, SpaceRefId ∪ none space_ref, ids.SymbolId name, ids.TypeId ∪ none field_elem, FieldLayout ∪ none field_layout) → ProjectionLookup {
+    mut list<ResolvedProjection> matches ← empty
+
+    for from spec.axes let axis {
+        if ids.symbol_id_equal(axis.name, name) {
+            let ProjectionSource src ← projection_source_for_space(space_ref, spec.space_def_id, field_elem, field_layout)
+            let ProjectionDecl decl ← variant SpaceAxisDecl { def_id ← axis.def_id, origin ← axis.origin, order ← axis.order }
+            let AxisDomainMapping mapping ← AxisDomainMapping { axis_order ← axis.order, domain ← axis.domain, extent ← axis.extent, owner_predicate ← spec.predicate, field_layout ← field_layout }
+            matches.append(ResolvedProjection { name ← name, source ← src, decl ← decl, value_ty ← axis.ty, domain_mapping ← mapping })
+        }
+    }
+
+    if matches.length() ≡ 0 then return variant Absent
+
+    if matches.length() ≡ 1 then return variant Resolved { proj ← matches[0] }
+
+    return variant Ambiguous { candidates ← matches }
+}
+
+fn resolve_dependent_axis(DependentSpaceSpec dep, SpaceRefId ∪ none space_ref, ids.SymbolId name, ids.TypeId ∪ none field_elem, FieldLayout ∪ none field_layout) → ProjectionLookup {
+    mut list<ResolvedProjection> matches ← empty
+
+    for from dep.axes let axis {
+        if ids.symbol_id_equal(axis.name, name) {
+            let ProjectionSource src ← projection_source_for_space(space_ref, dep.space_def_id, field_elem, field_layout)
+            let ProjectionDecl decl ← variant SpaceAxisDecl { def_id ← axis.def_id, origin ← null, order ← axis.order }
+            matches.append(ResolvedProjection { name ← name, source ← src, decl ← decl, value_ty ← axis.ty, domain_mapping ← null })
+        }
+    }
+
+    if matches.length() ≡ 0 then return variant Absent
+
+    if matches.length() ≡ 1 then return variant Resolved { proj ← matches[0] }
+
+    return variant Ambiguous { candidates ← matches }
+}
+
+fn resolve_space_domain_for_def(ProjectionContext ctx, ids.DefId def_id) → SpaceDomainSpec ∪ none {
+    let SpaceDomainSpec ∪ none direct ← ctx.space_domains.get(def_id.raw)
+
+    if direct ⊭ none then return direct
+
+    let ids.DefId ∪ none aliased ← ctx.space_aliases.get(def_id.raw)
+
+    if aliased ⊨ none or ids.def_id_equal(aliased, def_id) then return null
+
+    return ctx.space_domains.get(aliased.raw)
+}
+
+fn lookup_dependent_space_def(ProjectionContext ctx, ids.DefId def_id, SpaceRefId ∪ none outer_ref, ids.SymbolId name, ids.TypeId ∪ none field_elem, FieldLayout ∪ none field_layout) → ProjectionLookup {
+    let ids.DefId ∪ none aliased ← ctx.space_aliases.get(def_id.raw)
+    let ids.DefId base_def ← aliased ⁇ def_id
+    let DependentSpaceSpec ∪ none dep ← ctx.dependent_spaces.get(base_def.raw)
+
+    if dep ⊭ none then return resolve_dependent_axis(dep, outer_ref, name, field_elem, field_layout)
+
+    let SpaceFamilySpec ∪ none fam ← ctx.space_families.get(base_def.raw)
+
+    if fam ⊨ none then return variant Absent
+
+    if fam.dependent_domain ⊭ none then return resolve_dependent_axis(fam.dependent_domain, outer_ref, name, field_elem, field_layout)
+
+    if fam.constant_domain ⊭ none then return resolve_axis_from_domain(fam.constant_domain, outer_ref, name, field_elem, field_layout)
+
+    return variant Absent
+}
+
+fn lookup_space_def_projection(ProjectionContext ctx, ids.DefId def_id, ids.SymbolId name) → ProjectionLookup {
+    let string key ← space_ref_key(variant NamedSpace { def_id ← def_id })
+    let u32 ∪ none existing_idx ← ctx.space_ref_map.get(key)
+    let SpaceRefId ∪ none sref ← when existing_idx ⊭ none then SpaceRefId { unit ← ctx.unit, index ← existing_idx } else null
+    let SpaceDomainSpec ∪ none spec ← resolve_space_domain_for_def(ctx, def_id)
+
+    if spec ⊭ none then return resolve_axis_from_domain(spec, sref, name, null, null)
+
+    return lookup_dependent_space_def(ctx, def_id, sref, name, null, null)
+}
+
+fn lookup_dependent_space_ref(ProjectionContext ctx, SpaceRefId space_ref, SpaceRefId outer_ref, ids.SymbolId name, ids.TypeId ∪ none field_elem, FieldLayout ∪ none field_layout) → ProjectionLookup ⇥ ProjectionError {
+    let SpaceRefNode node ← projection_get_space_ref(ctx, space_ref)
+
+    match node {
+        case NamedSpace let def_id then return lookup_dependent_space_def(ctx, def_id, outer_ref, name, field_elem, field_layout)
+        case ApplySpace let base then return lookup_dependent_space_ref(ctx, base, outer_ref, name, field_elem, field_layout)
+        case SpecializeSpace let base, ? then return lookup_dependent_space_ref(ctx, base, outer_ref, name, field_elem, field_layout)
+        case RefineSpace let base, ? then return lookup_dependent_space_ref(ctx, base, outer_ref, name, field_elem, field_layout)
+        default then return variant Absent
+    }
+}
+
+fn append_lookup_candidates(mut list<ResolvedProjection> dst, ProjectionLookup found) → void {
+    match found {
+        case Resolved let proj then dst.append(proj)
+        case Ambiguous let candidates then dst.extend(candidates)
+        case Absent {}
+    }
+}
+
+fn finalize_candidates(list<ResolvedProjection> candidates) → ProjectionLookup {
+    if candidates.length() ≡ 0 then return variant Absent
+
+    if candidates.length() ≡ 1 then return variant Resolved { proj ← candidates[0] }
+
+    return variant Ambiguous { candidates ← candidates }
+}
+
+fn lookup_space_ref_projection(ProjectionContext ctx, SpaceRefId space_ref, ids.SymbolId name, ids.TypeId ∪ none field_elem, FieldLayout ∪ none field_layout) → ProjectionLookup ⇥ ProjectionError {
+    let SpaceRefNode node ← projection_get_space_ref(ctx, space_ref)
+
+    match node {
+        case NamedSpace let def_id {
+            let SpaceDomainSpec ∪ none spec ← resolve_space_domain_for_def(ctx, def_id)
+
+            if spec ⊭ none then return resolve_axis_from_domain(spec, space_ref, name, field_elem, field_layout)
+        }
+        case BinarySpace let left, op, right {
+            match op {
+                case OpProduct {
+                    mut list<ResolvedProjection> candidates ← empty
+                    append_lookup_candidates(mut candidates, lookup_space_ref_projection(ctx, left, name, field_elem, field_layout))
+                    append_lookup_candidates(mut candidates, lookup_space_ref_projection(ctx, right, name, field_elem, field_layout))
+                    return finalize_candidates(candidates)
+                }
+                default {}
+            }
+        }
+        case RefineSpace let base, ? {
+            let ProjectionLookup inner ← lookup_space_ref_projection(ctx, base, name, field_elem, field_layout)
+
+            match inner {
+                case Absent {}
+                default then return inner
+            }
+        }
+        case SpecializeSpace let base, ? {
+            let ProjectionLookup inner ← lookup_space_ref_projection(ctx, base, name, field_elem, field_layout)
+
+            match inner {
+                case Absent {}
+                default then return inner
+            }
+        }
+        default {}
+    }
+
+    return lookup_dependent_space_ref(ctx, space_ref, space_ref, name, field_elem, field_layout)
+}
+
+fn lookup_struct_projection(table.TypeTable types, ProjectionContext ctx, ids.DefId struct_def, list<AppliedArg> args, ids.SymbolId name) → ProjectionLookup ⇥ ProjectionError {
+    let StructInfo ∪ none info ← ctx.structs.get(struct_def.raw)
+
+    if info ⊨ none then return variant Absent
+
+    let StructFieldInfo ∪ none field ← info.fields.get(name.raw)
+
+    if field ⊨ none then return variant Absent
+
+    if is_const_modifier(field.modifier) then return variant Absent
+
+    if ¬ member_reachable(ctx, struct_def, field.visibility) then return variant Absent
+
+    let ids.TypeId value_ty ← applied_field_type_readonly(types, ctx, struct_def, args, field.ty)
+    let ProjectionSource src ← variant StructSource { owner_def_id ← struct_def }
+    let ProjectionDecl decl ← variant StructMemberDecl { owner_def_id ← struct_def, name ← name, optional ← field.optional }
+    return variant Resolved { proj ← ResolvedProjection { name ← name, source ← src, decl ← decl, value_ty ← value_ty, domain_mapping ← null } }
+}
+
+fn has_duplicate_candidate(list<ResolvedProjection> distinct, ResolvedProjection cand) → bool {
+    for from distinct let prev {
+        if decl_same_declaration(prev.decl, cand.decl) and ids.type_id_equal(prev.value_ty, cand.value_ty) {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn lookup_union_projection(table.TypeTable types, ProjectionContext ctx, list<u32> members, ids.SymbolId name) → ProjectionLookup ⇥ ProjectionError {
+    if members.length() ≡ 0 then return variant Absent
+
+    mut list<ResolvedProjection> all_cands ← empty
+    mut bool saw_ambiguous ← false
+
+    for from members let m_raw {
+        let ProjectionLookup found ← lookup_named_projection(types, ctx, ids.type_id_new(types.unit, m_raw), name)
+
+        match found {
+            case Absent then return variant Absent
+            case Resolved let proj then all_cands.append(proj)
+            case Ambiguous let candidates {
+                saw_ambiguous ← true
+                all_cands.extend(candidates)
+            }
+        }
+    }
+
+    if saw_ambiguous then return variant Ambiguous { candidates ← all_cands }
+
+    mut list<ResolvedProjection> distinct ← empty
+
+    for from all_cands let cand {
+        if ¬ has_duplicate_candidate(distinct, cand) {
+            distinct.append(cand)
+        }
+    }
+
+    return finalize_candidates(distinct)
+}
+
+fn lookup_record_projection(list<table.RecordFieldKey> fields, ids.UnitId unit, ids.SymbolId name) → ProjectionLookup {
+    for from fields let f {
+        if f.symbol_raw ≡ name.raw {
+            let ProjectionSource src ← variant RecordSource
+            let ProjectionDecl decl ← variant RecordMemberDecl { name ← name }
+            let ids.TypeId val_ty ← ids.type_id_new(unit, f.type_index)
+            return variant Resolved { proj ← ResolvedProjection { name ← name, source ← src, decl ← decl, value_ty ← val_ty, domain_mapping ← null } }
+        }
+    }
+
+    return variant Absent
+}
+
+fn lookup_ext_projection(table.TypeTable types, ProjectionContext ctx, ids.TypeId payload, ids.SymbolId name) → ProjectionLookup ⇥ ProjectionError {
+    let ExtTypeForm ext ← get_ext_type(ctx, payload)
+
+    match ext {
+        case ExtPoint let space then return lookup_space_ref_projection(ctx, space, name, null, null)
+        case ExtField let domain, element, layout then return lookup_space_ref_projection(ctx, domain, name, element, layout)
+        case ExtApplied let base, args {
+            let ids.TypeId peeled_base ← peel_source_type_readonly(types, ctx, base)
+
+            if is_ext_type(peeled_base) then return variant Absent
+
+            let table.TypeForm base_form ← safe_table_get(types, peeled_base)
+
+            match base_form {
+                case Struct let def_raw then return lookup_struct_projection(types, ctx, ids.def_id_new(types.unit, def_raw), args, name)
+                default then return variant Absent
+            }
+        }
+        default then return variant Absent
+    }
+}
+
+# --- Public projection lookup & effective read typing API ---
+
+# Side-effect-free named projection lookup over checked source types (#4945, #5245, #5286).
+@ public
+fn lookup_named_projection(table.TypeTable types, ProjectionContext ctx, ids.TypeId source_ty, ids.SymbolId name) → ProjectionLookup ⇥ ProjectionError {
+    check_unit(types.unit, ctx.unit)
+    check_unit(types.unit, source_ty.unit)
+    check_unit(types.unit, name.unit)
+    let ids.TypeId payload ← peel_source_type_readonly(types, ctx, source_ty)
+
+    if is_ext_type(payload) then return lookup_ext_projection(types, ctx, payload, name)
+
+    let table.TypeForm form ← safe_table_get(types, payload)
+
+    match form {
+        case Space let def_raw then return lookup_space_def_projection(ctx, ids.def_id_new(types.unit, def_raw), name)
+        case Record let fields then return lookup_record_projection(fields, types.unit, name)
+        case Struct let def_raw {
+            let list<AppliedArg> empty_args ← empty
+            return lookup_struct_projection(types, ctx, ids.def_id_new(types.unit, def_raw), empty_args, name)
+        }
+        case Union let members then return lookup_union_projection(types, ctx, members, name)
+        default then return variant Absent
+    }
+}
+
+fn match_struct_receiver(table.TypeTable types, ProjectionContext ctx, ids.TypeId member_peeled, ids.DefId owner_def_id) → bool ⇥ ProjectionError {
+    if is_ext_type(member_peeled) {
+        let ExtTypeForm ext ← get_ext_type(ctx, member_peeled)
+
+        match ext {
+            case ExtApplied let base, ? {
+                let ids.TypeId base_peeled ← peel_source_type_readonly(types, ctx, base)
+
+                if is_ext_type(base_peeled) then return false
+
+                let table.TypeForm bf ← safe_table_get(types, base_peeled)
+
+                match bf {
+                    case Struct let def_raw then return def_raw ≡ owner_def_id.raw
+                    default then return false
+                }
+            }
+            default then return false
+        }
+    }
+
+    let table.TypeForm form ← safe_table_get(types, member_peeled)
+
+    match form {
+        case Struct let def_raw then return def_raw ≡ owner_def_id.raw
+        default then return false
+    }
+}
+
+fn projection_struct_receiver(table.TypeTable types, ProjectionContext ctx, ids.TypeId source_ty, ids.DefId owner_def_id) → ids.TypeId ⇥ ProjectionError {
+    let ids.TypeId peeled ← peel_source_type_readonly(types, ctx, source_ty)
+
+    if is_ext_type(peeled) then return peeled
+
+    let table.TypeForm form ← safe_table_get(types, peeled)
+
+    match form {
+        case Union let members {
+            for from members let m_raw {
+                let ids.TypeId member_peeled ← peel_source_type_readonly(types, ctx, ids.type_id_new(types.unit, m_raw))
+
+                if match_struct_receiver(types, ctx, member_peeled, owner_def_id) then return member_peeled
+            }
+        }
+        default {}
+    }
+
+    return peeled
+}
+
+fn receiver_applied_args(ProjectionContext ctx, ids.TypeId owner_ty) → list<AppliedArg> ⇥ ProjectionError {
+    if ¬ is_ext_type(owner_ty) then return empty
+
+    let ExtTypeForm ext ← get_ext_type(ctx, owner_ty)
+
+    match ext {
+        case ExtApplied let ?, args then return args
+        default then return empty
+    }
+}
+
+# Resolve effective read type for a resolved projection (#5255, #5286):
+# - Instantiates StructMember with interning so compound substituted types materialize.
+# - Wraps optional fields in Option<T> at most once (guarded by nullable_inner).
+# - Preserves AccessMarker::Ref on non-scalar projected values when source_ty is a ref view.
+@ public
+fn effective_projection_read_type(mut table.TypeTable types, mut ProjectionContext ctx, ids.TypeId source_ty, ResolvedProjection proj) → ids.TypeId ⇥ ProjectionError {
+    check_unit(types.unit, ctx.unit)
+    check_unit(types.unit, source_ty.unit)
+    mut ids.TypeId field_ty ← proj.value_ty
+
+    match proj.decl {
+        case StructMemberDecl let owner_def_id, name, optional {
+            mut ids.TypeId raw_ty ← proj.value_ty
+            let StructInfo ∪ none info ← ctx.structs.get(owner_def_id.raw)
+
+            if info ⊭ none {
+                let StructFieldInfo ∪ none finfo ← info.fields.get(name.raw)
+
+                if finfo ⊭ none {
+                    raw_ty ← finfo.ty
+                }
+            }
+
+            let ids.TypeId owner_ty ← projection_struct_receiver(types, ctx, source_ty, owner_def_id)
+            let list<AppliedArg> args ← receiver_applied_args(ctx, owner_ty)
+            let ids.TypeId substituted ← applied_field_type_intern(mut types, mut ctx, owner_def_id, args, raw_ty)
+            let ids.TypeId ∪ none existing_null ← nullable_inner(types, substituted)
+
+            if optional and existing_null ⊨ none {
+                field_ty ← table.table_intern(mut types, variant Option { inner ← substituted.index })
+            }
+            else {
+                field_ty ← substituted
+            }
+        }
+        default {}
+    }
+
+    let bool src_ref ← is_ref_view(types, ctx, source_ty)
+
+    if ¬ src_ref then return field_ty
+
+    let bool scalar ← is_scalar_for_access_marker(types, ctx, field_ty)
+
+    if scalar then return field_ty
+
+    let bool already_ref ← is_ref_view(types, ctx, field_ty)
+
+    if already_ref then return field_ty
+
+    return projection_intern_access_marker(mut types, mut ctx, MarkerRef, field_ty)
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-diagnostics:span" let span_mod
+
+fn expect_resolved(ProjectionLookup lookup) → ResolvedProjection ⇥ string {
+    match lookup {
+        case Resolved let proj then return proj
+        default then throw "expected Resolved projection"
+    }
+}
+
+fn expect_absent(ProjectionLookup lookup) → void {
+    match lookup {
+        case Absent then return
+        default then assert false
+    }
+}
+
+fn expect_ambiguous_count(ProjectionLookup lookup, unsigned expected) → list<ResolvedProjection> ⇥ string {
+    match lookup {
+        case Ambiguous let candidates {
+            assert candidates.length() ≡ expected
+            return candidates
+        }
+        default then throw "expected Ambiguous projection"
+    }
+}
+
+fn make_int_values_domain(mut table.TypeTable types, ids.DefId space_id, ids.DefId axis_id, SpaceMemberOrigin ∪ none origin, ids.SymbolId name, ids.TypeId ty, list<i128> values, SpacePredicateExpr predicate) → SpaceDomainSpec {
+    let u64 len_u64 ← values.length() ↦ u64 ⊥ 0
+    let ids.IndexId extent ← table.table_intern_index(mut types, variant Literal { value ← len_u64 })
+    mut list<SpaceAxisValue> axis_vals ← empty
+
+    for from values let v {
+        axis_vals.append(variant AxisInt { value ← v })
+    }
+
+    let SpaceAxisSpec axis ← SpaceAxisSpec { def_id ← axis_id, origin ← origin, name ← name, order ← 0, ty ← ty, domain ← variant DomainValues { values ← axis_vals }, extent ← extent, requires_runtime_uniqueness_check ← false }
+    return SpaceDomainSpec { space_def_id ← space_id, axes ← [axis], predicate ← predicate }
+}
+
+fn make_int_range_domain(mut table.TypeTable types, ids.DefId space_id, ids.DefId axis_id, ids.SymbolId name, ids.TypeId ty, i128 start, i128 end, bool inclusive) → SpaceDomainSpec {
+    let u64 count ← compute_int_range_count(start, end, inclusive, 1) ⊥ 0
+    let ids.IndexId extent ← table.table_intern_index(mut types, variant Literal { value ← count })
+    let SpaceAxisSpec axis ← SpaceAxisSpec { def_id ← axis_id, origin ← null, name ← name, order ← 0, ty ← ty, domain ← variant DomainIntRange { start ← start, end ← end, inclusive ← inclusive, step ← 1 }, extent ← extent, requires_runtime_uniqueness_check ← false }
+    return SpaceDomainSpec { space_def_id ← space_id, axes ← [axis], predicate ← variant PredBool { value ← true } }
+}
+
+describe "Labeled space axes and domain mapping" {
+    test "ruled example year keeps name, semantic value, position, and element distinct" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F32 })
+        let ids.SymbolId year ← ids.symbol_id_new(u, 1)
+        let ids.DefId space_id ← ids.def_id_new(u, 4097)
+        let ids.DefId axis_id ← ids.def_id_new(u, 4098)
+        let SpaceDomainSpec spec ← make_int_values_domain(mut types, space_id, axis_id, null, year, i32_ty, [2010 ∷ i128, 2012 ∷ i128], variant PredBool { value ← true })
+        do {
+            projection_register_space_domain(mut ctx, space_id, spec)
+            let SpaceRefId sref ← projection_intern_space_ref(mut ctx, variant NamedSpace { def_id ← space_id })
+            let ids.TypeId field_compact ← projection_intern_field(mut ctx, sref, f32_ty, LayoutCompact)
+            let ids.TypeId point_ty ← projection_intern_point(mut ctx, sref)
+            let unsigned types_before ← table.table_type_count(types)
+            let unsigned ext_before ← projection_ext_type_count(ctx)
+            let unsigned refs_before ← projection_space_ref_count(ctx)
+            let ResolvedProjection proj ← expect_resolved(lookup_named_projection(types, ctx, field_compact, year))
+            assert ids.symbol_id_equal(proj.name, year)
+            assert ids.type_id_equal(proj.value_ty, i32_ty)
+            assert source_same_identity(proj.source, variant FieldSource { domain ← sref, owner_def_id ← space_id, element_ty ← f32_ty, layout ← LayoutCompact })
+            assert decl_same_declaration(proj.decl, variant SpaceAxisDecl { def_id ← axis_id, origin ← null, order ← 0 })
+            let AxisDomainMapping ∪ none mapping ← proj.domain_mapping
+            assert mapping ⊭ none
+            let SpaceAxisValue decoded ← projection_value_at_position(proj, 1)
+            assert axis_value_equal(decoded, variant AxisInt { value ← 2012 ∷ i128 })
+            assert projection_position_of_value(proj, variant AxisInt { value ← 2012 ∷ i128 }) ≡ 1
+            let ResolvedProjection point_proj ← expect_resolved(lookup_named_projection(types, ctx, point_ty, year))
+            assert decl_same_declaration(point_proj.decl, proj.decl)
+            assert table.table_type_count(types) ≡ types_before
+            assert projection_ext_type_count(ctx) ≡ ext_before
+            assert projection_space_ref_count(ctx) ≡ refs_before
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "nonzero-start integer range maps semantic values to zero-based positions" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.SymbolId year ← ids.symbol_id_new(u, 2)
+        let ids.DefId space_id ← ids.def_id_new(u, 4112)
+        let ids.DefId axis_id ← ids.def_id_new(u, 4113)
+        let SpaceDomainSpec spec ← make_int_range_domain(mut types, space_id, axis_id, year, i32_ty, 2010 ∷ i128, 2012 ∷ i128, true)
+        do {
+            projection_register_space_domain(mut ctx, space_id, spec)
+            let ids.TypeId space_ty ← table.table_intern(mut types, variant Space { def_raw ← space_id.raw })
+            let unsigned refs_before ← projection_space_ref_count(ctx)
+            let ResolvedProjection proj ← expect_resolved(lookup_named_projection(types, ctx, space_ty, year))
+            assert projection_space_ref_count(ctx) ≡ refs_before
+            assert axis_value_equal(projection_value_at_position(proj, 0), variant AxisInt { value ← 2010 ∷ i128 })
+            assert axis_value_equal(projection_value_at_position(proj, 1), variant AxisInt { value ← 2011 ∷ i128 })
+            assert axis_value_equal(projection_value_at_position(proj, 2), variant AxisInt { value ← 2012 ∷ i128 })
+            assert projection_position_of_value(proj, variant AxisInt { value ← 2012 ∷ i128 }) ≡ 2
+            mut bool out_of_domain ← false
+            do {
+                let u64 ? ← projection_position_of_value(proj, variant AxisInt { value ← 2009 ∷ i128 })
+            }
+            catch err {
+                match err {
+                    case CoordinateNotInDomain let ? then out_of_domain ← true
+                    default then assert false
+                }
+            }
+            assert out_of_domain
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "hole keeps axis position distinct across compact and masked layouts" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F32 })
+        let ids.SymbolId year ← ids.symbol_id_new(u, 3)
+        let ids.DefId space_id ← ids.def_id_new(u, 4128)
+        let ids.DefId axis_id ← ids.def_id_new(u, 4129)
+        let SpacePredicateExpr hole ← variant PredNotEq { axis_order ← 0, value ← variant AxisInt { value ← 2011 ∷ i128 } }
+        let SpaceDomainSpec spec ← make_int_values_domain(mut types, space_id, axis_id, null, year, i32_ty, [2010 ∷ i128, 2011 ∷ i128, 2012 ∷ i128], hole)
+        do {
+            projection_register_space_domain(mut ctx, space_id, spec)
+            let SpaceRefId sref ← projection_intern_space_ref(mut ctx, variant NamedSpace { def_id ← space_id })
+            let ids.TypeId compact_ty ← projection_intern_field(mut ctx, sref, f32_ty, LayoutCompact)
+            let ids.TypeId masked_ty ← projection_intern_field(mut ctx, sref, f32_ty, LayoutMasked)
+            let ResolvedProjection compact_proj ← expect_resolved(lookup_named_projection(types, ctx, compact_ty, year))
+            let ResolvedProjection masked_proj ← expect_resolved(lookup_named_projection(types, ctx, masked_ty, year))
+            assert decl_same_declaration(compact_proj.decl, masked_proj.decl)
+            assert ¬ source_same_identity(compact_proj.source, masked_proj.source)
+            assert projection_position_of_value(compact_proj, variant AxisInt { value ← 2012 ∷ i128 }) ≡ 2
+            assert projection_position_of_value(masked_proj, variant AxisInt { value ← 2012 ∷ i128 }) ≡ 2
+            let AxisDomainMapping ∪ none cm ← compact_proj.domain_mapping
+            assert cm ⊭ none
+            let SpacePredicateExpr ∪ none cpred ← cm.owner_predicate
+            assert cpred ⊭ none and space_predicate_equal(cpred, hole)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "imported alias matches by origin while unrelated equal shapes stay distinct" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.SymbolId year ← ids.symbol_id_new(u, 4)
+        let SpaceMemberOrigin shared ← SpaceMemberOrigin { provider ← "local", package_name ← "demo", module_path ← ["timeline"], space ← "Years", member ← "year" }
+        let ids.DefId orig_space ← ids.def_id_new(u, 4144)
+        let ids.DefId alias_space ← ids.def_id_new(u, 4146)
+        let ids.DefId other_space ← ids.def_id_new(u, 4148)
+        let ids.DefId other_name_space ← ids.def_id_new(u, 4150)
+        do {
+            projection_register_space_domain(mut ctx, orig_space, make_int_values_domain(mut types, orig_space, ids.def_id_new(u, 4145), shared, year, i32_ty, [2010 ∷ i128, 2012 ∷ i128], variant PredBool { value ← true }))
+            projection_register_space_domain(mut ctx, alias_space, make_int_values_domain(mut types, alias_space, ids.def_id_new(u, 4147), shared, year, i32_ty, [2010 ∷ i128, 2012 ∷ i128], variant PredBool { value ← true }))
+            projection_register_space_domain(mut ctx, other_space, make_int_values_domain(mut types, other_space, ids.def_id_new(u, 4149), null, year, i32_ty, [2010 ∷ i128, 2012 ∷ i128], variant PredBool { value ← true }))
+            projection_register_space_domain(mut ctx, other_name_space, make_int_values_domain(mut types, other_name_space, ids.def_id_new(u, 4151), null, ids.symbol_id_new(u, 5), i32_ty, [0 ∷ i128, 1 ∷ i128], variant PredBool { value ← true }))
+            let SpaceRefId orig_ref ← projection_intern_space_ref(mut ctx, variant NamedSpace { def_id ← orig_space })
+            let SpaceRefId alias_ref ← projection_intern_space_ref(mut ctx, variant NamedSpace { def_id ← alias_space })
+            let SpaceRefId other_ref ← projection_intern_space_ref(mut ctx, variant NamedSpace { def_id ← other_space })
+            let SpaceRefId other_name_ref ← projection_intern_space_ref(mut ctx, variant NamedSpace { def_id ← other_name_space })
+            let ids.TypeId orig_pt ← projection_intern_point(mut ctx, orig_ref)
+            let ids.TypeId alias_pt ← projection_intern_point(mut ctx, alias_ref)
+            let ids.TypeId other_pt ← projection_intern_point(mut ctx, other_ref)
+            let ids.TypeId other_name_pt ← projection_intern_point(mut ctx, other_name_ref)
+            let ResolvedProjection p_orig ← expect_resolved(lookup_named_projection(types, ctx, orig_pt, year))
+            let ResolvedProjection p_alias ← expect_resolved(lookup_named_projection(types, ctx, alias_pt, year))
+            let ResolvedProjection p_other ← expect_resolved(lookup_named_projection(types, ctx, other_pt, year))
+            assert decl_same_declaration(p_orig.decl, p_alias.decl)
+            assert ¬ decl_same_declaration(p_orig.decl, p_other.decl)
+            assert ¬ source_same_identity(p_orig.source, p_other.source)
+            expect_absent(lookup_named_projection(types, ctx, other_name_pt, year))
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
+describe "Records, alias/ref peeling, unnamed sources, and ambiguity" {
+    test "unnamed tensors and lists stay absent while ref+alias record resolves" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        let ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F32 })
+        let ids.SymbolId year ← ids.symbol_id_new(u, 10)
+        let ids.IndexId two ← table.table_intern_index(mut types, variant Literal { value ← 2 })
+        let ids.IndexId shape_2 ← table.table_intern_index(mut types, variant IndexTuple { elems ← [two.index] })
+        let ids.TypeId tensor_ty ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape_2.index })
+        let ids.TypeId vec_ty ← table.table_intern(mut types, variant Vector { elem ← f32_ty.index, shape_idx ← two.index })
+        let ids.TypeId list_ty ← table.table_intern(mut types, variant Array { elem ← i32_ty.index })
+        let ids.TypeId tuple_ty ← table.table_intern(mut types, variant Tuple { members ← [i32_ty.index, f32_ty.index] })
+        let ids.TypeId rec_ty ← table.table_intern(mut types, variant Record { fields ← [table.RecordFieldKey { symbol_raw ← year.raw, type_index ← i32_ty.index }] })
+        let ids.TypeId alias_rec ← table.table_intern(mut types, variant Alias { def_raw ← 4200, target ← rec_ty.index })
+        let ids.TypeId ref_alias_rec ← table.table_intern(mut types, variant Ref { mutability ← Immutable, inner ← alias_rec.index })
+        do {
+            expect_absent(lookup_named_projection(types, ctx, tensor_ty, year))
+            expect_absent(lookup_named_projection(types, ctx, vec_ty, year))
+            expect_absent(lookup_named_projection(types, ctx, list_ty, year))
+            expect_absent(lookup_named_projection(types, ctx, tuple_ty, year))
+            let ResolvedProjection rp ← expect_resolved(lookup_named_projection(types, ctx, ref_alias_rec, year))
+            assert source_same_identity(rp.source, variant RecordSource)
+            assert decl_same_declaration(rp.decl, variant RecordMemberDecl { name ← year })
+            assert ids.type_id_equal(rp.value_ty, i32_ty)
+            assert rp.domain_mapping ⊨ none
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "colliding product axes and distinct union arms report ambiguous" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.SymbolId year ← ids.symbol_id_new(u, 11)
+        let ids.DefId left_id ← ids.def_id_new(u, 4210)
+        let ids.DefId right_id ← ids.def_id_new(u, 4211)
+        do {
+            projection_register_space_domain(mut ctx, left_id, make_int_values_domain(mut types, left_id, ids.def_id_new(u, 4212), null, year, i32_ty, [2010 ∷ i128, 2012 ∷ i128], variant PredBool { value ← true }))
+            projection_register_space_domain(mut ctx, right_id, make_int_values_domain(mut types, right_id, ids.def_id_new(u, 4213), null, year, i32_ty, [2020 ∷ i128, 2022 ∷ i128], variant PredBool { value ← true }))
+            let SpaceRefId left_ref ← projection_intern_space_ref(mut ctx, variant NamedSpace { def_id ← left_id })
+            let SpaceRefId right_ref ← projection_intern_space_ref(mut ctx, variant NamedSpace { def_id ← right_id })
+            let SpaceRefId prod_ref ← projection_intern_space_ref(mut ctx, variant BinarySpace { left ← left_ref, op ← OpProduct, right ← right_ref })
+            let ids.TypeId prod_pt ← projection_intern_point(mut ctx, prod_ref)
+            let list<ResolvedProjection> pcands ← expect_ambiguous_count(lookup_named_projection(types, ctx, prod_pt, year), 2)
+            assert ¬ source_same_identity(pcands[0].source, pcands[1].source)
+            let ids.TypeId left_sp ← table.table_intern(mut types, variant Space { def_raw ← left_id.raw })
+            let ids.TypeId right_sp ← table.table_intern(mut types, variant Space { def_raw ← right_id.raw })
+            let ids.TypeId distinct_u ← table.table_intern(mut types, variant Union { members ← [left_sp.index, right_sp.index] })
+            let ids.TypeId same_u ← table.table_intern(mut types, variant Union { members ← [left_sp.index, left_sp.index] })
+            let list<ResolvedProjection> ucands ← expect_ambiguous_count(lookup_named_projection(types, ctx, distinct_u, year), 2)
+            assert ¬ decl_same_declaration(ucands[0].decl, ucands[1].decl)
+            let ResolvedProjection sp ← expect_resolved(lookup_named_projection(types, ctx, same_u, year))
+            assert decl_same_declaration(sp.decl, variant SpaceAxisDecl { def_id ← ids.def_id_new(u, 4212), origin ← null, order ← 0 })
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "privacy excludes remote private, cross-package internal, and const fields" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.SymbolId year ← ids.symbol_id_new(u, 12)
+        let ids.DefId local_priv ← ids.def_id_new(u, 4220)
+        let ids.DefId remote_priv ← ids.def_id_new(u, 4221)
+        let ids.DefId cross_int ← ids.def_id_new(u, 4222)
+        let ids.DefId const_own ← ids.def_id_new(u, 4223)
+        let ids.DefId pub_own ← ids.def_id_new(u, 4224)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId local_ty ← table.table_intern(mut types, variant Struct { def_raw ← local_priv.raw })
+        let ids.TypeId remote_ty ← table.table_intern(mut types, variant Struct { def_raw ← remote_priv.raw })
+        let ids.TypeId cross_ty ← table.table_intern(mut types, variant Struct { def_raw ← cross_int.raw })
+        let ids.TypeId const_ty ← table.table_intern(mut types, variant Struct { def_raw ← const_own.raw })
+        let ids.TypeId pub_ty ← table.table_intern(mut types, variant Struct { def_raw ← pub_own.raw })
+        let ids.TypeId mixed_u ← table.table_intern(mut types, variant Union { members ← [remote_ty.index, pub_ty.index] })
+        do {
+            projection_register_struct_field(mut ctx, local_priv, year, StructFieldInfo { ty ← i32_ty, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPrivate })
+            projection_register_struct_field(mut ctx, remote_priv, year, StructFieldInfo { ty ← i32_ty, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPrivate })
+            projection_register_struct_field(mut ctx, cross_int, year, StructFieldInfo { ty ← i32_ty, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisInternal })
+            projection_register_struct_field(mut ctx, const_own, year, StructFieldInfo { ty ← i32_ty, optional ← false, required ← true, span ← sp, modifier ← FieldConst, visibility ← VisPublic })
+            projection_register_struct_field(mut ctx, pub_own, year, StructFieldInfo { ty ← i32_ty, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            projection_mark_other_module_struct(mut ctx, remote_priv)
+            projection_mark_cross_package_struct(mut ctx, cross_int)
+            let ResolvedProjection ok_p ← expect_resolved(lookup_named_projection(types, ctx, local_ty, year))
+            assert source_same_identity(ok_p.source, variant StructSource { owner_def_id ← local_priv })
+            expect_absent(lookup_named_projection(types, ctx, remote_ty, year))
+            expect_absent(lookup_named_projection(types, ctx, cross_ty, year))
+            expect_absent(lookup_named_projection(types, ctx, const_ty, year))
+            expect_absent(lookup_named_projection(types, ctx, mixed_u, year))
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
+describe "Applied generic structs (#5245) and effective read typing (#5255)" {
+    test "applied generic struct substitutes simple, compound, and size fields without mutation" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F32 })
+        let ids.TypeId str_ty ← table.table_primitive(types, String)
+        let ids.SymbolId t_sym ← ids.symbol_id_new(u, 20)
+        let ids.SymbolId n_sym ← ids.symbol_id_new(u, 22)
+        let ids.SymbolId value_sym ← ids.symbol_id_new(u, 23)
+        let ids.SymbolId items_sym ← ids.symbol_id_new(u, 24)
+        let ids.SymbolId buf_sym ← ids.symbol_id_new(u, 25)
+        let ids.TypeId t_param ← table.table_intern(mut types, variant Param { symbol_raw ← t_sym.raw })
+        let ids.IndexId n_param ← table.table_intern_index(mut types, variant IndexParam { symbol_raw ← n_sym.raw })
+        let ids.IndexId four ← table.table_intern_index(mut types, variant Literal { value ← 4 })
+        let ids.TypeId list_t ← table.table_intern(mut types, variant Array { elem ← t_param.index })
+        let ids.TypeId list_i32 ← table.table_intern(mut types, variant Array { elem ← i32_ty.index })
+        let ids.TypeId bounded_t_n ← table.table_intern(mut types, variant BoundedArray { elem ← t_param.index, cap_idx ← n_param.index })
+        let ids.TypeId bounded_f32_4 ← table.table_intern(mut types, variant BoundedArray { elem ← f32_ty.index, cap_idx ← four.index })
+        let ids.TypeId infer_ty ← table.table_intern(mut types, variant Infer { var_id ← 7 })
+        let ids.DefId row_def ← ids.def_id_new(u, 4300)
+        let ids.DefId sized_def ← ids.def_id_new(u, 4301)
+        let ids.TypeId row_base ← table.table_intern(mut types, variant Struct { def_raw ← row_def.raw })
+        let ids.TypeId sized_base ← table.table_intern(mut types, variant Struct { def_raw ← sized_def.raw })
+        let span_mod.Span sp ← span_mod.span_default()
+        do {
+            projection_register_struct_field(mut ctx, row_def, value_sym, StructFieldInfo { ty ← t_param, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            projection_register_struct_field(mut ctx, row_def, items_sym, StructFieldInfo { ty ← list_t, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            projection_register_type_params(mut ctx, row_def, [t_sym])
+            projection_register_struct_field(mut ctx, sized_def, buf_sym, StructFieldInfo { ty ← bounded_t_n, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            projection_register_type_params(mut ctx, sized_def, [t_sym, n_sym])
+            projection_record_infer_sub(mut ctx, 7, i32_ty)
+            let ids.TypeId row_i32 ← projection_intern_applied(mut ctx, row_base, [variant ArgType { ty ← i32_ty }])
+            let ids.TypeId row_infer ← projection_intern_applied(mut ctx, row_base, [variant ArgType { ty ← infer_ty }])
+            let ids.TypeId sized_f32_4 ← projection_intern_applied(mut ctx, sized_base, [variant ArgType { ty ← f32_ty }, variant ArgSize { size_idx ← four }])
+            let ids.TypeId row_alias ← table.table_intern(mut types, variant Alias { def_raw ← 4302, target ← row_i32.index })
+            let ids.TypeId ref_row_alias ← projection_intern_access_marker(mut types, mut ctx, MarkerRef, row_alias)
+            let unsigned types_before ← table.table_type_count(types)
+            let unsigned ext_before ← projection_ext_type_count(ctx)
+            assert ids.type_id_equal(expect_resolved(lookup_named_projection(types, ctx, row_i32, value_sym)).value_ty, i32_ty)
+            assert ids.type_id_equal(expect_resolved(lookup_named_projection(types, ctx, row_i32, items_sym)).value_ty, list_i32)
+            assert ids.type_id_equal(expect_resolved(lookup_named_projection(types, ctx, row_infer, value_sym)).value_ty, i32_ty)
+            assert ids.type_id_equal(expect_resolved(lookup_named_projection(types, ctx, ref_row_alias, value_sym)).value_ty, i32_ty)
+            assert ids.type_id_equal(expect_resolved(lookup_named_projection(types, ctx, sized_f32_4, buf_sym)).value_ty, bounded_f32_4)
+            assert ids.type_id_equal(expect_resolved(lookup_named_projection(types, ctx, row_base, value_sym)).value_ty, t_param)
+            assert table.table_type_count(types) ≡ types_before
+            assert projection_ext_type_count(ctx) ≡ ext_before
+            assert ¬ ids.type_id_equal(str_ty, i32_ty)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "effective_projection_read_type wraps optional once and interns compound substitutions" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.SymbolId t_sym ← ids.symbol_id_new(u, 30)
+        let ids.SymbolId year_sym ← ids.symbol_id_new(u, 31)
+        let ids.SymbolId maybe_sym ← ids.symbol_id_new(u, 32)
+        let ids.SymbolId items_sym ← ids.symbol_id_new(u, 33)
+        let ids.TypeId t_param ← table.table_intern(mut types, variant Param { symbol_raw ← t_sym.raw })
+        let ids.TypeId opt_t ← table.table_intern(mut types, variant Option { inner ← t_param.index })
+        let ids.TypeId list_t ← table.table_intern(mut types, variant Array { elem ← t_param.index })
+        let ids.DefId row_def ← ids.def_id_new(u, 4400)
+        let ids.TypeId row_base ← table.table_intern(mut types, variant Struct { def_raw ← row_def.raw })
+        let span_mod.Span sp ← span_mod.span_default()
+        # Intentionally do NOT pre-intern Option<i32> or Array<i32>.
+        assert table.table_find_interned(types, variant Option { inner ← i32_ty.index }) ⊨ none
+        assert table.table_find_interned(types, variant Array { elem ← i32_ty.index }) ⊨ none
+        do {
+            projection_register_struct_field(mut ctx, row_def, year_sym, StructFieldInfo { ty ← t_param, optional ← true, required ← false, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            projection_register_struct_field(mut ctx, row_def, maybe_sym, StructFieldInfo { ty ← opt_t, optional ← true, required ← false, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            projection_register_struct_field(mut ctx, row_def, items_sym, StructFieldInfo { ty ← list_t, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            projection_register_type_params(mut ctx, row_def, [t_sym])
+            let ids.TypeId row_i32 ← projection_intern_applied(mut ctx, row_base, [variant ArgType { ty ← i32_ty }])
+            let ids.TypeId ref_row_i32 ← projection_intern_access_marker(mut types, mut ctx, MarkerRef, row_i32)
+            let unsigned before ← table.table_type_count(types)
+            let ResolvedProjection year_p ← expect_resolved(lookup_named_projection(types, ctx, row_i32, year_sym))
+            let ResolvedProjection maybe_p ← expect_resolved(lookup_named_projection(types, ctx, row_i32, maybe_sym))
+            let ResolvedProjection items_p ← expect_resolved(lookup_named_projection(types, ctx, row_i32, items_sym))
+            let ResolvedProjection ref_year_p ← expect_resolved(lookup_named_projection(types, ctx, ref_row_i32, year_sym))
+            assert table.table_type_count(types) ≡ before
+            let ids.TypeId opt_i32 ← effective_projection_read_type(mut types, mut ctx, row_i32, year_p)
+            let ids.TypeId opt_once ← effective_projection_read_type(mut types, mut ctx, row_i32, maybe_p)
+            assert ids.type_id_equal(opt_i32, opt_once)
+            assert nullable_inner(types, opt_i32) ⊭ none
+            let ids.TypeId list_i32 ← effective_projection_read_type(mut types, mut ctx, row_i32, items_p)
+            assert ids.type_id_equal(list_i32, table.table_find_interned(types, variant Array { elem ← i32_ty.index }) ⁇ i32_ty)
+            let ids.TypeId ref_year_ty ← effective_projection_read_type(mut types, mut ctx, ref_row_i32, ref_year_p)
+            let AccessMarkerPeel peeled ← peel_access_marker(types, ctx, ref_year_ty)
+            assert peeled.marker ⊭ none
+            assert ids.type_id_equal(peeled.inner, opt_i32)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "rejects foreign-unit and invalid IDs cleanly" {
+        let ids.UnitId u1 ← ids.unit_id_new(1)
+        let ids.UnitId u2 ← ids.unit_id_new(2)
+        let table.TypeTable types ← table.table_new(u1)
+        mut ProjectionContext ctx ← projection_context_new(u1)
+        let ids.TypeId foreign_ty ← ids.type_id_new(u2, 0)
+        let ids.SymbolId local_sym ← ids.symbol_id_new(u1, 1)
+        mut bool saw_foreign ← false
+        do {
+            let ProjectionLookup ? ← lookup_named_projection(types, ctx, foreign_ty, local_sym)
+        }
+        catch err {
+            match err {
+                case ProjForeignUnit let ?, ? then saw_foreign ← true
+                default then assert false
+            }
+        }
+        assert saw_foreign
+
+        mut bool saw_invalid_def ← false
+        do {
+            projection_register_struct_field(mut ctx, ids.def_id_invalid(u1), local_sym, StructFieldInfo { ty ← table.table_primitive(types, Int), optional ← false, required ← true, span ← span_mod.span_default(), modifier ← FieldLet, visibility ← VisPublic })
+        }
+        catch err {
+            match err {
+                case ProjInvalidDefId let ? then saw_invalid_def ← true
+                default then assert false
+            }
+        }
+        assert saw_invalid_def
+
+        mut bool saw_oor ← false
+        do {
+            let ProjectionLookup ? ← lookup_named_projection(types, ctx, ids.type_id_new(u1, 9999), local_sym)
+        }
+        catch err {
+            match err {
+                case ProjTypeOutOfRange let ?, ? then saw_oor ← true
+                default then assert false
+            }
+        }
+        assert saw_oor
+    }
+
+    test "applied generic struct still enforces privacy and const exclusions" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.SymbolId t_sym ← ids.symbol_id_new(u, 40)
+        let ids.SymbolId secret_sym ← ids.symbol_id_new(u, 41)
+        let ids.TypeId t_param ← table.table_intern(mut types, variant Param { symbol_raw ← t_sym.raw })
+        let ids.DefId rem_def ← ids.def_id_new(u, 4500)
+        let ids.DefId cross_def ← ids.def_id_new(u, 4501)
+        let ids.DefId const_def ← ids.def_id_new(u, 4502)
+        let ids.TypeId rem_base ← table.table_intern(mut types, variant Struct { def_raw ← rem_def.raw })
+        let ids.TypeId cross_base ← table.table_intern(mut types, variant Struct { def_raw ← cross_def.raw })
+        let ids.TypeId const_base ← table.table_intern(mut types, variant Struct { def_raw ← const_def.raw })
+        let span_mod.Span sp ← span_mod.span_default()
+        do {
+            projection_register_struct_field(mut ctx, rem_def, secret_sym, StructFieldInfo { ty ← t_param, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPrivate })
+            projection_register_struct_field(mut ctx, cross_def, secret_sym, StructFieldInfo { ty ← t_param, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisInternal })
+            projection_register_struct_field(mut ctx, const_def, secret_sym, StructFieldInfo { ty ← t_param, optional ← false, required ← true, span ← sp, modifier ← FieldConst, visibility ← VisPublic })
+            projection_register_type_params(mut ctx, rem_def, [t_sym])
+            projection_register_type_params(mut ctx, cross_def, [t_sym])
+            projection_register_type_params(mut ctx, const_def, [t_sym])
+            projection_mark_other_module_struct(mut ctx, rem_def)
+            projection_mark_cross_package_struct(mut ctx, cross_def)
+            let ids.TypeId rem_i32 ← projection_intern_applied(mut ctx, rem_base, [variant ArgType { ty ← i32_ty }])
+            let ids.TypeId cross_i32 ← projection_intern_applied(mut ctx, cross_base, [variant ArgType { ty ← i32_ty }])
+            let ids.TypeId const_i32 ← projection_intern_applied(mut ctx, const_base, [variant ArgType { ty ← i32_ty }])
+            expect_absent(lookup_named_projection(types, ctx, rem_i32, secret_sym))
+            expect_absent(lookup_named_projection(types, ctx, cross_i32, secret_sym))
+            expect_absent(lookup_named_projection(types, ctx, const_i32, secret_sym))
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "union of applied generic structs compares substituted types and stays stable" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F32 })
+        let ids.SymbolId t_sym ← ids.symbol_id_new(u, 50)
+        let ids.SymbolId val_sym ← ids.symbol_id_new(u, 51)
+        let ids.TypeId t_param ← table.table_intern(mut types, variant Param { symbol_raw ← t_sym.raw })
+        let ids.DefId row_def ← ids.def_id_new(u, 4600)
+        let ids.TypeId row_base ← table.table_intern(mut types, variant Struct { def_raw ← row_def.raw })
+        let span_mod.Span sp ← span_mod.span_default()
+        do {
+            projection_register_struct_field(mut ctx, row_def, val_sym, StructFieldInfo { ty ← t_param, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            projection_register_type_params(mut ctx, row_def, [t_sym])
+            let ids.TypeId row_i32 ← projection_intern_applied(mut ctx, row_base, [variant ArgType { ty ← i32_ty }])
+            let ids.TypeId row_f32 ← projection_intern_applied(mut ctx, row_base, [variant ArgType { ty ← f32_ty }])
+            let ids.TypeId row_alias ← table.table_intern(mut types, variant Alias { def_raw ← 4601, target ← row_i32.index })
+            let ids.TypeId u_diff ← table.table_intern(mut types, variant Union { members ← [row_i32.index, row_f32.index] })
+            let ids.TypeId u_same ← table.table_intern(mut types, variant Union { members ← [row_i32.index, row_alias.index] })
+            let list<ResolvedProjection> diff_cands ← expect_ambiguous_count(lookup_named_projection(types, ctx, u_diff, val_sym), 2)
+            assert ¬ ids.type_id_equal(diff_cands[0].value_ty, diff_cands[1].value_ty)
+            let ResolvedProjection p1 ← expect_resolved(lookup_named_projection(types, ctx, u_same, val_sym))
+            let ResolvedProjection p2 ← expect_resolved(lookup_named_projection(types, ctx, u_same, val_sym))
+            assert ids.type_id_equal(p1.value_ty, i32_ty)
+            assert ids.type_id_equal(p2.value_ty, i32_ty)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "non-static, symbolic, and step-zero axis mappings fail with explicit errors" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.SymbolId rec_name ← ids.symbol_id_new(u, 60)
+        let ResolvedProjection rec_proj ← ResolvedProjection { name ← rec_name, source ← variant RecordSource, decl ← variant RecordMemberDecl { name ← rec_name }, value_ty ← i32_ty, domain_mapping ← null }
+        mut bool saw_not_static ← false
+        do {
+            let SpaceAxisValue ? ← projection_value_at_position(rec_proj, 0)
+        }
+        catch err {
+            match err {
+                case NotStaticAxis then saw_not_static ← true
+                default then assert false
+            }
+        }
+        assert saw_not_static
+
+        let ids.IndexId unspec ← table.table_intern_index(mut types, variant Unspecified)
+        let AxisDomainMapping sym_map ← AxisDomainMapping { axis_order ← 0, domain ← variant DomainSymbolic, extent ← unspec, owner_predicate ← null, field_layout ← null }
+        let ResolvedProjection sym_proj ← ResolvedProjection { name ← rec_name, source ← variant SpaceSource { space ← null, owner_def_id ← ids.def_id_new(u, 4700) }, decl ← variant SpaceAxisDecl { def_id ← ids.def_id_new(u, 4701), origin ← null, order ← 0 }, value_ty ← i32_ty, domain_mapping ← sym_map }
+        mut bool saw_symbolic ← false
+        do {
+            let SpaceAxisValue ? ← projection_value_at_position(sym_proj, 0)
+        }
+        catch err {
+            match err {
+                case SymbolicDomain then saw_symbolic ← true
+                default then assert false
+            }
+        }
+        assert saw_symbolic
+
+        mut bool saw_bad_step ← false
+        do {
+            let u64 ? ← compute_int_range_count(0 ∷ i128, 10 ∷ i128, true, 0)
+        }
+        catch err {
+            match err {
+                case InvalidStep then saw_bad_step ← true
+                default then assert false
+            }
+        }
+        assert saw_bad_step
+    }
+}
