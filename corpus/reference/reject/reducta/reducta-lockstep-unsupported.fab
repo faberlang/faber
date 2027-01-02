@@ -16,6 +16,9 @@ target = "clif"
 [case.expect]
 check_only = true
 
+[case.targets.faber]
+accepts = true
+
 +++ faber
 fn total(tensor<signed ∪ none, [2]> a) → signed {
     return reduce via sum from a with exclusive 2 let x with y { return (x coalesce 0) + y }

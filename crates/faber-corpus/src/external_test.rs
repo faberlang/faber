@@ -33,6 +33,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
             threads: None,
             reason: None,
             timeout_secs: None,
+            accepts: false,
             rejects: false,
             reject_tokens: Vec::new(),
             expect: None,

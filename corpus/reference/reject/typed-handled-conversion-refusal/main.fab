@@ -14,6 +14,9 @@ diagnostics = ["E1765"]
 [build]
 target = "rust"
 
+[case.targets.faber]
+accepts = true
+
 +++ faber
 main {
     let list<i32> values ← [1, 2, 3]

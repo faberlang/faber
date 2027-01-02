@@ -27,6 +27,7 @@ fn case(id: &str, category: Option<&str>) -> Case {
             threads: None,
             reason: None,
             timeout_secs: None,
+            accepts: false,
             rejects: false,
             reject_tokens: Vec::new(),
             expect: None,
@@ -245,4 +246,86 @@ fn a_gpu_device_is_refused_on_every_target_but_clif_jit() {
     assert_eq!(device_misuse("metal", "clif-jit"), None);
     assert_eq!(device_misuse("cuda", "clif-jit"), None);
     assert_eq!(device_misuse("cpu", "rust"), None);
+}
+
+#[test]
+fn target_accepts_overrides_shared_diagnostics_without_leaking() {
+    let make_spec = |targets: BTreeMap<String, TargetExpectation>| super::CaseSpec {
+        id: "reject/probe.fab".to_owned(),
+        input: PathBuf::from("reject/probe.fab"),
+        dir: PathBuf::from("reject"),
+        rooted: false,
+        single_file: true,
+        group: None,
+        category: None,
+        domain: None,
+        args: Vec::new(),
+        expect: None,
+        targets,
+        diagnostics: vec!["E1069".to_owned()],
+        bound_target: None,
+        needs_device_only: false,
+        frontmatter_category: None,
+        sections: super::fixture::InputSections::default(),
+    };
+
+    let mut faber_accepts = TargetExpectation::pass();
+    faber_accepts.accepts = true;
+    let targets = BTreeMap::from([("faber".to_owned(), faber_accepts)]);
+
+    let faber = super::resolve_case(make_spec(targets.clone()), "faber", &BTreeMap::new(), None)
+        .expect("faber accepts resolves");
+    assert!(matches!(faber.target.outcome, Outcome::Pass));
+    assert!(!faber.target.rejects);
+    assert!(faber.target.reject_tokens.is_empty());
+
+    for other in ["clif-jit", "rust", "roundtrip"] {
+        let resolved =
+            super::resolve_case(make_spec(targets.clone()), other, &BTreeMap::new(), None)
+                .unwrap_or_else(|error| panic!("{other}: resolves: {error}"));
+        assert!(
+            matches!(resolved.target.outcome, Outcome::Rejects),
+            "{other}: must keep rejecting"
+        );
+        assert!(resolved.target.rejects, "{other}: rejects flag");
+        assert_eq!(
+            resolved.target.reject_tokens,
+            ["E1069"],
+            "{other}: keeps shared diagnostics"
+        );
+    }
+
+    let mut conflict = TargetExpectation::pass();
+    conflict.accepts = true;
+    conflict.rejects = true;
+    conflict.reject_tokens = vec!["E1069".to_owned()];
+    let error = super::resolve_case(
+        make_spec(BTreeMap::from([("faber".to_owned(), conflict)])),
+        "rust",
+        &BTreeMap::new(),
+        None,
+    )
+    .err()
+    .expect("accepts + diagnostics must fail even for another selected target");
+    assert!(
+        error.contains("accepts conflicts with diagnostics"),
+        "{error}"
+    );
+
+    let mut interpreter_accepts = TargetExpectation::pass();
+    interpreter_accepts.accepts = true;
+    let clif = super::resolve_case(
+        make_spec(BTreeMap::from([(
+            "interpreter".to_owned(),
+            interpreter_accepts,
+        )])),
+        "clif-jit",
+        &BTreeMap::new(),
+        None,
+    )
+    .expect("clif-jit resolves without inheriting interpreter accepts");
+    assert!(matches!(clif.target.outcome, Outcome::Rejects));
+    assert!(clif.target.rejects);
+    assert!(!clif.target.accepts);
+    assert_eq!(clif.target.reject_tokens, ["E1069"]);
 }
