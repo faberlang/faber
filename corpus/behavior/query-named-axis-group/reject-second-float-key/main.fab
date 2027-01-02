@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5223"
+diagnostics = ["E1008"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Sample {
+    axis i32 row ∈ [10, 20]
+    axis f32 col ∈ [1.0, 2.0]
+    axis i32 change ∈ [-3, 3]
+}
+
+fn bad() → void {
+    let _ a ← ∑ from Sample per [row, col] let p ∴ p.change
+}

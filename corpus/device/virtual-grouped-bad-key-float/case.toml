@@ -1,0 +1,14 @@
+version = 1
+input = "."
+
+[targets.clif-jit]
+diagnostics = ["E1008"]
+
+[targets.interpreter]
+diagnostics = ["E1008"]
+
+[targets.metal]
+diagnostics = ["E1008"]
+
+[targets.c]
+diagnostics = ["E1765"]

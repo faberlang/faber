@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5223"
+diagnostics = ["E1008"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Sample {
+    axis f64 year ∈ [1.0, 2.0]
+    axis i32 change ∈ [-3, 3]
+}
+
+fn bad() → void {
+    let _ a ← ∑ from Sample at [year: i, change: j] per [year] let p ∴ p.change
+}
