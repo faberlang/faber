@@ -36,45 +36,6 @@ fn target_error_reason(target.TargetError err) → string {
     }
 }
 
-fn escape_byte(signed b) → string {
-    switch b {
-        case 34 then return «\"»
-        case 92 then return "\\\\"
-        case 8 then return "\\b"
-        case 12 then return "\\f"
-        case 10 then return "\\n"
-        case 13 then return "\\r"
-        case 9 then return "\\t"
-        default then return "\\u00§"(b ¶ "02x")
-    }
-}
-
-fn json_string(string s) → string {
-    mut list<string> parts ← [«"»]
-    let list<b8> bytes ↤ s
-    mut signed start ← 0
-
-    for from bytes at [i] let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≡ 34 or b ≡ 92 or b ≺ 32 {
-            if i ≻ start {
-                parts.append(bytes[start ‥ i] ↦ string ⊥ "")
-            }
-
-            parts.append(escape_byte(b))
-            start ← i + 1
-        }
-    }
-
-    if start ≺ bytes.length() {
-        parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "")
-    }
-
-    parts.append(«"»)
-    return parts.join("")
-}
-
 fn validate_program_and_entry(program.Program prog, kir_entry.EntryPlan entry, kir_bindings.BindingPlan binding_plan) → program.Stage ⇥ ReflectError {
     if prog.target ≢ protocol.TARGET then throw reflect_error("reflect-program", "program `§`: unsupported target `§` (expected `§`)"(prog.name, prog.target, protocol.TARGET))
 
@@ -378,7 +339,7 @@ fn encode_dispatch_json(program.Program prog, program.Stage st, kir_entry.EntryP
 }
 
 fn encode_param_json(kir_bindings.PlannedParam p) → string {
-    return «{"param_index":§{idx},"logical_name":§{lname},"wgsl_name":§{wname},"group":§{grp},"binding":§{bind},"address_space":"storage","access":§{acc},"kir_access":§{kacc},"element_type":§{elem},"kir_scalar":§{ksc},"elem_stride_bytes":§{stride},"align":§{al},"align_bytes":§{alb},"used_in_body":§{used},"is_bound":§{bound},"treatment":§{treat}}»(idx: p.param_index, lname: json_string(p.logical_name), wname: json_string(p.wgsl_name), grp: p.group, bind: p.binding, acc: json_string(p.wgsl_access), kacc: json_string(p.kir_access), elem: json_string(p.wgsl_elem_type), ksc: json_string(p.kir_scalar), stride: p.elem_stride_bytes, al: json_string(p.align), alb: p.align_bytes, used: p.used_in_body, bound: p.is_bound, treat: json_string(p.treatment))
+    return «{"param_index":§{idx},"logical_name":§{lname},"wgsl_name":§{wname},"group":§{grp},"binding":§{bind},"address_space":"storage","access":§{acc},"kir_access":§{kacc},"element_type":§{elem},"kir_scalar":§{ksc},"elem_stride_bytes":§{stride},"align":§{al},"align_bytes":§{alb},"used_in_body":§{used},"is_bound":§{bound},"treatment":§{treat}}»(idx: p.param_index, lname: protocol.json_escape(p.logical_name), wname: protocol.json_escape(p.wgsl_name), grp: p.group, bind: p.binding, acc: protocol.json_escape(p.wgsl_access), kacc: protocol.json_escape(p.kir_access), elem: protocol.json_escape(p.wgsl_elem_type), ksc: protocol.json_escape(p.kir_scalar), stride: p.elem_stride_bytes, al: protocol.json_escape(p.align), alb: p.align_bytes, used: p.used_in_body, bound: p.is_bound, treat: protocol.json_escape(p.treatment))
 }
 
 fn encode_param_array(list<kir_bindings.PlannedParam> params) → string {
@@ -408,13 +369,13 @@ fn encode_reflection_json(program.Program prog, kir_entry.EntryPlan entry, kir_b
     let kir_admit.AdmittedLaunch l ← entry.launch
     let string wg_size ← "[§,§,§]"(l.workgroup_x, l.workgroup_y, l.workgroup_z)
     let string grid_size ← "[§,§,§]"(l.grid_x, l.grid_y, l.grid_z)
-    return «{"schema":1,"target":§{target},"program":§{prog},"entry":§{entry},"logical_entry":§{lentry},"tier":§{tier},"determinism":§{det},"workgroup_size":§{wg},"dispatch_workgroups":§{grid},"workgroup_threads":§{wgt},"total_lanes":§{lanes},"caller_supplied":§{caller},"bindings":§{binds},"parameters":§{params},"unused_carriers":§{unused},"dispatch":§{disp}}»(target: json_string(protocol.TARGET), prog: json_string(prog.name), entry: json_string(entry.wgsl_name), lentry: json_string(entry.logical_name), tier: json_string(prog.tier), det: json_string(prog.determinism), wg: wg_size, grid: grid_size, wgt: l.workgroup_threads, lanes: total_lanes, caller: caller_supplied_json(), binds: encode_param_array(binding_plan.bindings), params: encode_param_array(binding_plan.all_params), unused: encode_param_array(binding_plan.unused_carriers), disp: dispatch_json)
+    return «{"schema":1,"target":§{target},"program":§{prog},"entry":§{entry},"logical_entry":§{lentry},"tier":§{tier},"determinism":§{det},"workgroup_size":§{wg},"dispatch_workgroups":§{grid},"workgroup_threads":§{wgt},"total_lanes":§{lanes},"caller_supplied":§{caller},"bindings":§{binds},"parameters":§{params},"unused_carriers":§{unused},"dispatch":§{disp}}»(target: protocol.json_escape(protocol.TARGET), prog: protocol.json_escape(prog.name), entry: protocol.json_escape(entry.wgsl_name), lentry: protocol.json_escape(entry.logical_name), tier: protocol.json_escape(prog.tier), det: protocol.json_escape(prog.determinism), wg: wg_size, grid: grid_size, wgt: l.workgroup_threads, lanes: total_lanes, caller: caller_supplied_json(), binds: encode_param_array(binding_plan.bindings), params: encode_param_array(binding_plan.all_params), unused: encode_param_array(binding_plan.unused_carriers), disp: dispatch_json)
 }
 
 # Wrap emitted WGSL source and serialized reflection JSON into the `--json` emit envelope.
 @ public
 fn encode_emit_envelope_json(string wgsl_code, string reflection_json) → string {
-    return «{"schema":1,"target":§{target},"wgsl":§{wgsl},"reflection":§{refl}}»(target: json_string(protocol.TARGET), wgsl: json_string(wgsl_code), refl: reflection_json)
+    return «{"schema":1,"target":§{target},"wgsl":§{wgsl},"reflection":§{refl}}»(target: protocol.json_escape(protocol.TARGET), wgsl: protocol.json_escape(wgsl_code), refl: reflection_json)
 }
 
 +++ faber test
