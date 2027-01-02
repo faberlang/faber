@@ -6,8 +6,8 @@ locale = "en"
 # Mirrors `crates/radix-lexer/src/{scan,glyphs,lib}.rs` at freeze `d536b5214`.
 # Numeric, quoted, byte, and regex literal bodies dispatch through `LiteralScanner` so
 # `#5013` (`literal.fab`) wires cleanly in `#5021` without rewriting this scanner.
-# Invalid-token diagnostics reuse `#5007` with exact catalog phases (`E0396`/`E0404` -> Parse;
-# `E0085` and lex errors -> Lex).
+# Invalid-token lex diagnostics reuse `#5007` with exact catalog phases; `InlineLineComment`
+# (`E0085`) and `RetiredGlyph` (`E0396`/`E0400`/`E0404`/`E0406`/`E0410`) emit tokens for parser claims.
 
 import from "./symbol" let symbol
 import from "./token" let token
@@ -676,11 +676,13 @@ fn token_counts_as_line_code(token.TokenKind kind) → bool {
 
 fn init_math_prefix_keys(pk.LocalePack ∪ none pack) → map<string, string> {
     mut map<string, string> out ← empty
+    let pk.LocalePack ∪ none ? ← pack
 
+    # Mirrors Rust `pack.intrinsic_spelling(key).unwrap_or(key)`.
+    # `#5009` LocalePack does not yet expose `intrinsic_spelling`; never read
+    # `keywords_by_id` here (Latin `sin` is the `elif` keyword, not sine).
     for from MATH_PREFIX_KEYS let key {
-        if pack ⊨ none {
-            out[key] ← key
-        }
+        out[key] ← key
     }
 
     return out
@@ -954,9 +956,6 @@ fn scanner_scan_hash_comment(mut ScannerState state, unsigned start) → void {
     let symbol.SymbolId body_sym ← state.interner.intern_raw(trim_end_ascii_ws(body))
 
     if is_inline {
-        let string full_comment ← state.cursor.slice_text(start, comment_end) ⁇ "#"
-        let list<diag.DiagnosticArg> args ← [diag.arg_new("issue", INLINE_COMMENT_ISSUE), diag.arg_new("comment", full_comment)]
-        scanner_emit_error(mut state, "E0085", diag.LexErrorKind.InlineComment, start, comment_end, args)
         scanner_emit_token(mut state, variant InlineLineComment { symbol_id ← body_sym }, start)
         return
     }
@@ -1224,10 +1223,7 @@ fn scanner_handle_deprecated_glyph(mut ScannerState state, DeprecatedGlyphSpec s
             scanner_emit_token(mut state, kind, start)
             return true
         }
-        case Retired let kind, spec_ref {
-            let string glyph_text ← state.cursor.slice_text(start, end) ⁇ ""
-            let list<diag.DiagnosticArg> args ← [diag.arg_new("glyph", glyph_text), diag.arg_new("replacement", spec_ref.replacement)]
-            state.diagnostics.append(make_flat_diag(state.options, spec_ref.code, null, start, end, args))
+        case Retired let kind, ? {
             scanner_emit_token(mut state, kind, start)
             return true
         }
@@ -1498,6 +1494,9 @@ describe "D1 identifiers, keywords, and locale packs" {
         assert (en_res.reader_keyword_latin_keys.get("fn") ⁇ "") ≡ "functio"
         assert (en_res.reader_type_latin_keys.get("string") ⁇ "") ≡ "textus"
         assert en_res.reader_keyword_latin_keys.get("functio") ⊨ none
+        assert en_res.reader_math_prefix_keys.length() ≡ 17
+        assert (en_res.reader_math_prefix_keys.get("sin") ⁇ "") ≡ "sin"
+        assert (en_res.reader_math_prefix_keys.get("cos") ⁇ "") ≡ "cos"
         assert kind_tag(en_res.tokens[0].kind) ≡ "Ident"
         assert ident_text(en_res, en_res.tokens[0]) ≡ "fn"
         assert en_res.tokens[0].start ≡ 0 and en_res.tokens[0].end ≡ 2
@@ -1567,36 +1566,29 @@ describe "D1 operators, glyphs, retired glyphs, and superscripts" {
         assert res.tokens[22].is_eof()
     }
 
-    test "d1.glyph.retired_glyph_diagnostics_have_exact_phases" {
+    test "d1.glyph.retired_glyph_tokens_preserve_canonical_and_code" {
         let LexResult res ← lex("a·b ≠ ≤ ≥ ⤒ ⤓ ᵀ")
-        assert ¬ res.success()
-        assert res.diagnostics.length() ≡ 7
+        assert res.success()
+        assert res.diagnostics.length() ≡ 0
 
-        let diag.Diagnostic d_dot ← res.diagnostics[0]
-        assert (d_dot.code ⁇ "") ≡ "E0396"
-        assert diag.phase_eq(d_dot.phase, diag.DiagnosticPhase.Parse)
-        assert d_dot.span ⊭ none and d_dot.span.start ≡ 1 and d_dot.span.end ≡ 3
+        let list<signed> indices ← [1, 3, 4, 5, 6, 7, 8]
+        let list<string> expected_canonicals ← ["MiddleDot", "BangEq", "LtEq", "GtEq", "Maximum", "Minimum", "Transpose"]
+        let list<string> expected_codes ← ["E0396", "E0404", "E0406", "E0406", "E0400", "E0400", "E0410"]
 
-        let diag.Diagnostic d_neq ← res.diagnostics[1]
-        assert (d_neq.code ⁇ "") ≡ "E0404"
-        assert diag.phase_eq(d_neq.phase, diag.DiagnosticPhase.Parse)
+        for exclusive indices.length() let i {
+            let signed idx ← indices[i]
+            let token.Token glyph_tok ← res.tokens[idx]
 
-        assert (res.diagnostics[2].code ⁇ "") ≡ "E0406"
-        assert diag.phase_eq(res.diagnostics[2].phase, diag.DiagnosticPhase.Lex)
-        assert (res.diagnostics[3].code ⁇ "") ≡ "E0406"
-        assert (res.diagnostics[4].code ⁇ "") ≡ "E0400"
-        assert (res.diagnostics[5].code ⁇ "") ≡ "E0400"
-        assert (res.diagnostics[6].code ⁇ "") ≡ "E0410"
-
-        let token.Token dot_tok ← res.tokens[1]
-
-        match dot_tok.kind {
-            case RetiredGlyph let canonical, code {
-                assert canonical ≡ "MiddleDot"
-                assert code ≡ "E0396"
+            match glyph_tok.kind {
+                case RetiredGlyph let canonical, code {
+                    assert canonical ≡ expected_canonicals[i]
+                    assert code ≡ expected_codes[i]
+                }
+                default then assert false
             }
-            default then assert false
         }
+
+        assert res.tokens[1].start ≡ 1 and res.tokens[1].end ≡ 3
     }
 
     test "d1.glyph.simulated_canonical_and_purged_edition_actions" {
@@ -1670,7 +1662,8 @@ describe "D1 trivia, comments, newlines, bidi, and literal hook" {
     test "d1.trivia.standalone_inline_comments_newlines_and_eof" {
         let string src ← "# lead   \nlet x # inline  \r\n# tail  "
         let LexResult res ← lex(src)
-        assert ¬ res.success()
+        assert res.success()
+        assert res.diagnostics.length() ≡ 0
         assert kind_tag(res.tokens[0].kind) ≡ "LineComment"
         assert comment_text(res, res.tokens[0]) ≡ " lead"
         assert res.tokens[0].start ≡ 0 and res.tokens[0].end ≡ 9
@@ -1685,11 +1678,6 @@ describe "D1 trivia, comments, newlines, bidi, and literal hook" {
         assert comment_text(res, res.tokens[6]) ≡ " tail"
         assert res.tokens[7].is_eof()
         assert res.tokens[7].start ≡ res.byte_len and res.tokens[7].end ≡ res.byte_len
-
-        assert res.diagnostics.length() ≡ 1
-        assert (res.diagnostics[0].code ⁇ "") ≡ "E0085"
-        assert diag.phase_eq(res.diagnostics[0].phase, diag.DiagnosticPhase.Lex)
-        assert (diag.arg_value(res.diagnostics[0].args, "issue") ⁇ "") ≡ INLINE_COMMENT_ISSUE
     }
 
     test "d1.comment.c_style_and_bidi_controls" {
@@ -1702,10 +1690,9 @@ describe "D1 trivia, comments, newlines, bidi, and literal hook" {
 
         let LexResult b_res ← lex("a\u{202E}b # c\u{2066}d")
         assert ¬ b_res.success()
-        assert b_res.diagnostics.length() ≡ 3
+        assert b_res.diagnostics.length() ≡ 2
         assert (b_res.diagnostics[0].code ⁇ "") ≡ "E1887"
         assert (b_res.diagnostics[1].code ⁇ "") ≡ "E1887"
-        assert (b_res.diagnostics[2].code ⁇ "") ≡ "E0085"
     }
 
     test "d1.trivia.empty_cr_only_and_trailing_whitespace" {
