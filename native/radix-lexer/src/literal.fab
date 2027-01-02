@@ -1,0 +1,1989 @@
++++ toml
+locale = "en"
+
++++ faber
+# Numeric and quoted literal scanning and payload decoders for native `radix-lexer`.
+# Mirrors `scan.rs` (G19/G20), `string_literal.rs`, `ascii_literal.rs`, and
+# `byte_literal.rs` at freeze `d536b5214` (unchanged since B6 `3a4699289`).
+# Consumes `#5010` `Cursor`/`Interner`/`Token` and `#5007` `Span`/`Diagnostic`.
+
+import from "./symbol"
+import from "./token"
+import from "./cursor"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+
+@ public
+const string NEWLINE_GLYPH = "\u{21B5}"
+
+@ public
+const u32 NEWLINE_GLYPH_SCALAR = 8629
+
+@ public
+const u64 U64_MAX = 18446744073709551615
+
+const u32 MAX_ASCII_SCALAR = 127
+const u32 MAX_UNICODE_SCALAR = 1114111
+const u32 SURROGATE_LO = 55296
+const u32 SURROGATE_HI = 57343
+const unsigned MAX_UNICODE_ESCAPE_DIGITS = 6
+const u32 BYTE_LF = 10
+const u32 BYTE_CR = 13
+const u32 BYTE_TAB = 9
+const u32 BYTE_FF = 12
+const u32 BYTE_SPACE = 32
+const u32 BYTE_QUOTE = 34
+const u32 BYTE_APOS = 39
+const u32 BYTE_PLUS = 43
+const u32 BYTE_MINUS = 45
+const u32 BYTE_DOT = 46
+const u32 BYTE_SLASH = 47
+const u32 BYTE_BACKSLASH = 92
+const b8 BYTE_BACKSLASH_B8 = 92
+const b8 BYTE_U_LOWER_B8 = 117
+const u32 BYTE_UNDERSCORE = 95
+const u32 BYTE_BACKTICK = 96
+const u32 BYTE_PIPE = 124
+const u32 BYTE_GUILLEMET_OPEN = 171
+const u32 BYTE_GUILLEMET_CLOSE = 187
+const u32 SCALAR_SUP_MINUS = 8315
+const unsigned GUILLEMET_DELIM_LEN = 2
+
+# =========================================================================
+# PUBLIC TYPES
+# =========================================================================
+@ public
+enum TextDelimiter {
+    Quote,
+    Guillemet,
+    Backtick
+}
+
+@ public
+enum TextusLiteralError {
+    InvalidUnicodeEscape
+}
+
+@ public
+union AsciiLiteralError {
+    InvalidEscape,
+    NonAsciiScalar {
+        u32 scalar
+    },
+    UnescapedControl {
+        u32 scalar
+    }
+}
+
+@ public
+union OctetiLiteralError {
+    InvalidCharacter {
+        u32 scalar
+    },
+    OddDigitCount
+}
+
+@ public
+union GuillemetDecode {
+    Canonical {
+        string text
+    },
+    UnderIndented {
+        unsigned line
+    }
+}
+
+@ public
+class InvalidEscapeInfo {
+    let unsigned offset
+    let u32 scalar
+}
+
+@ public
+class LiteralScanResult {
+    let token.Token token
+    let unsigned next_offset
+    let symbol.SymbolId raw_lexeme
+    let symbol.SymbolId ∪ none decoded_text
+    let list<b8> ∪ none decoded_bytes
+    let symbol.SymbolId ∪ none authored_int_spelling
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+# =========================================================================
+# SCALAR, UTF-8, AND DIAGNOSTIC HELPERS
+# =========================================================================
+@ public
+fn is_trojan_bidi_control(u32 scalar) → bool {
+    return (scalar ≽ 8234 and scalar ≼ 8238) or (scalar ≽ 8294 and scalar ≼ 8297)
+}
+
+@ public
+fn is_leading_sign_operator(u32 scalar) → bool {
+    return scalar ∈ [BYTE_PLUS, BYTE_MINUS]
+}
+
+fn is_ascii_digit(u32 scalar) → bool {
+    return scalar ≽ 48 and scalar ≼ 57
+}
+
+fn is_ascii_alnum(u32 scalar) → bool {
+    if is_ascii_digit(scalar) then return true
+
+    if scalar ≽ 65 and scalar ≼ 90 then return true
+
+    return scalar ≽ 97 and scalar ≼ 122
+}
+
+fn is_ascii_whitespace(u32 scalar) → bool {
+    return scalar ∈ [BYTE_SPACE, BYTE_TAB, BYTE_LF, BYTE_FF, BYTE_CR]
+}
+
+fn is_ascii_control(u32 scalar) → bool {
+    return scalar ≺ 32 or scalar ≡ 127 or (scalar ≽ 128 and scalar ≼ 159)
+}
+
+fn hex_digit_value(u32 scalar) → u32 ∪ none {
+    if scalar ≽ 48 and scalar ≼ 57 then return scalar - 48
+
+    if scalar ≽ 65 and scalar ≼ 70 then return scalar - 55
+
+    if scalar ≽ 97 and scalar ≼ 102 then return scalar - 87
+
+    return null
+}
+
+fn digit_value_for_radix(u32 scalar, u32 radix) → u32 ∪ none {
+    let u32 ∪ none val ← hex_digit_value(scalar)
+
+    if val ⊨ none or val ≽ radix then return null
+
+    return val
+}
+
+fn superscript_digit_value(u32 scalar) → u64 ∪ none {
+    switch scalar {
+        case 8304 then return 0 ∷ u64
+        case 185 then return 1 ∷ u64
+        case 178 then return 2 ∷ u64
+        case 179 then return 3 ∷ u64
+        case 8308 then return 4 ∷ u64
+        case 8309 then return 5 ∷ u64
+        case 8310 then return 6 ∷ u64
+        case 8311 then return 7 ∷ u64
+        case 8312 then return 8 ∷ u64
+        case 8313 then return 9 ∷ u64
+        default then return null
+    }
+}
+
+fn is_valid_unicode_scalar(u32 scalar) → bool {
+    if scalar ≻ MAX_UNICODE_SCALAR then return false
+
+    return scalar ≺ SURROGATE_LO or scalar ≻ SURROGATE_HI
+}
+
+fn u32_to_b8(u32 value) → b8 {
+    return (value ↦ u8 ⊥ 0) ↦ b8
+}
+
+fn u64_to_b8(u64 value) → b8 {
+    return (value ↦ u8 ⊥ 0) ↦ b8
+}
+
+fn decode_bytes_or(list<b8> bytes, string fallback) → string {
+    do {
+        let string decoded ↤ bytes
+        return decoded
+    }
+    catch err {
+        return fallback
+    }
+}
+
+fn append_utf8_scalar(mut list<b8> out, u32 scalar) → void {
+    if scalar ≺ 128 {
+        out.append(u32_to_b8(scalar))
+        return
+    }
+
+    if scalar ≺ 2048 {
+        out.append(u64_to_b8(192 + scalar / 64))
+        out.append(u64_to_b8(128 + scalar % 64))
+        return
+    }
+
+    if scalar ≺ 65536 {
+        out.append(u64_to_b8(224 + scalar / 4096))
+        out.append(u64_to_b8(128 + (scalar / 64) % 64))
+        out.append(u64_to_b8(128 + scalar % 64))
+        return
+    }
+
+    out.append(u64_to_b8(240 + scalar / 262144))
+    out.append(u64_to_b8(128 + (scalar / 4096) % 64))
+    out.append(u64_to_b8(128 + (scalar / 64) % 64))
+    out.append(u64_to_b8(128 + scalar % 64))
+}
+
+fn scalar_to_string(u32 scalar) → string {
+    mut list<b8> out ← empty
+    append_utf8_scalar(mut out, scalar)
+    return decode_bytes_or(out, "")
+}
+
+fn hex_nibble_upper(u32 n) → b8 {
+    let u32 code ← when n ≺ 10 then 48 + n else 55 + n
+    return u32_to_b8(code)
+}
+
+fn format_unicode_codepoint(u32 scalar) → string {
+    mut list<b8> out ← [85 ∷ b8, 43 ∷ b8]
+
+    if scalar ≻ 65535 {
+        mut u32 shift ← scalar / 65536
+
+        if shift ≻ 15 {
+            out.append(hex_nibble_upper(shift / 16))
+            shift ← shift % 16
+        }
+
+        out.append(hex_nibble_upper(shift))
+    }
+
+    let u32 low16 ← scalar % 65536
+    out.append(hex_nibble_upper((low16 / 4096) % 16))
+    out.append(hex_nibble_upper((low16 / 256) % 16))
+    out.append(hex_nibble_upper((low16 / 16) % 16))
+    out.append(hex_nibble_upper(low16 % 16))
+
+    do {
+        let string text ↤ out
+        return text
+    }
+    catch err {
+        return "U+0000"
+    }
+}
+
+fn make_lex_diag(string code, diagnostic.LexErrorKind kind, unsigned unit_id, unsigned start, unsigned end, list<diagnostic.DiagnosticArg> args) → diagnostic.Diagnostic {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.Lex)
+    assert base ⊭ none
+    let span_mod.Span loc ← span_mod.span_new(start, end)
+    mut diagnostic.Diagnostic d ← diagnostic.diagnostic_with_lex_kind(base, kind)
+    d ← diagnostic.diagnostic_with_file_span(d, unit_id, "", loc)
+
+    if args.length() ≻ 0 {
+        d ← diagnostic.diagnostic_with_args(d, args)
+    }
+
+    return d
+}
+
+fn check_bidi_in_range(cursor.Cursor cur, unsigned unit_id, unsigned range_start, unsigned range_end, mut list<diagnostic.Diagnostic> diags) → void {
+    mut unsigned pos ← range_start
+
+    for ∞ while pos ≺ range_end {
+        let cursor.CursorStep ∪ none step ← cursor.decode_utf8_at(cur.bytes, pos)
+
+        if step ⊨ none then break
+
+        if step.valid and is_trojan_bidi_control(step.scalar) {
+            let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("char", format_unicode_codepoint(step.scalar))]
+            diags.append(make_lex_diag("E1887", diagnostic.CharacterUnexpected, unit_id, step.start, step.end, args))
+        }
+
+        pos ← step.end
+    }
+}
+
+fn seek_cursor_at(mut cursor.Cursor cur, unsigned offset) → bool {
+    if offset ≻ cur.len() or ¬ cur.is_char_boundary(offset) {
+        return false
+    }
+
+    cur.offset ← offset
+    return true
+}
+
+fn slice_raw_text(cursor.Cursor cur, unsigned start, unsigned end) → string {
+    return cur.slice_text(start, end) ⁇ ""
+}
+
+# =========================================================================
+# UNICODE ESCAPE AND TEXTUS / ASCII / BYTE DECODERS
+# =========================================================================
+class UnicodeEscapeStep {
+    let u32 scalar
+    let unsigned next_offset
+}
+
+fn parse_unicode_escape_at(list<b8> bytes, unsigned offset) → UnicodeEscapeStep ∪ none {
+    let cursor.CursorStep ∪ none open ← cursor.decode_utf8_at(bytes, offset)
+
+    if open ⊨ none or ¬ open.valid or open.scalar ≢ 123 {
+        return null
+    }
+
+    mut unsigned pos ← open.end
+    mut u32 value ← 0
+    mut unsigned digits ← 0
+
+    for ∞ {
+        let cursor.CursorStep ∪ none step ← cursor.decode_utf8_at(bytes, pos)
+
+        if step ⊨ none or ¬ step.valid then return null
+
+        pos ← step.end
+
+        if step.scalar ≡ 125 then break
+
+        digits ↑
+
+        if digits ≻ MAX_UNICODE_ESCAPE_DIGITS then return null
+
+        let u32 ∪ none digit ← hex_digit_value(step.scalar)
+
+        if digit ⊨ none then return null
+
+        value ← value * 16 + digit
+    }
+
+    if digits ≡ 0 or ¬ is_valid_unicode_scalar(value) {
+        return null
+    }
+
+    return UnicodeEscapeStep { scalar ← value, next_offset ← pos }
+}
+
+fn own_delimiter_scalar(TextDelimiter delimiter) → u32 {
+    match delimiter {
+        case Quote then return BYTE_QUOTE
+        case Guillemet then return BYTE_GUILLEMET_CLOSE
+        case Backtick then return BYTE_BACKTICK
+    }
+}
+
+fn is_allowed_text_escape(u32 escaped, u32 own) → bool {
+    if escaped ∈ [BYTE_BACKSLASH, 110 ∷ u32, 116 ∷ u32, 114 ∷ u32] {
+        return true
+    }
+
+    return escaped ≡ own
+}
+
+@ public
+fn first_invalid_escape(string raw, TextDelimiter delimiter) → InvalidEscapeInfo ∪ none {
+    let list<b8> bytes ↤ raw
+    let u32 own ← own_delimiter_scalar(delimiter)
+    mut unsigned pos ← 0
+
+    for ∞ {
+        let cursor.CursorStep ∪ none step ← cursor.decode_utf8_at(bytes, pos)
+
+        if step ⊨ none then return null
+
+        pos ← step.end
+
+        if ¬ step.valid or step.scalar ≢ BYTE_BACKSLASH {
+            continue
+        }
+
+        let cursor.CursorStep ∪ none next ← cursor.decode_utf8_at(bytes, pos)
+
+        if next ⊨ none then return InvalidEscapeInfo { offset ← step.start, scalar ← BYTE_BACKSLASH }
+
+        pos ← next.end
+
+        if next.scalar ≡ 117 {
+            let UnicodeEscapeStep ∪ none parsed ← parse_unicode_escape_at(bytes, pos)
+
+            if parsed ⊨ none then return InvalidEscapeInfo { offset ← step.start, scalar ← 117 ∷ u32 }
+
+            pos ← parsed.next_offset
+            continue
+        }
+
+        if ¬ is_allowed_text_escape(next.scalar, own) {
+            return InvalidEscapeInfo { offset ← step.start, scalar ← next.scalar }
+        }
+    }
+}
+
+fn escaped_simple_scalar(u32 next) → u32 ∪ none {
+    switch next {
+        case 92 then return BYTE_BACKSLASH
+        case 34 then return BYTE_QUOTE
+        case 187 then return BYTE_GUILLEMET_CLOSE
+        case 96 then return BYTE_BACKTICK
+        case 110 then return BYTE_LF
+        case 116 then return BYTE_TAB
+        case 114 then return BYTE_CR
+        default then return null
+    }
+}
+
+fn append_bytes_raw(mut list<b8> out, list<b8> src, unsigned start, unsigned end) → void {
+    for range start ‥ end let i {
+        out.append(src[i ↦ signed ⊥ 0])
+    }
+}
+
+fn decode_textus_escape(list<b8> bytes, unsigned pos, bool strict, mut list<b8> out) → unsigned ⇥ TextusLiteralError {
+    let cursor.CursorStep ∪ none next ← cursor.decode_utf8_at(bytes, pos)
+
+    if next ⊨ none {
+        out.append(BYTE_BACKSLASH_B8)
+        return pos
+    }
+
+    let u32 ∪ none simple ← escaped_simple_scalar(next.scalar)
+
+    if simple ⊭ none {
+        append_utf8_scalar(mut out, simple)
+        return next.end
+    }
+
+    if next.scalar ≢ 117 {
+        out.append(BYTE_BACKSLASH_B8)
+        append_bytes_raw(mut out, bytes, next.start, next.end)
+        return next.end
+    }
+
+    let UnicodeEscapeStep ∪ none parsed ← parse_unicode_escape_at(bytes, next.end)
+
+    if parsed ⊭ none {
+        append_utf8_scalar(mut out, parsed.scalar)
+        return parsed.next_offset
+    }
+
+    if strict then throw InvalidUnicodeEscape
+
+    out.append(BYTE_BACKSLASH_B8)
+    out.append(BYTE_U_LOWER_B8)
+    return next.end
+}
+
+fn decode_textus_bytes(string raw, bool strict) → string ⇥ TextusLiteralError {
+    let list<b8> bytes ↤ raw
+    mut list<b8> out ← empty
+    mut unsigned pos ← 0
+
+    for ∞ {
+        let cursor.CursorStep ∪ none step ← cursor.decode_utf8_at(bytes, pos)
+
+        if step ⊨ none then break
+
+        pos ← step.end
+
+        if step.valid and step.scalar ≡ NEWLINE_GLYPH_SCALAR {
+            append_utf8_scalar(mut out, BYTE_LF)
+            continue
+        }
+
+        if ¬ step.valid or step.scalar ≢ BYTE_BACKSLASH {
+            append_bytes_raw(mut out, bytes, step.start, step.end)
+            continue
+        }
+
+        pos ← decode_textus_escape(bytes, pos, strict, mut out)
+    }
+
+    return decode_bytes_or(out, raw)
+}
+
+@ public
+fn decode_textus_literal(string raw) → string {
+    return decode_textus_bytes(raw, false) ⊥ raw
+}
+
+@ public
+fn try_decode_textus_literal(string raw) → string ⇥ TextusLiteralError {
+    return decode_textus_bytes(raw, true)
+}
+
+fn decode_ascii_escape(list<b8> bytes, unsigned pos, u32 next_scalar) → UnicodeEscapeStep ∪ none {
+    switch next_scalar {
+        case 92 then return UnicodeEscapeStep { scalar ← BYTE_BACKSLASH, next_offset ← pos }
+        case 39 then return UnicodeEscapeStep { scalar ← BYTE_APOS, next_offset ← pos }
+        case 110 then return UnicodeEscapeStep { scalar ← BYTE_LF, next_offset ← pos }
+        case 116 then return UnicodeEscapeStep { scalar ← BYTE_TAB, next_offset ← pos }
+        case 114 then return UnicodeEscapeStep { scalar ← BYTE_CR, next_offset ← pos }
+        case 117 then pass
+        default then return null
+    }
+
+    let UnicodeEscapeStep ∪ none parsed ← parse_unicode_escape_at(bytes, pos)
+
+    if parsed ⊨ none or parsed.scalar ≻ MAX_ASCII_SCALAR {
+        return null
+    }
+
+    return parsed
+}
+
+fn decode_ascii_step(list<b8> bytes, cursor.CursorStep step, mut list<b8> out) → unsigned ⇥ AsciiLiteralError {
+    if step.valid and step.scalar ≡ BYTE_BACKSLASH {
+        let cursor.CursorStep ∪ none next ← cursor.decode_utf8_at(bytes, step.end)
+
+        if next ⊨ none or ¬ next.valid then throw variant InvalidEscape
+
+        let UnicodeEscapeStep ∪ none esc ← decode_ascii_escape(bytes, next.end, next.scalar)
+
+        if esc ⊨ none then throw variant InvalidEscape
+
+        out.append(u32_to_b8(esc.scalar))
+        return esc.next_offset
+    }
+
+    if is_ascii_control(step.scalar) and step.scalar ∉ [BYTE_LF, BYTE_CR, BYTE_TAB] {
+        throw variant UnescapedControl { scalar ← step.scalar }
+    }
+
+    if ¬ step.valid or step.scalar ≻ MAX_ASCII_SCALAR {
+        throw variant NonAsciiScalar { scalar ← step.scalar }
+    }
+
+    out.append(u32_to_b8(step.scalar))
+    return step.end
+}
+
+@ public
+fn decode_ascii_literal(string raw) → string ⇥ AsciiLiteralError {
+    let list<b8> bytes ↤ raw
+    mut list<b8> out ← empty
+    mut unsigned pos ← 0
+
+    for ∞ {
+        let cursor.CursorStep ∪ none step ← cursor.decode_utf8_at(bytes, pos)
+
+        if step ⊨ none then break
+
+        pos ← decode_ascii_step(bytes, step, mut out)
+    }
+
+    do {
+        let string decoded ↤ out
+        return decoded
+    }
+    catch err {
+        throw variant InvalidEscape
+    }
+}
+
+@ public
+fn decode_hex_bytes(string raw) → list<b8> ⇥ OctetiLiteralError {
+    let list<b8> bytes ↤ raw
+    mut list<u32> nibbles ← empty
+    mut unsigned pos ← 0
+
+    for ∞ {
+        let cursor.CursorStep ∪ none step ← cursor.decode_utf8_at(bytes, pos)
+
+        if step ⊨ none then break
+
+        pos ← step.end
+
+        if step.valid and is_ascii_whitespace(step.scalar) {
+            continue
+        }
+
+        let u32 ∪ none val ← when step.valid then hex_digit_value(step.scalar) else null
+
+        if val ⊨ none then throw variant InvalidCharacter { scalar ← step.scalar }
+
+        nibbles.append(val)
+    }
+
+    if nibbles.length() % 2 ≢ 0 then throw variant OddDigitCount
+
+    mut list<b8> out ← empty
+    mut unsigned i ← 0
+
+    for ∞ while i ≺ nibbles.length() {
+        let u32 hi ← nibbles[i ↦ signed ⊥ 0]
+        let u32 lo ← nibbles[(i + 1) ↦ signed ⊥ 0]
+        out.append(u32_to_b8(hi * 16 + lo))
+        i ← i + 2
+    }
+
+    return out
+}
+
+# =========================================================================
+# BACKTICK, GUILLEMET, AND ENCODING HELPERS
+# =========================================================================
+fn append_backtick_escape(list<b8> bytes, unsigned pos, mut list<b8> out) → unsigned {
+    out.append(BYTE_BACKSLASH_B8)
+    let cursor.CursorStep ∪ none next ← cursor.decode_utf8_at(bytes, pos)
+
+    if next ⊨ none then return pos
+
+    if next.valid and next.scalar ≡ NEWLINE_GLYPH_SCALAR {
+        let list<b8> esc_glyph ↤ "\\\\u{21B5}"
+        out.extend(esc_glyph)
+        return next.end
+    }
+
+    append_bytes_raw(mut out, bytes, next.start, next.end)
+    return next.end
+}
+
+@ public
+fn canonical_backtick_payload(string raw) → string {
+    if ¬ raw.contains(NEWLINE_GLYPH) then return raw
+
+    let list<b8> bytes ↤ raw
+    mut list<b8> out ← empty
+    mut unsigned pos ← 0
+
+    for ∞ {
+        let cursor.CursorStep ∪ none step ← cursor.decode_utf8_at(bytes, pos)
+
+        if step ⊨ none then break
+
+        pos ← step.end
+
+        if step.valid and step.scalar ≡ BYTE_BACKSLASH {
+            pos ← append_backtick_escape(bytes, pos, mut out)
+            continue
+        }
+
+        if step.valid and step.scalar ≡ NEWLINE_GLYPH_SCALAR {
+            let list<b8> glyph ↤ "\\u{21B5}"
+            out.extend(glyph)
+            continue
+        }
+
+        append_bytes_raw(mut out, bytes, step.start, step.end)
+    }
+
+    return decode_bytes_or(out, raw)
+}
+
+fn expand_newline_glyph(string text) → string {
+    if ¬ text.contains(NEWLINE_GLYPH) then return text
+
+    return text.replace(NEWLINE_GLYPH, "\n")
+}
+
+fn finish_guillemet(string text) → GuillemetDecode {
+    if text.contains("\\") {
+        return variant Canonical { text ← text.replace("\\", "\\\\") }
+    }
+
+    return variant Canonical { text ← text }
+}
+
+fn strip_leading_newline(string raw) → string ∪ none {
+    if raw.starts_with("\r\n") then return raw.slice(2, raw.length()) ⊥ null
+
+    if raw.starts_with("\n") then return raw.slice(1, raw.length()) ⊥ null
+
+    return null
+}
+
+fn find_last_lf(list<b8> bytes) → unsigned ∪ none {
+    mut unsigned i ← bytes.length()
+
+    for ∞ while i ≻ 0 {
+        i ↓
+
+        if bytes[i ↦ signed ⊥ 0] ↦ u8 ≡ BYTE_LF then return i
+    }
+
+    return null
+}
+
+fn is_indent_whitespace_only(string text) → bool {
+    let list<b8> bytes ↤ text
+
+    for exclusive bytes.length() let i {
+        let u8 b ↤ bytes[i ↦ signed ⊥ 0]
+
+        if b ≢ BYTE_SPACE and b ≢ BYTE_TAB {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn strip_trailing_cr(list<b8> bytes, unsigned end) → unsigned {
+    if end ≻ 0 and bytes[(end - 1) ↦ signed ⊥ 0] ↦ u8 ≡ BYTE_CR {
+        return end - 1
+    }
+
+    return end
+}
+
+fn slice_string_safe(list<b8> bytes, unsigned start, unsigned end) → string {
+    let list<b8> piece ← bytes.slice(start ↦ signed ⊥ 0, end ↦ signed ⊥ 0) ⊥ empty
+
+    do {
+        let string text ↤ piece
+        return text
+    }
+    catch err {
+        return ""
+    }
+}
+
+fn dedent_guillemet_line(string content, string base, string terminator, unsigned line_no, mut list<string> parts) → unsigned ∪ none {
+    let bool blank ← content.length() ≡ 0 or is_indent_whitespace_only(content)
+
+    if content.starts_with(base) {
+        let string stripped ← content.slice(base.length(), content.length()) ⊥ ""
+        parts.append(expand_newline_glyph(stripped))
+        parts.append(terminator)
+        return null
+    }
+
+    if blank {
+        parts.append(terminator)
+        return null
+    }
+
+    return line_no
+}
+
+fn line_terminator_str(bool has_lf, unsigned content_end, unsigned line_end) → string {
+    if ¬ has_lf then return ""
+
+    if content_end ≺ line_end then return "\r\n"
+
+    return "\n"
+}
+
+fn dedent_guillemet_body(string body, string base) → GuillemetDecode {
+    let list<b8> bytes ↤ body
+    let unsigned total ← bytes.length()
+    mut list<string> parts ← empty
+    mut unsigned start ← 0
+    mut unsigned line_no ← 1
+
+    for ∞ while start ≺ total {
+        mut unsigned line_end ← total
+        mut bool has_lf ← false
+
+        for range start ‥ total let i {
+            if bytes[i ↦ signed ⊥ 0] ↦ u8 ≡ BYTE_LF {
+                line_end ← i
+                has_lf ← true
+                break
+            }
+        }
+
+        let unsigned content_end ← when has_lf then strip_trailing_cr(bytes, line_end) else line_end
+        let string terminator ← line_terminator_str(has_lf, content_end, line_end)
+        let string content ← slice_string_safe(bytes, start, content_end)
+        let unsigned ∪ none bad_line ← dedent_guillemet_line(content, base, terminator, line_no, mut parts)
+
+        if bad_line ⊭ none then return variant UnderIndented { line ← bad_line }
+
+        start ← when has_lf then line_end + 1 else total
+        line_no ↑
+    }
+
+    return finish_guillemet(parts.join(""))
+}
+
+@ public
+fn canonical_guillemet_payload(string raw) → GuillemetDecode {
+    let string ∪ none rest ← strip_leading_newline(raw)
+
+    if rest ⊨ none then return finish_guillemet(expand_newline_glyph(raw))
+
+    let list<b8> rest_bytes ↤ rest
+    let unsigned ∪ none last_lf ← find_last_lf(rest_bytes)
+
+    if last_lf ⊨ none {
+        if ¬ is_indent_whitespace_only(rest) then return finish_guillemet(expand_newline_glyph(rest))
+
+        return finish_guillemet("")
+    }
+
+    let string base ← slice_string_safe(rest_bytes, last_lf + 1, rest_bytes.length())
+
+    if ¬ is_indent_whitespace_only(base) then return finish_guillemet(expand_newline_glyph(rest))
+
+    let unsigned body_end ← strip_trailing_cr(rest_bytes, last_lf)
+    let string body ← slice_string_safe(rest_bytes, 0, body_end)
+    return dedent_guillemet_body(body, base)
+}
+
+@ public
+fn encode_textus_literal(string decoded) → string {
+    let list<b8> bytes ↤ decoded
+    mut list<b8> out ← empty
+    mut unsigned pos ← 0
+
+    for ∞ {
+        let cursor.CursorStep ∪ none step ← cursor.decode_utf8_at(bytes, pos)
+
+        if step ⊨ none then break
+
+        pos ← step.end
+
+        if step.valid {
+            switch step.scalar {
+                case 92 {
+                    let list<b8> esc ↤ "\\\\"
+                    out.extend(esc)
+                    continue
+                }
+                case 34 {
+                    let list<b8> esc ↤ "\\\""
+                    out.extend(esc)
+                    continue
+                }
+                case 10 {
+                    let list<b8> esc ↤ "\\n"
+                    out.extend(esc)
+                    continue
+                }
+                case 13 {
+                    let list<b8> esc ↤ "\\r"
+                    out.extend(esc)
+                    continue
+                }
+                case 9 {
+                    let list<b8> esc ↤ "\\t"
+                    out.extend(esc)
+                    continue
+                }
+                case 8629 {
+                    let list<b8> esc ↤ "\\u{21B5}"
+                    out.extend(esc)
+                    continue
+                }
+                default then pass
+            }
+        }
+
+        append_bytes_raw(mut out, bytes, step.start, step.end)
+    }
+
+    do {
+        let string result ↤ out
+        return result
+    }
+    catch err {
+        return decoded
+    }
+}
+
+@ public
+fn guillemet_raw_safe(string text) → bool {
+    if text.starts_with("\n") or text.starts_with("\r") {
+        return false
+    }
+
+    let list<b8> bytes ↤ text
+    mut signed depth ← 0
+    mut unsigned pos ← 0
+
+    for ∞ {
+        let cursor.CursorStep ∪ none step ← cursor.decode_utf8_at(bytes, pos)
+
+        if step ⊨ none then break
+
+        pos ← step.end
+
+        if ¬ step.valid then continue
+
+        if step.scalar ≡ BYTE_GUILLEMET_OPEN {
+            depth ↑
+        }
+        elif step.scalar ≡ BYTE_GUILLEMET_CLOSE {
+            depth ↓
+
+            if depth ≺ 0 then return false
+        }
+        elif step.scalar ≡ NEWLINE_GLYPH_SCALAR {
+            return false
+        }
+    }
+
+    return depth ≡ 0
+}
+
+# =========================================================================
+# NUMERIC SCANNERS
+# =========================================================================
+fn clean_numeric_text(string text) → string {
+    return text.replace("_", "")
+}
+
+fn has_non_zero_significand(string text) → bool {
+    let list<b8> bytes ↤ text
+
+    for exclusive bytes.length() let i {
+        let u8 b ↤ bytes[i ↦ signed ⊥ 0]
+
+        if b ≽ 49 and b ≼ 57 then return true
+
+        if b ≡ 101 or b ≡ 69 then return false
+    }
+
+    return false
+}
+
+fn parse_u64_radix(string clean, u32 radix) → u64 ∪ none {
+    if clean.length() ≡ 0 then return null
+
+    let list<b8> bytes ↤ clean
+    mut u64 value ← 0
+    let u64 r ← radix ↦ u64
+
+    for exclusive bytes.length() let i {
+        let u8 raw_b ↤ bytes[i ↦ signed ⊥ 0]
+        let u32 ∪ none digit ← digit_value_for_radix(raw_b ↦ u32, radix)
+
+        if digit ⊨ none then return null
+
+        let u64 d ← digit ↦ u64
+
+        if value ≻ (U64_MAX - d) / r then return null
+
+        value ← value * r + d
+    }
+
+    return value
+}
+
+fn is_all_ascii_digits(string text) → bool {
+    if text.length() ≡ 0 then return false
+
+    let list<b8> bytes ↤ text
+
+    for exclusive bytes.length() let i {
+        let u8 raw_b ↤ bytes[i ↦ signed ⊥ 0]
+
+        if ¬ is_ascii_digit(raw_b ↦ u32) then return false
+    }
+
+    return true
+}
+
+fn has_exponent_digits(string clean) → bool {
+    let list<b8> bytes ↤ clean
+    mut bool found_exp ← false
+    mut unsigned pos ← 0
+
+    for exclusive bytes.length() let i {
+        let u8 b ↤ bytes[i ↦ signed ⊥ 0]
+
+        if b ≡ 101 or b ≡ 69 {
+            found_exp ← true
+            pos ← i + 1
+            break
+        }
+    }
+
+    if ¬ found_exp then return true
+
+    if pos ≺ bytes.length() {
+        let u8 sign ↤ bytes[pos ↦ signed ⊥ 0]
+
+        if sign ≡ BYTE_PLUS or sign ≡ BYTE_MINUS {
+            pos ↑
+        }
+    }
+
+    return pos ≺ bytes.length()
+}
+
+fn build_numeric_error(cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned start, string code) → LiteralScanResult {
+    let unsigned end ← cur.pos()
+    let string raw ← slice_raw_text(cur, start, end)
+    let symbol.SymbolId raw_sym ← interner.intern_raw(raw)
+    let list<diagnostic.Diagnostic> diags ← [make_lex_diag(code, diagnostic.NumberInvalid, unit_id, start, end, empty)]
+    return LiteralScanResult { token ← token.token_invalid(start, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← null, decoded_bytes ← null, authored_int_spelling ← null, diagnostics ← diags }
+}
+
+fn finish_big_integer(cursor.Cursor cur, symbol.Interner interner, unsigned start, string raw_text) → LiteralScanResult {
+    let unsigned end ← cur.pos()
+    let symbol.SymbolId sym ← interner.intern_raw(raw_text)
+    return LiteralScanResult { token ← token.token_big_integer(sym, start, end), next_offset ← end, raw_lexeme ← sym, decoded_text ← sym, decoded_bytes ← null, authored_int_spelling ← sym, diagnostics ← empty }
+}
+
+fn radix_error_code(u32 radix) → string {
+    switch radix {
+        case 16 then return "E0075"
+        case 2 then return "E0073"
+        case 8 then return "E0077"
+        default then return "E0076"
+    }
+}
+
+fn eat_radix_digits(cursor.Cursor cur, u32 radix) → void {
+    for ∞ {
+        let cursor.CursorStep ∪ none step ← cur.peek()
+
+        if step ⊨ none or ¬ step.valid then break
+
+        let bool ok ← step.scalar ≡ BYTE_UNDERSCORE or digit_value_for_radix(step.scalar, radix) ⊭ none
+
+        if ¬ ok then break
+
+        cur.advance()
+    }
+}
+
+fn eat_alnum_tail(cursor.Cursor cur) → void {
+    for ∞ {
+        let cursor.CursorStep ∪ none step ← cur.peek()
+
+        if step ⊨ none or ¬ step.valid then break
+
+        if step.scalar ≢ BYTE_UNDERSCORE and ¬ is_ascii_alnum(step.scalar) then break
+
+        cur.advance()
+    }
+}
+
+fn scan_radix_int(cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned start, u32 radix) → LiteralScanResult {
+    let string err_code ← radix_error_code(radix)
+    eat_radix_digits(cur, radix)
+    let cursor.CursorStep ∪ none after ← cur.peek()
+
+    if after ⊭ none and after.valid and is_ascii_alnum(after.scalar) and digit_value_for_radix(after.scalar, radix) ⊨ none {
+        eat_alnum_tail(cur)
+        return build_numeric_error(cur, interner, unit_id, start, err_code)
+    }
+
+    let unsigned end ← cur.pos()
+    let string raw_text ← slice_raw_text(cur, start, end)
+    let string digits_raw ← slice_raw_text(cur, start + 2, end)
+    let string clean ← clean_numeric_text(digits_raw)
+
+    if clean.length() ≡ 0 then return build_numeric_error(cur, interner, unit_id, start, err_code)
+
+    let u64 ∪ none parsed ← parse_u64_radix(clean, radix)
+
+    if parsed ⊭ none {
+        let symbol.SymbolId raw_sym ← interner.intern_raw(raw_text)
+        return LiteralScanResult { token ← token.token_integer(parsed, start, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← interner.intern_raw(clean), decoded_bytes ← null, authored_int_spelling ← raw_sym, diagnostics ← empty }
+    }
+
+    return finish_big_integer(cur, interner, start, raw_text)
+}
+
+fn finish_float_literal(cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned start, string raw_text, string clean) → LiteralScanResult {
+    if ¬ has_exponent_digits(clean) {
+        return build_numeric_error(cur, interner, unit_id, start, "E0074")
+    }
+
+    do {
+        let f64 value ↤ clean
+
+        if value.infinite() {
+            return build_numeric_error(cur, interner, unit_id, start, "E0071")
+        }
+
+        if value ≡ 0.0 and has_non_zero_significand(clean) {
+            return build_numeric_error(cur, interner, unit_id, start, "E0072")
+        }
+
+        let unsigned end ← cur.pos()
+        let symbol.SymbolId raw_sym ← interner.intern_raw(raw_text)
+        let symbol.SymbolId clean_sym ← interner.intern_raw(clean)
+        return LiteralScanResult { token ← token.token_float(value, clean_sym, start, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← clean_sym, decoded_bytes ← null, authored_int_spelling ← null, diagnostics ← empty }
+    }
+    catch err {
+        return build_numeric_error(cur, interner, unit_id, start, "E0074")
+    }
+}
+
+fn scan_decimal_fraction(cursor.Cursor cur) → bool {
+    let cursor.CursorStep ∪ none dot ← cur.peek()
+
+    if dot ⊨ none or ¬ dot.valid or dot.scalar ≢ BYTE_DOT {
+        return false
+    }
+
+    let cursor.CursorStep ∪ none next ← cur.peek_next()
+
+    if next ⊨ none or ¬ next.valid or ¬ is_ascii_digit(next.scalar) {
+        return false
+    }
+
+    cur.advance()
+    cur.eat_while(fn (cursor.CursorStep step) → bool ∴ step.valid and (is_ascii_digit(step.scalar) or step.scalar ≡ BYTE_UNDERSCORE))
+    return true
+}
+
+fn scan_decimal_exponent(cursor.Cursor cur) → bool {
+    let cursor.CursorStep ∪ none exp ← cur.peek()
+
+    if exp ⊨ none or ¬ exp.valid or (exp.scalar ≢ 101 and exp.scalar ≢ 69) {
+        return false
+    }
+
+    cur.advance()
+
+    if ¬ cur.eat_scalar(BYTE_PLUS) {
+        cur.eat_scalar(BYTE_MINUS)
+    }
+
+    cur.eat_while(fn (cursor.CursorStep step) → bool ∴ step.valid and (is_ascii_digit(step.scalar) or step.scalar ≡ BYTE_UNDERSCORE))
+    return true
+}
+
+fn maybe_radix_prefix(cursor.Cursor cur, u32 first) → u32 ∪ none {
+    if first ≢ 48 then return null
+
+    let cursor.CursorStep ∪ none next ← cur.peek()
+
+    if next ⊨ none or ¬ next.valid then return null
+
+    switch next.scalar {
+        case 120, 88 {
+            cur.advance()
+            return 16 ∷ u32
+        }
+        case 98, 66 {
+            cur.advance()
+            return 2 ∷ u32
+        }
+        case 111, 79 {
+            cur.advance()
+            return 8 ∷ u32
+        }
+        default then return null
+    }
+}
+
+@ public
+fn scan_number_at(mut cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned offset) → LiteralScanResult ∪ none {
+    if ¬ seek_cursor_at(mut cur, offset) then return null
+
+    let cursor.CursorStep ∪ none first ← cur.advance()
+
+    if first ⊨ none or ¬ first.valid or ¬ is_ascii_digit(first.scalar) {
+        return null
+    }
+
+    let u32 ∪ none radix ← maybe_radix_prefix(cur, first.scalar)
+
+    if radix ⊭ none then return scan_radix_int(cur, interner, unit_id, offset, radix)
+
+    cur.eat_while(fn (cursor.CursorStep step) → bool ∴ step.valid and (is_ascii_digit(step.scalar) or step.scalar ≡ BYTE_UNDERSCORE))
+    let bool is_float ← scan_decimal_fraction(cur)
+    let bool has_exp ← scan_decimal_exponent(cur)
+    let unsigned end ← cur.pos()
+    let string raw_text ← slice_raw_text(cur, offset, end)
+    let string clean ← clean_numeric_text(raw_text)
+
+    if is_float or has_exp {
+        return finish_float_literal(cur, interner, unit_id, offset, raw_text, clean)
+    }
+
+    let u64 ∪ none parsed ← parse_u64_radix(clean, 10 ∷ u32)
+
+    if parsed ⊭ none {
+        let symbol.SymbolId raw_sym ← interner.intern_raw(raw_text)
+        let symbol.SymbolId ∪ none authored ← when raw_text.contains("_") then raw_sym else null
+        return LiteralScanResult { token ← token.token_integer(parsed, offset, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← interner.intern_raw(clean), decoded_bytes ← null, authored_int_spelling ← authored, diagnostics ← empty }
+    }
+
+    if is_all_ascii_digits(clean) {
+        return finish_big_integer(cur, interner, offset, raw_text)
+    }
+
+    return build_numeric_error(cur, interner, unit_id, offset, "E0076")
+}
+
+class SuperscriptAccum {
+    mut u64 value
+    mut bool saw_digit
+    mut bool malformed
+    mut bool overflow
+}
+
+fn step_superscript(cursor.Cursor cur, mut SuperscriptAccum acc) → bool {
+    let cursor.CursorStep ∪ none next ← cur.peek()
+
+    if next ⊨ none or ¬ next.valid then return false
+
+    let u64 ∪ none d ← superscript_digit_value(next.scalar)
+
+    if d ⊭ none {
+        cur.advance()
+        acc.saw_digit ← true
+
+        if acc.value ≻ (U64_MAX - d) / (10 ∷ u64) {
+            acc.overflow ← true
+        }
+        else {
+            acc.value ← acc.value * (10 ∷ u64) + d
+        }
+
+        return true
+    }
+
+    if next.scalar ≡ SCALAR_SUP_MINUS {
+        cur.advance()
+        acc.malformed ← true
+        return true
+    }
+
+    return false
+}
+
+@ public
+fn scan_superscript_int_at(mut cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned offset) → LiteralScanResult ∪ none {
+    if ¬ seek_cursor_at(mut cur, offset) then return null
+
+    let cursor.CursorStep ∪ none first ← cur.peek()
+
+    if first ⊨ none or ¬ first.valid then return null
+
+    let bool starts_minus ← first.scalar ≡ SCALAR_SUP_MINUS
+    let u64 ∪ none first_digit ← superscript_digit_value(first.scalar)
+
+    if ¬ starts_minus and first_digit ⊨ none then return null
+
+    cur.advance()
+    mut SuperscriptAccum acc ← SuperscriptAccum { value ← first_digit ⁇ (0 ∷ u64), saw_digit ← first_digit ⊭ none, malformed ← false, overflow ← false }
+
+    for ∞ while step_superscript(cur, mut acc) {
+        pass
+    }
+
+    if acc.malformed or ¬ acc.saw_digit {
+        return build_numeric_error(cur, interner, unit_id, offset, "E2062")
+    }
+
+    if acc.overflow {
+        return build_numeric_error(cur, interner, unit_id, offset, "E2063")
+    }
+
+    let unsigned end ← cur.pos()
+    let symbol.SymbolId raw_sym ← interner.intern_raw(slice_raw_text(cur, offset, end))
+    let token.TokenKind kind ← make_superscript_kind(starts_minus, acc.value)
+    let token.Token tok ← token.token_new(kind, offset, end)
+    return LiteralScanResult { token ← tok, next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← raw_sym, decoded_bytes ← null, authored_int_spelling ← null, diagnostics ← empty }
+}
+
+fn make_superscript_kind(bool negative, u64 value) → token.TokenKind {
+    return variant token.TokenKind.SuperscriptInt { negative ← negative, value ← value }
+}
+
+# =========================================================================
+# DELIMITED LITERAL SCANNERS
+# =========================================================================
+fn skip_escaped_char(cursor.Cursor cur) → void {
+    cur.advance()
+    cur.advance()
+}
+
+fn skip_single_line_escape(cursor.Cursor cur) → void {
+    let cursor.CursorStep ∪ none next ← cur.peek_next()
+
+    if next ⊭ none and next.valid and next.scalar ∈ [BYTE_LF, BYTE_CR] {
+        cur.advance()
+        return
+    }
+
+    skip_escaped_char(cur)
+}
+
+fn scan_single_line_delimited(cursor.Cursor cur, unsigned unit_id, unsigned offset, u32 close_scalar, string eof_code, string newline_code, mut list<diagnostic.Diagnostic> diags) → bool {
+    for ∞ {
+        let cursor.CursorStep ∪ none next ← cur.peek()
+
+        if next ⊨ none {
+            diags.append(make_lex_diag(eof_code, diagnostic.UnterminatedString, unit_id, offset, cur.pos(), empty))
+            return false
+        }
+
+        if next.valid and next.scalar ∈ [BYTE_LF, BYTE_CR] {
+            diags.append(make_lex_diag(newline_code, diagnostic.UnterminatedString, unit_id, offset, cur.pos(), empty))
+            return false
+        }
+
+        if next.valid and next.scalar ≡ BYTE_BACKSLASH {
+            skip_single_line_escape(cur)
+            continue
+        }
+
+        cur.advance()
+
+        if next.valid and next.scalar ≡ close_scalar then return true
+    }
+}
+
+fn decode_ascii_payload_opt(symbol.Interner interner, symbol.SymbolId payload_sym, bool terminated) → symbol.SymbolId ∪ none {
+    if ¬ terminated then return null
+
+    do {
+        let string ascii_val ← decode_ascii_literal(interner.resolve(payload_sym) ⁇ "")
+        return interner.intern_raw(ascii_val)
+    }
+    catch err {
+        return null
+    }
+}
+
+fn check_literal_escapes(symbol.Interner interner, unsigned unit_id, unsigned start, unsigned end, symbol.SymbolId payload_sym, TextDelimiter delimiter, bool terminated, mut list<diagnostic.Diagnostic> diags) → void {
+    if ¬ terminated then return
+
+    let string payload ← interner.resolve(payload_sym) ⁇ ""
+    let InvalidEscapeInfo ∪ none invalid ← first_invalid_escape(payload, delimiter)
+
+    if invalid ⊨ none then return
+
+    let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("escape", scalar_to_string(invalid.scalar))]
+    diags.append(make_lex_diag("E0078", diagnostic.EscapeInvalid, unit_id, start, end, args))
+}
+
+fn finish_delimited_content(cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned start, unsigned open_len, unsigned close_len, bool terminated, mut list<diagnostic.Diagnostic> diags) → symbol.SymbolId {
+    let unsigned end ← cur.pos()
+    let unsigned suffix_len ← when terminated then close_len else 0
+    let unsigned content_start ← start + open_len
+    let unsigned content_end ← when end ≽ suffix_len then end - suffix_len else content_start
+    check_bidi_in_range(cur, unit_id, content_start, content_end, mut diags)
+    return interner.intern_raw(slice_raw_text(cur, content_start, content_end))
+}
+
+@ public
+fn scan_string_at(mut cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned offset) → LiteralScanResult ∪ none {
+    if ¬ seek_cursor_at(mut cur, offset) or ¬ cur.eat_scalar(BYTE_QUOTE) {
+        return null
+    }
+
+    mut list<diagnostic.Diagnostic> diags ← empty
+    let bool terminated ← scan_single_line_delimited(cur, unit_id, offset, BYTE_QUOTE, "E0070", "E0064", mut diags)
+    let unsigned end ← cur.pos()
+    let symbol.SymbolId payload_sym ← finish_delimited_content(cur, interner, unit_id, offset, 1, 1, terminated, mut diags)
+    check_literal_escapes(interner, unit_id, offset, end, payload_sym, Quote, terminated, mut diags)
+    let symbol.SymbolId raw_sym ← interner.intern_raw(slice_raw_text(cur, offset, end))
+    let symbol.SymbolId ∪ none decoded ← when terminated then interner.intern_raw(decode_textus_literal(interner.resolve(payload_sym) ⁇ "")) else null
+    return LiteralScanResult { token ← token.token_string(payload_sym, offset, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← decoded, decoded_bytes ← null, authored_int_spelling ← null, diagnostics ← diags }
+}
+
+@ public
+fn scan_ascii_string_at(mut cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned offset) → LiteralScanResult ∪ none {
+    if ¬ seek_cursor_at(mut cur, offset) or ¬ cur.eat_scalar(BYTE_APOS) {
+        return null
+    }
+
+    mut list<diagnostic.Diagnostic> diags ← empty
+    let bool terminated ← scan_single_line_delimited(cur, unit_id, offset, BYTE_APOS, "E0065", "E0063", mut diags)
+    let unsigned end ← cur.pos()
+    let symbol.SymbolId payload_sym ← finish_delimited_content(cur, interner, unit_id, offset, 1, 1, terminated, mut diags)
+    let symbol.SymbolId raw_sym ← interner.intern_raw(slice_raw_text(cur, offset, end))
+    let symbol.SymbolId ∪ none decoded ← decode_ascii_payload_opt(interner, payload_sym, terminated)
+    return LiteralScanResult { token ← token.token_ascii_string(payload_sym, offset, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← decoded, decoded_bytes ← null, authored_int_spelling ← null, diagnostics ← diags }
+}
+
+@ public
+fn scan_backtick_string_at(mut cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned offset) → LiteralScanResult ∪ none {
+    if ¬ seek_cursor_at(mut cur, offset) or ¬ cur.eat_scalar(BYTE_BACKTICK) {
+        return null
+    }
+
+    mut bool terminated ← false
+    mut list<diagnostic.Diagnostic> diags ← empty
+
+    for ∞ {
+        let cursor.CursorStep ∪ none next ← cur.peek()
+
+        if next ⊨ none {
+            diags.append(make_lex_diag("E0066", diagnostic.UnterminatedString, unit_id, offset, cur.pos(), empty))
+            break
+        }
+
+        if next.valid and next.scalar ≡ BYTE_BACKSLASH {
+            skip_escaped_char(cur)
+        }
+        elif next.valid and next.scalar ≡ BYTE_BACKTICK {
+            cur.advance()
+            terminated ← true
+            break
+        }
+        else {
+            cur.advance()
+        }
+    }
+
+    let unsigned end ← cur.pos()
+    mut symbol.SymbolId payload_sym ← finish_delimited_content(cur, interner, unit_id, offset, 1, 1, terminated, mut diags)
+    # Validate authored escapes before canonicalization so `\↵` still triggers E0078.
+    check_literal_escapes(interner, unit_id, offset, end, payload_sym, Backtick, terminated, mut diags)
+    let symbol.SymbolId raw_sym ← interner.intern_raw(slice_raw_text(cur, offset, end))
+    mut symbol.SymbolId ∪ none decoded ← null
+
+    if terminated {
+        let string canonical ← canonical_backtick_payload(interner.resolve(payload_sym) ⁇ "")
+        payload_sym ← interner.intern_raw(canonical)
+        decoded ← interner.intern_raw(decode_textus_literal(canonical))
+    }
+
+    return LiteralScanResult { token ← token.token_backtick_string(payload_sym, offset, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← decoded, decoded_bytes ← null, authored_int_spelling ← null, diagnostics ← diags }
+}
+
+@ public
+fn scan_byte_string_at(mut cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned offset) → LiteralScanResult ∪ none {
+    if ¬ seek_cursor_at(mut cur, offset) or ¬ cur.eat_scalar(BYTE_PIPE) {
+        return null
+    }
+
+    mut bool terminated ← false
+    mut list<diagnostic.Diagnostic> diags ← empty
+
+    for ∞ {
+        let cursor.CursorStep ∪ none next ← cur.peek()
+
+        if next ⊨ none {
+            diags.append(make_lex_diag("E0068", diagnostic.UnterminatedString, unit_id, offset, cur.pos(), empty))
+            break
+        }
+
+        if next.valid and next.scalar ≡ BYTE_PIPE {
+            cur.advance()
+            terminated ← true
+            break
+        }
+
+        cur.advance()
+    }
+
+    let unsigned end ← cur.pos()
+    let symbol.SymbolId payload_sym ← finish_delimited_content(cur, interner, unit_id, offset, 1, 1, terminated, mut diags)
+    let symbol.SymbolId raw_sym ← interner.intern_raw(slice_raw_text(cur, offset, end))
+    mut list<b8> ∪ none decoded_bytes ← null
+
+    if terminated {
+        do {
+            let list<b8> parsed ← decode_hex_bytes(interner.resolve(payload_sym) ⁇ "")
+            decoded_bytes ← parsed
+        }
+        catch err {
+            decoded_bytes ← null
+        }
+    }
+
+    return LiteralScanResult { token ← token.token_bytes_string(payload_sym, offset, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← null, decoded_bytes ← decoded_bytes, authored_int_spelling ← null, diagnostics ← diags }
+}
+
+class GuillemetState {
+    mut unsigned depth
+    mut list<unsigned> inner_opens
+}
+
+fn step_guillemet(cursor.Cursor cur, cursor.CursorStep next, mut GuillemetState state) → bool {
+    if ¬ next.valid {
+        cur.advance()
+        return false
+    }
+
+    if next.scalar ≡ BYTE_GUILLEMET_OPEN {
+        state.inner_opens.append(cur.pos())
+        state.depth ↑
+        cur.advance()
+        return false
+    }
+
+    cur.advance()
+
+    if next.scalar ≢ BYTE_GUILLEMET_CLOSE then return false
+
+    state.depth ↓
+
+    if state.depth ≡ 0 then return true
+
+    let _ ? ← state.inner_opens.remove_last()
+    return false
+}
+
+fn scan_guillemet_loop(cursor.Cursor cur, unsigned unit_id, unsigned offset, mut list<diagnostic.Diagnostic> diags) → bool {
+    mut GuillemetState state ← GuillemetState { depth ← 1, inner_opens ← empty }
+
+    for ∞ {
+        let cursor.CursorStep ∪ none next ← cur.peek()
+
+        if next ⊨ none {
+            let unsigned err_start ← when state.inner_opens.length() ≻ 0 then state.inner_opens[(state.inner_opens.length() - 1) ↦ signed ⊥ 0] else offset
+            diags.append(make_lex_diag("E0067", diagnostic.UnterminatedString, unit_id, err_start, cur.pos(), empty))
+            return false
+        }
+
+        if step_guillemet(cur, next, mut state) then return true
+    }
+}
+
+@ public
+fn scan_guillemet_block_string_at(mut cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned offset) → LiteralScanResult ∪ none {
+    if ¬ seek_cursor_at(mut cur, offset) or ¬ cur.eat_scalar(BYTE_GUILLEMET_OPEN) {
+        return null
+    }
+
+    mut list<diagnostic.Diagnostic> diags ← empty
+    let bool terminated ← scan_guillemet_loop(cur, unit_id, offset, mut diags)
+    let unsigned end ← cur.pos()
+    mut symbol.SymbolId payload_sym ← finish_delimited_content(cur, interner, unit_id, offset, GUILLEMET_DELIM_LEN, GUILLEMET_DELIM_LEN, terminated, mut diags)
+    let symbol.SymbolId raw_sym ← interner.intern_raw(slice_raw_text(cur, offset, end))
+    mut symbol.SymbolId ∪ none decoded ← null
+
+    if terminated {
+        let GuillemetDecode result ← canonical_guillemet_payload(interner.resolve(payload_sym) ⁇ "")
+
+        match result {
+            case Canonical let text {
+                payload_sym ← interner.intern_raw(text)
+                decoded ← interner.intern_raw(decode_textus_literal(text))
+            }
+            case UnderIndented let line {
+                let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("line", "§"(line))]
+                diags.append(make_lex_diag("E1915", diagnostic.EscapeInvalid, unit_id, offset, end, args))
+                decoded ← payload_sym
+            }
+        }
+    }
+
+    return LiteralScanResult { token ← token.token_string(payload_sym, offset, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← decoded, decoded_bytes ← null, authored_int_spelling ← null, diagnostics ← diags }
+}
+
+@ public
+fn scan_regex_body_at(mut cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned offset) → LiteralScanResult ∪ none {
+    if ¬ seek_cursor_at(mut cur, offset) or ¬ cur.eat_scalar(BYTE_SLASH) {
+        return null
+    }
+
+    let cursor.CursorStep ∪ none immediate ← cur.peek()
+
+    if immediate ⊭ none and immediate.valid and immediate.scalar ≡ BYTE_SLASH {
+        cur.advance()
+        let unsigned end ← cur.pos()
+        let symbol.SymbolId raw_sym ← interner.intern_raw(slice_raw_text(cur, offset, end))
+        let list<diagnostic.Diagnostic> diags ← [make_lex_diag("E0062", diagnostic.UnterminatedString, unit_id, offset, end, empty)]
+        return LiteralScanResult { token ← token.token_invalid(offset, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← null, decoded_bytes ← null, authored_int_spelling ← null, diagnostics ← diags }
+    }
+
+    mut list<diagnostic.Diagnostic> diags ← empty
+    let bool terminated ← scan_single_line_delimited(cur, unit_id, offset, BYTE_SLASH, "E0069", "E0069", mut diags)
+    let unsigned end ← cur.pos()
+    let symbol.SymbolId payload_sym ← finish_delimited_content(cur, interner, unit_id, offset, 1, 1, terminated, mut diags)
+    let symbol.SymbolId raw_sym ← interner.intern_raw(slice_raw_text(cur, offset, end))
+    let symbol.SymbolId ∪ none decoded ← when terminated then payload_sym else null
+    return LiteralScanResult { token ← token.token_regex_string(payload_sym, offset, end), next_offset ← end, raw_lexeme ← raw_sym, decoded_text ← decoded, decoded_bytes ← null, authored_int_spelling ← null, diagnostics ← diags }
+}
+
+@ public
+fn scan_literal_at(mut cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, unsigned offset, bool allow_regex) → LiteralScanResult ∪ none {
+    if ¬ seek_cursor_at(mut cur, offset) then return null
+
+    let cursor.CursorStep ∪ none first ← cur.peek()
+
+    if first ⊨ none or ¬ first.valid then return null
+
+    if is_ascii_digit(first.scalar) {
+        return scan_number_at(mut cur, interner, unit_id, offset)
+    }
+
+    if first.scalar ≡ SCALAR_SUP_MINUS or superscript_digit_value(first.scalar) ⊭ none {
+        return scan_superscript_int_at(mut cur, interner, unit_id, offset)
+    }
+
+    switch first.scalar {
+        case 34 then return scan_string_at(mut cur, interner, unit_id, offset)
+        case 39 then return scan_ascii_string_at(mut cur, interner, unit_id, offset)
+        case 96 then return scan_backtick_string_at(mut cur, interner, unit_id, offset)
+        case 124 then return scan_byte_string_at(mut cur, interner, unit_id, offset)
+        case 171 then return scan_guillemet_block_string_at(mut cur, interner, unit_id, offset)
+        case 47 {
+            if allow_regex then return scan_regex_body_at(mut cur, interner, unit_id, offset)
+
+            return null
+        }
+        default then return null
+    }
+}
+
++++ faber test
+import from "./symbol"
+import from "./cursor"
+import from "./token"
+import from "radix-diagnostics:diagnostic"
+
+fn diag_codes(list<diagnostic.Diagnostic> diags) → list<string> {
+    mut list<string> out ← empty
+
+    for from diags let d {
+        out.append(diagnostic.diagnostic_effective_code(d) ⁇ "")
+    }
+
+    return out
+}
+
+fn diag_arg_first(list<diagnostic.Diagnostic> diags, string name) → string ∪ none {
+    if diags.length() ≡ 0 then return null
+
+    return diagnostic.arg_value(diags[0].args, name)
+}
+
+fn is_integer_value(token.Token tok, u64 expected) → bool {
+    match tok.kind {
+        case Integer let value then return value ≡ expected
+        default then return false
+    }
+}
+
+fn is_big_integer_text(token.Token tok, symbol.Interner interner, string expected) → bool {
+    match tok.kind {
+        case BigInteger let sym then return (interner.resolve(sym) ⁇ "") ≡ expected
+        default then return false
+    }
+}
+
+fn is_float_value(token.Token tok, symbol.Interner interner, f64 expected, string expected_text) → bool {
+    match tok.kind {
+        case FloatText let value, text then return value ≡ expected and (interner.resolve(text) ⁇ "") ≡ expected_text
+        default then return false
+    }
+}
+
+fn is_superscript_value(token.Token tok, bool expected_neg, u64 expected_val) → bool {
+    match tok.kind {
+        case SuperscriptInt let negative, value then return negative ≡ expected_neg and value ≡ expected_val
+        default then return false
+    }
+}
+
+fn resolve_opt(symbol.Interner interner, symbol.SymbolId ∪ none sym) → string {
+    if sym ⊨ none then return ""
+
+    return interner.resolve(sym) ⁇ ""
+}
+
+fn payload_text(LiteralScanResult res, symbol.Interner interner) → string {
+    match res.token.kind {
+        case StringLit let sym then return interner.resolve(sym) ⁇ ""
+        case AsciiString let sym then return interner.resolve(sym) ⁇ ""
+        case BacktickString let sym then return interner.resolve(sym) ⁇ ""
+        case BytesString let sym then return interner.resolve(sym) ⁇ ""
+        case RegexString let sym then return interner.resolve(sym) ⁇ ""
+        default then return ""
+    }
+}
+
+describe "D2 numeric literals" {
+    test "d2.num.decimal_and_u64_boundaries" {
+        let symbol.Interner interner ← symbol.interner_new(1)
+        mut cursor.Cursor c0 ← cursor.cursor_from_source("0")
+        let LiteralScanResult ∪ none r0 ← scan_number_at(mut c0, interner, 1, 0)
+        assert r0 ⊭ none and r0.diagnostics.length() ≡ 0 and r0.next_offset ≡ 1
+        assert is_integer_value(r0.token, 0 ∷ u64) and r0.authored_int_spelling ⊨ none
+
+        mut cursor.Cursor c_max ← cursor.cursor_from_source("18446744073709551615")
+        let LiteralScanResult ∪ none r_max ← scan_number_at(mut c_max, interner, 1, 0)
+        assert r_max ⊭ none and r_max.diagnostics.length() ≡ 0 and r_max.next_offset ≡ 20
+        assert is_integer_value(r_max.token, U64_MAX)
+
+        mut cursor.Cursor c_sep ← cursor.cursor_from_source("1_000_042")
+        let LiteralScanResult ∪ none r_sep ← scan_number_at(mut c_sep, interner, 1, 0)
+        assert r_sep ⊭ none and r_sep.diagnostics.length() ≡ 0 and r_sep.next_offset ≡ 9
+        assert is_integer_value(r_sep.token, 1000042 ∷ u64)
+        assert r_sep.authored_int_spelling ⊭ none
+        assert resolve_opt(interner, r_sep.authored_int_spelling) ≡ "1_000_042"
+        assert (interner.resolve(r_sep.raw_lexeme) ⁇ "") ≡ "1_000_042"
+        assert resolve_opt(interner, r_sep.decoded_text) ≡ "1000042"
+    }
+
+    test "d2.num.big_integers_decimal_and_radix" {
+        let symbol.Interner interner ← symbol.interner_new(2)
+        mut cursor.Cursor c_dec ← cursor.cursor_from_source("18446744073709551616")
+        let LiteralScanResult ∪ none r_dec ← scan_number_at(mut c_dec, interner, 2, 0)
+        assert r_dec ⊭ none and r_dec.diagnostics.length() ≡ 0 and r_dec.next_offset ≡ 20
+        assert is_big_integer_text(r_dec.token, interner, "18446744073709551616")
+        assert r_dec.authored_int_spelling ⊭ none
+
+        mut cursor.Cursor c_hex ← cursor.cursor_from_source("0XDEAD_BEEF_DEAD_BEEF_DEAD")
+        let LiteralScanResult ∪ none r_hex ← scan_number_at(mut c_hex, interner, 2, 0)
+        assert r_hex ⊭ none and r_hex.diagnostics.length() ≡ 0 and r_hex.next_offset ≡ 26
+        assert is_big_integer_text(r_hex.token, interner, "0XDEAD_BEEF_DEAD_BEEF_DEAD")
+        assert resolve_opt(interner, r_hex.authored_int_spelling) ≡ "0XDEAD_BEEF_DEAD_BEEF_DEAD"
+    }
+
+    test "d2.num.radix_valid_and_invalid_tails" {
+        let symbol.Interner interner ← symbol.interner_new(3)
+        mut cursor.Cursor c_hex ← cursor.cursor_from_source("0xFF_0A")
+        let LiteralScanResult ∪ none r_hex ← scan_number_at(mut c_hex, interner, 3, 0)
+        assert r_hex ⊭ none and r_hex.diagnostics.length() ≡ 0 and r_hex.next_offset ≡ 7
+        assert is_integer_value(r_hex.token, 65290 ∷ u64)
+        assert resolve_opt(interner, r_hex.authored_int_spelling) ≡ "0xFF_0A"
+
+        mut cursor.Cursor c_bin ← cursor.cursor_from_source("0b1010_0101")
+        let LiteralScanResult ∪ none r_bin ← scan_number_at(mut c_bin, interner, 3, 0)
+        assert r_bin ⊭ none and r_bin.diagnostics.length() ≡ 0 and r_bin.next_offset ≡ 11
+        assert is_integer_value(r_bin.token, 165 ∷ u64)
+
+        mut cursor.Cursor c_oct ← cursor.cursor_from_source("0o755")
+        let LiteralScanResult ∪ none r_oct ← scan_number_at(mut c_oct, interner, 3, 0)
+        assert r_oct ⊭ none and r_oct.diagnostics.length() ≡ 0 and r_oct.next_offset ≡ 5
+        assert is_integer_value(r_oct.token, 493 ∷ u64)
+
+        mut cursor.Cursor c_bad_hex ← cursor.cursor_from_source("0x")
+        let LiteralScanResult ∪ none r_bad_hex ← scan_number_at(mut c_bad_hex, interner, 3, 0)
+        assert r_bad_hex ⊭ none and r_bad_hex.token.is_error() and r_bad_hex.next_offset ≡ 2
+        assert diag_codes(r_bad_hex.diagnostics) ≅ ["E0075"]
+
+        mut cursor.Cursor c_bad_bin ← cursor.cursor_from_source("0b1029")
+        let LiteralScanResult ∪ none r_bad_bin ← scan_number_at(mut c_bad_bin, interner, 3, 0)
+        assert r_bad_bin ⊭ none and r_bad_bin.token.is_error() and r_bad_bin.next_offset ≡ 6
+        assert diag_codes(r_bad_bin.diagnostics) ≅ ["E0073"]
+
+        mut cursor.Cursor c_bad_oct ← cursor.cursor_from_source("0o78z")
+        let LiteralScanResult ∪ none r_bad_oct ← scan_number_at(mut c_bad_oct, interner, 3, 0)
+        assert r_bad_oct ⊭ none and r_bad_oct.token.is_error() and r_bad_oct.next_offset ≡ 5
+        assert diag_codes(r_bad_oct.diagnostics) ≅ ["E0077"]
+    }
+
+    test "d2.num.floats_overflow_underflow_and_zero_exp" {
+        let symbol.Interner interner ← symbol.interner_new(4)
+        mut cursor.Cursor c_ok ← cursor.cursor_from_source("1.50_0")
+        let LiteralScanResult ∪ none r_ok ← scan_number_at(mut c_ok, interner, 4, 0)
+        assert r_ok ⊭ none and r_ok.diagnostics.length() ≡ 0 and r_ok.next_offset ≡ 6
+        assert is_float_value(r_ok.token, interner, 1.5, "1.500")
+        assert (interner.resolve(r_ok.raw_lexeme) ⁇ "") ≡ "1.50_0"
+
+        mut cursor.Cursor c_zero ← cursor.cursor_from_source("0e-400")
+        let LiteralScanResult ∪ none r_zero ← scan_number_at(mut c_zero, interner, 4, 0)
+        assert r_zero ⊭ none and r_zero.diagnostics.length() ≡ 0
+        assert is_float_value(r_zero.token, interner, 0.0, "0e-400")
+
+        mut cursor.Cursor c_ovf ← cursor.cursor_from_source("1e309")
+        let LiteralScanResult ∪ none r_ovf ← scan_number_at(mut c_ovf, interner, 4, 0)
+        assert r_ovf ⊭ none and r_ovf.token.is_error()
+        assert diag_codes(r_ovf.diagnostics) ≅ ["E0071"]
+
+        mut cursor.Cursor c_unf ← cursor.cursor_from_source("1e-400")
+        let LiteralScanResult ∪ none r_unf ← scan_number_at(mut c_unf, interner, 4, 0)
+        assert r_unf ⊭ none and r_unf.token.is_error()
+        assert diag_codes(r_unf.diagnostics) ≅ ["E0072"]
+
+        mut cursor.Cursor c_bad ← cursor.cursor_from_source("1e+")
+        let LiteralScanResult ∪ none r_bad ← scan_number_at(mut c_bad, interner, 4, 0)
+        assert r_bad ⊭ none and r_bad.token.is_error()
+        assert diag_codes(r_bad.diagnostics) ≅ ["E0074"]
+    }
+
+    test "d2.num.ranges_and_leading_signs_stay_distinct" {
+        let symbol.Interner interner ← symbol.interner_new(5)
+        mut cursor.Cursor c_range ← cursor.cursor_from_source("1..10")
+        let LiteralScanResult ∪ none r_left ← scan_number_at(mut c_range, interner, 5, 0)
+        assert r_left ⊭ none and r_left.next_offset ≡ 1
+        assert is_integer_value(r_left.token, 1 ∷ u64)
+        assert (c_range.slice_text(r_left.next_offset, 5) ⁇ "") ≡ "..10"
+
+        mut cursor.Cursor c_inc ← cursor.cursor_from_source("1..=10")
+        let LiteralScanResult ∪ none r_inc ← scan_number_at(mut c_inc, interner, 5, 0)
+        assert r_inc ⊭ none and r_inc.next_offset ≡ 1
+        assert (c_inc.slice_text(r_inc.next_offset, 6) ⁇ "") ≡ "..=10"
+
+        mut cursor.Cursor c_uni ← cursor.cursor_from_source("42‥99")
+        let LiteralScanResult ∪ none r_uni ← scan_number_at(mut c_uni, interner, 5, 0)
+        assert r_uni ⊭ none and r_uni.next_offset ≡ 2
+        assert is_integer_value(r_uni.token, 42 ∷ u64)
+
+        assert is_leading_sign_operator(43 ∷ u32) and is_leading_sign_operator(45 ∷ u32)
+        mut cursor.Cursor c_neg ← cursor.cursor_from_source("-42")
+        assert scan_literal_at(mut c_neg, interner, 5, 0, false) ⊨ none
+        let LiteralScanResult ∪ none r_after_sign ← scan_literal_at(mut c_neg, interner, 5, 1, false)
+        assert r_after_sign ⊭ none and r_after_sign.next_offset ≡ 3
+        assert is_integer_value(r_after_sign.token, 42 ∷ u64)
+    }
+
+    test "d2.num.superscript_valid_and_invalid" {
+        let symbol.Interner interner ← symbol.interner_new(6)
+        mut cursor.Cursor c_pos ← cursor.cursor_from_source("²³")
+        let LiteralScanResult ∪ none r_pos ← scan_superscript_int_at(mut c_pos, interner, 6, 0)
+        assert r_pos ⊭ none and r_pos.diagnostics.length() ≡ 0
+        assert is_superscript_value(r_pos.token, false, 23 ∷ u64)
+
+        mut cursor.Cursor c_neg ← cursor.cursor_from_source("⁻²")
+        let LiteralScanResult ∪ none r_neg ← scan_superscript_int_at(mut c_neg, interner, 6, 0)
+        assert r_neg ⊭ none and r_neg.diagnostics.length() ≡ 0
+        assert is_superscript_value(r_neg.token, true, 2 ∷ u64)
+
+        mut cursor.Cursor c_bad ← cursor.cursor_from_source("⁻⁻²")
+        let LiteralScanResult ∪ none r_bad ← scan_superscript_int_at(mut c_bad, interner, 6, 0)
+        assert r_bad ⊭ none and r_bad.token.is_error()
+        assert diag_codes(r_bad.diagnostics) ≅ ["E2062"]
+
+        mut cursor.Cursor c_ovf ← cursor.cursor_from_source("⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹⁹")
+        let LiteralScanResult ∪ none r_ovf ← scan_superscript_int_at(mut c_ovf, interner, 6, 0)
+        assert r_ovf ⊭ none and r_ovf.token.is_error()
+        assert diag_codes(r_ovf.diagnostics) ≅ ["E2063"]
+    }
+}
+
+describe "D2 quoted, template, guillemet, byte, and regex literals" {
+    test "d2.str.double_quoted_valid_escapes_and_errors" {
+        let symbol.Interner interner ← symbol.interner_new(10)
+        let string ok_src ← «"a\n\t\"\\§\u{41}» + "\u{21B5}" + «"»
+        mut cursor.Cursor c_ok ← cursor.cursor_from_source(ok_src)
+        let LiteralScanResult ∪ none r_ok ← scan_string_at(mut c_ok, interner, 10, 0)
+        assert r_ok ⊭ none and r_ok.diagnostics.length() ≡ 0
+        assert payload_text(r_ok, interner) ≡ «a\n\t\"\\§\u{41}» + "\u{21B5}"
+        assert (interner.resolve(r_ok.decoded_text ⁇ r_ok.raw_lexeme) ⁇ "") ≡ "a\n\t\"\\§A\n"
+
+        mut cursor.Cursor c_esc ← cursor.cursor_from_source(«"bad\q"»)
+        let LiteralScanResult ∪ none r_esc ← scan_string_at(mut c_esc, interner, 10, 0)
+        assert r_esc ⊭ none and r_esc.next_offset ≡ 7
+        assert diag_codes(r_esc.diagnostics) ≅ ["E0078"]
+        assert (diag_arg_first(r_esc.diagnostics, "escape") ⁇ "") ≡ "q"
+
+        mut cursor.Cursor c_nl ← cursor.cursor_from_source("\"abc\\\nnext")
+        let LiteralScanResult ∪ none r_nl ← scan_string_at(mut c_nl, interner, 10, 0)
+        assert r_nl ⊭ none and r_nl.next_offset ≡ 5
+        assert diag_codes(r_nl.diagnostics) ≅ ["E0064"]
+        assert (c_nl.slice_text(r_nl.next_offset, 10) ⁇ "") ≡ "\nnext"
+
+        mut cursor.Cursor c_eof ← cursor.cursor_from_source(«"unterm»)
+        let LiteralScanResult ∪ none r_eof ← scan_string_at(mut c_eof, interner, 10, 0)
+        assert r_eof ⊭ none and r_eof.next_offset ≡ 7
+        assert diag_codes(r_eof.diagnostics) ≅ ["E0070"]
+    }
+
+    test "d2.str.ascii_valid_invalid_and_recovery" {
+        let symbol.Interner interner ← symbol.interner_new(11)
+        mut cursor.Cursor c_ok ← cursor.cursor_from_source("'hi\\n\\u{7F}'")
+        let LiteralScanResult ∪ none r_ok ← scan_ascii_string_at(mut c_ok, interner, 11, 0)
+        assert r_ok ⊭ none and r_ok.diagnostics.length() ≡ 0
+        assert resolve_opt(interner, r_ok.decoded_text) ≡ "hi\n\u{7F}"
+
+        mut cursor.Cursor c_nl ← cursor.cursor_from_source("'abc\ndef")
+        let LiteralScanResult ∪ none r_nl ← scan_ascii_string_at(mut c_nl, interner, 11, 0)
+        assert r_nl ⊭ none and r_nl.next_offset ≡ 4
+        assert diag_codes(r_nl.diagnostics) ≅ ["E0063"]
+
+        mut cursor.Cursor c_eof ← cursor.cursor_from_source("'abc")
+        let LiteralScanResult ∪ none r_eof ← scan_ascii_string_at(mut c_eof, interner, 11, 0)
+        assert r_eof ⊭ none and r_eof.next_offset ≡ 4
+        assert diag_codes(r_eof.diagnostics) ≅ ["E0065"]
+
+        mut string bad_ascii_err ← ""
+
+        do {
+            let string ? ← decode_ascii_literal("café")
+        }
+        catch err {
+            match err {
+                case InvalidEscape then bad_ascii_err ← "esc"
+                case NonAsciiScalar let ? then bad_ascii_err ← "non_ascii"
+                case UnescapedControl let ? then bad_ascii_err ← "ctrl"
+            }
+        }
+
+        assert bad_ascii_err ≡ "non_ascii"
+    }
+
+    test "d2.str.backtick_placeholders_and_newline_glyph_order" {
+        let symbol.Interner interner ← symbol.interner_new(12)
+        mut cursor.Cursor c_ok ← cursor.cursor_from_source("`hello §0\u{21B5}world`")
+        let LiteralScanResult ∪ none r_ok ← scan_backtick_string_at(mut c_ok, interner, 12, 0)
+        assert r_ok ⊭ none and r_ok.diagnostics.length() ≡ 0
+        assert payload_text(r_ok, interner) ≡ «hello §0\u{21B5}world»
+        assert resolve_opt(interner, r_ok.decoded_text) ≡ "hello §0\u{21B5}world"
+
+        mut cursor.Cursor c_bad ← cursor.cursor_from_source("`\\\u{21B5}`")
+        let LiteralScanResult ∪ none r_bad ← scan_backtick_string_at(mut c_bad, interner, 12, 0)
+        assert r_bad ⊭ none
+        assert diag_codes(r_bad.diagnostics) ≅ ["E0078"]
+        assert (diag_arg_first(r_bad.diagnostics, "escape") ⁇ "") ≡ "\u{21B5}"
+
+        mut cursor.Cursor c_eof ← cursor.cursor_from_source("`line1\nline2")
+        let LiteralScanResult ∪ none r_eof ← scan_backtick_string_at(mut c_eof, interner, 12, 0)
+        assert r_eof ⊭ none and r_eof.next_offset ≡ 12
+        assert diag_codes(r_eof.diagnostics) ≅ ["E0066"]
+    }
+
+    test "d2.str.guillemet_nested_dedent_and_errors" {
+        let symbol.Interner interner ← symbol.interner_new(13)
+        let string nested_src ← "«outer «inner» \\raw»"
+        mut cursor.Cursor c_nest ← cursor.cursor_from_source(nested_src)
+        let LiteralScanResult ∪ none r_nest ← scan_guillemet_block_string_at(mut c_nest, interner, 13, 0)
+        assert r_nest ⊭ none and r_nest.diagnostics.length() ≡ 0
+        assert payload_text(r_nest, interner) ≡ "outer «inner» \\\\raw"
+        assert resolve_opt(interner, r_nest.decoded_text) ≡ "outer «inner» \\raw"
+
+        let string unterm_nested ← "«a «b» «c"
+        mut cursor.Cursor c_unterm ← cursor.cursor_from_source(unterm_nested)
+        let LiteralScanResult ∪ none r_unterm ← scan_guillemet_block_string_at(mut c_unterm, interner, 13, 0)
+        assert r_unterm ⊭ none
+        assert diag_codes(r_unterm.diagnostics) ≅ ["E0067"]
+        let _ unterm_sp ← r_unterm.diagnostics[0].span
+        assert unterm_sp ⊭ none
+        assert unterm_sp.start ≡ 10
+
+        let string under_indent ← "«\n    ok\n  bad\n    »"
+        mut cursor.Cursor c_indent ← cursor.cursor_from_source(under_indent)
+        let LiteralScanResult ∪ none r_indent ← scan_guillemet_block_string_at(mut c_indent, interner, 13, 0)
+        assert r_indent ⊭ none
+        assert diag_codes(r_indent.diagnostics) ≅ ["E1915"]
+        assert (diag_arg_first(r_indent.diagnostics, "line") ⁇ "") ≡ "2"
+    }
+
+    test "d2.str.byte_literals_and_regex_delimiters" {
+        let symbol.Interner interner ← symbol.interner_new(14)
+        mut cursor.Cursor c_bytes ← cursor.cursor_from_source("|DE AD be ef|")
+        let LiteralScanResult ∪ none r_bytes ← scan_byte_string_at(mut c_bytes, interner, 14, 0)
+        assert r_bytes ⊭ none and r_bytes.diagnostics.length() ≡ 0 and r_bytes.next_offset ≡ 13
+        let _ db ← r_bytes.decoded_bytes
+        assert db ⊭ none
+        assert db.length() ≡ 4
+        assert (db[0] ↦ u8) ≡ 222
+
+        mut cursor.Cursor c_bytes_eof ← cursor.cursor_from_source("|de ad")
+        let LiteralScanResult ∪ none r_bytes_eof ← scan_byte_string_at(mut c_bytes_eof, interner, 14, 0)
+        assert r_bytes_eof ⊭ none and r_bytes_eof.next_offset ≡ 6
+        assert diag_codes(r_bytes_eof.diagnostics) ≅ ["E0068"]
+
+        mut string hex_err ← ""
+
+        do {
+            let list<b8> ? ← decode_hex_bytes("0x1")
+        }
+        catch err {
+            match err {
+                case InvalidCharacter let ? then hex_err ← "invalid"
+                case OddDigitCount then hex_err ← "odd"
+            }
+        }
+
+        assert hex_err ≡ "invalid"
+
+        mut cursor.Cursor c_re ← cursor.cursor_from_source("/a\\/b/")
+        let LiteralScanResult ∪ none r_re ← scan_literal_at(mut c_re, interner, 14, 0, true)
+        assert r_re ⊭ none and r_re.diagnostics.length() ≡ 0 and r_re.next_offset ≡ 6
+        assert payload_text(r_re, interner) ≡ "a\\/b"
+        assert scan_literal_at(mut c_re, interner, 14, 0, false) ⊨ none
+
+        mut cursor.Cursor c_re_empty ← cursor.cursor_from_source("//")
+        let LiteralScanResult ∪ none r_re_empty ← scan_regex_body_at(mut c_re_empty, interner, 14, 0)
+        assert r_re_empty ⊭ none and r_re_empty.token.is_error()
+        assert diag_codes(r_re_empty.diagnostics) ≅ ["E0062"]
+
+        mut cursor.Cursor c_re_unterm ← cursor.cursor_from_source("/abc\n")
+        let LiteralScanResult ∪ none r_re_unterm ← scan_regex_body_at(mut c_re_unterm, interner, 14, 0)
+        assert r_re_unterm ⊭ none and r_re_unterm.next_offset ≡ 4
+        assert diag_codes(r_re_unterm.diagnostics) ≅ ["E0069"]
+    }
+
+    test "d2.str.bidi_controls_flagged_with_exact_spans" {
+        let symbol.Interner interner ← symbol.interner_new(15)
+        mut cursor.Cursor c_bidi ← cursor.cursor_from_source("\"a\u{202E}b\"")
+        let LiteralScanResult ∪ none r_bidi ← scan_string_at(mut c_bidi, interner, 15, 0)
+        assert r_bidi ⊭ none
+        assert diag_codes(r_bidi.diagnostics) ≅ ["E1887"]
+        assert (diag_arg_first(r_bidi.diagnostics, "char") ⁇ "") ≡ "U+202E"
+        let _ bidi_sp ← r_bidi.diagnostics[0].span
+        assert bidi_sp ⊭ none
+        assert bidi_sp.start ≡ 2
+        assert bidi_sp.end ≡ 5
+    }
+}
