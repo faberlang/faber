@@ -653,6 +653,8 @@ fn lower_for_binding_pattern(mut expr.LowerContext ctx, mut StmtLowerState st, a
             let DefId def_id ← bind_synthetic_local(mut ctx, ident.name, is_mut, ident.span)
             st.local_defs.append(def_id)
         }
+        case BindWildcard let ? then pass
+        case BindNameHole let ? then pass
         case BindArray let elements, rest, ? {
             for from elements let el {
                 lower_for_binding_pattern(mut ctx, mut st, el, is_mut)
@@ -663,7 +665,18 @@ fn lower_for_binding_pattern(mut expr.LowerContext ctx, mut StmtLowerState st, a
                 st.local_defs.append(rest_def)
             }
         }
-        default then pass
+        case BindObject let fields, rest, ? {
+            for from fields let f {
+                let ast.Ident target ← f.alias ⁇ f.name
+                let DefId f_def ← bind_synthetic_local(mut ctx, target.name, is_mut, target.span)
+                st.local_defs.append(f_def)
+            }
+
+            if rest ⊭ none {
+                let DefId rest_def ← bind_synthetic_local(mut ctx, rest.name, is_mut, rest.span)
+                st.local_defs.append(rest_def)
+            }
+        }
     }
 }
 
@@ -1347,6 +1360,128 @@ describe "E7 pattern lowering, OrPattern reconciliation, and explicit refusals" 
             assert (diagnostic.diagnostic_effective_code(items[2]) ⁇ "") ≡ "E1510"
             assert (diagnostic.diagnostic_effective_code(items[3]) ⁇ "") ≡ "E1030"
             assert (diagnostic.diagnostic_effective_code(items[4]) ⁇ "") ≡ "E0774"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "let x then return x shares one DefId between Local and Path even when #5026 resolved user DefId" {
+        let SynUnitId syn_u ← make_unit_id(5)
+        let TypeUnitId typ_u ← unit_id_new(5)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(5)
+        let symbol.SymbolId x_sym ← interner.intern("x")
+        let DefId owner ← def_id_new(typ_u, 4100)
+
+        do {
+            # let x ← 42
+            let ExprId lit42 ← push_int(ast_store, 42 ∷ u64, span_mod.span_new(8, 10))
+            let ast.DeclKind x_decl_k ← variant VarDecl { mutability ← ast.AstMutability.Immutable, await_form ← null, ty ← null, binding ← variant BindIdent { name ← ast.ident_new(x_sym, span_mod.span_new(4, 5)) }, init ← lit42, compile_time ← false }
+            let DeclId x_decl_id ← ast_store.insert_decl(ast.decl_node_new(x_decl_k, span_mod.span_new(0, 10), [], [], null), null)
+            let StmtId let_s ← ast_store.insert_stmt(ast.stmt_node_new(variant DeclStmt { decl ← x_decl_id }, span_mod.span_new(0, 10), [], [], null), null)
+
+            # return x
+            let ExprId x_use ← ast_store.insert_expr(ast.make_ident_expr(ast.ident_new(x_sym, span_mod.span_new(19, 20))), null)
+            let StmtId ret_s ← push_ret(ast_store, x_use, span_mod.span_new(12, 20))
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [let_s, ret_s], [], [], span_mod.span_new(0, 20))
+            let resolve.ResolveOutput resolved ← resolve.resolve_unit(ast_store, prog, interner, table.table_new(typ_u), "local_def.fab")
+
+            # Confirm #5026 resolved `return x` to a user-band DefId first.
+            let resolve.SiteResolution ∪ none use_res ← resolve.resolve_lookup_expr(resolved, x_use)
+            assert use_res ⊭ none and use_res.def_id ⊭ none
+            assert use_res.def_id.raw ≺ 1000000
+
+            let ast.BlockStmt body ← ast.block_stmt_new([let_s, ret_s], [], null, span_mod.span_new(0, 22))
+            let StmtLowerResult res ← lower_body_for_owner(ast_store, interner, resolved, owner, body, "local_def.fab", true)
+            assert res.ok
+            assert res.entry_block ⊭ none
+            let hir.HirBlock blk ← hir.module_block(res.ctx.module, res.entry_block)
+            assert blk.stmts.length() ≡ 2
+            let hir.HirStatement s0 ← hir.module_stmt(res.ctx.module, blk.stmts[0])
+            let hir.HirStatement s1 ← hir.module_stmt(res.ctx.module, blk.stmts[1])
+            mut u32 local_def_raw ← 0
+            mut u32 path_def_raw ← 1
+
+            match s0.kind {
+                case hir.HirStatementKind.Local let local {
+                    assert local.def_id.raw ≽ 1000000
+                    local_def_raw ← local.def_id.raw
+                }
+                default then assert false
+            }
+
+            match s1.kind {
+                case hir.HirStatementKind.Return let val {
+                    assert val ⊭ none
+                    let hir.HirExpression ex ← hir.module_expr(res.ctx.module, val)
+
+                    match ex.kind {
+                        case hir.HirExpressionKind.Path let def_id {
+                            path_def_raw ← def_id.raw
+                        }
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+
+            assert local_def_raw ≡ path_def_raw
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "binds BindObject fields (with alias and rest) in for loops" {
+        let SynUnitId syn_u ← make_unit_id(6)
+        let TypeUnitId typ_u ← unit_id_new(6)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(6)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "for_obj.fab")
+        let DefId owner ← def_id_new(typ_u, 4101)
+        let symbol.SymbolId a_sym ← interner.intern("a")
+        let symbol.SymbolId b_sym ← interner.intern("b")
+        let symbol.SymbolId c_sym ← interner.intern("c")
+        let symbol.SymbolId rest_sym ← interner.intern("rest")
+
+        do {
+            # for range 0 ‥ 2 let { a, b as c, ...rest } { return c }
+            let ExprId r_start ← push_int(ast_store, 0 ∷ u64, span_mod.span_new(10, 11))
+            let ExprId r_end ← push_int(ast_store, 2 ∷ u64, span_mod.span_new(15, 16))
+            let ExprId r_expr ← ast_store.insert_expr(ast.expr_node_new(variant RangeExpr { start ← r_start, implied_start ← false, descending ← false, end ← r_end, step ← null, kind ← ast.RangeKind.RangeExclusive }, span_mod.span_new(10, 16)), null)
+            let ast.ForClause f_clause ← ast.ForClause { mode ← ast.ForMode.ForRange, sources ← [r_expr] }
+            let ast.ExtractField f_a ← ast.ExtractField { name ← ast.ident_new(a_sym, span_mod.span_new(23, 24)), alias ← null }
+            let ast.ExtractField f_b ← ast.ExtractField { name ← ast.ident_new(b_sym, span_mod.span_new(26, 27)), alias ← ast.ident_new(c_sym, span_mod.span_new(31, 32)) }
+            let ast.BindingPattern obj_bp ← variant BindObject { fields ← [f_a, f_b], rest ← ast.ident_new(rest_sym, span_mod.span_new(37, 41)), span ← span_mod.span_new(21, 43) }
+            let ExprId c_use ← ast_store.insert_expr(ast.make_ident_expr(ast.ident_new(c_sym, span_mod.span_new(53, 54))), null)
+            let StmtId ret_c ← push_ret(ast_store, c_use, span_mod.span_new(46, 54))
+            let StmtId for_s ← ast_store.insert_stmt(ast.stmt_node_new(variant ForStmt { clauses ← [f_clause], bindings ← [obj_bp], coordinates ← [], thread_directive ← null, mutability ← ast.AstMutability.Immutable, guard ← null, filter ← null, body ← ast.body_block(ast.block_stmt_new([ret_c], [], null, span_mod.span_new(44, 56))), catch_clause ← null }, span_mod.span_new(0, 56), [], [], null), null)
+            let ast.BlockStmt body ← ast.block_stmt_new([for_s], [], null, span_mod.span_new(0, 58))
+            let StmtLowerResult res ← lower_body_for_owner(ast_store, interner, resolved, owner, body, "for_obj.fab", true)
+
+            assert res.ok
+            assert res.state.loops.length() ≡ 1
+            assert res.state.loops[0].binding_defs.length() ≡ 3
+            assert res.state.local_defs.length() ≡ 3
+
+            # Confirm `return c` resolved to the alias DefId (index 1).
+            let hir.HirBlock fblk ← hir.module_block(res.ctx.module, res.state.loops[0].body)
+            let hir.HirStatement rstmt ← hir.module_stmt(res.ctx.module, fblk.stmts[0])
+
+            match rstmt.kind {
+                case hir.HirStatementKind.Return let val {
+                    assert val ⊭ none
+                    let hir.HirExpression ex ← hir.module_expr(res.ctx.module, val)
+
+                    match ex.kind {
+                        case hir.HirExpressionKind.Path let def_id then assert def_id.raw ≡ res.state.loops[0].binding_defs[1].raw
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
         }
         catch err {
             assert false

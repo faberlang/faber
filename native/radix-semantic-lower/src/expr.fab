@@ -483,6 +483,18 @@ fn lower_type_ref(mut LowerContext ctx, TypeSyntaxId ty_id, span_mod.Span sp) �
 # Identifier, operator, call, member, and #5217 lowering helpers
 # =========================================================================
 fn lower_ident_expr(mut LowerContext ctx, ExprId expr_id, ast.Ident ident, span_mod.Span sp) → hir.HirExprId {
+    # Locals bound during lowering use synthetic DefIds in ctx.scopes; prefer
+    # them over #5026's user-band resolution so Local and Path share one DefId.
+    let scope.DeclBinding ∪ none local_b ← scope.scope_table_lookup_value(ctx.scopes, ident.name)
+
+    if local_b ⊭ none and local_b.def_id.raw ≽ 1000000 {
+        if local_b.def_id.unit.value ≢ ctx.unit_id {
+            return emit_error_expr(mut ctx, "E0774", "foreign_unit_local_def", sp, expr_id.node.raw)
+        }
+
+        return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Path { def_id ← local_b.def_id }, null, sp, expr_id.node.raw)
+    }
+
     let resolve.SiteResolution ∪ none res ← resolve.resolve_lookup_expr(ctx.resolved, expr_id)
 
     if res ⊭ none and res.def_id ⊭ none {
@@ -494,8 +506,6 @@ fn lower_ident_expr(mut LowerContext ctx, ExprId expr_id, ast.Ident ident, span_
 
         return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Path { def_id ← target }, null, sp, expr_id.node.raw)
     }
-
-    let scope.DeclBinding ∪ none local_b ← scope.scope_table_lookup_value(ctx.scopes, ident.name)
 
     if local_b ⊭ none {
         if local_b.def_id.unit.value ≢ ctx.unit_id {
@@ -641,9 +651,16 @@ fn lower_unary_glyph_name(ast.UnOp op) → string ∪ none {
         case OpNearest then return ROUNDING_GLYPH_MARKER + "round"
         case OpSqrt then return "sqrt"
         case OpCbrt then return "cbrt"
-        case OpFourthRoot then return "fourth_root"
         default then return null
     }
+}
+
+fn lower_fourth_root_expr(mut LowerContext ctx, hir.HirExprId operand, span_mod.Span operand_sp, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    let symbol.SymbolId sqrt_sym ← intern_module_text(ctx, "sqrt")
+    let hir.HirExprId inner_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.MethodCall { receiver ← operand, method ← sqrt_sym, type_args ← [], args ← [], err_conv ← null }, null, operand_sp, -1)
+    let hir.HirExprId outer_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.MethodCall { receiver ← inner_id, method ← sqrt_sym, type_args ← [], args ← [], err_conv ← null }, null, sp, ast_raw)
+    mark_expr(mut ctx, outer_id, pres.FourthRoot)
+    return outer_id
 }
 
 fn lower_unary_expr(mut LowerContext ctx, ast.UnOp op, ExprId operand_id, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
@@ -654,15 +671,14 @@ fn lower_unary_expr(mut LowerContext ctx, ast.UnOp op, ExprId operand_id, span_m
         let symbol.SymbolId method_sym ← intern_module_text(ctx, glyph_name)
         let hir.HirExprId call_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.MethodCall { receiver ← operand, method ← method_sym, type_args ← [], args ← [], err_conv ← null }, null, sp, ast_raw)
         mark_expr(mut ctx, call_id, pres.Glyph)
-
-        if glyph_name ≡ "fourth_root" {
-            mark_expr(mut ctx, call_id, pres.FourthRoot)
-        }
-
         return call_id
     }
 
     match op {
+        case OpFourthRoot {
+            let span_mod.Span op_sp ← (ctx.ast_store.expr(operand_id) ⊥ ast.make_error_expr("", sp)).span
+            return lower_fourth_root_expr(mut ctx, operand, op_sp, sp, ast_raw)
+        }
         case OpNeg then return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.Neg, operand ← operand }, null, sp, ast_raw)
         case OpNot then return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.Not, operand ← operand }, null, sp, ast_raw)
         case OpNotGlyph {
@@ -1104,6 +1120,50 @@ describe "E7 expr lowering: literals, nested ops, and HirFaber witnesses" {
             assert pres.presentation_has_expr_mark(ctx.module.presentation, n_cg.hir_id, pres.CoalesceEach)
             assert pres.presentation_has_expr_mark(ctx.module.presentation, n_cg.hir_id, pres.Glyph)
             assert pres.presentation_has_expr_mark(ctx.module.presentation, n_max.hir_id, pres.Glyph)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "lowers OpFourthRoot to nested sqrt().sqrt() with FourthRoot mark on outer call only" {
+        let SynUnitId syn_u ← make_unit_id(6)
+        let TypeUnitId typ_u ← unit_id_new(6)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(6)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "fourth.fab")
+        let DefId owner ← def_id_new(typ_u, 4096)
+        mut LowerContext ctx ← lower_context_new(ast_store, interner, resolved, owner, "fourth.fab", true)
+
+        do {
+            let ExprId e_val ← push_int(ast_store, 16 ∷ u64, span_mod.span_new(4, 6))
+            let ExprId e_q4 ← ast_store.insert_expr(ast.expr_node_new(variant UnaryExpr { op ← OpFourthRoot, operand ← e_val }, span_mod.span_new(0, 6)), null)
+            let hir.HirExprId h_outer ← lower_expr(mut ctx, e_q4)
+            let hir.HirExpression n_outer ← hir.module_expr(ctx.module, h_outer)
+
+            assert lower_is_ok(ctx)
+            assert pres.presentation_has_expr_mark(ctx.module.presentation, n_outer.hir_id, pres.FourthRoot)
+            assert ¬ pres.presentation_has_expr_mark(ctx.module.presentation, n_outer.hir_id, pres.Glyph)
+
+            match n_outer.kind {
+                case MethodCall let recv_outer, method_outer, ?, args_outer, ? {
+                    assert (ctx.module.interner.resolve(method_outer) ⁇ "") ≡ "sqrt"
+                    assert args_outer.length() ≡ 0
+                    let hir.HirExpression n_inner ← hir.module_expr(ctx.module, recv_outer)
+                    assert ¬ pres.presentation_has_expr_mark(ctx.module.presentation, n_inner.hir_id, pres.FourthRoot)
+                    assert ¬ pres.presentation_has_expr_mark(ctx.module.presentation, n_inner.hir_id, pres.Glyph)
+                    assert span_mod.span_eq(n_inner.span, span_mod.span_new(4, 6))
+
+                    match n_inner.kind {
+                        case MethodCall let ?, method_inner, ?, args_inner, ? {
+                            assert (ctx.module.interner.resolve(method_inner) ⁇ "") ≡ "sqrt"
+                            assert args_inner.length() ≡ 0
+                        }
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
         }
         catch err {
             assert false
