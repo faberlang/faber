@@ -49,6 +49,7 @@ main {
     let OptRow present ← OptRow { year ← 0, amount ← 9 }
     assert omitted.year ≡ null
     assert present.year ≢ null
+
     if present.year ≢ null {
         assert present.year ≡ zero
     }

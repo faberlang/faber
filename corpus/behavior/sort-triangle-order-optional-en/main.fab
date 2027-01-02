@@ -27,6 +27,7 @@ class GenOptRow<T> {
 
 fn opt_ids(list<OptRow> rows) → string {
     mut string out ← ""
+
     for from rows let r {
         if out ≡ "" {
             out ← "§"(r.id)
@@ -35,11 +36,13 @@ fn opt_ids(list<OptRow> rows) → string {
             out ← "§ §"(out, r.id)
         }
     }
+
     return out
 }
 
 fn null_ids(list<NullRow> rows) → string {
     mut string out ← ""
+
     for from rows let r {
         if out ≡ "" {
             out ← "§"(r.id)
@@ -48,11 +51,13 @@ fn null_ids(list<NullRow> rows) → string {
             out ← "§ §"(out, r.id)
         }
     }
+
     return out
 }
 
 fn gen_ids(list<GenRow<signed>> rows) → string {
     mut string out ← ""
+
     for from rows let r {
         if out ≡ "" {
             out ← "§"(r.id)
@@ -61,11 +66,13 @@ fn gen_ids(list<GenRow<signed>> rows) → string {
             out ← "§ §"(out, r.id)
         }
     }
+
     return out
 }
 
 fn gen_opt_ids(list<GenOptRow<signed>> rows) → string {
     mut string out ← ""
+
     for from rows let r {
         if out ≡ "" {
             out ← "§"(r.id)
@@ -74,6 +81,7 @@ fn gen_opt_ids(list<GenOptRow<signed>> rows) → string {
             out ← "§ §"(out, r.id)
         }
     }
+
     return out
 }
 
@@ -89,20 +97,25 @@ main {
     assert opt_rows[2].price ≢ null
     let signed ∪ none p0 ← opt_rows[0].price
     let signed ∪ none p2 ← opt_rows[2].price
+
     if p0 ≢ null {
         assert p0 ≡ 0
     }
+
     if p2 ≢ null {
         assert p2 ≡ -2
     }
+
     assert gen_opt_rows[1].price ≡ null
     let signed ∪ none gp0 ← gen_opt_rows[0].price
     let signed ∪ none gp2 ← gen_opt_rows[2].price
     assert gp0 ≢ null
     assert gp2 ≢ null
+
     if gp0 ≢ null {
         assert gp0 ≡ 0
     }
+
     if gp2 ≢ null {
         assert gp2 ≡ -2
     }
