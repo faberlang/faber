@@ -488,6 +488,17 @@ fn export_is_space(ExportKind kind) → bool {
     }
 }
 
+fn symbol_kind_for_export(ExportKind kind) → scope.SymbolKind {
+    match kind {
+        case ExportValue then return scope.sym_local()
+        case ExportConst then return scope.sym_local()
+        case ExportFunc then return scope.sym_function()
+        case ExportType then return scope.sym_struct()
+        case ExportSpace then return scope.sym_space()
+        case ExportEnum then return scope.sym_enum()
+    }
+}
+
 fn resolution_kind_for_export(ExportKind kind) → ResolutionKind {
     if export_is_space(kind) then return ResSpace
 
@@ -654,7 +665,7 @@ fn record_deferred(mut ResolveState st, signed node_raw, string site_kind, symbo
 fn record_failure_diag(mut ResolveState st, signed node_raw, string site_kind, FailedLookupKind kind, string code, symbol.SymbolId ∪ none surface_name, span_mod.Span sp, string arg_name, string arg_value) → void {
     let unsigned ord ← st.failed_lookups.length()
     st.failed_lookups.append(FailedLookup { unit_id ← st.unit_id, node_raw ← node_raw, site_kind ← site_kind, kind ← kind, code ← code, surface_name ← surface_name, span ← sp, order_index ← ord })
-    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Resolve)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Analysis)
     assert base ⊭ none
     let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, st.unit_id, st.file, sp)
     mut diagnostic.DiagnosticBag diags ← st.diagnostics
@@ -992,6 +1003,35 @@ fn resolve_selective_decl(mut ResolveState st, DeclId decl_id) → void {
     }
 }
 
+fn mark_if_selective_type(mut ResolveState st, symbol.SymbolId name, bool is_imp) → void {
+    if is_imp and is_selective_type_name(st, name) {
+        mark_namespace_used(mut st, name)
+    }
+}
+
+fn apply_selective_export(mut ResolveState st, symbol.SymbolId target_name, span_mod.Span target_span, scope.DeclBinding b, ExternalExport exp, signed decl_node_raw) → void {
+    let DefId def_id ← b.def_id
+
+    if export_is_type(exp.kind) {
+        st.selective_types[def_id.raw] ← true
+    }
+
+    if export_is_space(exp.kind) {
+        st.selective_spaces[def_id.raw] ← true
+    }
+
+    do {
+        let scope.DeclBinding ? ← scope.scope_table_rebind_decl(mut st.scopes, def_id, symbol_kind_for_export(exp.kind), b.visibility)
+    }
+    catch err {
+        record_failure(mut st, decl_node_raw, "import", FailDuplicateBinding, target_name, target_span)
+        return
+    }
+
+    let ResolutionKind rkind ← resolution_kind_for_export(exp.kind)
+    record_simple_site(mut st, decl_node_raw, "import", rkind, def_id, target_name, true, target_span)
+}
+
 fn resolve_selective_import_decl(mut ResolveState st, symbol.SymbolId path, list<ast.ImportBinding> bindings, signed decl_node_raw) → void {
     let bool has_iface ← ext_has_module(st, path)
 
@@ -1017,16 +1057,7 @@ fn resolve_selective_import_decl(mut ResolveState st, symbol.SymbolId path, list
             continue
         }
 
-        if export_is_type(exp.kind) {
-            st.selective_types[def_id.raw] ← true
-        }
-
-        if export_is_space(exp.kind) {
-            st.selective_spaces[def_id.raw] ← true
-        }
-
-        let ResolutionKind rkind ← resolution_kind_for_export(exp.kind)
-        record_simple_site(mut st, decl_node_raw, "import", rkind, exp.def_id, target.name, true, target.span)
+        apply_selective_export(mut st, target.name, target.span, b, exp, decl_node_raw)
     }
 }
 
@@ -1272,6 +1303,7 @@ fn resolve_named_type_head(mut ResolveState st, ast.Ident name, signed node_raw)
     }
 
     let bool is_imp ← is_imported_def(st, user_type.def_id)
+    mark_if_selective_type(mut st, name.name, is_imp)
     return type_head_ok(ResType, user_type.def_id, is_imp)
 }
 
@@ -2324,6 +2356,7 @@ fn resolve_ident_pattern(mut ResolveState st, ast.Ident ident, ast.PatternBind �
 
         if typ_b ⊭ none {
             let bool is_imp ← is_imported_def(st, typ_b.def_id)
+            mark_if_selective_type(mut st, ident.name, is_imp)
             record_simple_site(mut st, raw, "pattern", ResType, typ_b.def_id, ident.name, is_imp, ident.span)
         } elif is_selective_type_name(st, ident.name) {
             mark_namespace_used(mut st, ident.name)
@@ -2808,7 +2841,7 @@ fn resolve_size_decl(mut ResolveState st, ast.Ident name, ExprId init, bool is_s
         st.static_sizes[name.name.index] ← true
     }
 
-    if scope.scope_table_frame_count(st.scopes) ≻ 1 and sym_text(st.interner, name.name) ≢ "?" {
+    if scope.scope_table_current_id(st.scopes).index ≻ 0 and sym_text(st.interner, name.name) ≢ "?" {
         let scope.SymbolKind sk ← when is_static then scope.sym_index_param() else scope.sym_local()
         let DefId ∪ none ? ← define_local(mut st, name.name, sk, false, name.span, raw, "decl")
     }
@@ -2997,7 +3030,7 @@ fn is_conversion_assign_expr(ResolveState st, ExprId expr_id) → bool {
 fn resolve_var_decl(mut ResolveState st, ast.AstMutability mutability, TypeSyntaxId ∪ none ty, ast.BindingPattern binding, ExprId ∪ none init, signed raw) → void {
     if ty ⊭ none then resolve_type_syntax(mut st, ty)
 
-    let bool is_local ← scope.scope_table_frame_count(st.scopes) ≻ 1
+    let bool is_local ← scope.scope_table_current_id(st.scopes).index ≻ 0
     let bool is_mut ← is_mutable_flag(mutability)
     let bool is_conv_init ← when init ⊭ none then is_conversion_assign_expr(st, init) else false
 
@@ -3430,6 +3463,8 @@ describe "E5 resolve identifiers, nominal types, and member spellings" {
 
             let diagnostic.Diagnostic ∪ none first_err ← resolve_first_error(out)
             assert first_err ⊭ none
+            assert diagnostic.phase_eq(first_err.phase, Analysis)
+            assert diagnostic.arg_value(first_err.args, "issue") ⊨ none
             assert (diagnostic.diagnostic_effective_code(first_err) ⁇ "") ≡ "E0578"
         }
         catch unexpected {
@@ -3715,6 +3750,114 @@ describe "E5 resolve identifiers, nominal types, and member spellings" {
             }
 
             assert found_mut
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "does not re-bind top-level const and size after a prior function scope" {
+        let SynUnitId syn_u ← make_unit_id(43)
+        let TypeUnitId typ_u ← unit_id_new(43)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(43)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId fn_sym ← interner.intern("f")
+        let symbol.SymbolId a_sym ← interner.intern("a")
+        let symbol.SymbolId x_sym ← interner.intern("X")
+        let symbol.SymbolId n_sym ← interner.intern("N")
+
+        do {
+            let ExprId lit_1 ← ast_store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitInt { value ← 1 ∷ u64 } }, span_mod.span_new(18, 19)), null)
+            let StmtId s_local ← mk_var_stmt(ast_store, a_sym, null, lit_1, span_mod.span_new(9, 19))
+            let ast.BlockStmt fn_body ← ast.block_stmt_new([s_local], [], null, span_mod.span_new(7, 21))
+            let ast.DeclKind fn_k ← variant FuncDecl { name ← ast.ident_new(fn_sym, span_mod.span_new(3, 4)), type_params ← [], params ← [], modifiers ← [], posture ← SyncFinite, ret ← null, err ← null, body ← fn_body, kernel_head ← false, is_arena ← false }
+            let StmtId s_fn ← mk_decl_stmt(ast_store, fn_k, span_mod.span_new(0, 21))
+
+            let ExprId lit_42 ← ast_store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitInt { value ← 42 ∷ u64 } }, span_mod.span_new(37, 39)), null)
+            let StmtId s_const ← mk_var_stmt(ast_store, x_sym, null, lit_42, span_mod.span_new(23, 39))
+
+            let ExprId lit_4 ← ast_store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitInt { value ← 4 ∷ u64 } }, span_mod.span_new(50, 51)), null)
+            let ast.DeclKind sz_k ← variant SizeDecl { name ← ast.ident_new(n_sym, span_mod.span_new(46, 47)), init ← lit_4, is_static ← true }
+            let StmtId s_sz ← mk_decl_stmt(ast_store, sz_k, span_mod.span_new(41, 51))
+
+            let ExprId use_x ← mk_ident_expr(ast_store, x_sym, span_mod.span_new(53, 54))
+            let StmtId s_use_x ← ast_store.insert_stmt(ast.stmt_node_new(variant ExprStmt { expr ← use_x }, span_mod.span_new(53, 54), [], [], null), null)
+            let ExprId use_n ← mk_ident_expr(ast_store, n_sym, span_mod.span_new(56, 57))
+            let StmtId s_use_n ← ast_store.insert_stmt(ast.stmt_node_new(variant ExprStmt { expr ← use_n }, span_mod.span_new(56, 57), [], [], null), null)
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_fn, s_const, s_sz, s_use_x, s_use_n], [], [], span_mod.span_new(0, 57))
+            let ResolveOutput out ← resolve_unit(ast_store, prog, interner, types, "after_fn_scope.fab")
+
+            assert out.ok
+            assert out.failed_lookups.length() ≡ 0
+            assert diagnostic.bag_error_count(out.diagnostics) ≡ 0
+
+            let SiteResolution ∪ none rx ← resolve_lookup_expr(out, use_x)
+            let SiteResolution ∪ none rn ← resolve_lookup_expr(out, use_n)
+            assert rx ⊭ none
+            assert rx.def_id ⊭ none
+            assert rn ⊭ none
+            assert rn.def_id ⊭ none
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "selectively imported type shares DefId across import and use and emits E0505 in value position" {
+        let SynUnitId syn_u ← make_unit_id(44)
+        let TypeUnitId typ_u ← unit_id_new(44)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(44)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId path_sym ← interner.intern("pkg:models")
+        let symbol.SymbolId cls_sym ← interner.intern("ImportedClass")
+        let symbol.SymbolId typed_sym ← interner.intern("ok")
+        let symbol.SymbolId bad_sym ← interner.intern("bad")
+        let DefId ext_def ← def_id_new(typ_u, 9200)
+
+        do {
+            let ast.ImportBinding ib ← ast.ImportBinding { name ← ast.ident_new(cls_sym, span_mod.span_new(10, 23)), alias ← null, span ← span_mod.span_new(10, 23) }
+            let ast.DeclKind imp_k ← variant ImportDecl { path ← path_sym, is_public ← false, kind ← ImportSelective, bindings ← [ib], inferred ← false }
+            let DeclId imp_d ← ast_store.insert_decl(ast.decl_node_new(imp_k, span_mod.span_new(0, 25), [], [], null), null)
+            let StmtId s_imp ← ast_store.insert_stmt(ast.stmt_node_new(variant DeclStmt { decl ← imp_d }, span_mod.span_new(0, 25), [], [], null), null)
+
+            let TypeSyntaxId cls_ty ← mk_named_type(ast_store, cls_sym, [], span_mod.span_new(27, 40))
+            let StmtId s_ty ← mk_var_stmt(ast_store, typed_sym, cls_ty, null, span_mod.span_new(27, 43))
+
+            let ExprId cls_val ← mk_ident_expr(ast_store, cls_sym, span_mod.span_new(49, 62))
+            let StmtId s_val ← mk_var_stmt(ast_store, bad_sym, null, cls_val, span_mod.span_new(45, 62))
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_imp, s_ty, s_val], [], [], span_mod.span_new(0, 62))
+            let collect.CollectOutput collected ← collect.collect_unit(ast_store, prog, interner, types, "sel_type_val.fab")
+            mut ExternalModuleTable ext ← external_modules_empty(typ_u)
+            external_module_register(mut ext, ExternalExport { module_path ← path_sym, member_name ← cls_sym, def_id ← ext_def, kind ← ExportType, is_public ← true, variants ← [] })
+
+            let ResolveOutput out ← resolve_program(ast_store, prog, interner, collected, ext, "sel_type_val.fab")
+            let SiteResolution ∪ none ty_res ← resolve_lookup_type(out, cls_ty)
+            assert ty_res ⊭ none
+            assert ty_res.is_imported
+            assert resolution_kind_eq(ty_res.kind, ResType)
+            let DefId ∪ none ty_def ← ty_res.def_id
+            assert ty_def ⊭ none
+
+            let SiteResolution ∪ none imp_res ← resolve_lookup_site(out, "import", imp_d.node.raw)
+            assert imp_res ⊭ none
+            let DefId ∪ none imp_def ← imp_res.def_id
+            assert imp_def ⊭ none
+            assert imp_def.raw ≡ ty_def.raw
+
+            assert ¬ out.ok
+            assert out.failed_lookups.length() ≡ 1
+            assert out.failed_lookups[0].code ≡ "E0505"
+            assert resolve_lookup_expr(out, cls_val) ⊨ none
+
+            let diagnostic.Diagnostic ∪ none err_d ← resolve_first_error(out)
+            assert err_d ⊭ none
+            assert diagnostic.phase_eq(err_d.phase, Analysis)
+            assert diagnostic.arg_value(err_d.args, "issue") ⊨ none
+            assert (diagnostic.diagnostic_effective_code(err_d) ⁇ "") ≡ "E0505"
         }
         catch unexpected {
             assert false

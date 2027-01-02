@@ -209,11 +209,10 @@ fn kernel_tier_name(KernelTier tier) → string {
     }
 }
 
-fn make_diag(string code, string issue, diagnostic.DiagnosticPhase phase, unsigned unit_id, string file, span_mod.Span span, list<diagnostic.DiagnosticArg> extra) → diagnostic.Diagnostic {
+fn make_diag(string code, string ?, diagnostic.DiagnosticPhase phase, unsigned unit_id, string file, span_mod.Span span, list<diagnostic.DiagnosticArg> extra) → diagnostic.Diagnostic {
     let diagnostic.Diagnostic ∪ none base_opt ← diagnostic.diagnostic_from_flat_id(code, phase)
     assert base_opt ⊭ none
     mut diagnostic.Diagnostic d ← diagnostic.diagnostic_with_file_span(base_opt, unit_id, file, span)
-    d ← diagnostic.diagnostic_with_arg(d, "issue", issue)
 
     for from extra let arg {
         d ← diagnostic.diagnostic_with_arg(d, arg.name, arg.value)
@@ -2267,9 +2266,16 @@ describe "Kernel requirements projection" {
         assert errs[1].code ⁇ "" ≡ "E0675"
         assert errs[2].code ⁇ "" ≡ "E0692"
 
+        for from errs let err {
+            assert diagnostic.phase_eq(err.phase, Analysis)
+            assert diagnostic.arg_value(err.args, "issue") ⊨ none
+        }
+
         let list<diagnostic.Diagnostic> warns ← project_performance_warnings(report, [k_auth])
         assert warns.length() ≡ 1
         assert warns[0].code ⁇ "" ≡ "W0062"
+        assert diagnostic.phase_eq(warns[0].phase, Analysis)
+        assert diagnostic.arg_value(warns[0].args, "issue") ⊨ none
     }
 }
 
@@ -2297,6 +2303,8 @@ describe "Thread independence and lane exits" {
         check_lane_accesses([LaneAccessFact { root_def ← buf, is_write ← true, is_lane_owned ← true, has_affine_coord ← true, coeff ← 1, offset ← 0, span ← sp }, LaneAccessFact { root_def ← buf, is_write ← false, is_lane_owned ← true, has_affine_coord ← true, coeff ← 1, offset ← 1, span ← sp }], mut sink)
         assert sink.errors.length() ≡ 1
         assert sink.errors[0].code ⁇ "" ≡ "E0884"
+        assert diagnostic.phase_eq(sink.errors[0].phase, Analysis)
+        assert diagnostic.arg_value(sink.errors[0].args, "issue") ⊨ none
 
         mut DiagnosticSink exit_sink ← sink_new()
         check_lane_exits([LaneExitEvent { kind ← BreakLane, in_lane ← true, in_nested_boundary ← false, has_value ← false, span ← sp }, LaneExitEvent { kind ← BreakCrossesBoundary, in_lane ← true, in_nested_boundary ← false, has_value ← false, span ← sp }, LaneExitEvent { kind ← ReturnPlain, in_lane ← true, in_nested_boundary ← false, has_value ← false, span ← sp }, LaneExitEvent { kind ← ReturnThread, in_lane ← true, in_nested_boundary ← true, has_value ← false, span ← sp }, LaneExitEvent { kind ← ReturnThread, in_lane ← false, in_nested_boundary ← false, has_value ← false, span ← sp }, LaneExitEvent { kind ← ReturnThread, in_lane ← true, in_nested_boundary ← false, has_value ← true, span ← sp }, LaneExitEvent { kind ← ReturnThread, in_lane ← true, in_nested_boundary ← false, has_value ← false, span ← sp }], mut exit_sink)
