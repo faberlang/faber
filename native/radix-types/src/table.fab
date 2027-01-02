@@ -389,6 +389,7 @@ class TypeTable {
     mut list<TypeForm> entries
     mut map<string, u32> intern_map
     mut list<IndexExpr> indices
+    mut map<string, u32> index_intern_map
     mut map<u32, AbsenceAwarePredicate> absence_aware_predicates
     mut u32 next_index_var
     mut u64 authored_bits
@@ -712,9 +713,24 @@ fn bits_mask_for(BitsWidth w) → u64 {
     return 1 ∷ u64 ⇐ (bits - 1)
 }
 
+fn index_structural_key(IndexExpr expr) → string {
+    match expr {
+        case Literal let value then return "L:§"(value)
+        case IndexParam let symbol_raw then return "P:§"(symbol_raw)
+        case LengthRange let min, has_max, max, inclusive {
+            let u64 canon_max ← when has_max then max else 0
+            return "LR:§:§:§:§"(min, bool_tag(has_max), canon_max, bool_tag(inclusive))
+        }
+        case Affine let base, offset then return "AF:§:§"(base, offset)
+        case IndexTuple let elems then return "IT:§"(join_u32_list(elems))
+        case IndexInfer let var_id then return "II:§"(var_id)
+        case Unspecified then return "UN"
+    }
+}
+
 @ public
 fn table_new(ids.UnitId unit) → TypeTable {
-    mut TypeTable t ← TypeTable { unit ← unit, entries ← empty, intern_map ← empty, indices ← empty, absence_aware_predicates ← empty, next_index_var ← 0, authored_bits ← 0, authored_page_width ← false, has_next_imported_refinement ← true, next_imported_space_refinement ← ids.IMPORTED_SPACE_REFINEMENT_START }
+    mut TypeTable t ← TypeTable { unit ← unit, entries ← empty, intern_map ← empty, indices ← empty, index_intern_map ← empty, absence_aware_predicates ← empty, next_index_var ← 0, authored_bits ← 0, authored_page_width ← false, has_next_imported_refinement ← true, next_imported_space_refinement ← ids.IMPORTED_SPACE_REFINEMENT_START }
 
     for from required_primitives() let prim {
         let ids.TypeId ? ← table_intern(mut t, variant Prim { prim ← prim })
@@ -778,10 +794,16 @@ fn table_error(mut TypeTable t) → ids.TypeId {
 
 @ public
 fn table_intern_index(mut TypeTable t, IndexExpr expr) → ids.IndexId {
+    let string key ← index_structural_key(expr)
+    let u32 ∪ none existing ← t.index_intern_map.get(key)
+
+    if existing ⊭ none then return ids.index_id_new(t.unit, existing)
+
     let unsigned raw_len ← t.indices.length()
     let u32 new_index ↤ raw_len ⊥ 0
     assert new_index ↦ unsigned ≡ raw_len
     t.indices.append(expr)
+    t.index_intern_map[key] ← new_index
     return ids.index_id_new(t.unit, new_index)
 }
 
@@ -1498,8 +1520,19 @@ fn table_from_snapshot(TypeTableSnapshot snap) → TypeTable ⇥ TypeTableError 
 
     validate_snapshot_primitives(entries_copy, seen_prims)
     let list<IndexExpr> indices_copy ← validate_snapshot_indices(snap.indices)
+    mut map<string, u32> index_intern_map ← empty
 
-    return TypeTable { unit ← snap.unit, entries ← entries_copy, intern_map ← intern_map, indices ← indices_copy, absence_aware_predicates ← empty, next_index_var ← snap.next_index_var, authored_bits ← snap.authored_bits, authored_page_width ← snap.authored_page_width, has_next_imported_refinement ← true, next_imported_space_refinement ← ids.IMPORTED_SPACE_REFINEMENT_START }
+    for from indices_copy at [i] let idx_expr {
+        let string idx_key ← index_structural_key(idx_expr)
+
+        if index_intern_map.get(idx_key) ⊨ none {
+            let u32 idx ↤ i ⊥ 0
+            reject idx ↦ unsigned ≢ i ↦ unsigned throw variant SnapshotOutOfBounds { entry_index ← i }
+            index_intern_map[idx_key] ← idx
+        }
+    }
+
+    return TypeTable { unit ← snap.unit, entries ← entries_copy, intern_map ← intern_map, indices ← indices_copy, index_intern_map ← index_intern_map, absence_aware_predicates ← empty, next_index_var ← snap.next_index_var, authored_bits ← snap.authored_bits, authored_page_width ← snap.authored_page_width, has_next_imported_refinement ← true, next_imported_space_refinement ← ids.IMPORTED_SPACE_REFINEMENT_START }
 }
 
 # --- #5244 Observed-group index bounds and slot alignment ---
@@ -1515,15 +1548,17 @@ fn validate_input_bound(unsigned input_bound, unsigned elem_bytes) → void ⇥ 
     }
 }
 
+@ public
 class WidthBounds {
     let i128 lo
     let i128 hi
 }
 
+@ public
 fn signed_bits_range(u16 bits) → WidthBounds ∪ none {
     if bits ≡ 128 then return WidthBounds { lo ← i128_min(), hi ← I128_MAX }
 
-    if bits ≺ 2 or bits ≻ 127 or bits ≡ 64 {
+    if bits ≺ 2 or bits ≻ 127 {
         return null
     }
 
@@ -1533,8 +1568,9 @@ fn signed_bits_range(u16 bits) → WidthBounds ∪ none {
     return WidthBounds { lo ← -half, hi ← half - 1 }
 }
 
+@ public
 fn unsigned_bits_range(u16 bits) → WidthBounds ∪ none {
-    if bits ≺ 1 or bits ≻ 127 or bits ≡ 64 {
+    if bits ≺ 1 or bits ≻ 127 {
         return null
     }
 
@@ -2378,5 +2414,105 @@ describe "Review regressions: snapshots, recursive equality, and canonicalizatio
         let ids.TypeId ? ← table_intern(mut t, variant Alias { def_raw ← ids.USER_DEF_ID_BASE + 31, target ← cyc_id.index })
         let ids.TypeId arr_cyc ← table_intern(mut t, variant Array { elem ← cyc_id.index })
         assert ¬ (table_equals(t, arr_cyc, arr_int) ⊥ true)
+    }
+
+    test "deduplicates interned IndexExpr nodes and shaped types (C-B3-1)" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let list<Primitive> prims ← required_primitives()
+        mut TypeTable t ← table_new(u)
+        let ids.TypeId f32_id ← table_intern(mut t, variant SizedNumeric { prim ← prims[2], width ← variant F32 })
+        let ids.TypeId signed_id ← table_primitive(t, prims[15])
+
+        let ids.IndexId lit4_a ← table_intern_index_literal(mut t, 4)
+        let ids.IndexId lit4_b ← table_intern_index_literal(mut t, 4)
+        assert lit4_a.index ≡ lit4_b.index
+
+        let ids.IndexId lit2_a ← table_intern_index_literal(mut t, 2)
+        let ids.IndexId lit2_b ← table_intern_index_literal(mut t, 2)
+        assert lit2_a.index ≡ lit2_b.index
+
+        let ids.IndexId tup_a ← table_intern_index(mut t, variant IndexTuple { elems ← [lit2_a.index, lit2_a.index] })
+        let ids.IndexId tup_b ← table_intern_index(mut t, variant IndexTuple { elems ← [lit2_b.index, lit2_b.index] })
+        assert tup_a.index ≡ tup_b.index
+
+        let ids.IndexId param_n ← table_intern_index(mut t, variant IndexParam { symbol_raw ← 7 })
+        let ids.IndexId aff_a ← table_intern_index_affine(mut t, param_n.index, 1)
+        let ids.IndexId aff_b ← table_intern_index_affine(mut t, param_n.index, 1)
+        assert aff_a.index ≡ aff_b.index
+
+        let ids.IndexId rng_a ← table_intern_index(mut t, variant LengthRange { min ← 1, has_max ← false, max ← 0, inclusive ← true })
+        let ids.IndexId rng_b ← table_intern_index(mut t, variant LengthRange { min ← 1, has_max ← false, max ← 99, inclusive ← true })
+        assert rng_a.index ≡ rng_b.index
+
+        let ids.IndexId lit8_a ← table_intern_index_literal(mut t, 8)
+        let ids.IndexId lit8_b ← table_intern_index_literal(mut t, 8)
+        assert lit8_a.index ≡ lit8_b.index
+
+        let ids.TypeId vec_a ← table_intern(mut t, variant Vector { elem ← f32_id.index, shape_idx ← lit4_a.index })
+        let ids.TypeId vec_b ← table_intern(mut t, variant Vector { elem ← f32_id.index, shape_idx ← lit4_b.index })
+        assert ids.type_id_equal(vec_a, vec_b)
+        assert (table_equals(t, vec_a, vec_b) ⊥ false)
+
+        let ids.TypeId ten_a ← table_intern(mut t, variant Tensor { elem ← f32_id.index, shape_idx ← tup_a.index })
+        let ids.TypeId ten_b ← table_intern(mut t, variant Tensor { elem ← f32_id.index, shape_idx ← tup_b.index })
+        assert ids.type_id_equal(ten_a, ten_b)
+        assert (table_equals(t, ten_a, ten_b) ⊥ false)
+
+        let ids.TypeId list_a ← table_intern(mut t, variant BoundedArray { elem ← signed_id.index, cap_idx ← lit8_a.index })
+        let ids.TypeId list_b ← table_intern(mut t, variant BoundedArray { elem ← signed_id.index, cap_idx ← lit8_b.index })
+        assert ids.type_id_equal(list_a, list_b)
+        assert (table_equals(t, list_a, list_b) ⊥ false)
+
+        let TypeTableSnapshot snap ← table_snapshot(t)
+        do {
+            mut TypeTable restored ← table_from_snapshot(snap)
+            let ids.IndexId lit4_restored ← table_intern_index_literal(mut restored, 4)
+            assert lit4_restored.index ≡ lit4_a.index
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "accepts 64-bit SignedBits and UnsignedBits ranges and group keys (M-B3-1)" {
+        let WidthBounds ∪ none s64_bounds ← signed_bits_range(64)
+        assert s64_bounds ⊭ none
+        assert s64_bounds.lo ≡ -9223372036854775808
+        assert s64_bounds.hi ≡ 9223372036854775807
+
+        let WidthBounds ∪ none u64_bounds ← unsigned_bits_range(64)
+        assert u64_bounds ⊭ none
+        assert u64_bounds.lo ≡ 0
+        assert u64_bounds.hi ≡ 18446744073709551615
+
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let list<Primitive> prims ← required_primitives()
+        mut TypeTable t ← table_new(u)
+        let ids.TypeId s64_ty ← table_intern(mut t, variant SizedNumeric { prim ← prims[1], width ← variant SignedBits { bits ← 64 } })
+        let ids.TypeId u64_ty ← table_intern(mut t, variant SizedNumeric { prim ← prims[1], width ← variant UnsignedBits { bits ← 64 } })
+
+        do {
+            let NumericWidth ws ← classify_observed_group_key_type(t, s64_ty)
+            let NumericWidth wu ← classify_observed_group_key_type(t, u64_ty)
+            match ws {
+                case SignedBits let bits then assert bits ≡ 64
+                default then assert false
+            }
+            match wu {
+                case UnsignedBits let bits then assert bits ≡ 64
+                default then assert false
+            }
+
+            mut ObservedGroupKeyTable kt_s ← observed_group_key_table_new(4, s64_ty, t)
+            let SlotInternResult ? ← observed_group_intern_key(mut kt_s, -9223372036854775808)
+            let SlotInternResult ? ← observed_group_intern_key(mut kt_s, 9223372036854775807)
+
+            mut ObservedGroupKeyTable kt_u ← observed_group_key_table_new(4, u64_ty, t)
+            let SlotInternResult ? ← observed_group_intern_key(mut kt_u, 0)
+            let SlotInternResult ? ← observed_group_intern_key(mut kt_u, 18446744073709551615)
+        }
+        catch err {
+            assert false
+        }
     }
 }
