@@ -1,0 +1,2123 @@
++++ toml
+locale = "en"
+
++++ faber
+# Standalone bounds and use-site proof pass over decoded KIR bodies and
+# admitted WGSL launch dimensions.
+
+import from "faber:kir/body"
+import from "./kir_admit"
+
+@ public
+const inf U32_MAX = 4294967295
+
+@ public
+const signed I32_MIN = -2147483648
+
+@ public
+const inf I32_MAX = 2147483647
+
+@ public
+fn u64_max() → inf {
+    let inf two32 ← 4294967296
+    return two32 * two32 - 1
+}
+
+@ public
+fn i64_min() → inf {
+    let inf two32 ← 4294967296
+    let inf two31 ← 2147483648
+    return 0 - two32 * two31
+}
+
+@ public
+fn i64_max() → inf {
+    let inf two32 ← 4294967296
+    let inf two31 ← 2147483648
+    return two32 * two31 - 1
+}
+
+@ public
+class NodeBound {
+    let bool is_wide
+    let bool proved
+    let inf lo
+    let inf hi
+    let string kir_ty
+    let string narrowed_ty
+    let bool eligible_use
+    let bool escaped_use
+    let string refusal_shape
+    let string refusal_reason
+}
+
+@ public
+class VarBound {
+    let signed var_id
+    let string kir_ty
+    let bool is_wide
+    let bool proved
+    let inf lo
+    let inf hi
+    let string narrowed_ty
+    let bool eligible_use
+    let bool escaped_use
+    let string refusal_shape
+    let string refusal_reason
+}
+
+@ public
+class BoundsReport {
+    let list<NodeBound> nodes
+    let list<VarBound> vars
+    let map<signed, signed> var_index
+    let bool ok
+    let string refusal_shape
+    let string refusal_reason
+}
+
+class ParsedInf {
+    let bool ok
+    let inf value
+}
+
+class VarSnapshot {
+    let string kir_ty
+    let bool is_wide
+    let bool assigned
+    let bool proved
+    let inf lo
+    let inf hi
+    let string refusal_shape
+    let string refusal_reason
+}
+
+class NodeDraft {
+    mut bool is_wide
+    mut bool proved
+    mut inf lo
+    mut inf hi
+    mut string kir_ty
+    mut string narrowed_ty
+    mut bool eligible_use
+    mut bool escaped_use
+    mut string refusal_shape
+    mut string refusal_reason
+}
+
+class VarDraft {
+    let signed var_id
+    mut string kir_ty
+    mut bool is_wide
+    mut bool assigned
+    mut bool proved
+    mut inf lo
+    mut inf hi
+    mut bool eligible_use
+    mut bool escaped_use
+    mut string refusal_shape
+    mut string refusal_reason
+}
+
+class Analyzer {
+    let body.Body decoded
+    let kir_admit.AdmittedLaunch launch
+    mut list<NodeDraft> nodes
+    mut list<VarDraft> vars
+    mut map<signed, signed> var_index
+    mut map<signed, list<signed>> var_expr_defs
+}
+
+fn is_wide_ty(string ty) → bool {
+    return ty ∈ ["I64", "U64"]
+}
+
+fn is_int_ty(string ty) → bool {
+    return ty ∈ ["U64", "I64", "U32", "I32"]
+}
+
+fn is_signed_int_ty(string ty) → bool {
+    return ty ∈ ["I64", "I32"]
+}
+
+fn is_unsigned_int_ty(string ty) → bool {
+    return ty ∈ ["U64", "U32"]
+}
+
+fn wgsl_carrier(string kir_ty) → string {
+    switch kir_ty {
+        case "U64", "U32" then return "u32"
+        case "I64", "I32" then return "i32"
+        default then return ""
+    }
+}
+
+fn fits_32bit_carrier(string kir_ty, inf lo, inf hi) → bool {
+    if is_unsigned_int_ty(kir_ty) then return lo ≽ 0 and hi ≼ U32_MAX
+
+    if is_signed_int_ty(kir_ty) {
+        let inf min_i32 ↤ I32_MIN
+        return lo ≽ min_i32 and hi ≼ I32_MAX
+    }
+
+    return false
+}
+
+fn fits_kir_ty(string kir_ty, inf lo, inf hi) → bool {
+    let inf min_i32 ↤ I32_MIN
+
+    switch kir_ty {
+        case "U32" then return lo ≽ 0 and hi ≼ U32_MAX
+        case "I32" then return lo ≽ min_i32 and hi ≼ I32_MAX
+        case "U64" then return lo ≽ 0 and hi ≼ u64_max()
+        case "I64" then return lo ≽ i64_min() and hi ≼ i64_max()
+        default then return false
+    }
+}
+
+fn min_inf(inf a, inf b) → inf {
+    if a ≺ b then return a
+
+    return b
+}
+
+fn max_inf(inf a, inf b) → inf {
+    if a ≻ b then return a
+
+    return b
+}
+
+fn min4_inf(inf a, inf b, inf c, inf d) → inf {
+    return min_inf(min_inf(a, b), min_inf(c, d))
+}
+
+fn max4_inf(inf a, inf b, inf c, inf d) → inf {
+    return max_inf(max_inf(a, b), max_inf(c, d))
+}
+
+fn parse_inf(string text) → ParsedInf {
+    if text.length() ≡ 0 then return ParsedInf { ok ← false, value ← 0 }
+
+    do {
+        let inf v ↤ text
+        return ParsedInf { ok ← true, value ← v }
+    }
+    catch err {
+        let _ ? ← err
+        return ParsedInf { ok ← false, value ← 0 }
+    }
+}
+
+fn empty_node_draft() → NodeDraft {
+    return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← "", narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn copy_node_draft(NodeDraft src) → NodeDraft {
+    return NodeDraft { is_wide ← src.is_wide, proved ← src.proved, lo ← src.lo, hi ← src.hi, kir_ty ← src.kir_ty, narrowed_ty ← src.narrowed_ty, eligible_use ← src.eligible_use, escaped_use ← src.escaped_use, refusal_shape ← src.refusal_shape, refusal_reason ← src.refusal_reason }
+}
+
+fn make_proved_node(string kir_ty, inf lo, inf hi) → NodeDraft {
+    let bool wide ← is_wide_ty(kir_ty)
+    let string carrier ← when wide then "" else wgsl_carrier(kir_ty)
+    return NodeDraft { is_wide ← wide, proved ← true, lo ← lo, hi ← hi, kir_ty ← kir_ty, narrowed_ty ← carrier, eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn make_refused_node(string kir_ty, string shape, string reason) → NodeDraft {
+    return NodeDraft { is_wide ← is_wide_ty(kir_ty), proved ← false, lo ← 0, hi ← 0, kir_ty ← kir_ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← shape, refusal_reason ← reason }
+}
+
+fn clone_env(map<signed, VarSnapshot> src) → map<signed, VarSnapshot> {
+    mut map<signed, VarSnapshot> out ← empty
+
+    for from src.keys() let k {
+        out.put(k, src[k])
+    }
+
+    return out
+}
+
+fn snapshot_from_node(NodeDraft d) → VarSnapshot {
+    return VarSnapshot { kir_ty ← d.kir_ty, is_wide ← d.is_wide, assigned ← true, proved ← d.proved, lo ← d.lo, hi ← d.hi, refusal_shape ← d.refusal_shape, refusal_reason ← d.refusal_reason }
+}
+
+fn join_assigned_snapshots(signed var_id, VarSnapshot a, VarSnapshot b) → VarSnapshot {
+    if a.kir_ty ≢ b.kir_ty then return VarSnapshot { kir_ty ← a.kir_ty, is_wide ← a.is_wide or b.is_wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "unproved-range", refusal_reason ← "variable § has conflicting branch types (`§` vs `§`)"(var_id, a.kir_ty, b.kir_ty) }
+
+    if ¬ a.proved then return a
+
+    if ¬ b.proved then return b
+
+    let inf lo ← min_inf(a.lo, b.lo)
+    let inf hi ← max_inf(a.hi, b.hi)
+
+    if is_int_ty(a.kir_ty) and ¬ fits_32bit_carrier(a.kir_ty, lo, hi) {
+        return VarSnapshot { kir_ty ← a.kir_ty, is_wide ← a.is_wide, assigned ← true, proved ← false, lo ← lo, hi ← hi, refusal_shape ← "bounds-exceed-32bit", refusal_reason ← "joined range [§, §] for variable § exceeds 32-bit WGSL carrier bounds"(lo, hi, var_id) }
+    }
+
+    return VarSnapshot { kir_ty ← a.kir_ty, is_wide ← a.is_wide, assigned ← true, proved ← true, lo ← lo, hi ← hi, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn unassigned_branch_snapshot(signed var_id, VarSnapshot a, VarSnapshot b) → VarSnapshot {
+    let string ty ← when a.kir_ty ≢ "" then a.kir_ty else b.kir_ty
+    let bool wide ← a.is_wide or b.is_wide
+
+    if wide then return VarSnapshot { kir_ty ← ty, is_wide ← true, assigned ← false, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "unassigned-wide-var", refusal_reason ← "wide variable § is unassigned along a control-flow path"(var_id) }
+
+    return VarSnapshot { kir_ty ← ty, is_wide ← false, assigned ← false, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn join_branch_snapshot(signed var_id, VarSnapshot a, VarSnapshot b) → VarSnapshot {
+    if ¬ a.assigned and ¬ b.assigned {
+        return a
+    }
+
+    if ¬ a.assigned or ¬ b.assigned {
+        return unassigned_branch_snapshot(var_id, a, b)
+    }
+
+    return join_assigned_snapshots(var_id, a, b)
+}
+
+fn join_env(map<signed, VarSnapshot> base, map<signed, VarSnapshot> a, map<signed, VarSnapshot> b) → map<signed, VarSnapshot> {
+    mut map<signed, VarSnapshot> out ← empty
+
+    for from base.keys() let k {
+        let VarSnapshot sa ← when a.has(k) then a[k] else base[k]
+        let VarSnapshot sb ← when b.has(k) then b[k] else base[k]
+        out.put(k, join_branch_snapshot(k, sa, sb))
+    }
+
+    return out
+}
+
+fn ensure_var_idx(mut Analyzer ctx, signed var_id, string kir_ty, bool is_wide) → signed {
+    let signed existing ← ctx.var_index.get(var_id) ⁇ (-1)
+
+    if existing ≽ 0 then return existing
+
+    let signed idx ← ctx.vars.length()
+    let VarDraft vd ← VarDraft { var_id ← var_id, kir_ty ← kir_ty, is_wide ← is_wide, assigned ← false, proved ← false, lo ← 0, hi ← 0, eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+    ctx.vars.append(vd)
+    ctx.var_index.put(var_id, idx)
+    return idx
+}
+
+fn apply_unassigned_wide(mut VarDraft vd) → void {
+    if vd.is_wide and ¬ vd.assigned and vd.refusal_shape ≡ "" {
+        vd.refusal_shape ← "unassigned-wide-var"
+        vd.refusal_reason ← "wide variable § declared without assignment"(vd.var_id)
+    }
+}
+
+fn set_var_mismatch(mut VarDraft vd, signed var_id, string target_ty, string val_ty, bool wide) → VarSnapshot {
+    vd.assigned ← true
+    vd.proved ← false
+    vd.is_wide ← wide
+
+    if wide and vd.refusal_shape ≡ "" {
+        vd.refusal_shape ← "unproved-range"
+        vd.refusal_reason ← "assignment to wide variable § has mismatched type (`§` vs `§`)"(var_id, target_ty, val_ty)
+    }
+
+    return VarSnapshot { kir_ty ← target_ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← vd.refusal_shape, refusal_reason ← vd.refusal_reason }
+}
+
+fn record_loop_var_assign(mut VarDraft vd, signed var_id, NodeDraft val) → VarSnapshot {
+    let string target_ty ← when vd.kir_ty ≢ "" then vd.kir_ty else val.kir_ty
+    let bool wide ← vd.is_wide or val.is_wide or is_wide_ty(target_ty)
+    vd.kir_ty ← target_ty
+    vd.assigned ← true
+    vd.proved ← false
+    vd.lo ← 0
+    vd.hi ← 0
+    vd.is_wide ← wide
+
+    if wide and vd.refusal_shape ≡ "" {
+        vd.refusal_shape ← "unproved-range"
+        vd.refusal_reason ← "wide variable § assigned inside loop cannot be bounded"(var_id)
+    }
+
+    return VarSnapshot { kir_ty ← target_ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← vd.refusal_shape, refusal_reason ← vd.refusal_reason }
+}
+
+fn next_var_snapshot(signed var_id, VarSnapshot cur, VarSnapshot val_snap) → VarSnapshot {
+    if cur.assigned then return join_assigned_snapshots(var_id, cur, val_snap)
+
+    if cur.refusal_shape ≢ "" then return VarSnapshot { kir_ty ← cur.kir_ty, is_wide ← cur.is_wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← cur.refusal_shape, refusal_reason ← cur.refusal_reason }
+
+    return val_snap
+}
+
+fn record_var_assign(mut Analyzer ctx, signed var_id, NodeDraft val, bool in_loop) → VarSnapshot {
+    let signed idx ← ensure_var_idx(mut ctx, var_id, val.kir_ty, val.is_wide)
+
+    if in_loop then return record_loop_var_assign(mut ctx.vars[idx], var_id, val)
+
+    let string target_ty ← when ctx.vars[idx].kir_ty ≢ "" then ctx.vars[idx].kir_ty else val.kir_ty
+    let bool wide ← is_wide_ty(target_ty) or val.is_wide
+
+    if ctx.vars[idx].kir_ty ≡ "" {
+        ctx.vars[idx].kir_ty ← target_ty
+        ctx.vars[idx].is_wide ← wide
+    }
+
+    if val.kir_ty ≢ target_ty then return set_var_mismatch(mut ctx.vars[idx], var_id, target_ty, val.kir_ty, wide)
+
+    let VarSnapshot cur ← VarSnapshot { kir_ty ← ctx.vars[idx].kir_ty, is_wide ← ctx.vars[idx].is_wide, assigned ← ctx.vars[idx].assigned, proved ← ctx.vars[idx].proved, lo ← ctx.vars[idx].lo, hi ← ctx.vars[idx].hi, refusal_shape ← ctx.vars[idx].refusal_shape, refusal_reason ← ctx.vars[idx].refusal_reason }
+    let VarSnapshot next ← next_var_snapshot(var_id, cur, snapshot_from_node(val))
+    ctx.vars[idx].assigned ← next.assigned
+    ctx.vars[idx].proved ← next.proved
+    ctx.vars[idx].lo ← next.lo
+    ctx.vars[idx].hi ← next.hi
+    ctx.vars[idx].refusal_shape ← next.refusal_shape
+    ctx.vars[idx].refusal_reason ← next.refusal_reason
+    return next
+}
+
+fn axis_dim(kir_admit.AdmittedLaunch launch, string kind, string axis) → signed {
+    if kind ≡ "GroupId" {
+        switch axis {
+            case "X" then return launch.grid_x
+            case "Y" then return launch.grid_y
+            case "Z" then return launch.grid_z
+            default then return 0
+        }
+    }
+
+    switch axis {
+        case "X" then return launch.workgroup_x
+        case "Y" then return launch.workgroup_y
+        case "Z" then return launch.workgroup_z
+        default then return 0
+    }
+}
+
+fn eval_launch_builtin(body.Node node, kir_admit.AdmittedLaunch launch) → NodeDraft {
+    let signed dim ← axis_dim(launch, node.kind, node.op)
+
+    if dim ≺ 1 then return make_refused_node("U32", "unproved-range", "invalid launch dimension for §.§"(node.kind, node.op))
+
+    if node.kind ≡ "GroupSize" {
+        let inf d ↤ dim
+        return make_proved_node("U32", d, d)
+    }
+
+    let inf hi ↤ dim - 1
+    return make_proved_node("U32", 0, hi)
+}
+
+fn eval_const_int(body.Node node) → NodeDraft {
+    let ParsedInf parsed ← parse_inf(node.text)
+
+    if ¬ parsed.ok then return make_refused_node(node.ty, "unproved-range", "unable to parse integer constant `§`"(node.text))
+
+    let inf v ← parsed.value
+
+    if ¬ is_int_ty(node.ty) then return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← node.ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+
+    if fits_32bit_carrier(node.ty, v, v) then return make_proved_node(node.ty, v, v)
+
+    mut NodeDraft d ← make_refused_node(node.ty, "bounds-exceed-32bit", "constant § of type § exceeds 32-bit WGSL carrier bounds"(node.text, node.ty))
+    d.lo ← v
+    d.hi ← v
+    return d
+}
+
+fn eval_const(body.Node node) → NodeDraft {
+    if node.op ≡ "Int" then return eval_const_int(node)
+
+    let string ty ← when node.op ≡ "Bool" then "Bool" else node.ty
+    return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn unproved_var_node(VarSnapshot snap, string default_shape, string default_reason) → NodeDraft {
+    if ¬ snap.is_wide and snap.refusal_shape ≡ "" {
+        return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← snap.kir_ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+    }
+
+    let string shape ← when snap.refusal_shape ≢ "" then snap.refusal_shape else default_shape
+    let string reason ← when snap.refusal_reason ≢ "" then snap.refusal_reason else default_reason
+    return make_refused_node(snap.kir_ty, shape, reason)
+}
+
+fn eval_var_expr(body.Node node, map<signed, VarSnapshot> env) → NodeDraft {
+    if ¬ env.has(node.var) then return make_refused_node("", "unproved-range", "undeclared variable §"(node.var))
+
+    let VarSnapshot snap ← env[node.var]
+
+    if ¬ snap.assigned {
+        let string shape ← when snap.is_wide then "unassigned-wide-var" else "unproved-range"
+        return unproved_var_node(snap, shape, "variable § read before assignment"(node.var))
+    }
+
+    if snap.proved then return make_proved_node(snap.kir_ty, snap.lo, snap.hi)
+
+    return unproved_var_node(snap, "unproved-range", "variable § has unproved range"(node.var))
+}
+
+fn inherit_refusal(NodeDraft src, string fallback_reason) → tuple<string, string> {
+    if src.refusal_shape ≢ "" then return [src.refusal_shape, src.refusal_reason]
+
+    return ["unproved-range", fallback_reason]
+}
+
+fn eval_convert_wide_target(body.Node node, NodeDraft val) → NodeDraft {
+    if ¬ is_int_ty(val.kir_ty) then return make_refused_node(node.ty, "unproved-range", "wide Convert to § requires proved integer operand, got `§`"(node.ty, val.kir_ty))
+
+    if ¬ val.proved {
+        let [shape, reason] ← inherit_refusal(val, "wide Convert to § has unproved operand"(node.ty))
+        return make_refused_node(node.ty, shape, reason)
+    }
+
+    if ¬ fits_kir_ty(node.ty, val.lo, val.hi) or ¬ fits_32bit_carrier(node.ty, val.lo, val.hi) {
+        mut NodeDraft d ← make_refused_node(node.ty, "bounds-exceed-32bit", "wide Convert to § range [§, §] exceeds 32-bit WGSL carrier bounds"(node.ty, val.lo, val.hi))
+        d.lo ← val.lo
+        d.hi ← val.hi
+        return d
+    }
+
+    return make_proved_node(node.ty, val.lo, val.hi)
+}
+
+fn eval_convert_narrow_int(body.Node node, NodeDraft val) → NodeDraft {
+    if ¬ is_int_ty(val.kir_ty) or ¬ val.proved {
+        if val.is_wide {
+            let [shape, reason] ← inherit_refusal(val, "Convert from wide type § to § has unproved range"(val.kir_ty, node.ty))
+            return make_refused_node(node.ty, shape, reason)
+        }
+
+        return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← node.ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+    }
+
+    if ¬ fits_32bit_carrier(node.ty, val.lo, val.hi) {
+        if val.is_wide then return make_refused_node(node.ty, "bounds-exceed-32bit", "Convert from § range [§, §] to § exceeds target bounds"(val.kir_ty, val.lo, val.hi, node.ty))
+
+        return NodeDraft { is_wide ← false, proved ← false, lo ← val.lo, hi ← val.hi, kir_ty ← node.ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+    }
+
+    return make_proved_node(node.ty, val.lo, val.hi)
+}
+
+fn eval_convert(mut Analyzer ctx, body.Node node, map<signed, VarSnapshot> env) → NodeDraft {
+    let NodeDraft val ← eval_expr(mut ctx, node.children[0], env)
+    let bool involves_wide ← is_wide_ty(node.ty) or val.is_wide
+
+    if involves_wide and (node.policy ≢ "Plain" or node.policy_ranged) {
+        return make_refused_node(node.ty, "unsupported-policy", "wide Convert policy `§` (ranged=§) is unsupported on WGSL"(node.policy, node.policy_ranged))
+    }
+
+    if is_wide_ty(node.ty) then return eval_convert_wide_target(node, val)
+
+    if is_int_ty(node.ty) then return eval_convert_narrow_int(node, val)
+
+    return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← node.ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn eval_unary_neg(NodeDraft x) → NodeDraft {
+    if is_unsigned_int_ty(x.kir_ty) {
+        let string shape ← when x.is_wide then "unsupported-wide-op" else "unproved-range"
+        return make_refused_node(x.kir_ty, shape, "unary Neg on unsigned integer type § is unsupported"(x.kir_ty))
+    }
+
+    if ¬ is_signed_int_ty(x.kir_ty) then return NodeDraft { is_wide ← x.is_wide, proved ← false, lo ← 0, hi ← 0, kir_ty ← x.kir_ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+
+    if ¬ x.proved {
+        let [shape, reason] ← inherit_refusal(x, "unary Neg operand has unproved range")
+        return make_refused_node(x.kir_ty, shape, reason)
+    }
+
+    let inf lo ← 0 - x.hi
+    let inf hi ← 0 - x.lo
+
+    if fits_32bit_carrier(x.kir_ty, lo, hi) then return make_proved_node(x.kir_ty, lo, hi)
+
+    mut NodeDraft d ← make_refused_node(x.kir_ty, "intermediate-overflow", "unary Neg range [§, §] for § overflows 32-bit WGSL carrier"(lo, hi, x.kir_ty))
+    d.lo ← lo
+    d.hi ← hi
+    return d
+}
+
+fn eval_unary(mut Analyzer ctx, body.Node node, map<signed, VarSnapshot> env) → NodeDraft {
+    let NodeDraft x ← eval_expr(mut ctx, node.children[0], env)
+
+    if node.op ≡ "Neg" then return eval_unary_neg(x)
+
+    if node.op ≡ "Not" then return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← "Bool", narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+
+    if x.is_wide then return make_refused_node(x.kir_ty, "unsupported-wide-op", "unary op `§` on wide type § is unsupported"(node.op, x.kir_ty))
+
+    return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← x.kir_ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn affine_interval(string op, NodeDraft a, NodeDraft b) → tuple<inf, inf> {
+    if op ≡ "Add" then return [a.lo + b.lo, a.hi + b.hi]
+
+    if op ≡ "Sub" then return [a.lo - b.hi, a.hi - b.lo]
+
+    let inf p1 ← a.lo * b.lo
+    let inf p2 ← a.lo * b.hi
+    let inf p3 ← a.hi * b.lo
+    let inf p4 ← a.hi * b.hi
+    return [min4_inf(p1, p2, p3, p4), max4_inf(p1, p2, p3, p4)]
+}
+
+fn eval_arith_affine(string op, NodeDraft a, NodeDraft b, string kir_ty) → NodeDraft {
+    if ¬ a.proved {
+        let [shape, reason] ← inherit_refusal(a, "left operand of § has unproved range"(op))
+        return make_refused_node(kir_ty, shape, reason)
+    }
+
+    if ¬ b.proved {
+        let [shape, reason] ← inherit_refusal(b, "right operand of § has unproved range"(op))
+        return make_refused_node(kir_ty, shape, reason)
+    }
+
+    let [lo, hi] ← affine_interval(op, a, b)
+
+    if fits_32bit_carrier(kir_ty, lo, hi) then return make_proved_node(kir_ty, lo, hi)
+
+    mut NodeDraft d ← make_refused_node(kir_ty, "intermediate-overflow", "§ interval [§, §] for § overflows 32-bit WGSL carrier"(op, lo, hi, kir_ty))
+    d.lo ← lo
+    d.hi ← hi
+    return d
+}
+
+fn eval_arith_mismatched(string op, NodeDraft a, NodeDraft b) → NodeDraft {
+    let string wide_ty ← when is_wide_ty(a.kir_ty) then a.kir_ty else b.kir_ty
+
+    if a.is_wide and ¬ a.proved and a.refusal_shape ≢ "" {
+        return make_refused_node(wide_ty, a.refusal_shape, a.refusal_reason)
+    }
+
+    if b.is_wide and ¬ b.proved and b.refusal_shape ≢ "" {
+        return make_refused_node(wide_ty, b.refusal_shape, b.refusal_reason)
+    }
+
+    return make_refused_node(wide_ty, "unproved-range", "wide arithmetic op `§` has mismatched or unknown operand types (`§`, `§`)"(op, a.kir_ty, b.kir_ty))
+}
+
+fn eval_arith_bool(string op, NodeDraft a, NodeDraft b) → NodeDraft {
+    if a.is_wide or b.is_wide {
+        let string wide_ty ← when a.is_wide then a.kir_ty else b.kir_ty
+        return make_refused_node(wide_ty, "unsupported-wide-op", "boolean op `§` on wide type § is unsupported"(op, wide_ty))
+    }
+
+    return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← "Bool", narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn eval_arith_same_ty(string op, string kir_ty, NodeDraft a, NodeDraft b) → NodeDraft {
+    if ¬ is_int_ty(kir_ty) then return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← kir_ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+
+    if op ∉ ["Add", "Sub", "Mul"] {
+        if is_wide_ty(kir_ty) then return make_refused_node(kir_ty, "unsupported-wide-op", "wide arithmetic op `§` on § is unsupported for bounds proof"(op, kir_ty))
+
+        return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← kir_ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+    }
+
+    return eval_arith_affine(op, a, b, kir_ty)
+}
+
+fn eval_arith(mut Analyzer ctx, body.Node node, map<signed, VarSnapshot> env) → NodeDraft {
+    let NodeDraft a ← eval_expr(mut ctx, node.children[0], env)
+    let NodeDraft b ← eval_expr(mut ctx, node.children[1], env)
+
+    if node.op ∈ ["And", "Or"] then return eval_arith_bool(node.op, a, b)
+
+    if a.kir_ty ≡ b.kir_ty then return eval_arith_same_ty(node.op, a.kir_ty, a, b)
+
+    if a.is_wide or b.is_wide {
+        return eval_arith_mismatched(node.op, a, b)
+    }
+
+    let string ty ← when a.kir_ty ≢ "" then a.kir_ty else b.kir_ty
+    return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn eval_compare(mut Analyzer ctx, body.Node node, map<signed, VarSnapshot> env) → NodeDraft {
+    let NodeDraft a ← eval_expr(mut ctx, node.children[0], env)
+    let NodeDraft b ← eval_expr(mut ctx, node.children[1], env)
+    mut NodeDraft d ← NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← "Bool", narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+
+    if ¬ a.is_wide and ¬ b.is_wide {
+        return d
+    }
+
+    if a.kir_ty ≢ b.kir_ty {
+        d.refusal_shape ← "unproved-range"
+        d.refusal_reason ← "wide Compare `§` has mismatched operand types (`§` vs `§`)"(node.op, a.kir_ty, b.kir_ty)
+        return d
+    }
+
+    if ¬ a.proved {
+        let [shape, reason] ← inherit_refusal(a, "left operand of wide Compare has unproved range")
+        d.refusal_shape ← shape
+        d.refusal_reason ← reason
+        return d
+    }
+
+    if ¬ b.proved {
+        let [shape, reason] ← inherit_refusal(b, "right operand of wide Compare has unproved range")
+        d.refusal_shape ← shape
+        d.refusal_reason ← reason
+    }
+
+    return d
+}
+
+fn eval_place(mut Analyzer ctx, signed id, map<signed, VarSnapshot> env) → void {
+    if id ≺ 0 or id ≽ ctx.decoded.nodes.length() {
+        return
+    }
+
+    let body.Node node ← ctx.decoded.nodes[id]
+
+    for from node.children let child {
+        let _ ? ← eval_expr(mut ctx, child, env)
+    }
+}
+
+fn eval_child_list(mut Analyzer ctx, list<signed> children, map<signed, VarSnapshot> env) → void {
+    for from children let child {
+        if child ≺ 0 or child ≽ ctx.decoded.nodes.length() {
+            continue
+        }
+
+        if ctx.decoded.nodes[child].role ≡ "place" {
+            eval_place(mut ctx, child, env)
+        }
+        else {
+            let _ ? ← eval_expr(mut ctx, child, env)
+        }
+    }
+}
+
+fn infer_other_ty(body.Node node) → string {
+    if node.kind ∈ ["Bitcast", "Word", "Decimal"] then return node.ty
+
+    if node.kind ≡ "Overflows" then return "Bool"
+
+    return ""
+}
+
+fn eval_other_expr(mut Analyzer ctx, body.Node node, map<signed, VarSnapshot> env) → NodeDraft {
+    eval_child_list(mut ctx, node.children, env)
+
+    if node.kind ≡ "Select" and node.children.length() ≡ 3 {
+        let NodeDraft t_b ← ctx.nodes[node.children[1]]
+        let NodeDraft e_b ← ctx.nodes[node.children[2]]
+
+        if t_b.is_wide or e_b.is_wide {
+            let string wide_ty ← when t_b.is_wide then t_b.kir_ty else e_b.kir_ty
+            return make_refused_node(wide_ty, "unsupported-wide-op", "wide Select expression on § is unsupported"(wide_ty))
+        }
+    }
+
+    let string ty ← infer_other_ty(node)
+
+    if is_wide_ty(ty) then return make_refused_node(ty, "unsupported-wide-op", "wide `§` expression on § is unsupported"(node.kind, ty))
+
+    return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+}
+
+fn eval_expr(mut Analyzer ctx, signed id, map<signed, VarSnapshot> env) → NodeDraft {
+    if id ≺ 0 or id ≽ ctx.decoded.nodes.length() {
+        return empty_node_draft()
+    }
+
+    let body.Node node ← ctx.decoded.nodes[id]
+    mut NodeDraft d ← empty_node_draft()
+
+    switch node.kind {
+        case "GroupId", "ThreadId", "GroupSize" then d ← eval_launch_builtin(node, ctx.launch)
+        case "Const" then d ← eval_const(node)
+        case "Var" then d ← eval_var_expr(node, env)
+        case "Convert" then d ← eval_convert(mut ctx, node, env)
+        case "Unary" then d ← eval_unary(mut ctx, node, env)
+        case "Arith" then d ← eval_arith(mut ctx, node, env)
+        case "Compare" then d ← eval_compare(mut ctx, node, env)
+        default then d ← eval_other_expr(mut ctx, node, env)
+    }
+
+    ctx.nodes[id] ← copy_node_draft(d)
+    return d
+}
+
+fn collect_loop_assigned(body.Body decoded, signed block_id, mut set<signed> out) → void {
+    if block_id ≺ 0 or block_id ≽ decoded.nodes.length() {
+        return
+    }
+
+    for from decoded.nodes[block_id].children let stmt_id {
+        let body.Node st ← decoded.nodes[stmt_id]
+
+        if st.kind ≡ "Assign" {
+            out.add(st.var)
+        }
+        elif st.kind ≡ "If" {
+            collect_loop_assigned(decoded, st.children[1], mut out)
+            collect_loop_assigned(decoded, st.children[2], mut out)
+        }
+        elif st.kind ≡ "Loop" {
+            collect_loop_assigned(decoded, st.children[0], mut out)
+        }
+        elif st.kind ≡ "For" {
+            collect_loop_assigned(decoded, st.children[2], mut out)
+        }
+    }
+}
+
+fn invalidate_loop_vars(Analyzer ctx, signed block_id, mut map<signed, VarSnapshot> env) → void {
+    mut set<signed> assigned ← empty
+    collect_loop_assigned(ctx.decoded, block_id, mut assigned)
+
+    for from assigned let var_id {
+        if ¬ env.has(var_id) then continue
+
+        let VarSnapshot snap ← env[var_id]
+        let string shape ← when snap.is_wide then "unproved-range" else snap.refusal_shape
+        let string reason ← when snap.is_wide then "wide variable § assigned inside loop cannot be bounded"(var_id) else snap.refusal_reason
+        env.put(var_id, VarSnapshot { kir_ty ← snap.kir_ty, is_wide ← snap.is_wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← shape, refusal_reason ← reason })
+    }
+}
+
+fn append_var_def(mut Analyzer ctx, signed var_id, signed expr_id) → void {
+    if ctx.var_expr_defs.has(var_id) {
+        mut list<signed> next ← copy ctx.var_expr_defs[var_id]
+        next.append(expr_id)
+        ctx.var_expr_defs.put(var_id, next)
+        return
+    }
+
+    ctx.var_expr_defs.put(var_id, [expr_id])
+}
+
+fn analyze_var_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+    let string kir_ty ← when stmt.type_kind ∈ ["Scalar", "Vector"] then stmt.ty else ""
+    let bool wide ← is_wide_ty(kir_ty)
+    let signed idx ← ensure_var_idx(mut ctx, stmt.var, kir_ty, wide)
+
+    if stmt.type_kind ≡ "Vector" and wide {
+        ctx.vars[idx].refusal_shape ← "unsupported-wide-op"
+        ctx.vars[idx].refusal_reason ← "wide vector variable § is unsupported on WGSL"(stmt.var)
+    }
+
+    let VarSnapshot snap ← VarSnapshot { kir_ty ← kir_ty, is_wide ← wide, assigned ← false, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[idx].refusal_shape, refusal_reason ← ctx.vars[idx].refusal_reason }
+    env.put(stmt.var, snap)
+}
+
+fn analyze_let_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+    let signed expr_id ← stmt.children[0]
+    let NodeDraft val ← eval_expr(mut ctx, expr_id, env)
+    append_var_def(mut ctx, stmt.var, expr_id)
+    let signed idx ← ensure_var_idx(mut ctx, stmt.var, val.kir_ty, val.is_wide)
+    ctx.vars[idx].assigned ← true
+    ctx.vars[idx].proved ← val.proved
+    ctx.vars[idx].lo ← val.lo
+    ctx.vars[idx].hi ← val.hi
+    ctx.vars[idx].refusal_shape ← val.refusal_shape
+    ctx.vars[idx].refusal_reason ← val.refusal_reason
+    env.put(stmt.var, snapshot_from_node(val))
+}
+
+fn analyze_assign_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env, bool in_loop) → void {
+    let signed expr_id ← stmt.children[0]
+    let NodeDraft val ← eval_expr(mut ctx, expr_id, env)
+    append_var_def(mut ctx, stmt.var, expr_id)
+    let VarSnapshot snap ← record_var_assign(mut ctx, stmt.var, val, in_loop)
+    env.put(stmt.var, snap)
+}
+
+fn select_branch_env(map<signed, VarSnapshot> base, map<signed, VarSnapshot> branch) → map<signed, VarSnapshot> {
+    mut map<signed, VarSnapshot> out ← empty
+
+    for from base.keys() let k {
+        out.put(k, when branch.has(k) then branch[k] else base[k])
+    }
+
+    return out
+}
+
+fn analyze_if_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env, bool in_loop) → bool {
+    let _ ? ← eval_expr(mut ctx, stmt.children[0], env)
+    mut map<signed, VarSnapshot> then_env ← clone_env(env)
+    mut map<signed, VarSnapshot> else_env ← clone_env(env)
+    let bool then_term ← analyze_block(mut ctx, stmt.children[1], mut then_env, in_loop)
+    let bool else_term ← analyze_block(mut ctx, stmt.children[2], mut else_env, in_loop)
+
+    if then_term and else_term {
+        return true
+    }
+
+    mut map<signed, VarSnapshot> next ← empty
+
+    if then_term {
+        next ← select_branch_env(env, else_env)
+    }
+    elif else_term {
+        next ← select_branch_env(env, then_env)
+    }
+    else {
+        next ← join_env(env, then_env, else_env)
+    }
+
+    for from next.keys() let k {
+        env.put(k, next[k])
+    }
+
+    return false
+}
+
+fn analyze_for_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+    let NodeDraft from_b ← eval_expr(mut ctx, stmt.children[0], env)
+    let NodeDraft to_b ← eval_expr(mut ctx, stmt.children[1], env)
+    let bool wide ← from_b.is_wide or to_b.is_wide
+    let string kir_ty ← when from_b.kir_ty ≢ "" then from_b.kir_ty else to_b.kir_ty
+    let signed idx ← ensure_var_idx(mut ctx, stmt.var, kir_ty, wide)
+    ctx.vars[idx].assigned ← true
+    ctx.vars[idx].proved ← false
+
+    if wide {
+        ctx.vars[idx].refusal_shape ← "unproved-range"
+        ctx.vars[idx].refusal_reason ← "wide For loop induction variable § cannot be bounded"(stmt.var)
+    }
+
+    mut map<signed, VarSnapshot> loop_env ← clone_env(env)
+    loop_env.put(stmt.var, VarSnapshot { kir_ty ← kir_ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[idx].refusal_shape, refusal_reason ← ctx.vars[idx].refusal_reason })
+    invalidate_loop_vars(ctx, stmt.children[2], mut loop_env)
+    invalidate_loop_vars(ctx, stmt.children[2], mut env)
+    let _ ? ← analyze_block(mut ctx, stmt.children[2], mut loop_env, true)
+}
+
+fn analyze_loop_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+    mut map<signed, VarSnapshot> loop_env ← clone_env(env)
+    invalidate_loop_vars(ctx, stmt.children[0], mut loop_env)
+    invalidate_loop_vars(ctx, stmt.children[0], mut env)
+    let _ ? ← analyze_block(mut ctx, stmt.children[0], mut loop_env, true)
+}
+
+fn analyze_fold_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+    let body.FoldMeta fm ← ctx.decoded.folds[stmt.meta]
+    let signed idx_var ← ensure_var_idx(mut ctx, fm.domain_index, "U32", false)
+    ctx.vars[idx_var].assigned ← true
+    mut map<signed, VarSnapshot> dom_env ← clone_env(env)
+    dom_env.put(fm.domain_index, VarSnapshot { kir_ty ← "U32", is_wide ← false, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "", refusal_reason ← "" })
+    let _ ? ← eval_expr(mut ctx, stmt.children[0], dom_env)
+    let bool wide ← is_wide_ty(fm.ty)
+    let signed res_var ← ensure_var_idx(mut ctx, fm.result, fm.ty, wide)
+    ctx.vars[res_var].assigned ← true
+
+    if wide {
+        ctx.vars[res_var].refusal_shape ← "unproved-range"
+        ctx.vars[res_var].refusal_reason ← "wide Fold result variable § has unproved range"(fm.result)
+    }
+
+    env.put(fm.result, VarSnapshot { kir_ty ← fm.ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[res_var].refusal_shape, refusal_reason ← ctx.vars[res_var].refusal_reason })
+}
+
+fn analyze_scan_stmt(mut Analyzer ctx, body.Node stmt, map<signed, VarSnapshot> env) → void {
+    let body.ScanMeta sm ← ctx.decoded.scans[stmt.meta]
+    let signed idx_var ← ensure_var_idx(mut ctx, sm.domain_index, "U32", false)
+    ctx.vars[idx_var].assigned ← true
+    mut map<signed, VarSnapshot> dom_env ← clone_env(env)
+    dom_env.put(sm.domain_index, VarSnapshot { kir_ty ← "U32", is_wide ← false, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "", refusal_reason ← "" })
+    let _ ? ← eval_expr(mut ctx, stmt.children[0], dom_env)
+    eval_place(mut ctx, stmt.children[1], dom_env)
+}
+
+fn analyze_atomic_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+    for from stmt.children let child {
+        if ctx.decoded.nodes[child].role ≡ "place" {
+            eval_place(mut ctx, child, env)
+        }
+        else {
+            let _ ? ← eval_expr(mut ctx, child, env)
+        }
+    }
+
+    let body.AtomicMeta am ← ctx.decoded.atomics[stmt.meta]
+
+    if am.has_result {
+        let signed res_var ← ensure_var_idx(mut ctx, am.result, "", false)
+        ctx.vars[res_var].assigned ← true
+        ctx.vars[res_var].proved ← false
+        ctx.vars[res_var].lo ← 0
+        ctx.vars[res_var].hi ← 0
+        let string rty ← ctx.vars[res_var].kir_ty
+        let bool rwide ← ctx.vars[res_var].is_wide
+
+        if rwide and ctx.vars[res_var].refusal_shape ≡ "" {
+            ctx.vars[res_var].refusal_shape ← "unproved-range"
+            ctx.vars[res_var].refusal_reason ← "wide Atomic result variable § has unproved range"(am.result)
+        }
+
+        env.put(am.result, VarSnapshot { kir_ty ← rty, is_wide ← rwide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[res_var].refusal_shape, refusal_reason ← ctx.vars[res_var].refusal_reason })
+    }
+}
+
+fn analyze_other_stmt(mut Analyzer ctx, body.Node stmt, map<signed, VarSnapshot> env) → void {
+    eval_child_list(mut ctx, stmt.children, env)
+}
+
+fn analyze_stmt(mut Analyzer ctx, signed stmt_id, mut map<signed, VarSnapshot> env, bool in_loop) → bool {
+    if stmt_id ≺ 0 or stmt_id ≽ ctx.decoded.nodes.length() {
+        return false
+    }
+
+    let body.Node stmt ← ctx.decoded.nodes[stmt_id]
+
+    switch stmt.kind {
+        case "Var" then analyze_var_stmt(mut ctx, stmt, mut env)
+        case "Let" then analyze_let_stmt(mut ctx, stmt, mut env)
+        case "Assign" then analyze_assign_stmt(mut ctx, stmt, mut env, in_loop)
+        case "If" then return analyze_if_stmt(mut ctx, stmt, mut env, in_loop)
+        case "For" then analyze_for_stmt(mut ctx, stmt, mut env)
+        case "Loop" then analyze_loop_stmt(mut ctx, stmt, mut env)
+        case "Fold" then analyze_fold_stmt(mut ctx, stmt, mut env)
+        case "Scan" then analyze_scan_stmt(mut ctx, stmt, env)
+        case "Atomic" then analyze_atomic_stmt(mut ctx, stmt, mut env)
+        case "Return", "Break", "Fault" {
+            analyze_other_stmt(mut ctx, stmt, env)
+            return true
+        }
+        default then analyze_other_stmt(mut ctx, stmt, env)
+    }
+
+    return false
+}
+
+fn analyze_block(mut Analyzer ctx, signed block_id, mut map<signed, VarSnapshot> env, bool in_loop) → bool {
+    if block_id ≺ 0 or block_id ≽ ctx.decoded.nodes.length() {
+        return false
+    }
+
+    for from ctx.decoded.nodes[block_id].children let stmt_id {
+        if analyze_stmt(mut ctx, stmt_id, mut env, in_loop) then return true
+    }
+
+    return false
+}
+
+fn mark_var_eligible(mut Analyzer ctx, signed var_id, mut set<signed> seen_vars) → void {
+    if seen_vars.has(var_id) then return
+
+    seen_vars.add(var_id)
+    let signed idx ← ctx.var_index.get(var_id) ⁇ (-1)
+
+    if idx ≽ 0 {
+        ctx.vars[idx].eligible_use ← true
+    }
+
+    if ctx.var_expr_defs.has(var_id) {
+        let list<signed> defs ← ctx.var_expr_defs[var_id]
+
+        for from defs let def_id {
+            mark_eligible(mut ctx, def_id, mut seen_vars)
+        }
+    }
+}
+
+fn mark_eligible(mut Analyzer ctx, signed id, mut set<signed> seen_vars) → void {
+    if id ≺ 0 or id ≽ ctx.decoded.nodes.length() {
+        return
+    }
+
+    if ctx.nodes[id].eligible_use then return
+
+    let body.Node node ← ctx.decoded.nodes[id]
+
+    switch node.kind {
+        case "GroupId", "ThreadId", "GroupSize", "Const" then ctx.nodes[id].eligible_use ← true
+        case "Var" {
+            ctx.nodes[id].eligible_use ← true
+            mark_var_eligible(mut ctx, node.var, mut seen_vars)
+        }
+        case "Convert" {
+            ctx.nodes[id].eligible_use ← true
+            mark_eligible(mut ctx, node.children[0], mut seen_vars)
+        }
+        case "Unary" {
+            if node.op ≡ "Neg" {
+                ctx.nodes[id].eligible_use ← true
+                mark_eligible(mut ctx, node.children[0], mut seen_vars)
+            }
+        }
+        case "Arith" {
+            if node.op ∈ ["Add", "Sub", "Mul"] {
+                ctx.nodes[id].eligible_use ← true
+                mark_eligible(mut ctx, node.children[0], mut seen_vars)
+                mark_eligible(mut ctx, node.children[1], mut seen_vars)
+            }
+        }
+        default {}
+    }
+}
+
+fn flag_node_escaped(mut NodeDraft d, string reason) → void {
+    if ¬ d.is_wide then return
+
+    d.escaped_use ← true
+
+    if d.refusal_shape ≡ "" {
+        d.refusal_shape ← "escaping-wide-value"
+        d.refusal_reason ← reason
+    }
+}
+
+fn flag_var_escaped(mut VarDraft vd, string reason) → void {
+    if ¬ vd.is_wide then return
+
+    vd.escaped_use ← true
+
+    if vd.refusal_shape ≡ "" {
+        vd.refusal_shape ← "escaping-wide-value"
+        vd.refusal_reason ← reason
+    }
+}
+
+fn mark_var_escaped(mut Analyzer ctx, signed var_id, string reason, mut set<signed> seen_nodes, mut set<signed> seen_vars) → void {
+    if seen_vars.has(var_id) then return
+
+    seen_vars.add(var_id)
+    let signed idx ← ctx.var_index.get(var_id) ⁇ (-1)
+
+    if idx ≽ 0 {
+        flag_var_escaped(mut ctx.vars[idx], reason)
+    }
+
+    if ctx.var_expr_defs.has(var_id) {
+        let list<signed> defs ← ctx.var_expr_defs[var_id]
+
+        for from defs let def_id {
+            mark_escaped(mut ctx, def_id, reason, mut seen_nodes, mut seen_vars)
+        }
+    }
+}
+
+fn mark_escaped(mut Analyzer ctx, signed id, string reason, mut set<signed> seen_nodes, mut set<signed> seen_vars) → void {
+    if id ≺ 0 or id ≽ ctx.decoded.nodes.length() {
+        return
+    }
+
+    if seen_nodes.has(id) then return
+
+    seen_nodes.add(id)
+    let body.Node node ← ctx.decoded.nodes[id]
+
+    if node.kind ∈ ["Load", "PackedLoad"] or node.role ≡ "place" {
+        return
+    }
+
+    flag_node_escaped(mut ctx.nodes[id], reason)
+
+    if node.kind ≡ "Var" {
+        mark_var_escaped(mut ctx, node.var, reason, mut seen_nodes, mut seen_vars)
+        return
+    }
+
+    for from node.children let child {
+        mark_escaped(mut ctx, child, reason, mut seen_nodes, mut seen_vars)
+    }
+}
+
+fn classify_place_node(mut Analyzer ctx, signed place_id) → void {
+    if place_id ≺ 0 or place_id ≽ ctx.decoded.nodes.length() {
+        return
+    }
+
+    let body.Node place ← ctx.decoded.nodes[place_id]
+
+    if place.children.length() ≻ 0 {
+        mut set<signed> seen_vars ← empty
+        mark_eligible(mut ctx, place.children[0], mut seen_vars)
+        classify_places_in_expr(mut ctx, place.children[0])
+    }
+}
+
+fn classify_escaped_expr(mut Analyzer ctx, signed id, string reason) → void {
+    mut set<signed> seen_nodes ← empty
+    mut set<signed> seen_vars ← empty
+    mark_escaped(mut ctx, id, reason, mut seen_nodes, mut seen_vars)
+    classify_places_in_expr(mut ctx, id)
+}
+
+fn classify_arith_places(mut Analyzer ctx, body.Node node) → void {
+    classify_places_in_expr(mut ctx, node.children[0])
+    classify_places_in_expr(mut ctx, node.children[1])
+}
+
+fn classify_unary_or_convert_places(mut Analyzer ctx, body.Node node) → void {
+    if node.kind ≡ "Convert" and ¬ is_int_ty(node.ty) {
+        classify_escaped_expr(mut ctx, node.children[0], "wide value converted to non-integer type `§` escapes addressing/guard position"(node.ty))
+        return
+    }
+
+    classify_places_in_expr(mut ctx, node.children[0])
+}
+
+fn classify_places_in_expr(mut Analyzer ctx, signed id) → void {
+    if id ≺ 0 or id ≽ ctx.decoded.nodes.length() {
+        return
+    }
+
+    let body.Node node ← ctx.decoded.nodes[id]
+
+    if node.role ≡ "place" {
+        classify_place_node(mut ctx, id)
+        return
+    }
+
+    switch node.kind {
+        case "Load", "PackedLoad" then classify_place_node(mut ctx, node.children[0])
+        case "Const", "Var", "GroupId", "ThreadId", "GroupSize", "ScalarOf", "RangeOf", "SlabOriginOf", "ExtentOf", "FieldOf", "SubgroupLane", "SubgroupWidth" {}
+        case "Convert", "Unary" then classify_unary_or_convert_places(mut ctx, node)
+        case "Arith" then classify_arith_places(mut ctx, node)
+        default {
+            for from node.children let child {
+                classify_escaped_expr(mut ctx, child, "wide value used in `§` escapes addressing/guard position"(node.kind))
+            }
+        }
+    }
+}
+
+fn classify_guard_expr(mut Analyzer ctx, signed id) → void {
+    if id ≺ 0 or id ≽ ctx.decoded.nodes.length() {
+        return
+    }
+
+    let body.Node node ← ctx.decoded.nodes[id]
+
+    if node.kind ≡ "Compare" {
+        mut set<signed> seen_a ← empty
+        mut set<signed> seen_b ← empty
+        mark_eligible(mut ctx, node.children[0], mut seen_a)
+        mark_eligible(mut ctx, node.children[1], mut seen_b)
+        classify_places_in_expr(mut ctx, node.children[0])
+        classify_places_in_expr(mut ctx, node.children[1])
+        return
+    }
+
+    if node.kind ≡ "Arith" and node.op ∈ ["And", "Or"] {
+        classify_guard_expr(mut ctx, node.children[0])
+        classify_guard_expr(mut ctx, node.children[1])
+        return
+    }
+
+    if node.kind ≡ "Unary" and node.op ≡ "Not" {
+        classify_guard_expr(mut ctx, node.children[0])
+        return
+    }
+
+    classify_escaped_expr(mut ctx, id, "wide value used in non-guard `If` condition escapes")
+}
+
+fn classify_stmt(mut Analyzer ctx, signed stmt_id) → void {
+    if stmt_id ≺ 0 or stmt_id ≽ ctx.decoded.nodes.length() {
+        return
+    }
+
+    let body.Node stmt ← ctx.decoded.nodes[stmt_id]
+
+    switch stmt.kind {
+        case "Store" {
+            classify_place_node(mut ctx, stmt.children[0])
+            classify_escaped_expr(mut ctx, stmt.children[1], "wide value stored as buffer data in `Store.value` escapes")
+        }
+        case "If" {
+            classify_guard_expr(mut ctx, stmt.children[0])
+            classify_block(mut ctx, stmt.children[1])
+            classify_block(mut ctx, stmt.children[2])
+        }
+        case "Let", "Assign" then classify_places_in_expr(mut ctx, stmt.children[0])
+        case "Loop" then classify_block(mut ctx, stmt.children[0])
+        case "For" {
+            classify_escaped_expr(mut ctx, stmt.children[0], "wide value used as `For` lower bound escapes")
+            classify_escaped_expr(mut ctx, stmt.children[1], "wide value used as `For` upper bound escapes")
+            classify_block(mut ctx, stmt.children[2])
+        }
+        case "Scan" {
+            classify_escaped_expr(mut ctx, stmt.children[0], "wide value used in `Scan` element escapes")
+            classify_place_node(mut ctx, stmt.children[1])
+        }
+        default {
+            for from stmt.children let child {
+                if ctx.decoded.nodes[child].role ≡ "place" {
+                    classify_place_node(mut ctx, child)
+                }
+                else {
+                    classify_escaped_expr(mut ctx, child, "wide value used in `§` statement escapes"(stmt.kind))
+                }
+            }
+        }
+    }
+}
+
+fn classify_block(mut Analyzer ctx, signed block_id) → void {
+    if block_id ≺ 0 or block_id ≽ ctx.decoded.nodes.length() {
+        return
+    }
+
+    for from ctx.decoded.nodes[block_id].children let stmt_id {
+        classify_stmt(mut ctx, stmt_id)
+    }
+}
+
+fn freeze_node_bound(NodeDraft d) → NodeBound {
+    mut string narrowed ← d.narrowed_ty
+
+    if d.is_wide {
+        narrowed ← when d.proved and d.eligible_use and ¬ d.escaped_use then wgsl_carrier(d.kir_ty) else ""
+    }
+
+    return NodeBound { is_wide ← d.is_wide, proved ← d.proved, lo ← d.lo, hi ← d.hi, kir_ty ← d.kir_ty, narrowed_ty ← narrowed, eligible_use ← d.eligible_use, escaped_use ← d.escaped_use, refusal_shape ← d.refusal_shape, refusal_reason ← d.refusal_reason }
+}
+
+fn freeze_var_bound(mut VarDraft d) → VarBound {
+    apply_unassigned_wide(mut d)
+    mut string narrowed ← ""
+
+    if d.is_wide and d.proved and d.eligible_use and ¬ d.escaped_use {
+        narrowed ← wgsl_carrier(d.kir_ty)
+    }
+
+    return VarBound { var_id ← d.var_id, kir_ty ← d.kir_ty, is_wide ← d.is_wide, proved ← d.proved, lo ← d.lo, hi ← d.hi, narrowed_ty ← narrowed, eligible_use ← d.eligible_use, escaped_use ← d.escaped_use, refusal_shape ← d.refusal_shape, refusal_reason ← d.refusal_reason }
+}
+
+fn node_failure(NodeBound nb) → bool {
+    if nb.refusal_shape ≢ "" then return true
+
+    if ¬ nb.is_wide then return false
+
+    return ¬ nb.proved or nb.escaped_use
+}
+
+fn var_failure(VarBound vb) → bool {
+    if vb.refusal_shape ≢ "" then return true
+
+    if ¬ vb.is_wide then return false
+
+    return ¬ vb.proved or vb.escaped_use
+}
+
+fn first_node_failure(list<NodeBound> nodes) → tuple<bool, string, string> {
+    for from nodes let nb {
+        if ¬ node_failure(nb) then continue
+
+        let string s ← when nb.refusal_shape ≢ "" then nb.refusal_shape else "unproved-range"
+        let string r ← when nb.refusal_reason ≢ "" then nb.refusal_reason else "wide node could not be proved"
+        return [false, s, r]
+    }
+
+    return [true, "", ""]
+}
+
+fn first_var_failure(list<VarBound> vars) → tuple<bool, string, string> {
+    for from vars let vb {
+        if ¬ var_failure(vb) then continue
+
+        let string s ← when vb.refusal_shape ≢ "" then vb.refusal_shape else "unproved-range"
+        let string r ← when vb.refusal_reason ≢ "" then vb.refusal_reason else "wide variable § could not be proved"(vb.var_id)
+        return [false, s, r]
+    }
+
+    return [true, "", ""]
+}
+
+fn finalize_report(mut Analyzer ctx) → BoundsReport {
+    mut list<NodeBound> frozen_nodes ← []
+    mut list<VarBound> frozen_vars ← []
+
+    for from ctx.nodes let nd {
+        frozen_nodes.append(freeze_node_bound(nd))
+    }
+
+    for range 0 ‥ ctx.vars.length() let i {
+        frozen_vars.append(freeze_var_bound(mut ctx.vars[i]))
+    }
+
+    let [node_ok, node_shape, node_reason] ← first_node_failure(frozen_nodes)
+
+    if ¬ node_ok then return BoundsReport { nodes ← frozen_nodes, vars ← frozen_vars, var_index ← ctx.var_index, ok ← false, refusal_shape ← node_shape, refusal_reason ← node_reason }
+
+    let [var_ok, var_shape, var_reason] ← first_var_failure(frozen_vars)
+    return BoundsReport { nodes ← frozen_nodes, vars ← frozen_vars, var_index ← ctx.var_index, ok ← var_ok, refusal_shape ← var_shape, refusal_reason ← var_reason }
+}
+
+@ public
+fn analyze_body(body.Body decoded, kir_admit.AdmittedLaunch launch) → BoundsReport {
+    mut list<NodeDraft> node_drafts ← []
+
+    for range 0 ‥ decoded.nodes.length() {
+        node_drafts.append(empty_node_draft())
+    }
+
+    mut Analyzer ctx ← Analyzer { decoded ← decoded, launch ← launch, nodes ← node_drafts, vars ← [], var_index ← empty, var_expr_defs ← empty }
+
+    if decoded.roots.length() ≻ 0 {
+        mut map<signed, VarSnapshot> env ← empty
+
+        for from decoded.roots let stmt_id {
+            if analyze_stmt(mut ctx, stmt_id, mut env, false) then break
+        }
+
+        for from decoded.roots let stmt_id {
+            classify_stmt(mut ctx, stmt_id)
+        }
+    }
+
+    return finalize_report(mut ctx)
+}
+
+@ public
+fn node_narrowed_type(BoundsReport report, signed node_id) → string ∪ none {
+    if node_id ≺ 0 or node_id ≽ report.nodes.length() {
+        return null
+    }
+
+    let string ty ← report.nodes[node_id].narrowed_ty
+
+    if ty ≡ "" then return null
+
+    return ty
+}
+
+@ public
+fn var_narrowed_type(BoundsReport report, signed var_id) → string ∪ none {
+    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
+
+    if idx ≺ 0 or idx ≽ report.vars.length() {
+        return null
+    }
+
+    let string ty ← report.vars[idx].narrowed_ty
+
+    if ty ≡ "" then return null
+
+    return ty
+}
+
++++ faber test
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:kir"
+import from "faber:kir/body"
+import from "faber:kir/program"
+import from "faber:kir/target"
+import from "faber:kir/body_decode"
+import from "faber:sexp"
+import from "./kir_admit"
+
+class DecodedFixture {
+    let body.Body body
+    let kir_admit.AdmittedLaunch launch
+}
+
+class BodyBuilder {
+    mut list<body.Node> nodes
+}
+
+fn read_fixture_bytes(string name) → list<b8> {
+    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+
+    if fs.exists(repo_rel) then return fs.read_bytes(repo_rel) ⊥ []
+
+    let string pkg_rel ← path.join(["tests", "fixtures", "kir", name])
+    return fs.read_bytes(pkg_rel) ⊥ []
+}
+
+fn decode_fixture_body(string name) → DecodedFixture {
+    let list<b8> raw ← read_fixture_bytes(name)
+    assert raw.length() ≻ 0
+    let sexp.Limits wire ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire ← wire, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
+    let list<kir.Envelope> envs ← kir.decode(raw, limits) ⊥ []
+    assert envs.length() ≡ 1
+    let kir.Envelope env ← envs[0]
+    let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), limits.target_bytes, limits.target_depth) ⊥ target.Target { schema ← 0, id ← "", kind ← "", subgroup_width ← 0, max_workgroup ← 0, max_grid ← [], shared_bytes ← 0, shared_banks ← null, shared_pad ← 0, vector_width_bytes ← 0, vector_align ← "", uniform_control_required ← false, fragments ← [], routines ← [], math_library ← "", fill ← target.FillRules { grid_partial_cap ← 0, gemv_rows_per_workgroup ← 0 }, max_private_bytes ← null, features ← [] }
+    let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id) ⊥ program.Program { tree ← env.tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }
+    let kir_admit.AdmittedStage admitted ← kir_admit.admit_program(prog, tgt) ⊥ kir_admit.AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← kir_admit.AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
+    let body.Limits blim ← body.Limits { nodes ← 524288, depth ← 128 }
+    let body.Body decoded ← body_decode.decode(prog.tree, prog.stages[0].work.body, blim) ⊥ body.Body { nodes ← [], roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+    return DecodedFixture { body ← decoded, launch ← admitted.launch }
+}
+
+fn make_launch(signed gx, signed wx) → kir_admit.AdmittedLaunch {
+    return kir_admit.AdmittedLaunch { grid_x ← gx, grid_y ← 1, grid_z ← 1, workgroup_x ← wx, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← wx }
+}
+
+fn new_builder() → BodyBuilder {
+    let body.NodeDraft root ← body.new_draft("Block", "block")
+    return BodyBuilder { nodes ← [body.freeze_node(root)] }
+}
+
+fn push_node(mut BodyBuilder b, body.Node n) → signed {
+    let signed id ← b.nodes.length()
+    b.nodes.append(n)
+    return id
+}
+
+fn add_block(mut BodyBuilder b, list<signed> stmts) → signed {
+    mut body.NodeDraft d ← body.new_draft("Block", "block")
+    d.children ← stmts
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_axis(mut BodyBuilder b, string kind, string axis) → signed {
+    mut body.NodeDraft d ← body.new_draft(kind, "expr")
+    d.op ← axis
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_int(mut BodyBuilder b, string ty, string text) → signed {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← "Int"
+    d.ty ← ty
+    d.text ← text
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_f32(mut BodyBuilder b, string bits) → signed {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← "Float"
+    d.ty ← "F32"
+    d.text ← bits
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_convert(mut BodyBuilder b, string to_ty, signed val_id, string policy, bool ranged) → signed {
+    mut body.NodeDraft d ← body.new_draft("Convert", "expr")
+    d.ty ← to_ty
+    d.policy ← policy
+    d.policy_ranged ← ranged
+    d.rounding ← "NearestEven"
+    d.children ← [val_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_arith(mut BodyBuilder b, string op, signed lhs, signed rhs) → signed {
+    mut body.NodeDraft d ← body.new_draft("Arith", "expr")
+    d.op ← op
+    d.children ← [lhs, rhs]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_unary(mut BodyBuilder b, string op, signed x) → signed {
+    mut body.NodeDraft d ← body.new_draft("Unary", "expr")
+    d.op ← op
+    d.children ← [x]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_compare(mut BodyBuilder b, string op, signed lhs, signed rhs) → signed {
+    mut body.NodeDraft d ← body.new_draft("Compare", "expr")
+    d.op ← op
+    d.children ← [lhs, rhs]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_var_ref(mut BodyBuilder b, signed var_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Var", "expr")
+    d.var ← var_id
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_buffer(mut BodyBuilder b, string param, signed idx_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Buffer", "place")
+    d.text ← param
+    d.children ← [idx_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_load(mut BodyBuilder b, string param, signed idx_id) → signed {
+    let signed place ← add_buffer(mut b, param, idx_id)
+    mut body.NodeDraft d ← body.new_draft("Load", "expr")
+    d.width ← "W1"
+    d.align ← "Element"
+    d.children ← [place]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_scalar_of(mut BodyBuilder b, string name) → signed {
+    mut body.NodeDraft d ← body.new_draft("ScalarOf", "expr")
+    d.text ← name
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_extent_of(mut BodyBuilder b, string buf, signed axis) → signed {
+    mut body.NodeDraft d ← body.new_draft("ExtentOf", "expr")
+    d.text ← buf
+    d.axis ← axis
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_select(mut BodyBuilder b, signed cond_id, signed t_id, signed e_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Select", "expr")
+    d.children ← [cond_id, t_id, e_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_var_decl(mut BodyBuilder b, signed var_id, string scalar_ty) → signed {
+    mut body.NodeDraft d ← body.new_draft("Var", "stmt")
+    d.var ← var_id
+    d.type_kind ← "Scalar"
+    d.ty ← scalar_ty
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_let(mut BodyBuilder b, signed var_id, signed expr_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Let", "stmt")
+    d.var ← var_id
+    d.children ← [expr_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_assign(mut BodyBuilder b, signed var_id, signed expr_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Assign", "stmt")
+    d.var ← var_id
+    d.children ← [expr_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_store(mut BodyBuilder b, string param, signed idx_id, signed val_id) → signed {
+    let signed place ← add_buffer(mut b, param, idx_id)
+    mut body.NodeDraft d ← body.new_draft("Store", "stmt")
+    d.width ← "W1"
+    d.policy ← "Plain"
+    d.align ← "Element"
+    d.children ← [place, val_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_if(mut BodyBuilder b, signed cond_id, signed then_blk, signed else_blk) → signed {
+    mut body.NodeDraft d ← body.new_draft("If", "stmt")
+    d.children ← [cond_id, then_blk, else_blk]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_loop(mut BodyBuilder b, signed body_blk) → signed {
+    mut body.NodeDraft d ← body.new_draft("Loop", "stmt")
+    d.children ← [body_blk]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_for(mut BodyBuilder b, signed var_id, signed from_id, signed to_id, signed body_blk) → signed {
+    mut body.NodeDraft d ← body.new_draft("For", "stmt")
+    d.var ← var_id
+    d.children ← [from_id, to_id, body_blk]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_return(mut BodyBuilder b) → signed {
+    return push_node(mut b, body.leaf_node("Return", "stmt"))
+}
+
+fn finish_body(mut BodyBuilder b, list<signed> roots) → body.Body {
+    let body.Node root0 ← b.nodes[0]
+    b.nodes[0] ← body.Node { kind ← root0.kind, role ← root0.role, text ← root0.text, op ← root0.op, ty ← root0.ty, type_kind ← root0.type_kind, policy ← root0.policy, policy_ranged ← root0.policy_ranged, policy_lo ← root0.policy_lo, policy_hi ← root0.policy_hi, rounding ← root0.rounding, width ← root0.width, align ← root0.align, align_bytes ← root0.align_bytes, var ← root0.var, type_node ← root0.type_node, axis ← root0.axis, meta ← root0.meta, size_node ← root0.size_node, flag_a ← root0.flag_a, flag_b ← root0.flag_b, children ← roots }
+    return body.Body { nodes ← b.nodes, roots ← roots, folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+}
+
+fn add_lane_expr(mut BodyBuilder b, string target_ty) → signed {
+    let signed gid_raw ← add_axis(mut b, "GroupId", "X")
+    let signed gid ← add_convert(mut b, "U64", gid_raw, "Plain", false)
+    let signed gsz_raw ← add_axis(mut b, "GroupSize", "X")
+    let signed gsz ← add_convert(mut b, "U64", gsz_raw, "Plain", false)
+    let signed tid_raw ← add_axis(mut b, "ThreadId", "X")
+    let signed tid ← add_convert(mut b, "U64", tid_raw, "Plain", false)
+    let signed mul ← add_arith(mut b, "Mul", gid, gsz)
+    let signed u64_lane ← add_arith(mut b, "Add", mul, tid)
+
+    if target_ty ≡ "U64" then return u64_lane
+
+    return add_convert(mut b, target_ty, u64_lane, "Plain", false)
+}
+
+fn analyze_builder(mut BodyBuilder b, list<signed> roots, kir_admit.AdmittedLaunch launch) → BoundsReport {
+    return analyze_body(finish_body(mut b, roots), launch)
+}
+
+test "computes exact 32-bit and 64-bit inf bounds constants" {
+    assert U32_MAX ≡ 4294967295
+    assert I32_MIN ≡ -2147483648
+    assert I32_MAX ≡ 2147483647
+    let inf u64_lit ↤ "18446744073709551615" ⊥ 0
+    let inf i64_min_lit ↤ "-9223372036854775808" ⊥ 0
+    let inf i64_max_lit ↤ "9223372036854775807" ⊥ 0
+    assert u64_max() ≡ u64_lit
+    assert i64_min() ≡ i64_min_lit
+    assert i64_max() ≡ i64_max_lit
+}
+
+test "proves flat_copy.kir bounds and use sites across all 64 lanes" {
+    let DecodedFixture fix ← decode_fixture_body("flat_copy.kir")
+    let BoundsReport r ← analyze_body(fix.body, fix.launch)
+    assert r.ok
+    assert r.refusal_shape ≡ ""
+    assert r.nodes.length() ≡ fix.body.nodes.length()
+    assert (var_narrowed_type(r, 0) ⁇ "") ≡ "u32"
+    assert (var_narrowed_type(r, 6) ⁇ "") ≡ "i32"
+    assert var_narrowed_type(r, 5) ≡ null
+    assert var_narrowed_type(r, 4) ≡ null
+
+    let VarBound v0 ← r.vars[r.var_index[0]]
+    assert v0.kir_ty ≡ "U64"
+    assert v0.is_wide
+    assert v0.proved
+    assert v0.lo ≡ 0
+    assert v0.hi ≡ 63
+    assert v0.eligible_use
+    assert ¬ v0.escaped_use
+
+    let VarBound v6 ← r.vars[r.var_index[6]]
+    assert v6.kir_ty ≡ "I64"
+    assert v6.is_wide
+    assert v6.proved
+    assert v6.lo ≡ 0
+    assert v6.hi ≡ 63
+    assert v6.eligible_use
+    assert ¬ v6.escaped_use
+}
+
+test "proves nondiv_transform.kir bounds across all 128 dispatched lanes including partial tail" {
+    let DecodedFixture fix ← decode_fixture_body("nondiv_transform.kir")
+    let BoundsReport r ← analyze_body(fix.body, fix.launch)
+    assert r.ok
+    assert r.refusal_shape ≡ ""
+    assert (var_narrowed_type(r, 0) ⁇ "") ≡ "u32"
+    assert (var_narrowed_type(r, 6) ⁇ "") ≡ "i32"
+
+    let VarBound v0 ← r.vars[r.var_index[0]]
+    assert v0.lo ≡ 0
+    assert v0.hi ≡ 127
+    let VarBound v6 ← r.vars[r.var_index[6]]
+    assert v6.lo ≡ 0
+    assert v6.hi ≡ 127
+
+    mut signed wide_const_count ← 0
+
+    for range 0 ‥ r.nodes.length() let i {
+        let NodeBound nb ← r.nodes[i]
+
+        if fix.body.nodes[i].kind ≡ "Const" and nb.is_wide {
+            wide_const_count ↑
+            assert nb.proved
+            assert nb.lo ≡ 70
+            assert nb.hi ≡ 70
+            assert nb.eligible_use
+            assert ¬ nb.escaped_use
+            assert (node_narrowed_type(r, i) ⁇ "") ≡ "u32"
+        }
+    }
+
+    assert wide_const_count ≡ 1
+}
+
+test "proves packed stride + offset addressing across partial workgroup" {
+    mut BodyBuilder b ← new_builder()
+    let signed lane ← add_lane_expr(mut b, "U64")
+    let signed let0 ← add_let(mut b, 0, lane)
+    let signed vr0 ← add_var_ref(mut b, 0)
+    let signed nine ← add_int(mut b, "U64", "9")
+    let signed stride ← add_arith(mut b, "Mul", vr0, nine)
+    let signed eight ← add_int(mut b, "U64", "8")
+    let signed idx ← add_arith(mut b, "Add", stride, eight)
+    let signed zf ← add_f32(mut b, "1065353216")
+    let signed st ← add_store(mut b, "b0", idx, zf)
+    let BoundsReport r ← analyze_builder(mut b, [let0, st], make_launch(2, 64))
+    assert r.ok
+    assert (var_narrowed_type(r, 0) ⁇ "") ≡ "u32"
+    assert r.nodes[idx].proved
+    assert r.nodes[idx].lo ≡ 8
+    assert r.nodes[idx].hi ≡ 1151
+    assert (node_narrowed_type(r, idx) ⁇ "") ≡ "u32"
+}
+
+test "proves signed halo addressing with negative intermediate and refuses unsigned negative" {
+    mut BodyBuilder b_ok ← new_builder()
+    let signed lane_i ← add_lane_expr(mut b_ok, "I64")
+    let signed let0 ← add_let(mut b_ok, 0, lane_i)
+    let signed vr0 ← add_var_ref(mut b_ok, 0)
+    let signed one_a ← add_int(mut b_ok, "I64", "1")
+    let signed shifted ← add_arith(mut b_ok, "Sub", vr0, one_a)
+    let signed one_b ← add_int(mut b_ok, "I64", "1")
+    let signed restored ← add_arith(mut b_ok, "Add", shifted, one_b)
+    let signed zf_ok ← add_f32(mut b_ok, "0")
+    let signed st_ok ← add_store(mut b_ok, "b0", restored, zf_ok)
+    let BoundsReport r_ok ← analyze_builder(mut b_ok, [let0, st_ok], make_launch(1, 64))
+    assert r_ok.ok
+    assert r_ok.nodes[shifted].lo ≡ -1
+    assert r_ok.nodes[shifted].hi ≡ 62
+    assert (node_narrowed_type(r_ok, shifted) ⁇ "") ≡ "i32"
+    assert r_ok.nodes[restored].lo ≡ 0
+    assert r_ok.nodes[restored].hi ≡ 63
+    assert (node_narrowed_type(r_ok, restored) ⁇ "") ≡ "i32"
+
+    mut BodyBuilder b_bad_conv ← new_builder()
+    let signed lane_bc ← add_lane_expr(mut b_bad_conv, "I64")
+    let signed one_bc ← add_int(mut b_bad_conv, "I64", "1")
+    let signed neg_i ← add_arith(mut b_bad_conv, "Sub", lane_bc, one_bc)
+    let signed to_u64 ← add_convert(mut b_bad_conv, "U64", neg_i, "Plain", false)
+    let signed zf_bc ← add_f32(mut b_bad_conv, "0")
+    let signed st_bad_conv ← add_store(mut b_bad_conv, "b0", to_u64, zf_bc)
+    let BoundsReport r_bad_conv ← analyze_builder(mut b_bad_conv, [st_bad_conv], make_launch(1, 64))
+    assert ¬ r_bad_conv.ok
+    assert r_bad_conv.refusal_shape ≡ "bounds-exceed-32bit"
+
+    mut BodyBuilder b_bad_sub ← new_builder()
+    let signed lane_bs ← add_lane_expr(mut b_bad_sub, "U64")
+    let signed one_bs ← add_int(mut b_bad_sub, "U64", "1")
+    let signed sub_u64 ← add_arith(mut b_bad_sub, "Sub", lane_bs, one_bs)
+    let signed zf_bs ← add_f32(mut b_bad_sub, "0")
+    let signed st_bad_sub ← add_store(mut b_bad_sub, "b0", sub_u64, zf_bs)
+    let BoundsReport r_bad_sub ← analyze_builder(mut b_bad_sub, [st_bad_sub], make_launch(1, 64))
+    assert ¬ r_bad_sub.ok
+    assert r_bad_sub.refusal_shape ≡ "intermediate-overflow"
+}
+
+test "enforces exact 32-bit boundary values and unary Neg limits" {
+    let list<list<string>> ok_cases ← [["U64", "4294967295", "u32"], ["I64", "2147483647", "i32"], ["I64", "-2147483648", "i32"]]
+
+    for from ok_cases let c {
+        mut BodyBuilder b ← new_builder()
+        let signed k ← add_int(mut b, c[0], c[1])
+        let signed zf ← add_f32(mut b, "0")
+        let signed st ← add_store(mut b, "b0", k, zf)
+        let BoundsReport r ← analyze_builder(mut b, [st], make_launch(1, 1))
+        assert r.ok
+        assert (node_narrowed_type(r, k) ⁇ "") ≡ c[2]
+    }
+
+    let list<list<string>> oob_cases ← [["U64", "4294967296"], ["I64", "2147483648"], ["I64", "-2147483649"]]
+
+    for from oob_cases let c {
+        mut BodyBuilder b ← new_builder()
+        let signed k ← add_int(mut b, c[0], c[1])
+        let signed zf ← add_f32(mut b, "0")
+        let signed st ← add_store(mut b, "b0", k, zf)
+        let BoundsReport r ← analyze_builder(mut b, [st], make_launch(1, 1))
+        assert ¬ r.ok
+        assert r.refusal_shape ≡ "bounds-exceed-32bit"
+    }
+
+    mut BodyBuilder b_neg_ok ← new_builder()
+    let signed min_p1 ← add_int(mut b_neg_ok, "I64", "-2147483647")
+    let signed neg_ok ← add_unary(mut b_neg_ok, "Neg", min_p1)
+    let signed zf_nok ← add_f32(mut b_neg_ok, "0")
+    let signed st_nok ← add_store(mut b_neg_ok, "b0", neg_ok, zf_nok)
+    let BoundsReport r_neg_ok ← analyze_builder(mut b_neg_ok, [st_nok], make_launch(1, 1))
+    assert r_neg_ok.ok
+    assert r_neg_ok.nodes[neg_ok].lo ≡ 2147483647
+    assert (node_narrowed_type(r_neg_ok, neg_ok) ⁇ "") ≡ "i32"
+
+    mut BodyBuilder b_neg_ov ← new_builder()
+    let signed min_i32 ← add_int(mut b_neg_ov, "I64", "-2147483648")
+    let signed neg_ov ← add_unary(mut b_neg_ov, "Neg", min_i32)
+    let signed zf_nov ← add_f32(mut b_neg_ov, "0")
+    let signed st_nov ← add_store(mut b_neg_ov, "b0", neg_ov, zf_nov)
+    let BoundsReport r_neg_ov ← analyze_builder(mut b_neg_ov, [st_nov], make_launch(1, 1))
+    assert ¬ r_neg_ov.ok
+    assert r_neg_ov.refusal_shape ≡ "intermediate-overflow"
+}
+
+test "refuses overflowing intermediate even when final algebraic result is zero" {
+    mut BodyBuilder b ← new_builder()
+    let signed lhs ← add_int(mut b, "I64", "2000000000")
+    let signed rhs ← add_int(mut b, "I64", "3")
+    let signed mul ← add_arith(mut b, "Mul", lhs, rhs)
+    let signed big ← add_int(mut b, "I64", "6000000000")
+    let signed sub ← add_arith(mut b, "Sub", mul, big)
+    let signed zf ← add_f32(mut b, "0")
+    let signed st ← add_store(mut b, "b0", sub, zf)
+    let BoundsReport r ← analyze_builder(mut b, [st], make_launch(1, 64))
+    assert ¬ r.ok
+    assert r.refusal_shape ≡ "intermediate-overflow"
+    assert ¬ r.nodes[mul].proved
+    assert ¬ r.nodes[sub].proved
+}
+
+test "refuses unknown Load, ScalarOf, and ExtentOf feeding wide indices" {
+    mut BodyBuilder b_load ← new_builder()
+    let signed zero_u ← add_int(mut b_load, "U32", "0")
+    let signed ld ← add_load(mut b_load, "b0", zero_u)
+    let signed conv_ld ← add_convert(mut b_load, "I64", ld, "Plain", false)
+    let signed zf_ld ← add_f32(mut b_load, "0")
+    let signed st_ld ← add_store(mut b_load, "b1", conv_ld, zf_ld)
+    let BoundsReport r_ld ← analyze_builder(mut b_load, [st_ld], make_launch(1, 64))
+    assert ¬ r_ld.ok
+    assert r_ld.refusal_shape ≡ "unproved-range"
+
+    mut BodyBuilder b_scalar ← new_builder()
+    let signed sc_raw ← add_scalar_of(mut b_scalar, "n")
+    let signed sc ← add_convert(mut b_scalar, "U64", sc_raw, "Plain", false)
+    let signed zf_sc ← add_f32(mut b_scalar, "0")
+    let signed st_sc ← add_store(mut b_scalar, "b0", sc, zf_sc)
+    let BoundsReport r_sc ← analyze_builder(mut b_scalar, [st_sc], make_launch(1, 64))
+    assert ¬ r_sc.ok
+    assert r_sc.refusal_shape ≡ "unproved-range"
+
+    mut BodyBuilder b_ext ← new_builder()
+    let signed ex_raw ← add_extent_of(mut b_ext, "b0", 0)
+    let signed ex ← add_convert(mut b_ext, "U64", ex_raw, "Plain", false)
+    let signed zf_ex ← add_f32(mut b_ext, "0")
+    let signed st_ex ← add_store(mut b_ext, "b0", ex, zf_ex)
+    let BoundsReport r_ext ← analyze_builder(mut b_ext, [st_ex], make_launch(1, 64))
+    assert ¬ r_ext.ok
+    assert r_ext.refusal_shape ≡ "unproved-range"
+}
+
+test "refuses wide values escaping into Store.value, conversions, Select, or non-guard Compare" {
+    mut BodyBuilder b_const ← new_builder()
+    let signed idx_c ← add_int(mut b_const, "U32", "0")
+    let signed val_c ← add_int(mut b_const, "I64", "5")
+    let signed st_c ← add_store(mut b_const, "b0", idx_c, val_c)
+    let BoundsReport r_const ← analyze_builder(mut b_const, [st_c], make_launch(1, 64))
+    assert ¬ r_const.ok
+    assert r_const.refusal_shape ≡ "escaping-wide-value"
+
+    mut BodyBuilder b_lane ← new_builder()
+    let signed lane_l ← add_lane_expr(mut b_lane, "I64")
+    let signed let_lane ← add_let(mut b_lane, 0, lane_l)
+    let signed idx_l ← add_int(mut b_lane, "U32", "0")
+    let signed vr_l ← add_var_ref(mut b_lane, 0)
+    let signed st_lane ← add_store(mut b_lane, "b0", idx_l, vr_l)
+    let BoundsReport r_lane ← analyze_builder(mut b_lane, [let_lane, st_lane], make_launch(1, 64))
+    assert ¬ r_lane.ok
+    assert r_lane.refusal_shape ≡ "escaping-wide-value"
+    assert var_narrowed_type(r_lane, 0) ≡ null
+
+    mut BodyBuilder b_cast ← new_builder()
+    let signed lane_c ← add_lane_expr(mut b_cast, "I64")
+    let signed let_c ← add_let(mut b_cast, 0, lane_c)
+    let signed vr_c ← add_var_ref(mut b_cast, 0)
+    let signed cast_i32 ← add_convert(mut b_cast, "I32", vr_c, "Plain", false)
+    let signed idx_cast ← add_int(mut b_cast, "U32", "0")
+    let signed st_cast ← add_store(mut b_cast, "b0", idx_cast, cast_i32)
+    let BoundsReport r_cast ← analyze_builder(mut b_cast, [let_c, st_cast], make_launch(1, 64))
+    assert ¬ r_cast.ok
+    assert r_cast.refusal_shape ≡ "escaping-wide-value"
+
+    mut BodyBuilder b_flt ← new_builder()
+    let signed lane_f ← add_lane_expr(mut b_flt, "I64")
+    let signed let_f ← add_let(mut b_flt, 0, lane_f)
+    let signed vr_f ← add_var_ref(mut b_flt, 0)
+    let signed cast_f32 ← add_convert(mut b_flt, "F32", vr_f, "Plain", false)
+    let signed idx_f ← add_int(mut b_flt, "U32", "0")
+    let signed st_flt ← add_store(mut b_flt, "b0", idx_f, cast_f32)
+    let BoundsReport r_flt ← analyze_builder(mut b_flt, [let_f, st_flt], make_launch(1, 64))
+    assert ¬ r_flt.ok
+    assert r_flt.refusal_shape ≡ "escaping-wide-value"
+
+    mut BodyBuilder b_cmp ← new_builder()
+    let signed lane_cmp ← add_lane_expr(mut b_cmp, "U64")
+    let signed let_cmp ← add_let(mut b_cmp, 0, lane_cmp)
+    let signed vr_cmp ← add_var_ref(mut b_cmp, 0)
+    let signed ten_cmp ← add_int(mut b_cmp, "U64", "10")
+    let signed cmp_node ← add_compare(mut b_cmp, "Lt", vr_cmp, ten_cmp)
+    let signed t_f32 ← add_f32(mut b_cmp, "0")
+    let signed e_f32 ← add_f32(mut b_cmp, "1065353216")
+    let signed sel ← add_select(mut b_cmp, cmp_node, t_f32, e_f32)
+    let signed idx_cmp ← add_int(mut b_cmp, "U32", "0")
+    let signed st_cmp ← add_store(mut b_cmp, "b0", idx_cmp, sel)
+    let BoundsReport r_cmp ← analyze_builder(mut b_cmp, [let_cmp, st_cmp], make_launch(1, 64))
+    assert ¬ r_cmp.ok
+    assert r_cmp.refusal_shape ≡ "escaping-wide-value"
+}
+
+test "refuses non-Plain and ranged conversion policies on wide operands" {
+    mut BodyBuilder b_wrap ← new_builder()
+    let signed tid_w ← add_axis(mut b_wrap, "ThreadId", "X")
+    let signed conv_wrap ← add_convert(mut b_wrap, "I64", tid_w, "Wrapping", false)
+    let signed zf_w ← add_f32(mut b_wrap, "0")
+    let signed st_w ← add_store(mut b_wrap, "b0", conv_wrap, zf_w)
+    let BoundsReport r_wrap ← analyze_builder(mut b_wrap, [st_w], make_launch(1, 64))
+    assert ¬ r_wrap.ok
+    assert r_wrap.refusal_shape ≡ "unsupported-policy"
+
+    mut BodyBuilder b_rng ← new_builder()
+    let signed tid_r ← add_axis(mut b_rng, "ThreadId", "X")
+    let signed conv_rng ← add_convert(mut b_rng, "I64", tid_r, "Plain", true)
+    let signed zf_r ← add_f32(mut b_rng, "0")
+    let signed st_r ← add_store(mut b_rng, "b0", conv_rng, zf_r)
+    let BoundsReport r_rng ← analyze_builder(mut b_rng, [st_r], make_launch(1, 64))
+    assert ¬ r_rng.ok
+    assert r_rng.refusal_shape ≡ "unsupported-policy"
+
+    mut BodyBuilder b_down ← new_builder()
+    let signed lane_d ← add_lane_expr(mut b_down, "I64")
+    let signed conv_down ← add_convert(mut b_down, "I32", lane_d, "Saturating", false)
+    let signed zf_d ← add_f32(mut b_down, "0")
+    let signed st_d ← add_store(mut b_down, "b0", conv_down, zf_d)
+    let BoundsReport r_down ← analyze_builder(mut b_down, [st_d], make_launch(1, 64))
+    assert ¬ r_down.ok
+    assert r_down.refusal_shape ≡ "unsupported-policy"
+}
+
+test "handles mutable var reassignment, If branch joins, early Return, and loop invalidation" {
+    mut BodyBuilder b_join ← new_builder()
+    let signed decl ← add_var_decl(mut b_join, 1, "I64")
+    let signed lane_j ← add_lane_expr(mut b_join, "U64")
+    let signed lim_j ← add_int(mut b_join, "U64", "32")
+    let signed cond ← add_compare(mut b_join, "Lt", lane_j, lim_j)
+    let signed c10_j ← add_int(mut b_join, "I64", "10")
+    let signed a10 ← add_assign(mut b_join, 1, c10_j)
+    let signed then_b ← add_block(mut b_join, [a10])
+    let signed c25_j ← add_int(mut b_join, "I64", "25")
+    let signed a25 ← add_assign(mut b_join, 1, c25_j)
+    let signed else_b ← add_block(mut b_join, [a25])
+    let signed if_s ← add_if(mut b_join, cond, then_b, else_b)
+    let signed vr_j ← add_var_ref(mut b_join, 1)
+    let signed zf_j ← add_f32(mut b_join, "0")
+    let signed st ← add_store(mut b_join, "b0", vr_j, zf_j)
+    let BoundsReport r_join ← analyze_builder(mut b_join, [decl, if_s, st], make_launch(1, 64))
+    assert r_join.ok
+    assert (var_narrowed_type(r_join, 1) ⁇ "") ≡ "i32"
+    assert r_join.vars[r_join.var_index[1]].lo ≡ 10
+    assert r_join.vars[r_join.var_index[1]].hi ≡ 25
+
+    mut BodyBuilder b_ret ← new_builder()
+    let signed decl_r ← add_var_decl(mut b_ret, 1, "I64")
+    let signed lane_r ← add_lane_expr(mut b_ret, "U64")
+    let signed lim_r ← add_int(mut b_ret, "U64", "32")
+    let signed cond_r ← add_compare(mut b_ret, "Ge", lane_r, lim_r)
+    let signed ret_s ← add_return(mut b_ret)
+    let signed then_r ← add_block(mut b_ret, [ret_s])
+    let signed cr10 ← add_int(mut b_ret, "I64", "10")
+    let signed ar10 ← add_assign(mut b_ret, 1, cr10)
+    let signed else_r ← add_block(mut b_ret, [ar10])
+    let signed if_r ← add_if(mut b_ret, cond_r, then_r, else_r)
+    let signed vr_r ← add_var_ref(mut b_ret, 1)
+    let signed zf_r ← add_f32(mut b_ret, "0")
+    let signed st_r ← add_store(mut b_ret, "b0", vr_r, zf_r)
+    let BoundsReport r_ret ← analyze_builder(mut b_ret, [decl_r, if_r, st_r], make_launch(1, 64))
+    assert r_ret.ok
+    assert (var_narrowed_type(r_ret, 1) ⁇ "") ≡ "i32"
+
+    mut BodyBuilder b_bad_join ← new_builder()
+    let signed decl_bj ← add_var_decl(mut b_bad_join, 1, "I64")
+    let signed lane_bj ← add_lane_expr(mut b_bad_join, "U64")
+    let signed lim_bj ← add_int(mut b_bad_join, "U64", "32")
+    let signed cond_bj ← add_compare(mut b_bad_join, "Lt", lane_bj, lim_bj)
+    let signed cbj10 ← add_int(mut b_bad_join, "I64", "10")
+    let signed abj10 ← add_assign(mut b_bad_join, 1, cbj10)
+    let signed then_bj ← add_block(mut b_bad_join, [abj10])
+    let signed z0_bj ← add_int(mut b_bad_join, "U32", "0")
+    let signed ld_bj ← add_load(mut b_bad_join, "b0", z0_bj)
+    let signed bad_val ← add_convert(mut b_bad_join, "I64", ld_bj, "Plain", false)
+    let signed abj_bad ← add_assign(mut b_bad_join, 1, bad_val)
+    let signed else_bj ← add_block(mut b_bad_join, [abj_bad])
+    let signed if_bj ← add_if(mut b_bad_join, cond_bj, then_bj, else_bj)
+    let signed vr_bj ← add_var_ref(mut b_bad_join, 1)
+    let signed zf_bj ← add_f32(mut b_bad_join, "0")
+    let signed st_bj ← add_store(mut b_bad_join, "b1", vr_bj, zf_bj)
+    let BoundsReport r_bj ← analyze_builder(mut b_bad_join, [decl_bj, if_bj, st_bj], make_launch(1, 64))
+    assert ¬ r_bj.ok
+    assert r_bj.refusal_shape ≡ "unproved-range"
+
+    mut BodyBuilder b_uninit ← new_builder()
+    let signed decl_u ← add_var_decl(mut b_uninit, 1, "I64")
+    let signed vr_u ← add_var_ref(mut b_uninit, 1)
+    let signed zf_u ← add_f32(mut b_uninit, "0")
+    let signed st_u ← add_store(mut b_uninit, "b0", vr_u, zf_u)
+    let BoundsReport r_u ← analyze_builder(mut b_uninit, [decl_u, st_u], make_launch(1, 64))
+    assert ¬ r_u.ok
+    assert r_u.refusal_shape ≡ "unassigned-wide-var"
+
+    mut BodyBuilder b_loop ← new_builder()
+    let signed decl_l ← add_var_decl(mut b_loop, 1, "I64")
+    let signed init_val ← add_int(mut b_loop, "I64", "0")
+    let signed init_l ← add_assign(mut b_loop, 1, init_val)
+    let signed vr_l1 ← add_var_ref(mut b_loop, 1)
+    let signed one_l ← add_int(mut b_loop, "I64", "1")
+    let signed add_l ← add_arith(mut b_loop, "Add", vr_l1, one_l)
+    let signed step_l ← add_assign(mut b_loop, 1, add_l)
+    let signed loop_blk ← add_block(mut b_loop, [step_l])
+    let signed loop_s ← add_loop(mut b_loop, loop_blk)
+    let signed vr_l2 ← add_var_ref(mut b_loop, 1)
+    let signed zf_l ← add_f32(mut b_loop, "0")
+    let signed st_l ← add_store(mut b_loop, "b0", vr_l2, zf_l)
+    let BoundsReport r_l ← analyze_builder(mut b_loop, [decl_l, init_l, loop_s, st_l], make_launch(1, 64))
+    assert ¬ r_l.ok
+    assert r_l.refusal_shape ≡ "unproved-range"
+}
+
+test "refuses unsupported wide arithmetic/unary ops and handles query out-of-bounds" {
+    mut BodyBuilder b_div ← new_builder()
+    let signed lane_dv ← add_lane_expr(mut b_div, "U64")
+    let signed two_dv ← add_int(mut b_div, "U64", "2")
+    let signed dv ← add_arith(mut b_div, "Div", lane_dv, two_dv)
+    let signed zf_dv ← add_f32(mut b_div, "0")
+    let signed st_dv ← add_store(mut b_div, "b0", dv, zf_dv)
+    let BoundsReport r_div ← analyze_builder(mut b_div, [st_dv], make_launch(1, 64))
+    assert ¬ r_div.ok
+    assert r_div.refusal_shape ≡ "unsupported-wide-op"
+
+    mut BodyBuilder b_uneg ← new_builder()
+    let signed lane_un ← add_lane_expr(mut b_uneg, "U64")
+    let signed uneg ← add_unary(mut b_uneg, "Neg", lane_un)
+    let signed zf_un ← add_f32(mut b_uneg, "0")
+    let signed st_un ← add_store(mut b_uneg, "b0", uneg, zf_un)
+    let BoundsReport r_uneg ← analyze_builder(mut b_uneg, [st_un], make_launch(1, 64))
+    assert ¬ r_uneg.ok
+    assert r_uneg.refusal_shape ≡ "unsupported-wide-op"
+
+    assert node_narrowed_type(r_div, -1) ≡ null
+    assert node_narrowed_type(r_div, 9999) ≡ null
+    assert var_narrowed_type(r_div, 9999) ≡ null
+}
+
+test "refuses non-wide var mutated inside Loop or For then converted to wide" {
+    mut BodyBuilder b_loop ← new_builder()
+    let signed decl_l ← add_var_decl(mut b_loop, 1, "U32")
+    let signed z_l ← add_int(mut b_loop, "U32", "0")
+    let signed init_l ← add_assign(mut b_loop, 1, z_l)
+    let signed vr_l1 ← add_var_ref(mut b_loop, 1)
+    let signed one_l ← add_int(mut b_loop, "U32", "1")
+    let signed add_l ← add_arith(mut b_loop, "Add", vr_l1, one_l)
+    let signed step_l ← add_assign(mut b_loop, 1, add_l)
+    let signed blk_l ← add_block(mut b_loop, [step_l])
+    let signed loop_s ← add_loop(mut b_loop, blk_l)
+    let signed vr_l2 ← add_var_ref(mut b_loop, 1)
+    let signed conv_l ← add_convert(mut b_loop, "U64", vr_l2, "Plain", false)
+    let signed zf_l ← add_f32(mut b_loop, "0")
+    let signed st_l ← add_store(mut b_loop, "b0", conv_l, zf_l)
+    let BoundsReport r_l ← analyze_builder(mut b_loop, [decl_l, init_l, loop_s, st_l], make_launch(1, 64))
+    assert ¬ r_l.ok
+    assert r_l.refusal_shape ≡ "unproved-range"
+
+    mut BodyBuilder b_for ← new_builder()
+    let signed decl_f ← add_var_decl(mut b_for, 1, "I32")
+    let signed z_f ← add_int(mut b_for, "I32", "0")
+    let signed init_f ← add_assign(mut b_for, 1, z_f)
+    let signed vr_f1 ← add_var_ref(mut b_for, 1)
+    let signed one_f ← add_int(mut b_for, "I32", "1")
+    let signed add_f ← add_arith(mut b_for, "Add", vr_f1, one_f)
+    let signed step_f ← add_assign(mut b_for, 1, add_f)
+    let signed blk_f ← add_block(mut b_for, [step_f])
+    let signed from_f ← add_int(mut b_for, "U32", "0")
+    let signed to_f ← add_int(mut b_for, "U32", "8")
+    let signed for_s ← add_for(mut b_for, 2, from_f, to_f, blk_f)
+    let signed vr_f2 ← add_var_ref(mut b_for, 1)
+    let signed conv_f ← add_convert(mut b_for, "I64", vr_f2, "Plain", false)
+    let signed zf_f ← add_f32(mut b_for, "0")
+    let signed st_f ← add_store(mut b_for, "b0", conv_f, zf_f)
+    let BoundsReport r_f ← analyze_builder(mut b_for, [decl_f, init_f, for_s, st_f], make_launch(1, 64))
+    assert ¬ r_f.ok
+    assert r_f.refusal_shape ≡ "unproved-range"
+}
+
+test "refuses wide value escaping through Assign and narrowing Convert into Store.value" {
+    mut BodyBuilder b ← new_builder()
+    let signed decl ← add_var_decl(mut b, 1, "I64")
+    let signed lane ← add_lane_expr(mut b, "I64")
+    let signed assign_wide ← add_assign(mut b, 1, lane)
+    let signed vr1 ← add_var_ref(mut b, 1)
+    let signed narrow ← add_convert(mut b, "I32", vr1, "Plain", false)
+    let signed let2 ← add_let(mut b, 2, narrow)
+    let signed idx0 ← add_int(mut b, "U32", "0")
+    let signed vr2 ← add_var_ref(mut b, 2)
+    let signed st ← add_store(mut b, "b0", idx0, vr2)
+    let BoundsReport r ← analyze_builder(mut b, [decl, assign_wide, let2, st], make_launch(1, 64))
+    assert ¬ r.ok
+    assert r.refusal_shape ≡ "escaping-wide-value"
+    assert var_narrowed_type(r, 1) ≡ null
+}
