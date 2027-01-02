@@ -70,6 +70,7 @@ pub mod routed_contraction;
 pub mod scan;
 pub mod shaped_compare;
 pub mod space_opt_bounds;
+pub mod space_opt_dense;
 pub mod space_opt_prep;
 pub mod tensor_topk_recipe;
 
@@ -94,6 +95,8 @@ mod shaped_compare_test;
 mod space_opt_bounds_test;
 #[cfg(test)]
 mod space_opt_bounds_validation_test;
+#[cfg(test)]
+mod space_opt_dense_test;
 #[cfg(test)]
 mod space_opt_prep_test;
 
