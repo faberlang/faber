@@ -51,7 +51,10 @@ impl TypeChecker<'_> {
             self.check_range_membership_operand(rhs_ty, bound, rhs.span);
             return self.bool_type();
         }
-        self.check_membership_carrier(rhs, lhs_ty, rhs.span, lhs.span);
+        let carrier_ty = self
+            .absence_aware_field_predicate_inner(lhs, lhs_ty)
+            .unwrap_or(lhs_ty);
+        self.check_membership_carrier(rhs, carrier_ty, rhs.span, lhs.span);
         self.bool_type()
     }
 
@@ -116,7 +119,10 @@ impl TypeChecker<'_> {
         if let Some(bound) = range_bound {
             self.check_range_membership_operand(lhs_ty, bound, lhs.span);
         } else {
-            self.check_membership_rhs(lhs, rhs_ty, lhs.span, rhs.span);
+            let carrier_ty = self
+                .absence_aware_field_predicate_inner(rhs, rhs_ty)
+                .unwrap_or(rhs_ty);
+            self.check_membership_rhs(lhs, carrier_ty, lhs.span, rhs.span);
         }
         self.bool_type()
     }

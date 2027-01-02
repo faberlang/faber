@@ -411,16 +411,18 @@ impl TypeChecker<'_> {
             None => ReturnChannel::Infer(None),
         };
         self.control_stack.push(super::expr::ControlFrame::Boundary);
-        let (body_ty, inferred_return) = self.with_body_frame(
-            self.nested_body_frame(return_channel, explicit_err.map(ErrorSink::Function)),
-            |tc| match (body_uses_statement_returns, expected_ret) {
-                (true, _) => tc.check_expr(body),
-                (false, Some(ret_slot)) => {
-                    tc.check_store_expr(body, ret_slot, StoreSite::new(HirStoreKind::Return))
-                }
-                (false, None) => tc.check_expr_with_expected(body, None),
-            },
-        );
+        let (body_ty, inferred_return) = self.with_query_predicate_context(false, |tc| {
+            tc.with_body_frame(
+                tc.nested_body_frame(return_channel, explicit_err.map(ErrorSink::Function)),
+                |tc| match (body_uses_statement_returns, expected_ret) {
+                    (true, _) => tc.check_expr(body),
+                    (false, Some(ret_slot)) => {
+                        tc.check_store_expr(body, ret_slot, StoreSite::new(HirStoreKind::Return))
+                    }
+                    (false, None) => tc.check_expr_with_expected(body, None),
+                },
+            )
+        });
         self.control_stack.pop();
 
         let ret_ty = match ret {

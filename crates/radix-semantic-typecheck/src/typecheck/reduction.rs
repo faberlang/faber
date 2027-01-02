@@ -1422,7 +1422,7 @@ pub fn check_reduction_expr(
             checker.insert_binding(id, ty);
         }
         if let Some(filter) = filter {
-            checker.check_condition(filter);
+            checker.with_query_predicate_context(true, |tc| tc.check_condition(filter));
         }
         // A term's `redde` infers the fold value, not the enclosing function's return type.
         // Restore these channels before checking an identity in the outer scope.
@@ -2135,7 +2135,7 @@ fn check_range_reduction_expr(
                 checker.seed_range_loop_binder(binding.0, binding.1, source);
             }
             if let Some(filter) = filter {
-                checker.check_condition(filter);
+                checker.with_query_predicate_context(true, |tc| tc.check_condition(filter));
             }
             // A term's `redde` infers the fold value, not the enclosing function's return type.
             checker

@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Ordinary nullable ordering, equality, and containment remain rejected outside query predicates, and non-field nullable locals remain rejected inside query predicates."
+diagnostics = ["E0872", "E0965", "E1208"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space BookId {
+    axis unsigned id ∈ [1, 2, 3]
+}
+
+fn outside_query(
+    field<BookId, signed ∪ none> price,
+    field<BookId, string ∪ none> publisher,
+    field<BookId, string ∪ none> title,
+    point<BookId> id
+) → void {
+    let bool a ← price[id] ≻ 25
+    let bool b ← publisher[id] ≡ "Penguin"
+    let bool c ← title[id] ∋ "Sailing"
+    let bool d ← "Sailing" ∈ title[id]
+}
+
+fn non_field_inside_query(signed ∪ none maybe_price, string ∪ none maybe_title) → unsigned {
+    mut unsigned hits ← 0
+
+    for from BookId let id if maybe_price ≻ 25 {
+        hits ← hits + 1
+    }
+
+    for from BookId let id if maybe_title ∋ "Sailing" {
+        hits ← hits + 1
+    }
+
+    return hits
+}

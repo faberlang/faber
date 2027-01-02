@@ -2483,7 +2483,7 @@ impl TypeChecker<'_> {
                 }
             }
             if let Some(filter_expr) = filter {
-                tc.check_condition(filter_expr);
+                tc.with_query_predicate_context(true, |tc| tc.check_condition(filter_expr));
                 let (true_facts, _) = tc.condition_refinement(filter_expr);
                 for (key, value) in true_facts {
                     tc.assume_range_fact(&key, &value);

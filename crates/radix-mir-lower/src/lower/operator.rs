@@ -25,6 +25,59 @@ fn scaled_view<'a>(operand: &'a HirExpression, interner: &super::Interner) -> Op
 }
 
 impl FunctionBuilder<'_> {
+    fn is_nullable_field_index_expr(&self, expr: &HirExpression) -> bool {
+        let mut cursor = expr;
+        loop {
+            match &cursor.kind {
+                HirExpressionKind::Ascribe { source: inner, .. }
+                | HirExpressionKind::Ref(_, inner)
+                | HirExpressionKind::Deref(inner) => cursor = inner,
+                HirExpressionKind::Index(object, _) => {
+                    let Some(obj_ty) = object.ty else {
+                        return false;
+                    };
+                    let obj_norm = self.normalized_type(self.types.peel_access_marker(obj_ty).1);
+                    return matches!(
+                        obj_norm,
+                        Type::Field { element, .. }
+                            if self
+                                .types
+                                .nullable_inner(self.types.peel_access_marker(*element).1)
+                                .is_some()
+                    );
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    fn is_absence_aware_nullable_field_predicate_op(
+        &self,
+        op: HirBinOp,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+    ) -> bool {
+        matches!(
+            op,
+            HirBinOp::Lt
+                | HirBinOp::LtEq
+                | HirBinOp::Gt
+                | HirBinOp::GtEq
+                | HirBinOp::Eq
+                | HirBinOp::NotEq
+                | HirBinOp::StrictEq
+                | HirBinOp::StrictNotEq
+                | HirBinOp::ApproxEq
+                | HirBinOp::ApproxNotEq
+                | HirBinOp::Is
+                | HirBinOp::IsNot
+                | HirBinOp::Contains
+                | HirBinOp::NotContains
+                | HirBinOp::Between
+                | HirBinOp::NotBetween
+        ) && (self.is_nullable_field_index_expr(lhs) || self.is_nullable_field_index_expr(rhs))
+    }
+
     fn lower_scaled_product(
         &mut self,
         lhs: &HirExpression,
@@ -288,6 +341,13 @@ impl FunctionBuilder<'_> {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if self.is_absence_aware_nullable_field_predicate_op(op, lhs, rhs) {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                "absence-aware nullable field predicate lowering is not implemented yet",
+            ));
+            return None;
+        }
         // A scalar operator over tensors is one elementwise lift; both operands are always
         // evaluated, so it precedes the short-circuit.
         if let Some(lift) = self.tensor_lift_binary_op(op, lhs, rhs) {

@@ -528,6 +528,11 @@ impl TypeChecker<'_> {
         }
         let either_nil = self.is_primitive_carrier(lhs_ty, Primitive::None)
             || self.is_primitive_carrier(rhs_ty, Primitive::None);
+        let (lhs_ty, rhs_ty) = if either_nil {
+            (lhs_ty, rhs_ty)
+        } else {
+            self.absence_aware_field_predicate_pair(lhs, lhs_ty, rhs, rhs_ty)
+        };
         if !(either_nil
             || self.equality_constant_exempt(lhs, lhs_ty, rhs, rhs_ty)
             || self.policy_float_constant_comparison(lhs, lhs_ty, rhs, rhs_ty)
@@ -604,6 +609,64 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// If `expr` is a direct index read on a typed `field<D, T ∪ none>` inside an
+    /// active query predicate context (`for ... if ...` or `reduce ... if ...`),
+    /// return the present payload type `T` (#4962).
+    ///
+    /// Returns `None` outside query predicates, for non-field sources (such as
+    /// ordinary nullable locals or map lookups), or when the field read itself
+    /// failed domain/key checking.
+    pub(in crate::typecheck) fn absence_aware_field_predicate_inner(
+        &self,
+        expr: &HirExpression,
+        ty: TypeId,
+    ) -> Option<TypeId> {
+        if !self.expr_handoff.in_query_predicate {
+            return None;
+        }
+        let inner = self.types.nullable_inner(
+            self.types
+                .peel_access_marker(self.resolve_inferred_type(ty))
+                .1,
+        )?;
+        let peeled = peel_query_predicate_wrappers(expr);
+        let HirExpressionKind::Index(object, _) = &peeled.kind else {
+            return None;
+        };
+        let obj_ty = object.ty?;
+        let obj_resolved = self.peel_nominal_aliases(self.resolve_inferred_type(obj_ty));
+        let (_, obj_payload) = self.types.peel_access_marker(obj_resolved);
+        let obj_payload = self.peel_nominal_aliases(self.resolve_inferred_type(obj_payload));
+        match self.types.get(obj_payload) {
+            Type::Field { element, .. } => {
+                let elem_resolved = self.resolve_inferred_type(*element);
+                let elem_inner = self.types.nullable_inner(elem_resolved)?;
+                if self.types.equals(elem_inner, inner) {
+                    Some(inner)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn absence_aware_field_predicate_pair(
+        &self,
+        lhs: &HirExpression,
+        lhs_ty: TypeId,
+        rhs: &HirExpression,
+        rhs_ty: TypeId,
+    ) -> (TypeId, TypeId) {
+        let lhs_eff = self
+            .absence_aware_field_predicate_inner(lhs, lhs_ty)
+            .unwrap_or(lhs_ty);
+        let rhs_eff = self
+            .absence_aware_field_predicate_inner(rhs, rhs_ty)
+            .unwrap_or(rhs_ty);
+        (lhs_eff, rhs_eff)
+    }
+
     /// Check ordering operands through collection, contract, text, and numeric rules.
     ///
     /// An outer `ignotum` carrier returns `ignotum` before specialized admission.
@@ -621,6 +684,7 @@ impl TypeChecker<'_> {
         if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
             return bottom;
         }
+        let (lhs_ty, rhs_ty) = self.absence_aware_field_predicate_pair(lhs, lhs_ty, rhs, rhs_ty);
         if self.is_ignotum_ordering_carrier(lhs_ty) || self.is_ignotum_ordering_carrier(rhs_ty) {
             return self.types.primitive(Primitive::Unknown);
         }
@@ -739,5 +803,16 @@ impl TypeChecker<'_> {
             .comparisons
             .insert(lhs.id, rows);
         Some(self.bool_type())
+    }
+}
+
+fn peel_query_predicate_wrappers(mut expr: &HirExpression) -> &HirExpression {
+    loop {
+        match &expr.kind {
+            HirExpressionKind::Ascribe { source: inner, .. }
+            | HirExpressionKind::Ref(_, inner)
+            | HirExpressionKind::Deref(inner) => expr = inner,
+            _ => return expr,
+        }
     }
 }
