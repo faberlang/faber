@@ -365,7 +365,24 @@ fn arith_op_symbol(string op) → string ⇥ kir_locals.CodegenError {
         case "Add" then return "+"
         case "Sub" then return "-"
         case "Mul" then return "*"
+        case "Div" then return "/"
+        case "Rem" then return "%"
         default then throw wide_error("unsupported-wide-op", "arithmetic op `§` is unsupported in WGSL index expression"(op))
+    }
+}
+
+fn check_div_rem_index_operands(kir_bounds.BoundsReport report, body.Node node, kir_bounds.NodeBound nb, kir_locals.TypedExpr lhs) → void ⇥ kir_locals.CodegenError {
+    if node.op ∉ ["Div", "Rem"] then return
+
+    if lhs.wgsl_ty ≢ "u32" or nb.is_wide {
+        throw wide_error("unsupported-wide-op", "index `§` is only supported on unsigned `u32`, got `§`"(node.op, lhs.wgsl_ty))
+    }
+
+    let kir_bounds.NodeBound lhs_nb ← report.nodes[node.children[0]]
+    let kir_bounds.NodeBound rhs_nb ← report.nodes[node.children[1]]
+
+    if ¬ nb.proved or nb.lo ≺ 0 or ¬ lhs_nb.proved or lhs_nb.lo ≺ 0 or ¬ rhs_nb.proved or rhs_nb.lo ≺ 1 {
+        throw wide_error("unproved-range", "unsigned `u32` index `§` requires proven non-negative dividend and strictly positive divisor"(node.op))
     }
 }
 
@@ -380,6 +397,8 @@ fn emit_arith_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.
     if lhs.wgsl_ty ≢ rhs.wgsl_ty or lhs.wgsl_ty ∉ ["u32", "i32"] {
         throw wide_error("type-mismatch", "index arithmetic `§` has mismatched operand types (`§` vs `§`)"(node.op, lhs.wgsl_ty, rhs.wgsl_ty))
     }
+
+    check_div_rem_index_operands(report, node, nb, lhs)
 
     if nb.is_wide and lhs.wgsl_ty ≢ wide_ty {
         throw wide_error("type-mismatch", "wide index arithmetic `§` operand type `§` does not match narrowed type `§`"(node.op, lhs.wgsl_ty, wide_ty))
@@ -1504,4 +1523,45 @@ test "refuses overflowing product, negative unsigned result, unsupported policie
     emit_index_let_stmt(mut w_imm, dec_imm, rep_imm, dec_imm.nodes[let_imm]) ⊥ pass
     assert (expect_assign_stmt_err(mut w_imm, dec_imm, rep_imm, dec_cross.nodes[assign_imm])).shape ≡ "immutable-assign"
     assert (expect_assign_stmt_err(mut w_imm, dec_imm, rep_imm, dec_cross.nodes[assign_mismatch])).shape ≡ "type-mismatch"
+}
+
+test "lowers proven U32 Div/Rem and refuses U32 Div by zero and I32 Div" {
+    let kir_admit.AdmittedStage stg_ov ← make_stage("p_u32_div", "k_u32_div", 1, 64)
+    mut BodyBuilder b_u32 ← new_builder()
+    let signed l_u64 ← add_lane_expr(mut b_u32, "U64")
+    let signed l_u32 ← add_convert(mut b_u32, "U32", l_u64, "Plain", false)
+    let signed six_u32 ← add_int(mut b_u32, "U32", "6")
+    let signed div_u32 ← add_arith(mut b_u32, "Div", l_u32, six_u32)
+    let signed rem_u32 ← add_arith(mut b_u32, "Rem", l_u32, six_u32)
+    let signed div_i64 ← add_convert(mut b_u32, "I64", div_u32, "Plain", false)
+    let signed rem_i64 ← add_convert(mut b_u32, "I64", rem_u32, "Plain", false)
+    let signed zf_u32 ← add_f32(mut b_u32, "0")
+    let signed st_u32_d ← add_store(mut b_u32, "b0", div_i64, zf_u32)
+    let signed st_u32_r ← add_store(mut b_u32, "b1", rem_i64, zf_u32)
+    let body.Body dec_u32 ← finish_body(mut b_u32, [st_u32_d, st_u32_r])
+    let kir_bounds.BoundsReport rep_u32 ← kir_bounds.analyze_body(dec_u32, stg_ov.launch)
+    assert rep_u32.ok
+    let kir_locals.BodyWriter w_u32 ← make_writer(stg_ov, dec_u32)
+    let kir_locals.TypedExpr ex_div ← emit_proven_index_expr(w_u32, dec_u32, rep_u32, div_i64) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    let kir_locals.TypedExpr ex_rem ← emit_proven_index_expr(w_u32, dec_u32, rep_u32, rem_i64) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert ex_div.wgsl_ty ≡ "i32"
+    assert ex_div.code.contains("/ 6u")
+    assert ex_rem.wgsl_ty ≡ "i32"
+    assert ex_rem.code.contains("% 6u")
+
+    mut BodyBuilder b_bad_div ← new_builder()
+    let signed seven_u32 ← add_int(mut b_bad_div, "U32", "7")
+    let signed zero_u32 ← add_int(mut b_bad_div, "U32", "0")
+    let signed div_zero ← add_arith(mut b_bad_div, "Div", seven_u32, zero_u32)
+    let signed seven_i32 ← add_int(mut b_bad_div, "I32", "7")
+    let signed six_i32 ← add_int(mut b_bad_div, "I32", "6")
+    let signed div_i32 ← add_arith(mut b_bad_div, "Div", seven_i32, six_i32)
+    let signed zf_bad ← add_f32(mut b_bad_div, "0")
+    let signed st_b1 ← add_store(mut b_bad_div, "b0", div_zero, zf_bad)
+    let signed st_b2 ← add_store(mut b_bad_div, "b1", div_i32, zf_bad)
+    let body.Body dec_bad_div ← finish_body(mut b_bad_div, [st_b1, st_b2])
+    let kir_bounds.BoundsReport rep_bad_div ← kir_bounds.analyze_body(dec_bad_div, stg_ov.launch)
+    let kir_locals.BodyWriter w_bad_div ← make_writer(stg_ov, dec_bad_div)
+    assert (expect_index_err(w_bad_div, dec_bad_div, rep_bad_div, div_zero)).shape ≡ "unproved-range"
+    assert (expect_index_err(w_bad_div, dec_bad_div, rep_bad_div, div_i32)).shape ≡ "unsupported-wide-op"
 }
