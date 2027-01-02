@@ -44,6 +44,9 @@ mod stop_gate_test;
 #[cfg(test)]
 mod bool_scalar_test;
 
+#[cfg(test)]
+mod space_opt_prep_metal_test;
+
 pub mod in_process;
 /// Static in-process emitter plugin handle for registration in Faber binaries.
 pub static PLUGIN: in_process::Emitter = in_process::Emitter;
