@@ -3414,6 +3414,17 @@ fn shape_list_index(checker: &mut TypeChecker<'_>, expr: &HirExpression) -> Opti
         HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
             checker.const_values.shape_witnesses.get(def_id).copied()
         }
+        HirExpressionKind::MethodCall(receiver, method, type_args, args, conversion)
+            if args.is_empty() && type_args.is_empty() && conversion.is_none() =>
+        {
+            let interner = checker.interner?;
+            let method_name = interner.resolve(*method);
+            if IntrinsicId::from_canonical_key(method_name) != Some(IntrinsicId::Shape) {
+                return None;
+            }
+            let receiver_ty = receiver.ty?;
+            tensor_shape_id(checker, receiver_ty)
+        }
         _ => None,
     }
 }
