@@ -521,4 +521,15 @@ fn field_element_admission_peels_aliases_and_limits_bits() {
     assert!(super::field_element_supported(&types, text));
     assert!(super::field_element_supported(&types, policy));
     assert!(!super::field_element_supported(&types, unsupported_policy));
+    let i64_ty = types.primitive(crate::Primitive::Int);
+    let list_f32 = types.array(types.primitive(crate::Primitive::Float));
+    let none_ty = types.primitive(crate::Primitive::None);
+    let opt_i64 = types.option(i64_ty);
+    let opt_text = types.option(text);
+    let opt_list = types.option(list_f32);
+    let opt_none = types.option(none_ty);
+    assert!(super::field_element_supported(&types, opt_i64));
+    assert!(super::field_element_supported(&types, opt_text));
+    assert!(!super::field_element_supported(&types, opt_list));
+    assert!(!super::field_element_supported(&types, opt_none));
 }

@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Absence-aware query predicates still reject operand type mismatches against the underlying non-null payload type."
+diagnostics = ["E0872", "E0962", "E0965", "E1208"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space BookId {
+    axis unsigned id ∈ [1, 2, 3]
+}
+
+fn bad_predicate_types(
+    field<BookId, signed ∪ none> price,
+    field<BookId, string ∪ none> publisher,
+    field<BookId, string ∪ none> title
+) → unsigned {
+    mut unsigned hits ← 0
+
+    for from BookId let id if price[id] ≻ "bad" {
+        hits ← hits + 1
+    }
+
+    for from BookId let id if publisher[id] ≡ 42 {
+        hits ← hits + 1
+    }
+
+    for from BookId let id if title[id] ∋ 42 {
+        hits ← hits + 1
+    }
+
+    for from BookId let id if 25 ∈ price[id] {
+        hits ← hits + 1
+    }
+
+    return hits
+}

@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Query predicates reject indexing a nullable field over an unrelated domain even when both spaces share the same size."
+diagnostics = ["E2056"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space BookId {
+    axis unsigned id ∈ [1, 2, 3]
+}
+
+space OtherId {
+    axis unsigned id ∈ [1, 2, 3]
+}
+
+fn bad_domain(field<OtherId, signed ∪ none> other_price) → unsigned {
+    mut unsigned hits ← 0
+
+    for from BookId let id if other_price[id] ≻ 25 {
+        hits ← hits + 1
+    }
+
+    return hits
+}

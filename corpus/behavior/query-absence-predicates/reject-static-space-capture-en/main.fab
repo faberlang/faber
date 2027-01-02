@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Static space refinement predicates continue rejecting runtime field captures."
+diagnostics = ["E2018", "E2055"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space BookId {
+    axis unsigned id ∈ [1, 2, 3]
+}
+
+fn bad_capture(field<BookId, signed ∪ none> price, unsigned limit) → void {
+    point<BookId { with price[id] ≻ 25 }> { id ← 1 }
+    point<BookId { without id ≻ limit }> { id ← 1 }
+}

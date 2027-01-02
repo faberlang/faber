@@ -322,46 +322,52 @@ impl TypeChecker<'_> {
         decimal_constants: bool,
     ) -> (TypeId, TypeId) {
         let lhs_ty = self.check_comparison_operand(lhs);
-        let rhs_ty = if let Some(ty) = self.bits_peer_literal(rhs, lhs_ty) {
+        let lhs_peer = self
+            .absence_aware_field_predicate_inner(lhs, lhs_ty)
+            .unwrap_or(lhs_ty);
+        let rhs_ty = if let Some(ty) = self.bits_peer_literal(rhs, lhs_peer) {
             ty
         } else if let Some(ty) = decimal_constants
-            .then(|| self.check_constant_beside_decimal(rhs, lhs_ty))
+            .then(|| self.check_constant_beside_decimal(rhs, lhs_peer))
             .flatten()
         {
             ty
         } else if let Some(ty) = decimal_constants
-            .then(|| self.check_literal_beside_aggregate(rhs, lhs_ty))
+            .then(|| self.check_literal_beside_aggregate(rhs, lhs_peer))
             .flatten()
         {
             ty
-        } else if let Some(ty) = self.check_literal_beside_numeric_param(rhs, lhs_ty) {
+        } else if let Some(ty) = self.check_literal_beside_numeric_param(rhs, lhs_peer) {
             ty
-        } else if let Some(ty) = self.check_float_literal_beside_plain_float(rhs, lhs_ty) {
+        } else if let Some(ty) = self.check_float_literal_beside_plain_float(rhs, lhs_peer) {
             ty
-        } else if let Some(ty) = self.check_literal_beside_text_peer(rhs, lhs_ty) {
+        } else if let Some(ty) = self.check_literal_beside_text_peer(rhs, lhs_peer) {
             ty
         } else {
             self.check_comparison_operand(rhs)
         };
-        if let Some(ty) = self.bits_peer_literal(lhs, rhs_ty) {
+        let rhs_peer = self
+            .absence_aware_field_predicate_inner(rhs, rhs_ty)
+            .unwrap_or(rhs_ty);
+        if let Some(ty) = self.bits_peer_literal(lhs, rhs_peer) {
             return (ty, rhs_ty);
         }
         let lhs_ty = decimal_constants
-            .then(|| self.check_constant_beside_decimal(lhs, rhs_ty))
+            .then(|| self.check_constant_beside_decimal(lhs, rhs_peer))
             .flatten()
             .unwrap_or(lhs_ty);
         let lhs_ty = decimal_constants
-            .then(|| self.check_literal_beside_aggregate(lhs, rhs_ty))
+            .then(|| self.check_literal_beside_aggregate(lhs, rhs_peer))
             .flatten()
             .unwrap_or(lhs_ty);
         let lhs_ty = self
-            .check_literal_beside_numeric_param(lhs, rhs_ty)
+            .check_literal_beside_numeric_param(lhs, rhs_peer)
             .unwrap_or(lhs_ty);
         let lhs_ty = self
-            .check_float_literal_beside_plain_float(lhs, rhs_ty)
+            .check_float_literal_beside_plain_float(lhs, rhs_peer)
             .unwrap_or(lhs_ty);
         let lhs_ty = self
-            .check_literal_beside_text_peer(lhs, rhs_ty)
+            .check_literal_beside_text_peer(lhs, rhs_peer)
             .unwrap_or(lhs_ty);
         (lhs_ty, rhs_ty)
     }

@@ -252,6 +252,17 @@ impl FunctionBuilder<'_> {
             self.errors.push(MirError::unsupported(expr.span, message));
             return None;
         }
+        if self
+            .types
+            .nullable_inner(self.types.peel_access_marker(element).1)
+            .is_some()
+        {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                "nullable domain-indexed field read lowering is not implemented yet",
+            ));
+            return None;
+        }
         let (kind, descriptor) = match layout {
             FieldLayout::Compact => {
                 let (kind, descriptor) = self.require_supported_compact_field(&domain, element, expr.span)?;
@@ -344,6 +355,17 @@ impl FunctionBuilder<'_> {
                 "device domain-indexed field access lowering is not implemented yet"
             };
             self.errors.push(MirError::unsupported(span, message));
+            return None;
+        }
+        if self
+            .types
+            .nullable_inner(self.types.peel_access_marker(element).1)
+            .is_some()
+        {
+            self.errors.push(MirError::unsupported(
+                span,
+                "nullable domain-indexed field write lowering is not implemented yet",
+            ));
             return None;
         }
         let (kind, descriptor) = match layout {

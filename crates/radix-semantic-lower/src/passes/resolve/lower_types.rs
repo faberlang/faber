@@ -1112,6 +1112,9 @@ pub fn field_element_supported(types: &TypeTable, element: TypeId) -> bool {
     let (_, element) = types.peel_access_marker(element);
     match types.get(element) {
         Type::Alias(_, inner) => field_element_supported(types, *inner),
+        // Nullable typed field payloads (`field<D, T ∪ none>`) are admitted for
+        // absence-aware query predicates (#4962) when `T` itself is supported.
+        Type::Option(inner) => field_element_supported(types, *inner),
         Type::Primitive(Primitive::Bool | Primitive::String) => true,
         Type::Bits(width) => width.bits_u16() <= 64,
         Type::SizedNumeric(

@@ -1556,6 +1556,19 @@ impl TypeChecker<'_> {
         result
     }
 
+    /// Execute `body` with query-predicate absence-aware field typing active,
+    /// restoring the previous flag on exit.
+    pub fn with_query_predicate_context<T>(
+        &mut self,
+        armed: bool,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.expr_handoff.enter_query_predicate(armed);
+        let result = body(self);
+        self.expr_handoff.restore_query_predicate(prev);
+        result
+    }
+
     /// Execute `body` with pre-instantiation call parameter types installed,
     /// restoring the previous list on exit.
     pub fn with_call_declared_params<T>(

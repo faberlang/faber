@@ -1573,6 +1573,10 @@ pub struct ExprHandoffState {
     pub pending_shaped_compare: Option<super::ops::shaped_compare::ShapedCompareRewrite>,
     /// When set, the next checked closure's first parameter is a chorda scalar predicate slot.
     pub mark_chorda_scalar_closure_param: bool,
+    /// When set, the active expression is a query predicate (`for ... if ...` or
+    /// `reduce ... if ...`), where nullable typed field reads (`field<D, T ∪ none>[id]`)
+    /// use two-valued absence-aware comparison, equality, and containment rules (#4962).
+    pub in_query_predicate: bool,
     /// When set, `check_conversion_rows` is probing candidate concrete policies for a
     /// symbolic `<via V>` conversion; recovery expressions are already checked once by the
     /// caller and must not be re-typechecked per probe.
@@ -1591,6 +1595,16 @@ impl ExprHandoffState {
     /// Restore the flag saved by [`Self::enter_chorda_scalar_closure_param`].
     pub fn restore_chorda_scalar_closure_param(&mut self, previous: bool) {
         self.mark_chorda_scalar_closure_param = previous;
+    }
+
+    /// Arm or disarm the query-predicate context flag, returning the previous value.
+    pub fn enter_query_predicate(&mut self, armed: bool) -> bool {
+        std::mem::replace(&mut self.in_query_predicate, armed)
+    }
+
+    /// Restore the flag saved by [`Self::enter_query_predicate`].
+    pub fn restore_query_predicate(&mut self, previous: bool) {
+        self.in_query_predicate = previous;
     }
 }
 
