@@ -8,7 +8,7 @@ Checked-source reachability is claimed only where the evidence records a probe; 
 
 ## Counts
 
-- `radix-mir-lower`: 219 sites (reachable: 4, internal: 77, unknown: 138).
+- `radix-mir-lower`: 218 sites (reachable: 3, internal: 77, unknown: 138).
 - `radix-mir-monomorphize`: 20 sites (reachable: 0, internal: 20, unknown: 0).
 
 ## Site rows
@@ -223,7 +223,6 @@ Checked-source reachability is claimed only where the evidence records a probe; 
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/scan_device.rs:113` | `lower_device_scan_expr` | `MirError::unsupported` | `scan_coordinate_rank_mismatch` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/scan_device.rs:120` | `lower_device_scan_expr` | `MirError::unsupported` | `scan_result_not_tensor` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/scan_device.rs:151` | `lower_device_scan_expr` | `MirError::unsupported` | `scan_group_domain_rank_mismatch` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
-| radix-mir-lower | `crates/radix-mir-lower/src/lower/sort_keys.rs:90` | `lower_sort_keys_expr` | `MirError::unsupported` | `triangle_sort_keys_range_not_lowered` | reachable | Reachable: trailing observation ranges (range/exclusive/inclusive) after triangle sort keys check cleanly in #4981 and are explicitly refused in MIR lowering pending #4983; probed by `faber-bare check --lower corpus/behavior/sort-triangle-keys-en/main.fab`. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/stmt.rs:95` | `visit_stmt` | `MirError::unsupported` | `statement after a MIR terminator` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/stmt.rs:134` | `visit_stmt` | `MirError::unsupported` | `filum redde outside its captured term body` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/stmt.rs:161` | `visit_stmt` | `MirError::unsupported` | `filum reduction redde without a term value` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |

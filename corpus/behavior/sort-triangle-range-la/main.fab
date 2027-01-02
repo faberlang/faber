@@ -1,0 +1,77 @@
++++ toml
+locale = "la"
+origin = "faberlang/faber#4983"
+
++++ faber
+importa ex "norma:console"
+
+genus Liber {
+    varia signatus id
+    varia textus titulus
+    varia signatus annus
+    varia signatus ∪ nihil pretium
+}
+
+functio indices(lista<Liber> libri) → textus {
+    varia textus out ← ""
+
+    itera ex libri sit l {
+        si out ≡ "" {
+            out ← "§"(l.id)
+        }
+        secus {
+            out ← "§ §"(out, l.id)
+        }
+    }
+
+    redde out
+}
+
+functio pretia(lista<Liber> libri) → textus {
+    varia textus out ← ""
+
+    itera ex libri sit l {
+        varia textus cella ← "nihil"
+
+        si l.pretium ≢ nulla {
+            cella ← "§"(l.pretium)
+        }
+
+        si out ≡ "" {
+            out ← cella
+        }
+        secus {
+            out ← "§ §"(out, cella)
+        }
+    }
+
+    redde out
+}
+
+incipit {
+    sit lista<Liber> libri ← [Liber { id = 1, titulus = "Idem", annus = 2020, pretium = nulla }, Liber { id = 2, titulus = "Idem", annus = 2020, pretium = 30 }, Liber { id = 3, titulus = "Idem", annus = 2020, pretium = nulla }, Liber { id = 4, titulus = "Idem", annus = 2020, pretium = 10 }, Liber { id = 5, titulus = "Idem", annus = 2020, pretium = 20 }]
+    sit lista<Liber> plena ← ordinata ex libri secundum [pretium ▲, titulus ▲, id ▲]
+    sit lista<Liber> ante3 ← ordinata ex libri secundum [pretium ▲, titulus ▲, id ▲] ante 3
+    sit lista<Liber> usque2 ← ordinata ex libri secundum [pretium ▲, titulus ▲, id ▲] usque 2
+    sit lista<Liber> ab2_6 ← ordinata ex libri secundum [pretium ▲, titulus ▲, id ▲] ab 2 ‥ 6
+    sit lista<Liber> neg ← ordinata ex libri secundum [pretium ▲, titulus ▲, id ▲] ab -5 ‥ 5
+    sit lista<Liber> vacua ← ordinata ex libri secundum [pretium ▲, titulus ▲, id ▲] ante (-1)
+    sit lista<Liber> max_usque ← ordinata ex libri secundum [pretium ▲, titulus ▲, id ▲] usque 9223372036854775807
+
+    console.out ⇇ "ante3: §\n"(indices(ante3))
+    console.out ⇇ "usque2: §\n"(indices(usque2))
+    console.out ⇇ "ab2-6: § prices: §\n"(indices(ab2_6), pretia(ab2_6))
+    console.out ⇇ "neg-eq: §\n"(indices(neg) ≡ indices(plena))
+    console.out ⇇ "vacua-len: §\n"(vacua.longitudo())
+    console.out ⇇ "max-eq: §\n"(indices(max_usque) ≡ indices(plena))
+    console.out ⇇ "orig: §\n"(indices(libri))
+}
+
++++ text stdout
+ante3: 4 5 2
+usque2: 4 5 2
+ab2-6: 2 1 3 prices: 30 nihil nihil
+neg-eq: verum
+vacua-len: 0
+max-eq: verum
+orig: 1 2 3 4 5

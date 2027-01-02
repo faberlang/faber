@@ -1,0 +1,220 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4983"
+
++++ faber
+import from "norma:console"
+
+class Book {
+    mut signed id
+    mut string title
+    mut signed year
+    mut signed ∪ none price
+}
+
+fn ids(list<Book> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn prices(list<Book> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        mut string cell ← "none"
+
+        if r.price ≢ null {
+            cell ← "§"(r.price)
+        }
+
+        if out ≡ "" {
+            out ← cell
+        }
+        else {
+            out ← "§ §"(out, cell)
+        }
+    }
+
+    return out
+}
+
+fn titles(list<Book> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← r.title
+        }
+        else {
+            out ← "§, §"(out, r.title)
+        }
+    }
+
+    return out
+}
+
+fn concat_four(list<Book> a, list<Book> b, list<Book> c, list<Book> d) → list<Book> {
+    mut list<Book> out ← []
+
+    for from a let r {
+        out.append(r)
+    }
+
+    for from b let r {
+        out.append(r)
+    }
+
+    for from c let r {
+        out.append(r)
+    }
+
+    for from d let r {
+        out.append(r)
+    }
+
+    return out
+}
+
+fn make_books() → list<Book> {
+    mut list<Book> books ← []
+
+    for range 0 ‥ 35 let i {
+        let signed year ← 2020 + i % 5
+        let signed tier ← i % 3
+        mut string title ← "Alpha"
+
+        if tier ≡ 1 {
+            title ← "Bravo"
+        }
+        elif tier ≡ 2 {
+            title ← "Charlie"
+        }
+
+        mut signed ∪ none price ← null
+
+        if i % 4 ≢ 0 {
+            price ← 10 + i
+        }
+
+        let signed id ← 35 - i
+        books.append(Book { id = id, title = title, year = year, price = price })
+    }
+
+    return books
+}
+
+main {
+    let list<Book> books ← make_books()
+    let list<Book> full ← sort from books by [year ▼, title ▲, id ▲]
+    let list<Book> p20_40 ← sort from books by [year ▼, title ▲, id ▲] range 20 ‥ 40
+    let list<Book> page0 ← sort from books by [year ▼, title ▲, id ▲] range 0 ‥ 10
+    let list<Book> page1 ← sort from books by [year ▼, title ▲, id ▲] range 10 ‥ 20
+    let list<Book> page2 ← sort from books by [year ▼, title ▲, id ▲] range 20 ‥ 30
+    let list<Book> page3 ← sort from books by [year ▼, title ▲, id ▲] range 30 ‥ 40
+    let list<Book> joined ← concat_four(page0, page1, page2, page3)
+
+    console.out ⇇ "full-len: §\n"(full.length())
+    console.out ⇇ "p20-40-len: §\n"(p20_40.length())
+    console.out ⇇ "pages-match-full: §\n"(ids(joined) ≡ ids(full))
+    console.out ⇇ "p20-40-first: § last: §\n"(p20_40[0].id, p20_40[14].id)
+    console.out ⇇ "p20-40-matches-full: §\n"(ids(p20_40) ≡ "§ §"(ids(page2), ids(page3)))
+
+    let list<Book> excl20 ← sort from books by [year ▼, title ▲, id ▲] exclusive 20
+    let list<Book> incl19 ← sort from books by [year ▼, title ▲, id ▲] inclusive 19
+    console.out ⇇ "excl20-len: § incl19-len: §\n"(excl20.length(), incl19.length())
+    console.out ⇇ "excl20-eq-incl19: §\n"(ids(excl20) ≡ ids(incl19))
+
+    let list<Book> r_excl ← sort from books by [year ▼, title ▲, id ▲] range 5 ‥ 8
+    let list<Book> r_incl ← sort from books by [year ▼, title ▲, id ▲] range 5 … 8
+    console.out ⇇ "range-excl-len: § range-incl-len: §\n"(r_excl.length(), r_incl.length())
+
+    let signed dyn_lo ← 10
+    let signed dyn_hi ← 15
+    let list<Book> dyn_page ← sort from books by [year ▼, title ▲, id ▲] range dyn_lo ‥ dyn_hi
+    console.out ⇇ "dyn-len: §\n"(dyn_page.length())
+
+    console.out ⇇ "zero-excl: §\n"((sort from books by [year ▼, title ▲, id ▲] exclusive 0).length())
+    console.out ⇇ "zero-same: §\n"((sort from books by [year ▼, title ▲, id ▲] range 5 ‥ 5).length())
+    console.out ⇇ "zero-rev: §\n"((sort from books by [year ▼, title ▲, id ▲] range 5 ‥ 3).length())
+    console.out ⇇ "zero-rev-incl: §\n"((sort from books by [year ▼, title ▲, id ▲] range 5 … 3).length())
+    console.out ⇇ "at-end: §\n"((sort from books by [year ▼, title ▲, id ▲] range 35 ‥ 40).length())
+    console.out ⇇ "past-end: §\n"((sort from books by [year ▼, title ▲, id ▲] range 50 ‥ 60).length())
+
+    let list<Book> neg_all ← sort from books by [year ▼, title ▲, id ▲] range -10 ‥ 35
+    let list<Book> neg_head ← sort from books by [year ▼, title ▲, id ▲] range -10 ‥ 5
+    let list<Book> neg_head_incl ← sort from books by [year ▼, title ▲, id ▲] range -10 … 4
+    console.out ⇇ "neg-all-eq: §\n"(ids(neg_all) ≡ ids(full))
+    console.out ⇇ "neg-head-eq: §\n"(ids(neg_head) ≡ ids(sort from books by [year ▼, title ▲, id ▲] exclusive 5))
+    console.out ⇇ "neg-head-incl-eq: §\n"(ids(neg_head_incl) ≡ ids(neg_head))
+    console.out ⇇ "neg-disjoint: §\n"((sort from books by [year ▼, title ▲, id ▲] range -10 ‥ -2).length())
+    console.out ⇇ "neg-excl: §\n"((sort from books by [year ▼, title ▲, id ▲] exclusive (-5)).length())
+    console.out ⇇ "neg-incl: §\n"((sort from books by [year ▼, title ▲, id ▲] inclusive (-1)).length())
+
+    let list<Book> ov_incl ← sort from books by [year ▼, title ▲, id ▲] inclusive 9223372036854775807
+    let list<Book> ov_excl ← sort from books by [year ▼, title ▲, id ▲] exclusive 9223372036854775807
+    let list<Book> ov_range ← sort from books by [year ▼, title ▲, id ▲] range -9223372036854775808 ‥ 9223372036854775807
+    let list<Book> ov_range_incl ← sort from books by [year ▼, title ▲, id ▲] range -9223372036854775808 … 9223372036854775807
+    console.out ⇇ "ov-incl-eq: §\n"(ids(ov_incl) ≡ ids(full))
+    console.out ⇇ "ov-excl-eq: §\n"(ids(ov_excl) ≡ ids(full))
+    console.out ⇇ "ov-range-eq: §\n"(ids(ov_range) ≡ ids(full))
+    console.out ⇇ "ov-range-incl-eq: §\n"(ids(ov_range_incl) ≡ ids(full))
+
+    let list<Book> ties ← [Book { id = 1, title = "Same", year = 2020, price = null }, Book { id = 2, title = "Same", year = 2020, price = 10 }, Book { id = 3, title = "Same", year = 2020, price = null }, Book { id = 4, title = "Same", year = 2020, price = 10 }]
+    let list<Book> tie_p0 ← sort from ties by [price △, title ▲, id ▲] range 0 ‥ 2
+    let list<Book> tie_p1 ← sort from ties by [price △, title ▲, id ▲] range 2 ‥ 4
+    console.out ⇇ "tie-p0-ids: § prices: §\n"(ids(tie_p0), prices(tie_p0))
+    console.out ⇇ "tie-p1-ids: § prices: §\n"(ids(tie_p1), prices(tie_p1))
+    console.out ⇇ "tie-p0-titles: §\n"(titles(tie_p0))
+    console.out ⇇ "tie-p1-titles: §\n"(titles(tie_p1))
+
+    let list<Book> empty_books ← []
+    console.out ⇇ "empty-range: §\n"((sort from empty_books by [year ▼] range 0 ‥ 10).length())
+    console.out ⇇ "empty-excl: §\n"((sort from empty_books by [year ▼] exclusive 5).length())
+    console.out ⇇ "empty-incl: §\n"((sort from empty_books by [year ▼] inclusive 0).length())
+    console.out ⇇ "orig-first-id: §\n"(books[0].id)
+}
+
++++ text stdout
+full-len: 35
+p20-40-len: 15
+pages-match-full: true
+p20-40-first: 33 last: 30
+p20-40-matches-full: true
+excl20-len: 20 incl19-len: 20
+excl20-eq-incl19: true
+range-excl-len: 3 range-incl-len: 4
+dyn-len: 5
+zero-excl: 0
+zero-same: 0
+zero-rev: 0
+zero-rev-incl: 0
+at-end: 0
+past-end: 0
+neg-all-eq: true
+neg-head-eq: true
+neg-head-incl-eq: true
+neg-disjoint: 0
+neg-excl: 0
+neg-incl: 0
+ov-incl-eq: true
+ov-excl-eq: true
+ov-range-eq: true
+ov-range-incl-eq: true
+tie-p0-ids: 1 3 prices: none none
+tie-p1-ids: 2 4 prices: 10 10
+tie-p0-titles: Same, Same
+tie-p1-titles: Same, Same
+empty-range: 0
+empty-excl: 0
+empty-incl: 0
+orig-first-id: 35
