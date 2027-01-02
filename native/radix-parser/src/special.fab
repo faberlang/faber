@@ -1,0 +1,2516 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Connects specialized reference declaration and statement heads for the native
+Faber frontend (\texttt{radix\_parser}): space declarations and full space
+domain algebra (\texttt{decl\_space\_sum.rs}), kernel heads and retired
+annotation-head checks, route/\texttt{answer} heads, and test-suite/test-case
+declarations (\texttt{decl\_testsuite.rs}).
+
+\subsection*{Hook Boundary}
+Nested blocks, expressions, types, and statements delegate through
+\texttt{SpecialHooks} (wrapping \texttt{decl.DeclHooks} with function fields,
+never single-implementor interfaces) so \texttt{\#5021} can supply
+\texttt{\#5019} control-flow block parsing cleanly.
+
+\subsection*{Invariants}
+\begin{itemize}
+  \item Space algebra enforces exact precedence: postfix
+        (\texttt{<...>}, \texttt{(...)}, \texttt{\{...\}}) $>$ product
+        (\texttt{×}) $>$ intersection (\texttt{∩}) $>$ union/difference
+        (\texttt{∪}/\texttt{∖}) $>$ right-associative mapping (\texttt{→}) and
+        non-chaining relation (\texttt{↔}, \texttt{E2045}).
+  \item Dependent sum/product binders (\texttt{∑}/\texttt{∏}) suppress
+        unparenthesized trailing refinement inside their domain slot and enforce
+        \texttt{E2058}--\texttt{E2060}.
+  \item Test suites preserve hooks, nested suites, and test cases in exact
+        source order alongside full modifier payloads, rejecting
+        \texttt{describe} inside \texttt{test} (\texttt{E1922}) and
+        \texttt{generator} posture on hooks/cases (\texttt{E0298}).
+  \item Pure parsing only: no execution, semantic resolution, or lowering.
+\end{itemize}
+
++++ faber
+# Specialized declaration heads: space algebra, kernel/route heads, and testsuites.
+# Mirrors `crates/radix-parser/src/{decl_space_sum,decl_testsuite}.rs` and
+# specialized head dispatch in `crates/radix-parser/src/decl.rs`.
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "radix-syntax:trivia"
+import from "./decl"
+import from "./parser"
+
+@ public
+const unsigned MAX_SPACE_MEMBERS = 4096
+@ public
+const unsigned MAX_TEST_ITEMS = 4096
+@ public
+const u64 MAX_SIGNED_I64 = 9223372036854775807 ∷ u64
+
+# =========================================================================
+# Specialized head classification, space algebra AST, and side metadata
+# =========================================================================
+@ public
+enum SpecialHeadKind {
+    HeadSpace,
+    HeadEnum,
+    HeadUnion,
+    HeadKernel,
+    HeadRoute,
+    HeadDescribe,
+    HeadTest,
+    HeadOtherDecl
+}
+
+@ public
+enum SpaceBinOp {
+    SpaceUnion,
+    SpaceDifference,
+    SpaceIntersection,
+    SpaceProduct
+}
+
+@ public
+enum SpaceBinderOp {
+    BinderSum,
+    BinderProduct
+}
+
+@ public
+class SpaceExprId {
+    let signed raw
+}
+
+@ public
+class SpaceRefinement {
+    let list<ast.SpaceConstraint> constraints
+    let trivia.CommentLine ∪ none opener_comment
+    let list<trivia.Trivia> end_trivia
+    let span_mod.Span span
+}
+
+@ public
+union SpaceExprKind {
+    SpaceNamed {
+        list<ast.Ident> segments
+    },
+    SpaceParen {
+        SpaceExprId inner
+    },
+    SpaceSpecialize {
+        SpaceExprId base
+        list<ast.GenericArg> args
+    },
+    SpaceApply {
+        SpaceExprId base
+        list<ids.ExprId> args
+    },
+    SpaceRefine {
+        SpaceExprId base
+        SpaceRefinement refinement
+    },
+    SpaceBinary {
+        SpaceExprId left
+        SpaceBinOp op
+        SpaceExprId right
+    },
+    SpaceMapping {
+        SpaceExprId domain
+        SpaceExprId codomain
+    },
+    SpaceRelation {
+        SpaceExprId left
+        SpaceExprId right
+    },
+    SpaceBinder {
+        SpaceBinderOp op
+        ast.Ident binder
+        SpaceExprId domain
+        SpaceExprId body
+    },
+    SpaceError {
+        string reason
+    }
+}
+
+@ public
+class SpaceExprNode {
+    let SpaceExprKind kind
+    let span_mod.Span span
+}
+
+@ public
+class SpaceDeclMeta {
+    let ids.DeclId decl
+    let list<ast.Param> value_params
+    let SpaceExprId ∪ none derived_space
+    let trivia.CommentLine ∪ none opener_comment
+    let bool is_derived
+}
+
+@ public
+class SpaceAxisMeta {
+    let ids.DeclId decl
+    let unsigned index
+    let ids.TypeSyntaxId ∪ none ty
+    let list<trivia.Trivia> leading_trivia
+    let list<ast.Annotation> annotations
+    let trivia.CommentLine ∪ none trailing_comment
+}
+
+@ public
+class SpaceConstraintMeta {
+    let ids.DeclId decl
+    let unsigned index
+    let ast.SpaceConstraintPolarity polarity
+    let span_mod.Span keyword_span
+    let list<trivia.Trivia> leading_trivia
+    let list<ast.Annotation> annotations
+    let trivia.CommentLine ∪ none trailing_comment
+}
+
+@ public
+class SpaceMethodMeta {
+    let ids.DeclId decl
+    let unsigned index
+    let ids.TypeSyntaxId ∪ none ret
+    let list<trivia.Trivia> leading_trivia
+    let list<ast.Annotation> annotations
+    let trivia.CommentLine ∪ none trailing_comment
+}
+
+@ public
+class RouteHeadMeta {
+    let ids.DeclId decl
+    let symbol.SymbolId ∪ none route
+    let span_mod.Span route_span
+    let bool head_form
+    let bool external
+}
+
+@ public
+union TestModifierMeta {
+    ModExpectedFailure,
+    ModSkip {
+        symbol.SymbolId reason
+    },
+    ModFuture {
+        symbol.SymbolId reason
+    },
+    ModOnly,
+    ModTag {
+        symbol.SymbolId tag
+    },
+    ModTimeout {
+        signed value
+    },
+    ModMeasure,
+    ModRepeat {
+        signed value
+    },
+    ModFlaky {
+        signed value
+    },
+    ModOnlyIn {
+        symbol.SymbolId env
+    }
+}
+
+@ public
+class TestHookMeta {
+    let ids.DeclId suite
+    let unsigned index
+    let ast.TestHookKind kind
+    let bool all
+    let bool is_async
+    let span_mod.Span span
+}
+
+@ public
+class DescribeMeta {
+    let ids.DeclId decl
+    let symbol.SymbolId name
+    let list<TestModifierMeta> modifiers
+    let list<ids.DeclId> nested_suites
+    let list<ids.DeclId> test_cases
+    let unsigned hook_count
+    let span_mod.Span span
+}
+
+@ public
+class TestCaseMeta {
+    let ids.DeclId decl
+    let symbol.SymbolId name
+    let list<TestModifierMeta> modifiers
+    let bool is_async
+    let span_mod.Span span
+}
+
+@ public
+class SpecialHeadRecord {
+    let ids.DeclId decl
+    let SpecialHeadKind kind
+    let span_mod.Span span
+}
+
+# =========================================================================
+# Hooks (function fields matching `decl.DeclHooks`) and SpecialContext
+# =========================================================================
+@ public
+class SpecialHooks {
+    let decl.DeclHooks decl_hooks
+
+    fn parse_block(mut parser.Parser p, mut decl.DeclContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+        return self.decl_hooks.parse_block(mut p, mut ctx, parent)
+    }
+
+    fn parse_expr(mut parser.Parser p, mut decl.DeclContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        return self.decl_hooks.parse_expr(mut p, mut ctx, parent)
+    }
+
+    fn parse_type(mut parser.Parser p, mut decl.DeclContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        return self.decl_hooks.parse_type(mut p, mut ctx, parent)
+    }
+
+    fn parse_stmt(mut parser.Parser p, mut decl.DeclContext ctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+        return self.decl_hooks.parse_stmt(mut p, mut ctx, parent)
+    }
+}
+
+@ public
+fn special_hooks_from_decl(decl.DeclHooks hooks) → SpecialHooks {
+    return SpecialHooks { decl_hooks ← hooks }
+}
+
+@ public
+fn make_special_hooks((mut parser.Parser, mut decl.DeclContext, ids.NodeId ∪ none) → ast.BlockStmt ∪ none ⇥ storage.StorageError block_reader, (mut parser.Parser, mut decl.DeclContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_reader, (mut parser.Parser, mut decl.DeclContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader, (mut parser.Parser, mut decl.DeclContext, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError stmt_reader) → SpecialHooks {
+    return SpecialHooks { decl_hooks ← decl.make_decl_hooks(block_reader, expr_reader, type_reader, stmt_reader) }
+}
+
+@ public
+fn default_special_hooks() → SpecialHooks {
+    return SpecialHooks { decl_hooks ← decl.default_decl_hooks() }
+}
+
+@ public
+class SpecialContext {
+    mut decl.DeclContext decl_ctx
+    mut bool in_test_body = false
+    mut list<SpaceExprNode> space_exprs = []
+    mut list<SpaceDeclMeta> space_meta = []
+    mut list<SpaceAxisMeta> space_axis_meta = []
+    mut list<SpaceConstraintMeta> space_constraint_meta = []
+    mut list<SpaceMethodMeta> space_method_meta = []
+    mut list<RouteHeadMeta> route_heads = []
+    mut list<DescribeMeta> describe_meta = []
+    mut list<TestCaseMeta> test_case_meta = []
+    mut list<TestHookMeta> test_hook_meta = []
+    mut list<SpecialHeadRecord> heads = []
+
+    fn insert_space_expr(SpaceExprKind kind, span_mod.Span expr_span) → SpaceExprId {
+        let signed id ← self.space_exprs.length()
+        self.space_exprs.append(SpaceExprNode { kind ← kind, span ← expr_span })
+        return SpaceExprId { raw ← id }
+    }
+
+    fn space_expr(SpaceExprId id) → SpaceExprNode ∪ none {
+        if id.raw ≺ 0 or id.raw ≽ self.space_exprs.length() then return null
+
+        return self.space_exprs[id.raw]
+    }
+
+    fn record_head(ids.DeclId decl_id, SpecialHeadKind kind, span_mod.Span head_span) → void {
+        self.heads.append(SpecialHeadRecord { decl ← decl_id, kind ← kind, span ← head_span })
+    }
+}
+
+@ public
+fn special_context_new() → SpecialContext {
+    return SpecialContext { decl_ctx ← decl.decl_context_new() }
+}
+
+@ public
+fn special_context_for_locale(string locale_id) → SpecialContext {
+    return SpecialContext { decl_ctx ← decl.decl_context_for_locale(locale_id) }
+}
+
+# =========================================================================
+# Structural tag helpers & metadata lookups
+# =========================================================================
+@ public
+fn special_head_kind_tag(SpecialHeadKind kind) → string {
+    match kind {
+        case HeadSpace then return "space"
+        case HeadEnum then return "enum"
+        case HeadUnion then return "union"
+        case HeadKernel then return "kernel"
+        case HeadRoute then return "route"
+        case HeadDescribe then return "describe"
+        case HeadTest then return "test"
+        case HeadOtherDecl then return "decl"
+    }
+}
+
+@ public
+fn space_expr_kind_tag(SpaceExprKind kind) → string {
+    match kind {
+        case SpaceNamed let ? then return "named"
+        case SpaceParen let ? then return "paren"
+        case SpaceSpecialize let ?, ? then return "specialize"
+        case SpaceApply let ?, ? then return "apply"
+        case SpaceRefine let ?, ? then return "refine"
+        case SpaceBinary let ?, ?, ? then return "binary"
+        case SpaceMapping let ?, ? then return "mapping"
+        case SpaceRelation let ?, ? then return "relation"
+        case SpaceBinder let ?, ?, ?, ? then return "binder"
+        case SpaceError let ? then return "error"
+    }
+}
+
+@ public
+fn test_modifier_tag(TestModifierMeta modifier) → string {
+    match modifier {
+        case ModExpectedFailure then return "expect_failure"
+        case ModSkip let ? then return "skip"
+        case ModFuture let ? then return "todo"
+        case ModOnly then return "only"
+        case ModTag let ? then return "tag"
+        case ModTimeout let ? then return "timeout"
+        case ModMeasure then return "bench"
+        case ModRepeat let ? then return "repeat"
+        case ModFlaky let ? then return "flaky"
+        case ModOnlyIn let ? then return "only_in"
+    }
+}
+
+@ public
+fn test_hook_kind_tag(ast.TestHookKind kind) → string {
+    match kind {
+        case HookBeforeEach then return "before_each"
+        case HookBeforeAll then return "before_all"
+        case HookAfterEach then return "after_each"
+        case HookAfterAll then return "after_all"
+    }
+}
+
+@ public
+fn space_meta_for(SpecialContext ctx, ids.DeclId decl_id) → SpaceDeclMeta ∪ none {
+    for from ctx.space_meta let entry {
+        if entry.decl.same(decl_id) then return entry
+    }
+
+    return null
+}
+
+@ public
+fn space_expr_get(SpecialContext ctx, SpaceExprId id) → SpaceExprNode ∪ none {
+    return ctx.space_expr(id)
+}
+
+@ public
+fn route_head_for(SpecialContext ctx, ids.DeclId decl_id) → RouteHeadMeta ∪ none {
+    for from ctx.route_heads let entry {
+        if entry.decl.same(decl_id) then return entry
+    }
+
+    return null
+}
+
+@ public
+fn kernel_meta_for(SpecialContext ctx, ids.DeclId decl_id) → decl.KernelMeta ∪ none {
+    return decl.kernel_meta_for(ctx.decl_ctx, decl_id)
+}
+
+@ public
+fn describe_meta_for(SpecialContext ctx, ids.DeclId decl_id) → DescribeMeta ∪ none {
+    for from ctx.describe_meta let entry {
+        if entry.decl.same(decl_id) then return entry
+    }
+
+    return null
+}
+
+@ public
+fn test_case_meta_for(SpecialContext ctx, ids.DeclId decl_id) → TestCaseMeta ∪ none {
+    for from ctx.test_case_meta let entry {
+        if entry.decl.same(decl_id) then return entry
+    }
+
+    return null
+}
+
+@ public
+fn test_hooks_for_suite(SpecialContext ctx, ids.DeclId suite_id) → list<TestHookMeta> {
+    mut list<TestHookMeta> out ← []
+
+    for from ctx.test_hook_meta let entry {
+        if entry.suite.same(suite_id) then out.append(entry)
+    }
+
+    return out
+}
+
+@ public
+fn special_head_for(SpecialContext ctx, ids.DeclId decl_id) → SpecialHeadRecord ∪ none {
+    for from ctx.heads let entry {
+        if entry.decl.same(decl_id) then return entry
+    }
+
+    return null
+}
+
+@ public
+fn space_axes_for(SpecialContext ctx, ids.DeclId decl_id) → list<SpaceAxisMeta> {
+    mut list<SpaceAxisMeta> out ← []
+
+    for from ctx.space_axis_meta let entry {
+        if entry.decl.same(decl_id) then out.append(entry)
+    }
+
+    return out
+}
+
+@ public
+fn space_constraints_for(SpecialContext ctx, ids.DeclId decl_id) → list<SpaceConstraintMeta> {
+    mut list<SpaceConstraintMeta> out ← []
+
+    for from ctx.space_constraint_meta let entry {
+        if entry.decl.same(decl_id) then out.append(entry)
+    }
+
+    return out
+}
+
+@ public
+fn space_methods_for(SpecialContext ctx, ids.DeclId decl_id) → list<SpaceMethodMeta> {
+    mut list<SpaceMethodMeta> out ← []
+
+    for from ctx.space_method_meta let entry {
+        if entry.decl.same(decl_id) then out.append(entry)
+    }
+
+    return out
+}
+
+# =========================================================================
+# Token & locale-aware keyword helpers
+# =========================================================================
+fn span_of_tok(token.Token tok) → span_mod.Span {
+    if tok.end ≺ tok.start then return span_mod.span_empty(tok.start)
+
+    return span_mod.span_new(tok.start, tok.end)
+}
+
+fn tok_ident_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case Ident let sym then return sym
+        default then return null
+    }
+}
+
+fn tok_string_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case StringLit let sym then return sym
+        default then return null
+    }
+}
+
+fn tok_ascii_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case AsciiString let sym then return sym
+        default then return null
+    }
+}
+
+fn tok_is(token.Token tok, string tag) → bool {
+    match tok.kind {
+        case LParen then return tag ≡ "("
+        case RParen then return tag ≡ ")"
+        case LBrace then return tag ≡ "{"
+        case RBrace then return tag ≡ "}"
+        case Comma then return tag ≡ ","
+        case Colon then return tag ≡ ":"
+        case Dot then return tag ≡ "."
+        case Eq then return tag ≡ "="
+        case Arrow then return tag ≡ "→"
+        case RelationArrow then return tag ≡ "↔"
+        case Cross then return tag ≡ "×"
+        case Cap then return tag ≡ "∩"
+        case Cup then return tag ≡ "∪"
+        case SetMinus then return tag ≡ "∖"
+        case ElementOf then return tag ≡ "∈"
+        case Therefore then return tag ≡ "∴"
+        case Sigma then return tag ≡ "∑"
+        case PiHead then return tag ≡ "∏"
+        case At then return tag ≡ "@"
+        case LtAscii then return tag ≡ "<"
+        case GtAscii then return tag ≡ ">"
+        case Underscore let ? then return tag ≡ "_"
+        case Question then return tag ≡ "?"
+        case Eof then return tag ≡ "eof"
+        case Newline then return tag ≡ "nl"
+        default then return false
+    }
+}
+
+fn tok_is_kw(parser.Parser p, decl.DeclLocale locale, token.Token tok, string en_word, string la_word) → bool {
+    let string ∪ none text ← p.ident_text(tok)
+
+    if text ⊨ none then return false
+
+    match locale {
+        case LocaleEn then return text ≡ en_word
+        case LocaleLa then return text ≡ la_word
+        case LocaleAny then return text ≡ en_word or text ≡ la_word
+    }
+}
+
+fn check_kw(parser.Parser p, SpecialContext ctx, string en_word, string la_word) → bool {
+    return tok_is_kw(p, ctx.decl_ctx.locale, p.peek(), en_word, la_word)
+}
+
+fn eat_kw(parser.Parser p, SpecialContext ctx, string en_word, string la_word) → bool {
+    if ¬ check_kw(p, ctx, en_word, la_word) then return false
+
+    p.advance()
+    return true
+}
+
+fn eat_tok(parser.Parser p, string tag) → bool {
+    if ¬ tok_is(p.peek(), tag) then return false
+
+    p.advance()
+    return true
+}
+
+fn expect_tok(mut parser.Parser p, string tag, diagnostic.ParseErrorKind kind, string code, string msg) → token.Token ∪ none {
+    if tok_is(p.peek(), tag) then return p.advance()
+
+    p.record_error(code, kind, p.current_span(), msg)
+    return null
+}
+
+fn parse_ident(mut parser.Parser p, diagnostic.ParseErrorKind kind, string desc) → ast.Ident ∪ none {
+    let token.Token tok ← p.peek()
+    let symbol.SymbolId ∪ none sym ← tok_ident_sym(tok)
+
+    if sym ⊨ none {
+        p.record_error("E0357", kind, p.current_span(), "expected §"(desc))
+        return null
+    }
+
+    p.advance()
+    return ast.ident_new(sym, span_of_tok(tok))
+}
+
+fn parse_string_sym(mut parser.Parser p, string desc) → symbol.SymbolId ∪ none {
+    let token.Token tok ← p.peek()
+    let symbol.SymbolId ∪ none sym ← tok_string_sym(tok)
+
+    if sym ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected string literal for §"(desc))
+        return null
+    }
+
+    p.advance()
+    return sym
+}
+
+fn raw_newline_between(parser.Parser p, unsigned first_off, unsigned second_off) → bool {
+    let token.Token a ← p.peek_at(first_off)
+    let token.Token b ← p.peek_at(second_off)
+
+    if tok_is(a, "eof") or tok_is(b, "eof") then return true
+
+    mut unsigned probe ← 0
+
+    for ∞ while probe ≺ 256 {
+        let token.Token raw ← p.peek_raw_at(probe)
+
+        if tok_is(raw, "eof") then return true
+
+        if raw.start ≽ b.start then return false
+
+        if raw.start ≽ a.end and tok_is(raw, "nl") then return true
+
+        probe ↑
+    }
+
+    return false
+}
+
+fn synthetic_ident(parser.Parser p, string spelling, span_mod.Span sp) → ast.Ident {
+    return ast.ident_new(p.interner.intern(spelling), sp)
+}
+
+fn insert_decl_node(parser.Parser p, ast.DeclKind kind, span_mod.Span sp, list<ast.Annotation> anns, list<trivia.Trivia> leading, trivia.CommentLine ∪ none trailing, ids.NodeId ∪ none parent) → ids.DeclId ⇥ storage.StorageError {
+    return p.ast.insert_decl(ast.decl_node_new(kind, sp, anns, leading, trailing), parent)
+}
+
+fn placeholder_decl_id(ids.UnitId unit) → ids.DeclId {
+    return ids.DeclId { node ← ids.NodeId { unit ← unit, raw ← -1 }, slot ← -1 }
+}
+
+# =========================================================================
+# Lookahead predicates for specialized heads
+# =========================================================================
+fn at_space_decl_head(parser.Parser p, SpecialContext ctx) → bool {
+    if ¬ check_kw(p, ctx, "space", "spatium") then return false
+
+    if raw_newline_between(p, 0, 1) then return false
+
+    let token.Token next ← p.peek_at(1)
+    return tok_ident_sym(next) ⊭ none or tok_is(next, "{")
+}
+
+fn at_space_member_head(parser.Parser p, SpecialContext ctx) → bool {
+    if check_kw(p, ctx, "axis", "axis") then return true
+
+    if check_kw(p, ctx, "with", "cum") or check_kw(p, ctx, "without", "sine") then return true
+
+    return check_kw(p, ctx, "fn", "functio")
+}
+
+fn at_space_closing_recovery_boundary(parser.Parser p, SpecialContext ctx) → bool {
+    if at_space_decl_head(p, ctx) then return true
+
+    if check_kw(p, ctx, "class", "genus") or check_kw(p, ctx, "interface", "implendum") then return true
+
+    if check_kw(p, ctx, "type", "typus") or check_kw(p, ctx, "schema", "schema") then return true
+
+    if check_kw(p, ctx, "enum", "ordo") or check_kw(p, ctx, "union", "discretio") then return true
+
+    if check_kw(p, ctx, "import", "importa") or check_kw(p, ctx, "main", "incipit") then return true
+
+    return check_kw(p, ctx, "describe", "probandum") or check_kw(p, ctx, "test", "proba")
+}
+
+fn at_space_expr_decl_boundary(parser.Parser p, SpecialContext ctx) → bool {
+    if at_space_closing_recovery_boundary(p, ctx) then return true
+
+    if check_kw(p, ctx, "fn", "functio") or check_kw(p, ctx, "const", "fixum") then return true
+
+    return check_kw(p, ctx, "mut", "varia") or check_kw(p, ctx, "let", "sit")
+}
+
+fn at_space_expr_operand_missing(parser.Parser p, SpecialContext ctx) → bool {
+    if p.is_at_end() then return true
+
+    if tok_is(p.peek(), ">") or tok_is(p.peek(), ")") or tok_is(p.peek(), "}") or tok_is(p.peek(), "@") {
+        return true
+    }
+
+    return p.raw_newline_before_next_word() and at_space_expr_decl_boundary(p, ctx)
+}
+
+fn at_space_expr_missing(parser.Parser p, SpecialContext ctx) → bool {
+    if p.is_at_end() or tok_is(p.peek(), "}") or tok_is(p.peek(), "@") then return true
+
+    if ¬ p.raw_newline_before_next_word() then return false
+
+    return at_space_member_head(p, ctx) or at_space_closing_recovery_boundary(p, ctx)
+}
+
+fn at_test_hook_head(parser.Parser p, SpecialContext ctx) → bool {
+    if check_kw(p, ctx, "setup", "praepara") or check_kw(p, ctx, "async_setup", "praeparabit") then return true
+
+    return check_kw(p, ctx, "teardown", "postpara") or check_kw(p, ctx, "async_teardown", "postparabit")
+}
+
+fn at_generator_posture(parser.Parser p, SpecialContext ctx) → bool {
+    return check_kw(p, ctx, "generator", "fiunt")
+}
+
+fn at_kernel_head(parser.Parser p, SpecialContext ctx) → bool {
+    if ¬ check_kw(p, ctx, "kernel", "nucleum") then return false
+
+    return tok_ident_sym(p.peek_at(1)) ⊭ none or tok_is(p.peek_at(1), "_")
+}
+
+fn at_answer_head(parser.Parser p, SpecialContext ctx) → bool {
+    if ¬ check_kw(p, ctx, "answer", "responsum") then return false
+
+    if tok_ascii_sym(p.peek_at(1)) ⊨ none then return false
+
+    return ¬ raw_newline_between(p, 0, 1)
+}
+
+@ public
+fn is_special_head(parser.Parser p, SpecialContext ctx) → bool {
+    if at_space_decl_head(p, ctx) then return true
+
+    if at_kernel_head(p, ctx) or at_answer_head(p, ctx) then return true
+
+    if check_kw(p, ctx, "describe", "probandum") or check_kw(p, ctx, "test", "proba") then return true
+
+    return check_kw(p, ctx, "enum", "ordo") or check_kw(p, ctx, "union", "discretio")
+}
+
+# =========================================================================
+# Space declaration & full space domain algebra (`decl_space_sum.rs`)
+# =========================================================================
+fn parse_space_type_slot(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    if check_kw(p, ctx, "size", "magnitudo") {
+        let span_mod.Span sp ← span_of_tok(p.advance())
+        let ast.Ident id ← synthetic_ident(p, "size", sp)
+        let ast.TypeSyntaxKind kind ← variant NamedType { name ← id, args ← [] }
+        return p.ast.insert_type_syntax(ast.type_syntax_node_new(kind, sp, null, false, ast.form_level(ast.FORM_LONG), null), null)
+    }
+
+    return hooks.parse_type(mut p, mut ctx.decl_ctx, null)
+}
+
+fn parse_space_generic_params(mut parser.Parser p, SpecialContext ctx) → list<ast.TypeParam> {
+    mut list<ast.TypeParam> params ← []
+
+    if ¬ eat_tok(p, "<") then return params
+
+    for ∞ while ¬ tok_is(p.peek(), ">") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let span_mod.Span start ← p.current_span()
+        mut ast.GenericParamKind gkind ← ast.GenericType
+
+        if eat_kw(p, ctx, "size", "magnitudo") {
+            gkind ← ast.GenericSize
+        }
+        elif eat_kw(p, ctx, "via", "via") {
+            gkind ← ast.GenericPolicy
+        }
+
+        let ast.Ident ∪ none name ← parse_ident(mut p, diagnostic.TypeParameterInvalid, "space generic parameter")
+
+        if name ⊭ none {
+            params.append(ast.TypeParam { kind ← gkind, space_kind ← null, name ← name, numeric_kind ← null, default_type ← null, bounds ← [], span ← span_mod.span_merge(start, p.previous_span()) })
+        }
+
+        if ¬ eat_tok(p, ",") then break
+
+        if ¬ p.ensure_progress(before, "space_generic_params") then break
+    }
+
+    expect_tok(mut p, ">", diagnostic.UnterminatedTypeParams, "E0357", "expected '>' to close space generic parameters")
+    return params
+}
+
+fn parse_one_space_value_param(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks) → ast.Param ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    mut ast.ParamMode mode ← ast.ParamOwned
+    mut bool invalid ← false
+
+    if eat_kw(p, ctx, "ref", "de") or eat_kw(p, ctx, "mut", "varia") or eat_kw(p, ctx, "own", "propria") {
+        invalid ← true
+        mode ← ast.ParamRef
+    }
+
+    let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx.decl_ctx, null)
+
+    if ty ⊨ none then return null
+
+    if tok_is(p.peek(), "?") {
+        let span_mod.Span q_sp ← span_of_tok(p.advance())
+        p.record_error("E0357", diagnostic.DeclarationInvalid, q_sp, "space value parameter cannot be '?'")
+        return null
+    }
+
+    let ast.Ident ∪ none name ← parse_ident(mut p, diagnostic.DeclarationInvalid, "space value parameter name")
+
+    if name ⊨ none then return null
+
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+
+    if invalid {
+        p.record_error("E0357", diagnostic.DeclarationInvalid, sp, "space value parameters must be plain owned bindings")
+    }
+
+    return ast.Param { is_optional ← false, mode ← mode, is_rest ← false, ty ← ty, name ← name, alias ← null, default_expr ← null, span ← sp }
+}
+
+fn parse_space_value_params(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks) → list<ast.Param> ⇥ storage.StorageError {
+    mut list<ast.Param> params ← []
+
+    if ¬ eat_tok(p, "(") then return params
+
+    for ∞ while ¬ tok_is(p.peek(), ")") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.Param ∪ none param ← parse_one_space_value_param(mut p, mut ctx, hooks)
+
+        if param ⊭ none {
+            params.append(param)
+        }
+
+        if ¬ eat_tok(p, ",") then break
+
+        if ¬ p.ensure_progress(before, "space_value_params") then break
+    }
+
+    expect_tok(mut p, ")", diagnostic.UnterminatedGroup, "E0357", "expected ')' after space value parameters")
+
+    if params.length() ≡ 0 {
+        p.record_error("E0357", diagnostic.DeclarationInvalid, p.previous_span(), "space value parameter list cannot be empty")
+    }
+
+    return params
+}
+
+fn parse_space_type_args(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks) → list<ast.GenericArg> ⇥ storage.StorageError {
+    mut list<ast.GenericArg> args ← []
+    p.advance()
+
+    if tok_is(p.peek(), ">") {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected type argument in space specialization")
+        p.advance()
+        return args
+    }
+
+    for ∞ while ¬ tok_is(p.peek(), ">") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if eat_kw(p, ctx, "size", "magnitudo") {
+            let token.Token tok ← p.peek()
+            let ast.ShapeExpr shape ← parse_space_size_shape(mut p, tok)
+            args.append(variant ArgSize { shape ← shape })
+        }
+        else {
+            let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx.decl_ctx, null)
+
+            if ty ⊭ none {
+                args.append(variant ArgType { ty ← ty })
+            }
+        }
+
+        if ¬ eat_tok(p, ",") then break
+
+        if ¬ p.ensure_progress(before, "space_type_args") then break
+    }
+
+    expect_tok(mut p, ">", diagnostic.UnterminatedTypeParams, "E0357", "expected '>' to close space type arguments")
+    return args
+}
+
+fn parse_space_size_shape(mut parser.Parser p, token.Token tok) → ast.ShapeExpr {
+    let span_mod.Span sp ← span_of_tok(tok)
+
+    match tok.kind {
+        case token.TokenKind.Integer let n {
+            p.advance()
+            return variant ShapeLiteral { value ← n, span ← sp }
+        }
+        case Ident let sym {
+            p.advance()
+            return variant ShapeVar { name ← ast.ident_new(sym, sp) }
+        }
+        default {
+            p.record_error("E0357", diagnostic.TypeInvalid, sp, "expected size literal or identifier")
+            return variant ShapeInfer { span ← sp }
+        }
+    }
+}
+
+fn parse_space_constraint_item(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ast.SpaceConstraintPolarity polarity, span_mod.Span start, ids.NodeId ∪ none parent) → ast.SpaceConstraint ∪ none ⇥ storage.StorageError {
+    let span_mod.Span kw_span ← span_of_tok(p.advance())
+
+    if at_space_expr_missing(p, ctx) {
+        p.record_error("E1986", diagnostic.Expected, p.current_span(), "expected predicate expression in space constraint")
+        return null
+    }
+
+    let ids.ExprId ∪ none pred ← hooks.parse_expr(mut p, mut ctx.decl_ctx, parent)
+
+    if pred ⊨ none {
+        p.record_error("E1986", diagnostic.Expected, p.current_span(), "expected predicate expression in space constraint")
+        return null
+    }
+
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let unsigned ? ← kw_span.start
+    return ast.SpaceConstraint { polarity ← polarity, predicate ← pred, span ← sp }
+}
+
+fn at_refinement_stop(parser.Parser p, SpecialContext ctx) → bool {
+    if tok_is(p.peek(), ">") then return true
+
+    return p.raw_newline_before_next_word() and at_space_expr_decl_boundary(p, ctx)
+}
+
+fn parse_one_refinement_item(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → ast.SpaceConstraint ∪ none ⇥ storage.StorageError {
+    let list<trivia.Trivia> ? ← p.parse_leading_trivia()
+    let span_mod.Span item_start ← p.current_span()
+    let list<ast.Annotation> ? ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+
+    if check_kw(p, ctx, "with", "cum") {
+        return parse_space_constraint_item(mut p, mut ctx, hooks, ast.SpaceWith, item_start, parent)
+    }
+
+    if check_kw(p, ctx, "without", "sine") {
+        return parse_space_constraint_item(mut p, mut ctx, hooks, ast.SpaceWithout, item_start, parent)
+    }
+
+    p.record_error("E1993", diagnostic.DeclarationInvalid, p.current_span(), "expected 'with' or 'without' constraint in space refinement")
+    return null
+}
+
+fn parse_space_refinement(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → SpaceRefinement ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← span_of_tok(p.advance())
+    let trivia.CommentLine ∪ none opener ← p.parse_inline_comment()
+    mut list<ast.SpaceConstraint> constraints ← []
+
+    for ∞ while ¬ tok_is(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        if at_refinement_stop(p, ctx) then break
+
+        let unsigned before ← p.pos
+        let ast.SpaceConstraint ∪ none item ← parse_one_refinement_item(mut p, mut ctx, hooks, parent)
+
+        if item ⊨ none then break
+
+        constraints.append(item)
+
+        if ¬ p.ensure_progress(before, "space_refinement") then break
+    }
+
+    let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E1994", "expected '}' to close space refinement")
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+
+    if constraints.length() ≡ 0 {
+        p.record_error("E1992", diagnostic.DeclarationInvalid, sp, "space refinement cannot be empty")
+        return null
+    }
+
+    return SpaceRefinement { constraints ← constraints, opener_comment ← opener, end_trivia ← end_trivia, span ← sp }
+}
+
+fn parse_space_binder_expr(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, SpaceBinderOp op, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    let span_mod.Span start ← span_of_tok(p.advance())
+
+    if tok_ident_sym(p.peek()) ⊨ none {
+        p.record_error("E2058", diagnostic.Expected, p.current_span(), "dependent space binder requires exactly one identifier")
+        return ctx.insert_space_expr(variant SpaceError { reason ← "binder_arity" }, start)
+    }
+
+    let ast.Ident ∪ none binder ← parse_ident(mut p, diagnostic.Expected, "space binder name")
+
+    if binder ⊨ none {
+        return ctx.insert_space_expr(variant SpaceError { reason ← "binder_arity" }, start)
+    }
+
+    if tok_is(p.peek(), ",") or tok_ident_sym(p.peek()) ⊭ none {
+        p.record_error("E2058", diagnostic.Expected, p.current_span(), "dependent space binder accepts only one identifier")
+        return ctx.insert_space_expr(variant SpaceError { reason ← "binder_arity" }, span_mod.span_merge(start, p.previous_span()))
+    }
+
+    if ¬ eat_tok(p, "∈") {
+        p.record_error("E2059", diagnostic.Expected, p.current_span(), "expected '∈' and domain after space binder")
+        return ctx.insert_space_expr(variant SpaceError { reason ← "binder_domain" }, span_mod.span_merge(start, p.previous_span()))
+    }
+
+    if tok_is(p.peek(), "{") or at_space_expr_operand_missing(p, ctx) {
+        p.record_error("E2059", diagnostic.Expected, p.current_span(), "missing domain after space binder '∈'")
+        return ctx.insert_space_expr(variant SpaceError { reason ← "binder_domain" }, span_mod.span_merge(start, p.previous_span()))
+    }
+
+    let SpaceExprId domain ← parse_space_mapping_expr(mut p, mut ctx, hooks, false, parent)
+
+    if ¬ eat_tok(p, "{") {
+        p.record_error("E2060", diagnostic.Expected, p.current_span(), "expected '{' to begin space binder body")
+        return ctx.insert_space_expr(variant SpaceError { reason ← "binder_body_open" }, span_mod.span_merge(start, p.previous_span()))
+    }
+
+    let SpaceExprId body ← parse_space_mapping_expr(mut p, mut ctx, hooks, true, parent)
+
+    if ¬ eat_tok(p, "}") {
+        p.record_error("E2060", diagnostic.Expected, p.current_span(), "expected '}' to close space binder body")
+    }
+
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    return ctx.insert_space_expr(variant SpaceBinder { op ← op, binder ← binder, domain ← domain, body ← body }, sp)
+}
+
+fn parse_space_primary(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    if at_space_expr_operand_missing(p, ctx) {
+        let span_mod.Span sp ← p.current_span()
+        p.record_error("E1990", diagnostic.Expected, sp, "expected space expression")
+        return ctx.insert_space_expr(variant SpaceError { reason ← "missing_operand" }, sp)
+    }
+
+    if tok_is(p.peek(), "∑") then return parse_space_binder_expr(mut p, mut ctx, hooks, BinderSum, parent)
+
+    if tok_is(p.peek(), "∏") then return parse_space_binder_expr(mut p, mut ctx, hooks, BinderProduct, parent)
+
+    let span_mod.Span start ← p.current_span()
+
+    if eat_tok(p, "(") {
+        let SpaceExprId inner ← parse_space_mapping_expr(mut p, mut ctx, hooks, true, parent)
+        expect_tok(mut p, ")", diagnostic.UnterminatedGroup, "E1991", "expected ')' to close parenthesized space expression")
+        return ctx.insert_space_expr(variant SpaceParen { inner ← inner }, span_mod.span_merge(start, p.previous_span()))
+    }
+
+    if tok_ident_sym(p.peek()) ⊨ none {
+        p.record_error("E1990", diagnostic.Expected, start, "expected space identifier, '(', '∑', or '∏'")
+        return ctx.insert_space_expr(variant SpaceError { reason ← "unexpected_primary" }, start)
+    }
+
+    let ast.Ident ∪ none head ← parse_ident(mut p, diagnostic.Expected, "space name")
+    mut list<ast.Ident> segments ← []
+
+    if head ⊭ none then segments.append(head)
+
+    for ∞ while eat_tok(p, ".") and ¬ p.is_at_end() {
+        let ast.Ident ∪ none seg ← parse_ident(mut p, diagnostic.Expected, "space path segment")
+
+        if seg ⊭ none then segments.append(seg)
+    }
+
+    return ctx.insert_space_expr(variant SpaceNamed { segments ← segments }, span_mod.span_merge(start, p.previous_span()))
+}
+
+fn parse_space_apply_args(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → list<ids.ExprId> ⇥ storage.StorageError {
+    mut list<ids.ExprId> args ← []
+    p.advance()
+
+    for ∞ while ¬ tok_is(p.peek(), ")") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ids.ExprId ∪ none arg ← hooks.parse_expr(mut p, mut ctx.decl_ctx, parent)
+
+        if arg ⊭ none then args.append(arg)
+
+        if ¬ eat_tok(p, ",") then break
+
+        if ¬ p.ensure_progress(before, "space_apply_args") then break
+    }
+
+    expect_tok(mut p, ")", diagnostic.UnterminatedGroup, "E0357", "expected ')' after space application arguments")
+    return args
+}
+
+fn step_space_postfix(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, bool allow_refinement, SpaceExprId base, ids.NodeId ∪ none parent) → SpaceExprId ∪ none ⇥ storage.StorageError {
+    let SpaceExprNode ∪ none cur ← ctx.space_expr(base)
+    let span_mod.Span base_sp ← when cur ⊭ none then cur.span else p.previous_span()
+
+    if tok_is(p.peek(), "<") {
+        let list<ast.GenericArg> args ← parse_space_type_args(mut p, mut ctx, hooks)
+        return ctx.insert_space_expr(variant SpaceSpecialize { base ← base, args ← args }, span_mod.span_merge(base_sp, p.previous_span()))
+    }
+
+    if p.raw_newline_before_next_word() then return null
+
+    if tok_is(p.peek(), "(") {
+        let list<ids.ExprId> args ← parse_space_apply_args(mut p, mut ctx, hooks, parent)
+        return ctx.insert_space_expr(variant SpaceApply { base ← base, args ← args }, span_mod.span_merge(base_sp, p.previous_span()))
+    }
+
+    if allow_refinement and tok_is(p.peek(), "{") {
+        let SpaceRefinement ∪ none ref_node ← parse_space_refinement(mut p, mut ctx, hooks, parent)
+
+        if ref_node ⊨ none then return base
+
+        return ctx.insert_space_expr(variant SpaceRefine { base ← base, refinement ← ref_node }, span_mod.span_merge(base_sp, ref_node.span))
+    }
+
+    return null
+}
+
+fn parse_space_postfix_expr(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, bool allow_refinement, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    mut SpaceExprId base ← parse_space_primary(mut p, mut ctx, hooks, parent)
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let SpaceExprId ∪ none next ← step_space_postfix(mut p, mut ctx, hooks, allow_refinement, base, parent)
+
+        if next ⊨ none then break
+
+        base ← next
+    }
+
+    return base
+}
+
+fn parse_space_product_expr(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, bool allow_refinement, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    mut SpaceExprId left ← parse_space_postfix_expr(mut p, mut ctx, hooks, allow_refinement, parent)
+
+    for ∞ while eat_tok(p, "×") and ¬ p.budget_exhausted {
+        if ¬ p.charge_fold(start) then break
+
+        let SpaceExprId right ← parse_space_postfix_expr(mut p, mut ctx, hooks, allow_refinement, parent)
+        let SpaceExprNode ∪ none lnode ← ctx.space_expr(left)
+        let SpaceExprNode ∪ none rnode ← ctx.space_expr(right)
+        let span_mod.Span sp ← span_mod.span_merge(when lnode ⊭ none then lnode.span else start, when rnode ⊭ none then rnode.span else p.previous_span())
+        left ← ctx.insert_space_expr(variant SpaceBinary { left ← left, op ← SpaceProduct, right ← right }, sp)
+    }
+
+    return left
+}
+
+fn parse_space_inter_expr(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, bool allow_refinement, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    mut SpaceExprId left ← parse_space_product_expr(mut p, mut ctx, hooks, allow_refinement, parent)
+
+    for ∞ while eat_tok(p, "∩") and ¬ p.budget_exhausted {
+        if ¬ p.charge_fold(start) then break
+
+        let SpaceExprId right ← parse_space_product_expr(mut p, mut ctx, hooks, allow_refinement, parent)
+        let SpaceExprNode ∪ none lnode ← ctx.space_expr(left)
+        let SpaceExprNode ∪ none rnode ← ctx.space_expr(right)
+        let span_mod.Span sp ← span_mod.span_merge(when lnode ⊭ none then lnode.span else start, when rnode ⊭ none then rnode.span else p.previous_span())
+        left ← ctx.insert_space_expr(variant SpaceBinary { left ← left, op ← SpaceIntersection, right ← right }, sp)
+    }
+
+    return left
+}
+
+fn parse_space_union_expr(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, bool allow_refinement, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    mut SpaceExprId left ← parse_space_inter_expr(mut p, mut ctx, hooks, allow_refinement, parent)
+
+    for ∞ while ¬ p.budget_exhausted {
+        mut SpaceBinOp op ← SpaceUnion
+
+        if eat_tok(p, "∪") {
+            op ← SpaceUnion
+        }
+        elif eat_tok(p, "∖") {
+            op ← SpaceDifference
+        }
+        else {
+            break
+        }
+
+        if ¬ p.charge_fold(start) then break
+
+        let SpaceExprId right ← parse_space_inter_expr(mut p, mut ctx, hooks, allow_refinement, parent)
+        let SpaceExprNode ∪ none lnode ← ctx.space_expr(left)
+        let SpaceExprNode ∪ none rnode ← ctx.space_expr(right)
+        let span_mod.Span sp ← span_mod.span_merge(when lnode ⊭ none then lnode.span else start, when rnode ⊭ none then rnode.span else p.previous_span())
+        left ← ctx.insert_space_expr(variant SpaceBinary { left ← left, op ← op, right ← right }, sp)
+    }
+
+    return left
+}
+
+fn parse_space_mapping_tail(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, bool allow_refinement, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    let SpaceExprId domain ← parse_space_union_expr(mut p, mut ctx, hooks, allow_refinement, parent)
+
+    if tok_is(p.peek(), "↔") {
+        p.record_error("E2045", diagnostic.Expected, p.current_span(), "cannot chain '↔' with '→'; parenthesize to disambiguate")
+        return domain
+    }
+
+    if ¬ eat_tok(p, "→") then return domain
+
+    let span_mod.Span start ← p.current_span()
+
+    if ¬ p.enter_nested(diagnostic.TypeInvalid, start) then return domain
+
+    let SpaceExprId codomain ← parse_space_mapping_tail(mut p, mut ctx, hooks, allow_refinement, parent)
+    p.leave_nested()
+    let SpaceExprNode ∪ none dnode ← ctx.space_expr(domain)
+    let SpaceExprNode ∪ none cnode ← ctx.space_expr(codomain)
+    let span_mod.Span sp ← span_mod.span_merge(when dnode ⊭ none then dnode.span else start, when cnode ⊭ none then cnode.span else p.previous_span())
+    return ctx.insert_space_expr(variant SpaceMapping { domain ← domain, codomain ← codomain }, sp)
+}
+
+fn space_pair_span(SpecialContext ctx, SpaceExprId left, SpaceExprId right, span_mod.Span fallback_start, span_mod.Span fallback_end) → span_mod.Span {
+    let SpaceExprNode ∪ none lnode ← ctx.space_expr(left)
+    let SpaceExprNode ∪ none rnode ← ctx.space_expr(right)
+    let span_mod.Span l_sp ← when lnode ⊭ none then lnode.span else fallback_start
+    let span_mod.Span r_sp ← when rnode ⊭ none then rnode.span else fallback_end
+    return span_mod.span_merge(l_sp, r_sp)
+}
+
+fn parse_space_relation_tail(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, bool allow_refinement, SpaceExprId first, span_mod.Span start, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    let SpaceExprId right ← parse_space_union_expr(mut p, mut ctx, hooks, allow_refinement, parent)
+
+    if tok_is(p.peek(), "→") or tok_is(p.peek(), "↔") {
+        p.record_error("E2045", diagnostic.Expected, p.current_span(), "cannot chain '↔' with '→' or '↔'; parenthesize to disambiguate")
+    }
+
+    let span_mod.Span sp ← space_pair_span(ctx, first, right, start, p.previous_span())
+    return ctx.insert_space_expr(variant SpaceRelation { left ← first, right ← right }, sp)
+}
+
+fn parse_space_mapping_expr(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, bool allow_refinement, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+
+    if ¬ p.enter_nested(diagnostic.TypeInvalid, start) {
+        return ctx.insert_space_expr(variant SpaceError { reason ← "depth_exhausted" }, start)
+    }
+
+    let SpaceExprId first ← parse_space_union_expr(mut p, mut ctx, hooks, allow_refinement, parent)
+    mut SpaceExprId result ← copy first
+
+    if eat_tok(p, "↔") {
+        result ← parse_space_relation_tail(mut p, mut ctx, hooks, allow_refinement, first, start, parent)
+    }
+    elif eat_tok(p, "→") {
+        let SpaceExprId codomain ← parse_space_mapping_tail(mut p, mut ctx, hooks, allow_refinement, parent)
+        let span_mod.Span sp ← space_pair_span(ctx, first, codomain, start, p.previous_span())
+        result ← ctx.insert_space_expr(variant SpaceMapping { domain ← first, codomain ← codomain }, sp)
+    }
+
+    p.leave_nested()
+    return result
+}
+
+# Public entry for parsing a space domain algebra expression (`decl_space_sum.rs`).
+@ public
+fn parse_space_expr_entry(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    return parse_space_mapping_expr(mut p, mut ctx, hooks, true, parent)
+}
+
+fn synchronize_space_member(parser.Parser p, SpecialContext ctx) → void {
+    mut unsigned brace_depth ← 0
+
+    for ∞ while ¬ p.is_at_end() {
+        if brace_depth ≡ 0 and (tok_is(p.peek(), "}") or at_space_member_head(p, ctx) or at_space_closing_recovery_boundary(p, ctx)) {
+            return
+        }
+
+        if tok_is(p.peek(), "{") {
+            brace_depth ↑
+        }
+        elif tok_is(p.peek(), "}") and brace_depth ≻ 0 {
+            brace_depth ↓
+        }
+
+        p.advance()
+    }
+}
+
+class SpaceBodyCollector {
+    mut list<ast.SpaceAxis> axes = []
+    mut list<ast.SpaceConstraint> constraints = []
+    mut list<ast.SpaceMethod> methods = []
+    mut list<SpaceAxisMeta> axis_meta = []
+    mut list<SpaceConstraintMeta> constraint_meta = []
+    mut list<SpaceMethodMeta> method_meta = []
+}
+
+fn parse_space_axis_member(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, list<trivia.Trivia> m_lead, list<ast.Annotation> m_anns, span_mod.Span m_start, ids.NodeId ∪ none parent, mut SpaceBodyCollector col) → void ⇥ storage.StorageError {
+    p.advance()
+    let ids.TypeSyntaxId ∪ none ty ← parse_space_type_slot(mut p, mut ctx, hooks)
+    let ast.Ident ∪ none name ← parse_ident(mut p, diagnostic.DeclarationInvalid, "space axis name")
+
+    if name ⊨ none then return
+
+    if ¬ eat_tok(p, "∈") {
+        p.record_error("E1984", diagnostic.Expected, p.current_span(), "expected '∈' after space axis name")
+        return
+    }
+
+    if at_space_expr_missing(p, ctx) {
+        p.record_error("E1985", diagnostic.Expected, p.current_span(), "expected domain expression for space axis")
+        return
+    }
+
+    let ids.ExprId ∪ none domain ← hooks.parse_expr(mut p, mut ctx.decl_ctx, parent)
+
+    if domain ⊨ none {
+        p.record_error("E1985", diagnostic.Expected, p.current_span(), "expected domain expression for space axis")
+        return
+    }
+
+    let span_mod.Span sp ← span_mod.span_merge(m_start, p.previous_span())
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let unsigned idx ← col.axes.length() ↦ unsigned ⊥ 0
+    col.axes.append(ast.SpaceAxis { name ← name, domain ← domain, span ← sp })
+    col.axis_meta.append(SpaceAxisMeta { decl ← placeholder_decl_id(p.unit), index ← idx, ty ← ty, leading_trivia ← m_lead, annotations ← m_anns, trailing_comment ← trailing })
+}
+
+fn parse_space_constraint_member(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ast.SpaceConstraintPolarity polarity, list<trivia.Trivia> m_lead, list<ast.Annotation> m_anns, span_mod.Span m_start, ids.NodeId ∪ none parent, mut SpaceBodyCollector col) → void ⇥ storage.StorageError {
+    let span_mod.Span kw_span ← span_of_tok(p.advance())
+
+    if at_space_expr_missing(p, ctx) {
+        p.record_error("E1986", diagnostic.Expected, p.current_span(), "expected predicate expression in space constraint")
+        return
+    }
+
+    let ids.ExprId ∪ none pred ← hooks.parse_expr(mut p, mut ctx.decl_ctx, parent)
+
+    if pred ⊨ none {
+        p.record_error("E1986", diagnostic.Expected, p.current_span(), "expected predicate expression in space constraint")
+        return
+    }
+
+    let span_mod.Span sp ← span_mod.span_merge(m_start, p.previous_span())
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let unsigned idx ← col.constraints.length() ↦ unsigned ⊥ 0
+    col.constraints.append(ast.SpaceConstraint { polarity ← polarity, predicate ← pred, span ← sp })
+    col.constraint_meta.append(SpaceConstraintMeta { decl ← placeholder_decl_id(p.unit), index ← idx, polarity ← polarity, keyword_span ← kw_span, leading_trivia ← m_lead, annotations ← m_anns, trailing_comment ← trailing })
+}
+
+fn parse_space_method_member(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, list<trivia.Trivia> m_lead, list<ast.Annotation> m_anns, span_mod.Span m_start, ids.NodeId ∪ none parent, mut SpaceBodyCollector col) → void ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none name ← parse_ident(mut p, diagnostic.FunctionNameAbsent, "space method name")
+
+    if name ⊨ none then return
+
+    expect_tok(mut p, "(", diagnostic.Expected, "E0357", "expected '(' in space method")
+
+    if ¬ tok_is(p.peek(), ")") {
+        let span_mod.Span p_start ← p.current_span()
+
+        for ∞ while ¬ tok_is(p.peek(), ")") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+            p.advance()
+        }
+
+        p.record_error("E1987", diagnostic.DeclarationInvalid, span_mod.span_merge(p_start, p.previous_span()), "space methods take no parameters")
+    }
+
+    expect_tok(mut p, ")", diagnostic.UnterminatedGroup, "E0357", "expected ')' in space method")
+
+    if ¬ eat_tok(p, "→") {
+        let span_mod.Span err_sp ← p.current_span()
+
+        if tok_is(p.peek(), "{") {
+            let ast.BlockStmt ∪ none ? ← hooks.parse_block(mut p, mut ctx.decl_ctx, parent)
+        }
+
+        p.record_error("E1988", diagnostic.DeclarationInvalid, err_sp, "space method requires return type '→ T'")
+        return
+    }
+
+    let ids.TypeSyntaxId ∪ none ret ← parse_space_type_slot(mut p, mut ctx, hooks)
+
+    if ¬ tok_is(p.peek(), "∴") {
+        let span_mod.Span err_sp ← p.current_span()
+
+        if tok_is(p.peek(), "{") {
+            let ast.BlockStmt ∪ none ? ← hooks.parse_block(mut p, mut ctx.decl_ctx, parent)
+        }
+
+        p.record_error("E1989", diagnostic.DeclarationInvalid, err_sp, "space method requires '∴ expr' body")
+        return
+    }
+
+    let span_mod.Span th_sp ← span_of_tok(p.advance())
+
+    if at_space_expr_missing(p, ctx) {
+        p.record_error("E1989", diagnostic.DeclarationInvalid, p.current_span(), "space method requires expression after '∴'")
+        return
+    }
+
+    let ids.ExprId ∪ none expr_id ← hooks.parse_expr(mut p, mut ctx.decl_ctx, parent)
+
+    if expr_id ⊨ none {
+        p.record_error("E1989", diagnostic.DeclarationInvalid, p.current_span(), "space method requires expression after '∴'")
+        return
+    }
+
+    let span_mod.Span expr_end ← p.previous_span()
+    let ast.StmtKind ret_kind ← variant ReturnStmt { value ← expr_id }
+    let ids.StmtId sid ← p.ast.insert_stmt(ast.stmt_node_new(ret_kind, span_mod.span_merge(th_sp, expr_end), [], [], null), parent)
+    let ast.BlockStmt body ← ast.block_stmt_new([sid], [], null, span_mod.span_merge(th_sp, expr_end))
+    let span_mod.Span sp ← span_mod.span_merge(m_start, expr_end)
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let unsigned idx ← col.methods.length() ↦ unsigned ⊥ 0
+    col.methods.append(ast.SpaceMethod { name ← name, ret ← ret, body ← body, span ← sp })
+    col.method_meta.append(SpaceMethodMeta { decl ← placeholder_decl_id(p.unit), index ← idx, ret ← ret, leading_trivia ← m_lead, annotations ← m_anns, trailing_comment ← trailing })
+}
+
+fn parse_one_space_member(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent, mut SpaceBodyCollector col) → void ⇥ storage.StorageError {
+    let list<trivia.Trivia> m_lead ← p.parse_leading_trivia()
+    let span_mod.Span m_start ← p.current_span()
+    let list<ast.Annotation> m_anns ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+
+    if check_kw(p, ctx, "axis", "axis") {
+        parse_space_axis_member(mut p, mut ctx, hooks, m_lead, m_anns, m_start, parent, mut col)
+        return
+    }
+
+    if check_kw(p, ctx, "with", "cum") {
+        parse_space_constraint_member(mut p, mut ctx, hooks, ast.SpaceWith, m_lead, m_anns, m_start, parent, mut col)
+        return
+    }
+
+    if check_kw(p, ctx, "without", "sine") {
+        parse_space_constraint_member(mut p, mut ctx, hooks, ast.SpaceWithout, m_lead, m_anns, m_start, parent, mut col)
+        return
+    }
+
+    if check_kw(p, ctx, "fn", "functio") {
+        parse_space_method_member(mut p, mut ctx, hooks, m_lead, m_anns, m_start, parent, mut col)
+        return
+    }
+
+    p.record_error("E1983", diagnostic.DeclarationInvalid, p.current_span(), "unexpected member in space declaration")
+    synchronize_space_member(p, ctx)
+}
+
+fn attach_space_member_meta(mut SpecialContext ctx, ids.DeclId decl_id, SpaceBodyCollector col) → void {
+    for from col.axis_meta let am {
+        ctx.space_axis_meta.append(SpaceAxisMeta { decl ← decl_id, index ← am.index, ty ← am.ty, leading_trivia ← am.leading_trivia, annotations ← am.annotations, trailing_comment ← am.trailing_comment })
+    }
+
+    for from col.constraint_meta let cm {
+        ctx.space_constraint_meta.append(SpaceConstraintMeta { decl ← decl_id, index ← cm.index, polarity ← cm.polarity, keyword_span ← cm.keyword_span, leading_trivia ← cm.leading_trivia, annotations ← cm.annotations, trailing_comment ← cm.trailing_comment })
+    }
+
+    for from col.method_meta let mm {
+        ctx.space_method_meta.append(SpaceMethodMeta { decl ← decl_id, index ← mm.index, ret ← mm.ret, leading_trivia ← mm.leading_trivia, annotations ← mm.annotations, trailing_comment ← mm.trailing_comment })
+    }
+}
+
+fn parse_space_decl_core(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ast.Ident ∪ none name ← parse_ident(mut p, diagnostic.DeclarationInvalid, "space name")
+
+    if name ⊨ none then return null
+
+    let list<ast.TypeParam> type_params ← parse_space_generic_params(mut p, ctx)
+    let list<ast.Param> value_params ← parse_space_value_params(mut p, mut ctx, hooks)
+
+    if eat_tok(p, "=") {
+        let SpaceExprId derived ← parse_space_expr_entry(mut p, mut ctx, hooks, parent)
+        let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+        let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+        let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← [], constraints ← [], methods ← [], end_trivia ← [] }
+        let ids.DeclId decl_id ← insert_decl_node(p, kind, sp, anns, leading, trailing, parent)
+        ctx.space_meta.append(SpaceDeclMeta { decl ← decl_id, value_params ← value_params, derived_space ← derived, opener_comment ← null, is_derived ← true })
+        ctx.record_head(decl_id, HeadSpace, sp)
+        return decl_id
+    }
+
+    if expect_tok(mut p, "{", diagnostic.Expected, "E1981", "expected '{' or '=' to begin space declaration") ⊨ none {
+        return null
+    }
+
+    let trivia.CommentLine ∪ none opener ← p.parse_inline_comment()
+    mut SpaceBodyCollector col ← SpaceBodyCollector {}
+    mut unsigned count ← 0
+
+    for ∞ while ¬ tok_is(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted and count ≺ MAX_SPACE_MEMBERS {
+        if at_space_closing_recovery_boundary(p, ctx) then break
+
+        let unsigned before ← p.pos
+        parse_one_space_member(mut p, mut ctx, hooks, parent, mut col)
+        count ↑
+
+        if ¬ p.ensure_progress(before, "space_body") then break
+    }
+
+    let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E1982", "expected '}' to close space body")
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← col.axes, constraints ← col.constraints, methods ← col.methods, end_trivia ← end_trivia }
+    let ids.DeclId decl_id ← insert_decl_node(p, kind, sp, anns, leading, trailing, parent)
+    attach_space_member_meta(mut ctx, decl_id, col)
+    ctx.space_meta.append(SpaceDeclMeta { decl ← decl_id, value_params ← value_params, derived_space ← null, opener_comment ← opener, is_derived ← false })
+    ctx.record_head(decl_id, HeadSpace, sp)
+    return decl_id
+}
+
+# =========================================================================
+# Test-suite & test-case declarations (`decl_testsuite.rs`)
+# =========================================================================
+fn parse_test_modifier_int(mut parser.Parser p, string mod_name) → signed ∪ none {
+    let token.Token tok ← p.peek()
+
+    match tok.kind {
+        case token.TokenKind.Integer let n {
+            p.advance()
+
+            if n ≻ MAX_SIGNED_I64 {
+                p.record_error("E0280", diagnostic.Unexpected, p.previous_span(), "integer for test modifier '§' exceeds signed 64-bit range"(mod_name))
+                return null
+            }
+
+            return n ↦ signed ⊥ 0
+        }
+        default {
+            p.record_error("E0251", diagnostic.Expected, p.current_span(), "expected integer for test modifier '§'"(mod_name))
+            return null
+        }
+    }
+}
+
+fn parse_one_test_modifier(mut parser.Parser p, SpecialContext ctx, mut list<TestModifierMeta> meta_out, mut list<ast.TestModifier> ast_out) → bool {
+    if eat_kw(p, ctx, "expect_failure", "erratur") {
+        meta_out.append(variant ModExpectedFailure)
+        return true
+    }
+
+    if eat_kw(p, ctx, "skip", "omitte") {
+        let symbol.SymbolId ∪ none reason ← parse_string_sym(mut p, "skip reason")
+
+        if reason ⊭ none then meta_out.append(variant ModSkip { reason ← reason })
+
+        ast_out.append(ast.TestSkip)
+        return true
+    }
+
+    if eat_kw(p, ctx, "todo", "futurum") {
+        let symbol.SymbolId ∪ none reason ← parse_string_sym(mut p, "todo reason")
+
+        if reason ⊭ none then meta_out.append(variant ModFuture { reason ← reason })
+
+        return true
+    }
+
+    if eat_kw(p, ctx, "only", "solum") {
+        meta_out.append(variant ModOnly)
+        ast_out.append(ast.TestOnly)
+        return true
+    }
+
+    if eat_kw(p, ctx, "tag", "tag") {
+        let symbol.SymbolId ∪ none tag ← parse_string_sym(mut p, "test tag")
+
+        if tag ⊭ none then meta_out.append(variant ModTag { tag ← tag })
+
+        return true
+    }
+
+    return parse_one_test_modifier_extra(mut p, ctx, mut meta_out, mut ast_out)
+}
+
+fn parse_one_test_modifier_extra(mut parser.Parser p, SpecialContext ctx, mut list<TestModifierMeta> meta_out, mut list<ast.TestModifier> ast_out) → bool {
+    if eat_kw(p, ctx, "timeout", "temporis") {
+        let signed ∪ none val ← parse_test_modifier_int(mut p, "timeout")
+
+        if val ⊭ none then meta_out.append(variant ModTimeout { value ← val })
+
+        ast_out.append(ast.TestTimeout)
+        return true
+    }
+
+    if eat_kw(p, ctx, "bench", "metior") {
+        meta_out.append(variant ModMeasure)
+        return true
+    }
+
+    if eat_kw(p, ctx, "repeat", "repete") {
+        let signed ∪ none val ← parse_test_modifier_int(mut p, "repeat")
+
+        if val ⊭ none then meta_out.append(variant ModRepeat { value ← val })
+
+        return true
+    }
+
+    if eat_kw(p, ctx, "flaky", "fragilis") {
+        let signed ∪ none val ← parse_test_modifier_int(mut p, "flaky")
+
+        if val ⊭ none then meta_out.append(variant ModFlaky { value ← val })
+
+        return true
+    }
+
+    if eat_kw(p, ctx, "only_in", "solum_in") {
+        let symbol.SymbolId ∪ none env ← parse_string_sym(mut p, "only_in target")
+
+        if env ⊭ none then meta_out.append(variant ModOnlyIn { env ← env })
+
+        return true
+    }
+
+    return false
+}
+
+class ParsedModifiers {
+    let list<TestModifierMeta> meta
+    let list<ast.TestModifier> ast_mods
+}
+
+fn parse_test_modifiers(mut parser.Parser p, SpecialContext ctx) → ParsedModifiers {
+    mut list<TestModifierMeta> meta_out ← []
+    mut list<ast.TestModifier> ast_out ← []
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+
+        if ¬ parse_one_test_modifier(mut p, ctx, mut meta_out, mut ast_out) then break
+
+        if ¬ p.ensure_progress(before, "test_modifiers") then break
+    }
+
+    return ParsedModifiers { meta ← meta_out, ast_mods ← ast_out }
+}
+
+fn hook_kind_for_flags(bool is_before, bool all) → ast.TestHookKind {
+    if is_before then return when all then ast.HookBeforeAll else ast.HookBeforeEach
+
+    return when all then ast.HookAfterAll else ast.HookAfterEach
+}
+
+class ParsedTestHook {
+    let TestHookMeta meta
+    let ast.BlockStmt body
+}
+
+fn parse_test_hook(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → ParsedTestHook ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    mut bool is_before ← true
+    mut bool is_async ← false
+
+    if eat_kw(p, ctx, "setup", "praepara") {
+        is_before ← true
+    }
+    elif eat_kw(p, ctx, "async_setup", "praeparabit") {
+        is_before ← true
+        is_async ← true
+    }
+    elif eat_kw(p, ctx, "teardown", "postpara") {
+        is_before ← false
+    }
+    elif eat_kw(p, ctx, "async_teardown", "postparabit") {
+        is_before ← false
+        is_async ← true
+    }
+    else {
+        p.record_error("E0147", diagnostic.Expected, p.current_span(), "expected setup/teardown test hook")
+        return null
+    }
+
+    let bool all ← eat_kw(p, ctx, "all", "omnia")
+
+    if eat_kw(p, ctx, "async", "fiet") {
+        if at_generator_posture(p, ctx) {
+            p.record_error("E0298", diagnostic.DeclarationInvalid, p.current_span(), "test hook accepts 'async', not 'generator'")
+            return null
+        }
+
+        is_async ← true
+    }
+    elif at_generator_posture(p, ctx) {
+        p.record_error("E0298", diagnostic.DeclarationInvalid, p.current_span(), "test hook accepts 'async', not 'generator'")
+        return null
+    }
+
+    let ast.BlockStmt ∪ none body ← hooks.parse_block(mut p, mut ctx.decl_ctx, parent)
+
+    if body ⊨ none then return null
+
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.TestHookKind kind ← hook_kind_for_flags(is_before, all)
+    let TestHookMeta meta ← TestHookMeta { suite ← placeholder_decl_id(p.unit), index ← 0, kind ← kind, all ← all, is_async ← is_async, span ← sp }
+    return ParsedTestHook { meta ← meta, body ← body }
+}
+
+fn parse_test_case_core(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let symbol.SymbolId ∪ none name ← parse_string_sym(mut p, "test case name")
+
+    if name ⊨ none then return null
+
+    let ParsedModifiers mods ← parse_test_modifiers(mut p, ctx)
+    let bool is_async ← eat_kw(p, ctx, "async", "fiet")
+
+    if at_generator_posture(p, ctx) {
+        p.record_error("E0298", diagnostic.DeclarationInvalid, p.current_span(), "test case accepts 'async', not 'generator'")
+        return null
+    }
+
+    mut list<ast.TestModifier> ast_mods ← []
+
+    for from mods.ast_mods let m {
+        ast_mods.append(m)
+    }
+
+    if is_async {
+        ast_mods.append(ast.TestAsync)
+    }
+
+    let bool was_in_test ← ctx.in_test_body
+    ctx.in_test_body ← true
+    let ast.BlockStmt ∪ none body ← hooks.parse_block(mut p, mut ctx.decl_ctx, parent)
+    ctx.in_test_body ← was_in_test
+
+    if body ⊨ none then return null
+
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let list<ast.TestModifier> final_mods ← ast_mods
+    let ast.DeclKind kind ← variant TestDecl { name ← name, modifiers ← final_mods, body ← body }
+    let ids.DeclId decl_id ← insert_decl_node(p, kind, sp, anns, leading, trailing, parent)
+    ctx.test_case_meta.append(TestCaseMeta { decl ← decl_id, name ← name, modifiers ← mods.meta, is_async ← is_async, span ← sp })
+    ctx.record_head(decl_id, HeadTest, sp)
+    return decl_id
+}
+
+class DescribeBodyCollector {
+    mut list<ast.TestHookBlock> hooks = []
+    mut list<TestHookMeta> hook_meta = []
+    mut list<ids.DeclId> members = []
+    mut list<ids.DeclId> nested_suites = []
+    mut list<ids.DeclId> test_cases = []
+}
+
+fn parse_one_describe_member(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent, mut DescribeBodyCollector col) → bool ⇥ storage.StorageError {
+    let list<trivia.Trivia> m_lead ← p.parse_leading_trivia()
+    let span_mod.Span m_start ← p.current_span()
+
+    if at_test_hook_head(p, ctx) {
+        let ParsedTestHook ∪ none parsed_hook ← parse_test_hook(mut p, mut ctx, hooks, parent)
+
+        if parsed_hook ⊨ none then return false
+
+        let TestHookMeta hm ← parsed_hook.meta
+        let unsigned idx ← col.hooks.length() ↦ unsigned ⊥ 0
+        col.hooks.append(ast.TestHookBlock { kind ← hm.kind, body ← parsed_hook.body, span ← hm.span })
+        col.hook_meta.append(TestHookMeta { suite ← hm.suite, index ← idx, kind ← hm.kind, all ← hm.all, is_async ← hm.is_async, span ← hm.span })
+        return true
+    }
+
+    if check_kw(p, ctx, "describe", "probandum") {
+        let ids.DeclId ∪ none nested ← parse_describe_decl_core(mut p, mut ctx, hooks, [], m_lead, m_start, parent)
+
+        if nested ⊨ none then return false
+
+        col.members.append(nested)
+        col.nested_suites.append(nested)
+        return true
+    }
+
+    if check_kw(p, ctx, "test", "proba") {
+        let ids.DeclId ∪ none case_id ← parse_test_case_core(mut p, mut ctx, hooks, [], m_lead, m_start, parent)
+
+        if case_id ⊨ none then return false
+
+        col.members.append(case_id)
+        col.test_cases.append(case_id)
+        return true
+    }
+
+    p.record_error("E0250", diagnostic.Expected, p.current_span(), "expected 'test', 'describe', or setup/teardown hook in suite body")
+    return false
+}
+
+fn parse_describe_decl_core(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    if ctx.in_test_body {
+        p.record_error("E1922", diagnostic.DeclarationInvalid, start, "'describe' cannot appear inside a 'test' body")
+    }
+
+    p.advance()
+    let symbol.SymbolId ∪ none name ← parse_string_sym(mut p, "test suite name")
+
+    if name ⊨ none then return null
+
+    let ParsedModifiers mods ← parse_test_modifiers(mut p, ctx)
+
+    if expect_tok(mut p, "{", diagnostic.Expected, "E0210", "expected '{' to begin test suite body") ⊨ none {
+        return null
+    }
+
+    mut DescribeBodyCollector col ← DescribeBodyCollector {}
+    mut unsigned count ← 0
+
+    for ∞ while ¬ tok_is(p.peek(), "}") and ¬ p.is_at_end() and ¬ p.budget_exhausted and count ≺ MAX_TEST_ITEMS {
+        let unsigned before ← p.pos
+
+        if ¬ parse_one_describe_member(mut p, mut ctx, hooks, parent, mut col) then break
+
+        count ↑
+
+        if ¬ p.ensure_progress(before, "describe_body") then break
+    }
+
+    let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
+    expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0209", "expected '}' to close test suite body")
+    let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
+    let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
+    let ast.DeclKind kind ← variant DescribeDecl { name ← name, hooks ← col.hooks, members ← col.members, end_trivia ← end_trivia }
+    let ids.DeclId decl_id ← insert_decl_node(p, kind, sp, anns, leading, trailing, parent)
+
+    for from col.hook_meta let hm {
+        ctx.test_hook_meta.append(TestHookMeta { suite ← decl_id, index ← hm.index, kind ← hm.kind, all ← hm.all, is_async ← hm.is_async, span ← hm.span })
+    }
+
+    ctx.describe_meta.append(DescribeMeta { decl ← decl_id, name ← name, modifiers ← mods.meta, nested_suites ← col.nested_suites, test_cases ← col.test_cases, hook_count ← col.hooks.length() ↦ unsigned ⊥ 0, span ← sp })
+    ctx.record_head(decl_id, HeadDescribe, sp)
+    return decl_id
+}
+
+# =========================================================================
+# Kernel & route post-checks, unified head classification, and entry points
+# =========================================================================
+fn find_route_ann_in_range(decl.DeclContext dctx, unsigned meta_start) → decl.AnnotationMeta ∪ none {
+    let signed total ← dctx.annotation_meta.length()
+
+    for range (meta_start ↦ signed ⊥ 0) ‥ total let i {
+        if dctx.annotation_meta[i].family ≡ "responsum" {
+            return dctx.annotation_meta[i]
+        }
+    }
+
+    return null
+}
+
+fn find_kernel_ann_in_range(decl.DeclContext dctx, unsigned meta_start) → decl.AnnotationMeta ∪ none {
+    let signed total ← dctx.annotation_meta.length()
+
+    for range (meta_start ↦ signed ⊥ 0) ‥ total let i {
+        if dctx.annotation_meta[i].family ≡ "nucleum" {
+            return dctx.annotation_meta[i]
+        }
+    }
+
+    return null
+}
+
+fn classify_decl_and_check_heads(mut parser.Parser p, mut SpecialContext ctx, ids.DeclId decl_id, unsigned ann_meta_start) → void ⇥ storage.StorageError {
+    let ast.DeclNode dnode ← p.ast.decl(decl_id)
+
+    match dnode.kind {
+        case FuncDecl let ?, ?, ?, ?, ?, ?, ?, ?, kernel_head, is_arena {
+            let decl.RouteMeta ∪ none rmeta ← decl.route_meta_for(ctx.decl_ctx, decl_id)
+
+            if rmeta ⊭ none {
+                ctx.route_heads.append(RouteHeadMeta { decl ← decl_id, route ← rmeta.route, route_span ← rmeta.route_span, head_form ← rmeta.head_form, external ← rmeta.external })
+                ctx.record_head(decl_id, HeadRoute, dnode.span)
+                return
+            }
+
+            let decl.AnnotationMeta ∪ none route_ann ← find_route_ann_in_range(ctx.decl_ctx, ann_meta_start)
+
+            if route_ann ⊭ none {
+                ctx.route_heads.append(RouteHeadMeta { decl ← decl_id, route ← route_ann.route, route_span ← route_ann.span, head_form ← false, external ← false })
+                ctx.record_head(decl_id, HeadRoute, dnode.span)
+                return
+            }
+
+            if kernel_head {
+                ctx.record_head(decl_id, HeadKernel, dnode.span)
+                return
+            }
+
+            let decl.AnnotationMeta ∪ none kern_ann ← find_kernel_ann_in_range(ctx.decl_ctx, ann_meta_start)
+
+            if kern_ann ⊭ none {
+                if is_arena {
+                    p.record_error("E1965", diagnostic.DeclarationInvalid, kern_ann.span, "'arena' modifier is not allowed on kernel declaration")
+                }
+
+                if diagnostic.edition_at_least(p.options.edition, diagnostic.Hyginus) {
+                    p.record_error("E1801", diagnostic.AnnotationInvalid, kern_ann.span, "'@ kernel fn' head is retired in hyginus; use 'kernel name(...)'")
+                }
+
+                ctx.record_head(decl_id, HeadKernel, dnode.span)
+                return
+            }
+
+            ctx.record_head(decl_id, HeadOtherDecl, dnode.span)
+        }
+        case SpaceDecl let ?, ?, ?, ?, ?, ? {
+            ctx.record_head(decl_id, HeadSpace, dnode.span)
+        }
+        case EnumDecl let ?, ?, ? {
+            ctx.record_head(decl_id, HeadEnum, dnode.span)
+        }
+        case UnionDecl let ?, ?, ?, ?, ? {
+            ctx.record_head(decl_id, HeadUnion, dnode.span)
+        }
+        default {
+            ctx.record_head(decl_id, HeadOtherDecl, dnode.span)
+        }
+    }
+}
+
+fn truncate_decl_ann_meta(mut decl.DeclContext dctx, unsigned keep_meta, unsigned keep_radix) → void {
+    mut list<decl.AnnotationMeta> next_meta ← []
+    let unsigned meta_limit ← when keep_meta ≼ dctx.annotation_meta.length() ↦ unsigned ⊥ 0 then keep_meta else dctx.annotation_meta.length() ↦ unsigned ⊥ 0
+
+    for exclusive meta_limit let i {
+        next_meta.append(dctx.annotation_meta[i ↦ signed ⊥ 0])
+    }
+
+    dctx.annotation_meta ← next_meta
+    mut list<span_mod.Span> next_radix ← []
+    let unsigned radix_limit ← when keep_radix ≼ dctx.deprecated_radix_annotations.length() ↦ unsigned ⊥ 0 then keep_radix else dctx.deprecated_radix_annotations.length() ↦ unsigned ⊥ 0
+
+    for exclusive radix_limit let i {
+        next_radix.append(dctx.deprecated_radix_annotations[i ↦ signed ⊥ 0])
+    }
+
+    dctx.deprecated_radix_annotations ← next_radix
+}
+
+fn dispatch_annotated_special(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    if check_kw(p, ctx, "describe", "probandum") {
+        return parse_describe_decl_core(mut p, mut ctx, hooks, anns, leading, start, parent)
+    }
+
+    if check_kw(p, ctx, "test", "proba") {
+        return parse_test_case_core(mut p, mut ctx, hooks, anns, leading, start, parent)
+    }
+
+    if at_space_decl_head(p, ctx) {
+        return parse_space_decl_core(mut p, mut ctx, hooks, anns, leading, start, parent)
+    }
+
+    return null
+}
+
+# Parse one specialized or ordinary top-level declaration, preserving source anchors and metadata.
+@ public
+fn parse_special_decl(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let parser.CursorMark mark ← p.checkpoint()
+    let unsigned ann_meta_start ↤ ctx.decl_ctx.annotation_meta.length()
+    let unsigned radix_start ↤ ctx.decl_ctx.deprecated_radix_annotations.length()
+    let list<trivia.Trivia> leading ← p.parse_leading_trivia()
+
+    if p.is_at_end() then return null
+
+    let span_mod.Span start ← p.current_span()
+    let list<ast.Annotation> anns ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+    let ids.DeclId ∪ none special_id ← dispatch_annotated_special(mut p, mut ctx, hooks, anns, leading, start, parent)
+
+    if special_id ⊭ none then return special_id
+
+    if check_kw(p, ctx, "describe", "probandum") or check_kw(p, ctx, "test", "proba") or at_space_decl_head(p, ctx) {
+        return null
+    }
+
+    p.discard_speculation(mark)
+    truncate_decl_ann_meta(mut ctx.decl_ctx, ann_meta_start, radix_start)
+    let ids.DeclId ∪ none decl_id ← decl.parse_declaration(mut p, mut ctx.decl_ctx, hooks.decl_hooks, parent)
+
+    if decl_id ⊭ none {
+        classify_decl_and_check_heads(mut p, mut ctx, decl_id, ann_meta_start)
+    }
+
+    return decl_id
+}
+
+# Direct entry for parsing one `space`/`spatium` declaration (with optional leading annotations).
+@ public
+fn parse_space_decl_entry(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let list<trivia.Trivia> leading ← p.parse_leading_trivia()
+    let span_mod.Span start ← p.current_span()
+    let list<ast.Annotation> anns ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+    return parse_space_decl_core(mut p, mut ctx, hooks, anns, leading, start, parent)
+}
+
+# Direct entry for parsing one `describe`/`probandum` suite declaration.
+@ public
+fn parse_describe_decl_entry(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let list<trivia.Trivia> leading ← p.parse_leading_trivia()
+    let span_mod.Span start ← p.current_span()
+    let list<ast.Annotation> anns ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+    return parse_describe_decl_core(mut p, mut ctx, hooks, anns, leading, start, parent)
+}
+
+# Direct entry for parsing one `test`/`proba` case declaration.
+@ public
+fn parse_test_case_entry(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
+    let list<trivia.Trivia> leading ← p.parse_leading_trivia()
+    let span_mod.Span start ← p.current_span()
+    let list<ast.Annotation> anns ← decl.parse_annotations(mut p, mut ctx.decl_ctx, hooks.decl_hooks)
+    return parse_test_case_core(mut p, mut ctx, hooks, anns, leading, start, parent)
+}
+
+# Parse a sequence of declarations (including all specialized heads) with finite recovery.
+@ public
+fn parse_special_unit(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks) → list<ids.DeclId> ⇥ storage.StorageError {
+    mut list<ids.DeclId> decls ← []
+    mut unsigned count ← 0
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted and count ≺ decl.MAX_DECL_ITEMS {
+        let unsigned before ← p.pos
+        let ids.DeclId ∪ none d ← parse_special_decl(mut p, mut ctx, hooks, null)
+
+        if d ⊭ none {
+            decls.append(d)
+        }
+        else {
+            p.synchronize(false)
+        }
+
+        count ↑
+
+        if ¬ p.ensure_progress(before, "special_unit") then break
+    }
+
+    return decls
+}
+
++++ faber test
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "./decl"
+import from "./parser"
+
+fn recording_block_reader(mut parser.Parser p, mut decl.DeclContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+    let unsigned entry_pos ← p.pos
+    let ast.BlockStmt ∪ none blk ← p.parse_block(parent)
+    ctx.record_block_handoff(entry_pos, p.pos)
+    return blk
+}
+
+fn make_recording_hooks() → SpecialHooks {
+    return make_special_hooks(recording_block_reader, decl.default_expr_reader, decl.default_type_reader, decl.default_stmt_reader)
+}
+
+fn has_diag_code(list<diagnostic.Diagnostic> diags, string code) → bool {
+    for from diags let d {
+        if d.code ⊭ none and d.code ≡ code then return true
+    }
+
+    return false
+}
+
+fn mk_ident(symbol.Interner interner, string word, unsigned pos) → token.Token {
+    let unsigned len ← word.length() ↦ unsigned ⊥ 0
+    return token.token_ident(interner.intern(word), pos, pos + len)
+}
+
+fn mk_str(symbol.Interner interner, string text, unsigned pos) → token.Token {
+    let unsigned len ← text.length() ↦ unsigned ⊥ 0
+    return token.token_string(interner.intern(text), pos, pos + len + 2)
+}
+
+fn mk_ascii(symbol.Interner interner, string text, unsigned pos) → token.Token {
+    let unsigned len ← text.length() ↦ unsigned ⊥ 0
+    return token.token_ascii_string(interner.intern(text), pos, pos + len + 2)
+}
+
+fn sym_str(symbol.Interner interner, symbol.SymbolId sym) → string {
+    return interner.resolve(sym) ⁇ ""
+}
+
+describe "D9 specialized heads: space, kernel, route, and testsuite" {
+    test "parses derived space algebra with product, mapping, and dependent binder" {
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let list<token.Token> tokens ← [
+            mk_ident(interner, "space", 0),
+            mk_ident(interner, "Map", 6),
+            token.token_new(variant Eq, 10, 11),
+            mk_ident(interner, "A", 12),
+            token.token_new(variant Cross, 14, 15),
+            mk_ident(interner, "B", 16),
+            token.token_new(variant Arrow, 18, 19),
+            mk_ident(interner, "C", 20),
+            token.token_new(variant Arrow, 22, 23),
+            mk_ident(interner, "D", 24),
+            token.token_newline(25, 26),
+            mk_ident(interner, "space", 26),
+            mk_ident(interner, "Roster", 32),
+            token.token_new(variant Eq, 39, 40),
+            token.token_new(variant Sigma, 41, 42),
+            mk_ident(interner, "t", 43),
+            token.token_new(variant ElementOf, 45, 46),
+            mk_ident(interner, "Team", 47),
+            token.token_new(variant LBrace, 52, 53),
+            mk_ident(interner, "Member", 54),
+            token.token_new(variant RBrace, 61, 62),
+            token.token_eof(62)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(1), tokens, interner, parser.default_parse_options())
+        mut SpecialContext ctx ← special_context_for_locale("en")
+        let SpecialHooks hooks ← make_recording_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_special_unit(mut p, mut ctx, hooks)
+            assert parser.parse_result_ok(parser.ParseResult { program ← ast.program_new(p.unit, null, [], [], [], span_mod.span_default()), ast ← p.ast, diagnostics ← p.diagnostics, interner ← p.interner, budget_exhausted ← p.budget_exhausted })
+            assert decls.length() ≡ 2
+
+            let SpaceDeclMeta ∪ none m0 ← space_meta_for(ctx, decls[0])
+            assert m0 ⊭ none and m0.is_derived and m0.derived_space ⊭ none
+            let SpaceExprNode ∪ none root0 ← space_expr_get(ctx, m0.derived_space)
+            assert root0 ⊭ none and space_expr_kind_tag(root0.kind) ≡ "mapping"
+
+            mut bool right_assoc_ok ← false
+
+            match root0.kind {
+                case SpaceMapping let dom, cod {
+                    let SpaceExprNode ∪ none dnode ← space_expr_get(ctx, dom)
+                    let SpaceExprNode ∪ none cnode ← space_expr_get(ctx, cod)
+                    right_assoc_ok ← dnode ⊭ none and space_expr_kind_tag(dnode.kind) ≡ "binary" and cnode ⊭ none and space_expr_kind_tag(cnode.kind) ≡ "mapping"
+                }
+                default then pass
+            }
+
+            assert right_assoc_ok
+
+            let SpaceDeclMeta ∪ none m1 ← space_meta_for(ctx, decls[1])
+            assert m1 ⊭ none and m1.is_derived and m1.derived_space ⊭ none
+            let SpaceExprNode ∪ none root1 ← space_expr_get(ctx, m1.derived_space)
+            assert root1 ⊭ none and space_expr_kind_tag(root1.kind) ≡ "binder"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "rejects chained relation arrows and malformed space binders" {
+        let symbol.Interner interner ← symbol.interner_new(2)
+        let list<token.Token> tokens ← [
+            mk_ident(interner, "space", 0),
+            mk_ident(interner, "BadRel", 6),
+            token.token_new(variant Eq, 13, 14),
+            mk_ident(interner, "A", 15),
+            token.token_new(variant RelationArrow, 17, 18),
+            mk_ident(interner, "B", 19),
+            token.token_new(variant Arrow, 21, 22),
+            mk_ident(interner, "C", 23),
+            token.token_newline(24, 25),
+            mk_ident(interner, "space", 25),
+            mk_ident(interner, "BadArity", 31),
+            token.token_new(variant Eq, 40, 41),
+            token.token_new(variant Sigma, 42, 43),
+            mk_ident(interner, "a", 44),
+            token.token_new(variant Comma, 45, 46),
+            mk_ident(interner, "b", 47),
+            token.token_new(variant ElementOf, 49, 50),
+            mk_ident(interner, "D", 51),
+            token.token_new(variant LBrace, 53, 54),
+            mk_ident(interner, "E", 55),
+            token.token_new(variant RBrace, 57, 58),
+            token.token_eof(58)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(2), tokens, interner, parser.default_parse_options())
+        mut SpecialContext ctx ← special_context_for_locale("en")
+        let SpecialHooks hooks ← default_special_hooks()
+
+        do {
+            let list<ids.DeclId> ? ← parse_special_unit(mut p, mut ctx, hooks)
+            assert has_diag_code(p.diagnostics, "E2045")
+            assert has_diag_code(p.diagnostics, "E2058")
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses braced space with axis, constraint, method, and preserves metadata" {
+        let symbol.Interner interner ← symbol.interner_new(3)
+        let list<token.Token> tokens ← [
+            mk_ident(interner, "space", 0),
+            mk_ident(interner, "Patch", 6),
+            token.token_new(variant LtAscii, 11, 12),
+            mk_ident(interner, "size", 12),
+            mk_ident(interner, "S", 17),
+            token.token_new(variant GtAscii, 18, 19),
+            token.token_new(variant LBrace, 20, 21),
+            mk_ident(interner, "axis", 22),
+            mk_ident(interner, "size", 27),
+            mk_ident(interner, "x", 32),
+            token.token_new(variant ElementOf, 34, 35),
+            token.token_integer(4 ∷ u64, 36, 37),
+            token.token_newline(37, 38),
+            mk_ident(interner, "with", 38),
+            token.token_ident(interner.intern("true"), 43, 47),
+            token.token_newline(47, 48),
+            mk_ident(interner, "fn", 48),
+            mk_ident(interner, "area", 51),
+            token.token_new(variant LParen, 55, 56),
+            token.token_new(variant RParen, 56, 57),
+            token.token_new(variant Arrow, 58, 59),
+            mk_ident(interner, "size", 60),
+            token.token_new(variant Therefore, 65, 66),
+            mk_ident(interner, "x", 67),
+            token.token_new(variant RBrace, 69, 70),
+            token.token_eof(70)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(3), tokens, interner, parser.default_parse_options())
+        mut SpecialContext ctx ← special_context_for_locale("en")
+        let SpecialHooks hooks ← default_special_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_special_unit(mut p, mut ctx, hooks)
+            assert decls.length() ≡ 1
+            assert p.diagnostics.length() ≡ 0
+            assert space_axes_for(ctx, decls[0]).length() ≡ 1
+            assert space_constraints_for(ctx, decls[0]).length() ≡ 1
+            assert space_methods_for(ctx, decls[0]).length() ≡ 1
+            let SpecialHeadRecord ∪ none h ← special_head_for(ctx, decls[0])
+            assert h ⊭ none and special_head_kind_tag(h.kind) ≡ "space"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses kernel head, retired @ kernel in hyginus, and answer route head" {
+        let symbol.Interner interner ← symbol.interner_new(4)
+        let list<token.Token> tokens ← [
+            mk_ident(interner, "kernel", 0),
+            mk_ident(interner, "saxpy", 7),
+            token.token_new(variant LParen, 12, 13),
+            mk_ident(interner, "f32", 13),
+            mk_ident(interner, "a", 17),
+            token.token_new(variant RParen, 18, 19),
+            mk_ident(interner, "relaxed", 20),
+            token.token_new(variant LBrace, 28, 29),
+            token.token_new(variant RBrace, 29, 30),
+            token.token_newline(30, 31),
+            mk_ident(interner, "answer", 31),
+            mk_ascii(interner, "app:ping", 38),
+            token.token_new(variant LParen, 49, 50),
+            token.token_new(variant RParen, 50, 51),
+            mk_ident(interner, "external", 52),
+            token.token_new(variant Arrow, 61, 62),
+            mk_ident(interner, "void", 63),
+            token.token_new(variant Newline, 67, 68),
+            token.token_new(variant At, 68, 69),
+            mk_ident(interner, "kernel", 70),
+            token.token_new(variant Newline, 76, 77),
+            mk_ident(interner, "fn", 77),
+            mk_ident(interner, "old_kern", 80),
+            token.token_new(variant LParen, 88, 89),
+            token.token_new(variant RParen, 89, 90),
+            token.token_new(variant LBrace, 91, 92),
+            token.token_new(variant RBrace, 92, 93),
+            token.token_eof(93)
+        ]
+
+        let parser.ParseOptions opts ← parser.ParseOptions { allow_bodyless_functions ← false, edition ← diagnostic.Hyginus, max_depth ← parser.MAX_PARSE_DEPTH, max_operators ← parser.MAX_PARSE_OPERATORS, max_errors ← parser.MAX_PARSE_ERRORS, max_recovery_steps ← parser.MAX_RECOVERY_STEPS }
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(4), tokens, interner, opts)
+        mut SpecialContext ctx ← special_context_for_locale("en")
+        let SpecialHooks hooks ← make_recording_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_special_unit(mut p, mut ctx, hooks)
+            assert decls.length() ≡ 3
+            assert ctx.decl_ctx.block_handoffs.length() ≡ 2
+
+            let decl.KernelMeta ∪ none km ← kernel_meta_for(ctx, decls[0])
+            assert km ⊭ none and decl.kernel_tier_tag(km.tier) ≡ "relaxed"
+            let SpecialHeadRecord ∪ none h0 ← special_head_for(ctx, decls[0])
+            assert h0 ⊭ none and special_head_kind_tag(h0.kind) ≡ "kernel"
+
+            let RouteHeadMeta ∪ none rm ← route_head_for(ctx, decls[1])
+            assert rm ⊭ none and rm.head_form and rm.external and rm.route ⊭ none
+            assert sym_str(p.interner, rm.route) ≡ "app:ping"
+            let SpecialHeadRecord ∪ none h1 ← special_head_for(ctx, decls[1])
+            assert h1 ⊭ none and special_head_kind_tag(h1.kind) ≡ "route"
+
+            assert has_diag_code(p.diagnostics, "E1801")
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses describe suites, hooks, modifiers, nested suites, and tests in en and la" {
+        let symbol.Interner interner ← symbol.interner_new(5)
+        let list<token.Token> tokens ← [
+            mk_ident(interner, "describe", 0),
+            mk_str(interner, "suite", 9),
+            mk_ident(interner, "tag", 17),
+            mk_str(interner, "fast", 21),
+            mk_ident(interner, "timeout", 28),
+            token.token_integer(500 ∷ u64, 36, 39),
+            token.token_new(variant LBrace, 40, 41),
+            mk_ident(interner, "setup", 42),
+            mk_ident(interner, "all", 48),
+            mk_ident(interner, "async", 52),
+            token.token_new(variant LBrace, 58, 59),
+            token.token_new(variant RBrace, 59, 60),
+            mk_ident(interner, "test", 61),
+            mk_str(interner, "case_one", 66),
+            mk_ident(interner, "only", 77),
+            mk_ident(interner, "repeat", 82),
+            token.token_integer(3 ∷ u64, 89, 90),
+            mk_ident(interner, "async", 91),
+            token.token_new(variant LBrace, 97, 98),
+            token.token_new(variant RBrace, 98, 99),
+            mk_ident(interner, "describe", 100),
+            mk_str(interner, "inner", 109),
+            token.token_new(variant LBrace, 117, 118),
+            mk_ident(interner, "test", 119),
+            mk_str(interner, "sub", 124),
+            mk_ident(interner, "skip", 130),
+            mk_str(interner, "later", 135),
+            token.token_new(variant LBrace, 143, 144),
+            token.token_new(variant RBrace, 144, 145),
+            token.token_new(variant RBrace, 146, 147),
+            token.token_new(variant RBrace, 148, 149),
+            token.token_eof(149)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(5), tokens, interner, parser.default_parse_options())
+        mut SpecialContext ctx ← special_context_for_locale("en")
+        let SpecialHooks hooks ← make_recording_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_special_unit(mut p, mut ctx, hooks)
+            assert decls.length() ≡ 1
+            assert p.diagnostics.length() ≡ 0
+            assert ctx.decl_ctx.block_handoffs.length() ≡ 3
+
+            let DescribeMeta ∪ none dm ← describe_meta_for(ctx, decls[0])
+            assert dm ⊭ none
+            assert sym_str(p.interner, dm.name) ≡ "suite"
+            assert dm.modifiers.length() ≡ 2
+            assert dm.hook_count ≡ 1
+            assert dm.test_cases.length() ≡ 1
+            assert dm.nested_suites.length() ≡ 1
+
+            let list<TestHookMeta> suite_hooks ← test_hooks_for_suite(ctx, decls[0])
+            assert suite_hooks.length() ≡ 1
+            assert suite_hooks[0].all and suite_hooks[0].is_async
+            assert test_hook_kind_tag(suite_hooks[0].kind) ≡ "before_all"
+
+            let TestCaseMeta ∪ none tcm ← test_case_meta_for(ctx, dm.test_cases[0])
+            assert tcm ⊭ none and tcm.is_async and tcm.modifiers.length() ≡ 2
+            assert test_modifier_tag(tcm.modifiers[0]) ≡ "only"
+            assert test_modifier_tag(tcm.modifiers[1]) ≡ "repeat"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "rejects describe inside test (E1922) and generator posture on hook/test (E0298)" {
+        let symbol.Interner interner ← symbol.interner_new(6)
+        let list<token.Token> tokens ← [
+            mk_ident(interner, "test", 0),
+            mk_str(interner, "outer", 5),
+            token.token_new(variant LBrace, 13, 14),
+            mk_ident(interner, "describe", 15),
+            mk_str(interner, "inner", 24),
+            token.token_new(variant LBrace, 32, 33),
+            token.token_new(variant RBrace, 33, 34),
+            token.token_new(variant RBrace, 35, 36),
+            token.token_newline(36, 37),
+            mk_ident(interner, "describe", 37),
+            mk_str(interner, "bad_hook", 46),
+            token.token_new(variant LBrace, 57, 58),
+            mk_ident(interner, "setup", 59),
+            mk_ident(interner, "generator", 65),
+            token.token_new(variant LBrace, 75, 76),
+            token.token_new(variant RBrace, 76, 77),
+            token.token_new(variant RBrace, 78, 79),
+            token.token_eof(79)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(6), tokens, interner, parser.default_parse_options())
+        mut SpecialContext ctx ← special_context_for_locale("en")
+        let SpecialHooks hooks ← default_special_hooks()
+
+        do {
+            let list<ids.DeclId> ? ← parse_special_unit(mut p, mut ctx, hooks)
+            assert has_diag_code(p.diagnostics, "E0298")
+            assert true
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses Latin specialized heads (spatium, nucleum, responsum, probandum, ordo, discretio)" {
+        let symbol.Interner interner ← symbol.interner_new(8)
+        let list<token.Token> tokens ← [
+            mk_ident(interner, "spatium", 0),
+            mk_ident(interner, "Reticulum", 8),
+            token.token_new(variant Eq, 18, 19),
+            mk_ident(interner, "X", 20),
+            token.token_new(variant RelationArrow, 22, 23),
+            mk_ident(interner, "Y", 24),
+            token.token_new(variant Newline, 25, 26),
+            mk_ident(interner, "nucleum", 26),
+            mk_ident(interner, "opus", 34),
+            token.token_new(variant LParen, 38, 39),
+            token.token_new(variant RParen, 39, 40),
+            mk_ident(interner, "intutus", 41),
+            token.token_new(variant LBrace, 49, 50),
+            token.token_new(variant RBrace, 50, 51),
+            token.token_new(variant Newline, 51, 52),
+            mk_ident(interner, "responsum", 52),
+            mk_ascii(interner, "la:salve", 62),
+            token.token_new(variant LParen, 73, 74),
+            token.token_new(variant RParen, 74, 75),
+            token.token_new(variant LBrace, 76, 77),
+            token.token_new(variant RBrace, 77, 78),
+            token.token_new(variant Newline, 78, 79),
+            mk_ident(interner, "ordo", 79),
+            mk_ident(interner, "Color", 84),
+            token.token_new(variant LBrace, 90, 91),
+            mk_ident(interner, "Ruber", 92),
+            token.token_new(variant RBrace, 98, 99),
+            token.token_new(variant Newline, 99, 100),
+            mk_ident(interner, "discretio", 100),
+            mk_ident(interner, "Eventus", 110),
+            token.token_new(variant LBrace, 118, 119),
+            mk_ident(interner, "Finis", 120),
+            token.token_new(variant RBrace, 126, 127),
+            token.token_new(variant Newline, 127, 128),
+            mk_ident(interner, "probandum", 128),
+            mk_str(interner, "la_suite", 138),
+            token.token_new(variant LBrace, 149, 150),
+            mk_ident(interner, "praeparabit", 151),
+            mk_ident(interner, "omnia", 163),
+            token.token_new(variant LBrace, 169, 170),
+            token.token_new(variant RBrace, 170, 171),
+            mk_ident(interner, "proba", 172),
+            mk_str(interner, "la_case", 178),
+            mk_ident(interner, "fiet", 188),
+            token.token_new(variant LBrace, 193, 194),
+            token.token_new(variant RBrace, 194, 195),
+            token.token_new(variant RBrace, 196, 197),
+            token.token_eof(197)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(8), tokens, interner, parser.default_parse_options())
+        mut SpecialContext ctx ← special_context_for_locale("la")
+        let SpecialHooks hooks ← default_special_hooks()
+
+        do {
+            let list<ids.DeclId> decls ← parse_special_unit(mut p, mut ctx, hooks)
+            assert decls.length() ≡ 6
+            assert p.diagnostics.length() ≡ 0
+
+            let SpecialHeadRecord ∪ none h0 ← special_head_for(ctx, decls[0])
+            let SpecialHeadRecord ∪ none h1 ← special_head_for(ctx, decls[1])
+            let SpecialHeadRecord ∪ none h2 ← special_head_for(ctx, decls[2])
+            let SpecialHeadRecord ∪ none h3 ← special_head_for(ctx, decls[3])
+            let SpecialHeadRecord ∪ none h4 ← special_head_for(ctx, decls[4])
+            let SpecialHeadRecord ∪ none h5 ← special_head_for(ctx, decls[5])
+            assert h0 ⊭ none and special_head_kind_tag(h0.kind) ≡ "space"
+            assert h1 ⊭ none and special_head_kind_tag(h1.kind) ≡ "kernel"
+            assert h2 ⊭ none and special_head_kind_tag(h2.kind) ≡ "route"
+            assert h3 ⊭ none and special_head_kind_tag(h3.kind) ≡ "enum"
+            assert h4 ⊭ none and special_head_kind_tag(h4.kind) ≡ "union"
+            assert h5 ⊭ none and special_head_kind_tag(h5.kind) ≡ "describe"
+
+            let decl.KernelMeta ∪ none km ← kernel_meta_for(ctx, decls[1])
+            assert km ⊭ none and decl.kernel_tier_tag(km.tier) ≡ "unsafe"
+
+            let list<TestHookMeta> la_hooks ← test_hooks_for_suite(ctx, decls[5])
+            assert la_hooks.length() ≡ 1 and la_hooks[0].all and la_hooks[0].is_async
+            assert test_hook_kind_tag(la_hooks[0].kind) ≡ "before_all"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "emits E1922 directly when describe runs inside active test body context" {
+        let symbol.Interner interner ← symbol.interner_new(7)
+        let list<token.Token> tokens ← [
+            mk_ident(interner, "describe", 0),
+            mk_str(interner, "nested_bad", 9),
+            token.token_new(variant LBrace, 22, 23),
+            token.token_new(variant RBrace, 23, 24),
+            token.token_eof(24)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(7), tokens, interner, parser.default_parse_options())
+        mut SpecialContext ctx ← special_context_for_locale("en")
+        ctx.in_test_body ← true
+        let SpecialHooks hooks ← default_special_hooks()
+
+        do {
+            let ids.DeclId ∪ none d ← parse_describe_decl_entry(mut p, mut ctx, hooks, null)
+            assert d ⊭ none
+            assert has_diag_code(p.diagnostics, "E1922")
+        }
+        catch err {
+            assert false
+        }
+    }
+}

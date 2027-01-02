@@ -1,0 +1,1114 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Splits and parses \texttt{+++ faber} and \texttt{+++ faber test} sections as
+isolated sibling syntax units with distinct \texttt{UnitId}s, roles, physical
+byte/line anchors, and sibling-program export metadata. Mirrors
+\texttt{crates/radix-format/src/test\_section.rs} and the pure section-role
+semantics of \texttt{native/radix-frontend/src/document.fab}.
+
+\subsection*{Key Distinction: Missing vs Explicit Empty Program}
+\begin{itemize}
+  \item \textbf{\texttt{ProgramMissing}}: no \texttt{+++ faber} section (and
+        no implicit program prefix) exists --- e.g.\ a pure test-only file.
+  \item \textbf{\texttt{ProgramEmpty}}: an explicit \texttt{+++ faber} marker
+        exists whose payload is empty or whitespace-only; preserved alongside
+        its diagnostic and exact marker/payload coordinates.
+  \item \textbf{\texttt{ProgramPresent}}: a program section exists with
+        non-whitespace content.
+\end{itemize}
+
+\subsection*{No Filesystem I/O or Lowering}
+Accepts raw document text for pure framing and EOF-terminated token streams for
+sibling parsing via \texttt{special.SpecialHooks} (function fields matching
+\texttt{decl.DeclHooks}), so \texttt{\#5021} can attach \texttt{\#5019} blocks
+and scanner output without modifying this leaf.
+
++++ faber
+# Sibling `+++ faber` and `+++ faber test` section framing and unit parser.
+# Mirrors `crates/radix-format/src/test_section.rs` (pure, no filesystem I/O).
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "./parser"
+import from "./special"
+
+@ public
+const string SECTION_DELIMITER = "+++"
+@ public
+const string SELF_TEST_SPECIFIER_PREFIX = "./__faber_convert_self"
+
+# =========================================================================
+# Sibling roles, 3-way presence, anchors, and parsed unit models
+# =========================================================================
+@ public
+enum SiblingUnitRole {
+    RoleProgram,
+    RoleTest
+}
+
+# Distinguishes a missing program (test-only file) from an explicit empty one.
+@ public
+enum ProgramPresence {
+    ProgramPresent,
+    ProgramMissing,
+    ProgramEmpty
+}
+
+# Distinguishes an omitted test section from an explicit empty one.
+@ public
+enum TestSectionPresence {
+    TestPresent,
+    TestMissing,
+    TestEmpty
+}
+
+@ public
+class SectionAnchor {
+    let SiblingUnitRole role
+    let string format
+    let string name
+    let unsigned marker_start
+    let unsigned marker_end
+    let unsigned payload_start
+    let unsigned payload_end
+    let unsigned marker_line
+    let unsigned base_line
+    let bool explicit_marker
+    let list<unsigned> line_starts
+}
+
+@ public
+class SectionSlice {
+    let SectionAnchor anchor
+    let string content
+}
+
+@ public
+class SplitDocumentSections {
+    let string logical_path
+    let string ∪ none shebang
+    let string ∪ none frontmatter_text
+    let unsigned frontmatter_start
+    let unsigned frontmatter_end
+    let unsigned frontmatter_line
+    let ProgramPresence program_presence
+    let SectionSlice ∪ none program
+    let TestSectionPresence test_presence
+    let SectionSlice ∪ none test
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+@ public
+class SiblingTokenInput {
+    let SectionAnchor anchor
+    let string source
+    let list<token.Token> tokens
+    let symbol.Interner interner
+}
+
+@ public
+class SiblingUnitMetadata {
+    let list<string> public_export_names
+    let list<string> program_declaration_names
+    let list<string> test_declaration_names
+    let list<string> test_imported_names
+    let list<string> self_import_names
+    let string self_test_specifier
+    let bool has_space_export
+}
+
+@ public
+class ParsedSiblingUnit {
+    let ids.UnitId unit
+    let SiblingUnitRole role
+    let SectionAnchor anchor
+    let string source
+    let ast.Program program
+    let ast.AstStore ast
+    let symbol.Interner interner
+    let special.SpecialContext special_ctx
+    let list<ids.DeclId> declarations
+    let list<diagnostic.Diagnostic> diagnostics
+    let bool budget_exhausted
+    let bool ok
+}
+
+@ public
+class ParsedTestDocument {
+    let string logical_path
+    let ProgramPresence program_presence
+    let TestSectionPresence test_presence
+    let string ∪ none frontmatter_text
+    let unsigned frontmatter_line
+    let ParsedSiblingUnit ∪ none program_unit
+    let ParsedSiblingUnit ∪ none test_unit
+    let SiblingUnitMetadata sibling_meta
+    let list<diagnostic.Diagnostic> document_diagnostics
+}
+
+# =========================================================================
+# Tag helpers & coordinate translation
+# =========================================================================
+@ public
+fn sibling_role_tag(SiblingUnitRole role) → string {
+    match role {
+        case RoleProgram then return "program"
+        case RoleTest then return "test"
+    }
+}
+
+@ public
+fn program_presence_tag(ProgramPresence presence) → string {
+    match presence {
+        case ProgramPresent then return "present"
+        case ProgramMissing then return "missing"
+        case ProgramEmpty then return "empty"
+    }
+}
+
+@ public
+fn test_presence_tag(TestSectionPresence presence) → string {
+    match presence {
+        case TestPresent then return "present"
+        case TestMissing then return "missing"
+        case TestEmpty then return "empty"
+    }
+}
+
+@ public
+fn is_test_only_split(SplitDocumentSections split) → bool {
+    return split.program_presence ≡ ProgramMissing and split.test_presence ≡ TestPresent
+}
+
+@ public
+fn is_explicit_empty_program(SplitDocumentSections split) → bool {
+    return split.program_presence ≡ ProgramEmpty
+}
+
+fn to_unsigned(signed value) → unsigned {
+    return value ↦ unsigned ⊥ 0
+}
+
+fn compute_line_starts(string content) → list<unsigned> {
+    let list<b8> raw ↤ content
+    mut list<unsigned> starts ← [0]
+    let signed total ← raw.length()
+
+    for exclusive total let i {
+        if raw[i] ↦ u8 ≡ 10 {
+            let signed next_start ← i + 1
+            starts.append(to_unsigned(next_start))
+        }
+    }
+
+    return starts
+}
+
+@ public
+fn section_anchor_new(SiblingUnitRole role, string name, unsigned marker_start, unsigned marker_end, unsigned payload_start, unsigned payload_end, unsigned marker_line, unsigned base_line, bool explicit_marker, string content) → SectionAnchor {
+    return SectionAnchor { role ← role, format ← "faber", name ← name, marker_start ← marker_start, marker_end ← marker_end, payload_start ← payload_start, payload_end ← payload_end, marker_line ← marker_line, base_line ← base_line, explicit_marker ← explicit_marker, line_starts ← compute_line_starts(content) }
+}
+
+@ public
+fn section_anchor_to_doc_offset(SectionAnchor anchor, unsigned local_offset) → unsigned {
+    return anchor.payload_start + local_offset
+}
+
+@ public
+fn section_anchor_to_doc_span(SectionAnchor anchor, span_mod.Span local_span) → span_mod.Span {
+    return span_mod.span_translate(local_span, anchor.payload_start)
+}
+
+@ public
+fn section_anchor_to_doc_line(SectionAnchor anchor, unsigned local_offset) → unsigned {
+    mut unsigned line_offset ← 0
+    let signed count ← anchor.line_starts.length()
+
+    for exclusive count let i {
+        if anchor.line_starts[i] ≼ local_offset {
+            line_offset ← i ↦ unsigned ⊥ 0
+        }
+        else {
+            break
+        }
+    }
+
+    return anchor.base_line + line_offset
+}
+
+@ public
+fn section_anchor_translate_diag(SectionAnchor anchor, diagnostic.Diagnostic diag) → diagnostic.Diagnostic {
+    let span_mod.Span ∪ none local_span ← diag.span
+
+    if local_span ⊨ none then return diag
+
+    let unsigned doc_start ← anchor.payload_start + local_span.start
+    let unsigned doc_end ← anchor.payload_start + local_span.end
+    let span_mod.Span doc_span ← span_mod.span_new(doc_start, doc_end)
+    let unsigned doc_line ← section_anchor_to_doc_line(anchor, local_span.start)
+    return diagnostic.Diagnostic { unit_id ← diag.unit_id, severity ← diag.severity, phase ← diag.phase, code ← diag.code, diagnostic_id ← diag.diagnostic_id, error_kind ← diag.error_kind, args ← diag.args, file ← diag.file, span ← doc_span, line ← doc_line, source_line ← diag.source_line, message ← diag.message, help ← diag.help }
+}
+
+# =========================================================================
+# Raw section marker scanner & 3-way splitter
+# =========================================================================
+class RawMarker {
+    let unsigned start
+    let unsigned after_line
+    let unsigned line
+    let string text
+    let bool is_bare
+    let bool is_toml
+    let bool is_faber
+    let bool is_faber_test
+}
+
+class ShebangInfo {
+    let unsigned end
+    let unsigned first_line
+}
+
+fn byte_u8(list<b8> raw, signed idx) → u8 {
+    return raw[idx] ↦ u8
+}
+
+fn slice_utf8(list<b8> raw, signed start, signed end) → string {
+    if start ≽ end then return ""
+
+    return raw[start ‥ end] ↦ string ⊥ ""
+}
+
+fn trim_end_cr(string text) → string {
+    let list<b8> raw ↤ text
+    let signed n ← raw.length()
+
+    if n ≻ 0 and byte_u8(raw, n - 1) ≡ 13 {
+        return slice_utf8(raw, 0, n - 1)
+    }
+
+    return text
+}
+
+fn trim_end_ws(string text) → string {
+    let list<b8> raw ↤ text
+    mut signed end ← raw.length()
+
+    for ∞ while end ≻ 0 {
+        let u8 b ← byte_u8(raw, end - 1)
+
+        if b ∈ [32 ∷ u8, 9 ∷ u8, 13 ∷ u8] {
+            end ↓
+        }
+        else {
+            break
+        }
+    }
+
+    return slice_utf8(raw, 0, end)
+}
+
+fn is_blank_text(string text) → bool {
+    return text.trim().length() ≡ 0
+}
+
+fn detect_shebang(list<b8> raw) → ShebangInfo {
+    let signed total ← raw.length()
+
+    if total ≺ 2 or byte_u8(raw, 0) ≢ 35 or byte_u8(raw, 1) ≢ 33 {
+        return ShebangInfo { end ← 0, first_line ← 1 }
+    }
+
+    for exclusive total let idx {
+        if byte_u8(raw, idx) ≡ 10 {
+            let signed next_pos ← idx + 1
+            return ShebangInfo { end ← to_unsigned(next_pos), first_line ← 2 }
+        }
+    }
+
+    return ShebangInfo { end ← total ↦ unsigned ⊥ 0, first_line ← 1 }
+}
+
+fn line_starts_with_delim(list<b8> raw, signed start, signed end) → bool {
+    if end - start ≺ 3 then return false
+
+    if byte_u8(raw, start) ≢ 43 or byte_u8(raw, start + 1) ≢ 43 or byte_u8(raw, start + 2) ≢ 43 {
+        return false
+    }
+
+    if end - start ≡ 3 then return true
+
+    return byte_u8(raw, start + 3) ≡ 32 or byte_u8(raw, start + 3) ≡ 9
+}
+
+fn classify_marker(unsigned start, unsigned after_line, unsigned line, string raw_text) → RawMarker {
+    let string trimmed ← trim_end_ws(raw_text)
+    let bool is_bare ← trimmed ≡ SECTION_DELIMITER
+    let bool is_toml ← trimmed ≡ "+++ toml"
+    let bool is_faber ← trimmed ≡ "+++ faber"
+    let bool is_faber_test ← trimmed ≡ "+++ faber test"
+    return RawMarker { start ← start, after_line ← after_line, line ← line, text ← trimmed, is_bare ← is_bare, is_toml ← is_toml, is_faber ← is_faber, is_faber_test ← is_faber_test }
+}
+
+fn find_line_end(list<b8> raw, signed start, signed total) → signed {
+    mut signed nl ← start
+
+    for ∞ while nl ≺ total and byte_u8(raw, nl) ≢ 10 {
+        nl ↑
+    }
+
+    return nl
+}
+
+fn scan_raw_markers(list<b8> raw, unsigned content_start, unsigned first_line) → list<RawMarker> {
+    mut list<RawMarker> out ← []
+    let signed total ← raw.length()
+    mut signed pos ← content_start ↦ signed ⊥ 0
+    mut unsigned line ← first_line
+
+    for ∞ while pos ≺ total {
+        let signed line_start ← pos
+        let signed nl ← find_line_end(raw, pos, total)
+        let signed content_end ← when nl ≻ line_start and byte_u8(raw, nl - 1) ≡ 13 then nl - 1 else nl
+        let signed after_line ← when nl ≺ total then nl + 1 else total
+
+        if line_starts_with_delim(raw, line_start, content_end) {
+            let string text ← slice_utf8(raw, line_start, content_end)
+            out.append(classify_marker(line_start ↦ unsigned ⊥ 0, after_line ↦ unsigned ⊥ 0, line, text))
+        }
+
+        pos ← after_line
+        line ↑
+    }
+
+    return out
+}
+
+fn content_end_before_marker(list<b8> raw, signed start, signed next_start) → signed {
+    if next_start ≼ start then return start
+
+    mut signed end ← next_start
+
+    if end ≽ start + 2 and byte_u8(raw, end - 2) ≡ 13 and byte_u8(raw, end - 1) ≡ 10 {
+        end ← end - 2
+    }
+    elif end ≽ start + 1 and byte_u8(raw, end - 1) ≡ 10 {
+        end ← end - 1
+    }
+    else {
+        return next_start
+    }
+
+    mut signed line_start ← start
+
+    for reverse start ‥ end let i {
+        if byte_u8(raw, i) ≡ 10 {
+            line_start ← i + 1
+            break
+        }
+    }
+
+    let string last_line ← trim_end_cr(slice_utf8(raw, line_start, end))
+
+    if last_line.length() ≡ 0 then return end
+
+    return next_start
+}
+
+fn build_section_diag(string path, string code, string issue, unsigned line_no, span_mod.Span sp, string msg) → diagnostic.Diagnostic {
+    let diagnostic.Diagnostic base ← diagnostic.diagnostic_error(diagnostic.Parse)
+    let diagnostic.Diagnostic coded ← diagnostic.diagnostic_with_diagnostic_id(diagnostic.diagnostic_with_code(base, code), code)
+    let diagnostic.Diagnostic with_arg ← diagnostic.diagnostic_with_arg(coded, "issue", issue)
+    let diagnostic.Diagnostic with_loc ← diagnostic.diagnostic_with_line(diagnostic.diagnostic_with_file_span(with_arg, 0, path, sp), line_no)
+    return diagnostic.diagnostic_with_message(with_loc, msg)
+}
+
+class SplitCollector {
+    let string logical_path
+    let list<b8> raw
+    mut string ∪ none frontmatter_text = null
+    mut unsigned frontmatter_start = 0
+    mut unsigned frontmatter_end = 0
+    mut unsigned frontmatter_line = 0
+    mut ProgramPresence program_presence = ProgramMissing
+    mut SectionSlice ∪ none program = null
+    mut TestSectionPresence test_presence = TestMissing
+    mut SectionSlice ∪ none test = null
+    mut list<diagnostic.Diagnostic> diagnostics = []
+}
+
+fn record_program_slice(mut SplitCollector col, unsigned m_start, unsigned m_end, unsigned p_start, unsigned p_end, unsigned m_line, unsigned base_line, bool explicit_marker) → void {
+    if col.program_presence ≢ ProgramMissing {
+        col.diagnostics.append(build_section_diag(col.logical_path, "E0357", "duplicate_section", m_line, span_mod.span_new(m_start, m_end), "duplicate `+++ faber` section"))
+        return
+    }
+
+    let string content ← slice_utf8(col.raw, p_start ↦ signed ⊥ 0, p_end ↦ signed ⊥ 0)
+    let SectionAnchor anchor ← section_anchor_new(RoleProgram, "", m_start, m_end, p_start, p_end, m_line, base_line, explicit_marker, content)
+    col.program ← SectionSlice { anchor ← anchor, content ← content }
+
+    if is_blank_text(content) {
+        col.program_presence ← ProgramEmpty
+        col.diagnostics.append(build_section_diag(col.logical_path, "E0357", "empty_faber_section", m_line, span_mod.span_new(p_start, p_end), "the `+++ faber` program section is empty"))
+        return
+    }
+
+    col.program_presence ← ProgramPresent
+}
+
+fn record_test_slice(mut SplitCollector col, RawMarker marker, unsigned p_end) → void {
+    if col.test_presence ≢ TestMissing {
+        col.diagnostics.append(build_section_diag(col.logical_path, "E0357", "duplicate_section", marker.line, span_mod.span_new(marker.start, marker.after_line), "duplicate `+++ faber test` section"))
+        return
+    }
+
+    let string content ← slice_utf8(col.raw, marker.after_line ↦ signed ⊥ 0, p_end ↦ signed ⊥ 0)
+    let SectionAnchor anchor ← section_anchor_new(RoleTest, "test", marker.start, marker.after_line, marker.after_line, p_end, marker.line, marker.line + 1, true, content)
+    col.test ← SectionSlice { anchor ← anchor, content ← content }
+
+    if is_blank_text(content) {
+        col.test_presence ← TestEmpty
+        col.diagnostics.append(build_section_diag(col.logical_path, "E0357", "empty_faber_test_section", marker.line, span_mod.span_new(marker.after_line, p_end), "the `+++ faber test` section is empty"))
+        return
+    }
+
+    col.test_presence ← TestPresent
+}
+
+fn handle_marker_entry(mut SplitCollector col, list<RawMarker> markers, signed idx, signed total_bytes) → void {
+    let RawMarker cur ← markers[idx]
+    let unsigned next_end ← when idx + 1 ≺ markers.length() then to_unsigned(content_end_before_marker(col.raw, cur.after_line ↦ signed ⊥ 0, markers[idx + 1].start ↦ signed ⊥ 0)) else to_unsigned(total_bytes)
+
+    if cur.is_toml {
+        col.frontmatter_text ← slice_utf8(col.raw, cur.after_line ↦ signed ⊥ 0, next_end ↦ signed ⊥ 0)
+        col.frontmatter_start ← cur.after_line
+        col.frontmatter_end ← next_end
+        col.frontmatter_line ← cur.line
+        return
+    }
+
+    if cur.is_faber {
+        record_program_slice(mut col, cur.start, cur.after_line, cur.after_line, next_end, cur.line, cur.line + 1, true)
+        return
+    }
+
+    if cur.is_faber_test {
+        record_test_slice(mut col, cur, next_end)
+    }
+}
+
+fn handle_legacy_header(mut SplitCollector col, list<RawMarker> markers, signed total_bytes) → signed {
+    if markers.length() ≺ 2 or ¬ markers[1].is_bare {
+        col.diagnostics.append(build_section_diag(col.logical_path, "E0357", "unterminated_legacy_header", markers[0].line, span_mod.span_new(markers[0].start, markers[0].after_line), "unterminated bare `+++` header"))
+        return markers.length()
+    }
+
+    let RawMarker opener ← markers[0]
+    let RawMarker closer ← markers[1]
+    let signed fm_end ← content_end_before_marker(col.raw, opener.after_line ↦ signed ⊥ 0, closer.start ↦ signed ⊥ 0)
+    col.frontmatter_text ← slice_utf8(col.raw, opener.after_line ↦ signed ⊥ 0, fm_end)
+    col.frontmatter_start ← opener.after_line
+    col.frontmatter_end ← fm_end ↦ unsigned ⊥ 0
+    col.frontmatter_line ← opener.line
+    let signed prog_end ← when 2 ≺ markers.length() then content_end_before_marker(col.raw, closer.after_line ↦ signed ⊥ 0, markers[2].start ↦ signed ⊥ 0) else total_bytes
+    record_program_slice(mut col, closer.start, closer.after_line, closer.after_line, prog_end ↦ unsigned ⊥ 0, closer.line, closer.line + 1, false)
+    return 2
+}
+
+fn build_marker_free_split(string logical_path, string ∪ none shebang, list<b8> raw, unsigned body_start, unsigned first_line, signed total_bytes) → SplitDocumentSections {
+    let string body ← slice_utf8(raw, body_start ↦ signed ⊥ 0, total_bytes)
+    let SectionAnchor anchor ← section_anchor_new(RoleProgram, "", 0, 0, body_start, total_bytes ↦ unsigned ⊥ 0, 0, first_line, false, body)
+    let ProgramPresence presence ← when is_blank_text(body) then ProgramEmpty else ProgramPresent
+    let SectionSlice slice ← SectionSlice { anchor ← anchor, content ← body }
+    return SplitDocumentSections { logical_path ← logical_path, shebang ← shebang, frontmatter_text ← null, frontmatter_start ← 0, frontmatter_end ← 0, frontmatter_line ← 0, program_presence ← presence, program ← slice, test_presence ← TestMissing, test ← null, diagnostics ← [] }
+}
+
+fn process_leading_section(mut SplitCollector col, list<RawMarker> markers, ShebangInfo sb, signed total_bytes) → signed {
+    if markers[0].is_bare and markers[0].line ≡ sb.first_line {
+        return handle_legacy_header(mut col, markers, total_bytes)
+    }
+
+    let signed prefix_end ← content_end_before_marker(col.raw, sb.end ↦ signed ⊥ 0, markers[0].start ↦ signed ⊥ 0)
+    let string prefix ← slice_utf8(col.raw, sb.end ↦ signed ⊥ 0, prefix_end)
+
+    if ¬ is_blank_text(prefix) {
+        record_program_slice(mut col, 0, 0, sb.end, prefix_end ↦ unsigned ⊥ 0, 0, sb.first_line, false)
+    }
+
+    return 0
+}
+
+# Split raw source text into sibling `+++ faber` / `+++ faber test` slices,
+# distinguishing `ProgramMissing` (test-only) from `ProgramEmpty` (explicit blank).
+@ public
+fn split_faber_sections(string logical_path, string raw_source) → SplitDocumentSections {
+    let list<b8> raw ↤ raw_source
+    let signed total_bytes ← raw.length()
+    let ShebangInfo sb ← detect_shebang(raw)
+    let string ∪ none shebang ← when sb.end ≻ 0 then slice_utf8(raw, 0, sb.end ↦ signed ⊥ 0) else null
+    let list<RawMarker> markers ← scan_raw_markers(raw, sb.end, sb.first_line)
+
+    if markers.length() ≡ 0 {
+        return build_marker_free_split(logical_path, shebang, raw, sb.end, sb.first_line, total_bytes)
+    }
+
+    mut SplitCollector col ← SplitCollector { logical_path ← logical_path, raw ← raw }
+    let signed start_idx ← process_leading_section(mut col, markers, sb, total_bytes)
+
+    for range start_idx ‥ markers.length() let idx {
+        handle_marker_entry(mut col, markers, idx, total_bytes)
+    }
+
+    if col.program_presence ≡ ProgramMissing and col.test_presence ≡ TestMissing {
+        col.diagnostics.append(build_section_diag(logical_path, "E0357", "missing_faber_section", 1, span_mod.span_empty(0), "file has section markers but no `+++ faber` or `+++ faber test` section"))
+    }
+
+    return SplitDocumentSections { logical_path ← logical_path, shebang ← shebang, frontmatter_text ← col.frontmatter_text, frontmatter_start ← col.frontmatter_start, frontmatter_end ← col.frontmatter_end, frontmatter_line ← col.frontmatter_line, program_presence ← col.program_presence, program ← col.program, test_presence ← col.test_presence, test ← col.test, diagnostics ← col.diagnostics }
+}
+
+# =========================================================================
+# Sibling export/shadowing metadata & self-import helpers
+# =========================================================================
+fn decl_has_public_annotation(ast.DeclNode node, symbol.Interner interner) → bool {
+    for from node.annotations let ann {
+        let string spelled ← interner.resolve(ann.name.name) ⁇ ""
+
+        if spelled ∈ ["public", "publica"] then return true
+    }
+
+    return false
+}
+
+fn decl_primary_name(ast.DeclKind kind, symbol.Interner interner) → string ∪ none {
+    match kind {
+        case FuncDecl let name, ?, ?, ?, ?, ?, ?, ?, ?, ? then return interner.resolve(name.name)
+        case ClassDecl let name, ?, ?, ?, ?, ? then return interner.resolve(name.name)
+        case InterfaceDecl let name, ?, ?, ? then return interner.resolve(name.name)
+        case TypeAliasDecl let name, ?, ? then return interner.resolve(name.name)
+        case SchemaDecl let name, ?, ? then return interner.resolve(name.name)
+        case SpaceDecl let name, ?, ?, ?, ?, ? then return interner.resolve(name.name)
+        case EnumDecl let name, ?, ? then return interner.resolve(name.name)
+        case UnionDecl let name, ?, ?, ?, ? then return interner.resolve(name.name)
+        case SizeDecl let name, ?, ? then return interner.resolve(name.name)
+        default then return null
+    }
+}
+
+fn collect_import_names(ast.DeclKind kind, symbol.Interner interner, mut list<string> out) → void {
+    match kind {
+        case ImportDecl let ?, ?, ?, bindings {
+            for from bindings let b {
+                let ast.Ident chosen ← when b.alias ⊭ none then b.alias else b.name
+                let string ∪ none text ← interner.resolve(chosen.name)
+
+                if text ⊭ none and text ∉ out {
+                    out.append(text)
+                }
+            }
+        }
+        default then pass
+    }
+}
+
+fn collect_var_decl_name(ast.DeclKind kind, symbol.Interner interner, mut list<string> out) → void {
+    match kind {
+        case VarDecl let ?, ?, ?, binding, ?, ? {
+            match binding {
+                case BindIdent let name {
+                    let string ∪ none text ← interner.resolve(name.name)
+
+                    if text ⊭ none and text ∉ out {
+                        out.append(text)
+                    }
+                }
+                default then pass
+            }
+        }
+        default then pass
+    }
+}
+
+fn decl_is_space(ast.DeclKind kind) → bool {
+    match kind {
+        case SpaceDecl let ?, ?, ?, ?, ?, ? then return true
+        default then return false
+    }
+}
+
+fn sort_strings(list<string> input) → list<string> {
+    mut list<string> out ← copy input
+    out.sort()
+    return out
+}
+
+fn append_unique(mut list<string> target, string item) → void {
+    if item ∉ target {
+        target.append(item)
+    }
+}
+
+class ProgramExportScan {
+    mut list<string> public_exports = []
+    mut list<string> declarations = []
+    mut bool has_space = false
+}
+
+fn scan_program_exports(ParsedSiblingUnit prog_unit) → ProgramExportScan ⇥ storage.StorageError {
+    mut ProgramExportScan scan ← ProgramExportScan {}
+
+    for from prog_unit.declarations let did {
+        let ast.DeclNode node ← prog_unit.ast.decl(did)
+
+        if decl_is_space(node.kind) then scan.has_space ← true
+
+        let string ∪ none name ← decl_primary_name(node.kind, prog_unit.interner)
+
+        if name ⊭ none {
+            append_unique(mut scan.declarations, name)
+
+            if decl_has_public_annotation(node, prog_unit.interner) {
+                append_unique(mut scan.public_exports, name)
+            }
+        }
+
+        collect_var_decl_name(node.kind, prog_unit.interner, mut scan.declarations)
+    }
+
+    return scan
+}
+
+class TestSurfaceScan {
+    mut list<string> declarations = []
+    mut list<string> imports = []
+}
+
+fn scan_test_surface(ParsedSiblingUnit test_unit) → TestSurfaceScan ⇥ storage.StorageError {
+    mut TestSurfaceScan scan ← TestSurfaceScan {}
+
+    for from test_unit.declarations let did {
+        let ast.DeclNode node ← test_unit.ast.decl(did)
+        let string ∪ none name ← decl_primary_name(node.kind, test_unit.interner)
+
+        if name ⊭ none {
+            append_unique(mut scan.declarations, name)
+        }
+
+        collect_var_decl_name(node.kind, test_unit.interner, mut scan.declarations)
+        collect_import_names(node.kind, test_unit.interner, mut scan.imports)
+    }
+
+    return scan
+}
+
+fn compute_self_imports(list<string> sorted_exports, list<string> test_decls, list<string> test_imports) → list<string> {
+    mut list<string> out ← []
+
+    for from sorted_exports let name {
+        if name ∉ test_decls and name ∉ test_imports {
+            out.append(name)
+        }
+    }
+
+    return out
+}
+
+fn extract_sibling_metadata(ParsedSiblingUnit ∪ none prog_unit, ParsedSiblingUnit ∪ none test_unit, string test_source) → SiblingUnitMetadata ⇥ storage.StorageError {
+    let ProgramExportScan prog_scan ← when prog_unit ⊭ none then scan_program_exports(prog_unit) else ProgramExportScan {}
+    let TestSurfaceScan test_scan ← when test_unit ⊭ none then scan_test_surface(test_unit) else TestSurfaceScan {}
+    let list<string> sorted_exports ← sort_strings(prog_scan.public_exports)
+    let list<string> self_imports ← compute_self_imports(sorted_exports, test_scan.declarations, test_scan.imports)
+    let string spec ← fresh_self_test_specifier(test_source)
+    return SiblingUnitMetadata { public_export_names ← sorted_exports, program_declaration_names ← sort_strings(prog_scan.declarations), test_declaration_names ← sort_strings(test_scan.declarations), test_imported_names ← sort_strings(test_scan.imports), self_import_names ← self_imports, self_test_specifier ← spec, has_space_export ← prog_scan.has_space }
+}
+
+# Collision-free synthetic import specifier matching `crates/radix-format/src/test_section.rs`.
+@ public
+fn fresh_self_test_specifier(string test_content) → string {
+    if ¬ test_content.contains(SELF_TEST_SPECIFIER_PREFIX) {
+        return SELF_TEST_SPECIFIER_PREFIX
+    }
+
+    mut unsigned suffix ← 1
+
+    for ∞ {
+        let string candidate ← "§_§"(SELF_TEST_SPECIFIER_PREFIX, suffix)
+
+        if ¬ test_content.contains(candidate) then return candidate
+
+        suffix ↑
+    }
+}
+
+# Synthesize the selective self-import line exposing sibling `@ public` names.
+@ public
+fn build_self_import_line(string specifier, list<string> exported, string locale_id) → string ∪ none {
+    if exported.length() ≡ 0 then return null
+
+    let string names ← exported.join(", ")
+
+    if locale_id ≡ "la" {
+        return «importa ex "§" sit { § }»(specifier, names)
+    }
+
+    return «import from "§" let { § }»(specifier, names)
+}
+
+fn expand_line_start(list<b8> raw, signed start) → signed {
+    mut signed line_start ← start
+
+    for reverse 0 ‥ start let i {
+        if byte_u8(raw, i) ≡ 10 {
+            line_start ← i + 1
+            break
+        }
+    }
+
+    for range line_start ‥ start let i {
+        if byte_u8(raw, i) ∉ [32 ∷ u8, 9 ∷ u8] then return start
+    }
+
+    return line_start
+}
+
+fn expand_line_end(list<b8> raw, signed start_end, signed total) → signed {
+    mut signed end ← start_end
+
+    for ∞ while end ≺ total and byte_u8(raw, end) ∈ [32 ∷ u8, 9 ∷ u8] {
+        end ↑
+    }
+
+    if end + 1 ≺ total and byte_u8(raw, end) ≡ 13 and byte_u8(raw, end + 1) ≡ 10 {
+        return end + 2
+    }
+
+    if end ≺ total and byte_u8(raw, end) ≡ 10 then return end + 1
+
+    return end
+}
+
+# Strip one synthesized self-import line by its exact byte span, preserving comments.
+@ public
+fn strip_self_import_span(string emitted, span_mod.Span import_span) → string {
+    let list<b8> raw ↤ emitted
+    let signed total ← raw.length()
+    let signed raw_start ← import_span.start ↦ signed ⊥ 0
+    let signed raw_end ← import_span.end ↦ signed ⊥ 0
+
+    if raw_start ≻ raw_end or raw_end ≻ total then return emitted
+
+    let signed start ← expand_line_start(raw, raw_start)
+    let signed end ← expand_line_end(raw, raw_end, total)
+    let string head ← slice_utf8(raw, 0, start)
+    let string tail ← slice_utf8(raw, end, total)
+    return "§§"(head, tail)
+}
+
+# =========================================================================
+# Sibling unit & document parsing entry points
+# =========================================================================
+fn diag_is_error(diagnostic.Diagnostic diag) → bool {
+    return diag.severity ≡ diagnostic.Error
+}
+
+# Parse one sibling section (`+++ faber` or `+++ faber test`) into its own UnitId,
+# translating all diagnostic spans and lines back to physical document coordinates.
+@ public
+fn parse_sibling_unit(ids.UnitId unit, SiblingUnitRole role, SiblingTokenInput input, parser.ParseOptions options, mut special.SpecialContext ctx, special.SpecialHooks hooks) → ParsedSiblingUnit ⇥ storage.StorageError {
+    mut parser.Parser p ← parser.parser_new(unit, input.tokens, input.interner, options)
+    let list<ids.DeclId> decls ← special.parse_special_unit(mut p, mut ctx, hooks)
+    mut list<ids.StmtId> stmts ← []
+    mut span_mod.Span total_span ← span_mod.span_empty(input.anchor.payload_start)
+
+    for from decls let did {
+        let ast.DeclNode dnode ← p.ast.decl(did)
+        let ast.StmtKind skind ← variant DeclStmt { decl ← did }
+        let ids.StmtId sid ← p.ast.insert_stmt(ast.stmt_node_new(skind, dnode.span, dnode.annotations, dnode.leading_trivia, dnode.trailing_comment), null)
+        stmts.append(sid)
+        total_span ← span_mod.span_merge(total_span, section_anchor_to_doc_span(input.anchor, dnode.span))
+    }
+
+    mut list<diagnostic.Diagnostic> translated ← []
+    mut bool has_error ← p.budget_exhausted
+
+    for from p.diagnostics let diag {
+        let diagnostic.Diagnostic mapped ← section_anchor_translate_diag(input.anchor, diag)
+        translated.append(mapped)
+
+        if diag_is_error(mapped) {
+            has_error ← true
+        }
+    }
+
+    let ast.Program prog ← ast.program_new(unit, null, stmts, [], [], total_span)
+    return ParsedSiblingUnit { unit ← unit, role ← role, anchor ← input.anchor, source ← input.source, program ← prog, ast ← p.ast, interner ← p.interner, special_ctx ← ctx, declarations ← decls, diagnostics ← translated, budget_exhausted ← p.budget_exhausted, ok ← ¬ has_error }
+}
+
+# Parse sibling `program` and `test` units with distinct UnitIds while preserving
+# exact `ProgramMissing` vs `ProgramEmpty` semantics and sibling export metadata.
+@ public
+fn parse_sibling_document(string logical_path, ProgramPresence program_presence, TestSectionPresence test_presence, SiblingTokenInput ∪ none program_input, SiblingTokenInput ∪ none test_input, parser.ParseOptions options, string locale_id, special.SpecialHooks hooks) → ParsedTestDocument ⇥ storage.StorageError {
+    let ids.UnitSequence units ← ids.make_unit_sequence()
+    mut ParsedSiblingUnit ∪ none prog_unit ← null
+    mut ParsedSiblingUnit ∪ none test_unit ← null
+    mut list<diagnostic.Diagnostic> doc_diags ← []
+
+    if program_presence ≡ ProgramPresent and program_input ⊭ none {
+        let ids.UnitId prog_id ← units.allocate()
+        mut special.SpecialContext prog_ctx ← special.special_context_for_locale(locale_id)
+        let ParsedSiblingUnit parsed_prog ← parse_sibling_unit(prog_id, RoleProgram, program_input, options, mut prog_ctx, hooks)
+
+        for from parsed_prog.diagnostics let d {
+            doc_diags.append(d)
+        }
+
+        prog_unit ← parsed_prog
+    }
+
+    if test_presence ≡ TestPresent and test_input ⊭ none {
+        let ids.UnitId test_id ← units.allocate()
+        mut special.SpecialContext test_ctx ← special.special_context_for_locale(locale_id)
+        let ParsedSiblingUnit parsed_test ← parse_sibling_unit(test_id, RoleTest, test_input, options, mut test_ctx, hooks)
+
+        for from parsed_test.diagnostics let d {
+            doc_diags.append(d)
+        }
+
+        test_unit ← parsed_test
+    }
+
+    let string test_src ← when test_input ⊭ none then test_input.source else ""
+    let SiblingUnitMetadata meta ← extract_sibling_metadata(prog_unit, test_unit, test_src)
+    return ParsedTestDocument { logical_path ← logical_path, program_presence ← program_presence, test_presence ← test_presence, frontmatter_text ← null, frontmatter_line ← 0, program_unit ← prog_unit, test_unit ← test_unit, sibling_meta ← meta, document_diagnostics ← doc_diags }
+}
+
+# Convenience entry pairing `split_faber_sections` with caller-supplied token streams.
+@ public
+fn parse_sibling_document_from_slices(SplitDocumentSections split, list<token.Token> program_tokens, symbol.Interner program_interner, list<token.Token> test_tokens, symbol.Interner test_interner, parser.ParseOptions options, string locale_id, special.SpecialHooks hooks) → ParsedTestDocument ⇥ storage.StorageError {
+    let SiblingTokenInput ∪ none prog_in ← when split.program ⊭ none then SiblingTokenInput { anchor ← split.program.anchor, source ← split.program.content, tokens ← program_tokens, interner ← program_interner } else null
+    let SiblingTokenInput ∪ none test_in ← when split.test ⊭ none then SiblingTokenInput { anchor ← split.test.anchor, source ← split.test.content, tokens ← test_tokens, interner ← test_interner } else null
+    let ParsedTestDocument base ← parse_sibling_document(split.logical_path, split.program_presence, split.test_presence, prog_in, test_in, options, locale_id, hooks)
+    mut list<diagnostic.Diagnostic> combined ← []
+
+    for from split.diagnostics let d {
+        combined.append(d)
+    }
+
+    for from base.document_diagnostics let d {
+        combined.append(d)
+    }
+
+    return ParsedTestDocument { logical_path ← base.logical_path, program_presence ← base.program_presence, test_presence ← base.test_presence, frontmatter_text ← split.frontmatter_text, frontmatter_line ← split.frontmatter_line, program_unit ← base.program_unit, test_unit ← base.test_unit, sibling_meta ← base.sibling_meta, document_diagnostics ← combined }
+}
+
++++ faber test
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "./parser"
+import from "./special"
+
+fn mk_ident(symbol.Interner interner, string word, unsigned pos) → token.Token {
+    let unsigned len ← word.length() ↦ unsigned ⊥ 0
+    return token.token_ident(interner.intern(word), pos, pos + len)
+}
+
+fn mk_str(symbol.Interner interner, string text, unsigned pos) → token.Token {
+    let unsigned len ← text.length() ↦ unsigned ⊥ 0
+    return token.token_string(interner.intern(text), pos, pos + len + 2)
+}
+
+fn has_issue(list<diagnostic.Diagnostic> diags, string issue) → bool {
+    for from diags let d {
+        let string ∪ none got ← diagnostic.diagnostic_issue(d)
+
+        if got ⊭ none and got ≡ issue then return true
+    }
+
+    return false
+}
+
+describe "D9 sibling +++ faber and +++ faber test section parsing" {
+    test "distinguishes missing program (test-only) from explicit empty program" {
+        let string test_only ← "+++ toml\nlocale = \"en\"\n\n+++ faber test\ntest \"solo\" {}\n"
+        let SplitDocumentSections s_missing ← split_faber_sections("solo.fab", test_only)
+
+        assert s_missing.program_presence ≡ ProgramMissing
+        assert program_presence_tag(s_missing.program_presence) ≡ "missing"
+        assert s_missing.program ⊨ none
+        assert s_missing.test_presence ≡ TestPresent
+        assert is_test_only_split(s_missing)
+        assert ¬ is_explicit_empty_program(s_missing)
+        assert s_missing.diagnostics.length() ≡ 0
+        assert s_missing.frontmatter_line ≡ 1
+        assert s_missing.test ⊭ none
+        assert s_missing.test.anchor.marker_line ≡ 4
+        assert s_missing.test.anchor.base_line ≡ 5
+
+        let string explicit_empty ← "+++ faber\n\n+++ faber test\ntest \"with_empty\" {}\n"
+        let SplitDocumentSections s_empty ← split_faber_sections("empty.fab", explicit_empty)
+
+        assert s_empty.program_presence ≡ ProgramEmpty
+        assert program_presence_tag(s_empty.program_presence) ≡ "empty"
+        assert s_empty.program ⊭ none
+        assert s_empty.program.anchor.explicit_marker
+        assert s_empty.program.anchor.marker_line ≡ 1
+        assert s_empty.test_presence ≡ TestPresent
+        assert is_explicit_empty_program(s_empty)
+        assert ¬ is_test_only_split(s_empty)
+        assert has_issue(s_empty.diagnostics, "empty_faber_section")
+    }
+
+    test "preserves multi-unit offsets, anchors, shebang, and explicit empty test" {
+        let string full ← "#!/usr/bin/env fsh\n+++ faber\nfn f() {}\n\n+++ faber test\ntest \"ok\" {}\n"
+        let SplitDocumentSections split ← split_faber_sections("full.fab", full)
+
+        assert split.shebang ⊭ none
+        assert split.program_presence ≡ ProgramPresent
+        assert split.test_presence ≡ TestPresent
+        assert split.diagnostics.length() ≡ 0
+        assert split.program ⊭ none and split.test ⊭ none
+        let SectionSlice prog_slice ← split.program
+        let SectionSlice test_slice ← split.test
+        assert prog_slice.anchor.marker_line ≡ 2
+        assert prog_slice.anchor.base_line ≡ 3
+        assert test_slice.anchor.marker_line ≡ 5
+        assert test_slice.anchor.base_line ≡ 6
+        assert test_slice.anchor.payload_start ≻ prog_slice.anchor.payload_end
+
+        let string local_slice ← test_slice.content
+        let unsigned local_line_off ← local_slice.length() ↦ unsigned ⊥ 0
+        assert section_anchor_to_doc_offset(test_slice.anchor, 0) ≡ test_slice.anchor.payload_start
+        assert section_anchor_to_doc_line(test_slice.anchor, 0) ≡ 6
+        assert section_anchor_to_doc_offset(test_slice.anchor, local_line_off) ≡ test_slice.anchor.payload_end
+
+        let string empty_test ← "+++ faber\nfn f() {}\n\n+++ faber test\n   \n"
+        let SplitDocumentSections s_et ← split_faber_sections("empty-test.fab", empty_test)
+        assert s_et.program_presence ≡ ProgramPresent
+        assert s_et.test_presence ≡ TestEmpty
+        assert has_issue(s_et.diagnostics, "empty_faber_test_section")
+    }
+
+    test "parses sibling program and test with distinct UnitIds and export/shadow metadata" {
+        let string src ← "+++ faber\n@ public\nfn api() {}\n@ public\nspace Grid {}\n\n+++ faber test\ntest \"uses_api\" {}\n"
+        let SplitDocumentSections split ← split_faber_sections("mod.fab", src)
+        assert split.program_presence ≡ ProgramPresent and split.test_presence ≡ TestPresent
+
+        let symbol.Interner p_int ← symbol.interner_new(10)
+        let list<token.Token> p_toks ← [
+            token.token_new(variant At, 0, 1),
+            mk_ident(p_int, "public", 2),
+            token.token_newline(8, 9),
+            mk_ident(p_int, "fn", 9),
+            mk_ident(p_int, "api", 12),
+            token.token_new(variant LParen, 15, 16),
+            token.token_new(variant RParen, 16, 17),
+            token.token_new(variant LBrace, 18, 19),
+            token.token_new(variant RBrace, 19, 20),
+            token.token_newline(20, 21),
+            token.token_new(variant At, 21, 22),
+            mk_ident(p_int, "public", 23),
+            token.token_newline(29, 30),
+            mk_ident(p_int, "space", 30),
+            mk_ident(p_int, "Grid", 36),
+            token.token_new(variant LBrace, 41, 42),
+            token.token_new(variant RBrace, 42, 43),
+            token.token_eof(43)
+        ]
+
+        let symbol.Interner t_int ← symbol.interner_new(11)
+        let list<token.Token> t_toks ← [
+            mk_ident(t_int, "test", 0),
+            mk_str(t_int, "uses_api", 5),
+            token.token_new(variant LBrace, 16, 17),
+            token.token_new(variant RBrace, 17, 18),
+            token.token_eof(18)
+        ]
+
+        do {
+            let ParsedTestDocument doc ← parse_sibling_document_from_slices(split, p_toks, p_int, t_toks, t_int, parser.default_parse_options(), "en", special.default_special_hooks())
+            assert doc.program_unit ⊭ none and doc.test_unit ⊭ none
+            let ParsedSiblingUnit pu ← doc.program_unit
+            let ParsedSiblingUnit tu ← doc.test_unit
+            assert ¬ pu.unit.same(tu.unit)
+            assert pu.ok and tu.ok
+            assert doc.sibling_meta.has_space_export
+            assert doc.sibling_meta.public_export_names.length() ≡ 2
+            assert doc.sibling_meta.public_export_names[0] ≡ "Grid"
+            assert doc.sibling_meta.public_export_names[1] ≡ "api"
+            assert doc.sibling_meta.self_import_names.length() ≡ 2
+            assert doc.sibling_meta.self_test_specifier ≡ SELF_TEST_SPECIFIER_PREFIX
+            let string ∪ none synth_line ← build_self_import_line(doc.sibling_meta.self_test_specifier, doc.sibling_meta.self_import_names, "en")
+            assert synth_line ⊭ none
+            assert synth_line ≡ «import from "./__faber_convert_self" let { Grid, api }»
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "translates diagnostic spans and line numbers back to physical document coordinates" {
+        let string src ← "+++ faber\nfn ok() {}\n\n+++ faber test\nbad_decl\n"
+        let SplitDocumentSections split ← split_faber_sections("diag.fab", src)
+        assert split.test ⊭ none
+        let SectionSlice outer_ts ← split.test
+        assert outer_ts.anchor.base_line ≡ 5
+        assert outer_ts.anchor.payload_start ≡ 37
+
+        let symbol.Interner p_int ← symbol.interner_new(20)
+        let list<token.Token> p_toks ← [
+            mk_ident(p_int, "fn", 0),
+            mk_ident(p_int, "ok", 3),
+            token.token_new(variant LParen, 5, 6),
+            token.token_new(variant RParen, 6, 7),
+            token.token_new(variant LBrace, 8, 9),
+            token.token_new(variant RBrace, 9, 10),
+            token.token_eof(10)
+        ]
+
+        let symbol.Interner t_int ← symbol.interner_new(21)
+        let list<token.Token> t_toks ← [
+            mk_ident(t_int, "bad_decl", 0),
+            token.token_eof(8)
+        ]
+
+        do {
+            let ParsedTestDocument doc ← parse_sibling_document_from_slices(split, p_toks, p_int, t_toks, t_int, parser.default_parse_options(), "en", special.default_special_hooks())
+            assert doc.test_unit ⊭ none
+            let ParsedSiblingUnit tu ← doc.test_unit
+            assert ¬ tu.ok
+            assert tu.diagnostics.length() ≻ 0
+            let diagnostic.Diagnostic d ← tu.diagnostics[0]
+            assert d.span ⊭ none
+            let unsigned got_start ← d.span.start
+            let unsigned exp_start ← outer_ts.anchor.payload_start
+            let unsigned ∪ none got_line ← d.line
+            assert got_start ≡ exp_start
+            assert got_line ⊭ none
+            assert got_line ≡ 5
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "synthesizes collision-free self-import specifier and strips synthesized line" {
+        let string colliding ← "import from \"./__faber_convert_self\" let { x }\n"
+        assert fresh_self_test_specifier("plain test") ≡ "./__faber_convert_self"
+        assert fresh_self_test_specifier(colliding) ≡ "./__faber_convert_self_1"
+
+        let string emitted ← "test \"a\" {}\nimport from \"./__faber_convert_self\" let { f }\n"
+        let signed prefix_len ← "test \"a\" {}\n".length()
+        let signed line_end_s ← emitted.length() - 1
+        assert strip_self_import_span(emitted, span_mod.span_new(prefix_len ↦ unsigned ⊥ 0, line_end_s ↦ unsigned ⊥ 0)) ≡ "test \"a\" {}\n"
+    }
+}
