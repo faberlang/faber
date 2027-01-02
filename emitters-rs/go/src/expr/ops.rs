@@ -3608,21 +3608,21 @@ fn try_generate_collection_binary(
         // an interval carrier answers membership through its `Continet` method
         // (which honors the declared inclusivity); no other right operand has
         // an `within` meaning, so it fails closed instead of emitting `&&`.
-        let rhs_is_interval = rhs.ty.is_some_and(|ty| {
-            matches!(
-                normalize_receiver_type(codegen.types.get(ty), codegen.types),
-                Type::Range(..)
-            )
+        let range_bound = rhs.ty.and_then(|ty| {
+            match normalize_receiver_type(codegen.types.get(ty), codegen.types) {
+                Type::Range(bound, _) => Some(*bound),
+                _ => None,
+            }
         });
-        if !rhs_is_interval {
+        let Some(bound) = range_bound else {
             return Err(CodegenError {
                 message: "`within` operator requires an interval operand".to_owned(),
                 args: Vec::new(),
             });
-        }
+        };
         generate_expr(codegen, rhs, writer)?;
         writer.write(".Continet(");
-        generate_expr(codegen, lhs, writer)?;
+        super::generate_short_decl_initializer(codegen, lhs, bound, writer)?;
         writer.write(")");
         return Ok(true);
     }
@@ -4209,9 +4209,12 @@ fn generate_membership_expr(
         Type::Array(elem_ty)
         | Type::BoundedArray {
             element: elem_ty, ..
+        }
+        | Type::RangedArray {
+            element: elem_ty, ..
         } => {
             writer.write("func() bool { needle := ");
-            generate_expr_for_go_type(codegen, lhs, *elem_ty, writer)?;
+            super::generate_short_decl_initializer(codegen, lhs, *elem_ty, writer)?;
             writer.write("; for _, item := range ");
             generate_expr(codegen, rhs, writer)?;
             // An `inf` element is a `*big.Int`: compare by value, not pointer.
@@ -4263,6 +4266,159 @@ fn generate_membership_expr(
     }
 }
 
+fn is_direct_addressable_place(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
+    if codegen.hoisted_snapshot(expr).is_some() {
+        return false;
+    }
+    match &expr.kind {
+        HirExpressionKind::Path(def_id) => {
+            codegen.target_import(*def_id).is_none()
+                && !codegen.is_variant_def(*def_id)
+                && !codegen.is_error_text_binding(*def_id)
+                && codegen.error_nominal_binding_ty(*def_id).is_none()
+                && super::narrowed_union_path_type(codegen, expr).is_none()
+        }
+        HirExpressionKind::Field(object, field) => {
+            if let HirExpressionKind::Path(def_id) = object.kind {
+                if codegen.static_field_var(def_id, *field).is_some()
+                    || codegen.is_struct_def(def_id)
+                {
+                    return true;
+                }
+                if codegen.imported_constant(def_id, *field).is_some()
+                    || codegen.imported_static_field(def_id, *field).is_some()
+                    || codegen.is_time_sleep(def_id, *field)
+                    || codegen.console_write(def_id, *field).is_some()
+                    || codegen.is_error_binding(def_id)
+                {
+                    return false;
+                }
+            }
+            let field_name = codegen.resolve_symbol(*field);
+            if matches!(field_name, "length" | "longitudo")
+                && matches!(
+                    object
+                        .ty
+                        .map(|ty| normalize_receiver_type(codegen.types.get(ty), codegen.types)),
+                    Some(
+                        Type::Array(_)
+                            | Type::BoundedArray { .. }
+                            | Type::RangedArray { .. }
+                            | Type::Primitive(Primitive::String)
+                    )
+                )
+            {
+                return false;
+            }
+            !codegen.is_target_rooted(object)
+                && object.ty.is_some_and(|ty| {
+                    let norm = normalize_receiver_type(codegen.types.get(ty), codegen.types);
+                    matches!(norm, Type::Record(_))
+                        || super::is_genus_value_type(norm, codegen.types)
+                })
+                && is_direct_addressable_place(codegen, object)
+        }
+        _ => false,
+    }
+}
+
+/// Bind the LHS receiver of a reverse membership test once before evaluating
+/// the RHS probe. Addressable places bind by pointer (`*T`) so RHS mutations
+/// (such as `xs ∋ bump(mut xs)`) remain visible after RHS completes, while
+/// computed receivers evaluate once in left-to-right order.
+/// Returns whether the bound variable holds a pointer (`*T`) to dereference.
+fn emit_reverse_receiver_binding(
+    codegen: &GoCodegen<'_>,
+    lhs: &HirExpression,
+    var_name: &str,
+    writer: &mut CodeWriter,
+) -> Result<bool, CodegenError> {
+    if codegen.hoisted_snapshot(lhs).is_some() {
+        writer.write(&format!("{var_name} := "));
+        generate_expr(codegen, lhs, writer)?;
+        return Ok(false);
+    }
+    match &lhs.kind {
+        HirExpressionKind::Path(def_id)
+            if !codegen.is_struct_def(*def_id) && is_direct_addressable_place(codegen, lhs) =>
+        {
+            if codegen.is_mut_pointer_param(*def_id)
+                || codegen.is_shared_list(*def_id)
+                || codegen.is_deref_path(*def_id)
+                || super::path_binding_stores_option(codegen, *def_id)
+            {
+                writer.write(&format!("{var_name} := {}", codegen.resolve_def(*def_id)));
+            } else {
+                writer.write(&format!("{var_name} := &{}", codegen.resolve_def(*def_id)));
+            }
+            Ok(true)
+        }
+        HirExpressionKind::Field(object, field) => {
+            if is_direct_addressable_place(codegen, lhs) {
+                writer.write(&format!("{var_name} := &"));
+                generate_expr(codegen, lhs, writer)?;
+                return Ok(true);
+            }
+            if object
+                .ty
+                .is_some_and(|ty| crate::types::is_genus_pointer(codegen, ty))
+                && !codegen.is_target_rooted(object)
+            {
+                let recv = codegen.temp_name('r', codegen.next_site_key());
+                writer.write(&format!("{recv} := "));
+                generate_expr(codegen, object, writer)?;
+                let field_name = crate::decl::capitalize(codegen.resolve_symbol(*field));
+                writer.write(&format!("; {var_name} := &{recv}.{field_name}"));
+                return Ok(true);
+            }
+            writer.write(&format!("{var_name} := "));
+            generate_expr(codegen, lhs, writer)?;
+            Ok(false)
+        }
+        HirExpressionKind::Index(object, index)
+            if !matches!(index.kind, HirExpressionKind::Range { .. })
+                && !super::inf::is_inf_expr(codegen, index)
+                && object.ty.is_some_and(|ty| {
+                    matches!(
+                        normalize_receiver_type(codegen.types.get(ty), codegen.types),
+                        Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
+                    )
+                }) =>
+        {
+            let base = codegen.temp_name('b', codegen.next_site_key());
+            let idx = codegen.temp_name('i', codegen.next_site_key());
+            let base_deref = emit_reverse_receiver_binding(codegen, object, &base, writer)?;
+            let base_expr = if base_deref {
+                format!("(*{base})")
+            } else {
+                base.clone()
+            };
+            writer.write(&format!("; {idx} := "));
+            super::access::write_window_int(codegen, index, writer)?;
+            let trap = crate::trap_form::fail(codegen, "array index out of bounds");
+            writer.write(&format!(
+                "; if {idx} < 0 || {idx} >= len({base_expr}) {{ {trap} }}; {var_name} := &{base_expr}[{idx}]"
+            ));
+            Ok(true)
+        }
+        HirExpressionKind::Call(callee, type_args, args, None)
+            if matches!(
+                &callee.kind,
+                HirExpressionKind::Path(def_id) if codegen.is_shared_list_return_fn(*def_id)
+            ) =>
+        {
+            writer.write(&format!("{var_name} := "));
+            super::call::generate_call_expr(codegen, callee, type_args, args, lhs.id, writer)?;
+            Ok(true)
+        }
+        _ => {
+            writer.write(&format!("{var_name} := "));
+            generate_expr(codegen, lhs, writer)?;
+            Ok(false)
+        }
+    }
+}
+
 fn generate_reverse_membership_expr(
     codegen: &GoCodegen<'_>,
     lhs: &HirExpression,
@@ -4284,11 +4440,11 @@ fn generate_reverse_membership_expr(
             message: "reverse membership over ledger is not yet supported on Go".to_owned(),
             args: Vec::new(),
         }),
-        Type::Range(..) => {
+        Type::Range(bound, _) => {
             writer.write("func() bool { carrier := ");
             generate_expr(codegen, lhs, writer)?;
             writer.write("; needle := ");
-            generate_expr(codegen, rhs, writer)?;
+            super::generate_short_decl_initializer(codegen, rhs, *bound, writer)?;
             writer.write("; return carrier.Continet(needle) }()");
             Ok(true)
         }
@@ -4305,18 +4461,22 @@ fn generate_reverse_membership_expr(
         Type::Array(elem_ty)
         | Type::BoundedArray {
             element: elem_ty, ..
+        }
+        | Type::RangedArray {
+            element: elem_ty, ..
         } => {
-            writer.write("func() bool { haystack := ");
-            generate_expr(codegen, lhs, writer)?;
+            writer.write("func() bool { ");
+            let deref = emit_reverse_receiver_binding(codegen, lhs, "haystack", writer)?;
             writer.write("; needle := ");
-            generate_expr_for_go_type(codegen, rhs, *elem_ty, writer)?;
+            super::generate_short_decl_initializer(codegen, rhs, *elem_ty, writer)?;
             let equal = if super::is_inf_key(codegen, *elem_ty) {
                 format!("{}(item, needle) == 0", codegen.rt_helper(&INF_CMP)?)
             } else {
                 "item == needle".to_owned()
             };
+            let haystack_expr = if deref { "(*haystack)" } else { "haystack" };
             writer.write(&format!(
-                "; for _, item := range haystack {{ if {equal} {{ return true }} }}; return false }}()"
+                "; for _, item := range {haystack_expr} {{ if {equal} {{ return true }} }}; return false }}()"
             ));
             Ok(true)
         }

@@ -2695,7 +2695,7 @@ pub(crate) fn generate_set_key_expr(
         write_record_key_clear(&record_go, &record.finish(), writer);
         return Ok(());
     }
-    generate_expr_for_go_type(codegen, key, key_ty, writer)
+    generate_short_decl_initializer(codegen, key, key_ty, writer)
 }
 
 /// Whether `expr` is an integer literal (optionally negated), which Go would
@@ -2711,10 +2711,109 @@ fn is_int_literal_initializer(expr: &HirExpression) -> bool {
     }
 }
 
+/// Whether `expr` carries a Go integer type that differs from `int64` while
+/// fitting in `int64`, so a `signed` short declaration needs `int64(...)`.
+fn expr_needs_signed_64_cast(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
+    if is_int_literal_initializer(expr) {
+        return true;
+    }
+    if explicit_sized_numeric_target_matches_kind(expr, codegen, |ty| {
+        matches!(
+            ty,
+            Type::Primitive(Primitive::Signed)
+                | Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64)
+        )
+    }) {
+        return false;
+    }
+    match expr
+        .ty
+        .map(|ty| normalize_receiver_type(codegen.types.get(ty), codegen.types))
+    {
+        Some(Type::Primitive(Primitive::Int)) => match &expr.kind {
+            HirExpressionKind::Path(def_id) => {
+                codegen.binding_type(*def_id).is_none_or(|storage| {
+                    !matches!(
+                        normalize_receiver_type(codegen.types.get(storage), codegen.types),
+                        Type::Primitive(Primitive::Signed)
+                            | Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64)
+                    )
+                })
+            }
+            _ => true,
+        },
+        Some(Type::SizedNumeric(Primitive::Int, width)) => {
+            *width != radix_types::NumericWidth::I64 && width_fits_go_int(*width)
+        }
+        Some(Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. }) => {
+            *width != radix_types::NumericWidth::I64 && width_fits_go_int(*width)
+        }
+        Some(Type::ModularWord(width) | Type::SaturatingWord(width)) => {
+            *width != radix_types::NumericWidth::I64 && width_fits_go_int(*width)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `expr` carries a Go integer type that differs from `uint64` while
+/// fitting in `uint64`, so an `unsigned` short declaration needs `uint64(...)`.
+fn expr_needs_unsigned_64_cast(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
+    if is_int_literal_initializer(expr) {
+        return true;
+    }
+    if explicit_sized_numeric_target_matches_kind(expr, codegen, |ty| {
+        matches!(
+            ty,
+            Type::Primitive(Primitive::Unsigned)
+                | Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::U64)
+        )
+    }) {
+        return false;
+    }
+    match expr
+        .ty
+        .map(|ty| normalize_receiver_type(codegen.types.get(ty), codegen.types))
+    {
+        Some(Type::Primitive(Primitive::Int | Primitive::Signed)) => true,
+        Some(
+            Type::SizedNumeric(Primitive::Int, width)
+            | Type::RangedInt { width, .. }
+            | Type::WitnessRangedInt { width, .. }
+            | Type::ModularWord(width)
+            | Type::SaturatingWord(width),
+        ) => {
+            *width != radix_types::NumericWidth::U64
+                && !width.is_wide_int()
+                && *width != radix_types::NumericWidth::Inf
+                && width.integer_range().is_some()
+        }
+        _ => false,
+    }
+}
+
+fn explicit_sized_numeric_target_matches_kind(
+    expr: &HirExpression,
+    codegen: &GoCodegen<'_>,
+    pred: impl FnOnce(&Type) -> bool,
+) -> bool {
+    let target = match &expr.kind {
+        HirExpressionKind::Conversion {
+            target: HirConversionTarget::Type(target),
+            ..
+        }
+        | HirExpressionKind::Ascribe { target, .. } => *target,
+        _ => return false,
+    };
+    pred(normalize_receiver_type(
+        codegen.types.get(target),
+        codegen.types,
+    ))
+}
+
 /// A short declaration has no separate Go type annotation. Spell the
-/// destination carrier for bare decimals, signed integer literals, and sized
-/// exact roots here, without introducing a conversion when the same store is
-/// used as an operand or assignment.
+/// destination carrier for bare decimals, signed/unsigned integer values, and
+/// sized exact roots here, without introducing a conversion when the same
+/// store is used as an operand or assignment.
 pub(super) fn generate_short_decl_initializer(
     codegen: &GoCodegen<'_>,
     expr: &HirExpression,
@@ -2730,16 +2829,6 @@ pub(super) fn generate_short_decl_initializer(
         writer.write(")");
         return Ok(());
     }
-    if matches!(
-        normalize_receiver_type(codegen.types.get(ty), codegen.types),
-        Type::Primitive(Primitive::Signed)
-    ) && is_int_literal_initializer(expr)
-    {
-        writer.write("int64(");
-        generate_expr_for_go_type(codegen, expr, ty, writer)?;
-        writer.write(")");
-        return Ok(());
-    }
     if let Some(shape) = exact::shape_of_type_id(codegen, ty)
         && !shape.bare
         && shape.policy == exact::Policy::Trapping
@@ -2747,6 +2836,26 @@ pub(super) fn generate_short_decl_initializer(
     {
         writer.write(shape.go_type());
         writer.write("(");
+        generate_expr_for_go_type(codegen, expr, ty, writer)?;
+        writer.write(")");
+        return Ok(());
+    }
+    if matches!(
+        normalize_receiver_type(codegen.types.get(ty), codegen.types),
+        Type::Primitive(Primitive::Signed)
+    ) && expr_needs_signed_64_cast(codegen, expr)
+    {
+        writer.write("int64(");
+        generate_expr_for_go_type(codegen, expr, ty, writer)?;
+        writer.write(")");
+        return Ok(());
+    }
+    if matches!(
+        normalize_receiver_type(codegen.types.get(ty), codegen.types),
+        Type::Primitive(Primitive::Unsigned)
+    ) && expr_needs_unsigned_64_cast(codegen, expr)
+    {
+        writer.write("uint64(");
         generate_expr_for_go_type(codegen, expr, ty, writer)?;
         writer.write(")");
         return Ok(());
@@ -3206,7 +3315,10 @@ fn synthetic_empty_tuple_expr() -> HirExpression {
     }
 }
 
-fn path_binding_stores_option(codegen: &GoCodegen<'_>, def_id: radix_hir::DefId) -> bool {
+pub(super) fn path_binding_stores_option(
+    codegen: &GoCodegen<'_>,
+    def_id: radix_hir::DefId,
+) -> bool {
     codegen.binding_stores_option(def_id)
         || codegen.binding_type(def_id).is_some_and(|ty| {
             matches!(

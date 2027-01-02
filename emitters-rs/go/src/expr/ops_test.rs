@@ -1132,3 +1132,336 @@ fn counted_ranges_follow_hir_direction_and_preserve_endpoints() {
     );
     assert_eq!(run.stdout, b"0\n3\n6\n7\n4\n1\n8\n5\n2\n5\n2147483647\n");
 }
+
+#[test]
+fn reverse_membership_range_coerces_literal_probe_to_bound_carrier() {
+    let mut interner = Interner::new();
+    let lo_sym = interner.intern("lo");
+    let hi_sym = interner.intern("hi");
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let i64_ty = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I64);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let int_range_ty = types.intervallum(int_ty);
+    let i64_range_ty = types.intervallum(i64_ty);
+    let local = |id, def_id, name, ty| HirStatement {
+        id: HirId(id),
+        kind: HirStatementKind::Local(HirLocal {
+            def_id,
+            name,
+            ty: Some(ty),
+            init: None,
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: span(),
+    };
+    let hir = Box::leak(Box::new(HirModule {
+        items: Vec::new(),
+        entry: Some(HirBlock::simple(
+            vec![
+                local(1, DefId(500), lo_sym, i64_ty),
+                local(2, DefId(501), hi_sym, i64_ty),
+            ],
+            None,
+            span(),
+        )),
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    }));
+    let codegen = GoCodegen::new(hir, &types, &interner);
+
+    let lo = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::Path(DefId(500)),
+        ty: Some(i64_ty),
+        span: span(),
+    };
+    let hi = HirExpression {
+        id: HirId(11),
+        kind: HirExpressionKind::Path(DefId(501)),
+        ty: Some(i64_ty),
+        span: span(),
+    };
+    let int_range = HirExpression {
+        id: HirId(12),
+        kind: HirExpressionKind::Range {
+            start: Box::new(lo.clone()),
+            end: Box::new(hi.clone()),
+            step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
+            implied_start: false,
+            descending: false,
+            kind: radix_hir::HirRangeKind::Exclusive,
+        },
+        ty: Some(int_range_ty),
+        span: span(),
+    };
+    let i64_range = HirExpression {
+        id: HirId(13),
+        kind: HirExpressionKind::Range {
+            start: Box::new(lo),
+            end: Box::new(hi),
+            step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
+            implied_start: false,
+            descending: false,
+            kind: radix_hir::HirRangeKind::Exclusive,
+        },
+        ty: Some(i64_range_ty),
+        span: span(),
+    };
+    let two = HirExpression {
+        id: HirId(14),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
+        ty: Some(int_ty),
+        span: span(),
+    };
+
+    let mut w_int = CodeWriter::new();
+    let expr_int = HirExpression {
+        id: HirId(15),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::Contains,
+            Box::new(int_range.clone()),
+            Box::new(two.clone()),
+        ),
+        ty: Some(bool_ty),
+        span: span(),
+    };
+    generate_binary_expr(
+        &codegen,
+        &expr_int,
+        HirBinOp::Contains,
+        &int_range,
+        &two,
+        &mut w_int,
+    )
+    .expect("emit int range reverse containment");
+    let emitted_int = w_int.finish();
+    assert!(
+        emitted_int.contains("IntervallumValue(int("),
+        "{emitted_int}"
+    );
+    assert!(emitted_int.contains("; needle := 2;"), "{emitted_int}");
+
+    let mut w_i64 = CodeWriter::new();
+    let expr_i64 = HirExpression {
+        id: HirId(16),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::Contains,
+            Box::new(i64_range.clone()),
+            Box::new(two.clone()),
+        ),
+        ty: Some(bool_ty),
+        span: span(),
+    };
+    generate_binary_expr(
+        &codegen,
+        &expr_i64,
+        HirBinOp::Contains,
+        &i64_range,
+        &two,
+        &mut w_i64,
+    )
+    .expect("emit i64 range reverse containment");
+    let emitted_i64 = w_i64.finish();
+    assert!(
+        emitted_i64.contains("; needle := int64(2);"),
+        "{emitted_i64}"
+    );
+}
+
+#[test]
+fn reverse_membership_list_preserves_place_pointer_and_computed_eval_order() {
+    let mut interner = Interner::new();
+    let xs_sym = interner.intern("xs");
+    let bump_sym = interner.intern("bump");
+    let get_sym = interner.intern("get_list");
+    let mut types = TypeTable::new();
+    let signed_ty = types.primitive(Primitive::Signed);
+    let list_ty = types.array(signed_ty);
+    let mut_list_ty = types.intern(radix_types::Type::Ref(
+        radix_types::SemanticMutability::Mutable,
+        list_ty,
+    ));
+    let bool_ty = types.primitive(Primitive::Bool);
+    let bump_fn_ty = types.function(radix_types::FuncSig {
+        type_params: Vec::new(),
+        params: vec![radix_types::ParamType {
+            ty: mut_list_ty,
+            mode: radix_types::SemanticParamMode::MutRef,
+            optional: false,
+            sponte: false,
+        }],
+        ret: signed_ty,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    });
+    let get_fn_ty = types.function(radix_types::FuncSig {
+        type_params: Vec::new(),
+        params: Vec::new(),
+        ret: list_ty,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    });
+    let local = |id, def_id, name, ty, mutable| HirStatement {
+        id: HirId(id),
+        kind: HirStatementKind::Local(HirLocal {
+            def_id,
+            name,
+            ty: Some(ty),
+            init: None,
+            mutable,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: span(),
+    };
+    let hir = Box::leak(Box::new(HirModule {
+        items: Vec::new(),
+        entry: Some(HirBlock::simple(
+            vec![
+                local(1, DefId(600), xs_sym, list_ty, true),
+                local(2, DefId(601), bump_sym, bump_fn_ty, false),
+                local(3, DefId(603), get_sym, get_fn_ty, false),
+            ],
+            None,
+            span(),
+        )),
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    }));
+    let codegen = GoCodegen::new(hir, &types, &interner);
+
+    let xs_path = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::Path(DefId(600)),
+        ty: Some(list_ty),
+        span: span(),
+    };
+    let bump_call = HirExpression {
+        id: HirId(21),
+        kind: HirExpressionKind::Call(
+            Box::new(HirExpression {
+                id: HirId(22),
+                kind: HirExpressionKind::Path(DefId(601)),
+                ty: Some(bump_fn_ty),
+                span: span(),
+            }),
+            Vec::new(),
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: Some(radix_hir::HirArgMarker::Mut),
+                expr: xs_path.clone(),
+                span: span(),
+            }],
+            None,
+        ),
+        ty: Some(signed_ty),
+        span: span(),
+    };
+    let aliased_expr = HirExpression {
+        id: HirId(23),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::Contains,
+            Box::new(xs_path.clone()),
+            Box::new(bump_call.clone()),
+        ),
+        ty: Some(bool_ty),
+        span: span(),
+    };
+    let mut w_alias = CodeWriter::new();
+    generate_binary_expr(
+        &codegen,
+        &aliased_expr,
+        HirBinOp::Contains,
+        &xs_path,
+        &bump_call,
+        &mut w_alias,
+    )
+    .expect("emit aliased reverse membership");
+    let emitted_alias = w_alias.finish();
+    assert!(emitted_alias.contains("haystack := &"), "{emitted_alias}");
+    assert!(
+        emitted_alias.contains("for _, item := range (*haystack)"),
+        "{emitted_alias}"
+    );
+    let hs_pos = emitted_alias.find("haystack := &").unwrap();
+    let needle_pos = emitted_alias.find("; needle := ").unwrap();
+    assert!(hs_pos < needle_pos, "{emitted_alias}");
+
+    let get_call = HirExpression {
+        id: HirId(24),
+        kind: HirExpressionKind::Call(
+            Box::new(HirExpression {
+                id: HirId(25),
+                kind: HirExpressionKind::Path(DefId(603)),
+                ty: Some(get_fn_ty),
+                span: span(),
+            }),
+            Vec::new(),
+            Vec::new(),
+            None,
+        ),
+        ty: Some(list_ty),
+        span: span(),
+    };
+    let two = HirExpression {
+        id: HirId(26),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
+        ty: Some(signed_ty),
+        span: span(),
+    };
+    let computed_expr = HirExpression {
+        id: HirId(27),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::Contains,
+            Box::new(get_call.clone()),
+            Box::new(two.clone()),
+        ),
+        ty: Some(bool_ty),
+        span: span(),
+    };
+    let mut w_computed = CodeWriter::new();
+    generate_binary_expr(
+        &codegen,
+        &computed_expr,
+        HirBinOp::Contains,
+        &get_call,
+        &two,
+        &mut w_computed,
+    )
+    .expect("emit computed reverse membership");
+    let emitted_computed = w_computed.finish();
+    assert!(
+        !emitted_computed.contains("haystack := &"),
+        "{emitted_computed}"
+    );
+    assert!(
+        emitted_computed.contains("for _, item := range haystack"),
+        "{emitted_computed}"
+    );
+    assert!(
+        emitted_computed.contains("; needle := int64(2);"),
+        "{emitted_computed}"
+    );
+}

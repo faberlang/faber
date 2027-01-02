@@ -1143,7 +1143,7 @@ fn write_text_window_call(
     Ok(())
 }
 
-fn write_window_int(
+pub(super) fn write_window_int(
     codegen: &GoCodegen<'_>,
     expr: &HirExpression,
     writer: &mut CodeWriter,
