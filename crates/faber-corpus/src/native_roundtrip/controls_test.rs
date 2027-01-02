@@ -632,3 +632,26 @@ fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn find_mutable_decimal_digit_skips_backtick_and_byte_literals() -> Result<(), String> {
+    let body = "let s ← `template 999`\nlet b ← |1234|\nlet n ← 42\n";
+    let offset = super::find_mutable_decimal_digit(body)
+        .ok_or_else(|| "expected mutable decimal digit".to_owned())?;
+    assert_eq!(body.as_bytes()[offset], b'2');
+    assert_eq!(&body[offset - 1..=offset], "42");
+    Ok(())
+}
+
+#[test]
+fn find_faber_program_span_ignores_section_marker_inside_multiline_literal() -> Result<(), String> {
+    let doc = "+++ toml\nlocale = \"en\"\n\n+++ faber\nlet s ← «\n+++ fake\n»\nlet n ← 7\n+++ faber test\n";
+    let (start, end) = super::find_faber_program_span(doc)?;
+    let span = &doc[start..end];
+    assert!(span.contains("let n ← 7"), "span was truncated: {span:?}");
+    assert!(
+        !span.contains("+++ faber test"),
+        "span spilled into test: {span:?}"
+    );
+    Ok(())
+}

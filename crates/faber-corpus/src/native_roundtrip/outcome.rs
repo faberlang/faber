@@ -171,8 +171,9 @@ pub struct DiagnosticKey {
 ///
 /// Source byte offsets, spans, and line numbers (`binding_start`, `binding_end`,
 /// `definition_start`, `definition_end`, `capture_span`, `capture_spans`, `previous_span`,
-/// `first_line`) shift with formatting and layout. On `E1792` (`FaberDirectiveInvalid`), `reason`
-/// carries a rendered English prose sentence rather than a stable diagnostic slug.
+/// `first_line`) shift with formatting and layout. On `E1792` (`FaberDirectiveInvalid`) and
+/// `E0457` (`InvalidBase64`), `reason` carries rendered English prose rather than a stable
+/// diagnostic slug; on `E0088` (`LoadFailed`), `detail` carries Rust library `Display` prose.
 #[must_use]
 pub fn is_volatile_diagnostic_arg(code_or_id: Option<&str>, arg_name: &str) -> bool {
     if matches!(
@@ -188,7 +189,17 @@ pub fn is_volatile_diagnostic_arg(code_or_id: Option<&str>, arg_name: &str) -> b
     ) {
         return true;
     }
-    arg_name == "reason" && code_or_id == Some(DiagnosticId::FaberDirectiveInvalid.code())
+    if arg_name == "reason"
+        && matches!(
+            code_or_id,
+            Some(code)
+                if code == DiagnosticId::FaberDirectiveInvalid.code()
+                    || code == DiagnosticId::InvalidBase64.code()
+        )
+    {
+        return true;
+    }
+    arg_name == "detail" && code_or_id == Some(DiagnosticId::LoadFailed.code())
 }
 
 fn is_volatile_for_diagnostic(diagnostic: &RecordedDiagnostic, arg_name: &str) -> bool {
@@ -604,12 +615,12 @@ const CODEGEN_SEMANTIC_DIAGNOSTIC_IDS: &[DiagnosticId] = &[DiagnosticId::Codegen
 #[rustfmt::skip]
 const LEX_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
     DiagnosticId::BidiControlCharacter, DiagnosticId::CStyleBlockComment, DiagnosticId::CStyleLineComment,
-    DiagnosticId::EmptyRegexLiteral, DiagnosticId::ExtremaGlyphRetired, DiagnosticId::FloatOverflow,
+    DiagnosticId::EmptyRegexLiteral, DiagnosticId::FloatOverflow,
     DiagnosticId::FloatUnderflow, DiagnosticId::GuillemetIndentMismatch, DiagnosticId::HomoglyphDidYouMean,
     DiagnosticId::InlineHashAfterCode, DiagnosticId::InvalidBinaryNumber, DiagnosticId::InvalidFloatingPointNumber,
     DiagnosticId::InvalidHexadecimalNumber, DiagnosticId::InvalidInteger, DiagnosticId::InvalidOctalNumber,
     DiagnosticId::InvalidSuperscriptExponent, DiagnosticId::NewlineInAsciiLiteral, DiagnosticId::NewlineInStringLiteral,
-    DiagnosticId::OrderingGlyphRetired, DiagnosticId::SuperscriptExponentOverflow, DiagnosticId::TransposeGlyphRetired,
+    DiagnosticId::SuperscriptExponentOverflow,
     DiagnosticId::UnexpectedCharacter, DiagnosticId::UnknownEscape, DiagnosticId::UnterminatedAsciiLiteral,
     DiagnosticId::UnterminatedBacktickTemplateLiteral, DiagnosticId::UnterminatedBytesLiteral, DiagnosticId::UnterminatedCStyleBlockComment,
     DiagnosticId::UnterminatedGuillemetBlockStringLiteral, DiagnosticId::UnterminatedRegexLiteral, DiagnosticId::UnterminatedStringLiteral,
@@ -625,6 +636,7 @@ const PARSE_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
     DiagnosticId::CopyIntoChain, DiagnosticId::CursorAnnotationRetired, DiagnosticId::DefaultRequiresFailable,
     DiagnosticId::DoModifierRedundant, DiagnosticId::DotGlyphRetired, DiagnosticId::DuplicateKernelTier,
     DiagnosticId::ElseIfElseIf, DiagnosticId::ExpectedExpression, DiagnosticId::ExpectedKeyword,
+    DiagnosticId::ExtremaGlyphRetired,
     DiagnosticId::ForLoopBareCommaSource, DiagnosticId::ForLoopBinderConversionRequiresName, DiagnosticId::ForLoopBinderIntroducerRequired,
     DiagnosticId::ForLoopBinderTypeBeforeName, DiagnosticId::ForLoopDuplicateFilter, DiagnosticId::ForLoopDuplicateUntil,
     DiagnosticId::ForLoopDuplicateWhile, DiagnosticId::ForLoopFromCommaClause, DiagnosticId::ForLoopMixedTerminationGuards,
@@ -634,7 +646,7 @@ const PARSE_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
     DiagnosticId::JsonQuotedKey, DiagnosticId::JsonUnknownIdentifierValue, DiagnosticId::KernelFragmentModeRetired,
     DiagnosticId::KernelTierNotKernel, DiagnosticId::LockstepAndRetired, DiagnosticId::ModifierLiberRetired,
     DiagnosticId::NameHoleWritableRefused, DiagnosticId::NeqGlyphRetired, DiagnosticId::NullableTypeSuffixRetired,
-    DiagnosticId::NumericWrapperRetired, DiagnosticId::ParamBitsArity, DiagnosticId::ParseReductionUnknownOperator,
+    DiagnosticId::NumericWrapperRetired, DiagnosticId::OrderingGlyphRetired, DiagnosticId::ParamBitsArity, DiagnosticId::ParseReductionUnknownOperator,
     DiagnosticId::ParseResultMissingProgram, DiagnosticId::ParseSortUnknownDirection, DiagnosticId::ProbandumBodyEnd,
     DiagnosticId::ProbandumBodyStart, DiagnosticId::RangeBoundRequired, DiagnosticId::RangeStartRequired,
     DiagnosticId::RecoveryUsesExitArrow, DiagnosticId::ReduceUntilRefused, DiagnosticId::ReduceWhileRefused,
@@ -644,6 +656,7 @@ const PARSE_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
     DiagnosticId::RejectThrow, DiagnosticId::RequireThrow, DiagnosticId::RuntimeConstRetired,
     DiagnosticId::SinkIntoGlyphRetired, DiagnosticId::StaticMemberRetired, DiagnosticId::TestCaseOrSetup,
     DiagnosticId::TestModifierInteger, DiagnosticId::ThreadModeMissing, DiagnosticId::ThreadModeUnknown,
+    DiagnosticId::TransposeGlyphRetired,
     DiagnosticId::UnderscoreNameRefused, DiagnosticId::UnderscoreNameSlotRetired, DiagnosticId::UnionRequiresVariant,
     DiagnosticId::UnknownKernelTier, DiagnosticId::WordsPagesAngleSyntaxRetired, DiagnosticId::WrongLocaleImportField,
     DiagnosticId::WrongLocaleKeyword, DiagnosticId::WrongLocaleType,

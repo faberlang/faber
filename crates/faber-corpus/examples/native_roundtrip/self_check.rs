@@ -951,8 +951,101 @@ fn run_single_control(
             })
         }
         (ControlKind::SourceEcho, ControlPayload::Document { text, .. }) => {
+            let req =
+                build_single_case_request(&emitted.inventory, &metadata.manifest_sha256, lib_sha)?;
+
+            // B1 must reject a framed `+++ ` full-document echo inside `raw_program`.
+            let mut framed_resp = base_response(
+                &req.cases[0],
+                provider,
+                CandidateOutcome::Emitted,
+                CandidateStage::Complete,
+            );
+            framed_resp.program_flags = emitted.row.program_flags;
+            framed_resp.test_flags = emitted.row.test_flags;
+            framed_resp.raw_program = Some(RawSectionBody::from_utf8(text.clone()));
+            framed_resp.raw_test = emitted_raw_test
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .map(|body| RawSectionBody::from_utf8(body.to_owned()));
+            let framed_set = BatchResponseSet {
+                end: BatchResponseEnd {
+                    schema: PROTOCOL_SCHEMA_VERSION,
+                    response_count: 1,
+                    manifest_sha256: req.end.manifest_sha256.clone(),
+                    library_context_sha256: req.end.library_context_sha256.clone(),
+                    provider: provider.clone(),
+                },
+                responses: vec![framed_resp],
+            };
+            let b1_framed_err = roundtrip_b1_responses(&req, &framed_set).err();
+            let b1_framed_rejected = b1_framed_err
+                .as_deref()
+                .is_some_and(|msg| msg.contains("+++ "));
+
+            // B1 must also reject `generator_substituted = true` on an emitted response.
+            let mut sub_resp = base_response(
+                &req.cases[0],
+                provider,
+                CandidateOutcome::Emitted,
+                CandidateStage::Complete,
+            );
+            sub_resp.provenance.generator_substituted = true;
+            sub_resp.program_flags = emitted.row.program_flags;
+            sub_resp.test_flags = emitted.row.test_flags;
+            sub_resp.raw_program = emitted
+                .raw_program
+                .as_deref()
+                .map(|body| RawSectionBody::from_utf8(body.to_owned()));
+            sub_resp.raw_test = emitted_raw_test
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .map(|body| RawSectionBody::from_utf8(body.to_owned()));
+            let sub_set = BatchResponseSet {
+                end: BatchResponseEnd {
+                    schema: PROTOCOL_SCHEMA_VERSION,
+                    response_count: 1,
+                    manifest_sha256: req.end.manifest_sha256.clone(),
+                    library_context_sha256: req.end.library_context_sha256.clone(),
+                    provider: provider.clone(),
+                },
+                responses: vec![sub_resp],
+            };
+            let b1_sub_err = roundtrip_b1_responses(&req, &sub_set).err();
+            let b1_sub_rejected = b1_sub_err
+                .as_deref()
+                .is_some_and(|msg| msg.contains("generator_substituted"));
+
+            // B2 must reject a candidate carrying `generator_substituted = true`.
+            let cand = faber_corpus::native_roundtrip::compare::CandidateRecord {
+                path: emitted.row.path.as_str(),
+                case_id: emitted.row.case_id.as_str(),
+                input_sha256: emitted.row.input_sha256.as_str(),
+                locale: emitted.row.locale.as_str(),
+                sections: None,
+                has_program: emitted.row.has_program,
+                has_test_section: emitted.row.has_test_section,
+                test_only: emitted.row.test_only,
+                baseline_manifest_sha256: Some(metadata.manifest_sha256.as_str()),
+                baseline_results_sha256: None,
+                status: CandidateStatus::Emitted,
+                stage: ReferenceStage::Complete,
+                program_flags: emitted.row.program_flags,
+                test_flags: emitted.row.test_flags,
+                raw_program: emitted_raw_prog,
+                raw_test: emitted_raw_test,
+                used_recovery: false,
+                generator_substituted: true,
+                source_diagnostics: &empty_diags,
+                post_source_diagnostics: &empty_diags,
+                reanalysis_diagnostics: &empty_diags,
+                detail: None,
+            };
+            let cmp = compare_row(&base_emitted_input, &cand, formatter, DiffLimits::default());
+            let b2_rejected = cmp.summary.verdict == RowVerdict::Mismatch
+                && cmp.summary.failure_kind == Some(CompareFailureKind::IncompleteGeneration);
+
+            let b1_rejected = b1_framed_rejected && b1_sub_rejected;
             let echo_detected = is_source_echo(&emitted.source_text, text);
-            let passed = echo_detected && probe_checks.passed;
+            let passed = echo_detected && b1_rejected && b2_rejected && probe_checks.passed;
             Ok(ControlCheckOutcome {
                 name: control.name.clone(),
                 kind: control.kind,
@@ -962,11 +1055,14 @@ fn run_single_control(
                 } else {
                     ExpectedFailureCategory::Pass
                 },
-                b1_rejected: false,
-                b2_failure_kind: None,
+                b1_rejected,
+                b2_failure_kind: cmp.summary.failure_kind,
                 passed,
                 detail: format!(
-                    "is_source_echo={echo_detected}, probe_passed={}, verbatim={:?}, canonical={:?}",
+                    "b1_framed={} b1_sub={} b2={:?} is_source_echo={echo_detected} probe_passed={} verbatim={:?} canonical={:?}",
+                    b1_framed_err.unwrap_or_else(|| "accepted".to_owned()),
+                    b1_sub_err.unwrap_or_else(|| "accepted".to_owned()),
+                    cmp.summary.failure_kind,
                     probe_checks.passed,
                     probe_checks.verbatim_echo_verdict,
                     probe_checks.canonical_echo_verdict

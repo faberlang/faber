@@ -541,6 +541,9 @@ fn all_corpus_reference_reject_tokens_resolve_to_authoritative_phases() -> Resul
     assert_eq!(expected_phase_family("E0350"), Some(PhaseFamily::Parse));
     assert_eq!(expected_phase_family("E0194"), Some(PhaseFamily::Parse));
     assert_eq!(expected_phase_family("E0392"), Some(PhaseFamily::Parse));
+    assert_eq!(expected_phase_family("E0400"), Some(PhaseFamily::Parse));
+    assert_eq!(expected_phase_family("E0406"), Some(PhaseFamily::Parse));
+    assert_eq!(expected_phase_family("E0410"), Some(PhaseFamily::Parse));
     assert_eq!(expected_phase_family("E1439"), Some(PhaseFamily::Semantic));
     assert_eq!(expected_phase_family("E0897"), Some(PhaseFamily::Semantic));
     assert_eq!(expected_phase_family("E1438"), Some(PhaseFamily::Semantic));
@@ -624,7 +627,10 @@ fn volatile_binding_offsets_and_e1792_reason_are_excluded_from_diagnostic_key() 
     assert!(is_volatile_diagnostic_arg(Some("E0504"), "binding_start"));
     assert!(is_volatile_diagnostic_arg(Some("E0507"), "binding_end"));
     assert!(is_volatile_diagnostic_arg(Some("E1792"), "reason"));
+    assert!(is_volatile_diagnostic_arg(Some("E0457"), "reason"));
+    assert!(is_volatile_diagnostic_arg(Some("E0088"), "detail"));
     assert!(!is_volatile_diagnostic_arg(Some("E1439"), "reason"));
+    assert!(!is_volatile_diagnostic_arg(Some("E1439"), "detail"));
 
     // 1. E0504 real fixture: binding_start / binding_end excluded from key, kept in volatile_args.
     let (e0504_inv, e0504_ref) =

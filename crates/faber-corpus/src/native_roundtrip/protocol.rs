@@ -9,7 +9,9 @@
 //!   followed by a single mandatory terminal `end` record committing to `case_count`,
 //!   `manifest_sha256`, `library_context_sha256`, and an order-independent `batch_digest`.
 //! - Clean worker workspace: `inputs/<relative_input_path>` (exact original source bytes),
-//!   `context/` (copied declared library context), fresh empty `output/`, and `requests.jsonl`.
+//!   `context/` (copied declared library context), optional `locale/` (copied sibling reader
+//!   locale packs when present alongside `library_home`), fresh empty `output/`, and
+//!   `requests.jsonl`.
 //!   No corpus oracle, `corpus.toml`, expected outputs, target overrides, snapshots, or judged
 //!   results are exported.
 //! - Response stream (`responses.jsonl`): one `response` record per requested case (in any order)
@@ -67,6 +69,9 @@ pub const INPUTS_SUBDIR: &str = "inputs";
 
 /// Subdirectory inside a clean worker workspace holding the declared library context copy.
 pub const CONTEXT_SUBDIR: &str = "context";
+
+/// Subdirectory inside a clean worker workspace holding reader locale packs (`<repo_root>/locale`).
+pub const LOCALE_SUBDIR: &str = "locale";
 
 /// Fresh empty output root created inside a clean worker workspace.
 pub const OUTPUT_SUBDIR: &str = "output";
@@ -689,6 +694,28 @@ pub fn export_batch_workspace_with_limits(
     })?;
 
     let library_context_sha256 = copy_and_hash_tree(&library_home_abs, &context_dir, limits)?;
+    if let Some(locale_candidate) = library_home_abs
+        .parent()
+        .map(|parent| parent.join(LOCALE_SUBDIR))
+        && locale_candidate.exists()
+    {
+        let locale_abs = fs::canonicalize(&locale_candidate).map_err(|error| {
+            format!(
+                "cannot resolve locale directory {}: {error}",
+                locale_candidate.display()
+            )
+        })?;
+        if locale_abs.is_dir() {
+            let locale_dir = workspace_dir.join(LOCALE_SUBDIR);
+            fs::create_dir_all(&locale_dir).map_err(|error| {
+                format!(
+                    "cannot create workspace locale dir {}: {error}",
+                    locale_dir.display()
+                )
+            })?;
+            let _locale_sha = copy_and_hash_tree(&locale_abs, &locale_dir, limits)?;
+        }
+    }
     let mut cases = Vec::with_capacity(entries.len());
 
     for inv in entries {
@@ -1644,12 +1671,17 @@ fn validate_response_against_request(
                     response.case_id
                 ));
             }
-            let all_supplied_flags_passed = match (response.program_flags, response.test_flags) {
-                (Some(p), Some(t)) => p.all_passed() && t.all_passed(),
-                (Some(p), None) => p.all_passed(),
-                (None, Some(t)) => t.all_passed(),
-                (None, None) => false,
-            };
+            let program_ok = !case.section_roles.has_program
+                || response
+                    .program_flags
+                    .is_some_and(SectionEmitFlags::all_passed);
+            let test_ok = !case.section_roles.has_test_section
+                || response
+                    .test_flags
+                    .is_some_and(SectionEmitFlags::all_passed);
+            let has_required_section =
+                case.section_roles.has_program || case.section_roles.has_test_section;
+            let all_supplied_flags_passed = has_required_section && program_ok && test_ok;
             if all_supplied_flags_passed {
                 return Err(format!(
                     "{}: source_error response must not claim all section flags passed",
@@ -2086,7 +2118,7 @@ fn validate_sha256(field: &str, value: &str) -> Result<(), String> {
 fn validate_locale(locale: &str, limits: &ProtocolLimits) -> Result<(), String> {
     validate_metadata_string("locale", locale, limits)?;
     if !locale.bytes().all(|byte| {
-        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+        byte.is_ascii_alphabetic() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
     }) {
         return Err(format!("invalid locale identifier '{locale}'"));
     }
@@ -2328,6 +2360,7 @@ fn copy_and_hash_tree(
     copy_tree_recursive(
         src_root_abs,
         src_root_abs,
+        Path::new(""),
         dest_root,
         limits,
         &mut visited_dirs,
@@ -2347,6 +2380,7 @@ fn copy_and_hash_tree(
 fn copy_tree_recursive(
     src_dir: &Path,
     src_root_abs: &Path,
+    rel_prefix: &Path,
     dest_dir: &Path,
     limits: &ProtocolLimits,
     visited_dirs: &mut BTreeSet<PathBuf>,
@@ -2363,6 +2397,12 @@ fn copy_tree_recursive(
     if !visited_dirs.insert(canonical_dir.clone()) {
         return Ok(());
     }
+    fs::create_dir_all(dest_dir).map_err(|error| {
+        format!(
+            "cannot create workspace context dir {}: {error}",
+            dest_dir.display()
+        )
+    })?;
     let mut entries = fs::read_dir(&canonical_dir)
         .map_err(|error| {
             format!(
@@ -2402,17 +2442,13 @@ fn copy_tree_recursive(
         };
         let target_meta = fs::metadata(&resolved)
             .map_err(|error| format!("cannot stat {}: {error}", resolved.display()))?;
+        let child_rel = rel_prefix.join(&name);
         let dest_path = dest_dir.join(&name);
         if target_meta.is_dir() {
-            fs::create_dir_all(&dest_path).map_err(|error| {
-                format!(
-                    "cannot create workspace context dir {}: {error}",
-                    dest_path.display()
-                )
-            })?;
             copy_tree_recursive(
                 &resolved,
                 src_root_abs,
+                &child_rel,
                 &dest_path,
                 limits,
                 visited_dirs,
@@ -2423,16 +2459,7 @@ fn copy_tree_recursive(
             fs::write(&dest_path, &bytes).map_err(|error| {
                 format!("cannot copy library file {}: {error}", dest_path.display())
             })?;
-            let rel = resolved
-                .strip_prefix(src_root_abs)
-                .map_err(|error| {
-                    format!(
-                        "cannot relativize library file {}: {error}",
-                        resolved.display()
-                    )
-                })?
-                .to_string_lossy()
-                .replace('\\', "/");
+            let rel = child_rel.to_string_lossy().replace('\\', "/");
             hashed_files.push((rel, handroll::sha256_hex(&bytes)));
         }
     }

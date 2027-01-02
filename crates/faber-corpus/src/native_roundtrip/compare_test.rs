@@ -1211,3 +1211,103 @@ fn compute_first_diff_handles_exact_offsets_eof_and_truncation() -> Result<(), S
 
     Ok(())
 }
+
+#[test]
+fn build_bounded_preview_shows_line_ending_and_trailing_newline_diffs() -> Result<(), String> {
+    let crlf_diff = compute_first_diff(b"alpha\n", b"alpha\r\n", DiffLimits::default())
+        .ok_or_else(|| "expected crlf diff".to_owned())?;
+    assert!(
+        crlf_diff.preview.contains("-1| alpha\\n"),
+        "{}",
+        crlf_diff.preview
+    );
+    assert!(
+        crlf_diff.preview.contains("+1| alpha\\r\\n"),
+        "{}",
+        crlf_diff.preview
+    );
+
+    let trailing_diff = compute_first_diff(b"alpha\n", b"alpha\n\n", DiffLimits::default())
+        .ok_or_else(|| "expected trailing newline diff".to_owned())?;
+    assert!(
+        trailing_diff.preview.contains("+2| \\n"),
+        "{}",
+        trailing_diff.preview
+    );
+
+    let missing_nl = compute_first_diff(b"alpha", b"alpha\n", DiffLimits::default())
+        .ok_or_else(|| "expected missing newline diff".to_owned())?;
+    assert!(
+        missing_nl.preview.contains("-1| alpha"),
+        "{}",
+        missing_nl.preview
+    );
+    assert!(
+        missing_nl.preview.contains("+1| alpha\\n"),
+        "{}",
+        missing_nl.preview
+    );
+    Ok(())
+}
+
+#[test]
+fn emitted_candidate_with_source_error_never_matches_and_warnings_dedupe() -> Result<(), String> {
+    let fixture = build_fixture("corpus/reference/case/sections/program-and-tests.fab")?;
+    let formatter = live_formatter()?;
+    let source_err = RecordedDiagnostic {
+        phase: "semantic".to_owned(),
+        code: Some("E0999".to_owned()),
+        diagnostic_id: None,
+        severity: "error".to_owned(),
+        issue: Some("injected_source_error".to_owned()),
+        span: None,
+        line: Some(1),
+        args: Vec::new(),
+    };
+    let cand = fixture.matching_candidate(
+        fixture.raw_program.as_deref(),
+        fixture.raw_test.as_deref(),
+        std::slice::from_ref(&source_err),
+        &[],
+        &[],
+    );
+    let cmp = compare_row(
+        &fixture.as_input(),
+        &cand,
+        &formatter,
+        DiffLimits::default(),
+    );
+    assert_eq!(cmp.summary.verdict, RowVerdict::Mismatch);
+    assert_eq!(
+        cmp.summary.failure_kind,
+        Some(CompareFailureKind::IncompleteGeneration)
+    );
+
+    let mut target = vec![source_err.clone()];
+    super::extend_unique_diagnostics(&mut target, [source_err.clone(), source_err]);
+    assert_eq!(target.len(), 1);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn hash_directory_tree_rejects_escape_and_terminates_on_cycle() -> Result<(), String> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let root = temp.path().join("root");
+    let outside = temp.path().join("outside.txt");
+    fs::create_dir_all(root.join("sub")).map_err(|error| error.to_string())?;
+    fs::write(&outside, b"secret").map_err(|error| error.to_string())?;
+    fs::write(root.join("a.txt"), b"ok").map_err(|error| error.to_string())?;
+    symlink(root.join("a.txt"), root.join("b.txt")).map_err(|error| error.to_string())?;
+    symlink(&root, root.join("sub/loop")).map_err(|error| error.to_string())?;
+
+    let sha = super::hash_directory_tree(&root)?;
+    assert_eq!(sha.len(), 64);
+
+    symlink(&outside, root.join("escape.txt")).map_err(|error| error.to_string())?;
+    assert!(
+        super::hash_directory_tree(&root).is_err_and(|msg| msg.contains("symlink escapes root"))
+    );
+    Ok(())
+}

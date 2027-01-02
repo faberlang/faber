@@ -1611,23 +1611,91 @@ fn find_header_prefix_end(document: &str) -> Option<usize> {
 }
 
 fn find_faber_program_span(document: &str) -> Result<(usize, usize), String> {
+    if let Ok(split) = split_frontmatter(document) {
+        if !split.has_program {
+            return Err("document contains no `+++ faber` program section".to_owned());
+        }
+        let body_start = document.len().saturating_sub(split.body.len());
+        let body_len = split.body.len();
+        let start = if body_len > 0
+            && document.as_bytes().get(body_start..body_start + body_len)
+                == Some(split.body.as_bytes())
+        {
+            body_start
+        } else {
+            let mut offset = 0usize;
+            let mut found = None;
+            for segment in document.split_inclusive('\n') {
+                if segment.trim_end_matches(['\r', '\n']) == "+++ faber" {
+                    found = Some(offset + segment.len());
+                    break;
+                }
+                offset += segment.len();
+            }
+            found.ok_or_else(|| "document contains no `+++ faber` program section".to_owned())?
+        };
+        let end =
+            find_next_section_header_outside_literals(document, start).unwrap_or(document.len());
+        return Ok((start, end));
+    }
     let mut offset = 0usize;
     let mut program_start: Option<usize> = None;
     for segment in document.split_inclusive('\n') {
         let trimmed = segment.trim_end_matches(['\r', '\n']);
-        if let Some(start) = program_start {
-            if trimmed.starts_with("+++ ") {
-                return Ok((start, offset));
-            }
-        } else if trimmed == "+++ faber" {
+        if trimmed == "+++ faber" {
             program_start = Some(offset + segment.len());
+            break;
         }
         offset += segment.len();
     }
     match program_start {
-        Some(start) => Ok((start, document.len())),
+        Some(start) => {
+            let end = find_next_section_header_outside_literals(document, start)
+                .unwrap_or(document.len());
+            Ok((start, end))
+        }
         None => Err("document contains no `+++ faber` program section".to_owned()),
     }
+}
+
+fn find_next_section_header_outside_literals(document: &str, start: usize) -> Option<usize> {
+    let bytes = document.as_bytes();
+    let mut idx = start;
+    let mut at_line_start = true;
+    while idx < bytes.len() {
+        if at_line_start && bytes[idx..].starts_with(b"+++ ") {
+            return Some(idx);
+        }
+        let byte = bytes[idx];
+        if byte == b'#' {
+            while idx < bytes.len() && bytes[idx] != b'\n' {
+                idx += 1;
+            }
+            at_line_start = true;
+            if idx < bytes.len() {
+                idx += 1;
+            }
+            continue;
+        }
+        if byte == b'"' || byte == b'\'' || byte == b'`' {
+            idx = skip_quoted(bytes, idx, byte);
+            at_line_start = idx > 0 && bytes[idx - 1] == b'\n';
+            continue;
+        }
+        if byte == b'|' {
+            idx = skip_delimited_raw(bytes, idx, b'|');
+            at_line_start = idx > 0 && bytes[idx - 1] == b'\n';
+            continue;
+        }
+        if bytes[idx..].starts_with("«".as_bytes()) {
+            idx = skip_guillemet(bytes, idx);
+            at_line_start = idx > 0 && bytes[idx - 1] == b'\n';
+            continue;
+        }
+        at_line_start = byte == b'\n';
+        idx += 1;
+    }
+    None
 }
 
 fn find_mutable_decimal_digit(body: &str) -> Option<usize> {
@@ -1644,14 +1712,14 @@ fn find_mutable_decimal_digit(body: &str) -> Option<usize> {
             }
             continue;
         }
-        // Skip double-quoted strings with backslash escapes.
-        if byte == b'"' {
-            idx = skip_quoted(bytes, idx, b'"');
+        // Skip double-quoted strings, single-quoted ASCII literals, and backtick templates.
+        if byte == b'"' || byte == b'\'' || byte == b'`' {
+            idx = skip_quoted(bytes, idx, byte);
             continue;
         }
-        // Skip single-quoted ASCII literals with backslash escapes.
-        if byte == b'\'' {
-            idx = skip_quoted(bytes, idx, b'\'');
+        // Skip byte literals `|...|` (backslashes have no special role inside byte literals).
+        if byte == b'|' {
+            idx = skip_delimited_raw(bytes, idx, b'|');
             continue;
         }
         // Skip nested guillemet raw strings `«...»`.
@@ -1716,6 +1784,17 @@ fn skip_quoted(bytes: &[u8], start: usize, quote: u8) -> usize {
             continue;
         }
         if bytes[idx] == quote {
+            return idx + 1;
+        }
+        idx += 1;
+    }
+    bytes.len()
+}
+
+fn skip_delimited_raw(bytes: &[u8], start: usize, delimiter: u8) -> usize {
+    let mut idx = start + 1;
+    while idx < bytes.len() {
+        if bytes[idx] == delimiter {
             return idx + 1;
         }
         idx += 1;

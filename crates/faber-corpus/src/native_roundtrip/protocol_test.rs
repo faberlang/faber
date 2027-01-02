@@ -288,6 +288,18 @@ fn round_trips_real_manifest_in_reordered_batches_with_clean_export() -> Result<
     // Workspace must contain only clean inputs/, context/, empty output/, and requests.jsonl.
     assert!(ws_forward.join(INPUTS_SUBDIR).is_dir());
     assert!(ws_forward.join(CONTEXT_SUBDIR).is_dir());
+    assert!(
+        ws_forward
+            .join(super::LOCALE_SUBDIR)
+            .join("en/pack.toml")
+            .is_file()
+    );
+    assert!(
+        ws_forward
+            .join(super::LOCALE_SUBDIR)
+            .join("la/pack.toml")
+            .is_file()
+    );
     assert!(ws_forward.join(OUTPUT_SUBDIR).is_dir());
     assert!(ws_forward.join(REQUESTS_FILE).is_file());
     assert!(!ws_forward.join("corpus.toml").exists());
@@ -1066,5 +1078,111 @@ fn rejects_symlink_escapes_and_stale_inputs_during_export_and_read() -> Result<(
         .is_err_and(|msg| msg.contains("symlink"))
     );
 
+    Ok(())
+}
+
+#[test]
+fn validate_locale_accepts_bcp47_uppercase_subtags() -> Result<(), String> {
+    let limits = ProtocolLimits::default();
+    for locale in ["en", "la", "pt-BR", "th-TH", "zh-Hans", "zh-Hant"] {
+        super::validate_locale(locale, &limits)?;
+    }
+    for invalid in ["", "en/la", "en la", "pt.BR"] {
+        assert!(
+            super::validate_locale(invalid, &limits).is_err(),
+            "{invalid}"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_and_hash_tree_uses_logical_paths_and_survives_symlink_cycles() -> Result<(), String> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let src = temp.path().join("lib");
+    let dest = temp.path().join("ctx");
+    fs::create_dir_all(src.join("sub")).map_err(|error| error.to_string())?;
+    fs::write(src.join("real.txt"), b"hello").map_err(|error| error.to_string())?;
+    symlink(src.join("real.txt"), src.join("alias.txt")).map_err(|error| error.to_string())?;
+    symlink(src.join("sub"), src.join("sub_alias")).map_err(|error| error.to_string())?;
+    // Cycle back to root.
+    symlink(&src, src.join("sub/cycle")).map_err(|error| error.to_string())?;
+
+    let src_abs = fs::canonicalize(&src).map_err(|error| error.to_string())?;
+    let copied_sha = super::copy_and_hash_tree(&src_abs, &dest, &ProtocolLimits::default())?;
+    let dest_sha = crate::native_roundtrip::compare::hash_directory_tree(&dest)?;
+    assert_eq!(copied_sha, dest_sha);
+    assert!(dest.join("alias.txt").is_file());
+    Ok(())
+}
+
+#[test]
+fn mixed_section_source_error_allows_passing_program_when_test_section_failed() -> Result<(), String>
+{
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let inv = create_synthetic_suite(temp.path(), "mixed.fab", b"data-only\n")?;
+    let mut mixed_req = BatchRequest::from_inventory(&[inv], &"a".repeat(64), &"c".repeat(64))?;
+    mixed_req.cases[0].section_roles = SectionRoles {
+        has_program: true,
+        has_test_section: true,
+        test_only: false,
+    };
+    mixed_req.end.batch_digest = super::compute_batch_digest(&mixed_req.cases);
+
+    let err_diag = RecordedDiagnostic {
+        phase: "semantic".to_owned(),
+        code: Some("E0999".to_owned()),
+        diagnostic_id: None,
+        severity: "error".to_owned(),
+        issue: Some("test_section_failure".to_owned()),
+        span: None,
+        line: Some(1),
+        args: Vec::new(),
+    };
+    let resp = CandidateCaseResponse {
+        schema: PROTOCOL_SCHEMA_VERSION,
+        case_id: mixed_req.cases[0].case_id.clone(),
+        logical_path: mixed_req.cases[0].logical_path.clone(),
+        original_sha256: mixed_req.cases[0].original_sha256.clone(),
+        locale: mixed_req.cases[0].locale.clone(),
+        provider: test_provider(),
+        outcome: CandidateOutcome::SourceError,
+        stage: CandidateStage::SourceAnalysis,
+        provenance: ResponseProvenance {
+            library_context_sha256: mixed_req.end.library_context_sha256.clone(),
+            effective_locale: mixed_req.cases[0].locale.clone(),
+            generator_substituted: false,
+            lane: None,
+        },
+        program_flags: Some(passing_flags()),
+        test_flags: None,
+        raw_program: None,
+        raw_test: None,
+        source_diagnostics: vec![err_diag],
+        post_source_diagnostics: Vec::new(),
+        reason: None,
+    };
+    let set = BatchResponseSet {
+        end: BatchResponseEnd {
+            schema: PROTOCOL_SCHEMA_VERSION,
+            response_count: 1,
+            manifest_sha256: mixed_req.end.manifest_sha256.clone(),
+            library_context_sha256: mixed_req.end.library_context_sha256.clone(),
+            provider: test_provider(),
+        },
+        responses: vec![resp],
+    };
+    let mut buf = Vec::new();
+    write_batch_responses(&mixed_req, &set, &mut buf)?;
+    let parsed = read_batch_responses(&mixed_req, buf.as_slice())?;
+    assert_eq!(parsed.responses.len(), 1);
+
+    // If BOTH required sections claim all_passed, it must still be rejected.
+    let mut both_pass = set;
+    both_pass.responses[0].test_flags = Some(passing_flags());
+    let mut buf2 = Vec::new();
+    assert!(write_batch_responses(&mixed_req, &both_pass, &mut buf2).is_err());
     Ok(())
 }

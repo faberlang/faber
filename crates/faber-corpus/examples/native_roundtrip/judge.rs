@@ -11,7 +11,7 @@ use faber_corpus::native_roundtrip::compare::{
     RetainedRawArtifacts, RowComparisonSummary, RowVerdict, RunVerdict, compare_case_set,
 };
 use faber_corpus::native_roundtrip::protocol::{
-    BatchCaseRequest, BatchRequest, ProviderInfo, REQUESTS_FILE, RESPONSES_FILE,
+    BatchCaseRequest, BatchRequest, OUTPUT_SUBDIR, ProviderInfo, REQUESTS_FILE, RESPONSES_FILE,
     read_batch_requests, read_batch_responses,
 };
 use faber_corpus::native_roundtrip::reference::RecordedDiagnostic;
@@ -510,12 +510,24 @@ fn load_or_build_batch_request(
     explicit_requests: Option<&Path>,
 ) -> Result<BatchRequest, (JudgeStatus, String)> {
     let candidate_path = explicit_requests.map(Path::to_path_buf).or_else(|| {
-        let sibling = if responses_arg.is_file() {
-            responses_arg.parent().map(|dir| dir.join(REQUESTS_FILE))
+        if responses_arg.is_file() {
+            responses_arg
+                .parent()
+                .map(|dir| dir.join(REQUESTS_FILE))
+                .filter(|path| path.is_file())
         } else {
-            Some(responses_arg.join(REQUESTS_FILE))
-        };
-        sibling.filter(|path| path.is_file())
+            let direct = responses_arg.join(REQUESTS_FILE);
+            if direct.is_file() {
+                return Some(direct);
+            }
+            if responses_arg.file_name() == Some(std::ffi::OsStr::new(OUTPUT_SUBDIR)) {
+                return responses_arg
+                    .parent()
+                    .map(|dir| dir.join(REQUESTS_FILE))
+                    .filter(|path| path.is_file());
+            }
+            None
+        }
     });
 
     if let Some(path) = candidate_path {
