@@ -1002,10 +1002,45 @@ impl FunctionBuilder<'_> {
         self.switch_to(join_block);
     }
 
+    fn bind_virtual_named_axes(
+        &mut self,
+        named_axes: &[(DefId, Symbol, usize, TypeId)],
+        values: &[VirtualAxisValue],
+        span: Span,
+    ) -> Option<Vec<(DefId, Option<LocalBinding>)>> {
+        let mut saved = Vec::with_capacity(named_axes.len());
+        for &(def_id, _, axis_index, axis_ty) in named_axes {
+            let Some(VirtualAxisValue::Scalar { local }) = values.get(axis_index) else {
+                self.restore_virtual_named_axes(saved);
+                self.errors.push(MirError::not_yet(
+                    span,
+                    "virtual reduction named axis requires an ordinary scalar axis",
+                ));
+                return None;
+            };
+            let prev = self
+                .bindings
+                .insert(def_id, LocalBinding { local: *local, ty: MirType::semantic(axis_ty) });
+            saved.push((def_id, prev));
+        }
+        Some(saved)
+    }
+
+    fn restore_virtual_named_axes(&mut self, saved: Vec<(DefId, Option<LocalBinding>)>) {
+        for (def_id, prev) in saved.into_iter().rev() {
+            if let Some(binding) = prev {
+                self.bindings.insert(def_id, binding);
+            } else {
+                self.bindings.remove(&def_id);
+            }
+        }
+    }
+
     /// Emit a helper that computes space membership from row-major coordinates.
     pub(in crate::lower) fn virtual_reduction_predicate_helper(
         &mut self,
         plan: &VirtualSpacePlan,
+        named_axes: &[(DefId, Symbol, usize, TypeId)],
         filter: Option<&HirExpression>,
         binding: DefId,
         coordinates: &[(DefId, Symbol)],
@@ -1015,6 +1050,7 @@ impl FunctionBuilder<'_> {
         let mut excluded = FxHashSet::default();
         excluded.insert(binding);
         excluded.extend(coordinates.iter().map(|(id, _)| *id));
+        excluded.extend(named_axes.iter().map(|(id, _, _, _)| *id));
         if let Some(prelude) = prelude {
             for statement in prelude {
                 if let HirStatementKind::Local(local) = &statement.kind {
@@ -1096,13 +1132,20 @@ impl FunctionBuilder<'_> {
             );
             nested.switch_to(admitted);
             let saved = nested.bind_virtual_point_fields(binding, &plan.spec, &axis_values);
+            let Some(saved_named) = nested.bind_virtual_named_axes(named_axes, &axis_values, span) else {
+                nested.restore_virtual_point_fields(saved);
+                self.errors.extend(nested.errors);
+                return None;
+            };
             if let Some(prelude) = prelude {
                 for statement in prelude {
                     nested.visit_stmt(statement);
                 }
             }
-            let filtered = nested.lower_expr_value(filter)?;
+            let filtered = nested.lower_expr_value(filter);
+            nested.restore_virtual_named_axes(saved_named);
             nested.restore_virtual_point_fields(saved);
+            let filtered = filtered?;
             nested.terminate_open_current(MirTerminatorKind::Return(Some(filtered)), span);
         } else {
             nested.terminate_open_current(MirTerminatorKind::Return(Some(member)), span);
@@ -1160,6 +1203,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         body: &HirBlock,
         plan: &VirtualSpacePlan,
+        named_axes: &[(DefId, Symbol, usize, TypeId)],
         binding: DefId,
         coordinates: &[MirLocalId],
     ) -> Option<Vec<MirBlock>> {
@@ -1192,7 +1236,12 @@ impl FunctionBuilder<'_> {
             axis_values.push(value);
         }
         let saved = self.bind_virtual_point_fields(binding, &plan.spec, &axis_values);
+        let Some(saved_named) = self.bind_virtual_named_axes(named_axes, &axis_values, body.span) else {
+            self.restore_virtual_point_fields(saved);
+            return None;
+        };
         self.visit_block(body);
+        self.restore_virtual_named_axes(saved_named);
         self.restore_virtual_point_fields(saved);
         self.terminate_open_current(MirTerminatorKind::Return(None), body.span);
         Some(self.finish_blocks())

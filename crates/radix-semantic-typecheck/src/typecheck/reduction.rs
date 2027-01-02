@@ -1511,6 +1511,12 @@ pub fn check_reduction_expr(
         .as_deref()
         .and_then(|group| grouped_arg_reduced_axis(group, coordinates));
     let mut named_group_single_key: Option<(TypeId, Span)> = None;
+    let device_space_named_group = checker.body.posture.is_device_function()
+        && space_domain.is_some()
+        && has_named_group
+        && op == HirReductionOp::Sum
+        && expected_group.is_some();
+    let mut device_space_named_group_valid = false;
     if let Some(group) = group {
         if coordinates.is_empty() && !has_named_group {
             checker.error_id(
@@ -1555,7 +1561,7 @@ pub fn check_reduction_expr(
                 _ => None,
             })
         });
-        if !has_named_group {
+        if !has_named_group || device_space_named_group {
             if expected_rank.is_none() {
                 checker.error_id(
                     SemanticErrorKind::TypeMismatch,
@@ -1568,6 +1574,24 @@ pub fn check_reduction_expr(
                     radix_diagnostics::DiagnosticId::ReductionGroupRankMismatch,
                     span,
                 );
+            } else if device_space_named_group && let Some(domain) = &space_domain {
+                if named_space_group_axes(
+                    group,
+                    domain,
+                    coordinates,
+                    &owned_labels,
+                    &owned_candidates,
+                )
+                .is_some()
+                {
+                    device_space_named_group_valid = true;
+                } else if !candidate_failed {
+                    checker.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
+                        group.span,
+                    );
+                }
             }
         }
         if op == HirReductionOp::First
@@ -1693,6 +1717,7 @@ pub fn check_reduction_expr(
         checker.control_stack.pop();
         let term = inferred.unwrap_or(checker.error_type);
         let mut term_extra_roots = point_pattern_defs.clone();
+        term_extra_roots.extend(labeled_defs.iter().copied());
         term_extra_roots.extend(candidate_defs.iter().copied());
         check_term_body_laws(
             checker,
@@ -1820,6 +1845,15 @@ pub fn check_reduction_expr(
             if candidate_failed {
                 return checker.error_type;
             }
+            if device_space_named_group {
+                if let Some((_, shape)) = expected_group {
+                    if device_space_named_group_valid {
+                        checker.types.array(result);
+                        return checker.types.tensor_with_shape(result, shape);
+                    }
+                    return checker.error_type;
+                }
+            }
             if !checker.body.posture.is_device_function()
                 && matches!(op, HirReductionOp::Sum | HirReductionOp::Product)
             {
@@ -1920,6 +1954,48 @@ pub fn check_reduction_expr(
         return checker.error_type;
     }
     result
+}
+
+/// Resolve a grouped space reduction's bare key paths to canonical axis indices.
+/// Returns `None` if any key is not a bare coordinate, labeled axis, or resolved candidate,
+/// or if any axis appears more than once.
+fn named_space_group_axes(
+    group: &HirExpression,
+    domain: &radix_types::SpaceDomainSpec,
+    coordinates: &[(DefId, Symbol)],
+    labels: &[radix_hir::HirLabeledCoordinate],
+    candidates: &[radix_hir::HirGroupKeyCandidate],
+) -> Option<Vec<usize>> {
+    let keys = radix_hir::reduction_group_keys(group);
+    if keys.is_empty() {
+        return None;
+    }
+    let mut axes = Vec::with_capacity(keys.len());
+    for key in keys {
+        let HirExpressionKind::Path(id) = key.kind else {
+            return None;
+        };
+        let axis = coordinates
+            .iter()
+            .position(|(def_id, _)| *def_id == id)
+            .or_else(|| {
+                labels
+                    .iter()
+                    .find(|w| w.label_local == id)
+                    .and_then(|w| domain.axes.iter().position(|axis| axis.name == w.label))
+            })
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .find(|c| c.def_id == id)
+                    .and_then(|c| domain.axes.iter().position(|axis| axis.name == c.name))
+            })?;
+        if axes.contains(&axis) {
+            return None;
+        }
+        axes.push(axis);
+    }
+    Some(axes)
 }
 
 /// Refuse a term whose type the operator cannot consume.

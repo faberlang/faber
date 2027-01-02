@@ -2,7 +2,11 @@
 
 use super::*;
 use crate::lower::FilumCapture;
-use crate::lower::control::{FilumTermFunction, mir_reduce_op};
+use crate::lower::control::{
+    FilumTermFunction, MirDeviceFunctionMetadata, MirDeviceRole, MirFilumGroupKey, MirFilumGroupOp, MirFunction,
+    MirFunctionId, MirFunctionOrigin, MirFunctionVisibility, MirKernelShaderStage, MirParam, MirParamMode,
+    MirSyntheticFunctionIdentity, mir_reduce_op,
+};
 use crate::lower::space::SpaceLoweringDescriptor;
 use handroll::FxHashMap;
 
@@ -286,7 +290,8 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let (group, group_args) = if let Some(group) = reduction.group {
-            let (group, args) = self.lower_filum_group_keys(group, source, coordinates, result, expr.span)?;
+            let (group, args) =
+                self.lower_virtual_group_keys(group, source, coordinates, &plan, expr.id, result, expr.span)?;
             (Some(group), args)
         } else {
             (None, Vec::new())
@@ -1046,6 +1051,228 @@ impl FunctionBuilder<'_> {
             return None;
         }
         Some(())
+    }
+
+    pub(in crate::lower) fn virtual_space_named_axes(
+        &self,
+        expr_id: radix_hir::HirId,
+        domain: &radix_types::SpaceDomainSpec,
+    ) -> Vec<(DefId, Symbol, usize, TypeId)> {
+        let mut axes = Vec::new();
+        for witness in self
+            .context
+            .body_tables
+            .reduction_labeled_coordinates
+            .iter()
+        {
+            if witness.expr != expr_id || witness.stmt_id.is_some() {
+                continue;
+            }
+            if let Some(axis_index) = domain
+                .axes
+                .iter()
+                .position(|axis| axis.name == witness.label)
+                && !axes
+                    .iter()
+                    .any(|(def_id, _, _, _)| *def_id == witness.label_local)
+            {
+                axes.push((witness.label_local, witness.label, axis_index, domain.axes[axis_index].ty));
+            }
+        }
+        for candidate in self
+            .context
+            .body_tables
+            .reduction_group_key_candidates
+            .iter()
+        {
+            if candidate.expr != expr_id {
+                continue;
+            }
+            if let Some(axis_index) = domain
+                .axes
+                .iter()
+                .position(|axis| axis.name == candidate.name)
+                && !axes
+                    .iter()
+                    .any(|(def_id, _, _, _)| *def_id == candidate.def_id)
+            {
+                axes.push((candidate.def_id, candidate.name, axis_index, domain.axes[axis_index].ty));
+            }
+        }
+        axes
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_virtual_group_keys(
+        &mut self,
+        group: &HirExpression,
+        source: &HirExpression,
+        coordinates: &[(DefId, Symbol)],
+        plan: &crate::lower::virtual_space_lane::VirtualSpacePlan,
+        expr_id: radix_hir::HirId,
+        result_ty: TypeId,
+        span: Span,
+    ) -> Option<(MirFilumGroupOp, Vec<MirOperand>)> {
+        let named_axes = self.virtual_space_named_axes(expr_id, &plan.spec);
+        let keys = radix_hir::reduction_group_keys(group);
+        let uses_named = !named_axes.is_empty()
+            && keys.iter().any(|key| {
+                matches!(key.kind, radix_hir::HirExpressionKind::Path(id)
+                    if named_axes.iter().any(|(def_id, _, _, _)| *def_id == id))
+            });
+        if !uses_named {
+            return self.lower_filum_group_keys(group, source, coordinates, result_ty, span);
+        }
+        let (result_element_ty, shape) = if let Type::Tensor(element, shape) = self.normalized_type(result_ty) {
+            (*element, *shape)
+        } else {
+            self.errors
+                .push(MirError::not_yet(span, "grouped grid reduction result before tensor lowering"));
+            return None;
+        };
+        let (dimensions, rank) = if let Some(literal_dimensions) = i64s_from_literal_index(shape, self.types) {
+            let Ok(dimensions) = literal_dimensions
+                .into_iter()
+                .map(u64::try_from)
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                self.errors
+                    .push(MirError::not_yet(span, "grouped grid reduction result extent is outside u64"));
+                return None;
+            };
+            let rank = dimensions.len();
+            (dimensions, rank)
+        } else {
+            self.errors.push(MirError::not_yet(
+                span,
+                "grouped virtual space reduction requires literal result extents",
+            ));
+            return None;
+        };
+        if rank != keys.len() {
+            self.errors
+                .push(MirError::unsupported(span, "grouped grid reduction shape/key rank mismatch"));
+            return None;
+        }
+        let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let mut used = vec![false; plan.rank()];
+        let mut args = Vec::with_capacity(keys.len());
+        let mut key_plans = Vec::with_capacity(keys.len());
+        for key in keys {
+            let radix_hir::HirExpressionKind::Path(id) = key.kind else {
+                self.errors.push(MirError::unsupported(
+                    key.span,
+                    "named virtual space group key must be a bare axis binding",
+                ));
+                return None;
+            };
+            let Some(axis_index) = named_axes
+                .iter()
+                .find(|(def_id, _, _, _)| *def_id == id)
+                .map(|(_, _, axis_index, _)| *axis_index)
+                .or_else(|| coordinates.iter().position(|(coord_id, _)| *coord_id == id))
+            else {
+                self.errors.push(MirError::unsupported(
+                    key.span,
+                    "named virtual space group key does not match any space axis",
+                ));
+                return None;
+            };
+            if axis_index >= plan.rank() || used[axis_index] {
+                self.errors
+                    .push(MirError::unsupported(key.span, "duplicate or out-of-range grouped axis key"));
+                return None;
+            }
+            used[axis_index] = true;
+            let function = self.lower_virtual_positional_key_function(plan.rank(), axis_index, integer, span)?;
+            args.push(MirOperand::Constant(MirConstant::Function(function)));
+            key_plans.push(MirFilumGroupKey { captures: 0, key_ty: integer });
+        }
+        Some((
+            MirFilumGroupOp { dimensions, result_element_ty: MirType::semantic(result_element_ty), keys: key_plans },
+            args,
+        ))
+    }
+
+    fn lower_virtual_positional_key_function(
+        &mut self,
+        rank: usize,
+        axis_index: usize,
+        integer: MirType,
+        span: Span,
+    ) -> Option<MirFunctionId> {
+        let ordinal = u32::try_from(self.synthetics.functions.len())
+            .ok()?
+            .checked_add(1)?;
+        let id = MirFunctionId(self.signature.parent_function_id.0.checked_add(ordinal)?);
+        let mut nested = FunctionBuilder::for_function(
+            self.types,
+            None,
+            Self::clone_context(&self.context),
+            id,
+            self.device.role,
+            None,
+        );
+        for _ in 0..rank {
+            let local = nested.next_local_id();
+            nested
+                .storage
+                .params
+                .push(MirParam { local, name: None, ty: integer, mode: MirParamMode::Owned, span });
+            nested
+                .storage
+                .locals
+                .push(MirLocalDecl { id: local, name: None, ty: integer, mutable: false, span });
+        }
+        let entry = nested.fresh_block(span);
+        nested.switch_to(entry);
+        let selected = nested.storage.params.get(axis_index)?.local;
+        nested.terminate_current(
+            MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(selected)))),
+            span,
+        );
+        let blocks = nested.finish_blocks();
+        if !nested.errors.is_empty() {
+            self.errors.extend(nested.errors);
+            return None;
+        }
+        self.synthetics.functions.push(MirFunction {
+            id,
+            source: None,
+            name: None,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
+            temps: nested.temps,
+            blocks,
+            return_ty: integer,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        });
+        self.synthetics.device_metadata.insert(
+            id,
+            MirDeviceFunctionMetadata {
+                identity: MirSyntheticFunctionIdentity { parent: self.signature.parent_function_id, ordinal },
+                role: MirDeviceRole::Kernel,
+                shader_stage: MirKernelShaderStage::Compute,
+                visibility: MirFunctionVisibility::Private,
+                origin: MirFunctionOrigin::SyntheticKernelClosure,
+                lane_domain_local: None,
+                lane_domain_field: None,
+                lane_region_mode: Default::default(),
+                group_outer_axes: None,
+                refused_backends: radix_mir::device::MirRefusedBackends::default(),
+                width_refusal: None,
+                tier: radix_mir::device::KernelTier::Default,
+                prelaunch: None,
+                symbol_suffix: None,
+                hidden_size_start: None,
+            },
+        );
+        Some(id)
     }
 
     fn bind_space_reduction_named_axes(

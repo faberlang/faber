@@ -121,5 +121,6 @@ cases = [
     "training-sources",
     "training-sources-lockstep",
     "unchecked-index",
+    "virtual-grouped-named-axis",
     "virtual-space-parity",
 ]
