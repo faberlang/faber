@@ -749,7 +749,7 @@ fn item_has_leading_trivia(hir.HirItem item, trivia_mod.TriviaIndex t_idx) → b
     return t_idx.for_def(item.def_id) ⊭ none
 }
 
-fn emit_item_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirItem item, hir.HirItemId item_id, bool wrote_any, trivia_mod.TriviaIndex t_idx, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+fn emit_item_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirItem item, hir.HirItemId item_id, bool wrote_any, trivia_mod.TriviaIndex t_idx, map<u32, string> vis_by_def, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     let bool has_lead ← item_has_leading_trivia(item, t_idx)
 
     if wrote_any and ¬ has_lead {
@@ -757,6 +757,18 @@ fn emit_item_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mo
     }
 
     write_def_leading_with_blank(item.def_id, item.hir_id, wrote_any, t_idx, ctx.module_ref.interner, mut out)
+
+    match item.kind {
+        case hir.HirItemKind.Import let ?, ?, ? then pass
+        default {
+            let string ∪ none vis_key ← vis_by_def.get(item.def_id.raw)
+
+            if vis_key ⊭ none {
+                out.writeln("@ §"(ctx.surface.keyword(vis_key)))
+            }
+        }
+    }
+
     decl_mod.emit_hir_item(ctx, names, hooks, item_id, mut out)
     let list<pres.HirTrivia> ∪ none inl ← t_idx.inline_for_hir(item.hir_id) ⁇ t_idx.inline_for_def(item.def_id)
     let list<pres.HirTrivia> ∪ none trl ← t_idx.trailing_for_hir(item.hir_id) ⁇ t_idx.trailing_for_def(item.def_id)
@@ -928,7 +940,7 @@ fn flush_stripped_item_trivia(list<hir.HirItem> stripped_items, bool wrote_any, 
     return wrote
 }
 
-fn emit_module_body(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, st.FormatStyle style, unsigned ∪ none width, st.ImportedSpellings imported, st.NormalizerSet normalizers, list<hir.HirItemId> item_ids, list<hir.HirItem> stripped_items coalesce empty) → EmitBodyOutcome ⇥ st.PrinterError {
+fn emit_module_body(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, st.FormatStyle style, unsigned ∪ none width, st.ImportedSpellings imported, st.NormalizerSet normalizers, list<hir.HirItemId> item_ids, list<hir.HirItem> stripped_items coalesce empty, map<u32, string> vis_by_def coalesce empty, list<sem_analyze.TestBodyRecord> test_bodies coalesce empty) → EmitBodyOutcome ⇥ st.PrinterError {
     reject_error_exprs(m)
     let hir.HirModule eff_m ← hir.HirModule { presentation ← presentation } from m
     let st.PresentationIndex pidx ← st.presentation_index_from(presentation, eff_m.interner)
@@ -948,7 +960,19 @@ fn emit_module_body(hir.HirModule m, pres.HirPresentation presentation, st.Local
 
         if ids.def_id_is_builtin(item.def_id) then continue
 
-        emit_item_with_trivia(ctx, hooks, names, item, item_id, wrote_any, t_idx, mut out)
+        emit_item_with_trivia(ctx, hooks, names, item, item_id, wrote_any, t_idx, vis_by_def, mut out)
+        wrote_any ← true
+        emitted_items ← emitted_items + 1
+    }
+
+    for from test_bodies let tb {
+        if wrote_any {
+            out.newline()
+        }
+
+        let hir.HirModule tb_mod ← hir.HirModule { entry ← tb.body } from ctx.module_ref
+        let st.PrinterContext tb_ctx ← st.PrinterContext { module_ref ← tb_mod } from ctx
+        decl_mod.emit_proba_spec(tb_ctx, names, hooks, decl_mod.ProbaSpec { annotations ← empty, name ← tb.name, modifiers ← empty, is_async ← false, body ← tb.body }, mut out)
         wrote_any ← true
         emitted_items ← emitted_items + 1
     }
@@ -1035,17 +1059,21 @@ fn document_input_from_peeled(doc.PeeledDocument peeled, hir.HirModule ∪ none 
 # --- Public section & document re-emission entry points (for #5045 / F8) ---
 
 @ public
-fn reemit_program_with_surface(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null, signed order_index coalesce 0) → ReemittedSection ⇥ ReemitError {
+fn reemit_program_with_surface(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null, signed order_index coalesce 0, map<u32, string> vis_by_def coalesce empty, bool expect_nonempty coalesce false) → ReemittedSection ⇥ ReemitError {
     let st.FormatStyle eff_style ← style ⁇ st.FormatStyle.Canonical
     let st.ImportedSpellings imp ← imported ⁇ st.imported_spellings_empty()
     let st.NormalizerSet norm ← normalizers ⁇ st.normalizer_set_empty()
     let EmitBodyOutcome out
 
     do {
-        out ← emit_module_body(m, presentation, surface, eff_style, width, imp, norm, m.root_items)
+        out ← emit_module_body(m, presentation, surface, eff_style, width, imp, norm, m.root_items, empty, vis_by_def, empty)
     }
     catch err {
         throw wrap_printer_err(err)
+    }
+
+    if expect_nonempty and out.code.trim().length() ≡ 0 {
+        throw variant DocumentSectionError { message ← "emitted program section is blank", detail ← "empty_emitted_program" }
     }
 
     let ReemitProvenance prov ← ReemitProvenance { source_kind ← PROVENANCE_HIR_EMISSION, generator_invoked ← true, generator_substituted ← false, from_source_bytes ← false, locale_id ← surface.pack_id(), unit_value ← m.unit.value, item_count ← out.item_count, stripped_self_import_count ← 0, entry_explicit ← out.entry_explicit, type_witness_count ← out.type_witness_count, trivia_anchor_count ← out.trivia_anchor_count }
@@ -1058,7 +1086,7 @@ fn reemit_program_hir(hir.HirModule m, pres.HirPresentation presentation, pk.Loc
 }
 
 @ public
-fn reemit_test_with_surface(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, string ∪ none self_test_specifier coalesce null, bool require_self_import coalesce false, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null, signed order_index coalesce 0) → ReemittedSection ⇥ ReemitError {
+fn reemit_test_with_surface(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, string ∪ none self_test_specifier coalesce null, bool require_self_import coalesce false, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null, signed order_index coalesce 0, map<u32, string> vis_by_def coalesce empty, list<sem_analyze.TestBodyRecord> test_bodies coalesce empty, bool expect_nonempty coalesce false) → ReemittedSection ⇥ ReemitError {
     let FilteredModule filtered ← filter_synthetic_self_imports(m, self_test_specifier, require_self_import)
     let st.FormatStyle eff_style ← style ⁇ st.FormatStyle.Canonical
     let st.ImportedSpellings imp ← imported ⁇ st.imported_spellings_empty()
@@ -1066,10 +1094,14 @@ fn reemit_test_with_surface(hir.HirModule m, pres.HirPresentation presentation, 
     let EmitBodyOutcome out
 
     do {
-        out ← emit_module_body(m, presentation, surface, eff_style, width, imp, norm, filtered.kept_items, filtered.stripped_items)
+        out ← emit_module_body(m, presentation, surface, eff_style, width, imp, norm, filtered.kept_items, filtered.stripped_items, vis_by_def, test_bodies)
     }
     catch err {
         throw wrap_printer_err(err)
+    }
+
+    if expect_nonempty and out.code.trim().length() ≡ 0 {
+        throw variant DocumentSectionError { message ← "emitted test section is blank", detail ← "empty_emitted_test" }
     }
 
     let unsigned stripped_u ↤ filtered.stripped_count ⊥ 0
@@ -1172,22 +1204,24 @@ fn aggregate_provenance(st.LocaleSurface surface, ReemittedSection ∪ none prog
 }
 
 @ public
-fn reemit_document_with_surface(DocumentHirInput input, st.LocaleSurface surface, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null) → ReemitResult ⇥ ReemitError {
+fn reemit_document_with_surface(DocumentHirInput input, st.LocaleSurface surface, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null, map<u32, string> prog_vis coalesce empty, map<u32, string> test_vis coalesce empty, list<sem_analyze.TestBodyRecord> test_bodies coalesce empty, bool expect_nonempty_prog coalesce false, bool expect_nonempty_test coalesce false) → ReemitResult ⇥ ReemitError {
     validate_document_input(input)
     let st.FormatStyle eff_style ← style ⁇ st.FormatStyle.Canonical
     let list<ReemitSlot> slots ← when input.ordered_slots.length() ≻ 0 then input.ordered_slots else build_default_slots(input)
     mut ReemittedSection ∪ none program_sec ← null
 
     if input.has_program and input.program_hir ⊭ none and input.program_pres ⊭ none {
-        program_sec ← reemit_program_with_surface(input.program_hir, input.program_pres, surface, eff_style, width, imported, normalizers, 0)
+        program_sec ← reemit_program_with_surface(input.program_hir, input.program_pres, surface, eff_style, width, imported, normalizers, 0, prog_vis, expect_nonempty_prog)
     }
 
     mut list<ReemittedSection> test_secs ← empty
+    mut list<sem_analyze.TestBodyRecord> pending_tests ← test_bodies
     let signed test_total ← input.test_hirs.length()
 
     for exclusive test_total let i {
         let signed order_idx ← when program_sec ⊭ none then i + 1 else i
-        let ReemittedSection tsec ← reemit_test_with_surface(input.test_hirs[i], input.test_presentations[i], surface, input.self_test_specifier, input.require_self_import, eff_style, width, imported, normalizers, order_idx)
+        let ReemittedSection tsec ← reemit_test_with_surface(input.test_hirs[i], input.test_presentations[i], surface, input.self_test_specifier, input.require_self_import, eff_style, width, imported, normalizers, order_idx, test_vis, pending_tests, expect_nonempty_test)
+        pending_tests ← empty
         test_secs.append(tsec)
     }
 
@@ -1200,8 +1234,8 @@ fn reemit_document_with_surface(DocumentHirInput input, st.LocaleSurface surface
 }
 
 @ public
-fn reemit_document_hir(DocumentHirInput input, pk.LocalePack pack, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null) → ReemitResult ⇥ ReemitError {
-    return reemit_document_with_surface(input, st.locale_surface_from_pack(pack), style, width, imported, normalizers)
+fn reemit_document_hir(DocumentHirInput input, pk.LocalePack pack, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null, map<u32, string> prog_vis coalesce empty, map<u32, string> test_vis coalesce empty, list<sem_analyze.TestBodyRecord> test_bodies coalesce empty, bool expect_nonempty_prog coalesce false, bool expect_nonempty_test coalesce false) → ReemitResult ⇥ ReemitError {
+    return reemit_document_with_surface(input, st.locale_surface_from_pack(pack), style, width, imported, normalizers, prog_vis, test_vis, test_bodies, expect_nonempty_prog, expect_nonempty_test)
 }
 
 # =========================================================================
@@ -1668,10 +1702,17 @@ fn emit_and_readmit_analyzed(unsigned unit_id, request.BatchCaseRequest item, re
     let list<response.RecordedDiagnostic> src_warn_wire ← scan.encode_diagnostics(sem_analyze.sort_diagnostics_source_order(filter_non_error_diags(src_diags)))
     let DocumentHirInput hir_input ← build_doc_hir_input(peeled, analyzed)
     let st.FormatStyle eff_style ← style ⁇ st.FormatStyle.Canonical
+    let sem_analyze.AnalyzedSnapshot ∪ none p_snap ← analyzed.program_snapshot
+    let sem_analyze.AnalyzedSnapshot ∪ none t_snap ← analyzed.test_snapshot
+    let map<u32, string> prog_vis ← when p_snap ⊭ none then sem_analyze.snapshot_visibility_annotations(p_snap) else empty
+    let map<u32, string> test_vis ← when t_snap ⊭ none then sem_analyze.snapshot_visibility_annotations(t_snap) else empty
+    let list<sem_analyze.TestBodyRecord> test_bodies ← when t_snap ⊭ none then t_snap.test_bodies else empty
+    let bool expect_prog ← sem_analyze.snapshot_expects_nonempty(p_snap, false)
+    let bool expect_test ← sem_analyze.snapshot_expects_nonempty(t_snap, true)
     let ReemitResult emitted
 
     do {
-        emitted ← reemit_document_hir(hir_input, selected.pack, eff_style, width)
+        emitted ← reemit_document_hir(hir_input, selected.pack, eff_style, width, null, null, prog_vis, test_vis, test_bodies, expect_prog, expect_test)
     }
     catch err {
         let string issue ← reemit_error_issue(err)
@@ -2613,6 +2654,11 @@ describe "F8 (#5045) end-to-end native roundtrip pipeline" {
         assert res.readmission_ok
         assert res.response.raw_program ⊭ none
         assert res.response.raw_test ⊭ none
+        if ¬ res.response.raw_program.body.contains("@ public") then panic "MIXED PROG: «§»"(res.response.raw_program.body)
+        if ¬ res.response.raw_program.body.contains("fn double_val(signed x) → signed") then panic "MIXED PROG: «§»"(res.response.raw_program.body)
+        if ¬ res.response.raw_test.body.contains("test \"doubles six\"") then panic "MIXED TEST: «§»"(res.response.raw_test.body)
+        if ¬ res.response.raw_test.body.contains("double_val(6)") then panic "MIXED TEST: «§»"(res.response.raw_test.body)
+        if ¬ res.response.raw_test.body.contains("assert y ≡ 12") then panic "MIXED TEST: «§»"(res.response.raw_test.body)
         assert ¬ res.response.raw_test.body.contains("__faber_convert_self")
         assert res.response.program_flags ⊭ none and response.all_flags_passed(res.response.program_flags)
         assert res.response.test_flags ⊭ none and response.all_flags_passed(res.response.test_flags)
@@ -2630,8 +2676,23 @@ describe "F8 (#5045) end-to-end native roundtrip pipeline" {
         assert res.response.raw_program ⊨ none
         assert res.response.program_flags ⊨ none
         assert res.response.raw_test ⊭ none
+        if ¬ res.response.raw_test.body.contains("test \"standalone\"") then panic "TEST_ONLY BODY: «§»"(res.response.raw_test.body)
+        if ¬ res.response.raw_test.body.contains("assert 1 + 1 ≡ 2") then panic "TEST_ONLY BODY: «§»"(res.response.raw_test.body)
         assert res.response.test_flags ⊭ none and response.all_flags_passed(res.response.test_flags)
         assert f8_validate_kind(item, res.response, prov) ≡ "ok"
+
+        # Fail-closed blank-output guard: non-empty expectation must reject blank test emission.
+        let hir.HirModule empty_t ← hir.module_new(ids.unit_id_new(905))
+        mut bool rejected_blank ← false
+
+        do {
+            let re.ReemittedSection ? ← re.reemit_test_with_surface(empty_t, empty_t.presentation, load_surface("en"), null, false, null, null, null, null, 0, empty, empty, true)
+        }
+        catch err {
+            rejected_blank ← true
+        }
+
+        assert rejected_blank
     }
 
     test "F8-06 replays #5217 genuine superscript and spoofed marker fixtures through real pipeline" {

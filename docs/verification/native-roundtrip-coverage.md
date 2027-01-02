@@ -488,7 +488,7 @@ is unchanged.)*
 
 | Scope | Tracked Files / Groups | Wired in F8 | Remaining Pre-Retirement Gaps / Owners | Unclassified Gaps |
 | --- | --- | --- | --- | ---: |
-| `crates/radix-hir-faber` + `crates/radix-format` (`#5269`) | `131` files (`71` + `60`), `8` groups (`G01`–`G08`), F1–F8 (`#5038`–`#5045`) | `G01`–`G08` native pipeline wired in `reemit.fab`, `batch.fab`, `main.fab` (`Canonical` raw bodies, EN/LA, mixed/test-only boundaries, `#5289` trivia, synthetic self-import stripping, fresh-session re-admission, B1 validation) | `Preserve`/`Compact`/`Common` + `--width` wrapping (`wrap_faber_source`), `HeaderOnly` / `recover_section_layout` / `E1978` signed-doc guard, `collision.rs` counterfactual attribution (`faber convert`), `MIGRATION_NORMALIZE_KERNEL_HEADS` (`radix-services::migrate::tier2`), `emit_from_analyzed` / `radix::faber_format`, full `check_structure` gate, `TestDecl`/`DescribeDecl` HIR item emission & `@ public` modifier roundtrip in `raw_test`/`raw_program`, `meaning.rs` semantic equivalence judge | **`0`** |
+| `crates/radix-hir-faber` + `crates/radix-format` (`#5269`) | `131` files (`71` + `60`), `8` groups (`G01`–`G08`), F1–F8 (`#5038`–`#5045`) | `G01`–`G08` native pipeline wired in `reemit.fab`, `batch.fab`, `main.fab` (`Canonical` raw bodies, EN/LA, mixed/test-only boundaries, `#5289` trivia, synthetic self-import stripping, `TestDecl` emission via `decl_mod.emit_proba_spec`, `@ public` / `@ internal` visibility annotations, fail-closed blank-output guard, fresh-session re-admission, B1 validation) | `Preserve`/`Compact`/`Common` + `--width` wrapping (`wrap_faber_source`), `HeaderOnly` / `recover_section_layout` / `E1978` signed-doc guard, `collision.rs` counterfactual attribution (`faber convert`), `MIGRATION_NORMALIZE_KERNEL_HEADS` (`radix-services::migrate::tier2`), `emit_from_analyzed` / `radix::faber_format`, full `check_structure` gate, `DescribeDecl` container emission, `meaning.rs` semantic equivalence judge | **`0`** |
 
 ### `#5217` End-to-End Status (Separate Supplemental Evidence Outside A6)
 
@@ -522,10 +522,13 @@ Verified in `native/radix-frontend/src/reemit.fab` (`F8-01`–`F8-08`),
   `raw_program = null`, `post_source_diagnostics = []`.
 - **Mixed & test-only (`F8-04`, `F8-05`, CLI `c_mixed.fab`):** both sections
   pass analysis, reemit, fresh re-admission against the generated program, and
-  B1 validation with synthetic self-import stripped. **Known parity gap:**
-  `c_mixed.fab` currently emits `raw_test.body = ""` (`0` bytes) and omits
-  `@ public` on `raw_program`'s `fn dbl` because `TestDecl` items are not yet
-  emitted as `HirItem`s by `radix-semantic-lower:decl` / `radix-hir-faber:decl`.
+  B1 validation with synthetic self-import stripped. `raw_program` preserves
+  `@ public` / `@ publica` (and `@ internal` / `@ interna`) visibility
+  annotations via `analyze.snapshot_visibility_annotations`; `raw_test` emits
+  lowered `TestDecl` bodies via `decl_mod.emit_proba_spec` and
+  `analyze.TestBodyRecord`; and `reemit_program_with_surface` / `reemit_test_with_surface` (with `expect_nonempty` driven by `analyze.snapshot_expects_nonempty`) fail closed to
+  `outcome = "failed"`, `stage = "emit"` if a non-empty analyzed section ever
+  produces blank output.
 - **B3 controls (`F8-07`):**
   - Setting `generator_substituted = true` on an `emitted` response is rejected
     by `response.validate_response_against_request` with `invalid_schema`.

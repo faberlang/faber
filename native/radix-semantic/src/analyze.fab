@@ -190,6 +190,14 @@ class LintCheckReport {
 }
 
 @ public
+class TestBodyRecord {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let hir.HirBlockId body
+    let span_mod.Span span
+}
+
+@ public
 class AnalyzedSnapshot {
     let ids.UnitId unit
     let string file_path
@@ -201,6 +209,7 @@ class AnalyzedSnapshot {
     let scope.ScopeTable scopes
     let resolve.ResolveOutput resolved
     let list<sem_decl.LoweredDeclRecord> decl_items
+    let list<TestBodyRecord> test_bodies
     let list<sem_decl.PendingBody> pending_bodies
     let list<expr.AuthoredConstant> authored_constants
     let list<expr.AuthoredComptimeBody> comptime_bodies
@@ -266,6 +275,7 @@ class PassState {
     mut list<expr.AuthoredConstant> authored_constants
     mut list<expr.AuthoredComptimeBody> comptime_bodies
     mut list<u32> spoofed_power_hirs
+    mut list<TestBodyRecord> test_bodies
     mut bool has_errors_flag
     mut bool has_warnings_flag
 }
@@ -553,10 +563,26 @@ fn empty_static_report() → StaticCheckReport {
     return StaticCheckReport { top_level_binding_errors ← 0, cyclic_statics ← 0, local_constants ← [] }
 }
 
+@ public
+fn snapshot_visibility_annotations(AnalyzedSnapshot snap) → map<u32, string> {
+    mut map<u32, string> out ← empty
+
+    for from snap.decl_items let rec {
+        if scope.visibility_tier_eq(rec.visibility, scope.vis_public()) {
+            out[rec.def_id.raw] ← "publica"
+        }
+        elif scope.visibility_tier_eq(rec.visibility, scope.vis_internal()) {
+            out[rec.def_id.raw] ← "interna"
+        }
+    }
+
+    return out
+}
+
 fn early_snapshot(PassState ps, table.TypeTable types, symbol.Interner interner, scope.ScopeTable scopes, resolve.ResolveOutput resolved, list<sem_decl.LoweredDeclRecord> decl_items, list<sem_decl.PendingBody> pending_bodies, list<string> sibling_exports, unsigned intr_count) → AnalyzedSnapshot {
     let list<diagnostic.Diagnostic> ordered ← sort_diagnostics_source_order(ps.diagnostics)
     let u64 stamp ← compute_stamp(ps.unit, ps.file_path, ps.executed_passes.length(), decl_items.length(), ordered.length())
-    return AnalyzedSnapshot { unit ← ps.unit, file_path ← ps.file_path, options ← ps.options, hir_module ← null, presentation ← pres.presentation_empty(ps.unit), types ← types, interner ← interner, scopes ← scopes, resolved ← resolved, decl_items ← decl_items, pending_bodies ← pending_bodies, authored_constants ← ps.authored_constants, comptime_bodies ← ps.comptime_bodies, region_facts ← null, provenance ← [], artifact_facts ← origins.artifact_facts_empty(), borrow_result ← null, kernel_legality ← null, kernel_requirements ← null, flow_result ← null, lint_report ← empty_lint_report(), arena_report ← empty_arena_report(), static_report ← empty_static_report(), complexity_reports ← [], executed_passes ← ps.executed_passes, diagnostics ← ordered, self_test_specifier ← ps.options.self_test_specifier, sibling_exported_names ← sibling_exports, intrinsic_count ← intr_count, stamp ← stamp, ok ← false }
+    return AnalyzedSnapshot { unit ← ps.unit, file_path ← ps.file_path, options ← ps.options, hir_module ← null, presentation ← pres.presentation_empty(ps.unit), types ← types, interner ← interner, scopes ← scopes, resolved ← resolved, decl_items ← decl_items, test_bodies ← [], pending_bodies ← pending_bodies, authored_constants ← ps.authored_constants, comptime_bodies ← ps.comptime_bodies, region_facts ← null, provenance ← [], artifact_facts ← origins.artifact_facts_empty(), borrow_result ← null, kernel_legality ← null, kernel_requirements ← null, flow_result ← null, lint_report ← empty_lint_report(), arena_report ← empty_arena_report(), static_report ← empty_static_report(), complexity_reports ← [], executed_passes ← ps.executed_passes, diagnostics ← ordered, self_test_specifier ← ps.options.self_test_specifier, sibling_exported_names ← sibling_exports, intrinsic_count ← intr_count, stamp ← stamp, ok ← false }
 }
 
 # =========================================================================
@@ -597,8 +623,10 @@ fn symbol_kind_for_export(resolve.ExportKind kind) → scope.SymbolKind {
     }
 }
 
-fn bind_sibling_imports_into_scopes(ids.UnitId unit_val, symbol.Interner interner, mut collect.CollectOutput collected, list<ImportBindingInput> in_imports, string ∪ none self_spec) → void {
-    if self_spec ⊨ none then return
+fn bind_sibling_imports_into_scopes(ids.UnitId unit_val, symbol.Interner interner, mut collect.CollectOutput collected, list<ImportBindingInput> in_imports, string ∪ none self_spec) → list<hir.HirImportItem> {
+    mut list<hir.HirImportItem> items ← []
+
+    if self_spec ⊨ none then return items
 
     mut u32 next_raw ← 800000
 
@@ -608,6 +636,7 @@ fn bind_sibling_imports_into_scopes(ids.UnitId unit_val, symbol.Interner interne
         let symbol.SymbolId exp_sym ← interner.intern(imp.export_name)
         let ids.DefId local_def ← ids.def_id_new(unit_val, next_raw)
         next_raw ← next_raw + 1
+        items.append(hir.HirImportItem { def_id ← local_def, name ← exp_sym, alias ← null })
 
         do {
             let _ ? ← scope.scope_table_bind_decl(mut collected.scopes, local_def, exp_sym, symbol_kind_for_export(imp.kind), scope.vis_public(), [], false, imp.span)
@@ -615,6 +644,22 @@ fn bind_sibling_imports_into_scopes(ids.UnitId unit_val, symbol.Interner interne
         catch err {
             let _ ? ← err
         }
+    }
+
+    return items
+}
+
+fn attach_synthetic_self_import(mut hir.HirModule hmod, ids.UnitId unit_val, string ∪ none self_spec, list<hir.HirImportItem> self_items) → void {
+    if self_spec ⊨ none or self_items.length() ≡ 0 then return
+
+    let symbol.SymbolId path_sym ← hmod.interner.intern(self_spec)
+    let ids.DefId imp_def ← ids.def_id_new(unit_val, 799999)
+
+    do {
+        let hir.HirItemId ? ← hir.module_add_item(mut hmod, imp_def, variant hir.HirItemKind.Import { path ← path_sym, selective ← true, items ← self_items }, span_mod.span_default())
+    }
+    catch err {
+        let _ ? ← err
     }
 }
 
@@ -687,7 +732,7 @@ fn extract_entry_block(ast.AstStore ast_store, SynStmtId ∪ none entry_stmt_id)
     }
 }
 
-fn lower_block_for_owner(ast.AstStore ast_store, symbol.Interner interner, resolve.ResolveOutput resolved, hir.HirModule hmod, ids.DefId owner_def, string body_kind, list<sem_decl.LoweredParamMeta> params, ast.BlockStmt blk, mut sem_stmt.StmtLowerState st, mut PassState ps) → hir.HirModule {
+fn lower_block_for_owner(ast.AstStore ast_store, symbol.Interner interner, resolve.ResolveOutput resolved, hir.HirModule hmod, ids.DefId owner_def, string body_kind, list<sem_decl.LoweredParamMeta> params, ast.BlockStmt blk, symbol.SymbolId ∪ none test_name, mut sem_stmt.StmtLowerState st, mut PassState ps) → hir.HirModule {
     let ids.DefId owner_copy ← ids.def_id_new(owner_def.unit, owner_def.raw)
     mut expr.LowerContext bctx ← expr.lower_context_new(ast_store, interner, resolved, owner_def, ps.file_path, ps.options.keep_authored_constants)
     bctx.module ← hmod
@@ -716,20 +761,28 @@ fn lower_block_for_owner(ast.AstStore ast_store, symbol.Interner interner, resol
 
     if body_kind ≡ "entry" {
         hir.module_set_entry_explicit(mut out_mod, entry_blk, false, null, null) ⊥ pass
-    } else {
+    }
+    elif body_kind ≡ "test" {
+        if test_name ⊭ none {
+            ps.test_bodies.append(TestBodyRecord { def_id ← owner_copy, name ← test_name, body ← entry_blk, span ← blk.span })
+        }
+    }
+    else {
         attach_body_to_item(mut out_mod, owner_copy, entry_blk)
     }
 
     return out_mod
 }
 
-fn lower_single_pending_body(ast.AstStore ast_store, symbol.Interner interner, resolve.ResolveOutput resolved, hir.HirModule hmod, sem_decl.PendingBody pb, mut sem_stmt.StmtLowerState st, mut PassState ps) → hir.HirModule {
+fn lower_single_pending_body(ast.AstStore ast_store, symbol.Interner interner, resolve.ResolveOutput resolved, hir.HirModule hmod, sem_decl.PendingBody pb, list<sem_decl.LoweredDeclRecord> decl_items, mut sem_stmt.StmtLowerState st, mut PassState ps) → hir.HirModule {
     let ast.BlockStmt ∪ none blk ← pb.block
 
     if blk ⊨ none then return hmod
 
     let ids.DefId owner_def ← ids.def_id_new(pb.owner_def_id.unit, pb.owner_def_id.raw)
-    return lower_block_for_owner(ast_store, interner, resolved, hmod, owner_def, pb.body_kind, pb.params, blk, mut st, mut ps)
+    let sem_decl.LoweredDeclRecord ∪ none rec ← when pb.body_kind ≡ "test" then find_decl_record(decl_items, owner_def) else null
+    let symbol.SymbolId ∪ none test_name ← when rec ⊭ none then rec.name else null
+    return lower_block_for_owner(ast_store, interner, resolved, hmod, owner_def, pb.body_kind, pb.params, blk, test_name, mut st, mut ps)
 }
 
 fn bump_def_raw(u32 best, u32 candidate) → u32 {
@@ -767,14 +820,14 @@ fn lower_pending_bodies(ast.AstStore ast_store, symbol.Interner interner, resolv
     mut sem_stmt.StmtLowerState st ← sem_stmt.stmt_lower_state_new()
 
     for from decl_out.pending_bodies let pb {
-        hmod ← lower_single_pending_body(ast_store, interner, resolved, hmod, pb, mut st, mut ps)
+        hmod ← lower_single_pending_body(ast_store, interner, resolved, hmod, pb, decl_out.items, mut st, mut ps)
     }
 
     let ast.BlockStmt ∪ none entry_blk ← extract_entry_block(ast_store, decl_out.explicit_entry_stmt)
 
     if entry_blk ⊭ none {
         let ids.DefId entry_def ← ids.def_id_new(ps.unit, 999999)
-        hmod ← lower_block_for_owner(ast_store, interner, resolved, hmod, entry_def, "entry", [], entry_blk, mut st, mut ps)
+        hmod ← lower_block_for_owner(ast_store, interner, resolved, hmod, entry_def, "entry", [], entry_blk, null, mut st, mut ps)
     }
 
     mark_pass(mut ps, "lower_bodies")
@@ -4095,7 +4148,7 @@ fn analyze(AnalyzeInput input) → AnalyzedSnapshot {
     let list<ImportBindingInput> in_imports ← input.imports
     let AnalyzeOptions opts ← input.options
     let string ∪ none self_spec ← opts.self_test_specifier
-    mut PassState ps ← PassState { unit ← unit_val, unit_id ← unit_val.value, file_path ← file_path, options ← opts, executed_passes ← [], diagnostics ← [], query_predicate_expr_hirs ← [], nullable_field_defs ← [], authored_constants ← [], comptime_bodies ← [], spoofed_power_hirs ← [], has_errors_flag ← false, has_warnings_flag ← false }
+    mut PassState ps ← PassState { unit ← unit_val, unit_id ← unit_val.value, file_path ← file_path, options ← opts, executed_passes ← [], diagnostics ← [], query_predicate_expr_hirs ← [], nullable_field_defs ← [], authored_constants ← [], comptime_bodies ← [], spoofed_power_hirs ← [], test_bodies ← [], has_errors_flag ← false, has_warnings_flag ← false }
 
     # 1. Builtins & intrinsic catalog setup.
     let table.TypeTable base_types ← table.table_new(unit_val)
@@ -4111,9 +4164,10 @@ fn analyze(AnalyzeInput input) → AnalyzedSnapshot {
 
     # 3. Imports & sibling test visibility (#5025).
     let resolve.ExternalModuleTable ext_mods ← install_imports(unit_val, src_interner, in_imports, self_spec)
+    mut list<hir.HirImportItem> self_import_items ← []
 
     if opts.is_test_section {
-        bind_sibling_imports_into_scopes(unit_val, src_interner, mut collected, in_imports, self_spec)
+        self_import_items ← bind_sibling_imports_into_scopes(unit_val, src_interner, mut collected, in_imports, self_spec)
     }
 
     mark_pass(mut ps, "imports")
@@ -4138,6 +4192,11 @@ fn analyze(AnalyzeInput input) → AnalyzedSnapshot {
     let symbol.Interner body_interner ← input.interner
     let LowerBodiesOutput body_out ← lower_pending_bodies(body_store, body_interner, resolved, decl_out, mut ps)
     mut hir.HirModule hmod ← copy body_out.module
+
+    if opts.is_test_section {
+        attach_synthetic_self_import(mut hmod, unit_val, self_spec, self_import_items)
+    }
+
     mut table.TypeTable types ← copy hmod.types
     let list<string> sibling_exports ← collect_exported_names(decl_out.items, hmod.interner)
 
@@ -4174,7 +4233,27 @@ fn analyze(AnalyzeInput input) → AnalyzedSnapshot {
     let bool ok ← facts_out.region_facts ⊭ none and ¬ has_err and ¬ (opts.warn_as_error and has_warn)
     let u64 stamp ← compute_stamp(unit_val, file_path, ps.executed_passes.length(), hmod.items.length(), ordered.length())
 
-    return AnalyzedSnapshot { unit ← unit_val, file_path ← file_path, options ← opts, hir_module ← hmod, presentation ← hmod.presentation, types ← types, interner ← hmod.interner, scopes ← resolved.scopes, resolved ← resolved, decl_items ← decl_out.items, pending_bodies ← decl_out.pending_bodies, authored_constants ← ps.authored_constants, comptime_bodies ← ps.comptime_bodies, region_facts ← facts_out.region_facts, provenance ← facts_out.provenance, artifact_facts ← facts_out.artifact_facts, borrow_result ← bres, kernel_legality ← kern_out.legality, kernel_requirements ← kern_out.requirements, flow_result ← flow_res, lint_report ← lint_rep, arena_report ← arena_rep, static_report ← static_rep, complexity_reports ← complexity_reps, executed_passes ← ps.executed_passes, diagnostics ← ordered, self_test_specifier ← self_spec, sibling_exported_names ← sibling_exports, intrinsic_count ← intr_count, stamp ← stamp, ok ← ok }
+    return AnalyzedSnapshot { unit ← unit_val, file_path ← file_path, options ← opts, hir_module ← hmod, presentation ← hmod.presentation, types ← types, interner ← hmod.interner, scopes ← resolved.scopes, resolved ← resolved, decl_items ← decl_out.items, test_bodies ← ps.test_bodies, pending_bodies ← decl_out.pending_bodies, authored_constants ← ps.authored_constants, comptime_bodies ← ps.comptime_bodies, region_facts ← facts_out.region_facts, provenance ← facts_out.provenance, artifact_facts ← facts_out.artifact_facts, borrow_result ← bres, kernel_legality ← kern_out.legality, kernel_requirements ← kern_out.requirements, flow_result ← flow_res, lint_report ← lint_rep, arena_report ← arena_rep, static_report ← static_rep, complexity_reports ← complexity_reps, executed_passes ← ps.executed_passes, diagnostics ← ordered, self_test_specifier ← self_spec, sibling_exported_names ← sibling_exports, intrinsic_count ← intr_count, stamp ← stamp, ok ← ok }
+}
+
+@ public
+fn snapshot_expects_nonempty(AnalyzedSnapshot ∪ none snap, bool is_test) → bool {
+    if snap ⊨ none then return false
+
+    let hir.HirModule ∪ none hmod ← snap.hir_module
+
+    if hmod ⊨ none then return false
+
+    if hmod.root_items.length() ≻ 0 or hmod.entry ⊭ none or (is_test and snap.test_bodies.length() ≻ 0) then return true
+
+    for from snap.decl_items let rec {
+        match rec.kind {
+            case ItemImport then pass
+            default then return true
+        }
+    }
+
+    return false
 }
 
 @ public
