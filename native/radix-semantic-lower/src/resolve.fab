@@ -510,6 +510,18 @@ fn is_param_mut(ast.ParamMode mode) → bool {
     }
 }
 
+fn is_space_pair_binop(ast.BinOp op) → bool {
+    match op {
+        case OpEq then return true
+        case OpNotEq then return true
+        case OpSubset then return true
+        case OpSubsetEq then return true
+        case OpSupset then return true
+        case OpSupsetEq then return true
+        default then return false
+    }
+}
+
 fn is_eq_binop(ast.BinOp op) → bool {
     match op {
         case OpEq then return true
@@ -530,6 +542,15 @@ fn symbol_kind_for_type_param(ast.GenericParamKind kind, ast.SpaceParamKind ∪ 
         case GenericType then return scope.sym_type_param()
         case GenericSize then return scope.sym_index_param()
         case GenericPolicy then return scope.sym_policy_param()
+    }
+}
+
+fn export_is_value(ExportKind kind) → bool {
+    match kind {
+        case ExportValue then return true
+        case ExportConst then return true
+        case ExportFunc then return true
+        default then return false
     }
 }
 
@@ -1063,6 +1084,21 @@ fn resolve_type_kind_compound(mut ResolveState st, ast.TypeSyntaxNode node, sign
     }
 }
 
+fn resolve_vector_type(mut ResolveState st, ast.TypeSyntaxNode node, TypeSyntaxId elem, ast.ShapeExpr shape, signed node_raw) → void {
+    resolve_type_syntax(mut st, elem)
+
+    if node.form.tag ≡ ast.FORM_LONG {
+        match shape {
+            case ShapeInfer let ? then record_failure(mut st, node_raw, "type", FailCapacityHoleNeedsSize, null, node.span)
+            case ShapeLiteral let ?, ? then record_failure(mut st, node_raw, "type", FailVectorWidthNeedsSize, null, node.span)
+            case ShapeVar let ? then record_failure(mut st, node_raw, "type", FailVectorWidthNeedsSize, null, node.span)
+            default {}
+        }
+    }
+
+    resolve_shape_expr(mut st, shape, node_raw)
+}
+
 fn resolve_type_kind(mut ResolveState st, ast.TypeSyntaxNode node, signed node_raw) → void {
     match node.kind {
         case InferType {}
@@ -1078,10 +1114,7 @@ fn resolve_type_kind(mut ResolveState st, ast.TypeSyntaxNode node, signed node_r
             resolve_type_syntax(mut st, elem)
             resolve_shape_expr(mut st, shape, node_raw)
         }
-        case VectorType let elem, shape {
-            resolve_type_syntax(mut st, elem)
-            resolve_shape_expr(mut st, shape, node_raw)
-        }
+        case VectorType let elem, shape then resolve_vector_type(mut st, node, elem, shape, node_raw)
         case MatrixType let elem, shape {
             resolve_type_syntax(mut st, elem)
             resolve_shape_expr(mut st, shape, node_raw)
@@ -1177,10 +1210,25 @@ fn resolve_named_generic_arg(mut ResolveState st, ast.Ident ident, signed node_r
     return null
 }
 
-fn resolve_missing_user_type(mut ResolveState st, ast.Ident name, string text, list<symbol.SymbolId> tp_names, list<DefId> tp_defs, signed node_raw, span_mod.Span full_span) → void {
+class TypeHeadOutcome {
+    let bool ok
+    let ResolutionKind kind
+    let DefId ∪ none def_id
+    let bool is_imported
+}
+
+fn type_head_failed() → TypeHeadOutcome {
+    return TypeHeadOutcome { ok ← false, kind ← ResType, def_id ← null, is_imported ← false }
+}
+
+fn type_head_ok(ResolutionKind kind, DefId ∪ none def_id, bool is_imported) → TypeHeadOutcome {
+    return TypeHeadOutcome { ok ← true, kind ← kind, def_id ← def_id, is_imported ← is_imported }
+}
+
+fn resolve_missing_user_type_head(mut ResolveState st, ast.Ident name, string text, signed node_raw) → TypeHeadOutcome {
     if syn_types.is_removed_decimal_marker(text) {
         record_failure(mut st, node_raw, "type", FailRemovedDecimalD32, name.name, name.span)
-        return
+        return type_head_failed()
     }
 
     if is_builtin_type_name(text) {
@@ -1188,8 +1236,7 @@ fn resolve_missing_user_type(mut ResolveState st, ast.Ident name, string text, l
             record_failure(mut st, node_raw, "type", FailBareBitsWidth, name.name, name.span)
         }
 
-        record_site(mut st, node_raw, "type", ResBuiltinType, null, name.name, [], false, false, false, tp_names, tp_defs, full_span)
-        return
+        return type_head_ok(ResBuiltinType, null, false)
     }
 
     if is_selective_type_name(st, name.name) {
@@ -1198,38 +1245,43 @@ fn resolve_missing_user_type(mut ResolveState st, ast.Ident name, string text, l
 
         if is_selective_space_name(st, name.name) {
             record_failure(mut st, node_raw, "type", FailSpaceRequiresPoint, name.name, name.span)
-            return
+            return type_head_failed()
         }
 
-        record_site(mut st, node_raw, "type", ResType, sel_def, name.name, [], false, true, false, tp_names, tp_defs, full_span)
-        return
+        return type_head_ok(ResType, sel_def, true)
     }
 
     record_failure(mut st, node_raw, "type", FailUnknownType, name.name, name.span)
+    return type_head_failed()
 }
 
-fn resolve_named_type(mut ResolveState st, ast.Ident name, list<ast.GenericArg> args, signed node_raw, span_mod.Span full_span) → void {
+fn resolve_named_type_head(mut ResolveState st, ast.Ident name, signed node_raw) → TypeHeadOutcome {
     let string text ← sym_text(st.interner, name.name)
-    let tuple<names: list<symbol.SymbolId>, defs: list<DefId>> ginfo ← collect_generic_arg_info(mut st, args, node_raw)
     let scope.DeclBinding ∪ none user_type ← lookup_type_binding(st, name.name)
 
-    if user_type ⊨ none {
-        resolve_missing_user_type(mut st, name, text, ginfo.names, ginfo.defs, node_raw, full_span)
-        return
-    }
+    if user_type ⊨ none then return resolve_missing_user_type_head(mut st, name, text, node_raw)
 
     if is_space_kind(user_type.kind) {
         record_failure(mut st, node_raw, "type", FailSpaceRequiresPoint, name.name, name.span)
-        return
+        return type_head_failed()
     }
 
     if ¬ is_type_kind(user_type.kind) {
         record_failure(mut st, node_raw, "type", FailNameNotType, name.name, name.span)
-        return
+        return type_head_failed()
     }
 
     let bool is_imp ← is_imported_def(st, user_type.def_id)
-    record_site(mut st, node_raw, "type", ResType, user_type.def_id, name.name, [], false, is_imp, false, ginfo.names, ginfo.defs, full_span)
+    return type_head_ok(ResType, user_type.def_id, is_imp)
+}
+
+fn resolve_named_type(mut ResolveState st, ast.Ident name, list<ast.GenericArg> args, signed node_raw, span_mod.Span full_span) → void {
+    let TypeHeadOutcome head ← resolve_named_type_head(mut st, name, node_raw)
+    let tuple<names: list<symbol.SymbolId>, defs: list<DefId>> ginfo ← collect_generic_arg_info(mut st, args, node_raw)
+
+    if ¬ head.ok then return
+
+    record_site(mut st, node_raw, "type", head.kind, head.def_id, name.name, [], false, head.is_imported, false, ginfo.names, ginfo.defs, full_span)
 }
 
 fn check_qualified_middle_segments(mut ResolveState st, list<ast.Ident> segments, signed node_raw) → bool {
@@ -1255,8 +1307,55 @@ fn check_qualified_middle_segments(mut ResolveState st, list<ast.Ident> segments
     return true
 }
 
+fn resolve_qualified_type_head(mut ResolveState st, list<ast.Ident> segments, signed node_raw) → TypeHeadOutcome {
+    if ¬ check_qualified_middle_segments(mut st, segments, node_raw) then return type_head_failed()
+
+    let signed count ← segments.length()
+    let ast.Ident ns_ident ← segments[0]
+    let ast.Ident member_ident ← segments[count - 1]
+    let scope.DeclBinding ∪ none ns_b ← lookup_any(st, ns_ident.name)
+
+    if ns_b ⊨ none {
+        record_failure(mut st, node_raw, "type", FailUnknownNamespace, ns_ident.name, ns_ident.span)
+        return type_head_failed()
+    }
+
+    if ¬ is_module_kind(ns_b.kind) {
+        record_failure(mut st, node_raw, "type", FailQualifiedNotNamespace, ns_ident.name, ns_ident.span)
+        return type_head_failed()
+    }
+
+    mark_namespace_used(mut st, ns_ident.name)
+    let scope.ImportedBinding ∪ none imp ← scope.scope_table_lookup_imported_by_local(st.scopes, ns_ident.name)
+    let symbol.SymbolId mod_path ← when imp ⊭ none then imp.module_path else ns_ident.name
+
+    if ¬ ext_has_module(st, mod_path) then return type_head_ok(ResType, ns_b.def_id, true)
+
+    return resolve_qualified_export_head(mut st, mod_path, member_ident, node_raw)
+}
+
+fn resolve_qualified_export_head(mut ResolveState st, symbol.SymbolId mod_path, ast.Ident member_ident, signed node_raw) → TypeHeadOutcome {
+    let ExternalExport ∪ none exp ← ext_get_export(st, mod_path, member_ident.name)
+
+    if exp ⊨ none or ¬ exp.is_public {
+        record_failure(mut st, node_raw, "type", FailQualifiedNotExported, member_ident.name, member_ident.span)
+        return type_head_failed()
+    }
+
+    if ¬ export_is_type(exp.kind) {
+        record_failure(mut st, node_raw, "type", FailUnknownQualifiedType, member_ident.name, member_ident.span)
+        return type_head_failed()
+    }
+
+    if export_is_space(exp.kind) {
+        record_failure(mut st, node_raw, "type", FailSpaceRequiresPoint, member_ident.name, member_ident.span)
+        return type_head_failed()
+    }
+
+    return type_head_ok(ResType, exp.def_id, true)
+}
+
 fn resolve_qualified_type(mut ResolveState st, list<ast.Ident> segments, list<ast.GenericArg> args, signed node_raw, span_mod.Span full_span) → void {
-    let tuple<names: list<symbol.SymbolId>, defs: list<DefId>> ginfo ← collect_generic_arg_info(mut st, args, node_raw)
     let signed count ← segments.length()
 
     if count ≡ 0 then return
@@ -1266,60 +1365,14 @@ fn resolve_qualified_type(mut ResolveState st, list<ast.Ident> segments, list<as
         return
     }
 
-    if ¬ check_qualified_middle_segments(mut st, segments, node_raw) then return
+    let TypeHeadOutcome head ← resolve_qualified_type_head(mut st, segments, node_raw)
+    let tuple<names: list<symbol.SymbolId>, defs: list<DefId>> ginfo ← collect_generic_arg_info(mut st, args, node_raw)
 
-    let ast.Ident ns_ident ← segments[0]
+    if ¬ head.ok then return
+
+    let list<symbol.SymbolId> path_syms ← collect_path_symbols(segments)
     let ast.Ident member_ident ← segments[count - 1]
-    let scope.DeclBinding ∪ none ns_b ← lookup_any(st, ns_ident.name)
-
-    if ns_b ⊨ none {
-        record_failure(mut st, node_raw, "type", FailUnknownNamespace, ns_ident.name, ns_ident.span)
-        return
-    }
-
-    if ¬ is_module_kind(ns_b.kind) {
-        record_failure(mut st, node_raw, "type", FailQualifiedNotNamespace, ns_ident.name, ns_ident.span)
-        return
-    }
-
-    mark_namespace_used(mut st, ns_ident.name)
-    mut list<symbol.SymbolId> path_syms ← []
-
-    for from segments let seg {
-        path_syms.append(seg.name)
-    }
-
-    let scope.ImportedBinding ∪ none imp ← scope.scope_table_lookup_imported_by_local(st.scopes, ns_ident.name)
-    let symbol.SymbolId mod_path ← when imp ⊭ none then imp.module_path else ns_ident.name
-
-    if ¬ ext_has_module(st, mod_path) {
-        record_site(mut st, node_raw, "type", ResType, ns_b.def_id, member_ident.name, path_syms, true, true, false, ginfo.names, ginfo.defs, full_span)
-        return
-    }
-
-    let ExternalExport ∪ none exp ← ext_get_export(st, mod_path, member_ident.name)
-
-    if exp ⊨ none {
-        record_failure(mut st, node_raw, "type", FailQualifiedNotExported, member_ident.name, member_ident.span)
-        return
-    }
-
-    if ¬ exp.is_public {
-        record_failure(mut st, node_raw, "type", FailQualifiedNotExported, member_ident.name, member_ident.span)
-        return
-    }
-
-    if ¬ export_is_type(exp.kind) {
-        record_failure(mut st, node_raw, "type", FailUnknownQualifiedType, member_ident.name, member_ident.span)
-        return
-    }
-
-    if export_is_space(exp.kind) {
-        record_failure(mut st, node_raw, "type", FailSpaceRequiresPoint, member_ident.name, member_ident.span)
-        return
-    }
-
-    record_site(mut st, node_raw, "type", ResType, exp.def_id, member_ident.name, path_syms, true, true, false, ginfo.names, ginfo.defs, full_span)
+    record_site(mut st, node_raw, "type", head.kind, head.def_id, member_ident.name, path_syms, true, head.is_imported, false, ginfo.names, ginfo.defs, full_span)
 }
 
 fn resolve_space_ident(mut ResolveState st, ast.Ident ident, signed node_raw) → void {
@@ -1660,6 +1713,162 @@ fn resolve_route_expr(mut ResolveState st, list<ast.Argument> args) → void {
     }
 }
 
+fn is_object_expr(ResolveState st, ExprId expr_id) → bool {
+    do {
+        let ast.ExprNode node ← st.ast_store.expr(expr_id)
+
+        match node.kind {
+            case ObjectExpr let ? then return true
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn is_atomic_head_type(ResolveState st, ast.TypeSyntaxNode node) → bool {
+    match node.kind {
+        case NamedType let name, ? {
+            if lookup_type_binding(st, name.name) ⊭ none then return false
+
+            let string text ← sym_text(st.interner, name.name)
+            let syn_types.SyntaxBuiltinTypeHead ∪ none head ← syn_types.builtin_type_head_from_name(text)
+
+            if head ⊨ none then return false
+
+            return syn_types.builtin_type_head_tag(head) ≡ "atomic"
+        }
+        default then return false
+    }
+}
+
+fn resolve_ascribe_expr(mut ResolveState st, ExprId expr, TypeSyntaxId ty) → void {
+    resolve_expr(mut st, expr)
+
+    if is_object_expr(st, expr) {
+        do {
+            let ast.TypeSyntaxNode ty_node ← st.ast_store.type_syntax(ty)
+
+            if is_atomic_head_type(st, ty_node) {
+                record_failure(mut st, ty.node.raw, "type", FailAtomicConstruction, null, ty_node.span)
+                return
+            }
+        }
+        catch err {}
+    }
+
+    resolve_type_syntax(mut st, ty)
+}
+
+fn try_resolve_est_named_target(mut ResolveState st, ast.Ident name, signed node_raw) → bool {
+    let string text ← sym_text(st.interner, name.name)
+
+    if is_builtin_type_name(text) then return false
+
+    if lookup_type_binding(st, name.name) ⊭ none or is_selective_type_name(st, name.name) then return false
+
+    let list<DefId> variants ← lookup_bare_variants(st, name.name)
+
+    if variants.length() ≡ 1 {
+        record_simple_site(mut st, node_raw, "type", ResVariant, variants[0], name.name, false, name.span)
+        return true
+    }
+
+    if variants.length() ≻ 1 {
+        record_failure(mut st, node_raw, "type", FailVariantAmbiguous, name.name, name.span)
+        return true
+    }
+
+    if text ∈ ["true", "false", "verum", "falsum"] {
+        record_failure(mut st, node_raw, "type", FailIsValueRhs, name.name, name.span)
+        return true
+    }
+
+    let scope.DeclBinding ∪ none b ← lookup_any(st, name.name)
+
+    if b ⊭ none and is_value_or_module_kind(b.kind) {
+        record_failure(mut st, node_raw, "type", FailIsValueRhs, name.name, name.span)
+        return true
+    }
+
+    return false
+}
+
+fn try_resolve_est_qualified_target(mut ResolveState st, list<ast.Ident> segments, signed node_raw) → bool {
+    let signed count ← segments.length()
+
+    if count ≺ 2 then return false
+
+    let ast.Ident last ← segments[count - 1]
+    let list<symbol.SymbolId> syms ← collect_path_symbols(segments)
+
+    if count ≡ 2 {
+        let scope.DeclBinding ∪ none parent_b ← lookup_type_binding(st, segments[0].name)
+
+        if parent_b ⊭ none and is_enum_kind(parent_b.kind) {
+            let scope.DeclBinding ∪ none child ← scope.scope_table_lookup_variant(st.scopes, parent_b.def_id, last.name)
+
+            if child ⊭ none {
+                record_qualified_site(mut st, node_raw, "type", ResVariant, child.def_id, syms, false, last.span)
+                return true
+            }
+        }
+    }
+
+    if count ≽ 3 {
+        let DefId ∪ none ext_var ← lookup_external_variant(st, segments[0].name, segments[count - 2].name, last.name)
+
+        if ext_var ⊭ none {
+            mark_namespace_used(mut st, segments[0].name)
+            record_qualified_site(mut st, node_raw, "type", ResVariant, ext_var, syms, true, last.span)
+            return true
+        }
+    }
+
+    let scope.ImportedBinding ∪ none imp ← scope.scope_table_lookup_imported_by_local(st.scopes, segments[0].name)
+
+    if imp ⊭ none {
+        let ExternalExport ∪ none exp ← ext_get_export(st, imp.module_path, last.name)
+
+        if exp ⊭ none and exp.is_public and export_is_value(exp.kind) {
+            record_failure(mut st, node_raw, "type", FailIsValueRhs, last.name, last.span)
+            return true
+        }
+    }
+
+    return false
+}
+
+fn resolve_est_type_target(mut ResolveState st, TypeSyntaxId ty_id) → void {
+    do {
+        let ast.TypeSyntaxNode node ← st.ast_store.type_syntax(ty_id)
+        let signed raw ← ty_id.node.raw
+
+        match node.kind {
+            case UnionType let members {
+                for from members let m {
+                    resolve_est_type_target(mut st, m)
+                }
+
+                return
+            }
+            case NamedType let name, args {
+                if args.length() ≡ 0 and try_resolve_est_named_target(mut st, name, raw) then return
+            }
+            case QualifiedType let segments, args {
+                if args.length() ≡ 0 and try_resolve_est_qualified_target(mut st, segments, raw) then return
+            }
+            default {}
+        }
+
+        resolve_type_kind(mut st, node, raw)
+    }
+    catch err {
+        record_failure_with_arg(mut st, ty_id.node.raw, "type", FailStorageError, "E0762", null, span_mod.span_default(), "reason", storage.storage_error_tag(err))
+    }
+}
+
 fn resolve_expr_kind_more(mut ResolveState st, ast.ExprNode node) → void {
     match node.kind {
         case FormatExpr let value, ?, ? then resolve_expr(mut st, value)
@@ -1675,7 +1884,7 @@ fn resolve_expr_kind_more(mut ResolveState st, ast.ExprNode node) → void {
         case ParenExpr let inner then resolve_expr(mut st, inner)
         case TypeCheckExpr let ?, ?, expr, ty {
             resolve_expr(mut st, expr)
-            resolve_type_syntax(mut st, ty)
+            resolve_est_type_target(mut st, ty)
         }
         case TupleExpr let type_args, elements then resolve_tuple_expr(mut st, type_args, elements)
         case ConstructExpr let ty then resolve_type_syntax(mut st, ty)
@@ -1691,10 +1900,7 @@ fn resolve_expr_kind_more(mut ResolveState st, ast.ExprNode node) → void {
 
 fn resolve_expr_kind_extra(mut ResolveState st, ast.ExprNode node, signed raw) → void {
     match node.kind {
-        case AscribeExpr let expr, ty {
-            resolve_expr(mut st, expr)
-            resolve_type_syntax(mut st, ty)
-        }
+        case AscribeExpr let expr, ty then resolve_ascribe_expr(mut st, expr, ty)
         case VariantExpr let path, fields, cast then resolve_variant_expr(mut st, path, fields, cast, raw)
         case ClosureExpr let params, ?, ?, ?, ?, ret, err, body then resolve_closure_expr(mut st, params, ret, err, body)
         case YieldExpr let expr then resolve_expr(mut st, expr)
@@ -1786,6 +1992,8 @@ fn resolve_binary_expr(mut ResolveState st, ast.BinOp op, ExprId lhs, ExprId rhs
 
     let bool rhs_is_space ← is_space_ident_expr(st, rhs)
     let bool lhs_is_space ← is_space_ident_expr(st, lhs)
+
+    if lhs_is_space and rhs_is_space and is_space_pair_binop(op) then return
 
     match op {
         case OpMember {
@@ -2538,8 +2746,42 @@ fn resolve_decl(mut ResolveState st, DeclId decl_id) → void {
     }
 }
 
+fn negative_literal_span(ResolveState st, ExprId expr_id) → span_mod.Span ∪ none {
+    do {
+        let ast.ExprNode node ← st.ast_store.expr(expr_id)
+
+        match node.kind {
+            case UnaryExpr let op, operand {
+                match op {
+                    case OpNeg {
+                        let ast.ExprNode inner ← st.ast_store.expr(operand)
+
+                        match inner.kind {
+                            case LiteralExpr let ? then return node.span
+                            default then return null
+                        }
+                    }
+                    default then return null
+                }
+            }
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
 fn resolve_size_decl(mut ResolveState st, ast.Ident name, ExprId init, bool is_static, signed raw) → void {
     resolve_expr(mut st, init)
+
+    if ¬ is_static {
+        let span_mod.Span ∪ none neg_span ← negative_literal_span(st, init)
+
+        if neg_span ⊭ none {
+            record_failure(mut st, raw, "decl", FailSizeLiftNegative, name.name, neg_span)
+        }
+    }
 
     if is_static {
         st.static_sizes[name.name.index] ← true
@@ -2691,6 +2933,7 @@ fn resolve_space_decl(mut ResolveState st, ast.Ident name, list<ast.TypeParam> t
     let DefId ∪ none owner ← when sp_b ⊭ none then sp_b.def_id else null
     enter_scope(mut st, scope.scope_module())
     define_generic_params(mut st, owner, type_params, raw)
+    resolve_generic_bounds_and_defaults(mut st, type_params, raw)
 
     for from axes let ax {
         resolve_expr(mut st, ax.domain)
@@ -3207,6 +3450,217 @@ describe "E5 resolve identifiers, nominal types, and member spellings" {
             assert ¬ out.deferred_members[0].is_non_null
             assert out.deferred_members[1].is_non_null
             assert ¬ out.deferred_members[1].is_optional_chain
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "resolves est type-test targets: rejects value RHS with E1133 and accepts unique bare variant" {
+        let SynUnitId syn_u ← make_unit_id(9)
+        let TypeUnitId typ_u ← unit_id_new(9)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(9)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId val_sym ← interner.intern("limit")
+        let symbol.SymbolId enum_sym ← interner.intern("Tag")
+        let symbol.SymbolId var_sym ← interner.intern("Ready")
+
+        do {
+            let StmtId s_val ← mk_var_stmt(ast_store, val_sym, null, null, span_mod.span_new(0, 5))
+            let ast.EnumMember m ← ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(var_sym, span_mod.span_new(10, 15)), value ← null, span ← span_mod.span_new(10, 15) }
+            let ast.DeclKind ek ← variant EnumDecl { name ← ast.ident_new(enum_sym, span_mod.span_new(6, 9)), members ← [m], end_trivia ← [] }
+            let StmtId s_enum ← mk_decl_stmt(ast_store, ek, span_mod.span_new(6, 16))
+
+            let ExprId e_lhs1 ← mk_ident_expr(ast_store, val_sym, span_mod.span_new(20, 25))
+            let TypeSyntaxId ty_val ← mk_named_type(ast_store, val_sym, [], span_mod.span_new(28, 33))
+            let ExprId e_chk_val ← ast_store.insert_expr(ast.expr_node_new(variant TypeCheckExpr { negated ← false, used_glyph ← true, expr ← e_lhs1, ty ← ty_val }, span_mod.span_new(20, 33)), null)
+            let StmtId s_chk1 ← ast_store.insert_stmt(ast.stmt_node_new(variant ExprStmt { expr ← e_chk_val }, span_mod.span_new(20, 33), [], [], null), null)
+
+            let ExprId e_lhs2 ← mk_ident_expr(ast_store, val_sym, span_mod.span_new(35, 40))
+            let TypeSyntaxId ty_var ← mk_named_type(ast_store, var_sym, [], span_mod.span_new(43, 48))
+            let ExprId e_chk_var ← ast_store.insert_expr(ast.expr_node_new(variant TypeCheckExpr { negated ← false, used_glyph ← true, expr ← e_lhs2, ty ← ty_var }, span_mod.span_new(35, 48)), null)
+            let StmtId s_chk2 ← ast_store.insert_stmt(ast.stmt_node_new(variant ExprStmt { expr ← e_chk_var }, span_mod.span_new(35, 48), [], [], null), null)
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_val, s_enum, s_chk1, s_chk2], [], [], span_mod.span_new(0, 48))
+            let ResolveOutput out ← resolve_unit(ast_store, prog, interner, types, "est.fab")
+
+            assert ¬ out.ok
+            assert out.failed_lookups.length() ≡ 1
+            assert out.failed_lookups[0].code ≡ "E1133"
+            assert out.failed_lookups[0].node_raw ≡ ty_val.node.raw
+
+            let SiteResolution ∪ none var_res ← resolve_lookup_type(out, ty_var)
+            assert var_res ⊭ none and resolution_kind_eq(var_res.kind, ResVariant)
+            assert var_res.def_id ⊭ none
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "rejects negative literal non-static size lift with E1420" {
+        let SynUnitId syn_u ← make_unit_id(11)
+        let TypeUnitId typ_u ← unit_id_new(11)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(11)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId sz_sym ← interner.intern("n")
+
+        do {
+            let ExprId lit ← ast_store.insert_expr(ast.make_lit_int_expr(4 ∷ u64, span_mod.span_new(5, 6)), null)
+            let ExprId neg ← ast_store.insert_expr(ast.expr_node_new(variant UnaryExpr { op ← OpNeg, operand ← lit }, span_mod.span_new(4, 6)), null)
+            let ast.DeclKind sk ← variant SizeDecl { name ← ast.ident_new(sz_sym, span_mod.span_new(0, 1)), init ← neg, is_static ← false }
+            let StmtId s_sz ← mk_decl_stmt(ast_store, sk, span_mod.span_new(0, 6))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_sz], [], [], span_mod.span_new(0, 6))
+            let ResolveOutput out ← resolve_unit(ast_store, prog, interner, types, "size.fab")
+
+            assert ¬ out.ok
+            assert out.failed_lookups.length() ≡ 1
+            assert out.failed_lookups[0].code ≡ "E1420"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "resolves space generic bounds and defaults reporting unknown bound" {
+        let SynUnitId syn_u ← make_unit_id(12)
+        let TypeUnitId typ_u ← unit_id_new(12)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(12)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId sp_sym ← interner.intern("Grid")
+        let symbol.SymbolId t_sym ← interner.intern("T")
+        let symbol.SymbolId bad_bound ← interner.intern("MissingBound")
+
+        do {
+            let ast.ContractRef cref ← ast.ContractRef { name ← ast.ident_new(bad_bound, span_mod.span_new(10, 22)), args ← [], span ← span_mod.span_new(10, 22) }
+            let ast.TypeParam tp ← ast.TypeParam { kind ← GenericType, space_kind ← null, name ← ast.ident_new(t_sym, span_mod.span_new(6, 7)), numeric_kind ← null, default_type ← null, bounds ← [cref], span ← span_mod.span_new(6, 22) }
+            let ast.DeclKind spk ← variant SpaceDecl { name ← ast.ident_new(sp_sym, span_mod.span_new(0, 4)), type_params ← [tp], axes ← [], constraints ← [], methods ← [], end_trivia ← [] }
+            let StmtId s_sp ← mk_decl_stmt(ast_store, spk, span_mod.span_new(0, 25))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_sp], [], [], span_mod.span_new(0, 25))
+            let ResolveOutput out ← resolve_unit(ast_store, prog, interner, types, "space_bound.fab")
+
+            assert ¬ out.ok
+            assert out.failed_lookups.length() ≡ 1
+            assert out.failed_lookups[0].code ≡ "E0528"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "reports type head failure before generic argument failure in encounter order" {
+        let SynUnitId syn_u ← make_unit_id(13)
+        let TypeUnitId typ_u ← unit_id_new(13)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(13)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId bad_head ← interner.intern("NoHead")
+        let symbol.SymbolId bad_arg ← interner.intern("NoArg")
+        let symbol.SymbolId bad_ns ← interner.intern("NoNs")
+        let symbol.SymbolId v1_sym ← interner.intern("v1")
+        let symbol.SymbolId v2_sym ← interner.intern("v2")
+
+        do {
+            let TypeSyntaxId arg1 ← mk_named_type(ast_store, bad_arg, [], span_mod.span_new(7, 12))
+            let TypeSyntaxId named_ty ← mk_named_type(ast_store, bad_head, [variant ArgType { ty ← arg1 }], span_mod.span_new(0, 13))
+            let StmtId s1 ← mk_var_stmt(ast_store, v1_sym, named_ty, null, span_mod.span_new(0, 16))
+
+            let TypeSyntaxId arg2 ← mk_named_type(ast_store, bad_arg, [], span_mod.span_new(30, 35))
+            let ast.TypeSyntaxKind qual_k ← variant QualifiedType { segments ← [ast.ident_new(bad_ns, span_mod.span_new(20, 24)), ast.ident_new(bad_head, span_mod.span_new(25, 29))], args ← [variant ArgType { ty ← arg2 }] }
+            let TypeSyntaxId qual_ty ← ast_store.insert_type_syntax(ast.type_syntax_node_new(qual_k, span_mod.span_new(20, 36), null, false, ast.form_level(ast.FORM_LONG), null), null)
+            let StmtId s2 ← mk_var_stmt(ast_store, v2_sym, qual_ty, null, span_mod.span_new(20, 39))
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [s1, s2], [], [], span_mod.span_new(0, 39))
+            let ResolveOutput out ← resolve_unit(ast_store, prog, interner, types, "head_order.fab")
+
+            assert ¬ out.ok
+            assert out.failed_lookups.length() ≡ 4
+            assert out.failed_lookups[0].code ≡ "E0528"
+            assert out.failed_lookups[0].order_index ≡ 0
+            let symbol.SymbolId ∪ none sym0 ← out.failed_lookups[0].surface_name
+            assert sym0 ⊭ none and sym0.index ≡ bad_head.index
+            assert out.failed_lookups[1].code ≡ "E0528"
+            assert out.failed_lookups[1].order_index ≡ 1
+            let symbol.SymbolId ∪ none sym1 ← out.failed_lookups[1].surface_name
+            assert sym1 ⊭ none and sym1.index ≡ bad_arg.index
+            assert out.failed_lookups[2].code ≡ "E0525"
+            assert out.failed_lookups[2].order_index ≡ 2
+            assert out.failed_lookups[3].code ≡ "E0528"
+            assert out.failed_lookups[3].order_index ≡ 3
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "skips value resolution for both-space binary comparisons" {
+        let SynUnitId syn_u ← make_unit_id(14)
+        let TypeUnitId typ_u ← unit_id_new(14)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(14)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId sp_a ← interner.intern("DomainA")
+        let symbol.SymbolId sp_b ← interner.intern("DomainB")
+
+        do {
+            let StmtId s_a ← mk_decl_stmt(ast_store, variant SpaceDecl { name ← ast.ident_new(sp_a, span_mod.span_new(0, 7)), type_params ← [], axes ← [], constraints ← [], methods ← [], end_trivia ← [] }, span_mod.span_new(0, 10))
+            let StmtId s_b ← mk_decl_stmt(ast_store, variant SpaceDecl { name ← ast.ident_new(sp_b, span_mod.span_new(12, 19)), type_params ← [], axes ← [], constraints ← [], methods ← [], end_trivia ← [] }, span_mod.span_new(12, 22))
+            let ExprId e_a1 ← mk_ident_expr(ast_store, sp_a, span_mod.span_new(24, 31))
+            let ExprId e_b1 ← mk_ident_expr(ast_store, sp_b, span_mod.span_new(34, 41))
+            let ExprId e_eq ← ast_store.insert_expr(ast.expr_node_new(variant BinaryExpr { op ← OpEq, lhs ← e_a1, rhs ← e_b1 }, span_mod.span_new(24, 41)), null)
+            let StmtId s_eq ← ast_store.insert_stmt(ast.stmt_node_new(variant ExprStmt { expr ← e_eq }, span_mod.span_new(24, 41), [], [], null), null)
+            let ExprId e_a2 ← mk_ident_expr(ast_store, sp_a, span_mod.span_new(43, 50))
+            let ExprId e_b2 ← mk_ident_expr(ast_store, sp_b, span_mod.span_new(53, 60))
+            let ExprId e_sub ← ast_store.insert_expr(ast.expr_node_new(variant BinaryExpr { op ← OpSubsetEq, lhs ← e_a2, rhs ← e_b2 }, span_mod.span_new(43, 60)), null)
+            let StmtId s_sub ← ast_store.insert_stmt(ast.stmt_node_new(variant ExprStmt { expr ← e_sub }, span_mod.span_new(43, 60), [], [], null), null)
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_a, s_b, s_eq, s_sub], [], [], span_mod.span_new(0, 60))
+            let ResolveOutput out ← resolve_unit(ast_store, prog, interner, types, "space_cmp.fab")
+
+            assert out.ok
+            assert out.failed_lookups.length() ≡ 0
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "rejects atomic object ascription with E1925 and long-form bare vector widths with E0593 and E0783" {
+        let SynUnitId syn_u ← make_unit_id(15)
+        let TypeUnitId typ_u ← unit_id_new(15)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(15)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId atomic_sym ← interner.intern("atomic")
+        let symbol.SymbolId f32_sym ← interner.intern("f32")
+        let symbol.SymbolId v1_sym ← interner.intern("v_hole")
+        let symbol.SymbolId v2_sym ← interner.intern("v_lit")
+
+        do {
+            let ExprId obj ← ast_store.insert_expr(ast.expr_node_new(variant ObjectExpr { fields ← [] }, span_mod.span_new(0, 2)), null)
+            let TypeSyntaxId atomic_ty ← mk_named_type(ast_store, atomic_sym, [], span_mod.span_new(5, 11))
+            let ExprId asc ← ast_store.insert_expr(ast.expr_node_new(variant AscribeExpr { expr ← obj, ty ← atomic_ty }, span_mod.span_new(0, 11)), null)
+            let StmtId s_asc ← ast_store.insert_stmt(ast.stmt_node_new(variant ExprStmt { expr ← asc }, span_mod.span_new(0, 11), [], [], null), null)
+
+            let TypeSyntaxId elem1 ← mk_named_type(ast_store, f32_sym, [], span_mod.span_new(15, 18))
+            let TypeSyntaxId vec_hole ← ast_store.insert_type_syntax(ast.type_syntax_node_new(variant VectorType { elem ← elem1, shape ← variant ShapeInfer { span ← span_mod.span_new(20, 21) } }, span_mod.span_new(14, 22), null, false, ast.form_level(ast.FORM_LONG), null), null)
+            let StmtId s_vh ← mk_var_stmt(ast_store, v1_sym, vec_hole, null, span_mod.span_new(14, 28))
+
+            let TypeSyntaxId elem2 ← mk_named_type(ast_store, f32_sym, [], span_mod.span_new(31, 34))
+            let TypeSyntaxId vec_lit ← ast_store.insert_type_syntax(ast.type_syntax_node_new(variant VectorType { elem ← elem2, shape ← variant ShapeLiteral { value ← 4 ∷ u64, span ← span_mod.span_new(36, 37) } }, span_mod.span_new(30, 38), null, false, ast.form_level(ast.FORM_LONG), null), null)
+            let StmtId s_vl ← mk_var_stmt(ast_store, v2_sym, vec_lit, null, span_mod.span_new(30, 44))
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_asc, s_vh, s_vl], [], [], span_mod.span_new(0, 44))
+            let ResolveOutput out ← resolve_unit(ast_store, prog, interner, types, "atomic_vec.fab")
+
+            assert ¬ out.ok
+            assert out.failed_lookups.length() ≡ 3
+            assert out.failed_lookups[0].code ≡ "E1925"
+            assert out.failed_lookups[1].code ≡ "E0593"
+            assert out.failed_lookups[2].code ≡ "E0783"
         }
         catch unexpected {
             assert false
