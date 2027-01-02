@@ -1,0 +1,1507 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof-gated 32-bit WGSL lowering for KIR lane indices, guard operands,
+# index-domain copies, and index-domain reassignments.
+
+import from "faber:kir/body"
+import from "./kir_bounds"
+import from "./kir_entry"
+import from "./kir_locals"
+
+fn codegen_error(string category, string issue, string shape, string message) → kir_locals.CodegenError {
+    return kir_locals.CodegenError { category ← category, issue ← issue, shape ← shape, message ← message }
+}
+
+fn wide_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("unsupported", "wgsl_kir_wide_refused", shape, message)
+}
+
+fn type_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("unsupported", "wgsl_kir_type_refused", shape, message)
+}
+
+fn ref_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("invalid", "wgsl_kir_ref_error", shape, message)
+}
+
+fn stmt_error(string category, string shape, string message) → kir_locals.CodegenError {
+    return codegen_error(category, "wgsl_kir_stmt_refused", shape, message)
+}
+
+fn literal_error(string category, string shape, string message) → kir_locals.CodegenError {
+    return codegen_error(category, "wgsl_kir_literal_refused", shape, message)
+}
+
+fn node_refusal_shape(kir_bounds.NodeBound nb) → string {
+    if nb.refusal_shape ≢ "" then return nb.refusal_shape
+
+    if nb.escaped_use then return "escaping-wide-value"
+
+    if ¬ nb.proved then return "unproved-range"
+
+    return "wide-int-unproved"
+}
+
+fn node_refusal_reason(kir_bounds.NodeBound nb, signed node_id) → string {
+    if nb.refusal_reason ≢ "" then return nb.refusal_reason
+
+    if nb.escaped_use then return "wide expression node § escapes addressing/guard position"(node_id)
+
+    if ¬ nb.eligible_use then return "wide expression node § is not in an eligible index or guard use"(node_id)
+
+    return "wide expression node § (type `§`) is not proven for 32-bit WGSL lowering"(node_id, nb.kir_ty)
+}
+
+fn var_refusal_shape(kir_bounds.VarBound vb) → string {
+    if vb.refusal_shape ≢ "" then return vb.refusal_shape
+
+    if vb.escaped_use then return "escaping-wide-value"
+
+    if ¬ vb.proved then return "unproved-range"
+
+    return "wide-int-unproved"
+}
+
+fn var_refusal_reason(kir_bounds.VarBound vb) → string {
+    if vb.refusal_reason ≢ "" then return vb.refusal_reason
+
+    if vb.escaped_use then return "wide variable § escapes addressing/guard position"(vb.var_id)
+
+    if ¬ vb.eligible_use then return "wide variable § is not in an eligible index or guard use"(vb.var_id)
+
+    return "wide variable § (type `§`) is not proven for 32-bit WGSL lowering"(vb.var_id, vb.kir_ty)
+}
+
+fn map_narrow_scalar_wgsl(string kir_ty) → string ⇥ kir_locals.CodegenError {
+    switch kir_ty {
+        case "U32" then return "u32"
+        case "I32" then return "i32"
+        case "Bool" then return "bool"
+        case "F32" then return "f32"
+        default then throw type_error("unsupported-type", "scalar type `§` is unsupported on WGSL"(kir_ty))
+    }
+}
+
+@ public
+fn require_bounds_ok(kir_bounds.BoundsReport report) → void ⇥ kir_locals.CodegenError {
+    if report.ok then return
+
+    let string shape ← when report.refusal_shape ≢ "" then report.refusal_shape else "wide-int-unproved"
+    let string msg ← when report.refusal_reason ≢ "" then report.refusal_reason else "wide integer bounds proof failed"
+    throw wide_error(shape, msg)
+}
+
+@ public
+fn require_proven_node_type(kir_bounds.BoundsReport report, signed node_id) → string ⇥ kir_locals.CodegenError {
+    if node_id ≺ 0 or node_id ≽ report.nodes.length() {
+        throw ref_error("invalid-node", "bounds report node id `§` out of range"(node_id))
+    }
+
+    let kir_bounds.NodeBound nb ← report.nodes[node_id]
+
+    if nb.is_wide {
+        let bool valid_narrow ← nb.narrowed_ty ∈ ["u32", "i32"]
+
+        if ¬ nb.proved or ¬ nb.eligible_use or nb.escaped_use or ¬ valid_narrow {
+            throw wide_error(node_refusal_shape(nb), node_refusal_reason(nb, node_id))
+        }
+
+        return nb.narrowed_ty
+    }
+
+    if nb.refusal_shape ≢ "" then throw wide_error(nb.refusal_shape, nb.refusal_reason)
+
+    if nb.narrowed_ty ∈ ["u32", "i32"] then return nb.narrowed_ty
+
+    return map_narrow_scalar_wgsl(nb.kir_ty)
+}
+
+@ public
+fn require_proven_var_type(kir_bounds.BoundsReport report, signed var_id) → string ⇥ kir_locals.CodegenError {
+    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
+
+    if idx ≺ 0 or idx ≽ report.vars.length() {
+        throw ref_error("undefined-local", "bounds report has no entry for variable §"(var_id))
+    }
+
+    let kir_bounds.VarBound vb ← report.vars[idx]
+
+    if vb.is_wide {
+        let bool valid_narrow ← vb.narrowed_ty ∈ ["u32", "i32"]
+
+        if ¬ vb.proved or ¬ vb.eligible_use or vb.escaped_use or ¬ valid_narrow {
+            throw wide_error(var_refusal_shape(vb), var_refusal_reason(vb))
+        }
+
+        return vb.narrowed_ty
+    }
+
+    if vb.refusal_shape ≢ "" then throw wide_error(vb.refusal_shape, vb.refusal_reason)
+
+    if vb.narrowed_ty ∈ ["u32", "i32"] then return vb.narrowed_ty
+
+    return map_narrow_scalar_wgsl(vb.kir_ty)
+}
+
+fn check_expr_node_bounds(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → void ⇥ kir_locals.CodegenError {
+    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
+        throw ref_error("invalid-node", "program `§`, stage `§`: expression node id `§` out of range"(w.entry.program_name, w.entry.logical_name, node_id))
+    }
+
+    if node_id ≽ report.nodes.length() then throw ref_error("invalid-node", "program `§`, stage `§`: bounds report missing node id `§`"(w.entry.program_name, w.entry.logical_name, node_id))
+}
+
+fn parse_strict_int_inf(string text) → inf ⇥ kir_locals.CodegenError {
+    let list<b8> bytes ↤ text
+    let signed n ← bytes.length()
+
+    if n ≡ 0 then throw literal_error("invalid", "invalid-int", "empty integer constant literal")
+
+    mut signed start ← 0
+    mut bool negative ← false
+    let signed first_b ↤ bytes[0] ↦ u8
+
+    if first_b ≡ 45 {
+        negative ← true
+        start ← 1
+    }
+    elif first_b ≡ 43 {
+        start ← 1
+    }
+
+    if start ≽ n then throw literal_error("invalid", "invalid-int", "malformed integer constant literal `§`"(text))
+
+    mut inf acc ← 0
+
+    for range start ‥ n let i {
+        let signed b ↤ bytes[i] ↦ u8
+
+        if b ≺ 48 or b ≻ 57 {
+            throw literal_error("invalid", "invalid-int", "malformed integer constant literal `§`"(text))
+        }
+
+        acc ← acc * 10 + ((b - 48) ↦ inf)
+    }
+
+    if negative then return 0 - acc
+
+    return acc
+}
+
+fn format_wide_const(body.Node node, kir_bounds.NodeBound nb, string wide_ty) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if ¬ nb.is_wide or wide_ty ∉ ["u32", "i32"] {
+        throw wide_error("wide-int-unproved", "wide constant `§` lacks proven 32-bit narrowed type"(node.text))
+    }
+
+    let inf v ← parse_strict_int_inf(node.text)
+
+    if ¬ nb.proved or nb.lo ≢ v or nb.hi ≢ v {
+        throw wide_error("unproved-range", "wide constant `§` bounds [§, §] do not match literal value"(node.text, nb.lo, nb.hi))
+    }
+
+    if wide_ty ≡ "u32" {
+        if v ≺ 0 or v ≻ kir_bounds.U32_MAX {
+            throw wide_error("bounds-exceed-32bit", "wide constant `§` outside u32 range 0..§"(node.text, kir_bounds.U32_MAX))
+        }
+
+        return kir_locals.TypedExpr { code ← "§u"(v), wgsl_ty ← "u32" }
+    }
+
+    let inf min_i32 ↤ kir_bounds.I32_MIN
+
+    if v ≺ min_i32 or v ≻ kir_bounds.I32_MAX {
+        throw wide_error("bounds-exceed-32bit", "wide constant `§` outside i32 range §..§"(node.text, kir_bounds.I32_MIN, kir_bounds.I32_MAX))
+    }
+
+    if v ≡ min_i32 then return kir_locals.TypedExpr { code ← "(-2147483647i - 1i)", wgsl_ty ← "i32" }
+
+    return kir_locals.TypedExpr { code ← "§i"(v), wgsl_ty ← "i32" }
+}
+
+fn emit_builtin_index_expr(kir_locals.BodyWriter w, body.Node node, kir_bounds.NodeBound nb, string wide_ty) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if nb.is_wide and wide_ty ≢ "u32" {
+        throw wide_error("type-mismatch", "builtin `§` cannot narrow to `§`"(node.kind, wide_ty))
+    }
+
+    do {
+        let string code ← kir_entry.format_builtin_expr(w.entry, node)
+        return kir_locals.TypedExpr { code ← code, wgsl_ty ← "u32" }
+    }
+    catch err {
+        throw codegen_error(err.category, err.issue, err.shape, err.message)
+    }
+}
+
+fn emit_const_index_expr(kir_locals.BodyWriter w, body.Node node, kir_bounds.NodeBound nb, string wide_ty) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.op ≢ "Int" then throw wide_error("unsupported-index-expr", "program `§`, stage `§`: non-integer constant `Const(§)` is not valid in WGSL index expression"(w.entry.program_name, w.entry.logical_name, node.op))
+
+    if node.ty ∈ ["U32", "I32"] then return kir_locals.format_const_expr(node)
+
+    if node.ty ∈ ["U64", "I64"] then return format_wide_const(node, nb, wide_ty)
+
+    throw type_error("unsupported-type", "integer constant type `§` is unsupported on WGSL"(node.ty))
+}
+
+fn var_is_wide_in_report(kir_bounds.BoundsReport report, signed var_id) → bool {
+    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
+
+    if idx ≺ 0 or idx ≽ report.vars.length() {
+        return false
+    }
+
+    return report.vars[idx].is_wide
+}
+
+fn emit_var_index_expr(kir_locals.BodyWriter w, kir_bounds.BoundsReport report, body.Node node, kir_bounds.NodeBound nb, string wide_ty) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    let kir_locals.LocalSlot ∪ none found ← kir_locals.lookup_local(w, node.var)
+
+    if found ⊨ none then throw ref_error("undefined-local", "program `§`, stage `§`: reference to undefined local var `§`"(w.entry.program_name, w.entry.logical_name, node.var))
+
+    let kir_locals.LocalSlot slot ↤ found
+
+    if slot.wgsl_ty ∉ ["u32", "i32"] then throw type_error("type-mismatch", "program `§`, stage `§`: local `§` has non-index type `§`"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, slot.wgsl_ty))
+
+    if nb.is_wide or var_is_wide_in_report(report, node.var) {
+        let string var_ty ← require_proven_var_type(report, node.var)
+        let string expected ← when nb.is_wide then wide_ty else var_ty
+
+        if slot.wgsl_ty ≢ expected or var_ty ≢ expected {
+            throw wide_error("type-mismatch", "program `§`, stage `§`: wide local `§` has slot type `§`, expected `§`"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, slot.wgsl_ty, expected))
+        }
+    }
+
+    return kir_locals.TypedExpr { code ← slot.wgsl_name, wgsl_ty ← slot.wgsl_ty }
+}
+
+fn fits_wgsl_carrier(string wgsl_ty, inf lo, inf hi) → bool {
+    if wgsl_ty ≡ "u32" then return lo ≽ 0 and hi ≼ kir_bounds.U32_MAX
+
+    if wgsl_ty ≡ "i32" {
+        let inf min_i32 ↤ kir_bounds.I32_MIN
+        return lo ≽ min_i32 and hi ≼ kir_bounds.I32_MAX
+    }
+
+    return false
+}
+
+fn resolve_convert_target_ty(body.Node node, kir_bounds.NodeBound nb, string wide_ty, bool child_was_wide) → string ⇥ kir_locals.CodegenError {
+    if node.ty ∈ ["U64", "I64"] {
+        if ¬ nb.is_wide or wide_ty ∉ ["u32", "i32"] {
+            throw wide_error("wide-int-unproved", "wide Convert to `§` lacks proven narrowed type"(node.ty))
+        }
+
+        return wide_ty
+    }
+
+    if node.ty ≡ "U32" {
+        if child_was_wide and ¬ nb.proved {
+            throw wide_error(node_refusal_shape(nb), "wide Convert to `U32` has unproved range")
+        }
+
+        return "u32"
+    }
+
+    if node.ty ≡ "I32" {
+        if child_was_wide and ¬ nb.proved {
+            throw wide_error(node_refusal_shape(nb), "wide Convert to `I32` has unproved range")
+        }
+
+        return "i32"
+    }
+
+    if child_was_wide then throw wide_error("escaping-wide-value", "wide Convert to non-index type `§` escapes addressing/guard position"(node.ty))
+
+    throw type_error("unsupported-type", "Convert target type `§` is unsupported in WGSL index expression"(node.ty))
+}
+
+fn emit_convert_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node node, kir_bounds.NodeBound nb, string wide_ty) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-expr", "program `§`, stage `§`: Convert node requires 1 child, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    if node.policy ≢ "Plain" or node.policy_ranged {
+        throw wide_error("unsupported-policy", "program `§`, stage `§`: Convert policy `§` (ranged=§) is unsupported on WGSL"(w.entry.program_name, w.entry.logical_name, node.policy, node.policy_ranged))
+    }
+
+    let signed child_id ← node.children[0]
+    let kir_locals.TypedExpr child ← emit_proven_index_expr(w, decoded, report, child_id)
+
+    if child.wgsl_ty ∉ ["u32", "i32"] then throw type_error("type-mismatch", "Convert index operand must be u32 or i32, got `§`"(child.wgsl_ty))
+
+    let bool child_was_wide ← report.nodes[child_id].is_wide
+    let string target_ty ← resolve_convert_target_ty(node, nb, wide_ty, child_was_wide)
+
+    if child.wgsl_ty ≡ target_ty then return child
+
+    if ¬ nb.proved or ¬ fits_wgsl_carrier(target_ty, nb.lo, nb.hi) {
+        let string shape ← when nb.refusal_shape ≢ "" then nb.refusal_shape else "unproved-sign-crossing"
+        let string msg ← when nb.refusal_reason ≢ "" then nb.refusal_reason else "Convert sign-domain crossing from `§` to `§` lacks proven range"(child.wgsl_ty, target_ty)
+        throw wide_error(shape, msg)
+    }
+
+    return kir_locals.TypedExpr { code ← "§(§)"(target_ty, child.code), wgsl_ty ← target_ty }
+}
+
+fn emit_unary_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node node, kir_bounds.NodeBound nb, string wide_ty) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.op ≢ "Neg" then throw wide_error("unsupported-wide-op", "unary op `§` is unsupported in WGSL index expression"(node.op))
+
+    if node.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-expr", "program `§`, stage `§`: Unary(Neg) requires 1 child, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    let kir_locals.TypedExpr operand ← emit_proven_index_expr(w, decoded, report, node.children[0])
+
+    if operand.wgsl_ty ≢ "i32" then throw wide_error("unsupported-wide-op", "unary Neg on unsigned WGSL type `§` is unsupported"(operand.wgsl_ty))
+
+    if nb.is_wide and wide_ty ≢ "i32" {
+        throw wide_error("type-mismatch", "unary Neg wide result expected `i32`, got `§`"(wide_ty))
+    }
+
+    if nb.refusal_shape ≢ "" then throw wide_error(nb.refusal_shape, nb.refusal_reason)
+
+    return kir_locals.TypedExpr { code ← "(-§)"(operand.code), wgsl_ty ← "i32" }
+}
+
+fn arith_op_symbol(string op) → string ⇥ kir_locals.CodegenError {
+    switch op {
+        case "Add" then return "+"
+        case "Sub" then return "-"
+        case "Mul" then return "*"
+        default then throw wide_error("unsupported-wide-op", "arithmetic op `§` is unsupported in WGSL index expression"(op))
+    }
+}
+
+fn emit_arith_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node node, kir_bounds.NodeBound nb, string wide_ty) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    let string sym ← arith_op_symbol(node.op)
+
+    if node.children.length() ≢ 2 then throw stmt_error("invalid", "malformed-expr", "program `§`, stage `§`: Arith(`§`) requires 2 children, got §"(w.entry.program_name, w.entry.logical_name, node.op, node.children.length()))
+
+    let kir_locals.TypedExpr lhs ← emit_proven_index_expr(w, decoded, report, node.children[0])
+    let kir_locals.TypedExpr rhs ← emit_proven_index_expr(w, decoded, report, node.children[1])
+
+    if lhs.wgsl_ty ≢ rhs.wgsl_ty or lhs.wgsl_ty ∉ ["u32", "i32"] {
+        throw wide_error("type-mismatch", "index arithmetic `§` has mismatched operand types (`§` vs `§`)"(node.op, lhs.wgsl_ty, rhs.wgsl_ty))
+    }
+
+    if nb.is_wide and lhs.wgsl_ty ≢ wide_ty {
+        throw wide_error("type-mismatch", "wide index arithmetic `§` operand type `§` does not match narrowed type `§`"(node.op, lhs.wgsl_ty, wide_ty))
+    }
+
+    if nb.refusal_shape ≢ "" then throw wide_error(nb.refusal_shape, nb.refusal_reason)
+
+    return kir_locals.TypedExpr { code ← "(§ § §)"(lhs.code, sym, rhs.code), wgsl_ty ← lhs.wgsl_ty }
+}
+
+@ public
+fn emit_proven_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    check_expr_node_bounds(w, decoded, report, node_id)
+    let body.Node node ← decoded.nodes[node_id]
+    let kir_bounds.NodeBound nb ← report.nodes[node_id]
+    mut string wide_ty ← ""
+
+    if nb.is_wide {
+        wide_ty ← require_proven_node_type(report, node_id)
+    }
+
+    switch node.kind {
+        case "GroupId", "ThreadId", "GroupSize" then return emit_builtin_index_expr(w, node, nb, wide_ty)
+        case "Const" then return emit_const_index_expr(w, node, nb, wide_ty)
+        case "Var" then return emit_var_index_expr(w, report, node, nb, wide_ty)
+        case "Convert" then return emit_convert_index_expr(w, decoded, report, node, nb, wide_ty)
+        case "Unary" then return emit_unary_index_expr(w, decoded, report, node, nb, wide_ty)
+        case "Arith" then return emit_arith_index_expr(w, decoded, report, node, nb, wide_ty)
+        default {
+            if nb.refusal_shape ≢ "" then throw wide_error(nb.refusal_shape, nb.refusal_reason)
+
+            throw wide_error("unsupported-index-expr", "program `§`, stage `§`: KIR expression kind `§` is not a valid WGSL index expression"(w.entry.program_name, w.entry.logical_name, node.kind))
+        }
+    }
+}
+
+fn compare_op_symbol(string op) → string ⇥ kir_locals.CodegenError {
+    switch op {
+        case "Eq" then return "=="
+        case "Ne" then return "!="
+        case "Lt" then return "<"
+        case "Le" then return "<="
+        case "Gt" then return ">"
+        case "Ge" then return ">="
+        default then throw wide_error("unsupported-guard-expr", "unsupported Compare op `§` in WGSL lane guard"(op))
+    }
+}
+
+fn emit_compare_guard_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    let string sym ← compare_op_symbol(node.op)
+
+    if node.children.length() ≢ 2 then throw stmt_error("invalid", "malformed-expr", "program `§`, stage `§`: Compare(`§`) requires 2 children, got §"(w.entry.program_name, w.entry.logical_name, node.op, node.children.length()))
+
+    let kir_locals.TypedExpr lhs ← emit_proven_index_expr(w, decoded, report, node.children[0])
+    let kir_locals.TypedExpr rhs ← emit_proven_index_expr(w, decoded, report, node.children[1])
+
+    if lhs.wgsl_ty ∉ ["u32", "i32"] or rhs.wgsl_ty ∉ ["u32", "i32"] or lhs.wgsl_ty ≢ rhs.wgsl_ty {
+        throw wide_error("type-mismatch", "guard Compare `§` has mismatched operand types (`§` vs `§`)"(node.op, lhs.wgsl_ty, rhs.wgsl_ty))
+    }
+
+    return kir_locals.TypedExpr { code ← "(§ § §)"(lhs.code, sym, rhs.code), wgsl_ty ← "bool" }
+}
+
+fn emit_bool_unary_guard_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.op ≢ "Not" then throw wide_error("unsupported-guard-expr", "unary op `§` is not a valid WGSL guard expression"(node.op))
+
+    if node.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-expr", "program `§`, stage `§`: Unary(Not) requires 1 child, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    let kir_locals.TypedExpr inner ← emit_proven_guard_expr(w, decoded, report, node.children[0])
+
+    if inner.wgsl_ty ≢ "bool" then throw type_error("type-mismatch", "guard Unary(Not) operand must be bool, got `§`"(inner.wgsl_ty))
+
+    return kir_locals.TypedExpr { code ← "(!§)"(inner.code), wgsl_ty ← "bool" }
+}
+
+fn emit_bool_arith_guard_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.op ∉ ["And", "Or"] then throw wide_error("unsupported-guard-expr", "arithmetic op `§` is not a valid boolean WGSL guard expression"(node.op))
+
+    if node.children.length() ≢ 2 then throw stmt_error("invalid", "malformed-expr", "program `§`, stage `§`: Arith(`§`) requires 2 children, got §"(w.entry.program_name, w.entry.logical_name, node.op, node.children.length()))
+
+    let kir_locals.TypedExpr lhs ← emit_proven_guard_expr(w, decoded, report, node.children[0])
+    let kir_locals.TypedExpr rhs ← emit_proven_guard_expr(w, decoded, report, node.children[1])
+
+    if lhs.wgsl_ty ≢ "bool" or rhs.wgsl_ty ≢ "bool" {
+        throw type_error("type-mismatch", "guard Arith(`§`) requires bool operands, got `§` and `§`"(node.op, lhs.wgsl_ty, rhs.wgsl_ty))
+    }
+
+    let string sym ← when node.op ≡ "And" then "&&" else "||"
+    return kir_locals.TypedExpr { code ← "(§ § §)"(lhs.code, sym, rhs.code), wgsl_ty ← "bool" }
+}
+
+@ public
+fn emit_proven_guard_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    check_expr_node_bounds(w, decoded, report, node_id)
+    let body.Node node ← decoded.nodes[node_id]
+    let kir_bounds.NodeBound nb ← report.nodes[node_id]
+
+    if nb.refusal_shape ≢ "" then throw wide_error(nb.refusal_shape, nb.refusal_reason)
+
+    switch node.kind {
+        case "Compare" then return emit_compare_guard_expr(w, decoded, report, node)
+        case "Unary" then return emit_bool_unary_guard_expr(w, decoded, report, node)
+        case "Arith" then return emit_bool_arith_guard_expr(w, decoded, report, node)
+        case "Const" {
+            if node.op ≢ "Bool" then throw wide_error("unsupported-guard-expr", "constant `Const(§)` is not a valid WGSL guard expression"(node.op))
+
+            return kir_locals.format_const_expr(node)
+        }
+        default then throw wide_error("unsupported-guard-expr", "program `§`, stage `§`: KIR expression kind `§` is not a valid WGSL guard expression"(w.entry.program_name, w.entry.logical_name, node.kind))
+    }
+}
+
+@ public
+fn emit_buffer_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed index_node_id) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    require_bounds_ok(report)
+    let kir_locals.TypedExpr idx ← emit_proven_index_expr(w, decoded, report, index_node_id)
+
+    if idx.wgsl_ty ∉ ["u32", "i32"] then throw type_error("type-mismatch", "buffer index must lower to u32 or i32, got `§`"(idx.wgsl_ty))
+
+    return idx
+}
+
+@ public
+fn emit_index_var_stmt(mut kir_locals.BodyWriter w, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.kind ≢ "Var" then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: expected `Var` statement, got `§`"(w.entry.program_name, w.entry.logical_name, stmt.kind))
+
+    if stmt.ty ∉ ["I64", "U64"] {
+        kir_locals.emit_var_stmt(mut w, stmt)
+        return
+    }
+
+    if stmt.type_kind ≢ "Scalar" then throw type_error("unsupported-type", "program `§`, stage `§`: non-scalar `Var` type kind `§` is unsupported on WGSL"(w.entry.program_name, w.entry.logical_name, stmt.type_kind))
+
+    let string wgsl_ty ← require_proven_var_type(report, stmt.var)
+    let string expected ← when stmt.ty ≡ "U64" then "u32" else "i32"
+
+    if wgsl_ty ≢ expected then throw wide_error("type-mismatch", "wide `Var` § type `§` narrowed to `§`, expected `§`"(stmt.var, stmt.ty, wgsl_ty, expected))
+
+    let kir_locals.LocalSlot slot ← kir_locals.declare_local(mut w, stmt.var, wgsl_ty, true)
+    kir_locals.emit_line(mut w, "var §: §;"(slot.wgsl_name, slot.wgsl_ty))
+}
+
+@ public
+fn emit_index_let_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.kind ≢ "Let" or stmt.children.length() ≢ 1 {
+        throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Let` statement requires 1 value expression"(w.entry.program_name, w.entry.logical_name))
+    }
+
+    let signed expr_id ← stmt.children[0]
+    check_expr_node_bounds(w, decoded, report, expr_id)
+    let bool wide_var ← report.nodes[expr_id].is_wide or var_is_wide_in_report(report, stmt.var)
+    mut string proven_var_ty ← ""
+
+    if wide_var {
+        proven_var_ty ← require_proven_var_type(report, stmt.var)
+    }
+
+    let kir_locals.TypedExpr rhs ← emit_proven_index_expr(w, decoded, report, expr_id)
+
+    if wide_var and rhs.wgsl_ty ≢ proven_var_ty {
+        throw wide_error("type-mismatch", "wide `Let` § expression type `§` does not match proven variable type `§`"(stmt.var, rhs.wgsl_ty, proven_var_ty))
+    }
+
+    let kir_locals.LocalSlot slot ← kir_locals.declare_local(mut w, stmt.var, rhs.wgsl_ty, false)
+    kir_locals.emit_line(mut w, "let §: § = §;"(slot.wgsl_name, slot.wgsl_ty, rhs.code))
+}
+
+@ public
+fn emit_index_assign_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.kind ≢ "Assign" or stmt.children.length() ≢ 1 {
+        throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Assign` statement requires 1 value expression"(w.entry.program_name, w.entry.logical_name))
+    }
+
+    let kir_locals.LocalSlot ∪ none found ← kir_locals.lookup_local(w, stmt.var)
+
+    if found ⊨ none then throw ref_error("undefined-local", "program `§`, stage `§`: assignment to undefined local var `§`"(w.entry.program_name, w.entry.logical_name, stmt.var))
+
+    let kir_locals.LocalSlot slot ↤ found
+
+    if ¬ slot.is_mutable then throw stmt_error("invalid", "immutable-assign", "program `§`, stage `§`: cannot assign to immutable local `§` (var_id §)"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, stmt.var))
+
+    if var_is_wide_in_report(report, stmt.var) {
+        let string var_ty ← require_proven_var_type(report, stmt.var)
+
+        if var_ty ≢ slot.wgsl_ty then throw wide_error("type-mismatch", "wide `Assign` to `§` has proven type `§` vs slot type `§`"(slot.wgsl_name, var_ty, slot.wgsl_ty))
+    }
+
+    let kir_locals.TypedExpr rhs ← emit_proven_index_expr(w, decoded, report, stmt.children[0])
+
+    if rhs.wgsl_ty ≢ slot.wgsl_ty then throw type_error("type-mismatch", "program `§`, stage `§`: cannot assign `§` expression to `§` local `§`"(w.entry.program_name, w.entry.logical_name, rhs.wgsl_ty, slot.wgsl_ty, slot.wgsl_name))
+
+    kir_locals.emit_line(mut w, "§ = §;"(slot.wgsl_name, rhs.code))
+}
+
++++ faber test
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:kir"
+import from "faber:kir/body"
+import from "faber:kir/body_decode"
+import from "faber:kir/program"
+import from "faber:kir/target"
+import from "faber:process"
+import from "faber:sexp"
+import from "faber:value"
+import from "./kir_admit"
+import from "./kir_bounds"
+import from "./kir_entry"
+import from "./kir_locals"
+import from "./kir_names"
+
+class DecodedFixture {
+    let kir_admit.AdmittedStage stage
+    let body.Body body
+    let kir_bounds.BoundsReport report
+}
+
+class BodyBuilder {
+    mut list<body.Node> nodes
+}
+
+fn read_fixture_bytes(string name) → list<b8> {
+    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+
+    if fs.exists(repo_rel) then return fs.read_bytes(repo_rel) ⊥ []
+
+    let string pkg_rel ← path.join(["tests", "fixtures", "kir", name])
+    return fs.read_bytes(pkg_rel) ⊥ []
+}
+
+fn decode_fixture(string name) → DecodedFixture {
+    let list<b8> raw ← read_fixture_bytes(name)
+    assert raw.length() ≻ 0
+    let sexp.Limits wire ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire ← wire, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
+    let list<kir.Envelope> envs ← kir.decode(raw, limits) ⊥ []
+    assert envs.length() ≡ 1
+    let kir.Envelope env ← envs[0]
+    let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), limits.target_bytes, limits.target_depth) ⊥ target.Target { schema ← 0, id ← "", kind ← "", subgroup_width ← 0, max_workgroup ← 0, max_grid ← [], shared_bytes ← 0, shared_banks ← null, shared_pad ← 0, vector_width_bytes ← 0, vector_align ← "", uniform_control_required ← false, fragments ← [], routines ← [], math_library ← "", fill ← target.FillRules { grid_partial_cap ← 0, gemv_rows_per_workgroup ← 0 }, max_private_bytes ← null, features ← [] }
+    let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id) ⊥ program.Program { tree ← env.tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }
+    let kir_admit.AdmittedStage stage ← kir_admit.admit_program(prog, tgt) ⊥ kir_admit.AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← kir_admit.AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
+    let body.Limits blim ← body.Limits { nodes ← 524288, depth ← 128 }
+    let body.Body decoded ← body_decode.decode(prog.tree, prog.stages[0].work.body, blim) ⊥ body.Body { nodes ← [], roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, stage.launch)
+    return DecodedFixture { stage ← stage, body ← decoded, report ← report }
+}
+
+fn make_launch(signed gx, signed wx) → kir_admit.AdmittedLaunch {
+    return kir_admit.AdmittedLaunch { grid_x ← gx, grid_y ← 1, grid_z ← 1, workgroup_x ← wx, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← wx }
+}
+
+fn make_stage(string prog_name, string stage_name, signed gx, signed wx) → kir_admit.AdmittedStage {
+    return kir_admit.AdmittedStage { program_name ← prog_name, stage_name ← stage_name, tier ← "Default", determinism ← "Bounded", launch ← make_launch(gx, wx) }
+}
+
+fn make_writer(kir_admit.AdmittedStage stage, body.Body decoded) → kir_locals.BodyWriter {
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← stage.program_name, logical_name ← stage.stage_name, wgsl_name ← stage.stage_name, launch ← stage.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+    mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(entry, k_names)
+    w.indent ← 0
+    return w
+}
+
+fn new_builder() → BodyBuilder {
+    let body.NodeDraft root ← body.new_draft("Block", "block")
+    return BodyBuilder { nodes ← [body.freeze_node(root)] }
+}
+
+fn push_node(mut BodyBuilder b, body.Node n) → signed {
+    let signed id ← b.nodes.length()
+    b.nodes.append(n)
+    return id
+}
+
+fn add_block(mut BodyBuilder b, list<signed> stmts) → signed {
+    mut body.NodeDraft d ← body.new_draft("Block", "block")
+    d.children ← stmts
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_axis(mut BodyBuilder b, string kind, string axis) → signed {
+    mut body.NodeDraft d ← body.new_draft(kind, "expr")
+    d.op ← axis
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_int(mut BodyBuilder b, string ty, string text) → signed {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← "Int"
+    d.ty ← ty
+    d.text ← text
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_bool(mut BodyBuilder b, string text) → signed {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← "Bool"
+    d.ty ← "Bool"
+    d.text ← text
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_f32(mut BodyBuilder b, string bits) → signed {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← "Float"
+    d.ty ← "F32"
+    d.text ← bits
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_convert(mut BodyBuilder b, string to_ty, signed val_id, string policy, bool ranged) → signed {
+    mut body.NodeDraft d ← body.new_draft("Convert", "expr")
+    d.ty ← to_ty
+    d.policy ← policy
+    d.policy_ranged ← ranged
+    d.rounding ← "NearestEven"
+    d.children ← [val_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_arith(mut BodyBuilder b, string op, signed lhs, signed rhs) → signed {
+    mut body.NodeDraft d ← body.new_draft("Arith", "expr")
+    d.op ← op
+    d.children ← [lhs, rhs]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_unary(mut BodyBuilder b, string op, signed x) → signed {
+    mut body.NodeDraft d ← body.new_draft("Unary", "expr")
+    d.op ← op
+    d.children ← [x]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_compare(mut BodyBuilder b, string op, signed lhs, signed rhs) → signed {
+    mut body.NodeDraft d ← body.new_draft("Compare", "expr")
+    d.op ← op
+    d.children ← [lhs, rhs]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_var_ref(mut BodyBuilder b, signed var_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Var", "expr")
+    d.var ← var_id
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_buffer(mut BodyBuilder b, string param, signed idx_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Buffer", "place")
+    d.text ← param
+    d.children ← [idx_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_load(mut BodyBuilder b, string param, signed idx_id) → signed {
+    let signed place ← add_buffer(mut b, param, idx_id)
+    mut body.NodeDraft d ← body.new_draft("Load", "expr")
+    d.width ← "W1"
+    d.align ← "Element"
+    d.children ← [place]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_scalar_of(mut BodyBuilder b, string name) → signed {
+    mut body.NodeDraft d ← body.new_draft("ScalarOf", "expr")
+    d.text ← name
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_var_decl(mut BodyBuilder b, signed var_id, string scalar_ty) → signed {
+    mut body.NodeDraft d ← body.new_draft("Var", "stmt")
+    d.var ← var_id
+    d.type_kind ← "Scalar"
+    d.ty ← scalar_ty
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_let(mut BodyBuilder b, signed var_id, signed expr_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Let", "stmt")
+    d.var ← var_id
+    d.children ← [expr_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_assign(mut BodyBuilder b, signed var_id, signed expr_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Assign", "stmt")
+    d.var ← var_id
+    d.children ← [expr_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_store(mut BodyBuilder b, string param, signed idx_id, signed val_id) → signed {
+    let signed place ← add_buffer(mut b, param, idx_id)
+    mut body.NodeDraft d ← body.new_draft("Store", "stmt")
+    d.width ← "W1"
+    d.policy ← "Plain"
+    d.align ← "Element"
+    d.children ← [place, val_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_if(mut BodyBuilder b, signed cond_id, signed then_blk, signed else_blk) → signed {
+    mut body.NodeDraft d ← body.new_draft("If", "stmt")
+    d.children ← [cond_id, then_blk, else_blk]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_lane_expr(mut BodyBuilder b, string target_ty) → signed {
+    let signed gid_raw ← add_axis(mut b, "GroupId", "X")
+    let signed gid ← add_convert(mut b, "U64", gid_raw, "Plain", false)
+    let signed gsz_raw ← add_axis(mut b, "GroupSize", "X")
+    let signed gsz ← add_convert(mut b, "U64", gsz_raw, "Plain", false)
+    let signed tid_raw ← add_axis(mut b, "ThreadId", "X")
+    let signed tid ← add_convert(mut b, "U64", tid_raw, "Plain", false)
+    let signed mul ← add_arith(mut b, "Mul", gid, gsz)
+    let signed u64_lane ← add_arith(mut b, "Add", mul, tid)
+
+    if target_ty ≡ "U64" then return u64_lane
+
+    return add_convert(mut b, target_ty, u64_lane, "Plain", false)
+}
+
+fn finish_body(mut BodyBuilder b, list<signed> roots) → body.Body {
+    let body.Node root0 ← b.nodes[0]
+    b.nodes[0] ← body.Node { kind ← root0.kind, role ← root0.role, text ← root0.text, op ← root0.op, ty ← root0.ty, type_kind ← root0.type_kind, policy ← root0.policy, policy_ranged ← root0.policy_ranged, policy_lo ← root0.policy_lo, policy_hi ← root0.policy_hi, rounding ← root0.rounding, width ← root0.width, align ← root0.align, align_bytes ← root0.align_bytes, var ← root0.var, type_node ← root0.type_node, axis ← root0.axis, meta ← root0.meta, size_node ← root0.size_node, flag_a ← root0.flag_a, flag_b ← root0.flag_b, children ← roots }
+    return body.Body { nodes ← b.nodes, roots ← roots, folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+}
+
+fn validate_with_naga_if_present(string wgsl_src) → void {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(["naga", "--stdin-file-path", "kir_index_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
+    }
+    catch err {
+        match err {
+            case fault.IoFault.NotFound let ? then return
+            case _ then panic "unexpected naga invocation failure"
+        }
+    }
+
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    assert status ≡ 0
+    assert stderr_text ≡ ""
+}
+
+fn assert_no_64bit_tokens(string wgsl_src) → void {
+    assert ¬ wgsl_src.contains("i64")
+    assert ¬ wgsl_src.contains("u64")
+    assert ¬ wgsl_src.contains("I64")
+    assert ¬ wgsl_src.contains("U64")
+}
+
+# Tiny independent WGSL integer-expression evaluator for affine parity checks.
+class EvalCursor {
+    let string src
+    mut signed pos
+    let signed wg_x
+    let signed lid_x
+    let signed v0
+    let signed v6
+}
+
+fn skip_ws(mut EvalCursor c) → void {
+    let list<b8> bs ↤ c.src
+
+    for ∞ while c.pos ≺ bs.length() {
+        let signed ch ↤ bs[c.pos] ↦ u8
+
+        if ch ≢ 32 then break
+
+        c.pos ↑
+    }
+}
+
+fn peek_char(mut EvalCursor c) → signed {
+    skip_ws(mut c)
+    let list<b8> bs ↤ c.src
+
+    if c.pos ≽ bs.length() then return -1
+
+    let signed ch ↤ bs[c.pos] ↦ u8
+    return ch
+}
+
+fn starts_at(mut EvalCursor c, string lit) → bool {
+    skip_ws(mut c)
+    let list<b8> bs ↤ c.src
+    let list<b8> lbs ↤ lit
+
+    if c.pos + lbs.length() ≻ bs.length() then return false
+
+    for range 0 ‥ lbs.length() let i {
+        if bs[c.pos + i] ≢ lbs[i] then return false
+    }
+
+    return true
+}
+
+fn consume_lit(mut EvalCursor c, string lit) → bool {
+    if ¬ starts_at(mut c, lit) then return false
+
+    c.pos ← c.pos + lit.length()
+    return true
+}
+
+fn eval_uint_lit(mut EvalCursor c) → signed {
+    let list<b8> bs ↤ c.src
+    mut signed acc ← 0
+    mut signed digits ← 0
+
+    for ∞ while c.pos ≺ bs.length() {
+        let signed b ↤ bs[c.pos] ↦ u8
+
+        if b ≺ 48 or b ≻ 57 then break
+
+        acc ← acc * 10 + (b - 48)
+        digits ↑
+        c.pos ↑
+    }
+
+    assert digits ≻ 0
+    let signed suffix ← peek_char(mut c)
+
+    if suffix ≡ 117 or suffix ≡ 105 {
+        c.pos ↑
+    }
+
+    return acc
+}
+
+fn read_bin_op(mut EvalCursor c) → string {
+    if consume_lit(mut c, "+") then return "+"
+
+    if consume_lit(mut c, "-") then return "-"
+
+    if consume_lit(mut c, "*") then return "*"
+
+    if consume_lit(mut c, ">=") then return ">="
+
+    panic "unexpected operator in WGSL test expr"
+}
+
+fn eval_paren_expr(mut EvalCursor c) → signed {
+    if consume_lit(mut c, "-") {
+        let signed val ← eval_wgsl_expr(mut c)
+        assert consume_lit(mut c, ")")
+        return 0 - val
+    }
+
+    let signed lhs ← eval_wgsl_expr(mut c)
+    let string op ← read_bin_op(mut c)
+    let signed rhs ← eval_wgsl_expr(mut c)
+    assert consume_lit(mut c, ")")
+
+    switch op {
+        case "+" then return lhs + rhs
+        case "-" then return lhs - rhs
+        case "*" then return lhs * rhs
+        case ">=" then return when lhs ≽ rhs then 1 else 0
+        default then panic "unreachable"
+    }
+}
+
+fn eval_wgsl_expr(mut EvalCursor c) → signed {
+    skip_ws(mut c)
+
+    if consume_lit(mut c, "i32(") or consume_lit(mut c, "u32(") {
+        let signed inner ← eval_wgsl_expr(mut c)
+        assert consume_lit(mut c, ")")
+        return inner
+    }
+
+    if consume_lit(mut c, "(") then return eval_paren_expr(mut c)
+
+    if consume_lit(mut c, "wg_id.x") then return c.wg_x
+
+    if consume_lit(mut c, "lid.x") then return c.lid_x
+
+    if consume_lit(mut c, "v_0") then return c.v0
+
+    if consume_lit(mut c, "v_6") then return c.v6
+
+    return eval_uint_lit(mut c)
+}
+
+fn eval_expr_at(string src, signed wg_x, signed lid_x, signed v0, signed v6) → signed {
+    mut EvalCursor c ← EvalCursor { src ← src, pos ← 0, wg_x ← wg_x, lid_x ← lid_x, v0 ← v0, v6 ← v6 }
+    let signed out ← eval_wgsl_expr(mut c)
+    skip_ws(mut c)
+    assert c.pos ≡ src.length()
+    return out
+}
+
+fn expect_index_err(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_proven_index_expr(w, decoded, report, node_id)
+        panic "expected emit_proven_index_expr error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_guard_err(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_proven_guard_expr(w, decoded, report, node_id)
+        panic "expected emit_proven_guard_expr error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_buf_err(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_buffer_index_expr(w, decoded, report, node_id)
+        panic "expected emit_buffer_index_expr error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_bounds_err(kir_bounds.BoundsReport report) → kir_locals.CodegenError {
+    do {
+        require_bounds_ok(report)
+        panic "expected require_bounds_ok error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_node_type_err(kir_bounds.BoundsReport report, signed node_id) → kir_locals.CodegenError {
+    do {
+        let _ ? ← require_proven_node_type(report, node_id)
+        panic "expected require_proven_node_type error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_var_type_err(kir_bounds.BoundsReport report, signed var_id) → kir_locals.CodegenError {
+    do {
+        let _ ? ← require_proven_var_type(report, var_id)
+        panic "expected require_proven_var_type error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_var_stmt_err(mut kir_locals.BodyWriter w, kir_bounds.BoundsReport report, body.Node stmt) → kir_locals.CodegenError {
+    do {
+        emit_index_var_stmt(mut w, report, stmt)
+        panic "expected emit_index_var_stmt error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_let_stmt_err(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → kir_locals.CodegenError {
+    do {
+        emit_index_let_stmt(mut w, decoded, report, stmt)
+        panic "expected emit_index_let_stmt error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_assign_stmt_err(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → kir_locals.CodegenError {
+    do {
+        emit_index_assign_stmt(mut w, decoded, report, stmt)
+        panic "expected emit_index_assign_stmt error"
+    }
+    catch err {
+        return err
+    }
+}
+
+test "lowers real flat_copy.kir wide indices var 0 (u32) and var 6 (i32) and validates WGSL with naga" {
+    let DecodedFixture fix ← decode_fixture("flat_copy.kir")
+    require_bounds_ok(fix.report) ⊥ pass
+    assert fix.report.ok
+    assert (require_proven_var_type(fix.report, 0) ⊥ "") ≡ "u32"
+    assert (require_proven_var_type(fix.report, 6) ⊥ "") ≡ "i32"
+
+    mut kir_locals.BodyWriter w ← make_writer(fix.stage, fix.body)
+    emit_index_let_stmt(mut w, fix.body, fix.report, fix.body.nodes[2]) ⊥ pass
+    let kir_locals.TypedExpr load_idx ← emit_buffer_index_expr(w, fix.body, fix.report, 22) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert load_idx.wgsl_ty ≡ "u32"
+    assert load_idx.code ≡ "v_0"
+
+    emit_index_let_stmt(mut w, fix.body, fix.report, fix.body.nodes[5]) ⊥ pass
+    let kir_locals.TypedExpr store_idx ← emit_buffer_index_expr(w, fix.body, fix.report, 18) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert store_idx.wgsl_ty ≡ "i32"
+    assert store_idx.code ≡ "v_6"
+
+    assert w.lines[0] ≡ "let v_0: u32 = ((wg_id.x * 64u) + lid.x);"
+    assert w.lines[1] ≡ "let v_6: i32 = i32(((wg_id.x * 64u) + lid.x));"
+
+    let string decls ← "@group(0) @binding(0) var<storage, read> b0: array<f32>;\n@group(0) @binding(1) var<storage, read_write> b1: array<f32>;\n\n"
+    let string body_wgsl ← kir_entry.emit_entry_module(w.entry, [w.lines[0], w.lines[1], "b1[§] = b0[§];"(store_idx.code, load_idx.code), "return;"])
+    let string full_wgsl ← decls + body_wgsl
+    assert_no_64bit_tokens(full_wgsl)
+    validate_with_naga_if_present(full_wgsl)
+}
+
+test "lowers nondiv_transform.kir guard and indices across first, boundary, last logical, and extra lanes" {
+    let DecodedFixture fix ← decode_fixture("nondiv_transform.kir")
+    assert fix.report.ok
+    mut kir_locals.BodyWriter w ← make_writer(fix.stage, fix.body)
+
+    # Node 4: Let var 0 = ((GroupId.X * GroupSize.X) + ThreadId.X)
+    emit_index_let_stmt(mut w, fix.body, fix.report, fix.body.nodes[4]) ⊥ pass
+    # Node 7: Compare(Ge, lane, 70u64)
+    let kir_locals.TypedExpr guard ← emit_proven_guard_expr(w, fix.body, fix.report, 7) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert guard.wgsl_ty ≡ "bool"
+    assert guard.code ≡ "(((wg_id.x * 64u) + lid.x) >= 70u)"
+
+    # Node 17: Let var 6 = Convert(I64, lane)
+    emit_index_let_stmt(mut w, fix.body, fix.report, fix.body.nodes[17]) ⊥ pass
+    let kir_locals.TypedExpr b0_idx ← emit_buffer_index_expr(w, fix.body, fix.report, 51) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    let kir_locals.TypedExpr b1_idx ← emit_buffer_index_expr(w, fix.body, fix.report, 48) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert b0_idx.wgsl_ty ≡ "u32"
+    assert b1_idx.wgsl_ty ≡ "i32"
+
+    # Evaluate against independent reference across first (0), boundary (63, 64), last logical (69), and extra (127).
+    let list<list<signed>> cases ← [[0, 0, 0, 0], [0, 63, 63, 0], [1, 0, 64, 0], [1, 5, 69, 0], [1, 63, 127, 1]]
+
+    for from cases let c {
+        let signed wg_x ← c[0]
+        let signed lid_x ← c[1]
+        let signed expected_lane ← c[2]
+        let signed expected_guard ← c[3]
+        let signed ref_lane ← wg_x * 64 + lid_x
+        let signed ref_guard ← when ref_lane ≽ 70 then 1 else 0
+        assert ref_lane ≡ expected_lane
+        assert ref_guard ≡ expected_guard
+
+        let string lane_rhs ← "((wg_id.x * 64u) + lid.x)"
+        assert eval_expr_at(lane_rhs, wg_x, lid_x, 0, 0) ≡ ref_lane
+        assert eval_expr_at(guard.code, wg_x, lid_x, 0, 0) ≡ ref_guard
+    }
+
+    let string decls ← "@group(0) @binding(0) var<storage, read> b0: array<f32>;\n@group(0) @binding(1) var<storage, read_write> b1: array<f32>;\n\n"
+    let list<string> lines ← [w.lines[0], "if (§) {"(guard.code), "    return;", "}", w.lines[1], "b1[§] = (b0[§] * 2.0f) + 1.0f;"(b1_idx.code, b0_idx.code), "return;"]
+    let string full_wgsl ← decls + kir_entry.emit_entry_module(w.entry, lines)
+    assert_no_64bit_tokens(full_wgsl)
+    validate_with_naga_if_present(full_wgsl)
+}
+
+test "verifies affine stride/offset and signed negative-stride halo against reference and naga" {
+    mut BodyBuilder b ← new_builder()
+    let signed lane_u ← add_lane_expr(mut b, "U64")
+    let signed let_u ← add_let(mut b, 0, lane_u)
+    let signed vr_u ← add_var_ref(mut b, 0)
+    let signed nine ← add_int(mut b, "U64", "9")
+    let signed scaled ← add_arith(mut b, "Mul", vr_u, nine)
+    let signed eight ← add_int(mut b, "U64", "8")
+    let signed aff_idx ← add_arith(mut b, "Add", scaled, eight)
+
+    let signed lane_i ← add_lane_expr(mut b, "I64")
+    let signed let_i ← add_let(mut b, 6, lane_i)
+    let signed vr_i ← add_var_ref(mut b, 6)
+    let signed one_a ← add_int(mut b, "I64", "1")
+    let signed halo_neg ← add_arith(mut b, "Sub", vr_i, one_a)
+    let signed one_b ← add_int(mut b, "I64", "1")
+    let signed halo_idx ← add_arith(mut b, "Add", halo_neg, one_b)
+
+    let signed zf ← add_f32(mut b, "0")
+    let signed st0 ← add_store(mut b, "b0", aff_idx, zf)
+    let signed st1 ← add_store(mut b, "b1", halo_idx, zf)
+    let body.Body decoded ← finish_body(mut b, [let_u, let_i, st0, st1])
+    let kir_admit.AdmittedStage stage ← make_stage("p_aff", "k_aff", 2, 64)
+    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, stage.launch)
+    assert report.ok
+
+    mut kir_locals.BodyWriter w ← make_writer(stage, decoded)
+    emit_index_let_stmt(mut w, decoded, report, decoded.nodes[let_u]) ⊥ pass
+    emit_index_let_stmt(mut w, decoded, report, decoded.nodes[let_i]) ⊥ pass
+    let kir_locals.TypedExpr aff_wgsl ← emit_buffer_index_expr(w, decoded, report, aff_idx) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    let kir_locals.TypedExpr halo_wgsl ← emit_buffer_index_expr(w, decoded, report, halo_idx) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+
+    assert aff_wgsl.wgsl_ty ≡ "u32"
+    assert aff_wgsl.code ≡ "((v_0 * 9u) + 8u)"
+    assert halo_wgsl.wgsl_ty ≡ "i32"
+    assert halo_wgsl.code ≡ "((v_6 - 1i) + 1i)"
+
+    let list<list<signed>> cases ← [[0, 0], [0, 63], [1, 0], [1, 5], [1, 63]]
+
+    for from cases let c {
+        let signed wg_x ← c[0]
+        let signed lid_x ← c[1]
+        let signed lane ← wg_x * 64 + lid_x
+        let signed ref_aff ← lane * 9 + 8
+        let signed ref_halo ← (lane - 1) + 1
+        assert eval_expr_at(aff_wgsl.code, wg_x, lid_x, lane, lane) ≡ ref_aff
+        assert eval_expr_at(halo_wgsl.code, wg_x, lid_x, lane, lane) ≡ ref_halo
+    }
+
+    let string decls ← "@group(0) @binding(0) var<storage, read_write> b0: array<f32>;\n@group(0) @binding(1) var<storage, read_write> b1: array<f32>;\n\n"
+    let list<string> lines ← [w.lines[0], w.lines[1], "b0[§] = 0.0f;"(aff_wgsl.code), "b1[§] = 1.0f;"(halo_wgsl.code), "return;"]
+    let string full_wgsl ← decls + kir_entry.emit_entry_module(w.entry, lines)
+    assert_no_64bit_tokens(full_wgsl)
+    validate_with_naga_if_present(full_wgsl)
+}
+
+test "lowers wide copies, mutable reassignments, boolean guards, unary neg, and extrema literals" {
+    mut BodyBuilder b ← new_builder()
+    let signed lane_u ← add_lane_expr(mut b, "U64")
+    let signed let_u0 ← add_let(mut b, 0, lane_u)
+    let signed vr_u0 ← add_var_ref(mut b, 0)
+    let signed let_copy ← add_let(mut b, 1, vr_u0)
+    let signed decl_mut ← add_var_decl(mut b, 2, "I64")
+    let signed five_i ← add_int(mut b, "I64", "5")
+    let signed neg_five ← add_unary(mut b, "Neg", five_i)
+    let signed assign_a ← add_assign(mut b, 2, neg_five)
+    let signed vr_copy ← add_var_ref(mut b, 1)
+    let signed conv_i ← add_convert(mut b, "I64", vr_copy, "Plain", false)
+    let signed assign_b ← add_assign(mut b, 2, conv_i)
+
+    # Guard: !(v_0 >= 70u64) && (v_2 == v_2 || false)
+    let signed c70 ← add_int(mut b, "U64", "70")
+    let signed vr_g0 ← add_var_ref(mut b, 0)
+    let signed cmp_ge ← add_compare(mut b, "Ge", vr_g0, c70)
+    let signed not_ge ← add_unary(mut b, "Not", cmp_ge)
+    let signed vr_g2a ← add_var_ref(mut b, 2)
+    let signed vr_g2b ← add_var_ref(mut b, 2)
+    let signed cmp_eq ← add_compare(mut b, "Eq", vr_g2a, vr_g2b)
+    let signed b_false ← add_bool(mut b, "false")
+    let signed or_expr ← add_arith(mut b, "Or", cmp_eq, b_false)
+    let signed guard_and ← add_arith(mut b, "And", not_ge, or_expr)
+
+    let signed zf ← add_f32(mut b, "0")
+    let signed vr_st ← add_var_ref(mut b, 2)
+    let signed st ← add_store(mut b, "b0", vr_st, zf)
+    let signed then_b ← add_block(mut b, [st])
+    let signed else_b ← add_block(mut b, [])
+    let signed if_s ← add_if(mut b, guard_and, then_b, else_b)
+    let signed idx_probe ← add_var_ref(mut b, 2)
+    let body.Body decoded ← finish_body(mut b, [let_u0, let_copy, decl_mut, assign_a, assign_b, if_s])
+    let kir_admit.AdmittedStage stage ← make_stage("p_mut", "k_mut", 2, 64)
+    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, stage.launch)
+    assert report.ok
+
+    mut kir_locals.BodyWriter w ← make_writer(stage, decoded)
+    emit_index_let_stmt(mut w, decoded, report, decoded.nodes[let_u0]) ⊥ pass
+    emit_index_let_stmt(mut w, decoded, report, decoded.nodes[let_copy]) ⊥ pass
+    emit_index_var_stmt(mut w, report, decoded.nodes[decl_mut]) ⊥ pass
+    emit_index_assign_stmt(mut w, decoded, report, decoded.nodes[assign_a]) ⊥ pass
+    emit_index_assign_stmt(mut w, decoded, report, decoded.nodes[assign_b]) ⊥ pass
+
+    let kir_locals.TypedExpr g ← emit_proven_guard_expr(w, decoded, report, guard_and) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    let kir_locals.TypedExpr idx ← emit_buffer_index_expr(w, decoded, report, idx_probe) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    let _ ? ← idx
+
+    assert w.lines[1] ≡ "let v_1: u32 = v_0;"
+    assert w.lines[2] ≡ "var v_2: i32;"
+    assert w.lines[3] ≡ "v_2 = (-5i);"
+    assert w.lines[4] ≡ "v_2 = i32(v_1);"
+    assert g.wgsl_ty ≡ "bool"
+    assert g.code ≡ "((!(v_0 >= 70u)) && ((v_2 == v_2) || false))"
+
+    let string decls ← "@group(0) @binding(0) var<storage, read_write> b0: array<f32>;\n\n"
+    let list<string> lines ← [w.lines[0], w.lines[1], w.lines[2], w.lines[3], w.lines[4], "if (§) {"(g.code), "    b0[v_2] = 0.0f;", "}", "return;"]
+    let string full_wgsl ← decls + kir_entry.emit_entry_module(w.entry, lines)
+    assert_no_64bit_tokens(full_wgsl)
+    validate_with_naga_if_present(full_wgsl)
+
+    # Also verify I64::MIN (-2147483648) and U64::32MAX (4294967295) literal formatting.
+    mut BodyBuilder b_ext ← new_builder()
+    let signed min_k ← add_int(mut b_ext, "I64", "-2147483648")
+    let signed max_uk ← add_int(mut b_ext, "U64", "4294967295")
+    let signed zf2 ← add_f32(mut b_ext, "0")
+    let signed st_min ← add_store(mut b_ext, "b0", min_k, zf2)
+    let signed st_max ← add_store(mut b_ext, "b1", max_uk, zf2)
+    let body.Body dec_ext ← finish_body(mut b_ext, [st_min, st_max])
+    let kir_bounds.BoundsReport rep_ext ← kir_bounds.analyze_body(dec_ext, make_launch(1, 1))
+    assert rep_ext.ok
+    let kir_locals.BodyWriter w_ext ← make_writer(stage, dec_ext)
+    let kir_locals.TypedExpr t_min ← emit_buffer_index_expr(w_ext, dec_ext, rep_ext, min_k) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    let kir_locals.TypedExpr t_max ← emit_buffer_index_expr(w_ext, dec_ext, rep_ext, max_uk) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert t_min.wgsl_ty ≡ "i32"
+    assert t_min.code ≡ "(-2147483647i - 1i)"
+    assert t_max.wgsl_ty ≡ "u32"
+    assert t_max.code ≡ "4294967295u"
+}
+
+test "refuses overflowing product, negative unsigned result, unsupported policies, escapes, and unproved sources" {
+    # 1. Overflowing product: (2000000000 * 3) - 6000000000
+    mut BodyBuilder b_ov ← new_builder()
+    let signed lhs_ov ← add_int(mut b_ov, "I64", "2000000000")
+    let signed rhs_ov ← add_int(mut b_ov, "I64", "3")
+    let signed mul_ov ← add_arith(mut b_ov, "Mul", lhs_ov, rhs_ov)
+    let signed big_ov ← add_int(mut b_ov, "I64", "6000000000")
+    let signed sub_ov ← add_arith(mut b_ov, "Sub", mul_ov, big_ov)
+    let signed zf_ov ← add_f32(mut b_ov, "0")
+    let signed st_ov ← add_store(mut b_ov, "b0", sub_ov, zf_ov)
+    let body.Body dec_ov ← finish_body(mut b_ov, [st_ov])
+    let kir_admit.AdmittedStage stg_ov ← make_stage("p_ov", "k_ov", 1, 64)
+    let kir_bounds.BoundsReport rep_ov ← kir_bounds.analyze_body(dec_ov, stg_ov.launch)
+    let kir_locals.BodyWriter w_ov ← make_writer(stg_ov, dec_ov)
+    let kir_locals.CodegenError err_ov1 ← expect_bounds_err(rep_ov)
+    assert err_ov1.issue ≡ "wgsl_kir_wide_refused"
+    assert err_ov1.shape ≡ "intermediate-overflow"
+    let kir_locals.CodegenError err_ov2 ← expect_buf_err(w_ov, dec_ov, rep_ov, sub_ov)
+    assert err_ov2.issue ≡ "wgsl_kir_wide_refused"
+    let kir_locals.CodegenError err_ov3 ← expect_index_err(w_ov, dec_ov, rep_ov, mul_ov)
+    assert err_ov3.issue ≡ "wgsl_kir_wide_refused"
+
+    # 1b. Overflowing product on large launch: lane * 1000000000
+    mut BodyBuilder b_lg ← new_builder()
+    let signed lane_lg ← add_lane_expr(mut b_lg, "U64")
+    let signed scale_lg ← add_int(mut b_lg, "U64", "1000000000")
+    let signed prod_lg ← add_arith(mut b_lg, "Mul", lane_lg, scale_lg)
+    let signed zf_lg ← add_f32(mut b_lg, "0")
+    let signed st_lg ← add_store(mut b_lg, "b0", prod_lg, zf_lg)
+    let body.Body dec_lg ← finish_body(mut b_lg, [st_lg])
+    let kir_admit.AdmittedStage stg_lg ← make_stage("p_lg", "k_lg", 2, 64)
+    let kir_bounds.BoundsReport rep_lg ← kir_bounds.analyze_body(dec_lg, stg_lg.launch)
+    let kir_locals.BodyWriter w_lg ← make_writer(stg_lg, dec_lg)
+    let kir_locals.CodegenError err_lg ← expect_index_err(w_lg, dec_lg, rep_lg, prod_lg)
+    assert err_lg.issue ≡ "wgsl_kir_wide_refused"
+    assert err_lg.shape ≡ "intermediate-overflow"
+
+    # 2. Negative stride result into U64
+    mut BodyBuilder b_neg ← new_builder()
+    let signed lane_n ← add_lane_expr(mut b_neg, "U64")
+    let signed one_n ← add_int(mut b_neg, "U64", "1")
+    let signed sub_n ← add_arith(mut b_neg, "Sub", lane_n, one_n)
+    let signed zf_n ← add_f32(mut b_neg, "0")
+    let signed st_n ← add_store(mut b_neg, "b0", sub_n, zf_n)
+    let body.Body dec_n ← finish_body(mut b_neg, [st_n])
+    let kir_bounds.BoundsReport rep_n ← kir_bounds.analyze_body(dec_n, stg_ov.launch)
+    let kir_locals.BodyWriter w_n ← make_writer(stg_ov, dec_n)
+    let kir_locals.CodegenError err_n ← expect_index_err(w_n, dec_n, rep_n, sub_n)
+    assert err_n.issue ≡ "wgsl_kir_wide_refused"
+    assert err_n.shape ≡ "intermediate-overflow"
+
+    # 3. Unsupported conversion policies (Wrapping, Saturating, ranged)
+    for from [["Wrapping", "false"], ["Saturating", "false"], ["Plain", "true"]] let pol {
+        mut BodyBuilder b_p ← new_builder()
+        let signed tid_p ← add_axis(mut b_p, "ThreadId", "X")
+        let signed conv_p ← add_convert(mut b_p, "I64", tid_p, pol[0], pol[1] ≡ "true")
+        let signed zf_p ← add_f32(mut b_p, "0")
+        let signed st_p ← add_store(mut b_p, "b0", conv_p, zf_p)
+        let body.Body dec_p ← finish_body(mut b_p, [st_p])
+        let kir_bounds.BoundsReport rep_p ← kir_bounds.analyze_body(dec_p, stg_ov.launch)
+        let kir_locals.BodyWriter w_p ← make_writer(stg_ov, dec_p)
+        let kir_locals.CodegenError err_p ← expect_index_err(w_p, dec_p, rep_p, conv_p)
+        assert err_p.issue ≡ "wgsl_kir_wide_refused"
+        assert err_p.shape ≡ "unsupported-policy"
+    }
+
+    # 4a. Mixed-domain escape: Store.value storing wide value
+    mut BodyBuilder b_esc ← new_builder()
+    let signed lane_e ← add_lane_expr(mut b_esc, "I64")
+    let signed let_e ← add_let(mut b_esc, 0, lane_e)
+    let signed vr_e ← add_var_ref(mut b_esc, 0)
+    let signed idx_e ← add_int(mut b_esc, "U32", "0")
+    let signed st_e ← add_store(mut b_esc, "b0", idx_e, vr_e)
+    let body.Body dec_e ← finish_body(mut b_esc, [let_e, st_e])
+    let kir_bounds.BoundsReport rep_e ← kir_bounds.analyze_body(dec_e, stg_ov.launch)
+    mut kir_locals.BodyWriter w_e ← make_writer(stg_ov, dec_e)
+    let kir_locals.CodegenError err_e ← expect_node_type_err(rep_e, vr_e)
+    assert err_e.issue ≡ "wgsl_kir_wide_refused"
+    assert err_e.shape ≡ "escaping-wide-value"
+    let kir_locals.CodegenError err_ve ← expect_var_type_err(rep_e, 0)
+    assert err_ve.issue ≡ "wgsl_kir_wide_refused"
+    assert err_ve.shape ≡ "escaping-wide-value"
+    let kir_locals.CodegenError err_let_e ← expect_let_stmt_err(mut w_e, dec_e, rep_e, dec_e.nodes[let_e])
+    assert err_let_e.issue ≡ "wgsl_kir_wide_refused"
+
+    # 4b. Mixed-domain Compare between i32 and u32
+    mut BodyBuilder b_cmp ← new_builder()
+    let signed lhs_i ← add_lane_expr(mut b_cmp, "I64")
+    let signed rhs_u ← add_int(mut b_cmp, "U64", "10")
+    let signed cmp_m ← add_compare(mut b_cmp, "Lt", lhs_i, rhs_u)
+    let signed then_m ← add_block(mut b_cmp, [])
+    let signed else_m ← add_block(mut b_cmp, [])
+    let signed if_m ← add_if(mut b_cmp, cmp_m, then_m, else_m)
+    let body.Body dec_cmp ← finish_body(mut b_cmp, [if_m])
+    let kir_bounds.BoundsReport rep_cmp ← kir_bounds.analyze_body(dec_cmp, stg_ov.launch)
+    let kir_locals.BodyWriter w_cmp ← make_writer(stg_ov, dec_cmp)
+    let kir_locals.CodegenError err_cmp ← expect_guard_err(w_cmp, dec_cmp, rep_cmp, cmp_m)
+    assert err_cmp.issue ≡ "wgsl_kir_wide_refused"
+
+    # Also test Compare mismatch with valid 32-bit types (I32 vs U32) directly in guard emitter.
+    mut BodyBuilder b_cmp32 ← new_builder()
+    let signed c_i32 ← add_int(mut b_cmp32, "I32", "5")
+    let signed c_u32 ← add_int(mut b_cmp32, "U32", "5")
+    let signed cmp32 ← add_compare(mut b_cmp32, "Eq", c_i32, c_u32)
+    let signed then32 ← add_block(mut b_cmp32, [])
+    let signed else32 ← add_block(mut b_cmp32, [])
+    let signed if32 ← add_if(mut b_cmp32, cmp32, then32, else32)
+    let body.Body dec_cmp32 ← finish_body(mut b_cmp32, [if32])
+    let kir_bounds.BoundsReport rep_cmp32 ← kir_bounds.analyze_body(dec_cmp32, stg_ov.launch)
+    let kir_locals.BodyWriter w_cmp32 ← make_writer(stg_ov, dec_cmp32)
+    let kir_locals.CodegenError err_cmp32 ← expect_guard_err(w_cmp32, dec_cmp32, rep_cmp32, cmp32)
+    assert err_cmp32.issue ≡ "wgsl_kir_wide_refused"
+    assert err_cmp32.shape ≡ "type-mismatch"
+
+    # 5. Unproved Load / ScalarOf index
+    mut BodyBuilder b_ld ← new_builder()
+    let signed z_ld ← add_int(mut b_ld, "U32", "0")
+    let signed ld ← add_load(mut b_ld, "b0", z_ld)
+    let signed conv_ld ← add_convert(mut b_ld, "I64", ld, "Plain", false)
+    let signed zf_ld ← add_f32(mut b_ld, "0")
+    let signed st_ld ← add_store(mut b_ld, "b1", conv_ld, zf_ld)
+    let body.Body dec_ld ← finish_body(mut b_ld, [st_ld])
+    let kir_bounds.BoundsReport rep_ld ← kir_bounds.analyze_body(dec_ld, stg_ov.launch)
+    let kir_locals.BodyWriter w_ld ← make_writer(stg_ov, dec_ld)
+    let kir_locals.CodegenError err_ld ← expect_index_err(w_ld, dec_ld, rep_ld, conv_ld)
+    assert err_ld.issue ≡ "wgsl_kir_wide_refused"
+    assert err_ld.shape ≡ "unproved-range"
+    let kir_locals.CodegenError err_ld_direct ← expect_index_err(w_ld, dec_ld, rep_ld, ld)
+    assert err_ld_direct.issue ≡ "wgsl_kir_wide_refused"
+    assert err_ld_direct.shape ≡ "unsupported-index-expr"
+
+    mut BodyBuilder b_sc ← new_builder()
+    let signed sc ← add_scalar_of(mut b_sc, "n")
+    let signed conv_sc ← add_convert(mut b_sc, "U64", sc, "Plain", false)
+    let signed zf_sc ← add_f32(mut b_sc, "0")
+    let signed st_sc ← add_store(mut b_sc, "b0", conv_sc, zf_sc)
+    let body.Body dec_sc ← finish_body(mut b_sc, [st_sc])
+    let kir_bounds.BoundsReport rep_sc ← kir_bounds.analyze_body(dec_sc, stg_ov.launch)
+    let kir_locals.BodyWriter w_sc ← make_writer(stg_ov, dec_sc)
+    let kir_locals.CodegenError err_sc ← expect_index_err(w_sc, dec_sc, rep_sc, conv_sc)
+    assert err_sc.issue ≡ "wgsl_kir_wide_refused"
+    assert err_sc.shape ≡ "unproved-range"
+
+    # 6. Additional statement / sign-crossing / unsupported op refusals
+    mut BodyBuilder b_misc ← new_builder()
+    let signed decl_u ← add_var_decl(mut b_misc, 1, "I64")
+    let signed z_m ← add_int(mut b_misc, "U32", "0")
+    let signed ld_m ← add_load(mut b_misc, "b0", z_m)
+    let signed conv_sign ← add_convert(mut b_misc, "U32", ld_m, "Plain", false)
+    let signed zf_m ← add_f32(mut b_misc, "0")
+    let signed st_m ← add_store(mut b_misc, "b1", conv_sign, zf_m)
+    let body.Body dec_misc ← finish_body(mut b_misc, [decl_u, st_m])
+    let kir_bounds.BoundsReport rep_misc ← kir_bounds.analyze_body(dec_misc, stg_ov.launch)
+    mut kir_locals.BodyWriter w_misc ← make_writer(stg_ov, dec_misc)
+    let kir_locals.CodegenError err_uninit_var ← expect_var_stmt_err(mut w_misc, rep_misc, dec_misc.nodes[decl_u])
+    assert err_uninit_var.issue ≡ "wgsl_kir_wide_refused"
+    assert err_uninit_var.shape ≡ "unassigned-wide-var"
+
+    # Assign errors: undefined local, immutable let
+    let kir_locals.CodegenError err_undef_a ← expect_assign_stmt_err(mut w_misc, dec_misc, rep_misc, body.freeze_node(body.new_draft("Assign", "stmt")))
+    assert err_undef_a.shape ≡ "malformed-stmt"
+    mut body.NodeDraft bad_assign ← body.new_draft("Assign", "stmt")
+    bad_assign.var ← 99
+    bad_assign.children ← [ld_m]
+    let kir_locals.CodegenError err_undef_var ← expect_assign_stmt_err(mut w_misc, dec_misc, rep_misc, body.freeze_node(bad_assign))
+    assert err_undef_var.shape ≡ "undefined-local"
+
+    # Out-of-bounds node/var queries
+    assert (expect_node_type_err(rep_misc, -1)).shape ≡ "invalid-node"
+    assert (expect_var_type_err(rep_misc, 999)).shape ≡ "undefined-local"
+
+    # 7. Unary(Neg) on unsigned, Div on wide, unproved sign-crossing, immutable/mismatch Assign
+    mut BodyBuilder b_ops ← new_builder()
+    let signed lane_op ← add_lane_expr(mut b_ops, "U64")
+    let signed neg_u ← add_unary(mut b_ops, "Neg", lane_op)
+    let signed two_op ← add_int(mut b_ops, "U64", "2")
+    let signed div_u ← add_arith(mut b_ops, "Div", lane_op, two_op)
+    let signed one_u32 ← add_int(mut b_ops, "U32", "1")
+    let signed neg_u32 ← add_unary(mut b_ops, "Neg", one_u32)
+    let signed zf_op ← add_f32(mut b_ops, "0")
+    let signed st_op1 ← add_store(mut b_ops, "b0", neg_u, zf_op)
+    let signed st_op2 ← add_store(mut b_ops, "b1", div_u, zf_op)
+    let signed st_op3 ← add_store(mut b_ops, "b2", neg_u32, zf_op)
+    let body.Body dec_ops ← finish_body(mut b_ops, [st_op1, st_op2, st_op3])
+    let kir_bounds.BoundsReport rep_ops ← kir_bounds.analyze_body(dec_ops, stg_ov.launch)
+    let kir_locals.BodyWriter w_ops ← make_writer(stg_ov, dec_ops)
+    assert (expect_index_err(w_ops, dec_ops, rep_ops, neg_u)).shape ≡ "unsupported-wide-op"
+    assert (expect_index_err(w_ops, dec_ops, rep_ops, div_u)).shape ≡ "unsupported-wide-op"
+    assert (expect_index_err(w_ops, dec_ops, rep_ops, neg_u32)).shape ≡ "unsupported-wide-op"
+
+    # Unproved sign-domain crossing: unknown i32 local -> u32
+    mut BodyBuilder b_cross ← new_builder()
+    let signed decl_i32 ← add_var_decl(mut b_cross, 3, "I32")
+    let signed vr_i32 ← add_var_ref(mut b_cross, 3)
+    let signed conv_bad_u32 ← add_convert(mut b_cross, "U32", vr_i32, "Plain", false)
+    let signed lane_pos_i64 ← add_lane_expr(mut b_cross, "I64")
+    let signed conv_ok_u32 ← add_convert(mut b_cross, "U32", lane_pos_i64, "Plain", false)
+    let signed zf_cr ← add_f32(mut b_cross, "0")
+    let signed st_cr1 ← add_store(mut b_cross, "b0", conv_bad_u32, zf_cr)
+    let signed st_cr2 ← add_store(mut b_cross, "b1", conv_ok_u32, zf_cr)
+    let body.Body dec_cross ← finish_body(mut b_cross, [decl_i32, st_cr1, st_cr2])
+    let kir_bounds.BoundsReport rep_cross ← kir_bounds.analyze_body(dec_cross, stg_ov.launch)
+    mut kir_locals.BodyWriter w_cross ← make_writer(stg_ov, dec_cross)
+    emit_index_var_stmt(mut w_cross, rep_cross, dec_cross.nodes[decl_i32]) ⊥ pass
+    let kir_locals.CodegenError err_cross ← expect_index_err(w_cross, dec_cross, rep_cross, conv_bad_u32)
+    assert err_cross.issue ≡ "wgsl_kir_wide_refused"
+    assert err_cross.shape ≡ "unproved-sign-crossing"
+    let kir_locals.TypedExpr ok_u32 ← emit_proven_index_expr(w_cross, dec_cross, rep_cross, conv_ok_u32) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert ok_u32.wgsl_ty ≡ "u32"
+    assert ok_u32.code.starts_with("u32(")
+
+    # Immutable Let assignment and type mismatch in Assign
+    let signed let_imm ← add_let(mut b_cross, 4, conv_ok_u32)
+    let signed vr_4 ← add_var_ref(mut b_cross, 4)
+    let signed st_imm ← add_store(mut b_cross, "b2", vr_4, zf_cr)
+    let signed c_i32_m ← add_int(mut b_cross, "I32", "7")
+    let signed assign_imm ← add_assign(mut b_cross, 4, c_i32_m)
+    let signed c_u32_m ← add_int(mut b_cross, "U32", "7")
+    let signed assign_mismatch ← add_assign(mut b_cross, 3, c_u32_m)
+    let body.Body dec_imm ← finish_body(mut b_cross, [decl_i32, let_imm, st_imm])
+    let kir_bounds.BoundsReport rep_imm ← kir_bounds.analyze_body(dec_imm, stg_ov.launch)
+    mut kir_locals.BodyWriter w_imm ← make_writer(stg_ov, dec_imm)
+    emit_index_var_stmt(mut w_imm, rep_imm, dec_imm.nodes[decl_i32]) ⊥ pass
+    emit_index_let_stmt(mut w_imm, dec_imm, rep_imm, dec_imm.nodes[let_imm]) ⊥ pass
+    assert (expect_assign_stmt_err(mut w_imm, dec_imm, rep_imm, dec_cross.nodes[assign_imm])).shape ≡ "immutable-assign"
+    assert (expect_assign_stmt_err(mut w_imm, dec_imm, rep_imm, dec_cross.nodes[assign_mismatch])).shape ≡ "type-mismatch"
+}

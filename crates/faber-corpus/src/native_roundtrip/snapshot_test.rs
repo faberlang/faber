@@ -4,10 +4,11 @@
 //! Uses real `corpus/reference` fixtures only (no embedded Faber source strings).
 
 use super::{
-    BaselineEligibility, BaselineOptions, BaselineResultRow, MANIFEST_FILE, RESULTS_FILE,
-    RUN_META_FILE, SNAPSHOT_FILE, SnapshotMetadata, SnapshotOptions, VerifyOptions,
-    capture_baseline, capture_rows_in_process, compare_snapshots, compute_eligibility, parse_jsonl,
-    scrub_reason_paths, serialize_jsonl, verify_snapshot,
+    BaselineEligibility, BaselineOptions, BaselineResultRow, IN_PROCESS_FORMATTER_MODE,
+    KNOWN_CARGO_FEATURES, MANIFEST_FILE, RESULTS_FILE, RUN_META_FILE, SNAPSHOT_FILE,
+    SnapshotMetadata, SnapshotOptions, VerifyOptions, active_cargo_features, capture_baseline,
+    capture_rows_in_process, capture_single_row, compare_snapshots, compute_eligibility,
+    parse_jsonl, scrub_reason_paths, serialize_jsonl, verify_snapshot,
 };
 use crate::native_roundtrip::inventory::{
     InventoryDiscrepancy, InventoryEntry, ReconciliationReport, run_inventory,
@@ -36,7 +37,6 @@ fn capture_fixture(
         out_dir: out_dir.to_path_buf(),
         case_filter: Some(PathBuf::from(case_path)),
         library_home: None,
-        formatter_bin: None,
         jobs: 1,
     })?;
     let bytes = fs::read(out_dir.join(RESULTS_FILE)).map_err(|error| error.to_string())?;
@@ -190,7 +190,6 @@ fn baseline_refuses_to_overwrite_existing_output_path() -> Result<(), String> {
             "corpus/reference/case/sections/program-and-tests.fab",
         )),
         library_home: None,
-        formatter_bin: None,
         jobs: 1,
     });
     assert!(err.is_err());
@@ -204,7 +203,6 @@ fn baseline_refuses_to_overwrite_existing_output_path() -> Result<(), String> {
             "corpus/reference/case/sections/program-and-tests.fab",
         )),
         library_home: None,
-        formatter_bin: None,
         jobs: 1,
     });
     assert!(file_err.is_err());
@@ -345,14 +343,40 @@ fn verify_fails_closed_on_incomplete_formatter_and_mixed_config() -> Result<(), 
         .is_err()
     );
 
-    // Altered formatter_binary_sha256 fails online
+    // Altered formatter_binary_sha256 fails BOTH offline and online
     let mut bad_fmt = original.clone();
     bad_fmt.formatter_binary_sha256 = "f".repeat(64);
     write_metadata(&dir, &bad_fmt)?;
+    assert_eq!(bad_fmt.options.formatter_mode, IN_PROCESS_FORMATTER_MODE);
+    assert!(
+        verify_snapshot(
+            &dir,
+            &VerifyOptions {
+                offline: true,
+                ..VerifyOptions::default()
+            }
+        )
+        .err()
+        .is_some_and(|msg| msg.contains("formatter_binary_sha256 mismatch"))
+    );
     assert!(
         verify_snapshot(&dir, &VerifyOptions::default())
             .err()
             .is_some_and(|msg| msg.contains("formatter_binary_sha256 mismatch"))
+    );
+
+    // Explicit expected_formatter_binary_sha256 mismatch fails online
+    write_metadata(&dir, &original)?;
+    assert!(
+        verify_snapshot(
+            &dir,
+            &VerifyOptions {
+                expected_formatter_binary_sha256: Some("e".repeat(64)),
+                ..VerifyOptions::default()
+            }
+        )
+        .err()
+        .is_some_and(|msg| msg.contains("formatter_binary_sha256 mismatch"))
     );
 
     // Altered locale_content_sha256 fails online
@@ -417,9 +441,36 @@ fn eligibility_distinguishes_green_from_diagnostic_only_red() {
     };
     let green_counts =
         BTreeMap::from([("emitted".to_owned(), 1), ("expected_reject".to_owned(), 1)]);
-    let (elig, blockers) = compute_eligibility(false, None, &clean_recon, &green_counts);
+    let (elig, blockers) = compute_eligibility(false, None, &clean_recon, 2, 2, &green_counts);
     assert_eq!(elig, BaselineEligibility::EligibleGreen);
     assert!(blockers.is_empty());
+
+    let mut incomplete_recon = clean_recon.clone();
+    incomplete_recon.discovered_case_count = 5;
+    incomplete_recon.filesystem_fab_count = 6;
+    let (inc_elig, inc_blockers) =
+        compute_eligibility(false, None, &incomplete_recon, 1, 2, &green_counts);
+    assert_eq!(inc_elig, BaselineEligibility::DiagnosticOnlyRed);
+    assert!(
+        inc_blockers
+            .iter()
+            .any(|b| b == "incomplete inventory vs discovered cases")
+    );
+    assert!(
+        inc_blockers
+            .iter()
+            .any(|b| b == "incomplete inventory vs filesystem files")
+    );
+    assert!(
+        inc_blockers
+            .iter()
+            .any(|b| b.contains("manifest count mismatch"))
+    );
+    assert!(
+        inc_blockers
+            .iter()
+            .any(|b| b.contains("result row count mismatch"))
+    );
 
     let mut dirty_recon = clean_recon.clone();
     dirty_recon.discrepancies.push(InventoryDiscrepancy {
@@ -436,6 +487,8 @@ fn eligibility_distinguishes_green_from_diagnostic_only_red() {
         true,
         Some("corpus/reference/case/sections/program-and-tests.fab"),
         &dirty_recon,
+        2,
+        2,
         &red_counts,
     );
     assert_eq!(red_elig, BaselineEligibility::DiagnosticOnlyRed);
@@ -543,5 +596,233 @@ fn shard_capture_matches_sequential_in_process_rows_and_blobs() -> Result<(), St
         serialize_jsonl(&merged_rows, "merged")?
     );
     assert_eq!(seq_blobs, merged_blobs);
+    Ok(())
+}
+
+#[test]
+fn verify_fails_closed_on_forged_green_filtered_snapshot_and_expected_manifest()
+-> Result<(), String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let dir = temp.path().join("forged-green");
+    capture_fixture(
+        &dir,
+        "corpus/reference/reject/pilcrow/format-type-unsupported-reject.fab",
+    )?;
+    let original = read_metadata(&dir)?;
+
+    // Exact attack: mutate only top-level case_filter/eligibility/blockers while leaving nested
+    // reconciliation reporting the full suite vs 1 inventoried file.
+    let mut forged = original.clone();
+    forged.case_filter = None;
+    forged.eligibility = BaselineEligibility::EligibleGreen;
+    forged.eligibility_blockers.clear();
+    write_metadata(&dir, &forged)?;
+
+    assert!(verify_snapshot(&dir, &VerifyOptions::default()).is_err());
+    assert!(
+        verify_snapshot(
+            &dir,
+            &VerifyOptions {
+                offline: true,
+                ..VerifyOptions::default()
+            }
+        )
+        .is_err()
+    );
+
+    // Also clearing reconciliation.case_filter while leaving discovered/filesystem counts > 1
+    // must still fail closed both online and offline.
+    let mut forged_recon = forged;
+    forged_recon.reconciliation.case_filter = None;
+    write_metadata(&dir, &forged_recon)?;
+    assert!(verify_snapshot(&dir, &VerifyOptions::default()).is_err());
+    assert!(
+        verify_snapshot(
+            &dir,
+            &VerifyOptions {
+                offline: true,
+                ..VerifyOptions::default()
+            }
+        )
+        .is_err()
+    );
+
+    // Restoring original metadata: matching expected_manifest_sha256 succeeds, mismatch fails.
+    write_metadata(&dir, &original)?;
+    let manifest_bytes = fs::read(dir.join(MANIFEST_FILE)).map_err(|error| error.to_string())?;
+    let manifest_sha = handroll::sha256_hex(&manifest_bytes);
+    verify_snapshot(
+        &dir,
+        &VerifyOptions {
+            offline: true,
+            expected_manifest_sha256: Some(manifest_sha),
+            ..VerifyOptions::default()
+        },
+    )?;
+    assert!(
+        verify_snapshot(
+            &dir,
+            &VerifyOptions {
+                offline: true,
+                expected_manifest_sha256: Some("0".repeat(64)),
+                ..VerifyOptions::default()
+            }
+        )
+        .err()
+        .is_some_and(|msg| msg.contains("expected manifest"))
+    );
+    assert!(
+        verify_snapshot(
+            &dir,
+            &VerifyOptions {
+                expected_manifest_sha256: Some("0".repeat(64)),
+                ..VerifyOptions::default()
+            }
+        )
+        .err()
+        .is_some_and(|msg| msg.contains("expected manifest"))
+    );
+
+    Ok(())
+}
+
+#[test]
+fn verify_fails_closed_when_reject_evidence_is_stripped() -> Result<(), String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let dir = temp.path().join("stripped-reject");
+    capture_fixture(
+        &dir,
+        "corpus/reference/reject/pilcrow/format-type-unsupported-reject.fab",
+    )?;
+
+    let results_bytes = fs::read(dir.join(RESULTS_FILE)).map_err(|error| error.to_string())?;
+    let mut rows: Vec<BaselineResultRow> = parse_jsonl(&results_bytes, RESULTS_FILE)?;
+    let row = rows
+        .first_mut()
+        .ok_or_else(|| "missing reject result row".to_owned())?;
+    assert_eq!(row.judged.outcome, OutcomeKind::ExpectedReject);
+    assert!(!row.judged.source_diagnostics.is_empty());
+    assert!(!row.judged.source_errors.is_empty());
+    assert!(!row.judged.reject_checks.is_empty());
+
+    row.judged.source_diagnostics.clear();
+    row.judged.source_errors.clear();
+    row.judged.reject_checks.clear();
+
+    let updated_bytes = serialize_jsonl(&rows, "result row")?;
+    let updated_sha = handroll::sha256_hex(&updated_bytes);
+    fs::write(dir.join(RESULTS_FILE), &updated_bytes).map_err(|error| error.to_string())?;
+    let mut meta = read_metadata(&dir)?;
+    meta.results_sha256 = updated_sha;
+    write_metadata(&dir, &meta)?;
+
+    assert!(verify_snapshot(&dir, &VerifyOptions::default()).is_err());
+    assert!(
+        verify_snapshot(
+            &dir,
+            &VerifyOptions {
+                offline: true,
+                ..VerifyOptions::default()
+            }
+        )
+        .is_err()
+    );
+
+    Ok(())
+}
+
+#[test]
+fn capture_and_shard_fail_closed_on_mutated_input_file_after_inventory() -> Result<(), String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let root = repo_root()
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let lib_home = root.join("native");
+
+    // Minimal temporary Git repository holding a copied real corpus/reference fixture.
+    let temp_root = temp
+        .path()
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let fake_repo = temp_root.join("fake-repo");
+    let fake_suite = fake_repo.join("suite");
+    let fake_cases = fake_suite.join("cases");
+    fs::create_dir_all(fake_repo.join(".git")).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&fake_cases).map_err(|error| error.to_string())?;
+    fs::write(
+        fake_suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \"cases\"\n",
+    )
+    .map_err(|error| error.to_string())?;
+
+    let fixture_src = root.join("corpus/reference/case/sections/program-and-tests.fab");
+    let fixture_dst = fake_cases.join("program-and-tests.fab");
+    fs::copy(&fixture_src, &fixture_dst).map_err(|error| error.to_string())?;
+
+    let inv = run_inventory(&fake_suite, None)?;
+    assert_eq!(inv.entries.len(), 1);
+    let entry = inv
+        .entries
+        .first()
+        .ok_or_else(|| "missing inventory entry".to_owned())?;
+    let manifest_path = temp.path().join(MANIFEST_FILE);
+    let manifest_bytes = serialize_jsonl(&inv.entries, "manifest row")?;
+    fs::write(&manifest_path, &manifest_bytes).map_err(|error| error.to_string())?;
+
+    // Mutate the file after inventory so its SHA-256 no longer matches manifest.jsonl.
+    let mut mutated = fs::read_to_string(&fixture_dst).map_err(|error| error.to_string())?;
+    mutated.push('\n');
+    fs::write(&fixture_dst, mutated).map_err(|error| error.to_string())?;
+
+    let single_err = capture_single_row(entry, Some(&fake_repo), &fake_cases, &lib_home);
+    assert!(
+        single_err
+            .err()
+            .is_some_and(|msg| msg.contains("input file changed after inventory"))
+    );
+
+    let shard_err = run_baseline_shard(&BaselineShardOptions {
+        suite: fake_suite,
+        manifest: manifest_path,
+        out_dir: temp.path().join("shard-out"),
+        shard_index: 0,
+        shard_count: 1,
+        library_home: Some(lib_home),
+    });
+    assert!(
+        shard_err
+            .err()
+            .is_some_and(|msg| msg.contains("input file changed after inventory"))
+    );
+
+    Ok(())
+}
+
+#[test]
+fn known_cargo_features_matches_cargo_toml() -> Result<(), String> {
+    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let text = fs::read_to_string(&manifest_path).map_err(|error| error.to_string())?;
+    let value: toml::Value = toml::from_str(&text).map_err(|error| error.to_string())?;
+    let features = value
+        .get("features")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| "missing [features] table in Cargo.toml".to_owned())?;
+    let mut declared: Vec<String> = features
+        .keys()
+        .filter(|key| key.as_str() != "default")
+        .cloned()
+        .collect();
+    declared.sort();
+
+    let mut known: Vec<String> = KNOWN_CARGO_FEATURES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    known.sort();
+
+    assert_eq!(declared, known);
+    for active in active_cargo_features() {
+        assert!(known.contains(&active), "active feature missing: {active}");
+    }
     Ok(())
 }

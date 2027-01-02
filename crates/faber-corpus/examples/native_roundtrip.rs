@@ -8,6 +8,7 @@ use faber_corpus::native_roundtrip::shard::{BaselineShardOptions, run_baseline_s
 use faber_corpus::native_roundtrip::snapshot::{
     BaselineOptions, VerifyOptions, capture_baseline, compare_snapshots, verify_snapshot,
 };
+use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -77,9 +78,6 @@ enum Command {
         /// Optional library-home override (defaults to `<repo_root>/native`).
         #[arg(long)]
         library_home: Option<PathBuf>,
-        /// Optional external formatter binary path hashed into `formatter_binary_sha256`.
-        #[arg(long)]
-        formatter_bin: Option<PathBuf>,
         /// Number of parallel worker processes (`1` runs in-process sequentially).
         #[arg(long, default_value_t = 1)]
         jobs: usize,
@@ -114,9 +112,9 @@ enum Command {
         /// Optional library-home override for live `library_content_sha256` verification.
         #[arg(long)]
         library_home: Option<PathBuf>,
-        /// Optional external formatter binary path for live `formatter_binary_sha256` verification.
+        /// Optional pinned source `manifest.jsonl` file hashed and checked against snapshot.
         #[arg(long)]
-        formatter_bin: Option<PathBuf>,
+        expected_manifest: Option<PathBuf>,
         /// Check internal integrity and self-consistency only (skip live environment checks).
         #[arg(long)]
         offline: bool,
@@ -156,14 +154,12 @@ fn main() -> ExitCode {
             out,
             case,
             library_home,
-            formatter_bin,
             jobs,
         } => capture_baseline(&BaselineOptions {
             suite,
             out_dir: out,
             case_filter: case,
             library_home,
-            formatter_bin,
             jobs,
         })
         .map(|report| {
@@ -205,27 +201,14 @@ fn main() -> ExitCode {
         Command::Verify {
             baseline,
             library_home,
-            formatter_bin,
+            expected_manifest,
             offline,
-        } => verify_snapshot(
+        } => run_verify_command(
             &baseline,
-            &VerifyOptions {
-                offline,
-                library_home,
-                formatter_bin,
-                ..VerifyOptions::default()
-            },
-        )
-        .map(|report| {
-            let mode = if report.offline { "offline" } else { "online" };
-            println!(
-                "verify: OK {} ({} case(s), {} blob(s), eligibility={}, mode={mode})",
-                report.baseline_dir.display(),
-                report.case_count,
-                report.blob_count,
-                report.metadata.eligibility.as_str(),
-            );
-        }),
+            library_home,
+            expected_manifest.as_deref(),
+            offline,
+        ),
         Command::Compare { a, b } => compare_snapshots(&a, &b).map(|()| {
             println!("compare: OK {} == {}", a.display(), b.display());
         }),
@@ -237,4 +220,39 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_verify_command(
+    baseline: &std::path::Path,
+    library_home: Option<PathBuf>,
+    expected_manifest: Option<&std::path::Path>,
+    offline: bool,
+) -> Result<(), String> {
+    let expected_manifest_sha256 = expected_manifest
+        .map(|path| {
+            fs::read(path)
+                .map(|bytes| handroll::sha256_hex(&bytes))
+                .map_err(|error| {
+                    format!("cannot read expected manifest {}: {error}", path.display())
+                })
+        })
+        .transpose()?;
+    let report = verify_snapshot(
+        baseline,
+        &VerifyOptions {
+            offline,
+            library_home,
+            expected_manifest_sha256,
+            ..VerifyOptions::default()
+        },
+    )?;
+    let mode = if report.offline { "offline" } else { "online" };
+    println!(
+        "verify: OK {} ({} case(s), {} blob(s), eligibility={}, mode={mode})",
+        report.baseline_dir.display(),
+        report.case_count,
+        report.blob_count,
+        report.metadata.eligibility.as_str(),
+    );
+    Ok(())
 }

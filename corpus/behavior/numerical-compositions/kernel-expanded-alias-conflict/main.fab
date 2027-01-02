@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+diagnostics = ["E0478"]
+summary = "Refuse kernel tensor expansion when expanding the mutable output being written."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel center_alias_conflict(tensor<f32, [2, 3]> x, mut tensor<f32, [2, 3]> out) → void {
+    out ⇇ x - out.expanded(x.shape())
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    mut tensor<f32, [2, 3]> out ← empty
+    center_alias_conflict(x, mut out)
+    console.out ⇇ "§\n"(out)
+}

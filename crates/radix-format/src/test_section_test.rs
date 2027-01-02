@@ -268,3 +268,29 @@ test \"second\" { assert true }
         result.diagnostics
     );
 }
+
+#[test]
+fn reemit_test_section_converts_public_space_corpus_fixture() {
+    let en = en_pack();
+    let la = latin_locale_pack();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/keyword/spatium/space-in-test-section.fab");
+    let source = std::fs::read_to_string(&path).expect("read space-in-test-section.fab");
+    let name = path.to_str().expect("utf-8 fixture path");
+
+    let result = reemit_faber_test_section(&session_for(&en), &la, name, &source)
+        .expect("test section present");
+    assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
+    assert!(
+        result.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        result.diagnostics
+    );
+    let latin_test = result.output.expect("emitted latin test").code;
+    assert!(latin_test.contains("ChipSweep"), "{latin_test}");
+    assert!(latin_test.contains("proba \""), "{latin_test}");
+    assert!(
+        !latin_test.contains("__faber_convert_self"),
+        "self-import leaked:\n{latin_test}"
+    );
+}

@@ -4407,7 +4407,7 @@ help = "pro spatio, secundum coordinatas positionis grega; `prima` sine gregatio
 
 [diagnostics.E1011]
 message = "reductio gregata cum N clavibus tensorem exitus ordinis N parit"
-help = "fac ut ordo tensoris exitus expectati numero clavium aequalis sit, aut clavem omitte"
+help = "pro exitibus tensoris alveorum fixorum, fac ut ordo tensoris expectati numero clavium aequalis sit, aut clavem omitte; gregatio nominata clavium observatarum tabulam reddit"
 
 [diagnostics.E1012]
 message = "reductio gregata coordinatas requirit"

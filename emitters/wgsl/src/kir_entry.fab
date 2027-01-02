@@ -1,0 +1,524 @@
++++ toml
+locale = "en"
+
++++ faber
+# WGSL compute entry point planning and workgroup builtin expression formatting
+# over admitted KIR stages and decoded bodies.
+
+import from "faber:kir/body"
+import from "./kir_admit"
+import from "./kir_names"
+
+@ public
+class EntryError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+}
+
+@ public
+class EntryPlan {
+    let string program_name
+    let string logical_name
+    let string wgsl_name
+    let kir_admit.AdmittedLaunch launch
+    let bool uses_group_id
+    let string group_id_param
+    let bool uses_thread_id
+    let string thread_id_param
+}
+
+class BuiltinUsage {
+    mut bool uses_group_id = false
+    mut bool uses_thread_id = false
+}
+
+fn launch_error(string message) → EntryError {
+    return EntryError { category ← "invalid", issue ← "wgsl_kir_launch_refused", shape ← "launch-bounds", message ← message }
+}
+
+fn builtin_error(string category, string message) → EntryError {
+    return EntryError { category ← category, issue ← "wgsl_kir_builtin_refused", shape ← "builtin", message ← message }
+}
+
+fn validate_axis_bounds(string prog_name, string stage_name, string axis_name, signed val, signed max_val) → void ⇥ EntryError {
+    if val ≼ 0 then throw launch_error("program `§`, stage `§`: launch § must be positive (got §)"(prog_name, stage_name, axis_name, val))
+
+    if val ≻ max_val then throw launch_error("program `§`, stage `§`: launch § (§) exceeds WGSL limit §"(prog_name, stage_name, axis_name, val, max_val))
+}
+
+fn validate_launch(kir_admit.AdmittedStage stage) → void ⇥ EntryError {
+    let kir_admit.AdmittedLaunch l ← stage.launch
+    validate_axis_bounds(stage.program_name, stage.stage_name, "grid.x", l.grid_x, kir_admit.WGSL_MAX_GRID_DIM)
+    validate_axis_bounds(stage.program_name, stage.stage_name, "grid.y", l.grid_y, kir_admit.WGSL_MAX_GRID_DIM)
+    validate_axis_bounds(stage.program_name, stage.stage_name, "grid.z", l.grid_z, kir_admit.WGSL_MAX_GRID_DIM)
+    validate_axis_bounds(stage.program_name, stage.stage_name, "workgroup.x", l.workgroup_x, kir_admit.WGSL_MAX_WORKGROUP_X)
+    validate_axis_bounds(stage.program_name, stage.stage_name, "workgroup.y", l.workgroup_y, kir_admit.WGSL_MAX_WORKGROUP_Y)
+    validate_axis_bounds(stage.program_name, stage.stage_name, "workgroup.z", l.workgroup_z, kir_admit.WGSL_MAX_WORKGROUP_Z)
+    let inf total ← (l.workgroup_x ↦ inf) * (l.workgroup_y ↦ inf) * (l.workgroup_z ↦ inf)
+    let inf inv_cap ↤ kir_admit.WGSL_MAX_WORKGROUP_INVOCATIONS
+
+    if total ≻ inv_cap then throw launch_error("program `§`, stage `§`: workgroup invocations §×§×§=§ exceed WGSL limit §"(stage.program_name, stage.stage_name, l.workgroup_x, l.workgroup_y, l.workgroup_z, total, inv_cap))
+}
+
+const list<string> VALID_AXES = ["X", "Y", "Z"]
+
+fn check_axis(string prog_name, string stage_name, string kind, string axis) → void ⇥ EntryError {
+    if axis ∉ VALID_AXES then throw builtin_error("invalid", "program `§`, stage `§`: invalid axis `§` on KIR builtin `§` (expected X, Y, or Z)"(prog_name, stage_name, axis, kind))
+}
+
+fn scan_node(kir_admit.AdmittedStage stage, body.Node node, mut BuiltinUsage usage) → void ⇥ EntryError {
+    switch node.kind {
+        case "GroupId" {
+            check_axis(stage.program_name, stage.stage_name, node.kind, node.op)
+            usage.uses_group_id ← true
+        }
+        case "ThreadId" {
+            check_axis(stage.program_name, stage.stage_name, node.kind, node.op)
+            usage.uses_thread_id ← true
+        }
+        case "GroupSize" then check_axis(stage.program_name, stage.stage_name, node.kind, node.op)
+        case "SubgroupLane", "SubgroupWidth", "SubgroupBroadcast", "WorkgroupBroadcast", "SubgroupShuffle" then throw builtin_error("unsupported", "program `§`, stage `§`: unsupported KIR builtin `§` on WGSL"(stage.program_name, stage.stage_name, node.kind))
+        default then return
+    }
+}
+
+# Plan entry-point signature and required workgroup builtin parameters for an
+# admitted KIR stage without altering dispatch grid metadata.
+@ public
+fn plan_entry(kir_admit.AdmittedStage stage, body.Body decoded, mut kir_names.ModuleNames mod_names, mut kir_names.KernelNames k_names) → EntryPlan ⇥ EntryError {
+    validate_launch(stage)
+    mut BuiltinUsage usage ← BuiltinUsage {}
+
+    for from decoded.nodes let node {
+        scan_node(stage, node, mut usage)
+    }
+
+    let string wgsl_name ← kir_names.alloc_entry(mut mod_names, stage.stage_name)
+    mut string group_id_param ← ""
+
+    if usage.uses_group_id {
+        group_id_param ← kir_names.alloc_builtin(mut k_names, "workgroup_id", "wg_id")
+    }
+
+    mut string thread_id_param ← ""
+
+    if usage.uses_thread_id {
+        thread_id_param ← kir_names.alloc_builtin(mut k_names, "local_invocation_id", "lid")
+    }
+
+    return EntryPlan { program_name ← stage.program_name, logical_name ← stage.stage_name, wgsl_name ← wgsl_name, launch ← stage.launch, uses_group_id ← usage.uses_group_id, group_id_param ← group_id_param, uses_thread_id ← usage.uses_thread_id, thread_id_param ← thread_id_param }
+}
+
+fn axis_member(string prog_name, string stage_name, string kind, string axis) → string ⇥ EntryError {
+    switch axis {
+        case "X" then return "x"
+        case "Y" then return "y"
+        case "Z" then return "z"
+        default then throw builtin_error("invalid", "program `§`, stage `§`: invalid axis `§` on KIR builtin `§` (expected X, Y, or Z)"(prog_name, stage_name, axis, kind))
+    }
+}
+
+fn group_size_dim(EntryPlan plan, string axis) → signed ⇥ EntryError {
+    switch axis {
+        case "X" then return plan.launch.workgroup_x
+        case "Y" then return plan.launch.workgroup_y
+        case "Z" then return plan.launch.workgroup_z
+        default then throw builtin_error("invalid", "program `§`, stage `§`: invalid axis `§` on KIR builtin `GroupSize` (expected X, Y, or Z)"(plan.program_name, plan.logical_name, axis))
+    }
+}
+
+# Format a KIR workgroup builtin expression into WGSL using the entry plan's
+# allocated parameter names or static workgroup_size literal constants.
+@ public
+fn format_builtin_expr(EntryPlan plan, body.Node node) → string ⇥ EntryError {
+    switch node.kind {
+        case "GroupId" {
+            if ¬ plan.uses_group_id or plan.group_id_param ≡ "" {
+                throw builtin_error("invalid", "program `§`, stage `§`: `GroupId` builtin used without planned `workgroup_id` parameter"(plan.program_name, plan.logical_name))
+            }
+
+            let string member ← axis_member(plan.program_name, plan.logical_name, node.kind, node.op)
+            return "§.§"(plan.group_id_param, member)
+        }
+        case "ThreadId" {
+            if ¬ plan.uses_thread_id or plan.thread_id_param ≡ "" {
+                throw builtin_error("invalid", "program `§`, stage `§`: `ThreadId` builtin used without planned `local_invocation_id` parameter"(plan.program_name, plan.logical_name))
+            }
+
+            let string member ← axis_member(plan.program_name, plan.logical_name, node.kind, node.op)
+            return "§.§"(plan.thread_id_param, member)
+        }
+        case "GroupSize" {
+            let signed dim ← group_size_dim(plan, node.op)
+
+            if dim ≼ 0 {
+                let string member ← axis_member(plan.program_name, plan.logical_name, node.kind, node.op)
+                throw launch_error("program `§`, stage `§`: launch workgroup.§ must be positive (got §)"(plan.program_name, plan.logical_name, member, dim))
+            }
+
+            return "§u"(dim)
+        }
+        case "SubgroupLane", "SubgroupWidth", "SubgroupBroadcast", "WorkgroupBroadcast", "SubgroupShuffle" then throw builtin_error("unsupported", "program `§`, stage `§`: unsupported KIR builtin `§` on WGSL"(plan.program_name, plan.logical_name, node.kind))
+        default then throw builtin_error("unsupported", "program `§`, stage `§`: node kind `§` is not a supported WGSL builtin expression"(plan.program_name, plan.logical_name, node.kind))
+    }
+}
+
+# Emit the WGSL `@compute @workgroup_size(...) fn <name>(...)` entry header.
+@ public
+fn emit_entry_header(EntryPlan plan) → string {
+    mut list<string> params ← []
+
+    if plan.uses_group_id and plan.group_id_param ≢ "" {
+        params.append("@builtin(workgroup_id) §: vec3<u32>"(plan.group_id_param))
+    }
+
+    if plan.uses_thread_id and plan.thread_id_param ≢ "" {
+        params.append("@builtin(local_invocation_id) §: vec3<u32>"(plan.thread_id_param))
+    }
+
+    return "@compute @workgroup_size(§, §, §)\nfn §(§)"(plan.launch.workgroup_x, plan.launch.workgroup_y, plan.launch.workgroup_z, plan.wgsl_name, params.join(", "))
+}
+
+# Emit a complete WGSL compute entry point block wrapping indented body lines.
+@ public
+fn emit_entry_module(EntryPlan plan, list<string> body_lines) → string {
+    let string header ← emit_entry_header(plan)
+
+    if body_lines.length() ≡ 0 then return "§ {\n}\n"(header)
+
+    mut list<string> indented ← []
+
+    for from body_lines let line {
+        if line ≡ "" {
+            indented.append("")
+        }
+        else {
+            indented.append("    §"(line))
+        }
+    }
+
+    return "§ {\n§\n}\n"(header, indented.join("\n"))
+}
+
+@ public
+fn dispatch_grid(EntryPlan plan) → list<signed> {
+    return [plan.launch.grid_x, plan.launch.grid_y, plan.launch.grid_z]
+}
+
+@ public
+fn workgroup_size(EntryPlan plan) → list<signed> {
+    return [plan.launch.workgroup_x, plan.launch.workgroup_y, plan.launch.workgroup_z]
+}
+
++++ faber test
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:kir"
+import from "faber:kir/body"
+import from "faber:kir/program"
+import from "faber:kir/target"
+import from "faber:process"
+import from "faber:sexp"
+import from "faber:value"
+import from "./kir_admit"
+import from "./kir_names"
+
+fn make_stage(string prog_name, string stage_name, signed gx, signed gy, signed gz, signed wx, signed wy, signed wz) → kir_admit.AdmittedStage {
+    let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← gx, grid_y ← gy, grid_z ← gz, workgroup_x ← wx, workgroup_y ← wy, workgroup_z ← wz, workgroup_threads ← wx * wy * wz }
+    return kir_admit.AdmittedStage { program_name ← prog_name, stage_name ← stage_name, tier ← "Default", determinism ← "Bounded", launch ← launch }
+}
+
+fn axis_node(string kind, string axis) → body.Node {
+    mut body.NodeDraft d ← body.new_draft(kind, "expr")
+    d.op ← axis
+    return body.freeze_node(d)
+}
+
+fn empty_body(list<body.Node> nodes) → body.Body {
+    return body.Body { nodes ← nodes, roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+}
+
+fn assert_dims(list<signed> got, signed x, signed y, signed z) → void {
+    assert got.length() ≡ 3
+    assert got[0] ≡ x
+    assert got[1] ≡ y
+    assert got[2] ≡ z
+}
+
+fn read_fixture_bytes(string name) → list<b8> {
+    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+
+    if fs.exists(repo_rel) {
+        return fs.read_bytes(repo_rel) ⊥ []
+    }
+
+    let string pkg_rel ← path.join(["tests", "fixtures", "kir", name])
+    return fs.read_bytes(pkg_rel) ⊥ []
+}
+
+class DecodedFixture {
+    let kir_admit.AdmittedStage stage
+    let body.Body body
+}
+
+fn decode_fixture(string name) → DecodedFixture {
+    let list<b8> raw ← read_fixture_bytes(name)
+    assert raw.length() ≻ 0
+    let sexp.Limits wire ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire ← wire, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
+    let body.Limits body_limits ← body.Limits { nodes ← 524288, depth ← 128 }
+
+    do {
+        let list<kir.Envelope> envs ← kir.decode(raw, limits)
+        assert envs.length() ≡ 1
+        let kir.Envelope env ← envs[0]
+        let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), limits.target_bytes, limits.target_depth)
+        let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id)
+        let kir_admit.AdmittedStage stage ← kir_admit.admit_program(prog, tgt)
+        let body.Body decoded ← kir.decode_body(prog.tree, prog.stages[0].work.body, body_limits)
+        return DecodedFixture { stage ← stage, body ← decoded }
+    }
+    catch err {
+        let _ ? ← err
+        panic "failed to decode or admit KIR fixture `§`"(name)
+    }
+}
+
+fn validate_with_naga_if_present(string wgsl_src) → void {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(["naga", "--stdin-file-path", "kir_entry_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
+    }
+    catch err {
+        match err {
+            case fault.IoFault.NotFound let ? then return
+            case _ then panic "unexpected naga invocation failure"
+        }
+    }
+
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    assert status ≡ 0
+    assert stderr_text ≡ ""
+}
+
+fn expect_plan_error(kir_admit.AdmittedStage stage, body.Body decoded, mut kir_names.ModuleNames mod_names, mut kir_names.KernelNames k_names) → EntryError {
+    do {
+        let _ ? ← plan_entry(stage, decoded, mut mod_names, mut k_names)
+        panic "expected plan_entry error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_format_error(EntryPlan plan, body.Node node) → EntryError {
+    do {
+        let _ ? ← format_builtin_expr(plan, node)
+        panic "expected format_builtin_expr error"
+    }
+    catch err {
+        return err
+    }
+}
+
+test "emits minimal return-only entry point and validates with naga" {
+    let kir_admit.AdmittedStage stage ← make_stage("p0", "k0", 1, 1, 1, 64, 1, 1)
+    let body.Body decoded ← empty_body([body.leaf_node("Block", "block")])
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let EntryPlan plan ← plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ EntryPlan { program_name ← "", logical_name ← "", wgsl_name ← "", launch ← stage.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+    assert plan.wgsl_name ≡ "k0"
+    assert ¬ plan.uses_group_id
+    assert plan.group_id_param ≡ ""
+    assert ¬ plan.uses_thread_id
+    assert plan.thread_id_param ≡ ""
+    assert_dims(workgroup_size(plan), 64, 1, 1)
+    assert_dims(dispatch_grid(plan), 1, 1, 1)
+    assert emit_entry_header(plan) ≡ "@compute @workgroup_size(64, 1, 1)\nfn k0()"
+    let string wgsl ← emit_entry_module(plan, ["return;"])
+    assert wgsl ≡ "@compute @workgroup_size(64, 1, 1)\nfn k0() {\n    return;\n}\n"
+    validate_with_naga_if_present(wgsl)
+}
+
+test "emits distinct workgroup sizes and asymmetric 3D builtins across X Y Z" {
+    let kir_admit.AdmittedStage s16 ← make_stage("p16", "k16", 2, 1, 1, 16, 4, 1)
+    let body.Body b16 ← empty_body([axis_node("ThreadId", "X"), axis_node("GroupSize", "Y")])
+    mut kir_names.ModuleNames m16 ← kir_names.new_module_names()
+    mut kir_names.KernelNames k16 ← kir_names.new_kernel_names(m16)
+    let EntryPlan p16 ← plan_entry(s16, b16, mut m16, mut k16) ⊥ EntryPlan { program_name ← "", logical_name ← "", wgsl_name ← "", launch ← s16.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+    assert ¬ p16.uses_group_id
+    assert p16.group_id_param ≡ ""
+    assert p16.uses_thread_id
+    assert p16.thread_id_param ≡ "lid"
+    assert_dims(workgroup_size(p16), 16, 4, 1)
+    assert_dims(dispatch_grid(p16), 2, 1, 1)
+    assert emit_entry_header(p16) ≡ "@compute @workgroup_size(16, 4, 1)\nfn k16(@builtin(local_invocation_id) lid: vec3<u32>)"
+    let string wgsl16 ← emit_entry_module(p16, ["let t: u32 = lid.x + 4u;", "let _u: u32 = t;", "return;"])
+    validate_with_naga_if_present(wgsl16)
+
+    let kir_admit.AdmittedStage s3d ← make_stage("p3d", "k3d", 3, 5, 7, 8, 4, 2)
+    let list<body.Node> nodes3d ← [axis_node("GroupId", "X"), axis_node("GroupId", "Y"), axis_node("GroupId", "Z"), axis_node("ThreadId", "X"), axis_node("ThreadId", "Y"), axis_node("ThreadId", "Z"), axis_node("GroupSize", "X"), axis_node("GroupSize", "Y"), axis_node("GroupSize", "Z")]
+    mut kir_names.ModuleNames m3d ← kir_names.new_module_names()
+    mut kir_names.KernelNames k3d ← kir_names.new_kernel_names(m3d)
+    let EntryPlan p3d ← plan_entry(s3d, empty_body(nodes3d), mut m3d, mut k3d) ⊥ EntryPlan { program_name ← "", logical_name ← "", wgsl_name ← "", launch ← s3d.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+    assert p3d.uses_group_id
+    assert p3d.group_id_param ≡ "wg_id"
+    assert p3d.uses_thread_id
+    assert p3d.thread_id_param ≡ "lid"
+    assert_dims(workgroup_size(p3d), 8, 4, 2)
+    assert_dims(dispatch_grid(p3d), 3, 5, 7)
+
+    let string gx ← format_builtin_expr(p3d, nodes3d[0]) ⊥ ""
+    let string gy ← format_builtin_expr(p3d, nodes3d[1]) ⊥ ""
+    let string gz ← format_builtin_expr(p3d, nodes3d[2]) ⊥ ""
+    let string tx ← format_builtin_expr(p3d, nodes3d[3]) ⊥ ""
+    let string ty ← format_builtin_expr(p3d, nodes3d[4]) ⊥ ""
+    let string tz ← format_builtin_expr(p3d, nodes3d[5]) ⊥ ""
+    let string sx ← format_builtin_expr(p3d, nodes3d[6]) ⊥ ""
+    let string sy ← format_builtin_expr(p3d, nodes3d[7]) ⊥ ""
+    let string sz ← format_builtin_expr(p3d, nodes3d[8]) ⊥ ""
+    assert gx ≡ "wg_id.x"
+    assert gy ≡ "wg_id.y"
+    assert gz ≡ "wg_id.z"
+    assert tx ≡ "lid.x"
+    assert ty ≡ "lid.y"
+    assert tz ≡ "lid.z"
+    assert sx ≡ "8u"
+    assert sy ≡ "4u"
+    assert sz ≡ "2u"
+
+    let string expected_header ← "@compute @workgroup_size(8, 4, 2)\nfn k3d(@builtin(workgroup_id) wg_id: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>)"
+    assert emit_entry_header(p3d) ≡ expected_header
+    let string wgsl3d ← emit_entry_module(p3d, ["let gx: u32 = § * § + §;"(gx, sx, tx), "let gy: u32 = § * § + §;"(gy, sy, ty), "let gz: u32 = § * § + §;"(gz, sz, tz), "let sum: u32 = gx + gy + gz;", "let _sink: u32 = sum;", "return;"])
+    validate_with_naga_if_present(wgsl3d)
+}
+
+test "plans real flat_copy and nondiv_transform KIR fixtures" {
+    let DecodedFixture flat ← decode_fixture("flat_copy.kir")
+    assert flat.stage.stage_name ≡ "k0"
+    assert flat.body.nodes.length() ≻ 0
+    mut kir_names.ModuleNames m_flat ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_flat ← kir_names.new_kernel_names(m_flat)
+    let EntryPlan p_flat ← plan_entry(flat.stage, flat.body, mut m_flat, mut k_flat) ⊥ EntryPlan { program_name ← "", logical_name ← "", wgsl_name ← "", launch ← flat.stage.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+    assert p_flat.wgsl_name ≡ "k0"
+    assert p_flat.uses_group_id ≡ true
+    assert p_flat.uses_thread_id ≡ true
+    assert p_flat.group_id_param ≡ "wg_id"
+    assert p_flat.thread_id_param ≡ "lid"
+    assert_dims(workgroup_size(p_flat), 64, 1, 1)
+    assert_dims(dispatch_grid(p_flat), 1, 1, 1)
+    let string hdr_flat ← emit_entry_header(p_flat)
+    assert hdr_flat.contains("@compute @workgroup_size(64, 1, 1)")
+    assert hdr_flat.contains("@builtin(workgroup_id) wg_id: vec3<u32>")
+    assert hdr_flat.contains("@builtin(local_invocation_id) lid: vec3<u32>")
+    let string wgsl_flat ← emit_entry_module(p_flat, ["return;"])
+    validate_with_naga_if_present(wgsl_flat)
+
+    let DecodedFixture nondiv ← decode_fixture("nondiv_transform.kir")
+    assert nondiv.stage.stage_name ≡ "k0"
+    assert nondiv.body.nodes.length() ≻ 0
+    mut kir_names.ModuleNames m_nondiv ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_nondiv ← kir_names.new_kernel_names(m_nondiv)
+    let EntryPlan p_nondiv ← plan_entry(nondiv.stage, nondiv.body, mut m_nondiv, mut k_nondiv) ⊥ EntryPlan { program_name ← "", logical_name ← "", wgsl_name ← "", launch ← nondiv.stage.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+    assert p_nondiv.wgsl_name ≡ "k0"
+    assert p_nondiv.uses_group_id ≡ true
+    assert p_nondiv.uses_thread_id ≡ true
+    assert p_nondiv.group_id_param ≡ "wg_id"
+    assert p_nondiv.thread_id_param ≡ "lid"
+    assert_dims(workgroup_size(p_nondiv), 64, 1, 1)
+    assert_dims(dispatch_grid(p_nondiv), 2, 1, 1)
+    let string hdr_nondiv ← emit_entry_header(p_nondiv)
+    assert hdr_nondiv.contains("@compute @workgroup_size(64, 1, 1)")
+    assert hdr_nondiv.contains("@builtin(workgroup_id) wg_id: vec3<u32>")
+    assert hdr_nondiv.contains("@builtin(local_invocation_id) lid: vec3<u32>")
+    let string wgsl_nondiv ← emit_entry_module(p_nondiv, ["return;"])
+    validate_with_naga_if_present(wgsl_nondiv)
+}
+
+test "refuses unsupported builtins, invalid axes, and invalid launch dimensions" {
+    let kir_admit.AdmittedStage ok_stage ← make_stage("prog_ref", "stage_ref", 1, 1, 1, 64, 1, 1)
+
+    for from ["SubgroupLane", "SubgroupWidth", "SubgroupBroadcast", "WorkgroupBroadcast", "SubgroupShuffle"] let kind {
+        mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+        mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+        let EntryError err ← expect_plan_error(ok_stage, empty_body([body.leaf_node(kind, "expr")]), mut mod_names, mut k_names)
+        assert err.category ≡ "unsupported"
+        assert err.issue ≡ "wgsl_kir_builtin_refused"
+        assert err.shape ≡ "builtin"
+        assert err.message.contains("stage_ref")
+        assert err.message.contains(kind)
+    }
+
+    mut kir_names.ModuleNames mod_w ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_w ← kir_names.new_kernel_names(mod_w)
+    let EntryError axis_err ← expect_plan_error(ok_stage, empty_body([axis_node("ThreadId", "W")]), mut mod_w, mut k_w)
+    assert axis_err.category ≡ "invalid"
+    assert axis_err.issue ≡ "wgsl_kir_builtin_refused"
+    assert axis_err.shape ≡ "builtin"
+    assert axis_err.message.contains("W")
+
+    let list<list<signed>> bad_launches ← [[0, 1, 1, 64, 1, 1], [1, -1, 1, 64, 1, 1], [1, 1, 1, 0, 1, 1], [1, 1, 1, 1, 1, 0], [65536, 1, 1, 1, 1, 1], [1, 1, 1, 257, 1, 1], [1, 1, 1, 1, 1, 65], [1, 1, 1, 16, 16, 2]]
+
+    for from bad_launches let dims {
+        let kir_admit.AdmittedStage bad_stage ← make_stage("prog_bad", "stage_bad", dims[0], dims[1], dims[2], dims[3], dims[4], dims[5])
+        mut kir_names.ModuleNames mod_l ← kir_names.new_module_names()
+        mut kir_names.KernelNames k_l ← kir_names.new_kernel_names(mod_l)
+        let EntryError l_err ← expect_plan_error(bad_stage, empty_body([]), mut mod_l, mut k_l)
+        assert l_err.category ≡ "invalid"
+        assert l_err.issue ≡ "wgsl_kir_launch_refused"
+        assert l_err.shape ≡ "launch-bounds"
+        assert l_err.message.contains("stage_bad")
+    }
+
+    mut kir_names.ModuleNames mod_f ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_f ← kir_names.new_kernel_names(mod_f)
+    let EntryPlan empty_plan ← plan_entry(ok_stage, empty_body([]), mut mod_f, mut k_f) ⊥ EntryPlan { program_name ← "", logical_name ← "", wgsl_name ← "", launch ← ok_stage.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+    let EntryError fmt_axis_err ← expect_format_error(empty_plan, axis_node("GroupSize", "W"))
+    assert fmt_axis_err.issue ≡ "wgsl_kir_builtin_refused"
+    assert fmt_axis_err.message.contains("W")
+
+    let EntryError unplanned_gid ← expect_format_error(empty_plan, axis_node("GroupId", "X"))
+    assert unplanned_gid.issue ≡ "wgsl_kir_builtin_refused"
+
+    let EntryError shuffle_fmt_err ← expect_format_error(empty_plan, body.leaf_node("SubgroupShuffle", "expr"))
+    assert shuffle_fmt_err.category ≡ "unsupported"
+    assert shuffle_fmt_err.issue ≡ "wgsl_kir_builtin_refused"
+    assert shuffle_fmt_err.message.contains("SubgroupShuffle")
+}
+
+test "avoids entry and resource name collisions while keeping emitted WGSL valid" {
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    let string res_wg ← kir_names.alloc_resource(mut mod_names, "wg_id")
+    let string res_lid ← kir_names.alloc_resource(mut mod_names, "lid")
+    assert res_wg ≡ "wg_id"
+    assert res_lid ≡ "lid"
+
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_admit.AdmittedStage stage ← make_stage("prog_col", "fn", 1, 1, 1, 4, 2, 1)
+    let body.Body decoded ← empty_body([axis_node("GroupId", "X"), axis_node("ThreadId", "Y"), axis_node("GroupSize", "Z")])
+    let EntryPlan plan ← plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ EntryPlan { program_name ← "", logical_name ← "", wgsl_name ← "", launch ← stage.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+
+    assert plan.logical_name ≡ "fn"
+    assert plan.wgsl_name ≡ "k_fn"
+    assert plan.group_id_param ≡ "wg_id_1"
+    assert plan.thread_id_param ≡ "lid_1"
+
+    let string gx ← format_builtin_expr(plan, axis_node("GroupId", "X")) ⊥ ""
+    let string ty ← format_builtin_expr(plan, axis_node("ThreadId", "Y")) ⊥ ""
+    let string sz ← format_builtin_expr(plan, axis_node("GroupSize", "Z")) ⊥ ""
+    assert gx ≡ "wg_id_1.x"
+    assert ty ≡ "lid_1.y"
+    assert sz ≡ "1u"
+
+    let string res_decls ← "@group(0) @binding(0) var<storage, read_write> §: array<u32>;\n@group(0) @binding(1) var<storage, read_write> §: array<u32>;\n\n"(res_wg, res_lid)
+    let string entry_src ← emit_entry_module(plan, ["let idx: u32 = § + § + §;"(gx, ty, sz), "§[idx] = §[idx];"(res_wg, res_lid)])
+    let string full_wgsl ← res_decls + entry_src
+    validate_with_naga_if_present(full_wgsl)
+}

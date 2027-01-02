@@ -1,0 +1,79 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-pro-named-en"
+kind = "concept"
+category = "reduction"
+grammar = ["labeled_apud_clause", "labeled_apud_item", "reducta_expr", "reducta_group", "reducta_body"]
+canonical = false
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+# Labeled at-clauses bind each declared space axis to both its semantic value
+# and its zero-based physical position. Fresh bare identifiers in per-clauses
+# resolve against declared axes or readable element fields and return an
+# observed-key map (absent keys stay absent; observed zero groups remain).
+# Legacy fixed-bucket tensor grouping (per [i] with an expected tensor shape)
+# keeps every bucket and fills unobserved buckets with the operator identity.
+# See also: reducta-pro, reducta-pro-multikey-en, reducta-pro-named-la
+space HoleGrid {
+    axis i32 year ∈ [2010, 2011, 2012]
+    axis i32 qty ∈ [2, 5]
+
+    without year ≡ 2011
+}
+
+class Sale {
+    let i32 region
+    let i32 year
+    let i32 amount
+}
+
+fn bucket_sum(tensor<f32, [6]> vals, tensor<signed, [6]> buckets) → tensor<f32, [3]> {
+    return ∑ from vals at [i] per [buckets[i]] let s ∴ s
+}
+
+main {
+    let i32 y2010 ← 2010
+    let i32 y2011 ← 2011
+    let i32 y2012 ← 2012
+    let i32 r10 ← 10
+
+    let _ by_year ← ∑ from HoleGrid per [year] let p ∴ p.qty
+    let _ labeled ← ∑ from HoleGrid at [year: i, qty: j] per [year] let p ∴ year + i + p.qty
+    let list<Sale> sales ← [Sale { region ← 10, year ← 2010, amount ← 3 }, Sale { region ← 10, year ← 2010, amount ← 4 }, Sale { region ← 10, year ← 2012, amount ← 5 }]
+    let _ by_pair ← ∑ from sales per [region, year] let r ∴ r.amount
+    let tensor<f32, [6]> vals ↤ [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tensor<signed, [6]> buckets ↤ [0, 0, 2, 2, 0, 2]
+    let tensor<f32, [3]> fixed ← bucket_sum(vals, buckets)
+
+    console.out ⇇ "axis=§,§ absent=§\n"(by_year[y2010], by_year[y2012], y2011 ∉ by_year)
+    console.out ⇇ "labeled=§,§\n"(labeled[y2010], labeled[y2012])
+    console.out ⇇ "pair=§,§\n"(by_pair[[r10, y2010]], by_pair[[r10, y2012]])
+    console.out ⇇ "fixed=§\n"(fixed)
+}
+
++++ text stdout
+axis=7,7 absent=true
+labeled=4027,4035
+pair=7,5
+fixed=[8.0, 0.0, 13.0]

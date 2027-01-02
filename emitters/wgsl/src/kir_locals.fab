@@ -1,0 +1,904 @@
++++ toml
+locale = "en"
+
++++ faber
+# Typed WGSL scalar body-writer foundation for KIR lane kernels:
+# scalar type mapping, lexical scope tracking, exact scalar literal decoding,
+# and statement/expression printing for locals, constants, builtins, and returns.
+
+import from "faber:kir/body"
+import from "./kir_entry"
+import from "./kir_names"
+
+@ public
+class CodegenError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+}
+
+@ public
+class TypedExpr {
+    let string code
+    let string wgsl_ty
+}
+
+@ public
+class LocalSlot {
+    let signed var_id
+    let string wgsl_name
+    let string wgsl_ty
+    let bool is_mutable
+}
+
+@ public
+class ScopeFrame {
+    mut map<signed, LocalSlot> slots = empty
+}
+
+@ public
+class BodyWriter {
+    let kir_entry.EntryPlan entry
+    mut kir_names.KernelNames names
+    mut list<ScopeFrame> scopes
+    mut list<string> lines
+    mut signed indent = 1
+}
+
+fn codegen_error(string category, string issue, string shape, string message) → CodegenError {
+    return CodegenError { category ← category, issue ← issue, shape ← shape, message ← message }
+}
+
+fn type_error(string shape, string message) → CodegenError {
+    return codegen_error("unsupported", "wgsl_kir_type_refused", shape, message)
+}
+
+fn wide_error(string message) → CodegenError {
+    return codegen_error("unsupported", "wgsl_kir_wide_refused", "wide-int-unproved", message)
+}
+
+fn literal_error(string category, string shape, string message) → CodegenError {
+    return codegen_error(category, "wgsl_kir_literal_refused", shape, message)
+}
+
+fn ref_error(string shape, string message) → CodegenError {
+    return codegen_error("invalid", "wgsl_kir_ref_error", shape, message)
+}
+
+fn stmt_error(string category, string shape, string message) → CodegenError {
+    return codegen_error(category, "wgsl_kir_stmt_refused", shape, message)
+}
+
+@ public
+fn wgsl_scalar_type(string kir_scalar) → string ⇥ CodegenError {
+    switch kir_scalar {
+        case "F32" then return "f32"
+        case "I32" then return "i32"
+        case "U32" then return "u32"
+        case "Bool" then return "bool"
+        case "I64", "U64" then throw wide_error("wide integer scalar type `§` requires proven narrowing before WGSL emission"(kir_scalar))
+        case "F64" then throw type_error("unsupported-f64", "scalar type `F64` is unsupported on WGSL")
+        default then throw type_error("unsupported-type", "scalar type `§` is unsupported on WGSL"(kir_scalar))
+    }
+}
+
+fn parse_strict_u64_bits(string bits_text) → inf ⇥ CodegenError {
+    let list<b8> bytes ↤ bits_text
+    let signed n ← bytes.length()
+
+    if n ≡ 0 then throw literal_error("invalid", "invalid-float-bits", "empty float constant bit pattern")
+
+    mut inf acc ← 0
+
+    for range 0 ‥ n let i {
+        let signed b ↤ bytes[i] ↦ u8
+
+        if b ≺ 48 or b ≻ 57 {
+            throw literal_error("invalid", "invalid-float-bits", "malformed float constant bit pattern `§`"(bits_text))
+        }
+
+        acc ← acc * 10 + ((b - 48) ↦ inf)
+    }
+
+    let inf max_u64 ← 18446744073709551615
+
+    if acc ≻ max_u64 then throw literal_error("invalid", "out-of-range-float-bits", "float constant bit pattern `§` exceeds u64 range"(bits_text))
+
+    return acc
+}
+
+fn parse_strict_int_inf(string text) → inf ⇥ CodegenError {
+    let list<b8> bytes ↤ text
+    let signed n ← bytes.length()
+
+    if n ≡ 0 then throw literal_error("invalid", "invalid-int", "empty integer constant literal")
+
+    mut signed start ← 0
+    mut bool negative ← false
+    let signed first_b ↤ bytes[0] ↦ u8
+
+    if first_b ≡ 45 {
+        negative ← true
+        start ← 1
+    }
+    elif first_b ≡ 43 {
+        start ← 1
+    }
+
+    if start ≽ n then throw literal_error("invalid", "invalid-int", "malformed integer constant literal `§`"(text))
+
+    mut inf acc ← 0
+
+    for range start ‥ n let i {
+        let signed b ↤ bytes[i] ↦ u8
+
+        if b ≺ 48 or b ≻ 57 {
+            throw literal_error("invalid", "invalid-int", "malformed integer constant literal `§`"(text))
+        }
+
+        acc ← acc * 10 + ((b - 48) ↦ inf)
+    }
+
+    if negative then return 0 - acc
+
+    return acc
+}
+
+fn u32_inf_to_hex(inf val) → string {
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    mut list<string> out ← ["0x"]
+    mut signed shift ← 28
+
+    for ∞ while shift ≽ 0 {
+        let signed d ↤ (val ⇒ shift) ∧ 15 ⊥ 0
+        out.append(digits[d])
+        shift ← shift - 4
+    }
+
+    return out.join("")
+}
+
+fn round_subnormal_f32(inf sign_f32, inf biased, inf frac) → inf {
+    let inf shift ← 1 - biased
+
+    if shift ≻ 24 then return sign_f32
+
+    let inf sig ← 4503599627370496 + frac
+    let signed total_shift ↤ 29 + shift ⊥ 53
+    let inf div ← 1 ⇐ total_shift
+    let inf half ← div / 2
+    let inf rem ← sig % div
+    mut inf mant ← sig / div
+
+    if rem ≻ half or (rem ≡ half and mant % 2 ≡ 1) {
+        mant ↑
+    }
+
+    return sign_f32 + mant
+}
+
+fn round_normal_f32(inf sign_f32, inf biased, inf frac) → inf ⇥ CodegenError {
+    let inf div ← 536870912
+    let inf half ← 268435456
+    let inf rem ← frac % div
+    mut inf mant ← frac / div
+    mut inf out_exp ← biased
+
+    if rem ≻ half or (rem ≡ half and mant % 2 ≡ 1) {
+        mant ↑
+
+        if mant ≡ 8388608 {
+            mant ← 0
+            out_exp ↑
+        }
+    }
+
+    if out_exp ≽ 255 then throw literal_error("unsupported", "non-finite-float", "f32 constant overflows to non-finite infinity in WGSL")
+
+    return sign_f32 + (out_exp ⇐ 23) + mant
+}
+
+@ public
+fn f64_bits_text_to_f32_hex(string bits_text) → string ⇥ CodegenError {
+    let inf bits ← parse_strict_u64_bits(bits_text)
+    let inf sign_bit ← (bits ⇒ 63) ∧ 1
+    let inf sign_f32 ← sign_bit ⇐ 31
+    let inf raw_exp ← (bits ⇒ 52) ∧ 2047
+    let inf frac ← bits ∧ 4503599627370495
+
+    if raw_exp ≡ 2047 then throw literal_error("unsupported", "non-finite-float", "non-finite float constant (NaN or Infinity) is forbidden in WGSL")
+
+    if raw_exp ≡ 0 then return u32_inf_to_hex(sign_f32)
+
+    let inf biased ← raw_exp - 896
+
+    if biased ≽ 255 then throw literal_error("unsupported", "non-finite-float", "f32 constant overflows to non-finite infinity in WGSL")
+
+    if biased ≼ 0 then return u32_inf_to_hex(round_subnormal_f32(sign_f32, biased, frac))
+
+    return u32_inf_to_hex(round_normal_f32(sign_f32, biased, frac))
+}
+
+fn format_bool_const(string text) → TypedExpr ⇥ CodegenError {
+    if text ∈ ["true", "false"] then return TypedExpr { code ← text, wgsl_ty ← "bool" }
+
+    throw literal_error("invalid", "invalid-bool", "invalid boolean constant `§` (expected `true` or `false`)"(text))
+}
+
+fn format_int_const(string ty, string text) → TypedExpr ⇥ CodegenError {
+    let inf v ← parse_strict_int_inf(text)
+
+    if ty ∈ ["I64", "U64"] then throw wide_error("wide integer constant of type `§` requires proven narrowing before WGSL emission"(ty))
+
+    if ty ≡ "U32" {
+        let inf u32_max ← 4294967295
+
+        if v ≺ 0 or v ≻ u32_max {
+            throw literal_error("invalid", "out-of-range-int", "U32 constant `§` outside 0..4294967295"(text))
+        }
+
+        return TypedExpr { code ← "§u"(v), wgsl_ty ← "u32" }
+    }
+
+    if ty ≡ "I32" {
+        let inf i32_min ← -2147483648
+        let inf i32_max ← 2147483647
+
+        if v ≺ i32_min or v ≻ i32_max {
+            throw literal_error("invalid", "out-of-range-int", "I32 constant `§` outside -2147483648..2147483647"(text))
+        }
+
+        if v ≡ i32_min then return TypedExpr { code ← "(-2147483647i - 1i)", wgsl_ty ← "i32" }
+
+        return TypedExpr { code ← "§i"(v), wgsl_ty ← "i32" }
+    }
+
+    throw type_error("unsupported-type", "integer constant type `§` is unsupported on WGSL"(ty))
+}
+
+fn format_float_const(string ty, string bits_text) → TypedExpr ⇥ CodegenError {
+    if ty ≡ "F64" then throw type_error("unsupported-f64", "float constant type `F64` is unsupported on WGSL")
+
+    if ty ≢ "F32" then throw type_error("unsupported-type", "float constant type `§` is unsupported on WGSL"(ty))
+
+    let string hex ← f64_bits_text_to_f32_hex(bits_text)
+    return TypedExpr { code ← "bitcast<f32>(§u)"(hex), wgsl_ty ← "f32" }
+}
+
+@ public
+fn format_const_expr(body.Node node) → TypedExpr ⇥ CodegenError {
+    if node.kind ≢ "Const" then throw literal_error("invalid", "not-const", "expected `Const` node, got `§`"(node.kind))
+
+    switch node.op {
+        case "Bool" then return format_bool_const(node.text)
+        case "Int" then return format_int_const(node.ty, node.text)
+        case "Float" then return format_float_const(node.ty, node.text)
+        default then throw literal_error("unsupported", "unsupported-const", "unsupported constant op `§` on WGSL"(node.op))
+    }
+}
+
+@ public
+fn new_body_writer(kir_entry.EntryPlan entry, kir_names.KernelNames names) → BodyWriter {
+    return BodyWriter { entry ← entry, names ← names, scopes ← [ScopeFrame {}], lines ← [], indent ← 1 }
+}
+
+@ public
+fn push_scope(mut BodyWriter w) → void {
+    w.scopes.append(ScopeFrame {})
+}
+
+@ public
+fn pop_scope(mut BodyWriter w) → void {
+    if w.scopes.length() ≼ 1 then return
+
+    mut list<ScopeFrame> next ← []
+
+    for range 0 ‥ w.scopes.length() - 1 let i {
+        next.append(w.scopes[i])
+    }
+
+    w.scopes ← next
+}
+
+@ public
+fn lookup_local(BodyWriter w, signed var_id) → LocalSlot ∪ none {
+    mut signed idx ← w.scopes.length() - 1
+
+    for ∞ while idx ≽ 0 {
+        let LocalSlot ∪ none found ← w.scopes[idx].slots.get(var_id)
+
+        if found ≢ null then return found
+
+        idx ↓
+    }
+
+    return null
+}
+
+@ public
+fn declare_local(mut BodyWriter w, signed var_id, string wgsl_ty, bool is_mutable) → LocalSlot ⇥ CodegenError {
+    if w.scopes.length() ≡ 0 {
+        w.scopes.append(ScopeFrame {})
+    }
+
+    let signed top_idx ← w.scopes.length() - 1
+
+    if var_id ∈ w.scopes[top_idx].slots then throw ref_error("duplicate-local", "program `§`, stage `§`: duplicate local var `§` in active scope"(w.entry.program_name, w.entry.logical_name, var_id))
+
+    let string wgsl_name ← kir_names.alloc_local(mut w.names, var_id)
+    let LocalSlot slot ← LocalSlot { var_id ← var_id, wgsl_name ← wgsl_name, wgsl_ty ← wgsl_ty, is_mutable ← is_mutable }
+    w.scopes[top_idx].slots[var_id] ← slot
+    return slot
+}
+
+fn indent_prefix(signed level) → string {
+    if level ≼ 0 then return ""
+
+    mut list<string> parts ← []
+
+    for range 0 ‥ level {
+        parts.append("    ")
+    }
+
+    return parts.join("")
+}
+
+@ public
+fn emit_line(mut BodyWriter w, string stmt_text) → void {
+    if stmt_text ≡ "" {
+        w.lines.append("")
+        return
+    }
+
+    w.lines.append("§§"(indent_prefix(w.indent), stmt_text))
+}
+
+fn emit_var_ref(BodyWriter w, signed var_id) → TypedExpr ⇥ CodegenError {
+    let LocalSlot ∪ none found ← lookup_local(w, var_id)
+
+    if found ⊨ none then throw ref_error("undefined-local", "program `§`, stage `§`: reference to undefined local var `§`"(w.entry.program_name, w.entry.logical_name, var_id))
+
+    let LocalSlot slot ↤ found
+    return TypedExpr { code ← slot.wgsl_name, wgsl_ty ← slot.wgsl_ty }
+}
+
+fn emit_builtin_expr(BodyWriter w, body.Node node) → TypedExpr ⇥ CodegenError {
+    do {
+        let string code ← kir_entry.format_builtin_expr(w.entry, node)
+        return TypedExpr { code ← code, wgsl_ty ← "u32" }
+    }
+    catch err {
+        throw codegen_error(err.category, err.issue, err.shape, err.message)
+    }
+}
+
+@ public
+fn emit_scalar_expr(BodyWriter w, body.Body decoded, signed node_id) → TypedExpr ⇥ CodegenError {
+    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
+        throw ref_error("invalid-node", "program `§`, stage `§`: expression node id `§` out of range"(w.entry.program_name, w.entry.logical_name, node_id))
+    }
+
+    let body.Node node ← decoded.nodes[node_id]
+
+    switch node.kind {
+        case "Const" then return format_const_expr(node)
+        case "Var" then return emit_var_ref(w, node.var)
+        case "GroupId", "ThreadId", "GroupSize" then return emit_builtin_expr(w, node)
+        default then throw codegen_error("not_yet", "wgsl_kir_not_implemented", node.kind, "program `§`, stage `§`: KIR expression kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, node.kind))
+    }
+}
+
+@ public
+fn emit_var_stmt(mut BodyWriter w, body.Node node) → void ⇥ CodegenError {
+    if node.type_kind ≢ "Scalar" then throw type_error("unsupported-type", "program `§`, stage `§`: non-scalar `Var` type kind `§` is unsupported on WGSL"(w.entry.program_name, w.entry.logical_name, node.type_kind))
+
+    let string wgsl_ty ← wgsl_scalar_type(node.ty)
+    let LocalSlot slot ← declare_local(mut w, node.var, wgsl_ty, true)
+    emit_line(mut w, "var §: §;"(slot.wgsl_name, slot.wgsl_ty))
+}
+
+@ public
+fn emit_let_stmt(mut BodyWriter w, body.Body decoded, body.Node node) → void ⇥ CodegenError {
+    if node.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Let` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    let TypedExpr rhs ← emit_scalar_expr(w, decoded, node.children[0])
+    let LocalSlot slot ← declare_local(mut w, node.var, rhs.wgsl_ty, false)
+    emit_line(mut w, "let §: § = §;"(slot.wgsl_name, slot.wgsl_ty, rhs.code))
+}
+
+@ public
+fn emit_assign_stmt(mut BodyWriter w, body.Body decoded, body.Node node) → void ⇥ CodegenError {
+    let LocalSlot ∪ none found ← lookup_local(w, node.var)
+
+    if found ⊨ none then throw ref_error("undefined-local", "program `§`, stage `§`: assignment to undefined local var `§`"(w.entry.program_name, w.entry.logical_name, node.var))
+
+    let LocalSlot slot ↤ found
+
+    if ¬ slot.is_mutable then throw stmt_error("invalid", "immutable-assign", "program `§`, stage `§`: cannot assign to immutable local `§` (var_id §)"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, node.var))
+
+    if node.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Assign` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    let TypedExpr rhs ← emit_scalar_expr(w, decoded, node.children[0])
+
+    if rhs.wgsl_ty ≢ slot.wgsl_ty then throw type_error("type-mismatch", "program `§`, stage `§`: cannot assign `§` expression to `§` local `§`"(w.entry.program_name, w.entry.logical_name, rhs.wgsl_ty, slot.wgsl_ty, slot.wgsl_name))
+
+    emit_line(mut w, "§ = §;"(slot.wgsl_name, rhs.code))
+}
+
+@ public
+fn emit_return_stmt(mut BodyWriter w) → void {
+    emit_line(mut w, "return;")
+}
+
+fn emit_scalar_stmt(mut BodyWriter w, body.Body decoded, signed node_id) → void ⇥ CodegenError {
+    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
+        throw ref_error("invalid-node", "program `§`, stage `§`: statement node id `§` out of range"(w.entry.program_name, w.entry.logical_name, node_id))
+    }
+
+    let body.Node stmt ← decoded.nodes[node_id]
+
+    switch stmt.kind {
+        case "Var" then emit_var_stmt(mut w, stmt)
+        case "Let" then emit_let_stmt(mut w, decoded, stmt)
+        case "Assign" then emit_assign_stmt(mut w, decoded, stmt)
+        case "Return" then emit_return_stmt(mut w)
+        default then throw codegen_error("not_yet", "wgsl_kir_not_implemented", stmt.kind, "program `§`, stage `§`: KIR statement kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, stmt.kind))
+    }
+}
+
+@ public
+fn emit_scalar_block(mut BodyWriter w, body.Body decoded, list<signed> stmt_ids) → void ⇥ CodegenError {
+    for from stmt_ids let stmt_id {
+        emit_scalar_stmt(mut w, decoded, stmt_id)
+    }
+}
+
+@ public
+fn emit_scalar_module(kir_entry.EntryPlan entry, kir_names.KernelNames names, body.Body decoded) → string ⇥ CodegenError {
+    if decoded.nodes.length() ≡ 0 or decoded.nodes[0].kind ≢ "Block" {
+        throw stmt_error("invalid", "missing-root-block", "program `§`, stage `§`: KIR body missing root Block node"(entry.program_name, entry.logical_name))
+    }
+
+    mut BodyWriter w ← new_body_writer(entry, names)
+
+    # `kir_entry.emit_entry_module` adds the outer 4-space function-body indent.
+    w.indent ← 0
+    emit_scalar_block(mut w, decoded, decoded.nodes[0].children)
+    return kir_entry.emit_entry_module(entry, w.lines)
+}
+
++++ faber test
+import from "faber:fault"
+import from "faber:kir/body"
+import from "faber:process"
+import from "faber:value"
+import from "./kir_admit"
+import from "./kir_entry"
+import from "./kir_names"
+
+fn make_entry_plan(string prog_name, string stage_name, list<body.Node> nodes) → kir_entry.EntryPlan {
+    let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 64, workgroup_y ← 4, workgroup_z ← 2, workgroup_threads ← 512 }
+    let kir_admit.AdmittedStage stage ← kir_admit.AdmittedStage { program_name ← prog_name, stage_name ← stage_name, tier ← "Default", determinism ← "Bounded", launch ← launch }
+    # Keep workgroup_threads legal (64 * 1 * 1 = 64) when planning, or build EntryPlan for arbitrary dims.
+    let kir_admit.AdmittedLaunch valid_launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 16, workgroup_y ← 4, workgroup_z ← 2, workgroup_threads ← 128 }
+    let kir_admit.AdmittedStage valid_stage ← kir_admit.AdmittedStage { program_name ← prog_name, stage_name ← stage_name, tier ← "Default", determinism ← "Bounded", launch ← valid_launch }
+    let _ ? ← stage
+    let _ ? ← launch
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let body.Body b ← body.Body { nodes ← nodes, roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+    return kir_entry.plan_entry(valid_stage, b, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← prog_name, logical_name ← stage_name, wgsl_name ← stage_name, launch ← valid_launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+}
+
+fn const_node(string op, string ty, string text) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← op
+    d.ty ← ty
+    d.text ← text
+    return body.freeze_node(d)
+}
+
+fn var_stmt_node(signed var_id, string type_kind, string ty) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Var", "stmt")
+    d.var ← var_id
+    d.type_kind ← type_kind
+    d.ty ← ty
+    return body.freeze_node(d)
+}
+
+fn let_stmt_node(signed var_id, signed expr_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Let", "stmt")
+    d.var ← var_id
+    d.children ← [expr_id]
+    return body.freeze_node(d)
+}
+
+fn assign_stmt_node(signed var_id, signed expr_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Assign", "stmt")
+    d.var ← var_id
+    d.children ← [expr_id]
+    return body.freeze_node(d)
+}
+
+fn var_expr_node(signed var_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Var", "expr")
+    d.var ← var_id
+    return body.freeze_node(d)
+}
+
+fn axis_expr_node(string kind, string axis) → body.Node {
+    mut body.NodeDraft d ← body.new_draft(kind, "expr")
+    d.op ← axis
+    return body.freeze_node(d)
+}
+
+fn block_node(list<signed> children) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Block", "block")
+    d.children ← children
+    return body.freeze_node(d)
+}
+
+fn make_body(list<body.Node> nodes, list<signed> roots) → body.Body {
+    return body.Body { nodes ← nodes, roots ← roots, folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+}
+
+fn expect_scalar_type_error(string kir_scalar) → CodegenError {
+    do {
+        let _ ? ← wgsl_scalar_type(kir_scalar)
+        panic "expected wgsl_scalar_type error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_const_error(body.Node node) → CodegenError {
+    do {
+        let _ ? ← format_const_expr(node)
+        panic "expected format_const_expr error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_hex_error(string bits_text) → CodegenError {
+    do {
+        let _ ? ← f64_bits_text_to_f32_hex(bits_text)
+        panic "expected f64_bits_text_to_f32_hex error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_module_error(kir_entry.EntryPlan entry, kir_names.KernelNames names, body.Body decoded) → CodegenError {
+    do {
+        let _ ? ← emit_scalar_module(entry, names, decoded)
+        panic "expected emit_scalar_module error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn validate_with_naga_if_present(string wgsl_src) → void {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(["naga", "--stdin-file-path", "kir_locals_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
+    }
+    catch err {
+        match err {
+            case fault.IoFault.NotFound let ? then return
+            case _ then panic "unexpected naga invocation failure"
+        }
+    }
+
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    assert status ≡ 0
+    assert stderr_text ≡ ""
+}
+
+test "maps WGSL scalar types and refuses wide and unsupported scalar types" {
+    assert (wgsl_scalar_type("F32") ⊥ "") ≡ "f32"
+    assert (wgsl_scalar_type("I32") ⊥ "") ≡ "i32"
+    assert (wgsl_scalar_type("U32") ⊥ "") ≡ "u32"
+    assert (wgsl_scalar_type("Bool") ⊥ "") ≡ "bool"
+
+    for from ["I64", "U64"] let wide_ty {
+        let CodegenError err ← expect_scalar_type_error(wide_ty)
+        assert err.issue ≡ "wgsl_kir_wide_refused"
+        assert err.shape ≡ "wide-int-unproved"
+    }
+
+    let CodegenError f64_err ← expect_scalar_type_error("F64")
+    assert f64_err.issue ≡ "wgsl_kir_type_refused"
+    assert f64_err.shape ≡ "unsupported-f64"
+
+    for from ["F16", "Bf16", "I8", "U8", "I16", "U16", "B8", "B16", "B32", "B64", "Decimal128", "Vector", "Record", ""] let bad_ty {
+        let CodegenError err ← expect_scalar_type_error(bad_ty)
+        assert err.issue ≡ "wgsl_kir_type_refused"
+        assert err.shape ≡ "unsupported-type"
+    }
+}
+
+test "decodes exact f32 constant bits including -0.0, subnormals, FLT_MAX, and ties to even" {
+    assert (f64_bits_text_to_f32_hex("0") ⊥ "") ≡ "0x00000000"
+    assert (f64_bits_text_to_f32_hex("9223372036854775808") ⊥ "") ≡ "0x80000000"
+    assert (f64_bits_text_to_f32_hex("4607182418800017408") ⊥ "") ≡ "0x3f800000"
+    assert (f64_bits_text_to_f32_hex("4611686018427387904") ⊥ "") ≡ "0x40000000"
+    assert (f64_bits_text_to_f32_hex("13832806255468478464") ⊥ "") ≡ "0xbfc00000"
+    assert (f64_bits_text_to_f32_hex("4591870180066957722") ⊥ "") ≡ "0x3dcccccd"
+    assert (f64_bits_text_to_f32_hex("4039728865751334912") ⊥ "") ≡ "0x00800000"
+    assert (f64_bits_text_to_f32_hex("3936146074321813504") ⊥ "") ≡ "0x00000001"
+    assert (f64_bits_text_to_f32_hex("5183643170566569984") ⊥ "") ≡ "0x7f7fffff"
+    # Tie-to-even: 1.0 + 2^-24 (0x3ff0000010000000 = 4607182419068452864) -> even mantissa 0 -> 0x3f800000.
+    assert (f64_bits_text_to_f32_hex("4607182419068452864") ⊥ "") ≡ "0x3f800000"
+    # Tie-to-even: 1.0 + 2^-23 + 2^-24 (0x3ff0000030000000 = 4607182419605323776) -> odd mantissa 1 rounds to 2 -> 0x3f800002.
+    assert (f64_bits_text_to_f32_hex("4607182419605323776") ⊥ "") ≡ "0x3f800002"
+    # Subnormal tie-to-even: exact 2^-150 (0x3690000000000000 = 3931642474694443008) -> rounds to 0.
+    assert (f64_bits_text_to_f32_hex("3931642474694443008") ⊥ "") ≡ "0x00000000"
+    # Subnormal just above 2^-150 (0x3690000000000001 = 3931642474694443009) -> rounds up to 0x00000001.
+    assert (f64_bits_text_to_f32_hex("3931642474694443009") ⊥ "") ≡ "0x00000001"
+    # Subnormal-to-normal carry: 0x380fffffffffffff (raw_exp=896, frac=0xfffffffffffff = 4039728865751334911) -> 0x00800000.
+    assert (f64_bits_text_to_f32_hex("4039728865751334911") ⊥ "") ≡ "0x00800000"
+
+    let TypedExpr f_neg0 ← format_const_expr(const_node("Float", "F32", "9223372036854775808")) ⊥ TypedExpr { code ← "", wgsl_ty ← "" }
+    assert f_neg0.wgsl_ty ≡ "f32"
+    assert f_neg0.code ≡ "bitcast<f32>(0x80000000u)"
+
+    let TypedExpr f_sub ← format_const_expr(const_node("Float", "F32", "3936146074321813504")) ⊥ TypedExpr { code ← "", wgsl_ty ← "" }
+    assert f_sub.wgsl_ty ≡ "f32"
+    assert f_sub.code ≡ "bitcast<f32>(0x00000001u)"
+}
+
+test "formats integer extrema and boolean constants" {
+    let TypedExpr i_min ← format_const_expr(const_node("Int", "I32", "-2147483648")) ⊥ TypedExpr { code ← "", wgsl_ty ← "" }
+    assert i_min.wgsl_ty ≡ "i32"
+    assert i_min.code ≡ "(-2147483647i - 1i)"
+
+    let TypedExpr i_max ← format_const_expr(const_node("Int", "I32", "2147483647")) ⊥ TypedExpr { code ← "", wgsl_ty ← "" }
+    assert i_max.wgsl_ty ≡ "i32"
+    assert i_max.code ≡ "2147483647i"
+
+    let TypedExpr u_min ← format_const_expr(const_node("Int", "U32", "0")) ⊥ TypedExpr { code ← "", wgsl_ty ← "" }
+    assert u_min.wgsl_ty ≡ "u32"
+    assert u_min.code ≡ "0u"
+
+    let TypedExpr u_max ← format_const_expr(const_node("Int", "U32", "4294967295")) ⊥ TypedExpr { code ← "", wgsl_ty ← "" }
+    assert u_max.wgsl_ty ≡ "u32"
+    assert u_max.code ≡ "4294967295u"
+
+    let TypedExpr b_true ← format_const_expr(const_node("Bool", "Bool", "true")) ⊥ TypedExpr { code ← "", wgsl_ty ← "" }
+    assert b_true.wgsl_ty ≡ "bool"
+    assert b_true.code ≡ "true"
+
+    let TypedExpr b_false ← format_const_expr(const_node("Bool", "Bool", "false")) ⊥ TypedExpr { code ← "", wgsl_ty ← "" }
+    assert b_false.wgsl_ty ≡ "bool"
+    assert b_false.code ≡ "false"
+}
+
+test "emits scoped locals, reassignments, constants, builtins, and validates with naga" {
+    mut list<body.Node> nodes ← []
+    nodes.append(block_node([1, 2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28]))
+    # 1: var v_0: i32
+    nodes.append(var_stmt_node(0, "Scalar", "I32"))
+    # 2: var v_1: f32
+    nodes.append(var_stmt_node(1, "Scalar", "F32"))
+    # 3: var v_2: u32
+    nodes.append(var_stmt_node(2, "Scalar", "U32"))
+    # 4..5: let v_3: bool = true
+    nodes.append(let_stmt_node(3, 5))
+    nodes.append(const_node("Bool", "Bool", "true"))
+    # 6..7: v_0 = i32::MIN
+    nodes.append(assign_stmt_node(0, 7))
+    nodes.append(const_node("Int", "I32", "-2147483648"))
+    # 8..9: v_0 = i32::MAX
+    nodes.append(assign_stmt_node(0, 9))
+    nodes.append(const_node("Int", "I32", "2147483647"))
+    # 10..11: v_1 = -0.0f
+    nodes.append(assign_stmt_node(1, 11))
+    nodes.append(const_node("Float", "F32", "9223372036854775808"))
+    # 12..13: v_1 = 0.1f
+    nodes.append(assign_stmt_node(1, 13))
+    nodes.append(const_node("Float", "F32", "4591870180066957722"))
+    # 14..15: v_1 = subnormal 1.4e-45f
+    nodes.append(assign_stmt_node(1, 15))
+    nodes.append(const_node("Float", "F32", "3936146074321813504"))
+    # 16..17: v_2 = u32::MAX
+    nodes.append(assign_stmt_node(2, 17))
+    nodes.append(const_node("Int", "U32", "4294967295"))
+    # 18..19: v_2 = GroupId.X
+    nodes.append(assign_stmt_node(2, 19))
+    nodes.append(axis_expr_node("GroupId", "X"))
+    # 20..21: let v_4: u32 = ThreadId.Y
+    nodes.append(let_stmt_node(4, 21))
+    nodes.append(axis_expr_node("ThreadId", "Y"))
+    # 22..23: let v_5: u32 = GroupSize.Z
+    nodes.append(let_stmt_node(5, 23))
+    nodes.append(axis_expr_node("GroupSize", "Z"))
+    # 24..25: let v_6: bool = Var(3)
+    nodes.append(let_stmt_node(6, 25))
+    nodes.append(var_expr_node(3))
+    # 26..27: let v_7: i32 = Var(0)
+    nodes.append(let_stmt_node(7, 27))
+    nodes.append(var_expr_node(0))
+    # 28: return
+    nodes.append(body.leaf_node("Return", "stmt"))
+
+    let body.Body decoded ← make_body(nodes, [1, 2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28])
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 16, workgroup_y ← 4, workgroup_z ← 2, workgroup_threads ← 128 }
+    let kir_admit.AdmittedStage stage ← kir_admit.AdmittedStage { program_name ← "p_locals", stage_name ← "k_locals", tier ← "Default", determinism ← "Bounded", launch ← launch }
+    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← "p_locals", logical_name ← "k_locals", wgsl_name ← "k_locals", launch ← launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+
+    let string wgsl ← emit_scalar_module(entry, k_names, decoded) ⊥ ""
+    assert wgsl.starts_with("@compute @workgroup_size(16, 4, 2)\nfn k_locals(")
+    assert wgsl.contains("var v_0: i32;\n")
+    assert wgsl.contains("var v_1: f32;\n")
+    assert wgsl.contains("var v_2: u32;\n")
+    assert wgsl.contains("let v_3: bool = true;\n")
+    assert wgsl.contains("v_0 = (-2147483647i - 1i);\n")
+    assert wgsl.contains("v_0 = 2147483647i;\n")
+    assert wgsl.contains("v_1 = bitcast<f32>(0x80000000u);\n")
+    assert wgsl.contains("v_1 = bitcast<f32>(0x3dcccccdu);\n")
+    assert wgsl.contains("v_1 = bitcast<f32>(0x00000001u);\n")
+    assert wgsl.contains("v_2 = 4294967295u;\n")
+    assert wgsl.contains("v_2 = wg_id.x;\n")
+    assert wgsl.contains("let v_4: u32 = lid.y;\n")
+    assert wgsl.contains("let v_5: u32 = 2u;\n")
+    assert wgsl.contains("let v_6: bool = v_3;\n")
+    assert wgsl.contains("let v_7: i32 = v_0;\n")
+    assert wgsl.contains("    return;\n")
+    validate_with_naga_if_present(wgsl)
+}
+
+test "supports lexical scope stack push pop lookup and duplicate guard" {
+    let kir_entry.EntryPlan entry ← make_entry_plan("p_scope", "k_scope", [])
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    mut BodyWriter w ← new_body_writer(entry, k_names)
+    assert w.indent ≡ 1
+    let LocalSlot outer ← declare_local(mut w, 10, "f32", true) ⊥ LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+    assert outer.wgsl_name ≡ "v_10"
+    assert lookup_local(w, 10) ≢ null
+
+    push_scope(mut w)
+    let LocalSlot inner ← declare_local(mut w, 11, "u32", false) ⊥ LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+    assert inner.wgsl_name ≡ "v_11"
+    assert lookup_local(w, 10) ≢ null
+    assert lookup_local(w, 11) ≢ null
+
+    do {
+        let _ ? ← declare_local(mut w, 11, "u32", false)
+        panic "expected duplicate-local error"
+    }
+    catch err {
+        assert err.issue ≡ "wgsl_kir_ref_error"
+        assert err.shape ≡ "duplicate-local"
+    }
+
+    pop_scope(mut w)
+    assert lookup_local(w, 10) ≢ null
+    assert lookup_local(w, 11) ≡ null
+    pop_scope(mut w)
+    assert lookup_local(w, 10) ≢ null
+
+    emit_return_stmt(mut w)
+    w.indent ← 2
+    emit_line(mut w, "let x: u32 = 1u;")
+    assert w.lines[0] ≡ "    return;"
+    assert w.lines[1] ≡ "        let x: u32 = 1u;"
+}
+
+test "refuses undefined local, immutable assign, type mismatch, wide constants, non-finite floats, and malformed literals" {
+    let kir_entry.EntryPlan entry ← make_entry_plan("p_err", "k_err", [])
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+
+    # Undefined local reference in Let
+    let body.Body undef_body ← make_body([block_node([1]), let_stmt_node(0, 2), var_expr_node(99)], [1])
+    let CodegenError undef_err ← expect_module_error(entry, kir_names.new_kernel_names(mod_names), undef_body)
+    assert undef_err.issue ≡ "wgsl_kir_ref_error"
+    assert undef_err.shape ≡ "undefined-local"
+
+    # Assigning to immutable let
+    let body.Body imm_body ← make_body([block_node([1, 3]), let_stmt_node(0, 2), const_node("Int", "I32", "1"), assign_stmt_node(0, 4), const_node("Int", "I32", "2")], [1, 3])
+    let CodegenError imm_err ← expect_module_error(entry, kir_names.new_kernel_names(mod_names), imm_body)
+    assert imm_err.issue ≡ "wgsl_kir_stmt_refused"
+    assert imm_err.shape ≡ "immutable-assign"
+
+    # Type mismatch on Assign (f32 var assigned i32)
+    let body.Body mismatch_body ← make_body([block_node([1, 2]), var_stmt_node(0, "Scalar", "F32"), assign_stmt_node(0, 3), const_node("Int", "I32", "1")], [1, 2])
+    let CodegenError mismatch_err ← expect_module_error(entry, kir_names.new_kernel_names(mod_names), mismatch_body)
+    assert mismatch_err.issue ≡ "wgsl_kir_type_refused"
+    assert mismatch_err.shape ≡ "type-mismatch"
+
+    # I64/U64 Var and Const gated
+    for from ["I64", "U64"] let wide_ty {
+        let body.Body wide_var_body ← make_body([block_node([1]), var_stmt_node(0, "Scalar", wide_ty)], [1])
+        let CodegenError wv_err ← expect_module_error(entry, kir_names.new_kernel_names(mod_names), wide_var_body)
+        assert wv_err.issue ≡ "wgsl_kir_wide_refused"
+        assert wv_err.shape ≡ "wide-int-unproved"
+
+        let CodegenError wc_err ← expect_const_error(const_node("Int", wide_ty, "42"))
+        assert wc_err.issue ≡ "wgsl_kir_wide_refused"
+        assert wc_err.shape ≡ "wide-int-unproved"
+    }
+
+    # Non-scalar Var refused
+    for from ["Vector", "Record", "Decimal128"] let ns_kind {
+        let body.Body ns_body ← make_body([block_node([1]), var_stmt_node(0, ns_kind, "F32")], [1])
+        let CodegenError ns_err ← expect_module_error(entry, kir_names.new_kernel_names(mod_names), ns_body)
+        assert ns_err.issue ≡ "wgsl_kir_type_refused"
+        assert ns_err.shape ≡ "unsupported-type"
+    }
+
+    # F64 / F16 / Bf16 float constants refused
+    let CodegenError f64_c_err ← expect_const_error(const_node("Float", "F64", "0"))
+    assert f64_c_err.issue ≡ "wgsl_kir_type_refused"
+    assert f64_c_err.shape ≡ "unsupported-f64"
+
+    for from ["F16", "Bf16"] let f_ty {
+        let CodegenError ft_err ← expect_const_error(const_node("Float", f_ty, "0"))
+        assert ft_err.issue ≡ "wgsl_kir_type_refused"
+        assert ft_err.shape ≡ "unsupported-type"
+    }
+
+    # Non-finite floats: +Inf, -Inf, NaN, and f32-overflowing finite f64
+    let list<string> non_finite_bits ← ["9218868437227405312", "18442240474082181120", "9221120237041090560", "5183643170835005440", "5183643171103440896"]
+
+    for from non_finite_bits let bits {
+        let CodegenError nf_err ← expect_hex_error(bits)
+        assert nf_err.issue ≡ "wgsl_kir_literal_refused"
+        assert nf_err.shape ≡ "non-finite-float"
+    }
+
+    # Out-of-range integer literals
+    for from ["-2147483649", "2147483648"] let bad_i32 {
+        let CodegenError err ← expect_const_error(const_node("Int", "I32", bad_i32))
+        assert err.issue ≡ "wgsl_kir_literal_refused"
+        assert err.shape ≡ "out-of-range-int"
+    }
+
+    for from ["-1", "4294967296"] let bad_u32 {
+        let CodegenError err ← expect_const_error(const_node("Int", "U32", bad_u32))
+        assert err.issue ≡ "wgsl_kir_literal_refused"
+        assert err.shape ≡ "out-of-range-int"
+    }
+
+    # Malformed literal texts
+    for from ["", "-", "+", "abc", "12x", " 1"] let bad_int {
+        let CodegenError err ← expect_const_error(const_node("Int", "I32", bad_int))
+        assert err.issue ≡ "wgsl_kir_literal_refused"
+        assert err.shape ≡ "invalid-int"
+    }
+
+    for from ["", "-1", "+1", "abc", "18446744073709551616"] let bad_bits {
+        let CodegenError err ← expect_hex_error(bad_bits)
+        assert err.issue ≡ "wgsl_kir_literal_refused"
+    }
+
+    for from ["", "True", "1", "0"] let bad_bool {
+        let CodegenError err ← expect_const_error(const_node("Bool", "Bool", bad_bool))
+        assert err.issue ≡ "wgsl_kir_literal_refused"
+        assert err.shape ≡ "invalid-bool"
+    }
+
+    # Unimplemented expr and stmt return wgsl_kir_not_implemented
+    let body.Body unimpl_expr_body ← make_body([block_node([1]), let_stmt_node(0, 2), body.leaf_node("Arith", "expr")], [1])
+    let CodegenError ue_err ← expect_module_error(entry, kir_names.new_kernel_names(mod_names), unimpl_expr_body)
+    assert ue_err.category ≡ "not_yet"
+    assert ue_err.issue ≡ "wgsl_kir_not_implemented"
+    assert ue_err.shape ≡ "Arith"
+
+    let body.Body unimpl_stmt_body ← make_body([block_node([1]), body.leaf_node("Store", "stmt")], [1])
+    let CodegenError us_err ← expect_module_error(entry, kir_names.new_kernel_names(mod_names), unimpl_stmt_body)
+    assert us_err.category ≡ "not_yet"
+    assert us_err.issue ≡ "wgsl_kir_not_implemented"
+    assert us_err.shape ≡ "Store"
+}

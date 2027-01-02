@@ -1,0 +1,446 @@
++++ toml
+locale = "en"
+
++++ faber
+# Bounded canonical `+++ sexp kir` document decoding and structural validation
+# for `faber-emit-wgsl`.
+
+import from "faber:kir"
+import from "faber:kir/program"
+import from "faber:kir/body"
+import from "faber:kir/target"
+import from "faber:sexp"
+import from "faber:json" let json_codec
+import from "./kir_admit"
+import from "./protocol"
+
+class DecodedKirEntry {
+    let program.Program program
+    let target.Target target
+}
+
+@ public
+class DecodedKirSummary {
+    let string program_name
+    let string target_id
+    let string target_kind
+    let signed stage_count
+}
+
+@ public
+class KirDecodeError {
+    let signed status
+    let string category
+    let string issue
+    let string shape
+    let string message
+}
+
+@ public
+class KirEmitResult {
+    let bool ok
+    let signed status
+    let string output
+    let string refusal_json
+}
+
+@ public
+fn default_kir_limits() → kir.KirLimits {
+    let sexp.Limits wire ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
+    return kir.KirLimits { wire ← wire, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
+}
+
+@ public
+fn default_body_limits() → body.Limits {
+    return body.Limits { nodes ← 524288, depth ← 128 }
+}
+
+fn is_ascii_whitespace(signed b) → bool {
+    return b ∈ [32, 9, 10, 13, 11, 12]
+}
+
+fn is_blank_bytes(list<b8> bytes) → bool {
+    if bytes.length() ≡ 0 then return true
+
+    mut bool all_ascii_ws ← true
+
+    for from bytes let raw {
+        let signed b ↤ raw ↦ u8
+
+        if b ≽ 128 {
+            all_ascii_ws ← false
+            break
+        }
+
+        if ¬ is_ascii_whitespace(b) then return false
+    }
+
+    if all_ascii_ws then return true
+
+    do {
+        let string text ↤ bytes
+        return text.trim() ≡ ""
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+fn map_target_error(target.TargetError err) → KirDecodeError {
+    match err {
+        case target.TargetError.UnsupportedSchema let reason then return KirDecodeError { status ← 2, category ← "unsupported", issue ← "wgsl_kir_schema_error", shape ← "kir-schema", message ← reason }
+        case target.TargetError.LimitExceeded let reason then return KirDecodeError { status ← 65, category ← "limit", issue ← "wgsl_kir_limit_error", shape ← "kir-limit", message ← reason }
+        case target.TargetError.InvalidReference let reason then return KirDecodeError { status ← 65, category ← "invalid", issue ← "wgsl_kir_ref_error", shape ← "kir-ref", message ← reason }
+        case target.TargetError.UnsupportedConstruct let reason then return KirDecodeError { status ← 2, category ← "unsupported", issue ← "wgsl_kir_unsupported", shape ← "kir-construct", message ← reason }
+        case target.TargetError.Malformed let reason {
+            if protocol.is_section_error(reason) or reason.contains("IR section") {
+                return KirDecodeError { status ← 65, category ← "section", issue ← "wgsl_section_error", shape ← "kir-section", message ← reason }
+            }
+
+            return KirDecodeError { status ← 65, category ← "sexp", issue ← "wgsl_kir_codec_error", shape ← "kir-sexp", message ← reason }
+        }
+    }
+}
+
+fn decode_kir_bytes_with_limits(list<b8> bytes, kir.KirLimits kir_limits, body.Limits body_limits) → list<DecodedKirEntry> ⇥ KirDecodeError {
+    if is_blank_bytes(bytes) then throw KirDecodeError { status ← 65, category ← "section", issue ← "wgsl_section_error", shape ← "kir-section", message ← "input document is empty; expected `+++ sexp kir` section or `(kir ...)` S-expression" }
+
+    do {
+        let list<kir.Envelope> envelopes ← kir.decode(bytes, kir_limits)
+        mut list<DecodedKirEntry> entries ← []
+        mut list<kir.DecodedProgram> decoded_programs ← []
+
+        for from envelopes let env {
+            let target.Target typed_target ← kir.decode_target(json_codec.stringify(env.descriptor), kir_limits.target_bytes, kir_limits.target_depth)
+            let program.Program prog ← program.decode_program(env.tree, env.program, typed_target.id)
+            entries.append(DecodedKirEntry { program ← prog, target ← typed_target })
+            decoded_programs.append(kir.DecodedProgram { value ← prog })
+        }
+
+        let list<kir.CheckedProgram> ? ← kir.check(decoded_programs, body_limits)
+        return entries
+    }
+    catch err {
+        throw map_target_error(err)
+    }
+}
+
+fn decode_kir_bytes(list<b8> bytes) → list<DecodedKirEntry> ⇥ KirDecodeError {
+    return decode_kir_bytes_with_limits(bytes, default_kir_limits(), default_body_limits())
+}
+
+@ public
+fn inspect_kir_bytes_with_limits(list<b8> bytes, kir.KirLimits kir_limits, body.Limits body_limits) → list<DecodedKirSummary> ⇥ KirDecodeError {
+    let list<DecodedKirEntry> entries ← decode_kir_bytes_with_limits(bytes, kir_limits, body_limits)
+    mut list<DecodedKirSummary> out ← []
+
+    for from entries let entry {
+        out.append(DecodedKirSummary { program_name ← entry.program.name, target_id ← entry.target.id, target_kind ← entry.target.kind, stage_count ← entry.program.stages.length() })
+    }
+
+    return out
+}
+
+@ public
+fn inspect_kir_bytes(list<b8> bytes) → list<DecodedKirSummary> ⇥ KirDecodeError {
+    return inspect_kir_bytes_with_limits(bytes, default_kir_limits(), default_body_limits())
+}
+
+fn admit_decoded_entries(list<DecodedKirEntry> entries) → kir_admit.AdmittedStage ⇥ KirDecodeError {
+    mut list<kir_admit.KirInput> inputs ← []
+
+    for from entries let entry {
+        inputs.append(kir_admit.KirInput { program ← entry.program, target ← entry.target })
+    }
+
+    do {
+        return kir_admit.admit_programs(inputs)
+    }
+    catch err {
+        throw KirDecodeError { status ← 2, category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message }
+    }
+}
+
+@ public
+fn emit_kir_bytes(list<b8> bytes, bool as_json) → KirEmitResult {
+    let _ ? ← as_json
+
+    do {
+        let list<DecodedKirEntry> entries ← decode_kir_bytes(bytes)
+        let kir_admit.AdmittedStage admitted ← admit_decoded_entries(entries)
+        return KirEmitResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "not_yet", "wgsl_kir_not_implemented", "kir-printer", "program `§`: KIR-to-WGSL printer is not yet implemented"(admitted.program_name)) }
+    }
+    catch err {
+        return KirEmitResult { ok ← false, status ← err.status, output ← "", refusal_json ← protocol.format_refusal("refusal", err.category, err.issue, err.shape, err.message) }
+    }
+}
+
++++ faber test
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:kir/body"
+import from "faber:kir"
+import from "faber:sexp"
+
+fn read_fixture_bytes(string name) → list<b8> {
+    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+
+    if fs.exists(repo_rel) {
+        return fs.read_bytes(repo_rel) ⊥ []
+    }
+
+    let string pkg_rel ← path.join(["tests", "fixtures", "kir", name])
+    return fs.read_bytes(pkg_rel) ⊥ []
+}
+
+fn read_fixture_text(string name) → string {
+    let list<b8> raw ← read_fixture_bytes(name)
+    return raw ↦ string ⊥ ""
+}
+
+fn decode_err_for(list<b8> bytes, kir.KirLimits k_lim, body.Limits b_lim) → KirDecodeError {
+    do {
+        let _ ? ← inspect_kir_bytes_with_limits(bytes, k_lim, b_lim)
+        panic "expected KIR decode failure"
+    }
+    catch err {
+        return err
+    }
+}
+
+test "decodes real flat_copy and nondiv_transform KIR fixtures and refuses unimplemented printer" {
+    for from ["flat_copy.kir", "nondiv_transform.kir"] let fname {
+        let list<b8> raw ← read_fixture_bytes(fname)
+        assert raw.length() ≻ 0
+        let list<DecodedKirSummary> entries ← inspect_kir_bytes(raw) ⊥ []
+        assert entries.length() ≡ 1
+        let DecodedKirSummary entry ← entries[0]
+        assert entry.program_name ≡ "k0"
+        assert entry.target_id ≡ "wgsl"
+        assert entry.target_kind ≡ "wgsl"
+        assert entry.stage_count ≡ 1
+
+        let KirEmitResult plain ← emit_kir_bytes(raw, false)
+        assert ¬plain.ok
+        assert plain.status ≡ 2
+        assert plain.output.length() ≡ 0
+        assert plain.refusal_json.contains(«"category":"not_yet"»)
+        assert plain.refusal_json.contains(«"issue":"wgsl_kir_not_implemented"»)
+        assert plain.refusal_json.contains(«"shape":"kir-printer"»)
+        assert plain.refusal_json.contains("program `k0`: KIR-to-WGSL printer is not yet implemented")
+
+        let KirEmitResult json_res ← emit_kir_bytes(raw, true)
+        assert ¬json_res.ok
+        assert json_res.status ≡ 2
+        assert json_res.output.length() ≡ 0
+        assert json_res.refusal_json.contains(«"issue":"wgsl_kir_not_implemented"»)
+    }
+}
+
+test "rejects empty, whitespace-only, and HIR input as kir-section" {
+    let KirEmitResult empty_res ← emit_kir_bytes([], false)
+    assert ¬empty_res.ok
+    assert empty_res.status ≡ 65
+    assert empty_res.output.length() ≡ 0
+    assert empty_res.refusal_json.contains(«"issue":"wgsl_section_error"»)
+    assert empty_res.refusal_json.contains(«"shape":"kir-section"»)
+
+    let list<b8> ws ↤ "   \n\t  "
+    let KirEmitResult ws_res ← emit_kir_bytes(ws, false)
+    assert ¬ws_res.ok
+    assert ws_res.status ≡ 65
+    assert ws_res.refusal_json.contains(«"issue":"wgsl_section_error"»)
+    assert ws_res.refusal_json.contains(«"shape":"kir-section"»)
+
+    let list<b8> hir_doc ↤ "+++ toml\n\n+++ sexp hir\n(artifact)\n"
+    let KirEmitResult hir_res ← emit_kir_bytes(hir_doc, false)
+    assert ¬hir_res.ok
+    assert hir_res.status ≡ 65
+    assert hir_res.output.length() ≡ 0
+    assert hir_res.refusal_json.contains(«"issue":"wgsl_section_error"»)
+    assert hir_res.refusal_json.contains(«"shape":"kir-section"»)
+    assert hir_res.refusal_json.contains("missing IR section")
+}
+
+test "rejects truncated and malformed S-expression input as kir-sexp" {
+    let list<b8> trunc ↤ «+++ toml↵↵+++ sexp kir↵(kir (object ("schema" (number 1))»
+    let KirEmitResult res ← emit_kir_bytes(trunc, false)
+    assert ¬res.ok
+    assert res.status ≡ 65
+    assert res.output.length() ≡ 0
+    assert res.refusal_json.contains(«"issue":"wgsl_kir_codec_error"»)
+    assert res.refusal_json.contains(«"shape":"kir-sexp"»)
+}
+
+test "rejects over-limit KIR input across wire and body limits as kir-limit" {
+    let list<b8> raw ← read_fixture_bytes("flat_copy.kir")
+    let kir.KirLimits base_k ← default_kir_limits()
+    let body.Limits base_b ← default_body_limits()
+
+    let kir.KirLimits tiny_bytes ← kir.KirLimits { wire ← sexp.Limits { bytes ← 32, nodes ← base_k.wire.nodes, children ← base_k.wire.children, atom_bytes ← base_k.wire.atom_bytes, depth ← base_k.wire.depth }, sections ← base_k.sections, target_bytes ← base_k.target_bytes, target_depth ← base_k.target_depth }
+    let KirDecodeError byte_err ← decode_err_for(raw, tiny_bytes, base_b)
+    assert byte_err.status ≡ 65
+    assert byte_err.issue ≡ "wgsl_kir_limit_error"
+    assert byte_err.shape ≡ "kir-limit"
+
+    let kir.KirLimits tiny_nodes ← kir.KirLimits { wire ← sexp.Limits { bytes ← base_k.wire.bytes, nodes ← 8, children ← base_k.wire.children, atom_bytes ← base_k.wire.atom_bytes, depth ← base_k.wire.depth }, sections ← base_k.sections, target_bytes ← base_k.target_bytes, target_depth ← base_k.target_depth }
+    let KirDecodeError node_err ← decode_err_for(raw, tiny_nodes, base_b)
+    assert node_err.status ≡ 65
+    assert node_err.issue ≡ "wgsl_kir_limit_error"
+    assert node_err.shape ≡ "kir-limit"
+
+    let body.Limits tiny_body_nodes ← body.Limits { nodes ← 3, depth ← base_b.depth }
+    let KirDecodeError bnode_err ← decode_err_for(raw, base_k, tiny_body_nodes)
+    assert bnode_err.status ≡ 65
+    assert bnode_err.issue ≡ "wgsl_kir_limit_error"
+    assert bnode_err.shape ≡ "kir-limit"
+
+    let body.Limits tiny_body_depth ← body.Limits { nodes ← base_b.nodes, depth ← 1 }
+    let KirDecodeError bdepth_err ← decode_err_for(raw, base_k, tiny_body_depth)
+    assert bdepth_err.status ≡ 65
+    assert bdepth_err.issue ≡ "wgsl_kir_limit_error"
+    assert bdepth_err.shape ≡ "kir-limit"
+}
+
+test "rejects undefined buffer, undefined variable, and parameter signature mismatch as kir-ref" {
+    let string base_doc ← read_fixture_text("flat_copy.kir")
+
+    let list<b8> bad_buf ↤ base_doc.replace(«("param" (string "b0"))», «("param" (string "b_missing"))»)
+    let KirEmitResult buf_res ← emit_kir_bytes(bad_buf, false)
+    assert ¬buf_res.ok
+    assert buf_res.status ≡ 65
+    assert buf_res.output.length() ≡ 0
+    assert buf_res.refusal_json.contains(«"issue":"wgsl_kir_ref_error"»)
+    assert buf_res.refusal_json.contains(«"shape":"kir-ref"»)
+
+    let list<b8> bad_var ↤ base_doc.replace(«("Var" (number 4))», «("Var" (number 999))»)
+    let KirEmitResult var_res ← emit_kir_bytes(bad_var, false)
+    assert ¬var_res.ok
+    assert var_res.status ≡ 65
+    assert var_res.output.length() ≡ 0
+    assert var_res.refusal_json.contains(«"issue":"wgsl_kir_ref_error"»)
+    assert var_res.refusal_json.contains(«"shape":"kir-ref"»)
+
+    let list<b8> bad_sig ↤ base_doc.replace(«("signature" (array (object ("Buffer" (object ("access" (string "Read"))», «("signature" (array (object ("Buffer" (object ("access" (string "Write"))»)
+    let KirEmitResult sig_res ← emit_kir_bytes(bad_sig, false)
+    assert ¬sig_res.ok
+    assert sig_res.status ≡ 65
+    assert sig_res.output.length() ≡ 0
+    assert sig_res.refusal_json.contains(«"issue":"wgsl_kir_ref_error"»)
+    assert sig_res.refusal_json.contains(«"shape":"kir-ref"»)
+}
+
+test "rejects unsupported KIR schema as kir-schema with exit 2" {
+    let string base_doc ← read_fixture_text("flat_copy.kir")
+    let list<b8> bad_schema ↤ base_doc.replace(«("schema" (number 1))», «("schema" (number 2))»)
+    let KirEmitResult res ← emit_kir_bytes(bad_schema, false)
+    assert ¬res.ok
+    assert res.status ≡ 2
+    assert res.output.length() ≡ 0
+    assert res.refusal_json.contains(«"issue":"wgsl_kir_schema_error"»)
+    assert res.refusal_json.contains(«"shape":"kir-schema"»)
+}
+
+fn assert_admit_refusal(string doc, string issue, string shape, string needle) → void {
+    let list<b8> raw ↤ doc
+    let KirEmitResult res ← emit_kir_bytes(raw, false)
+    assert ¬res.ok
+    assert res.status ≡ 2
+    assert res.output.length() ≡ 0
+    assert res.refusal_json.contains(«"kind":"refusal"»)
+    assert res.refusal_json.contains(«"issue":"§"»(issue))
+    assert res.refusal_json.contains(«"shape":"§"»(shape))
+
+    if needle ≢ "" {
+        assert res.refusal_json.contains(needle)
+    }
+}
+
+fn replace_launch(string base_doc, signed gx, signed gy, signed gz, signed wx, signed wy, signed wz) → string {
+    let string orig ← «("grid" (array (object ("Literal" (number 1))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))) ("workgroup" (array (object ("Literal" (number 64))) (object ("Literal" (number 1))) (object ("Literal" (number 1)))))»
+    let string next ← «("grid" (array (object ("Literal" (number §))) (object ("Literal" (number §))) (object ("Literal" (number §))))) ("workgroup" (array (object ("Literal" (number §))) (object ("Literal" (number §))) (object ("Literal" (number §)))))»(gx, gy, gz, wx, wy, wz)
+    return base_doc.replace(orig, next)
+}
+
+test "admits legal WGSL boundary launches to kir-printer boundary" {
+    let string base_doc ← read_fixture_text("flat_copy.kir")
+    let list<list<signed>> legal_cases ← [[1, 1, 1, 256, 1, 1], [1, 1, 1, 1, 256, 1], [1, 1, 1, 1, 1, 64], [1, 1, 1, 8, 8, 4], [65535, 65535, 65535, 1, 1, 1]]
+
+    for from legal_cases let c {
+        let list<b8> raw ↤ replace_launch(base_doc, c[0], c[1], c[2], c[3], c[4], c[5])
+        let KirEmitResult res ← emit_kir_bytes(raw, false)
+        assert ¬res.ok
+        assert res.status ≡ 2
+        assert res.output.length() ≡ 0
+        assert res.refusal_json.contains(«"issue":"wgsl_kir_not_implemented"»)
+        assert res.refusal_json.contains(«"shape":"kir-printer"»)
+    }
+}
+
+test "refuses out-of-bounds and dynamic launches through emit_kir_bytes" {
+    let string base_doc ← read_fixture_text("flat_copy.kir")
+    let list<list<signed>> oob_cases ← [[1, 1, 1, 257, 1, 1], [1, 1, 1, 1, 257, 1], [1, 1, 1, 1, 1, 65], [1, 1, 1, 16, 16, 2], [1, 1, 1, 0, 1, 1], [65536, 1, 1, 1, 1, 1], [1, 65536, 1, 1, 1, 1], [1, 1, 65536, 1, 1, 1], [0, 1, 1, 1, 1, 1]]
+
+    for from oob_cases let c {
+        assert_admit_refusal(replace_launch(base_doc, c[0], c[1], c[2], c[3], c[4], c[5]), "wgsl_kir_launch_refused", "launch-bounds", "k0")
+    }
+
+    let string dyn_doc ← base_doc.replace(«("workgroup" (array (object ("Literal" (number 64)))», «("workgroup" (array (object ("Extent" (object ("axis" (number 0)) ("buffer" (string "b0")))))»)
+    assert_admit_refusal(dyn_doc, "wgsl_kir_launch_refused", "launch-dynamic", "workgroup.x")
+}
+
+test "refuses foreign target profiles and mismatched descriptors through emit_kir_bytes" {
+    let string base_doc ← read_fixture_text("flat_copy.kir")
+
+    let string metal_doc ← base_doc.replace(«\"id\":\"wgsl\",\"kind\":\"wgsl\"», «\"id\":\"metal\",\"kind\":\"metal\"»).replace(«("target" (string "wgsl"))», «("target" (string "metal"))»)
+    assert_admit_refusal(metal_doc, "wgsl_kir_target_refused", "target-profile", "metal")
+
+    let string nvptx_doc ← base_doc.replace(«\"id\":\"wgsl\",\"kind\":\"wgsl\"», «\"id\":\"nvptx-sm80\",\"kind\":\"nvptx\"»).replace(«("target" (string "wgsl"))», «("target" (string "nvptx-sm80"))»)
+    assert_admit_refusal(nvptx_doc, "wgsl_kir_target_refused", "target-profile", "nvptx-sm80")
+
+    let string bad_math ← base_doc.replace(«\"math_library\":\"wgsl-builtins\"», «\"math_library\":\"libdevice\"»)
+    assert_admit_refusal(bad_math, "wgsl_kir_target_refused", "target-descriptor", "libdevice")
+
+    let string bad_feat ← base_doc.replace(«\"packed\"», «\"int64\"»)
+    assert_admit_refusal(bad_feat, "wgsl_kir_target_refused", "target-descriptor", "int64")
+
+    let string bad_sg ← base_doc.replace(«\"subgroup_width\":1», «\"subgroup_width\":32»)
+    assert_admit_refusal(bad_sg, "wgsl_kir_target_refused", "target-descriptor", "subgroup width")
+}
+
+test "refuses extra program, extra stage, routine stage, non-Lane domain, non-First span, and memory domains through emit_kir_bytes" {
+    let string base_doc ← read_fixture_text("flat_copy.kir")
+
+    let signed kir_start ← base_doc.find("(kir (object") ⁇ -1
+    let string trimmed ← base_doc.trim()
+    assert kir_start ≻ 0 and trimmed.ends_with(")")
+    let string prog_line ← trimmed[kir_start ‥ trimmed.length() - 1].trim()
+    let string prog_two ← prog_line.replace(«("name" (string "k0"))», «("name" (string "k1"))»)
+    let string two_progs ← "+++ toml\n\n+++ sexp kir\n(kir-programs\n§\n§\n)"(prog_line, prog_two)
+    assert_admit_refusal(two_progs, "wgsl_kir_stage_refused", "program-count", "k1")
+
+    let string routine_stage ← «("launch" (object ("grid" (array (object ("Literal" (number 1))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))) ("workgroup" (array (object ("Literal" (number 64))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))))) ("span" (object ("First" (object ("reason" (string "Unstated")))))) ("work" (object ("Routine" (object ("name" (string "r_extra")) ("op" (object ("Gemm" (object ("k" (object ("Literal" (number 4)))) ("left" (string "b0")) ("m" (object ("Literal" (number 4)))) ("n" (object ("Literal" (number 4)))) ("out" (string "b1")) ("right" (string "b0")))))) ("params" (array (object ("Buffer" (object ("access" (string "Read")) ("align" (string "Element")) ("elem" (object ("Value" (object ("Scalar" (string "F32")))))) ("name" (string "b0"))))) (object ("Buffer" (object ("access" (string "ReadWrite")) ("align" (string "Element")) ("elem" (object ("Value" (object ("Scalar" (string "F32")))))) ("name" (string "b1")))))))))))»
+    let signed stages_idx ← base_doc.find(«("stages" (array (object ») ⁇ -1
+    let signed target_idx ← base_doc.find(« ("target" (string "wgsl"))») ⁇ -1
+    assert stages_idx ≻ 0 and target_idx ≻ stages_idx + 2
+    let string two_stages ← «§ (object §)))§»(base_doc[0 ‥ target_idx - 2], routine_stage, base_doc[target_idx ‥ base_doc.length()])
+    assert_admit_refusal(two_stages, "wgsl_kir_stage_refused", "stage-count", "r_extra")
+
+    let string routine_doc ← «§("stages" (array (object §)))§»(base_doc[0 ‥ stages_idx], routine_stage, base_doc[target_idx ‥ base_doc.length()])
+    assert_admit_refusal(routine_doc, "wgsl_kir_stage_refused", "routine-stage", "r_extra")
+    let string coop_doc ← base_doc.replace(«("domain" (string "Lane"))», «("domain" (string "Cooperative"))»)
+    assert_admit_refusal(coop_doc, "wgsl_kir_stage_refused", "kernel-domain", "Cooperative")
+
+    let string split_doc ← base_doc.replace(«("First" (object ("reason" (string "Unstated"))))», «("SplitLanes" (object ("lanes" (object ("Literal" (number 64)))) ("owned" (array)) ("range" (string "r0"))))»)
+    assert_admit_refusal(split_doc, "wgsl_kir_stage_refused", "stage-span", "SplitLanes")
+
+    let string sh_doc ← base_doc.replace(«("shared" (array))», «("shared" (array (object ("elem" (object ("Scalar" (string "F32")))) ("len" (object ("Literal" (number 16)))) ("max_len" (null)) ("name" (string "sh0")) ("stride" (null)))))»)
+    assert_admit_refusal(sh_doc, "wgsl_kir_memory_refused", "memory-domain", "sh0")
+
+    let string priv_doc ← base_doc.replace(«("private" (array))», «("private" (array (object ("elem" (object ("Scalar" (string "F32")))) ("init" (null)) ("len" (object ("Literal" (number 4)))) ("max_len" (null)) ("name" (string "priv0")))))»)
+    assert_admit_refusal(priv_doc, "wgsl_kir_memory_refused", "memory-domain", "priv0")
+
+    let string sc_doc ← base_doc.replace(«("scratch" (array))», «("scratch" (array (object ("elem" (object ("Scalar" (string "F32")))) ("init" (string "Zero")) ("len" (object ("Literal" (number 16)))) ("name" (string "sc0")))))»)
+    assert_admit_refusal(sc_doc, "wgsl_kir_memory_refused", "memory-domain", "sc0")
+}

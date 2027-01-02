@@ -1,0 +1,86 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4950"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+space HoleGrid {
+    axis i32 year ∈ [2010, 2011, 2012]
+    axis i32 qty ∈ [2, 5]
+
+    without year ≡ 2011
+}
+
+class Sale {
+    let i32 region
+    let i32 year
+    let i32 amount
+}
+
+fn legacy_buckets(tensor<f32, [6]> vals, tensor<signed, [6]> buckets) → tensor<f32, [3]> {
+    return ∑ from vals at [i] per [buckets[i]] let s ∴ s
+}
+
+main {
+    let i32 y2010 ← 2010
+    let i32 y2011 ← 2011
+    let i32 y2012 ← 2012
+    let i32 r10 ← 10
+    let i32 r20 ← 20
+    let i32 tag ← 7
+
+    let _ omitted_at ← ∑ from HoleGrid per [year] let p ∴ p.qty
+    let _ explicit_labeled ← ∑ from HoleGrid at [year: i, qty: j] per [year] let p ∴ year + i + p.qty
+    let list<Sale> sales ← [Sale { region ← 10, year ← 2010, amount ← 3 }, Sale { region ← 10, year ← 2012, amount ← 5 }, Sale { region ← 20, year ← 2010, amount ← 8 }]
+    let _ multi_named ← ∑ from sales per [region, year] let r ∴ r.amount
+    let _ mixed_outer ← ∑ from sales per [tag, year] let r ∴ r.amount
+    let tensor<f32, [6]> vals ↤ [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tensor<signed, [6]> buckets ↤ [0, 0, 2, 2, 0, 2]
+    let tensor<f32, [3]> legacy ← legacy_buckets(vals, buckets)
+
+    assert y2011 ∉ omitted_at
+    assert omitted_at[y2010] ≡ 7
+    assert omitted_at[y2012] ≡ 7
+    assert explicit_labeled[y2010] ≡ 4027
+    assert explicit_labeled[y2012] ≡ 4035
+    assert multi_named[[r10, y2010]] ≡ 3
+    assert multi_named[[r10, y2012]] ≡ 5
+    assert multi_named[[r20, y2010]] ≡ 8
+    assert mixed_outer[[tag, y2010]] ≡ 11
+    assert mixed_outer[[tag, y2012]] ≡ 5
+
+    console.out ⇇ "omitted=§,§\n"(omitted_at[y2010], omitted_at[y2012])
+    console.out ⇇ "labeled=§,§\n"(explicit_labeled[y2010], explicit_labeled[y2012])
+    console.out ⇇ "multi=§,§,§\n"(multi_named[[r10, y2010]], multi_named[[r10, y2012]], multi_named[[r20, y2010]])
+    console.out ⇇ "mixed=§,§\n"(mixed_outer[[tag, y2010]], mixed_outer[[tag, y2012]])
+    console.out ⇇ "legacy=§\n"(legacy)
+}
+
++++ text stdout
+omitted=7,7
+labeled=4027,4035
+multi=3,5,8
+mixed=11,5
+legacy=[8.0, 0.0, 13.0]

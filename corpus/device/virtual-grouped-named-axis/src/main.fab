@@ -1,0 +1,168 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4954"
+
++++ faber
+import from "faber:console"
+
+# Query B4 (#4954): route inferred named axis keys through virtual device reductions.
+# Covers:
+#   1. Guarded virtual year x input-row control (#4951) with checked captured reads hidden behind holes.
+#   2. Parity between omitted (`per [year]`), labeled (`at [year: i, row: j] per [year]`),
+#      and explicit positional (`at [i, j] per [i]`) forms on nonzero, sparse, and masked axes.
+#   3. Separation of logical semantic axis value (`year`) and physical coordinate (`i`) in filters and terms.
+#   4. Two groups with equal sizes and different semantic labels (`2010` vs `2025`).
+#   5. Observed zero group vs absent/filtered-out group presence parity with host observed-key map (#5052).
+#   6. Multi-key and reordered named axis grouping (`per [row, col]` and `per [col, row]`).
+space GuardedYearRows {
+    axis i32 year ∈ [2010, 2012, 2014]
+    axis i32 row ∈ [0, 1, 2]
+
+    without year ≡ 2012 and row ≡ 0
+    without row ≡ 2
+}
+
+space SparsePresence {
+    axis i32 year ∈ [2010, 2012, 2014]
+    axis i32 delta ∈ [-3, 3]
+
+    without year ≡ 2014 and delta ≡ -3
+}
+
+space EqualLabelGroups {
+    axis i32 year ∈ [2010, 2025]
+    axis i32 offset ∈ [1, 2]
+}
+
+space MultiSamples {
+    axis i32 row ∈ [10, 20]
+    axis i32 col ∈ [1, 2]
+    axis i32 value ∈ [1, 2, 4]
+
+    without row ≡ 20 and col ≡ 1
+    without col ≡ 2 and value ≡ 2
+}
+
+@ public
+kernel masked_omitted(tensor<f32, [2]> small) → tensor<f32, [3]> {
+    return ∑ from GuardedYearRows per [year] thread lane let p ∴ small[p.row]
+}
+
+@ public
+kernel masked_labeled(tensor<f32, [2]> small) → tensor<f32, [3]> {
+    return ∑ from GuardedYearRows at [year: i, row: j] per [year] thread lane let p ∴ small[j]
+}
+
+@ public
+kernel masked_explicit(tensor<f32, [2]> small) → tensor<f32, [3]> {
+    return ∑ from GuardedYearRows at [i, j] per [i] thread lane let p ∴ small[j]
+}
+
+@ public
+kernel filtered_omitted() → tensor<f32, [3]> {
+    return ∑ from GuardedYearRows per [year] thread lane let p if year ≢ 2012 ∴ p.row ↦ f32
+}
+
+@ public
+kernel filtered_labeled() → tensor<f32, [3]> {
+    return ∑ from GuardedYearRows at [year: i, row: j] per [year] thread lane let p if year ≢ 2012 ∴ p.row ↦ f32
+}
+
+@ public
+kernel presence_sums_omitted() → tensor<f32, [3]> {
+    return ∑ from SparsePresence per [year] thread lane let p if year ≢ 2012 ∴ p.delta ↦ f32
+}
+
+@ public
+kernel presence_counts_omitted() → tensor<f32, [3]> {
+    return ∑ from SparsePresence per [year] thread lane let p if year ≢ 2012 ∴ 1 ↦ f32
+}
+
+@ public
+kernel presence_sums_explicit() → tensor<f32, [3]> {
+    return ∑ from SparsePresence at [i, j] per [i] thread lane let p if p.year ≢ 2012 ∴ p.delta ↦ f32
+}
+
+@ public
+kernel equal_groups_omitted() → tensor<f32, [2]> {
+    return ∑ from EqualLabelGroups per [year] thread lane let p ∴ (year + p.offset) ↦ f32
+}
+
+@ public
+kernel equal_groups_labeled() → tensor<f32, [2]> {
+    return ∑ from EqualLabelGroups at [year: i, offset: j] per [year] thread lane let p ∴ (year + i + j + p.offset) ↦ f32
+}
+
+@ public
+kernel equal_groups_filter_split() → tensor<f32, [2]> {
+    return ∑ from EqualLabelGroups at [year: i, offset: j] per [i] thread lane let p if year ≢ 2010 and i ≡ 1 ∴ (year + i + p.offset) ↦ f32
+}
+
+@ public
+kernel multi_in_order() → tensor<f32, [2, 2]> {
+    return ∑ from MultiSamples per [row, col] thread lane let p ∴ p.value ↦ f32
+}
+
+@ public
+kernel multi_reordered() → tensor<f32, [2, 2]> {
+    return ∑ from MultiSamples per [col, row] thread lane let p ∴ p.value ↦ f32
+}
+
+main {
+    let tensor<f32, [2]> small ↤ [10.0, 20.0]
+    let _ m_omit ← masked_omitted(small)
+    let _ m_label ← masked_labeled(small)
+    let _ m_expl ← masked_explicit(small)
+    let _ f_omit ← filtered_omitted()
+    let _ f_label ← filtered_labeled()
+    let _ p_sum ← presence_sums_omitted()
+    let _ p_cnt ← presence_counts_omitted()
+    let _ p_expl ← presence_sums_explicit()
+    let _ eq_omit ← equal_groups_omitted()
+    let _ eq_label ← equal_groups_labeled()
+    let _ eq_split ← equal_groups_filter_split()
+    let _ multi ← multi_in_order()
+    let _ reord ← multi_reordered()
+
+    # Compare device observed-group values and presence counts against host observed-key map (#5052).
+    let i32 y2010 ← 2010
+    let i32 y2012 ← 2012
+    let i32 y2014 ← 2014
+    let _ host_map ← ∑ from SparsePresence per [year] let p if year ≢ 2012 ∴ p.delta
+    assert host_map.length() ≡ 2
+    assert y2010 ∈ host_map
+    assert host_map[y2010] ≡ 0
+    assert y2012 ∉ host_map
+    assert host_map.get(y2012) ≡ null
+    assert y2014 ∈ host_map
+    assert host_map[y2014] ≡ 3
+
+    console.out ⇇ "masked_omit: § § §\n"(m_omit[0], m_omit[1], m_omit[2])
+    console.out ⇇ "masked_label: § § §\n"(m_label[0], m_label[1], m_label[2])
+    console.out ⇇ "masked_expl: § § §\n"(m_expl[0], m_expl[1], m_expl[2])
+    console.out ⇇ "filtered_omit: § § §\n"(f_omit[0], f_omit[1], f_omit[2])
+    console.out ⇇ "filtered_label: § § §\n"(f_label[0], f_label[1], f_label[2])
+    console.out ⇇ "presence_sum: § § §\n"(p_sum[0], p_sum[1], p_sum[2])
+    console.out ⇇ "presence_cnt: § § §\n"(p_cnt[0], p_cnt[1], p_cnt[2])
+    console.out ⇇ "presence_expl: § § §\n"(p_expl[0], p_expl[1], p_expl[2])
+    console.out ⇇ "equal_omit: § §\n"(eq_omit[0], eq_omit[1])
+    console.out ⇇ "equal_label: § §\n"(eq_label[0], eq_label[1])
+    console.out ⇇ "equal_split: § §\n"(eq_split[0], eq_split[1])
+    console.out ⇇ "multi: § § § §\n"(multi[[0, 0]], multi[[0, 1]], multi[[1, 0]], multi[[1, 1]])
+    console.out ⇇ "reord: § § § §\n"(reord[[0, 0]], reord[[0, 1]], reord[[1, 0]], reord[[1, 1]])
+}
+
++++ text stdout
+masked_omit: 30.0 20.0 30.0
+masked_label: 30.0 20.0 30.0
+masked_expl: 30.0 20.0 30.0
+filtered_omit: 1.0 0.0 1.0
+filtered_label: 1.0 0.0 1.0
+presence_sum: 0.0 0.0 3.0
+presence_cnt: 2.0 0.0 1.0
+presence_expl: 0.0 0.0 3.0
+equal_omit: 4023.0 4053.0
+equal_label: 4024.0 4056.0
+equal_split: 0.0 4055.0
+multi: 7.0 5.0 0.0 5.0
+reord: 7.0 0.0 5.0 5.0

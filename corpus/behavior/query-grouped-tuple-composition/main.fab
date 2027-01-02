@@ -1,0 +1,323 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4977"
+summary = "Compose grouped reductions (sum, product, count, min, max) in inferred labeled tuples across unsorted, zero-total, tied, nullable, multi-key, space, field, and tensor sources, verifying name/position access, left-to-right single source evaluation, missing-key/null-payload lookup, and threshold selection."
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+class Activity {
+    let i32 year
+    let i64 sales
+}
+
+class OptActivity {
+    let i32 year
+    let signed ∪ none sales
+}
+
+class MultiActivity {
+    let i32 pub_id
+    let i32 year
+    let signed ∪ none sales
+}
+
+class Trace {
+    mut signed count
+    mut list<signed> tags
+}
+
+space HoleSpace {
+    axis i32 region ∈ [10, 20]
+    axis i32 year ∈ [2010, 2011, 2012]
+
+    without region ≡ 10 and year ≡ 2011
+}
+
+space TriSpace {
+    axis i32 grp ∈ [1, 2]
+    axis i32 idx ∈ [0, 1, 2]
+}
+
+fn take_activity(mut Trace trace, signed tag, list<Activity> items) → list<Activity> {
+    trace.count ← trace.count + 1
+    trace.tags.append(tag)
+    return items
+}
+
+fn take_opt(mut Trace trace, signed tag, list<OptActivity> items) → list<OptActivity> {
+    trace.count ← trace.count + 1
+    trace.tags.append(tag)
+    return items
+}
+
+fn take_multi(mut Trace trace, signed tag, list<MultiActivity> items) → list<MultiActivity> {
+    trace.count ← trace.count + 1
+    trace.tags.append(tag)
+    return items
+}
+
+fn take_field(mut Trace trace, signed tag, field<TriSpace, signed ∪ none> f) → field<TriSpace, signed ∪ none> {
+    trace.count ← trace.count + 1
+    trace.tags.append(tag)
+    return f
+}
+
+fn take_tensor(mut Trace trace, signed tag, tensor<Activity, [7]> items) → tensor<Activity, [7]> {
+    trace.count ← trace.count + 1
+    trace.tags.append(tag)
+    return items
+}
+
+fn reference_totals(list<Activity> activity) → map<i32, i64> {
+    mut map<i32, i64> totals ← empty
+
+    for from activity let a {
+        let i64 prev ← totals.get(a.year) ⁇ 0
+        totals[a.year] ← prev + a.sales
+    }
+
+    return totals
+}
+
+fn check_activity_tuple() → void {
+    # Unsorted repeated keys, observed zero total (2023: -3 + 3 = 0), and tied min/max (2025: 2, 2).
+    let list<Activity> activity ← [Activity { year ← 2024, sales ← 4 }, Activity { year ← 2022, sales ← 3 }, Activity { year ← 2024, sales ← 5 }, Activity { year ← 2023, sales ← -3 }, Activity { year ← 2023, sales ← 3 }, Activity { year ← 2025, sales ← 2 }, Activity { year ← 2025, sales ← 2 }]
+    let i32 y2022 ← 2022
+    let i32 y2023 ← 2023
+    let i32 y2024 ← 2024
+    let i32 y2025 ← 2025
+    let i32 y2026 ← 2026
+
+    mut Trace trace ← Trace { count ← 0, tags ← [] }
+    let _ summary ← tuple<total: _, lowest: _, highest: _, count: _> [∑ from take_activity(mut trace, 1, activity) per [year] let a ∴ a.sales, ⊓ from take_activity(mut trace, 2, activity) per [year] let a ∴ a.sales, ⊔ from take_activity(mut trace, 3, activity) per [year] let a ∴ a.sales, reduce via count from take_activity(mut trace, 4, activity) per [year] let a ∴ true]
+
+    assert trace.count ≡ 4
+    assert trace.tags.length() ≡ 4
+    assert trace.tags[0] ≡ 1 and trace.tags[1] ≡ 2 and trace.tags[2] ≡ 3 and trace.tags[3] ≡ 4
+
+    # Access by name and position for every observed year.
+    assert summary.total[y2022] ≡ 3 and summary[0][y2022] ≡ 3
+    assert summary.lowest[y2022] ≡ 3 and summary[1][y2022] ≡ 3
+    assert summary.highest[y2022] ≡ 3 and summary[2][y2022] ≡ 3
+    assert summary.count[y2022] ≡ 1 and summary[3][y2022] ≡ 1
+
+    assert y2023 ∈ summary.total and summary.total[y2023] ≡ 0 and summary[0][y2023] ≡ 0
+    assert summary.lowest[y2023] ≡ -3 and summary[1][y2023] ≡ -3
+    assert summary.highest[y2023] ≡ 3 and summary[2][y2023] ≡ 3
+    assert summary.count[y2023] ≡ 2 and summary[3][y2023] ≡ 2
+
+    assert summary.total[y2024] ≡ 9 and summary[0][y2024] ≡ 9
+    assert summary.lowest[y2024] ≡ 4 and summary[1][y2024] ≡ 4
+    assert summary.highest[y2024] ≡ 5 and summary[2][y2024] ≡ 5
+    assert summary.count[y2024] ≡ 2 and summary[3][y2024] ≡ 2
+
+    assert summary.total[y2025] ≡ 4 and summary[0][y2025] ≡ 4
+    assert summary.lowest[y2025] ≡ 2 and summary[1][y2025] ≡ 2
+    assert summary.highest[y2025] ≡ 2 and summary[2][y2025] ≡ 2
+    assert summary.count[y2025] ≡ 2 and summary[3][y2025] ≡ 2
+
+    # Absent key is strictly distinct from observed zero.
+    assert y2026 ∉ summary.total and summary.total.get(y2026) ≡ null
+    assert y2026 ∉ summary.lowest and summary.lowest.get(y2026) ≡ null
+    assert y2026 ∉ summary.highest and summary.highest.get(y2026) ≡ null
+    assert y2026 ∉ summary.count and summary.count.get(y2026) ≡ null
+
+    # Exact issue 4975 3-element inferred labeled tuple plus destructuring.
+    let _ triple ← tuple<total: _, lowest: _, highest: _> [∑ from activity per [year] let a ∴ a.sales, ⊓ from activity per [year] let a ∴ a.sales, ⊔ from activity per [year] let a ∴ a.sales]
+    let {total, lowest, highest} ← triple
+    assert total[y2024] ≡ 9 and lowest[y2024] ≡ 4 and highest[y2024] ≡ 5
+    assert total[y2023] ≡ 0 and lowest[y2023] ≡ -3 and highest[y2023] ≡ 3
+
+    # Single-element tuple evaluates its source occurrence exactly once.
+    mut Trace solo_trace ← Trace { count ← 0, tags ← [] }
+    let _ solo ← tuple<total: _> [∑ from take_activity(mut solo_trace, 99, activity) per [year] let a ∴ a.sales]
+    assert solo_trace.count ≡ 1 and solo_trace.tags[0] ≡ 99
+    assert solo.total[y2024] ≡ 9 and solo[0][y2023] ≡ 0
+
+    # Threshold selection over observed keys matches an ordinary reference computation.
+    let i64 threshold ← 3
+    let map<i32, i64> ref_totals ← reference_totals(activity)
+    mut set<i32> selected ← empty
+    mut set<i32> expected ← empty
+
+    for ref summary.total let y {
+        if summary.total[y] ≻ threshold {
+            selected.add(y)
+        }
+    }
+
+    for ref ref_totals let y {
+        if ref_totals[y] ≻ threshold {
+            expected.add(y)
+        }
+    }
+
+    assert selected.length() ≡ 2 and expected.length() ≡ 2
+    assert y2024 ∈ selected and y2025 ∈ selected
+    assert y2022 ∉ selected and y2023 ∉ selected and y2026 ∉ selected
+    assert selected ⊆ expected and expected ⊆ selected
+}
+
+fn check_tensor_product_tuple() → void ⇥ ConversionFault {
+    let list<Activity> activity ← [Activity { year ← 2024, sales ← 4 }, Activity { year ← 2022, sales ← 3 }, Activity { year ← 2024, sales ← 5 }, Activity { year ← 2023, sales ← -3 }, Activity { year ← 2023, sales ← 3 }, Activity { year ← 2025, sales ← 2 }, Activity { year ← 2025, sales ← 2 }]
+    let tensor<Activity, [7]> row_tensor ↤ activity
+    let i32 y2024 ← 2024
+    let i32 y2025 ← 2025
+    let i32 y2026 ← 2026
+
+    mut Trace trace ← Trace { count ← 0, tags ← [] }
+    let _ summary ← tuple<total: _, prod: _, lowest: _, highest: _, count: _> [∑ from take_tensor(mut trace, 11, row_tensor) per [year] let a ∴ a.sales, ∏ from take_tensor(mut trace, 22, row_tensor) per [year] let a ∴ a.sales, ⊓ from take_tensor(mut trace, 33, row_tensor) per [year] let a ∴ a.sales, ⊔ from take_tensor(mut trace, 44, row_tensor) per [year] let a ∴ a.sales, reduce via count from take_tensor(mut trace, 55, row_tensor) per [year] let a ∴ true]
+
+    assert trace.count ≡ 5
+    assert trace.tags[0] ≡ 11 and trace.tags[1] ≡ 22 and trace.tags[2] ≡ 33 and trace.tags[3] ≡ 44 and trace.tags[4] ≡ 55
+    assert summary.total[y2024] ≡ 9 and summary[0][y2024] ≡ 9
+    assert summary.prod[y2024] ≡ 20 and summary[1][y2024] ≡ 20
+    assert summary.lowest[y2024] ≡ 4 and summary[2][y2024] ≡ 4
+    assert summary.highest[y2024] ≡ 5 and summary[3][y2024] ≡ 5
+    assert summary.count[y2025] ≡ 2 and summary[4][y2025] ≡ 2
+    assert y2026 ∉ summary.prod and summary.prod.get(y2026) ≡ null
+}
+
+fn check_nullable_tuple() → void {
+    # 2024: [10, 50, none], 2025: [none, none], 2027: [0, none], 2028: [-8, -3, none].
+    let list<OptActivity> rows ← [OptActivity { year ← 2024, sales ← 10 }, OptActivity { year ← 2025, sales ← null }, OptActivity { year ← 2024, sales ← 50 }, OptActivity { year ← 2027, sales ← 0 }, OptActivity { year ← 2024, sales ← null }, OptActivity { year ← 2025, sales ← null }, OptActivity { year ← 2027, sales ← null }, OptActivity { year ← 2028, sales ← -8 }, OptActivity { year ← 2028, sales ← -3 }, OptActivity { year ← 2028, sales ← null }]
+    let i32 y2024 ← 2024
+    let i32 y2025 ← 2025
+    let i32 y2026 ← 2026
+    let i32 y2027 ← 2027
+    let i32 y2028 ← 2028
+
+    mut Trace trace ← Trace { count ← 0, tags ← [] }
+    let _ summary ← tuple<total: _, prod: _, lowest: _, highest: _, present: _> [∑ from take_opt(mut trace, 10, rows) per [year] let a ∴ a.sales, ∏ from take_opt(mut trace, 20, rows) per [year] let a ∴ a.sales, ⊓ from take_opt(mut trace, 30, rows) per [year] let a ∴ a.sales, ⊔ from take_opt(mut trace, 40, rows) per [year] let a ∴ a.sales, reduce via count from take_opt(mut trace, 50, rows) per [year] let a ∴ a.sales ≢ null]
+
+    assert trace.count ≡ 5
+    assert trace.tags[0] ≡ 10 and trace.tags[1] ≡ 20 and trace.tags[2] ≡ 30 and trace.tags[3] ≡ 40 and trace.tags[4] ≡ 50
+
+    # Partial missing group [10, 50, none].
+    assert summary.total[y2024] ⁇ (-1) ≡ 60 and summary[0][y2024] ⁇ (-1) ≡ 60
+    assert summary.prod[y2024] ⁇ (-1) ≡ 500 and summary[1][y2024] ⁇ (-1) ≡ 500
+    assert summary.lowest[y2024] ⁇ (-1) ≡ 10 and summary[2][y2024] ⁇ (-1) ≡ 10
+    assert summary.highest[y2024] ⁇ (-1) ≡ 50 and summary[3][y2024] ⁇ (-1) ≡ 50
+    assert summary.present[y2024] ≡ 2 and summary[4][y2024] ≡ 2
+    assert summary.total.get(y2024) ⁇ (-1) ≡ 60
+
+    # All-missing group preserves key with null (never zero).
+    assert y2025 ∈ summary.total and summary.total[y2025] ≡ null and summary[0][y2025] ≡ null
+    assert y2025 ∈ summary.prod and summary.prod[y2025] ≡ null and summary[1][y2025] ≡ null
+    assert y2025 ∈ summary.lowest and summary.lowest[y2025] ≡ null and summary[2][y2025] ≡ null
+    assert y2025 ∈ summary.highest and summary.highest[y2025] ≡ null and summary[3][y2025] ≡ null
+    assert summary.present[y2025] ≡ 0 and summary[4][y2025] ≡ 0
+    assert summary.total.get(y2025) ≡ null
+    assert summary.lowest.get(y2025) ≡ null
+    assert summary.highest.get(y2025) ≡ null
+
+    # Observed zero alongside none stays 0 (distinct from null and absent).
+    assert summary.total[y2027] ⁇ (-1) ≡ 0 and summary.lowest[y2027] ⁇ (-1) ≡ 0 and summary.highest[y2027] ⁇ (-1) ≡ 0
+    assert summary.present[y2027] ≡ 1
+
+    # Negative-only group with missing measures.
+    assert summary.total[y2028] ⁇ 0 ≡ -11 and summary.prod[y2028] ⁇ 0 ≡ 24
+    assert summary.lowest[y2028] ⁇ 0 ≡ -8 and summary.highest[y2028] ⁇ 0 ≡ -3
+
+    # Absent key on nullable maps yields null via `.get(...)` without trapping or mis-boxing.
+    assert y2026 ∉ summary.total and summary.total.get(y2026) ≡ null
+    assert y2026 ∉ summary.prod and summary.prod.get(y2026) ≡ null
+    assert y2026 ∉ summary.lowest and summary.lowest.get(y2026) ≡ null
+    assert y2026 ∉ summary.highest and summary.highest.get(y2026) ≡ null
+    assert y2026 ∉ summary.present and summary.present.get(y2026) ≡ null
+}
+
+fn check_multikey_space_field_tuples() → void ⇥ ConversionFault {
+    let i32 p1 ← 1
+    let i32 p2 ← 2
+    let i32 y2024 ← 2024
+    let i32 y2025 ← 2025
+
+    let list<MultiActivity> mrows ← [MultiActivity { pub_id ← 1, year ← 2024, sales ← 10 }, MultiActivity { pub_id ← 1, year ← 2024, sales ← 50 }, MultiActivity { pub_id ← 1, year ← 2024, sales ← null }, MultiActivity { pub_id ← 2, year ← 2025, sales ← null }]
+    mut Trace mtrace ← Trace { count ← 0, tags ← [] }
+    let _ msummary ← tuple<total: _, lowest: _, highest: _, card: _> [∑ from take_multi(mut mtrace, 1, mrows) per [pub_id, year] let r ∴ r.sales, ⊓ from take_multi(mut mtrace, 2, mrows) per [pub_id, year] let r ∴ r.sales, ⊔ from take_multi(mut mtrace, 3, mrows) per [pub_id, year] let r ∴ r.sales, reduce via count from take_multi(mut mtrace, 4, mrows) per [pub_id, year] let r ∴ true]
+
+    assert mtrace.count ≡ 4
+    assert mtrace.tags[0] ≡ 1 and mtrace.tags[1] ≡ 2 and mtrace.tags[2] ≡ 3 and mtrace.tags[3] ≡ 4
+    assert msummary.total[[p1, y2024]] ⁇ (-1) ≡ 60 and msummary[0][[p1, y2024]] ⁇ (-1) ≡ 60
+    assert msummary.lowest[[p1, y2024]] ⁇ (-1) ≡ 10 and msummary[1][[p1, y2024]] ⁇ (-1) ≡ 10
+    assert msummary.highest[[p1, y2024]] ⁇ (-1) ≡ 50 and msummary[2][[p1, y2024]] ⁇ (-1) ≡ 50
+    assert msummary.card[[p1, y2024]] ≡ 3 and msummary[3][[p1, y2024]] ≡ 3
+    assert msummary.total.get([p1, y2024]) ⁇ (-1) ≡ 60
+    assert tuple<pub_id: i32, year: i32> [p2, y2025] ∈ msummary.total
+    assert msummary.total[[p2, y2025]] ≡ null and msummary.total.get([p2, y2025]) ≡ null
+    assert msummary.lowest[[p2, y2025]] ≡ null and msummary.highest[[p2, y2025]] ≡ null
+    assert tuple<pub_id: i32, year: i32> [p1, y2025] ∉ msummary.total
+    assert msummary.total.get([p1, y2025]) ≡ null
+    assert msummary.card.get([p1, y2025]) ≡ null
+
+    # Space with hole.
+    let i32 r10 ← 10
+    let i32 r20 ← 20
+    let i32 y2010 ← 2010
+    let i32 y2011 ← 2011
+    let _ ssummary ← tuple<total: _, lowest: _, highest: _, count: _> [∑ from HoleSpace per [region, year] let p ∴ p.region + p.year, ⊓ from HoleSpace per [region, year] let p ∴ p.region + p.year, ⊔ from HoleSpace per [region, year] let p ∴ p.region + p.year, reduce via count from HoleSpace per [region, year] let p ∴ true]
+    assert ssummary.total.length() ≡ 5
+    assert ssummary.total[[r10, y2010]] ≡ 2020 and ssummary[0][[r10, y2010]] ≡ 2020
+    assert ssummary.lowest[[r20, y2011]] ≡ 2031 and ssummary[1][[r20, y2011]] ≡ 2031
+    assert ssummary.highest[[r20, y2011]] ≡ 2031 and ssummary[2][[r20, y2011]] ≡ 2031
+    assert ssummary.count[[r10, y2010]] ≡ 1 and ssummary[3][[r10, y2010]] ≡ 1
+    assert tuple<i32, i32> [r10, y2011] ∉ ssummary.total
+
+    # Field with nullable measures over TriSpace.
+    let list<signed ∪ none> opt_list ← [10, 50, null, null, null, null]
+    let tensor<signed ∪ none, [6]> raw_opt ↤ opt_list
+    let field<TriSpace, signed ∪ none> opt_field ↤ raw_opt
+    mut Trace ftrace ← Trace { count ← 0, tags ← [] }
+    let _ fsummary ← tuple<total: _, lowest: _, highest: _, card: _> [reduce via sum from take_field(mut ftrace, 7, opt_field) per [grp], reduce via min from take_field(mut ftrace, 8, opt_field) per [grp], reduce via max from take_field(mut ftrace, 9, opt_field) per [grp], reduce via count from take_field(mut ftrace, 10, opt_field) per [grp] let v ∴ true]
+    let i32 g1 ← 1
+    let i32 g2 ← 2
+    let i32 g9 ← 9
+    assert ftrace.count ≡ 4
+    assert ftrace.tags[0] ≡ 7 and ftrace.tags[1] ≡ 8 and ftrace.tags[2] ≡ 9 and ftrace.tags[3] ≡ 10
+    assert fsummary.total[g1] ⁇ (-1) ≡ 60 and fsummary[0][g1] ⁇ (-1) ≡ 60
+    assert fsummary.lowest[g1] ⁇ (-1) ≡ 10 and fsummary[1][g1] ⁇ (-1) ≡ 10
+    assert fsummary.highest[g1] ⁇ (-1) ≡ 50 and fsummary[2][g1] ⁇ (-1) ≡ 50
+    assert fsummary.card[g1] ≡ 3 and fsummary[3][g1] ≡ 3
+    assert g2 ∈ fsummary.total and fsummary.total[g2] ≡ null and fsummary.total.get(g2) ≡ null
+    assert fsummary[1][g2] ≡ null and fsummary[2][g2] ≡ null and fsummary[3][g2] ≡ 3
+    assert g9 ∉ fsummary.total and fsummary.total.get(g9) ≡ null
+}
+
+main {
+    do {
+        check_activity_tuple()
+        check_tensor_product_tuple()
+        check_nullable_tuple()
+        check_multikey_space_field_tuples()
+        console.out ⇇ "ok\n"
+    }
+    catch err {
+        panic "§"(err)
+    }
+}
+
++++ text stdout
+ok

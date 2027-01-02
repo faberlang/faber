@@ -92,6 +92,7 @@ cases = [
     "eligible-scope",
     "eligible-tensor-scope",
     "grouped-rank3-prefix",
+    "grouped-record-shorthand",
     "grouped-record-sum",
     "grouped-record-sum-bad-layout",
     "grouped-runtime-key-high",
@@ -120,5 +121,6 @@ cases = [
     "training-sources",
     "training-sources-lockstep",
     "unchecked-index",
+    "virtual-grouped-named-axis",
     "virtual-space-parity",
 ]

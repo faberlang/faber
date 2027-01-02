@@ -1788,6 +1788,21 @@ impl FnLowerer<'_> {
         }
         Ok(None)
     }
+
+    pub(crate) fn container_map_value_ty(&self, recv_op: &MirOperand) -> Option<TypeId> {
+        let mut cur = self.operand_type_id(recv_op)?;
+        for _ in 0..64 {
+            let next = peel_aliases(self.mir_ctx, cur)?;
+            match self.types.get(next) {
+                radix_types::Type::Ref(_, inner) => cur = *inner,
+                radix_types::Type::Map(_, v) | radix_types::Type::Ledger(_, v) => {
+                    return peel_aliases(self.mir_ctx, *v);
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
 }
 
 impl crate::layout::ImportTable {

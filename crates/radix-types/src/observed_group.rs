@@ -26,22 +26,38 @@ use radix_lexer::Symbol as LexSymbol;
 /// Maximum alias/access-marker hops followed when classifying a grouping key type.
 const MAX_KEY_PEEL_STEPS: usize = 64;
 
-/// Resolved single-key named record/class member grouped reduction plan (`#4948`).
-///
-/// Recorded by typechecking on [`TypeTable::named_group_reductions`] keyed by the
-/// reduction expression's `HirId.0`, and consumed by MIR lowering so it never has
-/// to re-resolve member projections or guess field symbols.
+/// One resolved record/class member projection bound in a [`NamedGroupReductionPlan`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NamedGroupReductionPlan {
+pub struct NamedGroupKeySpec {
     /// Synthetic `DefId` bound to the grouping key value inside `filter` and `body`.
     pub key_def_id: DefId,
     /// Resolved readable record/class member name symbol to project from each row.
     pub field_name: LexSymbol,
-    /// Validated bounded non-null integer key type (`map<key_ty, value_ty>` key).
+    /// Validated bounded non-null integer key type.
     pub key_ty: TypeId,
     /// Validated fixed integer width fitting in `i128`.
     pub key_width: NumericWidth,
-    /// Result cell payload type stored per observed key (`map<key_ty, value_ty>` value).
+}
+
+/// Resolved named record/class member grouped reduction plan (`#4948`, `#4949`).
+///
+/// Supports one or more keys in authored `per [...]` order:
+/// - `slot_key_tys.len() == 1` produces `map<slot_key_tys[0], value_ty>`.
+/// - `slot_key_tys.len() >= 2` produces `map<tuple<slot_key_tys...>, value_ty>`.
+///
+/// Recorded by typechecking on [`TypeTable::named_group_reductions`] keyed by the
+/// reduction expression's `HirId.0`, and consumed by MIR lowering so it never has
+/// to re-resolve member projections or guess field symbols.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedGroupReductionPlan {
+    /// Resolved readable record/class member projections to bind per row before
+    /// `filter` and `body` (in authored `per [...]` order, unique by `key_def_id`).
+    pub member_keys: Vec<NamedGroupKeySpec>,
+    /// Validated bounded non-null integer key types in authored `per [...]` slot order.
+    pub slot_key_tys: Vec<TypeId>,
+    /// Result map key type (`slot_key_tys[0]` for one key, `tuple<...>` for two or more).
+    pub map_key_ty: TypeId,
+    /// Result cell payload type stored per observed key (`map<map_key_ty, value_ty>` value).
     pub value_ty: TypeId,
 }
 

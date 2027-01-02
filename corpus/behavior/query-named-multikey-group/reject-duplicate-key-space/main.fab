@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4949"
+diagnostics = ["E0132"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Grid {
+    axis i32 year ∈ [2010, 2012]
+    axis i32 qty ∈ [2, 5]
+}
+
+fn bad() → void {
+    let _ a ← reduce via sum from Grid per [year, year] let p {
+        return p.qty
+    }
+}

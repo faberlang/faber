@@ -306,6 +306,7 @@ fn declared_operands_from(
     let term = lower_declared_term(reduce, emission, functions, context)?;
     Ok(GridOperands {
         retained_prefix: None,
+        source_dims: None,
         ordered: reduce.ordered,
         declared_body: false,
         term,

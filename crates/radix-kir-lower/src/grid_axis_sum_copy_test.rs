@@ -565,21 +565,40 @@ fn direct_gpu_grouped_axis_sum_copy_validates_and_preserves_refusals() {
         copy_refusal,
     );
 
-    // Returned (non-copy) declared rank-2 1-axis sum keeps its previous refusal.
+    // Returned (non-copy) declared rank-2 1-axis f32 sum now lowers on Metal,
+    // while non-Metal GPU targets keep their refusal.
     let mut returned_declared = small_operands.clone();
     returned_declared.cpu_only_group_copy = false;
-    assert_refused_recipe(
-        "returned declared rank-2 axis sum",
-        lower_grid_kernel(
-            "k",
-            &returned_declared,
-            &elems,
-            &Target::metal(),
-            KernelTier::Default,
-            Determinism::Bounded,
-        ),
-        "a grid reduction whose term is a declared body",
-    );
+    let metal_programs = lower_grid_kernel(
+        "k",
+        &returned_declared,
+        &elems,
+        &Target::metal(),
+        KernelTier::Default,
+        Determinism::Bounded,
+    )
+    .expect("returned declared rank-2 f32 axis sum lowers on Metal");
+    assert_eq!(metal_programs.len(), 1);
+    radix_kir::validate(&metal_programs[0], &Target::metal())
+        .expect("returned declared rank-2 f32 Metal KIR validates");
+    for non_metal in [
+        Target::nvptx_sm80(),
+        Target::amdgcn_gfx942(),
+        Target::wgsl(),
+    ] {
+        assert_refused_recipe(
+            &format!("returned declared rank-2 axis sum on {}", non_metal.id),
+            lower_grid_kernel(
+                "k",
+                &returned_declared,
+                &elems,
+                &non_metal,
+                KernelTier::Default,
+                Determinism::Bounded,
+            ),
+            "a grid reduction whose term is a declared body",
+        );
+    }
 
     // Non-direct-store bodies remain refused by `grid_form`.
     let mut projected = small_emission.clone();

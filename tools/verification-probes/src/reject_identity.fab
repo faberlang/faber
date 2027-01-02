@@ -1,0 +1,718 @@
++++ toml
+locale = "en"
+
++++ faber
+# reject_identity.fab — cross-locale reject diagnostic identity probe
+#
+# Probes existing on-disk reject corpus inputs across core diagnostic locales
+# from locale/registry.toml via concurrent faber:process pool workers,
+# verifies (code, phase) identity while preserving localized text, and emits
+# receipt.ProbeResult rows.
+
+import from "./receipt" let rc
+
+import from "faber:fs"
+
+import from "faber:process"
+
+import from "faber:time"
+
+import from "faber:toml"
+
+import from "faber:value"
+
+@ public
+class RejectCaseSpec {
+    let string case_id
+    let string file_path
+    let string input_locale
+    let list<string> expected_codes
+}
+
+@ public
+class ObservedDiagnostic {
+    let string ∪ none code
+    let string ∪ none phase
+    let string text
+}
+
+@ public
+class CheckInvocation {
+    let string case_id
+    let string diagnostic_locale
+    let signed exit_code
+    let signed elapsed_ms
+    let ObservedDiagnostic observed
+}
+
+class ProbeJob {
+    let signed idx
+    let string id
+    let string case_id
+    let string file_path
+    let string diag_locale
+}
+
+class PoolBatchState {
+    mut signed next_idx = 0
+    mut signed active = 0
+    mut signed completed = 0
+    mut list<signed> start_ms = empty
+    mut list<list<b8>> stdout_chunks = empty
+    mut list<list<b8>> stderr_chunks = empty
+    mut list<signed> exit_codes = empty
+    mut list<signed> elapsed_ms = empty
+    mut map<string, signed> id_to_idx = empty
+}
+
+@ public
+fn default_smoke_cases() → list<string> {
+    return ["annotation/cursor/cursor.fab", "case/sections/compile-time-reject.fab", "concept/range-head-sugar-en/invalid-effectful-reduction-body.fab", "concept/range-head-sugar-la/invalid-lockstep-empty-first.fab"]
+}
+
+@ public
+fn default_cases() → list<string> {
+    return ["annotation/cursor/cursor.fab", "annotation/futura/futura.fab", "case/sections/compile-time-reject.fab", "concept/range-head-sugar-en/invalid-effectful-reduction-body.fab", "concept/range-head-sugar-la/invalid-lockstep-empty-first.fab", "reject/nullable-type-suffix/nullable-type-suffix.fab", "reject/typus/alias-cycle-reject.fab"]
+}
+
+fn read_text_file(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        throw "failed to read file §"(path)
+    }
+}
+
+fn strip_cr(string line) → string {
+    if ¬ line.ends_with("\r") then return line
+
+    let signed trimmed_len ← line.length() - 1
+    return line.slice(0, trimmed_len) ⊥ line
+}
+
+fn resolve_root(string repo_root) → string {
+    if repo_root.trim() ≡ "" then return "."
+
+    return repo_root
+}
+
+fn extract_toml_frontmatter(string source, string path) → string ⇥ string {
+    let list<string> lines ← source.split("\n")
+
+    if lines.length() ≡ 0 then throw "empty file §"(path)
+
+    let string first ← strip_cr(lines[0]).trim()
+
+    if first ≢ "+++ toml" then throw "missing +++ toml frontmatter in §"(path)
+
+    mut list<string> body ← empty
+    mut bool closed ← false
+
+    for range 1 ‥ lines.length() let idx {
+        let string line ← strip_cr(lines[idx])
+
+        if line ≡ "+++" or line.starts_with("+++ ") {
+            closed ← true
+            break
+        }
+
+        body.append(line)
+    }
+
+    if ¬ closed then throw "unclosed +++ toml frontmatter in §"(path)
+
+    return body.join("\n")
+}
+
+fn extract_expected_codes(value doc, string path) → list<string> ⇥ string {
+    let value diags_val ← value.get(doc, "diagnostics")
+
+    if diags_val ⊨ none {
+        let value single ← value.get(doc, "diagnostic")
+
+        if single ⊭ none and value.is_string(single) {
+            let string one ↤ single ⊥ ""
+
+            if one.trim() ≢ "" then return [one.trim()]
+        }
+
+        throw "missing diagnostics in §"(path)
+    }
+
+    if ¬ value.is_list(diags_val) then throw "diagnostics must be a list in §"(path)
+
+    let list<value> raw_list ↤ diags_val ⊥ empty
+    mut list<string> codes ← empty
+
+    for from raw_list let item {
+        if ¬ value.is_string(item) then throw "diagnostic code must be a string in §"(path)
+
+        let string code ↤ item ⊥ ""
+        let string cleaned ← code.trim()
+
+        if cleaned ≡ "" then throw "empty diagnostic code in §"(path)
+
+        codes.append(cleaned)
+    }
+
+    if codes.length() ≡ 0 then throw "empty diagnostics list in §"(path)
+
+    return codes
+}
+
+fn extract_input_locale(value doc, string path) → string ⇥ string {
+    let value loc_val ← value.get(doc, "locale")
+
+    if loc_val ⊨ none then return "en"
+
+    if ¬ value.is_string(loc_val) then throw "locale must be a string in §"(path)
+
+    let string loc ↤ loc_val ⊥ ""
+    let string cleaned ← loc.trim()
+
+    if cleaned ≡ "" then return "en"
+
+    return cleaned
+}
+
+@ public
+fn read_core_diagnostic_locales(string repo_root) → list<string> ⇥ string {
+    let string root ← resolve_root(repo_root)
+    let string reg_path ← fs.join([root, "locale", "registry.toml"])
+    let string raw ← read_text_file(reg_path)
+    let value doc ← toml.parse(raw)
+    let value locales_val ← value.get(doc, "locales")
+
+    if ¬ value.is_list(locales_val) then throw "missing [[locales]] list in §"(reg_path)
+
+    let list<value> entries ↤ locales_val ⊥ empty
+    mut list<string> core ← empty
+
+    for from entries let entry {
+        let value role_val ← value.get(entry, "role")
+        let value id_val ← value.get(entry, "id")
+        let string role ↤ role_val ⊥ ""
+        let string id ↤ id_val ⊥ ""
+
+        if role ≡ "core" and id ≢ "" {
+            core.append(id)
+        }
+    }
+
+    if core.length() ≺ 2 then throw "expected at least 2 core locales in §, found §"(reg_path, core.length())
+
+    return core
+}
+
+@ public
+fn load_reject_case(string repo_root, string case_id) → RejectCaseSpec ⇥ string {
+    let string root ← resolve_root(repo_root)
+    let string file_path ← fs.join([root, "corpus", "reference", case_id])
+    let string source ← read_text_file(file_path)
+    let string fm ← extract_toml_frontmatter(source, file_path)
+    let value doc ← toml.parse(fm)
+    let string input_locale ← extract_input_locale(doc, file_path)
+    let list<string> expected_codes ← extract_expected_codes(doc, file_path)
+    return RejectCaseSpec { case_id ← case_id, file_path ← file_path, input_locale ← input_locale, expected_codes ← expected_codes }
+}
+
+fn parse_explicit_phase(string text) → string ∪ none {
+    for from text.split("\n") let raw_line {
+        let string line ← strip_cr(raw_line).trim()
+
+        if line.starts_with("phase:") {
+            let string val ← line.slice(6, line.length()).trim()
+
+            if val ≢ "" then return val
+        }
+    }
+
+    return null
+}
+
+fn parse_header_fields(string text) → tuple<code: string ∪ none, phase: string ∪ none> {
+    do {
+        let regex header_re ↤ "(error|warning)\\[([EWI][0-9]+)\\](?:[ \\t]+([a-zA-Z0-9_-]+))?"
+        let _ hit ← header_re.find(text)
+
+        if hit ⊨ none then return [null, null]
+
+        let string ∪ none code ← hit.group(2)
+        let string ∪ none hdr_phase ← hit.group(3)
+        return [code, hdr_phase]
+    }
+    catch err {
+        return [null, null]
+    }
+}
+
+@ public
+fn parse_check_diagnostic(string raw_output) → ObservedDiagnostic {
+    let string text ← raw_output.trim()
+    let tuple<code: string ∪ none, phase: string ∪ none> hdr ← parse_header_fields(text)
+    let string ∪ none explicit_phase ← parse_explicit_phase(text)
+    let string ∪ none phase ← explicit_phase ⁇ hdr.phase
+    return ObservedDiagnostic { code ← hdr.code, phase ← phase, text ← text }
+}
+
+fn opt_str_eq(string ∪ none a, string ∪ none b) → bool {
+    if a ⊨ none and b ⊨ none {
+        return true
+    }
+
+    if a ⊨ none or b ⊨ none {
+        return false
+    }
+
+    return a ≡ b
+}
+
+fn opt_display(string ∪ none v) → string {
+    return v ⁇ "none"
+}
+
+fn check_expected_code(RejectCaseSpec spec, CheckInvocation inv, mut list<string> issues) → void {
+    if spec.expected_codes.length() ≡ 0 {
+        issues.append("missing expected diagnostic codes")
+        return
+    }
+
+    let string primary ← spec.expected_codes[0]
+
+    if inv.observed.code ⊨ none {
+        issues.append("expected code §, observed none"(primary))
+        return
+    }
+
+    let string got ← inv.observed.code
+
+    if got ∉ spec.expected_codes or got ≢ primary {
+        issues.append("expected code §, observed §"(primary, got))
+    }
+}
+
+fn check_row_issues(RejectCaseSpec spec, CheckInvocation inv, CheckInvocation other, CheckInvocation first, CheckInvocation second) → list<string> {
+    mut list<string> issues ← empty
+
+    if inv.exit_code ≡ 0 {
+        issues.append("unexpected exit code 0 (expected nonzero reject)")
+    }
+
+    check_expected_code(spec, inv, mut issues)
+
+    if inv.observed.phase ⊨ none {
+        issues.append("missing diagnostic phase")
+    }
+
+    if ¬ opt_str_eq(first.observed.code, second.observed.code) {
+        issues.append("cross-locale code drift: §=§ vs §=§"(first.diagnostic_locale, opt_display(first.observed.code), second.diagnostic_locale, opt_display(second.observed.code)))
+    }
+
+    if ¬ opt_str_eq(first.observed.phase, second.observed.phase) {
+        issues.append("cross-locale phase drift: §=§ vs §=§"(first.diagnostic_locale, opt_display(first.observed.phase), second.diagnostic_locale, opt_display(second.observed.phase)))
+    }
+
+    let _ ? ← other
+    return issues
+}
+
+fn build_probe_row(RejectCaseSpec spec, CheckInvocation inv, CheckInvocation other, CheckInvocation first, CheckInvocation second) → rc.ProbeResult {
+    let list<string> issues ← check_row_issues(spec, inv, other, first, second)
+    let rc.ResultKey key ← rc.ResultKey { probe ← "reject_identity", case_id ← spec.case_id, input_locale ← spec.input_locale, diagnostic_locale ← inv.diagnostic_locale, target ← "check", mode ← "check" }
+    let string status ← when issues.length() ≡ 0 then "pass" else "fail"
+    let signed faults ← issues.length()
+    let string ∪ none detail ← when issues.length() ≡ 0 then null else issues.join("; ")
+    let signed elapsed ← inv.elapsed_ms ⊔ 0
+    return rc.ProbeResult { key ← key, status ← status, diagnostic_code ← inv.observed.code, diagnostic_phase ← inv.observed.phase, diagnostic_text ← inv.observed.text, exit_code ← inv.exit_code, elapsed_ms ← elapsed, fault_count ← faults, detail ← detail }
+}
+
+@ public
+fn compare_locale_pair(RejectCaseSpec spec, CheckInvocation first, CheckInvocation second) → list<rc.ProbeResult> {
+    let rc.ProbeResult row_first ← build_probe_row(spec, first, second, first, second)
+    let rc.ProbeResult row_second ← build_probe_row(spec, second, first, first, second)
+    return [row_first, row_second]
+}
+
+fn build_probe_jobs(list<RejectCaseSpec> specs, list<string> diag_locales) → list<ProbeJob> {
+    mut list<ProbeJob> jobs ← empty
+    mut signed idx ← 0
+
+    for from specs let spec {
+        for from diag_locales let loc {
+            jobs.append(ProbeJob { idx ← idx, id ← "reject-probe-§"(idx), case_id ← spec.case_id, file_path ← spec.file_path, diag_locale ← loc })
+            idx ↑
+        }
+    }
+
+    return jobs
+}
+
+fn init_pool_state(list<ProbeJob> jobs) → PoolBatchState {
+    mut PoolBatchState state ← PoolBatchState {}
+
+    for from jobs let job {
+        state.start_ms.append(0)
+        state.stdout_chunks.append(empty)
+        state.stderr_chunks.append(empty)
+        state.exit_codes.append(-1)
+        state.elapsed_ms.append(0)
+        state.id_to_idx[job.id] ← job.idx
+    }
+
+    return state
+}
+
+fn spawn_ready_jobs(string root, string faber_bin, list<ProbeJob> jobs, signed limit, mut PoolBatchState state) → void ⇥ string {
+    let string lib_home ← fs.join([root, "native"])
+
+    for ∞ while state.next_idx ≺ jobs.length() and state.active ≺ limit {
+        let signed idx ← state.next_idx
+        let ProbeJob job ← jobs[idx]
+        let list<string> args ← [faber_bin, "check", "--library-home", lib_home, "--diagnostics-locale", job.diag_locale, job.file_path]
+        let process.PoolSpawnOptions opts ← process.PoolSpawnOptions { cwd ← root, timeout_ms ← 30000, ring_bytes ← 262144 }
+        state.start_ms[idx] ← time.monotonic_ms()
+
+        do {
+            let process.PoolSummary ? ← process.pool_spawn(job.id, args, opts)
+        }
+        catch err {
+            throw "pool_spawn failed for § (locale=§)"(job.case_id, job.diag_locale)
+        }
+
+        state.next_idx ↑
+        state.active ↑
+    }
+}
+
+fn handle_pool_event(process.PoolEvent ev, mut PoolBatchState state) → void {
+    let signed ∪ none maybe_idx ← state.id_to_idx.get(ev.id)
+
+    if maybe_idx ⊨ none then return
+
+    let signed idx ← maybe_idx
+
+    switch ev.stream {
+        case "stdout" then state.stdout_chunks[idx].extend(ev.data)
+        case "stderr" then state.stderr_chunks[idx].extend(ev.data)
+        case "exit" {
+            let signed elapsed ← time.monotonic_ms() - state.start_ms[idx] ⊔ 0
+            state.exit_codes[idx] ← ev.exit_code
+            state.elapsed_ms[idx] ← elapsed
+            let signed ? ← process.pool_ack(ev.id) ⊥ -1
+            state.active ↓
+            state.completed ↑
+        }
+        default {}
+    }
+}
+
+fn decode_bytes(list<b8> raw) → string {
+    if raw.length() ≡ 0 then return ""
+
+    return raw ↦ string ⊥ "<invalid utf-8>"
+}
+
+fn combine_streams(list<b8> stdout_raw, list<b8> stderr_raw) → string {
+    let string err_text ← decode_bytes(stderr_raw)
+    let string out_text ← decode_bytes(stdout_raw)
+    let string err_trimmed ← err_text.trim()
+    let string out_trimmed ← out_text.trim()
+
+    if err_trimmed ≢ "" and out_trimmed ≡ "" {
+        return err_text
+    }
+
+    if out_trimmed ≢ "" and err_trimmed ≡ "" {
+        return out_text
+    }
+
+    if err_trimmed ≢ "" and out_trimmed ≢ "" {
+        return "§\n§"(err_trimmed, out_trimmed)
+    }
+
+    return ""
+}
+
+fn collect_invocations(list<ProbeJob> jobs, PoolBatchState state) → list<CheckInvocation> {
+    mut list<CheckInvocation> out ← empty
+
+    for from jobs let job {
+        let signed idx ← job.idx
+        let string raw_output ← combine_streams(state.stdout_chunks[idx], state.stderr_chunks[idx])
+        let ObservedDiagnostic obs ← parse_check_diagnostic(raw_output)
+        out.append(CheckInvocation { case_id ← job.case_id, diagnostic_locale ← job.diag_locale, exit_code ← state.exit_codes[idx], elapsed_ms ← state.elapsed_ms[idx], observed ← obs })
+    }
+
+    return out
+}
+
+@ public
+fn run_batched_checks(string repo_root, list<RejectCaseSpec> specs, list<string> diag_locales, string faber_bin coalesce "faber", signed max_jobs coalesce 4) → list<CheckInvocation> ⇥ string {
+    if specs.length() ≡ 0 or diag_locales.length() ≡ 0 {
+        return empty
+    }
+
+    let string root ← resolve_root(repo_root)
+    let signed limit ← max_jobs ⊔ 1
+    let list<ProbeJob> jobs ← build_probe_jobs(specs, diag_locales)
+    mut PoolBatchState state ← init_pool_state(jobs)
+
+    do {
+        for ∞ while state.completed ≺ jobs.length() {
+            spawn_ready_jobs(root, faber_bin, jobs, limit, mut state)
+            let list<process.PoolEvent> events ← process.pool_next_events(100, 64)
+
+            for from events let ev {
+                handle_pool_event(ev, mut state)
+            }
+        }
+    }
+    catch err {
+        process.pool_shutdown(true)
+        throw err
+    }
+
+    process.pool_shutdown(true)
+    return collect_invocations(jobs, state)
+}
+
+fn load_specs(string root, list<string> case_ids) → list<RejectCaseSpec> ⇥ string {
+    mut list<RejectCaseSpec> specs ← empty
+
+    for from case_ids let case_id {
+        specs.append(load_reject_case(root, case_id))
+    }
+
+    return specs
+}
+
+@ public
+fn run_probe(string repo_root, list<string> case_ids, string faber_bin coalesce "faber", signed max_jobs coalesce 4) → list<rc.ProbeResult> ⇥ string {
+    let string root ← resolve_root(repo_root)
+    let list<string> core_locales ← read_core_diagnostic_locales(root)
+    let string first_loc ← core_locales[0]
+    let string second_loc ← core_locales[1]
+    let list<string> pair_locales ← [first_loc, second_loc]
+    let list<RejectCaseSpec> specs ← load_specs(root, case_ids)
+    let list<CheckInvocation> invocations ← run_batched_checks(root, specs, pair_locales, faber_bin, max_jobs)
+    mut list<rc.ProbeResult> rows ← empty
+
+    for exclusive specs.length() let idx {
+        let signed base ← idx * 2
+        let signed second_idx ← base + 1
+        let list<rc.ProbeResult> pair_rows ← compare_locale_pair(specs[idx], invocations[base], invocations[second_idx])
+        rows.extend(pair_rows)
+    }
+
+    return rc.canonical_rows(rows)
+}
+
++++ faber test
+import from "./receipt" let rc
+
+fn make_synthetic_invocation(string case_id, string diag_locale, signed exit_code, string code, string phase, string text) → CheckInvocation {
+    let string ∪ none opt_code ← when code ≡ "" then null else code
+    let string ∪ none opt_phase ← when phase ≡ "" then null else phase
+    return CheckInvocation {
+        case_id ← case_id,
+        diagnostic_locale ← diag_locale,
+        exit_code ← exit_code,
+        elapsed_ms ← 15,
+        observed ← ObservedDiagnostic {
+            code ← opt_code,
+            phase ← opt_phase,
+            text ← text
+        }
+    }
+}
+
+describe "reject_identity probe" {
+    test "loads core diagnostic locales from live registry.toml" {
+        let list<string> locales ← read_core_diagnostic_locales(".") ⊥ empty
+        assert locales.length() ≡ 2
+        assert locales[0] ≡ "en"
+        assert locales[1] ≡ "la"
+    }
+
+    test "loads on-disk reject corpus frontmatter across locales" {
+        let RejectCaseSpec cursor_spec ← load_reject_case(".", "annotation/cursor/cursor.fab") ⊥ RejectCaseSpec {
+            case_id ← "",
+            file_path ← "",
+            input_locale ← "",
+            expected_codes ← empty
+        }
+        assert cursor_spec.case_id ≡ "annotation/cursor/cursor.fab"
+        assert cursor_spec.input_locale ≡ "en"
+        assert cursor_spec.expected_codes.length() ≡ 1
+        assert cursor_spec.expected_codes[0] ≡ "E0293"
+
+        let RejectCaseSpec la_spec ← load_reject_case(".", "concept/range-head-sugar-la/invalid-lockstep-empty-first.fab") ⊥ RejectCaseSpec {
+            case_id ← "",
+            file_path ← "",
+            input_locale ← "",
+            expected_codes ← empty
+        }
+        assert la_spec.case_id ≡ "concept/range-head-sugar-la/invalid-lockstep-empty-first.fab"
+        assert la_spec.input_locale ≡ "la"
+        assert la_spec.expected_codes.length() ≡ 1
+        assert la_spec.expected_codes[0] ≡ "E0924"
+
+        let list<string> smoke ← default_smoke_cases()
+        let list<string> all ← default_cases()
+        assert smoke.length() ≡ 4
+        assert all.length() ≡ 7
+
+        for from all let cid {
+            let RejectCaseSpec loaded ← load_reject_case(".", cid) ⊥ RejectCaseSpec {
+                case_id ← "",
+                file_path ← "",
+                input_locale ← "",
+                expected_codes ← empty
+            }
+            assert loaded.case_id ≡ cid
+            assert loaded.expected_codes.length() ≻ 0
+        }
+    }
+
+    test "parses rendered check diagnostic code, phase, and verbatim text" {
+        let string sample ← "  error[E0293] parse corpus/case.fab\nphase: parse\nfile: corpus/case.fab\nmessage: retired annotation\nexplain: faber explain E0293  "
+        let ObservedDiagnostic obs ← parse_check_diagnostic(sample)
+        assert (obs.code ⁇ "") ≡ "E0293"
+        assert (obs.phase ⁇ "") ≡ "parse"
+        assert obs.text ≡ sample.trim()
+
+        let string fallback_sample ← "warning[W0046] analysis corpus/case.fab\nmessage: complexity exceeded"
+        let ObservedDiagnostic obs_fb ← parse_check_diagnostic(fallback_sample)
+        assert (obs_fb.code ⁇ "") ≡ "W0046"
+        assert (obs_fb.phase ⁇ "") ≡ "analysis"
+        assert obs_fb.text ≡ fallback_sample
+    }
+
+    test "comparator passes matching code and phase with distinct localized text" {
+        let RejectCaseSpec spec ← load_reject_case(".", "annotation/cursor/cursor.fab") ⊥ RejectCaseSpec {
+            case_id ← "",
+            file_path ← "",
+            input_locale ← "",
+            expected_codes ← empty
+        }
+        let CheckInvocation en_inv ← make_synthetic_invocation(spec.case_id, "en", 65, "E0293", "parse", "english diagnostic text")
+        let CheckInvocation la_inv ← make_synthetic_invocation(spec.case_id, "la", 65, "E0293", "parse", "latin diagnostic text")
+        let list<rc.ProbeResult> rows ← compare_locale_pair(spec, en_inv, la_inv)
+        assert rows.length() ≡ 2
+
+        for from rows let row {
+            assert row.status ≡ "pass"
+            assert (row.fault_count ⁇ -1) ≡ 0
+            assert (row.diagnostic_code ⁇ "") ≡ "E0293"
+            assert (row.diagnostic_phase ⁇ "") ≡ "parse"
+            assert row.detail ⊨ none
+        }
+
+        assert (rows[0].diagnostic_text ⁇ "") ≡ "english diagnostic text"
+        assert (rows[1].diagnostic_text ⁇ "") ≡ "latin diagnostic text"
+        assert rows[0].diagnostic_text ≢ rows[1].diagnostic_text
+    }
+
+    test "comparator fails on intentionally incorrect expected diagnostic code" {
+        let RejectCaseSpec real_spec ← load_reject_case(".", "annotation/cursor/cursor.fab") ⊥ RejectCaseSpec {
+            case_id ← "",
+            file_path ← "",
+            input_locale ← "",
+            expected_codes ← empty
+        }
+        let RejectCaseSpec bad_spec ← RejectCaseSpec {
+            expected_codes ← ["E9999"]
+        } from real_spec
+        let CheckInvocation en_inv ← make_synthetic_invocation(bad_spec.case_id, "en", 65, "E0293", "parse", "english text")
+        let CheckInvocation la_inv ← make_synthetic_invocation(bad_spec.case_id, "la", 65, "E0293", "parse", "latin text")
+        let list<rc.ProbeResult> rows ← compare_locale_pair(bad_spec, en_inv, la_inv)
+        assert rows.length() ≡ 2
+
+        for from rows let row {
+            assert row.status ≡ "fail"
+            assert (row.fault_count ⁇ 0) ≻ 0
+            let string detail ← row.detail ⁇ ""
+            assert detail.contains("E9999")
+            assert detail.contains("E0293")
+        }
+    }
+
+    test "comparator fails on cross-locale phase drift and unexpected exit 0" {
+        let RejectCaseSpec spec ← load_reject_case(".", "annotation/cursor/cursor.fab") ⊥ RejectCaseSpec {
+            case_id ← "",
+            file_path ← "",
+            input_locale ← "",
+            expected_codes ← empty
+        }
+        let CheckInvocation drift_en ← make_synthetic_invocation(spec.case_id, "en", 65, "E0293", "parse", "en text")
+        let CheckInvocation drift_la ← make_synthetic_invocation(spec.case_id, "la", 65, "E0293", "analysis", "la text")
+        let list<rc.ProbeResult> drift_rows ← compare_locale_pair(spec, drift_en, drift_la)
+        assert drift_rows.length() ≡ 2
+
+        for from drift_rows let row {
+            assert row.status ≡ "fail"
+            assert (row.fault_count ⁇ 0) ≻ 0
+            assert (row.detail ⁇ "").contains("phase drift")
+        }
+
+        let CheckInvocation zero_en ← make_synthetic_invocation(spec.case_id, "en", 0, "E0293", "parse", "en text")
+        let CheckInvocation ok_la ← make_synthetic_invocation(spec.case_id, "la", 65, "E0293", "parse", "la text")
+        let list<rc.ProbeResult> zero_rows ← compare_locale_pair(spec, zero_en, ok_la)
+        assert zero_rows[0].status ≡ "fail"
+        assert (zero_rows[0].fault_count ⁇ 0) ≻ 0
+        assert (zero_rows[0].detail ⁇ "").contains("exit code 0")
+        assert zero_rows[1].status ≡ "pass"
+        assert (zero_rows[1].fault_count ⁇ -1) ≡ 0
+    }
+
+    test "live batched probe preserves cross-locale identity and round-trips receipt" {
+        let list<rc.ProbeResult> rows ← run_probe(".", default_smoke_cases(), "faber", 4) ⊥ empty
+        assert rows.length() ≡ 8
+
+        for from rows let row {
+            assert row.key.probe ≡ "reject_identity"
+            assert row.key.target ≡ "check"
+            assert row.key.mode ≡ "check"
+            assert row.status ≡ "pass"
+            assert (row.fault_count ⁇ -1) ≡ 0
+            assert (row.exit_code ⁇ 0) ≢ 0
+            assert row.diagnostic_code ⊭ none
+            assert row.diagnostic_phase ⊭ none
+            assert (row.diagnostic_text ⁇ "") ≢ ""
+        }
+
+        for exclusive 4 let idx {
+            let signed base ← idx * 2
+            let signed second_idx ← base + 1
+            let rc.ProbeResult en_row ← rows[base]
+            let rc.ProbeResult la_row ← rows[second_idx]
+            assert en_row.key.case_id ≡ la_row.key.case_id
+            assert en_row.key.diagnostic_locale ≡ "en"
+            assert la_row.key.diagnostic_locale ≡ "la"
+            assert (en_row.diagnostic_code ⁇ "") ≡ (la_row.diagnostic_code ⁇ "")
+            assert (en_row.diagnostic_phase ⁇ "") ≡ (la_row.diagnostic_phase ⁇ "")
+            assert (en_row.diagnostic_text ⁇ "") ≢ (la_row.diagnostic_text ⁇ "")
+        }
+
+        let rc.RunMetadata meta ← rc.RunMetadata {
+            schema_version ← rc.SCHEMA_VERSION,
+            compiler_revision ← "1.45.0-danger-zone",
+            provider ← "check",
+            options ← empty
+        }
+        let rc.Receipt receipt ← rc.Receipt { meta ← meta, rows ← rows }
+
+        do {
+            let string wire ← rc.render_jsonl(receipt)
+            let rc.Receipt parsed ← rc.parse_jsonl(wire)
+            assert parsed.rows.length() ≡ 8
+            let rc.KeySetDiff diff ← rc.diff_receipt_keys(receipt, parsed)
+            assert diff.missing.length() ≡ 0
+            assert diff.extra.length() ≡ 0
+        }
+        catch err {
+            assert false
+        }
+    }
+}

@@ -2117,7 +2117,58 @@ impl FunctionBuilder<'_> {
         } else {
             call_ty
         };
-        let value = self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, call_ty, expr.span);
+        let value = if op == MirCollectionOp::Index
+            && radix_intrinsics::IntrinsicId::from_canonical_key(&method_name)
+                == Some(radix_intrinsics::IntrinsicId::Get)
+            && lowered_args.len() == 2
+            && self.device.role.is_none()
+            && matches!(self.normalized_type(call_ty.semantic_id()), Type::Option(_))
+            && receiver.ty.is_some_and(|ty| {
+                matches!(
+                    self.normalized_type(self.method_receiver_payload_id(ty)),
+                    Type::Map(_, value_ty) | Type::Ledger(_, value_ty)
+                        if matches!(self.normalized_type(*value_ty), Type::Option(_))
+                )
+            }) {
+            // `map[k]` and `map.get(k)` share `MirCollectionOp::Index` and the same collapsed
+            // `T ∪ none` result type on maps with nullable values; guard `.get(k)` with `Contains`
+            // so absent keys yield `null` while present `null` values stay unboxed once.
+            let map_op = lowered_args[0].clone();
+            let key_op = lowered_args[1].clone();
+            let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+            let present = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Contains),
+                vec![map_op.clone(), key_op.clone()],
+                boolean,
+                expr.span,
+            );
+            let result = self.push_temp(call_ty, expr.span);
+            let result_place = MirPlace::temp(result);
+            let found_bb = self.fresh_block(expr.span);
+            let absent_bb = self.fresh_block(expr.span);
+            let join_bb = self.fresh_block(expr.span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: present, then_block: found_bb, else_block: absent_bb },
+                expr.span,
+            );
+            self.switch_to(found_bb);
+            let found = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Index),
+                vec![map_op, key_op],
+                call_ty,
+                expr.span,
+            );
+            self.assign(result_place.clone(), found, call_ty, expr.span);
+            self.terminate_current(MirTerminatorKind::Goto(join_bb), expr.span);
+            self.switch_to(absent_bb);
+            let none = self.assign_temp(MirValueKind::Option(MirOptionOp::None), call_ty, expr.span);
+            self.assign(result_place, none, call_ty, expr.span);
+            self.terminate_current(MirTerminatorKind::Goto(join_bb), expr.span);
+            self.switch_to(join_bb);
+            MirOperand::Temp(result)
+        } else {
+            self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, call_ty, expr.span)
+        };
         if let Some((policy_op, policy_param)) = deferred_tensor_policy {
             self.record_deferred_tensor_policy(&value, policy_op, policy_param, expr.id, expr.span)?;
         }

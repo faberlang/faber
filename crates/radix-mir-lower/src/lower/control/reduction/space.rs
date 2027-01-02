@@ -1,7 +1,12 @@
 //! Sequential folds over the valid members of a virtual space.
 
 use super::*;
-use crate::lower::control::{FilumTermFunction, mir_reduce_op};
+use crate::lower::FilumCapture;
+use crate::lower::control::{
+    FilumTermFunction, MirDeviceFunctionMetadata, MirDeviceRole, MirFilumGroupKey, MirFilumGroupOp, MirFunction,
+    MirFunctionId, MirFunctionOrigin, MirFunctionVisibility, MirKernelShaderStage, MirParam, MirParamMode,
+    MirSyntheticFunctionIdentity, mir_reduce_op,
+};
 use crate::lower::space::SpaceLoweringDescriptor;
 use handroll::FxHashMap;
 
@@ -285,7 +290,8 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let (group, group_args) = if let Some(group) = reduction.group {
-            let (group, args) = self.lower_filum_group_keys(group, source, coordinates, result, expr.span)?;
+            let (group, args) =
+                self.lower_virtual_group_keys(group, source, coordinates, &plan, expr.id, result, expr.span)?;
             (Some(group), args)
         } else {
             (None, Vec::new())
@@ -358,14 +364,21 @@ impl FunctionBuilder<'_> {
             .types
             .find_equal(&Type::Point(radix_types::SpaceRef::Named(space)))?;
         let point_ty = MirType::semantic(point_id);
-        if reduction.group.is_some()
-            && expr
-                .ty
-                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Primitive(Primitive::Unknown)))
-        {
-            self.errors
-                .push(MirError::not_yet(expr.span, "named-key grouped space reduction pending #4947"));
-            return None;
+        let named_group_map = if let Some(group) = reduction.group {
+            match expr.ty.map(|ty| self.normalized_type(ty)) {
+                Some(Type::Map(key_ty, value_ty)) => Some((group, *key_ty, *value_ty)),
+                Some(Type::Primitive(Primitive::Unknown)) => {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "named-key grouped space reduction pending #4949"));
+                    return None;
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some((group, key_ty, _)) = named_group_map {
+            self.validate_observed_group_map(group, key_ty, op, expr.span)?;
         }
         let result_ty = MirType::semantic(expr.ty?);
         let Some(body) = body else {
@@ -391,6 +404,22 @@ impl FunctionBuilder<'_> {
         let term_ty = MirType::semantic(term_id);
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        if let Some((group, key_ty, value_ty)) = named_group_map {
+            return self.lower_space_named_group_reduction(
+                reduction,
+                &descriptor,
+                capacity,
+                point_ty,
+                group,
+                key_ty,
+                value_ty,
+                body,
+                binding,
+                term_id,
+                term_ty,
+                result_ty,
+            );
+        }
         let grouped_arg_axis = if reduction.group.is_some() && matches!(op, Op::ArgMax | Op::ArgMin) {
             let axis = reduction
                 .group
@@ -579,6 +608,7 @@ impl FunctionBuilder<'_> {
             );
             builder.switch_to(decode);
             let mut axes = Vec::with_capacity(descriptor.rank());
+            let mut axis_locals = Vec::with_capacity(descriptor.rank());
             let mut positions = Vec::with_capacity(descriptor.rank());
             for (axis_index, axis) in descriptor.spec.axes.iter().enumerate() {
                 let stride = i64::try_from(descriptor.dense_strides()[axis_index]).ok()?;
@@ -634,7 +664,9 @@ impl FunctionBuilder<'_> {
                 });
                 builder.assign(MirPlace::local(local), value, ty, expr.span);
                 axes.push(MirPlace::local(local));
+                axis_locals.push(local);
             }
+            builder.bind_space_reduction_named_axes(expr.id, &descriptor, &axis_locals, expr.span)?;
             if descriptor.requires_membership_guard() {
                 let member = builder.lower_space_predicate_bool(
                     &descriptor.spec.predicate,
@@ -814,23 +846,8 @@ impl FunctionBuilder<'_> {
             .types
             .find_equal(&Type::Point(radix_types::SpaceRef::Named(space)))?;
         let point_ty = MirType::semantic(point_id);
-        if reduction.group.is_some()
-            && expr
-                .ty
-                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Primitive(Primitive::Unknown)))
-        {
-            self.errors
-                .push(MirError::not_yet(expr.span, "named-key grouped space reduction pending #4947"));
-            return None;
-        }
         let result_ty = MirType::semantic(expr.ty?);
-        let Some(body) = body else {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "bodyless or named-key space reduction pending #4947",
-            ));
-            return None;
-        };
+        let body = body?;
         let binding = binding?;
         struct TermType(Option<TypeId>);
         impl HirVisitor for TermType {
@@ -1006,5 +1023,1234 @@ impl FunctionBuilder<'_> {
             .push(MirLocalDecl { id, name: None, ty, mutable: true, span });
         self.assign(MirPlace::local(id), MirOperand::Constant(initial), ty, span);
         id
+    }
+
+    fn validate_observed_group_map(
+        &mut self,
+        group: &HirExpression,
+        map_key_ty: TypeId,
+        op: radix_hir::HirReductionOp,
+        span: Span,
+    ) -> Option<()> {
+        let group_keys = radix_hir::reduction_group_keys(group);
+        if group_keys.is_empty() {
+            self.errors.push(MirError::unsupported(
+                span,
+                "observed-group reduction requires at least one key",
+            ));
+            return None;
+        }
+        if !matches!(
+            op,
+            radix_hir::HirReductionOp::Sum
+                | radix_hir::HirReductionOp::Product
+                | radix_hir::HirReductionOp::Count
+                | radix_hir::HirReductionOp::Min
+                | radix_hir::HirReductionOp::Max
+        ) {
+            self.errors
+                .push(MirError::not_yet(span, "named-key space reduction operator"));
+            return None;
+        }
+        if group_keys.len() == 1 {
+            if radix_types::classify_observed_group_key_type(self.types, map_key_ty).is_err() {
+                self.errors.push(MirError::unsupported(
+                    group_keys[0].span,
+                    "observed-group reduction key must be a bounded non-null integer",
+                ));
+                return None;
+            }
+            return Some(());
+        }
+        let Type::Tuple(slot_tys) = self.normalized_type(map_key_ty) else {
+            self.errors.push(MirError::unsupported(
+                span,
+                "multi-key observed-group reduction requires a tuple key map",
+            ));
+            return None;
+        };
+        if slot_tys.len() != group_keys.len() {
+            self.errors.push(MirError::unsupported(
+                span,
+                "multi-key observed-group reduction key arity mismatch",
+            ));
+            return None;
+        }
+        for (key_expr, &slot_ty) in group_keys.iter().zip(slot_tys.iter()) {
+            if radix_types::classify_observed_group_key_type(self.types, slot_ty).is_err() {
+                self.errors.push(MirError::unsupported(
+                    key_expr.span,
+                    "observed-group reduction key must be a bounded non-null integer",
+                ));
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    pub(in crate::lower) fn virtual_space_named_axes(
+        &self,
+        expr_id: radix_hir::HirId,
+        domain: &radix_types::SpaceDomainSpec,
+    ) -> Vec<(DefId, Symbol, usize, TypeId)> {
+        let mut axes = Vec::new();
+        for witness in self
+            .context
+            .body_tables
+            .reduction_labeled_coordinates
+            .iter()
+        {
+            if witness.expr != expr_id || witness.stmt_id.is_some() {
+                continue;
+            }
+            if let Some(axis_index) = domain
+                .axes
+                .iter()
+                .position(|axis| axis.name == witness.label)
+                && !axes
+                    .iter()
+                    .any(|(def_id, _, _, _)| *def_id == witness.label_local)
+            {
+                axes.push((witness.label_local, witness.label, axis_index, domain.axes[axis_index].ty));
+            }
+        }
+        for candidate in self
+            .context
+            .body_tables
+            .reduction_group_key_candidates
+            .iter()
+        {
+            if candidate.expr != expr_id {
+                continue;
+            }
+            if let Some(axis_index) = domain
+                .axes
+                .iter()
+                .position(|axis| axis.name == candidate.name)
+                && !axes
+                    .iter()
+                    .any(|(def_id, _, _, _)| *def_id == candidate.def_id)
+            {
+                axes.push((candidate.def_id, candidate.name, axis_index, domain.axes[axis_index].ty));
+            }
+        }
+        axes
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_virtual_group_keys(
+        &mut self,
+        group: &HirExpression,
+        source: &HirExpression,
+        coordinates: &[(DefId, Symbol)],
+        plan: &crate::lower::virtual_space_lane::VirtualSpacePlan,
+        expr_id: radix_hir::HirId,
+        result_ty: TypeId,
+        span: Span,
+    ) -> Option<(MirFilumGroupOp, Vec<MirOperand>)> {
+        let named_axes = self.virtual_space_named_axes(expr_id, &plan.spec);
+        let keys = radix_hir::reduction_group_keys(group);
+        let uses_named = !named_axes.is_empty()
+            && keys.iter().any(|key| {
+                matches!(key.kind, radix_hir::HirExpressionKind::Path(id)
+                    if named_axes.iter().any(|(def_id, _, _, _)| *def_id == id))
+            });
+        if !uses_named {
+            return self.lower_filum_group_keys(group, source, coordinates, result_ty, span);
+        }
+        let (result_element_ty, shape) = if let Type::Tensor(element, shape) = self.normalized_type(result_ty) {
+            (*element, *shape)
+        } else {
+            self.errors
+                .push(MirError::not_yet(span, "grouped grid reduction result before tensor lowering"));
+            return None;
+        };
+        let (dimensions, rank) = if let Some(literal_dimensions) = i64s_from_literal_index(shape, self.types) {
+            let Ok(dimensions) = literal_dimensions
+                .into_iter()
+                .map(u64::try_from)
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                self.errors
+                    .push(MirError::not_yet(span, "grouped grid reduction result extent is outside u64"));
+                return None;
+            };
+            let rank = dimensions.len();
+            (dimensions, rank)
+        } else {
+            self.errors.push(MirError::not_yet(
+                span,
+                "grouped virtual space reduction requires literal result extents",
+            ));
+            return None;
+        };
+        if rank != keys.len() {
+            self.errors
+                .push(MirError::unsupported(span, "grouped grid reduction shape/key rank mismatch"));
+            return None;
+        }
+        let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let mut used = vec![false; plan.rank()];
+        let mut args = Vec::with_capacity(keys.len());
+        let mut key_plans = Vec::with_capacity(keys.len());
+        for key in keys {
+            let radix_hir::HirExpressionKind::Path(id) = key.kind else {
+                self.errors.push(MirError::unsupported(
+                    key.span,
+                    "named virtual space group key must be a bare axis binding",
+                ));
+                return None;
+            };
+            let Some(axis_index) = named_axes
+                .iter()
+                .find(|(def_id, _, _, _)| *def_id == id)
+                .map(|(_, _, axis_index, _)| *axis_index)
+                .or_else(|| coordinates.iter().position(|(coord_id, _)| *coord_id == id))
+            else {
+                self.errors.push(MirError::unsupported(
+                    key.span,
+                    "named virtual space group key does not match any space axis",
+                ));
+                return None;
+            };
+            if axis_index >= plan.rank() || used[axis_index] {
+                self.errors
+                    .push(MirError::unsupported(key.span, "duplicate or out-of-range grouped axis key"));
+                return None;
+            }
+            used[axis_index] = true;
+            let function = self.lower_virtual_positional_key_function(plan.rank(), axis_index, integer, span)?;
+            args.push(MirOperand::Constant(MirConstant::Function(function)));
+            key_plans.push(MirFilumGroupKey { captures: 0, key_ty: integer });
+        }
+        Some((
+            MirFilumGroupOp { dimensions, result_element_ty: MirType::semantic(result_element_ty), keys: key_plans },
+            args,
+        ))
+    }
+
+    fn lower_virtual_positional_key_function(
+        &mut self,
+        rank: usize,
+        axis_index: usize,
+        integer: MirType,
+        span: Span,
+    ) -> Option<MirFunctionId> {
+        let ordinal = u32::try_from(self.synthetics.functions.len())
+            .ok()?
+            .checked_add(1)?;
+        let id = MirFunctionId(self.signature.parent_function_id.0.checked_add(ordinal)?);
+        let mut nested = FunctionBuilder::for_function(
+            self.types,
+            None,
+            Self::clone_context(&self.context),
+            id,
+            self.device.role,
+            None,
+        );
+        for _ in 0..rank {
+            let local = nested.next_local_id();
+            nested
+                .storage
+                .params
+                .push(MirParam { local, name: None, ty: integer, mode: MirParamMode::Owned, span });
+            nested
+                .storage
+                .locals
+                .push(MirLocalDecl { id: local, name: None, ty: integer, mutable: false, span });
+        }
+        let entry = nested.fresh_block(span);
+        nested.switch_to(entry);
+        let selected = nested.storage.params.get(axis_index)?.local;
+        nested.terminate_current(
+            MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(selected)))),
+            span,
+        );
+        let blocks = nested.finish_blocks();
+        if !nested.errors.is_empty() {
+            self.errors.extend(nested.errors);
+            return None;
+        }
+        self.synthetics.functions.push(MirFunction {
+            id,
+            source: None,
+            name: None,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
+            temps: nested.temps,
+            blocks,
+            return_ty: integer,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        });
+        self.synthetics.device_metadata.insert(
+            id,
+            MirDeviceFunctionMetadata {
+                identity: MirSyntheticFunctionIdentity { parent: self.signature.parent_function_id, ordinal },
+                role: MirDeviceRole::Kernel,
+                shader_stage: MirKernelShaderStage::Compute,
+                visibility: MirFunctionVisibility::Private,
+                origin: MirFunctionOrigin::SyntheticKernelClosure,
+                lane_domain_local: None,
+                lane_domain_field: None,
+                lane_region_mode: Default::default(),
+                group_outer_axes: None,
+                refused_backends: radix_mir::device::MirRefusedBackends::default(),
+                width_refusal: None,
+                tier: radix_mir::device::KernelTier::Default,
+                prelaunch: None,
+                symbol_suffix: None,
+                hidden_size_start: None,
+            },
+        );
+        Some(id)
+    }
+
+    /// Lower one or more observed-group key expressions into a single MIR operand:
+    /// the scalar key directly when `keys.len() == 1`, or a positional `Tuple`
+    /// aggregate matching authored `per [...]` slot order when `keys.len() >= 2`.
+    pub(super) fn lower_observed_group_key_operand(
+        &mut self,
+        group: &HirExpression,
+        map_key_ty: TypeId,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let group_keys = radix_hir::reduction_group_keys(group);
+        if group_keys.len() == 1 {
+            let key_expr = group_keys[0];
+            let raw_key = self.lower_expr_value(key_expr)?;
+            let key_mir_ty = MirType::semantic(map_key_ty);
+            return Some(match key_expr.ty {
+                Some(from_ty) => self.convert_space_operand(raw_key, from_ty, key_mir_ty, key_expr.span)?,
+                None => raw_key,
+            });
+        }
+        let slot_tys = match self.normalized_type(map_key_ty) {
+            Type::Tuple(elems) if elems.len() == group_keys.len() => elems.clone(),
+            _ => {
+                self.errors.push(MirError::unsupported(
+                    span,
+                    "multi-key observed-group reduction requires a tuple key matching key count",
+                ));
+                return None;
+            }
+        };
+        let mut fields = Vec::with_capacity(group_keys.len());
+        for (key_expr, slot_ty) in group_keys.iter().zip(slot_tys) {
+            let raw_key = self.lower_expr_value(key_expr)?;
+            let slot_mir_ty = MirType::semantic(slot_ty);
+            let val = match key_expr.ty {
+                Some(from_ty) => self.convert_space_operand(raw_key, from_ty, slot_mir_ty, key_expr.span)?,
+                None => raw_key,
+            };
+            fields.push(MirAggregateItem::Operand(val));
+        }
+        Some(self.construct_temp(
+            MirAggregateKind::Tuple,
+            MirAggregateFields::Ordered(fields),
+            MirType::semantic(map_key_ty),
+            span,
+        ))
+    }
+    fn bind_space_reduction_named_axes(
+        &mut self,
+        expr_id: radix_hir::HirId,
+        descriptor: &SpaceLoweringDescriptor,
+        axis_locals: &[MirLocalId],
+        span: Span,
+    ) -> Option<()> {
+        let labels = self
+            .context
+            .body_tables
+            .reduction_labeled_coordinates
+            .clone();
+        for witness in labels.iter() {
+            if witness.expr != expr_id || witness.stmt_id.is_some() {
+                continue;
+            }
+            let Some(axis_index) = descriptor
+                .spec
+                .axes
+                .iter()
+                .position(|axis| axis.name == witness.label)
+            else {
+                self.errors
+                    .push(MirError::unsupported(span, "labeled reduction axis not found in space"));
+                return None;
+            };
+            let axis_ty = MirType::semantic(descriptor.spec.axes[axis_index].ty);
+            self.bindings.insert(
+                witness.label_local,
+                LocalBinding { local: axis_locals[axis_index], ty: axis_ty },
+            );
+        }
+        let candidates = self
+            .context
+            .body_tables
+            .reduction_group_key_candidates
+            .clone();
+        for candidate in candidates.iter() {
+            if candidate.expr != expr_id {
+                continue;
+            }
+            let Some(axis_index) = descriptor
+                .spec
+                .axes
+                .iter()
+                .position(|axis| axis.name == candidate.name)
+            else {
+                self.errors
+                    .push(MirError::unsupported(span, "named group key axis not found in space"));
+                return None;
+            };
+            let axis_ty = MirType::semantic(descriptor.spec.axes[axis_index].ty);
+            self.bindings
+                .insert(candidate.def_id, LocalBinding { local: axis_locals[axis_index], ty: axis_ty });
+        }
+        Some(())
+    }
+
+    pub(super) fn init_observed_group_map(&mut self, result_ty: MirType, span: Span) -> MirLocalId {
+        let map_local = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: map_local, name: None, ty: result_ty, mutable: true, span });
+        let empty = self.construct_temp(MirAggregateKind::Map, MirAggregateFields::Keyed(Vec::new()), result_ty, span);
+        self.assign(MirPlace::local(map_local), empty, result_ty, span);
+        map_local
+    }
+
+    fn emit_observed_group_extremum_take(
+        &mut self,
+        prev: MirOperand,
+        candidate: MirOperand,
+        cmp: MirBinOp,
+        is_float: bool,
+        span: Span,
+    ) -> MirOperand {
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let better = self.binary_temp(cmp, candidate.clone(), prev.clone(), boolean, span);
+        if !is_float {
+            return better;
+        }
+        let prev_nan = self.binary_temp(MirBinOp::NotEq, prev.clone(), prev, boolean, span);
+        let val_num = self.binary_temp(MirBinOp::Eq, candidate.clone(), candidate, boolean, span);
+        let replaces_nan = self.binary_temp(MirBinOp::And, prev_nan, val_num, boolean, span);
+        self.binary_temp(MirBinOp::Or, better, replaces_nan, boolean, span)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_observed_group_map_update(
+        &mut self,
+        map_local: MirLocalId,
+        key_val: MirOperand,
+        term_val: MirOperand,
+        term_id: TypeId,
+        value_ty: TypeId,
+        op: radix_hir::HirReductionOp,
+        span: Span,
+    ) -> Option<()> {
+        use radix_hir::HirReductionOp as Op;
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
+        let value_mir_ty = MirType::semantic(value_ty);
+        let map_op = MirOperand::Place(MirPlace::local(map_local));
+        let done_bb = self.fresh_block(span);
+
+        if op == Op::Count {
+            let zero = self.space_axis_int_constant(0, value_ty, span)?;
+            let one = self.space_axis_int_constant(1, value_ty, span)?;
+            let already = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Contains),
+                vec![map_op.clone(), key_val.clone()],
+                boolean,
+                span,
+            );
+            let existing_bb = self.fresh_block(span);
+            let insert_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: already, then_block: existing_bb, else_block: insert_bb },
+                span,
+            );
+            self.switch_to(existing_bb);
+            let inc_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: term_val.clone(), then_block: inc_bb, else_block: done_bb },
+                span,
+            );
+            self.switch_to(inc_bb);
+            let prev = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Index),
+                vec![map_op.clone(), key_val.clone()],
+                value_mir_ty,
+                span,
+            );
+            let next = self.binary_temp(MirBinOp::Add, prev, one.clone(), value_mir_ty, span);
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Put),
+                vec![map_op.clone(), key_val.clone(), next],
+                vacuum,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+
+            self.switch_to(insert_bb);
+            let ins_one_bb = self.fresh_block(span);
+            let ins_zero_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: term_val, then_block: ins_one_bb, else_block: ins_zero_bb },
+                span,
+            );
+            self.switch_to(ins_one_bb);
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Put),
+                vec![map_op.clone(), key_val.clone(), one],
+                vacuum,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+            self.switch_to(ins_zero_bb);
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Put),
+                vec![map_op, key_val, zero],
+                vacuum,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+            self.switch_to(done_bb);
+            return Some(());
+        }
+
+        if let (Type::Option(term_inner), Type::Option(value_inner)) =
+            (self.normalized_type(term_id).clone(), self.normalized_type(value_ty).clone())
+        {
+            let value_inner_mir_ty = MirType::semantic(value_inner);
+            let term_present =
+                self.assign_temp(MirValueKind::Option(MirOptionOp::IsNotNil(term_val.clone())), boolean, span);
+            let term_some_bb = self.fresh_block(span);
+            let term_none_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: term_present,
+                    then_block: term_some_bb,
+                    else_block: term_none_bb,
+                },
+                span,
+            );
+
+            // Absent measure: omit from numerical fold, but preserve key with `null` if unseen.
+            self.switch_to(term_none_bb);
+            let already_none = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Contains),
+                vec![map_op.clone(), key_val.clone()],
+                boolean,
+                span,
+            );
+            let insert_none_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: already_none, then_block: done_bb, else_block: insert_none_bb },
+                span,
+            );
+            self.switch_to(insert_none_bb);
+            let none_val = self.assign_temp(MirValueKind::Option(MirOptionOp::None), value_mir_ty, span);
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Put),
+                vec![map_op.clone(), key_val.clone(), none_val],
+                vacuum,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+
+            // Present measure: initialize key if unseen or previously `null`, otherwise fold.
+            self.switch_to(term_some_bb);
+            let unwrapped = self.assign_temp(
+                MirValueKind::Option(MirOptionOp::Unwrap { value: term_val, mode: MirOptionUnwrapMode::Assume }),
+                MirType::semantic(term_inner),
+                span,
+            );
+            let val_inner = self.convert_space_operand(unwrapped, term_inner, value_inner_mir_ty, span)?;
+            let val_some =
+                self.assign_temp(MirValueKind::Option(MirOptionOp::Some(val_inner.clone())), value_mir_ty, span);
+            let already = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Contains),
+                vec![map_op.clone(), key_val.clone()],
+                boolean,
+                span,
+            );
+            let existing_bb = self.fresh_block(span);
+            let insert_some_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: already, then_block: existing_bb, else_block: insert_some_bb },
+                span,
+            );
+            self.switch_to(existing_bb);
+            let prev_opt = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Index),
+                vec![map_op.clone(), key_val.clone()],
+                value_mir_ty,
+                span,
+            );
+            let prev_present =
+                self.assign_temp(MirValueKind::Option(MirOptionOp::IsNotNil(prev_opt.clone())), boolean, span);
+            let combine_bb = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: prev_present,
+                    then_block: combine_bb,
+                    else_block: insert_some_bb,
+                },
+                span,
+            );
+            self.switch_to(combine_bb);
+            let prev_inner = self.assign_temp(
+                MirValueKind::Option(MirOptionOp::Unwrap { value: prev_opt, mode: MirOptionUnwrapMode::Assume }),
+                value_inner_mir_ty,
+                span,
+            );
+            match op {
+                Op::Sum | Op::Product => {
+                    let bin_op = if op == Op::Sum { MirBinOp::Add } else { MirBinOp::Mul };
+                    let combined = self.binary_temp(bin_op, prev_inner, val_inner, value_inner_mir_ty, span);
+                    let combined_opt =
+                        self.assign_temp(MirValueKind::Option(MirOptionOp::Some(combined)), value_mir_ty, span);
+                    self.runtime_call_value(
+                        MirIntrinsic::Collection(MirCollectionOp::Put),
+                        vec![map_op.clone(), key_val.clone(), combined_opt],
+                        vacuum,
+                        span,
+                    );
+                    self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+                }
+                Op::Min | Op::Max => {
+                    let cmp = if op == Op::Max { MirBinOp::Gt } else { MirBinOp::Lt };
+                    let is_float = self.is_float_space_type(value_inner);
+                    let take = self.emit_observed_group_extremum_take(prev_inner, val_inner, cmp, is_float, span);
+                    self.terminate_current(
+                        MirTerminatorKind::Branch { condition: take, then_block: insert_some_bb, else_block: done_bb },
+                        span,
+                    );
+                }
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(span, "named-key space reduction operator"));
+                    return None;
+                }
+            }
+            self.switch_to(insert_some_bb);
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Put),
+                vec![map_op, key_val, val_some],
+                vacuum,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+            self.switch_to(done_bb);
+            return Some(());
+        }
+
+        let term_converted = self.convert_space_operand(term_val, term_id, value_mir_ty, span)?;
+        let already = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Contains),
+            vec![map_op.clone(), key_val.clone()],
+            boolean,
+            span,
+        );
+        let existing_bb = self.fresh_block(span);
+        let insert_bb = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: already, then_block: existing_bb, else_block: insert_bb },
+            span,
+        );
+        self.switch_to(existing_bb);
+        let prev = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Index),
+            vec![map_op.clone(), key_val.clone()],
+            value_mir_ty,
+            span,
+        );
+        match op {
+            Op::Sum | Op::Product => {
+                let bin_op = if op == Op::Sum { MirBinOp::Add } else { MirBinOp::Mul };
+                let combined = self.binary_temp(bin_op, prev, term_converted.clone(), value_mir_ty, span);
+                self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Put),
+                    vec![map_op.clone(), key_val.clone(), combined],
+                    vacuum,
+                    span,
+                );
+                self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+            }
+            Op::Min | Op::Max => {
+                let cmp = if op == Op::Max { MirBinOp::Gt } else { MirBinOp::Lt };
+                let is_float = self.is_float_space_type(value_ty);
+                let take = self.emit_observed_group_extremum_take(prev, term_converted.clone(), cmp, is_float, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: take, then_block: insert_bb, else_block: done_bb },
+                    span,
+                );
+            }
+            _ => {
+                self.errors
+                    .push(MirError::not_yet(span, "named-key space reduction operator"));
+                return None;
+            }
+        }
+        self.switch_to(insert_bb);
+        self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Put),
+            vec![map_op, key_val, term_converted],
+            vacuum,
+            span,
+        );
+        self.terminate_current(MirTerminatorKind::Goto(done_bb), span);
+        self.switch_to(done_bb);
+        Some(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_space_named_group_reduction(
+        &mut self,
+        reduction: ReductionExpr<'_>,
+        descriptor: &SpaceLoweringDescriptor,
+        capacity: i64,
+        point_ty: MirType,
+        group: &HirExpression,
+        key_ty: TypeId,
+        value_ty: TypeId,
+        body: &HirBlock,
+        binding: &(DefId, Symbol),
+        term_id: TypeId,
+        term_ty: MirType,
+        result_ty: MirType,
+    ) -> Option<MirOperand> {
+        let ReductionExpr { op, coordinates, filter, conversion, identity, expr, .. } = reduction;
+        if identity.is_some() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "named-key grouped reduction coalesce"));
+            return None;
+        }
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let map_local = self.init_observed_group_map(result_ty, expr.span);
+        if descriptor.is_empty() || descriptor.is_constantly_false {
+            return Some(MirOperand::Place(MirPlace::local(map_local)));
+        }
+        let after = self.fresh_block(expr.span);
+        self.with_bindings_snapshot(|builder| {
+            let index = builder.next_local_id();
+            builder.storage.locals.push(MirLocalDecl {
+                id: index,
+                name: None,
+                ty: integer,
+                mutable: true,
+                span: expr.span,
+            });
+            builder.assign(
+                MirPlace::local(index),
+                MirOperand::Constant(MirConstant::Int(0)),
+                integer,
+                expr.span,
+            );
+            let point = builder.next_local_id();
+            builder.storage.locals.push(MirLocalDecl {
+                id: point,
+                name: Some(binding.1),
+                ty: point_ty,
+                mutable: true,
+                span: expr.span,
+            });
+            let raw = conversion.and_then(|(_, raw)| raw).unwrap_or(binding);
+            builder
+                .bindings
+                .insert(raw.0, LocalBinding { local: point, ty: point_ty });
+            builder.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, expr.span)?;
+            let condition = builder.fresh_block(expr.span);
+            let decode = builder.fresh_block(expr.span);
+            let increment = builder.fresh_block(expr.span);
+            builder.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+            builder.switch_to(condition);
+            let live = builder.binary_temp(
+                MirBinOp::Lt,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Constant(MirConstant::Int(capacity)),
+                boolean,
+                expr.span,
+            );
+            builder.terminate_current(
+                MirTerminatorKind::Branch { condition: live, then_block: decode, else_block: after },
+                expr.span,
+            );
+            builder.switch_to(decode);
+            let mut axes = Vec::with_capacity(descriptor.rank());
+            let mut axis_locals = Vec::with_capacity(descriptor.rank());
+            for (axis_index, axis) in descriptor.spec.axes.iter().enumerate() {
+                let stride = i64::try_from(descriptor.dense_strides()[axis_index]).ok()?;
+                let extent = i64::try_from(descriptor.extents()[axis_index]).ok()?;
+                let mut ordinal = MirOperand::Place(MirPlace::local(index));
+                if stride != 1 {
+                    ordinal = builder.binary_temp(
+                        MirBinOp::Div,
+                        ordinal,
+                        MirOperand::Constant(MirConstant::Int(stride)),
+                        integer,
+                        expr.span,
+                    );
+                }
+                if axis_index != 0 {
+                    ordinal = builder.binary_temp(
+                        MirBinOp::Mod,
+                        ordinal,
+                        MirOperand::Constant(MirConstant::Int(extent)),
+                        integer,
+                        expr.span,
+                    );
+                }
+                let position = builder.next_local_id();
+                builder.storage.locals.push(MirLocalDecl {
+                    id: position,
+                    name: coordinates.get(axis_index).map(|(_, name)| *name),
+                    ty: integer,
+                    mutable: false,
+                    span: expr.span,
+                });
+                builder.assign(MirPlace::local(position), ordinal, integer, expr.span);
+                if let Some((id, _)) = coordinates.get(axis_index) {
+                    builder
+                        .bindings
+                        .insert(*id, LocalBinding { local: position, ty: integer });
+                }
+                let value = builder.lower_space_axis_nested_at(
+                    axis,
+                    MirOperand::Place(MirPlace::local(position)),
+                    extent,
+                    expr.span,
+                )?;
+                let local = builder.next_local_id();
+                let ty = MirType::semantic(axis.ty);
+                builder.storage.locals.push(MirLocalDecl {
+                    id: local,
+                    name: None,
+                    ty,
+                    mutable: false,
+                    span: expr.span,
+                });
+                builder.assign(MirPlace::local(local), value, ty, expr.span);
+                axes.push(MirPlace::local(local));
+                axis_locals.push(local);
+            }
+            builder.bind_space_reduction_named_axes(expr.id, descriptor, &axis_locals, expr.span)?;
+            if descriptor.requires_membership_guard() {
+                let member = builder.lower_space_predicate_bool(
+                    &descriptor.spec.predicate,
+                    &descriptor.spec,
+                    &axes,
+                    expr.span,
+                )?;
+                let admitted = builder.fresh_block(expr.span);
+                builder.terminate_current(
+                    MirTerminatorKind::Branch { condition: member, then_block: admitted, else_block: increment },
+                    expr.span,
+                );
+                builder.switch_to(admitted);
+            }
+            let fields = axes
+                .into_iter()
+                .map(|place| MirAggregateItem::Operand(MirOperand::Place(place)))
+                .collect();
+            let point_value = builder.construct_temp(
+                MirAggregateKind::Point,
+                MirAggregateFields::Ordered(fields),
+                point_ty,
+                expr.span,
+            );
+            builder.assign(MirPlace::local(point), point_value, point_ty, expr.span);
+            if let Some((prelude, _)) = conversion {
+                for stmt in prelude {
+                    builder.visit_stmt(stmt);
+                }
+                if !builder.current_is_open() {
+                    builder
+                        .errors
+                        .push(MirError::not_yet(expr.span, REDUCTION_BLOCK_CLOSED_UNSUPPORTED));
+                    return None;
+                }
+            }
+            if let Some(filter) = filter {
+                let value = builder.lower_expr_value(filter)?;
+                let admitted = builder.fresh_block(filter.span);
+                builder.terminate_current(
+                    MirTerminatorKind::Branch { condition: value, then_block: admitted, else_block: increment },
+                    filter.span,
+                );
+                builder.switch_to(admitted);
+            }
+            let term_local = builder.next_local_id();
+            builder.storage.locals.push(MirLocalDecl {
+                id: term_local,
+                name: None,
+                ty: term_ty,
+                mutable: true,
+                span: expr.span,
+            });
+            let yielded = builder.fresh_block(expr.span);
+            builder.with_breakable(Some(yielded), after, None, None, |builder| {
+                builder.with_return_target(
+                    super::super::super::ReturnTarget::ThreadCapture(FilumCapture {
+                        term_result: term_local,
+                        ty: term_ty,
+                    }),
+                    |builder| builder.visit_block(body),
+                );
+            });
+            builder.terminate_open_current(MirTerminatorKind::Goto(yielded), expr.span);
+            builder.switch_to(yielded);
+            let key_val = builder.lower_observed_group_key_operand(group, key_ty, expr.span)?;
+            builder.emit_observed_group_map_update(
+                map_local,
+                key_val,
+                MirOperand::Place(MirPlace::local(term_local)),
+                term_id,
+                value_ty,
+                op,
+                expr.span,
+            )?;
+            builder.terminate_open_current(MirTerminatorKind::Goto(increment), expr.span);
+            builder.switch_to(increment);
+            let next = builder.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Constant(MirConstant::Int(1)),
+                integer,
+                expr.span,
+            );
+            builder.assign(MirPlace::local(index), next, integer, expr.span);
+            builder.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+            Some(())
+        })?;
+        self.switch_to(after);
+        Some(MirOperand::Place(MirPlace::local(map_local)))
+    }
+
+    pub(super) fn lower_field_reduction(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
+        let ReductionExpr { op, source, coordinates, binding, filter, body, identity, expr, .. } = reduction;
+        if !reduction.lockstep.is_empty() || reduction.filum.is_some() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "field reduction form"));
+            return None;
+        }
+        if identity.is_some() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "named-key grouped reduction coalesce"));
+            return None;
+        }
+        let source_ty = self.types.peel_access_marker(source.ty?).1;
+        let Type::Field { domain, element, layout } = self.normalized_type(source_ty).clone() else {
+            return None;
+        };
+        let Some(group) = reduction.group else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "ungrouped field reduction"));
+            return None;
+        };
+        let Some(Type::Map(key_ty, value_ty)) = expr.ty.map(|ty| self.normalized_type(ty).clone()) else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "field reduction requires observed-key map result"));
+            return None;
+        };
+        self.validate_observed_group_map(group, key_ty, op, expr.span)?;
+        let Ok(Some(spec)) = self.types.resolve_space_ref_domain_readonly(&domain) else {
+            self.errors.push(MirError::not_yet(
+                source.span,
+                "field reduction requires a concrete space domain",
+            ));
+            return None;
+        };
+        let Ok(descriptor) = SpaceLoweringDescriptor::from_spec(&spec, self.types) else {
+            self.errors.push(MirError::not_yet(
+                source.span,
+                "field reduction requires a concrete dense layout",
+            ));
+            return None;
+        };
+        let Ok(capacity) = i64::try_from(descriptor.capacity()) else {
+            self.errors.push(MirError::not_yet(
+                source.span,
+                "field reduction capacity exceeds host index range",
+            ));
+            return None;
+        };
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let result_ty = MirType::semantic(expr.ty?);
+        let elem_ty = MirType::semantic(element);
+        let Some(list_ty_id) = radix_semantic_core::lista_tensor_conversio::lista_numerus_type(self.types) else {
+            self.errors
+                .push(MirError::missing_type(expr.span, "field reduction coordinate list wrapper"));
+            return None;
+        };
+        let list_ty = MirType::semantic(list_ty_id);
+        if matches!(layout, radix_types::FieldLayout::Compact) {
+            self.require_supported_compact_field(&domain, element, expr.span)?;
+        } else {
+            self.require_supported_masked_field(&domain, element, expr.span)?;
+        }
+        let map_local = self.init_observed_group_map(result_ty, expr.span);
+        if descriptor.is_empty() || descriptor.is_constantly_false {
+            return Some(MirOperand::Place(MirPlace::local(map_local)));
+        }
+        let receiver_val = self.lower_expr_value(source)?;
+        let receiver_ty = MirType::semantic(source_ty);
+        let receiver_local = self.next_local_id();
+        self.storage.locals.push(MirLocalDecl {
+            id: receiver_local,
+            name: None,
+            ty: receiver_ty,
+            mutable: false,
+            span: source.span,
+        });
+        self.assign(MirPlace::local(receiver_local), receiver_val, receiver_ty, source.span);
+        let term_id = if let Some(body) = body {
+            struct TermType(Option<TypeId>);
+            impl HirVisitor for TermType {
+                fn visit_stmt(&mut self, stmt: &HirStatement) {
+                    if let HirStatementKind::Return(Some(value)) = &stmt.kind {
+                        self.0 = value.ty;
+                    }
+                    radix_hir::visit::walk_stmt(self, stmt);
+                }
+            }
+            let mut term = TermType(None);
+            term.visit_block(body);
+            term.0?
+        } else {
+            element
+        };
+        let term_ty = MirType::semantic(term_id);
+        let after = self.fresh_block(expr.span);
+        self.with_bindings_snapshot(|builder| {
+            let index = builder.next_local_id();
+            builder.storage.locals.push(MirLocalDecl {
+                id: index,
+                name: None,
+                ty: integer,
+                mutable: true,
+                span: expr.span,
+            });
+            builder.assign(
+                MirPlace::local(index),
+                MirOperand::Constant(MirConstant::Int(0)),
+                integer,
+                expr.span,
+            );
+            let compact_ordinal = matches!(layout, radix_types::FieldLayout::Compact).then(|| {
+                let local = builder.next_local_id();
+                builder.storage.locals.push(MirLocalDecl {
+                    id: local,
+                    name: None,
+                    ty: integer,
+                    mutable: true,
+                    span: expr.span,
+                });
+                builder.assign(
+                    MirPlace::local(local),
+                    MirOperand::Constant(MirConstant::Int(0)),
+                    integer,
+                    expr.span,
+                );
+                local
+            });
+            builder.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, expr.span)?;
+            let condition = builder.fresh_block(expr.span);
+            let decode = builder.fresh_block(expr.span);
+            let increment = builder.fresh_block(expr.span);
+            builder.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+            builder.switch_to(condition);
+            let live = builder.binary_temp(
+                MirBinOp::Lt,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Constant(MirConstant::Int(capacity)),
+                boolean,
+                expr.span,
+            );
+            builder.terminate_current(
+                MirTerminatorKind::Branch { condition: live, then_block: decode, else_block: after },
+                expr.span,
+            );
+            builder.switch_to(decode);
+            let mut axes = Vec::with_capacity(descriptor.rank());
+            let mut axis_locals = Vec::with_capacity(descriptor.rank());
+            let mut positions = Vec::with_capacity(descriptor.rank());
+            for (axis_index, axis) in descriptor.spec.axes.iter().enumerate() {
+                let stride = i64::try_from(descriptor.dense_strides()[axis_index]).ok()?;
+                let extent = i64::try_from(descriptor.extents()[axis_index]).ok()?;
+                let mut ordinal = MirOperand::Place(MirPlace::local(index));
+                if stride != 1 {
+                    ordinal = builder.binary_temp(
+                        MirBinOp::Div,
+                        ordinal,
+                        MirOperand::Constant(MirConstant::Int(stride)),
+                        integer,
+                        expr.span,
+                    );
+                }
+                if axis_index != 0 {
+                    ordinal = builder.binary_temp(
+                        MirBinOp::Mod,
+                        ordinal,
+                        MirOperand::Constant(MirConstant::Int(extent)),
+                        integer,
+                        expr.span,
+                    );
+                }
+                let position = builder.next_local_id();
+                builder.storage.locals.push(MirLocalDecl {
+                    id: position,
+                    name: coordinates.get(axis_index).map(|(_, name)| *name),
+                    ty: integer,
+                    mutable: false,
+                    span: expr.span,
+                });
+                builder.assign(MirPlace::local(position), ordinal, integer, expr.span);
+                if let Some((id, _)) = coordinates.get(axis_index) {
+                    builder
+                        .bindings
+                        .insert(*id, LocalBinding { local: position, ty: integer });
+                }
+                positions.push(position);
+                let value = builder.lower_space_axis_nested_at(
+                    axis,
+                    MirOperand::Place(MirPlace::local(position)),
+                    extent,
+                    expr.span,
+                )?;
+                let local = builder.next_local_id();
+                let ty = MirType::semantic(axis.ty);
+                builder.storage.locals.push(MirLocalDecl {
+                    id: local,
+                    name: None,
+                    ty,
+                    mutable: false,
+                    span: expr.span,
+                });
+                builder.assign(MirPlace::local(local), value, ty, expr.span);
+                axes.push(MirPlace::local(local));
+                axis_locals.push(local);
+            }
+            builder.bind_space_reduction_named_axes(expr.id, &descriptor, &axis_locals, expr.span)?;
+            if descriptor.requires_membership_guard() {
+                let member = builder.lower_space_predicate_bool(
+                    &descriptor.spec.predicate,
+                    &descriptor.spec,
+                    &axes,
+                    expr.span,
+                )?;
+                let admitted = builder.fresh_block(expr.span);
+                builder.terminate_current(
+                    MirTerminatorKind::Branch { condition: member, then_block: admitted, else_block: increment },
+                    expr.span,
+                );
+                builder.switch_to(admitted);
+            }
+            let coord = if let Some(ord_local) = compact_ordinal {
+                let ord_op = MirOperand::Place(MirPlace::local(ord_local));
+                let coord_arr = builder.construct_temp(
+                    MirAggregateKind::Array,
+                    MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(ord_op.clone())]),
+                    list_ty,
+                    expr.span,
+                );
+                // Advance compact ordinal immediately after membership admission so a
+                // filtered-out member never shifts subsequent members' storage indices.
+                let next_ord = builder.binary_temp(
+                    MirBinOp::Add,
+                    ord_op,
+                    MirOperand::Constant(MirConstant::Int(1)),
+                    integer,
+                    expr.span,
+                );
+                builder.assign(MirPlace::local(ord_local), next_ord, integer, expr.span);
+                coord_arr
+            } else {
+                let items = positions
+                    .into_iter()
+                    .map(|p| MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(p))))
+                    .collect();
+                builder.construct_temp(MirAggregateKind::Array, MirAggregateFields::Ordered(items), list_ty, expr.span)
+            };
+            let elem_val = builder.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![MirOperand::Place(MirPlace::local(receiver_local)), coord],
+                elem_ty,
+                expr.span,
+            );
+            if let Some(binding) = binding {
+                let elem_local = builder.next_local_id();
+                builder.storage.locals.push(MirLocalDecl {
+                    id: elem_local,
+                    name: Some(binding.1),
+                    ty: elem_ty,
+                    mutable: false,
+                    span: expr.span,
+                });
+                builder.assign(MirPlace::local(elem_local), elem_val.clone(), elem_ty, expr.span);
+                builder
+                    .bindings
+                    .insert(binding.0, LocalBinding { local: elem_local, ty: elem_ty });
+            }
+            if let Some(filter) = filter {
+                let value = builder.lower_expr_value(filter)?;
+                let admitted = builder.fresh_block(filter.span);
+                builder.terminate_current(
+                    MirTerminatorKind::Branch { condition: value, then_block: admitted, else_block: increment },
+                    filter.span,
+                );
+                builder.switch_to(admitted);
+            }
+            let term_val = if let Some(body) = body {
+                let term_local = builder.next_local_id();
+                builder.storage.locals.push(MirLocalDecl {
+                    id: term_local,
+                    name: None,
+                    ty: term_ty,
+                    mutable: true,
+                    span: expr.span,
+                });
+                let yielded = builder.fresh_block(expr.span);
+                builder.with_breakable(Some(yielded), after, None, None, |builder| {
+                    builder.with_return_target(
+                        super::super::super::ReturnTarget::ThreadCapture(FilumCapture {
+                            term_result: term_local,
+                            ty: term_ty,
+                        }),
+                        |builder| builder.visit_block(body),
+                    );
+                });
+                builder.terminate_open_current(MirTerminatorKind::Goto(yielded), expr.span);
+                builder.switch_to(yielded);
+                MirOperand::Place(MirPlace::local(term_local))
+            } else {
+                elem_val
+            };
+            let key_val = builder.lower_observed_group_key_operand(group, key_ty, expr.span)?;
+            builder.emit_observed_group_map_update(map_local, key_val, term_val, term_id, value_ty, op, expr.span)?;
+            builder.terminate_open_current(MirTerminatorKind::Goto(increment), expr.span);
+            builder.switch_to(increment);
+            let next = builder.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Constant(MirConstant::Int(1)),
+                integer,
+                expr.span,
+            );
+            builder.assign(MirPlace::local(index), next, integer, expr.span);
+            builder.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+            Some(())
+        })?;
+        self.switch_to(after);
+        Some(MirOperand::Place(MirPlace::local(map_local)))
     }
 }

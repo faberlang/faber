@@ -3613,6 +3613,16 @@ pub(super) fn lower_unit_with_prepared_bundle<'a>(
                 .map(|(def, method)| (*def, method.clone()))
                 .collect(),
         ),
+        reduction_labeled_coordinates: std::sync::Arc::new(
+            unit.analysis.presentation.loops.labeled_coordinates.clone(),
+        ),
+        reduction_group_key_candidates: std::sync::Arc::new(
+            unit.analysis
+                .presentation
+                .loops
+                .group_key_candidates
+                .clone(),
+        ),
         ..Default::default()
     };
     if unit.analysis.cli_program.is_some() && !neutral_cli {

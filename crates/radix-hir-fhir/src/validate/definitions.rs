@@ -22,6 +22,14 @@ pub(super) fn collect_local_hir_defs(artifact: &HirArtifact) -> FxHashSet<radix_
             }
         }
     }
+    for coord in &artifact.presentation.loops.labeled_coordinates {
+        if coord.stmt_id.is_none() {
+            registry.insert(coord.label_local);
+        }
+    }
+    for candidate in &artifact.presentation.loops.group_key_candidates {
+        registry.insert(candidate.def_id);
+    }
     registry
 }
 
@@ -106,6 +114,136 @@ pub(super) fn register_assoc_size_paths(
         }
     }
     registry.extend(paths);
+    Ok(())
+}
+
+/// Register synthetic reduction-scoped `DefId`s from labeled `at [axis: pos]`
+/// coordinates (`stmt_id == None`) and fresh `per [name]` grouping key candidates
+/// only after validating each record against its owning `Reduction` node.
+pub(super) fn register_query_presentation_defs(
+    artifact: &HirArtifact,
+    registry: &mut FxHashSet<radix_types::DefId>,
+) -> Result<(), HirArtifactError> {
+    let loops = &artifact.presentation.loops;
+    if loops
+        .labeled_coordinates
+        .iter()
+        .all(|c| c.stmt_id.is_some())
+        && loops.group_key_candidates.is_empty()
+    {
+        return Ok(());
+    }
+
+    use radix_hir::visit::HirVisitor;
+
+    struct ReductionEntry {
+        coordinates: Vec<radix_types::DefId>,
+        group_path_slots: Option<Vec<Option<radix_types::DefId>>>,
+    }
+
+    #[derive(Default)]
+    struct ReductionIndex {
+        by_id: std::collections::HashMap<radix_hir::HirId, Vec<ReductionEntry>>,
+    }
+
+    impl HirVisitor for ReductionIndex {
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            if let radix_hir::HirExpressionKind::Reduction {
+                coordinates, group, ..
+            } = &expr.kind
+            {
+                let group_path_slots = group.as_deref().map(|group_expr| {
+                    radix_hir::reduction_group_keys(group_expr)
+                        .into_iter()
+                        .map(|key| match key.kind {
+                            radix_hir::HirExpressionKind::Path(def_id) => Some(def_id),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                self.by_id.entry(expr.id).or_default().push(ReductionEntry {
+                    coordinates: coordinates.iter().map(|(def_id, _)| *def_id).collect(),
+                    group_path_slots,
+                });
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+
+    let mut index = ReductionIndex::default();
+    index.visit_program(&artifact.hir);
+    for hook in &artifact.presentation.test_hooks {
+        index.visit_block(&hook.body);
+    }
+
+    let mut labeled_locals = FxHashSet::default();
+    for coord in &loops.labeled_coordinates {
+        if coord.stmt_id.is_some() {
+            continue;
+        }
+        let Some([reduction]) = index.by_id.get(&coord.expr).map(Vec::as_slice) else {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "labeled coordinates",
+                detail: "labeled reduction coordinate owner is missing or ambiguous".to_owned(),
+            });
+        };
+        let valid_pos = reduction
+            .coordinates
+            .get(coord.slot as usize)
+            .is_some_and(|pos_def| *pos_def == coord.position_local);
+        let valid_label_sym = (coord.label.0 as usize) < artifact.interner.len();
+        if !valid_pos
+            || !valid_label_sym
+            || coord.label_local.is_builtin()
+            || coord.label_local == radix_types::DefId::INVALID
+            || registry.contains(&coord.label_local)
+            || !labeled_locals.insert(coord.label_local)
+        {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "labeled coordinates",
+                detail: "invalid labeled reduction coordinate binding, slot, or label".to_owned(),
+            });
+        }
+    }
+    registry.extend(labeled_locals);
+
+    let mut candidate_owners: std::collections::HashMap<radix_types::DefId, radix_hir::HirId> =
+        std::collections::HashMap::new();
+    for candidate in &loops.group_key_candidates {
+        let Some([reduction]) = index.by_id.get(&candidate.expr).map(Vec::as_slice) else {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "group key candidates",
+                detail: "group key candidate owner is missing or ambiguous".to_owned(),
+            });
+        };
+        let Some(group_path_slots) = reduction.group_path_slots.as_deref() else {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "group key candidates",
+                detail: "group key candidate owner has no grouping clause".to_owned(),
+            });
+        };
+        let valid_slot = group_path_slots
+            .get(candidate.slot as usize)
+            .is_some_and(|slot_def| *slot_def == Some(candidate.def_id));
+        let valid_sym = (candidate.name.0 as usize) < artifact.interner.len();
+        let owner_ok = match candidate_owners.get(&candidate.def_id) {
+            Some(existing_owner) => *existing_owner == candidate.expr,
+            None => !registry.contains(&candidate.def_id),
+        };
+        if !valid_slot
+            || !valid_sym
+            || !owner_ok
+            || candidate.def_id.is_builtin()
+            || candidate.def_id == radix_types::DefId::INVALID
+        {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "group key candidates",
+                detail: "invalid group key candidate binding, slot, or symbol".to_owned(),
+            });
+        }
+        candidate_owners.insert(candidate.def_id, candidate.expr);
+    }
+    registry.extend(candidate_owners.into_keys());
     Ok(())
 }
 

@@ -1,0 +1,843 @@
++++ toml
+locale = "en"
+
++++ faber
+# Deterministic pairwise (t=2) covering generator and independent verifier.
+# Supports finite axes, bounded-universe selection, and coverage verification.
+# Does not claim exhaustiveness beyond pairs (t=2).
+
+@ public
+class Axis {
+    let string name
+    let list<string> values
+}
+
+@ public
+class PairLabel {
+    let string axis_a
+    let string value_a
+    let string axis_b
+    let string value_b
+}
+
+@ public
+class CoverageReport {
+    let unsigned required_pairs
+    let unsigned covered_pairs
+    let list<PairLabel> uncovered
+    let bool complete
+}
+
+@ public
+union CoveringError {
+    @ shared
+    string message
+
+    EmptyAxes,
+    EmptyAxisName {
+        unsigned axis
+    },
+    DuplicateAxisName {
+        string name
+    },
+    EmptyDomain {
+        string axis
+    },
+    DuplicateAxisValue {
+        string axis
+        string value
+    },
+    RowWidthMismatch {
+        unsigned row
+        unsigned expected
+        unsigned actual
+    },
+    IllegalCoordinate {
+        unsigned row
+        unsigned axis
+        string value
+    }
+}
+
+class PairSeed {
+    let signed axis_a
+    let signed value_a
+    let signed axis_b
+    let signed value_b
+}
+
+class PairSpace {
+    let list<signed> offsets
+    let signed total_pairs
+}
+
+fn validate_axis_values(Axis axis) → void ⇥ CoveringError {
+    reject axis.values.length() ≡ 0 throw variant EmptyDomain { message ← "axis «§» has an empty value domain"(axis.name), axis ← axis.name }
+    mut set<string> seen_values ← empty
+
+    for from axis.values let val {
+        reject val ∈ seen_values throw variant DuplicateAxisValue { message ← "axis «§» has duplicate value «§»"(axis.name, val), axis ← axis.name, value ← val }
+        seen_values.add(val)
+    }
+}
+
+@ public
+fn validate_axes(list<Axis> axes) → void ⇥ CoveringError {
+    reject axes.length() ≡ 0 throw variant EmptyAxes { message ← "axes must not be empty" }
+    mut set<string> seen_names ← empty
+
+    for from axes at [axis_idx] let axis {
+        let unsigned idx ↤ axis_idx
+        reject axis.name ≡ "" throw variant EmptyAxisName { message ← "axis § has an empty name"(idx), axis ← idx }
+        reject axis.name ∈ seen_names throw variant DuplicateAxisName { message ← "duplicate axis name «§»"(axis.name), name ← axis.name }
+        seen_names.add(axis.name)
+        validate_axis_values(axis)
+    }
+}
+
+fn validate_single_row(list<Axis> axes, list<string> row, unsigned row_idx) → void ⇥ CoveringError {
+    let unsigned expected ↤ axes.length()
+    let unsigned actual ↤ row.length()
+    reject actual ≢ expected throw variant RowWidthMismatch { message ← "row § width mismatch: expected §, got §"(row_idx, expected, actual), row ← row_idx, expected ← expected, actual ← actual }
+
+    for from axes at [axis_idx] let axis {
+        let unsigned col ↤ axis_idx
+        let string val ← row[axis_idx]
+        reject val ∉ axis.values throw variant IllegalCoordinate { message ← "row § axis § has illegal value «§»"(row_idx, col, val), row ← row_idx, axis ← col, value ← val }
+    }
+}
+
+@ public
+fn validate_rows(list<Axis> axes, list<list<string>> rows) → void ⇥ CoveringError {
+    validate_axes(axes)
+
+    for from rows at [row_idx] let row {
+        let unsigned idx ↤ row_idx
+        validate_single_row(axes, row, idx)
+    }
+}
+
+fn build_pair_space(list<Axis> axes) → PairSpace {
+    let signed n ← axes.length()
+    let signed grid_len ← n * n
+    mut list<signed> offsets ← []
+    mut signed total ← 0
+
+    for exclusive grid_len {
+        offsets.append(0)
+    }
+
+    for exclusive n let a {
+        let signed row_base ← a * n
+        let signed next_a ← a + 1
+
+        for range next_a ‥ n let b {
+            let signed offset_idx ← row_base + b
+            offsets[offset_idx] ← total
+            let signed na ← axes[a].values.length()
+            let signed nb ← axes[b].values.length()
+            let signed pair_count ← na * nb
+            total ← total + pair_count
+        }
+    }
+
+    return PairSpace { offsets ← offsets, total_pairs ← total }
+}
+
+fn pair_slot(list<Axis> axes, PairSpace space, signed a, signed va, signed b, signed vb) → signed {
+    let signed n ← axes.length()
+    let signed nb ← axes[b].values.length()
+    let signed row_base ← a * n
+    let signed offset_idx ← row_base + b
+    let signed base ← space.offsets[offset_idx]
+    let signed va_offset ← va * nb
+    let signed slot_base ← base + va_offset
+    return slot_base + vb
+}
+
+fn find_seed_in_axes(list<Axis> axes, PairSpace space, list<bool> covered, signed a, signed b) → PairSeed ∪ none {
+    let signed na ← axes[a].values.length()
+    let signed nb ← axes[b].values.length()
+
+    for exclusive na let va {
+        for exclusive nb let vb {
+            let signed slot ← pair_slot(axes, space, a, va, b, vb)
+
+            if ¬ covered[slot] then return PairSeed { axis_a ← a, value_a ← va, axis_b ← b, value_b ← vb }
+        }
+    }
+
+    return null
+}
+
+fn first_uncovered_seed(list<Axis> axes, PairSpace space, list<bool> covered) → PairSeed ∪ none {
+    let signed n ← axes.length()
+
+    for exclusive n let a {
+        for range a + 1 ‥ n let b {
+            let PairSeed ∪ none found ← find_seed_in_axes(axes, space, covered, a, b)
+
+            if found ⊭ none then return found
+        }
+    }
+
+    return null
+}
+
+fn is_pair_uncovered(list<Axis> axes, PairSpace space, list<bool> covered, signed c, signed vc, signed d, signed vd) → bool {
+    if d ≺ c {
+        let signed slot ← pair_slot(axes, space, d, vd, c, vc)
+        return ¬ covered[slot]
+    }
+
+    let signed slot ← pair_slot(axes, space, c, vc, d, vd)
+    return ¬ covered[slot]
+}
+
+fn candidate_gain(list<Axis> axes, PairSpace space, list<bool> covered, list<bool> assigned, list<signed> row_idx, signed cand_axis, signed cand_val) → unsigned {
+    let signed n ← axes.length()
+    mut unsigned gain ← 0
+
+    for exclusive n let other {
+        if assigned[other] {
+            if is_pair_uncovered(axes, space, covered, cand_axis, cand_val, other, row_idx[other]) {
+                gain ↑
+            }
+        }
+    }
+
+    return gain
+}
+
+fn best_axis_value(list<Axis> axes, PairSpace space, list<bool> covered, list<bool> assigned, list<signed> row_idx, signed cand_axis) → signed {
+    let signed nv ← axes[cand_axis].values.length()
+    mut signed best_val ← 0
+    mut unsigned best_gain ← candidate_gain(axes, space, covered, assigned, row_idx, cand_axis, 0)
+
+    for range 1 ‥ nv let vc {
+        let unsigned gain ← candidate_gain(axes, space, covered, assigned, row_idx, cand_axis, vc)
+
+        if gain ≻ best_gain {
+            best_gain ← gain
+            best_val ← vc
+        }
+    }
+
+    return best_val
+}
+
+fn mark_row_pairs(list<Axis> axes, PairSpace space, mut list<bool> covered, list<signed> row_idx) → void {
+    let signed n ← axes.length()
+
+    for exclusive n let a {
+        for range a + 1 ‥ n let b {
+            let signed slot ← pair_slot(axes, space, a, row_idx[a], b, row_idx[b])
+            covered[slot] ← true
+        }
+    }
+}
+
+fn materialize_row(list<Axis> axes, list<signed> row_idx) → list<string> {
+    mut list<string> out ← []
+
+    for from axes at [axis_idx] let axis {
+        out.append(axis.values[row_idx[axis_idx]])
+    }
+
+    return out
+}
+
+fn build_greedy_row(list<Axis> axes, PairSpace space, mut list<bool> covered, PairSeed seed) → list<string> {
+    let signed n ← axes.length()
+    mut list<bool> assigned ← []
+    mut list<signed> row_idx ← []
+
+    for exclusive n {
+        assigned.append(false)
+        row_idx.append(0)
+    }
+
+    assigned[seed.axis_a] ← true
+    row_idx[seed.axis_a] ← seed.value_a
+    assigned[seed.axis_b] ← true
+    row_idx[seed.axis_b] ← seed.value_b
+
+    for exclusive n let c {
+        if ¬ assigned[c] {
+            row_idx[c] ← best_axis_value(axes, space, covered, assigned, row_idx, c)
+            assigned[c] ← true
+        }
+    }
+
+    mark_row_pairs(axes, space, mut covered, row_idx)
+    return materialize_row(axes, row_idx)
+}
+
+@ public
+fn generate_pairwise(list<Axis> axes) → list<list<string>> ⇥ CoveringError {
+    validate_axes(axes)
+
+    if axes.length() ≡ 1 {
+        mut list<list<string>> single_rows ← []
+
+        for from axes[0].values let val {
+            single_rows.append([val])
+        }
+
+        return single_rows
+    }
+
+    let PairSpace space ← build_pair_space(axes)
+    mut list<bool> covered ← []
+
+    for exclusive space.total_pairs {
+        covered.append(false)
+    }
+
+    mut list<list<string>> rows ← []
+
+    for ∞ {
+        let PairSeed ∪ none seed ← first_uncovered_seed(axes, space, covered)
+
+        if seed ⊨ none then break
+
+        rows.append(build_greedy_row(axes, space, mut covered, seed))
+    }
+
+    return rows
+}
+
+fn rows_cover_pair(list<list<string>> rows, signed a, string va, signed b, string vb) → bool {
+    for from rows let row {
+        if row[a] ≡ va and row[b] ≡ vb {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn verify_axis_pair(Axis axis_a, signed idx_a, Axis axis_b, signed idx_b, list<list<string>> rows, mut list<PairLabel> uncovered) → unsigned {
+    mut unsigned covered_count ← 0
+
+    for from axis_a.values let va {
+        for from axis_b.values let vb {
+            if rows_cover_pair(rows, idx_a, va, idx_b, vb) {
+                covered_count ↑
+            }
+            else {
+                uncovered.append(PairLabel { axis_a ← axis_a.name, value_a ← va, axis_b ← axis_b.name, value_b ← vb })
+            }
+        }
+    }
+
+    return covered_count
+}
+
+@ public
+fn verify_pairs(list<Axis> axes, list<list<string>> rows) → CoverageReport ⇥ CoveringError {
+    validate_rows(axes, rows)
+    let signed n ← axes.length()
+    mut unsigned required ← 0
+    mut unsigned covered ← 0
+    mut list<PairLabel> uncovered ← []
+
+    for exclusive n let a {
+        for range a + 1 ‥ n let b {
+            let unsigned na ↤ axes[a].values.length()
+            let unsigned nb ↤ axes[b].values.length()
+            let unsigned pair_count ← na * nb
+            required ← required + pair_count
+            let unsigned axis_covered ← verify_axis_pair(axes[a], a, axes[b], b, rows, mut uncovered)
+            covered ← covered + axis_covered
+        }
+    }
+
+    return CoverageReport { required_pairs ← required, covered_pairs ← covered, uncovered ← uncovered, complete ← uncovered.length() ≡ 0 }
+}
+
+fn find_value_index(list<string> values, string target) → signed {
+    for from values at [idx] let val {
+        if val ≡ target then return idx
+    }
+
+    panic "unexpected unvalidated coordinate"
+}
+
+fn encode_universe_rows(list<Axis> axes, list<list<string>> universe) → list<list<signed>> {
+    mut list<list<signed>> encoded ← []
+
+    for from universe let row {
+        mut list<signed> indices ← []
+
+        for from axes at [axis_idx] let axis {
+            indices.append(find_value_index(axis.values, row[axis_idx]))
+        }
+
+        encoded.append(indices)
+    }
+
+    return encoded
+}
+
+fn select_single_axis_universe(Axis axis, list<list<string>> universe) → list<list<string>> {
+    mut list<list<string>> selected ← []
+
+    for from axis.values let val {
+        for from universe let row {
+            if row[0] ≡ val {
+                selected.append(copy row)
+                break
+            }
+        }
+    }
+
+    return selected
+}
+
+fn count_row_uncovered(list<Axis> axes, PairSpace space, list<bool> needed, list<signed> row_idx) → unsigned {
+    let signed n ← axes.length()
+    mut unsigned gain ← 0
+
+    for exclusive n let a {
+        for range a + 1 ‥ n let b {
+            let signed slot ← pair_slot(axes, space, a, row_idx[a], b, row_idx[b])
+
+            if needed[slot] {
+                gain ↑
+            }
+        }
+    }
+
+    return gain
+}
+
+fn pick_best_universe_row(list<Axis> axes, PairSpace space, list<bool> needed, list<list<signed>> encoded) → signed ∪ none {
+    mut signed ∪ none best_row ← null
+    mut unsigned best_gain ← 0
+
+    for from encoded at [row_idx] let row {
+        let unsigned gain ← count_row_uncovered(axes, space, needed, row)
+
+        if gain ≻ best_gain {
+            best_gain ← gain
+            best_row ← row_idx
+        }
+    }
+
+    return best_row
+}
+
+fn clear_row_pairs(list<Axis> axes, PairSpace space, mut list<bool> needed, list<signed> row_idx) → void {
+    let signed n ← axes.length()
+
+    for exclusive n let a {
+        for range a + 1 ‥ n let b {
+            let signed slot ← pair_slot(axes, space, a, row_idx[a], b, row_idx[b])
+            needed[slot] ← false
+        }
+    }
+}
+
+@ public
+fn select_pairwise_from_universe(list<Axis> axes, list<list<string>> universe) → list<list<string>> ⇥ CoveringError {
+    validate_rows(axes, universe)
+
+    if universe.length() ≡ 0 then return []
+
+    if axes.length() ≡ 1 then return select_single_axis_universe(axes[0], universe)
+
+    let PairSpace space ← build_pair_space(axes)
+    let list<list<signed>> encoded ← encode_universe_rows(axes, universe)
+    mut list<bool> needed ← []
+
+    for exclusive space.total_pairs {
+        needed.append(false)
+    }
+
+    for from encoded let row {
+        mark_row_pairs(axes, space, mut needed, row)
+    }
+
+    mut list<list<string>> selected ← []
+
+    for ∞ {
+        let signed ∪ none best_idx ← pick_best_universe_row(axes, space, needed, encoded)
+
+        if best_idx ⊨ none then break
+
+        clear_row_pairs(axes, space, mut needed, encoded[best_idx])
+        selected.append(copy universe[best_idx])
+    }
+
+    return selected
+}
+
+fn verify_universe_axis_pair(Axis axis_a, signed idx_a, Axis axis_b, signed idx_b, list<list<string>> universe, list<list<string>> rows, mut list<PairLabel> uncovered) → tuple<required: unsigned, covered: unsigned> {
+    mut unsigned required_count ← 0
+    mut unsigned covered_count ← 0
+
+    for from axis_a.values let va {
+        for from axis_b.values let vb {
+            if rows_cover_pair(universe, idx_a, va, idx_b, vb) {
+                required_count ↑
+
+                if rows_cover_pair(rows, idx_a, va, idx_b, vb) {
+                    covered_count ↑
+                }
+                else {
+                    uncovered.append(PairLabel { axis_a ← axis_a.name, value_a ← va, axis_b ← axis_b.name, value_b ← vb })
+                }
+            }
+        }
+    }
+
+    return tuple<required: unsigned, covered: unsigned> [required_count, covered_count]
+}
+
+@ public
+fn verify_pairs_against_universe(list<Axis> axes, list<list<string>> universe, list<list<string>> rows) → CoverageReport ⇥ CoveringError {
+    validate_rows(axes, universe)
+    validate_rows(axes, rows)
+    let signed n ← axes.length()
+    mut unsigned required ← 0
+    mut unsigned covered ← 0
+    mut list<PairLabel> uncovered ← []
+
+    for exclusive n let a {
+        for range a + 1 ‥ n let b {
+            let tuple<required: unsigned, covered: unsigned> counts ← verify_universe_axis_pair(axes[a], a, axes[b], b, universe, rows, mut uncovered)
+            required ← required + counts.required
+            covered ← covered + counts.covered
+        }
+    }
+
+    return CoverageReport { required_pairs ← required, covered_pairs ← covered, uncovered ← uncovered, complete ← uncovered.length() ≡ 0 }
+}
+
+fn extend_product_axis(list<list<string>> prefixes, Axis axis) → list<list<string>> {
+    mut list<list<string>> next ← []
+
+    for from prefixes let prefix {
+        for from axis.values let val {
+            mut list<string> row ← copy prefix
+            row.append(val)
+            next.append(row)
+        }
+    }
+
+    return next
+}
+
+@ public
+fn cartesian_product(list<Axis> axes) → list<list<string>> ⇥ CoveringError {
+    validate_axes(axes)
+    mut list<list<string>> product ← [[]]
+
+    for from axes let axis {
+        product ← extend_product_axis(product, axis)
+    }
+
+    return product
+}
+
++++ faber test
+
+fn error_tag(CoveringError err) → string {
+    match err {
+        case EmptyAxes let ? then return "EmptyAxes"
+        case EmptyAxisName let ?, axis then return "EmptyAxisName:§"(axis)
+        case DuplicateAxisName let ?, name then return "DuplicateAxisName:§"(name)
+        case EmptyDomain let ?, axis then return "EmptyDomain:§"(axis)
+        case DuplicateAxisValue let ?, axis, value then return "DuplicateAxisValue:§:§"(axis, value)
+        case RowWidthMismatch let ?, row, expected, actual then return "RowWidthMismatch:§:§:§"(row, expected, actual)
+        case IllegalCoordinate let ?, row, axis, value then return "IllegalCoordinate:§:§:§"(row, axis, value)
+    }
+}
+
+fn axis(string name, list<string> values) → Axis {
+    return Axis { name ← name, values ← values }
+}
+
+fn must_generate(list<Axis> axes) → list<list<string>> {
+    do {
+        return generate_pairwise(axes)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+fn must_product(list<Axis> axes) → list<list<string>> {
+    do {
+        return cartesian_product(axes)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+fn must_verify(list<Axis> axes, list<list<string>> rows) → CoverageReport {
+    do {
+        return verify_pairs(axes, rows)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+fn must_select_universe(list<Axis> axes, list<list<string>> universe) → list<list<string>> {
+    do {
+        return select_pairwise_from_universe(axes, universe)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+fn must_verify_universe(list<Axis> axes, list<list<string>> universe, list<list<string>> rows) → CoverageReport {
+    do {
+        return verify_pairs_against_universe(axes, universe, rows)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+fn expect_validate_axes_error(list<Axis> axes) → string {
+    do {
+        validate_axes(axes)
+        return "ok"
+    }
+    catch err {
+        return error_tag(err)
+    }
+}
+
+fn expect_generate_error(list<Axis> axes) → string {
+    do {
+        let list<list<string>> ? ← generate_pairwise(axes)
+        return "ok"
+    }
+    catch err {
+        return error_tag(err)
+    }
+}
+
+fn expect_product_error(list<Axis> axes) → string {
+    do {
+        let list<list<string>> ? ← cartesian_product(axes)
+        return "ok"
+    }
+    catch err {
+        return error_tag(err)
+    }
+}
+
+fn expect_validate_rows_error(list<Axis> axes, list<list<string>> rows) → string {
+    do {
+        validate_rows(axes, rows)
+        return "ok"
+    }
+    catch err {
+        return error_tag(err)
+    }
+}
+
+fn expect_verify_error(list<Axis> axes, list<list<string>> rows) → string {
+    do {
+        let CoverageReport ? ← verify_pairs(axes, rows)
+        return "ok"
+    }
+    catch err {
+        return error_tag(err)
+    }
+}
+
+fn expect_select_error(list<Axis> axes, list<list<string>> universe) → string {
+    do {
+        let list<list<string>> ? ← select_pairwise_from_universe(axes, universe)
+        return "ok"
+    }
+    catch err {
+        return error_tag(err)
+    }
+}
+
+fn expect_verify_universe_error(list<Axis> axes, list<list<string>> universe, list<list<string>> rows) → string {
+    do {
+        let CoverageReport ? ← verify_pairs_against_universe(axes, universe, rows)
+        return "ok"
+    }
+    catch err {
+        return error_tag(err)
+    }
+}
+
+fn rows_equal(list<list<string>> left, list<list<string>> right) → bool {
+    if left.length() ≢ right.length() then return false
+
+    for from left at [i] let row {
+        if row ≢ right[i] then return false
+    }
+
+    return true
+}
+
+describe "pairwise covering generator and verifier" {
+    test "covers 2x2x2 and 3x2x2 Cartesian oracles deterministically without claiming 3-way exhaustiveness" {
+        let list<Axis> axes_222 ← [axis("A", ["a0", "a1"]), axis("B", ["b0", "b1"]), axis("C", ["c0", "c1"])]
+        let list<list<string>> oracle_222 ← must_product(axes_222)
+        assert oracle_222.length() ≡ 8
+        let list<list<string>> rows_222_a ← must_generate(axes_222)
+        let list<list<string>> rows_222_b ← must_generate(axes_222)
+        assert rows_equal(rows_222_a, rows_222_b)
+        assert rows_222_a.length() ≺ 8
+        assert rows_222_a[0] ≅ ["a0", "b0", "c0"]
+        let CoverageReport rep_222 ← must_verify(axes_222, rows_222_a)
+        assert rep_222.complete ≡ true
+        assert rep_222.required_pairs ≡ 12
+        assert rep_222.covered_pairs ≡ 12
+        assert rep_222.uncovered.length() ≡ 0
+        let CoverageReport oracle_rep_222 ← must_verify_universe(axes_222, oracle_222, rows_222_a)
+        assert oracle_rep_222.complete ≡ true
+        assert oracle_rep_222.required_pairs ≡ 12
+        assert oracle_rep_222.covered_pairs ≡ 12
+        let list<Axis> axes_322 ← [axis("A", ["a0", "a1", "a2"]), axis("B", ["b0", "b1"]), axis("C", ["c0", "c1"])]
+        let list<list<string>> oracle_322 ← must_product(axes_322)
+        assert oracle_322.length() ≡ 12
+        let list<list<string>> rows_322 ← must_generate(axes_322)
+        let list<list<string>> rows_322_b ← must_generate(axes_322)
+        assert rows_equal(rows_322, rows_322_b)
+        assert rows_322.length() ≺ 12
+        assert rows_322[0] ≅ ["a0", "b0", "c0"]
+        let CoverageReport rep_322 ← must_verify(axes_322, rows_322)
+        assert rep_322.complete ≡ true
+        assert rep_322.required_pairs ≡ 16
+        assert rep_322.covered_pairs ≡ 16
+        assert rep_322.uncovered.length() ≡ 0
+        let CoverageReport oracle_rep_322 ← must_verify_universe(axes_322, oracle_322, rows_322)
+        assert oracle_rep_322.complete ≡ true
+        assert oracle_rep_322.required_pairs ≡ 16
+    }
+
+    test "handles singleton and single-axis specifications" {
+        let list<Axis> one_singleton ← [axis("A", ["only"])]
+        let list<list<string>> gen_one ← must_generate(one_singleton)
+        assert gen_one.length() ≡ 1
+        assert gen_one[0] ≅ ["only"]
+        let CoverageReport rep_one ← must_verify(one_singleton, gen_one)
+        assert rep_one.complete ≡ true
+        assert rep_one.required_pairs ≡ 0
+        assert rep_one.covered_pairs ≡ 0
+        assert rep_one.uncovered.length() ≡ 0
+        let list<Axis> one_multi ← [axis("A", ["x", "y"])]
+        let list<list<string>> gen_multi ← must_generate(one_multi)
+        assert gen_multi.length() ≡ 2
+        assert gen_multi[0] ≅ ["x"]
+        assert gen_multi[1] ≅ ["y"]
+        let CoverageReport rep_multi ← must_verify(one_multi, gen_multi)
+        assert rep_multi.complete ≡ true
+        assert rep_multi.required_pairs ≡ 0
+        let list<Axis> with_singleton ← [axis("A", ["only"]), axis("B", ["b1", "b2"]), axis("C", ["c1", "c2"])]
+        let list<list<string>> gen_ws ← must_generate(with_singleton)
+        assert gen_ws.length() ≡ 4
+        let CoverageReport rep_ws ← must_verify(with_singleton, gen_ws)
+        assert rep_ws.complete ≡ true
+        assert rep_ws.required_pairs ≡ 8
+        assert rep_ws.covered_pairs ≡ 8
+    }
+
+    test "rejects empty domains and invalid axes" {
+        assert expect_validate_axes_error([]) ≡ "EmptyAxes"
+        assert expect_generate_error([]) ≡ "EmptyAxes"
+        assert expect_product_error([]) ≡ "EmptyAxes"
+        assert expect_verify_error([], []) ≡ "EmptyAxes"
+        assert expect_select_error([], []) ≡ "EmptyAxes"
+        assert expect_verify_universe_error([], [], []) ≡ "EmptyAxes"
+        assert expect_validate_axes_error([axis("", ["x"])]) ≡ "EmptyAxisName:0"
+        assert expect_validate_axes_error([axis("A", ["x"]), axis("A", ["y"])]) ≡ "DuplicateAxisName:A"
+        assert expect_validate_axes_error([axis("A", [])]) ≡ "EmptyDomain:A"
+        assert expect_validate_axes_error([axis("A", ["x", "x"])]) ≡ "DuplicateAxisValue:A:x"
+    }
+
+    test "rejects width mismatches and illegal coordinates across verifiers and selector" {
+        let list<Axis> axes ← [axis("A", ["a0", "a1"]), axis("B", ["b0", "b1"])]
+        let list<list<string>> valid_rows ← [["a0", "b0"], ["a1", "b1"]]
+        let list<list<string>> short_row ← [["a0"]]
+        let list<list<string>> long_row ← [["a0", "b0", "extra"]]
+        let list<list<string>> bad_coord ← [["a0", "bogus"]]
+        assert expect_validate_rows_error(axes, valid_rows) ≡ "ok"
+        assert expect_validate_rows_error(axes, short_row) ≡ "RowWidthMismatch:0:2:1"
+        assert expect_validate_rows_error(axes, bad_coord) ≡ "IllegalCoordinate:0:1:bogus"
+        assert expect_verify_error(axes, short_row) ≡ "RowWidthMismatch:0:2:1"
+        assert expect_verify_error(axes, long_row) ≡ "RowWidthMismatch:0:2:3"
+        assert expect_verify_error(axes, bad_coord) ≡ "IllegalCoordinate:0:1:bogus"
+        assert expect_select_error(axes, short_row) ≡ "RowWidthMismatch:0:2:1"
+        assert expect_select_error(axes, long_row) ≡ "RowWidthMismatch:0:2:3"
+        assert expect_select_error(axes, bad_coord) ≡ "IllegalCoordinate:0:1:bogus"
+        assert expect_verify_universe_error(axes, short_row, valid_rows) ≡ "RowWidthMismatch:0:2:1"
+        assert expect_verify_universe_error(axes, bad_coord, valid_rows) ≡ "IllegalCoordinate:0:1:bogus"
+        assert expect_verify_universe_error(axes, valid_rows, long_row) ≡ "RowWidthMismatch:0:2:3"
+        assert expect_verify_universe_error(axes, valid_rows, bad_coord) ≡ "IllegalCoordinate:0:1:bogus"
+    }
+
+    test "reports exact missing pairs when a row is dropped" {
+        let list<Axis> axes ← [axis("A", ["a0", "a1"]), axis("B", ["b0", "b1"]), axis("C", ["c0", "c1"])]
+        let list<list<string>> full ← must_generate(axes)
+        assert full.length() ≡ 4
+        let list<list<string>> dropped ← [full[0], full[1], full[2]]
+        let CoverageReport rep ← must_verify(axes, dropped)
+        assert rep.complete ≡ false
+        assert rep.required_pairs ≡ 12
+        assert rep.covered_pairs ≺ rep.required_pairs
+        assert rep.covered_pairs ≡ 9
+        assert rep.uncovered.length() ≡ 3
+        let PairLabel p0 ← rep.uncovered[0]
+        let PairLabel p1 ← rep.uncovered[1]
+        let PairLabel p2 ← rep.uncovered[2]
+        assert p0.axis_a ≡ "A" and p0.value_a ≡ "a1" and p0.axis_b ≡ "B" and p0.value_b ≡ "b1"
+        assert p1.axis_a ≡ "A" and p1.value_a ≡ "a1" and p1.axis_b ≡ "C" and p1.value_b ≡ "c0"
+        assert p2.axis_a ≡ "B" and p2.value_a ≡ "b1" and p2.axis_b ≡ "C" and p2.value_b ≡ "c0"
+    }
+
+    test "selects and verifies bounded universe while unrestricted verifier flags omitted pairs" {
+        let list<Axis> axes ← [axis("A", ["a0", "a1"]), axis("B", ["b0", "b1"]), axis("C", ["c0", "c1"])]
+        let list<list<string>> universe ← [["a0", "b0", "c0"], ["a0", "b0", "c1"], ["a0", "b1", "c0"], ["a0", "b1", "c1"], ["a1", "b0", "c0"], ["a1", "b0", "c1"]]
+        let list<list<string>> selected ← must_select_universe(axes, universe)
+        assert selected.length() ≼ universe.length()
+        let CoverageReport bounded_rep ← must_verify_universe(axes, universe, selected)
+        assert bounded_rep.complete ≡ true
+        assert bounded_rep.required_pairs ≡ 11
+        assert bounded_rep.covered_pairs ≡ 11
+        assert bounded_rep.uncovered.length() ≡ 0
+        let CoverageReport full_rep ← must_verify(axes, selected)
+        assert full_rep.complete ≡ false
+        assert full_rep.required_pairs ≡ 12
+        assert full_rep.covered_pairs ≡ 11
+        assert full_rep.uncovered.length() ≡ 1
+        let PairLabel missing ← full_rep.uncovered[0]
+        assert missing.axis_a ≡ "A"
+        assert missing.value_a ≡ "a1"
+        assert missing.axis_b ≡ "B"
+        assert missing.value_b ≡ "b1"
+        let list<Axis> one_axis ← [axis("A", ["x", "y", "z"])]
+        let list<list<string>> one_universe ← [["z"], ["x"], ["z"]]
+        let list<list<string>> one_selected ← must_select_universe(one_axis, one_universe)
+        assert one_selected.length() ≡ 2
+        assert one_selected[0] ≅ ["x"]
+        assert one_selected[1] ≅ ["z"]
+        let list<list<string>> empty_selected ← must_select_universe(axes, [])
+        assert empty_selected.length() ≡ 0
+        let CoverageReport empty_rep ← must_verify_universe(axes, [], empty_selected)
+        assert empty_rep.complete ≡ true
+        assert empty_rep.required_pairs ≡ 0
+        assert empty_rep.covered_pairs ≡ 0
+        let list<list<string>> tie_universe ← [["a1", "b1", "c1"], ["a1", "b1", "c1"], ["a0", "b0", "c0"], ["a0", "b1", "c1"]]
+        let list<list<string>> tie_selected ← must_select_universe(axes, tie_universe)
+        assert tie_selected.length() ≡ 3
+        assert tie_selected[0] ≅ ["a1", "b1", "c1"]
+        assert tie_selected[1] ≅ ["a0", "b0", "c0"]
+        assert tie_selected[2] ≅ ["a0", "b1", "c1"]
+    }
+}

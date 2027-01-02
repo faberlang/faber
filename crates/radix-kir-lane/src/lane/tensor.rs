@@ -111,11 +111,14 @@ use radix_types::{IndexExpr, MirBinaryMathFunction, MirMathFunction, Type};
 use std::collections::{BTreeMap, HashMap};
 
 mod axis;
+mod expand;
 mod state;
 
+#[cfg(test)]
+use state::ReadFrames;
 use state::{
-    LiveProjection, ReductionProgress, TensorState, copy_origin, read_live_operand,
-    read_window_root, reduction_runtime, transaction, transpose_elements,
+    LiveProjection, ReadStep, ReadWindow, ReductionProgress, TensorState, copy_origin,
+    read_live_operand, read_window_root, reduction_runtime, transaction, transpose_elements,
 };
 
 #[cfg(test)]
@@ -133,6 +136,10 @@ mod proof_tests;
 #[cfg(test)]
 #[path = "tensor_compare_test.rs"]
 mod compare_tests;
+
+#[cfg(test)]
+#[path = "tensor_expand_test.rs"]
+mod expand_tests;
 
 /// The elementwise group: four consecutive result elements per lane.
 const GROUP: u32 = 4;
@@ -995,6 +1002,7 @@ struct Lowering<'a> {
     /// Whether the stage's lane position is a `u64`: the elementwise stage's
     /// flat index and every read it derives are computed at full width.
     lane_wide: bool,
+    is_elementwise: bool,
     class_copy: Option<(MirLocalId, Symbol)>,
     /// Whether the target is the CPU: a workgroup is one lane, so a reduction's folds are
     /// serial (in the same defined order) and its partials are lanes of their own.
@@ -1040,140 +1048,6 @@ struct Lowering<'a> {
     /// cleared between lanes in an elementwise group so multiple shifted views
     /// of the same base share one coordinate decomposition.
     shift_coords: BTreeMap<MirLocalId, (Vec<Expr>, Vec<Expr>)>,
-}
-
-/// What the statement loop does at one index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReadStep {
-    /// The stage's own statement: stop before it.
-    Stop,
-    /// A statement another stage already lowered.
-    Skip,
-    /// A statement before this stage's first own one.
-    Before,
-    /// A statement this stage reads.
-    Read,
-}
-
-/// Which statements of the block a stage reads.
-///
-/// The variants name the combinations the lowering actually uses, so a stop
-/// index and a skip index cannot disagree and "from here on" cannot also
-/// "stop before there": the illegal states have no representation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ReadWindow<R> {
-    /// Every live statement of the block.
-    Whole,
-    /// Stop before the reduction's own statement, whose result `roots` names.
-    StopBefore { at: usize, roots: R },
-    /// Skip the one statement a stage already lowered, then read the rest.
-    Skip { skip: usize },
-    /// A tail stage: read only the statements from `start` on.
-    From { start: usize },
-}
-
-/// The frames enclosing the current statement pass.
-///
-/// The active window is the top of the stack: a stage enters its own window
-/// and leaves it on exit, so the enclosing window is never saved in a local
-/// and no early return can lose it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ReadFrames<R> {
-    base: ReadWindow<R>,
-    nested: Vec<ReadWindow<R>>,
-}
-
-impl<R> ReadFrames<R> {
-    fn whole() -> Self {
-        Self {
-            base: ReadWindow::Whole,
-            nested: Vec::new(),
-        }
-    }
-
-    /// The window the statement loop reads.
-    fn top(&self) -> &ReadWindow<R> {
-        self.nested.last().unwrap_or(&self.base)
-    }
-
-    fn enter(&mut self, window: ReadWindow<R>) {
-        self.nested.push(window);
-    }
-
-    fn exit(&mut self) {
-        self.nested.pop();
-    }
-
-    /// A stage that reads the whole block after one statement it lowered.
-    fn set_base(&mut self, window: ReadWindow<R>) {
-        self.base = window;
-    }
-
-    /// Forget every frame: a restart reads the body afresh.
-    fn reset(&mut self) {
-        self.base = ReadWindow::Whole;
-        self.nested.clear();
-    }
-}
-
-#[cfg(test)]
-impl<R> ReadFrames<R> {
-    fn with_base(base: ReadWindow<R>) -> Self {
-        Self {
-            base,
-            nested: Vec::new(),
-        }
-    }
-
-    fn nested_depth(&self) -> usize {
-        self.nested.len()
-    }
-
-    fn base_window(&self) -> &ReadWindow<R> {
-        &self.base
-    }
-
-    fn nested_windows(&self) -> &[ReadWindow<R>] {
-        &self.nested
-    }
-}
-
-impl<R> ReadWindow<R> {
-    /// What the loop does at `index`: at most one of stop, skip, before, read.
-    fn at(&self, index: usize) -> ReadStep {
-        match self {
-            ReadWindow::Whole => ReadStep::Read,
-            ReadWindow::StopBefore { at, .. } => {
-                if index == *at {
-                    ReadStep::Stop
-                } else {
-                    ReadStep::Read
-                }
-            }
-            ReadWindow::Skip { skip } => {
-                if index == *skip {
-                    ReadStep::Skip
-                } else {
-                    ReadStep::Read
-                }
-            }
-            ReadWindow::From { start } => {
-                if index < *start {
-                    ReadStep::Before
-                } else {
-                    ReadStep::Read
-                }
-            }
-        }
-    }
-
-    /// The operand liveness is read from, when the window narrows it.
-    fn roots(&self) -> Option<&R> {
-        match self {
-            ReadWindow::StopBefore { roots, .. } => Some(roots),
-            ReadWindow::Whole | ReadWindow::Skip { .. } | ReadWindow::From { .. } => None,
-        }
-    }
 }
 
 /// Merge four consecutive, plain stores of the same output at the group's
@@ -1546,6 +1420,7 @@ impl<'a> Lowering<'a> {
             kernel,
             spanned: false,
             lane_wide: false,
+            is_elementwise: matches!(plan, CollectionKernelPlan::Elementwise),
             class_copy: matches!(plan, CollectionKernelPlan::Elementwise)
                 .then(|| pointwise_class_copy(kernel.function))
                 .flatten(),
@@ -2320,7 +2195,7 @@ impl<'a> Lowering<'a> {
                     // Past the reduction its result is read from the stage
                     // that folded it, not recomputed from its operand.
                     if !is_shift_view && !self.reads_reduced(call) {
-                        for operand in &call.args {
+                        for operand in expand::live_args(call) {
                             read_live_operand(operand, &mut live_projection);
                         }
                     }
@@ -3281,6 +3156,7 @@ impl<'a> Lowering<'a> {
                     };
                     one(self, value)?
                 }
+                MirCollectionOp::TensorExpand => self.tensor_expand(call)?,
                 MirCollectionOp::TensorSumAxis => self.reduced_value(args)?,
                 MirCollectionOp::SinCos => return self.scalar_sincos(call),
                 MirCollectionOp::ScalarMath(MirMathFunction::Sqrt) => {

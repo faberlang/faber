@@ -789,6 +789,12 @@ pub fn run_source_with_options<B: TestBackend>(
         analysis.application_view(),
         radix::module::mir::MirLoweringOptions {
             kernel_lowering: session.config.kernel_lowering,
+            reduction_labeled_coordinates: std::sync::Arc::new(
+                analysis.presentation.loops.labeled_coordinates.clone(),
+            ),
+            reduction_group_key_candidates: std::sync::Arc::new(
+                analysis.presentation.loops.group_key_candidates.clone(),
+            ),
             ..Default::default()
         },
     )

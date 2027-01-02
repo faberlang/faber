@@ -32,6 +32,7 @@ mod checked_sites;
 mod contract;
 mod d64_fault;
 mod error;
+mod expanded_return;
 pub mod kernel_vocabulary;
 mod lane_index;
 mod launch;

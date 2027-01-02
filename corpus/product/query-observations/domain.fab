@@ -1,0 +1,62 @@
++++ faber
+@ public
+space Obj {
+    axis unsigned id ∈ [0, 1, 2]
+}
+
+@ public
+space Label {
+    axis unsigned id ∈ [0, 1]
+}
+
+@ public
+space Link {
+    axis unsigned id ∈ 0 ‥ 3
+}
+
+@ public
+space LinkObj = Link → Obj
+
+@ public
+space LinkLabel = Link → Label
+
+@ public
+space ObjLabelRel = Obj ↔ Label
+
+@ public
+space Slot {
+    axis unsigned id ∈ [1, 2, 3, 4, 5, 6]
+}
+
+@ public
+space SlotWithHole {
+    axis unsigned id ∈ [1, 2, 3, 4, 5]
+
+    without id ≡ 3
+}
+
+@ public
+space Pub {
+    axis i32 id ∈ [1, 2, 3]
+}
+
+@ public
+space ActivePub = Pub { with id ≼ 2 }
+
+@ public
+space RegionYear {
+    axis i32 region ∈ [10, 20]
+    axis i32 year ∈ [2022, 2023, 2024]
+
+    without region ≡ 10 and year ≡ 2023
+}
+
+@ public
+class Observation {
+    let signed id
+    let i32 pub_id
+    let i32 year
+    let string title
+    let signed ∪ none amount
+    let signed ∪ none price
+}

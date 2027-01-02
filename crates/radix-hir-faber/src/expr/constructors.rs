@@ -490,6 +490,29 @@ impl crate::FaberCodegen<'_> {
                 .has_flag(owner, crate::state::ExprWitnessFlags::GLYPH)
     }
 
+    /// Whether an explicit `Conversion` node may collapse from `← e ↦ T` to `↤ e`
+    /// in non-preserve formatting styles.
+    ///
+    /// Rejects lane-protected expressions (threaded bodies and pure AIR functions),
+    /// direct-return route conversions, inferred constructors (which were never
+    /// authored `↦` conversions and need the target's element type), and enum
+    /// conversion routes (`E1355` rejects `↤` for `HirConversionRoute::Enum`).
+    pub(crate) fn can_collapse_conversion_assign(
+        &self,
+        conv_id: HirId,
+        source: &HirExpression,
+        params: &[Symbol],
+        route: Option<&radix_hir::HirConversionRoute>,
+    ) -> bool {
+        !self.is_lane_protected(conv_id)
+            && !self.is_direct_return_route_conversion(conv_id, source, params)
+            && !self.presentation.expr_surface.has_flag(
+                conv_id,
+                crate::state::ExprWitnessFlags::INFERRED_CONSTRUCTOR,
+            )
+            && !matches!(route, Some(radix_hir::HirConversionRoute::Enum { .. }))
+    }
+
     /// Emit an explicit conversion `source ↦ Target [via HINT] [⊥ recovery]`.
     pub(super) fn write_conversio_expr<S: KeywordSurface>(
         &self,

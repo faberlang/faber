@@ -1,0 +1,31 @@
+//! Read-only candidate discovery and axis-dependency analysis for whole-space extremum optimization.
+
+pub mod candidate;
+pub mod deps;
+pub mod normalize;
+pub mod safety;
+
+#[allow(unused_imports)]
+pub use candidate::*;
+#[allow(unused_imports)]
+pub use deps::*;
+#[allow(unused_imports)]
+pub use normalize::*;
+#[allow(unused_imports)]
+pub use safety::*;
+
+#[cfg(test)]
+#[path = "candidate_test.rs"]
+mod candidate_test;
+
+#[cfg(test)]
+#[path = "deps_test.rs"]
+mod deps_test;
+
+#[cfg(test)]
+#[path = "normalize_test.rs"]
+mod normalize_test;
+
+#[cfg(test)]
+#[path = "safety_test.rs"]
+mod safety_test;

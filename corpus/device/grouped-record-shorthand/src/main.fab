@@ -1,0 +1,162 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Query B5 (#4955): execute raw record-row aggregation on device with an
+# explicitly prepared compact slot table (mapped from observed keys without
+# numeric gaps) and verify exact keyed parity with the host named record-field
+# shorthand (#4948). Keeps the numeric fixed-bucket path (#4953) distinct.
+class Row {
+    let i32 year
+    let i64 checkouts
+}
+
+@ public
+kernel record_slot_sum<size N, size K>(tensor<Row, [N]> rows, tensor<i32, [N]> slots) → tensor<i64, [K]> {
+    return ∑ from rows at [i] per [slots[i]] thread lane let a ∴ a.checkouts
+}
+
+@ public
+kernel numeric_bucket_sum(tensor<i64, [3]> values, tensor<i32, [3]> keys) → tensor<i64, [3]> {
+    return ∑ from values at [i] per [keys[i]] thread lane let value ∴ value
+}
+
+fn host_sum(list<Row> rows) → map<i32, i64> {
+    return ∑ from rows per [year] let a ∴ a.checkouts
+}
+
+fn host_sum_filtered_empty(list<Row> rows) → map<i32, i64> {
+    return ∑ from rows per [year] let a if year ≻ 9999 ∴ a.checkouts
+}
+
+fn prepare_observed_keys(list<Row> rows) → list<i32> {
+    mut list<i32> keys ← []
+    mut map<i32, i32> seen ← empty
+
+    for from rows let row {
+        if row.year ∉ seen {
+            seen[row.year] ↤ (keys.length()) ⊥ 0
+            keys.append(row.year)
+        }
+    }
+
+    return keys
+}
+
+fn prepare_row_slots(list<Row> rows, list<i32> keys) → list<i32> {
+    mut map<i32, i32> slot_of ← empty
+    mut i32 idx ← 0
+
+    for from keys let key {
+        slot_of[key] ← idx
+        idx ↑
+    }
+
+    mut list<i32> slots ← []
+
+    for from rows let row {
+        slots.append(slot_of[row.year])
+    }
+
+    return slots
+}
+
+main {
+    let i32 y2010 ← 2010
+    let i32 y2011 ← 2011
+    let i32 y2012 ← 2012
+    let i32 y2015 ← 2015
+
+    # Case 1: shuffled (2012, 4), (2010, 3), (2012, 5) -> observed keys only (no gap 2011)
+    let list<Row> shuffled ← [Row { year ← 2012, checkouts ← 4 }, Row { year ← 2010, checkouts ← 3 }, Row { year ← 2012, checkouts ← 5 }]
+    let list<i32> shuf_keys ← prepare_observed_keys(shuffled)
+    let list<i32> shuf_slot_list ← prepare_row_slots(shuffled, shuf_keys)
+    let tensor<Row, [3]> shuf_rows ↤ shuffled
+    let tensor<i32, [3]> shuf_slots ↤ shuf_slot_list
+    let tensor<i64, [2]> shuf_dev ← record_slot_sum(shuf_rows, shuf_slots)
+    let map<i32, i64> shuf_host ← host_sum(shuffled)
+    assert shuf_keys.length() ≡ 2
+    assert shuf_host.length() ≡ 2
+    assert y2011 ∉ shuf_host
+    assert shuf_host.get(y2011) ≡ null
+    mut map<i32, i64> shuf_dev_map ← empty
+    shuf_dev_map[shuf_keys[0]] ← shuf_dev[0]
+    shuf_dev_map[shuf_keys[1]] ← shuf_dev[1]
+    assert shuf_dev_map[y2010] ≡ 3
+    assert shuf_dev_map[y2012] ≡ 9
+    assert shuf_dev_map[y2010] ≡ shuf_host[y2010]
+    assert shuf_dev_map[y2012] ≡ shuf_host[y2012]
+    assert y2011 ∉ shuf_dev_map
+
+    # Case 2: move first row to 2011 -> (2011, 4), (2010, 3), (2012, 5)
+    let list<Row> moved ← [Row { year ← 2011, checkouts ← 4 }, Row { year ← 2010, checkouts ← 3 }, Row { year ← 2012, checkouts ← 5 }]
+    let list<i32> moved_keys ← prepare_observed_keys(moved)
+    let list<i32> moved_slot_list ← prepare_row_slots(moved, moved_keys)
+    let tensor<Row, [3]> moved_rows ↤ moved
+    let tensor<i32, [3]> moved_slots ↤ moved_slot_list
+    let tensor<i64, [3]> moved_dev ← record_slot_sum(moved_rows, moved_slots)
+    let map<i32, i64> moved_host ← host_sum(moved)
+    assert moved_keys.length() ≡ 3
+    assert moved_host.length() ≡ 3
+    mut map<i32, i64> moved_dev_map ← empty
+    moved_dev_map[moved_keys[0]] ← moved_dev[0]
+    moved_dev_map[moved_keys[1]] ← moved_dev[1]
+    moved_dev_map[moved_keys[2]] ← moved_dev[2]
+    assert moved_dev_map[y2010] ≡ 3
+    assert moved_dev_map[y2011] ≡ 4
+    assert moved_dev_map[y2012] ≡ 5
+    assert moved_dev_map[y2010] ≡ moved_host[y2010]
+    assert moved_dev_map[y2011] ≡ moved_host[y2011]
+    assert moved_dev_map[y2012] ≡ moved_host[y2012]
+
+    # Case 3: observed zero group (+3 and -3 -> 0, present and distinct from absent key 2011)
+    let list<Row> zero_rows ← [Row { year ← 2015, checkouts ← 3 }, Row { year ← 2015, checkouts ← -3 }]
+    let list<i32> zero_keys ← prepare_observed_keys(zero_rows)
+    let list<i32> zero_slot_list ← prepare_row_slots(zero_rows, zero_keys)
+    let tensor<Row, [2]> zero_tensor ↤ zero_rows
+    let tensor<i32, [2]> zero_slots ↤ zero_slot_list
+    let tensor<i64, [1]> zero_dev ← record_slot_sum(zero_tensor, zero_slots)
+    let map<i32, i64> zero_host ← host_sum(zero_rows)
+    assert zero_keys.length() ≡ 1
+    assert zero_host.length() ≡ 1
+    assert y2015 ∈ zero_host
+    assert zero_host[y2015] ≡ 0
+    assert y2011 ∉ zero_host
+    assert zero_host.get(y2011) ≡ null
+    mut map<i32, i64> zero_dev_map ← empty
+    zero_dev_map[zero_keys[0]] ← zero_dev[0]
+    assert y2015 ∈ zero_dev_map
+    assert zero_dev_map[y2015] ≡ 0
+    assert zero_dev_map[y2015] ≡ zero_host[y2015]
+    assert y2011 ∉ zero_dev_map
+
+    # Case 4: empty input and filtered-out empty result (#4944)
+    let list<Row> none_rows ← []
+    let map<i32, i64> empty_host ← host_sum(none_rows)
+    let map<i32, i64> filtered_empty ← host_sum_filtered_empty(shuffled)
+    assert empty_host.length() ≡ 0
+    assert filtered_empty.length() ≡ 0
+
+    # Case 5: distinct issue 4953 fixed-bucket numeric control
+    let tensor<i64, [3]> num_values ↤ [4, 3, 5]
+    let tensor<i32, [3]> num_keys ↤ [2, 0, 2]
+    let tensor<i64, [3]> num_out ← numeric_bucket_sum(num_values, num_keys)
+    assert num_out[0] ≡ 3
+    assert num_out[1] ≡ 0
+    assert num_out[2] ≡ 9
+
+    console.out ⇇ "shuf: 2010=§ 2012=§\n"(shuf_dev_map[y2010], shuf_dev_map[y2012])
+    console.out ⇇ "moved: 2010=§ 2011=§ 2012=§\n"(moved_dev_map[y2010], moved_dev_map[y2011], moved_dev_map[y2012])
+    console.out ⇇ "zero: 2015=§ present=§\n"(zero_dev_map[y2015], y2015 ∈ zero_dev_map)
+    console.out ⇇ "empty: § filtered: §\n"(empty_host.length(), filtered_empty.length())
+    console.out ⇇ "numeric: §\n"(num_out)
+}
+
++++ text stdout
+shuf: 2010=3 2012=9
+moved: 2010=3 2011=4 2012=5
+zero: 2015=0 present=true
+empty: 0 filtered: 0
+numeric: [3, 0, 9]

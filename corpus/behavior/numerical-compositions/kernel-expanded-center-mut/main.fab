@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+summary = "Center rows with a tensor shape witness and a mutable output."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel center(tensor<f32, [2, 3]> x, tensor<f32, [2, 1]> means, mut tensor<f32, [2, 3]> out) → void {
+    out ⇇ x - means.expanded(x.shape())
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tensor<f32, [2, 1]> means ↤ [3.0, 8.0]
+    mut tensor<f32, [2, 3]> out ← empty
+    center(x, means, mut out)
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+[-2.0, 2.0, 0.0, 0.0, 0.0, 0.0]

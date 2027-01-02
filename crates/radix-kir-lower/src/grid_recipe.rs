@@ -188,6 +188,8 @@ pub(crate) use radix_kir_builders::helpers::{
 pub struct GridOperands {
     /// Proven contiguous rows selected by an exact retained coordinate prefix.
     pub retained_prefix: Option<RetainedPrefix>,
+    /// Concrete source axis extents when statically known.
+    pub source_dims: Option<Vec<u64>>,
     /// Whether this reduction requires a defined combination order.
     pub ordered: bool,
     /// The term, when it computes on its element.
@@ -476,7 +478,7 @@ fn is_scalar_i64_record_projection(
 
 /// Whether `function` is a reduction term that returns its source element:
 /// the last parameter (after the coordinates), returned from the one block
-/// with nothing computed.
+/// directly or through a forward def-before-use copy chain of matching type.
 pub(crate) fn returns_its_element(function: &MirFunction, rank: u8) -> bool {
     let [block] = function.blocks.as_slice() else {
         return false;
@@ -484,12 +486,43 @@ pub(crate) fn returns_its_element(function: &MirFunction, rank: u8) -> bool {
     let Some(element) = function.params.last() else {
         return false;
     };
-    function.params.len() == usize::from(rank) + 1
-        && block.statements.is_empty()
-        && matches!(
-            &block.terminator.kind,
-            MirTerminatorKind::Return(Some(operand)) if operand_local(operand) == Some(element.local)
-        )
+    if function.params.len() != usize::from(rank) + 1 || function.return_ty != element.ty {
+        return false;
+    }
+    let MirTerminatorKind::Return(Some(returned)) = &block.terminator.kind else {
+        return false;
+    };
+    let slot_ty = |slot| match slot {
+        Slot::Temp(id) => function.temps.iter().find(|t| t.id == id).map(|t| t.ty),
+        Slot::Local(id) => function.locals.iter().find(|l| l.id == id).map(|l| l.ty),
+    };
+    let mut written = BTreeSet::new();
+    let mut current = Slot::Local(element.local);
+    for statement in &block.statements {
+        let MirStatementKind::Assign { place, value } = &statement.kind else {
+            return false;
+        };
+        let MirValueKind::Operand(operand) = &value.kind else {
+            return false;
+        };
+        if value.ty != element.ty || slot_of_operand(operand) != Some(current) {
+            return false;
+        }
+        let Some(dest) = slot_of_place(place) else {
+            return false;
+        };
+        if function
+            .params
+            .iter()
+            .any(|param| Slot::Local(param.local) == dest)
+            || slot_ty(dest) != Some(element.ty)
+            || !written.insert(dest)
+        {
+            return false;
+        }
+        current = dest;
+    }
+    slot_of_operand(returned) == Some(current)
 }
 
 /// The cell count of `resource`, as a size: the declared literal, or the
@@ -1448,6 +1481,7 @@ fn analyze_grid_operands(
     let mut constants: BTreeMap<Slot, i64> = BTreeMap::new();
     let mut float_constants: BTreeMap<Slot, f64> = BTreeMap::new();
     let mut call_constants = BTreeMap::new();
+    let mut call_int_constants = BTreeMap::new();
     let mut call = None;
     let mut conversion = None;
     // MIR may bind the reduction/conversion result through plain temps or locals; only aliases
@@ -1540,6 +1574,7 @@ fn analyze_grid_operands(
             } => match &runtime.intrinsic {
                 MirIntrinsic::ThreadReduce(_) => {
                     call_constants.clone_from(&float_constants);
+                    call_int_constants.clone_from(&constants);
                     if call.replace((destination, runtime)).is_some() {
                         return Err(fused());
                     }
@@ -1578,7 +1613,9 @@ fn analyze_grid_operands(
         | (MirReduceOp::Count, false)
         | (MirReduceOp::All | MirReduceOp::Any, false)
         | (MirReduceOp::ArgMax | MirReduceOp::ArgMin, false) => reduce.op,
-        (MirReduceOp::ArgMax | MirReduceOp::ArgMin, true) if reduce.virtual_domain.is_some() => {
+        (MirReduceOp::ArgMax | MirReduceOp::ArgMin, true)
+            if reduce.virtual_domain.is_some() || !reduce.ordered =>
+        {
             reduce.op
         }
         (MirReduceOp::ArgMax | MirReduceOp::ArgMin, true) => {
@@ -1753,6 +1790,7 @@ fn analyze_grid_operands(
         };
         return Ok(GridOperands {
             retained_prefix: None,
+            source_dims: None,
             ordered: reduce.ordered,
             declared_body: false,
             term: None,
@@ -1789,7 +1827,10 @@ fn analyze_grid_operands(
         });
     }
     let mut arg_coords = crate::grid_reduce::ArgCoords::Flat;
-    if matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) && *rank != 1 {
+    if matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+        && *rank != 1
+        && !(grouped && reduce.virtual_domain.is_none())
+    {
         // The winner of a higher-rank source is its row-major coordinate tuple, which the result
         // layout must carry as `rank` cells; the layout rules own the named refusals for a result
         // the kernel ABI does not admit (for example an optional with no scalar or tuple payload).
@@ -1892,7 +1933,7 @@ fn analyze_grid_operands(
                 ));
             }
             (Some(lowered), true)
-        } else if returns_its_element(helper, *rank) {
+        } else if captured.is_empty() && returns_its_element(helper, *rank) {
             (None, false)
         } else {
             let lowered = lower_term_helper(
@@ -1915,7 +1956,14 @@ fn analyze_grid_operands(
         // A declared identity body has no helper. Only a grouped sum or
         // extremum can derive its term directly from the source element.
         if !grouped
-            || !matches!(op, MirReduceOp::Sum | MirReduceOp::Max | MirReduceOp::Min)
+            || !matches!(
+                op,
+                MirReduceOp::Sum
+                    | MirReduceOp::Max
+                    | MirReduceOp::Min
+                    | MirReduceOp::ArgMax
+                    | MirReduceOp::ArgMin
+            )
             || reduce.term_result != reduce.term_binder
         {
             return Err(refuse("a grid reduction whose term is a declared body"));
@@ -1942,9 +1990,15 @@ fn analyze_grid_operands(
         return Err(shape("a reduction call with another operand list"));
     }
     if grouped {
-        let identities = usize::from(matches!(op, MirReduceOp::Max | MirReduceOp::Min));
-        if prefix_len != rank_usize + identities {
-            return Err(shape("a grouped reduction call with another operand list"));
+        if matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) {
+            if !(rank_usize..=rank_usize + 1).contains(&prefix_len) {
+                return Err(shape("a grouped reduction call with another operand list"));
+            }
+        } else {
+            let identities = usize::from(matches!(op, MirReduceOp::Max | MirReduceOp::Min));
+            if prefix_len != rank_usize + identities {
+                return Err(shape("a grouped reduction call with another operand list"));
+            }
         }
     }
     // The fallback is used only for empty buckets, not as a fold seed. A
@@ -1952,22 +2006,21 @@ fn analyze_grid_operands(
     let group_empty = if grouped && matches!(op, MirReduceOp::Max | MirReduceOp::Min) {
         Some(
             rest.get(rank_usize)
-                .and_then(|operand| match operand {
-                    MirOperand::Constant(MirConstant::Float(value)) => Some(*value),
-                    // An integer fallback folds in the integer compute type, so
-                    // it is read exactly: an `i64`/`u64` literal whose `f64`
-                    // carrier rounds is not a constant this recipe can bake.
-                    MirOperand::Constant(MirConstant::Int(value)) => {
-                        let rounded = *value as f64;
-                        ((rounded as i128) == i128::from(*value)).then_some(rounded)
-                    }
-                    MirOperand::Constant(MirConstant::UInt(value)) => {
-                        let rounded = *value as f64;
-                        ((rounded as i128) == *value as i128).then_some(rounded)
-                    }
-                    _ => slot_of_operand(operand)
-                        .and_then(|slot| call_constants.get(&slot))
-                        .copied(),
+                .and_then(|operand| {
+                    constant_group_empty(operand, &call_constants, &call_int_constants)
+                })
+                .ok_or_else(|| {
+                    refuse("a grouped grid extremum with a non-constant empty-bucket value")
+                })?,
+        )
+    } else if grouped
+        && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+        && prefix_len == rank_usize + 1
+    {
+        Some(
+            rest.get(rank_usize)
+                .and_then(|operand| {
+                    constant_group_empty(operand, &call_constants, &call_int_constants)
                 })
                 .ok_or_else(|| {
                     refuse("a grouped grid extremum with a non-constant empty-bucket value")
@@ -2041,13 +2094,22 @@ fn analyze_grid_operands(
     if grouped && matches!(op, MirReduceOp::Max | MirReduceOp::Min) && term.is_some() {
         return Err(refuse("a grouped grid extremum with a computed term"));
     }
+    if grouped
+        && reduce.virtual_domain.is_none()
+        && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+        && term.is_some()
+    {
+        return Err(refuse("a grouped grid reduction of an arg extremum"));
+    }
     if reduce.op == MirReduceOp::Count && term.is_none() {
         return Err(refuse("a grid count without a boolean indicator term"));
     }
     let signature = &emission.signature;
     let dims = source_dimensions(emission, source_local, context);
     let retained_prefix = if source_field.is_none()
-        && op == MirReduceOp::Sum
+        && (op == MirReduceOp::Sum
+            || (reduce.virtual_domain.is_none()
+                && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)))
         && !reduce.ordered
         && returned.is_some()
     {
@@ -2055,7 +2117,10 @@ fn analyze_grid_operands(
             .zip(reduce.group.as_ref())
             .and_then(|(dims, group)| {
                 let proof = retained_prefix(dims, group, keys, functions)?;
-                (dims.len() == rank_usize
+                let arg_ok = !matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+                    || (dims.len() == 2 && proof.retained == 1);
+                (arg_ok
+                    && dims.len() == rank_usize
                     && group_shape.as_deref() == Some(group.dimensions.as_slice())
                     && proof.rows.checked_mul(proof.width) == Some(source_resource.element_count))
                 .then_some(proof)
@@ -2073,8 +2138,10 @@ fn analyze_grid_operands(
                 functions,
                 context,
                 dims.as_deref(),
-                matches!(op, MirReduceOp::Max | MirReduceOp::Min)
-                    || (op == MirReduceOp::Sum && (term.is_none() || returned.is_some())),
+                matches!(
+                    op,
+                    MirReduceOp::Max | MirReduceOp::Min | MirReduceOp::ArgMax | MirReduceOp::ArgMin
+                ) || (op == MirReduceOp::Sum && (term.is_none() || returned.is_some())),
                 matches!(op, MirReduceOp::Max | MirReduceOp::Min)
                     || (op == MirReduceOp::Sum && term.is_none()),
             )?;
@@ -2184,13 +2251,25 @@ fn analyze_grid_operands(
         return Err(fused());
     }
     let preconditions = precond.finalize(block, emission, &fused)?;
-    if input_record && (cpu_only_group_key || !group_captures.is_empty() || returned.is_none()) {
+    let checked_runtime_record_key = input_record
+        && !reduce.ordered
+        && op == MirReduceOp::Sum
+        && returned.is_some()
+        && cpu_only_group_key
+        && group
+            .as_ref()
+            .is_some_and(|group| has_single_checked_i32_tensor_key(group, &group_captures));
+    if input_record
+        && !checked_runtime_record_key
+        && (cpu_only_group_key || !group_captures.is_empty() || returned.is_none())
+    {
         return Err(refuse(
             "a record-element grouped grid reduction without a proven positional group key",
         ));
     }
-    Ok(GridOperands {
+    let operands = GridOperands {
         retained_prefix,
+        source_dims: dims,
         ordered: reduce.ordered,
         declared_body: reduce.term_captures.is_none(),
         term,
@@ -2214,7 +2293,72 @@ fn analyze_grid_operands(
         rank: *rank,
         arg_coords,
         preconditions,
-    })
+    };
+    if grouped
+        && reduce.virtual_domain.is_none()
+        && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+    {
+        let scalar_of = |ty: radix_mir::MirType| match captured_kind(context, ty) {
+            Ok(CapturedKind::Scalar(scalar)) => Some(scalar),
+            _ => None,
+        };
+        let Some((source_scalar, output_scalar)) =
+            scalar_of(source_resource.element_ty).zip(scalar_of(signature.output.element_ty))
+        else {
+            return Err(refuse("a grouped grid reduction of an arg extremum"));
+        };
+        let elems = BTreeMap::from([
+            (source_resource.binding, source_scalar),
+            (signature.output.binding, output_scalar),
+        ]);
+        if !crate::grid_reduce::arg_rows::is_valid_grouped_arg_operands(&operands, &elems) {
+            return Err(refuse("a grouped grid reduction of an arg extremum"));
+        }
+    }
+    Ok(operands)
+}
+
+/// Whether `group` maps every bucket directly from distinct source
+/// coordinate axes covering `rank - 1` axes with matching source extents,
+/// without captures, remapping, or modulo/quotient scatter.
+fn is_positional_axis_group(group: &ScanGroup, rank: u8, source_dims: Option<&[u64]>) -> bool {
+    let rank_usize = usize::from(rank);
+    let Some(dims) = source_dims.filter(|dims| dims.len() == rank_usize) else {
+        return false;
+    };
+    if rank < 2 || group.axes.len() != rank_usize - 1 {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    for axis in &group.axes {
+        if axis.min != 0 || !axis.block.is_empty() || axis.coords.len() != rank_usize {
+            return false;
+        }
+        let Some(coord_index) = axis.coords.iter().position(|&var| {
+            axis.value == radix_kir::build::expr::convert(Expr::Var(var), ScalarType::I64)
+        }) else {
+            return false;
+        };
+        if dims[coord_index] != axis.extent || !seen.insert(coord_index) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `operands` is an unordered, non-virtual, non-record grouped
+/// identity sum keyed directly by positional source coordinate axes.
+fn is_identity_axis_sum(operands: &GridOperands) -> bool {
+    !operands.ordered
+        && operands.op == MirReduceOp::Sum
+        && operands.term.is_none()
+        && operands.virtual_domain.is_none()
+        && !operands.input_record
+        && !operands.cpu_only_group_key
+        && operands.group_captures.is_empty()
+        && operands.group.as_ref().is_some_and(|group| {
+            is_positional_axis_group(group, operands.rank, operands.source_dims.as_deref())
+        })
 }
 
 /// Whether a grouped copy-into reduction is a proven plain direct-store `f32`
@@ -2249,6 +2393,19 @@ fn is_direct_gpu_grouped_sum_copy(
         && elems.get(&operands.output).copied() == Some(ScalarType::F32)
 }
 
+fn has_single_checked_i32_tensor_key(group: &ScanGroup, group_captures: &[TermCapture]) -> bool {
+    group.axes.len() == 1
+        && group.axes[0].min == 0
+        && !group.axes[0].block.is_empty()
+        && matches!(
+            group_captures,
+            [TermCapture::Tensor {
+                elem: ScalarType::I32,
+                ..
+            }]
+        )
+}
+
 /// Whether a grouped reduction uses a single checked runtime `i32` tensor key
 /// (`per [keys[i]]`) for an unordered returned `i64` sum on CPU or Metal.
 fn is_checked_runtime_i32_key_sum(
@@ -2270,18 +2427,70 @@ fn is_checked_runtime_i32_key_sum(
         && operands.term.is_none()
         && elems.get(&source).copied() == Some(ScalarType::I64)
         && elems.get(&operands.output).copied() == Some(ScalarType::I64)
-        && operands.group.as_ref().is_some_and(|group| {
-            group.axes.len() == 1
-                && group.axes[0].min == 0
-                && !group.axes[0].block.is_empty()
-                && matches!(
-                    operands.group_captures.as_slice(),
-                    [TermCapture::Tensor {
-                        elem: ScalarType::I32,
-                        ..
-                    }]
-                )
+        && operands
+            .group
+            .as_ref()
+            .is_some_and(|group| has_single_checked_i32_tensor_key(group, &operands.group_captures))
+}
+
+/// Whether a grouped reduction reads a raw packed record source with a
+/// capture-free scalar `i64` member projection term (`let a ∴ a.field`) and a
+/// single checked runtime `i32` slot-mapping tensor (`per [slots[i]]`) for an
+/// unordered returned `i64` sum on CPU or Metal (`#4955`).
+///
+/// Kept distinct from [`is_checked_runtime_i32_key_sum`] (`#4953`), which
+/// covers fixed-bucket scalar `i64` tensor inputs without a term helper.
+fn is_checked_runtime_i32_key_record_sum(
+    operands: &GridOperands,
+    elems: &BTreeMap<u32, ScalarType>,
+    target: &Target,
+) -> bool {
+    operands.source.is_some()
+        && matches!(target.kind, TargetKind::Cranelift | TargetKind::Metal)
+        && operands.cpu_only_group_key
+        && !operands.ordered
+        && operands.input_record
+        && !operands.cpu_only_group_copy
+        && operands.virtual_domain.is_none()
+        && operands.op == MirReduceOp::Sum
+        && operands.value != ReduceValue::D64
+        && operands.term.as_ref().is_some_and(|term| {
+            term.stage.captures.is_empty() && term.stage.value_scalar == ScalarType::I64
         })
+        && elems.get(&operands.output).copied() == Some(ScalarType::I64)
+        && operands
+            .group
+            .as_ref()
+            .is_some_and(|group| has_single_checked_i32_tensor_key(group, &operands.group_captures))
+}
+
+fn constant_group_empty(
+    operand: &MirOperand,
+    call_constants: &BTreeMap<Slot, f64>,
+    call_int_constants: &BTreeMap<Slot, i64>,
+) -> Option<f64> {
+    match operand {
+        MirOperand::Constant(MirConstant::Float(value)) => Some(*value),
+        // An integer fallback folds in the integer compute type, so it is read
+        // exactly: an `i64`/`u64` literal whose `f64` carrier rounds is not a
+        // constant this recipe can bake.
+        MirOperand::Constant(MirConstant::Int(value)) => {
+            let rounded = *value as f64;
+            ((rounded as i128) == i128::from(*value)).then_some(rounded)
+        }
+        MirOperand::Constant(MirConstant::UInt(value)) => {
+            let rounded = *value as f64;
+            ((rounded as i128) == *value as i128).then_some(rounded)
+        }
+        _ => slot_of_operand(operand).and_then(|slot| {
+            call_constants.get(&slot).copied().or_else(|| {
+                call_int_constants.get(&slot).and_then(|value| {
+                    let rounded = *value as f64;
+                    ((rounded as i128) == i128::from(*value)).then_some(rounded)
+                })
+            })
+        }),
+    }
 }
 
 /// The grid-reduce spec of a plan over its operands, each typed by `elems`
@@ -2305,13 +2514,18 @@ pub fn grid_spec(
     }
     let direct_gpu_grouped_sum_copy = is_direct_gpu_grouped_sum_copy(operands, elems, target);
     let checked_runtime_i32_key_sum = is_checked_runtime_i32_key_sum(operands, elems, target);
+    let checked_runtime_i32_key_record_sum =
+        is_checked_runtime_i32_key_record_sum(operands, elems, target);
     if target.kind != radix_kir::TargetKind::Cranelift {
         if operands.cpu_only_group_copy && !direct_gpu_grouped_sum_copy {
             return Err(refuse(
                 "a grouped or arg grid reduction followed by more body",
             ));
         }
-        if operands.cpu_only_group_key && !checked_runtime_i32_key_sum {
+        if operands.cpu_only_group_key
+            && !checked_runtime_i32_key_sum
+            && !checked_runtime_i32_key_record_sum
+        {
             return Err(refuse(
                 "a grouped grid reduction whose key is not proven to land in its bucket",
             ));
@@ -2343,12 +2557,12 @@ pub fn grid_spec(
             if operands.group.is_none()
                 || operands.op != MirReduceOp::Sum
                 || operands.ordered
-                || operands.cpu_only_group_key
                 || operands.cpu_only_group_copy
-                || !operands.group_captures.is_empty()
+                || ((operands.cpu_only_group_key || !operands.group_captures.is_empty())
+                    && !checked_runtime_i32_key_record_sum)
             {
                 return Err(refuse(
-                    "a record-element grid reduction that is not a grouped sum with positional keys",
+                    "a record-element grid reduction that is not a grouped sum with positional or checked i32 tensor keys",
                 ));
             }
             let term = operands
@@ -2372,22 +2586,24 @@ pub fn grid_spec(
                 .element_scalar
         }
     };
-    // The declared identity form is executable on Metal for the rank-three,
-    // two-coordinate f32 reduction, and on GPU targets for proven direct-store
-    // f32 grouped sums. Other declared sums keep their previous refusal rather
-    // than inheriting this path without their coverage.
+    let metal_identity_axis_sum = target.kind == TargetKind::Metal
+        && source == ScalarType::F32
+        && !operands.cpu_only_group_copy
+        && is_identity_axis_sum(operands)
+        && operands.group.as_ref().is_some_and(|group| {
+            (operands.rank == 3 && group.axes.len() == 2)
+                || (operands.rank == 2 && group.axes.len() == 1)
+        });
+    // The declared identity form is executable on Metal for rank-two
+    // one-axis and rank-three two-axis f32 reductions, and on GPU targets for
+    // proven direct-store f32 grouped sums. Other declared sums keep their
+    // previous refusal rather than inheriting this path without their coverage.
     if operands.declared_body
         && operands.group.is_some()
         && operands.op == MirReduceOp::Sum
         && target.kind != TargetKind::Cranelift
         && !direct_gpu_grouped_sum_copy
-        && !(target.kind == TargetKind::Metal
-            && operands.rank == 3
-            && operands
-                .group
-                .as_ref()
-                .is_some_and(|group| group.axes.len() == 2)
-            && source == ScalarType::F32)
+        && !metal_identity_axis_sum
     {
         return Err(refuse("a grid reduction whose term is a declared body"));
     }
@@ -2481,20 +2697,25 @@ pub fn grid_spec(
     if operands.cpu_only_group_key
         && operands.op == MirReduceOp::Sum
         && !checked_runtime_i32_key_sum
+        && !checked_runtime_i32_key_record_sum
         && (source != ScalarType::F32 || output_elem != ScalarType::F32 || operands.term.is_some())
     {
         return Err(refuse(
             "a grouped grid reduction whose key is not proven to land in its bucket",
         ));
     }
+    if operands.group.is_some()
+        && arg
+        && operands.virtual_domain.is_none()
+        && !crate::grid_reduce::arg_rows::is_valid_grouped_arg_operands(operands, elems)
+    {
+        return Err(refuse("a grouped grid reduction of an arg extremum"));
+    }
     // A grouped extremum folds any number family: a float follows the NaN law
     // (a number beats a NaN) and an integer compares directly, its empty
     // buckets answered from its `coalesce` constant. On a GPU the ordinary
     // grouped recipe still requires its native identity as the fallback.
-    if operands.group.is_some()
-        && !(arg && operands.virtual_domain.is_some())
-        && output_elem != value
-    {
+    if operands.group.is_some() && !arg && output_elem != value {
         return Err(refuse("a grouped grid reduction that widens its buckets"));
     }
     let input = operands.source.map(buffer_name).unwrap_or_default();
@@ -2505,6 +2726,17 @@ pub fn grid_spec(
                 .iter()
                 .try_fold(1u64, |n, extent| n.checked_mul(*extent))
                 .ok_or(shape("virtual grid reduction extent overflow"))?,
+        )
+    } else if operands.group.is_some() && arg {
+        let prefix = operands
+            .retained_prefix
+            .as_ref()
+            .ok_or_else(|| refuse("a grouped grid reduction of an arg extremum"))?;
+        Size::lit(
+            prefix
+                .rows
+                .checked_mul(prefix.width)
+                .ok_or_else(|| refuse("a grouped grid reduction of an arg extremum"))?,
         )
     } else {
         (0..operands.rank)
@@ -2556,7 +2788,11 @@ pub fn grid_spec(
         input,
         output: buffer_name(operands.output),
         output_elem,
-        output_policy: operands.output_policy,
+        output_policy: if operands.group.is_some() && arg && operands.virtual_domain.is_none() {
+            StorePolicy::Plain
+        } else {
+            operands.output_policy
+        },
         out_index: match &operands.out_index {
             OutOperand::Const(index) => crate::grid_reduce::OutIndex::Const(*index),
             OutOperand::Scratch => crate::grid_reduce::OutIndex::Scratch,
@@ -2592,10 +2828,14 @@ pub fn lower_grid_kernel(
     tier: KernelTier,
     determinism: Determinism,
 ) -> Result<Vec<Program>, LowerError> {
+    let identity_axis_sum = is_identity_axis_sum(operands);
     if !operands.ordered
         && operands.group.is_some()
         && operands.op == MirReduceOp::Sum
-        && (operands.declared_body || operands.cpu_only_group_copy || operands.cpu_only_group_key)
+        && (identity_axis_sum
+            || operands.declared_body
+            || operands.cpu_only_group_copy
+            || operands.cpu_only_group_key)
     {
         let spec = grid_spec(name, operands, elems, determinism, target)?;
         if target.kind == radix_kir::TargetKind::Cranelift
@@ -2604,8 +2844,8 @@ pub fn lower_grid_kernel(
             && spec.term.is_none()
         {
             // Copy destinations and quotient keys are newly admitted CPU forms.
-            // Limit their per-bucket rescans; previously supported returned sums
-            // retain their existing lowering, and helper terms use staged folds.
+            // Limit their per-bucket rescans; identity axis sums keep exact
+            // per-bucket lowering, and scatter/helper terms use staged folds.
             if (operands.cpu_only_group_copy || operands.cpu_only_group_key)
                 && spec
                     .group
@@ -2643,6 +2883,22 @@ pub fn lower_grid_kernel(
         }
     }
     let spec = grid_spec(name, operands, elems, determinism, target)?;
+    if operands.group.is_some()
+        && matches!(operands.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+        && operands.virtual_domain.is_none()
+    {
+        let prefix = operands
+            .retained_prefix
+            .as_ref()
+            .ok_or_else(|| refuse("a grouped grid reduction of an arg extremum"))?;
+        let program = crate::grid_reduce::build_arg_rows(&spec, prefix, target, tier)?;
+        return Ok(vec![precondition::prepend_preconditions(
+            program,
+            &operands.preconditions,
+            elems,
+            target,
+        )?]);
+    }
     if operands.retained_prefix.is_some() && operands.virtual_domain.is_none() {
         crate::grid_reduce::check(&spec)?;
     }
@@ -2695,3 +2951,7 @@ mod axis_sum_copy_tests;
 #[cfg(test)]
 #[path = "grid_precondition_test.rs"]
 mod precondition_tests;
+
+#[cfg(test)]
+#[path = "grid_identity_sum_test.rs"]
+mod identity_sum_tests;

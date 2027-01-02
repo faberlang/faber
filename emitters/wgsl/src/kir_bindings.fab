@@ -1,0 +1,691 @@
++++ toml
+locale = "en"
+
++++ faber
+# Storage buffer binding planning and WGSL storage declaration emission from
+# decoded canonical KIR kernel signatures and bodies.
+
+import from "faber:sexp"
+import from "faber:kir/program"
+import from "faber:kir/body"
+import from "faber:kir/target"
+import from "./kir_names"
+
+@ public
+const signed WGSL_DEFAULT_BIND_GROUP = 0
+
+@ public
+const signed WGSL_MAX_STORAGE_BUFFERS = 8
+
+@ public
+class BindingError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+}
+
+@ public
+class PlannedParam {
+    let signed param_index
+    let string logical_name
+    let string wgsl_name
+    let string kir_scalar
+    let string wgsl_elem_type
+    let signed elem_stride_bytes
+    let string kir_access
+    let string wgsl_access
+    let bool used_in_body
+    let bool is_bound
+    let string treatment
+    let signed group
+    let signed binding
+    let signed type_node
+    let string align
+    let signed align_bytes
+}
+
+@ public
+class BindingPlan {
+    let string stage_name
+    let list<PlannedParam> all_params
+    let list<PlannedParam> bindings
+    let list<PlannedParam> unused_carriers
+}
+
+class BufferUsage {
+    let set<string> referenced
+    let list<string> referenced_order
+}
+
+class ScalarStorage {
+    let string wgsl_elem_type
+    let signed elem_stride_bytes
+}
+
+class ValidatedParam {
+    let signed param_index
+    let string logical_name
+    let string kir_scalar
+    let string wgsl_elem_type
+    let signed elem_stride_bytes
+    let string kir_access
+    let string wgsl_access
+    let bool used_in_body
+    let signed type_node
+    let string align
+    let signed align_bytes
+}
+
+fn binding_refused(string category, string shape, string message) → BindingError {
+    return BindingError { category ← category, issue ← "wgsl_kir_binding_refused", shape ← shape, message ← message }
+}
+
+fn target_error_reason(target.TargetError err) → string {
+    match err {
+        case target.TargetError.Malformed let reason then return reason
+        case target.TargetError.UnsupportedSchema let reason then return reason
+        case target.TargetError.LimitExceeded let reason then return reason
+        case target.TargetError.InvalidReference let reason then return reason
+        case target.TargetError.UnsupportedConstruct let reason then return reason
+    }
+}
+
+fn param_label(program.Param p, signed idx) → string {
+    if p.name ≢ "" then return p.name
+
+    if p.buffer ≢ "" then return p.buffer
+
+    return "#§"(idx)
+}
+
+fn collect_used_buffers(string stage_name, body.Body decoded) → BufferUsage ⇥ BindingError {
+    mut set<string> referenced ← empty
+    mut list<string> referenced_order ← []
+
+    for from decoded.nodes let node {
+        if node.role ≡ "place" and node.kind ≡ "Buffer" {
+            if node.text ≡ "" then throw binding_refused("invalid", "binding-reference", "stage `§`: body contains buffer place with empty parameter name"(stage_name))
+
+            if ¬ referenced.has(node.text) {
+                referenced.add(node.text)
+                referenced_order.append(node.text)
+            }
+        }
+    }
+
+    return BufferUsage { referenced ← referenced, referenced_order ← referenced_order }
+}
+
+fn map_access(string stage_name, string param_name, string access) → string ⇥ BindingError {
+    switch access {
+        case "Read" then return "read"
+        case "Write" then return "read_write"
+        case "ReadWrite" then return "read_write"
+        default then throw binding_refused("invalid", "binding-access", "stage `§`, buffer `§`: unsupported buffer access `§` (expected `Read`, `Write`, or `ReadWrite`)"(stage_name, param_name, access))
+    }
+}
+
+fn validate_alignment(string stage_name, program.Param param) → void ⇥ BindingError {
+    if param.align ≡ "Element" then return
+
+    if param.align ≢ "Bytes" then throw binding_refused("invalid", "storage-layout", "stage `§`, buffer `§`: unsupported alignment kind `§`"(stage_name, param.name, param.align))
+
+    if param.align_bytes ≺ 4 or param.align_bytes % 4 ≢ 0 {
+        throw binding_refused("invalid", "storage-layout", "stage `§`, buffer `§`: unsupported byte alignment § (WGSL requires `Element` or 4-byte aligned `Bytes`)"(stage_name, param.name, param.align_bytes))
+    }
+}
+
+fn decode_element_checked(sexp.Tree tree, string stage_name, string param_name, signed type_node) → program.ElementType ⇥ BindingError {
+    if type_node ≺ 0 then throw binding_refused("invalid", "storage-layout", "stage `§`, buffer `§`: missing element type node"(stage_name, param_name))
+
+    do {
+        return program.decode_element(tree, type_node)
+    }
+    catch err {
+        throw binding_refused("invalid", "storage-layout", "stage `§`, buffer `§`: invalid element type (§)"(stage_name, param_name, target_error_reason(err)))
+    }
+}
+
+fn decode_type_checked(sexp.Tree tree, string stage_name, string param_name, signed type_node) → program.TypeInfo ⇥ BindingError {
+    if type_node ≺ 0 then throw binding_refused("invalid", "storage-type", "stage `§`, buffer `§`: missing value type node"(stage_name, param_name))
+
+    do {
+        return program.decode_type(tree, type_node)
+    }
+    catch err {
+        throw binding_refused("invalid", "storage-type", "stage `§`, buffer `§`: invalid storage element type (§)"(stage_name, param_name, target_error_reason(err)))
+    }
+}
+
+fn resolve_scalar_storage(string stage_name, string param_name, program.TypeInfo ty) → ScalarStorage ⇥ BindingError {
+    if ty.kind ≡ "Vector" then throw binding_refused("unsupported", "storage-layout", "stage `§`, buffer `§`: unsupported `Vector` storage element type (`§` × §)"(stage_name, param_name, ty.scalar, ty.width))
+
+    if ty.kind ≡ "Record" then throw binding_refused("unsupported", "storage-layout", "stage `§`, buffer `§`: unsupported `Record` storage element type `§`"(stage_name, param_name, ty.name))
+
+    if ty.kind ≢ "Scalar" then throw binding_refused("unsupported", "storage-type", "stage `§`, buffer `§`: unsupported storage type `§`"(stage_name, param_name, ty.kind))
+
+    switch ty.scalar {
+        case "F32" then return ScalarStorage { wgsl_elem_type ← "f32", elem_stride_bytes ← 4 }
+        case "I32" then return ScalarStorage { wgsl_elem_type ← "i32", elem_stride_bytes ← 4 }
+        case "U32" then return ScalarStorage { wgsl_elem_type ← "u32", elem_stride_bytes ← 4 }
+        default then throw binding_refused("unsupported", "storage-type", "stage `§`, buffer `§`: unsupported scalar storage type `§` (WGSL storage bindings only support `F32`, `I32`, `U32`)"(stage_name, param_name, ty.scalar))
+    }
+}
+
+fn validate_param(sexp.Tree tree, string stage_name, signed idx, program.Param param, mut set<string> declared_names, set<string> referenced) → ValidatedParam ⇥ BindingError {
+    if param.kind ≢ "Buffer" {
+        let string label ← param_label(param, idx)
+        throw binding_refused("unsupported", "param-kind", "stage `§`: parameter § (`§`) has unsupported kind `§` (WGSL storage bindings only admit `Buffer`)"(stage_name, idx, label, param.kind))
+    }
+
+    if param.name ≡ "" then throw binding_refused("invalid", "binding-name", "stage `§`: buffer parameter at index § has empty name"(stage_name, idx))
+
+    if declared_names.has(param.name) then throw binding_refused("invalid", "binding-duplicate", "stage `§`: duplicate parameter name `§` at index §"(stage_name, param.name, idx))
+
+    declared_names.add(param.name)
+    let string wgsl_access ← map_access(stage_name, param.name, param.access)
+    validate_alignment(stage_name, param)
+    let program.ElementType elem ← decode_element_checked(tree, stage_name, param.name, param.type_node)
+
+    if elem.kind ≢ "Value" then throw binding_refused("unsupported", "storage-layout", "stage `§`, buffer `§`: unsupported `§` element layout (WGSL storage buffers require `Value` elements)"(stage_name, param.name, elem.kind))
+
+    let program.TypeInfo ty ← decode_type_checked(tree, stage_name, param.name, elem.type_node)
+    let ScalarStorage storage ← resolve_scalar_storage(stage_name, param.name, ty)
+    return ValidatedParam { param_index ← idx, logical_name ← param.name, kir_scalar ← ty.scalar, wgsl_elem_type ← storage.wgsl_elem_type, elem_stride_bytes ← storage.elem_stride_bytes, kir_access ← param.access, wgsl_access ← wgsl_access, used_in_body ← referenced.has(param.name), type_node ← param.type_node, align ← param.align, align_bytes ← param.align_bytes }
+}
+
+fn check_body_buffer_refs(string stage_name, list<string> referenced_order, set<string> declared_names) → void ⇥ BindingError {
+    for from referenced_order let used_name {
+        if ¬ declared_names.has(used_name) then throw binding_refused("invalid", "binding-reference", "stage `§`: body references undeclared buffer `§`"(stage_name, used_name))
+    }
+}
+
+fn check_bound_limit(string stage_name, list<ValidatedParam> validated) → void ⇥ BindingError {
+    mut signed bound_count ← 0
+
+    for from validated let vp {
+        if vp.used_in_body {
+            bound_count ↑
+
+            if bound_count ≻ WGSL_MAX_STORAGE_BUFFERS then throw binding_refused("unsupported", "binding-limit", "stage `§`: bound storage buffer `§` (#§) exceeds WebGPU limit of § storage buffers per shader stage"(stage_name, vp.logical_name, bound_count, WGSL_MAX_STORAGE_BUFFERS))
+        }
+    }
+}
+
+fn build_binding_plan(string stage_name, list<ValidatedParam> validated, mut kir_names.ModuleNames mod_names) → BindingPlan {
+    mut list<PlannedParam> all_params ← []
+    mut list<PlannedParam> bindings ← []
+    mut list<PlannedParam> unused_carriers ← []
+    mut signed next_binding ← 0
+
+    for from validated let vp {
+        if vp.used_in_body {
+            let string wgsl_name ← kir_names.alloc_resource(mut mod_names, vp.logical_name)
+            let PlannedParam bound ← PlannedParam { param_index ← vp.param_index, logical_name ← vp.logical_name, wgsl_name ← wgsl_name, kir_scalar ← vp.kir_scalar, wgsl_elem_type ← vp.wgsl_elem_type, elem_stride_bytes ← vp.elem_stride_bytes, kir_access ← vp.kir_access, wgsl_access ← vp.wgsl_access, used_in_body ← true, is_bound ← true, treatment ← "bound", group ← WGSL_DEFAULT_BIND_GROUP, binding ← next_binding, type_node ← vp.type_node, align ← vp.align, align_bytes ← vp.align_bytes }
+            next_binding ↑
+            all_params.append(bound)
+            bindings.append(bound)
+        }
+        else {
+            let PlannedParam omitted ← PlannedParam { param_index ← vp.param_index, logical_name ← vp.logical_name, wgsl_name ← "", kir_scalar ← vp.kir_scalar, wgsl_elem_type ← vp.wgsl_elem_type, elem_stride_bytes ← vp.elem_stride_bytes, kir_access ← vp.kir_access, wgsl_access ← vp.wgsl_access, used_in_body ← false, is_bound ← false, treatment ← "omitted_unused_carrier", group ← -1, binding ← -1, type_node ← vp.type_node, align ← vp.align, align_bytes ← vp.align_bytes }
+            all_params.append(omitted)
+            unused_carriers.append(omitted)
+        }
+    }
+
+    return BindingPlan { stage_name ← stage_name, all_params ← all_params, bindings ← bindings, unused_carriers ← unused_carriers }
+}
+
+@ public
+fn plan_bindings(sexp.Tree tree, program.Stage stage, body.Body decoded, mut kir_names.ModuleNames mod_names) → BindingPlan ⇥ BindingError {
+    let string stage_name ← stage.work.name
+    let BufferUsage usage ← collect_used_buffers(stage_name, decoded)
+    mut set<string> declared_names ← empty
+    mut list<ValidatedParam> validated ← []
+
+    for range 0 ‥ stage.work.params.length() let idx {
+        validated.append(validate_param(tree, stage_name, idx, stage.work.params[idx], mut declared_names, usage.referenced))
+    }
+
+    check_body_buffer_refs(stage_name, usage.referenced_order, declared_names)
+    check_bound_limit(stage_name, validated)
+    return build_binding_plan(stage_name, validated, mut mod_names)
+}
+
+@ public
+fn emit_binding_decls(BindingPlan plan) → string {
+    if plan.bindings.length() ≡ 0 then return ""
+
+    mut list<string> lines ← []
+
+    for from plan.bindings let p {
+        lines.append("@group(§) @binding(§) var<storage, §> §: array<§>;"(p.group, p.binding, p.wgsl_access, p.wgsl_name, p.wgsl_elem_type))
+    }
+
+    return lines.join("\n") + "\n"
+}
+
+@ public
+fn lookup_binding(BindingPlan plan, string logical_name) → PlannedParam ∪ none {
+    for from plan.bindings let p {
+        if p.logical_name ≡ logical_name then return p
+    }
+
+    return null
+}
+
+@ public
+fn lookup_param(BindingPlan plan, string logical_name) → PlannedParam ∪ none {
+    for from plan.all_params let p {
+        if p.logical_name ≡ logical_name then return p
+    }
+
+    return null
+}
+
++++ faber test
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:kir"
+import from "faber:kir/body"
+import from "faber:kir/body_decode"
+import from "faber:kir/program"
+import from "faber:kir/target"
+import from "faber:process"
+import from "faber:sexp"
+import from "faber:value"
+import from "./kir_names"
+
+class DecodedFixture {
+    let sexp.Tree tree
+    let program.Program program
+    let program.Stage stage
+    let body.Body decoded
+}
+
+fn read_fixture_bytes(string name) → list<b8> {
+    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+
+    if fs.exists(repo_rel) {
+        return fs.read_bytes(repo_rel) ⊥ []
+    }
+
+    let string pkg_rel ← path.join(["tests", "fixtures", "kir", name])
+    return fs.read_bytes(pkg_rel) ⊥ []
+}
+
+fn decode_kir_doc(list<b8> raw) → DecodedFixture {
+    assert raw.length() ≻ 0
+    let sexp.Limits wire ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire ← wire, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
+    let list<kir.Envelope> envs ← kir.decode(raw, limits) ⊥ []
+    assert envs.length() ≡ 1
+    let kir.Envelope env ← envs[0]
+    let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), limits.target_bytes, limits.target_depth) ⊥ target.Target { schema ← 0, id ← "", kind ← "", subgroup_width ← 0, max_workgroup ← 0, max_grid ← [], shared_bytes ← 0, shared_banks ← null, shared_pad ← 0, vector_width_bytes ← 0, vector_align ← "", uniform_control_required ← false, fragments ← [], routines ← [], math_library ← "", fill ← target.FillRules { grid_partial_cap ← 0, gemv_rows_per_workgroup ← 0 }, max_private_bytes ← null, features ← [] }
+    let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id) ⊥ program.Program { tree ← env.tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }
+    assert prog.stages.length() ≡ 1
+    let program.Stage st ← prog.stages[0]
+    let body.Limits blim ← body.Limits { nodes ← 524288, depth ← 128 }
+    let body.Body decoded ← body_decode.decode(env.tree, st.work.body, blim) ⊥ body.Body { nodes ← [], roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+    return DecodedFixture { tree ← env.tree, program ← prog, stage ← st, decoded ← decoded }
+}
+
+fn decode_fixture(string name) → DecodedFixture {
+    return decode_kir_doc(read_fixture_bytes(name))
+}
+
+fn sexp_buffer_param(string name, string access, string align_sexp, string elem_sexp) → string {
+    return «(object ("Buffer" (object ("access" (string "» + access + «")) ("align" » + align_sexp + «) ("elem" » + elem_sexp + «) ("name" (string "» + name + «")))))»
+}
+
+fn sexp_scalar_elem(string scalar_name) → string {
+    return «(object ("Value" (object ("Scalar" (string "» + scalar_name + «")))))»
+}
+
+fn sexp_body_for_buffers(list<string> read_names, list<string> write_names) → string {
+    mut list<string> stmts ← []
+
+    for from read_names at [i] let rname {
+        stmts.append(«(object ("Let" (object ("value" (object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "I32")) ("value" (string "0")))))))) ("param" (string "» + rname + «")))))) ("width" (string "W1")))))) ("var" (number » + "§"(i) + «)))))»)
+    }
+
+    for from write_names let wname {
+        stmts.append(«(object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "I32")) ("value" (string "0")))))))) ("param" (string "» + wname + «")))))) ("value" (object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number 0)))))))) ("width" (string "W1")))))»)
+    }
+
+    stmts.append(«(string "Return")»)
+    return «(array » + stmts.join(" ") + «)»
+}
+
+fn build_synthetic_kir(string stage_name, list<string> param_sexps, list<string> read_names, list<string> write_names) → DecodedFixture {
+    let string params_arr ← «(array » + param_sexps.join(" ") + «)»
+    let string body_arr ← sexp_body_for_buffers(read_names, write_names)
+    let string doc ← «+++ toml
+
++++ sexp kir
+(kir-programs
+(kir (object ("program" (object ("determinism" (string "Bounded")) ("extent_map" (object ("entries" (array)))) ("name" (string "» + stage_name + «")) ("scratch" (array)) ("selection" (null)) ("stages" (array (object ("launch" (object ("grid" (array (object ("Literal" (number 1))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))) ("workgroup" (array (object ("Literal" (number 64))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))))) ("span" (object ("First" (object ("reason" (string "Unstated")))))) ("work" (object ("Kernel" (object ("assumptions" (array)) ("body" » + body_arr + «) ("domain" (string "Lane")) ("name" (string "» + stage_name + «")) ("params" » + params_arr + «) ("private" (array)) ("shared" (array)) ("signature" » + params_arr + «)))))))) ("target" (string "wgsl")) ("tier" (string "Default")))) ("schema" (number 1)) ("target" (string "{\"schema\":1,\"id\":\"wgsl\",\"kind\":\"wgsl\",\"subgroup_width\":1,\"max_workgroup\":256,\"max_grid\":[65535,65535,65535],\"shared_bytes\":16384,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"natural\",\"uniform_control_required\":true,\"fragments\":[],\"routines\":[],\"math_library\":\"wgsl-builtins\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[\"shared-memory\",\"workgroup-barrier\",\"subgroup-fold\",\"atomic-workgroup\",\"atomic-device\",\"dot\",\"packed\"]}"))))
+)
+»
+    let list<b8> raw ↤ doc
+    return decode_kir_doc(raw)
+}
+
+fn expect_binding_refused(sexp.Tree tree, program.Stage stage, body.Body decoded, mut kir_names.ModuleNames mod_names) → BindingError {
+    do {
+        let _ ? ← plan_bindings(tree, stage, decoded, mut mod_names)
+        panic "expected binding refusal"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn validate_with_naga_if_present(string wgsl_src) → void {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(["naga", "--stdin-file-path", "kir_bindings_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
+    }
+    catch err {
+        match err {
+            case fault.IoFault.NotFound let ? then return
+            case _ then panic "unexpected naga invocation failure"
+        }
+    }
+
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    assert status ≡ 0
+    assert stderr_text ≡ ""
+}
+
+test "plans flat_copy and nondiv_transform KIR fixtures with exact bindings and declarations" {
+    for from ["flat_copy.kir", "nondiv_transform.kir"] let fname {
+        let DecodedFixture fx ← decode_fixture(fname)
+        mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+        let BindingPlan plan ← plan_bindings(fx.tree, fx.stage, fx.decoded, mut mod_names) ⊥ BindingPlan { stage_name ← "", all_params ← [], bindings ← [], unused_carriers ← [] }
+        assert plan.stage_name ≡ "k0"
+        assert plan.all_params.length() ≡ 2
+        assert plan.bindings.length() ≡ 2
+        assert plan.unused_carriers.length() ≡ 0
+
+        let PlannedParam p0 ← plan.bindings[0]
+        assert p0.param_index ≡ 0
+        assert p0.logical_name ≡ "b0"
+        assert p0.wgsl_name ≡ "b0"
+        assert p0.kir_scalar ≡ "F32"
+        assert p0.wgsl_elem_type ≡ "f32"
+        assert p0.elem_stride_bytes ≡ 4
+        assert p0.kir_access ≡ "Read"
+        assert p0.wgsl_access ≡ "read"
+        assert p0.used_in_body
+        assert p0.is_bound
+        assert p0.treatment ≡ "bound"
+        assert p0.group ≡ 0
+        assert p0.binding ≡ 0
+        assert p0.align ≡ "Element"
+        assert p0.align_bytes ≡ 0
+
+        let PlannedParam p1 ← plan.bindings[1]
+        assert p1.param_index ≡ 1
+        assert p1.logical_name ≡ "b1"
+        assert p1.wgsl_name ≡ "b1"
+        assert p1.kir_scalar ≡ "F32"
+        assert p1.wgsl_elem_type ≡ "f32"
+        assert p1.elem_stride_bytes ≡ 4
+        assert p1.kir_access ≡ "ReadWrite"
+        assert p1.wgsl_access ≡ "read_write"
+        assert p1.used_in_body
+        assert p1.is_bound
+        assert p1.treatment ≡ "bound"
+        assert p1.group ≡ 0
+        assert p1.binding ≡ 1
+
+        let PlannedParam ∪ none found0 ← lookup_binding(plan, "b0")
+        assert found0 ≢ null
+        assert lookup_binding(plan, "missing") ≡ null
+        assert lookup_param(plan, "b1") ≢ null
+        assert lookup_param(plan, "missing") ≡ null
+
+        let string decls ← emit_binding_decls(plan)
+        assert decls ≡ "@group(0) @binding(0) var<storage, read> b0: array<f32>;\n@group(0) @binding(1) var<storage, read_write> b1: array<f32>;\n"
+    }
+}
+
+test "preserves kernel signature order for reordered mixed-type parameters and byte alignments" {
+    let list<string> p_sexps ← [sexp_buffer_param("out_buf", "Write", «(object ("Bytes" (number 16)))», sexp_scalar_elem("F32")), sexp_buffer_param("idx_in", "Read", «(object ("Bytes" (number 4)))», sexp_scalar_elem("U32")), sexp_buffer_param("bias_in", "Read", «(string "Element")», sexp_scalar_elem("I32"))]
+    let DecodedFixture fx ← build_synthetic_kir("reordered", p_sexps, ["bias_in", "idx_in"], ["out_buf"])
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    let BindingPlan plan ← plan_bindings(fx.tree, fx.stage, fx.decoded, mut mod_names) ⊥ BindingPlan { stage_name ← "", all_params ← [], bindings ← [], unused_carriers ← [] }
+    assert plan.bindings.length() ≡ 3
+    assert plan.bindings[0].logical_name ≡ "out_buf"
+    assert plan.bindings[0].binding ≡ 0
+    assert plan.bindings[0].kir_access ≡ "Write"
+    assert plan.bindings[0].wgsl_access ≡ "read_write"
+    assert plan.bindings[0].wgsl_elem_type ≡ "f32"
+    assert plan.bindings[0].align ≡ "Bytes"
+    assert plan.bindings[0].align_bytes ≡ 16
+
+    assert plan.bindings[1].logical_name ≡ "idx_in"
+    assert plan.bindings[1].binding ≡ 1
+    assert plan.bindings[1].wgsl_access ≡ "read"
+    assert plan.bindings[1].wgsl_elem_type ≡ "u32"
+    assert plan.bindings[1].align_bytes ≡ 4
+
+    assert plan.bindings[2].logical_name ≡ "bias_in"
+    assert plan.bindings[2].binding ≡ 2
+    assert plan.bindings[2].wgsl_access ≡ "read"
+    assert plan.bindings[2].wgsl_elem_type ≡ "i32"
+
+    let string decls ← emit_binding_decls(plan)
+    assert decls ≡ "@group(0) @binding(0) var<storage, read_write> out_buf: array<f32>;\n@group(0) @binding(1) var<storage, read> idx_in: array<u32>;\n@group(0) @binding(2) var<storage, read> bias_in: array<i32>;\n"
+}
+
+test "omits unused lane carriers from WGSL bindings while retaining logical reflection" {
+    let list<string> p_sexps ← [sexp_buffer_param("in_a", "Read", «(string "Element")», sexp_scalar_elem("F32")), sexp_buffer_param("carrier", "Read", «(string "Element")», sexp_scalar_elem("I32")), sexp_buffer_param("out_b", "ReadWrite", «(string "Element")», sexp_scalar_elem("F32"))]
+    let DecodedFixture fx ← build_synthetic_kir("carrier_test", p_sexps, ["in_a"], ["out_b"])
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    let BindingPlan plan ← plan_bindings(fx.tree, fx.stage, fx.decoded, mut mod_names) ⊥ BindingPlan { stage_name ← "", all_params ← [], bindings ← [], unused_carriers ← [] }
+
+    assert plan.all_params.length() ≡ 3
+    assert plan.bindings.length() ≡ 2
+    assert plan.unused_carriers.length() ≡ 1
+
+    let PlannedParam c ← plan.unused_carriers[0]
+    assert c.param_index ≡ 1
+    assert c.logical_name ≡ "carrier"
+    assert c.wgsl_name ≡ ""
+    assert c.kir_scalar ≡ "I32"
+    assert c.wgsl_elem_type ≡ "i32"
+    assert c.elem_stride_bytes ≡ 4
+    assert ¬ c.used_in_body
+    assert ¬ c.is_bound
+    assert c.treatment ≡ "omitted_unused_carrier"
+    assert c.group ≡ -1
+    assert c.binding ≡ -1
+
+    assert plan.bindings[0].logical_name ≡ "in_a"
+    assert plan.bindings[0].binding ≡ 0
+    assert plan.bindings[1].logical_name ≡ "out_b"
+    assert plan.bindings[1].binding ≡ 1
+
+    assert lookup_binding(plan, "carrier") ≡ null
+    assert lookup_param(plan, "carrier") ≢ null
+    assert kir_names.lookup_resource(mod_names, "carrier") ≡ null
+
+    let string decls ← emit_binding_decls(plan)
+    assert ¬ decls.contains("carrier")
+    assert decls ≡ "@group(0) @binding(0) var<storage, read> in_a: array<f32>;\n@group(0) @binding(1) var<storage, read_write> out_b: array<f32>;\n"
+}
+
+test "sanitizes reserved and colliding parameter names deterministically" {
+    let list<string> p_sexps ← [sexp_buffer_param("fn", "Read", «(string "Element")», sexp_scalar_elem("F32")), sexp_buffer_param("a-b", "Read", «(string "Element")», sexp_scalar_elem("U32")), sexp_buffer_param("a_b", "ReadWrite", «(string "Element")», sexp_scalar_elem("F32")), sexp_buffer_param("k0", "ReadWrite", «(string "Element")», sexp_scalar_elem("I32"))]
+    let DecodedFixture fx ← build_synthetic_kir("k0", p_sexps, ["fn", "a-b"], ["a_b", "k0"])
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    let string entry_name ← kir_names.alloc_entry(mut mod_names, "k0")
+    assert entry_name ≡ "k0"
+
+    let BindingPlan plan ← plan_bindings(fx.tree, fx.stage, fx.decoded, mut mod_names) ⊥ BindingPlan { stage_name ← "", all_params ← [], bindings ← [], unused_carriers ← [] }
+    assert plan.bindings.length() ≡ 4
+    assert plan.bindings[0].logical_name ≡ "fn"
+    assert plan.bindings[0].wgsl_name ≡ "k_fn"
+    assert plan.bindings[1].logical_name ≡ "a-b"
+    assert plan.bindings[1].wgsl_name ≡ "a_b"
+    assert plan.bindings[2].logical_name ≡ "a_b"
+    assert plan.bindings[2].wgsl_name ≡ "a_b_1"
+    assert plan.bindings[3].logical_name ≡ "k0"
+    assert plan.bindings[3].wgsl_name ≡ "k0_1"
+
+    let string decls ← emit_binding_decls(plan)
+    assert decls.contains("@group(0) @binding(0) var<storage, read> k_fn: array<f32>;\n")
+    assert decls.contains("@group(0) @binding(1) var<storage, read> a_b: array<u32>;\n")
+    assert decls.contains("@group(0) @binding(2) var<storage, read_write> a_b_1: array<f32>;\n")
+    assert decls.contains("@group(0) @binding(3) var<storage, read_write> k0_1: array<i32>;\n")
+}
+
+test "refuses incompatible scalar, vector, record, decimal, and packed storage types including unused carriers" {
+    for from ["I64", "U64", "F64", "F16", "Bf16", "I8", "U8", "I16", "U16", "Bool", "B8", "B16", "B32", "B64"] let bad_scalar {
+        let list<string> p_sexps ← [sexp_buffer_param("b0", "Read", «(string "Element")», sexp_scalar_elem(bad_scalar))]
+        let DecodedFixture fx ← build_synthetic_kir("k_scalar", p_sexps, ["b0"], [])
+        mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+        let BindingError err ← expect_binding_refused(fx.tree, fx.stage, fx.decoded, mut mod_names)
+        assert err.issue ≡ "wgsl_kir_binding_refused"
+        assert err.shape ≡ "storage-type"
+        assert err.message.contains(bad_scalar)
+
+        let DecodedFixture unused_fx ← build_synthetic_kir("k_unused_bad", p_sexps, [], [])
+        mut kir_names.ModuleNames mod_names2 ← kir_names.new_module_names()
+        let BindingError unused_err ← expect_binding_refused(unused_fx.tree, unused_fx.stage, unused_fx.decoded, mut mod_names2)
+        assert unused_err.issue ≡ "wgsl_kir_binding_refused"
+        assert unused_err.shape ≡ "storage-type"
+        assert unused_err.message.contains(bad_scalar)
+    }
+
+    let DecodedFixture vec_fx ← build_synthetic_kir("k_vec", [sexp_buffer_param("v0", "Read", «(string "Element")», «(object ("Value" (object ("Vector" (object ("elem" (string "F32")) ("width" (string "W4")))))))»)], ["v0"], [])
+    mut kir_names.ModuleNames vec_mod ← kir_names.new_module_names()
+    let BindingError vec_err ← expect_binding_refused(vec_fx.tree, vec_fx.stage, vec_fx.decoded, mut vec_mod)
+    assert vec_err.issue ≡ "wgsl_kir_binding_refused"
+    assert vec_err.shape ≡ "storage-layout"
+    assert vec_err.message.contains("Vector")
+
+    let DecodedFixture rec_fx ← build_synthetic_kir("k_rec", [sexp_buffer_param("r0", "Read", «(string "Element")», «(object ("Value" (object ("Record" (object ("align" (number 4)) ("fields" (array (object ("name" (string "x")) ("offset" (number 0)) ("ty" (object ("Scalar" (string "F32"))))))) ("name" (string "Pair")) ("size" (number 4)))))))»)], ["r0"], [])
+    mut kir_names.ModuleNames rec_mod ← kir_names.new_module_names()
+    let BindingError rec_err ← expect_binding_refused(rec_fx.tree, rec_fx.stage, rec_fx.decoded, mut rec_mod)
+    assert rec_err.issue ≡ "wgsl_kir_binding_refused"
+    assert rec_err.shape ≡ "storage-layout"
+    assert rec_err.message.contains("Record")
+
+    let DecodedFixture dec_fx ← build_synthetic_kir("k_dec", [sexp_buffer_param("d0", "Read", «(string "Element")», «(object ("Value" (string "Decimal128")))»)], ["d0"], [])
+    mut kir_names.ModuleNames dec_mod ← kir_names.new_module_names()
+    let BindingError dec_err ← expect_binding_refused(dec_fx.tree, dec_fx.stage, dec_fx.decoded, mut dec_mod)
+    assert dec_err.issue ≡ "wgsl_kir_binding_refused"
+    assert dec_err.shape ≡ "storage-type"
+    assert dec_err.message.contains("Decimal128")
+
+    let DecodedFixture packed_fx ← build_synthetic_kir("k_packed", [sexp_buffer_param("p0", "Read", «(string "Element")», «(object ("Packed" (object ("bits" (number 4)) ("block" (number 32)))))»)], ["p0"], [])
+    mut kir_names.ModuleNames packed_mod ← kir_names.new_module_names()
+    let BindingError packed_err ← expect_binding_refused(packed_fx.tree, packed_fx.stage, packed_fx.decoded, mut packed_mod)
+    assert packed_err.issue ≡ "wgsl_kir_binding_refused"
+    assert packed_err.shape ≡ "storage-layout"
+    assert packed_err.message.contains("Packed")
+}
+
+test "refuses non-Buffer parameter kinds, duplicates, bad alignments, undeclared references, and > 8 storage buffers" {
+    let DecodedFixture base ← decode_fixture("flat_copy.kir")
+    let program.Stage st0 ← base.stage
+    let program.Param p_buf0 ← st0.work.params[0]
+
+    let list<string> wire_nonbuf ← [«(object ("Scalar" (object ("name" (string "n")) ("ty" (object ("Scalar" (string "I32")))))))», «(object ("Extent" (object ("axis" (number 0)) ("buffer" (string "b0")))))», «(object ("SlabOrigin" (object ("buffer" (string "b0")))))», «(object ("Constants" (object ("name" (string "consts")) ("slots" (array (object ("Window" (string "b0"))))))))»]
+
+    for from wire_nonbuf with ["Scalar", "Extent", "SlabOrigin", "Constants"] let p_sexp with expected_kind {
+        let DecodedFixture fx ← build_synthetic_kir("k_kind", [p_sexp], [], [])
+        mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+        let BindingError err ← expect_binding_refused(fx.tree, fx.stage, fx.decoded, mut mod_names)
+        assert err.issue ≡ "wgsl_kir_binding_refused"
+        assert err.shape ≡ "param-kind"
+        assert err.message.contains(expected_kind)
+    }
+
+    let program.Param fault_param ← program.Param { kind ← "FaultRecord", name ← "faults" } from p_buf0
+    let program.Stage fault_st ← program.Stage { work ← program.Work { params ← [fault_param] } from st0.work } from st0
+    mut kir_names.ModuleNames fault_mod ← kir_names.new_module_names()
+    let BindingError fault_err ← expect_binding_refused(base.tree, fault_st, base.decoded, mut fault_mod)
+    assert fault_err.issue ≡ "wgsl_kir_binding_refused"
+    assert fault_err.shape ≡ "param-kind"
+    assert fault_err.message.contains("FaultRecord")
+
+    let DecodedFixture dup_fx ← build_synthetic_kir("k_dup", [sexp_buffer_param("b0", "Read", «(string "Element")», sexp_scalar_elem("F32")), sexp_buffer_param("b0", "Write", «(string "Element")», sexp_scalar_elem("F32"))], ["b0"], [])
+    mut kir_names.ModuleNames dup_mod ← kir_names.new_module_names()
+    let BindingError dup_err ← expect_binding_refused(dup_fx.tree, dup_fx.stage, dup_fx.decoded, mut dup_mod)
+    assert dup_err.issue ≡ "wgsl_kir_binding_refused"
+    assert dup_err.shape ≡ "binding-duplicate"
+
+    let DecodedFixture align_fx ← build_synthetic_kir("k_align", [sexp_buffer_param("b0", "Read", «(object ("Bytes" (number 2)))», sexp_scalar_elem("F32"))], ["b0"], [])
+    mut kir_names.ModuleNames align_mod ← kir_names.new_module_names()
+    let BindingError align_err ← expect_binding_refused(align_fx.tree, align_fx.stage, align_fx.decoded, mut align_mod)
+    assert align_err.issue ≡ "wgsl_kir_binding_refused"
+    assert align_err.shape ≡ "storage-layout"
+
+    let DecodedFixture ref_fx ← build_synthetic_kir("k_ref", [sexp_buffer_param("b0", "Read", «(string "Element")», sexp_scalar_elem("F32"))], ["b0", "ghost"], [])
+    mut kir_names.ModuleNames ref_mod ← kir_names.new_module_names()
+    let BindingError ref_err ← expect_binding_refused(ref_fx.tree, ref_fx.stage, ref_fx.decoded, mut ref_mod)
+    assert ref_err.issue ≡ "wgsl_kir_binding_refused"
+    assert ref_err.shape ≡ "binding-reference"
+    assert ref_err.message.contains("ghost")
+
+    mut list<string> nine_params ← []
+    mut list<string> eight_reads ← []
+
+    for range 0 ‥ 8 let i {
+        let string nm ← "r§"(i)
+        nine_params.append(sexp_buffer_param(nm, "Read", «(string "Element")», sexp_scalar_elem("F32")))
+        eight_reads.append(nm)
+    }
+
+    nine_params.append(sexp_buffer_param("out_extra", "Write", «(string "Element")», sexp_scalar_elem("F32")))
+    let DecodedFixture ok_8_plus_carrier ← build_synthetic_kir("k_8_ok", nine_params, eight_reads, [])
+    mut kir_names.ModuleNames mod_8 ← kir_names.new_module_names()
+    let BindingPlan plan_8 ← plan_bindings(ok_8_plus_carrier.tree, ok_8_plus_carrier.stage, ok_8_plus_carrier.decoded, mut mod_8) ⊥ BindingPlan { stage_name ← "", all_params ← [], bindings ← [], unused_carriers ← [] }
+    assert plan_8.bindings.length() ≡ 8
+    assert plan_8.unused_carriers.length() ≡ 1
+
+    let DecodedFixture nine_bound ← build_synthetic_kir("k_9_err", nine_params, eight_reads, ["out_extra"])
+    mut kir_names.ModuleNames mod_9 ← kir_names.new_module_names()
+    let BindingError limit_err ← expect_binding_refused(nine_bound.tree, nine_bound.stage, nine_bound.decoded, mut mod_9)
+    assert limit_err.issue ≡ "wgsl_kir_binding_refused"
+    assert limit_err.shape ≡ "binding-limit"
+    assert limit_err.message.contains("out_extra")
+    assert kir_names.lookup_resource(mod_9, "r0") ≡ null
+}
+
+test "emits valid WGSL storage declarations for multi-buffer kernel and validates with naga" {
+    let list<string> p_sexps ← [sexp_buffer_param("vals", "Read", «(string "Element")», sexp_scalar_elem("F32")), sexp_buffer_param("carrier", "Read", «(string "Element")», sexp_scalar_elem("I32")), sexp_buffer_param("indices", "Read", «(string "Element")», sexp_scalar_elem("U32")), sexp_buffer_param("out", "ReadWrite", «(string "Element")», sexp_scalar_elem("F32"))]
+    let DecodedFixture fx ← build_synthetic_kir("multi_buf", p_sexps, ["vals", "indices"], ["out"])
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    let string entry_name ← kir_names.alloc_entry(mut mod_names, fx.stage.work.name)
+    let BindingPlan plan ← plan_bindings(fx.tree, fx.stage, fx.decoded, mut mod_names) ⊥ BindingPlan { stage_name ← "", all_params ← [], bindings ← [], unused_carriers ← [] }
+
+    assert plan.bindings.length() ≡ 3
+    assert plan.unused_carriers.length() ≡ 1
+    let string decls ← emit_binding_decls(plan)
+    assert decls ≡ "@group(0) @binding(0) var<storage, read> vals: array<f32>;\n@group(0) @binding(1) var<storage, read> indices: array<u32>;\n@group(0) @binding(2) var<storage, read_write> out: array<f32>;\n"
+
+    let string b_vals ← (lookup_binding(plan, "vals") ⁇ plan.bindings[0]).wgsl_name
+    let string b_indices ← (lookup_binding(plan, "indices") ⁇ plan.bindings[0]).wgsl_name
+    let string b_out ← (lookup_binding(plan, "out") ⁇ plan.bindings[0]).wgsl_name
+
+    let string wgsl_src ← decls + "\n@compute @workgroup_size(64, 1, 1)\nfn " + entry_name + "(@builtin(global_invocation_id) gid: vec3<u32>) {\n    let i: u32 = gid.x;\n    let idx: u32 = " + b_indices + "[i];\n    " + b_out + "[i] = " + b_vals + "[idx];\n}\n"
+    validate_with_naga_if_present(wgsl_src)
+
+    let DecodedFixture zero_bound ← build_synthetic_kir("empty_bound", [sexp_buffer_param("carrier_only", "Read", «(string "Element")», sexp_scalar_elem("F32"))], [], [])
+    mut kir_names.ModuleNames mod_zero ← kir_names.new_module_names()
+    let BindingPlan zero_plan ← plan_bindings(zero_bound.tree, zero_bound.stage, zero_bound.decoded, mut mod_zero) ⊥ BindingPlan { stage_name ← "", all_params ← [], bindings ← [], unused_carriers ← [] }
+    assert zero_plan.bindings.length() ≡ 0
+    assert zero_plan.unused_carriers.length() ≡ 1
+    assert emit_binding_decls(zero_plan) ≡ ""
+}

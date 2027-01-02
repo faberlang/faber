@@ -12,18 +12,25 @@ use std::collections::BTreeSet;
 
 use radix_diagnostics::{Edition, Span};
 
+use crate::codegen::Target;
 use crate::driver::{
-    ModuleImportContract, Session, adjust_diagnostic_lines_for_body, check_peeled_faber_version,
-    peel_raw_source, resolve_peeled_edition, resolve_peeled_lex_pack, source_load_diagnostic,
+    AnalyzeRequest, ModuleImportContract, PackageKernelTemplateAdmissions, Session,
+    adjust_diagnostic_lines_for_body, analyze_source_with_kernel_template_admissions,
+    check_peeled_faber_version, peel_raw_source, resolve_peeled_edition, resolve_peeled_lex_pack,
+    source_load_diagnostic,
 };
 use crate::lexer::{Interner, KeywordId, KeywordPack, LexOptions, lex_with_options};
 use crate::locale::{KeywordSurface, LocalePack, latin_locale_pack};
 use crate::parser::{ParseOptions, parse_with_options};
-use crate::program::compile::file_interface_for_program_with_locale;
+use crate::program::compile::{
+    file_interface_for_program_with_locale, prepare_program_module_for_name,
+};
 use crate::program::export_surface::{program_declaration_surface, program_export_surface};
+use crate::program::interface_snapshot::extract_file_interface_with_identity;
 use crate::semantic::passes::visibility_annotation::VisibilityTier;
 use crate::syntax::{ImportKind, Program, StmtKind};
 use crate::{Diagnostic, FaberOutput};
+use radix_module::file_interface::FileExportKind;
 
 use super::compile::{
     FaberReemitResult, FaberReemitStage, ReemitGeneratorMode, StagedFaberReemitResult,
@@ -162,6 +169,8 @@ pub fn reemit_faber_test_section_staged(
     let test_session = source_session.re_wrap(test_config);
 
     let ctx = build_test_section_context(
+        &test_session,
+        name,
         source_pack.as_ref(),
         emit_pack,
         edition,
@@ -223,6 +232,8 @@ pub fn reemit_faber_test_section_staged(
 /// Build the sibling-program [`ModuleImportContract`] and implicit selective self-import line
 /// matching `radix-program`'s test-section visibility rules.
 fn build_test_section_context(
+    source_session: &Session,
+    name: &str,
     source_pack: Option<&LocalePack>,
     emit_pack: &LocalePack,
     edition: Edition,
@@ -256,7 +267,7 @@ fn build_test_section_context(
         };
     };
 
-    let interface = file_interface_for_program_with_locale(
+    let mut interface = file_interface_for_program_with_locale(
         &program,
         &parsed_program.interner,
         None,
@@ -287,6 +298,45 @@ fn build_test_section_context(
         .map(|(name, _)| name.clone())
         .collect();
     exported_names.sort();
+
+    // `file_interface_for_program_with_locale` is syntax-only and omits `FileExportKind::Space`.
+    // When the sibling program declares any `space`, analyze it to merge checked space exports
+    // so the synthesized self-import does not fail semantic analysis with E0578.
+    if program
+        .statements
+        .iter()
+        .any(|stmt| matches!(stmt.kind, StmtKind::Space(_)))
+        && let Ok(prepared) = prepare_program_module_for_name(name, program_body, source_session)
+    {
+        let mut sibling_session = prepared.session;
+        sibling_session.config.keep_authored_constants = true;
+        sibling_session.config.target = Target::HirFaber;
+        sibling_session.config = sibling_session.config.with_explicit_edition(edition);
+        if let Some(pack) = source_pack {
+            sibling_session.config = sibling_session
+                .config
+                .with_resolved_locale_pack(pack.clone());
+        }
+        let admissions = PackageKernelTemplateAdmissions::from_export_surface(&exports);
+        if let Ok(analysis) = analyze_source_with_kernel_template_admissions(
+            &sibling_session,
+            name,
+            program_body,
+            AnalyzeRequest {
+                cli_program: None,
+                contract: prepared.contract,
+            },
+            &admissions,
+        ) && let Ok(checked) =
+            extract_file_interface_with_identity(&analysis, &exported_names, name, None)
+        {
+            for export in checked.exports.into_values() {
+                if matches!(export.kind, FileExportKind::Space(_)) {
+                    interface.insert(export);
+                }
+            }
+        }
+    }
 
     let specifier = fresh_self_test_specifier(test_content);
     let mut contract = ModuleImportContract::default();
