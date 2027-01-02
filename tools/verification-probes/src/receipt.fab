@@ -1,0 +1,808 @@
++++ toml
+locale = "en"
+
++++ faber
+# receipt.fab — typed JSONL verification probe receipt
+#
+# Defines the canonical 6-field probe result key, run metadata, typed error
+# union, strict JSONL serialization/parsing via faber:json, and key-set diffing.
+
+import from "faber:json"
+
+import from "faber:value"
+
+@ public
+const signed SCHEMA_VERSION = 1
+
+@ public
+class ResultKey {
+    let string probe
+    let string case_id
+    let string input_locale
+    let string diagnostic_locale
+    let string target
+    let string mode
+}
+
+@ public
+class RunMetadata {
+    let signed schema_version
+    let string compiler_revision
+    let string provider
+    let map<string, string> options
+}
+
+@ public
+class ProbeResult {
+    let ResultKey key
+    let string status
+    let string ∪ none diagnostic_code
+    let string ∪ none diagnostic_phase
+    let string ∪ none diagnostic_text
+    let signed ∪ none exit_code
+    let signed ∪ none elapsed_ms
+    let signed ∪ none fault_count
+    let string ∪ none detail
+}
+
+@ public
+class Receipt {
+    let RunMetadata meta
+    let list<ProbeResult> rows
+}
+
+@ public
+class KeySetDiff {
+    let list<ResultKey> missing
+    let list<ResultKey> extra
+}
+
+@ public
+union ReceiptError {
+    @ shared
+    string message
+
+    MalformedJson {
+        signed line
+    },
+    MalformedRecord {
+        signed line
+    },
+    InvalidStatus {
+        signed line
+        string status
+    },
+    MissingMetadata,
+    DuplicateMetadata {
+        signed line
+    },
+    DuplicateKey {
+        signed line
+        string key
+    }
+}
+
+const list<string> VALID_STATUSES = ["pass", "fail", "refused", "not_applicable", "unsupported_provider", "compile_failure", "executable_mismatch", "error"]
+
+const list<string> FAILING_STATUSES = ["fail", "compile_failure", "executable_mismatch", "error"]
+
+const list<string> META_KEYS = ["kind", "schema_version", "compiler_revision", "provider", "options"]
+
+const list<string> RESULT_KEYS = ["kind", "probe", "case", "input_locale", "diagnostic_locale", "target", "mode", "status", "diagnostic_code", "diagnostic_phase", "diagnostic_text", "exit_code", "elapsed_ms", "fault_count", "detail"]
+
+@ public
+fn is_valid_status(string status) → bool {
+    return status ∈ VALID_STATUSES
+}
+
+@ public
+fn is_failing_status(string status) → bool {
+    return status ∈ FAILING_STATUSES
+}
+
+@ public
+fn key_string(ResultKey key) → string {
+    let list<value> parts ← [key.probe ↦ value, key.case_id ↦ value, key.input_locale ↦ value, key.diagnostic_locale ↦ value, key.target ↦ value, key.mode ↦ value]
+
+    do {
+        let json doc ↤ parts ↦ value
+        return json.stringify(doc)
+    }
+    catch err {
+        panic err
+    }
+}
+
+@ public
+fn keys_equal(ResultKey a, ResultKey b) → bool {
+    if a.probe ≢ b.probe then return false
+
+    if a.case_id ≢ b.case_id then return false
+
+    if a.input_locale ≢ b.input_locale then return false
+
+    if a.diagnostic_locale ≢ b.diagnostic_locale then return false
+
+    if a.target ≢ b.target then return false
+
+    return a.mode ≡ b.mode
+}
+
+fn sort_keys(list<ResultKey> keys) → list<ResultKey> {
+    mut list<ResultKey> out ← copy keys
+    out.sort(fn (ResultKey k) capture ∴ k.mode)
+    out.sort(fn (ResultKey k) capture ∴ k.target)
+    out.sort(fn (ResultKey k) capture ∴ k.diagnostic_locale)
+    out.sort(fn (ResultKey k) capture ∴ k.input_locale)
+    out.sort(fn (ResultKey k) capture ∴ k.case_id)
+    out.sort(fn (ResultKey k) capture ∴ k.probe)
+    return out
+}
+
+@ public
+fn canonical_rows(list<ProbeResult> rows) → list<ProbeResult> {
+    mut list<ProbeResult> out ← copy rows
+    out.sort(fn (ProbeResult r) capture ∴ r.key.mode)
+    out.sort(fn (ProbeResult r) capture ∴ r.key.target)
+    out.sort(fn (ProbeResult r) capture ∴ r.key.diagnostic_locale)
+    out.sort(fn (ProbeResult r) capture ∴ r.key.input_locale)
+    out.sort(fn (ProbeResult r) capture ∴ r.key.case_id)
+    out.sort(fn (ProbeResult r) capture ∴ r.key.probe)
+    return out
+}
+
+fn opt_string_value(string ∪ none val) → value {
+    if val ⊨ none then return null ↦ value
+
+    return val ↦ value
+}
+
+fn opt_signed_value(signed ∪ none val) → value {
+    if val ⊨ none then return null ↦ value
+
+    return val ↦ value
+}
+
+@ public
+fn render_meta_line(RunMetadata meta) → string ⇥ string {
+    mut map<string, value> opt_map ← empty
+
+    for from meta.options at [k] let v {
+        opt_map[k] ↤ v
+    }
+
+    mut map<string, value> fields ← empty
+    fields["kind"] ↤ "meta"
+    fields["schema_version"] ↤ meta.schema_version
+    fields["compiler_revision"] ↤ meta.compiler_revision
+    fields["provider"] ↤ meta.provider
+    fields["options"] ↤ opt_map
+    let json doc ↤ fields ↦ value
+    return json.stringify(doc)
+}
+
+@ public
+fn render_result_line(ProbeResult row) → string ⇥ string {
+    mut map<string, value> fields ← empty
+    fields["kind"] ↤ "result"
+    fields["probe"] ↤ row.key.probe
+    fields["case"] ↤ row.key.case_id
+    fields["input_locale"] ↤ row.key.input_locale
+    fields["diagnostic_locale"] ↤ row.key.diagnostic_locale
+    fields["target"] ↤ row.key.target
+    fields["mode"] ↤ row.key.mode
+    fields["status"] ↤ row.status
+    fields["diagnostic_code"] ← opt_string_value(row.diagnostic_code)
+    fields["diagnostic_phase"] ← opt_string_value(row.diagnostic_phase)
+    fields["diagnostic_text"] ← opt_string_value(row.diagnostic_text)
+    fields["exit_code"] ← opt_signed_value(row.exit_code)
+    fields["elapsed_ms"] ← opt_signed_value(row.elapsed_ms)
+    fields["fault_count"] ← opt_signed_value(row.fault_count)
+    fields["detail"] ← opt_string_value(row.detail)
+    let json doc ↤ fields ↦ value
+    return json.stringify(doc)
+}
+
+@ public
+fn render_jsonl(Receipt receipt) → string ⇥ string {
+    mut list<string> lines ← [render_meta_line(receipt.meta)]
+    let list<ProbeResult> sorted ← canonical_rows(receipt.rows)
+
+    for from sorted let row {
+        lines.append(render_result_line(row))
+    }
+
+    return lines.join("\n") + "\n"
+}
+
+fn parse_json_line(string line, signed line_no) → json ⇥ ReceiptError {
+    do {
+        return json.parse(line)
+    }
+    catch err {
+        throw variant MalformedJson { message ← "line §: §"(line_no, err), line ← line_no }
+    }
+}
+
+fn parse_json_object(string line, signed line_no) → map<string, value> ⇥ ReceiptError {
+    let json doc ← parse_json_line(line, line_no)
+    let value root ↤ doc
+
+    if ¬ value.is_map(root) then throw variant MalformedRecord { message ← "line §: expected JSON object"(line_no), line ← line_no }
+
+    return root ↦ map<string, value> ⊥ empty
+}
+
+fn check_allowed_keys(map<string, value> obj, list<string> allowed, signed line_no) → void ⇥ ReceiptError {
+    for from obj.keys() let k {
+        if k ∉ allowed then throw variant MalformedRecord { message ← "line §: unknown field '§'"(line_no, k), line ← line_no }
+    }
+}
+
+fn require_non_empty_field(map<string, value> obj, string field, signed line_no) → string ⇥ ReceiptError {
+    if ¬ obj.has(field) then throw variant MalformedRecord { message ← "line §: missing field '§'"(line_no, field), line ← line_no }
+
+    let value raw ← obj[field]
+
+    if ¬ value.is_string(raw) then throw variant MalformedRecord { message ← "line §: field '§' must be a string"(line_no, field), line ← line_no }
+
+    let string val ↤ raw ⊥ ""
+
+    if val ≡ "" then throw variant MalformedRecord { message ← "line §: field '§' must not be empty"(line_no, field), line ← line_no }
+
+    return val
+}
+
+fn parse_options(map<string, value> obj, signed line_no) → map<string, string> ⇥ ReceiptError {
+    if ¬ obj.has("options") then throw variant MalformedRecord { message ← "line §: missing field 'options'"(line_no), line ← line_no }
+
+    let value raw ← obj["options"]
+
+    if ¬ value.is_map(raw) then throw variant MalformedRecord { message ← "line §: field 'options' must be an object"(line_no), line ← line_no }
+
+    let map<string, value> raw_map ↤ raw ⊥ empty
+    mut map<string, string> out ← empty
+
+    for from raw_map at [k] let v {
+        if ¬ value.is_string(v) then throw variant MalformedRecord { message ← "line §: option '§' must be a string"(line_no, k), line ← line_no }
+
+        out[k] ↤ v ⊥ ""
+    }
+
+    return out
+}
+
+fn parse_meta_record(map<string, value> obj, signed line_no) → RunMetadata ⇥ ReceiptError {
+    check_allowed_keys(obj, META_KEYS, line_no)
+
+    if ¬ obj.has("schema_version") then throw variant MalformedRecord { message ← "line §: missing field 'schema_version'"(line_no), line ← line_no }
+
+    let value ver_raw ← obj["schema_version"]
+
+    if ¬ value.is_int(ver_raw) then throw variant MalformedRecord { message ← "line §: field 'schema_version' must be an integer"(line_no), line ← line_no }
+
+    let signed ver ↤ ver_raw ⊥ 0
+
+    if ver ≢ SCHEMA_VERSION then throw variant MalformedRecord { message ← "line §: unsupported schema_version §"(line_no, ver), line ← line_no }
+
+    let string compiler_revision ← require_non_empty_field(obj, "compiler_revision", line_no)
+    let string provider ← require_non_empty_field(obj, "provider", line_no)
+    let map<string, string> options ← parse_options(obj, line_no)
+    return RunMetadata { schema_version ← ver, compiler_revision ← compiler_revision, provider ← provider, options ← options }
+}
+
+fn parse_opt_string(map<string, value> obj, string field, signed line_no) → string ∪ none ⇥ ReceiptError {
+    if ¬ obj.has(field) then return null
+
+    let value raw ← obj[field]
+
+    if raw ⊨ none then return null
+
+    if ¬ value.is_string(raw) then throw variant MalformedRecord { message ← "line §: field '§' must be string or null"(line_no, field), line ← line_no }
+
+    return raw ↦ string ⊥ ""
+}
+
+fn parse_opt_signed(map<string, value> obj, string field, signed line_no, bool non_neg) → signed ∪ none ⇥ ReceiptError {
+    if ¬ obj.has(field) then return null
+
+    let value raw ← obj[field]
+
+    if raw ⊨ none then return null
+
+    if ¬ value.is_int(raw) then throw variant MalformedRecord { message ← "line §: field '§' must be integer or null"(line_no, field), line ← line_no }
+
+    let signed n ↤ raw ⊥ 0
+
+    if non_neg and n ≺ 0 {
+        throw variant MalformedRecord { message ← "line §: field '§' must be non-negative"(line_no, field), line ← line_no }
+    }
+
+    return n
+}
+
+fn parse_status_field(map<string, value> obj, signed line_no) → string ⇥ ReceiptError {
+    let string status ← require_non_empty_field(obj, "status", line_no)
+
+    if ¬ is_valid_status(status) then throw variant InvalidStatus { message ← "line §: invalid status '§'"(line_no, status), line ← line_no, status ← status }
+
+    return status
+}
+
+fn parse_result_key(map<string, value> obj, signed line_no) → ResultKey ⇥ ReceiptError {
+    let string probe ← require_non_empty_field(obj, "probe", line_no)
+    let string case_id ← require_non_empty_field(obj, "case", line_no)
+    let string input_locale ← require_non_empty_field(obj, "input_locale", line_no)
+    let string diagnostic_locale ← require_non_empty_field(obj, "diagnostic_locale", line_no)
+    let string target ← require_non_empty_field(obj, "target", line_no)
+    let string mode ← require_non_empty_field(obj, "mode", line_no)
+    return ResultKey { probe ← probe, case_id ← case_id, input_locale ← input_locale, diagnostic_locale ← diagnostic_locale, target ← target, mode ← mode }
+}
+
+fn parse_result_record(map<string, value> obj, signed line_no) → ProbeResult ⇥ ReceiptError {
+    check_allowed_keys(obj, RESULT_KEYS, line_no)
+    let ResultKey key ← parse_result_key(obj, line_no)
+    let string status ← parse_status_field(obj, line_no)
+    let string ∪ none diagnostic_code ← parse_opt_string(obj, "diagnostic_code", line_no)
+    let string ∪ none diagnostic_phase ← parse_opt_string(obj, "diagnostic_phase", line_no)
+    let string ∪ none diagnostic_text ← parse_opt_string(obj, "diagnostic_text", line_no)
+    let signed ∪ none exit_code ← parse_opt_signed(obj, "exit_code", line_no, false)
+    let signed ∪ none elapsed_ms ← parse_opt_signed(obj, "elapsed_ms", line_no, true)
+    let signed ∪ none fault_count ← parse_opt_signed(obj, "fault_count", line_no, true)
+    let string ∪ none detail ← parse_opt_string(obj, "detail", line_no)
+    return ProbeResult { key ← key, status ← status, diagnostic_code ← diagnostic_code, diagnostic_phase ← diagnostic_phase, diagnostic_text ← diagnostic_text, exit_code ← exit_code, elapsed_ms ← elapsed_ms, fault_count ← fault_count, detail ← detail }
+}
+
+fn strip_trailing_cr(string raw) → string {
+    if ¬ raw.ends_with("\r") then return raw
+
+    return raw.slice(0, raw.length() - 1) ⊥ raw
+}
+
+@ public
+fn parse_jsonl(string wire) → Receipt ⇥ ReceiptError {
+    mut RunMetadata ∪ none meta ← null
+    mut list<ProbeResult> rows ← empty
+    mut set<string> seen_keys ← empty
+    mut signed line_no ← 0
+
+    for from wire.split("\n") let raw_line {
+        line_no ↑
+        let string line ← strip_trailing_cr(raw_line)
+
+        if line ≡ "" then continue
+
+        let map<string, value> obj ← parse_json_object(line, line_no)
+        let string kind ← require_non_empty_field(obj, "kind", line_no)
+
+        switch kind {
+            case "meta" {
+                if meta ⊭ none then throw variant DuplicateMetadata { message ← "line §: duplicate metadata record"(line_no), line ← line_no }
+
+                meta ← parse_meta_record(obj, line_no)
+            }
+            case "result" {
+                let ProbeResult row ← parse_result_record(obj, line_no)
+                let string k_str ← key_string(row.key)
+
+                if k_str ∈ seen_keys then throw variant DuplicateKey { message ← "line §: duplicate result key §"(line_no, k_str), line ← line_no, key ← k_str }
+
+                seen_keys.add(k_str)
+                rows.append(row)
+            }
+            default then throw variant MalformedRecord { message ← "line §: unknown record kind '§'"(line_no, kind), line ← line_no }
+        }
+    }
+
+    if meta ⊨ none then throw variant MissingMetadata { message ← "missing metadata record" }
+
+    return Receipt { meta ← meta, rows ← canonical_rows(rows) }
+}
+
+fn key_set_of(list<ResultKey> keys) → set<string> {
+    mut set<string> out ← empty
+
+    for from keys let k {
+        out.add(key_string(k))
+    }
+
+    return out
+}
+
+fn collect_absent(list<ResultKey> source, set<string> against) → list<ResultKey> {
+    mut list<ResultKey> out ← empty
+    mut set<string> added ← empty
+
+    for from source let k {
+        let string ks ← key_string(k)
+
+        if ks ∉ against and ks ∉ added {
+            added.add(ks)
+            out.append(k)
+        }
+    }
+
+    return sort_keys(out)
+}
+
+@ public
+fn diff_keys(list<ResultKey> expected, list<ResultKey> actual) → KeySetDiff {
+    let set<string> actual_set ← key_set_of(actual)
+    let set<string> expected_set ← key_set_of(expected)
+    return KeySetDiff { missing ← collect_absent(expected, actual_set), extra ← collect_absent(actual, expected_set) }
+}
+
+@ public
+fn diff_receipt_keys(Receipt expected, Receipt actual) → KeySetDiff {
+    let list<ResultKey> exp_keys ← expected.rows.map(fn (ProbeResult r) capture ∴ r.key)
+    let list<ResultKey> act_keys ← actual.rows.map(fn (ProbeResult r) capture ∴ r.key)
+    return diff_keys(exp_keys, act_keys)
+}
+
++++ faber test
+fn make_key(string probe, string case_id, string target, string mode) → ResultKey {
+    return ResultKey {
+        probe ← probe,
+        case_id ← case_id,
+        input_locale ← "en",
+        diagnostic_locale ← "en",
+        target ← target,
+        mode ← mode
+    }
+}
+
+fn make_meta() → RunMetadata {
+    mut map<string, string> opts ← empty
+    opts["opt_a"] ← "val_1"
+    opts["escaped"] ← «quote "here" and \ slash»
+    return RunMetadata {
+        schema_version ← SCHEMA_VERSION,
+        compiler_revision ← "1.45.0-danger-zone",
+        provider ← "clif-jit",
+        options ← opts
+    }
+}
+
+fn make_row(ResultKey key, string status) → ProbeResult {
+    return ProbeResult {
+        key ← key,
+        status ← status,
+        diagnostic_code ← null,
+        diagnostic_phase ← null,
+        diagnostic_text ← null,
+        exit_code ← 0,
+        elapsed_ms ← 0,
+        fault_count ← 0,
+        detail ← null
+    }
+}
+
+fn render_ok(Receipt r) → string {
+    do {
+        return render_jsonl(r)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn render_row_ok(ProbeResult row) → string {
+    do {
+        return render_result_line(row)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn render_meta_ok(RunMetadata meta) → string {
+    do {
+        return render_meta_line(meta)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn parse_ok(string wire) → Receipt {
+    do {
+        return parse_jsonl(wire)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+fn error_tag(string wire) → string {
+    do {
+        let Receipt ? ← parse_jsonl(wire)
+        return "ok"
+    }
+    catch err {
+        match err {
+            case MalformedJson let ?, line {
+                return "MalformedJson:§"(line)
+            }
+            case MalformedRecord let ?, line {
+                return "MalformedRecord:§"(line)
+            }
+            case InvalidStatus let ?, line, status {
+                return "InvalidStatus:§:§"(line, status)
+            }
+            case MissingMetadata let ? {
+                return "MissingMetadata"
+            }
+            case DuplicateMetadata let ?, line {
+                return "DuplicateMetadata:§"(line)
+            }
+            case DuplicateKey let ?, line, key {
+                return "DuplicateKey:§"(line)
+            }
+        }
+    }
+}
+
+fn byte_str(signed code) → string {
+    do {
+        return ([code] ↦ list<b8>) ↦ string
+    }
+    catch err {
+        panic err
+    }
+}
+
+describe "verification probe receipt" {
+    test "round-trips escaped text and multibyte unicode" {
+        let string ctrl ← byte_str(7)
+        let string tricky_text ← «line1§line2	tab "quoted" \ backslash ctrl:§ unicode: λ𝄞»("\n", ctrl)
+        let string tricky_detail ← «detail with "quotes", \slash, tab:§, newline:§, λ»("\t", "\n")
+        mut map<string, string> opts ← empty
+        opts["flag"] ← «a"b\c§d»("\n")
+        opts["unicode"] ← "λ𝄞"
+        let RunMetadata meta ← RunMetadata {
+            schema_version ← SCHEMA_VERSION,
+            compiler_revision ← "rev-123",
+            provider ← "clif",
+            options ← opts
+        }
+        let ProbeResult row ← ProbeResult {
+            key ← make_key("compile", "case-escape", "clif", "check"),
+            status ← "compile_failure",
+            diagnostic_code ← "E0438",
+            diagnostic_phase ← "semantic",
+            diagnostic_text ← tricky_text,
+            exit_code ← 65,
+            elapsed_ms ← 12,
+            fault_count ← 1,
+            detail ← tricky_detail
+        }
+        let Receipt original ← Receipt { meta ← meta, rows ← [row] }
+        let string wire ← render_ok(original)
+        let Receipt parsed ← parse_ok(wire)
+        assert parsed.meta.schema_version ≡ SCHEMA_VERSION
+        assert parsed.meta.compiler_revision ≡ "rev-123"
+        assert parsed.meta.provider ≡ "clif"
+        assert (parsed.meta.options.get("flag") coalesce "") ≡ opts["flag"]
+        assert (parsed.meta.options.get("unicode") coalesce "") ≡ "λ𝄞"
+        assert parsed.rows.length() ≡ 1
+        let ProbeResult back ← parsed.rows[0]
+        assert keys_equal(back.key, row.key)
+        assert back.status ≡ "compile_failure"
+        assert (back.diagnostic_code coalesce "") ≡ "E0438"
+        assert (back.diagnostic_phase coalesce "") ≡ "semantic"
+        assert (back.diagnostic_text coalesce "") ≡ tricky_text
+        assert (back.exit_code coalesce -999) ≡ 65
+        assert (back.elapsed_ms coalesce -999) ≡ 12
+        assert (back.fault_count coalesce -999) ≡ 1
+        assert (back.detail coalesce "") ≡ tricky_detail
+    }
+
+    test "distinguishes explicit unknown (none/null) from zero (0)" {
+        let ProbeResult zeros ← ProbeResult {
+            key ← make_key("run", "zero-case", "clif", "jit"),
+            status ← "pass",
+            diagnostic_code ← null,
+            diagnostic_phase ← null,
+            diagnostic_text ← null,
+            exit_code ← 0,
+            elapsed_ms ← 0,
+            fault_count ← 0,
+            detail ← null
+        }
+        let ProbeResult unknowns ← ProbeResult {
+            key ← make_key("run", "null-case", "clif", "jit"),
+            status ← "not_applicable",
+            diagnostic_code ← null,
+            diagnostic_phase ← null,
+            diagnostic_text ← null,
+            exit_code ← null,
+            elapsed_ms ← null,
+            fault_count ← null,
+            detail ← null
+        }
+        let Receipt r ← Receipt { meta ← make_meta(), rows ← [zeros, unknowns] }
+        let string wire ← render_ok(r)
+        assert wire.contains(«"exit_code":0»)
+        assert wire.contains(«"elapsed_ms":0»)
+        assert wire.contains(«"fault_count":0»)
+        assert wire.contains(«"exit_code":null»)
+        assert wire.contains(«"elapsed_ms":null»)
+        assert wire.contains(«"fault_count":null»)
+        let Receipt parsed ← parse_ok(wire)
+        assert parsed.rows.length() ≡ 2
+        let ProbeResult got_null ← parsed.rows[0]
+        let ProbeResult got_zero ← parsed.rows[1]
+        assert got_null.key.case_id ≡ "null-case"
+        assert got_null.exit_code ⊨ none
+        assert got_null.elapsed_ms ⊨ none
+        assert got_null.fault_count ⊨ none
+        assert got_zero.key.case_id ≡ "zero-case"
+        assert got_zero.exit_code ⊭ none
+        assert got_zero.elapsed_ms ⊭ none
+        assert got_zero.fault_count ⊭ none
+        assert got_zero.exit_code ≡ 0
+        assert got_zero.elapsed_ms ≡ 0
+        assert got_zero.fault_count ≡ 0
+
+        # Missing optional fields in JSON must become none, never 0.
+        let string omitted_wire ← "§\n§\n"(
+            render_meta_ok(make_meta()),
+            «{"kind":"result","probe":"run","case":"omitted","input_locale":"en","diagnostic_locale":"en","target":"clif","mode":"jit","status":"pass"}»
+        )
+        let Receipt omitted_parsed ← parse_ok(omitted_wire)
+        let ProbeResult omitted ← omitted_parsed.rows[0]
+        assert omitted.diagnostic_code ⊨ none
+        assert omitted.diagnostic_phase ⊨ none
+        assert omitted.diagnostic_text ⊨ none
+        assert omitted.exit_code ⊨ none
+        assert omitted.elapsed_ms ⊨ none
+        assert omitted.fault_count ⊨ none
+        assert omitted.detail ⊨ none
+
+        # Negative exit_code is valid, unlike elapsed_ms and fault_count.
+        let string neg_exit_wire ← "§\n§\n"(
+            render_meta_ok(make_meta()),
+            «{"kind":"result","probe":"run","case":"neg-exit","input_locale":"en","diagnostic_locale":"en","target":"clif","mode":"jit","status":"fail","exit_code":-1,"elapsed_ms":0,"fault_count":0}»
+        )
+        let Receipt neg_parsed ← parse_ok(neg_exit_wire)
+        assert (neg_parsed.rows[0].exit_code coalesce 0) ≡ -1
+    }
+
+    test "validates allowed and failing statuses" {
+        let list<string> valid ← [
+            "pass",
+            "fail",
+            "refused",
+            "not_applicable",
+            "unsupported_provider",
+            "compile_failure",
+            "executable_mismatch",
+            "error"
+        ]
+        mut list<ProbeResult> rows ← empty
+
+        for from valid at [i] let st {
+            assert is_valid_status(st)
+            rows.append(make_row(make_key("p", "c§"(i), "clif", "run"), st))
+        }
+
+        assert is_failing_status("fail")
+        assert is_failing_status("compile_failure")
+        assert is_failing_status("executable_mismatch")
+        assert is_failing_status("error")
+        assert ¬ is_failing_status("pass")
+        assert ¬ is_failing_status("refused")
+        assert ¬ is_failing_status("not_applicable")
+        assert ¬ is_failing_status("unsupported_provider")
+        assert ¬ is_valid_status("unknown_status")
+        let Receipt ok ← parse_ok(render_ok(Receipt { meta ← make_meta(), rows ← rows }))
+        assert ok.rows.length() ≡ 8
+        let string meta_line ← render_meta_ok(make_meta())
+        let ProbeResult bad_row ← make_row(make_key("p", "bad", "clif", "run"), "bogus")
+        let string bad_wire ← "§\n§\n"(meta_line, render_row_ok(bad_row))
+        assert error_tag(bad_wire) ≡ "InvalidStatus:2:bogus"
+    }
+
+    test "rejects malformed records, types, and metadata errors" {
+        let string meta_line ← render_meta_ok(make_meta())
+        let string good_row ← render_row_ok(make_row(make_key("p", "c1", "clif", "run"), "pass"))
+        assert error_tag("") ≡ "MissingMetadata"
+        assert error_tag("§\n"(good_row)) ≡ "MissingMetadata"
+        assert error_tag("§\n{bad json\n"(meta_line)) ≡ "MalformedJson:2"
+        assert error_tag("§\n[1,2,3]\n"(meta_line)) ≡ "MalformedRecord:2"
+        assert error_tag("§\n§\n"(meta_line, meta_line)) ≡ "DuplicateMetadata:2"
+        assert error_tag("§\n§\n"(meta_line, «{"kind":"unknown"}»)) ≡ "MalformedRecord:2"
+        assert error_tag(«{"kind":"meta","schema_version":2,"compiler_revision":"r","provider":"p","options":{}}» + "\n") ≡ "MalformedRecord:1"
+        assert error_tag(«{"kind":"meta","schema_version":1,"compiler_revision":"r","provider":"p","options":{"k":1}}» + "\n") ≡ "MalformedRecord:1"
+        assert error_tag(«{"kind":"meta","schema_version":1,"compiler_revision":"r","provider":"p","options":{},"extra":1}» + "\n") ≡ "MalformedRecord:1"
+        let string base ← «{"kind":"result","probe":"p","case":"c","input_locale":"en","diagnostic_locale":"en","target":"clif","mode":"run","status":"pass"»
+        assert error_tag("§\n§§\n"(meta_line, base, «,"extra_key":true}»)) ≡ "MalformedRecord:2"
+        assert error_tag("§\n§§\n"(meta_line, base, «,"exit_code":"0"}»)) ≡ "MalformedRecord:2"
+        assert error_tag("§\n§§\n"(meta_line, base, «,"exit_code":true}»)) ≡ "MalformedRecord:2"
+        assert error_tag("§\n§§\n"(meta_line, base, «,"elapsed_ms":1.5}»)) ≡ "MalformedRecord:2"
+        assert error_tag("§\n§§\n"(meta_line, base, «,"elapsed_ms":-1}»)) ≡ "MalformedRecord:2"
+        assert error_tag("§\n§§\n"(meta_line, base, «,"fault_count":-2}»)) ≡ "MalformedRecord:2"
+        let string empty_key ← «{"kind":"result","probe":"","case":"c","input_locale":"en","diagnostic_locale":"en","target":"clif","mode":"run","status":"pass"}»
+        assert error_tag("§\n§\n"(meta_line, empty_key)) ≡ "MalformedRecord:2"
+    }
+
+    test "canonicalizes shuffled rows and checks key-set parity" {
+        let ProbeResult r1 ← make_row(make_key("b", "c1", "clif", "run"), "pass")
+        let ProbeResult r2 ← make_row(make_key("a", "c2", "isa", "build"), "pass")
+        let ProbeResult r3 ← make_row(make_key("a", "c1", "clif", "check"), "fail")
+        let Receipt original ← Receipt { meta ← make_meta(), rows ← [r1, r2, r3] }
+        let string meta_line ← render_meta_ok(make_meta())
+        let string shuffled_wire ← "§\r\n§\r\n§\r\n§\r\n"(
+            meta_line,
+            render_row_ok(r2),
+            render_row_ok(r3),
+            render_row_ok(r1)
+        )
+        let list<ProbeResult> direct_sorted ← canonical_rows([r1, r2, r3])
+        assert keys_equal(direct_sorted[0].key, r3.key)
+        assert keys_equal(direct_sorted[1].key, r2.key)
+        assert keys_equal(direct_sorted[2].key, r1.key)
+        let Receipt from_original ← parse_ok(render_ok(original))
+        let Receipt from_shuffled ← parse_ok(shuffled_wire)
+        assert from_shuffled.rows.length() ≡ 3
+        assert keys_equal(from_shuffled.rows[0].key, r3.key)
+        assert keys_equal(from_shuffled.rows[1].key, r2.key)
+        assert keys_equal(from_shuffled.rows[2].key, r1.key)
+        assert render_ok(from_original) ≡ render_ok(from_shuffled)
+        let KeySetDiff diff ← diff_receipt_keys(from_original, from_shuffled)
+        assert diff.missing.length() ≡ 0
+        assert diff.extra.length() ≡ 0
+        let KeySetDiff direct_diff ← diff_keys([r1.key, r2.key], [r2.key, r3.key])
+        assert direct_diff.missing.length() ≡ 1
+        assert direct_diff.extra.length() ≡ 1
+        assert keys_equal(direct_diff.missing[0], r1.key)
+        assert keys_equal(direct_diff.extra[0], r3.key)
+    }
+
+    test "reports single missing or extra key in diff_receipt_keys" {
+        let ProbeResult r1 ← make_row(make_key("p", "c1", "clif", "run"), "pass")
+        let ProbeResult r2 ← make_row(make_key("p", "c2", "clif", "run"), "pass")
+        let ProbeResult r3 ← make_row(make_key("p", "c3", "clif", "run"), "pass")
+        let Receipt expected ← Receipt { meta ← make_meta(), rows ← [r1, r2] }
+        let Receipt missing_one ← Receipt { meta ← make_meta(), rows ← [r1] }
+        let KeySetDiff d_miss ← diff_receipt_keys(expected, missing_one)
+        assert d_miss.missing.length() ≡ 1
+        assert d_miss.extra.length() ≡ 0
+        assert keys_equal(d_miss.missing[0], r2.key)
+        let Receipt extra_one ← Receipt { meta ← make_meta(), rows ← [r1, r2, r3] }
+        let KeySetDiff d_extra ← diff_receipt_keys(expected, extra_one)
+        assert d_extra.missing.length() ≡ 0
+        assert d_extra.extra.length() ≡ 1
+        assert keys_equal(d_extra.extra[0], r3.key)
+    }
+
+    test "rejects duplicate 6-field keys including conflicting records" {
+        let ResultKey k ← make_key("p", "dup", "clif", "run")
+        let ProbeResult first ← make_row(k, "pass")
+        let ProbeResult conflict ← make_row(k, "fail")
+        let string conflict_wire ← "§\n§\n§\n"(render_meta_ok(make_meta()), render_row_ok(first), render_row_ok(conflict))
+        assert error_tag(conflict_wire) ≡ "DuplicateKey:3"
+        let string identical_wire ← "§\n§\n§\n"(render_meta_ok(make_meta()), render_row_ok(first), render_row_ok(first))
+        assert error_tag(identical_wire) ≡ "DuplicateKey:3"
+    }
+
+    test "key_string is injective across delimiter characters" {
+        let ResultKey a ← ResultKey {
+            probe ← "a,b",
+            case_id ← "c",
+            input_locale ← "en",
+            diagnostic_locale ← "en",
+            target ← "clif",
+            mode ← "run"
+        }
+        let ResultKey b ← ResultKey {
+            probe ← "a",
+            case_id ← "b,c",
+            input_locale ← "en",
+            diagnostic_locale ← "en",
+            target ← "clif",
+            mode ← "run"
+        }
+        assert key_string(a) ≢ key_string(b)
+    }
+}
