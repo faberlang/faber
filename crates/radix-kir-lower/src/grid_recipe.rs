@@ -188,6 +188,8 @@ pub(crate) use radix_kir_builders::helpers::{
 pub struct GridOperands {
     /// Proven contiguous rows selected by an exact retained coordinate prefix.
     pub retained_prefix: Option<RetainedPrefix>,
+    /// Concrete source axis extents when statically known.
+    pub source_dims: Option<Vec<u64>>,
     /// Whether this reduction requires a defined combination order.
     pub ordered: bool,
     /// The term, when it computes on its element.
@@ -476,7 +478,7 @@ fn is_scalar_i64_record_projection(
 
 /// Whether `function` is a reduction term that returns its source element:
 /// the last parameter (after the coordinates), returned from the one block
-/// directly or through a pure unprojected copy chain of matching type.
+/// directly or through a forward def-before-use copy chain of matching type.
 pub(crate) fn returns_its_element(function: &MirFunction, rank: u8) -> bool {
     let [block] = function.blocks.as_slice() else {
         return false;
@@ -494,7 +496,8 @@ pub(crate) fn returns_its_element(function: &MirFunction, rank: u8) -> bool {
         Slot::Temp(id) => function.temps.iter().find(|t| t.id == id).map(|t| t.ty),
         Slot::Local(id) => function.locals.iter().find(|l| l.id == id).map(|l| l.ty),
     };
-    let mut copies: BTreeMap<Slot, MirOperand> = BTreeMap::new();
+    let mut written = BTreeSet::new();
+    let mut current = Slot::Local(element.local);
     for statement in &block.statements {
         let MirStatementKind::Assign { place, value } = &statement.kind else {
             return false;
@@ -502,36 +505,24 @@ pub(crate) fn returns_its_element(function: &MirFunction, rank: u8) -> bool {
         let MirValueKind::Operand(operand) = &value.kind else {
             return false;
         };
-        if value.ty != element.ty {
+        if value.ty != element.ty || slot_of_operand(operand) != Some(current) {
             return false;
         }
-        let Some(slot) = slot_of_place(place) else {
+        let Some(dest) = slot_of_place(place) else {
             return false;
         };
-        if slot == Slot::Local(element.local)
-            || slot_ty(slot) != Some(element.ty)
-            || copies.insert(slot, operand.clone()).is_some()
+        if function
+            .params
+            .iter()
+            .any(|param| Slot::Local(param.local) == dest)
+            || slot_ty(dest) != Some(element.ty)
+            || !written.insert(dest)
         {
             return false;
         }
+        current = dest;
     }
-    let mut current = returned;
-    let mut seen = BTreeSet::new();
-    loop {
-        if operand_local(current) == Some(element.local) {
-            return seen.len() == copies.len();
-        }
-        let Some(slot) = slot_of_operand(current) else {
-            return false;
-        };
-        if !seen.insert(slot) {
-            return false;
-        }
-        let Some(next) = copies.get(&slot) else {
-            return false;
-        };
-        current = next;
-    }
+    slot_of_operand(returned) == Some(current)
 }
 
 /// The cell count of `resource`, as a size: the declared literal, or the
@@ -1799,6 +1790,7 @@ fn analyze_grid_operands(
         };
         return Ok(GridOperands {
             retained_prefix: None,
+            source_dims: None,
             ordered: reduce.ordered,
             declared_body: false,
             term: None,
@@ -2277,6 +2269,7 @@ fn analyze_grid_operands(
     }
     let operands = GridOperands {
         retained_prefix,
+        source_dims: dims,
         ordered: reduce.ordered,
         declared_body: reduce.term_captures.is_none(),
         term,
@@ -2326,10 +2319,14 @@ fn analyze_grid_operands(
 }
 
 /// Whether `group` maps every bucket directly from distinct source
-/// coordinate axes without captures, remapping, or modulo/quotient scatter.
-fn is_positional_axis_group(group: &ScanGroup, rank: u8) -> bool {
+/// coordinate axes covering `rank - 1` axes with matching source extents,
+/// without captures, remapping, or modulo/quotient scatter.
+fn is_positional_axis_group(group: &ScanGroup, rank: u8, source_dims: Option<&[u64]>) -> bool {
     let rank_usize = usize::from(rank);
-    if rank < 2 || group.axes.is_empty() || group.axes.len() >= rank_usize {
+    let Some(dims) = source_dims.filter(|dims| dims.len() == rank_usize) else {
+        return false;
+    };
+    if rank < 2 || group.axes.len() != rank_usize - 1 {
         return false;
     }
     let mut seen = BTreeSet::new();
@@ -2342,7 +2339,7 @@ fn is_positional_axis_group(group: &ScanGroup, rank: u8) -> bool {
         }) else {
             return false;
         };
-        if !seen.insert(coord_index) {
+        if dims[coord_index] != axis.extent || !seen.insert(coord_index) {
             return false;
         }
     }
@@ -2359,10 +2356,9 @@ fn is_identity_axis_sum(operands: &GridOperands) -> bool {
         && !operands.input_record
         && !operands.cpu_only_group_key
         && operands.group_captures.is_empty()
-        && operands
-            .group
-            .as_ref()
-            .is_some_and(|group| is_positional_axis_group(group, operands.rank))
+        && operands.group.as_ref().is_some_and(|group| {
+            is_positional_axis_group(group, operands.rank, operands.source_dims.as_deref())
+        })
 }
 
 /// Whether a grouped copy-into reduction is a proven plain direct-store `f32`
@@ -2592,6 +2588,7 @@ pub fn grid_spec(
     };
     let metal_identity_axis_sum = target.kind == TargetKind::Metal
         && source == ScalarType::F32
+        && !operands.cpu_only_group_copy
         && is_identity_axis_sum(operands)
         && operands.group.as_ref().is_some_and(|group| {
             (operands.rank == 3 && group.axes.len() == 2)

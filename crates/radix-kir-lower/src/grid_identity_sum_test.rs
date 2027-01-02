@@ -543,6 +543,11 @@ fn returns_its_element_accepts_pure_copy_chains_and_rejects_anything_else() {
             MirConstant::Int(0),
         )));
     assert!(!returns_its_element(&projected, 2));
+
+    // Out-of-order copy chain (use before def) is rejected.
+    let mut out_of_order = copy_chain.clone();
+    out_of_order.blocks[0].statements.reverse();
+    assert!(!returns_its_element(&out_of_order, 2));
 }
 
 #[test]
@@ -667,13 +672,25 @@ fn identity_sum_spellings_produce_identical_spec_and_program_on_cpu_and_metal() 
                         memory = memory.with_extent("b0", axis as u8, dim);
                     }
                     run(&programs[0][0], &mut memory).expect("Metal oracle grouped axis sum");
-                    let width = shape.iter().product::<u64>() as usize / out_len;
-                    let expected: Vec<f32> = (0..out_len)
-                        .map(|bucket| ordinary[bucket * width..(bucket + 1) * width].iter().sum())
-                        .collect();
-                    if kept == &[0] || kept == &[0, 1] {
-                        assert_eq!(memory.buffer("b1").unwrap().f32s(), expected);
-                    }
+                    let expected: Vec<f32> = if kept == &[1] {
+                        let rows = shape[0] as usize;
+                        let cols = shape[1] as usize;
+                        (0..cols)
+                            .map(|c| (0..rows).map(|r| ordinary[r * cols + c]).sum())
+                            .collect()
+                    } else {
+                        let width = shape.iter().product::<u64>() as usize / out_len;
+                        (0..out_len)
+                            .map(|bucket| {
+                                ordinary[bucket * width..(bucket + 1) * width].iter().sum()
+                            })
+                            .collect()
+                    };
+                    assert_eq!(
+                        memory.buffer("b1").unwrap().f32s(),
+                        expected,
+                        "Metal oracle grouped axis sum {shape:?} {determinism:?}"
+                    );
                 }
             }
         }
@@ -810,6 +827,93 @@ fn computed_term_and_scatter_keys_keep_distinct_paths() {
             "scatter_sum.combine"
         ]
     );
+
+    // Mismatched bucket extent on a direct coordinate key (`[2, 3]` into `[5]`)
+    // is not classified as an identity axis sum.
+    let (mut mismatch_em, mut mismatch_plan, mut mismatch_types, mismatch_fns) =
+        grouped_axis_sum_fixture(
+            &[2, 3],
+            &[0],
+            Primitive::Float,
+            Some(NumericWidth::F32),
+            TermSpelling::DirectReturn,
+        );
+    let f32_id = mismatch_em.signature.input.element_ty.semantic_id();
+    let five_dim = mismatch_types.intern_index(IndexExpr::Literal(5));
+    let five_tensor = MirType::semantic(mismatch_types.tensor_with_shape(f32_id, five_dim));
+    mismatch_em.function.temps[0].ty = five_tensor;
+    mismatch_em.function.return_ty = five_tensor;
+    if let MirStatementKind::RuntimeCall { call, .. } =
+        &mut mismatch_em.function.blocks[0].statements[0].kind
+    {
+        if let MirIntrinsic::ThreadReduce(reduce) = &mut call.intrinsic {
+            reduce.group.as_mut().expect("grouped").dimensions = vec![5];
+        }
+        call.return_ty = five_tensor;
+    }
+    mismatch_em.signature.output.element_count = 5;
+    if let CollectionKernelPlan::GridReduce { group_shape, .. } = &mut mismatch_plan {
+        *group_shape = Some(vec![5]);
+    }
+    let mut mismatch_all_fns = mismatch_fns;
+    mismatch_all_fns[0] = mismatch_em.function.clone();
+    let mismatch_ctx = MirValidationContext::new(&mismatch_types);
+    let mismatch_ops = grid_operands(
+        &mismatch_em,
+        &mismatch_plan,
+        &mismatch_all_fns,
+        &mismatch_ctx,
+    )
+    .expect("mismatched bucket extent operands");
+    let [mismatch_prog] = lower_grid_kernel(
+        "mismatch_sum",
+        &mismatch_ops,
+        &elems,
+        &Target::cranelift(),
+        KernelTier::Default,
+        Determinism::Bounded,
+    )
+    .expect("mismatched extent CPU lowering")
+    .try_into()
+    .unwrap();
+    let mismatch_stages: Vec<_> = mismatch_prog.stages.iter().map(|s| s.name()).collect();
+    assert_eq!(
+        mismatch_stages,
+        [
+            "mismatch_sum.init",
+            "mismatch_sum.chunks",
+            "mismatch_sum.combine"
+        ]
+    );
+
+    // Multi-axis positional reduction (`rank = 3, axes.len() = 1`) is not
+    // misclassified as a single-axis identity sum.
+    let (multi_em, multi_plan, multi_types, multi_fns) = grouped_axis_sum_fixture(
+        &[2, 2, 3],
+        &[0],
+        Primitive::Float,
+        Some(NumericWidth::F32),
+        TermSpelling::DirectReturn,
+    );
+    let multi_ctx = MirValidationContext::new(&multi_types);
+    let multi_ops = grid_operands(&multi_em, &multi_plan, &multi_fns, &multi_ctx)
+        .expect("multi-axis positional operands");
+    let [multi_prog] = lower_grid_kernel(
+        "multi_axis",
+        &multi_ops,
+        &elems,
+        &Target::cranelift(),
+        KernelTier::Default,
+        Determinism::Bounded,
+    )
+    .expect("multi-axis CPU lowering")
+    .try_into()
+    .unwrap();
+    let multi_stages: Vec<_> = multi_prog.stages.iter().map(|s| s.name()).collect();
+    assert_eq!(
+        multi_stages,
+        ["multi_axis.init", "multi_axis.chunks", "multi_axis.combine"]
+    );
 }
 
 #[test]
@@ -903,5 +1007,8 @@ fn unsupported_non_metal_and_non_f32_declared_cases_refuse_cleanly() {
     .unwrap();
     assert_eq!(i64_prog.stages.len(), 3);
     assert_eq!(i64_prog.stages[1].name(), "i64_identity.chunks");
-    if let GridForm::Whole(_) = grid_form(&id_em, &id_plan, &id_fns, &id_ctx).unwrap() {}
+    assert!(matches!(
+        grid_form(&id_em, &id_plan, &id_fns, &id_ctx),
+        Ok(GridForm::Whole(_))
+    ));
 }
