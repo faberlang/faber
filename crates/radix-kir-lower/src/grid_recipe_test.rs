@@ -2145,6 +2145,371 @@ fn coordinate_key_recognizes_only_an_exact_copy_of_the_returned_axis() {
 }
 
 #[test]
+fn quotient_key_follows_only_an_exact_same_typed_coordinate_copy() {
+    let (_, _, _, base) = reduction_conversion_emission(MirReduceOp::Sum, false, true);
+    let ty = base.params[1].ty;
+    let other_ty = base.params[0].ty;
+    let span = base.span;
+    let make_fn =
+        |statements: Vec<MirStatement>, temps: Vec<MirTemp>, returned: MirOperand| -> MirFunction {
+            let mut func = base.clone();
+            func.params = vec![base.params[1].clone()];
+            func.params[0].local = MirLocalId(0);
+            func.return_ty = ty;
+            func.temps = temps;
+            func.blocks = vec![MirBlock {
+                id: MirBlockId(0),
+                statements,
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(returned)),
+                    span,
+                },
+                span,
+            }];
+            func
+        };
+    let assign_stmt = |id: u32, dest: MirPlace, kind: MirValueKind, val_ty: MirType| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: dest,
+            value: MirValue {
+                id: MirValueId(id),
+                kind,
+                ty: val_ty,
+                span,
+            },
+        },
+        span,
+    };
+    let copy_stmt = |dest: MirPlace, src: MirOperand, val_ty: MirType| {
+        assign_stmt(0, dest, MirValueKind::Operand(src), val_ty)
+    };
+    let div_stmt = |lhs: MirOperand, divisor: i64| {
+        assign_stmt(
+            1,
+            temp(1),
+            MirValueKind::Binary {
+                op: radix_mir::MirBinOp::Div,
+                lhs,
+                rhs: MirOperand::Constant(MirConstant::Int(divisor)),
+            },
+            ty,
+        )
+    };
+    let t0 = MirTemp {
+        id: MirTempId(0),
+        ty,
+        span,
+    };
+    let t1 = MirTemp {
+        id: MirTempId(1),
+        ty,
+        span,
+    };
+
+    // Direct coordinate read remains accepted when bounded.
+    let direct = make_fn(
+        vec![div_stmt(MirOperand::Place(local(0)), 3)],
+        vec![t1.clone()],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert_eq!(super::quotient_key(&direct, 1, Some(&[6]), 2), Some((0, 3)));
+    assert_eq!(super::quotient_key(&direct, 1, Some(&[6]), 1), None);
+
+    // Single exact same-typed identity copy into temp is accepted when bounded.
+    let copied = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), ty),
+            div_stmt(MirOperand::Temp(MirTempId(0)), 3),
+        ],
+        vec![t0.clone(), t1.clone()],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert_eq!(super::quotient_key(&copied, 1, Some(&[6]), 2), Some((0, 3)));
+    // Out-of-bounds quotient stays refused even with an exact copy.
+    assert_eq!(super::quotient_key(&copied, 1, Some(&[6]), 1), None);
+    let copied_unbounded = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), ty),
+            div_stmt(MirOperand::Temp(MirTempId(0)), 2),
+        ],
+        vec![t0.clone(), t1.clone()],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert_eq!(
+        super::quotient_key(&copied_unbounded, 1, Some(&[6]), 2),
+        None
+    );
+
+    // Two copies before division stay refused.
+    let double_copy = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), ty),
+            copy_stmt(temp(2), MirOperand::Temp(MirTempId(0)), ty),
+            div_stmt(MirOperand::Temp(MirTempId(2)), 3),
+        ],
+        vec![
+            t0.clone(),
+            t1.clone(),
+            MirTemp {
+                id: MirTempId(2),
+                ty,
+                span,
+            },
+        ],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert_eq!(super::quotient_key(&double_copy, 1, Some(&[6]), 2), None);
+
+    // Mismatched temp slot type or value type stays refused.
+    let bad_slot_ty = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), ty),
+            div_stmt(MirOperand::Temp(MirTempId(0)), 3),
+        ],
+        vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: other_ty,
+                span,
+            },
+            t1.clone(),
+        ],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert_eq!(super::quotient_key(&bad_slot_ty, 1, Some(&[6]), 2), None);
+
+    let bad_val_ty = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), other_ty),
+            div_stmt(MirOperand::Temp(MirTempId(0)), 3),
+        ],
+        vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: other_ty,
+                span,
+            },
+            t1.clone(),
+        ],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert_eq!(super::quotient_key(&bad_val_ty, 1, Some(&[6]), 2), None);
+
+    // Copy from a constant or copy into a local stays refused.
+    let const_copy = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Constant(MirConstant::Int(0)), ty),
+            div_stmt(MirOperand::Temp(MirTempId(0)), 3),
+        ],
+        vec![t0.clone(), t1.clone()],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert_eq!(super::quotient_key(&const_copy, 1, Some(&[6]), 2), None);
+
+    let local_copy = make_fn(
+        vec![
+            copy_stmt(local(1), MirOperand::Place(local(0)), ty),
+            div_stmt(MirOperand::Place(local(1)), 3),
+        ],
+        vec![t1.clone()],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert_eq!(super::quotient_key(&local_copy, 1, Some(&[6]), 2), None);
+
+    // Extraneous copy not read by the division stays refused.
+    let unrelated_copy = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), ty),
+            div_stmt(MirOperand::Place(local(0)), 3),
+        ],
+        vec![t0, t1],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert_eq!(super::quotient_key(&unrelated_copy, 1, Some(&[6]), 2), None);
+}
+
+#[test]
+fn remainder_key_follows_only_an_exact_same_typed_coordinate_copy() {
+    let (_, _, _, base) = reduction_conversion_emission(MirReduceOp::Sum, false, true);
+    let ty = base.params[1].ty;
+    let other_ty = base.params[0].ty;
+    let span = base.span;
+    let make_fn =
+        |statements: Vec<MirStatement>, temps: Vec<MirTemp>, returned: MirOperand| -> MirFunction {
+            let mut func = base.clone();
+            func.params = vec![base.params[1].clone()];
+            func.params[0].local = MirLocalId(0);
+            func.return_ty = ty;
+            func.temps = temps;
+            func.blocks = vec![MirBlock {
+                id: MirBlockId(0),
+                statements,
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(returned)),
+                    span,
+                },
+                span,
+            }];
+            func
+        };
+    let assign_stmt = |id: u32, dest: MirPlace, kind: MirValueKind, val_ty: MirType| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: dest,
+            value: MirValue {
+                id: MirValueId(id),
+                kind,
+                ty: val_ty,
+                span,
+            },
+        },
+        span,
+    };
+    let copy_stmt = |dest: MirPlace, src: MirOperand, val_ty: MirType| {
+        assign_stmt(0, dest, MirValueKind::Operand(src), val_ty)
+    };
+    let mod_stmt = |lhs: MirOperand, modulus: i64| {
+        assign_stmt(
+            1,
+            temp(1),
+            MirValueKind::Binary {
+                op: radix_mir::MirBinOp::Mod,
+                lhs,
+                rhs: MirOperand::Constant(MirConstant::Int(modulus)),
+            },
+            ty,
+        )
+    };
+    let add_stmt = |lhs: MirOperand, offset: i64| {
+        assign_stmt(
+            2,
+            temp(2),
+            MirValueKind::Binary {
+                op: radix_mir::MirBinOp::Add,
+                lhs,
+                rhs: MirOperand::Constant(MirConstant::Int(offset)),
+            },
+            ty,
+        )
+    };
+    let t0 = MirTemp {
+        id: MirTempId(0),
+        ty,
+        span,
+    };
+    let t1 = MirTemp {
+        id: MirTempId(1),
+        ty,
+        span,
+    };
+    let t2 = MirTemp {
+        id: MirTempId(2),
+        ty,
+        span,
+    };
+
+    // Direct remainder remains accepted.
+    let direct = make_fn(
+        vec![mod_stmt(MirOperand::Place(local(0)), 2)],
+        vec![t1.clone()],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    let key = crate::scan::remainder_key(&direct, 1);
+    assert_eq!(
+        key.as_ref().map(|k| (k.axis, k.modulus, k.offset)),
+        Some((0, 2, 0))
+    );
+
+    // Single exact same-typed identity copy before Mod is accepted.
+    let copied = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), ty),
+            mod_stmt(MirOperand::Temp(MirTempId(0)), 2),
+        ],
+        vec![t0.clone(), t1.clone()],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    let key = crate::scan::remainder_key(&copied, 1);
+    assert_eq!(
+        key.as_ref().map(|k| (k.axis, k.modulus, k.offset)),
+        Some((0, 2, 0))
+    );
+
+    // Single exact same-typed identity copy before Mod + offset is recognized.
+    let copied_offset = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), ty),
+            mod_stmt(MirOperand::Temp(MirTempId(0)), 2),
+            add_stmt(MirOperand::Temp(MirTempId(1)), 1),
+        ],
+        vec![t0.clone(), t1.clone(), t2],
+        MirOperand::Temp(MirTempId(2)),
+    );
+    let key = crate::scan::remainder_key(&copied_offset, 1);
+    assert_eq!(
+        key.as_ref().map(|k| (k.axis, k.modulus, k.offset)),
+        Some((0, 2, 1))
+    );
+
+    // Mismatched temp type, extraneous copy, constant copy, double mod, or zero modulus stay refused.
+    let bad_slot_ty = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), ty),
+            mod_stmt(MirOperand::Temp(MirTempId(0)), 2),
+        ],
+        vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: other_ty,
+                span,
+            },
+            t1.clone(),
+        ],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert!(crate::scan::remainder_key(&bad_slot_ty, 1).is_none());
+
+    let unrelated_copy = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), ty),
+            mod_stmt(MirOperand::Place(local(0)), 2),
+        ],
+        vec![t0.clone(), t1.clone()],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert!(crate::scan::remainder_key(&unrelated_copy, 1).is_none());
+
+    let const_copy = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Constant(MirConstant::Int(0)), ty),
+            mod_stmt(MirOperand::Temp(MirTempId(0)), 2),
+        ],
+        vec![t0.clone(), t1.clone()],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert!(crate::scan::remainder_key(&const_copy, 1).is_none());
+
+    let double_mod = make_fn(
+        vec![
+            mod_stmt(MirOperand::Place(local(0)), 3),
+            mod_stmt(MirOperand::Temp(MirTempId(1)), 2),
+        ],
+        vec![t1.clone()],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert!(crate::scan::remainder_key(&double_mod, 1).is_none());
+
+    let zero_mod = make_fn(
+        vec![
+            copy_stmt(temp(0), MirOperand::Place(local(0)), ty),
+            mod_stmt(MirOperand::Temp(MirTempId(0)), 0),
+        ],
+        vec![t0, t1],
+        MirOperand::Temp(MirTempId(1)),
+    );
+    assert!(crate::scan::remainder_key(&zero_mod, 1).is_none());
+}
+
+#[test]
 fn retained_prefix_proves_only_exact_nonempty_contiguous_rows() {
     let (emission, plan, types, mut first, _) = grouped_coordinate_key_emission(2);
     let MirStatementKind::Assign { value, .. } = &mut first.blocks[0].statements[0].kind else {

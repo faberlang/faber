@@ -1018,8 +1018,10 @@ fn quotient_key(
     let [block] = function.blocks.as_slice() else {
         return None;
     };
-    let [statement] = block.statements.as_slice() else {
-        return None;
+    let (copy, statement) = match block.statements.as_slice() {
+        [statement] => (None, statement),
+        [copy, statement] => (Some(copy), statement),
+        _ => return None,
     };
     let MirStatementKind::Assign { place, value } = &statement.kind else {
         return None;
@@ -1036,12 +1038,7 @@ fn quotient_key(
         return None;
     };
     let divisor = u64::try_from(*divisor).ok().filter(|d| *d > 0)?;
-    let local = operand_local(lhs)?;
-    let axis = function
-        .params
-        .iter()
-        .take(usize::from(rank))
-        .position(|p| p.local == local)?;
+    let axis = crate::scan::coordinate_axis_operand(function, rank, copy, lhs)?;
     let dim = *source_dims?.get(axis)?;
     if dim > (i64::MAX as u64) + 1 || (dim > 0 && (dim - 1) / divisor >= extent) {
         return None;
