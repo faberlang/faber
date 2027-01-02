@@ -151,4 +151,6 @@ mod library_transitive_nominal_test;
 #[cfg(test)]
 mod manifest_test;
 #[cfg(test)]
+mod space_opt_reload_test;
+#[cfg(test)]
 mod test_sections_test;
