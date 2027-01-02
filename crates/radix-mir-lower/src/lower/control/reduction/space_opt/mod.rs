@@ -1,10 +1,11 @@
-//! Read-only candidate discovery and axis-dependency analysis for whole-space extremum optimization.
+//! Exact whole-space extremum optimization analysis and lowering modules.
 
 pub mod candidate;
 pub mod deps;
 pub mod layout;
 pub mod normalize;
 pub mod range_proof;
+pub mod row_factors;
 pub mod safety;
 
 #[allow(unused_imports)]
@@ -17,6 +18,8 @@ pub use layout::*;
 pub use normalize::*;
 #[allow(unused_imports)]
 pub use range_proof::*;
+#[allow(unused_imports)]
+pub use row_factors::*;
 #[allow(unused_imports)]
 pub use safety::*;
 
@@ -39,6 +42,10 @@ mod normalize_test;
 #[cfg(test)]
 #[path = "range_proof_test.rs"]
 mod range_proof_test;
+
+#[cfg(test)]
+#[path = "row_factors_test.rs"]
+mod row_factors_test;
 
 #[cfg(test)]
 #[path = "safety_test.rs"]
