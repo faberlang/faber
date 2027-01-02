@@ -263,7 +263,7 @@ fn collect_import_decl(mut CollectState st, symbol.SymbolId path, bool is_public
     }
 
     let string derived ← derive_path_tail(resolve_name_or_empty(st.interner, path))
-    let symbol.SymbolId derived_sym ← st.interner.lookup(derived) ⁇ path
+    let symbol.SymbolId derived_sym ← st.interner.intern(derived)
     collect_namespace_import(mut st, path, is_public, derived_sym, derived_sym, true, vis, anns, sp)
 }
 
@@ -648,6 +648,42 @@ describe "E3 collect declaration pass" {
             assert enum_b ⊭ none
             assert scope.scope_table_lookup_variant(out.scopes, enum_b.def_id, red_sym) ⊭ none
             assert scope.scope_table_lookup_value(out.scopes, red_sym) ⊨ none
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "interns uninterned bare-import tail, binds by tail, and detects E0557" {
+        let SynUnitId syn_u ← make_unit_id(7)
+        let TypeUnitId typ_u ← unit_id_new(7)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(7)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId path_a ← interner.intern("pkg_a:fresh_mod")
+        let symbol.SymbolId path_b ← interner.intern("pkg_b:fresh_mod")
+
+        # Tail name must NOT be pre-interned before collection runs.
+        assert interner.lookup("fresh_mod") ⊨ none
+
+        do {
+            let ast.DeclKind k_imp1 ← variant ImportDecl { path ← path_a, is_public ← false, kind ← ImportBare, bindings ← [] }
+            let ast.DeclKind k_imp2 ← variant ImportDecl { path ← path_b, is_public ← false, kind ← ImportBare, bindings ← [] }
+            let StmtId s_imp1 ← push_decl_stmt(ast_store, k_imp1, [], span_mod.span_new(0, 22))
+            let StmtId s_imp2 ← push_decl_stmt(ast_store, k_imp2, [], span_mod.span_new(24, 46))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_imp1, s_imp2], [], [], span_mod.span_new(0, 46))
+            let CollectOutput out ← collect_unit(ast_store, prog, interner, types, "bare_tail.fab")
+
+            let symbol.SymbolId ∪ none tail_sym ← interner.lookup("fresh_mod")
+            assert tail_sym ⊭ none
+            assert scope.scope_table_lookup_module(out.scopes, tail_sym) ⊭ none
+            assert scope.scope_table_lookup_module(out.scopes, path_a) ⊨ none
+
+            assert ¬ out.ok
+            let list<diagnostic.Diagnostic> errs ← diagnostic.bag_errors(out.diagnostics)
+            assert errs.length() ≡ 1
+            assert (diagnostic.diagnostic_effective_code(errs[0]) ⁇ "") ≡ "E0557"
+            assert (diagnostic.arg_value(errs[0].args, "name") ⁇ "") ≡ "fresh_mod"
         }
         catch unexpected {
             assert false

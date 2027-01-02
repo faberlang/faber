@@ -699,6 +699,10 @@ fn qualified_member_key(u32 parent_raw, unsigned sym_index) → string {
     return "§:§"(parent_raw, sym_index)
 }
 
+fn qualified_space_member_key(u32 parent_raw, SymbolKind kind, unsigned sym_index) → string {
+    return "§:§:§"(parent_raw, symbol_kind_name(kind), sym_index)
+}
+
 fn copy_bindings(list<DeclBinding> source) → list<DeclBinding> {
     mut list<DeclBinding> out ← []
 
@@ -930,7 +934,7 @@ fn scope_table_define_variant(mut ScopeTable table, ids.DefId parent_def, symbol
 fn scope_table_define_space_member(mut ScopeTable table, ids.DefId space_def, symbol.SymbolId name, SymbolKind kind, VisibilityTier visibility, list<AnnotationRecord> annotations, span_mod.Span decl_span) → DeclBinding ⇥ ScopeError {
     check_def_unit(table, space_def)
     check_symbol_unit(table, name)
-    let string key ← qualified_member_key(space_def.raw, name.index)
+    let string key ← qualified_space_member_key(space_def.raw, kind, name.index)
     let u32 ∪ none existing_raw ← table.space_members_by_parent.get(key)
 
     if existing_raw ⊭ none {
@@ -1010,16 +1014,26 @@ fn scope_table_lookup_variant(ScopeTable table, ids.DefId parent_def, symbol.Sym
 }
 
 @ public
-fn scope_table_lookup_space_member(ScopeTable table, ids.DefId space_def, symbol.SymbolId name) → DeclBinding ∪ none {
+fn scope_table_lookup_space_member(ScopeTable table, ids.DefId space_def, SymbolKind kind, symbol.SymbolId name) → DeclBinding ∪ none {
     if ¬ ids.def_id_same_unit(space_def, table.unit) then return null
 
     if name.unit ≢ table.unit.value then return null
 
-    let u32 ∪ none raw ← table.space_members_by_parent.get(qualified_member_key(space_def.raw, name.index))
+    let u32 ∪ none raw ← table.space_members_by_parent.get(qualified_space_member_key(space_def.raw, kind, name.index))
 
     if raw ⊨ none then return null
 
     return table.bindings_by_def.get(raw)
+}
+
+@ public
+fn scope_table_lookup_space_axis(ScopeTable table, ids.DefId space_def, symbol.SymbolId name) → DeclBinding ∪ none {
+    return scope_table_lookup_space_member(table, space_def, SymSpaceAxis, name)
+}
+
+@ public
+fn scope_table_lookup_space_method(ScopeTable table, ids.DefId space_def, symbol.SymbolId name) → DeclBinding ∪ none {
+    return scope_table_lookup_space_member(table, space_def, SymMethod, name)
 }
 
 # =========================================================================
@@ -1210,6 +1224,63 @@ describe "ScopeTable namespaces and shadowing" {
             let ImportedBinding ∪ none by_def ← scope_table_lookup_imported_by_def(table, mod_decl.def_id)
             assert by_name ⊭ none and by_name.def_id.raw ≡ mod_decl.def_id.raw
             assert by_def ⊭ none and by_def.canonical_name.index ≡ mod_sym.index
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "separates space axes and methods with the same name while rejecting duplicates per kind" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        let symbol.Interner interner ← symbol.interner_new(4)
+        let symbol.SymbolId space_sym ← interner.intern("Grid")
+        let symbol.SymbolId shared_member ← interner.intern("dim")
+        mut ScopeTable table ← scope_table_new(u)
+
+        do {
+            let DeclBinding sp ← scope_table_define_fresh(mut table, space_sym, sym_space(), vis_public(), [], false, span_mod.span_new(0, 4))
+            let DeclBinding axis ← scope_table_define_space_member(mut table, sp.def_id, shared_member, sym_space_axis(), vis_public(), [], span_mod.span_new(6, 9))
+            let DeclBinding method ← scope_table_define_space_member(mut table, sp.def_id, shared_member, sym_method(), vis_public(), [], span_mod.span_new(12, 15))
+
+            assert axis.def_id.raw ≢ method.def_id.raw
+            let DeclBinding ∪ none found_axis ← scope_table_lookup_space_axis(table, sp.def_id, shared_member)
+            let DeclBinding ∪ none found_method ← scope_table_lookup_space_method(table, sp.def_id, shared_member)
+            let DeclBinding ∪ none found_by_kind ← scope_table_lookup_space_member(table, sp.def_id, sym_method(), shared_member)
+            assert found_axis ⊭ none and found_axis.def_id.raw ≡ axis.def_id.raw
+            assert found_method ⊭ none and found_method.def_id.raw ≡ method.def_id.raw
+            assert found_by_kind ⊭ none and found_by_kind.def_id.raw ≡ method.def_id.raw
+
+            mut bool saw_dup_axis ← false
+
+            do {
+                let DeclBinding ? ← scope_table_define_space_member(mut table, sp.def_id, shared_member, sym_space_axis(), vis_public(), [], span_mod.span_new(20, 23))
+            }
+            catch err {
+                let DuplicateDecl ∪ none dup ← scope_error_duplicate(err)
+                assert dup ⊭ none
+                saw_dup_axis ← true
+                assert dup.first_def_id.raw ≡ axis.def_id.raw
+                assert span_mod.span_eq(dup.first_span, span_mod.span_new(6, 9))
+                assert span_mod.span_eq(dup.duplicate_span, span_mod.span_new(20, 23))
+            }
+
+            assert saw_dup_axis
+
+            mut bool saw_dup_method ← false
+
+            do {
+                let DeclBinding ? ← scope_table_define_space_member(mut table, sp.def_id, shared_member, sym_method(), vis_public(), [], span_mod.span_new(30, 33))
+            }
+            catch err {
+                let DuplicateDecl ∪ none dup ← scope_error_duplicate(err)
+                assert dup ⊭ none
+                saw_dup_method ← true
+                assert dup.first_def_id.raw ≡ method.def_id.raw
+                assert span_mod.span_eq(dup.first_span, span_mod.span_new(12, 15))
+                assert span_mod.span_eq(dup.duplicate_span, span_mod.span_new(30, 33))
+            }
+
+            assert saw_dup_method
         }
         catch unexpected {
             assert false
