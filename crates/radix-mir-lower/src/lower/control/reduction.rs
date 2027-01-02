@@ -1502,7 +1502,9 @@ impl<'a> FunctionBuilder<'a> {
             return None;
         }
         // A grouped reduction a device runs as a whole-grid collective.
-        let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min) || (ordered && op == Op::Product);
+        let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min)
+            || (!ordered && matches!(op, Op::ArgMax | Op::ArgMin))
+            || (ordered && op == Op::Product);
         // A grouped reduction selected as the kernel's lane region takes the grid form even
         // without a `thread lane` term: its term is then the element itself.
         if group.is_some()

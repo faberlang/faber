@@ -290,10 +290,9 @@ pub fn next_head_clause(
     (iteration_thread(expr) == Some(thread)).then_some(expr)
 }
 
-/// A grouped reduction a device runs as one whole-grid collective: `sum`, `count`, `max` or
-/// `min`, with or without a `thread lane let … { … }` term (without one, the term is the
-/// element itself). Grouped `argmax`/`argmin` with an explicit `thread` directive and explicitly
-/// ordered products use the defined grid tree too.
+/// A grouped reduction a device runs as one whole-grid collective: `sum`, `count`, `max`,
+/// `min`, `argmax` or `argmin`, with or without a `thread lane let … { … }` term (without one,
+/// the term is the element itself). Explicitly ordered products use the defined grid tree too.
 fn grouped_grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
     let HirExpressionKind::Reduction {
         op,
@@ -306,9 +305,13 @@ fn grouped_grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
     };
     (matches!(
         op,
-        HirReductionOp::Sum | HirReductionOp::Count | HirReductionOp::Max | HirReductionOp::Min
-    ) || (matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) && filum.is_some())
-        || (*op == HirReductionOp::Product && *filum == Some(HirFilumDirective::Ordered)))
+        HirReductionOp::Sum
+            | HirReductionOp::Count
+            | HirReductionOp::Max
+            | HirReductionOp::Min
+            | HirReductionOp::ArgMax
+            | HirReductionOp::ArgMin
+    ) || (*op == HirReductionOp::Product && *filum == Some(HirFilumDirective::Ordered)))
     .then_some(expr)
 }
 

@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+diagnostics = ["E1010"]
+summary = "Reject grouped argmin in a kernel when reducing over multiple axes."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel bad_multi_axis(tf32[2, 2, 3] d) → tensor<tuple<i32, i32, i32> ∪ none, [2]> {
+    return reduce via argmin from d at [i, j, k] per [i] thread lane let v {
+        return v
+    }
+}
+
+main {
+    let tf32[2, 2, 3] d ↤ [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0]
+    console.out ⇇ "§\n"(bad_multi_axis(d))
+}

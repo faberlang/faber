@@ -371,7 +371,11 @@ impl TypeChecker<'_> {
         let result_shape = self.types.intern_index(IndexExpr::Tuple(kept_dims));
         let result_element = mean_float_element.unwrap_or(element);
         let result_element = if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) {
-            let coordinate = self.number_type();
+            let coordinate = if self.body.posture.is_nucleum_entry() {
+                self.width_type(radix_types::NumericWidth::I32)
+            } else {
+                self.number_type()
+            };
             self.types.option(coordinate)
         } else {
             result_element
@@ -1630,7 +1634,11 @@ pub fn check_reduction_expr(
             || (matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
                 && !has_named_group
                 && ((space_domain.is_some() && grouped_arg_axis.is_none())
-                    || (checker.body.posture.is_device_function() && space_domain.is_none())
+                    || (checker.body.posture.is_device_function()
+                        && space_domain.is_none()
+                        && !(rank == 2
+                            && grouped_arg_axis == Some(1)
+                            && matches!(checker.types.get(source_dispatch), Type::Tensor(..))))
                     || (rank > 1 && grouped_arg_axis.is_none())))
         {
             // First has no grouped meaning. Grouped arg-extrema need one source axis to name;

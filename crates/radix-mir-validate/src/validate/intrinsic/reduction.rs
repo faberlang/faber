@@ -18,7 +18,7 @@ fn is_grouped_grid_reduce_op(op: &MirFilumReduceOp) -> bool {
         op.op,
         MirReduceOp::Sum | MirReduceOp::Count | MirReduceOp::Max | MirReduceOp::Min
     ) || (op.ordered && op.op == MirReduceOp::Product)
-        || (op.virtual_domain.is_some()
+        || ((op.virtual_domain.is_some() || !op.ordered)
             && matches!(op.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin))
 }
 

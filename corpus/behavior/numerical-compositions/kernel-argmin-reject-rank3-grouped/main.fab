@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+diagnostics = ["E1010"]
+summary = "Reject rank-3 grouped argmin in a kernel."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel bad_rank3_group(tf32[2, 2, 3] d) → tensor<i32, [2, 2]> {
+    return reduce via argmin from d at [i, j, k] per [i, j] thread lane let v {
+        return v
+    } ⁇ each -1
+}
+
+main {
+    let tf32[2, 2, 3] d ↤ [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0]
+    console.out ⇇ "§\n"(bad_rank3_group(d))
+}

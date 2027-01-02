@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E0478"]
+summary = "Refuse grouped argmin on an empty-width rank-2 tensor."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel empty_cols(tensor<f32, [2, 0]> d) → tensor<i32, [2]> {
+    return d.argmin(axis 1) ⁇ each (-1)
+}
+
+main {
+    let tensor<f32, [2, 0]> d ← tensor<f32, [2, 0]> {}
+    console.out ⇇ "§\n"(empty_cols(d))
+}

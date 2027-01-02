@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+summary = "Select the first nearest column using the axis argmin spelling."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel nearest(tensor<f32, [2, 3]> d) → tensor<i32, [2]> {
+    return d.argmin(axis 1) ⁇ each (-1)
+}
+
+main {
+    let tensor<f32, [2, 3]> d ↤ [4.0, 4.0, 25.0, 13.0, 1.0, 4.0]
+    console.out ⇇ "§\n"(nearest(d))
+}
+
++++ text stdout
+[0, 1]
