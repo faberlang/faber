@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+diagnostics = ["E0899"]
+summary = "Refuse incompatible extents in a literal kernel tensor expansion."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel bad_extent(tf32[2, 2] x, tf32[3, 1] means) → tf32[2, 2] {
+    return x - means.expanded([2, 2])
+}
+
+main {
+    let tf32[2, 2] x ↤ [1.0, 2.0, 3.0, 4.0]
+    let tf32[3, 1] means ↤ [1.0, 2.0, 3.0]
+    console.out ⇇ "§\n"(bad_extent(x, means))
+}

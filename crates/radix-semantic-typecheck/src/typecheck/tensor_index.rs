@@ -3414,6 +3414,39 @@ fn shape_list_index(checker: &mut TypeChecker<'_>, expr: &HirExpression) -> Opti
         HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
             checker.const_values.shape_witnesses.get(def_id).copied()
         }
+        HirExpressionKind::MethodCall(receiver, method, type_args, args, conversion)
+            if args.is_empty() && type_args.is_empty() && conversion.is_none() =>
+        {
+            let receiver_ty = receiver.ty?;
+            let shape = tensor_shape_id(checker, receiver_ty)?;
+            let interner = checker.interner?;
+            let surface = interner.resolve(*method);
+            let canonical = checker
+                .config
+                .locale_pack
+                .and_then(|pack| {
+                    pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, surface)
+                        .or_else(|| {
+                            pack.deprecated_intrinsic(
+                                radix_intrinsics::IntrinsicReceiver::Tensor,
+                                surface,
+                            )
+                            .map(|matched| matched.key)
+                        })
+                })
+                .unwrap_or(surface);
+            if IntrinsicId::from_canonical_key(canonical) == Some(IntrinsicId::Shape) {
+                return Some(shape);
+            }
+            let resolved = checker.resolve_inferred_type(receiver_ty);
+            let (_, payload_ty) = checker.types.peel_access_marker(resolved);
+            radix_intrinsics::lookup_method_for_type_id(payload_ty, checker.types, canonical, 0)
+                .filter(|entry| {
+                    entry.receiver == radix_intrinsics::IntrinsicReceiver::Tensor
+                        && entry.faber_name == IntrinsicId::Shape.canonical_key()
+                })
+                .map(|_| shape)
+        }
         _ => None,
     }
 }

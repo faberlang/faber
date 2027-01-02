@@ -677,6 +677,7 @@ impl KernelWalk<'_, '_> {
     /// shape literals keep their own rules.
     fn tensor_intrinsic_literal(
         &self,
+        expr: &HirExpression,
         receiver: &HirExpression,
         method: Symbol,
         arg_index: usize,
@@ -699,18 +700,108 @@ impl KernelWalk<'_, '_> {
             return false;
         };
         let op = mir_collection_op(entry);
-        entry.params.get(arg_index) == Some(&IntrinsicParamKind::IntArray)
-            && (matches!(
-                op,
-                Some(
-                    MirCollectionOp::TensorGet
-                        | MirCollectionOp::TensorSet
-                        | MirCollectionOp::SparseGet
-                        | MirCollectionOp::SparseSet
-                )
-            ) || (entry.receiver == IntrinsicReceiver::Tensor
-                && op == Some(MirCollectionOp::TensorReshape)))
+        if entry.params.get(arg_index) != Some(&IntrinsicParamKind::IntArray) {
+            return false;
+        }
+        if matches!(
+            op,
+            Some(
+                MirCollectionOp::TensorGet
+                    | MirCollectionOp::TensorSet
+                    | MirCollectionOp::SparseGet
+                    | MirCollectionOp::SparseSet
+            )
+        ) || (entry.receiver == IntrinsicReceiver::Tensor
+            && op == Some(MirCollectionOp::TensorReshape))
+        {
+            return true;
+        }
+        entry.receiver == IntrinsicReceiver::Tensor
+            && op == Some(MirCollectionOp::TensorExpand)
+            && arg_index == 0
+            && self.static_tensor_expand_literal(expr, receiver_ty, arg)
     }
+
+    /// Admit a literal shape list on `TensorExpand` only when every element is a
+    /// positive integer constant or a uniquely resolved shape hole whose concrete
+    /// result shape embeds the source tensor's literal shape.
+    fn static_tensor_expand_literal(
+        &self,
+        expr: &HirExpression,
+        receiver_ty: TypeId,
+        arg: &HirCallArg,
+    ) -> bool {
+        if arg.spread || arg.name.is_some() {
+            return false;
+        }
+        let HirExpressionKind::Array(elements) = &arg.expr.kind else {
+            return false;
+        };
+        let Some(source_dims) = literal_tensor_dims(self.env.types, receiver_ty) else {
+            return false;
+        };
+        let Some(result_ty) = expr.ty else {
+            return false;
+        };
+        let Some(target_dims) = literal_tensor_dims(self.env.types, result_ty) else {
+            return false;
+        };
+        if elements.len() != target_dims.len()
+            || !valid_static_expansion_mapping(&source_dims, &target_dims)
+        {
+            return false;
+        }
+        elements
+            .iter()
+            .zip(target_dims.iter())
+            .all(|(element, &target_dim)| match element {
+                HirArrayElement::Expr(value) => crate::passes::const_int_value(value)
+                    .and_then(|v| u64::try_from(v).ok())
+                    .is_some_and(|v| v > 0 && v == target_dim),
+                HirArrayElement::Infer(_) => true,
+                HirArrayElement::Spread(_) => false,
+            })
+    }
+}
+
+fn literal_tensor_dims(types: &radix_types::TypeTable, ty: TypeId) -> Option<Vec<u64>> {
+    let (_, peeled) = types.peel_access_marker(ty);
+    let Type::Tensor(_, shape) = types.get(peeled) else {
+        return None;
+    };
+    let radix_types::IndexExpr::Tuple(dims) = types.get_index(*shape) else {
+        return None;
+    };
+    let mut out = Vec::with_capacity(dims.len());
+    let mut product = 1_u32;
+    for &dim in dims {
+        let radix_types::IndexExpr::Literal(extent) = types.get_index(dim) else {
+            return None;
+        };
+        if *extent == 0 {
+            return None;
+        }
+        product = product.checked_mul(u32::try_from(*extent).ok()?)?;
+        out.push(*extent);
+    }
+    Some(out)
+}
+
+fn valid_static_expansion_mapping(source: &[u64], target: &[u64]) -> bool {
+    if source.len() > target.len() || source.contains(&0) || target.contains(&0) {
+        return false;
+    }
+    let mut start = 0;
+    for &src_dim in source {
+        let Some(offset) = target[start..]
+            .iter()
+            .position(|&tgt_dim| src_dim == tgt_dim || src_dim == 1)
+        else {
+            return false;
+        };
+        start += offset + 1;
+    }
+    true
 }
 
 impl HirVisitor for KernelWalk<'_, '_> {
@@ -872,6 +963,7 @@ impl HirVisitor for KernelWalk<'_, '_> {
                             matches!(element, HirArrayElement::Expr(value) if crate::passes::const_int_value(value).and_then(|v| i64::try_from(v).ok()).is_some())
                         }));
                     let intrinsic_literal = self.tensor_intrinsic_literal(
+                        expr,
                         receiver,
                         *method,
                         arg_index,

@@ -656,3 +656,177 @@ fn expanded_return_preserves_element_mismatch_on_unproven_and_mixed_cases() {
         assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
     }
 }
+
+#[test]
+fn expanded_return_admits_static_shape_construct_and_repeated_local_reads() {
+    let mut types = TypeTable::new();
+    let elem_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i64_id = types.primitive(Primitive::Int);
+    let shape_list_ty = MirType::semantic(types.array(i64_id));
+    let x_ty = tensor_ty(&mut types, elem_id, &[2, 3]);
+    let means_ty = tensor_ty(&mut types, elem_id, &[2, 1]);
+    let span = Span::default();
+
+    let function = MirFunction {
+        id: MirFunctionId(3),
+        source: Some(DefId(23)),
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: x_ty,
+                mode: MirParamMode::Owned,
+                span,
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: means_ty,
+                mode: MirParamMode::Owned,
+                span,
+            },
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: x_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: means_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: x_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: shape_list_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: x_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(2),
+                ty: x_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(3),
+                ty: x_ty,
+                span,
+            },
+        ],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::temp(MirTempId(0)),
+                        aggregate: crate::MirAggregate {
+                            kind: crate::MirAggregateKind::Array,
+                            ty: shape_list_ty,
+                            fields: crate::MirAggregateFields::Ordered(vec![
+                                crate::MirAggregateItem::Operand(MirOperand::Constant(
+                                    crate::MirConstant::Int(2),
+                                )),
+                                crate::MirAggregateItem::Operand(MirOperand::Constant(
+                                    crate::MirConstant::Int(3),
+                                )),
+                            ]),
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorExpand),
+                            args: vec![
+                                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                MirOperand::Temp(MirTempId(0)),
+                            ],
+                            return_ty: x_ty,
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(2)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(1))),
+                            ty: x_ty,
+                            span,
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(2))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorSub),
+                            args: vec![
+                                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                            ],
+                            return_ty: x_ty,
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(3))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorAdd),
+                            args: vec![
+                                MirOperand::Temp(MirTempId(2)),
+                                MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                            ],
+                            return_ty: x_ty,
+                        },
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(3)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: x_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+
+    let validation = device_validation(&types);
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("static shape construct and repeated local reads synthesize ABI");
+    assert_eq!(signature.input.element_count, 6);
+    assert_eq!(signature.extra_inputs[0].element_count, 2);
+    assert_eq!(signature.output.element_count, 6);
+}
