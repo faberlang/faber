@@ -128,7 +128,7 @@ fn lower_context_new(ast.AstStore ast_store, symbol.Interner src_interner, resol
     mut diagnostic.DiagnosticBag diags ← diagnostic.bag_new()
 
     if owner_def_id.unit.value ≢ unit.value {
-        let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id("E0774", Lower)
+        let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id("E0774", Analysis)
 
         if base ⊭ none {
             let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, unit.value, file, span_mod.span_default())
@@ -225,7 +225,7 @@ fn lower_error_count(LowerContext ctx) → unsigned {
 # =========================================================================
 @ public
 fn push_lower_diag(mut LowerContext ctx, string code, span_mod.Span sp, string reason) → void {
-    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Lower)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Analysis)
 
     if base ⊭ none {
         let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, ctx.unit_id, ctx.file, sp)
@@ -234,7 +234,7 @@ fn push_lower_diag(mut LowerContext ctx, string code, span_mod.Span sp, string r
         return
     }
 
-    let diagnostic.Diagnostic fallback ← diagnostic.diagnostic_new(diagnostic.Error, Lower)
+    let diagnostic.Diagnostic fallback ← diagnostic.diagnostic_new(diagnostic.Error, Analysis)
     let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_code(fallback, code)
     let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_file_span(d0, ctx.unit_id, ctx.file, sp)
     diagnostic.bag_push(mut ctx.diagnostics, diagnostic.diagnostic_with_arg(d1, "reason", reason))
@@ -1236,6 +1236,8 @@ describe "E7 #5217 superscript power marker distinction" {
             assert lower_error_count(ctx) ≡ 1
             let diagnostic.Diagnostic ∪ none err_d ← lower_first_error(ctx)
             assert err_d ⊭ none and (diagnostic.diagnostic_effective_code(err_d) ⁇ "") ≡ "E0774"
+            assert diagnostic.phase_eq(err_d.phase, Analysis)
+            assert diagnostic.arg_value(err_d.args, "issue") ⊨ none
             assert (diagnostic.arg_value(err_d.args, "reason") ⁇ "") ≡ "spoofed_compiler_power_marker"
 
             let hir.HirExpression n_spoof ← hir.module_expr(ctx.module, h_spoof)

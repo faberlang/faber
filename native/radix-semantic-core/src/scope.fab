@@ -596,15 +596,10 @@ fn has_private_annotation(list<AnnotationRecord> anns, symbol.Interner interner)
 # =========================================================================
 @ public
 fn duplicate_diagnostic(DuplicateDecl dup, string name_text, unsigned unit_id, string file) → diagnostic.Diagnostic {
-    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id("E0559", Resolve)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id("E0559", Analysis)
     assert base ⊭ none
     let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, unit_id, file, dup.duplicate_span)
-    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "name", name_text)
-    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "namespace", namespace_name(dup.namespace))
-    let diagnostic.Diagnostic d3 ← diagnostic.diagnostic_with_arg(d2, "first_start", "§"(dup.first_span.start))
-    let diagnostic.Diagnostic d4 ← diagnostic.diagnostic_with_arg(d3, "first_end", "§"(dup.first_span.end))
-    let diagnostic.Diagnostic d5 ← diagnostic.diagnostic_with_arg(d4, "duplicate_start", "§"(dup.duplicate_span.start))
-    return diagnostic.diagnostic_with_arg(d5, "duplicate_end", "§"(dup.duplicate_span.end))
+    return diagnostic.diagnostic_with_arg(d0, "name", name_text)
 }
 
 # =========================================================================
@@ -1246,13 +1241,15 @@ describe "ScopeTable namespaces and shadowing" {
                 assert span_mod.span_eq(dup.duplicate_span, span_mod.span_new(40, 45))
 
                 let diagnostic.Diagnostic d ← duplicate_diagnostic(dup, "alpha", 2, "sample.fab")
+                assert diagnostic.phase_eq(d.phase, Analysis)
+                assert diagnostic.arg_value(d.args, "issue") ⊨ none
                 assert (diagnostic.diagnostic_effective_code(d) ⁇ "") ≡ "E0559"
                 assert (diagnostic.arg_value(d.args, "name") ⁇ "") ≡ "alpha"
-                assert (diagnostic.arg_value(d.args, "namespace") ⁇ "") ≡ "value"
-                assert (diagnostic.arg_value(d.args, "first_start") ⁇ "") ≡ "5"
-                assert (diagnostic.arg_value(d.args, "first_end") ⁇ "") ≡ "10"
-                assert (diagnostic.arg_value(d.args, "duplicate_start") ⁇ "") ≡ "40"
-                assert (diagnostic.arg_value(d.args, "duplicate_end") ⁇ "") ≡ "45"
+                assert diagnostic.arg_value(d.args, "namespace") ⊨ none
+                assert diagnostic.arg_value(d.args, "first_start") ⊨ none
+                assert diagnostic.arg_value(d.args, "first_end") ⊨ none
+                assert diagnostic.arg_value(d.args, "duplicate_start") ⊨ none
+                assert diagnostic.arg_value(d.args, "duplicate_end") ⊨ none
             }
 
             assert caught_dup

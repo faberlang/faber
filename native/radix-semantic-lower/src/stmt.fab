@@ -1296,6 +1296,8 @@ describe "E7 pattern lowering, OrPattern reconciliation, and explicit refusals" 
             let hir.HirPatternId ? ← lower_pattern(mut ctx_bad, mut st_bad, p_or_bad)
             let diagnostic.Diagnostic ∪ none err_or ← expr.lower_first_error(ctx_bad)
             assert err_or ⊭ none and (diagnostic.diagnostic_effective_code(err_or) ⁇ "") ≡ "E0975"
+            assert diagnostic.phase_eq(err_or.phase, Analysis)
+            assert diagnostic.arg_value(err_or.args, "issue") ⊨ none
 
             # Mutable payload binding on a resolved variant pattern inside MatchStmt → E0669
             let ast.ExtractField mut_field ← ast.ExtractField { name ← ast.ident_new(x_sym, span_mod.span_new(20, 21)), alias ← null }
@@ -1323,6 +1325,8 @@ describe "E7 pattern lowering, OrPattern reconciliation, and explicit refusals" 
             assert expr.lower_error_count(ctx_mut) ≡ 1
             let diagnostic.Diagnostic ∪ none err_mut ← expr.lower_first_error(ctx_mut)
             assert err_mut ⊭ none and (diagnostic.diagnostic_effective_code(err_mut) ⁇ "") ≡ "E0669"
+            assert diagnostic.phase_eq(err_mut.phase, Analysis)
+            assert diagnostic.arg_value(err_mut.args, "issue") ⊨ none
         }
         catch err {
             assert false
@@ -1360,6 +1364,11 @@ describe "E7 pattern lowering, OrPattern reconciliation, and explicit refusals" 
             assert (diagnostic.diagnostic_effective_code(items[2]) ⁇ "") ≡ "E1510"
             assert (diagnostic.diagnostic_effective_code(items[3]) ⁇ "") ≡ "E1030"
             assert (diagnostic.diagnostic_effective_code(items[4]) ⁇ "") ≡ "E0774"
+
+            for from items let d {
+                assert diagnostic.phase_eq(d.phase, Analysis)
+                assert diagnostic.arg_value(d.args, "issue") ⊨ none
+            }
         }
         catch err {
             assert false

@@ -34,6 +34,7 @@ import from "radix-diagnostics:span" let span_mod
 import from "radix-diagnostics:diagnostic"
 import from "radix-lexer:symbol"
 import from "radix-syntax:ids" let { StmtId }
+# Retained before `ast` so multi-unit MIR lowering in stmt.fab::test preserves SymbolId DefIds.
 import from "radix-syntax:storage"
 import from "radix-syntax:ast"
 import from "radix-types:ids" let { UnitId as TypeUnitId, DefId }
@@ -93,23 +94,18 @@ fn resolve_name_or_empty(symbol.Interner interner, symbol.SymbolId sym) → stri
     return interner.resolve(sym) ⁇ ""
 }
 
-fn push_simple_diag(mut CollectState st, string code, span_mod.Span sp, string arg_name, string arg_value) → void {
-    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Resolve)
+fn push_simple_diag(mut CollectState st, string code, span_mod.Span sp) → void {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Analysis)
     assert base ⊭ none
     let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, st.unit_id, st.file, sp)
-    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, arg_name, arg_value)
-    diagnostic.bag_push(mut st.diagnostics, d1)
+    diagnostic.bag_push(mut st.diagnostics, d0)
 }
 
-fn push_collision_diag(mut CollectState st, string code, string name_text, span_mod.Span first_span, span_mod.Span dup_span) → void {
-    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Resolve)
+fn push_collision_diag(mut CollectState st, string code, string name_text, span_mod.Span dup_span) → void {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Analysis)
     assert base ⊭ none
     let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, st.unit_id, st.file, dup_span)
-    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "name", name_text)
-    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "first_start", "§"(first_span.start))
-    let diagnostic.Diagnostic d3 ← diagnostic.diagnostic_with_arg(d2, "first_end", "§"(first_span.end))
-    let diagnostic.Diagnostic d4 ← diagnostic.diagnostic_with_arg(d3, "duplicate_start", "§"(dup_span.start))
-    diagnostic.bag_push(mut st.diagnostics, diagnostic.diagnostic_with_arg(d4, "duplicate_end", "§"(dup_span.end)))
+    diagnostic.bag_push(mut st.diagnostics, diagnostic.diagnostic_with_arg(d0, "name", name_text))
 }
 
 fn record_scope_error(mut CollectState st, scope.ScopeError err, symbol.SymbolId sym, span_mod.Span sp) → void {
@@ -123,7 +119,7 @@ fn record_scope_error(mut CollectState st, scope.ScopeError err, symbol.SymbolId
         return
     }
 
-    push_simple_diag(mut st, "E0762", sp, "reason", scope.scope_error_detail(err))
+    push_simple_diag(mut st, "E0762", sp)
 }
 
 fn define_decl_symbol(mut CollectState st, symbol.SymbolId name, scope.SymbolKind kind, scope.VisibilityTier vis, list<scope.AnnotationRecord> anns, bool is_mutable, span_mod.Span sp) → DefId ∪ none {
@@ -197,7 +193,7 @@ fn collect_namespace_import(mut CollectState st, symbol.SymbolId path, bool is_p
 
     if prior ⊭ none {
         let string name_text ← resolve_name_or_empty(st.interner, local_name)
-        push_collision_diag(mut st, "E0557", name_text, prior.span, sp)
+        push_collision_diag(mut st, "E0557", name_text, sp)
         return
     }
 
@@ -210,7 +206,7 @@ fn collect_namespace_import(mut CollectState st, symbol.SymbolId path, bool is_p
 
     if existing_val ⊭ none and is_default {
         let string name_text ← resolve_name_or_empty(st.interner, local_name)
-        push_collision_diag(mut st, "E0560", name_text, existing_val.span, sp)
+        push_collision_diag(mut st, "E0560", name_text, sp)
         return
     }
 
@@ -231,7 +227,7 @@ fn collect_selective_import(mut CollectState st, symbol.SymbolId path, bool is_p
 
         if prior ⊭ none {
             let string name_text ← resolve_name_or_empty(st.interner, target.name)
-            push_collision_diag(mut st, "E0563", name_text, prior.span, target.span)
+            push_collision_diag(mut st, "E0563", name_text, target.span)
             continue
         }
 
@@ -309,7 +305,7 @@ fn collect_var_decl(mut CollectState st, ast.AstMutability mutability, ast.Bindi
             let DefId ∪ none ? ← define_decl_symbol(mut st, ident.name, scope.sym_local(), vis, anns, is_mut, ident.span)
         }
         default {
-            push_simple_diag(mut st, "E0762", sp, "reason", "top_level_pattern")
+            push_simple_diag(mut st, "E0762", sp)
         }
     }
 }
@@ -375,7 +371,7 @@ fn collect_top_stmt(mut CollectState st, StmtId stmt_id) → void {
         }
     }
     catch err {
-        push_simple_diag(mut st, "E0762", span_mod.span_default(), "reason", storage.storage_error_tag(err))
+        push_simple_diag(mut st, "E0762", span_mod.span_default())
     }
 }
 
@@ -524,13 +520,15 @@ describe "E3 collect declaration pass" {
 
             let diagnostic.Diagnostic ∪ none first_err ← collect_first_error(out)
             assert first_err ⊭ none
+            assert diagnostic.phase_eq(first_err.phase, Analysis)
+            assert diagnostic.arg_value(first_err.args, "issue") ⊨ none
             assert (diagnostic.diagnostic_effective_code(first_err) ⁇ "") ≡ "E0559"
             assert (diagnostic.arg_value(first_err.args, "name") ⁇ "") ≡ "worker"
-            assert (diagnostic.arg_value(first_err.args, "namespace") ⁇ "") ≡ "value"
-            assert (diagnostic.arg_value(first_err.args, "first_start") ⁇ "") ≡ "3"
-            assert (diagnostic.arg_value(first_err.args, "first_end") ⁇ "") ≡ "9"
-            assert (diagnostic.arg_value(first_err.args, "duplicate_start") ⁇ "") ≡ "30"
-            assert (diagnostic.arg_value(first_err.args, "duplicate_end") ⁇ "") ≡ "36"
+            assert diagnostic.arg_value(first_err.args, "namespace") ⊨ none
+            assert diagnostic.arg_value(first_err.args, "first_start") ⊨ none
+            assert diagnostic.arg_value(first_err.args, "first_end") ⊨ none
+            assert diagnostic.arg_value(first_err.args, "duplicate_start") ⊨ none
+            assert diagnostic.arg_value(first_err.args, "duplicate_end") ⊨ none
 
             # First declaration remains bound and untouched.
             let scope.DeclBinding ∪ none kept ← scope.scope_table_lookup_value(out.scopes, dup_sym)
@@ -568,10 +566,12 @@ describe "E3 collect declaration pass" {
 
             let diagnostic.Diagnostic ∪ none first_err ← collect_first_error(out)
             assert first_err ⊭ none
+            assert diagnostic.phase_eq(first_err.phase, Analysis)
+            assert diagnostic.arg_value(first_err.args, "issue") ⊨ none
             assert (diagnostic.diagnostic_effective_code(first_err) ⁇ "") ≡ "E0563"
             assert (diagnostic.arg_value(first_err.args, "name") ⁇ "") ≡ "rf"
-            assert (diagnostic.arg_value(first_err.args, "first_start") ⁇ "") ≡ "23"
-            assert (diagnostic.arg_value(first_err.args, "duplicate_start") ⁇ "") ≡ "40"
+            assert diagnostic.arg_value(first_err.args, "first_start") ⊨ none
+            assert diagnostic.arg_value(first_err.args, "duplicate_start") ⊨ none
         }
         catch unexpected {
             assert false
