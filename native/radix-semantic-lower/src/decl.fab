@@ -1,0 +1,1854 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Implements declaration, signature, annotation, import, and type-use lowering
+into \texttt{radix-hir} (\texttt{HirModule} and \texttt{HirPresentation}) for
+the native Faber frontend (\texttt{radix\_semantic\_lower}, E6 \texttt{\#5027}),
+mirroring \texttt{crates/radix-semantic-lower/src/lower/\{mod,decl,annotation\}.rs}
+at freeze \texttt{30e3d9849}.
+
+\subsection*{Key Invariants}
+\begin{itemize}
+  \item Reuses \texttt{\#5024}/\texttt{\#5026} resolved \texttt{DefId}s and
+        site maps without mutating AST nodes or re-running name collection.
+  \item Leaves executable bodies to E7 (\texttt{\#5028}): functions and methods
+        populate \texttt{HirModule} signatures with \texttt{body = null} and
+        publish ordered \texttt{PendingBody} records for \texttt{\#5037}.
+  \item Preserves type form, parent and field declaration order, imported
+        names, source spans, and \texttt{HirPresentation} authored type-form
+        witnesses, distinguishing authored declarations from generated
+        companions (\texttt{is\_generated\_companion}).
+  \item Fails ambiguous annotations and conflicting declarations with exact
+        \texttt{crates/radix-diagnostics/src/registry.rs} codes
+        (\texttt{E0514}, \texttt{E0592}, \texttt{E0636}, \texttt{E0762},
+        \texttt{E0763}, \texttt{E0773}, \texttt{E0807}, \texttt{E0987},
+        \texttt{E1483}, \texttt{E1495}, \texttt{W0047}).
+\end{itemize}
+
++++ faber
+# Declaration, signature, annotation, and type-use lowering to HIR (#5027 E6).
+# Mirrors crates/radix-semantic-lower/src/lower/{mod,decl,annotation}.rs at 30e3d9849.
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { StmtId, ExprId, TypeSyntaxId, DeclId }
+import from "radix-syntax:storage"
+import from "radix-syntax:ast"
+import from "radix-types:ids" let { UnitId as TypeUnitId, DefId, TypeId, def_id_is_companion }
+import from "radix-types:table"
+import from "radix-semantic-core:scope"
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "./collect"
+import from "./resolve"
+import from "./types" let types_mod
+
+# Lowered annotation payload value independent of executable body lowering.
+@ public
+union LoweredAnnotationValue {
+    AnnString {
+        symbol.SymbolId value
+    },
+    AnnSymbol {
+        symbol.SymbolId value
+    },
+    AnnRaw {
+        string value
+    }
+}
+
+@ public
+class LoweredAnnotationField {
+    let symbol.SymbolId name
+    let LoweredAnnotationValue value
+    let span_mod.Span span
+}
+
+@ public
+class LoweredAnnotation {
+    let symbol.SymbolId family
+    let list<LoweredAnnotationField> fields
+    let list<symbol.SymbolId> raw_args
+    let bool has_unpromoted_args
+    let bool brace_authored
+    let bool is_ambiguous
+    let span_mod.Span span
+}
+
+@ public
+class CallableQualifiers {
+    let bool is_pure
+    let bool is_readonly
+    let bool is_static
+}
+
+@ public
+class LoweredContractRef {
+    let DefId ∪ none def_id
+    let symbol.SymbolId name
+    let list<TypeId> args
+    let span_mod.Span span
+}
+
+@ public
+union LoweredTypeParamConstraint {
+    ConstraintAny,
+    ConstraintFloat,
+    ConstraintSigned,
+    ConstraintUnsigned,
+    ConstraintBits,
+    ConstraintWord,
+    ConstraintPage,
+    ConstraintDecimal,
+    ConstraintImplements {
+        list<LoweredContractRef> bounds
+    }
+}
+
+@ public
+class LoweredTypeParam {
+    let DefId def_id
+    let symbol.SymbolId name
+    let ast.GenericParamKind kind
+    let ast.SpaceParamKind ∪ none space_kind
+    let LoweredTypeParamConstraint constraint
+    let TypeId ∪ none default_type
+    let span_mod.Span span
+}
+
+@ public
+class LoweredParamMeta {
+    let DefId def_id
+    let symbol.SymbolId name
+    let TypeId ty
+    let hir.HirParamMode mode
+    let bool is_optional
+    let bool is_rest
+    let bool has_default
+    let ExprId ∪ none default_expr_id
+    let u32 ordinal
+    let span_mod.Span span
+}
+
+@ public
+class LoweredFieldMeta {
+    let DefId def_id
+    let symbol.SymbolId name
+    let ast.FieldModifier ∪ none modifier
+    let bool is_optional
+    let TypeId ty
+    let u32 ordinal
+    let scope.VisibilityTier visibility
+    let list<LoweredAnnotation> annotations
+    let bool has_init
+    let span_mod.Span span
+}
+
+@ public
+class LoweredMethodMeta {
+    let DefId def_id
+    let symbol.SymbolId name
+    let DefId owner_def_id
+    let list<LoweredTypeParam> type_params
+    let list<LoweredParamMeta> params
+    let TypeId ∪ none ret_ty
+    let TypeId ∪ none err_ty
+    let ast.CallablePosture posture
+    let CallableQualifiers qualifiers
+    let bool is_arena
+    let bool is_kernel
+    let bool is_kernel_head
+    let bool has_body
+    let scope.VisibilityTier visibility
+    let list<LoweredAnnotation> annotations
+    let span_mod.Span span
+}
+
+@ public
+class LoweredUnionFieldMeta {
+    let symbol.SymbolId name
+    let TypeId ty
+    let u32 ordinal
+    let span_mod.Span span
+}
+
+@ public
+class LoweredVariantMeta {
+    let DefId def_id
+    let symbol.SymbolId name
+    let list<LoweredUnionFieldMeta> fields
+    let span_mod.Span span
+}
+
+@ public
+class LoweredSchemaColumnMeta {
+    let symbol.SymbolId name
+    let symbol.SymbolId source
+    let TypeId ty
+    let bool nullable
+    let u32 order
+    let span_mod.Span span
+}
+
+@ public
+class LoweredSpaceAxisMeta {
+    let DefId def_id
+    let symbol.SymbolId name
+    let u32 order
+    let ExprId domain_expr_id
+    let span_mod.Span span
+}
+
+@ public
+class LoweredSpaceMethodMeta {
+    let DefId def_id
+    let symbol.SymbolId name
+    let TypeId ∪ none ret_ty
+    let ast.BlockStmt body
+    let span_mod.Span span
+}
+
+@ public
+enum LoweredItemKind {
+    ItemVar,
+    ItemSize,
+    ItemFunc,
+    ItemClass,
+    ItemInterface,
+    ItemTypeAlias,
+    ItemSchema,
+    ItemSpace,
+    ItemEnum,
+    ItemUnion,
+    ItemImport,
+    ItemTest,
+    ItemDescribe
+}
+
+# Per-item inventory record preserving authored-vs-companion origin, order, and signatures.
+@ public
+class LoweredDeclRecord {
+    let hir.HirItemId ∪ none item_id
+    let DefId def_id
+    let symbol.SymbolId ∪ none name
+    let LoweredItemKind kind
+    let bool is_generated_companion
+    let scope.VisibilityTier visibility
+    let list<LoweredAnnotation> annotations
+    let list<LoweredTypeParam> type_params
+    let list<LoweredParamMeta> params
+    let TypeId ∪ none ret_ty
+    let TypeId ∪ none err_ty
+    let ast.CallablePosture posture
+    let CallableQualifiers qualifiers
+    let bool is_arena
+    let bool is_kernel
+    let bool is_kernel_head
+    let bool is_static_const
+    let bool is_mutable
+    let bool is_selective_import
+    let bool is_public_reexport
+    let symbol.SymbolId ∪ none import_path
+    let list<hir.HirImportItem> import_items
+    let list<LoweredContractRef> implements
+    let list<LoweredFieldMeta> fields
+    let list<LoweredMethodMeta> methods
+    let list<LoweredUnionFieldMeta> shared_fields
+    let list<LoweredVariantMeta> variants
+    let list<LoweredSchemaColumnMeta> schema_columns
+    let list<LoweredSpaceAxisMeta> space_axes
+    let list<LoweredSpaceMethodMeta> space_methods
+    let list<symbol.SymbolId> interface_sizes
+    let TypeId ∪ none target_ty
+    let span_mod.Span span
+}
+
+# Deferred executable body handed directly to E7 (#5028) and coordinator (#5037).
+@ public
+class PendingBody {
+    let DefId owner_def_id
+    let hir.HirItemId ∪ none item_id
+    let DeclId decl_id
+    let string body_kind
+    let list<LoweredParamMeta> params
+    let list<LoweredTypeParam> type_params
+    let ast.BlockStmt ∪ none block
+    let ExprId ∪ none init_expr
+    let span_mod.Span span
+}
+
+# Complete E6 output consumed by E7 (#5028) and coordinator (#5037).
+@ public
+class LowerDeclOutput {
+    let TypeUnitId unit
+    mut hir.HirModule module
+    mut list<LoweredDeclRecord> items
+    mut map<u32, unsigned> by_def
+    let list<PendingBody> pending_bodies
+    let list<types_mod.LoweredTypeUse> type_uses
+    mut diagnostic.DiagnosticBag diagnostics
+    let bool ok
+    let bool has_explicit_entry
+    let StmtId ∪ none explicit_entry_stmt
+}
+
+# Internal mutable state for one declaration/signature lowering pass.
+class DeclState {
+    let ast.AstStore ast_store
+    let resolve.ResolveOutput resolved
+    let TypeUnitId unit
+    let unsigned unit_id
+    let string file
+    mut types_mod.TypeLowerContext ty_ctx
+    mut hir.HirModule module
+    mut list<LoweredDeclRecord> items
+    mut map<u32, unsigned> by_def
+    mut list<PendingBody> pending_bodies
+    mut list<diagnostic.Diagnostic> diags
+    mut u32 next_synth_def_raw
+    mut bool has_explicit_entry
+    mut StmtId ∪ none explicit_entry_stmt
+}
+
+# =========================================================================
+# Public pure helpers & query API for E7 (#5028) and coordinator (#5037)
+# =========================================================================
+@ public
+fn callable_qualifiers_from_modifiers(list<ast.FuncModifier> modifiers) → CallableQualifiers {
+    mut bool is_pure ← false
+    mut bool is_readonly ← false
+    mut bool is_static ← false
+
+    for from modifiers let m {
+        match m {
+            case ModPure {
+                is_pure ← true
+            }
+            case ModReadonly {
+                is_readonly ← true
+            }
+            case ModStatic {
+                is_static ← true
+            }
+            default {}
+        }
+    }
+
+    return CallableQualifiers { is_pure ← is_pure, is_readonly ← is_readonly, is_static ← is_static }
+}
+
+@ public
+fn lower_param_mode(ast.ParamMode mode) → hir.HirParamMode {
+    match mode {
+        case ParamOwned then return hir.HirParamMode.Owned
+        case ParamRef then return hir.HirParamMode.Ref
+        case ParamMut then return hir.HirParamMode.Mut
+        case ParamMove then return hir.HirParamMode.Owned
+        case ParamAxis then return hir.HirParamMode.Axis
+    }
+}
+
+@ public
+fn lower_type_mode_to_hir_param_mode(ast.TypeMode mode) → hir.HirParamMode {
+    match mode {
+        case ModeRef then return hir.HirParamMode.Ref
+        case ModeMut then return hir.HirParamMode.Mut
+        case ModeOwn then return hir.HirParamMode.Owned
+        case ModeCopy then return hir.HirParamMode.Owned
+    }
+}
+
+@ public
+fn callable_posture_label(ast.CallablePosture posture) → string {
+    match posture {
+        case SyncFinite then return "sync_finite"
+        case AsyncFinite then return "async_finite"
+        case SyncStream then return "sync_stream"
+        case AsyncStream then return "async_stream"
+    }
+}
+
+@ public
+fn lowered_item_kind_tag(LoweredItemKind kind) → string {
+    match kind {
+        case ItemVar then return "var"
+        case ItemSize then return "size"
+        case ItemFunc then return "func"
+        case ItemClass then return "class"
+        case ItemInterface then return "interface"
+        case ItemTypeAlias then return "type_alias"
+        case ItemSchema then return "schema"
+        case ItemSpace then return "space"
+        case ItemEnum then return "enum"
+        case ItemUnion then return "union"
+        case ItemImport then return "import"
+        case ItemTest then return "test"
+        case ItemDescribe then return "describe"
+    }
+}
+
+@ public
+fn lower_item_by_def(LowerDeclOutput out, DefId def_id) → LoweredDeclRecord ∪ none {
+    if def_id.unit.value ≢ out.unit.value then return null
+
+    let unsigned ∪ none idx ← out.by_def.get(def_id.raw)
+
+    if idx ⊨ none then return null
+
+    let signed slot ↤ idx ⊥ -1
+
+    if slot ≺ 0 or slot ≽ out.items.length() then return null
+
+    return out.items[slot]
+}
+
+@ public
+fn lower_authored_items(LowerDeclOutput out) → list<LoweredDeclRecord> {
+    mut list<LoweredDeclRecord> result ← []
+
+    for from out.items let rec {
+        if ¬ rec.is_generated_companion {
+            result.append(rec)
+        }
+    }
+
+    return result
+}
+
+@ public
+fn lower_companion_items(LowerDeclOutput out) → list<LoweredDeclRecord> {
+    mut list<LoweredDeclRecord> result ← []
+
+    for from out.items let rec {
+        if rec.is_generated_companion {
+            result.append(rec)
+        }
+    }
+
+    return result
+}
+
+@ public
+fn lower_record_companion(mut LowerDeclOutput out, DefId companion_def_id, symbol.SymbolId name, LoweredItemKind kind, span_mod.Span span) → void {
+    assert def_id_is_companion(companion_def_id)
+    let unsigned idx ← out.items.length()
+    let LoweredDeclRecord rec ← LoweredDeclRecord { item_id ← null, def_id ← companion_def_id, name ← name, kind ← kind, is_generated_companion ← true, visibility ← scope.vis_private(), annotations ← [], type_params ← [], params ← [], ret_ty ← null, err_ty ← null, posture ← ast.CallablePosture.SyncFinite, qualifiers ← CallableQualifiers { is_pure ← false, is_readonly ← false, is_static ← false }, is_arena ← false, is_kernel ← false, is_kernel_head ← false, is_static_const ← false, is_mutable ← false, is_selective_import ← false, is_public_reexport ← false, import_path ← null, import_items ← [], implements ← [], fields ← [], methods ← [], shared_fields ← [], variants ← [], schema_columns ← [], space_axes ← [], space_methods ← [], interface_sizes ← [], target_ty ← null, span ← span }
+    out.items.append(rec)
+    out.by_def[companion_def_id.raw] ← idx
+}
+
+@ public
+fn lower_decl_errors(LowerDeclOutput out) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> errs ← []
+
+    for from diagnostic.bag_items(out.diagnostics) let item {
+        let string code ← diagnostic.diagnostic_effective_code(item) ⁇ ""
+
+        if code.starts_with("E") {
+            errs.append(item)
+        }
+    }
+
+    return errs
+}
+
+@ public
+fn lower_decl_first_error(LowerDeclOutput out) → diagnostic.Diagnostic ∪ none {
+    let list<diagnostic.Diagnostic> errs ← lower_decl_errors(out)
+
+    if errs.length() ≡ 0 then return null
+
+    return errs[0]
+}
+
+# =========================================================================
+# Internal diagnostics, IDs, and witness-to-HIR conversion
+# =========================================================================
+fn push_diag(mut DeclState st, string code, span_mod.Span sp, string arg_name, string arg_value) → void {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.Lower)
+    assert base ⊭ none
+    let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, st.unit_id, st.file, sp)
+
+    if arg_name.length() ≻ 0 {
+        st.diags.append(diagnostic.diagnostic_with_arg(d0, arg_name, arg_value))
+        return
+    }
+
+    st.diags.append(d0)
+}
+
+fn push_diag_two_args(mut DeclState st, string code, span_mod.Span sp, string k1, string v1, string k2, string v2) → void {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.Lower)
+    assert base ⊭ none
+    let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, st.unit_id, st.file, sp)
+    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, k1, v1)
+    st.diags.append(diagnostic.diagnostic_with_arg(d1, k2, v2))
+}
+
+fn resolve_sym_text(DeclState st, symbol.SymbolId sym) → string {
+    return st.ty_ctx.interner.resolve(sym) ⁇ ""
+}
+
+fn alloc_synth_def(mut DeclState st) → DefId {
+    let u32 raw ← st.next_synth_def_raw
+    st.next_synth_def_raw ← raw + 1
+    return DefId { unit ← st.unit, raw ← raw }
+}
+
+fn lookup_decl_def(DeclState st, symbol.SymbolId name) → DefId ∪ none {
+    let scope.DeclBinding ∪ none tb ← scope.scope_table_lookup_type(st.resolved.scopes, name)
+
+    if tb ⊭ none then return tb.def_id
+
+    let scope.DeclBinding ∪ none vb ← scope.scope_table_lookup_value(st.resolved.scopes, name)
+
+    if vb ⊭ none then return vb.def_id
+
+    let scope.DeclBinding ∪ none mb ← scope.scope_table_lookup_module(st.resolved.scopes, name)
+
+    if mb ⊭ none then return mb.def_id
+
+    return null
+}
+
+fn decl_def_or_synth(mut DeclState st, symbol.SymbolId name) → DefId {
+    let DefId ∪ none found ← lookup_decl_def(st, name)
+
+    if found ⊭ none then return found
+
+    return alloc_synth_def(mut st)
+}
+
+fn variant_def_or_synth(mut DeclState st, DefId parent_def, symbol.SymbolId name) → DefId {
+    let scope.DeclBinding ∪ none found ← scope.scope_table_lookup_variant(st.resolved.scopes, parent_def, name)
+
+    if found ⊭ none then return found.def_id
+
+    return alloc_synth_def(mut st)
+}
+
+fn record_item_entry(mut DeclState st, LoweredDeclRecord rec) → void {
+    let unsigned idx ← st.items.length()
+    let u32 raw ← rec.def_id.raw
+    st.items.append(rec)
+    st.by_def[raw] ← idx
+}
+
+fn add_type_ann(mut DeclState st, TypeId ty, span_mod.Span sp) → hir.HirTypeAnnId ∪ none {
+    do {
+        return hir.module_add_type_ann(mut st.module, ty, sp)
+    }
+    catch err {
+        push_diag(mut st, "E0762", sp, "reason", "type_ann")
+        return null
+    }
+}
+
+fn add_hir_item(mut DeclState st, DefId def_id, hir.HirItemKind kind, span_mod.Span sp) → hir.HirItemId ∪ none {
+    do {
+        return hir.module_add_item(mut st.module, def_id, kind, sp)
+    }
+    catch err {
+        push_diag(mut st, "E0762", sp, "reason", "hir_item")
+        return null
+    }
+}
+
+fn set_def_type(mut DeclState st, DefId def_id, TypeId ty) → void {
+    do {
+        hir.module_set_def_type(mut st.module, def_id, ty)
+    }
+    catch err {
+        pass
+    }
+}
+
+fn mark_def_pres(mut DeclState st, DefId def_id, pres.HirDefMarkKind kind) → void {
+    do {
+        pres.presentation_mark_def(mut st.module.presentation, def_id, kind)
+    }
+    catch err {
+        pass
+    }
+}
+
+fn build_resolved_type_sites(resolve.ResolveOutput resolved) → types_mod.ResolvedTypeSites {
+    mut map<signed, DefId> def_by_node ← empty
+    mut map<signed, bool> imported_by_node ← empty
+
+    for from resolved.resolutions let r {
+        if r.site_kind ≡ "type" and r.node_raw ≽ 0 {
+            if r.def_id ⊭ none {
+                let DefId rd ← r.def_id
+                def_by_node[r.node_raw] ← rd
+            }
+
+            if r.is_imported {
+                imported_by_node[r.node_raw] ← true
+            }
+        }
+    }
+
+    return types_mod.ResolvedTypeSites { unit ← resolved.unit, scopes ← resolved.scopes, def_by_node ← def_by_node, imported_by_node ← imported_by_node }
+}
+
+fn convert_form_level(types_mod.WitnessFormLevel lvl) → pres.HirTypeFormLevel {
+    match lvl {
+        case WfCanonical then return pres.Canonical
+        case WfCommon then return pres.Common
+        case WfCompact then return pres.Compact
+    }
+}
+
+fn convert_range_bound(types_mod.WitnessRangeBound b) → pres.HirRangeBound {
+    match b {
+        case WbLiteral let text then return variant pres.HirRangeBound.Literal { text ← text }
+        case WbUnbounded let negative then return variant pres.HirRangeBound.Unbounded { negative ← negative }
+        case WbName let name, lifted then return variant pres.HirRangeBound.Name { name ← name, lifted ← lifted }
+    }
+}
+
+fn convert_form_head(types_mod.WitnessFormHead h) → pres.HirTypeFormHead {
+    match h {
+        case WhSemantic let level then return variant pres.HirTypeFormHead.Semantic { level ← convert_form_level(level) }
+        case WhNamed let def_id, path then return variant pres.HirTypeFormHead.Named { def_id ← def_id, path ← path }
+        case WhImportedAlias let path then return variant pres.HirTypeFormHead.ImportedAlias { path ← path }
+        case WhInfer then return variant pres.HirTypeFormHead.Infer
+        case WhUnionHole then return variant pres.HirTypeFormHead.UnionHole
+    }
+}
+
+fn convert_form_arg(types_mod.WitnessFormArg a) → pres.HirTypeFormArg {
+    match a {
+        case WaType let form_index then return variant pres.HirTypeFormArg.TypeArg { form_index ← form_index }
+        case WaSize let index_id then return variant pres.HirTypeFormArg.SizeArg { index_id ← index_id }
+        case WaName let name then return variant pres.HirTypeFormArg.NameArg { name ← name }
+        case WaRange let range {
+            let pres.HirRangeArgument r ← pres.HirRangeArgument { lo ← convert_range_bound(range.lo), hi ← convert_range_bound(range.hi), inclusive ← range.inclusive }
+            return variant pres.HirTypeFormArg.RangeArg { range ← r }
+        }
+    }
+}
+
+fn convert_type_slot(types_mod.WitnessTypeSlot slot) → pres.HirTypeSlot {
+    match slot {
+        case WsDeclared then return variant pres.HirTypeSlot.Declared
+        case WsAliasBody then return variant pres.HirTypeSlot.AliasBody
+        case WsParameter let ordinal then return variant pres.HirTypeSlot.Parameter { ordinal ← ordinal }
+        case WsReturn then return variant pres.HirTypeSlot.Return
+        case WsErrorSlot then return variant pres.HirTypeSlot.ErrorSlot
+        case WsField let ordinal then return variant pres.HirTypeSlot.Field { ordinal ← ordinal }
+        case WsAnnotationField let annotation, field then return variant pres.HirTypeSlot.AnnotationField { annotation ← annotation, field ← field }
+    }
+}
+
+fn sync_presentation_type_forms(mut DeclState st) → void {
+    mut list<pres.HirTypeForm> forms ← []
+
+    for from st.ty_ctx.witness_forms let wf {
+        mut list<pres.HirTypeFormArg> args ← []
+
+        for from wf.args let a {
+            args.append(convert_form_arg(a))
+        }
+
+        forms.append(pres.HirTypeForm { ty ← wf.ty, head ← convert_form_head(wf.head), args ← args, label ← wf.label })
+    }
+
+    mut list<pres.HirAuthoredTypeUse> authored ← []
+
+    for from st.ty_ctx.type_uses let u {
+        let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant pres.HirOwnerRef.Def { id ← u.site.owner_def_id }, slot ← convert_type_slot(u.site.slot) }
+        authored.append(pres.HirAuthoredTypeUse { site ← site, root_form ← u.root_form })
+    }
+
+    st.module.presentation.type_forms ← forms
+    st.module.presentation.authored_types ← authored
+}
+
+# =========================================================================
+# Annotation lowering, visibility conflict, and ambiguity detection
+# =========================================================================
+fn is_visibility_word(string word) → bool {
+    return word ∈ ["public", "publica", "internal", "interna", "private", "privata"]
+}
+
+fn is_protected_word(string word) → bool {
+    return word ∈ ["protected", "protecta"]
+}
+
+fn is_known_bare_marker(string word) → bool {
+    return word ∈ ["public", "publica", "internal", "interna", "private", "privata", "async", "futura", "generator", "cursor", "kernel", "nucleum", "conversion", "conversio", "tag", "only", "skip", "measure", "unstable", "nondum"]
+}
+
+fn has_ambiguous_resolve_at_span(DeclState st, span_mod.Span sp) → bool {
+    for from st.resolved.failed_lookups let fl {
+        if fl.code ≡ "E0514" and fl.span.start ≡ sp.start and fl.span.end ≡ sp.end then return true
+    }
+
+    return false
+}
+
+fn tier_for_vis_word(string word) → scope.VisibilityTier {
+    if word ∈ ["public", "publica"] then return scope.vis_public()
+
+    if word ∈ ["internal", "interna"] then return scope.vis_internal()
+
+    return scope.vis_private()
+}
+
+fn check_annotation_visibility_list(mut DeclState st, list<ast.Annotation> anns, bool is_member) → scope.VisibilityTier {
+    mut scope.VisibilityTier ∪ none chosen ← null
+    mut string chosen_word ← ""
+
+    for from anns let ann {
+        let string word ← resolve_sym_text(st, ann.name.name)
+
+        if is_protected_word(word) {
+            push_diag(mut st, "E1483", ann.span, "name", word)
+            continue
+        }
+
+        if is_member and word ∈ ["public", "publica"] {
+            push_diag(mut st, "W0047", ann.span, "name", word)
+        }
+
+        if ¬ is_visibility_word(word) then continue
+
+        let scope.VisibilityTier tier ← tier_for_vis_word(word)
+
+        if chosen ⊭ none and ¬ scope.visibility_tier_eq(chosen, tier) {
+            push_diag_two_args(mut st, "E1495", ann.span, "first", chosen_word, "second", word)
+        } else {
+            chosen ← tier
+            chosen_word ← word
+        }
+    }
+
+    if chosen ⊭ none then return chosen
+
+    if is_member then return scope.vis_public()
+
+    return scope.vis_private()
+}
+
+fn check_ambiguous_annotation_fields(mut DeclState st, ast.Annotation ann) → bool {
+    mut bool ambig ← has_ambiguous_resolve_at_span(st, ann.span)
+    mut list<unsigned> seen_fields ← []
+
+    for from ann.fields let f {
+        if f.name.name.index ∈ seen_fields {
+            let string fname ← resolve_sym_text(st, f.name.name)
+            push_diag(mut st, "E0807", f.span, "name", fname)
+            ambig ← true
+            continue
+        }
+
+        seen_fields.append(f.name.name.index)
+    }
+
+    return ambig
+}
+
+fn lower_annotation_list(mut DeclState st, list<ast.Annotation> anns) → list<LoweredAnnotation> {
+    mut list<LoweredAnnotation> out ← []
+    mut list<unsigned> seen_bare_non_vis ← []
+
+    for from anns let ann {
+        let string word ← resolve_sym_text(st, ann.name.name)
+        mut bool is_ambig ← check_ambiguous_annotation_fields(mut st, ann)
+
+        if ann.fields.length() ≡ 0 and ann.raw_args.length() ≡ 0 and ¬ is_visibility_word(word) and ¬ is_known_bare_marker(word) {
+            if ann.name.name.index ∈ seen_bare_non_vis {
+                push_diag(mut st, "E0514", ann.span, "name", word)
+                is_ambig ← true
+            } else {
+                seen_bare_non_vis.append(ann.name.name.index)
+            }
+        }
+
+        mut list<LoweredAnnotationField> fields ← []
+
+        for from ann.fields let f {
+            fields.append(LoweredAnnotationField { name ← f.name.name, value ← variant LoweredAnnotationValue.AnnRaw { value ← f.raw_value }, span ← f.span })
+        }
+
+        let bool brace_auth ← ann.fields.length() ≻ 0 or ann.raw_args.length() ≻ 0
+        out.append(LoweredAnnotation { family ← ann.name.name, fields ← fields, raw_args ← ann.raw_args, has_unpromoted_args ← ann.raw_args.length() ≻ 0, brace_authored ← brace_auth, is_ambiguous ← is_ambig, span ← ann.span })
+    }
+
+    return out
+}
+
+fn has_annotation_family(DeclState st, list<LoweredAnnotation> anns, list<string> names) → bool {
+    for from anns let ann {
+        if resolve_sym_text(st, ann.family) ∈ names then return true
+    }
+
+    return false
+}
+
+fn posture_from_ann_flags(bool ann_async, bool ann_gen) → ast.CallablePosture {
+    if ann_async and ann_gen then return ast.CallablePosture.AsyncStream
+
+    if ann_async then return ast.CallablePosture.AsyncFinite
+
+    return ast.CallablePosture.SyncStream
+}
+
+fn resolve_callable_posture(mut DeclState st, ast.CallablePosture written, list<LoweredAnnotation> anns, span_mod.Span sp) → ast.CallablePosture {
+    let bool ann_async ← has_annotation_family(st, anns, ["async", "futura"])
+    let bool ann_gen ← has_annotation_family(st, anns, ["generator", "cursor"])
+
+    if ¬ ann_async and ¬ ann_gen then return written
+
+    let ast.CallablePosture annotated ← posture_from_ann_flags(ann_async, ann_gen)
+    let string written_lbl ← callable_posture_label(written)
+    let string ann_lbl ← callable_posture_label(annotated)
+
+    if written_lbl ≡ "sync_finite" or written_lbl ≡ ann_lbl then return annotated
+
+    push_diag_two_args(mut st, "E0592", sp, "annotation_posture", ann_lbl, "written_posture", written_lbl)
+    return written
+}
+
+fn check_readonly_params(mut DeclState st, bool is_readonly, list<LoweredParamMeta> params, list<ast.Param> raw_params) → void {
+    if ¬ is_readonly then return
+
+    let signed count ← params.length() ⊓ raw_params.length()
+
+    for exclusive count let i {
+        let bool mode_mut ← is_hir_mode_mut(params[i].mode)
+        let bool raw_mut ← is_ast_param_mut(raw_params[i].mode)
+
+        if mode_mut or raw_mut {
+            let string pname ← resolve_sym_text(st, params[i].name)
+            push_diag(mut st, "E0987", params[i].span, "name", pname)
+        }
+    }
+}
+
+fn is_hir_mode_mut(hir.HirParamMode mode) → bool {
+    match mode {
+        case hir.HirParamMode.Mut then return true
+        default then return false
+    }
+}
+
+fn is_ast_param_mut(ast.ParamMode mode) → bool {
+    match mode {
+        case ParamMut then return true
+        default then return false
+    }
+}
+
+# =========================================================================
+# Generic parameters, contracts, and callable parameter lowering
+# =========================================================================
+fn constraint_from_numeric_kind(ast.NumericParamKind ∪ none kind) → LoweredTypeParamConstraint {
+    if kind ⊨ none then return variant LoweredTypeParamConstraint.ConstraintAny
+
+    match kind {
+        case NumFloat then return variant LoweredTypeParamConstraint.ConstraintFloat
+        case NumSigned then return variant LoweredTypeParamConstraint.ConstraintSigned
+        case NumUnsigned then return variant LoweredTypeParamConstraint.ConstraintUnsigned
+        case NumBits then return variant LoweredTypeParamConstraint.ConstraintBits
+        case NumWord then return variant LoweredTypeParamConstraint.ConstraintWord
+        case NumPage then return variant LoweredTypeParamConstraint.ConstraintPage
+        case NumDecimal then return variant LoweredTypeParamConstraint.ConstraintDecimal
+    }
+}
+
+fn lower_contract_ref(mut DeclState st, ast.ContractRef contract) → LoweredContractRef ∪ none {
+    let scope.DeclBinding ∪ none bound ← scope.scope_table_lookup_type(st.resolved.scopes, contract.name.name)
+
+    if bound ⊨ none {
+        let string cname ← resolve_sym_text(st, contract.name.name)
+        push_diag(mut st, "E0773", contract.span, "name", cname)
+        return null
+    }
+
+    mut list<TypeId> args ← []
+
+    for from contract.args let arg_ty {
+        args.append(types_mod.lower_type(mut st.ty_ctx, arg_ty))
+    }
+
+    return LoweredContractRef { def_id ← bound.def_id, name ← contract.name.name, args ← args, span ← contract.span }
+}
+
+fn lower_type_params(mut DeclState st, list<ast.TypeParam> raw_params, bool reject_bounds) → list<LoweredTypeParam> {
+    mut list<LoweredTypeParam> out ← []
+
+    for from raw_params let raw {
+        let DefId tp_def ← alloc_synth_def(mut st)
+        mut TypeId ∪ none def_ty ← null
+
+        if raw.default_type ⊭ none {
+            def_ty ← types_mod.lower_parameter_type(mut st.ty_ctx, raw.default_type)
+        }
+
+        let LoweredTypeParamConstraint base_c ← constraint_from_numeric_kind(raw.numeric_kind)
+        out.append(LoweredTypeParam { def_id ← tp_def, name ← raw.name.name, kind ← raw.kind, space_kind ← raw.space_kind, constraint ← base_c, default_type ← def_ty, span ← raw.span })
+    }
+
+    if reject_bounds {
+        for from raw_params let raw {
+            if raw.bounds.length() ≻ 0 {
+                let string tp_name ← resolve_sym_text(st, raw.name.name)
+                push_diag(mut st, "E0636", raw.bounds[0].span, "name", tp_name)
+            }
+        }
+    }
+
+    return out
+}
+
+fn push_type_param_layer(mut DeclState st, list<LoweredTypeParam> params) → void {
+    mut list<types_mod.TypeParamBinding> layer ← []
+
+    for from params let tp {
+        layer.append(types_mod.TypeParamBinding { def_id ← tp.def_id, name ← tp.name, kind ← tp.kind, space_kind ← tp.space_kind })
+    }
+
+    types_mod.type_lower_push_type_params(mut st.ty_ctx, layer)
+}
+
+fn resolve_type_param_bounds(mut DeclState st, mut list<LoweredTypeParam> lowered, list<ast.TypeParam> raw_params) → void {
+    let signed count ← lowered.length() ⊓ raw_params.length()
+
+    for exclusive count let i {
+        if raw_params[i].bounds.length() ≡ 0 then continue
+
+        mut list<LoweredContractRef> bounds ← []
+
+        for from raw_params[i].bounds let c {
+            let LoweredContractRef ∪ none ref ← lower_contract_ref(mut st, c)
+
+            if ref ⊭ none {
+                bounds.append(ref)
+            }
+        }
+
+        if bounds.length() ≡ raw_params[i].bounds.length() {
+            let LoweredTypeParam prev ← lowered[i]
+            lowered[i] ← LoweredTypeParam { def_id ← prev.def_id, name ← prev.name, kind ← prev.kind, space_kind ← prev.space_kind, constraint ← variant LoweredTypeParamConstraint.ConstraintImplements { bounds ← bounds }, default_type ← prev.default_type, span ← prev.span }
+        }
+    }
+}
+
+fn lower_single_param(mut DeclState st, ast.Param param, bool use_alias, u32 ordinal) → LoweredParamMeta {
+    let DefId param_def ← alloc_synth_def(mut st)
+    let symbol.SymbolId binding_name ← when use_alias and param.alias ⊭ none then param.alias.name else param.name.name
+    let types_mod.WitnessTypeSite site ← types_mod.WitnessTypeSite { owner_def_id ← param_def, slot ← variant types_mod.WitnessTypeSlot.WsParameter { ordinal ← ordinal } }
+    let TypeId ty ← types_mod.lower_authored_type(mut st.ty_ctx, site, param.ty, true, false)
+    set_def_type(mut st, param_def, ty)
+    let hir.HirParamMode mode ← lower_param_mode(param.mode)
+    let bool is_opt ← param.is_optional or param.default_expr ⊭ none
+    return LoweredParamMeta { def_id ← param_def, name ← binding_name, ty ← ty, mode ← mode, is_optional ← is_opt, is_rest ← param.is_rest, has_default ← param.default_expr ⊭ none, default_expr_id ← param.default_expr, ordinal ← ordinal, span ← param.span }
+}
+
+fn params_meta_to_hir(mut DeclState st, list<LoweredParamMeta> metas) → list<hir.HirParam> {
+    mut list<hir.HirParam> out ← []
+
+    for from metas let pm {
+        let hir.HirTypeAnnId ∪ none ann ← add_type_ann(mut st, pm.ty, pm.span)
+
+        if ann ⊭ none {
+            out.append(hir.HirParam { def_id ← pm.def_id, name ← pm.name, ty ← ann, mode ← pm.mode, optional ← pm.is_optional, default_expr ← null, span ← pm.span })
+        }
+    }
+
+    return out
+}
+
+fn empty_decl_record(DefId def_id, symbol.SymbolId ∪ none name, LoweredItemKind kind, scope.VisibilityTier vis, list<LoweredAnnotation> anns, span_mod.Span sp) → LoweredDeclRecord {
+    return LoweredDeclRecord { item_id ← null, def_id ← def_id, name ← name, kind ← kind, is_generated_companion ← false, visibility ← vis, annotations ← anns, type_params ← [], params ← [], ret_ty ← null, err_ty ← null, posture ← ast.CallablePosture.SyncFinite, qualifiers ← CallableQualifiers { is_pure ← false, is_readonly ← false, is_static ← false }, is_arena ← false, is_kernel ← false, is_kernel_head ← false, is_static_const ← false, is_mutable ← false, is_selective_import ← false, is_public_reexport ← false, import_path ← null, import_items ← [], implements ← [], fields ← [], methods ← [], shared_fields ← [], variants ← [], schema_columns ← [], space_axes ← [], space_methods ← [], interface_sizes ← [], target_ty ← null, span ← sp }
+}
+
+# =========================================================================
+# Per-declaration lowering functions
+# =========================================================================
+fn binding_ident_name(ast.BindingPattern binding) → symbol.SymbolId ∪ none {
+    match binding {
+        case BindIdent let ident then return ident.name
+        default then return null
+    }
+}
+
+fn is_mutability_mutable(ast.AstMutability mutability) → bool {
+    match mutability {
+        case ast.AstMutability.Mutable then return true
+        case ast.AstMutability.Immutable then return false
+    }
+}
+
+fn is_await_assign_form(ast.AwaitBindingForm ∪ none await_form) → bool {
+    if await_form ⊨ none then return false
+
+    match await_form {
+        case AwaitAssign then return true
+        default then return false
+    }
+}
+
+fn lower_var_decl(mut DeclState st, DeclId decl_id, list<ast.Annotation> raw_anns, ast.AstMutability mutability, ast.AwaitBindingForm ∪ none await_form, TypeSyntaxId ∪ none ty_id, ast.BindingPattern binding, ExprId ∪ none init_expr, bool compile_time, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let symbol.SymbolId ∪ none name_sym ← binding_ident_name(binding)
+
+    if name_sym ⊨ none {
+        push_diag(mut st, "E0762", sp, "reason", "top_level_pattern")
+        return
+    }
+
+    let DefId def_id ← decl_def_or_synth(mut st, name_sym)
+
+    if is_await_assign_form(await_form) {
+        mark_def_pres(mut st, def_id, pres.AwaitAssignment)
+    }
+
+    mut TypeId ∪ none lowered_ty ← null
+
+    if ty_id ⊭ none {
+        let types_mod.WitnessTypeSite site ← types_mod.WitnessTypeSite { owner_def_id ← def_id, slot ← variant types_mod.WitnessTypeSlot.WsDeclared }
+        let TypeId lty ← types_mod.lower_authored_type(mut st.ty_ctx, site, ty_id, false, false)
+        lowered_ty ← lty
+        set_def_type(mut st, def_id, lty)
+    }
+
+    if init_expr ⊨ none {
+        let string vname ← resolve_sym_text(st, name_sym)
+        push_diag(mut st, "E0763", sp, "name", vname)
+    } else {
+        st.pending_bodies.append(PendingBody { owner_def_id ← def_id, item_id ← null, decl_id ← decl_id, body_kind ← "var_init", params ← [], type_params ← [], block ← null, init_expr ← init_expr, span ← sp })
+    }
+
+    let bool is_mut ← is_mutability_mutable(mutability)
+    let LoweredDeclRecord rec ← LoweredDeclRecord { is_static_const ← compile_time, is_mutable ← is_mut, target_ty ← lowered_ty } from empty_decl_record(def_id, name_sym, ItemVar, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_size_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident name, bool is_static, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+
+    if ¬ is_static {
+        push_diag(mut st, "E0762", sp, "reason", "non_static_size_decl")
+        return
+    }
+
+    let DefId def_id ← decl_def_or_synth(mut st, name.name)
+    let TypeId int_ty ← table.table_primitive(st.ty_ctx.types, table.Int)
+    set_def_type(mut st, def_id, int_ty)
+    let LoweredDeclRecord rec ← LoweredDeclRecord { is_static_const ← true, target_ty ← int_ty } from empty_decl_record(def_id, name.name, ItemSize, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_func_decl(mut DeclState st, DeclId decl_id, list<ast.Annotation> raw_anns, ast.Ident name, list<ast.TypeParam> raw_tps, list<ast.Param> raw_params, list<ast.FuncModifier> modifiers, ast.CallablePosture raw_posture, TypeSyntaxId ∪ none ret_id, TypeSyntaxId ∪ none err_id, ast.BlockStmt ∪ none body, bool kernel_head, bool is_arena, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← decl_def_or_synth(mut st, name.name)
+
+    if kernel_head {
+        mark_def_pres(mut st, def_id, pres.KernelHead)
+    }
+
+    mut list<LoweredTypeParam> tps ← lower_type_params(mut st, raw_tps, false)
+    push_type_param_layer(mut st, tps)
+    resolve_type_param_bounds(mut st, mut tps, raw_tps)
+    mut list<LoweredParamMeta> param_metas ← []
+
+    for exclusive raw_params.length() let i {
+        let u32 ord ↤ i ⊥ 0
+        param_metas.append(lower_single_param(mut st, raw_params[i], true, ord))
+    }
+
+    mut TypeId ∪ none ret_ty ← null
+    mut hir.HirTypeAnnId ∪ none ret_ann ← null
+
+    if ret_id ⊭ none {
+        let types_mod.WitnessTypeSite rsite ← types_mod.WitnessTypeSite { owner_def_id ← def_id, slot ← variant types_mod.WitnessTypeSlot.WsReturn }
+        let TypeId rty ← types_mod.lower_authored_type(mut st.ty_ctx, rsite, ret_id, false, true)
+        ret_ty ← rty
+        ret_ann ← add_type_ann(mut st, rty, sp)
+        set_def_type(mut st, def_id, rty)
+    }
+
+    mut TypeId ∪ none err_ty ← null
+    mut hir.HirTypeAnnId ∪ none err_ann ← null
+
+    if err_id ⊭ none {
+        err_ty ← types_mod.lower_authored_error_type(mut st.ty_ctx, def_id, err_id)
+
+        if err_ty ⊭ none {
+            err_ann ← add_type_ann(mut st, err_ty, sp)
+        }
+    }
+
+    types_mod.type_lower_pop_type_params(mut st.ty_ctx)
+    let ast.CallablePosture posture ← resolve_callable_posture(mut st, raw_posture, anns, sp)
+    let CallableQualifiers quals ← callable_qualifiers_from_modifiers(modifiers)
+    check_readonly_params(mut st, quals.is_readonly, param_metas, raw_params)
+    let bool is_kernel ← kernel_head or has_annotation_family(st, anns, ["kernel", "nucleum"])
+    let bool is_async ← callable_posture_label(posture) ∈ ["async_finite", "async_stream"]
+    let bool is_gen ← callable_posture_label(posture) ∈ ["sync_stream", "async_stream"]
+    let list<hir.HirParam> hir_params ← params_meta_to_hir(mut st, param_metas)
+    let hir.HirFunction hfunc ← hir.HirFunction { name ← name.name, params ← hir_params, ret_ty ← ret_ann, err_ty ← err_ann, body ← null, is_async ← is_async, is_generator ← is_gen, is_pure ← quals.is_pure, is_readonly ← quals.is_readonly, is_static ← quals.is_static, is_arena ← is_arena, is_kernel ← is_kernel }
+    let hir.HirItemId ∪ none item_id ← add_hir_item(mut st, def_id, variant hir.HirItemKind.Function { func ← hfunc }, sp)
+
+    if body ⊭ none {
+        st.pending_bodies.append(PendingBody { owner_def_id ← def_id, item_id ← item_id, decl_id ← decl_id, body_kind ← "func", params ← param_metas, type_params ← tps, block ← body, init_expr ← null, span ← sp })
+    }
+
+    let LoweredDeclRecord rec ← LoweredDeclRecord { item_id ← item_id, type_params ← tps, params ← param_metas, ret_ty ← ret_ty, err_ty ← err_ty, posture ← posture, qualifiers ← quals, is_arena ← is_arena, is_kernel ← is_kernel, is_kernel_head ← kernel_head } from empty_decl_record(def_id, name.name, ItemFunc, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_class_field(mut DeclState st, ast.ClassMember member, ast.FieldModifier ∪ none modifier, bool is_optional, TypeSyntaxId ty_id, ast.Ident name, ExprId ∪ none init_expr, u32 ordinal) → tuple<meta: LoweredFieldMeta, hir_field: hir.HirField ∪ none> {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, member.annotations, true)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, member.annotations)
+    let DefId fdef ← alloc_synth_def(mut st)
+    let types_mod.WitnessTypeSite site ← types_mod.WitnessTypeSite { owner_def_id ← fdef, slot ← variant types_mod.WitnessTypeSlot.WsField { ordinal ← ordinal } }
+    let TypeId fty ← types_mod.lower_authored_type(mut st.ty_ctx, site, ty_id, false, false)
+    set_def_type(mut st, fdef, fty)
+    let LoweredFieldMeta meta ← LoweredFieldMeta { def_id ← fdef, name ← name.name, modifier ← modifier, is_optional ← is_optional, ty ← fty, ordinal ← ordinal, visibility ← vis, annotations ← anns, has_init ← init_expr ⊭ none, span ← member.span }
+    let hir.HirTypeAnnId ∪ none fann ← add_type_ann(mut st, fty, member.span)
+
+    if fann ⊨ none then return tuple<meta: LoweredFieldMeta, hir_field: hir.HirField ∪ none> [meta, null]
+
+    let hir.HirField hf ← hir.HirField { def_id ← fdef, name ← name.name, ty ← fann, init ← null, span ← member.span }
+    return tuple<meta: LoweredFieldMeta, hir_field: hir.HirField ∪ none> [meta, hf]
+}
+
+fn lower_class_method(mut DeclState st, DefId owner_def, ast.ClassMember member, DeclId member_decl_id, ast.Ident mname, list<ast.TypeParam> raw_tps, list<ast.Param> raw_params, list<ast.FuncModifier> modifiers, ast.CallablePosture raw_posture, TypeSyntaxId ∪ none ret_id, TypeSyntaxId ∪ none err_id, ast.BlockStmt ∪ none body, bool kernel_head, bool is_arena) → tuple<meta: LoweredMethodMeta, hir_method: hir.HirMethod> {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, member.annotations, true)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, member.annotations)
+    let DefId mdef ← alloc_synth_def(mut st)
+
+    if kernel_head {
+        mark_def_pres(mut st, mdef, pres.KernelHead)
+    }
+
+    mut list<LoweredTypeParam> mtps ← lower_type_params(mut st, raw_tps, false)
+    push_type_param_layer(mut st, mtps)
+    resolve_type_param_bounds(mut st, mut mtps, raw_tps)
+    mut list<LoweredParamMeta> param_metas ← []
+
+    for exclusive raw_params.length() let i {
+        let u32 ord ↤ i ⊥ 0
+        param_metas.append(lower_single_param(mut st, raw_params[i], true, ord))
+    }
+
+    mut TypeId ∪ none ret_ty ← null
+    mut hir.HirTypeAnnId ∪ none ret_ann ← null
+
+    if ret_id ⊭ none {
+        let TypeId rty ← types_mod.lower_signature_type(mut st.ty_ctx, ret_id)
+        ret_ty ← rty
+        ret_ann ← add_type_ann(mut st, rty, member.span)
+    }
+
+    mut TypeId ∪ none err_ty ← null
+    mut hir.HirTypeAnnId ∪ none err_ann ← null
+
+    if err_id ⊭ none {
+        err_ty ← types_mod.inhabited_error_channel(st.ty_ctx.types, types_mod.lower_signature_type(mut st.ty_ctx, err_id))
+
+        if err_ty ⊭ none {
+            err_ann ← add_type_ann(mut st, err_ty, member.span)
+        }
+    }
+
+    types_mod.type_lower_pop_type_params(mut st.ty_ctx)
+    let ast.CallablePosture posture ← resolve_callable_posture(mut st, raw_posture, anns, member.span)
+    let CallableQualifiers quals ← callable_qualifiers_from_modifiers(modifiers)
+    check_readonly_params(mut st, quals.is_readonly, param_metas, raw_params)
+    let bool is_kernel ← kernel_head or has_annotation_family(st, anns, ["kernel", "nucleum"])
+    let bool is_async ← callable_posture_label(posture) ∈ ["async_finite", "async_stream"]
+    let bool is_gen ← callable_posture_label(posture) ∈ ["sync_stream", "async_stream"]
+    let list<hir.HirParam> hir_params ← params_meta_to_hir(mut st, param_metas)
+    let hir.HirFunction hfunc ← hir.HirFunction { name ← mname.name, params ← hir_params, ret_ty ← ret_ann, err_ty ← err_ann, body ← null, is_async ← is_async, is_generator ← is_gen, is_pure ← quals.is_pure, is_readonly ← quals.is_readonly, is_static ← quals.is_static, is_arena ← is_arena, is_kernel ← is_kernel }
+    let hir.HirMethod hm ← hir.HirMethod { def_id ← mdef, func ← hfunc, receiver ← hir.HirReceiver.None, span ← member.span }
+    let LoweredMethodMeta meta ← LoweredMethodMeta { def_id ← mdef, name ← mname.name, owner_def_id ← owner_def, type_params ← mtps, params ← param_metas, ret_ty ← ret_ty, err_ty ← err_ty, posture ← posture, qualifiers ← quals, is_arena ← is_arena, is_kernel ← is_kernel, is_kernel_head ← kernel_head, has_body ← body ⊭ none, visibility ← vis, annotations ← anns, span ← member.span }
+
+    if body ⊭ none {
+        st.pending_bodies.append(PendingBody { owner_def_id ← mdef, item_id ← null, decl_id ← member_decl_id, body_kind ← "method", params ← param_metas, type_params ← mtps, block ← body, init_expr ← null, span ← member.span })
+    }
+
+    return tuple<meta: LoweredMethodMeta, hir_method: hir.HirMethod> [meta, hm]
+}
+
+fn fetch_decl_node(ast.AstStore store, DeclId id) → ast.DeclNode ∪ none {
+    do {
+        return store.decl(id)
+    }
+    catch err {
+        return null
+    }
+}
+
+fn lower_class_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident name, list<ast.TypeParam> raw_tps, list<ast.ContractRef> raw_impls, list<ast.ClassMember> members, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← decl_def_or_synth(mut st, name.name)
+    let list<LoweredTypeParam> tps ← lower_type_params(mut st, raw_tps, true)
+    push_type_param_layer(mut st, tps)
+    mut list<LoweredFieldMeta> fields ← []
+    mut list<hir.HirField> hir_fields ← []
+    mut list<LoweredMethodMeta> methods ← []
+    mut list<hir.HirMethod> hir_methods ← []
+    mut u32 field_ord ← 0
+
+    for from members let member {
+        let ast.DeclNode ∪ none mnode ← fetch_decl_node(st.ast_store, member.decl)
+
+        if mnode ⊨ none then continue
+
+        match mnode.kind {
+            case FieldDecl let modifier, is_optional, ty_id, fname, init_expr {
+                let _ res ← lower_class_field(mut st, member, modifier, is_optional, ty_id, fname, init_expr, field_ord)
+                fields.append(res[0])
+                let hir.HirField ∪ none hf_opt ← res[1]
+
+                if hf_opt ⊭ none {
+                    hir_fields.append(hf_opt)
+                }
+
+                field_ord ↑
+            }
+            case FuncDecl let mname, mtps, mparams, mods, posture, ret_id, err_id, body, khead, is_arena {
+                let _ res ← lower_class_method(mut st, def_id, member, member.decl, mname, mtps, mparams, mods, posture, ret_id, err_id, body, khead, is_arena)
+                methods.append(res[0])
+                hir_methods.append(res[1])
+            }
+            default {}
+        }
+    }
+
+    mut list<LoweredContractRef> impls ← []
+
+    for from raw_impls let c {
+        let LoweredContractRef ∪ none ref ← lower_contract_ref(mut st, c)
+
+        if ref ⊭ none {
+            impls.append(ref)
+        }
+    }
+
+    types_mod.type_lower_pop_type_params(mut st.ty_ctx)
+    let hir.HirItemId ∪ none item_id ← add_hir_item(mut st, def_id, variant hir.HirItemKind.Struct { name ← name.name, fields ← hir_fields, methods ← hir_methods }, sp)
+    let LoweredDeclRecord rec ← LoweredDeclRecord { item_id ← item_id, type_params ← tps, implements ← impls, fields ← fields, methods ← methods } from empty_decl_record(def_id, name.name, ItemClass, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_enum_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident name, list<ast.EnumMember> members, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← decl_def_or_synth(mut st, name.name)
+    mut list<LoweredVariantMeta> vmetas ← []
+    mut list<hir.HirVariant> hvariants ← []
+    mut list<pres.HirEnumMemberPresentation> pmembers ← []
+
+    for from members let m {
+        let DefId vdef ← variant_def_or_synth(mut st, def_id, m.name.name)
+        vmetas.append(LoweredVariantMeta { def_id ← vdef, name ← m.name.name, fields ← [], span ← m.span })
+        hvariants.append(hir.HirVariant { def_id ← vdef, name ← m.name.name, fields ← [], span ← m.span })
+        pmembers.append(pres.HirEnumMemberPresentation { def_id ← vdef, value ← null })
+    }
+
+    st.module.presentation.decls.ordo_enums.append(pres.HirEnumPresentation { def_id ← def_id, members ← pmembers })
+    let hir.HirItemId ∪ none item_id ← add_hir_item(mut st, def_id, variant hir.HirItemKind.Enum { name ← name.name, variants ← hvariants }, sp)
+    let LoweredDeclRecord rec ← LoweredDeclRecord { item_id ← item_id, variants ← vmetas } from empty_decl_record(def_id, name.name, ItemEnum, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_union_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident name, list<ast.TypeParam> raw_tps, list<ast.UnionField> raw_shared, list<ast.VariantDecl> raw_variants, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← decl_def_or_synth(mut st, name.name)
+    let list<LoweredTypeParam> tps ← lower_type_params(mut st, raw_tps, true)
+    push_type_param_layer(mut st, tps)
+    mut list<LoweredUnionFieldMeta> shared ← []
+
+    for exclusive raw_shared.length() let i {
+        let ast.UnionField sf ← raw_shared[i]
+        let u32 ord ↤ i ⊥ 0
+        let TypeId sty ← types_mod.lower_type(mut st.ty_ctx, sf.ty)
+        shared.append(LoweredUnionFieldMeta { name ← sf.name.name, ty ← sty, ordinal ← ord, span ← sf.span })
+    }
+
+    mut list<LoweredVariantMeta> vmetas ← []
+    mut list<hir.HirVariant> hvariants ← []
+
+    for from raw_variants let v {
+        let DefId vdef ← variant_def_or_synth(mut st, def_id, v.name.name)
+        mut list<LoweredUnionFieldMeta> vfmetas ← []
+        mut list<hir.HirVariantField> hvf ← []
+
+        for exclusive v.fields.length() let j {
+            let ast.UnionField f ← v.fields[j]
+            let u32 ord ↤ j ⊥ 0
+            let TypeId fty ← types_mod.lower_type(mut st.ty_ctx, f.ty)
+            vfmetas.append(LoweredUnionFieldMeta { name ← f.name.name, ty ← fty, ordinal ← ord, span ← f.span })
+            let hir.HirTypeAnnId ∪ none fann ← add_type_ann(mut st, fty, f.span)
+
+            if fann ⊭ none {
+                hvf.append(hir.HirVariantField { name ← f.name.name, ty ← fann, span ← f.span })
+            }
+        }
+
+        vmetas.append(LoweredVariantMeta { def_id ← vdef, name ← v.name.name, fields ← vfmetas, span ← v.span })
+        hvariants.append(hir.HirVariant { def_id ← vdef, name ← v.name.name, fields ← hvf, span ← v.span })
+    }
+
+    types_mod.type_lower_pop_type_params(mut st.ty_ctx)
+    let hir.HirItemId ∪ none item_id ← add_hir_item(mut st, def_id, variant hir.HirItemKind.Enum { name ← name.name, variants ← hvariants }, sp)
+    let LoweredDeclRecord rec ← LoweredDeclRecord { item_id ← item_id, type_params ← tps, shared_fields ← shared, variants ← vmetas } from empty_decl_record(def_id, name.name, ItemUnion, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_interface_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident name, list<ast.TypeParam> raw_tps, list<ast.InterfaceMethod> raw_methods, list<ast.InterfaceSize> raw_sizes, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← decl_def_or_synth(mut st, name.name)
+    let list<LoweredTypeParam> tps ← lower_type_params(mut st, raw_tps, true)
+    push_type_param_layer(mut st, tps)
+    mut list<LoweredMethodMeta> mmetas ← []
+    mut list<hir.HirInterfaceMethod> hmethods ← []
+
+    for from raw_methods let m {
+        let DefId mdef ← alloc_synth_def(mut st)
+        let list<LoweredAnnotation> manns ← lower_annotation_list(mut st, m.annotations)
+        mut list<LoweredParamMeta> pmetas ← []
+
+        for exclusive m.params.length() let i {
+            let u32 ord ↤ i ⊥ 0
+            # Interface signatures retain declared parameter names, not body aliases.
+            pmetas.append(lower_single_param(mut st, m.params[i], false, ord))
+        }
+
+        mut TypeId ∪ none ret_ty ← null
+        mut hir.HirTypeAnnId ∪ none ret_ann ← null
+
+        if m.ret ⊭ none {
+            let types_mod.WitnessTypeSite rsite ← types_mod.WitnessTypeSite { owner_def_id ← mdef, slot ← variant types_mod.WitnessTypeSlot.WsReturn }
+            let TypeId rty ← types_mod.lower_authored_type(mut st.ty_ctx, rsite, m.ret, false, true)
+            ret_ty ← rty
+            ret_ann ← add_type_ann(mut st, rty, m.span)
+        }
+
+        mut TypeId ∪ none err_ty ← null
+        mut hir.HirTypeAnnId ∪ none err_ann ← null
+
+        if m.err ⊭ none {
+            err_ty ← types_mod.lower_authored_error_type(mut st.ty_ctx, mdef, m.err)
+
+            if err_ty ⊭ none {
+                err_ann ← add_type_ann(mut st, err_ty, m.span)
+            }
+        }
+
+        let CallableQualifiers quals ← callable_qualifiers_from_modifiers(m.modifiers)
+        check_readonly_params(mut st, quals.is_readonly, pmetas, m.params)
+        let ast.CallablePosture posture ← resolve_callable_posture(mut st, m.posture, manns, m.span)
+        let list<hir.HirParam> hparams ← params_meta_to_hir(mut st, pmetas)
+        hmethods.append(hir.HirInterfaceMethod { def_id ← mdef, name ← m.name.name, params ← hparams, ret_ty ← ret_ann, err_ty ← err_ann, span ← m.span })
+        mmetas.append(LoweredMethodMeta { def_id ← mdef, name ← m.name.name, owner_def_id ← def_id, type_params ← [], params ← pmetas, ret_ty ← ret_ty, err_ty ← err_ty, posture ← posture, qualifiers ← quals, is_arena ← false, is_kernel ← false, is_kernel_head ← false, has_body ← false, visibility ← scope.vis_public(), annotations ← manns, span ← m.span })
+    }
+
+    mut list<symbol.SymbolId> sizes ← []
+
+    for from raw_sizes let sz {
+        sizes.append(sz.name.name)
+    }
+
+    types_mod.type_lower_pop_type_params(mut st.ty_ctx)
+    let hir.HirItemId ∪ none item_id ← add_hir_item(mut st, def_id, variant hir.HirItemKind.Interface { name ← name.name, methods ← hmethods }, sp)
+    let LoweredDeclRecord rec ← LoweredDeclRecord { item_id ← item_id, type_params ← tps, methods ← mmetas, interface_sizes ← sizes } from empty_decl_record(def_id, name.name, ItemInterface, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_type_alias_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident name, list<ast.TypeParam> raw_tps, TypeSyntaxId target_id, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← decl_def_or_synth(mut st, name.name)
+    let list<LoweredTypeParam> tps ← lower_type_params(mut st, raw_tps, true)
+    push_type_param_layer(mut st, tps)
+    let types_mod.WitnessTypeSite site ← types_mod.WitnessTypeSite { owner_def_id ← def_id, slot ← variant types_mod.WitnessTypeSlot.WsAliasBody }
+    let TypeId target_ty ← types_mod.lower_authored_type(mut st.ty_ctx, site, target_id, false, false)
+    types_mod.type_lower_pop_type_params(mut st.ty_ctx)
+    set_def_type(mut st, def_id, target_ty)
+    let hir.HirTypeAnnId ∪ none tann ← add_type_ann(mut st, target_ty, sp)
+    mut hir.HirItemId ∪ none item_id ← null
+
+    if tann ⊭ none {
+        item_id ← add_hir_item(mut st, def_id, variant hir.HirItemKind.TypeAlias { name ← name.name, target ← tann }, sp)
+    }
+
+    let LoweredDeclRecord rec ← LoweredDeclRecord { item_id ← item_id, type_params ← tps, target_ty ← target_ty } from empty_decl_record(def_id, name.name, ItemTypeAlias, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_schema_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident name, list<ast.SchemaColumn> raw_cols, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← decl_def_or_synth(mut st, name.name)
+    mut list<LoweredSchemaColumnMeta> cols ← []
+
+    for exclusive raw_cols.length() let i {
+        let ast.SchemaColumn col ← raw_cols[i]
+        let u32 ord ↤ i ⊥ 0
+        let symbol.SymbolId src ← when col.source_name ⊭ none then col.source_name.name else col.name.name
+        let types_mod.WitnessTypeSite site ← types_mod.WitnessTypeSite { owner_def_id ← def_id, slot ← variant types_mod.WitnessTypeSlot.WsField { ordinal ← ord } }
+        let TypeId cty ← types_mod.lower_authored_type(mut st.ty_ctx, site, col.ty, false, false)
+        let bool is_null ← types_mod.is_option_type(st.ty_ctx.types, cty)
+        cols.append(LoweredSchemaColumnMeta { name ← col.name.name, source ← src, ty ← cty, nullable ← is_null, order ← ord, span ← col.span })
+    }
+
+    let LoweredDeclRecord rec ← LoweredDeclRecord { schema_columns ← cols } from empty_decl_record(def_id, name.name, ItemSchema, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_space_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident name, list<ast.TypeParam> raw_tps, list<ast.SpaceAxis> raw_axes, list<ast.SpaceMethod> raw_methods, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← decl_def_or_synth(mut st, name.name)
+    let list<LoweredTypeParam> tps ← lower_type_params(mut st, raw_tps, true)
+    push_type_param_layer(mut st, tps)
+    mut list<LoweredSpaceAxisMeta> axes ← []
+
+    for exclusive raw_axes.length() let i {
+        let ast.SpaceAxis ax ← raw_axes[i]
+        let u32 ord ↤ i ⊥ 0
+        let scope.DeclBinding ∪ none ab ← scope.scope_table_lookup_space_member(st.resolved.scopes, def_id, scope.sym_space_axis(), ax.name.name)
+        let DefId adef ← when ab ⊭ none then ab.def_id else alloc_synth_def(mut st)
+        axes.append(LoweredSpaceAxisMeta { def_id ← adef, name ← ax.name.name, order ← ord, domain_expr_id ← ax.domain, span ← ax.span })
+    }
+
+    mut list<LoweredSpaceMethodMeta> methods ← []
+
+    for from raw_methods let m {
+        let scope.DeclBinding ∪ none mb ← scope.scope_table_lookup_space_member(st.resolved.scopes, def_id, scope.sym_method(), m.name.name)
+        let DefId mdef ← when mb ⊭ none then mb.def_id else alloc_synth_def(mut st)
+        mut TypeId ∪ none ret_ty ← null
+
+        if m.ret ⊭ none {
+            let types_mod.WitnessTypeSite rsite ← types_mod.WitnessTypeSite { owner_def_id ← mdef, slot ← variant types_mod.WitnessTypeSlot.WsReturn }
+            ret_ty ← types_mod.lower_authored_type(mut st.ty_ctx, rsite, m.ret, false, false)
+        }
+
+        methods.append(LoweredSpaceMethodMeta { def_id ← mdef, name ← m.name.name, ret_ty ← ret_ty, body ← m.body, span ← m.span })
+    }
+
+    types_mod.type_lower_pop_type_params(mut st.ty_ctx)
+    let LoweredDeclRecord rec ← LoweredDeclRecord { type_params ← tps, space_axes ← axes, space_methods ← methods } from empty_decl_record(def_id, name.name, ItemSpace, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_import_decl(mut DeclState st, list<ast.Annotation> raw_anns, symbol.SymbolId path, bool is_public, ast.ImportKind kind, list<ast.ImportBinding> bindings, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← alloc_synth_def(mut st)
+    mut bool selective ← false
+
+    match kind {
+        case ImportSelective {
+            selective ← true
+        }
+        default {}
+    }
+
+    mut list<hir.HirImportItem> hitems ← []
+
+    for from bindings let b {
+        let symbol.SymbolId local_sym ← when b.alias ⊭ none then b.alias.name else b.name.name
+        let scope.ImportedBinding ∪ none imp ← scope.scope_table_lookup_imported_by_local(st.resolved.scopes, local_sym)
+        let DefId idef ← when imp ⊭ none then imp.def_id else decl_def_or_synth(mut st, local_sym)
+        let symbol.SymbolId ∪ none alias_sym ← when b.alias ⊭ none then b.alias.name else null
+        hitems.append(hir.HirImportItem { def_id ← idef, name ← b.name.name, alias ← alias_sym })
+    }
+
+    let hir.HirItemId ∪ none item_id ← add_hir_item(mut st, def_id, variant hir.HirItemKind.Import { path ← path, selective ← selective, items ← hitems }, sp)
+    let LoweredDeclRecord rec ← LoweredDeclRecord { item_id ← item_id, is_selective_import ← selective, is_public_reexport ← is_public, import_path ← path, import_items ← hitems } from empty_decl_record(def_id, path, ItemImport, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
+fn lower_decl_node(mut DeclState st, DeclId decl_id, ast.DeclNode decl, list<ast.Annotation> stmt_anns) → void {
+    let list<ast.Annotation> anns ← merge_ast_anns(stmt_anns, decl.annotations)
+
+    match decl.kind {
+        case VarDecl let mutability, await_form, ty_id, binding, init_expr, compile_time then lower_var_decl(mut st, decl_id, anns, mutability, await_form, ty_id, binding, init_expr, compile_time, decl.span)
+        case SizeDecl let name, ?, is_static then lower_size_decl(mut st, anns, name, is_static, decl.span)
+        case FuncDecl let name, tps, params, mods, posture, ret_id, err_id, body, khead, is_arena then lower_func_decl(mut st, decl_id, anns, name, tps, params, mods, posture, ret_id, err_id, body, khead, is_arena, decl.span)
+        case ClassDecl let name, tps, impls, members, ?, ? then lower_class_decl(mut st, anns, name, tps, impls, members, decl.span)
+        case InterfaceDecl let name, tps, methods, sizes then lower_interface_decl(mut st, anns, name, tps, methods, sizes, decl.span)
+        case TypeAliasDecl let name, tps, ty_id then lower_type_alias_decl(mut st, anns, name, tps, ty_id, decl.span)
+        case SchemaDecl let name, cols, ? then lower_schema_decl(mut st, anns, name, cols, decl.span)
+        case SpaceDecl let name, tps, axes, ?, methods, ? then lower_space_decl(mut st, anns, name, tps, axes, methods, decl.span)
+        case EnumDecl let name, members, ? then lower_enum_decl(mut st, anns, name, members, decl.span)
+        case UnionDecl let name, tps, shared, variants, ? then lower_union_decl(mut st, anns, name, tps, shared, variants, decl.span)
+        case ImportDecl let path, is_public, kind, bindings then lower_import_decl(mut st, anns, path, is_public, kind, bindings, decl.span)
+        default {}
+    }
+}
+
+fn merge_ast_anns(list<ast.Annotation> first, list<ast.Annotation> second) → list<ast.Annotation> {
+    mut list<ast.Annotation> out ← []
+
+    for from first let a {
+        out.append(a)
+    }
+
+    for from second let a {
+        out.append(a)
+    }
+
+    return out
+}
+
+fn lower_top_stmt(mut DeclState st, StmtId stmt_id) → void {
+    do {
+        let ast.StmtNode stmt ← st.ast_store.stmt(stmt_id)
+
+        match stmt.kind {
+            case DeclStmt let decl_id {
+                let ast.DeclNode decl ← st.ast_store.decl(decl_id)
+                lower_decl_node(mut st, decl_id, decl, stmt.annotations)
+            }
+            case EntryStmt let ?, ?, ?, ? {
+                st.has_explicit_entry ← true
+                st.explicit_entry_stmt ← stmt_id
+            }
+            default {}
+        }
+    }
+    catch err {
+        push_diag(mut st, "E0762", span_mod.span_default(), "reason", storage.storage_error_tag(err))
+    }
+}
+
+# =========================================================================
+# Public entry points for E7 (#5028) and coordinator (#5037)
+# =========================================================================
+@ public
+fn lower_declarations(ast.AstStore ast_store, ast.Program program, symbol.Interner interner, resolve.ResolveOutput resolved, table.TypeTable types, string file) → LowerDeclOutput {
+    let TypeUnitId unit ← table.table_unit(types)
+    let types_mod.ResolvedTypeSites type_sites ← build_resolved_type_sites(resolved)
+    let types_mod.TypeLowerContext ty_ctx ← types_mod.type_lower_context_new(ast_store, interner, type_sites, types, file)
+    mut hir.HirModule hmod ← hir.module_new(unit)
+    hmod.types ← ty_ctx.types
+    hmod.interner ← ty_ctx.interner
+    mut DeclState st ← DeclState { ast_store ← ast_store, resolved ← resolved, unit ← unit, unit_id ← unit.value, file ← file, ty_ctx ← ty_ctx, module ← hmod, items ← [], by_def ← empty, pending_bodies ← [], diags ← [], next_synth_def_raw ← 1000000, has_explicit_entry ← false, explicit_entry_stmt ← null }
+
+    for from program.statements let stmt_id {
+        lower_top_stmt(mut st, stmt_id)
+    }
+
+    sync_presentation_type_forms(mut st)
+    st.module.types ← st.ty_ctx.types
+    st.module.interner ← st.ty_ctx.interner
+    mut diagnostic.DiagnosticBag diags ← diagnostic.bag_new()
+
+    for from diagnostic.bag_items(resolved.diagnostics) let d {
+        diagnostic.bag_push(mut diags, d)
+    }
+
+    for from diagnostic.bag_items(st.ty_ctx.diagnostics) let d {
+        diagnostic.bag_push(mut diags, d)
+    }
+
+    for from st.diags let d {
+        diagnostic.bag_push(mut diags, d)
+    }
+
+    mut bool ok ← true
+
+    for from diagnostic.bag_items(diags) let d {
+        let string code ← diagnostic.diagnostic_effective_code(d) ⁇ ""
+
+        if code.starts_with("E") {
+            ok ← false
+        }
+    }
+
+    return LowerDeclOutput { unit ← unit, module ← st.module, items ← st.items, by_def ← st.by_def, pending_bodies ← st.pending_bodies, type_uses ← st.ty_ctx.type_uses, diagnostics ← diags, ok ← ok, has_explicit_entry ← st.has_explicit_entry, explicit_entry_stmt ← st.explicit_entry_stmt }
+}
+
+@ public
+fn lower_declarations_unit(ast.AstStore ast_store, ast.Program program, symbol.Interner interner, table.TypeTable types, string file) → LowerDeclOutput {
+    let TypeUnitId unit ← table.table_unit(types)
+    let collect.CollectOutput collected ← collect.collect_unit(ast_store, program, interner, types, file)
+    let resolve.ExternalModuleTable ext ← resolve.external_modules_empty(unit)
+    let resolve.ResolveOutput resolved ← resolve.resolve_program(ast_store, program, interner, collected, ext, file)
+    return lower_declarations(ast_store, program, interner, resolved, types, file)
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { UnitId as SynUnitId, StmtId, DeclId, TypeSyntaxId, make_unit_id }
+import from "radix-syntax:storage"
+import from "radix-syntax:ast"
+import from "radix-types:ids" let { UnitId as TypeUnitId, def_id_make_companion, unit_id_new }
+import from "radix-types:table"
+import from "radix-semantic-core:scope"
+import from "radix-hir:presentation" let pres
+
+fn mk_ann(symbol.Interner interner, string name, span_mod.Span sp) → ast.Annotation {
+    return ast.Annotation { name ← ast.ident_new(interner.intern(name), sp), fields ← [], raw_args ← [], span ← sp }
+}
+
+fn mk_type(ast.AstStore store, ast.TypeSyntaxKind kind, span_mod.Span sp) → TypeSyntaxId ⇥ storage.StorageError {
+    return store.insert_type_syntax(ast.type_syntax_node_new(kind, sp, null, false, ast.form_level(ast.FORM_LONG), null), null)
+}
+
+fn mk_named_ty(ast.AstStore store, symbol.Interner interner, string name, span_mod.Span sp) → TypeSyntaxId ⇥ storage.StorageError {
+    return mk_type(store, variant NamedType { name ← ast.ident_new(interner.intern(name), sp), args ← [] }, sp)
+}
+
+fn mk_decl_stmt(ast.AstStore store, ast.DeclKind kind, list<ast.Annotation> anns, span_mod.Span sp) → StmtId ⇥ storage.StorageError {
+    let DeclId d ← store.insert_decl(ast.decl_node_new(kind, sp, anns, [], null), null)
+    return store.insert_stmt(ast.stmt_node_new(variant DeclStmt { decl ← d }, sp, [], [], null), null)
+}
+
+fn has_error_code(LowerDeclOutput out, string target) → bool {
+    for from lower_decl_errors(out) let d {
+        if (diagnostic.diagnostic_effective_code(d) ⁇ "") ≡ target then return true
+    }
+
+    return false
+}
+
+describe "E6 lower/decl" {
+    test "lowers generic function signatures, params, erases never error, and queues PendingBody" {
+        let SynUnitId syn_u ← make_unit_id(1)
+        let TypeUnitId typ_u ← unit_id_new(1)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 20)
+
+        do {
+            let symbol.SymbolId t_sym ← interner.intern("T")
+            let symbol.SymbolId fn_sym ← interner.intern("identity")
+            let symbol.SymbolId x_sym ← interner.intern("x")
+            let TypeSyntaxId t_ty ← mk_named_ty(store, interner, "T", sp)
+            let TypeSyntaxId never_ty ← mk_named_ty(store, interner, "never", sp)
+            let ast.TypeParam tp ← ast.TypeParam { kind ← ast.GenericType, space_kind ← null, name ← ast.ident_new(t_sym, sp), numeric_kind ← null, default_type ← null, bounds ← [], span ← sp }
+            let ast.Param p ← ast.Param { is_optional ← false, mode ← ast.ParamOwned, is_rest ← false, ty ← t_ty, name ← ast.ident_new(x_sym, sp), alias ← null, default_expr ← null, span ← sp }
+            let ast.BlockStmt empty_body ← ast.block_stmt_empty(sp, [], null)
+            let ast.DeclKind k_fn ← variant FuncDecl { name ← ast.ident_new(fn_sym, sp), type_params ← [tp], params ← [p], modifiers ← [ast.ModPure], posture ← ast.CallablePosture.SyncFinite, ret ← t_ty, err ← never_ty, body ← empty_body, kernel_head ← true, is_arena ← true }
+            let StmtId s_fn ← mk_decl_stmt(store, k_fn, [mk_ann(interner, "public", sp)], sp)
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_fn], [], [], sp)
+            let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "fn_sig.fab")
+
+            assert out.ok
+            assert out.items.length() ≡ 1
+            assert out.module.root_items.length() ≡ 1
+            assert out.pending_bodies.length() ≡ 1
+            assert out.pending_bodies[0].body_kind ≡ "func"
+
+            let LoweredDeclRecord rec ← out.items[0]
+            assert ¬ rec.is_generated_companion
+            assert scope.visibility_tier_eq(rec.visibility, scope.vis_public())
+            assert rec.type_params.length() ≡ 1
+            assert rec.params.length() ≡ 1
+            assert rec.ret_ty ⊭ none
+            assert rec.err_ty ⊨ none
+            assert rec.qualifiers.is_pure
+            assert rec.is_arena
+            assert rec.is_kernel_head
+            assert pres.presentation_has_def_mark(out.module.presentation, rec.def_id, pres.KernelHead) ⊥ false
+
+            let pres.HirTypeSite rsite ← pres.HirTypeSite { owner ← variant pres.HirOwnerRef.Def { id ← rec.def_id }, slot ← variant pres.HirTypeSlot.Return }
+            let pres.HirTypeForm ∪ none rform ← pres.presentation_authored_type_at(out.module.presentation, rsite) ⊥ null
+            assert rform ⊭ none
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "preserves named type parent, field order, enum presentation, and union shared fields" {
+        let SynUnitId syn_u ← make_unit_id(2)
+        let TypeUnitId typ_u ← unit_id_new(2)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(2)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 30)
+
+        do {
+            let TypeSyntaxId signed_ty ← mk_named_ty(store, interner, "signed", sp)
+            let TypeSyntaxId str_ty ← mk_named_ty(store, interner, "string", sp)
+            let DeclId f1 ← store.insert_decl(ast.decl_node_new(variant FieldDecl { modifier ← ast.FieldLet, is_optional ← false, ty ← signed_ty, name ← ast.ident_new(interner.intern("x"), sp), init ← null }, sp, [], [], null), null)
+            let DeclId f2 ← store.insert_decl(ast.decl_node_new(variant FieldDecl { modifier ← ast.FieldMut, is_optional ← true, ty ← str_ty, name ← ast.ident_new(interner.intern("label"), sp), init ← null }, sp, [], [], null), null)
+            let ast.ClassMember m1 ← ast.ClassMember { leading_trivia ← [], annotations ← [], decl ← f1, span ← sp, trailing_comment ← null }
+            let ast.ClassMember m2 ← ast.ClassMember { leading_trivia ← [], annotations ← [], decl ← f2, span ← sp, trailing_comment ← null }
+            let symbol.SymbolId cls_sym ← interner.intern("Point")
+            let StmtId s_cls ← mk_decl_stmt(store, variant ClassDecl { name ← ast.ident_new(cls_sym, sp), type_params ← [], implements ← [], members ← [m1, m2], end_trivia ← [], opener_comment ← null }, [], sp)
+
+            let ast.EnumMember e1 ← ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(interner.intern("Red"), sp), value ← null, span ← sp }
+            let ast.EnumMember e2 ← ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(interner.intern("Blue"), sp), value ← null, span ← sp }
+            let StmtId s_enum ← mk_decl_stmt(store, variant EnumDecl { name ← ast.ident_new(interner.intern("Color"), sp), members ← [e1, e2], end_trivia ← [] }, [], sp)
+
+            let ast.UnionField sf ← ast.UnionField { ty ← str_ty, name ← ast.ident_new(interner.intern("msg"), sp), span ← sp }
+            let ast.VariantDecl v1 ← ast.VariantDecl { leading_trivia ← [], name ← ast.ident_new(interner.intern("Ok"), sp), fields ← [], span ← sp }
+            let ast.VariantDecl v2 ← ast.VariantDecl { leading_trivia ← [], name ← ast.ident_new(interner.intern("Err"), sp), fields ← [ast.UnionField { ty ← signed_ty, name ← ast.ident_new(interner.intern("code"), sp), span ← sp }], span ← sp }
+            let StmtId s_union ← mk_decl_stmt(store, variant UnionDecl { name ← ast.ident_new(interner.intern("Res"), sp), type_params ← [], shared_fields ← [sf], variants ← [v1, v2], end_trivia ← [] }, [], sp)
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_cls, s_enum, s_union], [], [], sp)
+            let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "types_inv.fab")
+
+            assert out.ok
+            assert out.items.length() ≡ 3
+            assert out.items[0].fields.length() ≡ 2
+            assert out.items[0].fields[0].ordinal ≡ 0
+            assert out.items[0].fields[1].ordinal ≡ 1
+            assert out.items[0].fields[1].is_optional
+            assert out.items[1].variants.length() ≡ 2
+            assert out.module.presentation.decls.ordo_enums.length() ≡ 1
+            assert out.items[2].shared_fields.length() ≡ 1
+            assert out.items[2].variants.length() ≡ 2
+            assert out.items[2].variants[1].fields.length() ≡ 1
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "preserves selective imports, aliases, public reexport, and companion separation" {
+        let SynUnitId syn_u ← make_unit_id(3)
+        let TypeUnitId typ_u ← unit_id_new(3)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(3)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 20)
+
+        do {
+            let symbol.SymbolId path_sym ← interner.intern("faber:fs")
+            let symbol.SymbolId orig_sym ← interner.intern("read_file")
+            let symbol.SymbolId alias_sym ← interner.intern("rf")
+            let ast.ImportBinding b ← ast.ImportBinding { name ← ast.ident_new(orig_sym, sp), alias ← ast.ident_new(alias_sym, sp), span ← sp }
+            let StmtId s_imp ← mk_decl_stmt(store, variant ImportDecl { path ← path_sym, is_public ← true, kind ← ast.ImportSelective, bindings ← [b] }, [], sp)
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_imp], [], [], sp)
+            mut LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "imp.fab")
+
+            assert out.ok
+            assert out.items.length() ≡ 1
+            assert out.items[0].is_selective_import
+            assert out.items[0].is_public_reexport
+            assert out.items[0].import_items.length() ≡ 1
+            assert out.items[0].import_items[0].alias ⊭ none
+
+            let _ comp_def ← def_id_make_companion(typ_u, 1)
+            lower_record_companion(mut out, comp_def, interner.intern("Point_cmp"), ItemFunc, sp)
+            assert lower_authored_items(out).length() ≡ 1
+            assert lower_companion_items(out).length() ≡ 1
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "rejects ambiguous annotations, visibility conflicts, posture conflicts, and readonly mut params" {
+        let SynUnitId syn_u ← make_unit_id(4)
+        let TypeUnitId typ_u ← unit_id_new(4)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(4)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 25)
+
+        do {
+            let TypeSyntaxId signed_ty ← mk_named_ty(store, interner, "signed", sp)
+            let ast.Param mut_p ← ast.Param { is_optional ← false, mode ← ast.ParamMut, is_rest ← false, ty ← signed_ty, name ← ast.ident_new(interner.intern("v"), sp), alias ← null, default_expr ← null, span ← sp }
+            let ast.Annotation dup_tag ← mk_ann(interner, "custom_tag", sp)
+            let StmtId s_fn ← mk_decl_stmt(store, variant FuncDecl { name ← ast.ident_new(interner.intern("bad"), sp), type_params ← [], params ← [mut_p], modifiers ← [ast.ModReadonly], posture ← ast.CallablePosture.SyncStream, ret ← null, err ← null, body ← null, kernel_head ← false, is_arena ← false }, [mk_ann(interner, "public", sp), mk_ann(interner, "private", sp), mk_ann(interner, "protected", sp), mk_ann(interner, "async", sp), dup_tag, dup_tag], sp)
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_fn], [], [], sp)
+            let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "ambig.fab")
+
+            assert ¬ out.ok
+            assert has_error_code(out, "E1495")
+            assert has_error_code(out, "E1483")
+            assert has_error_code(out, "E0592")
+            assert has_error_code(out, "E0514")
+            assert has_error_code(out, "E0987")
+            assert out.items[0].annotations[4].is_ambiguous or out.items[0].annotations[5].is_ambiguous
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "rejects implements bounds on type declarations with E0636 and unknown interface with E0773" {
+        let SynUnitId syn_u ← make_unit_id(5)
+        let TypeUnitId typ_u ← unit_id_new(5)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(5)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 20)
+
+        do {
+            let ast.ContractRef cref ← ast.ContractRef { name ← ast.ident_new(interner.intern("MissingIface"), sp), args ← [], span ← sp }
+            let ast.TypeParam tp ← ast.TypeParam { kind ← ast.GenericType, space_kind ← null, name ← ast.ident_new(interner.intern("T"), sp), numeric_kind ← null, default_type ← null, bounds ← [cref], span ← sp }
+            let StmtId s_cls ← mk_decl_stmt(store, variant ClassDecl { name ← ast.ident_new(interner.intern("Box"), sp), type_params ← [tp], implements ← [cref], members ← [], end_trivia ← [], opener_comment ← null }, [], sp)
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_cls], [], [], sp)
+            let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "bounds.fab")
+
+            assert ¬ out.ok
+            assert has_error_code(out, "E0636")
+            assert has_error_code(out, "E0773")
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "lowers interface, type alias, schema, size, rejects uninitialized var (E0763) and duplicate annotation field (E0807)" {
+        let SynUnitId syn_u ← make_unit_id(6)
+        let TypeUnitId typ_u ← unit_id_new(6)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(6)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 20)
+
+        do {
+            let TypeSyntaxId signed_ty ← mk_named_ty(store, interner, "signed", sp)
+            let TypeSyntaxId str_ty ← mk_named_ty(store, interner, "string", sp)
+            let ast.Param p ← ast.Param { is_optional ← false, mode ← ast.ParamOwned, is_rest ← false, ty ← signed_ty, name ← ast.ident_new(interner.intern("n"), sp), alias ← null, default_expr ← null, span ← sp }
+            let ast.InterfaceMethod im ← ast.InterfaceMethod { leading_trivia ← [], annotations ← [], name ← ast.ident_new(interner.intern("run"), sp), params ← [p], modifiers ← [], posture ← ast.CallablePosture.SyncFinite, ret ← str_ty, err ← null, span ← sp }
+            let StmtId s_if ← mk_decl_stmt(store, variant InterfaceDecl { name ← ast.ident_new(interner.intern("Runner"), sp), type_params ← [], methods ← [im], sizes ← [] }, [], sp)
+
+            let ast.AnnotationField f_dup ← ast.AnnotationField { name ← ast.ident_new(interner.intern("mode"), sp), raw_value ← "fast", span ← sp }
+            let ast.Annotation ann_dup ← ast.Annotation { name ← ast.ident_new(interner.intern("config"), sp), fields ← [f_dup, f_dup], raw_args ← [], span ← sp }
+            let StmtId s_alias ← mk_decl_stmt(store, variant TypeAliasDecl { name ← ast.ident_new(interner.intern("Count"), sp), type_params ← [], ty ← signed_ty }, [ann_dup], sp)
+
+            let ast.SchemaColumn col ← ast.SchemaColumn { name ← ast.ident_new(interner.intern("id"), sp), source_name ← ast.ident_new(interner.intern("user_id"), sp), ty ← signed_ty, span ← sp }
+            let StmtId s_schema ← mk_decl_stmt(store, variant SchemaDecl { name ← ast.ident_new(interner.intern("Row"), sp), columns ← [col], end_trivia ← [] }, [], sp)
+
+            let _ size_expr ← store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitInt { value ← 42 } }, sp), null)
+            let StmtId s_size ← mk_decl_stmt(store, variant SizeDecl { name ← ast.ident_new(interner.intern("N"), sp), init ← size_expr, is_static ← true }, [], sp)
+            let ast.BindingPattern bind ← variant BindIdent { name ← ast.ident_new(interner.intern("uninit"), sp) }
+            let StmtId s_var ← mk_decl_stmt(store, variant VarDecl { mutability ← ast.AstMutability.Immutable, await_form ← null, ty ← signed_ty, binding ← bind, init ← null, compile_time ← false }, [], sp)
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_if, s_alias, s_schema, s_size, s_var], [], [], sp)
+            let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "decls.fab")
+
+            assert ¬ out.ok
+            assert out.items.length() ≡ 5
+            assert out.items[0].methods.length() ≡ 1
+            assert out.items[1].target_ty ⊭ none
+            assert out.items[1].annotations[0].is_ambiguous
+            assert out.items[2].schema_columns.length() ≡ 1
+            assert out.items[3].is_static_const
+            assert has_error_code(out, "E0807")
+            assert has_error_code(out, "E0763")
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+}

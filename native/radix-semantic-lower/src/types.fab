@@ -1,0 +1,2804 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Implements parsed type-syntax lowering into interned \texttt{radix-types}
+semantic types and unit-owned authored type-form witnesses for the native Faber
+frontend (\texttt{radix\_semantic\_lower}, E6 \texttt{\#5027}), mirroring
+\texttt{crates/radix-semantic-lower/src/lower/types.rs} at freeze
+\texttt{30e3d9849}.
+
+\subsection*{Key Invariants}
+\begin{itemize}
+  \item Every emitted \texttt{TypeId}, \texttt{IndexId}, and authored witness
+        belongs to the single unit owning the \texttt{TypeLowerContext}.
+  \item Lexical generic parameters (\texttt{<T, size N, via V>}) shadow
+        built-ins and outer declarations; user type definitions shadow
+        built-in aliases when explicitly bound.
+  \item Root holes in signature positions (\texttt{E1698}), nested access
+        markers (\texttt{E1697}), and scalar access markers (\texttt{E0739})
+        are diagnosed and recovered with \texttt{TypeForm.Error}.
+  \item Authored type-form witnesses preserve surface spellings, named path
+        segments, range bounds, position labels, and access/nullability
+        wrappers in a HIR-free representation converted into
+        \texttt{HirPresentation.authored\_types} by \texttt{./decl};
+        uninhabited \texttt{never} error channels prune their orphan
+        \texttt{ErrorSlot} witness cleanly.
+\end{itemize}
+
++++ faber
+# Parsed type-syntax lowering to semantic types and authored witnesses (#5027 E6).
+# Mirrors crates/radix-semantic-lower/src/lower/types.rs at 30e3d9849.
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { TypeSyntaxId }
+import from "radix-syntax:ast"
+import from "radix-types:ids" let { UnitId as TypeUnitId, DefId, TypeId, IndexId }
+import from "radix-types:table"
+import from "radix-semantic-core:scope"
+
+const u32 INFER_VAR_BASE = 1
+
+# Lightweight unit-owned resolution view consumed by type lowering without
+# importing radix-syntax:types (which shares variant names with radix-types:table).
+@ public
+class ResolvedTypeSites {
+    let TypeUnitId unit
+    let scope.ScopeTable scopes
+    let map<signed, DefId> def_by_node
+    let map<signed, bool> imported_by_node
+}
+
+@ public
+fn resolved_type_sites_empty(TypeUnitId unit, scope.ScopeTable scopes) → ResolvedTypeSites {
+    return ResolvedTypeSites { unit ← unit, scopes ← scopes, def_by_node ← empty, imported_by_node ← empty }
+}
+
+# Lexical generic parameter entry active while lowering signatures and bodies.
+@ public
+class TypeParamBinding {
+    let DefId def_id
+    let symbol.SymbolId name
+    let ast.GenericParamKind kind
+    let ast.SpaceParamKind ∪ none space_kind
+}
+
+# Authored type compression level mirroring pres.HirTypeFormLevel without importing HIR.
+@ public
+enum WitnessFormLevel {
+    WfCanonical,
+    WfCommon,
+    WfCompact
+}
+
+# Authored slot kind mirroring pres.HirTypeSlot for declaration and signature sites.
+@ public
+union WitnessTypeSlot {
+    WsDeclared,
+    WsAliasBody,
+    WsParameter {
+        u32 ordinal
+    },
+    WsReturn,
+    WsErrorSlot,
+    WsField {
+        u32 ordinal
+    },
+    WsAnnotationField {
+        u32 annotation
+        u32 field
+    }
+}
+
+# Unit-owned authored type site keyed by DefId and slot.
+@ public
+class WitnessTypeSite {
+    let DefId owner_def_id
+    let WitnessTypeSlot slot
+}
+
+# Range bound witness matching pres.HirRangeBound.
+@ public
+union WitnessRangeBound {
+    WbLiteral {
+        string text
+    },
+    WbUnbounded {
+        bool negative
+    },
+    WbName {
+        symbol.SymbolId name
+        bool lifted
+    }
+}
+
+# Range argument witness matching pres.HirRangeArgument.
+@ public
+class WitnessRangeArg {
+    let WitnessRangeBound lo
+    let WitnessRangeBound hi
+    let bool inclusive
+}
+
+# Authored type-form head witness matching pres.HirTypeFormHead.
+@ public
+union WitnessFormHead {
+    WhSemantic {
+        WitnessFormLevel level
+    },
+    WhNamed {
+        DefId def_id
+        list<symbol.SymbolId> path
+    },
+    WhImportedAlias {
+        list<symbol.SymbolId> path
+    },
+    WhInfer,
+    WhUnionHole
+}
+
+# Authored type-form child argument matching pres.HirTypeFormArg.
+@ public
+union WitnessFormArg {
+    WaType {
+        u32 form_index
+    },
+    WaSize {
+        IndexId index_id
+    },
+    WaName {
+        symbol.SymbolId name
+    },
+    WaRange {
+        WitnessRangeArg range
+    }
+}
+
+# Authored type-form node mirroring pres.HirTypeForm.
+@ public
+class WitnessTypeForm {
+    let TypeId ty
+    let WitnessFormHead head
+    let list<WitnessFormArg> args
+    let symbol.SymbolId ∪ none label
+}
+
+# Lowered generic argument preserved alongside base nominal TypeIds.
+@ public
+union LoweredAppliedArg {
+    AppliedType {
+        TypeId ty
+    },
+    AppliedSize {
+        IndexId index_id
+    },
+    AppliedPolicy {
+        symbol.SymbolId name
+    },
+    AppliedPolicyInfer,
+    AppliedRange {
+        WitnessRangeArg range
+    }
+}
+
+# Recorded authored type use linking a syntax node and slot to its TypeId and form witness.
+@ public
+class LoweredTypeUse {
+    let unsigned unit_id
+    let WitnessTypeSite site
+    let TypeSyntaxId syntax_id
+    let TypeId ty
+    let u32 root_form
+    let list<LoweredAppliedArg> applied_args
+    let span_mod.Span span
+}
+
+# In-progress frame collecting child forms and named/alias identity for one type node.
+@ public
+class TypeFormFrame {
+    mut list<WitnessFormArg> args
+    mut DefId ∪ none named_def
+    mut list<symbol.SymbolId> named_path
+    mut list<symbol.SymbolId> imported_alias_path
+}
+
+# Unit-owned mutable context for lowering type syntax into TypeTable and witness records.
+@ public
+class TypeLowerContext {
+    let ast.AstStore ast_store
+    let symbol.Interner interner
+    let ResolvedTypeSites resolved
+    let TypeUnitId unit
+    let unsigned unit_id
+    let string file
+    mut table.TypeTable types
+    mut u32 next_infer_var
+    mut list<list<TypeParamBinding>> type_param_scopes
+    mut map<unsigned, u64> module_static_sizes
+    mut unsigned signature_type_nesting
+    mut list<TypeFormFrame> form_frames
+    mut list<WitnessTypeForm> witness_forms
+    mut list<LoweredTypeUse> type_uses
+    mut map<signed, list<LoweredAppliedArg>> applied_args_by_node
+    mut list<LoweredAppliedArg> pending_applied_args
+    mut diagnostic.DiagnosticBag diagnostics
+    mut unsigned cur_span_start
+    mut unsigned cur_span_end
+}
+
+# =========================================================================
+# Public constructors, helpers, and error queries
+# =========================================================================
+@ public
+fn type_lower_context_new(ast.AstStore ast_store, symbol.Interner interner, ResolvedTypeSites resolved, table.TypeTable types, string file) → TypeLowerContext {
+    let TypeUnitId unit ← table.table_unit(types)
+    return TypeLowerContext { ast_store ← ast_store, interner ← interner, resolved ← resolved, unit ← unit, unit_id ← unit.value, file ← file, types ← types, next_infer_var ← INFER_VAR_BASE, type_param_scopes ← [], module_static_sizes ← empty, signature_type_nesting ← 0, form_frames ← [], witness_forms ← [], type_uses ← [], applied_args_by_node ← empty, pending_applied_args ← [], diagnostics ← diagnostic.bag_new(), cur_span_start ← 0, cur_span_end ← 0 }
+}
+
+@ public
+fn type_lower_push_type_params(mut TypeLowerContext ctx, list<TypeParamBinding> layer) → void {
+    ctx.type_param_scopes.append(layer)
+}
+
+@ public
+fn type_lower_pop_type_params(mut TypeLowerContext ctx) → void {
+    let signed n ← ctx.type_param_scopes.length()
+
+    if n ≡ 0 then return
+
+    let signed keep ← n - 1
+    mut list<list<TypeParamBinding>> next ← []
+
+    for exclusive keep let i {
+        next.append(ctx.type_param_scopes[i])
+    }
+
+    ctx.type_param_scopes ← next
+}
+
+@ public
+fn type_lower_register_static_size(mut TypeLowerContext ctx, symbol.SymbolId name, u64 value) → void {
+    if name.unit ≢ ctx.unit_id then return
+
+    ctx.module_static_sizes[name.index] ← value
+}
+
+@ public
+fn type_lower_type_mode_to_mutability(ast.TypeMode mode) → table.SemanticMutability {
+    match mode {
+        case ModeRef then return table.Immutable
+        case ModeMut then return table.Mutable
+        case ModeOwn then return table.Own
+        case ModeCopy then return table.Copy
+    }
+}
+
+@ public
+fn type_lower_form_level(ast.TypeFormLevel level) → WitnessFormLevel {
+    if level.tag ≡ ast.FORM_LONG then return WfCanonical
+
+    if level.tag ≡ ast.FORM_SHORT then return WfCompact
+
+    return WfCommon
+}
+
+@ public
+fn type_lower_errors(TypeLowerContext ctx) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> errs ← []
+
+    for from diagnostic.bag_items(ctx.diagnostics) let item {
+        let string code ← diagnostic.diagnostic_effective_code(item) ⁇ ""
+
+        if code.starts_with("E") {
+            errs.append(item)
+        }
+    }
+
+    return errs
+}
+
+@ public
+fn type_lower_first_error(TypeLowerContext ctx) → diagnostic.Diagnostic ∪ none {
+    let list<diagnostic.Diagnostic> errs ← type_lower_errors(ctx)
+
+    if errs.length() ≡ 0 then return null
+
+    return errs[0]
+}
+
+@ public
+fn type_lower_first_error_code(TypeLowerContext ctx) → string {
+    let diagnostic.Diagnostic ∪ none first ← type_lower_first_error(ctx)
+
+    if first ⊨ none then return ""
+
+    return diagnostic.diagnostic_effective_code(first) ⁇ ""
+}
+
+@ public
+fn type_lower_has_errors(TypeLowerContext ctx) → bool {
+    return type_lower_errors(ctx).length() ≻ 0
+}
+
+@ public
+fn type_lower_ok(TypeLowerContext ctx) → bool {
+    return ¬ type_lower_has_errors(ctx)
+}
+
+@ public
+fn type_lower_applied_args_for(TypeLowerContext ctx, TypeSyntaxId id) → list<LoweredAppliedArg> {
+    let list<LoweredAppliedArg> ∪ none found ← ctx.applied_args_by_node.get(id.node.raw)
+
+    if found ⊨ none then return []
+
+    return found
+}
+
+@ public
+fn type_structural_key(table.TypeTable types, TypeId ty) → string {
+    let table.TypeForm ∪ none form ← get_type_form(types, ty)
+
+    if form ⊨ none then return ""
+
+    return table.structural_key(form)
+}
+
+@ public
+fn witness_form_at(TypeLowerContext ctx, u32 index) → WitnessTypeForm ∪ none {
+    let signed slot ↤ index ⊥ -1
+
+    if slot ≺ 0 or slot ≽ ctx.witness_forms.length() then return null
+
+    return ctx.witness_forms[slot]
+}
+
+# =========================================================================
+# Diagnostic and lookup helpers
+# =========================================================================
+fn push_diag(mut TypeLowerContext ctx, string code, span_mod.Span sp, string arg_name, string arg_value) → void {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.Lower)
+    assert base ⊭ none
+    let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, ctx.unit_id, ctx.file, sp)
+
+    if arg_name.length() ≻ 0 {
+        diagnostic.bag_push(mut ctx.diagnostics, diagnostic.diagnostic_with_arg(d0, arg_name, arg_value))
+        return
+    }
+
+    diagnostic.bag_push(mut ctx.diagnostics, d0)
+}
+
+fn push_err(mut TypeLowerContext ctx, string code) → void {
+    let span_mod.Span sp ← span_mod.span_new(ctx.cur_span_start, ctx.cur_span_end)
+    push_diag(mut ctx, code, sp, "", "")
+}
+
+fn cur_span(TypeLowerContext ctx) → span_mod.Span {
+    return span_mod.span_new(ctx.cur_span_start, ctx.cur_span_end)
+}
+
+fn set_cur_span(mut TypeLowerContext ctx, unsigned start, unsigned end) → void {
+    ctx.cur_span_start ← start
+    ctx.cur_span_end ← end
+}
+
+fn sym_text(TypeLowerContext ctx, symbol.SymbolId sym) → string {
+    return ctx.interner.resolve(sym) ⁇ ""
+}
+
+fn fresh_infer_var(mut TypeLowerContext ctx) → u32 {
+    let u32 id ← ctx.next_infer_var
+    ctx.next_infer_var ← id + 1
+    return id
+}
+
+fn intern_error_ty(mut TypeLowerContext ctx) → TypeId {
+    return table.table_error(mut ctx.types)
+}
+
+fn intern_prim(TypeLowerContext ctx, table.Primitive prim) → TypeId {
+    return table.table_primitive(ctx.types, prim)
+}
+
+fn lookup_type_param(TypeLowerContext ctx, symbol.SymbolId name) → TypeParamBinding ∪ none {
+    let signed depth ← ctx.type_param_scopes.length()
+
+    for reverse 0 ‥ depth let i {
+        for from ctx.type_param_scopes[i] let binding {
+            if binding.name.unit ≡ name.unit and binding.name.index ≡ name.index then return binding
+        }
+    }
+
+    return null
+}
+
+fn is_lexical_type_param(TypeLowerContext ctx, symbol.SymbolId name) → bool {
+    let TypeParamBinding ∪ none b ← lookup_type_param(ctx, name)
+
+    if b ⊨ none then return false
+
+    match b.kind {
+        case GenericType then return true
+        default then return false
+    }
+}
+
+fn is_lexical_size_param(TypeLowerContext ctx, symbol.SymbolId name) → bool {
+    let TypeParamBinding ∪ none b ← lookup_type_param(ctx, name)
+
+    if b ⊨ none then return false
+
+    match b.kind {
+        case GenericSize then return true
+        default then return false
+    }
+}
+
+fn is_lexical_policy_param(TypeLowerContext ctx, symbol.SymbolId name) → bool {
+    let TypeParamBinding ∪ none b ← lookup_type_param(ctx, name)
+
+    if b ⊨ none then return false
+
+    match b.kind {
+        case GenericPolicy then return true
+        default then return false
+    }
+}
+
+fn is_policy_param_name(TypeLowerContext ctx, symbol.SymbolId name) → bool {
+    if is_lexical_policy_param(ctx, name) then return true
+
+    let scope.DeclBinding ∪ none bound ← scope.scope_table_lookup_value(ctx.resolved.scopes, name)
+
+    if bound ⊨ none then return false
+
+    match bound.kind {
+        case SymPolicyParam then return true
+        default then return false
+    }
+}
+
+fn is_index_param_name(TypeLowerContext ctx, symbol.SymbolId name) → bool {
+    if is_lexical_size_param(ctx, name) then return true
+
+    let scope.DeclBinding ∪ none bound ← scope.scope_table_lookup_value(ctx.resolved.scopes, name)
+
+    if bound ⊨ none then return false
+
+    match bound.kind {
+        case SymIndexParam then return true
+        default then return false
+    }
+}
+
+fn has_user_type_binding(TypeLowerContext ctx, symbol.SymbolId name) → bool {
+    if lookup_type_param(ctx, name) ⊭ none then return true
+
+    let scope.DeclBinding ∪ none tb ← scope.scope_table_lookup_type(ctx.resolved.scopes, name)
+
+    if tb ⊭ none then return true
+
+    return scope.scope_table_lookup_imported_by_local(ctx.resolved.scopes, name) ⊭ none
+}
+
+# =========================================================================
+# Semantic TypeForm inspection predicates
+# =========================================================================
+fn get_type_form(table.TypeTable types, TypeId ty) → table.TypeForm ∪ none {
+    do {
+        return table.table_get(types, ty)
+    }
+    catch err {
+        return null
+    }
+}
+
+fn is_prim_tag(table.TypeTable types, TypeId ty, table.Primitive target) → bool {
+    let table.TypeForm ∪ none form ← get_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let prim then return table.primitive_tag(prim) ≡ table.primitive_tag(target)
+        default then return false
+    }
+}
+
+@ public
+fn is_option_type(table.TypeTable types, TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← get_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Option let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn is_integer_width_type(table.TypeTable types, TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← get_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let prim {
+            let u32 tag ← table.primitive_tag(prim)
+            return tag ∈ [table.primitive_tag(table.Int), table.primitive_tag(table.Signed), table.primitive_tag(table.Unsigned)]
+        }
+        case SizedNumeric let prim, ? {
+            let u32 tag ← table.primitive_tag(prim)
+            return tag ∈ [table.primitive_tag(table.Int), table.primitive_tag(table.Signed), table.primitive_tag(table.Unsigned)]
+        }
+        case ModularWord let ? then return true
+        case SaturatingWord let ? then return true
+        case RangedInt let ?, ?, ?, ? then return true
+        default then return false
+    }
+}
+
+fn is_scalar_prim_tag(u32 tag) → bool {
+    return tag ∈ [table.primitive_tag(table.Int), table.primitive_tag(table.Float), table.primitive_tag(table.Bool), table.primitive_tag(table.None), table.primitive_tag(table.Void), table.primitive_tag(table.Never), table.primitive_tag(table.Signed), table.primitive_tag(table.Unsigned), table.primitive_tag(table.Decimal), table.primitive_tag(table.Instant)]
+}
+
+@ public
+fn is_scalar_for_access_marker(table.TypeTable types, TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← get_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let prim then return is_scalar_prim_tag(table.primitive_tag(prim))
+        case Rational then return true
+        case SizedNumeric let ?, ? then return true
+        case Bits let ? then return true
+        case ModularWord let ? then return true
+        case SaturatingWord let ? then return true
+        case RangedInt let ?, ?, ?, ? then return true
+        case PolicyFloat let ?, ? then return true
+        case RangedFloat let ?, ?, ?, ?, ? then return true
+        case SizedInstant let ? then return true
+        case Complex let ? then return true
+        default then return false
+    }
+}
+
+fn unwrap_alias_once(table.TypeTable types, TypeId ty) → TypeId ∪ none {
+    let table.TypeForm ∪ none form ← get_type_form(types, ty)
+
+    if form ⊨ none then return null
+
+    match form {
+        case Alias let ?, target then return TypeId { unit ← ty.unit, index ← target }
+        default then return null
+    }
+}
+
+@ public
+fn inhabited_error_channel(table.TypeTable types, TypeId ∪ none err_ty) → TypeId ∪ none {
+    if err_ty ⊨ none then return null
+
+    mut TypeId cur ← err_ty
+
+    for exclusive 32 let ? {
+        if is_prim_tag(types, cur, table.Never) then return null
+
+        let TypeId ∪ none next ← unwrap_alias_once(types, cur)
+
+        if next ⊨ none then return err_ty
+
+        cur ← next
+    }
+
+    return err_ty
+}
+
+fn type_is_numeric_for_sparse(table.TypeTable types, TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← get_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let prim {
+            let u32 tag ← table.primitive_tag(prim)
+            return tag ∈ [table.primitive_tag(table.Int), table.primitive_tag(table.Float), table.primitive_tag(table.Signed), table.primitive_tag(table.Unsigned), table.primitive_tag(table.Decimal)]
+        }
+        case SizedNumeric let ?, ? then return true
+        case ModularWord let ? then return true
+        case SaturatingWord let ? then return true
+        case RangedInt let ?, ?, ?, ? then return true
+        case PolicyFloat let ?, ? then return true
+        case RangedFloat let ?, ?, ?, ?, ? then return true
+        case Complex let ? then return true
+        default then return false
+    }
+}
+
+fn type_is_field_element(table.TypeTable types, TypeId ty) → bool {
+    if type_is_numeric_for_sparse(types, ty) then return true
+
+    return is_prim_tag(types, ty, table.Bool)
+}
+
+fn type_is_unbounded_int(table.TypeTable types, TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← get_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case SizedNumeric let ?, width {
+            match width {
+                case Inf then return true
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn type_is_rational(table.TypeTable types, TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← get_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Rational then return true
+        default then return false
+    }
+}
+
+fn is_float_width_val(table.NumericWidth w) → bool {
+    match w {
+        case F16 then return true
+        case BF16 then return true
+        case F32 then return true
+        case F64 then return true
+        case FloatBits let ?, ?, ? then return true
+        default then return false
+    }
+}
+
+fn is_decimal_or_inf_width(table.NumericWidth w) → bool {
+    match w {
+        case D64 then return true
+        case Inf then return true
+        case DecimalBits let ?, ? then return true
+        default then return false
+    }
+}
+
+fn int_carrier_key(table.TypeTable types, TypeId ty) → string ∪ none {
+    mut TypeId cur ← ty
+
+    for exclusive 16 let ? {
+        let table.TypeForm ∪ none form ← get_type_form(types, cur)
+
+        if form ⊨ none then return null
+
+        match form {
+            case Alias let ?, target {
+                cur ← TypeId { unit ← cur.unit, index ← target }
+                continue
+            }
+            case Ref let ?, inner {
+                cur ← TypeId { unit ← cur.unit, index ← inner }
+                continue
+            }
+            case Prim let prim {
+                let u32 tag ← table.primitive_tag(prim)
+
+                if tag ≡ table.primitive_tag(table.Int) or tag ≡ table.primitive_tag(table.Signed) then return "I64"
+
+                if tag ≡ table.primitive_tag(table.Unsigned) then return "U64"
+
+                return null
+            }
+            case SizedNumeric let ?, width {
+                if is_decimal_or_inf_width(width) or is_float_width_val(width) then return null
+
+                return width_carrier_key(width)
+            }
+            case ModularWord let width then return width_carrier_key(width)
+            case SaturatingWord let width then return width_carrier_key(width)
+            case RangedInt let ?, width, ?, ? then return width_carrier_key(width)
+            default then return null
+        }
+    }
+
+    return null
+}
+
+fn width_carrier_key(table.NumericWidth w) → string {
+    match w {
+        case I8 then return "I8"
+        case I16 then return "I16"
+        case I32 then return "I32"
+        case I64 then return "I64"
+        case SignedBits let bits then return "SB:§"(bits)
+        case U8 then return "U8"
+        case U16 then return "U16"
+        case U32 then return "U32"
+        case U64 then return "U64"
+        case UnsignedBits let bits then return "UB:§"(bits)
+        default then return ""
+    }
+}
+
+# =========================================================================
+# Authored type-form witness capture helpers
+# =========================================================================
+fn empty_form_frame() → TypeFormFrame {
+    return TypeFormFrame { args ← [], named_def ← null, named_path ← [], imported_alias_path ← [] }
+}
+
+fn push_form_frame(mut TypeLowerContext ctx) → void {
+    ctx.form_frames.append(empty_form_frame())
+}
+
+fn pop_form_frame(mut TypeLowerContext ctx) → TypeFormFrame ∪ none {
+    let signed n ← ctx.form_frames.length()
+
+    if n ≡ 0 then return null
+
+    let signed top ← n - 1
+    let TypeFormFrame frame ← ctx.form_frames[top]
+    mut list<TypeFormFrame> next ← []
+
+    for exclusive top let i {
+        next.append(ctx.form_frames[i])
+    }
+
+    ctx.form_frames ← next
+    return frame
+}
+
+fn record_named_form_head(mut TypeLowerContext ctx, DefId def_id, list<symbol.SymbolId> path) → void {
+    let signed n ← ctx.form_frames.length()
+
+    if n ≡ 0 then return
+
+    let signed top ← n - 1
+    ctx.form_frames[top].named_def ← def_id
+    ctx.form_frames[top].named_path ← path
+}
+
+fn record_imported_alias_head(mut TypeLowerContext ctx, list<symbol.SymbolId> path) → void {
+    let signed n ← ctx.form_frames.length()
+
+    if n ≡ 0 then return
+
+    let signed top ← n - 1
+    ctx.form_frames[top].imported_alias_path ← path
+}
+
+fn push_parent_form_arg(mut TypeLowerContext ctx, WitnessFormArg arg) → void {
+    let signed n ← ctx.form_frames.length()
+
+    if n ≡ 0 then return
+
+    let signed top ← n - 1
+    ctx.form_frames[top].args.append(arg)
+}
+
+fn append_witness_form(mut TypeLowerContext ctx, WitnessTypeForm form) → u32 {
+    let unsigned idx_u ← ctx.witness_forms.length()
+    let u32 idx ↤ idx_u ⊥ 0
+    assert idx ↦ unsigned ≡ idx_u
+    ctx.witness_forms.append(form)
+    return idx
+}
+
+fn lower_range_bound_witness(ast.RangeBound bound) → WitnessRangeBound {
+    match bound {
+        case BoundInt let digits, negative, ? {
+            let string text ← when negative then "-" + digits else digits
+            return variant WbLiteral { text ← text }
+        }
+        case BoundFloat let ?, text, negative, ? {
+            let string prefix ← when negative then "-" else ""
+            return variant WbLiteral { text ← prefix + "§"(text.index) }
+        }
+        case BoundUnbounded let negative, ? then return variant WbUnbounded { negative ← negative }
+        case BoundName let name, lifted, ? then return variant WbName { name ← name.name, lifted ← lifted }
+    }
+}
+
+fn lower_range_arg_witness(ast.RangeArg range) → WitnessRangeArg {
+    mut bool inclusive ← false
+
+    match range.kind {
+        case RangeInclusive {
+            inclusive ← true
+        }
+        case RangeExclusive {}
+    }
+
+    return WitnessRangeArg { lo ← lower_range_bound_witness(range.lo), hi ← lower_range_bound_witness(range.hi), inclusive ← inclusive }
+}
+
+fn complete_type_form_head(ast.TypeSyntaxKind kind, ast.TypeFormLevel level, TypeFormFrame frame) → WitnessFormHead {
+    match kind {
+        case InferType then return variant WhInfer
+        case FieldListHoleType then return variant WhInfer
+        case UnionHoleType then return variant WhUnionHole
+        default {}
+    }
+
+    if frame.named_def ⊭ none {
+        return variant WhNamed { def_id ← frame.named_def, path ← frame.named_path }
+    }
+
+    if frame.imported_alias_path.length() ≻ 0 {
+        return variant WhImportedAlias { path ← frame.imported_alias_path }
+    }
+
+    return variant WhSemantic { level ← type_lower_form_level(level) }
+}
+
+fn capture_node_form(mut TypeLowerContext ctx, ast.TypeSyntaxNode node, TypeId base_ty, TypeId marked_ty, TypeId final_ty) → void {
+    let TypeFormFrame ∪ none frame ← pop_form_frame(mut ctx)
+
+    if frame ⊨ none then return
+
+    mut list<WitnessFormArg> args ← copy frame.args
+
+    match node.kind {
+        case IntersectionType let ? {
+            args ← []
+        }
+        case NamedType let ?, raw_args {
+            for from raw_args let g {
+                match g {
+                    case ArgRange let range then args.append(variant WaRange { range ← lower_range_arg_witness(range) })
+                    default {}
+                }
+            }
+        }
+        default {}
+    }
+
+    let WitnessFormHead head ← complete_type_form_head(node.kind, node.form, frame)
+    let WitnessTypeForm base_form ← WitnessTypeForm { ty ← base_ty, head ← head, args ← args, label ← null }
+    mut u32 root_idx ← append_witness_form(mut ctx, base_form)
+
+    if marked_ty.index ≢ base_ty.index {
+        let WitnessTypeForm wrap_m ← WitnessTypeForm { ty ← marked_ty, head ← variant WhSemantic { level ← WfCanonical }, args ← [variant WaType { form_index ← root_idx }], label ← null }
+        root_idx ← append_witness_form(mut ctx, wrap_m)
+    }
+
+    if final_ty.index ≢ marked_ty.index {
+        let WitnessTypeForm wrap_f ← WitnessTypeForm { ty ← final_ty, head ← variant WhSemantic { level ← WfCanonical }, args ← [variant WaType { form_index ← root_idx }], label ← null }
+        root_idx ← append_witness_form(mut ctx, wrap_f)
+    }
+
+    if node.label ⊭ none {
+        let signed slot ↤ root_idx ⊥ 0
+        let WitnessTypeForm cur ← ctx.witness_forms[slot]
+        ctx.witness_forms[slot] ← WitnessTypeForm { ty ← cur.ty, head ← cur.head, args ← cur.args, label ← node.label.name }
+    }
+
+    push_parent_form_arg(mut ctx, variant WaType { form_index ← root_idx })
+}
+
+# =========================================================================
+# Shape and index-expression lowering
+# =========================================================================
+@ public
+fn lower_shape_expr(mut TypeLowerContext ctx, ast.ShapeExpr shape) → IndexId ∪ none {
+    match shape {
+        case ShapeInfer let ? {
+            let u32 var_id ← fresh_infer_var(mut ctx)
+            return table.table_intern_index(mut ctx.types, variant IndexInfer { var_id ← var_id })
+        }
+        case ShapeLiteral let value, ? {
+            return table.table_intern_index(mut ctx.types, variant Literal { value ← value })
+        }
+        case ShapeVar let name {
+            let u64 ∪ none static_val ← ctx.module_static_sizes.get(name.name.index)
+
+            if static_val ⊭ none {
+                return table.table_intern_index(mut ctx.types, variant Literal { value ← static_val })
+            }
+
+            if is_index_param_name(ctx, name.name) {
+                return table.table_intern_index(mut ctx.types, variant IndexParam { symbol_raw ← name.name.index ↦ u32 ⊥ 0 })
+            }
+
+            let string name_str ← sym_text(ctx, name.name)
+            push_diag(mut ctx, "E0515", name.span, "name", name_str)
+            return null
+        }
+        case ShapeLift let name, literal, ? {
+            if literal ⊭ none {
+                return table.table_intern_index(mut ctx.types, variant Literal { value ← literal })
+            }
+
+            if name ⊭ none {
+                let u64 ∪ none static_val ← ctx.module_static_sizes.get(name.name.index)
+
+                if static_val ⊭ none {
+                    return table.table_intern_index(mut ctx.types, variant Literal { value ← static_val })
+                }
+
+                return table.table_intern_index(mut ctx.types, variant IndexParam { symbol_raw ← name.name.index ↦ u32 ⊥ 0 })
+            }
+
+            return table.table_intern_index(mut ctx.types, variant Unspecified)
+        }
+        case ShapeTuple let dims, ? {
+            mut list<u32> elems ← []
+
+            for from dims let dim {
+                let IndexId ∪ none d ← lower_shape_expr(mut ctx, dim)
+
+                if d ⊨ none then return null
+
+                elems.append(d.index)
+            }
+
+            return table.table_intern_index(mut ctx.types, variant IndexTuple { elems ← elems })
+        }
+        case ShapeRange let range then return lower_length_range_index(mut ctx, range)
+        case ShapeProj let ?, ?, ? then return table.table_intern_index(mut ctx.types, variant Unspecified)
+    }
+}
+
+fn parse_digits_u64(string digits) → u64 ∪ none {
+    let list<b8> raw ↤ digits
+    let unsigned total ← raw.length()
+
+    if total ≡ 0 then return null
+
+    mut u64 acc ← 0
+
+    for exclusive total let i {
+        let u8 b ↤ raw[i ↦ signed ⊥ 0]
+
+        if b ≺ 48 ∷ u8 or b ≻ 57 ∷ u8 then return null
+
+        let u64 digit ↤ b - 48 ∷ u8 ⊥ 0
+        acc ← acc * 10 ∷ u64 + digit
+    }
+
+    return acc
+}
+
+fn lower_length_range_index(mut TypeLowerContext ctx, ast.RangeArg range) → IndexId ∪ none {
+    mut u64 lo ← 0
+    mut bool has_max ← false
+    mut u64 hi ← 0
+    mut bool inclusive ← false
+
+    match range.kind {
+        case RangeInclusive {
+            inclusive ← true
+        }
+        case RangeExclusive {}
+    }
+
+    match range.lo {
+        case BoundInt let digits, negative, ? {
+            if negative {
+                push_err(mut ctx, "E0591")
+                return null
+            }
+
+            lo ← parse_digits_u64(digits) ⁇ 0
+        }
+        default {}
+    }
+
+    match range.hi {
+        case BoundInt let digits, negative, ? {
+            if negative {
+                push_err(mut ctx, "E0591")
+                return null
+            }
+
+            has_max ← true
+            hi ← parse_digits_u64(digits) ⁇ 0
+        }
+        case BoundUnbounded let ?, ? {
+            has_max ← false
+        }
+        default {}
+    }
+
+    return table.table_intern_index(mut ctx.types, variant LengthRange { min ← lo, has_max ← has_max, max ← hi, inclusive ← inclusive })
+}
+
+fn get_index_literal(table.TypeTable types, IndexId id) → u64 ∪ none {
+    do {
+        let table.IndexExpr expr ← table.table_get_index(types, id)
+
+        match expr {
+            case Literal let value then return value
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+# =========================================================================
+# Self-contained width and builtin-head predicates mirroring radix-syntax:types.
+fn is_removed_decimal_marker(string name) → bool {
+    return name ≡ "d32"
+}
+
+fn is_valid_numeric_marker(string name) → bool {
+    return name ∈ ["i8", "i16", "i32", "i64", "i128", "i256", "i512", "u8", "u16", "u32", "u64", "u128", "u256", "u512", "f16", "bf16", "f32", "f64", "d64", "inf"]
+}
+
+fn is_valid_bits_marker(string name) → bool {
+    return name ∈ ["b8", "b16", "b32", "b64", "b128", "b256", "b512"]
+}
+
+fn is_out_of_range_int_width(string name) → bool {
+    if name.length() ≺ 2 then return false
+
+    let bool is_s ← name.starts_with("i")
+    let bool is_u ← name.starts_with("u")
+
+    if ¬ is_s and ¬ is_u then return false
+
+    let string tail ← name.slice(1, name.length()) ⊥ ""
+    let u64 ∪ none w ← parse_digits_u64(tail)
+
+    if w ⊨ none then return false
+
+    if w ∈ [128 ∷ u64, 256 ∷ u64, 512 ∷ u64] then return false
+
+    let u64 min_w ← when is_s then 2 ∷ u64 else 1 ∷ u64
+    return w ≺ min_w or w ≻ 64 ∷ u64
+}
+
+fn strip_sugar_prefix(string name, string prefix) → string ∪ none {
+    if ¬ name.starts_with(prefix) or name.length() ≼ prefix.length() then return null
+
+    let string marker ← name.slice(prefix.length(), name.length()) ⊥ ""
+
+    if marker ≡ "inf" then return null
+
+    if is_valid_numeric_marker(marker) then return marker
+
+    return null
+}
+
+fn complex_sugar_width_marker(string name) → string ∪ none {
+    if name ≡ "cf32" then return "f32"
+
+    if name ≡ "cf64" then return "f64"
+
+    return null
+}
+
+fn lista_sugar_width_marker(string name) → string ∪ none {
+    if ¬ name.starts_with("l") or name.length() ≼ 1 then return null
+
+    let string marker ← name.slice(1, name.length()) ⊥ ""
+
+    if is_valid_bits_marker(marker) then return marker
+
+    return strip_sugar_prefix(name, "l")
+}
+
+fn tensor_sugar_width_marker(string name) → string ∪ none {
+    return strip_sugar_prefix(name, "t")
+}
+
+fn vector_sugar_width_marker(string name) → string ∪ none {
+    return strip_sugar_prefix(name, "v")
+}
+
+fn matrix_sugar_width_marker(string name) → string ∪ none {
+    return strip_sugar_prefix(name, "m")
+}
+
+fn sparsa_sugar_width_marker(string name) → string ∪ none {
+    return strip_sugar_prefix(name, "s")
+}
+
+fn validate_signed_bit_width(u64 bits) → bool {
+    return bits ≽ 2 ∷ u64 and bits ≼ 65535 ∷ u64
+}
+
+fn validate_unsigned_bit_width(u64 bits) → bool {
+    return bits ≽ 1 ∷ u64 and bits ≼ 65535 ∷ u64
+}
+
+fn validate_bits_width(u64 bits) → bool {
+    return bits ≽ 1 ∷ u64 and bits ≼ 65535 ∷ u64
+}
+
+fn validate_words_count(u64 count) → bool {
+    return count ≽ 1 ∷ u64 and count ≼ 2047 ∷ u64
+}
+
+fn validate_pages_count(u64 count) → bool {
+    return count ≽ 1 ∷ u64 and count ≼ 65535 ∷ u64
+}
+
+fn validate_float_format(u64 s, u64 e, u64 m) → bool {
+    if s ≻ 1 ∷ u64 or e ≺ 1 ∷ u64 or e ≻ 11 ∷ u64 or m ≻ 52 ∷ u64 then return false
+
+    if m ≽ 1 ∷ u64 and e ≺ 2 ∷ u64 then return false
+
+    return s + e + m ≼ 64 ∷ u64
+}
+
+fn validate_decimal_format(u64 width, u64 scale) → bool {
+    if width ≺ 2 ∷ u64 or width ≻ 64 ∷ u64 then return false
+
+    let u64 exp_shift ← width - 1 ∷ u64
+    let u64 max_signed ← when exp_shift ≡ 63 ∷ u64 then 9223372036854775807 ∷ u64 else (1 ∷ u64 ⇐ exp_shift) - 1 ∷ u64
+    mut u64 pow10 ← 1
+
+    for exclusive scale {
+        if pow10 ≻ max_signed / 10 ∷ u64 then return false
+
+        pow10 ← pow10 * 10 ∷ u64
+    }
+
+    return pow10 ≼ max_signed
+}
+
+fn head_tag_primitive(string name) → string ∪ none {
+    switch name {
+        case "ascii" then return "ascii"
+        case "string" then return "text"
+        case "textus" then return "text"
+        case "int" then return "integer"
+        case "numerus" then return "integer"
+        case "float" then return "float"
+        case "fractus" then return "float"
+        case "bool" then return "boolean"
+        case "bivalens" then return "boolean"
+        case "none" then return "null"
+        case "nihil" then return "null"
+        case "void" then return "void"
+        case "vacuum" then return "void"
+        case "never" then return "never"
+        case "numquam" then return "never"
+        case "unknown" then return "unknown"
+        case "ignotum" then return "unknown"
+        case "object" then return "unknown"
+        case "objectum" then return "unknown"
+        case "quidlibet" then return "unknown"
+        case "regex" then return "regex"
+        case "json" then return "json"
+        case "value" then return "dynamic_value"
+        case "valor" then return "dynamic_value"
+        case "instant" then return "instant"
+        case "instans" then return "instant"
+        case "signed" then return "signed"
+        case "signatus" then return "signed"
+        case "unsigned" then return "unsigned"
+        case "insignatus" then return "unsigned"
+        case "decimal" then return "decimal"
+        case "decimalis" then return "decimal"
+        case "rational" then return "rational"
+        case "rationalis" then return "rational"
+        default then return null
+    }
+}
+
+fn head_tag_from_name(string name) → string ∪ none {
+    let string ∪ none prim ← head_tag_primitive(name)
+
+    if prim ⊭ none then return prim
+
+    switch name {
+        case "list" then return "list"
+        case "lista" then return "list"
+        case "map" then return "map"
+        case "tabula" then return "map"
+        case "ledger" then return "ledger"
+        case "tabulae" then return "ledger"
+        case "set" then return "set"
+        case "copia" then return "set"
+        case "queue" then return "queue"
+        case "stack" then return "stack"
+        case "heap" then return "heap"
+        case "complex" then return "complex"
+        case "complexus" then return "complex"
+        case "tuple" then return "tuple"
+        case "iuncta" then return "tuple"
+        case "record" then return "record"
+        case "ratio" then return "record"
+        case "async" then return "promise"
+        case "fiet" then return "promise"
+        case "generator" then return "stream"
+        case "fiunt" then return "stream"
+        case "trapping" then return "trapping"
+        case "exactus" then return "trapping"
+        case "wrapping" then return "wrapping"
+        case "modulus" then return "wrapping"
+        case "wrapping_ty" then return "wrapping"
+        case "saturating" then return "saturating"
+        case "saturatus" then return "saturating"
+        case "bits" then return "bits"
+        case "series" then return "series"
+        default then return null
+    }
+}
+
+fn builtin_type_head_from_name(string name) → string ∪ none {
+    return head_tag_from_name(name)
+}
+
+fn builtin_type_head_tag(string tag_name) → string {
+    return tag_name
+}
+
+# Numeric width markers, sugar prefixes, and parameterized numerics
+# =========================================================================
+fn signed_width_from_bits(u64 bits) → table.NumericWidth {
+    if bits ≡ 8 ∷ u64 then return table.I8
+
+    if bits ≡ 16 ∷ u64 then return table.I16
+
+    if bits ≡ 32 ∷ u64 then return table.I32
+
+    if bits ≡ 64 ∷ u64 then return table.I64
+
+    let u16 narrow ↤ bits ⊥ 64
+    return variant SignedBits { bits ← narrow }
+}
+
+fn unsigned_width_from_bits(u64 bits) → table.NumericWidth {
+    if bits ≡ 8 ∷ u64 then return table.U8
+
+    if bits ≡ 16 ∷ u64 then return table.U16
+
+    if bits ≡ 32 ∷ u64 then return table.U32
+
+    if bits ≡ 64 ∷ u64 then return table.U64
+
+    let u16 narrow ↤ bits ⊥ 64
+    return variant UnsignedBits { bits ← narrow }
+}
+
+fn bits_width_from_count(u64 bits) → table.BitsWidth {
+    if bits ≡ 8 ∷ u64 then return table.B8
+
+    if bits ≡ 16 ∷ u64 then return table.B16
+
+    if bits ≡ 32 ∷ u64 then return table.B32
+
+    if bits ≡ 64 ∷ u64 then return table.B64
+
+    let u16 narrow ↤ bits ⊥ 8
+    return variant Width { bits ← narrow }
+}
+
+fn numeric_width_from_marker(string marker) → table.NumericWidth ∪ none {
+    switch marker {
+        case "i8" then return table.I8
+        case "i16" then return table.I16
+        case "i32" then return table.I32
+        case "i64" then return table.I64
+        case "i128" then return variant SignedBits { bits ← 128 }
+        case "i256" then return variant SignedBits { bits ← 256 }
+        case "i512" then return variant SignedBits { bits ← 512 }
+        case "u8" then return table.U8
+        case "u16" then return table.U16
+        case "u32" then return table.U32
+        case "u64" then return table.U64
+        case "u128" then return variant UnsignedBits { bits ← 128 }
+        case "u256" then return variant UnsignedBits { bits ← 256 }
+        case "u512" then return variant UnsignedBits { bits ← 512 }
+        case "f16" then return table.F16
+        case "bf16" then return table.BF16
+        case "f32" then return table.F32
+        case "f64" then return table.F64
+        case "d64" then return table.D64
+        case "inf" then return table.Inf
+        default then return null
+    }
+}
+
+fn bits_width_from_marker(string marker) → table.BitsWidth ∪ none {
+    switch marker {
+        case "b8" then return table.B8
+        case "b16" then return table.B16
+        case "b32" then return table.B32
+        case "b64" then return table.B64
+        case "b128" then return variant Width { bits ← 128 }
+        case "b256" then return variant Width { bits ← 256 }
+        case "b512" then return variant Width { bits ← 512 }
+        default then return null
+    }
+}
+
+fn prim_for_width_marker(string marker) → table.Primitive {
+    if marker.starts_with("u") then return table.Unsigned
+
+    if marker.starts_with("f") or marker ≡ "bf16" then return table.Float
+
+    if marker ≡ "d64" then return table.Decimal
+
+    return table.Signed
+}
+
+fn lower_standalone_width_marker(mut TypeLowerContext ctx, string name, list<ast.GenericArg> args) → TypeId ∪ none {
+    if is_removed_decimal_marker(name) {
+        push_err(mut ctx, "E0523")
+        return intern_error_ty(mut ctx)
+    }
+
+    if is_out_of_range_int_width(name) {
+        let span_mod.Span sp ← cur_span(ctx)
+        push_diag(mut ctx, "E0703", sp, "width", name)
+        return intern_error_ty(mut ctx)
+    }
+
+    let table.BitsWidth ∪ none bw ← bits_width_from_marker(name)
+
+    if bw ⊭ none {
+        if args.length() ≻ 0 {
+            push_err(mut ctx, "E0708")
+            return intern_error_ty(mut ctx)
+        }
+
+        return table.table_intern(mut ctx.types, variant Bits { width ← bw })
+    }
+
+    let table.NumericWidth ∪ none nw ← numeric_width_from_marker(name)
+
+    if nw ⊨ none then return null
+
+    if has_range_arg(args) {
+        push_err(mut ctx, "E0722")
+        return intern_error_ty(mut ctx)
+    }
+
+    if args.length() ≻ 0 {
+        push_err(mut ctx, "E0708")
+        return intern_error_ty(mut ctx)
+    }
+
+    return table.table_intern(mut ctx.types, variant SizedNumeric { prim ← prim_for_width_marker(name), width ← nw })
+}
+
+fn has_range_arg(list<ast.GenericArg> args) → bool {
+    for from args let arg {
+        match arg {
+            case ArgRange let ? then return true
+            default {}
+        }
+    }
+
+    return false
+}
+
+fn lower_sugar_prefix_type(mut TypeLowerContext ctx, string name, list<ast.GenericArg> args) → TypeId ∪ none {
+    let string ∪ none cm ← complex_sugar_width_marker(name)
+
+    if cm ⊭ none {
+        let TypeId comp ← lower_standalone_width_marker(mut ctx, cm, []) ⁇ intern_error_ty(mut ctx)
+        return table.table_intern(mut ctx.types, variant Complex { component ← comp.index })
+    }
+
+    let string ∪ none lm ← lista_sugar_width_marker(name)
+
+    if lm ⊭ none {
+        let TypeId elem ← lower_standalone_width_marker(mut ctx, lm, []) ⁇ intern_error_ty(mut ctx)
+        return table.table_intern(mut ctx.types, variant Array { elem ← elem.index })
+    }
+
+    return lower_shaped_sugar_prefix(mut ctx, name, args)
+}
+
+fn lower_shaped_sugar_prefix(mut TypeLowerContext ctx, string name, list<ast.GenericArg> args) → TypeId ∪ none {
+    let string ∪ none tm ← tensor_sugar_width_marker(name)
+
+    if tm ⊭ none {
+        let TypeId elem ← lower_standalone_width_marker(mut ctx, tm, []) ⁇ intern_error_ty(mut ctx)
+        let IndexId shape_idx ← sugar_shape_from_args(mut ctx, args)
+        return table.table_intern(mut ctx.types, variant Tensor { elem ← elem.index, shape_idx ← shape_idx.index })
+    }
+
+    let string ∪ none vm ← vector_sugar_width_marker(name)
+
+    if vm ⊭ none {
+        let TypeId elem ← lower_standalone_width_marker(mut ctx, vm, []) ⁇ intern_error_ty(mut ctx)
+        let IndexId shape_idx ← sugar_shape_from_args(mut ctx, args)
+        return table.table_intern(mut ctx.types, variant Vector { elem ← elem.index, shape_idx ← shape_idx.index })
+    }
+
+    let string ∪ none mm ← matrix_sugar_width_marker(name)
+
+    if mm ⊭ none {
+        let TypeId elem ← lower_standalone_width_marker(mut ctx, mm, []) ⁇ intern_error_ty(mut ctx)
+        let IndexId shape_idx ← sugar_shape_from_args(mut ctx, args)
+        return table.table_intern(mut ctx.types, variant Matrix { elem ← elem.index, shape_idx ← shape_idx.index })
+    }
+
+    let string ∪ none sm ← sparsa_sugar_width_marker(name)
+
+    if sm ⊭ none {
+        let TypeId elem ← lower_standalone_width_marker(mut ctx, sm, []) ⁇ intern_error_ty(mut ctx)
+        let IndexId shape_idx ← sugar_shape_from_args(mut ctx, args)
+        return table.table_intern(mut ctx.types, variant Tensor { elem ← elem.index, shape_idx ← shape_idx.index })
+    }
+
+    return null
+}
+
+fn sugar_shape_from_args(mut TypeLowerContext ctx, list<ast.GenericArg> args) → IndexId {
+    if args.length() ≡ 0 then return table.table_intern_index(mut ctx.types, variant Unspecified)
+
+    mut list<u32> dims ← []
+
+    for from args let arg {
+        match arg {
+            case ArgSize let shape {
+                let IndexId ∪ none idx ← lower_shape_expr(mut ctx, shape)
+
+                if idx ⊭ none {
+                    dims.append(idx.index)
+                }
+            }
+            default {}
+        }
+    }
+
+    if dims.length() ≡ 1 then return IndexId { unit ← ctx.unit, index ← dims[0] }
+
+    return table.table_intern_index(mut ctx.types, variant IndexTuple { elems ← dims })
+}
+
+fn lower_param_int_type(mut TypeLowerContext ctx, bool is_signed, ast.ShapeExpr width) → TypeId {
+    let IndexId ∪ none width_idx ← lower_shape_expr(mut ctx, width)
+
+    if width_idx ⊨ none then return intern_error_ty(mut ctx)
+
+    let u64 ∪ none bits ← get_index_literal(ctx.types, width_idx)
+
+    if bits ⊨ none then return table.table_intern(mut ctx.types, variant Prim { prim ← when is_signed then table.Signed else table.Unsigned })
+
+    let bool valid ← when is_signed then validate_signed_bit_width(bits) else validate_unsigned_bit_width(bits)
+
+    if ¬ valid {
+        push_err(mut ctx, "E0703")
+        return intern_error_ty(mut ctx)
+    }
+
+    let table.NumericWidth nw ← when is_signed then signed_width_from_bits(bits) else unsigned_width_from_bits(bits)
+    let table.Primitive prim ← when is_signed then table.Signed else table.Unsigned
+    return table.table_intern(mut ctx.types, variant SizedNumeric { prim ← prim, width ← nw })
+}
+
+fn lower_param_bits_type(mut TypeLowerContext ctx, ast.ShapeExpr width) → TypeId {
+    let IndexId ∪ none width_idx ← lower_shape_expr(mut ctx, width)
+
+    if width_idx ⊨ none then return intern_error_ty(mut ctx)
+
+    let u64 ∪ none bits ← get_index_literal(ctx.types, width_idx)
+
+    if bits ⊨ none then return table.table_intern(mut ctx.types, variant Bits { width ← table.B8 })
+
+    if ¬ validate_bits_width(bits) {
+        push_err(mut ctx, "E0703")
+        return intern_error_ty(mut ctx)
+    }
+
+    return table.table_intern(mut ctx.types, variant Bits { width ← bits_width_from_count(bits) })
+}
+
+fn lower_param_words_type(mut TypeLowerContext ctx, ast.ShapeExpr count) → TypeId {
+    let IndexId ∪ none count_idx ← lower_shape_expr(mut ctx, count)
+
+    if count_idx ⊨ none then return intern_error_ty(mut ctx)
+
+    let u64 ∪ none n ← get_index_literal(ctx.types, count_idx)
+
+    if n ⊨ none {
+        push_err(mut ctx, "E1816")
+        return intern_error_ty(mut ctx)
+    }
+
+    if ¬ validate_words_count(n) {
+        let span_mod.Span sp ← cur_span(ctx)
+        push_diag(mut ctx, "E1310", sp, "count", "§"(n))
+        return intern_error_ty(mut ctx)
+    }
+
+    let u16 bits ↤ n * 32 ∷ u64 ⊥ 32
+    return table.table_intern(mut ctx.types, variant Bits { width ← variant Width { bits ← bits } })
+}
+
+fn lower_param_pages_type(mut TypeLowerContext ctx, ast.ShapeExpr count) → TypeId {
+    let IndexId ∪ none count_idx ← lower_shape_expr(mut ctx, count)
+
+    if count_idx ⊨ none then return intern_error_ty(mut ctx)
+
+    let u64 ∪ none n ← get_index_literal(ctx.types, count_idx)
+
+    if n ⊨ none {
+        push_err(mut ctx, "E1817")
+        return intern_error_ty(mut ctx)
+    }
+
+    if ¬ validate_pages_count(n) {
+        let span_mod.Span sp ← cur_span(ctx)
+        push_diag(mut ctx, "E1224", sp, "count", "§"(n))
+        return intern_error_ty(mut ctx)
+    }
+
+    let TypeId bytes_ty ← intern_prim(ctx, table.Bytes)
+    return table.table_intern(mut ctx.types, variant BoundedArray { elem ← bytes_ty.index, cap_idx ← count_idx.index })
+}
+
+fn lower_param_float_type(mut TypeLowerContext ctx, ast.ShapeExpr ∪ none sign, ast.ShapeExpr exp, ast.ShapeExpr mant) → TypeId {
+    mut u64 s_bits ← 1
+
+    if sign ⊭ none {
+        let IndexId ∪ none s_idx ← lower_shape_expr(mut ctx, sign)
+
+        if s_idx ⊨ none then return intern_error_ty(mut ctx)
+
+        s_bits ← get_index_literal(ctx.types, s_idx) ⁇ 1
+    }
+
+    let IndexId ∪ none e_idx ← lower_shape_expr(mut ctx, exp)
+    let IndexId ∪ none m_idx ← lower_shape_expr(mut ctx, mant)
+
+    if e_idx ⊨ none or m_idx ⊨ none then return intern_error_ty(mut ctx)
+
+    let u64 e_bits ← get_index_literal(ctx.types, e_idx) ⁇ 8
+    let u64 m_bits ← get_index_literal(ctx.types, m_idx) ⁇ 23
+
+    if ¬ validate_float_format(s_bits, e_bits, m_bits) {
+        push_err(mut ctx, "E0703")
+        return intern_error_ty(mut ctx)
+    }
+
+    let u16 s_w ↤ s_bits ⊥ 1
+    let u16 e_w ↤ e_bits ⊥ 8
+    let u16 m_w ↤ m_bits ⊥ 23
+    return table.table_intern(mut ctx.types, variant SizedNumeric { prim ← table.Float, width ← variant FloatBits { sign ← s_w, exp ← e_w, mant ← m_w } })
+}
+
+fn lower_param_decimal_type(mut TypeLowerContext ctx, ast.ShapeExpr ∪ none width, ast.ShapeExpr scale) → TypeId {
+    mut u64 w_bits ← 64
+
+    if width ⊭ none {
+        let IndexId ∪ none w_idx ← lower_shape_expr(mut ctx, width)
+
+        if w_idx ⊨ none then return intern_error_ty(mut ctx)
+
+        w_bits ← get_index_literal(ctx.types, w_idx) ⁇ 64
+    }
+
+    let IndexId ∪ none s_idx ← lower_shape_expr(mut ctx, scale)
+
+    if s_idx ⊨ none then return intern_error_ty(mut ctx)
+
+    let u64 scale_v ← get_index_literal(ctx.types, s_idx) ⁇ 0
+
+    if ¬ validate_decimal_format(w_bits, scale_v) {
+        push_err(mut ctx, "E0703")
+        return intern_error_ty(mut ctx)
+    }
+
+    let u16 w16 ↤ w_bits ⊥ 64
+    let u16 s16 ↤ scale_v ⊥ 0
+    return table.table_intern(mut ctx.types, variant SizedNumeric { prim ← table.Decimal, width ← variant DecimalBits { width ← w16, scale ← s16 } })
+}
+
+# =========================================================================
+# Policy wrappers, collections, shaped types, and callables
+# =========================================================================
+fn lower_policy_wrapper_type(mut TypeLowerContext ctx, string tag_name, list<ast.GenericArg> args) → TypeId {
+    if args.length() ≺ 1 or args.length() ≻ 2 {
+        push_err(mut ctx, "E0722")
+        return intern_error_ty(mut ctx)
+    }
+
+    let TypeId inner ← lower_generic_type_arg(mut ctx, args[0])
+    let table.TypeForm ∪ none inner_form ← get_type_form(ctx.types, inner)
+
+    if inner_form ⊨ none then return intern_error_ty(mut ctx)
+
+    let bool is_wrapping ← tag_name ≡ "wrapping"
+    let bool is_saturating ← tag_name ≡ "saturating"
+
+    match inner_form {
+        case Prim let prim {
+            let u32 tag ← table.primitive_tag(prim)
+
+            if tag ≡ table.primitive_tag(table.Float) then return finish_float_policy(mut ctx, is_wrapping, is_saturating, table.F64)
+
+            let table.NumericWidth nw ← when tag ≡ table.primitive_tag(table.Unsigned) then table.U64 else table.I64
+            return finish_int_policy(mut ctx, is_wrapping, is_saturating, nw)
+        }
+        case SizedNumeric let ?, width {
+            if is_float_width_val(width) then return finish_float_policy(mut ctx, is_wrapping, is_saturating, width)
+
+            return finish_int_policy(mut ctx, is_wrapping, is_saturating, width)
+        }
+        default {
+            push_err(mut ctx, "E0666")
+            return intern_error_ty(mut ctx)
+        }
+    }
+}
+
+fn finish_float_policy(mut TypeLowerContext ctx, bool is_wrapping, bool is_saturating, table.NumericWidth width) → TypeId {
+    if is_wrapping {
+        push_err(mut ctx, "E0666")
+        return intern_error_ty(mut ctx)
+    }
+
+    let table.FloatPolicy fp ← when is_saturating then table.FloatSaturating else table.FloatTrapping
+    return table.table_intern(mut ctx.types, variant PolicyFloat { policy ← fp, width ← width })
+}
+
+fn finish_int_policy(mut TypeLowerContext ctx, bool is_wrapping, bool is_saturating, table.NumericWidth width) → TypeId {
+    if is_wrapping then return table.table_intern(mut ctx.types, variant ModularWord { width ← width })
+
+    if is_saturating then return table.table_intern(mut ctx.types, variant SaturatingWord { width ← width })
+
+    return table.table_intern(mut ctx.types, variant SizedNumeric { prim ← table.Signed, width ← width })
+}
+
+fn lower_list_type(mut TypeLowerContext ctx, list<ast.GenericArg> args) → TypeId {
+    if args.length() ≺ 1 or args.length() ≻ 2 {
+        push_err(mut ctx, "E0708")
+        return intern_error_ty(mut ctx)
+    }
+
+    let TypeId elem ← lower_generic_type_arg(mut ctx, args[0])
+
+    if args.length() ≡ 1 then return table.table_intern(mut ctx.types, variant Array { elem ← elem.index })
+
+    let IndexId ∪ none cap ← lower_capacity_arg(mut ctx, args[1])
+
+    if cap ⊨ none then return intern_error_ty(mut ctx)
+
+    return table.table_intern(mut ctx.types, variant BoundedArray { elem ← elem.index, cap_idx ← cap.index })
+}
+
+fn lower_capacity_arg(mut TypeLowerContext ctx, ast.GenericArg arg) → IndexId ∪ none {
+    match arg {
+        case ArgSize let shape {
+            match shape {
+                case ShapeTuple let dims, ? {
+                    if dims.length() ≢ 1 {
+                        push_err(mut ctx, "E0591")
+                        return null
+                    }
+
+                    return lower_shape_expr(mut ctx, dims[0])
+                }
+                default then return lower_shape_expr(mut ctx, shape)
+            }
+        }
+        case ArgRange let range then return lower_length_range_index(mut ctx, range)
+        case ArgName let ident {
+            let u64 ∪ none static_val ← ctx.module_static_sizes.get(ident.name.index)
+
+            if static_val ⊭ none then return table.table_intern_index(mut ctx.types, variant Literal { value ← static_val })
+
+            if is_index_param_name(ctx, ident.name) then return table.table_intern_index(mut ctx.types, variant IndexParam { symbol_raw ← ident.name.index ↦ u32 ⊥ 0 })
+
+            push_err(mut ctx, "E0591")
+            return null
+        }
+        default {
+            push_err(mut ctx, "E1699")
+            return null
+        }
+    }
+}
+
+class HeapStep {
+    let bool ok
+    let bool has_cap
+    let u32 cap_idx
+    let table.HeapDirection dir
+}
+
+fn apply_heap_arg(mut TypeLowerContext ctx, ast.GenericArg arg, bool has_cap, u32 cap_idx, table.HeapDirection dir) → HeapStep {
+    match arg {
+        case ArgSize let ? {
+            if has_cap {
+                push_err(mut ctx, "E1876")
+                return HeapStep { ok ← false, has_cap ← has_cap, cap_idx ← cap_idx, dir ← dir }
+            }
+
+            let IndexId ∪ none cap ← lower_capacity_arg(mut ctx, arg)
+
+            if cap ⊨ none then return HeapStep { ok ← false, has_cap ← has_cap, cap_idx ← cap_idx, dir ← dir }
+
+            return HeapStep { ok ← true, has_cap ← true, cap_idx ← cap.index, dir ← dir }
+        }
+        case ArgPolicy let name, ? {
+            let string word ← sym_text(ctx, name.name)
+
+            if word ∈ ["desc", "descendens"] then return HeapStep { ok ← true, has_cap ← has_cap, cap_idx ← cap_idx, dir ← table.Descending }
+
+            if word ∈ ["asc", "ascendens"] then return HeapStep { ok ← true, has_cap ← has_cap, cap_idx ← cap_idx, dir ← table.Ascending }
+
+            push_err(mut ctx, "E1875")
+            return HeapStep { ok ← false, has_cap ← has_cap, cap_idx ← cap_idx, dir ← dir }
+        }
+        default {
+            push_err(mut ctx, "E1874")
+            return HeapStep { ok ← false, has_cap ← has_cap, cap_idx ← cap_idx, dir ← dir }
+        }
+    }
+}
+
+fn lower_heap_type(mut TypeLowerContext ctx, list<ast.GenericArg> args) → TypeId {
+    if args.length() ≺ 1 or args.length() ≻ 3 {
+        push_err(mut ctx, "E1874")
+        return intern_error_ty(mut ctx)
+    }
+
+    let TypeId elem ← lower_generic_type_arg(mut ctx, args[0])
+    mut bool has_cap ← false
+    mut u32 cap_idx ← 0
+    mut table.HeapDirection dir ← table.Ascending
+
+    for range 1 ‥ args.length() let i {
+        let HeapStep step ← apply_heap_arg(mut ctx, args[i], has_cap, cap_idx, dir)
+
+        if ¬ step.ok then return intern_error_ty(mut ctx)
+
+        has_cap ← step.has_cap
+        cap_idx ← step.cap_idx
+        dir ← step.dir
+    }
+
+    return table.table_intern(mut ctx.types, variant Heap { elem ← elem.index, has_cap ← has_cap, cap_idx ← cap_idx, direction ← dir })
+}
+
+fn lower_tuple_type(mut TypeLowerContext ctx, list<ast.GenericArg> args) → TypeId {
+    mut list<u32> members ← []
+
+    for from args let arg {
+        members.append(lower_generic_type_arg(mut ctx, arg).index)
+    }
+
+    return table.table_intern(mut ctx.types, variant Tuple { members ← members })
+}
+
+fn lower_record_type(mut TypeLowerContext ctx, list<ast.GenericArg> args) → TypeId {
+    mut list<table.RecordFieldKey> fields ← []
+
+    for from args let arg {
+        match arg {
+            case ArgType let ty_id {
+                let ast.TypeSyntaxNode ∪ none node ← fetch_type_syntax_node(ctx.ast_store, ty_id)
+
+                if node ⊨ none {
+                    push_err(mut ctx, "E0762")
+                    return intern_error_ty(mut ctx)
+                }
+
+                let TypeId lowered ← lower_nested_type(mut ctx, ty_id)
+                let u32 sym_raw ← when node.label ⊭ none then (node.label.name.index ↦ u32 ⊥ 0) else 0
+                fields.append(table.RecordFieldKey { symbol_raw ← sym_raw, type_index ← lowered.index })
+            }
+            default {
+                push_err(mut ctx, "E0708")
+                return intern_error_ty(mut ctx)
+            }
+        }
+    }
+
+    return table.table_intern(mut ctx.types, variant Record { fields ← fields })
+}
+
+fn lower_bounded_prim_type(mut TypeLowerContext ctx, table.Primitive prim, list<ast.GenericArg> args) → TypeId {
+    if args.length() ≡ 0 then return intern_prim(ctx, prim)
+
+    if args.length() ≻ 1 {
+        push_err(mut ctx, "E0708")
+        return intern_error_ty(mut ctx)
+    }
+
+    let IndexId ∪ none cap ← lower_capacity_arg(mut ctx, args[0])
+
+    if cap ⊨ none then return intern_error_ty(mut ctx)
+
+    let TypeId base ← intern_prim(ctx, prim)
+    return table.table_intern(mut ctx.types, variant BoundedArray { elem ← base.index, cap_idx ← cap.index })
+}
+
+fn check_tensor_element(mut TypeLowerContext ctx, TypeId elem) → bool {
+    if is_prim_tag(ctx.types, elem, table.Never) {
+        push_err(mut ctx, "E1854")
+        return false
+    }
+
+    if type_is_rational(ctx.types, elem) {
+        push_err(mut ctx, "E1923")
+        return false
+    }
+
+    if type_is_unbounded_int(ctx.types, elem) {
+        push_err(mut ctx, "E0759")
+        return false
+    }
+
+    return true
+}
+
+fn lower_tensor_type(mut TypeLowerContext ctx, TypeSyntaxId elem_id, ast.ShapeExpr shape) → TypeId {
+    let TypeId elem ← lower_nested_type(mut ctx, elem_id)
+    let IndexId shape_idx ← lower_shape_expr(mut ctx, shape) ⁇ table.table_intern_index(mut ctx.types, variant Unspecified)
+
+    if ¬ check_tensor_element(mut ctx, elem) then return intern_error_ty(mut ctx)
+
+    return table.table_intern(mut ctx.types, variant Tensor { elem ← elem.index, shape_idx ← shape_idx.index })
+}
+
+fn lower_vector_type(mut TypeLowerContext ctx, TypeSyntaxId elem_id, ast.ShapeExpr shape) → TypeId {
+    let TypeId elem ← lower_nested_type(mut ctx, elem_id)
+    let IndexId shape_idx ← lower_shape_expr(mut ctx, shape) ⁇ table.table_intern_index(mut ctx.types, variant Unspecified)
+
+    if ¬ check_tensor_element(mut ctx, elem) then return intern_error_ty(mut ctx)
+
+    return table.table_intern(mut ctx.types, variant Vector { elem ← elem.index, shape_idx ← shape_idx.index })
+}
+
+fn lower_matrix_type(mut TypeLowerContext ctx, TypeSyntaxId elem_id, ast.ShapeExpr shape) → TypeId {
+    let TypeId elem ← lower_nested_type(mut ctx, elem_id)
+    let IndexId shape_idx ← lower_shape_expr(mut ctx, shape) ⁇ table.table_intern_index(mut ctx.types, variant Unspecified)
+
+    if ¬ check_tensor_element(mut ctx, elem) then return intern_error_ty(mut ctx)
+
+    return table.table_intern(mut ctx.types, variant Matrix { elem ← elem.index, shape_idx ← shape_idx.index })
+}
+
+fn lower_sparse_type(mut TypeLowerContext ctx, TypeSyntaxId elem_id, ast.ShapeExpr shape) → TypeId {
+    let TypeId elem ← lower_nested_type(mut ctx, elem_id)
+    let IndexId shape_idx ← lower_shape_expr(mut ctx, shape) ⁇ table.table_intern_index(mut ctx.types, variant Unspecified)
+
+    if ¬ type_is_numeric_for_sparse(ctx.types, elem) {
+        push_err(mut ctx, "E0749")
+        return intern_error_ty(mut ctx)
+    }
+
+    return table.table_intern(mut ctx.types, variant Tensor { elem ← elem.index, shape_idx ← shape_idx.index })
+}
+
+fn lower_atomic_type(mut TypeLowerContext ctx, TypeSyntaxId elem_id) → TypeId {
+    let TypeId elem ← lower_nested_type(mut ctx, elem_id)
+
+    if ¬ type_is_field_element(ctx.types, elem) {
+        push_err(mut ctx, "E0589")
+        return intern_error_ty(mut ctx)
+    }
+
+    return table.table_intern(mut ctx.types, variant Atomic { inner ← elem.index })
+}
+
+fn lower_field_type(mut TypeLowerContext ctx, ast.Ident domain_head, TypeSyntaxId elem_id) → TypeId {
+    let scope.DeclBinding ∪ none dom ← scope.scope_table_lookup_type(ctx.resolved.scopes, domain_head.name)
+
+    if dom ⊨ none {
+        let string name_str ← sym_text(ctx, domain_head.name)
+        push_diag(mut ctx, "E2049", domain_head.span, "name", name_str)
+        return intern_error_ty(mut ctx)
+    }
+
+    let TypeId elem ← lower_nested_type(mut ctx, elem_id)
+
+    if ¬ type_is_field_element(ctx.types, elem) {
+        push_err(mut ctx, "E2047")
+        return intern_error_ty(mut ctx)
+    }
+
+    return table.table_intern(mut ctx.types, variant Space { def_raw ← dom.def_id.raw })
+}
+
+fn lower_point_type(mut TypeLowerContext ctx, ast.Ident domain_head) → TypeId {
+    let scope.DeclBinding ∪ none dom ← scope.scope_table_lookup_type(ctx.resolved.scopes, domain_head.name)
+
+    if dom ⊨ none {
+        let string name_str ← sym_text(ctx, domain_head.name)
+        push_diag(mut ctx, "E2049", domain_head.span, "name", name_str)
+        return intern_error_ty(mut ctx)
+    }
+
+    return table.table_intern(mut ctx.types, variant Space { def_raw ← dom.def_id.raw })
+}
+
+fn lower_func_type(mut TypeLowerContext ctx, list<TypeSyntaxId> params, bool is_capturing, bool is_pure, bool is_readonly, bool is_static, TypeSyntaxId ret_id, TypeSyntaxId ∪ none err_id) → TypeId {
+    mut list<u32> param_tys ← []
+
+    for from params let pid {
+        ctx.signature_type_nesting ↑
+        let TypeId pty ← lower_parameter_type(mut ctx, pid)
+        ctx.signature_type_nesting ↓
+        param_tys.append(pty.index)
+    }
+
+    let TypeId ret ← lower_signature_type(mut ctx, ret_id)
+    mut TypeId ∪ none err_ty ← null
+
+    if err_id ⊭ none {
+        err_ty ← inhabited_error_channel(ctx.types, lower_signature_type(mut ctx, err_id))
+    }
+
+    let bool has_err ← err_ty ⊭ none
+    let u32 err_idx ← when err_ty ⊭ none then err_ty.index else 0
+    return table.table_intern(mut ctx.types, variant Func { params ← param_tys, ret ← ret.index, has_err ← has_err, err ← err_idx, is_async ← false, is_generator ← false, is_pure ← is_pure, is_readonly ← is_readonly, is_static ← is_static, is_capturing ← is_capturing })
+}
+
+# =========================================================================
+# Unions and intersections
+# =========================================================================
+fn union_has_type(table.TypeTable types, list<u32> members, TypeId target) → bool {
+    let table.TypeForm ∪ none tf ← get_type_form(types, target)
+
+    if tf ⊨ none then return false
+
+    let string tkey ← table.structural_key(tf)
+
+    for from members let mid {
+        let table.TypeForm ∪ none mf ← get_type_form(types, TypeId { unit ← target.unit, index ← mid })
+
+        if mf ⊭ none and table.structural_key(mf) ≡ tkey then return true
+    }
+
+    return false
+}
+
+fn check_union_policy_collisions(mut TypeLowerContext ctx, list<u32> raw_members) → list<u32> {
+    mut list<u32> kept ← []
+    mut list<string> seen_carriers ← []
+
+    for from raw_members let mid {
+        let string ∪ none ck ← int_carrier_key(ctx.types, TypeId { unit ← ctx.unit, index ← mid })
+
+        if ck ⊭ none and ck.length() ≻ 0 {
+            if ck ∈ seen_carriers {
+                push_err(mut ctx, "E1808")
+                continue
+            }
+
+            seen_carriers.append(ck)
+        }
+
+        kept.append(mid)
+    }
+
+    return kept
+}
+
+fn lower_union_type(mut TypeLowerContext ctx, list<TypeSyntaxId> members) → TypeId {
+    if members.length() ≡ 0 {
+        push_err(mut ctx, "E0620")
+        return intern_error_ty(mut ctx)
+    }
+
+    mut list<u32> non_none ← []
+    mut bool had_none ← false
+    mut bool has_non_never ← false
+
+    for from members let mid {
+        let TypeId lowered ← lower_nested_type(mut ctx, mid)
+
+        if is_prim_tag(ctx.types, lowered, table.None) {
+            had_none ← true
+            continue
+        }
+
+        if ¬ is_prim_tag(ctx.types, lowered, table.Never) {
+            has_non_never ← true
+        }
+
+        if ¬ union_has_type(ctx.types, non_none, lowered) {
+            non_none.append(lowered.index)
+        }
+    }
+
+    let list<u32> checked ← check_union_policy_collisions(mut ctx, non_none)
+    mut list<u32> cleaned ← []
+
+    for from checked let mid {
+        let TypeId cur ← TypeId { unit ← ctx.unit, index ← mid }
+
+        if has_non_never and is_prim_tag(ctx.types, cur, table.Never) then continue
+
+        cleaned.append(mid)
+    }
+
+    if cleaned.length() ≡ 0 {
+        push_err(mut ctx, "E0771")
+        return intern_error_ty(mut ctx)
+    }
+
+    let TypeId base ← when cleaned.length() ≡ 1 then TypeId { unit ← ctx.unit, index ← cleaned[0] } else table.table_intern(mut ctx.types, variant Union { members ← cleaned })
+
+    if had_none and is_prim_tag(ctx.types, base, table.Never) then return intern_prim(ctx, table.None)
+
+    if had_none then return table.table_intern(mut ctx.types, variant Option { inner ← base.index })
+
+    return base
+}
+
+fn lower_intersection_type(mut TypeLowerContext ctx, list<TypeSyntaxId> members) → TypeId {
+    if members.length() ≡ 0 {
+        push_err(mut ctx, "E0617")
+        return intern_error_ty(mut ctx)
+    }
+
+    mut list<u32> cleaned ← []
+
+    for from members let mid {
+        let TypeId lowered ← lower_nested_type(mut ctx, mid)
+        let table.TypeForm ∪ none form ← get_type_form(ctx.types, lowered)
+
+        if form ⊭ none {
+            match form {
+                case Prim let ? {
+                    push_err(mut ctx, "E0638")
+                    return intern_error_ty(mut ctx)
+                }
+                default {}
+            }
+        }
+
+        if ¬ union_has_type(ctx.types, cleaned, lowered) {
+            cleaned.append(lowered.index)
+        }
+    }
+
+    if cleaned.length() ≡ 1 then return TypeId { unit ← ctx.unit, index ← cleaned[0] }
+
+    return table.table_intern(mut ctx.types, variant Intersection { members ← cleaned })
+}
+
+# =========================================================================
+# Builtin head, named, and qualified type dispatch
+# =========================================================================
+fn prim_from_head_tag(string tag_name) → table.Primitive ∪ none {
+    switch tag_name {
+        case "ascii" then return table.Ascii
+        case "text" then return table.String
+        case "integer" then return table.Int
+        case "float" then return table.Float
+        case "boolean" then return table.Bool
+        case "null" then return table.None
+        case "void" then return table.Void
+        case "never" then return table.Never
+        case "unknown" then return table.Unknown
+        case "bytes" then return table.Bytes
+        case "regex" then return table.Regex
+        case "regex_match" then return table.Match
+        case "json" then return table.Json
+        case "dynamic_value" then return table.Value
+        case "instant" then return table.Instant
+        case "signed" then return table.Signed
+        case "unsigned" then return table.Unsigned
+        case "decimal" then return table.Decimal
+        default then return null
+    }
+}
+
+fn take_single_type_arg(mut TypeLowerContext ctx, list<ast.GenericArg> args) → TypeId {
+    if args.length() ≢ 1 then push_err(mut ctx, "E0708")
+
+    if args.length() ≽ 1 then return lower_generic_type_arg(mut ctx, args[0])
+
+    return intern_error_ty(mut ctx)
+}
+
+fn take_pair_second_arg(mut TypeLowerContext ctx, list<ast.GenericArg> args) → TypeId {
+    if args.length() ≽ 2 then return lower_generic_type_arg(mut ctx, args[1])
+
+    return intern_error_ty(mut ctx)
+}
+
+fn lower_unary_container(mut TypeLowerContext ctx, string tag_name, list<ast.GenericArg> args) → TypeId ∪ none {
+    if tag_name ∉ ["queue", "stack", "set", "complex", "promise", "stream"] then return null
+
+    let TypeId elem ← take_single_type_arg(mut ctx, args)
+
+    switch tag_name {
+        case "queue" then return table.table_intern(mut ctx.types, variant Queue { elem ← elem.index })
+        case "stack" then return table.table_intern(mut ctx.types, variant Stack { elem ← elem.index })
+        case "set" then return table.table_intern(mut ctx.types, variant Set { elem ← elem.index })
+        case "complex" then return table.table_intern(mut ctx.types, variant Complex { component ← elem.index })
+        case "promise" then return table.table_intern(mut ctx.types, variant Promise { inner ← elem.index })
+        default then return table.table_intern(mut ctx.types, variant Cursor { elem ← elem.index })
+    }
+}
+
+fn lower_pair_container(mut TypeLowerContext ctx, string tag_name, list<ast.GenericArg> args) → TypeId ∪ none {
+    if tag_name ∉ ["map", "ledger"] then return null
+
+    if args.length() ≢ 2 then push_err(mut ctx, "E0708")
+
+    let TypeId k ← when args.length() ≽ 1 then lower_generic_type_arg(mut ctx, args[0]) else intern_error_ty(mut ctx)
+    let TypeId v ← take_pair_second_arg(mut ctx, args)
+
+    if tag_name ≡ "map" then return table.table_intern(mut ctx.types, variant Map { key ← k.index, val ← v.index })
+
+    return table.table_intern(mut ctx.types, variant Ledger { key ← k.index, val ← v.index })
+}
+
+fn lower_builtin_container_head(mut TypeLowerContext ctx, string tag_name, list<ast.GenericArg> args) → TypeId ∪ none {
+    if tag_name ≡ "list" then return lower_list_type(mut ctx, args)
+
+    if tag_name ≡ "heap" then return lower_heap_type(mut ctx, args)
+
+    if tag_name ≡ "tuple" then return lower_tuple_type(mut ctx, args)
+
+    if tag_name ≡ "record" then return lower_record_type(mut ctx, args)
+
+    let TypeId ∪ none pair ← lower_pair_container(mut ctx, tag_name, args)
+
+    if pair ⊭ none then return pair
+
+    return lower_unary_container(mut ctx, tag_name, args)
+}
+
+fn lower_builtin_head(mut TypeLowerContext ctx, string name_text, list<ast.GenericArg> args) → TypeId ∪ none {
+    let TypeId ∪ none sugar ← lower_sugar_prefix_type(mut ctx, name_text, args)
+
+    if sugar ⊭ none then return sugar
+
+    let TypeId ∪ none width_ty ← lower_standalone_width_marker(mut ctx, name_text, args)
+
+    if width_ty ⊭ none then return width_ty
+
+    let _ head ← builtin_type_head_from_name(name_text)
+
+    if head ⊨ none then return null
+
+    let string tag_name ← builtin_type_head_tag(head)
+
+    if tag_name ≡ "rational" {
+        if args.length() ≻ 0 {
+            push_err(mut ctx, "E0708")
+            return intern_error_ty(mut ctx)
+        }
+
+        return table.table_intern(mut ctx.types, variant Rational)
+    }
+
+    if tag_name ≡ "bits" {
+        push_err(mut ctx, "E1799")
+        return intern_error_ty(mut ctx)
+    }
+
+    if tag_name ≡ "series" {
+        if args.length() ≻ 0 {
+            push_err(mut ctx, "E0708")
+            return intern_error_ty(mut ctx)
+        }
+
+        let TypeId k ← intern_prim(ctx, table.String)
+        let TypeId v ← intern_prim(ctx, table.Value)
+        return table.table_intern(mut ctx.types, variant Map { key ← k.index, val ← v.index })
+    }
+
+    if tag_name ∈ ["trapping", "wrapping", "saturating"] then return lower_policy_wrapper_type(mut ctx, tag_name, args)
+
+    let TypeId ∪ none container ← lower_builtin_container_head(mut ctx, tag_name, args)
+
+    if container ⊭ none then return container
+
+    let table.Primitive ∪ none prim ← prim_from_head_tag(tag_name)
+
+    if prim ⊭ none then return lower_bounded_prim_type(mut ctx, prim, args)
+
+    return null
+}
+
+fn lower_nominal_def_type(mut TypeLowerContext ctx, DefId def_id) → TypeId {
+    let scope.DeclBinding ∪ none binding ← scope.scope_table_get_binding(ctx.resolved.scopes, def_id)
+
+    if binding ⊨ none then return intern_error_ty(mut ctx)
+
+    match binding.kind {
+        case SymStruct then return table.table_intern(mut ctx.types, variant Struct { def_raw ← def_id.raw })
+        case SymEnum then return table.table_intern(mut ctx.types, variant Enum { def_raw ← def_id.raw })
+        case SymInterface then return table.table_intern(mut ctx.types, variant Interface { def_raw ← def_id.raw })
+        case SymSpace then return intern_error_ty(mut ctx)
+        case SymTypeParam then return table.table_intern(mut ctx.types, variant Param { symbol_raw ← binding.name.index ↦ u32 ⊥ 0 })
+        case SymTypeAlias {
+            if binding.ty ⊭ none {
+                return table.table_intern(mut ctx.types, variant Alias { def_raw ← def_id.raw, target ← binding.ty.index })
+            }
+
+            let TypeId err ← intern_error_ty(mut ctx)
+            return table.table_intern(mut ctx.types, variant Alias { def_raw ← def_id.raw, target ← err.index })
+        }
+        default {
+            push_err(mut ctx, "E0517")
+            return intern_error_ty(mut ctx)
+        }
+    }
+}
+
+fn lower_named_type(mut TypeLowerContext ctx, signed node_raw, ast.Ident name, list<ast.GenericArg> args) → TypeId {
+    let unsigned name_unit ← name.name.unit
+    let unsigned name_idx ← name.name.index
+    let unsigned sp_start ← name.span.start
+    let unsigned sp_end ← name.span.end
+    set_cur_span(mut ctx, sp_start, sp_end)
+    let symbol.SymbolId name_sym ← symbol.SymbolId { unit ← name_unit, index ← name_idx }
+
+    if is_lexical_type_param(ctx, name_sym) {
+        return table.table_intern(mut ctx.types, variant Param { symbol_raw ← name_idx ↦ u32 ⊥ 0 })
+    }
+
+    let string name_text ← sym_text(ctx, name_sym)
+    let bool has_user ← has_user_type_binding(ctx, name_sym)
+
+    if ¬ has_user {
+        let TypeId ∪ none builtin ← lower_builtin_head(mut ctx, name_text, args)
+
+        if builtin ⊭ none then return builtin
+    }
+
+    let DefId ∪ none site_def ← ctx.resolved.def_by_node.get(node_raw)
+    mut DefId ∪ none def_id ← null
+
+    if site_def ⊭ none {
+        def_id ← copy site_def
+    }
+
+    if def_id ⊨ none {
+        let scope.DeclBinding ∪ none tb ← scope.scope_table_lookup_type(ctx.resolved.scopes, name_sym)
+
+        if tb ⊭ none {
+            def_id ← copy tb.def_id
+        }
+    }
+
+    if def_id ⊨ none {
+        let scope.ImportedBinding ∪ none imp ← scope.scope_table_lookup_imported_by_local(ctx.resolved.scopes, name_sym)
+
+        if imp ⊭ none {
+            let symbol.SymbolId imp_sym ← symbol.SymbolId { unit ← name_unit, index ← name_idx }
+            record_imported_alias_head(mut ctx, [imp_sym])
+            def_id ← copy imp.def_id
+        }
+    }
+
+    if def_id ⊨ none {
+        let span_mod.Span fail_sp ← span_mod.span_new(sp_start, sp_end)
+        push_diag(mut ctx, "E0528", fail_sp, "name", name_text)
+        return intern_error_ty(mut ctx)
+    }
+
+    let DefId resolved_def ← copy def_id
+    let symbol.SymbolId head_sym ← symbol.SymbolId { unit ← name_unit, index ← name_idx }
+    record_named_form_head(mut ctx, resolved_def, [head_sym])
+    lower_and_store_applied_args(mut ctx, node_raw, args)
+    return lower_nominal_def_type(mut ctx, resolved_def)
+}
+
+fn lower_qualified_type(mut TypeLowerContext ctx, signed node_raw, list<ast.Ident> segments, list<ast.GenericArg> args) → TypeId {
+    if segments.length() ≡ 0 {
+        push_err(mut ctx, "E0619")
+        return intern_error_ty(mut ctx)
+    }
+
+    mut list<symbol.SymbolId> path_syms ← []
+
+    for from segments let seg {
+        path_syms.append(seg.name)
+    }
+
+    let DefId ∪ none site_def ← ctx.resolved.def_by_node.get(node_raw)
+
+    if site_def ⊭ none {
+        let DefId resolved_def ← copy site_def
+        record_named_form_head(mut ctx, resolved_def, path_syms)
+        lower_and_store_applied_args(mut ctx, node_raw, args)
+        return lower_nominal_def_type(mut ctx, resolved_def)
+    }
+
+    let bool is_imp ← ctx.resolved.imported_by_node.get(node_raw) ⁇ false
+
+    if is_imp {
+        record_imported_alias_head(mut ctx, path_syms)
+        lower_and_store_applied_args(mut ctx, node_raw, args)
+        return intern_error_ty(mut ctx)
+    }
+
+    let signed seg_len ← segments.length()
+    let signed last_idx ← seg_len - 1
+    let ast.Ident last ← segments[last_idx]
+    let string last_text ← sym_text(ctx, last.name)
+    push_diag(mut ctx, "E0526", last.span, "name", last_text)
+    return intern_error_ty(mut ctx)
+}
+
+fn lower_and_store_applied_args(mut TypeLowerContext ctx, signed node_raw, list<ast.GenericArg> args) → void {
+    mut list<LoweredAppliedArg> lowered ← []
+
+    for from args let arg {
+        lowered.append(lower_generic_arg(mut ctx, arg))
+    }
+
+    ctx.pending_applied_args ← lowered
+
+    if node_raw ≽ 0 {
+        ctx.applied_args_by_node[node_raw] ← lowered
+    }
+}
+
+# =========================================================================
+# Generic argument helpers
+# =========================================================================
+fn lower_generic_type_arg(mut TypeLowerContext ctx, ast.GenericArg arg) → TypeId {
+    match arg {
+        case ArgType let ty_id then return lower_nested_type(mut ctx, ty_id)
+        case ArgName let name then return lower_named_type(mut ctx, -1, name, [])
+        case ArgSize let ? {
+            push_err(mut ctx, "E1693")
+            return intern_error_ty(mut ctx)
+        }
+        case ArgPolicy let ?, ? {
+            push_err(mut ctx, "E0635")
+            return intern_error_ty(mut ctx)
+        }
+        case ArgPolicyInfer let ? {
+            push_err(mut ctx, "E0635")
+            return intern_error_ty(mut ctx)
+        }
+        case ArgRange let ? {
+            push_err(mut ctx, "E0722")
+            return intern_error_ty(mut ctx)
+        }
+    }
+}
+
+@ public
+fn lower_generic_arg(mut TypeLowerContext ctx, ast.GenericArg arg) → LoweredAppliedArg {
+    match arg {
+        case ArgType let ty_id then return variant AppliedType { ty ← lower_nested_type(mut ctx, ty_id) }
+        case ArgSize let shape {
+            let IndexId idx ← lower_shape_expr(mut ctx, shape) ⁇ table.table_intern_index(mut ctx.types, variant Unspecified)
+            push_parent_form_arg(mut ctx, variant WaSize { index_id ← idx })
+            return variant AppliedSize { index_id ← idx }
+        }
+        case ArgPolicy let name, ? {
+            push_parent_form_arg(mut ctx, variant WaName { name ← name.name })
+            return variant AppliedPolicy { name ← name.name }
+        }
+        case ArgPolicyInfer let ? then return variant AppliedPolicyInfer
+        case ArgName let ident {
+            if is_policy_param_name(ctx, ident.name) {
+                push_parent_form_arg(mut ctx, variant WaName { name ← ident.name })
+                return variant AppliedPolicy { name ← ident.name }
+            }
+
+            if is_index_param_name(ctx, ident.name) {
+                let IndexId idx ← table.table_intern_index(mut ctx.types, variant IndexParam { symbol_raw ← ident.name.index ↦ u32 ⊥ 0 })
+                push_parent_form_arg(mut ctx, variant WaSize { index_id ← idx })
+                return variant AppliedSize { index_id ← idx }
+            }
+
+            return variant AppliedType { ty ← lower_named_type(mut ctx, -1, ident, []) }
+        }
+        case ArgRange let range {
+            let WitnessRangeArg witness ← lower_range_arg_witness(range)
+            push_parent_form_arg(mut ctx, variant WaRange { range ← witness })
+            return variant AppliedRange { range ← witness }
+        }
+    }
+}
+
+# =========================================================================
+# Core type-syntax lowering entry points
+# =========================================================================
+fn fetch_type_syntax_node(ast.AstStore store, TypeSyntaxId id) → ast.TypeSyntaxNode ∪ none {
+    do {
+        return store.type_syntax(id)
+    }
+    catch err {
+        return null
+    }
+}
+
+fn is_hole_kind(ast.TypeSyntaxKind kind) → bool {
+    match kind {
+        case InferType then return true
+        case UnionHoleType then return true
+        case FieldListHoleType then return true
+        default then return false
+    }
+}
+
+fn lower_type_kind_primary(mut TypeLowerContext ctx, signed node_raw, ast.TypeSyntaxKind kind) → TypeId ∪ none {
+    match kind {
+        case InferType {
+            let u32 var_id ← fresh_infer_var(mut ctx)
+            return table.table_intern(mut ctx.types, variant Infer { var_id ← var_id })
+        }
+        case FieldListHoleType {
+            let u32 var_id ← fresh_infer_var(mut ctx)
+            return table.table_intern(mut ctx.types, variant Infer { var_id ← var_id })
+        }
+        case UnionHoleType {
+            let u32 var_id ← fresh_infer_var(mut ctx)
+            return table.table_intern(mut ctx.types, variant InferUnion { var_id ← var_id })
+        }
+        case NamedType let name, args then return lower_named_type(mut ctx, node_raw, name, args)
+        case QualifiedType let segments, args then return lower_qualified_type(mut ctx, node_raw, segments, args)
+        case TensorType let elem, shape then return lower_tensor_type(mut ctx, elem, shape)
+        case SparseType let elem, shape then return lower_sparse_type(mut ctx, elem, shape)
+        case VectorType let elem, shape then return lower_vector_type(mut ctx, elem, shape)
+        case MatrixType let elem, shape then return lower_matrix_type(mut ctx, elem, shape)
+        case AtomicType let elem then return lower_atomic_type(mut ctx, elem)
+        default then return null
+    }
+}
+
+fn lower_type_kind_secondary(mut TypeLowerContext ctx, ast.TypeSyntaxKind kind) → TypeId {
+    match kind {
+        case PromiseFailableType let ok_id, err_id {
+            let TypeId ok ← lower_nested_type(mut ctx, ok_id)
+            let TypeId err ← lower_nested_type(mut ctx, err_id)
+
+            if inhabited_error_channel(ctx.types, err) ⊨ none then return table.table_intern(mut ctx.types, variant Promise { inner ← ok.index })
+
+            return table.table_intern(mut ctx.types, variant PromiseFailable { ok ← ok.index, err ← err.index })
+        }
+        case AsyncCursorType let item_id, err_id {
+            let TypeId item ← lower_nested_type(mut ctx, item_id)
+
+            if err_id ⊭ none {
+                let TypeId err ← lower_nested_type(mut ctx, err_id)
+                return table.table_intern(mut ctx.types, variant AsyncCursor { elem ← item.index, err ← err.index })
+            }
+
+            let TypeId never_ty ← intern_prim(ctx, table.Never)
+
+            if ctx.form_frames.length() ≻ 0 {
+                let u32 never_idx ← append_witness_form(mut ctx, WitnessTypeForm { ty ← never_ty, head ← variant WhSemantic { level ← WfCanonical }, args ← [], label ← null })
+                push_parent_form_arg(mut ctx, variant WaType { form_index ← never_idx })
+            }
+
+            return table.table_intern(mut ctx.types, variant AsyncCursor { elem ← item.index, err ← never_ty.index })
+        }
+        case FuncType let params, is_capturing, is_pure, is_readonly, is_static, ret_id, err_id then return lower_func_type(mut ctx, params, is_capturing, is_pure, is_readonly, is_static, ret_id, err_id)
+        case UnionType let members then return lower_union_type(mut ctx, members)
+        case IntersectionType let members then return lower_intersection_type(mut ctx, members)
+        case ParamIntType let is_signed, width then return lower_param_int_type(mut ctx, is_signed, width)
+        case ParamFloatType let sign, exp, mant then return lower_param_float_type(mut ctx, sign, exp, mant)
+        case ParamBitsType let width then return lower_param_bits_type(mut ctx, width)
+        case ParamDecimalType let width, scale then return lower_param_decimal_type(mut ctx, width, scale)
+        case ParamWordsType let count then return lower_param_words_type(mut ctx, count)
+        case ParamPagesType let count then return lower_param_pages_type(mut ctx, count)
+        case PointType let domain_head then return lower_point_type(mut ctx, domain_head)
+        case FieldType let domain_head, element, ?, ? then return lower_field_type(mut ctx, domain_head, element)
+        default then return intern_error_ty(mut ctx)
+    }
+}
+
+fn apply_access_marker(mut TypeLowerContext ctx, TypeId ty_id, ast.TypeMode mode, bool allow_scalar_ref_mut) → TypeId {
+    let table.SemanticMutability m ← type_lower_type_mode_to_mutability(mode)
+    mut bool is_mut_mode ← false
+
+    match mode {
+        case ModeMut {
+            is_mut_mode ← true
+        }
+        default {}
+    }
+
+    if is_scalar_for_access_marker(ctx.types, ty_id) and ¬ (allow_scalar_ref_mut and is_mut_mode) {
+        push_err(mut ctx, "E0739")
+        return intern_error_ty(mut ctx)
+    }
+
+    return table.table_intern(mut ctx.types, variant Ref { mutability ← m, inner ← ty_id.index })
+}
+
+fn lower_type_with_context(mut TypeLowerContext ctx, TypeSyntaxId id, bool allow_scalar_ref_mut, bool signature_position) → TypeId {
+    let ast.TypeSyntaxNode ∪ none node ← fetch_type_syntax_node(ctx.ast_store, id)
+
+    if node ⊨ none {
+        push_err(mut ctx, "E0762")
+        return intern_error_ty(mut ctx)
+    }
+
+    set_cur_span(mut ctx, node.span.start, node.span.end)
+
+    if signature_position and is_hole_kind(node.kind) {
+        push_err(mut ctx, "E1698")
+        return intern_error_ty(mut ctx)
+    }
+
+    let bool capturing ← ctx.form_frames.length() ≻ 0
+
+    if capturing {
+        push_form_frame(mut ctx)
+    }
+
+    let TypeId ∪ none primary ← lower_type_kind_primary(mut ctx, id.node.raw, node.kind)
+    let TypeId base_ty ← when primary ⊭ none then primary else lower_type_kind_secondary(mut ctx, node.kind)
+    mut TypeId marked_ty ← copy base_ty
+
+    if node.mode ⊭ none {
+        marked_ty ← apply_access_marker(mut ctx, base_ty, node.mode, allow_scalar_ref_mut)
+    }
+
+    mut TypeId final_ty ← copy marked_ty
+
+    if node.nullable {
+        final_ty ← table.table_intern(mut ctx.types, variant Option { inner ← marked_ty.index })
+    }
+
+    if capturing {
+        capture_node_form(mut ctx, node, base_ty, marked_ty, final_ty)
+    }
+
+    return final_ty
+}
+
+@ public
+fn lower_type(mut TypeLowerContext ctx, TypeSyntaxId id) → TypeId {
+    return lower_type_with_context(mut ctx, id, false, false)
+}
+
+@ public
+fn lower_parameter_type(mut TypeLowerContext ctx, TypeSyntaxId id) → TypeId {
+    return lower_type_with_context(mut ctx, id, true, false)
+}
+
+@ public
+fn lower_signature_type(mut TypeLowerContext ctx, TypeSyntaxId id) → TypeId {
+    ctx.signature_type_nesting ↑
+    let TypeId ty ← lower_type_with_context(mut ctx, id, false, true)
+    ctx.signature_type_nesting ↓
+    return ty
+}
+
+@ public
+fn lower_nested_type(mut TypeLowerContext ctx, TypeSyntaxId id) → TypeId {
+    let ast.TypeSyntaxNode ∪ none node ← fetch_type_syntax_node(ctx.ast_store, id)
+
+    if node ⊨ none {
+        push_err(mut ctx, "E0762")
+        return intern_error_ty(mut ctx)
+    }
+
+    if node.mode ⊭ none {
+        set_cur_span(mut ctx, node.span.start, node.span.end)
+        push_err(mut ctx, "E1697")
+        return intern_error_ty(mut ctx)
+    }
+
+    return lower_type(mut ctx, id)
+}
+
+@ public
+fn lower_authored_type(mut TypeLowerContext ctx, WitnessTypeSite site, TypeSyntaxId id, bool allow_scalar_ref_mut, bool signature_position) → TypeId {
+    assert ctx.form_frames.length() ≡ 0
+    ctx.pending_applied_args ← []
+    push_form_frame(mut ctx)
+    let TypeId ty_id ← lower_type_with_context(mut ctx, id, allow_scalar_ref_mut, signature_position)
+    let TypeFormFrame ∪ none marker ← pop_form_frame(mut ctx)
+    let ast.TypeSyntaxNode ∪ none node ← fetch_type_syntax_node(ctx.ast_store, id)
+    let span_mod.Span sp ← when node ⊭ none then node.span else cur_span(ctx)
+    let WitnessFormLevel lvl ← when node ⊭ none then type_lower_form_level(node.form) else WfCommon
+    mut u32 root_idx ← 0
+    mut bool has_root ← false
+
+    if marker ⊭ none and marker.args.length() ≻ 0 {
+        let WitnessFormArg first ← marker.args[0]
+
+        match first {
+            case WaType let form_index {
+                root_idx ← form_index
+                has_root ← true
+            }
+            default {}
+        }
+    }
+
+    if ¬ has_root {
+        let WitnessTypeForm fallback ← WitnessTypeForm { ty ← ty_id, head ← variant WhSemantic { level ← lvl }, args ← [], label ← null }
+        root_idx ← append_witness_form(mut ctx, fallback)
+    }
+
+    ctx.type_uses.append(LoweredTypeUse { unit_id ← ctx.unit_id, site ← site, syntax_id ← id, ty ← ty_id, root_form ← root_idx, applied_args ← ctx.pending_applied_args, span ← sp })
+    return ty_id
+}
+
+@ public
+fn lower_authored_error_type(mut TypeLowerContext ctx, DefId owner_def_id, TypeSyntaxId id) → TypeId ∪ none {
+    let signed uses_before ← ctx.type_uses.length()
+    let WitnessTypeSite site ← WitnessTypeSite { owner_def_id ← owner_def_id, slot ← variant WsErrorSlot }
+    let TypeId lowered ← lower_authored_type(mut ctx, site, id, false, true)
+    let TypeId ∪ none inhabited ← inhabited_error_channel(ctx.types, lowered)
+
+    if inhabited ⊨ none {
+        mut list<LoweredTypeUse> kept_uses ← []
+
+        for exclusive uses_before let i {
+            kept_uses.append(ctx.type_uses[i])
+        }
+
+        ctx.type_uses ← kept_uses
+    }
+
+    return inhabited
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { UnitId as SynUnitId, TypeSyntaxId, make_unit_id }
+import from "radix-syntax:storage"
+import from "radix-syntax:ast"
+import from "radix-types:ids" let { UnitId as TypeUnitId, TypeId, DefId, unit_id_new }
+import from "radix-types:table"
+import from "radix-semantic-core:scope"
+
+fn mk_type_node(ast.AstStore store, ast.TypeSyntaxKind kind, span_mod.Span sp, ast.TypeMode ∪ none mode, bool nullable, u8 form_tag, ast.Ident ∪ none label) → TypeSyntaxId ⇥ storage.StorageError {
+    return store.insert_type_syntax(ast.type_syntax_node_new(kind, sp, mode, nullable, ast.form_level(form_tag), label), null)
+}
+
+fn empty_ctx(unsigned unit_num) → TypeLowerContext {
+    let SynUnitId syn_u ← make_unit_id(unit_num ↦ signed ⊥ 1)
+    let TypeUnitId typ_u ← unit_id_new(unit_num)
+    let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+    let symbol.Interner interner ← symbol.interner_new(unit_num)
+    let table.TypeTable types ← table.table_new(typ_u)
+    let ResolvedTypeSites sites ← resolved_type_sites_empty(typ_u, scope.scope_table_new(typ_u))
+    return type_lower_context_new(ast_store, interner, sites, types, "types_test.fab")
+}
+
+describe "E6 lower/types" {
+    test "lowers primitives, width markers, parameterized numerics, and sugar prefixes" {
+        mut TypeLowerContext ctx ← empty_ctx(1)
+        let span_mod.Span sp ← span_mod.span_new(0, 4)
+
+        do {
+            let TypeSyntaxId s_signed ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("signed"), sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeSyntaxId s_u8 ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("u8"), sp), args ← [] }, sp, null, false, ast.FORM_SHORT, null)
+            let TypeSyntaxId s_tf32 ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("tf32"), sp), args ← [] }, sp, null, false, ast.FORM_SHORT, null)
+            let TypeSyntaxId s_i24 ← mk_type_node(ctx.ast_store, variant ParamIntType { is_signed ← true, width ← variant ShapeLiteral { value ← 24, span ← sp } }, sp, null, false, ast.FORM_PARAM_INT, null)
+            let TypeSyntaxId s_d32 ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("d32"), sp), args ← [] }, sp, null, false, ast.FORM_SHORT, null)
+
+            let TypeId t_signed ← lower_type(mut ctx, s_signed)
+            let TypeId t_u8 ← lower_type(mut ctx, s_u8)
+            let TypeId t_tf32 ← lower_type(mut ctx, s_tf32)
+            let TypeId t_i24 ← lower_type(mut ctx, s_i24)
+            assert is_integer_width_type(ctx.types, t_signed)
+            assert is_integer_width_type(ctx.types, t_u8)
+            assert is_integer_width_type(ctx.types, t_i24)
+            assert type_structural_key(ctx.types, t_tf32).starts_with("TE:")
+            assert type_lower_ok(ctx)
+
+            let TypeId ? ← lower_type(mut ctx, s_d32)
+            assert type_lower_has_errors(ctx)
+            assert type_lower_first_error_code(ctx) ≡ "E0523"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "rejects signature holes, nested access markers, and scalar access markers" {
+        mut TypeLowerContext ctx ← empty_ctx(2)
+        let span_mod.Span sp ← span_mod.span_new(0, 6)
+
+        do {
+            let TypeSyntaxId s_hole ← mk_type_node(ctx.ast_store, variant InferType, sp, null, false, ast.FORM_LONG, null)
+            let TypeId ? ← lower_signature_type(mut ctx, s_hole)
+            assert type_lower_first_error_code(ctx) ≡ "E1698"
+
+            mut TypeLowerContext ctx2 ← empty_ctx(3)
+            let TypeSyntaxId s_nested ← mk_type_node(ctx2.ast_store, variant NamedType { name ← ast.ident_new(ctx2.interner.intern("signed"), sp), args ← [] }, sp, ast.ModeRef, false, ast.FORM_LONG, null)
+            let TypeId ? ← lower_nested_type(mut ctx2, s_nested)
+            assert type_lower_first_error_code(ctx2) ≡ "E1697"
+
+            mut TypeLowerContext ctx3 ← empty_ctx(4)
+            let TypeSyntaxId s_scalar_ref ← mk_type_node(ctx3.ast_store, variant NamedType { name ← ast.ident_new(ctx3.interner.intern("signed"), sp), args ← [] }, sp, ast.ModeRef, false, ast.FORM_LONG, null)
+            let TypeId ? ← lower_type(mut ctx3, s_scalar_ref)
+            assert type_lower_first_error_code(ctx3) ≡ "E0739"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "normalizes unions, rejects policy-only int collisions, and prunes never error witness" {
+        mut TypeLowerContext ctx ← empty_ctx(5)
+        let span_mod.Span sp ← span_mod.span_new(0, 10)
+
+        do {
+            let TypeSyntaxId t_str ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("string"), sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_none ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("none"), sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_opt ← mk_type_node(ctx.ast_store, variant UnionType { members ← [t_str, t_none] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeId lowered_opt ← lower_type(mut ctx, t_opt)
+            assert is_option_type(ctx.types, lowered_opt)
+            assert type_lower_ok(ctx)
+
+            let TypeSyntaxId t_never ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("never"), sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeUnitId u5 ← unit_id_new(5)
+            let TypeId ∪ none err_ch ← lower_authored_error_type(mut ctx, DefId { unit ← u5, raw ← 4096 }, t_never)
+            assert err_ch ⊨ none
+            assert ctx.type_uses.length() ≡ 0
+
+            let TypeSyntaxId t_u8 ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("u8"), sp), args ← [] }, sp, null, false, ast.FORM_SHORT, null)
+            let TypeSyntaxId t_wrap_u8 ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("wrapping"), sp), args ← [variant ArgType { ty ← t_u8 }] }, sp, null, false, ast.FORM_POLICY, null)
+            let TypeSyntaxId t_bad_union ← mk_type_node(ctx.ast_store, variant UnionType { members ← [t_u8, t_wrap_u8] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeId ? ← lower_type(mut ctx, t_bad_union)
+            assert type_lower_first_error_code(ctx) ≡ "E1808"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "preserves authored witnesses and wrappers for named generic types" {
+        mut TypeLowerContext ctx ← empty_ctx(6)
+        let span_mod.Span sp ← span_mod.span_new(0, 12)
+
+        do {
+            let symbol.SymbolId t_sym ← ctx.interner.intern("T")
+            let TypeUnitId u6 ← unit_id_new(6)
+            let DefId t_def ← DefId { unit ← u6, raw ← 4096 }
+            type_lower_push_type_params(mut ctx, [TypeParamBinding { def_id ← t_def, name ← t_sym, kind ← ast.GenericType, space_kind ← null }])
+
+            let TypeSyntaxId s_t ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(t_sym, sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeSyntaxId s_list ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("list"), sp), args ← [variant ArgType { ty ← s_t }] }, sp, null, true, ast.FORM_LONG, null)
+            let WitnessTypeSite site ← WitnessTypeSite { owner_def_id ← DefId { unit ← u6, raw ← 4097 }, slot ← variant WsReturn }
+            let TypeId lowered ← lower_authored_type(mut ctx, site, s_list, false, true)
+
+            assert is_option_type(ctx.types, lowered)
+            assert ctx.type_uses.length() ≡ 1
+            assert ctx.witness_forms.length() ≽ 3
+            assert type_lower_ok(ctx)
+
+            let WitnessTypeForm ∪ none found ← witness_form_at(ctx, ctx.type_uses[0].root_form)
+            assert found ⊭ none
+            assert found.ty.index ≡ lowered.index
+            assert found.args.length() ≡ 1
+
+            type_lower_pop_type_params(mut ctx)
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "validates tensor elements, sparse elements, and policy float rejection" {
+        mut TypeLowerContext ctx ← empty_ctx(7)
+        let span_mod.Span sp ← span_mod.span_new(0, 8)
+
+        do {
+            let TypeSyntaxId t_never ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("never"), sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_bad_tensor ← mk_type_node(ctx.ast_store, variant TensorType { elem ← t_never, shape ← variant ShapeLiteral { value ← 4, span ← sp } }, sp, null, false, ast.FORM_LONG, null)
+            let TypeId ? ← lower_type(mut ctx, t_bad_tensor)
+            assert type_lower_first_error_code(ctx) ≡ "E1854"
+
+            mut TypeLowerContext ctx2 ← empty_ctx(8)
+            let TypeSyntaxId t_str ← mk_type_node(ctx2.ast_store, variant NamedType { name ← ast.ident_new(ctx2.interner.intern("string"), sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_bad_sparse ← mk_type_node(ctx2.ast_store, variant SparseType { elem ← t_str, shape ← variant ShapeLiteral { value ← 4, span ← sp } }, sp, null, false, ast.FORM_LONG, null)
+            let TypeId ? ← lower_type(mut ctx2, t_bad_sparse)
+            assert type_lower_first_error_code(ctx2) ≡ "E0749"
+
+            mut TypeLowerContext ctx3 ← empty_ctx(9)
+            let TypeSyntaxId t_f32 ← mk_type_node(ctx3.ast_store, variant NamedType { name ← ast.ident_new(ctx3.interner.intern("f32"), sp), args ← [] }, sp, null, false, ast.FORM_SHORT, null)
+            let TypeSyntaxId t_bad_wrap ← mk_type_node(ctx3.ast_store, variant NamedType { name ← ast.ident_new(ctx3.interner.intern("wrapping"), sp), args ← [variant ArgType { ty ← t_f32 }] }, sp, null, false, ast.FORM_POLICY, null)
+            let TypeId ? ← lower_type(mut ctx3, t_bad_wrap)
+            assert type_lower_first_error_code(ctx3) ≡ "E0666"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+}
