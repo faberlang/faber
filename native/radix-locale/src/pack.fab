@@ -860,9 +860,9 @@ fn merge_library_members(LocalePack pack, LibraryMemberPack fragment) → Locale
     return LocalePack { id ← pack.id, schema_version ← pack.schema_version, inherits ← pack.inherits, fallback ← fallback_copy, keywords_by_id ← kw_by_id, keywords_by_spelling ← kw_by_spelling, keyword_aliases_by_id ← kw_aliases, annotations_by_id ← ann_by_id, annotations_by_spelling ← ann_by_spelling, annotation_aliases_by_id ← ann_aliases, types_by_id ← ty_by_id, types_by_spelling ← ty_by_spelling, type_aliases_by_id ← ty_aliases, member_entries ← members.entries, members_by_canonical ← members.by_canonical, members_by_surface ← members.by_surface, member_surfaces_by_canonical ← members.surfaces_by_canonical, defined_identities ← members.defined_identities }
 }
 
-fn check_namespace_keys(string namespace, string expected_pack_id, map<string, string> expected, map<string, string> actual) → void ⇥ LocaleError {
+fn check_namespace_keys(string namespace, string expected_pack_id, string declared_pack_id, map<string, string> expected, map<string, string> actual) → void ⇥ LocaleError {
     for ref expected let key {
-        if ¬ actual.has(key) then throw variant PackPairMismatch { message ← "pack '§' is missing § key '§' declared by '§'"(expected_pack_id, namespace, key, expected_pack_id), namespace ← namespace, missing_key ← key, pack_id ← expected_pack_id }
+        if ¬ actual.has(key) then throw variant PackPairMismatch { message ← "pack '§' is missing § key '§' declared by '§'"(expected_pack_id, namespace, key, declared_pack_id), namespace ← namespace, missing_key ← key, pack_id ← expected_pack_id }
     }
 }
 
@@ -870,12 +870,12 @@ fn check_namespace_keys(string namespace, string expected_pack_id, map<string, s
 fn verify_pack_pair(LocalePack first, LocalePack second) → void ⇥ LocaleError {
     if first.id ≡ second.id then throw malformed("paired locale packs must have distinct ids (both are '§')"(first.id))
 
-    check_namespace_keys("keyword", second.id, first.keywords_by_id, second.keywords_by_id)
-    check_namespace_keys("keyword", first.id, second.keywords_by_id, first.keywords_by_id)
-    check_namespace_keys("annotation", second.id, first.annotations_by_id, second.annotations_by_id)
-    check_namespace_keys("annotation", first.id, second.annotations_by_id, first.annotations_by_id)
-    check_namespace_keys("type", second.id, first.types_by_id, second.types_by_id)
-    check_namespace_keys("type", first.id, second.types_by_id, first.types_by_id)
+    check_namespace_keys("keyword", second.id, first.id, first.keywords_by_id, second.keywords_by_id)
+    check_namespace_keys("keyword", first.id, second.id, second.keywords_by_id, first.keywords_by_id)
+    check_namespace_keys("annotation", second.id, first.id, first.annotations_by_id, second.annotations_by_id)
+    check_namespace_keys("annotation", first.id, second.id, second.annotations_by_id, first.annotations_by_id)
+    check_namespace_keys("type", second.id, first.id, first.types_by_id, second.types_by_id)
+    check_namespace_keys("type", first.id, second.id, second.types_by_id, first.types_by_id)
 }
 
 @ public
@@ -1119,8 +1119,8 @@ describe "pack loading and sealing" {
         }
         catch err {
             match err {
-                case PackPairMismatch let ?, namespace, missing_key, pack_id {
-                    saw_mismatch ← namespace ≡ "type" and missing_key ≡ "textus" and pack_id ≡ "en"
+                case PackPairMismatch let message, namespace, missing_key, pack_id {
+                    saw_mismatch ← namespace ≡ "type" and missing_key ≡ "textus" and pack_id ≡ "en" and message ≡ "pack 'en' is missing type key 'textus' declared by 'la'"
                 }
                 default then pass
             }
