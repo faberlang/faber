@@ -1,0 +1,219 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Retains line-leading \texttt{\#} comments and individual line-break tokens at
+syntax boundaries for the native Faber frontend (\texttt{radix\_syntax}),
+mirroring \texttt{crates/radix-syntax/src/trivia.rs} at freeze
+\texttt{d536b5214}.
+
+\subsection*{Ownership Contract}
+Leading trivia attaches forward to the following statement, declaration, or
+branch continuation (\texttt{elif}/\texttt{else}/\texttt{catch}). End trivia
+attaches backward to the closing boundary of a program, block, class, schema,
+enum, union, space, or test suite. Inline trailing comments attach only at
+verified complete statement or member boundaries. Empty trivia lists denote
+no retained tokens at that boundary, not absent AST nodes.
+
+\subsection*{Representation}
+Symbols require the originating \texttt{radix\_lexer::symbol::Interner};
+spans require its source buffer via \texttt{radix\_diagnostics::span::Span}.
+No symbol, span, or whitespace-indentation duplication is introduced here.
+
++++ faber
+# Retained line comments and explicit line breaks at syntax boundaries.
+# Mirrors `crates/radix-syntax/src/trivia.rs` (freeze `d536b5214`).
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+
+# A single `#` line comment with interned payload and source byte extent.
+@ public
+class CommentLine {
+    let symbol.SymbolId text
+    let span_mod.Span span
+}
+
+# One lexer line-break token (1 byte for LF/CR, 2 bytes for CRLF).
+@ public
+class Newline {
+    let span_mod.Span span
+}
+
+# One retained trivia token in source order at an attachment boundary.
+@ public
+union Trivia {
+    Comment {
+        CommentLine line
+    },
+    Break {
+        Newline line
+    }
+}
+
+# Construct a retained `#` comment payload referencing the lexer interner.
+@ public
+fn comment_line_new(symbol.SymbolId text, span_mod.Span comment_span) → CommentLine {
+    return CommentLine { text ← text, span ← comment_span }
+}
+
+# Construct a retained line-break token preserving its exact byte span_mod.
+@ public
+fn newline_new(span_mod.Span break_span) → Newline {
+    return Newline { span ← break_span }
+}
+
+# Wrap a comment payload as a `Trivia` entry.
+@ public
+fn trivia_comment(symbol.SymbolId text, span_mod.Span comment_span) → Trivia {
+    return variant Comment { line ← comment_line_new(text, comment_span) }
+}
+
+# Wrap a line-break token as a `Trivia` entry.
+@ public
+fn trivia_newline(span_mod.Span break_span) → Trivia {
+    return variant Break { line ← newline_new(break_span) }
+}
+
+# Return the source byte span of a trivia entry without modifying it.
+@ public
+fn trivia_span(Trivia item) → span_mod.Span {
+    match item {
+        case Comment let line then return line.span
+        case Break let line then return line.span
+    }
+}
+
+# Whether a trivia entry is a `#` line comment.
+@ public
+fn trivia_is_comment(Trivia item) → bool {
+    match item {
+        case Comment let ? then return true
+        case Break let ? then return false
+    }
+}
+
+# Whether a trivia entry is a line-break token.
+@ public
+fn trivia_is_newline(Trivia item) → bool {
+    match item {
+        case Comment let ? then return false
+        case Break let ? then return true
+    }
+}
+
+# Return the interned comment payload, or null for a line-break entry.
+@ public
+fn trivia_comment_text(Trivia item) → symbol.SymbolId ∪ none {
+    match item {
+        case Comment let line then return line.text
+        case Break let ? then return null
+    }
+}
+
+# Shallow-copy a trivia list in exact source order.
+@ public
+fn copy_trivia(list<Trivia> source) → list<Trivia> {
+    mut list<Trivia> out ← []
+
+    for from source let item {
+        out.append(item)
+    }
+
+    return out
+}
+
+# Extract spans of retained `#` comments in exact source order.
+@ public
+fn collect_comment_spans(list<Trivia> items) → list<span_mod.Span> {
+    mut list<span_mod.Span> out ← []
+
+    for from items let item {
+        match item {
+            case Comment let line then out.append(line.span)
+            case Break let ? {}
+        }
+    }
+
+    return out
+}
+
+# Count `#` comment entries in a trivia list.
+@ public
+fn count_comments(list<Trivia> items) → unsigned {
+    mut unsigned total ← 0
+
+    for from items let item {
+        if trivia_is_comment(item) {
+            total ↑
+        }
+    }
+
+    return total
+}
+
+# Count line-break entries in a trivia list (preserving blank-line runs).
+@ public
+fn count_newlines(list<Trivia> items) → unsigned {
+    mut unsigned total ← 0
+
+    for from items let item {
+        if trivia_is_newline(item) {
+            total ↑
+        }
+    }
+
+    return total
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+
+describe "syntax trivia" {
+    test "retains comments and distinct LF/CRLF/CR line breaks in order" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+        let symbol.SymbolId text_sym ← interner.intern(" heading")
+        let symbol.SymbolId empty_sym ← interner.intern("")
+
+        let list<Trivia> items ← [
+            trivia_comment(text_sym, span_mod.span_new(0, 9)),
+            trivia_newline(span_mod.span_new(9, 11)),
+            trivia_newline(span_mod.span_new(11, 12)),
+            trivia_comment(empty_sym, span_mod.span_new(12, 13)),
+            trivia_newline(span_mod.span_new(13, 14))
+        ]
+
+        assert count_comments(items) ≡ 2
+        assert count_newlines(items) ≡ 3
+        assert trivia_is_comment(items[0])
+        assert ¬ trivia_is_newline(items[0])
+        assert trivia_is_newline(items[1])
+        assert span_mod.span_len(trivia_span(items[1])) ≡ 2
+        assert span_mod.span_len(trivia_span(items[2])) ≡ 1
+        assert span_mod.span_len(trivia_span(items[4])) ≡ 1
+
+        let symbol.SymbolId ∪ none first_text ← trivia_comment_text(items[0])
+        assert first_text ⊭ none
+        assert (interner.resolve(first_text) ⁇ "") ≡ " heading"
+        assert trivia_comment_text(items[1]) ⊨ none
+
+        let symbol.SymbolId ∪ none empty_text ← trivia_comment_text(items[3])
+        assert empty_text ⊭ none
+        assert (interner.resolve(empty_text) ⁇ "missing") ≡ ""
+
+        let list<span_mod.Span> comment_spans ← collect_comment_spans(items)
+        assert comment_spans.length() ≡ 2
+        assert span_mod.span_eq(comment_spans[0], span_mod.span_new(0, 9))
+        assert span_mod.span_eq(comment_spans[1], span_mod.span_new(12, 13))
+    }
+
+    test "handles empty trivia boundaries and independent copies" {
+        let list<Trivia> empty_list ← []
+        let list<Trivia> copied ← copy_trivia(empty_list)
+        assert copied.length() ≡ 0
+        assert count_comments(copied) ≡ 0
+        assert count_newlines(copied) ≡ 0
+        assert collect_comment_spans(copied).length() ≡ 0
+    }
+}
