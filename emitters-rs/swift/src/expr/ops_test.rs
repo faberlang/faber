@@ -222,3 +222,212 @@ fn widened_signed_256_nested_exact_arithmetic_lowers_through_int128() {
         "expected Int128 exact arithmetic lowering, got: {emitted}"
     );
 }
+
+#[test]
+fn reverse_membership_aliased_compound_place_refuses_explicitly() {
+    use radix_hir::{HirArgMarker, HirCallArg};
+
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let list_int = types.array(int_ty);
+    let nested_list = types.array(list_int);
+    let mut interner = Interner::new();
+    let xss_sym = interner.intern("xss");
+    let bump_sym = interner.intern("bump");
+    let hir = HirModule {
+        items: vec![],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let mut codegen = SwiftCodegen::new(&hir, &types, &interner);
+    codegen.names.register_def(DefId(1), xss_sym);
+    codegen.names.register_def(DefId(2), bump_sym);
+
+    let place_lhs = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Index(
+            Box::new(HirExpression {
+                id: HirId(1),
+                kind: HirExpressionKind::Path(DefId(1)),
+                ty: Some(nested_list),
+                span: Span::new(0, 0),
+            }),
+            Box::new(HirExpression {
+                id: HirId(2),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                ty: Some(int_ty),
+                span: Span::new(0, 0),
+            }),
+        ),
+        ty: Some(list_int),
+        span: Span::new(0, 0),
+    };
+    let mut_rhs = HirExpression {
+        id: HirId(6),
+        kind: HirExpressionKind::Call(
+            Box::new(HirExpression {
+                id: HirId(4),
+                kind: HirExpressionKind::Path(DefId(2)),
+                ty: None,
+                span: Span::new(0, 0),
+            }),
+            vec![],
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: Some(HirArgMarker::Mut),
+                expr: HirExpression {
+                    id: HirId(5),
+                    kind: HirExpressionKind::Path(DefId(1)),
+                    ty: Some(nested_list),
+                    span: Span::new(0, 0),
+                },
+                span: Span::new(0, 0),
+            }],
+            None,
+        ),
+        ty: Some(int_ty),
+        span: Span::new(0, 0),
+    };
+    let contains = HirExpression {
+        id: HirId(7),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::Contains,
+            Box::new(place_lhs.clone()),
+            Box::new(mut_rhs.clone()),
+        ),
+        ty: Some(bool_ty),
+        span: Span::new(0, 0),
+    };
+    let mut writer = CodeWriter::new();
+    let error = generate_binary_expr(
+        &codegen,
+        &contains,
+        HirBinOp::Contains,
+        &place_lhs,
+        &mut_rhs,
+        &mut writer,
+    )
+    .expect_err("aliased compound place mutated on RHS must refuse explicitly");
+    assert!(error.args.iter().any(|arg| {
+        arg.name == "issue" && arg.value == "swift_reverse_membership_aliased_place_not_yet"
+    }));
+}
+
+#[test]
+fn reverse_membership_preserves_i64_literal_context_and_defers_plain_mut_path() {
+    use radix_hir::{HirArgMarker, HirCallArg};
+
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let i64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64));
+    let bool_ty = types.primitive(Primitive::Bool);
+    let list_i64 = types.array(i64_ty);
+    let mut interner = Interner::new();
+    let xs_sym = interner.intern("xs");
+    let bump_sym = interner.intern("bump");
+    let hir = HirModule {
+        items: vec![],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let mut codegen = SwiftCodegen::new(&hir, &types, &interner);
+    codegen.names.register_def(DefId(1), xs_sym);
+    codegen.names.register_def(DefId(2), bump_sym);
+
+    let lhs = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Path(DefId(1)),
+        ty: Some(list_i64),
+        span: Span::new(0, 0),
+    };
+    let lit_rhs = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
+        ty: Some(int_ty),
+        span: Span::new(0, 0),
+    };
+    let contains_lit = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::Contains,
+            Box::new(lhs.clone()),
+            Box::new(lit_rhs.clone()),
+        ),
+        ty: Some(bool_ty),
+        span: Span::new(0, 0),
+    };
+    let mut writer = CodeWriter::new();
+    generate_binary_expr(
+        &codegen,
+        &contains_lit,
+        HirBinOp::Contains,
+        &lhs,
+        &lit_rhs,
+        &mut writer,
+    )
+    .expect("typed literal probe emits");
+    let lit_swift = writer.finish();
+    assert_eq!(
+        lit_swift,
+        "{ let __rhs: Int64 = 2; return xs.contains(__rhs) }()"
+    );
+
+    let mut_rhs = HirExpression {
+        id: HirId(6),
+        kind: HirExpressionKind::Call(
+            Box::new(HirExpression {
+                id: HirId(4),
+                kind: HirExpressionKind::Path(DefId(2)),
+                ty: None,
+                span: Span::new(0, 0),
+            }),
+            vec![],
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: Some(HirArgMarker::Mut),
+                expr: HirExpression {
+                    id: HirId(5),
+                    kind: HirExpressionKind::Path(DefId(1)),
+                    ty: Some(list_i64),
+                    span: Span::new(0, 0),
+                },
+                span: Span::new(0, 0),
+            }],
+            None,
+        ),
+        ty: Some(i64_ty),
+        span: Span::new(0, 0),
+    };
+    let not_contains_mut = HirExpression {
+        id: HirId(7),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::NotContains,
+            Box::new(lhs.clone()),
+            Box::new(mut_rhs.clone()),
+        ),
+        ty: Some(bool_ty),
+        span: Span::new(0, 0),
+    };
+    let mut writer = CodeWriter::new();
+    generate_binary_expr(
+        &codegen,
+        &not_contains_mut,
+        HirBinOp::NotContains,
+        &lhs,
+        &mut_rhs,
+        &mut writer,
+    )
+    .expect("aliased plain path emits rhs-first");
+    let mut_swift = writer.finish();
+    assert_eq!(
+        mut_swift,
+        "{ let __rhs: Int64 = Int64(bump(&xs)); return !xs.contains(__rhs) }()"
+    );
+}

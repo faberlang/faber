@@ -994,7 +994,7 @@ pub(super) fn write_intervallum_contains(
     writer.write(") -> Bool in let empty = r.4 && r.1 < r.0; if empty { return false }; let ascending = r.4 || r.0 <= r.1; let inside = ascending ? (x >= r.0 && (r.2 ? x <= r.1 : x < r.1)) : (x <= r.0 && (r.2 ? x >= r.1 : x > r.1)); if !inside { return false }; let step = Int64(r.3); if step <= 0 { faberFail(\"interval step must be positive\", 70) }; let start = Int64(r.0); let value = Int64(x); let offset = ascending ? UInt64(bitPattern: value) &- UInt64(bitPattern: start) : UInt64(bitPattern: start) &- UInt64(bitPattern: value); return offset % UInt64(step) == 0 })(");
     generate_expr(codegen, interval, writer)?;
     writer.write(", ");
-    generate_expr(codegen, item, writer)?;
+    super::ops::write_membership_probe_value(codegen, item, element, true, writer)?;
     writer.write(")");
     codegen.uses_trap_helpers.set(true);
     Ok(true)

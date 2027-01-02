@@ -7,8 +7,12 @@
 use crate::SwiftCodegen;
 use radix_codegen_shared::unsupported::{self, Target};
 use radix_codegen_shared::{CodeWriter, CodegenError};
-use radix_hir::{HirBinOp, HirExpression, HirExpressionKind, HirLiteral, HirUnOp};
-use radix_types::{NumericWidth, Primitive, Type, TypeId};
+use radix_diagnostics::DiagnosticArg;
+use radix_hir::visit::{HirVisitor, walk_expr};
+use radix_hir::{
+    DefId, HirArgMarker, HirBinOp, HirExpression, HirExpressionKind, HirLiteral, HirUnOp,
+};
+use radix_types::{NumericWidth, Primitive, SemanticParamMode, Type, TypeId};
 
 use super::generate_expr;
 
@@ -17,7 +21,7 @@ use super::generate_expr;
 fn is_byte_carrier(expr: &HirExpression, codegen: &SwiftCodegen<'_>) -> bool {
     expr.ty.is_some_and(|ty| {
         matches!(
-            codegen.ty(ty),
+            codegen.ty(super::peel_transparent_type(codegen, ty)),
             Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
         )
     })
@@ -28,7 +32,7 @@ fn is_byte_carrier(expr: &HirExpression, codegen: &SwiftCodegen<'_>) -> bool {
 fn is_text_carrier(expr: &HirExpression, codegen: &SwiftCodegen<'_>) -> bool {
     expr.ty.is_some_and(|ty| {
         matches!(
-            codegen.ty(ty),
+            codegen.ty(super::peel_transparent_type(codegen, ty)),
             Type::Primitive(Primitive::String | Primitive::Ascii)
                 | Type::BoundedString { .. }
                 | Type::BoundedAscii { .. }
@@ -700,7 +704,10 @@ fn try_generate_fuzzy_or_membership(
         return Ok(true);
     }
     if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) {
-        if let Some(rhs_ty) = rhs.ty.map(|ty| codegen.ty(ty)) {
+        if let Some(rhs_ty) = rhs
+            .ty
+            .map(|ty| codegen.ty(super::peel_transparent_type(codegen, ty)))
+        {
             match rhs_ty {
                 Type::Space(_) => {
                     return Err(CodegenError {
@@ -719,19 +726,23 @@ fn try_generate_fuzzy_or_membership(
         }
     }
     if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) && is_text_carrier(rhs, codegen) {
-        if matches!(op, HirBinOp::NotBetween) {
-            writer.write("!");
-        }
+        let negated = matches!(op, HirBinOp::NotBetween);
         writer.write("{ let __lhs = ");
         write_text_value_operand(codegen, lhs, writer)?;
         writer.write("; let __rhs = ");
         write_text_value_operand(codegen, rhs, writer)?;
-        writer.write("; return faberTextContains(__rhs, __lhs) }()");
+        writer.write(if negated {
+            "; return !faberTextContains(__rhs, __lhs) }()"
+        } else {
+            "; return faberTextContains(__rhs, __lhs) }()"
+        });
         return Ok(true);
     }
     if matches!(op, HirBinOp::Contains | HirBinOp::NotContains) {
         let negated = matches!(op, HirBinOp::NotContains);
-        let lhs_ty = lhs.ty.map(|ty| codegen.ty(ty));
+        let lhs_ty = lhs
+            .ty
+            .map(|ty| codegen.ty(super::peel_transparent_type(codegen, ty)));
         match lhs_ty {
             Some(Type::Space(_)) => {
                 return Err(CodegenError {
@@ -748,49 +759,46 @@ fn try_generate_fuzzy_or_membership(
                 });
             }
             _ if is_text_carrier(lhs, codegen) => {
-                if negated {
-                    writer.write("!");
-                }
                 writer.write("{ let __lhs = ");
                 write_text_value_operand(codegen, lhs, writer)?;
                 writer.write("; let __rhs = ");
                 write_text_value_operand(codegen, rhs, writer)?;
-                writer.write("; return faberTextContains(__lhs, __rhs) }()");
+                writer.write(if negated {
+                    "; return !faberTextContains(__lhs, __rhs) }()"
+                } else {
+                    "; return faberTextContains(__lhs, __rhs) }()"
+                });
                 return Ok(true);
             }
-            _ if is_map_expr(codegen, lhs) => {
-                writer.write("{ let __lhs = ");
-                generate_expr(codegen, lhs, writer)?;
-                writer.write("; let __rhs = ");
-                generate_expr(codegen, rhs, writer)?;
-                writer.write(if negated {
-                    "; return __lhs[__rhs] == nil }()"
-                } else {
-                    "; return __lhs[__rhs] != nil }()"
-                });
+            Some(Type::Map(key_ty, _)) => {
+                generate_reverse_collection_membership(
+                    codegen, lhs, rhs, *key_ty, true, negated, writer,
+                )?;
                 return Ok(true);
             }
             Some(Type::Range(..)) => {
                 if negated {
-                    writer.write("!");
+                    writer.write("(!");
                 }
                 generate_range_membership_expr(codegen, rhs, lhs, writer)?;
+                if negated {
+                    writer.write(")");
+                }
                 return Ok(true);
             }
             Some(
-                Type::Array(_)
-                | Type::BoundedArray { .. }
-                | Type::RangedArray { .. }
-                | Type::Set(_),
-            ) => {
-                if negated {
-                    writer.write("!");
+                Type::Array(elem_ty)
+                | Type::BoundedArray {
+                    element: elem_ty, ..
                 }
-                writer.write("{ let __lhs = ");
-                generate_expr(codegen, lhs, writer)?;
-                writer.write("; let __rhs = ");
-                generate_expr(codegen, rhs, writer)?;
-                writer.write("; return __lhs.contains(__rhs) }()");
+                | Type::RangedArray {
+                    element: elem_ty, ..
+                }
+                | Type::Set(elem_ty),
+            ) => {
+                generate_reverse_collection_membership(
+                    codegen, lhs, rhs, *elem_ty, false, negated, writer,
+                )?;
                 return Ok(true);
             }
             _ => {
@@ -821,9 +829,10 @@ fn try_generate_fuzzy_or_membership(
     }
     if matches!(op, HirBinOp::NotInRange | HirBinOp::NotBetween) {
         // `∉` negates the positive form's emission (`rhs.contains(x)`), a
-        // postfix call, so a prefix `!` binds to the whole test.
-        writer.write("!");
+        // postfix call, so wrap `(!...)` to prevent `!!` juxtaposition.
+        writer.write("(!");
         generate_range_membership_expr(codegen, lhs, rhs, writer)?;
+        writer.write(")");
         return Ok(true);
     }
     Ok(false)
@@ -1246,8 +1255,348 @@ fn write_double_joined_operand(
 
 /// Whether `expr` is typed as a `tabula` (Swift `Dictionary`).
 fn is_map_expr(codegen: &SwiftCodegen<'_>, expr: &HirExpression) -> bool {
-    expr.ty
-        .is_some_and(|ty| matches!(codegen.types.get(ty), Type::Map(_, _)))
+    expr.ty.is_some_and(|ty| {
+        matches!(
+            codegen.ty(super::peel_transparent_type(codegen, ty)),
+            Type::Map(_, _)
+        )
+    })
+}
+
+/// Peel `Marked` wrappers to check whether `expr` is a plain binding path.
+fn plain_path_def_id(expr: &HirExpression) -> Option<DefId> {
+    let mut cur = expr;
+    while let HirExpressionKind::Marked { expr: inner, .. } = &cur.kind {
+        cur = inner;
+    }
+    match &cur.kind {
+        HirExpressionKind::Path(def_id) => Some(*def_id),
+        _ => None,
+    }
+}
+
+/// Return the root `DefId` when `expr` is a compound place expression (`Field`,
+/// `Index`, `OptionalChain`, `NonNull`) rooted at a binding; `None` for plain
+/// paths and computed expressions (such as calls).
+fn place_root_def_id(expr: &HirExpression) -> Option<DefId> {
+    let mut cur = expr;
+    while let HirExpressionKind::Marked { expr: inner, .. } = &cur.kind {
+        cur = inner;
+    }
+    if matches!(cur.kind, HirExpressionKind::Path(_)) {
+        return None;
+    }
+    loop {
+        match &cur.kind {
+            HirExpressionKind::Marked { expr: inner, .. }
+            | HirExpressionKind::Field(inner, _)
+            | HirExpressionKind::Index(inner, _)
+            | HirExpressionKind::OptionalChain(inner, _)
+            | HirExpressionKind::NonNull(inner, _) => cur = inner,
+            HirExpressionKind::Path(def_id) => return Some(*def_id),
+            _ => return None,
+        }
+    }
+}
+
+/// Whether `expr` is a place expression (plain or compound) rooted at `root`.
+fn expr_shares_root(expr: &HirExpression, root: DefId) -> bool {
+    let mut cur = expr;
+    loop {
+        match &cur.kind {
+            HirExpressionKind::Marked { expr: inner, .. }
+            | HirExpressionKind::Field(inner, _)
+            | HirExpressionKind::Index(inner, _)
+            | HirExpressionKind::OptionalChain(inner, _)
+            | HirExpressionKind::NonNull(inner, _) => cur = inner,
+            HirExpressionKind::Path(def_id) => return *def_id == root,
+            _ => return false,
+        }
+    }
+}
+
+struct RootMutationProbe<'a, 'b> {
+    codegen: &'a SwiftCodegen<'b>,
+    target: DefId,
+    mutated: bool,
+    rebound: bool,
+}
+
+impl RootMutationProbe<'_, '_> {
+    fn check_call_args(&mut self, callee: &HirExpression, args: &[radix_hir::HirCallArg]) {
+        let callee_def = plain_path_def_id(callee);
+        let param_tys = callee_def.and_then(|def| self.codegen.callable_param_tys(def));
+        let param_modes: Option<Vec<SemanticParamMode>> = callee.ty.and_then(|ty| {
+            if let Type::Func(sig) = self.codegen.ty(ty) {
+                Some(sig.params.iter().map(|p| p.mode).collect())
+            } else {
+                None
+            }
+        });
+        for (i, arg) in args.iter().enumerate() {
+            let is_mut = arg.marker == Some(HirArgMarker::Mut)
+                || param_modes
+                    .as_deref()
+                    .and_then(|modes| modes.get(i))
+                    .is_some_and(|mode| *mode == SemanticParamMode::MutRef)
+                || param_tys.and_then(|tys| tys.get(i)).is_some_and(|ty| {
+                    self.codegen.types.peel_access_marker(*ty).0
+                        == Some(radix_types::AccessMarker::Mut)
+                });
+            if is_mut && expr_shares_root(&arg.expr, self.target) {
+                self.mutated = true;
+                if plain_path_def_id(&arg.expr) == Some(self.target)
+                    && let Some(def_id) = callee_def
+                    && self.codegen.known_local_callees.contains(&def_id)
+                    && self
+                        .codegen
+                        .reassigned_in_param_positions
+                        .get(&def_id)
+                        .is_some_and(|positions| positions.contains(&i))
+                {
+                    self.rebound = true;
+                }
+            }
+        }
+    }
+}
+
+impl HirVisitor for RootMutationProbe<'_, '_> {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if self.mutated && self.rebound {
+            return;
+        }
+        match &expr.kind {
+            HirExpressionKind::Assign(lhs, _)
+            | HirExpressionKind::ConversionAssign { target: lhs, .. }
+            | HirExpressionKind::CopyInto { target: lhs, .. } => {
+                if expr_shares_root(lhs, self.target) {
+                    self.mutated = true;
+                    if plain_path_def_id(lhs) == Some(self.target) {
+                        self.rebound = true;
+                    }
+                }
+            }
+            HirExpressionKind::Call(callee, _, args, _) => {
+                self.check_call_args(callee, args);
+            }
+            HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+                if expr_shares_root(receiver, self.target) {
+                    let method_name = self.codegen.resolve_symbol(*method);
+                    let pure_read = matches!(
+                        radix_intrinsics::IntrinsicId::from_canonical_key(method_name),
+                        Some(
+                            radix_intrinsics::IntrinsicId::Length
+                                | radix_intrinsics::IntrinsicId::IsEmpty
+                                | radix_intrinsics::IntrinsicId::Contains
+                                | radix_intrinsics::IntrinsicId::Has
+                                | radix_intrinsics::IntrinsicId::At
+                        )
+                    );
+                    if !pure_read {
+                        self.mutated = true;
+                    }
+                }
+                for arg in args {
+                    if arg.marker == Some(HirArgMarker::Mut)
+                        && expr_shares_root(&arg.expr, self.target)
+                    {
+                        self.mutated = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        walk_expr(self, expr);
+    }
+}
+
+fn expr_mutates_or_passes_mut_root(
+    codegen: &SwiftCodegen<'_>,
+    expr: &HirExpression,
+    target: DefId,
+) -> bool {
+    let mut probe = RootMutationProbe {
+        codegen,
+        target,
+        mutated: false,
+        rebound: false,
+    };
+    probe.visit_expr(expr);
+    probe.mutated
+}
+
+fn expr_rebinds_plain_def(codegen: &SwiftCodegen<'_>, expr: &HirExpression, target: DefId) -> bool {
+    let mut probe = RootMutationProbe {
+        codegen,
+        target,
+        mutated: false,
+        rebound: false,
+    };
+    probe.visit_expr(expr);
+    probe.rebound
+}
+
+/// Whether `ty` is a non-decimal fixed-width integer or float scalar that
+/// accepts Swift value-conversion initializer syntax `T(x)`.
+fn scalar_init_swift_type(codegen: &SwiftCodegen<'_>, ty: TypeId) -> Option<String> {
+    let peeled = super::peel_transparent_type(codegen, ty);
+    let inner = super::optional_payload(codegen, peeled).unwrap_or(peeled);
+    let is_scalar = match codegen.ty(inner) {
+        Type::Primitive(Primitive::Int | Primitive::Float)
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_)
+        | Type::PolicyFloat(_, _) => true,
+        Type::SizedNumeric(Primitive::Int, width) => {
+            !width.is_decimal() && *width != NumericWidth::Inf
+        }
+        Type::SizedNumeric(Primitive::Float, _) => true,
+        _ => false,
+    };
+    if !is_scalar {
+        return None;
+    }
+    crate::types::type_to_swift(codegen, inner).ok()
+}
+
+fn is_bare_numeric_literal(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Literal(
+            HirLiteral::Int(_)
+            | HirLiteral::IntText { .. }
+            | HirLiteral::Float(_)
+            | HirLiteral::FloatText { .. },
+        ) => true,
+        HirExpressionKind::Unary(HirUnOp::Neg, inner) => is_bare_numeric_literal(inner),
+        _ => false,
+    }
+}
+
+/// Emit a membership probe or interval bound preserving `slot_ty` context for
+/// literals and coercing narrowed integer/float expressions to `slot_ty`.
+pub(super) fn write_membership_probe_value(
+    codegen: &SwiftCodegen<'_>,
+    expr: &HirExpression,
+    slot_ty: TypeId,
+    has_swift_type_context: bool,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    if let Some(scalar_swift) = scalar_init_swift_type(codegen, slot_ty) {
+        if is_bare_numeric_literal(expr) {
+            if has_swift_type_context || scalar_swift == "Int" {
+                return super::generate_expr_for_dest(codegen, expr, Some(slot_ty), writer);
+            }
+            writer.write("(");
+            super::generate_expr_for_dest(codegen, expr, Some(slot_ty), writer)?;
+            writer.write(" as ");
+            writer.write(&scalar_swift);
+            writer.write(")");
+            return Ok(());
+        }
+        // A widened `Path(def_id)` carries the slot type on `expr.ty`, while
+        // the Swift variable declaration keeps `binding_type(def_id)`.
+        if let Some(def_id) = plain_path_def_id(expr)
+            && let Some(binding_ty) = codegen.binding_type(def_id)
+            && crate::types::type_to_swift(codegen, binding_ty)
+                .ok()
+                .as_deref()
+                == Some(scalar_swift.as_str())
+        {
+            return super::generate_expr_for_dest(codegen, expr, Some(slot_ty), writer);
+        }
+        writer.write(&scalar_swift);
+        writer.write("(");
+        super::generate_expr_for_dest(codegen, expr, Some(slot_ty), writer)?;
+        writer.write(")");
+        return Ok(());
+    }
+    super::generate_expr_for_dest(codegen, expr, Some(slot_ty), writer)
+}
+
+/// Emit reverse collection/map membership `lhs ∋ rhs` / `lhs ∌ rhs`.
+fn generate_reverse_collection_membership(
+    codegen: &SwiftCodegen<'_>,
+    lhs: &HirExpression,
+    rhs: &HirExpression,
+    slot_ty: TypeId,
+    is_map: bool,
+    negated: bool,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    if let Some(root_def) = place_root_def_id(lhs)
+        && expr_mutates_or_passes_mut_root(codegen, rhs, root_def)
+    {
+        return Err(CodegenError::not_yet(
+            "reverse membership over an aliased place expression mutated on the right-hand side is not supported on Swift"
+                .to_owned(),
+            vec![DiagnosticArg::new(
+                "issue",
+                "swift_reverse_membership_aliased_place",
+            )],
+        ));
+    }
+    let slot_swift = crate::types::type_to_swift(codegen, slot_ty)?;
+    let defer_plain_lhs = plain_path_def_id(lhs).is_some_and(|def_id| {
+        !codegen.is_optional_binding(def_id) && !expr_rebinds_plain_def(codegen, rhs, def_id)
+    });
+    let mut body = CodeWriter::new();
+    codegen.within_throwing_closure(|| -> Result<(), CodegenError> {
+        if !defer_plain_lhs {
+            body.write("let __lhs = ");
+            generate_expr(codegen, lhs, &mut body)?;
+            body.write("; ");
+        }
+        body.write("let __rhs: ");
+        body.write(&slot_swift);
+        body.write(" = ");
+        write_membership_probe_value(codegen, rhs, slot_ty, true, &mut body)?;
+        body.write("; return ");
+        if is_map {
+            if defer_plain_lhs {
+                generate_expr(codegen, lhs, &mut body)?;
+            } else {
+                body.write("__lhs");
+            }
+            body.write(if negated {
+                "[__rhs] == nil"
+            } else {
+                "[__rhs] != nil"
+            });
+        } else {
+            if negated {
+                body.write("!");
+            }
+            if defer_plain_lhs {
+                generate_expr(codegen, lhs, &mut body)?;
+            } else {
+                body.write("__lhs");
+            }
+            body.write(".contains(__rhs)");
+        }
+        Ok(())
+    })?;
+    let body_text = body.finish();
+    let (has_try, has_await) = super::collection::swift_expr_escaping_effects(&body_text);
+    if has_try {
+        writer.write("try ");
+    }
+    if has_await {
+        writer.write("await ");
+    }
+    writer.write("{ ");
+    if has_try || has_await {
+        writer.write("() ");
+        if has_await {
+            writer.write("async ");
+        }
+        if has_try {
+            writer.write("throws ");
+        }
+        writer.write("-> Bool in ");
+    }
+    writer.write(&body_text);
+    writer.write(" }()");
+    Ok(())
 }
 
 /// Emit a map key test `key ∈ map` as `(map[key] != nil)`; `∉` is the
@@ -1290,18 +1639,28 @@ fn generate_range_membership_expr(
             ..
         } = &rhs.kind
         {
+            let target_swift = super::control::intervallum_element_swift(codegen, interval_ty);
+            let elem_ty = match codegen.ty(super::peel_transparent_type(codegen, interval_ty)) {
+                Type::Range(elem, _) => Some(*elem),
+                _ => None,
+            };
             writer.write("(");
-            super::control::write_swift_range(
+            super::control::write_typed_swift_range(
                 codegen,
                 start,
                 end,
                 step.as_deref(),
                 *kind,
                 *descending,
+                target_swift.as_deref(),
                 writer,
             )?;
             writer.write(").contains(");
-            generate_expr(codegen, lhs, writer)?;
+            if let Some(elem_ty) = elem_ty {
+                write_membership_probe_value(codegen, lhs, elem_ty, true, writer)?;
+            } else {
+                generate_expr(codegen, lhs, writer)?;
+            }
             writer.write(")");
             return Ok(());
         }
