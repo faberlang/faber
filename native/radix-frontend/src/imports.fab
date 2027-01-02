@@ -284,6 +284,7 @@ class ImportResolveState {
     let map<string, FileInterfaceSnapshot> sources
     mut list<string> bound_default_modules
     mut map<string, span_mod.Span> bound_default_spans
+    let bool match_canonical
 }
 
 # =========================================================================
@@ -481,25 +482,18 @@ fn is_absolute_import_path(string path) → bool {
     return false
 }
 
-fn has_parent_escape_segment(string rel_path) → bool {
-    let list<string> parts ← rel_path.split("/")
-    mut signed depth ← 0
-
-    for from parts let seg {
-        if seg ∈ ["", "."] then continue
-
-        if seg ≡ ".." {
-            depth ↓
-
-            if depth ≺ 0 then return true
-
-            continue
-        }
-
-        depth ↑
+fn has_invalid_module_path_segment(string mod_path) → bool {
+    for from mod_path.split("/") let seg {
+        if seg ∈ ["", ".", ".."] then return true
     }
 
     return false
+}
+
+# Report whether a provider/stdlib/template module path has only clean segments.
+@ public
+fn is_valid_module_path(string mod_path) → bool {
+    return mod_path ≢ "" and ¬ has_invalid_module_path_segment(mod_path)
 }
 
 fn push_base_segments(mut list<string> stack, string base_dir) → void {
@@ -689,8 +683,8 @@ fn cache_store_entry(mut InterfaceCache cache, InterfaceCacheKey key, CachedInte
     return entry
 }
 
-fn cache_load_source(mut InterfaceCache cache, string context_id, string source_key, map<string, FileInterfaceSnapshot> sources) → CachedInterfaceEntry {
-    let InterfaceCacheKey key ← cache_key_new(context_id, source_key)
+fn cache_load_source(mut InterfaceCache cache, string context_id, ResolvedImportPath rpath, map<string, FileInterfaceSnapshot> sources) → CachedInterfaceEntry {
+    let InterfaceCacheKey key ← cache_key_new(context_id, rpath.canonical_key)
     let CachedInterfaceEntry ∪ none hit ← cache.entries.get(key.serialized)
 
     if hit ⊭ none {
@@ -699,10 +693,25 @@ fn cache_load_source(mut InterfaceCache cache, string context_id, string source_
     }
 
     cache.misses ← cache.misses + 1
-    let FileInterfaceSnapshot ∪ none snap ← sources.get(source_key)
+    let FileInterfaceSnapshot ∪ none snap ← sources.get(rpath.canonical_key)
 
     if snap ⊨ none {
-        let CachedInterfaceEntry missing ← CachedInterfaceEntry { key ← key, snapshot ← null, failed ← true, failure_code ← "E0577", failure_detail ← "module_not_found:§"(source_key) }
+        mut string cause ← "import_resolve_provider_not_found"
+
+        match rpath.form {
+            case FormStdlib {
+                cause ← "import_resolve_norma_not_found"
+            }
+            case FormTemplate {
+                cause ← "import_resolve_template_not_found"
+            }
+            case FormRelative {
+                cause ← "import_resolve_file_not_found"
+            }
+            default {}
+        }
+
+        let CachedInterfaceEntry missing ← CachedInterfaceEntry { key ← key, snapshot ← null, failed ← true, failure_code ← "E1739", failure_detail ← cause }
         return cache_store_entry(mut cache, key, missing)
     }
 
@@ -746,7 +755,7 @@ fn resolve_template_path(ImportContext ctx, string rest, string raw_path, span_m
 
     let string suffix ← tail.join("/")
 
-    if has_parent_escape_segment(suffix) {
+    if suffix ≢ "" and has_invalid_module_path_segment(suffix) {
         return ResolvedPathOutcome { path ← null, diag ← diag_with_path("E0570", ctx.unit_id, ctx.logical_path, sp, raw_path) }
     }
 
@@ -757,7 +766,7 @@ fn resolve_template_path(ImportContext ctx, string rest, string raw_path, span_m
 }
 
 fn resolve_stdlib_path(ImportContext ctx, string raw_path, string mod_path, span_mod.Span sp) → ResolvedPathOutcome {
-    if mod_path ≡ "" or has_parent_escape_segment(mod_path) {
+    if mod_path ≡ "" or has_invalid_module_path_segment(mod_path) {
         return ResolvedPathOutcome { path ← null, diag ← diag_with_path("E0570", ctx.unit_id, ctx.logical_path, sp, raw_path) }
     }
 
@@ -771,7 +780,7 @@ fn resolve_provider_path(ImportContext ctx, string raw_path, string provider, st
         return ResolvedPathOutcome { path ← null, diag ← diag_with_path("E0572", ctx.unit_id, ctx.logical_path, sp, raw_path) }
     }
 
-    if has_parent_escape_segment(mod_path) {
+    if has_invalid_module_path_segment(mod_path) {
         return ResolvedPathOutcome { path ← null, diag ← diag_with_path("E0570", ctx.unit_id, ctx.logical_path, sp, raw_path) }
     }
 
@@ -903,10 +912,30 @@ fn locale_defines_snapshot(pk.LocalePack ∪ none pack, FileInterfaceSnapshot sn
     return lookup.defines_library_identity(pack, snap.identity)
 }
 
-fn resolve_export_for_locale(FileInterfaceSnapshot snap, pk.LocalePack ∪ none pack, string requested) → ExportEntry ∪ none {
+fn try_locale_canonical_match(FileInterfaceSnapshot snap, pk.LocalePack pack, pk.LibraryIdentity identity, string canonical_name) → ExportEntry ∪ none {
+    if ¬ lookup.defines_library_identity(pack, identity) then return null
+
+    let list<pk.MemberKind> kinds ← [pk.MemberKind.Function, pk.MemberKind.MemberType, pk.MemberKind.Const]
+
+    for from kinds let kind {
+        do {
+            let string ? ← lookup.member_surface_for_canonical(pack, identity, null, kind, canonical_name)
+            let ExportEntry ∪ none found ← find_export_by_canonical(snap, canonical_name)
+
+            if found ⊭ none then return found
+        }
+        catch err {}
+    }
+
+    return null
+}
+
+fn resolve_export_for_locale(FileInterfaceSnapshot snap, pk.LocalePack ∪ none pack, string requested, bool match_canonical) → ExportEntry ∪ none {
     let pk.LibraryIdentity ∪ none id ← snap.identity
 
     if pack ⊭ none and id ⊭ none and lookup.defines_library_identity(pack, id) {
+        if match_canonical then return try_locale_canonical_match(snap, pack, id, requested)
+
         return try_locale_export_match(snap, pack, id, requested)
     }
 
@@ -1008,16 +1037,54 @@ fn check_member_access(FileInterfaceSnapshot snap, string owner_name, string mem
 # =========================================================================
 # SIBLING PROGRAM / TEST-SECTION VISIBILITY (./document + test_section.rs)
 # =========================================================================
-fn document_error_code(document.DocumentError err) → string {
-    switch document.document_error_issue(err) {
+fn doc_header_error_code(string issue) → string ∪ none {
+    switch issue {
         case "byte_order_mark" then return "E0453"
         case "invalid_utf8" then return "E0459"
+        case "unterminated_legacy_header" then return "E0468"
+        case "source_too_large" then return "E0462"
+        case "malformed_section_marker" then return "E0459"
+        case "unknown_section_format" then return "E0466"
+        case "duplicate_section" then return "E0454"
+        case "toml_not_first_line" then return "E0465"
+        case "stray_bare_marker" then return "E0463"
+        case "marker_inside_legacy_header" then return "E0460"
+        case "toml_closed_by_bare_marker" then return "E0464"
+        case "invalid_frontmatter" then return "E0458"
+        default then return null
+    }
+}
+
+fn doc_section_error_code(string issue) → string {
+    switch issue {
         case "missing_faber_section" then return "E0461"
         case "empty_faber_section" then return "E0455"
         case "empty_faber_test_section" then return "E0456"
-        case "duplicate_section" then return "E0454"
+        case "empty_sexp_ir_section" then return "E1833"
+        case "empty_lean_section" then return "E1890"
+        case "empty_license_section" then return "E1911"
+        case "empty_section" then return "E1946"
+        case "base64_hash_missing" then return "E0452"
+        case "base64_hash_mismatch" then return "E0451"
+        case "invalid_base64" then return "E0457"
+        case "section_after_signature" then return "E1977"
+        case "signed_document_immutable" then return "E1978"
         default then return "E0459"
     }
+}
+
+fn document_error_code(document.DocumentError err) → string {
+    let string issue ← document.document_error_issue(err)
+
+    if issue ≡ "unknown_section_name" {
+        return when err.message.ends_with("for format `sexp`") then "E0459" else "E0467"
+    }
+
+    let string ∪ none hdr ← doc_header_error_code(issue)
+
+    if hdr ⊭ none then return hdr
+
+    return doc_section_error_code(issue)
 }
 
 fn push_document_error(mut diagnostic.DiagnosticBag diags, unsigned unit_id, string logical_path, document.DocumentError err) → void {
@@ -1185,7 +1252,7 @@ fn report_rejected_selective(mut ImportResolveState st, FileInterfaceSnapshot sn
 }
 
 fn bind_one_selective_member(mut ImportResolveState st, ResolvedImportPath rpath, FileInterfaceSnapshot snap, SelectMemberRequest member, bool is_public, ImportSeam seam, bool is_self_test) → void {
-    let ExportEntry ∪ none exp ← resolve_export_for_locale(snap, st.ctx.locale_pack, member.exported_name)
+    let ExportEntry ∪ none exp ← resolve_export_for_locale(snap, st.ctx.locale_pack, member.exported_name, st.match_canonical)
 
     if exp ⊨ none {
         report_rejected_selective(mut st, snap, member, seam, is_self_test)
@@ -1233,6 +1300,28 @@ fn bind_selective_members(mut ImportResolveState st, ResolvedImportPath rpath, F
     }
 }
 
+fn push_err_1739(mut ImportResolveState st, ResolvedImportPath rpath, ImportRequest req, CachedInterfaceEntry cached) → void {
+    let diagnostic.Diagnostic d0 ← make_resolve_diag("E1739", st.ctx.unit_id, st.ctx.logical_path, req.span)
+    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "specifier", req.raw_path)
+    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "provider", rpath.provider ⁇ "relative")
+    let diagnostic.Diagnostic d3 ← diagnostic.diagnostic_with_arg(d2, "cause_issue", cached.failure_detail ⁇ "import_resolve_provider_not_found")
+    push_diag(mut st, d3)
+}
+
+fn push_cached_load_failure(mut ImportResolveState st, ResolvedImportPath rpath, ImportRequest req, CachedInterfaceEntry cached) → void {
+    let string code ← cached.failure_code ⁇ "E1690"
+
+    if code ≡ "E1739" {
+        push_err_1739(mut st, rpath, req, cached)
+        return
+    }
+
+    let diagnostic.Diagnostic d0 ← make_resolve_diag(code, st.ctx.unit_id, st.ctx.logical_path, req.span)
+    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "path", req.raw_path)
+    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "reason", cached.failure_detail ⁇ "import_failed")
+    push_diag(mut st, d2)
+}
+
 fn process_import_request(mut ImportResolveState st, ImportRequest req) → void {
     let ResolvedPathOutcome outcome ← resolve_import_path(st.ctx, req.raw_path, req.span)
 
@@ -1245,14 +1334,10 @@ fn process_import_request(mut ImportResolveState st, ImportRequest req) → void
 
     if rpath ⊨ none then return
 
-    let CachedInterfaceEntry cached ← cache_load_source(mut st.cache, st.ctx.context_id, rpath.canonical_key, st.sources)
+    let CachedInterfaceEntry cached ← cache_load_source(mut st.cache, st.ctx.context_id, rpath, st.sources)
 
     if cached.failed {
-        let string code ← cached.failure_code ⁇ "E1690"
-        let diagnostic.Diagnostic d0 ← make_resolve_diag(code, st.ctx.unit_id, st.ctx.logical_path, req.span)
-        let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "path", req.raw_path)
-        let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "reason", cached.failure_detail ⁇ "import_failed")
-        push_diag(mut st, d2)
+        push_cached_load_failure(mut st, rpath, req, cached)
         return
     }
 
@@ -1268,9 +1353,8 @@ fn process_import_request(mut ImportResolveState st, ImportRequest req) → void
     }
 }
 
-@ public
-fn resolve_imports_into_scope(ImportContext ctx, symbol.Interner interner, scope.ScopeTable scopes, list<ImportRequest> requests, map<string, FileInterfaceSnapshot> sources, mut InterfaceCache cache) → ModuleGraphResult {
-    mut ImportResolveState st ← ImportResolveState { ctx ← ctx, interner ← interner, scopes ← scopes, resolved ← [], diagnostics ← diagnostic.bag_new(), cache ← cache, sources ← sources, bound_default_modules ← [], bound_default_spans ← empty }
+fn resolve_imports_inner(ImportContext ctx, symbol.Interner interner, scope.ScopeTable scopes, list<ImportRequest> requests, map<string, FileInterfaceSnapshot> sources, mut InterfaceCache cache, bool match_canonical) → ModuleGraphResult {
+    mut ImportResolveState st ← ImportResolveState { ctx ← ctx, interner ← interner, scopes ← scopes, resolved ← [], diagnostics ← diagnostic.bag_new(), cache ← cache, sources ← sources, bound_default_modules ← [], bound_default_spans ← empty, match_canonical ← match_canonical }
 
     for from requests let req {
         process_import_request(mut st, req)
@@ -1284,6 +1368,11 @@ fn resolve_imports_into_scope(ImportContext ctx, symbol.Interner interner, scope
     cache.misses ← misses
     cache.keys ← st.cache.keys
     return ModuleGraphResult { scopes ← st.scopes, resolved_imports ← st.resolved, diagnostics ← st.diagnostics, cache_hits ← hits, cache_misses ← misses, self_test_specifier ← ctx.self_test_specifier, ok ← ok }
+}
+
+@ public
+fn resolve_imports_into_scope(ImportContext ctx, symbol.Interner interner, scope.ScopeTable scopes, list<ImportRequest> requests, map<string, FileInterfaceSnapshot> sources, mut InterfaceCache cache) → ModuleGraphResult {
+    return resolve_imports_inner(ctx, interner, scopes, requests, sources, mut cache, false)
 }
 
 fn imported_binding_to_request(symbol.Interner interner, scope.ImportedBinding imp) → ImportRequest {
@@ -1303,6 +1392,8 @@ fn imported_binding_to_request(symbol.Interner interner, scope.ImportedBinding i
 }
 
 # Resolve imports directly from an E3 CollectOutput (#5024) for #5037 wiring.
+# Selective ImportedBinding entries carry canonical names rather than reader-surface
+# spellings, so resolution validates canonical membership in the active LocalePack.
 @ public
 fn resolve_collected_imports(ImportContext ctx, symbol.Interner interner, collect.CollectOutput collected, map<string, FileInterfaceSnapshot> sources, mut InterfaceCache cache) → ModuleGraphResult {
     mut list<ImportRequest> requests ← []
@@ -1313,7 +1404,7 @@ fn resolve_collected_imports(ImportContext ctx, symbol.Interner interner, collec
 
     let TypeUnitId fresh_unit ← collected.unit
     let scope.ScopeTable fresh_scopes ← scope.scope_table_new(fresh_unit)
-    return resolve_imports_into_scope(ctx, interner, fresh_scopes, requests, sources, mut cache)
+    return resolve_imports_inner(ctx, interner, fresh_scopes, requests, sources, mut cache, true)
 }
 
 # Build directed dependency edges for #5037 module-graph ordering and cycle checks.
@@ -1342,6 +1433,7 @@ import from "radix-diagnostics:diagnostic"
 import from "radix-lexer:symbol"
 import from "radix-types:ids" let { UnitId as TypeUnitId, unit_id_new }
 import from "radix-semantic-core:scope"
+import from "radix-semantic-lower:collect"
 import from "radix-locale:pack" let pk
 
 fn load_locale_store() → pk.LocalePackStore {
@@ -1439,14 +1531,25 @@ describe "E4 path, provider, template, and relative resolution" {
         assert r_rel.path.canonical_key ≡ "rel:app/src/helpers/io"
     }
 
-    test "rejects retired math, absolute path, escape traversal, and unknown template/scheme" {
-        let ImportContext ctx ← import_context_new(2, "app/src/main.fab", "app", null)
+    test "rejects retired math, absolute path, escape/dot/empty segments, and unknown template/scheme" {
+        mut map<string, string> tmpls ← empty
+        tmpls["shared"] ← "lib/shared"
+        let ImportContext ctx ← import_context_with_aliases(import_context_new(2, "app/src/main.fab", "app", null), empty, tmpls)
 
         assert_outcome_diag(resolve_import_path(ctx, "norma:math", span_mod.span_new(1, 11)), "E1873", span_mod.span_new(1, 11))
         assert_outcome_diag(resolve_import_path(ctx, "/etc/passwd", span_mod.span_new(15, 26)), "E0565", span_mod.span_new(15, 26))
         assert_outcome_diag(resolve_import_path(ctx, "../../../outside", span_mod.span_new(30, 46)), "E0570", span_mod.span_new(30, 46))
-        assert_outcome_diag(resolve_import_path(ctx, "§missing/a", span_mod.span_new(50, 60)), "E0573", span_mod.span_new(50, 60))
-        assert_outcome_diag(resolve_import_path(ctx, "bare_unknown", span_mod.span_new(64, 76)), "E0572", span_mod.span_new(64, 76))
+        assert_outcome_diag(resolve_import_path(ctx, "norma:a/../b", span_mod.span_new(48, 60)), "E0570", span_mod.span_new(48, 60))
+        assert_outcome_diag(resolve_import_path(ctx, "acme:a/./b", span_mod.span_new(62, 72)), "E0570", span_mod.span_new(62, 72))
+        assert_outcome_diag(resolve_import_path(ctx, "§shared/a/../b", span_mod.span_new(74, 88)), "E0570", span_mod.span_new(74, 88))
+        assert_outcome_diag(resolve_import_path(ctx, "norma:a//b", span_mod.span_new(90, 100)), "E0570", span_mod.span_new(90, 100))
+        assert_outcome_diag(resolve_import_path(ctx, "§missing/a", span_mod.span_new(102, 112)), "E0573", span_mod.span_new(102, 112))
+        assert_outcome_diag(resolve_import_path(ctx, "bare_unknown", span_mod.span_new(114, 126)), "E0572", span_mod.span_new(114, 126))
+
+        # In-package relative normalization remains allowed.
+        let ResolvedPathOutcome r_in_pkg ← resolve_import_path(ctx, "./sub/../helpers/io.fab", span_mod.span_new(130, 153))
+        assert r_in_pkg.diag ⊨ none and r_in_pkg.path ⊭ none
+        assert r_in_pkg.path.canonical_key ≡ "rel:app/src/helpers/io"
     }
 }
 
@@ -1513,10 +1616,44 @@ describe "E4 Norma locale-aware imports, aliases, and unavailable gates" {
         assert (diagnostic.diagnostic_effective_code(errs[1]) ⁇ "") ≡ "E0567"
         assert (diagnostic.diagnostic_effective_code(errs[2]) ⁇ "") ≡ "E1439"
         assert (diagnostic.arg_value(errs[2].args, "reason") ⁇ "") ≡ "no host buffer"
-        assert (diagnostic.diagnostic_effective_code(errs[3]) ⁇ "") ≡ "E0577"
+        assert (diagnostic.diagnostic_effective_code(errs[3]) ⁇ "") ≡ "E1739"
+        assert (diagnostic.arg_value(errs[3].args, "specifier") ⁇ "") ≡ "./does_not_exist"
+        assert (diagnostic.arg_value(errs[3].args, "provider") ⁇ "") ≡ "relative"
+        assert (diagnostic.arg_value(errs[3].args, "cause_issue") ⁇ "") ≡ "import_resolve_file_not_found"
+        assert_diag_span(errs[3], span_mod.span_new(50, 68))
         assert (diagnostic.diagnostic_effective_code(errs[4]) ⁇ "") ≡ "E0055"
         assert_diag_span(errs[0], span_mod.span_new(10, 21))
         assert_diag_span(errs[4], span_mod.span_new(70, 78))
+    }
+
+    test "resolves collected canonical LA selective Norma imports via resolve_collected_imports" {
+        let pk.LocalePackStore store ← load_locale_store()
+        let pk.LocalePack la_pack ← select_pack_by_id(store, "la")
+        let TypeUnitId u ← unit_id_new(13)
+        let symbol.Interner interner ← symbol.interner_new(13)
+        mut scope.ScopeTable scopes ← scope.scope_table_new(u)
+        let symbol.SymbolId path_sym ← interner.intern("norma:text")
+        let symbol.SymbolId canon_sym ← interner.intern("reverse")
+        let symbol.SymbolId local_sym ← interner.intern("vertere")
+        mut map<string, FileInterfaceSnapshot> sources ← empty
+        sources["norma:text"] ← make_norma_text_snapshot()
+
+        do {
+            let scope.DeclBinding decl ← scope.scope_table_define_fresh(mut scopes, local_sym, scope.sym_local(), scope.vis_private(), [], false, span_mod.span_new(10, 17))
+            let scope.ImportedBinding imp ← scope.ImportedBinding { local_name ← local_sym, canonical_name ← canon_sym, module_path ← path_sym, def_id ← decl.def_id, kind ← scope.sym_local(), namespace ← scope.ns_value(), visibility ← scope.vis_private(), is_selective ← true, is_inferred ← false, is_public_reexport ← false, span ← span_mod.span_new(10, 17) }
+            let collect.CollectOutput collected ← collect.CollectOutput { unit ← u, scopes ← scopes, bindings ← [decl], imports ← [imp], duplicates ← [], diagnostics ← diagnostic.bag_new(), ok ← true }
+            let ImportContext ctx_la ← import_context_new(13, "app/main.fab", "app", la_pack, "clif")
+            mut InterfaceCache cache_la ← interface_cache_new()
+            let ModuleGraphResult out ← resolve_collected_imports(ctx_la, interner, collected, sources, mut cache_la)
+
+            assert out.ok
+            assert out.resolved_imports.length() ≡ 1
+            assert out.resolved_imports[0].local_name ≡ "vertere"
+            assert out.resolved_imports[0].canonical_name ≡ "reverse"
+        }
+        catch err {
+            panic "unexpected scope failure: §"(err)
+        }
     }
 
     test "supports record selection, duplicate alias E0563, and default collision E0557" {
@@ -1606,6 +1743,43 @@ describe "E4 mixed program/test-section sibling visibility and test-only case" {
         assert sib.self_test_specifier ⊨ none
         assert sib.self_interface ⊨ none
         assert sib.exported_names.length() ≡ 0
+    }
+
+    test "maps malformed document peel errors to exact registry codes and spans" {
+        let SiblingVisibilityResult bad_toml ← prepare_sibling_test_context(22, "pkg/bad_toml.fab", "pkg", "+++ toml\nlocale = [\n\n+++ faber\nmain {}\n", [], [])
+        assert ¬ bad_toml.ok
+        let list<diagnostic.Diagnostic> toml_errs ← diagnostic.bag_errors(bad_toml.diagnostics)
+        assert toml_errs.length() ≡ 1
+        assert (diagnostic.diagnostic_effective_code(toml_errs[0]) ⁇ "") ≡ "E0458"
+        assert_diag_span(toml_errs[0], span_mod.span_new(9, 20))
+
+        let SiblingVisibilityResult bad_bare ← prepare_sibling_test_context(23, "pkg/bad_bare.fab", "pkg", "+++\nmain {}\n", [], [])
+        assert ¬ bad_bare.ok
+        let list<diagnostic.Diagnostic> bare_errs ← diagnostic.bag_errors(bad_bare.diagnostics)
+        assert bare_errs.length() ≡ 1
+        assert (diagnostic.diagnostic_effective_code(bare_errs[0]) ⁇ "") ≡ "E0468"
+        assert_diag_span(bare_errs[0], span_mod.span_new(12, 12))
+
+        let SiblingVisibilityResult bad_name ← prepare_sibling_test_context(24, "pkg/bad_name.fab", "pkg", "+++ text bogus\nhello\n\n+++ faber\nmain {}\n", [], [])
+        assert ¬ bad_name.ok
+        let list<diagnostic.Diagnostic> name_errs ← diagnostic.bag_errors(bad_name.diagnostics)
+        assert name_errs.length() ≡ 1
+        assert (diagnostic.diagnostic_effective_code(name_errs[0]) ⁇ "") ≡ "E0467"
+        assert_diag_span(name_errs[0], span_mod.span_new(0, 15))
+
+        let SiblingVisibilityResult bad_sexp ← prepare_sibling_test_context(25, "pkg/bad_sexp.fab", "pkg", "+++ sexp bogus\n()\n\n+++ faber\nmain {}\n", [], [])
+        assert ¬ bad_sexp.ok
+        let list<diagnostic.Diagnostic> sexp_errs ← diagnostic.bag_errors(bad_sexp.diagnostics)
+        assert sexp_errs.length() ≡ 1
+        assert (diagnostic.diagnostic_effective_code(sexp_errs[0]) ⁇ "") ≡ "E0459"
+        assert_diag_span(sexp_errs[0], span_mod.span_new(0, 15))
+
+        let SiblingVisibilityResult bad_stray ← prepare_sibling_test_context(26, "pkg/bad_stray.fab", "pkg", "+++ faber\nmain {}\n+++\n", [], [])
+        assert ¬ bad_stray.ok
+        let list<diagnostic.Diagnostic> stray_errs ← diagnostic.bag_errors(bad_stray.diagnostics)
+        assert stray_errs.length() ≡ 1
+        assert (diagnostic.diagnostic_effective_code(stray_errs[0]) ⁇ "") ≡ "E0463"
+        assert_diag_span(stray_errs[0], span_mod.span_new(18, 22))
     }
 }
 
