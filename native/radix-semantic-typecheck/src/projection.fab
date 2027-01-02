@@ -646,6 +646,11 @@ fn safe_table_get_index(table.TypeTable types, ids.IndexId id) → table.IndexEx
 }
 
 fn safe_table_equals(table.TypeTable types, ids.TypeId a, ids.TypeId b) → bool ⇥ ProjectionError {
+    check_unit(types.unit, a.unit)
+    check_unit(types.unit, b.unit)
+
+    if is_ext_type(a) or is_ext_type(b) then return ids.type_id_equal(a, b)
+
     do {
         return table.table_equals(types, a, b)
     }
@@ -788,12 +793,25 @@ fn projection_space_ref_count(ProjectionContext ctx) → unsigned {
     return ctx.space_refs.length()
 }
 
+fn check_applied_args_unit(ids.UnitId unit, list<AppliedArg> args) → void ⇥ ProjectionError {
+    for from args let arg {
+        match arg {
+            case ArgType let ty then check_unit(unit, ty.unit)
+            case ArgSize let sz then check_unit(unit, sz.unit)
+            default {}
+        }
+    }
+}
+
 @ public
 fn projection_intern_space_ref(mut ProjectionContext ctx, SpaceRefNode node) → SpaceRefId ⇥ ProjectionError {
     match node {
         case NamedSpace let def_id then check_def_id(ctx.unit, def_id)
         case BinderSpace let binder then check_unit(ctx.unit, binder.unit)
-        case SpecializeSpace let base, ? then check_unit(ctx.unit, base.unit)
+        case SpecializeSpace let base, args {
+            check_unit(ctx.unit, base.unit)
+            check_applied_args_unit(ctx.unit, args)
+        }
         case ApplySpace let base then check_unit(ctx.unit, base.unit)
         case RefineSpace let base, ? then check_unit(ctx.unit, base.unit)
         case MappingSpace let domain, codomain {
@@ -920,15 +938,7 @@ fn projection_record_policy_sub(mut ProjectionContext ctx, u32 policy_id, u32 re
 @ public
 fn projection_intern_applied(mut ProjectionContext ctx, ids.TypeId base, list<AppliedArg> args) → ids.TypeId ⇥ ProjectionError {
     check_unit(ctx.unit, base.unit)
-
-    for from args let arg {
-        match arg {
-            case ArgType let ty then check_unit(ctx.unit, ty.unit)
-            case ArgSize let sz then check_unit(ctx.unit, sz.unit)
-            default {}
-        }
-    }
-
+    check_applied_args_unit(ctx.unit, args)
     return intern_ext_type(mut ctx, variant ExtApplied { base ← base, args ← args })
 }
 
@@ -2441,6 +2451,35 @@ fn finalize_candidates(list<ResolvedProjection> candidates) → ProjectionLookup
     return variant Ambiguous { candidates ← candidates }
 }
 
+fn rewrite_source_space_ref(ProjectionSource source, SpaceRefId wrapper_ref) → ProjectionSource {
+    match source {
+        case SpaceSource let ?, owner_def_id then return variant SpaceSource { space ← wrapper_ref, owner_def_id ← owner_def_id }
+        case FieldSource let ?, owner_def_id, element_ty, layout then return variant FieldSource { domain ← wrapper_ref, owner_def_id ← owner_def_id, element_ty ← element_ty, layout ← layout }
+        default then return source
+    }
+}
+
+fn rewrite_projection_space_ref(ResolvedProjection proj, SpaceRefId wrapper_ref) → ResolvedProjection {
+    let ProjectionSource next_src ← rewrite_source_space_ref(proj.source, wrapper_ref)
+    return ResolvedProjection { name ← proj.name, source ← next_src, decl ← proj.decl, value_ty ← proj.value_ty, domain_mapping ← proj.domain_mapping }
+}
+
+fn rewrite_lookup_space_ref(ProjectionLookup found, SpaceRefId wrapper_ref) → ProjectionLookup {
+    match found {
+        case Absent then return variant Absent
+        case Resolved let proj then return variant Resolved { proj ← rewrite_projection_space_ref(proj, wrapper_ref) }
+        case Ambiguous let candidates {
+            mut list<ResolvedProjection> rewritten ← empty
+
+            for from candidates let cand {
+                rewritten.append(rewrite_projection_space_ref(cand, wrapper_ref))
+            }
+
+            return variant Ambiguous { candidates ← rewritten }
+        }
+    }
+}
+
 fn lookup_space_ref_projection(ProjectionContext ctx, SpaceRefId space_ref, ids.SymbolId name, ids.TypeId ∪ none field_elem, FieldLayout ∪ none field_layout) → ProjectionLookup ⇥ ProjectionError {
     let SpaceRefNode node ← projection_get_space_ref(ctx, space_ref)
 
@@ -2466,7 +2505,7 @@ fn lookup_space_ref_projection(ProjectionContext ctx, SpaceRefId space_ref, ids.
 
             match inner {
                 case Absent {}
-                default then return inner
+                default then return rewrite_lookup_space_ref(inner, space_ref)
             }
         }
         case SpecializeSpace let base, ? {
@@ -2474,7 +2513,7 @@ fn lookup_space_ref_projection(ProjectionContext ctx, SpaceRefId space_ref, ids.
 
             match inner {
                 case Absent {}
-                default then return inner
+                default then return rewrite_lookup_space_ref(inner, space_ref)
             }
         }
         default {}
@@ -3275,5 +3314,132 @@ describe "Applied generic structs (#5245) and effective read typing (#5255)" {
             }
         }
         assert saw_bad_step
+    }
+
+    test "Option<T> and Union<T, None> substitute overlay applied type witnesses without error" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId none_ty ← table.table_primitive(types, None)
+        let ids.SymbolId t_sym ← ids.symbol_id_new(u, 70)
+        let ids.SymbolId maybe_box_sym ← ids.symbol_id_new(u, 71)
+        let ids.SymbolId union_box_sym ← ids.symbol_id_new(u, 72)
+        let ids.TypeId t_param ← table.table_intern(mut types, variant Param { symbol_raw ← t_sym.raw })
+        let ids.TypeId opt_t ← table.table_intern(mut types, variant Option { inner ← t_param.index })
+        let ids.TypeId union_t_none ← table.table_intern(mut types, variant Union { members ← [t_param.index, none_ty.index] })
+        let ids.DefId box_def ← ids.def_id_new(u, 4800)
+        let ids.DefId holder_def ← ids.def_id_new(u, 4801)
+        let ids.TypeId box_base ← table.table_intern(mut types, variant Struct { def_raw ← box_def.raw })
+        let ids.TypeId holder_base ← table.table_intern(mut types, variant Struct { def_raw ← holder_def.raw })
+        let span_mod.Span sp ← span_mod.span_default()
+        do {
+            projection_register_struct_field(mut ctx, holder_def, maybe_box_sym, StructFieldInfo { ty ← opt_t, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            projection_register_struct_field(mut ctx, holder_def, union_box_sym, StructFieldInfo { ty ← union_t_none, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            projection_register_type_params(mut ctx, holder_def, [t_sym])
+            let ids.TypeId box_i32 ← projection_intern_applied(mut ctx, box_base, [variant ArgType { ty ← i32_ty }])
+            let ids.TypeId holder_box ← projection_intern_applied(mut ctx, holder_base, [variant ArgType { ty ← box_i32 }])
+            let ids.TypeId opt_box_i32 ← table.table_intern(mut types, variant Option { inner ← box_i32.index })
+            let ids.TypeId union_box_none ← table.table_intern(mut types, variant Union { members ← [box_i32.index, none_ty.index] })
+            let ResolvedProjection ro_opt ← expect_resolved(lookup_named_projection(types, ctx, holder_box, maybe_box_sym))
+            assert ids.type_id_equal(ro_opt.value_ty, opt_box_i32)
+            let ids.TypeId eff_opt ← effective_projection_read_type(mut types, mut ctx, holder_box, ro_opt)
+            assert ids.type_id_equal(eff_opt, opt_box_i32)
+            let ResolvedProjection ro_union ← expect_resolved(lookup_named_projection(types, ctx, holder_box, union_box_sym))
+            assert ids.type_id_equal(ro_union.value_ty, union_box_none)
+            let ids.TypeId eff_union ← effective_projection_read_type(mut types, mut ctx, holder_box, ro_union)
+            assert ids.type_id_equal(eff_union, union_box_none)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "projection_intern_space_ref rejects foreign-unit SpecializeSpace args" {
+        let ids.UnitId u1 ← ids.unit_id_new(1)
+        let ids.UnitId u2 ← ids.unit_id_new(2)
+        mut table.TypeTable types1 ← table.table_new(u1)
+        mut table.TypeTable types2 ← table.table_new(u2)
+        mut ProjectionContext ctx ← projection_context_new(u1)
+        let ids.DefId space_def ← ids.def_id_new(u1, 4810)
+        let ids.TypeId local_i32 ← table.table_intern(mut types1, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId foreign_i32 ← table.table_intern(mut types2, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.IndexId foreign_size ← table.table_intern_index(mut types2, variant Literal { value ← 4 })
+        do {
+            let SpaceRefId base_ref ← projection_intern_space_ref(mut ctx, variant NamedSpace { def_id ← space_def })
+            let SpaceRefId ok_ref ← projection_intern_space_ref(mut ctx, variant SpecializeSpace { base ← base_ref, args ← [variant ArgType { ty ← local_i32 }] })
+            assert ok_ref.index ≢ base_ref.index
+            mut bool saw_foreign_ty ← false
+            do {
+                let SpaceRefId ? ← projection_intern_space_ref(mut ctx, variant SpecializeSpace { base ← base_ref, args ← [variant ArgType { ty ← foreign_i32 }] })
+            }
+            catch err {
+                match err {
+                    case ProjForeignUnit let ?, ? then saw_foreign_ty ← true
+                    default then assert false
+                }
+            }
+            assert saw_foreign_ty
+
+            mut bool saw_foreign_sz ← false
+            do {
+                let SpaceRefId ? ← projection_intern_space_ref(mut ctx, variant SpecializeSpace { base ← base_ref, args ← [variant ArgSize { size_idx ← foreign_size }] })
+            }
+            catch err {
+                match err {
+                    case ProjForeignUnit let ?, ? then saw_foreign_sz ← true
+                    default then assert false
+                }
+            }
+            assert saw_foreign_sz
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "Point<Specialize<Named>> and Field<Refine<Named>> preserve wrapper SpaceRefId" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ProjectionContext ctx ← projection_context_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F32 })
+        let ids.SymbolId year ← ids.symbol_id_new(u, 80)
+        let ids.DefId space_id ← ids.def_id_new(u, 4820)
+        let ids.DefId axis_id ← ids.def_id_new(u, 4821)
+        let SpaceDomainSpec spec ← make_int_values_domain(mut types, space_id, axis_id, null, year, i32_ty, [2020 ∷ i128, 2022 ∷ i128], variant PredBool { value ← true })
+        do {
+            projection_register_space_domain(mut ctx, space_id, spec)
+            let SpaceRefId named_ref ← projection_intern_space_ref(mut ctx, variant NamedSpace { def_id ← space_id })
+            let SpaceRefId spec_ref ← projection_intern_space_ref(mut ctx, variant SpecializeSpace { base ← named_ref, args ← [variant ArgType { ty ← i32_ty }] })
+            let SpaceRefId ref_ref ← projection_intern_space_ref(mut ctx, variant RefineSpace { base ← named_ref, span ← span_mod.span_new(0, 10) })
+            let ids.TypeId pt_spec ← projection_intern_point(mut ctx, spec_ref)
+            let ids.TypeId fld_ref ← projection_intern_field(mut ctx, ref_ref, f32_ty, LayoutMasked)
+            let ResolvedProjection pt_proj ← expect_resolved(lookup_named_projection(types, ctx, pt_spec, year))
+            match pt_proj.source {
+                case SpaceSource let src_space, owner {
+                    assert src_space ⊭ none
+                    assert src_space.index ≡ spec_ref.index
+                    assert src_space.index ≢ named_ref.index
+                    assert ids.def_id_equal(owner, space_id)
+                }
+                default then assert false
+            }
+
+            let ResolvedProjection fld_proj ← expect_resolved(lookup_named_projection(types, ctx, fld_ref, year))
+            match fld_proj.source {
+                case FieldSource let src_domain, owner, elem, layout {
+                    assert src_domain.index ≡ ref_ref.index
+                    assert src_domain.index ≢ named_ref.index
+                    assert ids.def_id_equal(owner, space_id)
+                    assert ids.type_id_equal(elem, f32_ty)
+                    assert field_layout_equal(layout, LayoutMasked)
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
     }
 }
