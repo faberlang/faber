@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "issue": "faberlang/faber#4988",
-  "supersedes_git_revision": "d6c4a5039571092ba0fb129d2c7daa6fabab0798",
+  "supersedes_git_revision": "61f88b797ad366e7e15a5f428f0693c190bbde99",
   "provenance": {
-    "git_revision": "61f88b797ad366e7e15a5f428f0693c190bbde99",
+    "git_revision": "b1b97ed8c5d1377fdfcd2a953d422cb807ca735f",
     "git_dirty": false,
     "suite": "corpus/reference",
-    "suite_revision": "fe3beaddaa340dd62d62efb7edf674928fc3b716",
+    "suite_revision": "83cf3bf98f0007877a9ad698d3282a9776d0bb65",
     "bootstrap_pin_sha256": "5b9b1e1e257826296681f88dec457e6d83c469a65efa5a467b879be4020088e8",
     "bootstrap_pin_version": "1.42.0",
     "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)",
@@ -26,8 +26,8 @@
       "run",
       "test-device"
     ],
-    "runner_binary_sha256": "e4b03bccd0d0477cc28450be68d411b31ff43131628bc70510cab9916d429184",
-    "formatter_binary_sha256": "e4b03bccd0d0477cc28450be68d411b31ff43131628bc70510cab9916d429184",
+    "runner_binary_sha256": "117baaeacfe13e55a8b5b929371c330a2e9c1c26571179d8cb3e02cd7d0d11f0",
+    "formatter_binary_sha256": "117baaeacfe13e55a8b5b929371c330a2e9c1c26571179d8cb3e02cd7d0d11f0",
     "locale_content_sha256": "abed1bc0cc6c1cd0d93f27b4a76eb6ed803e6a0f73ca48c3d17ad1a61bb98e14",
     "library_home": "native",
     "library_content_sha256": "f76ba0455dfa91ad629a2d08682b4bbc81a6008935e5348843b868ab43b63c32",
@@ -38,15 +38,15 @@
       "translate": false,
       "formatter_mode": "in_process"
     },
-    "manifest_sha256": "14df68cfaa0ba12497db424da5ba8a4b2333e24784917da56378b1521bb7bea2",
-    "results_sha256": "53246d2a9b89b7dcc26b1231f841e60940fcdfb2523d41407f97adba6c36cf06",
-    "canonical_corpus_sha256": "ab7e677a350891be1b0b949ef0c20909daa286697511514a58687c50dbc695ef",
-    "unique_blob_count": 3539
+    "manifest_sha256": "173bab697abb66690a1893534214b6d63d117ec4d5931182a8fd9e9ba524c374",
+    "results_sha256": "89355e7e43f89fedf62504c6200b7ce8831f1abcb9fb141776f55377c9ee5801",
+    "canonical_corpus_sha256": "27dcfc82bd1833320567b5aad36d7cd0283d6d3d8a6254b88022becc243dfe32",
+    "unique_blob_count": 3545
   },
   "replays": {
     "jobs": 16,
-    "run_1_elapsed_ms": 57651,
-    "run_2_elapsed_ms": 64054,
+    "run_1_elapsed_ms": 58869,
+    "run_2_elapsed_ms": 55616,
     "verify_run_1": "ok_online",
     "verify_run_2": "ok_online",
     "compare_byte_identical": true,
@@ -56,11 +56,11 @@
     "schema": 1,
     "suite": "corpus/reference",
     "case_filter": null,
-    "filesystem_fab_count": 2342,
-    "discovered_case_count": 2342,
-    "inventoried_count": 2342,
+    "filesystem_fab_count": 2344,
+    "discovered_case_count": 2344,
+    "inventoried_count": 2344,
     "counts_by_locale": {
-      "en": 2087,
+      "en": 2089,
       "la": 255
     },
     "with_test_section_count": 8,
@@ -68,28 +68,25 @@
     "discrepancies": []
   },
   "counts_by_outcome": {
-    "emitted": 1420,
-    "expected_reject": 884,
-    "unexpected_accept": 38
+    "emitted": 1460,
+    "expected_reject": 884
   },
   "counts_by_locale": {
-    "en": 2087,
+    "en": 2089,
     "la": 255
   },
   "counts_by_locale_and_outcome": {
     "en": {
-      "emitted": 1310,
-      "expected_reject": 740,
-      "unexpected_accept": 37
+      "emitted": 1349,
+      "expected_reject": 740
     },
     "la": {
-      "emitted": 110,
-      "expected_reject": 144,
-      "unexpected_accept": 1
+      "emitted": 111,
+      "expected_reject": 144
     }
   },
   "counts_by_stage": {
-    "complete": 1454,
+    "complete": 1456,
     "prepare": 1,
     "source_analysis": 883,
     "test_only": 4
@@ -98,14 +95,12 @@
     "expected_reject_count": 884,
     "unmapped_phase_count": 0,
     "missing_expected_phase_count": 0,
-    "additional_error_codes_count": 192,
+    "additional_error_codes_count": 182,
     "volatile_binding_offset_keys": 0,
     "volatile_e1792_reason_prose_keys": 0
   },
-  "eligibility": "diagnostic_only_red",
-  "eligibility_blockers": [
-    "38 unexpected_accept case(s)"
-  ],
+  "eligibility": "eligible_green",
+  "eligibility_blockers": [],
   "remediation_prs": [
     "#5090",
     "#5092",
@@ -113,13 +108,51 @@
     "#5114",
     "#5117",
     "#5118",
-    "#5129"
+    "#5129",
+    "#5192"
   ],
+  "reconciliation_vs_previous": {
+    "previous_git_revision": "61f88b797ad366e7e15a5f428f0693c190bbde99",
+    "previous_suite_revision": "fe3beaddaa340dd62d62efb7edf674928fc3b716",
+    "previous_total_cases": 2342,
+    "new_total_cases": 2344,
+    "previous_counts_by_outcome": {
+      "emitted": 1420,
+      "expected_reject": 884,
+      "unexpected_accept": 38
+    },
+    "new_counts_by_outcome": {
+      "emitted": 1460,
+      "expected_reject": 884
+    },
+    "discrepancy_transitions": {
+      "unexpected_accept_to_emitted_via_target_faber_accepts": 38,
+      "new_main_corpus_cases_emitted": 2
+    },
+    "corpus_changes_since_previous": [
+      {
+        "case_id": "concept/space-opt-3-4/space-opt-3-4.fab",
+        "locale": "en",
+        "previous_outcome": null,
+        "new_outcome": "emitted",
+        "pr": "#5165",
+        "cause": "New corpus case added on main after #5136"
+      },
+      {
+        "case_id": "concept/space-opt-5-5/space-opt-5-5.fab",
+        "locale": "en",
+        "previous_outcome": null,
+        "new_outcome": "emitted",
+        "pr": "#5182",
+        "cause": "New corpus case added on main after #5136"
+      }
+    ]
+  },
   "reconciliation_vs_a6": {
     "a6_git_revision": "d6c4a5039571092ba0fb129d2c7daa6fabab0798",
     "a6_suite_revision": "85379bbc4defac2e3cfc8a645e2ff72bbab98e63",
     "a6_total_cases": 2338,
-    "new_total_cases": 2342,
+    "new_total_cases": 2344,
     "a6_counts_by_outcome": {
       "emitted": 1392,
       "expected_reject": 867,
@@ -128,15 +161,14 @@
       "unexpected_reject": 19
     },
     "new_counts_by_outcome": {
-      "emitted": 1420,
-      "expected_reject": 884,
-      "unexpected_accept": 38
+      "emitted": 1460,
+      "expected_reject": 884
     },
     "discrepancy_transitions": {
       "infrastructure_failure_to_emitted": 22,
       "unexpected_reject_to_emitted": 1,
       "unexpected_reject_to_expected_reject": 18,
-      "unexpected_accept_unchanged": 38
+      "unexpected_accept_to_emitted": 38
     },
     "resolved_a6_discrepancies": [
       {
@@ -145,7 +177,7 @@
         "a6_outcome": "infrastructure_failure",
         "new_outcome": "emitted",
         "remediation_pr": "#5118",
-        "cause": "Protect AIR-lane function bodies from ↤ collapse"
+        "cause": "Protect AIR-lane function bodies from \u21a4 collapse"
       },
       {
         "case_id": "annotation/cli/cli.fab",
@@ -177,7 +209,7 @@
         "a6_outcome": "infrastructure_failure",
         "new_outcome": "emitted",
         "remediation_pr": "#5118",
-        "cause": "Do not collapse inferred constructor set literal to ↤"
+        "cause": "Do not collapse inferred constructor set literal to \u21a4"
       },
       {
         "case_id": "concept/tensor-affine-dimensions/affine-dimensions.fab",
@@ -193,7 +225,7 @@
         "a6_outcome": "infrastructure_failure",
         "new_outcome": "emitted",
         "remediation_pr": "#5118",
-        "cause": "Do not collapse HirConversionRoute::Enum to ↤"
+        "cause": "Do not collapse HirConversionRoute::Enum to \u21a4"
       },
       {
         "case_id": "existing-home/copia/filter-map.fab",
@@ -201,7 +233,7 @@
         "a6_outcome": "infrastructure_failure",
         "new_outcome": "emitted",
         "remediation_pr": "#5118",
-        "cause": "Do not collapse inferred constructor set literal to ↤"
+        "cause": "Do not collapse inferred constructor set literal to \u21a4"
       },
       {
         "case_id": "kernel/stepped-size-generics/stepped-size-generics.fab",
@@ -467,658 +499,503 @@
         "remediation_pr": "#5090",
         "cause": "Authoritative diagnostic phase mapping in outcome.rs"
       }
-    ],
-    "corpus_changes_since_a6": [
-      {
-        "case_id": "concept/labeled-at-clause/labeled-at-clause.fab",
-        "locale": "en",
-        "a6_outcome": null,
-        "new_outcome": "emitted",
-        "remediation_pr": "corpus-main",
-        "cause": "New corpus case added on main after A6"
-      },
-      {
-        "case_id": "concept/reducta-pro-named-en/reducta-pro-named-en.fab",
-        "locale": "en",
-        "a6_outcome": null,
-        "new_outcome": "emitted",
-        "remediation_pr": "corpus-main",
-        "cause": "New corpus case added on main after A6"
-      },
-      {
-        "case_id": "concept/reducta-pro-named-la/reducta-pro-named-la.fab",
-        "locale": "la",
-        "a6_outcome": null,
-        "new_outcome": "emitted",
-        "remediation_pr": "corpus-main",
-        "cause": "New corpus case added on main after A6"
-      },
-      {
-        "case_id": "concept/space-opt-1-2/space-opt-1-2.fab",
-        "locale": "en",
-        "a6_outcome": null,
-        "new_outcome": "emitted",
-        "remediation_pr": "corpus-main",
-        "cause": "New corpus case added on main after A6"
-      },
-      {
-        "case_id": "operator-group/element-of/reverse-membership-pending.fab",
-        "locale": "en",
-        "a6_outcome": "expected_reject",
-        "new_outcome": "emitted",
-        "remediation_pr": "corpus-main",
-        "cause": "Feature landed on main; fixture graduated from E2064 reject to exit=0"
-      }
     ]
   },
-  "discrepancies": [
+  "faber_target_accepted_cases": [
     {
       "case_id": "concept/go-import-target-bound/go-import-target-bound.fab",
       "path": "corpus/reference/concept/go-import-target-bound/go-import-target-bound.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": "go",
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1438"
       ],
-      "reason": "expected source rejection (E1438) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "concept/python-import-impossible-coercion/python-import-impossible-coercion.fab",
       "path": "corpus/reference/concept/python-import-impossible-coercion/python-import-impossible-coercion.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1438"
       ],
-      "reason": "expected source rejection (E1438) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "concept/ts-import-impossible-coercion/ts-import-impossible-coercion.fab",
       "path": "corpus/reference/concept/ts-import-impossible-coercion/ts-import-impossible-coercion.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1438"
       ],
-      "reason": "expected source rejection (E1438) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "concept/ts-import-target-bound/ts-import-target-bound.fab",
       "path": "corpus/reference/concept/ts-import-target-bound/ts-import-target-bound.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": "ts",
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1438"
       ],
-      "reason": "expected source rejection (E1438) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/bits-param/instance-conversion-width.fab",
       "path": "corpus/reference/reject/bits-param/instance-conversion-width.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1347"
       ],
-      "reason": "expected source rejection (E1347) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/bits-param/instance-literal-out-of-range.fab",
       "path": "corpus/reference/reject/bits-param/instance-literal-out-of-range.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E0843"
       ],
-      "reason": "expected source rejection (E0843) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-assignment.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-assignment.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-binary.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-binary.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-element.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-element.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-field-saturating-fact.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-field-saturating-fact.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-field-store.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-field-store.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-field.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-field.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-import-dependent.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-import-dependent.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-import-nan.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-import-nan.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-import.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-import.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-infinity-fact.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-infinity-fact.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-infinity-trapping.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-infinity-trapping.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-local.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-local.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-nan-saturating.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-nan-saturating.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-nan-trapping.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-nan-trapping.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-ranged-arrow.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-ranged-arrow.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-remainder-finite.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-remainder-finite.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-remainder-saturating.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-remainder-saturating.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-remainder-trapping.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-remainder-trapping.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-saturating-fact.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-saturating-fact.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-trapping-overflow.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-trapping-overflow.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/const-store-policy/post-eval-unary.fab",
       "path": "corpus/reference/reject/const-store-policy/post-eval-unary.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/conversion-policy-param/en/main.fab",
       "path": "corpus/reference/reject/conversion-policy-param/en/main.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1360"
       ],
-      "reason": "expected source rejection (E1360) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/conversion-policy-param/la/main.fab",
       "path": "corpus/reference/reject/conversion-policy-param/la/main.fab",
       "locale": "la",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1360"
       ],
-      "reason": "expected source rejection (E1360) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/go-bare-conversio-failable/go-bare-conversio-failable.fab",
       "path": "corpus/reference/reject/go-bare-conversio-failable/go-bare-conversio-failable.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": "go",
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1759"
       ],
-      "reason": "expected source rejection (E1759) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/go-size-value-unbound/go-size-value-unbound.fab",
       "path": "corpus/reference/reject/go-size-value-unbound/go-size-value-unbound.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": "go",
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1760"
       ],
-      "reason": "expected source rejection (E1760) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/reducta/reducta-lockstep-range-source.fab",
       "path": "corpus/reference/reject/reducta/reducta-lockstep-range-source.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": "clif",
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E0734"
       ],
-      "reason": "expected source rejection (E0734) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/reducta/reducta-lockstep-unsupported.fab",
       "path": "corpus/reference/reject/reducta/reducta-lockstep-unsupported.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": "clif",
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E0734"
       ],
-      "reason": "expected source rejection (E0734) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/signed-param/instance-constant-out-of-range.fab",
       "path": "corpus/reference/reject/signed-param/instance-constant-out-of-range.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": null,
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1069"
       ],
-      "reason": "expected source rejection (E1069) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/typed-handled-conversion-refusal/main.fab",
       "path": "corpus/reference/reject/typed-handled-conversion-refusal/main.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": "rust",
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1765"
       ],
-      "reason": "expected source rejection (E1765) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/typed-handled-decimal-conversion-refusal/main.fab",
       "path": "corpus/reference/reject/typed-handled-decimal-conversion-refusal/main.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": "rust",
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1765"
       ],
-      "reason": "expected source rejection (E1765) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/typed-handled-decimal-parse-refusal/main.fab",
       "path": "corpus/reference/reject/typed-handled-decimal-parse-refusal/main.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": "rust",
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1761"
       ],
-      "reason": "expected source rejection (E1761) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     },
     {
       "case_id": "reject/typed-handled-parse-refusal/main.fab",
       "path": "corpus/reference/reject/typed-handled-parse-refusal/main.fab",
       "locale": "en",
-      "has_test_section": false,
-      "test_only": false,
-      "outcome": "unexpected_accept",
-      "reference_stage": "complete",
-      "normalization_status": "succeeded",
       "bound_target": "rust",
-      "diagnostic_keys": [],
-      "expected_reject_tokens": [
+      "shared_reject_tokens": [
         "E1761"
       ],
-      "reason": "expected source rejection (E1761) but frontend emitted output"
+      "outcome": "emitted",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "adjudication_pr": "#5192"
     }
-  ]
+  ],
+  "discrepancies": []
 }
