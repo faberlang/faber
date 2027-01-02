@@ -183,8 +183,8 @@ pub use numeric_width::{
 };
 /// Bounded observed-group key table and field carrier, defined in `observed_group.rs`.
 pub use observed_group::{
-    NamedGroupReductionPlan, ObservedGroupError, ObservedGroupField, ObservedGroupKeyError,
-    ObservedGroupKeyTable, classify_observed_group_key_type,
+    NamedGroupKeySpec, NamedGroupReductionPlan, ObservedGroupError, ObservedGroupField,
+    ObservedGroupKeyError, ObservedGroupKeyTable, classify_observed_group_key_type,
 };
 /// Ordered relational schema metadata from `schema.rs`, carrying symbols and type handles.
 pub use schema::{SchemaColumnDef, SchemaDef};

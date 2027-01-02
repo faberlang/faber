@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4949"
+diagnostics = ["E2077"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space SpaceA {
+    axis i32 year ∈ [2010, 2012]
+}
+
+space SpaceB {
+    axis i32 region ∈ [1, 2]
+}
+
+fn bad(field<SpaceA, i64> vals) → void {
+    let _ a ← reduce via sum from vals per [year, region]
+}

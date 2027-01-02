@@ -1028,14 +1028,16 @@ impl FunctionBuilder<'_> {
     fn validate_observed_group_map(
         &mut self,
         group: &HirExpression,
-        key_ty: TypeId,
+        map_key_ty: TypeId,
         op: radix_hir::HirReductionOp,
         span: Span,
     ) -> Option<()> {
         let group_keys = radix_hir::reduction_group_keys(group);
-        if group_keys.len() != 1 {
-            self.errors
-                .push(MirError::not_yet(span, "multi-key named group reduction pending #4949"));
+        if group_keys.is_empty() {
+            self.errors.push(MirError::unsupported(
+                span,
+                "observed-group reduction requires at least one key",
+            ));
             return None;
         }
         if !matches!(op, radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Product) {
@@ -1043,12 +1045,38 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(span, "named-key space reduction operator"));
             return None;
         }
-        if radix_types::classify_observed_group_key_type(self.types, key_ty).is_err() {
+        if group_keys.len() == 1 {
+            if radix_types::classify_observed_group_key_type(self.types, map_key_ty).is_err() {
+                self.errors.push(MirError::unsupported(
+                    group_keys[0].span,
+                    "observed-group reduction key must be a bounded non-null integer",
+                ));
+                return None;
+            }
+            return Some(());
+        }
+        let Type::Tuple(slot_tys) = self.normalized_type(map_key_ty) else {
             self.errors.push(MirError::unsupported(
-                group_keys[0].span,
-                "observed-group reduction key must be a bounded non-null integer",
+                span,
+                "multi-key observed-group reduction requires a tuple key map",
             ));
             return None;
+        };
+        if slot_tys.len() != group_keys.len() {
+            self.errors.push(MirError::unsupported(
+                span,
+                "multi-key observed-group reduction key arity mismatch",
+            ));
+            return None;
+        }
+        for (key_expr, &slot_ty) in group_keys.iter().zip(slot_tys.iter()) {
+            if radix_types::classify_observed_group_key_type(self.types, slot_ty).is_err() {
+                self.errors.push(MirError::unsupported(
+                    key_expr.span,
+                    "observed-group reduction key must be a bounded non-null integer",
+                ));
+                return None;
+            }
         }
         Some(())
     }
@@ -1275,6 +1303,52 @@ impl FunctionBuilder<'_> {
         Some(id)
     }
 
+    /// Lower one or more observed-group key expressions into a single MIR operand:
+    /// the scalar key directly when `keys.len() == 1`, or a positional `Tuple`
+    /// aggregate matching authored `per [...]` slot order when `keys.len() >= 2`.
+    pub(super) fn lower_observed_group_key_operand(
+        &mut self,
+        group: &HirExpression,
+        map_key_ty: TypeId,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let group_keys = radix_hir::reduction_group_keys(group);
+        if group_keys.len() == 1 {
+            let key_expr = group_keys[0];
+            let raw_key = self.lower_expr_value(key_expr)?;
+            let key_mir_ty = MirType::semantic(map_key_ty);
+            return Some(match key_expr.ty {
+                Some(from_ty) => self.convert_space_operand(raw_key, from_ty, key_mir_ty, key_expr.span)?,
+                None => raw_key,
+            });
+        }
+        let slot_tys = match self.normalized_type(map_key_ty) {
+            Type::Tuple(elems) if elems.len() == group_keys.len() => elems.clone(),
+            _ => {
+                self.errors.push(MirError::unsupported(
+                    span,
+                    "multi-key observed-group reduction requires a tuple key matching key count",
+                ));
+                return None;
+            }
+        };
+        let mut fields = Vec::with_capacity(group_keys.len());
+        for (key_expr, slot_ty) in group_keys.iter().zip(slot_tys) {
+            let raw_key = self.lower_expr_value(key_expr)?;
+            let slot_mir_ty = MirType::semantic(slot_ty);
+            let val = match key_expr.ty {
+                Some(from_ty) => self.convert_space_operand(raw_key, from_ty, slot_mir_ty, key_expr.span)?,
+                None => raw_key,
+            };
+            fields.push(MirAggregateItem::Operand(val));
+        }
+        Some(self.construct_temp(
+            MirAggregateKind::Tuple,
+            MirAggregateFields::Ordered(fields),
+            MirType::semantic(map_key_ty),
+            span,
+        ))
+    }
     fn bind_space_reduction_named_axes(
         &mut self,
         expr_id: radix_hir::HirId,
@@ -1425,10 +1499,8 @@ impl FunctionBuilder<'_> {
         result_ty: MirType,
     ) -> Option<MirOperand> {
         let ReductionExpr { op, coordinates, filter, conversion, expr, .. } = reduction;
-        let key_expr = radix_hir::reduction_group_keys(group).first().copied()?;
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
-        let key_mir_ty = MirType::semantic(key_ty);
         let map_local = self.init_observed_group_map(result_ty, expr.span);
         if descriptor.is_empty() || descriptor.is_constantly_false {
             return Some(MirOperand::Place(MirPlace::local(map_local)));
@@ -1602,11 +1674,7 @@ impl FunctionBuilder<'_> {
             });
             builder.terminate_open_current(MirTerminatorKind::Goto(yielded), expr.span);
             builder.switch_to(yielded);
-            let raw_key = builder.lower_expr_value(key_expr)?;
-            let key_val = match key_expr.ty {
-                Some(from_ty) => builder.convert_space_operand(raw_key, from_ty, key_mir_ty, key_expr.span)?,
-                None => raw_key,
-            };
+            let key_val = builder.lower_observed_group_key_operand(group, key_ty, expr.span)?;
             builder.emit_observed_group_map_update(
                 map_local,
                 key_val,
@@ -1676,10 +1744,8 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         };
-        let key_expr = radix_hir::reduction_group_keys(group).first().copied()?;
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
-        let key_mir_ty = MirType::semantic(key_ty);
         let result_ty = MirType::semantic(expr.ty?);
         let elem_ty = MirType::semantic(element);
         let Some(list_ty_id) = radix_semantic_core::lista_tensor_conversio::lista_numerus_type(self.types) else {
@@ -1930,11 +1996,7 @@ impl FunctionBuilder<'_> {
             } else {
                 elem_val
             };
-            let raw_key = builder.lower_expr_value(key_expr)?;
-            let key_val = match key_expr.ty {
-                Some(from_ty) => builder.convert_space_operand(raw_key, from_ty, key_mir_ty, key_expr.span)?,
-                None => raw_key,
-            };
+            let key_val = builder.lower_observed_group_key_operand(group, key_ty, expr.span)?;
             builder.emit_observed_group_map_update(map_local, key_val, term_val, term_id, value_ty, op, expr.span)?;
             builder.terminate_open_current(MirTerminatorKind::Goto(increment), expr.span);
             builder.switch_to(increment);

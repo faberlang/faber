@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4949"
+diagnostics = ["E1008"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Row {
+    let i32 pub_id
+    let f64 ratio
+    let i64 checkouts
+}
+
+fn bad(list<Row> rows) → void {
+    let _ a ← reduce via sum from rows per [pub_id, ratio] let r {
+        return r.checkouts
+    }
+}

@@ -1,0 +1,363 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4949"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+class Checkout {
+    let i32 pub_id
+    let i32 year
+    let i64 count
+}
+
+class MixedCheckout {
+    let i32 pub_id
+    let u16 year
+    let i64 count
+}
+
+class DeptCheckout {
+    let i32 pub_id
+    let i32 year
+    let i32 dept
+    let i64 count
+}
+
+space Sales {
+    axis i32 region ∈ [10, 20]
+    axis i32 year ∈ [2010, 2012]
+    axis i32 qty ∈ [2, 5]
+}
+
+space SignedSales {
+    axis i32 region ∈ [10, 20]
+    axis i32 year ∈ [2010, 2012]
+    axis i32 delta ∈ [-3, 3]
+}
+
+space HoleSales {
+    axis i32 region ∈ [10, 20]
+    axis i32 year ∈ [2010, 2011, 2012]
+    axis i32 qty ∈ [2, 5]
+
+    without region ≡ 10 and year ≡ 2011
+}
+
+fn sum_by_pub_year(list<Checkout> rows) → map<tuple<pub_id: i32, year: i32>, i64> {
+    return ∑ from rows per [pub_id, year] let r ∴ r.count
+}
+
+fn sum_by_year_pub(list<Checkout> rows) → map<tuple<year: i32, pub_id: i32>, i64> {
+    return ∑ from rows per [year, pub_id] let r ∴ r.count
+}
+
+fn sum_mixed_fwd(list<MixedCheckout> rows) → map<tuple<pub_id: i32, year: u16>, i64> {
+    return ∑ from rows per [pub_id, year] let r ∴ r.count
+}
+
+fn sum_mixed_rev(list<MixedCheckout> rows) → map<tuple<year: u16, pub_id: i32>, i64> {
+    return ∑ from rows per [year, pub_id] let r ∴ r.count
+}
+
+fn sum_records(list<record<pub_id: i32, year: i32, count: i64>> rows) → map<tuple<pub_id: i32, year: i32>, i64> {
+    return ∑ from rows per [pub_id, year] let r ∴ r.count
+}
+
+fn sum_tensor(tensor<Checkout, [3]> rows) → map<tuple<pub_id: i32, year: i32>, i64> {
+    return ∑ from rows per [pub_id, year] let r ∴ r.count
+}
+
+fn sum_tensor_mixed_coord(tensor<Checkout, [3]> rows) → map<tuple<pub_id: i32, idx: signed>, i64> {
+    return ∑ from rows at [i] per [pub_id, i] let r ∴ r.count
+}
+
+fn sum_filtered_empty(list<Checkout> rows) → map<tuple<pub_id: i32, year: i32>, i64> {
+    return ∑ from rows per [pub_id, year] let r if year ≻ 9999 ∴ r.count
+}
+
+fn sum_with_keys_in_filter_body(list<Checkout> rows) → map<tuple<pub_id: i32, year: i32>, i128> {
+    return ∑ from rows per [pub_id, year] let r if pub_id ≢ 9 and year ≽ 2010 ∴ r.count + (pub_id ↦ i64) + (year ↦ i64)
+}
+
+fn sum_three_keys(list<DeptCheckout> rows) → map<tuple<pub_id: i32, year: i32, dept: i32>, i64> {
+    return ∑ from rows per [pub_id, year, dept] let r ∴ r.count
+}
+
+fn check_record_groups() → void ⇥ ConversionFault {
+    let i32 a ← 1
+    let i32 b ← 2
+    let i32 y2010 ← 2010
+    let i32 y2012 ← 2012
+
+    # Acceptance: (A, 2010, 3), (B, 2012, 4), (B, 2012, 5) => exactly two groups.
+    let list<Checkout> rows ← [Checkout { pub_id ← 1, year ← 2010, count ← 3 }, Checkout { pub_id ← 2, year ← 2012, count ← 4 }, Checkout { pub_id ← 2, year ← 2012, count ← 5 }]
+    let _ fwd ← sum_by_pub_year(rows)
+    let _ rev ← sum_by_year_pub(rows)
+
+    let _ k_a_2010 ← tuple<pub_id: i32, year: i32> [a, y2010]
+    let _ k_b_2012 ← tuple<pub_id: i32, year: i32> [b, y2012]
+    let _ k_a_2012 ← tuple<pub_id: i32, year: i32> [a, y2012]
+    let _ k_b_2010 ← tuple<pub_id: i32, year: i32> [b, y2010]
+    let _ rk_2010_a ← tuple<year: i32, pub_id: i32> [y2010, a]
+    let _ rk_2012_b ← tuple<year: i32, pub_id: i32> [y2012, b]
+
+    assert fwd.length() ≡ 2
+    assert k_a_2010 ∈ fwd
+    assert fwd ∋ k_b_2012
+    assert k_a_2012 ∉ fwd
+    assert k_b_2010 ∉ fwd
+    assert fwd[[a, y2010]] ≡ 3
+    assert fwd[[b, y2012]] ≡ 9
+    assert fwd[k_a_2010] ≡ 3
+    assert fwd.get(k_b_2012) ⁇ (-1) ≡ 9
+    assert fwd.get(k_a_2012) ≡ null
+    assert fwd.get(k_b_2010) ≡ null
+
+    # Reversing key list swaps slot order while preserving associated values.
+    assert rev.length() ≡ 2
+    assert rk_2010_a ∈ rev
+    assert rk_2012_b ∈ rev
+    assert rev[[y2010, a]] ≡ 3
+    assert rev[[y2012, b]] ≡ 9
+    assert tuple<year: i32, pub_id: i32> [a, y2010] ∉ rev
+    assert tuple<pub_id: i32, year: i32> [y2010, a] ∉ fwd
+
+    # Mixed key widths verify result map key tuple swaps slot types.
+    let list<MixedCheckout> mrows ← [MixedCheckout { pub_id ← 1, year ← 2010, count ← 3 }, MixedCheckout { pub_id ← 2, year ← 2012, count ← 4 }, MixedCheckout { pub_id ← 2, year ← 2012, count ← 5 }]
+    let _ mfwd ← sum_mixed_fwd(mrows)
+    let _ mrev ← sum_mixed_rev(mrows)
+    let u16 yu2010 ← 2010
+    let u16 yu2012 ← 2012
+    assert mfwd.length() ≡ 2
+    assert mfwd[[a, yu2010]] ≡ 3
+    assert mfwd[[b, yu2012]] ≡ 9
+    assert mrev.length() ≡ 2
+    assert mrev[[yu2010, a]] ≡ 3
+    assert mrev[[yu2012, b]] ≡ 9
+
+    # Structural record list and tensor sources.
+    let list<record<pub_id: i32, year: i32, count: i64>> recs ← [record<pub_id: i32, year: i32, count: i64> { pub_id ← 1, year ← 2010, count ← 3 }, record<pub_id: i32, year: i32, count: i64> { pub_id ← 2, year ← 2012, count ← 4 }, record<pub_id: i32, year: i32, count: i64> { pub_id ← 2, year ← 2012, count ← 5 }]
+    let _ rec_totals ← sum_records(recs)
+    assert rec_totals.length() ≡ 2
+    assert rec_totals[[a, y2010]] ≡ 3
+    assert rec_totals[[b, y2012]] ≡ 9
+    assert k_a_2012 ∉ rec_totals
+
+    let tensor<Checkout, [3]> row_tensor ↤ rows
+    let _ ten_totals ← sum_tensor(row_tensor)
+    assert ten_totals.length() ≡ 2
+    assert ten_totals[[a, y2010]] ≡ 3
+    assert ten_totals[[b, y2012]] ≡ 9
+
+    # Mixed member key + positional coordinate on tensor source.
+    let _ ten_mixed ← sum_tensor_mixed_coord(row_tensor)
+    assert ten_mixed.length() ≡ 3
+    assert ten_mixed[[a, 0]] ≡ 3
+    assert ten_mixed[[b, 1]] ≡ 4
+    assert ten_mixed[[b, 2]] ≡ 5
+
+    # Composite-key iteration and tuple ref iteration.
+    mut i64 check_sum ← 0
+
+    for from fwd at [p, y] let v {
+        check_sum ← check_sum + v
+    }
+
+    assert check_sum ≡ 12
+
+    mut i32 key_sum ← 0
+
+    for ref rev let k {
+        key_sum ← key_sum + k[0] + k[1]
+    }
+
+    assert key_sum ≡ 2010 + 1 + 2012 + 2
+
+    # Three-key grouping.
+    let list<DeptCheckout> drows ← [DeptCheckout { pub_id ← 1, year ← 2010, dept ← 7, count ← 3 }, DeptCheckout { pub_id ← 1, year ← 2010, dept ← 8, count ← 5 }, DeptCheckout { pub_id ← 1, year ← 2010, dept ← 7, count ← 2 }]
+    let _ dtot ← sum_three_keys(drows)
+    assert dtot.length() ≡ 2
+    let i32 d7 ← 7
+    let i32 d8 ← 8
+    assert dtot[[a, y2010, d7]] ≡ 5
+    assert dtot[[a, y2010, d8]] ≡ 5
+
+    # Filter and body referencing multiple keys.
+    let list<Checkout> with_drop ← [Checkout { pub_id ← 9, year ← 2010, count ← 100 }, Checkout { pub_id ← 1, year ← 2009, count ← 50 }, Checkout { pub_id ← 1, year ← 2010, count ← 3 }, Checkout { pub_id ← 2, year ← 2012, count ← 4 }, Checkout { pub_id ← 2, year ← 2012, count ← 5 }]
+    let _ fk ← sum_with_keys_in_filter_body(with_drop)
+    assert fk.length() ≡ 2
+    assert fk[[a, y2010]] ≡ 2014
+    assert fk[[b, y2012]] ≡ 4037
+
+    # Mixed member + outer-bound key.
+    let i32 tag ← 42
+    let map<tuple<i32, i32>, i64> tagged ← ∑ from rows per [pub_id, tag] let r ∴ r.count
+    assert tagged.length() ≡ 2
+    assert tagged[[a, tag]] ≡ 3
+    assert tagged[[b, tag]] ≡ 9
+
+    # Product reduction.
+    let map<tuple<pub_id: i32, year: i32>, i64> prod ← ∏ from rows per [pub_id, year] let r ∴ r.count
+    assert prod.length() ≡ 2
+    assert prod[[a, y2010]] ≡ 3
+    assert prod[[b, y2012]] ≡ 20
+
+    # Shuffled input produces identical keyed entries.
+    let list<Checkout> shuffled ← [Checkout { pub_id ← 2, year ← 2012, count ← 5 }, Checkout { pub_id ← 1, year ← 2010, count ← 3 }, Checkout { pub_id ← 2, year ← 2012, count ← 4 }]
+    let _ shuf ← sum_by_pub_year(shuffled)
+    assert shuf.length() ≡ 2
+    assert shuf[[a, y2010]] ≡ fwd[[a, y2010]]
+    assert shuf[[b, y2012]] ≡ fwd[[b, y2012]]
+
+    # Observed zero group stays distinct from absent.
+    let list<Checkout> zero_rows ← [Checkout { pub_id ← 1, year ← 2010, count ← 7 }, Checkout { pub_id ← 1, year ← 2010, count ← -7 }]
+    let _ zeros ← sum_by_pub_year(zero_rows)
+    assert zeros.length() ≡ 1
+    assert k_a_2010 ∈ zeros
+    assert zeros[[a, y2010]] ≡ 0
+    assert k_a_2012 ∉ zeros
+
+    # Empty source and filtered-empty result.
+    let list<Checkout> empty_rows ← []
+    let _ emp ← sum_by_pub_year(empty_rows)
+    assert emp.length() ≡ 0
+    let _ femp ← sum_filtered_empty(rows)
+    assert femp.length() ≡ 0
+
+    # Source expression evaluated exactly once.
+    mut signed calls ← 0
+    let _ make_rows ← fn () capture → list<Checkout> {
+        calls ← calls + 1
+        return rows
+    }
+    let map<tuple<pub_id: i32, year: i32>, i64> once ← ∑ from make_rows() per [pub_id, year] let r ∴ r.count
+    assert calls ≡ 1
+    assert once.length() ≡ 2
+    assert once[[b, y2012]] ≡ 9
+
+    console.out ⇇ "record len=§ a=§ b=§ rev=§ prod=§\n"(fwd.length(), fwd[[a, y2010]], fwd[[b, y2012]], rev[[y2012, b]], prod[[b, y2012]])
+}
+
+fn check_space_and_field_groups() → void ⇥ ConversionFault {
+    let i32 r10 ← 10
+    let i32 r20 ← 20
+    let i32 y2010 ← 2010
+    let i32 y2011 ← 2011
+    let i32 y2012 ← 2012
+
+    # Omitted `at` multi-key space grouping.
+    let _ st ← ∑ from Sales per [region, year] let p ∴ p.qty
+    assert st.length() ≡ 4
+    assert st[[r10, y2010]] ≡ 7
+    assert st[[r20, y2012]] ≡ 7
+    assert tuple<i32, i32> [r10, y2011] ∉ st
+
+    # Reversed key order swaps tuple slots.
+    let _ srev ← ∑ from Sales per [year, region] let p ∴ p.qty
+    assert srev.length() ≡ 4
+    assert srev[[y2010, r10]] ≡ 7
+    assert srev[[y2012, r20]] ≡ 7
+    assert tuple<i32, i32> [r10, y2010] ∉ srev
+
+    # Product over multi-key space.
+    let _ sprod ← ∏ from Sales per [region, year] let p ∴ p.qty
+    assert sprod.length() ≡ 4
+    assert sprod[[r10, y2010]] ≡ 10
+
+    # Observed zero group distinct from absent.
+    let _ szero ← ∑ from SignedSales per [region, year] let p ∴ p.delta
+    assert szero.length() ≡ 4
+    assert tuple<i32, i32> [r10, y2010] ∈ szero
+    assert szero[[r10, y2010]] ≡ 0
+    assert tuple<i32, i32> [r10, y2011] ∉ szero
+
+    # Filtered-empty space result.
+    let _ sempty ← ∑ from Sales per [region, year] let p if year ≻ 3000 ∴ p.qty
+    assert sempty.length() ≡ 0
+
+    # Space with `without` hole excludes (10, 2011) while keeping (20, 2011).
+    let _ htot ← ∑ from HoleSales per [region, year] let p ∴ p.qty
+    assert htot.length() ≡ 5
+    assert tuple<i32, i32> [r10, y2011] ∉ htot
+    assert tuple<i32, i32> [r20, y2011] ∈ htot
+    assert htot[[r20, y2011]] ≡ 7
+
+    # Labeled `at [region: i, year: j, qty: k]` with multi-key `per [region, year]`.
+    let _ hlab ← ∑ from HoleSales at [region: i, year: j, qty: k] per [region, year] let p ∴ region + year + i + j + p.qty
+    assert hlab.length() ≡ 5
+    assert tuple<i32, i32> [r10, y2011] ∉ hlab
+
+    # (r20=20, i=1, y2012=2012, j=2): (20+2012+1+2+2) + (20+2012+1+2+5) = 4077
+    assert hlab[[r20, y2012]] ≡ 4077
+
+    # Mixed labeled axis + positional coordinate: `per [region, j]` across hole.
+    let _ hmix ← ∑ from HoleSales at [region: i, year: j, qty: k] per [region, j] let p ∴ p.qty
+    assert hmix.length() ≡ 5
+    assert tuple<i32, signed> [r10, 1] ∉ hmix
+    assert tuple<i32, signed> [r20, 1] ∈ hmix
+    assert hmix[[r10, 0]] ≡ 7
+    assert hmix[[r20, 2]] ≡ 7
+
+    # Domain-indexed field over HoleSales (5 valid (region, year) pairs × 2 qty = 10 cells).
+    let tensor<i64, [10]> raw ↤ [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    let field<HoleSales, i64> vals ↤ raw
+    let _ ftot ← reduce via sum from vals per [region, year]
+    assert ftot.length() ≡ 5
+    assert tuple<i32, i32> [r10, y2011] ∉ ftot
+    assert ftot[[r10, y2010]] ≡ 3
+    assert ftot[[r10, y2012]] ≡ 7
+    assert ftot[[r20, y2010]] ≡ 11
+    assert ftot[[r20, y2011]] ≡ 15
+    assert ftot[[r20, y2012]] ≡ 19
+
+    # Labeled `at` + filter on field verifies compact ordinal stays aligned across skips.
+    let _ ffilt ← ∑ from vals at [region: i, year: j, qty: k] per [region, year] let v if region ≢ 10 ∴ v
+    assert ffilt.length() ≡ 3
+    assert tuple<i32, i32> [r10, y2010] ∉ ffilt
+    assert ffilt[[r20, y2010]] ≡ 11
+    assert ffilt[[r20, y2011]] ≡ 15
+    assert ffilt[[r20, y2012]] ≡ 19
+
+    let _ fprod ← reduce via product from vals per [region, year]
+    assert fprod.length() ≡ 5
+    assert fprod[[r10, y2010]] ≡ 2
+    assert fprod[[r20, y2012]] ≡ 90
+
+    console.out ⇇ "space=§ hole=§ lab=§ field=§ fprod=§\n"(st.length(), htot.length(), hlab[[r20, y2012]], ftot[[r20, y2011]], fprod[[r20, y2012]])
+}
+
+main {
+    do {
+        check_record_groups()
+        check_space_and_field_groups()
+    }
+    catch err {
+        assert false
+    }
+}
+
++++ text stdout
+record len=2 a=3 b=9 rev=9 prod=20
+space=4 hole=5 lab=4077 field=15 fprod=90
