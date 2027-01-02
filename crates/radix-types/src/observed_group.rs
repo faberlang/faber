@@ -26,6 +26,25 @@ use radix_lexer::Symbol as LexSymbol;
 /// Maximum alias/access-marker hops followed when classifying a grouping key type.
 const MAX_KEY_PEEL_STEPS: usize = 64;
 
+/// Resolved single-key named record/class member grouped reduction plan (`#4948`).
+///
+/// Recorded by typechecking on [`TypeTable::named_group_reductions`] keyed by the
+/// reduction expression's `HirId.0`, and consumed by MIR lowering so it never has
+/// to re-resolve member projections or guess field symbols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NamedGroupReductionPlan {
+    /// Synthetic `DefId` bound to the grouping key value inside `filter` and `body`.
+    pub key_def_id: DefId,
+    /// Resolved readable record/class member name symbol to project from each row.
+    pub field_name: LexSymbol,
+    /// Validated bounded non-null integer key type (`map<key_ty, value_ty>` key).
+    pub key_ty: TypeId,
+    /// Validated fixed integer width fitting in `i128`.
+    pub key_width: NumericWidth,
+    /// Result cell payload type stored per observed key (`map<key_ty, value_ty>` value).
+    pub value_ty: TypeId,
+}
+
 /// Reason a candidate grouping key type cannot use the initial bounded integer carrier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ObservedGroupKeyError {

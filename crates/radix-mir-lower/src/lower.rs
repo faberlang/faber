@@ -543,6 +543,8 @@ pub fn lower_analyzed_unit(
     types.resolved_generic_calls = unit.types.resolved_generic_calls.clone();
     // The scaled-view evidence is keyed by HIR identity and is not in the arena snapshot.
     types.scaled_contractions = unit.types.scaled_contractions.clone();
+    // Resolved single-key named record/class member grouped reductions (#4948).
+    types.named_group_reductions = unit.types.named_group_reductions.clone();
     // Checked space domain specs and inline refinements live on the analyzed TypeTable and must travel to MIR/CLIF.
     types.copy_space_metadata_from(unit.types);
     // Same law for the interner: lowering-added runtime and diagnostic symbols intern into this

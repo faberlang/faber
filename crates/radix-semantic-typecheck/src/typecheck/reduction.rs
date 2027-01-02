@@ -1428,8 +1428,9 @@ pub fn check_reduction_expr(
     // Resolve fresh `per [name]` named-group-key candidates via #4945 `lookup_named_projection`.
     let mut candidate_defs: Vec<DefId> = Vec::with_capacity(owned_candidates.len());
     let mut candidate_failed = false;
+    let mut candidate_is_record_member = true;
+    let mut bound_candidates: Vec<(DefId, Symbol, TypeId)> = Vec::new();
     if !owned_candidates.is_empty() {
-        let mut bound_candidates: Vec<(DefId, TypeId)> = Vec::new();
         for cand in &owned_candidates {
             let key_spelling = checker
                 .interner
@@ -1446,9 +1447,15 @@ pub fn check_reduction_expr(
                 }
             };
             let cand_ty = match lookup {
-                super::projection_lookup::ProjectionLookup::Resolved(proj) => proj.value_ty,
+                super::projection_lookup::ProjectionLookup::Resolved(proj) => {
+                    if proj.domain_mapping.is_some() {
+                        candidate_is_record_member = false;
+                    }
+                    proj.value_ty
+                }
                 super::projection_lookup::ProjectionLookup::Absent => {
                     candidate_failed = true;
+                    candidate_is_record_member = false;
                     checker.error_id_with_args(
                         SemanticErrorKind::TypeMismatch,
                         radix_diagnostics::DiagnosticId::GroupKeyUnknown,
@@ -1459,6 +1466,7 @@ pub fn check_reduction_expr(
                 }
                 super::projection_lookup::ProjectionLookup::Ambiguous(_) => {
                     candidate_failed = true;
+                    candidate_is_record_member = false;
                     checker.error_id_with_args(
                         SemanticErrorKind::TypeMismatch,
                         radix_diagnostics::DiagnosticId::GroupKeyAmbiguous,
@@ -1468,13 +1476,28 @@ pub fn check_reduction_expr(
                     checker.error_type
                 }
             };
-            if !bound_candidates.iter().any(|(def, _)| *def == cand.def_id) {
+            if !bound_candidates
+                .iter()
+                .any(|(def, _, _)| *def == cand.def_id)
+            {
                 checker.insert_binding_with_scalar(cand.def_id, cand_ty, false, false);
-                bound_candidates.push((cand.def_id, cand_ty));
+                bound_candidates.push((cand.def_id, cand.name, cand_ty));
                 candidate_defs.push(cand.def_id);
             }
         }
     }
+    let group_key_count = group
+        .as_deref()
+        .map_or(0, |g| radix_hir::reduction_group_keys(g).len());
+    let group_span = group.as_deref().map_or(span, |g| g.span);
+    let is_named_record_group_source = matches!(
+        checker.types.get(source_dispatch),
+        Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Tensor(_, _)
+            | Type::Matrix(_, _)
+    );
     let group_uses_labeled_coord = group.as_deref().is_some_and(|g| {
         radix_hir::reduction_group_keys(g).iter().any(
             |key| matches!(key.kind, HirExpressionKind::Path(id) if labeled_defs.contains(&id)),
@@ -1662,13 +1685,15 @@ pub fn check_reduction_expr(
         });
         checker.control_stack.pop();
         let term = inferred.unwrap_or(checker.error_type);
+        let mut term_extra_roots = point_pattern_defs.clone();
+        term_extra_roots.extend(candidate_defs.iter().copied());
         check_term_body_laws(
             checker,
             coordinates,
             binding,
             body,
             false,
-            &point_pattern_defs,
+            &term_extra_roots,
             is_space,
         );
         checker.resolve_inferred_type(term)
@@ -1781,11 +1806,61 @@ pub fn check_reduction_expr(
     }
     if grouped {
         if has_named_group {
-            // Named-key grouped reductions (#4946) resolve to the pending
-            // ObservedKeyField carrier (#5052) rather than a fixed bucket tensor.
+            // Named-key grouped reductions (#4946). Single-key record/class member
+            // grouping on host list/array/tensor sources resolves to `map<K, V>`
+            // under the #4944/#5052 observed-key contract (#4948).
             if candidate_failed {
                 return checker.error_type;
             }
+            if !is_space
+                && !is_field_source
+                && !checker.body.posture.is_device_function()
+                && is_named_record_group_source
+                && candidate_is_record_member
+                && bound_candidates.len() == 1
+                && group_key_count == 1
+                && matches!(op, HirReductionOp::Sum | HirReductionOp::Product)
+            {
+                let (key_def_id, field_name, key_ty) = bound_candidates[0];
+                match observed_grouped_result_cell(checker, result, key_ty) {
+                    Ok(GroupedResultCarrier::ObservedKeyField {
+                        key_ty,
+                        key_width,
+                        value_ty,
+                        ..
+                    }) => {
+                        checker.types.named_group_reductions.insert(
+                            expr_id.0,
+                            radix_types::NamedGroupReductionPlan {
+                                key_def_id,
+                                field_name,
+                                key_ty,
+                                key_width,
+                                value_ty,
+                            },
+                        );
+                        let number = checker.number_type();
+                        checker.types.array(number);
+                        checker.types.option(number);
+                        checker.types.option(element);
+                        checker.types.option(value_ty);
+                        return checker.types.map(key_ty, value_ty);
+                    }
+                    Err(_) => {
+                        checker.error_id(
+                            SemanticErrorKind::TypeMismatch,
+                            radix_diagnostics::DiagnosticId::ReductionGroupKeyNotInteger,
+                            group_span,
+                        );
+                        return checker.error_type;
+                    }
+                    Ok(GroupedResultCarrier::FixedBucketTensor { .. }) => {
+                        unreachable!("observed_grouped_result_cell always returns ObservedKeyField")
+                    }
+                }
+            }
+            // Space/field (#4947), multi-key (#4949), count/extrema (#4976), and
+            // device (#4955) named-key grouped reductions stay pending.
             return checker.types.primitive(Primitive::Unknown);
         }
         if let Some((_, shape)) = expected_group {

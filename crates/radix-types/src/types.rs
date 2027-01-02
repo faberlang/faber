@@ -254,6 +254,10 @@ pub struct TypeTable {
     /// propagated across specialization clones so AIR and MIR lowering read the same map.
     /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
     pub tensor_permutations: FxHashMap<u32, Vec<u8>>,
+    /// Resolved single-key named record/class member grouped reductions keyed by
+    /// the reduction expression's `HirId.0` (`#4948`).
+    /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
+    pub named_group_reductions: FxHashMap<u32, crate::observed_group::NamedGroupReductionPlan>,
     /// Checked declaration-ordered axis domains for each `spatium` declaration (`DefId`).
     /// Populated during typechecking so constraints, methods, shape/capacity queries, and
     /// specialization read one shared domain model.
