@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Space predicates reject wrong element types in reverse list membership."
+diagnostics = ["E0962"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Worker {
+    axis signed team ∈ 0 ‥ 4
+}
+
+space Bad = Worker { with [2, 3] ∋ "bad" }

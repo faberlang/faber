@@ -11,7 +11,8 @@
 //! rejected at their exact source spans while preserving existing scalar range diagnostics.
 
 use super::space::{
-    is_unbounded_or_nonfinite_expr, peel_implicit_store_wrappers, static_const_int_expr_with,
+    MembershipCarrierKind, classify_membership_binop, is_unbounded_or_nonfinite_expr,
+    peel_implicit_store_wrappers, static_const_int_expr_with,
 };
 use super::store::StoreSite;
 use super::*;
@@ -713,6 +714,104 @@ impl TypeChecker<'_> {
     }
 }
 
+enum NormalizedBoundCarrier {
+    Range {
+        start: SpaceBoundExpr,
+        end: SpaceBoundExpr,
+        inclusive: bool,
+        step: u64,
+    },
+    List(Vec<SpaceBoundExpr>),
+}
+
+fn normalize_bound_membership_carrier(
+    carrier: &HirExpression,
+    carrier_kind: MembershipCarrierKind,
+    types: &mut TypeTable,
+    env: &BoundNormEnv<'_>,
+    report: &mut dyn FnMut(BoundNormFail, Span),
+) -> Result<NormalizedBoundCarrier, ()> {
+    let carrier_inner = peel_implicit_store_wrappers(carrier);
+    match &carrier_inner.kind {
+        HirExpressionKind::Range {
+            start,
+            end,
+            step,
+            kind,
+            ..
+        } if !matches!(carrier_kind, MembershipCarrierKind::ArrayOnly) => {
+            if radix_hir::unbounded_range_direction(end).is_some() {
+                report(BoundNormFail::NonFinite, end.span);
+                return Err(());
+            }
+            let start_res = normalize_bound_expr_with(start, types, env, report);
+            let end_res = normalize_bound_expr_with(end, types, env, report);
+            let step_val = if let Some(step_expr) = step.as_deref() {
+                if let Some(v) = static_const_int_expr_with(
+                    step_expr,
+                    env.const_int_values,
+                    env.is_static_const_int,
+                ) && let Ok(parsed) = u64::try_from(v)
+                    && parsed > 0
+                {
+                    Ok(parsed)
+                } else {
+                    report(BoundNormFail::RuntimeInput, step_expr.span);
+                    Err(())
+                }
+            } else {
+                Ok(1)
+            };
+            match (start_res, end_res, step_val) {
+                (Ok(start), Ok(end), Ok(step)) => Ok(NormalizedBoundCarrier::Range {
+                    start,
+                    end,
+                    inclusive: matches!(kind, HirRangeKind::Inclusive),
+                    step,
+                }),
+                _ => Err(()),
+            }
+        }
+        HirExpressionKind::Array(elements)
+            if !matches!(carrier_kind, MembershipCarrierKind::RangeOnly) =>
+        {
+            let mut out = Vec::with_capacity(elements.len());
+            let mut ok = true;
+            for element in elements {
+                match element {
+                    HirArrayElement::Expr(elem_expr) => {
+                        match normalize_bound_expr_with(elem_expr, types, env, report) {
+                            Ok(norm) => out.push(norm),
+                            Err(()) => ok = false,
+                        }
+                    }
+                    HirArrayElement::Spread(spread_expr) => {
+                        report(BoundNormFail::RuntimeInput, spread_expr.span);
+                        ok = false;
+                    }
+                    HirArrayElement::Infer(span) => {
+                        report(BoundNormFail::UnsupportedExpr, *span);
+                        ok = false;
+                    }
+                }
+            }
+            if ok {
+                Ok(NormalizedBoundCarrier::List(out))
+            } else {
+                Err(())
+            }
+        }
+        HirExpressionKind::Path(_) => {
+            report(BoundNormFail::RuntimeInput, carrier_inner.span);
+            Err(())
+        }
+        _ => {
+            report(BoundNormFail::UnsupportedExpr, carrier_inner.span);
+            Err(())
+        }
+    }
+}
+
 fn normalize_bound_expr_with(
     expr: &HirExpression,
     types: &mut TypeTable,
@@ -816,88 +915,56 @@ fn normalize_bound_expr_with(
             })
         }
         HirExpressionKind::Binary(op, lhs, rhs) => {
-            if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
-                let negated = matches!(op, HirBinOp::NotInRange);
-                let value = normalize_bound_expr_with(lhs, types, env, report)?;
-                let rhs_inner = peel_implicit_store_wrappers(rhs);
-                let HirExpressionKind::Range {
-                    start,
-                    end,
-                    step,
-                    kind,
-                    ..
-                } = &rhs_inner.kind
-                else {
-                    report(BoundNormFail::UnsupportedExpr, rhs_inner.span);
-                    return Err(());
-                };
-                if radix_hir::unbounded_range_direction(end).is_some() {
-                    report(BoundNormFail::NonFinite, end.span);
-                    return Err(());
-                }
-                let start = normalize_bound_expr_with(start, types, env, report)?;
-                let end = normalize_bound_expr_with(end, types, env, report)?;
-                let step_val = if let Some(step_expr) = step.as_deref() {
-                    if let Some(v) = static_const_int_expr_with(
-                        step_expr,
-                        env.const_int_values,
-                        env.is_static_const_int,
-                    ) && let Ok(parsed) = u64::try_from(v)
-                        && parsed > 0
-                    {
-                        parsed
-                    } else {
-                        report(BoundNormFail::RuntimeInput, step_expr.span);
-                        return Err(());
-                    }
+            if let Some((probe, carrier, negated, carrier_kind, is_reverse)) =
+                classify_membership_binop(*op, lhs, rhs)
+            {
+                let (value_res, carrier_res) = if is_reverse {
+                    let c = normalize_bound_membership_carrier(
+                        carrier,
+                        carrier_kind,
+                        types,
+                        env,
+                        report,
+                    );
+                    let v = normalize_bound_expr_with(probe, types, env, report);
+                    (v, c)
                 } else {
-                    1
+                    let v = normalize_bound_expr_with(probe, types, env, report);
+                    let c = normalize_bound_membership_carrier(
+                        carrier,
+                        carrier_kind,
+                        types,
+                        env,
+                        report,
+                    );
+                    (v, c)
                 };
-                return Ok(SpaceBoundExpr::InRange {
-                    value: Box::new(value),
-                    start: Box::new(start),
-                    end: Box::new(end),
-                    inclusive: matches!(kind, HirRangeKind::Inclusive),
-                    step: step_val,
-                    negated,
-                });
-            }
-            if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) {
-                let negated = matches!(op, HirBinOp::NotBetween);
-                let value = normalize_bound_expr_with(lhs, types, env, report)?;
-                let rhs_inner = peel_implicit_store_wrappers(rhs);
-                let HirExpressionKind::Array(elements) = &rhs_inner.kind else {
-                    report(BoundNormFail::UnsupportedExpr, rhs_inner.span);
-                    return Err(());
-                };
-                let mut out = Vec::with_capacity(elements.len());
-                let mut ok = true;
-                for element in elements {
-                    match element {
-                        HirArrayElement::Expr(elem_expr) => {
-                            match normalize_bound_expr_with(elem_expr, types, env, report) {
-                                Ok(norm) => out.push(norm),
-                                Err(()) => ok = false,
-                            }
-                        }
-                        HirArrayElement::Spread(spread_expr) => {
-                            report(BoundNormFail::RuntimeInput, spread_expr.span);
-                            ok = false;
-                        }
-                        HirArrayElement::Infer(span) => {
-                            report(BoundNormFail::UnsupportedExpr, *span);
-                            ok = false;
-                        }
+                return match (value_res, carrier_res) {
+                    (
+                        Ok(value),
+                        Ok(NormalizedBoundCarrier::Range {
+                            start,
+                            end,
+                            inclusive,
+                            step,
+                        }),
+                    ) => Ok(SpaceBoundExpr::InRange {
+                        value: Box::new(value),
+                        start: Box::new(start),
+                        end: Box::new(end),
+                        inclusive,
+                        step,
+                        negated,
+                    }),
+                    (Ok(value), Ok(NormalizedBoundCarrier::List(elements))) => {
+                        Ok(SpaceBoundExpr::InList {
+                            value: Box::new(value),
+                            elements,
+                            negated,
+                        })
                     }
-                }
-                if !ok {
-                    return Err(());
-                }
-                return Ok(SpaceBoundExpr::InList {
-                    value: Box::new(value),
-                    elements: out,
-                    negated,
-                });
+                    _ => Err(()),
+                };
             }
 
             let lhs_res = normalize_bound_expr_with(lhs, types, env, report);

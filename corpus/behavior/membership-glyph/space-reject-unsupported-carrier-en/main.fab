@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Space predicates reject an unsupported string literal carrier in reverse membership with E2021."
+diagnostics = ["E2021"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Words {
+    axis string tag ∈ ["ab", "cd"]
+}
+
+space Bad = Words { with "abcd" ∋ tag }

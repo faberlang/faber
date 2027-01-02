@@ -1,0 +1,66 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Dependent spaces normalize reverse membership ∋ and ∌ over literal lists, half-open ranges, inclusive ranges, and without holes."
+
+[case.expect]
+exit = 0
+
++++ faber
+space Group {
+    axis signed id ∈ 0 ‥ 3
+}
+
+space FiberRangePos(point<Group> g) {
+    axis signed slot ∈ 0 ‥ 4
+
+    with 2 ‥ g.id + 3 ∋ slot
+}
+
+space FiberRangeNeg(point<Group> g) {
+    axis signed slot ∈ 0 ‥ 4
+
+    with 2 ‥ g.id + 3 ∌ slot
+}
+
+space FiberListPos(point<Group> g) {
+    axis signed slot ∈ 0 ‥ 4
+
+    with [g.id, g.id + 1] ∋ slot
+}
+
+space FiberListWithout(point<Group> g) {
+    axis signed slot ∈ 0 ‥ 4
+
+    with [g.id, g.id + 1] ∋ slot
+    without [1] ∋ slot
+}
+
+space FiberInclusiveNeg(point<Group> g) {
+    axis signed slot ∈ 0 ‥ 4
+
+    with 1 … g.id + 1 ∌ slot
+}
+
+space SumRangePos = ∑ g ∈ Group { FiberRangePos(g) }
+
+space SumRangeNeg = ∑ g ∈ Group { FiberRangeNeg(g) }
+
+space SumListPos = ∑ g ∈ Group { FiberListPos(g) }
+
+space ProdListWithout = ∏ g ∈ Group { FiberListWithout(g) }
+
+space ProdInclusiveNeg = ∏ g ∈ Group { FiberInclusiveNeg(g) }
+
+main {
+    # FiberRangePos: 1 + 2 + 2 = 5; complement FiberRangeNeg: 3 + 2 + 2 = 7
+    assert SumRangePos.length() ≡ 5
+    assert SumRangeNeg.length() ≡ 7
+
+    # FiberListPos: 2 + 2 + 2 = 6; FiberListWithout: 1 * 1 * 2 = 2
+    assert SumListPos.length() ≡ 6
+    assert ProdListWithout.length() ≡ 2
+
+    # FiberInclusiveNeg: 3 * 2 * 1 = 6
+    assert ProdInclusiveNeg.length() ≡ 6
+}
