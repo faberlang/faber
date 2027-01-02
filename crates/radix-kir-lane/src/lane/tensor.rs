@@ -111,11 +111,14 @@ use radix_types::{IndexExpr, MirBinaryMathFunction, MirMathFunction, Type};
 use std::collections::{BTreeMap, HashMap};
 
 mod axis;
+mod expand;
 mod state;
 
+#[cfg(test)]
+use state::ReadFrames;
 use state::{
-    LiveProjection, ReductionProgress, TensorState, copy_origin, read_live_operand,
-    read_window_root, reduction_runtime, transaction, transpose_elements,
+    LiveProjection, ReadStep, ReadWindow, ReductionProgress, TensorState, copy_origin,
+    read_live_operand, read_window_root, reduction_runtime, transaction, transpose_elements,
 };
 
 #[cfg(test)]
@@ -133,6 +136,10 @@ mod proof_tests;
 #[cfg(test)]
 #[path = "tensor_compare_test.rs"]
 mod compare_tests;
+
+#[cfg(test)]
+#[path = "tensor_expand_test.rs"]
+mod expand_tests;
 
 /// The elementwise group: four consecutive result elements per lane.
 const GROUP: u32 = 4;
@@ -1041,140 +1048,6 @@ struct Lowering<'a> {
     /// cleared between lanes in an elementwise group so multiple shifted views
     /// of the same base share one coordinate decomposition.
     shift_coords: BTreeMap<MirLocalId, (Vec<Expr>, Vec<Expr>)>,
-}
-
-/// What the statement loop does at one index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReadStep {
-    /// The stage's own statement: stop before it.
-    Stop,
-    /// A statement another stage already lowered.
-    Skip,
-    /// A statement before this stage's first own one.
-    Before,
-    /// A statement this stage reads.
-    Read,
-}
-
-/// Which statements of the block a stage reads.
-///
-/// The variants name the combinations the lowering actually uses, so a stop
-/// index and a skip index cannot disagree and "from here on" cannot also
-/// "stop before there": the illegal states have no representation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ReadWindow<R> {
-    /// Every live statement of the block.
-    Whole,
-    /// Stop before the reduction's own statement, whose result `roots` names.
-    StopBefore { at: usize, roots: R },
-    /// Skip the one statement a stage already lowered, then read the rest.
-    Skip { skip: usize },
-    /// A tail stage: read only the statements from `start` on.
-    From { start: usize },
-}
-
-/// The frames enclosing the current statement pass.
-///
-/// The active window is the top of the stack: a stage enters its own window
-/// and leaves it on exit, so the enclosing window is never saved in a local
-/// and no early return can lose it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ReadFrames<R> {
-    base: ReadWindow<R>,
-    nested: Vec<ReadWindow<R>>,
-}
-
-impl<R> ReadFrames<R> {
-    fn whole() -> Self {
-        Self {
-            base: ReadWindow::Whole,
-            nested: Vec::new(),
-        }
-    }
-
-    /// The window the statement loop reads.
-    fn top(&self) -> &ReadWindow<R> {
-        self.nested.last().unwrap_or(&self.base)
-    }
-
-    fn enter(&mut self, window: ReadWindow<R>) {
-        self.nested.push(window);
-    }
-
-    fn exit(&mut self) {
-        self.nested.pop();
-    }
-
-    /// A stage that reads the whole block after one statement it lowered.
-    fn set_base(&mut self, window: ReadWindow<R>) {
-        self.base = window;
-    }
-
-    /// Forget every frame: a restart reads the body afresh.
-    fn reset(&mut self) {
-        self.base = ReadWindow::Whole;
-        self.nested.clear();
-    }
-}
-
-#[cfg(test)]
-impl<R> ReadFrames<R> {
-    fn with_base(base: ReadWindow<R>) -> Self {
-        Self {
-            base,
-            nested: Vec::new(),
-        }
-    }
-
-    fn nested_depth(&self) -> usize {
-        self.nested.len()
-    }
-
-    fn base_window(&self) -> &ReadWindow<R> {
-        &self.base
-    }
-
-    fn nested_windows(&self) -> &[ReadWindow<R>] {
-        &self.nested
-    }
-}
-
-impl<R> ReadWindow<R> {
-    /// What the loop does at `index`: at most one of stop, skip, before, read.
-    fn at(&self, index: usize) -> ReadStep {
-        match self {
-            ReadWindow::Whole => ReadStep::Read,
-            ReadWindow::StopBefore { at, .. } => {
-                if index == *at {
-                    ReadStep::Stop
-                } else {
-                    ReadStep::Read
-                }
-            }
-            ReadWindow::Skip { skip } => {
-                if index == *skip {
-                    ReadStep::Skip
-                } else {
-                    ReadStep::Read
-                }
-            }
-            ReadWindow::From { start } => {
-                if index < *start {
-                    ReadStep::Before
-                } else {
-                    ReadStep::Read
-                }
-            }
-        }
-    }
-
-    /// The operand liveness is read from, when the window narrows it.
-    fn roots(&self) -> Option<&R> {
-        match self {
-            ReadWindow::StopBefore { roots, .. } => Some(roots),
-            ReadWindow::Whole | ReadWindow::Skip { .. } | ReadWindow::From { .. } => None,
-        }
-    }
 }
 
 /// Merge four consecutive, plain stores of the same output at the group's
@@ -2322,17 +2195,8 @@ impl<'a> Lowering<'a> {
                     // Past the reduction its result is read from the stage
                     // that folded it, not recomputed from its operand.
                     if !is_shift_view && !self.reads_reduced(call) {
-                        if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorExpand)
-                        {
-                            // The second operand is a shape witness only; never
-                            // force value liveness on an unread witness producer.
-                            if let Some(source) = call.args.first() {
-                                read_live_operand(source, &mut live_projection);
-                            }
-                        } else {
-                            for operand in &call.args {
-                                read_live_operand(operand, &mut live_projection);
-                            }
+                        for operand in expand::live_args(call) {
+                            read_live_operand(operand, &mut live_projection);
                         }
                     }
                 }
@@ -2994,164 +2858,6 @@ impl<'a> Lowering<'a> {
             return Err(internal("a shift view of rank zero"));
         };
         Ok(Item::One(self.load(&name, cell, shifted_flat)))
-    }
-
-    /// Lower a verified static `TensorExpand` inside a pointwise `Elementwise`
-    /// kernel with proven mutable-output delivery by projecting `self.state.lane`
-    /// onto the immutable `f32` source parameter via `expansion.index_terms()`
-    /// and reading directly with scalar `self.load` (never materializing a
-    /// repeated buffer, never issuing wide W4 reads on stretched axes, and never
-    /// reading values from the shape-witness operand).
-    fn tensor_expand(&mut self, call: &radix_mir::MirRuntimeCall) -> Result<V, LowerError> {
-        if !self.is_elementwise
-            || self.axis.is_some()
-            || self.class_copy.is_some()
-            || !matches!(self.state.window.top(), ReadWindow::Whole)
-        {
-            return Err(not_yet(
-                "a tensor expansion outside a pointwise elementwise kernel",
-            ));
-        }
-        if self.projection.outs.is_empty()
-            || self
-                .projection
-                .outs
-                .iter()
-                .any(|out| !out.parameter || out.local.is_none())
-        {
-            return Err(not_yet(
-                "a tensor expansion without a mutable output tensor parameter",
-            ));
-        }
-        let expansion = radix_mir::tensor_expansion::TensorExpansion::for_call(
-            self.kernel.function,
-            call,
-            self.kernel.context,
-        )
-        .ok_or_else(|| {
-            not_yet("a tensor expansion without an exact compatible static tensor witness")
-        })?;
-        let Some(MirOperand::Place(source_place)) = call.args.first() else {
-            return Err(not_yet(
-                "a tensor expansion over a value that is not a tensor parameter",
-            ));
-        };
-        if !source_place.projections.is_empty() {
-            return Err(not_yet("a tensor expansion over a projected tensor"));
-        }
-        let MirPlaceBase::Local(source_local) = source_place.base else {
-            return Err(not_yet(
-                "a tensor expansion over a value that is not a tensor parameter",
-            ));
-        };
-        if self.state.slots.contains_key(&Key::Local(source_local.0))
-            || self
-                .kernel
-                .function
-                .blocks
-                .iter()
-                .flat_map(|block| &block.statements)
-                .any(|statement| {
-                    radix_mir::read_analysis::statement_destination_place(statement)
-                        .is_some_and(|dest| dest.base == MirPlaceBase::Local(source_local))
-                })
-        {
-            return Err(not_yet(
-                "a tensor expansion over a written or aliased tensor source",
-            ));
-        }
-        let Some(ParamInfo::Tensor {
-            name, cell, shape, ..
-        }) = self.projection.infos.get(&source_local).cloned()
-        else {
-            return Err(not_yet(
-                "a tensor expansion over a value that is not a tensor parameter",
-            ));
-        };
-        if self
-            .projection
-            .outs
-            .iter()
-            .any(|out| out.local == Some(source_local) || out.name == name)
-            || self.kernel.function.params.iter().any(|param| {
-                param.local == source_local && param.mode == radix_mir::MirParamMode::MutRef
-            })
-        {
-            return Err(not_yet(
-                "a tensor expansion over a writable tensor parameter",
-            ));
-        }
-        if cell.scalar != ScalarType::F32 || cell.carrier != Carrier::F32 {
-            return Err(not_yet("a tensor expansion over elements that are not f32"));
-        }
-        let types = self.kernel.context.types.as_table();
-        let Some(result_elem) = tensor_element(self.kernel.context, call.return_ty) else {
-            return Err(internal("a tensor expansion whose result is not a tensor"));
-        };
-        let result_cell = super::types::cell(types, result_elem)?;
-        if result_cell.scalar != ScalarType::F32 || result_cell.carrier != Carrier::F32 {
-            return Err(not_yet("a tensor expansion over elements that are not f32"));
-        }
-        let Some(source_axes) = shape.as_deref().and_then(literal_dims) else {
-            return Err(not_yet(
-                "a tensor expansion over a run-time shaped source tensor",
-            ));
-        };
-        if source_axes != expansion.source_shape {
-            return Err(internal(
-                "a tensor expansion whose source parameter disagrees with its expansion shape",
-            ));
-        }
-        let ResultDomain::Literal {
-            count: domain_count,
-            dims: Some(domain_dims),
-        } = &self.domain
-        else {
-            return Err(not_yet(
-                "a tensor expansion in a run-time or unshaped result domain",
-            ));
-        };
-        let result_count = expansion
-            .result_shape
-            .iter()
-            .try_fold(1_u64, |acc, dim| acc.checked_mul(*dim))
-            .ok_or_else(|| impossible("a tensor expansion of more than 2^64 elements"))?;
-        if result_count != *domain_count || expansion.result_shape != *domain_dims {
-            return Err(not_yet(
-                "a tensor expansion whose result shape disagrees with the kernel output shape",
-            ));
-        }
-        if self.projection.outs.iter().any(|out| {
-            out.shape.as_deref().and_then(literal_dims).as_deref()
-                != Some(expansion.result_shape.as_slice())
-        }) {
-            return Err(not_yet(
-                "a tensor expansion whose result shape disagrees with a mutable output shape",
-            ));
-        }
-        let mut src_index: Option<Expr> = None;
-        for (_target_axis, target_stride, target_extent, source_stride) in expansion.index_terms() {
-            let coord = if target_stride == 1 {
-                self.state.lane.clone()
-            } else {
-                self.bind(expr::div(
-                    self.state.lane.clone(),
-                    self.lane_word(target_stride),
-                ))
-            };
-            let wrapped = self.bind(expr::rem(coord, self.lane_word(target_extent)));
-            let term = if source_stride == 1 {
-                wrapped
-            } else {
-                self.bind(expr::mul(wrapped, self.lane_word(source_stride)))
-            };
-            src_index = Some(match src_index {
-                None => term,
-                Some(acc) => self.bind(expr::add(acc, term)),
-            });
-        }
-        let src_index = src_index.unwrap_or_else(|| self.lane_word(0));
-        Ok(self.load(&name, cell, src_index))
     }
 
     /// Coordinate `c` (`0 <= c < extent`, `extent >= 1`) moved by `offset`
