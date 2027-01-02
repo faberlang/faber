@@ -1486,8 +1486,8 @@ pub struct ForStmt {
     /// with a written `↦` tail (`let j ↦ f32`). The parser refuses a tail after
     /// any other binder kind, and carried `reducta` heads refuse every tail.
     pub conversions: Vec<Vec<Option<ConversionTail>>>,
-    /// Coordinate names grouped by clause, in outer-to-inner order.
-    pub apud: Vec<Vec<Ident>>,
+    /// Coordinate bindings grouped by clause, in outer-to-inner order.
+    pub apud: Vec<Vec<CoordinateBinding>>,
     /// Directive word from the optional `filum` clause (always `lane`);
     /// `None` when unwritten. The directive binds no name.
     pub filum: Option<Ident>,
@@ -2085,7 +2085,7 @@ pub struct MapExpr {
     /// Source expressions in lockstep order.
     pub sources: Vec<Expr>,
     /// Coordinate clause, including an explicitly empty clause when present.
-    pub apud: Option<Vec<Ident>>,
+    pub apud: Option<Vec<CoordinateBinding>>,
     /// Field value binders in source order.
     pub binders: Vec<Ident>,
     /// Uniform result field type, when explicitly requested.
@@ -2406,6 +2406,32 @@ pub struct Ident {
     pub name: Symbol,
     /// Source byte span covering this construct.
     pub span: Span,
+}
+
+/// One slot in an `apud` (`at`) coordinate clause on a data traversal head.
+///
+/// For ordinary positional bindings (`at [i]`), `label` is `None` and
+/// `binding` names the zero-based position local. For labeled axis bindings
+/// (`at [year: i]`), `label` names the declared space axis (exposing its
+/// semantic coordinate value in scope) while `binding` names the zero-based
+/// physical position local along that axis.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CoordinateBinding {
+    /// Declared axis label when written as `label: binding`.
+    pub label: Option<Ident>,
+    /// Position binding identifier (`i` in both `at [i]` and `at [year: i]`).
+    pub binding: Ident,
+}
+
+impl CoordinateBinding {
+    /// Source byte span covering the label (if written) through the binding.
+    #[must_use]
+    pub fn span(&self) -> Span {
+        match &self.label {
+            Some(label) => label.span.merge(self.binding.span),
+            None => self.binding.span,
+        }
+    }
 }
 
 /// Literal payloads preserved by syntax, before contextual typing or range checking.

@@ -47,12 +47,50 @@ use radix_hir::{HirExpressionKind, HirLiteral, HirMatchArm, HirPattern};
 use radix_lexer::Span;
 use radix_syntax::{Stmt, StmtKind};
 
+/// Borrowed `apud` coordinate input for [`IteraLowerInput`].
+pub(super) enum IteraApudInput<'a> {
+    /// Data traversal head (`itera`), admitting optional `axis: pos` labels.
+    Labeled(&'a [Vec<radix_syntax::CoordinateBinding>]),
+    /// Carried reduction head, positional identifiers only.
+    Unlabeled(&'a [Vec<radix_syntax::Ident>]),
+}
+
+impl<'a> IteraApudInput<'a> {
+    fn first_labeled(&self) -> Vec<(Option<&'a radix_syntax::Ident>, &'a radix_syntax::Ident)> {
+        match self {
+            Self::Labeled(groups) => groups
+                .first()
+                .into_iter()
+                .flatten()
+                .map(|item| (item.label.as_ref(), &item.binding))
+                .collect(),
+            Self::Unlabeled(groups) => groups
+                .first()
+                .into_iter()
+                .flatten()
+                .map(|ident| (None, ident))
+                .collect(),
+        }
+    }
+
+    fn all_bindings(&self) -> Vec<(Option<&'a radix_syntax::Ident>, &'a radix_syntax::Ident)> {
+        match self {
+            Self::Labeled(groups) => groups
+                .iter()
+                .flatten()
+                .map(|item| (item.label.as_ref(), &item.binding))
+                .collect(),
+            Self::Unlabeled(groups) => groups.iter().flatten().map(|ident| (None, ident)).collect(),
+        }
+    }
+}
+
 /// Borrowed iteration head and body shared by `itera` statements and carried reductions.
 pub(super) struct IteraLowerInput<'a> {
     pub clauses: &'a [radix_syntax::ForClause],
     pub bindings: &'a [Vec<radix_syntax::BindingPattern>],
     pub conversions: &'a [Vec<Option<radix_syntax::ConversionTail>>],
-    pub apud: &'a [Vec<radix_syntax::Ident>],
+    pub apud: IteraApudInput<'a>,
     pub filum: Option<&'a radix_syntax::Ident>,
     pub mutability: radix_syntax::AstMutability,
     pub guard: Option<&'a radix_syntax::ForGuard>,
@@ -1606,7 +1644,7 @@ impl Lowerer<'_> {
             clauses: &iter_stmt.clauses,
             bindings: &iter_stmt.bindings,
             conversions: &iter_stmt.conversions,
-            apud: &iter_stmt.apud,
+            apud: IteraApudInput::Labeled(&iter_stmt.apud),
             filum: iter_stmt.filum.as_ref(),
             mutability: iter_stmt.mutability,
             guard: iter_stmt.guard.as_ref(),
@@ -1697,11 +1735,19 @@ impl Lowerer<'_> {
             let lane = iter_stmt.filum.map(|dir| self.mint_filum(dir));
             let span = self.current_span;
             let mut shadowed_outer = super::FxHashMap::default();
-            let flat_coords: Vec<(radix_hir::DefId, radix_lexer::Symbol)> = iter_stmt
-                .apud
-                .iter()
-                .flatten()
-                .map(|ident| {
+            let all_apud = iter_stmt.apud.all_bindings();
+            if let Some((label, _)) = all_apud.iter().find(|(label, _)| label.is_some())
+                && let Some(label) = label
+            {
+                self.error_with_args_at(
+                    radix_diagnostics::DiagnosticId::LabeledApudIncompleteOrMixed,
+                    Vec::new(),
+                    label.span,
+                );
+            }
+            let flat_coords: Vec<(radix_hir::DefId, radix_lexer::Symbol)> = all_apud
+                .into_iter()
+                .map(|(_, ident)| {
                     let def_id = self.next_def_id();
                     if let Some(outer_def) = self.lookup_name(ident.name) {
                         shadowed_outer.insert(def_id, outer_def);
@@ -1796,21 +1842,42 @@ impl Lowerer<'_> {
             span: binding_span,
         };
 
-        let (coordinate_bindings, guard_prelude_len, guard, filter, body, conversion) =
-            enter_itera_scope(
-                self,
-                iter_stmt,
-                clause,
-                IteraElement {
-                    pattern: first_binding,
-                    name: binding_name,
-                    def: binding,
-                    syntax: &binding_expr,
-                    tail,
-                },
-            );
+        let (
+            coordinate_bindings,
+            guard_prelude_len,
+            guard,
+            filter,
+            body,
+            conversion,
+            labeled_coords,
+        ) = enter_itera_scope(
+            self,
+            iter_stmt,
+            clause,
+            IteraElement {
+                pattern: first_binding,
+                name: binding_name,
+                def: binding,
+                syntax: &binding_expr,
+                tail,
+            },
+        );
+        let expr_id = self.next_hir_id();
+        for pending in labeled_coords {
+            self.presentation
+                .loops
+                .labeled_coordinates
+                .push(radix_hir::HirLabeledCoordinate {
+                    expr: expr_id,
+                    slot: pending.slot,
+                    stmt_id: pending.stmt_id,
+                    label_local: pending.label_local,
+                    label: pending.label,
+                    position_local: pending.position_local,
+                });
+        }
         let expr = HirExpression {
-            id: self.next_hir_id(),
+            id: expr_id,
             kind: HirExpressionKind::For {
                 mode,
                 coordinates: coordinate_bindings,
@@ -2182,12 +2249,17 @@ impl Lowerer<'_> {
             .map(|source| self.lower_expr(source))
             .collect();
         self.push_scope();
-        let coordinate_bindings = iter_stmt
-            .apud
-            .first()
+        let first_apud = iter_stmt.apud.first_labeled();
+        if let Some((Some(label), _)) = first_apud.iter().find(|(label, _)| label.is_some()) {
+            self.error_with_args_at(
+                radix_diagnostics::DiagnosticId::LabeledApudRequiresSpace,
+                Vec::new(),
+                label.span,
+            );
+        }
+        let coordinate_bindings = first_apud
             .into_iter()
-            .flatten()
-            .map(|ident| {
+            .map(|(_, ident)| {
                 let def_id = self.next_def_id();
                 self.bind_local(ident.name, def_id);
                 (def_id, ident.name)
@@ -2334,7 +2406,7 @@ impl Lowerer<'_> {
     /// each of these paths returns an error expression without lowering the body.
     /// After the body scope is popped, an optional catch wraps the complete loop.
     fn lower_range_product_itera(&mut self, iter_stmt: &IteraLowerInput<'_>) -> HirExpression {
-        if let Some(coordinate) = iter_stmt.apud.iter().flatten().next() {
+        if let Some((_, coordinate)) = iter_stmt.apud.all_bindings().into_iter().next() {
             self.error_with_args_at(
                 radix_diagnostics::DiagnosticId::ForLoopCoordRequiresSource,
                 Vec::new(),
@@ -3607,6 +3679,14 @@ impl Lowerer<'_> {
 /// belong to this lowerer's run. The block contains any destructuring
 /// projections before the authored body statements; all temporary lowering
 /// scopes have been popped before it is returned.
+struct PendingLabeledCoordinate {
+    slot: u32,
+    stmt_id: radix_hir::HirId,
+    label_local: radix_hir::DefId,
+    label: radix_lexer::Symbol,
+    position_local: radix_hir::DefId,
+}
+
 type IteraScopeResult = (
     Vec<(radix_hir::DefId, radix_lexer::Symbol)>,
     usize,
@@ -3614,6 +3694,7 @@ type IteraScopeResult = (
     Option<Box<HirExpression>>,
     HirBlock,
     Option<(radix_hir::DefId, radix_hir::HirId)>,
+    Vec<PendingLabeledCoordinate>,
 );
 
 /// The lowered element binding [`enter_itera_scope` installs]: its pattern,
@@ -3656,17 +3737,18 @@ fn enter_itera_scope(
         tail,
     } = element;
     lowerer.push_scope();
-    let coordinate_bindings = iter_stmt
-        .apud
-        .first()
-        .into_iter()
-        .flatten()
-        .map(|ident| {
-            let def_id = lowerer.next_def_id();
-            lowerer.bind_local(ident.name, def_id);
-            (def_id, ident.name)
-        })
-        .collect();
+    let mut coordinate_bindings = Vec::new();
+    let mut pending_labels = Vec::new();
+    for (slot, (label, ident)) in iter_stmt.apud.first_labeled().into_iter().enumerate() {
+        let pos_def = lowerer.next_def_id();
+        lowerer.bind_local(ident.name, pos_def);
+        coordinate_bindings.push((pos_def, ident.name));
+        if let Some(label_ident) = label {
+            let label_def = lowerer.next_def_id();
+            lowerer.bind_local(label_ident.name, label_def);
+            pending_labels.push((slot, label_def, label_ident.name, label_ident.span, pos_def));
+        }
+    }
     // The `filum` word is a directive, not a binding: it enters no scope. The
     // lane-domain id minted by the caller is carried as node data only.
     if tail.is_none() && !matches!(first_binding, radix_syntax::BindingPattern::NameHole(_)) {
@@ -3707,6 +3789,47 @@ fn enter_itera_scope(
     let (guard, filter, mut body) = lowerer.lower_itera_leaf(iter_stmt);
     let mut head_locals = pattern_locals;
     head_locals.extend(tail_local);
+    let mut labeled_coords = Vec::with_capacity(pending_labels.len());
+    for (slot, label_def, label_name, label_span, pos_def) in pending_labels {
+        let subject_id = lowerer.next_hir_id();
+        let field_id = lowerer.next_hir_id();
+        let stmt_id = lowerer.next_hir_id();
+        head_locals.push(HirStatement {
+            id: stmt_id,
+            kind: HirStatementKind::Local(radix_hir::HirLocal {
+                def_id: label_def,
+                name: label_name,
+                ty: None,
+                init: Some(HirExpression {
+                    id: field_id,
+                    kind: HirExpressionKind::Field(
+                        Box::new(HirExpression {
+                            id: subject_id,
+                            kind: HirExpressionKind::Path(binding),
+                            ty: None,
+                            span: label_span,
+                        }),
+                        label_name,
+                    ),
+                    ty: None,
+                    span: label_span,
+                }),
+                mutable: false,
+                is_await: false,
+                runtime_provided: false,
+                await_store: None,
+                size: radix_hir::HirLocalSize::None,
+            }),
+            span: label_span,
+        });
+        labeled_coords.push(PendingLabeledCoordinate {
+            slot: u32::try_from(slot).unwrap_or(u32::MAX),
+            stmt_id,
+            label_local: label_def,
+            label: label_name,
+            position_local: pos_def,
+        });
+    }
     let guard_prelude_len = head_locals.len();
     body.statements.splice(0..0, head_locals);
     lowerer.pop_scope();
@@ -3717,6 +3840,7 @@ fn enter_itera_scope(
         filter,
         body,
         conversion,
+        labeled_coords,
     )
 }
 

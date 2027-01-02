@@ -1022,7 +1022,7 @@ fn resolve_clause_sources(
     }
 }
 
-/// Define read-only coordinate locals introduced by an `apud` clause.
+/// Define read-only coordinate locals introduced by an unlabeled `apud` clause.
 fn define_apud_coordinates(
     resolver: &mut Resolver,
     coordinates: Option<&Vec<radix_syntax::Ident>>,
@@ -1033,6 +1033,47 @@ fn define_apud_coordinates(
     };
     for ident in coordinates {
         define_apud_symbol(resolver, ident.name, ident.span, errors);
+    }
+}
+
+/// Define read-only coordinate and label locals introduced by a labeled-capable
+/// `apud` clause on a data traversal head (`itera` or `mapa`).
+pub(super) fn define_labeled_apud_coordinates(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    coordinates: &[radix_syntax::CoordinateBinding],
+    errors: &mut Vec<SemanticError>,
+) {
+    let mut seen: Vec<radix_lexer::Symbol> = Vec::with_capacity(coordinates.len() * 2);
+    for coord in coordinates {
+        if let Some(label) = &coord.label {
+            if seen.contains(&label.name) {
+                errors.push(
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::LabeledApudBindingCollision,
+                        SemanticErrorKind::DefinitionDuplicate,
+                        label.span,
+                    )
+                    .with_arg("name", interner.resolve(label.name).to_owned()),
+                );
+            } else {
+                seen.push(label.name);
+                define_apud_symbol(resolver, label.name, label.span, errors);
+            }
+        }
+        if coord.label.is_some() && seen.contains(&coord.binding.name) {
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::LabeledApudBindingCollision,
+                    SemanticErrorKind::DefinitionDuplicate,
+                    coord.binding.span,
+                )
+                .with_arg("name", interner.resolve(coord.binding.name).to_owned()),
+            );
+        } else {
+            seen.push(coord.binding.name);
+            define_apud_symbol(resolver, coord.binding.name, coord.binding.span, errors);
+        }
     }
 }
 
@@ -1121,7 +1162,9 @@ fn resolve_itera_clauses(
     };
     resolve_clause_sources(resolver, interner, clause, errors);
     resolver.enter_scope(ScopeKind::Loop);
-    define_apud_coordinates(resolver, stmt.apud.get(index), errors);
+    if let Some(coords) = stmt.apud.get(index) {
+        define_labeled_apud_coordinates(resolver, interner, coords, errors);
+    }
     if let Some(bindings) = stmt.bindings.get(index) {
         resolve_itera_binding_group(resolver, interner, stmt, index, bindings, errors);
     }

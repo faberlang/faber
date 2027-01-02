@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5051"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+space ImportedSpan {
+    axis i32 year ∈ [2010, 2012]
+}

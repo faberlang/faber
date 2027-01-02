@@ -9,7 +9,7 @@ impl Parser {
             clauses,
             apud,
             de_mode,
-        } = self.parse_loop_clauses()?;
+        } = self.parse_loop_clauses(false)?;
         if self.is_keyword_key(radix_lexer::KeywordId::Pro) {
             return Err(self.reduce_named_error(DiagnosticId::ReductionCarryGroupRefused));
         }
@@ -61,7 +61,10 @@ impl Parser {
             id: self.next_id(),
             kind: ExprKind::CarriedReduce(Box::new(CarriedReduceExpr {
                 clauses,
-                apud,
+                apud: apud
+                    .into_iter()
+                    .map(|group| group.into_iter().map(|item| item.binding).collect())
+                    .collect(),
                 init,
                 carry,
                 mutability,
@@ -383,7 +386,7 @@ impl Parser {
             return Err(self.map_comma_error());
         }
         let apud = if self.eat_keyword_ident(TokenKind::Apud) {
-            Some(self.parse_coordinate_clause()?)
+            Some(self.parse_labeled_coordinate_clause()?)
         } else {
             None
         };

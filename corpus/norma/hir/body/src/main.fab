@@ -60,7 +60,7 @@ fn wrap_artifact(string interner, string statements_body, string tail) → strin
         + "(module (items) "
         + "(block (statements " + statements_body + ") " + tail + " (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil) "
         + "(annotations) " + "#nil " + "#false) "
-        + "(presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit " + "#nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) "
+        + "(presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit " + "#nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords) (labeled-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) "
         + "#nil "
         + "(resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) "
         + "(libraries (bindings) (items) (exports) (reexports)) "

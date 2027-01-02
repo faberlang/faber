@@ -46,9 +46,9 @@ pub(super) struct LoopClauses {
     /// The loop's comma-separated source clauses; each carries its mode and
     /// its `et`/`and`-joined sources.
     pub(super) clauses: Vec<ForClause>,
-    /// One binder-name group per clause, reshaped from the optional `apud`
+    /// One coordinate-binding group per clause, reshaped from the optional `apud`
     /// coordinate clause.
-    pub(super) apud: Vec<Vec<Ident>>,
+    pub(super) apud: Vec<Vec<CoordinateBinding>>,
     /// Whether the head was written in `de` (ownership) mode.
     pub(super) de_mode: bool,
 }
@@ -315,7 +315,7 @@ impl Parser {
             clauses,
             apud,
             de_mode,
-        } = self.parse_loop_clauses()?;
+        } = self.parse_loop_clauses(true)?;
         // Lane identity remains locale-aware; semantic lowering owns its meaning.
         let thread = if matches!(
             self.peek().kind,
@@ -495,7 +495,10 @@ impl Parser {
     }
 
     /// Parse the loop's comma-separated source clauses and optional coordinate clause.
-    pub(super) fn parse_loop_clauses(&mut self) -> Result<LoopClauses, ParseError> {
+    pub(super) fn parse_loop_clauses(
+        &mut self,
+        allow_labeled_apud: bool,
+    ) -> Result<LoopClauses, ParseError> {
         let mut clauses = Vec::new();
         let de_mode = self.check_keyword_ident(TokenKind::De);
         if de_mode {
@@ -580,7 +583,19 @@ impl Parser {
         let sort_scope = self.sort_body_barred_at;
         self.sort_body_barred_at = Some(self.expression_contexts.saturating_add(1));
         let apud_result = if self.eat_keyword_ident(TokenKind::Apud) {
-            self.parse_coordinate_clause()
+            if allow_labeled_apud {
+                self.parse_labeled_coordinate_clause()
+            } else {
+                self.parse_coordinate_clause().map(|coords| {
+                    coords
+                        .into_iter()
+                        .map(|binding| CoordinateBinding {
+                            label: None,
+                            binding,
+                        })
+                        .collect()
+                })
+            }
         } else {
             Ok(Vec::new())
         };
@@ -924,6 +939,39 @@ impl Parser {
         }
         self.expect_issue(&TokenKind::RBracket, DiagnosticId::ApudCoordinatesEnd)?;
         Ok(coordinates)
+    }
+
+    /// Parse a nonempty bracketed coordinate list that allows `label: binding`
+    /// slots after `apud` has been consumed. Restricted to data traversal heads
+    /// (`itera` and `mapa`); control targets, reductions, and scans continue to
+    /// call [`Self::parse_coordinate_clause`].
+    pub(super) fn parse_labeled_coordinate_clause(
+        &mut self,
+    ) -> Result<Vec<CoordinateBinding>, ParseError> {
+        self.expect_issue(&TokenKind::LBracket, DiagnosticId::ApudCoordinatesStart)?;
+
+        let mut coordinates = vec![self.parse_labeled_coordinate_item()?];
+        while self.eat(&TokenKind::Comma) {
+            coordinates.push(self.parse_labeled_coordinate_item()?);
+        }
+        self.expect_issue(&TokenKind::RBracket, DiagnosticId::ApudCoordinatesEnd)?;
+        Ok(coordinates)
+    }
+
+    fn parse_labeled_coordinate_item(&mut self) -> Result<CoordinateBinding, ParseError> {
+        let first = self.parse_ident()?;
+        if self.eat(&TokenKind::Colon) {
+            let binding = self.parse_ident()?;
+            Ok(CoordinateBinding {
+                label: Some(first),
+                binding,
+            })
+        } else {
+            Ok(CoordinateBinding {
+                label: None,
+                binding: first,
+            })
+        }
     }
 
     // PATTERN MATCHING AND DISPATCH

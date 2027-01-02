@@ -30,6 +30,7 @@ use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut};
 /// Check a space map once against its point and positional bindings.
 pub(super) fn check_space_map_expr(
     checker: &mut TypeChecker<'_>,
+    expr_id: HirId,
     space: DefId,
     binder: DefId,
     binder_name: Symbol,
@@ -92,6 +93,18 @@ pub(super) fn check_space_map_expr(
         None,
         &coordinates,
         super::tensor_index::PartialBind::Whole,
+    );
+    let space_ty = checker.types.intern(Type::Space(space));
+    let mut prelude_len = 0usize;
+    checker.validate_labeled_apud_coordinates(
+        expr_id,
+        space_ty,
+        span,
+        radix_hir::HirForMode::From,
+        coordinates.len(),
+        &mut prelude_len,
+        body,
+        true,
     );
     body.discipline.pure = true;
     checker

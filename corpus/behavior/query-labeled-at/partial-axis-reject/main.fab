@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5051"
+diagnostics = ["E0910"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Grid {
+    axis i32 row ∈ [10, 20]
+    axis i32 col ∈ [100, 200]
+}
+
+fn bad() → void {
+    for from Grid at [row: i] let p {
+        let _ x ← i
+    }
+}

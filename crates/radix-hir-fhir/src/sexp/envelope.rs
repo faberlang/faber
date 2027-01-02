@@ -29,12 +29,12 @@ use radix_hir::{
     HirDiscardAwait, HirDiscardBinding, HirEmbed, HirEntryPresentation, HirEnumMemberPresentation,
     HirEnumPresentation, HirEnumValuePresentation, HirExprMark, HirExprPayload,
     HirExprPresentation, HirFunctionModifierBinding, HirFunctionModifierKind, HirIntLiteralText,
-    HirLoopPresentation, HirModuleEnd, HirOwnerRef, HirPresentation, HirRangeArgument,
-    HirRangeBound, HirRangeCoordinate, HirReductionPrelude, HirRegion, HirRouteText,
-    HirScanBinderConversion, HirSourceAnchorId, HirTemplateHoles, HirTestHook, HirTestHookKind,
-    HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind, HirTriviaSidecar,
-    HirTupleLabelAccess, HirTypeForm, HirTypeFormArg, HirTypeFormHead, HirTypeSite, HirTypeSlot,
-    HirVariantPath,
+    HirLabeledCoordinate, HirLoopPresentation, HirModuleEnd, HirOwnerRef, HirPresentation,
+    HirRangeArgument, HirRangeBound, HirRangeCoordinate, HirReductionPrelude, HirRegion,
+    HirRouteText, HirScanBinderConversion, HirSourceAnchorId, HirTemplateHoles, HirTestHook,
+    HirTestHookKind, HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind,
+    HirTriviaSidecar, HirTupleLabelAccess, HirTypeForm, HirTypeFormArg, HirTypeFormHead,
+    HirTypeSite, HirTypeSlot, HirVariantPath,
 };
 use radix_syntax::{FieldModifier, MemberVisibility, TypeFormLevel};
 use radix_types::{IndexId, TypeId};

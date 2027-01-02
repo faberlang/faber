@@ -1,0 +1,131 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5051"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+import from "./domain" let { ImportedSpan }
+
+space Span {
+    axis i32 year ∈ [2010, 2012]
+}
+
+space YearsWithHole {
+    axis i32 year ∈ [2010, 2011, 2012]
+
+    without year ≡ 2011
+}
+
+space Grid {
+    axis i32 row ∈ [10, 20]
+    axis i32 col ∈ [100, 200]
+}
+
+main {
+    # Noncontiguous axis values + independent field value.
+    let tensor<f32, [2]> raw_vals ↤ [42.5, 99.25]
+    let field<Span, f32> vals ↤ raw_vals
+
+    for from Span at [year: i] let p {
+        console.out ⇇ "span year=§ pos=§ ord=§ val=§\n"(year, i, p.ordinal(), vals[p])
+
+        if i ≡ 0 {
+            assert year ≡ 2010
+            assert p.year ≡ 2010
+            assert vals[p] ≡ 42.5
+        }
+        else {
+            assert i ≡ 1
+            assert year ≡ 2012
+            assert p.year ≡ 2012
+            assert vals[p] ≡ 99.25
+        }
+    }
+
+    # Filtered hole: physical axis position differs from compact ordinal and semantic value.
+    for from YearsWithHole at [year: i] let p {
+        console.out ⇇ "hole year=§ pos=§ ord=§\n"(year, i, p.ordinal())
+        assert year ≢ 2011
+
+        if p.ordinal() ≡ 0 {
+            assert year ≡ 2010
+            assert i ≡ 0
+        }
+        else {
+            assert p.ordinal() ≡ 1
+            assert i ≡ 2
+            assert year ≡ 2012
+        }
+    }
+
+    # Imported space axis preserves semantic coordinate and physical position.
+    for from ImportedSpan at [year: i] let p {
+        console.out ⇇ "imported year=§ pos=§\n"(year, i)
+
+        if i ≡ 1 {
+            assert year ≡ 2012
+            assert p.year ≡ 2012
+        }
+    }
+
+    # Legacy unlabeled binding keeps positional semantics (`year` is 0, 1).
+    for from Span at [year] let p {
+        console.out ⇇ "legacy year=§ pt=§\n"(year, p.year)
+
+        if year ≡ 1 {
+            assert p.year ≡ 2012
+        }
+    }
+
+    # Multi-axis complete in-order labeled binding.
+    for from Grid at [row: r, col: c] let p {
+        if r ≡ 1 and c ≡ 1 {
+            assert row ≡ 20
+            assert col ≡ 200
+            console.out ⇇ "grid row=§ r=§ col=§ c=§\n"(row, r, col, c)
+        }
+    }
+
+    # Space map accepts complete in-order labeled bindings.
+    let record<values: tensor<i32, [2]>, valid: tensor<bool, [2]>> mapped ← map from Span at [year: i] let p → i32 {
+        return year + i
+    }
+    assert mapped.values[0] ≡ 2010
+    assert mapped.values[1] ≡ 2013
+    assert mapped.valid[0]
+    assert mapped.valid[1]
+    console.out ⇇ "map=§,§\n"(mapped.values[0], mapped.values[1])
+}
+
++++ text stdout
+span year=2010 pos=0 ord=0 val=42.5
+span year=2012 pos=1 ord=1 val=99.25
+hole year=2010 pos=0 ord=0
+hole year=2012 pos=2 ord=1
+imported year=2010 pos=0
+imported year=2012 pos=1
+legacy year=0 pt=2010
+legacy year=1 pt=2012
+grid row=20 r=1 col=200 c=1
+map=2010,2013

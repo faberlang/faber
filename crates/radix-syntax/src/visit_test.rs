@@ -3,10 +3,10 @@ use crate::TypeFormLevel;
 use crate::{AstMutability, ExtractField, PathPattern};
 use crate::{
     AstParamMode, BinOp, BinaryExpr, BindingPattern, BlockStmt, CatchClause, ClosureBody,
-    ClosureExpr, ContractRefExpr, DescribeBody, DescribeDecl, DoStmt, ElseClause, Expr, ExprKind,
-    ForClause, ForMode, ForStmt, FuncDecl, FuncTypeExpr, GenericParamDefault, GenericParamKind,
-    Ident, IfBody, IfStmt, Literal, MatchArm, MatchStmt, Param, Pattern, PatternBind, Stmt,
-    StmtKind, TypeExpr, TypeExprKind, TypeParam,
+    ClosureExpr, ContractRefExpr, CoordinateBinding, DescribeBody, DescribeDecl, DoStmt,
+    ElseClause, Expr, ExprKind, ForClause, ForMode, ForStmt, FuncDecl, FuncTypeExpr,
+    GenericParamDefault, GenericParamKind, Ident, IfBody, IfStmt, Literal, MatchArm, MatchStmt,
+    Param, Pattern, PatternBind, Stmt, StmtKind, TypeExpr, TypeExprKind, TypeParam,
 };
 use crate::{TestHookBlock, TestHookKind};
 use radix_lexer::{Span, Symbol};
@@ -586,7 +586,16 @@ fn walk_itera_walks_apud_and_filum_idents() {
             mode: ForMode::From,
             sources: vec![lit_expr(0)],
         }],
-        apud: vec![vec![test_ident(10), test_ident(11)]],
+        apud: vec![vec![
+            CoordinateBinding {
+                label: None,
+                binding: test_ident(10),
+            },
+            CoordinateBinding {
+                label: None,
+                binding: test_ident(11),
+            },
+        ]],
         filum: Some(test_ident(12)),
         mutability: AstMutability::Immutable,
         bindings: vec![vec![BindingPattern::Ident(test_ident(13))]],

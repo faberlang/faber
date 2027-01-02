@@ -9290,6 +9290,26 @@ help = "use `{ab} start ‥ end` with integer bounds, or `{ante}` / `{usque}` wi
 message = "sort key list cannot be empty"
 help = "provide at least one key with a triangle direction glyph, such as `[year ▼]`"
 
+[diagnostics.E2072]
+message = "labeled `at [axis: pos]` binding requires a space source with declared axes"
+help = "iterate a declared `space` directly, or use positional `at [i]` for tensors, collections, and records"
+
+[diagnostics.E2073]
+message = "labeled `at` clause must label every axis in declaration order"
+help = "either label every axis (`at [axis0: i, axis1: j]`) or use positional bindings (`at [i, j]`)"
+
+[diagnostics.E2074]
+message = "labeled `at` axis `{actual}` does not match declared axis `{expected}` at position `{index}`"
+help = "list labeled axes in declaration order starting with `{expected}` at position `{index}`"
+
+[diagnostics.E2075]
+message = "duplicate or colliding binding `{name}` in labeled `at` clause"
+help = "give each axis label and position binding a distinct name"
+
+[diagnostics.E2076]
+message = "axis `{axis}` is ambiguous on `{spatium}`"
+help = "rename or disambiguate the axis on `{spatium}` before binding it with labeled `at`"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

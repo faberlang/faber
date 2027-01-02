@@ -562,7 +562,10 @@ impl Checker<'_> {
                 }
                 for group in &for_stmt.apud {
                     for coord in group {
-                        self.declare_ident(coord);
+                        if let Some(label) = &coord.label {
+                            self.declare_ident(label);
+                        }
+                        self.declare_ident(&coord.binding);
                     }
                 }
                 if let Some(guard) = &for_stmt.guard {

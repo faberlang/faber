@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5051"
+diagnostics = ["E2075"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Span {
+    axis i32 year ∈ [2010, 2012]
+}
+
+fn bad() → void {
+    for from Span at [year: year] let p {
+        let _ x ← year
+    }
+}
