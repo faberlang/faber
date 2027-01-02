@@ -7,15 +7,15 @@ locale = "en"
 # faber-emit-wgsl — pure-Faber emitter library & CLI targeting WGSL
 # =============================================================================
 
-import from "norma:console"
+import from "faber:console"
 
-import from "norma:fs"
+import from "faber:fs"
 
-import from "norma:hir/envelope"
+import from "faber:hir/envelope"
 
-import from "norma:process"
+import from "faber:process"
 
-import from "norma:sexp"
+import from "faber:sexp"
 
 import from "./emit"
 
@@ -368,11 +368,11 @@ main {
 }
 
 +++ faber test
-import from "norma:fs" let test_fs
-import from "norma:fs/path" let test_path
-import from "norma:hir/envelope" let test_envelope
-import from "norma:json" let test_json
-import from "norma:value" let test_value
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:hir/envelope"
+import from "faber:json" let json_codec
+import from "faber:value"
 import from "./protocol" let test_protocol
 
 fn schema_doc_with_entry(string header, string items, string entry) → string {
@@ -481,7 +481,7 @@ fn schema_doc(string header, string items) → string {
 }
 
 fn current_header() → string {
-    return "(header § §)"(test_envelope.schema_version(), test_envelope.shape_hash())
+    return "(header § §)"(envelope.schema_version(), envelope.shape_hash())
 }
 
 fn fn_item(string stmts) → string {
@@ -511,7 +511,7 @@ test "capabilities remain HIR-only without advertising kir or kir_target" {
     assert json.contains(«"target": "wgsl"»)
     assert json.contains(«"output_extension": "wgsl"»)
     assert json.contains(«"input_tiers": ["hir"]»)
-    assert json.contains(«"hir": §»(test_envelope.schema_version()))
+    assert json.contains(«"hir": §»(envelope.schema_version()))
     assert ¬json.contains(«"kir"»)
     assert ¬json.contains("kir_target")
 }
@@ -536,7 +536,7 @@ test "default HIR route refuses stale schema 169 and wrong wire shape" {
     assert stale_res.refusal_json.contains(«"issue":"wgsl_schema_error"»)
     assert stale_res.refusal_json.contains(«"shape":"hir schema"»)
 
-    let string bad_shape_doc ← "+++ toml\n\n+++ sexp hir\n(artifact (header § 1) (module 0 (items) #nil (annotations) #nil #false))\n"(test_envelope.schema_version())
+    let string bad_shape_doc ← "+++ toml\n\n+++ sexp hir\n(artifact (header § 1) (module 0 (items) #nil (annotations) #nil #false))\n"(envelope.schema_version())
     let DocumentResult shape_res ← emit_document(bad_shape_doc)
     assert ¬shape_res.ok
     assert shape_res.status ≡ 2
@@ -608,11 +608,11 @@ fn cli_parse_error(list<string> args) → string {
 }
 
 fn kir_fixture_path(string name) → string {
-    let string repo_rel ← test_path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
 
-    if test_fs.exists(repo_rel) then return repo_rel
+    if fs.exists(repo_rel) then return repo_rel
 
-    return test_path.join(["tests", "fixtures", "kir", name])
+    return path.join(["tests", "fixtures", "kir", name])
 }
 
 test "CLI parser accepts capabilities, input-tier, json, output, and positional forms" {
@@ -680,7 +680,7 @@ test "HIR --json refuses with exit 2 and empty stdout" {
 }
 
 test "emit_kir_document and emit_kir_json_document emit valid WGSL and reflection envelopes and refuse HIR documents" {
-    let string kir_text ← test_fs.read_file<string>(kir_fixture_path("flat_copy.kir")) ⊥ ""
+    let string kir_text ← fs.read_file<string>(kir_fixture_path("flat_copy.kir")) ⊥ ""
     assert kir_text.length() ≻ 0
     let DocumentResult kir_res ← emit_kir_document(kir_text)
     assert kir_res.ok
@@ -698,7 +698,7 @@ test "emit_kir_document and emit_kir_json_document emit valid WGSL and reflectio
     mut value env ← null
 
     do {
-        let json parsed_doc ← test_json.parse(json_res.output)
+        let json parsed_doc ← json_codec.parse(json_res.output)
         env ↤ parsed_doc
     }
     catch err {
@@ -707,11 +707,11 @@ test "emit_kir_document and emit_kir_json_document emit valid WGSL and reflectio
     }
 
     assert env ≢ null
-    assert (test_value.get(env, "schema") ↦ signed ⊥ 0) ≡ 1
-    assert (test_value.get(env, "target") ↦ string ⊥ "") ≡ "wgsl"
-    assert (test_value.get(env, "wgsl") ↦ string ⊥ "") ≡ kir_res.output
-    let value refl ← test_value.get(env, "reflection")
-    assert (test_value.get(refl, "entry") ↦ string ⊥ "") ≡ "k0"
+    assert (value.get(env, "schema") ↦ signed ⊥ 0) ≡ 1
+    assert (value.get(env, "target") ↦ string ⊥ "") ≡ "wgsl"
+    assert (value.get(env, "wgsl") ↦ string ⊥ "") ≡ kir_res.output
+    let value refl ← value.get(env, "reflection")
+    assert (value.get(refl, "entry") ↦ string ⊥ "") ≡ "k0"
 
     let DocumentResult bad_hir ← emit_kir_document("+++ toml\n\n+++ sexp hir\n(artifact)\n")
     assert ¬bad_hir.ok
@@ -724,7 +724,7 @@ test "emit_kir_document and emit_kir_json_document emit valid WGSL and reflectio
 test "file and stdin byte buffers produce identical results across HIR and KIR tiers" {
     for from ["flat_copy.kir", "nondiv_transform.kir"] let fname {
         let string path ← kir_fixture_path(fname)
-        let list<b8> raw ← test_fs.read_bytes(path) ⊥ []
+        let list<b8> raw ← fs.read_bytes(path) ⊥ []
         assert raw.length() ≻ 0
 
         let CliOptions file_opts ← parse_cli_args(["emit", "--input-tier", "kir", path]) ⊥ CliOptions {}
@@ -766,15 +766,15 @@ test "file and stdin byte buffers produce identical results across HIR and KIR t
 }
 
 test "refusal preserves pre-existing -o output file without overwriting" {
-    let string tmp_dir ← test_fs.create_temp_dir("", "wgsl_main_no_overwrite_") ⊥ ""
+    let string tmp_dir ← fs.create_temp_dir("", "wgsl_main_no_overwrite_") ⊥ ""
     assert tmp_dir ≢ ""
-    let string out_path ← test_path.join([tmp_dir, "existing.wgsl"])
+    let string out_path ← path.join([tmp_dir, "existing.wgsl"])
     let string sentinel ← "// sentinel output must remain untouched\n"
-    test_fs.write_file(out_path, sentinel) ⊥ pass
+    fs.write_file(out_path, sentinel) ⊥ pass
 
-    let string bad_kir ← (test_fs.read_file<string>(kir_fixture_path("flat_copy.kir")) ⊥ "").replace(«\"id\":\"wgsl\",\"kind\":\"wgsl\"», «\"id\":\"metal\",\"kind\":\"metal\"»).replace(«("target" (string "wgsl"))», «("target" (string "metal"))»)
-    let string bad_path ← test_path.join([tmp_dir, "metal.kir"])
-    test_fs.write_file(bad_path, bad_kir) ⊥ pass
+    let string bad_kir ← (fs.read_file<string>(kir_fixture_path("flat_copy.kir")) ⊥ "").replace(«\"id\":\"wgsl\",\"kind\":\"wgsl\"», «\"id\":\"metal\",\"kind\":\"metal\"»).replace(«("target" (string "wgsl"))», «("target" (string "metal"))»)
+    let string bad_path ← path.join([tmp_dir, "metal.kir"])
+    fs.write_file(bad_path, bad_kir) ⊥ pass
 
     let CliOptions opts ← parse_cli_args(["emit", "--input-tier", "kir", "-o", out_path, bad_path]) ⊥ CliOptions {}
     let DocumentResult res ← run_emit_options(opts)
@@ -784,8 +784,8 @@ test "refusal preserves pre-existing -o output file without overwriting" {
     assert res.refusal_json.contains(«"issue":"wgsl_kir_target_refused"»)
     assert ¬ write_output_if_ok(res, opts.output_path)
 
-    let string after ← test_fs.read_file<string>(out_path) ⊥ ""
-    test_fs.remove_tree(tmp_dir) ⊥ pass
+    let string after ← fs.read_file<string>(out_path) ⊥ ""
+    fs.remove_tree(tmp_dir) ⊥ pass
     assert after ≡ sentinel
 }
 
@@ -815,7 +815,7 @@ test "refusal JSON escapes RFC 8259 control characters and round-trips message" 
     mut value parsed ← null
 
     do {
-        let json doc ← test_json.parse(line)
+        let json doc ← json_codec.parse(line)
         parsed ↤ doc
     }
     catch err {
@@ -824,5 +824,5 @@ test "refusal JSON escapes RFC 8259 control characters and round-trips message" 
     }
 
     assert parsed ≢ null
-    assert (test_value.get(parsed, "message") ↦ string ⊥ "") ≡ msg
+    assert (value.get(parsed, "message") ↦ string ⊥ "") ≡ msg
 }

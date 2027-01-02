@@ -37,12 +37,8 @@ eager-safe \texttt{Select}, conversions, and locals to \texttt{kir\_expr} and
 # Lowering of KIR f32 Math(Sqrt), Math(Log), and Fma(a, b, c) under the
 # declared tier and determinism contract for WGSL scalar lane kernels.
 
-import from "faber:kir/body"
 import from "./kir_admit"
-import from "./kir_entry"
-import from "./kir_expr"
 import from "./kir_locals"
-import from "./kir_names"
 
 const list<string> ALLOWED_TIERS = ["Default", "Relaxed", "Unsafe"]
 
@@ -64,22 +60,6 @@ fn math_error(string category, string shape, string message) → kir_locals.Code
 
 fn type_error(string shape, string message) → kir_locals.CodegenError {
     return make_error("unsupported", "wgsl_kir_type_refused", shape, message)
-}
-
-fn convert_error(string shape, string message) → kir_locals.CodegenError {
-    return make_error("unsupported", "wgsl_kir_convert_refused", shape, message)
-}
-
-fn expr_error(string category, string shape, string message) → kir_locals.CodegenError {
-    return make_error(category, "wgsl_kir_expr_refused", shape, message)
-}
-
-fn ref_error(string shape, string message) → kir_locals.CodegenError {
-    return make_error("invalid", "wgsl_kir_ref_error", shape, message)
-}
-
-fn stmt_error(string category, string shape, string message) → kir_locals.CodegenError {
-    return make_error(category, "wgsl_kir_stmt_refused", shape, message)
 }
 
 @ public
@@ -134,247 +114,13 @@ fn emit_fma_call(MathContract contract, kir_locals.TypedExpr a, kir_locals.Typed
     return kir_locals.TypedExpr { code ← "fma(§, §, §)"(a.code, b.code, c.code), wgsl_ty ← "f32" }
 }
 
-fn emit_unary_node(kir_locals.BodyWriter w, body.Body decoded, MathContract contract, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    if node.children.length() ≢ 1 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `Unary` requires 1 operand, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
-
-    let kir_locals.TypedExpr val ← emit_math_expr(w, decoded, contract, node.children[0])
-    return kir_expr.emit_unary_op(node.op, val)
-}
-
-fn emit_binary_node(kir_locals.BodyWriter w, body.Body decoded, MathContract contract, body.Node node, bool is_compare) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    if node.children.length() ≢ 2 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `§` requires 2 operands, got §"(w.entry.program_name, w.entry.logical_name, node.kind, node.children.length()))
-
-    let kir_locals.TypedExpr lhs ← emit_math_expr(w, decoded, contract, node.children[0])
-    let kir_locals.TypedExpr rhs ← emit_math_expr(w, decoded, contract, node.children[1])
-
-    if is_compare then return kir_expr.emit_compare_op(node.op, lhs, rhs)
-
-    return kir_expr.emit_arith_op(node.op, lhs, rhs)
-}
-
-fn emit_select_node(kir_locals.BodyWriter w, body.Body decoded, MathContract contract, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    if node.children.length() ≢ 3 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `Select` requires 3 operands, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
-
-    kir_expr.check_eager_safe_subtree(decoded, node.children[1])
-    kir_expr.check_eager_safe_subtree(decoded, node.children[2])
-    let kir_locals.TypedExpr cond ← emit_math_expr(w, decoded, contract, node.children[0])
-    let kir_locals.TypedExpr then_val ← emit_math_expr(w, decoded, contract, node.children[1])
-    let kir_locals.TypedExpr else_val ← emit_math_expr(w, decoded, contract, node.children[2])
-    return kir_expr.emit_select_op(cond, then_val, else_val)
-}
-
-fn emit_convert_node(kir_locals.BodyWriter w, body.Body decoded, MathContract contract, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    if node.children.length() ≢ 1 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `Convert` requires 1 operand, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
-
-    if node.policy ≢ "Plain" or node.policy_ranged {
-        throw convert_error("unsupported-convert-policy", "program `§`, stage `§`: `Convert` requires unranged `Plain` policy on WGSL (got `§`)"(w.entry.program_name, w.entry.logical_name, node.policy))
-    }
-
-    let string ? ← kir_locals.wgsl_scalar_type(node.ty)
-    let kir_locals.TypedExpr src ← emit_math_expr(w, decoded, contract, node.children[0])
-    return kir_expr.emit_convert_op(node.ty, node.policy, node.policy_ranged, node.rounding, src)
-}
-
-fn emit_math_node(kir_locals.BodyWriter w, body.Body decoded, MathContract contract, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    if node.op ∉ ["Sqrt", "Log"] then throw math_error("unsupported", "unsupported-math-op", "program `§`, stage `§`: KIR `Math` intrinsic `§` is unsupported on WGSL (only `f32` `Sqrt` and `Log` are lowered)"(w.entry.program_name, w.entry.logical_name, node.op))
-
-    check_math_contract(contract, node.op)
-
-    if node.children.length() ≢ 1 then throw math_error("invalid", "arity-mismatch", "program `§`, stage `§`: `Math(§)` requires 1 argument, got §"(w.entry.program_name, w.entry.logical_name, node.op, node.children.length()))
-
-    let kir_locals.TypedExpr arg ← emit_math_expr(w, decoded, contract, node.children[0])
-    return emit_math_call(contract, node.op, [arg])
-}
-
-fn emit_fma_node(kir_locals.BodyWriter w, body.Body decoded, MathContract contract, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    check_math_contract(contract, "Fma")
-
-    if node.children.length() ≢ 3 then throw math_error("invalid", "arity-mismatch", "program `§`, stage `§`: `Fma` requires 3 operands, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
-
-    let kir_locals.TypedExpr a ← emit_math_expr(w, decoded, contract, node.children[0])
-    let kir_locals.TypedExpr b ← emit_math_expr(w, decoded, contract, node.children[1])
-    let kir_locals.TypedExpr c ← emit_math_expr(w, decoded, contract, node.children[2])
-    return emit_fma_call(contract, a, b, c)
-}
-
-@ public
-fn emit_math_expr(kir_locals.BodyWriter w, body.Body decoded, MathContract contract, signed node_id) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    validate_contract(contract)
-
-    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
-        throw ref_error("invalid-node", "program `§`, stage `§`: expression node id `§` out of range"(w.entry.program_name, w.entry.logical_name, node_id))
-    }
-
-    let body.Node node ← decoded.nodes[node_id]
-
-    switch node.kind {
-        case "Const", "Var", "GroupId", "ThreadId", "GroupSize" then return kir_locals.emit_scalar_expr(w, decoded, node_id)
-        case "Unary" then return emit_unary_node(w, decoded, contract, node)
-        case "Arith" then return emit_binary_node(w, decoded, contract, node, false)
-        case "Compare" then return emit_binary_node(w, decoded, contract, node, true)
-        case "Select" then return emit_select_node(w, decoded, contract, node)
-        case "Convert" then return emit_convert_node(w, decoded, contract, node)
-        case "Math" then return emit_math_node(w, decoded, contract, node)
-        case "Fma" then return emit_fma_node(w, decoded, contract, node)
-        default then throw make_error("not_yet", "wgsl_kir_not_implemented", node.kind, "program `§`, stage `§`: KIR expression kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, node.kind))
-    }
-}
-
-fn emit_math_let_stmt(mut kir_locals.BodyWriter w, body.Body decoded, MathContract contract, body.Node node) → void ⇥ kir_locals.CodegenError {
-    if node.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Let` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
-
-    let kir_locals.TypedExpr rhs ← emit_math_expr(w, decoded, contract, node.children[0])
-    let kir_locals.LocalSlot slot ← kir_locals.declare_local(mut w, node.var, rhs.wgsl_ty, false)
-    kir_locals.emit_line(mut w, "let §: § = §;"(slot.wgsl_name, slot.wgsl_ty, rhs.code))
-}
-
-fn emit_math_assign_stmt(mut kir_locals.BodyWriter w, body.Body decoded, MathContract contract, body.Node node) → void ⇥ kir_locals.CodegenError {
-    let kir_locals.LocalSlot ∪ none found ← kir_locals.lookup_local(w, node.var)
-
-    if found ⊨ none then throw ref_error("undefined-local", "program `§`, stage `§`: assignment to undefined local var `§`"(w.entry.program_name, w.entry.logical_name, node.var))
-
-    let kir_locals.LocalSlot slot ↤ found
-
-    if ¬ slot.is_mutable then throw stmt_error("invalid", "immutable-assign", "program `§`, stage `§`: cannot assign to immutable local `§` (var_id §)"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, node.var))
-
-    if node.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Assign` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
-
-    let kir_locals.TypedExpr rhs ← emit_math_expr(w, decoded, contract, node.children[0])
-
-    if rhs.wgsl_ty ≢ slot.wgsl_ty then throw type_error("type-mismatch", "program `§`, stage `§`: cannot assign `§` expression to `§` local `§`"(w.entry.program_name, w.entry.logical_name, rhs.wgsl_ty, slot.wgsl_ty, slot.wgsl_name))
-
-    kir_locals.emit_line(mut w, "§ = §;"(slot.wgsl_name, rhs.code))
-}
-
-fn emit_math_stmt(mut kir_locals.BodyWriter w, body.Body decoded, MathContract contract, signed node_id) → void ⇥ kir_locals.CodegenError {
-    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
-        throw ref_error("invalid-node", "program `§`, stage `§`: statement node id `§` out of range"(w.entry.program_name, w.entry.logical_name, node_id))
-    }
-
-    let body.Node stmt ← decoded.nodes[node_id]
-
-    switch stmt.kind {
-        case "Var" then kir_locals.emit_var_stmt(mut w, stmt)
-        case "Let" then emit_math_let_stmt(mut w, decoded, contract, stmt)
-        case "Assign" then emit_math_assign_stmt(mut w, decoded, contract, stmt)
-        case "Return" then kir_locals.emit_return_stmt(mut w)
-        default then throw make_error("not_yet", "wgsl_kir_not_implemented", stmt.kind, "program `§`, stage `§`: KIR statement kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, stmt.kind))
-    }
-}
-
-fn emit_math_block(mut kir_locals.BodyWriter w, body.Body decoded, MathContract contract, list<signed> stmt_ids) → void ⇥ kir_locals.CodegenError {
-    for from stmt_ids let stmt_id {
-        emit_math_stmt(mut w, decoded, contract, stmt_id)
-    }
-}
-
-@ public
-fn emit_math_module(kir_entry.EntryPlan entry, kir_names.KernelNames names, body.Body decoded, MathContract contract) → string ⇥ kir_locals.CodegenError {
-    validate_contract(contract)
-
-    if decoded.nodes.length() ≡ 0 or decoded.nodes[0].kind ≢ "Block" {
-        throw stmt_error("invalid", "missing-root-block", "program `§`, stage `§`: KIR body missing root Block node"(entry.program_name, entry.logical_name))
-    }
-
-    mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(entry, names)
-    w.indent ← 0
-    emit_math_block(mut w, decoded, contract, decoded.nodes[0].children)
-    return kir_entry.emit_entry_module(entry, w.lines)
-}
-
 +++ faber test
-import from "faber:fault"
-import from "faber:kir/body"
-import from "faber:process"
-import from "faber:value"
 import from "./kir_admit"
-import from "./kir_entry"
 import from "./kir_locals"
-import from "./kir_names"
-
-fn const_node(string op, string ty, string text) → body.Node {
-    mut body.NodeDraft d ← body.new_draft("Const", "expr")
-    d.op ← op
-    d.ty ← ty
-    d.text ← text
-    return body.freeze_node(d)
-}
-
-fn var_stmt_node(signed var_id, string type_kind, string ty) → body.Node {
-    mut body.NodeDraft d ← body.new_draft("Var", "stmt")
-    d.var ← var_id
-    d.type_kind ← type_kind
-    d.ty ← ty
-    return body.freeze_node(d)
-}
-
-fn let_stmt_node(signed var_id, signed expr_id) → body.Node {
-    mut body.NodeDraft d ← body.new_draft("Let", "stmt")
-    d.var ← var_id
-    d.children ← [expr_id]
-    return body.freeze_node(d)
-}
-
-fn assign_stmt_node(signed var_id, signed expr_id) → body.Node {
-    mut body.NodeDraft d ← body.new_draft("Assign", "stmt")
-    d.var ← var_id
-    d.children ← [expr_id]
-    return body.freeze_node(d)
-}
-
-fn var_expr_node(signed var_id) → body.Node {
-    mut body.NodeDraft d ← body.new_draft("Var", "expr")
-    d.var ← var_id
-    return body.freeze_node(d)
-}
-
-fn binary_node(string kind, string op, signed lhs_id, signed rhs_id) → body.Node {
-    mut body.NodeDraft d ← body.new_draft(kind, "expr")
-    d.op ← op
-    d.children ← [lhs_id, rhs_id]
-    return body.freeze_node(d)
-}
-
-fn select_node(signed cond_id, signed then_id, signed else_id) → body.Node {
-    mut body.NodeDraft d ← body.new_draft("Select", "expr")
-    d.children ← [cond_id, then_id, else_id]
-    return body.freeze_node(d)
-}
-
-fn math_node(string func_name, list<signed> arg_ids) → body.Node {
-    mut body.NodeDraft d ← body.new_draft("Math", "expr")
-    d.op ← func_name
-    d.children ← arg_ids
-    return body.freeze_node(d)
-}
-
-fn fma_node(list<signed> arg_ids) → body.Node {
-    mut body.NodeDraft d ← body.new_draft("Fma", "expr")
-    d.children ← arg_ids
-    return body.freeze_node(d)
-}
-
-fn block_node(list<signed> children) → body.Node {
-    mut body.NodeDraft d ← body.new_draft("Block", "block")
-    d.children ← children
-    return body.freeze_node(d)
-}
-
-fn make_body(list<body.Node> nodes) → body.Body {
-    return body.Body { nodes ← nodes, roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
-}
 
 fn make_stage(string prog_name, string stage_name, string tier, string determinism) → kir_admit.AdmittedStage {
     let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 64, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← 64 }
     return kir_admit.AdmittedStage { program_name ← prog_name, stage_name ← stage_name, tier ← tier, determinism ← determinism, launch ← launch }
-}
-
-fn make_writer(string prog_name, string stage_name, string tier, string determinism, body.Body decoded) → kir_locals.BodyWriter {
-    let kir_admit.AdmittedStage stage ← make_stage(prog_name, stage_name, tier, determinism)
-    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
-    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
-    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← prog_name, logical_name ← stage_name, wgsl_name ← stage_name, launch ← stage.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
-    return kir_locals.new_body_writer(entry, k_names)
 }
 
 fn typed(string code, string ty) → kir_locals.TypedExpr {
@@ -411,109 +157,6 @@ fn expect_fma_call_error(MathContract contract, kir_locals.TypedExpr a, kir_loca
     }
 }
 
-fn expect_expr_error(kir_locals.BodyWriter w, body.Body decoded, MathContract contract, signed node_id) → kir_locals.CodegenError {
-    do {
-        let _ ? ← emit_math_expr(w, decoded, contract, node_id)
-        panic "expected emit_math_expr error"
-    }
-    catch err {
-        return err
-    }
-}
-
-fn expect_module_error(kir_entry.EntryPlan entry, kir_names.KernelNames names, body.Body decoded, MathContract contract) → kir_locals.CodegenError {
-    do {
-        let _ ? ← emit_math_module(entry, names, decoded, contract)
-        panic "expected emit_math_module error"
-    }
-    catch err {
-        return err
-    }
-}
-
-fn validate_with_naga_if_present(string wgsl_src) → void {
-    mut value res ← null
-
-    do {
-        res ← process.capture_with(["naga", "--stdin-file-path", "kir_math_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
-    }
-    catch err {
-        match err {
-            case fault.IoFault.NotFound let ? then return
-            case _ then panic "unexpected naga invocation failure"
-        }
-    }
-
-    assert res ≢ null
-    let signed status ↤ (value.get(res, "status")) ⊥ -1
-    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
-    assert status ≡ 0
-    assert stderr_text ≡ ""
-}
-
-fn build_full_math_body() → body.Body {
-    # Kernel body exercising:
-    # 1) zero-magnitude guard: mag2 = x*x + y*y; mag = sqrt(mag2); safe_mag = select(0.0f, mag, mag2 > 0.0f)
-    # 2) guarded positive-floor log: floored = select(1e-6f, x, x > 1e-6f); y_log = log(floored); y_log_nested = log(select(1e-6f, x, x > 1e-6f))
-    # 3) operand-order-sensitive Fma: fma(a, b, c) with a=2.0, b=3.0, c=5.0 -> fma(v_0, v_1, v_2)
-    mut list<body.Node> nodes ← []
-    nodes.append(block_node([1, 3, 5, 7, 9, 11, 18, 20, 25, 29, 31, 33, 35, 36]))
-    # 1..2: let v_0 (x) = 2.0
-    nodes.append(let_stmt_node(0, 2))
-    nodes.append(const_node("Float", "F32", "4611686018427387904"))
-    # 3..4: let v_1 (y) = 3.0
-    nodes.append(let_stmt_node(1, 4))
-    nodes.append(const_node("Float", "F32", "4613937818241073152"))
-    # 5..6: let v_2 (c) = 5.0
-    nodes.append(let_stmt_node(2, 6))
-    nodes.append(const_node("Float", "F32", "4617315517961601024"))
-    # 7..8: let v_3 (zero) = 0.0
-    nodes.append(let_stmt_node(3, 8))
-    nodes.append(const_node("Float", "F32", "0"))
-    # 9..10: let v_4 (eps = 1e-6)
-    nodes.append(let_stmt_node(4, 10))
-    nodes.append(const_node("Float", "F32", "4517329193108106637"))
-    # 11..17: let v_5 (mag2) = (v_0 * v_0) + (v_1 * v_1)
-    nodes.append(let_stmt_node(5, 17))
-    nodes.append(var_expr_node(0))
-    nodes.append(var_expr_node(1))
-    nodes.append(binary_node("Arith", "Mul", 12, 12))
-    nodes.append(binary_node("Arith", "Mul", 13, 13))
-    nodes.append(var_expr_node(3))
-    nodes.append(binary_node("Arith", "Add", 14, 15))
-    # 18..19: let v_6 (mag) = sqrt(v_5)
-    nodes.append(let_stmt_node(6, 19))
-    nodes.append(math_node("Sqrt", [21]))
-    # 20..24: let v_7 (safe_mag) = select(v_3, v_6, v_5 > v_3)
-    nodes.append(let_stmt_node(7, 24))
-    nodes.append(var_expr_node(5))
-    nodes.append(var_expr_node(6))
-    nodes.append(binary_node("Compare", "Gt", 21, 16))
-    nodes.append(select_node(23, 22, 16))
-    # 25..28: let v_8 (floored) = select(v_4, v_0, v_0 > v_4)
-    nodes.append(let_stmt_node(8, 28))
-    nodes.append(var_expr_node(4))
-    nodes.append(binary_node("Compare", "Gt", 12, 26))
-    nodes.append(select_node(27, 12, 26))
-    # 29..30: let v_9 (y_log) = log(v_8)
-    nodes.append(let_stmt_node(9, 30))
-    nodes.append(math_node("Log", [32]))
-    # 31..34: let v_10 (y_log_nested) = log(select(v_4, v_0, v_0 > v_4)); node 32 is Var(8), node 33 is var v_11: f32
-    nodes.append(let_stmt_node(10, 34))
-    nodes.append(var_expr_node(8))
-    nodes.append(var_stmt_node(11, "Scalar", "F32"))
-    nodes.append(math_node("Log", [28]))
-    # 35: v_11 = fma(v_0, v_1, v_2)
-    nodes.append(assign_stmt_node(11, 37))
-    # 36: Return
-    nodes.append(body.leaf_node("Return", "stmt"))
-    # 37: Fma(v_0, v_1, v_2)
-    nodes.append(fma_node([12, 13, 38]))
-    # 38: Var(2)
-    nodes.append(var_expr_node(2))
-    return make_body(nodes)
-}
-
 test "lowers Sqrt, Log, and Fma under Bounded contract across Default, Relaxed, and Unsafe tiers" {
     for from ["Default", "Relaxed", "Unsafe"] let tier {
         let kir_admit.AdmittedStage stage ← make_stage("p_math", "k_math", tier, "Bounded")
@@ -535,25 +178,6 @@ test "lowers Sqrt, Log, and Fma under Bounded contract across Default, Relaxed, 
         let kir_locals.TypedExpr fm ← emit_fma_call(c, typed("v_0", "f32"), typed("v_1", "f32"), typed("v_2", "f32")) ⊥ typed("", "")
         assert fm.wgsl_ty ≡ "f32"
         assert fm.code ≡ "fma(v_0, v_1, v_2)"
-    }
-}
-
-test "emits zero-magnitude guard, positive-floor log(select(...)), and exact-order fma(a, b, c) validated by naga" {
-    let body.Body decoded ← build_full_math_body()
-
-    for from ["Default", "Relaxed", "Unsafe"] let tier {
-        let kir_locals.BodyWriter w ← make_writer("p_full_math", "k_full_math", tier, "Bounded", decoded)
-        let MathContract c ← MathContract { tier ← tier, determinism ← "Bounded" }
-        let string wgsl ← emit_math_module(w.entry, w.names, decoded, c) ⊥ ""
-        assert wgsl.contains("let v_6: f32 = sqrt(v_5);\n")
-        assert wgsl.contains("let v_7: f32 = select(v_3, v_6, (v_5 > v_3));\n")
-        assert wgsl.contains("let v_8: f32 = select(v_4, v_0, (v_0 > v_4));\n")
-        assert wgsl.contains("let v_9: f32 = log(v_8);\n")
-        assert wgsl.contains("let v_10: f32 = log(select(v_4, v_0, (v_0 > v_4)));\n")
-        assert wgsl.contains("v_11 = fma(v_0, v_1, v_2);\n")
-        assert ¬ wgsl.contains("fma(v_2, v_1, v_0)")
-        assert ¬ wgsl.contains("fma(v_0, v_2, v_1)")
-        validate_with_naga_if_present(wgsl)
     }
 }
 
@@ -583,62 +207,6 @@ test "refuses Sqrt, Log, and Fma under Deterministic determinism contract" {
     }
 }
 
-test "refuses speculative Math and Fma inside Select arms while allowing pure expressions under Deterministic" {
-    mut list<body.Node> nodes ← []
-    # 0: cond (true)
-    nodes.append(const_node("Bool", "Bool", "true"))
-    # 1: x (1.0f)
-    nodes.append(const_node("Float", "F32", "4607182418800017408"))
-    # 2: y (2.0f)
-    nodes.append(const_node("Float", "F32", "4611686018427387904"))
-    # 3: Math(Log, [1])
-    nodes.append(math_node("Log", [1]))
-    # 4: Math(Sqrt, [1])
-    nodes.append(math_node("Sqrt", [1]))
-    # 5: Fma(1, 2, 1)
-    nodes.append(fma_node([1, 2, 1]))
-    # 6: Select(0, 3, 1) -> speculative log inside select
-    nodes.append(select_node(0, 3, 1))
-    # 7: Select(0, 4, 1) -> speculative sqrt inside select
-    nodes.append(select_node(0, 4, 1))
-    # 8: Select(0, 5, 1) -> speculative fma inside select
-    nodes.append(select_node(0, 5, 1))
-    # 9: Arith(Add, 1, 2) -> pure deterministic arith
-    nodes.append(binary_node("Arith", "Add", 1, 2))
-    # 10: Math(Sqrt, []) -> wrong arity 0
-    nodes.append(math_node("Sqrt", []))
-    # 11: Math(Sqrt, [1, 2]) -> wrong arity 2
-    nodes.append(math_node("Sqrt", [1, 2]))
-    # 12: Math(Log, [1, 2]) -> wrong arity 2
-    nodes.append(math_node("Log", [1, 2]))
-    # 13: Math(Exp, [1]) -> unsupported intrinsic
-    nodes.append(math_node("Exp", [1]))
-    # 14: Const(I32, 4)
-    nodes.append(const_node("Int", "I32", "4"))
-    # 15: Math(Sqrt, [14]) -> type-mismatch (i32)
-    nodes.append(math_node("Sqrt", [14]))
-
-    let body.Body decoded ← make_body(nodes)
-    let kir_locals.BodyWriter w ← make_writer("p_sel_math", "k_sel_math", "Default", "Bounded", decoded)
-    let MathContract bounded ← MathContract { tier ← "Default", determinism ← "Bounded" }
-    let MathContract det ← MathContract { tier ← "Default", determinism ← "Deterministic" }
-
-    for from [6, 7, 8] let bad_sel {
-        let kir_locals.CodegenError err ← expect_expr_error(w, decoded, bounded, bad_sel)
-        assert err.issue ≡ "wgsl_kir_select_refused"
-        assert err.shape ≡ "unsafe-eager-select"
-    }
-
-    assert (expect_expr_error(w, decoded, bounded, 10)).shape ≡ "arity-mismatch"
-    assert (expect_expr_error(w, decoded, bounded, 11)).shape ≡ "arity-mismatch"
-    assert (expect_expr_error(w, decoded, bounded, 12)).shape ≡ "arity-mismatch"
-    assert (expect_expr_error(w, decoded, bounded, 13)).shape ≡ "unsupported-math-op"
-    assert (expect_expr_error(w, decoded, bounded, 15)).shape ≡ "type-mismatch"
-
-    let kir_locals.TypedExpr pure_ok ← emit_math_expr(w, decoded, det, 9) ⊥ typed("", "")
-    assert pure_ok.wgsl_ty ≡ "f32"
-}
-
 test "refuses unsupported math intrinsics, wrong arity, wrong types, and unknown tiers or determinisms" {
     let MathContract bounded ← MathContract { tier ← "Default", determinism ← "Bounded" }
 
@@ -665,15 +233,4 @@ test "refuses unsupported math intrinsics, wrong arity, wrong types, and unknown
     let MathContract bad_det ← MathContract { tier ← "Default", determinism ← "Exact" }
     assert (expect_contract_error(bad_tier, "Sqrt")).shape ≡ "unsupported-tier"
     assert (expect_contract_error(bad_det, "Sqrt")).shape ≡ "unsupported-determinism"
-
-    let body.Body fma_bad_arity ← make_body([block_node([1]), let_stmt_node(0, 2), fma_node([3, 3]), const_node("Float", "F32", "4607182418800017408")])
-    let kir_locals.BodyWriter w ← make_writer("p_err", "k_err", "Default", "Bounded", fma_bad_arity)
-    assert (expect_expr_error(w, fma_bad_arity, bounded, 2)).shape ≡ "arity-mismatch"
-    assert (expect_module_error(w.entry, w.names, fma_bad_arity, bad_tier)).shape ≡ "unsupported-tier"
-    assert (expect_module_error(w.entry, w.names, fma_bad_arity, bad_det)).shape ≡ "unsupported-determinism"
-
-    let body.Body full_body ← build_full_math_body()
-    let kir_locals.BodyWriter w_full ← make_writer("p_det_mod", "k_det_mod", "Default", "Deterministic", full_body)
-    let MathContract det ← MathContract { tier ← "Default", determinism ← "Deterministic" }
-    assert (expect_module_error(w_full.entry, w_full.names, full_body, det)).shape ≡ "determinism-contract"
 }

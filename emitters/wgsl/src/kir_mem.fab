@@ -8,11 +8,8 @@ locale = "en"
 import from "faber:kir/body"
 import from "./kir_bindings"
 import from "./kir_bounds"
-import from "./kir_entry"
-import from "./kir_expr"
 import from "./kir_index"
 import from "./kir_locals"
-import from "./kir_names"
 
 class ValidatedPlace {
     let kir_bindings.PlannedParam binding
@@ -29,30 +26,6 @@ fn mem_error(string category, string shape, string message) → kir_locals.Codeg
 
 fn ref_error(string shape, string message) → kir_locals.CodegenError {
     return make_error("invalid", "wgsl_kir_ref_error", shape, message)
-}
-
-fn stmt_error(string category, string shape, string message) → kir_locals.CodegenError {
-    return make_error(category, "wgsl_kir_stmt_refused", shape, message)
-}
-
-fn expr_error(string category, string shape, string message) → kir_locals.CodegenError {
-    return make_error(category, "wgsl_kir_expr_refused", shape, message)
-}
-
-fn convert_error(string shape, string message) → kir_locals.CodegenError {
-    return make_error("unsupported", "wgsl_kir_convert_refused", shape, message)
-}
-
-fn type_error(string shape, string message) → kir_locals.CodegenError {
-    return make_error("unsupported", "wgsl_kir_type_refused", shape, message)
-}
-
-fn check_mem_node_bounds(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → void ⇥ kir_locals.CodegenError {
-    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
-        throw ref_error("invalid-node", "program `§`, stage `§`: expression node id `§` out of range"(w.entry.program_name, w.entry.logical_name, node_id))
-    }
-
-    if node_id ≽ report.nodes.length() then throw ref_error("invalid-node", "program `§`, stage `§`: bounds report missing node id `§`"(w.entry.program_name, w.entry.logical_name, node_id))
 }
 
 fn validate_buffer_place(kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, body.Body decoded, signed place_id, string op_kind) → ValidatedPlace ⇥ kir_locals.CodegenError {
@@ -116,201 +89,8 @@ fn emit_buffer_store(mut kir_locals.BodyWriter w, kir_bindings.BindingPlan plan,
     kir_locals.emit_line(mut w, "§[§] = §;"(target.binding.wgsl_name, idx.code, rhs_val.code))
 }
 
-fn is_wide_convert_node(kir_bounds.BoundsReport report, body.Node node) → bool {
-    if node.kind ≢ "Convert" or node.children.length() ≢ 1 {
-        return false
-    }
-
-    let signed child_id ← node.children[0]
-
-    if child_id ≺ 0 or child_id ≽ report.nodes.length() {
-        return false
-    }
-
-    if node.ty ∉ ["I32", "U32", "I64", "U64"] then return false
-
-    return report.nodes[child_id].is_wide
-}
-
-fn emit_mem_unary(kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, body.Body decoded, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    if node.children.length() ≢ 1 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `Unary` requires 1 operand, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
-
-    let kir_locals.TypedExpr val ← emit_mem_expr(w, plan, report, decoded, node.children[0])
-    return kir_expr.emit_unary_op(node.op, val)
-}
-
-fn emit_mem_binary(kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, body.Body decoded, body.Node node, bool is_compare) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    if node.children.length() ≢ 2 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `§` requires 2 operands, got §"(w.entry.program_name, w.entry.logical_name, node.kind, node.children.length()))
-
-    let kir_locals.TypedExpr lhs ← emit_mem_expr(w, plan, report, decoded, node.children[0])
-    let kir_locals.TypedExpr rhs ← emit_mem_expr(w, plan, report, decoded, node.children[1])
-
-    if is_compare then return kir_expr.emit_compare_op(node.op, lhs, rhs)
-
-    return kir_expr.emit_arith_op(node.op, lhs, rhs)
-}
-
-fn emit_mem_select(kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, body.Body decoded, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    if node.children.length() ≢ 3 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `Select` requires 3 operands, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
-
-    kir_expr.check_eager_safe_subtree(decoded, node.children[1])
-    kir_expr.check_eager_safe_subtree(decoded, node.children[2])
-    let kir_locals.TypedExpr cond ← emit_mem_expr(w, plan, report, decoded, node.children[0])
-    let kir_locals.TypedExpr then_val ← emit_mem_expr(w, plan, report, decoded, node.children[1])
-    let kir_locals.TypedExpr else_val ← emit_mem_expr(w, plan, report, decoded, node.children[2])
-    return kir_expr.emit_select_op(cond, then_val, else_val)
-}
-
-fn emit_mem_convert(kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, body.Body decoded, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    if node.children.length() ≢ 1 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `Convert` requires 1 operand, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
-
-    if node.policy ≢ "Plain" or node.policy_ranged {
-        throw convert_error("unsupported-convert-policy", "program `§`, stage `§`: `Convert` requires unranged `Plain` policy on WGSL (got `§`)"(w.entry.program_name, w.entry.logical_name, node.policy))
-    }
-
-    let string ? ← kir_locals.wgsl_scalar_type(node.ty)
-    let kir_locals.TypedExpr src ← emit_mem_expr(w, plan, report, decoded, node.children[0])
-    return kir_expr.emit_convert_op(node.ty, node.policy, node.policy_ranged, node.rounding, src)
-}
-
-@ public
-fn emit_mem_expr(kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, body.Body decoded, signed node_id) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
-    check_mem_node_bounds(w, decoded, report, node_id)
-    let body.Node node ← decoded.nodes[node_id]
-
-    if node.kind ∈ ["Load", "PackedLoad"] then return emit_buffer_load(w, plan, report, decoded, node)
-
-    let kir_bounds.NodeBound nb ← report.nodes[node_id]
-
-    if nb.is_wide or is_wide_convert_node(report, node) {
-        return kir_index.emit_proven_index_expr(w, decoded, report, node_id)
-    }
-
-    if nb.refusal_shape ≢ "" then throw make_error("unsupported", "wgsl_kir_wide_refused", nb.refusal_shape, nb.refusal_reason)
-
-    switch node.kind {
-        case "Const", "Var", "GroupId", "ThreadId", "GroupSize" then return kir_locals.emit_scalar_expr(w, decoded, node_id)
-        case "Unary" then return emit_mem_unary(w, plan, report, decoded, node)
-        case "Arith" then return emit_mem_binary(w, plan, report, decoded, node, false)
-        case "Compare" then return emit_mem_binary(w, plan, report, decoded, node, true)
-        case "Select" then return emit_mem_select(w, plan, report, decoded, node)
-        case "Convert" then return emit_mem_convert(w, plan, report, decoded, node)
-        default then throw make_error("not_yet", "wgsl_kir_not_implemented", node.kind, "program `§`, stage `§`: KIR expression kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, node.kind))
-    }
-}
-
-fn is_wide_var_in_report(kir_bounds.BoundsReport report, signed var_id) → bool {
-    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
-
-    if idx ≺ 0 or idx ≽ report.vars.length() {
-        return false
-    }
-
-    return report.vars[idx].is_wide
-}
-
-fn emit_mem_let_stmt(mut kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, body.Body decoded, body.Node stmt) → void ⇥ kir_locals.CodegenError {
-    if stmt.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Let` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
-
-    let signed expr_id ← stmt.children[0]
-    check_mem_node_bounds(w, decoded, report, expr_id)
-
-    if report.nodes[expr_id].is_wide or is_wide_var_in_report(report, stmt.var) {
-        kir_index.emit_index_let_stmt(mut w, decoded, report, stmt)
-        return
-    }
-
-    let kir_locals.TypedExpr rhs ← emit_mem_expr(w, plan, report, decoded, expr_id)
-    let kir_locals.LocalSlot slot ← kir_locals.declare_local(mut w, stmt.var, rhs.wgsl_ty, false)
-    kir_locals.emit_line(mut w, "let §: § = §;"(slot.wgsl_name, slot.wgsl_ty, rhs.code))
-}
-
-fn emit_mem_assign_stmt(mut kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, body.Body decoded, body.Node stmt) → void ⇥ kir_locals.CodegenError {
-    if stmt.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Assign` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
-
-    let kir_locals.LocalSlot ∪ none found ← kir_locals.lookup_local(w, stmt.var)
-
-    if found ⊨ none then throw ref_error("undefined-local", "program `§`, stage `§`: assignment to undefined local var `§`"(w.entry.program_name, w.entry.logical_name, stmt.var))
-
-    let kir_locals.LocalSlot slot ↤ found
-
-    if ¬ slot.is_mutable then throw stmt_error("invalid", "immutable-assign", "program `§`, stage `§`: cannot assign to immutable local `§` (var_id §)"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, stmt.var))
-
-    let signed expr_id ← stmt.children[0]
-    check_mem_node_bounds(w, decoded, report, expr_id)
-
-    if is_wide_var_in_report(report, stmt.var) or report.nodes[expr_id].is_wide {
-        kir_index.emit_index_assign_stmt(mut w, decoded, report, stmt)
-        return
-    }
-
-    let kir_locals.TypedExpr rhs ← emit_mem_expr(w, plan, report, decoded, expr_id)
-
-    if rhs.wgsl_ty ≢ slot.wgsl_ty then throw type_error("type-mismatch", "program `§`, stage `§`: cannot assign `§` expression to `§` local `§`"(w.entry.program_name, w.entry.logical_name, rhs.wgsl_ty, slot.wgsl_ty, slot.wgsl_name))
-
-    kir_locals.emit_line(mut w, "§ = §;"(slot.wgsl_name, rhs.code))
-}
-
-fn emit_mem_store_stmt(mut kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, body.Body decoded, body.Node stmt) → void ⇥ kir_locals.CodegenError {
-    if stmt.children.length() ≢ 2 then throw mem_error("invalid", "malformed-store", "program `§`, stage `§`: `Store` statement requires 2 children (place, value), got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
-
-    let kir_locals.TypedExpr rhs_val ← emit_mem_expr(w, plan, report, decoded, stmt.children[1])
-    emit_buffer_store(mut w, plan, report, decoded, stmt, rhs_val)
-}
-
-fn emit_mem_stmt(mut kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, body.Body decoded, signed node_id) → void ⇥ kir_locals.CodegenError {
-    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
-        throw ref_error("invalid-node", "program `§`, stage `§`: statement node id `§` out of range"(w.entry.program_name, w.entry.logical_name, node_id))
-    }
-
-    let body.Node stmt ← decoded.nodes[node_id]
-
-    switch stmt.kind {
-        case "Var" then kir_index.emit_index_var_stmt(mut w, report, stmt)
-        case "Let" then emit_mem_let_stmt(mut w, plan, report, decoded, stmt)
-        case "Assign" then emit_mem_assign_stmt(mut w, plan, report, decoded, stmt)
-        case "Store" then emit_mem_store_stmt(mut w, plan, report, decoded, stmt)
-        case "Return" then kir_locals.emit_return_stmt(mut w)
-        default then throw make_error("not_yet", "wgsl_kir_not_implemented", stmt.kind, "program `§`, stage `§`: KIR statement kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, stmt.kind))
-    }
-}
-
-@ public
-fn emit_mem_module(kir_entry.EntryPlan entry, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, kir_names.KernelNames names, body.Body decoded) → string ⇥ kir_locals.CodegenError {
-    kir_index.require_bounds_ok(report)
-
-    if decoded.nodes.length() ≡ 0 or decoded.nodes[0].kind ≢ "Block" {
-        throw stmt_error("invalid", "missing-root-block", "program `§`, stage `§`: KIR body missing root Block node"(entry.program_name, entry.logical_name))
-    }
-
-    mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(entry, names)
-    w.indent ← 0
-
-    for from decoded.nodes[0].children let stmt_id {
-        emit_mem_stmt(mut w, plan, report, decoded, stmt_id)
-    }
-
-    let string decls ← kir_bindings.emit_binding_decls(plan)
-    let string entry_src ← kir_entry.emit_entry_module(entry, w.lines)
-
-    if decls ≡ "" then return entry_src
-
-    return "§\n§"(decls, entry_src)
-}
-
 +++ faber test
-import from "faber:fault"
-import from "faber:fs"
-import from "faber:fs/path"
-import from "faber:json" let json_codec
-import from "faber:kir"
 import from "faber:kir/body"
-import from "faber:kir/body_decode"
-import from "faber:kir/program"
-import from "faber:kir/target"
-import from "faber:process"
-import from "faber:sexp"
-import from "faber:value"
 import from "./kir_admit"
 import from "./kir_bindings"
 import from "./kir_bounds"
@@ -318,114 +98,8 @@ import from "./kir_entry"
 import from "./kir_locals"
 import from "./kir_names"
 
-class DecodedKernel {
-    let sexp.Tree tree
-    let program.Program program
-    let target.Target target
-    let program.Stage stage
-    let kir_admit.AdmittedStage admitted
-    let body.Body decoded
-    let kir_bounds.BoundsReport report
-}
-
 class BodyBuilder {
     mut list<body.Node> nodes
-}
-
-fn read_fixture_bytes(string name) → list<b8> {
-    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
-
-    if fs.exists(repo_rel) then return fs.read_bytes(repo_rel) ⊥ []
-
-    let string pkg_rel ← path.join(["tests", "fixtures", "kir", name])
-    return fs.read_bytes(pkg_rel) ⊥ []
-}
-
-fn resolve_library_home() → string {
-    if fs.exists("native") then return "native"
-
-    let string up2 ← path.join(["..", "..", "native"])
-
-    if fs.exists(up2) then return up2
-
-    return "native"
-}
-
-fn decode_kir_bytes(list<b8> raw) → DecodedKernel {
-    assert raw.length() ≻ 0
-    let sexp.Limits wire ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
-    let kir.KirLimits limits ← kir.KirLimits { wire ← wire, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
-    let list<kir.Envelope> envs ← kir.decode(raw, limits) ⊥ []
-    assert envs.length() ≡ 1
-    let kir.Envelope env ← envs[0]
-    let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), limits.target_bytes, limits.target_depth) ⊥ target.Target { schema ← 0, id ← "", kind ← "", subgroup_width ← 0, max_workgroup ← 0, max_grid ← [], shared_bytes ← 0, shared_banks ← null, shared_pad ← 0, vector_width_bytes ← 0, vector_align ← "", uniform_control_required ← false, fragments ← [], routines ← [], math_library ← "", fill ← target.FillRules { grid_partial_cap ← 0, gemv_rows_per_workgroup ← 0 }, max_private_bytes ← null, features ← [] }
-    let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id) ⊥ program.Program { tree ← env.tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }
-    let kir_admit.AdmittedStage admitted ← kir_admit.admit_program(prog, tgt) ⊥ kir_admit.AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← kir_admit.AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
-    let body.Limits blim ← body.Limits { nodes ← 524288, depth ← 128 }
-    let program.Stage st ← prog.stages[0]
-    let body.Body decoded ← body_decode.decode(prog.tree, st.work.body, blim) ⊥ body.Body { nodes ← [], roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
-    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, admitted.launch)
-    return DecodedKernel { tree ← env.tree, program ← prog, target ← tgt, stage ← st, admitted ← admitted, decoded ← decoded, report ← report }
-}
-
-fn emit_faber_source_to_kir(string fab_src) → DecodedKernel {
-    let string td ← fs.create_temp_dir("", "wgsl_kir_mem_") ⊥ ""
-    assert td ≢ ""
-    let string fab_path ← path.join([td, "kernel.fab"])
-
-    do {
-        fs.write_file(fab_path, fab_src)
-    }
-    catch err {
-        let _ ? ← err
-        fs.remove_tree(td) ⊥ pass
-        panic "failed to write temp Faber kernel source"
-    }
-
-    let string lib_home ← resolve_library_home()
-    let value res ← process.capture(["faber", "emit", "--library-home", lib_home, "-t", "kir", "--kir-target", "wgsl", fab_path]) ⊥ null
-    fs.remove_tree(td) ⊥ pass
-    assert res ≢ null
-    let signed status ↤ (value.get(res, "status")) ⊥ -1
-    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
-    assert status ≡ 0
-    let list<b8> raw ↤ stdout_text
-    return decode_kir_bytes(raw)
-}
-
-fn compile_decoded_kernel(DecodedKernel dk) → string ⇥ kir_locals.CodegenError {
-    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
-    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
-    let kir_bindings.BindingPlan plan ← kir_bindings.plan_bindings(dk.tree, dk.stage, dk.decoded, mut mod_names) ⊥ kir_bindings.BindingPlan { stage_name ← "", all_params ← [], bindings ← [], unused_carriers ← [] }
-    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(dk.admitted, dk.decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← "", logical_name ← "", wgsl_name ← "", launch ← dk.admitted.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
-    return emit_mem_module(entry, plan, dk.report, k_names, dk.decoded)
-}
-
-fn validate_with_naga(string wgsl_src) → void {
-    mut value res ← null
-
-    do {
-        res ← process.capture_with(["naga", "--stdin-file-path", "kir_mem_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
-    }
-    catch err {
-        match err {
-            case fault.IoFault.NotFound let ? then return
-            case _ then panic "unexpected naga invocation failure"
-        }
-    }
-
-    assert res ≢ null
-    let signed status ↤ (value.get(res, "status")) ⊥ -1
-    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
-    assert status ≡ 0
-    assert stderr_text ≡ ""
-}
-
-fn assert_no_64bit_tokens(string wgsl_src) → void {
-    assert ¬ wgsl_src.contains("i64")
-    assert ¬ wgsl_src.contains("u64")
-    assert ¬ wgsl_src.contains("I64")
-    assert ¬ wgsl_src.contains("U64")
 }
 
 fn new_builder() → BodyBuilder {
@@ -447,32 +121,11 @@ fn add_int(mut BodyBuilder b, string ty, string text) → signed {
     return push_node(mut b, body.freeze_node(d))
 }
 
-fn add_bool(mut BodyBuilder b, string text) → signed {
-    mut body.NodeDraft d ← body.new_draft("Const", "expr")
-    d.op ← "Bool"
-    d.ty ← "Bool"
-    d.text ← text
-    return push_node(mut b, body.freeze_node(d))
-}
-
 fn add_f32(mut BodyBuilder b, string bits) → signed {
     mut body.NodeDraft d ← body.new_draft("Const", "expr")
     d.op ← "Float"
     d.ty ← "F32"
     d.text ← bits
-    return push_node(mut b, body.freeze_node(d))
-}
-
-fn add_arith(mut BodyBuilder b, string op, signed lhs, signed rhs) → signed {
-    mut body.NodeDraft d ← body.new_draft("Arith", "expr")
-    d.op ← op
-    d.children ← [lhs, rhs]
-    return push_node(mut b, body.freeze_node(d))
-}
-
-fn add_select(mut BodyBuilder b, signed cond_id, signed t_id, signed e_id) → signed {
-    mut body.NodeDraft d ← body.new_draft("Select", "expr")
-    d.children ← [cond_id, t_id, e_id]
     return push_node(mut b, body.freeze_node(d))
 }
 
@@ -498,13 +151,6 @@ fn add_store(mut BodyBuilder b, string width, string policy, bool ranged, signed
     d.policy_ranged ← ranged
     d.align ← "Element"
     d.children ← [place_id, val_id]
-    return push_node(mut b, body.freeze_node(d))
-}
-
-fn add_let(mut BodyBuilder b, signed var_id, signed expr_id) → signed {
-    mut body.NodeDraft d ← body.new_draft("Let", "stmt")
-    d.var ← var_id
-    d.children ← [expr_id]
     return push_node(mut b, body.freeze_node(d))
 }
 
@@ -561,146 +207,6 @@ fn expect_store_err(mut kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, 
     }
 }
 
-fn expect_expr_err(kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, body.Body decoded, signed node_id) → kir_locals.CodegenError {
-    do {
-        let _ ? ← emit_mem_expr(w, plan, report, decoded, node_id)
-        panic "expected emit_mem_expr error"
-    }
-    catch err {
-        return err
-    }
-}
-
-fn expect_module_err(kir_entry.EntryPlan entry, kir_bindings.BindingPlan plan, kir_bounds.BoundsReport report, kir_names.KernelNames names, body.Body decoded) → kir_locals.CodegenError {
-    do {
-        let _ ? ← emit_mem_module(entry, plan, report, names, decoded)
-        panic "expected emit_mem_module error"
-    }
-    catch err {
-        return err
-    }
-}
-
-test "compiles real flat_copy.kir end-to-end and validates with naga" {
-    let DecodedKernel dk ← decode_kir_bytes(read_fixture_bytes("flat_copy.kir"))
-    let string wgsl ← compile_decoded_kernel(dk) ⊥ ""
-    assert wgsl.contains("@group(0) @binding(0) var<storage, read> b0: array<f32>;\n")
-    assert wgsl.contains("@group(0) @binding(1) var<storage, read_write> b1: array<f32>;\n")
-    assert wgsl.contains("@compute @workgroup_size(64, 1, 1)\nfn k0(@builtin(workgroup_id) wg_id: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>)")
-    assert wgsl.contains("    var v_5: f32;\n")
-    assert wgsl.contains("    let v_0: u32 = ((wg_id.x * 64u) + lid.x);\n")
-    assert wgsl.contains("    let v_4: f32 = b0[v_0];\n")
-    assert wgsl.contains("    v_5 = v_4;\n")
-    assert wgsl.contains("    let v_6: i32 = i32(((wg_id.x * 64u) + lid.x));\n")
-    assert wgsl.contains("    b1[v_6] = v_5;\n")
-    assert wgsl.contains("    return;\n")
-    assert_no_64bit_tokens(wgsl)
-    validate_with_naga(wgsl)
-}
-
-test "compiles live Faber multi-buffer strided gather/scatter kernel to naga-validated WGSL" {
-    let string src ← «+++ toml
-locale = "en"
-
-+++ faber
-@ public
-kernel strided_gather_scatter(tensor<f32, [128]> a, tensor<f32, [64]> b, mut tensor<f32, [128]> out) → void {
-    for from b at [i] thread lane let vb {
-        let f32 g0 ← a[[i * 2]]
-        let f32 g1 ← a[[i * 2 + 1]]
-        out[[i * 2]] ← g0 + vb
-        out[[i * 2 + 1]] ← g1 - vb
-    }
-}
-»
-    let DecodedKernel dk ← emit_faber_source_to_kir(src)
-    let string wgsl ← compile_decoded_kernel(dk) ⊥ ""
-    assert wgsl.contains("@group(0) @binding(0) var<storage, read> b0: array<f32>;\n")
-    assert wgsl.contains("@group(0) @binding(1) var<storage, read> b1: array<f32>;\n")
-    assert wgsl.contains("@group(0) @binding(2) var<storage, read_write> b2: array<f32>;\n")
-    assert wgsl.contains("@compute @workgroup_size(64, 1, 1)\nfn k0(@builtin(workgroup_id) wg_id: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>)")
-    assert wgsl.contains("    let v_0: u32 = ((wg_id.x * 64u) + lid.x);\n")
-    assert wgsl.contains("    let v_4: f32 = b1[v_0];\n")
-    assert wgsl.contains("    v_5 = v_4;\n")
-    assert wgsl.contains("    let v_8: i32 = (i32(((wg_id.x * 64u) + lid.x)) * 2i);\n")
-    assert wgsl.contains("    let v_9: f32 = b0[v_8];\n")
-    assert wgsl.contains("    v_10 = v_9;\n")
-    assert wgsl.contains("    let v_15: i32 = ((i32(((wg_id.x * 64u) + lid.x)) * 2i) + 1i);\n")
-    assert wgsl.contains("    let v_16: f32 = b0[v_15];\n")
-    assert wgsl.contains("    v_17 = v_16;\n")
-    assert wgsl.contains("    let v_20: i32 = (i32(((wg_id.x * 64u) + lid.x)) * 2i);\n")
-    assert wgsl.contains("    let v_21: f32 = (v_10 + v_5);\n")
-    assert wgsl.contains("    let v_22: f32 = v_21;\n")
-    assert wgsl.contains("    b2[v_20] = v_22;\n")
-    assert wgsl.contains("    let v_27: i32 = ((i32(((wg_id.x * 64u) + lid.x)) * 2i) + 1i);\n")
-    assert wgsl.contains("    let v_28: f32 = (v_17 - v_5);\n")
-    assert wgsl.contains("    let v_29: f32 = v_28;\n")
-    assert wgsl.contains("    b2[v_27] = v_29;\n")
-    assert wgsl.contains("    return;\n")
-    assert_no_64bit_tokens(wgsl)
-    validate_with_naga(wgsl)
-}
-
-test "lowers scalar expressions with Loads (Unary, Arith, Compare, eager Select, Convert) via emit_mem_expr and validates with naga" {
-    let kir_bindings.BindingPlan plan ← make_test_plan([make_param(0, "a", "a", "f32", "Read", "read", true), make_param(1, "flags", "flags", "i32", "Read", "read", true), make_param(2, "out", "out", "f32", "ReadWrite", "read_write", true)], [])
-    let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 64, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← 64 }
-
-    mut BodyBuilder b ← new_builder()
-    let signed idx0 ← add_int(mut b, "U32", "0")
-    let signed p_a ← add_place(mut b, "Buffer", "place", "a", idx0)
-    let signed p_flags ← add_place(mut b, "Buffer", "place", "flags", idx0)
-    let signed p_out ← add_place(mut b, "Buffer", "place", "out", idx0)
-    let signed ld_a ← add_load(mut b, "Load", "W1", p_a)
-    let signed ld_flag ← add_load(mut b, "Load", "W1", p_flags)
-
-    mut body.NodeDraft cvt_d ← body.new_draft("Convert", "expr")
-    cvt_d.ty ← "F32"
-    cvt_d.policy ← "Plain"
-    cvt_d.rounding ← "NearestEven"
-    cvt_d.children ← [ld_flag]
-    let signed cvt_f ← push_node(mut b, body.freeze_node(cvt_d))
-
-    mut body.NodeDraft neg_d ← body.new_draft("Unary", "expr")
-    neg_d.op ← "Neg"
-    neg_d.children ← [ld_a]
-    let signed neg_a ← push_node(mut b, body.freeze_node(neg_d))
-
-    let signed sum_expr ← add_arith(mut b, "Add", neg_a, cvt_f)
-
-    let signed zero_i ← add_int(mut b, "I32", "0")
-    mut body.NodeDraft cmp_d ← body.new_draft("Compare", "expr")
-    cmp_d.op ← "Gt"
-    cmp_d.children ← [ld_flag, zero_i]
-    let signed cmp_flag ← push_node(mut b, body.freeze_node(cmp_d))
-
-    let signed one_f ← add_f32(mut b, "4607182418800017408")
-    let signed two_f ← add_f32(mut b, "4611686018427387904")
-    let signed sel_safe ← add_select(mut b, cmp_flag, one_f, two_f)
-
-    let signed let_s ← add_let(mut b, 0, sum_expr)
-    let signed let_sel ← add_let(mut b, 1, sel_safe)
-    mut body.NodeDraft vr0_d ← body.new_draft("Var", "expr")
-    vr0_d.var ← 0
-    let signed vr0 ← push_node(mut b, body.freeze_node(vr0_d))
-    mut body.NodeDraft vr1_d ← body.new_draft("Var", "expr")
-    vr1_d.var ← 1
-    let signed vr1 ← push_node(mut b, body.freeze_node(vr1_d))
-    let signed total ← add_arith(mut b, "Mul", vr0, vr1)
-    let signed st ← add_store(mut b, "W1", "Plain", false, p_out, total)
-    let signed ret ← push_node(mut b, body.leaf_node("Return", "stmt"))
-
-    let body.Body decoded ← finish_body(mut b, [let_s, let_sel, st, ret])
-    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, launch)
-    let [entry, k_names] ← make_test_entry(decoded)
-
-    let string wgsl ← emit_mem_module(entry, plan, report, k_names, decoded) ⊥ ""
-    assert wgsl.contains("let v_0: f32 = ((-a[0u]) + f32(flags[0u]));\n")
-    assert wgsl.contains("let v_1: f32 = select(bitcast<f32>(0x40000000u), bitcast<f32>(0x3f800000u), (flags[0u] > 0i));\n")
-    assert wgsl.contains("out[0u] = (v_0 * v_1);\n")
-    assert_no_64bit_tokens(wgsl)
-    validate_with_naga(wgsl)
-}
-
 test "refuses read-only stores, unknown/unbound buffers, widths, packed loads, non-Buffer places, store policies, and type mismatches" {
     let kir_bindings.BindingPlan plan ← make_test_plan([make_param(0, "ro", "ro", "f32", "Read", "read", true), make_param(1, "rw", "rw", "f32", "ReadWrite", "read_write", true)], [make_param(2, "omitted", "", "f32", "ReadWrite", "read_write", false)])
     let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 64, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← 64 }
@@ -739,12 +245,7 @@ test "refuses read-only stores, unknown/unbound buffers, widths, packed loads, n
     let signed st_shared ← add_store(mut b, "W1", "Plain", false, p_shared, val_f32)
     let signed st_mismatch ← add_store(mut b, "W1", "Plain", false, p_rw, val_i32)
 
-    let signed cond_true ← add_bool(mut b, "true")
-    let signed ld_ok ← add_load(mut b, "Load", "W1", p_ro)
-    let signed sel_load ← add_select(mut b, cond_true, ld_ok, val_f32)
-    let signed let_sel ← add_let(mut b, 0, sel_load)
-
-    let body.Body decoded ← finish_body(mut b, [let_sel])
+    let body.Body decoded ← finish_body(mut b, [st_ro])
     let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, launch)
     let [entry, k_names] ← make_test_entry(decoded)
     mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(entry, k_names)
@@ -755,7 +256,6 @@ test "refuses read-only stores, unknown/unbound buffers, widths, packed loads, n
     let kir_locals.CodegenError err_packed ← expect_load_err(w, plan, report, decoded, decoded.nodes[ld_packed])
     assert err_packed.issue ≡ "wgsl_kir_mem_refused"
     assert err_packed.shape ≡ "packed-load-unsupported"
-    assert (expect_expr_err(w, plan, report, decoded, ld_packed)).shape ≡ "packed-load-unsupported"
 
     assert (expect_load_err(w, plan, report, decoded, decoded.nodes[ld_w2])).shape ≡ "unsupported-load-width"
     assert (expect_load_err(w, plan, report, decoded, decoded.nodes[ld_w4])).shape ≡ "unsupported-load-width"
@@ -778,51 +278,6 @@ test "refuses read-only stores, unknown/unbound buffers, widths, packed loads, n
     assert (expect_store_err(mut w, plan, report, decoded, decoded.nodes[st_ranged], f32_rhs)).shape ≡ "unsupported-store-policy"
     assert (expect_store_err(mut w, plan, report, decoded, decoded.nodes[st_shared], f32_rhs)).shape ≡ "unsupported-place"
     assert (expect_store_err(mut w, plan, report, decoded, decoded.nodes[st_mismatch], i32_rhs)).shape ≡ "type-mismatch"
-
-    let kir_locals.CodegenError err_sel ← expect_expr_err(w, plan, report, decoded, sel_load)
-    assert err_sel.issue ≡ "wgsl_kir_select_refused"
-    assert err_sel.shape ≡ "unsafe-eager-select"
-}
-
-test "fails closed without partial shader on trailing unsupported statement after legal store" {
-    let kir_bindings.BindingPlan plan ← make_test_plan([make_param(0, "ro", "ro", "f32", "Read", "read", true), make_param(1, "rw", "rw", "f32", "ReadWrite", "read_write", true)], [])
-    let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 64, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← 64 }
-
-    for from ["Fault", "Barrier"] let bad_stmt_kind {
-        mut BodyBuilder b ← new_builder()
-        let signed idx0 ← add_int(mut b, "U32", "0")
-        let signed p_ro ← add_place(mut b, "Buffer", "place", "ro", idx0)
-        let signed p_rw ← add_place(mut b, "Buffer", "place", "rw", idx0)
-        let signed ld ← add_load(mut b, "Load", "W1", p_ro)
-        let signed let_v ← add_let(mut b, 0, ld)
-        let signed one_f ← add_f32(mut b, "4607182418800017408")
-        mut body.NodeDraft vr_d ← body.new_draft("Var", "expr")
-        vr_d.var ← 0
-        let signed vr ← push_node(mut b, body.freeze_node(vr_d))
-        let signed sum ← add_arith(mut b, "Add", vr, one_f)
-        let signed st ← add_store(mut b, "W1", "Plain", false, p_rw, sum)
-        let signed bad_stmt ← push_node(mut b, body.leaf_node(bad_stmt_kind, "stmt"))
-        let signed ret ← push_node(mut b, body.leaf_node("Return", "stmt"))
-
-        let body.Body decoded ← finish_body(mut b, [let_v, st, bad_stmt, ret])
-        let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, launch)
-        let [entry, k_names] ← make_test_entry(decoded)
-
-        let kir_locals.CodegenError err ← expect_module_err(entry, plan, report, k_names, decoded)
-        assert err.issue ≡ "wgsl_kir_not_implemented"
-        assert err.shape ≡ bad_stmt_kind
-
-        mut string published ← "UNPUBLISHED"
-
-        do {
-            published ← emit_mem_module(entry, plan, report, k_names, decoded)
-        }
-        catch err {
-            let _ ? ← err
-        }
-
-        assert published ≡ "UNPUBLISHED"
-    }
 }
 
 test "refuses Load from Write-only buffer while permitting Store" {
@@ -849,7 +304,6 @@ test "refuses Load from Write-only buffer while permitting Store" {
     assert err_wo.issue ≡ "wgsl_kir_mem_refused"
     assert err_wo.shape ≡ "writeonly-load"
     assert err_wo.message.contains("wo")
-    assert (expect_expr_err(w, plan, report, decoded, ld_wo)).shape ≡ "writeonly-load"
 
     let kir_locals.TypedExpr rw_expr ← emit_buffer_load(w, plan, report, decoded, decoded.nodes[ld_rw]) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
     assert rw_expr.code ≡ "rw[0u]"
