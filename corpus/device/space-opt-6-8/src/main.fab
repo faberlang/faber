@@ -1,0 +1,330 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Device corpus fixture for Spaces 6.8 (#3106):
+#   1. Dials calibration control ([3, 3, 2] = 18 points): min, max, argmin, argmax, exact tie (0, 3, 2) over (2, 3, 0).
+#   2. Extended Dials strong-bound control ([4, 3, 2] = 24 points): prefix a=9 eliminated by bound 248 > 1.
+#   3. Weak-bound control ([4, 3, 2]): all-equal constant score keeps earliest (0, 0, 0) at ord 0.
+#   4. Larger uneven grid ([13, 5, 3] = 195 points): min, max, argmin, argmax, plus repeated runtime targets.
+#   5. Static hole control (without (0, 3, 2)): promotes (2, 3, 0) to legal winner.
+#   6. Empty domain control: min coalesce fallback -999 and argmin none.
+space Dials {
+    axis i64 a ∈ [0, 1, 2]
+    axis i64 b ∈ [0, 1, 3]
+    axis i64 c ∈ [0, 2]
+}
+
+space ExtendedDials {
+    axis i64 a ∈ [0, 1, 2, 9]
+    axis i64 b ∈ [0, 1, 3]
+    axis i64 c ∈ [0, 2]
+}
+
+space UnevenGrid {
+    axis i64 a ∈ 0 ‥ 13
+    axis i64 b ∈ 0 ‥ 5
+    axis i64 c ∈ 0 ‥ 3
+}
+
+space DialsHole {
+    axis i64 a ∈ [0, 1, 2, 9]
+    axis i64 b ∈ [0, 1, 3]
+    axis i64 c ∈ [0, 2]
+
+    without a ≡ 0 and b ≡ 3 and c ≡ 2
+}
+
+space EmptyDomain {
+    axis i64 a ∈ [0, 1]
+
+    with a ≡ 0
+    without a ≡ 0
+}
+
+@ public
+kernel dials_min() → i64 {
+    return ⊓ from Dials thread lane let p ∴ (p.a + p.b + p.c - 4) * (p.a + p.b + p.c - 4) + (2 * p.a - p.b + 2 * p.c - 1) * (2 * p.a - p.b + 2 * p.c - 1)
+}
+
+@ public
+kernel dials_max() → i64 {
+    return ⊔ from Dials thread lane let p ∴ (p.a + p.b + p.c - 4) * (p.a + p.b + p.c - 4) + (2 * p.a - p.b + 2 * p.c - 1) * (2 * p.a - p.b + 2 * p.c - 1)
+}
+
+@ public
+kernel dials_argmin() → point<Dials> {
+    return reduce via argmin from Dials thread lane let p ∴ (p.a + p.b + p.c - 4) * (p.a + p.b + p.c - 4) + (2 * p.a - p.b + 2 * p.c - 1) * (2 * p.a - p.b + 2 * p.c - 1)
+}
+
+@ public
+kernel dials_argmax() → point<Dials> {
+    return reduce via argmax from Dials thread lane let p ∴ (p.a + p.b + p.c - 4) * (p.a + p.b + p.c - 4) + (2 * p.a - p.b + 2 * p.c - 1) * (2 * p.a - p.b + 2 * p.c - 1)
+}
+
+@ public
+kernel ext_dials_min() → i64 {
+    return ⊓ from ExtendedDials thread lane let p ∴ (p.a + p.b + p.c - 4) * (p.a + p.b + p.c - 4) + (2 * p.a - p.b + 2 * p.c - 1) * (2 * p.a - p.b + 2 * p.c - 1)
+}
+
+@ public
+kernel ext_dials_argmin() → point<ExtendedDials> {
+    return reduce via argmin from ExtendedDials thread lane let p ∴ (p.a + p.b + p.c - 4) * (p.a + p.b + p.c - 4) + (2 * p.a - p.b + 2 * p.c - 1) * (2 * p.a - p.b + 2 * p.c - 1)
+}
+
+@ public
+kernel weak_bound_min() → i64 {
+    return ⊓ from ExtendedDials thread lane let p ∴ p.a - p.a + 7
+}
+
+@ public
+kernel weak_bound_argmin() → point<ExtendedDials> {
+    return reduce via argmin from ExtendedDials thread lane let p ∴ p.a - p.a + 7
+}
+
+@ public
+kernel uneven_min() → i64 {
+    return ⊓ from UnevenGrid thread lane let p ∴ (p.a - 4) * (p.a - 4) + (p.b - 2) * (p.b - 2) + (p.c - 1) * (p.c - 1) + (p.a - p.b) * (p.a - p.b)
+}
+
+@ public
+kernel uneven_max() → i64 {
+    return ⊔ from UnevenGrid thread lane let p ∴ (p.a - 4) * (p.a - 4) + (p.b - 2) * (p.b - 2) + (p.c - 1) * (p.c - 1) + (p.a - p.b) * (p.a - p.b)
+}
+
+@ public
+kernel uneven_argmin() → point<UnevenGrid> {
+    return reduce via argmin from UnevenGrid thread lane let p ∴ (p.a - 4) * (p.a - 4) + (p.b - 2) * (p.b - 2) + (p.c - 1) * (p.c - 1) + (p.a - p.b) * (p.a - p.b)
+}
+
+@ public
+kernel uneven_argmax() → point<UnevenGrid> {
+    return reduce via argmax from UnevenGrid thread lane let p ∴ (p.a - 4) * (p.a - 4) + (p.b - 2) * (p.b - 2) + (p.c - 1) * (p.c - 1) + (p.a - p.b) * (p.a - p.b)
+}
+
+@ public
+kernel uneven_shifted_min(tensor<i64, [2]> targets) → i64 {
+    return ⊓ from UnevenGrid thread lane let p {
+        let saturating<i64, -1000 … 1000> ta ↤ targets[0]
+        let saturating<i64, -1000 … 1000> tb ↤ targets[1]
+        let i64 da ← p.a - ta
+        let i64 db ← p.b - tb
+        return da * da + db * db + p.c * p.c
+    }
+}
+
+@ public
+kernel hole_min() → i64 {
+    return ⊓ from DialsHole thread lane let p ∴ (p.a + p.b + p.c - 4) * (p.a + p.b + p.c - 4) + (2 * p.a - p.b + 2 * p.c - 1) * (2 * p.a - p.b + 2 * p.c - 1)
+}
+
+@ public
+kernel hole_argmin() → point<DialsHole> {
+    return reduce via argmin from DialsHole thread lane let p ∴ (p.a + p.b + p.c - 4) * (p.a + p.b + p.c - 4) + (2 * p.a - p.b + 2 * p.c - 1) * (2 * p.a - p.b + 2 * p.c - 1)
+}
+
+@ public
+kernel empty_min() → i64 {
+    return (⊓ from EmptyDomain thread lane let p ∴ p.a) ⁇ (-999)
+}
+
+@ public
+kernel empty_argmin() → point<EmptyDomain> ∪ none {
+    return reduce via argmin from EmptyDomain thread lane let p ∴ p.a
+}
+
+fn dials_score(i64 a, i64 b, i64 c) → i64 {
+    let i64 r1 ← a + b + c - 4
+    let i64 r2 ← 2 * a - b + 2 * c - 1
+    return r1 * r1 + r2 * r2
+}
+
+fn uneven_score(i64 a, i64 b, i64 c) → i64 {
+    let i64 da ← a - 4
+    let i64 db ← b - 2
+    let i64 dc ← c - 1
+    let i64 dab ← a - b
+    return da * da + db * db + dc * dc + dab * dab
+}
+
+fn is_better_candidate(bool found, i64 best_score, i64 score, bool want_max) → bool {
+    if ¬ found then return true
+
+    if want_max then return score ≻ best_score
+
+    return score ≺ best_score
+}
+
+fn oracle_dials_bc(i64 a, bool want_max, bool skip_tie_first, mut list<i64> best) → void {
+    let list<i64> b_vals ← [0, 1, 3]
+    let list<i64> c_vals ← [0, 2]
+
+    for from b_vals let b {
+        for from c_vals let c {
+            if skip_tie_first and a ≡ 0 and b ≡ 3 and c ≡ 2 {
+                continue
+            }
+
+            let i64 ord ← best[5]
+            best[5] ← ord + 1
+            let i64 s ← dials_score(a, b, c)
+
+            if is_better_candidate(best[6] ≡ 1, best[0], s, want_max) {
+                best[6] ← 1
+                best[0] ← s
+                best[1] ← a
+                best[2] ← b
+                best[3] ← c
+                best[4] ← ord
+            }
+        }
+    }
+}
+
+fn oracle_dials(list<i64> a_vals, bool want_max, bool skip_tie_first) → list<i64> {
+    mut list<i64> best ← [0, 0, 0, 0, 0, 0, 0]
+
+    for from a_vals let a {
+        oracle_dials_bc(a, want_max, skip_tie_first, mut best)
+    }
+
+    return best
+}
+
+fn oracle_uneven_bc(i64 a, bool want_max, mut list<i64> best) → void {
+    for range 0 ‥ 5 let b {
+        for range 0 ‥ 3 let c {
+            let i64 ord ← best[5]
+            best[5] ← ord + 1
+            let i64 s ← uneven_score(a, b, c)
+
+            if is_better_candidate(best[6] ≡ 1, best[0], s, want_max) {
+                best[6] ← 1
+                best[0] ← s
+                best[1] ← a
+                best[2] ← b
+                best[3] ← c
+                best[4] ← ord
+            }
+        }
+    }
+}
+
+fn oracle_uneven(bool want_max) → list<i64> {
+    mut list<i64> best ← [0, 0, 0, 0, 0, 0, 0]
+
+    for range 0 ‥ 13 let a {
+        oracle_uneven_bc(a, want_max, mut best)
+    }
+
+    return best
+}
+
+fn oracle_shifted(i64 ta, i64 tb) → i64 {
+    mut bool found ← false
+    mut i64 best_score ← 0
+
+    for range 0 ‥ 13 let a {
+        for range 0 ‥ 5 let b {
+            for range 0 ‥ 3 let c {
+                let i64 da ← a - ta
+                let i64 db ← b - tb
+                let i64 s ← da * da + db * db + c * c
+
+                if ¬ found or s ≺ best_score {
+                    found ← true
+                    best_score ← s
+                }
+            }
+        }
+    }
+
+    return best_score
+}
+
+fn check_dials() → void {
+    let list<i64> min_ref ← oracle_dials([0, 1, 2], false, false)
+    let list<i64> max_ref ← oracle_dials([0, 1, 2], true, false)
+    let i64 d_min ← dials_min()
+    let i64 d_max ← dials_max()
+    let point<Dials> p_min ← dials_argmin()
+    let point<Dials> p_max ← dials_argmax()
+    let i64 ord_min ↤ Dials.ordinal(p_min)
+    let i64 ord_max ↤ Dials.ordinal(p_max)
+    assert d_min ≡ min_ref[0] and d_max ≡ max_ref[0]
+    assert p_min.a ≡ min_ref[1] and p_min.b ≡ min_ref[2] and p_min.c ≡ min_ref[3] and ord_min ≡ min_ref[4]
+    assert p_max.a ≡ max_ref[1] and p_max.b ≡ max_ref[2] and p_max.c ≡ max_ref[3] and ord_max ≡ max_ref[4]
+    console.out ⇇ "dials: min=§ max=§ argmin=(§,§,§) ord=§ argmax=(§,§,§) ord=§\n"(d_min, d_max, p_min.a, p_min.b, p_min.c, ord_min, p_max.a, p_max.b, p_max.c, ord_max)
+}
+
+fn check_extended_and_weak() → void {
+    let list<i64> ext_ref ← oracle_dials([0, 1, 2, 9], false, false)
+    let i64 e_min ← ext_dials_min()
+    let point<ExtendedDials> e_pt ← ext_dials_argmin()
+    let i64 e_ord ↤ ExtendedDials.ordinal(e_pt)
+    assert e_min ≡ ext_ref[0]
+    assert e_pt.a ≡ ext_ref[1] and e_pt.b ≡ ext_ref[2] and e_pt.c ≡ ext_ref[3] and e_ord ≡ ext_ref[4]
+    console.out ⇇ "ext_dials: min=§ argmin=(§,§,§) ord=§\n"(e_min, e_pt.a, e_pt.b, e_pt.c, e_ord)
+
+    let i64 w_min ← weak_bound_min()
+    let point<ExtendedDials> w_pt ← weak_bound_argmin()
+    let i64 w_ord ↤ ExtendedDials.ordinal(w_pt)
+    assert w_min ≡ 7 and w_pt.a ≡ 0 and w_pt.b ≡ 0 and w_pt.c ≡ 0 and w_ord ≡ 0
+    console.out ⇇ "weak_bound: min=§ argmin=(§,§,§) ord=§\n"(w_min, w_pt.a, w_pt.b, w_pt.c, w_ord)
+}
+
+fn check_uneven() → void {
+    let list<i64> min_ref ← oracle_uneven(false)
+    let list<i64> max_ref ← oracle_uneven(true)
+    let i64 u_min ← uneven_min()
+    let i64 u_max ← uneven_max()
+    let point<UnevenGrid> p_min ← uneven_argmin()
+    let point<UnevenGrid> p_max ← uneven_argmax()
+    let i64 ord_min ↤ UnevenGrid.ordinal(p_min)
+    let i64 ord_max ↤ UnevenGrid.ordinal(p_max)
+    assert u_min ≡ min_ref[0] and u_max ≡ max_ref[0]
+    assert p_min.a ≡ min_ref[1] and p_min.b ≡ min_ref[2] and p_min.c ≡ min_ref[3] and ord_min ≡ min_ref[4]
+    assert p_max.a ≡ max_ref[1] and p_max.b ≡ max_ref[2] and p_max.c ≡ max_ref[3] and ord_max ≡ max_ref[4]
+
+    let tensor<i64, [2]> t1 ↤ [4, 2]
+    let tensor<i64, [2]> t2 ↤ [15, 7]
+    let i64 s1 ← uneven_shifted_min(t1)
+    let i64 s2 ← uneven_shifted_min(t2)
+    assert s1 ≢ s2 and s1 ≡ 0 and s2 ≡ 18
+    assert s1 ≡ oracle_shifted(4, 2) and s2 ≡ oracle_shifted(15, 7)
+    console.out ⇇ "uneven: min=§ max=§ argmin=(§,§,§) ord=§ argmax=(§,§,§) ord=§ shifted=(§,§)\n"(u_min, u_max, p_min.a, p_min.b, p_min.c, ord_min, p_max.a, p_max.b, p_max.c, ord_max, s1, s2)
+}
+
+fn check_hole_and_empty() → void {
+    let list<i64> hole_ref ← oracle_dials([0, 1, 2, 9], false, true)
+    let i64 h_min ← hole_min()
+    let point<DialsHole> h_pt ← hole_argmin()
+    let i64 h_ord ↤ DialsHole.ordinal(h_pt)
+    assert h_min ≡ hole_ref[0]
+    assert h_pt.a ≡ hole_ref[1] and h_pt.b ≡ hole_ref[2] and h_pt.c ≡ hole_ref[3] and h_ord ≡ hole_ref[4]
+    console.out ⇇ "hole: min=§ argmin=(§,§,§) ord=§\n"(h_min, h_pt.a, h_pt.b, h_pt.c, h_ord)
+
+    let i64 z_min ← empty_min()
+    let point<EmptyDomain> ∪ none z_pt ← empty_argmin()
+    assert z_min ≡ -999
+    assert z_pt ≡ null
+    let i64 z_present ← when z_pt ≡ null then 0 else 1
+    console.out ⇇ "empty: min=§ argmin_present=§\n"(z_min, z_present)
+}
+
+main {
+    check_dials()
+    check_extended_and_weak()
+    check_uneven()
+    check_hole_and_empty()
+}
+
++++ text stdout
+dials: min=1 max=49 argmin=(0,3,2) ord=5 argmax=(2,0,2) ord=13
+ext_dials: min=1 argmin=(0,3,2) ord=5
+weak_bound: min=7 argmin=(0,0,0) ord=0
+uneven: min=2 max=213 argmin=(3,2,1) ord=52 argmax=(12,0,0) ord=180 shifted=(0,18)
+hole: min=1 argmin=(2,3,0) ord=15
+empty: min=-999 argmin_present=0

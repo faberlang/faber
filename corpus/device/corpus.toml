@@ -111,6 +111,7 @@ cases = [
     "rank5-lane-view",
     "rope-runtime-kir",
     "runtime-transpose",
+    "space-opt-6-8",
     "span-train-probe",
     "staged-transpose",
     "tensor-argsort",
