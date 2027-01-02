@@ -1,0 +1,155 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4982"
+
++++ faber
+import from "norma:console"
+
+class Row {
+    mut signed id
+    mut string title
+    mut signed year
+    mut signed ∪ none price
+}
+
+class BoolRow {
+    mut signed id
+    mut bool ∪ none flag
+    mut signed rank
+}
+
+fn ids(list<Row> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn prices(list<Row> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        mut string cell ← "none"
+        if r.price ≢ null {
+            cell ← "§"(r.price)
+        }
+        if out ≡ "" {
+            out ← cell
+        }
+        else {
+            out ← "§ §"(out, cell)
+        }
+    }
+
+    return out
+}
+
+fn titles(list<Row> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← r.title
+        }
+        else {
+            out ← "§, §"(out, r.title)
+        }
+    }
+
+    return out
+}
+
+fn bool_ids(list<BoolRow> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn is_valid_year_tie_order(list<Row> rows) → bool {
+    if rows.length() ≢ 3 then return false
+    let string order ← ids(rows)
+    return order ∈ ["7 3 9", "3 7 9"]
+}
+
+main {
+    let list<Row> missing_nums ← [Row { id = 1, title = "c", year = 2020, price = 30 }, Row { id = 2, title = "n", year = 2020, price = null }, Row { id = 3, title = "a", year = 2020, price = 10 }, Row { id = 4, title = "b", year = 2020, price = 20 }]
+    console.out ⇇ "asc-last: §\n"(prices(sort from missing_nums by [price ▲]))
+    console.out ⇇ "desc-last: §\n"(prices(sort from missing_nums by [price ▼]))
+    console.out ⇇ "asc-first: §\n"(prices(sort from missing_nums by [price △]))
+    console.out ⇇ "desc-first: §\n"(prices(sort from missing_nums by [price ▽]))
+    console.out ⇇ "orig-missing: §\n"(prices(missing_nums))
+
+    let list<Row> books ← [Row { id = 7, title = "Sailing", year = 2020, price = null }, Row { id = 3, title = "Navigation", year = 2020, price = null }, Row { id = 9, title = "Fishing", year = 2021, price = null }]
+    console.out ⇇ "year-asc-valid: §\n"(is_valid_year_tie_order(sort from books by [year ▲]))
+    console.out ⇇ "year-title-asc: §\n"(ids(sort from books by [year ▲, title ▲]))
+    console.out ⇇ "orig-books: §\n"(ids(books))
+
+    let list<Row> tied_nulls ← [Row { id = 1, title = "zulu", year = 2021, price = null }, Row { id = 2, title = "alpha", year = 2021, price = 10 }, Row { id = 3, title = "mike", year = 2021, price = null }, Row { id = 4, title = "beta", year = 2021, price = 10 }, Row { id = 5, title = "bravo", year = 2020, price = null }]
+    console.out ⇇ "null-tie-last-asc: §\n"(ids(sort from tied_nulls by [price ▲, title ▲]))
+    console.out ⇇ "null-tie-first-desc: §\n"(ids(sort from tied_nulls by [price ▽, title ▼]))
+    console.out ⇇ "mixed: §\n"(ids(sort from tied_nulls by [year ▼, title ▲, id ▲]))
+
+    let list<Row> extremes ← [Row { id = 1, title = "min", year = -9223372036854775808, price = -9223372036854775808 }, Row { id = 2, title = "zero", year = 0, price = 0 }, Row { id = 3, title = "max", year = 9223372036854775807, price = 9223372036854775807 }, Row { id = 4, title = "neg", year = -1, price = null }]
+    console.out ⇇ "extremes-desc: §\n"(ids(sort from extremes by [year ▼]))
+    console.out ⇇ "extremes-opt-desc: §\n"(ids(sort from extremes by [price ▽]))
+
+    let list<Row> dupes ← [Row { id = 10, title = "Echo", year = 2022, price = 5 }, Row { id = 20, title = "Arc", year = 2020, price = 5 }, Row { id = 30, title = "Echo", year = 2021, price = 5 }, Row { id = 40, title = "Echo", year = 2022, price = 5 }]
+    console.out ⇇ "dupes-titles: §\n"(titles(sort from dupes by [title ▲, year ▼, id ▲]))
+    console.out ⇇ "dupes-ids: §\n"(ids(sort from dupes by [title ▲, year ▼, id ▲]))
+
+    let list<Row> empty_rows ← []
+    console.out ⇇ "empty-len: §\n"((sort from empty_rows by [year ▲, title ▲]).length())
+
+    let list<BoolRow> bool_rows ← [BoolRow { id = 1, flag = true, rank = 2 }, BoolRow { id = 2, flag = null, rank = 3 }, BoolRow { id = 3, flag = false, rank = 1 }, BoolRow { id = 4, flag = true, rank = 1 }, BoolRow { id = 5, flag = null, rank = 1 }]
+    console.out ⇇ "bool-asc-first: §\n"(bool_ids(sort from bool_rows by [flag △, rank ▲]))
+    console.out ⇇ "bool-desc-last: §\n"(bool_ids(sort from bool_rows by [flag ▼, rank ▲]))
+
+    let record<id: signed, label: string> r1 ← _ { id ← 2, label ← "b" }
+    let record<id: signed, label: string> r2 ← _ { id ← 1, label ← "a" }
+    let record<id: signed, label: string> r3 ← _ { id ← 3, label ← "a" }
+    let list<record<id: signed, label: string>> recs ← [r1, r2, r3]
+    let list<record<id: signed, label: string>> sorted_recs ← sort from recs by [label ▲, id ▼]
+    console.out ⇇ "recs: § § §\n"(sorted_recs[0].id, sorted_recs[1].id, sorted_recs[2].id)
+
+    let list<Row, [3]> bounded ← [Row { id = 7, title = "Sailing", year = 2020, price = null }, Row { id = 3, title = "Navigation", year = 2020, price = null }, Row { id = 9, title = "Fishing", year = 2021, price = null }]
+    console.out ⇇ "bounded: §\n"(ids(sort from bounded by [year ▲, title ▲]))
+}
+
++++ text stdout
+asc-last: 10 20 30 none
+desc-last: 30 20 10 none
+asc-first: none 10 20 30
+desc-first: none 30 20 10
+orig-missing: 30 none 10 20
+year-asc-valid: true
+year-title-asc: 3 7 9
+orig-books: 7 3 9
+null-tie-last-asc: 2 4 5 3 1
+null-tie-first-desc: 1 3 5 4 2
+mixed: 2 4 3 1 5
+extremes-desc: 3 2 4 1
+extremes-opt-desc: 4 3 2 1
+dupes-titles: Arc, Echo, Echo, Echo
+dupes-ids: 20 10 40 30
+empty-len: 0
+bool-asc-first: 5 2 3 4 1
+bool-desc-last: 4 1 3 5 2
+recs: 3 1 2
+bounded: 3 7 9

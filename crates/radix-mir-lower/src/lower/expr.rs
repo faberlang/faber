@@ -202,7 +202,9 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::Sort { direction, source_mode, source, binding, body, .. } => {
                 self.visit_sort_expr(*direction, *source_mode, source, binding.as_ref(), body.as_ref(), expr)
             }
-            HirExpressionKind::SortKeys { .. } => self.visit_unsupported_expr(&expr.kind, expr),
+            HirExpressionKind::SortKeys { source_mode, source, keys, range } => {
+                self.visit_sort_keys_expr(*source_mode, source, keys, range.as_ref(), expr)
+            }
             HirExpressionKind::ShapedCompare(compare) => self.visit_shaped_compare_expr(compare, expr),
             // `src ↠ U via … ⊥ d` keeps its container family and shape; the fallback runs the
             // same per-element `↦` the typed whole-shape conversion would, evaluating `src` once.
@@ -645,6 +647,18 @@ pub trait HirExpressionLoweringVisitor {
         source: &HirExpression,
         binding: Option<&(DefId, Symbol)>,
         body: Option<&HirBlock>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand>;
+
+    /// Lower triangle-keyed sorting (`sort from|ref <source> by [<key> <triangle>, ...]`).
+    ///
+    /// Trailing observation ranges remain explicitly refused pending #4983.
+    fn visit_sort_keys_expr(
+        &mut self,
+        source_mode: radix_hir::HirSortSource,
+        source: &HirExpression,
+        keys: &[radix_hir::HirSortKey],
+        range: Option<&radix_hir::HirSortRange>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
 
@@ -1403,6 +1417,17 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         self.lower_sort_expr(direction, source_mode, source, binding, body, expr)
+    }
+
+    fn visit_sort_keys_expr(
+        &mut self,
+        source_mode: radix_hir::HirSortSource,
+        source: &HirExpression,
+        keys: &[radix_hir::HirSortKey],
+        range: Option<&radix_hir::HirSortRange>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        self.lower_sort_keys_expr(source_mode, source, keys, range, expr)
     }
 
     fn visit_shaped_compare_expr(
