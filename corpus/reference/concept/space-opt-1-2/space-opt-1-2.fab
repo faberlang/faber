@@ -1,0 +1,391 @@
++++ toml
+embed = false
+term = "space-opt-1-2"
+kind = "concept"
+category = "reduction"
+grammar = ["spatium_decl", "space_axis_decl", "space_constraint", "reducta_expr", "reducta_op", "reducta_body"]
+canonical = false
+summary = "Independent calibration oracle and winner controls for whole-space extrema."
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Calibration oracle and winner controls for whole-space extrema (#3068 / #3077).
+# Checks all 18 Dials scores, ordinary min/max/argmin/argmax, holes vs dense
+# positions and compact ordinals, empty domains, ties, order flips, and guards.
+space Dials {
+    axis signed a ∈ [0, 2, 1]
+    axis signed b ∈ [0, 1, 3]
+    axis signed c ∈ [0, 2]
+}
+
+space DialsNoFirst {
+    axis signed a ∈ [0, 2, 1]
+    axis signed b ∈ [0, 1, 3]
+    axis signed c ∈ [0, 2]
+
+    without a ≡ 0 and b ≡ 3 and c ≡ 2
+}
+
+space DialsNoOrigin {
+    axis signed a ∈ [0, 2, 1]
+    axis signed b ∈ [0, 1, 3]
+    axis signed c ∈ [0, 2]
+
+    without a ≡ 0 and b ≡ 0 and c ≡ 0
+}
+
+space DialsEmpty {
+    axis signed a ∈ [0, 2, 1]
+    axis signed b ∈ [0, 1, 3]
+    axis signed c ∈ [0, 2]
+
+    without a ≡ a
+}
+
+space DialsPermuted {
+    axis signed a ∈ [2, 0, 1]
+    axis signed b ∈ [0, 1, 3]
+    axis signed c ∈ [0, 2]
+}
+
+space DialsAxesReordered {
+    axis signed c ∈ [0, 2]
+    axis signed b ∈ [0, 1, 3]
+    axis signed a ∈ [0, 2, 1]
+}
+
+space GuardedDiv {
+    axis signed x ∈ [0, 1, 2, 4]
+    axis signed y ∈ [1, 2]
+
+    without x ≡ 0
+}
+
+class OracleSummary {
+    mut bool seeded
+    mut unsigned count
+    mut signed min_val
+    mut signed max_val
+    mut list<signed> min_pt
+    mut list<signed> max_pt
+    mut list<signed> min_pos
+    mut list<signed> max_pos
+    mut unsigned min_ord
+    mut unsigned max_ord
+}
+
+fn new_oracle() → OracleSummary {
+    return OracleSummary { seeded ← false, count ← 0, min_val ← 0, max_val ← 0, min_pt ← [], max_pt ← [], min_pos ← [], max_pos ← [], min_ord ← 0, max_ord ← 0 }
+}
+
+fn score(signed a, signed b, signed c) → signed {
+    let signed u ← a + b + c - 4
+    let signed v ← 2 * a - b + 2 * c - 1
+    return u * u + v * v
+}
+
+fn observe_min(mut OracleSummary state, signed val, list<signed> pt, list<signed> pos, unsigned ord) → void {
+    if ¬ state.seeded or val ≺ state.min_val {
+        state.min_val ← val
+        state.min_pt ← pt
+        state.min_pos ← pos
+        state.min_ord ← ord
+    }
+}
+
+fn observe_max(mut OracleSummary state, signed val, list<signed> pt, list<signed> pos, unsigned ord) → void {
+    if ¬ state.seeded or val ≻ state.max_val {
+        state.max_val ← val
+        state.max_pt ← pt
+        state.max_pos ← pos
+        state.max_ord ← ord
+    }
+}
+
+fn observe(mut OracleSummary state, signed val, list<signed> pt, list<signed> pos) → void {
+    let unsigned ord ← state.count
+    observe_min(mut state, val, pt, pos, ord)
+    observe_max(mut state, val, pt, pos, ord)
+    state.seeded ← true
+    state.count ← ord + 1
+}
+
+fn dials_oracle(list<signed> as, list<signed> bs, list<signed> cs, bool skip_first_winner) → OracleSummary {
+    mut OracleSummary state ← new_oracle()
+
+    for from as at [ia] let a {
+        for from bs at [ib] let b {
+            for from cs at [ic] let c {
+                if skip_first_winner and a ≡ 0 and b ≡ 3 and c ≡ 2 {
+                    continue
+                }
+
+                observe(mut state, score(a, b, c), [a, b, c], [ia, ib, ic])
+            }
+        }
+    }
+
+    return state
+}
+
+fn verify_calibration_table() → void {
+    let list<signed> as ← [0, 2, 1]
+    let list<signed> bs ← [0, 1, 3]
+    let list<signed> cs ← [0, 2]
+    let list<signed> expected ← [17, 13, 13, 5, 17, 1, 13, 49, 5, 37, 1, 25, 10, 26, 4, 16, 4, 8]
+    mut signed idx ← 0
+
+    for from as let a {
+        for from bs let b {
+            for from cs let c {
+                assert score(a, b, c) ≡ expected[idx]
+                idx ← idx + 1
+            }
+        }
+    }
+
+    assert idx ≡ 18
+}
+
+fn verify_dials_unrestricted() → void {
+    let OracleSummary oracle ← dials_oracle([0, 2, 1], [0, 1, 3], [0, 2], false)
+    let signed lo ← reduce via min from Dials let p ∴ score(p.a, p.b, p.c)
+    let signed hi ← reduce via max from Dials let p ∴ score(p.a, p.b, p.c)
+    let _ lo_pt ← reduce via argmin from Dials let p ∴ score(p.a, p.b, p.c)
+    let _ hi_pt ← reduce via argmax from Dials let p ∴ score(p.a, p.b, p.c)
+    let signed lo_destruct ← reduce via min from Dials let [a, b, c] ∴ score(a, b, c)
+    let _ lo_pt_destruct ← reduce via argmin from Dials let [a, b, c] ∴ score(a, b, c)
+
+    let list<signed> lo_vals ← [lo_pt.a, lo_pt.b, lo_pt.c]
+    let list<signed> hi_vals ← [hi_pt.a, hi_pt.b, hi_pt.c]
+    let _ lo_pos ← Dials.indices(lo_pt)
+    let _ hi_pos ← Dials.indices(hi_pt)
+    assert oracle.count ≡ 18
+    assert lo ≡ oracle.min_val
+    assert lo ≡ 1
+    assert hi ≡ oracle.max_val
+    assert hi ≡ 49
+    assert lo_vals ≡ oracle.min_pt
+    assert [lo_pt.a, lo_pt.b, lo_pt.c] ≡ [0, 3, 2]
+    assert hi_vals ≡ oracle.max_pt
+    assert [hi_pt.a, hi_pt.b, hi_pt.c] ≡ [2, 0, 2]
+    assert lo_pos ≡ [0, 2, 1]
+    assert [lo_pos[0], lo_pos[1], lo_pos[2]] ≡ [oracle.min_pos[0], oracle.min_pos[1], oracle.min_pos[2]]
+    assert hi_pos ≡ [1, 0, 1]
+    assert [hi_pos[0], hi_pos[1], hi_pos[2]] ≡ [oracle.max_pos[0], oracle.max_pos[1], oracle.max_pos[2]]
+    assert Dials.ordinal(lo_pt) ≡ oracle.min_ord
+    assert Dials.ordinal(lo_pt) ≡ 5
+    assert Dials.ordinal(hi_pt) ≡ oracle.max_ord
+    assert Dials.ordinal(hi_pt) ≡ 7
+    assert lo_destruct ≡ lo
+    assert Dials.ordinal(lo_pt_destruct) ≡ Dials.ordinal(lo_pt)
+    console.out ⇇ "dials min=§ pt=(§,§,§) pos=[§,§,§] ord=§ max=§ pt=(§,§,§) pos=[§,§,§] ord=§\n"(lo, lo_pt.a, lo_pt.b, lo_pt.c, lo_pos[0], lo_pos[1], lo_pos[2], Dials.ordinal(lo_pt), hi, hi_pt.a, hi_pt.b, hi_pt.c, hi_pos[0], hi_pos[1], hi_pos[2], Dials.ordinal(hi_pt))
+}
+
+fn verify_dials_excluded_first() → void {
+    let OracleSummary oracle ← dials_oracle([0, 2, 1], [0, 1, 3], [0, 2], true)
+    let signed ∪ none lo ← reduce via min from DialsNoFirst let p ∴ score(p.a, p.b, p.c)
+    let _ lo_pt ← reduce via argmin from DialsNoFirst let p ∴ score(p.a, p.b, p.c)
+
+    if lo ⊨ none {
+        panic "expected non-empty min"
+    }
+
+    if lo_pt ⊨ none {
+        panic "expected non-empty argmin"
+    }
+
+    let list<signed> lo_vals ← [lo_pt.a, lo_pt.b, lo_pt.c]
+    let _ lo_pos ← DialsNoFirst.indices(lo_pt)
+    assert oracle.count ≡ 17
+    assert lo ≡ oracle.min_val
+    assert lo ≡ 1
+    assert lo_vals ≡ oracle.min_pt
+    assert [lo_pt.a, lo_pt.b, lo_pt.c] ≡ [2, 3, 0]
+    assert lo_pos ≡ [1, 2, 0]
+    assert [lo_pos[0], lo_pos[1], lo_pos[2]] ≡ [oracle.min_pos[0], oracle.min_pos[1], oracle.min_pos[2]]
+    assert DialsNoFirst.ordinal(lo_pt) ≡ oracle.min_ord
+    assert DialsNoFirst.ordinal(lo_pt) ≡ 9
+    console.out ⇇ "excluded min=§ pt=(§,§,§) pos=[§,§,§] ord=§\n"(lo, lo_pt.a, lo_pt.b, lo_pt.c, lo_pos[0], lo_pos[1], lo_pos[2], DialsNoFirst.ordinal(lo_pt))
+}
+
+fn verify_dials_empty() → void {
+    let signed ∪ none lo ← reduce via min from DialsEmpty let p ∴ score(p.a, p.b, p.c)
+    let signed ∪ none hi ← reduce via max from DialsEmpty let p ∴ score(p.a, p.b, p.c)
+    let _ lo_pt ← reduce via argmin from DialsEmpty let p ∴ score(p.a, p.b, p.c)
+    let _ hi_pt ← reduce via argmax from DialsEmpty let p ∴ score(p.a, p.b, p.c)
+
+    assert lo ⊨ none
+    assert hi ⊨ none
+    assert lo_pt ⊨ none
+    assert hi_pt ⊨ none
+    console.out ⇇ "empty min_none=§ max_none=§ argmin_none=§ argmax_none=§\n"(lo ⊨ none, hi ⊨ none, lo_pt ⊨ none, hi_pt ⊨ none)
+}
+
+fn verify_all_equal_ties() → void {
+    let _ eq_min ← reduce via argmin from Dials let p ∴ 42
+    let _ eq_max ← reduce via argmax from Dials let p ∴ 42
+    assert [eq_min.a, eq_min.b, eq_min.c] ≡ [0, 0, 0]
+    assert Dials.indices(eq_min) ≡ [0, 0, 0]
+    assert Dials.ordinal(eq_min) ≡ 0
+    assert [eq_max.a, eq_max.b, eq_max.c] ≡ [0, 0, 0]
+    assert Dials.indices(eq_max) ≡ [0, 0, 0]
+    assert Dials.ordinal(eq_max) ≡ 0
+
+    let _ hole_min ← reduce via argmin from DialsNoOrigin let p ∴ 42
+    let _ hole_max ← reduce via argmax from DialsNoOrigin let p ∴ 42
+
+    if hole_min ⊨ none {
+        panic "expected non-empty hole argmin"
+    }
+
+    if hole_max ⊨ none {
+        panic "expected non-empty hole argmax"
+    }
+
+    assert [hole_min.a, hole_min.b, hole_min.c] ≡ [0, 0, 2]
+    assert DialsNoOrigin.indices(hole_min) ≡ [0, 0, 1]
+    assert DialsNoOrigin.ordinal(hole_min) ≡ 0
+    assert [hole_max.a, hole_max.b, hole_max.c] ≡ [0, 0, 2]
+    assert DialsNoOrigin.indices(hole_max) ≡ [0, 0, 1]
+    assert DialsNoOrigin.ordinal(hole_max) ≡ 0
+    let _ eq_pos ← Dials.indices(eq_min)
+    let _ hole_pos ← DialsNoOrigin.indices(hole_min)
+    console.out ⇇ "all-equal full=(§,§,§) pos=[§,§,§] hole=(§,§,§) pos=[§,§,§]\n"(eq_min.a, eq_min.b, eq_min.c, eq_pos[0], eq_pos[1], eq_pos[2], hole_min.a, hole_min.b, hole_min.c, hole_pos[0], hole_pos[1], hole_pos[2])
+}
+
+fn verify_permuted_tie_order() → void {
+    let OracleSummary oracle ← dials_oracle([2, 0, 1], [0, 1, 3], [0, 2], false)
+    let _ lo_pt ← reduce via argmin from DialsPermuted let p ∴ score(p.a, p.b, p.c)
+
+    let list<signed> lo_vals ← [lo_pt.a, lo_pt.b, lo_pt.c]
+    let _ lo_pos ← DialsPermuted.indices(lo_pt)
+    assert lo_vals ≡ oracle.min_pt
+    assert [lo_pt.a, lo_pt.b, lo_pt.c] ≡ [2, 3, 0]
+    assert lo_pos ≡ [0, 2, 0]
+    assert [lo_pos[0], lo_pos[1], lo_pos[2]] ≡ [oracle.min_pos[0], oracle.min_pos[1], oracle.min_pos[2]]
+    assert DialsPermuted.ordinal(lo_pt) ≡ oracle.min_ord
+    assert DialsPermuted.ordinal(lo_pt) ≡ 4
+    console.out ⇇ "permuted argmin=(§,§,§) pos=[§,§,§] ord=§\n"(lo_pt.a, lo_pt.b, lo_pt.c, lo_pos[0], lo_pos[1], lo_pos[2], DialsPermuted.ordinal(lo_pt))
+}
+
+fn dials_reordered_oracle() → OracleSummary {
+    let list<signed> cs ← [0, 2]
+    let list<signed> bs ← [0, 1, 3]
+    let list<signed> as ← [0, 2, 1]
+    mut OracleSummary state ← new_oracle()
+
+    for from cs at [ic] let c {
+        for from bs at [ib] let b {
+            for from as at [ia] let a {
+                observe(mut state, score(a, b, c), [a, b, c], [ic, ib, ia])
+            }
+        }
+    }
+
+    return state
+}
+
+fn verify_axes_reordered() → void {
+    let OracleSummary oracle ← dials_reordered_oracle()
+    let signed lo ← reduce via min from DialsAxesReordered let p ∴ score(p.a, p.b, p.c)
+    let _ lo_pt ← reduce via argmin from DialsAxesReordered let p ∴ score(p.a, p.b, p.c)
+
+    let list<signed> lo_vals ← [lo_pt.a, lo_pt.b, lo_pt.c]
+    let _ lo_pos ← DialsAxesReordered.indices(lo_pt)
+    assert oracle.count ≡ 18
+    assert lo ≡ oracle.min_val
+    assert lo ≡ 1
+    assert lo_vals ≡ oracle.min_pt
+    assert [lo_pt.a, lo_pt.b, lo_pt.c] ≡ [2, 3, 0]
+    assert lo_pos ≡ [0, 2, 1]
+    assert [lo_pos[0], lo_pos[1], lo_pos[2]] ≡ [oracle.min_pos[0], oracle.min_pos[1], oracle.min_pos[2]]
+    assert DialsAxesReordered.ordinal(lo_pt) ≡ oracle.min_ord
+    assert DialsAxesReordered.ordinal(lo_pt) ≡ 7
+    console.out ⇇ "reordered min=§ pt=(§,§,§) pos=[§,§,§] ord=§\n"(lo, lo_pt.a, lo_pt.b, lo_pt.c, lo_pos[0], lo_pos[1], lo_pos[2], DialsAxesReordered.ordinal(lo_pt))
+}
+
+fn guarded_oracle() → OracleSummary {
+    let list<signed> xs ← [0, 1, 2, 4]
+    let list<signed> ys ← [1, 2]
+    mut OracleSummary state ← new_oracle()
+
+    for from xs at [ix] let x {
+        if x ≡ 0 then continue
+
+        for from ys at [iy] let y {
+            observe(mut state, 12 / x + y, [x, y], [ix, iy])
+        }
+    }
+
+    return state
+}
+
+fn verify_guarded_division() → void {
+    let OracleSummary oracle ← guarded_oracle()
+    let signed ∪ none lo ← reduce via min from GuardedDiv let p ∴ 12 / p.x + p.y
+    let signed ∪ none hi ← reduce via max from GuardedDiv let p ∴ 12 / p.x + p.y
+    let _ lo_pt ← reduce via argmin from GuardedDiv let p ∴ 12 / p.x + p.y
+    let _ hi_pt ← reduce via argmax from GuardedDiv let p ∴ 12 / p.x + p.y
+
+    if lo ⊨ none {
+        panic "expected guarded min"
+    }
+
+    if hi ⊨ none {
+        panic "expected guarded max"
+    }
+
+    if lo_pt ⊨ none {
+        panic "expected guarded argmin"
+    }
+
+    if hi_pt ⊨ none {
+        panic "expected guarded argmax"
+    }
+
+    let list<signed> lo_vals ← [lo_pt.x, lo_pt.y]
+    let list<signed> hi_vals ← [hi_pt.x, hi_pt.y]
+    let _ lo_pos ← GuardedDiv.indices(lo_pt)
+    let _ hi_pos ← GuardedDiv.indices(hi_pt)
+    assert oracle.count ≡ 6
+    assert lo ≡ oracle.min_val
+    assert lo ≡ 4
+    assert hi ≡ oracle.max_val
+    assert hi ≡ 14
+    assert lo_vals ≡ oracle.min_pt
+    assert [lo_pt.x, lo_pt.y] ≡ [4, 1]
+    assert hi_vals ≡ oracle.max_pt
+    assert [hi_pt.x, hi_pt.y] ≡ [1, 2]
+    assert lo_pos ≡ [3, 0]
+    assert [lo_pos[0], lo_pos[1]] ≡ [oracle.min_pos[0], oracle.min_pos[1]]
+    assert hi_pos ≡ [1, 1]
+    assert [hi_pos[0], hi_pos[1]] ≡ [oracle.max_pos[0], oracle.max_pos[1]]
+    assert GuardedDiv.ordinal(lo_pt) ≡ oracle.min_ord
+    assert GuardedDiv.ordinal(lo_pt) ≡ 4
+    assert GuardedDiv.ordinal(hi_pt) ≡ oracle.max_ord
+    assert GuardedDiv.ordinal(hi_pt) ≡ 1
+    console.out ⇇ "guarded min=§ pt=(§,§) pos=[§,§] ord=§ max=§ pt=(§,§) pos=[§,§] ord=§\n"(lo, lo_pt.x, lo_pt.y, lo_pos[0], lo_pos[1], GuardedDiv.ordinal(lo_pt), hi, hi_pt.x, hi_pt.y, hi_pos[0], hi_pos[1], GuardedDiv.ordinal(hi_pt))
+}
+
+main {
+    verify_calibration_table()
+    verify_dials_unrestricted()
+    verify_dials_excluded_first()
+    verify_dials_empty()
+    verify_all_equal_ties()
+    verify_permuted_tie_order()
+    verify_axes_reordered()
+    verify_guarded_division()
+}
+
++++ text stdout
+dials min=1 pt=(0,3,2) pos=[0,2,1] ord=5 max=49 pt=(2,0,2) pos=[1,0,1] ord=7
+excluded min=1 pt=(2,3,0) pos=[1,2,0] ord=9
+empty min_none=true max_none=true argmin_none=true argmax_none=true
+all-equal full=(0,0,0) pos=[0,0,0] hole=(0,0,2) pos=[0,0,1]
+permuted argmin=(2,3,0) pos=[0,2,0] ord=4
+reordered min=1 pt=(2,3,0) pos=[0,2,1] ord=7
+guarded min=4 pt=(4,1) pos=[3,0] ord=4 max=14 pt=(1,2) pos=[1,1] ord=1
