@@ -1,6 +1,6 @@
 [package]
 name = "faber-stdlib-bundle"
-version = "1.46.0"
+version = "1.47.0"
 edition = "2024"
 description = "Build-time embedded Norma standard-library interface bundle for Faber"
 license = "MIT OR Apache-2.0"

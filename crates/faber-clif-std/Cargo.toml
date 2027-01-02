@@ -1,6 +1,6 @@
 [package]
 name = "faber-clif-std"
-version = "1.46.0"
+version = "1.47.0"
 edition = "2024"
 description = "Build-time precompiled Norma CLIF object archive and JIT symbol table"
 license = "MIT OR Apache-2.0"

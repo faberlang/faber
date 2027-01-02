@@ -1,6 +1,6 @@
 [package]
 name = "faber-ir-driver"
-version = "1.46.0"
+version = "1.47.0"
 edition = "2024"
 description = "Shared CLI argument surface, IR cache driver, and portable/external emitter orchestration for Faber"
 license = "MIT OR Apache-2.0"
