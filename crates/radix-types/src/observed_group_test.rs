@@ -11,9 +11,11 @@
 
 use crate::observed_group::{
     ObservedGroupError, ObservedGroupField, ObservedGroupKeyError, ObservedGroupKeyTable,
-    classify_observed_group_key_type,
+    classify_observed_group_key_type, validate_input_bound,
 };
-use crate::space::{FieldAddress, MemberOrdinal, SpaceAxisValue, SpaceCardinality};
+use crate::space::{
+    EXACT_COUNT_BUDGET, FieldAddress, MemberOrdinal, SpaceAxisValue, SpaceCardinality,
+};
 use crate::{DefId, IntPolicy, NumericWidth, Primitive, TypeTable};
 use radix_lexer::Symbol;
 
@@ -348,4 +350,111 @@ fn unsupported_key_types_are_explicitly_refused() {
             ))
         ));
     }
+}
+
+#[test]
+fn field_from_prepopulated_key_table_aligns_slots_and_observes_without_panicking() {
+    let types = TypeTable::new();
+    let i64_ty = types.primitive(Primitive::Int);
+
+    // Pre-populate a key table with one interned key before constructing the field.
+    let mut table = ObservedGroupKeyTable::new(4, i64_ty, &types).expect("bounded table");
+    let (pre_slot, is_new) = table.intern_key(2012).expect("intern 2012");
+    assert!(is_new);
+    assert_eq!(pre_slot, MemberOrdinal(0));
+
+    let mut field = ObservedGroupField::<i64>::new(table);
+    assert_eq!(field.len(), 1);
+    assert_eq!(field.present_count(), 0);
+    assert!(field.is_empty());
+    assert!(!field.is_present_slot(pre_slot));
+    assert!(!field.is_present_key(2012));
+    assert_eq!(field.get_by_key(2012), None);
+    assert_eq!(
+        field.get_checked_by_key(2012),
+        Err(ObservedGroupError::SlotAbsent { slot: pre_slot })
+    );
+    assert_eq!(
+        field.get_by_slot(pre_slot),
+        Err(ObservedGroupError::SlotAbsent { slot: pre_slot })
+    );
+
+    // Observing the pre-interned key must align with slot 0 without panicking.
+    assert_eq!(field.observe_sum_i64(2012, 4), Ok(pre_slot));
+    assert_eq!(field.observe_sum_i64(2012, 5), Ok(pre_slot));
+    assert_eq!(field.len(), 1);
+    assert_eq!(field.present_count(), 1);
+    assert_eq!(field.get_by_key(2012), Some(&9));
+    assert_eq!(field.get_by_slot(pre_slot), Ok((2012, &9)));
+
+    // Observing a second new key and reserving a third keeps slots aligned.
+    let second_slot = field.observe_sum_i64(2010, 3).expect("observe second key");
+    assert_eq!(second_slot, MemberOrdinal(1));
+    let (reserved_slot, reserved_new) = field.reserve_slot(2015, 0).expect("reserve third key");
+    assert!(reserved_new);
+    assert_eq!(reserved_slot, MemberOrdinal(2));
+
+    assert_eq!(field.len(), 3);
+    assert_eq!(field.present_count(), 2);
+    assert_eq!(field.get_by_key(2010), Some(&3));
+    assert_eq!(field.get_by_slot(second_slot), Ok((2010, &3)));
+    assert_eq!(
+        field.get_by_slot(reserved_slot),
+        Err(ObservedGroupError::SlotAbsent {
+            slot: reserved_slot,
+        })
+    );
+
+    let present: Vec<(i128, MemberOrdinal, i64)> =
+        field.iter_present().map(|(k, s, &v)| (k, s, v)).collect();
+    assert_eq!(
+        present,
+        vec![(2012, MemberOrdinal(0), 9), (2010, MemberOrdinal(1), 3)]
+    );
+}
+
+#[test]
+fn field_from_prepopulated_key_table_supports_set_slot_value() {
+    let types = TypeTable::new();
+    let i64_ty = types.primitive(Primitive::Int);
+    let mut table = ObservedGroupKeyTable::new(2, i64_ty, &types).expect("table");
+    let (slot0, _) = table.intern_key(7).expect("intern 7");
+
+    let mut field = ObservedGroupField::<i64>::new(table);
+    field.set_slot_value(slot0, 42).expect("set slot 0");
+    assert_eq!(field.present_count(), 1);
+    assert_eq!(field.get_by_key(7), Some(&42));
+    assert_eq!(field.get_by_slot(slot0), Ok((7, &42)));
+}
+
+#[test]
+fn oversized_input_bound_is_rejected_without_allocating() {
+    let types = TypeTable::new();
+    let i64_ty = types.primitive(Primitive::Int);
+    let budget = usize::try_from(EXACT_COUNT_BUDGET).expect("budget fits usize");
+
+    // Exact budget boundary is accepted.
+    assert!(ObservedGroupKeyTable::new(budget, i64_ty, &types).is_ok());
+    assert!(ObservedGroupField::<i64>::with_input_bound(budget, i64_ty, &types).is_ok());
+
+    for invalid in [budget + 1, usize::MAX / 8, usize::MAX] {
+        assert_eq!(
+            ObservedGroupKeyTable::new(invalid, i64_ty, &types).unwrap_err(),
+            ObservedGroupError::InvalidInputBound {
+                input_bound: invalid,
+            }
+        );
+        assert_eq!(
+            ObservedGroupField::<i64>::with_input_bound(invalid, i64_ty, &types).unwrap_err(),
+            ObservedGroupError::InvalidInputBound {
+                input_bound: invalid,
+            }
+        );
+    }
+
+    // Even within the element count budget, byte allocation exceeding isize::MAX is refused.
+    assert_eq!(
+        validate_input_bound(16, (isize::MAX as usize / 16) + 1),
+        Err(ObservedGroupError::InvalidInputBound { input_bound: 16 })
+    );
 }
