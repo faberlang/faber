@@ -17,11 +17,11 @@ fn grouped_min_glyph(tensor<f32, [4]> values) → tensor<f32, [3]> {
 }
 
 fn grouped_max_word(tensor<f32, [4]> values) → tensor<f32, [3]> {
-    return ⊔ from values at [i] per [i % 2] ⁇ each 99.0
+    return reduce via max from values at [i] per [i % 2] ⁇ each 99.0
 }
 
 fn grouped_min_word(tensor<f32, [4]> values) → tensor<f32, [3]> {
-    return ⊓ from values at [i] per [i % 2] ⁇ each -99.0
+    return reduce via min from values at [i] per [i % 2] ⁇ each -99.0
 }
 
 main {
