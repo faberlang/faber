@@ -648,6 +648,20 @@ fn frame_insert_ns(mut ScopeFrame frame, Namespace ns, unsigned sym_index, u32 d
     }
 }
 
+fn frame_remove_ns(mut ScopeFrame frame, Namespace ns, unsigned sym_index) → void {
+    match ns {
+        case ValueNs {
+            frame.values.delete(sym_index)
+        }
+        case TypeNs {
+            frame.types.delete(sym_index)
+        }
+        case ModuleNs {
+            frame.modules.delete(sym_index)
+        }
+    }
+}
+
 fn shadow_get_ns(ScopeTable table, Namespace ns, unsigned sym_index) → u32 ∪ none {
     match ns {
         case ValueNs then return table.value_shadow.get(sym_index)
@@ -907,6 +921,65 @@ fn scope_table_bind_decl(mut ScopeTable table, ids.DefId def_id, symbol.SymbolId
 fn scope_table_define_fresh(mut ScopeTable table, symbol.SymbolId name, SymbolKind kind, VisibilityTier visibility, list<AnnotationRecord> annotations, bool is_mutable, span_mod.Span decl_span) → DeclBinding ⇥ ScopeError {
     let ids.DefId def_id ← scope_table_fresh_user_def_id(mut table)
     return scope_table_bind_decl(mut table, def_id, name, kind, visibility, annotations, is_mutable, decl_span)
+}
+
+fn update_binding_order(mut ScopeTable table, DeclBinding updated) → void {
+    for exclusive table.binding_order.length() let i {
+        let signed slot ← frame_slot(i)
+
+        if table.binding_order[slot].def_id.raw ≡ updated.def_id.raw {
+            table.binding_order[slot] ← updated
+            return
+        }
+    }
+}
+
+fn migrate_binding_namespace(mut ScopeTable table, DeclBinding existing, Namespace target_ns) → void ⇥ ScopeError {
+    let signed s_idx ← frame_slot(existing.scope.index)
+    let u32 ∪ none conflict ← frame_lookup_ns(table.frames[s_idx], target_ns, existing.name.index)
+
+    if conflict ⊭ none and conflict ≢ existing.def_id.raw {
+        let DeclBinding first ← table.bindings_by_def[conflict]
+        let DuplicateDecl dup ← DuplicateDecl { name ← existing.name, namespace ← target_ns, first_def_id ← first.def_id, first_span ← first.span, duplicate_span ← existing.span }
+        throw variant DuplicateBinding { duplicate ← dup }
+    }
+
+    let u32 ∪ none old_frame ← frame_lookup_ns(table.frames[s_idx], existing.namespace, existing.name.index)
+
+    if old_frame ⊭ none and old_frame ≡ existing.def_id.raw {
+        frame_remove_ns(mut table.frames[s_idx], existing.namespace, existing.name.index)
+    }
+
+    let u32 ∪ none old_shadow ← shadow_get_ns(table, existing.namespace, existing.name.index)
+
+    if old_shadow ⊭ none and old_shadow ≡ existing.def_id.raw {
+        shadow_remove_ns(mut table, existing.namespace, existing.name.index)
+    }
+
+    let u32 ∪ none prev_target_shadow ← shadow_get_ns(table, target_ns, existing.name.index)
+    frame_insert_ns(mut table.frames[s_idx], target_ns, existing.name.index, existing.def_id.raw)
+    table.frames[s_idx].deltas.append(ScopeDelta { ns ← target_ns, sym_index ← existing.name.index, prev_def_raw ← prev_target_shadow })
+    shadow_set_ns(mut table, target_ns, existing.name.index, existing.def_id.raw)
+}
+
+@ public
+fn scope_table_rebind_decl(mut ScopeTable table, ids.DefId def_id, SymbolKind kind, VisibilityTier visibility) → DeclBinding ⇥ ScopeError {
+    check_def_unit(table, def_id)
+    let DeclBinding ∪ none existing ← table.bindings_by_def.get(def_id.raw)
+
+    if existing ⊨ none then throw variant InvalidScope { scope_index ← 0 }
+
+    let Namespace target_ns ← symbol_kind_namespace(kind)
+
+    if ¬ namespace_eq(existing.namespace, target_ns) {
+        reject existing.scope.index ≽ table.frames.length() throw variant InvalidScope { scope_index ← existing.scope.index }
+        migrate_binding_namespace(mut table, existing, target_ns)
+    }
+
+    let DeclBinding updated ← DeclBinding { def_id ← existing.def_id, name ← existing.name, kind ← kind, namespace ← target_ns, visibility ← visibility, annotations ← existing.annotations, is_mutable ← existing.is_mutable, span ← existing.span, scope ← existing.scope, ty ← existing.ty, parent_def ← existing.parent_def }
+    table.bindings_by_def[def_id.raw] ← updated
+    update_binding_order(mut table, updated)
+    return updated
 }
 
 @ public

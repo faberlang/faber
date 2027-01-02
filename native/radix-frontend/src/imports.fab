@@ -1155,9 +1155,9 @@ fn push_collision_diag(mut ImportResolveState st, string code, span_mod.Span dup
     push_diag(mut st, d)
 }
 
-fn find_precollected_import(list<scope.ImportedBinding> precollected, symbol.SymbolId local_sym, span_mod.Span sp, bool is_selective, scope.Namespace target_ns) → scope.ImportedBinding ∪ none {
+fn find_precollected_import(list<scope.ImportedBinding> precollected, symbol.SymbolId local_sym, span_mod.Span sp, bool is_selective) → scope.ImportedBinding ∪ none {
     for from precollected let imp {
-        if imp.local_name.index ≡ local_sym.index and imp.is_selective ≡ is_selective and span_mod.span_eq(imp.span, sp) and scope.namespace_eq(imp.namespace, target_ns) {
+        if imp.local_name.index ≡ local_sym.index and imp.is_selective ≡ is_selective and span_mod.span_eq(imp.span, sp) {
             return imp
         }
     }
@@ -1178,7 +1178,7 @@ fn update_or_register_imported_binding(mut scope.ScopeTable scopes, scope.Import
 
 fn try_reuse_precollected(mut ImportResolveState st, symbol.SymbolId local_sym, symbol.SymbolId canon_sym, symbol.SymbolId path_sym, string local_name, string canonical_name, string module_key, scope.SymbolKind kind, scope.VisibilityTier vis, bool is_selective, bool is_inferred, bool is_public, bool is_self_test, span_mod.Span sp) → bool ⇥ scope.ScopeError {
     let scope.Namespace target_ns ← scope.symbol_kind_namespace(kind)
-    let scope.ImportedBinding ∪ none pre ← find_precollected_import(st.precollected_imports, local_sym, sp, is_selective, target_ns)
+    let scope.ImportedBinding ∪ none pre ← find_precollected_import(st.precollected_imports, local_sym, sp, is_selective)
 
     if pre ⊨ none then return false
 
@@ -1186,11 +1186,10 @@ fn try_reuse_precollected(mut ImportResolveState st, symbol.SymbolId local_sym, 
 
     if existing ⊨ none then return false
 
-    let scope.DeclBinding updated_decl ← scope.DeclBinding { def_id ← existing.def_id, name ← existing.name, kind ← kind, namespace ← existing.namespace, visibility ← vis, annotations ← existing.annotations, is_mutable ← existing.is_mutable, span ← existing.span, scope ← existing.scope, ty ← existing.ty, parent_def ← existing.parent_def }
-    st.scopes.bindings_by_def[existing.def_id.raw] ← updated_decl
-    let scope.ImportedBinding updated_imp ← scope.ImportedBinding { local_name ← local_sym, canonical_name ← canon_sym, module_path ← path_sym, def_id ← existing.def_id, kind ← kind, namespace ← target_ns, visibility ← vis, is_selective ← is_selective, is_inferred ← is_inferred, is_public_reexport ← is_public, span ← sp }
+    let scope.DeclBinding updated_decl ← scope.scope_table_rebind_decl(mut st.scopes, existing.def_id, kind, vis)
+    let scope.ImportedBinding updated_imp ← scope.ImportedBinding { local_name ← local_sym, canonical_name ← canon_sym, module_path ← path_sym, def_id ← updated_decl.def_id, kind ← kind, namespace ← target_ns, visibility ← vis, is_selective ← is_selective, is_inferred ← is_inferred, is_public_reexport ← is_public, span ← sp }
     update_or_register_imported_binding(mut st.scopes, updated_imp)
-    st.resolved.append(ResolvedMemberBinding { local_name ← local_name, canonical_name ← canonical_name, module_key ← module_key, def_id ← existing.def_id, kind ← kind, visibility ← vis, is_selective ← is_selective, is_self_test ← is_self_test, span ← sp })
+    st.resolved.append(ResolvedMemberBinding { local_name ← local_name, canonical_name ← canonical_name, module_key ← module_key, def_id ← updated_decl.def_id, kind ← kind, visibility ← vis, is_selective ← is_selective, is_self_test ← is_self_test, span ← sp })
     return true
 }
 
@@ -1717,6 +1716,89 @@ describe "E4 Norma locale-aware imports, aliases, and unavailable gates" {
             assert (diagnostic.diagnostic_effective_code(errs[1]) ⁇ "") ≡ "E0560"
             assert diagnostic.phase_eq(errs[1].phase, Analysis)
             assert errs[1].args.length() ≡ 0
+        }
+        catch err {
+            panic "unexpected scope failure: §"(err)
+        }
+    }
+
+    test "reuses collected DefId and migrates ValueNs placeholder to TypeNs for selective struct import" {
+        let TypeUnitId u ← unit_id_new(14)
+        let symbol.Interner interner ← symbol.interner_new(14)
+        mut scope.ScopeTable scopes ← scope.scope_table_new(u)
+        let symbol.SymbolId path_sym ← interner.intern("./widget")
+        let symbol.SymbolId widget_sym ← interner.intern("Widget")
+        mut map<string, FileInterfaceSnapshot> sources ← empty
+        sources["rel:pkg/src/widget"] ← make_widget_snapshot("rel:pkg/src/widget", "pkg")
+
+        do {
+            # collect.fab always pre-binds selective imports in ValueNs as SymLocal.
+            let scope.DeclBinding placeholder ← scope.scope_table_define_fresh(mut scopes, widget_sym, scope.sym_local(), scope.vis_private(), [], false, span_mod.span_new(18, 24))
+            let scope.ImportedBinding imp ← scope.ImportedBinding { local_name ← widget_sym, canonical_name ← widget_sym, module_path ← path_sym, def_id ← placeholder.def_id, kind ← scope.sym_local(), namespace ← scope.ns_value(), visibility ← scope.vis_private(), is_selective ← true, is_inferred ← false, is_public_reexport ← false, span ← span_mod.span_new(18, 24) }
+            scope.scope_table_register_imported_binding(mut scopes, imp)
+
+            let collect.CollectOutput collected ← collect.CollectOutput { unit ← u, scopes ← scopes, bindings ← [placeholder], imports ← [imp], duplicates ← [], diagnostics ← diagnostic.bag_new(), ok ← true }
+            let ImportContext ctx ← import_context_new(14, "pkg/src/main.fab", "pkg", null, "clif")
+            mut InterfaceCache cache ← interface_cache_new()
+            let ModuleGraphResult out ← resolve_collected_imports(ctx, interner, collected, sources, mut cache)
+
+            assert out.ok
+            assert out.resolved_imports.length() ≡ 1
+            assert out.resolved_imports[0].def_id.raw ≡ placeholder.def_id.raw
+            assert scope.symbol_kind_name(out.resolved_imports[0].kind) ≡ "struct"
+
+            # Binding migrated cleanly from ValueNs to TypeNs with no duplicate entries.
+            assert scope.scope_table_lookup_value(out.scopes, widget_sym) ⊨ none
+            let scope.DeclBinding ∪ none in_type ← scope.scope_table_lookup_type(out.scopes, widget_sym)
+            assert in_type ⊭ none
+            assert in_type.def_id.raw ≡ placeholder.def_id.raw
+            assert scope.symbol_kind_name(in_type.kind) ≡ "struct"
+            assert scope.namespace_eq(in_type.namespace, scope.ns_type())
+
+            let list<scope.DeclBinding> all_decls ← scope.scope_table_all_bindings(out.scopes)
+            assert all_decls.length() ≡ 1
+            assert scope.namespace_eq(all_decls[0].namespace, scope.ns_type())
+            assert scope.symbol_kind_name(all_decls[0].kind) ≡ "struct"
+
+            let list<scope.ImportedBinding> all_imps ← scope.scope_table_imported_bindings(out.scopes)
+            assert all_imps.length() ≡ 1
+            assert all_imps[0].def_id.raw ≡ placeholder.def_id.raw
+            assert scope.namespace_eq(all_imps[0].namespace, scope.ns_type())
+            assert scope.symbol_kind_name(all_imps[0].kind) ≡ "struct"
+        }
+        catch err {
+            panic "unexpected scope failure: §"(err)
+        }
+    }
+
+    test "reports E0559 when selective struct import collides with pre-collected local struct" {
+        let TypeUnitId u ← unit_id_new(15)
+        let symbol.Interner interner ← symbol.interner_new(15)
+        mut scope.ScopeTable scopes ← scope.scope_table_new(u)
+        let symbol.SymbolId path_sym ← interner.intern("./widget")
+        let symbol.SymbolId widget_sym ← interner.intern("Widget")
+        mut map<string, FileInterfaceSnapshot> sources ← empty
+        sources["rel:pkg/src/widget"] ← make_widget_snapshot("rel:pkg/src/widget", "pkg")
+
+        do {
+            let scope.DeclBinding local_struct ← scope.scope_table_define_fresh(mut scopes, widget_sym, scope.sym_struct(), scope.vis_private(), [], false, span_mod.span_new(0, 12))
+            let scope.DeclBinding placeholder ← scope.scope_table_define_fresh(mut scopes, widget_sym, scope.sym_local(), scope.vis_private(), [], false, span_mod.span_new(20, 26))
+            let scope.ImportedBinding imp ← scope.ImportedBinding { local_name ← widget_sym, canonical_name ← widget_sym, module_path ← path_sym, def_id ← placeholder.def_id, kind ← scope.sym_local(), namespace ← scope.ns_value(), visibility ← scope.vis_private(), is_selective ← true, is_inferred ← false, is_public_reexport ← false, span ← span_mod.span_new(20, 26) }
+            scope.scope_table_register_imported_binding(mut scopes, imp)
+
+            let collect.CollectOutput collected ← collect.CollectOutput { unit ← u, scopes ← scopes, bindings ← [local_struct, placeholder], imports ← [imp], duplicates ← [], diagnostics ← diagnostic.bag_new(), ok ← true }
+            let ImportContext ctx ← import_context_new(15, "pkg/src/main.fab", "pkg", null, "clif")
+            mut InterfaceCache cache ← interface_cache_new()
+            let ModuleGraphResult out ← resolve_collected_imports(ctx, interner, collected, sources, mut cache)
+
+            assert ¬ out.ok
+            assert out.resolved_imports.length() ≡ 0
+            let list<diagnostic.Diagnostic> errs ← diagnostic.bag_errors(out.diagnostics)
+            assert errs.length() ≡ 1
+            assert (diagnostic.diagnostic_effective_code(errs[0]) ⁇ "") ≡ "E0559"
+            assert diagnostic.phase_eq(errs[0].phase, Analysis)
+            let scope.DeclBinding ∪ none kept ← scope.scope_table_lookup_type(out.scopes, widget_sym)
+            assert kept ⊭ none and kept.def_id.raw ≡ local_struct.def_id.raw
         }
         catch err {
             panic "unexpected scope failure: §"(err)
