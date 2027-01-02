@@ -225,6 +225,23 @@ fn is_triangle_sort_key_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool
     is_sort_orderable(checker, inner)
 }
 
+/// Check whether `ty` peels through inference vars, access markers, aliases,
+/// and references to a `Type::Union`.
+fn element_peels_to_union(checker: &mut TypeChecker<'_>, ty: TypeId) -> bool {
+    let mut cur = checker.resolve_inferred_type(ty);
+    for _ in 0..64 {
+        cur = checker.types.peel_access_marker(cur).1;
+        match checker.types.get(cur) {
+            Type::Alias(_, inner) | Type::Ref(_, inner) => {
+                cur = checker.resolve_inferred_type(*inner);
+            }
+            Type::Union(_) => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// Check a keyed sort expression (`sort from|ref <source> by [<key> <triangle>, ...] [range|exclusive|inclusive <expr>]`).
 ///
 /// Reuses #4945 `lookup_named_projection` for every key on the resolved element type,
@@ -287,6 +304,7 @@ pub(super) fn check_sort_keys_expr(
         (SortSource::Map(key, _), HirSortSource::Keys) => key,
     };
     let element = checker.resolve_inferred_type(element);
+    let is_union_element = element_peels_to_union(checker, element);
     let mut failed = false;
     for key in keys {
         let key_name = checker
@@ -296,6 +314,21 @@ pub(super) fn check_sort_keys_expr(
             .to_owned();
         match checker.lookup_named_projection(element, key.name) {
             super::projection_lookup::ProjectionLookup::Resolved(proj) => {
+                // `radix-mir-lower` has no structural-record union dispatch and
+                // `clif-lower` erases anonymous record shapes to one tagless
+                // `MemberTest::Record` predicate, so refuse union sort keys
+                // here rather than emitting an invalid `MirProjection::Field`
+                // on a `Type::Union` (#5236).
+                if is_union_element {
+                    checker.error_id_with_args(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SortKeyAmbiguous,
+                        key.span,
+                        &[("key", key_name)],
+                    );
+                    failed = true;
+                    continue;
+                }
                 let effective_ty = checker.effective_projection_read_type(element, &proj);
                 let value_ty = checker.resolve_inferred_type(effective_ty);
                 key.ty = Some(value_ty);

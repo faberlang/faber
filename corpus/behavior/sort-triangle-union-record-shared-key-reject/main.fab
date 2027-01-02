@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5236"
+diagnostics = ["E2069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+type A = record<id: signed, mark: signed>
+type B = record<id: signed, name: string>
+type C = record<id: signed, active: bool>
+type U = A ∪ B
+
+fn bad_union_shared_key(list<A ∪ B> direct, list<U> aliased, list<U ∪ C> nested) → list<A ∪ B> {
+    let list<A ∪ B> a ← sort from direct by [id ▲]
+    let list<U> b ← sort from aliased by [id ▼]
+    let list<U ∪ C> c ← sort from nested by [id ▲]
+    return a
+}

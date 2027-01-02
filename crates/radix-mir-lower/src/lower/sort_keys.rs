@@ -122,6 +122,21 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let elem_ty = MirType::semantic(*element);
+        // Never emit an unconditional `MirProjection::Field` on a `Type::Union` (#5236).
+        let mut elem_payload = self.types.peel_access_marker(*element).1;
+        for _ in 0..64 {
+            match self.normalized_type(elem_payload) {
+                Type::Ref(_, inner) => {
+                    elem_payload = self.types.peel_access_marker(*inner).1;
+                }
+                _ => break,
+            }
+        }
+        if matches!(self.normalized_type(elem_payload), Type::Union(_)) {
+            self.errors
+                .push(MirError::not_yet(span, "triangle sort over union element type"));
+            return None;
+        }
 
         let mut plans = Vec::with_capacity(keys.len());
         for key in keys {

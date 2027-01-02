@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5236"
+diagnostics = ["E2069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class A {
+    mut signed id
+    mut signed mark
+}
+
+class B {
+    mut signed id
+    mut string name
+}
+
+fn bad_union_class_same_field(list<A ∪ B> rows) → list<A ∪ B> {
+    return sort from rows by [id ▲]
+}
