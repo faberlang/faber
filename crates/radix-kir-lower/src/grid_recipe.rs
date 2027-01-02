@@ -2267,9 +2267,14 @@ fn analyze_grid_operands(
             "a record-element grouped grid reduction without a proven positional group key",
         ));
     }
+    let source_dims = dims.filter(|dims| {
+        dims.len() == rank_usize
+            && dims.iter().try_fold(1u64, |n, &d| n.checked_mul(d))
+                == Some(source_resource.element_count)
+    });
     let operands = GridOperands {
         retained_prefix,
-        source_dims: dims,
+        source_dims,
         ordered: reduce.ordered,
         declared_body: reduce.term_captures.is_none(),
         term,
@@ -2318,32 +2323,153 @@ fn analyze_grid_operands(
     Ok(operands)
 }
 
+/// Return the distinct source coordinate axes read by a positional
+/// single-axis reduction group, in output bucket axis order.
+fn positional_axis_coords(
+    group: &ScanGroup,
+    rank: u8,
+    source_dims: Option<&[u64]>,
+) -> Option<Vec<usize>> {
+    let rank_usize = usize::from(rank);
+    let dims = source_dims.filter(|dims| dims.len() == rank_usize)?;
+    if rank < 2 || group.axes.len() != rank_usize - 1 {
+        return None;
+    }
+    let mut kept = Vec::with_capacity(group.axes.len());
+    let mut seen = BTreeSet::new();
+    for axis in &group.axes {
+        if axis.min != 0 || !axis.block.is_empty() || axis.coords.len() != rank_usize {
+            return None;
+        }
+        let coord_index = axis.coords.iter().position(|&var| {
+            axis.value == radix_kir::build::expr::convert(Expr::Var(var), ScalarType::I64)
+        })?;
+        if dims[coord_index] != axis.extent || !seen.insert(coord_index) {
+            return None;
+        }
+        kept.push(coord_index);
+    }
+    Some(kept)
+}
+
 /// Whether `group` maps every bucket directly from distinct source
 /// coordinate axes covering `rank - 1` axes with matching source extents,
 /// without captures, remapping, or modulo/quotient scatter.
 fn is_positional_axis_group(group: &ScanGroup, rank: u8, source_dims: Option<&[u64]>) -> bool {
-    let rank_usize = usize::from(rank);
-    let Some(dims) = source_dims.filter(|dims| dims.len() == rank_usize) else {
-        return false;
+    positional_axis_coords(group, rank, source_dims).is_some()
+}
+
+/// Derive the linear bucket traversal plan for an exact CPU `f32` grouped sum,
+/// falling back to [`crate::grid_reduce::ExactBucketPlan::FullScan`] for any
+/// unproven key.
+fn exact_bucket_plan(operands: &GridOperands) -> crate::grid_reduce::ExactBucketPlan {
+    use crate::grid_reduce::ExactBucketPlan;
+    if operands.ordered
+        || operands.op != MirReduceOp::Sum
+        || operands.term.is_some()
+        || operands.virtual_domain.is_some()
+        || operands.input_record
+        || operands.cpu_only_group_key
+        || !operands.group_captures.is_empty()
+    {
+        return ExactBucketPlan::FullScan;
+    }
+    let Some(group) = operands.group.as_ref() else {
+        return ExactBucketPlan::FullScan;
     };
-    if rank < 2 || group.axes.len() != rank_usize - 1 {
-        return false;
-    }
-    let mut seen = BTreeSet::new();
-    for axis in &group.axes {
-        if axis.min != 0 || !axis.block.is_empty() || axis.coords.len() != rank_usize {
-            return false;
+    let rank_usize = usize::from(operands.rank);
+    // Case A: proven contiguous trailing suffix from `retained_prefix`.
+    if let Some(prefix) = operands.retained_prefix.as_ref() {
+        let prefix_ok = prefix.dims.len() == rank_usize
+            && prefix.retained > 0
+            && prefix.retained < prefix.dims.len()
+            && !prefix.dims.contains(&0)
+            && prefix
+                .dims
+                .iter()
+                .try_fold(1u64, |n, &d| n.checked_mul(d))
+                .is_some()
+            && prefix.dims[..prefix.retained]
+                .iter()
+                .try_fold(1u64, |n, &d| n.checked_mul(d))
+                == Some(prefix.rows)
+            && prefix.dims[prefix.retained..]
+                .iter()
+                .try_fold(1u64, |n, &d| n.checked_mul(d))
+                == Some(prefix.width)
+            && group.axes.len() == prefix.retained
+            && group.axes.iter().enumerate().all(|(axis_idx, axis)| {
+                axis.min == 0
+                    && axis.block.is_empty()
+                    && axis.coords.len() == rank_usize
+                    && axis.extent == prefix.dims[axis_idx]
+                    && axis.value
+                        == radix_kir::build::expr::convert(
+                            Expr::Var(axis.coords[axis_idx]),
+                            ScalarType::I64,
+                        )
+            });
+        if prefix_ok {
+            return ExactBucketPlan::Contiguous {
+                rows: prefix.rows,
+                width: prefix.width,
+            };
         }
-        let Some(coord_index) = axis.coords.iter().position(|&var| {
-            axis.value == radix_kir::build::expr::convert(Expr::Var(var), ScalarType::I64)
-        }) else {
-            return false;
+    }
+    // Case B: proven positional single-axis reduction (including column sums,
+    // rank-3 middle/leading axes, transposed kept axes, and copy-into forms).
+    let Some(dims) = operands.source_dims.as_deref() else {
+        return ExactBucketPlan::FullScan;
+    };
+    if dims.contains(&0)
+        || dims
+            .iter()
+            .try_fold(1u64, |n, &d| n.checked_mul(d))
+            .is_none()
+    {
+        return ExactBucketPlan::FullScan;
+    }
+    let Some(kept_coords) = positional_axis_coords(group, operands.rank, Some(dims)) else {
+        return ExactBucketPlan::FullScan;
+    };
+    if kept_coords.iter().enumerate().all(|(g, &c)| g == c) {
+        let Some(rows) = kept_coords
+            .iter()
+            .try_fold(1u64, |n, &c| n.checked_mul(dims[c]))
+        else {
+            return ExactBucketPlan::FullScan;
         };
-        if dims[coord_index] != axis.extent || !seen.insert(coord_index) {
-            return false;
-        }
+        return ExactBucketPlan::Contiguous {
+            rows,
+            width: dims[dims.len() - 1],
+        };
     }
-    true
+    let mut src_strides = vec![1u64; dims.len()];
+    for m in (0..dims.len().saturating_sub(1)).rev() {
+        let Some(next) = src_strides[m + 1].checked_mul(dims[m + 1]) else {
+            return ExactBucketPlan::FullScan;
+        };
+        src_strides[m] = next;
+    }
+    let Some(reduced_axis) = (0..dims.len()).find(|axis| !kept_coords.contains(axis)) else {
+        return ExactBucketPlan::FullScan;
+    };
+    let kept_dims: Vec<u64> = kept_coords.iter().map(|&c| dims[c]).collect();
+    let kept_src_strides: Vec<u64> = kept_coords.iter().map(|&c| src_strides[c]).collect();
+    let mut out_strides = vec![1u64; kept_dims.len()];
+    for g in (0..kept_dims.len().saturating_sub(1)).rev() {
+        let Some(next) = out_strides[g + 1].checked_mul(kept_dims[g + 1]) else {
+            return ExactBucketPlan::FullScan;
+        };
+        out_strides[g] = next;
+    }
+    ExactBucketPlan::Strided {
+        kept_dims,
+        kept_src_strides,
+        out_strides,
+        stride: src_strides[reduced_axis],
+        count: dims[reduced_axis],
+    }
 }
 
 /// Whether `operands` is an unordered, non-virtual, non-record grouped
@@ -2843,10 +2969,12 @@ pub fn lower_grid_kernel(
             && spec.output_elem == ScalarType::F32
             && spec.term.is_none()
         {
-            // Copy destinations and quotient keys are newly admitted CPU forms.
-            // Limit their per-bucket rescans; identity axis sums keep exact
-            // per-bucket lowering, and scatter/helper terms use staged folds.
-            if (operands.cpu_only_group_copy || operands.cpu_only_group_key)
+            let traversal = exact_bucket_plan(operands);
+            // Copy destinations and quotient keys without a proven positional
+            // traversal fall back to per-bucket rescans; limit their bucket
+            // count. Proven positional identity sums walk each element once.
+            if matches!(traversal, crate::grid_reduce::ExactBucketPlan::FullScan)
+                && (operands.cpu_only_group_copy || operands.cpu_only_group_key)
                 && spec
                     .group
                     .as_ref()
@@ -2868,6 +2996,7 @@ pub fn lower_grid_kernel(
                 target,
                 tier,
                 operands.cpu_only_group_copy,
+                &traversal,
             )?;
             return Ok(vec![precondition::prepend_preconditions(
                 program,

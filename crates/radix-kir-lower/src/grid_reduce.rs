@@ -1700,6 +1700,32 @@ fn lower_fused_term(
     Ok(shared)
 }
 
+/// Direct bucket traversal plan for an exact CPU `f32` grouped sum.
+///
+/// Proven positional identity axis sums visit only their own bucket's elements
+/// in strictly ascending source order (`O(N)` total loads, zero coordinate
+/// reconstruction, and zero bucket membership checks). Unproven keys keep
+/// [`ExactBucketPlan::FullScan`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ExactBucketPlan {
+    /// Contiguous trailing suffix: bucket `b` visits `b * width .. (b + 1) * width`
+    /// with stride `1`.
+    Contiguous { rows: u64, width: u64 },
+    /// General proven single-axis positional reduction over row-major source dims.
+    /// Output axis `g` reads source coordinate `kept_coords[g]`, and the unique
+    /// reduced axis walks `count` elements with spacing `stride`.
+    Strided {
+        kept_dims: Vec<u64>,
+        kept_src_strides: Vec<u64>,
+        out_strides: Vec<u64>,
+        stride: u64,
+        count: u64,
+    },
+    /// Generic fallback for unproven keys: scan `0..n`, reconstruct coordinates,
+    /// and accumulate elements where `group_bucket(coords) == bucket`.
+    FullScan,
+}
+
 /// An exact CPU bucket sum for a declared, identity-term f32 axis reduction.
 /// Each lane owns one bucket and visits its source in row-major order.
 pub(crate) fn build_exact_grouped_sum(
@@ -1708,6 +1734,7 @@ pub(crate) fn build_exact_grouped_sum(
     target: &Target,
     tier: KernelTier,
     copy_output: bool,
+    traversal: &ExactBucketPlan,
 ) -> Result<Program, LowerError> {
     use crate::scan::{coordinates, group_bucket};
     let group = spec.group.as_ref().ok_or(LowerError::NotYet {
@@ -1731,6 +1758,37 @@ pub(crate) fn build_exact_grouped_sum(
         .ok_or(LowerError::NotYet {
             recipe: "an exact axis sum with an empty or oversized key domain",
         })?;
+    match traversal {
+        ExactBucketPlan::Contiguous { rows, width } => {
+            if *rows != groups || *width == 0 || rows.checked_mul(*width).is_none() {
+                return Err(LowerError::NotYet {
+                    recipe: "an exact axis sum with mismatched contiguous bucket layout",
+                });
+            }
+        }
+        ExactBucketPlan::Strided {
+            kept_dims,
+            kept_src_strides,
+            out_strides,
+            stride,
+            count,
+        } => {
+            let kept_product = kept_dims.iter().try_fold(1u64, |n, &d| n.checked_mul(d));
+            if kept_product != Some(groups)
+                || kept_dims.is_empty()
+                || kept_dims.len() != kept_src_strides.len()
+                || kept_dims.len() != out_strides.len()
+                || *stride == 0
+                || *count == 0
+                || groups.checked_mul(*count).is_none()
+            {
+                return Err(LowerError::NotYet {
+                    recipe: "an exact axis sum with mismatched strided bucket layout",
+                });
+            }
+        }
+        ExactBucketPlan::FullScan => {}
+    }
     let mut program = ProgramBuilder::new(&spec.name, target, tier);
     program.determinism(spec.determinism);
     // A copy-into output may alias the input. Complete every bucket before
@@ -1745,11 +1803,15 @@ pub(crate) fn build_exact_grouped_sum(
     });
     let mut kernel = KernelBuilder::new(&format!("{}.exact", spec.name));
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
-    bind_group_captures(&mut kernel, spec);
+    let scan_count = if matches!(traversal, ExactBucketPlan::FullScan) {
+        bind_group_captures(&mut kernel, spec);
+        let n = size_expr(&mut kernel, &spec.count)?;
+        Some(kernel.bind(n))
+    } else {
+        None
+    };
     let output =
         (!copy_output).then(|| kernel.buffer(&spec.output, spec.output_elem, Access::Write));
-    let n = size_expr(&mut kernel, &spec.count)?;
-    let n = kernel.bind(n);
     let bucket = kernel.bind(add(
         mul(
             convert(group_x(), ScalarType::U64),
@@ -1768,14 +1830,68 @@ pub(crate) fn build_exact_grouped_sum(
     };
     kernel.if_then(lt(bucket.clone(), lit_u64(groups)), |kernel| {
         let accumulator = crate::exact_f32_sum::ExactF32Sum::new(kernel);
-        kernel.for_range(lit_u64(0), n.clone(), Size::lit(1), |kernel, step| {
-            let position = step;
-            let coords = coordinates(kernel, &spec.input, rank, &position);
-            let current = group_bucket(kernel, group, &coords);
-            kernel.if_then(eq(current, bucket.clone()), |kernel| {
-                accumulator.add(kernel, input.load(position));
-            });
-        });
+        match traversal {
+            ExactBucketPlan::Contiguous { width, .. } => {
+                let start = kernel.bind(mul(bucket.clone(), lit_u64(*width)));
+                kernel.for_range(lit_u64(0), lit_u64(*width), Size::lit(1), |kernel, step| {
+                    accumulator.add(kernel, input.load(add(start.clone(), step)));
+                });
+            }
+            ExactBucketPlan::Strided {
+                kept_dims,
+                kept_src_strides,
+                out_strides,
+                stride,
+                count,
+            } => {
+                let start = if kept_src_strides == out_strides {
+                    bucket.clone()
+                } else {
+                    let mut offset: Option<Expr> = None;
+                    for g in 0..kept_dims.len() {
+                        let quotient = if out_strides[g] == 1 {
+                            bucket.clone()
+                        } else {
+                            div(bucket.clone(), lit_u64(out_strides[g]))
+                        };
+                        let coord = if g == 0 {
+                            quotient
+                        } else {
+                            rem(quotient, lit_u64(kept_dims[g]))
+                        };
+                        let term = if kept_src_strides[g] == 1 {
+                            coord
+                        } else {
+                            mul(coord, lit_u64(kept_src_strides[g]))
+                        };
+                        offset = Some(match offset {
+                            None => term,
+                            Some(prev) => add(prev, term),
+                        });
+                    }
+                    kernel.bind(offset.unwrap_or_else(|| lit_u64(0)))
+                };
+                kernel.for_range(lit_u64(0), lit_u64(*count), Size::lit(1), |kernel, step| {
+                    let position = if *stride == 1 {
+                        add(start.clone(), step)
+                    } else {
+                        add(start.clone(), mul(step, lit_u64(*stride)))
+                    };
+                    accumulator.add(kernel, input.load(position));
+                });
+            }
+            ExactBucketPlan::FullScan => {
+                let n = scan_count.clone().unwrap_or_else(|| lit_u64(0));
+                kernel.for_range(lit_u64(0), n, Size::lit(1), |kernel, step| {
+                    let position = step;
+                    let coords = coordinates(kernel, &spec.input, rank, &position);
+                    let current = group_bucket(kernel, group, &coords);
+                    kernel.if_then(eq(current, bucket.clone()), |kernel| {
+                        accumulator.add(kernel, input.load(position));
+                    });
+                });
+            }
+        }
         let total = accumulator.total(kernel);
         kernel.store_with(
             destination,
