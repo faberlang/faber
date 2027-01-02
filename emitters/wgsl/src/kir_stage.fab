@@ -1,0 +1,746 @@
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end WGSL stage orchestrator combining admission, bounds proofs,
+# binding/entry planning, unified statement/expression lowering, and reflection.
+
+import from "faber:kir/body"
+import from "faber:kir/body_decode"
+import from "faber:kir/check" let checker
+import from "faber:kir/program"
+import from "faber:kir/target"
+import from "./kir_admit"
+import from "./kir_bindings"
+import from "./kir_bounds"
+import from "./kir_control"
+import from "./kir_entry"
+import from "./kir_expr"
+import from "./kir_index"
+import from "./kir_locals"
+import from "./kir_math"
+import from "./kir_mem"
+import from "./kir_names"
+import from "./kir_reflect"
+
+@ public
+class StageOutput {
+    let string wgsl
+    let string reflection_json
+    let string envelope_json
+}
+
+@ public
+class StageError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+}
+
+class StageContext {
+    let program.Program program
+    let kir_admit.AdmittedStage admitted
+    let body.Body decoded
+    let kir_bounds.BoundsReport report
+    let kir_bindings.BindingPlan plan
+    let kir_entry.EntryPlan entry
+    let kir_math.MathContract contract
+}
+
+fn stage_error(string category, string issue, string shape, string message) → StageError {
+    return StageError { category ← category, issue ← issue, shape ← shape, message ← message }
+}
+
+fn from_codegen_error(kir_locals.CodegenError err) → StageError {
+    return StageError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message }
+}
+
+fn from_target_error(target.TargetError err) → StageError {
+    match err {
+        case target.TargetError.UnsupportedSchema let reason then return stage_error("unsupported", "wgsl_kir_schema_error", "kir-schema", reason)
+        case target.TargetError.LimitExceeded let reason then return stage_error("limit", "wgsl_kir_limit_error", "kir-limit", reason)
+        case target.TargetError.InvalidReference let reason then return stage_error("invalid", "wgsl_kir_ref_error", "kir-ref", reason)
+        case target.TargetError.UnsupportedConstruct let reason then return stage_error("unsupported", "wgsl_kir_unsupported", "kir-construct", reason)
+        case target.TargetError.Malformed let reason then return stage_error("sexp", "wgsl_kir_codec_error", "kir-sexp", reason)
+    }
+}
+
+fn codegen_error(string category, string issue, string shape, string message) → kir_locals.CodegenError {
+    return kir_locals.CodegenError { category ← category, issue ← issue, shape ← shape, message ← message }
+}
+
+fn codegen_ref_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("invalid", "wgsl_kir_ref_error", shape, message)
+}
+
+fn codegen_stmt_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("invalid", "wgsl_kir_stmt_refused", shape, message)
+}
+
+fn codegen_type_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("unsupported", "wgsl_kir_type_refused", shape, message)
+}
+
+fn codegen_expr_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("invalid", "wgsl_kir_expr_refused", shape, message)
+}
+
+fn codegen_convert_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("unsupported", "wgsl_kir_convert_refused", shape, message)
+}
+
+fn codegen_math_error(string category, string shape, string message) → kir_locals.CodegenError {
+    return codegen_error(category, "wgsl_kir_math_refused", shape, message)
+}
+
+fn codegen_not_impl_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("not_yet", "wgsl_kir_not_implemented", shape, message)
+}
+
+fn check_node_bounds(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id, string role_label) → void ⇥ kir_locals.CodegenError {
+    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
+        throw codegen_ref_error("invalid-node", "program `§`, stage `§`: § node id `§` out of range"(w.entry.program_name, w.entry.logical_name, role_label, node_id))
+    }
+
+    if node_id ≽ report.nodes.length() then throw codegen_ref_error("invalid-node", "program `§`, stage `§`: bounds report missing § node id `§`"(w.entry.program_name, w.entry.logical_name, role_label, node_id))
+}
+
+fn var_is_wide_in_report(kir_bounds.BoundsReport report, signed var_id) → bool {
+    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
+
+    if idx ≺ 0 or idx ≽ report.vars.length() {
+        return false
+    }
+
+    return report.vars[idx].is_wide
+}
+
+fn is_wide_convert_node(kir_bounds.BoundsReport report, body.Node node) → bool {
+    if node.kind ≢ "Convert" or node.children.length() ≢ 1 {
+        return false
+    }
+
+    let signed child_id ← node.children[0]
+
+    if child_id ≺ 0 or child_id ≽ report.nodes.length() {
+        return false
+    }
+
+    if node.ty ∉ ["I32", "U32", "I64", "U64"] then return false
+
+    return report.nodes[child_id].is_wide
+}
+
+fn enqueue_children(list<signed> children, mut list<signed> pending) → void {
+    for from children let child_id {
+        pending.append(child_id)
+    }
+}
+
+fn subtree_uses_wide_value(body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → bool {
+    mut list<signed> pending ← [node_id]
+    mut set<signed> seen ← empty
+    mut signed cursor ← 0
+
+    for ∞ while cursor ≺ pending.length() {
+        let signed nid ← pending[cursor]
+        cursor ↑
+
+        if nid ≺ 0 or nid ≽ decoded.nodes.length() or nid ≽ report.nodes.length() {
+            continue
+        }
+
+        if seen.has(nid) then continue
+
+        seen.add(nid)
+        let body.Node node ← decoded.nodes[nid]
+
+        if node.role ≡ "place" or node.kind ∈ ["Load", "PackedLoad"] {
+            continue
+        }
+
+        if report.nodes[nid].is_wide then return true
+
+        enqueue_children(node.children, mut pending)
+    }
+
+    return false
+}
+
+fn emit_stage_math(StageContext ctx, kir_locals.BodyWriter w, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.op ∉ ["Sqrt", "Log"] then throw codegen_math_error("unsupported", "unsupported-math-op", "program `§`, stage `§`: KIR `Math` intrinsic `§` is unsupported on WGSL (only `f32` `Sqrt` and `Log` are lowered)"(w.entry.program_name, w.entry.logical_name, node.op))
+
+    kir_math.check_math_contract(ctx.contract, node.op)
+
+    if node.children.length() ≢ 1 then throw codegen_math_error("invalid", "arity-mismatch", "program `§`, stage `§`: `Math(§)` requires 1 argument, got §"(w.entry.program_name, w.entry.logical_name, node.op, node.children.length()))
+
+    let kir_locals.TypedExpr arg ← emit_stage_expr(ctx, w, node.children[0])
+    return kir_math.emit_math_call(ctx.contract, node.op, [arg])
+}
+
+fn emit_stage_fma(StageContext ctx, kir_locals.BodyWriter w, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    kir_math.check_math_contract(ctx.contract, "Fma")
+
+    if node.children.length() ≢ 3 then throw codegen_math_error("invalid", "arity-mismatch", "program `§`, stage `§`: `Fma` requires 3 operands, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    let kir_locals.TypedExpr a ← emit_stage_expr(ctx, w, node.children[0])
+    let kir_locals.TypedExpr b ← emit_stage_expr(ctx, w, node.children[1])
+    let kir_locals.TypedExpr c ← emit_stage_expr(ctx, w, node.children[2])
+    return kir_math.emit_fma_call(ctx.contract, a, b, c)
+}
+
+fn emit_stage_unary(StageContext ctx, kir_locals.BodyWriter w, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.children.length() ≢ 1 then throw codegen_expr_error("malformed-expr", "program `§`, stage `§`: `Unary` requires 1 operand, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    let kir_locals.TypedExpr val ← emit_stage_expr(ctx, w, node.children[0])
+    return kir_expr.emit_unary_op(node.op, val)
+}
+
+fn emit_stage_binary(StageContext ctx, kir_locals.BodyWriter w, body.Node node, bool is_compare) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.children.length() ≢ 2 then throw codegen_expr_error("malformed-expr", "program `§`, stage `§`: `§` requires 2 operands, got §"(w.entry.program_name, w.entry.logical_name, node.kind, node.children.length()))
+
+    let kir_locals.TypedExpr lhs ← emit_stage_expr(ctx, w, node.children[0])
+    let kir_locals.TypedExpr rhs ← emit_stage_expr(ctx, w, node.children[1])
+
+    if is_compare then return kir_expr.emit_compare_op(node.op, lhs, rhs)
+
+    return kir_expr.emit_arith_op(node.op, lhs, rhs)
+}
+
+fn emit_stage_select(StageContext ctx, kir_locals.BodyWriter w, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.children.length() ≢ 3 then throw codegen_expr_error("malformed-expr", "program `§`, stage `§`: `Select` requires 3 operands, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    kir_expr.check_eager_safe_subtree(ctx.decoded, node.children[1])
+    kir_expr.check_eager_safe_subtree(ctx.decoded, node.children[2])
+    let kir_locals.TypedExpr cond ← emit_stage_expr(ctx, w, node.children[0])
+    let kir_locals.TypedExpr then_val ← emit_stage_expr(ctx, w, node.children[1])
+    let kir_locals.TypedExpr else_val ← emit_stage_expr(ctx, w, node.children[2])
+    return kir_expr.emit_select_op(cond, then_val, else_val)
+}
+
+fn emit_stage_convert(StageContext ctx, kir_locals.BodyWriter w, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.children.length() ≢ 1 then throw codegen_expr_error("malformed-expr", "program `§`, stage `§`: `Convert` requires 1 operand, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    if node.policy ≢ "Plain" or node.policy_ranged {
+        throw codegen_convert_error("unsupported-convert-policy", "program `§`, stage `§`: `Convert` requires unranged `Plain` policy on WGSL (got `§`)"(w.entry.program_name, w.entry.logical_name, node.policy))
+    }
+
+    let string ? ← kir_locals.wgsl_scalar_type(node.ty)
+    let kir_locals.TypedExpr src ← emit_stage_expr(ctx, w, node.children[0])
+    return kir_expr.emit_convert_op(node.ty, node.policy, node.policy_ranged, node.rounding, src)
+}
+
+fn dispatch_scalar_expr(StageContext ctx, kir_locals.BodyWriter w, signed node_id, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    switch node.kind {
+        case "Math" then return emit_stage_math(ctx, w, node)
+        case "Fma" then return emit_stage_fma(ctx, w, node)
+        case "Arith" then return emit_stage_binary(ctx, w, node, false)
+        case "Unary" then return emit_stage_unary(ctx, w, node)
+        case "Compare" then return emit_stage_binary(ctx, w, node, true)
+        case "Select" then return emit_stage_select(ctx, w, node)
+        case "Convert" then return emit_stage_convert(ctx, w, node)
+        case "Const", "Var", "GroupId", "ThreadId", "GroupSize" then return kir_locals.emit_scalar_expr(w, ctx.decoded, node_id)
+        default then throw codegen_not_impl_error(node.kind, "program `§`, stage `§`: KIR expression kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, node.kind))
+    }
+}
+
+fn emit_stage_expr(StageContext ctx, kir_locals.BodyWriter w, signed node_id) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    check_node_bounds(w, ctx.decoded, ctx.report, node_id, "expression")
+    let body.Node node ← ctx.decoded.nodes[node_id]
+
+    if node.kind ∈ ["Load", "PackedLoad"] then return kir_mem.emit_buffer_load(w, ctx.plan, ctx.report, ctx.decoded, node)
+
+    let kir_bounds.NodeBound nb ← ctx.report.nodes[node_id]
+
+    if nb.is_wide or is_wide_convert_node(ctx.report, node) {
+        return kir_index.emit_proven_index_expr(w, ctx.decoded, ctx.report, node_id)
+    }
+
+    if node.kind ≡ "Compare" and subtree_uses_wide_value(ctx.decoded, ctx.report, node_id) {
+        return kir_index.emit_proven_guard_expr(w, ctx.decoded, ctx.report, node_id)
+    }
+
+    if nb.refusal_shape ≢ "" then throw codegen_error("unsupported", "wgsl_kir_wide_refused", nb.refusal_shape, nb.refusal_reason)
+
+    return dispatch_scalar_expr(ctx, w, node_id, node)
+}
+
+fn emit_stage_var_stmt(kir_bounds.BoundsReport report, mut kir_locals.BodyWriter w, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.ty ∈ ["I64", "U64"] or var_is_wide_in_report(report, stmt.var) or kir_bounds.var_narrowed_type(report, stmt.var) ≢ null {
+        kir_index.emit_index_var_stmt(mut w, report, stmt)
+        return
+    }
+
+    kir_locals.emit_var_stmt(mut w, stmt)
+}
+
+fn emit_stage_let_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.children.length() ≢ 1 then throw codegen_stmt_error("malformed-stmt", "program `§`, stage `§`: `Let` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
+
+    let signed expr_id ← stmt.children[0]
+    check_node_bounds(w, ctx.decoded, ctx.report, expr_id, "expression")
+
+    if ctx.report.nodes[expr_id].is_wide or var_is_wide_in_report(ctx.report, stmt.var) or is_wide_convert_node(ctx.report, ctx.decoded.nodes[expr_id]) {
+        kir_index.emit_index_let_stmt(mut w, ctx.decoded, ctx.report, stmt)
+        return
+    }
+
+    let kir_locals.TypedExpr rhs ← emit_stage_expr(ctx, w, expr_id)
+    let kir_locals.LocalSlot slot ← kir_locals.declare_local(mut w, stmt.var, rhs.wgsl_ty, false)
+    kir_locals.emit_line(mut w, "let §: § = §;"(slot.wgsl_name, slot.wgsl_ty, rhs.code))
+}
+
+fn is_wide_assign_target(StageContext ctx, signed var_id, signed expr_id) → bool {
+    if var_is_wide_in_report(ctx.report, var_id) then return true
+
+    if kir_bounds.var_narrowed_type(ctx.report, var_id) ≢ null then return true
+
+    if ctx.report.nodes[expr_id].is_wide then return true
+
+    return is_wide_convert_node(ctx.report, ctx.decoded.nodes[expr_id])
+}
+
+fn emit_stage_assign_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.children.length() ≢ 1 then throw codegen_stmt_error("malformed-stmt", "program `§`, stage `§`: `Assign` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
+
+    let kir_locals.LocalSlot ∪ none found ← kir_locals.lookup_local(w, stmt.var)
+
+    if found ⊨ none then throw codegen_ref_error("undefined-local", "program `§`, stage `§`: assignment to undefined local var `§`"(w.entry.program_name, w.entry.logical_name, stmt.var))
+
+    let kir_locals.LocalSlot slot ↤ found
+
+    if ¬ slot.is_mutable then throw codegen_stmt_error("immutable-assign", "program `§`, stage `§`: cannot assign to immutable local `§` (var_id §)"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, stmt.var))
+
+    let signed expr_id ← stmt.children[0]
+    check_node_bounds(w, ctx.decoded, ctx.report, expr_id, "expression")
+
+    if is_wide_assign_target(ctx, stmt.var, expr_id) {
+        kir_index.emit_index_assign_stmt(mut w, ctx.decoded, ctx.report, stmt)
+        return
+    }
+
+    let kir_locals.TypedExpr rhs ← emit_stage_expr(ctx, w, expr_id)
+
+    if rhs.wgsl_ty ≢ slot.wgsl_ty then throw codegen_type_error("type-mismatch", "program `§`, stage `§`: cannot assign `§` expression to `§` local `§`"(w.entry.program_name, w.entry.logical_name, rhs.wgsl_ty, slot.wgsl_ty, slot.wgsl_name))
+
+    kir_locals.emit_line(mut w, "§ = §;"(slot.wgsl_name, rhs.code))
+}
+
+fn emit_stage_store_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.children.length() ≢ 2 then throw codegen_error("invalid", "wgsl_kir_mem_refused", "malformed-store", "program `§`, stage `§`: `Store` requires 2 children (place, value), got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
+
+    let kir_locals.TypedExpr rhs_val ← emit_stage_expr(ctx, w, stmt.children[1])
+    kir_mem.emit_buffer_store(mut w, ctx.plan, ctx.report, ctx.decoded, stmt, rhs_val)
+}
+
+fn validate_block_node(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed block_id, string label) → void ⇥ kir_locals.CodegenError {
+    check_node_bounds(w, decoded, report, block_id, label)
+    let body.Node blk ← decoded.nodes[block_id]
+
+    if blk.kind ≢ "Block" then throw codegen_stmt_error("malformed-stmt", "program `§`, stage `§`: expected `Block` at § node `§`, got `§`"(w.entry.program_name, w.entry.logical_name, label, block_id, blk.kind))
+}
+
+fn restore_writer_frame(mut kir_locals.BodyWriter w, signed saved_indent, signed saved_scopes) → void {
+    for ∞ while w.scopes.length() ≻ saved_scopes {
+        kir_locals.pop_scope(mut w)
+    }
+
+    w.indent ← saved_indent
+}
+
+fn emit_stage_if_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.children.length() ≢ 3 then throw codegen_stmt_error("malformed-stmt", "program `§`, stage `§`: `If` statement requires 3 children (cond, then, else), got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
+
+    let signed cond_id ← stmt.children[0]
+    let signed then_id ← stmt.children[1]
+    let signed else_id ← stmt.children[2]
+    validate_block_node(w, ctx.decoded, ctx.report, then_id, "then block")
+    validate_block_node(w, ctx.decoded, ctx.report, else_id, "else block")
+    let kir_locals.TypedExpr cond ← emit_stage_expr(ctx, w, cond_id)
+
+    if cond.wgsl_ty ≢ "bool" then throw codegen_type_error("type-mismatch", "program `§`, stage `§`: `If` condition must have WGSL type `bool`, got `§`"(w.entry.program_name, w.entry.logical_name, cond.wgsl_ty))
+
+    let signed saved_indent ← w.indent
+    let signed saved_scopes ← w.scopes.length()
+
+    do {
+        kir_control.emit_if_open(mut w, cond.code)
+        emit_stage_block(ctx, mut w, then_id)
+
+        if ctx.decoded.nodes[else_id].children.length() ≻ 0 {
+            kir_control.emit_if_else(mut w)
+            emit_stage_block(ctx, mut w, else_id)
+        }
+
+        kir_control.emit_if_close(mut w)
+    }
+    catch err {
+        restore_writer_frame(mut w, saved_indent, saved_scopes)
+        throw err
+    }
+}
+
+fn emit_stage_stmt(StageContext ctx, mut kir_locals.BodyWriter w, signed stmt_id) → void ⇥ kir_locals.CodegenError {
+    check_node_bounds(w, ctx.decoded, ctx.report, stmt_id, "statement")
+    let body.Node stmt ← ctx.decoded.nodes[stmt_id]
+
+    switch stmt.kind {
+        case "Var" then emit_stage_var_stmt(ctx.report, mut w, stmt)
+        case "Let" then emit_stage_let_stmt(ctx, mut w, stmt)
+        case "Assign" then emit_stage_assign_stmt(ctx, mut w, stmt)
+        case "Store" then emit_stage_store_stmt(ctx, mut w, stmt)
+        case "If" then emit_stage_if_stmt(ctx, mut w, stmt)
+        case "Return" then kir_locals.emit_return_stmt(mut w)
+        default {
+            kir_control.check_supported_control_stmt(stmt)
+            throw codegen_not_impl_error(stmt.kind, "program `§`, stage `§`: KIR statement kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, stmt.kind))
+        }
+    }
+}
+
+fn emit_stage_block(StageContext ctx, mut kir_locals.BodyWriter w, signed block_id) → void ⇥ kir_locals.CodegenError {
+    validate_block_node(w, ctx.decoded, ctx.report, block_id, "block")
+
+    for from ctx.decoded.nodes[block_id].children let stmt_id {
+        emit_stage_stmt(ctx, mut w, stmt_id)
+    }
+}
+
+fn decode_stage_body(program.Program prog, body.Limits body_limits) → body.Body ⇥ StageError {
+    if prog.stages.length() ≢ 1 then throw stage_error("invalid", "wgsl_kir_stage_refused", "stage-count", "program `§`: expected 1 stage, found §"(prog.name, prog.stages.length()))
+
+    do {
+        return body_decode.decode(prog.tree, prog.stages[0].work.body, body_limits)
+    }
+    catch err {
+        throw from_target_error(err)
+    }
+}
+
+fn analyze_stage_bounds(body.Body decoded, kir_admit.AdmittedLaunch launch) → kir_bounds.BoundsReport ⇥ StageError {
+    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, launch)
+
+    do {
+        kir_index.require_bounds_ok(report)
+        return report
+    }
+    catch err {
+        throw from_codegen_error(err)
+    }
+}
+
+fn plan_stage_bindings(program.Program prog, body.Body decoded, mut kir_names.ModuleNames mod_names) → kir_bindings.BindingPlan ⇥ StageError {
+    do {
+        return kir_bindings.plan_bindings(prog.tree, prog.stages[0], decoded, mut mod_names)
+    }
+    catch err {
+        throw StageError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message }
+    }
+}
+
+fn plan_stage_entry(kir_admit.AdmittedStage admitted, body.Body decoded, mut kir_names.ModuleNames mod_names, mut kir_names.KernelNames k_names) → kir_entry.EntryPlan ⇥ StageError {
+    do {
+        return kir_entry.plan_entry(admitted, decoded, mut mod_names, mut k_names)
+    }
+    catch err {
+        throw StageError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message }
+    }
+}
+
+fn emit_stage_body_lines(StageContext ctx, kir_names.KernelNames k_names) → list<string> ⇥ StageError {
+    if ctx.decoded.nodes.length() ≡ 0 or ctx.decoded.nodes[0].kind ≢ "Block" {
+        throw stage_error("invalid", "wgsl_kir_stmt_refused", "missing-root-block", "program `§`, stage `§`: KIR body missing root Block node"(ctx.entry.program_name, ctx.entry.logical_name))
+    }
+
+    mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(ctx.entry, k_names)
+    w.indent ← 0
+
+    do {
+        emit_stage_block(ctx, mut w, 0)
+        return w.lines
+    }
+    catch err {
+        throw from_codegen_error(err)
+    }
+}
+
+fn encode_stage_reflection(program.Program prog, kir_entry.EntryPlan entry, kir_bindings.BindingPlan plan, bool no_reads) → string ⇥ StageError {
+    do {
+        return kir_reflect.encode_reflection_json(prog, entry, plan, no_reads)
+    }
+    catch err {
+        throw StageError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message }
+    }
+}
+
+# Lower an admitted single-stage lane kernel into complete WGSL source and
+# machine-readable reflection metadata, failing closed before any output.
+@ public
+fn emit_admitted_stage(program.Program prog, kir_admit.AdmittedStage admitted, body.Limits body_limits) → StageOutput ⇥ StageError {
+    let body.Body decoded ← decode_stage_body(prog, body_limits)
+    let kir_bounds.BoundsReport report ← analyze_stage_bounds(decoded, admitted.launch)
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    let kir_bindings.BindingPlan plan ← plan_stage_bindings(prog, decoded, mut mod_names)
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_entry.EntryPlan entry ← plan_stage_entry(admitted, decoded, mut mod_names, mut k_names)
+    let kir_math.MathContract contract ← kir_math.contract_from_stage(admitted)
+    let StageContext ctx ← StageContext { program ← prog, admitted ← admitted, decoded ← decoded, report ← report, plan ← plan, entry ← entry, contract ← contract }
+    let list<string> body_lines ← emit_stage_body_lines(ctx, k_names)
+    let string decls ← kir_bindings.emit_binding_decls(plan)
+    let string fn_src ← kir_entry.emit_entry_module(entry, body_lines)
+    let string wgsl ← when decls.length() ≻ 0 then "§\n§"(decls, fn_src) else fn_src
+    let bool no_reads ← checker.stage_has_no_buffer_reads(decoded)
+    let string reflection_json ← encode_stage_reflection(prog, entry, plan, no_reads)
+    let string envelope_json ← kir_reflect.encode_emit_envelope_json(wgsl, reflection_json)
+    return StageOutput { wgsl ← wgsl, reflection_json ← reflection_json, envelope_json ← envelope_json }
+}
+
++++ faber test
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:kir"
+import from "faber:kir/body"
+import from "faber:kir/program"
+import from "faber:kir/target"
+import from "faber:process"
+import from "faber:sexp"
+import from "faber:value"
+import from "./kir_admit"
+
+class DecodedStageInput {
+    let program.Program program
+    let kir_admit.AdmittedStage admitted
+}
+
+fn default_limits() → tuple<kir.KirLimits, body.Limits> {
+    let sexp.Limits wire ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
+    let kir.KirLimits klim ← kir.KirLimits { wire ← wire, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
+    let body.Limits blim ← body.Limits { nodes ← 524288, depth ← 128 }
+    return [klim, blim]
+}
+
+fn read_fixture_bytes(string name) → list<b8> {
+    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+
+    if fs.exists(repo_rel) then return fs.read_bytes(repo_rel) ⊥ []
+
+    let string pkg_rel ← path.join(["tests", "fixtures", "kir", name])
+    return fs.read_bytes(pkg_rel) ⊥ []
+}
+
+fn decode_and_admit_bytes(list<b8> raw) → DecodedStageInput {
+    let [klim, blim] ← default_limits()
+    let list<kir.Envelope> envs ← kir.decode(raw, klim) ⊥ []
+    assert envs.length() ≡ 1
+    let kir.Envelope env ← envs[0]
+    let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), klim.target_bytes, klim.target_depth) ⊥ target.Target { schema ← 0, id ← "", kind ← "", subgroup_width ← 0, max_workgroup ← 0, max_grid ← [], shared_bytes ← 0, shared_banks ← null, shared_pad ← 0, vector_width_bytes ← 0, vector_align ← "", uniform_control_required ← false, fragments ← [], routines ← [], math_library ← "", fill ← target.FillRules { grid_partial_cap ← 0, gemv_rows_per_workgroup ← 0 }, max_private_bytes ← null, features ← [] }
+    let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id) ⊥ program.Program { tree ← env.tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }
+    let _ ? ← kir.check([kir.DecodedProgram { value ← prog }], blim) ⊥ []
+    let kir_admit.AdmittedStage admitted ← kir_admit.admit_program(prog, tgt) ⊥ kir_admit.AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← kir_admit.AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
+    return DecodedStageInput { program ← prog, admitted ← admitted }
+}
+
+fn decode_and_admit_doc(string doc) → DecodedStageInput {
+    let list<b8> raw ↤ doc
+    return decode_and_admit_bytes(raw)
+}
+
+fn emit_ok(DecodedStageInput inp) → StageOutput {
+    let [?, blim] ← default_limits()
+
+    do {
+        return emit_admitted_stage(inp.program, inp.admitted, blim)
+    }
+    catch err {
+        panic "unexpected StageError (issue=§, shape=§): §"(err.issue, err.shape, err.message)
+    }
+}
+
+fn emit_err(DecodedStageInput inp) → StageError {
+    let [?, blim] ← default_limits()
+
+    do {
+        let _ ? ← emit_admitted_stage(inp.program, inp.admitted, blim)
+        panic "expected StageError"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn parse_json_value(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value v ↤ doc
+        return v
+    }
+    catch err {
+        let _ ? ← err
+        panic "invalid JSON output"
+    }
+}
+
+fn validate_with_naga_if_present(string wgsl_src) → void {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(["naga", "--stdin-file-path", "kir_stage_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
+    }
+    catch err {
+        match err {
+            case fault.IoFault.NotFound let ? then return
+            case _ then panic "unexpected naga invocation failure"
+        }
+    }
+
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    assert status ≡ 0
+    assert stderr_text ≡ ""
+}
+
+fn assert_no_64bit_tokens(string wgsl_src) → void {
+    assert ¬ wgsl_src.contains("i64")
+    assert ¬ wgsl_src.contains("u64")
+    assert ¬ wgsl_src.contains("I64")
+    assert ¬ wgsl_src.contains("U64")
+    assert ¬ wgsl_src.contains("f64")
+    assert ¬ wgsl_src.contains("F64")
+}
+
+fn wrap_synthetic_kir(string prog_name, string stage_name, string determinism, list<signed> grid, list<signed> wg, string params_arr, string body_arr) → string {
+    let string launch_sexp ← «(object ("grid" (array (object ("Literal" (number §))) (object ("Literal" (number §))) (object ("Literal" (number §))))) ("workgroup" (array (object ("Literal" (number §))) (object ("Literal" (number §))) (object ("Literal" (number §))))))»(grid[0], grid[1], grid[2], wg[0], wg[1], wg[2])
+    let string tgt_json ← «"{\"schema\":1,\"id\":\"wgsl\",\"kind\":\"wgsl\",\"subgroup_width\":1,\"max_workgroup\":256,\"max_grid\":[65535,65535,65535],\"shared_bytes\":16384,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"natural\",\"uniform_control_required\":true,\"fragments\":[],\"routines\":[],\"math_library\":\"wgsl-builtins\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[\"shared-memory\",\"workgroup-barrier\",\"subgroup-fold\",\"atomic-workgroup\",\"atomic-device\",\"dot\",\"packed\"]}"»
+    return «+++ toml
+
++++ sexp kir
+(kir-programs
+(kir (object ("program" (object ("determinism" (string "§")) ("extent_map" (object ("entries" (array)))) ("name" (string "§")) ("scratch" (array)) ("selection" (null)) ("stages" (array (object ("launch" §) ("span" (object ("First" (object ("reason" (string "Unstated")))))) ("work" (object ("Kernel" (object ("assumptions" (array)) ("body" §) ("domain" (string "Lane")) ("name" (string "§")) ("params" §) ("private" (array)) ("shared" (array)) ("signature" §)))))))) ("target" (string "wgsl")) ("tier" (string "Default")))) ("schema" (number 1)) ("target" (string §))))
+)
+»(determinism, prog_name, launch_sexp, body_arr, stage_name, params_arr, params_arr, tgt_json)
+}
+
+fn sexp_buf(string name, string access, string scalar_ty) → string {
+    return «(object ("Buffer" (object ("access" (string "§")) ("align" (string "Element")) ("elem" (object ("Value" (object ("Scalar" (string "§")))))) ("name" (string "§")))))»(access, scalar_ty, name)
+}
+
+test "emits complete WGSL and reflection for flat_copy and nondiv_transform fixtures validated by naga" {
+    let DecodedStageInput flat_inp ← decode_and_admit_bytes(read_fixture_bytes("flat_copy.kir"))
+    let StageOutput flat_out ← emit_ok(flat_inp)
+    assert flat_out.wgsl.contains("@group(0) @binding(0) var<storage, read> b0: array<f32>;\n")
+    assert flat_out.wgsl.contains("@group(0) @binding(1) var<storage, read_write> b1: array<f32>;\n")
+    assert flat_out.wgsl.contains("@compute @workgroup_size(64, 1, 1)\nfn k0(@builtin(workgroup_id) wg_id: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>)")
+    assert flat_out.wgsl.contains("b1[v_6] = v_5;\n")
+    assert_no_64bit_tokens(flat_out.wgsl)
+    validate_with_naga_if_present(flat_out.wgsl)
+
+    let value flat_env ← parse_json_value(flat_out.envelope_json)
+    assert (value.get(flat_env, "wgsl") ↦ string ⊥ "") ≡ flat_out.wgsl
+    let value flat_refl ← value.get(flat_env, "reflection")
+    assert (value.get(flat_refl, "entry") ↦ string ⊥ "") ≡ "k0"
+    assert (value.get(flat_refl, "total_lanes") ↦ signed ⊥ 0) ≡ 64
+    let value flat_disp ← value.get_index(value.get(value.get(flat_refl, "dispatch"), "stages"), 0)
+    assert (value.get(flat_disp, "no_buffer_reads") ↦ bool ⊥ true) ≡ false
+
+    let DecodedStageInput nondiv_inp ← decode_and_admit_bytes(read_fixture_bytes("nondiv_transform.kir"))
+    let StageOutput nondiv_out ← emit_ok(nondiv_inp)
+    assert nondiv_out.wgsl.contains("@compute @workgroup_size(64, 1, 1)\nfn k0(")
+    assert nondiv_out.wgsl.contains("if ((((wg_id.x * 64u) + lid.x) >= 70u)) {")
+    assert nondiv_out.wgsl.contains("fma(v_5, v_7, v_10)")
+    assert nondiv_out.wgsl.contains("b1[v_6] = v_12;\n")
+    assert_no_64bit_tokens(nondiv_out.wgsl)
+    validate_with_naga_if_present(nondiv_out.wgsl)
+
+    let value nondiv_env ← parse_json_value(nondiv_out.envelope_json)
+    assert (value.get(nondiv_env, "wgsl") ↦ string ⊥ "") ≡ nondiv_out.wgsl
+    let value nondiv_refl ← value.get(nondiv_env, "reflection")
+    assert (value.get(nondiv_refl, "total_lanes") ↦ signed ⊥ 0) ≡ 128
+}
+
+test "combines math, select, convert, if/else, unused carrier, and name collision avoidance cleanly" {
+    let string params_arr ← «(array § § § §)»(sexp_buf("fn", "Read", "F32"), sexp_buf("carrier", "Read", "I32"), sexp_buf("flags", "Read", "I32"), sexp_buf("storage", "ReadWrite", "F32"))
+    let string idx_u64 ← «(object ("Arith" (array (string "Add") (object ("Arith" (array (string "Mul") (object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "U64")) ("value" (object ("GroupId" (string "X"))))))) (object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "U64")) ("value" (object ("GroupSize" (string "X")))))))))) (object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "U64")) ("value" (object ("ThreadId" (string "X"))))))))))»
+    let string guard_cmp ← «(object ("Compare" (array (string "Ge") § (object ("Const" (object ("Int" (object ("ty" (string "U64")) ("value" (string "100"))))))))))»(idx_u64)
+    let string s_let_idx ← «(object ("Let" (object ("value" §) ("var" (number 0)))))»(idx_u64)
+    let string s_var_out ← «(object ("Var" (object ("ty" (object ("Scalar" (string "F32")))) ("var" (number 1)))))»
+    let string s_load_x ← «(object ("Let" (object ("value" (object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" (object ("Var" (number 0)))) ("param" (string "fn")))))) ("width" (string "W1")))))) ("var" (number 2)))))»
+    let string s_load_f ← «(object ("Let" (object ("value" (object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" (object ("Var" (number 0)))) ("param" (string "flags")))))) ("width" (string "W1")))))) ("var" (number 3)))))»
+    let string s_cvt_f ← «(object ("Let" (object ("value" (object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "F32")) ("value" (object ("Var" (number 3)))))))) ("var" (number 4)))))»
+    let string s_floored ← «(object ("Let" (object ("value" (object ("Select" (object ("cond" (object ("Compare" (array (string "Gt") (object ("Var" (number 2))) (object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number 4517329193108106637))))))))))) ("otherwise" (object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number 4607182418800017408)))))))) ("then" (object ("Unary" (array (string "Neg") (object ("Var" (number 2))))))))))) ("var" (number 5)))))»
+    let string s_sq ← «(object ("Let" (object ("value" (object ("Math" (object ("args" (array (object ("Var" (number 5))))) ("func" (string "Sqrt")))))) ("var" (number 6)))))»
+    let string s_lg ← «(object ("Let" (object ("value" (object ("Math" (object ("args" (array (object ("Var" (number 5))))) ("func" (string "Log")))))) ("var" (number 7)))))»
+    let string s_assign ← «(object ("Assign" (object ("value" (object ("Fma" (array (object ("Var" (number 6))) (object ("Var" (number 4))) (object ("Var" (number 7))))))) ("var" (number 1)))))»
+    let string s_store ← «(object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" (object ("Var" (number 0)))) ("param" (string "storage")))))) ("value" (object ("Var" (number 1)))) ("width" (string "W1")))))»
+    let string else_blk ← «(array § § § § § § § § (string "Return"))»(s_load_x, s_load_f, s_cvt_f, s_floored, s_sq, s_lg, s_assign, s_store)
+    let string s_if ← «(object ("If" (object ("cond" §) ("else_block" §) ("then_block" (array (string "Return"))))))»(guard_cmp, else_blk)
+    let string body_arr ← «(array § § §)»(s_let_idx, s_var_out, s_if)
+
+    let string doc ← wrap_synthetic_kir("prog_combo", "fn", "Bounded", [2, 1, 1], [64, 1, 1], params_arr, body_arr)
+    let StageOutput out ← emit_ok(decode_and_admit_doc(doc))
+    assert out.wgsl.contains("var<storage, read> k_fn: array<f32>;\n")
+    assert out.wgsl.contains("var<storage, read> flags: array<i32>;\n")
+    assert out.wgsl.contains("var<storage, read_write> k_storage: array<f32>;\n")
+    assert ¬ out.wgsl.contains("carrier")
+    assert out.wgsl.contains("fn k_fn_1(")
+    assert out.wgsl.contains("sqrt(v_5)")
+    assert out.wgsl.contains("log(v_5)")
+    assert out.wgsl.contains("fma(v_6, v_4, v_7)")
+    assert out.wgsl.contains("select(bitcast<f32>(0x3f800000u), (-v_2), (v_2 > bitcast<f32>(0x358637bdu)))")
+    assert_no_64bit_tokens(out.wgsl)
+    validate_with_naga_if_present(out.wgsl)
+
+    let value refl ← parse_json_value(out.reflection_json)
+    assert (value.get(refl, "entry") ↦ string ⊥ "") ≡ "k_fn_1"
+    assert (value.get(refl, "logical_entry") ↦ string ⊥ "") ≡ "fn"
+    assert (value.get_index(value.get(refl, "unused_carriers"), 0) ↦ value) ≢ null
+    assert (value.get(value.get_index(value.get(refl, "unused_carriers"), 0), "logical_name") ↦ string ⊥ "") ≡ "carrier"
+}
+
+test "sets no_buffer_reads true on store-only kernel" {
+    let string params_arr ← «(array §)»(sexp_buf("out", "Write", "F32"))
+    let string body_arr ← «(array (object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "0")))))))) ("param" (string "out")))))) ("value" (object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number 0)))))))) ("width" (string "W1"))))) (string "Return"))»
+    let string doc ← wrap_synthetic_kir("prog_wr", "wr", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, body_arr)
+    let StageOutput out ← emit_ok(decode_and_admit_doc(doc))
+    validate_with_naga_if_present(out.wgsl)
+    let value refl ← parse_json_value(out.reflection_json)
+    let value disp_st ← value.get_index(value.get(value.get(refl, "dispatch"), "stages"), 0)
+    assert (value.get(disp_st, "no_buffer_reads") ↦ bool ⊥ false) ≡ true
+}
+
+test "fails closed on Deterministic math, eager-unsafe Select, unsupported Loop, readonly Store, and escaping wide value" {
+    let string params_arr ← «(array § §)»(sexp_buf("b0", "Read", "F32"), sexp_buf("b1", "ReadWrite", "F32"))
+
+    # Deterministic + Sqrt -> wgsl_kir_math_refused
+    let string math_body ← «(array (object ("Let" (object ("value" (object ("Math" (object ("args" (array (object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number 4607182418800017408))))))))) ("func" (string "Sqrt")))))) ("var" (number 0))))) (string "Return"))»
+    let StageError math_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_det", "k_det", "Deterministic", [1, 1, 1], [64, 1, 1], params_arr, math_body)))
+    assert math_err.issue ≡ "wgsl_kir_math_refused"
+    assert math_err.shape ≡ "determinism-contract"
+
+    # Eager-unsafe Select with Load -> wgsl_kir_select_refused
+    let string sel_body ← «(array (object ("Let" (object ("value" (object ("Select" (object ("cond" (object ("Const" (object ("Bool" (bool true)))))) ("otherwise" (object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number 0)))))))) ("then" (object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "0")))))))) ("param" (string "b0")))))) ("width" (string "W1")))))))))) ("var" (number 0))))) (string "Return"))»
+    let StageError sel_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_sel", "k_sel", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sel_body)))
+    assert sel_err.issue ≡ "wgsl_kir_select_refused"
+    assert sel_err.shape ≡ "unsafe-eager-select"
+
+    # Unsupported Loop -> wgsl_kir_control_refused
+    let string loop_body ← «(array (object ("Loop" (object ("body" (array (string "Break")))))) (string "Return"))»
+    let StageError loop_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_loop", "k_loop", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, loop_body)))
+    assert loop_err.issue ≡ "wgsl_kir_control_refused"
+    assert loop_err.shape ≡ "unsupported-loop"
+
+    # Read-only Store -> wgsl_kir_mem_refused
+    let string ro_body ← «(array (object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "0")))))))) ("param" (string "b0")))))) ("value" (object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number 0)))))))) ("width" (string "W1"))))) (string "Return"))»
+    let StageError ro_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_ro", "k_ro", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, ro_body)))
+    assert ro_err.issue ≡ "wgsl_kir_mem_refused"
+    assert ro_err.shape ≡ "readonly-store"
+
+    # Escaping wide constant stored into F32/U64 or Store -> wgsl_kir_wide_refused
+    let string esc_body ← «(array (object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "0")))))))) ("param" (string "b1")))))) ("value" (object ("Const" (object ("Int" (object ("ty" (string "U64")) ("value" (string "5")))))))) ("width" (string "W1"))))) (string "Return"))»
+    let StageError esc_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_esc", "k_esc", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, esc_body)))
+    assert esc_err.issue ≡ "wgsl_kir_wide_refused"
+    assert esc_err.shape ≡ "escaping-wide-value"
+}
