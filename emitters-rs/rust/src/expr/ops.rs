@@ -1184,8 +1184,14 @@ fn generate_between_expr_with_emitter(
                 if index > 0 {
                     emitter.writer.write(", ");
                 }
-                if let HirArrayElement::Expr(elem) = element {
-                    emitter.expr(elem)?;
+                if let HirArrayElement::Expr(elem) = element
+                    && let HirExpressionKind::Literal(HirLiteral::String(sym)) = elem.kind
+                {
+                    // Emit literal haystack elements as plain `&str` so bounded
+                    // string literal typing (`TextusN::new(...)`) cannot leak
+                    // into `&[&str]` (E0308).
+                    let text = super::literal::decoded_text_payload(emitter.codegen, sym);
+                    super::literal::write_rust_string_literal(&text, emitter.writer);
                 }
             }
             emitter.writer.write("]; let __needle = &(");

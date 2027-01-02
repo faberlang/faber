@@ -202,8 +202,8 @@ fn format_wide_const(body.Node node, kir_bounds.NodeBound nb, string wide_ty) �
     }
 
     if wide_ty ≡ "u32" {
-        if v ≺ 0 or v ≻ kir_bounds.U32_MAX {
-            throw wide_error("bounds-exceed-32bit", "wide constant `§` outside u32 range 0..§"(node.text, kir_bounds.U32_MAX))
+        if v ≺ 0 or v ≻ kir_bounds.u32_max() {
+            throw wide_error("bounds-exceed-32bit", "wide constant `§` outside u32 range 0..§"(node.text, kir_bounds.u32_max()))
         }
 
         return kir_locals.TypedExpr { code ← "§u"(v), wgsl_ty ← "u32" }
@@ -211,8 +211,8 @@ fn format_wide_const(body.Node node, kir_bounds.NodeBound nb, string wide_ty) �
 
     let inf min_i32 ↤ kir_bounds.I32_MIN
 
-    if v ≺ min_i32 or v ≻ kir_bounds.I32_MAX {
-        throw wide_error("bounds-exceed-32bit", "wide constant `§` outside i32 range §..§"(node.text, kir_bounds.I32_MIN, kir_bounds.I32_MAX))
+    if v ≺ min_i32 or v ≻ kir_bounds.i32_max() {
+        throw wide_error("bounds-exceed-32bit", "wide constant `§` outside i32 range §..§"(node.text, kir_bounds.I32_MIN, kir_bounds.i32_max()))
     }
 
     if v ≡ min_i32 then return kir_locals.TypedExpr { code ← "(-2147483647i - 1i)", wgsl_ty ← "i32" }
@@ -276,11 +276,11 @@ fn emit_var_index_expr(kir_locals.BodyWriter w, kir_bounds.BoundsReport report, 
 }
 
 fn fits_wgsl_carrier(string wgsl_ty, inf lo, inf hi) → bool {
-    if wgsl_ty ≡ "u32" then return lo ≽ 0 and hi ≼ kir_bounds.U32_MAX
+    if wgsl_ty ≡ "u32" then return lo ≽ 0 and hi ≼ kir_bounds.u32_max()
 
     if wgsl_ty ≡ "i32" {
         let inf min_i32 ↤ kir_bounds.I32_MIN
-        return lo ≽ min_i32 and hi ≼ kir_bounds.I32_MAX
+        return lo ≽ min_i32 and hi ≼ kir_bounds.i32_max()
     }
 
     return false

@@ -9,13 +9,17 @@ import from "faber:kir/body"
 import from "./kir_admit"
 
 @ public
-const inf U32_MAX = 4294967295
+fn u32_max() → inf {
+    return 4294967295
+}
 
 @ public
 const signed I32_MIN = -2147483648
 
 @ public
-const inf I32_MAX = 2147483647
+fn i32_max() → inf {
+    return 2147483647
+}
 
 @ public
 fn u64_max() → inf {
@@ -153,11 +157,11 @@ fn wgsl_carrier(string kir_ty) → string {
 }
 
 fn fits_32bit_carrier(string kir_ty, inf lo, inf hi) → bool {
-    if is_unsigned_int_ty(kir_ty) then return lo ≽ 0 and hi ≼ U32_MAX
+    if is_unsigned_int_ty(kir_ty) then return lo ≽ 0 and hi ≼ u32_max()
 
     if is_signed_int_ty(kir_ty) {
         let inf min_i32 ↤ I32_MIN
-        return lo ≽ min_i32 and hi ≼ I32_MAX
+        return lo ≽ min_i32 and hi ≼ i32_max()
     }
 
     return false
@@ -167,8 +171,8 @@ fn fits_kir_ty(string kir_ty, inf lo, inf hi) → bool {
     let inf min_i32 ↤ I32_MIN
 
     switch kir_ty {
-        case "U32" then return lo ≽ 0 and hi ≼ U32_MAX
-        case "I32" then return lo ≽ min_i32 and hi ≼ I32_MAX
+        case "U32" then return lo ≽ 0 and hi ≼ u32_max()
+        case "I32" then return lo ≽ min_i32 and hi ≼ i32_max()
         case "U64" then return lo ≽ 0 and hi ≼ u64_max()
         case "I64" then return lo ≽ i64_min() and hi ≼ i64_max()
         default then return false
@@ -1686,9 +1690,9 @@ fn analyze_builder(mut BodyBuilder b, list<signed> roots, kir_admit.AdmittedLaun
 }
 
 test "computes exact 32-bit and 64-bit inf bounds constants" {
-    assert U32_MAX ≡ 4294967295
+    assert u32_max() ≡ 4294967295
     assert I32_MIN ≡ -2147483648
-    assert I32_MAX ≡ 2147483647
+    assert i32_max() ≡ 2147483647
     let inf u64_lit ↤ "18446744073709551615" ⊥ 0
     let inf i64_min_lit ↤ "-9223372036854775808" ⊥ 0
     let inf i64_max_lit ↤ "9223372036854775807" ⊥ 0
