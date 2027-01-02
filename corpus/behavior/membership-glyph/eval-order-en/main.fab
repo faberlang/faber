@@ -1,0 +1,103 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Log-based regression for membership evaluation order: legacy CLIF host forward nontext collections (∈, ∉) evaluate receiver before probe once each, while forward text (∈, ∉) and reverse containment (∋, ∌) evaluate LHS then RHS once each in written order."
+
+[case.expect]
+exit = 0
+
++++ faber
+import from "norma:console"
+
+fn trace_int(mut list<string> log, string tag, signed value) → signed {
+    log.append(tag)
+    return value
+}
+
+fn trace_str(mut list<string> log, string tag, string value) → string {
+    log.append(tag)
+    return value
+}
+
+fn trace_list(mut list<string> log, string tag, list<signed> values) → list<signed> {
+    log.append(tag)
+    return values
+}
+
+fn trace_set(mut list<string> log, string tag, set<string> values) → set<string> {
+    log.append(tag)
+    return values
+}
+
+fn trace_map(mut list<string> log, string tag, map<string, signed> values) → map<string, signed> {
+    log.append(tag)
+    return values
+}
+
+fn assert_log(list<string> actual, list<string> expected) → void {
+    assert actual.length() ≡ expected.length()
+
+    for exclusive expected.length() let i {
+        assert actual[i] ≡ expected[i]
+    }
+}
+
+fn check_forward_nontext() → void {
+    mut list<string> log ← []
+
+    assert trace_int(mut log, "P1", 1) ∈ trace_list(mut log, "L1", [1, 2])
+    assert trace_int(mut log, "P2", 9) ∉ trace_list(mut log, "L2", [1, 2])
+
+    mut set<string> s ← empty
+    s.add("a")
+    assert trace_str(mut log, "P3", "a") ∈ trace_set(mut log, "S1", s)
+    assert trace_str(mut log, "P4", "z") ∉ trace_set(mut log, "S2", s)
+
+    mut map<string, signed> m ← empty
+    m["k"] ← 42
+    assert trace_str(mut log, "P5", "k") ∈ trace_map(mut log, "M1", m)
+    assert trace_str(mut log, "P6", "v") ∉ trace_map(mut log, "M2", m)
+
+    assert_log(log, ["L1", "P1", "L2", "P2", "S1", "P3", "S2", "P4", "M1", "P5", "M2", "P6"])
+}
+
+fn check_forward_text() → void {
+    mut list<string> log ← []
+
+    assert trace_str(mut log, "P1", "bird") ∈ trace_str(mut log, "T1", "Bluebird")
+    assert trace_str(mut log, "P2", "Bird") ∉ trace_str(mut log, "T2", "Bluebird")
+
+    assert_log(log, ["P1", "T1", "P2", "T2"])
+}
+
+fn check_reverse_order() → void {
+    mut list<string> log ← []
+
+    assert trace_list(mut log, "L1", [1, 2]) ∋ trace_int(mut log, "P1", 1)
+    assert trace_list(mut log, "L2", [1, 2]) ∌ trace_int(mut log, "P2", 9)
+
+    mut set<string> s ← empty
+    s.add("a")
+    assert trace_set(mut log, "S1", s) ∋ trace_str(mut log, "P3", "a")
+    assert trace_set(mut log, "S2", s) ∌ trace_str(mut log, "P4", "z")
+
+    mut map<string, signed> m ← empty
+    m["k"] ← 42
+    assert trace_map(mut log, "M1", m) ∋ trace_str(mut log, "P5", "k")
+    assert trace_map(mut log, "M2", m) ∌ trace_str(mut log, "P6", "v")
+
+    assert trace_str(mut log, "T1", "Bluebird") ∋ trace_str(mut log, "P7", "bird")
+    assert trace_str(mut log, "T2", "Bluebird") ∌ trace_str(mut log, "P8", "Bird")
+
+    assert_log(log, ["L1", "P1", "L2", "P2", "S1", "P3", "S2", "P4", "M1", "P5", "M2", "P6", "T1", "P7", "T2", "P8"])
+}
+
+main {
+    check_forward_nontext()
+    check_forward_text()
+    check_reverse_order()
+    console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+ok
