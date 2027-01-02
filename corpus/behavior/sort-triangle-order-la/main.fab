@@ -1,0 +1,69 @@
++++ toml
+locale = "la"
+origin = "faberlang/faber#4982"
+
++++ faber
+importa ex "norma:console"
+
+genus Liber {
+    varia signatus id
+    varia textus titulus
+    varia signatus annus
+    varia signatus ∪ nihil pretium
+}
+
+functio indices(lista<Liber> libri) → textus {
+    varia textus out ← ""
+
+    itera ex libri sit l {
+        si out ≡ "" {
+            out ← "§"(l.id)
+        }
+        secus {
+            out ← "§ §"(out, l.id)
+        }
+    }
+
+    redde out
+}
+
+functio pretia(lista<Liber> libri) → textus {
+    varia textus out ← ""
+
+    itera ex libri sit l {
+        varia textus cella ← "nihil"
+
+        si l.pretium ≢ nulla {
+            cella ← "§"(l.pretium)
+        }
+
+        si out ≡ "" {
+            out ← cella
+        }
+        secus {
+            out ← "§ §"(out, cella)
+        }
+    }
+
+    redde out
+}
+
+incipit {
+    sit lista<Liber> num ← [Liber { id = 1, titulus = "c", annus = 2020, pretium = 30 }, Liber { id = 2, titulus = "n", annus = 2020, pretium = nulla }, Liber { id = 3, titulus = "a", annus = 2020, pretium = 10 }, Liber { id = 4, titulus = "b", annus = 2020, pretium = 20 }]
+    console.out ⇇ "asc-last: §\n"(pretia(ordinata ex num secundum [pretium ▲]))
+    console.out ⇇ "desc-last: §\n"(pretia(ordinata ex num secundum [pretium ▼]))
+    console.out ⇇ "asc-first: §\n"(pretia(ordinata ex num secundum [pretium △]))
+    console.out ⇇ "desc-first: §\n"(pretia(ordinata ex num secundum [pretium ▽]))
+
+    sit lista<Liber> libri ← [Liber { id = 7, titulus = "Sailing", annus = 2020, pretium = nulla }, Liber { id = 3, titulus = "Navigation", annus = 2020, pretium = nulla }, Liber { id = 9, titulus = "Fishing", annus = 2021, pretium = nulla }]
+    console.out ⇇ "annus-titulus: §\n"(indices(ordinata ex libri secundum [annus ▲, titulus ▲]))
+    console.out ⇇ "orig: §\n"(indices(libri))
+}
+
++++ text stdout
+asc-last: 10 20 30 nihil
+desc-last: 30 20 10 nihil
+asc-first: nihil 10 20 30
+desc-first: nihil 30 20 10
+annus-titulus: 3 7 9
+orig: 7 3 9

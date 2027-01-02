@@ -74,6 +74,7 @@ mod callable;
 mod checked_runtime;
 mod collection_higher_order;
 mod list_mutation;
+mod sort_keys;
 
 mod aggregate_eq;
 mod context;
