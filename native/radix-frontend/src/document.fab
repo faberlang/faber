@@ -1,0 +1,2548 @@
++++ toml
+locale = "en"
+
++++ faber
+# Source document splitter and file frontmatter parser (C4, #5008).
+# Mirrors `crates/radix-module/src/driver/{frontmatter,file_frontmatter,source}.rs`.
+# Pure: no filesystem I/O, no automatic header repair, no common diagnostic type.
+# `#5011` binds `DocumentError` / `DocumentWarning` to `#5007` and B1.
+
+import from "faber:crypto"
+import from "faber:encoding"
+import from "faber:toml"
+import from "faber:value"
+
+const string DELIMITER = "+++"
+const signed MAX_BYTE_OFFSET = 4294967295
+const signed BASE64_SECTION_CAP = 65536
+const signed BASE64_MIME_LINE_WIDTH = 76
+const list<string> RESERVED_ROUTE_ALIAS_KEYS = ["faber", "runtime", "norma"]
+
+# =========================================================================
+# PUBLIC DATA MODEL
+# =========================================================================
+@ public
+class ByteRange {
+    let signed start
+    let signed end
+}
+
+@ public
+enum SectionKind {
+    Shebang,
+    Toml,
+    License,
+    LatexExplain,
+    Faber,
+    FaberTest,
+    StreamText,
+    StreamJson,
+    StreamJsonl,
+    StreamBase64,
+    SexpHir,
+    SexpAir,
+    SexpMir,
+    SexpKir,
+    SexpLir,
+    LeanModel,
+    LeanProof,
+    Signature
+}
+
+@ public
+enum SectionFormat {
+    Text,
+    Json,
+    Jsonl,
+    Base64
+}
+
+@ public
+enum SectionStream {
+    Stdin,
+    Stdout,
+    Stderr
+}
+
+@ public
+enum SexpIrKind {
+    Hir,
+    Air,
+    Mir,
+    Kir,
+    Lir
+}
+
+@ public
+enum SexpIrAnalysisRole {
+    Used,
+    Ignored
+}
+
+@ public
+enum LeanSectionKind {
+    Model,
+    Proof
+}
+
+@ public
+class SectionSpan {
+    let SectionKind kind
+    let string format
+    let string name
+    let string ∪ none digest
+    let ByteRange marker_range
+    let ByteRange payload_range
+    let signed line
+    let string content
+}
+
+@ public
+class MarkerLine {
+    let signed start
+    let signed after_line
+    let string text
+    let signed line
+}
+
+@ public
+class BodyCoordinateMap {
+    let string logical_path
+    let signed body_byte_offset
+    let signed body_byte_end
+    let signed base_line
+    let list<signed> line_starts
+}
+
+@ public
+class DocumentContext {
+    let string ∪ none locale_override
+    let string ∪ none edition_override
+    let map<string, string> route_aliases
+}
+
+@ public
+union MetadataFieldResult {
+    FieldAbsent,
+    Present {
+        string field_value
+    },
+    WrongType
+}
+
+@ public
+union RoutesFieldResult {
+    RoutesAbsent,
+    Valid {
+        map<string, string> aliases
+    },
+    Invalid {
+        string reason
+    }
+}
+
+@ public
+class FaberVersion {
+    let signed major
+    let signed minor
+    let signed patch
+}
+
+@ public
+union FaberVersionReq {
+    Exact {
+        FaberVersion version
+    },
+    AtLeast {
+        FaberVersion lower
+    },
+    HalfOpen {
+        FaberVersion lower
+        FaberVersion upper
+    },
+    Inclusive {
+        FaberVersion lower
+        FaberVersion upper
+    }
+}
+
+@ public
+class FileFrontmatter {
+    let value table
+    let string raw_text
+}
+
+@ public
+union DocumentWarning {
+    @ shared
+    string logical_path
+    signed byte_offset
+    signed byte_end
+    signed line
+
+    Base64OverCap {
+        signed decoded_bytes
+    },
+    Base64LineTooLong
+}
+
+@ public
+union DocumentError {
+    @ shared
+    string logical_path
+    signed byte_offset
+    signed byte_end
+    signed ∪ none line
+    string message
+
+    ByteOrderMark,
+    InvalidUtf8 {
+        string reason
+    },
+    UnterminatedLegacyHeader,
+    SourceTooLarge,
+    MalformedMarker {
+        string marker
+    },
+    UnknownFormat {
+        string format
+    },
+    UnknownName {
+        string format
+        string name
+    },
+    DuplicateSection {
+        string section
+    },
+    TomlNotFirstLine,
+    StrayBareMarker,
+    MarkerInsideLegacyHeader,
+    TomlClosedByBareMarker,
+    MissingProgram,
+    EmptyProgram,
+    EmptyTest,
+    EmptySexpIrSection,
+    EmptyLeanSection,
+    EmptyLicenseSection,
+    EmptySection {
+        string format
+    },
+    Base64HashMissing {
+        string actual
+    },
+    Base64HashMismatch {
+        string actual
+    },
+    InvalidBase64 {
+        string reason
+    },
+    SectionAfterSignature {
+        string section
+    },
+    SignedDocumentImmutable,
+    InvalidToml {
+        string reason
+    }
+}
+
+@ public
+class PeeledDocument {
+    let string logical_path
+    let string ∪ none shebang
+    let string ∪ none frontmatter_text
+    let ByteRange ∪ none frontmatter_range
+    let FileFrontmatter ∪ none frontmatter
+    let string body
+    let ByteRange body_range
+    let signed body_byte_offset
+    let bool has_program
+    let BodyCoordinateMap scan_coords
+    let SectionSpan ∪ none test_section
+    let list<SectionSpan> ordered_sections
+    let list<SectionSpan> auxiliary_sections
+    let list<DocumentWarning> warnings
+    let DocumentContext context
+    let string ∪ none effective_locale
+    let string ∪ none effective_edition
+    let map<string, string> route_aliases
+}
+
+# =========================================================================
+# ERROR & WARNING IDENTITY HELPERS (for #5011 binding to #5007 / B1)
+# =========================================================================
+@ public
+class LineCol {
+    let signed line
+    let signed col
+}
+
+class ShebangSpan {
+    let signed end
+    let signed first_header_line
+}
+
+@ public
+fn document_error_issue(DocumentError err) → string {
+    match err {
+        case ByteOrderMark let ?, ?, ?, ?, ? then return "byte_order_mark"
+        case InvalidUtf8 let ?, ?, ?, ?, ?, ? then return "invalid_utf8"
+        case UnterminatedLegacyHeader let ?, ?, ?, ?, ? then return "unterminated_legacy_header"
+        case SourceTooLarge let ?, ?, ?, ?, ? then return "source_too_large"
+        case MalformedMarker let ?, ?, ?, ?, ?, ? then return "malformed_section_marker"
+        case UnknownFormat let ?, ?, ?, ?, ?, ? then return "unknown_section_format"
+        case UnknownName let ?, ?, ?, ?, ?, ?, ? then return "unknown_section_name"
+        case DuplicateSection let ?, ?, ?, ?, ?, ? then return "duplicate_section"
+        case TomlNotFirstLine let ?, ?, ?, ?, ? then return "toml_not_first_line"
+        case StrayBareMarker let ?, ?, ?, ?, ? then return "stray_bare_marker"
+        case MarkerInsideLegacyHeader let ?, ?, ?, ?, ? then return "marker_inside_legacy_header"
+        case TomlClosedByBareMarker let ?, ?, ?, ?, ? then return "toml_closed_by_bare_marker"
+        case MissingProgram let ?, ?, ?, ?, ? then return "missing_faber_section"
+        case EmptyProgram let ?, ?, ?, ?, ? then return "empty_faber_section"
+        case EmptyTest let ?, ?, ?, ?, ? then return "empty_faber_test_section"
+        case EmptySexpIrSection let ?, ?, ?, ?, ? then return "empty_sexp_ir_section"
+        case EmptyLeanSection let ?, ?, ?, ?, ? then return "empty_lean_section"
+        case EmptyLicenseSection let ?, ?, ?, ?, ? then return "empty_license_section"
+        case EmptySection let ?, ?, ?, ?, ?, ? then return "empty_section"
+        case Base64HashMissing let ?, ?, ?, ?, ?, ? then return "base64_hash_missing"
+        case Base64HashMismatch let ?, ?, ?, ?, ?, ? then return "base64_hash_mismatch"
+        case InvalidBase64 let ?, ?, ?, ?, ?, ? then return "invalid_base64"
+        case SectionAfterSignature let ?, ?, ?, ?, ?, ? then return "section_after_signature"
+        case SignedDocumentImmutable let ?, ?, ?, ?, ? then return "signed_document_immutable"
+        case InvalidToml let ?, ?, ?, ?, ?, ? then return "invalid_frontmatter"
+    }
+}
+
+@ public
+fn document_warning_issue(DocumentWarning warn) → string {
+    match warn {
+        case Base64OverCap let ?, ?, ?, ?, ? then return "base64_section_over_cap"
+        case Base64LineTooLong let ?, ?, ?, ? then return "base64_line_too_long"
+    }
+}
+
+@ public
+fn default_document_context() → DocumentContext {
+    let map<string, string> aliases ← empty
+    return DocumentContext { locale_override ← null, edition_override ← null, route_aliases ← aliases }
+}
+
+@ public
+fn sexp_ir_analysis_role(SexpIrKind kind) → SexpIrAnalysisRole {
+    match kind {
+        case Hir then return Used
+        default then return Ignored
+    }
+}
+
+@ public
+fn section_format_name(SectionFormat fmt) → string {
+    match fmt {
+        case Text then return "text"
+        case Json then return "json"
+        case Jsonl then return "jsonl"
+        case Base64 then return "base64"
+    }
+}
+
+@ public
+fn section_stream_name(SectionStream stream) → string {
+    match stream {
+        case Stdin then return "stdin"
+        case Stdout then return "stdout"
+        case Stderr then return "stderr"
+    }
+}
+
+@ public
+fn is_test_only(PeeledDocument doc) → bool {
+    return doc.test_section ⊭ none and doc.body.trim().length() ≡ 0
+}
+
+@ public
+fn is_ir_only(PeeledDocument doc) → bool {
+    if doc.body.trim().length() ≢ 0 then return false
+
+    if doc.test_section ⊭ none then return false
+
+    return doc.auxiliary_sections.any(fn (SectionSpan s) capture ∴ s.format ≡ "sexp")
+}
+
+@ public
+fn sections_by_format(PeeledDocument doc, string format) → list<SectionSpan> {
+    mut list<SectionSpan> out ← []
+
+    for from doc.auxiliary_sections let sec {
+        if sec.format ≡ format {
+            out.append(sec)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn license_sections(PeeledDocument doc) → list<SectionSpan> {
+    return sections_by_format(doc, "license")
+}
+
+@ public
+fn explain_section(PeeledDocument doc) → SectionSpan ∪ none {
+    return doc.auxiliary_sections.find(fn (SectionSpan s) capture ∴ s.format ≡ "latex" and s.name ≡ "explain")
+}
+
+@ public
+fn stream_sections(PeeledDocument doc) → list<SectionSpan> {
+    mut list<SectionSpan> out ← []
+
+    for from doc.auxiliary_sections let sec {
+        if sec.format ∈ ["text", "json", "jsonl", "base64"] {
+            out.append(sec)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn ir_sections(PeeledDocument doc) → list<SectionSpan> {
+    return sections_by_format(doc, "sexp")
+}
+
+@ public
+fn lean_sections(PeeledDocument doc) → list<SectionSpan> {
+    return sections_by_format(doc, "lean")
+}
+
+@ public
+fn signature_sections(PeeledDocument doc) → list<SectionSpan> {
+    return sections_by_format(doc, "signature")
+}
+
+@ public
+fn ir_section_by_name(PeeledDocument doc, string name) → SectionSpan ∪ none {
+    return doc.auxiliary_sections.find(fn (SectionSpan s) capture ∴ s.format ≡ "sexp" and s.name ≡ name)
+}
+
+@ public
+fn lean_section_by_name(PeeledDocument doc, string name) → SectionSpan ∪ none {
+    return doc.auxiliary_sections.find(fn (SectionSpan s) capture ∴ s.format ≡ "lean" and s.name ≡ name)
+}
+
+# =========================================================================
+# COORDINATE MAP HELPERS
+# =========================================================================
+fn compute_line_starts(string content) → list<signed> {
+    let list<b8> raw ↤ content
+    mut list<signed> starts ← [0]
+
+    for exclusive raw.length() let i {
+        if raw[i] ↦ u8 ≡ 10 {
+            starts.append(i + 1)
+        }
+    }
+
+    return starts
+}
+
+fn build_coord_map(string logical_path, signed body_offset, signed body_len, signed base_line, string body) → BodyCoordinateMap {
+    return BodyCoordinateMap { logical_path ← logical_path, body_byte_offset ← body_offset, body_byte_end ← body_offset + body_len, base_line ← base_line, line_starts ← compute_line_starts(body) }
+}
+
+@ public
+fn raw_offset(BodyCoordinateMap coords, signed body_offset) → signed {
+    return coords.body_byte_offset + body_offset
+}
+
+@ public
+fn raw_range(BodyCoordinateMap coords, signed body_start, signed body_end) → ByteRange {
+    return ByteRange { start ← coords.body_byte_offset + body_start, end ← coords.body_byte_offset + body_end }
+}
+
+@ public
+fn body_offset_to_line_col(BodyCoordinateMap coords, signed body_offset) → LineCol {
+    mut signed line_idx ← 0
+    let signed count ← coords.line_starts.length()
+
+    for exclusive count let i {
+        if coords.line_starts[i] ≼ body_offset {
+            line_idx ← i
+        }
+        else {
+            break
+        }
+    }
+
+    let signed line_start ← coords.line_starts[line_idx]
+    let signed col ← body_offset - line_start + 1
+    return LineCol { line ← line_idx + 1, col ← col }
+}
+
+@ public
+fn raw_line_for_body_offset(BodyCoordinateMap coords, signed body_offset) → signed {
+    let LineCol loc ← body_offset_to_line_col(coords, body_offset)
+    return coords.base_line + loc.line - 1
+}
+
+# =========================================================================
+# BYTE UTILITIES
+# =========================================================================
+fn byte_u8(list<b8> raw, signed idx) → u8 {
+    return raw[idx] ↦ u8
+}
+
+fn slice_bytes_lossless(list<b8> raw, signed start, signed end) → string {
+    if start ≽ end then return ""
+
+    return raw[start ‥ end] ↦ string ⊥ ""
+}
+
+fn has_utf8_bom(list<b8> raw) → bool {
+    if raw.length() ≺ 3 then return false
+
+    return byte_u8(raw, 0) ≡ 239 and byte_u8(raw, 1) ≡ 187 and byte_u8(raw, 2) ≡ 191
+}
+
+fn is_ascii_digit(u8 b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn is_ascii_lower(u8 b) → bool {
+    return b ≽ 97 and b ≼ 122
+}
+
+fn is_ascii_upper(u8 b) → bool {
+    return b ≽ 65 and b ≼ 90
+}
+
+fn is_ascii_alpha(u8 b) → bool {
+    return is_ascii_lower(b) or is_ascii_upper(b)
+}
+
+fn is_ascii_alnum(u8 b) → bool {
+    return is_ascii_alpha(b) or is_ascii_digit(b)
+}
+
+fn is_ascii_graphic(u8 b) → bool {
+    return b ≽ 33 and b ≼ 126
+}
+
+fn is_lower_hex(u8 b) → bool {
+    return is_ascii_digit(b) or (b ≽ 97 and b ≼ 102)
+}
+
+fn starts_with_bytes_at(list<b8> raw, signed start, signed end, list<b8> prefix) → bool {
+    let signed plen ← prefix.length()
+
+    if start + plen ≻ end then return false
+
+    for exclusive plen let i {
+        if raw[start + i] ≢ prefix[i] then return false
+    }
+
+    return true
+}
+
+fn check_offset_limit(string logical_path, signed offset) → void ⇥ DocumentError {
+    if offset ≻ MAX_BYTE_OFFSET then throw variant SourceTooLarge { logical_path ← logical_path, byte_offset ← offset, byte_end ← offset, line ← null, message ← "§: a section offset exceeds the 4 GiB source limit"(logical_path) }
+}
+
+# =========================================================================
+# FILE FRONTMATTER & VERSION REQUIREMENTS
+# =========================================================================
+@ public
+fn parse_file_frontmatter(string logical_path, string text, signed start_byte, signed end_byte, signed ∪ none line) → FileFrontmatter ⇥ DocumentError {
+    if text.trim().length() ≡ 0 {
+        let map<string, value> empty_tab ← empty
+        let value empty_map ↤ empty_tab
+        return FileFrontmatter { table ← empty_map, raw_text ← text }
+    }
+
+    do {
+        let value parsed ← toml.parse(text)
+        return FileFrontmatter { table ← parsed, raw_text ← text }
+    }
+    catch err {
+        let string reason ← "§"(err)
+        throw variant InvalidToml { logical_path ← logical_path, byte_offset ← start_byte, byte_end ← end_byte, line ← line, message ← "§: §"(logical_path, reason), reason ← reason }
+    }
+}
+
+fn frontmatter_str(FileFrontmatter fm, string key) → string ∪ none {
+    let value v ← value.get(fm.table, key)
+
+    if ¬ value.is_string(v) then return null
+
+    let string s ↤ v ⊥ ""
+    return s
+}
+
+fn frontmatter_table_str(FileFrontmatter fm, string table_key, string field) → string ∪ none {
+    let value tab ← value.get(fm.table, table_key)
+
+    if ¬ value.is_map(tab) then return null
+
+    let value v ← value.get(tab, field)
+
+    if ¬ value.is_string(v) then return null
+
+    let string s ↤ v ⊥ ""
+    return s
+}
+
+fn frontmatter_string_result(FileFrontmatter fm, string key) → MetadataFieldResult {
+    if ¬ value.is_map(fm.table) then return variant FieldAbsent
+
+    let map<string, value> tab ↤ fm.table ⊥ empty
+
+    if key ∉ tab then return variant FieldAbsent
+
+    let value got ← tab.get(key)
+
+    if value.is_string(got) {
+        let string s ↤ got ⊥ ""
+        return variant Present { field_value ← s }
+    }
+
+    return variant WrongType
+}
+
+@ public
+fn fm_group(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_str(fm, "group")
+}
+
+@ public
+fn fm_sectio(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_str(fm, "sectio")
+}
+
+@ public
+fn fm_locale(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_str(fm, "locale")
+}
+
+@ public
+fn fm_locale_result(FileFrontmatter fm) → MetadataFieldResult {
+    return frontmatter_string_result(fm, "locale")
+}
+
+@ public
+fn fm_edition(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_str(fm, "edition")
+}
+
+@ public
+fn fm_edition_result(FileFrontmatter fm) → MetadataFieldResult {
+    return frontmatter_string_result(fm, "edition")
+}
+
+@ public
+fn fm_faber_version(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_str(fm, "faber")
+}
+
+@ public
+fn fm_faber_version_result(FileFrontmatter fm) → MetadataFieldResult {
+    return frontmatter_string_result(fm, "faber")
+}
+
+@ public
+fn fm_build_target(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_table_str(fm, "build", "target")
+}
+
+@ public
+fn fm_build_kind(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_table_str(fm, "build", "kind")
+}
+
+@ public
+fn fm_package_name(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_table_str(fm, "package", "name")
+}
+
+@ public
+fn fm_package_version(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_table_str(fm, "package", "version")
+}
+
+@ public
+fn fm_paths_source(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_table_str(fm, "paths", "source")
+}
+
+@ public
+fn fm_paths_entry(FileFrontmatter fm) → string ∪ none {
+    return frontmatter_table_str(fm, "paths", "entry")
+}
+
+@ public
+fn fm_dependentia_via(FileFrontmatter fm, string name) → string ∪ none {
+    let value dep_table ← value.get(fm.table, "dependentia")
+
+    if ¬ value.is_map(dep_table) then return null
+
+    let value entry ← value.get(dep_table, name)
+
+    if ¬ value.is_map(entry) then return null
+
+    let value via ← value.get(entry, "via")
+
+    if ¬ value.is_string(via) then return null
+
+    let string s ↤ via ⊥ ""
+    return s
+}
+
+@ public
+fn fm_probanda_tags(FileFrontmatter fm) → list<string> {
+    mut list<string> out ← []
+    let value prob ← value.get(fm.table, "probanda")
+
+    if ¬ value.is_map(prob) then return out
+
+    let value tags ← value.get(prob, "tags")
+
+    if ¬ value.is_list(tags) then return out
+
+    let list<value> items ↤ tags ⊥ []
+
+    for from items let item {
+        if value.is_string(item) {
+            let string s ↤ item ⊥ ""
+            out.append(s)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn fm_probanda_first_tag(FileFrontmatter fm) → string ∪ none {
+    let list<string> tags ← fm_probanda_tags(fm)
+    return tags.get(0)
+}
+
+fn scope_segments_valid(string scope_without_at) → bool {
+    let list<string> parts ← scope_without_at.split("/")
+
+    if parts.length() ≺ 2 then return false
+
+    return parts.all(fn (string seg) capture ∴ seg.length() ≻ 0)
+}
+
+@ public
+fn route_alias_key_is_valid(string key) → bool {
+    if key.length() ≡ 0 then return false
+
+    if key ∈ RESERVED_ROUTE_ALIAS_KEYS then return false
+
+    let list<b8> raw ↤ key
+
+    for exclusive raw.length() let i {
+        let u8 b ↤ raw[i]
+
+        if ¬ is_ascii_graphic(b) then return false
+
+        if b ∈ [58 ∷ u8, 47 ∷ u8, 64 ∷ u8, 39 ∷ u8, 34 ∷ u8] then return false
+    }
+
+    return true
+}
+
+@ public
+fn route_alias_target_is_valid(string target) → bool {
+    if ¬ target.starts_with("@") then return false
+
+    let list<b8> raw ↤ target
+
+    for exclusive raw.length() let i {
+        let u8 b ↤ raw[i]
+
+        if ¬ is_ascii_graphic(b) then return false
+
+        if b ∈ [58 ∷ u8, 39 ∷ u8, 34 ∷ u8] then return false
+    }
+
+    let string rest ← target.slice(1, target.length()) ⊥ ""
+    return scope_segments_valid(rest)
+}
+
+@ public
+fn fm_routes_result(FileFrontmatter fm) → RoutesFieldResult {
+    if ¬ value.is_map(fm.table) then return variant RoutesAbsent
+
+    let map<string, value> root ↤ fm.table ⊥ empty
+
+    if "routes" ∉ root then return variant RoutesAbsent
+
+    let value routes_val ← root.get("routes")
+
+    if ¬ value.is_map(routes_val) then return variant Invalid { reason ← "frontmatter [routes] must be a TOML table mapping prefixes to '@owner/pkg' scopes" }
+
+    return validate_routes_table(routes_val)
+}
+
+fn validate_routes_table(value routes_val) → RoutesFieldResult {
+    let map<string, value> table ↤ routes_val ⊥ empty
+    mut map<string, string> out ← empty
+
+    for ref table let key {
+        let value entry ← table.get(key)
+
+        if ¬ value.is_string(entry) then return variant Invalid { reason ← "frontmatter [routes] entry '§' must be a string target like '@owner/pkg'"(key) }
+
+        let string target ↤ entry ⊥ ""
+
+        if ¬ route_alias_key_is_valid(key) then return variant Invalid { reason ← "frontmatter [routes] key '§' is reserved or invalid"(key) }
+
+        if ¬ route_alias_target_is_valid(target) then return variant Invalid { reason ← "frontmatter [routes] target '§' for '§' must be a canonical scope like '@owner/pkg'"(target, key) }
+
+        out[key] ← target
+    }
+
+    return variant Valid { aliases ← out }
+}
+
+fn parse_semver_component(string part) → signed ∪ none {
+    if part.length() ≡ 0 then return null
+
+    let list<b8> raw ↤ part
+
+    if raw.length() ≻ 1 and raw[0] ↦ u8 ≡ 48 {
+        return null
+    }
+
+    for exclusive raw.length() let i {
+        if ¬ is_ascii_digit(raw[i] ↦ u8) then return null
+    }
+
+    do {
+        let signed n ↤ part
+
+        if n ≺ 0 then return null
+
+        return n
+    }
+    catch err {
+        return null
+    }
+}
+
+@ public
+fn parse_faber_version(string raw) → FaberVersion ∪ none {
+    let list<string> parts ← raw.split(".")
+
+    if parts.length() ≢ 3 then return null
+
+    let signed ∪ none major ← parse_semver_component(parts[0])
+
+    if major ⊨ none then return null
+
+    let signed ∪ none minor ← parse_semver_component(parts[1])
+
+    if minor ⊨ none then return null
+
+    let signed ∪ none patch ← parse_semver_component(parts[2])
+
+    if patch ⊨ none then return null
+
+    return FaberVersion { major ← major, minor ← minor, patch ← patch }
+}
+
+@ public
+fn parse_toolchain_version(string raw) → FaberVersion ∪ none {
+    let string trimmed ← raw.trim()
+    let list<string> no_plus ← trimmed.split("+")
+    let list<string> core ← no_plus[0].split("-")
+    return parse_faber_version(core[0])
+}
+
+@ public
+fn cmp_faber_version(FaberVersion left, FaberVersion right) → signed {
+    if left.major ≺ right.major then return -1
+
+    if left.major ≻ right.major then return 1
+
+    if left.minor ≺ right.minor then return -1
+
+    if left.minor ≻ right.minor then return 1
+
+    if left.patch ≺ right.patch then return -1
+
+    if left.patch ≻ right.patch then return 1
+
+    return 0
+}
+
+fn parse_version_range(string lo_raw, string hi_raw, bool inclusive) → FaberVersionReq ∪ none {
+    if hi_raw.contains("‥") or hi_raw.contains("…") {
+        return null
+    }
+
+    let FaberVersion ∪ none lower ← parse_faber_version(lo_raw.trim())
+
+    if lower ⊨ none then return null
+
+    let string hi_trimmed ← hi_raw.trim()
+
+    if hi_trimmed ≡ "∞" then return variant AtLeast { lower ← lower }
+
+    let FaberVersion ∪ none upper ← parse_faber_version(hi_trimmed)
+
+    if upper ⊨ none then return null
+
+    let signed ord ← cmp_faber_version(lower, upper)
+
+    if inclusive {
+        if ord ≻ 0 then return null
+
+        return variant Inclusive { lower ← lower, upper ← upper }
+    }
+
+    if ord ≽ 0 then return null
+
+    return variant HalfOpen { lower ← lower, upper ← upper }
+}
+
+@ public
+fn parse_faber_version_req(string raw) → FaberVersionReq ∪ none {
+    let string trimmed ← raw.trim()
+
+    if trimmed.length() ≡ 0 then return null
+
+    let list<string> half ← trimmed.split("‥")
+
+    if half.length() ≻ 1 {
+        if half.length() ≢ 2 then return null
+
+        return parse_version_range(half[0], half[1], false)
+    }
+
+    let list<string> inc ← trimmed.split("…")
+
+    if inc.length() ≻ 1 {
+        if inc.length() ≢ 2 then return null
+
+        return parse_version_range(inc[0], inc[1], true)
+    }
+
+    let FaberVersion ∪ none exact ← parse_faber_version(trimmed)
+
+    if exact ⊨ none then return null
+
+    return variant Exact { version ← exact }
+}
+
+@ public
+fn faber_version_req_matches(FaberVersionReq req, FaberVersion version) → bool {
+    match req {
+        case Exact let expected then return cmp_faber_version(version, expected) ≡ 0
+        case AtLeast let lower then return cmp_faber_version(version, lower) ≽ 0
+        case HalfOpen let lower, upper then return cmp_faber_version(version, lower) ≽ 0 and cmp_faber_version(version, upper) ≺ 0
+        case Inclusive let lower, upper then return cmp_faber_version(version, lower) ≽ 0 and cmp_faber_version(version, upper) ≼ 0
+    }
+}
+
+# =========================================================================
+# LITERAL-AWARE MARKER SCANNING
+# =========================================================================
+
+# LiteralState values: 0 = Code, 1 = Backtick, >= 2 = Guillemet(state - 1)
+fn utf8_scalar_len(u8 lead) → signed {
+    if lead ≺ 128 then return 1
+
+    if lead ≺ 224 then return 2
+
+    if lead ≺ 240 then return 3
+
+    return 4
+}
+
+fn is_guillemet_open(list<b8> raw, signed pos, signed end) → bool {
+    if pos + 2 ≻ end then return false
+
+    return byte_u8(raw, pos) ≡ 194 and byte_u8(raw, pos + 1) ≡ 171
+}
+
+fn is_guillemet_close(list<b8> raw, signed pos, signed end) → bool {
+    if pos + 2 ≻ end then return false
+
+    return byte_u8(raw, pos) ≡ 194 and byte_u8(raw, pos + 1) ≡ 187
+}
+
+fn skip_single_line_quote(list<b8> raw, signed start, signed end, u8 quote) → signed {
+    mut signed pos ← start
+
+    for ∞ while pos ≺ end {
+        let u8 b ← byte_u8(raw, pos)
+
+        if b ≡ 92 {
+            pos ← pos + 1
+
+            if pos ≺ end {
+                pos ← pos + utf8_scalar_len(byte_u8(raw, pos))
+            }
+        }
+        elif b ≡ quote {
+            return pos + 1
+        }
+        else {
+            pos ← pos + utf8_scalar_len(b)
+        }
+    }
+
+    return end
+}
+
+class LiteralStep {
+    let signed state
+    let signed pos
+}
+
+fn literal_code_step(list<b8> raw, signed pos, signed end) → LiteralStep {
+    let u8 b ← byte_u8(raw, pos)
+
+    if b ≡ 35 then return LiteralStep { state ← 0, pos ← end }
+
+    if b ≡ 34 or b ≡ 39 {
+        return LiteralStep { state ← 0, pos ← skip_single_line_quote(raw, pos + 1, end, b) }
+    }
+
+    if b ≡ 96 then return LiteralStep { state ← 1, pos ← pos + 1 }
+
+    if is_guillemet_open(raw, pos, end) then return LiteralStep { state ← 2, pos ← pos + 2 }
+
+    return LiteralStep { state ← 0, pos ← pos + utf8_scalar_len(b) }
+}
+
+fn literal_backtick_step(list<b8> raw, signed pos, signed end) → LiteralStep {
+    let u8 b ← byte_u8(raw, pos)
+
+    if b ≡ 92 {
+        mut signed next_pos ← pos + 1
+
+        if next_pos ≺ end {
+            next_pos ← next_pos + utf8_scalar_len(byte_u8(raw, next_pos))
+        }
+
+        return LiteralStep { state ← 1, pos ← next_pos }
+    }
+
+    if b ≡ 96 then return LiteralStep { state ← 0, pos ← pos + 1 }
+
+    return LiteralStep { state ← 1, pos ← pos + utf8_scalar_len(b) }
+}
+
+fn literal_guillemet_step(signed state, list<b8> raw, signed pos, signed end) → LiteralStep {
+    if is_guillemet_open(raw, pos, end) then return LiteralStep { state ← state + 1, pos ← pos + 2 }
+
+    if is_guillemet_close(raw, pos, end) {
+        let signed next_state ← when state ≡ 2 then 0 else state - 1
+        return LiteralStep { state ← next_state, pos ← pos + 2 }
+    }
+
+    return LiteralStep { state ← state, pos ← pos + utf8_scalar_len(byte_u8(raw, pos)) }
+}
+
+fn literal_step(signed state, list<b8> raw, signed pos, signed end) → LiteralStep {
+    if state ≡ 0 then return literal_code_step(raw, pos, end)
+
+    if state ≡ 1 then return literal_backtick_step(raw, pos, end)
+
+    return literal_guillemet_step(state, raw, pos, end)
+}
+
+fn literal_state_after_line(signed init_state, list<b8> raw, signed start, signed end) → signed {
+    mut signed state ← init_state
+    mut signed pos ← start
+
+    for ∞ while pos ≺ end {
+        let LiteralStep step ← literal_step(state, raw, pos, end)
+        state ← step.state
+        pos ← step.pos
+    }
+
+    return state
+}
+
+fn opens_faber_section(string text, signed line, signed first_header_line) → bool {
+    if text ∈ ["+++ faber", "+++ faber test"] then return true
+
+    if text ≡ DELIMITER then return line ≢ first_header_line
+
+    return false
+}
+
+fn shebang_end_offset(list<b8> raw) → ShebangSpan {
+    if raw.length() ≺ 2 then return ShebangSpan { end ← 0, first_header_line ← 1 }
+
+    if byte_u8(raw, 0) ≢ 35 or byte_u8(raw, 1) ≢ 33 {
+        return ShebangSpan { end ← 0, first_header_line ← 1 }
+    }
+
+    for exclusive raw.length() let i {
+        if byte_u8(raw, i) ≡ 10 then return ShebangSpan { end ← i + 1, first_header_line ← 2 }
+    }
+
+    return ShebangSpan { end ← raw.length(), first_header_line ← 2 }
+}
+
+fn strip_eol_end(list<b8> raw, signed start, signed after_line) → signed {
+    mut signed end ← after_line
+
+    if end ≻ start and byte_u8(raw, end - 1) ≡ 10 {
+        end ← end - 1
+    }
+
+    if end ≻ start and byte_u8(raw, end - 1) ≡ 13 {
+        end ← end - 1
+    }
+
+    return end
+}
+
+fn scan_marker_lines_bytes(list<b8> raw, signed first_header_line) → list<MarkerLine> {
+    mut list<MarkerLine> out ← []
+    let signed total ← raw.length()
+    mut signed start ← 0
+    mut signed line ← 0
+    mut bool in_faber ← true
+    mut signed lit_state ← 0
+    let list<b8> delim_bytes ↤ DELIMITER
+
+    for ∞ while start ≺ total {
+        line ← line + 1
+        mut signed after_line ← total
+
+        for range start ‥ total let i {
+            if byte_u8(raw, i) ≡ 10 {
+                after_line ← i + 1
+                break
+            }
+        }
+
+        let signed text_end ← strip_eol_end(raw, start, after_line)
+        let bool is_marker_prefix ← starts_with_bytes_at(raw, start, text_end, delim_bytes)
+
+        if is_marker_prefix and ¬ (in_faber and lit_state ≢ 0) {
+            let string text ← slice_bytes_lossless(raw, start, text_end)
+            out.append(MarkerLine { start ← start, after_line ← after_line, text ← text, line ← line })
+            in_faber ← opens_faber_section(text, line, first_header_line)
+            lit_state ← 0
+        }
+        elif in_faber {
+            lit_state ← literal_state_after_line(lit_state, raw, start, text_end)
+        }
+
+        start ← after_line
+    }
+
+    return out
+}
+
+@ public
+fn section_marker_lines(string source) → list<MarkerLine> {
+    let list<b8> raw ↤ source
+    let ShebangSpan sb ← shebang_end_offset(raw)
+    return scan_marker_lines_bytes(raw, sb.first_header_line)
+}
+
+# =========================================================================
+# MARKER CLASSIFICATION & SECTION SPECS
+# =========================================================================
+class ParsedMarker {
+    let SectionKind kind
+    let string format
+    let string name
+    let string ∪ none digest
+    let string section_label
+    let signed start
+    let signed after_line
+    let signed line
+    let bool is_bare
+    let bool is_toml
+    let bool is_faber
+    let bool is_faber_test
+    let bool is_signature
+}
+
+fn is_lower_sha256_hex(string word) → string ∪ none {
+    if ¬ word.starts_with("sha256:") then return null
+
+    let string hex ← word.slice(7, word.length()) ⊥ ""
+
+    if hex.length() ≢ 64 then return null
+
+    let list<b8> raw ↤ hex
+
+    for exclusive raw.length() let i {
+        if ¬ is_lower_hex(raw[i] ↦ u8) then return null
+    }
+
+    return hex
+}
+
+fn is_license_type(string word) → bool {
+    if word.length() ≡ 0 then return false
+
+    let list<b8> raw ↤ word
+
+    for exclusive raw.length() let i {
+        let u8 b ↤ raw[i]
+        let bool ok ← is_ascii_alnum(b) or b ∈ [46 ∷ u8, 95 ∷ u8, 43 ∷ u8, 45 ∷ u8]
+
+        if ¬ ok then return false
+    }
+
+    return true
+}
+
+fn is_signature_alg_token(string token) → bool {
+    let list<b8> raw ↤ token
+
+    if raw.length() ≡ 0 then return false
+
+    if ¬ is_ascii_lower(raw[0] ↦ u8) then return false
+
+    for range 1 ‥ raw.length() let i {
+        let u8 b ↤ raw[i]
+
+        if ¬ (is_ascii_lower(b) or is_ascii_digit(b) or b ≡ 45) {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn is_valid_signature_digest_word(string word) → bool {
+    let list<string> parts ← word.split(":")
+
+    if parts.length() ≢ 2 then return false
+
+    let string alg ← parts[0]
+    let string hex ← parts[1]
+
+    if ¬ is_signature_alg_token(alg) then return false
+
+    let signed hlen ← hex.length()
+
+    if alg ≡ "sha256" {
+        if hlen ≢ 64 then return false
+    }
+    elif hlen ≺ 32 or hlen ≻ 256 or hlen % 2 ≢ 0 {
+        return false
+    }
+
+    let list<b8> raw ↤ hex
+
+    for exclusive raw.length() let i {
+        if ¬ is_lower_hex(raw[i] ↦ u8) then return false
+    }
+
+    return true
+}
+
+fn section_group(string format) → string {
+    if format ∈ ["text", "json", "jsonl", "base64"] then return "stream"
+
+    return format
+}
+
+fn sexp_kind_from_name(string name) → SectionKind ∪ none {
+    switch name {
+        case "hir" then return SexpHir
+        case "air" then return SexpAir
+        case "mir" then return SexpMir
+        case "kir" then return SexpKir
+        case "lir" then return SexpLir
+        default then return null
+    }
+}
+
+fn stream_kind_from_format(string format) → SectionKind ∪ none {
+    switch format {
+        case "text" then return StreamText
+        case "json" then return StreamJson
+        case "jsonl" then return StreamJsonl
+        case "base64" then return StreamBase64
+        default then return null
+    }
+}
+
+fn marker_error_malformed(string path, MarkerLine ml) → DocumentError {
+    return variant MalformedMarker { logical_path ← path, byte_offset ← ml.start, byte_end ← ml.after_line, line ← ml.line, message ← "§: line §: malformed section marker `§`"(path, ml.line, ml.text), marker ← ml.text }
+}
+
+fn marker_error_unknown_name(string path, MarkerLine ml, string format, string name) → DocumentError {
+    return variant UnknownName { logical_path ← path, byte_offset ← ml.start, byte_end ← ml.after_line, line ← ml.line, message ← "§: line §: `§` is not a section name for format `§`"(path, ml.line, name, format), format ← format, name ← name }
+}
+
+fn make_aux_marker(MarkerLine ml, SectionKind kind, string format, string name, string ∪ none digest, bool is_sig) → ParsedMarker {
+    let string label ← when name.length() ≡ 0 then format else "§ §"(format, name)
+    return ParsedMarker { kind ← kind, format ← format, name ← name, digest ← digest, section_label ← label, start ← ml.start, after_line ← ml.after_line, line ← ml.line, is_bare ← false, is_toml ← false, is_faber ← false, is_faber_test ← false, is_signature ← is_sig }
+}
+
+fn parse_license_marker(string path, MarkerLine ml) → ParsedMarker ⇥ DocumentError {
+    if ¬ ml.text.starts_with("+++ license ") then throw marker_error_malformed(path, ml)
+
+    let string license_type ← ml.text.slice(12, ml.text.length()) ⊥ ""
+
+    if ¬ is_license_type(license_type) then throw marker_error_malformed(path, ml)
+
+    return make_aux_marker(ml, License, "license", license_type, null, false)
+}
+
+fn parse_signature_marker(string path, MarkerLine ml) → ParsedMarker ⇥ DocumentError {
+    if ¬ ml.text.starts_with("+++ signature ") then throw marker_error_malformed(path, ml)
+
+    let string rest ← ml.text.slice(14, ml.text.length()) ⊥ ""
+
+    if rest.ends_with(" ") then throw marker_error_malformed(path, ml)
+
+    let list<string> words ← rest.split(" ")
+
+    if words.length() ≢ 2 then throw marker_error_malformed(path, ml)
+
+    let string signing_alg ← words[0]
+    let string digest_word ← words[1]
+
+    if ¬ is_signature_alg_token(signing_alg) then throw marker_error_malformed(path, ml)
+
+    if ¬ is_valid_signature_digest_word(digest_word) then throw marker_error_malformed(path, ml)
+
+    return make_aux_marker(ml, Signature, "signature", signing_alg, digest_word, true)
+}
+
+fn parse_sexp_marker(string path, MarkerLine ml) → ParsedMarker ⇥ DocumentError {
+    if ¬ ml.text.starts_with("+++ sexp ") then throw marker_error_malformed(path, ml)
+
+    let string rest ← ml.text.slice(9, ml.text.length()) ⊥ ""
+    let list<string> words ← rest.split(" ")
+    let string name ← words[0]
+
+    if name.length() ≡ 0 or name.contains("\t") {
+        throw marker_error_malformed(path, ml)
+    }
+
+    let SectionKind ∪ none kind ← sexp_kind_from_name(name)
+
+    if kind ⊨ none then throw marker_error_unknown_name(path, ml, "sexp", name)
+
+    if words.length() ≡ 1 then return make_aux_marker(ml, kind, "sexp", name, null, false)
+
+    if words.length() ≢ 2 then throw marker_error_malformed(path, ml)
+
+    let string ∪ none digest ← is_lower_sha256_hex(words[1])
+
+    if digest ⊨ none then throw marker_error_malformed(path, ml)
+
+    return make_aux_marker(ml, kind, "sexp", name, digest, false)
+}
+
+fn parse_lean_marker(string path, MarkerLine ml) → ParsedMarker ⇥ DocumentError {
+    if ml.text ≡ "+++ lean" then throw marker_error_unknown_name(path, ml, "lean", "")
+
+    if ¬ ml.text.starts_with("+++ lean ") then throw marker_error_malformed(path, ml)
+
+    let string rest ← ml.text.slice(9, ml.text.length()) ⊥ ""
+    let list<string> words ← rest.split(" ")
+
+    if has_bad_marker_word(words) then throw marker_error_malformed(path, ml)
+
+    let string name ← words[0]
+
+    if name ∉ ["model", "proof"] then throw marker_error_unknown_name(path, ml, "lean", name)
+
+    let SectionKind kind ← when name ≡ "model" then LeanModel else LeanProof
+
+    if words.length() ≡ 1 then return make_aux_marker(ml, kind, "lean", name, null, false)
+
+    if words.length() ≡ 2 and name ≡ "model" {
+        let string ∪ none digest ← is_lower_sha256_hex(words[1])
+
+        if digest ⊨ none then throw marker_error_malformed(path, ml)
+
+        return make_aux_marker(ml, kind, "lean", name, digest, false)
+    }
+
+    throw marker_error_malformed(path, ml)
+}
+
+fn has_bad_marker_word(list<string> words) → bool {
+    return words.any(fn (string w) capture ∴ w.length() ≡ 0 or w.contains("\t"))
+}
+
+fn parse_stream_marker(string path, MarkerLine ml, list<string> words) → ParsedMarker ⇥ DocumentError {
+    let string format ← words[0]
+    let SectionKind ∪ none kind ← stream_kind_from_format(format)
+
+    if kind ⊨ none then throw marker_error_malformed(path, ml)
+
+    if words.length() ≡ 1 then throw marker_error_unknown_name(path, ml, format, "")
+
+    if words.length() ≻ 3 then throw marker_error_malformed(path, ml)
+
+    let string name ← words[1]
+    mut string ∪ none digest ← null
+
+    if words.length() ≡ 3 {
+        if format ≢ "base64" then throw marker_error_malformed(path, ml)
+
+        let string ∪ none parsed_digest ← is_lower_sha256_hex(words[2])
+
+        if parsed_digest ⊨ none then throw marker_error_malformed(path, ml)
+
+        digest ← parsed_digest
+    }
+
+    if name ∉ ["stdin", "stdout", "stderr"] then throw marker_error_unknown_name(path, ml, format, name)
+
+    return make_aux_marker(ml, kind, format, name, digest, false)
+}
+
+fn parse_core_marker(string path, MarkerLine ml, list<string> words) → ParsedMarker ⇥ DocumentError {
+    let string format ← words[0]
+
+    if format ≡ "toml" {
+        if words.length() ≢ 1 then throw marker_error_unknown_name(path, ml, "toml", words[1])
+
+        return ParsedMarker { kind ← Toml, format ← "toml", name ← "", digest ← null, section_label ← "toml", start ← ml.start, after_line ← ml.after_line, line ← ml.line, is_bare ← false, is_toml ← true, is_faber ← false, is_faber_test ← false, is_signature ← false }
+    }
+
+    if format ≡ "latex" {
+        if words.length() ≡ 1 then throw marker_error_unknown_name(path, ml, "latex", "")
+
+        if words[1] ≢ "explain" then throw marker_error_unknown_name(path, ml, "latex", words[1])
+
+        if words.length() ≢ 2 then throw marker_error_malformed(path, ml)
+
+        return make_aux_marker(ml, LatexExplain, "latex", "explain", null, false)
+    }
+
+    if format ≡ "faber" then return parse_faber_marker(path, ml, words)
+
+    if format ∈ ["text", "json", "jsonl", "base64"] then return parse_stream_marker(path, ml, words)
+
+    throw variant UnknownFormat { logical_path ← path, byte_offset ← ml.start, byte_end ← ml.after_line, line ← ml.line, message ← "§: line §: unknown section format `§`"(path, ml.line, format), format ← format }
+}
+
+fn parse_faber_marker(string path, MarkerLine ml, list<string> words) → ParsedMarker ⇥ DocumentError {
+    if words.length() ≡ 1 then return ParsedMarker { kind ← Faber, format ← "faber", name ← "", digest ← null, section_label ← "faber", start ← ml.start, after_line ← ml.after_line, line ← ml.line, is_bare ← false, is_toml ← false, is_faber ← true, is_faber_test ← false, is_signature ← false }
+
+    if words.length() ≡ 2 and words[1] ≡ "test" {
+        return ParsedMarker { kind ← FaberTest, format ← "faber", name ← "test", digest ← null, section_label ← "faber test", start ← ml.start, after_line ← ml.after_line, line ← ml.line, is_bare ← false, is_toml ← false, is_faber ← false, is_faber_test ← true, is_signature ← false }
+    }
+
+    throw marker_error_unknown_name(path, ml, "faber", words[1])
+}
+
+fn parse_marker(string path, MarkerLine ml) → ParsedMarker ⇥ DocumentError {
+    if ml.text ≡ DELIMITER then return ParsedMarker { kind ← Faber, format ← "", name ← "", digest ← null, section_label ← "", start ← ml.start, after_line ← ml.after_line, line ← ml.line, is_bare ← true, is_toml ← false, is_faber ← false, is_faber_test ← false, is_signature ← false }
+
+    if ¬ ml.text.starts_with("+++ ") then throw marker_error_malformed(path, ml)
+
+    let string rest ← ml.text.slice(4, ml.text.length()) ⊥ ""
+    let list<string> words ← rest.split(" ")
+    let string format ← words[0]
+
+    switch format {
+        case "sexp" then return parse_sexp_marker(path, ml)
+        case "lean" then return parse_lean_marker(path, ml)
+        case "license" then return parse_license_marker(path, ml)
+        case "signature" then return parse_signature_marker(path, ml)
+        default {}
+    }
+
+    if has_bad_marker_word(words) then throw marker_error_malformed(path, ml)
+
+    return parse_core_marker(path, ml, words)
+}
+
+@ public
+fn section_rank(string marker) → signed ∪ none {
+    if ¬ marker.starts_with("+++ ") then return null
+
+    if marker.ends_with(" ") then return null
+
+    let string rest ← marker.slice(4, marker.length()) ⊥ ""
+    let list<string> words ← rest.split(" ")
+    let string format ← words[0]
+
+    switch format {
+        case "toml" then return rank_toml(words)
+        case "license" then return rank_license(marker)
+        case "latex" then return rank_latex(words)
+        case "faber" then return rank_faber(words)
+        case "sexp" then return rank_sexp(marker)
+        case "lean" then return rank_lean(marker)
+        case "signature" then return rank_signature(marker)
+        case "base64" then return rank_base64(words)
+        case "text" then return rank_plain_stream(words)
+        case "json" then return rank_plain_stream(words)
+        case "jsonl" then return rank_plain_stream(words)
+        default then return null
+    }
+}
+
+fn rank_toml(list<string> words) → signed ∪ none {
+    if words.length() ≡ 1 then return 0
+
+    return null
+}
+
+fn rank_latex(list<string> words) → signed ∪ none {
+    if words.length() ≡ 2 and words[1] ≡ "explain" {
+        return 2
+    }
+
+    return null
+}
+
+fn rank_stream_name(string name) → signed ∪ none {
+    switch name {
+        case "stdin" then return 5
+        case "stdout" then return 6
+        case "stderr" then return 7
+        default then return null
+    }
+}
+
+fn rank_plain_stream(list<string> words) → signed ∪ none {
+    if words.length() ≢ 2 then return null
+
+    return rank_stream_name(words[1])
+}
+
+fn rank_base64(list<string> words) → signed ∪ none {
+    if words.length() ≢ 3 then return null
+
+    if ¬ words[2].starts_with("sha256:") then return null
+
+    return rank_stream_name(words[1])
+}
+
+fn rank_faber(list<string> words) → signed ∪ none {
+    if words.length() ≡ 1 then return 3
+
+    if words.length() ≡ 2 and words[1] ≡ "test" {
+        return 4
+    }
+
+    return null
+}
+
+fn rank_license(string marker) → signed ∪ none {
+    do {
+        let ParsedMarker ? ← parse_license_marker("", MarkerLine { start ← 0, after_line ← 0, text ← marker, line ← 0 })
+        return 1
+    }
+    catch err {
+        return null
+    }
+}
+
+fn rank_signature(string marker) → signed ∪ none {
+    do {
+        let ParsedMarker ? ← parse_signature_marker("", MarkerLine { start ← 0, after_line ← 0, text ← marker, line ← 0 })
+        return 15
+    }
+    catch err {
+        return null
+    }
+}
+
+fn rank_sexp(string marker) → signed ∪ none {
+    do {
+        let ParsedMarker m ← parse_sexp_marker("", MarkerLine { start ← 0, after_line ← 0, text ← marker, line ← 0 })
+
+        switch m.name {
+            case "hir" then return 8
+            case "air" then return 9
+            case "mir" then return 10
+            case "kir" then return 11
+            case "lir" then return 12
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn rank_lean(string marker) → signed ∪ none {
+    do {
+        let ParsedMarker m ← parse_lean_marker("", MarkerLine { start ← 0, after_line ← 0, text ← marker, line ← 0 })
+
+        if m.name ≡ "model" then return 13
+
+        return 14
+    }
+    catch err {
+        return null
+    }
+}
+
+# =========================================================================
+# SEPARATOR BOUNDARIES & BASE64 CHECKING
+# =========================================================================
+fn content_end_offset(list<b8> raw, signed start, signed end) → signed {
+    mut signed ending_len ← 0
+
+    if end ≽ start + 2 and byte_u8(raw, end - 2) ≡ 13 and byte_u8(raw, end - 1) ≡ 10 {
+        ending_len ← 2
+    }
+    elif end ≽ start + 1 and byte_u8(raw, end - 1) ≡ 10 {
+        ending_len ← 1
+    }
+    else {
+        return end
+    }
+
+    let signed ending_start ← end - ending_len
+    mut signed line_start ← start
+
+    for reverse start ‥ ending_start let i {
+        if byte_u8(raw, i) ≡ 10 {
+            line_start ← i + 1
+            break
+        }
+    }
+
+    mut signed line_end ← ending_start
+
+    if line_end ≻ line_start and byte_u8(raw, line_end - 1) ≡ 13 {
+        line_end ← line_end - 1
+    }
+
+    if line_end ≡ line_start then return ending_start
+
+    return end
+}
+
+fn unsigned_end_before_signature(list<b8> raw, signed start, signed m0) → signed {
+    if m0 ≽ start + 2 and byte_u8(raw, m0 - 2) ≡ 13 and byte_u8(raw, m0 - 1) ≡ 10 {
+        return m0 - 2
+    }
+
+    if m0 ≽ start + 1 and byte_u8(raw, m0 - 1) ≡ 10 {
+        return m0 - 1
+    }
+
+    return m0
+}
+
+fn section_end_for_next(list<b8> raw, signed start, bool cur_is_sig, ParsedMarker ∪ none next, signed total) → signed {
+    if next ⊨ none then return total
+
+    if ¬ cur_is_sig and next.is_signature {
+        return unsigned_end_before_signature(raw, start, next.start)
+    }
+
+    return content_end_offset(raw, start, next.start)
+}
+
+fn sha256_hex_bytes(list<b8> data) → string {
+    let list<b8> digest_bytes ← crypto.digest<via sha256>(data) ⊥ []
+    return encoding.hex(digest_bytes)
+}
+
+fn trim_end_ascii_ws(string s) → string {
+    let list<b8> raw ↤ s
+    mut signed end ← raw.length()
+
+    for ∞ while end ≻ 0 {
+        let u8 b ↤ raw[end - 1]
+
+        if b ∈ [32 ∷ u8, 9 ∷ u8, 13 ∷ u8] {
+            end ← end - 1
+        }
+        else {
+            break
+        }
+    }
+
+    return slice_bytes_lossless(raw, 0, end)
+}
+
+fn has_long_base64_line(string content) → bool {
+    let list<string> lines ← content.split("\n")
+
+    for from lines let raw_line {
+        if trim_end_ascii_ws(raw_line).length() ≻ BASE64_MIME_LINE_WIDTH then return true
+    }
+
+    return false
+}
+
+fn verify_base64_section(string path, ParsedMarker marker, string content, mut list<DocumentWarning> warnings) → void ⇥ DocumentError {
+    mut list<b8> decoded ← []
+
+    do {
+        decoded ← encoding.decode_base64(content)
+    }
+    catch err {
+        let string reason ← "§"(err)
+        throw variant InvalidBase64 { logical_path ← path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, message ← "§: line §: invalid base64: §"(path, marker.line, reason), reason ← reason }
+    }
+
+    let string actual ← sha256_hex_bytes(decoded)
+
+    if marker.digest ⊨ none then throw variant Base64HashMissing { logical_path ← path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, message ← "§: line §: base64 section has no sha256 digest"(path, marker.line), actual ← actual }
+
+    if marker.digest ≢ actual then throw variant Base64HashMismatch { logical_path ← path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, message ← "§: line §: base64 section digest does not match its payload"(path, marker.line), actual ← actual }
+
+    if decoded.length() ≻ BASE64_SECTION_CAP {
+        warnings.append(variant Base64OverCap { logical_path ← path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, decoded_bytes ← decoded.length() })
+    }
+
+    if has_long_base64_line(content) {
+        warnings.append(variant Base64LineTooLong { logical_path ← path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line })
+    }
+}
+
+# =========================================================================
+# SECTION COLLECTOR
+# =========================================================================
+class SectionCollector {
+    let string logical_path
+    let list<b8> raw
+    let signed first_header_line
+    mut string ∪ none frontmatter_text = null
+    mut ByteRange ∪ none frontmatter_range = null
+    mut signed ∪ none frontmatter_line = null
+    mut bool has_program = false
+    mut signed program_start = 0
+    mut signed program_end = 0
+    mut signed program_line = 1
+    mut SectionSpan ∪ none test_section = null
+    mut list<SectionSpan> ordered_sections = []
+    mut list<SectionSpan> auxiliary_sections = []
+    mut list<DocumentWarning> warnings = []
+    mut list<string> seen_keys = []
+    mut bool saw_signature = false
+}
+
+fn seen_key(string group, string name) → string {
+    if group ≡ "latex" then return "latex:*"
+
+    return "§\u{0000}§"(group, name)
+}
+
+fn throw_empty_aux(string path, ParsedMarker marker, signed end) → void ⇥ DocumentError {
+    if marker.format ≡ "sexp" then throw variant EmptySexpIrSection { logical_path ← path, byte_offset ← marker.after_line, byte_end ← end, line ← marker.line, message ← "§: line §: the S-expression IR section is empty"(path, marker.line) }
+
+    if marker.format ≡ "lean" then throw variant EmptyLeanSection { logical_path ← path, byte_offset ← marker.after_line, byte_end ← end, line ← marker.line, message ← "§: line §: the lean section is empty"(path, marker.line) }
+
+    if marker.format ≡ "license" then throw variant EmptyLicenseSection { logical_path ← path, byte_offset ← marker.after_line, byte_end ← end, line ← marker.line, message ← "§: line §: the license section is empty"(path, marker.line) }
+
+    if marker.format ≡ "signature" then throw variant EmptySection { logical_path ← path, byte_offset ← marker.after_line, byte_end ← end, line ← marker.line, message ← "§: line §: the § section is empty"(path, marker.line, marker.format), format ← marker.format }
+}
+
+fn check_aux_duplicate_and_empty(mut SectionCollector col, ParsedMarker marker, signed end) → void ⇥ DocumentError {
+    let string group ← section_group(marker.format)
+    let string key ← seen_key(group, marker.name)
+
+    if marker.format ≢ "signature" {
+        if key ∈ col.seen_keys then throw variant DuplicateSection { logical_path ← col.logical_path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, message ← "§: line §: duplicate section `+++ §`"(col.logical_path, marker.line, marker.section_label), section ← marker.section_label }
+    }
+
+    let string content ← slice_bytes_lossless(col.raw, marker.after_line, end)
+
+    if content.trim().length() ≡ 0 {
+        throw_empty_aux(col.logical_path, marker, end)
+    }
+
+    col.seen_keys.append(key)
+}
+
+fn set_program_section(mut SectionCollector col, ParsedMarker marker, signed end, bool explicit_marker) → void ⇥ DocumentError {
+    let string content ← slice_bytes_lossless(col.raw, marker.after_line, end)
+
+    if content.trim().length() ≡ 0 then throw variant EmptyProgram { logical_path ← col.logical_path, byte_offset ← marker.after_line, byte_end ← end, line ← marker.line, message ← "§: line §: the program section is empty"(col.logical_path, marker.line) }
+
+    check_offset_limit(col.logical_path, marker.after_line)
+    col.has_program ← true
+    col.program_start ← marker.after_line
+    col.program_end ← end
+    col.program_line ← marker.line + 1
+
+    if explicit_marker {
+        col.ordered_sections.append(SectionSpan { kind ← Faber, format ← "faber", name ← "", digest ← null, marker_range ← ByteRange { start ← marker.start, end ← marker.after_line }, payload_range ← ByteRange { start ← marker.after_line, end ← end }, line ← marker.line, content ← content })
+    }
+}
+
+fn set_test_section(mut SectionCollector col, ParsedMarker marker, signed end) → void ⇥ DocumentError {
+    let string content ← slice_bytes_lossless(col.raw, marker.after_line, end)
+
+    if content.trim().length() ≡ 0 then throw variant EmptyTest { logical_path ← col.logical_path, byte_offset ← marker.after_line, byte_end ← end, line ← marker.line, message ← "§: line §: the test section is empty"(col.logical_path, marker.line) }
+
+    check_offset_limit(col.logical_path, marker.after_line)
+    let SectionSpan span ← SectionSpan { kind ← FaberTest, format ← "faber", name ← "test", digest ← null, marker_range ← ByteRange { start ← marker.start, end ← marker.after_line }, payload_range ← ByteRange { start ← marker.after_line, end ← end }, line ← marker.line, content ← content }
+    col.test_section ← span
+    col.ordered_sections.append(span)
+}
+
+fn record_legacy_header(list<ParsedMarker> markers, mut SectionCollector col) → signed ⇥ DocumentError {
+    if markers.length() ≺ 2 then throw variant UnterminatedLegacyHeader { logical_path ← col.logical_path, byte_offset ← col.raw.length(), byte_end ← col.raw.length(), line ← null, message ← "§: unterminated frontmatter: the bare +++ header on line 1 is never closed"(col.logical_path) }
+
+    let ParsedMarker opener ← markers[0]
+    let ParsedMarker close ← markers[1]
+
+    if ¬ close.is_bare then throw variant MarkerInsideLegacyHeader { logical_path ← col.logical_path, byte_offset ← close.start, byte_end ← close.after_line, line ← close.line, message ← "§: line §: section marker inside the bare +++ header"(col.logical_path, close.line) }
+
+    let signed header_end ← content_end_offset(col.raw, opener.after_line, close.start)
+    let string header_text ← slice_bytes_lossless(col.raw, opener.after_line, header_end)
+    col.frontmatter_text ← header_text
+    col.frontmatter_range ← ByteRange { start ← opener.after_line, end ← header_end }
+    col.frontmatter_line ← opener.line
+    col.ordered_sections.append(SectionSpan { kind ← Toml, format ← "toml", name ← "", digest ← null, marker_range ← ByteRange { start ← opener.start, end ← opener.after_line }, payload_range ← ByteRange { start ← opener.after_line, end ← header_end }, line ← opener.line, content ← header_text })
+    let ParsedMarker ∪ none next ← markers.get(2)
+    let signed end ← section_end_for_next(col.raw, close.after_line, false, next, col.raw.length())
+    set_program_section(mut col, close, end, false)
+    return 2
+}
+
+fn record_bare_marker(SectionCollector col, ParsedMarker marker, bool opened_with_toml) → void ⇥ DocumentError {
+    if opened_with_toml and ¬ col.has_program {
+        throw variant TomlClosedByBareMarker { logical_path ← col.logical_path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, message ← "§: line §: a bare +++ cannot close a +++ toml header"(col.logical_path, marker.line) }
+    }
+
+    throw variant StrayBareMarker { logical_path ← col.logical_path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, message ← "§: line §: a bare +++ is valid only as the line-1 header pair"(col.logical_path, marker.line) }
+}
+
+fn record_aux_section(mut SectionCollector col, ParsedMarker marker, signed end) → void ⇥ DocumentError {
+    check_aux_duplicate_and_empty(mut col, marker, end)
+    let string content ← slice_bytes_lossless(col.raw, marker.after_line, end)
+
+    if marker.format ≡ "base64" {
+        verify_base64_section(col.logical_path, marker, content, mut col.warnings)
+    }
+
+    check_offset_limit(col.logical_path, marker.after_line)
+    let SectionSpan span ← SectionSpan { kind ← marker.kind, format ← marker.format, name ← marker.name, digest ← marker.digest, marker_range ← ByteRange { start ← marker.start, end ← marker.after_line }, payload_range ← ByteRange { start ← marker.after_line, end ← end }, line ← marker.line, content ← content }
+    col.auxiliary_sections.append(span)
+    col.ordered_sections.append(span)
+}
+
+fn record_toml_section(mut SectionCollector col, ParsedMarker marker, signed end) → void ⇥ DocumentError {
+    if marker.line ≢ col.first_header_line then throw variant TomlNotFirstLine { logical_path ← col.logical_path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, message ← "§: line §: the +++ toml header must be on line 1"(col.logical_path, marker.line) }
+
+    let string content ← slice_bytes_lossless(col.raw, marker.after_line, end)
+    col.frontmatter_text ← content
+    col.frontmatter_range ← ByteRange { start ← marker.after_line, end ← end }
+    col.frontmatter_line ← marker.line
+    col.ordered_sections.append(SectionSpan { kind ← Toml, format ← "toml", name ← "", digest ← null, marker_range ← ByteRange { start ← marker.start, end ← marker.after_line }, payload_range ← ByteRange { start ← marker.after_line, end ← end }, line ← marker.line, content ← content })
+}
+
+fn record_section(mut SectionCollector col, ParsedMarker marker, signed end, bool opened_with_toml) → void ⇥ DocumentError {
+    if col.saw_signature and ¬ marker.is_signature {
+        let string label ← marker.section_label
+        let string msg ← when label.length() ≡ 0 then "§: line §: section marker `+++` cannot follow a signature trailer"(col.logical_path, marker.line) else "§: line §: section `+++ §` cannot follow a signature trailer"(col.logical_path, marker.line, label)
+        throw variant SectionAfterSignature { logical_path ← col.logical_path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, message ← msg, section ← label }
+    }
+
+    if marker.is_signature {
+        col.saw_signature ← true
+    }
+
+    if marker.is_bare {
+        record_bare_marker(col, marker, opened_with_toml)
+        return
+    }
+
+    if marker.is_toml {
+        record_toml_section(mut col, marker, end)
+        return
+    }
+
+    if marker.is_faber {
+        if col.has_program then throw variant DuplicateSection { logical_path ← col.logical_path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, message ← "§: line §: duplicate section `+++ §`"(col.logical_path, marker.line, marker.section_label), section ← marker.section_label }
+
+        set_program_section(mut col, marker, end, true)
+        return
+    }
+
+    if marker.is_faber_test {
+        if col.test_section ⊭ none then throw variant DuplicateSection { logical_path ← col.logical_path, byte_offset ← marker.start, byte_end ← marker.after_line, line ← marker.line, message ← "§: line §: duplicate section `+++ §`"(col.logical_path, marker.line, marker.section_label), section ← marker.section_label }
+
+        set_test_section(mut col, marker, end)
+        return
+    }
+
+    record_aux_section(mut col, marker, end)
+}
+
+# =========================================================================
+# CONTEXT RESOLUTION & PUBLIC ENTRY POINTS
+# =========================================================================
+fn merge_aliases(map<string, string> base, FileFrontmatter ∪ none fm) → map<string, string> {
+    mut map<string, string> out ← empty
+
+    for ref base let k {
+        out[k] ← base[k]
+    }
+
+    if fm ⊨ none then return out
+
+    let RoutesFieldResult res ← fm_routes_result(fm)
+
+    match res {
+        case Valid let aliases {
+            for ref aliases let k {
+                out[k] ← aliases[k]
+            }
+        }
+        default {}
+    }
+
+    return out
+}
+
+fn resolve_effective_selector(string ∪ none override_val, MetadataFieldResult fm_val) → string ∪ none {
+    if override_val ⊭ none then return override_val
+
+    match fm_val {
+        case Present let v then return v
+        default then return null
+    }
+}
+
+fn finish_peeled(SectionCollector col, string ∪ none shebang, DocumentContext ctx) → PeeledDocument ⇥ DocumentError {
+    mut signed body_offset ← 0
+    mut signed body_end ← 0
+    mut signed base_line ← 1
+    mut string body ← ""
+
+    if col.has_program {
+        body_offset ← col.program_start
+        body_end ← col.program_end
+        base_line ← col.program_line
+        body ← slice_bytes_lossless(col.raw, body_offset, body_end)
+    }
+    elif col.test_section ⊭ none {
+        let SectionSpan test ← col.test_section
+        body_offset ← test.payload_range.start
+        body_end ← body_offset
+        base_line ← test.line + 1
+    }
+    else {
+        let SectionSpan ∪ none first_ir ← col.auxiliary_sections.find(fn (SectionSpan s) capture ∴ s.format ≡ "sexp")
+
+        if first_ir ⊨ none then throw variant MissingProgram { logical_path ← col.logical_path, byte_offset ← 0, byte_end ← 0, line ← null, message ← "§: the file has section markers but no +++ faber program or test section"(col.logical_path) }
+
+        body_offset ← first_ir.payload_range.start
+        body_end ← body_offset
+        base_line ← first_ir.line + 1
+    }
+
+    mut FileFrontmatter ∪ none fm ← null
+
+    if col.frontmatter_text ⊭ none and col.frontmatter_range ⊭ none {
+        let ByteRange fr ← col.frontmatter_range
+        fm ← parse_file_frontmatter(col.logical_path, col.frontmatter_text, fr.start, fr.end, col.frontmatter_line)
+    }
+
+    let MetadataFieldResult fm_locale_res ← when fm ⊨ none then variant FieldAbsent else fm_locale_result(fm)
+    let MetadataFieldResult fm_edition_res ← when fm ⊨ none then variant FieldAbsent else fm_edition_result(fm)
+    let BodyCoordinateMap coords ← build_coord_map(col.logical_path, body_offset, body_end - body_offset, base_line, body)
+    return PeeledDocument { logical_path ← col.logical_path, shebang ← shebang, frontmatter_text ← col.frontmatter_text, frontmatter_range ← col.frontmatter_range, frontmatter ← fm, body ← body, body_range ← ByteRange { start ← body_offset, end ← body_end }, body_byte_offset ← body_offset, has_program ← col.has_program, scan_coords ← coords, test_section ← col.test_section, ordered_sections ← col.ordered_sections, auxiliary_sections ← col.auxiliary_sections, warnings ← col.warnings, context ← ctx, effective_locale ← resolve_effective_selector(ctx.locale_override, fm_locale_res), effective_edition ← resolve_effective_selector(ctx.edition_override, fm_edition_res), route_aliases ← merge_aliases(ctx.route_aliases, fm) }
+}
+
+fn scan_and_parse_markers(string logical_path, list<b8> raw, signed first_header_line) → list<ParsedMarker> ⇥ DocumentError {
+    let list<MarkerLine> lines ← scan_marker_lines_bytes(raw, first_header_line)
+    mut list<ParsedMarker> out ← []
+
+    for from lines let ml {
+        out.append(parse_marker(logical_path, ml))
+    }
+
+    return out
+}
+
+fn record_shebang_span(signed content_start, string shebang, mut SectionCollector col) → void {
+    col.ordered_sections.append(SectionSpan { kind ← Shebang, format ← "shebang", name ← "", digest ← null, marker_range ← ByteRange { start ← 0, end ← content_start }, payload_range ← ByteRange { start ← 0, end ← content_start }, line ← 1, content ← shebang })
+}
+
+fn build_marker_free_document(string logical_path, list<b8> raw, signed content_start, signed first_header_line, string ∪ none shebang, DocumentContext ctx) → PeeledDocument ⇥ DocumentError {
+    check_offset_limit(logical_path, content_start)
+    let signed total ← raw.length()
+    let string body ← slice_bytes_lossless(raw, content_start, total)
+    mut list<SectionSpan> ordered ← []
+
+    if shebang ⊭ none {
+        ordered.append(SectionSpan { kind ← Shebang, format ← "shebang", name ← "", digest ← null, marker_range ← ByteRange { start ← 0, end ← content_start }, payload_range ← ByteRange { start ← 0, end ← content_start }, line ← 1, content ← shebang })
+    }
+
+    let BodyCoordinateMap coords ← build_coord_map(logical_path, content_start, total - content_start, first_header_line, body)
+    return PeeledDocument { logical_path ← logical_path, shebang ← shebang, frontmatter_text ← null, frontmatter_range ← null, frontmatter ← null, body ← body, body_range ← ByteRange { start ← content_start, end ← total }, body_byte_offset ← content_start, has_program ← true, scan_coords ← coords, test_section ← null, ordered_sections ← ordered, auxiliary_sections ← [], warnings ← [], context ← ctx, effective_locale ← ctx.locale_override, effective_edition ← ctx.edition_override, route_aliases ← merge_aliases(ctx.route_aliases, null) }
+}
+
+fn collect_with_markers(string logical_path, list<b8> raw, signed content_start, signed first_header_line, string ∪ none shebang, list<ParsedMarker> markers, DocumentContext ctx) → PeeledDocument ⇥ DocumentError {
+    mut SectionCollector col ← SectionCollector { logical_path ← logical_path, raw ← raw, first_header_line ← first_header_line }
+
+    if shebang ⊭ none {
+        record_shebang_span(content_start, shebang, mut col)
+    }
+
+    let ParsedMarker first ← markers[0]
+    mut signed rest_start ← 0
+
+    if first.is_bare and first.line ≡ first_header_line {
+        rest_start ← record_legacy_header(markers, mut col)
+    }
+    else {
+        record_implicit_program(content_start, first_header_line, first, mut col)
+    }
+
+    let bool opened_with_toml ← first.is_toml
+
+    for range rest_start ‥ markers.length() let idx {
+        let ParsedMarker cur ← markers[idx]
+        let ParsedMarker ∪ none next ← markers.get(idx + 1)
+        let signed end ← section_end_for_next(col.raw, cur.after_line, cur.is_signature, next, col.raw.length())
+        record_section(mut col, cur, end, opened_with_toml)
+    }
+
+    return finish_peeled(col, shebang, ctx)
+}
+
+fn record_implicit_program(signed content_start, signed first_header_line, ParsedMarker first, mut SectionCollector col) → void {
+    let string prefix ← slice_bytes_lossless(col.raw, content_start, first.start)
+
+    if prefix.trim().length() ≡ 0 then return
+
+    let signed end ← when first.is_signature then unsigned_end_before_signature(col.raw, content_start, first.start) else content_end_offset(col.raw, content_start, first.start)
+    col.has_program ← true
+    col.program_start ← content_start
+    col.program_end ← end
+    col.program_line ← first_header_line
+}
+
+@ public
+fn peel_document(string logical_path, string raw_text, DocumentContext ctx) → PeeledDocument ⇥ DocumentError {
+    let list<b8> raw ↤ raw_text
+
+    if has_utf8_bom(raw) then throw variant ByteOrderMark { logical_path ← logical_path, byte_offset ← 0, byte_end ← 3, line ← null, message ← "§: a byte order mark is not allowed at the start of a source file"(logical_path) }
+
+    let ShebangSpan sb ← shebang_end_offset(raw)
+    let signed content_start ← sb.end
+    let signed first_header_line ← sb.first_header_line
+    let string ∪ none shebang ← when content_start ≻ 0 then slice_bytes_lossless(raw, 0, content_start) else null
+    let list<ParsedMarker> markers ← scan_and_parse_markers(logical_path, raw, first_header_line)
+
+    if markers.length() ≡ 0 then return build_marker_free_document(logical_path, raw, content_start, first_header_line, shebang, ctx)
+
+    return collect_with_markers(logical_path, raw, content_start, first_header_line, shebang, markers, ctx)
+}
+
+@ public
+fn peel_raw_source(string logical_path, string raw_text) → PeeledDocument ⇥ DocumentError {
+    return peel_document(logical_path, raw_text, default_document_context())
+}
+
+@ public
+fn peel_document_bytes(string logical_path, list<b8> raw_bytes, DocumentContext ctx) → PeeledDocument ⇥ DocumentError {
+    if has_utf8_bom(raw_bytes) then throw variant ByteOrderMark { logical_path ← logical_path, byte_offset ← 0, byte_end ← 3, line ← null, message ← "§: a byte order mark is not allowed at the start of a source file"(logical_path) }
+
+    do {
+        let string text ↤ raw_bytes
+        return peel_document(logical_path, text, ctx)
+    }
+    catch err {
+        let string reason ← "§"(err)
+        throw variant InvalidUtf8 { logical_path ← logical_path, byte_offset ← 0, byte_end ← raw_bytes.length(), line ← null, message ← "§: invalid UTF-8 source bytes: §"(logical_path, reason), reason ← reason }
+    }
+}
+
+# =========================================================================
+# STREAM TEXT NORMALIZATION
+# =========================================================================
+@ public
+fn normalize_section_text(string text) → string {
+    let string unified ← text.replace("\r\n", "\n")
+    let list<string> raw_lines ← unified.split("\n")
+    mut list<string> trimmed ← []
+
+    for from raw_lines let ln {
+        trimmed.append(trim_end_ascii_ws(ln))
+    }
+
+    mut signed start ← trimmed.length()
+
+    for exclusive trimmed.length() let i {
+        if trimmed[i].length() ≻ 0 {
+            start ← i
+            break
+        }
+    }
+
+    if start ≡ trimmed.length() then return ""
+
+    mut signed end ← start
+
+    for reverse start ‥ trimmed.length() let i {
+        if trimmed[i].length() ≻ 0 {
+            end ← i + 1
+            break
+        }
+    }
+
+    mut list<string> kept ← []
+
+    for range start ‥ end let i {
+        kept.append(trimmed[i])
+    }
+
+    return kept.join("\n")
+}
+
+@ public
+fn stream_section_text(string source, SectionStream stream) → string ∪ none {
+    let string target ← section_stream_name(stream)
+
+    do {
+        let PeeledDocument doc ← peel_raw_source("<stream>", source)
+        let SectionSpan ∪ none sec ← stream_sections(doc).find(fn (SectionSpan s) capture ∴ s.name ≡ target)
+
+        if sec ⊨ none then return null
+
+        if sec.format ≡ "base64" {
+            let list<b8> decoded ← encoding.decode_base64(sec.content)
+            return decoded ↦ string ⊥ ""
+        }
+
+        let string norm ← normalize_section_text(sec.content)
+
+        if norm.length() ≻ 0 then return "§\n"(norm)
+
+        return norm
+    }
+    catch err {
+        return null
+    }
+}
+
++++ faber test
+import from "faber:fs"
+
+fn read_fixture(string path) → string {
+    return fs.read_file<string>(path) ⊥ ""
+}
+
+fn must_peel(string path, string raw) → PeeledDocument {
+    do {
+        return peel_raw_source(path, raw)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+fn must_peel_ctx(string path, string raw, DocumentContext ctx) → PeeledDocument {
+    do {
+        return peel_document(path, raw, ctx)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+fn assert_exact_slice(string raw, ByteRange r, string expected) → void {
+    let list<b8> bytes ↤ raw
+    let string actual ← bytes[r.start ‥ r.end] ↦ string ⊥ ""
+    assert actual ≡ expected
+}
+
+fn assert_opt_str(string ∪ none actual, string expected) → void {
+    assert (actual ⁇ "") ≡ expected
+}
+
+fn assert_opt_int(signed ∪ none actual, signed expected) → void {
+    if actual ⊨ none then panic "expected unsigned, got none"
+
+    assert actual ≡ expected
+}
+
+fn assert_peel_err_issue(string path, string raw, string expected_issue) → void {
+    do {
+        let PeeledDocument ? ← peel_raw_source(path, raw)
+        panic "expected error § for §"(expected_issue, path)
+    }
+    catch err {
+        assert document_error_issue(err) ≡ expected_issue
+    }
+}
+
+fn assert_peel_err_line(string path, string raw, string expected_issue, signed expected_line) → void {
+    do {
+        let PeeledDocument ? ← peel_raw_source(path, raw)
+        panic "expected error § for §"(expected_issue, path)
+    }
+    catch err {
+        assert document_error_issue(err) ≡ expected_issue
+        assert_opt_int(err.line, expected_line)
+    }
+}
+
+describe "A6 reference test-only documents" {
+    test "case/sections/test-only-file.fab" {
+        let string path ← "corpus/reference/case/sections/test-only-file.fab"
+        let string raw ← read_fixture(path)
+        assert raw.length() ≻ 0
+        let PeeledDocument doc ← must_peel(path, raw)
+        assert ¬ doc.has_program
+        assert is_test_only(doc)
+        assert ¬ is_ir_only(doc)
+        assert doc.body ≡ ""
+        assert_opt_str(doc.effective_locale, "en")
+        let SectionSpan ∪ none maybe_test ← doc.test_section
+        if maybe_test ⊨ none then panic "missing test_section"
+        assert doc.body_byte_offset ≡ maybe_test.payload_range.start
+        assert_exact_slice(raw, maybe_test.payload_range, maybe_test.content)
+        assert doc.ordered_sections.length() ≡ 2
+        assert doc.ordered_sections[0].kind ≡ Toml
+        assert doc.ordered_sections[1].kind ≡ FaberTest
+        assert maybe_test.line ≡ 10
+        assert doc.auxiliary_sections.length() ≡ 0
+    }
+
+    test "case/tensor/host-tensor-test.fab" {
+        let string path ← "corpus/reference/case/tensor/host-tensor-test.fab"
+        let string raw ← read_fixture(path)
+        assert raw.length() ≻ 0
+        let PeeledDocument doc ← must_peel(path, raw)
+        assert ¬ doc.has_program
+        assert is_test_only(doc)
+        assert_opt_str(doc.effective_locale, "la")
+        let SectionSpan ∪ none maybe_test ← doc.test_section
+        if maybe_test ⊨ none then panic "missing test_section"
+        assert doc.body_byte_offset ≡ maybe_test.payload_range.start
+        assert_exact_slice(raw, maybe_test.payload_range, maybe_test.content)
+        assert maybe_test.content.contains("probandum")
+        assert maybe_test.line ≡ 10
+    }
+
+    test "operator-group/store-rule/store-overflow-trap.fab" {
+        let string path ← "corpus/reference/operator-group/store-rule/store-overflow-trap.fab"
+        let string raw ← read_fixture(path)
+        assert raw.length() ≻ 0
+        let PeeledDocument doc ← must_peel(path, raw)
+        assert ¬ doc.has_program
+        assert is_test_only(doc)
+        assert_opt_str(doc.effective_locale, "en")
+        let SectionSpan ∪ none maybe_test ← doc.test_section
+        if maybe_test ⊨ none then panic "missing test_section"
+        assert doc.body_byte_offset ≡ maybe_test.payload_range.start
+        assert_exact_slice(raw, maybe_test.payload_range, maybe_test.content)
+        assert maybe_test.content.contains("expect_failure")
+        assert maybe_test.line ≡ 14
+    }
+
+    test "operator-group/store-rule/store-rule-narrow-trap.fab" {
+        let string path ← "corpus/reference/operator-group/store-rule/store-rule-narrow-trap.fab"
+        let string raw ← read_fixture(path)
+        assert raw.length() ≻ 0
+        let PeeledDocument doc ← must_peel(path, raw)
+        assert ¬ doc.has_program
+        assert is_test_only(doc)
+        assert_opt_str(doc.effective_locale, "en")
+        let SectionSpan ∪ none maybe_test ← doc.test_section
+        if maybe_test ⊨ none then panic "missing test_section"
+        assert doc.body_byte_offset ≡ maybe_test.payload_range.start
+        assert_exact_slice(raw, maybe_test.payload_range, maybe_test.content)
+        assert maybe_test.content.contains("expect_failure")
+        assert maybe_test.line ≡ 14
+    }
+}
+
+describe "mixed, stream, and license corpus fixtures" {
+    test "case/sections/program-and-tests.fab" {
+        let string path ← "corpus/reference/case/sections/program-and-tests.fab"
+        let string raw ← read_fixture(path)
+        assert raw.length() ≻ 0
+        let PeeledDocument doc ← must_peel(path, raw)
+        assert doc.has_program
+        assert ¬ is_test_only(doc)
+        assert_opt_str(doc.effective_locale, "en")
+        assert_exact_slice(raw, doc.body_range, doc.body)
+        assert doc.body.contains("fn double")
+        assert ¬ doc.body.contains(«test "doubles"»)
+        assert ¬ doc.body.contains("+++ text stdout")
+        let SectionSpan ∪ none maybe_test ← doc.test_section
+        if maybe_test ⊨ none then panic "missing test_section"
+        assert_exact_slice(raw, maybe_test.payload_range, maybe_test.content)
+        assert maybe_test.content.contains("assert double(21)")
+        assert maybe_test.line ≡ 24
+        let list<SectionSpan> streams ← stream_sections(doc)
+        assert streams.length() ≡ 1
+        assert streams[0].kind ≡ StreamText
+        assert streams[0].name ≡ "stdout"
+        assert streams[0].line ≡ 29
+        assert_exact_slice(raw, streams[0].payload_range, streams[0].content)
+        assert normalize_section_text(streams[0].content) ≡ "42"
+        assert raw_offset(doc.scan_coords, 0) ≡ doc.body_byte_offset
+        assert raw_line_for_body_offset(doc.scan_coords, 0) ≡ 13
+    }
+
+    test "case/sections/base64-streams.fab validates sha256 digests" {
+        let string path ← "corpus/reference/case/sections/base64-streams.fab"
+        let string raw ← read_fixture(path)
+        assert raw.length() ≻ 0
+        let PeeledDocument doc ← must_peel(path, raw)
+        assert doc.has_program
+        assert doc.warnings.length() ≡ 0
+        let list<SectionSpan> streams ← stream_sections(doc)
+        assert streams.length() ≡ 2
+        assert streams[0].kind ≡ StreamBase64
+        assert streams[0].name ≡ "stdin"
+        assert streams[1].kind ≡ StreamBase64
+        assert streams[1].name ≡ "stdout"
+        assert_opt_str(streams[0].digest, "fe6d6011fd4c94a025660d7bacaf1ca9c799bff49abb8eaf258a8d905f64b23a")
+        assert_exact_slice(raw, streams[0].payload_range, streams[0].content)
+        assert_exact_slice(raw, streams[1].payload_range, streams[1].content)
+        assert_opt_str(stream_section_text(raw, Stdin), "one  \ntwo\n")
+    }
+
+    test "case/sections/license-sections.fab preserves licenses outside program" {
+        let string path ← "corpus/reference/case/sections/license-sections.fab"
+        let string raw ← read_fixture(path)
+        assert raw.length() ≻ 0
+        let PeeledDocument doc ← must_peel(path, raw)
+        assert doc.has_program
+        let list<SectionSpan> lics ← license_sections(doc)
+        assert lics.length() ≡ 2
+        assert lics[0].name ≡ "mit"
+        assert lics[1].name ≡ "apache-2.0"
+        assert_exact_slice(raw, lics[0].payload_range, lics[0].content)
+        assert_exact_slice(raw, lics[1].payload_range, lics[1].content)
+        assert ¬ doc.body.contains("SPDX-License-Identifier")
+    }
+}
+
+describe "context, metadata, and empty vs missing program" {
+    test "marker-free empty file has_program is true" {
+        let PeeledDocument doc ← must_peel("empty.fab", "")
+        assert doc.has_program
+        assert doc.body ≡ ""
+        assert doc.frontmatter ⊨ none
+        assert doc.ordered_sections.length() ≡ 0
+    }
+
+    test "supplied context overrides frontmatter locale and merges route aliases" {
+        let string src ← «+++ toml
+locale = "en"
+edition = "hyginus"
+
+[routes]
+ui = "@org/app/ui"
+
++++ faber
+main {}
+»
+        mut map<string, string> ctx_routes ← empty
+        ctx_routes["api"] ← "@org/api"
+        let DocumentContext ctx ← DocumentContext { locale_override ← "la", edition_override ← null, route_aliases ← ctx_routes }
+        let PeeledDocument doc ← must_peel_ctx("ctx.fab", src, ctx)
+        assert_opt_str(doc.effective_locale, "la")
+        assert_opt_str(doc.effective_edition, "hyginus")
+        assert_opt_str(doc.route_aliases.get("api"), "@org/api")
+        assert_opt_str(doc.route_aliases.get("ui"), "@org/app/ui")
+        let FileFrontmatter ∪ none maybe_fm ← doc.frontmatter
+        if maybe_fm ⊨ none then panic "missing frontmatter"
+        assert_opt_str(fm_locale(maybe_fm), "en")
+    }
+
+    test "metadata distinguishes absent vs wrong type and validates routes" {
+        let string src ← «+++ toml
+locale = 42
+edition = "balbus"
+
+[routes]
+faber = "@org/bad"
+
++++ faber
+main {}
+»
+        let PeeledDocument doc ← must_peel("meta.fab", src)
+        let FileFrontmatter ∪ none maybe_fm ← doc.frontmatter
+        if maybe_fm ⊨ none then panic "missing frontmatter"
+        assert fm_locale(maybe_fm) ⊨ none
+        let MetadataFieldResult loc_res ← fm_locale_result(maybe_fm)
+        match loc_res {
+            case WrongType then assert true
+            default then assert false
+        }
+        let MetadataFieldResult ver_res ← fm_faber_version_result(maybe_fm)
+        match ver_res {
+            case FieldAbsent then assert true
+            default then assert false
+        }
+        let MetadataFieldResult ed_res ← fm_edition_result(maybe_fm)
+        match ed_res {
+            case Present let val then assert val ≡ "balbus"
+            default then assert false
+        }
+        let RoutesFieldResult route_res ← fm_routes_result(maybe_fm)
+        match route_res {
+            case Invalid let reason then assert reason.contains("reserved or invalid")
+            default then assert false
+        }
+    }
+
+    test "version req parsing and matching" {
+        let FaberVersionReq ∪ none req ← parse_faber_version_req("1.34.0 ‥ 2.0.0")
+        if req ⊨ none then panic "missing req"
+        let FaberVersion ∪ none v134 ← parse_faber_version("1.34.0")
+        let FaberVersion ∪ none v200 ← parse_faber_version("2.0.0")
+        if v134 ⊨ none or v200 ⊨ none then panic "missing version"
+        assert faber_version_req_matches(req, v134)
+        assert ¬ faber_version_req_matches(req, v200)
+        assert parse_faber_version_req("1.34.0..2.0.0") ⊨ none
+        assert parse_faber_version_req("2.0.0 ‥ 1.34.0") ⊨ none
+    }
+}
+
+describe "signature Single-EOL law and literal-aware markers" {
+    test "terminal signature strips exactly one EOL" {
+        let string unsigned ← «+++ toml
+locale = "en"
+
++++ faber
+main {}
+»
+        let string hex ← "429d11a1bbcf06923cde1e5186467c4da161898a5e65cf6429aa59bd02243cff"
+        let string signed ← "§\n+++ signature ed25519 sha256:§\nversion = 1\n"(unsigned, hex)
+        let PeeledDocument before ← must_peel("u.fab", unsigned)
+        let PeeledDocument after ← must_peel("s.fab", signed)
+        assert after.body ≡ before.body
+        assert after.body_byte_offset ≡ before.body_byte_offset
+        let list<SectionSpan> sigs ← signature_sections(after)
+        assert sigs.length() ≡ 1
+        assert sigs[0].name ≡ "ed25519"
+        assert_opt_str(sigs[0].digest, "sha256:§"(hex))
+        assert_exact_slice(signed, sigs[0].payload_range, sigs[0].content)
+    }
+
+    test "marker-like lines inside guillemet and backtick stay payload" {
+        let string src ← «+++ faber
+main {
+    let string s ← ««
++++ out
++++ faber test
+»»
+}
+
++++ faber test
+test "t" {}
+»
+        let PeeledDocument doc ← must_peel("lit.fab", src)
+        assert doc.body.contains("+++ out")
+        let SectionSpan ∪ none maybe_test ← doc.test_section
+        if maybe_test ⊨ none then panic "missing test_section"
+        assert maybe_test.line ≡ 9
+    }
+
+    test "shebang peels before line-2 toml and keeps offsets exact" {
+        let string src ← "#!/usr/bin/env fsh\n+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n"
+        let PeeledDocument doc ← must_peel("shebang.fab", src)
+        assert_opt_str(doc.shebang, "#!/usr/bin/env fsh\n")
+        assert_opt_str(doc.effective_locale, "en")
+        assert_exact_slice(src, doc.body_range, doc.body)
+        assert raw_line_for_body_offset(doc.scan_coords, 0) ≡ 6
+        assert doc.ordered_sections[0].kind ≡ Shebang
+        assert doc.ordered_sections[1].kind ≡ Toml
+        assert doc.ordered_sections[2].kind ≡ Faber
+    }
+
+    test "signature Single-EOL preserves CRLF and blank lines verbatim" {
+        let string hex ← "bef92e05a32eff9f035f4231510387621c5dce5a25c5580abcb02f91d3457715"
+        let string unsigned_crlf ← "main {}\r\n\r\n"
+        let string signed_crlf ← "§\r\n+++ signature ed25519 sha256:§\r\nversion = 1\r\n"(unsigned_crlf, hex)
+        let PeeledDocument before ← must_peel("u.fab", unsigned_crlf)
+        let PeeledDocument after ← must_peel("s.fab", signed_crlf)
+        assert after.body ≡ before.body
+        assert after.body_byte_offset ≡ before.body_byte_offset
+        let list<SectionSpan> sigs ← signature_sections(after)
+        assert sigs.length() ≡ 1
+        assert_exact_slice(signed_crlf, sigs[0].payload_range, sigs[0].content)
+    }
+
+    test "normalize_section_text trims edges and preserves interior blanks" {
+        assert normalize_section_text("\r\n  \nalpha  \t\r\n\r\nbeta\t\n\n") ≡ "alpha\n\nbeta"
+        assert normalize_section_text("   \r\n\t\n") ≡ ""
+    }
+}
+
+describe "malformed boundaries and header errors" {
+    test "rejects UTF-8 BOM" {
+        let list<b8> bom_bytes ← [239 ∷ b8, 187 ∷ b8, 191 ∷ b8, 109 ∷ b8, 97 ∷ b8, 105 ∷ b8, 110 ∷ b8]
+        do {
+            let PeeledDocument ? ← peel_document_bytes("bom.fab", bom_bytes, default_document_context())
+            panic "expected BOM error"
+        }
+        catch err {
+            assert document_error_issue(err) ≡ "byte_order_mark"
+            assert err.byte_offset ≡ 0
+            assert err.byte_end ≡ 3
+            assert err.line ⊨ none
+        }
+    }
+
+    test "rejects section after terminal signature" {
+        let string hex ← "0000000000000000000000000000000000000000000000000000000000000000"
+        let string src ← «+++ faber
+main {}
+
++++ signature ed25519 sha256:§
+version = 1
+
++++ faber test
+test "t" {}
+»(hex)
+        assert_peel_err_line("after-sig.fab", src, "section_after_signature", 7)
+    }
+
+    test "rejects golden stream format names as unknown_section_format" {
+        for from ["+++ out\nhi\n", "+++ err\nhi\n", "+++ exit\n0\n"] let bad {
+            assert_peel_err_line("bad-stream.fab", bad, "unknown_section_format", 1)
+        }
+    }
+
+    test "rejects missing vs empty program distinctly" {
+        assert_peel_err_issue("missing.fab", «+++ toml
+locale = "en"
+», "missing_faber_section")
+        assert_peel_err_line("empty-prog.fab", "+++ faber\n   \n", "empty_faber_section", 1)
+        assert_peel_err_line("empty-test.fab", "+++ faber test\n   \n", "empty_faber_test_section", 1)
+        assert_peel_err_line("empty-lic.fab", "main {}\n\n+++ license mit\n  \n", "empty_license_section", 3)
+        assert_peel_err_line("empty-sig.fab", "main {}\n\n+++ signature ed25519 sha256:0000000000000000000000000000000000000000000000000000000000000000\n", "empty_section", 3)
+    }
+
+    test "rejects malformed legacy, toml, base64, and duplicate markers" {
+        assert_peel_err_issue("legacy.fab", «+++
+locale = "en"
+», "unterminated_legacy_header")
+        assert_peel_err_line("toml-late.fab", «main {}
+
++++ toml
+locale = "en"
+», "toml_not_first_line", 3)
+        assert_peel_err_line("bad-toml.fab", "+++ toml\nlocale = [\n\n+++ faber\nmain {}\n", "invalid_frontmatter", 1)
+        assert_peel_err_line("b64-miss.fab", "main {}\n\n+++ base64 stdin\naGVsbG8=\n", "base64_hash_missing", 3)
+        assert_peel_err_line("b64-bad.fab", "main {}\n\n+++ base64 stdin sha256:0000000000000000000000000000000000000000000000000000000000000000\naGVsbG8=\n", "base64_hash_mismatch", 3)
+        assert_peel_err_line("b64-inv.fab", "main {}\n\n+++ base64 stdin\n!!!\n", "invalid_base64", 3)
+        assert_peel_err_line("dup.fab", "+++ faber\nmain {}\n\n+++ faber\nmain {}\n", "duplicate_section", 4)
+        assert_peel_err_line("stray.fab", "main {}\n\n+++\n", "stray_bare_marker", 3)
+        assert_peel_err_line("toml-bare.fab", "+++ toml\nlocale = \"en\"\n\n+++\nmain {}\n", "toml_closed_by_bare_marker", 4)
+        assert_peel_err_line("inside-leg.fab", "+++\nlocale = \"en\"\n\n+++ faber\nmain {}\n", "marker_inside_legacy_header", 4)
+        assert_peel_err_line("empty-ir.fab", "+++ sexp hir\n  \n", "empty_sexp_ir_section", 1)
+        assert_peel_err_line("empty-lean.fab", "main {}\n\n+++ lean proof\n  \n", "empty_lean_section", 3)
+        assert_peel_err_line("bad-name.fab", "main {}\n\n+++ faber tests\nx\n", "unknown_section_name", 3)
+        assert_peel_err_line("bad-sexp.fab", "main {}\n\n+++ sexp bogus\nx\n", "unknown_section_name", 3)
+        assert_peel_err_line("bad-sig.fab", "main {}\n\n+++ signature ED25519 sha256:0000000000000000000000000000000000000000000000000000000000000000\nx\n", "malformed_section_marker", 3)
+        assert_opt_int(section_rank("+++ signature ed25519 sha256:0000000000000000000000000000000000000000000000000000000000000000"), 15)
+        assert section_rank("+++ signature BAD") ⊨ none
+    }
+}
