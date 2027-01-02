@@ -13,8 +13,10 @@ use super::host_fold::{
     HostSpaceOptRouteMode, PreparedFoldPlan, ValidatedFoldInputs,
 };
 use super::host_prep::{HostPrepDecline, PreparedHostFactorTables, ScratchTypes, resolve_scratch_types};
-use super::prefix_bounds::{PrefixBoundDecline, PrefixBoundPlan, plan_prefix_bounds};
-use super::range_proof::{ExecutionTargetContract, IntegerRangeProof, ProvenIntWidth};
+use super::prefix_bounds::{
+    PrefixBoundDecline, PrefixBoundPlan, plan_prefix_bounds, plan_prefix_bounds_for_guarded_row_sum,
+};
+use super::range_proof::{ExecutionTargetContract, FactorIntermediateRanges, IntegerRangeProof, ProvenIntWidth};
 use super::safety::SpaceSafetyReport;
 use crate::lower::FunctionBuilder;
 use crate::lower::expr::HirExpressionLoweringVisitor;
@@ -52,6 +54,9 @@ pub struct HostBoundedCounters {
     pub prefixes_retained: Option<MirLocalId>,
     pub scored_members: Option<MirLocalId>,
     pub seed_probes: Option<MirLocalId>,
+    pub pilot_prefixes_tested: Option<MirLocalId>,
+    pub switched_to_dense: Option<MirLocalId>,
+    pub refinements: Option<MirLocalId>,
 }
 
 /// Request describing a host prefix-pruned factored extremum fold over prepared factor tables.
@@ -63,10 +68,12 @@ pub(in crate::lower) struct HostBoundedFoldRequest<'a> {
     pub tables: &'a PreparedHostFactorTables,
     pub proof: &'a IntegerRangeProof,
     pub safety: &'a SpaceSafetyReport,
+    pub guarded_full_ranges: Option<&'a FactorIntermediateRanges>,
     pub split_depth: usize,
     pub max_scratch_bytes: u64,
     pub prefix_order: HostPrefixOrder,
     pub seed_mode: HostBoundedSeedMode,
+    pub pilot_prefixes: Option<u64>,
     pub counters: HostBoundedCounters,
 }
 
@@ -128,6 +135,7 @@ pub(in crate::lower) struct HostBoundedRouteOptions<'a> {
     pub max_scratch_bytes: u64,
     pub prefix_order: HostPrefixOrder,
     pub seed_mode: HostBoundedSeedMode,
+    pub pilot_prefixes: Option<u64>,
     pub counters: HostBoundedCounters,
     pub dynamic_row_extent_expr: Option<&'a HirExpression>,
     pub preflight_override: Option<IntegerRangeProof>,
@@ -157,8 +165,10 @@ struct ValidatedBoundedPlan {
     scratch: ScratchTypes,
     acc_width: ProvenIntWidth,
     capacity_u64: u64,
+    capacity_i64: i64,
     prefix_count_i64: i64,
     suffix_size_i64: i64,
+    pilot_k_i64: Option<i64>,
     prefix_strides_i64: Vec<i64>,
     pair_offsets: Vec<((usize, usize), i64)>,
     backing_words_i64: i64,
@@ -193,14 +203,25 @@ impl FunctionBuilder<'_> {
             return Err(HostBoundedDecline::ProofMismatch);
         }
 
-        let prefix_plan = plan_prefix_bounds(
-            request.descriptor,
-            &request.tables.layout,
-            request.proof,
-            request.safety,
-            request.split_depth,
-            request.candidate.op.direction(),
-        )?;
+        let prefix_plan = match request.guarded_full_ranges {
+            Some(full_ranges) => plan_prefix_bounds_for_guarded_row_sum(
+                request.descriptor,
+                &request.tables.layout,
+                request.proof,
+                full_ranges,
+                request.safety,
+                request.split_depth,
+                request.candidate.op.direction(),
+            )?,
+            None => plan_prefix_bounds(
+                request.descriptor,
+                &request.tables.layout,
+                request.proof,
+                request.safety,
+                request.split_depth,
+                request.candidate.op.direction(),
+            )?,
+        };
 
         let fold_req = HostFactoredFoldRequest {
             reduction: request.reduction,
@@ -221,6 +242,7 @@ impl FunctionBuilder<'_> {
 
         let capacity_u64 =
             u64::try_from(request.descriptor.capacity()).map_err(|_| HostBoundedDecline::CapacityOverflow)?;
+        let capacity_i64 = i64::try_from(capacity_u64).map_err(|_| HostBoundedDecline::CapacityOverflow)?;
         if let HostBoundedSeedMode::InjectedPosition { dense_position } = request.seed_mode
             && dense_position >= capacity_u64
         {
@@ -248,6 +270,23 @@ impl FunctionBuilder<'_> {
         }
         let suffix_size_i64 = i64::try_from(suffix_size_u64).map_err(|_| HostBoundedDecline::CapacityOverflow)?;
 
+        let is_empty_domain = request.descriptor.is_empty() || request.descriptor.is_constantly_false;
+        let pilot_k_i64 = match request.pilot_prefixes {
+            Some(pilot_k)
+                if !is_empty_domain
+                    && pilot_k > 0
+                    && pilot_k < prefix_count_u64
+                    && request.prefix_order == HostPrefixOrder::Forward =>
+            {
+                let k_i64 = i64::try_from(pilot_k).map_err(|_| HostBoundedDecline::CapacityOverflow)?;
+                if k_i64.checked_mul(suffix_size_i64).is_none() {
+                    return Err(HostBoundedDecline::CapacityOverflow);
+                }
+                Some(k_i64)
+            }
+            _ => None,
+        };
+
         let mut prefix_strides_i64 = vec![1i64; request.split_depth];
         for p in (0..request.split_depth.saturating_sub(1)).rev() {
             prefix_strides_i64[p] = prefix_strides_i64[p + 1]
@@ -257,7 +296,6 @@ impl FunctionBuilder<'_> {
 
         let acc_width = request.proof.accumulator_width;
         let scratch = resolve_scratch_types(self.types, acc_width, acc_width)?;
-        let is_empty_domain = request.descriptor.is_empty() || request.descriptor.is_constantly_false;
 
         let (pair_offsets, backing_words_i64, row_extrema_bytes) = if is_empty_domain
             || prefix_plan.present_free_free_pairs.is_empty()
@@ -304,8 +342,10 @@ impl FunctionBuilder<'_> {
             scratch,
             acc_width,
             capacity_u64,
+            capacity_i64,
             prefix_count_i64,
             suffix_size_i64,
+            pilot_k_i64,
             prefix_strides_i64,
             pair_offsets,
             backing_words_i64,
@@ -971,11 +1011,86 @@ impl FunctionBuilder<'_> {
         &mut self,
         request: HostBoundedFoldRequest<'_>,
     ) -> Result<HostBoundedFoldResult, HostBoundedDecline> {
+        if request.guarded_full_ranges.is_some() || request.proof.preflight.is_some() {
+            return Err(HostBoundedDecline::PrefixBoundDeclined(
+                PrefixBoundDecline::DynamicPreflightNotSupported,
+            ));
+        }
         let plan = self.validate_host_bounded_request(&request)?;
         self.with_host_bounded_transaction(|staged| staged.emit_host_bounded_fold_staged(&request, &plan))
             .map_err(|maybe_err| {
                 maybe_err.unwrap_or(HostBoundedDecline::FoldDeclined(HostFoldDecline::UnsupportedOperator))
             })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_ordinal_range_fold_loop(
+        &mut self,
+        request: &HostBoundedFoldRequest<'_>,
+        fold_req: &HostFactoredFoldRequest<'_>,
+        plan: &ValidatedBoundedPlan,
+        partial: &HostFactoredPartial,
+        const_local: MirLocalId,
+        start_ord: MirOperand,
+        end_ord: MirOperand,
+        exit_block: MirBlockId,
+        span: Span,
+    ) -> Result<(), HostBoundedDecline> {
+        let ord_local = self.declare_prep_local(plan.validated.int_ty, true, span);
+        self.assign(MirPlace::local(ord_local), start_ord, plan.validated.int_ty, span);
+
+        let loop_cond = self.fresh_block(span);
+        let loop_decode = self.fresh_block(span);
+        let loop_increment = self.fresh_block(span);
+
+        self.terminate_current(MirTerminatorKind::Goto(loop_cond), span);
+        self.switch_to(loop_cond);
+        let live_ord = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(ord_local)),
+            end_ord,
+            plan.validated.bool_ty,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: live_ord, then_block: loop_decode, else_block: exit_block },
+            span,
+        );
+
+        self.switch_to(loop_decode);
+        let body_res: Result<(), HostBoundedDecline> = self.with_bindings_snapshot(|builder| {
+            let positions = builder.emit_decode_positions(fold_req, &plan.validated, ord_local, span)?;
+            builder.emit_loop_membership_guard(fold_req, &plan.validated, &positions, loop_increment, span)?;
+            builder.emit_inc_counter(request.counters.scored_members, plan.validated.int_ty, span);
+            let score = builder.emit_factored_score(request.tables, const_local, &positions, &plan.validated, span)?;
+            let coords: Vec<MirOperand> = positions
+                .iter()
+                .map(|&p| MirOperand::Place(MirPlace::local(p)))
+                .collect();
+            builder.emit_update_factored_partial(
+                partial,
+                score.clone(),
+                score,
+                &coords,
+                MirOperand::Place(MirPlace::local(ord_local)),
+                span,
+            );
+            builder.terminate_open_current(MirTerminatorKind::Goto(loop_increment), span);
+            Ok(())
+        });
+        body_res?;
+
+        self.switch_to(loop_increment);
+        let next_ord = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(ord_local)),
+            MirOperand::Constant(MirConstant::Int(1)),
+            plan.validated.int_ty,
+            span,
+        );
+        self.assign(MirPlace::local(ord_local), next_ord, plan.validated.int_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(loop_cond), span);
+        Ok(())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1048,7 +1163,7 @@ impl FunctionBuilder<'_> {
         // 2. Initialize feasible incumbent before the prefix loop.
         let seed_blocks = self.emit_seed_incumbent(request, &fold_req, plan, &partial, const_local, span)?;
 
-        // 3. Disjoint prefix loop with conservative bound + strict bypass branch.
+        // 3. Disjoint prefix loop with conservative bound + strict bypass branch + optional pilot switch.
         let step_local = self.declare_prep_local(plan.validated.int_ty, true, span);
         self.assign(
             MirPlace::local(step_local),
@@ -1056,6 +1171,16 @@ impl FunctionBuilder<'_> {
             plan.validated.int_ty,
             span,
         );
+        let internal_pruned_local = plan.pilot_k_i64.map(|_| {
+            let local = self.declare_prep_local(plan.validated.int_ty, true, span);
+            self.assign(
+                MirPlace::local(local),
+                MirOperand::Constant(MirConstant::Int(0)),
+                plan.validated.int_ty,
+                span,
+            );
+            local
+        });
 
         let prefix_after = self.fresh_block(span);
         let prefix_cond = self.fresh_block(span);
@@ -1183,6 +1308,7 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(prune_skip_block);
+        self.emit_inc_counter(internal_pruned_local, plan.validated.int_ty, span);
         self.emit_inc_counter(request.counters.prefixes_pruned, plan.validated.int_ty, span);
         self.terminate_current(MirTerminatorKind::Goto(prefix_increment), span);
 
@@ -1202,65 +1328,18 @@ impl FunctionBuilder<'_> {
             plan.validated.int_ty,
             span,
         );
-        let ord_local = self.declare_prep_local(plan.validated.int_ty, true, span);
-        self.assign(MirPlace::local(ord_local), suffix_start, plan.validated.int_ty, span);
-
         let suffix_start_idx = self.blocks.len();
-        let suffix_cond = self.fresh_block(span);
-        let suffix_decode = self.fresh_block(span);
-        let suffix_increment = self.fresh_block(span);
-
-        self.terminate_current(MirTerminatorKind::Goto(suffix_cond), span);
-        self.switch_to(suffix_cond);
-        let live_suffix = self.binary_temp(
-            MirBinOp::Lt,
-            MirOperand::Place(MirPlace::local(ord_local)),
+        self.emit_ordinal_range_fold_loop(
+            request,
+            &fold_req,
+            plan,
+            &partial,
+            const_local,
+            suffix_start,
             suffix_end,
-            plan.validated.bool_ty,
+            prefix_increment,
             span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: live_suffix,
-                then_block: suffix_decode,
-                else_block: prefix_increment,
-            },
-            span,
-        );
-
-        self.switch_to(suffix_decode);
-        let suffix_body_res: Result<(), HostBoundedDecline> = self.with_bindings_snapshot(|builder| {
-            let positions = builder.emit_decode_positions(&fold_req, &plan.validated, ord_local, span)?;
-            builder.emit_loop_membership_guard(&fold_req, &plan.validated, &positions, suffix_increment, span)?;
-            builder.emit_inc_counter(request.counters.scored_members, plan.validated.int_ty, span);
-            let score = builder.emit_factored_score(request.tables, const_local, &positions, &plan.validated, span)?;
-            let coords: Vec<MirOperand> = positions
-                .iter()
-                .map(|&p| MirOperand::Place(MirPlace::local(p)))
-                .collect();
-            builder.emit_update_factored_partial(
-                &partial,
-                score.clone(),
-                score,
-                &coords,
-                MirOperand::Place(MirPlace::local(ord_local)),
-                span,
-            );
-            builder.terminate_open_current(MirTerminatorKind::Goto(suffix_increment), span);
-            Ok(())
-        });
-        suffix_body_res?;
-
-        self.switch_to(suffix_increment);
-        let next_ord = self.binary_temp(
-            MirBinOp::Add,
-            MirOperand::Place(MirPlace::local(ord_local)),
-            MirOperand::Constant(MirConstant::Int(1)),
-            plan.validated.int_ty,
-            span,
-        );
-        self.assign(MirPlace::local(ord_local), next_ord, plan.validated.int_ty, span);
-        self.terminate_current(MirTerminatorKind::Goto(suffix_cond), span);
+        )?;
         let suffix_loop_blocks = self.collect_blocks_from(suffix_start_idx)?;
 
         self.switch_to(prefix_increment);
@@ -1271,8 +1350,89 @@ impl FunctionBuilder<'_> {
             plan.validated.int_ty,
             span,
         );
-        self.assign(MirPlace::local(step_local), next_step, plan.validated.int_ty, span);
-        self.terminate_current(MirTerminatorKind::Goto(prefix_cond), span);
+        self.assign(MirPlace::local(step_local), next_step.clone(), plan.validated.int_ty, span);
+        if let (Some(pilot_k_i64), Some(internal_pruned)) = (plan.pilot_k_i64, internal_pruned_local) {
+            let in_pilot = self.binary_temp(
+                MirBinOp::LtEq,
+                next_step.clone(),
+                MirOperand::Constant(MirConstant::Int(pilot_k_i64)),
+                plan.validated.bool_ty,
+                span,
+            );
+            let pilot_count_block = self.fresh_block(span);
+            let pilot_check_block = self.fresh_block(span);
+            let dense_switch_block = self.fresh_block(span);
+
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: in_pilot,
+                    then_block: pilot_count_block,
+                    else_block: prefix_cond,
+                },
+                span,
+            );
+
+            self.switch_to(pilot_count_block);
+            self.emit_inc_counter(request.counters.pilot_prefixes_tested, plan.validated.int_ty, span);
+            let at_pilot_end = self.binary_temp(
+                MirBinOp::Eq,
+                next_step,
+                MirOperand::Constant(MirConstant::Int(pilot_k_i64)),
+                plan.validated.bool_ty,
+                span,
+            );
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: at_pilot_end,
+                    then_block: pilot_check_block,
+                    else_block: prefix_cond,
+                },
+                span,
+            );
+
+            self.switch_to(pilot_check_block);
+            let zero_pruned = self.binary_temp(
+                MirBinOp::Eq,
+                MirOperand::Place(MirPlace::local(internal_pruned)),
+                MirOperand::Constant(MirConstant::Int(0)),
+                plan.validated.bool_ty,
+                span,
+            );
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: zero_pruned,
+                    then_block: dense_switch_block,
+                    else_block: prefix_cond,
+                },
+                span,
+            );
+
+            self.switch_to(dense_switch_block);
+            if let Some(switched_local) = request.counters.switched_to_dense {
+                self.assign(
+                    MirPlace::local(switched_local),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                    plan.validated.int_ty,
+                    span,
+                );
+            }
+            let tail_start_i64 = pilot_k_i64
+                .checked_mul(plan.suffix_size_i64)
+                .ok_or(HostBoundedDecline::CapacityOverflow)?;
+            self.emit_ordinal_range_fold_loop(
+                request,
+                &fold_req,
+                plan,
+                &partial,
+                const_local,
+                MirOperand::Constant(MirConstant::Int(tail_start_i64)),
+                MirOperand::Constant(MirConstant::Int(plan.capacity_i64)),
+                prefix_after,
+                span,
+            )?;
+        } else {
+            self.terminate_current(MirTerminatorKind::Goto(prefix_cond), span);
+        }
 
         self.switch_to(prefix_after);
         let operand = self.emit_finish_factored_partial(&partial, request.reduction, request.descriptor, identity)?;
@@ -1288,6 +1448,49 @@ impl FunctionBuilder<'_> {
             total_scratch_bytes: plan.total_scratch_bytes,
             row_extrema_bytes: plan.row_extrema_bytes,
         })
+    }
+
+    pub(super) fn emit_host_bounded_branch(
+        &mut self,
+        request: HostBoundedFoldRequest<'_>,
+    ) -> Result<HostBoundedFoldResult, HostBoundedDecline> {
+        let span = request.reduction.expr.span;
+        let result_ty_id = request
+            .reduction
+            .expr
+            .ty
+            .ok_or(HostBoundedDecline::FoldDeclined(HostFoldDecline::MissingResultType))?;
+        let result_ty = MirType::semantic(result_ty_id);
+        let bounded_plan = self.validate_host_bounded_request(&request)?;
+
+        let dest = self.push_temp(result_ty, span);
+        let then_block = self.fresh_block(span);
+        let else_block = self.fresh_block(span);
+        let join_block = self.fresh_block(span);
+
+        self.terminate_current(
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Place(MirPlace::local(request.tables.ready_local)),
+                then_block,
+                else_block,
+            },
+            span,
+        );
+
+        self.switch_to(then_block);
+        let bounded_res = self.emit_host_bounded_fold_staged(&request, &bounded_plan)?;
+        self.assign(MirPlace::temp(dest), bounded_res.operand.clone(), result_ty, span);
+        self.terminate_open_current(MirTerminatorKind::Goto(join_block), span);
+
+        self.switch_to(else_block);
+        let direct_operand = self
+            .lower_space_reduction(request.reduction)
+            .ok_or(HostBoundedDecline::FoldDeclined(HostFoldDecline::UnsupportedOperator))?;
+        self.assign(MirPlace::temp(dest), direct_operand, result_ty, span);
+        self.terminate_open_current(MirTerminatorKind::Goto(join_block), span);
+
+        self.switch_to(join_block);
+        Ok(HostBoundedFoldResult { operand: MirOperand::Temp(dest), ..bounded_res })
     }
 
     /// Forced internal route harness for host prefix-pruned factored lowering.
@@ -1330,11 +1533,6 @@ impl FunctionBuilder<'_> {
                 outcome: HostBoundedRouteOutcome::DirectFallback(direct),
             });
         }
-
-        let Some(result_ty_id) = reduction.expr.ty else {
-            return None;
-        };
-        let result_ty = MirType::semantic(result_ty_id);
 
         // Reconstruct safety report only to validate prefix bounds without altering `host_fold`.
         let mut safety_opt = None;
@@ -1386,56 +1584,26 @@ impl FunctionBuilder<'_> {
                 let tables = staged
                     .emit_prepare_host_factor_tables(&prep_req)
                     .map_err(|_| ())?;
-                let bounded_req = HostBoundedFoldRequest {
-                    reduction,
-                    candidate: &candidate,
-                    descriptor: &descriptor,
-                    tables: &tables,
-                    proof,
-                    safety,
-                    split_depth: options.split_depth,
-                    max_scratch_bytes: options.max_scratch_bytes,
-                    prefix_order: options.prefix_order,
-                    seed_mode: options.seed_mode,
-                    counters: options.counters,
-                };
-                let bounded_plan = staged
-                    .validate_host_bounded_request(&bounded_req)
-                    .map_err(|_| ())?;
-
-                let dest = staged.push_temp(result_ty, span);
-                let then_block = staged.fresh_block(span);
-                let else_block = staged.fresh_block(span);
-                let join_block = staged.fresh_block(span);
-
-                staged.terminate_current(
-                    MirTerminatorKind::Branch {
-                        condition: MirOperand::Place(MirPlace::local(tables.ready_local)),
-                        then_block,
-                        else_block,
-                    },
-                    span,
-                );
-
-                staged.switch_to(then_block);
                 let bounded_res = staged
-                    .emit_host_bounded_fold_staged(&bounded_req, &bounded_plan)
+                    .emit_host_bounded_branch(HostBoundedFoldRequest {
+                        reduction,
+                        candidate: &candidate,
+                        descriptor: &descriptor,
+                        tables: &tables,
+                        proof,
+                        safety,
+                        guarded_full_ranges: None,
+                        split_depth: options.split_depth,
+                        max_scratch_bytes: options.max_scratch_bytes,
+                        prefix_order: options.prefix_order,
+                        seed_mode: options.seed_mode,
+                        pilot_prefixes: options.pilot_prefixes,
+                        counters: options.counters,
+                    })
                     .map_err(|_| ())?;
-                staged.assign(MirPlace::temp(dest), bounded_res.operand.clone(), result_ty, span);
-                staged.terminate_open_current(MirTerminatorKind::Goto(join_block), span);
-
-                staged.switch_to(else_block);
-                let direct_operand = staged.lower_space_reduction(reduction).ok_or(())?;
-                staged.assign(MirPlace::temp(dest), direct_operand, result_ty, span);
-                staged.terminate_open_current(MirTerminatorKind::Goto(join_block), span);
-
-                staged.switch_to(join_block);
                 Ok::<_, ()>(HostBoundedRouteResult {
-                    operand: MirOperand::Temp(dest),
-                    outcome: HostBoundedRouteOutcome::Bounded(HostBoundedFoldResult {
-                        operand: MirOperand::Temp(dest),
-                        ..bounded_res
-                    }),
+                    operand: bounded_res.operand.clone(),
+                    outcome: HostBoundedRouteOutcome::Bounded(bounded_res),
                 })
             });
             if let Ok(result) = bounded_attempt {

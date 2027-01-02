@@ -75,6 +75,10 @@ mod float_screen_test;
 mod host_bounded_test;
 
 #[cfg(test)]
+#[path = "host_bounded_plan_test.rs"]
+mod host_bounded_plan_test;
+
+#[cfg(test)]
 #[path = "host_fold_test.rs"]
 mod host_fold_test;
 
