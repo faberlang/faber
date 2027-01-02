@@ -319,20 +319,36 @@ fn full_agg_type_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, Ex
     return parser_types.parse_type(p, mut ts, parent, parser_types.default_expr_reader)
 }
 
+fn sync_agg_stmt_into_expr_ctx(mut parser_expr.ExprContext ctx, parser_stmt.StmtContext sctx) → void {
+    for from sctx.expr_ctx.shaped_operator_spans let sp {
+        ctx.shaped_operator_spans.append(sp)
+    }
+
+    for from sctx.expr_ctx.block_handoffs let h {
+        ctx.block_handoffs.append(h)
+    }
+
+    for from sctx.block_handoffs let h {
+        ctx.block_handoffs.append(parser_expr.ExprBlockHandoff { entry_pos ← h.entry_pos, exit_pos ← h.exit_pos })
+    }
+}
+
 fn full_agg_block_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
-    let parser_expr.ExprContext ? ← ctx
     let ExprHooks ? ← expr_hooks
-    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_new()
+    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_for_locale(ctx.locale_id)
     let parser_stmt.StmtHooks hooks ← make_full_stmt_hooks()
-    return parser_block.parse_block(mut p, mut sctx, hooks, parent)
+    let ast.BlockStmt ∪ none blk ← parser_block.parse_block(mut p, mut sctx, hooks, parent)
+    sync_agg_stmt_into_expr_ctx(mut ctx, sctx)
+    return blk
 }
 
 fn full_agg_stmt_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
-    let parser_expr.ExprContext ? ← ctx
     let ExprHooks ? ← expr_hooks
-    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_new()
+    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_for_locale(ctx.locale_id)
     let parser_stmt.StmtHooks hooks ← make_full_stmt_hooks()
-    return parser_stmt.parse_stmt(mut p, mut sctx, hooks, parent)
+    let ids.StmtId ∪ none sid ← parser_stmt.parse_stmt(mut p, mut sctx, hooks, parent)
+    sync_agg_stmt_into_expr_ctx(mut ctx, sctx)
+    return sid
 }
 
 fn make_full_agg_hooks() → AggregateHooks {
@@ -356,6 +372,84 @@ fn starts_typed_collection_literal(parser.Parser p) → bool {
     }
 }
 
+fn json_int_to_expr(mut parser.Parser p, i64 value, span_mod.Span sp, ids.NodeId ∪ none parent) → ids.ExprId ⇥ storage.StorageError {
+    if value ≺ 0 {
+        let u64 mag ← (-value) ↦ u64 ⊥ 0
+        let ids.ExprId inner ← p.ast.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitInt { value ← mag } }, sp), null)
+        let ids.ExprId neg_id ← p.ast.insert_expr(ast.expr_node_new(variant UnaryExpr { op ← variant OpNeg, operand ← inner }, sp), parent)
+        p.ast.append_child(neg_id.node, inner.node)
+        return neg_id
+    }
+
+    let u64 mag ← value ↦ u64 ⊥ 0
+    return p.ast.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitInt { value ← mag } }, sp), parent)
+}
+
+fn json_array_to_expr(mut parser.Parser p, list<parser_agg.JsonValue> elements, span_mod.Span sp, ids.NodeId ∪ none parent) → ids.ExprId ⇥ storage.StorageError {
+    mut list<ast.ArrayElement> out_elems ← []
+    mut list<ids.ExprId> child_ids ← []
+
+    for from elements let elem {
+        let ids.ExprId eid ← json_value_to_expr(mut p, elem, sp, null)
+        out_elems.append(variant ElemExpr { marker ← null, expr ← eid })
+        child_ids.append(eid)
+    }
+
+    let ids.ExprId arr_id ← p.ast.insert_expr(ast.expr_node_new(variant ArrayExpr { elements ← out_elems }, sp), parent)
+
+    for from child_ids let cid {
+        p.ast.append_child(arr_id.node, cid.node)
+    }
+
+    return arr_id
+}
+
+fn json_object_to_expr(mut parser.Parser p, list<parser_agg.JsonMember> members, span_mod.Span sp, ids.NodeId ∪ none parent) → ids.ExprId ⇥ storage.StorageError {
+    mut list<ast.ObjectField> fields ← []
+    mut list<ids.ExprId> child_ids ← []
+
+    for from members let m {
+        let ids.ExprId vid ← json_value_to_expr(mut p, m.value, m.key_span, null)
+        let ast.ObjectKey key ← variant KeyString { text ← m.key }
+        let ast.ObjectField field ← ast.ObjectField { key ← key, op ← variant InitLegacyEq, value ← vid, via_hint ← null, recovery ← null, span ← m.key_span }
+        fields.append(field)
+        child_ids.append(vid)
+    }
+
+    let ids.ExprId obj_id ← p.ast.insert_expr(ast.expr_node_new(variant ObjectExpr { fields ← fields }, sp), parent)
+
+    for from child_ids let cid {
+        p.ast.append_child(obj_id.node, cid.node)
+    }
+
+    return obj_id
+}
+
+fn json_value_to_expr(mut parser.Parser p, parser_agg.JsonValue jv, span_mod.Span sp, ids.NodeId ∪ none parent) → ids.ExprId ⇥ storage.StorageError {
+    match jv {
+        case JsonNull then return p.ast.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitNull }, sp), parent)
+        case JsonBool let value then return p.ast.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitBool { value ← value } }, sp), parent)
+        case JsonInt let value then return json_int_to_expr(mut p, value, sp, parent)
+        case JsonFloat let value {
+            let symbol.SymbolId txt ← p.interner.intern_raw("§"(value))
+            return p.ast.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitFloatText { value ← value, text ← txt } }, sp), parent)
+        }
+        case JsonString let text then return p.ast.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitString { text ← text } }, sp), parent)
+        case JsonArray let elements then return json_array_to_expr(mut p, elements, sp, parent)
+        case JsonObject let members then return json_object_to_expr(mut p, members, sp, parent)
+    }
+}
+
+fn finish_brace_collection(mut parser.Parser p, parser_agg.CollectionLiteral ∪ none coll, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    if coll ⊨ none then return null
+
+    if coll.expr_id ⊭ none then return coll.expr_id
+
+    if coll.json_value ⊭ none then return json_value_to_expr(mut p, coll.json_value, coll.span, parent)
+
+    return null
+}
+
 fn try_parse_aggregate_expr(mut parser.Parser p, mut parser_expr.ExprContext ctx, ExprHooks eh, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
     let token.Token tok ← p.peek()
     let AggregateHooks ah ← make_full_agg_hooks()
@@ -363,12 +457,7 @@ fn try_parse_aggregate_expr(mut parser.Parser p, mut parser_expr.ExprContext ctx
     match tok.kind {
         case LBrace {
             let parser_agg.CollectionLiteral ∪ none coll ← parser_agg.parse_collection_literal(mut p, mut ctx, eh, ah, parent)
-
-            if coll ⊨ none then return null
-
-            if coll.expr_id ⊭ none then return coll.expr_id
-
-            return p.ast.insert_expr(ast.expr_node_new(variant ObjectExpr { fields ← [] }, coll.span), parent)
+            return finish_brace_collection(mut p, coll, parent)
         }
         case Underscore let ? {
             let token.Token next ← p.peek_at(1)
@@ -499,6 +588,10 @@ fn sync_stmt_ctx_back_to_decl(mut parser_decl.DeclContext dctx, parser_stmt.Stmt
         dctx.expr_ctx.shaped_operator_spans.append(sp)
     }
 
+    for from sctx.expr_ctx.block_handoffs let h {
+        dctx.record_block_handoff(h.entry_pos, h.exit_pos)
+    }
+
     for from sctx.block_handoffs let h {
         dctx.record_block_handoff(h.entry_pos, h.exit_pos)
     }
@@ -514,6 +607,10 @@ fn sync_special_ctx_back_to_stmt(mut parser_stmt.StmtContext sctx, parser_specia
 
     for from sp_ctx.decl_ctx.expr_ctx.shaped_operator_spans let sp {
         sctx.expr_ctx.shaped_operator_spans.append(sp)
+    }
+
+    for from sp_ctx.decl_ctx.expr_ctx.block_handoffs let h {
+        sctx.record_block_handoff(h.entry_pos, h.exit_pos)
     }
 }
 
@@ -908,7 +1005,7 @@ fn parse_test_section_tokens(mut parser.Parser p, string locale_id, unsigned bas
 
 @ public
 fn parse_section(ids.UnitId unit, string role, string logical_path, string content, unsigned base_offset, pk.LocalePack ∪ none pack, parser.ParseOptions options, diagnostic.Edition edition) → ParsedSection ⇥ storage.StorageError {
-    let string locale_id ← when pack ⊨ none then "la" else pack.id
+    let string locale_id ← when pack ⊨ none then "any" else pack.id
     let unsigned unit_raw ← unit.raw ↦ unsigned ⊥ 0
     let lex_scan.LexResult lex_res ← lex_section_full(content, pack, unit_raw, logical_path, edition)
     let tuple<span_mod.Span ∪ none, span_mod.Span ∪ none> bounds ← compute_token_span_bounds(lex_res.tokens, base_offset)
@@ -1067,7 +1164,7 @@ fn parse_batch_item(unsigned unit_id, request.BatchCaseRequest item, string raw_
 @ public
 fn parse_source_standalone(string logical_path, string raw_source, pk.LocalePack ∪ none pack, bool enable_trace coalesce false) → ParsedDocument {
     mut diagnostic.DiagnosticBag bag ← diagnostic.bag_new()
-    let string locale_id ← when pack ⊨ none then "la" else pack.id
+    let string locale_id ← when pack ⊨ none then "any" else pack.id
     let response.ProviderInfo prov ← response.ProviderInfo { name ← "native_faber", version ← "0.1.0", revision ← "standalone" }
     let request.BatchCaseRequest item ← request.BatchCaseRequest { schema ← 1, case_id ← logical_path, logical_path ← logical_path, original_sha256 ← "", locale ← locale_id, relative_input_path ← logical_path, library_context_sha256 ← "", section_roles ← request.SectionRoles { has_program ← true, has_test_section ← false, test_only ← false } }
     let document.PeeledDocument doc
@@ -1478,5 +1575,168 @@ fn ok() → signed {
         let response.CandidateCaseResponse batch_resp ← parse_batch_item(99 ↦ unsigned, item, src, env, test_provider(), "native_worker")
         assert response.outcome_name(batch_resp.outcome) ≡ "unsupported"
         assert response.stage_name(batch_resp.stage) ≡ "source_analysis"
+    }
+}
+
+fn is_json_bool_value(ast.AstStore store, ids.ExprId val_id, bool expected) → bool {
+    do {
+        let ast.ExprNode n ← store.expr(val_id)
+
+        match n.kind {
+            case LiteralExpr let lit {
+                match lit {
+                    case LitBool let v then return v ≡ expected
+                    default then return false
+                }
+            }
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn is_json_int_value(ast.AstStore store, ids.ExprId val_id, u64 expected) → bool {
+    do {
+        let ast.ExprNode n ← store.expr(val_id)
+
+        match n.kind {
+            case LiteralExpr let lit {
+                match lit {
+                    case LitInt let v then return v ≡ expected
+                    default then return false
+                }
+            }
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn is_json_neg_int_value(ast.AstStore store, ids.ExprId val_id, u64 expected) → bool {
+    do {
+        let ast.ExprNode n ← store.expr(val_id)
+
+        match n.kind {
+            case UnaryExpr let op, operand {
+                match op {
+                    case OpNeg then return is_json_int_value(store, operand, expected)
+                    default then return false
+                }
+            }
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn check_json_object_field(ParsedSection sec, ast.ObjectField f, string expected_key) → bool {
+    match f.key {
+        case KeyString let sym {
+            let string k ← sec.interner.resolve(sym) ⁇ ""
+            return k ≡ expected_key
+        }
+        default then return false
+    }
+}
+
+fn find_json_object_fields(ParsedSection sec) → list<ast.ObjectField> {
+    let signed total ← sec.ast.node_count()
+
+    for exclusive total let i {
+        do {
+            let ids.NodeId nid ← ids.make_node_id(sec.ast.unit_id(), i)
+            let ids.SyntaxKind k ← sec.ast.kind_of(nid)
+
+            match k {
+                case ids.SyntaxKind.Expr {
+                    let ids.ExprId eid ← ids.make_expr_id(nid, sec.ast.node_info(nid).slot)
+                    let ast.ExprNode enode ← sec.ast.expr(eid)
+
+                    match enode.kind {
+                        case ObjectExpr let fields then return fields
+                        default then pass
+                    }
+                }
+                default then pass
+            }
+        }
+        catch err {
+            pass
+        }
+    }
+
+    return []
+}
+
+describe "D10 review regressions (#5353)" {
+    test "preserves JSON object fields and negated integers instead of empty ObjectExpr" {
+        let pk.LocalePack en_pack ← load_test_pack("en")
+        let string src ← «
+fn sample() → json {
+    let json meta ← { "ok": true, "n": 1, "neg": -7 }
+    return meta
+}
+»
+        let ParsedDocument doc ← parse_source_standalone("json-fields.fab", src, en_pack, true)
+        assert doc.ok
+        let ParsedSection ∪ none sec ← doc.program_section
+        assert sec ⊭ none
+        let list<ast.ObjectField> fields ← find_json_object_fields(sec)
+        assert fields.length() ≡ 3
+        assert check_json_object_field(sec, fields[0], "ok")
+        let ids.ExprId ∪ none v0 ← fields[0].value
+        assert v0 ⊭ none
+        assert is_json_bool_value(sec.ast, v0, true)
+        assert check_json_object_field(sec, fields[1], "n")
+        let ids.ExprId ∪ none v1 ← fields[1].value
+        assert v1 ⊭ none
+        assert is_json_int_value(sec.ast, v1, 1 ∷ u64)
+        assert check_json_object_field(sec, fields[2], "neg")
+        let ids.ExprId ∪ none v2 ← fields[2].value
+        assert v2 ⊭ none
+        assert is_json_neg_int_value(sec.ast, v2, 7 ∷ u64)
+    }
+
+    test "seals aggregate closure block bodies to section locale" {
+        let pk.LocalePack en_pack ← load_test_pack("en")
+        let string same_locale ← «
+fn run() → signed {
+    let _ f ← fn (signed x) {
+        return x + 1
+    }
+    return f(1)
+}
+»
+        let ParsedDocument ok_doc ← parse_source_standalone("agg-same-locale.fab", same_locale, en_pack, true)
+        assert ok_doc.ok
+
+        let string mixed_locale ← «
+fn run() → signed {
+    let _ f ← fn (signed x) {
+        redde x + 1
+    }
+    return f(1)
+}
+»
+        let ParsedDocument bad_doc ← parse_source_standalone("agg-mixed-locale.fab", mixed_locale, en_pack, true)
+        assert ¬ bad_doc.ok
+        assert bad_doc.trace ⊭ none
+        assert bad_doc.trace.parse_error_count ≽ 1
+    }
+
+    test "packless parse_source_standalone defaults to LocaleAny for EN and LA" {
+        let ParsedDocument en_doc ← parse_source_standalone("packless-en.fab", "main { pass }\n", null, true)
+        assert en_doc.ok
+        assert (en_doc.selected_locale ⁇ "") ≡ "any"
+
+        let ParsedDocument la_doc ← parse_source_standalone("packless-la.fab", "incipit { tacet }\n", null, true)
+        assert la_doc.ok
+        assert (la_doc.selected_locale ⁇ "") ≡ "any"
     }
 }

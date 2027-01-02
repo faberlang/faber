@@ -268,7 +268,9 @@ fn decl_context_for_locale(string locale_id) → DeclContext {
         mode ← LocaleLa
     }
 
-    return DeclContext { locale ← mode, type_state ← parser_types.make_type_parse_state(), expr_ctx ← parser_expr.expr_context_new() }
+    mut parser_expr.ExprContext ectx ← parser_expr.expr_context_new()
+    ectx.locale_id ← locale_id
+    return DeclContext { locale ← mode, type_state ← parser_types.make_type_parse_state(), expr_ctx ← ectx }
 }
 
 # Look up import metadata for `decl_id`, if recorded.

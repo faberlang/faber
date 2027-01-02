@@ -63,6 +63,13 @@ class ConditionalEntry {
     let span_mod.Span span
 }
 
+# Recorded block handoff interval carried back from aggregate block/stmt hooks.
+@ public
+class ExprBlockHandoff {
+    let unsigned entry_pos
+    let unsigned exit_pos
+}
+
 # Mutable context carried across one expression parse tree.
 @ public
 class ExprContext {
@@ -72,8 +79,10 @@ class ExprContext {
     mut unsigned ∪ none conversion_rhs_allows_via_at = null
     mut unsigned ∪ none conditional_calls_preferred_at = null
     mut unsigned paren_expr_depth = 0
+    mut string locale_id = "any"
     mut list<ConditionalEntry> conditionals = []
     mut list<span_mod.Span> shaped_operator_spans = []
+    mut list<ExprBlockHandoff> block_handoffs = []
 }
 
 # Construct a fresh default expression parse context.

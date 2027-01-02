@@ -229,7 +229,9 @@ fn stmt_context_for_locale(string locale_id) → StmtContext {
         mode ← LocaleLa
     }
 
-    return StmtContext { locale ← mode, type_state ← parser_types.make_type_parse_state(), expr_ctx ← parser_expr.expr_context_new(), decl_ctx ← parser_decl.decl_context_for_locale(locale_id) }
+    mut parser_expr.ExprContext ectx ← parser_expr.expr_context_new()
+    ectx.locale_id ← locale_id
+    return StmtContext { locale ← mode, type_state ← parser_types.make_type_parse_state(), expr_ctx ← ectx, decl_ctx ← parser_decl.decl_context_for_locale(locale_id) }
 }
 
 # Internal `ExprHooks` adapter bridging D4 (`./types`) into D5 (`./expr`).
