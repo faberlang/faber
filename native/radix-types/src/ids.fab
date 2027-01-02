@@ -1,0 +1,350 @@
++++ toml
+locale = "en"
+
++++ faber
+# Unit-scoped identity handles and band invariants for native frontend E1 (#5022).
+# Mirrors crates/radix-types/src/def_id.rs and crates/radix-types/src/lib.rs at 8fb987073.
+# No string table, interner, or parser dependency: symbols stay opaque u32 handles.
+
+@ public
+const u32 USER_DEF_ID_BASE = 4096
+
+@ public
+const u32 HIR_SYNTHETIC_DEF_ID_BASE = 1000000
+
+@ public
+const u32 CLOSURE_LIFT_DEF_ID_BASE = 1073741824
+
+@ public
+const u32 PACKAGE_MIR_SYNTHETIC_DEF_BASE = 2000000000
+
+@ public
+const u32 PROVIDER_DEF_ID_BASE = 2147479552
+
+@ public
+const u32 COMPANION_DEF_ID_FLAG = 2147483648
+
+@ public
+const u32 DEF_ID_INVALID_RAW = 4294967295
+
+@ public
+const u32 HIR_ID_SENTINEL_MAX = 4294967295
+
+@ public
+const u32 HIR_ID_SENTINEL_PREV = 4294967294
+
+@ public
+const u32 IMPORTED_SPACE_REFINEMENT_START = 4294967295
+
+@ public
+const u64 EXACT_COUNT_BUDGET = 65536
+
+@ public
+class UnitId {
+    let unsigned value
+}
+
+@ public
+class DefId {
+    let UnitId unit
+    let u32 raw
+}
+
+@ public
+class TypeId {
+    let UnitId unit
+    let u32 index
+}
+
+@ public
+class HirId {
+    let UnitId unit
+    let u32 raw
+}
+
+@ public
+class IndexId {
+    let UnitId unit
+    let u32 index
+}
+
+@ public
+class SymbolId {
+    let UnitId unit
+    let u32 raw
+}
+
+@ public
+enum DefBand {
+    Invalid,
+    Unallocated,
+    Builtin,
+    User,
+    HirSynthetic,
+    ClosureLift,
+    PackageMirSynthetic,
+    Provider,
+    Companion
+}
+
+@ public
+union IdError {
+    InvalidDefId {
+        u32 raw
+    },
+    ForeignUnit {
+        unsigned expected_unit
+        unsigned actual_unit
+    },
+    OutOfRange {
+        u32 id
+        unsigned len
+    },
+    CompanionIndexOverflow {
+        u32 index
+    }
+}
+
+@ public
+fn unit_id_new(unsigned value) → UnitId {
+    return UnitId { value ← value }
+}
+
+@ public
+fn unit_id_equal(UnitId a, UnitId b) → bool {
+    return a.value ≡ b.value
+}
+
+@ public
+fn def_id_bands_ordered() → bool {
+    let bool ordered ← USER_DEF_ID_BASE ≺ HIR_SYNTHETIC_DEF_ID_BASE and HIR_SYNTHETIC_DEF_ID_BASE ≺ CLOSURE_LIFT_DEF_ID_BASE and CLOSURE_LIFT_DEF_ID_BASE ≺ PACKAGE_MIR_SYNTHETIC_DEF_BASE and PACKAGE_MIR_SYNTHETIC_DEF_BASE ≺ PROVIDER_DEF_ID_BASE and PROVIDER_DEF_ID_BASE ≺ COMPANION_DEF_ID_FLAG
+    let bool flag_pow2 ← (COMPANION_DEF_ID_FLAG ↦ b32).ones() ≡ 1
+    return ordered and flag_pow2
+}
+
+@ public
+fn def_id_new(UnitId unit, u32 raw) → DefId {
+    return DefId { unit ← unit, raw ← raw }
+}
+
+@ public
+fn def_id_invalid(UnitId unit) → DefId {
+    return DefId { unit ← unit, raw ← DEF_ID_INVALID_RAW }
+}
+
+@ public
+fn def_id_make_companion(UnitId unit, u32 index) → DefId ⇥ IdError {
+    reject index ≽ COMPANION_DEF_ID_FLAG - 1 throw variant CompanionIndexOverflow { index ← index }
+    return DefId { unit ← unit, raw ← COMPANION_DEF_ID_FLAG + index }
+}
+
+@ public
+fn def_id_is_invalid(DefId id) → bool {
+    return id.raw ≡ DEF_ID_INVALID_RAW
+}
+
+@ public
+fn def_id_is_builtin(DefId id) → bool {
+    return id.raw ≻ 0 and id.raw ≺ USER_DEF_ID_BASE
+}
+
+@ public
+fn def_id_is_user(DefId id) → bool {
+    return id.raw ≽ USER_DEF_ID_BASE and id.raw ≺ HIR_SYNTHETIC_DEF_ID_BASE
+}
+
+@ public
+fn def_id_is_hir_synthetic(DefId id) → bool {
+    return id.raw ≽ HIR_SYNTHETIC_DEF_ID_BASE
+}
+
+@ public
+fn def_id_is_companion(DefId id) → bool {
+    return id.raw ≽ COMPANION_DEF_ID_FLAG
+}
+
+@ public
+fn def_id_is_closure_lift(DefId id) → bool {
+    return ¬ def_id_is_companion(id) and id.raw ≽ CLOSURE_LIFT_DEF_ID_BASE and id.raw ≺ PACKAGE_MIR_SYNTHETIC_DEF_BASE
+}
+
+@ public
+fn def_id_is_package_mir_synthetic(DefId id) → bool {
+    return id.raw ≽ PACKAGE_MIR_SYNTHETIC_DEF_BASE
+}
+
+@ public
+fn def_id_companion_index(DefId id) → u32 {
+    if def_id_is_companion(id) then return id.raw - COMPANION_DEF_ID_FLAG
+
+    return id.raw
+}
+
+@ public
+fn def_id_classify(DefId id) → DefBand {
+    if def_id_is_invalid(id) then return Invalid
+
+    if id.raw ≡ 0 then return Unallocated
+
+    if def_id_is_companion(id) then return Companion
+
+    if id.raw ≽ PROVIDER_DEF_ID_BASE then return Provider
+
+    if def_id_is_package_mir_synthetic(id) then return PackageMirSynthetic
+
+    if def_id_is_closure_lift(id) then return ClosureLift
+
+    if def_id_is_hir_synthetic(id) then return HirSynthetic
+
+    if def_id_is_user(id) then return User
+
+    return Builtin
+}
+
+@ public
+fn def_band_tag(DefBand band) → unsigned {
+    match band {
+        case Invalid then return 0
+        case Unallocated then return 1
+        case Builtin then return 2
+        case User then return 3
+        case HirSynthetic then return 4
+        case ClosureLift then return 5
+        case PackageMirSynthetic then return 6
+        case Provider then return 7
+        case Companion then return 8
+    }
+}
+
+@ public
+fn def_id_equal(DefId a, DefId b) → bool {
+    return a.unit.value ≡ b.unit.value and a.raw ≡ b.raw
+}
+
+@ public
+fn def_id_same_unit(DefId id, UnitId unit) → bool {
+    return id.unit.value ≡ unit.value
+}
+
+@ public
+fn type_id_new(UnitId unit, u32 index) → TypeId {
+    return TypeId { unit ← unit, index ← index }
+}
+
+@ public
+fn type_id_equal(TypeId a, TypeId b) → bool {
+    return a.unit.value ≡ b.unit.value and a.index ≡ b.index
+}
+
+@ public
+fn type_id_same_unit(TypeId id, UnitId unit) → bool {
+    return id.unit.value ≡ unit.value
+}
+
+@ public
+fn hir_id_new(UnitId unit, u32 raw) → HirId {
+    return HirId { unit ← unit, raw ← raw }
+}
+
+@ public
+fn hir_id_is_sentinel(HirId id) → bool {
+    return id.raw ≡ HIR_ID_SENTINEL_MAX or id.raw ≡ HIR_ID_SENTINEL_PREV
+}
+
+@ public
+fn hir_id_equal(HirId a, HirId b) → bool {
+    return a.unit.value ≡ b.unit.value and a.raw ≡ b.raw
+}
+
+@ public
+fn index_id_new(UnitId unit, u32 index) → IndexId {
+    return IndexId { unit ← unit, index ← index }
+}
+
+@ public
+fn index_id_equal(IndexId a, IndexId b) → bool {
+    return a.unit.value ≡ b.unit.value and a.index ≡ b.index
+}
+
+@ public
+fn symbol_id_new(UnitId unit, u32 raw) → SymbolId {
+    return SymbolId { unit ← unit, raw ← raw }
+}
+
+@ public
+fn symbol_id_equal(SymbolId a, SymbolId b) → bool {
+    return a.unit.value ≡ b.unit.value and a.raw ≡ b.raw
+}
+
++++ faber test
+describe "DefId bands and sentinels" {
+    test "band boundaries are strictly ordered and flag is power of two" {
+        assert def_id_bands_ordered()
+    }
+
+    test "classifies every allocation band and checks INVALID before range tests" {
+        let UnitId u ← unit_id_new(1)
+        let DefId inv ← def_id_invalid(u)
+        assert def_id_is_invalid(inv)
+        assert def_band_tag(def_id_classify(inv)) ≡ 0
+        assert def_id_is_companion(inv)
+        assert def_id_is_package_mir_synthetic(inv)
+        assert def_id_is_hir_synthetic(inv)
+        assert ¬ def_id_is_closure_lift(inv)
+
+        assert def_band_tag(def_id_classify(def_id_new(u, 0))) ≡ 1
+        assert ¬ def_id_is_builtin(def_id_new(u, 0))
+        assert def_band_tag(def_id_classify(def_id_new(u, 1))) ≡ 2
+        assert def_band_tag(def_id_classify(def_id_new(u, USER_DEF_ID_BASE - 1))) ≡ 2
+        assert def_band_tag(def_id_classify(def_id_new(u, USER_DEF_ID_BASE))) ≡ 3
+        assert def_band_tag(def_id_classify(def_id_new(u, HIR_SYNTHETIC_DEF_ID_BASE - 1))) ≡ 3
+        assert def_band_tag(def_id_classify(def_id_new(u, HIR_SYNTHETIC_DEF_ID_BASE))) ≡ 4
+        assert def_band_tag(def_id_classify(def_id_new(u, CLOSURE_LIFT_DEF_ID_BASE))) ≡ 5
+        assert def_id_is_closure_lift(def_id_new(u, CLOSURE_LIFT_DEF_ID_BASE))
+        assert def_band_tag(def_id_classify(def_id_new(u, PACKAGE_MIR_SYNTHETIC_DEF_BASE))) ≡ 6
+        assert def_band_tag(def_id_classify(def_id_new(u, PROVIDER_DEF_ID_BASE))) ≡ 7
+        assert def_band_tag(def_id_classify(def_id_new(u, COMPANION_DEF_ID_FLAG))) ≡ 8
+        assert def_band_tag(def_id_classify(def_id_new(u, COMPANION_DEF_ID_FLAG + 7))) ≡ 8
+        assert def_id_companion_index(def_id_new(u, COMPANION_DEF_ID_FLAG + 7)) ≡ 7
+        assert def_id_companion_index(def_id_new(u, 42)) ≡ 42
+    }
+
+    test "companion minting rejects overflow into INVALID sentinel" {
+        let UnitId u ← unit_id_new(1)
+        mut bool ok_zero ← false
+        do {
+            let DefId comp ← def_id_make_companion(u, 5)
+            ok_zero ← def_id_is_companion(comp) and def_id_companion_index(comp) ≡ 5
+        }
+        catch err {
+            assert false
+        }
+        assert ok_zero
+
+        mut bool rejected_invalid_collision ← false
+        do {
+            let DefId ? ← def_id_make_companion(u, COMPANION_DEF_ID_FLAG - 1)
+            assert false
+        }
+        catch err {
+            match err {
+                case CompanionIndexOverflow let ? then rejected_invalid_collision ← true
+                default then assert false
+            }
+        }
+        assert rejected_invalid_collision
+    }
+
+    test "unit identity separates equal raw handles across units" {
+        let UnitId u1 ← unit_id_new(1)
+        let UnitId u2 ← unit_id_new(2)
+        assert ¬ def_id_equal(def_id_new(u1, 4096), def_id_new(u2, 4096))
+        assert ¬ type_id_equal(type_id_new(u1, 0), type_id_new(u2, 0))
+        assert ¬ hir_id_equal(hir_id_new(u1, 9), hir_id_new(u2, 9))
+        assert ¬ index_id_equal(index_id_new(u1, 0), index_id_new(u2, 0))
+        assert ¬ symbol_id_equal(symbol_id_new(u1, 3), symbol_id_new(u2, 3))
+        assert hir_id_is_sentinel(hir_id_new(u1, HIR_ID_SENTINEL_MAX))
+        assert hir_id_is_sentinel(hir_id_new(u1, HIR_ID_SENTINEL_PREV))
+        assert ¬ hir_id_is_sentinel(hir_id_new(u1, 10))
+    }
+}
