@@ -73,6 +73,7 @@ class LoopSpec {
     let ForMode mode
     let list<hir.HirExprId> sources
     let hir.HirExprId ∪ none range_end
+    let bool range_inclusive
     let hir.HirExprId ∪ none step
     let list<LoopTargetCoord> coordinates
     let ThreadMode ∪ none thread_mode
@@ -141,9 +142,10 @@ fn is_compact_then_stmt(st.PrinterContext ctx, hir.HirStatement stmt) → bool �
         case hir.HirStatementKind.Pass then return ctx.format_style ∈ [st.FormatStyle.Preserve, st.FormatStyle.Canonical]
         case hir.HirStatementKind.Local let ? then return false
         case hir.HirStatementKind.Expr let expr_id {
-            if ctx.presentation.discards.get(expr_id.index) ⊭ none then return false
-
             let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+            if ctx.presentation.discards.get(expr.hir_id.raw) ⊭ none then return false
+
             return is_compact_then_expr(ctx, expr)
         }
     }
@@ -872,6 +874,17 @@ fn write_loop_binder_marker(st.PrinterContext ctx, bool mutable, mut w.CodeWrite
     out.write(imm)
 }
 
+fn write_bounded_range_clause(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, string kw_key, LoopSpec spec, hir.HirExprId ∪ none rend, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if spec.sources.length() ≡ 0 or rend ⊨ none then throw variant UnknownNodeKind { message ← "range loop missing start or end", family ← "loop", detail ← "missing_range_bound", node_id ← 0 }
+
+    let string sep ← when spec.range_inclusive then " … " else " ‥ "
+    out.write(ctx.surface.keyword(kw_key))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, spec.sources[0], mut out)
+    out.write(sep)
+    emit_child_expr(ctx, hooks, names, rend, mut out)
+}
+
 fn write_for_sources(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, LoopSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     let hir.HirExprId ∪ none rend ← spec.range_end
 
@@ -900,24 +913,8 @@ fn write_for_sources(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.Na
             out.write(" ")
             emit_child_expr(ctx, hooks, names, rend, mut out)
         }
-        case ForMode.Range {
-            if spec.sources.length() ≡ 0 or rend ⊨ none then throw variant UnknownNodeKind { message ← "range loop missing start or end", family ← "loop", detail ← "missing_range_bound", node_id ← 0 }
-
-            out.write(ctx.surface.keyword("intervallum"))
-            out.write(" ")
-            emit_child_expr(ctx, hooks, names, spec.sources[0], mut out)
-            out.write(" ‥ ")
-            emit_child_expr(ctx, hooks, names, rend, mut out)
-        }
-        case ForMode.Reverse {
-            if spec.sources.length() ≡ 0 or rend ⊨ none then throw variant UnknownNodeKind { message ← "reverse loop missing start or end", family ← "loop", detail ← "missing_range_bound", node_id ← 0 }
-
-            out.write(ctx.surface.keyword("retro"))
-            out.write(" ")
-            emit_child_expr(ctx, hooks, names, spec.sources[0], mut out)
-            out.write(" … ")
-            emit_child_expr(ctx, hooks, names, rend, mut out)
-        }
+        case ForMode.Range then write_bounded_range_clause(ctx, hooks, names, "ab", spec, rend, mut out)
+        case ForMode.Reverse then write_bounded_range_clause(ctx, hooks, names, "retro", spec, rend, mut out)
         case ForMode.Infinite then out.write("∞")
     }
 
@@ -1786,8 +1783,11 @@ describe "statements, locals, and blocks in en and la" {
         let hir.HirStmtId s_pass ← hir.module_add_pass_stmt(mut m, s0)
         let hir.HirBlockId body ← hir.module_add_block(mut m, [s_pass], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
 
-        let LoopSpec lockstep ← LoopSpec { mode ← stmt_self.ForMode.From, sources ← [pa, pb], range_end ← null, step ← null, coordinates ← [LoopTargetCoord { def_id ← dr, name ← sr }], thread_mode ← stmt_self.ThreadMode.Lane, mutable ← true, binders ← [LoopTargetCoord { def_id ← dx, name ← sx }, LoopTargetCoord { def_id ← dy, name ← sy }], guard ← LoopGuardSpec { polarity ← stmt_self.LoopGuardPolarity.Until, cond ← c_true }, filter ← c_true, body ← body }
-        let LoopSpec rev_step ← LoopSpec { mode ← stmt_self.ForMode.Reverse, sources ← [e0], range_end ← e10, step ← e2, coordinates ← empty, thread_mode ← null, mutable ← false, binders ← [LoopTargetCoord { def_id ← dx, name ← sx }], guard ← LoopGuardSpec { polarity ← stmt_self.LoopGuardPolarity.While, cond ← c_true }, filter ← null, body ← body }
+        let LoopSpec lockstep ← LoopSpec { mode ← stmt_self.ForMode.From, sources ← [pa, pb], range_end ← null, range_inclusive ← false, step ← null, coordinates ← [LoopTargetCoord { def_id ← dr, name ← sr }], thread_mode ← stmt_self.ThreadMode.Lane, mutable ← true, binders ← [LoopTargetCoord { def_id ← dx, name ← sx }, LoopTargetCoord { def_id ← dy, name ← sy }], guard ← LoopGuardSpec { polarity ← stmt_self.LoopGuardPolarity.Until, cond ← c_true }, filter ← c_true, body ← body }
+        let LoopSpec rev_step ← LoopSpec { mode ← stmt_self.ForMode.Reverse, sources ← [e0], range_end ← e10, range_inclusive ← true, step ← e2, coordinates ← empty, thread_mode ← null, mutable ← false, binders ← [LoopTargetCoord { def_id ← dx, name ← sx }], guard ← LoopGuardSpec { polarity ← stmt_self.LoopGuardPolarity.While, cond ← c_true }, filter ← null, body ← body }
+        let LoopSpec rev_excl ← LoopSpec { mode ← stmt_self.ForMode.Reverse, sources ← [e0], range_end ← e10, range_inclusive ← false, step ← null, coordinates ← empty, thread_mode ← null, mutable ← false, binders ← [LoopTargetCoord { def_id ← dx, name ← sx }], guard ← null, filter ← null, body ← body }
+        let LoopSpec range_excl ← LoopSpec { mode ← stmt_self.ForMode.Range, sources ← [e0], range_end ← e10, range_inclusive ← false, step ← null, coordinates ← empty, thread_mode ← null, mutable ← false, binders ← [LoopTargetCoord { def_id ← dx, name ← sx }], guard ← null, filter ← null, body ← body }
+        let LoopSpec range_incl ← LoopSpec { mode ← stmt_self.ForMode.Range, sources ← [e0], range_end ← e10, range_inclusive ← true, step ← null, coordinates ← empty, thread_mode ← null, mutable ← false, binders ← [LoopTargetCoord { def_id ← dx, name ← sx }], guard ← null, filter ← null, body ← body }
 
         let st.PrinterContext en ← load_ctx(m, "en", st.FormatStyle.Canonical, null)
         let st.PrinterContext la ← load_ctx(m, "la", st.FormatStyle.Canonical, null)
@@ -1798,6 +1798,12 @@ describe "statements, locals, and blocks in en and la" {
         mut w.CodeWriter o_ls_en ← w.new_writer()
         mut w.CodeWriter o_ls_la ← w.new_writer()
         mut w.CodeWriter o_rev_en ← w.new_writer()
+        mut w.CodeWriter o_rev_ex_en ← w.new_writer()
+        mut w.CodeWriter o_rev_ex_la ← w.new_writer()
+        mut w.CodeWriter o_rng_ex_en ← w.new_writer()
+        mut w.CodeWriter o_rng_ex_la ← w.new_writer()
+        mut w.CodeWriter o_rng_in_en ← w.new_writer()
+        mut w.CodeWriter o_rng_in_la ← w.new_writer()
         mut w.CodeWriter o_jmp_en ← w.new_writer()
         mut w.CodeWriter o_jmp_la ← w.new_writer()
 
@@ -1805,6 +1811,12 @@ describe "statements, locals, and blocks in en and la" {
             write_for_loop(en, mod.default_hooks(), nt, lockstep, mut o_ls_en)
             write_for_loop(la, mod.default_hooks(), nt, lockstep, mut o_ls_la)
             write_for_loop(en, mod.default_hooks(), nt, rev_step, mut o_rev_en)
+            write_for_loop(en, mod.default_hooks(), nt, rev_excl, mut o_rev_ex_en)
+            write_for_loop(la, mod.default_hooks(), nt, rev_excl, mut o_rev_ex_la)
+            write_for_loop(en, mod.default_hooks(), nt, range_excl, mut o_rng_ex_en)
+            write_for_loop(la, mod.default_hooks(), nt, range_excl, mut o_rng_ex_la)
+            write_for_loop(en, mod.default_hooks(), nt, range_incl, mut o_rng_in_en)
+            write_for_loop(la, mod.default_hooks(), nt, range_incl, mut o_rng_in_la)
             write_targeted_jump(en, true, [LoopTargetCoord { def_id ← dr, name ← sr }], mut o_jmp_en)
             write_targeted_jump(la, false, [LoopTargetCoord { def_id ← dr, name ← sr }], mut o_jmp_la)
         }
@@ -1815,8 +1827,45 @@ describe "statements, locals, and blocks in en and la" {
         assert o_ls_en.finish() ≡ "for from xs with ys at [r] thread lane let mut x with y until true if true {\n    pass\n}"
         assert o_ls_la.finish() ≡ "itera ex xs cum ys apud [r] filum lane varia x cum y donec verum si verum {\n    tacet\n}"
         assert o_rev_en.finish() ≡ "for reverse 0 … 10 step 2 let x while true {\n    pass\n}"
+        assert o_rev_ex_en.finish() ≡ "for reverse 0 ‥ 10 let x {\n    pass\n}"
+        assert o_rev_ex_la.finish() ≡ "itera retro 0 ‥ 10 sit x {\n    tacet\n}"
+        assert o_rng_ex_en.finish() ≡ "for range 0 ‥ 10 let x {\n    pass\n}"
+        assert o_rng_ex_la.finish() ≡ "itera ab 0 ‥ 10 sit x {\n    tacet\n}"
+        assert o_rng_in_en.finish() ≡ "for range 0 … 10 let x {\n    pass\n}"
+        assert o_rng_in_la.finish() ≡ "itera ab 0 … 10 sit x {\n    tacet\n}"
         assert o_jmp_en.finish() ≡ "break at [r]\n"
         assert o_jmp_la.finish() ≡ "perge apud [r]\n"
+    }
+
+    test "refuses compact inline then for discard expr keyed by HirId.raw" {
+        let ids.UnitId u ← ids.unit_id_new(5)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let hir.HirExprId lit ← hir.module_add_int_literal(mut m, 7, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExpression expr_node ← hir.module_expr(m, lit) ⊥ hir.HirExpression { id ← lit, hir_id ← ids.hir_id_new(u, 1), kind ← variant hir.HirExpressionKind.Error, ty ← null, span ← s0 }
+        assert expr_node.hir_id.raw ≢ lit.index
+        let pres.HirDiscardBinding disc ← pres.HirDiscardBinding { expr_id ← expr_node.hir_id, ty ← i64_ty, mutable ← false, await_form ← pres.HirDiscardAwait.Sync }
+        pres.presentation_record_discard(mut m.presentation, disc) ⊥ pass
+
+        let hir.HirStmtId s_disc ← add_expr_stmt(mut m, lit)
+        let hir.HirBlockId b_disc ← hir.module_add_block(mut m, [s_disc], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirBlock blk ← hir.module_block(m, b_disc) ⊥ hir.HirBlock { id ← b_disc, stmts ← empty, tail_expr ← null, span ← s0, breakable ← null, end ← null }
+        let st.PrinterContext en_cmp ← load_ctx(m, "en", st.FormatStyle.Compact, null)
+        let names_mod.NameTable nt ← names_mod.name_table_empty(u)
+        mut w.CodeWriter out ← w.new_writer()
+
+        mut bool inlined ← true
+
+        do {
+            inlined ← try_write_compact_block_body(en_cmp, mod.default_hooks(), nt, blk, false, stmt_self.CompactBlockMode.ThereforeOrThen, mut out)
+        }
+        catch err {
+            panic "unexpected compact discard check error: §"(err)
+        }
+
+        assert ¬ inlined
+        assert out.finish() ≡ ""
     }
 
     test "emits destructuring patterns and fails explicitly on missing child IDs" {
@@ -1872,7 +1921,7 @@ describe "statements, locals, and blocks in en and la" {
         assert caught_blk
 
         mut bool caught_loop ← false
-        let LoopSpec bad_loop ← LoopSpec { mode ← stmt_self.ForMode.From, sources ← empty, range_end ← null, step ← null, coordinates ← empty, thread_mode ← null, mutable ← false, binders ← empty, guard ← null, filter ← null, body ← hir.HirBlockId { unit ← u, index ← 0 } }
+        let LoopSpec bad_loop ← LoopSpec { mode ← stmt_self.ForMode.From, sources ← empty, range_end ← null, range_inclusive ← false, step ← null, coordinates ← empty, thread_mode ← null, mutable ← false, binders ← empty, guard ← null, filter ← null, body ← hir.HirBlockId { unit ← u, index ← 0 } }
 
         do {
             write_for_loop(en, mod.default_hooks(), nt, bad_loop, mut o_arr_en)
