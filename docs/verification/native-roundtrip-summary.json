@@ -1,0 +1,1412 @@
+{
+  "schema": 1,
+  "issue": "faberlang/faber#5000",
+  "provenance": {
+    "git_revision": "d6c4a5039571092ba0fb129d2c7daa6fabab0798",
+    "git_dirty": false,
+    "suite": "corpus/reference",
+    "suite_revision": "85379bbc4defac2e3cfc8a645e2ff72bbab98e63",
+    "bootstrap_pin_sha256": "5b9b1e1e257826296681f88dec457e6d83c469a65efa5a467b879be4020088e8",
+    "bootstrap_pin_version": "1.42.0",
+    "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)",
+    "platform": {
+      "os": "macos",
+      "arch": "aarch64"
+    },
+    "cargo_features": [
+      "device",
+      "device-runtime",
+      "hir-faber",
+      "hir-fhir",
+      "kir",
+      "mir-clif",
+      "mir-metal",
+      "prebuilt-clif-runtime",
+      "run",
+      "test-device"
+    ],
+    "runner_binary_sha256": "ea537fd54b2edb421516c39ad57193ebadd15fc26c2e2ec188f4bccbe0ef5f55",
+    "formatter_binary_sha256": "ea537fd54b2edb421516c39ad57193ebadd15fc26c2e2ec188f4bccbe0ef5f55",
+    "locale_content_sha256": "1f9239d945402f4dff3fa46d0f7b64a2425a1cd684ec28b057302276f03583c1",
+    "library_home": "native",
+    "library_content_sha256": "27b46b535bd2f3acc8e99ac05d955315ce77893afc3e7bb66492ac33323941bd",
+    "options": {
+      "route": "faber",
+      "canonical_style": "canonical",
+      "width": null,
+      "translate": false
+    },
+    "manifest_sha256": "5712e8a1d7a0b70a802c5e5b34b2c7debdf22d77622fb818f0bf211035b2fe19",
+    "results_sha256": "427177ae032eb1e1f1d48414b5a11e300c115eebcdd25f07343f6523a177f41b",
+    "canonical_corpus_sha256": "bde7b4386fcb42cb55a947c5e9c656648f5fbd79804fc1378b5427baed21094a",
+    "unique_blob_count": 3501
+  },
+  "replays": {
+    "jobs": 16,
+    "run_1_elapsed_ms": 61620,
+    "run_2_elapsed_ms": 65150,
+    "verify_run_1": "ok_online",
+    "verify_run_2": "ok_online",
+    "compare_byte_identical": true,
+    "absolute_path_leaks": 0
+  },
+  "reconciliation": {
+    "schema": 1,
+    "suite": "corpus/reference",
+    "case_filter": null,
+    "filesystem_fab_count": 2338,
+    "discovered_case_count": 2338,
+    "inventoried_count": 2338,
+    "counts_by_locale": {
+      "en": 2084,
+      "la": 254
+    },
+    "with_test_section_count": 8,
+    "test_only_count": 4,
+    "discrepancies": []
+  },
+  "counts_by_outcome": {
+    "emitted": 1392,
+    "expected_reject": 867,
+    "infrastructure_failure": 22,
+    "unexpected_accept": 38,
+    "unexpected_reject": 19
+  },
+  "counts_by_locale": {
+    "en": 2084,
+    "la": 254
+  },
+  "counts_by_locale_and_outcome": {
+    "en": {
+      "emitted": 1285,
+      "expected_reject": 731,
+      "infrastructure_failure": 20,
+      "unexpected_accept": 37,
+      "unexpected_reject": 11
+    },
+    "la": {
+      "emitted": 107,
+      "expected_reject": 136,
+      "infrastructure_failure": 2,
+      "unexpected_accept": 1,
+      "unexpected_reject": 8
+    }
+  },
+  "counts_by_stage": {
+    "complete": 1447,
+    "prepare": 1,
+    "revalidate": 1,
+    "source_analysis": 885,
+    "test_only": 4
+  },
+  "eligibility": "diagnostic_only_red",
+  "eligibility_blockers": [
+    "22 infrastructure_failure case(s)",
+    "38 unexpected_accept case(s)",
+    "19 unexpected_reject case(s)"
+  ],
+  "discrepancies": [
+    {
+      "case_id": "annotation/cape/receptio-air.fab",
+      "path": "corpus/reference/annotation/cape/receptio-air.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0049"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "annotation/cli/cli.fab",
+      "path": "corpus/reference/annotation/cli/cli.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0049"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "concept/go-import-target-bound/go-import-target-bound.fab",
+      "path": "corpus/reference/concept/go-import-target-bound/go-import-target-bound.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": "go",
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1438"
+      ],
+      "reason": "expected source rejection (E1438) but frontend emitted output"
+    },
+    {
+      "case_id": "concept/host-lane-launch/computed-source.fab",
+      "path": "corpus/reference/concept/host-lane-launch/computed-source.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0049"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "concept/host-lane-launch/tensor-map.fab",
+      "path": "corpus/reference/concept/host-lane-launch/tensor-map.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0049"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "concept/mutabilitas/alias-copy-containers.fab",
+      "path": "corpus/reference/concept/mutabilitas/alias-copy-containers.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "concept/python-import-impossible-coercion/python-import-impossible-coercion.fab",
+      "path": "corpus/reference/concept/python-import-impossible-coercion/python-import-impossible-coercion.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1438"
+      ],
+      "reason": "expected source rejection (E1438) but frontend emitted output"
+    },
+    {
+      "case_id": "concept/tensor-affine-dimensions/affine-dimensions.fab",
+      "path": "corpus/reference/concept/tensor-affine-dimensions/affine-dimensions.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "concept/ts-import-impossible-coercion/ts-import-impossible-coercion.fab",
+      "path": "corpus/reference/concept/ts-import-impossible-coercion/ts-import-impossible-coercion.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1438"
+      ],
+      "reason": "expected source rejection (E1438) but frontend emitted output"
+    },
+    {
+      "case_id": "concept/ts-import-target-bound/ts-import-target-bound.fab",
+      "path": "corpus/reference/concept/ts-import-target-bound/ts-import-target-bound.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": "ts",
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1438"
+      ],
+      "reason": "expected source rejection (E1438) but frontend emitted output"
+    },
+    {
+      "case_id": "conversio/ordo-conversio/ordo-conversio.fab",
+      "path": "corpus/reference/conversio/ordo-conversio/ordo-conversio.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0049"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "existing-home/copia/filter-map.fab",
+      "path": "corpus/reference/existing-home/copia/filter-map.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "kernel/stepped-size-generics/stepped-size-generics.fab",
+      "path": "corpus/reference/kernel/stepped-size-generics/stepped-size-generics.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "kernel/wrapping-u32-lane-hash.fab",
+      "path": "corpus/reference/kernel/wrapping-u32-lane-hash.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "keyword/itera-filum-control-flow/filum-control-flow.fab",
+      "path": "corpus/reference/keyword/itera-filum-control-flow/filum-control-flow.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0049"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "keyword/itera/apud-filum.fab",
+      "path": "corpus/reference/keyword/itera/apud-filum.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0049"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "keyword/itera/filum-nested.fab",
+      "path": "corpus/reference/keyword/itera/filum-nested.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0049"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "keyword/spatium/space-in-test-section.fab",
+      "path": "corpus/reference/keyword/spatium/space-in-test-section.fab",
+      "locale": "en",
+      "has_test_section": true,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "analysis:E0578"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "unexpected source error at stage source_analysis (E0578)"
+    },
+    {
+      "case_id": "method/tensor/axis-int-mean.fab",
+      "path": "corpus/reference/method/tensor/axis-int-mean.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "revalidate",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0049"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "post-source failure at stage revalidate"
+    },
+    {
+      "case_id": "operator-group/conversion/octeti-tensor-size-param-la.fab",
+      "path": "corpus/reference/operator-group/conversion/octeti-tensor-size-param-la.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "operator-group/conversion/octeti-tensor-size-param.fab",
+      "path": "corpus/reference/operator-group/conversion/octeti-tensor-size-param.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "operator-group/question-paren/chain-call-order.fab",
+      "path": "corpus/reference/operator-group/question-paren/chain-call-order.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "operator-group/question-paren/chain-call.fab",
+      "path": "corpus/reference/operator-group/question-paren/chain-call.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "operator-group/saturating-w-lo-dot-dot-hi/ranged-float-saturating.fab",
+      "path": "corpus/reference/operator-group/saturating-w-lo-dot-dot-hi/ranged-float-saturating.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "operator-group/trapping-w-lo-dot-dot-hi/ranged-float-conversion-trap.fab",
+      "path": "corpus/reference/operator-group/trapping-w-lo-dot-dot-hi/ranged-float-conversion-trap.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "operator-group/trapping-w-lo-dot-dot-hi/ranged-float-text-conversion-trap.fab",
+      "path": "corpus/reference/operator-group/trapping-w-lo-dot-dot-hi/ranged-float-text-conversion-trap.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "operator-group/trapping-w-lo-dot-dot-hi/ranged-float-trapping.fab",
+      "path": "corpus/reference/operator-group/trapping-w-lo-dot-dot-hi/ranged-float-trapping.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "infrastructure_failure",
+      "reference_stage": "complete",
+      "normalization_status": "failed",
+      "bound_target": null,
+      "diagnostic_keys": [
+        "codegen:E0046"
+      ],
+      "expected_reject_tokens": [],
+      "reason": "normalization failed at stage revalidate"
+    },
+    {
+      "case_id": "reject/bits-param/instance-conversion-width.fab",
+      "path": "corpus/reference/reject/bits-param/instance-conversion-width.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1347"
+      ],
+      "reason": "expected source rejection (E1347) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/bits-param/instance-literal-out-of-range.fab",
+      "path": "corpus/reference/reject/bits-param/instance-literal-out-of-range.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E0843"
+      ],
+      "reason": "expected source rejection (E0843) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-assignment.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-assignment.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-binary.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-binary.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-element.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-element.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-field-saturating-fact.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-field-saturating-fact.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-field-store.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-field-store.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-field.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-field.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-import-dependent.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-import-dependent.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-import-nan.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-import-nan.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-import.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-import.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-infinity-fact.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-infinity-fact.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-infinity-trapping.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-infinity-trapping.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-local.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-local.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-nan-saturating.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-nan-saturating.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-nan-trapping.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-nan-trapping.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-ranged-arrow.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-ranged-arrow.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-remainder-finite.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-remainder-finite.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-remainder-saturating.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-remainder-saturating.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-remainder-trapping.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-remainder-trapping.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-saturating-fact.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-saturating-fact.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-trapping-overflow.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-trapping-overflow.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/const-store-policy/post-eval-unary.fab",
+      "path": "corpus/reference/reject/const-store-policy/post-eval-unary.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/conversion-policy-param/en/main.fab",
+      "path": "corpus/reference/reject/conversion-policy-param/en/main.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1360"
+      ],
+      "reason": "expected source rejection (E1360) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/conversion-policy-param/la/main.fab",
+      "path": "corpus/reference/reject/conversion-policy-param/la/main.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1360"
+      ],
+      "reason": "expected source rejection (E1360) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/conversion-via-glyph-assign-en/main.fab",
+      "path": "corpus/reference/reject/conversion-via-glyph-assign-en/main.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0392"
+      ],
+      "expected_reject_tokens": [
+        "E0392"
+      ],
+      "reason": "expected source reject mismatch: E0392: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/conversion-via-glyph-assign-la/main.fab",
+      "path": "corpus/reference/reject/conversion-via-glyph-assign-la/main.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0392"
+      ],
+      "expected_reject_tokens": [
+        "E0392"
+      ],
+      "reason": "expected source reject mismatch: E0392: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/conversion-via-glyph-value-en/main.fab",
+      "path": "corpus/reference/reject/conversion-via-glyph-value-en/main.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0392"
+      ],
+      "expected_reject_tokens": [
+        "E0392"
+      ],
+      "reason": "expected source reject mismatch: E0392: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/conversion-via-glyph-value-la/main.fab",
+      "path": "corpus/reference/reject/conversion-via-glyph-value-la/main.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0392"
+      ],
+      "expected_reject_tokens": [
+        "E0392"
+      ],
+      "reason": "expected source reject mismatch: E0392: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/go-bare-conversio-failable/go-bare-conversio-failable.fab",
+      "path": "corpus/reference/reject/go-bare-conversio-failable/go-bare-conversio-failable.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": "go",
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1759"
+      ],
+      "reason": "expected source rejection (E1759) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/go-size-value-unbound/go-size-value-unbound.fab",
+      "path": "corpus/reference/reject/go-size-value-unbound/go-size-value-unbound.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": "go",
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1760"
+      ],
+      "reason": "expected source rejection (E1760) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/lockstep-and-retired/loop-en.fab",
+      "path": "corpus/reference/reject/lockstep-and-retired/loop-en.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0194"
+      ],
+      "expected_reject_tokens": [
+        "E0194"
+      ],
+      "reason": "expected source reject mismatch: E0194: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/lockstep-and-retired/loop-la.fab",
+      "path": "corpus/reference/reject/lockstep-and-retired/loop-la.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0194"
+      ],
+      "expected_reject_tokens": [
+        "E0194"
+      ],
+      "reason": "expected source reject mismatch: E0194: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/lockstep-and-retired/reduce-bodyless-en.fab",
+      "path": "corpus/reference/reject/lockstep-and-retired/reduce-bodyless-en.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0194"
+      ],
+      "expected_reject_tokens": [
+        "E0194"
+      ],
+      "reason": "expected source reject mismatch: E0194: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/lockstep-and-retired/reduce-bodyless-la.fab",
+      "path": "corpus/reference/reject/lockstep-and-retired/reduce-bodyless-la.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0194"
+      ],
+      "expected_reject_tokens": [
+        "E0194"
+      ],
+      "reason": "expected source reject mismatch: E0194: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/lockstep-and-retired/reduce-en.fab",
+      "path": "corpus/reference/reject/lockstep-and-retired/reduce-en.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0194"
+      ],
+      "expected_reject_tokens": [
+        "E0194"
+      ],
+      "reason": "expected source reject mismatch: E0194: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/lockstep-and-retired/reduce-la.fab",
+      "path": "corpus/reference/reject/lockstep-and-retired/reduce-la.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0194"
+      ],
+      "expected_reject_tokens": [
+        "E0194"
+      ],
+      "reason": "expected source reject mismatch: E0194: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/nondum/nondum-call-reject.fab",
+      "path": "corpus/reference/reject/nondum/nondum-call-reject.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "analysis:E1439"
+      ],
+      "expected_reject_tokens": [
+        "E1439"
+      ],
+      "reason": "expected source reject mismatch: E1439: wrong phase 'analysis' (expected codegen)"
+    },
+    {
+      "case_id": "reject/nucleum/fragment-braced-reject-en.fab",
+      "path": "corpus/reference/reject/nucleum/fragment-braced-reject-en.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0350"
+      ],
+      "expected_reject_tokens": [
+        "E0350"
+      ],
+      "reason": "expected source reject mismatch: E0350: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/nucleum/fragment-braced-reject.fab",
+      "path": "corpus/reference/reject/nucleum/fragment-braced-reject.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0350"
+      ],
+      "expected_reject_tokens": [
+        "E0350"
+      ],
+      "reason": "expected source reject mismatch: E0350: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/nucleum/fragment-head-reject-en.fab",
+      "path": "corpus/reference/reject/nucleum/fragment-head-reject-en.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0350"
+      ],
+      "expected_reject_tokens": [
+        "E0350"
+      ],
+      "reason": "expected source reject mismatch: E0350: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/nucleum/fragment-head-reject.fab",
+      "path": "corpus/reference/reject/nucleum/fragment-head-reject.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0350"
+      ],
+      "expected_reject_tokens": [
+        "E0350"
+      ],
+      "reason": "expected source reject mismatch: E0350: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/nucleum/fragment-sugar-reject-en.fab",
+      "path": "corpus/reference/reject/nucleum/fragment-sugar-reject-en.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0350"
+      ],
+      "expected_reject_tokens": [
+        "E0350"
+      ],
+      "reason": "expected source reject mismatch: E0350: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/nucleum/fragment-sugar-reject.fab",
+      "path": "corpus/reference/reject/nucleum/fragment-sugar-reject.fab",
+      "locale": "la",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "parse:E0350"
+      ],
+      "expected_reject_tokens": [
+        "E0350"
+      ],
+      "reason": "expected source reject mismatch: E0350: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/nucleum/tier-fragment-reject.fab",
+      "path": "corpus/reference/reject/nucleum/tier-fragment-reject.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_reject",
+      "reference_stage": "source_analysis",
+      "normalization_status": null,
+      "bound_target": null,
+      "diagnostic_keys": [
+        "analysis:E0543",
+        "parse:E0350",
+        "parse:E0469"
+      ],
+      "expected_reject_tokens": [
+        "E0350"
+      ],
+      "reason": "expected source reject mismatch: E0350: wrong phase 'parse' (expected semantic)"
+    },
+    {
+      "case_id": "reject/reducta/reducta-lockstep-range-source.fab",
+      "path": "corpus/reference/reject/reducta/reducta-lockstep-range-source.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": "clif",
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E0734"
+      ],
+      "reason": "expected source rejection (E0734) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/reducta/reducta-lockstep-unsupported.fab",
+      "path": "corpus/reference/reject/reducta/reducta-lockstep-unsupported.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": "clif",
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E0734"
+      ],
+      "reason": "expected source rejection (E0734) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/signed-param/instance-constant-out-of-range.fab",
+      "path": "corpus/reference/reject/signed-param/instance-constant-out-of-range.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": null,
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1069"
+      ],
+      "reason": "expected source rejection (E1069) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/typed-handled-conversion-refusal/main.fab",
+      "path": "corpus/reference/reject/typed-handled-conversion-refusal/main.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": "rust",
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1765"
+      ],
+      "reason": "expected source rejection (E1765) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/typed-handled-decimal-conversion-refusal/main.fab",
+      "path": "corpus/reference/reject/typed-handled-decimal-conversion-refusal/main.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": "rust",
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1765"
+      ],
+      "reason": "expected source rejection (E1765) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/typed-handled-decimal-parse-refusal/main.fab",
+      "path": "corpus/reference/reject/typed-handled-decimal-parse-refusal/main.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": "rust",
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1761"
+      ],
+      "reason": "expected source rejection (E1761) but frontend emitted output"
+    },
+    {
+      "case_id": "reject/typed-handled-parse-refusal/main.fab",
+      "path": "corpus/reference/reject/typed-handled-parse-refusal/main.fab",
+      "locale": "en",
+      "has_test_section": false,
+      "test_only": false,
+      "outcome": "unexpected_accept",
+      "reference_stage": "complete",
+      "normalization_status": "succeeded",
+      "bound_target": "rust",
+      "diagnostic_keys": [],
+      "expected_reject_tokens": [
+        "E1761"
+      ],
+      "reason": "expected source rejection (E1761) but frontend emitted output"
+    }
+  ]
+}
