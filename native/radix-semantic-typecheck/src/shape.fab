@@ -1,0 +1,4235 @@
++++ toml
+locale = "en"
+
++++ faber
+# Shape witnesses, index unification, obligations, tensor access, reductions, and scans (#5033, E12).
+# Ports crates/radix-semantic-core/src/{shape,shape_obligations,index_unify}.rs and
+# crates/radix-semantic-typecheck/src/typecheck/{tensor_index,reduction,scan}.rs.
+# Reconciles #5254 (named axis key validation) and #5255 (effective_projection_read_type).
+# Reuses radix-types:{ids,table}, radix-diagnostics:{span,diagnostic}, and ./projection (#5286).
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag_mod
+import from "./projection" let proj_mod
+
+# Disjoint index base for symbolic/runtime/arithmetic index terms not yet in E1 TypeTable.
+@ public
+const u32 EXT_INDEX_BASE = 2147483648
+
+const i128 I128_MAX = 170141183460469231731687303715884105727
+const u128 U64_MAX_WIDE = 18446744073709551615
+const u32 U32_MAX = 4294967295
+const unsigned MAX_PEEL_STEPS = 64
+
+# --- Exact diagnostic codes from crates/radix-diagnostics/src/registry.rs ---
+
+@ public
+const string DIAG_DUPLICATE_LABEL = "E0132"
+@ public
+const string DIAG_FOR_LOOP_BINDER_PATTERN_UNSUPPORTED = "E0646"
+@ public
+const string DIAG_AXIS_REDUCTION_OUT_OF_RANGE = "E0840"
+@ public
+const string DIAG_INCOMPATIBLE_TENSOR_INDEX = "E0899"
+@ public
+const string DIAG_FOR_LOOP_APUD_ARITY_MISMATCH = "E0910"
+@ public
+const string DIAG_FOR_LOOP_APUD_REQUIRES_SHAPED = "E0915"
+@ public
+const string DIAG_MATMUL_ARG_RANK_MUST_BE_TWO = "E0955"
+@ public
+const string DIAG_MATMUL_ARG_SHAPE_MUST_BE_TUPLE = "E0956"
+@ public
+const string DIAG_MATMUL_RECEIVER_RANK_MUST_BE_TWO = "E0957"
+@ public
+const string DIAG_MATMUL_RECEIVER_SHAPE_MUST_BE_TUPLE = "E0958"
+@ public
+const string DIAG_REDUCTION_FIRST_REQUIRES_BODY = "E1005"
+@ public
+const string DIAG_REDUCTION_GROUP_CELLS_MAY_BE_EMPTY = "E1006"
+@ public
+const string DIAG_REDUCTION_GROUP_EXTENT_UNKNOWN = "E1007"
+@ public
+const string DIAG_REDUCTION_GROUP_KEY_NOT_INTEGER = "E1008"
+@ public
+const string DIAG_REDUCTION_GROUP_KEYS_NOT_LITERAL = "E1009"
+@ public
+const string DIAG_REDUCTION_GROUP_OP_UNSUPPORTED = "E1010"
+@ public
+const string DIAG_REDUCTION_GROUP_RANK_MISMATCH = "E1011"
+@ public
+const string DIAG_REDUCTION_GROUP_REQUIRES_APUD = "E1012"
+@ public
+const string DIAG_REDUCTION_IDENTITY_NOT_APPLICABLE = "E1013"
+@ public
+const string DIAG_REDUCTION_IDENTITY_TYPE_MISMATCH = "E1014"
+@ public
+const string DIAG_REDUCTION_NULLABLE_REQUIRES_COALESCE = "E1016"
+@ public
+const string DIAG_REDUCTION_TERM_NOT_SCALAR = "E1031"
+@ public
+const string DIAG_REDUCTION_TERM_NOT_BOOL = "E1032"
+@ public
+const string DIAG_SCAN_EXCLUSIVE_EXTREMUM = "E1043"
+@ public
+const string DIAG_SCAN_GROUP_DOMAIN_UNBOUNDED = "E1044"
+@ public
+const string DIAG_SCAN_GROUP_KEY_NOT_INTEGER = "E1045"
+@ public
+const string DIAG_SCAN_GROUP_KEYS_NOT_LITERAL = "E1046"
+@ public
+const string DIAG_SCAN_OPERATOR_UNSUPPORTED = "E1047"
+@ public
+const string DIAG_SCAN_REQUIRES_SHAPED = "E1048"
+@ public
+const string DIAG_SCAN_TERM_NOT_SCALAR = "E1049"
+@ public
+const string DIAG_SCAN_TERM_NOT_BOOL = "E1050"
+@ public
+const string DIAG_SCAN_THREAD_REQUIRES_KERNEL = "E1051"
+@ public
+const string DIAG_GLYPH_TRANSPOSE_OPERANDS = "E1161"
+@ public
+const string DIAG_GLYPH_TRANSPOSE_RANK1 = "E1162"
+@ public
+const string DIAG_GLYPH_TRANSPOSE_STATIC_RANK = "E1163"
+@ public
+const string DIAG_REDUCTION_PARAM_REQUIRES_EXPECTED = "E1791"
+@ public
+const string DIAG_SPACE_POINT_UNKNOWN_AXIS = "E2024"
+@ public
+const string DIAG_SPACE_REDUCTION_BINDER_ARITY = "E2031"
+@ public
+const string DIAG_LABELED_APUD_REQUIRES_SPACE = "E2072"
+@ public
+const string DIAG_LABELED_APUD_INCOMPLETE_OR_MIXED = "E2073"
+@ public
+const string DIAG_LABELED_APUD_AXIS_ORDER = "E2074"
+@ public
+const string DIAG_LABELED_APUD_BINDING_COLLISION = "E2075"
+@ public
+const string DIAG_LABELED_APUD_AXIS_AMBIGUOUS = "E2076"
+@ public
+const string DIAG_GROUP_KEY_UNKNOWN = "E2077"
+@ public
+const string DIAG_GROUP_KEY_AMBIGUOUS = "E2078"
+
+# --- Shared error & arithmetic types ---
+
+@ public
+enum IndexArithError {
+    DivideByZero,
+    Negative,
+    NonIntegral,
+    Overflow,
+    NotScalar
+}
+
+@ public
+enum IndexUnifyError {
+    Mismatch,
+    Occurs
+}
+
+@ public
+union ShapeError {
+    ShapeForeignUnit {
+        unsigned expected_unit
+        unsigned actual_unit
+    },
+    ShapeIndexOutOfRange {
+        u32 id
+        unsigned len
+    },
+    ShapeTypeOutOfRange {
+        u32 id
+        unsigned len
+    },
+    ShapeArith {
+        IndexArithError reason
+    },
+    ShapeProjError {
+        string detail
+    }
+}
+
+# --- Dimensions, runtime extents, overlay index arena, and metadata ---
+
+@ public
+union RuntimeExtentId {
+    ScalarBinding {
+        ids.DefId def_id
+    },
+    CarrierAxis {
+        ids.DefId binding
+        u32 axis
+    },
+    ExpressionAxis {
+        ids.HirId expression
+        u32 axis
+    },
+    FieldAxis {
+        ids.DefId field
+        u32 axis
+    },
+    RecordAxis {
+        ids.HirId expression
+        u32 axis
+    }
+}
+
+@ public
+union ExtIndexForm {
+    ExtRuntime {
+        RuntimeExtentId source
+    },
+    ExtAdd {
+        ids.IndexId lhs
+        ids.IndexId rhs
+    },
+    ExtSubtract {
+        ids.IndexId lhs
+        ids.IndexId rhs
+    },
+    ExtDivide {
+        ids.IndexId numerator
+        u64 divisor
+    },
+    ExtScale {
+        ids.IndexId base
+        u64 factor
+    },
+    ExtTuple {
+        list<ids.IndexId> dims
+    }
+}
+
+@ public
+class AxisMetadata {
+    let u32 order
+    let ids.SymbolId ∪ none name
+    let ids.IndexId extent
+    let bool is_runtime
+    let u64 ∪ none static_extent
+}
+
+@ public
+class ShapeWitness {
+    let ids.DefId def_id
+    let unsigned ∪ none static_length
+    let ids.IndexId ∪ none shape_tuple
+}
+
+# --- Shape obligations (crates/radix-hir/src/shape_obligations.rs) ---
+
+@ public
+enum ShapeRelationBoundary {
+    BoundaryCall,
+    BoundaryFunctionEntry,
+    BoundaryFunctionReturn,
+    BoundaryStore
+}
+
+@ public
+class ShapeRelation {
+    let ids.IndexId left
+    let ids.IndexId right
+    let span_mod.Span span
+    let ShapeRelationBoundary boundary
+}
+
+@ public
+class RuntimeSizeBinding {
+    let u32 parameter
+    let ids.IndexId witness
+    let span_mod.Span span
+}
+
+@ public
+class PointStoreObligation {
+    let proj_mod.SpaceRefId destination
+    let ids.TypeId destination_ty
+    let span_mod.Span span
+}
+
+@ public
+class FieldAccessFact {
+    let proj_mod.SpaceRefId key_domain
+    let proj_mod.SpaceRefId field_domain
+    let proj_mod.FieldLayout layout
+    let bool is_write
+    let u64 ∪ none static_address
+}
+
+@ public
+class FieldLaneProof {
+    let proj_mod.SpaceRefId loop_domain
+    let proj_mod.SpaceRefId field_domain
+    let proj_mod.FieldLayout layout
+    let bool is_write
+    let bool independent_element
+    let u8 ∪ none packed_bits
+}
+
+@ public
+class ShapeObligationTable {
+    mut map<u32, list<ShapeRelation>> calls
+    mut map<u32, list<RuntimeSizeBinding>> call_size_bindings
+    mut map<u32, list<ShapeRelation>> functions
+    mut map<u32, list<ShapeRelation>> stores
+    mut map<u32, list<RuntimeSizeBinding>> function_size_bindings
+    mut set<u32> proven_indexes
+    mut set<u32> proven_slices
+    mut set<u32> proven_ats
+    mut set<u32> suffix_slices
+    mut map<u32, PointStoreObligation> point_membership_checks
+    mut map<u32, FieldAccessFact> field_accesses
+    mut map<u32, FieldLaneProof> field_lane_proofs
+}
+
+# --- Tensor containment & static index range types ---
+
+@ public
+enum ContainmentSource {
+    SrcLiteral,
+    SrcDeclaredCell
+}
+
+@ public
+union Containment {
+    Contained {
+        ContainmentSource source
+    },
+    NotContained {
+        i128 lo
+        i128 ∪ none hi
+        u64 ∪ none extent
+        ContainmentSource source
+    },
+    ContainmentUnknown
+}
+
+@ public
+union StaticIndexRange {
+    RangeUnknown,
+    InRange {
+        ContainmentSource evidence
+    },
+    IndexOutOfRange {
+        list<i128> indices
+        u64 bound
+        unsigned axis
+    }
+}
+
+@ public
+class DeclaredIntRange {
+    let i128 ∪ none lo_const
+    let i128 ∪ none hi_const
+    let ids.DefId ∪ none hi_axis
+    let bool lo_strict
+    let bool hi_strict
+}
+
+# --- Reduction & grouped-key types ---
+
+@ public
+enum ReductionOp {
+    OpSum,
+    OpProduct,
+    OpCount,
+    OpMin,
+    OpMax,
+    OpAll,
+    OpAny,
+    OpArgMax,
+    OpArgMin,
+    OpFirst,
+    OpParam
+}
+
+@ public
+union GroupedResultCarrier {
+    FixedBucketTensor {
+        ids.TypeId cell_ty
+        ids.IndexId shape
+    },
+    ObservedKeyField {
+        ids.TypeId key_ty
+        table.NumericWidth key_width
+        ids.TypeId value_ty
+        bool presence_tracked
+    }
+}
+
+@ public
+class NamedGroupKeySpec {
+    let ids.DefId key_def_id
+    let ids.SymbolId field_name
+    let ids.TypeId key_ty
+    let table.NumericWidth key_width
+}
+
+@ public
+class NamedGroupReductionPlan {
+    let list<NamedGroupKeySpec> member_keys
+    let list<ids.TypeId> slot_key_tys
+    let ids.TypeId map_key_ty
+    let ids.TypeId value_ty
+}
+
+@ public
+class GroupKeyCandidate {
+    let u32 slot
+    let ids.DefId def_id
+    let ids.SymbolId name
+    let span_mod.Span span
+}
+
+@ public
+class LabeledCoordinate {
+    let u32 slot
+    let ids.DefId label_local
+    let ids.SymbolId label
+    let span_mod.Span span
+}
+
+@ public
+class GroupKeyExpr {
+    let ids.DefId ∪ none path_def
+    let ids.TypeId ∪ none expr_ty
+    let bool is_positional_coord
+    let bool is_literal
+    let span_mod.Span span
+}
+
+@ public
+class ReductionCheckInput {
+    let ids.HirId expr_id
+    let ReductionOp op
+    let ids.TypeId source_ty
+    let ids.TypeId elem_ty
+    let ids.TypeId term_ty
+    let bool body_missing
+    let bool has_filter
+    let bool has_identity
+    let ids.TypeId ∪ none identity_ty
+    let span_mod.Span ∪ none identity_span
+    let ids.TypeId ∪ none expected_ty
+    let ids.IndexId ∪ none expected_group_shape
+    let unsigned ∪ none expected_group_rank
+    let list<ids.DefId> coord_defs
+    let list<LabeledCoordinate> labeled_coords
+    let list<GroupKeyCandidate> group_candidates
+    let list<GroupKeyExpr> group_keys
+    let bool has_group
+    let span_mod.Span span
+    let span_mod.Span group_span
+}
+
+@ public
+class BoundKeyCandidate {
+    let ids.DefId def_id
+    let ids.SymbolId name
+    let ids.TypeId ty
+    let bool is_record_member
+}
+
+@ public
+class ReductionCheckResult {
+    let ids.TypeId result_ty
+    let list<BoundKeyCandidate> bound_candidates
+    let NamedGroupReductionPlan ∪ none named_plan
+}
+
+# --- Scan types ---
+
+@ public
+enum ScanTotal {
+    TotalInclusive,
+    TotalExclusive
+}
+
+@ public
+enum ScanThreadDirective {
+    DirSequential,
+    DirLane
+}
+
+@ public
+union ScanKeyDomain {
+    DomainWidth {
+        table.NumericWidth width
+    },
+    DomainRange {
+        i128 min
+        i128 max
+    }
+}
+
+@ public
+class ScanGroupDomain {
+    let list<ScanKeyDomain> key_domains
+}
+
+@ public
+class ScanKeyInput {
+    let ids.TypeId key_ty
+    let i128 ∪ none const_value
+    let ids.DefId ∪ none coord_def
+    let i128 ∪ none interval_min
+    let i128 ∪ none interval_max
+    let bool is_stored_boundary
+    let bool is_literal
+    let span_mod.Span span
+}
+
+@ public
+class ScanCheckInput {
+    let ReductionOp op
+    let ScanTotal total
+    let ScanThreadDirective directive
+    let ids.TypeId source_ty
+    let unsigned coord_count
+    let list<ids.DefId> coord_defs
+    let bool has_group
+    let bool group_is_array_of_exprs
+    let bool group_is_non_scalar_literal
+    let list<ScanKeyInput> group_keys
+    let ids.TypeId term_ty
+    let ids.TypeId ∪ none expected_ty
+    let span_mod.Span span
+    let span_mod.Span group_span
+    let span_mod.Span body_span
+}
+
+@ public
+class ScanCheckResult {
+    let ids.TypeId result_ty
+    let ScanGroupDomain ∪ none group_domain
+}
+
+# --- Unit-owned shape checker context ---
+
+@ public
+class ShapeContext {
+    let ids.UnitId unit
+    mut list<ExtIndexForm> ext_indices
+    mut map<u32, ids.IndexId> index_subs
+    mut map<string, bool> occurs_cache
+    mut map<u32, unsigned> static_collection_lengths
+    mut map<u32, ids.IndexId> shape_witnesses
+    mut map<u32, bool> mutable_bindings
+    mut map<u32, ids.TypeId> type_infer_subs
+    mut ShapeObligationTable obligations
+    mut map<u32, NamedGroupReductionPlan> named_group_reductions
+    mut list<diag_mod.Diagnostic> diagnostics
+    mut bool is_kernel_entry
+    mut bool is_device_function
+    mut u32 next_infer_var
+}
+
+# --- Internal helpers ---
+
+fn i128_min() → i128 {
+    return -I128_MAX - 1
+}
+
+fn sidx(unsigned idx) → signed {
+    return idx ↦ signed ⊥ 0
+}
+
+fn is_ext_index(ids.IndexId id) → bool {
+    return id.index ≽ EXT_INDEX_BASE
+}
+
+fn check_unit(ids.UnitId expected, ids.UnitId actual) → void ⇥ ShapeError {
+    if actual.value ≢ expected.value then throw variant ShapeForeignUnit { expected_unit ← expected.value, actual_unit ← actual.value }
+}
+
+fn emit_diag(mut ShapeContext ctx, string code, span_mod.Span span) → void {
+    let diag_mod.Diagnostic ∪ none base ← diag_mod.diagnostic_from_flat_id(code, Typecheck)
+
+    if base ⊨ none then return
+
+    ctx.diagnostics.append(diag_mod.diagnostic_with_file_span(base, ctx.unit.value, "", span))
+}
+
+fn emit_diag_arg(mut ShapeContext ctx, string code, span_mod.Span span, string name, string value) → void {
+    let diag_mod.Diagnostic ∪ none base ← diag_mod.diagnostic_from_flat_id(code, Typecheck)
+
+    if base ⊨ none then return
+
+    let diag_mod.Diagnostic with_span ← diag_mod.diagnostic_with_file_span(base, ctx.unit.value, "", span)
+    ctx.diagnostics.append(diag_mod.diagnostic_with_arg(with_span, name, value))
+}
+
+fn emit_diag_args2(mut ShapeContext ctx, string code, span_mod.Span span, string k1, string v1, string k2, string v2) → void {
+    let diag_mod.Diagnostic ∪ none base ← diag_mod.diagnostic_from_flat_id(code, Typecheck)
+
+    if base ⊨ none then return
+
+    let diag_mod.Diagnostic d1 ← diag_mod.diagnostic_with_file_span(base, ctx.unit.value, "", span)
+    let diag_mod.Diagnostic d2 ← diag_mod.diagnostic_with_arg(d1, k1, v1)
+    ctx.diagnostics.append(diag_mod.diagnostic_with_arg(d2, k2, v2))
+}
+
+# --- Arithmetic helpers (shape.rs) ---
+
+@ public
+fn figura_arithmetic_reason(IndexArithError err) → string {
+    match err {
+        case DivideByZero then return "division by zero"
+        case Negative then return "negative extent"
+        case NonIntegral then return "non-integral division"
+        case Overflow then return "extent overflow"
+        case NotScalar then return "non-scalar dimension"
+    }
+}
+
+fn checked_add_i128(i128 a, i128 b) → i128 ∪ none {
+    let i128 lo ← i128_min()
+
+    if b ≻ 0 and a ≻ I128_MAX - b then return null
+
+    if b ≺ 0 and a ≺ lo - b then return null
+
+    return a + b
+}
+
+fn checked_sub_i128(i128 a, i128 b) → i128 ∪ none {
+    let i128 lo ← i128_min()
+
+    if b ≺ 0 and a ≻ I128_MAX + b then return null
+
+    if b ≻ 0 and a ≺ lo + b then return null
+
+    return a - b
+}
+
+fn checked_mul_u64(u64 a, u64 b) → u64 ∪ none {
+    if a ≡ 0 or b ≡ 0 then return 0
+
+    let u128 wide ← (a ↦ u128) * (b ↦ u128)
+
+    if wide ≻ U64_MAX_WIDE then return null
+
+    let u64 out ← wide ↦ u64 ⊥ 0
+    return out
+}
+
+fn checked_add_u64(u64 a, u64 b) → u64 ∪ none {
+    let u128 wide ← (a ↦ u128) + (b ↦ u128)
+
+    if wide ≻ U64_MAX_WIDE then return null
+
+    let u64 out ← wide ↦ u64 ⊥ 0
+    return out
+}
+
+fn i128_to_u64_checked(i128 v) → u64 ⇥ ShapeError {
+    if v ≺ 0 then throw variant ShapeArith { reason ← Negative }
+
+    let u128 wide ← v ↦ u128 ⊥ (U64_MAX_WIDE + 1)
+
+    if wide ≻ U64_MAX_WIDE then throw variant ShapeArith { reason ← Overflow }
+
+    let u64 out ← wide ↦ u64 ⊥ 0
+    return out
+}
+
+# --- Context lifecycle & overlay index arena ---
+
+@ public
+fn shape_obligation_table_new() → ShapeObligationTable {
+    return ShapeObligationTable { calls ← empty, call_size_bindings ← empty, functions ← empty, stores ← empty, function_size_bindings ← empty, proven_indexes ← empty, proven_slices ← empty, proven_ats ← empty, suffix_slices ← empty, point_membership_checks ← empty, field_accesses ← empty, field_lane_proofs ← empty }
+}
+
+@ public
+fn shape_context_new(ids.UnitId unit) → ShapeContext {
+    return ShapeContext { unit ← unit, ext_indices ← empty, index_subs ← empty, occurs_cache ← empty, static_collection_lengths ← empty, shape_witnesses ← empty, mutable_bindings ← empty, type_infer_subs ← empty, obligations ← shape_obligation_table_new(), named_group_reductions ← empty, diagnostics ← empty, is_kernel_entry ← false, is_device_function ← false, next_infer_var ← 0 }
+}
+
+@ public
+fn shape_diagnostic_count(ShapeContext ctx) → unsigned {
+    return ctx.diagnostics.length()
+}
+
+@ public
+fn shape_has_diagnostic(ShapeContext ctx, string code) → bool {
+    for from ctx.diagnostics let d {
+        let string ∪ none eff ← diag_mod.diagnostic_effective_code(d)
+
+        if eff ⊭ none and eff ≡ code then return true
+    }
+
+    return false
+}
+
+@ public
+fn shape_clear_diagnostics(mut ShapeContext ctx) → void {
+    ctx.diagnostics ← empty
+}
+
+@ public
+fn shape_fresh_infer_hole(mut table.TypeTable types, mut ShapeContext ctx) → ids.IndexId {
+    let u32 var_id ← ctx.next_infer_var
+    ctx.next_infer_var ← var_id + 1
+    return table.table_intern_index(mut types, variant IndexInfer { var_id ← var_id })
+}
+
+fn intern_ext_index(mut ShapeContext ctx, ExtIndexForm form) → ids.IndexId {
+    let unsigned slot ← ctx.ext_indices.length()
+    let u32 raw ← EXT_INDEX_BASE + (slot ↦ u32 ⊥ 0)
+    ctx.ext_indices.append(form)
+    return ids.index_id_new(ctx.unit, raw)
+}
+
+@ public
+fn shape_get_ext_index(ShapeContext ctx, ids.IndexId id) → ExtIndexForm ⇥ ShapeError {
+    check_unit(ctx.unit, id.unit)
+    let unsigned slot ← (id.index - EXT_INDEX_BASE) ↦ unsigned ⊥ 0
+    let unsigned len ← ctx.ext_indices.length()
+    reject slot ≽ len throw variant ShapeIndexOutOfRange { id ← id.index, len ← len }
+    return ctx.ext_indices[sidx(slot)]
+}
+
+@ public
+fn shape_intern_runtime(mut ShapeContext ctx, RuntimeExtentId source) → ids.IndexId {
+    return intern_ext_index(mut ctx, variant ExtRuntime { source ← source })
+}
+
+@ public
+fn shape_intern_tuple(mut table.TypeTable types, mut ShapeContext ctx, list<ids.IndexId> dims) → ids.IndexId {
+    mut bool needs_ext ← false
+
+    for from dims let d {
+        if is_ext_index(d) {
+            needs_ext ← true
+            break
+        }
+    }
+
+    if needs_ext then return intern_ext_index(mut ctx, variant ExtTuple { dims ← dims })
+
+    mut list<u32> raw_dims ← empty
+
+    for from dims let d {
+        raw_dims.append(d.index)
+    }
+
+    return table.table_intern_index(mut types, variant IndexTuple { elems ← raw_dims })
+}
+
+@ public
+fn shape_intern_literal(mut table.TypeTable types, u64 value) → ids.IndexId {
+    return table.table_intern_index(mut types, variant Literal { value ← value })
+}
+
+@ public
+fn shape_intern_param(mut table.TypeTable types, ids.SymbolId sym) → ids.IndexId {
+    return table.table_intern_index(mut types, variant IndexParam { symbol_raw ← sym.raw })
+}
+
+@ public
+fn shape_intern_affine(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId base, i128 offset) → ids.IndexId ⇥ ShapeError {
+    if offset ≡ 0 then return base
+
+    let u64 ∪ none base_lit ← shape_evaluate_dim_opt(types, ctx, base)
+
+    if base_lit ⊭ none {
+        let i128 ∪ none sum ← checked_add_i128(base_lit ↦ i128, offset)
+
+        if sum ⊨ none then throw variant ShapeArith { reason ← Overflow }
+
+        return table.table_intern_index(mut types, variant Literal { value ← i128_to_u64_checked(sum) })
+    }
+
+    if is_ext_index(base) {
+        let ExtIndexForm ext ← shape_get_ext_index(ctx, base)
+
+        match ext {
+            case ExtTuple let ? then throw variant ShapeArith { reason ← NotScalar }
+            default {}
+        }
+
+        let i128 abs_val ← when offset ≺ 0 then -offset else offset
+        let u64 mag ← i128_to_u64_checked(abs_val)
+        let ids.IndexId mag_id ← table.table_intern_index(mut types, variant Literal { value ← mag })
+
+        if offset ≺ 0 then return intern_ext_index(mut ctx, variant ExtSubtract { lhs ← base, rhs ← mag_id })
+
+        return intern_ext_index(mut ctx, variant ExtAdd { lhs ← base, rhs ← mag_id })
+    }
+
+    let table.IndexExpr base_expr ← safe_get_index(types, base)
+
+    match base_expr {
+        case IndexTuple let ? then throw variant ShapeArith { reason ← NotScalar }
+        case Unspecified then throw variant ShapeArith { reason ← NotScalar }
+        case Affine let inner_base, inner_off {
+            let i128 ∪ none combined ← checked_add_i128(inner_off ↦ i128, offset)
+
+            if combined ⊨ none then throw variant ShapeArith { reason ← Overflow }
+
+            if combined ≡ 0 then return ids.index_id_new(types.unit, inner_base)
+
+            return table.table_intern_index(mut types, variant Affine { base ← inner_base, offset ← combined ↦ signed ⊥ 0 })
+        }
+        default {
+            return table.table_intern_index(mut types, variant Affine { base ← base.index, offset ← offset ↦ signed ⊥ 0 })
+        }
+    }
+}
+
+@ public
+fn shape_intern_divide(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId numerator, u64 divisor) → ids.IndexId ⇥ ShapeError {
+    if divisor ≡ 0 then throw variant ShapeArith { reason ← DivideByZero }
+
+    if divisor ≡ 1 then return numerator
+
+    let u64 ∪ none num_lit ← shape_evaluate_dim_opt(types, ctx, numerator)
+
+    if num_lit ⊭ none {
+        if num_lit % divisor ≢ 0 then throw variant ShapeArith { reason ← NonIntegral }
+
+        return table.table_intern_index(mut types, variant Literal { value ← num_lit / divisor })
+    }
+
+    return intern_ext_index(mut ctx, variant ExtDivide { numerator ← numerator, divisor ← divisor })
+}
+
+@ public
+fn shape_intern_scale(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId base, u64 factor) → ids.IndexId ⇥ ShapeError {
+    let u64 ∪ none base_lit ← shape_evaluate_dim_opt(types, ctx, base)
+
+    if base_lit ⊭ none {
+        let u64 ∪ none prod ← checked_mul_u64(base_lit, factor)
+
+        if prod ⊨ none then throw variant ShapeArith { reason ← Overflow }
+
+        return table.table_intern_index(mut types, variant Literal { value ← prod })
+    }
+
+    return intern_ext_index(mut ctx, variant ExtScale { base ← base, factor ← factor })
+}
+
+# --- Safe TypeTable bridges ---
+
+fn safe_get_type(table.TypeTable types, ids.TypeId id) → table.TypeForm ⇥ ShapeError {
+    do {
+        return table.table_get(types, id)
+    }
+    catch err {
+        match err {
+            case TableForeignUnit let expected_unit, actual_unit then throw variant ShapeForeignUnit { expected_unit ← expected_unit, actual_unit ← actual_unit }
+            case TableOutOfRange let raw, len then throw variant ShapeTypeOutOfRange { id ← raw, len ← len }
+            default then throw variant ShapeTypeOutOfRange { id ← id.index, len ← table.table_type_count(types) }
+        }
+    }
+}
+
+fn safe_get_index(table.TypeTable types, ids.IndexId id) → table.IndexExpr ⇥ ShapeError {
+    do {
+        return table.table_get_index(types, id)
+    }
+    catch err {
+        match err {
+            case TableForeignUnit let expected_unit, actual_unit then throw variant ShapeForeignUnit { expected_unit ← expected_unit, actual_unit ← actual_unit }
+            case TableOutOfRange let raw, len then throw variant ShapeIndexOutOfRange { id ← raw, len ← len }
+            default then throw variant ShapeIndexOutOfRange { id ← id.index, len ← types.indices.length() }
+        }
+    }
+}
+
+fn resolve_type_shallow(table.TypeTable types, ShapeContext ctx, ids.TypeId ty) → ids.TypeId {
+    mut ids.TypeId current ← ty
+
+    for exclusive MAX_PEEL_STEPS {
+        if is_overlay_type(current) then return current
+
+        do {
+            let table.TypeForm form ← table.table_get(types, current)
+
+            match form {
+                case Infer let var_id {
+                    let ids.TypeId ∪ none sub ← ctx.type_infer_subs.get(var_id)
+
+                    if sub ⊨ none or ids.type_id_equal(sub, current) then return current
+
+                    current ← sub
+                }
+                case Alias let ?, target then current ← ids.type_id_new(types.unit, target)
+                case Ref let ?, inner then current ← ids.type_id_new(types.unit, inner)
+                default then return current
+            }
+        }
+        catch err {
+            return current
+        }
+    }
+
+    return current
+}
+
+fn is_overlay_type(ids.TypeId id) → bool {
+    return id.index ≽ proj_mod.EXT_TYPE_INDEX_BASE
+}
+
+# --- Dimension evaluation, extraction, metadata, and formatting ---
+
+fn eval_ext_arith(table.TypeTable types, ShapeContext ctx, ExtIndexForm ext) → u64 ∪ none ⇥ ShapeError {
+    match ext {
+        case ExtAdd let lhs, rhs {
+            let u64 ∪ none lv ← shape_evaluate_dim(types, ctx, lhs)
+            let u64 ∪ none rv ← shape_evaluate_dim(types, ctx, rhs)
+
+            if lv ⊨ none or rv ⊨ none then return null
+
+            let u64 ∪ none sum ← checked_add_u64(lv, rv)
+
+            if sum ⊨ none then throw variant ShapeArith { reason ← Overflow }
+
+            return sum
+        }
+        case ExtSubtract let lhs, rhs {
+            let u64 ∪ none lv ← shape_evaluate_dim(types, ctx, lhs)
+            let u64 ∪ none rv ← shape_evaluate_dim(types, ctx, rhs)
+
+            if lv ⊨ none or rv ⊨ none then return null
+
+            if lv ≺ rv then throw variant ShapeArith { reason ← Negative }
+
+            return lv - rv
+        }
+        case ExtDivide let numerator, divisor {
+            if divisor ≡ 0 then throw variant ShapeArith { reason ← DivideByZero }
+
+            let u64 ∪ none nv ← shape_evaluate_dim(types, ctx, numerator)
+
+            if nv ⊨ none then return null
+
+            if nv % divisor ≢ 0 then throw variant ShapeArith { reason ← NonIntegral }
+
+            return nv / divisor
+        }
+        case ExtScale let base, factor {
+            let u64 ∪ none bv ← shape_evaluate_dim(types, ctx, base)
+
+            if bv ⊨ none then return null
+
+            let u64 ∪ none prod ← checked_mul_u64(bv, factor)
+
+            if prod ⊨ none then throw variant ShapeArith { reason ← Overflow }
+
+            return prod
+        }
+        case ExtTuple let ? then throw variant ShapeArith { reason ← NotScalar }
+        case ExtRuntime let ? then return null
+    }
+}
+
+@ public
+fn shape_evaluate_dim(table.TypeTable types, ShapeContext ctx, ids.IndexId id) → u64 ∪ none ⇥ ShapeError {
+    if is_ext_index(id) then return eval_ext_arith(types, ctx, shape_get_ext_index(ctx, id))
+
+    let table.IndexExpr expr ← safe_get_index(types, id)
+
+    match expr {
+        case Literal let value then return value
+        case Affine let base, offset {
+            let u64 ∪ none bv ← shape_evaluate_dim(types, ctx, ids.index_id_new(types.unit, base))
+
+            if bv ⊨ none then return null
+
+            let i128 ∪ none sum ← checked_add_i128(bv ↦ i128, offset ↦ i128)
+
+            if sum ⊨ none then throw variant ShapeArith { reason ← Overflow }
+
+            return i128_to_u64_checked(sum)
+        }
+        case IndexTuple let ? then throw variant ShapeArith { reason ← NotScalar }
+        case Unspecified then throw variant ShapeArith { reason ← NotScalar }
+        default then return null
+    }
+}
+
+fn shape_evaluate_dim_opt(table.TypeTable types, ShapeContext ctx, ids.IndexId id) → u64 ∪ none {
+    do {
+        return shape_evaluate_dim(types, ctx, id)
+    }
+    catch err {
+        return null
+    }
+}
+
+fn extract_ext_dims(ShapeContext ctx, ids.IndexId id) → list<ids.IndexId> ∪ none {
+    do {
+        let ExtIndexForm ext ← shape_get_ext_index(ctx, id)
+
+        match ext {
+            case ExtTuple let dims then return dims
+            default then return [id]
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn extract_table_dims(table.TypeTable types, ids.IndexId id) → list<ids.IndexId> ∪ none {
+    do {
+        let table.IndexExpr expr ← safe_get_index(types, id)
+
+        match expr {
+            case IndexTuple let elems {
+                mut list<ids.IndexId> out ← empty
+
+                for from elems let raw {
+                    out.append(ids.index_id_new(types.unit, raw))
+                }
+
+                return out
+            }
+            case Literal let ? then return [id]
+            case Affine let ?, ? then return [id]
+            case LengthRange let ?, ?, ?, ? then return [id]
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+@ public
+fn shape_extract_dims(table.TypeTable types, ShapeContext ctx, ids.IndexId id) → list<ids.IndexId> ∪ none {
+    if is_ext_index(id) then return extract_ext_dims(ctx, id)
+
+    return extract_table_dims(types, id)
+}
+
+@ public
+fn shape_static_dims(table.TypeTable types, ShapeContext ctx, ids.IndexId id) → list<u64> ∪ none {
+    let list<ids.IndexId> ∪ none dims ← shape_extract_dims(types, ctx, id)
+
+    if dims ⊨ none then return null
+
+    mut list<u64> out ← empty
+
+    for from dims let d {
+        let u64 ∪ none val ← shape_evaluate_dim_opt(types, ctx, d)
+
+        if val ⊨ none then return null
+
+        out.append(val)
+    }
+
+    return out
+}
+
+fn ext_is_runtime(table.TypeTable types, ShapeContext ctx, ExtIndexForm ext) → bool {
+    match ext {
+        case ExtRuntime let ? then return true
+        case ExtAdd let lhs, rhs then return shape_is_runtime(types, ctx, lhs) or shape_is_runtime(types, ctx, rhs)
+        case ExtSubtract let lhs, rhs then return shape_is_runtime(types, ctx, lhs) or shape_is_runtime(types, ctx, rhs)
+        case ExtDivide let num, ? then return shape_is_runtime(types, ctx, num)
+        case ExtScale let base, ? then return shape_is_runtime(types, ctx, base)
+        case ExtTuple let dims then return any_dim_is_runtime(types, ctx, dims)
+    }
+}
+
+fn any_dim_is_runtime(table.TypeTable types, ShapeContext ctx, list<ids.IndexId> dims) → bool {
+    for from dims let d {
+        if shape_is_runtime(types, ctx, d) then return true
+    }
+
+    return false
+}
+
+@ public
+fn shape_is_runtime(table.TypeTable types, ShapeContext ctx, ids.IndexId id) → bool {
+    if is_ext_index(id) {
+        let ExtIndexForm ext ← shape_get_ext_index(ctx, id) ⊥ variant ExtTuple { dims ← empty }
+        return ext_is_runtime(types, ctx, ext)
+    }
+
+    do {
+        let table.IndexExpr expr ← safe_get_index(types, id)
+
+        match expr {
+            case Affine let base, ? then return shape_is_runtime(types, ctx, ids.index_id_new(types.unit, base))
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+@ public
+fn shape_axis_metadata(table.TypeTable types, ShapeContext ctx, ids.IndexId shape_id, list<ids.SymbolId> ∪ none axis_names) → list<AxisMetadata> {
+    let list<ids.IndexId> ∪ none dims ← shape_extract_dims(types, ctx, shape_id)
+
+    if dims ⊨ none then return empty
+
+    mut list<AxisMetadata> out ← empty
+
+    for exclusive dims.length() let i {
+        let signed idx ← sidx(i)
+        let ids.IndexId dim ← dims[idx]
+        let u64 ∪ none static_val ← shape_evaluate_dim_opt(types, ctx, dim)
+        let bool runtime_flag ← shape_is_runtime(types, ctx, dim)
+        mut ids.SymbolId ∪ none axis_name ← null
+
+        if axis_names ⊭ none and i ≺ axis_names.length() {
+            axis_name ← axis_names[idx]
+        }
+
+        out.append(AxisMetadata { order ← i ↦ u32 ⊥ 0, name ← axis_name, extent ← dim, is_runtime ← runtime_flag, static_extent ← static_val })
+    }
+
+    return out
+}
+
+@ public
+fn record_shape_witness(mut ShapeContext ctx, ids.DefId def_id, unsigned ∪ none static_length, ids.IndexId ∪ none shape_tuple) → void {
+    if static_length ⊭ none {
+        ctx.static_collection_lengths[def_id.raw] ← static_length
+    }
+
+    if shape_tuple ⊭ none {
+        ctx.shape_witnesses[def_id.raw] ← shape_tuple
+    }
+}
+
+@ public
+fn shape_witness_for(ShapeContext ctx, ids.DefId def_id) → ShapeWitness {
+    return ShapeWitness { def_id ← def_id, static_length ← ctx.static_collection_lengths.get(def_id.raw), shape_tuple ← ctx.shape_witnesses.get(def_id.raw) }
+}
+
+@ public
+fn format_figura(table.TypeTable types, ShapeContext ctx, ids.IndexId id, map<u32, string> symbols) → string {
+    return format_figura_prec(types, ctx, id, symbols, 0)
+}
+
+fn format_runtime_id(RuntimeExtentId src) → string {
+    match src {
+        case ScalarBinding let def_id then return "<runtime:binding:§>"(def_id.raw)
+        case CarrierAxis let binding, axis then return "<runtime:carrier:§[§]>"(binding.raw, axis)
+        case ExpressionAxis let expr, axis then return "<runtime:expr:§[§]>"(expr.raw, axis)
+        case FieldAxis let field, axis then return "<runtime:field:§[§]>"(field.raw, axis)
+        case RecordAxis let expr, axis then return "<runtime:record:§[§]>"(expr.raw, axis)
+    }
+}
+
+fn format_ext_prec(table.TypeTable types, ShapeContext ctx, ExtIndexForm ext, map<u32, string> symbols, u8 parent_prec) → string {
+    mut string text ← "_"
+    mut u8 prec ← 3
+
+    match ext {
+        case ExtRuntime let src {
+            text ← format_runtime_id(src)
+        }
+        case ExtAdd let lhs, rhs {
+            text ← "§ + §"(format_figura_prec(types, ctx, lhs, symbols, 1), format_figura_prec(types, ctx, rhs, symbols, 1))
+            prec ← 1
+        }
+        case ExtSubtract let lhs, rhs {
+            text ← "§ - §"(format_figura_prec(types, ctx, lhs, symbols, 1), format_figura_prec(types, ctx, rhs, symbols, 2))
+            prec ← 1
+        }
+        case ExtDivide let num, divisor {
+            text ← "§ / §"(format_figura_prec(types, ctx, num, symbols, 2), divisor)
+            prec ← 2
+        }
+        case ExtScale let base, factor {
+            text ← "§ * §"(factor, format_figura_prec(types, ctx, base, symbols, 2))
+            prec ← 2
+        }
+        case ExtTuple let dims {
+            text ← format_dims_list(types, ctx, dims, symbols)
+        }
+    }
+
+    if prec ≺ parent_prec then return "(§)"(text)
+
+    return text
+}
+
+fn format_dims_list(table.TypeTable types, ShapeContext ctx, list<ids.IndexId> dims, map<u32, string> symbols) → string {
+    if dims.length() ≡ 0 then return "[]"
+
+    mut list<string> parts ← empty
+
+    for from dims let d {
+        parts.append(format_figura_prec(types, ctx, d, symbols, 0))
+    }
+
+    return "[§]"(parts.join(", "))
+}
+
+fn format_length_range(u64 min, bool has_max, u64 max, bool inclusive) → string {
+    let string glyph ← when inclusive then "…" else "‥"
+    let u64 hi_val ← when inclusive then max else max + 1
+    let string hi ← when has_max then "§"(hi_val) else "∞"
+    return "§ § §"(min, glyph, hi)
+}
+
+fn format_affine(table.TypeTable types, ShapeContext ctx, u32 base, signed offset, map<u32, string> symbols, u8 parent_prec) → string {
+    let ids.IndexId base_id ← ids.index_id_new(types.unit, base)
+
+    if offset ≡ 0 then return format_figura_prec(types, ctx, base_id, symbols, parent_prec)
+
+    let string base_txt ← format_figura_prec(types, ctx, base_id, symbols, 1)
+    let string body ← when offset ≺ 0 then "§ - §"(base_txt, -offset) else "§ + §"(base_txt, offset)
+    return when 1 ≺ parent_prec then "(§)"(body) else body
+}
+
+fn format_raw_tuple(table.TypeTable types, ShapeContext ctx, list<u32> elems, map<u32, string> symbols) → string {
+    mut list<ids.IndexId> dims ← empty
+
+    for from elems let raw {
+        dims.append(ids.index_id_new(types.unit, raw))
+    }
+
+    return format_dims_list(types, ctx, dims, symbols)
+}
+
+fn format_table_expr_prec(table.TypeTable types, ShapeContext ctx, table.IndexExpr expr, map<u32, string> symbols, u8 parent_prec) → string {
+    match expr {
+        case Literal let value then return "§"(value)
+        case IndexParam let sym_raw then return symbols.get(sym_raw) ⁇ "p§"(sym_raw)
+        case LengthRange let min, has_max, max, inclusive then return format_length_range(min, has_max, max, inclusive)
+        case Affine let base, offset then return format_affine(types, ctx, base, offset, symbols, parent_prec)
+        case IndexTuple let elems then return format_raw_tuple(types, ctx, elems, symbols)
+        default then return "_"
+    }
+}
+
+fn format_figura_prec(table.TypeTable types, ShapeContext ctx, ids.IndexId id, map<u32, string> symbols, u8 parent_prec) → string {
+    if is_ext_index(id) {
+        let ExtIndexForm ext ← shape_get_ext_index(ctx, id) ⊥ variant ExtTuple { dims ← empty }
+        return format_ext_prec(types, ctx, ext, symbols, parent_prec)
+    }
+
+    do {
+        return format_table_expr_prec(types, ctx, safe_get_index(types, id), symbols, parent_prec)
+    }
+    catch err {
+        return "_"
+    }
+}
+
+# --- RuntimeExtentId equality ---
+
+fn rt_same_carrier(ids.DefId ba, u32 aa, RuntimeExtentId b) → bool {
+    match b {
+        case CarrierAxis let bb, ab then return ids.def_id_equal(ba, bb) and aa ≡ ab
+        default then return false
+    }
+}
+
+fn rt_same_expr(ids.HirId ea, u32 aa, RuntimeExtentId b) → bool {
+    match b {
+        case ExpressionAxis let eb, ab then return ids.hir_id_equal(ea, eb) and aa ≡ ab
+        default then return false
+    }
+}
+
+fn rt_same_field(ids.DefId fa, u32 aa, RuntimeExtentId b) → bool {
+    match b {
+        case FieldAxis let fb, ab then return ids.def_id_equal(fa, fb) and aa ≡ ab
+        default then return false
+    }
+}
+
+fn rt_same_record(ids.HirId ea, u32 aa, RuntimeExtentId b) → bool {
+    match b {
+        case RecordAxis let eb, ab then return ids.hir_id_equal(ea, eb) and aa ≡ ab
+        default then return false
+    }
+}
+
+fn runtime_extent_equal(RuntimeExtentId a, RuntimeExtentId b) → bool {
+    match a {
+        case ScalarBinding let da {
+            match b {
+                case ScalarBinding let db then return ids.def_id_equal(da, db)
+                default then return false
+            }
+        }
+        case CarrierAxis let ba, aa then return rt_same_carrier(ba, aa, b)
+        case ExpressionAxis let ea, aa then return rt_same_expr(ea, aa, b)
+        case FieldAxis let fa, aa then return rt_same_field(fa, aa, b)
+        case RecordAxis let ea, aa then return rt_same_record(ea, aa, b)
+    }
+}
+
+# --- Index unification engine (crates/radix-semantic-core/src/index_unify.rs) ---
+
+@ public
+fn shape_resolve_index(table.TypeTable types, mut ShapeContext ctx, ids.IndexId id) → ids.IndexId {
+    mut ids.IndexId current ← id
+    mut list<u32> path ← empty
+    let unsigned limit ← types.indices.length() + 1
+
+    for exclusive limit {
+        if is_ext_index(current) then break
+
+        let u32 ∪ none var_id ← infer_var_of(types, current)
+
+        if var_id ⊨ none then break
+
+        let ids.IndexId ∪ none next ← ctx.index_subs.get(var_id)
+
+        if next ⊨ none or ids.index_id_equal(next, current) then break
+
+        path.append(var_id)
+        current ← next
+    }
+
+    for from path let v {
+        ctx.index_subs[v] ← current
+    }
+
+    return current
+}
+
+fn infer_var_of(table.TypeTable types, ids.IndexId id) → u32 ∪ none {
+    if is_ext_index(id) then return null
+
+    do {
+        let table.IndexExpr expr ← safe_get_index(types, id)
+
+        match expr {
+            case IndexInfer let var_id then return var_id
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn any_dim_invalid_arith(table.TypeTable types, ShapeContext ctx, list<ids.IndexId> dims) → bool {
+    for from dims let d {
+        if contains_invalid_arithmetic(types, ctx, d) then return true
+    }
+
+    return false
+}
+
+fn ext_invalid_arith(table.TypeTable types, ShapeContext ctx, ids.IndexId id, ExtIndexForm ext) → bool {
+    match ext {
+        case ExtTuple let dims then return any_dim_invalid_arith(types, ctx, dims)
+        case ExtAdd let lhs, rhs then return shape_eval_failed(types, ctx, id) or contains_invalid_arithmetic(types, ctx, lhs) or contains_invalid_arithmetic(types, ctx, rhs)
+        case ExtSubtract let lhs, rhs then return shape_eval_failed(types, ctx, id) or contains_invalid_arithmetic(types, ctx, lhs) or contains_invalid_arithmetic(types, ctx, rhs)
+        case ExtDivide let num, ? then return shape_eval_failed(types, ctx, id) or contains_invalid_arithmetic(types, ctx, num)
+        case ExtScale let base, ? then return shape_eval_failed(types, ctx, id) or contains_invalid_arithmetic(types, ctx, base)
+        case ExtRuntime let ? then return false
+    }
+}
+
+fn table_invalid_arith(table.TypeTable types, ShapeContext ctx, ids.IndexId id, table.IndexExpr expr) → bool {
+    match expr {
+        case IndexTuple let elems {
+            for from elems let raw {
+                if contains_invalid_arithmetic(types, ctx, ids.index_id_new(types.unit, raw)) then return true
+            }
+
+            return false
+        }
+        case Affine let base, ? then return shape_eval_failed(types, ctx, id) or contains_invalid_arithmetic(types, ctx, ids.index_id_new(types.unit, base))
+        default then return false
+    }
+}
+
+fn contains_invalid_arithmetic(table.TypeTable types, ShapeContext ctx, ids.IndexId id) → bool {
+    if is_ext_index(id) {
+        do {
+            return ext_invalid_arith(types, ctx, id, shape_get_ext_index(ctx, id))
+        }
+        catch err {
+            return true
+        }
+    }
+
+    do {
+        return table_invalid_arith(types, ctx, id, safe_get_index(types, id))
+    }
+    catch err {
+        return true
+    }
+}
+
+fn shape_eval_failed(table.TypeTable types, ShapeContext ctx, ids.IndexId id) → bool {
+    do {
+        let u64 ∪ none ? ← shape_evaluate_dim(types, ctx, id)
+        return false
+    }
+    catch err {
+        return true
+    }
+}
+
+fn occurs_cache_key(u32 var_id, ids.IndexId id) → string {
+    return "§:§"(var_id, id.index)
+}
+
+fn occurs_in(table.TypeTable types, mut ShapeContext ctx, u32 var_id, ids.IndexId raw_id) → bool {
+    let ids.IndexId id ← shape_resolve_index(types, mut ctx, raw_id)
+    let string key ← occurs_cache_key(var_id, id)
+    let bool ∪ none cached ← ctx.occurs_cache.get(key)
+
+    if cached ⊭ none then return cached
+
+    let bool found ← occurs_in_uncached(types, mut ctx, var_id, id)
+    ctx.occurs_cache[key] ← found
+    return found
+}
+
+fn any_dim_occurs(table.TypeTable types, mut ShapeContext ctx, u32 var_id, list<ids.IndexId> dims) → bool {
+    for from dims let d {
+        if occurs_in(types, mut ctx, var_id, d) then return true
+    }
+
+    return false
+}
+
+fn ext_occurs_in(table.TypeTable types, mut ShapeContext ctx, u32 var_id, ExtIndexForm ext) → bool {
+    match ext {
+        case ExtTuple let dims then return any_dim_occurs(types, mut ctx, var_id, dims)
+        case ExtAdd let lhs, rhs then return occurs_in(types, mut ctx, var_id, lhs) or occurs_in(types, mut ctx, var_id, rhs)
+        case ExtSubtract let lhs, rhs then return occurs_in(types, mut ctx, var_id, lhs) or occurs_in(types, mut ctx, var_id, rhs)
+        case ExtDivide let num, ? then return occurs_in(types, mut ctx, var_id, num)
+        case ExtScale let base, ? then return occurs_in(types, mut ctx, var_id, base)
+        case ExtRuntime let ? then return false
+    }
+}
+
+fn table_occurs_in(table.TypeTable types, mut ShapeContext ctx, u32 var_id, table.IndexExpr expr) → bool {
+    match expr {
+        case IndexInfer let found then return found ≡ var_id
+        case IndexTuple let elems {
+            for from elems let raw {
+                if occurs_in(types, mut ctx, var_id, ids.index_id_new(types.unit, raw)) then return true
+            }
+
+            return false
+        }
+        case Affine let base, ? then return occurs_in(types, mut ctx, var_id, ids.index_id_new(types.unit, base))
+        default then return false
+    }
+}
+
+fn occurs_in_uncached(table.TypeTable types, mut ShapeContext ctx, u32 var_id, ids.IndexId id) → bool {
+    if is_ext_index(id) {
+        do {
+            let ExtIndexForm ext ← shape_get_ext_index(ctx, id)
+            return ext_occurs_in(types, mut ctx, var_id, ext)
+        }
+        catch err {
+            return false
+        }
+    }
+
+    do {
+        return table_occurs_in(types, mut ctx, var_id, safe_get_index(types, id))
+    }
+    catch err {
+        return false
+    }
+}
+
+fn bind_index_var(mut table.TypeTable types, mut ShapeContext ctx, u32 var_id, ids.IndexId raw_target) → ids.IndexId ⇥ IndexUnifyError {
+    let ids.IndexId target ← shape_resolve_index(types, mut ctx, raw_target)
+    let ids.IndexId ∪ none existing ← ctx.index_subs.get(var_id)
+
+    if existing ⊭ none {
+        let ids.IndexId ex ← shape_resolve_index(types, mut ctx, existing)
+        return shape_unify(mut types, mut ctx, ex, target)
+    }
+
+    if occurs_in(types, mut ctx, var_id, target) then throw Occurs
+
+    ctx.occurs_cache ← empty
+    ctx.index_subs[var_id] ← target
+    return target
+}
+
+fn unify_affine_inverse(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId base, i128 offset, u64 value) → void ⇥ IndexUnifyError {
+    let i128 ∪ none base_val ← checked_sub_i128(value ↦ i128, offset)
+
+    if base_val ⊨ none or base_val ≺ 0 then throw Mismatch
+
+    let u128 wide ← base_val ↦ u128 ⊥ (U64_MAX_WIDE + 1)
+
+    if wide ≻ U64_MAX_WIDE then throw Mismatch
+
+    let ids.IndexId expected ← table.table_intern_index(mut types, variant Literal { value ← wide ↦ u64 ⊥ 0 })
+    let ids.IndexId ? ← shape_unify(mut types, mut ctx, base, expected)
+}
+
+fn unify_divide_inverse(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId numerator, u64 divisor, u64 value) → void ⇥ IndexUnifyError {
+    if divisor ≡ 0 then throw Mismatch
+
+    let u64 ∪ none expected_val ← checked_mul_u64(value, divisor)
+
+    if expected_val ⊨ none then throw Mismatch
+
+    let ids.IndexId expected ← table.table_intern_index(mut types, variant Literal { value ← expected_val })
+    let ids.IndexId ? ← shape_unify(mut types, mut ctx, numerator, expected)
+}
+
+fn unify_scale_inverse(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId base, u64 factor, u64 value) → void ⇥ IndexUnifyError {
+    if factor ≡ 0 or value % factor ≢ 0 then throw Mismatch
+
+    let ids.IndexId expected ← table.table_intern_index(mut types, variant Literal { value ← value / factor })
+    let ids.IndexId ? ← shape_unify(mut types, mut ctx, base, expected)
+}
+
+fn unify_runtime_affine(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId base, i128 offset, ids.IndexId runtime_id) → ids.IndexId ⇥ IndexUnifyError {
+    if infer_var_of(types, base) ⊨ none then throw Mismatch
+
+    let i128 lo ← i128_min()
+
+    if offset ≡ lo then throw Mismatch
+
+    do {
+        let ids.IndexId target ← shape_intern_affine(mut types, mut ctx, runtime_id, -offset)
+        let ids.IndexId ? ← shape_unify(mut types, mut ctx, base, target)
+        return runtime_id
+    }
+    catch err {
+        throw Mismatch
+    }
+}
+
+fn is_length_range_index(table.TypeTable types, ids.IndexId id) → bool {
+    if is_ext_index(id) then return false
+
+    do {
+        let table.IndexExpr expr ← safe_get_index(types, id)
+
+        match expr {
+            case LengthRange let ?, ?, ?, ? then return true
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn is_runtime_index(ShapeContext ctx, ids.IndexId id) → bool {
+    if ¬ is_ext_index(id) then return false
+
+    do {
+        let ExtIndexForm ext ← shape_get_ext_index(ctx, id)
+
+        match ext {
+            case ExtRuntime let ? then return true
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn match_literal_in_range(u64 value, table.IndexExpr eb, ids.IndexId b) → ids.IndexId ∪ none {
+    match eb {
+        case LengthRange let min, has_max, max, ? {
+            if value ≽ min and (¬ has_max or value ≼ max) then return b
+        }
+        default {}
+    }
+
+    return null
+}
+
+fn match_range_in_range(u64 amin, bool a_has_max, u64 amax, table.IndexExpr eb, ids.IndexId b) → ids.IndexId ∪ none {
+    match eb {
+        case LengthRange let bmin, b_has_max, bmax, ? {
+            let bool hi_ok ← (¬ b_has_max) or (a_has_max and amax ≼ bmax)
+
+            if amin ≽ bmin and hi_ok then return b
+        }
+        case Unspecified then return b
+        default {}
+    }
+
+    return null
+}
+
+fn unify_length_range_pair(table.TypeTable types, ids.IndexId a, ids.IndexId b) → ids.IndexId ∪ none {
+    if is_ext_index(a) or is_ext_index(b) then return null
+
+    do {
+        let table.IndexExpr ea ← safe_get_index(types, a)
+        let table.IndexExpr eb ← safe_get_index(types, b)
+
+        match ea {
+            case Literal let value then return match_literal_in_range(value, eb, b)
+            case LengthRange let amin, a_has_max, amax, ? then return match_range_in_range(amin, a_has_max, amax, eb, b)
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn unify_tuple_lists(mut table.TypeTable types, mut ShapeContext ctx, list<ids.IndexId> a_dims, list<ids.IndexId> b_dims) → ids.IndexId ⇥ IndexUnifyError {
+    if a_dims.length() ≢ b_dims.length() then throw Mismatch
+
+    mut list<ids.IndexId> unified ← empty
+
+    for exclusive a_dims.length() let i {
+        let signed idx ← sidx(i)
+        unified.append(shape_unify(mut types, mut ctx, a_dims[idx], b_dims[idx]))
+    }
+
+    return shape_intern_tuple(mut types, mut ctx, unified)
+}
+
+fn unify_ext_runtime(ShapeContext ctx, RuntimeExtentId ra, ids.IndexId a, ids.IndexId b) → ids.IndexId ⇥ IndexUnifyError {
+    if ¬ is_ext_index(b) then throw Mismatch
+
+    let ExtIndexForm ext_b ← shape_get_ext_index(ctx, b) ⊥ variant ExtTuple { dims ← empty }
+
+    match ext_b {
+        case ExtRuntime let rb then return when runtime_extent_equal(ra, rb) then a else throw_mismatch(a)
+        default then throw Mismatch
+    }
+}
+
+fn unify_ext_divide(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId num, u64 divisor, ids.IndexId a, ids.IndexId b) → ids.IndexId ⇥ IndexUnifyError {
+    let u64 ∪ none lit ← exact_literal_of(types, b)
+
+    if lit ⊭ none {
+        unify_divide_inverse(mut types, mut ctx, num, divisor, lit)
+        return b
+    }
+
+    if ¬ is_ext_index(b) then throw Mismatch
+
+    let ExtIndexForm ext_b ← shape_get_ext_index(ctx, b) ⊥ variant ExtTuple { dims ← empty }
+
+    match ext_b {
+        case ExtDivide let num_b, div_b {
+            if div_b ≢ divisor then throw Mismatch
+
+            let ids.IndexId unified_num ← shape_unify(mut types, mut ctx, num, num_b)
+            return shape_intern_divide(mut types, mut ctx, unified_num, divisor) ⊥ a
+        }
+        default then throw Mismatch
+    }
+}
+
+fn unify_ext_scale(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId base, u64 factor, ids.IndexId a, ids.IndexId b) → ids.IndexId ⇥ IndexUnifyError {
+    let u64 ∪ none lit ← exact_literal_of(types, b)
+
+    if lit ⊭ none {
+        unify_scale_inverse(mut types, mut ctx, base, factor, lit)
+        return b
+    }
+
+    if ¬ is_ext_index(b) then throw Mismatch
+
+    let ExtIndexForm ext_b ← shape_get_ext_index(ctx, b) ⊥ variant ExtTuple { dims ← empty }
+
+    match ext_b {
+        case ExtScale let base_b, fac_b {
+            if fac_b ≢ factor then throw Mismatch
+
+            let ids.IndexId unified_base ← shape_unify(mut types, mut ctx, base, base_b)
+            return shape_intern_scale(mut types, mut ctx, unified_base, factor) ⊥ a
+        }
+        default then throw Mismatch
+    }
+}
+
+fn unify_ext_add(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId lhs, ids.IndexId rhs, ids.IndexId b) → ids.IndexId ⇥ IndexUnifyError {
+    if ¬ is_ext_index(b) then throw Mismatch
+
+    let ExtIndexForm ext_b ← shape_get_ext_index(ctx, b) ⊥ variant ExtTuple { dims ← empty }
+
+    match ext_b {
+        case ExtAdd let lhs_b, rhs_b {
+            let ids.IndexId ul ← shape_unify(mut types, mut ctx, lhs, lhs_b)
+            let ids.IndexId ur ← shape_unify(mut types, mut ctx, rhs, rhs_b)
+            return intern_ext_index(mut ctx, variant ExtAdd { lhs ← ul, rhs ← ur })
+        }
+        default then throw Mismatch
+    }
+}
+
+fn unify_ext_subtract(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId lhs, ids.IndexId rhs, ids.IndexId b) → ids.IndexId ⇥ IndexUnifyError {
+    if ¬ is_ext_index(b) then throw Mismatch
+
+    let ExtIndexForm ext_b ← shape_get_ext_index(ctx, b) ⊥ variant ExtTuple { dims ← empty }
+
+    match ext_b {
+        case ExtSubtract let lhs_b, rhs_b {
+            let ids.IndexId ul ← shape_unify(mut types, mut ctx, lhs, lhs_b)
+            let ids.IndexId ur ← shape_unify(mut types, mut ctx, rhs, rhs_b)
+            return intern_ext_index(mut ctx, variant ExtSubtract { lhs ← ul, rhs ← ur })
+        }
+        default then throw Mismatch
+    }
+}
+
+fn unify_ext_vs_any(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId a, ids.IndexId b) → ids.IndexId ⇥ IndexUnifyError {
+    let ExtIndexForm ext_a ← shape_get_ext_index(ctx, a) ⊥ variant ExtTuple { dims ← empty }
+
+    match ext_a {
+        case ExtRuntime let ra then return unify_ext_runtime(ctx, ra, a, b)
+        case ExtAdd let lhs, rhs then return unify_ext_add(mut types, mut ctx, lhs, rhs, b)
+        case ExtSubtract let lhs, rhs then return unify_ext_subtract(mut types, mut ctx, lhs, rhs, b)
+        case ExtDivide let num, divisor then return unify_ext_divide(mut types, mut ctx, num, divisor, a, b)
+        case ExtScale let base, factor then return unify_ext_scale(mut types, mut ctx, base, factor, a, b)
+        case ExtTuple let a_dims {
+            let list<ids.IndexId> ∪ none b_dims ← exact_tuple_dims(types, ctx, b)
+
+            if b_dims ⊨ none then throw Mismatch
+
+            return unify_tuple_lists(mut types, mut ctx, a_dims, b_dims)
+        }
+    }
+}
+
+fn throw_mismatch(ids.IndexId ?) → ids.IndexId ⇥ IndexUnifyError {
+    throw Mismatch
+}
+
+fn exact_literal_of(table.TypeTable types, ids.IndexId id) → u64 ∪ none {
+    if is_ext_index(id) then return null
+
+    do {
+        let table.IndexExpr expr ← safe_get_index(types, id)
+
+        match expr {
+            case Literal let value then return value
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn ext_tuple_dims(ShapeContext ctx, ids.IndexId id) → list<ids.IndexId> ∪ none {
+    do {
+        let ExtIndexForm ext ← shape_get_ext_index(ctx, id)
+
+        match ext {
+            case ExtTuple let dims then return dims
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn exact_tuple_dims(table.TypeTable types, ShapeContext ctx, ids.IndexId id) → list<ids.IndexId> ∪ none {
+    if is_ext_index(id) then return ext_tuple_dims(ctx, id)
+
+    do {
+        let table.IndexExpr expr ← safe_get_index(types, id)
+
+        match expr {
+            case IndexTuple let elems {
+                mut list<ids.IndexId> out ← empty
+
+                for from elems let raw {
+                    out.append(ids.index_id_new(types.unit, raw))
+                }
+
+                return out
+            }
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn unify_affine_with_target(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId a, u32 base_raw, signed offset, ids.IndexId b) → ids.IndexId ∪ none ⇥ IndexUnifyError {
+    let ids.IndexId base ← ids.index_id_new(types.unit, base_raw)
+
+    if is_runtime_index(ctx, b) then return unify_runtime_affine(mut types, mut ctx, base, offset ↦ i128, b)
+
+    let u64 ∪ none lit ← exact_literal_of(types, b)
+
+    if lit ⊭ none {
+        unify_affine_inverse(mut types, mut ctx, base, offset ↦ i128, lit)
+        return b
+    }
+
+    if is_ext_index(b) then return null
+
+    let ids.UnitId unit ← types.unit
+    let table.IndexExpr eb ← safe_get_index(types, b) ⊥ variant Unspecified
+
+    match eb {
+        case Affine let b_raw, b_off {
+            if b_off ≢ offset then throw Mismatch
+
+            let ids.IndexId b_base ← ids.index_id_new(unit, b_raw)
+            let ids.IndexId unified_base ← shape_unify(mut types, mut ctx, base, b_base)
+            return shape_intern_affine(mut types, mut ctx, unified_base, offset ↦ i128) ⊥ a
+        }
+        default then return null
+    }
+}
+
+fn unify_affine_pair_or_lit(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId a, ids.IndexId b) → ids.IndexId ∪ none ⇥ IndexUnifyError {
+    if is_ext_index(a) then return null
+
+    let table.IndexExpr ea ← safe_get_index(types, a) ⊥ variant Unspecified
+
+    match ea {
+        case Affine let base_raw, offset then return unify_affine_with_target(mut types, mut ctx, a, base_raw, offset, b)
+        default then return null
+    }
+}
+
+fn match_leaf_exprs(table.IndexExpr ea, table.IndexExpr eb) → bool {
+    match ea {
+        case Literal let la {
+            match eb {
+                case Literal let lb then return la ≡ lb
+                default then return false
+            }
+        }
+        case IndexParam let pa {
+            match eb {
+                case IndexParam let pb then return pa ≡ pb
+                default then return false
+            }
+        }
+        case Unspecified {
+            match eb {
+                case Unspecified then return true
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn unify_leaf_equality(table.TypeTable types, ids.IndexId a, ids.IndexId b) → bool {
+    if is_ext_index(a) or is_ext_index(b) then return false
+
+    do {
+        return match_leaf_exprs(safe_get_index(types, a), safe_get_index(types, b))
+    }
+    catch err {
+        return false
+    }
+}
+
+@ public
+fn shape_unify(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId raw_a, ids.IndexId raw_b) → ids.IndexId ⇥ IndexUnifyError {
+    let ids.IndexId a ← shape_resolve_index(types, mut ctx, raw_a)
+    let ids.IndexId b ← shape_resolve_index(types, mut ctx, raw_b)
+
+    if contains_invalid_arithmetic(types, ctx, a) or contains_invalid_arithmetic(types, ctx, b) then throw Mismatch
+
+    if ids.index_id_equal(a, b) then return a
+
+    let u32 ∪ none va ← infer_var_of(types, a)
+    let u32 ∪ none vb ← infer_var_of(types, b)
+
+    if va ⊭ none and is_length_range_index(types, b) then throw Mismatch
+
+    if is_length_range_index(types, a) and is_runtime_index(ctx, b) then return b
+
+    let ids.IndexId ∪ none lr ← unify_length_range_pair(types, a, b)
+
+    if lr ⊭ none then return lr
+
+    if va ⊭ none then return bind_index_var(mut types, mut ctx, va, b)
+
+    if vb ⊭ none then return bind_index_var(mut types, mut ctx, vb, a)
+
+    if unify_leaf_equality(types, a, b) then return a
+
+    let ids.IndexId ∪ none aff_ab ← unify_affine_pair_or_lit(mut types, mut ctx, a, b)
+
+    if aff_ab ⊭ none then return aff_ab
+
+    let ids.IndexId ∪ none aff_ba ← unify_affine_pair_or_lit(mut types, mut ctx, b, a)
+
+    if aff_ba ⊭ none then return aff_ba
+
+    if is_ext_index(a) then return unify_ext_vs_any(mut types, mut ctx, a, b)
+
+    if is_ext_index(b) then return unify_ext_vs_any(mut types, mut ctx, b, a)
+
+    let list<ids.IndexId> ∪ none adims ← exact_tuple_dims(types, ctx, a)
+    let list<ids.IndexId> ∪ none bdims ← exact_tuple_dims(types, ctx, b)
+
+    if adims ⊭ none and bdims ⊭ none then return unify_tuple_lists(mut types, mut ctx, adims, bdims)
+
+    throw Mismatch
+}
+
+fn is_unspecified_index(table.TypeTable types, ids.IndexId id) → bool {
+    if is_ext_index(id) then return false
+
+    do {
+        let table.IndexExpr expr ← safe_get_index(types, id)
+
+        match expr {
+            case Unspecified then return true
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn unify_dim_broadcast(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId raw_a, ids.IndexId raw_b) → ids.IndexId ⇥ IndexUnifyError {
+    let ids.IndexId a ← shape_resolve_index(types, mut ctx, raw_a)
+    let ids.IndexId b ← shape_resolve_index(types, mut ctx, raw_b)
+
+    if ids.index_id_equal(a, b) then return a
+
+    let u32 ∪ none va ← infer_var_of(types, a)
+    let u32 ∪ none vb ← infer_var_of(types, b)
+
+    if va ⊭ none then return bind_index_var(mut types, mut ctx, va, b)
+
+    if vb ⊭ none then return bind_index_var(mut types, mut ctx, vb, a)
+
+    let u64 ∪ none la ← exact_literal_of(types, a)
+    let u64 ∪ none lb ← exact_literal_of(types, b)
+
+    if la ⊭ none and la ≡ 1 then return b
+
+    if lb ⊭ none and lb ≡ 1 then return a
+
+    if la ⊭ none and lb ⊭ none and la ≡ lb then return a
+
+    return shape_unify(mut types, mut ctx, a, b)
+}
+
+fn unify_broadcast_tuples(mut table.TypeTable types, mut ShapeContext ctx, list<ids.IndexId> adims, list<ids.IndexId> bdims) → ids.IndexId ⇥ IndexUnifyError {
+    let unsigned rank ← when adims.length() ≽ bdims.length() then adims.length() else bdims.length()
+    let ids.IndexId one ← table.table_intern_index(mut types, variant Literal { value ← 1 })
+    mut list<ids.IndexId> merged ← empty
+
+    for exclusive rank let pos {
+        let unsigned pad_a ← rank - adims.length()
+        let unsigned pad_b ← rank - bdims.length()
+        let ids.IndexId da ← when pos ≺ pad_a then one else adims[sidx(pos - pad_a)]
+        let ids.IndexId db ← when pos ≺ pad_b then one else bdims[sidx(pos - pad_b)]
+        merged.append(unify_dim_broadcast(mut types, mut ctx, da, db))
+    }
+
+    return shape_intern_tuple(mut types, mut ctx, merged)
+}
+
+@ public
+fn shape_unify_broadcast(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId raw_a, ids.IndexId raw_b) → ids.IndexId ⇥ IndexUnifyError {
+    let ids.IndexId a ← shape_resolve_index(types, mut ctx, raw_a)
+    let ids.IndexId b ← shape_resolve_index(types, mut ctx, raw_b)
+
+    if contains_invalid_arithmetic(types, ctx, a) or contains_invalid_arithmetic(types, ctx, b) then throw Mismatch
+
+    if ids.index_id_equal(a, b) then return a
+
+    let u32 ∪ none va ← infer_var_of(types, a)
+
+    if va ⊭ none then return bind_index_var(mut types, mut ctx, va, b)
+
+    let u32 ∪ none vb ← infer_var_of(types, b)
+
+    if vb ⊭ none then return bind_index_var(mut types, mut ctx, vb, a)
+
+    if is_unspecified_index(types, a) then return b
+
+    if is_unspecified_index(types, b) then return a
+
+    let list<ids.IndexId> ∪ none adims ← exact_tuple_dims(types, ctx, a)
+    let list<ids.IndexId> ∪ none bdims ← exact_tuple_dims(types, ctx, b)
+
+    if adims ⊭ none and bdims ⊭ none then return unify_broadcast_tuples(mut types, mut ctx, adims, bdims)
+
+    let u64 ∪ none la ← exact_literal_of(types, a)
+    let u64 ∪ none lb ← exact_literal_of(types, b)
+
+    if la ⊭ none and lb ⊭ none and la ≡ lb then return a
+
+    if adims ⊭ none or bdims ⊭ none or la ⊭ none or lb ⊭ none then throw Mismatch
+
+    return shape_unify(mut types, mut ctx, a, b)
+}
+
+# --- Shape obligation table helpers ---
+
+fn boundary_equal(ShapeRelationBoundary a, ShapeRelationBoundary b) → bool {
+    return a ≡ b
+}
+
+fn has_call_relation(table.TypeTable types, mut ShapeContext ctx, list<ShapeRelation> rows, ShapeRelation rel) → bool {
+    let ids.IndexId rleft ← shape_resolve_index(types, mut ctx, rel.left)
+    let ids.IndexId rright ← shape_resolve_index(types, mut ctx, rel.right)
+
+    for from rows let prev {
+        let ids.IndexId pleft ← shape_resolve_index(types, mut ctx, prev.left)
+        let ids.IndexId pright ← shape_resolve_index(types, mut ctx, prev.right)
+
+        if ids.index_id_equal(pleft, rleft) and ids.index_id_equal(pright, rright) and boundary_equal(prev.boundary, rel.boundary) then return true
+    }
+
+    return false
+}
+
+@ public
+fn record_call_relation(table.TypeTable types, mut ShapeContext ctx, ids.HirId call_id, ShapeRelation rel) → bool {
+    let list<ShapeRelation> ∪ none existing ← ctx.obligations.calls.get(call_id.raw)
+    mut list<ShapeRelation> rows ← empty
+
+    if existing ⊭ none {
+        rows ← existing
+    }
+
+    if has_call_relation(types, mut ctx, rows, rel) then return false
+
+    rows.append(rel)
+    ctx.obligations.calls[call_id.raw] ← rows
+    return true
+}
+
+fn has_exact_relation(list<ShapeRelation> rows, ShapeRelation rel) → bool {
+    for from rows let prev {
+        if ids.index_id_equal(prev.left, rel.left) and ids.index_id_equal(prev.right, rel.right) and span_mod.span_eq(prev.span, rel.span) and boundary_equal(prev.boundary, rel.boundary) then return true
+    }
+
+    return false
+}
+
+@ public
+fn record_function_relation(mut ShapeContext ctx, ids.DefId fn_id, ShapeRelation rel) → void {
+    let list<ShapeRelation> ∪ none existing ← ctx.obligations.functions.get(fn_id.raw)
+    mut list<ShapeRelation> rows ← empty
+
+    if existing ⊭ none {
+        rows ← existing
+    }
+
+    if has_exact_relation(rows, rel) then return
+
+    rows.append(rel)
+    ctx.obligations.functions[fn_id.raw] ← rows
+}
+
+@ public
+fn record_store_relation(mut ShapeContext ctx, ids.HirId init_id, ShapeRelation rel) → void {
+    let list<ShapeRelation> ∪ none existing ← ctx.obligations.stores.get(init_id.raw)
+    mut list<ShapeRelation> rows ← empty
+
+    if existing ⊭ none {
+        rows ← existing
+    }
+
+    if has_exact_relation(rows, rel) then return
+
+    rows.append(rel)
+    ctx.obligations.stores[init_id.raw] ← rows
+}
+
+fn has_size_binding(list<RuntimeSizeBinding> rows, u32 parameter) → bool {
+    for from rows let prev {
+        if prev.parameter ≡ parameter then return true
+    }
+
+    return false
+}
+
+@ public
+fn record_call_size_binding(mut ShapeContext ctx, ids.HirId call_id, RuntimeSizeBinding binding) → bool {
+    let list<RuntimeSizeBinding> ∪ none existing ← ctx.obligations.call_size_bindings.get(call_id.raw)
+    mut list<RuntimeSizeBinding> rows ← empty
+
+    if existing ⊭ none {
+        rows ← existing
+    }
+
+    if has_size_binding(rows, binding.parameter) then return false
+
+    rows.append(binding)
+    ctx.obligations.call_size_bindings[call_id.raw] ← rows
+    return true
+}
+
+@ public
+fn record_function_size_binding(mut ShapeContext ctx, ids.DefId fn_id, RuntimeSizeBinding binding) → bool {
+    let list<RuntimeSizeBinding> ∪ none existing ← ctx.obligations.function_size_bindings.get(fn_id.raw)
+    mut list<RuntimeSizeBinding> rows ← empty
+
+    if existing ⊭ none {
+        rows ← existing
+    }
+
+    if has_size_binding(rows, binding.parameter) then return false
+
+    rows.append(binding)
+    ctx.obligations.function_size_bindings[fn_id.raw] ← rows
+    return true
+}
+
+@ public
+fn mark_proven_index(mut ShapeContext ctx, ids.HirId expr_id) → void {
+    ctx.obligations.proven_indexes.add(expr_id.raw)
+}
+
+@ public
+fn mark_proven_slice(mut ShapeContext ctx, ids.HirId expr_id) → void {
+    ctx.obligations.proven_slices.add(expr_id.raw)
+}
+
+@ public
+fn mark_proven_at(mut ShapeContext ctx, ids.HirId expr_id) → void {
+    ctx.obligations.proven_ats.add(expr_id.raw)
+}
+
+@ public
+fn record_point_membership_check(mut ShapeContext ctx, ids.HirId expr_id, PointStoreObligation obligation) → void {
+    ctx.obligations.point_membership_checks[expr_id.raw] ← obligation
+}
+
+@ public
+fn record_field_access_fact(mut ShapeContext ctx, ids.HirId expr_id, FieldAccessFact fact) → void {
+    ctx.obligations.field_accesses[expr_id.raw] ← fact
+}
+
+@ public
+fn record_field_lane_proof(mut ShapeContext ctx, ids.HirId expr_id, FieldLaneProof proof) → void {
+    ctx.obligations.field_lane_proofs[expr_id.raw] ← proof
+}
+
+# --- Tensor indexing, containment & shape constraints (tensor_index.rs) ---
+
+@ public
+fn check_literal_index_containment(i128 value, u64 extent) → Containment {
+    if value ≽ 0 and (value ↦ u128 ⊥ (U64_MAX_WIDE + 1)) ≺ (extent ↦ u128) then return variant Contained { source ← SrcLiteral }
+
+    return variant NotContained { lo ← value, hi ← value, extent ← extent, source ← SrcLiteral }
+}
+
+fn check_const_declared_range(DeclaredIntRange range, i128 lo_v, i128 extent_const) → Containment {
+    if extent_const ≺ 0 then return variant ContainmentUnknown
+
+    let i128 ∪ none hi_c ← range.hi_const
+
+    if hi_c ⊭ none and lo_v ≽ 0 and hi_c ≺ extent_const then return variant Contained { source ← SrcDeclaredCell }
+
+    let u64 ∪ none ext_u64 ← i128_to_u64_checked(extent_const) ⊥ null
+    return variant NotContained { lo ← lo_v, hi ← hi_c, extent ← ext_u64, source ← SrcDeclaredCell }
+}
+
+@ public
+fn declared_range_containment(DeclaredIntRange range, i128 ∪ none extent_const, ids.DefId ∪ none extent_axis) → Containment {
+    if range.lo_strict then return variant ContainmentUnknown
+
+    let i128 ∪ none lo_v ← range.lo_const
+
+    if lo_v ⊨ none then return variant ContainmentUnknown
+
+    let i128 ∪ none hi_c ← range.hi_const
+
+    if ¬ range.hi_strict and hi_c ⊭ none and extent_const ⊭ none then return check_const_declared_range(range, lo_v, extent_const)
+
+    let ids.DefId ∪ none hi_ax ← range.hi_axis
+
+    if range.hi_strict and hi_ax ⊭ none and extent_axis ⊭ none and ids.def_id_equal(hi_ax, extent_axis) {
+        if lo_v ≽ 0 then return variant Contained { source ← SrcDeclaredCell }
+
+        return variant NotContained { lo ← lo_v, hi ← null, extent ← null, source ← SrcDeclaredCell }
+    }
+
+    if lo_v ≺ 0 {
+        let i128 ∪ none hi_opt ← when ¬ range.hi_strict then hi_c else null
+        return variant NotContained { lo ← lo_v, hi ← hi_opt, extent ← null, source ← SrcDeclaredCell }
+    }
+
+    return variant ContainmentUnknown
+}
+
+fn check_single_coord(u64 bound, unsigned axis, i128 ∪ none lit, DeclaredIntRange ∪ none decl) → StaticIndexRange ∪ none {
+    if lit ⊭ none {
+        let Containment c ← check_literal_index_containment(lit, bound)
+
+        match c {
+            case NotContained let lo, ?, ?, ? then return variant IndexOutOfRange { indices ← [lo], bound ← bound, axis ← axis }
+            default then return null
+        }
+    }
+
+    if decl ⊨ none then return variant RangeUnknown
+
+    let i128 bound_i ← bound ↦ i128
+    let Containment c ← declared_range_containment(decl, bound_i, null)
+
+    match c {
+        case Contained let ? then return variant InRange { evidence ← SrcDeclaredCell }
+        case NotContained let lo, ?, ?, ? then return variant IndexOutOfRange { indices ← [lo], bound ← bound, axis ← axis }
+        case ContainmentUnknown then return variant RangeUnknown
+    }
+}
+
+@ public
+fn check_static_index_access(table.TypeTable types, ShapeContext ctx, ids.IndexId shape_id, list<i128 ∪ none> literal_coords, list<DeclaredIntRange ∪ none> declared_ranges) → StaticIndexRange {
+    let list<u64> ∪ none bounds ← shape_static_dims(types, ctx, shape_id)
+
+    if bounds ⊨ none or literal_coords.length() ≢ bounds.length() then return variant RangeUnknown
+
+    mut bool used_declared ← false
+
+    for exclusive bounds.length() let axis {
+        let signed idx ← sidx(axis)
+        let DeclaredIntRange ∪ none decl ← when axis ≺ declared_ranges.length() then declared_ranges[idx] else null
+        let StaticIndexRange ∪ none step ← check_single_coord(bounds[idx], axis, literal_coords[idx], decl)
+
+        if step ⊭ none {
+            match step {
+                case InRange let ? {
+                    used_declared ← true
+                }
+                default then return step
+            }
+        }
+    }
+
+    if used_declared then return variant InRange { evidence ← SrcDeclaredCell }
+
+    return variant InRange { evidence ← SrcLiteral }
+}
+
+@ public
+fn unify_tensor_shape_indices(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId left_shape, ids.IndexId right_shape, span_mod.Span span) → ids.IndexId ∪ none {
+    do {
+        return shape_unify(mut types, mut ctx, left_shape, right_shape)
+    }
+    catch err {
+        emit_diag(mut ctx, DIAG_INCOMPATIBLE_TENSOR_INDEX, span)
+        return null
+    }
+}
+
+@ public
+fn tensor_shape_of(table.TypeTable types, ShapeContext ctx, ids.TypeId ty) → ids.IndexId ∪ none {
+    let ids.TypeId resolved ← resolve_type_shallow(types, ctx, ty)
+
+    if is_overlay_type(resolved) then return null
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, resolved)
+
+        match form {
+            case Tensor let ?, shape_idx then return ids.index_id_new(types.unit, shape_idx)
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+@ public
+fn tensor_or_matrix_shape_of(table.TypeTable types, ShapeContext ctx, ids.TypeId ty) → ids.IndexId ∪ none {
+    let ids.TypeId resolved ← resolve_type_shallow(types, ctx, ty)
+
+    if is_overlay_type(resolved) then return null
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, resolved)
+
+        match form {
+            case Tensor let ?, shape_idx then return ids.index_id_new(types.unit, shape_idx)
+            case Matrix let ?, shape_idx then return ids.index_id_new(types.unit, shape_idx)
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+@ public
+fn glyph_transpose_rank_issue(table.TypeTable types, mut ShapeContext ctx, ids.TypeId receiver_ty) → string ∪ none {
+    let ids.TypeId resolved ← resolve_type_shallow(types, ctx, receiver_ty)
+
+    if is_overlay_type(resolved) then return DIAG_GLYPH_TRANSPOSE_OPERANDS
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, resolved)
+
+        match form {
+            case Matrix let ?, shape_idx {
+                let ids.IndexId shape ← shape_resolve_index(types, mut ctx, ids.index_id_new(types.unit, shape_idx))
+                let list<ids.IndexId> ∪ none dims ← exact_tuple_dims(types, ctx, shape)
+                return when dims ⊭ none then null else DIAG_GLYPH_TRANSPOSE_STATIC_RANK
+            }
+            case Tensor let ?, shape_idx {
+                let ids.IndexId shape ← shape_resolve_index(types, mut ctx, ids.index_id_new(types.unit, shape_idx))
+                return tensor_transpose_shape_issue(types, ctx, shape)
+            }
+            default then return DIAG_GLYPH_TRANSPOSE_OPERANDS
+        }
+    }
+    catch err {
+        return DIAG_GLYPH_TRANSPOSE_OPERANDS
+    }
+}
+
+fn tensor_transpose_shape_issue(table.TypeTable types, ShapeContext ctx, ids.IndexId shape) → string ∪ none {
+    let list<ids.IndexId> ∪ none dims ← exact_tuple_dims(types, ctx, shape)
+
+    if dims ⊭ none {
+        if dims.length() ≺ 2 then return DIAG_GLYPH_TRANSPOSE_RANK1
+
+        return null
+    }
+
+    if is_ext_index(shape) then return DIAG_GLYPH_TRANSPOSE_RANK1
+
+    do {
+        let table.IndexExpr expr ← safe_get_index(types, shape)
+
+        match expr {
+            case Literal let ? then return DIAG_GLYPH_TRANSPOSE_RANK1
+            case LengthRange let ?, ?, ?, ? then return DIAG_GLYPH_TRANSPOSE_RANK1
+            case Affine let ?, ? then return DIAG_GLYPH_TRANSPOSE_RANK1
+            default then return DIAG_GLYPH_TRANSPOSE_STATIC_RANK
+        }
+    }
+    catch err {
+        return DIAG_GLYPH_TRANSPOSE_STATIC_RANK
+    }
+}
+
+@ public
+fn constrain_transpose_result_shape(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId receiver_shape, ids.IndexId result_shape, span_mod.Span span) → ids.IndexId ∪ none {
+    let ids.IndexId resolved ← shape_resolve_index(types, mut ctx, receiver_shape)
+    let list<ids.IndexId> ∪ none dims ← exact_tuple_dims(types, ctx, resolved)
+
+    if dims ⊨ none then return null
+
+    if dims.length() ≺ 2 then return unify_tensor_shape_indices(mut types, mut ctx, result_shape, receiver_shape, span)
+
+    let unsigned n ← dims.length()
+    mut list<ids.IndexId> out ← empty
+
+    for exclusive n - 2 let i {
+        out.append(dims[sidx(i)])
+    }
+
+    out.append(dims[sidx(n - 1)])
+    out.append(dims[sidx(n - 2)])
+    let ids.IndexId target ← shape_intern_tuple(mut types, mut ctx, out)
+    return unify_tensor_shape_indices(mut types, mut ctx, result_shape, target, span)
+}
+
+@ public
+fn constrain_elementwise_result_shape(mut table.TypeTable types, mut ShapeContext ctx, ids.TypeId receiver_ty, ids.TypeId arg_ty, ids.IndexId result_shape, span_mod.Span span) → ids.IndexId ∪ none {
+    let ids.IndexId ∪ none recv_shape ← tensor_or_matrix_shape_of(types, ctx, receiver_ty)
+    let ids.IndexId ∪ none arg_shape ← tensor_or_matrix_shape_of(types, ctx, arg_ty)
+
+    if recv_shape ⊨ none or arg_shape ⊨ none then return null
+
+    do {
+        let ids.IndexId merged ← shape_unify_broadcast(mut types, mut ctx, recv_shape, arg_shape)
+        return unify_tensor_shape_indices(mut types, mut ctx, result_shape, merged, span)
+    }
+    catch err {
+        emit_diag(mut ctx, DIAG_INCOMPATIBLE_TENSOR_INDEX, span)
+        return null
+    }
+}
+
+fn require_matmul_tuple(table.TypeTable types, mut ShapeContext ctx, ids.IndexId shape_id, string code, span_mod.Span span) → list<ids.IndexId> ∪ none {
+    let ids.IndexId resolved ← shape_resolve_index(types, mut ctx, shape_id)
+    let list<ids.IndexId> ∪ none dims ← exact_tuple_dims(types, ctx, resolved)
+
+    if dims ⊨ none {
+        emit_diag(mut ctx, code, span)
+        return null
+    }
+
+    return dims
+}
+
+fn constrain_batched_matmul(mut table.TypeTable types, mut ShapeContext ctx, list<ids.IndexId> recv_dims, list<ids.IndexId> arg_dims, ids.IndexId result_shape, span_mod.Span span) → ids.IndexId ∪ none {
+    let unsigned rlen ← recv_dims.length()
+    let unsigned alen ← arg_dims.length()
+
+    if alen ≺ 2 or alen ≻ 4 or rlen ≻ 4 or (rlen ≡ 2 and alen ≡ 2) {
+        emit_diag(mut ctx, DIAG_MATMUL_ARG_RANK_MUST_BE_TWO, span)
+        return null
+    }
+
+    let unsigned min_len ← when rlen ≼ alen then rlen else alen
+    let unsigned batch_count ← min_len - 2
+
+    for exclusive batch_count let axis {
+        let signed idx ← sidx(axis)
+
+        if unify_tensor_shape_indices(mut types, mut ctx, recv_dims[idx], arg_dims[idx], span) ⊨ none then return null
+    }
+
+    let ids.IndexId r_rows ← recv_dims[sidx(rlen - 2)]
+    let ids.IndexId r_cols ← recv_dims[sidx(rlen - 1)]
+    let ids.IndexId a_rows ← arg_dims[sidx(alen - 2)]
+    let ids.IndexId a_cols ← arg_dims[sidx(alen - 1)]
+
+    if unify_tensor_shape_indices(mut types, mut ctx, r_cols, a_rows, span) ⊨ none then return null
+
+    let list<ids.IndexId> longer ← when rlen ≽ alen then recv_dims else arg_dims
+    mut list<ids.IndexId> out ← empty
+
+    for exclusive longer.length() - 2 let i {
+        out.append(longer[sidx(i)])
+    }
+
+    out.append(r_rows)
+    out.append(a_cols)
+    let ids.IndexId target ← shape_intern_tuple(mut types, mut ctx, out)
+    return unify_tensor_shape_indices(mut types, mut ctx, result_shape, target, span)
+}
+
+@ public
+fn constrain_matmul_result_shape(mut table.TypeTable types, mut ShapeContext ctx, ids.TypeId receiver_ty, ids.TypeId arg_ty, ids.IndexId result_shape, bool allow_rank1_gemv, span_mod.Span span) → ids.IndexId ∪ none {
+    let ids.IndexId ∪ none r_shape ← tensor_or_matrix_shape_of(types, ctx, receiver_ty)
+    let ids.IndexId ∪ none a_shape ← tensor_or_matrix_shape_of(types, ctx, arg_ty)
+
+    if r_shape ⊨ none or a_shape ⊨ none then return null
+
+    let list<ids.IndexId> ∪ none r_dims ← require_matmul_tuple(types, mut ctx, r_shape, DIAG_MATMUL_RECEIVER_SHAPE_MUST_BE_TUPLE, span)
+
+    if r_dims ⊨ none then return null
+
+    let list<ids.IndexId> ∪ none a_dims ← require_matmul_tuple(types, mut ctx, a_shape, DIAG_MATMUL_ARG_SHAPE_MUST_BE_TUPLE, span)
+
+    if a_dims ⊨ none then return null
+
+    let unsigned rlen ← r_dims.length()
+    let unsigned alen ← a_dims.length()
+
+    if rlen ≽ 2 and rlen ≼ 4 and (rlen ≽ 3 or alen ≽ 3) then return constrain_batched_matmul(mut types, mut ctx, r_dims, a_dims, result_shape, span)
+
+    if rlen ≢ 2 {
+        emit_diag(mut ctx, DIAG_MATMUL_RECEIVER_RANK_MUST_BE_TWO, span)
+        return null
+    }
+
+    let bool rank1_gemv ← alen ≡ 1 and allow_rank1_gemv
+
+    if ¬ rank1_gemv and alen ≢ 2 {
+        emit_diag(mut ctx, DIAG_MATMUL_ARG_RANK_MUST_BE_TWO, span)
+        return null
+    }
+
+    if unify_tensor_shape_indices(mut types, mut ctx, r_dims[1], a_dims[0], span) ⊨ none then return null
+
+    let list<ids.IndexId> out_dims ← when rank1_gemv then [r_dims[0]] else [r_dims[0], a_dims[1]]
+    let ids.IndexId target ← shape_intern_tuple(mut types, mut ctx, out_dims)
+    return unify_tensor_shape_indices(mut types, mut ctx, result_shape, target, span)
+}
+
+@ public
+fn constrain_gather_result_shape(mut table.TypeTable types, mut ShapeContext ctx, ids.TypeId receiver_ty, ids.TypeId ids_ty, ids.IndexId result_shape, span_mod.Span span) → ids.IndexId ∪ none {
+    let ids.IndexId ∪ none r_shape ← tensor_shape_of(types, ctx, receiver_ty)
+    let ids.IndexId ∪ none i_shape ← tensor_shape_of(types, ctx, ids_ty)
+
+    if r_shape ⊨ none or i_shape ⊨ none then return null
+
+    let list<ids.IndexId> ∪ none r_dims ← exact_tuple_dims(types, ctx, shape_resolve_index(types, mut ctx, r_shape))
+    let list<ids.IndexId> ∪ none i_dims ← exact_tuple_dims(types, ctx, shape_resolve_index(types, mut ctx, i_shape))
+
+    if r_dims ⊨ none or i_dims ⊨ none then return null
+
+    if r_dims.length() ≺ 2 or i_dims.length() ≢ 1 then return null
+
+    let ids.IndexId cols ← r_dims[sidx(r_dims.length() - 1)]
+    let ids.IndexId target ← shape_intern_tuple(mut types, mut ctx, [i_dims[0], cols])
+    return unify_tensor_shape_indices(mut types, mut ctx, result_shape, target, span)
+}
+
+@ public
+fn constrain_indexed_gather_result_shape(mut table.TypeTable types, mut ShapeContext ctx, ids.TypeId receiver_ty, ids.TypeId ids_ty, ids.IndexId result_shape, u64 axis, span_mod.Span span) → ids.IndexId ∪ none {
+    let ids.IndexId ∪ none r_shape ← tensor_shape_of(types, ctx, receiver_ty)
+    let ids.IndexId ∪ none i_shape ← tensor_shape_of(types, ctx, ids_ty)
+
+    if r_shape ⊨ none or i_shape ⊨ none then return null
+
+    let list<ids.IndexId> ∪ none raw_dims ← shape_extract_dims(types, ctx, shape_resolve_index(types, mut ctx, r_shape))
+
+    if raw_dims ⊨ none then return null
+
+    if (axis ↦ unsigned ⊥ 0) ≽ raw_dims.length() {
+        emit_diag(mut ctx, DIAG_AXIS_REDUCTION_OUT_OF_RANGE, span)
+        return null
+    }
+
+    let list<ids.IndexId> ∪ none i_dims ← shape_extract_dims(types, ctx, shape_resolve_index(types, mut ctx, i_shape))
+
+    if i_dims ⊨ none or i_dims.length() ≢ 1 then return null
+
+    mut list<ids.IndexId> next_dims ← empty
+
+    for exclusive raw_dims.length() let idx_u {
+        if idx_u ≡ (axis ↦ unsigned ⊥ 0) {
+            next_dims.append(i_dims[0])
+        }
+        else {
+            next_dims.append(raw_dims[sidx(idx_u)])
+        }
+    }
+
+    let ids.IndexId resolved_res ← shape_resolve_index(types, mut ctx, result_shape)
+    let bool scalar_res ← exact_tuple_dims(types, ctx, resolved_res) ⊨ none and shape_extract_dims(types, ctx, resolved_res) ⊭ none
+    let ids.IndexId target ← when scalar_res and next_dims.length() ≡ 1 then next_dims[0] else shape_intern_tuple(mut types, mut ctx, next_dims)
+    return unify_tensor_shape_indices(mut types, mut ctx, result_shape, target, span)
+}
+
+@ public
+fn static_tensor_element_count(table.TypeTable types, ShapeContext ctx, ids.TypeId ty) → u64 ∪ none {
+    let ids.IndexId ∪ none shape_id ← tensor_shape_of(types, ctx, ty)
+
+    if shape_id ⊨ none then return null
+
+    let list<u64> ∪ none dims ← shape_static_dims(types, ctx, shape_id)
+
+    if dims ⊨ none then return null
+
+    mut u64 product ← 1
+
+    for from dims let extent {
+        let u64 ∪ none next ← checked_mul_u64(product, extent)
+
+        if next ⊨ none then return null
+
+        product ← next
+    }
+
+    return product
+}
+
+@ public
+fn infer_single_shape_hole_from_count(mut table.TypeTable types, mut ShapeContext ctx, ids.IndexId shape_id, u64 element_count, span_mod.Span span) → ids.IndexId ∪ none {
+    let ids.IndexId resolved ← shape_resolve_index(types, mut ctx, shape_id)
+    let list<ids.IndexId> ∪ none dims ← exact_tuple_dims(types, ctx, resolved)
+
+    if dims ⊨ none then return null
+
+    mut unsigned hole_count ← 0
+    mut unsigned hole_axis ← 0
+    mut u64 known_product ← 1
+
+    for exclusive dims.length() let axis {
+        let ids.IndexId dim ← shape_resolve_index(types, mut ctx, dims[sidx(axis)])
+
+        if infer_var_of(types, dim) ⊭ none {
+            hole_count ↑
+            hole_axis ← axis
+            continue
+        }
+
+        let u64 ∪ none extent ← shape_evaluate_dim_opt(types, ctx, dim)
+
+        if extent ⊨ none then return null
+
+        let u64 ∪ none next ← checked_mul_u64(known_product, extent)
+
+        if next ⊨ none {
+            emit_diag(mut ctx, DIAG_INCOMPATIBLE_TENSOR_INDEX, span)
+            return null
+        }
+
+        known_product ← next
+    }
+
+    if hole_count ≢ 1 or known_product ≡ 0 then return null
+
+    if element_count % known_product ≢ 0 {
+        emit_diag(mut ctx, DIAG_INCOMPATIBLE_TENSOR_INDEX, span)
+        return null
+    }
+
+    let ids.IndexId inferred ← table.table_intern_index(mut types, variant Literal { value ← element_count / known_product })
+    return unify_tensor_shape_indices(mut types, mut ctx, dims[sidx(hole_axis)], inferred, span)
+}
+
+@ public
+fn constrain_slice_result_shape(mut table.TypeTable types, mut ShapeContext ctx, ids.TypeId receiver_ty, ids.IndexId result_shape, u64 ∪ none start_lit, u64 ∪ none end_lit, u64 step_lit, ids.HirId ∪ none call_expr_id, span_mod.Span span) → ids.IndexId ∪ none {
+    let ids.IndexId ∪ none input_shape ← tensor_shape_of(types, ctx, receiver_ty)
+
+    if input_shape ⊨ none then return null
+
+    let list<ids.IndexId> ∪ none dims ← shape_extract_dims(types, ctx, shape_resolve_index(types, mut ctx, input_shape))
+
+    if dims ⊨ none or dims.length() ≡ 0 then return null
+
+    let ids.IndexId ∪ none computed_axis0 ← compute_slice_axis0(mut types, mut ctx, start_lit, end_lit, step_lit, call_expr_id)
+
+    if computed_axis0 ⊨ none then return null
+
+    mut list<ids.IndexId> next_dims ← [computed_axis0]
+
+    for range 1 ‥ dims.length() let i {
+        next_dims.append(dims[sidx(i)])
+    }
+
+    let ids.IndexId target ← shape_intern_tuple(mut types, mut ctx, next_dims)
+    return unify_tensor_shape_indices(mut types, mut ctx, result_shape, target, span)
+}
+
+# --- Reduction-axis & grouped-key typing (reduction.rs, #5254, #5255) ---
+
+fn is_numeric_scalar_type(table.TypeTable types, ids.TypeId ty) → bool {
+    if is_overlay_type(ty) then return false
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, ty)
+
+        match form {
+            case Prim let prim then return prim ∈ [Int, Signed, Float]
+            case SizedNumeric let prim, ? then return prim ∈ [Int, Float]
+            case Rational then return true
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn is_space_unsigned_type(table.TypeTable types, ids.TypeId ty) → bool {
+    if is_overlay_type(ty) then return false
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, ty)
+
+        match form {
+            case Prim let prim then return prim ≡ Unsigned
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn optional_numeric_scalar_inner(table.TypeTable types, ids.TypeId ty, bool space_source) → ids.TypeId ∪ none {
+    if is_overlay_type(ty) then return null
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, ty)
+
+        match form {
+            case Option let inner_raw {
+                let ids.TypeId inner ← ids.type_id_new(types.unit, inner_raw)
+
+                if is_numeric_scalar_type(types, inner) or (space_source and is_space_unsigned_type(types, inner)) then return inner
+
+                return null
+            }
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn is_option_or_union_type(table.TypeTable types, ids.TypeId ty) → bool {
+    if is_overlay_type(ty) then return false
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, ty)
+
+        match form {
+            case Option let ? then return true
+            case Union let ? then return true
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn compute_slice_axis0(mut table.TypeTable types, mut ShapeContext ctx, u64 ∪ none start_lit, u64 ∪ none end_lit, u64 step_lit, ids.HirId ∪ none call_expr_id) → ids.IndexId ∪ none {
+    if start_lit ⊭ none and end_lit ⊭ none and step_lit ≻ 0 and end_lit ≽ start_lit {
+        let u64 span_len ← end_lit - start_lit
+        let u64 out_len ← when span_len ≡ 0 then 0 else ((span_len - 1) / step_lit) + 1
+        return table.table_intern_index(mut types, variant Literal { value ← out_len })
+    }
+
+    if call_expr_id ⊭ none then return shape_intern_runtime(mut ctx, variant ExpressionAxis { expression ← call_expr_id, axis ← 0 })
+
+    return null
+}
+
+fn is_record_group_source(table.TypeTable types, ids.TypeId ty) → bool {
+    if is_overlay_type(ty) then return false
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, ty)
+
+        match form {
+            case Array let ? then return true
+            case BoundedArray let ?, ? then return true
+            case RangedArray let ?, ?, ?, ? then return true
+            case Tensor let ?, ? then return true
+            case Matrix let ?, ? then return true
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn is_error_type(table.TypeTable types, ids.TypeId ty) → bool {
+    if is_overlay_type(ty) then return false
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, ty)
+        return table.structural_key(form) ≡ "E"
+    }
+    catch err {
+        return false
+    }
+}
+
+@ public
+fn classify_observed_group_key(table.TypeTable types, ShapeContext ctx, ids.TypeId key_ty) → table.NumericWidth ⇥ table.ObservedGroupKeyError {
+    let ids.TypeId resolved ← resolve_type_shallow(types, ctx, key_ty)
+
+    if is_overlay_type(resolved) then throw NotSupportedInteger
+
+    do {
+        return table.classify_observed_group_key_type(types, resolved)
+    }
+    catch err {
+        match err {
+            case KeyTypeRejected let reason then throw reason
+            default then throw NotSupportedInteger
+        }
+    }
+}
+
+@ public
+fn observed_grouped_result_cell(table.TypeTable types, ShapeContext ctx, ids.TypeId value_ty, ids.TypeId key_ty) → GroupedResultCarrier ⇥ table.ObservedGroupKeyError {
+    let ids.TypeId resolved_key ← resolve_type_shallow(types, ctx, key_ty)
+    let table.NumericWidth key_width ← classify_observed_group_key(types, ctx, resolved_key)
+    let ids.TypeId resolved_val ← resolve_type_shallow(types, ctx, value_ty)
+    return variant ObservedKeyField { key_ty ← resolved_key, key_width ← key_width, value_ty ← resolved_val, presence_tracked ← true }
+}
+
+fn is_bool_reduction_op(ReductionOp op) → bool {
+    return op ∈ [OpAll, OpAny, OpCount, OpFirst]
+}
+
+fn is_extremum_op(ReductionOp op) → bool {
+    return op ∈ [OpMax, OpMin, OpArgMax, OpArgMin]
+}
+
+fn is_named_group_value_op(ReductionOp op) → bool {
+    return op ∈ [OpSum, OpProduct, OpCount, OpMin, OpMax]
+}
+
+fn check_reduction_term(table.TypeTable types, mut ShapeContext ctx, ReductionOp op, ids.TypeId term_ty, bool body_missing, bool is_space, bool allow_optional_numeric, span_mod.Span span) → void {
+    let ids.TypeId bool_ty ← table.table_primitive(types, Bool)
+
+    if is_bool_reduction_op(op) {
+        if ¬ ids.type_id_equal(term_ty, bool_ty) and ¬ (op ≡ OpFirst and body_missing) {
+            emit_diag(mut ctx, DIAG_REDUCTION_TERM_NOT_BOOL, span)
+        }
+
+        return
+    }
+
+    if is_numeric_scalar_type(types, term_ty) then return
+
+    if is_space and is_space_unsigned_type(types, term_ty) then return
+
+    if allow_optional_numeric and optional_numeric_scalar_inner(types, term_ty, is_space) ⊭ none then return
+
+    emit_diag(mut ctx, DIAG_REDUCTION_TERM_NOT_SCALAR, span)
+}
+
+fn widen_fixed_int_width(mut table.TypeTable types, table.NumericWidth width, ids.TypeId fallback) → ids.TypeId {
+    match width {
+        case I8 then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I64 })
+        case I16 then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I64 })
+        case I32 then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I64 })
+        case I64 then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I64 })
+        case SignedBits let bits {
+            if bits ≻ 64 then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← width })
+
+            return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I64 })
+        }
+        case U8 then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant U64 })
+        case U16 then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant U64 })
+        case U32 then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant U64 })
+        case U64 then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant U64 })
+        case UnsignedBits let bits {
+            if bits ≻ 64 then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← width })
+
+            return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant U64 })
+        }
+        default then return fallback
+    }
+}
+
+fn sum_result_type(mut table.TypeTable types, ShapeContext ctx, ids.TypeId elem) → ids.TypeId {
+    if ctx.is_device_function then return elem
+
+    let ids.TypeId resolved ← resolve_type_shallow(types, ctx, elem)
+
+    if is_overlay_type(resolved) then return elem
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, resolved)
+
+        match form {
+            case Prim let prim {
+                if prim ∈ [Int, Signed] then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I64 })
+
+                if prim ≡ Unsigned then return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant U64 })
+
+                return elem
+            }
+            case SizedNumeric let prim, width {
+                if prim ≢ Int then return elem
+
+                return widen_fixed_int_width(mut types, width, elem)
+            }
+            case RangedInt let ?, width, ?, ? then return widen_fixed_int_width(mut types, width, elem)
+            case ModularWord let width then return widen_fixed_int_width(mut types, width, elem)
+            case SaturatingWord let width then return widen_fixed_int_width(mut types, width, elem)
+            default then return elem
+        }
+    }
+    catch err {
+        return elem
+    }
+}
+
+fn optional_reduction_result(mut table.TypeTable types, ShapeContext ctx, ReductionOp op, ids.TypeId term_ty) → ids.TypeId ∪ none {
+    if op ∉ [OpSum, OpProduct, OpMin, OpMax] then return null
+
+    let ids.TypeId ∪ none opt_inner ← optional_numeric_scalar_inner(types, term_ty, false)
+
+    if opt_inner ⊨ none then return null
+
+    let ids.TypeId inner_res ← when op ∈ [OpSum, OpProduct] then sum_result_type(mut types, ctx, opt_inner) else opt_inner
+    return table.table_intern(mut types, variant Option { inner ← inner_res.index })
+}
+
+fn reduction_result_type(mut table.TypeTable types, ShapeContext ctx, ReductionOp op, ids.TypeId elem_ty, ids.TypeId term_ty, unsigned rank, bool grouped, bool has_grouped_arg_axis, bool allow_optional_numeric) → ids.TypeId {
+    let ids.TypeId bool_ty ← table.table_primitive(types, Bool)
+    let ids.TypeId int_ty ← when ctx.is_kernel_entry then table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 }) else table.table_primitive(types, Signed)
+
+    if allow_optional_numeric {
+        let ids.TypeId ∪ none opt_res ← optional_reduction_result(mut types, ctx, op, term_ty)
+
+        if opt_res ⊭ none then return opt_res
+    }
+
+    if op ∈ [OpAll, OpAny] then return bool_ty
+
+    if op ∈ [OpArgMax, OpArgMin] and rank ≻ 1 and (¬ grouped or ¬ has_grouped_arg_axis) {
+        mut list<u32> members ← empty
+
+        for exclusive rank {
+            members.append(int_ty.index)
+        }
+
+        return table.table_intern(mut types, variant Tuple { members ← members })
+    }
+
+    if op ∈ [OpCount, OpArgMax, OpArgMin] then return int_ty
+
+    if op ∈ [OpSum, OpProduct] then return sum_result_type(mut types, ctx, term_ty)
+
+    if op ≡ OpFirst then return elem_ty
+
+    return term_ty
+}
+
+# Validate named-key grouped reduction slot types (#5254):
+# - Positional `at` coordinates (`is_positional_coord = true`) widen to plain `signed`
+#   in the public result map key type.
+# - Every second/labeled/named key is checked against `classify_observed_group_key`,
+#   emitting `E1008` at that offending key's exact authored span.
+@ public
+fn validate_named_group_slot_keys(table.TypeTable types, mut ShapeContext ctx, list<GroupKeyExpr> keys, ids.TypeId result_ty) → list<NamedGroupKeySpec> ∪ none {
+    let ids.TypeId plain_signed ← table.table_primitive(types, Signed)
+    mut list<NamedGroupKeySpec> out ← empty
+
+    for exclusive keys.length() let slot {
+        let GroupKeyExpr k ← keys[sidx(slot)]
+        let ids.TypeId key_ty ← when k.is_positional_coord then plain_signed else resolve_type_shallow(types, ctx, k.expr_ty ⁇ table.table_primitive(types, Unknown))
+
+        if is_error_type(types, key_ty) then return null
+
+        do {
+            let GroupedResultCarrier carrier ← observed_grouped_result_cell(types, ctx, result_ty, key_ty)
+
+            match carrier {
+                case ObservedKeyField let rk, kw, ?, ? {
+                    let ids.DefId def_id ← k.path_def ⁇ ids.def_id_invalid(ctx.unit)
+                    out.append(NamedGroupKeySpec { key_def_id ← def_id, field_name ← ids.symbol_id_new(ctx.unit, slot ↦ u32 ⊥ 0), key_ty ← rk, key_width ← kw })
+                }
+                case FixedBucketTensor let ?, ? then return null
+            }
+        }
+        catch err {
+            emit_diag(mut ctx, DIAG_REDUCTION_GROUP_KEY_NOT_INTEGER, k.span)
+            return null
+        }
+    }
+
+    return out
+}
+
+fn find_duplicate_named_group_key(list<GroupKeyExpr> keys, list<GroupKeyCandidate> candidates, list<LabeledCoordinate> labels) → u32 ∪ none {
+    mut set<u32> seen_defs ← empty
+    mut set<u32> seen_names ← empty
+
+    for exclusive keys.length() let slot {
+        let GroupKeyExpr k ← keys[sidx(slot)]
+        let ids.SymbolId ∪ none sym ← find_key_symbol(slot ↦ u32 ⊥ 0, k, candidates, labels)
+
+        if sym ⊭ none {
+            if sym.raw ∈ seen_names then return sym.raw
+
+            seen_names.add(sym.raw)
+        }
+
+        if k.path_def ⊭ none {
+            if k.path_def.raw ∈ seen_defs then return k.path_def.raw
+
+            seen_defs.add(k.path_def.raw)
+        }
+    }
+
+    return null
+}
+
+fn find_key_symbol(u32 slot, GroupKeyExpr key, list<GroupKeyCandidate> candidates, list<LabeledCoordinate> labels) → ids.SymbolId ∪ none {
+    for from candidates let c {
+        if c.slot ≡ slot then return c.name
+    }
+
+    let ids.DefId ∪ none path_def ← key.path_def
+
+    if path_def ⊨ none then return null
+
+    for from labels let w {
+        if ids.def_id_equal(w.label_local, path_def) then return w.label
+    }
+
+    return null
+}
+
+fn check_one_labeled_coord(table.TypeTable types, proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, LabeledCoordinate w, span_mod.Span source_span) → bool {
+    let bool is_space_or_field ← is_space_named_source(types, pctx, source_ty) or is_field_ext_type(pctx, source_ty)
+
+    if ¬ is_space_or_field {
+        emit_diag(mut ctx, DIAG_LABELED_APUD_REQUIRES_SPACE, source_span)
+        return false
+    }
+
+    do {
+        let proj_mod.ProjectionLookup found ← proj_mod.lookup_named_projection(types, pctx, source_ty, w.label)
+
+        match found {
+            case Absent {
+                emit_diag_arg(mut ctx, DIAG_SPACE_POINT_UNKNOWN_AXIS, source_span, "axis", "§"(w.label.raw))
+                return false
+            }
+            case Ambiguous let ? {
+                emit_diag_arg(mut ctx, DIAG_LABELED_APUD_AXIS_AMBIGUOUS, source_span, "axis", "§"(w.label.raw))
+                return false
+            }
+            case Resolved let proj {
+                let proj_mod.AxisDomainMapping ∪ none mapping ← proj.domain_mapping
+
+                if mapping ⊨ none {
+                    emit_diag(mut ctx, DIAG_LABELED_APUD_REQUIRES_SPACE, source_span)
+                    return false
+                }
+
+                if mapping.axis_order ≢ w.slot {
+                    emit_diag_args2(mut ctx, DIAG_LABELED_APUD_AXIS_ORDER, source_span, "actual", "§"(w.label.raw), "index", "§"(w.slot))
+                    return false
+                }
+
+                return true
+            }
+        }
+    }
+    catch err {
+        emit_diag(mut ctx, DIAG_LABELED_APUD_REQUIRES_SPACE, source_span)
+        return false
+    }
+}
+
+fn check_labeled_coordinates(table.TypeTable types, proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, list<LabeledCoordinate> labels, span_mod.Span source_span) → bool {
+    if labels.length() ≡ 0 then return true
+
+    mut set<u32> seen_names ← empty
+    mut bool ok ← true
+
+    for from labels let w {
+        if w.label.raw ∈ seen_names {
+            emit_diag_arg(mut ctx, DIAG_LABELED_APUD_BINDING_COLLISION, w.span, "axis", "§"(w.label.raw))
+            ok ← false
+            continue
+        }
+
+        seen_names.add(w.label.raw)
+
+        if ¬ check_one_labeled_coord(types, pctx, mut ctx, source_ty, w, source_span) {
+            ok ← false
+        }
+    }
+
+    return ok
+}
+
+# Resolve fresh `per [name]` candidates via #5286 `lookup_named_projection` and
+# #5255 `effective_projection_read_type` so optional fields wrap once and applied
+# generic compound member types intern cleanly.
+fn resolve_group_candidates(mut table.TypeTable types, mut proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, ids.TypeId elem_ty, bool is_space_or_field, list<GroupKeyCandidate> candidates, span_mod.Span group_span) → list<BoundKeyCandidate> ∪ none {
+    mut list<BoundKeyCandidate> bound ← empty
+    mut bool failed ← false
+
+    for from candidates let cand {
+        let BoundKeyCandidate ∪ none entry ← resolve_one_candidate(mut types, mut pctx, mut ctx, source_ty, elem_ty, is_space_or_field, cand, group_span)
+
+        if entry ⊨ none {
+            failed ← true
+            continue
+        }
+
+        bound.append(entry)
+    }
+
+    if failed then return null
+
+    return bound
+}
+
+fn resolve_one_candidate(mut table.TypeTable types, mut proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, ids.TypeId elem_ty, bool is_space_or_field, GroupKeyCandidate cand, span_mod.Span group_span) → BoundKeyCandidate ∪ none {
+    do {
+        mut ids.TypeId eff_source ← source_ty
+        mut proj_mod.ProjectionLookup found ← proj_mod.lookup_named_projection(types, pctx, source_ty, cand.name)
+
+        if ¬ is_space_or_field {
+            match found {
+                case Absent {
+                    eff_source ← elem_ty
+                    found ← proj_mod.lookup_named_projection(types, pctx, elem_ty, cand.name)
+                }
+                default {}
+            }
+        }
+
+        match found {
+            case Resolved let proj {
+                let ids.TypeId eff_ty ← proj_mod.effective_projection_read_type(mut types, mut pctx, eff_source, proj)
+                let bool is_rec ← proj.domain_mapping ⊨ none
+                return BoundKeyCandidate { def_id ← cand.def_id, name ← cand.name, ty ← eff_ty, is_record_member ← is_rec }
+            }
+            case Absent {
+                emit_diag_arg(mut ctx, DIAG_GROUP_KEY_UNKNOWN, cand.span, "key", "§"(cand.name.raw))
+                return null
+            }
+            case Ambiguous let ? {
+                emit_diag_arg(mut ctx, DIAG_GROUP_KEY_AMBIGUOUS, group_span, "key", "§"(cand.name.raw))
+                return null
+            }
+        }
+    }
+    catch err {
+        emit_diag_arg(mut ctx, DIAG_GROUP_KEY_UNKNOWN, cand.span, "key", "§"(cand.name.raw))
+        return null
+    }
+}
+
+fn candidate_ty_for_slot(u32 slot, GroupKeyExpr key, list<GroupKeyCandidate> candidates, list<BoundKeyCandidate> bound) → ids.TypeId ∪ none {
+    for from candidates let c {
+        if c.slot ≡ slot {
+            for from bound let b {
+                if ids.def_id_equal(b.def_id, c.def_id) then return b.ty
+            }
+        }
+    }
+
+    return key.expr_ty
+}
+
+fn enrich_group_keys_with_candidates(list<GroupKeyExpr> keys, list<GroupKeyCandidate> candidates, list<BoundKeyCandidate> bound) → list<GroupKeyExpr> {
+    mut list<GroupKeyExpr> out ← empty
+
+    for exclusive keys.length() let slot {
+        let GroupKeyExpr k ← keys[sidx(slot)]
+        let ids.TypeId ∪ none resolved_ty ← candidate_ty_for_slot(slot ↦ u32 ⊥ 0, k, candidates, bound)
+        out.append(GroupKeyExpr { path_def ← k.path_def, expr_ty ← resolved_ty, is_positional_coord ← k.is_positional_coord, is_literal ← k.is_literal, span ← k.span })
+    }
+
+    return out
+}
+
+fn is_field_ext_type(proj_mod.ProjectionContext pctx, ids.TypeId ty) → bool {
+    if ¬ is_overlay_type(ty) then return false
+
+    let unsigned slot ← (ty.index - proj_mod.EXT_TYPE_INDEX_BASE) ↦ unsigned ⊥ 0
+
+    if slot ≽ pctx.ext_types.length() then return false
+
+    let proj_mod.ExtTypeForm ext ← pctx.ext_types[sidx(slot)]
+
+    match ext {
+        case ExtField let ?, ?, ? then return true
+        default then return false
+    }
+}
+
+fn is_space_named_source(table.TypeTable types, proj_mod.ProjectionContext pctx, ids.TypeId ty) → bool {
+    if is_field_ext_type(pctx, ty) then return false
+
+    if is_overlay_type(ty) then return false
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, ty)
+
+        match form {
+            case Space let ? then return true
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn all_bound_are_record_members(list<BoundKeyCandidate> bound) → bool {
+    if bound.length() ≡ 0 then return false
+
+    for from bound let b {
+        if ¬ b.is_record_member then return false
+    }
+
+    return true
+}
+
+fn build_named_group_map_type(mut table.TypeTable types, mut ShapeContext ctx, list<NamedGroupKeySpec> slot_specs, list<BoundKeyCandidate> bound, ids.HirId expr_id, ids.TypeId value_ty, bool record_plan) → ids.TypeId {
+    mut list<u32> slot_raws ← empty
+    mut list<ids.TypeId> slot_tys ← empty
+
+    for from slot_specs let s {
+        slot_raws.append(s.key_ty.index)
+        slot_tys.append(s.key_ty)
+    }
+
+    let ids.TypeId map_key_ty ← when slot_tys.length() ≡ 1 then slot_tys[0] else table.table_intern(mut types, variant Tuple { members ← slot_raws })
+
+    if record_plan {
+        mut list<NamedGroupKeySpec> member_keys ← empty
+
+        for from bound let b {
+            let table.NumericWidth kw ← classify_observed_group_key(types, ctx, b.ty) ⊥ variant I64
+            member_keys.append(NamedGroupKeySpec { key_def_id ← b.def_id, field_name ← b.name, key_ty ← b.ty, key_width ← kw })
+        }
+
+        ctx.named_group_reductions[expr_id.raw] ← NamedGroupReductionPlan { member_keys ← member_keys, slot_key_tys ← slot_tys, map_key_ty ← map_key_ty, value_ty ← value_ty }
+    }
+
+    let ids.TypeId ? ← table.table_intern(mut types, variant Option { inner ← value_ty.index })
+    return table.table_intern(mut types, variant Map { key ← map_key_ty.index, val ← value_ty.index })
+}
+
+fn check_reduction_identity(mut ShapeContext ctx, ReductionCheckInput inp, ids.TypeId result_ty) → void {
+    if ¬ inp.has_identity then return
+
+    let span_mod.Span id_span ← inp.identity_span ⁇ inp.span
+
+    if ¬ is_extremum_op(inp.op) {
+        emit_diag(mut ctx, DIAG_REDUCTION_IDENTITY_NOT_APPLICABLE, id_span)
+    }
+
+    if inp.identity_ty ⊭ none and ¬ ids.type_id_equal(inp.identity_ty, result_ty) {
+        emit_diag(mut ctx, DIAG_REDUCTION_IDENTITY_TYPE_MISMATCH, id_span)
+    }
+}
+
+fn is_infer_or_error_type(table.TypeTable types, ids.TypeId ty) → bool {
+    if is_overlay_type(ty) then return false
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, ty)
+
+        match form {
+            case Infer let ? then return true
+            case InferUnion let ? then return true
+            default then return table.structural_key(form) ≡ "E"
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+fn expected_grouped_cell_type(table.TypeTable types, ShapeContext ctx, ids.TypeId expected_ty) → ids.TypeId {
+    let ids.TypeId resolved ← resolve_type_shallow(types, ctx, expected_ty)
+    let ids.TypeId ∪ none elem ← tensor_or_matrix_element_of(types, ctx, resolved)
+
+    if elem ⊭ none then return resolve_type_shallow(types, ctx, elem)
+
+    return resolved
+}
+
+fn check_legacy_grouped_result(mut table.TypeTable types, mut ShapeContext ctx, ReductionCheckInput inp, ids.TypeId result_ty, bool extremum) → ids.TypeId {
+    if inp.coord_defs.length() ≡ 0 {
+        emit_diag(mut ctx, DIAG_REDUCTION_GROUP_REQUIRES_APUD, inp.span)
+    }
+
+    let ids.IndexId ∪ none exp_shape ← inp.expected_group_shape
+
+    if exp_shape ⊨ none {
+        emit_diag(mut ctx, DIAG_REDUCTION_GROUP_EXTENT_UNKNOWN, inp.span)
+        return table.table_error(mut types)
+    }
+
+    if inp.expected_group_rank ⊭ none and inp.group_keys.length() ≢ inp.expected_group_rank {
+        emit_diag(mut ctx, DIAG_REDUCTION_GROUP_RANK_MISMATCH, inp.span)
+    }
+
+    if inp.op ≡ OpFirst {
+        emit_diag(mut ctx, DIAG_REDUCTION_GROUP_OP_UNSUPPORTED, inp.span)
+    }
+
+    mut ids.TypeId cell_ty ← result_ty
+
+    if extremum and ¬ inp.has_identity {
+        let ids.TypeId ∪ none exp_ty ← inp.expected_ty
+
+        if exp_ty ⊭ none {
+            let ids.TypeId exp_cell ← expected_grouped_cell_type(types, ctx, exp_ty)
+
+            if ¬ is_option_or_union_type(types, exp_cell) and ¬ is_infer_or_error_type(types, exp_cell) {
+                emit_diag(mut ctx, DIAG_REDUCTION_GROUP_CELLS_MAY_BE_EMPTY, inp.span)
+            }
+        }
+
+        cell_ty ← table.table_intern(mut types, variant Option { inner ← result_ty.index })
+    }
+
+    return table.table_intern(mut types, variant Tensor { elem ← cell_ty.index, shape_idx ← exp_shape.index })
+}
+
+fn dims_may_be_empty(list<u64> ∪ none dims) → bool {
+    if dims ⊨ none then return true
+
+    if dims.length() ≡ 0 then return true
+
+    for from dims let d {
+        if d ≡ 0 then return true
+    }
+
+    return false
+}
+
+fn source_static_dims_opt(table.TypeTable types, ShapeContext ctx, ids.TypeId source_ty) → list<u64> ∪ none {
+    let ids.IndexId ∪ none shape_id ← tensor_or_matrix_shape_of(types, ctx, source_ty)
+
+    if shape_id ⊨ none then return null
+
+    return shape_static_dims(types, ctx, shape_id)
+}
+
+fn check_ungrouped_reduction_result(mut table.TypeTable types, mut ShapeContext ctx, ReductionCheckInput inp, ids.TypeId result_ty, bool extremum, list<u64> ∪ none src_dims) → ids.TypeId {
+    let bool extremum_may_be_empty ← extremum and (inp.has_filter or dims_may_be_empty(src_dims))
+
+    if ¬ inp.has_identity and (inp.op ≡ OpFirst or extremum_may_be_empty) {
+        let ids.TypeId nullable ← table.table_intern(mut types, variant Option { inner ← result_ty.index })
+
+        if inp.expected_ty ⊭ none and ¬ is_option_or_union_type(types, inp.expected_ty) {
+            emit_diag(mut ctx, DIAG_REDUCTION_NULLABLE_REQUIRES_COALESCE, inp.span)
+        }
+
+        return nullable
+    }
+
+    return result_ty
+}
+
+fn resolve_axis_order_for_symbol(table.TypeTable types, proj_mod.ProjectionContext pctx, ids.TypeId source_ty, ids.SymbolId sym) → u32 ∪ none {
+    do {
+        let proj_mod.ProjectionLookup found ← proj_mod.lookup_named_projection(types, pctx, source_ty, sym)
+
+        match found {
+            case Resolved let proj {
+                let proj_mod.AxisDomainMapping ∪ none mapping ← proj.domain_mapping
+
+                if mapping ⊨ none then return null
+
+                return mapping.axis_order
+            }
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn resolve_key_axis_order(table.TypeTable types, proj_mod.ProjectionContext pctx, ids.TypeId source_ty, ReductionCheckInput inp, ids.DefId path_def) → u32 ∪ none {
+    for exclusive inp.coord_defs.length() let i {
+        if ids.def_id_equal(inp.coord_defs[sidx(i)], path_def) then return i ↦ u32 ⊥ 0
+    }
+
+    for from inp.labeled_coords let w {
+        if ids.def_id_equal(w.label_local, path_def) then return resolve_axis_order_for_symbol(types, pctx, source_ty, w.label)
+    }
+
+    for from inp.group_candidates let c {
+        if ids.def_id_equal(c.def_id, path_def) then return resolve_axis_order_for_symbol(types, pctx, source_ty, c.name)
+    }
+
+    return null
+}
+
+fn named_space_group_axes_valid(table.TypeTable types, proj_mod.ProjectionContext pctx, ids.TypeId source_ty, ReductionCheckInput inp, list<GroupKeyExpr> keys) → bool {
+    if keys.length() ≡ 0 then return false
+
+    mut set<u32> seen_axes ← empty
+
+    for from keys let key {
+        let ids.DefId ∪ none path_def ← key.path_def
+
+        if path_def ⊨ none then return false
+
+        let u32 ∪ none axis ← resolve_key_axis_order(types, pctx, source_ty, inp, path_def)
+
+        if axis ⊨ none or axis ∈ seen_axes then return false
+
+        seen_axes.add(axis)
+    }
+
+    return true
+}
+
+fn check_named_group_reduction_result(mut table.TypeTable types, proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ReductionCheckInput inp, bool is_space, bool is_space_or_field, list<BoundKeyCandidate> bound, ids.TypeId result_ty) → ReductionCheckResult {
+    let u32 ∪ none dup_key ← find_duplicate_named_group_key(inp.group_keys, inp.group_candidates, inp.labeled_coords)
+
+    if dup_key ⊭ none {
+        emit_diag_arg(mut ctx, DIAG_DUPLICATE_LABEL, inp.group_span, "label", "§"(dup_key))
+        return ReductionCheckResult { result_ty ← table.table_error(mut types), bound_candidates ← bound, named_plan ← null }
+    }
+
+    let list<GroupKeyExpr> enriched_keys ← enrich_group_keys_with_candidates(inp.group_keys, inp.group_candidates, bound)
+    let ids.IndexId ∪ none exp_shape ← inp.expected_group_shape
+
+    if ctx.is_device_function and is_space and inp.op ≡ OpSum and exp_shape ⊭ none {
+        return check_device_space_named_group(mut types, pctx, mut ctx, inp, enriched_keys, bound, result_ty, exp_shape)
+    }
+
+    if is_named_group_value_op(inp.op) and enriched_keys.length() ≻ 0 {
+        let list<NamedGroupKeySpec> ∪ none slot_specs ← validate_named_group_slot_keys(types, mut ctx, enriched_keys, result_ty)
+
+        if slot_specs ⊨ none then return ReductionCheckResult { result_ty ← table.table_error(mut types), bound_candidates ← bound, named_plan ← null }
+
+        if ¬ ctx.is_device_function {
+            let bool record_plan ← (¬ is_space_or_field) and is_record_group_source(types, inp.source_ty) and all_bound_are_record_members(bound)
+            let ids.TypeId map_ty ← build_named_group_map_type(mut types, mut ctx, slot_specs, bound, inp.expr_id, result_ty, record_plan)
+            let NamedGroupReductionPlan ∪ none plan ← ctx.named_group_reductions.get(inp.expr_id.raw)
+            return ReductionCheckResult { result_ty ← map_ty, bound_candidates ← bound, named_plan ← plan }
+        }
+    }
+
+    return ReductionCheckResult { result_ty ← table.table_primitive(types, Unknown), bound_candidates ← bound, named_plan ← null }
+}
+
+fn check_device_space_named_group(mut table.TypeTable types, proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ReductionCheckInput inp, list<GroupKeyExpr> enriched_keys, list<BoundKeyCandidate> bound, ids.TypeId result_ty, ids.IndexId exp_shape) → ReductionCheckResult {
+    let list<NamedGroupKeySpec> ∪ none validated ← validate_named_group_slot_keys(types, mut ctx, enriched_keys, table.table_primitive(types, Unknown))
+
+    if validated ⊨ none then return ReductionCheckResult { result_ty ← table.table_error(mut types), bound_candidates ← bound, named_plan ← null }
+
+    if inp.expected_group_rank ⊭ none and enriched_keys.length() ≢ inp.expected_group_rank {
+        emit_diag(mut ctx, DIAG_REDUCTION_GROUP_RANK_MISMATCH, inp.span)
+        return ReductionCheckResult { result_ty ← table.table_error(mut types), bound_candidates ← bound, named_plan ← null }
+    }
+
+    if ¬ named_space_group_axes_valid(types, pctx, inp.source_ty, inp, enriched_keys) {
+        emit_diag(mut ctx, DIAG_REDUCTION_GROUP_OP_UNSUPPORTED, inp.group_span)
+        return ReductionCheckResult { result_ty ← table.table_error(mut types), bound_candidates ← bound, named_plan ← null }
+    }
+
+    let ids.TypeId dev_tensor ← table.table_intern(mut types, variant Tensor { elem ← result_ty.index, shape_idx ← exp_shape.index })
+    return ReductionCheckResult { result_ty ← dev_tensor, bound_candidates ← bound, named_plan ← null }
+}
+
+@ public
+fn check_reduction_expr(mut table.TypeTable types, mut proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ReductionCheckInput inp) → ReductionCheckResult {
+    let bool is_field ← is_field_ext_type(pctx, inp.source_ty)
+    let bool is_space ← is_space_named_source(types, pctx, inp.source_ty)
+    let bool is_space_or_field ← is_space or is_field
+    let bool has_named_group ← inp.group_candidates.length() ≻ 0 or inp.labeled_coords.length() ≻ 0
+    let bool labels_ok ← check_labeled_coordinates(types, pctx, mut ctx, inp.source_ty, inp.labeled_coords, inp.span)
+    let list<BoundKeyCandidate> ∪ none maybe_bound ← resolve_group_candidates(mut types, mut pctx, mut ctx, inp.source_ty, inp.elem_ty, is_space_or_field, inp.group_candidates, inp.group_span)
+    mut list<BoundKeyCandidate> bound ← empty
+
+    if maybe_bound ⊭ none {
+        bound ← maybe_bound
+    }
+
+    if inp.op ≡ OpFirst and inp.body_missing {
+        emit_diag(mut ctx, DIAG_REDUCTION_FIRST_REQUIRES_BODY, inp.span)
+    }
+
+    if inp.op ≡ OpParam {
+        if inp.expected_ty ⊨ none {
+            emit_diag(mut ctx, DIAG_REDUCTION_PARAM_REQUIRES_EXPECTED, inp.span)
+            return ReductionCheckResult { result_ty ← table.table_error(mut types), bound_candidates ← bound, named_plan ← null }
+        }
+
+        return ReductionCheckResult { result_ty ← inp.expected_ty, bound_candidates ← bound, named_plan ← null }
+    }
+
+    let bool allow_opt_num ← has_named_group and ¬ ctx.is_device_function and inp.op ∈ [OpSum, OpProduct, OpMin, OpMax]
+    check_reduction_term(types, mut ctx, inp.op, inp.term_ty, inp.body_missing, is_space, allow_opt_num, inp.span)
+    let ids.TypeId result_ty ← reduction_result_type(mut types, ctx, inp.op, inp.elem_ty, inp.term_ty, inp.coord_defs.length(), inp.has_group, false, allow_opt_num)
+    let bool extremum ← is_extremum_op(inp.op)
+    check_reduction_identity(mut ctx, inp, result_ty)
+
+    if ¬ inp.has_group {
+        let list<u64> ∪ none src_dims ← source_static_dims_opt(types, ctx, inp.source_ty)
+        let ids.TypeId plain_res ← check_ungrouped_reduction_result(mut types, mut ctx, inp, result_ty, extremum, src_dims)
+        return ReductionCheckResult { result_ty ← plain_res, bound_candidates ← bound, named_plan ← null }
+    }
+
+    if ¬ has_named_group {
+        let ids.TypeId tensor_res ← check_legacy_grouped_result(mut types, mut ctx, inp, result_ty, extremum)
+        return ReductionCheckResult { result_ty ← tensor_res, bound_candidates ← bound, named_plan ← null }
+    }
+
+    if ¬ labels_ok or maybe_bound ⊨ none {
+        return ReductionCheckResult { result_ty ← table.table_error(mut types), bound_candidates ← bound, named_plan ← null }
+    }
+
+    return check_named_group_reduction_result(mut types, pctx, mut ctx, inp, is_space, is_space_or_field, bound, result_ty)
+}
+
+# --- Prefix-scan checking (crates/radix-semantic-typecheck/src/typecheck/scan.rs) ---
+
+fn is_scan_op_unsupported(ReductionOp op) → bool {
+    return op ∈ [OpArgMax, OpArgMin, OpFirst]
+}
+
+fn is_scan_bool_op(ReductionOp op) → bool {
+    return op ∈ [OpAll, OpAny, OpCount]
+}
+
+fn coord_axis_of(list<ids.DefId> coord_defs, ids.DefId ∪ none path_def) → unsigned ∪ none {
+    if path_def ⊨ none then return null
+
+    for exclusive coord_defs.length() let i {
+        if ids.def_id_equal(coord_defs[sidx(i)], path_def) then return i
+    }
+
+    return null
+}
+
+fn scan_key_domain_for(ScanKeyInput key, table.NumericWidth width, list<ids.DefId> coord_defs, list<u64> ∪ none dims) → ScanKeyDomain ∪ none {
+    if key.const_value ⊭ none {
+        return variant DomainRange { min ← key.const_value, max ← key.const_value }
+    }
+
+    let unsigned ∪ none axis ← coord_axis_of(coord_defs, key.coord_def)
+
+    if axis ⊭ none and dims ⊭ none and axis ≺ dims.length() {
+        let u64 extent ← dims[sidx(axis)]
+        return variant DomainRange { min ← 0, max ← (extent ↦ i128) - 1 }
+    }
+
+    let i128 ∪ none maybe_min ← key.interval_min
+    let i128 ∪ none maybe_max ← key.interval_max
+
+    if maybe_min ⊨ none or maybe_max ⊨ none then return null
+
+    let i128 imin ← maybe_min
+    let i128 imax ← maybe_max
+
+    # Saturated i128 fallback endpoints are not proven finite bounds.
+    if imin ≡ i128_min() or imax ≡ I128_MAX then return null
+
+    if key.is_stored_boundary or axis ⊭ none {
+        let i128 i64_min ← -9223372036854775808
+        let i128 i64_max ← 9223372036854775807
+        let bool is_full_i64 ← imin ≡ i64_min and imax ≡ i64_max
+
+        if is_full_i64 then return variant DomainWidth { width ← width }
+    }
+
+    return variant DomainRange { min ← imin, max ← imax }
+}
+
+fn validate_scan_group_domains(table.TypeTable types, mut ShapeContext ctx, ScanCheckInput inp, list<u64> ∪ none dims) → ScanGroupDomain ∪ none {
+    if inp.group_is_non_scalar_literal or (inp.group_is_array_of_exprs and inp.group_keys.length() ≡ 0) {
+        emit_diag(mut ctx, DIAG_SCAN_GROUP_KEYS_NOT_LITERAL, inp.group_span)
+        return null
+    }
+
+    mut list<ScanKeyDomain> domains ← empty
+    mut bool proven ← true
+
+    for from inp.group_keys let key {
+        do {
+            let table.NumericWidth width ← classify_observed_group_key(types, ctx, key.key_ty)
+            let ScanKeyDomain ∪ none dom ← scan_key_domain_for(key, width, inp.coord_defs, dims)
+
+            if dom ⊨ none {
+                emit_diag(mut ctx, DIAG_SCAN_GROUP_DOMAIN_UNBOUNDED, key.span)
+                proven ← false
+            }
+            else {
+                domains.append(dom)
+            }
+        }
+        catch err {
+            emit_diag(mut ctx, DIAG_SCAN_GROUP_KEY_NOT_INTEGER, key.span)
+            proven ← false
+        }
+    }
+
+    if proven and domains.length() ≡ inp.group_keys.length() then return ScanGroupDomain { key_domains ← domains }
+
+    return null
+}
+
+fn scan_output_element(mut table.TypeTable types, mut ShapeContext ctx, ScanCheckInput inp, ids.TypeId coord_ty) → ids.TypeId ∪ none {
+    if inp.op ≡ OpCount then return coord_ty
+
+    if inp.op ≡ OpAll or inp.op ≡ OpAny then return table.table_primitive(types, Bool)
+
+    if is_scan_op_unsupported(inp.op) then return table.table_error(mut types)
+
+    if inp.op ≡ OpParam {
+        if inp.expected_ty ⊨ none {
+            emit_diag(mut ctx, DIAG_REDUCTION_PARAM_REQUIRES_EXPECTED, inp.span)
+            return null
+        }
+
+        let ids.TypeId ∪ none elem ← tensor_or_matrix_element_of(types, ctx, inp.expected_ty)
+        return elem ⁇ inp.term_ty
+    }
+
+    if inp.op ∈ [OpSum, OpProduct] then return sum_result_type(mut types, ctx, inp.term_ty)
+
+    return inp.term_ty
+}
+
+fn tensor_or_matrix_element_of(table.TypeTable types, ShapeContext ctx, ids.TypeId ty) → ids.TypeId ∪ none {
+    let ids.TypeId resolved ← resolve_type_shallow(types, ctx, ty)
+
+    if is_overlay_type(resolved) then return null
+
+    do {
+        let table.TypeForm form ← safe_get_type(types, resolved)
+
+        match form {
+            case Tensor let elem, ? then return ids.type_id_new(types.unit, elem)
+            case Matrix let elem, ? then return ids.type_id_new(types.unit, elem)
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn check_scan_term(table.TypeTable types, mut ShapeContext ctx, ScanCheckInput inp) → void {
+    let ids.TypeId bool_ty ← table.table_primitive(types, Bool)
+
+    if is_scan_bool_op(inp.op) {
+        if ¬ ids.type_id_equal(inp.term_ty, bool_ty) {
+            emit_diag(mut ctx, DIAG_SCAN_TERM_NOT_BOOL, inp.body_span)
+        }
+
+        return
+    }
+
+    if inp.op ≡ OpParam or is_scan_op_unsupported(inp.op) then return
+
+    if ¬ is_numeric_scalar_type(types, inp.term_ty) {
+        emit_diag(mut ctx, DIAG_SCAN_TERM_NOT_SCALAR, inp.body_span)
+    }
+}
+
+fn check_scan_header(mut ShapeContext ctx, ScanCheckInput inp, list<u64> ∪ none dims) → void {
+    if dims ⊭ none and inp.coord_count ≢ dims.length() {
+        emit_diag_args2(mut ctx, DIAG_FOR_LOOP_APUD_ARITY_MISMATCH, inp.span, "expected", "§"(dims.length()), "actual", "§"(inp.coord_count))
+    }
+
+    if inp.directive ≡ DirLane and ¬ ctx.is_kernel_entry {
+        emit_diag(mut ctx, DIAG_SCAN_THREAD_REQUIRES_KERNEL, inp.span)
+    }
+
+    if inp.total ≡ TotalExclusive and (inp.op ≡ OpMax or inp.op ≡ OpMin) {
+        emit_diag(mut ctx, DIAG_SCAN_EXCLUSIVE_EXTREMUM, inp.span)
+    }
+}
+
+@ public
+fn check_scan_expr(mut table.TypeTable types, mut ShapeContext ctx, ScanCheckInput inp) → ScanCheckResult {
+    if is_scan_op_unsupported(inp.op) {
+        emit_diag(mut ctx, DIAG_SCAN_OPERATOR_UNSUPPORTED, inp.span)
+    }
+
+    let ids.IndexId ∪ none shape_id ← tensor_or_matrix_shape_of(types, ctx, inp.source_ty)
+
+    if shape_id ⊨ none {
+        emit_diag(mut ctx, DIAG_SCAN_REQUIRES_SHAPED, inp.span)
+        return ScanCheckResult { result_ty ← table.table_error(mut types), group_domain ← null }
+    }
+
+    let list<u64> ∪ none dims ← shape_static_dims(types, ctx, shape_id)
+    check_scan_header(mut ctx, inp, dims)
+    mut ScanGroupDomain ∪ none group_domain ← null
+
+    if inp.has_group {
+        group_domain ← validate_scan_group_domains(types, mut ctx, inp, dims)
+    }
+
+    check_scan_term(types, mut ctx, inp)
+    let ids.TypeId coord_ty ← when ctx.is_kernel_entry then table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 }) else table.table_primitive(types, Signed)
+    let ids.TypeId ∪ none out_elem ← scan_output_element(mut types, mut ctx, inp, coord_ty)
+
+    if out_elem ⊨ none or (inp.has_group and group_domain ⊨ none) {
+        return ScanCheckResult { result_ty ← table.table_error(mut types), group_domain ← group_domain }
+    }
+
+    let ids.TypeId result_ty ← table.table_intern(mut types, variant Tensor { elem ← out_elem.index, shape_idx ← shape_id.index })
+    return ScanCheckResult { result_ty ← result_ty, group_domain ← group_domain }
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-diagnostics:span" let span_mod
+import from "./projection" let proj_mod
+
+fn make_int_values_domain(mut table.TypeTable types, ids.DefId space_id, ids.DefId axis_id, ids.SymbolId name, u32 order, ids.TypeId ty, list<i128> values) → proj_mod.SpaceAxisSpec {
+    let ids.IndexId extent ← table.table_intern_index(mut types, variant Literal { value ← values.length() ↦ u64 ⊥ 0 })
+    mut list<proj_mod.SpaceAxisValue> axis_vals ← empty
+
+    for from values let v {
+        axis_vals.append(variant AxisInt { value ← v })
+    }
+
+    return proj_mod.SpaceAxisSpec { def_id ← axis_id, origin ← null, name ← name, order ← order, ty ← ty, domain ← variant DomainValues { values ← axis_vals }, extent ← extent, requires_runtime_uniqueness_check ← false }
+}
+
+fn make_lit_tuple(mut table.TypeTable types, mut ShapeContext ctx, list<u64> vals) → ids.IndexId {
+    mut list<ids.IndexId> ids_list ← empty
+
+    for from vals let v {
+        ids_list.append(shape_intern_literal(mut types, v))
+    }
+
+    return shape_intern_tuple(mut types, mut ctx, ids_list)
+}
+
+fn make_base_reduction_input(ids.UnitId u, ids.HirId expr_id, ReductionOp op, ids.TypeId source_ty, ids.TypeId elem_ty, ids.TypeId term_ty, span_mod.Span sp) → ReductionCheckInput {
+    return ReductionCheckInput { expr_id ← expr_id, op ← op, source_ty ← source_ty, elem_ty ← elem_ty, term_ty ← term_ty, body_missing ← false, has_filter ← false, has_identity ← false, identity_ty ← null, identity_span ← null, expected_ty ← null, expected_group_shape ← null, expected_group_rank ← null, coord_defs ← empty, labeled_coords ← empty, group_candidates ← empty, group_keys ← empty, has_group ← false, span ← sp, group_span ← sp }
+}
+
+fn make_base_scan_input(ReductionOp op, ids.TypeId source_ty, ids.TypeId term_ty, span_mod.Span sp) → ScanCheckInput {
+    return ScanCheckInput { op ← op, total ← TotalInclusive, directive ← DirSequential, source_ty ← source_ty, coord_count ← 1, coord_defs ← empty, has_group ← false, group_is_array_of_exprs ← false, group_is_non_scalar_literal ← false, group_keys ← empty, term_ty ← term_ty, expected_ty ← null, span ← sp, group_span ← sp, body_span ← sp }
+}
+
+describe "Shape metadata, runtime witnesses, and unification" {
+    test "distinguishes compile-time literals from runtime witnesses and preserves axis order" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let ids.SymbolId row_sym ← ids.symbol_id_new(u, 1)
+        let ids.SymbolId col_sym ← ids.symbol_id_new(u, 2)
+        let ids.DefId n_def ← ids.def_id_new(u, 4096)
+        let ids.IndexId rows ← shape_intern_literal(mut types, 3)
+        let ids.IndexId cols ← shape_intern_runtime(mut ctx, variant ScalarBinding { def_id ← n_def })
+        let ids.IndexId mat_shape ← shape_intern_tuple(mut types, mut ctx, [rows, cols])
+        let list<AxisMetadata> meta ← shape_axis_metadata(types, ctx, mat_shape, [row_sym, col_sym])
+        assert meta.length() ≡ 2
+        let u64 ∪ none m0_ext ← meta[0].static_extent
+        assert meta[0].order ≡ 0 and ¬ meta[0].is_runtime and m0_ext ⊭ none and m0_ext ≡ 3
+        assert meta[1].order ≡ 1 and meta[1].is_runtime and meta[1].static_extent ⊨ none
+        assert shape_is_runtime(types, ctx, mat_shape)
+        assert shape_static_dims(types, ctx, mat_shape) ⊨ none
+        let ids.IndexId witness_shape ← make_lit_tuple(mut types, mut ctx, [2, 2])
+        record_shape_witness(mut ctx, n_def, 4, witness_shape)
+        let ShapeWitness w ← shape_witness_for(ctx, n_def)
+        let unsigned ∪ none w_len ← w.static_length
+        assert w_len ⊭ none and w_len ≡ 4
+        assert w.shape_tuple ⊭ none
+        let string formatted ← format_figura(types, ctx, mat_shape, empty)
+        assert formatted ≡ "[3, <runtime:binding:4096>]"
+    }
+
+    test "strict unification solves holes, affine/divide/scale inverses, and rejects occurs cycle" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        do {
+            let ids.IndexId h1 ← shape_fresh_infer_hole(mut types, mut ctx)
+            let ids.IndexId aff ← shape_intern_affine(mut types, mut ctx, h1, 2)
+            let ids.IndexId lit7 ← shape_intern_literal(mut types, 7)
+            let ids.IndexId ? ← shape_unify(mut types, mut ctx, aff, lit7)
+            let u64 ∪ none v1 ← shape_evaluate_dim(types, ctx, shape_resolve_index(types, mut ctx, h1))
+            assert v1 ⊭ none and v1 ≡ 5
+
+            let ids.IndexId h2 ← shape_fresh_infer_hole(mut types, mut ctx)
+            let ids.IndexId div ← shape_intern_divide(mut types, mut ctx, h2, 4)
+            let ids.IndexId lit3 ← shape_intern_literal(mut types, 3)
+            let ids.IndexId ? ← shape_unify(mut types, mut ctx, div, lit3)
+            let u64 ∪ none v2 ← shape_evaluate_dim(types, ctx, shape_resolve_index(types, mut ctx, h2))
+            assert v2 ⊭ none and v2 ≡ 12
+
+            let ids.IndexId h3 ← shape_fresh_infer_hole(mut types, mut ctx)
+            let ids.IndexId sc ← shape_intern_scale(mut types, mut ctx, h3, 3)
+            let ids.IndexId lit9 ← shape_intern_literal(mut types, 9)
+            let ids.IndexId ? ← shape_unify(mut types, mut ctx, sc, lit9)
+            let u64 ∪ none v3 ← shape_evaluate_dim(types, ctx, shape_resolve_index(types, mut ctx, h3))
+            assert v3 ⊭ none and v3 ≡ 3
+
+            # Occurs check rejects binding h4 = [h4]
+            let ids.IndexId h4 ← shape_fresh_infer_hole(mut types, mut ctx)
+            let ids.IndexId wrap ← shape_intern_tuple(mut types, mut ctx, [h4])
+            mut bool caught_occurs ← false
+            do {
+                let ids.IndexId ? ← shape_unify(mut types, mut ctx, h4, wrap)
+            }
+            catch err {
+                assert err ≡ Occurs
+                caught_occurs ← true
+            }
+            assert caught_occurs
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "broadcast unification stretches size-1 axes and pads leading dimensions" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let ids.IndexId a ← make_lit_tuple(mut types, mut ctx, [2, 1, 5])
+        let ids.IndexId b ← make_lit_tuple(mut types, mut ctx, [3, 5])
+        do {
+            let ids.IndexId merged ← shape_unify_broadcast(mut types, mut ctx, a, b)
+            let list<u64> ∪ none dims ← shape_static_dims(types, ctx, merged)
+            assert dims ⊭ none and dims.length() ≡ 3
+            assert dims[0] ≡ 2 and dims[1] ≡ 3 and dims[2] ≡ 5
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "shape obligations deduplicate call relations and retain first size witness" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let ids.HirId call_id ← ids.hir_id_new(u, 10)
+        let span_mod.Span sp1 ← span_mod.span_new(1, 5)
+        let span_mod.Span sp2 ← span_mod.span_new(10, 15)
+        let ids.IndexId l ← shape_intern_literal(mut types, 4)
+        let ids.IndexId r ← shape_intern_literal(mut types, 4)
+        assert record_call_relation(types, mut ctx, call_id, ShapeRelation { left ← l, right ← r, span ← sp1, boundary ← BoundaryCall })
+        assert ¬ record_call_relation(types, mut ctx, call_id, ShapeRelation { left ← l, right ← r, span ← sp2, boundary ← BoundaryCall })
+        assert record_call_size_binding(mut ctx, call_id, RuntimeSizeBinding { parameter ← 0, witness ← l, span ← sp1 })
+        assert ¬ record_call_size_binding(mut ctx, call_id, RuntimeSizeBinding { parameter ← 0, witness ← r, span ← sp2 })
+        mark_proven_index(mut ctx, call_id)
+        assert call_id.raw ∈ ctx.obligations.proven_indexes
+    }
+}
+
+describe "Tensor access, containment, transpose, matmul, gather, and reshape" {
+    test "checks literal and declared-cell containment and rejects out-of-range coordinates" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let ids.IndexId shape ← make_lit_tuple(mut types, mut ctx, [4, 6])
+        let StaticIndexRange ok_lit ← check_static_index_access(types, ctx, shape, [2 ∷ i128, 5 ∷ i128], [null, null])
+        match ok_lit {
+            case InRange let ev then assert ev ≡ SrcLiteral
+            default then assert false
+        }
+        let DeclaredIntRange valid_decl ← DeclaredIntRange { lo_const ← 0 ∷ i128, hi_const ← 3 ∷ i128, hi_axis ← null, lo_strict ← false, hi_strict ← false }
+        let Containment dc ← declared_range_containment(valid_decl, 4 ∷ i128, null)
+        match dc {
+            case Contained let ? then assert true
+            default then assert false
+        }
+        let StaticIndexRange ok_decl ← check_static_index_access(types, ctx, shape, [null, 2 ∷ i128], [valid_decl, null])
+        match ok_decl {
+            case InRange let ev then assert ev ≡ SrcDeclaredCell
+            default then assert false
+        }
+        let StaticIndexRange bad ← check_static_index_access(types, ctx, shape, [1 ∷ i128, 6 ∷ i128], [null, null])
+        match bad {
+            case IndexOutOfRange let indices, bound, axis then assert axis ≡ 1 and bound ≡ 6 and indices[0] ≡ 6 ∷ i128
+            default then assert false
+        }
+    }
+
+    test "validates transpose rank, matmul, GEMV, batched matmul, mismatch, gather, and reshape" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F32 })
+        let ids.IndexId s1d ← make_lit_tuple(mut types, mut ctx, [4])
+        let ids.IndexId s23 ← make_lit_tuple(mut types, mut ctx, [2, 3])
+        let ids.IndexId s34 ← make_lit_tuple(mut types, mut ctx, [3, 4])
+        let ids.IndexId s3 ← make_lit_tuple(mut types, mut ctx, [3])
+        let ids.IndexId s54 ← make_lit_tuple(mut types, mut ctx, [5, 4])
+        let ids.TypeId t1d ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← s1d.index })
+        let ids.TypeId t23 ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← s23.index })
+        let ids.TypeId t34 ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← s34.index })
+        let ids.TypeId t3 ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← s3.index })
+        let ids.TypeId t54 ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← s54.index })
+
+        let string ∪ none tr_1d_err ← glyph_transpose_rank_issue(types, mut ctx, t1d)
+        assert tr_1d_err ⊭ none and tr_1d_err ≡ DIAG_GLYPH_TRANSPOSE_RANK1
+        assert glyph_transpose_rank_issue(types, mut ctx, t23) ⊨ none
+        let string ∪ none tr_sc_err ← glyph_transpose_rank_issue(types, mut ctx, f32_ty)
+        assert tr_sc_err ⊭ none and tr_sc_err ≡ DIAG_GLYPH_TRANSPOSE_OPERANDS
+
+        # Matmul [2,3] x [3,4] -> [2,4]
+        let ids.IndexId h_mm ← shape_fresh_infer_hole(mut types, mut ctx)
+        assert constrain_matmul_result_shape(mut types, mut ctx, t23, t34, h_mm, false, sp) ⊭ none
+        let list<u64> ∪ none mm_dims ← shape_static_dims(types, ctx, shape_resolve_index(types, mut ctx, h_mm))
+        assert mm_dims ⊭ none and mm_dims[0] ≡ 2 and mm_dims[1] ≡ 4
+
+        # GEMV [2,3] . [3] -> [2] only when allow_rank1_gemv = true
+        let ids.IndexId h_gemv ← shape_fresh_infer_hole(mut types, mut ctx)
+        assert constrain_matmul_result_shape(mut types, mut ctx, t23, t3, h_gemv, true, sp) ⊭ none
+        let list<u64> ∪ none gv_dims ← shape_static_dims(types, ctx, shape_resolve_index(types, mut ctx, h_gemv))
+        assert gv_dims ⊭ none and gv_dims.length() ≡ 1 and gv_dims[0] ≡ 2
+
+        # Named matmul rejects rank-1 arg
+        let ids.IndexId h_bad_rank ← shape_fresh_infer_hole(mut types, mut ctx)
+        assert constrain_matmul_result_shape(mut types, mut ctx, t23, t3, h_bad_rank, false, sp) ⊨ none
+        assert shape_has_diagnostic(ctx, DIAG_MATMUL_ARG_RANK_MUST_BE_TWO)
+
+        # Shape mismatch [2,3] x [5,4] emits E0899
+        shape_clear_diagnostics(mut ctx)
+        let ids.IndexId h_bad_k ← shape_fresh_infer_hole(mut types, mut ctx)
+        assert constrain_matmul_result_shape(mut types, mut ctx, t23, t54, h_bad_k, false, sp) ⊨ none
+        assert shape_has_diagnostic(ctx, DIAG_INCOMPATIBLE_TENSOR_INDEX)
+
+        # Batched matmul [2,3,4] x [2,4,5] -> [2,3,5]
+        let ids.IndexId s234 ← make_lit_tuple(mut types, mut ctx, [2, 3, 4])
+        let ids.IndexId s245 ← make_lit_tuple(mut types, mut ctx, [2, 4, 5])
+        let ids.TypeId t234 ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← s234.index })
+        let ids.TypeId t245 ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← s245.index })
+        let ids.IndexId h_bmm ← shape_fresh_infer_hole(mut types, mut ctx)
+        assert constrain_matmul_result_shape(mut types, mut ctx, t234, t245, h_bmm, false, sp) ⊭ none
+        let list<u64> ∪ none bmm_dims ← shape_static_dims(types, ctx, shape_resolve_index(types, mut ctx, h_bmm))
+        assert bmm_dims ⊭ none and bmm_dims.length() ≡ 3 and bmm_dims[0] ≡ 2 and bmm_dims[1] ≡ 3 and bmm_dims[2] ≡ 5
+
+        # Transpose [2,3] -> [3,2]
+        let ids.IndexId h_tr ← shape_fresh_infer_hole(mut types, mut ctx)
+        assert constrain_transpose_result_shape(mut types, mut ctx, s23, h_tr, sp) ⊭ none
+        let list<u64> ∪ none tr_dims ← shape_static_dims(types, ctx, shape_resolve_index(types, mut ctx, h_tr))
+        assert tr_dims ⊭ none and tr_dims[0] ≡ 3 and tr_dims[1] ≡ 2
+
+        # Slice axis-0 literal [2,3] slice(0, 2, 1) -> [2,3]; dynamic -> runtime ExpressionAxis
+        let ids.IndexId h_sl_lit ← shape_fresh_infer_hole(mut types, mut ctx)
+        assert constrain_slice_result_shape(mut types, mut ctx, t23, h_sl_lit, 0, 2, 1, null, sp) ⊭ none
+        let list<u64> ∪ none sl_lit_dims ← shape_static_dims(types, ctx, shape_resolve_index(types, mut ctx, h_sl_lit))
+        assert sl_lit_dims ⊭ none and sl_lit_dims[0] ≡ 2 and sl_lit_dims[1] ≡ 3
+        let ids.IndexId h_sl_dyn ← shape_fresh_infer_hole(mut types, mut ctx)
+        assert constrain_slice_result_shape(mut types, mut ctx, t23, h_sl_dyn, null, null, 1, ids.hir_id_new(u, 99), sp) ⊭ none
+        assert shape_is_runtime(types, ctx, shape_resolve_index(types, mut ctx, h_sl_dyn))
+
+        # Reshape hole inference from flat element count 12 with [3, _] -> [3, 4]
+        let ids.IndexId h_re ← shape_fresh_infer_hole(mut types, mut ctx)
+        let ids.IndexId lit3_re ← shape_intern_literal(mut types, 3)
+        let ids.IndexId re_shape ← shape_intern_tuple(mut types, mut ctx, [lit3_re, h_re])
+        let ids.IndexId ∪ none re_res ← infer_single_shape_hole_from_count(mut types, mut ctx, re_shape, 12, sp)
+        assert re_res ⊭ none
+        let u64 ∪ none re_val ← shape_evaluate_dim(types, ctx, shape_resolve_index(types, mut ctx, h_re)) ⊥ null
+        assert re_val ⊭ none and re_val ≡ 4
+
+        # Indexed gather out-of-range axis emits E0840
+        shape_clear_diagnostics(mut ctx)
+        let ids.IndexId h_g ← shape_fresh_infer_hole(mut types, mut ctx)
+        assert constrain_indexed_gather_result_shape(mut types, mut ctx, t23, t3, h_g, 5, sp) ⊨ none
+        assert shape_has_diagnostic(ctx, DIAG_AXIS_REDUCTION_OUT_OF_RANGE)
+    }
+}
+
+describe "Reductions (#5254 and #5255) and named/record grouping" {
+    test "named axis group accepts valid int keys and rejects float/bool/second/labeled bad keys (E1008)" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F32 })
+        let ids.TypeId bool_ty ← table.table_primitive(types, Bool)
+        let ids.SymbolId year ← ids.symbol_id_new(u, 1)
+        let ids.SymbolId rate ← ids.symbol_id_new(u, 2)
+        let ids.SymbolId flag ← ids.symbol_id_new(u, 3)
+        let ids.DefId space_id ← ids.def_id_new(u, 4200)
+        let proj_mod.SpaceDomainSpec spec ← proj_mod.SpaceDomainSpec { space_def_id ← space_id, axes ← [make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4201), year, 0, i32_ty, [2020 ∷ i128, 2021 ∷ i128]), make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4202), rate, 1, f32_ty, [1 ∷ i128]), make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4203), flag, 2, bool_ty, [0 ∷ i128])], predicate ← variant PredBool { value ← true } }
+        do {
+            proj_mod.projection_register_space_domain(mut pctx, space_id, spec)
+            let ids.TypeId space_ty ← table.table_intern(mut types, variant Space { def_raw ← space_id.raw })
+
+            # Valid positional + named int group -> map<(signed, i32), i32>
+            mut ReductionCheckInput good ← make_base_reduction_input(u, ids.hir_id_new(u, 1), OpSum, space_ty, i32_ty, i32_ty, sp)
+            good ← ReductionCheckInput { has_group ← true, group_candidates ← [GroupKeyCandidate { slot ← 1, def_id ← ids.def_id_new(u, 5001), name ← year, span ← sp }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 5000), expr_ty ← i32_ty, is_positional_coord ← true, is_literal ← false, span ← span_mod.span_new(0, 1) }, GroupKeyExpr { path_def ← ids.def_id_new(u, 5001), expr_ty ← null, is_positional_coord ← false, is_literal ← false, span ← span_mod.span_new(3, 7) }] } from good
+            let ReductionCheckResult good_res ← check_reduction_expr(mut types, mut pctx, mut ctx, good)
+            assert shape_diagnostic_count(ctx) ≡ 0
+            let table.TypeForm map_form ← table.table_get(types, good_res.result_ty)
+            match map_form {
+                case Map let ?, ? then assert true
+                default then assert false
+            }
+
+            # Second key float emits E1008 at second key span (both host and device!)
+            shape_clear_diagnostics(mut ctx)
+            mut ReductionCheckInput bad_second ← make_base_reduction_input(u, ids.hir_id_new(u, 2), OpSum, space_ty, i32_ty, i32_ty, sp)
+            let span_mod.Span rate_sp ← span_mod.span_new(10, 14)
+            bad_second ← ReductionCheckInput { has_group ← true, group_candidates ← [GroupKeyCandidate { slot ← 0, def_id ← ids.def_id_new(u, 5010), name ← year, span ← sp }, GroupKeyCandidate { slot ← 1, def_id ← ids.def_id_new(u, 5011), name ← rate, span ← rate_sp }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 5010), expr_ty ← null, is_positional_coord ← false, is_literal ← false, span ← sp }, GroupKeyExpr { path_def ← ids.def_id_new(u, 5011), expr_ty ← null, is_positional_coord ← false, is_literal ← false, span ← rate_sp }] } from bad_second
+            let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, bad_second)
+            assert shape_has_diagnostic(ctx, DIAG_REDUCTION_GROUP_KEY_NOT_INTEGER)
+            let span_mod.Span ∪ none diag_sp ← ctx.diagnostics[0].span
+            assert diag_sp ⊭ none and span_mod.span_eq(diag_sp, rate_sp)
+
+            # Device named axis group validates keys BEFORE lowering (#5254)
+            shape_clear_diagnostics(mut ctx)
+            ctx.is_device_function ← true
+            let ids.IndexId bucket_shape ← shape_intern_literal(mut types, 2)
+            mut ReductionCheckInput dev_bad ← ReductionCheckInput { expected_group_shape ← bucket_shape, expected_group_rank ← 2 } from bad_second
+            let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, dev_bad)
+            assert shape_has_diagnostic(ctx, DIAG_REDUCTION_GROUP_KEY_NOT_INTEGER)
+
+            # Bool key rejected with E1008
+            shape_clear_diagnostics(mut ctx)
+            ctx.is_device_function ← false
+            mut ReductionCheckInput bad_bool ← make_base_reduction_input(u, ids.hir_id_new(u, 3), OpSum, space_ty, i32_ty, i32_ty, sp)
+            bad_bool ← ReductionCheckInput { has_group ← true, group_candidates ← [GroupKeyCandidate { slot ← 0, def_id ← ids.def_id_new(u, 5020), name ← flag, span ← sp }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 5020), expr_ty ← null, is_positional_coord ← false, is_literal ← false, span ← sp }] } from bad_bool
+            let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, bad_bool)
+            assert shape_has_diagnostic(ctx, DIAG_REDUCTION_GROUP_KEY_NOT_INTEGER)
+
+            # Duplicate named key emits E0132
+            shape_clear_diagnostics(mut ctx)
+            mut ReductionCheckInput dup ← make_base_reduction_input(u, ids.hir_id_new(u, 4), OpSum, space_ty, i32_ty, i32_ty, sp)
+            dup ← ReductionCheckInput { has_group ← true, group_candidates ← [GroupKeyCandidate { slot ← 0, def_id ← ids.def_id_new(u, 5030), name ← year, span ← sp }, GroupKeyCandidate { slot ← 1, def_id ← ids.def_id_new(u, 5031), name ← year, span ← sp }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 5030), expr_ty ← null, is_positional_coord ← false, is_literal ← false, span ← sp }, GroupKeyExpr { path_def ← ids.def_id_new(u, 5031), expr_ty ← null, is_positional_coord ← false, is_literal ← false, span ← sp }] } from dup
+            let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, dup)
+            assert shape_has_diagnostic(ctx, DIAG_DUPLICATE_LABEL)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "named record group resolves generic and optional fields via effective_projection_read_type (#5255)" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.SymbolId t_sym ← ids.symbol_id_new(u, 20)
+        let ids.SymbolId key_sym ← ids.symbol_id_new(u, 21)
+        let ids.SymbolId opt_sym ← ids.symbol_id_new(u, 22)
+        let ids.TypeId t_param ← table.table_intern(mut types, variant Param { symbol_raw ← t_sym.raw })
+        let ids.DefId row_def ← ids.def_id_new(u, 4400)
+        let ids.TypeId row_base ← table.table_intern(mut types, variant Struct { def_raw ← row_def.raw })
+        do {
+            proj_mod.projection_register_struct_field(mut pctx, row_def, key_sym, proj_mod.StructFieldInfo { ty ← t_param, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            proj_mod.projection_register_struct_field(mut pctx, row_def, opt_sym, proj_mod.StructFieldInfo { ty ← t_param, optional ← true, required ← false, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            proj_mod.projection_register_type_params(mut pctx, row_def, [t_sym])
+            let ids.TypeId row_i32 ← proj_mod.projection_intern_applied(mut pctx, row_base, [variant ArgType { ty ← i32_ty }])
+            let ids.TypeId list_row ← table.table_intern(mut types, variant Array { elem ← row_i32.index })
+
+            # Generic non-optional key instantiates to i32 and records NamedGroupReductionPlan
+            mut ReductionCheckInput ok_inp ← make_base_reduction_input(u, ids.hir_id_new(u, 20), OpSum, list_row, row_i32, i32_ty, sp)
+            ok_inp ← ReductionCheckInput { has_group ← true, group_candidates ← [GroupKeyCandidate { slot ← 0, def_id ← ids.def_id_new(u, 6001), name ← key_sym, span ← sp }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 6001), expr_ty ← null, is_positional_coord ← false, is_literal ← false, span ← sp }] } from ok_inp
+            let ReductionCheckResult ok_res ← check_reduction_expr(mut types, mut pctx, mut ctx, ok_inp)
+            assert shape_diagnostic_count(ctx) ≡ 0
+            assert ok_res.named_plan ⊭ none
+            assert ids.type_id_equal(ok_res.named_plan.map_key_ty, i32_ty)
+
+            # Optional generic key wraps to Option<i32> once and is rejected with E1008
+            shape_clear_diagnostics(mut ctx)
+            mut ReductionCheckInput opt_inp ← make_base_reduction_input(u, ids.hir_id_new(u, 21), OpSum, list_row, row_i32, i32_ty, sp)
+            opt_inp ← ReductionCheckInput { has_group ← true, group_candidates ← [GroupKeyCandidate { slot ← 0, def_id ← ids.def_id_new(u, 6002), name ← opt_sym, span ← sp }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 6002), expr_ty ← null, is_positional_coord ← false, is_literal ← false, span ← sp }] } from opt_inp
+            let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, opt_inp)
+            assert shape_has_diagnostic(ctx, DIAG_REDUCTION_GROUP_KEY_NOT_INTEGER)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "labeled axis order mismatch emits E2074 and unknown group key emits E2077" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.SymbolId x_sym ← ids.symbol_id_new(u, 30)
+        let ids.SymbolId y_sym ← ids.symbol_id_new(u, 31)
+        let ids.SymbolId z_sym ← ids.symbol_id_new(u, 32)
+        let ids.DefId space_id ← ids.def_id_new(u, 4500)
+        let proj_mod.SpaceDomainSpec spec ← proj_mod.SpaceDomainSpec { space_def_id ← space_id, axes ← [make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4501), x_sym, 0, i32_ty, [0 ∷ i128, 1 ∷ i128]), make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4502), y_sym, 1, i32_ty, [0 ∷ i128, 1 ∷ i128])], predicate ← variant PredBool { value ← true } }
+        do {
+            proj_mod.projection_register_space_domain(mut pctx, space_id, spec)
+            let ids.TypeId space_ty ← table.table_intern(mut types, variant Space { def_raw ← space_id.raw })
+            mut ReductionCheckInput swapped ← make_base_reduction_input(u, ids.hir_id_new(u, 30), OpSum, space_ty, i32_ty, i32_ty, sp)
+            swapped ← ReductionCheckInput { has_group ← true, labeled_coords ← [LabeledCoordinate { slot ← 0, label_local ← ids.def_id_new(u, 7001), label ← y_sym, span ← sp }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 7001), expr_ty ← i32_ty, is_positional_coord ← false, is_literal ← false, span ← sp }] } from swapped
+            let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, swapped)
+            assert shape_has_diagnostic(ctx, DIAG_LABELED_APUD_AXIS_ORDER)
+
+            shape_clear_diagnostics(mut ctx)
+            mut ReductionCheckInput unknown_k ← make_base_reduction_input(u, ids.hir_id_new(u, 31), OpSum, space_ty, i32_ty, i32_ty, sp)
+            unknown_k ← ReductionCheckInput { has_group ← true, group_candidates ← [GroupKeyCandidate { slot ← 0, def_id ← ids.def_id_new(u, 7002), name ← z_sym, span ← sp }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 7002), expr_ty ← null, is_positional_coord ← false, is_literal ← false, span ← sp }] } from unknown_k
+            let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, unknown_k)
+            assert shape_has_diagnostic(ctx, DIAG_GROUP_KEY_UNKNOWN)
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
+describe "Prefix scans (scan.rs)" {
+    test "accepts shaped scan with proven coordinate domain and rejects invalid forms" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F32 })
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.IndexId shape4 ← make_lit_tuple(mut types, mut ctx, [4])
+        let ids.TypeId t4 ← table.table_intern(mut types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape4.index })
+        let ids.DefId i_def ← ids.def_id_new(u, 8001)
+
+        # Valid grouped scan over coordinate i in 0..=3
+        mut ScanCheckInput good ← make_base_scan_input(OpSum, t4, f32_ty, sp)
+        good ← ScanCheckInput { coord_defs ← [i_def], has_group ← true, group_keys ← [ScanKeyInput { key_ty ← i32_ty, const_value ← null, coord_def ← i_def, interval_min ← null, interval_max ← null, is_stored_boundary ← true, is_literal ← false, span ← sp }] } from good
+        let ScanCheckResult good_res ← check_scan_expr(mut types, mut ctx, good)
+        assert shape_diagnostic_count(ctx) ≡ 0
+        assert good_res.group_domain ⊭ none
+        let ScanKeyDomain first_dom ← good_res.group_domain.key_domains[0]
+        match first_dom {
+            case DomainRange let min_v, max_v then assert min_v ≡ 0 and max_v ≡ 3
+            default then assert false
+        }
+
+        # Lane scan outside kernel emits E1051; exclusive max emits E1043; argmax emits E1047
+        shape_clear_diagnostics(mut ctx)
+        mut ScanCheckInput bad ← make_base_scan_input(OpMax, t4, f32_ty, sp)
+        bad ← ScanCheckInput { total ← TotalExclusive, directive ← DirLane } from bad
+        let ScanCheckResult ? ← check_scan_expr(mut types, mut ctx, bad)
+        assert shape_has_diagnostic(ctx, DIAG_SCAN_THREAD_REQUIRES_KERNEL)
+        assert shape_has_diagnostic(ctx, DIAG_SCAN_EXCLUSIVE_EXTREMUM)
+
+        shape_clear_diagnostics(mut ctx)
+        let ScanCheckInput bad_op ← make_base_scan_input(OpArgMax, t4, f32_ty, sp)
+        let ScanCheckResult ? ← check_scan_expr(mut types, mut ctx, bad_op)
+        assert shape_has_diagnostic(ctx, DIAG_SCAN_OPERATOR_UNSUPPORTED)
+
+        # Saturated i128::MAX interval is rejected as unbounded (E1044)
+        shape_clear_diagnostics(mut ctx)
+        const i128 i128_max_lit = 170141183460469231731687303715884105727
+        mut ScanCheckInput bad_dom ← make_base_scan_input(OpSum, t4, f32_ty, sp)
+        bad_dom ← ScanCheckInput { has_group ← true, group_keys ← [ScanKeyInput { key_ty ← i32_ty, const_value ← null, coord_def ← null, interval_min ← 0 ∷ i128, interval_max ← i128_max_lit, is_stored_boundary ← false, is_literal ← false, span ← sp }] } from bad_dom
+        let ScanCheckResult bad_dom_res ← check_scan_expr(mut types, mut ctx, bad_dom)
+        assert shape_has_diagnostic(ctx, DIAG_SCAN_GROUP_DOMAIN_UNBOUNDED)
+        assert bad_dom_res.group_domain ⊨ none
+
+        # Float group key rejected with E1045
+        shape_clear_diagnostics(mut ctx)
+        mut ScanCheckInput bad_key ← make_base_scan_input(OpSum, t4, f32_ty, sp)
+        bad_key ← ScanCheckInput { has_group ← true, group_keys ← [ScanKeyInput { key_ty ← f32_ty, const_value ← 1 ∷ i128, coord_def ← null, interval_min ← null, interval_max ← null, is_stored_boundary ← false, is_literal ← true, span ← sp }] } from bad_key
+        let ScanCheckResult ? ← check_scan_expr(mut types, mut ctx, bad_key)
+        assert shape_has_diagnostic(ctx, DIAG_SCAN_GROUP_KEY_NOT_INTEGER)
+    }
+}
+
+describe "Review #5343 regressions" {
+    test "unifies matching runtime ExtAdd and ExtSubtract terms and rejects differing offsets" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let ids.DefId n_def ← ids.def_id_new(u, 9001)
+        let ids.IndexId rt_a ← shape_intern_runtime(mut ctx, variant ScalarBinding { def_id ← n_def })
+        let ids.IndexId rt_b ← shape_intern_runtime(mut ctx, variant ScalarBinding { def_id ← n_def })
+        do {
+            let ids.IndexId add2_a ← shape_intern_affine(mut types, mut ctx, rt_a, 2)
+            let ids.IndexId add2_b ← shape_intern_affine(mut types, mut ctx, rt_b, 2)
+            let ids.IndexId add3 ← shape_intern_affine(mut types, mut ctx, rt_b, 3)
+            let ids.IndexId ? ← shape_unify(mut types, mut ctx, add2_a, add2_b)
+
+            mut bool rejected_add ← false
+            do {
+                let ids.IndexId ? ← shape_unify(mut types, mut ctx, add2_a, add3)
+            }
+            catch err {
+                assert err ≡ Mismatch
+                rejected_add ← true
+            }
+            assert rejected_add
+
+            let ids.IndexId sub2_a ← shape_intern_affine(mut types, mut ctx, rt_a, -2)
+            let ids.IndexId sub2_b ← shape_intern_affine(mut types, mut ctx, rt_b, -2)
+            let ids.IndexId ? ← shape_unify(mut types, mut ctx, sub2_a, sub2_b)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "widens host Sum/Product reductions and scans and preserves device widths" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId i64_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I64 })
+        let ids.TypeId u8_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant U8 })
+        let ids.TypeId u64_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant U64 })
+        let ids.IndexId s4 ← make_lit_tuple(mut types, mut ctx, [4])
+        let ids.TypeId t4_i32 ← table.table_intern(mut types, variant Tensor { elem ← i32_ty.index, shape_idx ← s4.index })
+        let ids.TypeId t4_u8 ← table.table_intern(mut types, variant Tensor { elem ← u8_ty.index, shape_idx ← s4.index })
+
+        let ReductionCheckInput r_i32 ← make_base_reduction_input(u, ids.hir_id_new(u, 100), OpSum, t4_i32, i32_ty, i32_ty, sp)
+        assert ids.type_id_equal(check_reduction_expr(mut types, mut pctx, mut ctx, r_i32).result_ty, i64_ty)
+
+        let ReductionCheckInput r_u8 ← make_base_reduction_input(u, ids.hir_id_new(u, 101), OpSum, t4_u8, u8_ty, u8_ty, sp)
+        assert ids.type_id_equal(check_reduction_expr(mut types, mut pctx, mut ctx, r_u8).result_ty, u64_ty)
+
+        let ScanCheckInput host_scan ← make_base_scan_input(OpSum, t4_i32, i32_ty, sp)
+        let ScanCheckResult host_scan_res ← check_scan_expr(mut types, mut ctx, host_scan)
+        let ids.TypeId expected_host_scan ← table.table_intern(mut types, variant Tensor { elem ← i64_ty.index, shape_idx ← s4.index })
+        assert ids.type_id_equal(host_scan_res.result_ty, expected_host_scan)
+
+        ctx.is_device_function ← true
+        let ScanCheckInput dev_scan ← make_base_scan_input(OpSum, t4_i32, i32_ty, sp)
+        let ScanCheckResult dev_scan_res ← check_scan_expr(mut types, mut ctx, dev_scan)
+        let ids.TypeId expected_dev_scan ← table.table_intern(mut types, variant Tensor { elem ← i32_ty.index, shape_idx ← s4.index })
+        assert ids.type_id_equal(dev_scan_res.result_ty, expected_dev_scan)
+    }
+
+    test "wraps ungrouped extrema over zero or symbolic extents and unwraps grouped tensor-of-option" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.TypeId opt_i32 ← table.table_intern(mut types, variant Option { inner ← i32_ty.index })
+        let ids.IndexId s0 ← make_lit_tuple(mut types, mut ctx, [0])
+        let ids.IndexId s2 ← make_lit_tuple(mut types, mut ctx, [2])
+        let ids.IndexId s_dyn ← shape_intern_runtime(mut ctx, variant ScalarBinding { def_id ← ids.def_id_new(u, 9010) })
+        let ids.TypeId t0 ← table.table_intern(mut types, variant Tensor { elem ← i32_ty.index, shape_idx ← s0.index })
+        let ids.TypeId t_dyn ← table.table_intern(mut types, variant Tensor { elem ← i32_ty.index, shape_idx ← s_dyn.index })
+        let ids.TypeId t_exp_opt ← table.table_intern(mut types, variant Tensor { elem ← opt_i32.index, shape_idx ← s2.index })
+        let ids.TypeId t_exp_plain ← table.table_intern(mut types, variant Tensor { elem ← i32_ty.index, shape_idx ← s2.index })
+
+        let ReductionCheckInput max0 ← make_base_reduction_input(u, ids.hir_id_new(u, 110), OpMax, t0, i32_ty, i32_ty, sp)
+        assert ids.type_id_equal(check_reduction_expr(mut types, mut pctx, mut ctx, max0).result_ty, opt_i32)
+
+        let ReductionCheckInput max_dyn ← make_base_reduction_input(u, ids.hir_id_new(u, 111), OpMax, t_dyn, i32_ty, i32_ty, sp)
+        assert ids.type_id_equal(check_reduction_expr(mut types, mut pctx, mut ctx, max_dyn).result_ty, opt_i32)
+
+        let ids.DefId c_def ← ids.def_id_new(u, 9020)
+        mut ReductionCheckInput grp_opt ← make_base_reduction_input(u, ids.hir_id_new(u, 112), OpMax, t_exp_plain, i32_ty, i32_ty, sp)
+        grp_opt ← ReductionCheckInput { has_group ← true, coord_defs ← [c_def], group_keys ← [GroupKeyExpr { path_def ← c_def, expr_ty ← i32_ty, is_positional_coord ← true, is_literal ← false, span ← sp }], expected_ty ← t_exp_opt, expected_group_shape ← s2, expected_group_rank ← 1 } from grp_opt
+        let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, grp_opt)
+        assert ¬ shape_has_diagnostic(ctx, DIAG_REDUCTION_GROUP_CELLS_MAY_BE_EMPTY)
+
+        shape_clear_diagnostics(mut ctx)
+        mut ReductionCheckInput grp_plain ← ReductionCheckInput { expected_ty ← t_exp_plain } from grp_opt
+        let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, grp_plain)
+        assert shape_has_diagnostic(ctx, DIAG_REDUCTION_GROUP_CELLS_MAY_BE_EMPTY)
+    }
+
+    test "emits E2024 for unknown labeled axis, dedups fn/store relations, and emits E1010 on bad device space key" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut ShapeContext ctx ← shape_context_new(u)
+        let span_mod.Span sp1 ← span_mod.span_new(1, 5)
+        let span_mod.Span sp2 ← span_mod.span_new(6, 10)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
+        let ids.SymbolId x_sym ← ids.symbol_id_new(u, 40)
+        let ids.SymbolId missing_sym ← ids.symbol_id_new(u, 41)
+        let ids.DefId space_id ← ids.def_id_new(u, 4600)
+        let proj_mod.SpaceDomainSpec spec ← proj_mod.SpaceDomainSpec { space_def_id ← space_id, axes ← [make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4601), x_sym, 0, i32_ty, [0 ∷ i128, 1 ∷ i128])], predicate ← variant PredBool { value ← true } }
+        do {
+            proj_mod.projection_register_space_domain(mut pctx, space_id, spec)
+            let ids.TypeId space_ty ← table.table_intern(mut types, variant Space { def_raw ← space_id.raw })
+
+            mut ReductionCheckInput bad_label ← make_base_reduction_input(u, ids.hir_id_new(u, 120), OpSum, space_ty, i32_ty, i32_ty, sp1)
+            bad_label ← ReductionCheckInput { has_group ← true, labeled_coords ← [LabeledCoordinate { slot ← 0, label_local ← ids.def_id_new(u, 9101), label ← missing_sym, span ← sp1 }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 9101), expr_ty ← i32_ty, is_positional_coord ← false, is_literal ← false, span ← sp1 }] } from bad_label
+            let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, bad_label)
+            assert shape_has_diagnostic(ctx, DIAG_SPACE_POINT_UNKNOWN_AXIS)
+
+            let ids.IndexId l ← shape_intern_literal(mut types, 3)
+            let ids.IndexId r ← shape_intern_literal(mut types, 3)
+            let ids.DefId fn_id ← ids.def_id_new(u, 9200)
+            let ids.HirId st_id ← ids.hir_id_new(u, 121)
+            record_function_relation(mut ctx, fn_id, ShapeRelation { left ← l, right ← r, span ← sp1, boundary ← BoundaryFunctionEntry })
+            record_function_relation(mut ctx, fn_id, ShapeRelation { left ← l, right ← r, span ← sp1, boundary ← BoundaryFunctionEntry })
+            record_function_relation(mut ctx, fn_id, ShapeRelation { left ← l, right ← r, span ← sp2, boundary ← BoundaryFunctionEntry })
+            let list<ShapeRelation> ∪ none fn_rows ← ctx.obligations.functions.get(fn_id.raw)
+            assert fn_rows ⊭ none and fn_rows.length() ≡ 2
+
+            record_store_relation(mut ctx, st_id, ShapeRelation { left ← l, right ← r, span ← sp1, boundary ← BoundaryStore })
+            record_store_relation(mut ctx, st_id, ShapeRelation { left ← l, right ← r, span ← sp1, boundary ← BoundaryStore })
+            let list<ShapeRelation> ∪ none st_rows ← ctx.obligations.stores.get(st_id.raw)
+            assert st_rows ⊭ none and st_rows.length() ≡ 1
+
+            # Device space named group with non-axis key emits E1010
+            shape_clear_diagnostics(mut ctx)
+            ctx.is_device_function ← true
+            let ids.IndexId bshape ← shape_intern_literal(mut types, 2)
+            mut ReductionCheckInput dev_non_axis ← make_base_reduction_input(u, ids.hir_id_new(u, 122), OpSum, space_ty, i32_ty, i32_ty, sp1)
+            dev_non_axis ← ReductionCheckInput { has_group ← true, expected_group_shape ← bshape, expected_group_rank ← 1, group_candidates ← [GroupKeyCandidate { slot ← 0, def_id ← ids.def_id_new(u, 9301), name ← x_sym, span ← sp1 }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 9399), expr_ty ← i32_ty, is_positional_coord ← false, is_literal ← false, span ← sp1 }] } from dev_non_axis
+            let ReductionCheckResult ? ← check_reduction_expr(mut types, mut pctx, mut ctx, dev_non_axis)
+            assert shape_has_diagnostic(ctx, DIAG_REDUCTION_GROUP_OP_UNSUPPORTED)
+        }
+        catch err {
+            assert false
+        }
+    }
+}
