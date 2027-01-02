@@ -27,9 +27,10 @@ pub(crate) use emit::{
     bind_membership_captures, emit_workgroup_reduce_with_scored, eval_membership,
     gather_factored_score,
 };
-pub(crate) use validate::{
-    has_fault_before_barrier, is_statically_proven_overflow_free, validate_membership,
-    validate_output_contract_fields, validate_workgroup_geometry_params,
+pub(crate) use validate::validate_membership;
+pub use validate::{
+    has_fault_before_barrier, is_statically_proven_overflow_free, validate_output_contract_fields,
+    validate_workgroup_geometry_params,
 };
 
 use emit::emit_partials_stage;

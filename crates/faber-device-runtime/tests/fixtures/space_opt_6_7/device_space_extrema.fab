@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ faber
+space Dials {
+    axis i64 a ∈ [0, 2, 1, 9]
+    axis i64 b ∈ [0, 1, 3]
+    axis i64 c ∈ [0, 2]
+}
+
+@ public
+kernel dials_min() → i64 {
+    return reduce via min from Dials thread lane let p ∴ (p.a + p.b + p.c - 4) * (p.a + p.b + p.c - 4) + (2 * p.a - p.b + 2 * p.c - 1) * (2 * p.a - p.b + 2 * p.c - 1)
+}
+
+@ public
+kernel dials_argmin() → point<Dials> {
+    return reduce via argmin from Dials thread lane let p ∴ (p.a + p.b + p.c - 4) * (p.a + p.b + p.c - 4) + (2 * p.a - p.b + 2 * p.c - 1) * (2 * p.a - p.b + 2 * p.c - 1)
+}
+
+@ public
+kernel dials_cubic_min() → i64 {
+    return reduce via min from Dials thread lane let p ∴ p.a * p.b * p.c
+}
+
+main {
+    let i64 m ← dials_min()
+    let point<Dials> pt ← dials_argmin()
+    let i64 c ← dials_cubic_min()
+    mut tensor<i64, [2]> out ↤ [m, c]
+    out[0] ← m + c + pt.a
+}

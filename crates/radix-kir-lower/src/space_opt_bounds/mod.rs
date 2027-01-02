@@ -132,6 +132,22 @@ impl From<SpaceOptPrepError> for SpaceOptBoundsError {
     }
 }
 
+/// Source of the optional feasible incumbent `(valid, score)` checked against
+/// conservative prefix bounds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceOptBoundsIncumbentSource {
+    /// Scalar kernel parameters (`U32`, `acc_scalar`).
+    ScalarParams {
+        valid_param: String,
+        score_param: String,
+    },
+    /// 1-element read-only device buffers (`U32`, `acc_scalar`).
+    Buffers {
+        valid_buf: String,
+        score_buf: String,
+    },
+}
+
 /// Configuration for building device prefix-bound and survivor-flag stages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpaceOptPrefixBoundsConfig {
@@ -157,6 +173,8 @@ pub struct SpaceOptPrefixBoundsConfig {
     pub incumbent_valid_param: String,
     /// Scalar parameter name (`acc_scalar`) holding the feasible incumbent score.
     pub incumbent_score_param: String,
+    /// Optional 1-element read-only device buffers `(valid_buf, score_buf)` replacing scalar params.
+    pub incumbent_buffers: Option<(String, String)>,
     /// Explicit authorization when reading dense factor tables for masked/hole spaces.
     pub allow_masked_dense_table_reads: bool,
     /// Optional power-of-two workgroup X width override for row-extrema and prefix-bounds stages.
@@ -185,8 +203,25 @@ impl SpaceOptPrefixBoundsConfig {
             prefix_offset_param: "prefix_offset".to_owned(),
             incumbent_valid_param: "incumbent_valid".to_owned(),
             incumbent_score_param: "incumbent_score".to_owned(),
+            incumbent_buffers: None,
             allow_masked_dense_table_reads: false,
             workgroup_x_override: None,
+        }
+    }
+
+    /// Resolve the active incumbent source (`Buffers` when `incumbent_buffers` is `Some`,
+    /// otherwise `ScalarParams`).
+    #[must_use]
+    pub fn incumbent_source(&self) -> SpaceOptBoundsIncumbentSource {
+        match &self.incumbent_buffers {
+            Some((valid_buf, score_buf)) => SpaceOptBoundsIncumbentSource::Buffers {
+                valid_buf: valid_buf.clone(),
+                score_buf: score_buf.clone(),
+            },
+            None => SpaceOptBoundsIncumbentSource::ScalarParams {
+                valid_param: self.incumbent_valid_param.clone(),
+                score_param: self.incumbent_score_param.clone(),
+            },
         }
     }
 }

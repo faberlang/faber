@@ -1,7 +1,7 @@
 //! KIR emission for free-free row-extrema preparation and tiled prefix bounds.
 
 use super::validate::ValidatedBoundsPlan;
-use super::{SpaceOptPrefixBoundsConfig, SpaceOptRowExtremaSlice};
+use super::{SpaceOptBoundsIncumbentSource, SpaceOptPrefixBoundsConfig, SpaceOptRowExtremaSlice};
 use crate::space_opt_prep::SpaceOptPrepLayout;
 use radix_kir::build::expr::{
     add, and, convert, div, eq, ge, group_size_x, group_x, gt, le, lit_int, lit_u32, load, lt, mul,
@@ -430,8 +430,26 @@ pub(super) fn emit_prefix_bounds_stage(
         .as_ref()
         .map(|name| k.buffer(name, acc_scalar, radix_kir::Access::Write));
     let prefix_offset = k.scalar(&config.prefix_offset_param, index_scalar);
-    let incumbent_valid = k.scalar(&config.incumbent_valid_param, ScalarType::U32);
-    let incumbent_score = k.scalar(&config.incumbent_score_param, acc_scalar);
+    enum BoundIncumbent {
+        Scalars { valid: Expr, score: Expr },
+        Buffers { valid: BufferRef, score: BufferRef },
+    }
+    let incumbent_handle = match config.incumbent_source() {
+        SpaceOptBoundsIncumbentSource::ScalarParams {
+            valid_param,
+            score_param,
+        } => BoundIncumbent::Scalars {
+            valid: k.scalar(&valid_param, ScalarType::U32),
+            score: k.scalar(&score_param, acc_scalar),
+        },
+        SpaceOptBoundsIncumbentSource::Buffers {
+            valid_buf,
+            score_buf,
+        } => BoundIncumbent::Buffers {
+            valid: k.buffer(&valid_buf, ScalarType::U32, radix_kir::Access::Read),
+            score: k.buffer(&score_buf, acc_scalar, radix_kir::Access::Read),
+        },
+    };
 
     let slot = linear_lane_id(&mut k, index_scalar);
     let tile_limit = lit_idx(index_scalar, config.tile_len);
@@ -459,6 +477,13 @@ pub(super) fn emit_prefix_bounds_stage(
         tile_k.if_else(
             in_domain,
             |domain_k| {
+                let (incumbent_valid, incumbent_score) = match &incumbent_handle {
+                    BoundIncumbent::Scalars { valid, score } => (valid.clone(), score.clone()),
+                    BoundIncumbent::Buffers { valid, score } => (
+                        domain_k.bind(valid.load(lit_u32(0))),
+                        domain_k.bind(score.load(lit_u32(0))),
+                    ),
+                };
                 emitter.emit_domain_body(
                     domain_k,
                     &slot,

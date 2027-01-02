@@ -1,7 +1,8 @@
 //! Fail-closed pre-emission validation for device prefix bounds and survivor flags.
 
 use super::{
-    SpaceOptBoundsError, SpaceOptPrefixBoundsConfig, SpaceOptRowExtremaSlice, width_to_scalar,
+    SpaceOptBoundsError, SpaceOptBoundsIncumbentSource, SpaceOptPrefixBoundsConfig,
+    SpaceOptRowExtremaSlice, width_to_scalar,
 };
 use crate::space_opt_prep::{
     SpaceOptCaptureBinding, SpaceOptPrepError, SpaceOptPrepLayout, SpaceOptPrepSource,
@@ -408,14 +409,22 @@ pub(super) fn validate_prefix_bounds_names(
         insert_unique(bounds_name, "bounds_output_name cannot be empty")?;
     }
     insert_unique(&config.prefix_offset_param, "prefix_offset_param is empty")?;
-    insert_unique(
-        &config.incumbent_valid_param,
-        "incumbent_valid_param is empty",
-    )?;
-    insert_unique(
-        &config.incumbent_score_param,
-        "incumbent_score_param is empty",
-    )?;
+    match config.incumbent_source() {
+        SpaceOptBoundsIncumbentSource::ScalarParams {
+            valid_param,
+            score_param,
+        } => {
+            insert_unique(&valid_param, "incumbent_valid_param is empty")?;
+            insert_unique(&score_param, "incumbent_score_param is empty")?;
+        }
+        SpaceOptBoundsIncumbentSource::Buffers {
+            valid_buf,
+            score_buf,
+        } => {
+            insert_unique(&valid_buf, "incumbent valid_buf is empty")?;
+            insert_unique(&score_buf, "incumbent score_buf is empty")?;
+        }
+    }
     for cap in &prep_layout.captures {
         insert_unique(cap.name(), "prep capture name is empty")?;
     }

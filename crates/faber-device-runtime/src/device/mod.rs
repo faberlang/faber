@@ -102,13 +102,15 @@ pub mod kir_units;
 #[cfg(feature = "device-runtime")]
 pub mod metal_schedule;
 pub mod residency_machine;
+#[cfg(all(feature = "device", feature = "device-runtime"))]
+pub mod space_opt_dispatch;
 pub use kir_gemv::kir_gemv_units;
 #[cfg(all(feature = "device", feature = "device-runtime"))]
 pub use kir_target::KirRowUnits;
 #[cfg(all(feature = "device", feature = "device-runtime"))]
 pub use {
     kir_attention::{attention_wire_records, kir_attention_units},
-    kir_grid::kir_grid_units,
+    kir_grid::{kir_grid_units, kir_grid_units_with_space_opt_budget},
     kir_lane::kir_lane_units,
     kir_product::kir_product_units,
     kir_quantized::kir_quantized_units,

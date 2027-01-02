@@ -32,8 +32,7 @@ use radix_kir_lower::{
 };
 
 /// The printed KIR class programs of every grid-reduce kernel KIR lowers,
-/// for the opened device. `functions` are the program's, to read each
-/// reduction's term helper.
+/// for the opened device, using the default space-optimization memory budget.
 ///
 /// # Errors
 /// A reduction kernel with no emitted body: the image and its emissions
@@ -53,6 +52,44 @@ pub fn kir_grid_units(
     device: (DeviceClass, DeviceCapabilities),
     gpu_library: Option<&std::path::Path>,
     sink: &mut ModuleSink,
+) -> Result<KirRowUnits, String> {
+    kir_grid_units_with_space_opt_budget(
+        units,
+        emissions,
+        functions,
+        context,
+        types,
+        metadata,
+        determinism,
+        device,
+        gpu_library,
+        sink,
+        &super::space_opt_dispatch::SpaceOptDeviceBudgetConfig::default(),
+    )
+}
+
+/// The printed KIR class programs of every grid-reduce kernel KIR lowers,
+/// for the opened device, under an explicit checked space-optimization memory budget.
+///
+/// # Errors
+/// A reduction kernel with no emitted body: the image and its emissions
+/// disagree.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the program's units, bodies, types and settings, and the opened device"
+)]
+pub fn kir_grid_units_with_space_opt_budget(
+    units: &[KernelUnit],
+    emissions: &std::collections::BTreeMap<String, KernelEmission>,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    types: &radix_types::TypeTable,
+    metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
+    determinism: radix_kir::Determinism,
+    device: (DeviceClass, DeviceCapabilities),
+    gpu_library: Option<&std::path::Path>,
+    sink: &mut ModuleSink,
+    space_opt_budget: &super::space_opt_dispatch::SpaceOptDeviceBudgetConfig,
 ) -> Result<KirRowUnits, String> {
     let mut out = KirRowUnits::default();
     let mut target = None;
@@ -143,7 +180,25 @@ pub fn kir_grid_units(
             .map_or(radix_kir::KernelTier::Default, |row| row.tier);
         let programs = match form {
             GridForm::Whole(operands) => {
-                lower_grid_kernel(&unit.entry, &operands, &elems, target, tier, determinism)
+                if let Some(result) =
+                    super::space_opt_dispatch::try_lower_virtual_space_opt_programs(
+                        &unit.entry,
+                        unit,
+                        emission,
+                        functions,
+                        unit_context,
+                        &operands,
+                        &elems,
+                        target,
+                        tier,
+                        determinism,
+                        space_opt_budget,
+                    )
+                {
+                    result
+                } else {
+                    lower_grid_kernel(&unit.entry, &operands, &elems, target, tier, determinism)
+                }
             }
             GridForm::Tail { operands, at, .. } => {
                 let (recoverable, checked_slots) =
