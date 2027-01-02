@@ -715,6 +715,22 @@ fn lower_analyzed_lir(
 ) -> Result<radix_lir::Program, Vec<String>> {
     let options = crate::mir::MirLoweringOptions {
         infer_kernel_helpers: analyzed.infer_kernel_helpers,
+        reduction_labeled_coordinates: std::sync::Arc::new(
+            analyzed
+                .analysis
+                .presentation
+                .loops
+                .labeled_coordinates
+                .clone(),
+        ),
+        reduction_group_key_candidates: std::sync::Arc::new(
+            analyzed
+                .analysis
+                .presentation
+                .loops
+                .group_key_candidates
+                .clone(),
+        ),
         ..crate::mir::MirLoweringOptions::default()
     };
     let lowered =

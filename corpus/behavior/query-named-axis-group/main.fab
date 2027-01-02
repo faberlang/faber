@@ -1,0 +1,156 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4947"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+space Grid {
+    axis i32 year ∈ [2010, 2012]
+    axis i32 qty ∈ [2, 5]
+}
+
+space SignedGrid {
+    axis i32 year ∈ [2010, 2012]
+    axis i32 delta ∈ [-3, 3]
+}
+
+space HoleGrid {
+    axis i32 year ∈ [2010, 2011, 2012]
+    axis i32 qty ∈ [2, 5]
+
+    without year ≡ 2011
+}
+
+main {
+    let i32 y0 ← 0
+    let i32 y1 ← 1
+    let i32 y2010 ← 2010
+    let i32 y2011 ← 2011
+    let i32 y2012 ← 2012
+
+    # 1. Semantic axis keys (2010, 2012), never positions (0, 1).
+    let _ totals ← ∑ from Grid per [year] let p ∴ p.qty
+    assert totals.length() ≡ 2
+    assert y2010 ∈ totals
+    assert y2012 ∈ totals
+    assert y0 ∉ totals
+    assert y1 ∉ totals
+    assert y2011 ∉ totals
+    assert totals[y2010] ≡ 7
+    assert totals[y2012] ≡ 7
+    assert totals.get(y2011) ≡ null
+    console.out ⇇ "totals=§,§ len=§\n"(totals[y2010], totals[y2012], totals.length())
+
+    # 2. Filter out both contributions to 2010 (both via p.year and via bare year).
+    let _ only_2012 ← ∑ from Grid per [year] let p if p.year ≢ 2010 ∴ p.qty
+    assert only_2012.length() ≡ 1
+    assert y2010 ∉ only_2012
+    assert only_2012.get(y2010) ≡ null
+    assert y2012 ∈ only_2012
+    assert only_2012[y2012] ≡ 7
+
+    let _ only_2012_bare ← ∑ from Grid per [year] let p if year ≢ 2010 ∴ p.qty
+    assert only_2012_bare.length() ≡ 1
+    assert y2010 ∉ only_2012_bare
+    assert only_2012_bare[y2012] ≡ 7
+    console.out ⇇ "only2012=§ len=§\n"(only_2012[y2012], only_2012.length())
+
+    # 3. Filter out all contributions -> empty map.
+    let _ none_left ← ∑ from Grid per [year] let p if year ≻ 3000 ∴ p.qty
+    assert none_left.length() ≡ 0
+    assert y2010 ∉ none_left
+    assert y2012 ∉ none_left
+    console.out ⇇ "empty len=§\n"(none_left.length())
+
+    # 4. Observed zero group remains present and distinct from absent key 2011.
+    let _ zeros ← ∑ from SignedGrid per [year] let p ∴ p.delta
+    assert zeros.length() ≡ 2
+    assert y2010 ∈ zeros
+    assert y2012 ∈ zeros
+    assert zeros[y2010] ≡ 0
+    assert zeros[y2012] ≡ 0
+    assert y2011 ∉ zeros
+    assert zeros.get(y2011) ≡ null
+    console.out ⇇ "zeros=§,§ absent=§\n"(zeros[y2010], zeros[y2012], zeros.get(y2011) ≡ null)
+
+    # 5. Space with a `without` hole and domain-indexed field<HoleGrid, i64>.
+    let _ hole_totals ← ∑ from HoleGrid per [year] let p ∴ p.qty
+    assert hole_totals.length() ≡ 2
+    assert y2010 ∈ hole_totals
+    assert y2011 ∉ hole_totals
+    assert y2012 ∈ hole_totals
+    assert hole_totals[y2010] ≡ 7
+    assert hole_totals[y2012] ≡ 7
+
+    let tensor<i64, [4]> raw_vals ↤ [10, 20, 30, 40]
+    let field<HoleGrid, i64> vals ↤ raw_vals
+    let _ field_totals ← reduce via sum from vals per [year]
+    assert field_totals.length() ≡ 2
+    assert y2011 ∉ field_totals
+    assert field_totals[y2010] ≡ 30
+    assert field_totals[y2012] ≡ 70
+    console.out ⇇ "field=§,§\n"(field_totals[y2010], field_totals[y2012])
+
+    # Filtered field reduction verifies compact ordinal advances past skipped members.
+    let _ field_filtered ← ∑ from vals per [year] let v if year ≢ 2010 ∴ v
+    assert field_filtered.length() ≡ 1
+    assert y2010 ∉ field_filtered
+    assert field_filtered[y2012] ≡ 70
+
+    # 6. Labeled `at [year: i, qty: j]` exposes semantic `year`, `p.year`, and slot `i`
+    #    in both grouped and ungrouped reductions (and after a hole).
+    let _ labeled_grouped ← ∑ from HoleGrid at [year: i, qty: j] per [year] let p {
+        let bool ok ← year ≡ p.year and ((i ≡ 0 and year ≡ 2010) or (i ≡ 2 and year ≡ 2012))
+
+        return when ok then year + i + p.qty else -9999
+    }
+    assert labeled_grouped.length() ≡ 2
+    assert y2011 ∉ labeled_grouped
+
+    # 2010 (i=0): (2010+0+2) + (2010+0+5) = 4027
+    # 2012 (i=2): (2012+2+2) + (2012+2+5) = 4035
+    assert labeled_grouped[y2010] ≡ 4027
+    assert labeled_grouped[y2012] ≡ 4035
+    console.out ⇇ "labeled=§,§\n"(labeled_grouped[y2010], labeled_grouped[y2012])
+
+    let i64 labeled_ungrouped ← ∑ from HoleGrid at [year: i, qty: j] let p {
+        let bool ok ← year ≡ p.year and ((i ≡ 0 and year ≡ 2010) or (i ≡ 2 and year ≡ 2012))
+
+        return when ok then i + j else -9999
+    }
+
+    # (0+0) + (0+1) + (2+0) + (2+1) = 6
+    assert labeled_ungrouped ≡ 6
+    console.out ⇇ "ungrouped=§\n"(labeled_ungrouped)
+}
+
++++ text stdout
+totals=7,7 len=2
+only2012=7 len=1
+empty len=0
+zeros=0,0 absent=true
+field=30,70
+labeled=4027,4035
+ungrouped=6
