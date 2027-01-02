@@ -901,13 +901,13 @@ fn record_diagnostic(diagnostic: &Diagnostic) -> RecordedDiagnostic {
 }
 
 /// Resolve the content-addressed relative blob path for a lowercase SHA-256 hex digest.
-fn blob_relative_path(sha256: &str) -> String {
+pub(crate) fn blob_relative_path(sha256: &str) -> String {
     let prefix = sha256.get(..2).unwrap_or("00");
     format!("blobs/sha256/{prefix}/{sha256}.fab")
 }
 
 /// Return true if `value` is exactly 64 lowercase hexadecimal ASCII characters.
-fn is_sha256_hex(value: &str) -> bool {
+pub(crate) fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
@@ -915,7 +915,7 @@ fn is_sha256_hex(value: &str) -> bool {
 }
 
 /// Resolve the library home directory (`--library-home` override or `<repo_root>/native`).
-fn resolve_library_home(
+pub(crate) fn resolve_library_home(
     repo_root: Option<&Path>,
     override_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
@@ -945,7 +945,7 @@ fn resolve_library_home(
 }
 
 /// Resolve the suite's canonical `cases_dir` root from `corpus.toml`.
-fn resolve_cases_root(suite_abs: &Path) -> Result<PathBuf, String> {
+pub(crate) fn resolve_cases_root(suite_abs: &Path) -> Result<PathBuf, String> {
     let manifest = crate::read_suite_manifest(suite_abs).map_err(|error| error.message)?;
     fs::canonicalize(suite_abs.join(&manifest.cases_dir)).map_err(|error| {
         format!(
@@ -956,7 +956,7 @@ fn resolve_cases_root(suite_abs: &Path) -> Result<PathBuf, String> {
 }
 
 /// Resolve one inventory entry's relative path back to a canonical file inside `cases_root_abs`.
-fn resolve_entry_path(
+pub(crate) fn resolve_entry_path(
     inv: &InventoryEntry,
     repo_root: Option<&Path>,
     cases_root_abs: &Path,
@@ -988,7 +988,7 @@ fn resolve_entry_path(
 }
 
 /// Locate the nearest enclosing Git checkout root, if any.
-fn find_repo_root(start: &Path) -> Option<PathBuf> {
+pub(crate) fn find_repo_root(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|dir| dir.join(".git").exists())
@@ -996,7 +996,11 @@ fn find_repo_root(start: &Path) -> Option<PathBuf> {
 }
 
 /// Format `path` relative to `repo_root` when present, otherwise relative to `fallback_root`.
-fn display_relative_path(path: &Path, repo_root: Option<&Path>, fallback_root: &Path) -> String {
+pub(crate) fn display_relative_path(
+    path: &Path,
+    repo_root: Option<&Path>,
+    fallback_root: &Path,
+) -> String {
     if let Some(root) = repo_root
         && let Ok(relative) = path.strip_prefix(root)
     {
