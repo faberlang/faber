@@ -1228,15 +1228,64 @@ fn presentation_record_fn_modifier(mut HirPresentation p, HirFunctionModifierBin
     p.bindings.function_modifiers.append(binding)
 }
 
+fn check_symbol_list_units(ids.UnitId unit, list<symbol.SymbolId> syms) → void ⇥ HirPresentationError {
+    for from syms let sym {
+        check_symbol_unit(unit, sym)
+    }
+}
+
+fn check_range_bound_unit(ids.UnitId unit, HirRangeBound bound) → void ⇥ HirPresentationError {
+    match bound {
+        case Literal let ? {}
+        case Unbounded let ? {}
+        case Name let name, ? then check_symbol_unit(unit, name)
+        case Affine let name, ?, ? then check_symbol_unit(unit, name)
+    }
+}
+
+fn check_type_form_head_units(ids.UnitId unit, HirTypeFormHead head) → void ⇥ HirPresentationError {
+    match head {
+        case Semantic let ? {}
+        case Named let def_id, path {
+            check_def_id(unit, def_id)
+            check_symbol_list_units(unit, path)
+        }
+        case ImportedAlias let path then check_symbol_list_units(unit, path)
+        case Infer {}
+        case UnionHole {}
+    }
+}
+
+fn check_type_form_arg_unit(ids.UnitId unit, HirTypeFormArg arg) → void ⇥ HirPresentationError {
+    match arg {
+        case TypeArg let ? {}
+        case SizeArg let index_id then check_unit(unit, index_id.unit)
+        case NameArg let name then check_symbol_unit(unit, name)
+        case RangeArg let range {
+            check_range_bound_unit(unit, range.lo)
+            check_range_bound_unit(unit, range.hi)
+        }
+    }
+}
+
+fn check_type_form_units(ids.UnitId unit, HirTypeForm form) → void ⇥ HirPresentationError {
+    check_unit(unit, form.ty.unit)
+
+    if form.label ⊭ none {
+        check_symbol_unit(unit, form.label)
+    }
+
+    check_type_form_head_units(unit, form.head)
+
+    for from form.args let arg {
+        check_type_form_arg_unit(unit, arg)
+    }
+}
+
 @ public
 fn presentation_record_type_form(mut HirPresentation p, HirTypeSite site, HirTypeForm form) → u32 ⇥ HirPresentationError {
     check_owner_ref(p.unit, site.owner)
-    check_unit(p.unit, form.ty.unit)
-
-    if form.label ⊭ none {
-        check_symbol_unit(p.unit, form.label)
-    }
-
+    check_type_form_units(p.unit, form)
     let unsigned idx_u ← p.type_forms.length()
     let u32 idx ↤ idx_u ⊥ 0
     assert idx ↦ unsigned ≡ idx_u
@@ -1291,9 +1340,122 @@ fn prune_expr_marks_and_payloads(mut HirExprPresentation exprs, set<u32> removed
     exprs.payloads ← kept_payloads
 }
 
+fn keep_labeled_coord(HirLabeledCoordinate rec, set<u32> removed_hirs, set<u32> removed_defs) → bool {
+    if rec.expr.raw ∈ removed_hirs then return false
+
+    let ids.HirId ∪ none stmt_id ← rec.stmt_id
+
+    if stmt_id ⊭ none and stmt_id.raw ∈ removed_hirs {
+        return false
+    }
+
+    return rec.label_local.raw ∉ removed_defs and rec.position_local.raw ∉ removed_defs
+}
+
+fn keep_destructure(HirDestructureBinding rec, set<u32> removed_hirs) → bool {
+    for from rec.stmt_ids let id {
+        if id.raw ∈ removed_hirs then return false
+    }
+
+    return true
+}
+
+fn prune_loop_binders(mut HirLoopPresentation loops, set<u32> removed_hirs, set<u32> removed_defs) → void {
+    mut list<HirConvertedBinder> kept_converted ← empty
+
+    for from loops.converted_binders let rec {
+        if rec.expr.raw ∉ removed_hirs and rec.local_stmt.raw ∉ removed_hirs and rec.binder.raw ∉ removed_defs {
+            kept_converted.append(rec)
+        }
+    }
+
+    mut list<HirAxisSugar> kept_axis ← empty
+
+    for from loops.axis_sugar let rec {
+        if rec.id.raw ∉ removed_hirs {
+            kept_axis.append(rec)
+        }
+    }
+
+    mut list<HirScanBinderConversion> kept_scan ← empty
+
+    for from loops.scan_binder_conversions let rec {
+        if rec.expr.raw ∉ removed_hirs and rec.local.raw ∉ removed_defs {
+            kept_scan.append(rec)
+        }
+    }
+
+    loops.converted_binders ← kept_converted
+    loops.axis_sugar ← kept_axis
+    loops.scan_binder_conversions ← kept_scan
+}
+
+fn prune_loop_coords(mut HirLoopPresentation loops, set<u32> removed_hirs, set<u32> removed_defs) → void {
+    mut list<HirRangeCoordinate> kept_range ← empty
+
+    for from loops.range_coordinates let rec {
+        if rec.expr.raw ∉ removed_hirs and rec.stmt_id.raw ∉ removed_hirs and rec.local.raw ∉ removed_defs {
+            kept_range.append(rec)
+        }
+    }
+
+    mut list<HirLabeledCoordinate> kept_labeled ← empty
+
+    for from loops.labeled_coordinates let rec {
+        if keep_labeled_coord(rec, removed_hirs, removed_defs) {
+            kept_labeled.append(rec)
+        }
+    }
+
+    mut list<HirGroupKeyCandidate> kept_group ← empty
+
+    for from loops.group_key_candidates let rec {
+        if rec.expr.raw ∉ removed_hirs and rec.def_id.raw ∉ removed_defs {
+            kept_group.append(rec)
+        }
+    }
+
+    loops.range_coordinates ← kept_range
+    loops.labeled_coordinates ← kept_labeled
+    loops.group_key_candidates ← kept_group
+}
+
+fn prune_bindings(mut HirBindingPresentation bindings, set<u32> removed_hirs, set<u32> removed_defs) → void {
+    mut list<HirDiscardBinding> kept_discards ← empty
+
+    for from bindings.discards let rec {
+        if rec.expr_id.raw ∉ removed_hirs {
+            kept_discards.append(rec)
+        }
+    }
+
+    mut list<HirDestructureBinding> kept_destructures ← empty
+
+    for from bindings.destructures let rec {
+        if keep_destructure(rec, removed_hirs) {
+            kept_destructures.append(rec)
+        }
+    }
+
+    mut list<HirFunctionModifierBinding> kept_mods ← empty
+
+    for from bindings.function_modifiers let rec {
+        if rec.local.raw ∉ removed_defs {
+            kept_mods.append(rec)
+        }
+    }
+
+    bindings.discards ← kept_discards
+    bindings.destructures ← kept_destructures
+    bindings.function_modifiers ← kept_mods
+}
+
 @ public
 fn presentation_prune_removed(mut HirPresentation p, set<u32> removed_hirs, set<u32> removed_defs, set<u32> removed_block_ends) → void {
     prune_expr_marks_and_payloads(mut p.exprs, removed_hirs)
+    prune_loop_binders(mut p.loops, removed_hirs, removed_defs)
+    prune_loop_coords(mut p.loops, removed_hirs, removed_defs)
+    prune_bindings(mut p.bindings, removed_hirs, removed_defs)
     mut list<HirDefMark> kept_def_marks ← empty
 
     for from p.decls.marks let mark {
@@ -1456,5 +1618,57 @@ describe "HirPresentation trivia and anchors" {
         assert p.trivia.attachments.length() ≡ 1
         assert (presentation_authored_type_at(p, s_keep) ⊥ null) ⊭ none
         assert (presentation_authored_type_at(p, s_drop) ⊥ null) ⊨ none
+    }
+
+    test "rejects foreign-unit DefId in Named type-form head without appending" {
+        let ids.UnitId u1 ← ids.unit_id_new(1)
+        let ids.UnitId u2 ← ids.unit_id_new(2)
+        mut HirPresentation p ← presentation_empty(u1)
+        let ids.HirId owner_hir ← ids.hir_id_new(u1, 5)
+        let ids.TypeId t0 ← ids.type_id_new(u1, 15)
+        let HirTypeSite site ← HirTypeSite { owner ← variant Hir { id ← owner_hir }, slot ← variant Declared }
+        let HirTypeForm foreign_form ← HirTypeForm { ty ← t0, head ← variant Named { def_id ← ids.def_id_new(u2, 4096), path ← empty }, args ← empty, label ← null }
+
+        mut bool caught_foreign ← false
+        do {
+            let u32 ? ← presentation_record_type_form(mut p, site, foreign_form)
+        }
+        catch err {
+            match err {
+                case PresForeignUnit let ?, ? then caught_foreign ← true
+                default then assert false
+            }
+        }
+
+        assert caught_foreign
+        assert p.type_forms.length() ≡ 0
+        assert p.authored_types.length() ≡ 0
+    }
+
+    test "prunes binding discards, function modifiers, and loop witnesses" {
+        let ids.UnitId u ← ids.unit_id_new(8)
+        mut HirPresentation p ← presentation_empty(u)
+        let ids.HirId discard_expr ← ids.hir_id_new(u, 11)
+        let ids.DefId mod_local ← ids.def_id_new(u, 4096)
+        let ids.HirId loop_expr ← ids.hir_id_new(u, 12)
+
+        presentation_record_discard(mut p, HirDiscardBinding { expr_id ← discard_expr, ty ← null, mutable ← false, await_form ← Sync }) ⊥ pass
+        presentation_record_fn_modifier(mut p, HirFunctionModifierBinding { local ← mod_local, kind ← Errors }) ⊥ pass
+        p.loops.axis_sugar.append(HirAxisSugar { id ← loop_expr, axis ← 0, method ← Sum })
+        assert p.bindings.discards.length() ≡ 1
+        assert p.bindings.function_modifiers.length() ≡ 1
+        assert p.loops.axis_sugar.length() ≡ 1
+
+        mut set<u32> drop_hirs ← empty
+        drop_hirs.add(discard_expr.raw)
+        drop_hirs.add(loop_expr.raw)
+        mut set<u32> drop_defs ← empty
+        drop_defs.add(mod_local.raw)
+        let set<u32> empty_ends ← empty
+        presentation_prune_removed(mut p, drop_hirs, drop_defs, empty_ends)
+
+        assert p.bindings.discards.length() ≡ 0
+        assert p.bindings.function_modifiers.length() ≡ 0
+        assert p.loops.axis_sugar.length() ≡ 0
     }
 }

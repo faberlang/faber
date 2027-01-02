@@ -944,6 +944,23 @@ fn module_add_fn(mut HirModule m, ids.DefId def_id, symbol.SymbolId name, list<H
 }
 
 @ public
+fn module_add_enum(mut HirModule m, ids.DefId def_id, symbol.SymbolId name, list<HirVariant> variants, span_mod.Span span) → HirItemId ⇥ HirModuleError {
+    check_symbol_unit(m, name)
+
+    for from variants let v {
+        check_def_id(m, v.def_id)
+        check_symbol_unit(m, v.name)
+
+        for from v.fields let field {
+            check_symbol_unit(m, field.name)
+            let HirTypeAnnotation ? ← module_type_ann(m, field.ty)
+        }
+    }
+
+    return module_add_item(mut m, def_id, variant Enum { name ← name, variants ← variants }, span)
+}
+
+@ public
 fn module_set_entry(mut HirModule m, HirBlockId block_id, bool is_async, symbol.SymbolId ∪ none args_name) → void ⇥ HirModuleError {
     let HirBlock ? ← module_block(m, block_id)
 
@@ -958,7 +975,11 @@ fn module_set_entry(mut HirModule m, HirBlockId block_id, bool is_async, symbol.
 
 @ public
 fn module_set_entry_explicit(mut HirModule m, HirBlockId block_id, bool is_async, symbol.SymbolId ∪ none args_name, pres.HirSourceAnchorId ∪ none start_anchor) → void ⇥ HirModuleError {
-    module_set_entry(mut m, block_id, is_async, args_name)
+    let HirBlock ? ← module_block(m, block_id)
+
+    if args_name ⊭ none {
+        check_symbol_unit(m, args_name)
+    }
 
     do {
         pres.try_set_explicit_entry(mut m.presentation.trivia, start_anchor)
@@ -966,6 +987,10 @@ fn module_set_entry_explicit(mut HirModule m, HirBlockId block_id, bool is_async
     catch err {
         throw variant PresentationError { detail ← "invalid entry anchor" }
     }
+
+    m.entry ← block_id
+    m.entry_is_async ← is_async
+    m.entry_args_name ← args_name
 }
 
 @ public
@@ -1250,6 +1275,16 @@ fn visit_interface_payload(HirModule m, list<HirInterfaceMethod> methods, mut Hi
     }
 }
 
+fn visit_enum_payload(HirModule m, list<HirVariant> variants, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    for from variants let v {
+        trace.events.append(variant VisitDef { def_id ← v.def_id, name ← v.name })
+
+        for from v.fields let field {
+            visit_type_ann(m, field.ty, mut trace)
+        }
+    }
+}
+
 @ public
 fn visit_item(HirModule m, HirItemId item_id, mut HirVisitTrace trace) → void ⇥ HirModuleError {
     let HirItem item ← module_item(m, item_id)
@@ -1266,10 +1301,7 @@ fn visit_item(HirModule m, HirItemId item_id, mut HirVisitTrace trace) → void 
         }
         case Enum let name, variants {
             trace.events.append(variant VisitDef { def_id ← item.def_id, name ← name })
-
-            for from variants let v {
-                trace.events.append(variant VisitDef { def_id ← v.def_id, name ← v.name })
-            }
+            visit_enum_payload(m, variants, mut trace)
         }
         case Interface let name, methods {
             trace.events.append(variant VisitDef { def_id ← item.def_id, name ← name })
@@ -1313,6 +1345,7 @@ fn visit_module(HirModule m, mut HirVisitTrace trace) → void ⇥ HirModuleErro
 +++ faber test
 import from "radix-types:ids"
 import from "radix-types:table"
+import from "radix-lexer:symbol"
 import from "radix-diagnostics:span" let span_mod
 import from "./presentation" let pres
 
@@ -1495,5 +1528,59 @@ describe "HirModule traversal, Pass vs structural end, and printer contract" {
             case EnterExpr let ?, ? then assert true
             default then assert false
         }
+    }
+
+    test "module_set_entry_explicit leaves module untouched when anchor is unregistered" {
+        let ids.UnitId u ← ids.unit_id_new(6)
+        mut HirModule m ← module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let HirBlockId blk_id ← module_add_block(mut m, empty, null, s0, null) ⊥ HirBlockId { unit ← u, index ← 0 }
+        let pres.HirSourceAnchorId unknown_anchor ← pres.trivia_mint_anchor(mut m.presentation.trivia)
+
+        mut bool caught_err ← false
+        do {
+            module_set_entry_explicit(mut m, blk_id, true, null, unknown_anchor)
+        }
+        catch err {
+            match err {
+                case PresentationError let ? then caught_err ← true
+                default then assert false
+            }
+        }
+
+        assert caught_err
+        assert m.entry ⊨ none
+        assert ¬ m.entry_is_async
+        assert m.entry_args_name ⊨ none
+        assert ¬ pres.entry_is_explicit(m.presentation.trivia.entry)
+    }
+
+    test "visit_item visits enum variant field type annotations" {
+        let ids.UnitId u ← ids.unit_id_new(7)
+        mut HirModule m ← module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let HirTypeAnnId field_ann ← module_add_type_ann(mut m, i64_ty, s0) ⊥ HirTypeAnnId { unit ← u, index ← 0 }
+        let symbol.SymbolId field_name ← module_intern(m, "val")
+        let ids.DefId variant_def ← module_alloc_user_def(mut m)
+        let symbol.SymbolId variant_name ← module_intern(m, "SomeVal")
+        let HirVariantField vfield ← HirVariantField { name ← field_name, ty ← field_ann, span ← s0 }
+        let HirVariant variant_node ← HirVariant { def_id ← variant_def, name ← variant_name, fields ← [vfield], span ← s0 }
+        let ids.DefId enum_def ← module_alloc_user_def(mut m)
+        let symbol.SymbolId enum_name ← module_intern(m, "Sample")
+        let HirItemId ? ← module_add_enum(mut m, enum_def, enum_name, [variant_node], s0) ⊥ HirItemId { unit ← u, index ← 0 }
+
+        mut HirVisitTrace trace ← visit_trace_new()
+        visit_module(m, mut trace) ⊥ pass
+        mut unsigned type_ann_events ← 0
+
+        for from trace.events let ev {
+            match ev {
+                case EnterTypeAnn let ?, ?, ? then type_ann_events ↑
+                default then pass
+            }
+        }
+
+        assert type_ann_events ≡ 1
     }
 }
