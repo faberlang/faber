@@ -194,17 +194,18 @@ pub use schema_subset::{
 };
 /// Typed space axis domain specifications, defined in `space.rs`.
 pub use space::{
-    CompactFieldElementKind, CompactScalarFieldKind, DecodedSpacePoint, DensePosition,
-    EXACT_COUNT_BUDGET, FieldAddress, FieldTranslateError, ImportedSpaceRefinementKey,
-    MaskedFieldDomainError, MaskedFieldDomainLayout, MemberOrdinal, PointStoreCompatibility,
-    SpaceApplicationWitness, SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceBinderFiber,
-    SpaceBinderSpec, SpaceCapacityError, SpaceCardinality, SpaceCardinalityUnknownReason,
-    SpaceCoordinateCodec, SpaceDecodeError, SpaceDenseLayout, SpaceDomainMetrics, SpaceDomainSpec,
-    SpaceFamilyCompatibility, SpaceFamilyParam, SpaceFamilySpec, SpaceFamilyValueParam,
-    SpaceMethodSpec, SpacePointValue, SpacePredicateBinOp, SpacePredicateEvalError,
-    SpacePredicateExpr, SpacePredicateProjectionStep, SpacePredicateUnOp, SpaceSpecializeError,
-    SpaceWitnessArg, compact_field_carrier_type, compact_field_element_kind,
-    compact_scalar_field_kind, masked_field_domain_layout, masked_field_domain_shape,
+    CompactFieldElementKind, CompactNullableFieldKind, CompactScalarFieldKind, DecodedSpacePoint,
+    DensePosition, EXACT_COUNT_BUDGET, FieldAddress, FieldTranslateError,
+    ImportedSpaceRefinementKey, MaskedFieldDomainError, MaskedFieldDomainLayout, MemberOrdinal,
+    PointStoreCompatibility, SpaceApplicationWitness, SpaceAxisDomain, SpaceAxisSpec,
+    SpaceAxisValue, SpaceBinderFiber, SpaceBinderSpec, SpaceCapacityError, SpaceCardinality,
+    SpaceCardinalityUnknownReason, SpaceCoordinateCodec, SpaceDecodeError, SpaceDenseLayout,
+    SpaceDomainMetrics, SpaceDomainSpec, SpaceFamilyCompatibility, SpaceFamilyParam,
+    SpaceFamilySpec, SpaceFamilyValueParam, SpaceMethodSpec, SpacePointValue, SpacePredicateBinOp,
+    SpacePredicateEvalError, SpacePredicateExpr, SpacePredicateProjectionStep, SpacePredicateUnOp,
+    SpaceSpecializeError, SpaceWitnessArg, compact_field_carrier_type, compact_field_element_kind,
+    compact_nullable_field_kind, compact_scalar_field_kind, masked_field_domain_layout,
+    masked_field_domain_shape,
 };
 /// Normalized dependent space bounds re-exported from [`space_dependent`].
 pub use space_dependent::{

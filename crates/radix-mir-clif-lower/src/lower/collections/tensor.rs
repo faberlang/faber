@@ -1475,14 +1475,15 @@ impl FunctionLower<'_, '_> {
         let elem_align = i64::try_from(kind.elem_align())
             .map_err(|_| Decline::new("compact field element alignment overflow"))?;
         let kind_code = match kind.backing_scalar_kind() {
-            radix_types::CompactScalarFieldKind::F32 => abi::device::DENSE_KIND_F32,
-            radix_types::CompactScalarFieldKind::F64 => abi::device::DENSE_KIND_F64,
-            radix_types::CompactScalarFieldKind::I32 => abi::device::DENSE_KIND_I32,
-            radix_types::CompactScalarFieldKind::I64 => abi::device::DENSE_KIND_I64,
-            radix_types::CompactScalarFieldKind::U8 => abi::device::DENSE_KIND_U8,
-            radix_types::CompactScalarFieldKind::U32 => abi::device::DENSE_KIND_U32,
-            radix_types::CompactScalarFieldKind::U64 => abi::device::DENSE_KIND_U64,
-            radix_types::CompactScalarFieldKind::Bool => abi::device::DENSE_KIND_BOOL,
+            Some(radix_types::CompactScalarFieldKind::F32) => abi::device::DENSE_KIND_F32,
+            Some(radix_types::CompactScalarFieldKind::F64) => abi::device::DENSE_KIND_F64,
+            Some(radix_types::CompactScalarFieldKind::I32) => abi::device::DENSE_KIND_I32,
+            Some(radix_types::CompactScalarFieldKind::I64) => abi::device::DENSE_KIND_I64,
+            Some(radix_types::CompactScalarFieldKind::U8) => abi::device::DENSE_KIND_U8,
+            Some(radix_types::CompactScalarFieldKind::U32) => abi::device::DENSE_KIND_U32,
+            Some(radix_types::CompactScalarFieldKind::U64) => abi::device::DENSE_KIND_U64,
+            Some(radix_types::CompactScalarFieldKind::Bool) => abi::device::DENSE_KIND_BOOL,
+            None => abi::device::TENSOR_KIND_OPT,
         };
         #[expect(
             clippy::cast_possible_wrap,

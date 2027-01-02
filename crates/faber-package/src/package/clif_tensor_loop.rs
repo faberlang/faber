@@ -99,6 +99,36 @@ pub(super) unsafe extern "C" fn tensor_validate_compact_field(
                 "compact field byte count overflows host address range",
             );
         }
+        if expected_kind == device::TENSOR_KIND_OPT {
+            if cardinality_limit != 0 {
+                return fail(
+                    state,
+                    "compact field cardinality limit requires unsigned integer backing",
+                );
+            }
+            let Some(tensor_rc) = state.tensors.get(handle) else {
+                return fail(
+                    state,
+                    "compact field backing tensor is not initialized or live",
+                );
+            };
+            let Ok(tensor) = tensor_rc.try_borrow() else {
+                return fail(state, "compact field backing tensor is mutably borrowed");
+            };
+            if tensor.shape.as_slice() != [expected_len]
+                || tensor.strides.as_slice() != [1]
+                || tensor.offset != 0
+            {
+                return fail(
+                    state,
+                    "compact field backing tensor extent or stride mismatch",
+                );
+            }
+            if !tensor.optional_elements || tensor.data.len() != expected_len_usize {
+                return fail(state, "compact field backing tensor element kind mismatch");
+            }
+            return handle;
+        }
         let Some(want_kind) = dense_scalar_kind(expected_kind) else {
             return fail(state, "compact field element kind is unsupported");
         };
