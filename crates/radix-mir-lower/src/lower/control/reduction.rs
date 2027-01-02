@@ -841,6 +841,18 @@ impl<'a> FunctionBuilder<'a> {
             }
             return self.lower_space_reduction(reduction);
         }
+        if reduction.group.is_some()
+            && reduction.source.ty.is_some_and(|ty| {
+                let (_, peeled) = self.types.peel_access_marker(ty);
+                matches!(self.normalized_type(peeled), Type::Field { .. })
+            })
+            && reduction.expr.ty.is_some_and(|ty| {
+                matches!(self.normalized_type(ty), Type::Map(_, _) | Type::Primitive(Primitive::Unknown))
+            })
+            && !self.is_device_lowering()
+        {
+            return self.lower_field_reduction(reduction);
+        }
         let ReductionExpr {
             op,
             source,

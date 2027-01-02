@@ -455,7 +455,7 @@ impl FunctionBuilder<'_> {
 
     /// Validate that a field is a host-supported compact field with an exact,
     /// non-overflowing host cardinality.
-    fn require_supported_compact_field(
+    pub(in crate::lower) fn require_supported_compact_field(
         &mut self,
         domain: &SpaceRef,
         element: TypeId,
@@ -533,7 +533,7 @@ impl FunctionBuilder<'_> {
 
     /// Validate that a field is a host-supported rectangular masked scalar field
     /// with a positional, non-ragged, non-overflowing base shape.
-    fn require_supported_masked_field(
+    pub(in crate::lower) fn require_supported_masked_field(
         &mut self,
         domain: &SpaceRef,
         element: TypeId,

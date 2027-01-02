@@ -1210,7 +1210,9 @@ pub fn check_reduction_expr(
         }
     }
     let mut suffix_bind = false;
-    let arity = if is_space && coordinates.is_empty() {
+    let arity = if (is_space || (is_field_source && !owned_candidates.is_empty()))
+        && coordinates.is_empty()
+    {
         ApudArity::Admitted
     } else if !lockstep.is_empty() && coordinates.is_empty() {
         ApudArity::Admitted
@@ -1508,6 +1510,7 @@ pub fn check_reduction_expr(
     let grouped_arg_axis = group
         .as_deref()
         .and_then(|group| grouped_arg_reduced_axis(group, coordinates));
+    let mut named_group_single_key: Option<(TypeId, Span)> = None;
     if let Some(group) = group {
         if coordinates.is_empty() && !has_named_group {
             checker.error_id(
@@ -1519,10 +1522,14 @@ pub fn check_reduction_expr(
         let group_ty = checker.check_expr(group);
         let group_ty = checker.resolve_inferred_type(group_ty);
         let key_count = if has_named_group {
-            // Fresh named keys and labeled-axis keys are validated via `lookup_named_projection`
-            // above; skip legacy integer-bucket tensor rank enforcement until #4947/#4948 wire
-            // ObservedKeyField execution.
-            Some(radix_hir::reduction_group_keys(group).len())
+            let group_keys = radix_hir::reduction_group_keys(group);
+            if group_keys.len() == 1 {
+                named_group_single_key = Some((
+                    group_keys[0].ty.unwrap_or(checker.error_type),
+                    group_keys[0].span,
+                ));
+            }
+            Some(group_keys.len())
         } else {
             check_group_keys(checker, group, group_ty)
         };
@@ -1806,61 +1813,89 @@ pub fn check_reduction_expr(
     }
     if grouped {
         if has_named_group {
-            // Named-key grouped reductions (#4946). Single-key record/class member
-            // grouping on host list/array/tensor sources resolves to `map<K, V>`
-            // under the #4944/#5052 observed-key contract (#4948).
+            // Named-key grouped reductions (#4946). Single-key space/field axis
+            // grouping (#4947) and single-key record/class member grouping on host
+            // list/array/tensor sources (#4948) resolve to `map<K, V>` under the
+            // #4944/#5052 observed-key contract.
             if candidate_failed {
                 return checker.error_type;
             }
-            if !is_space
-                && !is_field_source
-                && !checker.body.posture.is_device_function()
-                && is_named_record_group_source
-                && candidate_is_record_member
-                && bound_candidates.len() == 1
-                && group_key_count == 1
+            if !checker.body.posture.is_device_function()
                 && matches!(op, HirReductionOp::Sum | HirReductionOp::Product)
             {
-                let (key_def_id, field_name, key_ty) = bound_candidates[0];
-                match observed_grouped_result_cell(checker, result, key_ty) {
-                    Ok(GroupedResultCarrier::ObservedKeyField {
-                        key_ty,
-                        key_width,
-                        value_ty,
-                        ..
-                    }) => {
-                        checker.types.named_group_reductions.insert(
-                            expr_id.0,
-                            radix_types::NamedGroupReductionPlan {
-                                key_def_id,
-                                field_name,
-                                key_ty,
-                                key_width,
-                                value_ty,
-                            },
-                        );
-                        let number = checker.number_type();
-                        checker.types.array(number);
-                        checker.types.option(number);
-                        checker.types.option(element);
-                        checker.types.option(value_ty);
-                        return checker.types.map(key_ty, value_ty);
-                    }
-                    Err(_) => {
-                        checker.error_id(
-                            SemanticErrorKind::TypeMismatch,
-                            radix_diagnostics::DiagnosticId::ReductionGroupKeyNotInteger,
-                            group_span,
-                        );
+                if (space_domain.is_some() || is_field_source)
+                    && let Some((raw_key_ty, key_span)) = named_group_single_key
+                {
+                    let key_ty = checker.resolve_inferred_type(raw_key_ty);
+                    if key_ty == checker.error_type {
                         return checker.error_type;
                     }
-                    Ok(GroupedResultCarrier::FixedBucketTensor { .. }) => {
-                        unreachable!("observed_grouped_result_cell always returns ObservedKeyField")
+                    return match observed_grouped_result_cell(checker, result, key_ty) {
+                        Ok(GroupedResultCarrier::ObservedKeyField {
+                            key_ty, value_ty, ..
+                        }) => {
+                            checker.types.option(value_ty);
+                            checker.types.map(key_ty, value_ty)
+                        }
+                        Ok(GroupedResultCarrier::FixedBucketTensor { .. }) => checker.error_type,
+                        Err(_) => {
+                            checker.error_id(
+                                SemanticErrorKind::TypeMismatch,
+                                radix_diagnostics::DiagnosticId::ReductionGroupKeyNotInteger,
+                                key_span,
+                            );
+                            checker.error_type
+                        }
+                    };
+                }
+                if !is_space
+                    && !is_field_source
+                    && is_named_record_group_source
+                    && candidate_is_record_member
+                    && bound_candidates.len() == 1
+                    && group_key_count == 1
+                {
+                    let (key_def_id, field_name, key_ty) = bound_candidates[0];
+                    match observed_grouped_result_cell(checker, result, key_ty) {
+                        Ok(GroupedResultCarrier::ObservedKeyField {
+                            key_ty,
+                            key_width,
+                            value_ty,
+                            ..
+                        }) => {
+                            checker.types.named_group_reductions.insert(
+                                expr_id.0,
+                                radix_types::NamedGroupReductionPlan {
+                                    key_def_id,
+                                    field_name,
+                                    key_ty,
+                                    key_width,
+                                    value_ty,
+                                },
+                            );
+                            let number = checker.number_type();
+                            checker.types.array(number);
+                            checker.types.option(number);
+                            checker.types.option(element);
+                            checker.types.option(value_ty);
+                            return checker.types.map(key_ty, value_ty);
+                        }
+                        Err(_) => {
+                            checker.error_id(
+                                SemanticErrorKind::TypeMismatch,
+                                radix_diagnostics::DiagnosticId::ReductionGroupKeyNotInteger,
+                                group_span,
+                            );
+                            return checker.error_type;
+                        }
+                        Ok(GroupedResultCarrier::FixedBucketTensor { .. }) => {
+                            return checker.error_type;
+                        }
                     }
                 }
             }
-            // Space/field (#4947), multi-key (#4949), count/extrema (#4976), and
-            // device (#4955) named-key grouped reductions stay pending.
+            // Multi-key (#4949), count/extrema (#4976), and device (#4954/#4955)
+            // named-key grouped reductions stay pending.
             return checker.types.primitive(Primitive::Unknown);
         }
         if let Some((_, shape)) = expected_group {

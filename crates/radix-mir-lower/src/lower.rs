@@ -410,6 +410,10 @@ pub struct MirLoweringOptions {
     /// Used by backends whose host lane executes AIR tensor operations through a runtime. Other
     /// kernels retain device roles and go through the ordinary device-form lowering path.
     pub air_lanes_as_host: bool,
+    /// Labeled `at [axis: pos]` bindings carried from HIR presentation for reduction lowering.
+    pub reduction_labeled_coordinates: Arc<Vec<radix_hir::HirLabeledCoordinate>>,
+    /// Fresh `per [key]` group key candidate bindings carried from HIR presentation.
+    pub reduction_group_key_candidates: Arc<Vec<radix_hir::HirGroupKeyCandidate>>,
 }
 
 /// Canonical kernel-lowering mode shared across single-unit, merged-package,
@@ -2198,6 +2202,8 @@ impl<'a> MirLowerer<'a> {
             nullable_struct_fields: context_maps.validation.nullable_struct_fields.clone(),
             function_params,
             imported_function_params: Arc::clone(&self.options.imported_function_params),
+            reduction_labeled_coordinates: Arc::clone(&self.options.reduction_labeled_coordinates),
+            reduction_group_key_candidates: Arc::clone(&self.options.reduction_group_key_candidates),
         });
         let shapes = Arc::new(ShapeLoweringFacts::from_obligations(self.shape_obligations));
         let tensor_edge_policies = Arc::new(self.unit.tensor_edge_policies.clone());
@@ -3551,6 +3557,8 @@ pub(in crate::lower) struct BodyDeclarationTables<'a> {
     pub(in crate::lower) nullable_struct_fields: FxHashMap<DefId, FxHashSet<Symbol>>,
     pub(in crate::lower) function_params: FxHashMap<DefId, Vec<context::CallableParamMeta<'a>>>,
     pub(in crate::lower) imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
+    pub(in crate::lower) reduction_labeled_coordinates: Arc<Vec<radix_hir::HirLabeledCoordinate>>,
+    pub(in crate::lower) reduction_group_key_candidates: Arc<Vec<radix_hir::HirGroupKeyCandidate>>,
 }
 
 /// Tensor-edge policy lookup and shared pending callback queue for custom `limes` handlers.

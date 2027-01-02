@@ -1324,11 +1324,21 @@ pub fn lower_mir_with_options_for_target(
 ) -> Result<crate::mir::LoweredMirUnit<'_>, SpannedCodegenError> {
     #[cfg(feature = "device")]
     let bundle = prepare_air_backward_bundle(analysis)?;
-    #[cfg(feature = "device")]
     let options = crate::mir::MirLoweringOptions {
+        #[cfg(feature = "device")]
         air_forward_bodies: bundle
             .as_ref()
             .map_or_else(Default::default, AirBackwardBundle::forward_bodies),
+        reduction_labeled_coordinates: if options.reduction_labeled_coordinates.is_empty() {
+            std::sync::Arc::new(analysis.presentation.loops.labeled_coordinates.clone())
+        } else {
+            options.reduction_labeled_coordinates
+        },
+        reduction_group_key_candidates: if options.reduction_group_key_candidates.is_empty() {
+            std::sync::Arc::new(analysis.presentation.loops.group_key_candidates.clone())
+        } else {
+            options.reduction_group_key_candidates
+        },
         ..options
     };
     #[cfg_attr(not(feature = "device"), allow(unused_mut))]

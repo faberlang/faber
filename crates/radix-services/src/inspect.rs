@@ -729,7 +729,15 @@ pub fn mir_output_for_source_with_arena(
         Err(diagnostics) => return Err(format_mir_frontend_diagnostics(&source_file, diagnostics)),
     };
 
-    let options = crate::mir::MirLoweringOptions::canonical();
+    let options = crate::mir::MirLoweringOptions {
+        reduction_labeled_coordinates: std::sync::Arc::new(
+            analysis.presentation.loops.labeled_coordinates.clone(),
+        ),
+        reduction_group_key_candidates: std::sync::Arc::new(
+            analysis.presentation.loops.group_key_candidates.clone(),
+        ),
+        ..crate::mir::MirLoweringOptions::canonical()
+    };
     if arena {
         crate::mir::prepare_mir_lowering_interner(&mut analysis.interner);
         let lowered =
