@@ -34,8 +34,8 @@ use radix_hir::{
 };
 use radix_lexer::Symbol;
 use radix_types::{
-    AppliedArg, GenericPolicyArg, Primitive, SpaceAxisValue, SpacePredicateExpr,
-    SpacePredicateProjectionStep, SpaceRef, Type, TypeId, TypeTable,
+    AppliedArg, GenericPolicyArg, IndexExpr, Primitive, RuntimeExtentId, SpaceAxisValue,
+    SpacePredicateExpr, SpacePredicateProjectionStep, SpaceRef, Type, TypeId, TypeTable,
 };
 use std::fmt::Write as _;
 
@@ -100,7 +100,10 @@ pub(crate) struct MeaningDifference {
 pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegment> {
     let mut hir = analysis.hir.clone();
     HandledBodyFlattener.visit_program_mut(&mut hir);
-    ClosureBodyCanonicalizer.visit_program_mut(&mut hir);
+    ClosureBodyCanonicalizer {
+        types: &analysis.types,
+    }
+    .visit_program_mut(&mut hir);
     PassStatementCanonicalizer.visit_program_mut(&mut hir);
     ConversionAssignCanonicalizer {
         types: &analysis.types,
@@ -568,28 +571,66 @@ fn normalize_annotation_braces(hir: &mut radix_hir::HirModule, interner: &radix_
 
 /// Normalize single-return braced closure bodies `{ redde expr }` to their bare expression
 /// `expr` so `Canonical` (braced) and `Compact` (`∴`) closure forms compare semantically equal.
-struct ClosureBodyCanonicalizer;
+///
+/// Also aligns an optional closure expression's own `.ty` (`Option(Func)` vs `Func`), because
+/// typechecking gives statement-bodied closures stored into an optional slot their concrete
+/// `Func` type while expression-bodied closures keep the slot's `Option(Func)` type. The
+/// enclosing binding's declared type is left untouched.
+struct ClosureBodyCanonicalizer<'a> {
+    types: &'a TypeTable,
+}
 
-impl HirVisitorMut for ClosureBodyCanonicalizer {
+impl ClosureBodyCanonicalizer<'_> {
+    fn peel_to_func(&self, mut ty: TypeId) -> Option<TypeId> {
+        for _ in 0..16 {
+            ty = self.types.peel_access_marker(ty).1;
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Func(_) => return Some(ty),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn normalize_closure_ty(&self, ty: TypeId) -> TypeId {
+        let mut current = ty;
+        for _ in 0..16 {
+            current = self.types.peel_access_marker(current).1;
+            match self.types.get(current) {
+                Type::Alias(_, inner) => current = *inner,
+                Type::Option(inner) => return self.peel_to_func(*inner).unwrap_or(ty),
+                _ => return ty,
+            }
+        }
+        ty
+    }
+}
+
+impl HirVisitorMut for ClosureBodyCanonicalizer<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         walk_expr_mut(self, expr);
-        if let HirExpressionKind::Closure(_, _, _, body) = &mut expr.kind
-            && let HirExpressionKind::Block(block) = &mut body.kind
-            && block.breakable.is_none()
-            && block.expr.is_none()
-            && block.statements.len() == 1
-            && let HirStatementKind::Return(Some(inner)) = &mut block.statements[0].kind
-        {
-            let replacement = std::mem::replace(
-                inner,
-                HirExpression {
-                    id: body.id,
-                    kind: HirExpressionKind::Error,
-                    ty: None,
-                    span: body.span,
-                },
-            );
-            **body = replacement;
+        if let HirExpressionKind::Closure(_, _, _, body) = &mut expr.kind {
+            if let HirExpressionKind::Block(block) = &mut body.kind
+                && block.breakable.is_none()
+                && block.expr.is_none()
+                && block.statements.len() == 1
+                && let HirStatementKind::Return(Some(inner)) = &mut block.statements[0].kind
+            {
+                let replacement = std::mem::replace(
+                    inner,
+                    HirExpression {
+                        id: body.id,
+                        kind: HirExpressionKind::Error,
+                        ty: None,
+                        span: body.span,
+                    },
+                );
+                **body = replacement;
+            }
+            if let Some(ty) = expr.ty {
+                expr.ty = Some(self.normalize_closure_ty(ty));
+            }
         }
     }
 }
@@ -1430,7 +1471,7 @@ impl<'a> Canonicalizer<'a> {
                 ty => format!("{ty:?}"),
             }
         } else if !is_type && index < types.index_count() {
-            format!("{:?}", types.get_index(radix_types::IndexId(id)))
+            format_index_expr_for_meaning(types.get_index(radix_types::IndexId(id)))
         } else {
             return "<unknown>".to_owned();
         };
@@ -1443,3 +1484,32 @@ impl<'a> Canonicalizer<'a> {
         text
     }
 }
+
+/// Format an [`IndexExpr`] for meaning comparison.
+///
+/// `RuntimeExtentId` stores expression `HirId`s as bare `u32`s; wrap them in `HirId(...)` so
+/// `Canonicalizer::try_rewrite` renumbers them consistently across analyses.
+fn format_index_expr_for_meaning(expr: &IndexExpr) -> String {
+    match expr {
+        IndexExpr::Runtime(RuntimeExtentId::ScalarExpression { expression }) => {
+            format!("Runtime(ScalarExpression {{ expression: HirId({expression}) }})")
+        }
+        IndexExpr::Runtime(RuntimeExtentId::ExpressionAxis { expression, axis }) => {
+            format!("Runtime(ExpressionAxis {{ expression: HirId({expression}), axis: {axis} }})")
+        }
+        IndexExpr::Runtime(RuntimeExtentId::ExpressionFieldAxis {
+            expression,
+            fields,
+            axis,
+        }) => {
+            format!(
+                "Runtime(ExpressionFieldAxis {{ expression: HirId({expression}), fields: {fields:?}, axis: {axis} }})"
+            )
+        }
+        _ => format!("{expr:?}"),
+    }
+}
+
+#[cfg(test)]
+#[path = "meaning_test.rs"]
+mod tests;
