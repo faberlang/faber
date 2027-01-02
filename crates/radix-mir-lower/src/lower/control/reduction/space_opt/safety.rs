@@ -669,6 +669,7 @@ enum ScopeEntry {
     Point,
     Axis(usize, TripleBounds),
     Value(TripleBounds),
+    CapturedTensor { root_def: DefId, ty: Option<TypeId> },
 }
 
 struct SafetyScope {
@@ -880,6 +881,28 @@ fn extract_index_components(idx: &HirExpression) -> Option<Vec<&HirExpression>> 
             Some(out)
         }
         _ => Some(vec![idx]),
+    }
+}
+
+fn inspect_direct_tensor_path(mut expr: &HirExpression, types: &TypeTable) -> Option<(DefId, bool)> {
+    let mut mut_or_own = false;
+    loop {
+        if expr
+            .ty
+            .is_some_and(|t| matches!(types.peel_access_marker(t).0, Some(AccessMarker::Mut | AccessMarker::Own)))
+        {
+            mut_or_own = true;
+        }
+        match &expr.kind {
+            HirExpressionKind::Path(def_id) => return Some((*def_id, mut_or_own)),
+            HirExpressionKind::Marked { marker, expr: inner } => {
+                if matches!(marker, HirArgMarker::Mut | HirArgMarker::Own) {
+                    mut_or_own = true;
+                }
+                expr = inner;
+            }
+            _ => return None,
+        }
     }
 }
 
@@ -1526,6 +1549,17 @@ impl<'a> SafetyAnalyzer<'a> {
                 SafetyEval::total(bounds)
             }
             Some(ScopeEntry::Value(bounds)) => SafetyEval::total(*bounds),
+            Some(ScopeEntry::CapturedTensor { root_def, ty }) => {
+                let stability = self.classify_captured_input(*root_def, ty.or(expr.ty));
+                match stability {
+                    InputStability::UnknownOrMutableAlias => {
+                        SafetyEval::decline(SafetyDeclineReason::MutableOrAliasedInput(*root_def))
+                    }
+                    InputStability::ProvenReadOnlyScalar | InputStability::ProvenReadOnlyContainer { .. } => {
+                        SafetyEval::total(TripleBounds::default())
+                    }
+                }
+            }
             None => {
                 let stability = self.classify_captured_input(def_id, expr.ty);
                 match stability {
@@ -1836,33 +1870,41 @@ impl<'a> SafetyAnalyzer<'a> {
                 bounds: TripleBounds::default(),
             };
         }
-        if scope.lookup(root_def).is_some() {
-            let base_ev = self.eval_expr(base, scope, axis_bounds, axis_reached, call_depth);
-            let idx_ev = self.eval_expr(idx, scope, axis_bounds, axis_reached, call_depth);
-            let combined = combine_safety_class(&base_ev.safety, &idx_ev.safety);
-            return SafetyEval {
-                safety: combine_safety_class(
-                    &combined,
-                    &ExprSafetyClass::PotentiallyTrapping(SafetyDeclineReason::UnprovenIndexBounds),
-                ),
-                bounds: TripleBounds::default(),
-            };
-        }
+        let (effective_root, effective_ty) = match scope.lookup(root_def) {
+            Some(ScopeEntry::CapturedTensor { root_def: caller_def, ty: caller_ty })
+                if inspect_direct_tensor_path(base, self.types).is_some() =>
+            {
+                (*caller_def, caller_ty.or(base.ty))
+            }
+            Some(_) => {
+                let base_ev = self.eval_expr(base, scope, axis_bounds, axis_reached, call_depth);
+                let idx_ev = self.eval_expr(idx, scope, axis_bounds, axis_reached, call_depth);
+                let combined = combine_safety_class(&base_ev.safety, &idx_ev.safety);
+                return SafetyEval {
+                    safety: combine_safety_class(
+                        &combined,
+                        &ExprSafetyClass::PotentiallyTrapping(SafetyDeclineReason::UnprovenIndexBounds),
+                    ),
+                    bounds: TripleBounds::default(),
+                };
+            }
+            None => (root_def, base.ty),
+        };
 
-        let stability = self.classify_captured_input(root_def, base.ty);
+        let stability = self.classify_captured_input(effective_root, effective_ty);
         match stability {
             InputStability::UnknownOrMutableAlias
-                if self.input_facts.mutable_defs.contains(&root_def)
+                if self.input_facts.mutable_defs.contains(&effective_root)
                     || matches!(
-                        self.input_facts.input_stability.get(&root_def),
+                        self.input_facts.input_stability.get(&effective_root),
                         Some(InputStability::UnknownOrMutableAlias)
                     ) =>
             {
                 self.record_expr(
                     base.id,
-                    ExprSafetyClass::PotentiallyTrapping(SafetyDeclineReason::MutableOrAliasedInput(root_def)),
+                    ExprSafetyClass::PotentiallyTrapping(SafetyDeclineReason::MutableOrAliasedInput(effective_root)),
                 );
-                SafetyEval::decline(SafetyDeclineReason::MutableOrAliasedInput(root_def))
+                SafetyEval::decline(SafetyDeclineReason::MutableOrAliasedInput(effective_root))
             }
             InputStability::ProvenReadOnlyContainer { extents } => {
                 self.record_expr(base.id, ExprSafetyClass::Total);
@@ -2270,8 +2312,34 @@ impl<'a> SafetyAnalyzer<'a> {
         }
 
         let mut helper_root = FxHashMap::default();
-        for (param, arg_ev) in function.params.iter().zip(arg_evals.iter()) {
-            helper_root.insert(param.def_id, ScopeEntry::Value(arg_ev.bounds));
+        for ((param, arg), arg_ev) in function
+            .params
+            .iter()
+            .zip(args.iter())
+            .zip(arg_evals.iter())
+        {
+            let entry = if !matches!(param.mode, HirParamMode::Mut | HirParamMode::From)
+                && let Some((arg_root, false)) = inspect_direct_tensor_path(&arg.expr, self.types)
+            {
+                if let Some(ScopeEntry::CapturedTensor { root_def, ty }) = scope.lookup(arg_root) {
+                    ScopeEntry::CapturedTensor { root_def: *root_def, ty: *ty }
+                } else if scope.lookup(arg_root).is_none()
+                    && !self.input_facts.mutable_defs.contains(&arg_root)
+                    && arg
+                        .expr
+                        .ty
+                        .and_then(|t| infer_container_extents(self.types, t))
+                        .is_some()
+                {
+                    self.classify_captured_input(arg_root, arg.expr.ty);
+                    ScopeEntry::CapturedTensor { root_def: arg_root, ty: arg.expr.ty }
+                } else {
+                    ScopeEntry::Value(arg_ev.bounds)
+                }
+            } else {
+                ScopeEntry::Value(arg_ev.bounds)
+            };
+            helper_root.insert(param.def_id, entry);
         }
         let mut helper_scope = SafetyScope::new(helper_root);
         let mut empty_axis_reached = Vec::new();

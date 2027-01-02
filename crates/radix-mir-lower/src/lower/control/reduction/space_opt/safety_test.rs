@@ -1307,3 +1307,269 @@ fn space_opt_1_4_carrier_overflow_range_and_marked_mut_soundness() {
     ));
     assert!(builder.errors.is_empty());
 }
+
+#[test]
+fn space_opt_1_4_pure_helper_captured_tensor_arg_proven_and_mut_declines() {
+    let mut fx = SafetyFixture::new();
+    let space_def = DefId(USER_DEF_ID_BASE + 50);
+    let a_def = DefId(USER_DEF_ID_BASE + 51);
+    let a_sym = Symbol(70);
+    let (space_ty, _) = register_int_space(
+        &mut fx.types,
+        space_def,
+        vec![(
+            a_def,
+            a_sym,
+            SpaceAxisDomain::IntRange {
+                start: SpaceAxisValue::Int(0),
+                end: SpaceAxisValue::Int(3),
+                inclusive: false,
+                step: 1,
+            },
+            3,
+        )],
+        SpacePredicateExpr::bool(true),
+    );
+
+    let i16_ty = fx.types.sized_numeric(Primitive::Int, NumericWidth::I16);
+    let d2 = fx.types.intern_index(IndexExpr::Literal(2));
+    let d3 = fx.types.intern_index(IndexExpr::Literal(3));
+    let shape_2x3 = fx.types.intern_index(IndexExpr::Tuple(vec![d2, d3]));
+    let tensor_i16_2x3 = fx.types.tensor_with_shape(i16_ty, shape_2x3);
+
+    // Pure helper inner_helper(tensor<i16, [2, 3]> t, signed idx) -> signed
+    let ih_t = DefId(601);
+    let ih_i = DefId(602);
+    let row_var = DefId(603);
+    let range_0_2 = fx.expr(
+        HirExpressionKind::Range {
+            start: Box::new(fx.int_lit(0)),
+            end: Box::new(fx.int_lit(2)),
+            step: None,
+            implied_start: false,
+            descending: false,
+            kind: HirRangeKind::Exclusive,
+            step_fact: HirRangeStepFact::Absent,
+        },
+        Some(fx.int_ty),
+    );
+    let read_t = fx.index_expr(
+        fx.path(ih_t, tensor_i16_2x3),
+        fx.tuple_expr(vec![fx.path(row_var, fx.int_ty), fx.path(ih_i, fx.int_ty)]),
+        i16_ty,
+    );
+    let sum_expr = fx.expr(
+        HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(range_0_2),
+            lockstep: Vec::new(),
+            coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
+            group: None,
+            filum: None,
+            binding: Some((row_var, Symbol(71))),
+            filter: None,
+            body: Some(HirBlock::simple(vec![fx.return_stmt(read_t)], None, Span::default())),
+            identity: None,
+            mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
+        },
+        Some(fx.int_ty),
+    );
+    let inner_fn = make_pure_function(
+        Symbol(72),
+        vec![
+            (ih_t, Symbol(73), tensor_i16_2x3, HirParamMode::Owned),
+            (ih_i, Symbol(74), fx.int_ty, HirParamMode::Owned),
+        ],
+        fx.int_ty,
+        HirBlock::simple(vec![fx.return_stmt(sum_expr)], None, Span::default()),
+    );
+    let inner_def = DefId(610);
+
+    // Transitive outer pure helper outer_helper(tensor<i16, [2, 3]> t, signed idx) -> inner_helper(t, idx)
+    let oh_t = DefId(611);
+    let oh_i = DefId(612);
+    let fwd_call = fx.call(
+        inner_def,
+        vec![fx.path(oh_t, tensor_i16_2x3), fx.path(oh_i, fx.int_ty)],
+        fx.int_ty,
+    );
+    let outer_fn = make_pure_function(
+        Symbol(75),
+        vec![
+            (oh_t, Symbol(76), tensor_i16_2x3, HirParamMode::Owned),
+            (oh_i, Symbol(77), fx.int_ty, HirParamMode::Owned),
+        ],
+        fx.int_ty,
+        HirBlock::simple(vec![fx.return_stmt(fwd_call)], None, Span::default()),
+    );
+    let outer_def = DefId(620);
+
+    let caller_tensor = DefId(630);
+    let point_def = DefId(631);
+    let binding = (point_def, Symbol(78));
+    let source = fx.path(space_def, space_ty);
+    let shell = fx.reduction_shell(HirReductionOp::ArgMin, &source, fx.int_ty);
+
+    let call_ro = fx.call(
+        outer_def,
+        vec![fx.path(caller_tensor, tensor_i16_2x3), fx.point_field(point_def, a_sym)],
+        fx.int_ty,
+    );
+    let body_ro = HirBlock::simple(vec![fx.return_stmt(call_ro)], None, Span::default());
+
+    let mut builder = FunctionBuilder::new(&fx.types);
+    builder
+        .context
+        .frozen_mut()
+        .local_functions
+        .insert(inner_def, &inner_fn);
+    builder
+        .context
+        .frozen_mut()
+        .local_functions
+        .insert(outer_def, &outer_fn);
+
+    let red_ro = ReductionExpr {
+        op: HirReductionOp::ArgMin,
+        source: &source,
+        lockstep: &[],
+        coordinates: &[],
+        group: None,
+        filum: None,
+        binding: Some(&binding),
+        filter: None,
+        body: Some(&body_ro),
+        identity: None,
+        conversion: None,
+        expr: &shell,
+    };
+    let cand = builder.discover_space_extremum_candidate(red_ro).unwrap();
+    let deps_ro = builder
+        .analyze_space_extremum_dependencies(&cand, red_ro, DependencyBudget::default())
+        .unwrap();
+    let report_ro = builder.analyze_space_extremum_safety(&cand, red_ro, &deps_ro, &SafetyInputFacts::default());
+    assert_eq!(report_ro.legality, ReuseLegality::SpeculatableUnconditionally);
+    assert!(matches!(
+        report_ro.captured_inputs.get(&caller_tensor),
+        Some(InputStability::ProvenReadOnlyContainer { extents }) if extents == &[2, 3]
+    ));
+
+    // Mutable tensor argument must still decline with MutableOrAliasedInput(mut_tensor).
+    let mut_tensor = DefId(632);
+    let call_mut = fx.call(
+        inner_def,
+        vec![fx.path(mut_tensor, tensor_i16_2x3), fx.point_field(point_def, a_sym)],
+        fx.int_ty,
+    );
+    let body_mut = HirBlock::simple(vec![fx.return_stmt(call_mut)], None, Span::default());
+    let red_mut = ReductionExpr { body: Some(&body_mut), ..red_ro };
+    let deps_mut = builder
+        .analyze_space_extremum_dependencies(&cand, red_mut, DependencyBudget::default())
+        .unwrap();
+    let mut mut_facts = SafetyInputFacts::default();
+    mut_facts.mutable_defs.insert(mut_tensor);
+    let report_mut = builder.analyze_space_extremum_safety(&cand, red_mut, &deps_mut, &mut_facts);
+    assert!(matches!(
+        report_mut.legality,
+        ReuseLegality::Declined { reason: SafetyDeclineReason::MutableOrAliasedInput(id), .. } if id == mut_tensor
+    ));
+
+    // Field projection passed as helper argument (obj.field) must NOT be bound as CapturedTensor.
+    let field_arg = fx.expr(
+        HirExpressionKind::Field(Box::new(fx.path(caller_tensor, tensor_i16_2x3)), Symbol(79)),
+        Some(tensor_i16_2x3),
+    );
+    let call_field_arg = fx.call(inner_def, vec![field_arg, fx.point_field(point_def, a_sym)], fx.int_ty);
+    let body_field_arg = HirBlock::simple(vec![fx.return_stmt(call_field_arg)], None, Span::default());
+    let red_field_arg = ReductionExpr { body: Some(&body_field_arg), ..red_ro };
+    let deps_field_arg = builder
+        .analyze_space_extremum_dependencies(&cand, red_field_arg, DependencyBudget::default())
+        .unwrap();
+    let report_field_arg =
+        builder.analyze_space_extremum_safety(&cand, red_field_arg, &deps_field_arg, &SafetyInputFacts::default());
+    assert!(matches!(
+        report_field_arg.legality,
+        ReuseLegality::Declined { reason: SafetyDeclineReason::UnprovenIndexBounds, .. }
+    ));
+
+    // Field projection on a CapturedTensor parameter (param.field[...]) must decline cleanly.
+    let fh_t = DefId(633);
+    let fh_i = DefId(634);
+    let fh_row = DefId(635);
+    let fh_range = fx.expr(
+        HirExpressionKind::Range {
+            start: Box::new(fx.int_lit(0)),
+            end: Box::new(fx.int_lit(2)),
+            step: None,
+            implied_start: false,
+            descending: false,
+            kind: HirRangeKind::Exclusive,
+            step_fact: HirRangeStepFact::Absent,
+        },
+        Some(fx.int_ty),
+    );
+    let fh_base_field = fx.expr(
+        HirExpressionKind::Field(Box::new(fx.path(fh_t, tensor_i16_2x3)), Symbol(80)),
+        Some(tensor_i16_2x3),
+    );
+    let fh_read = fx.index_expr(
+        fh_base_field,
+        fx.tuple_expr(vec![fx.path(fh_row, fx.int_ty), fx.path(fh_i, fx.int_ty)]),
+        i16_ty,
+    );
+    let fh_sum = fx.expr(
+        HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(fh_range),
+            lockstep: Vec::new(),
+            coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
+            group: None,
+            filum: None,
+            binding: Some((fh_row, Symbol(81))),
+            filter: None,
+            body: Some(HirBlock::simple(vec![fx.return_stmt(fh_read)], None, Span::default())),
+            identity: None,
+            mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
+        },
+        Some(fx.int_ty),
+    );
+    let field_index_fn = make_pure_function(
+        Symbol(82),
+        vec![
+            (fh_t, Symbol(83), tensor_i16_2x3, HirParamMode::Owned),
+            (fh_i, Symbol(84), fx.int_ty, HirParamMode::Owned),
+        ],
+        fx.int_ty,
+        HirBlock::simple(vec![fx.return_stmt(fh_sum)], None, Span::default()),
+    );
+    let field_index_def = DefId(636);
+    builder
+        .context
+        .frozen_mut()
+        .local_functions
+        .insert(field_index_def, &field_index_fn);
+    let call_field_idx = fx.call(
+        field_index_def,
+        vec![fx.path(caller_tensor, tensor_i16_2x3), fx.point_field(point_def, a_sym)],
+        fx.int_ty,
+    );
+    let body_field_idx = HirBlock::simple(vec![fx.return_stmt(call_field_idx)], None, Span::default());
+    let red_field_idx = ReductionExpr { body: Some(&body_field_idx), ..red_ro };
+    let deps_field_idx = builder
+        .analyze_space_extremum_dependencies(&cand, red_field_idx, DependencyBudget::default())
+        .unwrap();
+    let report_field_idx =
+        builder.analyze_space_extremum_safety(&cand, red_field_idx, &deps_field_idx, &SafetyInputFacts::default());
+    assert!(matches!(
+        report_field_idx.legality,
+        ReuseLegality::Declined { reason: SafetyDeclineReason::UnprovenIndexBounds, .. }
+    ));
+
+    assert!(builder.errors.is_empty());
+}
