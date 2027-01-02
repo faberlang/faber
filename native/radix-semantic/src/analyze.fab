@@ -1472,6 +1472,25 @@ fn run_calls_pass(mut PassState ps, hir.HirModule hmod, list<sem_decl.LoweredDec
 # Pass 9c: Aggregates, control flow, patterns & error channels
 # =========================================================================
 
+fn register_hir_enum_variants(hir.HirModule hmod, ids.DefId enum_def, list<hir.HirVariant> variants, mut agg.AggregateEnv agg_env) → list<ids.DefId> {
+    mut list<ids.DefId> vdefs ← []
+
+    for from variants let v {
+        vdefs.append(v.def_id)
+        mut list<agg.VariantFieldMeta> vfields ← []
+
+        for from v.fields let vf {
+            let hir.HirTypeAnnotation ∪ none vfann ← hir.module_type_ann(hmod, vf.ty) ⊥ null
+            let ids.TypeId vfty ← when vfann ⊨ none then agg_env.error_ty else vfann.ty
+            vfields.append(agg.VariantFieldMeta { name ← vf.name, ty ← vfty, span ← vf.span })
+        }
+
+        agg.register_variant(mut agg_env, agg.VariantMeta { def_id ← v.def_id, parent_enum ← enum_def, name ← v.name, fields ← vfields, shared_fields ← [] })
+    }
+
+    return vdefs
+}
+
 fn register_aggregate_item(hir.HirModule hmod, hir.HirItem item, mut agg.AggregateEnv agg_env) → void {
     match item.kind {
         case hir.HirItemKind.Struct let sname, fields, ? {
@@ -1486,16 +1505,41 @@ fn register_aggregate_item(hir.HirModule hmod, hir.HirItem item, mut agg.Aggrega
             agg.register_struct(mut agg_env, agg.StructMeta { def_id ← item.def_id, name ← sname, fields ← fmetas, visible_to_construct ← true, is_generic ← false })
         }
         case hir.HirItemKind.Enum let ename, variants {
-            mut list<ids.DefId> vdefs ← []
-
-            for from variants let v {
-                vdefs.append(v.def_id)
-            }
-
+            let list<ids.DefId> vdefs ← register_hir_enum_variants(hmod, item.def_id, variants, mut agg_env)
             agg.register_enum(mut agg_env, agg.EnumMeta { def_id ← item.def_id, name ← ename, variants ← vdefs })
         }
         default {}
     }
+}
+
+fn register_decl_enum_or_union(sem_decl.LoweredDeclRecord rec, mut agg.AggregateEnv agg_env) → void {
+    let symbol.SymbolId ∪ none rname ← rec.name
+
+    if rname ⊨ none or agg.find_enum_meta(agg_env, rec.def_id) ⊭ none then return
+
+    mut list<agg.VariantFieldMeta> shared ← []
+
+    for from rec.shared_fields let sf {
+        shared.append(agg.VariantFieldMeta { name ← sf.name, ty ← sf.ty, span ← sf.span })
+    }
+
+    mut list<ids.DefId> vdefs ← []
+
+    for from rec.variants let v {
+        vdefs.append(v.def_id)
+
+        if agg.find_variant_meta(agg_env, v.def_id) ⊭ none then continue
+
+        mut list<agg.VariantFieldMeta> vfields ← []
+
+        for from v.fields let vf {
+            vfields.append(agg.VariantFieldMeta { name ← vf.name, ty ← vf.ty, span ← vf.span })
+        }
+
+        agg.register_variant(mut agg_env, agg.VariantMeta { def_id ← v.def_id, parent_enum ← rec.def_id, name ← v.name, fields ← vfields, shared_fields ← shared })
+    }
+
+    agg.register_enum(mut agg_env, agg.EnumMeta { def_id ← rec.def_id, name ← rname, variants ← vdefs })
 }
 
 fn register_decl_items_for_aggregate(list<sem_decl.LoweredDeclRecord> decl_items, mut agg.AggregateEnv agg_env) → void {
@@ -1514,6 +1558,8 @@ fn register_decl_items_for_aggregate(list<sem_decl.LoweredDeclRecord> decl_items
 
                 agg.register_struct(mut agg_env, agg.StructMeta { def_id ← rec.def_id, name ← rname, fields ← fmetas, visible_to_construct ← true, is_generic ← rec.type_params.length() ≻ 0 })
             }
+            case ItemEnum then register_decl_enum_or_union(rec, mut agg_env)
+            case ItemUnion then register_decl_enum_or_union(rec, mut agg_env)
             default {}
         }
     }
@@ -1656,22 +1702,133 @@ fn check_fn_body_control(hir.HirModule hmod, hir.HirBlockId blk_id, mut tc_contr
     }
 }
 
-fn check_ast_match_patterns(ast.AstStore ast_store, SynStmtId st_id, ids.TypeId expected_ty, mut tc_control.PatternArena pat_arena, mut tc_control.ControlEnv ctl_env) → void {
-    let ast.StmtNode ∪ none node ← ast_stmt_opt(ast_store, st_id)
-
-    if node ⊨ none then return
-
-    match node.kind {
-        case MatchStmt let ?, ?, arms, ? {
-            for from arms let arm {
-                for from arm.patterns let ? {
-                    let unsigned idx ← tc_control.pattern_alloc(mut pat_arena, variant PatWildcard)
-                    tc_control.check_pattern(mut ctl_env, pat_arena, idx, expected_ty, arm.span)
-                }
-            }
+fn lower_hir_literal_to_pat(hir.HirModule hmod, hir.HirLiteral lit, mut tc_control.PatternArena pat_arena) → unsigned {
+    match lit {
+        case hir.HirLiteral.BoolLit let v then return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatBoolLit { value ← v })
+        case hir.HirLiteral.NullLit then return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatNilLit)
+        case hir.HirLiteral.Int let v {
+            let i64 iv ← u64_to_i64_opt(v) ⁇ 0
+            return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatIntLit { value ← iv ↦ i128, spelling ← "§"(v) })
         }
-        default {}
+        case hir.HirLiteral.IntText let v, t {
+            let i64 iv ← u64_to_i64_opt(v) ⁇ 0
+            return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatIntLit { value ← iv ↦ i128, spelling ← sym_text(hmod.interner, t) })
+        }
+        case hir.HirLiteral.StringLit let s then return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatTextLit { kind_tag ← "str", value ← sym_text(hmod.interner, s) })
+        case hir.HirLiteral.AsciiLit let s then return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatTextLit { kind_tag ← "ascii", value ← sym_text(hmod.interner, s) })
+        case hir.HirLiteral.BytesLit let s then return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatTextLit { kind_tag ← "bytes", value ← sym_text(hmod.interner, s) })
+        default then return tc_control.pattern_alloc(mut pat_arena, variant PatWildcard)
     }
+}
+
+fn lower_hir_pattern_list(hir.HirModule hmod, list<hir.HirPatternId> pat_ids, mut tc_control.PatternArena pat_arena) → list<unsigned> {
+    mut list<unsigned> out ← []
+
+    for from pat_ids let pid {
+        out.append(lower_hir_pattern_to_control(hmod, pid, mut pat_arena))
+    }
+
+    return out
+}
+
+fn lower_hir_pattern_to_control(hir.HirModule hmod, hir.HirPatternId pat_id, mut tc_control.PatternArena pat_arena) → unsigned {
+    let hir.HirPattern ∪ none pat ← hir.module_pattern(hmod, pat_id) ⊥ null
+
+    if pat ⊨ none then return tc_control.pattern_alloc(mut pat_arena, variant PatWildcard)
+
+    match pat.kind {
+        case hir.HirPatternKind.Wildcard then return tc_control.pattern_alloc(mut pat_arena, variant PatWildcard)
+        case hir.HirPatternKind.Binding let def_id, name then return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatBinding { def_id ← def_id, name ← name })
+        case hir.HirPatternKind.Alias let def_id, name, inner {
+            let unsigned inner_idx ← lower_hir_pattern_to_control(hmod, inner, mut pat_arena)
+            return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatAlias { def_id ← def_id, name ← name, inner_index ← inner_idx })
+        }
+        case hir.HirPatternKind.Variant let def_id, fields {
+            let list<unsigned> fidxs ← lower_hir_pattern_list(hmod, fields, mut pat_arena)
+            return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatVariant { variant_def ← def_id, field_indices ← fidxs })
+        }
+        case hir.HirPatternKind.Or let alts {
+            let list<unsigned> aidxs ← lower_hir_pattern_list(hmod, alts, mut pat_arena)
+            return tc_control.pattern_alloc(mut pat_arena, variant tc_control.PatternNode.PatOr { alt_indices ← aidxs })
+        }
+        case hir.HirPatternKind.LiteralPat let lit then return lower_hir_literal_to_pat(hmod, lit, mut pat_arena)
+    }
+}
+
+fn stmt_diverges_match_arm(hir.HirStatement st) → bool {
+    match st.kind {
+        case hir.HirStatementKind.Return let ? then return true
+        case hir.HirStatementKind.ReturnThread let ? then return true
+        case hir.HirStatementKind.Break then return true
+        case hir.HirStatementKind.Continue then return true
+        default then return false
+    }
+}
+
+fn match_arm_body_diverges(hir.HirModule hmod, hir.HirBlockId blk_id) → bool {
+    let hir.HirBlock ∪ none blk ← hir.module_block(hmod, blk_id) ⊥ null
+
+    if blk ⊨ none or blk.stmts.length() ≡ 0 then return false
+
+    let hir.HirStatement ∪ none last ← hir.module_stmt(hmod, blk.stmts[sidx(blk.stmts.length() - 1)]) ⊥ null
+
+    if last ⊨ none then return false
+
+    return stmt_diverges_match_arm(last)
+}
+
+fn match_arm_body_type(hir.HirModule hmod, hir.HirBlockId blk_id, ids.TypeId void_ty) → ids.TypeId {
+    let hir.HirBlock ∪ none blk ← hir.module_block(hmod, blk_id) ⊥ null
+
+    if blk ⊨ none then return void_ty
+
+    let hir.HirExprId ∪ none tail ← blk.tail_expr
+
+    if tail ⊭ none then return expr_type_or_unknown(hmod, tail, void_ty)
+
+    return void_ty
+}
+
+fn subject_binding_def(hir.HirModule hmod, hir.HirExprId subj_id) → ids.DefId ∪ none {
+    let hir.HirExpression ∪ none ex ← hir.module_expr(hmod, subj_id) ⊥ null
+
+    if ex ⊨ none then return null
+
+    match ex.kind {
+        case hir.HirExpressionKind.Path let def_id then return def_id
+        default then return null
+    }
+}
+
+fn check_lowered_match(hir.HirModule hmod, sem_stmt.LoweredMatch lm, ids.TypeId unknown_ty, ids.TypeId void_ty, mut tc_control.PatternArena pat_arena, mut tc_control.ControlEnv ctl_env) → void {
+    mut list<ids.TypeId> scrutinee_tys ← []
+    mut list<ids.DefId ∪ none> scrutinee_bindings ← []
+
+    for from lm.subjects let subj_id {
+        scrutinee_tys.append(expr_type_or_unknown(hmod, subj_id, unknown_ty))
+        scrutinee_bindings.append(subject_binding_def(hmod, subj_id))
+    }
+
+    mut list<tc_control.MatchArmInput> arms ← []
+
+    for from lm.arms let arm {
+        let list<unsigned> pidxs ← lower_hir_pattern_list(hmod, arm.patterns, mut pat_arena)
+        let ids.TypeId bty ← match_arm_body_type(hmod, arm.body, void_ty)
+        let bool div ← match_arm_body_diverges(hmod, arm.body)
+        arms.append(tc_control.MatchArmInput { pattern_indices ← pidxs, body_ty ← bty, body_diverges ← div, span ← arm.span })
+    }
+
+    let hir.HirBlockId ∪ none def_blk ← lm.default_body
+
+    if def_blk ⊭ none {
+        let unsigned wc ← tc_control.pattern_alloc(mut pat_arena, variant PatWildcard)
+        let ids.TypeId dty ← match_arm_body_type(hmod, def_blk, void_ty)
+        let bool ddiv ← match_arm_body_diverges(hmod, def_blk)
+        arms.append(tc_control.MatchArmInput { pattern_indices ← [wc], body_ty ← dty, body_diverges ← ddiv, span ← lm.span })
+    }
+
+    let tc_control.MatchCheckInput input ← tc_control.MatchCheckInput { scrutinee_tys ← scrutinee_tys, scrutinee_bindings ← scrutinee_bindings, arms ← arms, is_exhaustive_omnia ← lm.exhaustive, is_switch_elige ← false, expected_ty ← null, span ← lm.span }
+    let tc_control.MatchCheckOutcome ? ← tc_control.check_match_expr(mut ctl_env, mut pat_arena, input)
 }
 
 fn check_fn_item_control(hir.HirModule hmod, hir.HirItem item, mut tc_control.ControlEnv ctl_env) → void {
@@ -1700,17 +1857,7 @@ fn check_fn_item_control(hir.HirModule hmod, hir.HirItem item, mut tc_control.Co
     }
 }
 
-fn check_pending_body_patterns(ast.AstStore ast_store, sem_decl.PendingBody pb, ids.TypeId unknown_ty, mut tc_control.PatternArena pat_arena, mut tc_control.ControlEnv ctl_env) → void {
-    let ast.BlockStmt ∪ none blk ← pb.block
-
-    if blk ⊨ none then return
-
-    for from blk.statements let st_id {
-        check_ast_match_patterns(ast_store, st_id, unknown_ty, mut pat_arena, mut ctl_env)
-    }
-}
-
-fn run_aggregate_pass(ast.AstStore ast_store, hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items, list<sem_decl.PendingBody> pending_bodies, mut table.TypeTable types, mut PassState ps) → void {
+fn run_aggregate_pass(hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items, list<sem_stmt.LoweredMatch> lowered_matches, mut table.TypeTable types, mut PassState ps) → void {
     mut agg.AggregateEnv agg_env ← agg.aggregate_env_new(ps.unit_id, ps.file_path, mut types)
 
     for from hmod.items let item {
@@ -1722,6 +1869,7 @@ fn run_aggregate_pass(ast.AstStore ast_store, hir.HirModule hmod, list<sem_decl.
     mut tc_control.PatternArena pat_arena ← tc_control.pattern_arena_new()
     let ids.TypeId bool_ty ← table.table_primitive(types, table.Primitive.Bool)
     let ids.TypeId unknown_ty ← table.table_primitive(types, table.Primitive.Unknown)
+    let ids.TypeId void_ty ← table.table_primitive(types, table.Primitive.Void)
 
     for from hmod.exprs let ex {
         check_aggregate_expr(hmod, bool_ty, ex, mut ctl_env)
@@ -1731,8 +1879,8 @@ fn run_aggregate_pass(ast.AstStore ast_store, hir.HirModule hmod, list<sem_decl.
         check_fn_item_control(hmod, item, mut ctl_env)
     }
 
-    for from pending_bodies let pb {
-        check_pending_body_patterns(ast_store, pb, unknown_ty, mut pat_arena, mut ctl_env)
+    for from lowered_matches let lm {
+        check_lowered_match(hmod, lm, unknown_ty, void_ty, mut pat_arena, mut ctl_env)
     }
 
     record_diags(mut ps, diagnostic.bag_items(ctl_env.agg_env.diagnostics))
@@ -3966,7 +4114,7 @@ fn analyze(AnalyzeInput input) → AnalyzedSnapshot {
     let map<u32, ids.TypeId> ? ← populate_expr_types(mut hmod, types, decl_out.items)
     run_scalar_pass(mut ps, mut hmod, mut types)
     mut proj.ProjectionContext proj_ctx ← run_calls_pass(mut ps, hmod, decl_out.items, mut types, intr_reg)
-    run_aggregate_pass(input.ast_store, hmod, decl_out.items, decl_out.pending_bodies, mut types, mut ps)
+    run_aggregate_pass(hmod, decl_out.items, body_out.matches, mut types, mut ps)
     run_projection_pass(mut ps, hmod, mut types, mut proj_ctx)
     let tc_flow.DefiniteAssignmentResult flow_res ← run_flow_pass(mut ps, hmod)
     run_shaped_pass(mut ps, hmod, mut types)
@@ -4543,5 +4691,14 @@ describe "E16 radix-semantic: full pipeline, pass order, post-check passes & sna
         assert ¬ snap.ok
         assert snap.static_report.cyclic_statics ≽ 1
         assert "E0774" ∈ snapshot_error_codes(snap)
+    }
+
+    test "aggregate match checker rejects non-exhaustive enum match with E1517" {
+        let string src ← "enum Color {\n    Red,\n    Blue\n}\n\nfn missing_arm(Color c) → signed {\n    match c {\n        case Red then return 1\n    }\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 25, "match_miss.fab")
+        assert ph.ok
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "match_miss.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(25, "match_miss.fab", null, false, null))
+        assert ¬ snap.ok
+        assert "E1517" ∈ snapshot_error_codes(snap)
     }
 }
