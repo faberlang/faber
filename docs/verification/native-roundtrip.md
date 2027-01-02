@@ -324,3 +324,72 @@ so target-native imports re-emit verbatim:
 - All bulk artifacts (`manifest.jsonl`, `results.jsonl`, `snapshot.json`,
   `blobs/sha256/`) remain untracked under `target/native-roundtrip/` and are
   reproducible byte-for-byte from `b1b97ed8c5d1377fdfcd2a953d422cb807ca735f`.
+
+---
+
+## Phase B Batch Comparison Runbook (`#5263`, B5)
+
+All Phase A commands (`inventory`, `reference`, `normalize`, `baseline`,
+`verify`, and `compare --a DIR --b DIR` for byte-for-byte snapshot equality)
+remain unchanged. Phase B adds four orchestration subcommands in
+`crates/faber-corpus/examples/native_roundtrip.rs` and
+`crates/faber-corpus/examples/native_roundtrip/`:
+
+| Subcommand | Purpose | Key Outputs |
+| --- | --- | --- |
+| `requests --baseline DIR --out DIR` | Verifies baseline offline and exports a clean, oracle-free B1 worker workspace (`inputs/`, `context/`, fresh `output/`, `requests.jsonl`). Optional `--control-out DIR` exports independent Rust reference control `responses.jsonl` into a strictly separate directory. | `inputs/`, `context/`, `output/`, `requests.jsonl` (never `corpus.toml`, `results.jsonl`, `snapshot.json`, or `blobs/`) |
+| `judge --baseline DIR --responses DIR --out DIR` | Validates B1 response framing/digests, converts responses to B2 `CandidateRecord`s (without oracle/expected data), enforces B2 pre-scoring frozen formatter proof, and retains bounded failure diffs. | `judge_summary.json`, `rows.jsonl`, `diffs/<sanitized_case_id>/` |
+| `self-check --baseline DIR --out DIR` | Runs all 10 named B3 controls (`clean`, `changed_value_same_layout`, `header_only_return`, `wrong_diagnostic`, `stale_hash`, `dropped_row`, `extra_row`, `source_echo`, `timeout`, `interrupted`), baseline-fault blocking checks, and the checked HIR mutation probe through live B1 and B2. | `self_check_report.json`, `hir_mutation_probe.json`, `suite/controls.json` |
+| `coverage --baseline DIR --out DIR` | Runs B4 observed coverage mapping, deterministic smoke selection, and the six-document Rust source inventory index (`#5264`–`#5269`). Persists explicit `status = "blocked"` on any incomplete evidence or denominator mismatch and exits non-zero. | `coverage.jsonl`, `coverage_summary.json`, `smoke_selection.json`, `source_inventory_index.json` |
+
+### Exact Command Workflow
+
+Run bulk `2,344`-case replays outside PR CI using distinct output directories
+under `target/native-roundtrip/` (never commit bulk artifacts to Git):
+
+```bash
+# 0. Ensure Stage-0 generated artifacts are present and build the harness once.
+./scripta/generate-native radix-target
+cargo build --locked -p faber-corpus --example native_roundtrip
+BIN=target/debug/examples/native_roundtrip
+
+# 1. Export clean oracle-free B1 worker workspace + separate Rust control responses.
+$BIN requests \
+  --baseline target/native-roundtrip/census-v3-run-1 \
+  --out target/native-roundtrip/b5-workspace \
+  --control-out target/native-roundtrip/b5-control
+
+# 2. Judge candidate (or control) responses against the baseline & pinned formatter.
+#    Exits non-zero with distinct status on fail, baseline_blocked, baseline_corrupt,
+#    stale_or_identity_mismatch, incomplete_transport, or corrupt_transport.
+$BIN judge \
+  --baseline target/native-roundtrip/census-v3-run-1 \
+  --responses target/native-roundtrip/b5-control \
+  --requests target/native-roundtrip/b5-workspace/requests.jsonl \
+  --out target/native-roundtrip/b5-judge-control
+
+# 3. Run the 10-control B3 self-check matrix + baseline-fault checks + HIR probe.
+$BIN self-check \
+  --baseline target/native-roundtrip/census-v3-run-1 \
+  --out target/native-roundtrip/b5-self-check
+
+# 4. Generate B4 coverage map, smoke selection, and source inventory index.
+$BIN coverage \
+  --baseline target/native-roundtrip/census-v3-run-1 \
+  --out target/native-roundtrip/b5-coverage
+```
+
+### Identity & Frozen Formatter Discipline
+
+- `judge` and `self-check` construct `InProcessA3Formatter::from_current_process`
+  honestly from the executing binary, `bootstrap.toml`, `locale/`, and effective
+  library home. They **never** overwrite snapshot digests, substitute a
+  different formatter, or loosen B2 identity checks.
+- A baseline captured by the published `b1b97ed8c` binary is therefore reported
+  as `baseline_blocked` (`RunnerIdentityMismatch`) if judged by a different
+  executable. Both the baseline runner identity and the orchestrator binary
+  identity (`judge_binary_sha256`) are recorded in `judge_summary.json`.
+- For `--no-default-features --features hir-faber` builds, note that upstream
+  `faber-ir-driver` feature gating is tracked separately in `#5056`; use default
+  features (`cargo check --locked -p faber-corpus --all-targets`) until `#5056`
+  lands.
