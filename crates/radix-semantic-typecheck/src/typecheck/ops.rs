@@ -32,7 +32,7 @@ use super::{TypeChecker, integer_range};
 #[cfg(test)]
 use crate::NumericWidth;
 use crate::{Primitive, SemanticErrorKind, Type, TypeId};
-use radix_hir::{HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirLiteral, HirUnOp};
+use radix_hir::{HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirUnOp};
 use radix_lexer::Span;
 use radix_types::IndexExpr;
 
@@ -353,12 +353,14 @@ impl TypeChecker<'_> {
     /// to `check_membership` before this function.
     pub fn check_binary(
         &mut self,
+        expr_id: HirId,
         op: HirBinOp,
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> TypeId {
-        let result = self.check_binary_unadopted(op, lhs, rhs, expected);
+        self.types.absence_aware_predicates.remove(&expr_id.0);
+        let result = self.check_binary_unadopted(expr_id, op, lhs, rhs, expected);
         self.adopt_expected_lift_element(result, expected)
     }
 
@@ -370,6 +372,7 @@ impl TypeChecker<'_> {
     /// are chosen before result admission; they are not implicit stores.
     fn check_binary_unadopted(
         &mut self,
+        expr_id: HirId,
         op: HirBinOp,
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
@@ -390,15 +393,15 @@ impl TypeChecker<'_> {
             | HirBinOp::StrictEq
             | HirBinOp::StrictNotEq
             | HirBinOp::Is
-            | HirBinOp::IsNot => self.check_equality_binary(op, lhs, rhs),
+            | HirBinOp::IsNot => self.check_equality_binary(expr_id, op, lhs, rhs),
             HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq => {
-                self.check_ordering_binary(op, lhs, rhs)
+                self.check_ordering_binary(expr_id, op, lhs, rhs)
             }
             HirBinOp::InRange | HirBinOp::NotInRange | HirBinOp::Between | HirBinOp::NotBetween => {
                 unreachable!("membership is resolved by check_membership before check_binary")
             }
             HirBinOp::Contains | HirBinOp::NotContains => {
-                self.check_reverse_membership(op, lhs, rhs, lhs.span.merge(rhs.span))
+                self.check_reverse_membership(expr_id, op, lhs, rhs, lhs.span.merge(rhs.span))
             }
             HirBinOp::Coalesce => self.check_coalesce(lhs, rhs),
             HirBinOp::And => self.check_binary_and(lhs, rhs),

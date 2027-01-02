@@ -255,6 +255,7 @@ pub fn collect_unit_space_opt_inspections_with_options(
     owned_types.resolved_generic_calls = unit.types.resolved_generic_calls.clone();
     owned_types.scaled_contractions = unit.types.scaled_contractions.clone();
     owned_types.named_group_reductions = unit.types.named_group_reductions.clone();
+    owned_types.absence_aware_predicates = unit.types.absence_aware_predicates.clone();
     owned_types.copy_space_metadata_from(unit.types);
     owned_types.ordering_contract = unit.types.ordering_contract;
     super::intern_applied_struct_field_types(unit, &mut owned_types);

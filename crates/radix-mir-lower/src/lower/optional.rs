@@ -7,6 +7,25 @@ use super::{
 };
 
 impl FunctionBuilder<'_> {
+    fn is_none_carrier_expr(&self, expr: &HirExpression) -> bool {
+        if matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
+            return true;
+        }
+        let Some(ty) = expr.ty else {
+            return false;
+        };
+        let mut cursor = ty;
+        for _ in 0..64 {
+            let next = self.types.peel_access_marker(cursor).1;
+            match self.types.get(next) {
+                super::Type::Alias(_, inner) if *inner != next => cursor = *inner,
+                super::Type::Primitive(Primitive::None) => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     /// Intercept imported type tests and nil probes; `None` also means the generic equality path
     /// should handle it.
     pub(super) fn lower_is_predicate(
@@ -36,11 +55,17 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
-        if matches!(rhs.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
+        if self.is_none_carrier_expr(rhs) {
             let operand = self.lower_expr_value(lhs)?;
+            if !matches!(rhs.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
+                let _ = self.lower_expr_value(rhs)?;
+            }
             return Some(self.lower_nil_test(matches!(op, HirBinOp::Is | HirBinOp::Eq), operand, result_ty, expr.span));
         }
-        if matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
+        if self.is_none_carrier_expr(lhs) {
+            if !matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
+                let _ = self.lower_expr_value(lhs)?;
+            }
             let operand = self.lower_expr_value(rhs)?;
             return Some(self.lower_nil_test(matches!(op, HirBinOp::Is | HirBinOp::Eq), operand, result_ty, expr.span));
         }

@@ -584,6 +584,8 @@ fn lower_analyzed_unit_inner(
     types.scaled_contractions = unit.types.scaled_contractions.clone();
     // Resolved single-key named record/class member grouped reductions (#4948).
     types.named_group_reductions = unit.types.named_group_reductions.clone();
+    // Checked absence-aware query filter predicates (#5230).
+    types.absence_aware_predicates = unit.types.absence_aware_predicates.clone();
     // Checked space domain specs and inline refinements live on the analyzed TypeTable and must travel to MIR/CLIF.
     types.copy_space_metadata_from(unit.types);
     // Same law for the interner: lowering-added runtime and diagnostic symbols intern into this

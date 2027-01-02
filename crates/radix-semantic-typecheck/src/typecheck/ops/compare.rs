@@ -12,8 +12,9 @@
 use super::numeric::{IntFamily, NumericShape};
 use crate::passes::typecheck::{TypeChecker, integer_range};
 use crate::{Primitive, SemanticErrorKind, Type, TypeId};
-use radix_hir::{HirBinOp, HirExpression, HirExpressionKind};
+use radix_hir::{HirBinOp, HirExpression, HirExpressionKind, HirId};
 use radix_lexer::Span;
+use radix_types::AbsenceAwarePredicate;
 
 impl TypeChecker<'_> {
     /// Validate scalar numeric ordering and select its broad comparison category.
@@ -488,6 +489,7 @@ impl TypeChecker<'_> {
     /// condition. Delegated aggregate handlers may return their own recovery type.
     pub(super) fn check_equality_binary(
         &mut self,
+        expr_id: HirId,
         op: HirBinOp,
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
@@ -526,12 +528,11 @@ impl TypeChecker<'_> {
             );
             return self.bool_type();
         }
-        let either_nil = self.is_primitive_carrier(lhs_ty, Primitive::None)
-            || self.is_primitive_carrier(rhs_ty, Primitive::None);
-        let (lhs_ty, rhs_ty) = if either_nil {
+        let either_nil = self.is_none_carrier(lhs_ty) || self.is_none_carrier(rhs_ty);
+        let (lhs_ty, rhs_ty) = if either_nil || matches!(op, HirBinOp::Is | HirBinOp::IsNot) {
             (lhs_ty, rhs_ty)
         } else {
-            self.absence_aware_field_predicate_pair(lhs, lhs_ty, rhs, rhs_ty)
+            self.record_absence_aware_field_predicate_pair(expr_id, lhs, lhs_ty, rhs, rhs_ty)
         };
         if !(either_nil
             || self.equality_constant_exempt(lhs, lhs_ty, rhs, rhs_ty)
@@ -609,6 +610,20 @@ impl TypeChecker<'_> {
         )
     }
 
+    fn is_none_carrier(&self, ty: TypeId) -> bool {
+        let mut cursor = self.resolve_inferred_type(ty);
+        for _ in 0..64 {
+            let next = self.types.peel_access_marker(cursor).1;
+            let resolved = self.resolve_inferred_type(next);
+            match self.types.get(resolved) {
+                Type::Alias(_, inner) if *inner != resolved => cursor = *inner,
+                Type::Primitive(Primitive::None) => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     /// If `expr` is a direct index read on a typed `field<D, T ∪ none>` inside an
     /// active query predicate context (`for ... if ...` or `reduce ... if ...`),
     /// return the present payload type `T` (#4962).
@@ -651,20 +666,26 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn absence_aware_field_predicate_pair(
-        &self,
+    fn record_absence_aware_field_predicate_pair(
+        &mut self,
+        expr_id: HirId,
         lhs: &HirExpression,
         lhs_ty: TypeId,
         rhs: &HirExpression,
         rhs_ty: TypeId,
     ) -> (TypeId, TypeId) {
-        let lhs_eff = self
-            .absence_aware_field_predicate_inner(lhs, lhs_ty)
-            .unwrap_or(lhs_ty);
-        let rhs_eff = self
-            .absence_aware_field_predicate_inner(rhs, rhs_ty)
-            .unwrap_or(rhs_ty);
-        (lhs_eff, rhs_eff)
+        let lhs_inner = self.absence_aware_field_predicate_inner(lhs, lhs_ty);
+        let rhs_inner = self.absence_aware_field_predicate_inner(rhs, rhs_ty);
+        if lhs_inner.is_some() || rhs_inner.is_some() {
+            self.types.absence_aware_predicates.insert(
+                expr_id.0,
+                AbsenceAwarePredicate {
+                    lhs: lhs_inner.is_some(),
+                    rhs: rhs_inner.is_some(),
+                },
+            );
+        }
+        (lhs_inner.unwrap_or(lhs_ty), rhs_inner.unwrap_or(rhs_ty))
     }
 
     /// Check ordering operands through collection, contract, text, and numeric rules.
@@ -676,6 +697,7 @@ impl TypeChecker<'_> {
     /// The final scalar result is boolean even after diagnostics.
     pub(super) fn check_ordering_binary(
         &mut self,
+        expr_id: HirId,
         op: HirBinOp,
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
@@ -684,7 +706,12 @@ impl TypeChecker<'_> {
         if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
             return bottom;
         }
-        let (lhs_ty, rhs_ty) = self.absence_aware_field_predicate_pair(lhs, lhs_ty, rhs, rhs_ty);
+        let either_nil = self.is_none_carrier(lhs_ty) || self.is_none_carrier(rhs_ty);
+        let (lhs_ty, rhs_ty) = if either_nil {
+            (lhs_ty, rhs_ty)
+        } else {
+            self.record_absence_aware_field_predicate_pair(expr_id, lhs, lhs_ty, rhs, rhs_ty)
+        };
         if self.is_ignotum_ordering_carrier(lhs_ty) || self.is_ignotum_ordering_carrier(rhs_ty) {
             return self.types.primitive(Primitive::Unknown);
         }

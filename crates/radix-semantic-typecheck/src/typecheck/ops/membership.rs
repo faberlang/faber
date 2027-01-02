@@ -11,8 +11,9 @@
 
 use crate::passes::typecheck::TypeChecker;
 use crate::{NumericWidth, Primitive, SemanticErrorKind, Type, TypeId};
-use radix_hir::{DefId, HirBinOp, HirExpression};
+use radix_hir::{DefId, HirBinOp, HirExpression, HirId};
 use radix_lexer::Span;
+use radix_types::AbsenceAwarePredicate;
 
 impl TypeChecker<'_> {
     /// Typecheck reverse membership (`∋`/`∌`) from the left operand's static carrier.
@@ -24,11 +25,13 @@ impl TypeChecker<'_> {
     /// (`string`, `ascii`, `string[N]`, `ascii[N]`) via literal substring containment.
     pub(in crate::typecheck) fn check_reverse_membership(
         &mut self,
+        expr_id: HirId,
         _op: HirBinOp,
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
         _span: Span,
     ) -> TypeId {
+        self.types.absence_aware_predicates.remove(&expr_id.0);
         let lhs_ty = if let Some(space_ty) = self.space_iteration_source_type(lhs) {
             lhs.ty = Some(space_ty);
             space_ty
@@ -51,9 +54,19 @@ impl TypeChecker<'_> {
             self.check_range_membership_operand(rhs_ty, bound, rhs.span);
             return self.bool_type();
         }
-        let carrier_ty = self
-            .absence_aware_field_predicate_inner(lhs, lhs_ty)
-            .unwrap_or(lhs_ty);
+        let carrier_ty = match self.absence_aware_field_predicate_inner(lhs, lhs_ty) {
+            Some(inner) => {
+                self.types.absence_aware_predicates.insert(
+                    expr_id.0,
+                    AbsenceAwarePredicate {
+                        lhs: true,
+                        rhs: false,
+                    },
+                );
+                inner
+            }
+            None => lhs_ty,
+        };
         self.check_membership_carrier(rhs, carrier_ty, rhs.span, lhs.span);
         self.bool_type()
     }
@@ -79,10 +92,12 @@ impl TypeChecker<'_> {
     /// not the result type. The operator remains rewritten even after a rejection.
     pub(in crate::typecheck) fn check_membership(
         &mut self,
+        expr_id: HirId,
         op: &mut HirBinOp,
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
     ) -> TypeId {
+        self.types.absence_aware_predicates.remove(&expr_id.0);
         let negated = matches!(*op, HirBinOp::NotBetween | HirBinOp::NotInRange);
         let lhs_ty = self.check_expr(lhs);
         let rhs_ty = if let Some(space_ty) = self.space_iteration_source_type(rhs) {
@@ -119,9 +134,19 @@ impl TypeChecker<'_> {
         if let Some(bound) = range_bound {
             self.check_range_membership_operand(lhs_ty, bound, lhs.span);
         } else {
-            let carrier_ty = self
-                .absence_aware_field_predicate_inner(rhs, rhs_ty)
-                .unwrap_or(rhs_ty);
+            let carrier_ty = match self.absence_aware_field_predicate_inner(rhs, rhs_ty) {
+                Some(inner) => {
+                    self.types.absence_aware_predicates.insert(
+                        expr_id.0,
+                        AbsenceAwarePredicate {
+                            lhs: false,
+                            rhs: true,
+                        },
+                    );
+                    inner
+                }
+                None => rhs_ty,
+            };
             self.check_membership_rhs(lhs, carrier_ty, lhs.span, rhs.span);
         }
         self.bool_type()

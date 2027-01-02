@@ -146,3 +146,36 @@ fn tensor_permute_corpus_cases_roundtrip_both_canonical_codecs() {
         assert_eq!(rebuilt.tensor_permutations, live.types.tensor_permutations, "{rel}");
     }
 }
+
+#[test]
+fn absence_aware_predicates_corpus_cases_roundtrip_both_canonical_codecs() {
+    for rel in [
+        "corpus/behavior/query-absence-predicates/accept-en/main.fab",
+        "corpus/behavior/query-absence-predicates/accept-none-context-en/main.fab",
+    ] {
+        let live = analyze_corpus_hir_fhir(rel);
+        assert!(
+            !live.types.absence_aware_predicates.is_empty(),
+            "{rel}: expected non-empty absence_aware_predicates"
+        );
+        let artifact = radix_module::hir::serialize::from_analyzed(&live, "hash", rel);
+        let compact = encode_canonical_sexp_compact(&artifact).expect("encode compact");
+        let bfab = encode_canonical_bfab(&artifact).expect("encode bfab");
+
+        let from_compact = radix_module::hir::artifact::load_canonical_snapshot(
+            decode_canonical_sexp(&compact).unwrap_or_else(|e| panic!("{rel}: decode compact: {e:?}")),
+        )
+        .unwrap_or_else(|e| panic!("{rel}: reconstruct compact: {e:?}"));
+        let from_bfab = radix_module::hir::artifact::load_canonical_snapshot(
+            decode_canonical_bfab(&bfab).unwrap_or_else(|e| panic!("{rel}: decode bfab: {e:?}")),
+        )
+        .unwrap_or_else(|e| panic!("{rel}: reconstruct bfab: {e:?}"));
+
+        for (codec, reloaded) in [("compact", &from_compact), ("bfab", &from_bfab)] {
+            assert_eq!(
+                reloaded.types.absence_aware_predicates, live.types.absence_aware_predicates,
+                "{rel} ({codec}): absence_aware_predicates mismatch"
+            );
+        }
+    }
+}
