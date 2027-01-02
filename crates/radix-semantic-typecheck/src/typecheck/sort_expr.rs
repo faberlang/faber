@@ -331,19 +331,19 @@ pub(super) fn check_sort_keys_expr(
     }
     if let Some(range) = range {
         let range_ty = checker.check_expr(&mut range.expr);
+        // Observation bounds and counts represent sequence positions, so decimal
+        // widths (`d64`, `decimal[...]`) are rejected alongside non-integers.
+        let is_whole_integer = |ty| {
+            let resolved = checker.resolve_inferred_type(ty);
+            resolved == checker.error_type || checker.is_integer_step_carrier(resolved)
+        };
         let valid = match range.mode {
             radix_hir::HirSortRangeMode::Range => match &range.expr.kind {
                 HirExpressionKind::Range {
                     start, end, step, ..
                 } => {
-                    let start_ok = start.ty.is_some_and(|ty| {
-                        let ty = checker.resolve_inferred_type(ty);
-                        ty == checker.error_type || checker.is_integer(ty)
-                    });
-                    let end_ok = end.ty.is_some_and(|ty| {
-                        let ty = checker.resolve_inferred_type(ty);
-                        ty == checker.error_type || checker.is_integer(ty)
-                    });
+                    let start_ok = start.ty.is_some_and(is_whole_integer);
+                    let end_ok = end.ty.is_some_and(is_whole_integer);
                     // Positional observation ranges restrict a contiguous slice of the
                     // sorted sequence; stepped ranges are rejected explicitly.
                     start_ok && end_ok && step.is_none()
@@ -351,9 +351,8 @@ pub(super) fn check_sort_keys_expr(
                 _ => false,
             },
             radix_hir::HirSortRangeMode::Exclusive | radix_hir::HirSortRangeMode::Inclusive => {
-                let resolved = checker.resolve_inferred_type(range_ty);
                 !matches!(range.expr.kind, HirExpressionKind::Range { .. })
-                    && (resolved == checker.error_type || checker.is_integer(resolved))
+                    && is_whole_integer(range_ty)
             }
         };
         if !valid && range_ty != checker.error_type {
