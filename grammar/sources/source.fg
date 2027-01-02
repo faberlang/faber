@@ -1899,7 +1899,10 @@ apud_clause := 'apud' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # restricted to data traversal heads (`itera`, `mapa`, and `reducta`).
 # In `at [year: i]`, `year` names a declared space axis and binds its semantic
 # coordinate value, while `i` binds the zero-based physical axis position.
-# Legacy `at [year]` keeps its positional binding unchanged.
+# Omitted `at` and explicit labeled `at` both preserve their authored form
+# through formatting, `en`/`la` conversion, and HIR reload (#4950).
+# Legacy `at [year]` keeps its positional binding unchanged. No new alias or
+# binding order is introduced.
 labeled_apud_clause := 'apud' '[' labeled_apud_item (',' labeled_apud_item)* ']'
 labeled_apud_item   := IDENTIFIER (':' IDENTIFIER)?
 
@@ -2268,6 +2271,15 @@ reducta_source := vel_rhs | implied_range_tight | reverse_range_tight
 # attached to the reduction result.
 implied_range_tight := ('ante' | 'usque') unary_expr ('per' unary_expr)?
 reverse_range_tight := 'retro' unary_expr ('‥' | '…' | 'ante') unary_expr ('per' unary_expr)?
+# Named grouping keys in `pro [year]` / `pro [k1, k2]` (#4944, #4946-#4949)
+# resolve fresh bare identifiers against declared space axes or readable
+# element fields and return an observed-key map (absent keys stay absent;
+# observed zero groups remain present). This is distinct from legacy
+# fixed-bucket tensor grouping (`pro [i]` / `pro [rows[i], cols[i]]`), whose
+# key count must match the expected tensor rank and whose empty buckets keep
+# the operator identity. Formatting, `en`/`la` conversion, and HIR reload
+# preserve omitted vs explicit `apud`, bound labels/positions, fresh candidate
+# names, and legacy key expressions without exposing synthetic slots (#4950).
 reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key := unary_expr
 # A space point may be bound whole or destructured in axis order, as in `itera`.
