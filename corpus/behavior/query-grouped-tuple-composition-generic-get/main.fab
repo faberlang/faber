@@ -1,0 +1,242 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5232"
+summary = "Generic map and ledger .get(key) preserves safe-get presence semantics and collapses nested optional results without E0051, matching concrete controls, evaluating receiver and key once in order, keeping missing-key faults on .at(key), and working with named grouped aggregate observations."
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+type OptSigned = signed ∪ none
+
+class Trace {
+    mut list<signed> events
+}
+
+class OptActivity {
+    let i32 year
+    let signed ∪ none sales
+}
+
+fn absent_generic<K, V>(map<K, V> values, K key) → bool {
+    return values.get(key) ≡ null
+}
+
+fn get_or_default<K, V>(map<K, V> values, K key, V fallback) → V {
+    return values.get(key) ⁇ fallback
+}
+
+fn absent_concrete_key<K>(map<K, signed ∪ none> values, K key) → bool {
+    return values.get(key) ≡ null
+}
+
+fn absent_ledger_generic<K, V>(ledger<K, V> values, K key) → bool {
+    return values.get(key) ≡ null
+}
+
+fn get_ledger_or_default<K, V>(ledger<K, V> values, K key, V fallback) → V {
+    return values.get(key) ⁇ fallback
+}
+
+fn at_map_fault<K, V>(map<K, V> values, K key) → bool ⇥ MapFault {
+    let _ found ← values.at(key)
+    return found ≡ null
+}
+
+fn catch_missing_map_key<K, V>(map<K, V> values, K key) → string {
+    do {
+        let _ is_null ← at_map_fault(values, key)
+
+        if is_null then return "present-null"
+
+        return "present"
+    }
+    catch err {
+        match err {
+            case MapFault.MissingKey then return "missing-fault"
+            default then return "other-fault"
+        }
+    }
+}
+
+fn take_map<K, V>(mut Trace trace, signed tag, map<K, V> values) → map<K, V> {
+    trace.events.append(tag)
+    return values
+}
+
+fn take_opt_map(mut Trace trace, signed tag, map<signed, signed ∪ none> values) → map<signed, signed ∪ none> {
+    trace.events.append(tag)
+    return values
+}
+
+fn take_ledger<K, V>(mut Trace trace, signed tag, ledger<K, V> values) → ledger<K, V> {
+    trace.events.append(tag)
+    return values
+}
+
+fn take_key<K>(mut Trace trace, signed tag, K key) → K {
+    trace.events.append(tag)
+    return key
+}
+
+fn check_generic_nullable_map() → void {
+    mut map<signed, signed ∪ none> values ← empty
+    values[2] ← null
+    values[3] ← 0
+    values[4] ← 42
+
+    let signed ∪ none fallback ← -1
+
+    # Missing key: generic and concrete controls agree; membership is false; bracket faults.
+    assert 1 ∉ values
+    assert absent_generic(values, 1)
+    assert absent_concrete_key(values, 1)
+    assert values.get(1) ≡ null
+    assert get_or_default(values, 1, fallback) ⁇ (-2) ≡ -1
+    assert catch_missing_map_key(values, 1) ≡ "missing-fault"
+
+    # Present-null key: .get returns null while membership remains true and bracket returns null.
+    assert 2 ∈ values
+    assert absent_generic(values, 2)
+    assert absent_concrete_key(values, 2)
+    assert values.get(2) ≡ null
+    assert get_or_default(values, 2, fallback) ⁇ (-2) ≡ -1
+    assert catch_missing_map_key(values, 2) ≡ "present-null"
+
+    # Present zero stays 0 (distinct from null and missing).
+    assert 3 ∈ values
+    assert ¬ absent_generic(values, 3)
+    assert ¬ absent_concrete_key(values, 3)
+    assert values.get(3) ≢ null
+    assert values.get(3) ⁇ (-1) ≡ 0
+    assert get_or_default(values, 3, fallback) ⁇ (-2) ≡ 0
+    assert catch_missing_map_key(values, 3) ≡ "present"
+
+    # Present nonzero stays 42.
+    assert 4 ∈ values
+    assert ¬ absent_generic(values, 4)
+    assert ¬ absent_concrete_key(values, 4)
+    assert values.get(4) ⁇ (-1) ≡ 42
+    assert get_or_default(values, 4, fallback) ⁇ (-2) ≡ 42
+    assert catch_missing_map_key(values, 4) ≡ "present"
+
+    # Receiver and key are each evaluated exactly once in written order.
+    mut Trace trace ← Trace { events ← [] }
+    assert take_opt_map(mut trace, 10, values).get(take_key(mut trace, 20, 1)) ≡ null
+    assert take_opt_map(mut trace, 30, values).get(take_key(mut trace, 40, 3)) ⁇ (-1) ≡ 0
+    assert absent_generic(take_map(mut trace, 50, values), take_key(mut trace, 60, 1))
+    assert trace.events.length() ≡ 6
+    assert trace.events[0] ≡ 10 and trace.events[1] ≡ 20
+    assert trace.events[2] ≡ 30 and trace.events[3] ≡ 40
+    assert trace.events[4] ≡ 50 and trace.events[5] ≡ 60
+}
+
+fn check_generic_alias_and_non_nullable_maps() → void {
+    mut map<signed, OptSigned> aliased ← empty
+    aliased[2] ← null
+    aliased[3] ← 0
+    aliased[4] ← 42
+    assert absent_generic(aliased, 1)
+    assert absent_generic(aliased, 2)
+    assert 2 ∈ aliased
+    assert ¬ absent_generic(aliased, 3)
+    let OptSigned fallback ← -1
+    assert get_or_default(aliased, 1, fallback) ⁇ (-2) ≡ -1
+    assert get_or_default(aliased, 2, fallback) ⁇ (-2) ≡ -1
+    assert get_or_default(aliased, 3, fallback) ⁇ (-2) ≡ 0
+    assert get_or_default(aliased, 4, fallback) ⁇ (-2) ≡ 42
+    assert catch_missing_map_key(aliased, 1) ≡ "missing-fault"
+    assert catch_missing_map_key(aliased, 2) ≡ "present-null"
+
+    mut map<signed, signed> plain ← empty
+    plain[3] ← 0
+    plain[4] ← 42
+    assert absent_generic(plain, 1)
+    assert get_or_default(plain, 1, -1) ≡ -1
+    assert ¬ absent_generic(plain, 3)
+    assert get_or_default(plain, 3, -1) ≡ 0
+    assert ¬ absent_generic(plain, 4)
+    assert get_or_default(plain, 4, -1) ≡ 42
+    assert catch_missing_map_key(plain, 1) ≡ "missing-fault"
+    assert catch_missing_map_key(plain, 3) ≡ "present"
+}
+
+fn check_generic_ledger() → void {
+    mut ledger<signed, signed ∪ none> entries ← empty
+    entries[2] ← null
+    entries[3] ← 0
+    entries[4] ← 42
+
+    let signed ∪ none fallback ← -1
+    assert 1 ∉ entries
+    assert absent_ledger_generic(entries, 1)
+    assert get_ledger_or_default(entries, 1, fallback) ⁇ (-2) ≡ -1
+
+    assert 2 ∈ entries
+    assert absent_ledger_generic(entries, 2)
+    assert get_ledger_or_default(entries, 2, fallback) ⁇ (-2) ≡ -1
+
+    assert ¬ absent_ledger_generic(entries, 3)
+    assert get_ledger_or_default(entries, 3, fallback) ⁇ (-2) ≡ 0
+
+    assert ¬ absent_ledger_generic(entries, 4)
+    assert get_ledger_or_default(entries, 4, fallback) ⁇ (-2) ≡ 42
+
+    mut Trace trace ← Trace { events ← [] }
+    assert absent_ledger_generic(take_ledger(mut trace, 70, entries), take_key(mut trace, 80, 1))
+    assert trace.events.length() ≡ 2
+    assert trace.events[0] ≡ 70 and trace.events[1] ≡ 80
+
+    mut ledger<signed, signed> plain ← empty
+    plain[3] ← 0
+    plain[4] ← 42
+    assert absent_ledger_generic(plain, 1)
+    assert get_ledger_or_default(plain, 1, -1) ≡ -1
+    assert get_ledger_or_default(plain, 3, -1) ≡ 0
+    assert get_ledger_or_default(plain, 4, -1) ≡ 42
+}
+
+fn check_grouped_tuple_generic_get() → void {
+    let list<OptActivity> rows ← [OptActivity { year ← 2024, sales ← 10 }, OptActivity { year ← 2025, sales ← null }, OptActivity { year ← 2027, sales ← 0 }]
+    let i32 y2024 ← 2024
+    let i32 y2025 ← 2025
+    let i32 y2026 ← 2026
+    let i32 y2027 ← 2027
+
+    let _ summary ← tuple<total: _, lowest: _, present: _> [∑ from rows per [year] let a ∴ a.sales, ⊓ from rows per [year] let a ∴ a.sales, reduce via count from rows per [year] let a ∴ a.sales ≢ null]
+
+    assert absent_generic(summary.total, y2026)
+    assert absent_generic(summary.lowest, y2026)
+    assert absent_generic(summary.present, y2026)
+    assert y2025 ∈ summary.total
+    assert absent_generic(summary.total, y2025)
+    assert absent_generic(summary.lowest, y2025)
+    assert ¬ absent_generic(summary.total, y2027)
+    let _ totals ← summary.total
+    let signed ∪ none fallback ← -1
+    assert get_or_default(totals, y2027, fallback) ⁇ (-2) ≡ 0
+    assert ¬ absent_generic(summary.total, y2024)
+    assert get_or_default(totals, y2024, fallback) ⁇ (-2) ≡ 10
+    assert get_or_default(summary.present, y2024, 99) ≡ 1
+}
+
+main {
+    do {
+        check_generic_nullable_map()
+        check_generic_alias_and_non_nullable_maps()
+        check_generic_ledger()
+        check_grouped_tuple_generic_get()
+        console.out ⇇ "ok\n"
+    }
+    catch err {
+        panic "§"(err)
+    }
+}
+
++++ text stdout
+ok

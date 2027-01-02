@@ -1824,6 +1824,37 @@ fn instantiated_is_never<W: InstantiateWalk>(types: &W, mut id: TypeId) -> bool 
     false
 }
 
+// Alias cycles are not null; do not loop on malformed arena input.
+fn instantiated_is_none<W: InstantiateWalk>(types: &W, mut id: TypeId) -> bool {
+    let mut seen = FxHashSet::default();
+    while seen.insert(id) {
+        match types.get(id) {
+            Type::Alias(_, inner) => id = inner,
+            Type::Primitive(radix_types::Primitive::None) => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+// Alias cycles are not optional; do not loop on malformed arena input.
+fn instantiated_is_optional<W: InstantiateWalk>(types: &W, mut id: TypeId) -> bool {
+    let mut seen = FxHashSet::default();
+    while seen.insert(id) {
+        match types.get(id) {
+            Type::Alias(_, inner) => id = inner,
+            Type::Option(_) => return true,
+            Type::Union(members) => {
+                return members
+                    .iter()
+                    .any(|&member| instantiated_is_none(types, member));
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// Rebuild structural children before resolving their parent under the chosen arena policy.
 ///
 /// Type bindings are terminal replacements. Nominal definition IDs, inference/error leaves, and
@@ -1932,6 +1963,8 @@ fn instantiate_type_id<W: InstantiateWalk>(
                     span,
                     index,
                 )
+            } else if instantiated_is_optional(types, inner) {
+                Ok(inner)
             } else {
                 resolve_type(types, &Type::Option(inner), span, index)
             }

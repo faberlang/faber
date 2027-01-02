@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5232"
+summary = "Generic bracket access values[key] on a nullable map preserves the fatal ERR025 missing-key fault instead of collapsing into safe-get."
+
+[case.expect]
+exit = 70
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+fn index_generic<K, V>(map<K, V> values, K key) → bool {
+    return values[key] ≡ null
+}
+
+main {
+    let map<signed, signed ∪ none> values ← empty
+    assert index_generic(values, 1)
+}
+
++++ text stderr
+error[ERR025]: map missing key

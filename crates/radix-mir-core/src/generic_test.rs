@@ -2506,6 +2506,55 @@ fn instantiate_union_absorbs_bottom() {
 }
 
 #[test]
+fn instantiate_option_collapses_already_optional_payload() {
+    let mut types = TypeTable::new();
+    let param = types.intern(Type::Param(Symbol(82)));
+    let signed = types.primitive(Primitive::Signed);
+    let none = types.primitive(Primitive::None);
+    let opt_signed = types.option(signed);
+    let opt_alias = types.intern(Type::Alias(DefId(820), opt_signed));
+    let union_nullable = types.intern(Type::Union(vec![signed, none]));
+    let optional_param = types.option(param);
+
+    for (bound, expected) in [
+        (opt_signed, opt_signed),
+        (opt_alias, opt_alias),
+        (union_nullable, union_nullable),
+        (signed, opt_signed),
+    ] {
+        let mut bindings = MirGenericBindings::default();
+        bindings.insert(Symbol(82), MirType::semantic(bound));
+        let resolved = instantiate_existing_generic_type(
+            &types,
+            MirType::semantic(optional_param),
+            &bindings,
+            Span::default(),
+        )
+        .expect("collapsed optional metadata exists")
+        .semantic_id();
+        assert_eq!(resolved, expected);
+    }
+
+    let mut fresh = TypeTable::new();
+    let param = fresh.intern(Type::Param(Symbol(83)));
+    let signed = fresh.primitive(Primitive::Signed);
+    let opt_signed = fresh.option(signed);
+    let optional_param = fresh.option(param);
+    let mut bindings = MirGenericBindings::default();
+    bindings.insert(Symbol(83), MirType::semantic(opt_signed));
+    let resolved = instantiate_generic_type_with_shapes(
+        &mut fresh,
+        MirType::semantic(optional_param),
+        &bindings,
+        &MirShapeBindings::default(),
+        Span::default(),
+    )
+    .expect("mutable specialization collapses nested option")
+    .semantic_id();
+    assert_eq!(resolved, opt_signed);
+}
+
+#[test]
 fn promise_with_empty_error_instantiates_to_infallible_promise() {
     let mut types = TypeTable::new();
     let success = types.primitive(Primitive::Int);

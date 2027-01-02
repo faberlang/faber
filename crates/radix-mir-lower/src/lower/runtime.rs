@@ -2122,17 +2122,18 @@ impl FunctionBuilder<'_> {
                 == Some(radix_intrinsics::IntrinsicId::Get)
             && lowered_args.len() == 2
             && self.device.role.is_none()
-            && matches!(self.normalized_type(call_ty.semantic_id()), Type::Option(_))
+            && self.types.nullable_inner(call_ty.semantic_id()).is_some()
             && receiver.ty.is_some_and(|ty| {
                 matches!(
                     self.normalized_type(self.method_receiver_payload_id(ty)),
                     Type::Map(_, value_ty) | Type::Ledger(_, value_ty)
-                        if matches!(self.normalized_type(*value_ty), Type::Option(_))
+                        if self.map_get_value_needs_presence_guard(*value_ty)
                 )
             }) {
             // `map[k]` and `map.get(k)` share `MirCollectionOp::Index` and the same collapsed
-            // `T ∪ none` result type on maps with nullable values; guard `.get(k)` with `Contains`
-            // so absent keys yield `null` while present `null` values stay unboxed once.
+            // `T ∪ none` result type on maps with nullable values (and on generic maps whose value
+            // type may instantiate to a nullable type); guard `.get(k)` with `Contains` so absent
+            // keys yield `null` while present `null` values stay unboxed once.
             let map_op = lowered_args[0].clone();
             let key_op = lowered_args[1].clone();
             let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
@@ -2395,6 +2396,30 @@ impl FunctionBuilder<'_> {
         let explicit_type_args = type_args.iter().copied().map(MirType::semantic).collect();
 
         self.lower_definition_call(*def_id, explicit_type_args, lowered_args, conversion, 0, expr)
+    }
+
+    /// Whether a `map` or `ledger` value type is already optional or may become optional during
+    /// generic specialization, requiring a `Contains` guard around `.get(k)` so absent keys yield
+    /// `null` while present `null` values stay unboxed once.
+    fn map_get_value_needs_presence_guard(&self, ty: TypeId) -> bool {
+        let mut seen = FxHashSet::default();
+        self.map_get_value_needs_presence_guard_seen(ty, &mut seen)
+    }
+
+    fn map_get_value_needs_presence_guard_seen(&self, mut ty: TypeId, seen: &mut FxHashSet<TypeId>) -> bool {
+        while seen.insert(ty) {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Option(_) | Type::Param(_) | Type::Primitive(Primitive::None) => return true,
+                Type::Union(members) => {
+                    return members
+                        .iter()
+                        .any(|&member| self.map_get_value_needs_presence_guard_seen(member, seen));
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Select a nonnullable read carrier for a literal-bound collection or literal-shaped tensor.
