@@ -1569,7 +1569,7 @@ fn parse_space_decl_core(mut parser.Parser p, mut SpecialContext ctx, SpecialHoo
         let SpaceExprId derived ← parse_space_expr_entry(mut p, mut ctx, hooks, parent)
         let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
         let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
-        let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← [], constraints ← [], methods ← [], end_trivia ← [] }
+        let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← [], constraints ← [], methods ← [], end_trivia ← [], derived ← derived.raw }
         let ids.DeclId decl_id ← insert_decl_node(p, kind, sp, anns, leading, trailing, parent)
         ctx.space_meta.append(SpaceDeclMeta { decl ← decl_id, value_params ← value_params, derived_space ← derived, opener_comment ← null, is_derived ← true })
         ctx.record_head(decl_id, HeadSpace, sp)
@@ -1598,7 +1598,7 @@ fn parse_space_decl_core(mut parser.Parser p, mut SpecialContext ctx, SpecialHoo
     expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E1982", "expected '}' to close space body")
     let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
     let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
-    let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← col.axes, constraints ← col.constraints, methods ← col.methods, end_trivia ← end_trivia }
+    let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← col.axes, constraints ← col.constraints, methods ← col.methods, end_trivia ← end_trivia, derived ← null }
     let ids.DeclId decl_id ← insert_decl_node(p, kind, sp, anns, leading, trailing, parent)
     attach_space_member_meta(mut ctx, decl_id, col)
     ctx.space_meta.append(SpaceDeclMeta { decl ← decl_id, value_params ← value_params, derived_space ← null, opener_comment ← opener, is_derived ← false })
@@ -1792,6 +1792,25 @@ fn parse_test_hook(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hoo
     return ParsedTestHook { meta ← meta, body ← body }
 }
 
+fn build_test_modifier_entries(list<TestModifierMeta> meta_mods, bool is_async) → list<ast.TestModifierEntry> {
+    mut list<ast.TestModifierEntry> entries ← []
+
+    for from meta_mods let m {
+        match m {
+            case ModSkip let reason then entries.append(ast.TestModifierEntry { kind ← ast.TestSkip, reason ← reason })
+            case ModOnly then entries.append(ast.TestModifierEntry { kind ← ast.TestOnly, reason ← null })
+            case ModTimeout let ? then entries.append(ast.TestModifierEntry { kind ← ast.TestTimeout, reason ← null })
+            default then pass
+        }
+    }
+
+    if is_async {
+        entries.append(ast.TestModifierEntry { kind ← ast.TestAsync, reason ← null })
+    }
+
+    return entries
+}
+
 fn parse_test_case_core(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, list<ast.Annotation> anns, list<trivia.Trivia> leading, span_mod.Span start, ids.NodeId ∪ none parent) → ids.DeclId ∪ none ⇥ storage.StorageError {
     p.advance()
     let symbol.SymbolId ∪ none name ← parse_string_sym(mut p, "test case name")
@@ -1816,6 +1835,7 @@ fn parse_test_case_core(mut parser.Parser p, mut SpecialContext ctx, SpecialHook
         ast_mods.append(ast.TestAsync)
     }
 
+    let list<ast.TestModifierEntry> mod_entries ← build_test_modifier_entries(mods.meta, is_async)
     let bool was_in_test ← ctx.in_test_body
     ctx.in_test_body ← true
     let ast.BlockStmt ∪ none body ← hooks.parse_block(mut p, mut ctx.decl_ctx, parent)
@@ -1826,7 +1846,7 @@ fn parse_test_case_core(mut parser.Parser p, mut SpecialContext ctx, SpecialHook
     let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
     let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
     let list<ast.TestModifier> final_mods ← ast_mods
-    let ast.DeclKind kind ← variant TestDecl { name ← name, modifiers ← final_mods, body ← body }
+    let ast.DeclKind kind ← variant TestDecl { name ← name, modifiers ← final_mods, modifier_entries ← mod_entries, body ← body }
     let ids.DeclId decl_id ← insert_decl_node(p, kind, sp, anns, leading, trailing, parent)
     ctx.test_case_meta.append(TestCaseMeta { decl ← decl_id, name ← name, modifiers ← mods.meta, is_async ← is_async, span ← sp })
     ctx.record_head(decl_id, HeadTest, sp)
@@ -1996,7 +2016,7 @@ fn classify_decl_and_check_heads(mut parser.Parser p, mut SpecialContext ctx, id
 
             ctx.record_head(decl_id, HeadOtherDecl, dnode.span)
         }
-        case SpaceDecl let ?, ?, ?, ?, ?, ? {
+        case SpaceDecl let ?, ?, ?, ?, ?, ?, ? {
             ctx.record_head(decl_id, HeadSpace, dnode.span)
         }
         case EnumDecl let ?, ?, ? {
@@ -2650,7 +2670,7 @@ describe "D9 specialized heads: space, kernel, route, and testsuite" {
             mut bool ok_en ← false
 
             match node.kind {
-                case SpaceDecl let ?, tps, ?, ?, ?, ? {
+                case SpaceDecl let ?, tps, ?, ?, ?, ?, ? {
                     if tps.length() ≡ 3 {
                         let ast.SpaceParamKind ∪ none sk0 ← tps[0].space_kind
                         let ast.SpaceParamKind ∪ none sk1 ← tps[1].space_kind
@@ -2705,7 +2725,7 @@ describe "D9 specialized heads: space, kernel, route, and testsuite" {
             mut bool ok_la ← false
 
             match node.kind {
-                case SpaceDecl let ?, tps, ?, ?, ?, ? {
+                case SpaceDecl let ?, tps, ?, ?, ?, ?, ? {
                     if tps.length() ≡ 4 {
                         let ast.SpaceParamKind ∪ none sk0 ← tps[0].space_kind
                         let ast.SpaceParamKind ∪ none sk1 ← tps[1].space_kind

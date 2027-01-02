@@ -111,6 +111,12 @@ union WitnessRangeBound {
     WbName {
         symbol.SymbolId name
         bool lifted
+    },
+    WbAffine {
+        symbol.SymbolId name
+        bool lifted
+        string digits
+        bool negative
     }
 }
 
@@ -811,6 +817,7 @@ fn lower_range_bound_witness(ast.RangeBound bound) → WitnessRangeBound {
         }
         case BoundUnbounded let negative, ? then return variant WbUnbounded { negative ← negative }
         case BoundName let name, lifted, ? then return variant WbName { name ← name.name, lifted ← lifted }
+        case BoundAffine let name, lifted, digits, negative, ? then return variant WbAffine { name ← name.name, lifted ← lifted, digits ← digits, negative ← negative }
     }
 }
 
@@ -894,6 +901,32 @@ fn capture_node_form(mut TypeLowerContext ctx, ast.TypeSyntaxNode node, TypeId b
 # =========================================================================
 # Shape and index-expression lowering
 # =========================================================================
+fn lower_shape_affine(mut TypeLowerContext ctx, ast.ShapeExpr base, u64 offset, bool negative) → IndexId ∪ none {
+    let IndexId ∪ none b ← lower_shape_expr(mut ctx, base)
+
+    if b ⊨ none then return null
+
+    let signed signed_off ← when negative then -(offset ↦ signed ⊥ 0) else offset ↦ signed ⊥ 0
+    return table.table_intern_index(mut ctx.types, variant Affine { base ← b.index, offset ← signed_off })
+}
+
+fn lower_shape_binary_unspecified(mut TypeLowerContext ctx, ast.ShapeExpr lhs, ast.ShapeExpr rhs) → IndexId ∪ none {
+    let IndexId ∪ none l ← lower_shape_expr(mut ctx, lhs)
+    let IndexId ∪ none r ← lower_shape_expr(mut ctx, rhs)
+
+    if l ⊨ none or r ⊨ none then return null
+
+    return table.table_intern_index(mut ctx.types, variant Unspecified)
+}
+
+fn lower_shape_div_unspecified(mut TypeLowerContext ctx, ast.ShapeExpr base) → IndexId ∪ none {
+    let IndexId ∪ none b ← lower_shape_expr(mut ctx, base)
+
+    if b ⊨ none then return null
+
+    return table.table_intern_index(mut ctx.types, variant Unspecified)
+}
+
 @ public
 fn lower_shape_expr(mut TypeLowerContext ctx, ast.ShapeExpr shape) → IndexId ∪ none {
     match shape {
@@ -951,6 +984,11 @@ fn lower_shape_expr(mut TypeLowerContext ctx, ast.ShapeExpr shape) → IndexId �
         }
         case ShapeRange let range then return lower_length_range_index(mut ctx, range)
         case ShapeProj let ?, ?, ? then return table.table_intern_index(mut ctx.types, variant Unspecified)
+        case ShapeAdd let base, offset, ? then return lower_shape_affine(mut ctx, base, offset, false)
+        case ShapeSub let base, offset, ? then return lower_shape_affine(mut ctx, base, offset, true)
+        case ShapeAddExpr let lhs, rhs, ? then return lower_shape_binary_unspecified(mut ctx, lhs, rhs)
+        case ShapeSubExpr let lhs, rhs, ? then return lower_shape_binary_unspecified(mut ctx, lhs, rhs)
+        case ShapeDiv let base, ?, ? then return lower_shape_div_unspecified(mut ctx, base)
     }
 }
 

@@ -245,7 +245,7 @@ fn collect_selective_import(mut CollectState st, symbol.SymbolId path, bool is_p
     }
 }
 
-fn collect_import_decl(mut CollectState st, symbol.SymbolId path, bool is_public, ast.ImportKind kind, list<ast.ImportBinding> bindings, scope.VisibilityTier vis, list<scope.AnnotationRecord> anns, span_mod.Span sp) → void {
+fn collect_import_decl(mut CollectState st, symbol.SymbolId path, bool is_public, ast.ImportKind kind, list<ast.ImportBinding> bindings, bool inferred, scope.VisibilityTier vis, list<scope.AnnotationRecord> anns, span_mod.Span sp) → void {
     match kind {
         case ImportSelective {
             collect_selective_import(mut st, path, is_public, bindings, vis, anns)
@@ -257,8 +257,7 @@ fn collect_import_decl(mut CollectState st, symbol.SymbolId path, bool is_public
     if bindings.length() ≻ 0 {
         let ast.ImportBinding first ← bindings[0]
         let ast.Ident target ← first.alias ⁇ first.name
-        let bool is_default ← first.alias ⊨ none
-        collect_namespace_import(mut st, path, is_public, target.name, first.name.name, is_default, vis, anns, target.span)
+        collect_namespace_import(mut st, path, is_public, target.name, first.name.name, inferred, vis, anns, target.span)
         return
     }
 
@@ -343,7 +342,7 @@ fn collect_decl_node(mut CollectState st, ast.DeclNode decl, list<scope.Annotati
         case SchemaDecl let name, ?, ? {
             let DefId ∪ none ? ← define_decl_symbol(mut st, name.name, scope.sym_schema(), vis, anns, false, name.span)
         }
-        case SpaceDecl let name, ?, axes, ?, methods, ? {
+        case SpaceDecl let name, ?, axes, ?, methods, ?, ? {
             let DefId ∪ none space_def ← define_decl_symbol(mut st, name.name, scope.sym_space(), vis, anns, false, name.span)
             collect_space_members(mut st, space_def, axes, methods)
         }
@@ -355,8 +354,8 @@ fn collect_decl_node(mut CollectState st, ast.DeclNode decl, list<scope.Annotati
             let DefId ∪ none union_def ← define_decl_symbol(mut st, name.name, scope.sym_enum(), vis, anns, false, name.span)
             collect_union_variants(mut st, union_def, variants)
         }
-        case ImportDecl let path, is_public, kind, bindings {
-            collect_import_decl(mut st, path, is_public, kind, bindings, vis, anns, decl.span)
+        case ImportDecl let path, is_public, kind, bindings, inferred {
+            collect_import_decl(mut st, path, is_public, kind, bindings, inferred, vis, anns, decl.span)
         }
         default {}
     }
@@ -556,7 +555,7 @@ describe "E3 collect declaration pass" {
         do {
             let ast.ImportBinding b1 ← ast.ImportBinding { name ← ast.ident_new(read_sym, span_mod.span_new(10, 19)), alias ← ast.ident_new(alias_sym, span_mod.span_new(23, 25)), span ← span_mod.span_new(10, 25) }
             let ast.ImportBinding b2 ← ast.ImportBinding { name ← ast.ident_new(read_sym, span_mod.span_new(27, 36)), alias ← ast.ident_new(alias_sym, span_mod.span_new(40, 42)), span ← span_mod.span_new(27, 42) }
-            let ast.DeclKind k_imp ← variant ImportDecl { path ← path_sym, is_public ← false, kind ← ImportSelective, bindings ← [b1, b2] }
+            let ast.DeclKind k_imp ← variant ImportDecl { path ← path_sym, is_public ← false, kind ← ImportSelective, bindings ← [b1, b2], inferred ← false }
             let StmtId s_imp ← push_decl_stmt(ast_store, k_imp, [], span_mod.span_new(0, 44))
             let ast.Program prog ← ast.program_new(syn_u, null, [s_imp], [], [], span_mod.span_new(0, 44))
             let CollectOutput out ← collect_unit(ast_store, prog, interner, types, "imports.fab")
@@ -624,8 +623,8 @@ describe "E3 collect declaration pass" {
         let symbol.SymbolId red_sym ← interner.intern("Red")
 
         do {
-            let ast.DeclKind k_imp1 ← variant ImportDecl { path ← path_a, is_public ← false, kind ← ImportBare, bindings ← [] }
-            let ast.DeclKind k_imp2 ← variant ImportDecl { path ← path_b, is_public ← false, kind ← ImportBare, bindings ← [] }
+            let ast.DeclKind k_imp1 ← variant ImportDecl { path ← path_a, is_public ← false, kind ← ImportBare, bindings ← [], inferred ← true }
+            let ast.DeclKind k_imp2 ← variant ImportDecl { path ← path_b, is_public ← false, kind ← ImportBare, bindings ← [], inferred ← true }
             let ast.DeclKind k_pat ← variant VarDecl { mutability ← ast.AstMutability.Immutable, await_form ← null, ty ← null, binding ← variant BindArray { elements ← [], rest ← null, span ← span_mod.span_new(48, 60) }, init ← null, compile_time ← false }
             let ast.EnumMember m1 ← ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(red_sym, span_mod.span_new(70, 73)), value ← null, span ← span_mod.span_new(70, 73) }
             let ast.EnumMember m2 ← ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(red_sym, span_mod.span_new(75, 78)), value ← null, span ← span_mod.span_new(75, 78) }
@@ -667,8 +666,8 @@ describe "E3 collect declaration pass" {
         assert interner.lookup("fresh_mod") ⊨ none
 
         do {
-            let ast.DeclKind k_imp1 ← variant ImportDecl { path ← path_a, is_public ← false, kind ← ImportBare, bindings ← [] }
-            let ast.DeclKind k_imp2 ← variant ImportDecl { path ← path_b, is_public ← false, kind ← ImportBare, bindings ← [] }
+            let ast.DeclKind k_imp1 ← variant ImportDecl { path ← path_a, is_public ← false, kind ← ImportBare, bindings ← [], inferred ← true }
+            let ast.DeclKind k_imp2 ← variant ImportDecl { path ← path_b, is_public ← false, kind ← ImportBare, bindings ← [], inferred ← true }
             let StmtId s_imp1 ← push_decl_stmt(ast_store, k_imp1, [], span_mod.span_new(0, 22))
             let StmtId s_imp2 ← push_decl_stmt(ast_store, k_imp2, [], span_mod.span_new(24, 46))
             let ast.Program prog ← ast.program_new(syn_u, null, [s_imp1, s_imp2], [], [], span_mod.span_new(0, 46))
@@ -684,6 +683,31 @@ describe "E3 collect declaration pass" {
             assert errs.length() ≡ 1
             assert (diagnostic.diagnostic_effective_code(errs[0]) ⁇ "") ≡ "E0557"
             assert (diagnostic.arg_value(errs[0].args, "name") ⁇ "") ≡ "fresh_mod"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "preserves explicit inferred=false on alias-less let import binding" {
+        let SynUnitId syn_u ← make_unit_id(8)
+        let TypeUnitId typ_u ← unit_id_new(8)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(8)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId path_sym ← interner.intern("radix-diagnostics:span")
+        let symbol.SymbolId mod_sym ← interner.intern("span_mod")
+
+        do {
+            let ast.ImportBinding binding ← ast.ImportBinding { name ← ast.ident_new(mod_sym, span_mod.span_new(40, 48)), alias ← null, span ← span_mod.span_new(40, 48) }
+            let ast.DeclKind k_imp ← variant ImportDecl { path ← path_sym, is_public ← false, kind ← ImportAlias, bindings ← [binding], inferred ← false }
+            let StmtId s_imp ← push_decl_stmt(ast_store, k_imp, [], span_mod.span_new(0, 48))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_imp], [], [], span_mod.span_new(0, 48))
+            let CollectOutput out ← collect_unit(ast_store, prog, interner, types, "explicit_import.fab")
+
+            assert out.ok
+            assert out.imports.length() ≡ 1
+            assert ¬ out.imports[0].is_inferred
         }
         catch unexpected {
             assert false

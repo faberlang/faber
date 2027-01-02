@@ -332,11 +332,17 @@ fn decl_expr_generic_arg_reader(mut parser.Parser p, mut parser_expr.ExprContext
     return parser_types.parse_type_argument(p, mut ts, parent, parser_types.default_expr_reader)
 }
 
+fn decl_expr_is_type_rhs_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let parser_expr.ExprContext ? ← ctx
+    mut parser_types.TypeParseState ts ← parser_types.make_type_parse_state()
+    return parser_types.parse_is_type_rhs(p, mut ts, parent, parser_types.default_expr_reader)
+}
+
 # Construct the `./types`-backed `ExprHooks` adapter.
 @ public
 fn make_decl_expr_hooks(parser_types.TypeParseState type_state) → ExprHooks {
     let parser_types.TypeParseState ? ← type_state
-    return parser_expr.make_expr_hooks(decl_expr_type_reader, decl_expr_conv_target_reader, decl_expr_generic_arg_reader, parser_expr.default_aggregate_reader)
+    return ExprHooks { type_reader ← decl_expr_type_reader, conversion_target_reader ← decl_expr_conv_target_reader, generic_arg_reader ← decl_expr_generic_arg_reader, aggregate_reader ← parser_expr.default_aggregate_reader, is_type_rhs_reader ← decl_expr_is_type_rhs_reader }
 }
 
 # Default block reader delegating to D3's `Parser.parse_block`.
@@ -361,6 +367,12 @@ fn default_type_reader(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ 
     return parser_types.parse_type(p, mut ctx.type_state, parent, parser_types.default_expr_reader)
 }
 
+# Default type-before-name reader delegating to D4's `types.parse_type_before_name`.
+@ public
+fn default_type_before_name_reader(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    return parser_types.parse_type_before_name(p, mut ctx.type_state, parent, parser_types.default_expr_reader)
+}
+
 # Default statement reader delegating to D3's `Parser.parse_statement`.
 @ public
 fn default_stmt_reader(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
@@ -378,6 +390,7 @@ class DeclHooks {
     let (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_reader
     let (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader
     let (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError stmt_reader
+    let (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_before_name_reader
 
     fn parse_block(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
         return self.block_reader(mut p, mut ctx, parent)
@@ -391,6 +404,10 @@ class DeclHooks {
         return self.type_reader(mut p, mut ctx, parent)
     }
 
+    fn parse_type_before_name(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        return self.type_before_name_reader(mut p, mut ctx, parent)
+    }
+
     fn parse_stmt(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
         return self.stmt_reader(mut p, mut ctx, parent)
     }
@@ -399,7 +416,7 @@ class DeclHooks {
 # Construct a custom `DeclHooks` bundle supplying a caller block/expr/type/stmt reader.
 @ public
 fn make_decl_hooks((mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ast.BlockStmt ∪ none ⇥ storage.StorageError block_reader, (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError expr_reader, (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError type_reader, (mut parser.Parser, mut DeclContext, ids.NodeId ∪ none) → ids.StmtId ∪ none ⇥ storage.StorageError stmt_reader) → DeclHooks {
-    return DeclHooks { block_reader ← block_reader, expr_reader ← expr_reader, type_reader ← type_reader, stmt_reader ← stmt_reader }
+    return DeclHooks { block_reader ← block_reader, expr_reader ← expr_reader, type_reader ← type_reader, stmt_reader ← stmt_reader, type_before_name_reader ← default_type_before_name_reader }
 }
 
 # Construct the default declaration hooks wired to D3, D4, and D5.
@@ -422,12 +439,12 @@ fn decl_kind_tag(ast.DeclKind kind) → string {
         case InterfaceDecl let ?, ?, ?, ? then return "interface"
         case TypeAliasDecl let ?, ?, ? then return "type_alias"
         case SchemaDecl let ?, ?, ? then return "schema"
-        case SpaceDecl let ?, ?, ?, ?, ?, ? then return "space"
+        case SpaceDecl let ?, ?, ?, ?, ?, ?, ? then return "space"
         case EnumDecl let ?, ?, ? then return "enum"
         case UnionDecl let ?, ?, ?, ?, ? then return "union"
-        case ImportDecl let ?, ?, ?, ? then return "import"
+        case ImportDecl let ?, ?, ?, ?, ? then return "import"
         case DescribeDecl let ?, ?, ?, ? then return "describe"
-        case TestDecl let ?, ?, ? then return "test"
+        case TestDecl let ?, ?, ?, ? then return "test"
     }
 }
 
@@ -997,6 +1014,46 @@ fn parse_raw_arg_symbol(mut parser.Parser p) → symbol.SymbolId ∪ none {
     }
 }
 
+fn resolve_ident_name(parser.Parser p, ast.Ident ident) → string {
+    let symbol.SymbolId raw_sym ← ident.name
+    return p.interner.resolve(symbol.symbol_new(raw_sym.unit, raw_sym.index)) ⁇ ""
+}
+
+fn ann_expr_raw_value(parser.Parser p, ids.ExprId expr_id) → string ⇥ storage.StorageError {
+    let ast.ExprNode node ← p.ast.expr(expr_id)
+
+    match node.kind {
+        case LiteralExpr let lit {
+            match lit {
+                case LitString let sym then return p.interner.resolve(sym) ⁇ ""
+                case LitAscii let sym then return p.interner.resolve(sym) ⁇ ""
+                case LitTemplate let sym then return p.interner.resolve(sym) ⁇ ""
+                case LitInt let val then return "§"(val)
+                case LitBool let val then return when val then "true" else "false"
+                case LitNull then return "null"
+                case LitFloatText let ?, sym then return p.interner.resolve(sym) ⁇ ""
+                default then return "expr"
+            }
+        }
+        case IdentExpr let ident then return resolve_ident_name(p, ident)
+        case KeywordLiteralExpr let ?, ident then return resolve_ident_name(p, ident)
+        default then return "expr"
+    }
+}
+
+fn ann_type_raw_value(parser.Parser p, ids.TypeSyntaxId ty_id) → string ⇥ storage.StorageError {
+    let ast.TypeSyntaxNode node ← p.ast.type_syntax(ty_id)
+
+    match node.kind {
+        case NamedType let name, ? {
+            let string resolved ← resolve_ident_name(p, name)
+            return when resolved.length() ≻ 0 then resolved else "type"
+        }
+        case InferType then return "_"
+        default then return "type"
+    }
+}
+
 fn parse_one_ann_field(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, string family) → ast.AnnotationField ∪ none ⇥ storage.StorageError {
     let span_mod.Span f_start ← p.current_span()
     let ast.Ident ∪ none fname ← parse_name_or_underscore(mut p)
@@ -1011,20 +1068,24 @@ fn parse_one_ann_field(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks
         return null
     }
 
-    let string f_text ← p.interner.resolve(fname.name) ⁇ ""
+    let string f_text ← resolve_ident_name(p, fname)
     let bool is_type_field ← (family ∈ ["optio", "operandus"] and f_text ∈ ["type", "typus"]) or (family ∈ ["faber", "radix"] and f_text ≡ "allowed")
     mut string raw_val ← ""
+    mut ids.ExprId ∪ none saved_expr ← null
+    mut ids.TypeSyntaxId ∪ none saved_ty ← null
 
     if is_type_field {
         let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx, null)
-        raw_val ← when ty ⊭ none then "type" else ""
+        saved_ty ← ty
+        raw_val ← when ty ⊭ none then ann_type_raw_value(p, ty) else ""
     }
     else {
         let ids.ExprId ∪ none expr_id ← hooks.parse_expr(mut p, mut ctx, null)
-        raw_val ← when expr_id ⊭ none then "expr" else ""
+        saved_expr ← expr_id
+        raw_val ← when expr_id ⊭ none then ann_expr_raw_value(p, expr_id) else ""
     }
 
-    return ast.AnnotationField { name ← fname, raw_value ← raw_val, span ← span_mod.span_merge(f_start, p.previous_span()) }
+    return ast.AnnotationField { name ← fname, raw_value ← raw_val, span ← span_mod.span_merge(f_start, p.previous_span()), expr_id ← saved_expr, ty_id ← saved_ty }
 }
 
 fn check_list_sep_rbrace(mut parser.Parser p, diagnostic.ParseErrorKind kind, string label) → bool {
@@ -1210,7 +1271,7 @@ fn parse_one_annotation(mut parser.Parser p, mut DeclContext ctx, DeclHooks hook
         return null
     }
 
-    let string raw_spelling ← p.interner.resolve(ann_name.name) ⁇ ""
+    let string raw_spelling ← resolve_ident_name(p, ann_name)
     let string family ← canonical_annotation_family(raw_spelling)
 
     if family ≡ "radix" {
@@ -1458,7 +1519,7 @@ fn parse_one_param(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks) �
     let span_mod.Span start ← p.current_span()
     let bool is_rest ← eat_kw(mut p, ctx, "rest", "ceteri")
     let bool is_axis ← eat_kw(mut p, ctx, "axis", "axis")
-    let ids.TypeSyntaxId ∪ none parsed_ty ← hooks.parse_type(mut p, mut ctx, null)
+    let ids.TypeSyntaxId ∪ none parsed_ty ← hooks.parse_type_before_name(mut p, mut ctx, null)
 
     if parsed_ty ⊨ none {
         p.record_error("E0357", diagnostic.ParameterInvalid, p.current_span(), "expected parameter type")
@@ -2048,7 +2109,7 @@ fn parse_import_record_body(mut parser.Parser p, mut DeclContext ctx, list<ast.A
     let ImportTailResult tail ← finalize_import_record_bindings(mut p, st, path_sym, start)
     let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
     let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
-    let ast.DeclKind kind ← variant ImportDecl { path ← path_sym, is_public ← st.is_public, kind ← tail.kind, bindings ← tail.bindings }
+    let ast.DeclKind kind ← variant ImportDecl { path ← path_sym, is_public ← st.is_public, kind ← tail.kind, bindings ← tail.bindings, inferred ← tail.inferred }
     let ids.DeclId decl_id ← insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
     ctx.record_import(decl_id, tail.clause, null, tail.inferred, tail.wildcard)
     return decl_id
@@ -2067,7 +2128,7 @@ fn parse_import_target_opt(mut parser.Parser p, DeclContext ctx) → ast.Ident �
 
     if word ⊨ none then return null
 
-    let string spelled ← p.interner.resolve(word.name) ⁇ ""
+    let string spelled ← resolve_ident_name(p, word)
 
     if ¬ is_valid_import_target(spelled) {
         p.record_error("E0445", diagnostic.ImportInvalid, word.span, "unknown import target '§'"(spelled))
@@ -2076,18 +2137,103 @@ fn parse_import_target_opt(mut parser.Parser p, DeclContext ctx) → ast.Ident �
     return word
 }
 
+fn is_import_binding_name(token.Token tok) → bool {
+    return tok_ident_sym(tok) ⊭ none or tok_is_kind(tok, "_")
+}
+
+fn tok_is_import_store_op(token.Token tok) → bool {
+    match tok.kind {
+        case Assign then return true
+        case ConversioAssign then return true
+        case ConversioShapedAssign then return true
+        case token.TokenKind.AwaitAssign then return true
+        default then return false
+    }
+}
+
+fn import_let_starts_binding(parser.Parser p) → bool {
+    if tok_is_kind(p.peek_at(1), "{") {
+        mut unsigned offset ← 2
+        mut unsigned depth ← 1
+
+        for ∞ while depth ≻ 0 {
+            let token.Token tok ← p.peek_at(offset)
+
+            if tok_is_kind(tok, "eof") then return false
+
+            if tok_is_kind(tok, "{") {
+                depth ↑
+            }
+            elif tok_is_kind(tok, "}") {
+                depth ↓
+            }
+
+            offset ↑
+        }
+
+        return ¬ tok_is_import_store_op(p.peek_at(offset))
+    }
+
+    if ¬ is_import_binding_name(p.peek_at(1)) then return false
+
+    return ¬ p.same_line_between_offsets(1, 2) or ¬ is_import_binding_name(p.peek_at(2))
+}
+
+fn import_const_starts_selective_list(parser.Parser p, DeclContext ctx) → bool {
+    let token.Token next ← p.peek_at(1)
+
+    if tok_is_kind(next, "eof") or tok_is_kind(next, ",") or tok_is_kind(next, "*") or check_kw_at(p, ctx, 1, "as", "ut") {
+        return true
+    }
+
+    if ¬ is_import_binding_name(next) then return false
+
+    let token.Token after ← p.peek_at(2)
+
+    if tok_is_kind(after, "eof") or tok_is_kind(after, ",") or tok_is_kind(after, "*") or check_kw_at(p, ctx, 2, "as", "ut") {
+        return true
+    }
+
+    return check_kw_at(p, ctx, 2, "let", "sit") or check_kw_at(p, ctx, 2, "const", "fixum") or check_kw_at(p, ctx, 2, "mut", "varia") or check_kw_at(p, ctx, 2, "fn", "functio") or check_kw_at(p, ctx, 2, "class", "genus") or check_kw_at(p, ctx, 2, "import", "importa")
+}
+
+fn at_following_import_decl(parser.Parser p, DeclContext ctx) → bool {
+    if ¬ check_kw(p, ctx, "import", "importa") then return false
+
+    if check_kw_at(p, ctx, 1, "from", "ex") or tok_is_kind(p.peek_at(1), "{") then return true
+
+    return tok_ident_sym(p.peek_at(1)) ⊭ none and tok_string_sym(p.peek_at(2)) ⊭ none
+}
+
+fn is_import_decl_stop_word(string word) → bool {
+    return word ∈ ["import", "importa", "let", "sit", "mut", "varia", "const", "fixum", "ref", "de", "fn", "functio", "kernel", "nucleum", "class", "genus", "interface", "implendum", "enum", "ordo", "union", "discretio", "type", "typus", "schema", "space", "spatium", "main", "incipit", "test", "proba", "describe", "probandum", "answer", "responde", "module", "regio", "if", "si", "for", "itera", "switch", "elige", "match", "discerne", "return", "redde", "guard", "custodi", "do", "fac", "throw", "iace", "panic", "assert", "confirma", "require", "requirit", "reject", "reice", "pass", "tacet"]
+}
+
+fn import_binding_continues_expression(parser.Parser p, DeclContext ctx) → bool {
+    let token.Token after ← p.peek_at(1)
+
+    if tok_is_kind(after, "eof") or tok_is_kind(after, "@") or check_kw_at(p, ctx, 1, "as", "ut") then return false
+
+    let symbol.SymbolId ∪ none sym ← tok_ident_sym(after)
+
+    if sym ⊭ none {
+        let string word ← p.interner.resolve(sym) ⁇ ""
+        return ¬ is_import_decl_stop_word(word)
+    }
+
+    return true
+}
+
 fn at_import_bare_name_stop(parser.Parser p, DeclContext ctx) → bool {
     let token.Token cur ← p.peek()
 
     if p.is_at_end() or tok_is_kind(cur, "@") or tok_is_kind(cur, "}") then return true
 
-    if raw_newline_between(p, 0, 0) then return false
-
-    if check_decl_keyword(p, ctx) then return true
+    if at_following_import_decl(p, ctx) or check_decl_keyword(p, ctx) then return true
 
     if check_kw(p, ctx, "main", "incipit") or check_kw(p, ctx, "test", "proba") or check_kw(p, ctx, "describe", "probandum") then return true
 
-    return false
+    return import_binding_continues_expression(p, ctx)
 }
 
 fn parse_import_let_tail(mut parser.Parser p, DeclContext ctx) → ImportTailResult {
@@ -2140,8 +2286,11 @@ fn parse_import_bare_tail(mut parser.Parser p, DeclContext ctx) → ImportTailRe
     return ImportTailResult { kind ← kind, clause ← ClauseBare, bindings ← bindings, inferred ← false, wildcard ← false }
 }
 
-fn parse_import_sugar_tail(mut parser.Parser p, DeclContext ctx, bool targeted, symbol.SymbolId path_sym, span_mod.Span path_span) → ImportTailResult {
-    if eat_kw(mut p, ctx, "let", "sit") then return parse_import_let_tail(mut p, ctx)
+fn parse_import_sugar_tail(mut parser.Parser p, DeclContext ctx, bool targeted, bool explicit_public, symbol.SymbolId path_sym, span_mod.Span path_span) → ImportTailResult {
+    if check_kw(p, ctx, "let", "sit") and import_let_starts_binding(p) {
+        p.advance()
+        return parse_import_let_tail(mut p, ctx)
+    }
 
     if ¬ p.raw_newline_before_next_word() and tok_is_kind(p.peek(), "{") {
         p.record_error("E1866", diagnostic.ImportInvalid, p.current_span(), "selective imports require braces with 'let { ... }'")
@@ -2153,11 +2302,12 @@ fn parse_import_sugar_tail(mut parser.Parser p, DeclContext ctx, bool targeted, 
         return parse_import_wildcard_tail(mut p, ctx, star_sp)
     }
 
-    if eat_kw(mut p, ctx, "const", "fixum") {
+    if check_kw(p, ctx, "const", "fixum") and import_const_starts_selective_list(p, ctx) {
+        p.advance()
         return ImportTailResult { kind ← ast.ImportSelective, clause ← ClauseConst, bindings ← parse_legacy_selective_members(mut p, ctx), inferred ← false, wildcard ← false }
     }
 
-    if tok_ident_sym(p.peek()) ⊭ none and ¬ at_import_bare_name_stop(p, ctx) {
+    if is_import_binding_name(p.peek()) and (explicit_public or ¬ at_import_bare_name_stop(p, ctx)) and ¬ at_following_import_decl(p, ctx) and ¬ check_decl_keyword(p, ctx) {
         return parse_import_bare_tail(mut p, ctx)
     }
 
@@ -2210,10 +2360,10 @@ fn parse_import_decl(mut parser.Parser p, mut DeclContext ctx, list<ast.Annotati
     }
 
     let bool is_public ← eat_kw(mut p, ctx, "public", "publica")
-    let ImportTailResult tail ← parse_import_sugar_tail(mut p, ctx, target ⊭ none, path_sym, path_span)
+    let ImportTailResult tail ← parse_import_sugar_tail(mut p, ctx, target ⊭ none, is_public, path_sym, path_span)
     let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
     let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
-    let ast.DeclKind kind ← variant ImportDecl { path ← path_sym, is_public ← is_public, kind ← tail.kind, bindings ← tail.bindings }
+    let ast.DeclKind kind ← variant ImportDecl { path ← path_sym, is_public ← is_public, kind ← tail.kind, bindings ← tail.bindings, inferred ← tail.inferred }
     let ids.DeclId decl_id ← insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
     ctx.record_import(decl_id, tail.clause, target, tail.inferred, tail.wildcard)
     return decl_id
@@ -2441,7 +2591,7 @@ fn check_var_type_slot(mut parser.Parser p, ids.TypeSyntaxId ty, string kw_word,
             }
 
             if tok_is_init_op(p.peek()) {
-                let string missing_name ← p.interner.resolve(ident.name) ⁇ ""
+                let string missing_name ← resolve_ident_name(p, ident)
                 p.record_error("E0288", diagnostic.DeclarationInvalid, first_sp, "'§' requires a type slot before '§'"(kw_word, missing_name))
                 return false
             }
@@ -2504,7 +2654,7 @@ fn parse_var_decl_rest(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks
 
     if ¬ tok_is_kind(p.peek(), "[") and ¬ tok_is_kind(p.peek(), "{") {
         let span_mod.Span first_sp ← p.current_span()
-        ty ← hooks.parse_type(mut p, mut ctx, null)
+        ty ← hooks.parse_type_before_name(mut p, mut ctx, null)
 
         if ty ⊨ none {
             p.record_error("E0288", diagnostic.DeclarationInvalid, first_sp, "binding requires a type slot (use '_' to infer)")
@@ -2569,7 +2719,7 @@ fn parse_ref_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, lis
         return null
     }
 
-    let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx, null)
+    let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type_before_name(mut p, mut ctx, null)
 
     if ty ⊨ none then return null
 
@@ -3112,7 +3262,7 @@ fn parse_space_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, l
         let ids.ExprId ∪ none derived ← hooks.parse_expr(mut p, mut ctx, parent)
         let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
         let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
-        let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← [], constraints ← [], methods ← [], end_trivia ← [] }
+        let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← [], constraints ← [], methods ← [], end_trivia ← [], derived ← null }
         let ids.DeclId decl_id ← insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
 
         if derived ⊭ none {
@@ -3139,7 +3289,7 @@ fn parse_space_decl(mut parser.Parser p, mut DeclContext ctx, DeclHooks hooks, l
     expect_tok(mut p, "}", diagnostic.UnterminatedGroup, "E0357", "expected '}' to close space body")
     let trivia.CommentLine ∪ none trailing ← p.parse_inline_comment()
     let span_mod.Span sp ← span_mod.span_merge(start, p.previous_span())
-    let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← st.axes, constraints ← st.constraints, methods ← st.methods, end_trivia ← end_trivia }
+    let ast.DeclKind kind ← variant SpaceDecl { name ← name, type_params ← type_params, axes ← st.axes, constraints ← st.constraints, methods ← st.methods, end_trivia ← end_trivia, derived ← null }
     return insert_decl_node(mut p, kind, sp, anns, leading, trailing, parent)
 }
 
@@ -3301,7 +3451,9 @@ fn parse_variant_payload_fields(mut parser.Parser p, mut DeclContext ctx, DeclHo
         let ast.Ident ∪ none f_name ← parse_ident_node(mut p, diagnostic.DeclarationInvalid, "variant field name")
 
         if f_ty ⊭ none and f_name ⊭ none {
-            if name_in_shared_fields(shared_fields, f_name.name) {
+            let symbol.SymbolId f_sym ← f_name.name
+
+            if name_in_shared_fields(shared_fields, symbol.symbol_new(f_sym.unit, f_sym.index)) {
                 p.record_error("E1670", diagnostic.Expected, f_name.span, "variant field redeclares '@ shared' union field")
             }
 
@@ -3645,8 +3797,8 @@ describe "D7 declaration, annotation, binding, import, and type declarations" {
 
             mut bool bare_ok ← false
             match d0.kind {
-                case ImportDecl let ?, is_pub, kind, bindings {
-                    bare_ok ← ¬ is_pub and import_kind_tag(kind) ≡ "bare" and bindings.length() ≡ 1 and sym_text(p_en.interner, bindings[0].name.name) ≡ "fs"
+                case ImportDecl let ?, is_pub, kind, bindings, inferred {
+                    bare_ok ← ¬ is_pub and import_kind_tag(kind) ≡ "bare" and bindings.length() ≡ 1 and sym_text(p_en.interner, bindings[0].name.name) ≡ "fs" and inferred
                 }
                 default then pass
             }
@@ -3655,7 +3807,7 @@ describe "D7 declaration, annotation, binding, import, and type declarations" {
             mut bool sel_ok ← false
 
             match d1.kind {
-                case ImportDecl let ?, ?, kind, bindings {
+                case ImportDecl let ?, ?, kind, bindings, ? {
                     if import_kind_tag(kind) ≡ "selective" and bindings.length() ≡ 2 {
                         let ast.Ident ∪ none al ← bindings[1].alias
 
@@ -3671,8 +3823,8 @@ describe "D7 declaration, annotation, binding, import, and type declarations" {
 
             mut bool rec_ok ← false
             match d2.kind {
-                case ImportDecl let ?, is_pub, kind, bindings {
-                    rec_ok ← is_pub and import_kind_tag(kind) ≡ "record" and bindings.length() ≡ 1 and sym_text(p_en.interner, bindings[0].name.name) ≡ "User"
+                case ImportDecl let ?, is_pub, kind, bindings, inferred {
+                    rec_ok ← is_pub and import_kind_tag(kind) ≡ "record" and bindings.length() ≡ 1 and sym_text(p_en.interner, bindings[0].name.name) ≡ "User" and ¬ inferred
                 }
                 default then pass
             }
@@ -3715,7 +3867,7 @@ describe "D7 declaration, annotation, binding, import, and type declarations" {
             mut bool ok ← false
 
             match d0.kind {
-                case ImportDecl let ?, ?, kind, bindings {
+                case ImportDecl let ?, ?, kind, bindings, ? {
                     if import_kind_tag(kind) ≡ "selective" and bindings.length() ≡ 2 {
                         let ast.Ident ∪ none al ← bindings[1].alias
 
@@ -4033,7 +4185,7 @@ describe "D7 declaration, annotation, binding, import, and type declarations" {
             mut bool space_ok ← false
 
             match space_node.kind {
-                case SpaceDecl let ?, ?, axes, constraints, ?, ? {
+                case SpaceDecl let ?, ?, axes, constraints, ?, ?, ? {
                     space_ok ← axes.length() ≡ 1 and constraints.length() ≡ 1
                 }
                 default then pass
@@ -4221,6 +4373,170 @@ describe "D7 declaration, annotation, binding, import, and type declarations" {
             assert has_diag_code(p.diagnostics, "E0325")
             assert has_diag_code(p.diagnostics, "E0313")
             assert has_diag_code(p.diagnostics, "E1889")
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "import does not swallow following let/import/call and tracks inferred=false" {
+        let symbol.Interner interner ← symbol.interner_new(70)
+        let list<token.Token> tokens ← [
+            make_tok_ident(interner, "import", 0),
+            make_tok_ident(interner, "from", 7),
+            make_tok_str(interner, "faber:io", 12),
+            token.token_new(variant Newline, 22, 23),
+            make_tok_ident(interner, "let", 23),
+            make_tok_ident(interner, "signed", 27),
+            make_tok_ident(interner, "x", 34),
+            token.token_new(variant Assign, 36, 39),
+            token.token_integer(1 ∷ u64, 40, 41),
+            token.token_eof(41)
+        ]
+
+        let symbol.Interner i2 ← symbol.interner_new(71)
+        let list<token.Token> t2 ← [
+            make_tok_ident(i2, "import", 0),
+            make_tok_ident(i2, "from", 7),
+            make_tok_str(i2, "radix-diagnostics:span", 12),
+            make_tok_ident(i2, "let", 37),
+            make_tok_ident(i2, "span_mod", 41),
+            token.token_eof(49)
+        ]
+
+        let symbol.Interner i3 ← symbol.interner_new(72)
+        let list<token.Token> t3 ← [
+            make_tok_ident(i3, "import", 0),
+            make_tok_ident(i3, "from", 7),
+            make_tok_str(i3, "a", 12),
+            token.token_new(variant Newline, 15, 16),
+            make_tok_ident(i3, "import", 16),
+            make_tok_ident(i3, "from", 23),
+            make_tok_str(i3, "b", 28),
+            token.token_new(variant Newline, 31, 32),
+            make_tok_ident(i3, "foo", 32),
+            token.token_new(variant LParen, 35, 36),
+            token.token_new(variant RParen, 36, 37),
+            token.token_eof(37)
+        ]
+
+        let DeclHooks hooks ← default_decl_hooks()
+
+        do {
+            mut parser.Parser p1 ← parser.parser_new(ids.make_unit_id(70), tokens, interner, parser.default_parse_options())
+            mut DeclContext c1 ← decl_context_for_locale("en")
+            let list<ids.DeclId> d1 ← parse_decl_unit(mut p1, mut c1, hooks)
+            assert p1.diagnostics.length() ≡ 0
+            assert d1.length() ≡ 2
+            assert decl_kind_tag(p1.ast.decl(d1[0]).kind) ≡ "import"
+            assert decl_kind_tag(p1.ast.decl(d1[1]).kind) ≡ "var"
+
+            mut parser.Parser p2 ← parser.parser_new(ids.make_unit_id(71), t2, i2, parser.default_parse_options())
+            mut DeclContext c2 ← decl_context_for_locale("en")
+            let list<ids.DeclId> d2 ← parse_decl_unit(mut p2, mut c2, hooks)
+            assert p2.diagnostics.length() ≡ 0
+            assert d2.length() ≡ 1
+            mut bool explicit_not_inferred ← false
+
+            let ast.DeclNode d2_node ← p2.ast.decl(d2[0])
+
+            match d2_node.kind {
+                case ImportDecl let ?, ?, ?, ?, inferred then explicit_not_inferred ← ¬ inferred
+                default then pass
+            }
+
+            assert explicit_not_inferred
+
+            mut parser.Parser p3 ← parser.parser_new(ids.make_unit_id(72), t3, i3, parser.default_parse_options())
+            mut DeclContext c3 ← decl_context_for_locale("en")
+            let ids.StmtId ∪ none first_imp ← parse_decl_stmt(mut p3, mut c3, hooks, null)
+            let ids.StmtId ∪ none second_imp ← parse_decl_stmt(mut p3, mut c3, hooks, null)
+            assert p3.diagnostics.length() ≡ 0
+            assert first_imp ⊭ none and second_imp ⊭ none
+            assert (p3.ident_text(p3.peek()) ⁇ "") ≡ "foo"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses let T ? and fn(T ?) without false E0428 and preserves annotation fields" {
+        let symbol.Interner i1 ← symbol.interner_new(75)
+        let list<token.Token> t1 ← [
+            make_tok_ident(i1, "let", 0),
+            make_tok_ident(i1, "bool", 4),
+            token.token_new(variant Question, 9, 10),
+            token.token_new(variant Assign, 11, 14),
+            make_tok_ident(i1, "f", 15),
+            token.token_new(variant LParen, 16, 17),
+            token.token_new(variant RParen, 17, 18),
+            token.token_eof(18)
+        ]
+
+        let symbol.Interner i2 ← symbol.interner_new(76)
+        let list<token.Token> t2 ← [
+            make_tok_ident(i2, "fn", 0),
+            make_tok_ident(i2, "g", 3),
+            token.token_new(variant LParen, 4, 5),
+            make_tok_ident(i2, "signed", 5),
+            token.token_new(variant Question, 12, 13),
+            token.token_new(variant RParen, 13, 14),
+            token.token_new(variant Arrow, 15, 18),
+            make_tok_ident(i2, "void", 19),
+            token.token_new(variant LBrace, 24, 25),
+            token.token_new(variant RBrace, 25, 26),
+            token.token_eof(26)
+        ]
+
+        let symbol.Interner i3 ← symbol.interner_new(77)
+        let list<token.Token> t3 ← [
+            token.token_new(variant At, 0, 1),
+            make_tok_ident(i3, "cli", 2),
+            token.token_new(variant LBrace, 6, 7),
+            make_tok_ident(i3, "name", 8),
+            token.token_new(variant Eq, 13, 14),
+            make_tok_str(i3, "tool", 15),
+            token.token_new(variant Comma, 21, 22),
+            make_tok_ident(i3, "version", 23),
+            token.token_new(variant Eq, 31, 32),
+            make_tok_str(i3, "1.0", 33),
+            token.token_new(variant RBrace, 39, 40),
+            make_tok_ident(i3, "fn", 41),
+            make_tok_ident(i3, "run", 44),
+            token.token_new(variant LParen, 47, 48),
+            token.token_new(variant RParen, 48, 49),
+            token.token_new(variant LBrace, 50, 51),
+            token.token_new(variant RBrace, 51, 52),
+            token.token_eof(52)
+        ]
+
+        let DeclHooks hooks ← default_decl_hooks()
+
+        do {
+            mut parser.Parser p1 ← parser.parser_new(ids.make_unit_id(75), t1, i1, parser.default_parse_options())
+            mut DeclContext c1 ← decl_context_for_locale("en")
+            let list<ids.DeclId> d1 ← parse_decl_unit(mut p1, mut c1, hooks)
+            assert p1.diagnostics.length() ≡ 0
+            assert d1.length() ≡ 1
+
+            mut parser.Parser p2 ← parser.parser_new(ids.make_unit_id(76), t2, i2, parser.default_parse_options())
+            mut DeclContext c2 ← decl_context_for_locale("en")
+            let list<ids.DeclId> d2 ← parse_decl_unit(mut p2, mut c2, hooks)
+            assert p2.diagnostics.length() ≡ 0
+            assert d2.length() ≡ 1
+
+            mut parser.Parser p3 ← parser.parser_new(ids.make_unit_id(77), t3, i3, parser.default_parse_options())
+            mut DeclContext c3 ← decl_context_for_locale("en")
+            let list<ids.DeclId> d3 ← parse_decl_unit(mut p3, mut c3, hooks)
+            assert p3.diagnostics.length() ≡ 0
+            assert d3.length() ≡ 1
+            let ast.DeclNode dn ← p3.ast.decl(d3[0])
+            assert dn.annotations.length() ≡ 1
+            assert dn.annotations[0].fields.length() ≡ 2
+            assert dn.annotations[0].fields[0].raw_value ≡ "tool"
+            assert dn.annotations[0].fields[0].expr_id ⊭ none
+            assert dn.annotations[0].fields[1].raw_value ≡ "1.0"
+            assert dn.annotations[0].fields[1].expr_id ⊭ none
         }
         catch err {
             assert false

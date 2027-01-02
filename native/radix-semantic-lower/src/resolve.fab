@@ -976,7 +976,7 @@ fn resolve_selective_decl(mut ResolveState st, DeclId decl_id) → void {
         let ast.DeclNode decl ← st.ast_store.decl(decl_id)
 
         match decl.kind {
-            case ImportDecl let path, ?, kind, bindings {
+            case ImportDecl let path, ?, kind, bindings, ? {
                 match kind {
                     case ImportSelective {
                         resolve_selective_import_decl(mut st, path, bindings, decl_id.node.raw)
@@ -1441,6 +1441,17 @@ fn resolve_shape_expr(mut ResolveState st, ast.ShapeExpr shape, signed node_raw)
                 resolve_shape_expr(mut st, dim, node_raw)
             }
         }
+        case ShapeAdd let base, ?, ? then resolve_shape_expr(mut st, base, node_raw)
+        case ShapeSub let base, ?, ? then resolve_shape_expr(mut st, base, node_raw)
+        case ShapeAddExpr let lhs, rhs, ? {
+            resolve_shape_expr(mut st, lhs, node_raw)
+            resolve_shape_expr(mut st, rhs, node_raw)
+        }
+        case ShapeSubExpr let lhs, rhs, ? {
+            resolve_shape_expr(mut st, lhs, node_raw)
+            resolve_shape_expr(mut st, rhs, node_raw)
+        }
+        case ShapeDiv let base, ?, ? then resolve_shape_expr(mut st, base, node_raw)
     }
 }
 
@@ -2721,13 +2732,23 @@ fn resolve_generic_bounds_and_defaults(mut ResolveState st, list<ast.TypeParam> 
     }
 }
 
+fn param_type_is_mut(ResolveState st, TypeSyntaxId ty_id) → bool {
+    do {
+        let ast.TypeSyntaxNode node ← st.ast_store.type_syntax(ty_id)
+        return node.mode ⊭ none and node.mode ≡ ast.ModeMut
+    }
+    catch err {
+        return false
+    }
+}
+
 fn resolve_func_params(mut ResolveState st, list<ast.Param> params, signed decl_raw) → void {
     for from params let p {
         resolve_type_syntax(mut st, p.ty)
         let ast.Ident binding ← p.alias ⁇ p.name
 
         if sym_text(st.interner, p.name.name) ≢ "?" {
-            let bool is_mut ← is_param_mut(p.mode)
+            let bool is_mut ← is_param_mut(p.mode) or param_type_is_mut(st, p.ty)
             let DefId ∪ none ? ← define_local(mut st, binding.name, scope.sym_param(), is_mut, binding.span, decl_raw, "param")
         }
 
@@ -2921,9 +2942,9 @@ fn resolve_decl_kind_types(mut ResolveState st, ast.DeclKind kind, signed raw) �
         case TypeAliasDecl let name, type_params, ty then resolve_type_alias_decl(mut st, name, type_params, ty, raw)
         case UnionDecl let name, type_params, shared_fields, variants, ? then resolve_union_decl(mut st, name, type_params, shared_fields, variants, raw)
         case SchemaDecl let ?, columns, ? then resolve_schema_decl(mut st, columns)
-        case SpaceDecl let name, type_params, axes, constraints, methods, ? then resolve_space_decl(mut st, name, type_params, axes, constraints, methods, raw)
+        case SpaceDecl let name, type_params, axes, constraints, methods, ?, ? then resolve_space_decl(mut st, name, type_params, axes, constraints, methods, raw)
         case DescribeDecl let ?, hooks, members, ? then resolve_describe_decl(mut st, hooks, members)
-        case TestDecl let ?, ?, body then resolve_block(mut st, body)
+        case TestDecl let ?, ?, ?, body then resolve_block(mut st, body)
         default {}
     }
 }
@@ -3114,7 +3135,7 @@ describe "E5 resolve identifiers, nominal types, and member spellings" {
         let DefId imported_vec_def ← def_id_new(typ_u, 9001)
 
         do {
-            let ast.DeclKind imp_k ← variant ImportDecl { path ← path_sym, is_public ← false, kind ← ImportBare, bindings ← [] }
+            let ast.DeclKind imp_k ← variant ImportDecl { path ← path_sym, is_public ← false, kind ← ImportBare, bindings ← [], inferred ← true }
             let StmtId s_imp ← mk_decl_stmt(ast_store, imp_k, span_mod.span_new(0, 15))
 
             let TypeSyntaxId t_ref ← mk_named_type(ast_store, t_sym, [], span_mod.span_new(30, 31))
@@ -3386,7 +3407,7 @@ describe "E5 resolve identifiers, nominal types, and member spellings" {
         do {
             let ast.ImportBinding b_ok ← ast.ImportBinding { name ← ast.ident_new(box_sym, span_mod.span_new(10, 13)), alias ← null, span ← span_mod.span_new(10, 13) }
             let ast.ImportBinding b_miss ← ast.ImportBinding { name ← ast.ident_new(missing_sym, span_mod.span_new(15, 21)), alias ← null, span ← span_mod.span_new(15, 21) }
-            let ast.DeclKind imp_k ← variant ImportDecl { path ← path_sym, is_public ← false, kind ← ImportSelective, bindings ← [b_ok, b_miss] }
+            let ast.DeclKind imp_k ← variant ImportDecl { path ← path_sym, is_public ← false, kind ← ImportSelective, bindings ← [b_ok, b_miss], inferred ← false }
             let StmtId s_imp ← mk_decl_stmt(ast_store, imp_k, span_mod.span_new(0, 22))
             let TypeSyntaxId box_ty ← mk_named_type(ast_store, box_sym, [], span_mod.span_new(24, 27))
             let StmtId s_var ← mk_var_stmt(ast_store, x_sym, box_ty, null, span_mod.span_new(24, 29))
@@ -3537,7 +3558,7 @@ describe "E5 resolve identifiers, nominal types, and member spellings" {
         do {
             let ast.ContractRef cref ← ast.ContractRef { name ← ast.ident_new(bad_bound, span_mod.span_new(10, 22)), args ← [], span ← span_mod.span_new(10, 22) }
             let ast.TypeParam tp ← ast.TypeParam { kind ← GenericType, space_kind ← null, name ← ast.ident_new(t_sym, span_mod.span_new(6, 7)), numeric_kind ← null, default_type ← null, bounds ← [cref], span ← span_mod.span_new(6, 22) }
-            let ast.DeclKind spk ← variant SpaceDecl { name ← ast.ident_new(sp_sym, span_mod.span_new(0, 4)), type_params ← [tp], axes ← [], constraints ← [], methods ← [], end_trivia ← [] }
+            let ast.DeclKind spk ← variant SpaceDecl { name ← ast.ident_new(sp_sym, span_mod.span_new(0, 4)), type_params ← [tp], axes ← [], constraints ← [], methods ← [], end_trivia ← [], derived ← null }
             let StmtId s_sp ← mk_decl_stmt(ast_store, spk, span_mod.span_new(0, 25))
             let ast.Program prog ← ast.program_new(syn_u, null, [s_sp], [], [], span_mod.span_new(0, 25))
             let ResolveOutput out ← resolve_unit(ast_store, prog, interner, types, "space_bound.fab")
@@ -3606,8 +3627,8 @@ describe "E5 resolve identifiers, nominal types, and member spellings" {
         let symbol.SymbolId sp_b ← interner.intern("DomainB")
 
         do {
-            let StmtId s_a ← mk_decl_stmt(ast_store, variant SpaceDecl { name ← ast.ident_new(sp_a, span_mod.span_new(0, 7)), type_params ← [], axes ← [], constraints ← [], methods ← [], end_trivia ← [] }, span_mod.span_new(0, 10))
-            let StmtId s_b ← mk_decl_stmt(ast_store, variant SpaceDecl { name ← ast.ident_new(sp_b, span_mod.span_new(12, 19)), type_params ← [], axes ← [], constraints ← [], methods ← [], end_trivia ← [] }, span_mod.span_new(12, 22))
+            let StmtId s_a ← mk_decl_stmt(ast_store, variant SpaceDecl { name ← ast.ident_new(sp_a, span_mod.span_new(0, 7)), type_params ← [], axes ← [], constraints ← [], methods ← [], end_trivia ← [], derived ← null }, span_mod.span_new(0, 10))
+            let StmtId s_b ← mk_decl_stmt(ast_store, variant SpaceDecl { name ← ast.ident_new(sp_b, span_mod.span_new(12, 19)), type_params ← [], axes ← [], constraints ← [], methods ← [], end_trivia ← [], derived ← null }, span_mod.span_new(12, 22))
             let ExprId e_a1 ← mk_ident_expr(ast_store, sp_a, span_mod.span_new(24, 31))
             let ExprId e_b1 ← mk_ident_expr(ast_store, sp_b, span_mod.span_new(34, 41))
             let ExprId e_eq ← ast_store.insert_expr(ast.expr_node_new(variant BinaryExpr { op ← OpEq, lhs ← e_a1, rhs ← e_b1 }, span_mod.span_new(24, 41)), null)
@@ -3661,6 +3682,39 @@ describe "E5 resolve identifiers, nominal types, and member spellings" {
             assert out.failed_lookups[0].code ≡ "E1925"
             assert out.failed_lookups[1].code ≡ "E0593"
             assert out.failed_lookups[2].code ≡ "E0783"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "binds fn(mut T x) parameter as mutable via TypeSyntaxNode.mode" {
+        let SynUnitId syn_u ← make_unit_id(42)
+        let TypeUnitId typ_u ← unit_id_new(42)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(42)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId fn_sym ← interner.intern("bump")
+        let symbol.SymbolId t_sym ← interner.intern("signed")
+        let symbol.SymbolId x_sym ← interner.intern("x")
+
+        do {
+            let TypeSyntaxId mut_ty ← ast_store.insert_type_syntax(ast.type_syntax_node_new(variant NamedType { name ← ast.ident_new(t_sym, span_mod.span_new(12, 18)), args ← [] }, span_mod.span_new(8, 18), ast.ModeMut, false, ast.form_level(ast.FORM_LONG), null), null)
+            let ast.Param param ← ast.Param { is_optional ← false, mode ← ParamOwned, is_rest ← false, ty ← mut_ty, name ← ast.ident_new(x_sym, span_mod.span_new(19, 20)), alias ← null, default_expr ← null, span ← span_mod.span_new(8, 20) }
+            let ast.DeclKind fn_k ← variant FuncDecl { name ← ast.ident_new(fn_sym, span_mod.span_new(3, 7)), type_params ← [], params ← [param], modifiers ← [], posture ← SyncFinite, ret ← null, err ← null, body ← ast.block_stmt_empty(span_mod.span_new(22, 24), [], null), kernel_head ← false, is_arena ← false }
+            let StmtId s_fn ← mk_decl_stmt(ast_store, fn_k, span_mod.span_new(0, 24))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_fn], [], [], span_mod.span_new(0, 24))
+            let ResolveOutput out ← resolve_unit(ast_store, prog, interner, types, "mut_param.fab")
+
+            mut bool found_mut ← false
+
+            for from out.scopes.binding_order let b {
+                if symbol.symbol_equal(b.name, x_sym) and b.is_mutable {
+                    found_mut ← true
+                }
+            }
+
+            assert found_mut
         }
         catch unexpected {
             assert false

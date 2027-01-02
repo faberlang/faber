@@ -230,18 +230,11 @@ class KindTable<P> {
 
     # Truncate this table to at most `keep` entries (used by parser rollback).
     fn truncate_to(signed keep) → void {
-        let signed current ← self.length()
-
-        if keep ≽ current then return
-
         let signed limit ← when keep ≺ 0 then 0 else keep
-        mut list<KindEntry<P>> kept ← []
 
-        for exclusive limit let i {
-            kept.append(self.entries[i])
+        for ∞ while self.entries.length() ≻ limit {
+            let _ ? ← self.entries.remove_last()
         }
-
-        self.entries ← kept
     }
 }
 
@@ -492,19 +485,15 @@ class SyntaxStore<D, E, S, P, T> {
 
     # Roll back global nodes, surviving child links, and per-kind tables to a checkpoint.
     fn truncate_to(signed node_keep, signed decl_keep, signed expr_keep, signed stmt_keep, signed pattern_keep, signed type_keep) → void {
-        let signed current_nodes ← self.node_count()
+        let signed limit ← when node_keep ≺ 0 then 0 else node_keep
 
-        if node_keep ≺ current_nodes {
-            let signed limit ← when node_keep ≺ 0 then 0 else node_keep
-            mut list<NodeRecord> kept_nodes ← []
+        for ∞ while self.nodes.length() ≻ limit {
+            let NodeRecord ∪ none popped ← self.nodes.remove_last()
 
-            for exclusive limit let i {
-                let NodeRecord rec ← self.nodes[i]
-                let list<ids.NodeId> kept_children ← prune_node_ids_below(rec.children, limit)
-                kept_nodes.append(NodeRecord { node ← rec.node, kind ← rec.kind, slot ← rec.slot, parent ← rec.parent, children ← kept_children })
+            if popped ⊭ none and popped.parent ⊭ none and popped.parent.raw ≺ limit {
+                let signed parent_raw ← popped.parent.raw
+                self.nodes[parent_raw].children ← prune_node_ids_below(self.nodes[parent_raw].children, limit)
             }
-
-            self.nodes ← kept_nodes
         }
 
         self.decl_table.truncate_to(decl_keep)

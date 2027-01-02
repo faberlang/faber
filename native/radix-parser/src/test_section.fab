@@ -592,7 +592,7 @@ fn decl_primary_name(ast.DeclKind kind, symbol.Interner interner) → string ∪
         case InterfaceDecl let name, ?, ?, ? then return interner.resolve(name.name)
         case TypeAliasDecl let name, ?, ? then return interner.resolve(name.name)
         case SchemaDecl let name, ?, ? then return interner.resolve(name.name)
-        case SpaceDecl let name, ?, ?, ?, ?, ? then return interner.resolve(name.name)
+        case SpaceDecl let name, ?, ?, ?, ?, ?, ? then return interner.resolve(name.name)
         case EnumDecl let name, ?, ? then return interner.resolve(name.name)
         case UnionDecl let name, ?, ?, ?, ? then return interner.resolve(name.name)
         case SizeDecl let name, ?, ? then return interner.resolve(name.name)
@@ -602,7 +602,7 @@ fn decl_primary_name(ast.DeclKind kind, symbol.Interner interner) → string ∪
 
 fn collect_import_names(ast.DeclKind kind, symbol.Interner interner, mut list<string> out) → void {
     match kind {
-        case ImportDecl let ?, ?, ?, bindings {
+        case ImportDecl let ?, ?, ?, bindings, ? {
             for from bindings let b {
                 let ast.Ident chosen ← when b.alias ⊭ none then b.alias else b.name
                 let string ∪ none text ← interner.resolve(chosen.name)
@@ -636,7 +636,7 @@ fn collect_var_decl_name(ast.DeclKind kind, symbol.Interner interner, mut list<s
 
 fn decl_is_space(ast.DeclKind kind) → bool {
     match kind {
-        case SpaceDecl let ?, ?, ?, ?, ?, ? then return true
+        case SpaceDecl let ?, ?, ?, ?, ?, ?, ? then return true
         default then return false
     }
 }

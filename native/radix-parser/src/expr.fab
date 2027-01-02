@@ -108,6 +108,7 @@ class ExprHooks {
     let (mut parser.Parser, mut ExprContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError conversion_target_reader
     let (mut parser.Parser, mut ExprContext, ids.NodeId ∪ none) → ast.GenericArg ∪ none ⇥ storage.StorageError generic_arg_reader
     let (mut parser.Parser, mut ExprContext, ExprHooks, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError aggregate_reader
+    let (mut parser.Parser, mut ExprContext, ids.NodeId ∪ none) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError is_type_rhs_reader
 
     fn parse_type(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
         return self.type_reader(mut p, mut ctx, parent)
@@ -123,6 +124,10 @@ class ExprHooks {
 
     fn parse_aggregate(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
         return self.aggregate_reader(mut p, mut ctx, self, parent)
+    }
+
+    fn parse_is_type_rhs(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        return self.is_type_rhs_reader(mut p, mut ctx, parent)
     }
 }
 
@@ -148,6 +153,29 @@ fn default_generic_arg_reader(mut parser.Parser p, mut ExprContext ctx, ids.Node
     return variant ArgType { ty ← ty }
 }
 
+fn tok_is_value_lit_for_type_test(token.Token tok) → bool {
+    match tok.kind {
+        case token.TokenKind.Integer let ? then return true
+        case FloatText let ?, ? then return true
+        case Infinity then return true
+        case StringLit let ? then return true
+        case BigInteger let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn default_is_type_rhs_reader(mut parser.Parser p, mut ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let ExprContext ? ← ctx
+
+    if p.check_word_pair("null", "nulla") or tok_is_value_lit_for_type_test(p.peek()) {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "value literal is not valid after type test; use equality")
+        return null
+    }
+
+    return parse_simple_type_ref(mut p, parent)
+}
+
 @ public
 fn default_aggregate_reader(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
     let parser.Parser ? ← p
@@ -165,7 +193,7 @@ fn make_expr_hooks(
     (mut parser.Parser, mut ExprContext, ids.NodeId ∪ none) → ast.GenericArg ∪ none ⇥ storage.StorageError generic_arg_reader,
     (mut parser.Parser, mut ExprContext, ExprHooks, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError aggregate_reader
 ) → ExprHooks {
-    return ExprHooks { type_reader ← type_reader, conversion_target_reader ← conversion_target_reader, generic_arg_reader ← generic_arg_reader, aggregate_reader ← aggregate_reader }
+    return ExprHooks { type_reader ← type_reader, conversion_target_reader ← conversion_target_reader, generic_arg_reader ← generic_arg_reader, aggregate_reader ← aggregate_reader, is_type_rhs_reader ← default_is_type_rhs_reader }
 }
 
 # Create the standalone default child-reader callbacks.
@@ -455,7 +483,7 @@ fn can_start_expression(token.Token tok) → bool {
     match tok.kind {
         case Ident let ? then return true
         case Underscore let ? then return true
-        case Integer let ? then return true
+        case token.TokenKind.Integer let ? then return true
         case BigInteger let ? then return true
         case Infinity then return true
         case FloatText let ?, ? then return true
@@ -488,7 +516,7 @@ fn can_start_expr_punct(token.Token tok) → bool {
 
 fn token_is_operand_only(token.Token tok) → bool {
     match tok.kind {
-        case Integer let ? then return true
+        case token.TokenKind.Integer let ? then return true
         case BigInteger let ? then return true
         case Infinity then return true
         case FloatText let ?, ? then return true
@@ -608,7 +636,7 @@ fn reassociate_gradient_selection(mut parser.Parser p, ids.ExprId bin_id) → id
             match rhs_node.kind {
                 case GradientExpr let call, selectors {
                     let span_mod.Span call_span ← span_of_expr(p, call)
-                    let span_mod.Span inner_span ← span_mod.span_merge(bin_node.span, call_span)
+                    let span_mod.Span inner_span ← span_mod.span_new(bin_node.span.start, call_span.end)
                     let ast.ExprKind inner_kind ← variant BinaryExpr { op ← op, lhs ← lhs, rhs ← call }
                     let ids.ExprId inner ← insert_expr_node(mut p, inner_kind, inner_span)
                     let ast.ExprKind grad_kind ← variant GradientExpr { call ← inner, selectors ← selectors }
@@ -664,29 +692,79 @@ fn ascii_arrow_pair(parser.Parser p, bool is_right) → bool {
     return tok_is_lt_ascii(first) and tok_is_minus(second)
 }
 
-fn raw_newline_after_current(parser.Parser p) → bool {
-    let unsigned start ← p.pos
-    let token.Token cur ← p.peek()
-    let unsigned after_cur ← cur.end
-    mut unsigned probe ← 1
-
-    for ∞ while probe ≼ 16 {
-        let token.Token raw ← p.peek_raw_at(probe)
-
-        if tok_is_eof(raw) then return false
-
-        if tok_is_newline(raw) and raw.start ≽ after_cur then return true
-
-        if ¬ raw.is_trivia() and raw.start ≽ after_cur then return false
-
-        probe ↑
-    }
-
-    return start ≺ start
+fn same_line_to_next_non_trivia(parser.Parser p) → bool {
+    return p.same_line_between_offsets(0, 1)
 }
 
-fn same_line_to_next_non_trivia(parser.Parser p) → bool {
-    return ¬ raw_newline_after_current(p)
+fn retired_glyph_info(token.Token tok) → RetiredGlyphInfo ∪ none {
+    match tok.kind {
+        case RetiredGlyph let canonical, code then return RetiredGlyphInfo { canonical ← canonical, code ← code }
+        default then return null
+    }
+}
+
+fn record_retired_glyph_error(mut parser.Parser p, token.Token tok, string replacement) → void {
+    let RetiredGlyphInfo ∪ none info ← retired_glyph_info(tok)
+
+    if info ⊨ none then return
+
+    p.record_error(info.code, diagnostic.ExpressionInvalid, tok_span(tok), "retired glyph operator; use '§'"(replacement))
+}
+
+fn is_word_pair_at(parser.Parser p, unsigned off, string en_word, string la_word) → bool {
+    let string ∪ none text ← p.ident_text(p.peek_at(off))
+
+    if text ⊨ none then return false
+
+    return text ≡ en_word or text ≡ la_word
+}
+
+fn is_retired_type_test_stop_word(string word) → bool {
+    return word ∈ ["then", "ergo", "and", "et", "or", "aut", "else", "secus", "return", "redde", "throw", "iace", "let", "sit", "mut", "varia", "const", "fixum", "if", "si", "for", "itera", "switch", "elige", "match", "discerne"]
+}
+
+fn retired_type_test_rhs_ok(parser.Parser p, unsigned op_off, unsigned rhs_off) → bool {
+    if ¬ p.same_line_between_offsets(0, rhs_off) then return false
+
+    let token.Token op_tok ← p.peek_at(op_off)
+    let token.Token rhs_tok ← p.peek_at(rhs_off)
+
+    if rhs_tok.start ≼ op_tok.end then return false
+
+    if tok_ident_sym(rhs_tok) ⊭ none {
+        if tok_is_lparen(p.peek_at(rhs_off + 1)) then return false
+
+        let string word ← p.ident_text(rhs_tok) ⁇ ""
+        return word.length() ≻ 0 and ¬ is_retired_type_test_stop_word(word)
+    }
+
+    return false
+}
+
+fn retired_type_test_ahead(parser.Parser p) → RetiredTypeTest ∪ none {
+    if is_word_pair_at(p, 0, "not", "non") and is_word_pair_at(p, 1, "is", "est") and retired_type_test_rhs_ok(p, 1, 2) {
+        return RetiredTypeTest { negated ← true, count ← 2 }
+    }
+
+    if is_word_pair_at(p, 0, "is", "est") and is_word_pair_at(p, 1, "not", "non") and retired_type_test_rhs_ok(p, 1, 2) {
+        return RetiredTypeTest { negated ← true, count ← 2 }
+    }
+
+    if is_word_pair_at(p, 0, "is", "est") and retired_type_test_rhs_ok(p, 0, 1) {
+        return RetiredTypeTest { negated ← false, count ← 1 }
+    }
+
+    return null
+}
+
+fn tok_is_retired_bang_eq(token.Token tok) → bool {
+    let RetiredGlyphInfo ∪ none info ← retired_glyph_info(tok)
+    return info ⊭ none and info.canonical ≡ "BangEq"
+}
+
+fn tok_is_retired_transpose(token.Token tok) → bool {
+    let RetiredGlyphInfo ∪ none info ← retired_glyph_info(tok)
+    return info ⊭ none and info.canonical ≡ "Transpose"
 }
 
 # =========================================================================
@@ -1177,6 +1255,24 @@ fn match_type_test_glyph(token.Token tok) → bool ∪ none {
     }
 }
 
+fn parse_type_check_tail(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks, span_mod.Span start, ids.ExprId left, bool neg_test, bool used_glyph) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    if ¬ p.charge_fold(start) then return null
+
+    let ids.TypeSyntaxId ∪ none ty ← hooks.parse_is_type_rhs(mut p, mut ctx, null)
+
+    if ty ⊨ none {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected type operand after type test operator")
+        return null
+    }
+
+    let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+    let ast.ExprKind kind ← variant TypeCheckExpr { negated ← neg_test, used_glyph ← used_glyph, expr ← left, ty ← ty }
+    let ids.ExprId id ← insert_expr_node(mut p, kind, merged)
+    p.ast.append_child(id.node, left.node)
+    p.ast.append_child(id.node, ty.node)
+    return id
+}
+
 fn parse_equality_step(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks, span_mod.Span start, ids.ExprId left) → ids.ExprId ∪ none ⇥ storage.StorageError {
     if eq_ascii_pair(p) {
         let span_mod.Span err_span ← span_mod.span_merge(tok_span(p.peek()), tok_span(p.peek_at(1)))
@@ -1202,26 +1298,37 @@ fn parse_equality_step(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks
         return make_binary_node(mut p, start, left, variant OpNotEq, right)
     }
 
+    let RetiredTypeTest ∪ none retired_test ← retired_type_test_ahead(p)
+
+    if retired_test ⊭ none {
+        let span_mod.Span op_start ← p.current_span()
+
+        for exclusive retired_test.count {
+            p.advance()
+        }
+
+        let span_mod.Span op_span ← span_mod.span_merge(op_start, p.previous_span())
+        let string glyph ← when retired_test.negated then "⊭" else "⊨"
+        p.record_error("E1886", diagnostic.ExpressionInvalid, op_span, "retired word type test; use '§'"(glyph))
+        return parse_type_check_tail(mut p, mut ctx, hooks, start, left, retired_test.negated, false)
+    }
+
     let bool ∪ none neg_test ← match_type_test_glyph(p.peek())
 
     if neg_test ⊭ none {
         p.advance()
+        return parse_type_check_tail(mut p, mut ctx, hooks, start, left, neg_test, true)
+    }
 
-        if ¬ p.charge_fold(start) then return null
+    if tok_is_retired_bang_eq(p.peek()) {
+        let token.Token cur ← p.peek()
+        record_retired_glyph_error(mut p, cur, "≢")
+        p.advance()
+        let ids.ExprId ∪ none right ← parse_comparison_inner(mut p, mut ctx, hooks)
 
-        let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx, null)
+        if right ⊨ none then return null
 
-        if ty ⊨ none {
-            p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected type operand after type test operator")
-            return null
-        }
-
-        let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
-        let ast.ExprKind kind ← variant TypeCheckExpr { negated ← neg_test, used_glyph ← true, expr ← left, ty ← ty }
-        let ids.ExprId id ← insert_expr_node(mut p, kind, merged)
-        p.ast.append_child(id.node, left.node)
-        p.ast.append_child(id.node, ty.node)
-        return id
+        return make_binary_node(mut p, start, left, variant OpNotEq, right)
     }
 
     let ast.BinOp ∪ none op ← match_equality_op(p.peek())
@@ -1248,7 +1355,7 @@ fn parse_equality_inner(mut parser.Parser p, mut ExprContext ctx, ExprHooks hook
     mut ids.ExprId left ← copy first
 
     for ∞ while ¬ p.budget_exhausted {
-        let bool has_step ← eq_ascii_pair(p) or bang_eq_ascii_pair(p) or match_type_test_glyph(p.peek()) ⊭ none or match_equality_op(p.peek()) ⊭ none
+        let bool has_step ← eq_ascii_pair(p) or bang_eq_ascii_pair(p) or retired_type_test_ahead(p) ⊭ none or match_type_test_glyph(p.peek()) ⊭ none or tok_is_retired_bang_eq(p.peek()) or match_equality_op(p.peek()) ⊭ none
 
         if ¬ has_step then break
 
@@ -1301,6 +1408,20 @@ fn match_comparison_op(mut parser.Parser p) → ast.BinOp ∪ none {
     if tok_is_gt_ascii(tok) {
         p.record_error("E0381", diagnostic.ExpressionInvalid, tok_span(tok), "retired '>' comparison; use '≻'")
         return variant OpGt
+    }
+
+    let RetiredGlyphInfo ∪ none retired ← retired_glyph_info(tok)
+
+    if retired ⊭ none {
+        if retired.canonical ≡ "LtEq" {
+            record_retired_glyph_error(mut p, tok, "≼")
+            return variant OpLtEq
+        }
+
+        if retired.canonical ≡ "GtEq" {
+            record_retired_glyph_error(mut p, tok, "≽")
+            return variant OpGtEq
+        }
     }
 
     let ast.BinOp ∪ none ord ← match_comparison_order_op(tok)
@@ -1637,7 +1758,21 @@ fn parse_additive_inner(mut parser.Parser p, mut ExprContext ctx, ExprHooks hook
     mut ids.ExprId left ← copy first
 
     for ∞ while ¬ p.budget_exhausted {
-        let ast.BinOp ∪ none op ← match_additive_op(p.peek())
+        mut ast.BinOp ∪ none op ← match_additive_op(p.peek())
+
+        if op ⊨ none {
+            let token.Token cur ← p.peek()
+            let RetiredGlyphInfo ∪ none retired ← retired_glyph_info(cur)
+
+            if retired ⊭ none and retired.canonical ≡ "Maximum" {
+                record_retired_glyph_error(mut p, cur, "⊔")
+                op ← variant OpMaximum
+            }
+            elif retired ⊭ none and retired.canonical ≡ "Minimum" {
+                record_retired_glyph_error(mut p, cur, "⊓")
+                op ← variant OpMinimum
+            }
+        }
 
         if op ⊨ none then break
 
@@ -1668,7 +1803,17 @@ fn parse_multiplicative_inner(mut parser.Parser p, mut ExprContext ctx, ExprHook
     mut ids.ExprId left ← copy first
 
     for ∞ while ¬ p.budget_exhausted {
-        let ast.BinOp ∪ none op ← match_multiplicative_op(p.peek())
+        mut ast.BinOp ∪ none op ← match_multiplicative_op(p.peek())
+
+        if op ⊨ none {
+            let token.Token cur ← p.peek()
+            let RetiredGlyphInfo ∪ none retired ← retired_glyph_info(cur)
+
+            if retired ⊭ none and retired.canonical ≡ "MiddleDot" {
+                record_retired_glyph_error(mut p, cur, "⋅")
+                op ← variant OpDot
+            }
+        }
 
         if op ⊨ none then break
 
@@ -2068,7 +2213,7 @@ fn has_postfix_ahead(parser.Parser p, ExprContext ctx) → bool {
 
     if tok_is_lt_ascii(tok) or tok_is_lparen(tok) or at_member_dot(p) or tok_is_lbracket(tok) or tok_is_verte(tok) then return true
 
-    if parser.token_is_superscript(tok) or tok_is_transpose(tok) or tok_is_imaginary(tok) or tok_is_nabla(tok) then return true
+    if parser.token_is_superscript(tok) or tok_is_transpose(tok) or tok_is_retired_transpose(tok) or tok_is_imaginary(tok) or tok_is_nabla(tok) then return true
 
     if at_retired_dotted_opt(p) or at_optional_member(p) or tok_is_opt_bracket(tok) or tok_is_opt_paren(tok) then return true
 
@@ -2128,6 +2273,11 @@ fn parse_postfix_step(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks,
     }
 
     if tok_is_transpose(next) {
+        return parse_glyph_marker_call(mut p, start, object, GLYPH_TRANSPOSE_METHOD)
+    }
+
+    if tok_is_retired_transpose(next) {
+        record_retired_glyph_error(mut p, next, "⊺")
         return parse_glyph_marker_call(mut p, start, object, GLYPH_TRANSPOSE_METHOD)
     }
 
@@ -2716,7 +2866,7 @@ fn parse_argument_list(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks
 # =========================================================================
 fn match_literal_token(mut parser.Parser p, token.Token tok) → ast.Literal ∪ none {
     match tok.kind {
-        case Integer let value then return variant LitInt { value ← value }
+        case token.TokenKind.Integer let value then return variant LitInt { value ← value }
         case BigInteger let symbol_id then return variant LitBigInt { text ← symbol_id }
         case Infinity then return variant LitInfinity
         case FloatText let value, text then return variant LitFloatText { value ← value, text ← text }
@@ -2954,6 +3104,16 @@ fn parse_primary_inner(mut parser.Parser p, mut ExprContext ctx, ExprHooks hooks
     return null
 }
 
+class RetiredGlyphInfo {
+    let string canonical
+    let string code
+}
+
+class RetiredTypeTest {
+    let bool negated
+    let unsigned count
+}
+
 +++ faber test
 import from "radix-diagnostics:diagnostic"
 import from "radix-diagnostics:span" let span_mod
@@ -2961,7 +3121,21 @@ import from "radix-lexer:symbol"
 import from "radix-lexer:token"
 import from "radix-syntax:ast"
 import from "radix-syntax:ids"
+import from "radix-syntax:storage"
 import from "./parser"
+
+fn run_expr_unit_test(unsigned unit_num, list<token.Token> tokens, symbol.Interner interner) → tuple<ids.ExprId ∪ none, ast.AstStore, list<diagnostic.Diagnostic>, unsigned> ⇥ storage.StorageError {
+    mut parser.Parser p ← parser.parser_new(ids.make_unit_id(unit_num ↦ signed ⊥ 0), tokens, interner, parser.default_parse_options())
+    mut ExprContext ctx ← expr_context_new()
+    let ExprHooks hooks ← default_expr_hooks()
+    let ids.ExprId ∪ none root ← parse_expression(mut p, mut ctx, hooks, null)
+    return [root, p.ast, p.diagnostics, p.pos]
+}
+
+class GlyphCase {
+    let string canonical
+    let string code
+}
 
 fn test_parse_ok(unsigned unit_num, list<token.Token> tokens, symbol.Interner interner) → tuple<ids.ExprId, ast.AstStore> {
     mut parser.Parser p ← parser.parser_new(ids.make_unit_id(unit_num ↦ signed ⊥ 0), tokens, interner, parser.default_parse_options())
@@ -4117,6 +4291,182 @@ describe "D5 expression precedence, calls, postfix, and #5217" {
             }
 
             assert ok
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "diagnoses all five retired glyph codes and recovers cleanly" {
+        let list<GlyphCase> cases ← [
+            GlyphCase { canonical ← "BangEq", code ← "E0404" },
+            GlyphCase { canonical ← "LtEq", code ← "E0406" },
+            GlyphCase { canonical ← "GtEq", code ← "E0406" },
+            GlyphCase { canonical ← "Maximum", code ← "E0400" },
+            GlyphCase { canonical ← "Minimum", code ← "E0400" },
+            GlyphCase { canonical ← "MiddleDot", code ← "E0396" }
+        ]
+
+        mut unsigned unit_seq ← 500
+
+        for from cases let item {
+            let symbol.Interner interner ← symbol.interner_new(unit_seq)
+            let list<token.Token> tokens ← [
+                token.token_ident(interner.intern("a"), 0, 1),
+                token.token_new(variant RetiredGlyph { canonical ← item.canonical, code ← item.code }, 2, 4),
+                token.token_ident(interner.intern("b"), 5, 6),
+                token.token_eof(6)
+            ]
+
+            do {
+                let tuple<ids.ExprId ∪ none, ast.AstStore, list<diagnostic.Diagnostic>, unsigned> r ← run_expr_unit_test(unit_seq, tokens, interner)
+                assert r[0] ⊭ none
+                assert r[2].length() ≡ 1
+                assert (r[2][0].code ⁇ "") ≡ item.code
+            }
+            catch err {
+                assert false
+            }
+
+            unit_seq ↑
+        }
+
+        let symbol.Interner it ← symbol.interner_new(510)
+        let list<token.Token> t_tokens ← [
+            token.token_ident(it.intern("m"), 0, 1),
+            token.token_new(variant RetiredGlyph { canonical ← "Transpose", code ← "E0410" }, 1, 3),
+            token.token_eof(3)
+        ]
+
+        do {
+            let tuple<ids.ExprId ∪ none, ast.AstStore, list<diagnostic.Diagnostic>, unsigned> r ← run_expr_unit_test(510, t_tokens, it)
+            assert r[0] ⊭ none
+            assert r[2].length() ≡ 1
+            assert (r[2][0].code ⁇ "") ≡ "E0410"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "handles 20-line leading comment block without truncating same-line probe" {
+        let symbol.Interner interner ← symbol.interner_new(520)
+        mut list<token.Token> tokens ← []
+        mut unsigned off ← 0
+
+        for exclusive 20 let ? {
+            tokens.append(token.token_new(variant LineComment { symbol_id ← interner.intern("c") }, off, off + 2))
+            off ← off + 2
+            tokens.append(token.token_new(variant Newline, off, off + 1))
+            off ← off + 1
+        }
+
+        tokens.append(token.token_ident(interner.intern("sin"), off, off + 3))
+        tokens.append(token.token_ident(interner.intern("x"), off + 4, off + 5))
+        tokens.append(token.token_eof(off + 5))
+
+        do {
+            let tuple<ids.ExprId ∪ none, ast.AstStore, list<diagnostic.Diagnostic>, unsigned> r ← run_expr_unit_test(520, tokens, interner)
+            let ids.ExprId ∪ none root_id ← r[0]
+            assert root_id ⊭ none
+            assert r[2].length() ≡ 0
+            let ast.ExprNode node ← r[1].expr(root_id)
+
+            match node.kind {
+                case UnaryExpr let op, ? {
+                    match op {
+                        case OpMathWord let word then assert word ≡ "sin"
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "routes TypeCheckExpr through parse_is_type_rhs and diagnoses retired is/est E1886" {
+        let symbol.Interner i1 ← symbol.interner_new(530)
+        let list<token.Token> bad_rhs ← [
+            token.token_ident(i1.intern("x"), 0, 1),
+            token.token_new(variant Satisfies, 2, 5),
+            token.token_integer(42 ∷ u64, 6, 8),
+            token.token_eof(8)
+        ]
+
+        let symbol.Interner i2 ← symbol.interner_new(531)
+        let list<token.Token> retired_is ← [
+            token.token_ident(i2.intern("x"), 0, 1),
+            token.token_ident(i2.intern("is"), 2, 4),
+            token.token_ident(i2.intern("string"), 5, 11),
+            token.token_eof(11)
+        ]
+
+        let symbol.Interner i3 ← symbol.interner_new(532)
+        let list<token.Token> retired_non_est ← [
+            token.token_ident(i3.intern("x"), 0, 1),
+            token.token_ident(i3.intern("non"), 2, 5),
+            token.token_ident(i3.intern("est"), 6, 9),
+            token.token_ident(i3.intern("textus"), 10, 16),
+            token.token_eof(16)
+        ]
+
+        do {
+            let tuple<ids.ExprId ∪ none, ast.AstStore, list<diagnostic.Diagnostic>, unsigned> r1 ← run_expr_unit_test(530, bad_rhs, i1)
+            assert r1[0] ⊨ none
+            assert r1[2].length() ≽ 1
+
+            let tuple<ids.ExprId ∪ none, ast.AstStore, list<diagnostic.Diagnostic>, unsigned> r2 ← run_expr_unit_test(531, retired_is, i2)
+            assert r2[0] ⊭ none
+            assert r2[2].length() ≡ 1
+            assert (r2[2][0].code ⁇ "") ≡ "E1886"
+
+            let tuple<ids.ExprId ∪ none, ast.AstStore, list<diagnostic.Diagnostic>, unsigned> r3 ← run_expr_unit_test(532, retired_non_est, i3)
+            assert r3[0] ⊭ none
+            assert r3[2].length() ≡ 1
+            assert (r3[2][0].code ⁇ "") ≡ "E1886"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "allows range tail on coalesce rhs (x ⁇ 0‥10)" {
+        let symbol.Interner interner ← symbol.interner_new(540)
+        let list<token.Token> tokens ← [
+            token.token_ident(interner.intern("x"), 0, 1),
+            token.token_new(variant Coalesce, 2, 5),
+            token.token_integer(0 ∷ u64, 6, 7),
+            token.token_new(variant DotDot, 7, 10),
+            token.token_integer(10 ∷ u64, 10, 12),
+            token.token_eof(12)
+        ]
+
+        do {
+            let tuple<ids.ExprId ∪ none, ast.AstStore, list<diagnostic.Diagnostic>, unsigned> r ← run_expr_unit_test(540, tokens, interner)
+            let ids.ExprId ∪ none root_id ← r[0]
+            assert root_id ⊭ none
+            assert r[2].length() ≡ 0
+            let ast.ExprNode node ← r[1].expr(root_id)
+
+            match node.kind {
+                case BinaryExpr let op, ?, rhs {
+                    match op {
+                        case OpCoalesceGlyph {
+                            let ast.ExprNode rhs_node ← r[1].expr(rhs)
+
+                            match rhs_node.kind {
+                                case RangeExpr let ?, ?, ?, ?, ?, ? then assert true
+                                default then assert false
+                            }
+                        }
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
         }
         catch err {
             assert false
