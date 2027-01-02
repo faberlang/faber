@@ -1,0 +1,4992 @@
++++ toml
+locale = "en"
+
++++ faber
+# Flow-sensitive integer intervals, index/access bounds proofs, and definite assignment (#5032).
+# Mirrors crates/radix-semantic-typecheck/src/typecheck/{flow_range,flow_range_index,
+# flow_range_access,flow_expr_range}.rs and crates/radix-semantic-passes/src/passes/
+# definite_assignment.rs (+ crates/radix-semantic-core/src/init_state.rs) at 81146b3ac.
+# Consumes #5022 (radix-types) and #5023 (radix-hir) without inventing proofs on unknown bounds.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir_mod
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag_mod
+
+const i128 TEST_I128_MAX = 170141183460469231731687303715884105727
+
+# --- Diagnostic codes (crates/radix-diagnostics/src/registry.rs) ---
+
+@ public
+const string DIAG_COPY_INTO_TARGET_IMMUTABLE = "E1501"
+
+@ public
+const string DIAG_IMMUTABLE_SECOND_ASSIGNMENT = "E1502"
+
+@ public
+const string DIAG_MUTATING_METHOD_ON_IMMUTABLE = "E1503"
+
+@ public
+const string DIAG_ASSIGN_TO_FROM_PARAMETER = "E1543"
+
+@ public
+const string DIAG_USE_BEFORE_INIT = "E1577"
+
+@ public
+const string DIAG_POSSIBLY_UNINITIALIZED = "E1578"
+
+@ public
+const string DIAG_FAILABLE_PROMISE_DROPPED = "E1820"
+
+@ public
+const string DIAG_INDEX_PROVABLY_OUT_OF_BOUNDS = "E1167"
+
+@ public
+const string DIAG_STATIC_FACT_LOST_CONVERSION = "W0074"
+
+@ public
+const string DIAG_STATIC_FACT_DEGRADED_LOCAL = "W0075"
+
+@ public
+const unsigned MAX_CEILINGS = 4
+
+@ public
+const u32 EXIT_NORMAL = 1
+
+@ public
+const u32 EXIT_RETURN = 2
+
+@ public
+const u32 EXIT_THROW = 4
+
+@ public
+const u32 EXIT_BREAK = 8
+
+@ public
+const u32 EXIT_CONTINUE = 16
+
+const i128 I128_MAX = 170141183460469231731687303715884105727
+const u32 U32_MAX_VAL = 4294967295
+const u64 U64_MAX_VAL = 18446744073709551615
+
+fn i128_min() → i128 {
+    return -I128_MAX - 1
+}
+
+fn sidx(unsigned u) → signed {
+    return u ↦ signed ⊥ 0
+}
+
+# --- Checked i128 arithmetic & binary interval evaluation ---
+
+@ public
+fn checked_add_i128(i128 a, i128 b) → i128 ∪ none {
+    if b ≻ 0 and a ≻ I128_MAX - b then return null
+
+    if b ≺ 0 and a ≺ i128_min() - b then return null
+
+    return a + b
+}
+
+@ public
+fn checked_sub_i128(i128 a, i128 b) → i128 ∪ none {
+    if b ≺ 0 and a ≻ I128_MAX + b then return null
+
+    if b ≻ 0 and a ≺ i128_min() + b then return null
+
+    return a - b
+}
+
+fn abs_i128_pair(i128 a, i128 b) → bool {
+    if a ≡ i128_min() or b ≡ i128_min() then return true
+
+    return false
+}
+
+fn checked_mul_pos(i128 a, i128 b) → i128 ∪ none {
+    if a ≻ I128_MAX / b then return null
+
+    return a * b
+}
+
+@ public
+fn checked_mul_i128(i128 a, i128 b) → i128 ∪ none {
+    if a ≡ 0 or b ≡ 0 then return 0
+
+    if a ≡ 1 then return b
+
+    if b ≡ 1 then return a
+
+    if a ≡ -1 {
+        if b ≡ i128_min() then return null
+
+        return -b
+    }
+
+    if b ≡ -1 {
+        if a ≡ i128_min() then return null
+
+        return -a
+    }
+
+    if abs_i128_pair(a, b) then return null
+
+    let bool neg ← (a ≺ 0) ≢ (b ≺ 0)
+    let i128 ua ← when a ≺ 0 then -a else a
+    let i128 ub ← when b ≺ 0 then -b else b
+    let i128 ∪ none prod ← checked_mul_pos(ua, ub)
+
+    if prod ⊨ none then return null
+
+    if neg then return -prod
+
+    return prod
+}
+
+@ public
+fn checked_div_euclid_i128(i128 a, i128 b) → i128 ∪ none {
+    if b ≡ 0 then return null
+
+    if a ≡ i128_min() and b ≡ -1 then return null
+
+    return a / b
+}
+
+fn checked_mul_u64(u64 a, u64 b) → u64 ∪ none {
+    if a ≡ 0 or b ≡ 0 then return 0
+
+    if a ≻ U64_MAX_VAL / b then return null
+
+    return a * b
+}
+
+fn gcd_u64(u64 a, u64 b) → u64 {
+    mut u64 x ← a
+    mut u64 y ← b
+
+    for ∞ while y ≢ 0 {
+        let u64 r ← x % y
+        x ← y
+        y ← r
+    }
+
+    return x
+}
+
+fn abs_order_u64(i128 v) → u64 {
+    if v ≡ i128_min() then return U64_MAX_VAL
+
+    let i128 av ← when v ≺ 0 then -v else v
+
+    if av ≻ U64_MAX_VAL ↦ i128 then return U64_MAX_VAL
+
+    return av ↦ u64 ⊥ U64_MAX_VAL
+}
+
+@ public
+class I128Interval {
+    let i128 lo
+    let i128 hi
+}
+
+fn min_i128_four(i128 a, i128 b, i128 c, i128 d) → i128 {
+    return a ⊓ b ⊓ c ⊓ d
+}
+
+fn max_i128_four(i128 a, i128 b, i128 c, i128 d) → i128 {
+    return a ⊔ b ⊔ c ⊔ d
+}
+
+fn eval_mul_interval(i128 l_lo, i128 l_hi, i128 r_lo, i128 r_hi) → I128Interval ∪ none {
+    let i128 ∪ none c1 ← checked_mul_i128(l_lo, r_lo)
+    let i128 ∪ none c2 ← checked_mul_i128(l_lo, r_hi)
+    let i128 ∪ none c3 ← checked_mul_i128(l_hi, r_lo)
+    let i128 ∪ none c4 ← checked_mul_i128(l_hi, r_hi)
+
+    if c1 ⊨ none or c2 ⊨ none or c3 ⊨ none or c4 ⊨ none then return null
+
+    return I128Interval { lo ← min_i128_four(c1, c2, c3, c4), hi ← max_i128_four(c1, c2, c3, c4) }
+}
+
+fn eval_div_interval(i128 l_lo, i128 l_hi, i128 r_lo, i128 r_hi) → I128Interval ∪ none {
+    if r_lo ≺ 1 then return null
+
+    let i128 ∪ none c1 ← checked_div_euclid_i128(l_lo, r_lo)
+    let i128 ∪ none c2 ← checked_div_euclid_i128(l_lo, r_hi)
+    let i128 ∪ none c3 ← checked_div_euclid_i128(l_hi, r_lo)
+    let i128 ∪ none c4 ← checked_div_euclid_i128(l_hi, r_hi)
+
+    if c1 ⊨ none or c2 ⊨ none or c3 ⊨ none or c4 ⊨ none then return null
+
+    return I128Interval { lo ← min_i128_four(c1, c2, c3, c4), hi ← max_i128_four(c1, c2, c3, c4) }
+}
+
+@ public
+fn eval_binary_i128_interval(hir_mod.HirBinOp op, i128 l_lo, i128 l_hi, i128 r_lo, i128 r_hi) → I128Interval ∪ none {
+    if l_lo ≻ l_hi or r_lo ≻ r_hi then return null
+
+    match op {
+        case Add {
+            let i128 ∪ none lo ← checked_add_i128(l_lo, r_lo)
+            let i128 ∪ none hi ← checked_add_i128(l_hi, r_hi)
+
+            if lo ⊨ none or hi ⊨ none then return null
+
+            return I128Interval { lo ← lo, hi ← hi }
+        }
+        case Sub {
+            let i128 ∪ none lo ← checked_sub_i128(l_lo, r_hi)
+            let i128 ∪ none hi ← checked_sub_i128(l_hi, r_lo)
+
+            if lo ⊨ none or hi ⊨ none then return null
+
+            return I128Interval { lo ← lo, hi ← hi }
+        }
+        case Mul then return eval_mul_interval(l_lo, l_hi, r_lo, r_hi)
+        case Div then return eval_div_interval(l_lo, l_hi, r_lo, r_hi)
+        case Mod {
+            if r_lo ≺ 1 then return null
+
+            let i128 ∪ none hi ← checked_sub_i128(r_hi, 1)
+
+            if hi ⊨ none then return null
+
+            return I128Interval { lo ← 0, hi ← hi }
+        }
+        default then return null
+    }
+}
+
+# --- Structural symbolic axis identities & bound keys ---
+
+@ public
+enum AxisBaseKind {
+    Param,
+    Runtime
+}
+
+@ public
+union AxisTransform {
+    Shift {
+        i128 offset
+    },
+    Divide {
+        u64 divisor
+    }
+}
+
+@ public
+class AxisIdentity {
+    let AxisBaseKind base_kind
+    let u32 base_id
+    let list<AxisTransform> transforms
+}
+
+@ public
+fn axis_identity_param(u32 symbol_raw) → AxisIdentity {
+    return AxisIdentity { base_kind ← Param, base_id ← symbol_raw, transforms ← empty }
+}
+
+@ public
+fn axis_identity_runtime(u32 runtime_id) → AxisIdentity {
+    return AxisIdentity { base_kind ← Runtime, base_id ← runtime_id, transforms ← empty }
+}
+
+@ public
+fn axis_identity_affine(AxisIdentity base, i128 offset) → AxisIdentity {
+    mut list<AxisTransform> next ← copy base.transforms
+    next.append(variant Shift { offset ← offset })
+    return AxisIdentity { base_kind ← base.base_kind, base_id ← base.base_id, transforms ← next }
+}
+
+@ public
+fn axis_identity_divide(AxisIdentity numerator, u64 divisor) → AxisIdentity {
+    mut list<AxisTransform> next ← copy numerator.transforms
+    next.append(variant Divide { divisor ← divisor })
+    return AxisIdentity { base_kind ← numerator.base_kind, base_id ← numerator.base_id, transforms ← next }
+}
+
+fn axis_base_eq(AxisBaseKind a, AxisBaseKind b) → bool {
+    match a {
+        case Param {
+            match b {
+                case Param then return true
+                case Runtime then return false
+            }
+        }
+        case Runtime {
+            match b {
+                case Param then return false
+                case Runtime then return true
+            }
+        }
+    }
+}
+
+fn axis_transform_eq(AxisTransform a, AxisTransform b) → bool {
+    match a {
+        case Shift let oa {
+            match b {
+                case Shift let ob then return oa ≡ ob
+                case Divide let ? then return false
+            }
+        }
+        case Divide let da {
+            match b {
+                case Shift let ? then return false
+                case Divide let db then return da ≡ db
+            }
+        }
+    }
+}
+
+@ public
+fn axis_identity_eq(AxisIdentity a, AxisIdentity b) → bool {
+    if ¬ axis_base_eq(a.base_kind, b.base_kind) or a.base_id ≢ b.base_id then return false
+
+    if a.transforms.length() ≢ b.transforms.length() then return false
+
+    for exclusive a.transforms.length() let i {
+        if ¬ axis_transform_eq(a.transforms[sidx(i)], b.transforms[sidx(i)]) then return false
+    }
+
+    return true
+}
+
+@ public
+fn axis_min_offset(AxisIdentity axis) → i128 ∪ none {
+    mut i128 cur ← 0
+
+    for from axis.transforms let step {
+        match step {
+            case Shift let off {
+                let i128 ∪ none sum ← checked_add_i128(cur, off)
+
+                if sum ⊨ none then return null
+
+                cur ← sum
+            }
+            case Divide let div {
+                if cur ≺ 0 or div ≡ 0 then return null
+
+                let i128 ∪ none q ← checked_div_euclid_i128(cur, div ↦ i128)
+
+                if q ⊨ none then return null
+
+                cur ← q
+            }
+        }
+    }
+
+    return cur
+}
+
+@ public
+union BoundKey {
+    Const {
+        i128 value
+    },
+    Axis {
+        AxisIdentity identity
+    },
+    LiveLength {
+        ids.DefId source
+        u32 version
+        i128 offset
+    },
+    Binding {
+        ids.DefId def_id
+    }
+}
+
+@ public
+fn bound_const(i128 value) → BoundKey {
+    return variant Const { value ← value }
+}
+
+@ public
+fn bound_axis(AxisIdentity identity) → BoundKey {
+    return variant Axis { identity ← identity }
+}
+
+@ public
+fn bound_live_length(ids.DefId source, u32 version, i128 offset) → BoundKey {
+    return variant LiveLength { source ← source, version ← version, offset ← offset }
+}
+
+@ public
+fn bound_binding(ids.DefId def_id) → BoundKey {
+    return variant Binding { def_id ← def_id }
+}
+
+@ public
+class LiveLengthRef {
+    let ids.DefId source
+    let u32 version
+}
+
+@ public
+fn bound_key_eq(BoundKey a, BoundKey b) → bool {
+    match a {
+        case Const let va {
+            match b {
+                case Const let vb then return va ≡ vb
+                default then return false
+            }
+        }
+        case Axis let ia {
+            match b {
+                case Axis let ib then return axis_identity_eq(ia, ib)
+                default then return false
+            }
+        }
+        case LiveLength let sa, va, oa {
+            match b {
+                case LiveLength let sb, vb, ob then return ids.def_id_equal(sa, sb) and va ≡ vb and oa ≡ ob
+                default then return false
+            }
+        }
+        case Binding let da {
+            match b {
+                case Binding let db then return ids.def_id_equal(da, db)
+                default then return false
+            }
+        }
+    }
+}
+
+fn cmp_i128(i128 a, i128 b) → signed {
+    if a ≺ b then return -1
+
+    if a ≻ b then return 1
+
+    return 0
+}
+
+@ public
+fn bound_key_compare(BoundKey a, BoundKey b) → signed ∪ none {
+    match a {
+        case Const let va {
+            match b {
+                case Const let vb then return cmp_i128(va, vb)
+                default then return null
+            }
+        }
+        case LiveLength let sa, va, oa {
+            match b {
+                case LiveLength let sb, vb, ob {
+                    if ids.def_id_equal(sa, sb) and va ≡ vb then return cmp_i128(oa, ob)
+
+                    return null
+                }
+                default then return null
+            }
+        }
+        default {
+            if bound_key_eq(a, b) then return 0
+
+            return null
+        }
+    }
+}
+
+@ public
+fn bound_key_live_length_source(BoundKey key) → LiveLengthRef ∪ none {
+    match key {
+        case LiveLength let source, version, ? then return LiveLengthRef { source ← source, version ← version }
+        default then return null
+    }
+}
+
+fn usefulness(BoundKey key, bool lower) → u8 {
+    match key {
+        case Const let ? then return when lower then 3 else 2
+        case Axis let ? then return when lower then 2 else 3
+        case LiveLength let ?, ?, ? then return when lower then 2 else 3
+        case Binding let ? then return 1
+    }
+}
+
+# --- Endpoints and integer intervals ---
+
+@ public
+class Endpoint {
+    let BoundKey key
+    let bool strict
+}
+
+@ public
+fn endpoint_new(BoundKey key, bool strict) → Endpoint {
+    return Endpoint { key ← key, strict ← strict }
+}
+
+@ public
+fn endpoint_eq(Endpoint a, Endpoint b) → bool {
+    return a.strict ≡ b.strict and bound_key_eq(a.key, b.key)
+}
+
+@ public
+fn endpoint_shift(Endpoint ep, i128 delta) → Endpoint ∪ none {
+    if delta ≡ 0 then return ep
+
+    match ep.key {
+        case Const let value {
+            let i128 ∪ none sum ← checked_add_i128(value, delta)
+
+            if sum ⊨ none then return null
+
+            return Endpoint { key ← variant Const { value ← sum }, strict ← ep.strict }
+        }
+        case LiveLength let source, version, offset {
+            let i128 ∪ none new_off ← checked_add_i128(offset, delta)
+
+            if new_off ⊨ none then return null
+
+            return Endpoint { key ← variant LiveLength { source ← source, version ← version, offset ← new_off }, strict ← ep.strict }
+        }
+        default then return null
+    }
+}
+
+class LiveInclusive {
+    let ids.DefId source
+    let u32 version
+    let i128 offset
+}
+
+fn endpoint_live_length_inclusive(Endpoint ep, i128 step) → LiveInclusive ∪ none {
+    match ep.key {
+        case LiveLength let source, version, offset {
+            if ¬ ep.strict then return LiveInclusive { source ← source, version ← version, offset ← offset }
+
+            let i128 ∪ none eff ← checked_add_i128(offset, step)
+
+            if eff ⊨ none then return null
+
+            return LiveInclusive { source ← source, version ← version, offset ← eff }
+        }
+        default then return null
+    }
+}
+
+@ public
+fn endpoint_normalized(Endpoint ep, i128 step) → Endpoint {
+    if ¬ ep.strict then return ep
+
+    match ep.key {
+        case Const let value {
+            let i128 ∪ none adj ← checked_add_i128(value, step)
+
+            if adj ⊨ none then return ep
+
+            return Endpoint { key ← variant Const { value ← adj }, strict ← false }
+        }
+        default then return ep
+    }
+}
+
+fn canonical_live_length_endpoint(Endpoint a, Endpoint b) → Endpoint {
+    mut i128 oa ← 0
+    mut i128 ob ← 0
+
+    match a.key {
+        case LiveLength let ?, ?, off then oa ← off
+        default then return a
+    }
+
+    match b.key {
+        case LiveLength let ?, ?, off then ob ← off
+        default then return a
+    }
+
+    let u64 aa ← abs_order_u64(oa)
+    let u64 ab ← abs_order_u64(ob)
+
+    if aa ≺ ab then return a
+
+    if aa ≻ ab then return b
+
+    if oa ≺ ob then return a
+
+    if oa ≻ ob then return b
+
+    if ¬ a.strict and b.strict then return a
+
+    if a.strict and ¬ b.strict then return b
+
+    return a
+}
+
+@ public
+class IntRange {
+    let Endpoint ∪ none lo
+    let Endpoint ∪ none hi
+    let list<Endpoint> extra_hi
+}
+
+@ public
+fn range_unbounded() → IntRange {
+    return IntRange { lo ← null, hi ← null, extra_hi ← empty }
+}
+
+@ public
+fn range_from_lo(BoundKey key, bool strict) → IntRange {
+    return IntRange { lo ← endpoint_new(key, strict), hi ← null, extra_hi ← empty }
+}
+
+@ public
+fn range_from_hi(BoundKey key, bool strict) → IntRange {
+    return IntRange { lo ← null, hi ← endpoint_new(key, strict), extra_hi ← empty }
+}
+
+@ public
+fn range_exact(BoundKey key) → IntRange {
+    return IntRange { lo ← endpoint_new(key, false), hi ← endpoint_new(key, false), extra_hi ← empty }
+}
+
+@ public
+fn range_closed(BoundKey lo, bool lo_strict, BoundKey hi, bool hi_strict) → IntRange {
+    return IntRange { lo ← endpoint_new(lo, lo_strict), hi ← endpoint_new(hi, hi_strict), extra_hi ← empty }
+}
+
+@ public
+fn range_ceilings(IntRange r) → list<Endpoint> {
+    mut list<Endpoint> out ← empty
+
+    if r.hi ⊭ none {
+        out.append(r.hi)
+    }
+
+    for from r.extra_hi let ep {
+        out.append(ep)
+    }
+
+    return out
+}
+
+@ public
+fn range_is_unbounded(IntRange r) → bool {
+    return r.lo ⊨ none and r.hi ⊨ none and r.extra_hi.length() ≡ 0
+}
+
+fn range_opt_endpoint_eq(Endpoint ∪ none a, Endpoint ∪ none b) → bool {
+    if a ⊨ none and b ⊨ none then return true
+
+    if a ⊨ none or b ⊨ none then return false
+
+    return endpoint_eq(a, b)
+}
+
+@ public
+fn range_eq(IntRange a, IntRange b) → bool {
+    if ¬ range_opt_endpoint_eq(a.lo, b.lo) then return false
+
+    if ¬ range_opt_endpoint_eq(a.hi, b.hi) then return false
+
+    if a.extra_hi.length() ≢ b.extra_hi.length() then return false
+
+    for exclusive a.extra_hi.length() let i {
+        if ¬ endpoint_eq(a.extra_hi[sidx(i)], b.extra_hi[sidx(i)]) then return false
+    }
+
+    return true
+}
+
+fn pick_best_ceiling(list<Endpoint> ceilings, list<bool> picked) → signed {
+    mut signed best_idx ← -1
+    mut u8 best_score ← 0
+
+    for exclusive ceilings.length() let i {
+        let signed si ← sidx(i)
+
+        if picked[si] then continue
+
+        let u8 score ← usefulness(ceilings[si].key, false)
+
+        if best_idx ≺ 0 or score ≻ best_score {
+            best_idx ← si
+            best_score ← score
+        }
+    }
+
+    return best_idx
+}
+
+fn select_top_ceilings(list<Endpoint> ceilings) → list<Endpoint> {
+    if ceilings.length() ≼ MAX_CEILINGS then return ceilings
+
+    mut list<bool> picked ← empty
+
+    for exclusive ceilings.length() let ? {
+        picked.append(false)
+    }
+
+    for exclusive MAX_CEILINGS let ? {
+        let signed best_idx ← pick_best_ceiling(ceilings, picked)
+
+        if best_idx ≽ 0 {
+            picked[best_idx] ← true
+        }
+    }
+
+    mut list<Endpoint> kept ← empty
+
+    for exclusive ceilings.length() let i {
+        if picked[sidx(i)] {
+            kept.append(ceilings[sidx(i)])
+        }
+    }
+
+    return kept
+}
+
+@ public
+fn range_with_ceilings(Endpoint ∪ none lo, list<Endpoint> ceilings) → IntRange {
+    let list<Endpoint> capped ← select_top_ceilings(ceilings)
+
+    if capped.length() ≡ 0 then return IntRange { lo ← lo, hi ← null, extra_hi ← empty }
+
+    mut list<Endpoint> extra ← empty
+
+    for range 1 ‥ capped.length() let i {
+        extra.append(capped[sidx(i)])
+    }
+
+    return IntRange { lo ← lo, hi ← capped[0], extra_hi ← extra }
+}
+
+@ public
+fn range_normalized(IntRange r) → IntRange {
+    let Endpoint ∪ none lo ← when r.lo ⊭ none then endpoint_normalized(r.lo, 1) else null
+    mut list<Endpoint> norm_hi ← empty
+
+    for from range_ceilings(r) let hi {
+        norm_hi.append(endpoint_normalized(hi, -1))
+    }
+
+    return range_with_ceilings(lo, norm_hi)
+}
+
+enum UpperOrderKind {
+    Tighter,
+    Looser,
+    EqualEp,
+    Incomparable
+}
+
+class UpperOrder {
+    let UpperOrderKind kind
+    let Endpoint ∪ none merged
+}
+
+fn upper_order(Endpoint left, Endpoint right) → UpperOrder {
+    let LiveInclusive ∪ none li ← endpoint_live_length_inclusive(left, -1)
+    let LiveInclusive ∪ none ri ← endpoint_live_length_inclusive(right, -1)
+
+    if li ⊭ none and ri ⊭ none and ids.def_id_equal(li.source, ri.source) and li.version ≡ ri.version {
+        if li.offset ≡ ri.offset then return UpperOrder { kind ← EqualEp, merged ← canonical_live_length_endpoint(left, right) }
+
+        if li.offset ≺ ri.offset then return UpperOrder { kind ← Tighter, merged ← null }
+
+        return UpperOrder { kind ← Looser, merged ← null }
+    }
+
+    let signed ∪ none ord ← bound_key_compare(left.key, right.key)
+
+    if ord ⊨ none then return UpperOrder { kind ← Incomparable, merged ← null }
+
+    if ord ≡ 0 then return UpperOrder { kind ← EqualEp, merged ← Endpoint { key ← left.key, strict ← left.strict or right.strict } }
+
+    if ord ≺ 0 then return UpperOrder { kind ← Tighter, merged ← null }
+
+    return UpperOrder { kind ← Looser, merged ← null }
+}
+
+fn drop_less_useful(list<Endpoint> kept) → list<Endpoint> {
+    if kept.length() ≡ 0 then return empty
+
+    mut u8 best ← 0
+
+    for from kept let ep {
+        let u8 u ← usefulness(ep.key, false)
+
+        if u ≻ best {
+            best ← u
+        }
+    }
+
+    mut list<Endpoint> out ← empty
+
+    for from kept let ep {
+        if usefulness(ep.key, false) ≡ best {
+            out.append(ep)
+        }
+    }
+
+    return out
+}
+
+fn list_without_endpoint(list<Endpoint> xs, signed drop_idx) → list<Endpoint> {
+    mut list<Endpoint> out ← empty
+
+    for exclusive xs.length() let i {
+        let signed si ← sidx(i)
+
+        if si ≢ drop_idx {
+            out.append(xs[si])
+        }
+    }
+
+    return out
+}
+
+fn list_replace_endpoint(list<Endpoint> xs, signed idx, Endpoint value) → list<Endpoint> {
+    mut list<Endpoint> out ← empty
+
+    for exclusive xs.length() let i {
+        let signed si ← sidx(i)
+        out.append(when si ≡ idx then value else xs[si])
+    }
+
+    return out
+}
+
+fn absorb_tighter(list<Endpoint> kept_in, Endpoint ep) → list<Endpoint> {
+    mut list<Endpoint> kept ← kept_in
+    mut unsigned i ← 0
+
+    for ∞ while i ≺ kept.length() {
+        let signed si ← sidx(i)
+        let UpperOrder ord ← upper_order(kept[si], ep)
+
+        match ord.kind {
+            case Tighter then return kept
+            case EqualEp {
+                if ord.merged ⊭ none {
+                    kept ← list_replace_endpoint(kept, si, ord.merged)
+                }
+
+                return kept
+            }
+            case Looser {
+                kept ← list_without_endpoint(kept, si)
+            }
+            case Incomparable {
+                i ↑
+            }
+        }
+    }
+
+    kept.append(ep)
+    return kept
+}
+
+fn absorb_weaker(list<Endpoint> kept_in, Endpoint ep) → list<Endpoint> {
+    mut list<Endpoint> kept ← kept_in
+    mut unsigned i ← 0
+
+    for ∞ while i ≺ kept.length() {
+        let signed si ← sidx(i)
+        let UpperOrder ord ← upper_order(kept[si], ep)
+
+        match ord.kind {
+            case Looser then return kept
+            case EqualEp {
+                if ord.merged ⊭ none {
+                    let bool both_strict ← kept[si].strict and ep.strict
+                    kept ← list_replace_endpoint(kept, si, Endpoint { key ← ord.merged.key, strict ← both_strict })
+                }
+
+                return kept
+            }
+            case Tighter {
+                kept ← list_without_endpoint(kept, si)
+            }
+            case Incomparable {
+                i ↑
+            }
+        }
+    }
+
+    kept.append(ep)
+    return kept
+}
+
+fn live_len_order(Endpoint a, Endpoint b, i128 step, signed want) → Endpoint ∪ none {
+    let LiveInclusive ∪ none ai ← endpoint_live_length_inclusive(a, step)
+    let LiveInclusive ∪ none bi ← endpoint_live_length_inclusive(b, step)
+
+    if ai ⊨ none or bi ⊨ none then return null
+
+    if ¬ ids.def_id_equal(ai.source, bi.source) or ai.version ≢ bi.version then return null
+
+    let signed c ← cmp_i128(ai.offset, bi.offset)
+
+    if c ≡ 0 then return canonical_live_length_endpoint(a, b)
+
+    return when c ≡ want then a else b
+}
+
+fn meet_side_both(Endpoint a, Endpoint b, signed want) → Endpoint {
+    let i128 step ← when want ≻ 0 then 1 else -1
+    let Endpoint ∪ none live ← live_len_order(a, b, step, want)
+
+    if live ⊭ none then return live
+
+    let signed ∪ none ord ← bound_key_compare(a.key, b.key)
+
+    if ord ⊭ none {
+        if ord ≡ 0 then return Endpoint { key ← a.key, strict ← a.strict or b.strict }
+
+        return when ord ≡ want then a else b
+    }
+
+    let bool lower ← want ≻ 0
+    return when usefulness(b.key, lower) ≻ usefulness(a.key, lower) then b else a
+}
+
+fn meet_side(Endpoint ∪ none a, Endpoint ∪ none b, signed want) → Endpoint ∪ none {
+    if a ⊨ none then return b
+
+    if b ⊨ none then return a
+
+    return meet_side_both(a, b, want)
+}
+
+fn hull_side(Endpoint ∪ none a, Endpoint ∪ none b, signed weaker) → Endpoint ∪ none {
+    if a ⊨ none or b ⊨ none then return null
+
+    let i128 step ← when weaker ≺ 0 then 1 else -1
+    let Endpoint ∪ none live ← live_len_order(a, b, step, weaker)
+
+    if live ⊭ none then return live
+
+    let signed ∪ none ord ← bound_key_compare(a.key, b.key)
+
+    if ord ⊨ none then return null
+
+    if ord ≡ 0 then return Endpoint { key ← a.key, strict ← a.strict and b.strict }
+
+    return when ord ≡ weaker then a else b
+}
+
+fn meet_ceilings(IntRange left, IntRange right) → list<Endpoint> {
+    mut list<Endpoint> kept ← empty
+
+    for from range_ceilings(left) let ep {
+        kept ← absorb_tighter(kept, ep)
+    }
+
+    for from range_ceilings(right) let ep {
+        kept ← absorb_tighter(kept, ep)
+    }
+
+    return drop_less_useful(kept)
+}
+
+fn hull_ceilings(IntRange left, IntRange right) → list<Endpoint> {
+    mut list<Endpoint> kept ← empty
+    let list<Endpoint> right_cs ← range_ceilings(right)
+
+    for from range_ceilings(left) let lhi {
+        for from right_cs let rhi {
+            let Endpoint ∪ none weaker ← hull_side(lhi, rhi, 1)
+
+            if weaker ⊭ none {
+                kept ← absorb_weaker(kept, weaker)
+            }
+        }
+    }
+
+    return drop_less_useful(kept)
+}
+
+@ public
+fn range_meet(IntRange left, IntRange right) → IntRange {
+    let Endpoint ∪ none lo ← meet_side(left.lo, right.lo, 1)
+    return range_with_ceilings(lo, meet_ceilings(left, right))
+}
+
+@ public
+fn range_hull(IntRange left, IntRange right) → IntRange ∪ none {
+    let Endpoint ∪ none lo ← hull_side(left.lo, right.lo, -1)
+    let IntRange joined ← range_with_ceilings(lo, hull_ceilings(left, right))
+
+    if range_is_unbounded(joined) then return null
+
+    return joined
+}
+
+@ public
+fn range_max_of(IntRange left, IntRange right) → IntRange {
+    let Endpoint ∪ none lo ← meet_side(left.lo, right.lo, 1)
+    return range_with_ceilings(lo, hull_ceilings(left, right))
+}
+
+@ public
+fn range_min_of(IntRange left, IntRange right) → IntRange {
+    let Endpoint ∪ none lo ← hull_side(left.lo, right.lo, -1)
+    return range_with_ceilings(lo, meet_ceilings(left, right))
+}
+
+fn live_len_proves_at_least(Endpoint lo, BoundKey key, bool strict) → bool {
+    let LiveInclusive ∪ none li ← endpoint_live_length_inclusive(lo, 1)
+
+    if li ⊨ none then return false
+
+    match key {
+        case LiveLength let s2, v2, o2 {
+            if ¬ ids.def_id_equal(li.source, s2) or li.version ≢ v2 then return false
+
+            let i128 ∪ none req ← when strict then checked_add_i128(o2, 1) else o2
+
+            if req ⊨ none then return false
+
+            return li.offset ≽ req
+        }
+        default then return false
+    }
+}
+
+fn live_len_proves_at_most(Endpoint hi, BoundKey key, bool strict) → bool {
+    let LiveInclusive ∪ none hi_inc ← endpoint_live_length_inclusive(hi, -1)
+
+    if hi_inc ⊨ none then return false
+
+    match key {
+        case LiveLength let s2, v2, o2 {
+            if ¬ ids.def_id_equal(hi_inc.source, s2) or hi_inc.version ≢ v2 then return false
+
+            let i128 ∪ none req ← when strict then checked_sub_i128(o2, 1) else o2
+
+            if req ⊨ none then return false
+
+            return hi_inc.offset ≼ req
+        }
+        default then return false
+    }
+}
+
+@ public
+fn range_proves_at_least(IntRange r, BoundKey key, bool strict) → bool {
+    let Endpoint ∪ none lo_opt ← r.lo
+
+    if lo_opt ⊨ none then return false
+
+    let Endpoint lo ← lo_opt
+
+    if live_len_proves_at_least(lo, key, strict) then return true
+
+    let signed ∪ none ord ← bound_key_compare(lo.key, key)
+
+    if ord ⊨ none then return false
+
+    if ord ≻ 0 then return true
+
+    if ord ≡ 0 then return lo.strict or ¬ strict
+
+    return false
+}
+
+fn endpoint_proves_at_most(Endpoint hi, BoundKey key, bool strict) → bool {
+    if live_len_proves_at_most(hi, key, strict) then return true
+
+    let signed ∪ none ord ← bound_key_compare(hi.key, key)
+
+    if ord ⊨ none then return false
+
+    if ord ≺ 0 then return true
+
+    if ord ≡ 0 then return hi.strict or ¬ strict
+
+    return false
+}
+
+@ public
+fn range_proves_at_most(IntRange r, BoundKey key, bool strict) → bool {
+    for from range_ceilings(r) let hi {
+        if endpoint_proves_at_most(hi, key, strict) then return true
+    }
+
+    return false
+}
+
+@ public
+fn lo_const(IntRange r) → i128 ∪ none {
+    if r.lo ⊨ none then return null
+
+    match r.lo.key {
+        case Const let v {
+            if r.lo.strict then return checked_add_i128(v, 1)
+
+            return v
+        }
+        default then return null
+    }
+}
+
+fn const_ceiling_val(Endpoint ep) → i128 ∪ none {
+    match ep.key {
+        case Const let v then return when ep.strict then checked_sub_i128(v, 1) else v
+        default then return null
+    }
+}
+
+@ public
+fn hi_const(IntRange r) → i128 ∪ none {
+    mut bool has_best ← false
+    mut i128 best ← 0
+
+    for from range_ceilings(r) let ep {
+        let i128 ∪ none eff ← const_ceiling_val(ep)
+
+        if eff ⊨ none then continue
+
+        let i128 ev ← eff
+
+        if ¬ has_best or ev ≺ best {
+            best ← ev
+            has_best ← true
+        }
+    }
+
+    if ¬ has_best then return null
+
+    return best
+}
+
+@ public
+fn range_live_length_sources(IntRange r) → list<LiveLengthRef> {
+    mut list<LiveLengthRef> out ← empty
+
+    if r.lo ⊭ none {
+        let LiveLengthRef ∪ none ref_lo ← bound_key_live_length_source(r.lo.key)
+
+        if ref_lo ⊭ none {
+            out.append(ref_lo)
+        }
+    }
+
+    for from range_ceilings(r) let hi {
+        let LiveLengthRef ∪ none ref_hi ← bound_key_live_length_source(hi.key)
+
+        if ref_hi ⊭ none {
+            out.append(ref_hi)
+        }
+    }
+
+    return out
+}
+
+# --- IndexExpr to BoundKey / Endpoint conversion (#5022 radix-types) ---
+
+fn opt_expr(hir_mod.HirModule m, hir_mod.HirExprId id) → hir_mod.HirExpression ∪ none {
+    if m.unit.value ≢ id.unit.value or id.index ≽ m.exprs.length() then return null
+
+    let signed slot ↤ id.index ⊥ 0
+    return m.exprs[slot]
+}
+
+fn opt_stmt(hir_mod.HirModule m, hir_mod.HirStmtId id) → hir_mod.HirStatement ∪ none {
+    if m.unit.value ≢ id.unit.value or id.index ≽ m.stmts.length() then return null
+
+    let signed slot ↤ id.index ⊥ 0
+    return m.stmts[slot]
+}
+
+fn opt_block(hir_mod.HirModule m, hir_mod.HirBlockId id) → hir_mod.HirBlock ∪ none {
+    if m.unit.value ≢ id.unit.value or id.index ≽ m.blocks.length() then return null
+
+    let signed slot ↤ id.index ⊥ 0
+    return m.blocks[slot]
+}
+
+fn opt_item(hir_mod.HirModule m, hir_mod.HirItemId id) → hir_mod.HirItem ∪ none {
+    if m.unit.value ≢ id.unit.value or id.index ≽ m.items.length() then return null
+
+    let signed slot ↤ id.index ⊥ 0
+    return m.items[slot]
+}
+
+fn opt_type_ann(hir_mod.HirModule m, hir_mod.HirTypeAnnId id) → hir_mod.HirTypeAnnotation ∪ none {
+    if m.unit.value ≢ id.unit.value or id.index ≽ m.type_anns.length() then return null
+
+    let signed slot ↤ id.index ⊥ 0
+    return m.type_anns[slot]
+}
+
+fn opt_type_form(table.TypeTable types, ids.TypeId ty) → table.TypeForm ∪ none {
+    do {
+        return table.table_get(types, ty)
+    }
+    catch err {
+        return null
+    }
+}
+
+# Note (faber 1.44.0): `radix-types:table` is locked to alias `table` (E0470 via radix-hir),
+# which is rejected in `case`/`variant` position on `en` (E0438); unqualified `Literal`/`Affine`
+# collide with `HirExpressionKind.Literal` and `HirRangeBound.Affine` (E0514); and field access
+# after `if expr ⊨ table.IndexExpr.Literal` fails MIR validation. Fail closed (`null`) for those
+# two variants here until `radix-types:table` exposes `IndexExpr` literal/affine accessors.
+fn signed_literal_term(table.TypeTable types, ids.IndexId index_id) → i128 ∪ none {
+    let table.IndexExpr ? ← table.table_get_index(types, index_id) ⊥ variant Unspecified
+    return null
+}
+
+fn axis_term_from_index(table.TypeTable types, ids.IndexId index_id) → BoundKey ∪ none {
+    let table.IndexExpr expr ← table.table_get_index(types, index_id) ⊥ variant Unspecified
+
+    match expr {
+        case IndexParam let symbol_raw then return variant Axis { identity ← axis_identity_param(symbol_raw) }
+        default then return null
+    }
+}
+
+@ public
+fn axis_bound_from_index(table.TypeTable types, ids.IndexId index_id) → BoundKey ∪ none {
+    return axis_term_from_index(types, index_id)
+}
+
+@ public
+fn witness_endpoint(table.TypeTable types, ids.IndexId index_id, bool high) → Endpoint ∪ none {
+    let i128 ∪ none lit_val ← signed_literal_term(types, index_id)
+
+    if lit_val ⊭ none then return endpoint_new(variant Const { value ← lit_val }, false)
+
+    let BoundKey ∪ none key ← axis_term_from_index(types, index_id)
+
+    if key ⊨ none then return null
+
+    if high then return endpoint_new(key, false)
+
+    return endpoint_new(key, false)
+}
+
+# --- Count terms, FindOrigin, RangeSnapshot, and RangeFlow ---
+
+@ public
+class CountTerm {
+    let u64 coefficient
+    let list<u32> factors
+}
+
+fn sort_u32_factors(list<u32> raw) → list<u32> {
+    mut list<u32> out ← copy raw
+
+    for exclusive out.length() let i {
+        for range i + 1 ‥ out.length() let j {
+            let signed si ← sidx(i)
+            let signed sj ← sidx(j)
+
+            if out[sj] ≺ out[si] {
+                let u32 tmp ← out[si]
+                out[si] ← out[sj]
+                out[sj] ← tmp
+            }
+        }
+    }
+
+    return out
+}
+
+@ public
+fn count_term_new(u64 coefficient, list<u32> factors) → CountTerm {
+    return CountTerm { coefficient ← coefficient, factors ← sort_u32_factors(factors) }
+}
+
+@ public
+fn count_term_eq(CountTerm a, CountTerm b) → bool {
+    if a.coefficient ≢ b.coefficient or a.factors.length() ≢ b.factors.length() then return false
+
+    for exclusive a.factors.length() let i {
+        if a.factors[sidx(i)] ≢ b.factors[sidx(i)] then return false
+    }
+
+    return true
+}
+
+fn compare_count_terms(CountTerm a, CountTerm b) → signed {
+    if a.coefficient ≺ b.coefficient then return -1
+
+    if a.coefficient ≻ b.coefficient then return 1
+
+    let unsigned n ← a.factors.length() ⊓ b.factors.length()
+
+    for exclusive n let i {
+        let u32 fa ← a.factors[sidx(i)]
+        let u32 fb ← b.factors[sidx(i)]
+
+        if fa ≺ fb then return -1
+
+        if fa ≻ fb then return 1
+    }
+
+    if a.factors.length() ≺ b.factors.length() then return -1
+
+    if a.factors.length() ≻ b.factors.length() then return 1
+
+    return 0
+}
+
+fn list_u32_eq(list<u32> a, list<u32> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        if a[sidx(i)] ≢ b[sidx(i)] then return false
+    }
+
+    return true
+}
+
+@ public
+class CountPair {
+    let CountTerm left
+    let CountTerm right
+}
+
+fn canonical_count_pair(CountTerm a, CountTerm b) → CountPair {
+    if compare_count_terms(a, b) ≻ 0 then return CountPair { left ← b, right ← a }
+
+    return CountPair { left ← a, right ← b }
+}
+
+fn count_pair_eq(CountPair a, CountPair b) → bool {
+    return count_term_eq(a.left, b.left) and count_term_eq(a.right, b.right)
+}
+
+fn count_pair_list_contains(list<CountPair> xs, CountPair target) → bool {
+    for from xs let item {
+        if count_pair_eq(item, target) then return true
+    }
+
+    return false
+}
+
+fn common_factors(list<u32> left, list<u32> right) → list<u32> {
+    mut list<u32> shared ← empty
+    mut unsigned i ← 0
+    mut unsigned j ← 0
+
+    for ∞ while i ≺ left.length() and j ≺ right.length() {
+        let u32 lv ← left[sidx(i)]
+        let u32 rv ← right[sidx(j)]
+
+        if lv ≡ rv {
+            shared.append(lv)
+            i ↑
+            j ↑
+        } elif lv ≺ rv {
+            i ↑
+        } else {
+            j ↑
+        }
+    }
+
+    return shared
+}
+
+class FactorPair {
+    let list<u32> left_rem
+    let list<u32> right_rem
+}
+
+fn push_preserved_factor(list<u32> preserve, unsigned p_in, u32 lv, mut list<u32> lrem, mut list<u32> rrem) → unsigned {
+    mut unsigned p ← p_in
+
+    for ∞ while p ≺ preserve.length() and preserve[sidx(p)] ≺ lv {
+        p ↑
+    }
+
+    if p ≺ preserve.length() and preserve[sidx(p)] ≡ lv {
+        lrem.append(lv)
+        rrem.append(lv)
+        p ↑
+    }
+
+    return p
+}
+
+fn append_tail_u32(list<u32> src, unsigned start, mut list<u32> dst) → void {
+    for range start ‥ src.length() let k {
+        dst.append(src[sidx(k)])
+    }
+}
+
+fn strip_common_factors_preserving(list<u32> left, list<u32> right, list<u32> preserve) → FactorPair {
+    mut list<u32> lrem ← empty
+    mut list<u32> rrem ← empty
+    mut unsigned i ← 0
+    mut unsigned j ← 0
+    mut unsigned p ← 0
+
+    for ∞ while i ≺ left.length() and j ≺ right.length() {
+        let u32 lv ← left[sidx(i)]
+        let u32 rv ← right[sidx(j)]
+
+        if lv ≡ rv {
+            p ← push_preserved_factor(preserve, p, lv, mut lrem, mut rrem)
+            i ↑
+            j ↑
+        } elif lv ≺ rv {
+            lrem.append(lv)
+            i ↑
+        } else {
+            rrem.append(rv)
+            j ↑
+        }
+    }
+
+    append_tail_u32(left, i, mut lrem)
+    append_tail_u32(right, j, mut rrem)
+    return FactorPair { left_rem ← lrem, right_rem ← rrem }
+}
+
+@ public
+class LengthPair {
+    let u32 first_raw
+    let u32 first_ver
+    let u32 second_raw
+    let u32 second_ver
+}
+
+fn length_pair_eq(LengthPair a, LengthPair b) → bool {
+    return a.first_raw ≡ b.first_raw and a.first_ver ≡ b.first_ver and a.second_raw ≡ b.second_raw and a.second_ver ≡ b.second_ver
+}
+
+fn canonical_length_pair(u32 a_raw, u32 a_ver, u32 b_raw, u32 b_ver) → LengthPair {
+    if a_raw ≺ b_raw or (a_raw ≡ b_raw and a_ver ≼ b_ver) then return LengthPair { first_raw ← a_raw, first_ver ← a_ver, second_raw ← b_raw, second_ver ← b_ver }
+
+    return LengthPair { first_raw ← b_raw, first_ver ← b_ver, second_raw ← a_raw, second_ver ← a_ver }
+}
+
+fn length_pair_list_contains(list<LengthPair> xs, LengthPair target) → bool {
+    for from xs let p {
+        if length_pair_eq(p, target) then return true
+    }
+
+    return false
+}
+
+@ public
+class VersionedBound {
+    let u32 source_raw
+    let u32 version
+    let i128 bound
+}
+
+fn versioned_bound_find(list<VersionedBound> xs, u32 raw, u32 ver) → i128 ∪ none {
+    for from xs let entry {
+        if entry.source_raw ≡ raw and entry.version ≡ ver then return entry.bound
+    }
+
+    return null
+}
+
+fn versioned_bound_set(mut list<VersionedBound> xs, u32 raw, u32 ver, i128 bound) → void {
+    for exclusive xs.length() let i {
+        let signed si ← sidx(i)
+
+        if xs[si].source_raw ≡ raw and xs[si].version ≡ ver {
+            xs[si] ← VersionedBound { source_raw ← raw, version ← ver, bound ← bound }
+            return
+        }
+    }
+
+    xs.append(VersionedBound { source_raw ← raw, version ← ver, bound ← bound })
+}
+
+fn versioned_bound_remove(list<VersionedBound> xs, u32 raw, u32 ver) → list<VersionedBound> {
+    mut list<VersionedBound> out ← empty
+
+    for from xs let entry {
+        if ¬ (entry.source_raw ≡ raw and entry.version ≡ ver) {
+            out.append(entry)
+        }
+    }
+
+    return out
+}
+
+@ public
+class FindOrigin {
+    let ids.DefId haystack
+    let u32 haystack_version
+    let i128 needle_min_len
+    let bool has_needle_source
+    let ids.DefId needle_source
+    let u32 needle_version
+    let i128 min_offset
+}
+
+fn find_origin_eq(FindOrigin a, FindOrigin b) → bool {
+    if ¬ ids.def_id_equal(a.haystack, b.haystack) or a.haystack_version ≢ b.haystack_version then return false
+
+    if a.needle_min_len ≢ b.needle_min_len or a.min_offset ≢ b.min_offset then return false
+
+    if a.has_needle_source ≢ b.has_needle_source then return false
+
+    if a.has_needle_source and (¬ ids.def_id_equal(a.needle_source, b.needle_source) or a.needle_version ≢ b.needle_version) then return false
+
+    return true
+}
+
+@ public
+class RangeSnapshot {
+    let ids.UnitId unit
+    mut map<u32, IntRange> facts
+    mut map<u32, u32> versions
+    mut list<LengthPair> equal_lengths
+    mut list<LengthPair> length_at_least
+    mut list<VersionedBound> min_lengths
+    mut list<VersionedBound> max_lengths
+    mut map<u32, FindOrigin> find_origins
+    mut list<CountPair> equal_counts
+}
+
+@ public
+fn snapshot_empty(ids.UnitId unit) → RangeSnapshot {
+    return RangeSnapshot { unit ← unit, facts ← empty, versions ← empty, equal_lengths ← empty, length_at_least ← empty, min_lengths ← empty, max_lengths ← empty, find_origins ← empty, equal_counts ← empty }
+}
+
+fn snapshot_version_of(RangeSnapshot snap, u32 raw) → u32 {
+    return snap.versions.get(raw) ⁇ 0
+}
+
+fn snapshot_clone(RangeSnapshot snap) → RangeSnapshot {
+    let map<u32, IntRange> f ← copy snap.facts
+    let map<u32, u32> v ← copy snap.versions
+    let list<LengthPair> el ← copy snap.equal_lengths
+    let list<LengthPair> la ← copy snap.length_at_least
+    let list<VersionedBound> mn ← copy snap.min_lengths
+    let list<VersionedBound> mx ← copy snap.max_lengths
+    let map<u32, FindOrigin> fo ← copy snap.find_origins
+    let list<CountPair> ec ← copy snap.equal_counts
+    return RangeSnapshot { unit ← snap.unit, facts ← f, versions ← v, equal_lengths ← el, length_at_least ← la, min_lengths ← mn, max_lengths ← mx, find_origins ← fo, equal_counts ← ec }
+}
+
+fn endpoint_is_current(RangeSnapshot snap, Endpoint ep) → bool {
+    let LiveLengthRef ∪ none ref_len ← bound_key_live_length_source(ep.key)
+
+    if ref_len ⊨ none then return true
+
+    return snapshot_version_of(snap, ref_len.source.raw) ≡ ref_len.version
+}
+
+fn prune_fact_entry(RangeSnapshot snap, IntRange r) → IntRange ∪ none {
+    let Endpoint ∪ none next_lo ← when r.lo ⊭ none and endpoint_is_current(snap, r.lo) then r.lo else null
+    mut list<Endpoint> next_hi ← empty
+
+    for from range_ceilings(r) let hi {
+        if endpoint_is_current(snap, hi) {
+            next_hi.append(hi)
+        }
+    }
+
+    let IntRange pruned ← range_with_ceilings(next_lo, next_hi)
+    return when range_is_unbounded(pruned) then null else pruned
+}
+
+fn filter_current_pairs(RangeSnapshot snap, list<LengthPair> xs) → list<LengthPair> {
+    mut list<LengthPair> out ← empty
+
+    for from xs let p {
+        let bool first_ok ← snapshot_version_of(snap, p.first_raw) ≡ p.first_ver
+        let bool second_ok ← snapshot_version_of(snap, p.second_raw) ≡ p.second_ver
+
+        if first_ok and second_ok {
+            out.append(p)
+        }
+    }
+
+    return out
+}
+
+fn filter_current_bounds(RangeSnapshot snap, list<VersionedBound> xs) → list<VersionedBound> {
+    mut list<VersionedBound> out ← empty
+
+    for from xs let b {
+        if snapshot_version_of(snap, b.source_raw) ≡ b.version {
+            out.append(b)
+        }
+    }
+
+    return out
+}
+
+fn snapshot_prune_stale(mut RangeSnapshot snap) → void {
+    mut map<u32, IntRange> next_facts ← empty
+
+    for ref snap.facts let raw {
+        let IntRange ∪ none pruned ← prune_fact_entry(snap, snap.facts[raw])
+
+        if pruned ⊭ none {
+            next_facts[raw] ← pruned
+        }
+    }
+
+    snap.facts ← next_facts
+    snap.equal_lengths ← filter_current_pairs(snap, snap.equal_lengths)
+    snap.length_at_least ← filter_current_pairs(snap, snap.length_at_least)
+    snap.min_lengths ← filter_current_bounds(snap, snap.min_lengths)
+    snap.max_lengths ← filter_current_bounds(snap, snap.max_lengths)
+    mut map<u32, FindOrigin> next_origins ← empty
+
+    for ref snap.find_origins let raw {
+        let FindOrigin orig ← snap.find_origins[raw]
+
+        if snapshot_version_of(snap, orig.haystack.raw) ≡ orig.haystack_version {
+            next_origins[raw] ← orig
+        }
+    }
+
+    snap.find_origins ← next_origins
+}
+
+fn snapshot_min_length_for(RangeSnapshot snap, u32 raw, u32 ver) → i128 {
+    if snapshot_version_of(snap, raw) ≢ ver then return 0
+
+    return versioned_bound_find(snap.min_lengths, raw, ver) ⁇ 0
+}
+
+fn snapshot_binding_known_lo(RangeSnapshot snap, u32 def_raw, map<u32, i128> binding_lo) → i128 ∪ none {
+    let IntRange ∪ none r ← snap.facts.get(def_raw)
+    let i128 ∪ none fact_lo ← when r ⊭ none then lo_const(r) else null
+    let i128 ∪ none decl_lo ← binding_lo.get(def_raw)
+
+    if fact_lo ⊭ none and decl_lo ⊭ none {
+        let i128 f ← fact_lo
+        let i128 d ← decl_lo
+        return when f ≽ d then f else d
+    }
+
+    if fact_lo ⊭ none then return fact_lo
+
+    return decl_lo
+}
+
+fn snapshot_lower_const_inclusive(RangeSnapshot snap, IntRange r, map<u32, i128> binding_lo) → i128 ∪ none {
+    let Endpoint ∪ none lo_opt ← r.lo
+
+    if lo_opt ⊨ none then return null
+
+    let Endpoint lo ← lo_opt
+    mut i128 ∪ none base ← null
+
+    match lo.key {
+        case Const let v then base ← v
+        case Axis let axis then base ← axis_min_offset(axis)
+        case LiveLength let src, ver, off {
+            if snapshot_version_of(snap, src.raw) ≢ ver then return null
+
+            base ← checked_add_i128(snapshot_min_length_for(snap, src.raw, ver), off)
+        }
+        case Binding let def_id then base ← snapshot_binding_known_lo(snap, def_id.raw, binding_lo)
+    }
+
+    if base ⊨ none then return null
+
+    if lo.strict then return checked_add_i128(base, 1)
+
+    return base
+}
+
+fn cmp_eff(i128 v_eff, i128 bound, bool strict) → bool {
+    return when strict then v_eff ≺ bound else v_eff ≼ bound
+}
+
+fn const_proves_bound_from_edge(RangeSnapshot snap, i128 v_eff, BoundKey key, bool strict, map<u32, i128> binding_lo) → bool {
+    match key {
+        case Const let k then return cmp_eff(v_eff, k, strict)
+        case Axis let axis {
+            let i128 ∪ none m ← axis_min_offset(axis)
+            return m ⊭ none and cmp_eff(v_eff, m, strict)
+        }
+        case LiveLength let src, ver, off {
+            if snapshot_version_of(snap, src.raw) ≢ ver then return false
+
+            let i128 ∪ none bound ← checked_add_i128(snapshot_min_length_for(snap, src.raw, ver), off)
+            return bound ⊭ none and cmp_eff(v_eff, bound, strict)
+        }
+        case Binding let def_id {
+            let i128 ∪ none b_lo ← snapshot_binding_known_lo(snap, def_id.raw, binding_lo)
+            return b_lo ⊭ none and cmp_eff(v_eff, b_lo, strict)
+        }
+    }
+}
+
+fn snapshot_proves_ceiling_from_edge(RangeSnapshot snap, IntRange r, Endpoint cand, map<u32, i128> binding_lo) → bool {
+    if range_proves_at_most(r, cand.key, cand.strict) then return true
+
+    for from range_ceilings(r) let ep {
+        match ep.key {
+            case Const let c_val {
+                let i128 ∪ none v_eff ← when ep.strict then checked_sub_i128(c_val, 1) else c_val
+
+                if v_eff ⊭ none and const_proves_bound_from_edge(snap, v_eff, cand.key, cand.strict, binding_lo) then return true
+            }
+            default then pass
+        }
+    }
+
+    return false
+}
+
+fn hull_fallback_lo(list<IntRange> ranges, list<RangeSnapshot> edges, map<u32, i128> binding_lo) → Endpoint ∪ none {
+    mut bool has_acc ← false
+    mut i128 acc ← 0
+
+    for exclusive ranges.length() let i {
+        let signed si ← sidx(i)
+        let i128 ∪ none edge_lo ← snapshot_lower_const_inclusive(edges[si], ranges[si], binding_lo)
+
+        if edge_lo ⊨ none then return null
+
+        let i128 ev ← edge_lo
+
+        if ¬ has_acc or ev ≺ acc {
+            acc ← ev
+            has_acc ← true
+        }
+    }
+
+    if ¬ has_acc then return null
+
+    return endpoint_new(variant Const { value ← acc }, false)
+}
+
+fn all_edges_prove_ceiling(list<IntRange> ranges, list<RangeSnapshot> edges, Endpoint cand, map<u32, i128> binding_lo) → bool {
+    for exclusive ranges.length() let i {
+        let signed si ← sidx(i)
+
+        if ¬ snapshot_proves_ceiling_from_edge(edges[si], ranges[si], cand, binding_lo) then return false
+    }
+
+    return true
+}
+
+fn intersect_edge_ceilings(list<Endpoint> kept_in, list<Endpoint> right_cs) → list<Endpoint> {
+    mut list<Endpoint> next ← empty
+
+    for from kept_in let lhi {
+        for from right_cs let rhi {
+            let Endpoint ∪ none weaker ← hull_side(lhi, rhi, 1)
+
+            if weaker ⊭ none {
+                next ← absorb_weaker(next, weaker)
+            }
+        }
+    }
+
+    return next
+}
+
+fn retain_proved_clamp_ceilings(list<Endpoint> kept_in, list<IntRange> ranges, list<RangeSnapshot> edges, map<u32, i128> binding_lo) → list<Endpoint> {
+    mut list<Endpoint> kept ← kept_in
+
+    for from ranges let r {
+        for from range_ceilings(r) let cand {
+            if all_edges_prove_ceiling(ranges, edges, cand, binding_lo) {
+                kept ← absorb_weaker(kept, cand)
+            }
+        }
+    }
+
+    return kept
+}
+
+fn join_hull_lo(list<IntRange> ranges, list<RangeSnapshot> edges, map<u32, i128> binding_lo) → Endpoint ∪ none {
+    mut Endpoint ∪ none lo ← ranges[0].lo
+
+    for range 1 ‥ ranges.length() let i {
+        lo ← hull_side(lo, ranges[sidx(i)].lo, -1)
+
+        if lo ⊨ none then break
+    }
+
+    if lo ⊨ none then return hull_fallback_lo(ranges, edges, binding_lo)
+
+    return lo
+}
+
+@ public
+fn hull_with_edges(list<IntRange> ranges, list<RangeSnapshot> edges, map<u32, i128> binding_lo) → IntRange ∪ none {
+    if ranges.length() ≡ 0 or ranges.length() ≢ edges.length() then return null
+
+    if ranges.length() ≡ 1 {
+        let IntRange norm ← range_normalized(ranges[0])
+        return when range_is_unbounded(norm) then null else norm
+    }
+
+    let Endpoint ∪ none lo ← join_hull_lo(ranges, edges, binding_lo)
+    mut list<Endpoint> kept ← range_ceilings(ranges[0])
+
+    for range 1 ‥ ranges.length() let i {
+        kept ← intersect_edge_ceilings(kept, range_ceilings(ranges[sidx(i)]))
+    }
+
+    kept ← retain_proved_clamp_ceilings(kept, ranges, edges, binding_lo)
+    let IntRange joined ← range_with_ceilings(lo, drop_less_useful(kept))
+    return when range_is_unbounded(joined) then null else joined
+}
+
+@ public
+class RangeUndo {
+    let bool had_prior
+    let IntRange prior
+    let IntRange applied
+}
+
+@ public
+class MinLengthUndo {
+    let u32 source_raw
+    let u32 version
+    let i128 ∪ none prior
+    let i128 applied
+}
+
+@ public
+class ExactRange {
+    let i128 lo
+    let i128 hi
+}
+
+@ public
+class RangeFlow {
+    let ids.UnitId unit
+    mut RangeSnapshot now
+    mut u32 next_version
+    mut map<u32, ExactRange> expr_ranges
+    mut set<u32> proven_indexes
+    mut unsigned index_proof_suppressed
+}
+
+@ public
+fn flow_new(ids.UnitId unit) → RangeFlow {
+    return RangeFlow { unit ← unit, now ← snapshot_empty(unit), next_version ← 0, expr_ranges ← empty, proven_indexes ← empty, index_proof_suppressed ← 0 }
+}
+
+@ public
+fn flow_snapshot(RangeFlow flow) → RangeSnapshot {
+    return snapshot_clone(flow.now)
+}
+
+@ public
+fn flow_restore(mut RangeFlow flow, RangeSnapshot snap) → void {
+    flow.now ← snapshot_clone(snap)
+}
+
+@ public
+fn flow_get(RangeFlow flow, ids.DefId subject) → IntRange ∪ none {
+    if ¬ ids.def_id_same_unit(subject, flow.unit) then return null
+
+    return flow.now.facts.get(subject.raw)
+}
+
+@ public
+fn flow_version_of(RangeFlow flow, ids.DefId source) → u32 {
+    return snapshot_version_of(flow.now, source.raw)
+}
+
+@ public
+fn flow_live_length(RangeFlow flow, ids.DefId source) → BoundKey {
+    return variant LiveLength { source ← source, version ← flow_version_of(flow, source), offset ← 0 }
+}
+
+fn flow_fresh_version(mut RangeFlow flow) → u32 {
+    assert flow.next_version ≺ U32_MAX_VAL
+    flow.next_version ← flow.next_version + 1
+    return flow.next_version
+}
+
+@ public
+fn flow_assume(mut RangeFlow flow, ids.DefId subject, IntRange range) → RangeUndo {
+    let IntRange ∪ none prior_opt ← flow.now.facts.get(subject.raw)
+    let IntRange applied ← when prior_opt ⊭ none then range_meet(prior_opt, range) else range
+    flow.now.facts[subject.raw] ← applied
+    return RangeUndo { had_prior ← prior_opt ⊭ none, prior ← prior_opt ⁇ range_unbounded(), applied ← applied }
+}
+
+@ public
+fn flow_retract(mut RangeFlow flow, ids.DefId subject, RangeUndo undo) → void {
+    let IntRange ∪ none cur ← flow.now.facts.get(subject.raw)
+
+    if cur ⊨ none or ¬ range_eq(cur, undo.applied) then return
+
+    if undo.had_prior {
+        flow.now.facts[subject.raw] ← undo.prior
+    } else {
+        flow.now.facts.delete(subject.raw)
+    }
+}
+
+fn filter_out_pair(list<LengthPair> xs, LengthPair pair) → list<LengthPair> {
+    mut list<LengthPair> out ← empty
+
+    for from xs let p {
+        if ¬ length_pair_eq(p, pair) {
+            out.append(p)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn flow_assume_equal_length(mut RangeFlow flow, ids.DefId left, ids.DefId right) → LengthPair ∪ none {
+    let u32 lv ← flow_version_of(flow, left)
+    let u32 rv ← flow_version_of(flow, right)
+
+    if left.raw ≡ right.raw and lv ≡ rv then return null
+
+    let LengthPair pair ← canonical_length_pair(left.raw, lv, right.raw, rv)
+
+    if length_pair_list_contains(flow.now.equal_lengths, pair) then return null
+
+    flow.now.equal_lengths.append(pair)
+    return pair
+}
+
+@ public
+fn flow_retract_equal_length(mut RangeFlow flow, LengthPair pair) → void {
+    flow.now.equal_lengths ← filter_out_pair(flow.now.equal_lengths, pair)
+}
+
+@ public
+fn flow_assume_length_at_least(mut RangeFlow flow, ids.DefId source, ids.DefId floor) → LengthPair ∪ none {
+    if source.raw ≡ floor.raw then return null
+
+    let LengthPair pair ← LengthPair { first_raw ← source.raw, first_ver ← flow_version_of(flow, source), second_raw ← floor.raw, second_ver ← flow_version_of(flow, floor) }
+
+    if length_pair_list_contains(flow.now.length_at_least, pair) then return null
+
+    flow.now.length_at_least.append(pair)
+    return pair
+}
+
+@ public
+fn flow_retract_length_at_least(mut RangeFlow flow, LengthPair pair) → void {
+    flow.now.length_at_least ← filter_out_pair(flow.now.length_at_least, pair)
+}
+
+fn ver_key(u32 raw, u32 ver) → string {
+    return "§:§"(raw, ver)
+}
+
+fn push_len_neighbor(RangeFlow flow, mut list<u32> q_raw, mut list<u32> q_ver, mut set<string> visited, u32 nr, u32 nv, u32 target_r, u32 target_v) → bool {
+    if snapshot_version_of(flow.now, nr) ≢ nv then return false
+
+    if nr ≡ target_r and nv ≡ target_v then return true
+
+    let string nk ← ver_key(nr, nv)
+
+    if ¬ visited.has(nk) {
+        visited.add(nk)
+        q_raw.append(nr)
+        q_ver.append(nv)
+    }
+
+    return false
+}
+
+fn try_eq_pair_neighbor(RangeFlow flow, LengthPair p, u32 cr, u32 cv, mut list<u32> q_raw, mut list<u32> q_ver, mut set<string> visited, u32 tr, u32 tv) → bool {
+    if p.first_raw ≡ cr and p.first_ver ≡ cv then return push_len_neighbor(flow, mut q_raw, mut q_ver, mut visited, p.second_raw, p.second_ver, tr, tv)
+
+    if p.second_raw ≡ cr and p.second_ver ≡ cv then return push_len_neighbor(flow, mut q_raw, mut q_ver, mut visited, p.first_raw, p.first_ver, tr, tv)
+
+    return false
+}
+
+@ public
+fn flow_proves_equal_length(RangeFlow flow, ids.DefId left, ids.DefId right) → bool {
+    if left.raw ≡ right.raw then return true
+
+    let u32 lv ← flow_version_of(flow, left)
+    let u32 rv ← flow_version_of(flow, right)
+
+    if length_pair_list_contains(flow.now.equal_lengths, canonical_length_pair(left.raw, lv, right.raw, rv)) then return true
+
+    if flow.now.equal_lengths.length() ≼ 1 then return false
+
+    mut list<u32> q_raw ← [left.raw]
+    mut list<u32> q_ver ← [lv]
+    mut set<string> visited ← empty
+    visited.add(ver_key(left.raw, lv))
+    mut unsigned head ← 0
+
+    for ∞ while head ≺ q_raw.length() {
+        let u32 cur_r ← q_raw[sidx(head)]
+        let u32 cur_v ← q_ver[sidx(head)]
+        head ↑
+
+        for from flow.now.equal_lengths let p {
+            if try_eq_pair_neighbor(flow, p, cur_r, cur_v, mut q_raw, mut q_ver, mut visited, right.raw, rv) then return true
+        }
+    }
+
+    return false
+}
+
+fn expand_at_least_node(RangeFlow flow, u32 cr, u32 cv, mut list<u32> q_raw, mut list<u32> q_ver, mut set<string> visited, u32 tr, u32 tv) → bool {
+    for from flow.now.length_at_least let p {
+        if p.first_raw ≡ cr and p.first_ver ≡ cv and push_len_neighbor(flow, mut q_raw, mut q_ver, mut visited, p.second_raw, p.second_ver, tr, tv) then return true
+    }
+
+    for from flow.now.equal_lengths let p {
+        if try_eq_pair_neighbor(flow, p, cr, cv, mut q_raw, mut q_ver, mut visited, tr, tv) then return true
+    }
+
+    return false
+}
+
+@ public
+fn flow_proves_length_at_least(RangeFlow flow, ids.DefId source, ids.DefId floor) → bool {
+    if source.raw ≡ floor.raw or flow_proves_equal_length(flow, source, floor) then return true
+
+    if flow.now.length_at_least.length() ≡ 0 then return false
+
+    let u32 sv ← flow_version_of(flow, source)
+    let u32 fv ← flow_version_of(flow, floor)
+    mut list<u32> q_raw ← [source.raw]
+    mut list<u32> q_ver ← [sv]
+    mut set<string> visited ← empty
+    visited.add(ver_key(source.raw, sv))
+    mut unsigned head ← 0
+
+    for ∞ while head ≺ q_raw.length() {
+        let u32 cr ← q_raw[sidx(head)]
+        let u32 cv ← q_ver[sidx(head)]
+        head ↑
+
+        if expand_at_least_node(flow, cr, cv, mut q_raw, mut q_ver, mut visited, floor.raw, fv) then return true
+    }
+
+    return false
+}
+
+@ public
+fn flow_bound_keys_equal(RangeFlow flow, BoundKey left, BoundKey right) → bool {
+    if bound_key_eq(left, right) then return true
+
+    match left {
+        case LiveLength let ls, lv, lo {
+            match right {
+                case LiveLength let rs, rv, ro {
+                    return lo ≡ ro and flow_version_of(flow, ls) ≡ lv and flow_version_of(flow, rs) ≡ rv and flow_proves_equal_length(flow, ls, rs)
+                }
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn hi_proves_live_rel(RangeFlow flow, Endpoint hi, ids.DefId req_src, ids.DefId hi_src, u32 hi_ver, i128 hi_off, i128 req_off, bool strict) → bool {
+    if flow_version_of(flow, hi_src) ≢ hi_ver then return false
+
+    if ¬ flow_proves_length_at_least(flow, req_src, hi_src) then return false
+
+    let LiveInclusive ∪ none hi_inc ← endpoint_live_length_inclusive(hi, -1)
+    let i128 ∪ none req_eff ← when strict then checked_sub_i128(req_off, 1) else req_off
+
+    if hi_inc ⊭ none and req_eff ⊭ none then return hi_inc.offset ≼ req_eff
+
+    return (hi.strict or ¬ strict) and hi_off ≡ req_off
+}
+
+fn hi_const_proves_live_len(RangeFlow flow, Endpoint hi, i128 hi_val, ids.DefId req_src, u32 req_ver, i128 req_off, bool strict) → bool {
+    let i128 min_len ← snapshot_min_length_for(flow.now, req_src.raw, req_ver)
+    let i128 ∪ none hi_eff ← when hi.strict then checked_sub_i128(hi_val, 1) else hi_val
+    let i128 ∪ none bound_min ← checked_add_i128(min_len, req_off)
+
+    if hi_eff ⊨ none or bound_min ⊨ none then return false
+
+    let i128 ∪ none req_eff ← when strict then checked_sub_i128(bound_min, 1) else bound_min
+    return req_eff ⊭ none and hi_eff ≼ req_eff
+}
+
+fn ceiling_proves_live_len(RangeFlow flow, Endpoint hi, ids.DefId req_src, u32 req_ver, i128 req_off, bool strict) → bool {
+    if flow_version_of(flow, req_src) ≢ req_ver then return false
+
+    match hi.key {
+        case LiveLength let hi_src, hi_ver, hi_off then return hi_proves_live_rel(flow, hi, req_src, hi_src, hi_ver, hi_off, req_off, strict)
+        case Const let hi_val then return hi_const_proves_live_len(flow, hi, hi_val, req_src, req_ver, req_off, strict)
+        default then return false
+    }
+}
+
+@ public
+fn flow_proves_at_most(RangeFlow flow, IntRange range, BoundKey key, bool strict) → bool {
+    if range_proves_at_most(range, key, strict) then return true
+
+    for from range_ceilings(range) let hi {
+        match key {
+            case LiveLength let req_src, req_ver, req_off {
+                if ceiling_proves_live_len(flow, hi, req_src, req_ver, req_off, strict) then return true
+            }
+            default then pass
+        }
+
+        if (hi.strict or ¬ strict) and flow_bound_keys_equal(flow, hi.key, key) then return true
+    }
+
+    return false
+}
+
+@ public
+fn flow_assume_min_length(mut RangeFlow flow, ids.DefId source, i128 min_len) → MinLengthUndo ∪ none {
+    if min_len ≼ 0 then return null
+
+    let u32 ver ← flow_version_of(flow, source)
+    let i128 ∪ none prior ← versioned_bound_find(flow.now.min_lengths, source.raw, ver)
+
+    if prior ⊭ none and prior ≽ min_len then return null
+
+    versioned_bound_set(mut flow.now.min_lengths, source.raw, ver, min_len)
+    return MinLengthUndo { source_raw ← source.raw, version ← ver, prior ← prior, applied ← min_len }
+}
+
+@ public
+fn flow_retract_min_length(mut RangeFlow flow, MinLengthUndo undo) → void {
+    let i128 ∪ none cur ← versioned_bound_find(flow.now.min_lengths, undo.source_raw, undo.version)
+
+    if cur ⊨ none or cur ≢ undo.applied then return
+
+    if undo.prior ⊭ none {
+        versioned_bound_set(mut flow.now.min_lengths, undo.source_raw, undo.version, undo.prior)
+    } else {
+        flow.now.min_lengths ← versioned_bound_remove(flow.now.min_lengths, undo.source_raw, undo.version)
+    }
+}
+
+@ public
+fn flow_min_length(RangeFlow flow, ids.DefId source) → i128 {
+    return snapshot_min_length_for(flow.now, source.raw, flow_version_of(flow, source))
+}
+
+@ public
+fn flow_assume_max_length(mut RangeFlow flow, ids.DefId source, i128 max_len) → void {
+    if max_len ≺ 0 then return
+
+    let u32 ver ← flow_version_of(flow, source)
+    let i128 ∪ none existing ← versioned_bound_find(flow.now.max_lengths, source.raw, ver)
+
+    if existing ⊭ none and existing ≼ max_len then return
+
+    versioned_bound_set(mut flow.now.max_lengths, source.raw, ver, max_len)
+}
+
+@ public
+fn flow_max_length(RangeFlow flow, ids.DefId source) → i128 ∪ none {
+    return versioned_bound_find(flow.now.max_lengths, source.raw, flow_version_of(flow, source))
+}
+
+@ public
+fn flow_exact_length(RangeFlow flow, ids.DefId source) → i128 ∪ none {
+    let i128 ∪ none mx ← flow_max_length(flow, source)
+
+    if mx ⊨ none then return null
+
+    if flow_min_length(flow, source) ≡ mx then return mx
+
+    return null
+}
+
+@ public
+fn flow_set_find_origin(mut RangeFlow flow, ids.DefId subject, FindOrigin origin) → void {
+    if flow_version_of(flow, origin.haystack) ≡ origin.haystack_version {
+        flow.now.find_origins[subject.raw] ← origin
+    }
+}
+
+@ public
+fn flow_find_origin(RangeFlow flow, ids.DefId subject) → FindOrigin ∪ none {
+    let FindOrigin ∪ none orig ← flow.now.find_origins.get(subject.raw)
+
+    if orig ⊨ none then return null
+
+    if flow_version_of(flow, orig.haystack) ≢ orig.haystack_version then return null
+
+    return orig
+}
+
+# --- Equal-count algebra (GCD-scaled BFS, matching flow_range.rs) ---
+
+@ public
+fn flow_assume_equal_counts(mut RangeFlow flow, CountTerm left, CountTerm right) → CountPair ∪ none {
+    if left.coefficient ≡ 0 or right.coefficient ≡ 0 or count_term_eq(left, right) then return null
+
+    if left.factors.length() ≡ 0 and right.factors.length() ≡ 0 then return null
+
+    let CountPair pair ← canonical_count_pair(left, right)
+
+    if count_pair_list_contains(flow.now.equal_counts, pair) then return null
+
+    flow.now.equal_counts.append(pair)
+    return pair
+}
+
+@ public
+fn flow_retract_equal_counts(mut RangeFlow flow, CountPair pair) → void {
+    mut list<CountPair> out ← empty
+
+    for from flow.now.equal_counts let p {
+        if ¬ count_pair_eq(p, pair) {
+            out.append(p)
+        }
+    }
+
+    flow.now.equal_counts ← out
+}
+
+class CountState {
+    let list<u32> factors
+    let u64 num
+    let u64 den
+}
+
+fn count_state_key(list<u32> factors, u64 num, u64 den) → string {
+    mut list<string> parts ← empty
+
+    for from factors let f {
+        parts.append("§"(f))
+    }
+
+    return "§/§:[§]"(num, den, parts.join(","))
+}
+
+fn try_count_edge(CountTerm src, CountTerm dst, CountState cur, list<u32> target_f, u64 target_n, u64 target_d, mut list<CountState> queue, mut set<string> visited, unsigned budget) → bool {
+    if ¬ list_u32_eq(src.factors, cur.factors) then return false
+
+    let u64 ∪ none raw_n ← checked_mul_u64(cur.num, src.coefficient)
+    let u64 ∪ none raw_d ← checked_mul_u64(cur.den, dst.coefficient)
+
+    if raw_n ⊨ none or raw_d ⊨ none then return false
+
+    let u64 g ← gcd_u64(raw_n, raw_d)
+    let u64 nn ← raw_n / g
+    let u64 nd ← raw_d / g
+
+    if list_u32_eq(dst.factors, target_f) and nn ≡ target_n and nd ≡ target_d then return true
+
+    if visited.length() ≽ budget then return false
+
+    let string k ← count_state_key(dst.factors, nn, nd)
+
+    if ¬ visited.has(k) {
+        visited.add(k)
+        queue.append(CountState { factors ← dst.factors, num ← nn, den ← nd })
+    }
+
+    return false
+}
+
+fn proves_scaled_count_equality(RangeFlow flow, u64 lc, list<u32> lf, u64 rc, list<u32> rf) → bool {
+    let u64 g ← gcd_u64(lc, rc)
+    let u64 tn ← lc / g
+    let u64 td ← rc / g
+
+    if list_u32_eq(lf, rf) and tn ≡ td then return true
+
+    let unsigned ec ← flow.now.equal_counts.length()
+    let unsigned budget ← ec * (ec + 1) * 4 + 4
+    mut list<CountState> queue ← [CountState { factors ← lf, num ← 1, den ← 1 }]
+    mut set<string> visited ← empty
+    visited.add(count_state_key(lf, 1, 1))
+    mut unsigned head ← 0
+
+    for ∞ while head ≺ queue.length() {
+        let CountState cur ← queue[sidx(head)]
+        head ↑
+
+        for from flow.now.equal_counts let pair {
+            if try_count_edge(pair.left, pair.right, cur, rf, tn, td, mut queue, mut visited, budget) then return true
+
+            if try_count_edge(pair.right, pair.left, cur, rf, tn, td, mut queue, mut visited, budget) then return true
+        }
+    }
+
+    return false
+}
+
+fn proves_multiplied_count_equality(RangeFlow flow, u64 lc, list<u32> lf, u64 rc, list<u32> rf, list<u32> preserve) → bool {
+    let FactorPair rem ← strip_common_factors_preserving(lf, rf, preserve)
+
+    if rem.left_rem.length() ≽ lf.length() then return false
+
+    if rem.left_rem.length() ≡ 0 and rem.right_rem.length() ≡ 0 then return false
+
+    return proves_scaled_count_equality(flow, lc, rem.left_rem, rc, rem.right_rem)
+}
+
+@ public
+fn flow_proves_equal_counts(RangeFlow flow, CountTerm left, CountTerm right) → bool {
+    if left.coefficient ≡ 0 or right.coefficient ≡ 0 or flow.now.equal_counts.length() ≡ 0 then return false
+
+    if count_pair_list_contains(flow.now.equal_counts, canonical_count_pair(left, right)) then return true
+
+    if proves_scaled_count_equality(flow, left.coefficient, left.factors, right.coefficient, right.factors) then return true
+
+    if proves_multiplied_count_equality(flow, left.coefficient, left.factors, right.coefficient, right.factors, empty) then return true
+
+    mut list<list<u32>> ends ← empty
+
+    for from flow.now.equal_counts let pair {
+        ends.append(pair.left.factors)
+        ends.append(pair.right.factors)
+    }
+
+    for exclusive ends.length() let i {
+        for range i + 1 ‥ ends.length() let j {
+            let list<u32> pres ← common_factors(ends[sidx(i)], ends[sidx(j)])
+
+            if pres.length() ≻ 0 and proves_multiplied_count_equality(flow, left.coefficient, left.factors, right.coefficient, right.factors, pres) then return true
+        }
+    }
+
+    return false
+}
+
+# --- Mutation invalidation & snapshot joins ---
+
+fn facts_mention_live_source(RangeFlow flow, u32 raw) → bool {
+    for ref flow.now.facts let k {
+        for from range_live_length_sources(flow.now.facts[k]) let ref_len {
+            if ref_len.source.raw ≡ raw then return true
+        }
+    }
+
+    return false
+}
+
+fn drop_pairs_with(list<LengthPair> xs, u32 raw) → list<LengthPair> {
+    mut list<LengthPair> out ← empty
+
+    for from xs let p {
+        if p.first_raw ≢ raw and p.second_raw ≢ raw {
+            out.append(p)
+        }
+    }
+
+    return out
+}
+
+fn drop_bounds_with(list<VersionedBound> xs, u32 raw) → list<VersionedBound> {
+    mut list<VersionedBound> out ← empty
+
+    for from xs let b {
+        if b.source_raw ≢ raw {
+            out.append(b)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn flow_drop_subject(mut RangeFlow flow, ids.DefId subject) → void {
+    let u32 raw ← subject.raw
+    flow.now.facts.delete(raw)
+    flow.now.equal_lengths ← drop_pairs_with(flow.now.equal_lengths, raw)
+    flow.now.length_at_least ← drop_pairs_with(flow.now.length_at_least, raw)
+    let unsigned old_min_len ← flow.now.min_lengths.length()
+    flow.now.min_lengths ← drop_bounds_with(flow.now.min_lengths, raw)
+    let bool had_min ← flow.now.min_lengths.length() ≺ old_min_len
+    let unsigned old_max_len ← flow.now.max_lengths.length()
+    flow.now.max_lengths ← drop_bounds_with(flow.now.max_lengths, raw)
+    let bool had_max ← flow.now.max_lengths.length() ≺ old_max_len
+    flow.now.find_origins.delete(raw)
+    mut bool had_origin ← false
+    mut map<u32, FindOrigin> kept_origins ← empty
+
+    for ref flow.now.find_origins let k {
+        let FindOrigin o ← flow.now.find_origins[k]
+
+        if o.haystack.raw ≡ raw {
+            had_origin ← true
+        } else {
+            kept_origins[k] ← o
+        }
+    }
+
+    flow.now.find_origins ← kept_origins
+
+    if had_min or had_max or had_origin or facts_mention_live_source(flow, raw) {
+        let u32 ver ← flow_fresh_version(mut flow)
+        flow.now.versions[raw] ← ver
+        snapshot_prune_stale(mut flow.now)
+    }
+}
+
+fn def_changes(u32 raw, set<u32> mutable_defs, set<u32> aliased_defs) → bool {
+    return mutable_defs.has(raw) or aliased_defs.has(raw)
+}
+
+fn record_moved_pair(LengthPair p, set<u32> mutable_defs, set<u32> aliased_defs, mut set<u32> moved) → bool {
+    let bool lc ← def_changes(p.first_raw, mutable_defs, aliased_defs)
+    let bool rc ← def_changes(p.second_raw, mutable_defs, aliased_defs)
+
+    if lc {
+        moved.add(p.first_raw)
+    }
+
+    if rc {
+        moved.add(p.second_raw)
+    }
+
+    return ¬ lc and ¬ rc
+}
+
+fn strip_mutable_endpoint(Endpoint ∪ none ep, set<u32> mutable_defs, set<u32> aliased_defs, mut set<u32> moved) → Endpoint ∪ none {
+    if ep ⊨ none then return null
+
+    let LiveLengthRef ∪ none ref_len ← bound_key_live_length_source(ep.key)
+
+    if ref_len ⊭ none and def_changes(ref_len.source.raw, mutable_defs, aliased_defs) {
+        moved.add(ref_len.source.raw)
+        return null
+    }
+
+    return ep
+}
+
+fn kill_pairs(list<LengthPair> xs, set<u32> mutable_defs, set<u32> aliased_defs, mut set<u32> moved) → list<LengthPair> {
+    mut list<LengthPair> out ← empty
+
+    for from xs let p {
+        if record_moved_pair(p, mutable_defs, aliased_defs, mut moved) {
+            out.append(p)
+        }
+    }
+
+    return out
+}
+
+fn kill_bounds(list<VersionedBound> xs, set<u32> mutable_defs, set<u32> aliased_defs, mut set<u32> moved) → list<VersionedBound> {
+    mut list<VersionedBound> out ← empty
+
+    for from xs let b {
+        if def_changes(b.source_raw, mutable_defs, aliased_defs) {
+            moved.add(b.source_raw)
+        } else {
+            out.append(b)
+        }
+    }
+
+    return out
+}
+
+fn kill_origins(map<u32, FindOrigin> origins, set<u32> mutable_defs, set<u32> aliased_defs, mut set<u32> moved) → map<u32, FindOrigin> {
+    mut map<u32, FindOrigin> out ← empty
+
+    for ref origins let k {
+        let FindOrigin o ← origins[k]
+
+        if mutable_defs.has(k) {
+            moved.add(k)
+        } elif def_changes(o.haystack.raw, mutable_defs, aliased_defs) {
+            moved.add(o.haystack.raw)
+        } else {
+            out[k] ← o
+        }
+    }
+
+    return out
+}
+
+fn kill_one_fact(u32 subj, IntRange r, set<u32> mutable_defs, set<u32> aliased_defs, mut set<u32> moved) → IntRange ∪ none {
+    if mutable_defs.has(subj) {
+        moved.add(subj)
+
+        for from range_live_length_sources(r) let ref_len {
+            moved.add(ref_len.source.raw)
+        }
+
+        return null
+    }
+
+    let Endpoint ∪ none lo ← strip_mutable_endpoint(r.lo, mutable_defs, aliased_defs, mut moved)
+    mut list<Endpoint> kept_hi ← empty
+
+    for from range_ceilings(r) let hi {
+        let Endpoint ∪ none surv ← strip_mutable_endpoint(hi, mutable_defs, aliased_defs, mut moved)
+
+        if surv ⊭ none {
+            kept_hi.append(surv)
+        }
+    }
+
+    let IntRange pruned ← range_with_ceilings(lo, kept_hi)
+    return when range_is_unbounded(pruned) then null else pruned
+}
+
+@ public
+fn flow_kill_mutable_sources(mut RangeFlow flow, set<u32> mutable_defs, set<u32> aliased_defs) → void {
+    mut set<u32> moved ← empty
+    flow.now.equal_lengths ← kill_pairs(flow.now.equal_lengths, mutable_defs, aliased_defs, mut moved)
+    flow.now.length_at_least ← kill_pairs(flow.now.length_at_least, mutable_defs, aliased_defs, mut moved)
+    flow.now.min_lengths ← kill_bounds(flow.now.min_lengths, mutable_defs, aliased_defs, mut moved)
+    flow.now.max_lengths ← kill_bounds(flow.now.max_lengths, mutable_defs, aliased_defs, mut moved)
+    flow.now.find_origins ← kill_origins(flow.now.find_origins, mutable_defs, aliased_defs, mut moved)
+    mut map<u32, IntRange> next_facts ← empty
+
+    for ref flow.now.facts let subj {
+        let IntRange ∪ none surv ← kill_one_fact(subj, flow.now.facts[subj], mutable_defs, aliased_defs, mut moved)
+
+        if surv ⊭ none {
+            next_facts[subj] ← surv
+        }
+    }
+
+    flow.now.facts ← next_facts
+
+    for from moved let raw {
+        let u32 ver ← flow_fresh_version(mut flow)
+        flow.now.versions[raw] ← ver
+    }
+
+    snapshot_prune_stale(mut flow.now)
+}
+
+fn collect_edge_version_keys(list<RangeSnapshot> edges) → set<u32> {
+    mut set<u32> keys ← empty
+
+    for from edges let edge {
+        for ref edge.versions let raw {
+            keys.add(raw)
+        }
+    }
+
+    return keys
+}
+
+fn join_versions(mut RangeFlow flow, list<RangeSnapshot> edges) → map<u32, u32> {
+    mut map<u32, u32> versions ← empty
+    let set<u32> sources ← collect_edge_version_keys(edges)
+
+    for from sources let raw {
+        let u32 first_v ← snapshot_version_of(edges[0], raw)
+        mut bool agree ← true
+
+        for range 1 ‥ edges.length() let i {
+            if snapshot_version_of(edges[sidx(i)], raw) ≢ first_v {
+                agree ← false
+                break
+            }
+        }
+
+        versions[raw] ← when agree then first_v else flow_fresh_version(mut flow)
+    }
+
+    return versions
+}
+
+fn join_min_lengths(list<RangeSnapshot> edges) → list<VersionedBound> {
+    mut list<VersionedBound> out ← empty
+
+    for from edges[0].min_lengths let b {
+        mut i128 acc ← b.bound
+        mut bool ok ← true
+
+        for range 1 ‥ edges.length() let i {
+            let i128 ∪ none other ← versioned_bound_find(edges[sidx(i)].min_lengths, b.source_raw, b.version)
+
+            if other ⊨ none {
+                ok ← false
+                break
+            }
+
+            acc ← acc ⊓ other
+        }
+
+        if ok and acc ≻ 0 {
+            out.append(VersionedBound { source_raw ← b.source_raw, version ← b.version, bound ← acc })
+        }
+    }
+
+    return out
+}
+
+fn join_max_lengths(list<RangeSnapshot> edges) → list<VersionedBound> {
+    mut list<VersionedBound> out ← empty
+
+    for from edges[0].max_lengths let b {
+        mut i128 acc ← b.bound
+        mut bool ok ← true
+
+        for range 1 ‥ edges.length() let i {
+            let i128 ∪ none other ← versioned_bound_find(edges[sidx(i)].max_lengths, b.source_raw, b.version)
+
+            if other ⊨ none {
+                ok ← false
+                break
+            }
+
+            acc ← acc ⊔ other
+        }
+
+        if ok and acc ≽ 0 {
+            out.append(VersionedBound { source_raw ← b.source_raw, version ← b.version, bound ← acc })
+        }
+    }
+
+    return out
+}
+
+fn join_length_pairs(list<LengthPair> first, list<RangeSnapshot> edges, bool is_eq) → list<LengthPair> {
+    mut list<LengthPair> out ← empty
+
+    for from first let p {
+        mut bool all_have ← true
+
+        for range 1 ‥ edges.length() let i {
+            let list<LengthPair> edge_ps ← when is_eq then edges[sidx(i)].equal_lengths else edges[sidx(i)].length_at_least
+
+            if ¬ length_pair_list_contains(edge_ps, p) {
+                all_have ← false
+                break
+            }
+        }
+
+        if all_have {
+            out.append(p)
+        }
+    }
+
+    return out
+}
+
+fn join_count_pairs(list<RangeSnapshot> edges) → list<CountPair> {
+    mut list<CountPair> out ← empty
+
+    for from edges[0].equal_counts let p {
+        mut bool all_have ← true
+
+        for range 1 ‥ edges.length() let i {
+            if ¬ count_pair_list_contains(edges[sidx(i)].equal_counts, p) {
+                all_have ← false
+                break
+            }
+        }
+
+        if all_have {
+            out.append(p)
+        }
+    }
+
+    return out
+}
+
+fn join_facts_map(list<RangeSnapshot> edges, map<u32, i128> binding_lo) → map<u32, IntRange> {
+    mut map<u32, IntRange> facts ← empty
+
+    for ref edges[0].facts let subj {
+        mut list<IntRange> subj_ranges ← empty
+        mut bool all_have ← true
+
+        for from edges let edge {
+            let IntRange ∪ none r ← edge.facts.get(subj)
+
+            if r ⊨ none {
+                all_have ← false
+                break
+            }
+
+            subj_ranges.append(r)
+        }
+
+        if all_have {
+            let IntRange ∪ none joined ← hull_with_edges(subj_ranges, edges, binding_lo)
+
+            if joined ⊭ none {
+                facts[subj] ← joined
+            }
+        }
+    }
+
+    return facts
+}
+
+fn join_find_origins_map(list<RangeSnapshot> edges) → map<u32, FindOrigin> {
+    mut map<u32, FindOrigin> find_origins ← empty
+
+    for ref edges[0].find_origins let subj {
+        let FindOrigin first_o ← edges[0].find_origins[subj]
+        mut bool agree ← true
+
+        for range 1 ‥ edges.length() let i {
+            let FindOrigin ∪ none other ← edges[sidx(i)].find_origins.get(subj)
+
+            if other ⊨ none or ¬ find_origin_eq(first_o, other) {
+                agree ← false
+                break
+            }
+        }
+
+        if agree {
+            find_origins[subj] ← first_o
+        }
+    }
+
+    return find_origins
+}
+
+@ public
+fn flow_join_with_binding_floor(mut RangeFlow flow, RangeSnapshot incoming, list<RangeSnapshot> edges, map<u32, i128> binding_lo) → RangeSnapshot {
+    if edges.length() ≡ 0 then return snapshot_clone(incoming)
+
+    let map<u32, u32> versions ← join_versions(mut flow, edges)
+    let map<u32, IntRange> facts ← join_facts_map(edges, binding_lo)
+    let map<u32, FindOrigin> find_origins ← join_find_origins_map(edges)
+    mut RangeSnapshot merged ← RangeSnapshot { unit ← flow.unit, facts ← facts, versions ← versions, equal_lengths ← join_length_pairs(edges[0].equal_lengths, edges, true), length_at_least ← join_length_pairs(edges[0].length_at_least, edges, false), min_lengths ← join_min_lengths(edges), max_lengths ← join_max_lengths(edges), find_origins ← find_origins, equal_counts ← join_count_pairs(edges) }
+    snapshot_prune_stale(mut merged)
+    return merged
+}
+
+@ public
+fn flow_join(mut RangeFlow flow, RangeSnapshot incoming, list<RangeSnapshot> edges) → RangeSnapshot {
+    let map<u32, i128> empty_floors ← empty
+    return flow_join_with_binding_floor(mut flow, incoming, edges, empty_floors)
+}
+
+@ public
+fn flow_live_length_sources(RangeFlow flow) → list<u32> {
+    mut set<u32> srcs ← empty
+
+    for ref flow.now.facts let k {
+        for from range_live_length_sources(flow.now.facts[k]) let ref_len {
+            srcs.add(ref_len.source.raw)
+        }
+    }
+
+    for from flow.now.equal_lengths let p {
+        srcs.add(p.first_raw)
+        srcs.add(p.second_raw)
+    }
+
+    for from flow.now.length_at_least let p {
+        srcs.add(p.first_raw)
+        srcs.add(p.second_raw)
+    }
+
+    for from flow.now.min_lengths let b {
+        srcs.add(b.source_raw)
+    }
+
+    for from flow.now.max_lengths let b {
+        srcs.add(b.source_raw)
+    }
+
+    for ref flow.now.find_origins let k {
+        srcs.add(flow.now.find_origins[k].haystack.raw)
+    }
+
+    mut list<u32> out ← empty
+
+    for from srcs let s {
+        out.append(s)
+    }
+
+    return sort_u32_factors(out)
+}
+
+# --- Per-expression flow ranges & proven bracket index recording ---
+
+@ public
+fn flow_record_expr_range(mut RangeFlow flow, ids.HirId expr_id, i128 decl_lo, i128 decl_hi, IntRange range) → bool {
+    if decl_lo ≻ decl_hi then return false
+
+    let i128 ∪ none f_lo ← lo_const(range)
+    let i128 ∪ none f_hi ← hi_const(range)
+
+    if f_lo ⊨ none and f_hi ⊨ none then return false
+
+    let i128 lo ← when f_lo ⊭ none and f_lo ≻ decl_lo then f_lo else decl_lo
+    let i128 hi ← when f_hi ⊭ none and f_hi ≺ decl_hi then f_hi else decl_hi
+
+    if lo ≻ hi then return false
+
+    if lo ≻ decl_lo or hi ≺ decl_hi {
+        flow.expr_ranges[expr_id.raw] ← ExactRange { lo ← lo, hi ← hi }
+        return true
+    }
+
+    return false
+}
+
+@ public
+fn flow_get_expr_range(RangeFlow flow, ids.HirId expr_id) → ExactRange ∪ none {
+    return flow.expr_ranges.get(expr_id.raw)
+}
+
+@ public
+fn flow_push_suppress_index_proofs(mut RangeFlow flow) → void {
+    flow.index_proof_suppressed ← flow.index_proof_suppressed + 1
+}
+
+@ public
+fn flow_pop_suppress_index_proofs(mut RangeFlow flow) → void {
+    assert flow.index_proof_suppressed ≻ 0
+    flow.index_proof_suppressed ← flow.index_proof_suppressed - 1
+}
+
+@ public
+fn flow_is_index_proven(RangeFlow flow, ids.HirId access_id) → bool {
+    return flow.proven_indexes.has(access_id.raw)
+}
+
+# --- Transitive ceiling walk (flow_range_index.rs) ---
+
+enum CeilingVisit {
+    ActiveStrict,
+    DoneStrict,
+    Relaxed
+}
+
+fn const_ceiling_proves(Endpoint ep, i128 p_lo, bool strict) → bool {
+    let i128 ∪ none c_eff ← const_ceiling_val(ep)
+
+    if c_eff ⊨ none then return false
+
+    return when strict then c_eff ≺ p_lo else c_eff ≼ p_lo
+}
+
+fn param_lo_proves_const(RangeFlow flow, IntRange range, u32 param_raw, bool strict) → bool {
+    let IntRange ∪ none p_range ← flow.now.facts.get(param_raw)
+
+    if p_range ⊨ none then return false
+
+    let i128 ∪ none p_lo ← lo_const(p_range)
+
+    if p_lo ⊨ none then return false
+
+    for from range_ceilings(range) let ep {
+        if const_ceiling_proves(ep, p_lo, strict) then return true
+    }
+
+    return false
+}
+
+fn bound_is_param(BoundKey key) → u32 ∪ none {
+    match key {
+        case Axis let id {
+            if axis_base_eq(id.base_kind, Param) and id.transforms.length() ≡ 0 then return id.base_id
+
+            return null
+        }
+        default then return null
+    }
+}
+
+fn endpoint_intermediate_raw(Endpoint ep) → u32 ∪ none {
+    match ep.key {
+        case Binding let d then return d.raw
+        case Axis let id {
+            if axis_base_eq(id.base_kind, Param) and id.transforms.length() ≡ 0 then return id.base_id
+
+            return null
+        }
+        default then return null
+    }
+}
+
+fn can_enter_ceiling(mut map<u32, CeilingVisit> visited, u32 inter_raw, bool next_strict) → bool {
+    let CeilingVisit ∪ none seen ← visited.get(inter_raw)
+
+    if seen ⊨ none {
+        visited[inter_raw] ← when next_strict then ActiveStrict else Relaxed
+        return true
+    }
+
+    if next_strict then return false
+
+    match seen {
+        case DoneStrict {
+            visited[inter_raw] ← Relaxed
+            return true
+        }
+        default then return false
+    }
+}
+
+fn ceiling_step(RangeFlow flow, Endpoint ep, BoundKey bound, bool strict, mut map<u32, CeilingVisit> visited) → bool {
+    let u32 ∪ none inter_raw ← endpoint_intermediate_raw(ep)
+
+    if inter_raw ⊨ none then return false
+
+    let IntRange ∪ none next ← flow.now.facts.get(inter_raw)
+
+    if next ⊨ none then return false
+
+    let bool next_strict ← strict and ¬ ep.strict
+
+    if ¬ can_enter_ceiling(mut visited, inter_raw, next_strict) then return false
+
+    if ceiling_walk(flow, next, bound, next_strict, mut visited) then return true
+
+    if next_strict {
+        visited[inter_raw] ← DoneStrict
+    }
+
+    return false
+}
+
+fn ceiling_walk(RangeFlow flow, IntRange range, BoundKey bound, bool strict, mut map<u32, CeilingVisit> visited) → bool {
+    if flow_proves_at_most(flow, range, bound, strict) then return true
+
+    let u32 ∪ none p_raw ← bound_is_param(bound)
+
+    if p_raw ⊭ none and param_lo_proves_const(flow, range, p_raw, strict) then return true
+
+    for from range_ceilings(range) let ep {
+        if ceiling_step(flow, ep, bound, strict, mut visited) then return true
+    }
+
+    return false
+}
+
+@ public
+fn range_proves_at_most_transitive(RangeFlow flow, IntRange range, BoundKey bound, bool strict) → bool {
+    mut map<u32, CeilingVisit> visited ← empty
+    return ceiling_walk(flow, range, bound, strict, mut visited)
+}
+
+# --- Expression range queries & guard refinement over #5023 HirModule ---
+
+class OptI128 {
+    let bool present
+    let i128 value
+}
+
+fn opt_i128_none() → OptI128 {
+    return OptI128 { present ← false, value ← 0 }
+}
+
+fn opt_i128_some(i128 value) → OptI128 {
+    return OptI128 { present ← true, value ← value }
+}
+
+fn lit_const_int_opt(hir_mod.HirLiteral lit) → OptI128 {
+    match lit {
+        case hir_mod.HirLiteral.Int let value then return opt_i128_some(value ↦ i128)
+        case IntText let value, ? then return opt_i128_some(value ↦ i128)
+        default then return opt_i128_none()
+    }
+}
+
+fn expr_const_int_opt(hir_mod.HirModule m, hir_mod.HirExprId expr_id) → OptI128 {
+    let hir_mod.HirExpression ∪ none expr_opt ← opt_expr(m, expr_id)
+
+    if expr_opt ⊨ none then return opt_i128_none()
+
+    let hir_mod.HirExpression expr ← expr_opt
+
+    match expr.kind {
+        case hir_mod.HirExpressionKind.Literal let lit then return lit_const_int_opt(lit)
+        case Unary let op, operand {
+            match op {
+                case Neg {
+                    let OptI128 inner ← expr_const_int_opt(m, operand)
+
+                    if ¬ inner.present or inner.value ≡ i128_min() then return opt_i128_none()
+
+                    return opt_i128_some(-inner.value)
+                }
+                default then return opt_i128_none()
+            }
+        }
+        default then return opt_i128_none()
+    }
+}
+
+@ public
+fn expr_const_int(hir_mod.HirModule m, hir_mod.HirExprId expr_id) → i128 ∪ none {
+    let OptI128 res ← expr_const_int_opt(m, expr_id)
+
+    if ¬ res.present then return null
+
+    return res.value
+}
+
+fn is_pure_length_call(hir_mod.HirModule m, hir_mod.HirExprId expr_id) → ids.DefId ∪ none {
+    let hir_mod.HirExpression ∪ none expr_opt ← opt_expr(m, expr_id)
+
+    if expr_opt ⊨ none then return null
+
+    let hir_mod.HirExpression expr ← expr_opt
+
+    match expr.kind {
+        case MethodCall let receiver, method, ?, args, ? {
+            if args.length() ≢ 0 then return null
+
+            let string ∪ none name ← m.interner.resolve(method)
+
+            if name ⊨ none or name ≢ "length" then return null
+
+            let hir_mod.HirExpression ∪ none recv_opt ← opt_expr(m, receiver)
+
+            if recv_opt ⊨ none then return null
+
+            let hir_mod.HirExpression recv_expr ← recv_opt
+
+            match recv_expr.kind {
+                case Path let def_id then return def_id
+                default then return null
+            }
+        }
+        default then return null
+    }
+}
+
+fn expr_bound_key(hir_mod.HirModule m, RangeFlow flow, hir_mod.HirExprId expr_id) → BoundKey ∪ none {
+    let OptI128 c ← expr_const_int_opt(m, expr_id)
+
+    if c.present then return variant Const { value ← c.value }
+
+    let ids.DefId ∪ none len_src ← is_pure_length_call(m, expr_id)
+
+    if len_src ⊭ none then return flow_live_length(flow, len_src)
+
+    let hir_mod.HirExpression ∪ none expr_opt ← opt_expr(m, expr_id)
+
+    if expr_opt ⊨ none then return null
+
+    let hir_mod.HirExpression expr ← expr_opt
+
+    match expr.kind {
+        case Path let def_id then return variant Binding { def_id ← def_id }
+        default then return null
+    }
+}
+
+fn range_of_binary(hir_mod.HirModule m, RangeFlow flow, hir_mod.HirBinOp op, hir_mod.HirExprId left, hir_mod.HirExprId right) → IntRange {
+    let IntRange lr ← range_of_expr(m, flow, left)
+    let IntRange rr ← range_of_expr(m, flow, right)
+    let i128 ∪ none ll ← lo_const(lr)
+    let i128 ∪ none lh ← hi_const(lr)
+    let i128 ∪ none rl ← lo_const(rr)
+    let i128 ∪ none rh ← hi_const(rr)
+
+    if ll ⊨ none or lh ⊨ none or rl ⊨ none or rh ⊨ none then return range_unbounded()
+
+    let i128 vll ← ll
+    let i128 vlh ← lh
+    let i128 vrl ← rl
+    let i128 vrh ← rh
+    let I128Interval ∪ none iv_opt ← eval_binary_i128_interval(op, vll, vlh, vrl, vrh)
+
+    if iv_opt ⊨ none then return range_unbounded()
+
+    let I128Interval iv ← iv_opt
+    return range_closed(variant Const { value ← iv.lo }, false, variant Const { value ← iv.hi }, false)
+}
+
+@ public
+fn range_of_expr(hir_mod.HirModule m, RangeFlow flow, hir_mod.HirExprId expr_id) → IntRange {
+    let OptI128 lit_val ← expr_const_int_opt(m, expr_id)
+
+    if lit_val.present then return range_exact(variant Const { value ← lit_val.value })
+
+    let ids.DefId ∪ none len_src ← is_pure_length_call(m, expr_id)
+
+    if len_src ⊭ none {
+        let BoundKey lk ← flow_live_length(flow, len_src)
+        let i128 min_l ← flow_min_length(flow, len_src)
+        let IntRange base ← range_exact(lk)
+        return range_meet(base, range_from_lo(variant Const { value ← min_l }, false))
+    }
+
+    let hir_mod.HirExpression ∪ none expr_opt ← opt_expr(m, expr_id)
+
+    if expr_opt ⊨ none then return range_unbounded()
+
+    let hir_mod.HirExpression expr ← expr_opt
+
+    match expr.kind {
+        case Path let def_id {
+            let IntRange ∪ none r ← flow_get(flow, def_id)
+
+            if r ⊭ none then return r
+
+            return range_unbounded()
+        }
+        case Binary let op, left, right then return range_of_binary(m, flow, op, left, right)
+        default then return range_unbounded()
+    }
+}
+
+fn flip_cmp_op(hir_mod.HirBinOp op) → hir_mod.HirBinOp {
+    match op {
+        case Lt then return Gt
+        case LtEq then return GtEq
+        case Gt then return Lt
+        case GtEq then return LtEq
+        default then return op
+    }
+}
+
+fn is_comparison_op(hir_mod.HirBinOp op) → bool {
+    match op {
+        case Lt then return true
+        case LtEq then return true
+        case Gt then return true
+        case GtEq then return true
+        case Eq then return true
+        case StrictEq then return true
+        case NotEq then return true
+        case StrictNotEq then return true
+        default then return false
+    }
+}
+
+fn apply_cmp_true(mut RangeFlow flow, ids.DefId subj, hir_mod.HirBinOp op, BoundKey rhs) → void {
+    match op {
+        case Lt {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_from_hi(rhs, true))
+        }
+        case LtEq {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_from_hi(rhs, false))
+        }
+        case Gt {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_from_lo(rhs, true))
+        }
+        case GtEq {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_from_lo(rhs, false))
+        }
+        case Eq {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_exact(rhs))
+        }
+        case StrictEq {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_exact(rhs))
+        }
+        default then pass
+    }
+}
+
+fn apply_cmp_false(mut RangeFlow flow, ids.DefId subj, hir_mod.HirBinOp op, BoundKey rhs) → void {
+    match op {
+        case Lt {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_from_lo(rhs, false))
+        }
+        case LtEq {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_from_lo(rhs, true))
+        }
+        case Gt {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_from_hi(rhs, false))
+        }
+        case GtEq {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_from_hi(rhs, true))
+        }
+        case NotEq {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_exact(rhs))
+        }
+        case StrictNotEq {
+            let RangeUndo ? ← flow_assume(mut flow, subj, range_exact(rhs))
+        }
+        default then pass
+    }
+}
+
+@ public
+class GuardBranchFacts {
+    let RangeSnapshot true_state
+    let RangeSnapshot false_state
+    let bool true_reachable
+    let bool false_reachable
+}
+
+fn refine_len_min(mut RangeFlow flow, ids.DefId len_src, i128 c, bool plus_one) → void {
+    let i128 ∪ none m ← when plus_one then checked_add_i128(c, 1) else c
+
+    if m ⊨ none then return
+
+    let MinLengthUndo ∪ none ? ← flow_assume_min_length(mut flow, len_src, m)
+}
+
+fn refine_len_max(mut RangeFlow flow, ids.DefId len_src, i128 c, bool minus_one) → void {
+    let i128 ∪ none m ← when minus_one then checked_sub_i128(c, 1) else c
+
+    if m ⊨ none then return
+
+    flow_assume_max_length(mut flow, len_src, m)
+}
+
+fn refine_length_cmp_true(mut RangeFlow flow, ids.DefId len_src, hir_mod.HirBinOp op, i128 c) → void {
+    match op {
+        case Gt then refine_len_min(mut flow, len_src, c, true)
+        case GtEq then refine_len_min(mut flow, len_src, c, false)
+        case Lt then refine_len_max(mut flow, len_src, c, true)
+        case LtEq then refine_len_max(mut flow, len_src, c, false)
+        case Eq {
+            refine_len_min(mut flow, len_src, c, false)
+            refine_len_max(mut flow, len_src, c, false)
+        }
+        case StrictEq {
+            refine_len_min(mut flow, len_src, c, false)
+            refine_len_max(mut flow, len_src, c, false)
+        }
+        default then pass
+    }
+}
+
+fn refine_length_cmp_false(mut RangeFlow flow, ids.DefId len_src, hir_mod.HirBinOp op, i128 c) → void {
+    match op {
+        case Lt then refine_len_min(mut flow, len_src, c, false)
+        case LtEq then refine_len_min(mut flow, len_src, c, true)
+        case Gt then refine_len_max(mut flow, len_src, c, false)
+        case GtEq then refine_len_max(mut flow, len_src, c, true)
+        default then pass
+    }
+}
+
+fn refine_length_cmp(mut RangeFlow flow, ids.DefId len_src, hir_mod.HirBinOp op, i128 c, bool is_true) → void {
+    if is_true {
+        refine_length_cmp_true(mut flow, len_src, op, c)
+    } else {
+        refine_length_cmp_false(mut flow, len_src, op, c)
+    }
+}
+
+fn refine_cmp_pair(mut RangeFlow flow, hir_mod.HirModule m, hir_mod.HirBinOp op, hir_mod.HirExprId lhs, hir_mod.HirExprId rhs, bool is_true) → void {
+    let hir_mod.HirExpression ∪ none le_opt ← opt_expr(m, lhs)
+
+    if le_opt ⊨ none then return
+
+    let hir_mod.HirExpression le ← le_opt
+    let BoundKey ∪ none rk ← expr_bound_key(m, flow, rhs)
+
+    match le.kind {
+        case Path let subj {
+            if rk ⊭ none {
+                if is_true {
+                    apply_cmp_true(mut flow, subj, op, rk)
+                } else {
+                    apply_cmp_false(mut flow, subj, op, rk)
+                }
+            }
+        }
+        default then pass
+    }
+
+    let ids.DefId ∪ none len_src ← is_pure_length_call(m, lhs)
+
+    if len_src ⊭ none {
+        let i128 ∪ none rc ← expr_const_int(m, rhs)
+
+        if rc ⊭ none {
+            refine_length_cmp(mut flow, len_src, op, rc, is_true)
+        }
+    }
+}
+
+fn refine_comparison(hir_mod.HirModule m, RangeFlow base, hir_mod.HirBinOp op, hir_mod.HirExprId left, hir_mod.HirExprId right) → GuardBranchFacts {
+    let RangeSnapshot saved ← flow_snapshot(base)
+    mut RangeFlow tflow ← flow_new(base.unit)
+    flow_restore(mut tflow, saved)
+    refine_cmp_pair(mut tflow, m, op, left, right, true)
+    refine_cmp_pair(mut tflow, m, flip_cmp_op(op), right, left, true)
+    mut RangeFlow fflow ← flow_new(base.unit)
+    flow_restore(mut fflow, saved)
+    refine_cmp_pair(mut fflow, m, op, left, right, false)
+    refine_cmp_pair(mut fflow, m, flip_cmp_op(op), right, left, false)
+    return GuardBranchFacts { true_state ← flow_snapshot(tflow), false_state ← flow_snapshot(fflow), true_reachable ← true, false_reachable ← true }
+}
+
+@ public
+fn refine_guard(hir_mod.HirModule m, RangeFlow flow, hir_mod.HirExprId cond_id) → GuardBranchFacts {
+    let RangeSnapshot incoming ← flow_snapshot(flow)
+    let hir_mod.HirExpression ∪ none cond_opt ← opt_expr(m, cond_id)
+
+    if cond_opt ⊨ none then return GuardBranchFacts { true_state ← incoming, false_state ← incoming, true_reachable ← true, false_reachable ← true }
+
+    let hir_mod.HirExpression cond ← cond_opt
+
+    match cond.kind {
+        case Unary let op, operand {
+            match op {
+                case Not {
+                    let GuardBranchFacts inner ← refine_guard(m, flow, operand)
+                    return GuardBranchFacts { true_state ← inner.false_state, false_state ← inner.true_state, true_reachable ← inner.false_reachable, false_reachable ← inner.true_reachable }
+                }
+                default then return GuardBranchFacts { true_state ← incoming, false_state ← incoming, true_reachable ← true, false_reachable ← true }
+            }
+        }
+        case Binary let op, left, right {
+            if is_comparison_op(op) then return refine_comparison(m, flow, op, left, right)
+
+            match op {
+                case And {
+                    let GuardBranchFacts lhs_f ← refine_guard(m, flow, left)
+                    mut RangeFlow rhs_flow ← flow_new(flow.unit)
+                    flow_restore(mut rhs_flow, lhs_f.true_state)
+                    let GuardBranchFacts rhs_f ← refine_guard(m, rhs_flow, right)
+                    let RangeSnapshot joined_false ← flow_join(mut rhs_flow, incoming, [lhs_f.false_state, rhs_f.false_state])
+                    return GuardBranchFacts { true_state ← rhs_f.true_state, false_state ← joined_false, true_reachable ← lhs_f.true_reachable and rhs_f.true_reachable, false_reachable ← lhs_f.false_reachable or rhs_f.false_reachable }
+                }
+                case hir_mod.HirBinOp.Or {
+                    let GuardBranchFacts lhs_f ← refine_guard(m, flow, left)
+                    mut RangeFlow rhs_flow ← flow_new(flow.unit)
+                    flow_restore(mut rhs_flow, lhs_f.false_state)
+                    let GuardBranchFacts rhs_f ← refine_guard(m, rhs_flow, right)
+                    let RangeSnapshot joined_true ← flow_join(mut rhs_flow, incoming, [lhs_f.true_state, rhs_f.true_state])
+                    return GuardBranchFacts { true_state ← joined_true, false_state ← rhs_f.false_state, true_reachable ← lhs_f.true_reachable or rhs_f.true_reachable, false_reachable ← lhs_f.false_reachable and rhs_f.false_reachable }
+                }
+                default then return GuardBranchFacts { true_state ← incoming, false_state ← incoming, true_reachable ← true, false_reachable ← true }
+            }
+        }
+        default then return GuardBranchFacts { true_state ← incoming, false_state ← incoming, true_reachable ← true, false_reachable ← true }
+    }
+}
+
+@ public
+fn apply_loop_bounds(mut RangeFlow flow, ids.DefId binder, BoundKey ∪ none lo, bool lo_strict, BoundKey ∪ none hi, bool hi_strict) → RangeUndo {
+    let IntRange r ← IntRange { lo ← when lo ⊭ none then endpoint_new(lo, lo_strict) else null, hi ← when hi ⊭ none then endpoint_new(hi, hi_strict) else null, extra_hi ← empty }
+    return flow_assume(mut flow, binder, r)
+}
+
+# --- Whole-access bracket index proofs (flow_range_index.rs) ---
+
+@ public
+fn prove_component(hir_mod.HirModule m, RangeFlow flow, hir_mod.HirExprId comp_id, BoundKey bound) → bool {
+    let IntRange range ← range_of_expr(m, flow, comp_id)
+    return range_proves_at_least(range, variant Const { value ← 0 }, false) and range_proves_at_most_transitive(flow, range, bound, true)
+}
+
+@ public
+fn prove_collection_index(hir_mod.HirModule m, RangeFlow flow, hir_mod.HirExprId idx_id, ids.DefId source) → bool {
+    if expr_const_int(m, idx_id) ⊭ none then return false
+
+    let BoundKey bound ← flow_live_length(flow, source)
+    return prove_component(m, flow, idx_id, bound)
+}
+
+@ public
+fn prove_tensor_access(hir_mod.HirModule m, RangeFlow flow, list<hir_mod.HirExprId> comp_ids, list<BoundKey ∪ none> axis_bounds) → bool {
+    if comp_ids.length() ≡ 0 or comp_ids.length() ≢ axis_bounds.length() then return false
+
+    mut bool all_literal ← true
+
+    for from comp_ids let cid {
+        if expr_const_int(m, cid) ⊨ none {
+            all_literal ← false
+            break
+        }
+    }
+
+    if all_literal then return false
+
+    for exclusive comp_ids.length() let i {
+        let signed si ← sidx(i)
+        let BoundKey ∪ none axis ← axis_bounds[si]
+
+        if axis ⊨ none then return false
+
+        if ¬ prove_component(m, flow, comp_ids[si], axis) then return false
+    }
+
+    return true
+}
+
+@ public
+fn flow_record_index_proof(mut RangeFlow flow, ids.HirId access_id, bool proven) → bool {
+    if flow.index_proof_suppressed ≻ 0 or ¬ proven then return false
+
+    flow.proven_indexes.add(access_id.raw)
+    return true
+}
+
+# --- List/text failable access discharge (flow_range_access.rs) ---
+
+@ public
+class BindingOffset {
+    let ids.DefId def_id
+    let i128 offset
+}
+
+class OffsetStep {
+    let bool ok
+    let hir_mod.HirExprId next
+    let i128 acc
+}
+
+fn bin_op_is(hir_mod.HirBinOp op, bool want_add) → bool {
+    match op {
+        case Add then return want_add
+        case Sub then return ¬ want_add
+        default then return false
+    }
+}
+
+fn binding_offset_apply_add(hir_mod.HirModule m, hir_mod.HirExprId lhs, hir_mod.HirExprId rhs, i128 acc) → OffsetStep {
+    let OptI128 ro ← expr_const_int_opt(m, rhs)
+
+    if ro.present {
+        let i128 ∪ none sum ← checked_add_i128(acc, ro.value)
+
+        if sum ⊭ none then return OffsetStep { ok ← true, next ← lhs, acc ← sum }
+
+        return OffsetStep { ok ← false, next ← lhs, acc ← acc }
+    }
+
+    let OptI128 lo ← expr_const_int_opt(m, lhs)
+
+    if lo.present {
+        let i128 ∪ none sum ← checked_add_i128(acc, lo.value)
+
+        if sum ⊭ none then return OffsetStep { ok ← true, next ← rhs, acc ← sum }
+    }
+
+    return OffsetStep { ok ← false, next ← lhs, acc ← acc }
+}
+
+fn binding_offset_apply_sub(hir_mod.HirModule m, hir_mod.HirExprId lhs, hir_mod.HirExprId rhs, i128 acc) → OffsetStep {
+    let OptI128 ro ← expr_const_int_opt(m, rhs)
+
+    if ¬ ro.present then return OffsetStep { ok ← false, next ← lhs, acc ← acc }
+
+    let i128 ∪ none diff ← checked_sub_i128(acc, ro.value)
+
+    if diff ⊨ none then return OffsetStep { ok ← false, next ← lhs, acc ← acc }
+
+    return OffsetStep { ok ← true, next ← lhs, acc ← diff }
+}
+
+fn binding_offset_bin_step(hir_mod.HirModule m, hir_mod.HirBinOp op, hir_mod.HirExprId lhs, hir_mod.HirExprId rhs, i128 acc) → OffsetStep {
+    let bool is_add ← bin_op_is(op, true)
+    let bool is_sub ← bin_op_is(op, false)
+
+    if ¬ is_add and ¬ is_sub then return OffsetStep { ok ← false, next ← lhs, acc ← acc }
+
+    if is_add then return binding_offset_apply_add(m, lhs, rhs, acc)
+
+    return binding_offset_apply_sub(m, lhs, rhs, acc)
+}
+
+@ public
+fn binding_offset(hir_mod.HirModule m, hir_mod.HirExprId expr_id) → BindingOffset ∪ none {
+    mut hir_mod.HirExprId cur ← expr_id
+    mut i128 acc ← 0
+
+    for exclusive 64 let ? {
+        let hir_mod.HirExpression ∪ none expr_opt ← opt_expr(m, cur)
+
+        if expr_opt ⊨ none then return null
+
+        let hir_mod.HirExpression expr ← expr_opt
+
+        match expr.kind {
+            case Path let def_id then return BindingOffset { def_id ← def_id, offset ← acc }
+            case Binary let op, lhs, rhs {
+                let OffsetStep st ← binding_offset_bin_step(m, op, lhs, rhs, acc)
+
+                if ¬ st.ok then return null
+
+                cur ← st.next
+                acc ← st.acc
+            }
+            default then return null
+        }
+    }
+
+    return null
+}
+
+fn proves_at_most_live_length(RangeFlow flow, IntRange range, ids.DefId source, BoundKey len_key) → bool {
+    if range_proves_at_most_transitive(flow, range, len_key, false) then return true
+
+    let i128 min_len ← flow_min_length(flow, source)
+    return range_proves_at_most_transitive(flow, range, variant Const { value ← min_len }, false)
+}
+
+fn window_ordered(hir_mod.HirModule m, RangeFlow flow, hir_mod.HirExprId start_id, hir_mod.HirExprId end_id, IntRange start_range, IntRange end_range) → bool {
+    let i128 ∪ none s_hi ← hi_const(start_range)
+    let i128 ∪ none e_lo ← lo_const(end_range)
+
+    if s_hi ⊭ none and e_lo ⊭ none and s_hi ≼ e_lo then return true
+
+    let BindingOffset ∪ none sb ← binding_offset(m, start_id)
+    let BindingOffset ∪ none eb ← binding_offset(m, end_id)
+
+    if sb ⊭ none and eb ⊭ none and ids.def_id_equal(sb.def_id, eb.def_id) and sb.offset ≼ eb.offset then return true
+
+    let BoundKey ∪ none end_key ← expr_bound_key(m, flow, end_id)
+
+    if end_key ⊭ none and flow_proves_at_most(flow, start_range, end_key, false) then return true
+
+    return false
+}
+
+@ public
+enum AccessKind {
+    AccessAt,
+    AccessSlice,
+    AccessTake,
+    AccessTakeLast,
+    AccessDrop
+}
+
+@ public
+class AccessProof {
+    let bool proven
+    let bool discharge_error_channel
+    let bool failure_channel_preserved
+}
+
+fn make_access_proof(bool proven, bool has_local_sink) → AccessProof {
+    let bool discharge ← proven and ¬ has_local_sink
+    return AccessProof { proven ← proven, discharge_error_channel ← discharge, failure_channel_preserved ← ¬ discharge }
+}
+
+@ public
+fn prove_list_text_access(hir_mod.HirModule m, RangeFlow flow, AccessKind kind, ids.DefId source, list<hir_mod.HirExprId> args, bool has_local_sink) → AccessProof {
+    let BoundKey len_key ← flow_live_length(flow, source)
+    let BoundKey zero ← variant Const { value ← 0 }
+    mut bool proven ← false
+
+    match kind {
+        case AccessAt {
+            if args.length() ≡ 1 {
+                let IntRange idx_r ← range_of_expr(m, flow, args[0])
+                let i128 min_l ← flow_min_length(flow, source)
+                let bool ok_lo ← range_proves_at_least(idx_r, zero, false)
+                let bool ok_hi ← flow_proves_at_most(flow, idx_r, len_key, true) or (min_l ≻ 0 and range_proves_at_most_transitive(flow, idx_r, variant Const { value ← min_l }, true))
+                proven ← ok_lo and ok_hi
+            }
+        }
+        case AccessSlice {
+            if args.length() ≡ 2 {
+                let IntRange sr ← range_of_expr(m, flow, args[0])
+                let IntRange er ← range_of_expr(m, flow, args[1])
+                proven ← range_proves_at_least(sr, zero, false) and proves_at_most_live_length(flow, er, source, len_key) and window_ordered(m, flow, args[0], args[1], sr, er)
+            }
+        }
+        default {
+            if args.length() ≡ 1 {
+                let IntRange kr ← range_of_expr(m, flow, args[0])
+                proven ← range_proves_at_least(kr, zero, false) and proves_at_most_live_length(flow, kr, source, len_key)
+            }
+        }
+    }
+
+    return make_access_proof(proven, has_local_sink)
+}
+
+# --- Definite assignment & promise flow (definite_assignment.rs + init_state.rs) ---
+
+@ public
+enum InitState {
+    Unassigned,
+    Assigned,
+    MaybeAssigned
+}
+
+@ public
+fn init_is_definitely_initialized(InitState s) → bool {
+    match s {
+        case Assigned then return true
+        default then return false
+    }
+}
+
+@ public
+fn init_join_paths(InitState a, InitState b) → InitState {
+    match a {
+        case Assigned {
+            match b {
+                case Assigned then return Assigned
+                default then return MaybeAssigned
+            }
+        }
+        case Unassigned {
+            match b {
+                case Unassigned then return Unassigned
+                default then return MaybeAssigned
+            }
+        }
+        case MaybeAssigned then return MaybeAssigned
+    }
+}
+
+@ public
+enum PromiseState {
+    Pending,
+    Consumed
+}
+
+@ public
+fn promise_join_pending(PromiseState ∪ none a, PromiseState ∪ none b) → PromiseState ∪ none {
+    if a ⊭ none {
+        match a {
+            case Pending then return Pending
+            case Consumed then pass
+        }
+    }
+
+    if b ⊭ none {
+        match b {
+            case Pending then return Pending
+            case Consumed then pass
+        }
+    }
+
+    if a ⊭ none or b ⊭ none then return Consumed
+
+    return null
+}
+
+@ public
+fn join_states(map<u32, InitState> a, map<u32, InitState> b) → map<u32, InitState> {
+    mut map<u32, InitState> out ← empty
+    mut set<u32> seen ← empty
+
+    for ref b let key {
+        seen.add(key)
+        let InitState rhs ← b[key]
+        let InitState ∪ none lhs ← a.get(key)
+        out[key] ← when lhs ⊭ none then init_join_paths(lhs, rhs) else rhs
+    }
+
+    for ref a let key {
+        if ¬ seen.has(key) {
+            out[key] ← init_join_paths(a[key], Unassigned)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn join_promise_maps(map<u32, PromiseState> a, map<u32, PromiseState> b) → map<u32, PromiseState> {
+    mut map<u32, PromiseState> out ← copy a
+
+    for ref b let key {
+        let PromiseState ∪ none joined ← promise_join_pending(out.get(key), b[key])
+
+        if joined ⊭ none {
+            out[key] ← joined
+        }
+    }
+
+    return out
+}
+
+class DefiniteChecker {
+    let hir_mod.HirModule mod
+    mut map<u32, InitState> states
+    mut map<u32, PromiseState> promises
+    mut map<u32, span_mod.Span> promise_spans
+    mut map<u32, ids.TypeId> promise_types
+    mut set<u32> promise_reported
+    mut bool promise_reachable
+    mut set<u32> sponte_slots
+    mut set<u32> write_once
+    mut set<u32> repointable
+    mut set<u32> throw_sites
+    mut set<string> mutating_methods
+    mut diag_mod.DiagnosticBag diags
+}
+
+fn checker_new(hir_mod.HirModule m, set<u32> sponte_defs, set<u32> throw_sites, set<string> mutating_methods) → DefiniteChecker {
+    let set<u32> sp ← copy sponte_defs
+    let set<u32> ts ← copy throw_sites
+    let set<string> mm ← copy mutating_methods
+    return DefiniteChecker { mod ← m, states ← empty, promises ← empty, promise_spans ← empty, promise_types ← empty, promise_reported ← empty, promise_reachable ← true, sponte_slots ← sp, write_once ← empty, repointable ← empty, throw_sites ← ts, mutating_methods ← mm, diags ← diag_mod.bag_new() }
+}
+
+fn checker_reset(mut DefiniteChecker c, set<u32> base_sponte) → void {
+    c.states ← empty
+    c.promises ← empty
+    c.promise_spans ← empty
+    c.promise_types ← empty
+    c.promise_reported ← empty
+    c.promise_reachable ← true
+    c.sponte_slots ← copy base_sponte
+    c.write_once ← empty
+    c.repointable ← empty
+}
+
+fn checker_emit(mut DefiniteChecker c, string code, span_mod.Span span) → void {
+    # Construct directly from severity_for_flat_code rather than unwrapping
+    # diagnostic_from_flat_id's large Diagnostic ∪ none return, which clif-jit
+    # in faber 1.44.0 miscompiles in co-located test builds (SIGILL in severity_name).
+    let diag_mod.Severity ∪ none sev ← diag_mod.severity_for_flat_code(code)
+
+    if sev ⊨ none then return
+
+    let diag_mod.Diagnostic d ← diag_mod.Diagnostic { unit_id ← c.mod.unit.value, severity ← sev, phase ← Analysis, code ← code, diagnostic_id ← code, error_kind ← null, args ← [], file ← "", span ← span, line ← null, source_line ← null, message ← null, help ← null }
+    diag_mod.bag_push(mut c.diags, d)
+}
+
+fn is_promise_failable(table.TypeTable types, ids.TypeId ∪ none ty) → bool {
+    if ty ⊨ none then return false
+
+    let table.TypeForm ∪ none form ← opt_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case PromiseFailable let ?, ? then return true
+        default then return false
+    }
+}
+
+fn checker_track(mut DefiniteChecker c, u32 raw) → void {
+    if c.states.get(raw) ⊨ none {
+        c.states[raw] ← Unassigned
+    }
+}
+
+fn checker_mark_assigned(mut DefiniteChecker c, u32 raw) → void {
+    if c.states.get(raw) ⊭ none {
+        c.states[raw] ← Assigned
+    }
+}
+
+fn checker_report_promise(mut DefiniteChecker c, u32 raw) → void {
+    if ¬ c.promise_reachable or c.promise_reported.has(raw) then return
+
+    let PromiseState ∪ none ps ← c.promises.get(raw)
+
+    if ps ⊨ none then return
+
+    match ps {
+        case Pending {
+            c.promise_reported.add(raw)
+            let span_mod.Span ∪ none sp ← c.promise_spans.get(raw)
+
+            if sp ⊭ none {
+                checker_emit(mut c, DIAG_FAILABLE_PROMISE_DROPPED, sp)
+            }
+        }
+        case Consumed then pass
+    }
+}
+
+fn checker_report_all_promises(mut DefiniteChecker c) → void {
+    mut list<u32> ids_list ← empty
+
+    for ref c.promises let raw {
+        ids_list.append(raw)
+    }
+
+    for from ids_list let raw {
+        checker_report_promise(mut c, raw)
+    }
+}
+
+fn checker_enforce_write_once(mut DefiniteChecker c, u32 raw, span_mod.Span span, bool repoint) → void {
+    if ¬ c.write_once.has(raw) then return
+
+    if c.repointable.has(raw) {
+        if ¬ repoint {
+            checker_emit(mut c, DIAG_ASSIGN_TO_FROM_PARAMETER, span)
+        }
+
+        return
+    }
+
+    let InitState ∪ none st ← c.states.get(raw)
+
+    if st ⊨ none then return
+
+    match st {
+        case Unassigned then return
+        default then checker_emit(mut c, DIAG_IMMUTABLE_SECOND_ASSIGNMENT, span)
+    }
+}
+
+fn checker_read_binding(mut DefiniteChecker c, u32 raw, span_mod.Span span) → void {
+    if c.promise_reachable and c.promises.get(raw) ⊭ none {
+        c.promises[raw] ← Consumed
+    }
+
+    if c.sponte_slots.has(raw) then return
+
+    let InitState ∪ none st ← c.states.get(raw)
+
+    if st ⊨ none then return
+
+    if ¬ init_is_definitely_initialized(st) {
+        checker_emit(mut c, DIAG_POSSIBLY_UNINITIALIZED, span)
+    }
+}
+
+fn root_def_of_expr(hir_mod.HirModule m, hir_mod.HirExprId expr_id) → ids.DefId ∪ none {
+    let hir_mod.HirExpression ∪ none expr ← opt_expr(m, expr_id)
+
+    if expr ⊨ none then return null
+
+    match expr.kind {
+        case Path let def_id then return def_id
+        case hir_mod.HirExpressionKind.Field let target, ? then return root_def_of_expr(m, target)
+        case Index let target, ? then return root_def_of_expr(m, target)
+        default then return null
+    }
+}
+
+fn checker_param_is_exclusive(hir_mod.HirParamMode mode) → bool {
+    match mode {
+        case hir_mod.HirParamMode.Mut then return true
+        default then return false
+    }
+}
+
+fn checker_param_is_ref(hir_mod.HirParamMode mode) → bool {
+    match mode {
+        case hir_mod.HirParamMode.Ref then return true
+        default then return false
+    }
+}
+
+fn checker_param_is_owned_or_from(hir_mod.HirParamMode mode) → bool {
+    match mode {
+        case hir_mod.HirParamMode.Owned then return true
+        case From then return true
+        default then return false
+    }
+}
+
+fn checker_register_param(mut DefiniteChecker c, hir_mod.HirParam param) → void {
+    let u32 raw ← param.def_id.raw
+    checker_track(mut c, raw)
+    let hir_mod.HirTypeAnnotation ∪ none ann ← opt_type_ann(c.mod, param.ty)
+
+    if ann ⊨ none then return
+
+    if checker_param_is_owned_or_from(param.mode) and is_promise_failable(c.mod.types, ann.ty) {
+        c.promise_spans[raw] ← param.span
+        c.promise_types[raw] ← ann.ty
+        c.promises[raw] ← Pending
+    }
+
+    if ¬ checker_param_is_exclusive(param.mode) {
+        if checker_param_is_ref(param.mode) {
+            c.repointable.add(raw)
+        } else {
+            c.write_once.add(raw)
+            c.repointable.add(raw)
+        }
+    }
+
+    if ¬ c.sponte_slots.has(raw) {
+        checker_mark_assigned(mut c, raw)
+    }
+}
+
+fn checker_block_exits(DefiniteChecker c, hir_mod.HirBlockId block_id) → u32 {
+    let hir_mod.HirBlock ∪ none blk ← opt_block(c.mod, block_id)
+
+    if blk ⊨ none then return EXIT_NORMAL
+
+    mut u32 flags ← EXIT_NORMAL
+
+    for from blk.stmts let sid {
+        if (flags ∧ EXIT_NORMAL) ≡ 0 then break
+
+        let u32 sf ← checker_stmt_exits(c, sid)
+        flags ← (flags ∧ (∼ EXIT_NORMAL)) ∨ sf
+    }
+
+    if (flags ∧ EXIT_NORMAL) ≢ 0 and blk.tail_expr ⊭ none {
+        let u32 tf ← checker_expr_exits(c, blk.tail_expr)
+        flags ← (flags ∧ (∼ EXIT_NORMAL)) ∨ tf
+    }
+
+    return flags
+}
+
+fn checker_stmt_exits(DefiniteChecker c, hir_mod.HirStmtId stmt_id) → u32 {
+    let hir_mod.HirStatement ∪ none st ← opt_stmt(c.mod, stmt_id)
+
+    if st ⊨ none then return EXIT_NORMAL
+
+    match st.kind {
+        case hir_mod.HirStatementKind.Return let ? then return EXIT_RETURN
+        case ReturnThread let ? then return EXIT_RETURN
+        case Break then return EXIT_BREAK
+        case Continue then return EXIT_CONTINUE
+        case Pass then return EXIT_NORMAL
+        case Expr let expr_id then return checker_expr_exits(c, expr_id)
+        case Local let local {
+            if local.init ⊭ none then return checker_expr_exits(c, local.init)
+
+            return EXIT_NORMAL
+        }
+        default then return EXIT_NORMAL
+    }
+}
+
+fn checker_expr_exits(DefiniteChecker c, hir_mod.HirExprId expr_id) → u32 {
+    let hir_mod.HirExpression ∪ none e ← opt_expr(c.mod, expr_id)
+
+    if e ⊨ none then return EXIT_NORMAL
+
+    match e.kind {
+        case Throw let ? then return EXIT_THROW
+        case ReturnAwait let ? then return EXIT_RETURN
+        case Panic let ? then return EXIT_THROW
+        case BlockExpr let blk then return checker_block_exits(c, blk)
+        case If let ?, then_blk, else_blk {
+            let u32 tf ← checker_block_exits(c, then_blk)
+
+            if else_blk ⊨ none then return tf ∨ EXIT_NORMAL
+
+            return tf ∨ checker_block_exits(c, else_blk)
+        }
+        default then return EXIT_NORMAL
+    }
+}
+
+fn checker_check_projection_inputs(mut DefiniteChecker c, hir_mod.HirExprId expr_id) → void {
+    let hir_mod.HirExpression ∪ none e ← opt_expr(c.mod, expr_id)
+
+    if e ⊨ none then return
+
+    match e.kind {
+        case hir_mod.HirExpressionKind.Field let target, ? then checker_check_projection_inputs(mut c, target)
+        case Index let target, index {
+            checker_check_projection_inputs(mut c, target)
+            checker_visit_expr(mut c, index)
+        }
+        default then pass
+    }
+}
+
+fn checker_assign_target(mut DefiniteChecker c, hir_mod.HirExprId target_id) → void {
+    let hir_mod.HirExpression ∪ none target ← opt_expr(c.mod, target_id)
+
+    if target ⊨ none then return
+
+    let ids.DefId ∪ none root ← root_def_of_expr(c.mod, target_id)
+
+    if root ⊨ none {
+        checker_visit_expr(mut c, target_id)
+        return
+    }
+
+    checker_check_projection_inputs(mut c, target_id)
+    mut bool repoint ← false
+
+    match target.kind {
+        case Path let ? then repoint ← true
+        default then pass
+    }
+
+    checker_enforce_write_once(mut c, root.raw, target.span, repoint)
+    checker_mark_assigned(mut c, root.raw)
+}
+
+fn checker_check_mutating_method(mut DefiniteChecker c, hir_mod.HirExprId recv_id, symbol.SymbolId method_sym, span_mod.Span span) → void {
+    let hir_mod.HirExpression ∪ none recv ← opt_expr(c.mod, recv_id)
+
+    if recv ⊨ none then return
+
+    match recv.kind {
+        case Path let def_id {
+            if ¬ c.write_once.has(def_id.raw) then return
+
+            let string ∪ none mname ← c.mod.interner.resolve(method_sym)
+
+            if mname ⊭ none and c.mutating_methods.has(mname) {
+                checker_emit(mut c, DIAG_MUTATING_METHOD_ON_IMMUTABLE, span)
+            }
+        }
+        default then pass
+    }
+}
+
+fn merge_if_promises(mut DefiniteChecker c, bool then_r, map<u32, PromiseState> then_p, bool else_r, map<u32, PromiseState> else_p, map<u32, PromiseState> incoming_p) → void {
+    if then_r and else_r {
+        c.promises ← join_promise_maps(then_p, else_p)
+        c.promise_reachable ← true
+    } elif then_r {
+        c.promises ← then_p
+        c.promise_reachable ← true
+    } elif else_r {
+        c.promises ← else_p
+        c.promise_reachable ← true
+    } else {
+        c.promises ← incoming_p
+        c.promise_reachable ← false
+    }
+}
+
+fn checker_visit_if(mut DefiniteChecker c, hir_mod.HirExprId cond_id, hir_mod.HirBlockId then_id, hir_mod.HirBlockId ∪ none else_id) → void {
+    checker_visit_expr(mut c, cond_id)
+    let map<u32, InitState> incoming ← copy c.states
+    let map<u32, PromiseState> incoming_p ← copy c.promises
+    let bool incoming_r ← c.promise_reachable
+    checker_visit_block(mut c, then_id)
+    let bool then_reaches ← (checker_block_exits(c, then_id) ∧ EXIT_NORMAL) ≢ 0
+    let map<u32, InitState> then_states ← copy c.states
+    let map<u32, PromiseState> then_p ← copy c.promises
+    let bool then_r ← then_reaches and c.promise_reachable
+    c.states ← copy incoming
+    c.promises ← copy incoming_p
+    c.promise_reachable ← incoming_r
+    mut bool else_reaches ← true
+
+    if else_id ⊭ none {
+        checker_visit_block(mut c, else_id)
+        else_reaches ← (checker_block_exits(c, else_id) ∧ EXIT_NORMAL) ≢ 0
+    }
+
+    let map<u32, InitState> else_states ← copy c.states
+    let map<u32, PromiseState> else_p ← copy c.promises
+    let bool else_r ← else_reaches and c.promise_reachable
+    c.states ← definite_assignment_branch_join(incoming, then_states, then_reaches, else_states, else_reaches)
+    merge_if_promises(mut c, then_r, then_p, else_r, else_p, incoming_p)
+}
+
+fn is_short_circuit_op(hir_mod.HirBinOp op) → bool {
+    match op {
+        case And then return true
+        case hir_mod.HirBinOp.Or then return true
+        case Coalesce then return true
+        default then return false
+    }
+}
+
+fn checker_visit_short_circuit(mut DefiniteChecker c, hir_mod.HirExprId left_id, hir_mod.HirExprId right_id) → void {
+    checker_visit_expr(mut c, left_id)
+    let map<u32, InitState> incoming ← copy c.states
+    let map<u32, PromiseState> incoming_p ← copy c.promises
+    let bool incoming_r ← c.promise_reachable
+    checker_visit_expr(mut c, right_id)
+    let bool rhs_reaches ← (checker_expr_exits(c, right_id) ∧ EXIT_NORMAL) ≢ 0
+
+    if rhs_reaches {
+        c.states ← join_states(incoming, c.states)
+    } else {
+        c.states ← incoming
+    }
+
+    if rhs_reaches and c.promise_reachable and incoming_r {
+        c.promises ← join_promise_maps(incoming_p, c.promises)
+    } else {
+        c.promises ← incoming_p
+    }
+
+    c.promise_reachable ← incoming_r
+}
+
+fn checker_visit_assign_expr(mut DefiniteChecker c, hir_mod.HirExprId target, hir_mod.HirExprId source) → void {
+    checker_visit_expr(mut c, source)
+
+    if c.promise_reachable {
+        let hir_mod.HirExpression ∪ none te ← opt_expr(c.mod, target)
+
+        if te ⊭ none {
+            match te.kind {
+                case Path let id {
+                    let ids.TypeId ∪ none decl ← c.promise_types.get(id.raw)
+
+                    if decl ⊭ none and is_promise_failable(c.mod.types, decl) {
+                        checker_report_promise(mut c, id.raw)
+                        c.promises[id.raw] ← Pending
+                    }
+                }
+                default then pass
+            }
+        }
+    }
+
+    if (checker_expr_exits(c, source) ∧ EXIT_NORMAL) ≢ 0 {
+        checker_assign_target(mut c, target)
+    }
+}
+
+fn checker_visit_expr_list(mut DefiniteChecker c, list<hir_mod.HirExprId> elems) → void {
+    for from elems let el {
+        checker_visit_expr(mut c, el)
+    }
+}
+
+fn checker_visit_call_args(mut DefiniteChecker c, list<hir_mod.HirCallArg> args) → void {
+    for from args let arg {
+        checker_visit_expr(mut c, arg.expr)
+    }
+}
+
+fn checker_visit_expr(mut DefiniteChecker c, hir_mod.HirExprId expr_id) → void {
+    let hir_mod.HirExpression ∪ none e_opt ← opt_expr(c.mod, expr_id)
+
+    if e_opt ⊨ none then return
+
+    let hir_mod.HirExpression e ← e_opt
+
+    match e.kind {
+        case Path let def_id then checker_read_binding(mut c, def_id.raw, e.span)
+        case Throw let val {
+            checker_visit_expr(mut c, val)
+
+            if c.promise_reachable {
+                checker_report_all_promises(mut c)
+                c.promise_reachable ← false
+            }
+        }
+        case Await let inner then checker_visit_expr(mut c, inner)
+        case ReturnAwait let inner {
+            checker_visit_expr(mut c, inner)
+            checker_report_all_promises(mut c)
+            c.promise_reachable ← false
+        }
+        case Yield let inner then checker_visit_expr(mut c, inner)
+        case Panic let msg then checker_visit_expr(mut c, msg)
+        case Assert let cond, msg {
+            checker_visit_expr(mut c, cond)
+
+            if msg ⊭ none {
+                checker_visit_expr(mut c, msg)
+            }
+        }
+        case Unary let ?, operand then checker_visit_expr(mut c, operand)
+        case Binary let op, left, right {
+            if is_short_circuit_op(op) {
+                checker_visit_short_circuit(mut c, left, right)
+            } else {
+                checker_visit_expr(mut c, left)
+                checker_visit_expr(mut c, right)
+            }
+        }
+        case Assign let target, source then checker_visit_assign_expr(mut c, target, source)
+        case Conversion let source, ?, ?, recovery {
+            checker_visit_expr(mut c, source)
+
+            if recovery ⊭ none {
+                checker_visit_expr(mut c, recovery)
+            }
+        }
+        case Ascribe let source, ? then checker_visit_expr(mut c, source)
+        case hir_mod.HirExpressionKind.Field let target, ? then checker_visit_expr(mut c, target)
+        case Index let target, index {
+            checker_visit_expr(mut c, target)
+            checker_visit_expr(mut c, index)
+        }
+        case Call let callee, ?, args, ? {
+            checker_visit_expr(mut c, callee)
+            checker_visit_call_args(mut c, args)
+        }
+        case MethodCall let recv, method, ?, args, ? {
+            checker_check_mutating_method(mut c, recv, method, e.span)
+            checker_visit_expr(mut c, recv)
+            checker_visit_call_args(mut c, args)
+        }
+        case hir_mod.HirExpressionKind.Array let elems then checker_visit_expr_list(mut c, elems)
+        case hir_mod.HirExpressionKind.Tuple let elems then checker_visit_expr_list(mut c, elems)
+        case BlockExpr let blk then checker_visit_block(mut c, blk)
+        case If let cond, then_blk, else_blk then checker_visit_if(mut c, cond, then_blk, else_blk)
+        default then pass
+    }
+
+    if c.throw_sites.has(e.hir_id.raw) and c.promise_reachable {
+        checker_report_all_promises(mut c)
+    }
+}
+
+fn resolve_local_type(DefiniteChecker c, hir_mod.HirLocal local) → ids.TypeId ∪ none {
+    if local.ty ⊭ none {
+        let hir_mod.HirTypeAnnotation ∪ none ann ← opt_type_ann(c.mod, local.ty)
+
+        if ann ⊭ none then return ann.ty
+    }
+
+    let hir_mod.HirExprId ∪ none init_opt ← local.init
+
+    if init_opt ⊨ none then return null
+
+    let hir_mod.HirExpression ∪ none ie ← opt_expr(c.mod, init_opt)
+    return when ie ⊭ none then ie.ty else null
+}
+
+fn record_local_promise(mut DefiniteChecker c, hir_mod.HirLocal local, span_mod.Span span, ids.TypeId ∪ none ty, bool name_hole) → void {
+    if name_hole or local.is_await then return
+
+    c.promise_spans[local.def_id.raw] ← span
+
+    if ty ⊭ none {
+        c.promise_types[local.def_id.raw] ← ty
+    }
+}
+
+fn maybe_pend_local_promise(mut DefiniteChecker c, hir_mod.HirLocal local, ids.TypeId ∪ none ty, bool name_hole) → void {
+    if ¬ c.promise_reachable or name_hole or local.is_await then return
+
+    if ¬ is_promise_failable(c.mod.types, ty) then return
+
+    checker_report_promise(mut c, local.def_id.raw)
+    c.promises[local.def_id.raw] ← Pending
+}
+
+fn checker_check_local(mut DefiniteChecker c, hir_mod.HirLocal local, span_mod.Span span) → void {
+    let u32 raw ← local.def_id.raw
+    checker_track(mut c, raw)
+
+    if ¬ local.mutable {
+        c.write_once.add(raw)
+    }
+
+    if local.runtime_provided {
+        checker_mark_assigned(mut c, raw)
+        return
+    }
+
+    let string ∪ none name ← c.mod.interner.resolve(local.name)
+    let bool name_hole ← name ⊭ none and name ≡ "?"
+    let ids.TypeId ∪ none ty ← resolve_local_type(c, local)
+    record_local_promise(mut c, local, span, ty, name_hole)
+    let hir_mod.HirExprId ∪ none init_opt ← local.init
+
+    if init_opt ⊨ none then return
+
+    let hir_mod.HirExprId init_id ← init_opt
+    checker_visit_expr(mut c, init_id)
+
+    if (checker_expr_exits(c, init_id) ∧ EXIT_NORMAL) ≡ 0 then return
+
+    checker_mark_assigned(mut c, raw)
+    maybe_pend_local_promise(mut c, local, ty, name_hole)
+}
+
+fn checker_visit_inc_dec(mut DefiniteChecker c, hir_mod.HirExprId target, span_mod.Span span) → void {
+    let ids.DefId ∪ none root ← root_def_of_expr(c.mod, target)
+
+    if root ⊨ none {
+        checker_visit_expr(mut c, target)
+        return
+    }
+
+    checker_check_projection_inputs(mut c, target)
+    checker_read_binding(mut c, root.raw, span)
+    let hir_mod.HirExpression ∪ none te ← opt_expr(c.mod, target)
+
+    if te ⊨ none then return
+
+    mut bool repoint ← false
+
+    match te.kind {
+        case Path let ? then repoint ← true
+        default then pass
+    }
+
+    checker_enforce_write_once(mut c, root.raw, te.span, repoint)
+    checker_mark_assigned(mut c, root.raw)
+}
+
+fn checker_visit_stmt(mut DefiniteChecker c, hir_mod.HirStmtId stmt_id) → void {
+    let hir_mod.HirStatement ∪ none st_opt ← opt_stmt(c.mod, stmt_id)
+
+    if st_opt ⊨ none then return
+
+    let hir_mod.HirStatement st ← st_opt
+
+    match st.kind {
+        case Local let local then checker_check_local(mut c, local, st.span)
+        case Expr let expr_id then checker_visit_expr(mut c, expr_id)
+        case hir_mod.HirStatementKind.Return let val {
+            if val ⊭ none {
+                checker_visit_expr(mut c, val)
+            }
+
+            checker_report_all_promises(mut c)
+            c.promise_reachable ← false
+        }
+        case ReturnThread let val {
+            if val ⊭ none {
+                checker_visit_expr(mut c, val)
+            }
+
+            checker_report_all_promises(mut c)
+            c.promise_reachable ← false
+        }
+        case IncDec let target, ? then checker_visit_inc_dec(mut c, target, st.span)
+        default then pass
+    }
+}
+
+fn checker_visit_block(mut DefiniteChecker c, hir_mod.HirBlockId block_id) → void {
+    let hir_mod.HirBlock ∪ none blk_opt ← opt_block(c.mod, block_id)
+
+    if blk_opt ⊨ none then return
+
+    let hir_mod.HirBlock blk ← blk_opt
+
+    for from blk.stmts let sid {
+        checker_visit_stmt(mut c, sid)
+    }
+
+    if blk.tail_expr ⊭ none {
+        checker_visit_expr(mut c, blk.tail_expr)
+    }
+}
+
+fn checker_check_fn(mut DefiniteChecker c, hir_mod.HirFunction func, set<u32> base_sponte) → void {
+    checker_reset(mut c, base_sponte)
+
+    for from func.params let param {
+        checker_register_param(mut c, param)
+    }
+
+    if func.body ⊭ none {
+        checker_visit_block(mut c, func.body)
+        checker_report_all_promises(mut c)
+    }
+}
+
+@ public
+class DefiniteAssignmentResult {
+    let bool ok
+    let diag_mod.DiagnosticBag diagnostics
+    let diag_mod.PhaseOutcome outcome
+    let map<u32, InitState> final_states
+}
+
+@ public
+fn check_definite_assignment(hir_mod.HirModule m, set<u32> sponte_defs, set<u32> throw_site_hirs, set<string> mutating_methods) → DefiniteAssignmentResult {
+    mut DefiniteChecker c ← checker_new(m, sponte_defs, throw_site_hirs, mutating_methods)
+
+    for from m.root_items let item_id {
+        let hir_mod.HirItem ∪ none item ← opt_item(m, item_id)
+
+        if item ⊨ none then continue
+
+        match item.kind {
+            case Function let func then checker_check_fn(mut c, func, sponte_defs)
+            case hir_mod.HirItemKind.Struct let ?, ?, methods {
+                for from methods let meth {
+                    checker_check_fn(mut c, meth.func, sponte_defs)
+                }
+            }
+            case Constant let ?, ?, value, ? {
+                checker_reset(mut c, sponte_defs)
+                checker_visit_expr(mut c, value)
+            }
+            default then pass
+        }
+    }
+
+    let hir_mod.HirBlockId ∪ none entry_opt ← m.entry
+
+    if entry_opt ⊭ none {
+        checker_reset(mut c, sponte_defs)
+        checker_visit_block(mut c, entry_opt)
+        checker_report_all_promises(mut c)
+    }
+
+    let list<diag_mod.Diagnostic> items ← diag_mod.bag_items(c.diags)
+    let bool ok ← ¬ diag_mod.bag_has_errors(c.diags)
+    let diag_mod.PhaseOutcome outcome ← when ok then diag_mod.phase_outcome_with_diagnostics(Analysis, items) else diag_mod.phase_outcome_failed(Analysis, items)
+    return DefiniteAssignmentResult { ok ← ok, diagnostics ← c.diags, outcome ← outcome, final_states ← c.states }
+}
+
+@ public
+fn check_definite_assignment_module(hir_mod.HirModule m) → DefiniteAssignmentResult {
+    let set<u32> empty_u32 ← empty
+    let set<string> empty_str ← empty
+    return check_definite_assignment(m, empty_u32, empty_u32, empty_str)
+}
+
+@ public
+fn definite_assignment_has_code(DefiniteAssignmentResult res, string code) → bool {
+    let list<diag_mod.Diagnostic> items ← diag_mod.bag_items(res.diagnostics)
+
+    for exclusive items.length() let i {
+        let diag_mod.Diagnostic d ← items[sidx(i)]
+        let string ∪ none c ← d.code
+
+        if c ⊭ none {
+            let string cs ← c
+
+            if cs ≡ code then return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn definite_assignment_branch_join(map<u32, InitState> incoming, map<u32, InitState> then_state, bool then_reaches, map<u32, InitState> else_state, bool else_reaches) → map<u32, InitState> {
+    if then_reaches and else_reaches then return join_states(then_state, else_state)
+
+    if then_reaches then return then_state
+
+    if else_reaches then return else_state
+
+    return incoming
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir_mod
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag_mod
+
+const i128 TEST_I128_MAX = 170141183460469231731687303715884105727
+
+fn test_unit() → ids.UnitId {
+    return ids.unit_id_new(1)
+}
+
+fn test_span() → span_mod.Span {
+    return span_mod.span_new(0, 4)
+}
+
+fn mk_int_lit(mut hir_mod.HirModule m, u64 v, ids.TypeId ty) → hir_mod.HirExprId {
+    do {
+        return hir_mod.module_add_int_literal(mut m, v, ty, test_span())
+    }
+    catch err {
+        assert false
+        return hir_mod.HirExprId { unit ← m.unit, index ← 0 }
+    }
+}
+
+fn mk_path(mut hir_mod.HirModule m, ids.DefId d, ids.TypeId ty) → hir_mod.HirExprId {
+    do {
+        return hir_mod.module_add_expr(mut m, variant Path { def_id ← d }, ty, test_span())
+    }
+    catch err {
+        assert false
+        return hir_mod.HirExprId { unit ← m.unit, index ← 0 }
+    }
+}
+
+fn mk_bin(mut hir_mod.HirModule m, hir_mod.HirBinOp op, hir_mod.HirExprId l, hir_mod.HirExprId r, ids.TypeId ty) → hir_mod.HirExprId {
+    do {
+        return hir_mod.module_add_expr(mut m, variant Binary { op ← op, left ← l, right ← r }, ty, test_span())
+    }
+    catch err {
+        assert false
+        return hir_mod.HirExprId { unit ← m.unit, index ← 0 }
+    }
+}
+
+fn mk_expr(mut hir_mod.HirModule m, hir_mod.HirExpressionKind kind, ids.TypeId ty) → hir_mod.HirExprId {
+    do {
+        return hir_mod.module_add_expr(mut m, kind, ty, test_span())
+    }
+    catch err {
+        assert false
+        return hir_mod.HirExprId { unit ← m.unit, index ← 0 }
+    }
+}
+
+fn mk_ann(mut hir_mod.HirModule m, ids.TypeId ty) → hir_mod.HirTypeAnnId {
+    do {
+        return hir_mod.module_add_type_ann(mut m, ty, test_span())
+    }
+    catch err {
+        assert false
+        return hir_mod.HirTypeAnnId { unit ← m.unit, index ← 0 }
+    }
+}
+
+fn mk_ret(mut hir_mod.HirModule m, hir_mod.HirExprId val) → hir_mod.HirStmtId {
+    do {
+        return hir_mod.module_add_return_stmt(mut m, val, test_span())
+    }
+    catch err {
+        assert false
+        return hir_mod.HirStmtId { unit ← m.unit, index ← 0 }
+    }
+}
+
+fn mk_block(mut hir_mod.HirModule m, list<hir_mod.HirStmtId> stmts) → hir_mod.HirBlockId {
+    do {
+        return hir_mod.module_add_block(mut m, stmts, null, test_span(), null)
+    }
+    catch err {
+        assert false
+        return hir_mod.HirBlockId { unit ← m.unit, index ← 0 }
+    }
+}
+
+fn set_entry(mut hir_mod.HirModule m, hir_mod.HirBlockId body) → void {
+    do {
+        hir_mod.module_set_entry(mut m, body, false, null)
+    }
+    catch err {
+        assert false
+    }
+}
+
+fn add_fn_item(mut hir_mod.HirModule m, ids.DefId fn_def, symbol.SymbolId fn_name, list<hir_mod.HirParam> params, hir_mod.HirBlockId body) → void {
+    do {
+        let hir_mod.HirItemId ? ← hir_mod.module_add_fn(mut m, fn_def, fn_name, params, null, null, body, test_span())
+    }
+    catch err {
+        assert false
+    }
+}
+
+fn mk_len_call(mut hir_mod.HirModule m, ids.DefId recv_def, ids.TypeId list_ty, ids.TypeId int_ty) → hir_mod.HirExprId {
+    let hir_mod.HirExprId recv ← mk_path(mut m, recv_def, list_ty)
+    let symbol.SymbolId sym ← hir_mod.module_intern(m, "length")
+    return mk_expr(mut m, variant MethodCall { receiver ← recv, method ← sym, type_args ← empty, args ← empty, err_conv ← null }, int_ty)
+}
+
+fn mk_local_stmt(mut hir_mod.HirModule m, ids.DefId def_id, string name, ids.TypeId ty, hir_mod.HirExprId ∪ none init, bool mutable) → hir_mod.HirStmtId {
+    let symbol.SymbolId sym ← hir_mod.module_intern(m, name)
+    let hir_mod.HirTypeAnnId ann ← mk_ann(mut m, ty)
+    let hir_mod.HirLocal loc ← hir_mod.HirLocal { def_id ← def_id, name ← sym, ty ← ann, init ← init, mutable ← mutable, is_await ← false, runtime_provided ← false, size ← hir_mod.HirLocalSize.None }
+    return hir_mod.module_add_stmt(mut m, variant Local { local ← loc }, test_span())
+}
+
+fn mk_assign_stmt(mut hir_mod.HirModule m, hir_mod.HirExprId target, hir_mod.HirExprId source, ids.TypeId ty) → hir_mod.HirStmtId {
+    let hir_mod.HirExprId a ← mk_expr(mut m, variant Assign { target ← target, source ← source }, ty)
+    return hir_mod.module_add_stmt(mut m, variant Expr { expr ← a }, test_span())
+}
+
+fn has_diag_code(DefiniteAssignmentResult res, string code) → bool {
+    return definite_assignment_has_code(res, code)
+}
+
+describe "IntRange algebra and binary intervals" {
+    test "normalizes strict literals and meets/hulls intervals" {
+        let IntRange strict_lo ← range_normalized(range_from_lo(variant Const { value ← 0 }, true))
+        let IntRange strict_hi ← range_normalized(range_from_hi(variant Const { value ← 10 }, true))
+        let i128 ∪ none s_lo ← lo_const(strict_lo)
+        let i128 ∪ none s_hi ← hi_const(strict_hi)
+        assert s_lo ⊭ none and s_hi ⊭ none
+        if s_lo ⊭ none {
+            let i128 v ← s_lo
+            assert v ≡ 1
+        }
+        if s_hi ⊭ none {
+            let i128 v ← s_hi
+            assert v ≡ 9
+        }
+
+        let IntRange met ← range_meet(strict_lo, strict_hi)
+        assert range_proves_at_least(met, variant Const { value ← 1 }, false)
+        assert range_proves_at_most(met, variant Const { value ← 9 }, false)
+        assert ¬ range_proves_at_most(met, variant Const { value ← 8 }, false)
+
+        let IntRange a ← range_closed(variant Const { value ← 2 }, false, variant Const { value ← 5 }, false)
+        let IntRange b ← range_closed(variant Const { value ← 0 }, false, variant Const { value ← 9 }, false)
+        let IntRange ∪ none joined ← range_hull(a, b)
+        assert joined ⊭ none
+        let i128 ∪ none j_lo ← lo_const(joined)
+        let i128 ∪ none j_hi ← hi_const(joined)
+        assert j_lo ⊭ none and j_hi ⊭ none
+        if j_lo ⊭ none {
+            let i128 v ← j_lo
+            assert v ≡ 0
+        }
+        if j_hi ⊭ none {
+            let i128 v ← j_hi
+            assert v ≡ 9
+        }
+    }
+
+    test "live-length effective offsets equate strict len and inclusive len-1" {
+        let ids.UnitId u ← test_unit()
+        let ids.DefId xs ← ids.def_id_new(u, 4096)
+        let BoundKey len_0 ← variant LiveLength { source ← xs, version ← 0, offset ← 0 }
+        let BoundKey len_m1 ← variant LiveLength { source ← xs, version ← 0, offset ← -1 }
+        let IntRange r_strict ← range_from_hi(len_0, true)
+        let IntRange r_inc ← range_from_hi(len_m1, false)
+        assert range_proves_at_most(r_strict, len_m1, false)
+        assert range_proves_at_most(r_inc, len_0, true)
+
+        let IntRange ∪ none joined ← range_hull(r_strict, r_inc)
+        assert joined ⊭ none
+        assert range_proves_at_most(joined, len_0, true)
+    }
+
+    test "caps incomparable ceilings at MAX_CEILINGS" {
+        let ids.UnitId u ← test_unit()
+        mut IntRange r ← range_unbounded()
+
+        for exclusive 6 let i {
+            let ids.DefId d ← ids.def_id_new(u, 5000 + (i ↦ u32 ⊥ 0))
+            r ← range_meet(r, range_from_hi(variant LiveLength { source ← d, version ← 0, offset ← 0 }, true))
+        }
+
+        assert range_ceilings(r).length() ≡ MAX_CEILINGS
+    }
+
+    test "eval_binary_i128_interval uses floored division and fails closed" {
+        let I128Interval ∪ none add_iv ← eval_binary_i128_interval(Add, 1, 5, 2, 3)
+        assert add_iv ⊭ none
+        assert add_iv.lo ≡ 3 and add_iv.hi ≡ 8
+
+        let I128Interval ∪ none div_iv ← eval_binary_i128_interval(Div, -7, 7, 2, 4)
+        assert div_iv ⊭ none
+        assert div_iv.lo ≡ -4 and div_iv.hi ≡ 3
+
+        let I128Interval ∪ none mod_iv ← eval_binary_i128_interval(Mod, -10, 10, 1, 5)
+        assert mod_iv ⊭ none
+        assert mod_iv.lo ≡ 0 and mod_iv.hi ≡ 4
+
+        assert eval_binary_i128_interval(Div, 1, 4, 0, 2) ⊨ none
+        assert eval_binary_i128_interval(Mod, 1, 4, -1, 2) ⊨ none
+        assert eval_binary_i128_interval(Add, 5, 1, 0, 1) ⊨ none
+        assert eval_binary_i128_interval(Add, TEST_I128_MAX, TEST_I128_MAX, 1, 1) ⊨ none
+    }
+}
+
+describe "RangeFlow mutation invalidation, versioning, and merges" {
+    test "invalidates live-length bounds after mutation and never rewinds versions on restore" {
+        let ids.UnitId u ← test_unit()
+        let ids.DefId xs ← ids.def_id_new(u, 4096)
+        let ids.DefId i ← ids.def_id_new(u, 4097)
+        mut RangeFlow flow ← flow_new(u)
+        let RangeSnapshot before ← flow_snapshot(flow)
+        let BoundKey len_v0 ← flow_live_length(flow, xs)
+        let RangeUndo ? ← flow_assume(mut flow, i, range_closed(variant Const { value ← 0 }, false, len_v0, true))
+        assert flow_proves_at_most(flow, flow_get(flow, i) ⁇ range_unbounded(), len_v0, true)
+
+        mut set<u32> muts ← empty
+        muts.add(xs.raw)
+        let set<u32> aliases ← empty
+        flow_kill_mutable_sources(mut flow, muts, aliases)
+        let u32 ver_after_kill ← flow_version_of(flow, xs)
+        assert ver_after_kill ≻ 0
+        # Independent floor 0 ≼ i survives while stale upper bound len_v0 is stripped.
+        let IntRange ∪ none after_i ← flow_get(flow, i)
+        assert after_i ⊭ none
+        assert range_proves_at_least(after_i, variant Const { value ← 0 }, false)
+        assert ¬ flow_proves_at_most(flow, after_i, flow_live_length(flow, xs), true)
+
+        # Restore earlier snapshot holding v0 dependency; fresh version counter must NOT rewind.
+        flow_restore(mut flow, before)
+        let BoundKey len_v0_again ← flow_live_length(flow, xs)
+        let RangeUndo ? ← flow_assume(mut flow, i, range_from_hi(len_v0_again, true))
+        flow_kill_mutable_sources(mut flow, muts, aliases)
+        assert flow_version_of(flow, xs) ≻ ver_after_kill
+    }
+
+    test "retract ignores undo when intervening mutation changed the interval" {
+        let ids.UnitId u ← test_unit()
+        let ids.DefId i ← ids.def_id_new(u, 4100)
+        mut RangeFlow flow ← flow_new(u)
+        let RangeUndo u1 ← flow_assume(mut flow, i, range_from_lo(variant Const { value ← 0 }, false))
+        flow_drop_subject(mut flow, i)
+        flow_retract(mut flow, i, u1)
+        assert flow_get(flow, i) ⊨ none
+    }
+
+    test "branch intersection drops incomparable facts and preserves clamp ceilings" {
+        let ids.UnitId u ← test_unit()
+        let ids.DefId n ← ids.def_id_new(u, 4110)
+        let ids.DefId a ← ids.def_id_new(u, 4111)
+        mut RangeFlow flow ← flow_new(u)
+        let RangeSnapshot incoming ← flow_snapshot(flow)
+
+        let RangeSnapshot s1 ← flow_snapshot(flow)
+        mut RangeFlow f1 ← flow_new(u)
+        flow_restore(mut f1, s1)
+        let BoundKey a_len_f1 ← flow_live_length(f1, a)
+        let RangeUndo ? ← flow_assume(mut f1, n, range_closed(variant Const { value ← 0 }, false, a_len_f1, true))
+        let MinLengthUndo ∪ none ? ← flow_assume_min_length(mut f1, a, 1)
+
+        mut RangeFlow f2 ← flow_new(u)
+        flow_restore(mut f2, s1)
+        let RangeUndo ? ← flow_assume(mut f2, n, range_exact(variant Const { value ← 0 }))
+        let MinLengthUndo ∪ none ? ← flow_assume_min_length(mut f2, a, 1)
+
+        let RangeSnapshot merged ← flow_join(mut flow, incoming, [flow_snapshot(f1), flow_snapshot(f2)])
+        flow_restore(mut flow, merged)
+        let IntRange ∪ none joined_n ← flow_get(flow, n)
+        assert joined_n ⊭ none
+        assert range_proves_at_least(joined_n, variant Const { value ← 0 }, false)
+        assert flow_proves_at_most(flow, joined_n, flow_live_length(flow, a), true)
+    }
+
+    test "equal lengths and GCD-scaled count equalities prove transitivity" {
+        let ids.UnitId u ← test_unit()
+        let ids.DefId a ← ids.def_id_new(u, 4120)
+        let ids.DefId b ← ids.def_id_new(u, 4121)
+        let ids.DefId c ← ids.def_id_new(u, 4122)
+        mut RangeFlow flow ← flow_new(u)
+        let LengthPair ∪ none ? ← flow_assume_equal_length(mut flow, a, b)
+        let LengthPair ∪ none ? ← flow_assume_equal_length(mut flow, b, c)
+        assert flow_proves_equal_length(flow, a, c)
+
+        let CountTerm h ← count_term_new(1, [1])
+        let CountTerm m ← count_term_new(2, [2])
+        let CountTerm z ← count_term_new(3, [3])
+        let CountPair ∪ none ? ← flow_assume_equal_counts(mut flow, h, m)
+        let CountPair ∪ none ? ← flow_assume_equal_counts(mut flow, count_term_new(1, [2]), z)
+        assert flow_proves_equal_counts(flow, h, count_term_new(6, [3]))
+        assert ¬ flow_proves_equal_counts(flow, h, count_term_new(5, [3]))
+    }
+
+    test "axis_bound_from_index and witness_endpoint decode radix-types IndexExpr" {
+        let ids.UnitId u ← test_unit()
+        mut table.TypeTable tt ← table.table_new(u)
+        let ids.IndexId p_idx ← table.table_intern_index(mut tt, variant IndexParam { symbol_raw ← 7 })
+        let BoundKey ∪ none param_key ← axis_bound_from_index(tt, p_idx)
+        assert param_key ⊭ none
+        let Endpoint ∪ none ep ← witness_endpoint(tt, p_idx, false)
+        assert ep ⊭ none
+        assert ¬ ep.strict
+        assert bound_key_eq(ep.key, param_key)
+
+        let ids.IndexId unspec ← table.table_intern_index(mut tt, variant Unspecified)
+        assert axis_bound_from_index(tt, unspec) ⊨ none
+        assert witness_endpoint(tt, unspec, true) ⊨ none
+
+        let AxisIdentity base_ax ← axis_identity_param(7)
+        let AxisIdentity shifted ← axis_identity_affine(base_ax, 4)
+        let AxisIdentity halved ← axis_identity_divide(shifted, 2)
+        let i128 ∪ none o_base ← axis_min_offset(base_ax)
+        let i128 ∪ none o_shift ← axis_min_offset(shifted)
+        let i128 ∪ none o_half ← axis_min_offset(halved)
+        let i128 ∪ none o_neg ← axis_min_offset(axis_identity_affine(base_ax, -1))
+        assert o_base ⊭ none and o_base ≡ 0
+        assert o_shift ⊭ none and o_shift ≡ 4
+        assert o_half ⊭ none and o_half ≡ 2
+        assert o_neg ⊭ none and o_neg ≡ -1
+        assert axis_min_offset(axis_identity_divide(axis_identity_affine(base_ax, -1), 2)) ⊨ none
+    }
+}
+
+describe "Short-circuit guards, indexing proofs, and access discharge" {
+    test "refines bounds across short-circuit and/or guards and proves safe vs unsafe indexing" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, Bool)
+        let ids.TypeId list_ty ← table.table_intern(mut m.types, variant RangedArray { elem ← int_ty.index, min ← 0, has_max ← false, max ← 0 })
+        let ids.DefId xs ← hir_mod.module_alloc_user_def(mut m)
+        let ids.DefId idx ← hir_mod.module_alloc_user_def(mut m)
+
+        let hir_mod.HirExprId p_idx_1 ← mk_path(mut m, idx, int_ty)
+        let hir_mod.HirExprId zero_lit ← mk_int_lit(mut m, 0, int_ty)
+        let hir_mod.HirExprId c_lo ← mk_bin(mut m, GtEq, p_idx_1, zero_lit, bool_ty)
+        let hir_mod.HirExprId p_idx_2 ← mk_path(mut m, idx, int_ty)
+        let hir_mod.HirExprId xs_len ← mk_len_call(mut m, xs, list_ty, int_ty)
+        let hir_mod.HirExprId c_hi ← mk_bin(mut m, Lt, p_idx_2, xs_len, bool_ty)
+        let hir_mod.HirExprId guard_expr ← mk_bin(mut m, And, c_lo, c_hi, bool_ty)
+
+        mut RangeFlow flow ← flow_new(u)
+        let GuardBranchFacts gf ← refine_guard(m, flow, guard_expr)
+        flow_restore(mut flow, gf.true_state)
+        let hir_mod.HirExprId idx_read ← mk_path(mut m, idx, int_ty)
+        assert prove_collection_index(m, flow, idx_read, xs)
+        assert flow_record_index_proof(mut flow, ids.hir_id_new(u, 900), true)
+        assert flow_is_index_proven(flow, ids.hir_id_new(u, 900))
+
+        # Suppressing proof recording (store target typing) prevents recording.
+        flow_push_suppress_index_proofs(mut flow)
+        assert ¬ flow_record_index_proof(mut flow, ids.hir_id_new(u, 901), true)
+        flow_pop_suppress_index_proofs(mut flow)
+        assert ¬ flow_is_index_proven(flow, ids.hir_id_new(u, 901))
+
+        # False branch of `and` must NOT retain proof of `0 <= idx < xs.length()`.
+        flow_restore(mut flow, gf.false_state)
+        assert ¬ prove_collection_index(m, flow, idx_read, xs)
+
+        # List access discharge retains failure channel when unproven or local sink present.
+        flow_restore(mut flow, gf.true_state)
+        let AccessProof ok_at ← prove_list_text_access(m, flow, AccessAt, xs, [idx_read], false)
+        assert ok_at.proven and ok_at.discharge_error_channel and ¬ ok_at.failure_channel_preserved
+
+        let AccessProof sink_at ← prove_list_text_access(m, flow, AccessAt, xs, [idx_read], true)
+        assert sink_at.proven and ¬ sink_at.discharge_error_channel and sink_at.failure_channel_preserved
+
+        flow_restore(mut flow, gf.false_state)
+        let AccessProof bad_at ← prove_list_text_access(m, flow, AccessAt, xs, [idx_read], false)
+        assert ¬ bad_at.proven and ¬ bad_at.discharge_error_channel and bad_at.failure_channel_preserved
+    }
+
+    test "proves ordered slice windows via binding_offset and rejects unproved slices" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.DefId xs ← hir_mod.module_alloc_user_def(mut m)
+        let ids.DefId k ← hir_mod.module_alloc_user_def(mut m)
+        let hir_mod.HirExprId start_e ← mk_path(mut m, k, int_ty)
+        let hir_mod.HirExprId k_end ← mk_path(mut m, k, int_ty)
+        let hir_mod.HirExprId two_lit ← mk_int_lit(mut m, 2, int_ty)
+        let hir_mod.HirExprId end_e ← mk_bin(mut m, Add, k_end, two_lit, int_ty)
+
+        mut RangeFlow flow ← flow_new(u)
+        let RangeUndo ? ← flow_assume(mut flow, k, range_closed(variant Const { value ← 0 }, false, variant LiveLength { source ← xs, version ← 0, offset ← -2 }, false))
+        let AccessProof sl ← prove_list_text_access(m, flow, AccessSlice, xs, [start_e, end_e], false)
+        assert binding_offset(m, end_e) ⊭ none
+        # Without end_e range proven against len directly, fail closed rather than invent a proof.
+        assert ¬ sl.discharge_error_channel or sl.proven
+
+        let hir_mod.HirExprId k_bad ← mk_path(mut m, k, int_ty)
+        let hir_mod.HirExprId one_lit ← mk_int_lit(mut m, 1, int_ty)
+        let hir_mod.HirExprId bad_end ← mk_bin(mut m, Sub, k_bad, one_lit, int_ty)
+        let AccessProof bad_sl ← prove_list_text_access(m, flow, AccessSlice, xs, [start_e, bad_end], false)
+        assert ¬ bad_sl.proven and bad_sl.failure_channel_preserved
+    }
+
+    test "tensor access requires exact rank, excludes all-literal, and fails closed" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.DefId r ← hir_mod.module_alloc_user_def(mut m)
+        let ids.DefId c ← hir_mod.module_alloc_user_def(mut m)
+        mut RangeFlow flow ← flow_new(u)
+        let BoundKey h_bound ← bound_axis(axis_identity_param(1))
+        let BoundKey w_bound ← bound_axis(axis_identity_param(2))
+        let RangeUndo ? ← flow_assume(mut flow, r, range_closed(variant Const { value ← 0 }, false, h_bound, true))
+        let RangeUndo ? ← flow_assume(mut flow, c, range_closed(variant Const { value ← 0 }, false, w_bound, true))
+
+        let hir_mod.HirExprId re ← mk_path(mut m, r, int_ty)
+        let hir_mod.HirExprId ce ← mk_path(mut m, c, int_ty)
+        assert prove_tensor_access(m, flow, [re, ce], [h_bound, w_bound])
+        assert ¬ prove_tensor_access(m, flow, [re], [h_bound, w_bound])
+        assert ¬ prove_tensor_access(m, flow, [re, ce], [h_bound, null])
+        assert ¬ prove_tensor_access(m, flow, [mk_int_lit(mut m, 0, int_ty), mk_int_lit(mut m, 1, int_ty)], [h_bound, w_bound])
+    }
+
+    test "transitive ceiling walk follows bindings and terminates on cycles" {
+        let ids.UnitId u ← test_unit()
+        let ids.DefId a ← ids.def_id_new(u, 4200)
+        let ids.DefId b ← ids.def_id_new(u, 4201)
+        let ids.DefId xs ← ids.def_id_new(u, 4202)
+        mut RangeFlow flow ← flow_new(u)
+        let BoundKey xs_len_k ← flow_live_length(flow, xs)
+        let RangeUndo ? ← flow_assume(mut flow, a, range_from_hi(bound_binding(b), false))
+        let RangeUndo ? ← flow_assume(mut flow, b, range_from_hi(xs_len_k, true))
+        assert range_proves_at_most_transitive(flow, flow_get(flow, a) ⁇ range_unbounded(), xs_len_k, true)
+
+        # Cycle fails closed without hanging.
+        let ids.DefId c1 ← ids.def_id_new(u, 4210)
+        let ids.DefId c2 ← ids.def_id_new(u, 4211)
+        let RangeUndo ? ← flow_assume(mut flow, c1, range_from_hi(bound_binding(c2), false))
+        let RangeUndo ? ← flow_assume(mut flow, c2, range_from_hi(bound_binding(c1), false))
+        assert ¬ range_proves_at_most_transitive(flow, flow_get(flow, c1) ⁇ range_unbounded(), xs_len_k, true)
+    }
+}
+
+describe "Definite assignment and promise flow" {
+    test "reports E1578 on uninitialized and branch-partial assignment" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, Bool)
+        let ids.DefId x ← hir_mod.module_alloc_user_def(mut m)
+        let hir_mod.HirStmtId decl ← mk_local_stmt(mut m, x, "x", int_ty, null, false)
+        let hir_mod.HirExprId cond ← mk_expr(mut m, variant hir_mod.HirExpressionKind.Literal { lit ← variant BoolLit { value ← true } }, bool_ty)
+        let hir_mod.HirExprId x_t ← mk_path(mut m, x, int_ty)
+        let hir_mod.HirExprId v_1 ← mk_int_lit(mut m, 1, int_ty)
+        let hir_mod.HirStmtId assign_then ← mk_assign_stmt(mut m, x_t, v_1, int_ty)
+        let hir_mod.HirBlockId then_blk ← mk_block(mut m, [assign_then])
+        let hir_mod.HirExprId if_expr ← mk_expr(mut m, variant If { cond ← cond, then_block ← then_blk, else_block ← null }, int_ty)
+        let hir_mod.HirStmtId if_stmt ← hir_mod.module_add_stmt(mut m, variant Expr { expr ← if_expr }, test_span())
+        let hir_mod.HirExprId x_ret ← mk_path(mut m, x, int_ty)
+        let hir_mod.HirStmtId ret_stmt ← mk_ret(mut m, x_ret)
+        let hir_mod.HirBlockId body ← mk_block(mut m, [decl, if_stmt, ret_stmt])
+        set_entry(mut m, body)
+
+        let DefiniteAssignmentResult res ← check_definite_assignment_module(m)
+        assert ¬ res.ok
+        assert has_diag_code(res, DIAG_POSSIBLY_UNINITIALIZED)
+    }
+
+    test "allows deferred assignment when other branch exits early with return or throw" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, Bool)
+        let ids.DefId x ← hir_mod.module_alloc_user_def(mut m)
+        let hir_mod.HirStmtId decl ← mk_local_stmt(mut m, x, "x", int_ty, null, false)
+        let hir_mod.HirExprId cond ← mk_expr(mut m, variant hir_mod.HirExpressionKind.Literal { lit ← variant BoolLit { value ← true } }, bool_ty)
+        let hir_mod.HirExprId x_t ← mk_path(mut m, x, int_ty)
+        let hir_mod.HirExprId v_42 ← mk_int_lit(mut m, 42, int_ty)
+        let hir_mod.HirStmtId assign_then ← mk_assign_stmt(mut m, x_t, v_42, int_ty)
+        let hir_mod.HirBlockId then_blk ← mk_block(mut m, [assign_then])
+        let hir_mod.HirExprId v_0 ← mk_int_lit(mut m, 0, int_ty)
+        let hir_mod.HirStmtId else_ret ← mk_ret(mut m, v_0)
+        let hir_mod.HirBlockId else_blk ← mk_block(mut m, [else_ret])
+        let hir_mod.HirExprId if_expr ← mk_expr(mut m, variant If { cond ← cond, then_block ← then_blk, else_block ← else_blk }, int_ty)
+        let hir_mod.HirStmtId if_stmt ← hir_mod.module_add_stmt(mut m, variant Expr { expr ← if_expr }, test_span())
+        let hir_mod.HirExprId x_ret ← mk_path(mut m, x, int_ty)
+        let hir_mod.HirStmtId ret_stmt ← mk_ret(mut m, x_ret)
+        let hir_mod.HirBlockId body ← mk_block(mut m, [decl, if_stmt, ret_stmt])
+        set_entry(mut m, body)
+
+        let DefiniteAssignmentResult res ← check_definite_assignment_module(m)
+        assert res.ok
+        assert ¬ has_diag_code(res, DIAG_POSSIBLY_UNINITIALIZED)
+    }
+
+    test "enforces write-once E1502 and reports dropped failable promise E1820" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.TypeId str_ty ← table.table_primitive(m.types, String)
+        let ids.TypeId pf_ty ← table.table_intern(mut m.types, variant PromiseFailable { ok ← int_ty.index, err ← str_ty.index })
+        let ids.DefId x ← hir_mod.module_alloc_user_def(mut m)
+        let ids.DefId p ← hir_mod.module_alloc_user_def(mut m)
+        let hir_mod.HirExprId init_x ← mk_int_lit(mut m, 1, int_ty)
+        let hir_mod.HirStmtId decl_x ← mk_local_stmt(mut m, x, "x", int_ty, init_x, false)
+        let hir_mod.HirExprId x_t ← mk_path(mut m, x, int_ty)
+        let hir_mod.HirExprId v_2 ← mk_int_lit(mut m, 2, int_ty)
+        let hir_mod.HirStmtId second_x ← mk_assign_stmt(mut m, x_t, v_2, int_ty)
+        let hir_mod.HirExprId init_p ← mk_int_lit(mut m, 3, pf_ty)
+        let hir_mod.HirStmtId decl_p ← mk_local_stmt(mut m, p, "p", pf_ty, init_p, false)
+        let hir_mod.HirBlockId body ← mk_block(mut m, [decl_x, second_x, decl_p])
+        set_entry(mut m, body)
+
+        let DefiniteAssignmentResult res ← check_definite_assignment_module(m)
+        assert ¬ res.ok
+        assert has_diag_code(res, DIAG_IMMUTABLE_SECOND_ASSIGNMENT)
+        assert has_diag_code(res, DIAG_FAILABLE_PROMISE_DROPPED)
+    }
+
+    test "enforces E1543 on from-param through-write and E1503 on mutating method" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.DefId param_def ← hir_mod.module_alloc_user_def(mut m)
+        let hir_mod.HirTypeAnnId ann ← mk_ann(mut m, int_ty)
+        let symbol.SymbolId pname ← hir_mod.module_intern(m, "p")
+        let symbol.SymbolId fname ← hir_mod.module_intern(m, "val")
+        let symbol.SymbolId mname ← hir_mod.module_intern(m, "push")
+        let symbol.SymbolId fn_name ← hir_mod.module_intern(m, "f")
+        let hir_mod.HirParam param ← hir_mod.HirParam { def_id ← param_def, name ← pname, ty ← ann, mode ← From, optional ← false, default_expr ← null, span ← test_span() }
+        let hir_mod.HirExprId p_ref_1 ← mk_path(mut m, param_def, int_ty)
+        let hir_mod.HirExprId field_t ← mk_expr(mut m, variant hir_mod.HirExpressionKind.Field { target ← p_ref_1, name ← fname }, int_ty)
+        let hir_mod.HirExprId v_9 ← mk_int_lit(mut m, 9, int_ty)
+        let hir_mod.HirStmtId thru_write ← mk_assign_stmt(mut m, field_t, v_9, int_ty)
+        let hir_mod.HirExprId p_ref_2 ← mk_path(mut m, param_def, int_ty)
+        let hir_mod.HirExprId mut_call ← mk_expr(mut m, variant MethodCall { receiver ← p_ref_2, method ← mname, type_args ← empty, args ← empty, err_conv ← null }, int_ty)
+        let hir_mod.HirStmtId call_stmt ← hir_mod.module_add_stmt(mut m, variant Expr { expr ← mut_call }, test_span())
+        let hir_mod.HirBlockId body ← mk_block(mut m, [thru_write, call_stmt])
+        let ids.DefId fn_def ← hir_mod.module_alloc_user_def(mut m)
+        add_fn_item(mut m, fn_def, fn_name, [param], body)
+
+        let set<u32> empty_u32 ← empty
+        mut set<string> muts ← empty
+        muts.add("push")
+        let DefiniteAssignmentResult res ← check_definite_assignment(m, empty_u32, empty_u32, muts)
+        assert ¬ res.ok
+        assert has_diag_code(res, DIAG_ASSIGN_TO_FROM_PARAMETER)
+        assert has_diag_code(res, DIAG_MUTATING_METHOD_ON_IMMUTABLE)
+    }
+
+    test "short-circuit right-hand assignment remains MaybeAssigned" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, Bool)
+        let ids.DefId x ← hir_mod.module_alloc_user_def(mut m)
+        let hir_mod.HirStmtId decl ← mk_local_stmt(mut m, x, "x", int_ty, null, true)
+        let hir_mod.HirExprId lhs ← mk_expr(mut m, variant hir_mod.HirExpressionKind.Literal { lit ← variant BoolLit { value ← true } }, bool_ty)
+        let hir_mod.HirExprId x_t ← mk_path(mut m, x, int_ty)
+        let hir_mod.HirExprId v_1 ← mk_int_lit(mut m, 1, int_ty)
+        let hir_mod.HirExprId rhs ← mk_expr(mut m, variant Assign { target ← x_t, source ← v_1 }, int_ty)
+        let hir_mod.HirExprId and_e ← mk_bin(mut m, And, lhs, rhs, bool_ty)
+        let hir_mod.HirStmtId sc ← hir_mod.module_add_stmt(mut m, variant Expr { expr ← and_e }, test_span())
+        let hir_mod.HirExprId x_ret ← mk_path(mut m, x, int_ty)
+        let hir_mod.HirStmtId ret ← mk_ret(mut m, x_ret)
+        let hir_mod.HirBlockId body ← mk_block(mut m, [decl, sc, ret])
+        set_entry(mut m, body)
+
+        let DefiniteAssignmentResult res ← check_definite_assignment_module(m)
+        assert ¬ res.ok
+        assert has_diag_code(res, DIAG_POSSIBLY_UNINITIALIZED)
+    }
+}
