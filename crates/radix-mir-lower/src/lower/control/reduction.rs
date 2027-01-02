@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 mod space;
 mod space_arg_extrema;
+pub(crate) mod space_opt;
 
 /// Issue id for a joined reduction head the MIR range walk cannot align.
 const REDUCTA_LOCKSTEP_UNSUPPORTED: &str = "reducta_lockstep_unsupported";
@@ -864,6 +865,7 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     fn lower_reduction_expr_staged(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
+        self.probe_space_extremum_candidate(reduction);
         if reduction
             .source
             .ty
