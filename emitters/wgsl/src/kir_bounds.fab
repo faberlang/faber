@@ -521,6 +521,19 @@ fn eval_convert(mut Analyzer ctx, body.Node node, map<signed, VarSnapshot> env) 
     return NodeDraft { is_wide ← false, proved ← false, lo ← 0, hi ← 0, kir_ty ← node.ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
 }
 
+fn eval_unary_neg_narrow(NodeDraft x) → NodeDraft {
+    if x.refusal_shape ≢ "" then return make_refused_node(x.kir_ty, x.refusal_shape, x.refusal_reason)
+
+    if ¬ x.proved then return unproved_draft(x.kir_ty)
+
+    let inf lo ← 0 - x.hi
+    let inf hi ← 0 - x.lo
+
+    if fits_32bit_carrier(x.kir_ty, lo, hi) then return make_proved_node(x.kir_ty, lo, hi)
+
+    return unproved_draft(x.kir_ty)
+}
+
 fn eval_unary_neg(NodeDraft x) → NodeDraft {
     if is_unsigned_int_ty(x.kir_ty) {
         let string shape ← when x.is_wide then "unsupported-wide-op" else "unproved-range"
@@ -528,6 +541,10 @@ fn eval_unary_neg(NodeDraft x) → NodeDraft {
     }
 
     if ¬ is_signed_int_ty(x.kir_ty) then return NodeDraft { is_wide ← x.is_wide, proved ← false, lo ← 0, hi ← 0, kir_ty ← x.kir_ty, narrowed_ty ← "", eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
+
+    if ¬ x.is_wide and ¬ is_wide_ty(x.kir_ty) {
+        return eval_unary_neg_narrow(x)
+    }
 
     if ¬ x.proved {
         let [shape, reason] ← inherit_refusal(x, "unary Neg operand has unproved range")
@@ -569,7 +586,29 @@ fn affine_interval(string op, NodeDraft a, NodeDraft b) → tuple<inf, inf> {
     return [min4_inf(p1, p2, p3, p4), max4_inf(p1, p2, p3, p4)]
 }
 
+fn eval_arith_affine_narrow(string op, NodeDraft a, NodeDraft b, string kir_ty) → NodeDraft {
+    if a.refusal_shape ≢ "" then return make_refused_node(kir_ty, a.refusal_shape, a.refusal_reason)
+
+    if b.refusal_shape ≢ "" then return make_refused_node(kir_ty, b.refusal_shape, b.refusal_reason)
+
+    if a.is_wide or b.is_wide {
+        return make_refused_node(kir_ty, "unproved-range", "narrow arithmetic op `§` unexpectedly received wide operand"(op))
+    }
+
+    if ¬ a.proved or ¬ b.proved {
+        return unproved_draft(kir_ty)
+    }
+
+    let [lo, hi] ← affine_interval(op, a, b)
+
+    if fits_32bit_carrier(kir_ty, lo, hi) then return make_proved_node(kir_ty, lo, hi)
+
+    return unproved_draft(kir_ty)
+}
+
 fn eval_arith_affine(string op, NodeDraft a, NodeDraft b, string kir_ty) → NodeDraft {
+    if ¬ is_wide_ty(kir_ty) then return eval_arith_affine_narrow(op, a, b, kir_ty)
+
     if ¬ a.proved {
         let [shape, reason] ← inherit_refusal(a, "left operand of § has unproved range"(op))
         return make_refused_node(kir_ty, shape, reason)
@@ -2347,4 +2386,135 @@ test "preserves live else branch bounds after early Return with dead trailing as
     assert r.nodes[vr_after].hi ≡ 10
     assert r.nodes[add_after].lo ≡ 2147483647
     assert r.nodes[add_after].hi ≡ 2147483647
+}
+
+fn assert_no_node_refusals(BoundsReport r) → void {
+    assert r.ok
+    assert r.refusal_shape ≡ ""
+
+    for from r.nodes let nb {
+        assert nb.refusal_shape ≡ ""
+    }
+}
+
+test "allows pure 32-bit I32 and U32 buffer arithmetic and I32 negation without false wide refusals" {
+    # I32 reproducer: load -> Var(I32) -> Add/Sub/Mul -> Neg -> store
+    mut BodyBuilder b_i32 ← new_builder()
+    let signed decl_i ← add_var_decl(mut b_i32, 1, "I32")
+    let signed tid_i ← add_axis(mut b_i32, "ThreadId", "X")
+    let signed ld_i ← add_load(mut b_i32, "b0", tid_i)
+    let signed let0_i ← add_let(mut b_i32, 0, ld_i)
+    let signed vr0_i ← add_var_ref(mut b_i32, 0)
+    let signed asgn_i ← add_assign(mut b_i32, 1, vr0_i)
+    let signed vr1_a ← add_var_ref(mut b_i32, 1)
+    let signed one_i ← add_int(mut b_i32, "I32", "1")
+    let signed add_i ← add_arith(mut b_i32, "Add", vr1_a, one_i)
+    let signed let2_i ← add_let(mut b_i32, 2, add_i)
+    let signed vr2_i ← add_var_ref(mut b_i32, 2)
+    let signed three_i ← add_int(mut b_i32, "I32", "3")
+    let signed sub_i ← add_arith(mut b_i32, "Sub", vr2_i, three_i)
+    let signed let3_i ← add_let(mut b_i32, 3, sub_i)
+    let signed vr3_i ← add_var_ref(mut b_i32, 3)
+    let signed two_i ← add_int(mut b_i32, "I32", "2")
+    let signed mul_i ← add_arith(mut b_i32, "Mul", vr3_i, two_i)
+    let signed neg_i ← add_unary(mut b_i32, "Neg", mul_i)
+    let signed let4_i ← add_let(mut b_i32, 4, neg_i)
+    let signed tid_out_i ← add_axis(mut b_i32, "ThreadId", "X")
+    let signed vr4_i ← add_var_ref(mut b_i32, 4)
+    let signed st_i ← add_store(mut b_i32, "b1", tid_out_i, vr4_i)
+    let signed ret_i ← add_return(mut b_i32)
+    let BoundsReport r_i32 ← analyze_builder(mut b_i32, [decl_i, let0_i, asgn_i, let2_i, let3_i, let4_i, st_i, ret_i], make_launch(1, 64))
+    assert_no_node_refusals(r_i32)
+    assert ¬ r_i32.nodes[add_i].proved
+    assert ¬ r_i32.nodes[neg_i].proved
+
+    # U32: load -> Var(U32) -> Add/Sub/Mul -> store
+    mut BodyBuilder b_u32 ← new_builder()
+    let signed decl_u ← add_var_decl(mut b_u32, 1, "U32")
+    let signed tid_u ← add_axis(mut b_u32, "ThreadId", "X")
+    let signed ld_u ← add_load(mut b_u32, "b0", tid_u)
+    let signed let0_u ← add_let(mut b_u32, 0, ld_u)
+    let signed vr0_u ← add_var_ref(mut b_u32, 0)
+    let signed asgn_u ← add_assign(mut b_u32, 1, vr0_u)
+    let signed vr1_u ← add_var_ref(mut b_u32, 1)
+    let signed one_u ← add_int(mut b_u32, "U32", "1")
+    let signed add_u ← add_arith(mut b_u32, "Add", vr1_u, one_u)
+    let signed five_u ← add_int(mut b_u32, "U32", "5")
+    let signed sub_u ← add_arith(mut b_u32, "Sub", add_u, five_u)
+    let signed two_u ← add_int(mut b_u32, "U32", "2")
+    let signed mul_u ← add_arith(mut b_u32, "Mul", sub_u, two_u)
+    let signed let2_u ← add_let(mut b_u32, 2, mul_u)
+    let signed tid_out_u ← add_axis(mut b_u32, "ThreadId", "X")
+    let signed vr2_u ← add_var_ref(mut b_u32, 2)
+    let signed st_u ← add_store(mut b_u32, "b1", tid_out_u, vr2_u)
+    let signed ret_u ← add_return(mut b_u32)
+    let BoundsReport r_u32 ← analyze_builder(mut b_u32, [decl_u, let0_u, asgn_u, let2_u, st_u, ret_u], make_launch(1, 64))
+    assert_no_node_refusals(r_u32)
+    assert ¬ r_u32.nodes[mul_u].proved
+
+    # Narrow I32_MIN negation stays unrefused on pure 32-bit store
+    mut BodyBuilder b_neg ← new_builder()
+    let signed min_i32 ← add_int(mut b_neg, "I32", "-2147483648")
+    let signed neg_min ← add_unary(mut b_neg, "Neg", min_i32)
+    let signed tid_neg ← add_axis(mut b_neg, "ThreadId", "X")
+    let signed st_neg ← add_store(mut b_neg, "b1", tid_neg, neg_min)
+    let BoundsReport r_neg ← analyze_builder(mut b_neg, [st_neg], make_launch(1, 64))
+    assert_no_node_refusals(r_neg)
+    assert ¬ r_neg.nodes[neg_min].proved
+}
+
+test "still refuses unproved or overflowing narrow 32-bit expressions when widened to I64 or U64" {
+    # Load(b0[tid]) + 1 (I32) -> Convert(I64, ...) must fail with unproved-range
+    mut BodyBuilder b_ld ← new_builder()
+    let signed decl_ld ← add_var_decl(mut b_ld, 1, "I32")
+    let signed tid_ld ← add_axis(mut b_ld, "ThreadId", "X")
+    let signed ld ← add_load(mut b_ld, "b0", tid_ld)
+    let signed let0_ld ← add_let(mut b_ld, 0, ld)
+    let signed vr0_ld ← add_var_ref(mut b_ld, 0)
+    let signed asgn_ld ← add_assign(mut b_ld, 1, vr0_ld)
+    let signed vr1_ld ← add_var_ref(mut b_ld, 1)
+    let signed one_ld ← add_int(mut b_ld, "I32", "1")
+    let signed add_ld ← add_arith(mut b_ld, "Add", vr1_ld, one_ld)
+    let signed conv_ld ← add_convert(mut b_ld, "I64", add_ld, "Plain", false)
+    let signed zf_ld ← add_f32(mut b_ld, "0")
+    let signed st_ld ← add_store(mut b_ld, "b1", conv_ld, zf_ld)
+    let BoundsReport r_ld ← analyze_builder(mut b_ld, [decl_ld, let0_ld, asgn_ld, st_ld], make_launch(1, 64))
+    assert ¬ r_ld.ok
+    assert r_ld.refusal_shape ≡ "unproved-range"
+    assert r_ld.nodes[add_ld].refusal_shape ≡ ""
+
+    # 3000000000u + 3000000000u: clean as pure U32, refused when widened to U64
+    mut BodyBuilder b_u32_ok ← new_builder()
+    let signed lhs_ok ← add_int(mut b_u32_ok, "U32", "3000000000")
+    let signed rhs_ok ← add_int(mut b_u32_ok, "U32", "3000000000")
+    let signed sum_ok ← add_arith(mut b_u32_ok, "Add", lhs_ok, rhs_ok)
+    let signed tid_ok ← add_axis(mut b_u32_ok, "ThreadId", "X")
+    let signed st_ok ← add_store(mut b_u32_ok, "b1", tid_ok, sum_ok)
+    let BoundsReport r_u32_ok ← analyze_builder(mut b_u32_ok, [st_ok], make_launch(1, 64))
+    assert_no_node_refusals(r_u32_ok)
+    assert ¬ r_u32_ok.nodes[sum_ok].proved
+
+    mut BodyBuilder b_u64 ← new_builder()
+    let signed lhs_u64 ← add_int(mut b_u64, "U32", "3000000000")
+    let signed rhs_u64 ← add_int(mut b_u64, "U32", "3000000000")
+    let signed sum_u64 ← add_arith(mut b_u64, "Add", lhs_u64, rhs_u64)
+    let signed conv_u64 ← add_convert(mut b_u64, "U64", sum_u64, "Plain", false)
+    let signed zf_u64 ← add_f32(mut b_u64, "0")
+    let signed st_u64 ← add_store(mut b_u64, "b1", conv_u64, zf_u64)
+    let BoundsReport r_u64 ← analyze_builder(mut b_u64, [st_u64], make_launch(1, 64))
+    assert ¬ r_u64.ok
+    assert r_u64.refusal_shape ≡ "unproved-range"
+    assert r_u64.nodes[sum_u64].refusal_shape ≡ ""
+
+    # Neg(Const(I32, "-2147483648")) -> Convert(I64, ...) refused with unproved-range
+    mut BodyBuilder b_neg64 ← new_builder()
+    let signed min_n ← add_int(mut b_neg64, "I32", "-2147483648")
+    let signed neg_n ← add_unary(mut b_neg64, "Neg", min_n)
+    let signed conv_n ← add_convert(mut b_neg64, "I64", neg_n, "Plain", false)
+    let signed zf_n ← add_f32(mut b_neg64, "0")
+    let signed st_n ← add_store(mut b_neg64, "b1", conv_n, zf_n)
+    let BoundsReport r_neg64 ← analyze_builder(mut b_neg64, [st_n], make_launch(1, 64))
+    assert ¬ r_neg64.ok
+    assert r_neg64.refusal_shape ≡ "unproved-range"
+    assert r_neg64.nodes[neg_n].refusal_shape ≡ ""
 }
