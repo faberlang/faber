@@ -2,6 +2,7 @@
 
 pub mod candidate;
 pub mod deps;
+pub mod float_contract;
 pub mod host_fold;
 pub mod host_prep;
 pub mod layout;
@@ -17,6 +18,8 @@ pub mod seed;
 pub use candidate::*;
 #[allow(unused_imports)]
 pub use deps::*;
+#[allow(unused_imports)]
+pub use float_contract::*;
 #[allow(unused_imports)]
 pub use host_fold::*;
 #[allow(unused_imports)]
@@ -45,6 +48,10 @@ mod candidate_test;
 #[cfg(test)]
 #[path = "deps_test.rs"]
 mod deps_test;
+
+#[cfg(test)]
+#[path = "float_contract_test.rs"]
+mod float_contract_test;
 
 #[cfg(test)]
 #[path = "host_fold_test.rs"]
