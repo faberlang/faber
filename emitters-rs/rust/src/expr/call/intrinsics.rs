@@ -303,6 +303,7 @@ pub(super) fn try_generate_intrinsic_method_call(
             width,
             receiver_type_id,
             args,
+            is_power_glyph,
         ),
         Type::Map(key_ty, value_ty) => {
             generate_tabula_method(emitter, receiver, entry, key_ty, value_ty, args)
@@ -1671,13 +1672,13 @@ fn is_checked_list_take(entry: &MethodIntrinsic, args: &[HirCallArg]) -> bool {
 /// an unhandled one traps with that exact text — the text the runner prints
 /// for the unhandled form.
 #[derive(Clone, Copy)]
-enum TrimOutcome {
+pub(super) enum TrimOutcome {
     Handled(&'static str),
     Propagate,
     Trap,
 }
 
-fn trim_outcome(emitter: &ExprEmitter<'_, '_>) -> TrimOutcome {
+pub(super) fn trim_outcome(emitter: &ExprEmitter<'_, '_>) -> TrimOutcome {
     let string_channel =
         crate::types::throw_payload_stringifies(emitter.codegen.current_err_ty(), emitter.types);
     if let Some(label) = emitter.policy.handled_result_label {
@@ -3311,7 +3312,7 @@ pub(in crate::expr) fn scalar_arith_is_handled_or_propagating(
     !matches!(trim_outcome(emitter), TrimOutcome::Trap)
 }
 
-fn finish_scalar_arith_outcome_for(
+pub(super) fn finish_scalar_arith_outcome_for(
     emitter: &mut ExprEmitter<'_, '_>,
     outcome: TrimOutcome,
 ) -> Result<(), CodegenError> {
@@ -3678,7 +3679,15 @@ fn generate_numeric_method(
     args: &[HirCallArg],
 ) -> Result<bool, CodegenError> {
     if let Type::ModularWord(width) = receiver_ty {
-        return generate_modular_word_method(emitter, receiver, entry, *width, target_ty, args);
+        return generate_modular_word_method(
+            emitter,
+            receiver,
+            entry,
+            *width,
+            target_ty,
+            args,
+            is_power_glyph,
+        );
     }
     if entry.id() == Some(IntrinsicId::Sigmoid) && args.is_empty() {
         generate_scalar_sigmoid(emitter, receiver, receiver_ty)?;
@@ -4122,6 +4131,7 @@ fn generate_modular_word_method(
     width: radix_types::numeric_width::NumericWidth,
     target_ty: TypeId,
     args: &[HirCallArg],
+    is_power_glyph: bool,
 ) -> Result<bool, CodegenError> {
     match entry.id() {
         Some(IntrinsicId::Added) => generate_modular_binary_expr(
@@ -4158,6 +4168,14 @@ fn generate_modular_word_method(
             &args[0].expr,
             target_ty,
             "checked_rem",
+        ),
+        Some(IntrinsicId::Power) => generate_modular_power_expr(
+            emitter,
+            receiver,
+            width,
+            target_ty,
+            &args[0].expr,
+            is_power_glyph,
         ),
         Some(IntrinsicId::Negated) => {
             write_modular_receiver(emitter, receiver)?;
@@ -4271,6 +4289,123 @@ fn generate_modular_binary_expr(
     Ok(true)
 }
 
+pub(super) fn exponent_is_unsigned(emitter: &ExprEmitter<'_, '_>, exp_ty: Option<TypeId>) -> bool {
+    exp_ty
+        .and_then(|ty| radix_types::numeric_width::effective_width(emitter.types, ty))
+        .is_some_and(radix_types::NumericWidth::is_unsigned_int)
+}
+
+fn write_modular_power_mul(
+    emitter: &mut ExprEmitter<'_, '_>,
+    width: radix_types::numeric_width::NumericWidth,
+    lhs: &str,
+    rhs: &str,
+) -> Result<(), CodegenError> {
+    if width.is_non_native_int() {
+        super::super::ops::write_word_reduced_value(emitter, width, |emitter| {
+            emitter.writer.write(&format!("{lhs}.wrapping_mul({rhs})"));
+            Ok(())
+        })
+    } else {
+        emitter.writer.write(&format!("{lhs}.wrapping_mul({rhs})"));
+        Ok(())
+    }
+}
+
+fn generate_modular_power_expr(
+    emitter: &mut ExprEmitter<'_, '_>,
+    receiver: &HirExpression,
+    width: radix_types::numeric_width::NumericWidth,
+    target_ty: TypeId,
+    arg: &HirExpression,
+    is_power_glyph: bool,
+) -> Result<bool, CodegenError> {
+    if width.is_over_128_int() || !width.is_fixed_int() {
+        let marker = width.faber_marker().into_owned();
+        return Err(CodegenError::not_yet(
+            format!(
+                "the wide integer width `{marker}` has no modular power lowering on the HirRust target"
+            ),
+            vec![
+                DiagnosticArg::new("issue", "wide_int_width_target_unsupported_not_yet"),
+                DiagnosticArg::new("type", marker),
+                DiagnosticArg::new("target", "HirRust"),
+            ],
+        ));
+    }
+    let outcome = if is_power_glyph {
+        TrimOutcome::Trap
+    } else {
+        trim_outcome(emitter)
+    };
+    if !matches!(outcome, TrimOutcome::Propagate) {
+        emitter.writer.write("match ");
+    }
+    let carrier = type_to_rust(emitter.codegen, target_ty, emitter.types);
+    let base = emitter.codegen.temp_name('b', receiver.id.0);
+    let acc = emitter.codegen.temp_name('a', receiver.id.0);
+    let exp = emitter.codegen.temp_name('e', arg.id.0);
+    let bits = emitter.codegen.temp_name('n', arg.id.0);
+    emitter.writer.write("{ let mut ");
+    emitter.writer.write(&base);
+    emitter.writer.write(": ");
+    emitter.writer.write(&carrier);
+    emitter.writer.write(" = ");
+    write_modular_receiver(emitter, receiver)?;
+    emitter.writer.write("; ");
+    write_modular_shift_count(emitter, &exp, arg)?;
+    let exp_unsigned = exponent_is_unsigned(emitter, arg.ty);
+    if !exp_unsigned {
+        emitter.writer.write("if (");
+        emitter.writer.write(&exp);
+        emitter
+            .writer
+            .write(" as i128) < 0 { Err(\"integer power failed: negative exponent\".to_string()) } else { ");
+    }
+    emitter.writer.write("let mut ");
+    emitter.writer.write(&bits);
+    emitter.writer.write(": u128 = ");
+    emitter.writer.write(&exp);
+    emitter.writer.write(" as u128; let mut ");
+    emitter.writer.write(&acc);
+    emitter.writer.write(": ");
+    emitter.writer.write(&carrier);
+    emitter.writer.write(" = ");
+    if width.is_non_native_int() {
+        super::super::ops::write_word_reduced_value(emitter, width, |emitter| {
+            emitter.writer.write("1");
+            Ok(())
+        })?;
+    } else {
+        emitter.writer.write("1");
+    }
+    emitter.writer.write("; while ");
+    emitter.writer.write(&bits);
+    emitter.writer.write(" > 0 { if (");
+    emitter.writer.write(&bits);
+    emitter.writer.write(" & 1) != 0 { ");
+    emitter.writer.write(&acc);
+    emitter.writer.write(" = ");
+    write_modular_power_mul(emitter, width, &acc, &base)?;
+    emitter.writer.write("; } ");
+    emitter.writer.write(&bits);
+    emitter.writer.write(" >>= 1; if ");
+    emitter.writer.write(&bits);
+    emitter.writer.write(" > 0 { ");
+    emitter.writer.write(&base);
+    emitter.writer.write(" = ");
+    write_modular_power_mul(emitter, width, &base, &base)?;
+    emitter.writer.write("; } } Ok::<_, String>(");
+    emitter.writer.write(&acc);
+    emitter.writer.write(")");
+    if !exp_unsigned {
+        emitter.writer.write(" }");
+    }
+    emitter.writer.write(" }");
+    finish_scalar_arith_outcome_for(emitter, outcome)?;
+    Ok(true)
+}
+
 fn generate_modular_checked_binary_expr(
     emitter: &mut ExprEmitter<'_, '_>,
     receiver: &HirExpression,
@@ -4378,7 +4513,7 @@ fn write_modular_shift_body(
     Ok(())
 }
 
-fn write_modular_shift_count(
+pub(super) fn write_modular_shift_count(
     emitter: &mut ExprEmitter<'_, '_>,
     count_name: &str,
     arg: &HirExpression,

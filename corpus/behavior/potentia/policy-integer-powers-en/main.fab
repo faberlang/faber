@@ -1,0 +1,119 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+fn square_sat(saturating<u8> x) → saturating<u8> {
+    return x²
+}
+
+fn square_wrap(wrapping<u8> x) → wrapping<u8> {
+    return x²
+}
+
+fn wrap_u8_pow(wrapping<u8> x, u8 exp) → wrapping<u8> ⇥ string {
+    return x.power(exp)
+}
+
+fn wrap_i8_pow(wrapping<i8> x, i8 exp) → wrapping<i8> ⇥ string {
+    return x.power(exp)
+}
+
+fn wrap_u12_sq(wrapping<unsigned[12]> x) → wrapping<unsigned[12]> {
+    return x²
+}
+
+fn wrap_i12_sq(wrapping<signed[12]> x) → wrapping<signed[12]> {
+    return x²
+}
+
+fn wrap_i12_cube(wrapping<signed[12]> x) → wrapping<signed[12]> {
+    return x³
+}
+
+fn sat_u8_pow(saturating<u8> x, signed exp) → saturating<u8> ⇥ string {
+    return x.power(exp)
+}
+
+fn next_sat(mut list<signed> evals) → saturating<u8> {
+    evals[0] ← evals[0] + 1
+    return 200
+}
+
+fn next_wrap(mut list<signed> evals) → wrapping<u8> {
+    evals[0] ← evals[0] + 1
+    return 200
+}
+
+main {
+    assert square_sat(200) ≡ 255
+    assert square_wrap(200) ≡ 64
+    assert square_sat(0) ≡ 0
+    assert square_wrap(0) ≡ 0
+
+    let saturating<u8> sat_zero ← 0
+    let wrapping<u8> wrap_zero ← 0
+    assert sat_zero⁰ ≡ 1
+    assert wrap_zero⁰ ≡ 1
+
+    # Non-native modular widths reduce on every multiplication.
+    assert wrap_u12_sq(200) ≡ 3136
+    assert wrap_i12_sq(50) ≡ -1596
+    assert wrap_i12_cube(-3) ≡ -27
+
+    # Side-effecting receivers evaluate exactly once for superscripts and .power.
+    # Saturating power computes in the exact i64 carrier (40000); the destination store clamps to 255.
+    mut list<signed> evals ← [0]
+    assert next_sat(mut evals)² ≡ 40000
+    assert evals[0] ≡ 1
+    let saturating<u8> sat_side ← next_sat(mut evals)²
+    assert sat_side ≡ 255
+    assert evals[0] ≡ 2
+    assert next_wrap(mut evals)² ≡ 64
+    assert evals[0] ≡ 3
+    assert (next_sat(mut evals).power(2) ⊥ 0) ≡ 40000
+    assert evals[0] ≡ 4
+    assert (next_wrap(mut evals).power(2) ⊥ 0) ≡ 64
+    assert evals[0] ≡ 5
+
+    # Modular .power wraps on positive exponents and fails on negative exponents.
+    assert (wrap_u8_pow(3, 10) ⊥ 0) ≡ 169
+    assert (wrap_u8_pow(200, 10) ⊥ 1) ≡ 0
+    assert (wrap_i8_pow(-3, -1) ⊥ 42) ≡ 42
+
+    mut string caught_wrap ← ""
+
+    do {
+        let wrapping<i8> ? ← wrap_i8_pow(-3, -1)
+        assert false
+    }
+    catch err {
+        caught_wrap ← err
+    }
+
+    assert caught_wrap ≡ "integer power failed: negative exponent"
+
+    # Saturating .power remains recoverable with ⊥ and do/catch on overflow.
+    assert (sat_u8_pow(200, 10) ⊥ sat_zero) ≡ sat_zero
+    assert (sat_u8_pow(200, 2) ⊥ sat_zero) ≡ 255
+
+    mut string caught_sat ← ""
+
+    do {
+        let saturating<u8> ? ← sat_u8_pow(200, 10)
+        assert false
+    }
+    catch err {
+        caught_sat ← err
+    }
+
+    assert caught_sat ≡ "integer overflow"
+    console.out ⇇ "§ § § §\n"(square_sat(200), square_wrap(200), wrap_u12_sq(200), wrap_i12_sq(50))
+}
+
++++ text stdout
+255 64 3136 -1596
