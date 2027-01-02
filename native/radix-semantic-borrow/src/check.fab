@@ -6,6 +6,7 @@ locale = "en"
 # Mirrors crates/radix-semantic-borrow/src/passes/borrow.rs and borrow/{state,alias,calls,views,visit}.rs.
 # Consumes #5023 HIR/type/diagnostic structures and radix-semantic-facts:origins without source parsing.
 import from "radix-types:ids"
+import from "radix-types:table"
 import from "radix-lexer:symbol"
 import from "radix-diagnostics:span" let span_mod
 import from "radix-diagnostics:diagnostic" let diag
@@ -235,6 +236,7 @@ class CheckerState {
     mut list<u32> method_owners
     mut list<u32> method_names
     mut list<CallableContract> method_contracts
+    mut list<u32> method_recv_kinds
 }
 
 # --- Bit-mask and small helpers ---
@@ -273,6 +275,11 @@ fn is_shared_kind(BorrowKind kind) → bool {
         case Shared then return true
         default then return false
     }
+}
+
+@ public
+fn borrow_kind_new(bool shared) → BorrowKind {
+    return when shared then Shared else Mutable
 }
 
 fn is_param_mode_ref(hir.HirParamMode mode) → bool {
@@ -325,6 +332,21 @@ fn is_body_kernel(BodyKind kind) → bool {
     }
 }
 
+fn is_receiver_mut(hir.HirReceiver r) → bool {
+    match r {
+        case hir.HirReceiver.MutRef then return true
+        default then return false
+    }
+}
+
+fn receiver_kind_tag(hir.HirReceiver r) → u32 {
+    if is_receiver_owned(r) then return 2
+
+    if is_receiver_mut(r) then return 1
+
+    return 0
+}
+
 fn is_receiver_owned(hir.HirReceiver r) → bool {
     match r {
         case hir.HirReceiver.Owned then return true
@@ -372,7 +394,7 @@ fn emit_diag_arg(mut CheckerState st, string code, span_mod.Span sp, string k, s
 # --- Per-body ledger and scope state machine ---
 
 fn new_checker(unsigned unit_id, CheckPolicy policy, origins.RegionFacts regions, list<u32> loop_binders) → CheckerState {
-    return CheckerState { policy ← policy, regions ← regions, unit_id ← unit_id, body_kind ← Host, cur_stmt ← null, return_params ← empty, module_consts ← empty, loop_binders ← loop_binders, contracts ← empty, diagnostics ← empty, ledger ← empty, scopes ← empty, flags ← empty, nonmut_tensor_origin ← empty, nonmut_agg_origin ← empty, tensor_view_roots ← empty, bounded_view_roots ← empty, alias_roots ← empty, param_meta ← empty, param_order ← empty, unmarked_own_binds ← empty, method_owners ← empty, method_names ← empty, method_contracts ← empty }
+    return CheckerState { policy ← policy, regions ← regions, unit_id ← unit_id, body_kind ← Host, cur_stmt ← null, return_params ← empty, module_consts ← empty, loop_binders ← loop_binders, contracts ← empty, diagnostics ← empty, ledger ← empty, scopes ← empty, flags ← empty, nonmut_tensor_origin ← empty, nonmut_agg_origin ← empty, tensor_view_roots ← empty, bounded_view_roots ← empty, alias_roots ← empty, param_meta ← empty, param_order ← empty, unmarked_own_binds ← empty, method_owners ← empty, method_names ← empty, method_contracts ← empty, method_recv_kinds ← empty }
 }
 
 fn reset_body(mut CheckerState st) → void {
@@ -956,6 +978,7 @@ fn index_struct_methods(hir.HirModule m, ids.DefId owner_def, list<hir.HirMethod
         let u32 name_idx ↤ method.func.name.index ⊥ 0
         st.method_names.append(name_idx)
         st.method_contracts.append(contract)
+        st.method_recv_kinds.append(receiver_kind_tag(method.receiver))
     }
 }
 
@@ -1298,11 +1321,247 @@ fn check_assign_expr(hir.HirModule m, mut CheckerState st, hir.HirExprId target_
         emit_diag(mut st, CODE_TENSOR_VIEW_ESCAPE, src_sp)
     }
 
+    check_bounded_view_at_target(m, mut st, target, source_id, src_sp)
+
     check_expr(m, mut st, source_id)
 
     if whole_binding and t_root ⊭ none {
         update_assign_alias(m, mut st, t_root, source_id)
     }
+}
+
+fn check_bounded_view_at_target(hir.HirModule m, mut CheckerState st, hir.HirExpression ∪ none target, hir.HirExprId source_id, span_mod.Span sp) → void {
+    if target ⊨ none then return
+
+    let ids.TypeId ∪ none tgt_ty ← target.ty
+
+    if tgt_ty ⊨ none then return
+
+    let bool ? ← check_bounded_view_store_in(m, mut st, tgt_ty, source_id, sp)
+}
+
+fn expr_is_bounded_slice_call(hir.HirModule m, hir.HirExpression src_expr) → bool {
+    match src_expr.kind {
+        case MethodCall let recv, method, ?, ?, ? {
+            let string mname ← m.interner.resolve(method) ⁇ ""
+            let ids.TypeId ∪ none rty ← hir.module_expr_type(m, recv) ⊥ null
+            return rty ⊭ none and origins.is_bounded_buffer(m.types, rty) and mname ∈ ["slice", "sectio"]
+        }
+        default then return false
+    }
+}
+
+fn check_bounded_view_store_in(hir.HirModule m, mut CheckerState st, ids.TypeId target_ty, hir.HirExprId source_id, span_mod.Span sp) → bool {
+    if origins.is_ref_view(m.types, target_ty) then return true
+
+    let hir.HirExpression ∪ none src_expr ← hir.module_expr(m, source_id) ⊥ null
+    mut bool is_bounded_view ← false
+
+    if src_expr ⊭ none {
+        let ids.TypeId ∪ none src_ty ← src_expr.ty
+
+        if src_ty ⊭ none {
+            is_bounded_view ← origins.is_ref_view(m.types, src_ty) and origins.is_bounded_buffer(m.types, src_ty)
+        }
+
+        if ¬ is_bounded_view {
+            is_bounded_view ← expr_is_bounded_slice_call(m, src_expr)
+        }
+    }
+
+    let ids.DefId ∪ none s_root ← origins.place_root_def_id(m, source_id)
+
+    if ¬ is_bounded_view and s_root ⊭ none {
+        is_bounded_view ← st.bounded_view_roots.get(s_root.raw) ⊭ none
+    }
+
+    if is_bounded_view {
+        emit_diag(mut st, CODE_REF_VIEW_ESCAPE_STORE, sp)
+        return false
+    }
+
+    return true
+}
+
+@ public
+fn check_bounded_view_store(hir.HirModule m, ids.TypeId target_ty, hir.HirExprId source_id, span_mod.Span sp) → list<diag.Diagnostic> {
+    mut CheckerState st ← new_checker(m.unit.value, RustLifetime, origins.region_facts_empty(m.unit), empty)
+    let bool ? ← check_bounded_view_store_in(m, mut st, target_ty, source_id, sp)
+    return st.diagnostics
+}
+
+fn check_copy_into_in(hir.HirModule m, mut CheckerState st, hir.HirExprId target_id, hir.HirExprId source_id, span_mod.Span sp) → bool {
+    if expr_is_tensor_view(m, st, target_id) or expr_is_ref_view(m, st, target_id) {
+        emit_diag(mut st, CODE_COPY_INTO_TARGET_VIEW, sp)
+        return false
+    }
+
+    let ids.DefId ∪ none t_root ← origins.place_root_def_id(m, target_id)
+
+    if t_root ⊨ none {
+        emit_diag(mut st, CODE_COPY_INTO_TARGET_NOT_STORAGE, sp)
+        return false
+    }
+
+    let ids.DefId ∪ none s_root ← origins.place_root_def_id(m, source_id)
+
+    if s_root ⊭ none and s_root.raw ≡ t_root.raw {
+        emit_diag(mut st, CODE_COPY_INTO_ALIAS, sp)
+        return false
+    }
+
+    return true
+}
+
+@ public
+fn check_copy_into(hir.HirModule m, hir.HirExprId target_id, hir.HirExprId source_id, span_mod.Span sp) → list<diag.Diagnostic> {
+    mut CheckerState st ← new_checker(m.unit.value, RustLifetime, origins.region_facts_empty(m.unit), empty)
+    let bool ? ← check_copy_into_in(m, mut st, target_id, source_id, sp)
+    return st.diagnostics
+}
+
+fn check_bounded_buffer_closure_capture_in(hir.HirModule m, mut CheckerState st, list<ids.DefId> captures, span_mod.Span sp) → bool {
+    mut bool ok ← true
+
+    for from captures let cap {
+        let ids.TypeId ∪ none cty ← hir.module_def_type(m, cap) ⊥ null
+
+        if cty ⊭ none and origins.is_bounded_buffer(m.types, cty) {
+            emit_diag(mut st, CODE_BOUNDED_BUFFER_CAPTURE, sp)
+            ok ← false
+        }
+    }
+
+    return ok
+}
+
+@ public
+fn check_bounded_buffer_closure_capture(hir.HirModule m, list<ids.DefId> captures, span_mod.Span sp) → list<diag.Diagnostic> {
+    mut CheckerState st ← new_checker(m.unit.value, RustLifetime, origins.region_facts_empty(m.unit), empty)
+    let bool ? ← check_bounded_buffer_closure_capture_in(m, mut st, captures, sp)
+    return st.diagnostics
+}
+
+fn clone_borrow_state(BorrowState s) → BorrowState {
+    return BorrowState { moved ← s.moved, shared_count ← s.shared_count, mut_active ← s.mut_active, field_borrows ← copy_field_borrows(s.field_borrows), region_borrows ← copy_region_borrows(s.region_borrows) }
+}
+
+fn clone_ledger(map<u32, BorrowState> src) → map<u32, BorrowState> {
+    mut map<u32, BorrowState> out ← empty
+
+    for ref src let k {
+        out[k] ← clone_borrow_state(src[k])
+    }
+
+    return out
+}
+
+fn field_borrow_matches(FieldBorrow a, FieldBorrow b) → bool {
+    return is_shared_kind(a.kind) ≡ is_shared_kind(b.kind) and path_eq(a.path, b.path)
+}
+
+fn has_field_borrow(list<FieldBorrow> items, FieldBorrow target) → bool {
+    for from items let existing {
+        if field_borrow_matches(existing, target) then return true
+    }
+
+    return false
+}
+
+fn region_borrow_matches(TrackedRegionBorrow a, TrackedRegionBorrow b) → bool {
+    return a.borrower_raw ≡ b.borrower_raw and is_shared_kind(a.kind) ≡ is_shared_kind(b.kind)
+}
+
+fn has_region_borrow(list<TrackedRegionBorrow> items, TrackedRegionBorrow target) → bool {
+    for from items let existing {
+        if region_borrow_matches(existing, target) then return true
+    }
+
+    return false
+}
+
+@ public
+fn join_borrow_states(BorrowState ts, BorrowState es) → BorrowState {
+    mut list<FieldBorrow> fb ← copy_field_borrows(ts.field_borrows)
+
+    for from es.field_borrows let item {
+        if ¬ has_field_borrow(fb, item) {
+            fb.append(item)
+        }
+    }
+
+    mut list<TrackedRegionBorrow> rb ← copy_region_borrows(ts.region_borrows)
+
+    for from es.region_borrows let item {
+        if ¬ has_region_borrow(rb, item) {
+            rb.append(item)
+        }
+    }
+
+    let unsigned max_shared ← when ts.shared_count ≻ es.shared_count then ts.shared_count else es.shared_count
+    return BorrowState { moved ← ts.moved or es.moved, shared_count ← max_shared, mut_active ← ts.mut_active or es.mut_active, field_borrows ← fb, region_borrows ← rb }
+}
+
+fn join_ledgers(map<u32, BorrowState> then_l, map<u32, BorrowState> else_l) → map<u32, BorrowState> {
+    mut map<u32, BorrowState> out ← clone_ledger(then_l)
+
+    for ref else_l let k {
+        let BorrowState es ← else_l[k]
+        let BorrowState ∪ none ts ← out.get(k)
+
+        if ts ⊨ none {
+            out[k] ← clone_borrow_state(es)
+        }
+        else {
+            out[k] ← join_borrow_states(ts, es)
+        }
+    }
+
+    return out
+}
+
+fn struct_def_raw_of_expr(hir.HirModule m, hir.HirExprId expr_id) → u32 ∪ none {
+    let ids.TypeId ∪ none ty ← hir.module_expr_type(m, expr_id) ⊥ null
+
+    if ty ⊨ none then return null
+
+    let ids.TypeId base ← origins.peel_carrier(m.types, ty)
+    let table.TypeForm ∪ none form ← table.table_get(m.types, base) ⊥ null
+
+    if form ⊨ none then return null
+
+    let string key ← table.structural_key(form)
+
+    if ¬ key.starts_with("NS:") then return null
+
+    let string rest ← key.slice(3, key.length()) ⊥ ""
+
+    do {
+        return rest ↦ u32
+    }
+    catch err {
+        return null
+    }
+}
+
+fn find_method_contract_index(hir.HirModule m, CheckerState st, hir.HirExprId receiver_id, symbol.SymbolId method) → signed {
+    let ids.TypeId ∪ none recv_ty ← hir.module_expr_type(m, receiver_id) ⊥ null
+    let bool has_recv_ty ← recv_ty ⊭ none
+    let u32 ∪ none owner_raw ← struct_def_raw_of_expr(m, receiver_id)
+
+    if has_recv_ty and owner_raw ⊨ none then return -1
+
+    let u32 name_idx ↤ method.index ⊥ 0
+
+    for exclusive st.method_contracts.length() let i {
+        let signed slot ↤ i ⊥ 0
+
+        if st.method_names[slot] ≢ name_idx then continue
+
+        if owner_raw ⊨ none or st.method_owners[slot] ≡ owner_raw then return slot
+    }
+
+    return -1
 }
 
 fn check_mutating_receiver(hir.HirModule m, mut CheckerState st, hir.HirExprId receiver_id, span_mod.Span sp) → void {
@@ -1328,19 +1587,55 @@ fn check_mutating_receiver(hir.HirModule m, mut CheckerState st, hir.HirExprId r
     write_place(mut st, root.raw, empty, sp, true)
 }
 
+fn check_method_call_args(hir.HirModule m, mut CheckerState st, signed m_idx, list<hir.HirCallArg> args) → void {
+    if m_idx ≺ 0 {
+        for from args let arg {
+            check_expr(m, mut st, arg.expr)
+        }
+
+        return
+    }
+
+    let CallableContract contract ← st.method_contracts[m_idx]
+    push_scope(mut st)
+
+    for from args at [i] let arg {
+        if i ≺ contract.params.length() {
+            let signed slot ↤ i ⊥ 0
+            check_param_arg_compatibility(m, mut st, arg, contract.params[slot], i)
+        }
+        else {
+            check_expr(m, mut st, arg.expr)
+        }
+    }
+
+    pop_scope(mut st)
+}
+
+fn check_method_call_receiver(hir.HirModule m, mut CheckerState st, hir.HirExprId receiver_id, string mname, u32 recv_tag, span_mod.Span sp) → void {
+    if origins.is_mutating_method_name(mname) or recv_tag ≡ 1 {
+        check_mutating_receiver(m, mut st, receiver_id, sp)
+        return
+    }
+
+    if recv_tag ≡ 2 {
+        let ids.DefId ∪ none root ← origins.place_root_def_id(m, receiver_id)
+
+        if root ⊭ none {
+            move_use(mut st, root.raw, sp)
+            return
+        }
+    }
+
+    check_expr(m, mut st, receiver_id)
+}
+
 fn check_method_call_expr(hir.HirModule m, mut CheckerState st, hir.HirExprId receiver_id, symbol.SymbolId method, list<hir.HirCallArg> args, span_mod.Span sp) → void {
     let string mname ← m.interner.resolve(method) ⁇ ""
-
-    if origins.is_mutating_method_name(mname) {
-        check_mutating_receiver(m, mut st, receiver_id, sp)
-    }
-    else {
-        check_expr(m, mut st, receiver_id)
-    }
-
-    for from args let arg {
-        check_expr(m, mut st, arg.expr)
-    }
+    let signed m_idx ← find_method_contract_index(m, st, receiver_id, method)
+    let u32 recv_tag ← when m_idx ≽ 0 then st.method_recv_kinds[m_idx] else 0
+    check_method_call_receiver(m, mut st, receiver_id, mname, recv_tag, sp)
+    check_method_call_args(m, mut st, m_idx, args)
 }
 
 fn check_expr_list(hir.HirModule m, mut CheckerState st, list<hir.HirExprId> elems) → void {
@@ -1389,11 +1684,18 @@ fn check_expr(hir.HirModule m, mut CheckerState st, hir.HirExprId expr_id) → v
         case BlockExpr let blk_id then check_block(m, mut st, blk_id)
         case If let cond, then_blk, else_blk {
             check_expr(m, mut st, cond)
+            let map<u32, BorrowState> base_ledger ← clone_ledger(st.ledger)
+            st.ledger ← clone_ledger(base_ledger)
             check_block(m, mut st, then_blk)
+            let map<u32, BorrowState> then_ledger ← st.ledger
+            st.ledger ← clone_ledger(base_ledger)
 
             if else_blk ⊭ none {
                 check_block(m, mut st, else_blk)
             }
+
+            let map<u32, BorrowState> else_ledger ← st.ledger
+            st.ledger ← join_ledgers(then_ledger, else_ledger)
         }
         case hir.HirExpressionKind.Array let elems then check_expr_list(m, mut st, elems)
         case hir.HirExpressionKind.Tuple let elems then check_expr_list(m, mut st, elems)
@@ -1790,6 +2092,7 @@ import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-lexer:symbol"
 import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag
 import from "radix-hir:module" let hir
 import from "radix-semantic-facts:origins"
 
@@ -2329,5 +2632,224 @@ describe "Review regressions: nonmut agg E1502 and alias origin propagation (#53
         }
 
         assert e1555_count ≡ 1
+    }
+
+    test "snapshots and joins ledger across If/else branches in both directions" {
+        let ids.UnitId u ← ids.unit_id_new(31)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+        let hir.HirTypeAnnId i64_ann ← hir.module_add_type_ann(mut m, i64_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+        let ids.DefId x_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId flag_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId eat_p_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId eat_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId f_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId x_name ← hir.module_intern(m, "x")
+        let symbol.SymbolId eat_name ← hir.module_intern(m, "eat")
+        let symbol.SymbolId dir1_name ← hir.module_intern(m, "dir1")
+        let hir.HirParam eat_p ← hir.HirParam { def_id ← eat_p_def, name ← x_name, ty ← i64_ann, mode ← hir.HirParamMode.From, optional ← false, default_expr ← null, span ← s0 }
+        let hir.HirBlockId eat_body ← hir.module_add_block(mut m, empty, null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirItemId ? ← hir.module_add_fn(mut m, eat_def, eat_name, [eat_p], null, null, eat_body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        # Direction 1: move x in then, read x in else -> NO E1528 in else.
+        let hir.HirExprId x_e0 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← x_def }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId eat_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← eat_def }, null, s0) ⊥ x_e0
+        let hir.HirExprId call_eat ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Call { callee ← eat_e, type_args ← empty, args ← [hir.HirCallArg { name ← null, spread ← false, marker ← hir.HirArgMarker.Own, expr ← x_e0, span ← s0 }], err_conv ← null }, null, s0) ⊥ x_e0
+        let hir.HirStmtId s_then ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← call_eat }, s0)
+        let hir.HirBlockId then_b ← hir.module_add_block(mut m, [s_then], null, s0, null) ⊥ eat_body
+        let hir.HirExprId x_else ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← x_def }, i64_ty, s0) ⊥ x_e0
+        let hir.HirStmtId s_else_read ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← x_else }, s0)
+        let hir.HirBlockId else_b ← hir.module_add_block(mut m, [s_else_read], null, s0, null) ⊥ eat_body
+        let hir.HirExprId flag_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← flag_def }, bool_ty, s0) ⊥ x_e0
+        let hir.HirExprId if_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.If { cond ← flag_e, then_block ← then_b, else_block ← else_b }, null, s0) ⊥ x_e0
+        let hir.HirStmtId s_if ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← if_e }, s0)
+        let hir.HirExprId x_init ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ x_e0
+        let hir.HirStmtId s_x ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Local { local ← hir.HirLocal { def_id ← x_def, name ← x_name, ty ← i64_ann, init ← x_init, mutable ← true, is_await ← false, runtime_provided ← false, size ← hir.HirLocalSize.None } }, s0)
+        let hir.HirBlockId f_body ← hir.module_add_block(mut m, [s_x, s_if], null, s0, null) ⊥ eat_body
+        let hir.HirItemId ? ← hir.module_add_fn(mut m, f_def, dir1_name, empty, null, null, f_body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let BorrowResult r1 ← check_modes(m)
+        assert CODE_USE_AFTER_MOVE ∉ diagnostic_codes(r1)
+
+        # Direction 2: move y in then, rebind y in else, read y after if -> E1528 after if!
+        mut hir.HirModule m2 ← hir.module_new(u)
+        let ids.TypeId i64_2 ← table.table_primitive(m2.types, table.Signed)
+        let ids.TypeId bool_2 ← table.table_primitive(m2.types, table.Bool)
+        let hir.HirTypeAnnId ann2 ← hir.module_add_type_ann(mut m2, i64_2, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+        let ids.DefId y2 ← hir.module_alloc_user_def(mut m2)
+        let ids.DefId fl2 ← hir.module_alloc_user_def(mut m2)
+        let ids.DefId eat2 ← hir.module_alloc_user_def(mut m2)
+        let ids.DefId eat2_p_def ← hir.module_alloc_user_def(mut m2)
+        let ids.DefId dir2_def ← hir.module_alloc_user_def(mut m2)
+        let symbol.SymbolId y_nm ← hir.module_intern(m2, "y")
+        let symbol.SymbolId eat2_nm ← hir.module_intern(m2, "eat2")
+        let symbol.SymbolId dir2_nm ← hir.module_intern(m2, "dir2")
+        let hir.HirParam eat2_p ← hir.HirParam { def_id ← eat2_p_def, name ← y_nm, ty ← ann2, mode ← hir.HirParamMode.From, optional ← false, default_expr ← null, span ← s0 }
+        let hir.HirBlockId eb2 ← hir.module_add_block(mut m2, empty, null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirItemId ? ← hir.module_add_fn(mut m2, eat2, eat2_nm, [eat2_p], null, null, eb2, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let hir.HirExprId ye0 ← hir.module_add_expr(mut m2, variant hir.HirExpressionKind.Path { def_id ← y2 }, i64_2, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId ee2 ← hir.module_add_expr(mut m2, variant hir.HirExpressionKind.Path { def_id ← eat2 }, null, s0) ⊥ ye0
+        let hir.HirExprId ce2 ← hir.module_add_expr(mut m2, variant hir.HirExpressionKind.Call { callee ← ee2, type_args ← empty, args ← [hir.HirCallArg { name ← null, spread ← false, marker ← hir.HirArgMarker.Own, expr ← ye0, span ← s0 }], err_conv ← null }, null, s0) ⊥ ye0
+        let hir.HirStmtId s_ce2 ← hir.module_add_stmt(mut m2, variant hir.HirStatementKind.Expr { expr ← ce2 }, s0)
+        let hir.HirBlockId tb2 ← hir.module_add_block(mut m2, [s_ce2], null, s0, null) ⊥ eb2
+        let hir.HirExprId two ← hir.module_add_int_literal(mut m2, 2, i64_2, s0) ⊥ ye0
+        let hir.HirExprId rebind ← hir.module_add_expr(mut m2, variant hir.HirExpressionKind.Assign { target ← ye0, source ← two }, null, s0) ⊥ ye0
+        let hir.HirStmtId s_rebind ← hir.module_add_stmt(mut m2, variant hir.HirStatementKind.Expr { expr ← rebind }, s0)
+        let hir.HirBlockId elb2 ← hir.module_add_block(mut m2, [s_rebind], null, s0, null) ⊥ eb2
+        let hir.HirExprId f2e ← hir.module_add_expr(mut m2, variant hir.HirExpressionKind.Path { def_id ← fl2 }, bool_2, s0) ⊥ ye0
+        let hir.HirExprId if2 ← hir.module_add_expr(mut m2, variant hir.HirExpressionKind.If { cond ← f2e, then_block ← tb2, else_block ← elb2 }, null, s0) ⊥ ye0
+        let hir.HirStmtId s_if2 ← hir.module_add_stmt(mut m2, variant hir.HirStatementKind.Expr { expr ← if2 }, s0)
+        let hir.HirStmtId s_y2 ← hir.module_add_stmt(mut m2, variant hir.HirStatementKind.Local { local ← hir.HirLocal { def_id ← y2, name ← y_nm, ty ← ann2, init ← two, mutable ← true, is_await ← false, runtime_provided ← false, size ← hir.HirLocalSize.None } }, s0)
+        let hir.HirStmtId s_after ← hir.module_add_stmt(mut m2, variant hir.HirStatementKind.Expr { expr ← ye0 }, s0)
+        let hir.HirBlockId b2 ← hir.module_add_block(mut m2, [s_y2, s_if2, s_after], null, s0, null) ⊥ eb2
+        let hir.HirItemId ? ← hir.module_add_fn(mut m2, dir2_def, dir2_nm, empty, null, null, b2, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let BorrowResult r2 ← check_modes(m2)
+        assert CODE_USE_AFTER_MOVE ∈ diagnostic_codes(r2)
+        assert diag.phase_name(r2.diagnostics[0].phase) ≡ "analysis"
+        assert (r2.diagnostics[0].diagnostic_id ⁇ "") ≡ (r2.diagnostics[0].code ⁇ "")
+    }
+
+    test "emits E1535 for nested If read across mutation and covers E1832, E1552-E1554, E1664" {
+        let ids.UnitId u ← ids.unit_id_new(32)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+        let ids.TypeId tensor_ty ← make_tensor_type(mut m)
+        let ids.TypeId bounded_ty ← make_bounded_type(mut m)
+        let ids.DefId src_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId cap_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId slice_sym ← hir.module_intern(m, "slice")
+        let symbol.SymbolId push_sym ← hir.module_intern(m, "push")
+        let symbol.SymbolId v_nm ← hir.module_intern(m, "v")
+        let symbol.SymbolId buf_nm ← hir.module_intern(m, "buf")
+        let symbol.SymbolId nb_nm ← hir.module_intern(m, "nested_borrow")
+        hir.module_set_def_type(mut m, cap_def, bounded_ty) ⊥ pass
+        let hir.HirExprId src_b_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← src_def }, bounded_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId src_bview ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← src_b_e, method ← slice_sym, type_args ← empty, args ← empty, err_conv ← null }, bounded_ty, s0) ⊥ src_b_e
+        let hir.HirExprId lit_e ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ src_bview
+        let hir.HirExprId plain_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← src_def }, tensor_ty, s0) ⊥ src_bview
+        let hir.HirExprId tview_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← plain_e, method ← slice_sym, type_args ← empty, args ← empty, err_conv ← null }, tensor_ty, s0) ⊥ src_bview
+
+        let list<diag.Diagnostic> d_1832 ← check_bounded_view_store(m, bounded_ty, src_bview, s0)
+        assert d_1832.length() ≡ 1
+        assert (d_1832[0].code ⁇ "") ≡ CODE_REF_VIEW_ESCAPE_STORE
+        assert diag.phase_name(d_1832[0].phase) ≡ "analysis"
+        assert (d_1832[0].diagnostic_id ⁇ "") ≡ CODE_REF_VIEW_ESCAPE_STORE
+
+        let list<diag.Diagnostic> d_1553 ← check_copy_into(m, lit_e, plain_e, s0)
+        assert d_1553.length() ≡ 1
+        assert (d_1553[0].code ⁇ "") ≡ CODE_COPY_INTO_TARGET_NOT_STORAGE
+
+        let list<diag.Diagnostic> d_1554 ← check_copy_into(m, tview_e, lit_e, s0)
+        assert d_1554.length() ≡ 1
+        assert (d_1554[0].code ⁇ "") ≡ CODE_COPY_INTO_TARGET_VIEW
+
+        let list<diag.Diagnostic> d_1552 ← check_copy_into(m, plain_e, plain_e, s0)
+        assert d_1552.length() ≡ 1
+        assert (d_1552[0].code ⁇ "") ≡ CODE_COPY_INTO_ALIAS
+
+        let list<diag.Diagnostic> d_1664 ← check_bounded_buffer_closure_capture(m, [cap_def], s0)
+        assert d_1664.length() ≡ 1
+        assert (d_1664[0].code ⁇ "") ≡ CODE_BOUNDED_BUFFER_CAPTURE
+
+        # Nested If read of v ← buf.slice() across buf.push(1) emits E1535.
+        let ids.DefId buf_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId v_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId fl_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId nb_def ← hir.module_alloc_user_def(mut m)
+        let hir.HirTypeAnnId t_ann ← hir.module_add_type_ann(mut m, tensor_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+        let hir.HirExprId buf_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← buf_def }, tensor_ty, s0) ⊥ src_bview
+        let hir.HirExprId sl_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← buf_e, method ← slice_sym, type_args ← empty, args ← empty, err_conv ← null }, tensor_ty, s0) ⊥ src_bview
+        let hir.HirStmtId st_v ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Local { local ← hir.HirLocal { def_id ← v_def, name ← v_nm, ty ← t_ann, init ← sl_e, mutable ← false, is_await ← false, runtime_provided ← false, size ← hir.HirLocalSize.None } }, s0)
+        let hir.HirExprId push_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← buf_e, method ← push_sym, type_args ← empty, args ← [hir.HirCallArg { name ← null, spread ← false, marker ← null, expr ← lit_e, span ← s0 }], err_conv ← null }, null, s0) ⊥ src_bview
+        let hir.HirStmtId st_push ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← push_e }, s0)
+        let hir.HirExprId v_use ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← v_def }, tensor_ty, s0) ⊥ src_bview
+        let hir.HirStmtId st_v_use ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← v_use }, s0)
+        let hir.HirBlockId tb ← hir.module_add_block(mut m, [st_v_use], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirExprId fl_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← fl_def }, bool_ty, s0) ⊥ src_bview
+        let hir.HirExprId if_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.If { cond ← fl_e, then_block ← tb, else_block ← null }, null, s0) ⊥ src_bview
+        let hir.HirStmtId st_if ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← if_e }, s0)
+        let hir.HirBlockId body ← hir.module_add_block(mut m, [st_v, st_push, st_if], null, s0, null) ⊥ tb
+        let hir.HirParam buf_p ← hir.HirParam { def_id ← buf_def, name ← buf_nm, ty ← t_ann, mode ← hir.HirParamMode.Mut, optional ← false, default_expr ← null, span ← s0 }
+        let hir.HirItemId ? ← hir.module_add_fn(mut m, nb_def, nb_nm, [buf_p], null, null, body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let BorrowResult r ← check_modes(m)
+        let list<string> codes ← diagnostic_codes(r)
+        assert CODE_WRITE_WHILE_BORROWED ∈ codes or CODE_CANNOT_MOVE_WHILE_BORROWED ∈ codes
+    }
+
+    test "deduplicates pre-existing field_borrows and region_borrows across If join" {
+        let list<u32> p1 ← [1]
+        let list<u32> p2 ← [2]
+        let BorrowKind bk_s ← borrow_kind_new(true)
+        let BorrowKind bk_m ← borrow_kind_new(false)
+        let FieldBorrow fb_a ← FieldBorrow { path ← p1, kind ← bk_s }
+        let FieldBorrow fb_b ← FieldBorrow { path ← p2, kind ← bk_s }
+        let FieldBorrow fb_m ← FieldBorrow { path ← p1, kind ← bk_m }
+        let TrackedRegionBorrow rb_a ← TrackedRegionBorrow { borrower_raw ← 10, source_raw ← 1, source_path ← empty, kind ← bk_s }
+        let TrackedRegionBorrow rb_b ← TrackedRegionBorrow { borrower_raw ← 11, source_raw ← 1, source_path ← empty, kind ← bk_s }
+        let TrackedRegionBorrow rb_m ← TrackedRegionBorrow { borrower_raw ← 10, source_raw ← 1, source_path ← empty, kind ← bk_m }
+
+        let BorrowState then_s ← BorrowState { moved ← false, shared_count ← 1, mut_active ← false, field_borrows ← [fb_a], region_borrows ← [rb_a] }
+        let BorrowState else_same ← BorrowState { moved ← false, shared_count ← 1, mut_active ← false, field_borrows ← [fb_a], region_borrows ← [rb_a] }
+        let BorrowState joined_same ← join_borrow_states(then_s, else_same)
+        assert joined_same.field_borrows.length() ≡ 1
+        assert joined_same.region_borrows.length() ≡ 1
+
+        let BorrowState else_diff ← BorrowState { moved ← false, shared_count ← 1, mut_active ← false, field_borrows ← [fb_a, fb_b, fb_m], region_borrows ← [rb_a, rb_b, rb_m] }
+        let BorrowState joined_diff ← join_borrow_states(then_s, else_diff)
+        assert joined_diff.field_borrows.length() ≡ 3
+        assert joined_diff.region_borrows.length() ≡ 3
+    }
+
+    test "non-struct tensor receiver does not inherit same-named struct Owned method contract" {
+        let ids.UnitId u ← ids.unit_id_new(33)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId tensor_ty ← make_tensor_type(mut m)
+        let hir.HirTypeAnnId t_ann ← hir.module_add_type_ann(mut m, tensor_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+        let ids.DefId box_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId m_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId fn_tensor_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId fn_untyped_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId buf_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId unk_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId box_nm ← hir.module_intern(m, "Box")
+        let symbol.SymbolId reset_nm ← hir.module_intern(m, "reset")
+        let symbol.SymbolId fn_tensor_nm ← hir.module_intern(m, "use_tensor_reset")
+        let symbol.SymbolId fn_untyped_nm ← hir.module_intern(m, "use_untyped_reset")
+        let symbol.SymbolId buf_nm ← hir.module_intern(m, "buf")
+
+        let hir.HirBlockId m_body ← hir.module_add_block(mut m, empty, null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirFunction m_fn ← hir.HirFunction { name ← reset_nm, params ← empty, ret_ty ← null, err_ty ← null, body ← m_body, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← false }
+        let hir.HirMethod owned_reset ← hir.HirMethod { def_id ← m_def, func ← m_fn, receiver ← hir.HirReceiver.Owned, span ← s0 }
+        let hir.HirItemId ? ← hir.module_add_item(mut m, box_def, variant hir.HirItemKind.Struct { name ← box_nm, fields ← empty, methods ← [owned_reset] }, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        # Known non-struct tensor receiver calling reset() twice must NOT inherit Box.reset (Owned).
+        let hir.HirExprId buf_e1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← buf_def }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId buf_e2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← buf_def }, tensor_ty, s0) ⊥ buf_e1
+        let hir.HirExprId call_r1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← buf_e1, method ← reset_nm, type_args ← empty, args ← empty, err_conv ← null }, null, s0) ⊥ buf_e1
+        let hir.HirExprId call_r2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← buf_e2, method ← reset_nm, type_args ← empty, args ← empty, err_conv ← null }, null, s0) ⊥ buf_e1
+        let hir.HirStmtId st_r1 ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← call_r1 }, s0)
+        let hir.HirStmtId st_r2 ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← call_r2 }, s0)
+        let hir.HirBlockId t_body ← hir.module_add_block(mut m, [st_r1, st_r2], null, s0, null) ⊥ m_body
+        let hir.HirParam buf_p ← hir.HirParam { def_id ← buf_def, name ← buf_nm, ty ← t_ann, mode ← hir.HirParamMode.Owned, optional ← false, default_expr ← null, span ← s0 }
+        let hir.HirItemId ? ← hir.module_add_fn(mut m, fn_tensor_def, fn_tensor_nm, [buf_p], null, null, t_body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        # Missing-type receiver (ty == null) still falls back by name and hits Box.reset (Owned) -> E1528.
+        let hir.HirExprId unk_e1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← unk_def }, null, s0) ⊥ buf_e1
+        let hir.HirExprId unk_e2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← unk_def }, null, s0) ⊥ buf_e1
+        let hir.HirExprId ucall_1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← unk_e1, method ← reset_nm, type_args ← empty, args ← empty, err_conv ← null }, null, s0) ⊥ buf_e1
+        let hir.HirExprId ucall_2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← unk_e2, method ← reset_nm, type_args ← empty, args ← empty, err_conv ← null }, null, s0) ⊥ buf_e1
+        let hir.HirStmtId ust_1 ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← ucall_1 }, s0)
+        let hir.HirStmtId ust_2 ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← ucall_2 }, s0)
+        let hir.HirBlockId u_body ← hir.module_add_block(mut m, [ust_1, ust_2], null, s0, null) ⊥ m_body
+        let hir.HirItemId ? ← hir.module_add_fn(mut m, fn_untyped_def, fn_untyped_nm, empty, null, null, u_body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        let BorrowResult r ← check_modes(m)
+        let list<string> codes ← diagnostic_codes(r)
+        assert codes.length() ≡ 1
+        assert codes[0] ≡ CODE_USE_AFTER_MOVE
     }
 }
