@@ -745,7 +745,7 @@ impl FunctionBuilder<'_> {
                 {
                     return self.lower_mapping_right_fiber(receiver, &args[0].expr, &space_ref, expr);
                 }
-                if name == "power"
+                if matches!(name.as_str(), "power" | radix_semantic_core::passes::shared::GLYPH_POWER_MARKER)
                     && args.len() == 1
                     && radix_types::space_mapping::is_mapping_ref(&space_ref, self.types)
                 {

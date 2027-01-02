@@ -991,16 +991,28 @@ fn is_pure_value_method(
         return argc == 0;
     }
     let is_rounding_glyph = raw_name.starts_with("__faber_glyph_round:");
-    let lookup_name = raw_name
-        .strip_prefix("__faber_glyph_round:")
-        .unwrap_or(raw_name);
+    let is_power_glyph = raw_name == radix_semantic_core::passes::shared::GLYPH_POWER_MARKER;
+    let lookup_name = if is_power_glyph {
+        "power"
+    } else {
+        raw_name
+            .strip_prefix("__faber_glyph_round:")
+            .unwrap_or(raw_name)
+    };
     receiver
         .ty
         .and_then(|ty| {
             lookup_method_with_numeric_params(ty, types, lookup_name, argc, numeric_params)
         })
         .is_some_and(|entry| {
-            (!entry.failable || failable_intrinsic_is_handled || is_rounding_glyph)
+            let is_direct_numeric_power = is_power_glyph
+                && entry.receiver == IntrinsicReceiver::Numeric
+                && radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
+                    == Some(radix_intrinsics::IntrinsicId::Power);
+            (!entry.failable
+                || failable_intrinsic_is_handled
+                || is_rounding_glyph
+                || is_direct_numeric_power)
                 && matches!(
                     entry.receiver,
                     IntrinsicReceiver::Numeric

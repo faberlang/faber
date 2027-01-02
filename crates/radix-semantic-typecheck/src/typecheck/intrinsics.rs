@@ -618,7 +618,12 @@ pub(super) fn is_float_same_as_receiver_method(
     let Some(interner) = checker.interner else {
         return false;
     };
-    let surface = interner.resolve(name).to_owned();
+    let raw_surface = interner.resolve(name);
+    let surface = if raw_surface == radix_semantic_core::passes::shared::GLYPH_POWER_MARKER {
+        "power".to_owned()
+    } else {
+        raw_surface.to_owned()
+    };
     let probe = checker.float_type();
     let probe = checker.types.get(probe);
     let canonical = match checker.config.locale_pack {
@@ -1123,8 +1128,11 @@ pub(super) fn check_intrinsic_method_call(
         || "method".to_owned(),
         |interner| interner.resolve(*name).to_owned(),
     );
-    let glyph_canonical = method_name.strip_prefix("__faber_glyph_round:");
-    let is_rounding_glyph = glyph_canonical.is_some();
+    let is_power_glyph = method_name == radix_semantic_core::passes::shared::GLYPH_POWER_MARKER;
+    let is_rounding_glyph = method_name.starts_with("__faber_glyph_round:");
+    let glyph_canonical = method_name
+        .strip_prefix("__faber_glyph_round:")
+        .or_else(|| is_power_glyph.then_some("power"));
     let is_modular = matches!(checker.types.get(payload_ty), Type::ModularWord(_));
     let (entry, effective_name, deprecated_match) = match resolve_method(
         checker,
@@ -1353,9 +1361,10 @@ pub(super) fn check_intrinsic_method_call(
     // unresolvable surface keeps its spelling and today's miss behavior. The
     // canonical spelling was pre-interned by the pack-spelling registration
     // pass, so its symbol is recovered from the intern table (no mutable
-    // interner needed here). Rounding glyphs keep their marker prefix so
-    // downstream targets distinguish them from failable rounding methods.
+    // interner needed here). Rounding and power glyphs keep their marker
+    // spellings so downstream targets distinguish them from method spellings.
     if !is_rounding_glyph
+        && !is_power_glyph
         && effective_name != method_name.as_str()
         && let Some(interner) = checker.interner
         && let Some(canonical_symbol) = interner.lookup(effective_name)
@@ -1809,6 +1818,7 @@ pub(super) fn check_intrinsic_method_call(
                 ctx,
                 bounded_appende,
                 is_rounding_glyph,
+                is_power_glyph,
                 receiver,
                 receiver_ty,
                 explicit_type_args,
@@ -2453,6 +2463,7 @@ fn check_plain_scalar_extremum_join(
         promoted,
         false,
         false,
+        false,
         receiver,
         receiver_ty,
         explicit_type_args,
@@ -2646,6 +2657,7 @@ fn check_registered_intrinsic(
     ctx: IntrinsicTypeContext,
     bounded_appende: bool,
     is_rounding_glyph: bool,
+    is_power_glyph: bool,
     receiver: &HirExpression,
     receiver_ty: TypeId,
     explicit_type_args: &[TypeId],
@@ -2793,7 +2805,12 @@ fn check_registered_intrinsic(
             }
         }
         value_ty
-    } else if entry.failable && !is_rounding_glyph {
+    } else if entry.failable
+        && !is_rounding_glyph
+        && !(is_power_glyph
+            && entry.receiver == IntrinsicReceiver::Numeric
+            && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Power))
+    {
         // Bounds/key failure uses a text error channel. A proven list/text read
         // or slice can omit a sink, but an explicitly written local handler must
         // still receive its error type: stronger compiler proofs must not make

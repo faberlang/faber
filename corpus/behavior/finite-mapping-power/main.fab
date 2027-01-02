@@ -158,22 +158,22 @@ main {
     let signed x ← 3
     let f64 r ← 2.0
     let d64 d ← 1.5
-    assert (x⁰ ⊥ 0) ≡ (x.power(0) ⊥ 0)
-    assert (x¹ ⊥ 0) ≡ (x.power(1) ⊥ 0)
-    assert (x² ⊥ 0) ≡ (x.power(2) ⊥ 0)
-    assert (x¹⁰ ⊥ 0) ≡ (x.power(10) ⊥ 0)
-    assert (x² ⊥ 0) ≡ 9
-    assert (x¹⁰ ⊥ 0) ≡ 59049
-    assert (r⁰ ⊥ 0.0) ≡ (r.power(0) ⊥ 0.0)
-    assert (r² ⊥ 0.0) ≡ (r.power(2) ⊥ 0.0)
-    assert (r¹⁰ ⊥ 0.0) ≡ (r.power(10) ⊥ 0.0)
-    assert (r⁻¹ ⊥ 0.0) ≡ (r.power(-1) ⊥ 0.0)
-    assert (r⁻¹ ⊥ 0.0) ≡ 0.5
-    assert (d⁰ ⊥ 0.0) ≡ (d.power(0) ⊥ 0.0)
-    assert (d² ⊥ 0.0) ≡ (d.power(2) ⊥ 0.0)
-    assert (d¹⁰ ⊥ 0.0) ≡ (d.power(10) ⊥ 0.0)
+    assert x⁰ ≡ (x.power(0) ⊥ 0)
+    assert x¹ ≡ (x.power(1) ⊥ 0)
+    assert x² ≡ (x.power(2) ⊥ 0)
+    assert x¹⁰ ≡ (x.power(10) ⊥ 0)
+    assert x² ≡ 9
+    assert x¹⁰ ≡ 59049
+    assert r⁰ ≡ (r.power(0) ⊥ 0.0)
+    assert r² ≡ (r.power(2) ⊥ 0.0)
+    assert r¹⁰ ≡ (r.power(10) ⊥ 0.0)
+    assert r⁻¹ ≡ (r.power(-1) ⊥ 0.0)
+    assert r⁻¹ ≡ 0.5
+    assert d⁰ ≡ (d.power(0) ⊥ 0.0)
+    assert d² ≡ (d.power(2) ⊥ 0.0)
+    assert d¹⁰ ≡ (d.power(10) ⊥ 0.0)
 
-    console.out ⇇ "swap1=§ swap2=§ cyc6=§ cyc10=§ x10=§ r_inv=§\n"(swap¹.ordinal(), swap².ordinal(), (cyc²)³.ordinal(), cyc¹⁰.ordinal(), x¹⁰ ⊥ 0, r⁻¹ ⊥ 0.0)
+    console.out ⇇ "swap1=§ swap2=§ cyc6=§ cyc10=§ x10=§ r_inv=§\n"(swap¹.ordinal(), swap².ordinal(), (cyc²)³.ordinal(), cyc¹⁰.ordinal(), x¹⁰, r⁻¹)
 }
 
 +++ text stdout

@@ -93,6 +93,11 @@ fn expr_shape(expr: &HirExpression, fixture: &AnalyzedFixture) -> String {
         ),
         HirExpressionKind::MethodCall(recv, name, type_args, args, conv) => {
             let name = fixture.interner.resolve(*name);
+            let name = if name == "__faber_glyph_power" {
+                "power"
+            } else {
+                name
+            };
             let args: Vec<String> = args
                 .iter()
                 .map(|HirCallArg { expr, .. }| expr_shape(expr, fixture))
@@ -416,7 +421,8 @@ fn rational_superscript_matrix_matches_power_method_including_negative_exponents
 
 #[test]
 fn superscript_preserves_handler_overflow_and_decimal_rounding_controls() {
-    // Failable numeric power still requires a handler in superscript form.
+    // Under ruling #4896, direct numeric superscripts expose no alternate failure channel
+    // (no handler required), while explicit `.power(n)` still requires a handler (`E1137`).
     for (ty, sup, arg) in [
         ("signatus", "²", "2"),
         ("u8", "²", "2"),
@@ -427,16 +433,30 @@ fn superscript_preserves_handler_overflow_and_decimal_rounding_controls() {
         ("fractus", "²", "2"),
         ("f32", "⁻¹", "-1"),
     ] {
-        let label = format!("missing handler {ty}^{arg}");
+        let label = format!("handler split {ty}^{arg}");
         let sup_src = format!("functio f({ty} x) → {ty} {{ redde x{sup} }}");
         let method_src = format!("functio f({ty} x) → {ty} {{ redde x.power({arg}) }}");
-        let outcome = assert_equivalent_la(&label, &sup_src, &method_src);
+        let sup_res = analyze_source_la(&sup_src);
+        let method_res = analyze_source_la(&method_src);
+        assert!(
+            error_ids(&sup_res).is_empty(),
+            "{label}: direct superscript should need no handler, got {:?}",
+            sup_res.diagnostics
+        );
         assert_eq!(
-            outcome,
-            Err(vec![Some(DiagnosticId::FailableCallRequiresHandler)]),
-            "{label}"
+            error_ids(&method_res),
+            vec![Some(DiagnosticId::FailableCallRequiresHandler)],
+            "{label}: explicit .power({arg}) should still require a handler"
         );
     }
+
+    // Placing an infallible direct numeric superscript inside `⊥` is rejected (`E1115`).
+    let default_on_sup = analyze_source_la("functio f(signatus x) → vacuum { sit _ y ← x² ⊥ 0 }");
+    assert_eq!(
+        error_ids(&default_on_sup),
+        vec![Some(DiagnosticId::CallDefaultOnInfallibleCall)],
+        "x² ⊥ 0 must emit CallDefaultOnInfallibleCall"
+    );
 
     // Integer overflow and narrow-width store checking match between superscript and .power(n).
     for (label, sup_src, method_src) in [

@@ -186,9 +186,7 @@ impl crate::FaberCodegen<'_> {
             self.write_expr_prec_env(&args[0].expr, 5, env, writer);
             return true;
         }
-        if is_glyph
-            && let Some((negative, value)) = self.superscript_power_exponent(name, type_args, args)
-        {
+        if let Some((negative, value)) = self.superscript_power_exponent(name, type_args, args) {
             // Parenthesize chained superscript powers (`(x²)³`) so emitting two
             // adjacent superscript tokens never collapses into one multi-digit exponent (`x²³`).
             if self.is_superscript_power_call(receiver) {
@@ -738,20 +736,24 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
-    /// Extract `(negative, magnitude)` when a `GLYPH`-marked `MethodCall` represents a
+    /// Extract `(negative, magnitude)` when a `__faber_glyph_power` `MethodCall` represents a
     /// superscript integer power (`x²`, `x⁰`, `x⁻¹²`).
     ///
     /// On float/decimal receivers, typechecking converts integer literal exponents into
     /// `FloatText` carrying exact integer digit text (e.g. `"2"`), so both `Int` and
-    /// integer-spelled `FloatText` are accepted here while `GLYPH` ensures explicit
-    /// `.power(2)` / `.power(2.0)` calls stay in method form.
+    /// integer-spelled `FloatText` are accepted here while checking `"__faber_glyph_power"`
+    /// ensures explicit `.power(2)` / `.power(2.0)` calls stay in method form regardless of
+    /// presentation flags or formatting style.
     fn superscript_power_exponent(
         &self,
         name: Symbol,
         type_args: &[TypeId],
         args: &[HirCallArg],
     ) -> Option<(bool, u64)> {
-        if !type_args.is_empty() || self.interner.resolve(name) != "power" || args.len() != 1 {
+        if !type_args.is_empty()
+            || self.interner.resolve(name) != "__faber_glyph_power"
+            || args.len() != 1
+        {
             return None;
         }
         let arg = &args[0];
@@ -786,12 +788,8 @@ impl crate::FaberCodegen<'_> {
         let HirExpressionKind::MethodCall(_, name, type_args, args, _) = &inner.kind else {
             return false;
         };
-        self.presentation
-            .expr_surface
-            .has_flag(inner.id, ExprWitnessFlags::GLYPH)
-            && self
-                .superscript_power_exponent(*name, type_args, args)
-                .is_some()
+        self.superscript_power_exponent(*name, type_args, args)
+            .is_some()
     }
 
     /// The glyph delimiters of a rounding twin (`floor`, `ceiling`, `round`).

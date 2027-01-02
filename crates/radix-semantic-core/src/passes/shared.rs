@@ -23,6 +23,9 @@ use std::sync::LazyLock;
 /// Internal prefix marking lowered inclusion-glyph method calls (`∈` / `∉`).
 pub const INCLUSION_GLYPH_MARKER: &str = "__faber_glyph_inclusion:";
 
+/// Internal method name marking lowered postfix superscript integer powers (`x²`, `r⁻¹`).
+pub const GLYPH_POWER_MARKER: &str = "__faber_glyph_power";
+
 /// Transient lowering-to-typecheck metadata for a comma-separated `itera` head
 /// that carries an `apud` clause.
 #[derive(Debug, Clone)]

@@ -66,7 +66,12 @@ pub(super) fn try_generate_intrinsic_method_call(
     let method_name = emitter.codegen.resolve_symbol(method);
     let rounding_glyph_name = method_name.strip_prefix("__faber_glyph_round:");
     let is_rounding_glyph = rounding_glyph_name.is_some();
-    let lookup_name = rounding_glyph_name.unwrap_or(method_name);
+    let is_power_glyph = method_name == "__faber_glyph_power";
+    let lookup_name = if is_power_glyph {
+        "power"
+    } else {
+        rounding_glyph_name.unwrap_or(method_name)
+    };
     let entry = match intrinsics::lookup_method_for_type_id(
         receiver_type_id,
         emitter.types,
@@ -269,6 +274,7 @@ pub(super) fn try_generate_intrinsic_method_call(
                 receiver,
                 entry,
                 is_rounding_glyph,
+                is_power_glyph,
                 &receiver_ty,
                 target_ty,
                 result_ty,
@@ -284,6 +290,7 @@ pub(super) fn try_generate_intrinsic_method_call(
             receiver,
             entry,
             is_rounding_glyph,
+            is_power_glyph,
             &receiver_ty,
             receiver_type_id,
             result_ty,
@@ -3304,10 +3311,11 @@ pub(in crate::expr) fn scalar_arith_is_handled_or_propagating(
     !matches!(trim_outcome(emitter), TrimOutcome::Trap)
 }
 
-pub(in crate::expr) fn finish_scalar_arith_outcome(
+pub(in crate::expr) fn finish_scalar_arith_outcome_for(
     emitter: &mut ExprEmitter<'_, '_>,
+    outcome: TrimOutcome,
 ) -> Result<(), CodegenError> {
-    match trim_outcome(emitter) {
+    match outcome {
         TrimOutcome::Handled(label) => {
             super::super::conversion_outcome::write_handled_match_suffix(emitter, label)?;
         }
@@ -3323,6 +3331,12 @@ pub(in crate::expr) fn finish_scalar_arith_outcome(
         }
     }
     Ok(())
+}
+
+pub(in crate::expr) fn finish_scalar_arith_outcome(
+    emitter: &mut ExprEmitter<'_, '_>,
+) -> Result<(), CodegenError> {
+    finish_scalar_arith_outcome_for(emitter, trim_outcome(emitter))
 }
 
 fn generate_checked_scalar_div_or_mod(
@@ -3440,6 +3454,7 @@ fn generate_potentia_expr(
     receiver_ty: &Type,
     args: &[HirCallArg],
     target_ty: TypeId,
+    direct_trap: bool,
 ) -> Result<(), CodegenError> {
     let base = emitter.codegen.temp_name('t', receiver.id.0);
     let exp = emitter
@@ -3447,7 +3462,11 @@ fn generate_potentia_expr(
         .temp_name('t', receiver.id.0.wrapping_add(1));
     let rust_ty = type_to_rust(emitter.codegen, target_ty, emitter.types);
     let decimal = decimal_scale(receiver_ty);
-    let outcome = trim_outcome(emitter);
+    let outcome = if direct_trap {
+        TrimOutcome::Trap
+    } else {
+        trim_outcome(emitter)
+    };
     if !matches!(outcome, TrimOutcome::Propagate) {
         emitter.writer.write("match ");
     }
@@ -3499,7 +3518,7 @@ fn generate_potentia_expr(
             .writer
             .write(".checked_pow(e)).ok_or_else(|| \"integer overflow\".to_string()) } }");
     }
-    finish_scalar_arith_outcome(emitter)?;
+    finish_scalar_arith_outcome_for(emitter, outcome)?;
     Ok(())
 }
 
@@ -3652,6 +3671,7 @@ fn generate_numeric_method(
     receiver: &HirExpression,
     entry: &MethodIntrinsic,
     is_rounding_glyph: bool,
+    is_power_glyph: bool,
     receiver_ty: &Type,
     target_ty: TypeId,
     result_ty: Option<TypeId>,
@@ -3936,7 +3956,14 @@ fn generate_numeric_method(
             emitter.writer.write(")");
         }
         Some(IntrinsicId::Power) => {
-            generate_potentia_expr(emitter, receiver, receiver_ty, args, target_ty)?;
+            generate_potentia_expr(
+                emitter,
+                receiver,
+                receiver_ty,
+                args,
+                target_ty,
+                is_power_glyph,
+            )?;
         }
         // Arithmetic Imperativus (in-place)
         Some(IntrinsicId::Add) => {

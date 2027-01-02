@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+fn failable_caller(saturating<u8> x) → saturating<u8> ⇥ string {
+    return x¹⁰
+}
+
+main {
+    let saturating<u8> big ← 200
+    do {
+        let _ y ← failable_caller(big)
+        console.out ⇇ "unexpected=§\n"(y)
+    }
+    catch err {
+        console.out ⇇ "caught=§\n"(err)
+    }
+}

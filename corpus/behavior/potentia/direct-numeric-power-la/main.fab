@@ -1,0 +1,120 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "faber:console"
+
+fixum signatus DUO = 2
+
+functio pow_signatus(signatus x) → signatus {
+    redde x³
+}
+
+functio pow_u8_store(u8 x) → u8 {
+    redde x³
+}
+
+functio pow_i64_decem(i64 x) → inf {
+    redde x¹⁰
+}
+
+functio pow_inf(inf x) → inf {
+    redde x²
+}
+
+functio pow_modulus(modulus<u8> x) → modulus<u8> {
+    redde x²
+}
+
+functio pow_saturatus(saturatus<u8> x) → saturatus<u8> {
+    redde x²
+}
+
+functio pow_d64(d64 x) → d64 {
+    redde x²
+}
+
+functio pow_f32(f32 x) → f32 {
+    redde x⁻¹
+}
+
+functio pow_f64_catena(f64 x) → f64 {
+    redde (x²)³
+}
+
+functio pow_method_folded(signatus x) → signatus ⇥ textus {
+    redde x.power(DUO) + x.power(1 + 1)
+}
+
+functio fortasse_basis(bivalens falle) → signatus ⇥ textus {
+    si falle ergo iace "radix mala"
+    redde 4
+}
+
+functio quadrum_fortasse(bivalens falle) → signatus ⇥ textus {
+    redde fortasse_basis(falle)²
+}
+
+functio proxima_basis(varia lista<signatus> cursus) → signatus {
+    cursus[0] ← cursus[0] + 1
+    redde 5
+}
+
+incipit {
+    adfirma pow_signatus(-3) ≡ -27
+    adfirma (-3)² ≡ 9
+    adfirma pow_u8_store(3) ≡ 27
+    adfirma pow_i64_decem(2) ≡ 1024
+    adfirma pow_inf(123456) ≡ 15241383936
+    adfirma pow_modulus(200) ≡ 64
+    adfirma pow_saturatus(200) ≡ 255
+    sit d64 expectatum_d ← 2.25
+    adfirma pow_d64(1.5) ≡ expectatum_d
+    adfirma pow_f32(2.0) ≡ 0.5
+    adfirma pow_f64_catena(2.0) ≡ 64.0
+
+    # Valora exceptionalia IEEE manent valora.
+    sit fractus nan_val ← NaN
+    sit fractus pos_inf ← ∞
+    sit fractus neg_inf ← -∞
+    sit fractus neg_zero ← -0.0
+    adfirma nan_val⁰ ≡ 1.0
+    adfirma nan_val².nan()
+    adfirma pos_inf⁻¹ ≡ 0.0
+    adfirma neg_inf³ ≺ 0.0
+    adfirma neg_zero⁻³ ≺ 0.0
+    adfirma 1.0 ÷ neg_zero³ ≺ 0.0
+
+    # Semel aestimatur.
+    varia lista<signatus> cursus ← [0]
+    adfirma proxima_basis(varia cursus)² ≡ 25
+    adfirma cursus[0] ≡ 1
+
+    # Propagatio ex operatore fallibili servatur.
+    adfirma (quadrum_fortasse(falsum) ⊥ -1) ≡ 16
+    adfirma (quadrum_fortasse(verum) ⊥ -1) ≡ -1
+
+    # Forma `.power(...)` canalem erroris retinet.
+    adfirma (pow_method_folded(3) ⊥ -1) ≡ 18
+    sit saturatus<u8> sat_magnum ← 200
+    sit saturatus<u8> sat_nihil ← 0
+    adfirma (sat_magnum.power(10) ⊥ sat_nihil) ≡ sat_nihil
+
+    varia textus captum ← ""
+    fac {
+        sit saturatus<u8> ? ← sat_magnum.power(10)
+        adfirma falsum
+    }
+    cape err {
+        captum ← err
+    }
+
+    adfirma captum ≡ "integer overflow"
+    console.out ⇇ "§ § §\n"(pow_signatus(-3), pow_saturatus(200), pow_f32(2.0))
+}
+
++++ text stdout
+-27 255 0.5
