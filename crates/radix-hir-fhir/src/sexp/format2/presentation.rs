@@ -103,6 +103,12 @@ fn reject_unsupported_sections(
             "range coordinate witnesses are not carried",
         )?;
     }
+    if !value.loops.labeled_coordinates.is_empty() {
+        reject(
+            "loops/labeled-coordinates",
+            "labeled coordinate witnesses are not carried",
+        )?;
+    }
     if !value.bindings.discards.is_empty() {
         reject("bindings/discards", "discard bindings are not carried")?;
     }

@@ -77,6 +77,24 @@ pub(in crate::sexp) fn presentation(
             ))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let labeled_coordinates = v
+        .loops
+        .labeled_coordinates
+        .iter()
+        .map(|coordinate| {
+            Ok(node(
+                "labeled-coord",
+                [
+                    hir_id(coordinate.expr),
+                    encode_u64(u64::from(coordinate.slot)),
+                    hir_id(coordinate.stmt_id),
+                    encode_def_id(coordinate.label_local)?,
+                    encode_symbol(coordinate.label, interner),
+                    encode_def_id(coordinate.position_local)?,
+                ],
+            ))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let discards = v
         .bindings
         .discards
@@ -293,6 +311,7 @@ pub(in crate::sexp) fn presentation(
                     node("axis-sugar", axis_sugar),
                     node("scan-conversions", scan_conversions),
                     node("range-coords", range_coordinates),
+                    node("labeled-coords", labeled_coordinates),
                 ],
             ),
             node(
@@ -343,7 +362,7 @@ pub(in crate::sexp) fn read_presentation(
         HirExprPresentation { marks, payloads }
     };
     let loops = {
-        let fields = children(&args[2], "loops", 4)?;
+        let fields = children(&args[2], "loops", 5)?;
         let read_list = |value: &Sexp| -> Result<Vec<Sexp>, HirArtifactError> {
             let (_tag, rest) = index_tag(value)?;
             Ok(rest.to_vec())
@@ -404,12 +423,28 @@ pub(in crate::sexp) fn read_presentation(
                 })
             })
             .collect::<Result<_, _>>()?;
+        let labeled_coordinates = read_list(&fields[4])?
+            .iter()
+            .map(|coordinate| {
+                let entry = children(coordinate, "labeled-coord", 6)?;
+                Ok(HirLabeledCoordinate {
+                    expr: read_hir_id(&entry[0])?,
+                    slot: u32::try_from(index_number(&entry[1])?)
+                        .map_err(|_| invalid("labeled coordinate slot overflow"))?,
+                    stmt_id: read_hir_id(&entry[2])?,
+                    label_local: decode_def_id(&entry[3])?,
+                    label: decode_symbol(&entry[4], interner)?,
+                    position_local: decode_def_id(&entry[5])?,
+                })
+            })
+            .collect::<Result<_, _>>()?;
         HirLoopPresentation {
             control_destinations: Vec::new(),
             converted_binders,
             axis_sugar,
             scan_binder_conversions,
             range_coordinates,
+            labeled_coordinates,
         }
     };
     let bindings = {

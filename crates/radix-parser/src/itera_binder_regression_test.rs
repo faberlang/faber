@@ -352,8 +352,8 @@ fn at_names_are_assigned_clause_by_clause() {
         panic!("expected itera");
     };
     assert_eq!(stmt.apud.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
-    assert_eq!(result.interner.resolve(stmt.apud[0][0].name), "i");
-    assert_eq!(result.interner.resolve(stmt.apud[1][0].name), "ii");
+    assert_eq!(result.interner.resolve(stmt.apud[0][0].binding.name), "i");
+    assert_eq!(result.interner.resolve(stmt.apud[1][0].binding.name), "ii");
 }
 
 #[test]

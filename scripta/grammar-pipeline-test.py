@@ -278,7 +278,7 @@ class GrammarPipelineLiveTest(unittest.TestCase):
     def test_live_field_map_renders_clauses_and_locale(self) -> None:
         text = self.identity_text
         production = next(line for line in text.splitlines() if line.startswith("mapa_expr ::= "))
-        self.assertEqual(production, "mapa_expr ::= 'mapa' 'ex' equality ('et' equality)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt")
+        self.assertEqual(production, "mapa_expr ::= 'mapa' 'ex' equality ('et' equality)* labeled_apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt")
         french = self.locale_renders["fr"]
         localized = next(line for line in french.splitlines() if line.startswith("mapa_expr ::= "))
         self.assertIn("'transformer' 'de' equality", localized)
@@ -1377,7 +1377,7 @@ IDENTIFIER :=
         self.assertTrue(literals)
         self.assertEqual(
             self.pipeline.keyword_gaps(self.grammar, covered),
-            [("apud", 1), ("filum", 2), ("ordered", 1)],
+            [("apud", 2), ("filum", 2), ("ordered", 1)],
         )
 
     def test_source_fg_findings_are_empty(self) -> None:
@@ -1389,7 +1389,7 @@ IDENTIFIER :=
         self.assertEqual(
             found["keyword_gaps"],
             [
-                {"literal": "apud", "refs": 1},
+                {"literal": "apud", "refs": 2},
                 {"literal": "filum", "refs": 2},
                 {"literal": "ordered", "refs": 1},
             ],

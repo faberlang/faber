@@ -718,8 +718,8 @@ fn resolve_map_expr(
         }
     }
     resolver.enter_scope(ScopeKind::Block);
-    for ident in map.apud.iter().flatten() {
-        super::stmt::define_apud_symbol(resolver, ident.name, ident.span, errors);
+    if let Some(coords) = &map.apud {
+        super::stmt::define_labeled_apud_coordinates(resolver, interner, coords, errors);
     }
     for ident in &map.binders {
         define_symbol(

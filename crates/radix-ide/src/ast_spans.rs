@@ -229,7 +229,9 @@ impl AstSpanFacts {
                         BindingPattern::Ident(ident) => Some(ident),
                         _ => None,
                     })
-                    .chain(for_stmt.apud.iter().flatten())
+                    .chain(for_stmt.apud.iter().flatten().flat_map(|coord| {
+                        coord.label.iter().chain(std::iter::once(&coord.binding))
+                    }))
                 {
                     self.loop_binder_spans.insert(
                         (

@@ -8974,6 +8974,26 @@ help = "utere `{ab} initium ‥ finis` cum finibus integris, aut `{ante}` / `{us
 message = "index clavium ordinis vacuus esse non potest"
 help = "praebe saltem unam clavem cum signo trianguli directionis, sicut `[annus ▼]`"
 
+[diagnostics.E2072]
+message = "vinculum signatum `apud [axis: pos]` fontem spatii cum axibus declaratis requirit"
+help = "itera per `spatium` declaratum directe, aut utere `apud [i]` positionaliter pro tensoribus, collectionibus, et rationibus"
+
+[diagnostics.E2073]
+message = "clausula `apud` signata omnes axes ordine declarationis signare debet"
+help = "aut omnes axes signa (`apud [axis0: i, axis1: j]`) aut vinculis positionalibus (`apud [i, j]`) utere"
+
+[diagnostics.E2074]
+message = "axis signatus `apud` `{actual}` axi declarato `{expected}` ad positionem `{index}` non congruit"
+help = "scribe axes signatos ordine declarationis incipiens a `{expected}` ad positionem `{index}`"
+
+[diagnostics.E2075]
+message = "vinculum duplicatum vel confligens `{name}` in clausula `apud` signata"
+help = "da cuique signo axis et vinculo positionis nomen distinctum"
+
+[diagnostics.E2076]
+message = "axis `{axis}` in `{spatium}` ambiguus est"
+help = "renomina vel distingue axem in `{spatium}` antequam eum per `apud` signatum vincis"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

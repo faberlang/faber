@@ -1030,6 +1030,14 @@ pub fn analyze_with_cli(
             .range_coordinates
             .iter()
             .map(|witness| witness.local)
+            .chain(
+                lowered
+                    .presentation
+                    .loops
+                    .labeled_coordinates
+                    .iter()
+                    .map(|witness| witness.label_local),
+            )
             .collect();
         let lint_findings = passes::lint::lint_with_context(
             &hir,

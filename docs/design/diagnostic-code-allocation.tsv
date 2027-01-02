@@ -2157,3 +2157,8 @@ E2068	SortKeyUnknown	Error			active
 E2069	SortKeyAmbiguous	Error			active
 E2070	SortRangeInvalid	Error			active
 E2071	SortKeysEmpty	Error			active
+E2072	LabeledApudRequiresSpace	Error			active
+E2073	LabeledApudIncompleteOrMixed	Error			active
+E2074	LabeledApudAxisOrderMismatch	Error			active
+E2075	LabeledApudBindingCollision	Error			active
+E2076	LabeledApudAxisAmbiguous	Error			active

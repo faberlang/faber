@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5051"
+diagnostics = ["E2072"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(tensor<f32, [2]> t) → void {
+    for from t at [year: i] let v {
+        let _ x ← i
+    }
+}

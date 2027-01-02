@@ -811,6 +811,9 @@ pub struct HirLoopPresentation {
     pub scan_binder_conversions: Vec<HirScanBinderConversion>,
     /// Range-clause `apud` coordinates materialized as a leading immutable local.
     pub range_coordinates: Vec<HirRangeCoordinate>,
+    /// Labeled `apud` coordinates (`at [axis: pos]`) whose semantic value local
+    /// is materialized as a leading immutable local in the loop body.
+    pub labeled_coordinates: Vec<HirLabeledCoordinate>,
 }
 
 impl HirLoopPresentation {
@@ -836,6 +839,12 @@ impl HirLoopPresentation {
             !removed_hirs.contains(&record.expr)
                 && !removed_hirs.contains(&record.stmt_id)
                 && !removed_defs.contains(&record.local)
+        });
+        self.labeled_coordinates.retain(|record| {
+            !removed_hirs.contains(&record.expr)
+                && !removed_hirs.contains(&record.stmt_id)
+                && !removed_defs.contains(&record.label_local)
+                && !removed_defs.contains(&record.position_local)
         });
     }
 }
@@ -1174,6 +1183,29 @@ pub struct HirRangeCoordinate {
     pub local: DefId,
     /// Authored coordinate name.
     pub name: Symbol,
+}
+
+/// One labeled `apud` (`at [label: pos]`) coordinate binding whose semantic
+/// axis value local is materialized as a leading immutable local in the body.
+///
+/// The loop's `coordinates` vector keeps the position local (`pos`), while the
+/// materialized body prelude local (`let label = point.label`) recovers the
+/// exact decoded semantic coordinate value from the selected point; Faber
+/// re-emission restores `at [label: pos]` and omits the synthesized local.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirLabeledCoordinate {
+    /// Owning `For` or `MapFields` expression id.
+    pub expr: HirId,
+    /// Zero-based slot index within the head's coordinate list.
+    pub slot: u32,
+    /// Statement id of the leading immutable `HirLocal` inside the loop body.
+    pub stmt_id: HirId,
+    /// Definition id of the semantic axis value local.
+    pub label_local: DefId,
+    /// Authored axis label symbol (e.g. `year` in `at [year: i]`).
+    pub label: Symbol,
+    /// Definition id of the zero-based physical position local (e.g. `i`).
+    pub position_local: DefId,
 }
 
 /// Which function modifier introduced a runtime-provided binding local.

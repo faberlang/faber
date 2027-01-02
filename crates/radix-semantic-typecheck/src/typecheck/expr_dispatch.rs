@@ -593,6 +593,7 @@ impl TypeChecker<'_> {
                     *space_map = true;
                     super::map_fields::check_space_map_expr(
                         self,
+                        expr.id,
                         def,
                         *binder,
                         *binder_name,
@@ -604,6 +605,18 @@ impl TypeChecker<'_> {
                         expr.span,
                     )
                 } else {
+                    let mut prelude_len = 0usize;
+                    let coord_count = usize::from(name_binding.is_some()) + coordinates.len();
+                    self.validate_labeled_apud_coordinates(
+                        expr.id,
+                        source_dispatch,
+                        source.span,
+                        radix_hir::HirForMode::From,
+                        coord_count,
+                        &mut prelude_len,
+                        authored_body,
+                        false,
+                    );
                     if !coordinates.is_empty() {
                         self.error_id(
                             SemanticErrorKind::PraefixumInvalid,

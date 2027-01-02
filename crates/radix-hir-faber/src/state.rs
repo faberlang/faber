@@ -25,7 +25,8 @@ use radix_codegen_shared::CodegenError;
 use radix_hir::{
     DefId, HirAxisSugar, HirDefMark, HirDestructureBinding, HirDiscardBinding,
     HirEnumMemberPresentation, HirExprMark, HirExprPayload, HirFunctionModifierKind, HirId,
-    HirPresentation, HirRangeCoordinate, HirTemplateHoles, HirTypeForm, HirTypeSite,
+    HirLabeledCoordinate, HirPresentation, HirRangeCoordinate, HirTemplateHoles, HirTypeForm,
+    HirTypeSite,
 };
 use radix_lexer::{Interner, Symbol};
 use radix_types::TypeId;
@@ -205,6 +206,8 @@ pub(crate) struct LoopWitnesses {
     pub(crate) reduction_preludes: FxHashMap<HirId, Vec<Vec<HirId>>>,
     /// Range `Itera` expression IDs mapped to their synthesized leading `apud` coordinate local.
     pub(crate) range_coordinates: FxHashMap<HirId, HirRangeCoordinate>,
+    /// Labeled `apud` (`at [axis: pos]`) witnesses keyed by owning expression ID and slot.
+    pub(crate) labeled_coordinates: FxHashMap<(HirId, u32), HirLabeledCoordinate>,
 }
 
 /// Statement and function-modifier binding witnesses from presentation.
@@ -384,6 +387,12 @@ impl PresentationIndex {
                 .range_coordinates
                 .iter()
                 .map(|witness| (witness.expr, *witness))
+                .collect(),
+            labeled_coordinates: presentation
+                .loops
+                .labeled_coordinates
+                .iter()
+                .map(|witness| ((witness.expr, witness.slot), *witness))
                 .collect(),
         };
 

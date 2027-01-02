@@ -325,7 +325,10 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
             }
             for coordinates in &iter_stmt.apud {
                 for coordinate in coordinates {
-                    visitor.visit_ident(coordinate);
+                    if let Some(label) = &coordinate.label {
+                        visitor.visit_ident(label);
+                    }
+                    visitor.visit_ident(&coordinate.binding);
                 }
             }
             if let Some(filum) = &iter_stmt.filum {
@@ -1005,7 +1008,10 @@ pub fn walk_map_expr<V: Visitor>(visitor: &mut V, map: &MapExpr) {
         visitor.visit_expr(source);
     }
     for coordinate in map.apud.iter().flatten() {
-        visitor.visit_ident(coordinate);
+        if let Some(label) = &coordinate.label {
+            visitor.visit_ident(label);
+        }
+        visitor.visit_ident(&coordinate.binding);
     }
     for binding in &map.binders {
         visitor.visit_ident(binding);

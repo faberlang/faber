@@ -707,6 +707,7 @@ pub fn typecheck_with_config(
                 .exprs
                 .ids_with_mark(radix_hir::HirExprMarkKind::DeprecatedDebugOutput),
         );
+        checker.presentation.labeled_coordinates = presentation.loops.labeled_coordinates.clone();
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
@@ -750,6 +751,11 @@ pub fn typecheck_with_config(
             .loops
             .range_coordinates
             .append(&mut checker.presentation.range_coordinates);
+        presentation.loops.labeled_coordinates.clear();
+        presentation
+            .loops
+            .labeled_coordinates
+            .append(&mut checker.presentation.labeled_coordinates);
     }
     // Preserve partial facts alongside partial HIR for diagnostics; the result below, not the
     // mere presence of output tables, determines whether this run was diagnostic-free.
@@ -917,6 +923,7 @@ impl<'a> TypeChecker<'a> {
                 split_deprecated_debug_ids: Vec::new(),
                 axis_sugar: Vec::new(),
                 range_coordinates: Vec::new(),
+                labeled_coordinates: Vec::new(),
                 control_destinations: Vec::new(),
                 discard_binding_ids: FxHashSet::default(),
                 discard_binding_types: FxHashMap::default(),

@@ -534,28 +534,94 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                     (source, def, name.name)
                 })
                 .collect();
-            let name_binding = map.apud.as_ref().map(|names| {
+            let mut pending_labels = Vec::new();
+            let name_binding = map.apud.as_ref().map(|items| {
+                let first = &items[0];
                 let def = lowerer.next_def_id();
-                lowerer.bind_local(names[0].name, def);
-                (def, names[0].name)
+                lowerer.bind_local(first.binding.name, def);
+                if let Some(label_ident) = &first.label {
+                    let label_def = lowerer.next_def_id();
+                    lowerer.bind_local(label_ident.name, label_def);
+                    pending_labels.push((0u32, label_def, label_ident.name, label_ident.span, def));
+                }
+                (def, first.binding.name)
             });
             let coordinates = map
                 .apud
                 .as_ref()
                 .into_iter()
                 .flatten()
+                .enumerate()
                 .skip(1)
-                .map(|name| {
+                .map(|(slot, item)| {
                     let def = lowerer.next_def_id();
-                    lowerer.bind_local(name.name, def);
-                    (def, name.name)
+                    lowerer.bind_local(item.binding.name, def);
+                    if let Some(label_ident) = &item.label {
+                        let label_def = lowerer.next_def_id();
+                        lowerer.bind_local(label_ident.name, label_def);
+                        pending_labels.push((
+                            u32::try_from(slot).unwrap_or(u32::MAX),
+                            label_def,
+                            label_ident.name,
+                            label_ident.span,
+                            def,
+                        ));
+                    }
+                    (def, item.binding.name)
                 })
                 .collect();
             lowerer.body_frames.push(super::BodyFrame::TermBody);
             let before = lowerer.errors.len();
-            let body = lowerer.lower_block(&map.body);
+            let mut body = lowerer.lower_block(&map.body);
             lowerer.body_frames.pop();
             lowerer.pop_scope();
+            if !pending_labels.is_empty() {
+                let mut prelude = Vec::with_capacity(pending_labels.len());
+                for (slot, label_def, label_name, label_span, pos_def) in pending_labels {
+                    let subject_id = lowerer.next_hir_id();
+                    let field_id = lowerer.next_hir_id();
+                    let stmt_id = lowerer.next_hir_id();
+                    prelude.push(radix_hir::HirStatement {
+                        id: stmt_id,
+                        kind: radix_hir::HirStatementKind::Local(radix_hir::HirLocal {
+                            def_id: label_def,
+                            name: label_name,
+                            ty: None,
+                            init: Some(HirExpression {
+                                id: field_id,
+                                kind: HirExpressionKind::Field(
+                                    Box::new(HirExpression {
+                                        id: subject_id,
+                                        kind: HirExpressionKind::Path(binder),
+                                        ty: None,
+                                        span: label_span,
+                                    }),
+                                    label_name,
+                                ),
+                                ty: None,
+                                span: label_span,
+                            }),
+                            mutable: false,
+                            is_await: false,
+                            runtime_provided: false,
+                            await_store: None,
+                            size: radix_hir::HirLocalSize::None,
+                        }),
+                        span: label_span,
+                    });
+                    lowerer.presentation.loops.labeled_coordinates.push(
+                        radix_hir::HirLabeledCoordinate {
+                            expr: id,
+                            slot,
+                            stmt_id,
+                            label_local: label_def,
+                            label: label_name,
+                            position_local: pos_def,
+                        },
+                    );
+                }
+                body.statements.splice(0..0, prelude);
+            }
             if lowerer.errors[before..].iter().any(|error| {
                 error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionStopInClosure)
             }) {
@@ -801,7 +867,7 @@ fn lower_carried_reducta(
         clauses: &reduction.clauses,
         bindings: &reduction.bindings,
         conversions: &[],
-        apud: &reduction.apud,
+        apud: super::stmt::IteraApudInput::Unlabeled(&reduction.apud),
         filum: None,
         mutability: reduction.mutability,
         guard: None,

@@ -1907,6 +1907,9 @@ pub struct PresentationOutputs {
     /// Presentation witnesses for range-clause `apud` coordinates materialized as
     /// leading immutable locals during typecheck.
     pub range_coordinates: Vec<radix_hir::HirRangeCoordinate>,
+    /// Presentation witnesses for labeled `apud` (`at [axis: pos]`) coordinates
+    /// materialized as leading immutable locals during lowering.
+    pub labeled_coordinates: Vec<radix_hir::HirLabeledCoordinate>,
     pub control_destinations: Vec<(HirId, radix_hir::ControlDestinations)>,
 
     /// All discard-binding initializer expression ids seeded from lowering.

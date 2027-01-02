@@ -843,7 +843,7 @@ fn parses_itera_loop_apud_clause_and_preserves_coordinate_order() {
             .apud
             .iter()
             .flatten()
-            .map(|ident| symbol_name(&result, ident.name))
+            .map(|ident| symbol_name(&result, ident.binding.name))
             .collect::<Vec<_>>();
         assert_eq!(coordinates, expected);
         assert!(matches!(
@@ -3171,7 +3171,7 @@ fn parses_itera_apud_clause_on_en_at_surface() {
         .apud
         .iter()
         .flatten()
-        .map(|ident| symbol_name(&result, ident.name))
+        .map(|ident| symbol_name(&result, ident.binding.name))
         .collect::<Vec<_>>();
     assert_eq!(coordinates, ["i", "j"]);
 }

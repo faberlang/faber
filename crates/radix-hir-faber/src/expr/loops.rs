@@ -13,7 +13,7 @@ use radix_hir::visit::{
     HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_stmt, walk_stmt_mut,
 };
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirFilum, HirForMode,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirFilum, HirForMode, HirId,
     HirLocal, HirLoopGuard, HirLoopGuardPolarity, HirOwnerRef, HirRangeKind, HirStatement,
     HirStatementKind, HirTypeSite, HirTypeSlot,
 };
@@ -349,7 +349,7 @@ impl crate::FaberCodegen<'_> {
             combined.push((witness.local, witness.name));
             self.write_apud_coordinates(&combined, env.surface, writer);
         } else {
-            self.write_apud_coordinates(coordinates, env.surface, writer);
+            self.write_apud_coordinates_for(expr.id, coordinates, block, env.surface, writer);
         }
         self.write_thread_clause(thread_clause.map(|f| f.mode), env.surface, writer);
         // A destructuring binder lowers to a synthetic element local
@@ -392,6 +392,7 @@ impl crate::FaberCodegen<'_> {
         } else {
             self.itera_conversion(expr, *binding, *binding_name, block);
         }
+        start += self.labeled_coord_skip(expr.id, block, start);
         self.write_loop_guards(guard.as_ref(), filter.as_deref(), env, writer);
         self.write_braced_block_from(block, start, true, true, env.names, env.surface, writer);
     }
@@ -596,16 +597,11 @@ impl crate::FaberCodegen<'_> {
             writer.write(" ");
             self.write_expr_env(source, env, writer);
         }
-        if let Some((_, name)) = name_binding {
-            writer.write(" ");
-            writer.write(env.surface.keyword(TokenKind::Apud));
-            writer.write(" [");
-            writer.write(&self.symbol_to_string(*name));
-            for (_, name) in coordinates {
-                writer.write(", ");
-                writer.write(&self.symbol_to_string(*name));
-            }
-            writer.write("]");
+        if let Some(first) = name_binding {
+            let mut combined = Vec::with_capacity(1 + coordinates.len());
+            combined.push(*first);
+            combined.extend(coordinates.iter().copied());
+            self.write_apud_coordinates_for(expr.id, &combined, body, env.surface, writer);
         }
         writer.write(" ");
         write_loop_binder_marker(writer, false, env.surface);
@@ -625,7 +621,8 @@ impl crate::FaberCodegen<'_> {
             writer.write(" → ");
             writer.write(&self.render_type_at(&site, *ty, env.names, env.surface));
         }
-        self.write_braced_block_from(body, 0, true, true, env.names, env.surface, writer);
+        let body_start = self.labeled_coord_skip(expr.id, body, 0);
+        self.write_braced_block_from(body, body_start, true, true, env.names, env.surface, writer);
     }
 
     /// Emit a legacy range-product `IteraRange` loop.
@@ -783,6 +780,62 @@ impl crate::FaberCodegen<'_> {
             }
             self.write_binder_symbol(*binding_name, writer);
         }
+    }
+
+    /// Emit a coordinate-binding clause in declaration order, restoring
+    /// `label: pos` for live [`HirLabeledCoordinate`] witnesses owned by `expr_id`.
+    pub(crate) fn write_apud_coordinates_for(
+        &self,
+        expr_id: HirId,
+        coordinates: &[(DefId, Symbol)],
+        body: &HirBlock,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        if coordinates.is_empty() {
+            return;
+        }
+        writer.write(" ");
+        writer.write(surface.keyword(TokenKind::Apud));
+        writer.write(" [");
+        for (index, (pos_def, name)) in coordinates.iter().enumerate() {
+            if index > 0 {
+                writer.write(", ");
+            }
+            if let Ok(slot) = u32::try_from(index)
+                && let Some(witness) = self
+                    .presentation
+                    .loops
+                    .labeled_coordinates
+                    .get(&(expr_id, slot))
+                && witness.position_local == *pos_def
+                && body.statements.iter().any(|s| s.id == witness.stmt_id)
+            {
+                writer.write(&self.symbol_to_string(witness.label));
+                writer.write(": ");
+            }
+            writer.write(&self.symbol_to_string(*name));
+        }
+        writer.write("]");
+    }
+
+    /// Count leading synthesized labeled-coordinate prelude locals starting at `start`.
+    fn labeled_coord_skip(&self, expr_id: HirId, body: &HirBlock, start: usize) -> usize {
+        let mut skipped = 0;
+        while let Some(stmt) = body.statements.get(start + skipped) {
+            let is_labeled_prelude = self
+                .presentation
+                .loops
+                .labeled_coordinates
+                .values()
+                .any(|w| w.expr == expr_id && w.stmt_id == stmt.id);
+            if is_labeled_prelude {
+                skipped += 1;
+            } else {
+                break;
+            }
+        }
+        skipped
     }
 
     /// Emit a coordinate-binding clause in declaration order, or nothing if empty.

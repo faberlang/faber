@@ -2333,6 +2333,16 @@ impl TypeChecker<'_> {
                 Type::Record(_) | Type::Struct(_)
             )
         {
+            self.validate_labeled_apud_coordinates(
+                expr_id,
+                dispatch_ty,
+                iter.span,
+                mode,
+                coordinate_bindings.len(),
+                guard_prelude_len,
+                block,
+                false,
+            );
             let pushed_control = self.push_control_destinations(expr_id);
             *field_walk = super::for_fields::check_field_walk(
                 self,
@@ -2687,6 +2697,16 @@ impl TypeChecker<'_> {
             );
         }
         self.insert_binding_with_scalar(binding, elem_ty, false, mutable);
+        self.validate_labeled_apud_coordinates(
+            expr_id,
+            dispatch_ty,
+            iter.span,
+            mode,
+            coordinate_bindings.len(),
+            guard_prelude_len,
+            block,
+            true,
+        );
         let space_point_binder = !mutable
             && matches!(mode, radix_hir::HirForMode::From)
             && matches!(
@@ -2811,6 +2831,150 @@ impl TypeChecker<'_> {
         );
         self.pop_scope();
         self.vacuum_type()
+    }
+
+    /// Validate any labeled `apud` (`at [axis: pos]`) witnesses owned by `expr_id`
+    /// using the shared side-effect-free [`Self::lookup_named_projection`] query.
+    ///
+    /// Invalid witnesses have their synthesized `let <label> = <point>.<label>`
+    /// prelude local stripped so typechecking does not emit cascading field-access
+    /// errors on top of the root labeled-`at` diagnostic.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn validate_labeled_apud_coordinates(
+        &mut self,
+        expr_id: HirId,
+        dispatch_ty: TypeId,
+        source_span: Span,
+        mode: radix_hir::HirForMode,
+        coord_count: usize,
+        guard_prelude_len: &mut usize,
+        block: &mut HirBlock,
+        bind_stripped_in_scope: bool,
+    ) {
+        let mut owned: Vec<radix_hir::HirLabeledCoordinate> = self
+            .presentation
+            .labeled_coordinates
+            .iter()
+            .copied()
+            .filter(|w| w.expr == expr_id)
+            .collect();
+        if owned.is_empty() {
+            return;
+        }
+        owned.sort_by_key(|w| w.slot);
+
+        let mut strip_stmts: Vec<HirId> = Vec::new();
+        let mut strip_locals: Vec<DefId> = Vec::new();
+
+        if owned.len() != coord_count {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::LabeledApudIncompleteOrMixed,
+                source_span,
+            );
+            for w in &owned {
+                strip_stmts.push(w.stmt_id);
+                strip_locals.push(w.label_local);
+            }
+        } else if !matches!(
+            mode,
+            radix_hir::HirForMode::From | radix_hir::HirForMode::Ref
+        ) || !matches!(self.types.get(dispatch_ty), Type::Space(_))
+        {
+            if !matches!(self.types.get(dispatch_ty), Type::Error) {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::LabeledApudRequiresSpace,
+                    source_span,
+                );
+            }
+            for w in &owned {
+                strip_stmts.push(w.stmt_id);
+                strip_locals.push(w.label_local);
+            }
+        } else {
+            let Type::Space(space_def) = self.types.get(dispatch_ty).clone() else {
+                return;
+            };
+            let space_name = self.space_def_display_name(space_def);
+            let axis_names: Vec<Symbol> = self
+                .space_axis_summary(space_def)
+                .map(|(_, axes)| axes.into_iter().map(|(name, _)| name).collect())
+                .unwrap_or_default();
+            let arity_matches = axis_names.len() == coord_count;
+
+            for w in &owned {
+                let axis_spelling = self.interner.map_or("", |i| i.resolve(w.label)).to_owned();
+                match self.lookup_named_projection(dispatch_ty, w.label) {
+                    super::projection_lookup::ProjectionLookup::Absent => {
+                        self.error_id_with_args(
+                            SemanticErrorKind::TypeMismatch,
+                            radix_diagnostics::DiagnosticId::SpacePointUnknownAxis,
+                            source_span,
+                            &[("spatium", space_name.clone()), ("axis", axis_spelling)],
+                        );
+                        strip_stmts.push(w.stmt_id);
+                        strip_locals.push(w.label_local);
+                    }
+                    super::projection_lookup::ProjectionLookup::Ambiguous(_) => {
+                        self.error_id_with_args(
+                            SemanticErrorKind::TypeMismatch,
+                            radix_diagnostics::DiagnosticId::LabeledApudAxisAmbiguous,
+                            source_span,
+                            &[("spatium", space_name.clone()), ("axis", axis_spelling)],
+                        );
+                        strip_stmts.push(w.stmt_id);
+                        strip_locals.push(w.label_local);
+                    }
+                    super::projection_lookup::ProjectionLookup::Resolved(proj) => {
+                        let Some(mapping) = proj.domain_mapping else {
+                            self.error_id(
+                                SemanticErrorKind::TypeMismatch,
+                                radix_diagnostics::DiagnosticId::LabeledApudRequiresSpace,
+                                source_span,
+                            );
+                            strip_stmts.push(w.stmt_id);
+                            strip_locals.push(w.label_local);
+                            continue;
+                        };
+                        if arity_matches && mapping.axis_order != w.slot {
+                            let expected = axis_names
+                                .get(w.slot as usize)
+                                .and_then(|sym| self.interner.map(|i| i.resolve(*sym)))
+                                .unwrap_or("?")
+                                .to_owned();
+                            self.error_id_with_args(
+                                SemanticErrorKind::TypeMismatch,
+                                radix_diagnostics::DiagnosticId::LabeledApudAxisOrderMismatch,
+                                source_span,
+                                &[
+                                    ("expected", expected),
+                                    ("actual", axis_spelling),
+                                    ("index", w.slot.to_string()),
+                                ],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        if !strip_stmts.is_empty() {
+            let before = block.statements.len();
+            block
+                .statements
+                .retain(|stmt| !strip_stmts.contains(&stmt.id));
+            let removed = before - block.statements.len();
+            *guard_prelude_len = guard_prelude_len.saturating_sub(removed);
+            self.presentation
+                .labeled_coordinates
+                .retain(|w| !(w.expr == expr_id && strip_stmts.contains(&w.stmt_id)));
+            if bind_stripped_in_scope {
+                for def_id in strip_locals {
+                    self.insert_binding_with_scalar(def_id, self.error_type, false, false);
+                }
+            }
+        }
     }
 
     /// Resolve a bare or module-qualified space source or relation operand without treating it as a value.
