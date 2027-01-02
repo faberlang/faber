@@ -3096,6 +3096,7 @@ fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
         extents: vec![4],
         has_fallback: false,
         predicate_captures: 0,
+        integer_factor_plan: None,
     });
     reduce.term_ty = index;
     let partial = grid_reduce_partial_layout(reduce, &validation).expect("virtual partial layout");

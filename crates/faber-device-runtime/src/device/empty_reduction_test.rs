@@ -121,6 +121,7 @@ fn an_empty_virtual_extremum_uses_its_literal_fallback() {
         extents: vec![0],
         predicate_captures: 0,
         has_fallback: true,
+        integer_factor_plan: None,
     });
     call.args = vec![
         MirOperand::Constant(radix_mir::MirConstant::Float(-3.5)),

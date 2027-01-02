@@ -6,12 +6,16 @@
 
 use super::super::{FunctionScope, Validator};
 use crate::{
-    MirConstant, MirFilumForm, MirFilumGroupKey, MirFilumGroupOp, MirFilumReduceOp, MirOperand,
-    MirReduceOp, MirRuntimeCall, MirScanGroupAxis, MirScanGroupOp, MirScanOp, MirScanTotal,
-    MirType,
+    MirConstant, MirDeviceAxisDomain, MirDeviceFactorCaptureKind, MirDeviceFactorTerm,
+    MirDeviceIntRange, MirDeviceIntWidth, MirDeviceMembership, MirDeviceOutputBinding,
+    MirDeviceRowAxisIndexMode, MirDeviceSpaceFactorPlan, MirDeviceTieBreak, MirFilumForm,
+    MirFilumGroupKey, MirFilumGroupOp, MirFilumReduceOp, MirOperand, MirReduceOp, MirRuntimeCall,
+    MirScanGroupAxis, MirScanGroupOp, MirScanOp, MirScanTotal, MirStatementKind, MirTerminatorKind,
+    MirType, MirVirtualReduceDomain,
 };
+use handroll::FxHashSet;
 use radix_lexer::Span;
-use radix_types::{Primitive, Type, i64s_from_literal_index};
+use radix_types::{AccessMarker, Primitive, SpaceRef, Type, TypeId, i64s_from_literal_index};
 
 fn is_grouped_grid_reduce_op(op: &MirFilumReduceOp) -> bool {
     matches!(
@@ -147,6 +151,9 @@ impl Validator<'_, '_> {
                     call,
                     span,
                 );
+            }
+            if let Some(plan) = &domain.integer_factor_plan {
+                self.validate_virtual_space_factor_plan(scope, op, domain, plan, call, span);
             }
             return valid;
         }
@@ -752,5 +759,1210 @@ impl Validator<'_, '_> {
                 self.require_assignable(actual, parameter.ty, span, message);
             }
         }
+    }
+
+    fn validate_virtual_space_factor_plan(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        op: &MirFilumReduceOp,
+        domain: &MirVirtualReduceDomain,
+        plan: &MirDeviceSpaceFactorPlan,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        if op.form != MirFilumForm::Grid
+            || op.group.is_some()
+            || !plan.op.matches_reduce_op(op.op)
+            || plan.tie_break != MirDeviceTieBreak::FirstDeclarationOrdinal
+        {
+            self.error(
+                span,
+                "virtual space factor plan has invalid reduction form, operator, or tie-break",
+            );
+        }
+
+        self.validate_factor_plan_output_binding(op, domain, plan, call, span);
+        let axis_bounds = self.validate_factor_plan_extents_and_domains(op, domain, plan, span);
+        self.validate_factor_plan_membership_and_captures(scope, op, domain, plan, call, span);
+        self.validate_factor_plan_ranges_and_widths(plan, span);
+        self.validate_factor_plan_factors_and_terms(plan, axis_bounds.as_deref(), span);
+        self.validate_factor_plan_scratch_layout(plan, span);
+    }
+
+    fn validate_factor_plan_output_binding(
+        &mut self,
+        op: &MirFilumReduceOp,
+        domain: &MirVirtualReduceDomain,
+        plan: &MirDeviceSpaceFactorPlan,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        match plan.output_binding {
+            MirDeviceOutputBinding::ScalarScore {
+                output_width,
+                has_fallback,
+            } => {
+                if !matches!(op.op, MirReduceOp::Min | MirReduceOp::Max)
+                    || has_fallback != domain.has_fallback
+                {
+                    self.error(
+                        span,
+                        "scalar factor plan output binding mismatches reduction operator or fallback",
+                    );
+                }
+                if domain.has_fallback {
+                    let valid_fallback = match call.args.first() {
+                        Some(MirOperand::Constant(MirConstant::Int(v))) => {
+                            output_width.fits_i128(i128::from(*v), i128::from(*v))
+                        }
+                        Some(MirOperand::Constant(MirConstant::UInt(v))) => {
+                            output_width.fits_i128(i128::from(*v), i128::from(*v))
+                        }
+                        _ => false,
+                    };
+                    if !valid_fallback {
+                        self.error(
+                            span,
+                            "scalar factor plan fallback operand must be an integer constant fitting output_width",
+                        );
+                    }
+                }
+                let Some((actual_width, (lo, hi))) =
+                    self.exact_signed_device_width(call.return_ty.semantic_id())
+                else {
+                    self.error(
+                        span,
+                        "scalar factor plan call return type must be an exact signed 32-bit or 64-bit integer",
+                    );
+                    return;
+                };
+                if actual_width != output_width {
+                    self.error(
+                        span,
+                        "scalar factor plan output width must exactly match call return type width",
+                    );
+                }
+                if !output_width.fits_range(plan.proven_score_range)
+                    || i128::from(plan.proven_score_range.lo) < lo
+                    || i128::from(plan.proven_score_range.hi) > hi
+                {
+                    self.error(
+                        span,
+                        "scalar factor plan proven score range exceeds output integer width",
+                    );
+                }
+            }
+            MirDeviceOutputBinding::ArgPointCoordinates { rank } => {
+                if !matches!(op.op, MirReduceOp::ArgMin | MirReduceOp::ArgMax)
+                    || usize::from(rank) != op.coordinates.len()
+                    || domain.has_fallback
+                {
+                    self.error(
+                        span,
+                        "arg factor plan output binding mismatches operator, rank, or fallback",
+                    );
+                }
+                let valid_point = self.peel_aliases(call.return_ty.semantic_id()).is_some_and(
+                    |peeled| match self.context.types.get(peeled) {
+                        Type::Point(SpaceRef::Named(space_id)) => self
+                            .context
+                            .types
+                            .space_domain(*space_id)
+                            .is_none_or(|spec| spec.axes.len() == usize::from(rank)),
+                        Type::Point(_) => true,
+                        _ => false,
+                    },
+                );
+                let valid_return = valid_point
+                    || self.aliased_tuple_arity(call.return_ty) == Some(op.coordinates.len());
+                if !valid_return {
+                    self.error(
+                        span,
+                        "arg factor plan call return type must be a rank-matched space point or coordinate tuple",
+                    );
+                }
+            }
+        }
+    }
+
+    fn validate_factor_plan_extents_and_domains(
+        &mut self,
+        op: &MirFilumReduceOp,
+        domain: &MirVirtualReduceDomain,
+        plan: &MirDeviceSpaceFactorPlan,
+        span: Span,
+    ) -> Option<Vec<(i128, i128)>> {
+        if plan.ordered_extents != domain.extents
+            || plan.ordered_extents.is_empty()
+            || plan.ordered_extents.iter().any(|&extent| extent == 0)
+        {
+            self.error(
+                span,
+                "virtual space factor plan ordered extents are empty or mismatch domain extents",
+            );
+        }
+        let rank = plan.ordered_extents.len();
+        let coords_match = op.coordinates.len() == rank
+            && plan.coordinate_locals.len() == rank
+            && plan
+                .coordinate_locals
+                .iter()
+                .zip(&op.coordinates)
+                .all(|(local, coord)| *local == coord.local);
+        if !coords_match || plan.term_binder != op.term_binder {
+            self.error(
+                span,
+                "virtual space factor plan coordinate locals or term binder mismatch reduction binders",
+            );
+        }
+        if plan.axis_domains.len() != rank {
+            self.error(
+                span,
+                "virtual space factor plan axis domain count mismatches domain rank",
+            );
+            return None;
+        }
+        let mut bounds = Vec::with_capacity(rank);
+        for (axis_index, axis_domain) in plan.axis_domains.iter().enumerate() {
+            let expected_len = plan.ordered_extents.get(axis_index).copied();
+            let actual_len = match axis_domain {
+                MirDeviceAxisDomain::Range { len, .. } => Some(*len),
+                MirDeviceAxisDomain::ExplicitValues(values) => u64::try_from(values.len()).ok(),
+            };
+            let Some(axis_bounds) = factor_axis_domain_bounds(axis_domain) else {
+                self.error(
+                    span,
+                    "virtual space factor plan axis domain has empty or overflowing bounds",
+                );
+                return None;
+            };
+            if actual_len != expected_len {
+                self.error(
+                    span,
+                    "virtual space factor plan axis domain length mismatches ordered extent",
+                );
+            }
+            bounds.push(axis_bounds);
+        }
+        Some(bounds)
+    }
+
+    fn validate_factor_plan_membership_and_captures(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        op: &MirFilumReduceOp,
+        domain: &MirVirtualReduceDomain,
+        plan: &MirDeviceSpaceFactorPlan,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(term_captures) = op
+            .term_captures
+            .and_then(|count| usize::try_from(count).ok())
+        else {
+            self.error(
+                span,
+                "virtual space factor plan requires term helper captures metadata",
+            );
+            return;
+        };
+        let prefix = usize::from(domain.has_fallback);
+        let Some(predicate_captures) = usize::try_from(domain.predicate_captures).ok() else {
+            self.error(
+                span,
+                "virtual space factor plan predicate captures overflow usize",
+            );
+            return;
+        };
+        let rank = plan.ordered_extents.len();
+        let Some(pred_captures_start) = prefix
+            .checked_add(term_captures)
+            .and_then(|n| n.checked_add(1))
+        else {
+            self.error(
+                span,
+                "virtual space factor plan predicate capture offset overflows usize",
+            );
+            return;
+        };
+        let Some(pred_index) = pred_captures_start.checked_add(predicate_captures) else {
+            self.error(
+                span,
+                "virtual space factor plan predicate helper offset overflows usize",
+            );
+            return;
+        };
+        let pred_fn = pred_index
+            .checked_sub(0)
+            .and_then(|idx| call.args.get(idx))
+            .and_then(|arg| match arg {
+                MirOperand::Constant(MirConstant::Function(id)) => {
+                    scope.functions_by_id.get(id).copied()
+                }
+                _ => None,
+            });
+        let Some(pred_fn) = pred_fn else {
+            self.error(
+                span,
+                "virtual space factor plan predicate helper function does not resolve",
+            );
+            return;
+        };
+        let expected_pred_params = predicate_captures
+            .checked_add(rank)
+            .and_then(|n| n.checked_add(1));
+        if expected_pred_params != Some(pred_fn.params.len()) {
+            self.error(
+                span,
+                "virtual space factor plan predicate helper parameter count mismatches captures and rank",
+            );
+        }
+        let pred_returns_bool = self
+            .peel_aliases(pred_fn.return_ty.semantic_id())
+            .is_some_and(|peeled| {
+                matches!(
+                    self.context.types.get(peeled),
+                    Type::Primitive(Primitive::Bool)
+                )
+            });
+        if !pred_returns_bool {
+            self.error(
+                span,
+                "virtual space factor plan predicate helper must return boolean",
+            );
+        }
+        if predicate_captures > 0 && pred_fn.params.len() >= predicate_captures {
+            if let Some(capture_args) = call.args.get(pred_captures_start..pred_index) {
+                self.validate_helper_captures(
+                    scope,
+                    capture_args,
+                    &pred_fn.params[..predicate_captures],
+                    span,
+                    "virtual space factor plan predicate capture type mismatch",
+                );
+            }
+        }
+
+        match plan.membership {
+            MirDeviceMembership::Unconstrained => {
+                if domain.predicate_captures != 0 {
+                    self.error(
+                        span,
+                        "unconstrained virtual space factor plan cannot declare predicate captures",
+                    );
+                }
+                if !is_trivial_unconstrained_predicate_fn(pred_fn) {
+                    self.error(
+                        span,
+                        "unconstrained virtual space factor plan requires a side-effect-free predicate helper that always returns true",
+                    );
+                }
+            }
+            MirDeviceMembership::PredicateHelper {
+                predicate_captures: expected,
+            } => {
+                if expected != domain.predicate_captures {
+                    self.error(
+                        span,
+                        "virtual space factor plan predicate captures mismatch virtual domain",
+                    );
+                }
+            }
+        }
+
+        if self
+            .exact_signed_device_width(op.term_ty.semantic_id())
+            .is_none()
+        {
+            self.error(
+                span,
+                "virtual space factor plan op.term_ty must be an exact signed 32-bit or 64-bit integer",
+            );
+        }
+
+        let Some(MirOperand::Constant(MirConstant::Function(term_fn_id))) = prefix
+            .checked_add(term_captures)
+            .and_then(|idx| call.args.get(idx))
+        else {
+            self.error(
+                span,
+                "virtual space factor plan term helper function operand is missing",
+            );
+            return;
+        };
+        let Some(term_fn) = scope.functions_by_id.get(term_fn_id).copied() else {
+            self.error(
+                span,
+                "virtual space factor plan term helper function does not resolve",
+            );
+            return;
+        };
+        self.require_exact(
+            term_fn.return_ty,
+            op.term_ty,
+            span,
+            "virtual space factor plan term helper return type mismatch",
+        );
+        let expected_params = term_captures
+            .checked_add(rank)
+            .and_then(|n| n.checked_add(1));
+        if expected_params != Some(term_fn.params.len()) {
+            self.error(
+                span,
+                "virtual space factor plan term helper parameter count mismatches captures and coordinates",
+            );
+            return;
+        }
+        let coord_params_match = term_fn.params[term_captures..term_captures + rank]
+            .iter()
+            .zip(&plan.coordinate_locals)
+            .all(|(param, local)| param.local == *local);
+        if !coord_params_match || term_fn.params[term_captures + rank].local != plan.term_binder {
+            self.error(
+                span,
+                "virtual space factor plan coordinate locals or term binder mismatch term helper parameters",
+            );
+        }
+
+        let mut seen_capture_indices = FxHashSet::default();
+        for (expected_idx, capture) in plan.captures.iter().enumerate() {
+            if usize::try_from(capture.id.0).ok() != Some(expected_idx) {
+                self.error(
+                    span,
+                    "virtual space factor plan capture id does not match dense capture index",
+                );
+            }
+            let Ok(tc_idx) = usize::try_from(capture.term_capture_index) else {
+                self.error(
+                    span,
+                    "virtual space factor plan term capture index overflows usize",
+                );
+                continue;
+            };
+            if tc_idx >= term_captures || !seen_capture_indices.insert(tc_idx) {
+                self.error(
+                    span,
+                    "virtual space factor plan term capture index is out of range or duplicated",
+                );
+                continue;
+            }
+            let Some(param) = term_fn.params.get(tc_idx) else {
+                self.error(
+                    span,
+                    "virtual space factor plan term capture parameter is out of range",
+                );
+                continue;
+            };
+            if param.local != capture.param_local {
+                self.error(
+                    span,
+                    "virtual space factor plan capture param local mismatches term helper parameter",
+                );
+            }
+            let Some(arg_ty) = prefix
+                .checked_add(tc_idx)
+                .and_then(|arg_idx| call.args.get(arg_idx))
+                .and_then(|arg| self.validate_operand(scope, arg, span))
+            else {
+                self.error(
+                    span,
+                    "virtual space factor plan capture operand is missing or ill-typed",
+                );
+                continue;
+            };
+            self.validate_factor_capture_kind(capture, arg_ty, param.ty, span);
+        }
+    }
+
+    fn validate_factor_capture_kind(
+        &mut self,
+        capture: &crate::MirDeviceFactorCapture,
+        arg_ty: MirType,
+        param_ty: MirType,
+        span: Span,
+    ) {
+        self.require_assignable(
+            arg_ty,
+            param_ty,
+            span,
+            "virtual space factor plan capture operand is not assignable to term parameter",
+        );
+        match &capture.kind {
+            MirDeviceFactorCaptureKind::Scalar { width } => {
+                if self.exact_signed_device_width_unaccess(arg_ty.semantic_id()) != Some(*width)
+                    || self.exact_signed_device_width_unaccess(param_ty.semantic_id())
+                        != Some(*width)
+                {
+                    self.error(
+                        span,
+                        "virtual space factor plan scalar capture type must match declared signed integer width",
+                    );
+                }
+            }
+            MirDeviceFactorCaptureKind::ReadOnlyTensor {
+                rank,
+                elem_width,
+                shape,
+            } => {
+                if *rank == 0 || shape.len() != usize::from(*rank) || shape.contains(&0) {
+                    self.error(
+                        span,
+                        "virtual space factor plan read-only tensor capture has invalid rank or shape",
+                    );
+                    return;
+                }
+                for ty in [arg_ty, param_ty] {
+                    let Some((saw_mut, peeled)) =
+                        self.peel_aliases_and_access_checked(ty.semantic_id())
+                    else {
+                        self.error(
+                            span,
+                            "virtual space factor plan tensor capture has cyclic alias",
+                        );
+                        continue;
+                    };
+                    if saw_mut {
+                        self.error(
+                            span,
+                            "virtual space factor plan tensor capture cannot be mutable",
+                        );
+                        continue;
+                    }
+                    let Type::Tensor(elem_ty, shape_id) = *self.context.types.get(peeled) else {
+                        self.error(
+                            span,
+                            "virtual space factor plan tensor capture operand is not a tensor",
+                        );
+                        continue;
+                    };
+                    if self
+                        .static_tensor_rank(MirType::semantic(peeled))
+                        .is_some_and(|static_rank| static_rank != usize::from(*rank))
+                    {
+                        self.error(
+                            span,
+                            "virtual space factor plan tensor capture rank mismatches tensor type",
+                        );
+                    }
+                    let Some(static_dims) =
+                        i64s_from_literal_index(shape_id, self.context.types.as_table())
+                    else {
+                        self.error(
+                            span,
+                            "virtual space factor plan tensor capture requires known static tensor shape",
+                        );
+                        continue;
+                    };
+                    let converted = static_dims
+                        .into_iter()
+                        .map(|dim| u64::try_from(dim).ok())
+                        .collect::<Option<Vec<_>>>();
+                    if converted.as_deref() != Some(shape.as_slice()) {
+                        self.error(
+                            span,
+                            "virtual space factor plan tensor capture static shape mismatches tensor type",
+                        );
+                    }
+                    if self.exact_signed_device_width_unaccess(elem_ty) != Some(*elem_width) {
+                        self.error(
+                            span,
+                            "virtual space factor plan tensor capture element type must match declared signed integer width",
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn validate_factor_plan_ranges_and_widths(
+        &mut self,
+        plan: &MirDeviceSpaceFactorPlan,
+        span: Span,
+    ) {
+        if !matches!(plan.device_max_bits, 32 | 64) {
+            self.error(
+                span,
+                "virtual space factor plan device_max_bits must be 32 or 64",
+            );
+        }
+        if plan.table_cell_width > plan.accumulator_width
+            || plan.accumulator_width.bits() > plan.device_max_bits
+        {
+            self.error(
+                span,
+                "virtual space factor plan carrier widths exceed device ceiling or table_cell_width > accumulator_width",
+            );
+        }
+        if !plan.proven_score_range.is_valid()
+            || !plan.proven_intermediate_hull.is_valid()
+            || !plan.constant.proven_range.is_valid()
+            || plan.unary.iter().any(|u| !u.proven_range.is_valid())
+            || plan.pairs.iter().any(|p| !p.proven_range.is_valid())
+        {
+            self.error(
+                span,
+                "virtual space factor plan contains an inverted proven integer range (lo > hi)",
+            );
+            return;
+        }
+        if !plan.table_cell_width.fits_range(plan.constant.proven_range)
+            || plan
+                .unary
+                .iter()
+                .any(|u| !plan.table_cell_width.fits_range(u.proven_range))
+            || plan
+                .pairs
+                .iter()
+                .any(|p| !plan.table_cell_width.fits_range(p.proven_range))
+        {
+            self.error(
+                span,
+                "virtual space factor plan factor range exceeds table_cell_width",
+            );
+        }
+
+        let hull_lo = i128::from(plan.proven_intermediate_hull.lo);
+        let hull_hi = i128::from(plan.proven_intermediate_hull.hi);
+        if !plan
+            .accumulator_width
+            .fits_range(plan.proven_intermediate_hull)
+            || !plan.accumulator_width.fits_range(plan.proven_score_range)
+            || i128::from(plan.proven_score_range.lo) < hull_lo
+            || i128::from(plan.proven_score_range.hi) > hull_hi
+        {
+            self.error(
+                span,
+                "virtual space factor plan score or hull exceeds accumulator_width or hull enclosure",
+            );
+        }
+
+        let mut acc_lo = i128::from(plan.constant.proven_range.lo);
+        let mut acc_hi = i128::from(plan.constant.proven_range.hi);
+        let mut check_prefix = |lo: i128, hi: i128| {
+            if !plan.accumulator_width.fits_i128(lo, hi) || lo < hull_lo || hi > hull_hi {
+                self.error(
+                    span,
+                    "virtual space factor plan re-summed factor bounds exceed accumulator_width or proven_intermediate_hull",
+                );
+                false
+            } else {
+                true
+            }
+        };
+        if !check_prefix(acc_lo, acc_hi) {
+            return;
+        }
+        for unary in &plan.unary {
+            let (Some(next_lo), Some(next_hi)) = (
+                acc_lo.checked_add(i128::from(unary.proven_range.lo)),
+                acc_hi.checked_add(i128::from(unary.proven_range.hi)),
+            ) else {
+                self.error(span, "virtual space factor plan running sum overflows i128");
+                return;
+            };
+            acc_lo = next_lo;
+            acc_hi = next_hi;
+            if !check_prefix(acc_lo, acc_hi) {
+                return;
+            }
+        }
+        for pair in &plan.pairs {
+            let (Some(next_lo), Some(next_hi)) = (
+                acc_lo.checked_add(i128::from(pair.proven_range.lo)),
+                acc_hi.checked_add(i128::from(pair.proven_range.hi)),
+            ) else {
+                self.error(span, "virtual space factor plan running sum overflows i128");
+                return;
+            };
+            acc_lo = next_lo;
+            acc_hi = next_hi;
+            if !check_prefix(acc_lo, acc_hi) {
+                return;
+            }
+        }
+        if acc_lo < i128::from(plan.proven_score_range.lo)
+            || acc_hi > i128::from(plan.proven_score_range.hi)
+        {
+            self.error(
+                span,
+                "virtual space factor plan final re-summed factor bounds exceed proven_score_range",
+            );
+        }
+    }
+
+    fn validate_factor_plan_factors_and_terms(
+        &mut self,
+        plan: &MirDeviceSpaceFactorPlan,
+        axis_bounds: Option<&[(i128, i128)]>,
+        span: Span,
+    ) {
+        let rank = plan.ordered_extents.len();
+        if plan.constant.slice.len_cells != 1 {
+            self.error(
+                span,
+                "virtual space factor plan constant slice must have len_cells == 1",
+            );
+        }
+        self.validate_factor_term_list(
+            plan,
+            &plan.constant.terms,
+            FactorAxisScope::Constant,
+            plan.constant.proven_range,
+            axis_bounds,
+            span,
+        );
+
+        let mut prev_unary_axis: Option<u32> = None;
+        for unary in &plan.unary {
+            if prev_unary_axis.is_some_and(|prev| prev >= unary.axis) {
+                self.error(
+                    span,
+                    "virtual space factor plan unary axes must be strictly ascending",
+                );
+            }
+            prev_unary_axis = Some(unary.axis);
+            let axis_idx = usize::try_from(unary.axis).ok();
+            let expected_extent = axis_idx.and_then(|idx| plan.ordered_extents.get(idx).copied());
+            if expected_extent != Some(unary.extent)
+                || axis_idx.is_none_or(|idx| idx >= rank)
+                || unary.slice.len_cells != unary.extent
+            {
+                self.error(
+                    span,
+                    "virtual space factor plan unary factor has out-of-range axis or mismatched extent",
+                );
+            }
+            self.validate_factor_term_list(
+                plan,
+                &unary.terms,
+                FactorAxisScope::Unary(unary.axis),
+                unary.proven_range,
+                axis_bounds,
+                span,
+            );
+        }
+
+        let mut prev_pair: Option<(u32, u32)> = None;
+        for pair in &plan.pairs {
+            let key = (pair.left_axis, pair.right_axis);
+            if prev_pair.is_some_and(|prev| prev >= key) {
+                self.error(
+                    span,
+                    "virtual space factor plan pairs must be strictly ascending and unique",
+                );
+            }
+            prev_pair = Some(key);
+            let left_idx = usize::try_from(pair.left_axis).ok();
+            let right_idx = usize::try_from(pair.right_axis).ok();
+            let left_ext = left_idx.and_then(|idx| plan.ordered_extents.get(idx).copied());
+            let right_ext = right_idx.and_then(|idx| plan.ordered_extents.get(idx).copied());
+            if pair.left_axis >= pair.right_axis
+                || right_idx.is_none_or(|idx| idx >= rank)
+                || left_ext != Some(pair.left_extent)
+                || right_ext != Some(pair.right_extent)
+                || pair.left_extent.checked_mul(pair.right_extent) != Some(pair.slice.len_cells)
+            {
+                self.error(
+                    span,
+                    "virtual space factor plan pair factor has invalid axis ordering, extent, or cell count",
+                );
+            }
+            self.validate_factor_term_list(
+                plan,
+                &pair.terms,
+                FactorAxisScope::Pair(pair.left_axis, pair.right_axis),
+                pair.proven_range,
+                axis_bounds,
+                span,
+            );
+        }
+    }
+
+    fn validate_factor_term_list(
+        &mut self,
+        plan: &MirDeviceSpaceFactorPlan,
+        terms: &[MirDeviceFactorTerm],
+        scope: FactorAxisScope,
+        proven_range: MirDeviceIntRange,
+        axis_bounds: Option<&[(i128, i128)]>,
+        span: Span,
+    ) {
+        let mut scalar_only = true;
+        let mut poly_iv = (0i128, 0i128);
+        let mut poly_ok = true;
+        let mut intermediates_ok = true;
+
+        let fits_cell = |iv: (i128, i128)| plan.table_cell_width.fits_i128(iv.0, iv.1);
+
+        for term in terms {
+            match *term {
+                MirDeviceFactorTerm::Constant { value } => {
+                    let iv = (i128::from(value), i128::from(value));
+                    if !fits_cell(iv) {
+                        self.error(
+                            span,
+                            "virtual space factor plan constant term exceeds table_cell_width",
+                        );
+                    }
+                    if let Some(next) = checked_iv_add(poly_iv, iv) {
+                        poly_iv = next;
+                        intermediates_ok &= fits_cell(poly_iv);
+                    } else {
+                        poly_ok = false;
+                    }
+                }
+                MirDeviceFactorTerm::AxisLinear { axis, coeff } => {
+                    if !scope.allows_axis(axis) {
+                        self.error(
+                            span,
+                            "virtual space factor plan AxisLinear term references disallowed axis",
+                        );
+                    }
+                    if let Some(x_iv) = axis_bounds
+                        .and_then(|b| usize::try_from(axis).ok().and_then(|i| b.get(i).copied()))
+                        && let Some(term_iv) =
+                            checked_iv_mul(x_iv, (i128::from(coeff), i128::from(coeff)))
+                        && let Some(next) = checked_iv_add(poly_iv, term_iv)
+                    {
+                        intermediates_ok &=
+                            fits_cell(x_iv) && fits_cell(term_iv) && fits_cell(next);
+                        poly_iv = next;
+                    } else {
+                        poly_ok = false;
+                    }
+                }
+                MirDeviceFactorTerm::AxisSquare { axis, coeff } => {
+                    if !scope.allows_axis(axis) {
+                        self.error(
+                            span,
+                            "virtual space factor plan AxisSquare term references disallowed axis",
+                        );
+                    }
+                    if let Some(x_iv) = axis_bounds
+                        .and_then(|b| usize::try_from(axis).ok().and_then(|i| b.get(i).copied()))
+                        && let Some(sq_iv) = checked_iv_square(x_iv)
+                        && let Some(term_iv) =
+                            checked_iv_mul(sq_iv, (i128::from(coeff), i128::from(coeff)))
+                        && let Some(next) = checked_iv_add(poly_iv, term_iv)
+                    {
+                        intermediates_ok &= fits_cell(x_iv)
+                            && fits_cell(sq_iv)
+                            && fits_cell(term_iv)
+                            && fits_cell(next);
+                        poly_iv = next;
+                    } else {
+                        poly_ok = false;
+                    }
+                }
+                MirDeviceFactorTerm::AxisPairProduct {
+                    left_axis,
+                    right_axis,
+                    coeff,
+                } => {
+                    if !scope.allows_pair(left_axis, right_axis) {
+                        self.error(
+                            span,
+                            "virtual space factor plan AxisPairProduct term references disallowed axes",
+                        );
+                    }
+                    if let (Some(lx), Some(rx)) = (
+                        axis_bounds.and_then(|b| {
+                            usize::try_from(left_axis)
+                                .ok()
+                                .and_then(|i| b.get(i).copied())
+                        }),
+                        axis_bounds.and_then(|b| {
+                            usize::try_from(right_axis)
+                                .ok()
+                                .and_then(|i| b.get(i).copied())
+                        }),
+                    ) && let Some(prod_iv) = checked_iv_mul(lx, rx)
+                        && let Some(term_iv) =
+                            checked_iv_mul(prod_iv, (i128::from(coeff), i128::from(coeff)))
+                        && let Some(next) = checked_iv_add(poly_iv, term_iv)
+                    {
+                        intermediates_ok &= fits_cell(lx)
+                            && fits_cell(rx)
+                            && fits_cell(prod_iv)
+                            && fits_cell(term_iv)
+                            && fits_cell(next);
+                        poly_iv = next;
+                    } else {
+                        poly_ok = false;
+                    }
+                }
+                MirDeviceFactorTerm::ScalarCapture { capture, .. } => {
+                    scalar_only = false;
+                    let valid_cap = usize::try_from(capture.0)
+                        .ok()
+                        .and_then(|idx| plan.captures.get(idx))
+                        .is_some_and(|cap| {
+                            matches!(cap.kind, MirDeviceFactorCaptureKind::Scalar { .. })
+                        });
+                    if !valid_cap {
+                        self.error(
+                            span,
+                            "virtual space factor plan ScalarCapture references invalid or non-scalar capture id",
+                        );
+                    }
+                }
+                MirDeviceFactorTerm::AxisByScalarCapture { axis, capture, .. } => {
+                    scalar_only = false;
+                    if !scope.allows_axis(axis) {
+                        self.error(
+                            span,
+                            "virtual space factor plan AxisByScalarCapture references disallowed axis",
+                        );
+                    }
+                    let valid_cap = usize::try_from(capture.0)
+                        .ok()
+                        .and_then(|idx| plan.captures.get(idx))
+                        .is_some_and(|cap| {
+                            matches!(cap.kind, MirDeviceFactorCaptureKind::Scalar { .. })
+                        });
+                    if !valid_cap {
+                        self.error(
+                            span,
+                            "virtual space factor plan AxisByScalarCapture references invalid or non-scalar capture id",
+                        );
+                    }
+                }
+                MirDeviceFactorTerm::RowSumTerm {
+                    row_extent,
+                    row_tensor_capture,
+                    row_dim,
+                    axis_dim,
+                    ..
+                } => {
+                    scalar_only = false;
+                    let cap = usize::try_from(row_tensor_capture.0)
+                        .ok()
+                        .and_then(|idx| plan.captures.get(idx));
+                    let Some(MirDeviceFactorCaptureKind::ReadOnlyTensor { rank, shape, .. }) =
+                        cap.map(|c| &c.kind)
+                    else {
+                        self.error(
+                            span,
+                            "virtual space factor plan RowSumTerm references invalid or non-tensor capture id",
+                        );
+                        continue;
+                    };
+                    if row_extent == 0
+                        || *rank != 1 + u8::from(axis_dim.is_some())
+                        || row_dim >= *rank
+                        || shape
+                            .get(usize::from(row_dim))
+                            .is_none_or(|&len| row_extent > len)
+                    {
+                        self.error(
+                            span,
+                            "virtual space factor plan RowSumTerm has invalid row_extent, tensor rank, or row_dim",
+                        );
+                    }
+                    if let Some((dim, axis, mode)) = axis_dim {
+                        if dim >= *rank || dim == row_dim {
+                            self.error(
+                                span,
+                                "virtual space factor plan RowSumTerm axis_dim is out of tensor rank or collides with row_dim",
+                            );
+                        }
+                        if !scope.allows_axis(axis) {
+                            self.error(
+                                span,
+                                "virtual space factor plan RowSumTerm references disallowed axis",
+                            );
+                        }
+                        let Some(&dim_len) = shape.get(usize::from(dim)) else {
+                            self.error(
+                                span,
+                                "virtual space factor plan RowSumTerm axis_dim exceeds tensor shape",
+                            );
+                            continue;
+                        };
+                        match mode {
+                            MirDeviceRowAxisIndexMode::CoordinatePosition => {
+                                let ext_ok = usize::try_from(axis)
+                                    .ok()
+                                    .and_then(|idx| plan.ordered_extents.get(idx).copied())
+                                    .is_some_and(|ext| ext <= dim_len);
+                                if !ext_ok {
+                                    self.error(
+                                        span,
+                                        "virtual space factor plan RowSumTerm CoordinatePosition extent exceeds tensor dimension",
+                                    );
+                                }
+                            }
+                            MirDeviceRowAxisIndexMode::AxisValue => {
+                                let val_ok = axis_bounds
+                                    .and_then(|b| {
+                                        usize::try_from(axis)
+                                            .ok()
+                                            .and_then(|idx| b.get(idx).copied())
+                                    })
+                                    .is_some_and(|(lo, hi)| {
+                                        lo >= 0
+                                            && u64::try_from(hi)
+                                                .is_ok_and(|hi_u64| hi_u64 < dim_len)
+                                    });
+                                if !val_ok {
+                                    self.error(
+                                        span,
+                                        "virtual space factor plan RowSumTerm AxisValue range exceeds tensor dimension",
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !poly_ok || !intermediates_ok || !fits_cell(poly_iv) {
+            self.error(
+                span,
+                "virtual space factor plan polynomial bounds or intermediates exceed table_cell_width",
+            );
+        }
+        if scalar_only
+            && poly_ok
+            && (poly_iv.0 < i128::from(proven_range.lo) || poly_iv.1 > i128::from(proven_range.hi))
+        {
+            self.error(
+                span,
+                "virtual space factor plan scalar-only polynomial range exceeds factor proven_range",
+            );
+        }
+    }
+
+    fn validate_factor_plan_scratch_layout(&mut self, plan: &MirDeviceSpaceFactorPlan, span: Span) {
+        let scratch = &plan.scratch;
+        if scratch.cell_size_bytes != plan.table_cell_width.bytes()
+            || scratch.alignment_bytes < scratch.cell_size_bytes
+            || !scratch.alignment_bytes.is_power_of_two()
+            || scratch.max_address_bytes > u64::from(u32::MAX)
+        {
+            self.error(
+                span,
+                "virtual space factor plan scratch geometry or address limit is invalid",
+            );
+            return;
+        }
+        let mask = scratch.alignment_bytes - 1;
+        let mut cell_cursor = 0u64;
+        let mut byte_cursor = 0u64;
+
+        let slices = std::iter::once(&plan.constant.slice)
+            .chain(plan.unary.iter().map(|u| &u.slice))
+            .chain(plan.pairs.iter().map(|p| &p.slice));
+        for slice in slices {
+            let Some(expected_len_bytes) = slice.len_cells.checked_mul(scratch.cell_size_bytes)
+            else {
+                self.error(
+                    span,
+                    "virtual space factor plan slice byte length overflows u64",
+                );
+                return;
+            };
+            let Some(expected_offset_bytes) = byte_cursor.checked_add(mask).map(|v| v & !mask)
+            else {
+                self.error(
+                    span,
+                    "virtual space factor plan slice alignment overflows u64",
+                );
+                return;
+            };
+            if slice.offset_cells != cell_cursor
+                || slice.offset_bytes != expected_offset_bytes
+                || slice.len_bytes != expected_len_bytes
+            {
+                self.error(
+                    span,
+                    "virtual space factor plan slices overlap, are misaligned, or have wrong cell/byte offsets",
+                );
+                return;
+            }
+            let Some(next_cells) = cell_cursor.checked_add(slice.len_cells) else {
+                self.error(span, "virtual space factor plan cell cursor overflows u64");
+                return;
+            };
+            let Some(next_bytes) = slice.offset_bytes.checked_add(slice.len_bytes) else {
+                self.error(span, "virtual space factor plan byte cursor overflows u64");
+                return;
+            };
+            cell_cursor = next_cells;
+            byte_cursor = next_bytes;
+        }
+
+        let Some(padded_total) = byte_cursor.checked_add(mask).map(|v| v & !mask) else {
+            self.error(
+                span,
+                "virtual space factor plan padded byte total overflows u64",
+            );
+            return;
+        };
+        if cell_cursor != scratch.logical_cell_count
+            || padded_total != scratch.padded_total_bytes
+            || scratch.padded_total_bytes > scratch.max_scratch_bytes
+            || scratch.padded_total_bytes > scratch.max_address_bytes
+        {
+            self.error(
+                span,
+                "virtual space factor plan scratch totals exceed scratch budget or address limit",
+            );
+        }
+    }
+
+    fn peel_aliases_and_access_checked(&self, mut ty_id: TypeId) -> Option<(bool, TypeId)> {
+        let mut seen = FxHashSet::default();
+        let mut saw_mut = false;
+        loop {
+            if !seen.insert(ty_id) {
+                return None;
+            }
+            let (marker, unaccess) = self.context.types.peel_access_marker(ty_id);
+            if matches!(marker, Some(AccessMarker::Mut)) {
+                saw_mut = true;
+            }
+            if let Type::Alias(_, inner) = self.context.types.get(unaccess) {
+                ty_id = *inner;
+            } else {
+                return Some((saw_mut, unaccess));
+            }
+        }
+    }
+
+    fn exact_signed_device_width(
+        &self,
+        ty_id: TypeId,
+    ) -> Option<(MirDeviceIntWidth, (i128, i128))> {
+        let peeled = self.peel_aliases(ty_id)?;
+        match self.context.types.get(peeled) {
+            Type::Primitive(Primitive::Int | Primitive::Signed) => Some((
+                MirDeviceIntWidth::I64,
+                (i128::from(i64::MIN), i128::from(i64::MAX)),
+            )),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_signed_int() => {
+                let range = width.integer_range()?;
+                match width.int_bit_width()? {
+                    32 => Some((MirDeviceIntWidth::I32, range)),
+                    64 => Some((MirDeviceIntWidth::I64, range)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn exact_signed_device_width_unaccess(&self, ty_id: TypeId) -> Option<MirDeviceIntWidth> {
+        let (saw_mut, peeled) = self.peel_aliases_and_access_checked(ty_id)?;
+        if saw_mut {
+            return None;
+        }
+        self.exact_signed_device_width(peeled).map(|(w, _)| w)
+    }
+}
+
+fn is_trivial_unconstrained_predicate_fn(pred_fn: &crate::MirFunction) -> bool {
+    if pred_fn.blocks.is_empty() {
+        return false;
+    }
+    let mut saw_return = false;
+    for block in &pred_fn.blocks {
+        if block.statements.iter().any(|stmt| {
+            matches!(
+                stmt.kind,
+                MirStatementKind::Call { .. } | MirStatementKind::RuntimeCall { .. }
+            )
+        }) {
+            return false;
+        }
+        match &block.terminator.kind {
+            MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Bool(true)))) => {
+                saw_return = true;
+            }
+            MirTerminatorKind::Goto(_)
+            | MirTerminatorKind::Branch { .. }
+            | MirTerminatorKind::Switch { .. } => {}
+            _ => return false,
+        }
+    }
+    saw_return
+}
+
+#[derive(Clone, Copy)]
+enum FactorAxisScope {
+    Constant,
+    Unary(u32),
+    Pair(u32, u32),
+}
+
+impl FactorAxisScope {
+    const fn allows_axis(self, axis: u32) -> bool {
+        match self {
+            Self::Constant => false,
+            Self::Unary(expected) => axis == expected,
+            Self::Pair(left, right) => axis == left || axis == right,
+        }
+    }
+
+    const fn allows_pair(self, left_axis: u32, right_axis: u32) -> bool {
+        match self {
+            Self::Pair(left, right) => left_axis == left && right_axis == right,
+            Self::Constant | Self::Unary(_) => false,
+        }
+    }
+}
+
+fn factor_axis_domain_bounds(domain: &MirDeviceAxisDomain) -> Option<(i128, i128)> {
+    match domain {
+        MirDeviceAxisDomain::Range { start, step, len } => {
+            if *len == 0 || *step == 0 {
+                return None;
+            }
+            let offset = i128::from(*step).checked_mul(i128::from(*len - 1))?;
+            let last = i128::from(*start).checked_add(offset)?;
+            if i64::try_from(last).is_err() {
+                return None;
+            }
+            let first = i128::from(*start);
+            Some((first.min(last), first.max(last)))
+        }
+        MirDeviceAxisDomain::ExplicitValues(values) => {
+            let first = *values.first()?;
+            let (mut lo, mut hi) = (first, first);
+            let mut seen = FxHashSet::default();
+            for &value in values {
+                if !seen.insert(value) {
+                    return None;
+                }
+                lo = lo.min(value);
+                hi = hi.max(value);
+            }
+            Some((i128::from(lo), i128::from(hi)))
+        }
+    }
+}
+
+fn checked_iv_add((l_lo, l_hi): (i128, i128), (r_lo, r_hi): (i128, i128)) -> Option<(i128, i128)> {
+    Some((l_lo.checked_add(r_lo)?, l_hi.checked_add(r_hi)?))
+}
+
+fn checked_iv_mul((l_lo, l_hi): (i128, i128), (r_lo, r_hi): (i128, i128)) -> Option<(i128, i128)> {
+    let p1 = l_lo.checked_mul(r_lo)?;
+    let p2 = l_lo.checked_mul(r_hi)?;
+    let p3 = l_hi.checked_mul(r_lo)?;
+    let p4 = l_hi.checked_mul(r_hi)?;
+    Some((p1.min(p2).min(p3).min(p4), p1.max(p2).max(p3).max(p4)))
+}
+
+fn checked_iv_square((lo, hi): (i128, i128)) -> Option<(i128, i128)> {
+    if lo <= 0 && 0 <= hi {
+        let max_abs = lo.unsigned_abs().max(hi.unsigned_abs());
+        let sq = i128::try_from(max_abs.checked_mul(max_abs)?).ok()?;
+        Some((0, sq))
+    } else {
+        let s_lo = i128::try_from(lo.unsigned_abs().checked_mul(lo.unsigned_abs())?).ok()?;
+        let s_hi = i128::try_from(hi.unsigned_abs().checked_mul(hi.unsigned_abs())?).ok()?;
+        Some((s_lo.min(s_hi), s_lo.max(s_hi)))
     }
 }

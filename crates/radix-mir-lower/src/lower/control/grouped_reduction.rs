@@ -784,6 +784,7 @@ impl FunctionBuilder<'_> {
         );
         args.push(MirOperand::Constant(MirConstant::Function(id)));
         args.extend(group_args);
+        let term_params = nested.storage.params.clone();
         self.synthetics.functions.push(MirFunction {
             id,
             source: None,
@@ -839,7 +840,34 @@ impl FunctionBuilder<'_> {
             let predicate_captures = u32::try_from(predicate_args.len()).ok()?;
             args.extend(predicate_args);
             args.push(MirOperand::Constant(MirConstant::Function(predicate)));
-            Some(radix_mir::MirVirtualReduceDomain { extents: domain.extents_u64()?, has_fallback, predicate_captures })
+            let integer_factor_plan =
+                self.build_device_space_factor_plan(&super::reduction::space_opt::DeviceFactorPlanRequest {
+                    virtual_domain: domain,
+                    virtual_filter,
+                    op,
+                    form,
+                    coordinates,
+                    coordinate_facts: &coordinate_facts,
+                    binding,
+                    conversion,
+                    named_axes: &named_axes,
+                    body,
+                    has_fallback,
+                    fallback_operand: has_fallback.then(|| args.first()).flatten(),
+                    predicate_captures,
+                    captures: &captures,
+                    term_params: &term_params,
+                    binder_local,
+                    group: group.as_ref(),
+                    result_mir_ty,
+                    expr,
+                });
+            Some(radix_mir::MirVirtualReduceDomain {
+                extents: domain.extents_u64()?,
+                has_fallback,
+                predicate_captures,
+                integer_factor_plan,
+            })
         } else {
             None
         };

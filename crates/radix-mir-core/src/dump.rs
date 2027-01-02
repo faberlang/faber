@@ -595,7 +595,7 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         // is rendered as 0, indistinguishable from symbol ID 0. The captured flat term body and
         // binder/result locals are omitted; the scan below uses 0 axes for absent grouping.
         MirIntrinsic::ThreadReduce(op) => format!(
-            "filum_reduce op={} form={} lane_width={} term_binder={} coordinates={}{}{}",
+            "filum_reduce op={} form={} lane_width={} term_binder={} coordinates={}{}{}{}",
             op.op.name(),
             op.form.name(),
             op.lane_width,
@@ -613,7 +613,19 @@ fn intrinsic(value: &MirIntrinsic) -> String {
                     .iter()
                     .map(|key| key.captures)
                     .collect::<Vec<_>>()
-            ))
+            )),
+            op.virtual_domain
+                .as_ref()
+                .and_then(|domain| domain.integer_factor_plan.as_ref())
+                .map_or_else(String::new, |plan| format!(
+                    " factor_plan(op={} extents={:?} cell=i{} acc=i{} cells={} bytes={})",
+                    plan.op.name(),
+                    plan.ordered_extents,
+                    plan.table_cell_width.bits(),
+                    plan.accumulator_width.bits(),
+                    plan.scratch.logical_cell_count,
+                    plan.scratch.padded_total_bytes,
+                ))
         ),
         MirIntrinsic::Scan(op) => format!(
             "scan op={} total={:?} reverse={} rank={} term_ty={} result_ty={} term_captures={} group_axes={}",

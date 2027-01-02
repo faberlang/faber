@@ -43,6 +43,8 @@ mod lane_op_test;
 #[cfg(test)]
 mod rational_test;
 #[cfg(test)]
+mod space_opt_device_plan_test;
+#[cfg(test)]
 mod tensor_expansion_test;
 #[cfg(test)]
 mod vector_expand_test;
