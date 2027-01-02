@@ -272,7 +272,7 @@ pub fn reemit_faber_with_extra_contract(
     .into_reemit_result()
 }
 
-fn reemit_faber_staged_inner(
+pub(super) fn reemit_faber_staged_inner(
     source_session: &Session,
     emit_pack: &LocalePack,
     name: &str,

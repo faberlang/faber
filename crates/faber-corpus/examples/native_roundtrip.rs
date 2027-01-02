@@ -2,6 +2,7 @@
 
 use clap::{Parser, Subcommand};
 use faber_corpus::native_roundtrip::inventory::{run_inventory, write_inventory_outputs};
+use faber_corpus::native_roundtrip::normalize::{run_normalize, write_normalize_outputs};
 use faber_corpus::native_roundtrip::reference::{run_reference, write_reference_outputs};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -43,6 +44,21 @@ enum Command {
         #[arg(long)]
         library_home: Option<PathBuf>,
     },
+    /// Emit program/test sections, reconstruct raw documents, and apply the frozen canonical formatter.
+    Normalize {
+        /// Path to the corpus suite directory (must contain `corpus.toml`).
+        #[arg(long)]
+        suite: PathBuf,
+        /// Output directory where `normalize.jsonl`, `normalize_summary.json`, and `blobs/` are written.
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional exact repo-relative path to normalize a single case.
+        #[arg(long)]
+        case: Option<PathBuf>,
+        /// Optional library-home override (defaults to `<repo_root>/native`).
+        #[arg(long)]
+        library_home: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -57,6 +73,13 @@ fn main() -> ExitCode {
             library_home,
         } => run_reference(&suite, case.as_deref(), library_home.as_deref())
             .and_then(|output| write_reference_outputs(&out, &output)),
+        Command::Normalize {
+            suite,
+            out,
+            case,
+            library_home,
+        } => run_normalize(&suite, case.as_deref(), library_home.as_deref())
+            .and_then(|output| write_normalize_outputs(&out, &output)),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

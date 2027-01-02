@@ -1380,7 +1380,38 @@ fn formatted_source_for_write_impl(
     (String, Vec<radix::module::diagnostics::Diagnostic>),
     super::format_sections::WriteAssembleError,
 > {
-    use super::format_sections::{WriteAssembleError, check_signed_document_unchanged};
+    use super::format_sections::check_signed_document_unchanged;
+    let name = path.display().to_string();
+    let (document, warnings, unknown) =
+        formatted_source_for_write_core(path, raw, formatted_body, report)?;
+    if report {
+        let split = split_frontmatter(raw).map_err(|error| {
+            super::format_sections::WriteAssembleError::Message(format!("{name}: {error}"))
+        })?;
+        check_signed_document_unchanged(&name, &split, raw, &document)?;
+    }
+    for marker in unknown.into_iter().filter(|_| report) {
+        eprintln!(
+            "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
+        );
+    }
+    Ok((document, warnings))
+}
+
+fn formatted_source_for_write_core(
+    path: &Path,
+    raw: &str,
+    formatted_body: &str,
+    collect_warnings: bool,
+) -> Result<
+    (
+        String,
+        Vec<radix::module::diagnostics::Diagnostic>,
+        Vec<String>,
+    ),
+    super::format_sections::WriteAssembleError,
+> {
+    use super::format_sections::WriteAssembleError;
     let name = path.display().to_string();
     let split = split_frontmatter(raw)
         .map_err(|error| WriteAssembleError::Message(format!("{name}: {error}")))?;
@@ -1397,7 +1428,7 @@ fn formatted_source_for_write_impl(
     let document = format!("{prefix}{body}{suffix}");
     let mut warnings = Vec::new();
     let document = if body != split.body && !split.ir_sections().is_empty() {
-        if report {
+        if collect_warnings {
             warnings.push(
                 radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
                     radix::module::diagnostics::DiagnosticId::FormatterSectionWarning,
@@ -1414,15 +1445,7 @@ fn formatted_source_for_write_impl(
         document
     };
     let (document, unknown) = super::format_sections::canonicalize_sections(&document);
-    if report {
-        check_signed_document_unchanged(&name, &split, raw, &document)?;
-    }
-    for marker in unknown.into_iter().filter(|_| report) {
-        eprintln!(
-            "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
-        );
-    }
-    Ok((document, warnings))
+    Ok((document, warnings, unknown))
 }
 
 /// Re-label a legacy bare `+++` … `+++` header pair as `+++ toml` … `+++ faber`.
@@ -2178,4 +2201,392 @@ pub(super) fn format_in_memory_for_mcp(
 /// Match the exact lowercase extension; recursive callers rely on this rather than parsing content.
 fn is_fab_file(path: &Path) -> bool {
     path.extension().and_then(|ext| ext.to_str()) == Some("fab")
+}
+
+/// Assembled complete document and non-fatal section metadata returned by batch reconstruction.
+#[cfg(feature = "hir-faber")]
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct BatchReconstructResult {
+    /// Complete reconstructed UTF-8 document.
+    pub document: String,
+    /// Structured formatter warnings (for example stale S-expression IR sections dropped).
+    pub warnings: Vec<radix::module::diagnostics::Diagnostic>,
+    /// Unknown section markers retained verbatim as anchors.
+    pub unknown_sections: Vec<String>,
+}
+
+/// Structured failure returned by [`reconstruct_document_for_batch`] without printing to stderr.
+#[cfg(feature = "hir-faber")]
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum BatchReconstructError {
+    /// Frontmatter or section syntax is invalid.
+    InvalidSections { reason: String },
+    /// A requested target section (`faber` or `faber test`) is absent from the original document.
+    MissingSection {
+        section: &'static str,
+        reason: String,
+    },
+    /// Reconstruction would mutate a signed/protected document (`E1978`).
+    ProtectedContent {
+        reason: String,
+        diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
+    },
+}
+
+/// Splice emitted `+++ faber` and/or `+++ faber test` bodies back into `raw_original`'s non-Faber
+/// structure (header, comments, licenses, `latex explain`, expected streams, `lean`, etc.) in
+/// canonical section order without printing warnings or errors to stderr.
+///
+/// # Errors
+///
+/// Returns [`BatchReconstructError`] when frontmatter/sections are invalid, a requested target
+/// section is absent, or reconstruction would mutate a signed/protected document.
+#[cfg(feature = "hir-faber")]
+#[doc(hidden)]
+pub fn reconstruct_document_for_batch(
+    path: &Path,
+    raw_original: &str,
+    emitted_program_body: Option<&str>,
+    emitted_test_body: Option<&str>,
+) -> Result<BatchReconstructResult, BatchReconstructError> {
+    use super::format_sections::{WriteAssembleError, check_signed_document_unchanged};
+
+    let name = path.display().to_string();
+    let original_split = split_frontmatter(raw_original).map_err(|error| {
+        BatchReconstructError::InvalidSections {
+            reason: format!("{name}: {error}"),
+        }
+    })?;
+    if emitted_program_body.is_some() && !original_split.has_program {
+        return Err(BatchReconstructError::MissingSection {
+            section: "faber",
+            reason: format!("{name}: document has no `+++ faber` program section to replace"),
+        });
+    }
+    if emitted_test_body.is_some() && original_split.test.is_none() {
+        return Err(BatchReconstructError::MissingSection {
+            section: "faber test",
+            reason: format!("{name}: document has no `+++ faber test` section to replace"),
+        });
+    }
+
+    let staged = match emitted_test_body {
+        Some(test_body) => splice_test_section_for_write(path, raw_original, test_body)
+            .map_err(|reason| BatchReconstructError::InvalidSections { reason })?,
+        None => raw_original.to_owned(),
+    };
+
+    let (document, warnings, unknown_sections) = match emitted_program_body {
+        Some(program_body) => formatted_source_for_write_core(path, &staged, program_body, true)
+            .map_err(|error| match error {
+                WriteAssembleError::Diagnostic(diag) => BatchReconstructError::ProtectedContent {
+                    reason: format_batch_diagnostic_reason(&diag),
+                    diagnostics: vec![diag],
+                },
+                WriteAssembleError::Message(reason) => {
+                    BatchReconstructError::InvalidSections { reason }
+                }
+            })?,
+        None => {
+            let (document, unknown_sections) =
+                super::format_sections::canonicalize_sections(&staged);
+            (document, Vec::new(), unknown_sections)
+        }
+    };
+
+    if let Err(WriteAssembleError::Diagnostic(diag)) =
+        check_signed_document_unchanged(&name, &original_split, raw_original, &document)
+    {
+        return Err(BatchReconstructError::ProtectedContent {
+            reason: format_batch_diagnostic_reason(&diag),
+            diagnostics: vec![diag],
+        });
+    }
+
+    Ok(BatchReconstructResult {
+        document,
+        warnings,
+        unknown_sections,
+    })
+}
+
+/// Fail-closed outcome of pinning `FormatStyle::Canonical`, `width = None`, and same source
+/// locale on one complete document.
+#[cfg(feature = "hir-faber")]
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum BatchFormatOutcome {
+    /// Every present Faber section (`+++ faber` and/or `+++ faber test`) genuinely re-emitted
+    /// and revalidated with zero error diagnostics, and the complete document reassembled cleanly.
+    Full {
+        document: String,
+        warnings: Vec<radix::module::diagnostics::Diagnostic>,
+        unknown_sections: Vec<String>,
+        program_reemitted: bool,
+        test_reemitted: bool,
+        source_diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
+        post_source_diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
+    },
+    /// Document requires a header-only fallback (for example IR-only), which is refused.
+    HeaderOnlyRefused {
+        reason: String,
+        diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
+    },
+    /// `split_frontmatter` failed with a layout error that CLI formatting would try to recover
+    /// via `recover_section_layout`; refused for batch canonicalization.
+    RecoveryRefused { reason: String },
+    /// Frontmatter or section structure is invalid or a target section disappeared.
+    InvalidSections { reason: String },
+    /// Canonicalization would mutate a signed/protected document (`E1978`).
+    ProtectedContent {
+        reason: String,
+        diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
+    },
+    /// Preparation, analysis, emission, comment preservation, or revalidation failed.
+    Failed {
+        stage: radix::module::driver::faber_format::FaberReemitStage,
+        analysis_ran: bool,
+        generator_invoked: bool,
+        reanalysis_ran: bool,
+        reanalysis_passed: bool,
+        source_diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
+        post_source_diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
+    },
+}
+
+/// Canonicalize one complete UTF-8 document under pinned `FormatStyle::Canonical`, `width = None`,
+/// and the document's own source locale (no locale translation), failing closed on header-only
+/// fallbacks, layout-only recovery, invalid sections, protected content, or any program/test
+/// re-emission failure.
+#[cfg(feature = "hir-faber")]
+#[doc(hidden)]
+#[must_use]
+pub fn canonicalize_document_for_batch(path: &Path, document: &str) -> BatchFormatOutcome {
+    use radix::module::driver::faber_format::{
+        FaberReemitStage, reemit_faber_staged, reemit_faber_test_section_staged,
+    };
+
+    let name = path.display().to_string();
+    let split = match split_frontmatter(document) {
+        Ok(split) => split,
+        Err(error) => {
+            let reason = format!("{name}: {error}");
+            if is_recoverable_section_layout_error(document, &error) {
+                return BatchFormatOutcome::RecoveryRefused { reason };
+            }
+            return BatchFormatOutcome::InvalidSections { reason };
+        }
+    };
+    if split.is_ir_only() {
+        return BatchFormatOutcome::HeaderOnlyRefused {
+            reason: "IR-only document has no source program to format".to_owned(),
+            diagnostics: Vec::new(),
+        };
+    }
+    if !split.has_program && split.test.is_none() {
+        return BatchFormatOutcome::HeaderOnlyRefused {
+            reason: "document has neither a Faber program nor a `+++ faber test` section"
+                .to_owned(),
+            diagnostics: Vec::new(),
+        };
+    }
+
+    let mut prepared = match prepare_format_session(path, document) {
+        Ok(prepared) => prepared,
+        Err(diagnostic) => {
+            return BatchFormatOutcome::Failed {
+                stage: FaberReemitStage::Prepare,
+                analysis_ran: false,
+                generator_invoked: false,
+                reanalysis_ran: false,
+                reanalysis_passed: false,
+                source_diagnostics: vec![*diagnostic],
+                post_source_diagnostics: Vec::new(),
+            };
+        }
+    };
+    prepared.session.config.format_style = radix::module::driver::FormatStyle::Canonical;
+    prepared.session.config.format_width = None;
+    let Some(emit_pack) = prepared.session.config.locale_pack.clone() else {
+        let diag = radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+            radix::module::diagnostics::DiagnosticId::Unresolved,
+            "format session did not resolve a source locale pack",
+        )
+        .with_phase(radix::module::diagnostics::DiagnosticPhase::Lex)
+        .with_file(name);
+        return BatchFormatOutcome::Failed {
+            stage: FaberReemitStage::Prepare,
+            analysis_ran: false,
+            generator_invoked: false,
+            reanalysis_ran: false,
+            reanalysis_passed: false,
+            source_diagnostics: vec![diag],
+            post_source_diagnostics: Vec::new(),
+        };
+    };
+
+    let context_name = prepared.context_path.display().to_string();
+    let mut source_diagnostics = Vec::new();
+    let mut post_source_diagnostics = Vec::new();
+
+    let emitted_program = if split.has_program {
+        let staged = reemit_faber_staged(&prepared.session, &emit_pack, &context_name, document);
+        let ok = staged.success()
+            && staged.analysis_ran
+            && staged.generator_invoked
+            && staged.reanalysis_ran
+            && staged.reanalysis_passed;
+        if !ok {
+            return BatchFormatOutcome::Failed {
+                stage: staged.stage,
+                analysis_ran: staged.analysis_ran,
+                generator_invoked: staged.generator_invoked,
+                reanalysis_ran: staged.reanalysis_ran,
+                reanalysis_passed: staged.reanalysis_passed,
+                source_diagnostics: staged.source_diagnostics,
+                post_source_diagnostics: staged.post_source_diagnostics,
+            };
+        }
+        source_diagnostics.extend(staged.source_diagnostics);
+        post_source_diagnostics.extend(staged.post_source_diagnostics);
+        staged.output.map(|output| output.code)
+    } else {
+        None
+    };
+
+    let emitted_test = if split.test.is_some() {
+        let Some(staged) = reemit_faber_test_section_staged(
+            &prepared.session,
+            &emit_pack,
+            &context_name,
+            document,
+        ) else {
+            return BatchFormatOutcome::InvalidSections {
+                reason: format!(
+                    "{name}: expected `+++ faber test` section disappeared during re-emission"
+                ),
+            };
+        };
+        let ok = staged.success()
+            && staged.analysis_ran
+            && staged.generator_invoked
+            && staged.reanalysis_ran
+            && staged.reanalysis_passed;
+        if !ok {
+            return BatchFormatOutcome::Failed {
+                stage: staged.stage,
+                analysis_ran: staged.analysis_ran,
+                generator_invoked: staged.generator_invoked,
+                reanalysis_ran: staged.reanalysis_ran,
+                reanalysis_passed: staged.reanalysis_passed,
+                source_diagnostics: staged.source_diagnostics,
+                post_source_diagnostics: staged.post_source_diagnostics,
+            };
+        }
+        source_diagnostics.extend(staged.source_diagnostics);
+        post_source_diagnostics.extend(staged.post_source_diagnostics);
+        staged.output.map(|output| output.code)
+    } else {
+        None
+    };
+
+    let program_reemitted = emitted_program.is_some();
+    let test_reemitted = emitted_test.is_some();
+    match reconstruct_document_for_batch(
+        path,
+        document,
+        emitted_program.as_deref(),
+        emitted_test.as_deref(),
+    ) {
+        Ok(reconstructed) => BatchFormatOutcome::Full {
+            document: reconstructed.document,
+            warnings: reconstructed.warnings,
+            unknown_sections: reconstructed.unknown_sections,
+            program_reemitted,
+            test_reemitted,
+            source_diagnostics,
+            post_source_diagnostics,
+        },
+        Err(BatchReconstructError::InvalidSections { reason })
+        | Err(BatchReconstructError::MissingSection { reason, .. }) => {
+            BatchFormatOutcome::InvalidSections { reason }
+        }
+        Err(BatchReconstructError::ProtectedContent {
+            reason,
+            diagnostics,
+        }) => BatchFormatOutcome::ProtectedContent {
+            reason,
+            diagnostics,
+        },
+    }
+}
+
+/// Thin probe result mirroring [`FormatDoc`] from `format_single_doc_with_style`.
+#[cfg(feature = "hir-faber")]
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum BatchSingleDocProbe {
+    /// Full canonical document returned by `format_single_doc_with_style`.
+    Full(String),
+    /// Header-only fallback returned by `format_single_doc_with_style`.
+    HeaderOnly { document: String, reason: String },
+}
+
+/// Invoke `format_single_doc_with_style` directly with `FormatStyle::Canonical` and `width = None`
+/// so batch tests can verify byte-for-byte parity and `FormatDoc::HeaderOnly` refusal detection.
+///
+/// # Errors
+///
+/// Returns the classified exit status produced by `format_single_doc_with_style`.
+#[cfg(feature = "hir-faber")]
+#[doc(hidden)]
+pub fn probe_single_doc_canonical(path: &Path, source: &str) -> Result<BatchSingleDocProbe, i32> {
+    format_single_doc_with_style(
+        path,
+        source,
+        None,
+        radix::module::driver::FormatStyle::Canonical,
+        radix::services::DiagnosticMode::Normal,
+        None,
+        &radix::module::driver::DiagnosticPolicy::default(),
+        false,
+    )
+    .map(|doc| match doc {
+        FormatDoc::Full(document) => BatchSingleDocProbe::Full(document),
+        FormatDoc::HeaderOnly { document, reason } => {
+            BatchSingleDocProbe::HeaderOnly { document, reason }
+        }
+    })
+}
+
+#[cfg(feature = "hir-faber")]
+fn is_recoverable_section_layout_error(
+    source: &str,
+    error: &radix::module::driver::FrontmatterError,
+) -> bool {
+    use radix::module::driver::FrontmatterError;
+    let has_ir = source.lines().any(|line| {
+        let line = line.trim_end_matches('\r');
+        line == "+++ sexp" || line.starts_with("+++ sexp ")
+    });
+    if has_ir || super::format_sections::has_signature_marker(source) {
+        return false;
+    }
+    matches!(
+        error,
+        FrontmatterError::UnknownFormat { .. }
+            | FrontmatterError::UnknownName { .. }
+            | FrontmatterError::EmptyTest { .. }
+            | FrontmatterError::DuplicateSection { .. }
+    )
+}
+
+#[cfg(feature = "hir-faber")]
+fn format_batch_diagnostic_reason(diag: &radix::module::diagnostics::Diagnostic) -> String {
+    match diag.code {
+        Some(code) => format!("{code}: {}", diag.message),
+        None => diag.message.clone(),
+    }
 }
