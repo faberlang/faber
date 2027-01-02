@@ -2,26 +2,36 @@
 locale = "en"
 
 +++ faber
-# Target-neutral native frontend candidate scaffold (`radix-frontend`).
+# Target-neutral native frontend candidate executable (`radix-frontend`).
 #
-# Self-contained pre-B1 entry point for Phase C (#4990, issue #5005):
-# exposes version/help output and returns an explicit unsupported response
-# until #5006 adopts the B1 protocol. Libraries own domain types once; this
-# executable owns CLI dispatch and process I/O only.
+# Phase C (#4990): exposes version/help smoke output and the bounded B1 batch
+# worker mode (#5006). Preserves explicit protocol error exit codes distinct
+# from typed `unsupported` case outcomes in responses.jsonl.
 
 import from "faber:console"
+import from "faber:fs"
 import from "faber:process"
+import from "./batch"
+import from "./request"
+import from "./response"
 
 const string BINARY_NAME = "radix-frontend"
+const string PROVIDER_NAME = "native_faber"
 const string FRONTEND_VERSION = "0.1.0"
+const string DEFAULT_REVISION = "dev"
+const string DEFAULT_LANE = "native_worker"
 const signed EXIT_OK = 0
 const signed EXIT_USAGE = 64
+const signed EXIT_PROTOCOL_ERROR = 65
 const signed EXIT_UNAVAILABLE = 69
 
 @ public
 union Action {
     Version,
     Help,
+    Batch {
+        batch.WorkerConfig config
+    },
     Unsupported {
         string reason
     },
@@ -37,7 +47,7 @@ fn version_text() → string {
 
 @ public
 fn usage_text() → string {
-    return "usage: § <version | --version | -V | help | --help | -h>"(BINARY_NAME)
+    return "usage: § <version | --version | -V | help | --help | -h | batch --workspace <dir> [--requests <path>] [--inputs <dir>] [--responses <path>] [--lane <name>] [--revision <rev>] [--binary-sha256 <hex>]>"(BINARY_NAME)
 }
 
 fn unsupported_action(string reason) → Action {
@@ -48,9 +58,95 @@ fn usage_error_action(string reason) → Action {
     return variant UsageError { reason ← reason }
 }
 
+class BatchFlags {
+    mut string ∪ none workspace = null
+    mut string ∪ none requests = null
+    mut string ∪ none inputs = null
+    mut string ∪ none responses = null
+    mut string lane = DEFAULT_LANE
+    mut string revision = DEFAULT_REVISION
+    mut string ∪ none binary_sha256 = null
+}
+
+fn parse_batch_flag(mut BatchFlags flags, string flag, string value_text) → string ∪ none {
+    switch flag {
+        case "--workspace" {
+            if flags.workspace ⊭ none then return "duplicate flag: --workspace"
+
+            flags.workspace ← value_text
+            return null
+        }
+        case "--requests" {
+            if flags.requests ⊭ none then return "duplicate flag: --requests"
+
+            flags.requests ← value_text
+            return null
+        }
+        case "--inputs" {
+            if flags.inputs ⊭ none then return "duplicate flag: --inputs"
+
+            flags.inputs ← value_text
+            return null
+        }
+        case "--responses" {
+            if flags.responses ⊭ none then return "duplicate flag: --responses"
+
+            flags.responses ← value_text
+            return null
+        }
+        case "--lane" {
+            flags.lane ← value_text
+            return null
+        }
+        case "--revision" {
+            flags.revision ← value_text
+            return null
+        }
+        case "--binary-sha256" {
+            flags.binary_sha256 ← value_text
+            return null
+        }
+        default then return "unknown flag for batch: §"(flag)
+    }
+}
+
+fn build_batch_action(BatchFlags flags) → Action {
+    let string ∪ none workspace ← flags.workspace
+
+    if workspace ⊨ none or workspace ≡ "" {
+        return usage_error_action("batch requires --workspace <dir>")
+    }
+
+    let response.ProviderInfo provider ← response.ProviderInfo { name ← PROVIDER_NAME, version ← FRONTEND_VERSION, revision ← flags.revision, binary_sha256 ← flags.binary_sha256 }
+    let string req_path ← flags.requests ⁇ fs.join([workspace, request.REQUESTS_FILE])
+    let string in_dir ← flags.inputs ⁇ fs.join([workspace, request.INPUTS_SUBDIR])
+    let string out_path ← flags.responses ⁇ fs.join([workspace, request.OUTPUT_SUBDIR, request.RESPONSES_FILE])
+    let batch.WorkerConfig cfg ← batch.WorkerConfig { workspace_dir ← workspace, requests_path ← req_path, inputs_dir ← in_dir, responses_path ← out_path, provider ← provider, lane ← flags.lane, limits ← request.default_limits() }
+    return variant Batch { config ← cfg }
+}
+
+fn classify_batch_args(list<string> args) → Action {
+    mut BatchFlags flags ← BatchFlags {}
+    mut signed idx ← 1
+
+    for ∞ while idx ≺ args.length() {
+        let string flag ← args[idx]
+
+        if idx + 1 ≽ args.length() then return usage_error_action("missing value for flag: §"(flag))
+
+        let string ∪ none err ← parse_batch_flag(mut flags, flag, args[idx + 1])
+
+        if err ⊭ none then return usage_error_action(err)
+
+        idx ← idx + 2
+    }
+
+    return build_batch_action(flags)
+}
+
 @ public
 fn classify_args(list<string> args) → Action {
-    if args.length() ≡ 0 then return unsupported_action("no command specified; B1 protocol not yet adopted (#5006)")
+    if args.length() ≡ 0 then return unsupported_action("no command specified; use `batch --workspace <dir>`, `version`, or `help`")
 
     let string cmd ← args[0]
 
@@ -66,7 +162,20 @@ fn classify_args(list<string> args) → Action {
         return variant Help
     }
 
-    return unsupported_action("unsupported command `§`; B1 protocol not yet adopted (#5006)"(cmd))
+    if cmd ≡ "batch" then return classify_batch_args(args)
+
+    return unsupported_action("unsupported command `§`"(cmd))
+}
+
+fn run_batch_action(batch.WorkerConfig config) → signed {
+    do {
+        let batch.BatchRunSummary ? ← batch.run_batch(config)
+        return EXIT_OK
+    }
+    catch err {
+        console.err ⇇ "§: protocol error [§]: §\n"(BINARY_NAME, request.error_kind(err), err.message)
+        return EXIT_PROTOCOL_ERROR
+    }
 }
 
 fn run_action(Action action) → signed {
@@ -79,6 +188,7 @@ fn run_action(Action action) → signed {
             console.out ⇇ "§\n"(usage_text())
             return EXIT_OK
         }
+        case Batch let config then return run_batch_action(config)
         case Unsupported let reason {
             console.err ⇇ "§: §\n"(BINARY_NAME, reason)
             return EXIT_UNAVAILABLE
@@ -105,15 +215,16 @@ fn action_tag(frontend.Action action) → string {
     match action {
         case Version then return "version"
         case Help then return "help"
-        case Unsupported let reason then return "unsupported:§"(reason)
+        case Batch let config then return "batch:§"(config.workspace_dir)
+        case frontend.Action.Unsupported let reason then return "unsupported:§"(reason)
         case UsageError let reason then return "usage:§"(reason)
     }
 }
 
-describe "radix-frontend scaffold CLI" {
+describe "radix-frontend CLI" {
     test "formats version and usage text" {
         assert frontend.version_text() ≡ "radix-frontend 0.1.0"
-        assert frontend.usage_text() ≡ "usage: radix-frontend <version | --version | -V | help | --help | -h>"
+        assert frontend.usage_text().contains("batch --workspace <dir>")
     }
 
     test "accepts version and help spellings" {
@@ -130,10 +241,18 @@ describe "radix-frontend scaffold CLI" {
         assert action_tag(frontend.classify_args(["--help", "more"])) ≡ "usage:unexpected argument after --help: more"
     }
 
-    test "returns explicit unsupported action before B1 adoption" {
+    test "classifies batch command and validates flags" {
+        assert action_tag(frontend.classify_args(["batch", "--workspace", "/tmp/ws"])) ≡ "batch:/tmp/ws"
+        assert action_tag(frontend.classify_args(["batch"])) ≡ "usage:batch requires --workspace <dir>"
+        assert action_tag(frontend.classify_args(["batch", "--workspace"])) ≡ "usage:missing value for flag: --workspace"
+        assert action_tag(frontend.classify_args(["batch", "--unknown", "x"])) ≡ "usage:unknown flag for batch: --unknown"
+        assert action_tag(frontend.classify_args(["batch", "--workspace", "a", "--workspace", "b"])) ≡ "usage:duplicate flag: --workspace"
+    }
+
+    test "returns explicit unsupported action for unknown commands" {
         let list<string> no_args ← empty
-        assert action_tag(frontend.classify_args(no_args)) ≡ "unsupported:no command specified; B1 protocol not yet adopted (#5006)"
-        assert action_tag(frontend.classify_args(["check", "main.fab"])) ≡ "unsupported:unsupported command `check`; B1 protocol not yet adopted (#5006)"
-        assert action_tag(frontend.classify_args(["capabilities"])) ≡ "unsupported:unsupported command `capabilities`; B1 protocol not yet adopted (#5006)"
+        assert action_tag(frontend.classify_args(no_args)) ≡ "unsupported:no command specified; use `batch --workspace <dir>`, `version`, or `help`"
+        assert action_tag(frontend.classify_args(["check", "main.fab"])) ≡ "unsupported:unsupported command `check`"
+        assert action_tag(frontend.classify_args(["capabilities"])) ≡ "unsupported:unsupported command `capabilities`"
     }
 }

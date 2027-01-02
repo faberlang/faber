@@ -1,0 +1,344 @@
++++ toml
+locale = "en"
+
++++ faber
+# Deterministic B1 batch worker loop with isolated per-document state.
+#
+# Processes one immutable B1 workspace shard per invocation: reads and validates
+# requests.jsonl, verifies each input inside inputs/ against its SHA-256 digest
+# with symlink/traversal rejection, never reads oracle/expected files, and
+# writes LF-only B1 responses.jsonl ending with a terminal `end` record.
+
+import from "faber:fs"
+import from "./request"
+import from "./response"
+
+@ public
+class WorkerConfig {
+    let string workspace_dir
+    let string requests_path
+    let string inputs_dir
+    let string responses_path
+    let response.ProviderInfo provider
+    let string lane = "native_worker"
+    let request.ProtocolLimits limits = request.ProtocolLimits {}
+}
+
+@ public
+class BatchRunSummary {
+    let signed case_count
+    let signed emitted_count
+    let signed source_error_count
+    let signed unsupported_count
+    let signed failed_count
+    let string responses_path
+}
+
+@ public
+fn default_worker_config(string workspace_dir, response.ProviderInfo provider, string lane coalesce "native_worker") → WorkerConfig {
+    return WorkerConfig { workspace_dir ← workspace_dir, requests_path ← fs.join([workspace_dir, request.REQUESTS_FILE]), inputs_dir ← fs.join([workspace_dir, request.INPUTS_SUBDIR]), responses_path ← fs.join([workspace_dir, request.OUTPUT_SUBDIR, request.RESPONSES_FILE]), provider ← provider, lane ← lane, limits ← request.default_limits() }
+}
+
+fn dir_prefix(string root_abs) → string {
+    if root_abs.ends_with("/") then return root_abs
+
+    return "§/"(root_abs)
+}
+
+fn resolve_contained_file(string inputs_root, string relative_path, string case_id) → string ⇥ request.ProtocolError {
+    if ¬ fs.is_directory(inputs_root) then throw request.invalid_path("inputs root is not a directory: §"(inputs_root))
+
+    let string root_abs ← fs.resolve(inputs_root)
+    let string prefix ← dir_prefix(root_abs)
+    mut string cursor ← root_abs
+
+    for from relative_path.split("/") let segment {
+        cursor ← fs.join([cursor, segment])
+
+        if ¬ fs.exists(cursor) and ¬ fs.is_symlink(cursor) {
+            throw request.io_failure("§: missing input file: §"(case_id, relative_path))
+        }
+
+        let string resolved_step ← fs.resolve(cursor)
+
+        if ¬ resolved_step.starts_with(prefix) then throw request.symlink_escape("§: input path escapes inputs root: §"(case_id, relative_path))
+
+        cursor ← resolved_step
+    }
+
+    if ¬ fs.is_regular(cursor) then throw request.invalid_path("§: input is not a regular file: §"(case_id, relative_path))
+
+    return cursor
+}
+
+fn close_input_reader(mut fs.Reader reader) → void {
+    reader.close()
+}
+
+fn read_bounded_bytes(string file_path, signed max_bytes, string case_id) → list<b8> ⇥ request.ProtocolError {
+    mut fs.Reader reader
+
+    do {
+        reader ← fs.reader(file_path)
+    }
+    catch err {
+        throw request.io_failure("§: cannot open input §: §"(case_id, file_path, err))
+    }
+
+    let signed chunk_cap ← max_bytes ⊓ 65536 ⊔ 1
+    mut list<b8> out ← empty
+
+    for ∞ {
+        let list<b8> ∪ none maybe_chunk
+
+        do {
+            maybe_chunk ← reader.next(chunk_cap)
+        }
+        catch err {
+            close_input_reader(mut reader)
+            throw request.io_failure("§: cannot read input §: §"(case_id, file_path, err))
+        }
+
+        if maybe_chunk ⊨ none then break
+
+        if out.length() + maybe_chunk.length() ≻ max_bytes {
+            close_input_reader(mut reader)
+            throw request.oversized("§: input file exceeds max_body_bytes §"(case_id, max_bytes))
+        }
+
+        out.extend(maybe_chunk)
+    }
+
+    close_input_reader(mut reader)
+    return out
+}
+
+fn verify_utf8_bytes(list<b8> raw_bytes, string case_id) → void ⇥ request.ProtocolError {
+    do {
+        let string ? ← raw_bytes ↦ string
+    }
+    catch err {
+        throw request.invalid_framing("§: input is not valid UTF-8: §"(case_id, err))
+    }
+}
+
+@ public
+fn read_verified_input_bytes(string inputs_root, request.BatchCaseRequest item, request.ProtocolLimits limits) → list<b8> ⇥ request.ProtocolError {
+    request.validate_case_request(item, limits)
+    let string target ← resolve_contained_file(inputs_root, item.relative_input_path, item.case_id)
+    let list<b8> raw_bytes ← read_bounded_bytes(target, limits.max_body_bytes, item.case_id)
+    verify_utf8_bytes(raw_bytes, item.case_id)
+    let string actual_sha ← request.sha256_hex_bytes(raw_bytes)
+
+    if actual_sha ≢ item.original_sha256 then throw request.invalid_digest("§: stale input digest (expected §, got §)"(item.case_id, item.original_sha256, actual_sha))
+
+    return raw_bytes
+}
+
+fn case_before_by_id(request.BatchCaseRequest left, request.BatchCaseRequest right) → bool {
+    if left.case_id ≢ right.case_id then return left.case_id ≺ right.case_id
+
+    return left.logical_path ≺ right.logical_path
+}
+
+@ public
+fn sort_cases_deterministic(list<request.BatchCaseRequest> cases) → list<request.BatchCaseRequest> {
+    mut list<request.BatchCaseRequest> ordered ← copy cases
+    let signed count ← ordered.length()
+
+    for exclusive count let i {
+        mut signed j ← i
+
+        for ∞ while j ≻ 0 and case_before_by_id(ordered[j], ordered[j - 1]) {
+            ordered.swap(j - 1, j) ⊥ pass
+            j ↓
+        }
+    }
+
+    return ordered
+}
+
+fn unsupported_reason(request.BatchCaseRequest item) → string {
+    return "native frontend pipeline not yet wired (#5011); section_roles: has_program=§, has_test_section=§, test_only=§"(item.section_roles.has_program, item.section_roles.has_test_section, item.section_roles.test_only)
+}
+
+@ public
+fn process_case_isolated(string inputs_dir, request.BatchCaseRequest item, response.ProviderInfo provider, string lane, request.ProtocolLimits limits) → response.CandidateCaseResponse ⇥ request.ProtocolError {
+    # Every case reads its own verified input into fresh local state and shares
+    # no mutable state across cases in the shard.
+    let list<b8> ? ← read_verified_input_bytes(inputs_dir, item, limits)
+    return response.unsupported_response(item, provider, lane, response.stage_prepare(), unsupported_reason(item))
+}
+
+@ public
+fn run_batch(WorkerConfig config) → BatchRunSummary ⇥ request.ProtocolError {
+    response.validate_provider_info(config.provider, config.limits)
+    request.validate_metadata_string("lane", config.lane, config.limits)
+
+    if request.looks_like_absolute_path(config.lane) then throw request.invalid_path("lane must not contain an absolute path")
+
+    let request.BatchRequest batch ← request.read_batch_requests_file(config.requests_path, config.limits)
+    let list<request.BatchCaseRequest> ordered ← sort_cases_deterministic(batch.cases)
+    mut list<response.CandidateCaseResponse> responses ← empty
+    mut signed emitted_count ← 0
+    mut signed source_error_count ← 0
+    mut signed unsupported_count ← 0
+    mut signed failed_count ← 0
+
+    for from ordered let item {
+        let response.CandidateCaseResponse resp ← process_case_isolated(config.inputs_dir, item, config.provider, config.lane, config.limits)
+
+        switch response.outcome_name(resp.outcome) {
+            case "emitted" then emitted_count ↑
+            case "source_error" then source_error_count ↑
+            case "unsupported" then unsupported_count ↑
+            default then failed_count ↑
+        }
+
+        responses.append(resp)
+    }
+
+    let response.BatchResponseSet response_set ← response.BatchResponseSet { responses ← responses, end ← response.BatchResponseEnd { schema ← request.PROTOCOL_SCHEMA_VERSION, response_count ← responses.length(), manifest_sha256 ← batch.end.manifest_sha256, library_context_sha256 ← batch.end.library_context_sha256, provider ← config.provider } }
+    response.write_batch_responses_file(config.responses_path, batch, response_set, config.limits)
+    return BatchRunSummary { case_count ← responses.length(), emitted_count ← emitted_count, source_error_count ← source_error_count, unsupported_count ← unsupported_count, failed_count ← failed_count, responses_path ← config.responses_path }
+}
+
++++ faber test
+import from "faber:fs"
+import from "./request"
+import from "./response"
+import from "./batch"
+
+fn write_text_checked(string path, string content) → void {
+    let string parent_dir ← fs.parent(path)
+
+    do {
+        if parent_dir ≢ "" and (¬ fs.exists(parent_dir)) {
+            fs.create_dir(parent_dir)
+        }
+
+        fs.write_file(path, content)
+    }
+    catch err {
+        panic "write failed: §"(err)
+    }
+}
+
+fn case_jsonl(request.BatchCaseRequest item) → string {
+    return «{"kind":"case","schema":§,"case_id":"§","logical_path":"§","original_sha256":"§","locale":"§","relative_input_path":"§","library_context_sha256":"§","section_roles":{"has_program":§,"has_test_section":§,"test_only":§}}»(
+        item.schema,
+        item.case_id,
+        item.logical_path,
+        item.original_sha256,
+        item.locale,
+        item.relative_input_path,
+        item.library_context_sha256,
+        item.section_roles.has_program,
+        item.section_roles.has_test_section,
+        item.section_roles.test_only
+    )
+}
+
+fn make_case(string case_id, string body, string locale, bool has_prog, bool has_test) → request.BatchCaseRequest {
+    let list<b8> raw ↤ body
+    let string sha ← request.sha256_hex_bytes(raw) ⊥ ""
+    let string ctx_sha ← "1111111111111111111111111111111111111111111111111111111111111111"
+    return request.BatchCaseRequest {
+        schema ← 1,
+        case_id ← case_id,
+        logical_path ← "corpus/reference/§"(case_id),
+        original_sha256 ← sha,
+        locale ← locale,
+        relative_input_path ← case_id,
+        library_context_sha256 ← ctx_sha,
+        section_roles ← request.SectionRoles {
+            has_program ← has_prog,
+            has_test_section ← has_test,
+            test_only ← (¬ has_prog) and has_test
+        }
+    }
+}
+
+fn make_requests_stream(list<request.BatchCaseRequest> cases) → string {
+    let string m_sha ← "3333333333333333333333333333333333333333333333333333333333333333"
+    let string ctx_sha ← "1111111111111111111111111111111111111111111111111111111111111111"
+    let string digest ← request.compute_batch_digest(cases) ⊥ ""
+    mut list<string> lines ← empty
+
+    for from cases let item {
+        lines.append(case_jsonl(item))
+    }
+
+    lines.append(«{"kind":"end","schema":1,"case_count":§,"manifest_sha256":"§","library_context_sha256":"§","batch_digest":"§"}»(cases.length(), m_sha, ctx_sha, digest))
+    return lines.join("\n") + "\n"
+}
+
+fn run_batch_error_kind(batch.WorkerConfig cfg) → string {
+    do {
+        let batch.BatchRunSummary ? ← batch.run_batch(cfg)
+        return "ok"
+    }
+    catch err {
+        return request.error_kind(err)
+    }
+}
+
+fn must_temp_dir(string prefix) → string {
+    do {
+        return fs.create_temp_dir("", prefix)
+    }
+    catch err {
+        panic "mktemp failed"
+    }
+}
+
+fn must_run_batch(batch.WorkerConfig cfg) → batch.BatchRunSummary {
+    do {
+        return batch.run_batch(cfg)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+describe "B1 batch worker" {
+    test "processes en and la cases in deterministic case_id order and emits unsupported" {
+        let string root ← must_temp_dir("radix-c2-batch-")
+        let string en_body ← "main {}\n"
+        let string la_body ← "incipit {}\n"
+        write_text_checked(fs.join([root, "inputs", "z_la.fab"]), la_body)
+        write_text_checked(fs.join([root, "inputs", "a_en.fab"]), en_body)
+        let request.BatchCaseRequest c_la ← make_case("z_la.fab", la_body, "la", true, false)
+        let request.BatchCaseRequest c_en ← make_case("a_en.fab", en_body, "en", true, true)
+        write_text_checked(fs.join([root, "requests.jsonl"]), make_requests_stream([c_la, c_en]))
+        let response.ProviderInfo prov ← response.ProviderInfo { name ← "native_faber", version ← "0.1.0", revision ← "test" }
+        let batch.WorkerConfig cfg ← batch.default_worker_config(root, prov)
+        let batch.BatchRunSummary summary ← must_run_batch(cfg)
+        assert summary.case_count ≡ 2
+        assert summary.unsupported_count ≡ 2
+        assert summary.emitted_count ≡ 0
+        let string out ← fs.read_file<string>(cfg.responses_path) ⊥ ""
+        assert out.ends_with("\n")
+        assert ¬ out.contains("\r")
+        let list<string> lines ← out.split("\n")
+        assert lines.length() ≡ 4
+        assert lines[0].contains(«"case_id":"a_en.fab"»)
+        assert lines[0].contains(«"outcome":"unsupported"»)
+        assert lines[1].contains(«"case_id":"z_la.fab"»)
+        assert lines[1].contains(«"locale":"la"»)
+        assert lines[2].contains(«"kind":"end"»)
+        fs.remove_tree(root) ⊥ pass
+    }
+
+    test "distinguishes stale input digest as protocol error without writing responses" {
+        let string root ← must_temp_dir("radix-c2-stale-")
+        write_text_checked(fs.join([root, "inputs", "a.fab"]), "main { }\n")
+        let request.BatchCaseRequest stale ← make_case("a.fab", "main {}\n", "en", true, false)
+        write_text_checked(fs.join([root, "requests.jsonl"]), make_requests_stream([stale]))
+        let response.ProviderInfo prov ← response.ProviderInfo { name ← "native_faber", version ← "0.1.0", revision ← "test" }
+        let batch.WorkerConfig cfg ← batch.default_worker_config(root, prov)
+        assert run_batch_error_kind(cfg) ≡ "invalid_digest"
+        assert ¬ fs.exists(cfg.responses_path)
+        fs.remove_tree(root) ⊥ pass
+    }
+}

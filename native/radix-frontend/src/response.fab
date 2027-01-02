@@ -1,0 +1,799 @@
++++ toml
+locale = "en"
+
++++ faber
+# B1 raw candidate response types, validator, and LF-only JSONL writer.
+#
+# Mirrors docs/verification/native-roundtrip-protocol.md (Schema v1). Emits
+# compact deterministic JSONL records terminated by an `end` record and never
+# emits prose diagnostic fields (`message`, `help`) or oracle metadata.
+
+import from "faber:fs"
+import from "./request"
+
+@ public
+class ProviderInfo {
+    let string name
+    let string version
+    let string revision
+    let string ∪ none binary_sha256 = null
+}
+
+@ public
+class ResponseProvenance {
+    let string library_context_sha256
+    let string effective_locale
+    let bool generator_substituted
+    let string ∪ none lane = null
+}
+
+@ public
+enum CandidateOutcome {
+    Emitted,
+    SourceError,
+    Unsupported,
+    Failed
+}
+
+@ public
+enum CandidateStage {
+    Prepare,
+    SourceAnalysis,
+    Emit,
+    CommentPreserve,
+    Revalidate,
+    Complete,
+    Io
+}
+
+@ public
+class SectionEmitFlags {
+    let bool analysis_ran
+    let bool generator_invoked
+    let bool reanalysis_ran
+    let bool reanalysis_passed
+}
+
+@ public
+class RawSectionBody {
+    let string body
+    let string sha256
+    let signed bytes
+}
+
+@ public
+class DiagnosticSpan {
+    let signed start
+    let signed end
+}
+
+@ public
+class DiagnosticArg {
+    let string name
+    let string value
+}
+
+@ public
+class RecordedDiagnostic {
+    let string severity
+    let string phase
+    let string ∪ none code = null
+    let string ∪ none diagnostic_id = null
+    let string ∪ none issue = null
+    let list<DiagnosticArg> args = empty
+    let DiagnosticSpan ∪ none span = null
+    let signed ∪ none line = null
+}
+
+@ public
+class CandidateCaseResponse {
+    let signed schema
+    let string case_id
+    let string logical_path
+    let string original_sha256
+    let string locale
+    let ProviderInfo provider
+    let ResponseProvenance provenance
+    let CandidateOutcome outcome
+    let CandidateStage stage
+    let SectionEmitFlags ∪ none program_flags = null
+    let SectionEmitFlags ∪ none test_flags = null
+    let RawSectionBody ∪ none raw_program = null
+    let RawSectionBody ∪ none raw_test = null
+    let list<RecordedDiagnostic> source_diagnostics = empty
+    let list<RecordedDiagnostic> post_source_diagnostics = empty
+    let string ∪ none reason = null
+}
+
+@ public
+class BatchResponseEnd {
+    let signed schema
+    let signed response_count
+    let string manifest_sha256
+    let string library_context_sha256
+    let ProviderInfo provider
+}
+
+@ public
+class BatchResponseSet {
+    let list<CandidateCaseResponse> responses
+    let BatchResponseEnd end
+}
+
+@ public
+fn outcome_name(CandidateOutcome outcome) → string {
+    match outcome {
+        case Emitted then return "emitted"
+        case SourceError then return "source_error"
+        case Unsupported then return "unsupported"
+        case Failed then return "failed"
+    }
+}
+
+@ public
+fn stage_name(CandidateStage stage) → string {
+    match stage {
+        case Prepare then return "prepare"
+        case SourceAnalysis then return "source_analysis"
+        case Emit then return "emit"
+        case CommentPreserve then return "comment_preserve"
+        case Revalidate then return "revalidate"
+        case Complete then return "complete"
+        case Io then return "io"
+    }
+}
+
+@ public
+fn stage_prepare() → CandidateStage {
+    return Prepare
+}
+
+@ public
+fn all_flags_passed(SectionEmitFlags flags) → bool {
+    return flags.analysis_ran and flags.generator_invoked and flags.reanalysis_ran and flags.reanalysis_passed
+}
+
+@ public
+fn raw_section_body_from_utf8(string body) → RawSectionBody ⇥ request.ProtocolError {
+    let list<b8> raw_bytes ← request.utf8_bytes(body)
+    let string digest ← request.sha256_hex_bytes(raw_bytes)
+    return RawSectionBody { body ← body, sha256 ← digest, bytes ← raw_bytes.length() }
+}
+
+@ public
+fn unsupported_response(request.BatchCaseRequest item, ProviderInfo provider, string lane, CandidateStage stage, string reason) → CandidateCaseResponse {
+    return CandidateCaseResponse { schema ← request.PROTOCOL_SCHEMA_VERSION, case_id ← item.case_id, logical_path ← item.logical_path, original_sha256 ← item.original_sha256, locale ← item.locale, provider ← provider, provenance ← ResponseProvenance { library_context_sha256 ← item.library_context_sha256, effective_locale ← item.locale, generator_substituted ← false, lane ← lane }, outcome ← Unsupported, stage ← stage, reason ← reason }
+}
+
+@ public
+fn failed_response(request.BatchCaseRequest item, ProviderInfo provider, string lane, CandidateStage stage, string reason) → CandidateCaseResponse {
+    return CandidateCaseResponse { schema ← request.PROTOCOL_SCHEMA_VERSION, case_id ← item.case_id, logical_path ← item.logical_path, original_sha256 ← item.original_sha256, locale ← item.locale, provider ← provider, provenance ← ResponseProvenance { library_context_sha256 ← item.library_context_sha256, effective_locale ← item.locale, generator_substituted ← false, lane ← lane }, outcome ← Failed, stage ← stage, reason ← reason }
+}
+
+fn provider_equal(ProviderInfo left, ProviderInfo right) → bool {
+    if left.name ≢ right.name then return false
+
+    if left.version ≢ right.version then return false
+
+    if left.revision ≢ right.revision then return false
+
+    let string ∪ none lb ← left.binary_sha256
+    let string ∪ none rb ← right.binary_sha256
+
+    if lb ⊨ none and rb ⊨ none {
+        return true
+    }
+
+    if lb ⊨ none or rb ⊨ none {
+        return false
+    }
+
+    return lb ≡ rb
+}
+
+@ public
+fn validate_provider_info(ProviderInfo provider, request.ProtocolLimits limits) → void ⇥ request.ProtocolError {
+    request.validate_metadata_string("provider.name", provider.name, limits)
+    request.validate_metadata_string("provider.version", provider.version, limits)
+    request.validate_metadata_string("provider.revision", provider.revision, limits)
+    let string ∪ none bin_sha ← provider.binary_sha256
+
+    if bin_sha ⊭ none {
+        request.validate_sha256("provider.binary_sha256", bin_sha)
+    }
+}
+
+fn validate_phase(string phase, string case_id) → void ⇥ request.ProtocolError {
+    if ¬ request.is_valid_phase(phase) then throw request.invalid_schema("§: invalid diagnostic phase '§'"(case_id, phase))
+}
+
+fn validate_diagnostic_args(list<DiagnosticArg> args, request.ProtocolLimits limits, string case_id) → void ⇥ request.ProtocolError {
+    for from args let arg {
+        request.validate_metadata_string("diagnostic.arg.name", arg.name, limits)
+        let signed value_len ← request.utf8_len(arg.value)
+
+        if value_len ≻ limits.max_field_bytes then throw request.oversized("§: diagnostic arg '§' value length § exceeds max_field_bytes §"(case_id, arg.name, value_len, limits.max_field_bytes))
+    }
+}
+
+fn validate_recorded_diagnostic(RecordedDiagnostic diag, request.ProtocolLimits limits, string case_id) → void ⇥ request.ProtocolError {
+    if diag.severity ∉ ["error", "warning", "info"] then throw request.invalid_schema("§: invalid diagnostic severity '§'"(case_id, diag.severity))
+
+    validate_phase(diag.phase, case_id)
+    let string ∪ none code ← diag.code
+
+    if code ⊭ none {
+        request.validate_metadata_string("diagnostic.code", code, limits)
+    }
+
+    let string ∪ none diag_id ← diag.diagnostic_id
+
+    if diag_id ⊭ none {
+        request.validate_metadata_string("diagnostic.diagnostic_id", diag_id, limits)
+    }
+
+    let string ∪ none issue ← diag.issue
+
+    if issue ⊭ none {
+        request.validate_metadata_string("diagnostic.issue", issue, limits)
+    }
+
+    validate_diagnostic_args(diag.args, limits, case_id)
+    let DiagnosticSpan ∪ none span ← diag.span
+
+    if span ⊭ none and span.start ≻ span.end {
+        throw request.invalid_schema("§: invalid diagnostic span §..§"(case_id, span.start, span.end))
+    }
+}
+
+fn has_error_diagnostic(list<RecordedDiagnostic> diags) → bool {
+    return diags.any(fn (RecordedDiagnostic d) capture ∴ d.severity ≡ "error")
+}
+
+fn validate_raw_section_body(string field, RawSectionBody body, request.ProtocolLimits limits, string case_id) → void ⇥ request.ProtocolError {
+    let list<b8> raw_bytes ← request.utf8_bytes(body.body)
+
+    if raw_bytes.length() ≻ limits.max_body_bytes then throw request.oversized("§: § byte length § exceeds max_body_bytes §"(case_id, field, raw_bytes.length(), limits.max_body_bytes))
+
+    if body.bytes ≢ raw_bytes.length() then throw request.invalid_schema("§: § bytes § does not match UTF-8 length §"(case_id, field, body.bytes, raw_bytes.length()))
+
+    request.validate_sha256("§.sha256"(field), body.sha256)
+    let string computed ← request.sha256_hex_bytes(raw_bytes)
+
+    if computed ≢ body.sha256 then throw request.digest_mismatch("§: § sha256 mismatch (recorded §, computed §)"(case_id, field, body.sha256, computed))
+
+    if request.has_framed_prefix(body.body) then throw request.invalid_schema("§: § must be a raw section body, not a framed document starting with '+++ '"(case_id, field))
+}
+
+fn validate_emitted_section(string label, SectionEmitFlags ∪ none flags, RawSectionBody ∪ none raw, request.ProtocolLimits limits, string case_id) → void ⇥ request.ProtocolError {
+    if flags ⊨ none then throw request.invalid_schema("§: emitted response missing §_flags"(case_id, label))
+
+    if ¬ all_flags_passed(flags) then throw request.invalid_schema("§: emitted response has incomplete §_flags"(case_id, label))
+
+    if raw ⊨ none then throw request.invalid_schema("§: emitted response missing raw_§"(case_id, label))
+
+    validate_raw_section_body("raw_§"(label), raw, limits, case_id)
+}
+
+fn validate_emitted_outcome(request.BatchCaseRequest item, CandidateCaseResponse resp, bool has_err, request.ProtocolLimits limits) → void ⇥ request.ProtocolError {
+    if resp.stage ≢ Complete then throw request.invalid_schema("§: emitted response must have stage complete, got §"(resp.case_id, stage_name(resp.stage)))
+
+    if resp.provenance.generator_substituted then throw request.invalid_schema("§: emitted response must not have generator_substituted=true"(resp.case_id))
+
+    if has_err then throw request.invalid_schema("§: emitted response must not contain error diagnostics"(resp.case_id))
+
+    if resp.reason ⊭ none then throw request.invalid_schema("§: emitted response must not carry a failure reason"(resp.case_id))
+
+    if ¬ item.section_roles.has_program and ¬ item.section_roles.has_test_section {
+        throw request.invalid_schema("§: emitted response requires at least one Faber section"(resp.case_id))
+    }
+
+    if item.section_roles.has_program {
+        validate_emitted_section("program", resp.program_flags, resp.raw_program, limits, resp.case_id)
+    }
+
+    if item.section_roles.has_test_section {
+        validate_emitted_section("test", resp.test_flags, resp.raw_test, limits, resp.case_id)
+    }
+}
+
+fn validate_source_error_outcome(CandidateCaseResponse resp, bool has_src_err) → void ⇥ request.ProtocolError {
+    if resp.stage ∉ [Prepare, SourceAnalysis] then throw request.invalid_schema("§: source_error response must have stage prepare or source_analysis, got §"(resp.case_id, stage_name(resp.stage)))
+
+    if resp.raw_program ⊭ none or resp.raw_test ⊭ none {
+        throw request.invalid_schema("§: source_error response must not carry raw emitted bodies"(resp.case_id))
+    }
+
+    if ¬ has_src_err then throw request.invalid_schema("§: source_error response must contain at least one source error diagnostic"(resp.case_id))
+
+    if resp.post_source_diagnostics.length() ≻ 0 then throw request.invalid_schema("§: source_error response must not carry post_source_diagnostics"(resp.case_id))
+
+    let SectionEmitFlags ∪ none pflags ← resp.program_flags
+    let SectionEmitFlags ∪ none tflags ← resp.test_flags
+
+    if pflags ⊭ none and tflags ⊭ none and all_flags_passed(pflags) and all_flags_passed(tflags) {
+        throw request.invalid_schema("§: source_error response must not claim all section flags passed"(resp.case_id))
+    }
+
+    if pflags ⊭ none and tflags ⊨ none and all_flags_passed(pflags) {
+        throw request.invalid_schema("§: source_error response must not claim all section flags passed"(resp.case_id))
+    }
+
+    if pflags ⊨ none and tflags ⊭ none and all_flags_passed(tflags) {
+        throw request.invalid_schema("§: source_error response must not claim all section flags passed"(resp.case_id))
+    }
+}
+
+fn validate_non_emitted_outcome(CandidateCaseResponse resp, bool has_err) → void ⇥ request.ProtocolError {
+    if resp.stage ≡ Complete then throw request.invalid_schema("§: § response must not have stage complete"(resp.case_id, outcome_name(resp.outcome)))
+
+    if resp.raw_program ⊭ none or resp.raw_test ⊭ none {
+        throw request.invalid_schema("§: § response must not carry raw emitted bodies"(resp.case_id, outcome_name(resp.outcome)))
+    }
+
+    if resp.outcome ≡ Unsupported and resp.reason ⊨ none {
+        throw request.invalid_schema("§: unsupported response must carry a reason"(resp.case_id))
+    }
+
+    if resp.outcome ≡ Failed and resp.reason ⊨ none and ¬ has_err {
+        throw request.invalid_schema("§: failed response must carry a reason or an error diagnostic"(resp.case_id))
+    }
+}
+
+fn validate_response_identity(request.BatchCaseRequest item, CandidateCaseResponse resp, ProviderInfo batch_provider, request.ProtocolLimits limits) → void ⇥ request.ProtocolError {
+    if resp.schema ≢ request.PROTOCOL_SCHEMA_VERSION then throw request.invalid_schema("§: response schema mismatch § (expected §)"(resp.case_id, resp.schema, request.PROTOCOL_SCHEMA_VERSION))
+
+    if resp.logical_path ≢ item.logical_path then throw request.invalid_path("§: response logical_path mismatch"(resp.case_id))
+
+    if resp.original_sha256 ≢ item.original_sha256 then throw request.digest_mismatch("§: stale response original_sha256"(resp.case_id))
+
+    if resp.locale ≢ item.locale then throw request.invalid_locale("§: response locale mismatch"(resp.case_id))
+
+    validate_provider_info(resp.provider, limits)
+
+    if ¬ provider_equal(resp.provider, batch_provider) then throw request.invalid_schema("§: response provider does not match batch terminal provider"(resp.case_id))
+
+    if resp.provenance.library_context_sha256 ≢ item.library_context_sha256 then throw request.digest_mismatch("§: stale response library_context_sha256"(resp.case_id))
+
+    if resp.provenance.effective_locale ≢ item.locale then throw request.invalid_locale("§: response effective_locale mismatch"(resp.case_id))
+}
+
+fn validate_response_provenance_and_diags(request.BatchCaseRequest item, CandidateCaseResponse resp, request.ProtocolLimits limits) → void ⇥ request.ProtocolError {
+    let string ∪ none lane ← resp.provenance.lane
+
+    if lane ⊭ none {
+        request.validate_metadata_string("provenance.lane", lane, limits)
+
+        if request.looks_like_absolute_path(lane) then throw request.invalid_path("§: provenance.lane must not contain an absolute path"(resp.case_id))
+    }
+
+    let string ∪ none reason ← resp.reason
+
+    if reason ⊭ none {
+        request.validate_metadata_string("reason", reason, limits)
+    }
+
+    let signed total_diags ← resp.source_diagnostics.length() + resp.post_source_diagnostics.length()
+
+    if total_diags ≻ limits.max_diagnostics_per_case then throw request.oversized("§: diagnostic count § exceeds max_diagnostics_per_case §"(resp.case_id, total_diags, limits.max_diagnostics_per_case))
+
+    for from resp.source_diagnostics let diag {
+        validate_recorded_diagnostic(diag, limits, resp.case_id)
+    }
+
+    for from resp.post_source_diagnostics let diag {
+        validate_recorded_diagnostic(diag, limits, resp.case_id)
+    }
+
+    if ¬ item.section_roles.has_program and (resp.raw_program ⊭ none or resp.program_flags ⊭ none) {
+        throw request.invalid_schema("§: non-program case must not carry raw_program or program_flags"(resp.case_id))
+    }
+
+    if ¬ item.section_roles.has_test_section and (resp.raw_test ⊭ none or resp.test_flags ⊭ none) {
+        throw request.invalid_schema("§: case without test section must not carry raw_test or test_flags"(resp.case_id))
+    }
+}
+
+@ public
+fn validate_response_against_request(request.BatchCaseRequest item, CandidateCaseResponse resp, ProviderInfo batch_provider, request.ProtocolLimits limits) → void ⇥ request.ProtocolError {
+    validate_response_identity(item, resp, batch_provider, limits)
+    validate_response_provenance_and_diags(item, resp, limits)
+    let bool has_src_err ← has_error_diagnostic(resp.source_diagnostics)
+    let bool has_post_err ← has_error_diagnostic(resp.post_source_diagnostics)
+    let bool has_err ← has_src_err or has_post_err
+
+    match resp.outcome {
+        case Emitted then validate_emitted_outcome(item, resp, has_err, limits)
+        case SourceError then validate_source_error_outcome(resp, has_src_err)
+        case Unsupported then validate_non_emitted_outcome(resp, has_err)
+        case Failed then validate_non_emitted_outcome(resp, has_err)
+    }
+}
+
+fn validate_response_end(request.BatchRequest batch, BatchResponseSet response_set, request.ProtocolLimits limits) → void ⇥ request.ProtocolError {
+    if response_set.end.schema ≢ request.PROTOCOL_SCHEMA_VERSION then throw request.invalid_schema("response terminal schema mismatch: got §, expected §"(response_set.end.schema, request.PROTOCOL_SCHEMA_VERSION))
+
+    request.validate_sha256("manifest_sha256", response_set.end.manifest_sha256)
+    request.validate_sha256("library_context_sha256", response_set.end.library_context_sha256)
+    validate_provider_info(response_set.end.provider, limits)
+
+    if response_set.end.manifest_sha256 ≢ batch.end.manifest_sha256 then throw request.digest_mismatch("response manifest_sha256 mismatch")
+
+    if response_set.end.library_context_sha256 ≢ batch.end.library_context_sha256 then throw request.digest_mismatch("response library_context_sha256 mismatch")
+
+    if response_set.end.response_count ≢ response_set.responses.length() then throw request.count_mismatch("response terminal response_count mismatch: terminal=§, actual=§"(response_set.end.response_count, response_set.responses.length()))
+}
+
+@ public
+fn validate_batch_response_set(request.BatchRequest batch, BatchResponseSet response_set, request.ProtocolLimits limits) → void ⇥ request.ProtocolError {
+    request.validate_batch_request(batch, limits)
+    validate_response_end(batch, response_set, limits)
+    mut map<string, request.BatchCaseRequest> expected_by_id ← empty
+
+    for from batch.cases let item {
+        expected_by_id[item.case_id] ← item
+    }
+
+    mut set<string> seen_ids ← empty
+    mut set<string> seen_paths ← empty
+
+    for from response_set.responses let resp {
+        if resp.case_id ∈ seen_ids then throw request.duplicate_entry("duplicate case_id in response batch: §"(resp.case_id))
+
+        if resp.logical_path ∈ seen_paths then throw request.duplicate_entry("duplicate logical_path in response batch: §"(resp.logical_path))
+
+        let request.BatchCaseRequest ∪ none maybe_case ← expected_by_id.get(resp.case_id)
+
+        if maybe_case ⊨ none then throw request.invalid_schema("unexpected extra response case_id not in manifest: §"(resp.case_id))
+
+        seen_ids.add(resp.case_id)
+        seen_paths.add(resp.logical_path)
+        validate_response_against_request(maybe_case, resp, response_set.end.provider, limits)
+    }
+
+    if seen_ids.length() ≢ expected_by_id.length() then throw request.count_mismatch("missing response for one or more requested cases")
+}
+
+fn provider_value(ProviderInfo provider) → value {
+    mut map<string, value> obj ← empty
+    obj["name"] ← request.val_str(provider.name)
+    obj["version"] ← request.val_str(provider.version)
+    obj["revision"] ← request.val_str(provider.revision)
+    let string ∪ none bin_sha ← provider.binary_sha256
+
+    if bin_sha ⊭ none {
+        obj["binary_sha256"] ← request.val_str(bin_sha)
+    }
+
+    return request.val_map(obj)
+}
+
+fn provenance_value(ResponseProvenance prov) → value {
+    mut map<string, value> obj ← empty
+    obj["library_context_sha256"] ← request.val_str(prov.library_context_sha256)
+    obj["effective_locale"] ← request.val_str(prov.effective_locale)
+    obj["generator_substituted"] ← request.val_bool(prov.generator_substituted)
+    let string ∪ none lane ← prov.lane
+
+    if lane ⊭ none {
+        obj["lane"] ← request.val_str(lane)
+    }
+
+    return request.val_map(obj)
+}
+
+fn flags_value(SectionEmitFlags flags) → value {
+    mut map<string, value> obj ← empty
+    obj["analysis_ran"] ← request.val_bool(flags.analysis_ran)
+    obj["generator_invoked"] ← request.val_bool(flags.generator_invoked)
+    obj["reanalysis_ran"] ← request.val_bool(flags.reanalysis_ran)
+    obj["reanalysis_passed"] ← request.val_bool(flags.reanalysis_passed)
+    return request.val_map(obj)
+}
+
+fn raw_body_value(RawSectionBody body) → value {
+    mut map<string, value> obj ← empty
+    obj["body"] ← request.val_str(body.body)
+    obj["sha256"] ← request.val_str(body.sha256)
+    obj["bytes"] ← request.val_int(body.bytes)
+    return request.val_map(obj)
+}
+
+fn diagnostic_arg_value(DiagnosticArg arg) → value {
+    mut map<string, value> obj ← empty
+    obj["name"] ← request.val_str(arg.name)
+    obj["value"] ← request.val_str(arg.value)
+    return request.val_map(obj)
+}
+
+fn diagnostic_value(RecordedDiagnostic diag) → value {
+    mut map<string, value> obj ← empty
+    obj["severity"] ← request.val_str(diag.severity)
+    obj["phase"] ← request.val_str(diag.phase)
+    obj["code"] ← request.val_opt_str(diag.code)
+    obj["diagnostic_id"] ← request.val_opt_str(diag.diagnostic_id)
+    obj["issue"] ← request.val_opt_str(diag.issue)
+    mut list<value> arg_items ← empty
+
+    for from diag.args let arg {
+        arg_items.append(diagnostic_arg_value(arg))
+    }
+
+    obj["args"] ← request.val_list(arg_items)
+    let DiagnosticSpan ∪ none span ← diag.span
+
+    if span ⊨ none {
+        obj["span"] ← request.val_opt_str(null)
+    }
+    else {
+        mut map<string, value> span_obj ← empty
+        span_obj["start"] ← request.val_int(span.start)
+        span_obj["end"] ← request.val_int(span.end)
+        obj["span"] ← request.val_map(span_obj)
+    }
+
+    obj["line"] ← request.val_opt_int(diag.line)
+    return request.val_map(obj)
+}
+
+fn diagnostics_list_value(list<RecordedDiagnostic> diags) → value {
+    mut list<value> items ← empty
+
+    for from diags let diag {
+        items.append(diagnostic_value(diag))
+    }
+
+    return request.val_list(items)
+}
+
+fn attach_optional_response_fields(mut map<string, value> obj, CandidateCaseResponse resp) → void {
+    let SectionEmitFlags ∪ none pflags ← resp.program_flags
+
+    if pflags ⊭ none {
+        obj["program_flags"] ← flags_value(pflags)
+    }
+
+    let SectionEmitFlags ∪ none tflags ← resp.test_flags
+
+    if tflags ⊭ none {
+        obj["test_flags"] ← flags_value(tflags)
+    }
+
+    let RawSectionBody ∪ none rprog ← resp.raw_program
+
+    if rprog ⊭ none {
+        obj["raw_program"] ← raw_body_value(rprog)
+    }
+
+    let RawSectionBody ∪ none rtest ← resp.raw_test
+
+    if rtest ⊭ none {
+        obj["raw_test"] ← raw_body_value(rtest)
+    }
+
+    let string ∪ none reason ← resp.reason
+
+    if reason ⊭ none {
+        obj["reason"] ← request.val_str(reason)
+    }
+}
+
+@ public
+fn serialize_response_record(CandidateCaseResponse resp, request.ProtocolLimits limits) → string ⇥ request.ProtocolError {
+    mut map<string, value> obj ← empty
+    obj["kind"] ← request.val_str("response")
+    obj["schema"] ← request.val_int(resp.schema)
+    obj["case_id"] ← request.val_str(resp.case_id)
+    obj["logical_path"] ← request.val_str(resp.logical_path)
+    obj["original_sha256"] ← request.val_str(resp.original_sha256)
+    obj["locale"] ← request.val_str(resp.locale)
+    obj["provider"] ← provider_value(resp.provider)
+    obj["provenance"] ← provenance_value(resp.provenance)
+    obj["outcome"] ← request.val_str(outcome_name(resp.outcome))
+    obj["stage"] ← request.val_str(stage_name(resp.stage))
+    obj["source_diagnostics"] ← diagnostics_list_value(resp.source_diagnostics)
+    obj["post_source_diagnostics"] ← diagnostics_list_value(resp.post_source_diagnostics)
+    attach_optional_response_fields(mut obj, resp)
+    return request.stringify_value_map(obj, limits, resp.logical_path)
+}
+
+@ public
+fn serialize_response_end(BatchResponseEnd end, request.ProtocolLimits limits) → string ⇥ request.ProtocolError {
+    mut map<string, value> obj ← empty
+    obj["kind"] ← request.val_str("end")
+    obj["schema"] ← request.val_int(end.schema)
+    obj["response_count"] ← request.val_int(end.response_count)
+    obj["manifest_sha256"] ← request.val_str(end.manifest_sha256)
+    obj["library_context_sha256"] ← request.val_str(end.library_context_sha256)
+    obj["provider"] ← provider_value(end.provider)
+    return request.stringify_value_map(obj, limits, "end")
+}
+
+@ public
+fn serialize_batch_responses(request.BatchRequest batch, BatchResponseSet response_set, request.ProtocolLimits limits) → string ⇥ request.ProtocolError {
+    validate_batch_response_set(batch, response_set, limits)
+    mut list<string> lines ← empty
+
+    for from response_set.responses let resp {
+        lines.append(serialize_response_record(resp, limits))
+    }
+
+    lines.append(serialize_response_end(response_set.end, limits))
+    return lines.join("\n") + "\n"
+}
+
+@ public
+fn write_batch_responses_file(string path, request.BatchRequest batch, BatchResponseSet response_set, request.ProtocolLimits limits) → void ⇥ request.ProtocolError {
+    let string payload ← serialize_batch_responses(batch, response_set, limits)
+    let string parent_dir ← fs.parent(path)
+
+    do {
+        if parent_dir ≢ "" and ¬ fs.exists(parent_dir) {
+            fs.create_dir(parent_dir)
+        }
+
+        fs.write_file_durably(path, payload)
+    }
+    catch err {
+        throw request.io_failure("cannot write responses file §: §"(path, err))
+    }
+}
+
++++ faber test
+import from "./request"
+import from "./response"
+
+fn sample_request() → request.BatchRequest {
+    let string sha_in ← "0000000000000000000000000000000000000000000000000000000000000000"
+    let string sha_ctx ← "1111111111111111111111111111111111111111111111111111111111111111"
+    let string sha_m ← "3333333333333333333333333333333333333333333333333333333333333333"
+    let request.BatchCaseRequest item ← request.BatchCaseRequest {
+        schema ← 1,
+        case_id ← "case/a.fab",
+        logical_path ← "corpus/reference/case/a.fab",
+        original_sha256 ← sha_in,
+        locale ← "en",
+        relative_input_path ← "case/a.fab",
+        library_context_sha256 ← sha_ctx,
+        section_roles ← request.SectionRoles {
+            has_program ← true,
+            has_test_section ← false,
+            test_only ← false
+        }
+    }
+    let string digest ← request.compute_batch_digest([item]) ⊥ ""
+    return request.BatchRequest {
+        cases ← [item],
+        end ← request.BatchRequestEnd {
+            schema ← 1,
+            case_count ← 1,
+            manifest_sha256 ← sha_m,
+            library_context_sha256 ← sha_ctx,
+            batch_digest ← digest
+        }
+    }
+}
+
+fn sample_provider() → response.ProviderInfo {
+    return response.ProviderInfo {
+        name ← "native_faber",
+        version ← "0.1.0",
+        revision ← "dev"
+    }
+}
+
+fn must_raw_body(string text) → response.RawSectionBody {
+    do {
+        return response.raw_section_body_from_utf8(text)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+describe "B1 response validation and serialization" {
+    test "serializes unsupported response with LF-only framing and terminal end" {
+        let request.BatchRequest batch ← sample_request()
+        let response.ProviderInfo prov ← sample_provider()
+        let response.CandidateCaseResponse resp ← response.unsupported_response(
+            batch.cases[0],
+            prov,
+            "native_worker",
+            response.CandidateStage.Prepare,
+            "syntax not yet wired"
+        )
+        let response.BatchResponseSet set_out ← response.BatchResponseSet {
+            responses ← [resp],
+            end ← response.BatchResponseEnd {
+                schema ← 1,
+                response_count ← 1,
+                manifest_sha256 ← batch.end.manifest_sha256,
+                library_context_sha256 ← batch.end.library_context_sha256,
+                provider ← prov
+            }
+        }
+        let string wire ← response.serialize_batch_responses(batch, set_out, request.default_limits()) ⊥ ""
+        assert wire.ends_with("\n")
+        assert ¬ wire.contains("\r")
+        let list<string> lines ← wire.split("\n")
+        assert lines.length() ≡ 3
+        assert lines[0].contains(«"outcome":"unsupported"»)
+        assert lines[0].contains(«"stage":"prepare"»)
+        assert lines[0].contains(«"generator_substituted":false»)
+        assert ¬ lines[0].contains(«"raw_program"»)
+        assert lines[1].contains(«"kind":"end"»)
+        assert lines[1].contains(«"response_count":1»)
+    }
+
+    test "rejects invalid unsupported response claiming stage complete" {
+        let request.BatchRequest batch ← sample_request()
+        let response.ProviderInfo prov ← sample_provider()
+        let response.CandidateCaseResponse bad ← response.unsupported_response(
+            batch.cases[0],
+            prov,
+            "native_worker",
+            response.CandidateStage.Complete,
+            "bad"
+        )
+        let response.BatchResponseSet set_out ← response.BatchResponseSet {
+            responses ← [bad],
+            end ← response.BatchResponseEnd {
+                schema ← 1,
+                response_count ← 1,
+                manifest_sha256 ← batch.end.manifest_sha256,
+                library_context_sha256 ← batch.end.library_context_sha256,
+                provider ← prov
+            }
+        }
+        mut string kind ← "ok"
+
+        do {
+            let string ? ← response.serialize_batch_responses(batch, set_out, request.default_limits())
+        }
+        catch err {
+            kind ← request.error_kind(err)
+        }
+
+        assert kind ≡ "invalid_schema"
+    }
+
+    test "rejects framed +++ prefix in raw_section_body validation" {
+        let request.BatchRequest batch ← sample_request()
+        let response.ProviderInfo prov ← sample_provider()
+        let response.RawSectionBody framed ← must_raw_body("+++ faber\nmain {}\n")
+        let response.SectionEmitFlags flags ← response.SectionEmitFlags {
+            analysis_ran ← true,
+            generator_invoked ← true,
+            reanalysis_ran ← true,
+            reanalysis_passed ← true
+        }
+        let response.CandidateCaseResponse bad ← response.CandidateCaseResponse {
+            schema ← 1,
+            case_id ← batch.cases[0].case_id,
+            logical_path ← batch.cases[0].logical_path,
+            original_sha256 ← batch.cases[0].original_sha256,
+            locale ← batch.cases[0].locale,
+            provider ← prov,
+            provenance ← response.ResponseProvenance {
+                library_context_sha256 ← batch.cases[0].library_context_sha256,
+                effective_locale ← "en",
+                generator_substituted ← false,
+                lane ← "native_worker"
+            },
+            outcome ← response.CandidateOutcome.Emitted,
+            stage ← response.CandidateStage.Complete,
+            program_flags ← flags,
+            raw_program ← framed
+        }
+        mut string kind ← "ok"
+
+        do {
+            response.validate_response_against_request(batch.cases[0], bad, prov, request.default_limits())
+        }
+        catch err {
+            kind ← request.error_kind(err)
+        }
+
+        assert kind ≡ "invalid_schema"
+    }
+}
