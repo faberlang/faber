@@ -1,0 +1,252 @@
++++ toml
+locale = "en"
+
++++ faber
+# Per-unit symbol identity and append-only interning table for native `radix-lexer`.
+# Mirrors `Symbol` (`token.rs`) and `Interner` (`scan.rs`) at freeze `8fb987073`.
+# Adds explicit per-unit ownership (`SymbolId.unit`) so foreign handles never resolve.
+# NFKC folding is deferred to D1 (`#5012`); this module stores exact UTF-8 spellings.
+
+@ public
+const unsigned MAX_RUST_SYMBOL_INDEX = 4294967295
+
+@ public
+union SymbolError {
+    @ shared
+    string message
+
+    ForeignUnit {
+        unsigned expected_unit
+        unsigned actual_unit
+    },
+    OutOfBounds {
+        unsigned unit
+        unsigned index
+        unsigned table_len
+    }
+}
+
+@ public
+class SymbolId {
+    let unsigned unit
+    let unsigned index
+
+    fn equals(SymbolId other) → bool {
+        return self.unit ≡ other.unit and self.index ≡ other.index
+    }
+
+    fn fits_u32() → bool {
+        return self.index ≼ MAX_RUST_SYMBOL_INDEX
+    }
+}
+
+@ public
+fn symbol_new(unsigned unit, unsigned index) → SymbolId {
+    return SymbolId { unit ← unit, index ← index }
+}
+
+@ public
+fn symbol_equal(SymbolId left, SymbolId right) → bool {
+    return left.unit ≡ right.unit and left.index ≡ right.index
+}
+
+@ public
+class Interner {
+    let unsigned unit
+    mut map<string, unsigned> index_by_text
+    mut list<string> table
+
+    fn intern_exact(string text) → SymbolId {
+        let unsigned ∪ none existing ← self.index_by_text.get(text)
+
+        if existing ⊭ none then return SymbolId { unit ← self.unit, index ← existing }
+
+        let unsigned next_index ↤ self.table.length()
+        self.table.append(text)
+        self.index_by_text[text] ← next_index
+        return SymbolId { unit ← self.unit, index ← next_index }
+    }
+
+    # C6 stores exact spellings; callers in D1 pass NFKC-normalized identifier text.
+    fn intern(string text) → SymbolId {
+        return self.intern_exact(text)
+    }
+
+    fn intern_normalized(string text) → SymbolId {
+        return self.intern_exact(text)
+    }
+
+    fn intern_raw(string text) → SymbolId {
+        return self.intern_exact(text)
+    }
+
+    fn lookup(string text) → SymbolId ∪ none {
+        let unsigned ∪ none existing ← self.index_by_text.get(text)
+
+        if existing ⊨ none then return null
+
+        return SymbolId { unit ← self.unit, index ← existing }
+    }
+
+    fn belongs_to(SymbolId sym) → bool {
+        if sym.unit ≢ self.unit then return false
+
+        return sym.index ≺ self.table.length() ↦ unsigned ⊥ 0
+    }
+
+    fn resolve(SymbolId sym) → string ∪ none {
+        if ¬ self.belongs_to(sym) then return null
+
+        return self.table.get(sym.index ↦ signed ⊥ -1)
+    }
+
+    fn resolve_checked(SymbolId sym) → string ⇥ SymbolError {
+        if sym.unit ≢ self.unit then throw variant ForeignUnit { message ← "symbol belongs to unit §, expected unit §"(sym.unit, self.unit), expected_unit ← self.unit, actual_unit ← sym.unit }
+
+        let unsigned len ↤ self.table.length()
+
+        if sym.index ≽ len then throw variant OutOfBounds { message ← "symbol index § out of bounds for unit § (len §)"(sym.index, self.unit, len), unit ← self.unit, index ← sym.index, table_len ← len }
+
+        let string ∪ none found ← self.table.get(sym.index ↦ signed ⊥ -1)
+
+        if found ⊨ none then throw variant OutOfBounds { message ← "symbol index § missing from unit §"(sym.index, self.unit), unit ← self.unit, index ← sym.index, table_len ← len }
+
+        return found
+    }
+
+    fn length() → unsigned {
+        return self.table.length() ↦ unsigned ⊥ 0
+    }
+
+    fn strings() → list<string> {
+        mut list<string> out ← empty
+        out.extend(self.table)
+        return out
+    }
+
+    fn to_string_table() → list<string> {
+        return self.strings()
+    }
+}
+
+@ public
+fn interner_new(unsigned unit) → Interner {
+    return Interner { unit ← unit, index_by_text ← empty, table ← empty }
+}
+
+@ public
+fn interner_from_strings(unsigned unit, list<string> entries) → Interner {
+    mut Interner interner ← interner_new(unit)
+
+    for from entries let entry {
+        interner.intern_raw(entry)
+    }
+
+    return interner
+}
+
+@ public
+fn interner_from_string_table(unsigned unit, list<string> entries) → Interner {
+    return interner_from_strings(unit, entries)
+}
+
++++ faber test
+
+describe "C6 per-unit interner" {
+    test "c6.sym.repeated_names_share_one_id" {
+        let Interner interner ← interner_new(1 ↦ unsigned)
+        let SymbolId first ← interner.intern("alpha")
+        let SymbolId second ← interner.intern("beta")
+        let SymbolId repeat ← interner.intern("alpha")
+        assert first.unit ≡ 1
+        assert first.index ≡ 0
+        assert second.index ≡ 1
+        assert symbol_equal(first, repeat)
+        assert ¬ symbol_equal(first, second)
+        assert interner.length() ≡ 2
+        assert (interner.resolve(first) ⁇ "") ≡ "alpha"
+        assert (interner.resolve(second) ⁇ "") ≡ "beta"
+    }
+
+    test "c6.sym.empty_and_raw_match_exact_bytes" {
+        let Interner interner ← interner_new(7 ↦ unsigned)
+        let SymbolId empty_id ← interner.intern_raw("")
+        let SymbolId ident_empty ← interner.intern("")
+        assert empty_id.index ≡ 0
+        assert symbol_equal(empty_id, ident_empty)
+        assert (interner.resolve(empty_id) ⁇ "missing") ≡ ""
+        assert interner.lookup("absent") ⊨ none
+        assert interner.length() ≡ 1
+        let SymbolId ∪ none hit ← interner.lookup("")
+        assert hit ⊭ none
+        assert symbol_equal(hit, empty_id)
+    }
+
+    test "c6.sym.combining_marks_and_utf8_preserved_verbatim" {
+        let Interner interner ← interner_new(3 ↦ unsigned)
+        let string composed ← "é"
+        let string decomposed ← "e\u{0301}"
+        let SymbolId id_nfc ← interner.intern_raw(composed)
+        let SymbolId id_nfd ← interner.intern_raw(decomposed)
+        assert ¬ symbol_equal(id_nfc, id_nfd)
+        assert (interner.resolve(id_nfc) ⁇ "") ≡ composed
+        assert (interner.resolve(id_nfd) ⁇ "") ≡ decomposed
+        let list<string> snapshot ← interner.to_string_table()
+        assert snapshot.length() ≡ 2
+        assert snapshot[0] ≡ composed
+        assert snapshot[1] ≡ decomposed
+    }
+
+    test "c6.sym.from_string_table_rebuilds_in_order_and_dedups" {
+        let Interner rebuilt ← interner_from_string_table(9 ↦ unsigned, ["first", "second", "first", "third"])
+        assert rebuilt.length() ≡ 3
+        assert (rebuilt.resolve(symbol_new(9 ↦ unsigned, 0 ↦ unsigned)) ⁇ "") ≡ "first"
+        assert (rebuilt.resolve(symbol_new(9 ↦ unsigned, 1 ↦ unsigned)) ⁇ "") ≡ "second"
+        assert (rebuilt.resolve(symbol_new(9 ↦ unsigned, 2 ↦ unsigned)) ⁇ "") ≡ "third"
+        assert rebuilt.resolve(symbol_new(9 ↦ unsigned, 3 ↦ unsigned)) ⊨ none
+    }
+
+    test "c6.sym.cross_unit_ids_cannot_resolve_across_units" {
+        let Interner unit_a ← interner_new(10 ↦ unsigned)
+        let Interner unit_b ← interner_new(11 ↦ unsigned)
+        let SymbolId a_id ← unit_a.intern("shared_name")
+        let SymbolId b_id ← unit_b.intern("shared_name")
+        assert a_id.index ≡ 0
+        assert b_id.index ≡ 0
+        assert ¬ symbol_equal(a_id, b_id)
+        assert unit_a.belongs_to(a_id)
+        assert ¬ unit_a.belongs_to(b_id)
+        assert unit_b.belongs_to(b_id)
+        assert ¬ unit_b.belongs_to(a_id)
+        assert unit_a.resolve(b_id) ⊨ none
+        assert unit_b.resolve(a_id) ⊨ none
+
+        mut string kind ← ""
+
+        do {
+            let string ? ← unit_b.resolve_checked(a_id)
+        }
+        catch err {
+            match err {
+                case ForeignUnit let ?, ?, ? then kind ← "foreign"
+                case OutOfBounds let ?, ?, ?, ? then kind ← "oob"
+            }
+        }
+
+        assert kind ≡ "foreign"
+
+        mut string oob_kind ← ""
+
+        do {
+            let string ? ← unit_a.resolve_checked(symbol_new(10 ↦ unsigned, 5 ↦ unsigned))
+        }
+        catch err {
+            match err {
+                case ForeignUnit let ?, ?, ? then oob_kind ← "foreign"
+                case OutOfBounds let ?, ?, ?, ? then oob_kind ← "oob"
+            }
+        }
+
+        assert oob_kind ≡ "oob"
+    }
+}
