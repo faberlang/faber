@@ -1,0 +1,2243 @@
++++ toml
+locale = "en"
+
++++ faber
+# Frontend kernel legality, callable purity, requirements, device-region, and
+# thread-independence checks for native frontend E15 (#5036).
+# Mirrors crates/radix-semantic-kernel/src/passes/ at dd9c57d64 (incl. #5217, #5253).
+# No AIR/KIR lowering, scheduling, hardware probing, or device execution.
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-types:ids"
+import from "radix-types:table"
+
+# =========================================================================
+# SHARED MARKERS & #5217 POWER-MARKER SPOOF NORMALIZATION
+# =========================================================================
+
+@ public
+const string GLYPH_POWER_MARKER = "__faber_glyph_power:direct"
+
+@ public
+const string RAW_POWER_METHOD_NAME = "__faber_glyph_power"
+
+@ public
+const string ROUND_GLYPH_PREFIX = "__faber_glyph_round:"
+
+@ public
+const string GLYPH_TRANSPOSE_MARKER = "__faber_glyph_transpose"
+
+@ public
+const string GLYPH_IMAGINARY_MARKER = "__faber_glyph_imaginary"
+
+# Exact issue slugs matching crates/radix-semantic-kernel and registry.rs.
+@ public
+const string ISSUE_PURE_ASYNC = "pure_async_forbidden"
+
+@ public
+const string ISSUE_PURE_CAPTURE_MUTATION = "pure_capture_mutation_forbidden"
+
+@ public
+const string ISSUE_PURE_HOST_EFFECT = "pure_host_effect_forbidden"
+
+@ public
+const string ISSUE_PURE_IMPURE_CALL = "pure_impure_call_forbidden"
+
+@ public
+const string ISSUE_READONLY_MUT_PARAM = "readonly_mut_param_forbidden"
+
+@ public
+const string ISSUE_READONLY_MUTATION = "readonly_mutation_forbidden"
+
+@ public
+const string ISSUE_CLOSURE_CAPTURE = "closure_capture_forbidden"
+
+@ public
+const string ISSUE_HOST_EFFECT = "nucleum_host_effect"
+
+@ public
+const string ISSUE_ASYNC = "nucleum_async"
+
+@ public
+const string ISSUE_HOST_TYPE = "nucleum_host_type"
+
+@ public
+const string ISSUE_KERNEL_INT = "nucleum_int_not_allowed"
+
+@ public
+const string ISSUE_NUMERIC_WIDTH_REQUIRED = "kernel_numeric_width_required"
+
+@ public
+const string ISSUE_SATURATING_FLOAT_NOT_BUILT = "nucleum_saturating_float_not_built"
+
+@ public
+const string ISSUE_RANGED_FLOAT_NOT_BUILT = "nucleum_ranged_policy_not_built"
+
+@ public
+const string ISSUE_UNBOUNDED_LIST_SIZE = "nucleum_unbounded_list_size"
+
+@ public
+const string ISSUE_WORKGROUP = "nucleum_workgroup"
+
+@ public
+const string ISSUE_HOST_CALL = "nucleum_host_call"
+
+@ public
+const string ISSUE_PRIVATE_HOST_CALL = "nucleum_private_host_call"
+
+@ public
+const string ISSUE_RECOVERY = "nucleum_recovery"
+
+@ public
+const string ISSUE_TYPED_ERROR_CHANNEL = "nucleum_typed_error_channel"
+
+@ public
+const string ISSUE_RAW_LANE_ID = "nucleum_raw_lane_id"
+
+@ public
+const string ISSUE_RAW_LANE_ID_PARAM = "nucleum_raw_lane_id_param"
+
+@ public
+const string ISSUE_PACKED_TENSOR_WRITE = "nucleum_packed_tensor_write_unsupported"
+
+@ public
+const string ISSUE_UNBOUNDED_LOOP = "nucleum_unbounded_loop"
+
+@ public
+const string ISSUE_POLICY_CALLBACK_MISSING = "nucleum_policy_callback_missing"
+
+@ public
+const string ISSUE_POSITIONAL_LANE_PARAM = "positional_lane_param"
+
+@ public
+const string ISSUE_MACHINA_NESTED = "fac_machina_nested"
+
+@ public
+const string ISSUE_EXIT_CROSSES_BOUNDARY = "nucleum_block_exit_crosses_boundary"
+
+@ public
+const string ISSUE_LANE_LOOP_NOT_BUILT = "nucleum_region_lane_loop_not_built"
+
+@ public
+const string ISSUE_ALLOC_NOT_BUILT = "nucleum_region_alloc_not_built"
+
+@ public
+const string ISSUE_LOOP_CONTROL_NOT_BUILT = "nucleum_loop_control_not_built"
+
+@ public
+const string ISSUE_DEVICE_READ_NOT_BUILT = "nucleum_region_device_read_not_built"
+
+@ public
+const string ISSUE_BATCH_HOST_SYNC = "batch_host_sync"
+
+@ public
+const string ISSUE_WIDE_INTERMEDIATE = "nucleum_wide_intermediate"
+
+@ public
+const string ISSUE_EXTENT_UNPROVEN = "nucleum_extent_unproven"
+
+@ public
+const string ISSUE_TRAPPING_STORE = "nucleum_trapping_store"
+
+@ public
+const string ISSUE_LANE_INDEPENDENCE = "thread_independence_unproven"
+
+@ public
+const string ISSUE_KERNEL_GLOB_NAMED_ALIAS = "kernel_glob_named_alias"
+
+@ public
+const string ISSUE_KERNEL_GLOB_REEXPORT = "kernel_glob_reexport"
+
+@ public
+fn normalize_power_glyph_name(string name) → string {
+    if name ≡ GLYPH_POWER_MARKER then return "power"
+
+    return name
+}
+
+@ public
+fn normalize_intrinsic_method_name(string name) → string {
+    let string trimmed ← when name.starts_with(ROUND_GLYPH_PREFIX) then name.slice(ROUND_GLYPH_PREFIX.length(), name.length()) ⊥ name else name
+    return normalize_power_glyph_name(trimmed)
+}
+
+@ public
+fn is_direct_power_marker(string name) → bool {
+    return name ≡ GLYPH_POWER_MARKER
+}
+
+# =========================================================================
+# TARGETS, TIERS & SHARED DIAGNOSTIC HELPERS
+# =========================================================================
+
+@ public
+enum ExecutionTarget {
+    HirFaber,
+    MirStepper,
+    MirAmd,
+    MirMetal
+}
+
+@ public
+enum KernelTier {
+    TierDefault,
+    TierRelaxed,
+    TierUnsafe
+}
+
+@ public
+fn device_targets() → list<ExecutionTarget> {
+    return [MirAmd, MirMetal]
+}
+
+@ public
+fn target_name(ExecutionTarget target) → string {
+    match target {
+        case HirFaber then return "hir-faber"
+        case MirStepper then return "mir-stepper"
+        case MirAmd then return "mir-amd"
+        case MirMetal then return "mir-metal"
+    }
+}
+
+@ public
+fn kernel_tier_name(KernelTier tier) → string {
+    match tier {
+        case TierDefault then return "default"
+        case TierRelaxed then return "relaxed"
+        case TierUnsafe then return "unsafe"
+    }
+}
+
+fn make_diag(string code, string issue, diagnostic.DiagnosticPhase phase, unsigned unit_id, string file, span_mod.Span span, list<diagnostic.DiagnosticArg> extra) → diagnostic.Diagnostic {
+    let diagnostic.Diagnostic ∪ none base_opt ← diagnostic.diagnostic_from_flat_id(code, phase)
+    assert base_opt ⊭ none
+    mut diagnostic.Diagnostic d ← diagnostic.diagnostic_with_file_span(base_opt, unit_id, file, span)
+    d ← diagnostic.diagnostic_with_arg(d, "issue", issue)
+
+    for from extra let arg {
+        d ← diagnostic.diagnostic_with_arg(d, arg.name, arg.value)
+    }
+
+    return d
+}
+
+fn make_error_diag(string code, string issue, span_mod.Span span, list<diagnostic.DiagnosticArg> extra) → diagnostic.Diagnostic {
+    return make_diag(code, issue, Analysis, 0, "", span, extra)
+}
+
+fn make_error_unit_diag(string code, string issue, unsigned unit_id, string file, span_mod.Span span, list<diagnostic.DiagnosticArg> extra) → diagnostic.Diagnostic {
+    return make_diag(code, issue, Analysis, unit_id, file, span, extra)
+}
+
+fn args_dedup_key(string issue, span_mod.Span span, list<diagnostic.DiagnosticArg> extra) → string {
+    mut list<string> parts ← empty
+
+    for from extra let arg {
+        parts.append("§=§"(arg.name, arg.value))
+    }
+
+    return "§|§|§|§"(issue, span.start, span.end, parts.join(";"))
+}
+
+fn contains_string(list<string> items, string needle) → bool {
+    for from items let item {
+        if item ≡ needle then return true
+    }
+
+    return false
+}
+
+fn contains_u32(list<u32> items, u32 needle) → bool {
+    for from items let item {
+        if item ≡ needle then return true
+    }
+
+    return false
+}
+
+fn contains_def(list<ids.DefId> items, ids.DefId needle) → bool {
+    for from items let item {
+        if ids.def_id_equal(item, needle) then return true
+    }
+
+    return false
+}
+
+@ public
+class DiagnosticSink {
+    mut list<diagnostic.Diagnostic> errors
+    mut list<diagnostic.Diagnostic> warnings
+    mut list<string> seen_error_keys
+}
+
+@ public
+fn sink_new() → DiagnosticSink {
+    return DiagnosticSink { errors ← empty, warnings ← empty, seen_error_keys ← empty }
+}
+
+@ public
+fn sink_report_error(mut DiagnosticSink sink, string code, string issue, span_mod.Span span, list<diagnostic.DiagnosticArg> extra) → bool {
+    let string key ← args_dedup_key(issue, span, extra)
+
+    if contains_string(sink.seen_error_keys, key) then return false
+
+    sink.seen_error_keys.append(key)
+    sink.errors.append(make_error_diag(code, issue, span, extra))
+    return true
+}
+
+@ public
+fn sink_report_error_located(mut DiagnosticSink sink, string code, string issue, unsigned unit_id, string file, span_mod.Span span, list<diagnostic.DiagnosticArg> extra) → bool {
+    let string key ← args_dedup_key(issue, span, extra)
+
+    if contains_string(sink.seen_error_keys, key) then return false
+
+    sink.seen_error_keys.append(key)
+    sink.errors.append(make_error_unit_diag(code, issue, unit_id, file, span, extra))
+    return true
+}
+
+@ public
+fn sink_warn(mut DiagnosticSink sink, string code, string issue, span_mod.Span span, list<diagnostic.DiagnosticArg> extra) → void {
+    sink.warnings.append(make_diag(code, issue, Analysis, 0, "", span, extra))
+}
+
+# =========================================================================
+# #5253 ABSENCE-AWARE PREDICATE PROPAGATION (FRONTEND/CLONE HANDOFF)
+# =========================================================================
+
+@ public
+class ExprClonePair {
+    let u32 template_expr_raw
+    let u32 cloned_expr_raw
+}
+
+@ public
+fn record_absence_aware_predicate(mut table.TypeTable types, u32 expr_raw, bool lhs, bool rhs) → void {
+    types.absence_aware_predicates[expr_raw] ← table.AbsenceAwarePredicate { lhs ← lhs, rhs ← rhs }
+}
+
+@ public
+fn clear_absence_aware_predicate(mut table.TypeTable types, u32 expr_raw) → void {
+    types.absence_aware_predicates.delete(expr_raw)
+}
+
+@ public
+fn propagate_absence_aware_predicate(mut table.TypeTable types, u32 template_expr_raw, u32 cloned_expr_raw) → bool {
+    let table.AbsenceAwarePredicate ∪ none entry ← types.absence_aware_predicates.get(template_expr_raw)
+
+    if entry ⊨ none then return false
+
+    types.absence_aware_predicates[cloned_expr_raw] ← table.AbsenceAwarePredicate { lhs ← entry.lhs, rhs ← entry.rhs }
+    return true
+}
+
+@ public
+fn propagate_absence_aware_map(mut table.TypeTable types, list<ExprClonePair> clones) → unsigned {
+    mut unsigned copied ← 0
+
+    for from clones let pair {
+        if propagate_absence_aware_predicate(mut types, pair.template_expr_raw, pair.cloned_expr_raw) {
+            copied ↑
+        }
+    }
+
+    return copied
+}
+
+# =========================================================================
+# KERNEL NAMESPACE IMPORTS & TIER POLICY (G19)
+# =========================================================================
+
+@ public
+enum ImportBindingKind {
+    NamedAlias,
+    Wildcard,
+    Selective
+}
+
+@ public
+class ImportFact {
+    let string path
+    let bool has_foreign_target
+    let bool is_public
+    let ImportBindingKind binding
+    let span_mod.Span span
+}
+
+@ public
+class AnnotationFieldFact {
+    let string name
+    let string value
+}
+
+@ public
+class KernelAnnotationFact {
+    let string family
+    mut list<AnnotationFieldFact> fields
+}
+
+@ public
+fn is_kernel_glob_import_path(string path) → bool {
+    return path ≡ "faber:*"
+}
+
+fn is_named_alias(ImportBindingKind binding) → bool {
+    match binding {
+        case NamedAlias then return true
+        default then return false
+    }
+}
+
+@ public
+fn validate_kernel_imports(list<ImportFact> imports) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> errors ← empty
+
+    for from imports let imp {
+        if imp.has_foreign_target then continue
+
+        if ¬ is_kernel_glob_import_path(imp.path) then continue
+
+        if imp.is_public {
+            errors.append(make_error_diag("E0575", ISSUE_KERNEL_GLOB_REEXPORT, imp.span, [diagnostic.arg_new("path", "faber:*")]))
+        }
+
+        if ¬ is_named_alias(imp.binding) {
+            errors.append(make_error_diag("E0574", ISSUE_KERNEL_GLOB_NAMED_ALIAS, imp.span, [diagnostic.arg_new("path", "faber:*")]))
+        }
+    }
+
+    return errors
+}
+
+@ public
+fn strip_kernel_tier_fields(mut list<KernelAnnotationFact> annotations) → unsigned {
+    mut unsigned removed ← 0
+
+    for exclusive annotations.length() let i {
+        let signed idx ← i ↦ signed
+        let KernelAnnotationFact ann ← annotations[idx]
+
+        if ann.family ≢ "kernel" then continue
+
+        mut list<AnnotationFieldFact> kept ← empty
+
+        for from ann.fields let field {
+            if field.name ≡ "tier" {
+                removed ↑
+            }
+            else {
+                kept.append(field)
+            }
+        }
+
+        annotations[idx] ← KernelAnnotationFact { family ← ann.family, fields ← kept }
+    }
+
+    return removed
+}
+
+@ public
+fn resolve_kernel_tier(list<KernelAnnotationFact> annotations, bool deny_kernel_tiers) → KernelTier {
+    if deny_kernel_tiers then return TierDefault
+
+    for from annotations let ann {
+        if ann.family ≢ "kernel" then continue
+
+        for from ann.fields let field {
+            if field.name ≢ "tier" then continue
+
+            switch field.value {
+                case "relaxed" then return TierRelaxed
+                case "unsafe" then return TierUnsafe
+                default then return TierDefault
+            }
+        }
+    }
+
+    return TierDefault
+}
+
+# =========================================================================
+# POWER-MARKER SPOOF CHECK (#5217)
+# =========================================================================
+
+@ public
+class PowerCallFact {
+    let string method_name
+    let bool receiver_is_numeric
+    let bool receiver_is_user_class
+    let bool exponent_is_const_int
+    let bool in_kernel_reduction
+    let span_mod.Span span
+}
+
+@ public
+fn check_power_marker_call(PowerCallFact call) → diagnostic.Diagnostic ∪ none {
+    if call.method_name ≡ GLYPH_POWER_MARKER {
+        if call.in_kernel_reduction or ¬ call.exponent_is_const_int {
+            return make_error_diag("E0547", "unknown_method", call.span, [diagnostic.arg_new("method", call.method_name)])
+        }
+
+        return null
+    }
+
+    if call.method_name ≡ RAW_POWER_METHOD_NAME {
+        # Legitimate user-class method with that name stays permitted.
+        if call.receiver_is_user_class then return null
+
+        # On a numeric receiver, authored __faber_glyph_power must never
+        # impersonate the direct superscript marker (#5217).
+        if call.receiver_is_numeric {
+            return make_error_diag("E0547", "unknown_method", call.span, [diagnostic.arg_new("method", RAW_POWER_METHOD_NAME)])
+        }
+    }
+
+    return null
+}
+
+# =========================================================================
+# CALLABLE PURITY, READONLY & CAPTURE ENFORCEMENT (G20)
+# =========================================================================
+
+@ public
+enum PurityEventKind {
+    AsyncPosture,
+    AwaitOrYield,
+    HostEffectReadLine,
+    HostEffectRoute,
+    HostEffectConsoleSink,
+    CallFunction,
+    CallMethod,
+    CallNamespaceExport,
+    ReadOuterBinding,
+    MutatePlace,
+    MutateArg,
+    ReadonlyMutParam
+}
+
+@ public
+class PurityCallableFact {
+    let ids.DefId def_id
+    let string name
+    let bool is_pure
+    let bool is_readonly
+    let bool is_async
+    let bool is_generator
+    let bool is_capturing
+    let bool is_closure
+    let bool coerced_pure
+    let bool is_interface_method
+    let bool has_mut_param
+    let unsigned closure_depth
+    let span_mod.Span span
+}
+
+@ public
+class PurityEvent {
+    let PurityEventKind kind
+    let string target_name
+    let unsigned target_decl_depth
+    let bool target_is_pure
+    let bool target_is_readonly
+    let bool target_mutates_receiver
+    let bool target_is_readonly_root
+    let bool target_is_readonly_alias
+    let bool target_is_local_alias_rebind
+    let bool target_is_exclusive_value
+    let unsigned arg_count
+    let span_mod.Span span
+}
+
+@ public
+class PuritySummary {
+    let ids.DefId def_id
+    let bool settled_pure
+}
+
+@ public
+class PurityReport {
+    let list<diagnostic.Diagnostic> errors
+    let unsigned checked_callables
+}
+
+fn is_readonly_method_name(string raw_name, unsigned arg_count, bool declared_readonly) → bool {
+    let string normalized ← normalize_power_glyph_name(raw_name)
+
+    if normalized ≡ GLYPH_IMAGINARY_MARKER and arg_count ≡ 0 then return true
+
+    return declared_readonly
+}
+
+fn check_pure_call_method(PurityCallableFact callable, PurityEvent ev, mut DiagnosticSink sink) → void {
+    if ¬ ev.target_is_pure {
+        sink_report_error(mut sink, "E0982", ISSUE_PURE_IMPURE_CALL, ev.span, [diagnostic.arg_new("callee", normalize_power_glyph_name(ev.target_name))])
+    }
+
+    let bool outer_mut ← callable.closure_depth ≻ 0 and ev.target_mutates_receiver and ev.target_decl_depth ≺ callable.closure_depth
+
+    if outer_mut and ¬ ev.target_is_exclusive_value {
+        sink_report_error(mut sink, "E0980", ISSUE_PURE_CAPTURE_MUTATION, ev.span, [diagnostic.arg_new("target", ev.target_name)])
+    }
+}
+
+fn check_pure_outer_mutation(PurityCallableFact callable, PurityEvent ev, mut DiagnosticSink sink) → void {
+    if callable.closure_depth ≻ 0 and ev.target_decl_depth ≺ callable.closure_depth {
+        sink_report_error(mut sink, "E0980", ISSUE_PURE_CAPTURE_MUTATION, ev.span, [diagnostic.arg_new("target", ev.target_name)])
+    }
+}
+
+fn check_pure_event(PurityCallableFact callable, PurityEvent ev, mut DiagnosticSink sink) → void {
+    match ev.kind {
+        case AwaitOrYield then sink_report_error(mut sink, "E0979", ISSUE_PURE_ASYNC, ev.span, [])
+        case HostEffectReadLine then sink_report_error(mut sink, "E0981", ISSUE_PURE_HOST_EFFECT, ev.span, [diagnostic.arg_new("op", "read_line")])
+        case HostEffectRoute then sink_report_error(mut sink, "E0981", ISSUE_PURE_HOST_EFFECT, ev.span, [diagnostic.arg_new("op", "route")])
+        case HostEffectConsoleSink then sink_report_error(mut sink, "E0981", ISSUE_PURE_HOST_EFFECT, ev.span, [diagnostic.arg_new("op", "console")])
+        case CallFunction {
+            if ¬ ev.target_is_pure then sink_report_error(mut sink, "E0982", ISSUE_PURE_IMPURE_CALL, ev.span, [diagnostic.arg_new("callee", ev.target_name)])
+        }
+        case CallNamespaceExport {
+            if ¬ ev.target_is_pure then sink_report_error(mut sink, "E0982", ISSUE_PURE_IMPURE_CALL, ev.span, [diagnostic.arg_new("callee", ev.target_name)])
+        }
+        case CallMethod then check_pure_call_method(callable, ev, mut sink)
+        case MutatePlace then check_pure_outer_mutation(callable, ev, mut sink)
+        case MutateArg then check_pure_outer_mutation(callable, ev, mut sink)
+        default {}
+    }
+}
+
+fn check_readonly_event(PurityEvent ev, mut DiagnosticSink sink) → void {
+    let bool is_protected ← ev.target_is_readonly_root or ev.target_is_readonly_alias
+
+    match ev.kind {
+        case ReadonlyMutParam then sink_report_error(mut sink, "E0987", ISSUE_READONLY_MUT_PARAM, ev.span, [])
+        case MutatePlace {
+            if is_protected and ¬ ev.target_is_local_alias_rebind {
+                sink_report_error(mut sink, "E0988", ISSUE_READONLY_MUTATION, ev.span, [diagnostic.arg_new("target", ev.target_name)])
+            }
+        }
+        case MutateArg {
+            if is_protected {
+                sink_report_error(mut sink, "E0988", ISSUE_READONLY_MUTATION, ev.span, [diagnostic.arg_new("target", ev.target_name)])
+            }
+        }
+        case CallMethod {
+            if is_protected and ¬ is_readonly_method_name(ev.target_name, ev.arg_count, ev.target_is_readonly) {
+                sink_report_error(mut sink, "E0988", ISSUE_READONLY_MUTATION, ev.span, [diagnostic.arg_new("target", ev.target_name)])
+            }
+        }
+        default {}
+    }
+}
+
+fn is_settled_pure(PurityCallableFact callable, list<PuritySummary> summaries) → bool {
+    if callable.is_pure or callable.coerced_pure then return true
+
+    for from summaries let s {
+        if ids.def_id_equal(s.def_id, callable.def_id) then return s.settled_pure
+    }
+
+    return false
+}
+
+fn check_sealed_capture_event(PurityCallableFact callable, PurityEvent ev, mut DiagnosticSink sink) → void {
+    if ¬ callable.is_closure or callable.is_capturing then return
+
+    match ev.kind {
+        case ReadOuterBinding {
+            if ev.target_decl_depth ≺ callable.closure_depth {
+                sink_report_error(mut sink, "E0887", ISSUE_CLOSURE_CAPTURE, ev.span, [diagnostic.arg_new("binding", ev.target_name)])
+            }
+        }
+        default {}
+    }
+}
+
+fn check_callable_header_purity(PurityCallableFact callable, bool active_pure, mut DiagnosticSink sink) → void {
+    if active_pure and (callable.is_async or callable.is_generator) {
+        sink_report_error(mut sink, "E0979", ISSUE_PURE_ASYNC, callable.span, [])
+    }
+
+    if callable.is_readonly and callable.has_mut_param and (callable.is_interface_method or callable.is_closure) {
+        sink_report_error(mut sink, "E0987", ISSUE_READONLY_MUT_PARAM, callable.span, [])
+    }
+}
+
+@ public
+fn check_callable_purity(PurityCallableFact callable, list<PurityEvent> events, list<PuritySummary> summaries, mut DiagnosticSink sink) → void {
+    let bool active_pure ← is_settled_pure(callable, summaries)
+    check_callable_header_purity(callable, active_pure, mut sink)
+
+    for from events let ev {
+        check_sealed_capture_event(callable, ev, mut sink)
+
+        if active_pure then check_pure_event(callable, ev, mut sink)
+
+        if callable.is_readonly then check_readonly_event(ev, mut sink)
+    }
+}
+
+# =========================================================================
+# KERNEL LEGALITY & RECURSIVE TYPE CLASSIFIER (G22)
+# =========================================================================
+
+@ public
+const list<string> DEVICE_EXCLUDED_METHODS = ["round", "max", "min", "argmax", "argmin", "reduce", "cumulate", "map", "filter", "attention"]
+
+@ public
+const list<string> AIR_TENSOR_INTRINSICS = ["add", "sub", "mul", "div", "dot", "matmul", "transpose", "reshape", "view", "shift", "edge", "slice", "expand", "exp", "ln", "sin", "cos", "tanh", "sigmoid", "rsqrt", "abs", "sqrt", "floor", "ceil", "round", "max", "min", "argmax", "argmin", "reduce", "cumulate", "map", "filter", "attention"]
+
+@ public
+const list<string> RAW_LANE_ID_BUILTINS = ["global_invocation_id", "local_invocation_id", "workgroup_id", "num_workgroups", "local_size"]
+
+@ public
+fn is_allowed_device_method(string method) → bool {
+    return method ∈ AIR_TENSOR_INTRINSICS and method ∉ DEVICE_EXCLUDED_METHODS
+}
+
+@ public
+fn is_raw_lane_id_builtin(string name) → bool {
+    return name ∈ RAW_LANE_ID_BUILTINS
+}
+
+@ public
+class NominalFieldsFact {
+    let ids.DefId def_id
+    let list<ids.TypeId> fields
+}
+
+@ public
+class KernelFact {
+    let ids.DefId def_id
+    let string name
+    let bool is_public
+}
+
+@ public
+class ModuleFacts {
+    mut list<KernelFact> kernels
+    mut list<ids.DefId> host_functions
+    mut list<ids.DefId> eligible_helpers
+    mut list<NominalFieldsFact> struct_fields
+    mut list<NominalFieldsFact> enum_fields
+}
+
+@ public
+fn module_facts_new() → ModuleFacts {
+    return ModuleFacts { kernels ← empty, host_functions ← empty, eligible_helpers ← empty, struct_fields ← empty, enum_fields ← empty }
+}
+
+fn find_kernel_fact(ModuleFacts facts, ids.DefId id) → KernelFact ∪ none {
+    for from facts.kernels let k {
+        if ids.def_id_equal(k.def_id, id) then return k
+    }
+
+    return null
+}
+
+fn find_nominal_fields(list<NominalFieldsFact> table_rows, ids.DefId id) → list<ids.TypeId> ∪ none {
+    for from table_rows let row {
+        if ids.def_id_equal(row.def_id, id) then return row.fields
+    }
+
+    return null
+}
+
+fn primitive_host_family(table.Primitive prim) → string ∪ none {
+    match prim {
+        case String then return "textus"
+        case Ascii then return "ascii"
+        case Bytes then return "lista<b8>"
+        case Regex then return "regex"
+        case Match then return "match"
+        case Json then return "json"
+        case Value then return "valor"
+        case Unknown then return "ignotum"
+        case Instant then return "instans"
+        case Int then return "int"
+        case Signed then return "signed"
+        case Unsigned then return "unsigned"
+        case Decimal then return "decimal"
+        default then return null
+    }
+}
+
+fn first_member_family(table.TypeTable types, list<u32> members, ModuleFacts facts, mut list<u32> seen_types, mut list<ids.DefId> seen_defs) → string ∪ none {
+    for from members let idx {
+        let string ∪ none fam ← classify_type_index(types, idx, facts, mut seen_types, mut seen_defs)
+
+        if fam ⊭ none then return fam
+    }
+
+    return null
+}
+
+fn classify_nominal(table.TypeTable types, u32 def_raw, bool is_enum, ModuleFacts facts, mut list<u32> seen_types, mut list<ids.DefId> seen_defs) → string ∪ none {
+    let ids.DefId id ← ids.def_id_new(types.unit, def_raw)
+
+    if contains_def(seen_defs, id) then return null
+
+    seen_defs.append(id)
+    let list<ids.TypeId> ∪ none fields_opt ← when is_enum then find_nominal_fields(facts.enum_fields, id) else find_nominal_fields(facts.struct_fields, id)
+
+    if fields_opt ⊨ none then return null
+
+    for from fields_opt let field_ty {
+        let string ∪ none fam ← classify_type_index(types, field_ty.index, facts, mut seen_types, mut seen_defs)
+
+        if fam ⊭ none then return fam
+    }
+
+    return null
+}
+
+fn classify_compound_form(table.TypeTable types, table.TypeForm form, ModuleFacts facts, mut list<u32> seen_types, mut list<ids.DefId> seen_defs) → string ∪ none {
+    match form {
+        case Tensor let elem, ? then return classify_type_index(types, elem, facts, mut seen_types, mut seen_defs)
+        case Vector let elem, ? then return classify_type_index(types, elem, facts, mut seen_types, mut seen_defs)
+        case Matrix let elem, ? then return classify_type_index(types, elem, facts, mut seen_types, mut seen_defs)
+        case Ref let ?, inner then return classify_type_index(types, inner, facts, mut seen_types, mut seen_defs)
+        case Alias let ?, inner then return classify_type_index(types, inner, facts, mut seen_types, mut seen_defs)
+        case BoundedArray let elem, ? then return classify_type_index(types, elem, facts, mut seen_types, mut seen_defs)
+        case RangedArray let elem, ?, has_max, ? {
+            if ¬ has_max then return "list size …∞"
+
+            return classify_type_index(types, elem, facts, mut seen_types, mut seen_defs)
+        }
+        case Option let inner then return classify_type_index(types, inner, facts, mut seen_types, mut seen_defs)
+        case Struct let def_raw then return classify_nominal(types, def_raw, false, facts, mut seen_types, mut seen_defs)
+        case Enum let def_raw then return classify_nominal(types, def_raw, true, facts, mut seen_types, mut seen_defs)
+        case Tuple let members then return first_member_family(types, members, facts, mut seen_types, mut seen_defs)
+        case Union let members then return first_member_family(types, members, facts, mut seen_types, mut seen_defs)
+        case Intersection let members then return first_member_family(types, members, facts, mut seen_types, mut seen_defs)
+        case Record let fields {
+            for from fields let f {
+                let string ∪ none fam ← classify_type_index(types, f.type_index, facts, mut seen_types, mut seen_defs)
+
+                if fam ⊭ none then return fam
+            }
+
+            return null
+        }
+        default then return null
+    }
+}
+
+fn lookup_type_form(table.TypeTable types, ids.TypeId ty) → table.TypeForm ∪ none {
+    do {
+        return table.table_get(types, ty)
+    }
+    catch err {
+        return null
+    }
+}
+
+fn classify_type_index(table.TypeTable types, u32 ty_index, ModuleFacts facts, mut list<u32> seen_types, mut list<ids.DefId> seen_defs) → string ∪ none {
+    if contains_u32(seen_types, ty_index) then return null
+
+    seen_types.append(ty_index)
+    let ids.TypeId tid ← ids.type_id_new(types.unit, ty_index)
+    let table.TypeForm ∪ none form ← lookup_type_form(types, tid)
+
+    if form ⊨ none then return null
+
+    match form {
+        case Rational then return "rational"
+        case Prim let prim then return primitive_host_family(prim)
+        case Array let ? then return "list"
+        case Queue let ? then return "queue"
+        case Stack let ? then return "stack"
+        case Heap let ?, ?, ?, ? then return "heap"
+        case Map let ?, ? then return "map"
+        case Ledger let ?, ? then return "ledger"
+        case Set let ? then return "set"
+        case Promise let ? then return "promise"
+        case PromiseFailable let ?, ? then return "promise"
+        case Cursor let ? then return "cursor"
+        case AsyncCursor let ?, ? then return "cursor"
+        case Atomic let ? then return "atomic"
+        case SizedInstant let ? then return "instans"
+        case Interface let ? then return "pactum"
+        case PolicyFloat let policy, ? {
+            match policy {
+                case FloatSaturating then return "saturating<float>"
+                case FloatTrapping then return null
+            }
+        }
+        case RangedFloat let ?, ?, ?, ?, ? then return "ranged policy"
+        case SizedNumeric let ?, width {
+            match width {
+                case Inf then return "inf"
+                default then return null
+            }
+        }
+        default then return classify_compound_form(types, form, facts, mut seen_types, mut seen_defs)
+    }
+}
+
+@ public
+fn host_only_family(table.TypeTable types, ids.TypeId ty, ModuleFacts facts) → string ∪ none {
+    mut list<u32> seen_types ← empty
+    mut list<ids.DefId> seen_defs ← empty
+    return classify_type_index(types, ty.index, facts, mut seen_types, mut seen_defs)
+}
+
+fn packed_width_marker(table.NumericWidth w) → string ∪ none {
+    match w {
+        case UnsignedBits let bits {
+            if bits ≺ 64 and bits ∉ [8, 16, 32] then return "u§"(bits)
+
+            return null
+        }
+        case SignedBits let bits {
+            if bits ≺ 64 and bits ∉ [8, 16, 32] then return "i§"(bits)
+
+            return null
+        }
+        default then return null
+    }
+}
+
+@ public
+fn packed_tensor_element_marker(table.TypeTable types, ids.TypeId ty) → string ∪ none {
+    let table.TypeForm ∪ none form ← lookup_type_form(types, ty)
+
+    if form ⊨ none then return null
+
+    match form {
+        case Ref let ?, inner then return packed_tensor_element_marker(types, ids.type_id_new(types.unit, inner))
+        case Alias let ?, inner then return packed_tensor_element_marker(types, ids.type_id_new(types.unit, inner))
+        case Tensor let elem, ? {
+            let table.TypeForm ∪ none elem_form ← lookup_type_form(types, ids.type_id_new(types.unit, elem))
+
+            if elem_form ⊨ none then return null
+
+            match elem_form {
+                case SizedNumeric let ?, width then return packed_width_marker(width)
+                default then return null
+            }
+        }
+        default then return null
+    }
+}
+
+fn is_type_u32(table.TypeTable types, ids.TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← lookup_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case SizedNumeric let ?, width {
+            match width {
+                case U32 then return true
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn is_type_string(table.TypeTable types, ids.TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← lookup_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let prim {
+            match prim {
+                case String then return true
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn is_type_void(table.TypeTable types, ids.TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← lookup_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let prim {
+            match prim {
+                case Void then return true
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn is_type_never(table.TypeTable types, ids.TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← lookup_type_form(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Ref let ?, inner then return is_type_never(types, ids.type_id_new(types.unit, inner))
+        case Alias let ?, inner then return is_type_never(types, ids.type_id_new(types.unit, inner))
+        case Prim let prim {
+            match prim {
+                case Never then return true
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+@ public
+fn report_kernel_type_issue(table.TypeTable types, ids.TypeId ty, ModuleFacts facts, bool in_region, string site, span_mod.Span span, mut DiagnosticSink sink) → void {
+    if site ∈ ["parameter", "local"] and is_type_never(types, ty) {
+        sink_report_error(mut sink, "E0679", ISSUE_HOST_TYPE, span, [diagnostic.arg_new("family", "numquam"), diagnostic.arg_new("site", site)])
+        return
+    }
+
+    let string ∪ none family ← host_only_family(types, ty, facts)
+
+    if family ⊨ none then return
+
+    switch family {
+        case "atomic" then sink_report_error(mut sink, "E0697", ISSUE_WORKGROUP, span, [diagnostic.arg_new("construct", "atomic"), diagnostic.arg_new("site", site)])
+        case "saturating<float>" then sink_report_error(mut sink, "E0691", ISSUE_SATURATING_FLOAT_NOT_BUILT, span, [diagnostic.arg_new("site", site)])
+        case "list size …∞" then sink_report_error(mut sink, "E0694", ISSUE_UNBOUNDED_LIST_SIZE, span, [diagnostic.arg_new("site", site)])
+        case "ranged policy" then sink_report_error(mut sink, "E0684", ISSUE_RANGED_FLOAT_NOT_BUILT, span, [diagnostic.arg_new("site", site)])
+        case "int" {
+            if ¬ in_region {
+                sink_report_error(mut sink, "E0680", ISSUE_KERNEL_INT, span, [diagnostic.arg_new("site", site)])
+            }
+        }
+        case "signed" {
+            if ¬ in_region {
+                sink_report_error(mut sink, "E1916", ISSUE_NUMERIC_WIDTH_REQUIRED, span, [diagnostic.arg_new("family", "signed"), diagnostic.arg_new("width", "i64"), diagnostic.arg_new("site", site)])
+            }
+        }
+        case "unsigned" {
+            if ¬ in_region {
+                sink_report_error(mut sink, "E1916", ISSUE_NUMERIC_WIDTH_REQUIRED, span, [diagnostic.arg_new("family", "unsigned"), diagnostic.arg_new("width", "u64"), diagnostic.arg_new("site", site)])
+            }
+        }
+        case "decimal" {
+            if ¬ in_region {
+                sink_report_error(mut sink, "E1916", ISSUE_NUMERIC_WIDTH_REQUIRED, span, [diagnostic.arg_new("family", "decimal"), diagnostic.arg_new("width", "d64"), diagnostic.arg_new("site", site)])
+            }
+        }
+        default then sink_report_error(mut sink, "E0679", ISSUE_HOST_TYPE, span, [diagnostic.arg_new("family", family), diagnostic.arg_new("site", site)])
+    }
+}
+
+@ public
+class KernelParamFact {
+    let string name
+    let ids.TypeId ty
+    let bool is_mut
+    let span_mod.Span span
+}
+
+@ public
+enum KernelBodyEventKind {
+    HostEffect,
+    AsyncConstruct,
+    RecoveryHandler,
+    UnboundedLoop,
+    RawLaneIdCall,
+    CallLocal,
+    CallDynamic,
+    CallImported,
+    PolicyCallbackMissing,
+    CheckType
+}
+
+@ public
+class KernelBodyEvent {
+    let KernelBodyEventKind kind
+    let ids.DefId callee
+    let string label
+    let bool imported_is_kernel
+    let bool imported_is_public
+    let bool imported_is_helper
+    let ids.TypeId ty
+    let span_mod.Span span
+}
+
+@ public
+class KernelCallableFact {
+    let ids.DefId def_id
+    let string name
+    let bool is_kernel
+    let bool is_public
+    let bool is_async
+    let bool is_generator
+    let bool check_lane_abi
+    let bool in_region
+    let list<KernelParamFact> params
+    let ids.TypeId ∪ none ret_ty
+    let ids.TypeId ∪ none err_ty
+    let list<KernelBodyEvent> events
+    let span_mod.Span span
+}
+
+@ public
+class CallEdge {
+    let ids.DefId caller
+    let ids.DefId callee
+}
+
+@ public
+class KernelLegalityReport {
+    let list<diagnostic.Diagnostic> errors
+    let list<diagnostic.Diagnostic> warnings
+    let list<ids.DefId> recursive_kernels
+    let list<CallEdge> kernel_calls
+}
+
+fn check_kernel_signature(table.TypeTable types, KernelCallableFact callable, ModuleFacts facts, mut DiagnosticSink sink) → void {
+    if callable.is_async {
+        sink_report_error(mut sink, "E0673", ISSUE_ASYNC, callable.span, [diagnostic.arg_new("construct", "async_function")])
+    }
+
+    if callable.is_generator {
+        sink_report_error(mut sink, "E0673", ISSUE_ASYNC, callable.span, [diagnostic.arg_new("construct", "generator_function")])
+    }
+
+    for from callable.params let param {
+        report_kernel_type_issue(types, param.ty, facts, callable.in_region, "parameter", param.span, mut sink)
+
+        if param.is_mut {
+            let string ∪ none packed ← packed_tensor_element_marker(types, param.ty)
+
+            if packed ⊭ none {
+                sink_report_error(mut sink, "E0682", ISSUE_PACKED_TENSOR_WRITE, param.span, [diagnostic.arg_new("type", packed), diagnostic.arg_new("site", "parameter")])
+            }
+        }
+    }
+
+    let ids.TypeId ∪ none ret ← callable.ret_ty
+
+    if ret ⊭ none {
+        report_kernel_type_issue(types, ret, facts, callable.in_region, "return", callable.span, mut sink)
+    }
+
+    let ids.TypeId ∪ none err ← callable.err_ty
+
+    if err ⊭ none and ¬ is_type_string(types, err) {
+        sink_report_error(mut sink, "E0693", ISSUE_TYPED_ERROR_CHANNEL, callable.span, [diagnostic.arg_new("kernel", callable.name)])
+    }
+
+    if callable.check_lane_abi {
+        check_lane_abi_params(types, callable, mut sink)
+    }
+}
+
+fn check_lane_abi_params(table.TypeTable types, KernelCallableFact callable, mut DiagnosticSink sink) → void {
+    for from callable.params let param {
+        if is_raw_lane_id_builtin(param.name) {
+            sink_report_error(mut sink, "E0686", ISSUE_RAW_LANE_ID_PARAM, param.span, [diagnostic.arg_new("builtin", param.name), diagnostic.arg_new("parameter", param.name)])
+        }
+    }
+
+    let ids.TypeId ∪ none ret ← callable.ret_ty
+    let bool returns_value ← when ret ⊭ none then ¬ is_type_void(types, ret) else false
+
+    if returns_value or callable.params.length() ≺ 3 then return
+
+    let signed last_idx ← (callable.params.length() ↦ signed) - 1
+    let KernelParamFact last ← callable.params[last_idx]
+
+    if is_type_u32(types, last.ty) and ¬ is_raw_lane_id_builtin(last.name) {
+        sink_warn(mut sink, "W0052", ISSUE_POSITIONAL_LANE_PARAM, last.span, [diagnostic.arg_new("kernel", callable.name), diagnostic.arg_new("parameter", last.name)])
+    }
+}
+
+fn check_local_device_call(KernelCallableFact callable, KernelBodyEvent ev, ModuleFacts facts, mut DiagnosticSink sink, mut list<CallEdge> edges) → void {
+    let KernelFact ∪ none kf ← find_kernel_fact(facts, ev.callee)
+
+    if callable.in_region and kf ⊭ none and ¬ kf.is_public {
+        sink_report_error(mut sink, "E0683", ISSUE_PRIVATE_HOST_CALL, ev.span, [diagnostic.arg_new("callee", kf.name)])
+        return
+    }
+
+    let bool is_eligible ← contains_def(facts.eligible_helpers, ev.callee)
+
+    if kf ⊭ none or (¬ callable.in_region and is_eligible) {
+        edges.append(CallEdge { caller ← callable.def_id, callee ← ev.callee })
+        return
+    }
+
+    if contains_def(facts.host_functions, ev.callee) or (callable.in_region and is_eligible) {
+        sink_report_error(mut sink, "E0677", ISSUE_HOST_CALL, ev.span, [diagnostic.arg_new("callee", ev.label), diagnostic.arg_new("reason", "not_a_kernel")])
+    }
+}
+
+fn check_imported_device_call(KernelCallableFact callable, KernelBodyEvent ev, mut DiagnosticSink sink) → void {
+    if callable.in_region {
+        if ev.imported_is_kernel {
+            if ¬ ev.imported_is_public {
+                sink_report_error(mut sink, "E0683", ISSUE_PRIVATE_HOST_CALL, ev.span, [diagnostic.arg_new("callee", ev.label)])
+            }
+
+            return
+        }
+
+        sink_report_error(mut sink, "E0677", ISSUE_HOST_CALL, ev.span, [diagnostic.arg_new("callee", ev.label), diagnostic.arg_new("reason", "not_a_kernel")])
+        return
+    }
+
+    if ev.imported_is_helper or ev.imported_is_kernel then return
+
+    sink_report_error(mut sink, "E0677", ISSUE_HOST_CALL, ev.span, [diagnostic.arg_new("callee", ev.label), diagnostic.arg_new("reason", "imported_helper_not_inlinable")])
+}
+
+fn check_kernel_body_event(table.TypeTable types, KernelCallableFact callable, KernelBodyEvent ev, ModuleFacts facts, mut DiagnosticSink sink, mut list<CallEdge> edges) → void {
+    match ev.kind {
+        case HostEffect then sink_report_error(mut sink, "E0678", ISSUE_HOST_EFFECT, ev.span, [diagnostic.arg_new("operation", ev.label), diagnostic.arg_new("reason", "host")])
+        case AsyncConstruct then sink_report_error(mut sink, "E0673", ISSUE_ASYNC, ev.span, [diagnostic.arg_new("construct", ev.label)])
+        case RecoveryHandler then sink_report_error(mut sink, "E0687", ISSUE_RECOVERY, ev.span, [diagnostic.arg_new("construct", ev.label)])
+        case UnboundedLoop then sink_report_error(mut sink, "E0695", ISSUE_UNBOUNDED_LOOP, ev.span, [])
+        case RawLaneIdCall then sink_report_error(mut sink, "E0685", ISSUE_RAW_LANE_ID, ev.span, [diagnostic.arg_new("builtin", ev.label)])
+        case PolicyCallbackMissing then sink_report_error(mut sink, "E1691", ISSUE_POLICY_CALLBACK_MISSING, ev.span, [])
+        case CallDynamic then sink_report_error(mut sink, "E0677", ISSUE_HOST_CALL, ev.span, [diagnostic.arg_new("callee", ev.label), diagnostic.arg_new("reason", "dynamic")])
+        case CallLocal then check_local_device_call(callable, ev, facts, mut sink, mut edges)
+        case CallImported then check_imported_device_call(callable, ev, mut sink)
+        case CheckType then report_kernel_type_issue(types, ev.ty, facts, callable.in_region, ev.label, ev.span, mut sink)
+    }
+}
+
+fn enqueue_neighbors(list<CallEdge> edges, ids.DefId node, mut list<ids.DefId> queue) → void {
+    for from edges let e {
+        if ids.def_id_equal(e.caller, node) {
+            queue.append(e.callee)
+        }
+    }
+}
+
+fn reaches_node(list<CallEdge> edges, ids.DefId start, ids.DefId target) → bool {
+    mut list<ids.DefId> queue ← empty
+    mut list<ids.DefId> seen ← empty
+    enqueue_neighbors(edges, start, mut queue)
+    mut unsigned cursor ← 0
+
+    for ∞ while cursor ≺ queue.length() {
+        let signed idx ← cursor ↦ signed ⊥ 0
+        let ids.DefId next ← queue[idx]
+        cursor ↑
+
+        if ids.def_id_equal(next, target) then return true
+
+        if contains_def(seen, next) then continue
+
+        seen.append(next)
+        enqueue_neighbors(edges, next, mut queue)
+    }
+
+    return false
+}
+
+@ public
+fn kernels_on_cycles(list<ids.DefId> roots, list<CallEdge> edges) → list<ids.DefId> {
+    mut list<ids.DefId> cyclic ← empty
+
+    for from roots let root {
+        if reaches_node(edges, root, root) and ¬ contains_def(cyclic, root) {
+            cyclic.append(root)
+        }
+    }
+
+    return cyclic
+}
+
+@ public
+fn check_host_kernel_call(ids.DefId callee, ModuleFacts facts, span_mod.Span span, mut DiagnosticSink sink) → void {
+    let KernelFact ∪ none kf ← find_kernel_fact(facts, callee)
+
+    if kf ⊨ none then return
+
+    if ¬ kf.is_public {
+        sink_report_error(mut sink, "E0683", ISSUE_PRIVATE_HOST_CALL, span, [diagnostic.arg_new("callee", kf.name)])
+    }
+}
+
+@ public
+fn check_kernel_legality(table.TypeTable types, list<KernelCallableFact> callables, ModuleFacts facts, list<ids.DefId> host_calls, span_mod.Span host_call_span) → KernelLegalityReport {
+    mut DiagnosticSink sink ← sink_new()
+    mut list<CallEdge> edges ← empty
+    mut list<ids.DefId> roots ← empty
+
+    for from callables let callable {
+        let bool is_device_fn ← callable.is_kernel or contains_def(facts.eligible_helpers, callable.def_id)
+
+        if ¬ is_device_fn then continue
+
+        if ¬ contains_def(roots, callable.def_id) {
+            roots.append(callable.def_id)
+        }
+
+        check_kernel_signature(types, callable, facts, mut sink)
+
+        for from callable.events let ev {
+            check_kernel_body_event(types, callable, ev, facts, mut sink, mut edges)
+        }
+    }
+
+    for from host_calls let callee {
+        check_host_kernel_call(callee, facts, host_call_span, mut sink)
+    }
+
+    let list<ids.DefId> recursive ← kernels_on_cycles(roots, edges)
+    return KernelLegalityReport { errors ← sink.errors, warnings ← sink.warnings, recursive_kernels ← recursive, kernel_calls ← edges }
+}
+
+# =========================================================================
+# DEVICE REGIONS & BATCH SYNC WARNINGS (G22)
+# =========================================================================
+
+@ public
+enum RegionEventKind {
+    NestedDeviceRegion,
+    ExitCrossesBoundary,
+    DirectLaneOrReduction,
+    TensorAlloc,
+    DeviceTaintedLoopCond,
+    DeviceTaintedRead
+}
+
+@ public
+class RegionEvent {
+    let RegionEventKind kind
+    let string label
+    let span_mod.Span span
+}
+
+fn is_mir_stepper(ExecutionTarget target) → bool {
+    match target {
+        case MirStepper then return true
+        default then return false
+    }
+}
+
+@ public
+fn check_device_region(ExecutionTarget target, list<RegionEvent> events, mut DiagnosticSink sink) → void {
+    for from events let ev {
+        match ev.kind {
+            case NestedDeviceRegion {
+                sink_report_error(mut sink, "E0622", ISSUE_MACHINA_NESTED, ev.span, [])
+                return
+            }
+            case ExitCrossesBoundary then sink_report_error(mut sink, "E0674", ISSUE_EXIT_CROSSES_BOUNDARY, ev.span, [diagnostic.arg_new("construct", ev.label)])
+            case DirectLaneOrReduction then sink_report_error(mut sink, "E0690", ISSUE_LANE_LOOP_NOT_BUILT, ev.span, [diagnostic.arg_new("construct", ev.label)])
+            case TensorAlloc then sink_report_error(mut sink, "E0688", ISSUE_ALLOC_NOT_BUILT, ev.span, [diagnostic.arg_new("family", ev.label)])
+            case DeviceTaintedLoopCond {
+                if ¬ is_mir_stepper(target) {
+                    sink_report_error(mut sink, "E0681", ISSUE_LOOP_CONTROL_NOT_BUILT, ev.span, [])
+                }
+            }
+            case DeviceTaintedRead then sink_report_error(mut sink, "E0689", ISSUE_DEVICE_READ_NOT_BUILT, ev.span, [diagnostic.arg_new("site", ev.label)])
+        }
+    }
+}
+
+@ public
+enum BatchEventKind {
+    KernelWrite,
+    WholeAssignClear,
+    HostRead,
+    ShapeQuery
+}
+
+@ public
+class BatchEvent {
+    let BatchEventKind kind
+    let ids.DefId binding
+    let string tensor_name
+    let string kernel_name
+    let span_mod.Span span
+}
+
+class BatchWriteEntry {
+    let ids.DefId binding
+    let string kernel_name
+}
+
+fn find_batch_write(list<BatchWriteEntry> written, ids.DefId binding) → string ∪ none {
+    for from written let entry {
+        if ids.def_id_equal(entry.binding, binding) then return entry.kernel_name
+    }
+
+    return null
+}
+
+fn remove_batch_write(list<BatchWriteEntry> written, ids.DefId binding) → list<BatchWriteEntry> {
+    mut list<BatchWriteEntry> kept ← empty
+
+    for from written let entry {
+        if ¬ ids.def_id_equal(entry.binding, binding) {
+            kept.append(entry)
+        }
+    }
+
+    return kept
+}
+
+@ public
+fn check_batch_sync(list<BatchEvent> events, mut DiagnosticSink sink) → void {
+    mut list<BatchWriteEntry> written ← empty
+    mut list<ids.DefId> warned ← empty
+
+    for from events let ev {
+        match ev.kind {
+            case KernelWrite {
+                written ← remove_batch_write(written, ev.binding)
+                written.append(BatchWriteEntry { binding ← ev.binding, kernel_name ← ev.kernel_name })
+            }
+            case WholeAssignClear {
+                written ← remove_batch_write(written, ev.binding)
+            }
+            case HostRead {
+                let string ∪ none writer ← find_batch_write(written, ev.binding)
+
+                if writer ⊭ none and ¬ contains_def(warned, ev.binding) {
+                    warned.append(ev.binding)
+                    sink_warn(mut sink, "W0061", ISSUE_BATCH_HOST_SYNC, ev.span, [diagnostic.arg_new("tensor", ev.tensor_name), diagnostic.arg_new("kernel", writer)])
+                }
+            }
+            case ShapeQuery {}
+        }
+    }
+}
+
+# =========================================================================
+# KERNEL REQUIREMENTS & DIAGNOSTIC PROJECTIONS (G23)
+# =========================================================================
+
+@ public
+union RangeExpr {
+    ConstVal {
+        i128 value
+    },
+    ShapeDim {
+        u32 index_raw
+    },
+    ParamRef {
+        u32 def_raw
+    },
+    Add {
+        i128 lhs
+        i128 rhs
+    },
+    Sub {
+        i128 lhs
+        i128 rhs
+    },
+    Mul {
+        i128 lhs
+        i128 rhs
+    },
+    FloorDiv {
+        i128 lhs
+        i128 rhs
+    }
+}
+
+@ public
+fn eval_range_const(RangeExpr expr) → i128 ∪ none {
+    match expr {
+        case ConstVal let value then return value
+        case ShapeDim let ? then return null
+        case ParamRef let ? then return null
+        case Add let lhs, rhs then return lhs + rhs
+        case Sub let lhs, rhs then return lhs - rhs
+        case Mul let lhs, rhs then return lhs * rhs
+        case FloorDiv let lhs, rhs {
+            if rhs ≡ 0 then return null
+
+            return lhs / rhs
+        }
+    }
+}
+
+fn range_expr_is_symbolic(RangeExpr expr) → bool {
+    match expr {
+        case ShapeDim let ? then return true
+        case ParamRef let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn range_extent_label(RangeExpr min_expr, RangeExpr max_expr) → string {
+    let i128 ∪ none lo ← eval_range_const(min_expr)
+    let i128 ∪ none hi ← eval_range_const(max_expr)
+
+    if lo ⊭ none and hi ⊭ none then return "§..§"(lo, hi)
+
+    if range_expr_is_symbolic(min_expr) or range_expr_is_symbolic(max_expr) then return "shape"
+
+    return "unknown"
+}
+
+@ public
+class WidthRequirement {
+    let string width_marker
+    let span_mod.Span span
+}
+
+@ public
+class NarrowingGuard {
+    let string declared_marker
+    let string natural_marker
+    let span_mod.Span span
+}
+
+@ public
+union RequirementFailure {
+    IntermediateOutOfRange {
+        RangeExpr min_expr
+        RangeExpr max_expr
+        span_mod.Span span
+    },
+    UnsupportedIntegerRange {
+        span_mod.Span span
+    },
+    StoreOutOfRange {
+        span_mod.Span span
+    },
+    RecursiveCall,
+    CalleeNotAdmitted {
+        ids.DefId callee
+    },
+    DivideByZeroPossible {
+        span_mod.Span span
+    },
+    NegativeShiftCountPossible {
+        span_mod.Span span
+    },
+    SaturatingLoweringDeferred {
+        span_mod.Span span
+    },
+    TensorEdgePolicyDeferred {
+        span_mod.Span span
+    },
+    UnsupportedIntegerWidth {
+        string width_marker
+        span_mod.Span span
+    },
+    UnsupportedFloatWidth {
+        string width_marker
+        span_mod.Span span
+    },
+    CheckedStoreLoweringUnsupported {
+        span_mod.Span span
+    }
+}
+
+@ public
+class TargetRequirement {
+    let ExecutionTarget target
+    mut bool admitted
+    mut bool recursive
+    mut list<ids.DefId> callees
+    mut list<WidthRequirement> widths
+    mut list<RequirementFailure> failures
+}
+
+@ public
+class KernelRequirement {
+    let ids.DefId def_id
+    let string name
+    mut KernelTier tier
+    mut list<TargetRequirement> target_reports
+    let list<NarrowingGuard> narrowing_guards
+}
+
+@ public
+class RegionRequirement {
+    let span_mod.Span span
+    let list<TargetRequirement> target_reports
+    let list<NarrowingGuard> narrowing_guards
+}
+
+@ public
+class KernelRequirementsReport {
+    mut list<KernelRequirement> kernels
+    let list<RegionRequirement> regions
+}
+
+fn find_store_width(list<WidthRequirement> widths, span_mod.Span span) → string ∪ none {
+    for from widths let row {
+        if span_mod.span_eq(row.span, span) then return row.width_marker
+    }
+
+    return null
+}
+
+fn project_one_failure(RequirementFailure failure, list<WidthRequirement> widths) → diagnostic.Diagnostic ∪ none {
+    match failure {
+        case IntermediateOutOfRange let min_expr, max_expr, span then return make_error_diag("E0696", ISSUE_WIDE_INTERMEDIATE, span, [diagnostic.arg_new("extent", range_extent_label(min_expr, max_expr))])
+        case UnsupportedIntegerRange let span then return make_error_diag("E0675", ISSUE_EXTENT_UNPROVEN, span, [diagnostic.arg_new("extent", "unknown")])
+        case StoreOutOfRange let span {
+            let string ∪ none width ← find_store_width(widths, span)
+
+            if width ⊨ none then return null
+
+            return make_error_diag("E0692", ISSUE_TRAPPING_STORE, span, [diagnostic.arg_new("width", width)])
+        }
+        default then return null
+    }
+}
+
+fn diag_span_key(diagnostic.Diagnostic diag) → string {
+    let span_mod.Span ∪ none sp ← diag.span
+
+    if sp ⊭ none then return "§|§|§"(diag.code ⁇ "", sp.start, sp.end)
+
+    return "§|0|0"(diag.code ⁇ "")
+}
+
+fn collect_row_language_errors(TargetRequirement row, mut list<string> seen, mut list<diagnostic.Diagnostic> out) → void {
+    for from row.failures let failure {
+        let diagnostic.Diagnostic ∪ none diag ← project_one_failure(failure, row.widths)
+
+        if diag ⊨ none then continue
+
+        let string key ← diag_span_key(diag)
+
+        if ¬ contains_string(seen, key) {
+            seen.append(key)
+            out.append(diag)
+        }
+    }
+}
+
+@ public
+fn project_language_errors(KernelRequirementsReport report) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> out ← empty
+    mut list<string> seen ← empty
+
+    for from report.kernels let kernel {
+        if kernel.target_reports.length() ≡ 0 then continue
+
+        collect_row_language_errors(kernel.target_reports[0], mut seen, mut out)
+    }
+
+    for from report.regions let region {
+        if region.target_reports.length() ≡ 0 then continue
+
+        collect_row_language_errors(region.target_reports[0], mut seen, mut out)
+    }
+
+    return out
+}
+
+fn collect_narrowing_warnings(list<NarrowingGuard> guards, mut list<string> seen, mut list<diagnostic.Diagnostic> out) → void {
+    for from guards let guard {
+        let string key ← "§|§"(guard.span.start, guard.span.end)
+
+        if contains_string(seen, key) then continue
+
+        seen.append(key)
+        out.append(make_diag("W0062", "narrowing_annotation_guard", Analysis, 0, "", guard.span, [diagnostic.arg_new("width", guard.declared_marker), diagnostic.arg_new("natural", guard.natural_marker)]))
+    }
+}
+
+@ public
+fn project_performance_warnings(KernelRequirementsReport report, list<ids.DefId> authored_kernels) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> out ← empty
+    mut list<string> seen ← empty
+
+    for from report.kernels let kernel {
+        if ¬ contains_def(authored_kernels, kernel.def_id) then continue
+
+        collect_narrowing_warnings(kernel.narrowing_guards, mut seen, mut out)
+    }
+
+    for from report.regions let region {
+        collect_narrowing_warnings(region.narrowing_guards, mut seen, mut out)
+    }
+
+    return out
+}
+
+@ public
+fn propagate_recursion_to_requirements(mut KernelRequirementsReport report, list<ids.DefId> recursive_defs) → void {
+    for exclusive report.kernels.length() let ki {
+        let signed k_idx ← ki ↦ signed
+        let KernelRequirement kernel ← report.kernels[k_idx]
+
+        if ¬ contains_def(recursive_defs, kernel.def_id) then continue
+
+        mut list<TargetRequirement> updated_rows ← empty
+
+        for from kernel.target_reports let row {
+            mut list<RequirementFailure> next_failures ← empty
+
+            for from row.failures let f {
+                next_failures.append(f)
+            }
+
+            next_failures.append(variant RecursiveCall)
+            updated_rows.append(TargetRequirement { target ← row.target, admitted ← false, recursive ← true, callees ← row.callees, widths ← row.widths, failures ← next_failures })
+        }
+
+        report.kernels[k_idx] ← KernelRequirement { def_id ← kernel.def_id, name ← kernel.name, tier ← kernel.tier, target_reports ← updated_rows, narrowing_guards ← kernel.narrowing_guards }
+    }
+}
+
+# =========================================================================
+# THREAD INDEPENDENCE, ALIAS FACTS & LANE EXITS (G24)
+# =========================================================================
+
+@ public
+union LaneTransform {
+    Transpose,
+    Slice {
+        i128 start
+        i128 step
+    },
+    OpaqueView
+}
+
+@ public
+union LaneRoot {
+    Def {
+        ids.DefId id
+    },
+    ParamField {
+        ids.DefId def_id
+        string field_name
+    }
+}
+
+@ public
+class LaneStorage {
+    let LaneRoot root
+    let list<LaneTransform> transforms
+}
+
+@ public
+class LaneFacts {
+    mut list<LaneStorage> storage
+    mut bool unknown
+}
+
+fn lane_transform_eq(LaneTransform a, LaneTransform b) → bool {
+    match a {
+        case Transpose {
+            match b {
+                case Transpose then return true
+                default then return false
+            }
+        }
+        case Slice let s1, st1 {
+            match b {
+                case Slice let s2, st2 then return s1 ≡ s2 and st1 ≡ st2
+                default then return false
+            }
+        }
+        case OpaqueView {
+            match b {
+                case OpaqueView then return true
+                default then return false
+            }
+        }
+    }
+}
+
+fn lane_root_eq(LaneRoot a, LaneRoot b) → bool {
+    match a {
+        case Def let id1 {
+            match b {
+                case Def let id2 then return ids.def_id_equal(id1, id2)
+                default then return false
+            }
+        }
+        case ParamField let d1, f1 {
+            match b {
+                case ParamField let d2, f2 then return ids.def_id_equal(d1, d2) and f1 ≡ f2
+                default then return false
+            }
+        }
+    }
+}
+
+fn lane_storage_eq(LaneStorage a, LaneStorage b) → bool {
+    if ¬ lane_root_eq(a.root, b.root) then return false
+
+    if a.transforms.length() ≢ b.transforms.length() then return false
+
+    for exclusive a.transforms.length() let i {
+        let signed idx ← i ↦ signed
+
+        if ¬ lane_transform_eq(a.transforms[idx], b.transforms[idx]) then return false
+    }
+
+    return true
+}
+
+fn contains_storage(list<LaneStorage> items, LaneStorage needle) → bool {
+    for from items let item {
+        if lane_storage_eq(item, needle) then return true
+    }
+
+    return false
+}
+
+@ public
+fn lane_facts_fresh(LaneRoot root) → LaneFacts {
+    return LaneFacts { storage ← [LaneStorage { root ← root, transforms ← empty }], unknown ← false }
+}
+
+@ public
+fn lane_facts_unknown() → LaneFacts {
+    return LaneFacts { storage ← empty, unknown ← true }
+}
+
+@ public
+fn lane_facts_merge(mut LaneFacts dst, LaneFacts other) → bool {
+    mut bool changed ← other.unknown and ¬ dst.unknown
+
+    if other.unknown {
+        dst.unknown ← true
+    }
+
+    for from other.storage let item {
+        if ¬ contains_storage(dst.storage, item) {
+            dst.storage.append(item)
+            changed ← true
+        }
+    }
+
+    return changed
+}
+
+@ public
+class RootSubstitution {
+    let LaneRoot from_root
+    let LaneFacts to_facts
+}
+
+fn find_substitution(list<RootSubstitution> subs, LaneRoot root) → LaneFacts ∪ none {
+    for from subs let sub {
+        if lane_root_eq(sub.from_root, root) then return sub.to_facts
+    }
+
+    return null
+}
+
+@ public
+fn substitute_lane_roots(LaneFacts facts, list<RootSubstitution> subs) → LaneFacts {
+    mut LaneFacts resolved ← LaneFacts { storage ← empty, unknown ← facts.unknown }
+
+    for from facts.storage let st {
+        let LaneFacts ∪ none arg ← find_substitution(subs, st.root)
+
+        if arg ⊨ none {
+            let bool ? ← lane_facts_merge(mut resolved, LaneFacts { storage ← [st], unknown ← false })
+            continue
+        }
+
+        if arg.unknown {
+            resolved.unknown ← true
+        }
+
+        for from arg.storage let base {
+            mut list<LaneTransform> combined ← empty
+
+            for from base.transforms let t {
+                combined.append(t)
+            }
+
+            for from st.transforms let t {
+                combined.append(t)
+            }
+
+            let bool ? ← lane_facts_merge(mut resolved, LaneFacts { storage ← [LaneStorage { root ← base.root, transforms ← combined }], unknown ← false })
+        }
+    }
+
+    return resolved
+}
+
+@ public
+class LaneAccessFact {
+    let ids.DefId root_def
+    let bool is_write
+    let bool is_lane_owned
+    let bool has_affine_coord
+    let signed coeff
+    let signed offset
+    let span_mod.Span span
+}
+
+fn access_conflicts(LaneAccessFact w, LaneAccessFact other) → bool {
+    if ¬ ids.def_id_equal(w.root_def, other.root_def) then return false
+
+    if ¬ w.has_affine_coord or ¬ other.has_affine_coord then return true
+
+    # Same affine lane coordinate matches: safe element-wise read/write of own lane.
+    if w.coeff ≡ other.coeff and w.offset ≡ other.offset then return false
+
+    return true
+}
+
+@ public
+fn check_lane_accesses(list<LaneAccessFact> accesses, mut DiagnosticSink sink) → void {
+    for exclusive accesses.length() let i {
+        let signed si ← i ↦ signed
+        let LaneAccessFact a ← accesses[si]
+
+        if ¬ a.is_write then continue
+
+        if ¬ a.is_lane_owned {
+            sink_report_error(mut sink, "E0884", ISSUE_LANE_INDEPENDENCE, a.span, [diagnostic.arg_new("reason", "outer_write")])
+            continue
+        }
+
+        for exclusive accesses.length() let j {
+            if i ≡ j then continue
+
+            let signed sj ← j ↦ signed
+            let LaneAccessFact b ← accesses[sj]
+
+            if access_conflicts(a, b) {
+                sink_report_error(mut sink, "E0884", ISSUE_LANE_INDEPENDENCE, a.span, [diagnostic.arg_new("reason", "shared_write_alias")])
+            }
+        }
+    }
+}
+
+@ public
+fn check_lane_method_call(string raw_method, bool receiver_is_owned, bool intrinsic_mutates_receiver, span_mod.Span span, mut DiagnosticSink sink) → void {
+    let string normalized ← normalize_intrinsic_method_name(raw_method)
+
+    if normalized ∈ [GLYPH_TRANSPOSE_MARKER, GLYPH_IMAGINARY_MARKER] then return
+
+    if intrinsic_mutates_receiver and ¬ receiver_is_owned {
+        sink_report_error(mut sink, "E0884", ISSUE_LANE_INDEPENDENCE, span, [diagnostic.arg_new("reason", "outer_write")])
+    }
+}
+
+@ public
+enum LaneExitKind {
+    BreakLane,
+    BreakSequentialInner,
+    BreakCrossesBoundary,
+    ContinueInner,
+    ContinueCrossesBoundary,
+    ReturnPlain,
+    ReturnThread
+}
+
+@ public
+class LaneExitEvent {
+    let LaneExitKind kind
+    let bool in_lane
+    let bool in_nested_boundary
+    let bool has_value
+    let span_mod.Span span
+}
+
+@ public
+fn check_lane_exits(list<LaneExitEvent> events, mut DiagnosticSink sink) → void {
+    for from events let ev {
+        match ev.kind {
+            case BreakLane then sink_report_error(mut sink, "E0847", "break_in_thread_body", ev.span, [])
+            case BreakCrossesBoundary then sink_report_error(mut sink, "E2035", "targeted_control_crosses_boundary", ev.span, [])
+            case ContinueCrossesBoundary then sink_report_error(mut sink, "E2035", "targeted_control_crosses_boundary", ev.span, [])
+            case ReturnPlain {
+                if ev.in_lane and ¬ ev.in_nested_boundary {
+                    sink_report_error(mut sink, "E1035", "return_in_thread_body", ev.span, [])
+                }
+            }
+            case ReturnThread {
+                if ev.in_nested_boundary {
+                    sink_report_error(mut sink, "E1036", "return_thread_in_nested_body", ev.span, [])
+                }
+                elif ¬ ev.in_lane {
+                    sink_report_error(mut sink, "E1038", "return_thread_outside_lane", ev.span, [])
+                }
+                elif ev.has_value {
+                    sink_report_error(mut sink, "E1039", "return_thread_with_value", ev.span, [])
+                }
+            }
+            default {}
+        }
+    }
+}
+
+@ public
+fn check_lane_group_mode(bool is_nested, bool in_reduction_or_scan, span_mod.Span span, mut DiagnosticSink sink) → void {
+    if is_nested {
+        sink_report_error(mut sink, "E0883", "lane_group_nested", span, [])
+    }
+
+    if in_reduction_or_scan {
+        sink_report_error(mut sink, "E0628", "lane_group_reduction_mode", span, [])
+    }
+}
+
+@ public
+fn check_targeted_control_group(unsigned expected_arity, unsigned actual_arity, bool order_matches, span_mod.Span span, mut DiagnosticSink sink) → void {
+    if expected_arity ≢ actual_arity or ¬ order_matches {
+        sink_report_error(mut sink, "E2034", "targeted_control_group_mismatch", span, [])
+    }
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-types:ids"
+import from "radix-types:table"
+
+describe "Power-marker spoof normalization (#5217)" {
+    test "normalizes only direct marker and preserves user method spelling" {
+        assert normalize_power_glyph_name(GLYPH_POWER_MARKER) ≡ "power"
+        assert normalize_power_glyph_name(RAW_POWER_METHOD_NAME) ≡ RAW_POWER_METHOD_NAME
+        assert normalize_power_glyph_name("power") ≡ "power"
+        assert is_direct_power_marker(GLYPH_POWER_MARKER)
+        assert ¬ is_direct_power_marker(RAW_POWER_METHOD_NAME)
+        assert normalize_intrinsic_method_name("__faber_glyph_round:__faber_glyph_power:direct") ≡ "power"
+        assert normalize_intrinsic_method_name("__faber_glyph_round:__faber_glyph_power") ≡ RAW_POWER_METHOD_NAME
+    }
+
+    test "rejects numeric spoof and reduction misuse while admitting user class method" {
+        let span_mod.Span sp ← span_mod.span_new(4, 24)
+        let diagnostic.Diagnostic ∪ none spoof_var ← check_power_marker_call(PowerCallFact { method_name ← RAW_POWER_METHOD_NAME, receiver_is_numeric ← true, receiver_is_user_class ← false, exponent_is_const_int ← false, in_kernel_reduction ← false, span ← sp })
+        assert spoof_var ⊭ none
+        assert spoof_var.code ⁇ "" ≡ "E0547"
+
+        let diagnostic.Diagnostic ∪ none spoof_red ← check_power_marker_call(PowerCallFact { method_name ← RAW_POWER_METHOD_NAME, receiver_is_numeric ← true, receiver_is_user_class ← false, exponent_is_const_int ← true, in_kernel_reduction ← true, span ← sp })
+        assert spoof_red ⊭ none
+        assert spoof_red.code ⁇ "" ≡ "E0547"
+
+        let diagnostic.Diagnostic ∪ none direct_red ← check_power_marker_call(PowerCallFact { method_name ← GLYPH_POWER_MARKER, receiver_is_numeric ← true, receiver_is_user_class ← false, exponent_is_const_int ← true, in_kernel_reduction ← true, span ← sp })
+        assert direct_red ⊭ none
+        assert direct_red.code ⁇ "" ≡ "E0547"
+
+        let diagnostic.Diagnostic ∪ none user_ok ← check_power_marker_call(PowerCallFact { method_name ← RAW_POWER_METHOD_NAME, receiver_is_numeric ← false, receiver_is_user_class ← true, exponent_is_const_int ← false, in_kernel_reduction ← false, span ← sp })
+        assert user_ok ⊨ none
+
+        let diagnostic.Diagnostic ∪ none direct_ok ← check_power_marker_call(PowerCallFact { method_name ← GLYPH_POWER_MARKER, receiver_is_numeric ← true, receiver_is_user_class ← false, exponent_is_const_int ← true, in_kernel_reduction ← false, span ← sp })
+        assert direct_ok ⊨ none
+    }
+}
+
+describe "Absence-aware predicate propagation (#5253)" {
+    test "copies checked operand flags to cloned expressions without inventing entries" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        record_absence_aware_predicate(mut types, 10, true, false)
+        assert propagate_absence_aware_predicate(mut types, 10, 42)
+        assert ¬ propagate_absence_aware_predicate(mut types, 99, 43)
+
+        let table.AbsenceAwarePredicate ∪ none cloned ← types.absence_aware_predicates.get(42)
+        assert cloned ⊭ none
+        assert cloned.lhs
+        assert ¬ cloned.rhs
+        assert types.absence_aware_predicates.get(43) ⊨ none
+
+        let unsigned copied ← propagate_absence_aware_map(mut types, [ExprClonePair { template_expr_raw ← 10, cloned_expr_raw ← 50 }, ExprClonePair { template_expr_raw ← 77, cloned_expr_raw ← 51 }])
+        assert copied ≡ 1
+        assert types.absence_aware_predicates.get(50) ⊭ none
+        clear_absence_aware_predicate(mut types, 10)
+        assert types.absence_aware_predicates.get(10) ⊨ none
+    }
+}
+
+describe "Kernel namespace imports and tier policy" {
+    test "rejects public and non-named faber:* globs while exempting foreign targets" {
+        let span_mod.Span sp ← span_mod.span_new(0, 20)
+        let list<ImportFact> imports ← [ImportFact { path ← "faber:*", has_foreign_target ← false, is_public ← true, binding ← Wildcard, span ← sp }, ImportFact { path ← "faber:*", has_foreign_target ← false, is_public ← false, binding ← NamedAlias, span ← sp }, ImportFact { path ← "faber:*", has_foreign_target ← true, is_public ← true, binding ← Selective, span ← sp }]
+        let list<diagnostic.Diagnostic> errs ← validate_kernel_imports(imports)
+        assert errs.length() ≡ 2
+        assert errs[0].code ⁇ "" ≡ "E0575"
+        assert errs[1].code ⁇ "" ≡ "E0574"
+    }
+
+    test "strips tier fields idempotently while keeping non-tier kernel metadata" {
+        mut list<KernelAnnotationFact> anns ← [KernelAnnotationFact { family ← "kernel", fields ← [AnnotationFieldFact { name ← "tier", value ← "relaxed" }, AnnotationFieldFact { name ← "suffix", value ← "fast" }] }]
+        assert resolve_kernel_tier(anns, false) ≡ TierRelaxed
+        assert resolve_kernel_tier(anns, true) ≡ TierDefault
+        assert strip_kernel_tier_fields(mut anns) ≡ 1
+        assert strip_kernel_tier_fields(mut anns) ≡ 0
+        assert anns[0].fields.length() ≡ 1
+        assert anns[0].fields[0].name ≡ "suffix"
+    }
+}
+
+describe "Callable purity, readonly, and capture checks" {
+    test "enforces pure effects, impure calls, outer capture writes, readonly, and capture opt-in" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let span_mod.Span sp ← span_mod.span_new(10, 20)
+        mut DiagnosticSink sink ← sink_new()
+
+        let PurityCallableFact pure_closure ← PurityCallableFact { def_id ← ids.def_id_new(u, 4096), name ← "step", is_pure ← true, is_readonly ← true, is_async ← true, is_generator ← false, is_capturing ← false, is_closure ← true, coerced_pure ← false, is_interface_method ← false, has_mut_param ← true, closure_depth ← 1, span ← sp }
+        let list<PurityEvent> events ← [PurityEvent { kind ← ReadOuterBinding, target_name ← "x", target_decl_depth ← 0, target_is_pure ← true, target_is_readonly ← true, target_mutates_receiver ← false, target_is_readonly_root ← false, target_is_readonly_alias ← false, target_is_local_alias_rebind ← false, target_is_exclusive_value ← false, arg_count ← 0, span ← sp }, PurityEvent { kind ← HostEffectReadLine, target_name ← "", target_decl_depth ← 1, target_is_pure ← false, target_is_readonly ← false, target_mutates_receiver ← false, target_is_readonly_root ← false, target_is_readonly_alias ← false, target_is_local_alias_rebind ← false, target_is_exclusive_value ← false, arg_count ← 0, span ← sp }, PurityEvent { kind ← CallFunction, target_name ← "log_item", target_decl_depth ← 0, target_is_pure ← false, target_is_readonly ← false, target_mutates_receiver ← false, target_is_readonly_root ← false, target_is_readonly_alias ← false, target_is_local_alias_rebind ← false, target_is_exclusive_value ← false, arg_count ← 0, span ← sp }, PurityEvent { kind ← MutatePlace, target_name ← "buf", target_decl_depth ← 0, target_is_pure ← true, target_is_readonly ← false, target_mutates_receiver ← false, target_is_readonly_root ← true, target_is_readonly_alias ← false, target_is_local_alias_rebind ← false, target_is_exclusive_value ← false, arg_count ← 0, span ← sp }, PurityEvent { kind ← CallMethod, target_name ← GLYPH_IMAGINARY_MARKER, target_decl_depth ← 0, target_is_pure ← true, target_is_readonly ← false, target_mutates_receiver ← false, target_is_readonly_root ← true, target_is_readonly_alias ← false, target_is_local_alias_rebind ← false, target_is_exclusive_value ← false, arg_count ← 0, span ← sp }]
+        check_callable_purity(pure_closure, events, empty, mut sink)
+
+        assert sink.errors.length() ≡ 7
+        assert sink.errors[0].code ⁇ "" ≡ "E0979"
+        assert sink.errors[1].code ⁇ "" ≡ "E0987"
+        assert sink.errors[2].code ⁇ "" ≡ "E0887"
+        assert sink.errors[3].code ⁇ "" ≡ "E0981"
+        assert sink.errors[4].code ⁇ "" ≡ "E0982"
+        assert sink.errors[5].code ⁇ "" ≡ "E0980"
+        assert sink.errors[6].code ⁇ "" ≡ "E0988"
+    }
+}
+
+describe "Kernel legality, type families, and cycle detection" {
+    test "derives allowed device method set excluding reduction and rounding family" {
+        assert is_allowed_device_method("matmul")
+        assert is_allowed_device_method("shift")
+        assert ¬ is_allowed_device_method("round")
+        assert ¬ is_allowed_device_method("reduce")
+        assert ¬ is_allowed_device_method("attention")
+    }
+
+    test "classifies host-only, workgroup, saturating float, ranged float, inf, and unbounded list" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        let ModuleFacts facts ← module_facts_new()
+        let ids.TypeId t_f32 ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← F32 })
+        let ids.TypeId t_str ← table.table_primitive(types, String)
+        let ids.TypeId t_atomic ← table.table_intern(mut types, variant Atomic { inner ← t_f32.index })
+        let ids.TypeId t_sat_f ← table.table_intern(mut types, variant PolicyFloat { policy ← FloatSaturating, width ← F32 })
+        let ids.TypeId t_trap_f ← table.table_intern(mut types, variant PolicyFloat { policy ← FloatTrapping, width ← F32 })
+        let ids.TypeId t_rng_f ← table.table_intern(mut types, variant RangedFloat { policy ← FloatTrapping, width ← F32, lo_bits ← 0, hi_bits ← 0, hi_inclusive ← true })
+        let ids.TypeId t_inf ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← Inf })
+        let ids.TypeId t_unb_list ← table.table_intern(mut types, variant RangedArray { elem ← t_f32.index, min ← 1, has_max ← false, max ← 0 })
+
+        assert host_only_family(types, t_f32, facts) ⊨ none
+        assert host_only_family(types, t_trap_f, facts) ⊨ none
+        assert host_only_family(types, t_str, facts) ⁇ "" ≡ "textus"
+        assert host_only_family(types, t_atomic, facts) ⁇ "" ≡ "atomic"
+        assert host_only_family(types, t_sat_f, facts) ⁇ "" ≡ "saturating<float>"
+        assert host_only_family(types, t_rng_f, facts) ⁇ "" ≡ "ranged policy"
+        assert host_only_family(types, t_inf, facts) ⁇ "" ≡ "inf"
+        assert host_only_family(types, t_unb_list, facts) ⁇ "" ≡ "list size …∞"
+    }
+
+    test "enforces kernel signature, private host launch, packed writes, cycles, and positional lane warning" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        let ids.TypeId t_u32 ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← U32 })
+        let ids.TypeId t_u4 ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant UnsignedBits { bits ← 4 } })
+        let ids.TypeId t_void ← table.table_primitive(types, Void)
+        let ids.IndexId shape ← table.table_intern_index(mut types, variant Literal { value ← 8 })
+        let ids.TypeId t_packed ← table.table_intern(mut types, variant Tensor { elem ← t_u4.index, shape_idx ← shape.index })
+        let ids.DefId k_a ← ids.def_id_new(u, 4096)
+        let ids.DefId k_b ← ids.def_id_new(u, 4097)
+        let ids.DefId h_fn ← ids.def_id_new(u, 4098)
+        let span_mod.Span sp ← span_mod.span_new(0, 10)
+
+        mut ModuleFacts facts ← module_facts_new()
+        facts.kernels.append(KernelFact { def_id ← k_a, name ← "kern_a", is_public ← false })
+        facts.kernels.append(KernelFact { def_id ← k_b, name ← "kern_b", is_public ← true })
+        facts.host_functions.append(h_fn)
+
+        let KernelCallableFact c_a ← KernelCallableFact { def_id ← k_a, name ← "kern_a", is_kernel ← true, is_public ← false, is_async ← false, is_generator ← false, check_lane_abi ← true, in_region ← false, params ← [KernelParamFact { name ← "out", ty ← t_packed, is_mut ← true, span ← sp }, KernelParamFact { name ← "global_invocation_id", ty ← t_u32, is_mut ← false, span ← sp }, KernelParamFact { name ← "idx", ty ← t_u32, is_mut ← false, span ← sp }], ret_ty ← t_void, err_ty ← t_u32, events ← [KernelBodyEvent { kind ← CallLocal, callee ← k_b, label ← "kern_b", imported_is_kernel ← false, imported_is_public ← false, imported_is_helper ← false, ty ← t_void, span ← sp }, KernelBodyEvent { kind ← CallLocal, callee ← h_fn, label ← "host_io", imported_is_kernel ← false, imported_is_public ← false, imported_is_helper ← false, ty ← t_void, span ← sp }], span ← sp }
+        let KernelCallableFact c_b ← KernelCallableFact { def_id ← k_b, name ← "kern_b", is_kernel ← true, is_public ← true, is_async ← false, is_generator ← false, check_lane_abi ← false, in_region ← false, params ← empty, ret_ty ← t_void, err_ty ← null, events ← [KernelBodyEvent { kind ← CallLocal, callee ← k_a, label ← "kern_a", imported_is_kernel ← false, imported_is_public ← false, imported_is_helper ← false, ty ← t_void, span ← sp }], span ← sp }
+
+        let KernelLegalityReport rep ← check_kernel_legality(types, [c_a, c_b], facts, [k_a], sp)
+        assert rep.recursive_kernels.length() ≡ 2
+        assert rep.warnings.length() ≡ 1
+        assert rep.warnings[0].code ⁇ "" ≡ "W0052"
+        assert rep.errors.length() ≡ 5
+        assert rep.errors[0].code ⁇ "" ≡ "E0682"
+        assert rep.errors[1].code ⁇ "" ≡ "E0693"
+        assert rep.errors[2].code ⁇ "" ≡ "E0686"
+        assert rep.errors[3].code ⁇ "" ≡ "E0677"
+        assert rep.errors[4].code ⁇ "" ≡ "E0683"
+    }
+}
+
+describe "Device regions and batch sync" {
+    test "enforces target-specific loop control and single batch host-sync warning" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let span_mod.Span sp ← span_mod.span_new(5, 15)
+        let list<RegionEvent> rev ← [RegionEvent { kind ← ExitCrossesBoundary, label ← "return", span ← sp }, RegionEvent { kind ← DirectLaneOrReduction, label ← "thread", span ← sp }, RegionEvent { kind ← TensorAlloc, label ← "tensor", span ← sp }, RegionEvent { kind ← DeviceTaintedLoopCond, label ← "while", span ← sp }, RegionEvent { kind ← DeviceTaintedRead, label ← "cond", span ← sp }]
+
+        mut DiagnosticSink faber_sink ← sink_new()
+        check_device_region(HirFaber, rev, mut faber_sink)
+        assert faber_sink.errors.length() ≡ 5
+
+        mut DiagnosticSink stepper_sink ← sink_new()
+        check_device_region(MirStepper, rev, mut stepper_sink)
+        assert stepper_sink.errors.length() ≡ 4
+
+        let ids.DefId buf ← ids.def_id_new(u, 4100)
+        mut DiagnosticSink batch_sink ← sink_new()
+        check_batch_sync([BatchEvent { kind ← KernelWrite, binding ← buf, tensor_name ← "buf", kernel_name ← "fill", span ← sp }, BatchEvent { kind ← ShapeQuery, binding ← buf, tensor_name ← "buf", kernel_name ← "", span ← sp }, BatchEvent { kind ← HostRead, binding ← buf, tensor_name ← "buf", kernel_name ← "", span ← sp }, BatchEvent { kind ← HostRead, binding ← buf, tensor_name ← "buf", kernel_name ← "", span ← sp }], mut batch_sink)
+        assert batch_sink.warnings.length() ≡ 1
+        assert batch_sink.warnings[0].code ⁇ "" ≡ "W0061"
+    }
+}
+
+describe "Kernel requirements projection" {
+    test "projects language errors and filters narrowing warnings to authored kernels" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let ids.DefId k_auth ← ids.def_id_new(u, 4096)
+        let ids.DefId k_helper ← ids.def_id_new(u, 4097)
+        let span_mod.Span sp1 ← span_mod.span_new(1, 5)
+        let span_mod.Span sp2 ← span_mod.span_new(6, 9)
+        let span_mod.Span sp3 ← span_mod.span_new(10, 14)
+
+        let KernelRequirementsReport report ← KernelRequirementsReport { kernels ← [KernelRequirement { def_id ← k_auth, name ← "main_k", tier ← TierDefault, target_reports ← [TargetRequirement { target ← MirAmd, admitted ← false, recursive ← false, callees ← empty, widths ← [WidthRequirement { width_marker ← "i32", span ← sp3 }], failures ← [variant IntermediateOutOfRange { min_expr ← variant ConstVal { value ← -10 }, max_expr ← variant ConstVal { value ← 42 }, span ← sp1 }, variant UnsupportedIntegerRange { span ← sp2 }, variant StoreOutOfRange { span ← sp3 }, variant RecursiveCall] }], narrowing_guards ← [NarrowingGuard { declared_marker ← "i32", natural_marker ← "i64", span ← sp1 }] }, KernelRequirement { def_id ← k_helper, name ← "helper_k", tier ← TierDefault, target_reports ← empty, narrowing_guards ← [NarrowingGuard { declared_marker ← "i16", natural_marker ← "i32", span ← sp2 }] }], regions ← empty }
+
+        let list<diagnostic.Diagnostic> errs ← project_language_errors(report)
+        assert errs.length() ≡ 3
+        assert errs[0].code ⁇ "" ≡ "E0696"
+        assert errs[1].code ⁇ "" ≡ "E0675"
+        assert errs[2].code ⁇ "" ≡ "E0692"
+
+        let list<diagnostic.Diagnostic> warns ← project_performance_warnings(report, [k_auth])
+        assert warns.length() ≡ 1
+        assert warns[0].code ⁇ "" ≡ "W0062"
+    }
+}
+
+describe "Thread independence and lane exits" {
+    test "substitutes helper roots preserving transform order and unknown flag" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let ids.DefId arg_id ← ids.def_id_new(u, 4096)
+        let ids.DefId param_id ← ids.def_id_new(u, 4097)
+        let ids.DefId local_id ← ids.def_id_new(u, 4098)
+
+        let LaneFacts callee ← LaneFacts { storage ← [LaneStorage { root ← variant Def { id ← param_id }, transforms ← [variant Transpose] }, LaneStorage { root ← variant Def { id ← local_id }, transforms ← empty }], unknown ← false }
+        let LaneFacts caller_arg ← LaneFacts { storage ← [LaneStorage { root ← variant Def { id ← arg_id }, transforms ← [variant Slice { start ← 2, step ← 1 }] }], unknown ← true }
+        let LaneFacts resolved ← substitute_lane_roots(callee, [RootSubstitution { from_root ← variant Def { id ← param_id }, to_facts ← caller_arg }])
+        assert resolved.unknown
+        assert resolved.storage.length() ≡ 2
+        assert resolved.storage[0].transforms.length() ≡ 2
+    }
+
+    test "refuses unowned writes, aliasing writes, illegal exits, and invalid return thread" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let ids.DefId buf ← ids.def_id_new(u, 4096)
+        let span_mod.Span sp ← span_mod.span_new(2, 8)
+        mut DiagnosticSink sink ← sink_new()
+
+        check_lane_accesses([LaneAccessFact { root_def ← buf, is_write ← true, is_lane_owned ← true, has_affine_coord ← true, coeff ← 1, offset ← 0, span ← sp }, LaneAccessFact { root_def ← buf, is_write ← false, is_lane_owned ← true, has_affine_coord ← true, coeff ← 1, offset ← 1, span ← sp }], mut sink)
+        assert sink.errors.length() ≡ 1
+        assert sink.errors[0].code ⁇ "" ≡ "E0884"
+
+        mut DiagnosticSink exit_sink ← sink_new()
+        check_lane_exits([LaneExitEvent { kind ← BreakLane, in_lane ← true, in_nested_boundary ← false, has_value ← false, span ← sp }, LaneExitEvent { kind ← BreakCrossesBoundary, in_lane ← true, in_nested_boundary ← false, has_value ← false, span ← sp }, LaneExitEvent { kind ← ReturnPlain, in_lane ← true, in_nested_boundary ← false, has_value ← false, span ← sp }, LaneExitEvent { kind ← ReturnThread, in_lane ← true, in_nested_boundary ← true, has_value ← false, span ← sp }, LaneExitEvent { kind ← ReturnThread, in_lane ← false, in_nested_boundary ← false, has_value ← false, span ← sp }, LaneExitEvent { kind ← ReturnThread, in_lane ← true, in_nested_boundary ← false, has_value ← true, span ← sp }, LaneExitEvent { kind ← ReturnThread, in_lane ← true, in_nested_boundary ← false, has_value ← false, span ← sp }], mut exit_sink)
+        assert exit_sink.errors.length() ≡ 6
+        assert exit_sink.errors[0].code ⁇ "" ≡ "E0847"
+        assert exit_sink.errors[1].code ⁇ "" ≡ "E2035"
+        assert exit_sink.errors[2].code ⁇ "" ≡ "E1035"
+        assert exit_sink.errors[3].code ⁇ "" ≡ "E1036"
+        assert exit_sink.errors[4].code ⁇ "" ≡ "E1038"
+        assert exit_sink.errors[5].code ⁇ "" ≡ "E1039"
+
+        mut DiagnosticSink method_sink ← sink_new()
+        check_lane_method_call("__faber_glyph_round:__faber_glyph_transpose", false, true, sp, mut method_sink)
+        assert method_sink.errors.length() ≡ 0
+        check_lane_method_call("append", false, true, sp, mut method_sink)
+        assert method_sink.errors.length() ≡ 1
+        assert method_sink.errors[0].code ⁇ "" ≡ "E0884"
+    }
+}
