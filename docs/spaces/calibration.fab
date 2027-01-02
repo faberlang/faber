@@ -1,0 +1,196 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+import from "faber:fault"
+
+space Dials {
+    axis i8 a ∈ [0, 1, 2]
+    axis i8 b ∈ [0, 1, 3]
+    axis i8 c ∈ [0, 2]
+}
+
+space DialsHole {
+    axis i8 a ∈ [0, 1, 2]
+    axis i8 b ∈ [0, 1, 3]
+    axis i8 c ∈ [0, 2]
+
+    without a ≡ 0 and b ≡ 3 and c ≡ 2
+}
+
+space ExtendedDials {
+    axis i8 a ∈ [0, 1, 2, 9]
+    axis i8 b ∈ [0, 1, 3]
+    axis i8 c ∈ [0, 2]
+}
+
+space CalibrationGrid {
+    axis i16 a ∈ 0 ‥ 12
+    axis i16 b ∈ 0 ‥ 5
+    axis i16 c ∈ 0 ‥ 4
+}
+
+space GuardedDiv {
+    axis i16 x ∈ [0, 1, 2, 4]
+    axis i16 y ∈ [1, 2]
+
+    without x ≡ 0
+}
+
+fn dials_score(i8 a, i8 b, i8 c) → signed {
+    let i16 r1 ← a + b + c - 4
+    let i16 r2 ← 2 * a - b + 2 * c - 1
+    return r1 * r1 + r2 * r2
+}
+
+fn repeated_row_residual(tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets, signed ia, signed ib, signed ic) → signed {
+    return ∑ from 0 ‥ 8 let r {
+        let i32 u ← ta[[r, ia]] + tb[[r, ib]] + tc[[r, ic]] - targets[[r]]
+        return u * u
+    }
+}
+
+@ public
+fn dials_min() → signed {
+    return ⊓ from Dials let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+@ public
+fn dials_argmin() → point<Dials> {
+    return reduce via argmin from Dials let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+@ public
+fn dials_hole_argmin() → point<DialsHole> ∪ none {
+    return reduce via argmin from DialsHole let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+@ public
+fn extended_dials_argmin() → point<ExtendedDials> {
+    return reduce via argmin from ExtendedDials let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+@ public
+fn weak_bound_argmin() → point<ExtendedDials> {
+    return reduce via argmin from ExtendedDials let p ∴ p.a - p.a + 7
+}
+
+@ public
+fn calibration_repeated_min(tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets) → signed {
+    return ⊓ from CalibrationGrid at [ia, ib, ic] let p ∴ repeated_row_residual(ta, tb, tc, targets, ia, ib, ic)
+}
+
+@ public
+fn calibration_repeated_argmin(tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets) → point<CalibrationGrid> {
+    return reduce via argmin from CalibrationGrid at [ia, ib, ic] let p ∴ repeated_row_residual(ta, tb, tc, targets, ia, ib, ic)
+}
+
+@ public
+fn cubic_decline_min() → signed {
+    return ⊓ from Dials let p ∴ p.a * p.b * p.c
+}
+
+@ public
+fn guarded_div_min() → signed ∪ none {
+    return ⊓ from GuardedDiv let p ∴ 12 / p.x + p.y * p.y
+}
+
+@ public
+fn guarded_div_argmin() → point<GuardedDiv> ∪ none {
+    return reduce via argmin from GuardedDiv let p ∴ 12 / p.x + p.y * p.y
+}
+
+fn build_ta() → tensor<i16, [8, 12]> {
+    mut tensor<i16, [8, 12]> m ← tensor<i16, [8, 12]> {}
+
+    for exclusive 4 let half {
+        let signed r0 ← half * 2
+        let signed r1 ← r0 + 1
+
+        for exclusive 12 let i {
+            m[[r0, i]] ↤ i ⊥ 0
+            m[[r1, i]] ↤ 2 * i - 3 ⊥ 0
+        }
+    }
+
+    return m
+}
+
+fn build_tb() → tensor<i16, [8, 5]> {
+    mut tensor<i16, [8, 5]> m ← tensor<i16, [8, 5]> {}
+
+    for exclusive 4 let half {
+        let signed r0 ← half * 2
+        let signed r1 ← r0 + 1
+
+        for exclusive 5 let j {
+            m[[r0, j]] ↤ j ⊥ 0
+            m[[r1, j]] ↤ 1 - j ⊥ 0
+        }
+    }
+
+    return m
+}
+
+fn build_tc() → tensor<i16, [8, 4]> {
+    mut tensor<i16, [8, 4]> m ← tensor<i16, [8, 4]> {}
+
+    for exclusive 4 let half {
+        let signed r0 ← half * 2
+        let signed r1 ← r0 + 1
+
+        for exclusive 4 let k {
+            m[[r0, k]] ↤ k ⊥ 0
+            m[[r1, k]] ↤ 2 * k ⊥ 0
+        }
+    }
+
+    return m
+}
+
+fn run_calibration() → void ⇥ fault.IoFault {
+    let signed d_min ← dials_min()
+    let point<Dials> d_pt ← dials_argmin()
+    console.print("dials min=§ argmin=(§,§,§) ord=§"(d_min, d_pt.a, d_pt.b, d_pt.c, Dials.ordinal(d_pt)))
+
+    let point<DialsHole> ∪ none h_pt ← dials_hole_argmin()
+
+    if h_pt ⊨ none {
+        panic "expected non-empty DialsHole"
+    }
+
+    console.print("dials_hole argmin=(§,§,§) ord=§"(h_pt.a, h_pt.b, h_pt.c, DialsHole.ordinal(h_pt)))
+
+    let point<ExtendedDials> e_pt ← extended_dials_argmin()
+    console.print("extended_dials score=§ argmin=(§,§,§) ord=§"(dials_score(e_pt.a, e_pt.b, e_pt.c), e_pt.a, e_pt.b, e_pt.c, ExtendedDials.ordinal(e_pt)))
+
+    let point<ExtendedDials> w_pt ← weak_bound_argmin()
+    console.print("weak_bound score=§ argmin=(§,§,§) ord=§"(7, w_pt.a, w_pt.b, w_pt.c, ExtendedDials.ordinal(w_pt)))
+
+    let tensor<i16, [8, 12]> ta ← build_ta()
+    let tensor<i16, [8, 5]> tb ← build_tb()
+    let tensor<i16, [8, 4]> tc ← build_tc()
+    let tensor<i16, [8]> t1 ↤ [10, 11, 10, 11, 10, 11, 10, 11]
+    let tensor<i16, [8]> t2 ↤ [16, 20, 16, 20, 16, 20, 16, 20]
+    let signed c1_min ← calibration_repeated_min(ta, tb, tc, t1)
+    let point<CalibrationGrid> c1_pt ← calibration_repeated_argmin(ta, tb, tc, t1)
+    let signed c2_min ← calibration_repeated_min(ta, tb, tc, t2)
+    let point<CalibrationGrid> c2_pt ← calibration_repeated_argmin(ta, tb, tc, t2)
+    console.print("two_row t1 min=§ argmin=(§,§,§) ord=§"(c1_min, c1_pt.a, c1_pt.b, c1_pt.c, CalibrationGrid.ordinal(c1_pt)))
+    console.print("two_row t2 min=§ argmin=(§,§,§) ord=§"(c2_min, c2_pt.a, c2_pt.b, c2_pt.c, CalibrationGrid.ordinal(c2_pt)))
+
+    let signed cubic ← cubic_decline_min()
+    let signed ∪ none div_min ← guarded_div_min()
+    let point<GuardedDiv> ∪ none div_pt ← guarded_div_argmin()
+
+    if div_min ⊨ none or div_pt ⊨ none {
+        panic "expected non-empty GuardedDiv"
+    }
+
+    console.print("declines cubic=§ guarded_div_min=§ argmin=(§,§) ord=§"(cubic, div_min, div_pt.x, div_pt.y, GuardedDiv.ordinal(div_pt)))
+}
+
+main {
+    run_calibration()
+}

@@ -1,0 +1,397 @@
++++ toml
+embed = false
+term = "space-opt-7-4"
+kind = "concept"
+category = "reduction"
+grammar = ["spatium_decl", "space_axis_decl", "space_constraint", "reducta_expr", "reducta_op", "reducta_body"]
+canonical = false
+summary = "Calibration walkthrough verification covering Dials ties, masks, a=9 pruning, weak bounds, and safe declines."
+locale = "en"
+
++++ faber
+import from "faber:console"
+import from "faber:fault"
+
+space Dials {
+    axis i8 a ∈ [0, 1, 2]
+    axis i8 b ∈ [0, 1, 3]
+    axis i8 c ∈ [0, 2]
+}
+
+space DialsHole {
+    axis i8 a ∈ [0, 1, 2]
+    axis i8 b ∈ [0, 1, 3]
+    axis i8 c ∈ [0, 2]
+
+    without a ≡ 0 and b ≡ 3 and c ≡ 2
+}
+
+space ExtendedDials {
+    axis i8 a ∈ [0, 1, 2, 9]
+    axis i8 b ∈ [0, 1, 3]
+    axis i8 c ∈ [0, 2]
+}
+
+space CalibrationGrid {
+    axis i16 a ∈ 0 ‥ 12
+    axis i16 b ∈ 0 ‥ 5
+    axis i16 c ∈ 0 ‥ 4
+}
+
+space GuardedDiv {
+    axis i16 x ∈ [0, 1, 2, 4]
+    axis i16 y ∈ [1, 2]
+
+    without x ≡ 0
+}
+
+class IntOracle {
+    mut bool seeded
+    mut unsigned count
+    mut signed min_val
+    mut signed max_val
+    mut list<signed> min_pt
+    mut list<signed> max_pt
+    mut list<signed> min_pos
+    mut list<signed> max_pos
+    mut unsigned min_ord
+    mut unsigned max_ord
+}
+
+fn new_int_oracle() → IntOracle {
+    return IntOracle { seeded ← false, count ← 0, min_val ← 0, max_val ← 0, min_pt ← [], max_pt ← [], min_pos ← [], max_pos ← [], min_ord ← 0, max_ord ← 0 }
+}
+
+fn observe_int(mut IntOracle state, signed val, list<signed> pt, list<signed> pos) → void {
+    let unsigned ord ← state.count
+
+    if ¬ state.seeded or val ≺ state.min_val {
+        state.min_val ← val
+        state.min_pt ← pt
+        state.min_pos ← pos
+        state.min_ord ← ord
+    }
+
+    if ¬ state.seeded or val ≻ state.max_val {
+        state.max_val ← val
+        state.max_pt ← pt
+        state.max_pos ← pos
+        state.max_ord ← ord
+    }
+
+    state.seeded ← true
+    state.count ← ord + 1
+}
+
+fn dials_score(i8 a, i8 b, i8 c) → signed {
+    let i16 r1 ← a + b + c - 4
+    let i16 r2 ← 2 * a - b + 2 * c - 1
+    return r1 * r1 + r2 * r2
+}
+
+fn repeated_row_residual(tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets, signed ia, signed ib, signed ic) → signed {
+    return ∑ from 0 ‥ 8 let r {
+        let i32 u ← ta[[r, ia]] + tb[[r, ib]] + tc[[r, ic]] - targets[[r]]
+        return u * u
+    }
+}
+
+fn solve_dials_min() → signed {
+    return ⊓ from Dials let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+fn solve_dials_max() → signed {
+    return ⊔ from Dials let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+fn solve_dials_argmin() → point<Dials> {
+    return reduce via argmin from Dials let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+fn solve_dials_argmax() → point<Dials> {
+    return reduce via argmax from Dials let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+fn solve_dials_hole_min() → signed ∪ none {
+    return ⊓ from DialsHole let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+fn solve_dials_hole_argmin() → point<DialsHole> ∪ none {
+    return reduce via argmin from DialsHole let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+fn solve_ext_dials_min() → signed {
+    return ⊓ from ExtendedDials let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+fn solve_ext_dials_argmin() → point<ExtendedDials> {
+    return reduce via argmin from ExtendedDials let p ∴ dials_score(p.a, p.b, p.c)
+}
+
+fn solve_weak_bound_min() → signed {
+    return ⊓ from ExtendedDials let p ∴ p.a - p.a + 7
+}
+
+fn solve_weak_bound_argmin() → point<ExtendedDials> {
+    return reduce via argmin from ExtendedDials let p ∴ p.a - p.a + 7
+}
+
+fn solve_calib_min(tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets) → signed {
+    return ⊓ from CalibrationGrid at [ia, ib, ic] let p ∴ repeated_row_residual(ta, tb, tc, targets, ia, ib, ic)
+}
+
+fn solve_calib_max(tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets) → signed {
+    return ⊔ from CalibrationGrid at [ia, ib, ic] let p ∴ repeated_row_residual(ta, tb, tc, targets, ia, ib, ic)
+}
+
+fn solve_calib_argmin(tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets) → point<CalibrationGrid> {
+    return reduce via argmin from CalibrationGrid at [ia, ib, ic] let p ∴ repeated_row_residual(ta, tb, tc, targets, ia, ib, ic)
+}
+
+fn solve_calib_argmax(tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets) → point<CalibrationGrid> {
+    return reduce via argmax from CalibrationGrid at [ia, ib, ic] let p ∴ repeated_row_residual(ta, tb, tc, targets, ia, ib, ic)
+}
+
+fn solve_cubic_min() → signed {
+    return ⊓ from Dials let p ∴ p.a * p.b * p.c
+}
+
+fn solve_guarded_div_min() → signed ∪ none {
+    return ⊓ from GuardedDiv let p ∴ 12 / p.x + p.y * p.y
+}
+
+fn solve_guarded_div_argmin() → point<GuardedDiv> ∪ none {
+    return reduce via argmin from GuardedDiv let p ∴ 12 / p.x + p.y * p.y
+}
+
+fn build_ta() → tensor<i16, [8, 12]> {
+    mut tensor<i16, [8, 12]> m ← tensor<i16, [8, 12]> {}
+
+    for exclusive 4 let half {
+        let signed r0 ← half * 2
+        let signed r1 ← r0 + 1
+
+        for exclusive 12 let i {
+            m[[r0, i]] ↤ i ⊥ 0
+            m[[r1, i]] ↤ 2 * i - 3 ⊥ 0
+        }
+    }
+
+    return m
+}
+
+fn build_tb() → tensor<i16, [8, 5]> {
+    mut tensor<i16, [8, 5]> m ← tensor<i16, [8, 5]> {}
+
+    for exclusive 4 let half {
+        let signed r0 ← half * 2
+        let signed r1 ← r0 + 1
+
+        for exclusive 5 let j {
+            m[[r0, j]] ↤ j ⊥ 0
+            m[[r1, j]] ↤ 1 - j ⊥ 0
+        }
+    }
+
+    return m
+}
+
+fn build_tc() → tensor<i16, [8, 4]> {
+    mut tensor<i16, [8, 4]> m ← tensor<i16, [8, 4]> {}
+
+    for exclusive 4 let half {
+        let signed r0 ← half * 2
+        let signed r1 ← r0 + 1
+
+        for exclusive 4 let k {
+            m[[r0, k]] ↤ k ⊥ 0
+            m[[r1, k]] ↤ 2 * k ⊥ 0
+        }
+    }
+
+    return m
+}
+
+fn dials_oracle_bc(i8 a, signed ia, bool skip_first_tie, mut IntOracle oracle) → void {
+    let list<i8> bs ← [0, 1, 3]
+    let list<i8> cs ← [0, 2]
+
+    for from bs at [ib] let b {
+        for from cs at [ic] let c {
+            if skip_first_tie and a ≡ 0 and b ≡ 3 and c ≡ 2 {
+                continue
+            }
+
+            observe_int(mut oracle, dials_score(a, b, c), [a ↦ signed, b ↦ signed, c ↦ signed], [ia, ib, ic])
+        }
+    }
+}
+
+fn dials_oracle(list<i8> as, bool skip_first_tie) → IntOracle {
+    mut IntOracle oracle ← new_int_oracle()
+
+    for from as at [ia] let a {
+        dials_oracle_bc(a, ia, skip_first_tie, mut oracle)
+    }
+
+    return oracle
+}
+
+fn verify_dials_and_hole() → void ⇥ fault.IoFault {
+    let IntOracle oracle ← dials_oracle([0, 1, 2], false)
+    let signed lo ← solve_dials_min()
+    let signed hi ← solve_dials_max()
+    let point<Dials> lo_pt ← solve_dials_argmin()
+    let point<Dials> hi_pt ← solve_dials_argmax()
+    let _ lo_pos ← Dials.indices(lo_pt)
+    let _ hi_pos ← Dials.indices(hi_pt)
+    let list<signed> lo_vals ← [lo_pt.a ↦ signed, lo_pt.b ↦ signed, lo_pt.c ↦ signed]
+    let list<signed> hi_vals ← [hi_pt.a ↦ signed, hi_pt.b ↦ signed, hi_pt.c ↦ signed]
+    assert oracle.count ≡ 18
+    assert lo ≡ oracle.min_val and hi ≡ oracle.max_val
+    assert lo_vals ≡ oracle.min_pt and hi_vals ≡ oracle.max_pt
+    assert [lo_pos[0], lo_pos[1], lo_pos[2]] ≡ [oracle.min_pos[0], oracle.min_pos[1], oracle.min_pos[2]]
+    assert [hi_pos[0], hi_pos[1], hi_pos[2]] ≡ [oracle.max_pos[0], oracle.max_pos[1], oracle.max_pos[2]]
+    assert Dials.ordinal(lo_pt) ≡ oracle.min_ord
+    assert Dials.ordinal(hi_pt) ≡ oracle.max_ord
+    assert dials_score(0, 3, 2) ≡ 1 and dials_score(2, 3, 0) ≡ 1
+
+    let IntOracle hole_oracle ← dials_oracle([0, 1, 2], true)
+    let signed ∪ none h_lo ← solve_dials_hole_min()
+    let point<DialsHole> ∪ none h_pt ← solve_dials_hole_argmin()
+
+    if h_lo ⊨ none or h_pt ⊨ none {
+        panic "expected non-empty DialsHole extremum"
+    }
+
+    let _ h_pos ← DialsHole.indices(h_pt)
+    let list<signed> h_vals ← [h_pt.a ↦ signed, h_pt.b ↦ signed, h_pt.c ↦ signed]
+    assert hole_oracle.count ≡ 17
+    assert h_lo ≡ hole_oracle.min_val
+    assert h_vals ≡ hole_oracle.min_pt
+    assert [h_pos[0], h_pos[1], h_pos[2]] ≡ [hole_oracle.min_pos[0], hole_oracle.min_pos[1], hole_oracle.min_pos[2]]
+    assert DialsHole.ordinal(h_pt) ≡ hole_oracle.min_ord
+    console.print("dials min=§ pt=(§,§,§) ord=§ max=§ pt=(§,§,§) ord=§ hole_pt=(§,§,§) hole_ord=§"(lo, lo_pt.a, lo_pt.b, lo_pt.c, Dials.ordinal(lo_pt), hi, hi_pt.a, hi_pt.b, hi_pt.c, Dials.ordinal(hi_pt), h_pt.a, h_pt.b, h_pt.c, DialsHole.ordinal(h_pt)))
+}
+
+fn verify_extended_and_weak() → void ⇥ fault.IoFault {
+    let IntOracle ext_oracle ← dials_oracle([0, 1, 2, 9], false)
+    let signed e_lo ← solve_ext_dials_min()
+    let point<ExtendedDials> e_pt ← solve_ext_dials_argmin()
+    let _ e_pos ← ExtendedDials.indices(e_pt)
+    let list<signed> e_vals ← [e_pt.a ↦ signed, e_pt.b ↦ signed, e_pt.c ↦ signed]
+    assert ext_oracle.count ≡ 24
+    assert e_lo ≡ ext_oracle.min_val
+    assert e_vals ≡ ext_oracle.min_pt
+    assert [e_pos[0], e_pos[1], e_pos[2]] ≡ [ext_oracle.min_pos[0], ext_oracle.min_pos[1], ext_oracle.min_pos[2]]
+    assert ExtendedDials.ordinal(e_pt) ≡ ext_oracle.min_ord
+
+    let list<i8> bs ← [0, 1, 3]
+    let list<i8> cs ← [0, 2]
+
+    for from bs let b {
+        for from cs let c {
+            assert dials_score(9, b, c) ≽ 248
+        }
+    }
+
+    let signed w_lo ← solve_weak_bound_min()
+    let point<ExtendedDials> w_pt ← solve_weak_bound_argmin()
+    let list<signed> w_vals ← [w_pt.a ↦ signed, w_pt.b ↦ signed, w_pt.c ↦ signed]
+    let list<signed> exp_weak ← [0, 0, 0]
+    assert w_lo ≡ 7 and w_vals ≡ exp_weak
+    assert ExtendedDials.ordinal(w_pt) ≡ 0
+    console.print("ext_dials min=§ pt=(§,§,§) ord=§ weak_min=§ weak_pt=(§,§,§) weak_ord=§"(e_lo, e_pt.a, e_pt.b, e_pt.c, ExtendedDials.ordinal(e_pt), w_lo, w_pt.a, w_pt.b, w_pt.c, ExtendedDials.ordinal(w_pt)))
+}
+
+fn calib_oracle_bc(signed ia, tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets, mut IntOracle oracle) → void {
+    for exclusive 5 let ib {
+        for exclusive 4 let ic {
+            let signed s ← repeated_row_residual(ta, tb, tc, targets, ia, ib, ic)
+            observe_int(mut oracle, s, [ia, ib, ic], [ia, ib, ic])
+        }
+    }
+}
+
+fn calib_oracle(tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets) → IntOracle {
+    mut IntOracle oracle ← new_int_oracle()
+
+    for exclusive 12 let ia {
+        calib_oracle_bc(ia, ta, tb, tc, targets, mut oracle)
+    }
+
+    return oracle
+}
+
+fn verify_calibration_case(string label, tensor<i16, [8, 12]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> targets) → void ⇥ fault.IoFault {
+    let IntOracle oracle ← calib_oracle(ta, tb, tc, targets)
+    let signed lo ← solve_calib_min(ta, tb, tc, targets)
+    let signed hi ← solve_calib_max(ta, tb, tc, targets)
+    let point<CalibrationGrid> lo_pt ← solve_calib_argmin(ta, tb, tc, targets)
+    let point<CalibrationGrid> hi_pt ← solve_calib_argmax(ta, tb, tc, targets)
+    let _ lo_pos ← CalibrationGrid.indices(lo_pt)
+    let _ hi_pos ← CalibrationGrid.indices(hi_pt)
+    let list<signed> lo_vals ← [lo_pt.a ↦ signed, lo_pt.b ↦ signed, lo_pt.c ↦ signed]
+    let list<signed> hi_vals ← [hi_pt.a ↦ signed, hi_pt.b ↦ signed, hi_pt.c ↦ signed]
+    assert oracle.count ≡ 240
+    assert lo ≡ oracle.min_val and hi ≡ oracle.max_val
+    assert lo_vals ≡ oracle.min_pt and hi_vals ≡ oracle.max_pt
+    assert [lo_pos[0], lo_pos[1], lo_pos[2]] ≡ [oracle.min_pos[0], oracle.min_pos[1], oracle.min_pos[2]]
+    assert [hi_pos[0], hi_pos[1], hi_pos[2]] ≡ [oracle.max_pos[0], oracle.max_pos[1], oracle.max_pos[2]]
+    assert CalibrationGrid.ordinal(lo_pt) ≡ oracle.min_ord
+    assert CalibrationGrid.ordinal(hi_pt) ≡ oracle.max_ord
+    console.print("§ min=§ pt=(§,§,§) ord=§ max=§ pt=(§,§,§) ord=§"(label, lo, lo_pt.a, lo_pt.b, lo_pt.c, CalibrationGrid.ordinal(lo_pt), hi, hi_pt.a, hi_pt.b, hi_pt.c, CalibrationGrid.ordinal(hi_pt)))
+}
+
+fn verify_declines() → void ⇥ fault.IoFault {
+    let list<i16> xs ← [0, 1, 2, 4]
+    let list<i16> ys ← [1, 2]
+    mut IntOracle div_oracle ← new_int_oracle()
+
+    for from xs at [ix] let x {
+        if x ≡ 0 then continue
+
+        for from ys at [iy] let y {
+            observe_int(mut div_oracle, 12 / x + y * y, [x ↦ signed, y ↦ signed], [ix, iy])
+        }
+    }
+
+    let signed ∪ none d_lo ← solve_guarded_div_min()
+    let point<GuardedDiv> ∪ none d_pt ← solve_guarded_div_argmin()
+
+    if d_lo ⊨ none or d_pt ⊨ none {
+        panic "expected non-empty GuardedDiv extremum"
+    }
+
+    let _ d_pos ← GuardedDiv.indices(d_pt)
+    let list<signed> d_vals ← [d_pt.x ↦ signed, d_pt.y ↦ signed]
+    assert div_oracle.count ≡ 6
+    assert d_lo ≡ div_oracle.min_val
+    assert d_vals ≡ div_oracle.min_pt
+    assert [d_pos[0], d_pos[1]] ≡ [div_oracle.min_pos[0], div_oracle.min_pos[1]]
+    assert GuardedDiv.ordinal(d_pt) ≡ div_oracle.min_ord
+
+    let signed cubic ← solve_cubic_min()
+    assert cubic ≡ 0
+    console.print("declines cubic=§ div_min=§ div_pt=(§,§) div_ord=§"(cubic, d_lo, d_pt.x, d_pt.y, GuardedDiv.ordinal(d_pt)))
+}
+
+main {
+    verify_dials_and_hole()
+    verify_extended_and_weak()
+    let tensor<i16, [8, 12]> ta ← build_ta()
+    let tensor<i16, [8, 5]> tb ← build_tb()
+    let tensor<i16, [8, 4]> tc ← build_tc()
+    let tensor<i16, [8]> t1 ↤ [10, 11, 10, 11, 10, 11, 10, 11]
+    let tensor<i16, [8]> t2 ↤ [16, 20, 16, 20, 16, 20, 16, 20]
+    verify_calibration_case("calib_t1", ta, tb, tc, t1)
+    verify_calibration_case("calib_t2", ta, tb, tc, t2)
+    verify_declines()
+}
+
++++ text stdout
+dials min=1 pt=(0,3,2) ord=5 max=49 pt=(2,0,2) ord=13 hole_pt=(2,3,0) hole_ord=15
+ext_dials min=1 pt=(0,3,2) ord=5 weak_min=7 weak_pt=(0,0,0) weak_ord=0
+calib_t1 min=4 pt=(5,2,3) ord=111 max=1300 pt=(0,4,0) ord=16
+calib_t2 min=4 pt=(10,3,3) ord=215 max=3280 pt=(0,4,0) ord=16
+declines cubic=0 div_min=4 div_pt=(4,1) div_ord=4
