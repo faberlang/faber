@@ -1,0 +1,2611 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Parses aggregate expression forms for the native Faber frontend
+(\texttt{radix\_parser}): literal containers (arrays, objects, typed
+construction literals, and constant-only JSON islands), implied/reverse/stepped
+ranges, anonymous closures (\texttt{fn}/\texttt{functio}) with capture and
+purity modifiers, and collection query headers (\texttt{reduce}, \texttt{sort},
+\texttt{scan}, \texttt{map}). Mirrors
+\texttt{crates/radix-parser/src/expr/collections.rs},
+\texttt{expr/arguments.rs}, \texttt{expr\_closure.rs},
+\texttt{expr\_range.rs}, and \texttt{expr\_json.rs} at freeze
+\texttt{eddf125c0}.
+
+\subsection*{Child-Reader Boundary}
+Uses \texttt{./expr} (\texttt{\#5016}) for nested expressions and
+\texttt{./parser} (\texttt{\#5014}) for cursor management, budgets, and
+bracket/brace recovery. Type and block/statement parsing delegate to a
+caller-supplied \texttt{AggregateHooks} callback interface so \texttt{\#5021}
+can wire \texttt{./types} and full block/statement parsing without circular
+imports.
+
+\subsection*{Key Invariants}
+\begin{itemize}
+  \item Typed versus inferred container literals preserve
+        \texttt{is\_typed}, \texttt{TypeSyntaxId}, and
+        \texttt{TypeFormLevel} (\texttt{FORM\_LONG} for \texttt{\_ \{...\}}
+        vs \texttt{FORM\_BARE\_LITERAL} for bare \texttt{\{...\}}).
+  \item JSON islands match wire spellings \texttt{true}/\texttt{false}/%
+        \texttt{null} independently of locale, reject bare-identifier keys,
+        reject Faber keywords and unknown identifiers, and enforce signed
+        \texttt{i64} bounds (rejecting \texttt{-2\^{}63} before negation).
+  \item Ranges preserve \texttt{implied\_start}, \texttt{descending},
+        inclusive/exclusive \texttt{RangeKind}, and optional \texttt{step},
+        refusing \texttt{$\infty$}/\texttt{-$\infty$} on implied and reverse
+        ranges.
+  \item Closures preserve \texttt{is\_capturing}, \texttt{is\_pure},
+        \texttt{is\_readonly}, \texttt{is\_static}, optional return/error
+        signatures, and refuse \texttt{arena} and \texttt{$\therefore$ do \{...\}}.
+\end{itemize}
+
++++ faber
+# Collections, JSON islands, ranges, closures, and query headers for `radix_parser`.
+# Mirrors `crates/radix-parser/src/{expr/collections,expr/arguments,expr_closure,expr_range,expr_json}.rs`
+# (freeze `eddf125c0`).
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "./expr"
+import from "./parser"
+
+const u64 JSON_MAX_INT = 9223372036854775807
+const unsigned RETIRED_CLOSURE_LOOKAHEAD_LIMIT = 48
+const unsigned RETIRED_CLOSURE_NEXT_LIMIT = 45
+
+# =========================================================================
+# Child-reader callback boundary for #5021 wiring
+# =========================================================================
+# Callback interface allowing `#5021` to wire full type, block, and statement parsers.
+@ public
+interface AggregateHooks {
+    fn parse_type(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError
+    fn parse_block(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError
+    fn parse_stmt(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError
+}
+
+# Default callbacks reusing `./expr` simple types and `./parser` block/statement readers.
+@ public
+class DefaultAggregateHooks implements AggregateHooks {
+    let bool use_defaults
+
+    fn parse_type(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        return expr_hooks.parse_type(mut p, mut ctx, parent)
+    }
+
+    fn parse_block(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+        return p.parse_block(parent)
+    }
+
+    fn parse_stmt(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+        return p.parse_statement(parent)
+    }
+}
+
+# Construct default aggregate child-reader callbacks.
+@ public
+fn default_aggregate_hooks() → DefaultAggregateHooks {
+    return DefaultAggregateHooks { use_defaults ← true }
+}
+
+# =========================================================================
+# Exported JSON island & typed collection / query metadata types
+# =========================================================================
+# One `"key": value` member inside a parsed constant JSON object literal.
+@ public
+class JsonMember {
+    let span_mod.Span key_span
+    let symbol.SymbolId key
+    let JsonValue value
+}
+
+# Constant-only JSON literal AST preserving wire types independently of locale.
+@ public
+union JsonValue {
+    JsonNull,
+    JsonBool {
+        bool value
+    },
+    JsonInt {
+        i64 value
+    },
+    JsonFloat {
+        f64 value
+    },
+    JsonString {
+        symbol.SymbolId text
+    },
+    JsonArray {
+        list<JsonValue> elements
+    },
+    JsonObject {
+        list<JsonMember> members
+    }
+}
+
+# Classification of a parsed container literal (typed vs inferred).
+@ public
+enum CollectionKind {
+    CollArray,
+    CollList,
+    CollSet,
+    CollMap,
+    CollObject,
+    CollJson
+}
+
+# Metadata distinguishing typed (`list<T> [...]`, `Type { ... }`) from inferred literals.
+@ public
+class CollectionLiteral {
+    let CollectionKind kind
+    let bool is_typed
+    let ids.TypeSyntaxId ∪ none explicit_type
+    let ast.TypeFormLevel form
+    let ids.ExprId ∪ none expr_id
+    let JsonValue ∪ none json_value
+    let span_mod.Span span
+}
+
+# Built-in reduction/scan operator words.
+@ public
+enum ReduceOp {
+    ReduceSum,
+    ReduceProduct,
+    ReduceMax,
+    ReduceMin,
+    ReduceArgMax,
+    ReduceArgMin,
+    ReduceAll,
+    ReduceAny,
+    ReduceCount,
+    ReduceFirst
+}
+
+# Reduction/scan operator: built-in word or generic policy parameter.
+@ public
+union ReductionOperator {
+    OpWord {
+        ReduceOp op
+    },
+    OpParam {
+        ast.Ident name
+    }
+}
+
+# Sort/scan ordering direction.
+@ public
+enum SortDirection {
+    DirAscending,
+    DirDescending
+}
+
+# Sort direction or generic policy parameter.
+@ public
+union SortOrder {
+    OrderWord {
+        SortDirection direction
+    },
+    OrderParam {
+        ast.Ident name
+    }
+}
+
+# Sort source mode (`from` values vs `ref`/`de` keys).
+@ public
+enum SortSourceMode {
+    SortValues,
+    SortKeysMode
+}
+
+# Null-placement triangle direction for multi-key sorts.
+@ public
+enum SortKeyDirection {
+    AscNullsLast,
+    DescNullsLast,
+    AscNullsFirst,
+    DescNullsFirst
+}
+
+# One `<ident> <triangle>` entry inside `sort from xs by [...]`.
+@ public
+class SortKeySpec {
+    let ast.Ident key
+    let SortKeyDirection direction
+    let span_mod.Span span
+}
+
+# Scan total polarity (`inclusive` vs `exclusive`).
+@ public
+enum ScanTotal {
+    ScanInclusive,
+    ScanExclusive
+}
+
+# Parsed header metadata for a `reduce via ...` or glyph reduction expression.
+@ public
+class ReduceSpec {
+    let bool glyph
+    let ReductionOperator op
+    let ids.ExprId source
+    let list<ids.ExprId> lockstep
+    let bool has_group
+    let ids.ExprId ∪ none group
+    let ast.Ident ∪ none thread_lane
+    let ast.AstMutability mutability
+    let ast.Ident ∪ none binding
+    let list<ast.Ident> lockstep_bindings
+    let ast.BlockStmt ∪ none body
+    let span_mod.Span span
+}
+
+# Parsed header metadata for a `sort via ...` or `sort from xs by [...]` expression.
+@ public
+class SortSpec {
+    let SortOrder ∪ none direction
+    let SortSourceMode source_mode
+    let ids.ExprId source
+    let list<SortKeySpec> keys
+    let ast.AstMutability mutability
+    let ast.Ident ∪ none binding
+    let ast.BlockStmt ∪ none body
+    let span_mod.Span span
+}
+
+# Parsed header metadata for a `scan via ...` expression.
+@ public
+class ScanSpec {
+    let ReductionOperator op
+    let ScanTotal total
+    let ids.ExprId source
+    let SortDirection order
+    let ids.ExprId ∪ none group
+    let ast.Ident ∪ none thread_lane
+    let ast.Ident ∪ none binding
+    let ast.BlockStmt ∪ none body
+    let span_mod.Span span
+}
+
+# =========================================================================
+# Token classification helpers
+# =========================================================================
+fn span_of_tok(token.Token tok) → span_mod.Span {
+    if tok.end ≺ tok.start then return span_mod.span_empty(tok.start)
+
+    return span_mod.span_new(tok.start, tok.end)
+}
+
+fn tok_ident_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case Ident let symbol_id then return symbol_id
+        default then return null
+    }
+}
+
+fn tok_string_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case StringLit let symbol_id then return symbol_id
+        default then return null
+    }
+}
+
+fn tok_is_eof(token.Token tok) → bool {
+    return tok.is_eof()
+}
+
+fn tok_is_lbrace(token.Token tok) → bool {
+    match tok.kind {
+        case LBrace then return true
+        default then return false
+    }
+}
+
+fn tok_is_rbrace(token.Token tok) → bool {
+    match tok.kind {
+        case RBrace then return true
+        default then return false
+    }
+}
+
+fn tok_is_lbracket(token.Token tok) → bool {
+    match tok.kind {
+        case LBracket then return true
+        default then return false
+    }
+}
+
+fn tok_is_rbracket(token.Token tok) → bool {
+    match tok.kind {
+        case RBracket then return true
+        default then return false
+    }
+}
+
+fn tok_is_lparen(token.Token tok) → bool {
+    match tok.kind {
+        case LParen then return true
+        default then return false
+    }
+}
+
+fn tok_is_rparen(token.Token tok) → bool {
+    match tok.kind {
+        case RParen then return true
+        default then return false
+    }
+}
+
+fn tok_is_comma(token.Token tok) → bool {
+    match tok.kind {
+        case Comma then return true
+        default then return false
+    }
+}
+
+fn tok_is_colon(token.Token tok) → bool {
+    match tok.kind {
+        case Colon then return true
+        default then return false
+    }
+}
+
+fn tok_is_minus(token.Token tok) → bool {
+    match tok.kind {
+        case Minus then return true
+        default then return false
+    }
+}
+
+fn tok_is_underscore(token.Token tok) → bool {
+    match tok.kind {
+        case Underscore let ? then return true
+        default then return false
+    }
+}
+
+fn tok_is_question(token.Token tok) → bool {
+    match tok.kind {
+        case Question then return true
+        default then return false
+    }
+}
+
+fn tok_is_arrow(token.Token tok) → bool {
+    match tok.kind {
+        case Arrow then return true
+        default then return false
+    }
+}
+
+fn tok_is_exit_arrow(token.Token tok) → bool {
+    match tok.kind {
+        case ExitArrow then return true
+        default then return false
+    }
+}
+
+fn tok_is_therefore(token.Token tok) → bool {
+    match tok.kind {
+        case Therefore then return true
+        default then return false
+    }
+}
+
+fn tok_is_up_tack(token.Token tok) → bool {
+    match tok.kind {
+        case UpTack then return true
+        default then return false
+    }
+}
+
+fn tok_is_dot_dot(token.Token tok) → bool {
+    match tok.kind {
+        case DotDot then return true
+        default then return false
+    }
+}
+
+fn tok_is_ellipsis(token.Token tok) → bool {
+    match tok.kind {
+        case Ellipsis then return true
+        default then return false
+    }
+}
+
+fn tok_is_infinity(token.Token tok) → bool {
+    match tok.kind {
+        case Infinity then return true
+        default then return false
+    }
+}
+
+fn tok_is_assign(token.Token tok) → bool {
+    match tok.kind {
+        case Assign then return true
+        default then return false
+    }
+}
+
+fn tok_is_eq(token.Token tok) → bool {
+    match tok.kind {
+        case Eq then return true
+        default then return false
+    }
+}
+
+fn tok_is_conv_assign(token.Token tok) → bool {
+    match tok.kind {
+        case ConversioAssign then return true
+        default then return false
+    }
+}
+
+fn tok_is_shaped_assign(token.Token tok) → bool {
+    match tok.kind {
+        case ConversioShapedAssign then return true
+        default then return false
+    }
+}
+
+fn tok_is_word_pair(parser.Parser p, token.Token tok, string en_word, string la_word) → bool {
+    let string ∪ none text ← p.ident_text(tok)
+
+    if text ⊨ none then return false
+
+    return text ≡ en_word or text ≡ la_word
+}
+
+fn is_field_value_separator(token.Token tok) → bool {
+    return tok_is_assign(tok) or tok_is_conv_assign(tok) or tok_is_eq(tok)
+}
+
+fn eat_field_value_separator(mut parser.Parser p) → ast.FieldInitOp ∪ none {
+    let token.Token tok ← p.peek()
+
+    if tok_is_assign(tok) {
+        p.advance()
+        return variant InitAssign
+    }
+
+    if tok_is_conv_assign(tok) {
+        p.advance()
+        return variant InitConversionAssign
+    }
+
+    if tok_is_eq(tok) {
+        p.advance()
+        return variant InitLegacyEq
+    }
+
+    return null
+}
+
+fn insert_expr_node(mut parser.Parser p, ast.ExprKind kind, span_mod.Span expr_span, ids.NodeId ∪ none parent) → ids.ExprId ⇥ storage.StorageError {
+    return p.ast.insert_expr(ast.expr_node_new(kind, expr_span), parent)
+}
+
+fn attach_opt_parent(mut parser.Parser p, ids.NodeId ∪ none parent, ids.ExprId ∪ none expr_id) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    if expr_id ⊨ none then return null
+
+    if parent ⊭ none {
+        p.ast.append_child(parent, expr_id.node)
+    }
+
+    return expr_id
+}
+
+fn recover_to_closing_bracket(mut parser.Parser p) → void {
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        if tok_is_rbracket(p.peek()) or p.at_recovery_boundary(true) then return
+
+        if ¬ p.charge_recovery_step(p.current_span()) then return
+
+        let unsigned before ← p.pos
+        p.advance()
+
+        if ¬ p.ensure_progress(before, "bracket_recovery") then return
+    }
+}
+
+fn recover_to_closing_brace(mut parser.Parser p) → void {
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        if tok_is_rbrace(p.peek()) or p.at_recovery_boundary(true) then return
+
+        if ¬ p.charge_recovery_step(p.current_span()) then return
+
+        let unsigned before ← p.pos
+        p.advance()
+
+        if ¬ p.ensure_progress(before, "brace_recovery") then return
+    }
+}
+
+fn is_separator_or_end(mut parser.Parser p, bool is_brace, string context) → bool {
+    let token.Token next ← p.peek()
+
+    if tok_is_comma(next) {
+        p.advance()
+        return true
+    }
+
+    if is_brace and tok_is_rbrace(next) then return false
+
+    if ¬ is_brace and tok_is_rbracket(next) then return false
+
+    if p.is_at_end() then return false
+
+    p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected ',' in §"(context))
+    return false
+}
+
+fn is_known_faber_keyword(string word) → bool {
+    if word ∈ ["true", "false", "null", "verum", "falsum", "nihil", "let", "fixum", "mut", "varia", "const"] {
+        return true
+    }
+
+    if word ∈ ["fn", "functio", "return", "redde", "if", "si", "else", "secus", "for", "itera", "do", "fac"] {
+        return true
+    }
+
+    return word ∈ ["and", "et", "or", "aut", "not", "non", "pass", "tacet", "spread", "sparge", "copy", "own", "ref", "de"]
+}
+
+fn is_infix_operator_word(parser.Parser p, token.Token tok) → bool {
+    let string ∪ none word ← p.ident_text(tok)
+
+    if word ⊨ none then return false
+
+    return word ∈ ["coalesce", "vel", "and", "et", "or", "aut"]
+}
+
+fn marker_precedes_operand(parser.Parser p) → bool {
+    let token.Token first ← p.peek_at(1)
+    let token.Token second ← p.peek_at(2)
+
+    if tok_is_minus(first) {
+        match second.kind {
+            case Integer let ? {
+                let bool glued_sign ← p.peek_at(0).end ≺ first.start and first.end ≡ second.start
+                let token.Token after ← p.peek_at(3)
+                return glued_sign and ¬ tok_is_therefore(after) and ¬ tok_is_arrow(after)
+            }
+            default then return false
+        }
+    }
+
+    if tok_is_lbracket(first) and p.peek_at(0).end ≡ first.start then return false
+
+    if is_infix_operator_word(p, first) then return false
+
+    if ¬ expr.can_start_expression(first) and ¬ tok_is_word_pair(p, first, "spread", "sparge") {
+        return false
+    }
+
+    return ¬ tok_is_therefore(second) and ¬ tok_is_arrow(second)
+}
+
+fn parse_copy_value_marker(mut parser.Parser p) → ast.TypeMode ∪ none {
+    if ¬ p.check_word("copy") then return null
+
+    if ¬ marker_precedes_operand(p) then return null
+
+    p.advance()
+    return variant ModeCopy
+}
+
+# =========================================================================
+# Brace / constructor disambiguation
+# =========================================================================
+# Whether `{` starts a quoted-key JSON object literal (`{ "k": ... }`).
+@ public
+fn looks_like_keyed_constructor_entries(parser.Parser p) → bool {
+    if ¬ tok_is_lbrace(p.peek()) then return false
+
+    return tok_string_sym(p.peek_at(1)) ⊭ none and tok_is_colon(p.peek_at(2))
+}
+
+# Whether `{` starts an empty or `field ←/↤/= val` runtime construction literal.
+@ public
+fn looks_like_object_fields(parser.Parser p) → bool {
+    if ¬ tok_is_lbrace(p.peek()) then return false
+
+    let token.Token first ← p.peek_at(1)
+
+    if tok_is_rbrace(first) then return true
+
+    if tok_is_word_pair(p, first, "spread", "sparge") then return true
+
+    let bool key_head ← tok_ident_sym(first) ⊭ none or tok_string_sym(first) ⊭ none
+
+    if ¬ key_head then return false
+
+    let token.Token sep ← p.peek_at(2)
+    return is_field_value_separator(sep) or tok_is_shaped_assign(sep)
+}
+
+fn is_decl_recovery_boundary(parser.Parser p) → bool {
+    let string ∪ none word ← p.ident_text(p.peek())
+
+    if word ⊨ none then return false
+
+    return word ∈ ["fn", "functio", "class", "genus", "interface", "implendum", "type", "typus", "enum", "ordo", "union", "discretio", "let", "fixum", "mut", "varia", "const", "main", "incipit", "return", "redde"]
+}
+
+fn at_object_field_decl_recovery_boundary(parser.Parser p) → bool {
+    if ¬ p.raw_newline_before_next_word() then return false
+
+    if ¬ is_decl_recovery_boundary(p) then return false
+
+    let token.Token next ← p.peek_at(1)
+    return ¬ is_field_value_separator(next) and ¬ tok_is_comma(next) and ¬ tok_is_rbrace(next)
+}
+
+# =========================================================================
+# JSON literal island (`{ "key": value, ... }`)
+# =========================================================================
+fn parse_json_key(mut parser.Parser p) → symbol.SymbolId ∪ none {
+    if p.check_word_pair("await", "manet") {
+        p.record_error("E1850", diagnostic.ExpressionInvalid, p.current_span(), "'await' is not allowed in JSON object keys")
+        return null
+    }
+
+    let token.Token tok ← p.peek()
+    let symbol.SymbolId ∪ none str_sym ← tok_string_sym(tok)
+
+    if str_sym ⊭ none {
+        p.advance()
+        return str_sym
+    }
+
+    if tok_ident_sym(tok) ⊭ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "JSON object keys must be quoted strings")
+        return null
+    }
+
+    p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected quoted string key in JSON object")
+    return null
+}
+
+fn parse_json_ident_value(mut parser.Parser p, string text) → JsonValue ∪ none {
+    if text ≡ "true" then return variant JsonBool { value ← true }
+
+    if text ≡ "false" then return variant JsonBool { value ← false }
+
+    if text ≡ "null" then return variant JsonNull
+
+    if is_known_faber_keyword(text) {
+        p.record_error("E0357", diagnostic.Unexpected, p.previous_span(), "Faber keyword '§' is not a valid JSON value; use true, false, or null"(text))
+        return null
+    }
+
+    p.record_error("E0357", diagnostic.Unexpected, p.previous_span(), "unknown identifier '§' in JSON literal"(text))
+    return null
+}
+
+fn parse_json_negative_number(mut parser.Parser p) → JsonValue ∪ none {
+    p.advance()
+
+    if p.check_word_pair("await", "manet") {
+        p.record_error("E1850", diagnostic.ExpressionInvalid, p.current_span(), "'await' is not allowed in JSON literals")
+        return null
+    }
+
+    let token.Token tok ← p.peek()
+
+    match tok.kind {
+        case Integer let magnitude {
+            p.advance()
+
+            if magnitude ≻ JSON_MAX_INT {
+                p.record_error("E0357", diagnostic.Unexpected, span_of_tok(tok), "JSON integer underflows signed 64-bit range")
+                return null
+            }
+
+            let i64 signed_val ↤ magnitude ⊥ 0
+            return variant JsonInt { value ← -signed_val }
+        }
+        case BigInteger let ? {
+            p.advance()
+            p.record_error("E0357", diagnostic.Unexpected, span_of_tok(tok), "JSON integer underflows signed 64-bit range")
+            return null
+        }
+        case FloatText let val, ? {
+            p.advance()
+            return variant JsonFloat { value ← -val }
+        }
+        default {
+            p.record_error("E0357", diagnostic.Unexpected, p.current_span(), "expected number after '-' in JSON literal")
+            return null
+        }
+    }
+}
+
+fn parse_json_scalar_value(mut parser.Parser p) → JsonValue ∪ none {
+    let token.Token tok ← p.peek()
+
+    match tok.kind {
+        case StringLit let sym {
+            p.advance()
+            return variant JsonString { text ← sym }
+        }
+        case Integer let magnitude {
+            p.advance()
+
+            if magnitude ≻ JSON_MAX_INT {
+                p.record_error("E0357", diagnostic.Unexpected, span_of_tok(tok), "JSON integer overflows signed 64-bit range")
+                return null
+            }
+
+            let i64 signed_val ↤ magnitude ⊥ 0
+            return variant JsonInt { value ← signed_val }
+        }
+        case BigInteger let ? {
+            p.advance()
+            p.record_error("E0357", diagnostic.Unexpected, span_of_tok(tok), "JSON integer overflows signed 64-bit range")
+            return null
+        }
+        case FloatText let val, ? {
+            p.advance()
+            return variant JsonFloat { value ← val }
+        }
+        case Minus then return parse_json_negative_number(mut p)
+        case Ident let sym {
+            let string text ← p.interner.resolve(sym) ⁇ ""
+            p.advance()
+            return parse_json_ident_value(mut p, text)
+        }
+        default {
+            p.record_error("E0357", diagnostic.Unexpected, p.current_span(), "expected JSON value")
+            return null
+        }
+    }
+}
+
+fn parse_json_array_value(mut parser.Parser p) → JsonValue ∪ none {
+    p.advance()
+    mut list<JsonValue> elements ← []
+    mut bool had_error ← false
+
+    for ∞ while ¬ tok_is_rbracket(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let JsonValue ∪ none item ← parse_json_value(mut p)
+
+        if item ⊨ none {
+            had_error ← true
+            recover_to_closing_bracket(mut p)
+            break
+        }
+
+        elements.append(item)
+
+        if ¬ is_separator_or_end(mut p, false, "json_array_elements") then break
+
+        if ¬ p.ensure_progress(before, "json_array") then break
+    }
+
+    if ¬ tok_is_rbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ']' to close JSON array")
+        return null
+    }
+
+    p.advance()
+
+    if had_error then return null
+
+    return variant JsonArray { elements ← elements }
+}
+
+fn parse_json_object_members(mut parser.Parser p) → list<JsonMember> ∪ none {
+    mut list<JsonMember> members ← []
+    mut bool had_error ← false
+
+    for ∞ while ¬ tok_is_rbrace(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let span_mod.Span key_span ← p.current_span()
+        let symbol.SymbolId ∪ none key ← parse_json_key(mut p)
+
+        if key ⊨ none {
+            had_error ← true
+            recover_to_closing_brace(mut p)
+            break
+        }
+
+        if ¬ tok_is_colon(p.peek()) {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected ':' after JSON object key")
+            had_error ← true
+            recover_to_closing_brace(mut p)
+            break
+        }
+
+        p.advance()
+        let JsonValue ∪ none value ← parse_json_value(mut p)
+
+        if value ⊨ none {
+            had_error ← true
+            recover_to_closing_brace(mut p)
+            break
+        }
+
+        members.append(JsonMember { key_span ← key_span, key ← key, value ← value })
+
+        if ¬ is_separator_or_end(mut p, true, "json_object_members") then break
+
+        if ¬ p.ensure_progress(before, "json_object") then break
+    }
+
+    if ¬ tok_is_rbrace(p.peek()) {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected '}' to close JSON object")
+        return null
+    }
+
+    p.advance()
+
+    if had_error then return null
+
+    return members
+}
+
+# Parse one constant JSON value with depth-budget protection.
+@ public
+fn parse_json_value(mut parser.Parser p) → JsonValue ∪ none {
+    let span_mod.Span start ← p.current_span()
+
+    if ¬ p.enter_nested(diagnostic.ExpressionInvalid, start) then return null
+
+    if p.check_word_pair("await", "manet") {
+        p.leave_nested()
+        p.record_error("E1850", diagnostic.ExpressionInvalid, start, "'await' is not allowed in JSON literals")
+        return null
+    }
+
+    mut JsonValue ∪ none result ← null
+
+    if tok_is_lbrace(p.peek()) {
+        p.advance()
+        let list<JsonMember> ∪ none members ← parse_json_object_members(mut p)
+
+        if members ⊭ none {
+            result ← variant JsonObject { members ← members }
+        }
+    }
+    elif tok_is_lbracket(p.peek()) {
+        result ← parse_json_array_value(mut p)
+    }
+    else {
+        result ← parse_json_scalar_value(mut p)
+    }
+
+    p.leave_nested()
+    return result
+}
+
+# Parse a JSON object literal starting on `{`, consuming the closing `}`.
+@ public
+fn parse_json_object_literal(mut parser.Parser p) → JsonValue ∪ none {
+    if ¬ tok_is_lbrace(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '{' to start JSON object literal")
+        return null
+    }
+
+    p.advance()
+    let list<JsonMember> ∪ none members ← parse_json_object_members(mut p)
+
+    if members ⊨ none then return null
+
+    return variant JsonObject { members ← members }
+}
+
+# =========================================================================
+# Array and object / construction literal parsers
+# =========================================================================
+fn parse_array_element_item(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks) → ast.ArrayElement ∪ none ⇥ storage.StorageError {
+    let ast.TypeMode ∪ none marker ← parse_copy_value_marker(mut p)
+
+    if p.eat_word_pair("spread", "sparge") {
+        let ids.ExprId ∪ none elem ← expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+
+        if elem ⊨ none {
+            p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected expression after 'spread'")
+            return null
+        }
+
+        return variant ElemSpread { marker ← marker, expr ← elem }
+    }
+
+    if marker ⊨ none and tok_is_underscore(p.peek()) {
+        let span_mod.Span hole_span ← p.current_span()
+        p.advance()
+        return variant ElemInfer { span ← hole_span }
+    }
+
+    let ids.ExprId ∪ none elem ← expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+
+    if elem ⊨ none {
+        p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected element expression inside '[' ... ']'")
+        return null
+    }
+
+    return variant ElemExpr { marker ← marker, expr ← elem }
+}
+
+# Parse an array literal `[...]`, preserving copy markers, spreads, and `_` placeholders.
+@ public
+fn parse_array_literal(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    if ¬ tok_is_lbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '[' to start array literal")
+        return null
+    }
+
+    let span_mod.Span start ← p.current_span()
+    p.advance()
+    mut list<ast.ArrayElement> elements ← []
+
+    for ∞ while ¬ tok_is_rbracket(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.ArrayElement ∪ none item ← parse_array_element_item(mut p, mut ctx, expr_hooks)
+
+        if item ⊨ none {
+            recover_to_closing_bracket(mut p)
+            break
+        }
+
+        elements.append(item)
+
+        if ¬ is_separator_or_end(mut p, false, "array_elements") then break
+
+        if ¬ p.ensure_progress(before, "array_literal") then break
+    }
+
+    if ¬ tok_is_rbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ']' to close array literal")
+        return null
+    }
+
+    p.advance()
+    let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+    let ids.ExprId arr_id ← insert_expr_node(mut p, variant ArrayExpr { elements ← elements }, merged, parent)
+    return arr_id
+}
+
+class FieldInitRhs {
+    let ids.ExprId value
+    let string ∪ none via_hint
+    let ids.ExprId ∪ none recovery
+}
+
+fn parse_field_init_rhs(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ast.FieldInitOp op) → FieldInitRhs ∪ none ⇥ storage.StorageError {
+    mut bool is_conv ← false
+
+    match op {
+        case InitConversionAssign then is_conv ← true
+        default then is_conv ← false
+    }
+
+    if ¬ is_conv {
+        let ids.ExprId ∪ none plain ← expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+
+        if plain ⊨ none then return null
+
+        return FieldInitRhs { value ← plain, via_hint ← null, recovery ← null }
+    }
+
+    let bool prev_conv ← ctx.conversion_postfix_enabled
+    let unsigned ∪ none prev_via ← ctx.conversion_rhs_allows_via_at
+    ctx.conversion_postfix_enabled ← true
+    ctx.expression_contexts ↑
+    ctx.conversion_rhs_allows_via_at ← ctx.expression_contexts
+    let ids.ExprId ∪ none val ← expr.parse_assignment_open(mut p, mut ctx, expr_hooks, null)
+
+    if ctx.expression_contexts ≻ 0 {
+        ctx.expression_contexts ↓
+    }
+
+    ctx.conversion_rhs_allows_via_at ← prev_via
+    ctx.conversion_postfix_enabled ← prev_conv
+
+    if val ⊨ none then return null
+
+    let string ∪ none via_hint ← expr.parse_policy_clause(mut p)
+    let ids.ExprId ∪ none rec ← expr.parse_inline_default(mut p, mut ctx, expr_hooks, null)
+
+    if tok_is_up_tack(p.peek()) {
+        p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "default recovery '⊥' requires a failable expression")
+    }
+
+    return FieldInitRhs { value ← val, via_hint ← via_hint, recovery ← rec }
+}
+
+fn parse_keyed_object_field(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ast.ObjectKey key, span_mod.Span start) → ast.ObjectField ∪ none ⇥ storage.StorageError {
+    let ast.FieldInitOp ∪ none op ← eat_field_value_separator(mut p)
+
+    if op ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '←', '↤', or '=' after field key")
+        return null
+    }
+
+    let FieldInitRhs ∪ none rhs ← parse_field_init_rhs(mut p, mut ctx, expr_hooks, op)
+
+    if rhs ⊨ none then return null
+
+    let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+    return ast.ObjectField { key ← key, op ← op, value ← rhs.value, via_hint ← rhs.via_hint, recovery ← rhs.recovery, span ← merged }
+}
+
+fn parse_single_object_field(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks) → ast.ObjectField ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+
+    if p.check_word_pair("await", "manet") {
+        p.record_error("E1850", diagnostic.ExpressionInvalid, start, "'await' is not allowed inside object literal fields")
+        return null
+    }
+
+    if p.check_word_pair("spread", "sparge") and ¬ is_field_value_separator(p.peek_at(1)) {
+        p.record_error("E0357", diagnostic.Unexpected, start, "object spread is retired; use trailing 'from source'")
+        return null
+    }
+
+    let symbol.SymbolId ∪ none str_sym ← tok_string_sym(p.peek())
+
+    if str_sym ⊭ none {
+        p.advance()
+        return parse_keyed_object_field(mut p, mut ctx, expr_hooks, variant KeyString { text ← str_sym }, start)
+    }
+
+    if tok_is_lbracket(p.peek()) {
+        p.advance()
+        let ids.ExprId ∪ none key_expr ← expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+
+        if key_expr ⊨ none then return null
+
+        if ¬ tok_is_rbracket(p.peek()) {
+            p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ']' to close computed key")
+            return null
+        }
+
+        p.advance()
+        return parse_keyed_object_field(mut p, mut ctx, expr_hooks, variant KeyComputed { expr ← key_expr }, start)
+    }
+
+    let symbol.SymbolId ∪ none ident_sym ← tok_ident_sym(p.peek())
+
+    if ident_sym ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, start, "expected field name in object literal")
+        return null
+    }
+
+    let ast.Ident ident ← ast.ident_new(ident_sym, start)
+    p.advance()
+
+    if tok_is_shaped_assign(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '←', '↤', or '=' for field initializer")
+        return null
+    }
+
+    let ast.FieldInitOp ∪ none op ← eat_field_value_separator(mut p)
+
+    if op ⊨ none {
+        return ast.ObjectField { key ← variant KeyIdent { name ← ident }, op ← null, value ← null, via_hint ← null, recovery ← null, span ← start }
+    }
+
+    let FieldInitRhs ∪ none rhs ← parse_field_init_rhs(mut p, mut ctx, expr_hooks, op)
+
+    if rhs ⊨ none then return null
+
+    return ast.ObjectField { key ← variant KeyIdent { name ← ident }, op ← op, value ← rhs.value, via_hint ← rhs.via_hint, recovery ← rhs.recovery, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+# Parse construction fields after `{`, leaving `}` for the caller.
+@ public
+fn parse_object_fields(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks) → list<ast.ObjectField> ⇥ storage.StorageError {
+    mut list<ast.ObjectField> fields ← []
+
+    for ∞ while ¬ tok_is_rbrace(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        if at_object_field_decl_recovery_boundary(p) then break
+
+        let unsigned before ← p.pos
+        let ast.ObjectField ∪ none field ← parse_single_object_field(mut p, mut ctx, expr_hooks)
+
+        if field ⊨ none {
+            recover_to_closing_brace(mut p)
+            break
+        }
+
+        fields.append(field)
+
+        if at_object_field_decl_recovery_boundary(p) then break
+
+        if ¬ is_separator_or_end(mut p, true, "object_fields") then break
+
+        if ¬ p.ensure_progress(before, "object_fields") then break
+    }
+
+    return fields
+}
+
+# Parse optional trailing same-line `from <postfix>` copy-with-changes source.
+@ public
+fn parse_construction_source(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, mut list<ast.ObjectField> fields) → bool ⇥ storage.StorageError {
+    if ¬ p.check_word_pair("from", "ex") or p.raw_newline_before_next_word() then return true
+
+    let span_mod.Span start ← p.current_span()
+    p.advance()
+    let bool prev_conv ← ctx.conversion_postfix_enabled
+    ctx.conversion_postfix_enabled ← false
+    let ids.ExprId ∪ none source ← expr.parse_postfix(mut p, mut ctx, expr_hooks, null)
+    ctx.conversion_postfix_enabled ← prev_conv
+
+    if source ⊨ none {
+        p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected source expression after 'from'")
+        return false
+    }
+
+    if p.check_word_pair("from", "ex") and ¬ p.raw_newline_before_next_word() {
+        p.record_error("E0357", diagnostic.Unexpected, p.current_span(), "repeated copy source 'from' on construction literal")
+        return false
+    }
+
+    let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+    fields.append(ast.ObjectField { key ← variant KeySpreadSource { expr ← source }, op ← null, value ← null, via_hint ← null, recovery ← null, span ← merged })
+    return true
+}
+
+# Finish an inferred `{ ... }` or `_ { ... }` object literal after `{` is consumed.
+@ public
+fn finish_inferred_object_literal(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, span_mod.Span start, bool bare, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    mut list<ast.ObjectField> fields ← parse_object_fields(mut p, mut ctx, expr_hooks)
+
+    if ¬ tok_is_rbrace(p.peek()) {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected '}' to close object literal")
+        return null
+    }
+
+    p.advance()
+
+    if ¬ parse_construction_source(mut p, mut ctx, expr_hooks, mut fields) then return null
+
+    let span_mod.Span obj_span ← span_mod.span_merge(start, p.previous_span())
+    let ids.ExprId obj_id ← insert_expr_node(mut p, variant ObjectExpr { fields ← fields }, obj_span, null)
+    let u8 form_tag ← when bare then ast.FORM_BARE_LITERAL else ast.FORM_LONG
+    let ast.TypeSyntaxNode ty_node ← ast.type_syntax_node_new(variant InferType, start, null, false, ast.form_level(form_tag), null)
+    let ids.TypeSyntaxId ty_id ← p.ast.insert_type_syntax(ty_node, null)
+    let ids.ExprId asc_id ← insert_expr_node(mut p, variant AscribeExpr { expr ← obj_id, ty ← ty_id }, obj_span, parent)
+    p.ast.append_child(asc_id.node, obj_id.node)
+    p.ast.append_child(asc_id.node, ty_id.node)
+    return asc_id
+}
+
+# Parse a typed or inferred container literal (`list<T> [...]`, `set<T> [...]`,
+# `map<K, V> {...}`, `Type {...}`, `_ {...}`, bare `[...]`, or JSON `{ "k": v }`).
+@ public
+fn parse_collection_literal(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks, ids.NodeId ∪ none parent) → CollectionLiteral ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+
+    if tok_is_lbracket(p.peek()) {
+        let ids.ExprId ∪ none arr ← parse_array_literal(mut p, mut ctx, expr_hooks, parent)
+
+        if arr ⊨ none then return null
+
+        return CollectionLiteral { kind ← CollArray, is_typed ← false, explicit_type ← null, form ← ast.form_level(ast.FORM_BARE_LITERAL), expr_id ← arr, json_value ← null, span ← span_mod.span_merge(start, p.previous_span()) }
+    }
+
+    if tok_is_lbrace(p.peek()) {
+        if looks_like_keyed_constructor_entries(p) {
+            let JsonValue ∪ none jv ← parse_json_object_literal(mut p)
+
+            if jv ⊨ none then return null
+
+            return CollectionLiteral { kind ← CollJson, is_typed ← false, explicit_type ← null, form ← ast.form_level(ast.FORM_BARE_LITERAL), expr_id ← null, json_value ← jv, span ← span_mod.span_merge(start, p.previous_span()) }
+        }
+
+        p.advance()
+        let ids.ExprId ∪ none obj ← finish_inferred_object_literal(mut p, mut ctx, expr_hooks, start, true, parent)
+
+        if obj ⊨ none then return null
+
+        return CollectionLiteral { kind ← CollObject, is_typed ← false, explicit_type ← null, form ← ast.form_level(ast.FORM_BARE_LITERAL), expr_id ← obj, json_value ← null, span ← span_mod.span_merge(start, p.previous_span()) }
+    }
+
+    if tok_is_underscore(p.peek()) and tok_is_lbrace(p.peek_at(1)) {
+        p.advance()
+        p.advance()
+        let ids.ExprId ∪ none obj ← finish_inferred_object_literal(mut p, mut ctx, expr_hooks, start, false, parent)
+
+        if obj ⊨ none then return null
+
+        return CollectionLiteral { kind ← CollObject, is_typed ← false, explicit_type ← null, form ← ast.form_level(ast.FORM_LONG), expr_id ← obj, json_value ← null, span ← span_mod.span_merge(start, p.previous_span()) }
+    }
+
+    return parse_typed_collection_literal(mut p, mut ctx, expr_hooks, agg_hooks, start, parent)
+}
+
+fn classify_typed_collection(parser.Parser p, string head_word, bool is_bracket) → CollectionKind {
+    if head_word ∈ ["list", "lista"] then return CollList
+
+    if head_word ∈ ["set", "copia"] then return CollSet
+
+    if head_word ∈ ["map", "tabula"] then return CollMap
+
+    if is_bracket then return CollArray
+
+    return CollObject
+}
+
+fn parse_typed_collection_literal(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks, span_mod.Span start, ids.NodeId ∪ none parent) → CollectionLiteral ∪ none ⇥ storage.StorageError {
+    let string head_word ← p.ident_text(p.peek()) ⁇ ""
+    let ids.TypeSyntaxId ∪ none ty_id ← agg_hooks.parse_type(mut p, mut ctx, expr_hooks, null)
+
+    if ty_id ⊨ none then return null
+
+    if tok_is_lbracket(p.peek()) {
+        let ids.ExprId ∪ none arr ← parse_array_literal(mut p, mut ctx, expr_hooks, null)
+
+        if arr ⊨ none then return null
+
+        let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+        let ids.ExprId asc_id ← insert_expr_node(mut p, variant AscribeExpr { expr ← arr, ty ← ty_id }, merged, parent)
+        p.ast.append_child(asc_id.node, arr.node)
+        p.ast.append_child(asc_id.node, ty_id.node)
+        return CollectionLiteral { kind ← classify_typed_collection(p, head_word, true), is_typed ← true, explicit_type ← ty_id, form ← ast.form_level(ast.FORM_LONG), expr_id ← asc_id, json_value ← null, span ← merged }
+    }
+
+    if tok_is_lbrace(p.peek()) {
+        p.advance()
+        mut list<ast.ObjectField> fields ← parse_object_fields(mut p, mut ctx, expr_hooks)
+
+        if ¬ tok_is_rbrace(p.peek()) {
+            p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected '}' to close typed literal")
+            return null
+        }
+
+        p.advance()
+
+        if ¬ parse_construction_source(mut p, mut ctx, expr_hooks, mut fields) then return null
+
+        let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+        let ids.ExprId obj_id ← insert_expr_node(mut p, variant ObjectExpr { fields ← fields }, merged, null)
+        let ids.ExprId asc_id ← insert_expr_node(mut p, variant AscribeExpr { expr ← obj_id, ty ← ty_id }, merged, parent)
+        p.ast.append_child(asc_id.node, obj_id.node)
+        p.ast.append_child(asc_id.node, ty_id.node)
+        return CollectionLiteral { kind ← classify_typed_collection(p, head_word, false), is_typed ← true, explicit_type ← ty_id, form ← ast.form_level(ast.FORM_LONG), expr_id ← asc_id, json_value ← null, span ← merged }
+    }
+
+    p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '[' or '{' after typed container literal")
+    return null
+}
+
+# =========================================================================
+# Ranges: implied zero-start, reverse/descending, and stepped polarity
+# =========================================================================
+fn is_infinity_expr(parser.Parser p, ids.ExprId expr_id) → bool ⇥ storage.StorageError {
+    let ast.ExprNode node ← p.ast.expr(expr_id)
+
+    match node.kind {
+        case LiteralExpr let lit {
+            match lit {
+                case LitInfinity then return true
+                default then return false
+            }
+        }
+        case UnaryExpr let op, operand {
+            mut bool is_neg ← false
+
+            match op {
+                case OpNeg then is_neg ← true
+                default then is_neg ← false
+            }
+
+            if ¬ is_neg then return false
+
+            return is_infinity_expr(p, operand)
+        }
+        default then return false
+    }
+}
+
+fn match_range_kind(parser.Parser p, token.Token tok) → ast.RangeKind ∪ none {
+    if tok_is_dot_dot(tok) or tok_is_word_pair(p, tok, "exclusive", "ante") {
+        return variant RangeExclusive
+    }
+
+    if tok_is_ellipsis(tok) or tok_is_word_pair(p, tok, "inclusive", "usque") {
+        return variant RangeInclusive
+    }
+
+    return null
+}
+
+# Whether an implied zero-start range head (`exclusive`/`inclusive` or `ante`/`usque`) is at cursor.
+@ public
+fn starts_implied_range(parser.Parser p) → bool {
+    return p.check_word_pair("exclusive", "ante") or p.check_word_pair("inclusive", "usque")
+}
+
+# Whether a contextual descending range head (`reverse`/`retro`) starts at cursor.
+@ public
+fn starts_reverse_range(parser.Parser p) → bool {
+    if ¬ p.check_word_pair("reverse", "retro") then return false
+
+    let token.Token next ← p.peek_at(1)
+    return tok_is_word_pair(p, next, "reverse", "retro") or expr.can_start_expression(next)
+}
+
+fn build_range_tail(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ids.ExprId left, ast.RangeKind kind, bool tight, bool implied_start, bool descending, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ids.ExprId ∪ none end_expr ← when tight then expr.parse_unary(mut p, mut ctx, expr_hooks, null) else expr.parse_range_bound(mut p, mut ctx, expr_hooks, null)
+
+    if end_expr ⊨ none {
+        p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected upper bound in range expression")
+        return null
+    }
+
+    mut ids.ExprId ∪ none step_expr ← null
+
+    if p.eat_word_pair("step", "per") {
+        step_expr ← when tight then expr.parse_unary(mut p, mut ctx, expr_hooks, null) else expr.parse_range_bound(mut p, mut ctx, expr_hooks, null)
+
+        if step_expr ⊨ none {
+            p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected step expression in range")
+            return null
+        }
+    }
+
+    let span_mod.Span start_s ← p.ast.expr(left).span
+    let span_mod.Span merged ← span_mod.span_merge(start_s, p.previous_span())
+    let ast.ExprKind rk ← variant RangeExpr { start ← left, implied_start ← implied_start, descending ← descending, end ← end_expr, step ← step_expr, kind ← kind }
+    let ids.ExprId range_id ← insert_expr_node(mut p, rk, merged, parent)
+    p.ast.append_child(range_id.node, left.node)
+    p.ast.append_child(range_id.node, end_expr.node)
+
+    if step_expr ⊭ none {
+        p.ast.append_child(range_id.node, step_expr.node)
+    }
+
+    return range_id
+}
+
+# Parse an implied zero-start range (`exclusive n` / `inclusive n` / `ante n` / `usque n`).
+@ public
+fn parse_implied_range(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, bool tight, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span word_span ← p.current_span()
+    let ast.RangeKind ∪ none kind ← match_range_kind(p, p.peek())
+
+    if kind ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, word_span, "expected range introducer 'exclusive' or 'inclusive'")
+        return null
+    }
+
+    let span_mod.Span zero_span ← span_mod.span_empty(word_span.start)
+    let ids.ExprId zero_id ← p.ast.insert_expr(ast.make_lit_int_expr(0 ∷ u64, zero_span), null)
+    let ids.ExprId ∪ none range_id ← build_range_tail(mut p, mut ctx, expr_hooks, zero_id, kind, tight, true, false, parent)
+
+    if range_id ⊨ none then return null
+
+    let ast.ExprNode rnode ← p.ast.expr(range_id)
+
+    match rnode.kind {
+        case RangeExpr let ?, ?, ?, end_id, ?, ? {
+            if is_infinity_expr(p, end_id) {
+                p.record_error("E0357", diagnostic.Expected, span_mod.span_merge(word_span, p.ast.expr(end_id).span), "implied range cannot use infinity bound")
+            }
+        }
+        default then pass
+    }
+
+    return range_id
+}
+
+# Parse a descending two-bound range (`reverse a ‥ b [step k]` / `retro a … b [per k]`).
+@ public
+fn parse_reverse_range(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, bool tight, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span word_span ← p.current_span()
+
+    if ¬ p.eat_word_pair("reverse", "retro") {
+        p.record_error("E0357", diagnostic.Expected, word_span, "expected 'reverse' range head")
+        return null
+    }
+
+    let ids.ExprId ∪ none left ← when tight then expr.parse_unary(mut p, mut ctx, expr_hooks, null) else expr.parse_range_bound(mut p, mut ctx, expr_hooks, null)
+
+    if left ⊨ none {
+        p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "expected start bound after 'reverse'")
+        return null
+    }
+
+    let ast.RangeKind ∪ none kind ← match_range_kind(p, p.peek())
+
+    if kind ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '‥' or '…' in reverse range")
+        return null
+    }
+
+    let ids.ExprId ∪ none range_id ← build_range_tail(mut p, mut ctx, expr_hooks, left, kind, tight, false, true, parent)
+
+    if range_id ⊨ none then return null
+
+    let ast.ExprNode rnode ← p.ast.expr(range_id)
+
+    match rnode.kind {
+        case RangeExpr let start_id, ?, ?, end_id, ?, ? {
+            if is_infinity_expr(p, start_id) or is_infinity_expr(p, end_id) {
+                p.record_error("E0357", diagnostic.Expected, span_mod.span_merge(word_span, p.ast.expr(end_id).span), "reverse range cannot use infinity bounds")
+            }
+        }
+        default then pass
+    }
+
+    return range_id
+}
+
+# Unified range parser handling implied, reverse, and ascending two-bound ranges.
+@ public
+fn parse_range_expr(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, bool tight, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    if starts_implied_range(p) then return parse_implied_range(mut p, mut ctx, expr_hooks, tight, parent)
+
+    if starts_reverse_range(p) then return parse_reverse_range(mut p, mut ctx, expr_hooks, tight, parent)
+
+    let ids.ExprId ∪ none left ← when tight then expr.parse_unary(mut p, mut ctx, expr_hooks, null) else expr.parse_range_bound(mut p, mut ctx, expr_hooks, null)
+
+    if left ⊨ none then return null
+
+    let ast.RangeKind ∪ none kind ← match_range_kind(p, p.peek())
+
+    if kind ⊨ none then return attach_opt_parent(mut p, parent, left)
+
+    return build_range_tail(mut p, mut ctx, expr_hooks, left, kind, tight, false, false, parent)
+}
+
+# =========================================================================
+# Closures (`fn (T x) [capture|pure|readonly|static] [→ R] [⇥ E] body`)
+# =========================================================================
+class ClosureModifiers {
+    mut bool is_capturing = false
+    mut bool is_pure = false
+    mut bool is_readonly = false
+    mut bool is_static = false
+}
+
+fn parse_closure_modifiers(mut parser.Parser p) → ClosureModifiers {
+    mut ClosureModifiers mods ← ClosureModifiers {}
+
+    for ∞ while ¬ p.is_at_end() {
+        if p.eat_word_pair("capture", "captura") {
+            mods.is_capturing ← true
+        }
+        elif p.eat_word_pair("pure", "purus") {
+            mods.is_pure ← true
+        }
+        elif p.eat_word_pair("readonly", "immutata") {
+            mods.is_readonly ← true
+        }
+        elif p.eat_word_pair("static", "generis") {
+            mods.is_static ← true
+        }
+        elif p.check_word("arena") {
+            p.record_error("E1967", diagnostic.ModifierInvalid, p.current_span(), "'arena' modifier is not allowed on closures")
+            p.advance()
+        }
+        else {
+            break
+        }
+    }
+
+    return mods
+}
+
+fn parse_closure_param(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ast.ClosureParam ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let ids.TypeSyntaxId ∪ none ty_id ← agg_hooks.parse_type(mut p, mut ctx, expr_hooks, null)
+
+    if ty_id ⊨ none then return null
+
+    if tok_is_question(p.peek()) {
+        let span_mod.Span q_span ← p.current_span()
+        p.advance()
+        let symbol.SymbolId q_sym ← p.interner.intern("?")
+        let ast.Ident hole_name ← ast.ident_new(q_sym, q_span)
+        let ast.TypeSyntaxNode ty_node ← p.ast.type_syntax(ty_id)
+
+        if ty_node.mode ⊭ none {
+            p.record_error("E0302", diagnostic.Expected, q_span, "name hole '?' cannot carry an ownership mode")
+        }
+
+        return ast.ClosureParam { ty ← ty_id, name ← hole_name, span ← span_mod.span_merge(start, p.previous_span()) }
+    }
+
+    let symbol.SymbolId ∪ none sym ← tok_ident_sym(p.peek())
+
+    if sym ⊨ none {
+        p.record_error("E0357", diagnostic.ParameterInvalid, p.current_span(), "expected parameter name in closure")
+        return null
+    }
+
+    let ast.Ident param_name ← ast.ident_new(sym, p.current_span())
+    p.advance()
+    return ast.ClosureParam { ty ← ty_id, name ← param_name, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_closure_param_list(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → list<ast.ClosureParam> ∪ none ⇥ storage.StorageError {
+    mut list<ast.ClosureParam> params ← []
+
+    for ∞ while ¬ tok_is_rparen(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.ClosureParam ∪ none param ← parse_closure_param(mut p, mut ctx, expr_hooks, agg_hooks)
+
+        if param ⊨ none then return null
+
+        params.append(param)
+
+        if tok_is_comma(p.peek()) {
+            p.advance()
+        }
+        elif tok_is_rparen(p.peek()) {
+            break
+        }
+        else {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected ',' or ')' in closure parameters")
+            return null
+        }
+
+        if ¬ p.ensure_progress(before, "closure_params") then break
+    }
+
+    return params
+}
+
+fn at_retired_closure_do_wrapper(parser.Parser p) → bool {
+    if ¬ p.check_word_pair("do", "fac") then return false
+
+    mut unsigned offset ← 1
+
+    for ∞ while offset ≺ RETIRED_CLOSURE_LOOKAHEAD_LIMIT {
+        let token.Token tok ← p.peek_at(offset)
+        let string ∪ none word ← p.ident_text(tok)
+
+        if word ⊨ none then return tok_is_lbrace(tok)
+
+        let bool is_do_mod ← word ∈ ["all", "omnia", "batch", "gregatim", "device", "machina", "eligible", "idonea", "pure", "purus", "readonly", "immutata", "static", "generis"]
+
+        if ¬ is_do_mod then return false
+
+        offset ↑
+    }
+
+    return false
+}
+
+fn parse_closure_body(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ast.ClosureBody ∪ none ⇥ storage.StorageError {
+    if tok_is_lbrace(p.peek()) {
+        let ast.BlockStmt ∪ none blk ← agg_hooks.parse_block(mut p, mut ctx, expr_hooks, null)
+
+        if blk ⊨ none then return null
+
+        return variant ClosureBlockBody { block ← blk }
+    }
+
+    if p.eat_word_pair("then", "ergo") {
+        let span_mod.Span start ← p.previous_span()
+        let ids.StmtId ∪ none stmt ← agg_hooks.parse_stmt(mut p, mut ctx, expr_hooks, null)
+
+        if stmt ⊨ none then return null
+
+        let span_mod.Span merged ← span_mod.span_merge(start, p.ast.stmt(stmt).span)
+        let ast.BlockStmt wrapped ← ast.block_stmt_new([stmt], [], null, merged)
+        return variant ClosureBlockBody { block ← wrapped }
+    }
+
+    if tok_is_therefore(p.peek()) {
+        p.advance()
+
+        if at_retired_closure_do_wrapper(p) {
+            p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "retired '∴ do { ... }' closure body; use '{ ... }' directly")
+            return null
+        }
+
+        if tok_is_lbrace(p.peek()) and ¬ tok_is_rbrace(p.peek_at(1)) and ¬ looks_like_keyed_constructor_entries(p) {
+            p.record_error("E0357", diagnostic.ExpressionInvalid, p.current_span(), "closure block body must not be preceded by '∴'")
+            return null
+        }
+
+        let ids.ExprId ∪ none body_expr ← expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+
+        if body_expr ⊨ none then return null
+
+        return variant ClosureExprBody { expr ← body_expr }
+    }
+
+    p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '{', 'then', or '∴' for closure body")
+    return null
+}
+
+# Parse an anonymous function expression (`fn (params) [mods] [→ R] [⇥ E] body`).
+@ public
+fn parse_anonymous_fn_expr(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+
+    if ¬ p.eat_word_pair("fn", "functio") {
+        p.record_error("E0357", diagnostic.Expected, start, "expected 'fn' to start closure")
+        return null
+    }
+
+    if ¬ p.eat_lparen() {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '(' for closure parameter list")
+        return null
+    }
+
+    let list<ast.ClosureParam> ∪ none params ← parse_closure_param_list(mut p, mut ctx, expr_hooks, agg_hooks)
+
+    if params ⊨ none then return null
+
+    if ¬ p.eat_rparen() {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ')' to close closure parameter list")
+        return null
+    }
+
+    let ClosureModifiers mods ← parse_closure_modifiers(mut p)
+    mut ids.TypeSyntaxId ∪ none ret_ty ← null
+
+    if tok_is_arrow(p.peek()) {
+        p.advance()
+        ret_ty ← agg_hooks.parse_type(mut p, mut ctx, expr_hooks, null)
+
+        if ret_ty ⊨ none then return null
+    }
+
+    mut ids.TypeSyntaxId ∪ none err_ty ← null
+
+    if tok_is_exit_arrow(p.peek()) {
+        p.advance()
+        err_ty ← agg_hooks.parse_type(mut p, mut ctx, expr_hooks, null)
+
+        if err_ty ⊨ none then return null
+    }
+
+    let ast.ClosureBody ∪ none body ← parse_closure_body(mut p, mut ctx, expr_hooks, agg_hooks)
+
+    if body ⊨ none then return null
+
+    let span_mod.Span merged ← span_mod.span_merge(start, p.previous_span())
+    let ast.ExprKind kind ← variant ClosureExpr { params ← params, is_capturing ← mods.is_capturing, is_pure ← mods.is_pure, is_readonly ← mods.is_readonly, is_static ← mods.is_static, ret ← ret_ty, err ← err_ty, body ← body }
+    let ids.ExprId closure_id ← insert_expr_node(mut p, kind, merged, parent)
+    return closure_id
+}
+
+fn is_valid_retired_closure_slot(token.Token tok) → bool {
+    return tok_ident_sym(tok) ⊭ none or tok_is_underscore(tok) or tok_is_question(tok)
+}
+
+fn skip_retired_closure_tail(parser.Parser p, unsigned start_i) → unsigned {
+    mut unsigned i ← start_i
+
+    for ∞ while i ≺ RETIRED_CLOSURE_LOOKAHEAD_LIMIT {
+        let token.Token tok ← p.peek_at(i)
+        let bool is_mod ← tok_is_word_pair(p, tok, "capture", "captura") or tok_is_word_pair(p, tok, "pure", "purus") or tok_is_word_pair(p, tok, "readonly", "immutata") or tok_is_word_pair(p, tok, "static", "generis")
+
+        if ¬ is_mod then break
+
+        i ↑
+    }
+
+    return i
+}
+
+fn check_retired_signature_arrows(parser.Parser p, unsigned start_i) → bool {
+    mut unsigned i ← start_i
+
+    if tok_is_arrow(p.peek_at(i)) {
+        i ↑
+
+        if ¬ is_valid_retired_closure_slot(p.peek_at(i)) then return false
+
+        i ↑
+    }
+
+    if tok_is_exit_arrow(p.peek_at(i)) {
+        i ↑
+
+        if ¬ is_valid_retired_closure_slot(p.peek_at(i)) then return false
+
+        i ↑
+    }
+
+    return tok_is_therefore(p.peek_at(i))
+}
+
+fn advance_retired_closure_params(parser.Parser p, unsigned start_i, bool paren, bool is_argument) → unsigned ∪ none {
+    mut unsigned i ← start_i
+
+    if ¬ is_valid_retired_closure_slot(p.peek_at(i)) then return null
+
+    i ↑
+
+    if is_valid_retired_closure_slot(p.peek_at(i)) {
+        i ↑
+    }
+    elif ¬ paren and ¬ is_argument {
+        return null
+    }
+
+    for ∞ while i ≺ RETIRED_CLOSURE_NEXT_LIMIT and tok_is_comma(p.peek_at(i)) {
+        i ↑
+
+        if ¬ is_valid_retired_closure_slot(p.peek_at(i)) then return null
+
+        i ↑
+
+        if is_valid_retired_closure_slot(p.peek_at(i)) {
+            i ↑
+        }
+    }
+
+    return i
+}
+
+# Bounded lookahead recognizing retired `clausura` or `<args> ∴` closure heads
+# without misclassifying parenthesized function types `(a, b) → T`.
+@ public
+fn at_retired_closure_head(parser.Parser p, bool is_argument) → bool {
+    if p.check_word("clausura") then return true
+
+    let bool paren ← tok_is_lparen(p.peek_at(0))
+
+    if paren and tok_is_rparen(p.peek_at(1)) {
+        if ¬ is_argument then return false
+
+        let unsigned tail ← skip_retired_closure_tail(p, 2)
+
+        if tok_is_arrow(p.peek_at(tail)) then return false
+
+        return check_retired_signature_arrows(p, tail)
+    }
+
+    let unsigned start_i ← when paren then 1 else 0
+    let unsigned ∪ none next_i ← advance_retired_closure_params(p, start_i, paren, is_argument)
+
+    if next_i ⊨ none then return false
+
+    let unsigned after_params ← when paren then next_i + 1 else next_i
+
+    if paren and ¬ tok_is_rparen(p.peek_at(next_i)) then return false
+
+    let unsigned tail ← skip_retired_closure_tail(p, after_params)
+    return check_retired_signature_arrows(p, tail)
+}
+
+# =========================================================================
+# Collection query headers: reduce, sort, scan
+# =========================================================================
+fn match_reduce_op_word(string word) → ReduceOp ∪ none {
+    switch word {
+        case "sum" then return ReduceSum
+        case "summa" then return ReduceSum
+        case "product" then return ReduceProduct
+        case "factum" then return ReduceProduct
+        case "max" then return ReduceMax
+        case "maxima" then return ReduceMax
+        case "min" then return ReduceMin
+        case "minima" then return ReduceMin
+        case "argmax" then return ReduceArgMax
+        case "argmaxima" then return ReduceArgMax
+        case "argmin" then return ReduceArgMin
+        case "argminima" then return ReduceArgMin
+        case "all" then return ReduceAll
+        case "omnia" then return ReduceAll
+        case "any" then return ReduceAny
+        case "quilibet" then return ReduceAny
+        case "count" then return ReduceCount
+        case "numeratio" then return ReduceCount
+        case "first" then return ReduceFirst
+        case "prima" then return ReduceFirst
+        default then return null
+    }
+}
+
+fn parse_reduction_operator(mut parser.Parser p) → ReductionOperator ∪ none {
+    let token.Token tok ← p.peek()
+    let symbol.SymbolId ∪ none sym ← tok_ident_sym(tok)
+
+    if sym ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected reduction operator name")
+        return null
+    }
+
+    let string word ← p.interner.resolve(sym) ⁇ ""
+    let ReduceOp ∪ none builtin ← match_reduce_op_word(word)
+    p.advance()
+
+    if builtin ⊭ none then return variant OpWord { op ← builtin }
+
+    return variant OpParam { name ← ast.ident_new(sym, span_of_tok(tok)) }
+}
+
+fn parse_reduce_body(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+    if tok_is_therefore(p.peek()) {
+        let span_mod.Span start ← p.current_span()
+        p.advance()
+        let ids.ExprId ∪ none body_expr ← expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+
+        if body_expr ⊨ none then return null
+
+        let span_mod.Span merged ← span_mod.span_merge(start, p.ast.expr(body_expr).span)
+        let ast.StmtKind rk ← variant ReturnStmt { value ← body_expr }
+        let ids.StmtId ret_id ← p.ast.insert_stmt(ast.stmt_node_new(rk, merged, [], [], null), null)
+        p.ast.append_child(ret_id.node, body_expr.node)
+        return ast.block_stmt_new([ret_id], [], null, merged)
+    }
+
+    return agg_hooks.parse_block(mut p, mut ctx, expr_hooks, null)
+}
+
+fn parse_binder_mutability(mut parser.Parser p) → ast.AstMutability ∪ none {
+    if p.eat_word_pair("let", "sit") {
+        return Immutable
+    }
+
+    if p.eat_word_pair("mut", "varia") {
+        return Mutable
+    }
+
+    return null
+}
+
+fn has_inline_reduce_body(parser.Parser p) → bool {
+    let bool is_binder ← tok_is_word_pair(p, p.peek_at(0), "let", "sit") or tok_is_word_pair(p, p.peek_at(0), "mut", "varia")
+
+    if ¬ is_binder then return false
+
+    if tok_ident_sym(p.peek_at(1)) ⊨ none then return false
+
+    let token.Token next ← p.peek_at(2)
+    return tok_is_lbrace(next) or tok_is_therefore(next) or tok_is_word_pair(p, next, "with", "cum")
+}
+
+class ReduceBodyTail {
+    let ast.AstMutability mutability
+    let ast.Ident ∪ none binding
+    let list<ast.Ident> lockstep_bindings
+    let ast.BlockStmt ∪ none body
+}
+
+fn parse_reduce_body_tail(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ReduceBodyTail ∪ none ⇥ storage.StorageError {
+    if ¬ has_inline_reduce_body(p) {
+        return ReduceBodyTail { mutability ← Immutable, binding ← null, lockstep_bindings ← [], body ← null }
+    }
+
+    let ast.AstMutability mutability ← parse_binder_mutability(mut p) ⁇ Immutable
+    let symbol.SymbolId ∪ none bsym ← tok_ident_sym(p.peek())
+
+    if bsym ⊨ none then return null
+
+    let ast.Ident binding ← ast.ident_new(bsym, p.current_span())
+    p.advance()
+    mut list<ast.Ident> lockstep_bindings ← []
+
+    for ∞ while p.eat_word_pair("with", "cum") {
+        let symbol.SymbolId ∪ none esym ← tok_ident_sym(p.peek())
+
+        if esym ⊨ none then return null
+
+        lockstep_bindings.append(ast.ident_new(esym, p.current_span()))
+        p.advance()
+    }
+
+    let ast.BlockStmt ∪ none body ← parse_reduce_body(mut p, mut ctx, expr_hooks, agg_hooks)
+    return ReduceBodyTail { mutability ← mutability, binding ← binding, lockstep_bindings ← lockstep_bindings, body ← body }
+}
+
+fn parse_optional_thread_lane(mut parser.Parser p) → ast.Ident ∪ none {
+    if ¬ p.eat_word_pair("thread", "filum") then return null
+
+    let symbol.SymbolId ∪ none lsym ← tok_ident_sym(p.peek())
+
+    if lsym ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected lane name after 'thread'")
+        return null
+    }
+
+    let ast.Ident lane ← ast.ident_new(lsym, p.current_span())
+    p.advance()
+    return lane
+}
+
+# Parse a `reduce via <op> from <source> [with <src>] [per <key>] [thread <lane>] [let <b> body]` expression.
+@ public
+fn parse_reduce_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ReduceSpec ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+
+    if ¬ p.eat_word_pair("reduce", "reducta") {
+        p.record_error("E0357", diagnostic.Expected, start, "expected 'reduce' head")
+        return null
+    }
+
+    if ¬ p.eat_word_pair("via", "via") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'via' after 'reduce'")
+        return null
+    }
+
+    let ReductionOperator ∪ none op ← parse_reduction_operator(mut p)
+
+    if op ⊨ none then return null
+
+    if ¬ p.eat_word_pair("from", "ex") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'from' source in reduction")
+        return null
+    }
+
+    let ids.ExprId ∪ none source ← parse_range_expr(mut p, mut ctx, expr_hooks, true, null)
+
+    if source ⊨ none then return null
+
+    mut list<ids.ExprId> lockstep ← []
+
+    for ∞ while p.eat_word_pair("with", "cum") {
+        let ids.ExprId ∪ none extra ← parse_range_expr(mut p, mut ctx, expr_hooks, true, null)
+
+        if extra ⊨ none then return null
+
+        lockstep.append(extra)
+    }
+
+    mut ids.ExprId ∪ none group ← null
+
+    if p.eat_word_pair("per", "pro") {
+        if lockstep.length() ≻ 0 {
+            p.record_error("E0357", diagnostic.Unexpected, p.previous_span(), "lockstep reduction cannot combine 'with' and 'per'")
+        }
+
+        group ← expr.parse_unary(mut p, mut ctx, expr_hooks, null)
+    }
+
+    let ast.Ident ∪ none lane ← parse_optional_thread_lane(mut p)
+
+    if p.check_word_pair("while", "dum") or p.check_word_pair("until", "donec") {
+        p.record_error("E0357", diagnostic.Unexpected, p.current_span(), "'while'/'until' guards are not allowed in reductions")
+        p.advance()
+        expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+    }
+
+    let ReduceBodyTail ∪ none tail ← parse_reduce_body_tail(mut p, mut ctx, expr_hooks, agg_hooks)
+
+    if tail ⊨ none then return null
+
+    return ReduceSpec { glyph ← false, op ← op, source ← source, lockstep ← lockstep, has_group ← group ⊭ none, group ← group, thread_lane ← lane, mutability ← tail.mutability, binding ← tail.binding, lockstep_bindings ← tail.lockstep_bindings, body ← tail.body, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn match_sort_triangle(token.Token tok) → SortKeyDirection ∪ none {
+    match tok.kind {
+        case TriangleUpFilled then return AscNullsLast
+        case TriangleDownFilled then return DescNullsLast
+        case TriangleUpHollow then return AscNullsFirst
+        case TriangleDownHollow then return DescNullsFirst
+        default then return null
+    }
+}
+
+fn parse_sort_key_list(mut parser.Parser p) → list<SortKeySpec> ∪ none {
+    if ¬ tok_is_lbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '[' for sort key list")
+        return null
+    }
+
+    p.advance()
+    mut list<SortKeySpec> keys ← []
+
+    for ∞ while ¬ tok_is_rbracket(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let symbol.SymbolId ∪ none ksym ← tok_ident_sym(p.peek())
+
+        if ksym ⊨ none {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected key field name in sort key list")
+            recover_to_closing_bracket(mut p)
+            break
+        }
+
+        let span_mod.Span kspan ← p.current_span()
+        let ast.Ident key_ident ← ast.ident_new(ksym, kspan)
+        p.advance()
+        let SortKeyDirection ∪ none dir ← match_sort_triangle(p.peek())
+
+        if dir ⊨ none {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected sort direction triangle (▲/▼/△/▽)")
+            recover_to_closing_bracket(mut p)
+            break
+        }
+
+        let span_mod.Span dspan ← p.current_span()
+        p.advance()
+
+        if match_sort_triangle(p.peek()) ⊭ none {
+            p.record_error("E0357", diagnostic.Unexpected, p.current_span(), "duplicate sort direction triangle")
+        }
+
+        keys.append(SortKeySpec { key ← key_ident, direction ← dir, span ← span_mod.span_merge(kspan, dspan) })
+
+        if tok_is_comma(p.peek()) {
+            p.advance()
+        }
+        else {
+            break
+        }
+    }
+
+    if ¬ tok_is_rbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ']' to close sort key list")
+        return null
+    }
+
+    p.advance()
+    return keys
+}
+
+fn parse_sort_source_mode(mut parser.Parser p) → SortSourceMode ∪ none {
+    if p.eat_word_pair("from", "ex") then return SortValues
+
+    if p.eat_word_pair("ref", "de") then return SortKeysMode
+
+    return null
+}
+
+fn parse_sort_order(mut parser.Parser p) → SortOrder ∪ none {
+    let token.Token dir_tok ← p.peek()
+    let symbol.SymbolId ∪ none dsym ← tok_ident_sym(dir_tok)
+
+    if dsym ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'asc' or 'desc' after 'sort via'")
+        return null
+    }
+
+    let string dword ← p.interner.resolve(dsym) ⁇ ""
+    p.advance()
+
+    if dword ∈ ["asc", "ascendens"] then return variant OrderWord { direction ← DirAscending }
+
+    if dword ∈ ["desc", "descendens"] then return variant OrderWord { direction ← DirDescending }
+
+    return variant OrderParam { name ← ast.ident_new(dsym, span_of_tok(dir_tok)) }
+}
+
+fn parse_sort_by_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, span_mod.Span start) → SortSpec ∪ none ⇥ storage.StorageError {
+    let SortSourceMode ∪ none mode ← parse_sort_source_mode(mut p)
+
+    if mode ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'via' or source after 'sort'")
+        return null
+    }
+
+    let ids.ExprId ∪ none source ← expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+
+    if source ⊨ none then return null
+
+    if ¬ p.eat_word_pair("by", "secundum") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'by' after unkeyed 'sort from'")
+        return null
+    }
+
+    let list<SortKeySpec> ∪ none keys ← parse_sort_key_list(mut p)
+
+    if keys ⊨ none then return null
+
+    return SortSpec { direction ← null, source_mode ← mode, source ← source, keys ← keys, mutability ← Immutable, binding ← null, body ← null, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+# Parse a `sort via asc|desc from|ref <src>` or `sort from <src> by [k ▲, ...]` header.
+@ public
+fn parse_sort_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → SortSpec ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+
+    if ¬ p.eat_word_pair("sort", "ordinata") {
+        p.record_error("E0357", diagnostic.Expected, start, "expected 'sort' head")
+        return null
+    }
+
+    if ¬ p.eat_word_pair("via", "via") then return parse_sort_by_header(mut p, mut ctx, expr_hooks, start)
+
+    let SortOrder ∪ none order ← parse_sort_order(mut p)
+
+    if order ⊨ none then return null
+
+    let SortSourceMode ∪ none mode ← parse_sort_source_mode(mut p)
+
+    if mode ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'from' or 'ref' after sort direction")
+        return null
+    }
+
+    let ids.ExprId ∪ none source ← expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+
+    if source ⊨ none then return null
+
+    let ReduceBodyTail ∪ none tail ← parse_reduce_body_tail(mut p, mut ctx, expr_hooks, agg_hooks)
+
+    if tail ⊨ none then return null
+
+    return SortSpec { direction ← order, source_mode ← mode, source ← source, keys ← [], mutability ← tail.mutability, binding ← tail.binding, body ← tail.body, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_scan_total(mut parser.Parser p) → ScanTotal ∪ none {
+    if ¬ p.eat_word_pair("total", "summa") then return ScanInclusive
+
+    if p.eat_word_pair("inclusive", "usque") then return ScanInclusive
+
+    if p.eat_word_pair("exclusive", "ante") then return ScanExclusive
+
+    p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'inclusive' or 'exclusive' after 'total'")
+    return null
+}
+
+fn parse_scan_order(mut parser.Parser p) → SortDirection ∪ none {
+    if ¬ p.eat_word_pair("order", "ordine") then return DirAscending
+
+    if p.eat_word_pair("asc", "ascendens") then return DirAscending
+
+    if p.eat_word_pair("desc", "descendens") then return DirDescending
+
+    p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'asc' or 'desc' after 'order'")
+    return null
+}
+
+# Parse a `scan via <op> [total inclusive|exclusive] from <src> [order asc|desc]` header.
+@ public
+fn parse_scan_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ScanSpec ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+
+    if ¬ p.eat_word_pair("scan", "lustra") {
+        p.record_error("E0357", diagnostic.Expected, start, "expected 'scan' head")
+        return null
+    }
+
+    if ¬ p.eat_word_pair("via", "via") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'via' after 'scan'")
+        return null
+    }
+
+    let ReductionOperator ∪ none op ← parse_reduction_operator(mut p)
+
+    if op ⊨ none then return null
+
+    let ScanTotal ∪ none total ← parse_scan_total(mut p)
+
+    if total ⊨ none then return null
+
+    if ¬ p.eat_word_pair("from", "ex") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'from' source in scan")
+        return null
+    }
+
+    let ids.ExprId ∪ none source ← expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+
+    if source ⊨ none then return null
+
+    let ids.ExprId ∪ none group ← when p.eat_word_pair("per", "pro") then expr.parse_expression(mut p, mut ctx, expr_hooks, null) else null
+    let SortDirection ∪ none order ← parse_scan_order(mut p)
+
+    if order ⊨ none then return null
+
+    let ast.Ident ∪ none lane ← parse_optional_thread_lane(mut p)
+    let ReduceBodyTail ∪ none tail ← parse_reduce_body_tail(mut p, mut ctx, expr_hooks, agg_hooks)
+
+    if tail ⊨ none then return null
+
+    return ScanSpec { op ← op, total ← total, source ← source, order ← order, group ← group, thread_lane ← lane, binding ← tail.binding, body ← tail.body, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
++++ faber test
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "./expr"
+import from "./parser"
+
+fn mk_parser(list<token.Token> tokens, symbol.Interner interner) → parser.Parser {
+    let ids.UnitId unit ← ids.make_unit_id(0)
+    return parser.parser_new(unit, tokens, interner, parser.default_parse_options())
+}
+
+fn tok_id(symbol.Interner interner, string word, unsigned start) → token.Token {
+    let unsigned end ← start + (word.length() ↦ unsigned ⊥ 0)
+    return token.token_new(variant Ident { symbol_id ← interner.intern(word) }, start, end)
+}
+
+fn tok_str(symbol.Interner interner, string text, unsigned start) → token.Token {
+    let unsigned end ← start + (text.length() ↦ unsigned ⊥ 0) + 2
+    return token.token_new(variant StringLit { symbol_id ← interner.intern(text) }, start, end)
+}
+
+fn tok_int(u64 val, unsigned start, unsigned end) → token.Token {
+    return token.token_new(variant Integer { value ← val }, start, end)
+}
+
+fn tok_p(token.TokenKind kind, unsigned start, unsigned end) → token.Token {
+    return token.token_new(kind, start, end)
+}
+
+fn count_errors(parser.Parser p) → signed {
+    mut signed n ← 0
+
+    for from p.diagnostics let d {
+        if diagnostic.diagnostic_is_error(d) {
+            n ↑
+        }
+    }
+
+    return n
+}
+
+describe "array and typed collection literals" {
+    test "parses empty array, spreads, copy markers, and placeholder slots" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+        mut parser.Parser p_empty ← mk_parser([tok_p(variant LBracket, 0, 1), tok_p(variant RBracket, 1, 2), token.token_eof(2)], interner)
+        mut expr.ExprContext ctx ← expr.expr_context_new()
+
+        do {
+            let CollectionLiteral ∪ none empty_col ← parse_collection_literal(mut p_empty, mut ctx, expr.default_expr_hooks(), default_aggregate_hooks(), null)
+            assert empty_col ⊭ none
+            assert ¬ empty_col.is_typed
+            assert count_errors(p_empty) ≡ 0
+            assert empty_col.expr_id ⊭ none
+
+            let ast.ExprNode node ← p_empty.ast.expr(empty_col.expr_id)
+
+            match node.kind {
+                case ArrayExpr let elems then assert elems.length() ≡ 0
+                default then assert false
+            }
+
+            let list<token.Token> rich ← [tok_p(variant LBracket, 0, 1), tok_p(variant Underscore { symbol_id ← interner.intern("_") }, 1, 2), tok_p(variant Comma, 2, 3), tok_id(interner, "copy", 4), tok_id(interner, "spread", 9), tok_id(interner, "xs", 16), tok_p(variant Comma, 18, 19), tok_int(7 ∷ u64, 20, 21), tok_p(variant RBracket, 21, 22), token.token_eof(22)]
+            mut parser.Parser p_rich ← mk_parser(rich, interner)
+            mut expr.ExprContext ctx2 ← expr.expr_context_new()
+            let ids.ExprId ∪ none arr_id ← parse_array_literal(mut p_rich, mut ctx2, expr.default_expr_hooks(), null)
+            assert arr_id ⊭ none
+            assert count_errors(p_rich) ≡ 0
+            let ast.ExprNode rnode ← p_rich.ast.expr(arr_id)
+
+            match rnode.kind {
+                case ArrayExpr let elems {
+                    assert elems.length() ≡ 3
+                    let ast.ArrayElement e0 ← elems[0]
+
+                    match e0 {
+                        case ElemInfer let ? then pass
+                        default then assert false
+                    }
+
+                    let ast.ArrayElement e1 ← elems[1]
+
+                    match e1 {
+                        case ElemSpread let marker, ? then assert marker ⊭ none
+                        default then assert false
+                    }
+
+                    let ast.ArrayElement e2 ← elems[2]
+
+                    match e2 {
+                        case ElemExpr let marker, ? then assert marker ⊨ none
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "distinguishes typed vs inferred container literals and preserves form level" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+
+        do {
+            let list<token.Token> typed_toks ← [tok_id(interner, "list", 0), tok_p(variant LBracket, 5, 6), tok_int(1 ∷ u64, 6, 7), tok_p(variant RBracket, 7, 8), token.token_eof(8)]
+            mut parser.Parser p_typed ← mk_parser(typed_toks, interner)
+            mut expr.ExprContext ctx ← expr.expr_context_new()
+            let CollectionLiteral ∪ none tc ← parse_collection_literal(mut p_typed, mut ctx, expr.default_expr_hooks(), default_aggregate_hooks(), null)
+            assert tc ⊭ none
+            assert tc.is_typed
+            assert tc.explicit_type ⊭ none
+            assert tc.form.tag ≡ ast.FORM_LONG
+            assert tc.kind ≡ CollList
+            assert count_errors(p_typed) ≡ 0
+
+            let list<token.Token> inf_toks ← [tok_p(variant Underscore { symbol_id ← interner.intern("_") }, 0, 1), tok_p(variant LBrace, 2, 3), tok_id(interner, "x", 4), tok_p(variant Assign, 6, 7), tok_int(2 ∷ u64, 8, 9), tok_p(variant RBrace, 10, 11), token.token_eof(11)]
+            mut parser.Parser p_inf ← mk_parser(inf_toks, interner)
+            mut expr.ExprContext ctx2 ← expr.expr_context_new()
+            let CollectionLiteral ∪ none ic ← parse_collection_literal(mut p_inf, mut ctx2, expr.default_expr_hooks(), default_aggregate_hooks(), null)
+            assert ic ⊭ none
+            assert ¬ ic.is_typed
+            assert ic.form.tag ≡ ast.FORM_LONG
+            assert count_errors(p_inf) ≡ 0
+
+            let list<token.Token> bare_toks ← [tok_p(variant LBrace, 0, 1), tok_id(interner, "x", 2), tok_p(variant Assign, 4, 5), tok_int(2 ∷ u64, 6, 7), tok_p(variant RBrace, 8, 9), token.token_eof(9)]
+            mut parser.Parser p_bare ← mk_parser(bare_toks, interner)
+            mut expr.ExprContext ctx3 ← expr.expr_context_new()
+            let CollectionLiteral ∪ none bc ← parse_collection_literal(mut p_bare, mut ctx3, expr.default_expr_hooks(), default_aggregate_hooks(), null)
+            assert bc ⊭ none
+            assert ¬ bc.is_typed
+            assert bc.form.tag ≡ ast.FORM_BARE_LITERAL
+            assert count_errors(p_bare) ≡ 0
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "recovers from unclosed bracket without hanging" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+        let list<token.Token> bad ← [tok_p(variant LBracket, 0, 1), tok_int(1 ∷ u64, 1, 2), tok_p(variant Comma, 2, 3), tok_int(2 ∷ u64, 4, 5), token.token_eof(5)]
+        mut parser.Parser p ← mk_parser(bad, interner)
+        mut expr.ExprContext ctx ← expr.expr_context_new()
+
+        do {
+            let ids.ExprId ∪ none res ← parse_array_literal(mut p, mut ctx, expr.default_expr_hooks(), null)
+            assert res ⊨ none
+            assert count_errors(p) ≻ 0
+            assert p.is_at_end()
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
+describe "JSON literal island" {
+    test "parses valid nested JSON object with wire literals" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+        let list<token.Token> toks ← [tok_p(variant LBrace, 0, 1), tok_str(interner, "ok", 2), tok_p(variant Colon, 6, 7), tok_id(interner, "true", 8), tok_p(variant Comma, 12, 13), tok_str(interner, "arr", 14), tok_p(variant Colon, 19, 20), tok_p(variant LBracket, 21, 22), tok_p(variant Minus, 22, 23), tok_int(5 ∷ u64, 23, 24), tok_p(variant Comma, 24, 25), tok_id(interner, "null", 26), tok_p(variant RBracket, 30, 31), tok_p(variant RBrace, 32, 33), token.token_eof(33)]
+        mut parser.Parser p ← mk_parser(toks, interner)
+        let JsonValue ∪ none jv ← parse_json_object_literal(mut p)
+        assert jv ⊭ none
+        assert count_errors(p) ≡ 0
+
+        match jv {
+            case JsonObject let members {
+                assert members.length() ≡ 2
+                let JsonValue v0 ← members[0].value
+
+                match v0 {
+                    case JsonBool let b then assert b
+                    default then assert false
+                }
+
+                let JsonValue v1 ← members[1].value
+
+                match v1 {
+                    case JsonArray let elems {
+                        assert elems.length() ≡ 2
+                        let JsonValue ae0 ← elems[0]
+
+                        match ae0 {
+                            case JsonInt let n then assert n ≡ -5
+                            default then assert false
+                        }
+
+                        let JsonValue ae1 ← elems[1]
+
+                        match ae1 {
+                            case JsonNull then pass
+                            default then assert false
+                        }
+                    }
+                    default then assert false
+                }
+            }
+            default then assert false
+        }
+    }
+
+    test "rejects bare identifier keys, Faber keywords, unknown idents, and -2^63 underflow" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+
+        let list<token.Token> bare_key ← [tok_p(variant LBrace, 0, 1), tok_id(interner, "foo", 2), tok_p(variant Colon, 5, 6), tok_int(1 ∷ u64, 7, 8), tok_p(variant RBrace, 9, 10), token.token_eof(10)]
+        mut parser.Parser p1 ← mk_parser(bare_key, interner)
+        assert parse_json_object_literal(mut p1) ⊨ none
+        assert count_errors(p1) ≻ 0
+
+        let list<token.Token> fab_kw ← [tok_p(variant LBrace, 0, 1), tok_str(interner, "b", 2), tok_p(variant Colon, 5, 6), tok_id(interner, "verum", 7), tok_p(variant RBrace, 13, 14), token.token_eof(14)]
+        mut parser.Parser p2 ← mk_parser(fab_kw, interner)
+        assert parse_json_object_literal(mut p2) ⊨ none
+        assert count_errors(p2) ≻ 0
+
+        let list<token.Token> unk ← [tok_p(variant LBrace, 0, 1), tok_str(interner, "b", 2), tok_p(variant Colon, 5, 6), tok_id(interner, "bogus", 7), tok_p(variant RBrace, 13, 14), token.token_eof(14)]
+        mut parser.Parser p3 ← mk_parser(unk, interner)
+        assert parse_json_object_literal(mut p3) ⊨ none
+        assert count_errors(p3) ≻ 0
+
+        let u64 underflow_mag ← (9223372036854775807 ∷ u64) + (1 ∷ u64)
+        let list<token.Token> underflow ← [tok_p(variant LBrace, 0, 1), tok_str(interner, "n", 2), tok_p(variant Colon, 5, 6), tok_p(variant Minus, 7, 8), tok_int(underflow_mag, 8, 27), tok_p(variant RBrace, 28, 29), token.token_eof(29)]
+        mut parser.Parser p4 ← mk_parser(underflow, interner)
+        assert parse_json_object_literal(mut p4) ⊨ none
+        assert count_errors(p4) ≻ 0
+    }
+}
+
+describe "ranges" {
+    test "preserves implied, reverse, inclusive/exclusive, and step polarity" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+
+        do {
+            let list<token.Token> imp_toks ← [tok_id(interner, "exclusive", 0), tok_int(10 ∷ u64, 10, 12), tok_id(interner, "step", 13), tok_int(2 ∷ u64, 18, 19), token.token_eof(19)]
+            mut parser.Parser p1 ← mk_parser(imp_toks, interner)
+            mut expr.ExprContext c1 ← expr.expr_context_new()
+            let ids.ExprId ∪ none r1 ← parse_range_expr(mut p1, mut c1, expr.default_expr_hooks(), false, null)
+            assert r1 ⊭ none
+            assert count_errors(p1) ≡ 0
+
+            let ast.ExprNode r1_node ← p1.ast.expr(r1)
+
+            match r1_node.kind {
+                case RangeExpr let ?, implied, desc, ?, step, kind {
+                    assert implied
+                    assert ¬ desc
+                    assert step ⊭ none
+
+                    match kind {
+                        case RangeExclusive then pass
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+
+            let list<token.Token> rev_toks ← [tok_id(interner, "reverse", 0), tok_int(0 ∷ u64, 8, 9), tok_p(variant Ellipsis, 10, 13), tok_int(10 ∷ u64, 14, 16), tok_id(interner, "step", 17), tok_int(4 ∷ u64, 22, 23), token.token_eof(23)]
+            mut parser.Parser p2 ← mk_parser(rev_toks, interner)
+            mut expr.ExprContext c2 ← expr.expr_context_new()
+            let ids.ExprId ∪ none r2 ← parse_range_expr(mut p2, mut c2, expr.default_expr_hooks(), false, null)
+            assert r2 ⊭ none
+            assert count_errors(p2) ≡ 0
+            let ast.ExprNode r2_node ← p2.ast.expr(r2)
+
+            match r2_node.kind {
+                case RangeExpr let ?, implied, desc, ?, step, kind {
+                    assert ¬ implied
+                    assert desc
+                    assert step ⊭ none
+
+                    match kind {
+                        case RangeInclusive then pass
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "rejects infinity bounds on implied and reverse ranges" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+
+        do {
+            let list<token.Token> inf_imp ← [tok_id(interner, "exclusive", 0), tok_p(variant Infinity, 10, 13), token.token_eof(13)]
+            mut parser.Parser p1 ← mk_parser(inf_imp, interner)
+            mut expr.ExprContext c1 ← expr.expr_context_new()
+            let ids.ExprId ∪ none ? ← parse_implied_range(mut p1, mut c1, expr.default_expr_hooks(), false, null)
+            assert count_errors(p1) ≻ 0
+
+            let list<token.Token> inf_rev ← [tok_id(interner, "reverse", 0), tok_int(0 ∷ u64, 8, 9), tok_p(variant DotDot, 10, 13), tok_p(variant Infinity, 14, 17), token.token_eof(17)]
+            mut parser.Parser p2 ← mk_parser(inf_rev, interner)
+            mut expr.ExprContext c2 ← expr.expr_context_new()
+            let ids.ExprId ∪ none ? ← parse_reverse_range(mut p2, mut c2, expr.default_expr_hooks(), false, null)
+            assert count_errors(p2) ≻ 0
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
+describe "closures" {
+    test "parses closure with capture/pure modifiers, return/error signature, and expression body" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+        let list<token.Token> toks ← [tok_id(interner, "fn", 0), tok_p(variant LParen, 3, 4), tok_id(interner, "signed", 4), tok_id(interner, "x", 11), tok_p(variant RParen, 12, 13), tok_id(interner, "capture", 14), tok_id(interner, "pure", 22), tok_p(variant Arrow, 27, 30), tok_id(interner, "signed", 31), tok_p(variant ExitArrow, 38, 41), tok_id(interner, "string", 42), tok_p(variant Therefore, 49, 52), tok_id(interner, "x", 53), token.token_eof(54)]
+        mut parser.Parser p ← mk_parser(toks, interner)
+        mut expr.ExprContext ctx ← expr.expr_context_new()
+
+        do {
+            let ids.ExprId ∪ none cid ← parse_anonymous_fn_expr(mut p, mut ctx, expr.default_expr_hooks(), default_aggregate_hooks(), null)
+            assert cid ⊭ none
+            assert count_errors(p) ≡ 0
+
+            let ast.ExprNode c_node ← p.ast.expr(cid)
+
+            match c_node.kind {
+                case ClosureExpr let params, is_cap, is_pure, is_ro, is_st, ret, err_ty, body {
+                    assert params.length() ≡ 1
+                    assert is_cap
+                    assert is_pure
+                    assert ¬ is_ro
+                    assert ¬ is_st
+                    assert ret ⊭ none
+                    assert err_ty ⊭ none
+
+                    match body {
+                        case ClosureExprBody let ? then pass
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "refuses arena on closure and retired '∴ do { }' wrapper" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+
+        do {
+            let list<token.Token> arena_toks ← [tok_id(interner, "fn", 0), tok_p(variant LParen, 3, 4), tok_p(variant RParen, 4, 5), tok_id(interner, "arena", 6), tok_p(variant Therefore, 12, 15), tok_int(1 ∷ u64, 16, 17), token.token_eof(17)]
+            mut parser.Parser p1 ← mk_parser(arena_toks, interner)
+            mut expr.ExprContext c1 ← expr.expr_context_new()
+            let ids.ExprId ∪ none ? ← parse_anonymous_fn_expr(mut p1, mut c1, expr.default_expr_hooks(), default_aggregate_hooks(), null)
+            assert count_errors(p1) ≻ 0
+
+            let list<token.Token> do_toks ← [tok_id(interner, "fn", 0), tok_p(variant LParen, 3, 4), tok_p(variant RParen, 4, 5), tok_p(variant Therefore, 6, 9), tok_id(interner, "do", 10), tok_p(variant LBrace, 13, 14), tok_p(variant RBrace, 14, 15), token.token_eof(15)]
+            mut parser.Parser p2 ← mk_parser(do_toks, interner)
+            mut expr.ExprContext c2 ← expr.expr_context_new()
+            assert parse_anonymous_fn_expr(mut p2, mut c2, expr.default_expr_hooks(), default_aggregate_hooks(), null) ⊨ none
+            assert count_errors(p2) ≻ 0
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "recognizes retired closure heads without misclassifying function types" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+        mut parser.Parser p_ret ← mk_parser([tok_id(interner, "clausura", 0), token.token_eof(8)], interner)
+        assert at_retired_closure_head(p_ret, false)
+
+        mut parser.Parser p_fnty ← mk_parser([tok_p(variant LParen, 0, 1), tok_p(variant RParen, 1, 2), tok_p(variant Arrow, 3, 6), tok_id(interner, "void", 7), token.token_eof(11)], interner)
+        assert ¬ at_retired_closure_head(p_fnty, true)
+
+        mut parser.Parser p_short ← mk_parser([tok_p(variant LParen, 0, 1), tok_id(interner, "x", 1), tok_p(variant RParen, 2, 3), tok_p(variant Therefore, 4, 7), tok_id(interner, "x", 8), token.token_eof(9)], interner)
+        assert at_retired_closure_head(p_short, true)
+    }
+}
+
+describe "collection query headers" {
+    test "parses reduce, sort-by-triangles, and scan headers" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+
+        do {
+            let list<token.Token> red_toks ← [tok_id(interner, "reduce", 0), tok_id(interner, "via", 7), tok_id(interner, "sum", 11), tok_id(interner, "from", 15), tok_id(interner, "xs", 20), tok_id(interner, "let", 23), tok_id(interner, "x", 27), tok_p(variant Therefore, 29, 32), tok_id(interner, "x", 33), token.token_eof(34)]
+            mut parser.Parser p1 ← mk_parser(red_toks, interner)
+            mut expr.ExprContext c1 ← expr.expr_context_new()
+            let ReduceSpec ∪ none red ← parse_reduce_header(mut p1, mut c1, expr.default_expr_hooks(), default_aggregate_hooks())
+            assert red ⊭ none
+            assert count_errors(p1) ≡ 0
+            assert red.binding ⊭ none
+            assert red.body ⊭ none
+
+            let list<token.Token> sort_toks ← [tok_id(interner, "sort", 0), tok_id(interner, "from", 5), tok_id(interner, "rows", 10), tok_id(interner, "by", 15), tok_p(variant LBracket, 18, 19), tok_id(interner, "price", 19), tok_p(variant TriangleUpHollow, 25, 28), tok_p(variant Comma, 28, 29), tok_id(interner, "id", 30), tok_p(variant TriangleDownFilled, 33, 36), tok_p(variant RBracket, 36, 37), token.token_eof(37)]
+            mut parser.Parser p2 ← mk_parser(sort_toks, interner)
+            mut expr.ExprContext c2 ← expr.expr_context_new()
+            let SortSpec ∪ none srt ← parse_sort_header(mut p2, mut c2, expr.default_expr_hooks(), default_aggregate_hooks())
+            assert srt ⊭ none
+            assert count_errors(p2) ≡ 0
+            assert srt.keys.length() ≡ 2
+
+            let list<token.Token> scan_toks ← [tok_id(interner, "scan", 0), tok_id(interner, "via", 5), tok_id(interner, "sum", 9), tok_id(interner, "total", 13), tok_id(interner, "exclusive", 19), tok_id(interner, "from", 29), tok_id(interner, "xs", 34), tok_id(interner, "order", 37), tok_id(interner, "desc", 43), token.token_eof(47)]
+            mut parser.Parser p3 ← mk_parser(scan_toks, interner)
+            mut expr.ExprContext c3 ← expr.expr_context_new()
+            let ScanSpec ∪ none scn ← parse_scan_header(mut p3, mut c3, expr.default_expr_hooks(), default_aggregate_hooks())
+            assert scn ⊭ none
+            assert count_errors(p3) ≡ 0
+            assert scn.total ≡ ScanExclusive
+            assert scn.order ≡ DirDescending
+        }
+        catch err {
+            assert false
+        }
+    }
+}
