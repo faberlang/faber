@@ -3499,6 +3499,11 @@ fn handled_expr_callee_err_ty(
             })
         }
         HirExpressionKind::Assign(_, value)
+        | HirExpressionKind::Conversion {
+            source: value,
+            recovery: None,
+            ..
+        }
         | HirExpressionKind::ConversionAssign { source: value, .. } => {
             handled_expr_callee_err_ty(codegen, value, types)
         }
@@ -3929,6 +3934,12 @@ fn handled_stmt_contains_fallible_conversion(stmt: &HirStatement) -> bool {
 
 fn handled_expr_contains_fallible_conversion(expr: &HirExpression) -> bool {
     match &expr.kind {
+        HirExpressionKind::Conversion {
+            source,
+            implicit: Some(_),
+            route: None,
+            ..
+        } => handled_expr_contains_fallible_conversion(source),
         HirExpressionKind::Conversion { recovery: None, .. }
         | HirExpressionKind::ConversionAssign { recovery: None, .. } => true,
         HirExpressionKind::Assign(_, value) => handled_expr_contains_fallible_conversion(value),
