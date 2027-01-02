@@ -226,6 +226,7 @@ fn append_utf8_scalar(mut list<b8> out, u32 scalar) → void {
     out.append(u64_to_b8(128 + scalar % 64))
 }
 
+@ public
 fn scalar_to_string(u32 scalar) → string {
     mut list<b8> out ← empty
     append_utf8_scalar(mut out, scalar)
@@ -266,18 +267,37 @@ fn format_unicode_codepoint(u32 scalar) → string {
     }
 }
 
-fn make_lex_diag(string code, diagnostic.LexErrorKind kind, unsigned unit_id, unsigned start, unsigned end, list<diagnostic.DiagnosticArg> args) → diagnostic.Diagnostic {
+fn make_lex_diag(string code, diagnostic.LexErrorKind kind, unsigned unit_id, unsigned start, unsigned end, list<diagnostic.DiagnosticArg> args, string file coalesce "") → diagnostic.Diagnostic {
     let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.Lex)
     assert base ⊭ none
     let span_mod.Span loc ← span_mod.span_new(start, end)
     mut diagnostic.Diagnostic d ← diagnostic.diagnostic_with_lex_kind(base, kind)
-    d ← diagnostic.diagnostic_with_file_span(d, unit_id, "", loc)
+    d ← diagnostic.diagnostic_with_file_span(d, unit_id, file, loc)
 
     if args.length() ≻ 0 {
         d ← diagnostic.diagnostic_with_args(d, args)
     }
 
     return d
+}
+
+@ public
+fn stamp_diagnostics_file(list<diagnostic.Diagnostic> diags, unsigned unit_id, string file) → list<diagnostic.Diagnostic> {
+    if file.length() ≡ 0 or diags.length() ≡ 0 then return diags
+
+    mut list<diagnostic.Diagnostic> out ← empty
+
+    for from diags let d {
+        if d.file.length() ≻ 0 {
+            out.append(d)
+        }
+        else {
+            let unsigned eff_unit ← when d.unit_id ≢ 0 then d.unit_id else unit_id
+            out.append(diagnostic.Diagnostic { unit_id ← eff_unit, file ← file } from d)
+        }
+    }
+
+    return out
 }
 
 fn check_bidi_in_range(lex_cursor.Cursor cur, unsigned unit_id, unsigned range_start, unsigned range_end, mut list<diagnostic.Diagnostic> diags) → void {
@@ -1603,6 +1623,18 @@ fn scan_literal_at(mut lex_cursor.Cursor cur, symbol.Interner interner, unsigned
     }
 }
 
+@ public
+fn scan_literal_at_with_file(mut lex_cursor.Cursor cur, symbol.Interner interner, unsigned unit_id, string file, unsigned offset, bool allow_regex) → LiteralScanResult ∪ none {
+    let LiteralScanResult ∪ none res ← scan_literal_at(mut cur, interner, unit_id, offset, allow_regex)
+
+    if res ⊨ none or file.length() ≡ 0 or res.diagnostics.length() ≡ 0 {
+        return res
+    }
+
+    let list<diagnostic.Diagnostic> stamped ← stamp_diagnostics_file(res.diagnostics, unit_id, file)
+    return LiteralScanResult { diagnostics ← stamped } from res
+}
+
 +++ faber test
 import from "./symbol"
 import from "./cursor" let lex_cursor
@@ -1985,5 +2017,25 @@ describe "D2 quoted, template, guillemet, byte, and regex literals" {
         assert bidi_sp ⊭ none
         assert bidi_sp.start ≡ 2
         assert bidi_sp.end ≡ 5
+    }
+
+    test "d2.diag.literal_diagnostics_preserve_filename" {
+        let symbol.Interner interner ← symbol.interner_new(16)
+        mut lex_cursor.Cursor c_unterm ← lex_cursor.cursor_from_source(«"unterminated»)
+        let LiteralScanResult ∪ none r_unterm ← scan_literal_at_with_file(mut c_unterm, interner, 16, "samples/demo.fab", 0, false)
+        assert r_unterm ⊭ none
+        assert diag_codes(r_unterm.diagnostics) ≅ ["E0070"]
+        assert r_unterm.diagnostics[0].file ≡ "samples/demo.fab"
+        assert r_unterm.diagnostics[0].unit_id ≡ 16
+
+        let list<diagnostic.Diagnostic> restamped ← stamp_diagnostics_file(r_unterm.diagnostics, 99, "ignored.fab")
+        assert restamped[0].file ≡ "samples/demo.fab"
+
+        mut lex_cursor.Cursor c_raw ← lex_cursor.cursor_from_source(«"unterminated»)
+        let LiteralScanResult ∪ none r_raw ← scan_literal_at(mut c_raw, interner, 16, 0, false)
+        assert r_raw ⊭ none
+        assert r_raw.diagnostics[0].file ≡ ""
+        let list<diagnostic.Diagnostic> stamped ← stamp_diagnostics_file(r_raw.diagnostics, 16, "direct.fab")
+        assert stamped[0].file ≡ "direct.fab"
     }
 }

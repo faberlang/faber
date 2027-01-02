@@ -12,6 +12,7 @@ locale = "en"
 import from "./symbol" let symbol
 import from "./token" let token
 import from "./cursor" let lex_cursor
+import from "./literal" let lit
 import from "radix-diagnostics:span" let span_mod
 import from "radix-diagnostics:diagnostic"
 import from "radix-locale:pack" let pk
@@ -21,7 +22,7 @@ import from "radix-locale:lookup" let lk
 const string INLINE_COMMENT_ISSUE = "inline_hash_after_code"
 
 @ public
-const string HOMOGLYPH_ISSUE = "homoglyph_did_you_mean"
+const string HOMOGLYPH_ISSUE = "homoglyph_did_you_mean" # retained for API compatibility; E0079 does not emit an issue arg
 
 @ public
 const string LITERAL_UNWIRED_ISSUE = "literal_dispatch_unwired"
@@ -238,6 +239,22 @@ fn canonical_glyph_token_kind(string canonical) → token.TokenKind {
 }
 
 @ public
+fn glyph_action_canonical_kind(GlyphLexAction action) → token.TokenKind ∪ none {
+    match action {
+        case Canonical let kind, ? then return kind
+        default then return null
+    }
+}
+
+@ public
+fn glyph_action_advisory(GlyphLexAction action) → LexAdvisory ∪ none {
+    match action {
+        case Canonical let ?, adv then return adv
+        default then return null
+    }
+}
+
+@ public
 fn classify_deprecated_glyph(DeprecatedGlyphSpec spec, diagnostic.Edition edition, span_mod.Span span) → GlyphLexAction {
     let diagnostic.Edition ∪ none purged_at ← spec.purged
 
@@ -317,12 +334,66 @@ fn format_unicode_escape(u32 scalar) → string {
     return out
 }
 
+fn hex_digit_lower(u32 nibble) → string {
+    switch nibble {
+        case 0 then return "0"
+        case 1 then return "1"
+        case 2 then return "2"
+        case 3 then return "3"
+        case 4 then return "4"
+        case 5 then return "5"
+        case 6 then return "6"
+        case 7 then return "7"
+        case 8 then return "8"
+        case 9 then return "9"
+        case 10 then return "a"
+        case 11 then return "b"
+        case 12 then return "c"
+        case 13 then return "d"
+        case 14 then return "e"
+        default then return "f"
+    }
+}
+
+fn format_lower_hex(u32 scalar) → string {
+    mut u32 value ← scalar
+    mut list<string> digits ← []
+
+    for ∞ {
+        digits.append(hex_digit_lower(value % 16))
+        value ← value / 16
+
+        if value ≡ 0 then break
+    }
+
+    mut string out ← ""
+
+    for reverse 0 ‥ digits.length() let i {
+        out ← out + digits[i]
+    }
+
+    return out
+}
+
+fn escape_default_char(u32 scalar, string raw_text) → string {
+    if scalar ≡ 92 then return "'\\\\'"
+
+    if scalar ≡ 39 then return "'\\''"
+
+    if scalar ≡ 34 then return «'\"'»
+
+    if scalar ≻ 126 then return "'\\u{§}'"(format_lower_hex(scalar))
+
+    return "'§'"(raw_text)
+}
+
+@ public
 fn diagnostic_char(u32 scalar, string raw_text) → string {
     if is_ascii_control(scalar) or is_bidi_control(scalar) {
         return format_unicode_escape(scalar)
     }
 
-    return "'§'"(raw_text)
+    return escape_default_char(scalar, raw_text)
 }
 
 fn homoglyph_suggestion(u32 scalar) → string ∪ none {
@@ -385,26 +456,70 @@ fn is_reserved_non_ident_scalar(u32 scalar) → bool {
     return homoglyph_suggestion(scalar) ⊭ none
 }
 
-fn is_unicode_letter_range(u32 s) → bool {
-    if s ≽ 192 and s ≼ 687 then return true
+fn is_latin_greek_cyr_letter(u32 s) → bool {
+    if s ≽ 192 and s ≼ 687 then return s ≢ 215 and s ≢ 247
 
-    if s ≽ 880 and s ≼ 1535 then return true
+    if s ≽ 880 and s ≼ 1023 {
+        return s ∉ [885 ∷ u32, 888 ∷ u32, 889 ∷ u32, 894 ∷ u32, 896 ∷ u32, 897 ∷ u32, 898 ∷ u32, 899 ∷ u32, 900 ∷ u32, 901 ∷ u32, 903 ∷ u32, 907 ∷ u32, 909 ∷ u32, 930 ∷ u32, 1014 ∷ u32]
+    }
 
-    if s ≽ 1536 and s ≼ 1791 then return true
+    if s ≽ 1024 and s ≼ 1327 {
+        return s ≺ 1154 or s ≻ 1161
+    }
 
-    if s ≽ 2304 and s ≼ 2431 then return true
+    if s ≽ 1329 and s ≼ 1366 then return true
 
-    if s ≽ 3584 and s ≼ 3711 then return true
+    return s ≽ 1376 and s ≼ 1416
+}
 
+fn is_semitic_indic_thai_letter(u32 s) → bool {
+    # Hebrew letters only; excludes U+05BE, U+05C0, U+05C3, U+05C6, U+05F3..=U+05F4.
+    if (s ≽ 1488 and s ≼ 1514) or (s ≽ 1519 and s ≼ 1522) then return true
+
+    if s ≽ 1568 and s ≼ 1610 then return true
+
+    if s ≽ 1646 and s ≼ 1647 then return true
+
+    if s ≽ 1649 and s ≼ 1747 then return true
+
+    if s ≽ 2308 and s ≼ 2361 then return true
+
+    if s ≽ 2365 and s ≼ 2384 then return true
+
+    if s ≽ 3585 and s ≼ 3632 then return true
+
+    return s ≽ 3634 and s ≼ 3635 or (s ≽ 3648 and s ≼ 3654)
+}
+
+fn is_kana_letter(u32 s) → bool {
+    if (s ≽ 12353 and s ≼ 12438) or (s ≽ 12445 and s ≼ 12447) then return true
+
+    return (s ≽ 12449 and s ≼ 12538) or (s ≽ 12540 and s ≼ 12543)
+}
+
+fn is_cjk_or_fullwidth_letter(u32 s) → bool {
     if s ≽ 7680 and s ≼ 8191 then return true
 
-    if s ≽ 12352 and s ≼ 12543 then return true
+    if is_kana_letter(s) then return true
+
+    # CJK Ext-A (U+3400..=U+4DBF) and CJK Unified Ideographs (U+4E00..=U+9FFF)
+    if s ≽ 13312 and s ≼ 19903 then return true
 
     if s ≽ 19968 and s ≼ 40959 then return true
 
     if s ≽ 44032 and s ≼ 55203 then return true
 
+    if s ≽ 63744 and s ≼ 64255 then return true
+
     return (s ≽ 65313 and s ≼ 65338) or (s ≽ 65345 and s ≼ 65370)
+}
+
+fn is_unicode_letter_range(u32 s) → bool {
+    if is_latin_greek_cyr_letter(s) then return true
+
+    if is_semitic_indic_thai_letter(s) then return true
+
+    return is_cjk_or_fullwidth_letter(s)
 }
 
 fn is_ident_start_scalar(u32 scalar) → bool {
@@ -433,8 +548,257 @@ fn is_ident_continue_scalar(u32 scalar) → bool {
     return scalar ≽ 65296 and scalar ≼ 65305
 }
 
-# Lightweight compatibility folding covering ASCII fast path, fullwidth ASCII,
-# and common ligatures. Full UTS #15 NFKC tables are a bounded follow-up.
+fn compose_nfc_grave(u32 base) → u32 ∪ none {
+    switch base {
+        case 65 then return 192 ∷ u32
+        case 69 then return 200 ∷ u32
+        case 73 then return 204 ∷ u32
+        case 79 then return 210 ∷ u32
+        case 85 then return 217 ∷ u32
+        case 97 then return 224 ∷ u32
+        case 101 then return 232 ∷ u32
+        case 105 then return 236 ∷ u32
+        case 111 then return 242 ∷ u32
+        case 117 then return 249 ∷ u32
+        default then return null
+    }
+}
+
+fn compose_nfc_acute_latin(u32 base) → u32 ∪ none {
+    switch base {
+        case 65 then return 193 ∷ u32
+        case 67 then return 262 ∷ u32
+        case 69 then return 201 ∷ u32
+        case 73 then return 205 ∷ u32
+        case 76 then return 313 ∷ u32
+        case 78 then return 323 ∷ u32
+        case 79 then return 211 ∷ u32
+        case 82 then return 340 ∷ u32
+        case 83 then return 346 ∷ u32
+        case 85 then return 218 ∷ u32
+        case 89 then return 221 ∷ u32
+        case 90 then return 377 ∷ u32
+        case 97 then return 225 ∷ u32
+        case 99 then return 263 ∷ u32
+        case 101 then return 233 ∷ u32
+        case 105 then return 237 ∷ u32
+        case 108 then return 314 ∷ u32
+        case 110 then return 324 ∷ u32
+        case 111 then return 243 ∷ u32
+        case 114 then return 341 ∷ u32
+        case 115 then return 347 ∷ u32
+        case 117 then return 250 ∷ u32
+        case 121 then return 253 ∷ u32
+        case 122 then return 378 ∷ u32
+        default then return null
+    }
+}
+
+fn compose_nfc_acute_greek(u32 base) → u32 ∪ none {
+    switch base {
+        case 913 then return 902 ∷ u32
+        case 917 then return 904 ∷ u32
+        case 919 then return 905 ∷ u32
+        case 921 then return 906 ∷ u32
+        case 927 then return 908 ∷ u32
+        case 933 then return 910 ∷ u32
+        case 937 then return 911 ∷ u32
+        case 945 then return 940 ∷ u32
+        case 949 then return 941 ∷ u32
+        case 951 then return 942 ∷ u32
+        case 953 then return 943 ∷ u32
+        case 959 then return 972 ∷ u32
+        case 965 then return 973 ∷ u32
+        case 969 then return 974 ∷ u32
+        case 970 then return 912 ∷ u32
+        case 971 then return 944 ∷ u32
+        default then return null
+    }
+}
+
+fn compose_nfc_circumflex(u32 base) → u32 ∪ none {
+    switch base {
+        case 65 then return 194 ∷ u32
+        case 67 then return 264 ∷ u32
+        case 69 then return 202 ∷ u32
+        case 71 then return 284 ∷ u32
+        case 72 then return 292 ∷ u32
+        case 73 then return 206 ∷ u32
+        case 74 then return 308 ∷ u32
+        case 79 then return 212 ∷ u32
+        case 83 then return 348 ∷ u32
+        case 85 then return 219 ∷ u32
+        case 87 then return 372 ∷ u32
+        case 89 then return 374 ∷ u32
+        case 97 then return 226 ∷ u32
+        case 99 then return 265 ∷ u32
+        case 101 then return 234 ∷ u32
+        case 103 then return 285 ∷ u32
+        case 104 then return 293 ∷ u32
+        case 105 then return 238 ∷ u32
+        case 106 then return 309 ∷ u32
+        case 111 then return 244 ∷ u32
+        case 115 then return 349 ∷ u32
+        case 117 then return 251 ∷ u32
+        case 119 then return 373 ∷ u32
+        case 121 then return 375 ∷ u32
+        default then return null
+    }
+}
+
+fn compose_nfc_tilde_macron_breve(u32 base, u32 mark) → u32 ∪ none {
+    if mark ≡ 771 {
+        switch base {
+            case 65 then return 195 ∷ u32
+            case 73 then return 296 ∷ u32
+            case 78 then return 209 ∷ u32
+            case 79 then return 213 ∷ u32
+            case 85 then return 360 ∷ u32
+            case 97 then return 227 ∷ u32
+            case 105 then return 297 ∷ u32
+            case 110 then return 241 ∷ u32
+            case 111 then return 245 ∷ u32
+            case 117 then return 361 ∷ u32
+            default then return null
+        }
+    }
+
+    if mark ≡ 772 {
+        switch base {
+            case 65 then return 256 ∷ u32
+            case 69 then return 274 ∷ u32
+            case 73 then return 298 ∷ u32
+            case 79 then return 332 ∷ u32
+            case 85 then return 362 ∷ u32
+            case 97 then return 257 ∷ u32
+            case 101 then return 275 ∷ u32
+            case 105 then return 299 ∷ u32
+            case 111 then return 333 ∷ u32
+            case 117 then return 363 ∷ u32
+            default then return null
+        }
+    }
+
+    switch base {
+        case 65 then return 258 ∷ u32
+        case 71 then return 286 ∷ u32
+        case 97 then return 259 ∷ u32
+        case 103 then return 287 ∷ u32
+        default then return null
+    }
+}
+
+fn compose_nfc_diaeresis_ring_dot(u32 base, u32 mark) → u32 ∪ none {
+    if mark ≡ 775 {
+        switch base {
+            case 73 then return 304 ∷ u32
+            case 90 then return 379 ∷ u32
+            case 122 then return 380 ∷ u32
+            default then return null
+        }
+    }
+
+    if mark ≡ 778 {
+        switch base {
+            case 65 then return 197 ∷ u32
+            case 85 then return 366 ∷ u32
+            case 97 then return 229 ∷ u32
+            case 117 then return 367 ∷ u32
+            default then return null
+        }
+    }
+
+    if mark ≡ 779 {
+        switch base {
+            case 79 then return 336 ∷ u32
+            case 85 then return 368 ∷ u32
+            case 111 then return 337 ∷ u32
+            case 117 then return 369 ∷ u32
+            default then return null
+        }
+    }
+
+    switch base {
+        case 65 then return 196 ∷ u32
+        case 69 then return 203 ∷ u32
+        case 73 then return 207 ∷ u32
+        case 79 then return 214 ∷ u32
+        case 85 then return 220 ∷ u32
+        case 89 then return 376 ∷ u32
+        case 97 then return 228 ∷ u32
+        case 101 then return 235 ∷ u32
+        case 105 then return 239 ∷ u32
+        case 111 then return 246 ∷ u32
+        case 117 then return 252 ∷ u32
+        case 121 then return 255 ∷ u32
+        case 921 then return 938 ∷ u32
+        case 933 then return 939 ∷ u32
+        case 953 then return 970 ∷ u32
+        case 965 then return 971 ∷ u32
+        default then return null
+    }
+}
+
+fn compose_nfc_caron_cedilla_ogonek(u32 base, u32 mark) → u32 ∪ none {
+    if mark ≡ 807 {
+        switch base {
+            case 67 then return 199 ∷ u32
+            case 83 then return 350 ∷ u32
+            case 84 then return 354 ∷ u32
+            case 99 then return 231 ∷ u32
+            case 115 then return 351 ∷ u32
+            case 116 then return 355 ∷ u32
+            default then return null
+        }
+    }
+
+    if mark ≡ 808 {
+        switch base {
+            case 65 then return 260 ∷ u32
+            case 69 then return 280 ∷ u32
+            case 73 then return 302 ∷ u32
+            case 85 then return 370 ∷ u32
+            case 97 then return 261 ∷ u32
+            case 101 then return 281 ∷ u32
+            case 105 then return 303 ∷ u32
+            case 117 then return 371 ∷ u32
+            default then return null
+        }
+    }
+
+    switch base {
+        case 67 then return 268 ∷ u32
+        case 68 then return 270 ∷ u32
+        case 69 then return 282 ∷ u32
+        case 78 then return 327 ∷ u32
+        case 82 then return 344 ∷ u32
+        case 83 then return 352 ∷ u32
+        case 84 then return 356 ∷ u32
+        case 90 then return 381 ∷ u32
+        case 99 then return 269 ∷ u32
+        case 100 then return 271 ∷ u32
+        case 101 then return 283 ∷ u32
+        case 110 then return 328 ∷ u32
+        case 114 then return 345 ∷ u32
+        case 115 then return 353 ∷ u32
+        case 116 then return 357 ∷ u32
+        case 122 then return 382 ∷ u32
+        default then return null
+    }
+}
+
+fn compose_nfc_pair(u32 base, u32 mark) → u32 ∪ none {
+    switch mark {
+        case 768 then return compose_nfc_grave(base)
+        case 769 then return compose_nfc_acute_latin(base) ⁇ compose_nfc_acute_greek(base)
+        case 770 then return compose_nfc_circumflex(base)
+        case 771, 772, 774 then return compose_nfc_tilde_macron_breve(base, mark)
+        case 775, 776, 778, 779 then return compose_nfc_diaeresis_ring_dot(base, mark)
+        case 780, 807, 808 then return compose_nfc_caron_cedilla_ogonek(base, mark)
+        default then return null
+    }
+}
+
 fn fold_nfkc_compat(u32 scalar, string raw_piece) → string {
     if scalar ≽ 65281 and scalar ≼ 65374 {
         let u8 ascii_byte ↤ (scalar - 65248) ⊥ 0
@@ -450,6 +814,35 @@ fn fold_nfkc_compat(u32 scalar, string raw_piece) → string {
         case 64259 then return "ffi"
         case 64260 then return "ffl"
         default then return raw_piece
+    }
+}
+
+fn compose_nfc_step(mut list<u32> scalars, u32 next_scalar) → void {
+    let unsigned count ← scalars.length()
+
+    if count ≻ 0 {
+        let u32 prev ← scalars[count - 1]
+        let u32 ∪ none composed ← compose_nfc_pair(prev, next_scalar)
+
+        if composed ⊭ none {
+            scalars[count - 1] ← composed
+            return
+        }
+    }
+
+    scalars.append(next_scalar)
+}
+
+fn append_folded_scalars(mut list<u32> scalars, string folded) → void {
+    let list<b8> folded_bytes ↤ folded
+    let lex_cursor.Cursor folded_cur ← lex_cursor.cursor_from_bytes(folded_bytes)
+
+    for ∞ {
+        let lex_cursor.CursorStep ∪ none fstep ← folded_cur.advance()
+
+        if fstep ⊨ none then break
+
+        compose_nfc_step(mut scalars, fstep.scalar)
     }
 }
 
@@ -469,7 +862,7 @@ fn normalize_identifier(string raw) → string {
     if ¬ needs_fold then return raw
 
     let lex_cursor.Cursor local_cur ← lex_cursor.cursor_from_bytes(bytes)
-    mut string out ← ""
+    mut list<u32> scalars ← []
 
     for ∞ {
         let lex_cursor.CursorStep ∪ none step ← local_cur.advance()
@@ -477,7 +870,13 @@ fn normalize_identifier(string raw) → string {
         if step ⊨ none then break
 
         let string piece ← local_cur.slice_text(step.start, step.end) ⁇ ""
-        out ← out + fold_nfkc_compat(step.scalar, piece)
+        append_folded_scalars(mut scalars, fold_nfkc_compat(step.scalar, piece))
+    }
+
+    mut string out ← ""
+
+    for from scalars let sc {
+        out ← out + lit.scalar_to_string(sc)
     }
 
     return out
@@ -676,13 +1075,20 @@ fn token_counts_as_line_code(token.TokenKind kind) → bool {
 
 fn init_math_prefix_keys(pk.LocalePack ∪ none pack) → map<string, string> {
     mut map<string, string> out ← empty
-    let pk.LocalePack ∪ none ? ← pack
+
+    if pack ⊨ none {
+        for from MATH_PREFIX_KEYS let key {
+            out[key] ← key
+        }
+
+        return out
+    }
 
     # Mirrors Rust `pack.intrinsic_spelling(key).unwrap_or(key)`.
-    # `#5009` LocalePack does not yet expose `intrinsic_spelling`; never read
-    # `keywords_by_id` here (Latin `sin` is the `elif` keyword, not sine).
+    # Never read `keywords_by_id` here (Latin `sin` is the `elif` keyword, not sine).
     for from MATH_PREFIX_KEYS let key {
-        out[key] ← key
+        let string spelling ← lk.intrinsic_spelling(pack, key)
+        out[spelling] ← key
     }
 
     return out
@@ -695,6 +1101,16 @@ fn init_keyword_surfaces(pk.LocalePack ∪ none pack) → map<string, string> {
 
     for ref pack.keywords_by_id let key {
         let string ∪ none spelling ← pack.keywords_by_id.get(key)
+
+        if spelling ⊭ none {
+            out[key] ← spelling
+        }
+    }
+
+    for ref pack.annotations_by_id let key {
+        if out.get(key) ⊭ none then continue
+
+        let string ∪ none spelling ← pack.annotations_by_id.get(key)
 
         if spelling ⊭ none {
             out[key] ← spelling
@@ -924,7 +1340,7 @@ fn scanner_keyword_or_ident(mut ScannerState state, string text) → token.Token
         return variant Ident { symbol_id ← state.interner.intern_normalized(text) }
     }
 
-    let string ∪ none kw_key ← lk.keyword_id_opt(pack, text)
+    let string ∪ none kw_key ← lk.keyword_id_opt(pack, text) ⁇ lk.annotation_id_opt(pack, text)
 
     if kw_key ⊭ none {
         state.reader_keyword_latin_keys[text] ← kw_key
@@ -998,7 +1414,9 @@ fn scanner_prev_is_regex_type_word(ScannerState state) → bool {
 }
 
 fn scanner_apply_literal_result(mut ScannerState state, LiteralResult res) → void {
-    for from res.diagnostics let d {
+    let list<diagnostic.Diagnostic> stamped ← lit.stamp_diagnostics_file(res.diagnostics, state.options.unit_id, state.options.file)
+
+    for from stamped let d {
         state.diagnostics.append(d)
     }
 
@@ -1294,7 +1712,7 @@ fn scanner_scan_unknown_or_op(mut ScannerState state, unsigned start, u32 scalar
     let string ∪ none suggestion ← homoglyph_suggestion(scalar)
 
     if suggestion ⊭ none {
-        let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("char", raw_text), diagnostic.arg_new("suggestion", suggestion), diagnostic.arg_new("issue", HOMOGLYPH_ISSUE)]
+        let list<diagnostic.DiagnosticArg> args ← [diagnostic.arg_new("char", raw_text), diagnostic.arg_new("suggestion", suggestion)]
         scanner_emit_error(mut state, "E0079", diagnostic.LexErrorKind.CharacterUnexpected, start, end, args)
         scanner_emit_invalid(mut state, start)
         return
@@ -1377,19 +1795,55 @@ fn lex_with_literal_scanner(string source, pk.LocalePack ∪ none pack, LexOptio
     return LexResult { source ← state.source, byte_len ← state.cursor.len(), tokens ← state.tokens, diagnostics ← state.diagnostics, advisories ← state.advisories, reader_keyword_latin_keys ← state.reader_keyword_latin_keys, reader_math_prefix_keys ← state.reader_math_prefix_keys, reader_keyword_surfaces ← state.reader_keyword_surfaces, reader_type_latin_keys ← state.reader_type_latin_keys, reader_type_surfaces ← state.reader_type_surfaces, reader_pack_id ← pack_id, keyword_surface ← state.keyword_surface, authored_int_spellings ← state.authored_int_spellings, interner ← state.interner }
 }
 
+fn is_regex_literal_kind(LiteralKind kind) → bool {
+    match kind {
+        case LitRegexBody then return true
+        default then return false
+    }
+}
+
+fn wrap_literal_scan_result(mut lex_cursor.Cursor cur, lit.LiteralScanResult ∪ none res) → LiteralResult {
+    if res ⊨ none then return literal_unhandled()
+
+    cur.offset ← res.next_offset
+    let symbol.SymbolId ∪ none authored ← res.authored_int_spelling
+
+    if authored ⊭ none {
+        return literal_handled_int(res.token, res.diagnostics, authored)
+    }
+
+    return literal_handled(res.token, res.diagnostics)
+}
+
+@ public
+fn default_literal_scanner(LexOptions options) → LiteralScanner {
+    let LexOptions ? ← options
+    return LiteralScanner {
+        scan ← fn (LiteralKind kind, unsigned start, u32 first, lex_cursor.Cursor c, symbol.Interner interner) → LiteralResult {
+            let u32 ? ← first
+            mut lex_cursor.Cursor cur ← c
+            let bool allow_regex ← is_regex_literal_kind(kind)
+            let lit.LiteralScanResult ∪ none res ← lit.scan_literal_at(mut cur, interner, interner.unit, start, allow_regex)
+            return wrap_literal_scan_result(mut cur, res)
+        }
+    }
+}
+
 @ public
 fn lex_with_options(string source, pk.LocalePack ∪ none pack, LexOptions options) → LexResult {
-    return lex_with_literal_scanner(source, pack, options, null)
+    return lex_with_literal_scanner(source, pack, options, default_literal_scanner(options))
 }
 
 @ public
 fn lex_with_locale_pack(string source, pk.LocalePack pack) → LexResult {
-    return lex_with_literal_scanner(source, pack, default_lex_options(), null)
+    let LexOptions opts ← default_lex_options()
+    return lex_with_literal_scanner(source, pack, opts, default_literal_scanner(opts))
 }
 
 @ public
 fn lex(string source) → LexResult {
-    return lex_with_literal_scanner(source, null, default_lex_options(), null)
+    let LexOptions opts ← default_lex_options()
+    return lex_with_literal_scanner(source, null, opts, default_literal_scanner(opts))
 }
 
 +++ faber test
@@ -1397,6 +1851,7 @@ import from "faber:fs"
 import from "./symbol" let symbol
 import from "./token" let token
 import from "./cursor" let lex_cursor
+import from "./literal" let lit
 import from "radix-diagnostics:span" let span_mod
 import from "radix-diagnostics:diagnostic"
 import from "radix-locale:pack" let pk
@@ -1463,6 +1918,13 @@ fn kind_tag(token.TokenKind kind) → string {
         case Newline then return "Newline"
         case Eof then return "Eof"
         default then return "Other"
+    }
+}
+
+fn ident_sym_opt(token.Token t) → symbol.SymbolId ∪ none {
+    match t.kind {
+        case Ident let id then return id
+        default then return null
     }
 }
 
@@ -1595,14 +2057,12 @@ describe "D1 operators, glyphs, retired glyphs, and superscripts" {
         let DeprecatedGlyphSpec future_spec ← DeprecatedGlyphSpec { glyph ← 8800, canonical ← "BangEq", replacement ← "≢", code ← "E0404", retired ← Hyginus, purged ← null }
         let GlyphLexAction pre ← classify_deprecated_glyph(future_spec, Balbus, span_mod.span_new(0, 3))
 
-        match pre {
-            case Canonical let kind, adv {
-                assert kind_tag(kind) ≡ "BangEq"
-                assert adv.code ≡ "E0404"
-                assert adv.replacement ≡ "≢"
-            }
-            default then assert false
-        }
+        let token.TokenKind ∪ none pre_kind ← glyph_action_canonical_kind(pre)
+        let LexAdvisory ∪ none pre_adv ← glyph_action_advisory(pre)
+        assert pre_kind ⊭ none and pre_adv ⊭ none
+        assert kind_tag(pre_kind) ≡ "BangEq"
+        assert pre_adv.code ≡ "E0404"
+        assert pre_adv.replacement ≡ "≢"
 
         let DeprecatedGlyphSpec purged_spec ← DeprecatedGlyphSpec { glyph ← 8800, canonical ← "BangEq", replacement ← "≢", code ← "E0404", retired ← Balbus, purged ← Hyginus }
         let GlyphLexAction gone ← classify_deprecated_glyph(purged_spec, Hyginus, span_mod.span_new(0, 3))
@@ -1718,13 +2178,43 @@ describe "D1 trivia, comments, newlines, bidi, and literal hook" {
     }
 
     test "d1.lit.unwired_literal_makes_progress_to_eof" {
-        let LexResult res ← lex("1 + 2")
+        let LexResult res ← lex_with_literal_scanner("1 + 2", null, default_lex_options(), null)
         assert ¬ res.success()
         assert res.diagnostics.length() ≡ 2
         assert (diagnostic.arg_value(res.diagnostics[0].args, "issue") ⁇ "") ≡ LITERAL_UNWIRED_ISSUE
         assert (diagnostic.arg_value(res.diagnostics[0].args, "literal") ⁇ "") ≡ "number"
         assert res.tokens[res.tokens.length() - 1].is_eof()
         assert res.tokens[res.tokens.length() - 1].start ≡ res.byte_len
+    }
+
+    test "d1.lit.default_scanner_lexes_all_literal_families_and_authored_ints" {
+        let pk.LocalePack en_pack ← load_pack("en")
+        let string src ← "1_000 3.5 \"hi\" 'ok' `tpl` |de ad| «raw» regex /a+b/"
+        let LexResult res ← lex_with_locale_pack(src, en_pack)
+        assert res.success()
+        assert res.diagnostics.length() ≡ 0
+        assert kind_tag(res.tokens[0].kind) ≡ "Integer"
+        assert res.authored_int_spellings.length() ≡ 1
+        assert (res.interner.resolve(res.authored_int_spellings[0].symbol_id) ⁇ "") ≡ "1_000"
+        assert kind_tag(res.tokens[1].kind) ≡ "Other"
+        assert kind_tag(res.tokens[2].kind) ≡ "StringLit"
+        assert kind_tag(res.tokens[3].kind) ≡ "Other"
+        assert kind_tag(res.tokens[4].kind) ≡ "Other"
+        assert kind_tag(res.tokens[5].kind) ≡ "BytesString"
+        assert kind_tag(res.tokens[6].kind) ≡ "StringLit"
+        assert kind_tag(res.tokens[7].kind) ≡ "Ident"
+        assert kind_tag(res.tokens[8].kind) ≡ "RegexString"
+        assert res.tokens[9].is_eof()
+    }
+
+    test "d1.diag.literal_diagnostics_preserve_lex_options_file" {
+        let LexOptions opts ← lex_options(7, "src/example.fab", Balbus)
+        let LexResult res ← lex_with_options(«"unterminated», null, opts)
+        assert ¬ res.success()
+        assert res.diagnostics.length() ≡ 1
+        assert (res.diagnostics[0].code ⁇ "") ≡ "E0070"
+        assert res.diagnostics[0].file ≡ "src/example.fab"
+        assert res.diagnostics[0].unit_id ≡ 7
     }
 
     test "d1.lit.hook_boundary_and_regex_precedence" {
@@ -1762,10 +2252,66 @@ describe "D1 trivia, comments, newlines, bidi, and literal hook" {
         assert ¬ res.success()
         assert res.diagnostics.length() ≡ 4
         assert (res.diagnostics[0].code ⁇ "") ≡ "E0079"
+        assert res.diagnostics[0].args.length() ≡ 2
+        assert diagnostic.arg_value(res.diagnostics[0].args, "issue") ⊨ none
+        assert (diagnostic.arg_value(res.diagnostics[0].args, "char") ⁇ "") ≡ "•"
         assert (diagnostic.arg_value(res.diagnostics[0].args, "suggestion") ⁇ "") ≡ "⋅"
         assert (diagnostic.arg_value(res.diagnostics[1].args, "suggestion") ⁇ "") ≡ "⊙"
         assert (diagnostic.arg_value(res.diagnostics[2].args, "suggestion") ⁇ "") ≡ ".rms_norm(...)"
         assert (diagnostic.arg_value(res.diagnostics[3].args, "suggestion") ⁇ "") ≡ "…"
         assert res.tokens[res.tokens.length() - 1].is_eof()
+    }
+
+    test "d1.diag.diagnostic_char_escapes_and_c1_controls" {
+        assert diagnostic_char(133 ∷ u32, "\u{0085}") ≡ "U+0085"
+        assert diagnostic_char(92 ∷ u32, "\\") ≡ "'\\\\'"
+        assert diagnostic_char(39 ∷ u32, "'") ≡ "'\\''"
+        assert diagnostic_char(34 ∷ u32, «"») ≡ «'\"'»
+        assert diagnostic_char(167 ∷ u32, "§") ≡ "'\\u{a7}'"
+        assert diagnostic_char(36 ∷ u32, "$") ≡ "'$'"
+
+        let LexResult c1_res ← lex("\u{0085} \\ §")
+        assert ¬ c1_res.success()
+        assert c1_res.diagnostics.length() ≡ 3
+        assert (diagnostic.arg_value(c1_res.diagnostics[0].args, "char") ⁇ "") ≡ "U+0085"
+        assert (diagnostic.arg_value(c1_res.diagnostics[1].args, "char") ⁇ "") ≡ "'\\\\'"
+        assert (diagnostic.arg_value(c1_res.diagnostics[2].args, "char") ⁇ "") ≡ "'\\u{a7}'"
+    }
+
+    test "d1.id.xid_punctuation_exclusions_cjk_ext_a_and_nfc" {
+        let LexResult punct_res ← lex("\u{037E} \u{05BE} \u{05C0} \u{05C3}")
+        assert ¬ punct_res.success()
+        assert punct_res.diagnostics.length() ≡ 4
+
+        let LexResult cjk_res ← lex("\u{3400}_v")
+        assert cjk_res.success()
+        assert kind_tag(cjk_res.tokens[0].kind) ≡ "Ident"
+
+        let LexResult nfc_res ← lex("e\u{0301} é a\u{0300} à n\u{0303} ñ c\u{0327} ç")
+        assert nfc_res.success()
+        assert nfc_res.tokens.length() ≡ 9
+        let list<signed> left_idx ← [0, 2, 4, 6]
+
+        for from left_idx let i {
+            let symbol.SymbolId ∪ none a ← ident_sym_opt(nfc_res.tokens[i])
+            let symbol.SymbolId ∪ none b ← ident_sym_opt(nfc_res.tokens[i + 1])
+            assert a ⊭ none and b ⊭ none
+            assert a.equals(b)
+        }
+    }
+
+    test "d1.kw.math_prefix_uses_pack_intrinsics_and_annotations" {
+        let pk.LocalePack base ← load_pack("la")
+        mut map<string, string> custom_intr_by_id ← copy base.intrinsics_by_id
+        mut map<string, string> custom_intr_by_sp ← copy base.intrinsics_by_spelling
+        custom_intr_by_id["sin"] ← "sen"
+        custom_intr_by_sp["sen"] ← "sin"
+        let pk.LocalePack patched ← pk.LocalePack { intrinsics_by_id ← custom_intr_by_id, intrinsics_by_spelling ← custom_intr_by_sp } from base
+
+        let LexResult res ← lex_with_locale_pack("sen commune", patched)
+        assert res.success()
+        assert (res.reader_math_prefix_keys.get("sen") ⁇ "") ≡ "sin"
+        assert res.reader_math_prefix_keys.get("sin") ⊨ none
+        assert (res.reader_keyword_latin_keys.get("commune") ⁇ "") ≡ "commune"
     }
 }
