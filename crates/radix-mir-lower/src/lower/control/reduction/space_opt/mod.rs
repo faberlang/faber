@@ -2,6 +2,7 @@
 
 pub mod candidate;
 pub mod deps;
+pub mod host_fold;
 pub mod host_prep;
 pub mod layout;
 pub mod normalize;
@@ -13,6 +14,8 @@ pub mod safety;
 pub use candidate::*;
 #[allow(unused_imports)]
 pub use deps::*;
+#[allow(unused_imports)]
+pub use host_fold::*;
 #[allow(unused_imports)]
 pub use host_prep::*;
 #[allow(unused_imports)]
@@ -33,6 +36,10 @@ mod candidate_test;
 #[cfg(test)]
 #[path = "deps_test.rs"]
 mod deps_test;
+
+#[cfg(test)]
+#[path = "host_fold_test.rs"]
+mod host_fold_test;
 
 #[cfg(test)]
 #[path = "host_prep_test.rs"]
