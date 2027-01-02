@@ -129,6 +129,8 @@ fn check_target_descriptor(program.Program prog, target.Target tgt) → void ⇥
 fn check_program_and_stage(program.Program prog) → program.Stage ⇥ AdmitError {
     if prog.scratch.length() ≻ 0 then throw memory_refused("program `§`: scratch buffer `§` is unsupported on WGSL"(prog.name, prog.scratch[0].name))
 
+    if prog.selection.kind ≢ "None" then throw stage_refused("unsupported", "program-selection", "program `§`: conditional `selection` predicate (`§`) is unsupported on WGSL"(prog.name, prog.selection.kind))
+
     if prog.stages.length() ≡ 0 then throw stage_refused("invalid", "stage-count", "program `§`: expected 1 stage, found 0"(prog.name))
 
     if prog.stages.length() ≻ 1 then throw stage_refused("unsupported", "stage-count", "program `§`: expected 1 stage, found § (extra stage `§`)"(prog.name, prog.stages.length(), prog.stages[1].work.name))
@@ -147,6 +149,8 @@ fn check_program_and_stage(program.Program prog) → program.Stage ⇥ AdmitErro
     if st.work.shared_arrays.length() ≻ 0 then throw memory_refused("program `§`, stage `§`: shared array `§` is unsupported on WGSL"(prog.name, sname, st.work.shared_arrays[0].name))
 
     if st.work.private_arrays.length() ≻ 0 then throw memory_refused("program `§`, stage `§`: private array `§` is unsupported on WGSL"(prog.name, sname, st.work.private_arrays[0].name))
+
+    if st.wide_buffers.length() ≻ 0 then throw memory_refused("program `§`, stage `§`: wide buffer `§` (>32-bit index domain) is unsupported on WGSL"(prog.name, sname, st.wide_buffers[0]))
 
     return st
 }
@@ -489,6 +493,20 @@ test "refuses empty/extra programs, stage counts, routines, non-Lane domains, no
     assert sc_err.issue ≡ "wgsl_kir_memory_refused"
     assert sc_err.shape ≡ "memory-domain"
     assert sc_err.message.contains("scratch0")
+
+    let program.Predicate sel ← program.Predicate { kind ← "Compare", op ← "Gt", lhs ← 0, rhs ← 1, children ← [] }
+    let AdmitError sel_err ← expect_refused([KirInput { program ← program.Program { selection ← sel } from base.program, target ← base.target }])
+    assert sel_err.category ≡ "unsupported"
+    assert sel_err.issue ≡ "wgsl_kir_stage_refused"
+    assert sel_err.shape ≡ "program-selection"
+    assert sel_err.message.contains("Compare")
+
+    let program.Stage wide_st ← program.Stage { wide_buffers ← ["b0"] } from st0
+    let AdmitError wide_err ← expect_refused([KirInput { program ← program.Program { stages ← [wide_st] } from base.program, target ← base.target }])
+    assert wide_err.category ≡ "unsupported"
+    assert wide_err.issue ≡ "wgsl_kir_memory_refused"
+    assert wide_err.shape ≡ "memory-domain"
+    assert wide_err.message.contains("b0")
 }
 
 test "enforces tighter descriptor bounds and prevents product overflow" {

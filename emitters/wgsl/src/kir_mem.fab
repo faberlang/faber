@@ -87,6 +87,9 @@ fn emit_buffer_load(kir_locals.BodyWriter w, kir_bindings.BindingPlan plan, kir_
     if load_node.children.length() ≢ 1 then throw mem_error("invalid", "malformed-load", "program `§`, stage `§`: `Load` requires 1 place child, got §"(w.entry.program_name, w.entry.logical_name, load_node.children.length()))
 
     let ValidatedPlace target ← validate_buffer_place(w, plan, decoded, load_node.children[0], "Load")
+
+    if target.binding.kir_access ≡ "Write" then throw mem_error("invalid", "writeonly-load", "program `§`, stage `§`: cannot `Load` from write-only buffer `§` (access `Write`)"(w.entry.program_name, w.entry.logical_name, target.binding.logical_name))
+
     let kir_locals.TypedExpr idx ← kir_index.emit_buffer_index_expr(w, decoded, report, target.index_node_id)
     return kir_locals.TypedExpr { code ← "§[§]"(target.binding.wgsl_name, idx.code), wgsl_ty ← target.binding.wgsl_elem_type }
 }
@@ -820,4 +823,47 @@ test "fails closed without partial shader on trailing unsupported statement afte
 
         assert published ≡ "UNPUBLISHED"
     }
+}
+
+test "refuses Load from Write-only buffer while permitting Store" {
+    let kir_bindings.BindingPlan plan ← make_test_plan([make_param(0, "wo", "wo", "f32", "Write", "read_write", true), make_param(1, "rw", "rw", "f32", "ReadWrite", "read_write", true)], [])
+    let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 64, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← 64 }
+
+    mut BodyBuilder b ← new_builder()
+    let signed idx0 ← add_int(mut b, "U32", "0")
+    let signed val_f32 ← add_f32(mut b, "0")
+    let signed p_wo ← add_place(mut b, "Buffer", "place", "wo", idx0)
+    let signed p_rw ← add_place(mut b, "Buffer", "place", "rw", idx0)
+    let signed ld_wo ← add_load(mut b, "Load", "W1", p_wo)
+    let signed ld_rw ← add_load(mut b, "Load", "W1", p_rw)
+    let signed st_wo ← add_store(mut b, "W1", "Plain", false, p_wo, val_f32)
+    let signed ret ← push_node(mut b, body.leaf_node("Return", "stmt"))
+
+    let body.Body decoded ← finish_body(mut b, [st_wo, ret])
+    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, launch)
+    let [entry, k_names] ← make_test_entry(decoded)
+    mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(entry, k_names)
+
+    let kir_locals.CodegenError err_wo ← expect_load_err(w, plan, report, decoded, decoded.nodes[ld_wo])
+    assert err_wo.category ≡ "invalid"
+    assert err_wo.issue ≡ "wgsl_kir_mem_refused"
+    assert err_wo.shape ≡ "writeonly-load"
+    assert err_wo.message.contains("wo")
+    assert (expect_expr_err(w, plan, report, decoded, ld_wo)).shape ≡ "writeonly-load"
+
+    let kir_locals.TypedExpr rw_expr ← emit_buffer_load(w, plan, report, decoded, decoded.nodes[ld_rw]) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert rw_expr.code ≡ "rw[0u]"
+
+    let kir_locals.TypedExpr f32_rhs ← kir_locals.TypedExpr { code ← "0.0f", wgsl_ty ← "f32" }
+
+    do {
+        emit_buffer_store(mut w, plan, report, decoded, decoded.nodes[st_wo], f32_rhs)
+    }
+    catch err {
+        let _ ? ← err
+        panic "expected Store to Write-only buffer to succeed"
+    }
+
+    assert w.lines.length() ≡ 1
+    assert w.lines[0] ≡ "    wo[0u] = 0.0f;"
 }
