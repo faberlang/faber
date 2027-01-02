@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+origin = "faberlang/faber#5235"
+diagnostics = ["E2070"]
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Liber {
+    varia signatus annus
+}
+
+functio mala_fines(lista<Liber> libri) → lista<Liber> {
+    sit d64 ab_val ← 0.5
+    sit d64 ad_val ← 1.5
+    sit lista<Liber> a ← ordinata ex libri secundum [annus ▼] ab 0 ‥ ad_val
+    sit lista<Liber> b ← ordinata ex libri secundum [annus ▼] ab ab_val ‥ 3
+    redde a
+}

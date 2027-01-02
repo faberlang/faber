@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5235"
+diagnostics = ["E2070"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Book {
+    mut signed year
+}
+
+fn bad_single_decimal_endpoint(list<Book> books) → list<Book> {
+    let d64 lo ← 0.5
+    let d64 hi ← 1.5
+    let list<Book> a ← sort from books by [year ▼] range 0 ‥ hi
+    let list<Book> b ← sort from books by [year ▼] range lo ‥ 3
+    return a
+}

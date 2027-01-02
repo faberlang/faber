@@ -1,0 +1,32 @@
++++ toml
+locale = "la"
+origin = "faberlang/faber#5235"
+diagnostics = ["E2070"]
+
+[case.expect]
+check_only = true
+
++++ faber
+typus Dec = d64
+
+genus Liber {
+    varia signatus annus
+}
+
+functio mala_numeri(lista<Liber> libri) → lista<Liber> {
+    sit d64 fractus ← 1.5
+    sit d64 parvus ← 0.1
+    sit d64 integer_val ← 2.0
+    sit d64 negativus ← -1.5
+    sit Dec alius ← 1.5
+    sit decimalis[8] scala8 ← 1.5
+    sit decimalis[32, 2] scala32 ← 1.50
+    sit lista<Liber> a ← ordinata ex libri secundum [annus ▼] ante fractus
+    sit lista<Liber> b ← ordinata ex libri secundum [annus ▼] ante parvus
+    sit lista<Liber> c ← ordinata ex libri secundum [annus ▼] ante integer_val
+    sit lista<Liber> d ← ordinata ex libri secundum [annus ▼] usque negativus
+    sit lista<Liber> e ← ordinata ex libri secundum [annus ▼] ante alius
+    sit lista<Liber> f ← ordinata ex libri secundum [annus ▼] usque scala8
+    sit lista<Liber> g ← ordinata ex libri secundum [annus ▼] ante scala32
+    redde a
+}

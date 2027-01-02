@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5235"
+diagnostics = ["E2070"]
+
+[case.expect]
+check_only = true
+
++++ faber
+type Dec = d64
+
+class Book {
+    mut signed year
+}
+
+fn bad_decimal_counts(list<Book> books) → list<Book> {
+    let d64 frac ← 1.5
+    let d64 tiny ← 0.1
+    let d64 whole ← 2.0
+    let d64 neg ← -1.5
+    let Dec aliased ← 1.5
+    let decimal[8] scaled8 ← 1.5
+    let decimal[32, 2] scaled32 ← 1.50
+    let list<Book> a ← sort from books by [year ▼] exclusive frac
+    let list<Book> b ← sort from books by [year ▼] exclusive tiny
+    let list<Book> c ← sort from books by [year ▼] exclusive whole
+    let list<Book> d ← sort from books by [year ▼] inclusive neg
+    let list<Book> e ← sort from books by [year ▼] exclusive aliased
+    let list<Book> f ← sort from books by [year ▼] inclusive scaled8
+    let list<Book> g ← sort from books by [year ▼] exclusive scaled32
+    return a
+}
