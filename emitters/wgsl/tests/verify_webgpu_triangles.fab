@@ -1,0 +1,919 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Self-contained WebGPU verification driver for tiled triangle normals and
+# twice-area weights via KIR -> WGSL emission, separate Naga static check,
+# and real Chrome WebGPU execution.
+
+import from "faber:console"
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:process"
+import from "faber:value"
+
+const float NORMAL_TOLERANCE = 1.0e-5
+
+const float SENTINEL_VALUE = -999.0
+
+@ public
+class CliConfig {
+    let string faber_bin
+    let string plugin_bin
+    let string library_home
+    let string node_bin
+    let string chrome_bin
+    let string naga_bin
+    let bool skip_naga
+}
+
+@ public
+class FixtureSpec {
+    let string name
+    let unsigned logical_lanes
+    let unsigned active_count
+    let unsigned stride
+    let unsigned total_buffer_tris
+}
+
+@ public
+class TriangleReference {
+    let list<float> expected_outputs
+    let float total_area
+}
+
+@ public
+class BuiltTriangleJob {
+    let value job_value
+    let string wgsl
+    let string input_name
+    let string output_name
+    let string entry
+    let string dispatch_workgroups
+}
+
+@ public
+class HarnessResult {
+    let string status
+    let signed exit_code
+    let string browser_ua
+    let string adapter_vendor
+    let string adapter_arch
+    let bool adapter_fallback
+    let string entry
+    let string dispatch_workgroups
+    let float max_abs_error
+    let signed mismatches
+    let signed sentinel_mismatches
+    let list<float> sample_actual
+    let string validation_errors
+    let string error
+    let string reason
+}
+
+class BufferSummary {
+    let float max_err
+    let signed mismatches
+    let signed sentinel_mismatches
+    let list<float> sample
+}
+
+fn io_error_text(fault.IoFault err) → string {
+    match err {
+        case fault.IoFault.NotFound let p then return "not found: §"(p)
+        case fault.IoFault.Permission let p then return "permission denied: §"(p)
+        case fault.IoFault.IsADirectory let p then return "is a directory: §"(p)
+        case fault.IoFault.NotADirectory let p then return "not a directory: §"(p)
+        default then return "I/O error"
+    }
+}
+
+fn non_empty_env(string ∪ none raw) → string {
+    if raw ⊨ none then return ""
+
+    let string val ↤ raw
+    return val.trim()
+}
+
+@ public
+fn resolve_tests_dir() → string {
+    let string ∪ none script ← process.script_path()
+
+    if script ⊭ none {
+        let string dir ← path.parent(script)
+
+        if fs.is_directory(path.join([dir, "fixtures", "kir"])) then return dir
+    }
+
+    return path.join(["emitters", "wgsl", "tests"])
+}
+
+fn take_flag_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    require idx + 1 ≺ args.length() throw "§ requires a value"(flag)
+    let string val ← args[idx + 1]
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn try_eq_flag(string arg, string prefix, string flag) → string ∪ none ⇥ string {
+    if ¬ arg.starts_with(prefix) then return null
+
+    let string val ← arg.slice(prefix.length(), arg.length()) ⊥ ""
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn match_str_flag_idx(string arg) → signed {
+    switch arg {
+        case "--faber" then return 0
+        case "--plugin" then return 1
+        case "--library-home" then return 2
+        case "--node" then return 3
+        case "--chrome" then return 4
+        case "--naga" then return 5
+        default then return -1
+    }
+}
+
+fn try_eq_str_flag(string arg, mut list<string> opts) → bool ⇥ string {
+    let list<string> names ← ["--faber", "--plugin", "--library-home", "--node", "--chrome", "--naga"]
+
+    for range 0 ‥ names.length() let idx {
+        let string name ← names[idx]
+        let string ∪ none val ← try_eq_flag(arg, "§="(name), name)
+
+        if val ⊭ none {
+            let string s ↤ val
+            opts[idx] ← s
+            return true
+        }
+    }
+
+    return false
+}
+
+fn parse_cli_step(list<string> args, signed idx, mut list<string> str_opts, mut list<bool> bool_opts) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--skip-naga" {
+        bool_opts[0] ← true
+        return idx + 1
+    }
+
+    let signed slot ← match_str_flag_idx(arg)
+
+    if slot ≽ 0 {
+        str_opts[slot] ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if try_eq_str_flag(arg, mut str_opts) then return idx + 1
+
+    throw "unknown argument: §"(arg)
+}
+
+@ public
+fn parse_cli_with_env(list<string> args, string env_faber, string env_plugin, string env_naga) → CliConfig ⇥ string {
+    let string faber_def ← when env_faber.length() ≻ 0 then env_faber else "faber"
+    let string plugin_def ← when env_plugin.length() ≻ 0 then env_plugin else "faber-emit-wgsl"
+    let string naga_def ← when env_naga.length() ≻ 0 then env_naga else "naga"
+    mut list<string> str_opts ← [faber_def, plugin_def, "native", "node", "", naga_def]
+    mut list<bool> bool_opts ← [false]
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        i ← parse_cli_step(args, i, mut str_opts, mut bool_opts)
+    }
+
+    return CliConfig { faber_bin ← str_opts[0], plugin_bin ← str_opts[1], library_home ← str_opts[2], node_bin ← str_opts[3], chrome_bin ← str_opts[4], naga_bin ← str_opts[5], skip_naga ← bool_opts[0] }
+}
+
+fn parse_cli(list<string> args) → CliConfig ⇥ string {
+    return parse_cli_with_env(args, non_empty_env(process.read_env("FABER")), non_empty_env(process.read_env("FABER_EMIT_WGSL_BIN")), non_empty_env(process.read_env("NAGA")))
+}
+
+fn append_padded_vertex(mut list<float> out, float x, float y, float z, unsigned stride, float pad) → void {
+    out.append(x)
+    out.append(y)
+    out.append(z)
+
+    if stride ≡ 12 {
+        out.append(pad)
+    }
+}
+
+fn append_triangle(mut list<float> out, list<float> coords, unsigned stride, unsigned tri_idx) → void {
+    let float sign ← when tri_idx % 2 ≡ 0 then 1.0 else -1.0
+    let float base_pad ← (tri_idx ↦ float) * 0.25 + 10.0
+    append_padded_vertex(mut out, coords[0], coords[1], coords[2], stride, sign * base_pad)
+    append_padded_vertex(mut out, coords[3], coords[4], coords[5], stride, -sign * (base_pad + 1.5))
+    append_padded_vertex(mut out, coords[6], coords[7], coords[8], stride, sign * (base_pad + 3.25))
+}
+
+fn scale_for_index(signed idx) → float {
+    switch idx % 3 {
+        case 0 then return 0.5
+        case 1 then return 1.0
+        default then return 2.25
+    }
+}
+
+fn diverse_triangle_coords(unsigned tri_idx) → list<float> {
+    let signed idx ↤ tri_idx ⊥ 0
+    let float ox ← ((idx % 7 - 3) ↦ float) * 0.5
+    let float oy ← (((idx / 7) % 5 - 2) ↦ float) * 0.5
+    let float oz ← (((idx / 35) % 3 - 1) ↦ float) * 0.25
+    let float sign ← when idx % 2 ≡ 0 then 1.0 else -1.0
+    let float scale ← scale_for_index(idx)
+    let float e1x ← sign * (1.0 + (idx % 5 ↦ float) * 0.25) * scale
+    let float e1y ← ((idx % 3 - 1) ↦ float) * 0.75 * scale
+    let float e1z ← (((idx * 2) % 5 - 2) ↦ float) * 0.5 * scale
+    let float e2x ← (((idx * 3) % 5 - 2) ↦ float) * 0.5 * scale
+    let float e2y ← sign * (1.25 + (idx % 4 ↦ float) * 0.25) * scale
+    let float e2z ← (((idx + 1) % 5 - 2) ↦ float) * 0.5 * scale
+    return [ox, oy, oz, ox + e1x, oy + e1y, oz + e1z, ox + e2x, oy + e2y, oz + e2z]
+}
+
+fn special_triangle_coords(unsigned tri_idx) → list<float> ∪ none {
+    switch tri_idx {
+        case 0 then return [0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0, 0.0]
+        case 1 then return [1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0]
+        case 2 then return [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        case 3 then return [1.0, -2.0, 0.5, 1.0, 2.0, 0.5, 4.0, -2.0, 0.5]
+        default then return null
+    }
+}
+
+@ public
+fn generate_triangle_inputs(unsigned logical_lanes, unsigned active_count, unsigned stride) → list<float> ⇥ string {
+    require stride ∈ [9 ↦ unsigned, 12 ↦ unsigned] throw "unsupported triangle stride §"(stride)
+    require active_count ≼ logical_lanes throw "active_count § exceeds logical_lanes §"(active_count, logical_lanes)
+    mut list<float> out ← []
+
+    for exclusive logical_lanes let i {
+        if i ≽ active_count {
+            # Non-zero dummy coordinates in padded trailing slots verify the kernel
+            # and host area reduction ignore padded records.
+            append_triangle(mut out, [10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0], stride, i)
+            continue
+        }
+
+        let list<float> ∪ none special ← special_triangle_coords(i)
+
+        if special ⊭ none {
+            let list<float> coords ↤ special
+            append_triangle(mut out, coords, stride, i)
+            continue
+        }
+
+        append_triangle(mut out, diverse_triangle_coords(i), stride, i)
+    }
+
+    return out
+}
+
+@ public
+fn compute_triangle_reference(list<float> tris, unsigned active_count, unsigned stride) → TriangleReference ⇥ string {
+    require stride ∈ [9 ↦ unsigned, 12 ↦ unsigned] throw "unsupported triangle stride §"(stride)
+    let signed b_off ← when stride ≡ 9 then 3 else 4
+    let signed c_off ← when stride ≡ 9 then 6 else 8
+    let signed s_stride ↤ stride ⊥ 0
+    mut list<float> expected ← []
+    mut float total_twice_area ← 0.0
+
+    for exclusive active_count let i {
+        let signed base ← (i ↦ signed ⊥ 0) * s_stride
+        require base + c_off + 2 ≺ tris.length() throw "triangle input buffer too short at index §"(i)
+        let float ax ← tris[base]
+        let float ay ← tris[base + 1]
+        let float az ← tris[base + 2]
+        let float bx ← tris[base + b_off]
+        let float by ← tris[base + b_off + 1]
+        let float bz ← tris[base + b_off + 2]
+        let float cx ← tris[base + c_off]
+        let float cy ← tris[base + c_off + 1]
+        let float cz ← tris[base + c_off + 2]
+        let float e1x ← bx - ax
+        let float e1y ← by - ay
+        let float e1z ← bz - az
+        let float e2x ← cx - ax
+        let float e2y ← cy - ay
+        let float e2z ← cz - az
+        let float nx_raw ← e1y * e2z - e1z * e2y
+        let float ny_raw ← e1z * e2x - e1x * e2z
+        let float nz_raw ← e1x * e2y - e1y * e2x
+        let float mag ← √ (nx_raw * nx_raw + ny_raw * ny_raw + nz_raw * nz_raw)
+
+        if mag ≻ 0.0 {
+            expected.extend([nx_raw ÷ mag, ny_raw ÷ mag, nz_raw ÷ mag, mag])
+            total_twice_area ← total_twice_area + mag
+        }
+        else {
+            expected.extend([0.0, 0.0, 0.0, 0.0])
+        }
+    }
+
+    return TriangleReference { expected_outputs ← expected, total_area ← total_twice_area * 0.5 }
+}
+
+fn float_list_to_value(list<float> xs) → value {
+    mut list<value> out ← []
+
+    for from xs let x {
+        out.append(x ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn fill_float_value_list(unsigned count, float fill_val) → value {
+    mut list<value> out ← []
+
+    for exclusive count {
+        out.append(fill_val ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn parse_json_value(string raw, string label) → value ⇥ string {
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value v ↤ doc
+        return v
+    }
+    catch err {
+        throw "invalid § JSON: §"(label, err)
+    }
+}
+
+fn stringify_value(value v) → string ⇥ string {
+    do {
+        let json doc ↤ v
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        throw "failed to serialize JSON value: §"(err)
+    }
+}
+
+fn clone_list(value arr, string label) → list<value> ⇥ string {
+    require arr ⊨ list<value> throw "expected JSON array for §"(label)
+
+    do {
+        let list<value> src ↤ arr
+        mut list<value> copy_list ← []
+
+        for from src let item {
+            copy_list.append(item)
+        }
+
+        return copy_list
+    }
+    catch err {
+        throw "failed to clone list for §: §"(label, err)
+    }
+}
+
+fn format_number_list(value list_val) → string {
+    if list_val ⊭ list<value> then return "[]"
+
+    let list<value> items ← clone_list(list_val, "list") ⊥ []
+    mut list<string> parts ← []
+
+    for from items let item {
+        if item ⊨ signed {
+            let signed n ↤ item ⊥ 0
+            parts.append("§"(n))
+        }
+        elif item ⊨ float {
+            let float f ↤ item ⊥ 0.0
+            parts.append("§"(f))
+        }
+        else {
+            parts.append("?")
+        }
+    }
+
+    return "[§]"(parts.join(", "))
+}
+
+fn require_finite_float(value v, string label) → float ⇥ string {
+    require value.is_int(v) or value.is_float(v) throw "§ must be a number"(label)
+
+    do {
+        let float out ↤ v
+        require out.finite() throw "§ must be finite"(label)
+        return out
+    }
+    catch err {
+        throw "§ must be a valid number: §"(label, err)
+    }
+}
+
+fn require_int_field(value v, string label) → signed ⇥ string {
+    require value.is_int(v) throw "§ must be an integer"(label)
+
+    do {
+        let signed out ↤ v
+        return out
+    }
+    catch err {
+        throw "§ must be a valid integer: §"(label, err)
+    }
+}
+
+fn extract_float_list(value list_val, string label) → list<float> ⇥ string {
+    let list<value> items ← clone_list(list_val, label)
+    mut list<float> out ← []
+
+    for from items at [idx] let item {
+        out.append(require_finite_float(item, "§[§]"(label, idx)))
+    }
+
+    return out
+}
+
+fn format_string_list(value list_val) → string {
+    if list_val ⊭ list<value> then return ""
+
+    let list<value> items ← clone_list(list_val, "strings") ⊥ []
+    mut list<string> parts ← []
+
+    for from items let item {
+        let string s ↤ item ⊥ ""
+
+        if s.length() ≻ 0 {
+            parts.append(s)
+        }
+    }
+
+    return parts.join("; ")
+}
+
+fn build_output_expected_map(TriangleReference tri_ref, FixtureSpec spec) → map<string, value> {
+    mut map<string, value> exp_desc ← empty
+    exp_desc["values"] ← float_list_to_value(tri_ref.expected_outputs)
+    exp_desc["tolerance"] ↤ NORMAL_TOLERANCE
+
+    if spec.total_buffer_tris ≻ spec.active_count {
+        let unsigned sent_start ← spec.active_count * 4
+        exp_desc["sentinel_start"] ↤ sent_start ↦ signed ⊥ 0
+        exp_desc["sentinel_value"] ↤ SENTINEL_VALUE
+    }
+
+    return exp_desc
+}
+
+@ public
+fn build_triangle_job_from_envelope(string envelope_json, list<float> input_tris, TriangleReference tri_ref, FixtureSpec spec) → BuiltTriangleJob ⇥ string {
+    let value env ← parse_json_value(envelope_json, "emitter envelope")
+    let string wgsl ↤ (value.get(env, "wgsl")) ⊥ ""
+    require wgsl.length() ≻ 0 throw "emitter envelope missing non-empty `wgsl`"
+    let value refl ← value.get(env, "reflection")
+    require refl ⊨ map<string, value> throw "emitter envelope missing `reflection` object"
+    let string entry ↤ (value.get(refl, "entry")) ⊥ ""
+    require entry.length() ≻ 0 throw "reflection missing non-empty `entry`"
+    let list<value> bindings ← clone_list(value.get(refl, "bindings"), "reflection.bindings")
+    require bindings.length() ≡ 2 throw "expected 2 bound storage bindings, got §"(bindings.length())
+
+    mut string input_name ← ""
+    mut string output_name ← ""
+    mut map<string, value> buffers_map ← empty
+    mut map<string, value> expected_map ← empty
+    let unsigned out_floats ← spec.total_buffer_tris * 4
+
+    for from bindings let b {
+        let string lname ↤ (value.get(b, "logical_name")) ⊥ ""
+        let string access ↤ (value.get(b, "access")) ⊥ ""
+        let string elem_type ↤ (value.get(b, "element_type")) ⊥ ""
+        require lname.length() ≻ 0 throw "reflected binding missing `logical_name`"
+        require elem_type ≡ "f32" throw "expected f32 binding `§`, got `§`"(lname, elem_type)
+
+        if access ≡ "read" {
+            require input_name ≡ "" throw "duplicate read binding: §"(lname)
+            input_name ← lname
+            mut map<string, value> desc ← empty
+            desc["type"] ↤ elem_type
+            desc["values"] ← float_list_to_value(input_tris)
+            buffers_map[lname] ↤ desc
+        }
+        elif access ≡ "read_write" {
+            require output_name ≡ "" throw "duplicate read_write binding: §"(lname)
+            output_name ← lname
+            mut map<string, value> desc ← empty
+            desc["type"] ↤ elem_type
+            desc["values"] ← fill_float_value_list(out_floats, SENTINEL_VALUE)
+            desc["readback"] ↤ true
+            buffers_map[lname] ↤ desc
+            expected_map[lname] ↤ build_output_expected_map(tri_ref, spec)
+        }
+        else {
+            throw "unexpected binding access `§` on `§`"(access, lname)
+        }
+    }
+
+    require input_name.length() ≻ 0 throw "reflection missing read input binding"
+    require output_name.length() ≻ 0 throw "reflection missing read_write output binding"
+
+    mut map<string, value> job_map ← empty
+    job_map["wgsl"] ↤ wgsl
+    job_map["reflection"] ← refl
+    job_map["buffers"] ↤ buffers_map
+    job_map["expected"] ↤ expected_map
+    let string dispatch ← format_number_list(value.get(refl, "dispatch_workgroups"))
+    return BuiltTriangleJob { job_value ↤ job_map, wgsl ← wgsl, input_name ← input_name, output_name ← output_name, entry ← entry, dispatch_workgroups ← dispatch }
+}
+
+fn extract_buffer_summary(value buffers_val, string output_name, string status) → BufferSummary ⇥ string {
+    if status ≢ "PASS" {
+        if ¬ value.is_map(buffers_val) then return BufferSummary { max_err ← 0.0, mismatches ← 0, sentinel_mismatches ← 0, sample ← [] }
+
+        let value buf_val ← value.get(buffers_val, output_name)
+
+        if ¬ value.is_map(buf_val) then return BufferSummary { max_err ← 0.0, mismatches ← 0, sentinel_mismatches ← 0, sample ← [] }
+    }
+
+    require value.is_map(buffers_val) throw "PASS result missing `buffers` object"
+    let value buf_val ← value.get(buffers_val, output_name)
+    require value.is_map(buf_val) throw "PASS result missing buffer summary for `§`"(output_name)
+    let float max_err ← require_finite_float(value.get(buf_val, "max_abs_error"), "buffers.§.max_abs_error"(output_name))
+    require max_err ≽ 0.0 throw "buffers.§.max_abs_error must be non-negative, got §"(output_name, max_err)
+    let signed mismatches ← require_int_field(value.get(buf_val, "mismatches"), "buffers.§.mismatches"(output_name))
+    let signed sent_mismatches ← require_int_field(value.get(buf_val, "sentinel_mismatches"), "buffers.§.sentinel_mismatches"(output_name))
+    let list<float> sample ← extract_float_list(value.get(buf_val, "sample_actual"), "buffers.§.sample_actual"(output_name))
+    return BufferSummary { max_err ← max_err, mismatches ← mismatches, sentinel_mismatches ← sent_mismatches, sample ← sample }
+}
+
+@ public
+fn classify_harness_result(signed exit_code, string stdout_text, string output_name) → HarnessResult ⇥ string {
+    let string trimmed ← stdout_text.trim()
+    require trimmed.length() ≻ 0 throw "WebGPU harness produced empty stdout (exit §)"(exit_code)
+    let value res ← parse_json_value(trimmed, "harness result")
+    require res ⊨ map<string, value> throw "harness result must be a JSON object"
+    let string status ↤ (value.get(res, "status")) ⊥ ""
+    require status ∈ ["PASS", "FAIL", "UNAVAILABLE"] throw "unexpected harness status `§`"(status)
+
+    let value browser_val ← value.get(res, "browser")
+    let string browser_ua ↤ (value.get(browser_val, "userAgent")) ⊥ ""
+    let value adapter_val ← value.get(res, "adapter")
+    let string vendor ↤ (value.get(adapter_val, "vendor")) ⊥ ""
+    let string arch ↤ (value.get(adapter_val, "architecture")) ⊥ ""
+    let bool fallback ↤ (value.get(adapter_val, "isFallbackAdapter")) ⊥ false
+    let string entry ↤ (value.get(res, "entry")) ⊥ ""
+    let string dispatch ← format_number_list(value.get(res, "dispatch_workgroups"))
+    let string val_errs ← format_string_list(value.get(res, "validation_errors"))
+    let string err_msg ↤ (value.get(res, "error")) ⊥ ""
+    let string reason ↤ (value.get(res, "reason")) ⊥ ""
+    let BufferSummary buf_info ← extract_buffer_summary(value.get(res, "buffers"), output_name, status)
+
+    return HarnessResult { status ← status, exit_code ← exit_code, browser_ua ← browser_ua, adapter_vendor ← vendor, adapter_arch ← arch, adapter_fallback ← fallback, entry ← entry, dispatch_workgroups ← dispatch, max_abs_error ← buf_info.max_err, mismatches ← buf_info.mismatches, sentinel_mismatches ← buf_info.sentinel_mismatches, sample_actual ← buf_info.sample, validation_errors ← val_errs, error ← err_msg, reason ← reason }
+}
+
+fn emit_kir_for_fab(CliConfig cfg, string fab_path) → string ⇥ string {
+    mut list<string> cmd ← [cfg.faber_bin, "emit"]
+
+    if cfg.library_home.length() ≻ 0 {
+        cmd.append("--library-home")
+        cmd.append(cfg.library_home)
+    }
+
+    cmd.extend(["-t", "kir", "--kir-target", "wgsl", fab_path])
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.faber_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "faber emit kir failed for § (exit §): §"(fab_path, status, stderr_text)
+    return stdout_text
+}
+
+fn emit_wgsl_json_envelope(CliConfig cfg, string kir_text) → string ⇥ string {
+    let list<string> cmd ← [cfg.plugin_bin, "emit", "--input-tier", "kir", "--json", "-"]
+    let process.CaptureOptions opts ← process.CaptureOptions { stdin ← kir_text }
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(cmd, opts)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.plugin_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "WGSL plugin emit --json failed (exit §): §"(status, stderr_text)
+    return stdout_text
+}
+
+fn run_naga_static_check(CliConfig cfg, string tmp_dir, string fixture_name, string wgsl_code) → void ⇥ string {
+    if cfg.skip_naga {
+        console.out ⇇ "SKIP naga-static: fixture=§ (--skip-naga)\n"(fixture_name)
+        return
+    }
+
+    let string wgsl_path ← path.join([tmp_dir, "§.wgsl"(fixture_name)])
+
+    do {
+        fs.write_file(wgsl_path, wgsl_code)
+    }
+    catch err {
+        throw "failed to write WGSL for naga check: §"(io_error_text(err))
+    }
+
+    mut value res ← null
+
+    do {
+        res ← process.capture([cfg.naga_bin, wgsl_path])
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.naga_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 and stderr_text.trim().length() ≡ 0 throw "naga validation failed for § (exit §): §"(fixture_name, status, stderr_text.trim())
+    console.out ⇇ "PASS naga-static: fixture=§ validator=§ status=§\n"(fixture_name, cfg.naga_bin, stdout_text.trim())
+}
+
+fn run_webgpu_job(CliConfig cfg, string runner_js, string job_path, value job_val, string output_name) → HarnessResult ⇥ string {
+    let string job_json ← stringify_value(job_val)
+
+    do {
+        fs.write_file(job_path, job_json)
+    }
+    catch err {
+        throw "failed to write job file §: §"(job_path, io_error_text(err))
+    }
+
+    mut list<string> cmd ← [cfg.node_bin, runner_js, "--job", job_path]
+
+    if cfg.chrome_bin.length() ≻ 0 {
+        cmd.append("--chrome")
+        cmd.append(cfg.chrome_bin)
+    }
+
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.node_bin, io_error_text(err))
+    }
+
+    let signed exit_code ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+
+    do {
+        return classify_harness_result(exit_code, stdout_text, output_name)
+    }
+    catch err {
+        throw "§ (stderr: §)"(err, stderr_text.trim())
+    }
+}
+
+@ public
+fn verify_sample_actual(list<float> sample) → void ⇥ string {
+    require sample.length() ≽ 8 throw "expected at least 8 sample_actual floats, got §"(sample.length())
+
+    # Slot 0: 3-4-5 right triangle -> normal (0, 0, 1), twice_area 12.0.
+    require abs(sample[0] - 0.0) ≼ NORMAL_TOLERANCE throw "3-4-5 nx mismatch: §"(sample[0])
+    require abs(sample[1] - 0.0) ≼ NORMAL_TOLERANCE throw "3-4-5 ny mismatch: §"(sample[1])
+    require abs(sample[2] - 1.0) ≼ NORMAL_TOLERANCE throw "3-4-5 nz mismatch: §"(sample[2])
+    require abs(sample[3] - 12.0) ≼ NORMAL_TOLERANCE throw "3-4-5 twice_area mismatch: §"(sample[3])
+
+    # Slot 1: collinear degenerate triangle -> exact zero guard (0, 0, 0, 0).
+    require sample[4] ≡ 0.0 and sample[5] ≡ 0.0 and sample[6] ≡ 0.0 and sample[7] ≡ 0.0 throw "degenerate triangle did not produce exact zero output"
+}
+
+fn verify_fixture(CliConfig cfg, string tests_dir, string runner_js, string tmp_dir, FixtureSpec spec) → void ⇥ string {
+    let string fab_path ← path.join([tests_dir, "fixtures", "kir", "§.fab"(spec.name)])
+    let string kir_text ← emit_kir_for_fab(cfg, fab_path)
+    let string env_json ← emit_wgsl_json_envelope(cfg, kir_text)
+    let list<float> input_tris ← generate_triangle_inputs(spec.logical_lanes, spec.active_count, spec.stride)
+    let TriangleReference tri_ref ← compute_triangle_reference(input_tris, spec.active_count, spec.stride)
+    let BuiltTriangleJob built ← build_triangle_job_from_envelope(env_json, input_tris, tri_ref, spec)
+
+    # Step 1: Static WGSL validation via Naga (separate from WebGPU execution).
+    run_naga_static_check(cfg, tmp_dir, spec.name, built.wgsl)
+
+    # Step 2: Real Chrome WebGPU GPU execution and readback verification.
+    let string job_path ← path.join([tmp_dir, "§_job.json"(spec.name)])
+    let HarnessResult res ← run_webgpu_job(cfg, runner_js, job_path, built.job_value, built.output_name)
+
+    if res.status ≡ "UNAVAILABLE" then throw "UNAVAILABLE: §"(res.reason)
+
+    require res.exit_code ≡ 0 and res.status ≡ "PASS" throw "§ expected WebGPU PASS (exit 0), got § (exit §): §"(spec.name, res.status, res.exit_code, res.error)
+    require res.validation_errors.length() ≡ 0 throw "§ reported WebGPU validation errors: §"(spec.name, res.validation_errors)
+    require res.mismatches ≡ 0 throw "§ reported § mismatches"(spec.name, res.mismatches)
+    require res.sentinel_mismatches ≡ 0 throw "§ reported § sentinel mismatches"(spec.name, res.sentinel_mismatches)
+    require res.max_abs_error ≽ 0.0 and res.max_abs_error ≼ NORMAL_TOLERANCE throw "§ max_abs_error § out of range [0, §]"(spec.name, res.max_abs_error, NORMAL_TOLERANCE)
+    verify_sample_actual(res.sample_actual)
+
+    let float area_err_bound ← 0.5 * (spec.active_count ↦ float) * res.max_abs_error
+    require area_err_bound ≼ 0.0001 throw "§ total area error bound § exceeds 0.0001"(spec.name, area_err_bound)
+
+    console.out ⇇ "PASS webgpu-exec (non-Naga): fixture=§ entry=§ dispatch=§ stride=§ active=§/§ buf_tris=§ input=§ output=§ adapter=§/§ fallback=§\n"(spec.name, res.entry, res.dispatch_workgroups, spec.stride, spec.active_count, spec.logical_lanes, spec.total_buffer_tris, built.input_name, built.output_name, res.adapter_vendor, res.adapter_arch, res.adapter_fallback)
+    console.out ⇇ "  browser: §\n"(res.browser_ua)
+    console.out ⇇ "  readback: max_abs_error=§ (tol=§) mismatches=§ sentinel_mismatches=§ sample_345_degen=§\n"(res.max_abs_error, NORMAL_TOLERANCE, res.mismatches, res.sentinel_mismatches, res.sample_actual)
+    console.out ⇇ "  area: ref_total_area=§ gpu_area_err_bound<=§ (tol<=0.0001)\n"(tri_ref.total_area, area_err_bound)
+}
+
+fn fixture_specs() → list<FixtureSpec> {
+    return [FixtureSpec { name ← "triangle_normals_64", logical_lanes ← 64, active_count ← 64, stride ← 9, total_buffer_tris ← 64 }, FixtureSpec { name ← "triangle_normals_70_stride12", logical_lanes ← 70, active_count ← 66, stride ← 12, total_buffer_tris ← 128 }]
+}
+
+main {
+    mut string tmp_dir ← ""
+
+    do {
+        let CliConfig cfg ← parse_cli(process.argv())
+        let string tests_dir ← resolve_tests_dir()
+        let string runner_js ← path.join([tests_dir, "webgpu_harness", "run_webgpu.mjs"])
+
+        do {
+            tmp_dir ← fs.create_temp_dir("", "wgsl_tri_verify_")
+        }
+        catch err {
+            throw "failed to create temp dir: §"(io_error_text(err))
+        }
+
+        for from fixture_specs() let spec {
+            verify_fixture(cfg, tests_dir, runner_js, tmp_dir, spec)
+        }
+
+        fs.remove_tree(tmp_dir) ⊥ pass
+        console.out ⇇ "NOTE external-strata-check: External Strata application assets (Facets.fab, 93,120-face reference vase, ~914.72 cm^2, 0.0001 tolerance) are NOT imported into this public test suite and were NOT executed here; this runner validates the self-contained generic triangle_normals_64 and triangle_normals_70_stride12 fixtures only.\n"
+    }
+    catch err {
+        if tmp_dir.length() ≻ 0 {
+            fs.remove_tree(tmp_dir) ⊥ pass
+        }
+
+        let string msg ↤ err
+
+        if msg.starts_with("UNAVAILABLE:") {
+            console.err ⇇ "§\n"(msg)
+            process.exit_process(3)
+        }
+
+        console.err ⇇ "error: §\n"(msg)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "faber:value" let test_value
+
+import from "./verify_webgpu_triangles" let { BuiltTriangleJob, CliConfig, FixtureSpec, HarnessResult, TriangleReference, build_triangle_job_from_envelope, classify_harness_result, compute_triangle_reference, generate_triangle_inputs, parse_cli_with_env, verify_sample_actual }
+
+fn synthetic_triangle_envelope(string entry, string b0_name, string b0_access, string b1_name, string b1_access, signed grid_x) → string {
+    return «{"schema":1,"target":"wgsl","wgsl":"@compute @workgroup_size(64, 1, 1)\nfn §() {}\n","reflection":{"schema":1,"target":"wgsl","entry":§,"dispatch_workgroups":[§,1,1],"bindings":[{"logical_name":§,"group":0,"binding":0,"address_space":"storage","access":§,"element_type":"f32","elem_stride_bytes":4},{"logical_name":§,"group":0,"binding":1,"address_space":"storage","access":§,"element_type":"f32","elem_stride_bytes":4}]}}»(entry, «"§"»(entry), grid_x, «"§"»(b0_name), «"§"»(b0_access), «"§"»(b1_name), «"§"»(b1_access))
+}
+
+test "computes exact 3-4-5 right triangle, degenerate guards, unit normals, and ignores padded records" {
+    let list<float> tris64 ← generate_triangle_inputs(64, 64, 9) ⊥ []
+    assert tris64.length() ≡ 64 * 9
+    let TriangleReference ref64 ← compute_triangle_reference(tris64, 64, 9) ⊥ TriangleReference { expected_outputs ← [], total_area ← 0.0 }
+    assert ref64.expected_outputs.length() ≡ 64 * 4
+
+    # Slot 0: 3-4-5 right triangle -> (0, 0, 1, 12).
+    assert ref64.expected_outputs[0] ≡ 0.0
+    assert ref64.expected_outputs[1] ≡ 0.0
+    assert ref64.expected_outputs[2] ≡ 1.0
+    assert ref64.expected_outputs[3] ≡ 12.0
+
+    # Slot 1: collinear degenerate -> exact (0, 0, 0, 0).
+    assert ref64.expected_outputs[4] ≡ 0.0
+    assert ref64.expected_outputs[5] ≡ 0.0
+    assert ref64.expected_outputs[6] ≡ 0.0
+    assert ref64.expected_outputs[7] ≡ 0.0
+
+    # Slot 2: coincident degenerate -> exact (0, 0, 0, 0).
+    assert ref64.expected_outputs[8] ≡ 0.0
+    assert ref64.expected_outputs[9] ≡ 0.0
+    assert ref64.expected_outputs[10] ≡ 0.0
+    assert ref64.expected_outputs[11] ≡ 0.0
+
+    # Slot 3: reversed 3-4-5 -> (0, 0, -1, 12).
+    assert ref64.expected_outputs[12] ≡ 0.0
+    assert ref64.expected_outputs[13] ≡ 0.0
+    assert ref64.expected_outputs[14] ≡ -1.0
+    assert ref64.expected_outputs[15] ≡ 12.0
+
+    # Non-degenerate slots have unit normals.
+    for range 4 ‥ 64 let t {
+        let signed off ← t * 4
+        let float nx ← ref64.expected_outputs[off]
+        let float ny ← ref64.expected_outputs[off + 1]
+        let float nz ← ref64.expected_outputs[off + 2]
+        let float ta ← ref64.expected_outputs[off + 3]
+        let float nlen ← √ (nx * nx + ny * ny + nz * nz)
+        assert ta ≻ 0.0
+        assert abs (nlen - 1.0) ≺ 1.0e-12
+    }
+
+    # Stride-12 with 66 active triangles + 4 padded trailing records ignores padded slots in total_area.
+    let list<float> tris70 ← generate_triangle_inputs(70, 66, 12) ⊥ []
+    assert tris70.length() ≡ 70 * 12
+    let TriangleReference ref70 ← compute_triangle_reference(tris70, 66, 12) ⊥ TriangleReference { expected_outputs ← [], total_area ← 0.0 }
+    let list<float> tris66 ← generate_triangle_inputs(66, 66, 12) ⊥ []
+    let TriangleReference ref66 ← compute_triangle_reference(tris66, 66, 12) ⊥ TriangleReference { expected_outputs ← [], total_area ← 0.0 }
+    assert ref70.expected_outputs.length() ≡ 66 * 4
+    assert ref70.total_area ≡ ref66.total_area
+    assert ref70.total_area ≻ 12.0
+}
+
+test "builds reflection-driven WebGPU jobs with sentinel tail for incomplete final tile" {
+    let list<float> tris70 ← generate_triangle_inputs(70, 66, 12) ⊥ []
+    let TriangleReference ref70 ← compute_triangle_reference(tris70, 66, 12) ⊥ TriangleReference { expected_outputs ← [], total_area ← 0.0 }
+    let FixtureSpec spec ← FixtureSpec { name ← "triangle_normals_70_stride12", logical_lanes ← 70, active_count ← 66, stride ← 12, total_buffer_tris ← 128 }
+    let string env ← synthetic_triangle_envelope("k0", "out_buf", "read_write", "in_buf", "read", 2)
+    let BuiltTriangleJob built ← build_triangle_job_from_envelope(env, tris70, ref70, spec) ⊥ BuiltTriangleJob { job_value ← null, wgsl ← "", input_name ← "", output_name ← "", entry ← "", dispatch_workgroups ← "" }
+    assert built.input_name ≡ "in_buf"
+    assert built.output_name ≡ "out_buf"
+    assert built.dispatch_workgroups ≡ "[2, 1, 1]"
+    let value bufs ← test_value.get(built.job_value, "buffers")
+    let value out_vals ← test_value.get(test_value.get(bufs, "out_buf"), "values")
+    assert (test_value.get_index(out_vals, 264) ↦ float ⊥ 0.0) ≡ -999.0
+    let value exp_out ← test_value.get(test_value.get(built.job_value, "expected"), "out_buf")
+    assert (test_value.get(exp_out, "sentinel_start") ↦ signed ⊥ -1) ≡ 264
+    assert (test_value.get(exp_out, "sentinel_value") ↦ float ⊥ 0.0) ≡ -999.0
+    assert (test_value.get(exp_out, "tolerance") ↦ float ⊥ 0.0) ≡ 1.0e-5
+}
+
+test "classifies harness PASS result and verifies 3-4-5 + degenerate sample_actual" {
+    let string pass_json ← «{"status":"PASS","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k0","dispatch_workgroups":[2,1,1],"validation_errors":[],"buffers":{"b2":{"count":512,"max_abs_error":1.19e-7,"mismatches":0,"sentinel_mismatches":0,"sample_actual":[0,0,1,12,0,0,0,0]}},"error":null}»
+    let HarnessResult res ← classify_harness_result(0, pass_json, "b2") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← true, entry ← "", dispatch_workgroups ← "", max_abs_error ← 1.0, mismatches ← 1, sentinel_mismatches ← 1, sample_actual ← [], validation_errors ← "", error ← "", reason ← "" }
+    assert res.status ≡ "PASS"
+    assert res.mismatches ≡ 0
+    assert res.sentinel_mismatches ≡ 0
+    assert res.sample_actual.length() ≡ 8
+    mut bool sample_ok ← false
+
+    do {
+        verify_sample_actual(res.sample_actual)
+        sample_ok ← true
+    }
+    catch err {
+        let _ ? ← err
+        sample_ok ← false
+    }
+
+    assert sample_ok
+}
+
+fn classify_error(string json_text, string output_name) → string {
+    do {
+        let _ ? ← classify_harness_result(0, json_text, output_name)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+test "rejects PASS result with missing buffers, null metrics, or non-numeric sample_actual" {
+    let string missing_buf ← «{"status":"PASS","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k0","dispatch_workgroups":[1,1,1],"validation_errors":[],"buffers":{},"error":null}»
+    assert classify_error(missing_buf, "b2").contains("missing buffer summary")
+
+    let string null_err ← «{"status":"PASS","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k0","dispatch_workgroups":[1,1,1],"validation_errors":[],"buffers":{"b2":{"count":64,"max_abs_error":null,"mismatches":0,"sentinel_mismatches":0,"sample_actual":[0,0,1,12,0,0,0,0]}},"error":null}»
+    assert classify_error(null_err, "b2").contains("max_abs_error")
+
+    let string null_mismatches ← «{"status":"PASS","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k0","dispatch_workgroups":[1,1,1],"validation_errors":[],"buffers":{"b2":{"count":64,"max_abs_error":0.0,"mismatches":null,"sentinel_mismatches":0,"sample_actual":[0,0,1,12,0,0,0,0]}},"error":null}»
+    assert classify_error(null_mismatches, "b2").contains("mismatches")
+
+    let string null_sample ← «{"status":"PASS","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k0","dispatch_workgroups":[1,1,1],"validation_errors":[],"buffers":{"b2":{"count":64,"max_abs_error":0.0,"mismatches":0,"sentinel_mismatches":0,"sample_actual":[0,0,1,12,null,0,0,0]}},"error":null}»
+    assert classify_error(null_sample, "b2").contains("sample_actual[4]")
+}
+
+test "parses CLI flags including --naga and --skip-naga" {
+    let CliConfig cfg ← parse_cli_with_env(["--faber", "f", "--plugin=p", "--library-home", "nat", "--node", "nd", "--chrome", "/ch", "--naga", "/ng"], "", "", "") ⊥ CliConfig { faber_bin ← "", plugin_bin ← "", library_home ← "", node_bin ← "", chrome_bin ← "", naga_bin ← "", skip_naga ← true }
+    assert cfg.faber_bin ≡ "f"
+    assert cfg.plugin_bin ≡ "p"
+    assert cfg.library_home ≡ "nat"
+    assert cfg.node_bin ≡ "nd"
+    assert cfg.chrome_bin ≡ "/ch"
+    assert cfg.naga_bin ≡ "/ng"
+    assert ¬ cfg.skip_naga
+
+    let CliConfig skip_cfg ← parse_cli_with_env(["--skip-naga"], "f_env", "p_env", "n_env") ⊥ CliConfig { faber_bin ← "", plugin_bin ← "", library_home ← "", node_bin ← "", chrome_bin ← "", naga_bin ← "", skip_naga ← false }
+    assert skip_cfg.faber_bin ≡ "f_env"
+    assert skip_cfg.plugin_bin ≡ "p_env"
+    assert skip_cfg.naga_bin ≡ "n_env"
+    assert skip_cfg.skip_naga
+}

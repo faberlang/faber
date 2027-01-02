@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel triangle_normals_64(tensor<f32, [576]> tris, tensor<u32, [64]> lanes, mut tensor<f32, [256]> out) → void {
+    for from lanes at [i] thread lane {
+        let _ base ← i * 9
+        let _ out_base ← i * 4
+        let f32 ax ← tris[[base]]
+        let f32 ay ← tris[[base + 1]]
+        let f32 az ← tris[[base + 2]]
+        let f32 bx ← tris[[base + 3]]
+        let f32 by ← tris[[base + 4]]
+        let f32 bz ← tris[[base + 5]]
+        let f32 cx ← tris[[base + 6]]
+        let f32 cy ← tris[[base + 7]]
+        let f32 cz ← tris[[base + 8]]
+        let f32 e1x ← bx - ax
+        let f32 e1y ← by - ay
+        let f32 e1z ← bz - az
+        let f32 e2x ← cx - ax
+        let f32 e2y ← cy - ay
+        let f32 e2z ← cz - az
+        let f32 nx_raw ← e1y * e2z - e1z * e2y
+        let f32 ny_raw ← e1z * e2x - e1x * e2z
+        let f32 nz_raw ← e1x * e2y - e1y * e2x
+        let f32 mag ← √ (nx_raw * nx_raw + ny_raw * ny_raw + nz_raw * nz_raw)
+
+        if mag ≻ 0.0 {
+            out[[out_base]] ← nx_raw ÷ mag
+            out[[out_base + 1]] ← ny_raw ÷ mag
+            out[[out_base + 2]] ← nz_raw ÷ mag
+            out[[out_base + 3]] ← mag
+        }
+        else {
+            out[[out_base]] ← 0.0
+            out[[out_base + 1]] ← 0.0
+            out[[out_base + 2]] ← 0.0
+            out[[out_base + 3]] ← 0.0
+        }
+    }
+}
