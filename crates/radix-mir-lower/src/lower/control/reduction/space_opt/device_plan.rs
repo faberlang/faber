@@ -625,14 +625,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        let proven_score_range = to_device_range(proof.ranges.final_score_range)?;
-        if let Some((out_width, (out_lo, out_hi))) = scalar_output_bounds
-            && (!out_width.fits_range(proven_score_range)
-                || i128::from(proven_score_range.lo) < out_lo
-                || i128::from(proven_score_range.hi) > out_hi)
-        {
-            return None;
-        }
+        let initial_score_range = to_device_range(proof.ranges.final_score_range)?;
 
         let term_captures = request.captures.len();
         if request.term_params.len() != term_captures + rank + 1 {
@@ -718,12 +711,12 @@ impl FunctionBuilder<'_> {
             .ranges
             .overall_intermediate_hull
             .lo
-            .min(i128::from(proven_score_range.lo));
+            .min(i128::from(initial_score_range.lo));
         let mut hull_hi = proof
             .ranges
             .overall_intermediate_hull
             .hi
-            .max(i128::from(proven_score_range.hi));
+            .max(i128::from(initial_score_range.hi));
         let mut acc_lo = i128::from(constant.proven_range.lo);
         let mut acc_hi = i128::from(constant.proven_range.hi);
         hull_lo = hull_lo.min(acc_lo);
@@ -740,12 +733,24 @@ impl FunctionBuilder<'_> {
             hull_lo = hull_lo.min(acc_lo);
             hull_hi = hull_hi.max(acc_hi);
         }
+        let score_lo = i128::from(initial_score_range.lo).min(acc_lo);
+        let score_hi = i128::from(initial_score_range.hi).max(acc_hi);
+        hull_lo = hull_lo.min(score_lo);
+        hull_hi = hull_hi.max(score_hi);
         if !accumulator_width.fits_i128(hull_lo, hull_hi) {
             if accumulator_width == MirDeviceIntWidth::I32 && MirDeviceIntWidth::I64.fits_i128(hull_lo, hull_hi) {
                 accumulator_width = MirDeviceIntWidth::I64;
             } else {
                 return None;
             }
+        }
+        let proven_score_range = MirDeviceIntRange::new(i64::try_from(score_lo).ok()?, i64::try_from(score_hi).ok()?)?;
+        if let Some((out_width, (out_lo, out_hi))) = scalar_output_bounds
+            && (!out_width.fits_range(proven_score_range)
+                || i128::from(proven_score_range.lo) < out_lo
+                || i128::from(proven_score_range.hi) > out_hi)
+        {
+            return None;
         }
         let proven_intermediate_hull =
             MirDeviceIntRange::new(i64::try_from(hull_lo).ok()?, i64::try_from(hull_hi).ok()?)?;

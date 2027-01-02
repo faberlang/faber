@@ -1380,6 +1380,14 @@ impl Validator<'_, '_> {
                 return;
             }
         }
+        if acc_lo < i128::from(plan.proven_score_range.lo)
+            || acc_hi > i128::from(plan.proven_score_range.hi)
+        {
+            self.error(
+                span,
+                "virtual space factor plan final re-summed factor bounds exceed proven_score_range",
+            );
+        }
     }
 
     fn validate_factor_plan_factors_and_terms(
@@ -1709,22 +1717,20 @@ impl Validator<'_, '_> {
             }
         }
 
-        if scalar_only {
-            if !poly_ok || !intermediates_ok || !fits_cell(poly_iv) {
-                self.error(
-                    span,
-                    "virtual space factor plan scalar-only polynomial bounds or intermediates exceed table_cell_width",
-                );
-            }
-            if poly_ok
-                && (poly_iv.0 < i128::from(proven_range.lo)
-                    || poly_iv.1 > i128::from(proven_range.hi))
-            {
-                self.error(
-                    span,
-                    "virtual space factor plan scalar-only polynomial range exceeds factor proven_range",
-                );
-            }
+        if !poly_ok || !intermediates_ok || !fits_cell(poly_iv) {
+            self.error(
+                span,
+                "virtual space factor plan polynomial bounds or intermediates exceed table_cell_width",
+            );
+        }
+        if scalar_only
+            && poly_ok
+            && (poly_iv.0 < i128::from(proven_range.lo) || poly_iv.1 > i128::from(proven_range.hi))
+        {
+            self.error(
+                span,
+                "virtual space factor plan scalar-only polynomial range exceeds factor proven_range",
+            );
         }
     }
 

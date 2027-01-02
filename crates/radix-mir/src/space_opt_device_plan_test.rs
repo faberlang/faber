@@ -132,7 +132,7 @@ impl DialsMirFixture {
             table_cell_width: MirDeviceIntWidth::I64,
             accumulator_width: MirDeviceIntWidth::I64,
             device_max_bits: 64,
-            proven_score_range: MirDeviceIntRange { lo: -10, hi: 200 },
+            proven_score_range: MirDeviceIntRange { lo: -73, hi: 200 },
             proven_intermediate_hull: MirDeviceIntRange { lo: -100, hi: 300 },
             constant: MirDeviceConstantFactor {
                 slice: slice(0, 1),
@@ -1263,4 +1263,142 @@ fn space_opt_6_1_rejects_type_fallback_predicate_and_axis_domain_tampering() {
     let mut dup_vals = fx.valid_dials_plan(false);
     dup_vals.axis_domains[0] = MirDeviceAxisDomain::ExplicitValues(vec![0, 1, 0]);
     assert!(validate_program(&fx.build_virtual_grid_program(false, Some(dup_vals)), &ctx).is_err());
+}
+
+#[test]
+fn space_opt_6_1_rejects_capture_masked_poly_overflow_and_narrowed_score_range() {
+    let mut fx = DialsMirFixture::new();
+    let span = Span::default();
+    let i32_id = fx.types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i32_ty = MirType::semantic(i32_id);
+    let ctx = MirValidationContext::new(&fx.types);
+
+    // Helper to build a valid I32 table_cell_width plan (matching slice byte offsets).
+    let make_i32_plan = |base: &MirDeviceSpaceFactorPlan| {
+        let mut plan = base.clone();
+        plan.table_cell_width = MirDeviceIntWidth::I32;
+        plan.accumulator_width = MirDeviceIntWidth::I32;
+        plan.scratch.cell_size_bytes = 4;
+        plan.scratch.alignment_bytes = 4;
+        for slice in std::iter::once(&mut plan.constant.slice)
+            .chain(plan.unary.iter_mut().map(|u| &mut u.slice))
+            .chain(plan.pairs.iter_mut().map(|p| &mut p.slice))
+        {
+            slice.offset_bytes = slice.offset_cells * 4;
+            slice.len_bytes = slice.len_cells * 4;
+        }
+        plan.scratch.padded_total_bytes = 30 * 4;
+        plan
+    };
+
+    let base = fx.valid_dials_plan(false);
+
+    // 1. Overflowing AxisSquare alongside a valid ScalarCapture must STILL be rejected!
+    let mut capture_plan = make_i32_plan(&base);
+    capture_plan.captures = vec![MirDeviceFactorCapture {
+        id: MirFactorCaptureId(0),
+        term_capture_index: 0,
+        param_local: MirLocalId(10),
+        kind: MirDeviceFactorCaptureKind::Scalar {
+            width: MirDeviceIntWidth::I32,
+        },
+    }];
+    capture_plan.unary[0].terms = vec![MirDeviceFactorTerm::ScalarCapture {
+        capture: MirFactorCaptureId(0),
+        coeff: 1,
+    }];
+    let make_cap_prog = |plan: MirDeviceSpaceFactorPlan| {
+        let make_param = |id: u32, ty: MirType| MirParam {
+            local: MirLocalId(id),
+            name: None,
+            ty,
+            mode: MirParamMode::Owned,
+            span,
+        };
+        let make_local = |id: u32, ty: MirType| MirLocal {
+            id: MirLocalId(id),
+            name: None,
+            ty,
+            mutable: false,
+            span,
+        };
+        let mut prog = fx.build_virtual_grid_program(false, Some(plan));
+        prog.functions[1].params.insert(0, make_param(10, i32_ty));
+        prog.functions[1].locals.insert(0, make_local(10, i32_ty));
+        prog.functions[0].params.push(make_param(5, i32_ty));
+        prog.functions[0].locals.push(make_local(5, i32_ty));
+        if let MirStatementKind::RuntimeCall { call, .. } =
+            &mut prog.functions[0].blocks[0].statements[0].kind
+        {
+            call.args
+                .insert(0, MirOperand::Place(MirPlace::local(MirLocalId(5))));
+            if let MirIntrinsic::ThreadReduce(op) = &mut call.intrinsic {
+                op.term_captures = Some(1);
+            }
+        }
+        prog
+    };
+    validate_program(&make_cap_prog(capture_plan.clone()), &ctx)
+        .expect("baseline ScalarCapture plan validates");
+
+    let mut masked_with_capture = capture_plan;
+    masked_with_capture.axis_domains[0] = MirDeviceAxisDomain::Range {
+        start: 100_000,
+        step: 1,
+        len: 3,
+    };
+    masked_with_capture.unary[0]
+        .terms
+        .push(MirDeviceFactorTerm::AxisSquare { axis: 0, coeff: 0 });
+    assert!(validate_program(&make_cap_prog(masked_with_capture), &ctx).is_err());
+
+    // 2. Narrowed proven_score_range ([0, 0]) below re-summed factor bounds must be rejected,
+    //    including when re-summed bounds exceed ScalarScore { output_width: I32 }.
+    let mut narrowed_score = base.clone();
+    narrowed_score.proven_score_range = MirDeviceIntRange { lo: 0, hi: 0 };
+    assert!(
+        validate_program(
+            &fx.build_virtual_grid_program(false, Some(narrowed_score)),
+            &ctx
+        )
+        .is_err()
+    );
+
+    let mut i32_bypass = make_i32_plan(&base);
+    i32_bypass.output_binding = MirDeviceOutputBinding::ScalarScore {
+        output_width: MirDeviceIntWidth::I32,
+        has_fallback: false,
+    };
+    i32_bypass.accumulator_width = MirDeviceIntWidth::I64;
+    i32_bypass.constant.terms = vec![MirDeviceFactorTerm::Constant {
+        value: i64::from(i32::MAX),
+    }];
+    i32_bypass.constant.proven_range = MirDeviceIntRange {
+        lo: i64::from(i32::MAX),
+        hi: i64::from(i32::MAX),
+    };
+    i32_bypass.unary[0].terms = vec![MirDeviceFactorTerm::AxisLinear { axis: 0, coeff: 1 }];
+    i32_bypass.unary[0].proven_range = MirDeviceIntRange { lo: 0, hi: 2 };
+    i32_bypass.unary[1].terms = Vec::new();
+    i32_bypass.unary[1].proven_range = MirDeviceIntRange { lo: 0, hi: 0 };
+    i32_bypass.unary[2].terms = Vec::new();
+    i32_bypass.unary[2].proven_range = MirDeviceIntRange { lo: 0, hi: 0 };
+    for pair in &mut i32_bypass.pairs {
+        pair.terms = Vec::new();
+        pair.proven_range = MirDeviceIntRange { lo: 0, hi: 0 };
+    }
+    i32_bypass.proven_intermediate_hull = MirDeviceIntRange {
+        lo: 0,
+        hi: i64::from(i32::MAX) + 2,
+    };
+    i32_bypass.proven_score_range = MirDeviceIntRange { lo: 0, hi: 0 };
+    let mut bypass_prog = fx.build_virtual_grid_program(false, Some(i32_bypass));
+    bypass_prog.functions[0].locals[0].ty = i32_ty;
+    bypass_prog.functions[0].return_ty = i32_ty;
+    if let MirStatementKind::RuntimeCall { call, .. } =
+        &mut bypass_prog.functions[0].blocks[0].statements[0].kind
+    {
+        call.return_ty = i32_ty;
+    }
+    assert!(validate_program(&bypass_prog, &ctx).is_err());
 }
