@@ -1,0 +1,689 @@
++++ toml
+locale = "en"
+
++++ faber
+# HIR-to-Faber module printer entry and literal-return vertical slice (F1 / #5038).
+# Mirrors `crates/radix-hir-faber/src/module.rs` lifecycle and preflight gates.
+# Exposes typed `PrinterHooks` so F2-F6 (#5039-#5043) attach recursive emitters cleanly.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+import from "./literal" let lit_mod
+
+# --- Output carrier ---
+
+@ public
+class FaberOutput {
+    let string code
+}
+
+# --- Typed child-emission hook interface for F2-F6 ---
+
+@ public
+type EmitTypeHook = (st.PrinterContext, ids.TypeId, mut w.CodeWriter) → void ⇥ st.PrinterError
+@ public
+type EmitExprHook = (st.PrinterContext, hir.HirExprId, mut w.CodeWriter) → void ⇥ st.PrinterError
+@ public
+type EmitStmtHook = (st.PrinterContext, hir.HirStmtId, mut w.CodeWriter) → void ⇥ st.PrinterError
+@ public
+type EmitBlockHook = (st.PrinterContext, hir.HirBlockId, mut w.CodeWriter) → void ⇥ st.PrinterError
+@ public
+type EmitItemHook = (st.PrinterContext, hir.HirItemId, mut w.CodeWriter) → void ⇥ st.PrinterError
+
+@ public
+class PrinterHooks {
+    let EmitTypeHook ∪ none emit_type
+    let EmitExprHook ∪ none emit_expr
+    let EmitStmtHook ∪ none emit_stmt
+    let EmitBlockHook ∪ none emit_block
+    let EmitItemHook ∪ none emit_item
+}
+
+@ public
+fn default_hooks() → PrinterHooks {
+    return PrinterHooks { emit_type ← null, emit_expr ← null, emit_stmt ← null, emit_block ← null, emit_item ← null }
+}
+
+# --- Empty explicit-entry presentation fallback ---
+
+@ public
+fn empty_presentation(ids.UnitId unit) → pres.HirPresentation {
+    return pres.presentation_empty_explicit_entry(unit)
+}
+
+# --- Preflight validation (no partial output on invalid HIR) ---
+
+fn reject_error_exprs(hir.HirModule m) → void ⇥ st.PrinterError {
+    for from m.exprs let expr {
+        match expr.kind {
+            case hir.HirExpressionKind.Error then throw variant HirErrorNode { message ← "HIR contains an error expression node (hir_id=§)"(expr.hir_id.raw), hir_id ← expr.hir_id.raw }
+            default then pass
+        }
+    }
+}
+
+# --- F1 vertical slice emitters (hook-extensible for F2-F6) ---
+
+fn unknown_node(string family, string detail, u32 node_id) → st.PrinterError {
+    return variant UnknownNodeKind { message ← "unsupported § node kind '§' (id=§)"(family, detail, node_id), family ← family, detail ← detail, node_id ← node_id }
+}
+
+fn type_form_kind_name(table.TypeForm form) → string {
+    let string key ← table.structural_key(form)
+
+    if key ≡ "E" then return "Error"
+
+    if key ≡ "R" then return "Rational"
+
+    if key.starts_with("P:") then return "Prim"
+
+    if key.starts_with("SN:") then return "SizedNumeric"
+
+    if key.starts_with("BW:") then return "Bits"
+
+    if key.starts_with("AR:") then return "Array"
+
+    if key.starts_with("MP:") then return "Map"
+
+    if key.starts_with("OP:") then return "Option"
+
+    if key.starts_with("NS:") then return "Struct"
+
+    if key.starts_with("NE:") then return "Enum"
+
+    if key.starts_with("NI:") then return "Interface"
+
+    if key.starts_with("SP:") then return "Space"
+
+    if key.starts_with("AL:") then return "Alias"
+
+    if key.starts_with("TU:") then return "Tuple"
+
+    if key.starts_with("UN:") then return "Union"
+
+    if key.starts_with("FN:") then return "Func"
+
+    return key
+}
+
+fn expr_kind_name(hir.HirExpressionKind kind) → string {
+    match kind {
+        case hir.HirExpressionKind.Path let ? then return "Path"
+        case hir.HirExpressionKind.Literal let ? then return "Literal"
+        case hir.HirExpressionKind.Empty then return "Empty"
+        case hir.HirExpressionKind.Binary let ?, ?, ? then return "Binary"
+        case hir.HirExpressionKind.Unary let ?, ? then return "Unary"
+        case hir.HirExpressionKind.Call let ?, ?, ?, ? then return "Call"
+        case hir.HirExpressionKind.MethodCall let ?, ?, ?, ?, ? then return "MethodCall"
+        case hir.HirExpressionKind.Field let ?, ? then return "Field"
+        case hir.HirExpressionKind.Index let ?, ? then return "Index"
+        case hir.HirExpressionKind.BlockExpr let ? then return "BlockExpr"
+        case hir.HirExpressionKind.If let ?, ?, ? then return "If"
+        case hir.HirExpressionKind.Assign let ?, ? then return "Assign"
+        case hir.HirExpressionKind.Conversion let ?, ?, ?, ? then return "Conversion"
+        case hir.HirExpressionKind.Ascribe let ?, ? then return "Ascribe"
+        case hir.HirExpressionKind.Array let ? then return "Array"
+        case hir.HirExpressionKind.Tuple let ? then return "Tuple"
+        case hir.HirExpressionKind.ReturnAwait let ? then return "ReturnAwait"
+        case hir.HirExpressionKind.Await let ? then return "Await"
+        case hir.HirExpressionKind.Yield let ? then return "Yield"
+        case hir.HirExpressionKind.Throw let ? then return "Throw"
+        case hir.HirExpressionKind.Panic let ? then return "Panic"
+        case hir.HirExpressionKind.Assert let ?, ? then return "Assert"
+        case hir.HirExpressionKind.Error then return "Error"
+    }
+}
+
+fn stmt_kind_name(hir.HirStatementKind kind) → string {
+    match kind {
+        case hir.HirStatementKind.Local let ? then return "Local"
+        case hir.HirStatementKind.Expr let ? then return "Expr"
+        case hir.HirStatementKind.Return let ? then return "Return"
+        case hir.HirStatementKind.ReturnThread let ? then return "ReturnThread"
+        case hir.HirStatementKind.Break then return "Break"
+        case hir.HirStatementKind.Continue then return "Continue"
+        case hir.HirStatementKind.Pass then return "Pass"
+        case hir.HirStatementKind.IncDec let ?, ? then return "IncDec"
+    }
+}
+
+fn item_kind_name(hir.HirItemKind kind) → string {
+    match kind {
+        case hir.HirItemKind.Function let ? then return "Function"
+        case hir.HirItemKind.Struct let ?, ?, ? then return "Struct"
+        case hir.HirItemKind.Enum let ?, ? then return "Enum"
+        case hir.HirItemKind.Interface let ?, ? then return "Interface"
+        case hir.HirItemKind.TypeAlias let ?, ? then return "TypeAlias"
+        case hir.HirItemKind.Constant let ?, ?, ?, ? then return "Constant"
+        case hir.HirItemKind.Import let ?, ?, ? then return "Import"
+    }
+}
+
+@ public
+fn emit_type_node(st.PrinterContext ctx, PrinterHooks hooks, ids.TypeId ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if hooks.emit_type ⊭ none {
+        let _ hook ← hooks.emit_type
+        hook(ctx, ty, mut out)
+        return
+    }
+
+    let table.TypeForm form ← ctx.lookup_type(ty)
+
+    match form {
+        case Prim let prim then out.write(ctx.surface.primitive_type_name(prim))
+        default then throw unknown_node("type", type_form_kind_name(form), ty.index)
+    }
+}
+
+@ public
+fn emit_expr_node(st.PrinterContext ctx, PrinterHooks hooks, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if hooks.emit_expr ⊭ none {
+        let _ hook ← hooks.emit_expr
+        hook(ctx, expr_id, mut out)
+        return
+    }
+
+    let hir.HirExpression node ← ctx.lookup_expr(expr_id)
+
+    match node.kind {
+        case hir.HirExpressionKind.Literal let lit then lit_mod.write_literal(lit, ctx, mut out)
+        case hir.HirExpressionKind.Error then throw variant HirErrorNode { message ← "HIR contains an error expression node (hir_id=§)"(node.hir_id.raw), hir_id ← node.hir_id.raw }
+        default then throw unknown_node("expression", expr_kind_name(node.kind), node.hir_id.raw)
+    }
+}
+
+@ public
+fn emit_stmt_node(st.PrinterContext ctx, PrinterHooks hooks, hir.HirStmtId stmt_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if hooks.emit_stmt ⊭ none {
+        let _ hook ← hooks.emit_stmt
+        hook(ctx, stmt_id, mut out)
+        return
+    }
+
+    let hir.HirStatement node ← ctx.lookup_stmt(stmt_id)
+
+    match node.kind {
+        case hir.HirStatementKind.Pass then out.writeln(ctx.surface.keyword("tacet"))
+        case hir.HirStatementKind.Break then out.writeln(ctx.surface.keyword("rumpe"))
+        case hir.HirStatementKind.Continue then out.writeln(ctx.surface.keyword("perge"))
+        case hir.HirStatementKind.Expr let expr_id {
+            emit_expr_node(ctx, hooks, expr_id, mut out)
+            out.newline()
+        }
+        case hir.HirStatementKind.Return let value {
+            out.write(ctx.surface.keyword("redde"))
+
+            if value ⊭ none {
+                out.write(" ")
+                emit_expr_node(ctx, hooks, value, mut out)
+            }
+
+            out.newline()
+        }
+        default then throw unknown_node("statement", stmt_kind_name(node.kind), node.hir_id.raw)
+    }
+}
+
+@ public
+fn emit_block_node(st.PrinterContext ctx, PrinterHooks hooks, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if hooks.emit_block ⊭ none {
+        let _ hook ← hooks.emit_block
+        hook(ctx, block_id, mut out)
+        return
+    }
+
+    let hir.HirBlock blk ← ctx.lookup_block(block_id)
+
+    if blk.stmts.length() ≡ 0 and blk.tail_expr ⊨ none {
+        out.writeln(" {}")
+        return
+    }
+
+    out.writeln(" {")
+    out.indent()
+
+    for from blk.stmts let stmt_id {
+        emit_stmt_node(ctx, hooks, stmt_id, mut out)
+    }
+
+    if blk.tail_expr ⊭ none {
+        emit_expr_node(ctx, hooks, blk.tail_expr, mut out)
+        out.newline()
+    }
+
+    out.dedent()
+    out.writeln("}")
+}
+
+fn check_f1_function_supported(hir.HirFunction func, u32 hir_raw) → void ⇥ st.PrinterError {
+    if func.params.length() ≻ 0 then throw unknown_node("function", "params", hir_raw)
+
+    if func.err_ty ⊭ none then throw unknown_node("function", "err_ty", hir_raw)
+
+    if func.is_async or func.is_generator or func.is_pure or func.is_readonly or func.is_static or func.is_arena or func.is_kernel {
+        throw unknown_node("function", "modifier", hir_raw)
+    }
+}
+
+fn emit_function_item(st.PrinterContext ctx, PrinterHooks hooks, hir.HirItem item, hir.HirFunction func, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    check_f1_function_supported(func, item.hir_id.raw)
+    out.write(ctx.surface.keyword("functio"))
+    out.write(" ")
+    out.write(ctx.resolve_symbol(func.name))
+    out.write("()")
+
+    if func.ret_ty ⊭ none {
+        let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(func.ret_ty)
+        out.write(" → ")
+        emit_type_node(ctx, hooks, ann.ty, mut out)
+    }
+
+    if func.body ⊨ none {
+        out.newline()
+        return
+    }
+
+    emit_block_node(ctx, hooks, func.body, mut out)
+}
+
+@ public
+fn emit_item_node(st.PrinterContext ctx, PrinterHooks hooks, hir.HirItemId item_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if hooks.emit_item ⊭ none {
+        let _ hook ← hooks.emit_item
+        hook(ctx, item_id, mut out)
+        return
+    }
+
+    let hir.HirItem item ← ctx.lookup_item(item_id)
+
+    match item.kind {
+        case hir.HirItemKind.Function let func then emit_function_item(ctx, hooks, item, func, mut out)
+        default then throw unknown_node("item", item_kind_name(item.kind), item.hir_id.raw)
+    }
+}
+
+# --- Entry block emission ---
+
+fn entry_is_explicit(hir.HirModule m, pres.HirPresentation presentation, hir.HirBlock entry) → bool {
+    if pres.entry_is_explicit(presentation.trivia.entry) then return true
+
+    if m.entry_is_async or m.entry_args_name ⊭ none then return true
+
+    return entry.tail_expr ⊭ none
+}
+
+fn emit_entry_header(st.PrinterContext ctx, PrinterHooks hooks, hir.HirModule m, hir.HirBlock entry, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("incipit"))
+
+    let _ args_name ← m.entry_args_name
+
+    if args_name ⊭ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("argumenta"))
+        out.write(" ")
+        out.write(ctx.resolve_symbol(args_name))
+    }
+
+    if m.entry_is_async {
+        out.write(" ")
+        out.write(ctx.surface.keyword("fiet"))
+    }
+
+    let _ tail_id ← entry.tail_expr
+
+    if tail_id ⊭ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("exitus"))
+        out.write(" ")
+        emit_expr_node(ctx, hooks, tail_id, mut out)
+    }
+}
+
+fn emit_entry_block(st.PrinterContext ctx, PrinterHooks hooks, hir.HirModule m, pres.HirPresentation presentation, bool wrote_items, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirBlockId ∪ none entry_id ← m.entry
+
+    if entry_id ⊨ none then return
+
+    let hir.HirBlock entry ← ctx.lookup_block(entry_id)
+
+    if entry_is_explicit(m, presentation, entry) {
+        if wrote_items {
+            out.newline()
+        }
+
+        emit_entry_header(ctx, hooks, m, entry, mut out)
+
+        if entry.stmts.length() ≡ 0 {
+            out.writeln(" {}")
+            return
+        }
+
+        out.writeln(" {")
+        out.indent()
+
+        for from entry.stmts let stmt_id {
+            emit_stmt_node(ctx, hooks, stmt_id, mut out)
+        }
+
+        out.dedent()
+        out.writeln("}")
+        return
+    }
+
+    if entry.stmts.length() ≡ 0 then return
+
+    if wrote_items {
+        out.newline()
+    }
+
+    for from entry.stmts let stmt_id {
+        emit_stmt_node(ctx, hooks, stmt_id, mut out)
+    }
+}
+
+# --- Stateful module emitter ---
+
+@ public
+class FaberCodegen {
+    mut st.ImportedSpellings imported
+    mut st.NormalizerSet normalizers
+    mut st.FormatStyle format_style
+    mut unsigned ∪ none format_width
+    mut PrinterHooks hooks
+    mut st.PresentationIndex presentation
+    mut st.ModuleDefIndex module_defs
+    mut st.RenderState render_state
+
+    fn with_imported_spellings(st.ImportedSpellings imported) → void {
+        self.imported ← st.imported_spellings_clone(imported)
+    }
+
+    fn with_normalizers(st.NormalizerSet normalizers) → void {
+        self.normalizers ← normalizers
+    }
+
+    fn with_format_style(st.FormatStyle style) → void {
+        self.format_style ← style
+    }
+
+    fn with_format_width(unsigned ∪ none width) → void {
+        if width ⊭ none and width ≡ 0 {
+            self.format_width ← null
+            return
+        }
+
+        self.format_width ← width
+    }
+
+    fn with_hooks(PrinterHooks hooks) → void {
+        self.hooks ← hooks
+    }
+
+    fn generate(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface) → FaberOutput ⇥ st.PrinterError {
+        # Preflight runs before replacing presentation so rejected calls leave prior state intact.
+        reject_error_exprs(m)
+
+        self.render_state.clear_error()
+        self.render_state.clear_parameter_names()
+        self.presentation ← st.presentation_index_from(presentation, m.interner)
+        self.module_defs ← st.module_def_index_from(m, self.imported)
+
+        let st.PrinterContext ctx ← st.printer_context_new(m, surface, self.format_style, self.format_width, self.imported, self.normalizers, self.presentation, self.module_defs, self.render_state)
+        mut w.CodeWriter out ← w.new_writer()
+        mut bool wrote_items ← false
+
+        for from m.root_items let item_id {
+            let hir.HirItem item ← ctx.lookup_item(item_id)
+
+            if ids.def_id_is_builtin(item.def_id) then continue
+
+            if wrote_items {
+                out.newline()
+            }
+
+            emit_item_node(ctx, self.hooks, item_id, mut out)
+            wrote_items ← true
+        }
+
+        emit_entry_block(ctx, self.hooks, m, presentation, wrote_items, mut out)
+
+        let st.PrinterError ∪ none deferred ← self.render_state.take_error()
+
+        if deferred ⊭ none then throw deferred
+
+        return FaberOutput { code ← out.finish() }
+    }
+
+    fn generate_with_pack(hir.HirModule m, pres.HirPresentation presentation, pk.LocalePack pack) → FaberOutput ⇥ st.PrinterError {
+        return self.generate(m, presentation, st.locale_surface_from_pack(pack))
+    }
+}
+
+@ public
+fn new_codegen() → FaberCodegen {
+    return FaberCodegen { imported ← st.imported_spellings_empty(), normalizers ← st.normalizer_set_empty(), format_style ← st.FormatStyle.Canonical, format_width ← null, hooks ← default_hooks(), presentation ← st.presentation_index_empty(), module_defs ← st.module_def_index_empty(), render_state ← st.render_state_new() }
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+
+fn load_surface(string locale_id) → st.LocaleSurface {
+    do {
+        return st.locale_surface_from_pack(pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id))))
+    }
+    catch err {
+        panic "failed to load locale pack '§': §"(locale_id, err)
+    }
+}
+
+fn generate_ok(FaberCodegen cg, hir.HirModule m, pres.HirPresentation p, st.LocaleSurface surface) → string {
+    do {
+        let FaberOutput out ← cg.generate(m, p, surface)
+        return out.code
+    }
+    catch err {
+        panic "unexpected codegen error: §"(err)
+    }
+}
+
+fn mutate_first_fn_literal(mut hir.HirModule m, u64 new_value) → void {
+    let hir.HirItemId target_id ← m.root_items[0]
+
+    do {
+        let hir.HirItem item ← hir.module_item(m, target_id)
+
+        match item.kind {
+            case hir.HirItemKind.Function let func {
+                let hir.HirBlockId ∪ none body_id ← func.body
+
+                if body_id ⊨ none then panic "target function missing body"
+
+                let hir.HirBlock body ← hir.module_block(m, body_id)
+                let hir.HirStmtId ret_stmt_id ← body.stmts[0]
+                let hir.HirStatement ret_stmt ← hir.module_stmt(m, ret_stmt_id)
+
+                match ret_stmt.kind {
+                    case hir.HirStatementKind.Return let value {
+                        if value ⊨ none then panic "target return missing literal"
+
+                        let signed expr_slot ↤ value.index ⊥ -1
+                        let hir.HirExpression orig ← m.exprs[expr_slot]
+                        m.exprs[expr_slot] ← hir.HirExpression { id ← orig.id, hir_id ← orig.hir_id, kind ← variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Int { value ← new_value } }, ty ← orig.ty, span ← orig.span }
+                    }
+                    default then panic "expected Return statement"
+                }
+            }
+            default then panic "expected Function item"
+        }
+    }
+    catch err {
+        panic "failed to mutate HIR literal: §"(err)
+    }
+}
+
+describe "F1 module printer vertical slice" {
+    test "empty module emits empty string in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let hir.HirModule m ← hir.module_new(u)
+        let pres.HirPresentation p ← empty_presentation(u)
+        mut FaberCodegen cg ← new_codegen()
+        assert generate_ok(cg, m, p, load_surface("en")) ≡ ""
+        assert generate_ok(cg, m, p, load_surface("la")) ≡ ""
+    }
+
+    test "typed literal function renders canonical Faber in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let hir.HirItemId ? ← hir.build_typed_literal_fn(mut m, "answer", 42, table.Signed, span_mod.span_default()) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let pres.HirPresentation p ← m.presentation
+        mut FaberCodegen cg ← new_codegen()
+
+        assert generate_ok(cg, m, p, load_surface("en")) ≡ "fn answer() → signed {\n    return 42\n}\n"
+        assert generate_ok(cg, m, p, load_surface("la")) ≡ "functio answer() → signatus {\n    redde 42\n}\n"
+    }
+
+    test "renders explicit and implicit entry blocks in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let hir.HirExprId lit0 ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirStmtId pass_stmt ← hir.module_add_pass_stmt(mut m, s0)
+        let hir.HirBlockId blk ← hir.module_add_block(mut m, [pass_stmt], lit0, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        hir.module_set_entry_explicit(mut m, blk, false, null, null) ⊥ pass
+        mut FaberCodegen cg ← new_codegen()
+
+        assert generate_ok(cg, m, m.presentation, load_surface("en")) ≡ "main exit 0 {\n    pass\n}\n"
+        assert generate_ok(cg, m, m.presentation, load_surface("la")) ≡ "incipit exitus 0 {\n    tacet\n}\n"
+    }
+
+    test "B3 mutation probe changes target (3 -> 4) while control stays fixed in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        mut hir.HirModule m ← hir.build_b3_mutation_probe_module(u) ⊥ hir.module_new(u)
+        let st.LocaleSurface en ← load_surface("en")
+        let st.LocaleSurface la ← load_surface("la")
+        mut FaberCodegen cg ← new_codegen()
+
+        let string en_before ← generate_ok(cg, m, m.presentation, en)
+        let string la_before ← generate_ok(cg, m, m.presentation, la)
+        assert en_before ≡ "fn target() → signed {\n    return 3\n}\n\nfn control() → signed {\n    return 3\n}\n"
+        assert la_before ≡ "functio target() → signatus {\n    redde 3\n}\n\nfunctio control() → signatus {\n    redde 3\n}\n"
+
+        mutate_first_fn_literal(mut m, 4)
+
+        let string en_after ← generate_ok(cg, m, m.presentation, en)
+        let string la_after ← generate_ok(cg, m, m.presentation, la)
+        assert en_after ≡ "fn target() → signed {\n    return 4\n}\n\nfn control() → signed {\n    return 3\n}\n"
+        assert la_after ≡ "functio target() → signatus {\n    redde 4\n}\n\nfunctio control() → signatus {\n    redde 3\n}\n"
+        assert en_before ≢ en_after
+        assert la_before ≢ la_after
+    }
+
+    test "refuses error expressions and unknown node kinds explicitly" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let st.LocaleSurface en ← load_surface("en")
+        mut FaberCodegen cg ← new_codegen()
+
+        mut hir.HirModule err_mod ← hir.module_new(u)
+        let hir.HirExprId ? ← hir.module_add_expr(mut err_mod, variant hir.HirExpressionKind.Error, null, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        mut bool caught_hir_err ← false
+
+        do {
+            let FaberOutput ? ← cg.generate(err_mod, empty_presentation(u), en)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "hir_error_node"
+            caught_hir_err ← true
+        }
+
+        assert caught_hir_err
+
+        mut hir.HirModule item_mod ← hir.module_new(u)
+        let ids.DefId d ← hir.module_alloc_user_def(mut item_mod)
+        let symbol.SymbolId nm ← hir.module_intern(item_mod, "Thing")
+        let hir.HirItemId ? ← hir.module_add_item(mut item_mod, d, variant hir.HirItemKind.Struct { name ← nm, fields ← empty, methods ← empty }, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        mut bool caught_unknown_item ← false
+
+        do {
+            let FaberOutput ? ← cg.generate(item_mod, empty_presentation(u), en)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "unknown_node_kind:item"
+            caught_unknown_item ← true
+        }
+
+        assert caught_unknown_item
+    }
+
+    test "preflight rejection preserves prior presentation and valid generate replaces it atomically" {
+        let ids.UnitId u ← ids.unit_id_new(5)
+        let st.LocaleSurface en ← load_surface("en")
+        let ids.HirId h42 ← ids.hir_id_new(u, 42)
+        let ids.HirId h99 ← ids.hir_id_new(u, 99)
+        let ids.HirId h100 ← ids.hir_id_new(u, 100)
+
+        mut st.ImportedSpellings imp ← st.imported_spellings_empty()
+        imp.types[7 ∷ u32] ← "base.Vec"
+        mut FaberCodegen cg ← new_codegen()
+        cg.with_imported_spellings(imp)
+        cg.with_normalizers(st.normalizer_set_from([st.MIGRATION_NORMALIZE_KERNEL_HEADS]))
+        cg.with_format_width(80)
+
+        mut pres.HirPresentation p1 ← empty_presentation(u)
+        pres.presentation_mark_expr(mut p1, h42, pres.HirExprMarkKind.GuardIf) ⊥ pass
+        assert generate_ok(cg, hir.module_new(u), p1, en) ≡ ""
+        assert cg.presentation.has_expr_flag(h42, st.EXPR_FLAG_GUARD_SI)
+        assert cg.normalizers.normalizes_kernel_heads()
+        assert (cg.format_width ⁇ 0) ≡ 80
+
+        mut hir.HirModule bad_mod ← hir.module_new(u)
+        let hir.HirExprId ? ← hir.module_add_expr(mut bad_mod, variant hir.HirExpressionKind.Error, null, span_mod.span_default()) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        mut pres.HirPresentation p_bad ← empty_presentation(u)
+        pres.presentation_mark_expr(mut p_bad, h99, pres.HirExprMarkKind.Glyph) ⊥ pass
+        mut bool rejected ← false
+
+        do {
+            let FaberOutput ? ← cg.generate(bad_mod, p_bad, en)
+        }
+        catch err {
+            rejected ← true
+        }
+
+        assert rejected
+        assert cg.presentation.has_expr_flag(h42, st.EXPR_FLAG_GUARD_SI)
+        assert ¬ cg.presentation.has_expr_flag(h99, st.EXPR_FLAG_GLYPH)
+
+        mut pres.HirPresentation p2 ← empty_presentation(u)
+        pres.presentation_mark_expr(mut p2, h100, pres.HirExprMarkKind.Glyph) ⊥ pass
+        assert generate_ok(cg, hir.module_new(u), p2, en) ≡ ""
+        assert ¬ cg.presentation.has_expr_flag(h42, st.EXPR_FLAG_GUARD_SI)
+        assert cg.presentation.has_expr_flag(h100, st.EXPR_FLAG_GLYPH)
+        assert cg.normalizers.normalizes_kernel_heads()
+        assert (cg.imported.types.get(7 ∷ u32) ⁇ "") ≡ "base.Vec"
+    }
+
+    test "PrinterHooks allow F2-F6 to override expression emission cleanly" {
+        let ids.UnitId u ← ids.unit_id_new(6)
+        mut hir.HirModule m ← hir.module_new(u)
+        let hir.HirItemId ? ← hir.build_typed_literal_fn(mut m, "hooked", 99, table.Signed, span_mod.span_default()) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let PrinterHooks custom ← PrinterHooks { emit_type ← null, emit_expr ← fn (st.PrinterContext ctx, hir.HirExprId id, mut w.CodeWriter out) → void ⇥ st.PrinterError { out.write("/*expr:§*/"(id.index)) }, emit_stmt ← null, emit_block ← null, emit_item ← null }
+        mut FaberCodegen cg ← new_codegen()
+        cg.with_hooks(custom)
+
+        assert generate_ok(cg, m, m.presentation, load_surface("en")) ≡ "fn hooked() → signed {\n    return /*expr:0*/\n}\n"
+    }
+}
