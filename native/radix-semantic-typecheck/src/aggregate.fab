@@ -5,7 +5,7 @@ locale = "en"
 # Aggregate, tuple, list, nominal field, optional, variant, and closing-contract checking.
 # Mirrors crates/radix-semantic-typecheck/src/typecheck/{aggregate,closing}.rs at 81146b3ac.
 # Consumes radix-types, radix-diagnostics, radix-lexer, and radix-hir; zero Cargo builds.
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-diagnostics:span" let span_mod
 import from "radix-lexer:symbol"
 import from "radix-types:ids"
@@ -154,7 +154,7 @@ class AggregateEnv {
     mut list<StructMeta> structs
     mut list<EnumMeta> enums
     mut list<VariantMeta> variants
-    mut diag.DiagnosticBag diagnostics
+    mut diagnostic.DiagnosticBag diagnostics
     mut unsigned error_count
     mut ids.DefId ∪ none closing_contract
     let ids.TypeId error_ty
@@ -172,7 +172,7 @@ class AggregateResult {
 @ public
 fn aggregate_env_new(unsigned unit_id, string file, mut table.TypeTable types) → AggregateEnv {
     let ids.TypeId err_ty ← table.table_error(mut types)
-    return AggregateEnv { unit_id ← unit_id, file ← file, types ← types, structs ← empty, enums ← empty, variants ← empty, diagnostics ← diag.bag_new(), error_count ← 0, closing_contract ← null, error_ty ← err_ty }
+    return AggregateEnv { unit_id ← unit_id, file ← file, types ← types, structs ← empty, enums ← empty, variants ← empty, diagnostics ← diagnostic.bag_new(), error_count ← 0, closing_contract ← null, error_ty ← err_ty }
 }
 
 @ public
@@ -198,7 +198,7 @@ fn env_error_count(AggregateEnv env) → unsigned {
 @ public
 fn env_has_code(AggregateEnv env, string code) → bool {
     for from env.diagnostics.items let item {
-        let string ∪ none eff ← diag.diagnostic_effective_code(item)
+        let string ∪ none eff ← diagnostic.diagnostic_effective_code(item)
 
         if eff ⊭ none {
             if eff ≡ code then return true
@@ -210,29 +210,29 @@ fn env_has_code(AggregateEnv env, string code) → bool {
 
 @ public
 fn emit_diag(mut AggregateEnv env, string code, span_mod.Span span) → void {
-    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, diag.DiagnosticPhase.Typecheck)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.DiagnosticPhase.Typecheck)
 
     if base ⊨ none then return
 
-    let diag.Diagnostic located ← diag.diagnostic_with_file_span(base, env.unit_id, env.file, span)
-    diag.bag_push(mut env.diagnostics, located)
+    let diagnostic.Diagnostic located ← diagnostic.diagnostic_with_file_span(base, env.unit_id, env.file, span)
+    diagnostic.bag_push(mut env.diagnostics, located)
 
-    if diag.diagnostic_is_error(located) {
+    if diagnostic.diagnostic_is_error(located) {
         env.error_count ↑
     }
 }
 
 @ public
-fn emit_diag_args(mut AggregateEnv env, string code, span_mod.Span span, list<diag.DiagnosticArg> args) → void {
-    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, diag.DiagnosticPhase.Typecheck)
+fn emit_diag_args(mut AggregateEnv env, string code, span_mod.Span span, list<diagnostic.DiagnosticArg> args) → void {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.DiagnosticPhase.Typecheck)
 
     if base ⊨ none then return
 
-    let diag.Diagnostic with_loc ← diag.diagnostic_with_file_span(base, env.unit_id, env.file, span)
-    let diag.Diagnostic with_args ← diag.diagnostic_with_args(with_loc, args)
-    diag.bag_push(mut env.diagnostics, with_args)
+    let diagnostic.Diagnostic with_loc ← diagnostic.diagnostic_with_file_span(base, env.unit_id, env.file, span)
+    let diagnostic.Diagnostic with_args ← diagnostic.diagnostic_with_args(with_loc, args)
+    diagnostic.bag_push(mut env.diagnostics, with_args)
 
-    if diag.diagnostic_is_error(with_args) {
+    if diagnostic.diagnostic_is_error(with_args) {
         env.error_count ↑
     }
 }
@@ -764,7 +764,7 @@ fn check_tuple_elements(mut AggregateEnv env, list<TupleItemEntry> items, list<i
 
     if element_types ⊭ none and element_types.length() ≢ items.length() {
         let span_mod.Span arity_span ← when items.length() ≻ 0 then items[0].span else span
-        emit_diag_args(mut env, "E1319", arity_span, [diag.arg_new("actual", "§"(items.length())), diag.arg_new("expected", "§"(element_types.length()))])
+        emit_diag_args(mut env, "E1319", arity_span, [diagnostic.arg_new("actual", "§"(items.length())), diagnostic.arg_new("expected", "§"(element_types.length()))])
     }
 
     mut list<u32> out_members ← empty

@@ -10,7 +10,7 @@ import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-hir:module" let hir
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 
 const unsigned MAX_ALIAS_PEEL_STEPS = 64
 const i128 I128_MAX_VAL = 170141183460469231731687303715884105727
@@ -68,7 +68,7 @@ class ScalarContext {
     let ids.TypeId error_ty
     mut set<u32> field_expr_ids
     mut set<u32> space_def_ids
-    mut diag.DiagnosticBag bag
+    mut diagnostic.DiagnosticBag bag
 }
 
 @ public
@@ -143,7 +143,7 @@ fn scalar_family_is_policy_float(ScalarFamily fam) → bool {
 @ public
 fn context_new(unsigned unit_id, string file, bool is_device, mut table.TypeTable types) → ScalarContext {
     let ids.TypeId err_ty ← table.table_error(mut types)
-    return ScalarContext { unit_id ← unit_id, file ← file, is_device ← is_device, in_query_predicate ← false, error_ty ← err_ty, field_expr_ids ← empty, space_def_ids ← empty, bag ← diag.bag_new() }
+    return ScalarContext { unit_id ← unit_id, file ← file, is_device ← is_device, in_query_predicate ← false, error_ty ← err_ty, field_expr_ids ← empty, space_def_ids ← empty, bag ← diagnostic.bag_new() }
 }
 
 @ public
@@ -163,17 +163,17 @@ fn context_mark_space_def(mut ScalarContext ctx, ids.DefId def_id) → void {
 
 @ public
 fn context_error_count(ScalarContext ctx) → unsigned {
-    return diag.bag_error_count(ctx.bag)
+    return diagnostic.bag_error_count(ctx.bag)
 }
 
 @ public
 fn context_warning_count(ScalarContext ctx) → unsigned {
-    return diag.bag_warning_count(ctx.bag)
+    return diagnostic.bag_warning_count(ctx.bag)
 }
 
 @ public
 fn context_has_code(ScalarContext ctx, string code) → bool {
-    for from diag.bag_items(ctx.bag) let d {
+    for from diagnostic.bag_items(ctx.bag) let d {
         let string ∪ none c ← d.code
 
         if c ⊭ none and c ≡ code {
@@ -186,22 +186,22 @@ fn context_has_code(ScalarContext ctx, string code) → bool {
 
 @ public
 fn emit_scalar_error(mut ScalarContext ctx, string code, string ?, span_mod.Span sp, string message) → void {
-    mut diag.Diagnostic d ← diag.diagnostic_error(diag.Analysis)
-    d ← diag.diagnostic_with_code(d, code)
-    d ← diag.diagnostic_with_diagnostic_id(d, code)
-    d ← diag.diagnostic_with_file_span(d, ctx.unit_id, ctx.file, sp)
-    d ← diag.diagnostic_with_message(d, message)
-    diag.bag_push(mut ctx.bag, d)
+    mut diagnostic.Diagnostic d ← diagnostic.diagnostic_error(diagnostic.Analysis)
+    d ← diagnostic.diagnostic_with_code(d, code)
+    d ← diagnostic.diagnostic_with_diagnostic_id(d, code)
+    d ← diagnostic.diagnostic_with_file_span(d, ctx.unit_id, ctx.file, sp)
+    d ← diagnostic.diagnostic_with_message(d, message)
+    diagnostic.bag_push(mut ctx.bag, d)
 }
 
 @ public
 fn emit_scalar_warning(mut ScalarContext ctx, string code, string ?, span_mod.Span sp, string message) → void {
-    mut diag.Diagnostic d ← diag.diagnostic_warning(diag.Analysis)
-    d ← diag.diagnostic_with_code(d, code)
-    d ← diag.diagnostic_with_diagnostic_id(d, code)
-    d ← diag.diagnostic_with_file_span(d, ctx.unit_id, ctx.file, sp)
-    d ← diag.diagnostic_with_message(d, message)
-    diag.bag_push(mut ctx.bag, d)
+    mut diagnostic.Diagnostic d ← diagnostic.diagnostic_warning(diagnostic.Analysis)
+    d ← diagnostic.diagnostic_with_code(d, code)
+    d ← diagnostic.diagnostic_with_diagnostic_id(d, code)
+    d ← diagnostic.diagnostic_with_file_span(d, ctx.unit_id, ctx.file, sp)
+    d ← diagnostic.diagnostic_with_message(d, message)
+    diagnostic.bag_push(mut ctx.bag, d)
 }
 
 # --- Width queries and interval math (mirrors radix-types numeric_width/numeric_range) ---
@@ -2188,7 +2188,7 @@ import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-hir:module" let hir
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 
 describe "Numeric width and interval widening" {
     test "widens u8+u8 to u16, u8-u8 to i16, u64+u64 to u128, u64-u64 to i128" {
@@ -2593,9 +2593,9 @@ describe "Absence-aware predicates (#5253) and membership order (#5259)" {
         let ids.TypeId ? ← check_scalar_expr(mut m, mut ctx, parse_no_rec, null)
         assert context_has_code(ctx, "E1138")
 
-        let list<diag.Diagnostic> items ← diag.bag_items(ctx.bag)
+        let list<diagnostic.Diagnostic> items ← diagnostic.bag_items(ctx.bag)
         assert items.length() ≻ 0
-        assert diag.phase_name(items[0].phase) ≡ "analysis"
+        assert diagnostic.phase_name(items[0].phase) ≡ "analysis"
         assert (items[0].diagnostic_id ⁇ "") ≡ (items[0].code ⁇ "")
     }
 }

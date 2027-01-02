@@ -10,7 +10,7 @@ locale = "en"
 import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-intrinsics:registry" let intr
 import from "./projection" let proj
 
@@ -270,19 +270,19 @@ class CallContext {
     mut u32 next_infer_var
     mut u32 next_index_var
     mut u32 next_policy_hole
-    mut diag.DiagnosticBag diagnostics
+    mut diagnostic.DiagnosticBag diagnostics
 }
 
 # --- Construction and registration API ---
 
 @ public
 fn call_context_new(ids.UnitId unit) → CallContext {
-    return CallContext { unit ← unit, intrinsics ← intr.registry_default(), functions ← empty, imported_functions ← empty, methods ← empty, method_aliases ← empty, error_conversions ← empty, infer_types ← empty, infer_sizes ← empty, infer_policies ← empty, pending_policy_holes ← [], next_infer_var ← 0, next_index_var ← 0, next_policy_hole ← 0, diagnostics ← diag.bag_new() }
+    return CallContext { unit ← unit, intrinsics ← intr.registry_default(), functions ← empty, imported_functions ← empty, methods ← empty, method_aliases ← empty, error_conversions ← empty, infer_types ← empty, infer_sizes ← empty, infer_policies ← empty, pending_policy_holes ← [], next_infer_var ← 0, next_index_var ← 0, next_policy_hole ← 0, diagnostics ← diagnostic.bag_new() }
 }
 
 @ public
 fn call_context_with_registry(ids.UnitId unit, intr.IntrinsicRegistry registry) → CallContext {
-    return CallContext { unit ← unit, intrinsics ← registry, functions ← empty, imported_functions ← empty, methods ← empty, method_aliases ← empty, error_conversions ← empty, infer_types ← empty, infer_sizes ← empty, infer_policies ← empty, pending_policy_holes ← [], next_infer_var ← 0, next_index_var ← 0, next_policy_hole ← 0, diagnostics ← diag.bag_new() }
+    return CallContext { unit ← unit, intrinsics ← registry, functions ← empty, imported_functions ← empty, methods ← empty, method_aliases ← empty, error_conversions ← empty, infer_types ← empty, infer_sizes ← empty, infer_policies ← empty, pending_policy_holes ← [], next_infer_var ← 0, next_index_var ← 0, next_policy_hole ← 0, diagnostics ← diagnostic.bag_new() }
 }
 
 @ public
@@ -328,7 +328,7 @@ fn call_register_error_conversion(mut CallContext ctx, ids.TypeId from_ty, ids.T
     ctx.error_conversions[error_conversion_key(from_ty, to_ty)] ← true
 }
 
-fn is_error_diag(diag.Diagnostic item) → bool {
+fn is_error_diag(diagnostic.Diagnostic item) → bool {
     match item.severity {
         case Warning then return false
         case Info then return false
@@ -376,27 +376,27 @@ fn call_error_codes(CallContext ctx) → list<string> {
 
 @ public
 fn call_clear_diagnostics(mut CallContext ctx) → void {
-    ctx.diagnostics ← diag.bag_new()
+    ctx.diagnostics ← diagnostic.bag_new()
 }
 
 # --- Diagnostic emission ---
 
 fn emit_error(mut CallContext ctx, string code, span_mod.Span span, string detail) → void {
-    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, Analysis)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Analysis)
 
     if base ⊨ none then return
 
-    let diag.Diagnostic d ← diag.diagnostic_with_message(diag.diagnostic_with_file_span(base, ctx.unit.value, "", span), detail)
-    diag.bag_push(mut ctx.diagnostics, d)
+    let diagnostic.Diagnostic d ← diagnostic.diagnostic_with_message(diagnostic.diagnostic_with_file_span(base, ctx.unit.value, "", span), detail)
+    diagnostic.bag_push(mut ctx.diagnostics, d)
 }
 
-fn emit_error_with_args(mut CallContext ctx, string code, span_mod.Span span, string detail, list<diag.DiagnosticArg> args) → void {
-    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, Analysis)
+fn emit_error_with_args(mut CallContext ctx, string code, span_mod.Span span, string detail, list<diagnostic.DiagnosticArg> args) → void {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Analysis)
 
     if base ⊨ none then return
 
-    let diag.Diagnostic d ← diag.diagnostic_with_args(diag.diagnostic_with_message(diag.diagnostic_with_file_span(base, ctx.unit.value, "", span), detail), args)
-    diag.bag_push(mut ctx.diagnostics, d)
+    let diagnostic.Diagnostic d ← diagnostic.diagnostic_with_args(diagnostic.diagnostic_with_message(diagnostic.diagnostic_with_file_span(base, ctx.unit.value, "", span), detail), args)
+    diagnostic.bag_push(mut ctx.diagnostics, d)
 }
 
 fn error_type(mut table.TypeTable types) → ids.TypeId {
@@ -647,7 +647,7 @@ fn bind_policy_hole(mut CallContext ctx, u32 hole_id, string word, span_mod.Span
 
     if existing ≡ word then return true
 
-    emit_error_with_args(mut ctx, CODE_POLICY_HOLE_CONFLICT, span, "conflicting policy hole inference", [diag.arg_new("expected", existing), diag.arg_new("found", word)])
+    emit_error_with_args(mut ctx, CODE_POLICY_HOLE_CONFLICT, span, "conflicting policy hole inference", [diagnostic.arg_new("expected", existing), diagnostic.arg_new("found", word)])
     return false
 }
 
@@ -1355,7 +1355,7 @@ fn bind_declared_size_params(mut table.TypeTable types, mut CallContext ctx, lis
 
 fn bind_policy_word(mut CallContext ctx, GenericParamDecl decl, string word, span_mod.Span span, mut GenericBindResult res) → bool {
     if decl.policy_domain.length() ≻ 0 and word ∉ decl.policy_domain {
-        emit_error_with_args(mut ctx, CODE_POLICY_ARG_OUTSIDE_DOMAIN, span, "policy argument outside declared domain", [diag.arg_new("policy", word)])
+        emit_error_with_args(mut ctx, CODE_POLICY_ARG_OUTSIDE_DOMAIN, span, "policy argument outside declared domain", [diagnostic.arg_new("policy", word)])
         res.ok ← false
         return false
     }
@@ -1458,17 +1458,17 @@ fn check_call_marker(mut CallContext ctx, CallArgInput arg, ParamSig param) → 
     let bool is_mut_own_copy ← same_marker(arg.marker, ArgMut) or same_marker(arg.marker, ArgOwn) or same_marker(arg.marker, ArgCopy)
 
     if req ⊭ none and ¬ has_written {
-        emit_error_with_args(mut ctx, CODE_CALL_MARKER_MISSING, arg.span, "missing required call-site ownership marker", [diag.arg_new("expected", marker_name(req)), diag.arg_new("found", "none")])
+        emit_error_with_args(mut ctx, CODE_CALL_MARKER_MISSING, arg.span, "missing required call-site ownership marker", [diagnostic.arg_new("expected", marker_name(req)), diagnostic.arg_new("found", "none")])
         return false
     }
 
     if req ⊭ none and has_written and ¬ same_marker(req, arg.marker) {
-        emit_error_with_args(mut ctx, CODE_CALL_MARKER_MISMATCH, arg.span, "call-site ownership marker does not match parameter mode", [diag.arg_new("expected", marker_name(req)), diag.arg_new("found", marker_name(arg.marker))])
+        emit_error_with_args(mut ctx, CODE_CALL_MARKER_MISMATCH, arg.span, "call-site ownership marker does not match parameter mode", [diagnostic.arg_new("expected", marker_name(req)), diagnostic.arg_new("found", marker_name(arg.marker))])
         return false
     }
 
     if req ⊨ none and is_mut_own_copy {
-        emit_error_with_args(mut ctx, CODE_CALL_MARKER_ON_READONLY, arg.span, "ownership marker on read-only parameter", [diag.arg_new("expected", "none"), diag.arg_new("found", marker_name(arg.marker))])
+        emit_error_with_args(mut ctx, CODE_CALL_MARKER_ON_READONLY, arg.span, "ownership marker on read-only parameter", [diagnostic.arg_new("expected", "none"), diagnostic.arg_new("found", marker_name(arg.marker))])
         return false
     }
 
@@ -1641,7 +1641,7 @@ fn resolve_imported_function_call(mut table.TypeTable types, proj.ProjectionCont
 
     if sig ⊨ none {
         let string qname ← "§.§"(namespace_name, name)
-        emit_error_with_args(mut ctx, CODE_NAMESPACE_MISSING_EXPORT, span, "imported namespace does not export requested function", [diag.arg_new("name", qname)])
+        emit_error_with_args(mut ctx, CODE_NAMESPACE_MISSING_EXPORT, span, "imported namespace does not export requested function", [diagnostic.arg_new("name", qname)])
         return failed_selection(mut types, variant OriginNamespaceIntrinsic { namespace_name ← namespace_name, canonical_name ← name }, qname)
     }
 
@@ -2068,7 +2068,7 @@ fn resolve_method_call(mut table.TypeTable types, mut proj.ProjectionContext pro
         emit_error(mut ctx, CODE_UNSUPPORTED_ATOMIC_METHOD, span, "unsupported atomic method")
     }
     else {
-        emit_error_with_args(mut ctx, CODE_UNKNOWN_METHOD, span, "unknown method on receiver", [diag.arg_new("method", method_spelling)])
+        emit_error_with_args(mut ctx, CODE_UNKNOWN_METHOD, span, "unknown method on receiver", [diagnostic.arg_new("method", method_spelling)])
     }
 
     return failed_selection(mut types, variant OriginDynamicValue, method_spelling)
@@ -2082,7 +2082,7 @@ fn resolve_namespace_intrinsic_call(mut table.TypeTable types, mut CallContext c
     let intr.NamespaceIntrinsic ∪ none row ← when exact ⊭ none then exact else intr.lookup_namespace_method_by_name(ctx.intrinsics, namespace_name, canonical)
 
     if row ⊨ none {
-        emit_error_with_args(mut ctx, CODE_NAMESPACE_MISSING_EXPORT, span, "unknown namespace intrinsic", [diag.arg_new("name", "§.§"(namespace_name, canonical))])
+        emit_error_with_args(mut ctx, CODE_NAMESPACE_MISSING_EXPORT, span, "unknown namespace intrinsic", [diagnostic.arg_new("name", "§.§"(namespace_name, canonical))])
         return failed_selection(mut types, origin, canonical)
     }
 
@@ -2152,7 +2152,7 @@ fn namespace_result_type(mut table.TypeTable types, intr.NamespaceReturnKind kin
 import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:diagnostic"
 import from "radix-intrinsics:registry" let intr
 import from "./projection" let proj
 
@@ -2712,9 +2712,9 @@ describe "Methods, imported functions, projection fields, and intrinsics" {
 
         let SelectedDefinition bad ← resolve_namespace_intrinsic_call(mut types, mut ctx, "tensor", "creata", [], [make_arg(i64_ty, ArgNone)], make_span())
         assert ¬ bad.ok
-        let list<diag.Diagnostic> items ← diag.bag_items(ctx.diagnostics)
+        let list<diagnostic.Diagnostic> items ← diagnostic.bag_items(ctx.diagnostics)
         assert items.length() ≻ 0
-        assert diag.phase_name(items[0].phase) ≡ "analysis"
+        assert diagnostic.phase_name(items[0].phase) ≡ "analysis"
         assert (items[0].diagnostic_id ⁇ "") ≡ (items[0].code ⁇ "")
     }
 }

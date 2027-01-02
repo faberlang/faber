@@ -1,0 +1,20 @@
+[package]
+name = "radix_semantic"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[library]
+provider = "radix-semantic"
+
+[locale]
+locale = "en"
+
+[format]
+style = "common"

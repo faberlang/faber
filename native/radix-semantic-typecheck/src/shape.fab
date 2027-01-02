@@ -10,8 +10,8 @@ locale = "en"
 import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-diagnostics:span" let span_mod
-import from "radix-diagnostics:diagnostic" let diag_mod
-import from "./projection" let proj_mod
+import from "radix-diagnostics:diagnostic"
+import from "./projection" let proj
 
 # Disjoint index base for symbolic/runtime/arithmetic index terms not yet in E1 TypeTable.
 @ public
@@ -248,25 +248,25 @@ class RuntimeSizeBinding {
 
 @ public
 class PointStoreObligation {
-    let proj_mod.SpaceRefId destination
+    let proj.SpaceRefId destination
     let ids.TypeId destination_ty
     let span_mod.Span span
 }
 
 @ public
 class FieldAccessFact {
-    let proj_mod.SpaceRefId key_domain
-    let proj_mod.SpaceRefId field_domain
-    let proj_mod.FieldLayout layout
+    let proj.SpaceRefId key_domain
+    let proj.SpaceRefId field_domain
+    let proj.FieldLayout layout
     let bool is_write
     let u64 ∪ none static_address
 }
 
 @ public
 class FieldLaneProof {
-    let proj_mod.SpaceRefId loop_domain
-    let proj_mod.SpaceRefId field_domain
-    let proj_mod.FieldLayout layout
+    let proj.SpaceRefId loop_domain
+    let proj.SpaceRefId field_domain
+    let proj.FieldLayout layout
     let bool is_write
     let bool independent_element
     let u8 ∪ none packed_bits
@@ -524,7 +524,7 @@ class ShapeContext {
     mut map<u32, ids.TypeId> type_infer_subs
     mut ShapeObligationTable obligations
     mut map<u32, NamedGroupReductionPlan> named_group_reductions
-    mut list<diag_mod.Diagnostic> diagnostics
+    mut list<diagnostic.Diagnostic> diagnostics
     mut bool is_kernel_entry
     mut bool is_device_function
     mut u32 next_infer_var
@@ -549,30 +549,30 @@ fn check_unit(ids.UnitId expected, ids.UnitId actual) → void ⇥ ShapeError {
 }
 
 fn emit_diag(mut ShapeContext ctx, string code, span_mod.Span span) → void {
-    let diag_mod.Diagnostic ∪ none base ← diag_mod.diagnostic_from_flat_id(code, Typecheck)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Typecheck)
 
     if base ⊨ none then return
 
-    ctx.diagnostics.append(diag_mod.diagnostic_with_file_span(base, ctx.unit.value, "", span))
+    ctx.diagnostics.append(diagnostic.diagnostic_with_file_span(base, ctx.unit.value, "", span))
 }
 
 fn emit_diag_arg(mut ShapeContext ctx, string code, span_mod.Span span, string name, string value) → void {
-    let diag_mod.Diagnostic ∪ none base ← diag_mod.diagnostic_from_flat_id(code, Typecheck)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Typecheck)
 
     if base ⊨ none then return
 
-    let diag_mod.Diagnostic with_span ← diag_mod.diagnostic_with_file_span(base, ctx.unit.value, "", span)
-    ctx.diagnostics.append(diag_mod.diagnostic_with_arg(with_span, name, value))
+    let diagnostic.Diagnostic with_span ← diagnostic.diagnostic_with_file_span(base, ctx.unit.value, "", span)
+    ctx.diagnostics.append(diagnostic.diagnostic_with_arg(with_span, name, value))
 }
 
 fn emit_diag_args2(mut ShapeContext ctx, string code, span_mod.Span span, string k1, string v1, string k2, string v2) → void {
-    let diag_mod.Diagnostic ∪ none base ← diag_mod.diagnostic_from_flat_id(code, Typecheck)
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Typecheck)
 
     if base ⊨ none then return
 
-    let diag_mod.Diagnostic d1 ← diag_mod.diagnostic_with_file_span(base, ctx.unit.value, "", span)
-    let diag_mod.Diagnostic d2 ← diag_mod.diagnostic_with_arg(d1, k1, v1)
-    ctx.diagnostics.append(diag_mod.diagnostic_with_arg(d2, k2, v2))
+    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_file_span(base, ctx.unit.value, "", span)
+    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, k1, v1)
+    ctx.diagnostics.append(diagnostic.diagnostic_with_arg(d2, k2, v2))
 }
 
 # --- Arithmetic helpers (shape.rs) ---
@@ -659,7 +659,7 @@ fn shape_diagnostic_count(ShapeContext ctx) → unsigned {
 @ public
 fn shape_has_diagnostic(ShapeContext ctx, string code) → bool {
     for from ctx.diagnostics let d {
-        let string ∪ none eff ← diag_mod.diagnostic_effective_code(d)
+        let string ∪ none eff ← diagnostic.diagnostic_effective_code(d)
 
         if eff ⊭ none and eff ≡ code then return true
     }
@@ -874,7 +874,7 @@ fn resolve_type_shallow(table.TypeTable types, ShapeContext ctx, ids.TypeId ty) 
 }
 
 fn is_overlay_type(ids.TypeId id) → bool {
-    return id.index ≽ proj_mod.EXT_TYPE_INDEX_BASE
+    return id.index ≽ proj.EXT_TYPE_INDEX_BASE
 }
 
 # --- Dimension evaluation, extraction, metadata, and formatting ---
@@ -2946,7 +2946,7 @@ fn find_key_symbol(u32 slot, GroupKeyExpr key, list<GroupKeyCandidate> candidate
     return null
 }
 
-fn check_one_labeled_coord(table.TypeTable types, proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, LabeledCoordinate w, span_mod.Span source_span) → bool {
+fn check_one_labeled_coord(table.TypeTable types, proj.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, LabeledCoordinate w, span_mod.Span source_span) → bool {
     let bool is_space_or_field ← is_space_named_source(types, pctx, source_ty) or is_field_ext_type(pctx, source_ty)
 
     if ¬ is_space_or_field {
@@ -2955,7 +2955,7 @@ fn check_one_labeled_coord(table.TypeTable types, proj_mod.ProjectionContext pct
     }
 
     do {
-        let proj_mod.ProjectionLookup found ← proj_mod.lookup_named_projection(types, pctx, source_ty, w.label)
+        let proj.ProjectionLookup found ← proj.lookup_named_projection(types, pctx, source_ty, w.label)
 
         match found {
             case Absent {
@@ -2966,8 +2966,8 @@ fn check_one_labeled_coord(table.TypeTable types, proj_mod.ProjectionContext pct
                 emit_diag_arg(mut ctx, DIAG_LABELED_APUD_AXIS_AMBIGUOUS, source_span, "axis", "§"(w.label.raw))
                 return false
             }
-            case Resolved let proj {
-                let proj_mod.AxisDomainMapping ∪ none mapping ← proj.domain_mapping
+            case Resolved let resolved_proj {
+                let proj.AxisDomainMapping ∪ none mapping ← resolved_proj.domain_mapping
 
                 if mapping ⊨ none {
                     emit_diag(mut ctx, DIAG_LABELED_APUD_REQUIRES_SPACE, source_span)
@@ -2989,7 +2989,7 @@ fn check_one_labeled_coord(table.TypeTable types, proj_mod.ProjectionContext pct
     }
 }
 
-fn check_labeled_coordinates(table.TypeTable types, proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, list<LabeledCoordinate> labels, span_mod.Span source_span) → bool {
+fn check_labeled_coordinates(table.TypeTable types, proj.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, list<LabeledCoordinate> labels, span_mod.Span source_span) → bool {
     if labels.length() ≡ 0 then return true
 
     mut set<u32> seen_names ← empty
@@ -3015,7 +3015,7 @@ fn check_labeled_coordinates(table.TypeTable types, proj_mod.ProjectionContext p
 # Resolve fresh `per [name]` candidates via #5286 `lookup_named_projection` and
 # #5255 `effective_projection_read_type` so optional fields wrap once and applied
 # generic compound member types intern cleanly.
-fn resolve_group_candidates(mut table.TypeTable types, mut proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, ids.TypeId elem_ty, bool is_space_or_field, list<GroupKeyCandidate> candidates, span_mod.Span group_span) → list<BoundKeyCandidate> ∪ none {
+fn resolve_group_candidates(mut table.TypeTable types, mut proj.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, ids.TypeId elem_ty, bool is_space_or_field, list<GroupKeyCandidate> candidates, span_mod.Span group_span) → list<BoundKeyCandidate> ∪ none {
     mut list<BoundKeyCandidate> bound ← empty
     mut bool failed ← false
 
@@ -3035,25 +3035,25 @@ fn resolve_group_candidates(mut table.TypeTable types, mut proj_mod.ProjectionCo
     return bound
 }
 
-fn resolve_one_candidate(mut table.TypeTable types, mut proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, ids.TypeId elem_ty, bool is_space_or_field, GroupKeyCandidate cand, span_mod.Span group_span) → BoundKeyCandidate ∪ none {
+fn resolve_one_candidate(mut table.TypeTable types, mut proj.ProjectionContext pctx, mut ShapeContext ctx, ids.TypeId source_ty, ids.TypeId elem_ty, bool is_space_or_field, GroupKeyCandidate cand, span_mod.Span group_span) → BoundKeyCandidate ∪ none {
     do {
         mut ids.TypeId eff_source ← source_ty
-        mut proj_mod.ProjectionLookup found ← proj_mod.lookup_named_projection(types, pctx, source_ty, cand.name)
+        mut proj.ProjectionLookup found ← proj.lookup_named_projection(types, pctx, source_ty, cand.name)
 
         if ¬ is_space_or_field {
             match found {
                 case Absent {
                     eff_source ← elem_ty
-                    found ← proj_mod.lookup_named_projection(types, pctx, elem_ty, cand.name)
+                    found ← proj.lookup_named_projection(types, pctx, elem_ty, cand.name)
                 }
                 default {}
             }
         }
 
         match found {
-            case Resolved let proj {
-                let ids.TypeId eff_ty ← proj_mod.effective_projection_read_type(mut types, mut pctx, eff_source, proj)
-                let bool is_rec ← proj.domain_mapping ⊨ none
+            case Resolved let resolved_proj {
+                let ids.TypeId eff_ty ← proj.effective_projection_read_type(mut types, mut pctx, eff_source, resolved_proj)
+                let bool is_rec ← resolved_proj.domain_mapping ⊨ none
                 return BoundKeyCandidate { def_id ← cand.def_id, name ← cand.name, ty ← eff_ty, is_record_member ← is_rec }
             }
             case Absent {
@@ -3096,14 +3096,14 @@ fn enrich_group_keys_with_candidates(list<GroupKeyExpr> keys, list<GroupKeyCandi
     return out
 }
 
-fn is_field_ext_type(proj_mod.ProjectionContext pctx, ids.TypeId ty) → bool {
+fn is_field_ext_type(proj.ProjectionContext pctx, ids.TypeId ty) → bool {
     if ¬ is_overlay_type(ty) then return false
 
-    let unsigned slot ← (ty.index - proj_mod.EXT_TYPE_INDEX_BASE) ↦ unsigned ⊥ 0
+    let unsigned slot ← (ty.index - proj.EXT_TYPE_INDEX_BASE) ↦ unsigned ⊥ 0
 
     if slot ≽ pctx.ext_types.length() then return false
 
-    let proj_mod.ExtTypeForm ext ← pctx.ext_types[sidx(slot)]
+    let proj.ExtTypeForm ext ← pctx.ext_types[sidx(slot)]
 
     match ext {
         case ExtField let ?, ?, ? then return true
@@ -3111,7 +3111,7 @@ fn is_field_ext_type(proj_mod.ProjectionContext pctx, ids.TypeId ty) → bool {
     }
 }
 
-fn is_space_named_source(table.TypeTable types, proj_mod.ProjectionContext pctx, ids.TypeId ty) → bool {
+fn is_space_named_source(table.TypeTable types, proj.ProjectionContext pctx, ids.TypeId ty) → bool {
     if is_field_ext_type(pctx, ty) then return false
 
     if is_overlay_type(ty) then return false
@@ -3280,13 +3280,13 @@ fn check_ungrouped_reduction_result(mut table.TypeTable types, mut ShapeContext 
     return result_ty
 }
 
-fn resolve_axis_order_for_symbol(table.TypeTable types, proj_mod.ProjectionContext pctx, ids.TypeId source_ty, ids.SymbolId sym) → u32 ∪ none {
+fn resolve_axis_order_for_symbol(table.TypeTable types, proj.ProjectionContext pctx, ids.TypeId source_ty, ids.SymbolId sym) → u32 ∪ none {
     do {
-        let proj_mod.ProjectionLookup found ← proj_mod.lookup_named_projection(types, pctx, source_ty, sym)
+        let proj.ProjectionLookup found ← proj.lookup_named_projection(types, pctx, source_ty, sym)
 
         match found {
-            case Resolved let proj {
-                let proj_mod.AxisDomainMapping ∪ none mapping ← proj.domain_mapping
+            case Resolved let resolved_proj {
+                let proj.AxisDomainMapping ∪ none mapping ← resolved_proj.domain_mapping
 
                 if mapping ⊨ none then return null
 
@@ -3300,7 +3300,7 @@ fn resolve_axis_order_for_symbol(table.TypeTable types, proj_mod.ProjectionConte
     }
 }
 
-fn resolve_key_axis_order(table.TypeTable types, proj_mod.ProjectionContext pctx, ids.TypeId source_ty, ReductionCheckInput inp, ids.DefId path_def) → u32 ∪ none {
+fn resolve_key_axis_order(table.TypeTable types, proj.ProjectionContext pctx, ids.TypeId source_ty, ReductionCheckInput inp, ids.DefId path_def) → u32 ∪ none {
     for exclusive inp.coord_defs.length() let i {
         if ids.def_id_equal(inp.coord_defs[sidx(i)], path_def) then return i ↦ u32 ⊥ 0
     }
@@ -3316,7 +3316,7 @@ fn resolve_key_axis_order(table.TypeTable types, proj_mod.ProjectionContext pctx
     return null
 }
 
-fn named_space_group_axes_valid(table.TypeTable types, proj_mod.ProjectionContext pctx, ids.TypeId source_ty, ReductionCheckInput inp, list<GroupKeyExpr> keys) → bool {
+fn named_space_group_axes_valid(table.TypeTable types, proj.ProjectionContext pctx, ids.TypeId source_ty, ReductionCheckInput inp, list<GroupKeyExpr> keys) → bool {
     if keys.length() ≡ 0 then return false
 
     mut set<u32> seen_axes ← empty
@@ -3336,7 +3336,7 @@ fn named_space_group_axes_valid(table.TypeTable types, proj_mod.ProjectionContex
     return true
 }
 
-fn check_named_group_reduction_result(mut table.TypeTable types, proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ReductionCheckInput inp, bool is_space, bool is_space_or_field, list<BoundKeyCandidate> bound, ids.TypeId result_ty) → ReductionCheckResult {
+fn check_named_group_reduction_result(mut table.TypeTable types, proj.ProjectionContext pctx, mut ShapeContext ctx, ReductionCheckInput inp, bool is_space, bool is_space_or_field, list<BoundKeyCandidate> bound, ids.TypeId result_ty) → ReductionCheckResult {
     let u32 ∪ none dup_key ← find_duplicate_named_group_key(inp.group_keys, inp.group_candidates, inp.labeled_coords)
 
     if dup_key ⊭ none {
@@ -3367,7 +3367,7 @@ fn check_named_group_reduction_result(mut table.TypeTable types, proj_mod.Projec
     return ReductionCheckResult { result_ty ← table.table_primitive(types, Unknown), bound_candidates ← bound, named_plan ← null }
 }
 
-fn check_device_space_named_group(mut table.TypeTable types, proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ReductionCheckInput inp, list<GroupKeyExpr> enriched_keys, list<BoundKeyCandidate> bound, ids.TypeId result_ty, ids.IndexId exp_shape) → ReductionCheckResult {
+fn check_device_space_named_group(mut table.TypeTable types, proj.ProjectionContext pctx, mut ShapeContext ctx, ReductionCheckInput inp, list<GroupKeyExpr> enriched_keys, list<BoundKeyCandidate> bound, ids.TypeId result_ty, ids.IndexId exp_shape) → ReductionCheckResult {
     let list<NamedGroupKeySpec> ∪ none validated ← validate_named_group_slot_keys(types, mut ctx, enriched_keys, table.table_primitive(types, Unknown))
 
     if validated ⊨ none then return ReductionCheckResult { result_ty ← table.table_error(mut types), bound_candidates ← bound, named_plan ← null }
@@ -3387,7 +3387,7 @@ fn check_device_space_named_group(mut table.TypeTable types, proj_mod.Projection
 }
 
 @ public
-fn check_reduction_expr(mut table.TypeTable types, mut proj_mod.ProjectionContext pctx, mut ShapeContext ctx, ReductionCheckInput inp) → ReductionCheckResult {
+fn check_reduction_expr(mut table.TypeTable types, mut proj.ProjectionContext pctx, mut ShapeContext ctx, ReductionCheckInput inp) → ReductionCheckResult {
     let bool is_field ← is_field_ext_type(pctx, inp.source_ty)
     let bool is_space ← is_space_named_source(types, pctx, inp.source_ty)
     let bool is_space_or_field ← is_space or is_field
@@ -3634,17 +3634,17 @@ fn check_scan_expr(mut table.TypeTable types, mut ShapeContext ctx, ScanCheckInp
 import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-diagnostics:span" let span_mod
-import from "./projection" let proj_mod
+import from "./projection" let proj
 
-fn make_int_values_domain(mut table.TypeTable types, ids.DefId space_id, ids.DefId axis_id, ids.SymbolId name, u32 order, ids.TypeId ty, list<i128> values) → proj_mod.SpaceAxisSpec {
+fn make_int_values_domain(mut table.TypeTable types, ids.DefId space_id, ids.DefId axis_id, ids.SymbolId name, u32 order, ids.TypeId ty, list<i128> values) → proj.SpaceAxisSpec {
     let ids.IndexId extent ← table.table_intern_index(mut types, variant Literal { value ← values.length() ↦ u64 ⊥ 0 })
-    mut list<proj_mod.SpaceAxisValue> axis_vals ← empty
+    mut list<proj.SpaceAxisValue> axis_vals ← empty
 
     for from values let v {
         axis_vals.append(variant AxisInt { value ← v })
     }
 
-    return proj_mod.SpaceAxisSpec { def_id ← axis_id, origin ← null, name ← name, order ← order, ty ← ty, domain ← variant DomainValues { values ← axis_vals }, extent ← extent, requires_runtime_uniqueness_check ← false }
+    return proj.SpaceAxisSpec { def_id ← axis_id, origin ← null, name ← name, order ← order, ty ← ty, domain ← variant DomainValues { values ← axis_vals }, extent ← extent, requires_runtime_uniqueness_check ← false }
 }
 
 fn make_lit_tuple(mut table.TypeTable types, mut ShapeContext ctx, list<u64> vals) → ids.IndexId {
@@ -3893,7 +3893,7 @@ describe "Reductions (#5254 and #5255) and named/record grouping" {
     test "named axis group accepts valid int keys and rejects float/bool/second/labeled bad keys (E1008)" {
         let ids.UnitId u ← ids.unit_id_new(1)
         mut table.TypeTable types ← table.table_new(u)
-        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut proj.ProjectionContext pctx ← proj.projection_context_new(u)
         mut ShapeContext ctx ← shape_context_new(u)
         let span_mod.Span sp ← span_mod.span_default()
         let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
@@ -3903,9 +3903,9 @@ describe "Reductions (#5254 and #5255) and named/record grouping" {
         let ids.SymbolId rate ← ids.symbol_id_new(u, 2)
         let ids.SymbolId flag ← ids.symbol_id_new(u, 3)
         let ids.DefId space_id ← ids.def_id_new(u, 4200)
-        let proj_mod.SpaceDomainSpec spec ← proj_mod.SpaceDomainSpec { space_def_id ← space_id, axes ← [make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4201), year, 0, i32_ty, [2020 ∷ i128, 2021 ∷ i128]), make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4202), rate, 1, f32_ty, [1 ∷ i128]), make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4203), flag, 2, bool_ty, [0 ∷ i128])], predicate ← variant PredBool { value ← true } }
+        let proj.SpaceDomainSpec spec ← proj.SpaceDomainSpec { space_def_id ← space_id, axes ← [make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4201), year, 0, i32_ty, [2020 ∷ i128, 2021 ∷ i128]), make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4202), rate, 1, f32_ty, [1 ∷ i128]), make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4203), flag, 2, bool_ty, [0 ∷ i128])], predicate ← variant PredBool { value ← true } }
         do {
-            proj_mod.projection_register_space_domain(mut pctx, space_id, spec)
+            proj.projection_register_space_domain(mut pctx, space_id, spec)
             let ids.TypeId space_ty ← table.table_intern(mut types, variant Space { def_raw ← space_id.raw })
 
             # Valid positional + named int group -> map<(signed, i32), i32>
@@ -3960,7 +3960,7 @@ describe "Reductions (#5254 and #5255) and named/record grouping" {
     test "named record group resolves generic and optional fields via effective_projection_read_type (#5255)" {
         let ids.UnitId u ← ids.unit_id_new(1)
         mut table.TypeTable types ← table.table_new(u)
-        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut proj.ProjectionContext pctx ← proj.projection_context_new(u)
         mut ShapeContext ctx ← shape_context_new(u)
         let span_mod.Span sp ← span_mod.span_default()
         let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
@@ -3971,10 +3971,10 @@ describe "Reductions (#5254 and #5255) and named/record grouping" {
         let ids.DefId row_def ← ids.def_id_new(u, 4400)
         let ids.TypeId row_base ← table.table_intern(mut types, variant Struct { def_raw ← row_def.raw })
         do {
-            proj_mod.projection_register_struct_field(mut pctx, row_def, key_sym, proj_mod.StructFieldInfo { ty ← t_param, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
-            proj_mod.projection_register_struct_field(mut pctx, row_def, opt_sym, proj_mod.StructFieldInfo { ty ← t_param, optional ← true, required ← false, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
-            proj_mod.projection_register_type_params(mut pctx, row_def, [t_sym])
-            let ids.TypeId row_i32 ← proj_mod.projection_intern_applied(mut pctx, row_base, [variant ArgType { ty ← i32_ty }])
+            proj.projection_register_struct_field(mut pctx, row_def, key_sym, proj.StructFieldInfo { ty ← t_param, optional ← false, required ← true, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            proj.projection_register_struct_field(mut pctx, row_def, opt_sym, proj.StructFieldInfo { ty ← t_param, optional ← true, required ← false, span ← sp, modifier ← FieldLet, visibility ← VisPublic })
+            proj.projection_register_type_params(mut pctx, row_def, [t_sym])
+            let ids.TypeId row_i32 ← proj.projection_intern_applied(mut pctx, row_base, [variant ArgType { ty ← i32_ty }])
             let ids.TypeId list_row ← table.table_intern(mut types, variant Array { elem ← row_i32.index })
 
             # Generic non-optional key instantiates to i32 and records NamedGroupReductionPlan
@@ -4000,7 +4000,7 @@ describe "Reductions (#5254 and #5255) and named/record grouping" {
     test "labeled axis order mismatch emits E2074 and unknown group key emits E2077" {
         let ids.UnitId u ← ids.unit_id_new(1)
         mut table.TypeTable types ← table.table_new(u)
-        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut proj.ProjectionContext pctx ← proj.projection_context_new(u)
         mut ShapeContext ctx ← shape_context_new(u)
         let span_mod.Span sp ← span_mod.span_default()
         let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
@@ -4008,9 +4008,9 @@ describe "Reductions (#5254 and #5255) and named/record grouping" {
         let ids.SymbolId y_sym ← ids.symbol_id_new(u, 31)
         let ids.SymbolId z_sym ← ids.symbol_id_new(u, 32)
         let ids.DefId space_id ← ids.def_id_new(u, 4500)
-        let proj_mod.SpaceDomainSpec spec ← proj_mod.SpaceDomainSpec { space_def_id ← space_id, axes ← [make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4501), x_sym, 0, i32_ty, [0 ∷ i128, 1 ∷ i128]), make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4502), y_sym, 1, i32_ty, [0 ∷ i128, 1 ∷ i128])], predicate ← variant PredBool { value ← true } }
+        let proj.SpaceDomainSpec spec ← proj.SpaceDomainSpec { space_def_id ← space_id, axes ← [make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4501), x_sym, 0, i32_ty, [0 ∷ i128, 1 ∷ i128]), make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4502), y_sym, 1, i32_ty, [0 ∷ i128, 1 ∷ i128])], predicate ← variant PredBool { value ← true } }
         do {
-            proj_mod.projection_register_space_domain(mut pctx, space_id, spec)
+            proj.projection_register_space_domain(mut pctx, space_id, spec)
             let ids.TypeId space_ty ← table.table_intern(mut types, variant Space { def_raw ← space_id.raw })
             mut ReductionCheckInput swapped ← make_base_reduction_input(u, ids.hir_id_new(u, 30), OpSum, space_ty, i32_ty, i32_ty, sp)
             swapped ← ReductionCheckInput { has_group ← true, labeled_coords ← [LabeledCoordinate { slot ← 0, label_local ← ids.def_id_new(u, 7001), label ← y_sym, span ← sp }], group_keys ← [GroupKeyExpr { path_def ← ids.def_id_new(u, 7001), expr_ty ← i32_ty, is_positional_coord ← false, is_literal ← false, span ← sp }] } from swapped
@@ -4120,7 +4120,7 @@ describe "Review #5343 regressions" {
     test "widens host Sum/Product reductions and scans and preserves device widths" {
         let ids.UnitId u ← ids.unit_id_new(1)
         mut table.TypeTable types ← table.table_new(u)
-        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut proj.ProjectionContext pctx ← proj.projection_context_new(u)
         mut ShapeContext ctx ← shape_context_new(u)
         let span_mod.Span sp ← span_mod.span_default()
         let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
@@ -4152,7 +4152,7 @@ describe "Review #5343 regressions" {
     test "wraps ungrouped extrema over zero or symbolic extents and unwraps grouped tensor-of-option" {
         let ids.UnitId u ← ids.unit_id_new(1)
         mut table.TypeTable types ← table.table_new(u)
-        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut proj.ProjectionContext pctx ← proj.projection_context_new(u)
         mut ShapeContext ctx ← shape_context_new(u)
         let span_mod.Span sp ← span_mod.span_default()
         let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant I32 })
@@ -4186,7 +4186,7 @@ describe "Review #5343 regressions" {
     test "emits E2024 for unknown labeled axis, dedups fn/store relations, and emits E1010 on bad device space key" {
         let ids.UnitId u ← ids.unit_id_new(1)
         mut table.TypeTable types ← table.table_new(u)
-        mut proj_mod.ProjectionContext pctx ← proj_mod.projection_context_new(u)
+        mut proj.ProjectionContext pctx ← proj.projection_context_new(u)
         mut ShapeContext ctx ← shape_context_new(u)
         let span_mod.Span sp1 ← span_mod.span_new(1, 5)
         let span_mod.Span sp2 ← span_mod.span_new(6, 10)
@@ -4194,9 +4194,9 @@ describe "Review #5343 regressions" {
         let ids.SymbolId x_sym ← ids.symbol_id_new(u, 40)
         let ids.SymbolId missing_sym ← ids.symbol_id_new(u, 41)
         let ids.DefId space_id ← ids.def_id_new(u, 4600)
-        let proj_mod.SpaceDomainSpec spec ← proj_mod.SpaceDomainSpec { space_def_id ← space_id, axes ← [make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4601), x_sym, 0, i32_ty, [0 ∷ i128, 1 ∷ i128])], predicate ← variant PredBool { value ← true } }
+        let proj.SpaceDomainSpec spec ← proj.SpaceDomainSpec { space_def_id ← space_id, axes ← [make_int_values_domain(mut types, space_id, ids.def_id_new(u, 4601), x_sym, 0, i32_ty, [0 ∷ i128, 1 ∷ i128])], predicate ← variant PredBool { value ← true } }
         do {
-            proj_mod.projection_register_space_domain(mut pctx, space_id, spec)
+            proj.projection_register_space_domain(mut pctx, space_id, spec)
             let ids.TypeId space_ty ← table.table_intern(mut types, variant Space { def_raw ← space_id.raw })
 
             mut ReductionCheckInput bad_label ← make_base_reduction_input(u, ids.hir_id_new(u, 120), OpSum, space_ty, i32_ty, i32_ty, sp1)
