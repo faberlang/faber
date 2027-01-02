@@ -1,0 +1,1899 @@
++++ toml
+locale = "en"
+
++++ faber
+# Tensor/matrix indexing, slicing, shaped expressions, reductions, sorts, scans,
+# and computational space declaration/expression emission for F6 (#5043).
+# Mirrors `crates/radix-hir-faber/src/expr/{reduction,loops}.rs`, `calls.rs` indexing,
+# and `decl.rs` space printing. Never materializes a finite domain to print it.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "./writer" let w
+import from "./state" let st
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./types" let types_mod
+import from "./aggregate" let agg
+
+const unsigned MAX_SPACE_EXPR_DEPTH = 64
+
+# --- Shared emission environment ---
+
+@ public
+class ShapedEnv {
+    let st.PrinterContext ctx
+    let names_mod.NameTable names
+    let mod.PrinterHooks hooks
+}
+
+@ public
+fn new_shaped_env(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks) → ShapedEnv {
+    return ShapedEnv { ctx ← ctx, names ← names, hooks ← hooks }
+}
+
+fn agg_env(ShapedEnv env) → agg.AggregateEnv {
+    return agg.new_aggregate_env(env.ctx, env.names, env.hooks)
+}
+
+fn emit_child_expr(ShapedEnv env, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mod.emit_expr_node(env.ctx, env.hooks, expr_id, mut out)
+}
+
+fn emit_child_block(ShapedEnv env, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mod.emit_block_node(env.ctx, env.hooks, block_id, mut out)
+}
+
+fn lookup_err(string detail) → st.PrinterError {
+    return variant ModuleLookupError { message ← detail, detail ← detail }
+}
+
+fn unknown_shaped(string family, string detail, u32 node_id) → st.PrinterError {
+    return variant UnknownNodeKind { message ← "unsupported § node kind '§' (id=§)"(family, detail, node_id), family ← family, detail ← detail, node_id ← node_id }
+}
+
+fn resolve_sym_checked(ShapedEnv env, symbol.SymbolId sym) → string ⇥ st.PrinterError {
+    return env.ctx.resolve_symbol(sym)
+}
+
+fn write_optional_binder_name(ShapedEnv env, symbol.SymbolId name, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string resolved ← resolve_sym_checked(env, name)
+
+    if resolved.starts_with("__itera_element_") {
+        out.write("?")
+        return
+    }
+
+    out.write(resolved)
+}
+
+fn write_loop_binder_marker(ShapedEnv env, bool mutable, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string imm ← env.ctx.surface.keyword("sit")
+
+    if ¬ mutable {
+        out.write(imm)
+        return
+    }
+
+    if imm ≢ "sit" {
+        out.write(imm)
+        out.write(" ")
+    }
+
+    out.write(env.ctx.surface.keyword("varia"))
+}
+
+# --- Indexing, slicing, and shaped expressions ---
+
+@ public
+class SliceSpec {
+    let hir.HirExprId ∪ none start
+    let hir.HirExprId ∪ none end
+    let hir.HirExprId ∪ none step
+    let agg.RangeKind kind
+}
+
+@ public
+enum ShapedUnaryOp {
+    Transpose
+}
+
+@ public
+enum ShapedBinOp {
+    Dot,
+    TensorProduct,
+    Hadamard,
+    HadamardDiv,
+    Cross,
+    Max,
+    Min,
+    Below,
+    BelowEq,
+    Above,
+    AboveEq
+}
+
+@ public
+enum ShapedConvDir {
+    IntoTarget,
+    FromSource
+}
+
+fn is_tuple_keyed_map(ShapedEnv env, ids.TypeId ∪ none ty_opt) → bool ⇥ st.PrinterError {
+    if ty_opt ⊨ none then return false
+
+    let table.TypeForm form ← env.ctx.lookup_type(ty_opt)
+    let string key ← table.structural_key(form)
+
+    if ¬ key.starts_with("MP:") then return false
+
+    let list<string> parts ← key.split(":")
+
+    if parts.length() ≺ 3 then return false
+
+    let u32 key_idx ← parts[1] ↦ u32 ⊥ 0
+    let ids.TypeId key_ty ← ids.type_id_new(env.ctx.module_ref.unit, key_idx)
+    let table.TypeForm key_form ← env.ctx.lookup_type(key_ty)
+    return table.structural_key(key_form).starts_with("TU:")
+}
+
+fn try_write_composite_map_index(ShapedEnv env, hir.HirExprId target_id, hir.HirExprId index_id, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let hir.HirExpression target_node ← env.ctx.lookup_expr(target_id)
+    let hir.HirExpression index_node ← env.ctx.lookup_expr(index_id)
+
+    match index_node.kind {
+        case hir.HirExpressionKind.Tuple let parts {
+            if ¬ is_tuple_keyed_map(env, target_node.ty) then return false
+
+            out.write("[[")
+
+            for from parts at [i] let part {
+                if i ≻ 0 {
+                    out.write(", ")
+                }
+
+                emit_child_expr(env, part, mut out)
+            }
+
+            out.write("]]")
+            return true
+        }
+        default then return false
+    }
+}
+
+@ public
+fn write_index_expr(ShapedEnv env, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression node ← env.ctx.lookup_expr(expr_id)
+
+    match node.kind {
+        case hir.HirExpressionKind.Index let target_id, index_id {
+            emit_child_expr(env, target_id, mut out)
+
+            let symbol.SymbolId ∪ none label ← env.ctx.presentation.tuple_label(node.hir_id)
+
+            if label ⊭ none {
+                out.write(".")
+                out.write(resolve_sym_checked(env, label))
+                return
+            }
+
+            if try_write_composite_map_index(env, target_id, index_id, mut out) then return
+
+            out.write("[")
+            emit_child_expr(env, index_id, mut out)
+            out.write("]")
+        }
+        default then throw unknown_shaped("expression", "not_index", node.hir_id.raw)
+    }
+}
+
+@ public
+fn write_multi_index_expr(ShapedEnv env, hir.HirExprId target, list<hir.HirExprId> indices, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if indices.length() ≡ 0 then throw lookup_err("multi-axis index requires at least one axis")
+
+    emit_child_expr(env, target, mut out)
+    out.write("[[")
+
+    for from indices at [i] let idx_id {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        emit_child_expr(env, idx_id, mut out)
+    }
+
+    out.write("]]")
+}
+
+fn write_slice_axis(ShapedEnv env, SliceSpec slice, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExprId ∪ none start_id ← slice.start
+
+    if start_id ⊭ none {
+        emit_child_expr(env, start_id, mut out)
+        out.write(" ")
+    }
+
+    match slice.kind {
+        case agg.RangeKind.Exclusive then out.write("‥")
+        case agg.RangeKind.Inclusive then out.write("…")
+    }
+
+    let hir.HirExprId ∪ none end_id ← slice.end
+
+    if end_id ⊭ none {
+        out.write(" ")
+        emit_child_expr(env, end_id, mut out)
+    }
+
+    let hir.HirExprId ∪ none step_id ← slice.step
+
+    if step_id ⊭ none {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("per"))
+        out.write(" ")
+        emit_child_expr(env, step_id, mut out)
+    }
+}
+
+@ public
+fn write_slice_expr(ShapedEnv env, hir.HirExprId target, SliceSpec slice, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    emit_child_expr(env, target, mut out)
+    out.write("[")
+    write_slice_axis(env, slice, mut out)
+    out.write("]")
+}
+
+@ public
+fn write_multi_slice_expr(ShapedEnv env, hir.HirExprId target, list<SliceSpec> axes, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if axes.length() ≡ 0 then throw lookup_err("multi-axis slice requires at least one axis")
+
+    emit_child_expr(env, target, mut out)
+    out.write("[[")
+
+    for from axes at [i] let axis {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        write_slice_axis(env, axis, mut out)
+    }
+
+    out.write("]]")
+}
+
+fn shaped_binop_glyph(ShapedBinOp op) → string {
+    match op {
+        case ShapedBinOp.Dot then return "⋅"
+        case ShapedBinOp.TensorProduct then return "⊗"
+        case ShapedBinOp.Hadamard then return "⊙"
+        case ShapedBinOp.HadamardDiv then return "⊘"
+        case ShapedBinOp.Cross then return "×"
+        case ShapedBinOp.Max then return "⊔"
+        case ShapedBinOp.Min then return "⊓"
+        case ShapedBinOp.Below then return "⊏"
+        case ShapedBinOp.BelowEq then return "⊑"
+        case ShapedBinOp.Above then return "⊐"
+        case ShapedBinOp.AboveEq then return "⊒"
+    }
+}
+
+@ public
+fn write_shaped_unary_expr(ShapedEnv env, ShapedUnaryOp op, hir.HirExprId operand, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    emit_child_expr(env, operand, mut out)
+
+    match op {
+        case Transpose then out.write(" ⊺")
+    }
+}
+
+@ public
+fn write_shaped_binary_expr(ShapedEnv env, ShapedBinOp op, hir.HirExprId left, hir.HirExprId right, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    emit_child_expr(env, left, mut out)
+    out.write(" ")
+    out.write(shaped_binop_glyph(op))
+    out.write(" ")
+    emit_child_expr(env, right, mut out)
+}
+
+fn write_shaped_conversion_into(ShapedEnv env, ids.HirId ∪ none owner, ids.TypeId ∪ none target_ty, hir.HirExprId source, list<symbol.SymbolId> via_hints, hir.HirExprId ∪ none recovery, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if owner ⊨ none or target_ty ⊨ none {
+        throw lookup_err("shaped conversion IntoTarget requires owner HirId and target TypeId")
+    }
+
+    emit_child_expr(env, source, mut out)
+    out.write(" ↠ ")
+    agg.write_conversion_target_tail(agg_env(env), owner, target_ty, via_hints, recovery, mut out)
+}
+
+@ public
+fn write_shaped_conversion_expr(ShapedEnv env, ShapedConvDir dir, ids.HirId ∪ none owner, ids.TypeId ∪ none target_ty, hir.HirExprId ∪ none target, hir.HirExprId source, list<symbol.SymbolId> via_hints, hir.HirExprId ∪ none recovery, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match dir {
+        case IntoTarget {
+            write_shaped_conversion_into(env, owner, target_ty, source, via_hints, recovery, mut out)
+            return
+        }
+        case FromSource then pass
+    }
+
+    if target ⊨ none then throw lookup_err("shaped conversion assignment FromSource requires target expression")
+
+    emit_child_expr(env, target, mut out)
+    out.write(" ↞ ")
+    emit_child_expr(env, source, mut out)
+    agg.write_conversion_assign_via(env.ctx, via_hints, mut out)
+
+    if recovery ⊭ none {
+        out.write(" ⊥ ")
+        emit_child_expr(env, recovery, mut out)
+    }
+}
+
+@ public
+fn write_typed_zero_tensor(ShapedEnv env, ids.HirId owner, ids.TypeId tensor_ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    agg.write_typed_zero(agg_env(env), owner, tensor_ty, mut out)
+}
+
+# --- Coordinates, thread clauses, reductions, carried-reduce, scan, and sort ---
+
+@ public
+class CoordBinding {
+    let symbol.SymbolId ∪ none label
+    let symbol.SymbolId name
+}
+
+@ public
+enum FilumDirective {
+    Lane,
+    Ordered
+}
+
+@ public
+union ReductionOp {
+    Sum,
+    Product,
+    Max,
+    Min,
+    ArgMax,
+    ArgMin,
+    All,
+    Any,
+    Count,
+    First,
+    Param {
+        symbol.SymbolId name
+    }
+}
+
+@ public
+enum ScanTotal {
+    Inclusive,
+    Exclusive
+}
+
+@ public
+union SortDirection {
+    Asc,
+    Desc,
+    Param {
+        symbol.SymbolId name
+    }
+}
+
+@ public
+enum SortSource {
+    Values,
+    Keys
+}
+
+@ public
+enum SortKeyDirection {
+    AscNullsLast,
+    DescNullsLast,
+    AscNullsFirst,
+    DescNullsFirst
+}
+
+@ public
+enum SortRangeMode {
+    Range,
+    Exclusive,
+    Inclusive
+}
+
+@ public
+class SortKey {
+    let symbol.SymbolId name
+    let SortKeyDirection direction
+}
+
+@ public
+class SortRangeClause {
+    let SortRangeMode mode
+    let hir.HirExprId expr
+}
+
+@ public
+class ReductionSpec {
+    let ids.HirId owner
+    let ReductionOp op
+    let agg.RangeSpec ∪ none range_source
+    let hir.HirExprId ∪ none source
+    let list<hir.HirExprId> lockstep_sources
+    let list<CoordBinding> coordinates
+    let hir.HirExprId ∪ none group
+    let FilumDirective ∪ none thread_dir
+    let list<symbol.SymbolId> binders
+    let bool mutable
+    let hir.HirExprId ∪ none filter
+    let hir.HirBlockId ∪ none block_body
+    let hir.HirExprId ∪ none expr_body
+    let hir.HirExprId ∪ none identity
+    let bool coalesce_each
+}
+
+@ public
+class ScanSpec {
+    let ReductionOp op
+    let ScanTotal total
+    let hir.HirExprId source
+    let list<CoordBinding> coordinates
+    let hir.HirExprId ∪ none group
+    let SortDirection order
+    let FilumDirective directive
+    let symbol.SymbolId binder
+    let hir.HirBlockId body
+}
+
+@ public
+class SortSpec {
+    let SortDirection direction
+    let SortSource source_mode
+    let hir.HirExprId source
+    let symbol.SymbolId ∪ none binder
+    let bool mutable
+    let hir.HirBlockId ∪ none body
+}
+
+@ public
+class SortKeysSpec {
+    let SortSource source_mode
+    let hir.HirExprId source
+    let list<SortKey> keys
+    let SortRangeClause ∪ none paging
+}
+
+fn reduction_op_glyph(ReductionOp op) → string ∪ none {
+    match op {
+        case ReductionOp.Sum then return "∑"
+        case ReductionOp.Product then return "∏"
+        case ReductionOp.All then return "∀"
+        case ReductionOp.Any then return "∃"
+        case ReductionOp.Min then return "⊓"
+        case ReductionOp.Max then return "⊔"
+        default then return null
+    }
+}
+
+fn reduction_op_key(ReductionOp op) → string ∪ none {
+    match op {
+        case ReductionOp.Sum then return "summa"
+        case ReductionOp.Product then return "factum"
+        case ReductionOp.Max then return "maxima"
+        case ReductionOp.Min then return "minima"
+        case ReductionOp.ArgMax then return "argmaxima"
+        case ReductionOp.ArgMin then return "argminima"
+        case ReductionOp.All then return "omnia"
+        case ReductionOp.Any then return "quilibet"
+        case ReductionOp.Count then return "numeratio"
+        case ReductionOp.First then return "prima"
+        case ReductionOp.Param let ? then return null
+    }
+}
+
+fn write_reduction_op_word(ShapedEnv env, ReductionOp op, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match op {
+        case ReductionOp.Param let sym {
+            out.write(resolve_sym_checked(env, sym))
+            return
+        }
+        default then pass
+    }
+
+    let string ∪ none key ← reduction_op_key(op)
+
+    if key ⊨ none then throw unknown_shaped("reduction_op", "missing_key", 0)
+
+    out.write(env.ctx.surface.keyword(key))
+}
+
+fn write_reduction_head(ShapedEnv env, ids.HirId owner, ReductionOp op, bool has_body_or_filter, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let bool use_glyph ← when st.format_style_is_preserve(env.ctx.format_style) then env.ctx.has_expr_flag(owner, st.EXPR_FLAG_GLYPH) else has_body_or_filter
+
+    if use_glyph {
+        let string ∪ none glyph ← reduction_op_glyph(op)
+
+        if glyph ⊭ none {
+            out.write(glyph)
+            return
+        }
+    }
+
+    out.write(env.ctx.surface.keyword("reducta"))
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("via"))
+    out.write(" ")
+    write_reduction_op_word(env, op, mut out)
+}
+
+@ public
+fn write_apud_coordinates(ShapedEnv env, list<CoordBinding> coords, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if coords.length() ≡ 0 then return
+
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("apud"))
+    out.write(" [")
+
+    for from coords at [i] let c {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        if c.label ⊭ none {
+            out.write(resolve_sym_checked(env, c.label))
+            out.write(": ")
+        }
+
+        out.write(resolve_sym_checked(env, c.name))
+    }
+
+    out.write("]")
+}
+
+@ public
+fn write_thread_directive(ShapedEnv env, FilumDirective ∪ none directive, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if directive ⊨ none then return
+
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("filum"))
+
+    match directive {
+        case Lane then out.write(" lane")
+        case Ordered then out.write(" ordered")
+    }
+}
+
+fn write_reduction_source(ShapedEnv env, ReductionSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let agg.RangeSpec ∪ none rng ← spec.range_source
+
+    if rng ⊭ none {
+        if ¬ rng.implied_start and ¬ rng.descending {
+            out.write(env.ctx.surface.keyword("ex"))
+            out.write(" ")
+        }
+
+        agg.write_range_expr(agg_env(env), rng, mut out)
+        return
+    }
+
+    let hir.HirExprId ∪ none src_id ← spec.source
+
+    if src_id ⊨ none then throw lookup_err("reduction missing source expression")
+
+    out.write(env.ctx.surface.keyword("ex"))
+    out.write(" ")
+    emit_child_expr(env, src_id, mut out)
+}
+
+fn write_reduction_binders(ShapedEnv env, list<symbol.SymbolId> binders, bool mutable, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if binders.length() ≡ 0 then return
+
+    out.write(" ")
+    write_loop_binder_marker(env, mutable, mut out)
+    out.write(" ")
+
+    for from binders at [i] let name {
+        if i ≻ 0 {
+            out.write(" ")
+            out.write(env.ctx.surface.keyword("cum"))
+            out.write(" ")
+        }
+
+        write_optional_binder_name(env, name, mut out)
+    }
+}
+
+fn write_reduction_tail(ShapedEnv env, ReductionSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExprId ∪ none filt_id ← spec.filter
+
+    if filt_id ⊭ none {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("si"))
+        out.write(" ")
+        emit_child_expr(env, filt_id, mut out)
+    }
+
+    let hir.HirBlockId ∪ none blk_id ← spec.block_body
+    let hir.HirExprId ∪ none expr_body_id ← spec.expr_body
+
+    if blk_id ⊭ none {
+        emit_child_block(env, blk_id, mut out)
+    }
+    elif expr_body_id ⊭ none {
+        if st.format_style_is_canonical(env.ctx.format_style) and spec.identity ⊨ none {
+            out.writeln(" {")
+            out.indent()
+            out.write(env.ctx.surface.keyword("redde"))
+            out.write(" ")
+            emit_child_expr(env, expr_body_id, mut out)
+            out.newline()
+            out.dedent()
+            out.write("}")
+        }
+        else {
+            out.write(" ∴ ")
+            emit_child_expr(env, expr_body_id, mut out)
+        }
+    }
+
+    let hir.HirExprId ∪ none ident_id ← spec.identity
+
+    if ident_id ⊭ none {
+        out.write(" ⁇")
+
+        if spec.coalesce_each or env.ctx.has_expr_flag(spec.owner, st.EXPR_FLAG_COALESCE_EACH) {
+            out.write(" ")
+            out.write(env.ctx.surface.keyword("singula"))
+        }
+
+        out.write(" ")
+        emit_child_expr(env, ident_id, mut out)
+    }
+}
+
+@ public
+fn write_reduction_expr(ShapedEnv env, ReductionSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let bool has_body_or_filter ← spec.block_body ⊭ none or spec.expr_body ⊭ none or spec.filter ⊭ none
+    write_reduction_head(env, spec.owner, spec.op, has_body_or_filter, mut out)
+    out.write(" ")
+    write_reduction_source(env, spec, mut out)
+
+    for from spec.lockstep_sources let extra {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("cum"))
+        out.write(" ")
+        emit_child_expr(env, extra, mut out)
+    }
+
+    write_apud_coordinates(env, spec.coordinates, mut out)
+
+    let hir.HirExprId ∪ none group_id ← spec.group
+
+    if group_id ⊭ none {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("pro"))
+        out.write(" ")
+        emit_child_expr(env, group_id, mut out)
+    }
+
+    write_thread_directive(env, spec.thread_dir, mut out)
+    write_reduction_binders(env, spec.binders, spec.mutable, mut out)
+    write_reduction_tail(env, spec, mut out)
+}
+
+@ public
+fn write_carried_reduce_expr(ShapedEnv env, ReductionSpec head_spec, hir.HirExprId init_expr, symbol.SymbolId carry_name, hir.HirBlockId body, unsigned levels, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if levels ≡ 0 then throw unknown_shaped("carried_reduce", "carried_reduce_malformed_nest", head_spec.owner.raw)
+
+    write_reduction_head(env, head_spec.owner, head_spec.op, true, mut out)
+    out.write(" ")
+    write_reduction_source(env, head_spec, mut out)
+    write_apud_coordinates(env, head_spec.coordinates, mut out)
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("fer"))
+    out.write(" ")
+    emit_child_expr(env, init_expr, mut out)
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("ut"))
+    out.write(" ")
+    out.write(resolve_sym_checked(env, carry_name))
+    write_reduction_binders(env, head_spec.binders, head_spec.mutable, mut out)
+    emit_child_block(env, body, mut out)
+}
+
+fn write_sort_direction(ShapedEnv env, SortDirection dir, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match dir {
+        case Asc then out.write(env.ctx.surface.keyword("ascendens"))
+        case Desc then out.write(env.ctx.surface.keyword("descendens"))
+        case SortDirection.Param let sym then out.write(resolve_sym_checked(env, sym))
+    }
+}
+
+fn sort_source_keyword(SortSource mode) → string {
+    match mode {
+        case Values then return "ex"
+        case Keys then return "de"
+    }
+}
+
+fn sort_key_triangle_glyph(SortKeyDirection dir) → string {
+    match dir {
+        case AscNullsLast then return "▲"
+        case DescNullsLast then return "▼"
+        case AscNullsFirst then return "△"
+        case DescNullsFirst then return "▽"
+    }
+}
+
+fn sort_range_mode_keyword(SortRangeMode mode) → string {
+    match mode {
+        case SortRangeMode.Range then return "ab"
+        case SortRangeMode.Exclusive then return "ante"
+        case SortRangeMode.Inclusive then return "usque"
+    }
+}
+
+@ public
+fn write_scan_expr(ShapedEnv env, ScanSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(env.ctx.surface.keyword("scan"))
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("via"))
+    out.write(" ")
+    write_reduction_op_word(env, spec.op, mut out)
+
+    match spec.total {
+        case ScanTotal.Exclusive {
+            out.write(" ")
+            out.write(env.ctx.surface.keyword("scan_total"))
+            out.write(" ")
+            out.write(env.ctx.surface.keyword("scan_exclusive"))
+        }
+        case ScanTotal.Inclusive then pass
+    }
+
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("ex"))
+    out.write(" ")
+    emit_child_expr(env, spec.source, mut out)
+    write_apud_coordinates(env, spec.coordinates, mut out)
+
+    let hir.HirExprId ∪ none group_id ← spec.group
+
+    if group_id ⊭ none {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("pro"))
+        out.write(" ")
+        emit_child_expr(env, group_id, mut out)
+    }
+
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("scan_order"))
+    out.write(" ")
+    write_sort_direction(env, spec.order, mut out)
+    write_thread_directive(env, spec.directive, mut out)
+    out.write(" ")
+    write_loop_binder_marker(env, false, mut out)
+    out.write(" ")
+    out.write(resolve_sym_checked(env, spec.binder))
+    emit_child_block(env, spec.body, mut out)
+}
+
+@ public
+fn write_sort_expr(ShapedEnv env, SortSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(env.ctx.surface.keyword("ordinata"))
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("via"))
+    out.write(" ")
+    write_sort_direction(env, spec.direction, mut out)
+    out.write(" ")
+    out.write(env.ctx.surface.keyword(sort_source_keyword(spec.source_mode)))
+    out.write(" ")
+    emit_child_expr(env, spec.source, mut out)
+
+    let symbol.SymbolId ∪ none binder_sym ← spec.binder
+    let hir.HirBlockId ∪ none body_id ← spec.body
+
+    if binder_sym ⊭ none and body_id ⊭ none {
+        out.write(" ")
+        write_loop_binder_marker(env, spec.mutable, mut out)
+        out.write(" ")
+        out.write(resolve_sym_checked(env, binder_sym))
+        emit_child_block(env, body_id, mut out)
+    }
+}
+
+@ public
+fn write_sort_keys_expr(ShapedEnv env, SortKeysSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if spec.keys.length() ≡ 0 then throw lookup_err("keyed sort requires at least one sort key")
+
+    out.write(env.ctx.surface.keyword("ordinata"))
+    out.write(" ")
+    out.write(env.ctx.surface.keyword(sort_source_keyword(spec.source_mode)))
+    out.write(" ")
+    emit_child_expr(env, spec.source, mut out)
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("secundum"))
+    out.write(" [")
+
+    for from spec.keys at [i] let key {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        out.write(resolve_sym_checked(env, key.name))
+        out.write(" ")
+        out.write(sort_key_triangle_glyph(key.direction))
+    }
+
+    out.write("]")
+
+    let SortRangeClause ∪ none paging ← spec.paging
+
+    if paging ⊭ none {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword(sort_range_mode_keyword(paging.mode)))
+        out.write(" ")
+        emit_child_expr(env, paging.expr, mut out)
+    }
+}
+
+# --- Computational space expressions & declarations (arena-indexed, never materialized) ---
+
+@ public
+enum SpaceBinOp {
+    Product,
+    Intersection,
+    Union,
+    Difference
+}
+
+@ public
+enum SpaceBinderOp {
+    Sum,
+    Product
+}
+
+@ public
+enum SpaceConstraintPolarity {
+    With,
+    Without
+}
+
+@ public
+enum SpaceParamKind {
+    Space,
+    Point
+}
+
+@ public
+union SpaceAppliedArg {
+    TypeArg {
+        ids.TypeId ty
+    },
+    SizeArg {
+        ids.IndexId size_idx
+    },
+    PolicyArg {
+        string policy
+    }
+}
+
+@ public
+class SpaceConstraint {
+    let SpaceConstraintPolarity polarity
+    let hir.HirExprId predicate
+    let list<string> annotations
+}
+
+@ public
+class SpaceAxis {
+    let ids.DefId def_id
+    let ids.TypeId ty
+    let symbol.SymbolId name
+    let agg.RangeSpec ∪ none range_domain
+    let hir.HirExprId ∪ none expr_domain
+}
+
+@ public
+class SpaceMethod {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let ids.TypeId ret_ty
+    let hir.HirExprId body
+}
+
+@ public
+union SpaceExprKind {
+    Named {
+        ids.DefId ∪ none def_id
+        list<symbol.SymbolId> path
+    },
+    Paren {
+        u32 inner
+    },
+    Specialize {
+        u32 base
+        list<SpaceAppliedArg> args
+    },
+    Apply {
+        u32 base
+        list<hir.HirExprId> args
+    },
+    Binder {
+        SpaceBinderOp op
+        symbol.SymbolId binder
+        u32 domain
+        u32 body
+    },
+    Refine {
+        u32 base
+        list<SpaceConstraint> constraints
+    },
+    Binary {
+        u32 left
+        SpaceBinOp op
+        u32 right
+    },
+    Mapping {
+        u32 domain
+        u32 codomain
+    },
+    Relation {
+        u32 left
+        u32 right
+    }
+}
+
+@ public
+class SpaceExprArena {
+    mut list<SpaceExprKind> nodes
+}
+
+@ public
+fn shaped_binop_dot() → ShapedBinOp {
+    return ShapedBinOp.Dot
+}
+
+@ public
+fn shaped_unary_transpose() → ShapedUnaryOp {
+    return ShapedUnaryOp.Transpose
+}
+
+@ public
+fn reduction_op_sum() → ReductionOp {
+    return variant ReductionOp.Sum
+}
+
+@ public
+fn sort_dir_asc() → SortDirection {
+    return variant SortDirection.Asc
+}
+
+@ public
+fn scan_total_exclusive() → ScanTotal {
+    return ScanTotal.Exclusive
+}
+
+@ public
+fn sort_range_exclusive() → SortRangeMode {
+    return SortRangeMode.Exclusive
+}
+
+@ public
+fn space_op_intersection() → SpaceBinOp {
+    return SpaceBinOp.Intersection
+}
+
+@ public
+fn space_binder_sum() → SpaceBinderOp {
+    return SpaceBinderOp.Sum
+}
+
+@ public
+fn space_named(ids.DefId ∪ none def_id, list<symbol.SymbolId> path) → SpaceExprKind {
+    return variant SpaceExprKind.Named { def_id ← def_id, path ← path }
+}
+
+@ public
+fn space_binary(u32 left, SpaceBinOp op, u32 right) → SpaceExprKind {
+    return variant SpaceExprKind.Binary { left ← left, op ← op, right ← right }
+}
+
+@ public
+fn space_refine(u32 base, list<SpaceConstraint> constraints) → SpaceExprKind {
+    return variant SpaceExprKind.Refine { base ← base, constraints ← constraints }
+}
+
+@ public
+fn space_apply(u32 base, list<hir.HirExprId> args) → SpaceExprKind {
+    return variant SpaceExprKind.Apply { base ← base, args ← args }
+}
+
+@ public
+fn space_binder(SpaceBinderOp op, symbol.SymbolId binder, u32 domain, u32 body) → SpaceExprKind {
+    return variant SpaceExprKind.Binder { op ← op, binder ← binder, domain ← domain, body ← body }
+}
+
+@ public
+fn space_relation(u32 left, u32 right) → SpaceExprKind {
+    return variant SpaceExprKind.Relation { left ← left, right ← right }
+}
+
+@ public
+fn space_mapping(u32 domain, u32 codomain) → SpaceExprKind {
+    return variant SpaceExprKind.Mapping { domain ← domain, codomain ← codomain }
+}
+
+@ public
+fn space_arena_new() → SpaceExprArena {
+    return SpaceExprArena { nodes ← empty }
+}
+
+@ public
+fn space_arena_add(mut SpaceExprArena arena, SpaceExprKind kind) → u32 {
+    let unsigned len ← arena.nodes.length()
+    let u32 id ↤ len ⊥ 0
+    arena.nodes.append(kind)
+    return id
+}
+
+fn space_arena_get(SpaceExprArena arena, u32 node_id) → SpaceExprKind ⇥ st.PrinterError {
+    let signed idx ↤ node_id ⊥ -1
+
+    if idx ≺ 0 or idx ≽ arena.nodes.length() {
+        throw lookup_err("space expression child id § out of range (len=§)"(node_id, arena.nodes.length()))
+    }
+
+    return arena.nodes[idx]
+}
+
+@ public
+fn space_binop_precedence(SpaceBinOp op) → unsigned {
+    match op {
+        case SpaceBinOp.Product then return 3
+        case SpaceBinOp.Intersection then return 2
+        case SpaceBinOp.Union or SpaceBinOp.Difference then return 1
+    }
+}
+
+@ public
+fn space_binop_symbol(SpaceBinOp op) → string {
+    match op {
+        case SpaceBinOp.Product then return "×"
+        case SpaceBinOp.Intersection then return "∩"
+        case SpaceBinOp.Union then return "∪"
+        case SpaceBinOp.Difference then return "∖"
+    }
+}
+
+fn space_expr_is_relation(SpaceExprArena arena, u32 node_id) → bool ⇥ st.PrinterError {
+    let SpaceExprKind node ← space_arena_get(arena, node_id)
+
+    match node {
+        case Relation let ?, ? then return true
+        default then return false
+    }
+}
+
+fn space_expr_ends_with_refinement(SpaceExprArena arena, u32 node_id, unsigned depth) → bool ⇥ st.PrinterError {
+    if depth ≻ MAX_SPACE_EXPR_DEPTH {
+        throw variant DeferredTypeError { message ← "space expression nesting exceeded depth limit", issue ← "space_expr_depth_exceeded", detail ← "refinement_check" }
+    }
+
+    let SpaceExprKind node ← space_arena_get(arena, node_id)
+
+    match node {
+        case Refine let ?, ? then return true
+        case Mapping let ?, tail then return space_expr_ends_with_refinement(arena, tail, depth + 1)
+        case Relation let ?, tail then return space_expr_ends_with_refinement(arena, tail, depth + 1)
+        case Binary let ?, ?, tail then return space_expr_ends_with_refinement(arena, tail, depth + 1)
+        default then return false
+    }
+}
+
+fn write_space_constraint_body(ShapedEnv env, SpaceConstraint constraint, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match constraint.polarity {
+        case With then out.write(env.ctx.surface.keyword("cum"))
+        case Without then out.write(env.ctx.surface.keyword("sine"))
+    }
+
+    out.write(" ")
+    emit_child_expr(env, constraint.predicate, mut out)
+}
+
+fn write_space_applied_arg(ShapedEnv env, SpaceAppliedArg arg, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match arg {
+        case TypeArg let ty then out.write(types_mod.type_to_faber(env.ctx, env.names, ty))
+        case SizeArg let size_idx then out.write(types_mod.vector_width(env.ctx, size_idx))
+        case PolicyArg let policy {
+            out.write(env.ctx.surface.keyword("via"))
+            out.write(" ")
+            out.write(policy)
+        }
+    }
+}
+
+fn write_space_named(ShapedEnv env, ids.DefId ∪ none def_id, list<symbol.SymbolId> path, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if path.length() ≻ 0 {
+        out.write(names_mod.render_imported_type_path(env.ctx, env.names, def_id, path))
+        return
+    }
+
+    if def_id ⊨ none then throw lookup_err("space Named node has neither def_id nor path")
+
+    out.write(names_mod.name_for_def_imported(env.ctx, env.names, def_id))
+}
+
+fn write_space_refine(ShapedEnv env, SpaceExprArena arena, u32 base, list<SpaceConstraint> constraints, unsigned depth, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_space_expr_prec(env, arena, base, 4, depth + 1, mut out)
+
+    if constraints.length() ≡ 0 {
+        out.write(" {}")
+        return
+    }
+
+    if constraints.length() ≡ 1 and constraints[0].annotations.length() ≡ 0 {
+        out.write(" { ")
+        write_space_constraint_body(env, constraints[0], mut out)
+        out.write(" }")
+        return
+    }
+
+    out.writeln(" {")
+    out.indent()
+
+    for from constraints let c {
+        for from c.annotations let ann {
+            out.writeln(ann)
+        }
+
+        write_space_constraint_body(env, c, mut out)
+        out.newline()
+    }
+
+    out.dedent()
+    out.write("}")
+}
+
+fn write_space_binder(ShapedEnv env, SpaceExprArena arena, SpaceBinderOp op, symbol.SymbolId binder, u32 domain, u32 body, unsigned depth, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match op {
+        case SpaceBinderOp.Sum then out.write("∑ ")
+        case SpaceBinderOp.Product then out.write("∏ ")
+    }
+
+    out.write(resolve_sym_checked(env, binder))
+    out.write(" ∈ ")
+
+    let bool wrap_domain ← space_expr_ends_with_refinement(arena, domain, depth + 1)
+
+    if wrap_domain {
+        out.write("(")
+    }
+
+    write_space_expr_prec(env, arena, domain, 0, depth + 1, mut out)
+
+    if wrap_domain {
+        out.write(")")
+    }
+
+    out.write(" { ")
+    write_space_expr_prec(env, arena, body, 0, depth + 1, mut out)
+    out.write(" }")
+}
+
+fn write_space_binary(ShapedEnv env, SpaceExprArena arena, u32 left, SpaceBinOp op, u32 right, unsigned parent_prec, unsigned depth, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let unsigned my_prec ← space_binop_precedence(op)
+    let bool needs_parens ← my_prec ≺ parent_prec
+
+    if needs_parens {
+        out.write("(")
+    }
+
+    write_space_expr_prec(env, arena, left, my_prec, depth + 1, mut out)
+    out.write(" ")
+    out.write(space_binop_symbol(op))
+    out.write(" ")
+    write_space_expr_prec(env, arena, right, my_prec + 1, depth + 1, mut out)
+
+    if needs_parens {
+        out.write(")")
+    }
+}
+
+fn write_space_specialize(ShapedEnv env, SpaceExprArena arena, u32 base, list<SpaceAppliedArg> args, unsigned depth, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_space_expr_prec(env, arena, base, 4, depth + 1, mut out)
+    out.write("<")
+
+    for from args at [i] let arg {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        write_space_applied_arg(env, arg, mut out)
+    }
+
+    out.write(">")
+}
+
+fn write_space_apply(ShapedEnv env, SpaceExprArena arena, u32 base, list<hir.HirExprId> args, unsigned depth, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_space_expr_prec(env, arena, base, 4, depth + 1, mut out)
+    out.write("(")
+
+    for from args at [i] let arg_id {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        emit_child_expr(env, arg_id, mut out)
+    }
+
+    out.write(")")
+}
+
+fn write_space_mapping(ShapedEnv env, SpaceExprArena arena, u32 domain, u32 codomain, unsigned parent_prec, unsigned depth, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if parent_prec ≻ 0 {
+        out.write("(")
+    }
+
+    write_space_expr_prec(env, arena, domain, 1, depth + 1, mut out)
+    out.write(" → ")
+
+    let unsigned codomain_prec ← when space_expr_is_relation(arena, codomain) then 1 else 0
+    write_space_expr_prec(env, arena, codomain, codomain_prec, depth + 1, mut out)
+
+    if parent_prec ≻ 0 {
+        out.write(")")
+    }
+}
+
+fn write_space_relation(ShapedEnv env, SpaceExprArena arena, u32 left, u32 right, unsigned parent_prec, unsigned depth, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if parent_prec ≻ 0 {
+        out.write("(")
+    }
+
+    write_space_expr_prec(env, arena, left, 1, depth + 1, mut out)
+    out.write(" ↔ ")
+    write_space_expr_prec(env, arena, right, 1, depth + 1, mut out)
+
+    if parent_prec ≻ 0 {
+        out.write(")")
+    }
+}
+
+fn write_space_expr_prec(ShapedEnv env, SpaceExprArena arena, u32 node_id, unsigned parent_prec, unsigned depth, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if depth ≻ MAX_SPACE_EXPR_DEPTH {
+        throw variant DeferredTypeError { message ← "space expression nesting exceeded depth limit", issue ← "space_expr_depth_exceeded", detail ← "print" }
+    }
+
+    let SpaceExprKind node ← space_arena_get(arena, node_id)
+
+    match node {
+        case Named let def_id, path then write_space_named(env, def_id, path, mut out)
+        case Paren let inner {
+            out.write("(")
+            write_space_expr_prec(env, arena, inner, 0, depth + 1, mut out)
+            out.write(")")
+        }
+        case Specialize let base, args then write_space_specialize(env, arena, base, args, depth, mut out)
+        case Apply let base, args then write_space_apply(env, arena, base, args, depth, mut out)
+        case Binder let op, binder, domain, body then write_space_binder(env, arena, op, binder, domain, body, depth, mut out)
+        case Refine let base, constraints then write_space_refine(env, arena, base, constraints, depth, mut out)
+        case Binary let left, op, right then write_space_binary(env, arena, left, op, right, parent_prec, depth, mut out)
+        case Mapping let domain, codomain then write_space_mapping(env, arena, domain, codomain, parent_prec, depth, mut out)
+        case Relation let left, right then write_space_relation(env, arena, left, right, parent_prec, depth, mut out)
+    }
+}
+
+@ public
+fn write_space_expr(ShapedEnv env, SpaceExprArena arena, u32 root_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_space_expr_prec(env, arena, root_id, 0, 0, mut out)
+}
+
+@ public
+class SpaceTypeParam {
+    let symbol.SymbolId name
+    let SpaceParamKind ∪ none kind
+    let bool is_size
+}
+
+@ public
+class SpaceDecl {
+    let symbol.SymbolId name
+    let list<SpaceTypeParam> type_params
+    let list<hir.HirParam> value_params
+    let u32 ∪ none derived_root
+    let list<SpaceAxis> axes
+    let list<SpaceConstraint> constraints
+    let list<SpaceMethod> methods
+}
+
+fn write_space_type_params(ShapedEnv env, list<SpaceTypeParam> params, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if params.length() ≡ 0 then return
+
+    out.write("<")
+
+    for from params at [i] let p {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        if p.kind ⊭ none {
+            let string key ← when p.kind ≡ SpaceParamKind.Space then "spatium" else "punctum"
+            out.write(env.ctx.surface.keyword(key))
+            out.write(" ")
+        }
+        elif p.is_size {
+            out.write(env.ctx.surface.keyword("magnitudo"))
+            out.write(" ")
+        }
+
+        out.write(resolve_sym_checked(env, p.name))
+    }
+
+    out.write(">")
+}
+
+fn write_space_value_params(ShapedEnv env, list<hir.HirParam> params, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if params.length() ≡ 0 then return
+
+    out.write("(")
+
+    for from params at [i] let p {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        let hir.HirTypeAnnotation ann ← env.ctx.lookup_type_ann(p.ty)
+        let u32 ord ↤ i ⊥ 0
+        let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant Def { id ← p.def_id }, slot ← variant Parameter { ordinal ← ord } }
+        out.write(types_mod.type_to_faber_at(env.ctx, env.names, site, ann.ty))
+        out.write(" ")
+        out.write(resolve_sym_checked(env, p.name))
+    }
+
+    out.write(")")
+}
+
+fn write_space_axis(ShapedEnv env, SpaceAxis axis, unsigned ordinal, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(env.ctx.surface.keyword("axis"))
+    out.write(" ")
+
+    let u32 ord ↤ ordinal ⊥ 0
+    let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant Def { id ← axis.def_id }, slot ← variant pres.HirTypeSlot.Field { ordinal ← ord } }
+    out.write(types_mod.type_to_faber_at(env.ctx, env.names, site, axis.ty))
+    out.write(" ")
+    out.write(resolve_sym_checked(env, axis.name))
+    out.write(" ∈ ")
+
+    let agg.RangeSpec ∪ none rng ← axis.range_domain
+    let hir.HirExprId ∪ none expr_dom ← axis.expr_domain
+
+    if rng ⊭ none {
+        agg.write_range_expr(agg_env(env), rng, mut out)
+    }
+    elif expr_dom ⊭ none {
+        emit_child_expr(env, expr_dom, mut out)
+    }
+    else {
+        throw lookup_err("space axis missing domain expression")
+    }
+
+    out.newline()
+}
+
+fn write_space_method(ShapedEnv env, SpaceMethod method, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(env.ctx.surface.keyword("functio"))
+    out.write(" ")
+    out.write(resolve_sym_checked(env, method.name))
+    out.write("() → ")
+
+    let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant Def { id ← method.def_id }, slot ← variant pres.HirTypeSlot.Return }
+    out.write(types_mod.type_to_faber_at(env.ctx, env.names, site, method.ret_ty))
+    out.write(" ∴ ")
+    emit_child_expr(env, method.body, mut out)
+    out.newline()
+}
+
+@ public
+fn write_space_decl(ShapedEnv env, SpaceDecl decl, SpaceExprArena arena, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(env.ctx.surface.keyword("spatium"))
+    out.write(" ")
+    out.write(resolve_sym_checked(env, decl.name))
+    write_space_type_params(env, decl.type_params, mut out)
+    write_space_value_params(env, decl.value_params, mut out)
+
+    let u32 ∪ none derived ← decl.derived_root
+
+    if derived ⊭ none {
+        out.write(" = ")
+        write_space_expr(env, arena, derived, mut out)
+        out.newline()
+        return
+    }
+
+    out.writeln(" {")
+    out.indent()
+
+    for from decl.axes at [i] let axis {
+        write_space_axis(env, axis, i ↦ unsigned, mut out)
+    }
+
+    for from decl.constraints at [i] let constraint {
+        if i ≡ 0 and decl.axes.length() ≻ 0 {
+            out.newline()
+        }
+
+        for from constraint.annotations let ann {
+            out.writeln(ann)
+        }
+
+        write_space_constraint_body(env, constraint, mut out)
+        out.newline()
+    }
+
+    for from decl.methods at [i] let method {
+        if i ≡ 0 and (decl.axes.length() ≻ 0 or decl.constraints.length() ≻ 0) {
+            out.newline()
+        }
+
+        write_space_method(env, method, mut out)
+    }
+
+    out.dedent()
+    out.writeln("}")
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./figura" let fig
+import from "./aggregate" let agg
+
+fn register_def(mut hir.HirModule m, ids.DefId def_id, symbol.SymbolId name, hir.HirExprId val) → void {
+    let hir.HirItemId ? ← hir.module_add_item(mut m, def_id, variant hir.HirItemKind.Constant { name ← name, ty ← null, value ← val, mutable ← false }, span_mod.span_default()) ⊥ hir.HirItemId { unit ← m.unit, index ← 0 }
+}
+
+fn load_surface(string locale_id) → st.LocaleSurface {
+    do {
+        return st.locale_surface_from_pack(pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id))))
+    }
+    catch err {
+        panic "failed to load locale pack '§': §"(locale_id, err)
+    }
+}
+
+fn test_expr_hook(st.PrinterContext ctx, hir.HirExprId id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    emit_test_expr(ctx, names, id, mut out)
+}
+
+fn emit_test_expr(st.PrinterContext ctx, names_mod.NameTable names, hir.HirExprId id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression node ← ctx.lookup_expr(id)
+
+    match node.kind {
+        case hir.HirExpressionKind.Binary let op, left, right {
+            emit_test_expr(ctx, names, left, mut out)
+
+            match op {
+                case hir.HirBinOp.Eq then out.write(" ≡ ")
+                case hir.HirBinOp.NotEq then out.write(" ≢ ")
+                case hir.HirBinOp.InRange then out.write(" ∈ ")
+                case hir.HirBinOp.NotInRange then out.write(" ∉ ")
+                case hir.HirBinOp.Contains then out.write(" ∋ ")
+                case hir.HirBinOp.NotContains then out.write(" ∌ ")
+                case hir.HirBinOp.And then out.write(" and ")
+                case hir.HirBinOp.Or then out.write(" or ")
+                case hir.HirBinOp.Add then out.write(" + ")
+                default then out.write(" ? ")
+            }
+
+            emit_test_expr(ctx, names, right, mut out)
+        }
+        case hir.HirExpressionKind.Field let target, name {
+            emit_test_expr(ctx, names, target, mut out)
+            out.write(".")
+            out.write(ctx.resolve_symbol(name))
+        }
+        case hir.HirExpressionKind.Index let ?, ? {
+            let mod.PrinterHooks hooks ← mod.PrinterHooks { emit_type ← null, emit_expr ← test_expr_hook, emit_stmt ← null, emit_block ← null, emit_item ← null }
+            write_index_expr(new_shaped_env(ctx, names, hooks), id, mut out)
+        }
+        default then agg.emit_aggregate_expr(agg.new_aggregate_env(ctx, names, mod.PrinterHooks { emit_type ← null, emit_expr ← test_expr_hook, emit_stmt ← null, emit_block ← null, emit_item ← null }), id, mut out)
+    }
+}
+
+fn make_env(hir.HirModule m, names_mod.NameTable names, string locale_id, st.FormatStyle style) → ShapedEnv {
+    let st.LocaleSurface surface ← load_surface(locale_id)
+    let st.ImportedSpellings imp ← st.imported_spellings_empty()
+    let st.PresentationIndex pidx ← st.presentation_index_from(m.presentation, m.interner)
+    let st.ModuleDefIndex midx ← st.module_def_index_from(m, imp)
+    let st.RenderState rstate ← st.render_state_new()
+    let st.PrinterContext ctx ← st.printer_context_new(m, surface, style, null, imp, st.normalizer_set_empty(), pidx, midx, rstate)
+    let mod.PrinterHooks hooks ← mod.PrinterHooks { emit_type ← null, emit_expr ← test_expr_hook, emit_stmt ← null, emit_block ← null, emit_item ← null }
+    return new_shaped_env(ctx, names, hooks)
+}
+
+describe "indexing, slicing, and shaped expressions" {
+    test "prints tensor multi-index, slicing, labeled tuple read, composite map key, and shaped ops" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId f32_ty ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.TypeId tup_ty ← fig.intern_tuple_type(mut m.types, [i64_ty.index, i64_ty.index])
+        let ids.TypeId cmap_ty ← table.table_intern(mut m.types, variant Map { key ← tup_ty.index, val ← i64_ty.index })
+        let ids.IndexId d2 ← fig.intern_literal_index(mut m.types, 2)
+        let ids.IndexId d3 ← fig.intern_literal_index(mut m.types, 3)
+        let ids.IndexId sh23 ← table.table_intern_index(mut m.types, variant IndexTuple { elems ← [d2.index, d3.index] })
+        let ids.TypeId tf32_23 ← table.table_intern(mut m.types, variant Tensor { elem ← f32_ty.index, shape_idx ← sh23.index })
+
+        let ids.DefId t_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId m_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId p_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId t_sym ← hir.module_intern(m, "t")
+        let symbol.SymbolId m_sym ← hir.module_intern(m, "grid")
+        let symbol.SymbolId p_sym ← hir.module_intern(m, "pair")
+        let symbol.SymbolId gx_sym ← hir.module_intern(m, "gx")
+        let symbol.SymbolId le_sym ← hir.module_intern(m, "le")
+
+        let hir.HirExprId e0 ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId e1 ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ e0
+        let hir.HirExprId e4 ← hir.module_add_int_literal(mut m, 4, i64_ty, s0) ⊥ e0
+        let hir.HirExprId e_t ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← t_def }, tf32_23, s0) ⊥ e0
+        let hir.HirExprId e_m ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← m_def }, cmap_ty, s0) ⊥ e0
+        let hir.HirExprId e_p ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← p_def }, tup_ty, s0) ⊥ e0
+        let hir.HirExprId e_key ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Tuple { elements ← [e0, e1] }, tup_ty, s0) ⊥ e0
+        let hir.HirExprId e_cmap_idx ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Index { target ← e_m, index ← e_key }, i64_ty, s0) ⊥ e0
+        let hir.HirExprId e_lbl_idx ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Index { target ← e_p, index ← e0 }, i64_ty, s0) ⊥ e0
+        let hir.HirExpression lbl_node ← hir.module_expr(m, e_lbl_idx) ⊥ hir.HirExpression { id ← e_lbl_idx, hir_id ← ids.hir_id_new(u, 1), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+        pres.presentation_push_expr_payload(mut m.presentation, variant pres.HirExprPayload.TupleLabel { expr_id ← lbl_node.hir_id, label ← gx_sym }) ⊥ pass
+
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[t_def.raw] ← t_sym
+        names.defs[m_def.raw] ← m_sym
+        names.defs[p_def.raw] ← p_sym
+        register_def(mut m, t_def, t_sym, e0)
+        register_def(mut m, m_def, m_sym, e0)
+        register_def(mut m, p_def, p_sym, e0)
+
+        let ShapedEnv en ← make_env(m, names, "en", st.FormatStyle.Canonical)
+        let ShapedEnv la ← make_env(m, names, "la", st.FormatStyle.Canonical)
+        let ShapedEnv cmp ← make_env(m, names, "en", st.FormatStyle.Compact)
+
+        mut w.CodeWriter o_midx ← w.new_writer()
+        mut w.CodeWriter o_slice ← w.new_writer()
+        mut w.CodeWriter o_mslice ← w.new_writer()
+        mut w.CodeWriter o_cmap ← w.new_writer()
+        mut w.CodeWriter o_lbl ← w.new_writer()
+        mut w.CodeWriter o_dot ← w.new_writer()
+        mut w.CodeWriter o_tr ← w.new_writer()
+        mut w.CodeWriter o_conv ← w.new_writer()
+        mut w.CodeWriter o_conv_into_en ← w.new_writer()
+        mut w.CodeWriter o_conv_into_la ← w.new_writer()
+        mut w.CodeWriter o_zero_can ← w.new_writer()
+        mut w.CodeWriter o_zero_cmp ← w.new_writer()
+
+        do {
+            write_multi_index_expr(en, e_t, [e0, e1], mut o_midx)
+            write_slice_expr(en, e_t, SliceSpec { start ← e0, end ← e4, step ← e1, kind ← agg.RangeKind.Exclusive }, mut o_slice)
+            write_multi_slice_expr(en, e_t, [SliceSpec { start ← e0, end ← e4, step ← null, kind ← agg.RangeKind.Exclusive }, SliceSpec { start ← e1, end ← null, step ← null, kind ← agg.RangeKind.Inclusive }], mut o_mslice)
+            write_index_expr(en, e_cmap_idx, mut o_cmap)
+            write_index_expr(en, e_lbl_idx, mut o_lbl)
+            write_shaped_binary_expr(en, shaped_binop_dot(), e_t, e_t, mut o_dot)
+            write_shaped_unary_expr(en, shaped_unary_transpose(), e_t, mut o_tr)
+            write_shaped_conversion_expr(en, FromSource, null, null, e_t, e_p, [le_sym], e0, mut o_conv)
+            write_shaped_conversion_expr(en, IntoTarget, ids.hir_id_new(u, 42), i64_ty, null, e_p, [le_sym], e0, mut o_conv_into_en)
+            write_shaped_conversion_expr(la, IntoTarget, ids.hir_id_new(u, 42), i64_ty, null, e_p, [le_sym], e0, mut o_conv_into_la)
+            write_typed_zero_tensor(en, ids.hir_id_new(u, 40), tf32_23, mut o_zero_can)
+            write_typed_zero_tensor(cmp, ids.hir_id_new(u, 41), tf32_23, mut o_zero_cmp)
+        }
+        catch err {
+            panic "unexpected shaped emission error: §"(err)
+        }
+
+        assert o_midx.finish() ≡ "t[[0, 1]]"
+        assert o_slice.finish() ≡ "t[0 ‥ 4 step 1]"
+        assert o_mslice.finish() ≡ "t[[0 ‥ 4, 1 …]]"
+        assert o_cmap.finish() ≡ "grid[[0, 1]]"
+        assert o_lbl.finish() ≡ "pair.gx"
+        assert o_dot.finish() ≡ "t ⋅ t"
+        assert o_tr.finish() ≡ "t ⊺"
+        assert o_conv.finish() ≡ "t ↞ pair via le ⊥ 0"
+        assert o_conv_into_en.finish() ≡ "pair ↠ signed via le ⊥ 0"
+        assert o_conv_into_la.finish() ≡ "pair ↠ signatus via le ⊥ 0"
+        assert o_zero_can.finish() ≡ "tensor<f32, [2, 3]> {}"
+        assert o_zero_cmp.finish() ≡ "tf32[2, 3] {}"
+
+        mut bool caught_missing_target ← false
+
+        do {
+            write_shaped_conversion_expr(en, IntoTarget, null, null, null, e_p, [le_sym], e0, mut o_conv_into_en)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_missing_target ← true
+        }
+
+        assert caught_missing_target
+    }
+}
+
+describe "reductions, carried reduce, sort, triangle keys, and scan" {
+    test "emits reductions, sort with triangle keys and paging, and scans in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.DefId xs_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId xs_sym ← hir.module_intern(m, "xs")
+        let symbol.SymbolId r_sym ← hir.module_intern(m, "r")
+        let symbol.SymbolId ia_sym ← hir.module_intern(m, "ia")
+        let symbol.SymbolId axis_sym ← hir.module_intern(m, "edge")
+        let symbol.SymbolId price_sym ← hir.module_intern(m, "price")
+        let symbol.SymbolId year_sym ← hir.module_intern(m, "year")
+        let symbol.SymbolId carry_sym ← hir.module_intern(m, "acc")
+
+        let hir.HirExprId e0 ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId e10 ← hir.module_add_int_literal(mut m, 10, i64_ty, s0) ⊥ e0
+        let hir.HirExprId e_xs ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← xs_def }, i64_ty, s0) ⊥ e0
+        let hir.HirStmtId ret_stmt ← hir.module_add_return_stmt(mut m, e_xs, s0) ⊥ hir.HirStmtId { unit ← u, index ← 0 }
+        let hir.HirBlockId blk ← hir.module_add_block(mut m, [ret_stmt], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[xs_def.raw] ← xs_sym
+        register_def(mut m, xs_def, xs_sym, e0)
+
+        let ShapedEnv en_can ← make_env(m, names, "en", st.FormatStyle.Canonical)
+        let ShapedEnv en_cmp ← make_env(m, names, "en", st.FormatStyle.Compact)
+        let ShapedEnv la_can ← make_env(m, names, "la", st.FormatStyle.Canonical)
+
+        let ReductionSpec red_spec ← ReductionSpec { owner ← ids.hir_id_new(u, 20), op ← reduction_op_sum(), range_source ← null, source ← e_xs, lockstep_sources ← empty, coordinates ← [CoordBinding { label ← axis_sym, name ← ia_sym }], group ← e0, thread_dir ← Lane, binders ← [r_sym], mutable ← false, filter ← null, block_body ← null, expr_body ← e10, identity ← e0, coalesce_each ← true }
+        let ReductionSpec carry_spec ← ReductionSpec { owner ← ids.hir_id_new(u, 21), op ← reduction_op_sum(), range_source ← null, source ← e_xs, lockstep_sources ← empty, coordinates ← empty, group ← null, thread_dir ← null, binders ← [r_sym], mutable ← false, filter ← null, block_body ← null, expr_body ← null, identity ← null, coalesce_each ← false }
+        let SortKeysSpec sk_spec ← SortKeysSpec { source_mode ← Values, source ← e_xs, keys ← [SortKey { name ← price_sym, direction ← AscNullsFirst }, SortKey { name ← year_sym, direction ← DescNullsLast }], paging ← SortRangeClause { mode ← sort_range_exclusive(), expr ← e10 } }
+        let ScanSpec sc_spec ← ScanSpec { op ← reduction_op_sum(), total ← scan_total_exclusive(), source ← e_xs, coordinates ← [CoordBinding { label ← null, name ← ia_sym }], group ← null, order ← sort_dir_asc(), directive ← Lane, binder ← r_sym, body ← blk }
+
+        mut w.CodeWriter o_red_en ← w.new_writer()
+        mut w.CodeWriter o_red_la ← w.new_writer()
+        mut w.CodeWriter o_carry ← w.new_writer()
+        mut w.CodeWriter o_sk_en ← w.new_writer()
+        mut w.CodeWriter o_sk_la ← w.new_writer()
+        mut w.CodeWriter o_scan_en ← w.new_writer()
+        mut w.CodeWriter o_scan_la ← w.new_writer()
+
+        do {
+            write_reduction_expr(en_cmp, red_spec, mut o_red_en)
+            write_reduction_expr(la_can, red_spec, mut o_red_la)
+            write_carried_reduce_expr(en_can, carry_spec, e0, carry_sym, blk, 1, mut o_carry)
+            write_sort_keys_expr(en_can, sk_spec, mut o_sk_en)
+            write_sort_keys_expr(la_can, sk_spec, mut o_sk_la)
+            write_scan_expr(en_can, sc_spec, mut o_scan_en)
+            write_scan_expr(la_can, sc_spec, mut o_scan_la)
+        }
+        catch err {
+            panic "unexpected reduction/sort/scan error: §"(err)
+        }
+
+        assert o_red_en.finish() ≡ "∑ from xs at [edge: ia] per 0 thread lane let r ∴ 10 ⁇ each 0"
+        assert o_red_la.finish() ≡ "∑ ex xs apud [edge: ia] pro 0 filum lane sit r ∴ 10 ⁇ singula 0"
+        assert o_carry.finish() ≡ "∑ from xs carry 0 as acc let r {\n    return xs\n}\n"
+        assert o_sk_en.finish() ≡ "sort from xs by [price △, year ▼] exclusive 10"
+        assert o_sk_la.finish() ≡ "ordinata ex xs secundum [price △, year ▼] ante 10"
+        assert o_scan_en.finish() ≡ "scan via sum total exclusive from xs at [ia] order asc thread lane let r {\n    return xs\n}\n"
+        assert o_scan_la.finish() ≡ "scan via summa total exclusive ex xs apud [ia] order ascendens filum lane sit r {\n    redde xs\n}\n"
+    }
+}
+
+describe "computational spaces (#5250 space-opt-7-3 and #5256 membership predicates)" {
+    test "prints #5250 Dials3, Dials3Hole, Dials3Empty, GuardedDiv, and detects extent/guard diffs" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i8_ty ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Int, width ← variant SignedBits { bits ← 8 } })
+        let ids.DefId d3_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId d3z_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId d3nz_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId ax_a_def ← hir.module_alloc_user_def(mut m)
+
+        let symbol.SymbolId d3_sym ← hir.module_intern(m, "Dials3")
+        let symbol.SymbolId d3z_sym ← hir.module_intern(m, "Dials3Zero")
+        let symbol.SymbolId d3nz_sym ← hir.module_intern(m, "Dials3NoZero")
+        let symbol.SymbolId d3e_sym ← hir.module_intern(m, "Dials3Empty")
+        let symbol.SymbolId d3h_sym ← hir.module_intern(m, "Dials3Hole")
+        let symbol.SymbolId a_sym ← hir.module_intern(m, "a")
+
+        let hir.HirExprId e0 ← hir.module_add_int_literal(mut m, 0, i8_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId e4 ← hir.module_add_int_literal(mut m, 4, i8_ty, s0) ⊥ e0
+        let hir.HirExprId e5 ← hir.module_add_int_literal(mut m, 5, i8_ty, s0) ⊥ e0
+        let hir.HirExprId e_a ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← ax_a_def }, i8_ty, s0) ⊥ e0
+        let hir.HirExprId e_a_eq_0 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.HirBinOp.Eq, left ← e_a, right ← e0 }, i8_ty, s0) ⊥ e0
+        let hir.HirExprId e_a_ne_0 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.HirBinOp.NotEq, left ← e_a, right ← e0 }, i8_ty, s0) ⊥ e0
+
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[d3_def.raw] ← d3_sym
+        names.defs[d3z_def.raw] ← d3z_sym
+        names.defs[d3nz_def.raw] ← d3nz_sym
+        names.defs[ax_a_def.raw] ← a_sym
+        register_def(mut m, ax_a_def, a_sym, e0)
+
+        mut SpaceExprArena arena ← space_arena_new()
+        let u32 n_d3 ← space_arena_add(mut arena, space_named(d3_def, empty))
+        let u32 n_d3z ← space_arena_add(mut arena, space_named(d3z_def, empty))
+        let u32 n_d3nz ← space_arena_add(mut arena, space_named(d3nz_def, empty))
+        let u32 n_empty ← space_arena_add(mut arena, space_binary(n_d3z, space_op_intersection(), n_d3nz))
+        let u32 n_hole ← space_arena_add(mut arena, space_refine(n_d3, [SpaceConstraint { polarity ← Without, predicate ← e_a_eq_0, annotations ← empty }]))
+
+        let SpaceDecl empty_decl ← SpaceDecl { name ← d3e_sym, type_params ← empty, value_params ← empty, derived_root ← n_empty, axes ← empty, constraints ← empty, methods ← empty }
+        let SpaceDecl hole_decl ← SpaceDecl { name ← d3h_sym, type_params ← empty, value_params ← empty, derived_root ← n_hole, axes ← empty, constraints ← empty, methods ← empty }
+        let SpaceDecl g1 ← SpaceDecl { name ← d3_sym, type_params ← empty, value_params ← empty, derived_root ← null, axes ← [SpaceAxis { def_id ← ax_a_def, ty ← i8_ty, name ← a_sym, range_domain ← agg.RangeSpec { start ← e0, end ← e4, step ← null, kind ← agg.RangeKind.Exclusive, implied_start ← false, descending ← false, unbounded ← false }, expr_domain ← null }], constraints ← [SpaceConstraint { polarity ← Without, predicate ← e_a_eq_0, annotations ← empty }], methods ← empty }
+        let SpaceDecl g_ext ← SpaceDecl { name ← d3_sym, type_params ← empty, value_params ← empty, derived_root ← null, axes ← [SpaceAxis { def_id ← ax_a_def, ty ← i8_ty, name ← a_sym, range_domain ← agg.RangeSpec { start ← e0, end ← e5, step ← null, kind ← agg.RangeKind.Exclusive, implied_start ← false, descending ← false, unbounded ← false }, expr_domain ← null }], constraints ← [SpaceConstraint { polarity ← Without, predicate ← e_a_eq_0, annotations ← empty }], methods ← empty }
+        let SpaceDecl g_grd ← SpaceDecl { name ← d3_sym, type_params ← empty, value_params ← empty, derived_root ← null, axes ← [SpaceAxis { def_id ← ax_a_def, ty ← i8_ty, name ← a_sym, range_domain ← agg.RangeSpec { start ← e0, end ← e4, step ← null, kind ← agg.RangeKind.Exclusive, implied_start ← false, descending ← false, unbounded ← false }, expr_domain ← null }], constraints ← [SpaceConstraint { polarity ← Without, predicate ← e_a_ne_0, annotations ← empty }], methods ← empty }
+
+        let ShapedEnv en ← make_env(m, names, "en", st.FormatStyle.Canonical)
+        let ShapedEnv la ← make_env(m, names, "la", st.FormatStyle.Canonical)
+
+        mut w.CodeWriter o_empty ← w.new_writer()
+        mut w.CodeWriter o_hole_en ← w.new_writer()
+        mut w.CodeWriter o_hole_la ← w.new_writer()
+        mut w.CodeWriter o_g1 ← w.new_writer()
+        mut w.CodeWriter o_ext ← w.new_writer()
+        mut w.CodeWriter o_grd ← w.new_writer()
+
+        do {
+            write_space_decl(en, empty_decl, arena, mut o_empty)
+            write_space_decl(en, hole_decl, arena, mut o_hole_en)
+            write_space_decl(la, hole_decl, arena, mut o_hole_la)
+            write_space_decl(en, g1, arena, mut o_g1)
+            write_space_decl(en, g_ext, arena, mut o_ext)
+            write_space_decl(en, g_grd, arena, mut o_grd)
+        }
+        catch err {
+            panic "unexpected space emission error: §"(err)
+        }
+
+        assert o_empty.finish() ≡ "space Dials3Empty = Dials3Zero ∩ Dials3NoZero\n"
+        assert o_hole_en.finish() ≡ "space Dials3Hole = Dials3 { without a ≡ 0 }\n"
+        assert o_hole_la.finish() ≡ "spatium Dials3Hole = Dials3 { sine a ≡ 0 }\n"
+
+        let string s_g1 ← o_g1.finish()
+        let string s_ext ← o_ext.finish()
+        let string s_grd ← o_grd.finish()
+        assert s_g1 ≡ "space Dials3 {\n    axis i8 a ∈ 0 ‥ 4\n\n    without a ≡ 0\n}\n"
+        assert s_ext ≡ "space Dials3 {\n    axis i8 a ∈ 0 ‥ 5\n\n    without a ≡ 0\n}\n"
+        assert s_grd ≡ "space Dials3 {\n    axis i8 a ∈ 0 ‥ 4\n\n    without a ≢ 0\n}\n"
+        assert s_g1 ≢ s_ext
+        assert s_g1 ≢ s_grd
+        assert s_ext ≢ s_grd
+    }
+
+    test "preserves #5256 authored direction/operand order, grouping, and binder domain parens in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.DefId w_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId g_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId f_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId team_def ← hir.module_alloc_user_def(mut m)
+
+        let symbol.SymbolId w_sym ← hir.module_intern(m, "Worker")
+        let symbol.SymbolId g_sym ← hir.module_intern(m, "Group")
+        let symbol.SymbolId f_sym ← hir.module_intern(m, "Fiber")
+        let symbol.SymbolId team_sym ← hir.module_intern(m, "team")
+        let symbol.SymbolId gvar_sym ← hir.module_intern(m, "g")
+        let symbol.SymbolId rev_name ← hir.module_intern(m, "RevList")
+        let symbol.SymbolId fwd_name ← hir.module_intern(m, "FwdList")
+
+        let hir.HirExprId e2 ← hir.module_add_int_literal(mut m, 2, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId e3 ← hir.module_add_int_literal(mut m, 3, i64_ty, s0) ⊥ e2
+        let hir.HirExprId e_list ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Array { elements ← [e2, e3] }, i64_ty, s0) ⊥ e2
+        let hir.HirExprId e_team ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← team_def }, i64_ty, s0) ⊥ e2
+        let hir.HirExprId e_fwd ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.HirBinOp.InRange, left ← e_team, right ← e_list }, i64_ty, s0) ⊥ e2
+        let hir.HirExprId e_rev ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.HirBinOp.Contains, left ← e_list, right ← e_team }, i64_ty, s0) ⊥ e2
+        let hir.HirExprId e_g ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← g_def }, i64_ty, s0) ⊥ e2
+
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[w_def.raw] ← w_sym
+        names.defs[g_def.raw] ← g_sym
+        names.defs[f_def.raw] ← f_sym
+        names.defs[team_def.raw] ← team_sym
+        register_def(mut m, g_def, g_sym, e2)
+        register_def(mut m, team_def, team_sym, e2)
+
+        mut SpaceExprArena arena ← space_arena_new()
+        let u32 n_w ← space_arena_add(mut arena, space_named(w_def, empty))
+        let u32 n_g ← space_arena_add(mut arena, space_named(g_def, empty))
+        let u32 n_f ← space_arena_add(mut arena, space_named(f_def, empty))
+        let u32 n_fwd ← space_arena_add(mut arena, space_refine(n_w, [SpaceConstraint { polarity ← With, predicate ← e_fwd, annotations ← empty }]))
+        let u32 n_rev ← space_arena_add(mut arena, space_refine(n_w, [SpaceConstraint { polarity ← With, predicate ← e_rev, annotations ← empty }]))
+        let u32 n_apply ← space_arena_add(mut arena, space_apply(n_f, [e_g]))
+        let u32 n_binder ← space_arena_add(mut arena, space_binder(space_binder_sum(), gvar_sym, n_rev, n_apply))
+        let u32 n_rel ← space_arena_add(mut arena, space_relation(n_g, n_w))
+        let u32 n_map_rel ← space_arena_add(mut arena, space_mapping(n_f, n_rel))
+
+        let ShapedEnv en ← make_env(m, names, "en", st.FormatStyle.Canonical)
+        let ShapedEnv la ← make_env(m, names, "la", st.FormatStyle.Canonical)
+
+        mut w.CodeWriter o_fwd ← w.new_writer()
+        mut w.CodeWriter o_rev_en ← w.new_writer()
+        mut w.CodeWriter o_rev_la ← w.new_writer()
+        mut w.CodeWriter o_binder ← w.new_writer()
+        mut w.CodeWriter o_map ← w.new_writer()
+
+        do {
+            write_space_decl(en, SpaceDecl { name ← fwd_name, type_params ← empty, value_params ← empty, derived_root ← n_fwd, axes ← empty, constraints ← empty, methods ← empty }, arena, mut o_fwd)
+            write_space_decl(en, SpaceDecl { name ← rev_name, type_params ← empty, value_params ← empty, derived_root ← n_rev, axes ← empty, constraints ← empty, methods ← empty }, arena, mut o_rev_en)
+            write_space_decl(la, SpaceDecl { name ← rev_name, type_params ← empty, value_params ← empty, derived_root ← n_rev, axes ← empty, constraints ← empty, methods ← empty }, arena, mut o_rev_la)
+            write_space_expr(en, arena, n_binder, mut o_binder)
+            write_space_expr(en, arena, n_map_rel, mut o_map)
+        }
+        catch err {
+            panic "unexpected #5256 space error: §"(err)
+        }
+
+        assert o_fwd.finish() ≡ "space FwdList = Worker { with team ∈ [2, 3] }\n"
+        assert o_rev_en.finish() ≡ "space RevList = Worker { with [2, 3] ∋ team }\n"
+        assert o_rev_la.finish() ≡ "spatium RevList = Worker { cum [2, 3] ∋ team }\n"
+        assert o_binder.finish() ≡ "∑ g ∈ (Worker { with [2, 3] ∋ team }) { Fiber(Group) }"
+        assert o_map.finish() ≡ "Fiber → (Group ↔ Worker)"
+    }
+
+    test "fails explicitly on out-of-range space child IDs, missing axes, and bad carried-reduce levels" {
+        let ids.UnitId u ← ids.unit_id_new(5)
+        mut hir.HirModule m ← hir.module_new(u)
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let ShapedEnv en ← make_env(m, names, "en", st.FormatStyle.Canonical)
+        let SpaceExprArena arena ← space_arena_new()
+        mut w.CodeWriter out ← w.new_writer()
+
+        mut bool caught_space_oob ← false
+
+        do {
+            write_space_expr(en, arena, 99, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_space_oob ← true
+        }
+
+        assert caught_space_oob
+
+        mut bool caught_carry ← false
+        let hir.HirExprId bad_expr ← hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirBlockId bad_blk ← hir.HirBlockId { unit ← u, index ← 0 }
+        let ReductionSpec bad_spec ← ReductionSpec { owner ← ids.hir_id_new(u, 1), op ← reduction_op_sum(), range_source ← null, source ← bad_expr, lockstep_sources ← empty, coordinates ← empty, group ← null, thread_dir ← null, binders ← empty, mutable ← false, filter ← null, block_body ← null, expr_body ← null, identity ← null, coalesce_each ← false }
+
+        do {
+            write_carried_reduce_expr(en, bad_spec, bad_expr, hir.module_intern(m, "c"), bad_blk, 0, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "unknown_node_kind:carried_reduce"
+            caught_carry ← true
+        }
+
+        assert caught_carry
+
+        mut bool caught_sort_empty ← false
+
+        do {
+            write_sort_keys_expr(en, SortKeysSpec { source_mode ← Values, source ← bad_expr, keys ← empty, paging ← null }, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_sort_empty ← true
+        }
+
+        assert caught_sort_empty
+    }
+}

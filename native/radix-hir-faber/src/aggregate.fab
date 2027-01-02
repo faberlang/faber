@@ -1,0 +1,1158 @@
++++ toml
+locale = "en"
+
++++ faber
+# Aggregate, constructor, conversion, range, and closure emission for F6 (#5043).
+# Mirrors `crates/radix-hir-faber/src/expr/constructors.rs`, `literal.rs` object-field
+# helpers, and closure/range emission against native E1/E2/C5 packages and `PrinterHooks`.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "./writer" let w
+import from "./state" let st
+import from "./literal" let lit_mod
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./types" let types_mod
+
+const list<string> CONVERSION_POLICY_IDS = ["le", "be", "hex", "bin", "oct", "code", "floor", "ceil", "trunc", "half_even"]
+
+# --- Shared emission environment ---
+
+@ public
+class AggregateEnv {
+    let st.PrinterContext ctx
+    let names_mod.NameTable names
+    let mod.PrinterHooks hooks
+}
+
+@ public
+fn new_aggregate_env(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks) → AggregateEnv {
+    return AggregateEnv { ctx ← ctx, names ← names, hooks ← hooks }
+}
+
+# --- Typed constructors and aggregate descriptors ---
+
+@ public
+union ArrayElement {
+    Expr {
+        hir.HirExprId expr
+    },
+    Spread {
+        hir.HirExprId expr
+        hir.HirArgMarker ∪ none marker
+    },
+    Infer
+}
+
+@ public
+union ObjectKey {
+    Ident {
+        symbol.SymbolId name
+    },
+    StringKey {
+        symbol.SymbolId name
+    },
+    Computed {
+        hir.HirExprId expr
+    },
+    Spread {
+        hir.HirExprId expr
+    }
+}
+
+@ public
+class ObjectField {
+    let ObjectKey key
+    let hir.HirExprId ∪ none value
+    let bool use_conversion_assign
+    let bool use_equals
+    let list<symbol.SymbolId> via_hints
+    let hir.HirExprId ∪ none recovery
+}
+
+@ public
+fn elem_expr(hir.HirExprId expr) → ArrayElement {
+    return variant ArrayElement.Expr { expr ← expr }
+}
+
+@ public
+fn elem_spread(hir.HirExprId expr, hir.HirArgMarker ∪ none marker) → ArrayElement {
+    return variant ArrayElement.Spread { expr ← expr, marker ← marker }
+}
+
+@ public
+fn elem_infer() → ArrayElement {
+    return variant ArrayElement.Infer
+}
+
+@ public
+fn plain_field(symbol.SymbolId name, hir.HirExprId value) → ObjectField {
+    return ObjectField { key ← variant Ident { name ← name }, value ← value, use_conversion_assign ← false, use_equals ← false, via_hints ← empty, recovery ← null }
+}
+
+@ public
+fn spread_field(hir.HirExprId expr) → ObjectField {
+    return ObjectField { key ← variant ObjectKey.Spread { expr ← expr }, value ← null, use_conversion_assign ← false, use_equals ← false, via_hints ← empty, recovery ← null }
+}
+
+@ public
+fn json_field(symbol.SymbolId name, hir.HirExprId value) → ObjectField {
+    return ObjectField { key ← variant StringKey { name ← name }, value ← value, use_conversion_assign ← false, use_equals ← false, via_hints ← empty, recovery ← null }
+}
+
+@ public
+fn conversion_field(symbol.SymbolId name, hir.HirExprId source, list<symbol.SymbolId> via_hints, hir.HirExprId ∪ none recovery) → ObjectField {
+    return ObjectField { key ← variant Ident { name ← name }, value ← source, use_conversion_assign ← true, use_equals ← false, via_hints ← via_hints, recovery ← recovery }
+}
+
+@ public
+enum RangeKind {
+    Exclusive,
+    Inclusive
+}
+
+@ public
+class RangeSpec {
+    let hir.HirExprId ∪ none start
+    let hir.HirExprId ∪ none end
+    let hir.HirExprId ∪ none step
+    let RangeKind kind
+    let bool implied_start
+    let bool descending
+    let bool unbounded
+}
+
+@ public
+class ClosureSpec {
+    let ids.HirId owner
+    let list<hir.HirParam> params
+    let ids.TypeId ∪ none ret_ty
+    let ids.TypeId ∪ none err_ty
+    let hir.HirBlockId ∪ none block_body
+    let hir.HirExprId ∪ none expr_body
+    let bool is_readonly
+    let bool is_capturing
+    let bool is_pure
+    let bool is_static
+}
+
+# --- Shared child emission helpers ---
+
+fn emit_child_expr(AggregateEnv env, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mod.emit_expr_node(env.ctx, env.hooks, expr_id, mut out)
+}
+
+fn emit_child_block(AggregateEnv env, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mod.emit_block_node(env.ctx, env.hooks, block_id, mut out)
+}
+
+fn lookup_type_at(AggregateEnv env, ids.HirId owner, pres.HirTypeSlot slot, ids.TypeId ty) → string ⇥ st.PrinterError {
+    let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant Hir { id ← owner }, slot ← slot }
+    return types_mod.type_to_faber_at(env.ctx, env.names, site, ty)
+}
+
+fn unknown_agg_node(string family, string detail, u32 node_id) → st.PrinterError {
+    return variant UnknownNodeKind { message ← "unsupported § node kind '§' (id=§)"(family, detail, node_id), family ← family, detail ← detail, node_id ← node_id }
+}
+
+fn type_id_for(AggregateEnv env, u32 idx) → ids.TypeId {
+    return ids.type_id_new(env.ctx.module_ref.unit, idx)
+}
+
+fn missing_child_error(string detail, u32 owner_raw) → st.PrinterError {
+    return variant ModuleLookupError { message ← "§ (owner=§)"(detail, owner_raw), detail ← detail }
+}
+
+# --- Argument markers & conversion hints ---
+
+@ public
+fn write_arg_marker(st.LocaleSurface surface, hir.HirArgMarker marker, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match marker {
+        case hir.HirArgMarker.Ref then out.write(surface.keyword("de"))
+        case hir.HirArgMarker.Mut then out.write(surface.keyword("in"))
+        case hir.HirArgMarker.Own then out.write(surface.keyword("own"))
+        case hir.HirArgMarker.Copy then out.write(surface.keyword("copy"))
+        case hir.HirArgMarker.Axis then out.write(surface.keyword("axis"))
+    }
+
+    out.write(" ")
+}
+
+@ public
+fn conversion_hint_spelling(st.PrinterContext ctx, symbol.SymbolId hint) → string ⇥ st.PrinterError {
+    let string raw ← ctx.resolve_symbol(hint)
+
+    if raw ∈ CONVERSION_POLICY_IDS then return ctx.surface.keyword(raw)
+
+    return raw
+}
+
+@ public
+fn write_conversion_assign_via(st.PrinterContext ctx, list<symbol.SymbolId> params, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if params.length() ≡ 0 then return
+
+    out.write(" ")
+    out.write(ctx.surface.keyword("via"))
+    out.write(" ")
+    out.write(conversion_hint_spelling(ctx, params[0]))
+}
+
+# --- Arrays, sets, maps, ledgers ---
+
+@ public
+fn write_array_elements(AggregateEnv env, list<ArrayElement> elements, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write("[")
+
+    for from elements at [i] let elem {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        match elem {
+            case ArrayElement.Expr let expr_id then emit_child_expr(env, expr_id, mut out)
+            case ArrayElement.Spread let expr_id, marker {
+                if marker ⊭ none {
+                    write_arg_marker(env.ctx.surface, marker, mut out)
+                }
+
+                out.write(env.ctx.surface.keyword("sparge"))
+                out.write(" ")
+                emit_child_expr(env, expr_id, mut out)
+            }
+            case ArrayElement.Infer then out.write("_")
+        }
+    }
+
+    out.write("]")
+}
+
+@ public
+fn write_array_expr(AggregateEnv env, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression node ← env.ctx.lookup_expr(expr_id)
+
+    match node.kind {
+        case hir.HirExpressionKind.Array let elements {
+            mut list<ArrayElement> wrapped ← empty
+
+            for from elements let child {
+                wrapped.append(variant Expr { expr ← child })
+            }
+
+            write_array_elements(env, wrapped, mut out)
+        }
+        default then throw unknown_agg_node("expression", "not_array", node.hir_id.raw)
+    }
+}
+
+@ public
+fn write_set_literal(AggregateEnv env, ids.HirId owner, list<ArrayElement> elements, ids.TypeId ∪ none target_ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_array_elements(env, elements, mut out)
+
+    if target_ty ⊭ none {
+        out.write(" ∷ ")
+        out.write(lookup_type_at(env, owner, variant AscriptionTarget, target_ty))
+    }
+}
+
+# --- Object, JSON, struct, record, and complex constructors ---
+
+fn write_object_key(AggregateEnv env, ObjectKey key, bool is_json, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match key {
+        case Ident let name {
+            if is_json {
+                lit_mod.write_quoted_text(env.ctx.resolve_symbol(name), mut out)
+            }
+            else {
+                out.write(env.ctx.resolve_symbol(name))
+            }
+        }
+        case StringKey let name {
+            if is_json {
+                lit_mod.write_quoted_text(env.ctx.resolve_symbol(name), mut out)
+            }
+            else {
+                out.write(env.ctx.resolve_symbol(name))
+            }
+        }
+        case Computed let expr_id {
+            out.write("[")
+            emit_child_expr(env, expr_id, mut out)
+            out.write("]")
+        }
+        case ObjectKey.Spread let expr_id {
+            out.write(env.ctx.surface.keyword("sparge"))
+            out.write(" ")
+            emit_child_expr(env, expr_id, mut out)
+        }
+    }
+}
+
+fn is_spread_field(ObjectField field) → bool {
+    match field.key {
+        case ObjectKey.Spread let ? then return true
+        default then return false
+    }
+}
+
+fn write_runtime_field_value(AggregateEnv env, ObjectField field, hir.HirExprId value_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression val_node ← env.ctx.lookup_expr(value_id)
+    let bool authored_conv ← field.use_conversion_assign or env.ctx.has_expr_flag(val_node.hir_id, st.EXPR_FLAG_FIELD_CONVERSION_ASSIGN)
+
+    if authored_conv {
+        out.write(" ↤ ")
+        emit_child_expr(env, value_id, mut out)
+        write_conversion_assign_via(env.ctx, field.via_hints, mut out)
+
+        if field.recovery ⊭ none {
+            out.write(" ⊥ ")
+            emit_child_expr(env, field.recovery, mut out)
+        }
+
+        return
+    }
+
+    let bool authored_eq ← field.use_equals or env.ctx.has_expr_flag(val_node.hir_id, st.EXPR_FLAG_FIELD_EQUALS)
+
+    if authored_eq {
+        out.write(" = ")
+    }
+    else {
+        out.write(" ← ")
+    }
+
+    emit_child_expr(env, value_id, mut out)
+}
+
+@ public
+fn write_genus_field(AggregateEnv env, ObjectField field, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_object_key(env, field.key, false, mut out)
+
+    let hir.HirExprId ∪ none val_id ← field.value
+
+    if is_spread_field(field) or val_id ⊨ none then return
+
+    write_runtime_field_value(env, field, val_id, mut out)
+}
+
+@ public
+fn write_json_field(AggregateEnv env, ObjectField field, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_object_key(env, field.key, true, mut out)
+
+    let hir.HirExprId ∪ none val_id ← field.value
+
+    if is_spread_field(field) or val_id ⊨ none then return
+
+    out.write(": ")
+    emit_child_expr(env, val_id, mut out)
+}
+
+@ public
+fn write_json_object(AggregateEnv env, list<ObjectField> entries, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if entries.length() ≡ 0 {
+        out.write("{}")
+        return
+    }
+
+    out.write("{ ")
+
+    for from entries at [i] let entry {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        write_json_field(env, entry, mut out)
+    }
+
+    out.write(" }")
+}
+
+@ public
+fn write_map_literal(AggregateEnv env, ids.HirId owner, list<ObjectField> entries, ids.TypeId ∪ none target_ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_json_object(env, entries, mut out)
+
+    if target_ty ⊭ none {
+        out.write(" ∷ ")
+        out.write(lookup_type_at(env, owner, variant AscriptionTarget, target_ty))
+    }
+}
+
+@ public
+fn write_ledger_literal(AggregateEnv env, ids.HirId owner, list<ObjectField> entries, ids.TypeId target_ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_json_object(env, entries, mut out)
+    out.write(" ∷ ")
+    out.write(lookup_type_at(env, owner, variant AscriptionTarget, target_ty))
+}
+
+fn write_copy_sources(AggregateEnv env, list<hir.HirExprId> sources, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from sources let src_id {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("ex"))
+        out.write(" ")
+        emit_child_expr(env, src_id, mut out)
+    }
+}
+
+@ public
+fn write_braced_constructor_entries(AggregateEnv env, list<ObjectField> entries, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mut list<ObjectField> fields ← empty
+    mut list<hir.HirExprId> sources ← empty
+
+    for from entries let entry {
+        match entry.key {
+            case ObjectKey.Spread let src_id then sources.append(src_id)
+            default then fields.append(entry)
+        }
+    }
+
+    if fields.length() ≡ 0 {
+        out.write(" {}")
+    }
+    else {
+        out.write(" { ")
+
+        for from fields at [i] let field {
+            if i ≻ 0 {
+                out.write(", ")
+            }
+
+            write_genus_field(env, field, mut out)
+        }
+
+        out.write(" }")
+    }
+
+    write_copy_sources(env, sources, mut out)
+}
+
+@ public
+fn write_braced_constructor(AggregateEnv env, ids.HirId owner, string head_name, list<ObjectField> entries, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if env.ctx.has_expr_flag(owner, st.EXPR_FLAG_INFERRED_CONSTRUCTOR) {
+        out.write("_")
+    }
+    else {
+        out.write(head_name)
+    }
+
+    write_braced_constructor_entries(env, entries, mut out)
+}
+
+@ public
+fn write_struct_constructor(AggregateEnv env, ids.HirId owner, ids.DefId def_id, list<ObjectField> entries, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string head ← names_mod.name_for_def_imported(env.ctx, env.names, def_id)
+    write_braced_constructor(env, owner, head, entries, mut out)
+}
+
+fn struct_head_for_target(AggregateEnv env, ids.HirId owner, ids.TypeId target_ty, string rendered_target, ids.DefId def_id) → string ⇥ st.PrinterError {
+    let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant Hir { id ← owner }, slot ← variant AscriptionTarget }
+
+    if env.ctx.presentation.authored_type_form(site) ⊭ none then return rendered_target
+
+    let string ∪ none imported ← env.ctx.imported.types.get(target_ty.index)
+
+    if imported ⊭ none then return imported
+
+    return names_mod.name_for_def_imported(env.ctx, env.names, def_id)
+}
+
+fn parse_u32_tail(string text, signed start, string context) → u32 ⇥ st.PrinterError {
+    let string raw ← text.slice(start, text.length()) ⊥ ""
+
+    do {
+        return raw ↦ u32
+    }
+    catch err {
+        throw variant DeferredTypeError { message ← "invalid u32 '§' in §"(raw, context), issue ← "malformed_type_key", detail ← context }
+    }
+}
+
+@ public
+fn write_typed_constructor(AggregateEnv env, ids.HirId owner, ids.TypeId target_ty, list<ObjectField> entries, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string rendered_target ← lookup_type_at(env, owner, variant AscriptionTarget, target_ty)
+    let table.TypeForm form ← env.ctx.lookup_type(target_ty)
+    let string key ← table.structural_key(form)
+
+    if key.starts_with("NS:") {
+        let u32 def_raw ← parse_u32_tail(key, 3, "struct constructor target")
+        let ids.DefId def_id ← ids.def_id_new(env.ctx.module_ref.unit, def_raw)
+        let string head ← struct_head_for_target(env, owner, target_ty, rendered_target, def_id)
+        write_braced_constructor(env, owner, head, entries, mut out)
+        return
+    }
+
+    if key.starts_with("RC:") or key.starts_with("CX:") {
+        write_braced_constructor(env, owner, rendered_target, entries, mut out)
+        return
+    }
+
+    if key.starts_with("MP:") {
+        write_map_literal(env, owner, entries, target_ty, mut out)
+        return
+    }
+
+    if key.starts_with("LG:") {
+        write_ledger_literal(env, owner, entries, target_ty, mut out)
+        return
+    }
+
+    if key.starts_with("AR:") or key.starts_with("SE:") {
+        write_json_object(env, entries, mut out)
+        out.write(" ∷ ")
+        out.write(rendered_target)
+        return
+    }
+
+    if key ≡ "P:12" {
+        write_json_object(env, entries, mut out)
+        return
+    }
+
+    throw unknown_agg_node("constructor_target", key, target_ty.index)
+}
+
+@ public
+fn write_typed_zero(AggregateEnv env, ids.HirId owner, ids.TypeId target_ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string rendered ← lookup_type_at(env, owner, variant TypedZero, target_ty)
+    out.write(rendered)
+    out.write(" {}")
+}
+
+# --- Variant constructors ---
+
+@ public
+fn write_variant_constructor(AggregateEnv env, ids.DefId variant_def, list<ObjectField> entries, ids.HirId ∪ none owner, ids.TypeId ∪ none as_union_ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(env.ctx.surface.keyword("finge"))
+    out.write(" ")
+    out.write(names_mod.resolve_variant_spelling(env.ctx, env.names, variant_def, false))
+    write_braced_constructor_entries(env, entries, mut out)
+
+    if as_union_ty ⊭ none {
+        if owner ⊨ none then throw missing_child_error("variant union ascription missing owner HirId", variant_def.raw)
+
+        out.write(" ∷ ")
+        out.write(lookup_type_at(env, owner, variant AscriptionTarget, as_union_ty))
+    }
+}
+
+@ public
+fn write_unit_variant(AggregateEnv env, ids.DefId variant_def, ids.HirId ∪ none owner, ids.TypeId ∪ none as_union_ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(env.ctx.surface.keyword("finge"))
+    out.write(" ")
+    out.write(names_mod.resolve_variant_spelling(env.ctx, env.names, variant_def, false))
+
+    if as_union_ty ⊭ none {
+        if owner ⊨ none then throw missing_child_error("unit variant union ascription missing owner HirId", variant_def.raw)
+
+        out.write(" ∷ ")
+        out.write(lookup_type_at(env, owner, variant AscriptionTarget, as_union_ty))
+    }
+}
+
+# --- Tuples (typed, labeled, and inferred) ---
+
+fn write_tuple_type_head(AggregateEnv env, ids.HirId owner, list<ids.TypeId> prefix_tys, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(env.ctx.surface.keyword("iuncta"))
+    out.write("<")
+
+    for from prefix_tys at [i] let ty {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        let u32 slot_ord ↤ i ⊥ 0
+        let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant Hir { id ← owner }, slot ← variant TupleTypeArgument { ordinal ← slot_ord } }
+        let pres.HirTypeForm ∪ none authored ← env.ctx.presentation.authored_type_form(site)
+
+        if authored ⊭ none and authored.label ⊭ none {
+            out.write(env.ctx.resolve_symbol(authored.label))
+            out.write(": ")
+        }
+
+        out.write(types_mod.type_to_faber_at(env.ctx, env.names, site, ty))
+    }
+
+    out.write("> ")
+}
+
+@ public
+fn write_tuple_literal(AggregateEnv env, ids.HirId owner, list<hir.HirExprId> items, list<ids.TypeId> type_args, bool explicit_type_args, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let bool inferred ← env.ctx.has_expr_flag(owner, st.EXPR_FLAG_INFERRED_CONSTRUCTOR)
+
+    if explicit_type_args or (¬ inferred and type_args.length() ≻ 0) {
+        write_tuple_type_head(env, owner, type_args, mut out)
+    }
+
+    out.write("[")
+
+    for from items at [i] let item {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        emit_child_expr(env, item, mut out)
+    }
+
+    out.write("]")
+}
+
+fn tuple_member_types(AggregateEnv env, ids.TypeId ∪ none ty_opt) → list<ids.TypeId> ⇥ st.PrinterError {
+    if ty_opt ⊨ none then return empty
+
+    let table.TypeForm form ← env.ctx.lookup_type(ty_opt)
+    let string key ← table.structural_key(form)
+
+    if ¬ key.starts_with("TU:") then return empty
+
+    let string body ← key.slice(3, key.length()) ⊥ ""
+    let signed ∪ none colon ← body.find(":")
+
+    if colon ⊨ none then return empty
+
+    let string csv ← body.slice(colon + 1, body.length()) ⊥ ""
+
+    if csv.is_empty() then return empty
+
+    mut list<ids.TypeId> out ← empty
+
+    for from csv.split(",") let part {
+        let u32 idx ← parse_u32_tail(part, 0, "tuple member index")
+        out.append(type_id_for(env, idx))
+    }
+
+    return out
+}
+
+@ public
+fn write_tuple_expr(AggregateEnv env, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression node ← env.ctx.lookup_expr(expr_id)
+
+    match node.kind {
+        case hir.HirExpressionKind.Tuple let elements {
+            let list<ids.TypeId> prefix_tys ← tuple_member_types(env, node.ty)
+            write_tuple_literal(env, node.hir_id, elements, prefix_tys, false, mut out)
+        }
+        default then throw unknown_agg_node("expression", "not_tuple", node.hir_id.raw)
+    }
+}
+
+# --- Conversions, ascriptions, and runtime type checks ---
+
+@ public
+fn write_conversion_target_tail(AggregateEnv env, ids.HirId owner, ids.TypeId target_ty, list<symbol.SymbolId> params, hir.HirExprId ∪ none recovery, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(lookup_type_at(env, owner, variant ConversionTarget, target_ty))
+    write_conversion_assign_via(env.ctx, params, mut out)
+
+    if recovery ⊭ none {
+        out.write(" ⊥ ")
+        emit_child_expr(env, recovery, mut out)
+    }
+}
+
+@ public
+fn write_conversion_expr(AggregateEnv env, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression node ← env.ctx.lookup_expr(expr_id)
+
+    match node.kind {
+        case hir.HirExpressionKind.Conversion let source, target, params, recovery {
+            emit_child_expr(env, source, mut out)
+            out.write(" ↦ ")
+            write_conversion_target_tail(env, node.hir_id, target, params, recovery, mut out)
+        }
+        default then throw unknown_agg_node("expression", "not_conversion", node.hir_id.raw)
+    }
+}
+
+@ public
+fn write_ascribe_expr(AggregateEnv env, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression node ← env.ctx.lookup_expr(expr_id)
+
+    match node.kind {
+        case hir.HirExpressionKind.Ascribe let source, target {
+            emit_child_expr(env, source, mut out)
+            out.write(" ∷ ")
+            out.write(lookup_type_at(env, node.hir_id, variant AscriptionTarget, target))
+        }
+        default then throw unknown_agg_node("expression", "not_ascribe", node.hir_id.raw)
+    }
+}
+
+@ public
+fn write_type_check_expr(AggregateEnv env, ids.HirId owner, bool positive, hir.HirExprId operand, ids.TypeId target_ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    emit_child_expr(env, operand, mut out)
+
+    if positive {
+        out.write(" ⊨ ")
+    }
+    else {
+        out.write(" ⊭ ")
+    }
+
+    let table.TypeForm form ← env.ctx.lookup_type(target_ty)
+    let string key ← table.structural_key(form)
+
+    if key ≡ "P:4" {
+        out.write(env.ctx.surface.primitive_type_name(table.None))
+        return
+    }
+
+    if key.starts_with("NS:") {
+        let u32 def_raw ← parse_u32_tail(key, 3, "type check struct target")
+        let ids.DefId def_id ← ids.def_id_new(env.ctx.module_ref.unit, def_raw)
+
+        if env.ctx.module_defs.is_variant(def_id) {
+            out.write(names_mod.resolve_variant_spelling(env.ctx, env.names, def_id, false))
+            return
+        }
+    }
+
+    out.write(lookup_type_at(env, owner, variant TypeCheckTarget, target_ty))
+}
+
+# --- Range expressions ---
+
+fn range_glyph(RangeKind kind) → string {
+    match kind {
+        case Exclusive then return "‥"
+        case Inclusive then return "…"
+    }
+}
+
+fn write_range_step(AggregateEnv env, hir.HirExprId ∪ none step, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if step ⊨ none then return
+
+    out.write(" ")
+    out.write(env.ctx.surface.keyword("per"))
+    out.write(" ")
+    emit_child_expr(env, step, mut out)
+}
+
+@ public
+fn write_range_expr(AggregateEnv env, RangeSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if spec.unbounded {
+        out.write("∞")
+        write_range_step(env, spec.step, mut out)
+        return
+    }
+
+    let hir.HirExprId ∪ none end_id ← spec.end
+
+    if end_id ⊨ none then throw missing_child_error("range expression missing end operand", 0)
+
+    if spec.implied_start {
+        let string head_key ← when spec.kind ≡ RangeKind.Exclusive then "ante" else "usque"
+        out.write(env.ctx.surface.keyword(head_key))
+        out.write(" ")
+        emit_child_expr(env, end_id, mut out)
+        write_range_step(env, spec.step, mut out)
+        return
+    }
+
+    let hir.HirExprId ∪ none start_id ← spec.start
+
+    if start_id ⊨ none then throw missing_child_error("explicit range expression missing start operand", 0)
+
+    if spec.descending {
+        out.write(env.ctx.surface.keyword("retro"))
+        out.write(" ")
+    }
+
+    emit_child_expr(env, start_id, mut out)
+    out.write(" ")
+    out.write(range_glyph(spec.kind))
+    out.write(" ")
+    emit_child_expr(env, end_id, mut out)
+    write_range_step(env, spec.step, mut out)
+}
+
+# --- Closures ---
+
+fn write_closure_modifiers(AggregateEnv env, ClosureSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if spec.is_readonly {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("immutata"))
+    }
+
+    if spec.is_capturing {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("captura"))
+    }
+
+    if spec.is_pure {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("purus"))
+    }
+
+    if spec.is_static {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("generis"))
+    }
+}
+
+fn write_closure_params(AggregateEnv env, list<hir.HirParam> params, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write("(")
+
+    for from params at [i] let param {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        let hir.HirTypeAnnotation ann ← env.ctx.lookup_type_ann(param.ty)
+        let u32 ord ↤ i ⊥ 0
+        let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant Def { id ← param.def_id }, slot ← variant ClosureParameter { ordinal ← ord } }
+        out.write(types_mod.type_to_faber_at(env.ctx, env.names, site, ann.ty))
+        out.write(" ")
+        out.write(env.ctx.resolve_symbol(param.name))
+
+        if param.optional {
+            out.write(" ")
+            out.write(env.ctx.surface.keyword("sponte"))
+        }
+
+        if param.default_expr ⊭ none {
+            out.write(" ")
+            out.write(env.ctx.surface.keyword("vel"))
+            out.write(" ")
+            emit_child_expr(env, param.default_expr, mut out)
+        }
+    }
+
+    out.write(")")
+}
+
+fn write_closure_body(AggregateEnv env, ClosureSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if spec.block_body ⊭ none {
+        emit_child_block(env, spec.block_body, mut out)
+        return
+    }
+
+    let hir.HirExprId ∪ none body_id ← spec.expr_body
+
+    if body_id ⊨ none then throw missing_child_error("closure missing both block_body and expr_body", spec.owner.raw)
+
+    if st.format_style_is_canonical(env.ctx.format_style) {
+        out.writeln(" {")
+        out.indent()
+        out.write(env.ctx.surface.keyword("redde"))
+        out.write(" ")
+        emit_child_expr(env, body_id, mut out)
+        out.newline()
+        out.dedent()
+        out.write("}")
+        return
+    }
+
+    if env.ctx.has_expr_flag(spec.owner, st.EXPR_FLAG_CLOSURE_THEN) {
+        out.write(" ")
+        out.write(env.ctx.surface.keyword("ergo"))
+        out.write(" ")
+        emit_child_expr(env, body_id, mut out)
+        return
+    }
+
+    out.write(" ∴ ")
+    emit_child_expr(env, body_id, mut out)
+}
+
+@ public
+fn write_closure_expr(AggregateEnv env, ClosureSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(env.ctx.surface.keyword("functio"))
+    out.write(" ")
+    write_closure_params(env, spec.params, mut out)
+    write_closure_modifiers(env, spec, mut out)
+
+    if spec.ret_ty ⊭ none {
+        out.write(" → ")
+        out.write(lookup_type_at(env, spec.owner, variant pres.HirTypeSlot.Return, spec.ret_ty))
+    }
+
+    if spec.err_ty ⊭ none {
+        out.write(" ⇥ ")
+        out.write(lookup_type_at(env, spec.owner, variant ErrorSlot, spec.err_ty))
+    }
+
+    write_closure_body(env, spec, mut out)
+}
+
+# --- Unified native HIR aggregate expression dispatcher ---
+
+@ public
+fn emit_aggregate_expr(AggregateEnv env, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression node ← env.ctx.lookup_expr(expr_id)
+
+    match node.kind {
+        case hir.HirExpressionKind.Literal let lit then lit_mod.write_literal(lit, env.ctx, mut out)
+        case hir.HirExpressionKind.Empty then out.write(env.ctx.surface.keyword("vacua"))
+        case hir.HirExpressionKind.Path let def_id then out.write(names_mod.name_for_def_imported(env.ctx, env.names, def_id))
+        case hir.HirExpressionKind.Array let ? then write_array_expr(env, expr_id, mut out)
+        case hir.HirExpressionKind.Tuple let ? then write_tuple_expr(env, expr_id, mut out)
+        case hir.HirExpressionKind.Ascribe let ?, ? then write_ascribe_expr(env, expr_id, mut out)
+        case hir.HirExpressionKind.Conversion let ?, ?, ?, ? then write_conversion_expr(env, expr_id, mut out)
+        case hir.HirExpressionKind.Error then throw variant HirErrorNode { message ← "HIR contains an error expression node (hir_id=§)"(node.hir_id.raw), hir_id ← node.hir_id.raw }
+        default then throw unknown_agg_node("aggregate_expr", "unsupported_variant", node.hir_id.raw)
+    }
+}
+
+@ public
+fn emit_aggregate_with_collected_names(st.PrinterContext ctx, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    let mod.PrinterHooks hooks ← mod.PrinterHooks { emit_type ← types_mod.make_emit_type_hook(), emit_expr ← emit_aggregate_with_collected_names, emit_stmt ← null, emit_block ← null, emit_item ← null }
+    emit_aggregate_expr(new_aggregate_env(ctx, names, hooks), expr_id, mut out)
+}
+
+@ public
+fn make_emit_aggregate_expr_hook() → mod.EmitExprHook {
+    return emit_aggregate_with_collected_names
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./figura" let fig
+
+fn register_def(mut hir.HirModule m, ids.DefId def_id, symbol.SymbolId name, hir.HirExprId val) → void {
+    let hir.HirItemId ? ← hir.module_add_item(mut m, def_id, variant hir.HirItemKind.Constant { name ← name, ty ← null, value ← val, mutable ← false }, span_mod.span_default()) ⊥ hir.HirItemId { unit ← m.unit, index ← 0 }
+}
+
+fn load_surface(string locale_id) → st.LocaleSurface {
+    do {
+        return st.locale_surface_from_pack(pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id))))
+    }
+    catch err {
+        panic "failed to load locale pack '§': §"(locale_id, err)
+    }
+}
+
+fn make_env(hir.HirModule m, names_mod.NameTable names, string locale_id, st.FormatStyle style) → AggregateEnv {
+    let st.LocaleSurface surface ← load_surface(locale_id)
+    let st.ImportedSpellings imp ← st.imported_spellings_empty()
+    let st.PresentationIndex pidx ← st.presentation_index_from(m.presentation, m.interner)
+    let st.ModuleDefIndex midx ← st.module_def_index_from(m, imp)
+    let st.RenderState rstate ← st.render_state_new()
+    let st.PrinterContext ctx ← st.printer_context_new(m, surface, style, null, imp, st.normalizer_set_empty(), pidx, midx, rstate)
+    let mod.PrinterHooks hooks ← mod.PrinterHooks { emit_type ← null, emit_expr ← make_emit_aggregate_expr_hook(), emit_stmt ← null, emit_block ← null, emit_item ← null }
+    return new_aggregate_env(ctx, names, hooks)
+}
+
+describe "aggregate constructors in en and la" {
+    test "emits arrays with spreads, placeholders, and sets" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId set_ty ← table.table_intern(mut m.types, variant Set { elem ← i64_ty.index })
+        let hir.HirExprId e1 ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let ids.DefId xs_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId xs_sym ← hir.module_intern(m, "xs")
+        register_def(mut m, xs_def, xs_sym, e1)
+        let hir.HirExprId e_xs ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← xs_def }, i64_ty, s0) ⊥ e1
+        let hir.HirExprId e_arr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Array { elements ← [e1, e_xs] }, i64_ty, s0) ⊥ e1
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[xs_def.raw] ← xs_sym
+
+        let AggregateEnv en ← make_env(m, names, "en", st.FormatStyle.Canonical)
+        let AggregateEnv la ← make_env(m, names, "la", st.FormatStyle.Canonical)
+
+        mut w.CodeWriter o1 ← w.new_writer()
+        mut w.CodeWriter o2 ← w.new_writer()
+        mut w.CodeWriter o3 ← w.new_writer()
+
+        do {
+            emit_aggregate_expr(en, e_arr, mut o1)
+            write_array_elements(en, [elem_expr(e1), elem_spread(e_xs, hir.HirArgMarker.Copy), elem_infer()], mut o2)
+            write_set_literal(la, ids.hir_id_new(u, 50), [elem_expr(e1)], set_ty, mut o3)
+        }
+        catch err {
+            panic "unexpected array/set emission error: §"(err)
+        }
+
+        assert o1.finish() ≡ "[1, xs]"
+        assert o2.finish() ≡ "[1, copy spread xs, _]"
+        assert o3.finish() ≡ "[1] ∷ copia<signatus>"
+    }
+
+    test "emits typed vs inferred struct constructors, copy-with-changes, JSON, and variant constructors" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId str_ty ← table.table_primitive(m.types, table.String)
+        let ids.TypeId val_ty ← table.table_primitive(m.types, table.Value)
+        let ids.TypeId map_ty ← table.table_intern(mut m.types, variant Map { key ← str_ty.index, val ← i64_ty.index })
+        let ids.DefId cfg_def ← hir.module_alloc_user_def(mut m)
+        let ids.TypeId cfg_ty ← fig.intern_struct_type(mut m.types, cfg_def.raw)
+        let ids.DefId src_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId var_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId union_def ← hir.module_alloc_user_def(mut m)
+        let ids.TypeId union_ty ← fig.intern_struct_type(mut m.types, union_def.raw)
+
+        let symbol.SymbolId cfg_sym ← hir.module_intern(m, "Config")
+        let symbol.SymbolId src_sym ← hir.module_intern(m, "base")
+        let symbol.SymbolId var_sym ← hir.module_intern(m, "Ok")
+        let symbol.SymbolId union_sym ← hir.module_intern(m, "Result")
+        let symbol.SymbolId count_sym ← hir.module_intern(m, "count")
+        let symbol.SymbolId str_hi ← hir.module_intern(m, "hi")
+        let symbol.SymbolId hex_sym ← hir.module_intern(m, "hex")
+
+        let hir.HirExprId e_one ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId e_hi ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.StringLit { value ← str_hi } }, str_ty, s0) ⊥ e_one
+        let hir.HirExprId e_src ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← src_def }, cfg_ty, s0) ⊥ e_one
+        register_def(mut m, src_def, src_sym, e_one)
+
+        let ids.HirId owner_typed ← ids.hir_id_new(u, 10)
+        let ids.HirId owner_inferred ← ids.hir_id_new(u, 11)
+        pres.presentation_mark_expr(mut m.presentation, owner_inferred, pres.HirExprMarkKind.InferredConstructor) ⊥ pass
+
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[cfg_def.raw] ← cfg_sym
+        names.defs[src_def.raw] ← src_sym
+        names.defs[var_def.raw] ← var_sym
+        names.defs[union_def.raw] ← union_sym
+
+        let AggregateEnv en ← make_env(m, names, "en", st.FormatStyle.Canonical)
+        let AggregateEnv la ← make_env(m, names, "la", st.FormatStyle.Canonical)
+
+        let list<ObjectField> fields ← [plain_field(count_sym, e_one), spread_field(e_src)]
+        mut w.CodeWriter o_typed ← w.new_writer()
+        mut w.CodeWriter o_inf ← w.new_writer()
+        mut w.CodeWriter o_la ← w.new_writer()
+        mut w.CodeWriter o_json ← w.new_writer()
+        mut w.CodeWriter o_map ← w.new_writer()
+        mut w.CodeWriter o_conv ← w.new_writer()
+        mut w.CodeWriter o_var ← w.new_writer()
+
+        do {
+            write_typed_constructor(en, owner_typed, cfg_ty, fields, mut o_typed)
+            write_typed_constructor(en, owner_inferred, cfg_ty, fields, mut o_inf)
+            write_typed_constructor(la, owner_typed, cfg_ty, fields, mut o_la)
+            write_typed_constructor(en, owner_typed, val_ty, [json_field(count_sym, e_one)], mut o_json)
+            write_map_literal(la, owner_typed, [json_field(count_sym, e_one)], map_ty, mut o_map)
+            write_braced_constructor(en, owner_typed, "Config", [conversion_field(count_sym, e_hi, [hex_sym], e_one)], mut o_conv)
+            write_variant_constructor(la, var_def, [plain_field(count_sym, e_one)], owner_typed, union_ty, mut o_var)
+        }
+        catch err {
+            panic "unexpected constructor emission error: §"(err)
+        }
+
+        assert o_typed.finish() ≡ "Config { count ← 1 } from base"
+        assert o_inf.finish() ≡ "_ { count ← 1 } from base"
+        assert o_la.finish() ≡ "Config { count ← 1 } ex base"
+        assert o_json.finish() ≡ «{ "count": 1 }»
+        assert o_map.finish() ≡ «{ "count": 1 } ∷ tabula<textus, signatus>»
+        assert o_conv.finish() ≡ «Config { count ↤ "hi" via hex ⊥ 1 }»
+        assert o_var.finish() ≡ "finge Ok { count ← 1 } ∷ Result"
+    }
+
+    test "emits labeled/inferred tuples, ranges, and closures in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId f32_ty ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.TypeId tup_ty ← fig.intern_tuple_type(mut m.types, [i64_ty.index, f32_ty.index])
+
+        let hir.HirExprId e0 ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId e8 ← hir.module_add_int_literal(mut m, 8, i64_ty, s0) ⊥ e0
+        let hir.HirExprId e2 ← hir.module_add_int_literal(mut m, 2, i64_ty, s0) ⊥ e0
+        let hir.HirExprId e_tup ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Tuple { elements ← [e0, e8] }, tup_ty, s0) ⊥ e0
+        let hir.HirExpression tup_node ← hir.module_expr(m, e_tup) ⊥ hir.HirExpression { id ← e_tup, hir_id ← ids.hir_id_new(u, 1), kind ← variant hir.HirExpressionKind.Empty, ty ← null, span ← s0 }
+
+        let symbol.SymbolId lbl_x ← hir.module_intern(m, "x")
+        let symbol.SymbolId lbl_y ← hir.module_intern(m, "y")
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, pres.HirTypeSite { owner ← variant Hir { id ← tup_node.hir_id }, slot ← variant pres.HirTypeSlot.TupleTypeArgument { ordinal ← 0 } }, pres.HirTypeForm { ty ← i64_ty, head ← variant pres.HirTypeFormHead.Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← empty, label ← lbl_x }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, pres.HirTypeSite { owner ← variant Hir { id ← tup_node.hir_id }, slot ← variant pres.HirTypeSlot.TupleTypeArgument { ordinal ← 1 } }, pres.HirTypeForm { ty ← f32_ty, head ← variant pres.HirTypeFormHead.Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← empty, label ← lbl_y }) ⊥ 0
+
+        let ids.DefId p_def ← hir.module_alloc_user_def(mut m)
+        let hir.HirTypeAnnId p_ann ← hir.module_add_type_ann(mut m, i64_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+        let hir.HirParam param_x ← hir.HirParam { def_id ← p_def, name ← lbl_x, ty ← p_ann, mode ← hir.HirParamMode.Owned, optional ← false, default_expr ← e0, span ← s0 }
+        let ClosureSpec cl_spec ← ClosureSpec { owner ← ids.hir_id_new(u, 77), params ← [param_x], ret_ty ← i64_ty, err_ty ← null, block_body ← null, expr_body ← e8, is_readonly ← true, is_capturing ← false, is_pure ← true, is_static ← false }
+
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let AggregateEnv en_can ← make_env(m, names, "en", st.FormatStyle.Canonical)
+        let AggregateEnv en_cmp ← make_env(m, names, "en", st.FormatStyle.Compact)
+        let AggregateEnv la_can ← make_env(m, names, "la", st.FormatStyle.Canonical)
+
+        mut w.CodeWriter o_tup_en ← w.new_writer()
+        mut w.CodeWriter o_tup_la ← w.new_writer()
+        mut w.CodeWriter o_rng_en ← w.new_writer()
+        mut w.CodeWriter o_rng_la ← w.new_writer()
+        mut w.CodeWriter o_cl_can ← w.new_writer()
+        mut w.CodeWriter o_cl_cmp ← w.new_writer()
+
+        do {
+            emit_aggregate_expr(en_can, e_tup, mut o_tup_en)
+            emit_aggregate_expr(la_can, e_tup, mut o_tup_la)
+            write_range_expr(en_can, RangeSpec { start ← e0, end ← e8, step ← e2, kind ← Exclusive, implied_start ← false, descending ← true, unbounded ← false }, mut o_rng_en)
+            write_range_expr(la_can, RangeSpec { start ← null, end ← e8, step ← e2, kind ← Inclusive, implied_start ← true, descending ← false, unbounded ← false }, mut o_rng_la)
+            write_closure_expr(en_can, cl_spec, mut o_cl_can)
+            write_closure_expr(en_cmp, cl_spec, mut o_cl_cmp)
+        }
+        catch err {
+            panic "unexpected tuple/range/closure error: §"(err)
+        }
+
+        assert o_tup_en.finish() ≡ "tuple<x: signed, y: f32> [0, 8]"
+        assert o_tup_la.finish() ≡ "iuncta<x: signatus, y: f32> [0, 8]"
+        assert o_rng_en.finish() ≡ "reverse 0 ‥ 8 step 2"
+        assert o_rng_la.finish() ≡ "usque 8 per 2"
+        assert o_cl_can.finish() ≡ "fn (signed x coalesce 0) readonly pure → signed {\n    return 8\n}"
+        assert o_cl_cmp.finish() ≡ "fn (signed x coalesce 0) readonly pure → signed ∴ 8"
+    }
+
+    test "fails explicitly on missing child IDs and unknown node kinds" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        mut hir.HirModule m ← hir.module_new(u)
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let AggregateEnv en ← make_env(m, names, "en", st.FormatStyle.Canonical)
+        let hir.HirExprId bad_expr ← hir.HirExprId { unit ← u, index ← 999 }
+        mut w.CodeWriter out ← w.new_writer()
+
+        mut bool caught_missing ← false
+
+        do {
+            emit_aggregate_expr(en, bad_expr, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_missing ← true
+        }
+
+        assert caught_missing
+
+        mut bool caught_range ← false
+
+        do {
+            write_range_expr(en, RangeSpec { start ← null, end ← null, step ← null, kind ← Exclusive, implied_start ← false, descending ← false, unbounded ← false }, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_range ← true
+        }
+
+        assert caught_range
+
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        mut bool caught_bad_ctor ← false
+
+        do {
+            write_typed_constructor(en, ids.hir_id_new(u, 1), i64_ty, empty, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "unknown_node_kind:constructor_target"
+            caught_bad_ctor ← true
+        }
+
+        assert caught_bad_ctor
+    }
+}
