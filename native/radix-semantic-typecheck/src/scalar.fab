@@ -554,8 +554,13 @@ fn safe_mul_neg_neg(i128 a, i128 b) → i128 ∪ none {
 
 fn safe_mul_mixed(i128 pos, i128 neg) → i128 ∪ none {
     let i128 min_v ← i128_min_val()
+    # Faber `/` floors and `%` keeps the divisor's sign (>= 0 since pos > 0).
+    # When min_v = q * pos + r with r > 0, q * pos = min_v - r < min_v overflows.
+    let i128 q ← min_v / pos
 
-    if neg ≺ min_v / pos then return null
+    if neg ≺ q then return null
+
+    if neg ≡ q and min_v % pos ≢ 0 then return null
 
     return pos * neg
 }
@@ -1481,10 +1486,12 @@ fn unwrap_int_literal_value(hir.HirModule m, hir.HirExprId expr_id) → i128 ∪
 
 # Rechecks a syntactic float or int literal beside a plain peer of the same family
 # (mirrors check_float_literal_beside_plain_float and equality_constant_exempt).
-fn recheck_literal_beside_plain_peer(mut hir.HirModule m, ScalarContext ctx, hir.HirExprId lit_id, ids.TypeId lit_ty, ids.TypeId peer_ty) → ids.TypeId {
+# Unwraps absence-aware field peers when active so query-predicate `opt_f32 == 1.0` shapes `1.0` to `f32`.
+fn recheck_literal_beside_plain_peer(mut hir.HirModule m, ScalarContext ctx, hir.HirExprId lit_id, ids.TypeId lit_ty, hir.HirExprId peer_id, ids.TypeId peer_ty, bool allow_absence_unwrap) → ids.TypeId {
     if ctx.is_device then return lit_ty
 
-    let NumericShape ∪ none ps ← classify_numeric_shape(m.types, peer_ty)
+    let ids.TypeId effective_peer ← when allow_absence_unwrap then unwrap_absence_ty(ctx, m.types, peer_id, peer_ty) else peer_ty
+    let NumericShape ∪ none ps ← classify_numeric_shape(m.types, effective_peer)
 
     if ps ⊨ none or ¬ scalar_family_equal(ps.family, Plain) or ¬ ps.has_width {
         return lit_ty
@@ -1539,12 +1546,13 @@ fn check_equality_expr(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId
         return record_expr_ty(mut m, expr_id, bool_ty)
     }
 
-    let ids.TypeId raw_rhs ← recheck_literal_beside_plain_peer(mut m, ctx, rhs_id, init_rhs, init_lhs)
-    let ids.TypeId raw_lhs ← recheck_literal_beside_plain_peer(mut m, ctx, lhs_id, init_lhs, raw_rhs)
+    let bool is_identity ← is_exact_identity_op(op)
+    let bool allow_unwrap ← ¬ is_identity and ¬ is_none_carrier(m.types, init_lhs) and ¬ is_none_carrier(m.types, init_rhs)
+    let ids.TypeId raw_rhs ← recheck_literal_beside_plain_peer(mut m, ctx, rhs_id, init_rhs, lhs_id, init_lhs, allow_unwrap)
+    let ids.TypeId raw_lhs ← recheck_literal_beside_plain_peer(mut m, ctx, lhs_id, init_lhs, rhs_id, raw_rhs, allow_unwrap)
 
     # #5253: skip absence-aware recording/unwrapping when either side is none or op is is/is not.
     let bool either_nil ← is_none_carrier(m.types, raw_lhs) or is_none_carrier(m.types, raw_rhs)
-    let bool is_identity ← is_exact_identity_op(op)
     let bool skip_absence ← either_nil or is_identity
 
     if ¬ skip_absence {
@@ -2259,6 +2267,15 @@ describe "PR #5327 review regressions (float rank, thresholds, exact int, mul wi
 
         let IntInterval ov ← interval_mul(IntInterval { lo ← 0, hi ← 170141183460469231731687303715884105727, exact_overflow ← false }, IntInterval { lo ← 2, hi ← 2, exact_overflow ← false })
         assert ov.exact_overflow
+
+        # Mixed-sign floor-division boundary: I128_MAX * -2 overflows i128 without trapping.
+        let IntInterval ov_mixed ← interval_mul(IntInterval { lo ← 170141183460469231731687303715884105727, hi ← 170141183460469231731687303715884105727, exact_overflow ← false }, IntInterval { lo ← -2, hi ← -2, exact_overflow ← false })
+        assert ov_mixed.exact_overflow
+
+        # Exact boundary: 2 * -2^126 = i128::MIN fits without overflow.
+        let IntInterval exact_min ← interval_mul(IntInterval { lo ← 2, hi ← 2, exact_overflow ← false }, IntInterval { lo ← -85070591730234615865843651857942052864, hi ← -85070591730234615865843651857942052864, exact_overflow ← false })
+        assert ¬ exact_min.exact_overflow
+        assert exact_min.lo ≡ -170141183460469231731687303715884105728
     }
 
     test "equality separates absence skip from exact gate and shapes literals beside peers" {
@@ -2307,6 +2324,19 @@ describe "PR #5327 review regressions (float rank, thresholds, exact int, mul wi
         let hir.HirExprId eq_f16_bad ← hir.module_add_expr(mut m, variant Binary { op ← Eq, left ← pf16, right ← lit_65520 }, null, sp) ⊥ pi
         let ids.TypeId ? ← check_scalar_expr(mut m, mut ctx_f16, eq_f16_bad, null)
         assert context_has_code(ctx_f16, "E0872")
+
+        # Query-predicate optional-f32 == 1.0 unwraps peer before shaping `1.0` to `f32` (no E0872).
+        let ids.TypeId opt_f32 ← table.table_intern(mut m.types, variant Option { inner ← f32_ty.index })
+        let ids.DefId dopt32 ← hir.module_alloc_user_def(mut m)
+        hir.module_set_def_type(mut m, dopt32, opt_f32) ⊥ pass
+        let hir.HirExprId popt32 ← hir.module_add_expr(mut m, variant Path { def_id ← dopt32 }, opt_f32, sp) ⊥ pi
+        let hir.HirExprId lit_one_q ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 1.0 } }, f64_ty, sp) ⊥ pi
+        let hir.HirExprId eq_opt_q ← hir.module_add_expr(mut m, variant Binary { op ← Eq, left ← popt32, right ← lit_one_q }, null, sp) ⊥ pi
+        mut ScalarContext ctx_qopt ← context_with_query_predicate(context_new(1, "eq_qopt.fab", false, mut m.types), true)
+        context_mark_field_expr(mut ctx_qopt, popt32)
+        let ids.TypeId ? ← check_scalar_expr(mut m, mut ctx_qopt, eq_opt_q, null)
+        assert context_error_count(ctx_qopt) ≡ 0
+        assert ids.type_id_equal((hir.module_expr_type(m, lit_one_q) ⊥ null) ⁇ ctx_qopt.error_ty, f32_ty)
     }
 }
 
