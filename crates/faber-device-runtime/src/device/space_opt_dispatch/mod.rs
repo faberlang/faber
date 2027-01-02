@@ -24,8 +24,10 @@ mod space_opt_dispatch_test;
 
 #[cfg(feature = "mir-clif")]
 pub use clif_stage::SpaceOptInvokeInputs;
+#[cfg(all(test, feature = "mir-clif"))]
+pub(crate) use clif_stage::alloc_program_scratches;
 #[cfg(feature = "mir-clif")]
-pub use executor::CompiledCpuKirSpaceOpt;
+pub use executor::{CompiledCpuKirSpaceOpt, SpaceOptInvokeTimings};
 pub use grid_hook::try_lower_virtual_space_opt_programs;
 pub use plan::{
     SpaceOptBoundedTilePlan, SpaceOptDensePlanSummary, SpaceOptDeviceBudgetConfig,

@@ -185,6 +185,11 @@ pub fn build_bounded_single_program(
     target: &Target,
     budget: &SpaceOptDeviceBudgetConfig,
 ) -> Result<Program, SpaceOptDispatchError> {
+    if tile_plan.peak_scratch_bytes > budget.max_scratch_bytes {
+        return Err(SpaceOptDispatchError::InvalidPlan(
+            "bounded tile plan peak scratch exceeds budget",
+        ));
+    }
     if tile_plan.num_bounded_tiles > MAX_SINGLE_PROGRAM_TILES {
         return Err(SpaceOptDispatchError::TooManyTilesForSingleProgram {
             num_bounded_tiles: tile_plan.num_bounded_tiles,
@@ -636,6 +641,11 @@ pub fn build_staged_bundle(
             budget_bytes: *budget_bytes,
         }),
         SpaceOptDeviceRoute::DenseFactored(summary_plan) => {
+            if summary_plan.peak_scratch_bytes > budget.max_scratch_bytes {
+                return Err(SpaceOptDispatchError::InvalidPlan(
+                    "dense plan peak scratch exceeds budget",
+                ));
+            }
             let prep_cfg = build_prep_config(spec, budget.workgroup_x_override);
             let mut dense_cfg = SpaceOptDenseConfig::new(
                 spec.prep_source.clone(),
@@ -660,6 +670,16 @@ pub fn build_staged_bundle(
             })
         }
         SpaceOptDeviceRoute::BoundedTiled(tile_plan) => {
+            if tile_plan.peak_scratch_bytes > budget.max_scratch_bytes {
+                return Err(SpaceOptDispatchError::InvalidPlan(
+                    "bounded tile plan peak scratch exceeds budget",
+                ));
+            }
+            if budget.enable_work_counters != (tile_plan.counter_bytes > 0) {
+                return Err(SpaceOptDispatchError::InvalidPlan(
+                    "bounded tile plan work counter setting mismatches budget",
+                ));
+            }
             let prep_cfg = build_prep_config(spec, budget.workgroup_x_override);
             let (prep_scratch, prep_stage, prep_layout) =
                 build_factor_prep_stage(&spec.prep_source, &prep_cfg, target)?;

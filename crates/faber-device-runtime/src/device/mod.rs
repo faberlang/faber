@@ -104,6 +104,8 @@ pub mod metal_schedule;
 pub mod residency_machine;
 #[cfg(all(feature = "device", feature = "device-runtime"))]
 pub mod space_opt_dispatch;
+#[cfg(all(feature = "device", feature = "device-runtime"))]
+pub mod space_opt_reconcile;
 pub use kir_gemv::kir_gemv_units;
 #[cfg(all(feature = "device", feature = "device-runtime"))]
 pub use kir_target::KirRowUnits;

@@ -18,6 +18,19 @@ use radix_kir::{ScalarType, Target, TargetKind};
 use radix_kir_lower::grid_reduce::{ArgCoords, TermCapture};
 use radix_kir_lower::space_opt_prep::{SpaceOptCaptureBinding, SpaceOptPrepLayout};
 use std::collections::BTreeMap;
+use std::time::Instant;
+
+/// Stage-level nanosecond timings recorded only when [`CompiledCpuKirSpaceOpt::invoke_timed`]
+/// is called; ordinary [`CompiledCpuKirSpaceOpt::invoke`] incurs zero timing overhead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SpaceOptInvokeTimings {
+    pub prep_ns: u64,
+    pub synchronized_search_ns: u64,
+}
+
+fn elapsed_ns(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
 
 enum CompiledExecMode {
     Bounded {
@@ -490,6 +503,32 @@ impl CompiledCpuKirSpaceOpt {
         output_buf: &mut [u8],
         presence_buf: &mut [u8],
     ) -> Result<SpaceOptDispatchReceipt, SpaceOptDispatchError> {
+        self.invoke_inner(inputs, output_buf, presence_buf, false)
+            .map(|(receipt, _)| receipt)
+    }
+
+    /// Invoke the compiled device program on `inputs` while separately timing
+    /// preparation (`prep_ns`) and synchronized search (`synchronized_search_ns`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpaceOptDispatchError::ResourceGuard`] or [`SpaceOptDispatchError::KernelFault`].
+    pub fn invoke_timed(
+        &mut self,
+        inputs: &SpaceOptInvokeInputs<'_>,
+        output_buf: &mut [u8],
+        presence_buf: &mut [u8],
+    ) -> Result<(SpaceOptDispatchReceipt, SpaceOptInvokeTimings), SpaceOptDispatchError> {
+        self.invoke_inner(inputs, output_buf, presence_buf, true)
+    }
+
+    fn invoke_inner(
+        &mut self,
+        inputs: &SpaceOptInvokeInputs<'_>,
+        output_buf: &mut [u8],
+        presence_buf: &mut [u8],
+        measure_timings: bool,
+    ) -> Result<(SpaceOptDispatchReceipt, SpaceOptInvokeTimings), SpaceOptDispatchError> {
         let route = match &self.mode {
             CompiledExecMode::Bounded { .. } => SpaceOptExecutedRouteKind::BoundedTiled,
             CompiledExecMode::Dense { .. } => SpaceOptExecutedRouteKind::DenseFactored,
@@ -509,7 +548,10 @@ impl CompiledCpuKirSpaceOpt {
                 ..
             } => {
                 let mut launched = 0u64;
-                for stage_run in stages.iter() {
+                let mut prep_ns = 0u64;
+                let mut search_start = measure_timings.then(Instant::now);
+                for (idx, stage_run) in stages.iter().enumerate() {
+                    let stage_start = (measure_timings && idx == 0).then(Instant::now);
                     launched += 1;
                     if let Err((fault_kind, detail)) = run_clif_stage(
                         stage_run,
@@ -552,25 +594,36 @@ impl CompiledCpuKirSpaceOpt {
                             receipt: Box::new(receipt),
                         });
                     }
+                    if let Some(st) = stage_start {
+                        prep_ns = elapsed_ns(st);
+                        search_start = Some(Instant::now());
+                    }
                 }
-                Ok(SpaceOptDispatchReceipt {
-                    target_id: self.target_id.clone(),
-                    route,
-                    split_depth: None,
-                    tile_len: None,
-                    num_tiles: 1,
-                    peak_scratch_bytes: *peak_scratch_bytes,
-                    budget_bytes: *budget_bytes,
-                    dispatch_count: 1,
-                    stage_launch_count: launched,
-                    sync_count: 1,
-                    readback_count: 1,
-                    seed_prefixes: 0,
-                    active_prefixes: None,
-                    skipped_prefixes: None,
-                    scored_members: None,
-                    succeeded: true,
-                })
+                let synchronized_search_ns = search_start.map_or(0, elapsed_ns);
+                Ok((
+                    SpaceOptDispatchReceipt {
+                        target_id: self.target_id.clone(),
+                        route,
+                        split_depth: None,
+                        tile_len: None,
+                        num_tiles: 1,
+                        peak_scratch_bytes: *peak_scratch_bytes,
+                        budget_bytes: *budget_bytes,
+                        dispatch_count: 1,
+                        stage_launch_count: launched,
+                        sync_count: 1,
+                        readback_count: 1,
+                        seed_prefixes: 0,
+                        active_prefixes: None,
+                        skipped_prefixes: None,
+                        scored_members: None,
+                        succeeded: true,
+                    },
+                    SpaceOptInvokeTimings {
+                        prep_ns,
+                        synchronized_search_ns,
+                    },
+                ))
             }
             CompiledExecMode::Bounded {
                 plan,
@@ -633,6 +686,7 @@ impl CompiledCpuKirSpaceOpt {
                     }
                 };
 
+                let prep_start = measure_timings.then(Instant::now);
                 dispatches += 1;
                 for stage_run in prep_stages.iter() {
                     stage_launches += 1;
@@ -661,6 +715,8 @@ impl CompiledCpuKirSpaceOpt {
                         return Err(err);
                     }
                 }
+                let prep_ns = prep_start.map_or(0, elapsed_ns);
+                let search_start = measure_timings.then(Instant::now);
 
                 dispatches += 1;
                 let seed_scalars = tile_scalar_map(
@@ -831,24 +887,32 @@ impl CompiledCpuKirSpaceOpt {
                         (None, None, None, 1u64)
                     };
 
-                Ok(SpaceOptDispatchReceipt {
-                    target_id,
-                    route,
-                    split_depth: Some(plan_snapshot.split_depth),
-                    tile_len: Some(plan_snapshot.tile_len),
-                    num_tiles: 1 + plan_snapshot.num_bounded_tiles,
-                    peak_scratch_bytes: plan_snapshot.peak_scratch_bytes,
-                    budget_bytes: plan_snapshot.budget_bytes,
-                    dispatch_count: dispatches,
-                    stage_launch_count: stage_launches,
-                    sync_count: 1,
-                    readback_count,
-                    seed_prefixes: plan_snapshot.seed_tile_len,
-                    active_prefixes,
-                    skipped_prefixes,
-                    scored_members,
-                    succeeded: true,
-                })
+                let synchronized_search_ns = search_start.map_or(0, elapsed_ns);
+
+                Ok((
+                    SpaceOptDispatchReceipt {
+                        target_id,
+                        route,
+                        split_depth: Some(plan_snapshot.split_depth),
+                        tile_len: Some(plan_snapshot.tile_len),
+                        num_tiles: 1 + plan_snapshot.num_bounded_tiles,
+                        peak_scratch_bytes: plan_snapshot.peak_scratch_bytes,
+                        budget_bytes: plan_snapshot.budget_bytes,
+                        dispatch_count: dispatches,
+                        stage_launch_count: stage_launches,
+                        sync_count: 1,
+                        readback_count,
+                        seed_prefixes: plan_snapshot.seed_tile_len,
+                        active_prefixes,
+                        skipped_prefixes,
+                        scored_members,
+                        succeeded: true,
+                    },
+                    SpaceOptInvokeTimings {
+                        prep_ns,
+                        synchronized_search_ns,
+                    },
+                ))
             }
         }
     }

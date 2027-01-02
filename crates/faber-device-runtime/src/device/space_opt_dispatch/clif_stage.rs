@@ -7,6 +7,7 @@ use radix_kir::{ConstantValue, NamedExtents, Program, ScalarType, Target};
 use radix_kir_clif::abi::{self, PackedArgRepr};
 use radix_kir_clif::kir::{KirLaneStage, compile_lane_stage};
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 /// Runtime capture inputs passed to [`super::CompiledCpuKirSpaceOpt::invoke`].
 #[derive(Debug, Clone, Default)]
@@ -98,7 +99,7 @@ pub(super) fn compile_program_stages(
     Ok(out)
 }
 
-pub(super) fn alloc_program_scratches(
+pub(crate) fn alloc_program_scratches(
     program: &Program,
     scratches: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), SpaceOptDispatchError> {
@@ -121,9 +122,18 @@ pub(super) fn alloc_program_scratches(
             .ok_or(SpaceOptDispatchError::InvalidPlan("scratch size overflow"))?;
         let bytes = usize::try_from(bytes_u64)
             .map_err(|_| SpaceOptDispatchError::InvalidPlan("scratch size exceeds usize"))?;
-        scratches
-            .entry(scratch.name.clone())
-            .or_insert_with(|| vec![0xAAu8; bytes]);
+        match scratches.entry(scratch.name.clone()) {
+            Entry::Occupied(entry) => {
+                if entry.get().len() != bytes {
+                    return Err(SpaceOptDispatchError::InvalidPlan(
+                        "conflicting scratch buffer lengths for shared scratch name",
+                    ));
+                }
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(vec![0xAAu8; bytes]);
+            }
+        }
     }
     Ok(())
 }
