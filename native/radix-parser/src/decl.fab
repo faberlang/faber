@@ -268,7 +268,9 @@ fn decl_context_for_locale(string locale_id) → DeclContext {
         mode ← LocaleLa
     }
 
-    return DeclContext { locale ← mode, type_state ← parser_types.make_type_parse_state(), expr_ctx ← parser_expr.expr_context_new() }
+    mut parser_expr.ExprContext ectx ← parser_expr.expr_context_new()
+    ectx.locale_id ← locale_id
+    return DeclContext { locale ← mode, type_state ← parser_types.make_type_parse_state(), expr_ctx ← ectx }
 }
 
 # Look up import metadata for `decl_id`, if recorded.
@@ -312,31 +314,29 @@ fn space_derived_for(DeclContext ctx, ids.DeclId decl_id) → ids.ExprId ∪ non
 }
 
 # Expression child-reader adapter wiring `./types` into `./expr`.
-@ public
-class DeclExprHooks implements ExprHooks {
-    mut parser_types.TypeParseState type_state
+fn decl_expr_type_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let parser_expr.ExprContext ? ← ctx
+    mut parser_types.TypeParseState ts ← parser_types.make_type_parse_state()
+    return parser_types.parse_type(p, mut ts, parent, parser_types.default_expr_reader)
+}
 
-    fn parse_type(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
-        return parser_types.parse_type(p, mut self.type_state, parent, parser_types.default_expr_reader)
-    }
+fn decl_expr_conv_target_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let parser_expr.ExprContext ? ← ctx
+    mut parser_types.TypeParseState ts ← parser_types.make_type_parse_state()
+    return parser_types.parse_conversion_target_type(p, mut ts, parent, parser_types.default_expr_reader)
+}
 
-    fn parse_conversion_target(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
-        return parser_types.parse_conversion_target_type(p, mut self.type_state, parent, parser_types.default_expr_reader)
-    }
-
-    fn parse_generic_arg(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ast.GenericArg ∪ none ⇥ storage.StorageError {
-        return parser_types.parse_type_argument(p, mut self.type_state, parent, parser_types.default_expr_reader)
-    }
-
-    fn parse_aggregate(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
-        return null
-    }
+fn decl_expr_generic_arg_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    let parser_expr.ExprContext ? ← ctx
+    mut parser_types.TypeParseState ts ← parser_types.make_type_parse_state()
+    return parser_types.parse_type_argument(p, mut ts, parent, parser_types.default_expr_reader)
 }
 
 # Construct the `./types`-backed `ExprHooks` adapter.
 @ public
-fn make_decl_expr_hooks(parser_types.TypeParseState type_state) → DeclExprHooks {
-    return DeclExprHooks { type_state ← type_state }
+fn make_decl_expr_hooks(parser_types.TypeParseState type_state) → ExprHooks {
+    let parser_types.TypeParseState ? ← type_state
+    return parser_expr.make_expr_hooks(decl_expr_type_reader, decl_expr_conv_target_reader, decl_expr_generic_arg_reader, parser_expr.default_aggregate_reader)
 }
 
 # Default block reader delegating to D3's `Parser.parse_block`.
@@ -351,7 +351,7 @@ fn default_block_reader(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪
 # Default expression reader wiring `./types` into `./expr`.
 @ public
 fn default_expr_reader(mut parser.Parser p, mut DeclContext ctx, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
-    let DeclExprHooks expr_hooks ← make_decl_expr_hooks(ctx.type_state)
+    let ExprHooks expr_hooks ← make_decl_expr_hooks(ctx.type_state)
     return parser_expr.parse_expression(mut p, mut ctx.expr_ctx, expr_hooks, parent)
 }
 

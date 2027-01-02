@@ -304,3 +304,72 @@ A6 remains immutable while Phase B–F progress. Any future baseline refresh
    byte-identical capture with online `verify`.
 3. **Reviewed per-case diff:** every added, removed, or outcome-changed ID
    reconciled explicitly with owning PR/issue and zero unexplained residuals.
+
+---
+
+## Phase D Exit · D10 (`#5021`) Parse Driver & Inventory Reconciliation
+
+Complete native end-to-end scan + parse driver:
+[`native/radix-frontend/src/parse.fab`](../../native/radix-frontend/src/parse.fab)
+(ready for Phase E16 `#5037`; existing C7 smoke path in `scan.fab` / `main.fab`
+remains intact).
+
+### Integration & Cross-Module Fixes Landed in D10
+
+1. **Full scanner + literal dispatch:** `lex_section_full` wires all seven
+   literal scanners from `native/radix-lexer/src/literal.fab`
+   (`LitDoubleString`, `LitAsciiString`, `LitBacktickString`, `LitByteString`,
+   `LitGuillemetString`, `LitRegexBody`, `LitNumber`) into
+   `native/radix-lexer/src/scan.fab`'s `LiteralScanner` hook (superscript ints
+   remain scanned directly in `scan.fab` with `E2062`/`E2063`). Matches Rust
+   `radix_parser::parse_with_options`: stops before parsing on any lexer error
+   and translates spans back to physical document offsets.
+2. **Complete mutually recursive parser hooks:** `make_full_stmt_hooks()` and
+   `make_full_special_hooks()` connect `block`, `stmt`, `decl`, `special`,
+   `expr`, `types`, `aggregate`, and `pattern` (closing the gap where D7/D8's
+   `DeclExprHooks.parse_aggregate` / `StmtExprHooks.parse_aggregate` returned
+   `null`). Valid programs emit explicit `Unsupported` at `SourceAnalysis`;
+   lex/parse failures emit `SourceError` with source-ordered diagnostics.
+3. **Cross-package `E0470` import alias alignment:** resolved conflicting
+   aliases blocking combined frontend compilation (`native/radix-lexer/src/scan.fab`:
+   `cur`→`cursor`, `diag`→`diagnostic`; `native/radix-parser/src/aggregate.fab`:
+   `expr`→`parser_expr`; `native/radix-parser/src/special.fab`: `decl`→`parser_decl`).
+4. **Multi-implementor interface `E1744` fix:** converted `ExprHooks`
+   (`native/radix-parser/src/expr.fab`, `decl.fab`, `stmt.fab`) and
+   `AggregateHooks` (`native/radix-parser/src/aggregate.fab`) from single-file
+   interfaces to function-field `class` bundles matching D7's `DeclHooks`,
+   D8's `StmtHooks`, and D9's `SpecialHooks`.
+
+### Reconciliation Against `#5264` (`input.md`) and `#5265` (`parser.md`)
+
+| Inventory | Total Scope | Implemented & Wired in D10 | Explicitly Deferred / Out of D10 Scope (Owned) | Unclassified Gaps |
+| --- | --- | --- | --- | ---: |
+| `#5264` (`input.md`) | `62` primary files, `24` groups (`G1`–`G24`) | `G1`–`G3` (C3 `radix-diagnostics`), `G9`–`G11` (C5 `en`/`la` sealed packs), `G14`–`G20` (C6+D1+D2 `radix-lexer` + all 7 literal scanners), `G22`–`G23` (C4 `document.fab`) | `G4` legacy `spec.rs` (`#4990`), `G5` `fix.rs` splicing (migration follow-up), `G6`/`G8`/`G12` packless & template prose rendering + postcard codec (rendering follow-up), `G11` 12 translated packs + `he` shards + auto-detection (locale follow-up), `G13` `numeric_twins.rs` (`#5029`/`#5040`), `G16` 12-pack `foreign_surfaces.rs` (locale follow-up), `G18` `confusables_table.rs` + mixed-script screening (follow-up), `G21` corpus census ratchets (tooling-only), `G24` IR/Lean write-side splicers (cache follow-up) | **`0`** |
+| `#5265` (`parser.md`) | `166` files (`15` `radix-syntax` + `151` `radix-parser`), `14` groups (`G1`–`G14`) | `G1`–`G3` (D3 `radix-syntax`), `G4`–`G5` (D3 `parser.fab`), `G6` (D4 `types.fab`), `G7`–`G8` (D5 `expr.fab` + `#5217`), `G9`–`G10` (D6 `aggregate.fab` + `pattern.fab`), `G11` (D7 `decl.fab`), `G12` (D8 `stmt.fab` + `block.fab`), `G13` (D9 `special.fab` + `test_section.fab`), `G14` (D10 `parse.fab` + `ParseStageTrace` + co-located replay) | `aggregate.fab` reduction/sort/scan AST-returning `ExprId` builders (`∑ from ...` in `kernel-reduction-power-marker-spoof/main.fab` stops at `E0357`, owner `#5017`); `decl.fab` binding type hook using `types.parse_type` (`allow_name_hole = false`) instead of `types.parse_type_before_name` (causes false `E0428` on whitespace-separated `let _ ? ← expr`, owner `#5018`/`#5015`); hardening `__faber_glyph_transpose` / `__faber_glyph_imaginary` markers (`#5016`); `source.fg:2109` comment drift (`#5016`/`#5021`); `types.fab` intersection-tail & `stmt.fab` local helper depth-budget caveats (`#5015`/`#5019`); `claim.rs` unclaimed-comment check & `visit.rs` omitted-field parity (`#5014`); full 2,344-case A6 batch replay against B4 snapshots (`#5263`/`#5045`) | **`0`** |
+
+*(Note: Rust `crates/radix-parser` [22 production callers] and
+`crates/radix-lexer` [579 production callers] remain authoritative; no Rust
+crate is retired at D10 exit. Full 2,344-case A6 replay requires untracked B4
+snapshot artifacts `manifest.jsonl`, `results.jsonl`, and `blobs/` owned by
+`#5263`.)*
+
+### D10 Co-Located Verification Replay (`parse.fab`)
+
+Verified in `native/radix-frontend/src/parse.fab` (`+++ faber test`, run via
+`faber test --library-home native native/radix-frontend/src/parse.fab`):
+
+- **EN & LA full slices:** literals, types/generics/shapes, expressions/calls/postfix, collections, closures, loops, blocks, declarations, and annotations — zero lex/parse errors, explicit `outcome = unsupported` / `stage = source_analysis`.
+- **Multi-section & test-only A6 fixtures:** `case/sections/program-and-tests.fab`, `case/sections/latin-sections.fab`, `case/sections/test-only-file.fab`, `keyword/spatium/space-in-test-section.fab` (original-document span translation and `test_section_count`/`test_case_count`/`space_count` verified).
+- **`#5217` `SuperscriptPowerExpr` vs authored `__faber_glyph_power` (A6 + all 4 supplemental behavior fixtures kept separate from A6):**
+  - `corpus/reference/operator-group/superscript-power/superscript-power.fab` (`>= 2` `SuperscriptPowerExpr`, `0` `__faber_glyph_power` member calls).
+  - `corpus/behavior/potentia/direct-numeric-power-reject-marker-spoof-en/main.fab` (`0` `SuperscriptPowerExpr`, `1` `__faber_glyph_power` member call).
+  - `corpus/behavior/potentia/direct-numeric-power-reject-marker-spoof-la/main.fab` (`0` `SuperscriptPowerExpr`, `1` `__faber_glyph_power` member call).
+  - `corpus/behavior/potentia/user-method-glyph-power-name-en/main.fab` (`0` `SuperscriptPowerExpr`, `>= 1` `__faber_glyph_power` member call).
+  - `corpus/behavior/numerical-compositions/kernel-reduction-power-marker-spoof/main.fab` (records current D6 `#5017` gap: `∑ from ...` emits `E0357` because `aggregate.fab` returns `ReduceSpec` metadata rather than `ExprId`; `0` `SuperscriptPowerExpr` emitted).
+- **Special heads, patterns & JSON islands:** `enum`, `union`, `space`, `kernel`, `answer` route, `match`, `switch`, and JSON `{ "ok": true, "n": 1 }` parse with zero errors.
+- **Malformed recovery & opt-in trace:** unterminated string stops at `lex` before parsing (`parse_error_count == 0`, `expr_count == 0`); malformed `fn` head recovers finitely with source-ordered `parse` diagnostics; `enable_trace = false` leaves `doc.trace == null` and matches `parse_batch_item`.
+
+### Public API Exported by `native/radix-frontend/src/parse.fab` for `#5037`
+
+- Types: `ParseStageTrace`, `ParsedSection`, `ParsedDocument`.
+- Functions: `make_literal_scanner`, `lex_section_full`, `make_full_stmt_hooks`, `make_full_special_hooks`, `parse_section`, `parse_section_default`, `parse_document`, `parse_batch_item`, `parse_source_standalone`, `build_stage_trace`, `trace_summary_text`.
