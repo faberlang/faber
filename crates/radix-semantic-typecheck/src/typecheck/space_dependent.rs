@@ -1006,7 +1006,10 @@ fn normalize_bound_expr_with(
                         HirBinOp::LtEq => SpacePredicateBinOp::LtEq,
                         HirBinOp::Gt => SpacePredicateBinOp::Gt,
                         HirBinOp::GtEq => SpacePredicateBinOp::GtEq,
-                        _ => unreachable!(),
+                        _ => {
+                            report(BoundNormFail::UnsupportedExpr, inner.span);
+                            return Err(());
+                        }
                     }
                 }
                 _ => {

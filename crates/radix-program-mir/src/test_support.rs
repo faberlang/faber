@@ -6,6 +6,11 @@ use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::Config;
 
 use crate::{DeviceManifestConfig, MirSeams, PreparedPackageMir};
+pub(crate) mod analyze {
+    pub use radix_program::analyze::*;
+    pub use radix_program_cache::analyze_frontend_skip::*;
+}
+
 pub use radix_program::test_support::{CACHE_HIT_SERIAL, TestDir, test_locale_pack, test_temp_dir};
 
 pub fn test_analysis_seams() -> crate::analyze::AnalysisSeams {

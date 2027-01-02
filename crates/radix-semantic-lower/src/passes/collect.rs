@@ -163,11 +163,10 @@ pub fn collect(
                         resolver.register_space_derived(space_def, Vec::new());
                     }
                     for axis in &decl.axes {
-                        let _ = resolver.define_space_axis(space_def, axis.name.name, axis.span);
+                        resolver.define_space_axis(space_def, axis.name.name, axis.span);
                     }
                     for method in &decl.methods {
-                        let _ =
-                            resolver.define_space_method(space_def, method.name.name, method.span);
+                        resolver.define_space_method(space_def, method.name.name, method.span);
                     }
                 }
             }

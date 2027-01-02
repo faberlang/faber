@@ -68,7 +68,7 @@ struct Cleanup {
 }
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        let _ = self.tasks.shutdown(Duration::ZERO);
+        drop(self.tasks.shutdown(Duration::ZERO));
         self.network.shutdown_all();
     }
 }
@@ -270,16 +270,16 @@ fn run(
         requests_tx
             .try_send(request)
             .map_err(|_| "hosted HTTP queue capacity exceeded".to_owned())?;
-        let _ = submit_wake.try_send(());
+        drop(submit_wake.try_send(()));
         Ok(())
     });
     let child_wake = wake_tx.clone();
     let (queue, mut children) = HostedChildren::new(32, move || {
-        let _ = child_wake.try_send(());
+        drop(child_wake.try_send(()));
     });
     let driver_wake = wake_tx.clone();
     let mut driver = HostedDriver::new(33, move || {
-        let _ = driver_wake.try_send(());
+        drop(driver_wake.try_send(()));
     });
     let pool = HostedPluginPool::new(4, 128, 64, 1024 * 1024);
     let dispatch = prepared.dispatch.with_hosted_inbox();
@@ -356,7 +356,7 @@ fn run(
                 stderr: String::new(),
             };
         }
-        let _ = wake_rx.recv_timeout(Duration::from_millis(5));
+        drop(wake_rx.recv_timeout(Duration::from_millis(5)));
     };
     admission_open.store(false, Ordering::Release);
     let mut unconfirmed_children: HashSet<faber_compiler_host::AgentHandle> =
@@ -385,7 +385,7 @@ fn run(
         }
         let wait = remaining.min(Duration::from_millis(5)).as_millis() as i64;
         if reactor_failed {
-            let _ = wake_rx.recv_timeout(remaining.min(Duration::from_millis(5)));
+            drop(wake_rx.recv_timeout(remaining.min(Duration::from_millis(5))));
         } else if let Err(error) = http.pump(wait.max(1)) {
             shutdown_errors.push(error);
             reactor_failed = true;

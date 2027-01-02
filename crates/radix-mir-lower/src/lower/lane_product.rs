@@ -283,7 +283,9 @@ impl FunctionBuilder<'_> {
         let (lowered, _) = self.with_lane_positive_size_params(positive_sizes, |builder| {
             builder.with_lane_owner(Some(thread), head.id, |builder, target_id| {
                 builder.with_breakable(Some(done), done, None, target_id, |builder| {
-                    builder.scopes.breakables.last_mut().unwrap().lane_exit = Some(done);
+                    if let Some(frame) = builder.scopes.breakables.last_mut() {
+                        frame.lane_exit = Some(done);
+                    }
                     let mut offset = 0;
                     for (clause_index, clause) in clauses.iter().enumerate() {
                         if !clause.elements.is_empty() {

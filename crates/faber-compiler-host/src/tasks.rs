@@ -1095,7 +1095,9 @@ fn deliver_hosted_inbox(shared: &Arc<(Mutex<SupervisorState>, Condvar)>) {
             messages.push(note.render());
         }
         let done = messages.is_empty() && (cancelled || state.closing || pending == 0);
-        let waiter = state.waiter.take().expect("waiter checked above");
+        let Some(waiter) = state.waiter.take() else {
+            return;
+        };
         state.delivering = true;
         drop(state);
         let text = if waiter.drain {

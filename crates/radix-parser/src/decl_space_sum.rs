@@ -770,7 +770,7 @@ impl Parser {
         if !self.eat(&TokenKind::Arrow) {
             let err_span = self.current_span();
             if self.check(&TokenKind::LBrace) {
-                let _ = self.parse_block();
+                drop(self.parse_block());
             }
             return Err(ParseError::from_id(
                 DiagnosticId::SpaceMethodReturnTypeRequired,
@@ -784,7 +784,7 @@ impl Parser {
         if !self.eat(&TokenKind::Therefore) {
             let err_span = self.current_span();
             if self.check(&TokenKind::LBrace) {
-                let _ = self.parse_block();
+                drop(self.parse_block());
             }
             return Err(ParseError::from_id(
                 DiagnosticId::SpaceMethodThereforeBodyRequired,

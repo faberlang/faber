@@ -441,7 +441,7 @@ impl FnLowerer<'_> {
                 let LoweredValue::Scalar(v, si) =
                     self.load_from_addr(&mut cur.insts, p, &ValueRepr::Scalar(elem.si))
                 else {
-                    unreachable!("regroup element is scalar")
+                    return self.emit_const(&mut cur.insts, Constant::I64(0));
                 };
                 self.scalar_to_raw_bits(&mut cur.insts, v, si, elem.half_fmt)
             }
@@ -1780,7 +1780,7 @@ impl FnLowerer<'_> {
                 let LoweredValue::Scalar(sv, _) =
                     self.decode_array_elem_value(&mut cur.insts, raw, &ValueRepr::Scalar(si))
                 else {
-                    unreachable!()
+                    return Err(crate::refuse("runtime-call-collection", &self.name));
                 };
                 let ptr = if si.ty == Ty::I128 || (si.is_unsigned() && si.bit_width == 64) {
                     let (lo, hi) = self.split_wide_to_i64_pair(&mut cur.insts, sv, si);
@@ -1839,7 +1839,7 @@ impl FnLowerer<'_> {
                 let LoweredValue::Scalar(sv, _) =
                     self.decode_array_elem_value(&mut cur.insts, raw, &ValueRepr::Scalar(si))
                 else {
-                    unreachable!()
+                    return Err(crate::refuse("runtime-call-collection", &self.name));
                 };
                 let (out, bad) = self.convert_elem_scalar(sv, si, di, d_fmt, cur);
                 let lv = LoweredValue::Scalar(out, di);

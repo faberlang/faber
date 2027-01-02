@@ -1995,4 +1995,4 @@ fn ranged_float_clamp_upper(width: NumericWidth, hi_bits: u64, hi_inclusive: boo
 
 #[cfg(test)]
 #[path = "emit_test.rs"]
-mod emit_test;
+mod tests;

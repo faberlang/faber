@@ -165,19 +165,19 @@ impl HirVisitor for FunctionBuilder<'_> {
                 self.terminate_current(MirTerminatorKind::Return(None), stmt.span);
             }
             HirStatementKind::ReturnThread(_) => {
-                let Some(idx) = self
+                let Some((idx, exit)) = self
                     .scopes
                     .breakables
                     .iter()
-                    .rposition(|ctx| ctx.lane_exit.is_some())
+                    .enumerate()
+                    .rev()
+                    .find_map(|(idx, ctx)| ctx.lane_exit.map(|exit| (idx, exit)))
                 else {
                     self.errors
                         .push(MirError::unsupported(stmt.span, "return thread without an enclosing lane"));
                     return;
                 };
-                let context = &self.scopes.breakables[idx];
-                let exit = context.lane_exit.expect("lane exit");
-                let depth = context.resource_depth;
+                let depth = self.scopes.breakables[idx].resource_depth;
                 self.emit_inner_resource_scope_releases(depth, stmt.span);
                 self.emit_device_exits_to(idx + 1, stmt.span);
                 self.emit_eligibility_exits_to(idx + 1, stmt.span);

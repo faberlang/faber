@@ -218,7 +218,7 @@ fn render(
             if std::mem::discriminant(&a.kind) != std::mem::discriminant(&b.kind) {
                 return Err("mixed signedness in index select".into());
             }
-            let (yes, no) = if then.as_ref() == cond_compare_left(cond) {
+            let (yes, no) = if then.as_ref() == cond_compare_left(cond)? {
                 (&a.index.text, &b.index.text)
             } else {
                 (&b.index.text, &a.index.text)
@@ -257,11 +257,13 @@ fn render(
     }
 }
 
-fn cond_compare_left(cond: &Expr) -> &Expr {
+fn cond_compare_left(cond: &Expr) -> Result<&Expr, String> {
     if let Expr::Compare(_, left, _) = cond {
-        left
+        Ok(left)
     } else {
-        unreachable!()
+        Err(format!(
+            "expected compare condition in select, got {cond:?}"
+        ))
     }
 }
 
@@ -499,47 +501,8 @@ pub fn proven_index(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use radix_kir::build::KernelBuilder;
-    use radix_kir::build::expr::{
-        add, convert, div, group_size_x, group_x, lit_int, mul, thread_x,
-    };
-    use radix_kir::param::Access;
-
-    #[test]
-    fn proof_checks_table_prefix_and_intermediate_limits() {
-        let mut kernel = KernelBuilder::new("proof");
-        let prefix = kernel.buffer("prefix", ScalarType::U8, Access::Read);
-        let lane = add(
-            mul(
-                convert(group_x(), ScalarType::U64),
-                convert(group_size_x(), ScalarType::U64),
-            ),
-            convert(thread_x(), ScalarType::U64),
-        );
-        let group = div(convert(lane, ScalarType::U32), lit_int(ScalarType::U32, 4));
-        let lookup = prefix.load(group);
-        let address = add(convert(lookup, ScalarType::I64), Expr::Var(VarId(99)));
-        let args = (VarId(99), 4, 2, 2, 7, 11);
-        assert!(prove_index(&address, args.0, args.1, args.2, args.3, args.4, args.5).is_ok());
-        assert!(
-            proven_index(&address, args.0, args.1, args.2, args.3, args.4, args.5)
-                .unwrap()
-                .text
-                .contains("uint")
-        );
-        assert!(prove_index(&address, args.0, args.1, args.2, 1, args.4, args.5).is_err());
-        assert!(prove_index(&address, args.0, args.1, args.2, args.3, args.4, 10).is_err());
-        let overflow = add(
-            lit_int(ScalarType::U64, i128::from(u32::MAX)),
-            lit_int(ScalarType::U64, 1),
-        );
-        assert!(prove_index(&overflow, args.0, args.1, args.2, args.3, args.4, u32::MAX).is_err());
-        let negative = lit_int(ScalarType::I64, -1);
-        assert!(prove_index(&negative, args.0, args.1, args.2, args.3, args.4, args.5).is_err());
-    }
-}
+#[path = "index_test.rs"]
+mod tests;
 
 // Structural proof of the tile/global coordinate substitution. Bounds and
 // conversion exactness must already have been established by `prove_index` for
@@ -588,7 +551,7 @@ fn remap_expr(expr: &Expr, extent: u32, per_outer: u32, depth: usize) -> Result<
             ..
         } => remap_expr(value, extent, per_outer, depth + 1),
         Expr::Arith(
-            op @ (ArithOp::Add
+            ArithOp::Add
             | ArithOp::Sub
             | ArithOp::Mul
             | ArithOp::Div
@@ -596,11 +559,10 @@ fn remap_expr(expr: &Expr, extent: u32, per_outer: u32, depth: usize) -> Result<
             | ArithOp::Shr
             | ArithOp::BitAnd
             | ArithOp::BitOr
-            | ArithOp::BitXor),
+            | ArithOp::BitXor,
             a,
             b,
         ) => {
-            let _ = op;
             remap_expr(a, extent, per_outer, depth + 1)?;
             remap_expr(b, extent, per_outer, depth + 1)
         }
@@ -637,39 +599,4 @@ pub fn prove_remap(expr: &Expr, extent: u32, groups_per_outer: u32) -> Result<()
         return Err("invalid remap domain".into());
     }
     remap_expr(expr, extent, groups_per_outer, 0)
-}
-
-#[cfg(test)]
-mod remap_tests {
-    use super::*;
-    use radix_kir::build::expr::{
-        add, convert, div, group_size_x, group_x, lit_int, mul, thread_x,
-    };
-
-    #[test]
-    fn remap_accepts_only_the_declared_group_partition() {
-        let lane = add(
-            mul(
-                convert(group_x(), ScalarType::U64),
-                convert(group_size_x(), ScalarType::U64),
-            ),
-            convert(thread_x(), ScalarType::U64),
-        );
-        let group = div(
-            convert(lane.clone(), ScalarType::U32),
-            lit_int(ScalarType::U32, 254),
-        );
-        let masked = Expr::arith(ArithOp::BitAnd, group.clone(), lit_int(ScalarType::U32, 31));
-        let prefix = add(
-            Expr::ScalarOf("start".into()),
-            Expr::arith(ArithOp::Shr, group.clone(), lit_int(ScalarType::U32, 5)),
-        );
-        let e = Expr::arith(ArithOp::Rem, lane, lit_int(ScalarType::U32, 254));
-        let expression = add(add(masked, prefix), e);
-        assert!(prove_remap(&expression, 254, 32).is_ok());
-        assert!(prove_remap(&expression, 254, 16).is_err());
-        assert!(prove_remap(&group, 254, 32).is_err());
-        assert!(prove_remap(&Expr::ScalarOf("start".into()), 254, 32).is_err());
-        assert!(prove_remap(&expression, 254, 3).is_err());
-    }
 }

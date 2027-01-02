@@ -361,9 +361,11 @@ impl FieldViewDescriptor {
             .ok_or(FieldBindingError::InvalidLayout(
                 "shape product overflows u64",
             ))?;
-        let _ = self.byte_len().ok_or(FieldBindingError::InvalidLayout(
-            "backing byte length overflows u64",
-        ))?;
+        if self.byte_len().is_none() {
+            return Err(FieldBindingError::InvalidLayout(
+                "backing byte length overflows u64",
+            ));
+        }
         match self.layout {
             FieldViewLayoutKind::Compact => {
                 if self.shape.len() != 1 {

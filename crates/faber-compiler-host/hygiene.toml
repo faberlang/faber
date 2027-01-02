@@ -5,7 +5,8 @@ exclude_path_suffixes = [
 
 [budgets]
 unwrap = 0
-expect = 0
+# WHY: `ring`'s Ed25519KeyPair::public_key() is always 32 bytes by RFC 8032; public API returns [u8; 32].
+expect = 1
 panic = 0
 unreachable = 0
 todo = 0

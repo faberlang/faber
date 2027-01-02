@@ -586,12 +586,9 @@ impl FnLowerer<'_> {
             MirCollectionOp::TensorLdexp => {
                 self.lower_tensor_ldexp(destination, return_ty, args, cursor, completed)?;
             }
-            MirCollectionOp::TensorMath(MirMathFunction::Sqrt | MirMathFunction::Cbrt) => {
+            MirCollectionOp::TensorMath(func @ (MirMathFunction::Sqrt | MirMathFunction::Cbrt)) => {
                 let [operand] = args else {
                     return Err(refuse("runtime-call-tensor", &self.name));
-                };
-                let MirCollectionOp::TensorMath(func) = *op else {
-                    unreachable!();
                 };
                 let op_code = if func == MirMathFunction::Sqrt { 9 } else { 10 };
                 let kind = self.tensor_result_kind(return_ty)?;
@@ -1218,20 +1215,13 @@ impl FnLowerer<'_> {
                 let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
                 self.write_resolved_place(dst, LoweredValue::Scalar(out, info), cursor, completed)
             }
-            ValueRepr::Physical(opt_layout)
-                if matches!(
-                    opt_layout.kind,
-                    crate::layout::AggregateLayoutKind::Option { .. }
-                ) =>
-            {
-                let crate::layout::AggregateLayoutKind::Option {
+            ValueRepr::Physical(ref opt_layout)
+                if let crate::layout::AggregateLayoutKind::Option {
                     payload,
                     payload_offset,
                     ..
-                } = &opt_layout.kind
-                else {
-                    unreachable!();
-                };
+                } = &opt_layout.kind =>
+            {
                 let ValueRepr::Scalar(info) = **payload else {
                     return Err(refuse("runtime-call-tensor", &self.name));
                 };
@@ -1334,7 +1324,7 @@ impl FnLowerer<'_> {
                     dst,
                     LoweredValue::Physical {
                         addr: out_addr,
-                        layout: opt_layout,
+                        layout: opt_layout.clone(),
                         base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                     },
                     cursor,
@@ -1403,15 +1393,13 @@ impl FnLowerer<'_> {
         let p0 = self.i64_to_tensor_ptr(&mut cursor.insts, h0);
         let p1 = self.i64_to_tensor_ptr(&mut cursor.insts, h1);
         match dst {
-            crate::aggregate::ResolvedPlace::Physical { addr, layout, base }
-                if matches!(
-                    layout.kind,
-                    crate::layout::AggregateLayoutKind::Tuple(ref m) if m.len() == 2
-                ) =>
+            crate::aggregate::ResolvedPlace::Physical {
+                addr,
+                ref layout,
+                base: _,
+            } if let crate::layout::AggregateLayoutKind::Tuple(ref members) = layout.kind
+                && members.len() == 2 =>
             {
-                let crate::layout::AggregateLayoutKind::Tuple(ref members) = layout.kind else {
-                    unreachable!();
-                };
                 for (offset, ptr) in [(members[0].offset, p0), (members[1].offset, p1)] {
                     cursor.insts.push(Inst {
                         results: vec![],
@@ -1423,7 +1411,6 @@ impl FnLowerer<'_> {
                         },
                     });
                 }
-                let _ = base;
                 Ok(())
             }
             _ => Err(refuse("runtime-call-tensor", &self.name)),

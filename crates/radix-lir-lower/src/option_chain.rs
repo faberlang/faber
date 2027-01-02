@@ -603,7 +603,7 @@ impl FnLowerer<'_> {
     pub(crate) fn emit_fault_enum_message(
         &mut self,
         addr: ValId,
-        def: radix_hir::DefId,
+        _def: radix_hir::DefId,
         variants: &[VariantLayout],
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -666,7 +666,6 @@ impl FnLowerer<'_> {
             cursor.cur_bb_params = vec![];
             cursor.insts = vec![];
         }
-        let _ = def;
         self.emit_unconditional_message_trap(
             cursor,
             completed,

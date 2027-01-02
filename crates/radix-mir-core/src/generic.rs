@@ -2362,7 +2362,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
                     element: instantiate_type_id(types, element, env, span, index)?,
                     layout,
                 },
-                _ => unreachable!(),
+                _ => return Ok(ty),
             };
             resolve_type(types, &result, span, index)
         }

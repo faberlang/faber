@@ -405,13 +405,11 @@ impl HostedMesh {
         }
         for runtime in removed {
             self.queued_global -= 1;
-            let count = self
-                .queued_by_peer
-                .get_mut(&runtime)
-                .expect("queued peer accounting");
-            *count -= 1;
-            if *count == 0 {
-                self.queued_by_peer.remove(&runtime);
+            if let Some(count) = self.queued_by_peer.get_mut(&runtime) {
+                *count -= 1;
+                if *count == 0 {
+                    self.queued_by_peer.remove(&runtime);
+                }
             }
         }
         self.ready
@@ -441,13 +439,11 @@ impl HostedMesh {
     fn release_delivery(&mut self, delivery: &MeshDelivery) {
         self.queued_global -= 1;
         let peer = &delivery.envelope.origin.runtime;
-        let count = self
-            .queued_by_peer
-            .get_mut(peer)
-            .expect("queued peer accounting");
-        *count -= 1;
-        if *count == 0 {
-            self.queued_by_peer.remove(peer);
+        if let Some(count) = self.queued_by_peer.get_mut(peer) {
+            *count -= 1;
+            if *count == 0 {
+                self.queued_by_peer.remove(peer);
+            }
         }
     }
 
@@ -559,8 +555,8 @@ impl HostedMesh {
             .replay_expiry
             .peek()
             .is_some_and(|Reverse((expiry, _, _))| *expiry <= current)
+            && let Some(Reverse((_, peer, nonce))) = self.replay_expiry.pop()
         {
-            let Reverse((_, peer, nonce)) = self.replay_expiry.pop().expect("replay expiry");
             self.replay.remove(&(peer, nonce));
         }
         if self.replay.contains(&(source.clone(), nonce)) || self.replay.len() >= self.replay_limit

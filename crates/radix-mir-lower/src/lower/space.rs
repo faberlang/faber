@@ -227,7 +227,7 @@ impl SpaceLoweringDescriptor {
     /// Returns [`SpaceDecodeError`] if rank mismatches, any coordinate is absent from its axis
     /// domain, or predicate evaluation fails.
     pub fn check_membership_coords(&self, coords: &[SpaceAxisValue]) -> Result<bool, SpaceDecodeError> {
-        let _ = encode_coordinates_with_optional_types(&self.spec.axes, coords, None)?;
+        encode_coordinates_with_optional_types(&self.spec.axes, coords, None)?;
         self.spec
             .eval_predicate(coords)
             .map_err(SpaceDecodeError::from_predicate_error)
@@ -1432,7 +1432,7 @@ impl FunctionBuilder<'_> {
                         SpacePredicateBinOp::Shl => (MirBinOp::Shl, op_ty),
                         SpacePredicateBinOp::Shr => (MirBinOp::Shr, op_ty),
                         SpacePredicateBinOp::And | SpacePredicateBinOp::Or | SpacePredicateBinOp::TrueDiv => {
-                            unreachable!()
+                            return None;
                         }
                     };
                     let res = self.binary_temp(mir_op, lhs_val, rhs_val, MirType::semantic(res_ty), span);
@@ -1790,7 +1790,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn extract_mir_const_axis_value(&self, mut expr: &HirExpression, axis_ty: TypeId) -> Option<SpaceAxisValue> {
+    fn extract_mir_const_axis_value(&self, mut expr: &HirExpression, _axis_ty: TypeId) -> Option<SpaceAxisValue> {
         loop {
             match &expr.kind {
                 HirExpressionKind::Conversion { implicit: Some(_), source, .. } => expr = source,
@@ -1834,7 +1834,6 @@ impl FunctionBuilder<'_> {
                     .variant_parents
                     .contains_key(def_id) =>
             {
-                let _ = axis_ty;
                 Some(SpaceAxisValue::EnumVariant(*def_id))
             }
             _ => None,

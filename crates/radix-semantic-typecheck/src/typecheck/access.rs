@@ -1781,16 +1781,14 @@ impl TypeChecker<'_> {
                     radix_types::FieldLayout::Compact | radix_types::FieldLayout::Masked
                 ) {
                     let int_ty = self.number_type();
-                    let _ = self.types.array(int_ty);
+                    self.types.array(int_ty);
                     if layout == radix_types::FieldLayout::Compact
                         && let Some(radix_types::CompactFieldElementKind::MappingPoint(mapping)) =
                             radix_types::compact_field_element_kind(self.types, element)
                     {
-                        let _ = self
-                            .types
+                        self.types
                             .sized_numeric(Primitive::Int, mapping.carrier.numeric_width());
-                        let _ = self.types.sized_numeric(Primitive::Int, NumericWidth::Inf);
-                        let _ = self.types.primitive(Primitive::Bool);
+                        self.types.sized_numeric(Primitive::Int, NumericWidth::Inf);
                     }
                 }
                 if let Some(expr) = index_expr

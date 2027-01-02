@@ -311,7 +311,7 @@ impl Drop for OwnedEntry {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Only this lease owns removal; shared views hold clones of the lease.
-        let _ = store.remove(self.reference);
+        drop(store.remove(self.reference));
     }
 }
 
@@ -398,8 +398,7 @@ fn validate_exchanges(
                     *ambiguous = false;
                 }
             }
-            Content::Message { .. } => {}
-            Content::RawMessage { .. } => unreachable!(),
+            Content::Message { .. } | Content::RawMessage { .. } => {}
         }
     }
     if calls

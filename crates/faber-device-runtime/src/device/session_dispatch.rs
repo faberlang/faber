@@ -5315,7 +5315,11 @@ impl SessionKernelDispatcher {
                     .launch_spanned(module, entry, args, geometry, launch_span)
             }
             (None, None) => self.session.launch(module, entry, args, geometry),
-            (Some(_), Some(_)) => unreachable!("scheduled producer cannot be spanned"),
+            (Some(_), Some(_)) => {
+                return Err(HostError::invalid_args(
+                    "scheduled producer cannot be spanned",
+                ));
+            }
         });
         let submit_ns = u64::try_from(submit_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let submit_wait_ns = self

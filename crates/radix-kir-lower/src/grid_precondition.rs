@@ -645,24 +645,61 @@ fn combine_binary(
                 rhs: Box::new(rhs),
             })
         }
-        MirBinOp::Eq
-        | MirBinOp::NotEq
-        | MirBinOp::Lt
-        | MirBinOp::Gt
-        | MirBinOp::LtEq
-        | MirBinOp::GtEq => {
-            let cmp_op = match op {
-                MirBinOp::Eq => CompareOp::Eq,
-                MirBinOp::NotEq => CompareOp::Ne,
-                MirBinOp::Lt => CompareOp::Lt,
-                MirBinOp::Gt => CompareOp::Gt,
-                MirBinOp::LtEq => CompareOp::Le,
-                MirBinOp::GtEq => CompareOp::Ge,
-                _ => unreachable!(),
-            };
-            let compare_ty = common_compare_ty(lhs.kind(), rhs.kind(), cmp_op).ok_or_else(fused)?;
+        MirBinOp::Eq => {
+            let compare_ty =
+                common_compare_ty(lhs.kind(), rhs.kind(), CompareOp::Eq).ok_or_else(fused)?;
             Ok(RawExpr::Compare {
-                op: cmp_op,
+                op: CompareOp::Eq,
+                compare_ty,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            })
+        }
+        MirBinOp::NotEq => {
+            let compare_ty =
+                common_compare_ty(lhs.kind(), rhs.kind(), CompareOp::Ne).ok_or_else(fused)?;
+            Ok(RawExpr::Compare {
+                op: CompareOp::Ne,
+                compare_ty,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            })
+        }
+        MirBinOp::Lt => {
+            let compare_ty =
+                common_compare_ty(lhs.kind(), rhs.kind(), CompareOp::Lt).ok_or_else(fused)?;
+            Ok(RawExpr::Compare {
+                op: CompareOp::Lt,
+                compare_ty,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            })
+        }
+        MirBinOp::Gt => {
+            let compare_ty =
+                common_compare_ty(lhs.kind(), rhs.kind(), CompareOp::Gt).ok_or_else(fused)?;
+            Ok(RawExpr::Compare {
+                op: CompareOp::Gt,
+                compare_ty,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            })
+        }
+        MirBinOp::LtEq => {
+            let compare_ty =
+                common_compare_ty(lhs.kind(), rhs.kind(), CompareOp::Le).ok_or_else(fused)?;
+            Ok(RawExpr::Compare {
+                op: CompareOp::Le,
+                compare_ty,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            })
+        }
+        MirBinOp::GtEq => {
+            let compare_ty =
+                common_compare_ty(lhs.kind(), rhs.kind(), CompareOp::Ge).ok_or_else(fused)?;
+            Ok(RawExpr::Compare {
+                op: CompareOp::Ge,
                 compare_ty,
                 lhs: Box::new(lhs),
                 rhs: Box::new(rhs),

@@ -159,8 +159,7 @@ pub(crate) fn is_single_scalar_text_type(ty: &Type, types: &radix_types::TypeTab
 }
 
 /// Whether an expression is typed as a single-scalar bounded text type.
-pub(crate) fn is_littera_expr(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
-    let _ = (codegen, expr);
+pub(crate) fn is_littera_expr(_codegen: &GoCodegen<'_>, _expr: &HirExpression) -> bool {
     false
 }
 

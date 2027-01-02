@@ -360,7 +360,7 @@ pub fn lane_advisories<'b, 'a: 'b>(
         feature = "device",
         feature = "mir-clif"
     )))]
-    let _ = (&image, device, spanned);
+    drop((&image, device, spanned));
     advisories.sort_by(|a, b| a.kernel.cmp(&b.kernel));
     Ok(advisories)
 }

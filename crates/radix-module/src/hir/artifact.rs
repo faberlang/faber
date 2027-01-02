@@ -941,8 +941,9 @@ pub fn reconstruct_unit_space_domains_with_providers(
         for carried in view.units.values() {
             if let CarriedProviderUnit::Unit(arc) = carried {
                 out.push(std::sync::Arc::clone(arc));
-                let guard = arc.lock().expect("provider unit mutex poisoned");
-                collect_providers_flat(&guard.nested, out);
+                if let Ok(guard) = arc.lock() {
+                    collect_providers_flat(&guard.nested, out);
+                }
             }
         }
     }
@@ -1316,17 +1317,20 @@ pub fn reconstruct_unit_space_domains_with_providers(
                 .and_then(|spec| provider_units.units.get(spec))
                 .or_else(|| provider_units.units.get(&ns_name))
         {
-            let guard = arc.lock().expect("provider unit mutex poisoned");
-            domain = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref());
-            mapping = mapping_from_provider(&guard, &canonical_name, surface.identity.as_ref());
-            relation = relation_from_provider(&guard, &canonical_name, surface.identity.as_ref());
-            family = family_from_provider(&guard, &canonical_name, surface.identity.as_ref());
-            binder = binder_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+            if let Ok(guard) = arc.lock() {
+                domain = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+                mapping = mapping_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+                relation = relation_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+                family = family_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+                binder = binder_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+            }
         }
 
         if domain.is_none() && mapping.is_none() && relation.is_none() && family.is_none() && binder.is_none() {
             for arc in &flat_providers {
-                let guard = arc.lock().expect("provider unit mutex poisoned");
+                let Ok(guard) = arc.lock() else {
+                    continue;
+                };
                 if provider_matches_exports(&guard, &export_surface_names) {
                     domain = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref());
                     mapping = mapping_from_provider(&guard, &canonical_name, surface.identity.as_ref());
@@ -1450,27 +1454,27 @@ pub fn reconstruct_unit_space_domains_with_providers(
         let Some((witness_kinds, family)) = family else {
             continue;
         };
-        let _ = resolver.install_space_family_snapshot_with_identity(
+        drop(resolver.install_space_family_snapshot_with_identity(
             surface.space_def_id,
             witness_kinds,
             family,
             types,
             interner,
             surface.identity.as_ref(),
-        );
+        ));
     }
 
     for (surface, _, _, _, _, binder) in &pending {
         let Some(binder) = binder else {
             continue;
         };
-        let _ = resolver.install_space_binder_snapshot_with_identity(
+        drop(resolver.install_space_binder_snapshot_with_identity(
             surface.space_def_id,
             binder,
             types,
             interner,
             surface.identity.as_ref(),
-        );
+        ));
     }
 
     // Revalidate reconstructed mappings and domains to fixed point so corrupt, cyclic, or

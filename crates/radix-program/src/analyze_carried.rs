@@ -321,7 +321,11 @@ pub fn link_snapshot_entry(graph: &mut super::AnalyzedProgram) -> Result<(), Vec
             "expected one loaded entry",
         )]);
     };
-    let mut node = graph.nodes.remove(&id).unwrap();
+    let Some(mut node) = graph.nodes.remove(&id) else {
+        return Err(vec![crate::package_diagnostic_error(
+            "expected one loaded entry",
+        )]);
+    };
     let mut edges = BTreeMap::new();
     node.namespace_exports = expand_carried_provider_nodes(
         &mut CarriedExpandCtx {

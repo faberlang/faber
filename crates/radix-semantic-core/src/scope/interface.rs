@@ -1736,13 +1736,13 @@ impl Resolver {
             }
             match &body_fiber {
                 Some(radix_types::SpaceBinderFiber::Constant(fiber_ref)) => {
-                    let _ = types.point(fiber_ref.clone());
+                    types.point(fiber_ref.clone());
                 }
                 Some(
                     radix_types::SpaceBinderFiber::ConstantDomain { .. }
                     | radix_types::SpaceBinderFiber::Family { .. },
                 ) => {
-                    let _ = types.point(body.clone());
+                    types.point(body.clone());
                 }
                 Some(radix_types::SpaceBinderFiber::Nested) | None => {}
             }

@@ -1500,10 +1500,7 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-convert", &self.name));
         }
         // `list<T> -> tensor<T, shape>` and `list<b8> -> tensor<T, shape> via le|be`
-        if dst_is_tensor && matches!(self.types.get(src_ty), Type::Array(_)) {
-            let Type::Array(src_elem) = *self.types.get(src_ty) else {
-                unreachable!();
-            };
+        if dst_is_tensor && let Type::Array(src_elem) = *self.types.get(src_ty) {
             let Some(dst_elem) = tensor_element_type(self.types, dst_ty) else {
                 return Err(refuse("runtime-call-convert", &self.name));
             };
@@ -1584,10 +1581,7 @@ impl FnLowerer<'_> {
             return Ok(true);
         }
         // `tensor<T, shape> -> list<T>`
-        if src_is_tensor && matches!(self.types.get(dst_ty), Type::Array(_)) {
-            let Type::Array(elem_ty) = *self.types.get(dst_ty) else {
-                unreachable!();
-            };
+        if src_is_tensor && let Type::Array(elem_ty) = *self.types.get(dst_ty) {
             let h = self.lower_tensor_handle_i64(arg, cursor, completed)?;
             let tag = self.emit_const(
                 &mut cursor.insts,
@@ -1874,7 +1868,7 @@ impl FnLowerer<'_> {
         let LoweredValue::Scalar(src_val, _) =
             self.decode_tensor_cell_value(&mut b_insts, bits, &src_repr)?
         else {
-            unreachable!();
+            return Err(refuse("runtime-call-tensor", &self.name));
         };
         let conv = MirConversion {
             source_ty: MirType::semantic(src_elem),

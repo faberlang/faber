@@ -883,7 +883,7 @@ impl SessionKernelDispatcher {
     pub(super) fn drop_field_backing_for_test(&mut self, field_id: u64) {
         if let Some(token) = self.field_tokens.remove(&field_id) {
             if let Some(Residency::Resident(state)) = self.residency.remove(token.0) {
-                let _ = self.session.release(state.handle);
+                drop(self.session.release(state.handle));
             }
         }
     }

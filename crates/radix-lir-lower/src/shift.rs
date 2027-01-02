@@ -557,4 +557,4 @@ impl FnLowerer<'_> {
 
 #[cfg(test)]
 #[path = "shift_test.rs"]
-mod shift_test;
+mod tests;
