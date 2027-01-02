@@ -46,8 +46,10 @@ main {
     # Noncontiguous axis values + independent field value.
     let tensor<f32, [2]> raw_vals ↤ [42.5, 99.25]
     let field<Span, f32> vals ↤ raw_vals
+
     for from Span at [year: i] let p {
         console.out ⇇ "span year=§ pos=§ ord=§ val=§\n"(year, i, p.ordinal(), vals[p])
+
         if i ≡ 0 {
             assert year ≡ 2010
             assert p.year ≡ 2010
@@ -65,6 +67,7 @@ main {
     for from YearsWithHole at [year: i] let p {
         console.out ⇇ "hole year=§ pos=§ ord=§\n"(year, i, p.ordinal())
         assert year ≢ 2011
+
         if p.ordinal() ≡ 0 {
             assert year ≡ 2010
             assert i ≡ 0
@@ -79,6 +82,7 @@ main {
     # Imported space axis preserves semantic coordinate and physical position.
     for from ImportedSpan at [year: i] let p {
         console.out ⇇ "imported year=§ pos=§\n"(year, i)
+
         if i ≡ 1 {
             assert year ≡ 2012
             assert p.year ≡ 2012
@@ -88,6 +92,7 @@ main {
     # Legacy unlabeled binding keeps positional semantics (`year` is 0, 1).
     for from Span at [year] let p {
         console.out ⇇ "legacy year=§ pt=§\n"(year, p.year)
+
         if year ≡ 1 {
             assert p.year ≡ 2012
         }
