@@ -11,6 +11,7 @@ pub mod prefix_bounds;
 pub mod range_proof;
 pub mod row_factors;
 pub mod safety;
+pub mod seed;
 
 #[allow(unused_imports)]
 pub use candidate::*;
@@ -34,6 +35,8 @@ pub use range_proof::*;
 pub use row_factors::*;
 #[allow(unused_imports)]
 pub use safety::*;
+#[allow(unused_imports)]
+pub use seed::*;
 
 #[cfg(test)]
 #[path = "candidate_test.rs"]
@@ -78,3 +81,7 @@ mod row_factors_test;
 #[cfg(test)]
 #[path = "safety_test.rs"]
 mod safety_test;
+
+#[cfg(test)]
+#[path = "seed_test.rs"]
+mod seed_test;
