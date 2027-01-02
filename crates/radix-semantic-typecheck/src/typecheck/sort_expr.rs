@@ -344,13 +344,9 @@ pub(super) fn check_sort_keys_expr(
                         let ty = checker.resolve_inferred_type(ty);
                         ty == checker.error_type || checker.is_integer(ty)
                     });
-                    let step_ok = step.as_ref().is_none_or(|s| {
-                        s.ty.is_some_and(|ty| {
-                            let ty = checker.resolve_inferred_type(ty);
-                            ty == checker.error_type || checker.is_integer(ty)
-                        })
-                    });
-                    start_ok && end_ok && step_ok
+                    // Positional observation ranges restrict a contiguous slice of the
+                    // sorted sequence; stepped ranges are rejected explicitly.
+                    start_ok && end_ok && step.is_none()
                 }
                 _ => false,
             },

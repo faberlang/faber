@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4983"
+
+[case.expect]
+exit_nonzero = true
+
++++ faber
+import from "norma:console"
+
+class Book {
+    mut signed id
+    mut signed year
+}
+
+main {
+    let list<Book> books ← [Book { id = 1, year = 2021 }, Book { id = 2, year = 2020 }]
+    let list<Book> page ← sort from books by [year ▼, id ▲] range 0 ‥ 10
+    let Book bad ← page[99]
+    console.out ⇇ "§\n"(bad.id)
+}
