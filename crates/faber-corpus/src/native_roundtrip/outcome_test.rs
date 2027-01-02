@@ -8,8 +8,8 @@
 use super::{
     DiagnosticKey, NormalizationOutcomeInput, NormalizationStatus, OUTCOME_SCHEMA_VERSION,
     OutcomeKind, PhaseFamily, TokenMatchStatus, compare_diagnostic_multisets,
-    expected_phase_family, judge_case_outcome, judge_case_outcome_with_phases,
-    resolve_source_expectations, summarize_diagnostics,
+    expected_phase_families, expected_phase_family, is_volatile_diagnostic_arg, judge_case_outcome,
+    judge_case_outcome_with_phases, resolve_source_expectations, summarize_diagnostics,
 };
 use crate::native_roundtrip::inventory::{InventoryEntry, TargetOverrideSummary, run_inventory};
 use crate::native_roundtrip::reference::{
@@ -509,4 +509,241 @@ fn warnings_are_recorded_separately_and_never_cause_false_failure() {
     assert!(judged.post_source_errors.is_empty());
     assert!(judged.normalization_errors.is_empty());
     assert_eq!(judged.warnings.len(), 3);
+}
+
+#[test]
+fn all_corpus_reference_reject_tokens_resolve_to_authoritative_phases() -> Result<(), String> {
+    let suite = repo_root().join("corpus/reference");
+    let inv_out = run_inventory(&suite, None)?;
+    let mut missing = Vec::new();
+    let mut seen_tokens = 0usize;
+
+    for entry in &inv_out.entries {
+        for token in &entry.reject_tokens {
+            seen_tokens += 1;
+            if expected_phase_family(token).is_none() || expected_phase_families(token).is_none() {
+                missing.push(format!("{}: {token}", entry.path));
+            }
+        }
+    }
+
+    assert!(seen_tokens > 0, "expected corpus/reference reject tokens");
+    assert!(
+        missing.is_empty(),
+        "unmapped corpus/reference reject token(s): {}",
+        missing.join(", ")
+    );
+
+    // Explicitly verify previously misclassified and multi-phase codes.
+    assert_eq!(expected_phase_family("E0350"), Some(PhaseFamily::Parse));
+    assert_eq!(expected_phase_family("E0194"), Some(PhaseFamily::Parse));
+    assert_eq!(expected_phase_family("E0392"), Some(PhaseFamily::Parse));
+    assert_eq!(expected_phase_family("E1439"), Some(PhaseFamily::Semantic));
+    assert_eq!(expected_phase_family("E0897"), Some(PhaseFamily::Semantic));
+    assert_eq!(expected_phase_family("E1438"), Some(PhaseFamily::Semantic));
+    assert_eq!(expected_phase_family("E0396"), Some(PhaseFamily::Lex));
+    assert_eq!(expected_phase_family("E0404"), Some(PhaseFamily::Lex));
+    assert_eq!(
+        expected_phase_families("E0324"),
+        Some(&[PhaseFamily::Parse, PhaseFamily::Semantic][..])
+    );
+    assert_eq!(
+        expected_phase_families("E1765"),
+        Some(&[PhaseFamily::Codegen, PhaseFamily::Semantic][..])
+    );
+    assert_eq!(expected_phase_family("LEX001"), Some(PhaseFamily::Lex));
+    assert_eq!(expected_phase_family("PARSE001"), Some(PhaseFamily::Parse));
+    assert_eq!(expected_phase_family("SEM010"), Some(PhaseFamily::Semantic));
+    assert_eq!(
+        expected_phase_family("WARN001"),
+        Some(PhaseFamily::Semantic)
+    );
+    Ok(())
+}
+
+#[test]
+fn forged_e0897_parse_phase_and_unmapped_tokens_fail_closed() -> Result<(), String> {
+    let (inv, reference) = replay_fixture(
+        "corpus/reference/concept/go-import-conversion-required/go-import-conversion-required.fab",
+    )?;
+    let honest = judge_case_outcome(&inv, &reference, None);
+    assert_eq!(honest.outcome, OutcomeKind::ExpectedReject);
+    assert_eq!(honest.reject_checks[0].status, TokenMatchStatus::Matched);
+    assert_eq!(
+        honest.reject_checks[0].expected_phase,
+        Some(PhaseFamily::Semantic)
+    );
+
+    let mut forged = reference;
+    let mut changed = false;
+    for diagnostic in &mut forged.source_diagnostics {
+        if diagnostic.code.as_deref() == Some("E0897")
+            || diagnostic.diagnostic_id.as_deref() == Some("E0897")
+        {
+            diagnostic.phase = "parse".to_owned();
+            changed = true;
+        }
+    }
+    assert!(changed, "expected E0897 diagnostic in replayed fixture");
+
+    let rejected = judge_case_outcome(&inv, &forged, None);
+    assert_eq!(rejected.outcome, OutcomeKind::UnexpectedReject);
+    assert_eq!(
+        rejected.reject_checks[0].status,
+        TokenMatchStatus::WrongPhase
+    );
+    assert_eq!(
+        rejected.reject_checks[0].expected_phase,
+        Some(PhaseFamily::Semantic)
+    );
+
+    // Unmapped/unknown token without a caller phase hint must fail closed even if present in
+    // source analysis diagnostics.
+    let unmapped_inv = base_inventory(vec!["E9999".to_owned()]);
+    let mut unmapped_ref = base_reference(ReferenceStatus::Failed, ReferenceStage::SourceAnalysis);
+    unmapped_ref
+        .source_diagnostics
+        .push(diag("error", "analysis", Some("E9999"), None, None));
+    let unmapped_judged = judge_case_outcome(&unmapped_inv, &unmapped_ref, None);
+    assert_eq!(unmapped_judged.outcome, OutcomeKind::UnexpectedReject);
+    assert_eq!(
+        unmapped_judged.reject_checks[0].status,
+        TokenMatchStatus::UnmappedPhase
+    );
+    assert_eq!(unmapped_judged.reject_checks[0].expected_phase, None);
+    Ok(())
+}
+
+#[test]
+fn volatile_binding_offsets_and_e1792_reason_are_excluded_from_diagnostic_key() -> Result<(), String>
+{
+    assert!(is_volatile_diagnostic_arg(Some("E0504"), "binding_start"));
+    assert!(is_volatile_diagnostic_arg(Some("E0507"), "binding_end"));
+    assert!(is_volatile_diagnostic_arg(Some("E1792"), "reason"));
+    assert!(!is_volatile_diagnostic_arg(Some("E1439"), "reason"));
+
+    // 1. E0504 real fixture: binding_start / binding_end excluded from key, kept in volatile_args.
+    let (e0504_inv, e0504_ref) =
+        replay_fixture("corpus/reference/reject/math-word/function-prefix.fab")?;
+    let e0504_judged = judge_case_outcome(&e0504_inv, &e0504_ref, None);
+    assert_eq!(e0504_judged.outcome, OutcomeKind::ExpectedReject);
+    let e0504_diag = e0504_ref
+        .source_diagnostics
+        .iter()
+        .find(|d| d.code.as_deref() == Some("E0504") || d.diagnostic_id.as_deref() == Some("E0504"))
+        .ok_or_else(|| "missing E0504 diagnostic".to_owned())?;
+    let mut e0504_shifted = e0504_diag.clone();
+    for arg in &mut e0504_shifted.args {
+        if arg.name == "binding_start" {
+            arg.value = "999".to_owned();
+        } else if arg.name == "binding_end" {
+            arg.value = "1003".to_owned();
+        }
+    }
+    let e0504_key = DiagnosticKey::from_recorded(e0504_diag);
+    let e0504_shifted_key = DiagnosticKey::from_recorded(&e0504_shifted);
+    assert_eq!(e0504_key, e0504_shifted_key);
+    assert!(
+        e0504_key
+            .args
+            .iter()
+            .all(|arg| arg.name != "binding_start" && arg.name != "binding_end")
+    );
+    let e0504_summary = summarize_diagnostics(std::slice::from_ref(e0504_diag));
+    assert!(
+        e0504_summary[0]
+            .volatile_args
+            .iter()
+            .any(|arg| arg.name == "binding_start")
+    );
+    assert!(
+        e0504_summary[0]
+            .volatile_args
+            .iter()
+            .any(|arg| arg.name == "binding_end")
+    );
+    assert!(compare_diagnostic_multisets(&[e0504_key], &[e0504_shifted_key]).matches);
+
+    // 2. E0507 real fixture: binding_start / binding_end excluded from key, kept in volatile_args.
+    let (e0507_inv, e0507_ref) =
+        replay_fixture("corpus/reference/reject/keyword-as-ident/print-stmt-local.fab")?;
+    let e0507_judged = judge_case_outcome(&e0507_inv, &e0507_ref, None);
+    assert_eq!(e0507_judged.outcome, OutcomeKind::ExpectedReject);
+    let e0507_diag = e0507_ref
+        .source_diagnostics
+        .iter()
+        .find(|d| d.code.as_deref() == Some("E0507") || d.diagnostic_id.as_deref() == Some("E0507"))
+        .ok_or_else(|| "missing E0507 diagnostic".to_owned())?;
+    let mut e0507_shifted = e0507_diag.clone();
+    for arg in &mut e0507_shifted.args {
+        if arg.name == "binding_start" || arg.name == "binding_end" {
+            arg.value = "4242".to_owned();
+        }
+    }
+    let e0507_key = DiagnosticKey::from_recorded(e0507_diag);
+    let e0507_shifted_key = DiagnosticKey::from_recorded(&e0507_shifted);
+    assert_eq!(e0507_key, e0507_shifted_key);
+    assert!(
+        e0507_key
+            .args
+            .iter()
+            .all(|arg| arg.name != "binding_start" && arg.name != "binding_end")
+    );
+    let e0507_summary = summarize_diagnostics(std::slice::from_ref(e0507_diag));
+    assert!(
+        e0507_summary[0]
+            .volatile_args
+            .iter()
+            .any(|arg| arg.name == "binding_start")
+    );
+    assert!(compare_diagnostic_multisets(&[e0507_key], &[e0507_shifted_key]).matches);
+
+    // 3. E1792 real fixture: rendered prose `reason` excluded from key, kept in volatile_args.
+    let (e1792_inv, e1792_ref) =
+        replay_fixture("corpus/reference/reject/nucleum/faber-kernel-empty-suffix-reject.fab")?;
+    let e1792_judged = judge_case_outcome(&e1792_inv, &e1792_ref, None);
+    assert_eq!(e1792_judged.outcome, OutcomeKind::ExpectedReject);
+    let e1792_diag = e1792_ref
+        .source_diagnostics
+        .iter()
+        .find(|d| d.code.as_deref() == Some("E1792") || d.diagnostic_id.as_deref() == Some("E1792"))
+        .ok_or_else(|| "missing E1792 diagnostic".to_owned())?;
+    let mut e1792_reworded = e1792_diag.clone();
+    for arg in &mut e1792_reworded.args {
+        if arg.name == "reason" {
+            arg.value = "reworded English prose sentence".to_owned();
+        }
+    }
+    let e1792_key = DiagnosticKey::from_recorded(e1792_diag);
+    let e1792_reworded_key = DiagnosticKey::from_recorded(&e1792_reworded);
+    assert_eq!(e1792_key, e1792_reworded_key);
+    assert!(e1792_key.args.iter().all(|arg| arg.name != "reason"));
+    let e1792_summary = summarize_diagnostics(std::slice::from_ref(e1792_diag));
+    assert!(
+        e1792_summary[0]
+            .volatile_args
+            .iter()
+            .any(|arg| arg.name == "reason")
+    );
+    assert!(compare_diagnostic_multisets(&[e1792_key], &[e1792_reworded_key]).matches);
+
+    // 4. Non-E1792 `reason` remains part of key identity.
+    let mut non_e1792_a = diag(
+        "error",
+        "analysis",
+        Some("E1439"),
+        Some(DiagnosticId::NondumFunctionForTarget),
+        None,
+    );
+    non_e1792_a.args.push(RecordedDiagnosticArg {
+        name: "reason".to_owned(),
+        value: "slug_a".to_owned(),
+    });
+    let mut non_e1792_b = non_e1792_a.clone();
+    non_e1792_b.args[0].value = "slug_b".to_owned();
+    assert_ne!(
+        DiagnosticKey::from_recorded(&non_e1792_a),
+        DiagnosticKey::from_recorded(&non_e1792_b)
+    );
+    Ok(())
 }
