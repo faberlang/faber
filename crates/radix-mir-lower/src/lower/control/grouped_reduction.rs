@@ -636,9 +636,13 @@ impl FunctionBuilder<'_> {
         let span = expr.span;
         let has_fallback = virtual_domain.is_some() && !args.is_empty();
         let term_ty = filum_term_type(body)?;
+        let named_axes = virtual_domain
+            .map(|domain| self.virtual_space_named_axes(expr.id, &domain.spec))
+            .unwrap_or_default();
         let mut excluded = FxHashSet::default();
         excluded.extend(coordinates.iter().map(|(def_id, _)| *def_id));
         excluded.extend(binding.map(|(def_id, _)| *def_id));
+        excluded.extend(named_axes.iter().map(|(def_id, _, _, _)| *def_id));
         // A binder conversion reads the raw parameter and declares the authored binder
         // inside the helper, so neither binder is an outer capture.
         if let Some((_, Some(raw))) = conversion {
@@ -753,7 +757,7 @@ impl FunctionBuilder<'_> {
                 .iter()
                 .map(|coordinate| coordinate.local)
                 .collect();
-            match nested.lower_virtual_reduction_term(term_body, domain, binding, &coordinate_locals) {
+            match nested.lower_virtual_reduction_term(term_body, domain, &named_axes, binding, &coordinate_locals) {
                 Some(blocks) => blocks,
                 None => {
                     self.errors.extend(nested.errors);
@@ -823,6 +827,7 @@ impl FunctionBuilder<'_> {
         let virtual_metadata = if let Some(domain) = virtual_domain {
             let (predicate, predicate_args) = self.virtual_reduction_predicate_helper(
                 domain,
+                &named_axes,
                 virtual_filter,
                 binding?.0,
                 coordinates,
