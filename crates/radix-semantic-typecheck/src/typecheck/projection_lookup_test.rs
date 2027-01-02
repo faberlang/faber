@@ -18,7 +18,10 @@ use radix_types::space::{
     SpaceDomainSpec, SpaceMemberOrigin, SpacePredicateBinOp, SpacePredicateExpr,
     masked_field_domain_layout,
 };
-use radix_types::{CompactScalarFieldKind, IndexExpr, NumericWidth, Primitive, SpaceRef, Type};
+use radix_types::{
+    AppliedArg, CompactScalarFieldKind, IndexExpr, NumericWidth, Primitive, SemanticMutability,
+    SpaceRef, Type,
+};
 
 fn make_int_values_domain(
     types: &mut TypeTable,
@@ -706,5 +709,326 @@ fn colliding_axes_and_distinct_union_declarations_report_ambiguous() {
             origin: None,
             order: 0,
         }
+    );
+}
+
+#[test]
+fn applied_generic_struct_projection_substitutes_simple_compound_and_size_members() {
+    let mut interner = Interner::new();
+    let t_sym = interner.intern("T");
+    let u_sym = interner.intern("U");
+    let n_sym = interner.intern("N");
+    let value_sym = interner.intern("value");
+    let second_sym = interner.intern("second");
+    let items_sym = interner.intern("items");
+    let maybe_u_sym = interner.intern("maybe_u");
+    let pair_sym = interner.intern("pair");
+    let boxed_sym = interner.intern("boxed");
+    let buf_sym = interner.intern("buf");
+    let count_sym = interner.intern("count");
+
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let str_ty = types.primitive(Primitive::String);
+    let t_param = types.intern(Type::Param(t_sym));
+    let u_param = types.intern(Type::Param(u_sym));
+    let n_param = types.intern_index(IndexExpr::Param(n_sym));
+    let four = types.intern_index(IndexExpr::Literal(4));
+
+    let box_def = DefId(0x2001);
+    let row_def = DefId(0x2002);
+    let pair_def = DefId(0x2003);
+    let sized_def = DefId(0x2004);
+    let plain_def = DefId(0x2005);
+
+    let box_base = types.intern(Type::Struct(box_def));
+    let row_base = types.intern(Type::Struct(row_def));
+    let pair_base = types.intern(Type::Struct(pair_def));
+    let sized_base = types.intern(Type::Struct(sized_def));
+    let plain_ty = types.intern(Type::Struct(plain_def));
+
+    let list_t = types.array(t_param);
+    let option_u = types.option(u_param);
+    let tuple_tu = types.tuple(vec![t_param, u_param]);
+    let box_t = types.intern(Type::Applied(box_base, vec![AppliedArg::Type(t_param)]));
+    let bounded_t_n = types.bounded_array(t_param, n_param);
+
+    // Pre-intern concrete compound types that side-effect-free lookup reuses.
+    let list_i32 = types.array(i32_ty);
+    let option_str = types.option(str_ty);
+    let tuple_i32_str = types.tuple(vec![i32_ty, str_ty]);
+    let box_i32 = types.intern(Type::Applied(box_base, vec![AppliedArg::Type(i32_ty)]));
+    let bounded_f32_4 = types.bounded_array(f32_ty, four);
+
+    let row_i32 = types.intern(Type::Applied(row_base, vec![AppliedArg::Type(i32_ty)]));
+    let row_f32 = types.intern(Type::Applied(row_base, vec![AppliedArg::Type(f32_ty)]));
+    let infer_var = InferVar(0);
+    let infer_ty = types.intern(Type::Infer(infer_var));
+    let row_inferred = types.intern(Type::Applied(row_base, vec![AppliedArg::Type(infer_ty)]));
+
+    let row_alias = types.intern(Type::Alias(DefId(0x2006), row_i32));
+    let ref_row_alias = types.intern(Type::Ref(SemanticMutability::Immutable, row_alias));
+
+    let pair_i32_str = types.intern(Type::Applied(
+        pair_base,
+        vec![AppliedArg::Type(i32_ty), AppliedArg::Type(str_ty)],
+    ));
+    let sized_f32_4 = types.intern(Type::Applied(
+        sized_base,
+        vec![AppliedArg::Type(f32_ty), AppliedArg::Size(four)],
+    ));
+    let row_union_diff = types.intern(Type::Union(vec![row_i32, row_f32]));
+    let row_union_same = types.intern(Type::Union(vec![row_i32, row_alias]));
+
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    checker
+        .infer
+        .substitutions
+        .borrow_mut()
+        .insert(infer_var, i32_ty);
+
+    make_struct_with_field(
+        &mut checker.nominals,
+        box_def,
+        value_sym,
+        t_param,
+        MemberVisibility::Public,
+        Some(FieldModifier::Let),
+    );
+    make_struct_with_field(
+        &mut checker.nominals,
+        row_def,
+        value_sym,
+        t_param,
+        MemberVisibility::Public,
+        Some(FieldModifier::Let),
+    );
+    let mut pair_fields = FxHashMap::default();
+    for (field_name, field_ty) in [
+        (value_sym, t_param),
+        (second_sym, u_param),
+        (items_sym, list_t),
+        (maybe_u_sym, option_u),
+        (pair_sym, tuple_tu),
+        (boxed_sym, box_t),
+    ] {
+        pair_fields.insert(
+            field_name,
+            StructFieldInfo {
+                ty: field_ty,
+                optional: false,
+                required: true,
+                span: Span::default(),
+                modifier: Some(FieldModifier::Let),
+                visibility: MemberVisibility::Public,
+            },
+        );
+    }
+    checker.nominals.structs.insert(
+        pair_def,
+        StructInfo {
+            fields: pair_fields,
+            methods: FxHashMap::default(),
+            method_visibility: FxHashMap::default(),
+        },
+    );
+    make_struct_with_field(
+        &mut checker.nominals,
+        sized_def,
+        buf_sym,
+        bounded_t_n,
+        MemberVisibility::Public,
+        Some(FieldModifier::Let),
+    );
+    make_struct_with_field(
+        &mut checker.nominals,
+        plain_def,
+        count_sym,
+        i32_ty,
+        MemberVisibility::Public,
+        Some(FieldModifier::Let),
+    );
+
+    checker
+        .nominals
+        .type_params_by_def
+        .insert(box_def, vec![t_sym]);
+    checker
+        .nominals
+        .type_params_by_def
+        .insert(row_def, vec![t_sym]);
+    checker
+        .nominals
+        .type_params_by_def
+        .insert(pair_def, vec![t_sym, u_sym]);
+    checker
+        .nominals
+        .type_params_by_def
+        .insert(sized_def, vec![t_sym, n_sym]);
+
+    let types_len_before = checker.types.type_count();
+    let errors_before = checker.errors.len();
+    let subs_before = checker.infer.substitutions.borrow().len();
+
+    // Direct single-param substitution (`Row<i32>.value` -> `i32`).
+    let row_proj = assert_resolved(checker.lookup_named_projection(row_i32, value_sym));
+    assert_eq!(row_proj.value_ty, i32_ty);
+    assert_eq!(
+        row_proj.source,
+        ProjectionSource::Struct {
+            owner_def_id: row_def,
+        }
+    );
+
+    // Alias + ref access marker + solved inference arg transparency.
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(ref_row_alias, value_sym)).value_ty,
+        i32_ty
+    );
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(row_inferred, value_sym)).value_ty,
+        i32_ty
+    );
+
+    // Multi-param and compound field substitutions (`Pair<i32, textus>`).
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(pair_i32_str, value_sym)).value_ty,
+        i32_ty
+    );
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(pair_i32_str, second_sym)).value_ty,
+        str_ty
+    );
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(pair_i32_str, items_sym)).value_ty,
+        list_i32
+    );
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(pair_i32_str, maybe_u_sym)).value_ty,
+        option_str
+    );
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(pair_i32_str, pair_sym)).value_ty,
+        tuple_i32_str
+    );
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(pair_i32_str, boxed_sym)).value_ty,
+        box_i32
+    );
+
+    // Size parameter substitution (`SizedVec<f32, 4>.buf` -> `lista<f32, 4>`).
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(sized_f32_4, buf_sym)).value_ty,
+        bounded_f32_4
+    );
+
+    // Non-generic struct and unapplied generic struct retain their declared field types.
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(plain_ty, count_sym)).value_ty,
+        i32_ty
+    );
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(row_base, value_sym)).value_ty,
+        t_param
+    );
+
+    // Unions compare substituted member types rather than raw `Type::Param`.
+    assert!(matches!(
+        checker.lookup_named_projection(row_union_diff, value_sym),
+        ProjectionLookup::Ambiguous(cands) if cands.len() == 2 && cands[0].value_ty != cands[1].value_ty
+    ));
+    assert_eq!(
+        assert_resolved(checker.lookup_named_projection(row_union_same, value_sym)).value_ty,
+        i32_ty
+    );
+
+    // Side-effect-free invariant must still hold.
+    assert_eq!(checker.types.type_count(), types_len_before);
+    assert_eq!(checker.errors.len(), errors_before);
+    assert_eq!(checker.infer.substitutions.borrow().len(), subs_before);
+}
+
+#[test]
+fn applied_generic_struct_still_enforces_privacy_and_const_exclusions() {
+    let mut interner = Interner::new();
+    let t_sym = interner.intern("T");
+    let secret_sym = interner.intern("secret");
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let t_param = types.intern(Type::Param(t_sym));
+
+    let remote_private_def = DefId(0x2010);
+    let cross_pkg_internal_def = DefId(0x2011);
+    let static_const_def = DefId(0x2012);
+
+    let remote_private_base = types.intern(Type::Struct(remote_private_def));
+    let cross_pkg_base = types.intern(Type::Struct(cross_pkg_internal_def));
+    let static_const_base = types.intern(Type::Struct(static_const_def));
+
+    let remote_private_i32 = types.intern(Type::Applied(
+        remote_private_base,
+        vec![AppliedArg::Type(i32_ty)],
+    ));
+    let cross_pkg_i32 = types.intern(Type::Applied(
+        cross_pkg_base,
+        vec![AppliedArg::Type(i32_ty)],
+    ));
+    let static_const_i32 = types.intern(Type::Applied(
+        static_const_base,
+        vec![AppliedArg::Type(i32_ty)],
+    ));
+
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+
+    for (def, vis, modifier) in [
+        (
+            remote_private_def,
+            MemberVisibility::Private,
+            Some(FieldModifier::Let),
+        ),
+        (
+            cross_pkg_internal_def,
+            MemberVisibility::Internal,
+            Some(FieldModifier::Let),
+        ),
+        (
+            static_const_def,
+            MemberVisibility::Public,
+            Some(FieldModifier::Const),
+        ),
+    ] {
+        make_struct_with_field(
+            &mut checker.nominals,
+            def,
+            secret_sym,
+            t_param,
+            vis,
+            modifier,
+        );
+        checker.nominals.type_params_by_def.insert(def, vec![t_sym]);
+    }
+    checker
+        .imports
+        .other_module_structs
+        .insert(remote_private_def);
+    checker
+        .imports
+        .cross_package_structs
+        .insert(cross_pkg_internal_def);
+
+    assert_eq!(
+        checker.lookup_named_projection(remote_private_i32, secret_sym),
+        ProjectionLookup::Absent
+    );
+    assert_eq!(
+        checker.lookup_named_projection(cross_pkg_i32, secret_sym),
+        ProjectionLookup::Absent
+    );
+    assert_eq!(
+        checker.lookup_named_projection(static_const_i32, secret_sym),
+        ProjectionLookup::Absent
     );
 }
