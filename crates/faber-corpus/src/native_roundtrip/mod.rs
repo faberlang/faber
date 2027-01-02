@@ -5,6 +5,7 @@
 //! (`normalize`), structured outcome classification (`outcome`), and reproducible baseline
 //! persistence plus integrity verification (`snapshot`).
 
+pub mod compare;
 pub mod inventory;
 pub mod normalize;
 pub mod outcome;
