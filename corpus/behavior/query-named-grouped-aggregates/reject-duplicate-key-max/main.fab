@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4976"
+diagnostics = ["E0132"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Row {
+    let i32 grp
+    let i64 val
+}
+
+fn bad(list<Row> rows) → void {
+    let _ a ← reduce via max from rows per [grp, grp] let r ∴ r.val
+}

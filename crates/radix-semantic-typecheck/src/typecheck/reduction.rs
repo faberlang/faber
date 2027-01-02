@@ -1788,7 +1788,24 @@ pub fn check_reduction_expr(
             span,
         );
     }
-    check_reduction_term_type(checker, op, term_ty, body_missing, is_space, span);
+    let allow_optional_numeric = has_named_group
+        && !checker.body.posture.is_device_function()
+        && matches!(
+            op,
+            HirReductionOp::Sum
+                | HirReductionOp::Product
+                | HirReductionOp::Min
+                | HirReductionOp::Max
+        );
+    check_reduction_term_type(
+        checker,
+        op,
+        term_ty,
+        body_missing,
+        is_space,
+        allow_optional_numeric,
+        span,
+    );
     let result = if space_domain.is_some()
         && matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
     {
@@ -1810,6 +1827,7 @@ pub fn check_reduction_expr(
             rank,
             grouped,
             grouped_arg_axis,
+            allow_optional_numeric,
         )
     };
     let extremum = matches!(
@@ -1897,7 +1915,14 @@ pub fn check_reduction_expr(
                 return checker.error_type;
             }
             if !checker.body.posture.is_device_function()
-                && matches!(op, HirReductionOp::Sum | HirReductionOp::Product)
+                && matches!(
+                    op,
+                    HirReductionOp::Sum
+                        | HirReductionOp::Product
+                        | HirReductionOp::Count
+                        | HirReductionOp::Min
+                        | HirReductionOp::Max
+                )
                 && !named_group_keys.is_empty()
             {
                 let validate_slot_keys = |checker: &mut TypeChecker<'_>,
@@ -2142,17 +2167,37 @@ fn find_duplicate_named_group_key(
     None
 }
 
+/// Return the inner scalar type when `ty` is an `option<T>` over a numeric fold scalar.
+fn optional_numeric_scalar_inner(
+    types: &TypeTable,
+    ty: TypeId,
+    space_source: bool,
+) -> Option<TypeId> {
+    let Type::Option(inner) = types.get(ty) else {
+        return None;
+    };
+    if is_numeric_scalar(types, *inner)
+        || (space_source && matches!(types.get(*inner), Type::Primitive(Primitive::Unsigned)))
+    {
+        Some(*inner)
+    } else {
+        None
+    }
+}
+
 /// Refuse a term whose type the operator cannot consume.
 ///
-/// Boolean terms serve all/any/count/first; every other operator needs a plain numeric scalar.
-/// A missing `first` body is already refused by name, so its element is not re-diagnosed as a
-/// non-predicate. Emits at most one diagnostic.
+/// Boolean terms serve all/any/count/first; every other operator needs a plain numeric scalar
+/// (or `option<T>` over one when `allow_optional_numeric` is enabled for host named grouping
+/// under `#4961`/`#4976`). A missing `first` body is already refused by name, so its element is
+/// not re-diagnosed as a non-predicate. Emits at most one diagnostic.
 fn check_reduction_term_type(
     checker: &mut TypeChecker<'_>,
     op: HirReductionOp,
     term_ty: TypeId,
     body_missing: bool,
     space_source: bool,
+    allow_optional_numeric: bool,
     span: Span,
 ) {
     let bool_op = matches!(
@@ -2174,6 +2219,8 @@ fn check_reduction_term_type(
                 checker.types.get(term_ty),
                 Type::Primitive(Primitive::Unsigned)
             ))
+        && !(allow_optional_numeric
+            && optional_numeric_scalar_inner(checker.types, term_ty, space_source).is_some())
     {
         checker.error_id(
             SemanticErrorKind::TypeMismatch,
@@ -2188,7 +2235,9 @@ fn check_reduction_term_type(
 /// All/any return `bivalens`; argmax/argmin name a position (one coordinate per axis over a
 /// rank-N source, a single integer over a flat one); count returns the coordinate integer;
 /// sum/product use `sum_result_type`; first selects the source element, not its predicate
-/// term. Pure apart from interning the coordinate tuple.
+/// term. For host named-group numerical reductions over `option<T>` (`#4961`/`#4976`), wraps
+/// the inner result type in `option<...>`. Pure apart from interning the result type.
+#[allow(clippy::too_many_arguments)]
 fn reduction_result_type(
     checker: &mut TypeChecker<'_>,
     op: HirReductionOp,
@@ -2197,6 +2246,7 @@ fn reduction_result_type(
     rank: usize,
     grouped: bool,
     grouped_arg_axis: Option<usize>,
+    allow_optional_numeric: bool,
 ) -> TypeId {
     let boolean = checker.types.primitive(Primitive::Bool);
     let integer = if checker.body.posture.is_nucleum_entry() {
@@ -2204,6 +2254,16 @@ fn reduction_result_type(
     } else {
         checker.number_type()
     };
+    if allow_optional_numeric && let Type::Option(inner) = checker.types.get(term_ty).clone() {
+        return match op {
+            HirReductionOp::Sum | HirReductionOp::Product => {
+                let sum_inner = checker.sum_result_type(inner);
+                checker.types.option(sum_inner)
+            }
+            HirReductionOp::Min | HirReductionOp::Max => checker.types.option(inner),
+            _ => term_ty,
+        };
+    }
     match op {
         HirReductionOp::All | HirReductionOp::Any => boolean,
         HirReductionOp::ArgMax | HirReductionOp::ArgMin

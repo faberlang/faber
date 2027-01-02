@@ -313,22 +313,23 @@ impl<'a> FunctionBuilder<'a> {
         plan: radix_types::NamedGroupReductionPlan,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
-        let ReductionExpr { op, source, coordinates, group, binding, filter, body, expr, .. } = reduction;
+        let ReductionExpr { op, source, coordinates, group, binding, filter, body, identity, expr, .. } = reduction;
         let span = expr.span;
         if self.is_device_lowering() {
             self.errors
                 .push(MirError::not_yet(span, "device named-key grouped reduction pending #4955"));
             return None;
         }
-        let bin_op = match op {
-            Op::Sum => MirBinOp::Add,
-            Op::Product => MirBinOp::Mul,
-            _ => {
-                self.errors
-                    .push(MirError::not_yet(span, "named-key grouped reduction operator pending #4976"));
-                return None;
-            }
-        };
+        if !matches!(op, Op::Sum | Op::Product | Op::Count | Op::Min | Op::Max) {
+            self.errors
+                .push(MirError::not_yet(span, "named-key grouped reduction operator"));
+            return None;
+        }
+        if identity.is_some() {
+            self.errors
+                .push(MirError::not_yet(span, "named-key grouped reduction coalesce"));
+            return None;
+        }
         let Some(group) = group else {
             self.errors.push(MirError::unsupported(
                 span,
@@ -408,11 +409,9 @@ impl<'a> FunctionBuilder<'a> {
             return None;
         };
         let map_ty = MirType::semantic(map_ty_id);
-        let value_ty = MirType::semantic(plan.value_ty);
         let element_ty = MirType::semantic(element);
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
-        let void_ty = MirType::semantic(self.types.primitive(Primitive::Void));
 
         let term = if let Some(body) = body {
             struct TermType(Option<TypeId>);
@@ -433,7 +432,7 @@ impl<'a> FunctionBuilder<'a> {
         let term_ty = MirType::semantic(term);
 
         // Fresh empty observation-local result map (`map<MapKeyTy, ValueTy>`).
-        let map = self.construct_temp(MirAggregateKind::Map, MirAggregateFields::Keyed(Vec::new()), map_ty, span);
+        let map_local = self.init_observed_group_map(map_ty, span);
         // Evaluate source exactly once before walking rows.
         let source_val = self.lower_expr_value(source)?;
         let source_place = self.materialize_operand_place(source_val, MirType::semantic(source_ty), span);
@@ -537,61 +536,8 @@ impl<'a> FunctionBuilder<'a> {
             }
             builder.switch_to(update_block);
             let raw_term = MirOperand::Place(MirPlace::local(term_local));
-            let term_val = if builder.types.equals(term_ty.semantic_id(), plan.value_ty) {
-                raw_term
-            } else {
-                builder.runtime_call_value(
-                    MirIntrinsic::Convert(super::super::MirConversion {
-                        store: None,
-                        flavor: super::super::MirConversionFlavor::Runtime,
-                        source_ty: term_ty,
-                        target_ty: value_ty,
-                        params: Vec::new(),
-                        recovery: None,
-                        recovery_block: None,
-                        struct_defaults: Vec::new(),
-                    }),
-                    vec![raw_term],
-                    value_ty,
-                    span,
-                )
-            };
             let key_op = builder.lower_observed_group_key_operand(group, plan.map_key_ty, span)?;
-            let found = builder.runtime_call_value(
-                MirIntrinsic::Collection(MirCollectionOp::Contains),
-                vec![map.clone(), key_op.clone()],
-                bool_ty,
-                span,
-            );
-            let existing_block = builder.fresh_block(span);
-            let insert_block = builder.fresh_block(span);
-            builder.terminate_current(
-                MirTerminatorKind::Branch { condition: found, then_block: existing_block, else_block: insert_block },
-                span,
-            );
-            builder.switch_to(existing_block);
-            let previous = builder.runtime_call_value(
-                MirIntrinsic::Collection(MirCollectionOp::Index),
-                vec![map.clone(), key_op.clone()],
-                value_ty,
-                span,
-            );
-            let combined = builder.binary_temp(bin_op, previous, term_val.clone(), value_ty, span);
-            builder.runtime_call_value(
-                MirIntrinsic::Collection(MirCollectionOp::Put),
-                vec![map.clone(), key_op.clone(), combined],
-                void_ty,
-                span,
-            );
-            builder.terminate_current(MirTerminatorKind::Goto(next_iter), span);
-
-            builder.switch_to(insert_block);
-            builder.runtime_call_value(
-                MirIntrinsic::Collection(MirCollectionOp::Put),
-                vec![map.clone(), key_op, term_val],
-                void_ty,
-                span,
-            );
+            builder.emit_observed_group_map_update(map_local, key_op, raw_term, term, plan.value_ty, op, span)?;
             builder.terminate_current(MirTerminatorKind::Goto(next_iter), span);
             Some(())
         };
@@ -771,7 +717,7 @@ impl<'a> FunctionBuilder<'a> {
         }
         walk_result?;
         self.switch_to(after_block);
-        Some(map)
+        Some(MirOperand::Place(MirPlace::local(map_local)))
     }
 
     /// Lower a typed tensor/matrix reduction, choosing sequential or `filum` form.
