@@ -1487,6 +1487,10 @@ fn decimal_superscript_power_traps_fatally_inside_failable_frame() {
         Primitive::Int,
         radix_types::NumericWidth::D64,
     ));
+    let inf_ty = owned_types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::Inf,
+    ));
     let signed_ty = owned_types.primitive(Primitive::Signed);
     let types: &'static TypeTable = Box::leak(Box::new(owned_types));
 
@@ -1561,5 +1565,67 @@ fn decimal_superscript_power_traps_fatally_inside_failable_frame() {
         method_out.contains("try { () throws -> FaberDec")
             && method_out.contains("throw FaberRuntimeError.error"),
         "explicit decimal .power(n) must keep throwing recovery path:\n{method_out}"
+    );
+
+    let mut inf_interner = Interner::new();
+    let n_sym = inf_interner.intern("n");
+    let inf_glyph_pow = inf_interner.intern("__faber_glyph_power");
+    let inf_method_pow = inf_interner.intern("power");
+    let inf_interner: &'static Interner = Box::leak(Box::new(inf_interner));
+    let inf_hir = HirModule {
+        items: vec![],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let mut inf_codegen = SwiftCodegen::new(Box::leak(Box::new(inf_hir)), types, inf_interner);
+    inf_codegen.names.register_def(DefId(20), n_sym);
+    inf_codegen.replace_in_failable_fn(true);
+
+    let inf_recv = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::Path(DefId(20)),
+        ty: Some(inf_ty),
+        span: Span::new(0, 0),
+    };
+    let inf_exp = radix_hir::HirCallArg {
+        name: None,
+        spread: false,
+        marker: None,
+        expr: HirExpression {
+            id: HirId(21),
+            kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(2)),
+            ty: Some(signed_ty),
+            span: Span::new(0, 0),
+        },
+        span: Span::new(0, 0),
+    };
+    let mut inf_glyph_writer = CodeWriter::new();
+    generate_method_call_expr(
+        &inf_codegen,
+        &inf_recv,
+        inf_glyph_pow,
+        &[inf_exp.clone()],
+        &mut inf_glyph_writer,
+    )
+    .unwrap();
+    let inf_glyph_out = inf_glyph_writer.finish();
+    assert!(
+        inf_glyph_out.starts_with("faberMPow(") && !inf_glyph_out.contains("try "),
+        "direct inf superscript power must emit fatal faberMPow:\n{inf_glyph_out}"
+    );
+    let mut inf_method_writer = CodeWriter::new();
+    generate_method_call_expr(
+        &inf_codegen,
+        &inf_recv,
+        inf_method_pow,
+        &[inf_exp],
+        &mut inf_method_writer,
+    )
+    .unwrap();
+    assert!(
+        inf_method_writer.finish().starts_with("faberMPow("),
+        "inf .power(n) must also emit faberMPow"
     );
 }
