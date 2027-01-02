@@ -111,7 +111,8 @@ use radix_kir::{
 use radix_mir::{
     MirConstant, MirConversionFlavor, MirFunction, MirIntrinsic, MirKernelResource,
     MirKernelResourceKind, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirReduceOp,
-    MirScanGroupOp, MirScanTotal, MirStatementKind, MirTerminatorKind, MirValidationContext,
+    MirScanGroupOp, MirScanTotal, MirStatement, MirStatementKind, MirTerminatorKind,
+    MirValidationContext,
 };
 use std::collections::BTreeMap;
 
@@ -1821,6 +1822,48 @@ impl RemainderKey {
     }
 }
 
+/// Resolve a coordinate operand in a key helper, optionally following one
+/// leading same-typed identity copy of a coordinate parameter into a temporary
+/// (emitted for refined integer reads).
+pub(crate) fn coordinate_axis_operand(
+    function: &MirFunction,
+    rank: u8,
+    copy: Option<&MirStatement>,
+    lhs: &MirOperand,
+) -> Option<usize> {
+    use radix_mir::MirValueKind;
+    let Some(statement) = copy else {
+        let local = operand_local(lhs)?;
+        return function
+            .params
+            .iter()
+            .take(usize::from(rank))
+            .position(|param| param.local == local);
+    };
+    let MirStatementKind::Assign { place, value } = &statement.kind else {
+        return None;
+    };
+    let MirValueKind::Operand(source) = &value.kind else {
+        return None;
+    };
+    let MirOperand::Temp(temp) = lhs else {
+        return None;
+    };
+    let slot = function.temps.iter().find(|slot| slot.id == *temp)?;
+    if !place.projections.is_empty()
+        || place.base != MirPlaceBase::Temp(*temp)
+        || slot.ty != value.ty
+    {
+        return None;
+    }
+    let local = operand_local(source)?;
+    function
+        .params
+        .iter()
+        .take(usize::from(rank))
+        .position(|param| param.local == local && param.ty == value.ty)
+}
+
 /// Recognize a [`RemainderKey`] in `function` (rank coordinates, no captures).
 pub(crate) fn remainder_key(function: &MirFunction, rank: u8) -> Option<RemainderKey> {
     use radix_mir::{MirBinOp, MirValueKind};
@@ -1835,9 +1878,19 @@ pub(crate) fn remainder_key(function: &MirFunction, rank: u8) -> Option<Remainde
         MirOperand::Place(read) => read == place,
         MirOperand::Constant(_) => false,
     };
-    let (first, second) = match block.statements.as_slice() {
-        [first] => (first, None),
-        [first, second] => (first, Some(second)),
+    let (copy, first, second) = match block.statements.as_slice() {
+        [first] => (None, first, None),
+        [first, second]
+            if matches!(
+                &first.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(&value.kind, MirValueKind::Binary { op: MirBinOp::Mod, .. })
+            ) =>
+        {
+            (None, first, Some(second))
+        }
+        [copy, first] => (Some(copy), first, None),
+        [copy, first, second] => (Some(copy), first, Some(second)),
         _ => return None,
     };
     let MirStatementKind::Assign { place, value } = &first.kind else {
@@ -1851,12 +1904,7 @@ pub(crate) fn remainder_key(function: &MirFunction, rank: u8) -> Option<Remainde
     else {
         return None;
     };
-    let local = operand_local(lhs)?;
-    let axis = function
-        .params
-        .iter()
-        .take(usize::from(rank))
-        .position(|param| param.local == local)?;
+    let axis = coordinate_axis_operand(function, rank, copy, lhs)?;
     let modulus = u64::try_from(*modulus).ok().filter(|m| *m > 0)?;
     let (offset, last) = match second {
         None => (0, (place, value.id)),
