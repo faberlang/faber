@@ -1416,7 +1416,7 @@ fn parse_core_marker(string path, MarkerLine ml, list<string> words) → ParsedM
 
         if words[1] ≢ "explain" then throw marker_error_unknown_name(path, ml, "latex", words[1])
 
-        if words.length() ≢ 2 then throw marker_error_malformed(path, ml)
+        if words.length() ≢ 2 then throw marker_error_unknown_name(path, ml, "latex", words[1])
 
         return make_aux_marker(ml, LatexExplain, "latex", "explain", null, false)
     }
@@ -1646,6 +1646,24 @@ fn section_end_for_next(list<b8> raw, signed start, bool cur_is_sig, ParsedMarke
 fn sha256_hex_bytes(list<b8> data) → string {
     let list<b8> digest_bytes ← crypto.digest<via sha256>(data) ⊥ []
     return encoding.hex(digest_bytes)
+}
+
+fn trim_end_spaces_tabs(string s) → string {
+    let list<b8> raw ↤ s
+    mut signed end ← raw.length()
+
+    for ∞ while end ≻ 0 {
+        let u8 b ↤ raw[end - 1]
+
+        if b ∈ [32 ∷ u8, 9 ∷ u8] {
+            end ← end - 1
+        }
+        else {
+            break
+        }
+    }
+
+    return slice_bytes_lossless(raw, 0, end)
 }
 
 fn trim_end_ascii_ws(string s) → string {
@@ -1909,7 +1927,7 @@ fn resolve_effective_selector(string ∪ none override_val, MetadataFieldResult 
     }
 }
 
-fn finish_peeled(SectionCollector col, string ∪ none shebang, DocumentContext ctx) → PeeledDocument ⇥ DocumentError {
+fn finish_peeled(SectionCollector col, string ∪ none shebang, DocumentContext ctx, bool parse_fm) → PeeledDocument ⇥ DocumentError {
     mut signed body_offset ← 0
     mut signed body_end ← 0
     mut signed base_line ← 1
@@ -1939,7 +1957,7 @@ fn finish_peeled(SectionCollector col, string ∪ none shebang, DocumentContext 
 
     mut FileFrontmatter ∪ none fm ← null
 
-    if col.frontmatter_text ⊭ none and col.frontmatter_range ⊭ none {
+    if parse_fm and col.frontmatter_text ⊭ none and col.frontmatter_range ⊭ none {
         let ByteRange fr ← col.frontmatter_range
         fm ← parse_file_frontmatter(col.logical_path, col.frontmatter_text, fr.start, fr.end, col.frontmatter_line)
     }
@@ -1979,7 +1997,7 @@ fn build_marker_free_document(string logical_path, list<b8> raw, signed content_
     return PeeledDocument { logical_path ← logical_path, shebang ← shebang, frontmatter_text ← null, frontmatter_range ← null, frontmatter ← null, body ← body, body_range ← ByteRange { start ← content_start, end ← total }, body_byte_offset ← content_start, has_program ← true, scan_coords ← coords, test_section ← null, ordered_sections ← ordered, auxiliary_sections ← [], warnings ← [], context ← ctx, effective_locale ← ctx.locale_override, effective_edition ← ctx.edition_override, route_aliases ← merge_aliases(ctx.route_aliases, null) }
 }
 
-fn collect_with_markers(string logical_path, list<b8> raw, signed content_start, signed first_header_line, string ∪ none shebang, list<ParsedMarker> markers, DocumentContext ctx) → PeeledDocument ⇥ DocumentError {
+fn collect_with_markers(string logical_path, list<b8> raw, signed content_start, signed first_header_line, string ∪ none shebang, list<ParsedMarker> markers, DocumentContext ctx, bool parse_fm) → PeeledDocument ⇥ DocumentError {
     mut SectionCollector col ← SectionCollector { logical_path ← logical_path, raw ← raw, first_header_line ← first_header_line }
 
     if shebang ⊭ none {
@@ -2005,7 +2023,7 @@ fn collect_with_markers(string logical_path, list<b8> raw, signed content_start,
         record_section(mut col, cur, end, opened_with_toml)
     }
 
-    return finish_peeled(col, shebang, ctx)
+    return finish_peeled(col, shebang, ctx, parse_fm)
 }
 
 fn record_implicit_program(signed content_start, signed first_header_line, ParsedMarker first, mut SectionCollector col) → void {
@@ -2020,8 +2038,7 @@ fn record_implicit_program(signed content_start, signed first_header_line, Parse
     col.program_line ← first_header_line
 }
 
-@ public
-fn peel_document(string logical_path, string raw_text, DocumentContext ctx) → PeeledDocument ⇥ DocumentError {
+fn split_document_internal(string logical_path, string raw_text, DocumentContext ctx, bool parse_fm) → PeeledDocument ⇥ DocumentError {
     let list<b8> raw ↤ raw_text
 
     if has_utf8_bom(raw) then throw variant ByteOrderMark { logical_path ← logical_path, byte_offset ← 0, byte_end ← 3, line ← null, message ← "§: a byte order mark is not allowed at the start of a source file"(logical_path) }
@@ -2034,7 +2051,12 @@ fn peel_document(string logical_path, string raw_text, DocumentContext ctx) → 
 
     if markers.length() ≡ 0 then return build_marker_free_document(logical_path, raw, content_start, first_header_line, shebang, ctx)
 
-    return collect_with_markers(logical_path, raw, content_start, first_header_line, shebang, markers, ctx)
+    return collect_with_markers(logical_path, raw, content_start, first_header_line, shebang, markers, ctx, parse_fm)
+}
+
+@ public
+fn peel_document(string logical_path, string raw_text, DocumentContext ctx) → PeeledDocument ⇥ DocumentError {
+    return split_document_internal(logical_path, raw_text, ctx, true)
 }
 
 @ public
@@ -2046,14 +2068,17 @@ fn peel_raw_source(string logical_path, string raw_text) → PeeledDocument ⇥ 
 fn peel_document_bytes(string logical_path, list<b8> raw_bytes, DocumentContext ctx) → PeeledDocument ⇥ DocumentError {
     if has_utf8_bom(raw_bytes) then throw variant ByteOrderMark { logical_path ← logical_path, byte_offset ← 0, byte_end ← 3, line ← null, message ← "§: a byte order mark is not allowed at the start of a source file"(logical_path) }
 
+    mut string text ← ""
+
     do {
-        let string text ↤ raw_bytes
-        return peel_document(logical_path, text, ctx)
+        text ↤ raw_bytes
     }
     catch err {
         let string reason ← "§"(err)
         throw variant InvalidUtf8 { logical_path ← logical_path, byte_offset ← 0, byte_end ← raw_bytes.length(), line ← null, message ← "§: invalid UTF-8 source bytes: §"(logical_path, reason), reason ← reason }
     }
+
+    return peel_document(logical_path, text, ctx)
 }
 
 # =========================================================================
@@ -2066,7 +2091,7 @@ fn normalize_section_text(string text) → string {
     mut list<string> trimmed ← []
 
     for from raw_lines let ln {
-        trimmed.append(trim_end_ascii_ws(ln))
+        trimmed.append(trim_end_spaces_tabs(ln))
     }
 
     mut signed start ← trimmed.length()
@@ -2103,7 +2128,7 @@ fn stream_section_text(string source, SectionStream stream) → string ∪ none 
     let string target ← section_stream_name(stream)
 
     do {
-        let PeeledDocument doc ← peel_raw_source("<stream>", source)
+        let PeeledDocument doc ← split_document_internal("<stream>", source, default_document_context(), false)
         let SectionSpan ∪ none sec ← stream_sections(doc).find(fn (SectionSpan s) capture ∴ s.name ≡ target)
 
         if sec ⊨ none then return null
@@ -2472,12 +2497,21 @@ test "t" {}
     test "normalize_section_text trims edges and preserves interior blanks" {
         assert normalize_section_text("\r\n  \nalpha  \t\r\n\r\nbeta\t\n\n") ≡ "alpha\n\nbeta"
         assert normalize_section_text("   \r\n\t\n") ≡ ""
+        assert normalize_section_text("alpha\r \t\n") ≡ "alpha\r"
+        assert normalize_section_text("alpha\r") ≡ "alpha\r"
+    }
+
+    test "stream_section_text skips frontmatter TOML parsing" {
+        let string src ← "+++ toml\nlocale = [\n\n+++ faber\nmain {}\n\n+++ text stdout\nhi\n"
+        assert_opt_str(stream_section_text(src, Stdout), "hi\n")
+        assert_peel_err_line("bad-toml-stream.fab", src, "invalid_frontmatter", 1)
     }
 }
 
 describe "malformed boundaries and header errors" {
-    test "rejects UTF-8 BOM" {
+    test "rejects UTF-8 BOM and preserves peel errors via bytes" {
         let list<b8> bom_bytes ← [239 ∷ b8, 187 ∷ b8, 191 ∷ b8, 109 ∷ b8, 97 ∷ b8, 105 ∷ b8, 110 ∷ b8]
+
         do {
             let PeeledDocument ? ← peel_document_bytes("bom.fab", bom_bytes, default_document_context())
             panic "expected BOM error"
@@ -2487,6 +2521,17 @@ describe "malformed boundaries and header errors" {
             assert err.byte_offset ≡ 0
             assert err.byte_end ≡ 3
             assert err.line ⊨ none
+        }
+
+        let list<b8> malformed_bytes ↤ "+++ faber  extra\n"
+
+        do {
+            let PeeledDocument ? ← peel_document_bytes("bad-marker.fab", malformed_bytes, default_document_context())
+            panic "expected malformed_section_marker"
+        }
+        catch err {
+            assert document_error_issue(err) ≡ "malformed_section_marker"
+            assert_opt_int(err.line, 1)
         }
     }
 
@@ -2540,6 +2585,7 @@ locale = "en"
         assert_peel_err_line("empty-ir.fab", "+++ sexp hir\n  \n", "empty_sexp_ir_section", 1)
         assert_peel_err_line("empty-lean.fab", "main {}\n\n+++ lean proof\n  \n", "empty_lean_section", 3)
         assert_peel_err_line("bad-name.fab", "main {}\n\n+++ faber tests\nx\n", "unknown_section_name", 3)
+        assert_peel_err_line("bad-latex.fab", "main {}\n\n+++ latex explain extra\nx\n", "unknown_section_name", 3)
         assert_peel_err_line("bad-sexp.fab", "main {}\n\n+++ sexp bogus\nx\n", "unknown_section_name", 3)
         assert_peel_err_line("bad-sig.fab", "main {}\n\n+++ signature ED25519 sha256:0000000000000000000000000000000000000000000000000000000000000000\nx\n", "malformed_section_marker", 3)
         assert_opt_int(section_rank("+++ signature ed25519 sha256:0000000000000000000000000000000000000000000000000000000000000000"), 15)
