@@ -13,6 +13,7 @@ import from "faber:fs"
 import from "./request"
 import from "./response"
 import from "./scan"
+import from "./reemit"
 
 @ public
 class WorkerConfig {
@@ -39,7 +40,7 @@ class BatchRunSummary {
 
 @ public
 fn default_worker_config(string workspace_dir, response.ProviderInfo provider, string lane coalesce "native_worker") → WorkerConfig {
-    return WorkerConfig { workspace_dir ← workspace_dir, requests_path ← fs.join([workspace_dir, request.REQUESTS_FILE]), inputs_dir ← fs.join([workspace_dir, request.INPUTS_SUBDIR]), responses_path ← fs.join([workspace_dir, request.OUTPUT_SUBDIR, request.RESPONSES_FILE]), provider ← provider, lane ← lane, limits ← request.default_limits() }
+    return WorkerConfig { workspace_dir ← workspace_dir, requests_path ← fs.join([workspace_dir, request.REQUESTS_FILE]), inputs_dir ← fs.join([workspace_dir, request.INPUTS_SUBDIR]), responses_path ← fs.join([workspace_dir, request.OUTPUT_SUBDIR, request.RESPONSES_FILE]), provider ← provider, lane ← lane, limits ← request.default_limits(), locale_root ← null, norma_locale_root ← null }
 }
 
 fn dir_prefix(string root_abs) → string {
@@ -175,8 +176,7 @@ fn process_case_with_env(unsigned unit_id, string inputs_dir, request.BatchCaseR
         throw request.invalid_framing("§: input is not valid UTF-8: §"(item.case_id, err))
     }
 
-    let scan.ScanSmokeResult result ← scan.scan_document_smoke(unit_id, item, raw_source, locale_env, provider, lane)
-    return result.response
+    return reemit.reemit_batch_item(unit_id, item, raw_source, locale_env, provider, lane)
 }
 
 @ public
@@ -320,31 +320,42 @@ fn must_run_batch(batch.WorkerConfig cfg) → batch.BatchRunSummary {
 }
 
 describe "B1 batch worker" {
-    test "processes en and la cases in deterministic case_id order and emits unsupported" {
-        let string root ← must_temp_dir("radix-c2-batch-")
+    test "processes en and la cases in deterministic case_id order and emits verified raw bodies" {
+        let string root ← must_temp_dir("radix-f8-batch-")
         let string en_body ← "main {}\n"
         let string la_body ← "incipit {}\n"
+        let string err_body ← "main {\n    let signed x ← missing_var\n}\n"
         write_text_checked(fs.join([root, "inputs", "z_la.fab"]), la_body)
         write_text_checked(fs.join([root, "inputs", "a_en.fab"]), en_body)
+        write_text_checked(fs.join([root, "inputs", "m_err.fab"]), err_body)
         let request.BatchCaseRequest c_la ← make_case("z_la.fab", la_body, "la", true, false)
-        let request.BatchCaseRequest c_en ← make_case("a_en.fab", en_body, "en", true, true)
-        write_text_checked(fs.join([root, "requests.jsonl"]), make_requests_stream([c_la, c_en]))
+        let request.BatchCaseRequest c_en ← make_case("a_en.fab", en_body, "en", true, false)
+        let request.BatchCaseRequest c_err ← make_case("m_err.fab", err_body, "en", true, false)
+        write_text_checked(fs.join([root, "requests.jsonl"]), make_requests_stream([c_la, c_err, c_en]))
         let response.ProviderInfo prov ← response.ProviderInfo { name ← "native_faber", version ← "0.1.0", revision ← "test" }
         let batch.WorkerConfig cfg ← batch.default_worker_config(root, prov)
         let batch.BatchRunSummary summary ← must_run_batch(cfg)
-        assert summary.case_count ≡ 2
-        assert summary.unsupported_count ≡ 2
-        assert summary.emitted_count ≡ 0
+        assert summary.case_count ≡ 3
+        assert summary.emitted_count ≡ 2
+        assert summary.source_error_count ≡ 1
+        assert summary.unsupported_count ≡ 0
+        assert summary.failed_count ≡ 0
         let string out ← fs.read_file<string>(cfg.responses_path) ⊥ ""
         assert out.ends_with("\n")
         assert ¬ out.contains("\r")
         let list<string> lines ← out.split("\n")
-        assert lines.length() ≡ 4
+        assert lines.length() ≡ 5
         assert lines[0].contains(«"case_id":"a_en.fab"»)
-        assert lines[0].contains(«"outcome":"unsupported"»)
-        assert lines[1].contains(«"case_id":"z_la.fab"»)
-        assert lines[1].contains(«"locale":"la"»)
-        assert lines[2].contains(«"kind":"end"»)
+        assert lines[0].contains(«"outcome":"emitted"»)
+        assert lines[0].contains(«"raw_program"»)
+        assert lines[1].contains(«"case_id":"m_err.fab"»)
+        assert lines[1].contains(«"outcome":"source_error"»)
+        assert lines[1].contains(«"code":"E0510"»)
+        assert lines[2].contains(«"case_id":"z_la.fab"»)
+        assert lines[2].contains(«"outcome":"emitted"»)
+        assert lines[2].contains(«"locale":"la"»)
+        assert lines[2].contains(«"raw_program"»)
+        assert lines[3].contains(«"kind":"end"»)
         fs.remove_tree(root) ⊥ pass
     }
 

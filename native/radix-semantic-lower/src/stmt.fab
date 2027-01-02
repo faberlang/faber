@@ -764,6 +764,11 @@ fn lower_for_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, list<ast.For
     return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← wrap }, sp)
 }
 
+fn lower_default_case_body(mut expr.LowerContext ctx, mut StmtLowerState st, ast.DefaultCase dc) → hir.HirBlockId {
+    let ast.IfBody dbody ← dc.body
+    return lower_if_body(mut ctx, mut st, dbody, scope.scope_block())
+}
+
 fn lower_match_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, bool exhaustive, list<ExprId> subjects, list<ast.MatchArm> arms, ast.DefaultCase ∪ none default_case, span_mod.Span sp) → hir.HirStmtId {
     mut list<hir.HirExprId> lowered_subjects ← []
 
@@ -789,7 +794,7 @@ fn lower_match_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, bool exhau
     mut hir.HirBlockId ∪ none default_blk ← null
 
     if default_case ⊭ none {
-        default_blk ← lower_if_body(mut ctx, mut st, default_case.body, scope.scope_block())
+        default_blk ← lower_default_case_body(mut ctx, mut st, default_case)
     }
 
     st.matches.append(LoweredMatch { owner_def_id ← ctx.owner_def_id, subjects ← lowered_subjects, arms ← lowered_arms, default_body ← default_blk, exhaustive ← exhaustive, span ← sp })
@@ -820,7 +825,7 @@ fn lower_switch_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, ExprId ex
     mut hir.HirBlockId ∪ none default_blk ← null
 
     if default_case ⊭ none {
-        default_blk ← lower_if_body(mut ctx, mut st, default_case.body, scope.scope_block())
+        default_blk ← lower_default_case_body(mut ctx, mut st, default_case)
     }
 
     st.switches.append(LoweredSwitch { owner_def_id ← ctx.owner_def_id, scrutinee ← scrutinee, cases ← lowered_cases, default_body ← default_blk, span ← sp })

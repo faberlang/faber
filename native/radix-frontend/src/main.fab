@@ -4,9 +4,10 @@ locale = "en"
 +++ faber
 # Target-neutral native frontend candidate executable (`radix-frontend`).
 #
-# Phase C (#4990): exposes version/help smoke output and the bounded B1 batch
-# worker mode (#5006). Preserves explicit protocol error exit codes distinct
-# from typed `unsupported` case outcomes in responses.jsonl.
+# Phase C–F (#4990, #5006, #5045): exposes version/help output and the B1 batch
+# worker mode wired end-to-end through parse -> radix-semantic:analyze ->
+# HIR-to-Faber reemit -> fresh-session re-admission. Preserves explicit protocol
+# error exit codes distinct from typed per-case outcomes in responses.jsonl.
 
 import from "faber:console"
 import from "faber:fs"
@@ -187,37 +188,62 @@ fn classify_args(list<string> args) → Action {
     return unsupported_action("unsupported command `§`"(cmd))
 }
 
+# Use route-backed line writers instead of `console.out`/`console.err` singletons so
+# `main.fab::test` avoids a faber 1.44.0 MIR test-link aggregate collision on `ConsoleOut {}`
+# (`native/norma/src/console.fab:209`) once `radix-semantic-lower:collect` is linked.
+# Keep this inline inside `run_action` (zero extra top-level functions) to preserve
+# cross-module MIR DefId stability under faber 1.44.0.
 fn run_batch_action(batch.WorkerConfig config) → signed {
     do {
         let batch.BatchRunSummary ? ← batch.run_batch(config)
         return EXIT_OK
     }
     catch err {
-        console.err ⇇ "§: protocol error [§]: §\n"(BINARY_NAME, request.error_kind(err), err.message)
+        do {
+            console.warn_line("§: protocol error [§]: §"(BINARY_NAME, request.error_kind(err), err.message))
+        }
+        catch ignored {}
+
         return EXIT_PROTOCOL_ERROR
     }
 }
 
 fn run_action(Action action) → signed {
+    mut bool is_err ← false
+    mut string msg ← ""
+    mut signed code ← EXIT_OK
+
     match action {
         case Version {
-            console.out ⇇ "§\n"(version_text())
-            return EXIT_OK
+            msg ← version_text()
         }
         case Help {
-            console.out ⇇ "§\n"(usage_text())
-            return EXIT_OK
+            msg ← usage_text()
         }
         case Batch let config then return run_batch_action(config)
         case Unsupported let reason {
-            console.err ⇇ "§: §\n"(BINARY_NAME, reason)
-            return EXIT_UNAVAILABLE
+            is_err ← true
+            msg ← "§: §"(BINARY_NAME, reason)
+            code ← EXIT_UNAVAILABLE
         }
         case UsageError let reason {
-            console.err ⇇ "§: §\n"(BINARY_NAME, reason)
-            return EXIT_USAGE
+            is_err ← true
+            msg ← "§: §"(BINARY_NAME, reason)
+            code ← EXIT_USAGE
         }
     }
+
+    do {
+        if is_err {
+            console.warn_line(msg)
+        }
+        else {
+            console.write_line(msg)
+        }
+    }
+    catch ignored {}
+
+    return code
 }
 
 main {
