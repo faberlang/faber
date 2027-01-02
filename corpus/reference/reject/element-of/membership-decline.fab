@@ -8,7 +8,7 @@ summary = "Membership reject harness: a scalar, nullable, unresolved empty list,
 syntax = "1 ∈ 5"
 related = ["‥", "…"]
 locale = "en"
-diagnostics = ["E0965", "E0963", "E0856", "E0964"]
+diagnostics = ["E0965", "E0963", "E0856", "E0962"]
 
 [case.expect]
 check_only = true
@@ -27,8 +27,8 @@ import from "norma:console"
 #   • nullable collection right       n ∈ maybe
 #   • unresolved empty list right     1 ∈ []
 #   • mixed enum/scalar value set     c ∈ [Color.rubrum, 3]
-#   • text right operand              "a" ∈ "abc" (membership never applies to
-#                                     text; use contains)
+#   • non-text probe in text          1 ∈ "abc" (text substring membership
+#                                     requires a compatible text probe)
 
 enum Color {
     rubrum,
@@ -60,7 +60,7 @@ fn mixed(Color c) → void {
 }
 
 fn text() → void {
-    if "a" ∈ "abc" {
+    if 1 ∈ "abc" {
         console.out ⇇ "§\n"( "text")
     }
 }

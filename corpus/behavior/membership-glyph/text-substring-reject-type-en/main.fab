@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Text membership and containment reject non-text probes on the non-carrier side with E0962."
+diagnostics = ["E0962"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let bool a ← 1 ∈ "abc"
+    let bool b ← "abc" ∋ 1
+    let bool c ← true ∈ "abc"
+    let bool d ← "abc" ∌ true
+}

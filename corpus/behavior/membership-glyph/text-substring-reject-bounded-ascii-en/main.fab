@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Multi-character bounded ASCII probes are refused by text membership and containment with E0962, matching text.contains."
+diagnostics = ["E0962"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let ascii[8] haystack ← '0123bc67'
+    let ascii[4] needle ← 'bc'
+    let bool a ← needle ∈ haystack
+    let bool b ← haystack ∋ needle
+}

@@ -171,8 +171,8 @@ impl TypeChecker<'_> {
                 lhs,
                 rhs,
             ) => {
-                // Reverse membership preserves written operand order and negation;
-                // non-text carriers check on the host, while text remains refused pending #4959.
+                // Reverse membership preserves written operand order and negation
+                // across collections, ranges, spaces, and text carriers.
                 self.check_reverse_membership(*op, lhs, rhs, expr.span)
             }
             HirExpressionKind::Binary(op, lhs, rhs) => {

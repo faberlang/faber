@@ -1,14 +1,14 @@
 +++ toml
 locale = "en"
 category = "comparison"
-summary = "Reverse text membership glyphs ∋ and ∌ are refused explicitly with E2064 pending text containment semantics (#4959), including inside nested Boolean expressions."
-diagnostics = ["E2064"]
+summary = "Reverse text membership glyphs ∋ and ∌ test literal substring containment, including inside nested Boolean expressions."
 
 [case.expect]
-check_only = true
+exit = 0
 
 +++ faber
 main {
     let string text ← "hello"
-    let bool combined ← (text ∋ "el") and ¬(text ∌ "zz")
+    let bool combined ← text ∋ "el" and ¬ (text ∌ "el") and text ∌ "zz"
+    assert combined
 }

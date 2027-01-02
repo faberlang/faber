@@ -1,0 +1,107 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Symmetric literal substring membership (∈, ∉, ∋, ∌) matches text.contains(needle) across positions, empty strings, duplicates, case sensitivity, Unicode, ASCII, bounded text, and stays distinct from whole-element collection membership."
+
+[case.expect]
+exit = 0
+
++++ faber
+import from "norma:console"
+
+fn check_pair(string haystack, string needle) → void {
+    let bool baseline ← haystack.contains(needle)
+    assert needle ∈ haystack ≡ baseline
+    assert needle ∉ haystack ≡ ¬ baseline
+    assert haystack ∋ needle ≡ baseline
+    assert haystack ∌ needle ≡ ¬ baseline
+}
+
+fn check_bounded_param(string[8] bounded_s, ascii[8] bounded_a, string[4] small_s) → void {
+    assert bounded_s ∋ "bird" ≡ true
+    assert "bird" ∈ bounded_s ≡ true
+    assert bounded_s ∌ "Bird" ≡ true
+    assert "Bird" ∉ bounded_s ≡ true
+    assert small_s ∈ bounded_s ≡ true
+    assert bounded_s ∋ small_s ≡ true
+    assert bounded_a ∋ "bc" ≡ true
+    assert "bc" ∈ bounded_a ≡ true
+    assert bounded_a ∋ 'b' ≡ true
+    assert 'b' ∈ bounded_a ≡ true
+    assert bounded_a ∌ "BC" ≡ true
+    assert "BC" ∉ bounded_a ≡ true
+}
+
+main {
+    # Recorded Query C1 examples
+    let string title ← "Bluebird"
+    let string word ← "bird"
+    let list<string> titles ← ["Bluebird"]
+    assert word ∈ title
+    assert title ∋ word
+    assert "Bird" ∉ title
+    assert title ∌ "Bird"
+    assert word ∈ titles ≡ false
+    assert titles ∋ word ≡ false
+    assert titles ∌ word ≡ true
+
+    # Positions: beginning, middle, end, full, missing
+    check_pair("Bluebird", "Blue")
+    check_pair("Bluebird", "ueb")
+    check_pair("Bluebird", "bird")
+    check_pair("Bluebird", "Bluebird")
+    check_pair("Bluebird", "eagle")
+
+    # Empty needle, empty haystack, both empty
+    check_pair("abc", "")
+    check_pair("", "a")
+    check_pair("", "")
+
+    # Duplicate occurrences and overlapping substring
+    check_pair("banana", "ana")
+    check_pair("banana", "an")
+    check_pair("banana", "nan")
+    check_pair("banana", "nana")
+    check_pair("banana", "bananaa")
+
+    # Case sensitivity
+    check_pair("Bluebird", "Bird")
+    check_pair("Bluebird", "BLUE")
+    check_pair("café", "Café")
+
+    # Multi-byte UTF-8: accented Latin, CJK, emoji, mixed ASCII/UTF-8
+    check_pair("café", "é")
+    check_pair("café", "afé")
+    check_pair("café", "e")
+    check_pair("日本語テスト", "本語")
+    check_pair("日本語テスト", "語テ")
+    check_pair("日本語テスト", "abc")
+    check_pair("a🚀b🚀c", "🚀")
+    check_pair("a🚀b🚀c", "🚀b")
+    check_pair("a🚀b🚀c", "🛸")
+    check_pair("plain", "é")
+
+    # ASCII and char literal carriers
+    let ascii bare_ascii ← 'Bluebird'
+    assert 'bird' ∈ bare_ascii ≡ true
+    assert bare_ascii ∋ 'bird' ≡ true
+    assert 'Bird' ∉ bare_ascii ≡ true
+    assert bare_ascii ∌ 'Bird' ≡ true
+    assert 'b' ∈ bare_ascii ≡ true
+    assert bare_ascii ∋ 'b' ≡ true
+    assert 'b' ∈ title ≡ true
+    assert title ∋ 'b' ≡ true
+    assert "bird" ∈ bare_ascii ≡ true
+    assert bare_ascii ∋ "bird" ≡ true
+
+    # Bounded text and ASCII carriers
+    let string[8] bounded_s ↤ "Bluebird"
+    let ascii[8] bounded_a ← '0123bc67'
+    let string[4] small_s ↤ "bird"
+    check_bounded_param(bounded_s, bounded_a, small_s)
+
+    console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+ok

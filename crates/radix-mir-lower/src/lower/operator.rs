@@ -836,8 +836,9 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(result))
     }
 
-    /// Collection membership evaluates the RHS collection before the LHS needle; negation shares
-    /// `Contains`.
+    /// Collection membership evaluates the RHS collection before the LHS needle; text membership
+    /// evaluates LHS before RHS into temporaries and widens ASCII/bounded text operands to match
+    /// `text.contains(needle)`. Negation shares `Contains`.
     pub(super) fn lower_between_comparison(
         &mut self,
         op: HirBinOp,
@@ -845,15 +846,28 @@ impl FunctionBuilder<'_> {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let collection = self.lower_expr_value(rhs)?;
-        let value = self.lower_expr_value(lhs)?;
         let ty = self.expr_ty(expr)?;
-        let contained = self.runtime_call_value(
-            MirIntrinsic::Collection(MirCollectionOp::Contains),
-            vec![collection, value],
-            ty,
-            expr.span,
-        );
+        let contained = if self.is_cord_text_expr(rhs) {
+            let value = self.bind_eval_temp(lhs)?;
+            let haystack = self.bind_eval_temp(rhs)?;
+            let haystack = self.widen_text_argument(haystack, rhs)?;
+            let value = self.widen_text_argument(value, lhs)?;
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Contains),
+                vec![haystack, value],
+                ty,
+                expr.span,
+            )
+        } else {
+            let collection = self.lower_expr_value(rhs)?;
+            let value = self.lower_expr_value(lhs)?;
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Contains),
+                vec![collection, value],
+                ty,
+                expr.span,
+            )
+        };
         if op == HirBinOp::Between {
             return Some(contained);
         }
@@ -862,6 +876,7 @@ impl FunctionBuilder<'_> {
     }
 
     /// Lower `carrier ∋ probe` / `carrier ∌ probe` evaluating LHS before RHS into temporaries.
+    /// Text carriers widen ASCII/bounded text operands to match `text.contains(needle)`.
     pub(super) fn lower_reverse_between_comparison(
         &mut self,
         negated: bool,
@@ -869,8 +884,12 @@ impl FunctionBuilder<'_> {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let collection = self.bind_eval_temp(lhs)?;
-        let value = self.bind_eval_temp(rhs)?;
+        let mut collection = self.bind_eval_temp(lhs)?;
+        let mut value = self.bind_eval_temp(rhs)?;
+        if self.is_cord_text_expr(lhs) {
+            collection = self.widen_text_argument(collection, lhs)?;
+            value = self.widen_text_argument(value, rhs)?;
+        }
         let ty = self.expr_ty(expr)?;
         let contained = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::Contains),

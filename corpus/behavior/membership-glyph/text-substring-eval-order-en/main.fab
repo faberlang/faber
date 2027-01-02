@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Forward and reverse text membership (∈, ∉, ∋, ∌) evaluate LHS once before RHS in written order and snapshot a local carrier before RHS mutation."
+
+[case.expect]
+exit = 0
+
++++ faber
+import from "norma:console"
+
+fn trace_str(mut list<string> log, string tag, string value) → string {
+    log.append(tag)
+    return value
+}
+
+fn mutate_and_return(mut list<string> box, string next, string result) → string {
+    box[0] ← next
+    return result
+}
+
+fn main_check() → void {
+    mut list<string> log ← []
+
+    assert trace_str(mut log, "F1L", "bird") ∈ trace_str(mut log, "F1R", "Bluebird")
+    assert trace_str(mut log, "F2L", "Bird") ∉ trace_str(mut log, "F2R", "Bluebird")
+    assert trace_str(mut log, "R1L", "Bluebird") ∋ trace_str(mut log, "R1R", "bird")
+    assert trace_str(mut log, "R2L", "Bluebird") ∌ trace_str(mut log, "R2R", "Bird")
+
+    let list<string> expected ← ["F1L", "F1R", "F2L", "F2R", "R1L", "R1R", "R2L", "R2R"]
+    assert log.length() ≡ expected.length()
+
+    for exclusive expected.length() let i {
+        assert log[i] ≡ expected[i]
+    }
+
+    # Snapshot verification: LHS is evaluated before RHS mutates the box.
+    mut list<string> box1 ← ["bird"]
+    assert box1[0] ∈ mutate_and_return(mut box1, "eagle", "Bluebird")
+    assert box1[0] ≡ "eagle"
+
+    mut list<string> box2 ← ["Bluebird"]
+    assert box2[0] ∋ mutate_and_return(mut box2, "nothing", "bird")
+    assert box2[0] ≡ "nothing"
+
+    console.out ⇇ "§\n"("ok")
+}
+
+main {
+    main_check()
+}
+
++++ text stdout
+ok
