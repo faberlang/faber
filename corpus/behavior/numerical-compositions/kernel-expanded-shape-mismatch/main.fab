@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+diagnostics = ["E0478"]
+summary = "Refuse kernel tensor expansion when source and witness share element count but differ in shape."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel center_shape_mismatch(tensor<f32, [2, 3]> x, tensor<f32, [3, 2]> means, mut tensor<f32, [2, 3]> out) → void {
+    out ⇇ x - means.expanded(x.shape())
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tensor<f32, [3, 2]> means ↤ [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    mut tensor<f32, [2, 3]> out ← empty
+    center_shape_mismatch(x, means, mut out)
+    console.out ⇇ "§\n"(out)
+}

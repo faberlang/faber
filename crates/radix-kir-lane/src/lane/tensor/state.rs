@@ -1,7 +1,141 @@
 //! Pure state transitions used by tensor lane lowering.
 
-use super::{Key, MirOperand, MirProjection, MirValueId, ReadFrames, ReadWindow, key_of};
+use super::{Key, MirOperand, MirProjection, MirValueId, key_of};
 use std::collections::BTreeMap;
+
+/// What the statement loop does at one index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadStep {
+    /// The stage's own statement: stop before it.
+    Stop,
+    /// A statement another stage already lowered.
+    Skip,
+    /// A statement before this stage's first own one.
+    Before,
+    /// A statement this stage reads.
+    Read,
+}
+
+/// Which statements of the block a stage reads.
+///
+/// The variants name the combinations the lowering actually uses, so a stop
+/// index and a skip index cannot disagree and "from here on" cannot also
+/// "stop before there": the illegal states have no representation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ReadWindow<R> {
+    /// Every live statement of the block.
+    Whole,
+    /// Stop before the reduction's own statement, whose result `roots` names.
+    StopBefore { at: usize, roots: R },
+    /// Skip the one statement a stage already lowered, then read the rest.
+    Skip { skip: usize },
+    /// A tail stage: read only the statements from `start` on.
+    From { start: usize },
+}
+
+/// The frames enclosing the current statement pass.
+///
+/// The active window is the top of the stack: a stage enters its own window
+/// and leaves it on exit, so the enclosing window is never saved in a local
+/// and no early return can lose it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ReadFrames<R> {
+    base: ReadWindow<R>,
+    nested: Vec<ReadWindow<R>>,
+}
+
+impl<R> ReadFrames<R> {
+    pub(super) fn whole() -> Self {
+        Self {
+            base: ReadWindow::Whole,
+            nested: Vec::new(),
+        }
+    }
+
+    /// The window the statement loop reads.
+    pub(super) fn top(&self) -> &ReadWindow<R> {
+        self.nested.last().unwrap_or(&self.base)
+    }
+
+    pub(super) fn enter(&mut self, window: ReadWindow<R>) {
+        self.nested.push(window);
+    }
+
+    pub(super) fn exit(&mut self) {
+        self.nested.pop();
+    }
+
+    /// A stage that reads the whole block after one statement it lowered.
+    pub(super) fn set_base(&mut self, window: ReadWindow<R>) {
+        self.base = window;
+    }
+
+    /// Forget every frame: a restart reads the body afresh.
+    pub(super) fn reset(&mut self) {
+        self.base = ReadWindow::Whole;
+        self.nested.clear();
+    }
+}
+
+#[cfg(test)]
+impl<R> ReadFrames<R> {
+    pub(super) fn with_base(base: ReadWindow<R>) -> Self {
+        Self {
+            base,
+            nested: Vec::new(),
+        }
+    }
+
+    pub(super) fn nested_depth(&self) -> usize {
+        self.nested.len()
+    }
+
+    pub(super) fn base_window(&self) -> &ReadWindow<R> {
+        &self.base
+    }
+
+    pub(super) fn nested_windows(&self) -> &[ReadWindow<R>] {
+        &self.nested
+    }
+}
+
+impl<R> ReadWindow<R> {
+    /// What the loop does at `index`: at most one of stop, skip, before, read.
+    pub(super) fn at(&self, index: usize) -> ReadStep {
+        match self {
+            ReadWindow::Whole => ReadStep::Read,
+            ReadWindow::StopBefore { at, .. } => {
+                if index == *at {
+                    ReadStep::Stop
+                } else {
+                    ReadStep::Read
+                }
+            }
+            ReadWindow::Skip { skip } => {
+                if index == *skip {
+                    ReadStep::Skip
+                } else {
+                    ReadStep::Read
+                }
+            }
+            ReadWindow::From { start } => {
+                if index < *start {
+                    ReadStep::Before
+                } else {
+                    ReadStep::Read
+                }
+            }
+        }
+    }
+
+    /// The operand liveness is read from, when the window narrows it.
+    pub(super) fn roots(&self) -> Option<&R> {
+        match self {
+            ReadWindow::StopBefore { roots, .. } => Some(roots),
+            ReadWindow::Whole | ReadWindow::Skip { .. } | ReadWindow::From { .. } => None,
+        }
+    }
+}
 
 /// Run a fallible lowering transition on an inherited frame. Only a successful
 /// transition publishes its coupled changes; nested transitions obey the same rule.
