@@ -4,6 +4,9 @@ use clap::{Parser, Subcommand};
 use faber_corpus::native_roundtrip::inventory::{run_inventory, write_inventory_outputs};
 use faber_corpus::native_roundtrip::normalize::{run_normalize, write_normalize_outputs};
 use faber_corpus::native_roundtrip::reference::{run_reference, write_reference_outputs};
+use faber_corpus::native_roundtrip::snapshot::{
+    BaselineOptions, VerifyOptions, capture_baseline, verify_snapshot,
+};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -59,6 +62,39 @@ enum Command {
         #[arg(long)]
         library_home: Option<PathBuf>,
     },
+    /// Persist a reproducible, atomically staged baseline snapshot for a corpus suite.
+    Baseline {
+        /// Path to the corpus suite directory (must contain `corpus.toml`).
+        #[arg(long)]
+        suite: PathBuf,
+        /// Destination snapshot directory (must not already exist).
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional exact repo-relative path to capture a single case.
+        #[arg(long)]
+        case: Option<PathBuf>,
+        /// Optional library-home override (defaults to `<repo_root>/native`).
+        #[arg(long)]
+        library_home: Option<PathBuf>,
+        /// Optional external formatter binary path hashed into `formatter_binary_sha256`.
+        #[arg(long)]
+        formatter_bin: Option<PathBuf>,
+    },
+    /// Verify snapshot artifact integrity, row invariants, and live environment consistency.
+    Verify {
+        /// Path to the persisted baseline snapshot directory.
+        #[arg(long)]
+        baseline: PathBuf,
+        /// Optional library-home override for live `library_content_sha256` verification.
+        #[arg(long)]
+        library_home: Option<PathBuf>,
+        /// Optional external formatter binary path for live `formatter_binary_sha256` verification.
+        #[arg(long)]
+        formatter_bin: Option<PathBuf>,
+        /// Check internal integrity and self-consistency only (skip live environment checks).
+        #[arg(long)]
+        offline: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -80,6 +116,61 @@ fn main() -> ExitCode {
             library_home,
         } => run_normalize(&suite, case.as_deref(), library_home.as_deref())
             .and_then(|output| write_normalize_outputs(&out, &output)),
+        Command::Baseline {
+            suite,
+            out,
+            case,
+            library_home,
+            formatter_bin,
+        } => capture_baseline(&BaselineOptions {
+            suite,
+            out_dir: out,
+            case_filter: case,
+            library_home,
+            formatter_bin,
+        })
+        .map(|report| {
+            let manifest_short = report
+                .metadata
+                .manifest_sha256
+                .get(..8)
+                .unwrap_or(&report.metadata.manifest_sha256);
+            let results_short = report
+                .metadata
+                .results_sha256
+                .get(..8)
+                .unwrap_or(&report.metadata.results_sha256);
+            println!(
+                "baseline: {} ({} case(s), eligibility={}, manifest={manifest_short}, results={results_short})",
+                report.out_dir.display(),
+                report.case_count,
+                report.metadata.eligibility.as_str(),
+            );
+        }),
+        Command::Verify {
+            baseline,
+            library_home,
+            formatter_bin,
+            offline,
+        } => verify_snapshot(
+            &baseline,
+            &VerifyOptions {
+                offline,
+                library_home,
+                formatter_bin,
+                ..VerifyOptions::default()
+            },
+        )
+        .map(|report| {
+            let mode = if report.offline { "offline" } else { "online" };
+            println!(
+                "verify: OK {} ({} case(s), {} blob(s), eligibility={}, mode={mode})",
+                report.baseline_dir.display(),
+                report.case_count,
+                report.blob_count,
+                report.metadata.eligibility.as_str(),
+            );
+        }),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

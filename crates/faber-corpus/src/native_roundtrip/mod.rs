@@ -2,9 +2,11 @@
 //!
 //! Provides deterministic corpus inventory (`inventory`), same-locale Rust HIR re-emission
 //! reference capture (`reference`), document reconstruction plus frozen canonical normalization
-//! (`normalize`), and structured outcome classification (`outcome`).
+//! (`normalize`), structured outcome classification (`outcome`), and reproducible baseline
+//! persistence plus integrity verification (`snapshot`).
 
 pub mod inventory;
 pub mod normalize;
 pub mod outcome;
 pub mod reference;
+pub mod snapshot;

@@ -1090,7 +1090,7 @@ fn normalize_single_entry(
     ))
 }
 
-fn push_blob(blobs: &mut Vec<(String, Vec<u8>)>, content: &str) -> BlobRef {
+pub(crate) fn push_blob(blobs: &mut Vec<(String, Vec<u8>)>, content: &str) -> BlobRef {
     let bytes = content.as_bytes().to_vec();
     let sha256 = handroll::sha256_hex(&bytes);
     let byte_len = bytes.len();
@@ -1103,7 +1103,7 @@ fn push_blob(blobs: &mut Vec<(String, Vec<u8>)>, content: &str) -> BlobRef {
     }
 }
 
-fn verify_blob_ref(
+pub(crate) fn verify_blob_ref(
     case_path: &str,
     label: &str,
     blob_ref: &BlobRef,
