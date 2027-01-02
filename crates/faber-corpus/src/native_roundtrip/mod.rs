@@ -7,6 +7,7 @@
 //! candidate response protocol (`protocol`).
 
 pub mod compare;
+pub mod controls;
 pub mod coverage;
 pub mod inventory;
 pub mod normalize;

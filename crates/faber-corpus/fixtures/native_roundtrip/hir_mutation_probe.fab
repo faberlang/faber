@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
++++ faber
+# HIR mutation probe fixture for native frontend roundtrip self-check controls.
+#
+# `target` returns 3 so a checked HIR edit can rewrite its return literal to 4
+# while keeping `control` and the string literal "3" unchanged.
+
+import from "faber:console"
+
+@ public
+fn target() → signed {
+    return 3
+}
+
+@ public
+fn control() → signed {
+    return 3
+}
+
+@ public
+fn control_label() → string {
+    return "3"
+}
+
+main {
+    console.out ⇇ "§ § §\n"(target(), control(), control_label())
+}
