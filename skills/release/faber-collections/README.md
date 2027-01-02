@@ -358,7 +358,7 @@ Because UTF-8 scalars vary in byte width, indexing an unbounded `string` by scal
 2. Borrow raw UTF-8/ASCII storage in O(1) with **`s.bytes()`** (`ref list<b8>`), allocating nothing (keep `s` alive and unmutated while the view is live).
 3. Use fixed-length **`string[N]`** / **`ascii[N]`** (immutable text values, not `E1666` buffers).
 
-Membership `∈` does not accept text (`E0964`); use `.contains`.
+Membership `∈`/`∉` and reverse membership `∋`/`∌` accept literal contiguous substring containment on text (`"bird" ∈ "Bluebird"`, `"Bluebird" ∋ "bird"`), matching `.contains` while keeping lists of strings whole-element.
 
 ```fab run
 +++ faber

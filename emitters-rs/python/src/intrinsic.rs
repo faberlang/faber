@@ -1929,10 +1929,15 @@ impl HirVisitor for HelperFinder<'_, '_> {
         {
             self.helpers.counted_range = true;
         }
-        if let HirExpressionKind::Binary(HirBinOp::Between | HirBinOp::NotBetween, _, rhs) =
-            &expr.kind
-            && crate::expr::membership_float_elements(self.codegen, rhs)
-        {
+        if matches!(
+            &expr.kind,
+            HirExpressionKind::Binary(HirBinOp::Between | HirBinOp::NotBetween, _, rhs)
+                if crate::expr::membership_float_elements(self.codegen, rhs)
+        ) || matches!(
+            &expr.kind,
+            HirExpressionKind::Binary(HirBinOp::Contains | HirBinOp::NotContains, lhs, _)
+                if crate::expr::membership_float_elements(self.codegen, lhs)
+        ) {
             self.helpers.contains = true;
         }
         if let HirExpressionKind::Index(recv, index) = &expr.kind

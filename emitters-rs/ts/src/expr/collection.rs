@@ -792,12 +792,10 @@ fn try_generate_matrix_method(
 }
 
 /// Membership (`∈` / `∉`, the resolved `InRange` / `Between` and their
-/// negations) as a method call on the right operand: an interval answers
-/// through its `continet`, a list through `includes`, and a set or map through
-/// `has`. Text membership is rejected; explicit text `continet` method calls
-/// remain supported. The negations prefix the same call with `!`. A right
-/// operand that is none of these is a contract failure (typecheck resolves the
-/// operator by the right operand's type), never `a && b`.
+/// negations) and reverse membership (`∋` / `∌`, `Contains` / `NotContains`).
+/// Forward text membership and all reverse forms bind LHS strictly before RHS
+/// inside an IIFE so written evaluation order and single evaluation hold.
+/// Spaces and ledgers fail closed.
 fn try_generate_membership(
     codegen: &TsCodegen<'_>,
     op: HirBinOp,
@@ -806,6 +804,86 @@ fn try_generate_membership(
     wrapped: bool,
     writer: &mut CodeWriter,
 ) -> Result<bool, CodegenError> {
+    if matches!(op, HirBinOp::Contains | HirBinOp::NotContains) {
+        let negated = matches!(op, HirBinOp::NotContains);
+        let lhs_type = lhs
+            .ty
+            .map(|ty| normalize_receiver_type(codegen.types.get(ty), codegen));
+        let method = match lhs_type {
+            Some(Type::Space(_)) => {
+                return Err(CodegenError {
+                    message: "reverse membership over spaces is not yet supported on TypeScript"
+                        .to_owned(),
+                    args: Vec::new(),
+                });
+            }
+            Some(Type::Ledger(..)) => {
+                return Err(CodegenError {
+                    message: "reverse membership over ledger is not yet supported on TypeScript"
+                        .to_owned(),
+                    args: Vec::new(),
+                });
+            }
+            Some(Type::Range(..)) => "continet",
+            Some(
+                Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::Primitive(Primitive::String | Primitive::Ascii)
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. },
+            ) => "includes",
+            Some(Type::Set(_) | Type::Map(_, _)) => "has",
+            _ => {
+                return Err(CodegenError {
+                    message:
+                        "reverse membership requires a collection, range, or text left operand"
+                            .to_owned(),
+                    args: Vec::new(),
+                });
+            }
+        };
+        let delimit = negated && wrapped;
+        if delimit {
+            writer.write("(");
+        }
+        if negated {
+            writer.write("!");
+        }
+        writer.write("(() => { const __lhs = ");
+        if let HirExpressionKind::Range {
+            start,
+            end,
+            step,
+            kind,
+            descending,
+            ..
+        } = &lhs.kind
+            && matches!(lhs_type, Some(Type::Range(..)))
+        {
+            write_intervallum_expr(
+                codegen,
+                start,
+                end,
+                *kind,
+                step.as_deref(),
+                *descending,
+                lhs.ty,
+                writer,
+            )?;
+        } else {
+            generate_expr(codegen, lhs, writer)?;
+        }
+        writer.write("; const __rhs = ");
+        generate_expr_bare(codegen, rhs, writer)?;
+        writer.write("; return __lhs.");
+        writer.write(method);
+        writer.write("(__rhs); })()");
+        if delimit {
+            writer.write(")");
+        }
+        return Ok(true);
+    }
     let (negated, range) = match op {
         HirBinOp::InRange => (false, true),
         HirBinOp::NotInRange => (true, true),
@@ -826,21 +904,48 @@ fn try_generate_membership(
         "continet"
     } else {
         match rhs_type {
-            Some(Type::Array(_) | Type::BoundedArray { .. }) => "includes",
-            Some(Type::Primitive(Primitive::String)) => {
-                return Err(CodegenError::not_yet(
-                    "text membership is not supported; use the text `continet` method".to_owned(),
-                    vec![radix_diagnostics::DiagnosticArg::new(
-                        "issue",
-                        "ts_text_membership_unsupported",
-                    )],
-                ));
+            Some(
+                Type::Primitive(Primitive::String | Primitive::Ascii)
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. },
+            ) => {
+                let delimit = negated && wrapped;
+                if delimit {
+                    writer.write("(");
+                }
+                if negated {
+                    writer.write("!");
+                }
+                writer.write("(() => { const __lhs = ");
+                generate_expr_bare(codegen, lhs, writer)?;
+                writer.write("; const __rhs = ");
+                generate_expr_bare(codegen, rhs, writer)?;
+                writer.write("; return __rhs.includes(__lhs); })()");
+                if delimit {
+                    writer.write(")");
+                }
+                return Ok(true);
+            }
+            Some(Type::Space(_)) => {
+                return Err(CodegenError {
+                    message: "membership over spaces is not yet supported on TypeScript".to_owned(),
+                    args: Vec::new(),
+                });
+            }
+            Some(Type::Ledger(..)) => {
+                return Err(CodegenError {
+                    message: "membership over ledger is not yet supported on TypeScript".to_owned(),
+                    args: Vec::new(),
+                });
+            }
+            Some(Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }) => {
+                "includes"
             }
             Some(Type::Set(_) | Type::Map(_, _)) => "has",
             Some(Type::Range(..)) => "continet",
             _ => {
                 return Err(CodegenError {
-                    message: "collection membership requires a list, set, map or intervallum right operand".to_owned(),
+                    message: "collection membership requires a list, set, map, text, or intervallum right operand".to_owned(),
                     args: Vec::new(),
                 });
             }
@@ -920,7 +1025,7 @@ fn binop_to_ts(op: HirBinOp) -> Result<&'static str, CodegenError> {
             args: Vec::new(),
         }),
         Contains | NotContains => Err(CodegenError {
-            message: "reverse membership `∋` / `∌` is not yet supported on TypeScript".to_owned(),
+            message: "reverse membership `∋` / `∌` has no TypeScript operator token".to_owned(),
             args: Vec::new(),
         }),
         // Interim 1A: glyph products fail closed on the TS lane; Phase 3 parity.

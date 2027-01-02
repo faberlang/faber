@@ -318,6 +318,36 @@ impl HirVisitor for GoImportWalker<'_> {
             HirExpressionKind::Binary(HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq, _, _) => {
                 self.needs.require_import("math");
             }
+            HirExpressionKind::Binary(HirBinOp::Between | HirBinOp::NotBetween, _, rhs)
+                if rhs.ty.is_some_and(|ty| {
+                    matches!(
+                        crate::expr::normalize_receiver_type(
+                            self.codegen.types.get(ty),
+                            self.codegen.types,
+                        ),
+                        Type::Primitive(Primitive::String | Primitive::Ascii)
+                            | Type::BoundedString { .. }
+                            | Type::BoundedAscii { .. }
+                    )
+                }) =>
+            {
+                self.needs.require_import("strings");
+            }
+            HirExpressionKind::Binary(HirBinOp::Contains | HirBinOp::NotContains, lhs, _)
+                if lhs.ty.is_some_and(|ty| {
+                    matches!(
+                        crate::expr::normalize_receiver_type(
+                            self.codegen.types.get(ty),
+                            self.codegen.types,
+                        ),
+                        Type::Primitive(Primitive::String | Primitive::Ascii)
+                            | Type::BoundedString { .. }
+                            | Type::BoundedAscii { .. }
+                    )
+                }) =>
+            {
+                self.needs.require_import("strings");
+            }
             HirExpressionKind::Format { value, .. } => {
                 if value.ty.is_some_and(|ty| {
                     matches!(
