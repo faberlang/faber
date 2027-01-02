@@ -175,8 +175,12 @@ impl Parser {
             }
         }
 
-        if matches!(expr.kind, ExprKind::Call(_) | ExprKind::Route(_))
-            && self.check(&TokenKind::UpTack)
+        // Include `SuperscriptPower` so `x² ⊥ 0` reaches typecheck and keeps `E1115`
+        // rather than regressing to a parser-level `E0394`.
+        if matches!(
+            expr.kind,
+            ExprKind::Call(_) | ExprKind::Route(_) | ExprKind::SuperscriptPower(_)
+        ) && self.check(&TokenKind::UpTack)
         {
             return self.parse_call_default(start, expr);
         }
@@ -437,12 +441,13 @@ impl Parser {
         }
     }
 
-    /// Consume a superscript integer token and wrap `object` in a single-argument
-    /// call of the power marker method (`object.power(n)` / `object.power(-n)`).
+    /// Consume a superscript integer token and wrap `object` in a dedicated
+    /// `ExprKind::SuperscriptPower` node.
     ///
     /// GRAMMAR: `superscript_power_suffix := SUPERSCRIPT_INT` in `call_expr`.
-    /// The receiver is stored once as the method-call object (no duplicate evaluation).
-    /// Receiver-specific exponent validation stays in semantic typechecking.
+    /// Using a dedicated syntax node ensures ordinary source-written method calls
+    /// can never impersonate direct superscript power semantics. Receiver-specific
+    /// exponent validation stays in semantic typechecking.
     pub(super) fn parse_superscript_power_postfix(
         &mut self,
         start: Span,
@@ -452,50 +457,13 @@ impl Parser {
     ) -> Expr {
         let sup_span = self.current_span();
         self.advance();
-        let method = Ident {
-            name: self.power_marker_glyph_method,
-            span: sup_span,
-        };
-        let callee = Expr {
-            id: self.next_id(),
-            kind: ExprKind::Member(MemberExpr {
-                size_projection: None,
-                object: Box::new(object),
-                member: method,
-            }),
-            span: start.merge(sup_span),
-        };
-        let magnitude = Expr {
-            id: self.next_id(),
-            kind: ExprKind::Literal(Literal::Int(value)),
-            span: sup_span,
-        };
-        let exp_expr = if negative {
-            Expr {
-                id: self.next_id(),
-                kind: ExprKind::Unary(UnaryExpr {
-                    op: UnOp::Neg,
-                    operand: Box::new(magnitude),
-                }),
-                span: sup_span,
-            }
-        } else {
-            magnitude
-        };
-        let arg = Argument {
-            label: None,
-            is_spread: false,
-            marker: None,
-            axis: false,
-            value: Box::new(exp_expr),
-            span: sup_span,
-        };
         Expr {
             id: self.next_id(),
-            kind: ExprKind::Call(CallExpr {
-                callee: Box::new(callee),
-                type_args: Vec::new(),
-                args: vec![arg],
+            kind: ExprKind::SuperscriptPower(SuperscriptPowerExpr {
+                object: Box::new(object),
+                negative,
+                value,
+                exponent_span: sup_span,
             }),
             span: start.merge(sup_span),
         }

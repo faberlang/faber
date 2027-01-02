@@ -1496,7 +1496,7 @@ fn decimal_superscript_power_traps_fatally_inside_failable_frame() {
 
     let mut interner = Interner::new();
     let d_sym = interner.intern("d");
-    let glyph_pow = interner.intern("__faber_glyph_power");
+    let glyph_pow = interner.intern("__faber_glyph_power:direct");
     let method_pow = interner.intern("power");
     let interner: &'static Interner = Box::leak(Box::new(interner));
 
@@ -1569,7 +1569,7 @@ fn decimal_superscript_power_traps_fatally_inside_failable_frame() {
 
     let mut inf_interner = Interner::new();
     let n_sym = inf_interner.intern("n");
-    let inf_glyph_pow = inf_interner.intern("__faber_glyph_power");
+    let inf_glyph_pow = inf_interner.intern("__faber_glyph_power:direct");
     let inf_method_pow = inf_interner.intern("power");
     let inf_interner: &'static Interner = Box::leak(Box::new(inf_interner));
     let inf_hir = HirModule {

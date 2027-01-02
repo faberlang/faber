@@ -263,6 +263,9 @@ pub(super) fn resolve_expr(
             }
             resolve_expr(resolver, interner, &index.index, errors);
         }
+        ExprKind::SuperscriptPower(power) => {
+            resolve_expr(resolver, interner, &power.object, errors);
+        }
         ExprKind::Gradient(gradient) => {
             resolve_expr(resolver, interner, &gradient.call, errors);
             for selector in &gradient.selectors {

@@ -280,7 +280,7 @@ pub(super) fn is_decimal(codegen: &SwiftCodegen<'_>, expr: &HirExpression) -> bo
 
 /// Map the direct superscript power glyph marker to `"power"` for decimal dispatch.
 fn normalize_decimal_method(name: &str) -> &str {
-    if name == "__faber_glyph_power" {
+    if name == "__faber_glyph_power:direct" {
         "power"
     } else {
         name
@@ -439,7 +439,7 @@ pub(super) fn write_dec(
             codegen,
             receiver,
             &arg.expr,
-            raw_name == "__faber_glyph_power",
+            raw_name == "__faber_glyph_power:direct",
             writer,
         );
     }
@@ -750,7 +750,7 @@ pub(super) fn try_generate_decimal_method(
                 codegen,
                 receiver,
                 &args[0].expr,
-                method_name == "__faber_glyph_power",
+                method_name == "__faber_glyph_power:direct",
                 writer,
             )?;
             writer.write(", \"expression result\", \"\")");

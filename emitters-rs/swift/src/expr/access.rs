@@ -46,7 +46,7 @@ pub(crate) fn is_float_potentia(
     method_name: &str,
     args: &[radix_hir::HirCallArg],
 ) -> bool {
-    let canonical = if method_name == "__faber_glyph_power" {
+    let canonical = if method_name == "__faber_glyph_power:direct" {
         "power"
     } else {
         method_name
@@ -303,7 +303,7 @@ pub(super) fn generate_method_call_expr(
         .and_then(|struct_def| codegen.method_param_tys(struct_def, method))
         .or_else(|| codegen.bound_method_param_tys(receiver, method));
 
-    let scalar_arith_name = if method_name == "__faber_glyph_power" {
+    let scalar_arith_name = if method_name == "__faber_glyph_power:direct" {
         "power"
     } else {
         method_name

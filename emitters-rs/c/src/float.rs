@@ -284,7 +284,7 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let name = self.names.resolve_symbol(method).to_owned();
         let is_rounding_glyph = name.starts_with("__faber_glyph_round:");
-        let lookup_name = if name == "__faber_glyph_power" {
+        let lookup_name = if name == "__faber_glyph_power:direct" {
             "power"
         } else {
             name.strip_prefix("__faber_glyph_round:").unwrap_or(&name)

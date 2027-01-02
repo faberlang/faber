@@ -465,7 +465,7 @@ fn float_math_u1_opcode(string name) → signed {
 fn float_math_b2_opcode(string name) → signed {
     switch name {
         case "atan2" then return 0
-        case "pow", "power", "__faber_glyph_power" then return 1
+        case "pow", "power", "__faber_glyph_power:direct" then return 1
         case "hypot" then return 2
         default then return -1
     }

@@ -1044,7 +1044,7 @@ fn is_function_typed(codegen: &GoCodegen<'_>, expr: &HirExpression) -> bool {
 /// `shift` and `filter` are not catalog keys, so the sites that must also accept
 /// one keep their own literal compare and say why.
 pub(crate) fn method_intrinsic(method: &str) -> Option<IntrinsicId> {
-    if method == "__faber_glyph_power" {
+    if method == "__faber_glyph_power:direct" {
         return Some(IntrinsicId::Power);
     }
     IntrinsicId::from_canonical_key(method)

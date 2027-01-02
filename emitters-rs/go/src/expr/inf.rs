@@ -404,7 +404,7 @@ fn method_fn(codegen: &GoCodegen<'_>, expr: &HirExpression) -> Option<&'static R
     }
     let method_name = codegen.resolve_symbol(*method);
     let method_id = radix_intrinsics::IntrinsicId::from_canonical_key(
-        if method_name == "__faber_glyph_power" {
+        if method_name == "__faber_glyph_power:direct" {
             "power"
         } else {
             method_name

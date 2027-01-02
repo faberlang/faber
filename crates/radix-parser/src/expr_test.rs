@@ -2993,37 +2993,16 @@ fn parse_expr_ast(source: &str) -> (Expr, radix_lexer::Interner) {
 
 fn assert_power_call<'a>(
     expr: &'a Expr,
-    interner: &radix_lexer::Interner,
+    _interner: &radix_lexer::Interner,
     expected_neg: bool,
     expected_val: u64,
 ) -> &'a Expr {
-    let ExprKind::Call(call) = &expr.kind else {
-        panic!("expected Call, got {:?}", expr.kind);
+    let ExprKind::SuperscriptPower(power) = &expr.kind else {
+        panic!("expected SuperscriptPower, got {:?}", expr.kind);
     };
-    assert!(call.type_args.is_empty());
-    assert_eq!(call.args.len(), 1);
-    let arg_val = &call.args[0].value;
-    if expected_neg {
-        let ExprKind::Unary(u) = &arg_val.kind else {
-            panic!("expected Neg unary exponent, got {:?}", arg_val.kind);
-        };
-        assert_eq!(u.op, radix_syntax::UnOp::Neg);
-        assert!(matches!(u.operand.kind, ExprKind::Literal(Literal::Int(v)) if v == expected_val));
-    } else {
-        assert!(
-            matches!(arg_val.kind, ExprKind::Literal(Literal::Int(v)) if v == expected_val),
-            "expected Int({expected_val}), got {:?}",
-            arg_val.kind
-        );
-    }
-    let ExprKind::Member(member) = &call.callee.kind else {
-        panic!("expected Member callee, got {:?}", call.callee.kind);
-    };
-    assert_eq!(
-        interner.resolve(member.member.name),
-        crate::expr::GLYPH_POWER_METHOD
-    );
-    &member.object
+    assert_eq!(power.negative, expected_neg);
+    assert_eq!(power.value, expected_val);
+    &power.object
 }
 
 #[test]

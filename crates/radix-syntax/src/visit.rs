@@ -40,9 +40,9 @@ use super::ast::{
     MemberExpr, NonNullExpr, NonNullKind, ObjectExpr, ObjectKey, OptionalChainExpr,
     OptionalChainKind, Pattern, PatternBind, Program, RangeBoundExpr, RangeExpr, ReduceExpr,
     RouteExpr, ScanExpr, ShapeExpr, ShapedConversionExpr, SortExpr, SortKeysExpr, SpaceAxis,
-    SpaceConstraint, SpaceDecl, SpaceExpr, SpaceExprKind, SpaceMethod, Stmt, StmtKind, TernaryExpr,
-    TupleExpr, TypeCheckExpr, TypeExpr, TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr,
-    VariantExpr,
+    SpaceConstraint, SpaceDecl, SpaceExpr, SpaceExprKind, SpaceMethod, Stmt, StmtKind,
+    SuperscriptPowerExpr, TernaryExpr, TupleExpr, TypeCheckExpr, TypeExpr, TypeExprKind, TypeParam,
+    TypeParamDomain, UnaryExpr, VariantExpr,
 };
 
 /// Largest zero-based guarded entry depth accepted by the walkers.
@@ -692,6 +692,7 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
         ExprKind::Call(call) => walk_call_expr(visitor, call),
         ExprKind::Member(member) => walk_member_expr(visitor, member),
         ExprKind::Index(index) => walk_index_expr(visitor, index),
+        ExprKind::SuperscriptPower(power) => walk_superscript_power_expr(visitor, power),
         ExprKind::Gradient(gradient) => walk_gradient_expr(visitor, gradient),
         ExprKind::Assign(assign) => walk_assign_expr(visitor, assign),
         ExprKind::Array(arr) => walk_array_expr(visitor, arr),
@@ -783,6 +784,12 @@ fn walk_member_expr<V: Visitor>(visitor: &mut V, member: &MemberExpr) {
 fn walk_index_expr<V: Visitor>(visitor: &mut V, index: &IndexExpr) {
     visitor.visit_expr(&index.object);
     visitor.visit_expr(&index.index);
+}
+
+/// Receiver of a postfix superscript power. Helper of [`walk_expr`].
+#[inline(never)]
+fn walk_superscript_power_expr<V: Visitor>(visitor: &mut V, power: &SuperscriptPowerExpr) {
+    visitor.visit_expr(&power.object);
 }
 
 /// The gradient call then each selector. Helper of [`walk_expr`].

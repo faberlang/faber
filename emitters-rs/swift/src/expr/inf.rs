@@ -647,7 +647,7 @@ pub(super) fn is_inf_potentia(
     args: &[radix_hir::HirCallArg],
 ) -> bool {
     let raw = codegen.resolve_symbol(method);
-    let canonical = if raw == "__faber_glyph_power" {
+    let canonical = if raw == "__faber_glyph_power:direct" {
         "power"
     } else {
         raw

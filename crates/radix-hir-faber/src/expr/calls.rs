@@ -736,14 +736,14 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
-    /// Extract `(negative, magnitude)` when a `__faber_glyph_power` `MethodCall` represents a
+    /// Extract `(negative, magnitude)` when a `__faber_glyph_power:direct` `MethodCall` represents a
     /// superscript integer power (`x²`, `x⁰`, `x⁻¹²`).
     ///
     /// On float/decimal receivers, typechecking converts integer literal exponents into
     /// `FloatText` carrying exact integer digit text (e.g. `"2"`), so both `Int` and
-    /// integer-spelled `FloatText` are accepted here while checking `"__faber_glyph_power"`
-    /// ensures explicit `.power(2)` / `.power(2.0)` calls stay in method form regardless of
-    /// presentation flags or formatting style.
+    /// integer-spelled `FloatText` are accepted here while checking `"__faber_glyph_power:direct"`
+    /// ensures explicit `.power(2)` / `.power(2.0)` calls and ordinary user methods named
+    /// `__faber_glyph_power` stay in method form regardless of presentation flags or formatting style.
     fn superscript_power_exponent(
         &self,
         name: Symbol,
@@ -751,7 +751,7 @@ impl crate::FaberCodegen<'_> {
         args: &[HirCallArg],
     ) -> Option<(bool, u64)> {
         if !type_args.is_empty()
-            || self.interner.resolve(name) != "__faber_glyph_power"
+            || self.interner.resolve(name) != "__faber_glyph_power:direct"
             || args.len() != 1
         {
             return None;

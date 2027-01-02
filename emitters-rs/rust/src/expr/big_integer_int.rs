@@ -749,7 +749,7 @@ pub(super) fn method_kind(
     {
         return None;
     }
-    let canonical = if method == "__faber_glyph_power" {
+    let canonical = if method == "__faber_glyph_power:direct" {
         "power"
     } else {
         method

@@ -967,8 +967,8 @@ fn emit_range_slice_dispatch(sexp.Tree htree, list<signed> type_nodes, mut list<
 fn emit_int_method_dispatch(sexp.Tree htree, list<signed> type_nodes, mut list<signed> resolved_types, mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, signed recv_ty, string mname) → void {
     let list<signed> mw ← et.modular_word_spec(htree, type_nodes, mut resolved_types, recv_ty)
 
-    if mw[0] ≻ 0 and (mname ≡ "power" or mname ≡ "potentia" or mname ≡ "__faber_glyph_power") {
-        eo.emit_modular_power_op(mut st, mod, mw[0], mw[1] ≢ 0, mname ≡ "__faber_glyph_power")
+    if mw[0] ≻ 0 and (mname ≡ "power" or mname ≡ "potentia" or mname ≡ "__faber_glyph_power:direct") {
+        eo.emit_modular_power_op(mut st, mod, mw[0], mw[1] ≢ 0, mname ≡ "__faber_glyph_power:direct")
         return
     }
 

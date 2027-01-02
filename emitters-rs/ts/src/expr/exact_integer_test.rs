@@ -649,7 +649,7 @@ fn direct_superscript_power_traps_without_do_catch_recovery() {
     let d64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::D64));
     let text_ty = types.primitive(Primitive::String);
     let mut interner = Interner::new();
-    let glyph_pow = interner.intern("__faber_glyph_power");
+    let glyph_pow = interner.intern("__faber_glyph_power:direct");
     let err_sym = interner.intern("err");
     let y_sym = interner.intern("y");
 

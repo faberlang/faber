@@ -1993,7 +1993,7 @@ fn try_generate_numeric_method_call(
         writer.write(", \"expression result\", \"\")");
         return Ok(true);
     }
-    if method_name == "__faber_glyph_power" && args.len() == 1 && !args[0].spread {
+    if method_name == "__faber_glyph_power:direct" && args.len() == 1 && !args[0].spread {
         if decimal_receiver {
             write_decimal_power(codegen, receiver, &args[0].expr, writer)?;
             return Ok(true);

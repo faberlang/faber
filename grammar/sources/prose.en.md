@@ -2886,7 +2886,7 @@ typing, and lowering work is complete; each row records that state.
 
 | Construct | State |
 | --------- | ----- |
-| Superscript powers `x²`, `r⁻¹` | parsed as postfix `__faber_glyph_power` and preserved on round-trip formatting; direct numeric superscripts expose no alternate failure channel and trap on genuine runtime failure while `.power(n)` retains its receiver failure contract |
+| Superscript powers `x²`, `r⁻¹` | parsed as dedicated postfix `SuperscriptPowerExpr` (lowered to unspellable `__faber_glyph_power:direct`) and preserved on round-trip formatting; direct numeric superscripts expose no alternate failure channel and trap on genuine runtime failure while `.power(n)` retains its receiver failure contract |
 | Multi-subject `discerne` lowering | parses and is coverage-checked; lowered only by the Rust emitter |
 | Run-time capacities for bounded strings and collections | target-dependent; consult the target capability matrix for support |
 | Computational spaces and typed points (`spatium`, `punctum<S>`, `space_expr`) | planned (`@status planned` in grammar; parser AST and lowering follow separately) |

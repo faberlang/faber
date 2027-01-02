@@ -970,7 +970,7 @@ pub(super) fn formatted_wide_power<'a>(
         return None;
     };
     let method_name = emitter.codegen.resolve_symbol(*method);
-    let is_power_glyph = method_name == "__faber_glyph_power";
+    let is_power_glyph = method_name == "__faber_glyph_power:direct";
     let canonical = if is_power_glyph { "power" } else { method_name };
     if radix_intrinsics::IntrinsicId::from_canonical_key(canonical)
         != Some(radix_intrinsics::IntrinsicId::Power)

@@ -24,7 +24,10 @@ use std::sync::LazyLock;
 pub const INCLUSION_GLYPH_MARKER: &str = "__faber_glyph_inclusion:";
 
 /// Internal method name marking lowered postfix superscript integer powers (`x²`, `r⁻¹`).
-pub const GLYPH_POWER_MARKER: &str = "__faber_glyph_power";
+///
+/// The `:` makes this marker lexically unspellable in Faber identifiers and member names,
+/// so source-written method calls can never collide with it.
+pub const GLYPH_POWER_MARKER: &str = "__faber_glyph_power:direct";
 
 /// Map the direct superscript power marker to its catalog key `"power"`, leaving all other names intact.
 #[must_use]
