@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+diagnostics = ["E0478"]
+summary = "Refuse returned-tensor kernel when an expanded local is overwritten before return."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel overwritten_return(tensor<f32, [2, 3]> x, tensor<f32, [2, 1]> means) → tensor<f32, [2, 3]> {
+    mut tensor<f32, [2, 3]> repeated ← x - means.expanded([2, 3])
+    repeated ← x + x
+    return repeated
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tensor<f32, [2, 1]> means ↤ [3.0, 8.0]
+    console.out ⇇ "§\n"(overwritten_return(x, means))
+}

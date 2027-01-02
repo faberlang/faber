@@ -467,9 +467,11 @@ pub(super) fn is_proven_expanded_return_kernel(
             MirStatementKind::Construct { destination, .. } => (Some(destination), None),
             MirStatementKind::Call { .. } => return false,
         };
-        let is_live = destination
-            .is_some_and(|place| live_slots.contains(&Slot::from_base(&place.base)))
-            || own_value.is_some_and(|id| live_values.contains(&id));
+        let slot_live = destination.is_some_and(|place| {
+            place.projections.is_empty() && live_slots.remove(&Slot::from_base(&place.base))
+        });
+        let value_live = own_value.is_some_and(|id| live_values.remove(&id));
+        let is_live = slot_live || value_live;
         let mut tracker = LiveTracker {
             slots: &mut live_slots,
             values: &mut live_values,

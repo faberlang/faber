@@ -830,3 +830,530 @@ fn expanded_return_admits_static_shape_construct_and_repeated_local_reads() {
     assert_eq!(signature.extra_inputs[0].element_count, 2);
     assert_eq!(signature.output.element_count, 6);
 }
+
+fn assign_operand_stmt(
+    local: MirLocalId,
+    value_id: u32,
+    operand: MirOperand,
+    ty: MirType,
+) -> MirStatement {
+    let span = Span::default();
+    MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(local),
+            value: MirValue {
+                id: MirValueId(value_id),
+                kind: MirValueKind::Operand(operand),
+                ty,
+                span,
+            },
+        },
+        span,
+    }
+}
+
+fn tensor_op_stmt(
+    destination: MirPlace,
+    op: MirCollectionOp,
+    args: Vec<MirOperand>,
+    return_ty: MirType,
+) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(destination),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(op),
+                args,
+                return_ty,
+            },
+        },
+        span: Span::default(),
+    }
+}
+
+#[test]
+fn expanded_return_rejects_overwritten_expansion() {
+    // Variant 1: `repeated <- x - means.expanded([2, 3]); repeated <- x + x; return repeated`
+    {
+        let mut types = TypeTable::new();
+        let (mut function, x_ty, _means_ty, _elem_ty, _) = expanded_center_function(
+            &mut types,
+            Primitive::Float,
+            NumericWidth::F32,
+            &[2, 3],
+            &[2, 1],
+            false,
+        );
+        function.locals[2].mutable = true;
+        function.blocks[0].statements.push(tensor_op_stmt(
+            MirPlace::local(MirLocalId(2)),
+            MirCollectionOp::TensorAdd,
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            ],
+            x_ty,
+        ));
+        let validation = device_validation(&types);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("overwritten expanded binding must refuse");
+        assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
+    }
+
+    // Direct expansion overwritten: `repeated <- means.expanded([2, 3]); repeated <- x + x; return repeated`
+    {
+        let mut types = TypeTable::new();
+        let (mut function, x_ty, _means_ty, _elem_ty, _) = expanded_center_function(
+            &mut types,
+            Primitive::Float,
+            NumericWidth::F32,
+            &[2, 3],
+            &[2, 1],
+            false,
+        );
+        function.locals[2].mutable = true;
+        function.blocks[0].statements = vec![
+            tensor_op_stmt(
+                MirPlace::local(MirLocalId(2)),
+                MirCollectionOp::TensorExpand,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                ],
+                x_ty,
+            ),
+            tensor_op_stmt(
+                MirPlace::local(MirLocalId(2)),
+                MirCollectionOp::TensorAdd,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                ],
+                x_ty,
+            ),
+        ];
+        let validation = device_validation(&types);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("overwritten direct TensorExpand destination must refuse");
+        assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
+    }
+
+    // Variant 2: `repeated <- x - means.expanded([2, 3]); repeated <- x + x; return x + x`
+    {
+        let mut types = TypeTable::new();
+        let (mut function, x_ty, _means_ty, _elem_ty, _) = expanded_center_function(
+            &mut types,
+            Primitive::Float,
+            NumericWidth::F32,
+            &[2, 3],
+            &[2, 1],
+            false,
+        );
+        function.locals[2].mutable = true;
+        function.blocks[0].statements.push(tensor_op_stmt(
+            MirPlace::local(MirLocalId(2)),
+            MirCollectionOp::TensorAdd,
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            ],
+            x_ty,
+        ));
+        function.blocks[0].statements.push(tensor_op_stmt(
+            MirPlace::temp(MirTempId(0)),
+            MirCollectionOp::TensorAdd,
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            ],
+            x_ty,
+        ));
+        function.temps[0].ty = x_ty;
+        function.blocks[0].terminator.kind =
+            MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0))));
+        let validation = device_validation(&types);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("dead expansion before unrelated return must refuse");
+        assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
+    }
+}
+
+#[test]
+fn expanded_return_admits_self_read_update_retaining_dependency() {
+    let mut types = TypeTable::new();
+    let (mut function, x_ty, _means_ty, _elem_ty, _) = expanded_center_function(
+        &mut types,
+        Primitive::Float,
+        NumericWidth::F32,
+        &[2, 3],
+        &[2, 1],
+        false,
+    );
+    function.locals[2].mutable = true;
+    function.blocks[0].statements.push(tensor_op_stmt(
+        MirPlace::local(MirLocalId(2)),
+        MirCollectionOp::TensorAdd,
+        vec![
+            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+        ],
+        x_ty,
+    ));
+
+    let validation = device_validation(&types);
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("self-read update retains expansion dependency");
+    assert_eq!(signature.input.element_count, 6);
+    assert_eq!(signature.extra_inputs.len(), 1);
+    assert_eq!(signature.extra_inputs[0].element_count, 2);
+    assert_eq!(signature.output.element_count, 6);
+}
+
+#[test]
+fn expanded_return_rejects_multiple_unequal_inputs_when_only_one_is_live() {
+    let span = Span::default();
+    let build = |overwrite_same_local: bool| {
+        let mut types = TypeTable::new();
+        let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let x_ty = tensor_ty(&mut types, f32_id, &[2, 3]);
+        let means_ty = tensor_ty(&mut types, f32_id, &[2, 1]);
+        let scales_ty = tensor_ty(&mut types, f32_id, &[1, 3]);
+        let second_dest = if overwrite_same_local {
+            MirLocalId(3)
+        } else {
+            MirLocalId(4)
+        };
+        let function = MirFunction {
+            id: MirFunctionId(10),
+            source: Some(DefId(30)),
+            name: None,
+            params: vec![
+                MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: x_ty,
+                    mode: MirParamMode::Owned,
+                    span,
+                },
+                MirParam {
+                    local: MirLocalId(1),
+                    name: None,
+                    ty: means_ty,
+                    mode: MirParamMode::Owned,
+                    span,
+                },
+                MirParam {
+                    local: MirLocalId(2),
+                    name: None,
+                    ty: scales_ty,
+                    mode: MirParamMode::Owned,
+                    span,
+                },
+            ],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: x_ty,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: means_ty,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: scales_ty,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(3),
+                    name: None,
+                    ty: x_ty,
+                    mutable: overwrite_same_local,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(4),
+                    name: None,
+                    ty: x_ty,
+                    mutable: false,
+                    span,
+                },
+            ],
+            temps: vec![
+                MirTemp {
+                    id: MirTempId(0),
+                    ty: x_ty,
+                    span,
+                },
+                MirTemp {
+                    id: MirTempId(1),
+                    ty: x_ty,
+                    span,
+                },
+            ],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    tensor_op_stmt(
+                        MirPlace::temp(MirTempId(0)),
+                        MirCollectionOp::TensorExpand,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        ],
+                        x_ty,
+                    ),
+                    tensor_op_stmt(
+                        MirPlace::local(MirLocalId(3)),
+                        MirCollectionOp::TensorSub,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Temp(MirTempId(0)),
+                        ],
+                        x_ty,
+                    ),
+                    tensor_op_stmt(
+                        MirPlace::temp(MirTempId(1)),
+                        MirCollectionOp::TensorExpand,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        ],
+                        x_ty,
+                    ),
+                    tensor_op_stmt(
+                        MirPlace::local(second_dest),
+                        MirCollectionOp::TensorAdd,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Temp(MirTempId(1)),
+                        ],
+                        x_ty,
+                    ),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        second_dest,
+                    )))),
+                    span,
+                },
+                span,
+            }],
+            return_ty: x_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        };
+        (types, function)
+    };
+
+    for overwrite_same_local in [true, false] {
+        let (types, function) = build(overwrite_same_local);
+        let validation = device_validation(&types);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("kernel with one live and one dead unequal input must refuse");
+        assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
+    }
+}
+
+#[test]
+fn expanded_return_tracks_value_ids_and_validates_dead_statements() {
+    let span = Span::default();
+
+    // 1. Live `MirOperand::Value(id)` remains live even after the slot is overwritten.
+    {
+        let mut types = TypeTable::new();
+        let (mut function, x_ty, _means_ty, _elem_ty, _) = expanded_center_function(
+            &mut types,
+            Primitive::Float,
+            NumericWidth::F32,
+            &[2, 3],
+            &[2, 1],
+            false,
+        );
+        function.locals[2].mutable = true;
+        function.locals.push(MirLocal {
+            id: MirLocalId(3),
+            name: None,
+            ty: x_ty,
+            mutable: false,
+            span,
+        });
+        function.blocks[0].statements = vec![
+            tensor_op_stmt(
+                MirPlace::temp(MirTempId(1)),
+                MirCollectionOp::TensorExpand,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                ],
+                x_ty,
+            ),
+            assign_operand_stmt(MirLocalId(2), 10, MirOperand::Temp(MirTempId(1)), x_ty),
+            assign_operand_stmt(
+                MirLocalId(2),
+                11,
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                x_ty,
+            ),
+            assign_operand_stmt(MirLocalId(3), 12, MirOperand::Value(MirValueId(10)), x_ty),
+        ];
+        function.blocks[0].terminator.kind =
+            MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(3)))));
+        let validation = device_validation(&types);
+        let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect("live ValueId must trace back to TensorExpand even if slot is overwritten");
+        assert_eq!(signature.input.element_count, 6);
+        assert_eq!(signature.extra_inputs[0].element_count, 2);
+        assert_eq!(signature.output.element_count, 6);
+    }
+
+    // 2. Overwritten `Assign` where only the overwriting `ValueId` is returned must refuse.
+    {
+        let mut types = TypeTable::new();
+        let (mut function, x_ty, _means_ty, _elem_ty, _) = expanded_center_function(
+            &mut types,
+            Primitive::Float,
+            NumericWidth::F32,
+            &[2, 3],
+            &[2, 1],
+            false,
+        );
+        function.locals[2].mutable = true;
+        function.blocks[0].statements = vec![
+            tensor_op_stmt(
+                MirPlace::temp(MirTempId(1)),
+                MirCollectionOp::TensorExpand,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                ],
+                x_ty,
+            ),
+            assign_operand_stmt(MirLocalId(2), 10, MirOperand::Temp(MirTempId(1)), x_ty),
+            assign_operand_stmt(
+                MirLocalId(2),
+                11,
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                x_ty,
+            ),
+        ];
+        function.blocks[0].terminator.kind =
+            MirTerminatorKind::Return(Some(MirOperand::Value(MirValueId(11))));
+        let validation = device_validation(&types);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("returning overwriting ValueId must not credit dead expansion");
+        assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
+    }
+
+    // 3. Consuming both `live_slots` and `live_values` on the overwriting statement keeps prior dead.
+    {
+        let mut types = TypeTable::new();
+        let (mut function, x_ty, _means_ty, _elem_ty, _) = expanded_center_function(
+            &mut types,
+            Primitive::Float,
+            NumericWidth::F32,
+            &[2, 3],
+            &[2, 1],
+            false,
+        );
+        function.locals[2].mutable = true;
+        function.locals.push(MirLocal {
+            id: MirLocalId(3),
+            name: None,
+            ty: x_ty,
+            mutable: false,
+            span,
+        });
+        function.blocks[0].statements = vec![
+            tensor_op_stmt(
+                MirPlace::temp(MirTempId(1)),
+                MirCollectionOp::TensorExpand,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                ],
+                x_ty,
+            ),
+            assign_operand_stmt(MirLocalId(2), 10, MirOperand::Temp(MirTempId(1)), x_ty),
+            assign_operand_stmt(
+                MirLocalId(2),
+                11,
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                x_ty,
+            ),
+            tensor_op_stmt(
+                MirPlace::local(MirLocalId(3)),
+                MirCollectionOp::TensorAdd,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Value(MirValueId(11)),
+                ],
+                x_ty,
+            ),
+        ];
+        function.blocks[0].terminator.kind =
+            MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(3)))));
+        let validation = device_validation(&types);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("overwritten slot + ValueId must not credit earlier dead expansion");
+        assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
+    }
+
+    // 4. Dead overwritten statements still fail closed on unexpanded reads and disallowed ops.
+    for (x_dims, op, args) in [
+        (
+            &[2, 3][..],
+            MirCollectionOp::TensorSub,
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            ],
+        ),
+        (
+            &[2, 2][..],
+            MirCollectionOp::TensorMatMul,
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            ],
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let (mut function, x_ty, _means_ty, _elem_ty, _) = expanded_center_function(
+            &mut types,
+            Primitive::Float,
+            NumericWidth::F32,
+            x_dims,
+            &[2, 1],
+            false,
+        );
+        function.locals[2].mutable = true;
+        let dead = tensor_op_stmt(MirPlace::local(MirLocalId(2)), op, args, x_ty);
+        let mut statements = vec![dead];
+        statements.extend(function.blocks[0].statements.clone());
+        function.blocks[0].statements = statements;
+        let validation = device_validation(&types);
+        assert!(
+            !super::is_proven_expanded_return_kernel(&function, &validation),
+            "dead overwritten invalid statement must fail expanded-return proof"
+        );
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("dead overwritten invalid statement must still fail closed");
+        assert_eq!(
+            error.issue, "mir_kernel_io_element_mismatch",
+            "unexpected ABI error: {error:?}"
+        );
+    }
+}
