@@ -7,15 +7,15 @@
 use super::control::reduction::ReductionExpr;
 pub use super::control::reduction::space_opt::plan::HostPlanConfig;
 use super::control::reduction::space_opt::{
-    DependencyBudget, DependencyDecline, ExecutionTargetContract, HostPlanDeclineReason, HostWorkInput, HostWorkSource,
-    NormalizeBudget, NormalizeDecline, NormalizedQuadratic, ProvenIntWidth, RangeProofDecline, ReuseLegality,
-    RowExtentSpec, RowFactorDecline, RowFactorPlan, SafetyDeclineReason, SafetyInputFacts, SpaceExtremumDecline,
-    build_row_sum_work_source, build_scalar_work_source, collect_body_local_defs,
-    compute_guarded_row_sum_full_ranges_readonly, compute_min_crossover_rows, ensure_host_scratch_types,
-    estimate_and_select_bounded_split, estimate_host_work, expr_references_any_def, find_expr_in_block,
-    infer_dynamic_max_rows, is_pure_identity_expr_with_types, plan_host_factor_layout,
-    prove_normalized_quadratic_ranges, prove_row_plan_for_host_with_extent_readonly,
-    seed_dynamic_row_var_extents_in_block,
+    DependencyBudget, DependencyDecline, ExecutionTargetContract, FloatDeterminismMode, FloatHostPlanDecline,
+    HostPlanDeclineReason, HostWorkInput, HostWorkSource, NormalizeBudget, NormalizeDecline, NormalizedQuadratic,
+    NumericArithmeticPolicy, ProvenIntWidth, RangeProofDecline, ReuseLegality, RowExtentSpec, RowFactorDecline,
+    RowFactorPlan, SafetyDeclineReason, SafetyInputFacts, SpaceExtremumDecline, build_row_sum_work_source,
+    build_scalar_work_source, collect_body_local_defs, compute_guarded_row_sum_full_ranges_readonly,
+    compute_min_crossover_rows, ensure_host_scratch_types, estimate_and_select_bounded_split, estimate_host_work,
+    expr_references_any_def, find_expr_in_block, infer_dynamic_max_rows, is_pure_identity_expr_with_types,
+    plan_host_factor_layout, plan_host_float_space_extremum, prove_normalized_quadratic_ranges,
+    prove_row_plan_for_host_with_extent_readonly, seed_dynamic_row_var_extents_in_block,
 };
 use super::{
     BodyDeclarationTables, CliLoweringContext, DiagnosticSymbols, FunctionBuilder, ImportedSpaceMethod, KernelLowering,
@@ -44,6 +44,7 @@ pub const RUNTIME_SELECTIVITY_UNMEASURED: &str =
 pub enum SpaceOptFactorSourceKind {
     Scalar,
     RowSum,
+    FloatQuadratic,
 }
 
 impl SpaceOptFactorSourceKind {
@@ -53,6 +54,7 @@ impl SpaceOptFactorSourceKind {
         match self {
             Self::Scalar => "scalar",
             Self::RowSum => "row-sum",
+            Self::FloatQuadratic => "float-quadratic",
         }
     }
 }
@@ -74,6 +76,12 @@ pub enum SpaceOptDeclineCategory {
     CostOverflow,
     Uneconomic,
     LoweringPreconditionFailed,
+    NarrowIntermediateStore,
+    NonFiniteOrSubnormal,
+    OutOfProvedRangeOrNonDyadic,
+    UnsupportedFloatExpression,
+    UnsupportedFloatContract,
+    BelowSplitThreshold,
 }
 
 impl SpaceOptDeclineCategory {
@@ -95,6 +103,12 @@ impl SpaceOptDeclineCategory {
             Self::CostOverflow => "cost-overflow",
             Self::Uneconomic => "uneconomic",
             Self::LoweringPreconditionFailed => "lowering-precondition-failed",
+            Self::NarrowIntermediateStore => "narrow-intermediate-store",
+            Self::NonFiniteOrSubnormal => "non-finite-or-subnormal",
+            Self::OutOfProvedRangeOrNonDyadic => "out-of-proved-range-or-non-dyadic",
+            Self::UnsupportedFloatExpression => "unsupported-float-expression",
+            Self::UnsupportedFloatContract => "unsupported-float-contract",
+            Self::BelowSplitThreshold => "below-split-threshold",
         }
     }
 }
@@ -148,6 +162,7 @@ pub enum SpaceOptCostStatus {
 pub enum SpaceOptRouteKind {
     Factored,
     Bounded,
+    FloatRefined,
     Direct,
 }
 
@@ -158,6 +173,7 @@ impl SpaceOptRouteKind {
         match self {
             Self::Factored => "factored",
             Self::Bounded => "bounded",
+            Self::FloatRefined => "float-refined",
             Self::Direct => "direct",
         }
     }
@@ -971,6 +987,23 @@ fn inspect_space_reduction_expr(
         ));
     }
 
+    if matches!(candidate.arithmetic_policy.term_policy, NumericArithmeticPolicy::Float { .. }) {
+        return Some(inspect_float_space_reduction(
+            owner_function,
+            expr,
+            &header,
+            free_axis_indices,
+            free_axis_names,
+            captured_input_count,
+            builder,
+            &candidate,
+            reduction,
+            &descriptor,
+            &safety,
+            config,
+        ));
+    }
+
     let legal_source =
         match builder.normalize_space_extremum_quadratic(&candidate, reduction, &safety, NormalizeBudget::default()) {
             Ok(normalized) => LegalSource::Scalar { normalized },
@@ -1590,6 +1623,171 @@ fn inspect_space_reduction_expr(
         pending_runtime_guards,
         runtime_selectivity: RUNTIME_SELECTIVITY_UNMEASURED,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inspect_float_space_reduction(
+    owner_function: &str,
+    expr: &HirExpression,
+    header: &SpaceHeaderFacts,
+    free_axis_indices: Vec<usize>,
+    free_axis_names: Vec<String>,
+    captured_input_count: usize,
+    builder: &FunctionBuilder<'_>,
+    candidate: &super::control::reduction::space_opt::SpaceExtremumCandidate,
+    reduction: ReductionExpr<'_>,
+    descriptor: &SpaceLoweringDescriptor,
+    safety: &super::control::reduction::space_opt::SpaceSafetyReport,
+    config: HostPlanConfig,
+) -> SpaceOptPlanInspection {
+    match plan_host_float_space_extremum(
+        builder,
+        candidate,
+        reduction,
+        descriptor,
+        safety,
+        FloatDeterminismMode::Bounded,
+        config,
+    ) {
+        Ok(plan) => {
+            let (unary_terms, pair_terms) = plan.factor_term_counts();
+            let algebraic_legality = SpaceOptAlgebraicStatus::Legal {
+                source_kind: SpaceOptFactorSourceKind::FloatQuadratic,
+                constant_terms: usize::from(plan.problem.scalar_constant != 0.0),
+                unary_terms,
+                pair_terms,
+                potential_layout_cells: plan.peak_scratch.logical_cell_count,
+                potential_layout_bytes: Some(plan.peak_scratch.padded_total_bytes),
+            };
+            let numeric_proof = SpaceOptNumericProofStatus::Proven {
+                cell_width: "i64",
+                accumulator_width: "f64",
+                requires_runtime_preflight: false,
+            };
+            SpaceOptPlanInspection {
+                owner_function: owner_function.to_owned(),
+                reduction_hir_id: expr.id,
+                span: expr.span,
+                operator: header.operator.clone(),
+                space_name: header.space_name.clone(),
+                rank: header.rank,
+                extents: header.extents.clone(),
+                capacity: header.capacity,
+                capacity_text: header.capacity_text.clone(),
+                free_axis_indices,
+                free_axis_names,
+                dependencies_evaluated: true,
+                captured_input_count,
+                algebraic_legality,
+                numeric_proof,
+                estimated_bytes: Some(plan.total_scratch_bytes),
+                budget_bytes: config.max_scratch_bytes,
+                cost_decision: SpaceOptCostStatus::NotEvaluated,
+                split_depth: Some(plan.split_depth),
+                selected_route: SpaceOptRouteKind::FloatRefined,
+                decline_category: None,
+                decline_detail: None,
+                pending_runtime_guards: Vec::new(),
+                runtime_selectivity: RUNTIME_SELECTIVITY_UNMEASURED,
+            }
+        }
+        Err(decline) => {
+            let detail = decline.detail();
+            let (category, numeric_proof, cost_decision, estimated_bytes) = match &decline {
+                FloatHostPlanDecline::UnsupportedContract(_) => (
+                    SpaceOptDeclineCategory::UnsupportedFloatContract,
+                    SpaceOptNumericProofStatus::Declined { reason: detail.clone() },
+                    SpaceOptCostStatus::NotEvaluated,
+                    None,
+                ),
+                FloatHostPlanDecline::NarrowIntermediateStore => (
+                    SpaceOptDeclineCategory::NarrowIntermediateStore,
+                    SpaceOptNumericProofStatus::Declined { reason: detail.clone() },
+                    SpaceOptCostStatus::NotEvaluated,
+                    None,
+                ),
+                FloatHostPlanDecline::NonFiniteOrSubnormal => (
+                    SpaceOptDeclineCategory::NonFiniteOrSubnormal,
+                    SpaceOptNumericProofStatus::Declined { reason: detail.clone() },
+                    SpaceOptCostStatus::NotEvaluated,
+                    None,
+                ),
+                FloatHostPlanDecline::OutOfProvedRangeOrNonDyadic => (
+                    SpaceOptDeclineCategory::OutOfProvedRangeOrNonDyadic,
+                    SpaceOptNumericProofStatus::Declined { reason: detail.clone() },
+                    SpaceOptCostStatus::NotEvaluated,
+                    None,
+                ),
+                FloatHostPlanDecline::UnsupportedExpression => (
+                    SpaceOptDeclineCategory::UnsupportedFloatExpression,
+                    SpaceOptNumericProofStatus::NotEvaluated,
+                    SpaceOptCostStatus::NotEvaluated,
+                    None,
+                ),
+                FloatHostPlanDecline::SafetyNotAdmitted => (
+                    SpaceOptDeclineCategory::UnprovenTrap,
+                    SpaceOptNumericProofStatus::NotEvaluated,
+                    SpaceOptCostStatus::NotEvaluated,
+                    None,
+                ),
+                FloatHostPlanDecline::ScratchBudgetExceeded { required_bytes, budget_bytes } => (
+                    SpaceOptDeclineCategory::ScratchBudgetExceeded,
+                    SpaceOptNumericProofStatus::Proven {
+                        cell_width: "i64",
+                        accumulator_width: "f64",
+                        requires_runtime_preflight: false,
+                    },
+                    SpaceOptCostStatus::ScratchBudgetExceeded {
+                        required_bytes: *required_bytes,
+                        budget_bytes: *budget_bytes,
+                    },
+                    Some(*required_bytes),
+                ),
+                FloatHostPlanDecline::BelowSplitThreshold => (
+                    SpaceOptDeclineCategory::BelowSplitThreshold,
+                    SpaceOptNumericProofStatus::NotEvaluated,
+                    SpaceOptCostStatus::NotEvaluated,
+                    None,
+                ),
+                FloatHostPlanDecline::LoweringFailed => (
+                    SpaceOptDeclineCategory::LoweringPreconditionFailed,
+                    SpaceOptNumericProofStatus::NotEvaluated,
+                    SpaceOptCostStatus::NotEvaluated,
+                    None,
+                ),
+            };
+            SpaceOptPlanInspection {
+                owner_function: owner_function.to_owned(),
+                reduction_hir_id: expr.id,
+                span: expr.span,
+                operator: header.operator.clone(),
+                space_name: header.space_name.clone(),
+                rank: header.rank,
+                extents: header.extents.clone(),
+                capacity: header.capacity,
+                capacity_text: header.capacity_text.clone(),
+                free_axis_indices,
+                free_axis_names,
+                dependencies_evaluated: true,
+                captured_input_count,
+                algebraic_legality: SpaceOptAlgebraicStatus::Declined {
+                    category,
+                    blocking_expr_kind: None,
+                    blocking_span: None,
+                },
+                numeric_proof,
+                estimated_bytes,
+                budget_bytes: config.max_scratch_bytes,
+                cost_decision,
+                split_depth: None,
+                selected_route: SpaceOptRouteKind::Direct,
+                decline_category: Some(category),
+                decline_detail: Some(detail),
+                pending_runtime_guards: Vec::new(),
+                runtime_selectivity: RUNTIME_SELECTIVITY_UNMEASURED,
+            }
+        }
+    }
 }
 
 fn resolve_dynamic_row_extent<'a>(

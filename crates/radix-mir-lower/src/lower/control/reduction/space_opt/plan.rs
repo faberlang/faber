@@ -6,8 +6,11 @@
 //! space-reduction dispatch without emitting any MIR on declined or direct paths.
 
 use super::super::ReductionExpr;
-use super::candidate::{ExtremumDirection, SpaceExtremumDecline};
+use super::candidate::{ExtremumDirection, NumericArithmeticPolicy, SpaceExtremumCandidate, SpaceExtremumDecline};
 use super::deps::DependencyBudget;
+use super::float_contract::FloatDeterminismMode;
+use super::float_plan::{FloatHostPlanDecline, plan_host_float_space_extremum};
+use super::float_refine::{FloatRefinementMirCounters, FloatRefinementSeedMode, HostFloatRefinedFoldRequest};
 use super::host_bounded::{HostBoundedCounters, HostBoundedFoldRequest, HostBoundedSeedMode, HostPrefixOrder};
 use super::host_fold::{compute_guarded_row_sum_full_ranges, prove_row_plan_for_host_with_extent};
 use super::host_prep::{HostFactorPrepRequest, HostFactorSource};
@@ -129,6 +132,7 @@ pub enum HostPlanDeclineReason {
     CostOverflow,
     Uneconomic { direct_work: u64, factored_work: u64 },
     LoweringPreconditionFailed,
+    FloatDeclined(FloatHostPlanDecline),
 }
 
 /// Checked `u64` cost and scratch estimate for a selected bounded split.
@@ -160,6 +164,11 @@ pub enum HostSpaceOptSelection {
         split_depth: usize,
         has_runtime_guard: bool,
         pilot_prefixes: Option<u64>,
+    },
+    FloatRefined {
+        split_depth: usize,
+        screened: bool,
+        screen_scale_exp: Option<u16>,
     },
 }
 
@@ -1646,6 +1655,10 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
+        if matches!(candidate.arithmetic_policy.term_policy, NumericArithmeticPolicy::Float { .. }) {
+            return self.try_lower_planned_host_float_space_extremum(reduction, &candidate, &descriptor, &safety);
+        }
+
         let planned = if let Ok(normalized) =
             self.normalize_space_extremum_quadratic(&candidate, reduction, &safety, NormalizeBudget::default())
         {
@@ -2034,6 +2047,77 @@ impl FunctionBuilder<'_> {
             min_crossover_rows,
         });
         Some(result.operand)
+    }
+
+    fn try_lower_planned_host_float_space_extremum(
+        &mut self,
+        reduction: ReductionExpr<'_>,
+        candidate: &SpaceExtremumCandidate,
+        descriptor: &SpaceLoweringDescriptor,
+        safety: &SpaceSafetyReport,
+    ) -> Option<MirOperand> {
+        let reduction_expr_id = reduction.expr.id;
+        let plan = match plan_host_float_space_extremum(
+            self,
+            candidate,
+            reduction,
+            descriptor,
+            safety,
+            FloatDeterminismMode::Bounded,
+            self.space_opt_plan_config,
+        ) {
+            Ok(plan) => plan,
+            Err(decline) => {
+                self.push_space_opt_decline(
+                    reduction_expr_id,
+                    HostPlanDeclineReason::FloatDeclined(decline),
+                    None,
+                    None,
+                    None,
+                );
+                return None;
+            }
+        };
+
+        let refined = self.try_commit_staged_space_opt(|staged| {
+            let mode = plan.refinement_mode();
+            staged
+                .emit_host_float_refined_fold(HostFloatRefinedFoldRequest {
+                    reduction,
+                    candidate,
+                    descriptor,
+                    safety,
+                    mode,
+                    prefix_order: HostPrefixOrder::Forward,
+                    seed_mode: FloatRefinementSeedMode::FirstFeasible { max_probes: 64 },
+                    counters: FloatRefinementMirCounters::default(),
+                })
+                .ok()
+        });
+        let Some(refined) = refined else {
+            self.push_space_opt_decline(
+                reduction_expr_id,
+                HostPlanDeclineReason::FloatDeclined(FloatHostPlanDecline::LoweringFailed),
+                Some(plan.peak_scratch),
+                None,
+                None,
+            );
+            return None;
+        };
+
+        self.space_opt_decisions.push(HostSpaceOptDecisionRecord {
+            reduction_expr_id,
+            selection: HostSpaceOptSelection::FloatRefined {
+                split_depth: plan.split_depth,
+                screened: plan.screen.is_some(),
+                screen_scale_exp: plan.screen.as_ref().map(|s| s.scale.scale_exp()),
+            },
+            peak_scratch: Some(plan.peak_scratch),
+            work_estimate: None,
+            bounded_estimate: None,
+            min_crossover_rows: None,
+        });
+        Some(refined.operand)
     }
 
     pub(in crate::lower) fn validate_dynamic_row_extent_readonly(

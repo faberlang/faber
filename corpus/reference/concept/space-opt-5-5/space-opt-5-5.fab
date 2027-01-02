@@ -1,0 +1,497 @@
++++ toml
+embed = false
+term = "space-opt-5-5"
+kind = "concept"
+category = "reduction"
+grammar = ["spatium_decl", "space_axis_decl", "space_constraint", "reducta_expr", "reducta_op", "reducta_body"]
+canonical = false
+summary = "End-to-end host floating-point screening, direct replay, and safe decline parity."
+locale = "en"
+
++++ faber
+import from "faber:console"
+import from "faber:fault"
+
+# End-to-end host floating-point space-extremum verification (#3098).
+# Exercises admitted dyadic calibration, ambiguous S=1 fixed-point screening
+# resolved by direct replay, signed-zero/NaN ties, and clean direct declines.
+space DyadicGrid {
+    axis f64 a ∈ [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 12.0]
+    axis f64 b ∈ [0.0, 0.25, 0.5, 1.0]
+    axis f64 c ∈ [0.0, 0.25]
+}
+
+space CloseDyadic {
+    axis f64 a ∈ [0.125, 0.25, 0.375, 0.5]
+    axis f64 b ∈ [0.125, 0.25, 0.375, 0.5]
+    axis f64 c ∈ [0.0, 0.125]
+}
+
+space EqualGrid {
+    axis f64 a ∈ [0.0, 1.0, 2.0, 3.0]
+    axis f64 b ∈ [0.0, 1.0, 2.0, 3.0]
+}
+
+space NarrowGrid {
+    axis f64 a ∈ [16777216.0, 16777218.0, 16777220.0, 16777222.0]
+    axis f64 b ∈ [0.0, 1.0, 2.0, 3.0]
+}
+
+space NonDyadicGrid {
+    axis f64 a ∈ [0.1, 0.2, 0.3, 0.4]
+    axis f64 b ∈ [0.0, 0.5, 1.0, 1.5]
+}
+
+space HugeGrid {
+    axis f64 a ∈ [0.0, 1.0, 1e10, 1e20]
+    axis f64 b ∈ [0.0, 1.0, 2.0, 3.0]
+}
+
+space GuardedFloat {
+    axis f64 x ∈ [0.0, 1.0, 2.0, 4.0]
+    axis f64 y ∈ [1.0, 2.0]
+
+    without x ≡ 0.0
+}
+
+space GuardedTrap {
+    axis i32 i ∈ [0, 1, 2, 3]
+    axis f64 y ∈ [1.0, 2.0]
+
+    without i ≡ 0
+}
+
+space DyadicHole = DyadicGrid { without a ≡ 0.0 }
+
+space DyadicZero = DyadicGrid { with a ≡ 0.0 }
+
+space DyadicEmpty = DyadicHole ∩ DyadicZero
+
+class FloatOracle {
+    mut bool seeded
+    mut unsigned count
+    mut f64 min_val
+    mut f64 max_val
+    mut list<f64> min_pt
+    mut list<f64> max_pt
+    mut list<signed> min_pos
+    mut list<signed> max_pos
+    mut unsigned min_ord
+    mut unsigned max_ord
+}
+
+fn new_float_oracle() → FloatOracle {
+    return FloatOracle { seeded ← false, count ← 0, min_val ← 0.0, max_val ← 0.0, min_pt ← [], max_pt ← [], min_pos ← [], max_pos ← [], min_ord ← 0, max_ord ← 0 }
+}
+
+fn f64_bits(f64 val) → u64 {
+    return (val ↦ b64) ↦ u64
+}
+
+fn float_min_beats(f64 cur, f64 cand) → bool {
+    if cur.nan() then return ¬ cand.nan()
+
+    if cand.nan() then return false
+
+    return cand ≺ cur
+}
+
+fn float_max_beats(f64 cur, f64 cand) → bool {
+    if cur.nan() then return ¬ cand.nan()
+
+    if cand.nan() then return false
+
+    return cand ≻ cur
+}
+
+fn observe_float(mut FloatOracle state, f64 val, list<f64> pt, list<signed> pos) → void {
+    let unsigned ord ← state.count
+
+    if ¬ state.seeded or float_min_beats(state.min_val, val) {
+        state.min_val ← val
+        state.min_pt ← pt
+        state.min_pos ← pos
+        state.min_ord ← ord
+    }
+
+    if ¬ state.seeded or float_max_beats(state.max_val, val) {
+        state.max_val ← val
+        state.max_pt ← pt
+        state.max_pos ← pos
+        state.max_ord ← ord
+    }
+
+    state.seeded ← true
+    state.count ← ord + 1
+}
+
+fn calib_score(f64 a, f64 b, f64 c, f64 target) → f64 {
+    let f64 u ← a + b - target
+    let f64 v ← b - 2.0 * c
+    return u * u + 0.5 * v * v
+}
+
+fn close_score(f64 a, f64 b, f64 c) → f64 {
+    let f64 u ← a - 0.34375
+    let f64 v ← b - 0.21875
+    let f64 w ← c - 0.09375
+    return u * u + v * v + w * w
+}
+
+fn narrow_f32_score(f64 a, f64 b) → f64 {
+    let f32 mid ← (a ↦ f32) + (b ↦ f32)
+    let f64 diff ← (mid ↦ f64) - 16777216.0
+    return diff * diff
+}
+
+fn solve_calib_t1_min() → f64 {
+    return ⊓ from DyadicGrid let p ∴ calib_score(p.a, p.b, p.c, 1.25)
+}
+
+fn solve_calib_t1_max() → f64 {
+    return ⊔ from DyadicGrid let p ∴ calib_score(p.a, p.b, p.c, 1.25)
+}
+
+fn solve_calib_t1_argmin() → point<DyadicGrid> {
+    return reduce via argmin from DyadicGrid let p ∴ calib_score(p.a, p.b, p.c, 1.25)
+}
+
+fn solve_calib_t1_argmax() → point<DyadicGrid> {
+    return reduce via argmax from DyadicGrid let p ∴ calib_score(p.a, p.b, p.c, 1.25)
+}
+
+fn solve_calib_t2_min() → f64 {
+    return ⊓ from DyadicGrid let p ∴ calib_score(p.a, p.b, p.c, 9.25)
+}
+
+fn solve_calib_t2_max() → f64 {
+    return ⊔ from DyadicGrid let p ∴ calib_score(p.a, p.b, p.c, 9.25)
+}
+
+fn solve_calib_t2_argmin() → point<DyadicGrid> {
+    return reduce via argmin from DyadicGrid let p ∴ calib_score(p.a, p.b, p.c, 9.25)
+}
+
+fn solve_calib_t2_argmax() → point<DyadicGrid> {
+    return reduce via argmax from DyadicGrid let p ∴ calib_score(p.a, p.b, p.c, 9.25)
+}
+
+fn solve_close_min() → f64 {
+    return ⊓ from CloseDyadic let p ∴ close_score(p.a, p.b, p.c)
+}
+
+fn solve_close_max() → f64 {
+    return ⊔ from CloseDyadic let p ∴ close_score(p.a, p.b, p.c)
+}
+
+fn solve_close_argmin() → point<CloseDyadic> {
+    return reduce via argmin from CloseDyadic let p ∴ close_score(p.a, p.b, p.c)
+}
+
+fn solve_close_argmax() → point<CloseDyadic> {
+    return reduce via argmax from CloseDyadic let p ∴ close_score(p.a, p.b, p.c)
+}
+
+fn solve_narrow_min() → f64 {
+    return ⊓ from NarrowGrid let p ∴ narrow_f32_score(p.a, p.b)
+}
+
+fn solve_narrow_max() → f64 {
+    return ⊔ from NarrowGrid let p ∴ narrow_f32_score(p.a, p.b)
+}
+
+fn solve_nondyadic_min() → f64 {
+    return ⊓ from NonDyadicGrid let p ∴ (p.a - 0.3) * (p.a - 0.3) + p.b * p.b
+}
+
+fn solve_huge_min() → f64 {
+    return ⊓ from HugeGrid let p ∴ (p.a - 1.0) * (p.a - 1.0) + p.b * p.b
+}
+
+fn solve_cubic_min() → f64 {
+    return ⊓ from DyadicGrid let p ∴ p.a * p.b * p.c
+}
+
+fn solve_div_min() → f64 {
+    return ⊓ from DyadicGrid let p ∴ (p.a + 1.0) / (p.b + 1.0) + p.c * p.c
+}
+
+fn dynamic_target_min(f64 target) → f64 {
+    return ⊓ from DyadicGrid let p ∴ calib_score(p.a, p.b, p.c, target)
+}
+
+fn dyadic_oracle(f64 target) → FloatOracle {
+    let list<f64> as ← [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 12.0]
+    let list<f64> bs ← [0.0, 0.25, 0.5, 1.0]
+    let list<f64> cs ← [0.0, 0.25]
+    mut FloatOracle state ← new_float_oracle()
+
+    for from as at [ia] let a {
+        for from bs at [ib] let b {
+            for from cs at [ic] let c {
+                observe_float(mut state, calib_score(a, b, c, target), [a, b, c], [ia, ib, ic])
+            }
+        }
+    }
+
+    return state
+}
+
+fn close_oracle() → FloatOracle {
+    let list<f64> as ← [0.125, 0.25, 0.375, 0.5]
+    let list<f64> bs ← [0.125, 0.25, 0.375, 0.5]
+    let list<f64> cs ← [0.0, 0.125]
+    mut FloatOracle state ← new_float_oracle()
+
+    for from as at [ia] let a {
+        for from bs at [ib] let b {
+            for from cs at [ic] let c {
+                observe_float(mut state, close_score(a, b, c), [a, b, c], [ia, ib, ic])
+            }
+        }
+    }
+
+    return state
+}
+
+fn narrow_oracle() → FloatOracle {
+    let list<f64> as ← [16777216.0, 16777218.0, 16777220.0, 16777222.0]
+    let list<f64> bs ← [0.0, 1.0, 2.0, 3.0]
+    mut FloatOracle state ← new_float_oracle()
+
+    for from as at [ia] let a {
+        for from bs at [ib] let b {
+            observe_float(mut state, narrow_f32_score(a, b), [a, b], [ia, ib])
+        }
+    }
+
+    return state
+}
+
+fn guarded_float_oracle() → FloatOracle {
+    let list<f64> xs ← [0.0, 1.0, 2.0, 4.0]
+    let list<f64> ys ← [1.0, 2.0]
+    mut FloatOracle state ← new_float_oracle()
+
+    for from xs at [ix] let x {
+        if x ≡ 0.0 then continue
+
+        for from ys at [iy] let y {
+            observe_float(mut state, 12.0 / x + y, [x, y], [ix, iy])
+        }
+    }
+
+    return state
+}
+
+fn verify_calib_t1() → list<f64> ⇥ fault.IoFault {
+    let FloatOracle oracle ← dyadic_oracle(1.25)
+    let f64 lo ← solve_calib_t1_min()
+    let f64 hi ← solve_calib_t1_max()
+    let _ lo_pt ← solve_calib_t1_argmin()
+    let _ hi_pt ← solve_calib_t1_argmax()
+    let _ lo_pos ← DyadicGrid.indices(lo_pt)
+    let _ hi_pos ← DyadicGrid.indices(hi_pt)
+    let list<f64> lo_vals ← [lo_pt.a, lo_pt.b, lo_pt.c]
+    let list<f64> hi_vals ← [hi_pt.a, hi_pt.b, hi_pt.c]
+    assert oracle.count ≡ 64
+    assert f64_bits(lo) ≡ f64_bits(oracle.min_val)
+    assert f64_bits(hi) ≡ f64_bits(oracle.max_val)
+    assert lo_vals ≡ oracle.min_pt
+    assert hi_vals ≡ oracle.max_pt
+    assert [lo_pos[0], lo_pos[1], lo_pos[2]] ≡ [oracle.min_pos[0], oracle.min_pos[1], oracle.min_pos[2]]
+    assert [hi_pos[0], hi_pos[1], hi_pos[2]] ≡ [oracle.max_pos[0], oracle.max_pos[1], oracle.max_pos[2]]
+    assert DyadicGrid.ordinal(lo_pt) ≡ oracle.min_ord
+    assert DyadicGrid.ordinal(hi_pt) ≡ oracle.max_ord
+    console.print("calib-t1 min=§ bits=§ pos=[§,§,§] ord=§ max=§ bits=§ pos=[§,§,§] ord=§"(lo, f64_bits(lo), lo_pos[0], lo_pos[1], lo_pos[2], DyadicGrid.ordinal(lo_pt), hi, f64_bits(hi), hi_pos[0], hi_pos[1], hi_pos[2], DyadicGrid.ordinal(hi_pt)))
+    return [lo_pt.a, lo_pt.b, lo_pt.c]
+}
+
+fn verify_calib_t2() → list<f64> ⇥ fault.IoFault {
+    let FloatOracle oracle ← dyadic_oracle(9.25)
+    let f64 lo ← solve_calib_t2_min()
+    let f64 hi ← solve_calib_t2_max()
+    let _ lo_pt ← solve_calib_t2_argmin()
+    let _ hi_pt ← solve_calib_t2_argmax()
+    let _ lo_pos ← DyadicGrid.indices(lo_pt)
+    let _ hi_pos ← DyadicGrid.indices(hi_pt)
+    let list<f64> lo_vals ← [lo_pt.a, lo_pt.b, lo_pt.c]
+    let list<f64> hi_vals ← [hi_pt.a, hi_pt.b, hi_pt.c]
+    assert oracle.count ≡ 64
+    assert f64_bits(lo) ≡ f64_bits(oracle.min_val)
+    assert f64_bits(hi) ≡ f64_bits(oracle.max_val)
+    assert lo_vals ≡ oracle.min_pt
+    assert hi_vals ≡ oracle.max_pt
+    assert [lo_pos[0], lo_pos[1], lo_pos[2]] ≡ [oracle.min_pos[0], oracle.min_pos[1], oracle.min_pos[2]]
+    assert [hi_pos[0], hi_pos[1], hi_pos[2]] ≡ [oracle.max_pos[0], oracle.max_pos[1], oracle.max_pos[2]]
+    assert DyadicGrid.ordinal(lo_pt) ≡ oracle.min_ord
+    assert DyadicGrid.ordinal(hi_pt) ≡ oracle.max_ord
+    console.print("calib-t2 min=§ bits=§ pos=[§,§,§] ord=§ max=§ bits=§ pos=[§,§,§] ord=§"(lo, f64_bits(lo), lo_pos[0], lo_pos[1], lo_pos[2], DyadicGrid.ordinal(lo_pt), hi, f64_bits(hi), hi_pos[0], hi_pos[1], hi_pos[2], DyadicGrid.ordinal(hi_pt)))
+    return [lo_pt.a, lo_pt.b, lo_pt.c]
+}
+
+fn verify_close_screen_replay() → void ⇥ fault.IoFault {
+    let FloatOracle oracle ← close_oracle()
+    let f64 lo ← solve_close_min()
+    let f64 hi ← solve_close_max()
+    let _ lo_pt ← solve_close_argmin()
+    let _ hi_pt ← solve_close_argmax()
+    let _ lo_pos ← CloseDyadic.indices(lo_pt)
+    let _ hi_pos ← CloseDyadic.indices(hi_pt)
+    let list<f64> lo_vals ← [lo_pt.a, lo_pt.b, lo_pt.c]
+    let list<f64> hi_vals ← [hi_pt.a, hi_pt.b, hi_pt.c]
+    assert oracle.count ≡ 32
+    assert lo ≻ 0.0 and lo ≺ 1.0
+    assert hi ≻ 0.0 and hi ≺ 1.0
+    assert f64_bits(lo) ≡ f64_bits(oracle.min_val)
+    assert f64_bits(hi) ≡ f64_bits(oracle.max_val)
+    assert lo_vals ≡ oracle.min_pt
+    assert hi_vals ≡ oracle.max_pt
+    assert [lo_pos[0], lo_pos[1], lo_pos[2]] ≡ [oracle.min_pos[0], oracle.min_pos[1], oracle.min_pos[2]]
+    assert [hi_pos[0], hi_pos[1], hi_pos[2]] ≡ [oracle.max_pos[0], oracle.max_pos[1], oracle.max_pos[2]]
+    assert CloseDyadic.ordinal(lo_pt) ≡ oracle.min_ord
+    assert CloseDyadic.ordinal(hi_pt) ≡ oracle.max_ord
+    console.print("close min=§ bits=§ pos=[§,§,§] ord=§ max=§ bits=§ pos=[§,§,§] ord=§"(lo, f64_bits(lo), lo_pos[0], lo_pos[1], lo_pos[2], CloseDyadic.ordinal(lo_pt), hi, f64_bits(hi), hi_pos[0], hi_pos[1], hi_pos[2], CloseDyadic.ordinal(hi_pt)))
+}
+
+fn sign_tie_neg_first(f64 a, f64 b) → f64 {
+    if a ≡ 0.0 and b ≡ 0.0 {
+        return -0.0
+    }
+    elif a ≡ 0.0 and b ≡ 1.0 {
+        return 0.0
+    }
+    else {
+        return 1.0
+    }
+}
+
+fn sign_tie_pos_first(f64 a, f64 b) → f64 {
+    if a ≡ 0.0 and b ≡ 0.0 {
+        return 0.0
+    }
+    elif a ≡ 0.0 and b ≡ 1.0 {
+        return -0.0
+    }
+    else {
+        return 1.0
+    }
+}
+
+fn verify_equal_and_signed_zero() → void ⇥ fault.IoFault {
+    let f64 eq_min ← ⊓ from EqualGrid let p ∴ (p.a - p.a) * (p.a - p.a)
+    let _ eq_amin ← reduce via argmin from EqualGrid let p ∴ (p.a - p.a) * (p.a - p.a)
+    let _ eq_amax ← reduce via argmax from EqualGrid let p ∴ (p.a - p.a) * (p.a - p.a)
+    assert f64_bits(eq_min) ≡ 0
+    assert EqualGrid.ordinal(eq_amin) ≡ 0
+    assert EqualGrid.ordinal(eq_amax) ≡ 0
+
+    let f64 neg_first_admitted ← ⊔ from EqualGrid let p ∴ -(p.a * p.a) - p.b * p.b
+    let f64 neg_first_direct ← ⊓ from EqualGrid let p ∴ sign_tie_neg_first(p.a, p.b)
+    let f64 pos_first_direct ← ⊓ from EqualGrid let p ∴ sign_tie_pos_first(p.a, p.b)
+    assert f64_bits(neg_first_admitted) ≡ 9223372036854775808
+    assert f64_bits(neg_first_direct) ≡ 9223372036854775808
+    assert f64_bits(pos_first_direct) ≡ 0
+    console.print("equal ord=§ neg_admitted=§ neg_direct=§ pos_direct=§"(EqualGrid.ordinal(eq_amin), f64_bits(neg_first_admitted), f64_bits(neg_first_direct), f64_bits(pos_first_direct)))
+}
+
+fn verify_nan_controls() → void ⇥ fault.IoFault {
+    let f64 nan_then_fin ← ⊓ from EqualGrid let p ∴ when p.a ≡ 0.0 then NaN else (p.a - 2.0) * (p.a - 2.0) + p.b * p.b
+    let _ nan_fin_pt ← reduce via argmin from EqualGrid let p ∴ when p.a ≡ 0.0 then NaN else (p.a - 2.0) * (p.a - 2.0) + p.b * p.b
+    let f64 all_nan_min ← ⊓ from EqualGrid let p ∴ p.a * NaN
+    let _ all_nan_pt ← reduce via argmin from EqualGrid let p ∴ p.a * NaN
+    assert f64_bits(nan_then_fin) ≡ 0
+    assert EqualGrid.ordinal(nan_fin_pt) ≡ 8
+    assert all_nan_min.nan()
+    assert EqualGrid.ordinal(all_nan_pt) ≡ 0
+    console.print("nan fin_ord=§ fin_val=§ all_nan=§ all_nan_ord=§"(EqualGrid.ordinal(nan_fin_pt), nan_then_fin, all_nan_min.nan(), EqualGrid.ordinal(all_nan_pt)))
+}
+
+fn verify_declines_and_dynamic() → void ⇥ fault.IoFault {
+    let FloatOracle n_oracle ← narrow_oracle()
+    let f64 n_min ← solve_narrow_min()
+    let f64 n_max ← solve_narrow_max()
+    assert f64_bits(n_min) ≡ f64_bits(n_oracle.min_val)
+    assert f64_bits(n_max) ≡ f64_bits(n_oracle.max_val)
+    assert n_max ≡ 64.0
+
+    let f64 nd_min ← solve_nondyadic_min()
+    let f64 hg_min ← solve_huge_min()
+    let f64 cu_min ← solve_cubic_min()
+    let f64 dv_min ← solve_div_min()
+    assert nd_min ≺ 0.0001
+    assert f64_bits(hg_min) ≡ 0
+    assert f64_bits(cu_min) ≡ 0
+    assert dv_min ≻ 0.49 and dv_min ≺ 0.51
+
+    let FloatOracle o1 ← dyadic_oracle(1.25)
+    let FloatOracle o2 ← dyadic_oracle(9.25)
+    let FloatOracle o3 ← dyadic_oracle(4.5)
+    let f64 d1 ← dynamic_target_min(1.25)
+    let f64 d2 ← dynamic_target_min(9.25)
+    let f64 d3 ← dynamic_target_min(4.5)
+    assert f64_bits(d1) ≡ f64_bits(o1.min_val)
+    assert f64_bits(d2) ≡ f64_bits(o2.min_val)
+    assert f64_bits(d3) ≡ f64_bits(o3.min_val)
+    console.print("declines narrow_max=§ huge_min=§ cubic_min=§ dyn=(§,§,§)"(n_max, hg_min, cu_min, d1, d2, d3))
+}
+
+fn verify_guarded_trap() → f64 {
+    let f64 ∪ none trap_lo ← ⊓ from GuardedTrap let p ∴ (12 / p.i ↦ f64) + p.y * p.y
+    if trap_lo ⊨ none {
+        panic "expected non-empty guarded trap extremum"
+    }
+    assert trap_lo ≡ 5.0
+    return trap_lo
+}
+
+fn verify_guarded_and_empty() → void ⇥ fault.IoFault {
+    let FloatOracle oracle ← guarded_float_oracle()
+    let f64 ∪ none lo ← ⊓ from GuardedFloat let p ∴ 12.0 / p.x + p.y
+    let f64 ∪ none hi ← ⊔ from GuardedFloat let p ∴ 12.0 / p.x + p.y
+    let _ lo_pt ← reduce via argmin from GuardedFloat let p ∴ 12.0 / p.x + p.y
+    let _ hi_pt ← reduce via argmax from GuardedFloat let p ∴ 12.0 / p.x + p.y
+
+    if lo ⊨ none or hi ⊨ none or lo_pt ⊨ none or hi_pt ⊨ none {
+        panic "expected non-empty guarded float extremum"
+    }
+
+    assert f64_bits(lo) ≡ f64_bits(oracle.min_val)
+    assert f64_bits(hi) ≡ f64_bits(oracle.max_val)
+    let list<f64> lo_vals ← [lo_pt.x, lo_pt.y]
+    let list<f64> hi_vals ← [hi_pt.x, hi_pt.y]
+    assert lo_vals ≡ oracle.min_pt
+    assert hi_vals ≡ oracle.max_pt
+    assert GuardedFloat.ordinal(lo_pt) ≡ oracle.min_ord
+    assert GuardedFloat.ordinal(hi_pt) ≡ oracle.max_ord
+
+    let f64 trap_lo ← verify_guarded_trap()
+
+    let f64 ∪ none em_min ← ⊓ from DyadicEmpty let p ∴ calib_score(p.a, p.b, p.c, 1.25)
+    let _ em_amin ← reduce via argmin from DyadicEmpty let p ∴ calib_score(p.a, p.b, p.c, 1.25)
+    let f64 ∪ none em_div ← ⊓ from DyadicEmpty let p ∴ 12.0 / (p.a - p.a)
+    assert em_min ⊨ none
+    assert em_amin ⊨ none
+    assert em_div ⊨ none
+    console.print("guarded min=§ max=§ trap=§ empty=(§,§,§)"(lo, hi, trap_lo, em_min ⊨ none, em_amin ⊨ none, em_div ⊨ none))
+}
+
+main {
+    let list<f64> w1 ← verify_calib_t1()
+    let list<f64> w2 ← verify_calib_t2()
+    assert w1 ≢ w2
+    verify_close_screen_replay()
+    verify_equal_and_signed_zero()
+    verify_nan_controls()
+    verify_declines_and_dynamic()
+    verify_guarded_and_empty()
+}
+
++++ text stdout
+calib-t1 min=0.03125 bits=4584664420663164928 pos=[3,1,0] ord=26 max=138.5625 bits=4639079251121799168 pos=[7,3,0] ord=62
+calib-t2 min=0.1875 bits=4595923419731591168 pos=[6,3,1] ord=55 max=85.6875 bits=4635730138703593472 pos=[0,0,1] ord=1
+close min=0.0029296875 bits=4568901821967368192 pos=[2,1,1] ord=19 max=0.1357421875 bits=4594058648010883072 pos=[0,3,0] ord=6
+equal ord=0 neg_admitted=9223372036854775808 neg_direct=9223372036854775808 pos_direct=0
+nan fin_ord=8 fin_val=0.0 all_nan=true all_nan_ord=0
+declines narrow_max=64.0 huge_min=0.0 cubic_min=0.0 dyn=(0.03125,0.1875,0.0)
+guarded min=4.0 max=14.0 trap=5.0 empty=(true,true,true)
