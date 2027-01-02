@@ -1,0 +1,1626 @@
++++ toml
+locale = "en"
+
++++ faber
+# Aggregate, tuple, list, nominal field, optional, variant, and closing-contract checking.
+# Mirrors crates/radix-semantic-typecheck/src/typecheck/{aggregate,closing}.rs at 81146b3ac.
+# Consumes radix-types, radix-diagnostics, radix-lexer, and radix-hir; zero Cargo builds.
+import from "radix-diagnostics:diagnostic" let diag
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-types:ids"
+import from "radix-types:table"
+
+const unsigned MAX_TYPE_PEEL_DEPTH = 64
+
+@ public
+class StructFieldMeta {
+    let symbol.SymbolId name
+    let ids.TypeId ty
+    let bool required
+    let bool optional
+    let bool immutable
+    let bool visible
+    let span_mod.Span span
+}
+
+@ public
+class StructMeta {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let list<StructFieldMeta> fields
+    let bool visible_to_construct
+    let bool is_generic
+}
+
+@ public
+class VariantFieldMeta {
+    let symbol.SymbolId name
+    let ids.TypeId ty
+    let span_mod.Span span
+}
+
+@ public
+class VariantMeta {
+    let ids.DefId def_id
+    let ids.DefId parent_enum
+    let symbol.SymbolId name
+    let list<VariantFieldMeta> fields
+    let list<VariantFieldMeta> shared_fields
+}
+
+@ public
+class EnumMeta {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let list<ids.DefId> variants
+}
+
+@ public
+union ObjectFieldKey {
+    IdentField {
+        symbol.SymbolId name
+    },
+    StringField {
+        symbol.SymbolId name
+    },
+    ComputedKey,
+    SpreadSource
+}
+
+@ public
+class ObjectFieldEntry {
+    let ObjectFieldKey key
+    let bool has_value
+    let ids.TypeId ∪ none value_ty
+    let bool value_is_named_bounded_place
+    let span_mod.Span value_span
+}
+
+@ public
+union ArrayElementEntry {
+    ElemExpr {
+        ids.TypeId ty
+        bool is_named_bounded_place
+        span_mod.Span span
+    },
+    ElemSpread {
+        ids.TypeId ty
+        bool is_named_bounded_place
+        span_mod.Span span
+    },
+    ElemInfer {
+        span_mod.Span span
+    }
+}
+
+@ public
+class TupleItemEntry {
+    let ids.TypeId ty
+    let bool is_named_bounded_place
+    let span_mod.Span span
+}
+
+@ public
+enum ClosureParamMode {
+    ParamOwned,
+    ParamRef,
+    ParamMut,
+    ParamFrom,
+    ParamAxis
+}
+
+@ public
+class ClosureParamEntry {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let ids.TypeId ty
+    let ClosureParamMode mode
+    let bool optional
+    let span_mod.Span span
+}
+
+@ public
+class ClosureCheckInput {
+    let list<ClosureParamEntry> params
+    let ids.TypeId ∪ none explicit_ret
+    let ids.TypeId ∪ none explicit_err
+    let ids.TypeId body_ty
+    let bool body_is_statement
+    let span_mod.Span body_span
+    let bool is_capturing
+    let bool is_pure
+    let bool is_readonly
+    let bool is_static
+    let ids.TypeId ∪ none expected_sig
+}
+
+@ public
+class ClosingInterfaceMeta {
+    let ids.DefId def_id
+    let symbol.SymbolId method_name
+    let unsigned param_count
+    let unsigned type_param_count
+    let ids.TypeId ∪ none ret_ty
+    let ids.TypeId ∪ none err_ty
+    let span_mod.Span span
+}
+
+@ public
+class AggregateEnv {
+    let unsigned unit_id
+    let string file
+    mut table.TypeTable types
+    mut list<StructMeta> structs
+    mut list<EnumMeta> enums
+    mut list<VariantMeta> variants
+    mut diag.DiagnosticBag diagnostics
+    mut unsigned error_count
+    mut ids.DefId ∪ none closing_contract
+    let ids.TypeId error_ty
+}
+
+@ public
+class AggregateResult {
+    let ids.TypeId ty
+    let bool ok
+}
+
+# =========================================================================
+# ENVIRONMENT CONSTRUCTION & DIAGNOSTIC HELPERS
+# =========================================================================
+@ public
+fn aggregate_env_new(unsigned unit_id, string file, mut table.TypeTable types) → AggregateEnv {
+    let ids.TypeId err_ty ← table.table_error(mut types)
+    return AggregateEnv { unit_id ← unit_id, file ← file, types ← types, structs ← empty, enums ← empty, variants ← empty, diagnostics ← diag.bag_new(), error_count ← 0, closing_contract ← null, error_ty ← err_ty }
+}
+
+@ public
+fn register_struct(mut AggregateEnv env, StructMeta meta) → void {
+    env.structs.append(meta)
+}
+
+@ public
+fn register_enum(mut AggregateEnv env, EnumMeta meta) → void {
+    env.enums.append(meta)
+}
+
+@ public
+fn register_variant(mut AggregateEnv env, VariantMeta meta) → void {
+    env.variants.append(meta)
+}
+
+@ public
+fn env_error_count(AggregateEnv env) → unsigned {
+    return env.error_count
+}
+
+@ public
+fn env_has_code(AggregateEnv env, string code) → bool {
+    for from env.diagnostics.items let item {
+        let string ∪ none eff ← diag.diagnostic_effective_code(item)
+
+        if eff ⊭ none {
+            if eff ≡ code then return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn emit_diag(mut AggregateEnv env, string code, span_mod.Span span) → void {
+    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, diag.DiagnosticPhase.Typecheck)
+
+    if base ⊨ none then return
+
+    let diag.Diagnostic located ← diag.diagnostic_with_file_span(base, env.unit_id, env.file, span)
+    diag.bag_push(mut env.diagnostics, located)
+
+    if diag.diagnostic_is_error(located) {
+        env.error_count ↑
+    }
+}
+
+@ public
+fn emit_diag_args(mut AggregateEnv env, string code, span_mod.Span span, list<diag.DiagnosticArg> args) → void {
+    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, diag.DiagnosticPhase.Typecheck)
+
+    if base ⊨ none then return
+
+    let diag.Diagnostic with_loc ← diag.diagnostic_with_file_span(base, env.unit_id, env.file, span)
+    let diag.Diagnostic with_args ← diag.diagnostic_with_args(with_loc, args)
+    diag.bag_push(mut env.diagnostics, with_args)
+
+    if diag.diagnostic_is_error(with_args) {
+        env.error_count ↑
+    }
+}
+
+# =========================================================================
+# TYPE QUERIES, ALIAS PEELING & ASSIGNABILITY
+# =========================================================================
+fn table_id_in_bounds(table.TypeTable types, ids.TypeId id) → bool {
+    return id.unit.value ≡ types.unit.value and id.index ↦ unsigned ≺ types.entries.length()
+}
+
+fn table_form_at(table.TypeTable types, ids.TypeId id) → table.TypeForm {
+    let signed idx ↤ id.index ⊥ 0
+    return types.entries[idx]
+}
+
+@ public
+fn peel_alias_and_ref(table.TypeTable types, ids.TypeId id) → ids.TypeId {
+    mut ids.TypeId current ← id
+
+    for exclusive MAX_TYPE_PEEL_DEPTH let ? {
+        if ¬ table_id_in_bounds(types, current) then return current
+
+        let table.TypeForm form ← table_form_at(types, current)
+
+        match form {
+            case Alias let ?, target {
+                current ← ids.type_id_new(current.unit, target)
+            }
+            case Ref let ?, inner {
+                current ← ids.type_id_new(current.unit, inner)
+            }
+            default then return current
+        }
+    }
+
+    return current
+}
+
+@ public
+fn type_is_primitive(table.TypeTable types, ids.TypeId id, table.Primitive expected) → bool {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return false
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Prim let p then return table.primitive_tag(p) ≡ table.primitive_tag(expected)
+        default then return false
+    }
+}
+
+@ public
+fn type_is_none(table.TypeTable types, ids.TypeId id) → bool {
+    return type_is_primitive(types, id, table.None)
+}
+
+@ public
+fn type_is_void(table.TypeTable types, ids.TypeId id) → bool {
+    return type_is_primitive(types, id, Void)
+}
+
+@ public
+fn type_is_never(table.TypeTable types, ids.TypeId id) → bool {
+    return type_is_primitive(types, id, Never)
+}
+
+@ public
+fn type_is_bool(table.TypeTable types, ids.TypeId id) → bool {
+    return type_is_primitive(types, id, Bool)
+}
+
+@ public
+fn type_is_unknown(table.TypeTable types, ids.TypeId id) → bool {
+    return type_is_primitive(types, id, Unknown)
+}
+
+@ public
+fn type_is_error(table.TypeTable types, ids.TypeId id) → bool {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return true
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    return table.structural_key(form) ≡ "E"
+}
+
+@ public
+fn type_is_infer(table.TypeTable types, ids.TypeId id) → bool {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return false
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Infer let ? then return true
+        case InferUnion let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn safe_table_equals(table.TypeTable types, ids.TypeId a, ids.TypeId b) → bool {
+    if ids.type_id_equal(a, b) then return true
+
+    do {
+        return table.table_equals(types, a, b)
+    }
+    catch err {
+        return false
+    }
+}
+
+@ public
+fn member_type_equals(table.TypeTable types, ids.TypeId lhs, ids.TypeId rhs) → bool {
+    let ids.TypeId a ← peel_alias_and_ref(types, lhs)
+    let ids.TypeId b ← peel_alias_and_ref(types, rhs)
+    return safe_table_equals(types, a, b)
+}
+
+@ public
+fn union_members_of(table.TypeTable types, ids.TypeId id) → list<ids.TypeId> ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Union let members {
+            mut list<ids.TypeId> out ← empty
+
+            for from members let m {
+                out.append(ids.type_id_new(peeled.unit, m))
+            }
+
+            return out
+        }
+        case Option let inner {
+            let ids.TypeId inner_id ← ids.type_id_new(peeled.unit, inner)
+            let list<ids.TypeId> ∪ none nested ← union_members_of(types, inner_id)
+            mut list<ids.TypeId> out ← empty
+
+            if nested ⊭ none {
+                out.extend(nested)
+            }
+            else {
+                out.append(inner_id)
+            }
+
+            out.append(table.table_primitive(types, table.None))
+            return out
+        }
+        default then return null
+    }
+}
+
+@ public
+fn option_inner_of(table.TypeTable types, ids.TypeId id) → ids.TypeId ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Option let inner then return ids.type_id_new(peeled.unit, inner)
+        default then return null
+    }
+}
+
+@ public
+fn struct_def_of(table.TypeTable types, ids.TypeId id) → ids.DefId ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Struct let def_raw then return ids.def_id_new(peeled.unit, def_raw)
+        default then return null
+    }
+}
+
+@ public
+fn enum_def_of(table.TypeTable types, ids.TypeId id) → ids.DefId ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Enum let def_raw then return ids.def_id_new(peeled.unit, def_raw)
+        default then return null
+    }
+}
+
+fn assignable_to_option(table.TypeTable types, ids.TypeId actual, ids.TypeId inner) → bool {
+    if type_is_none(types, actual) then return true
+
+    return is_type_assignable(types, actual, inner)
+}
+
+fn assignable_to_union(table.TypeTable types, ids.TypeId actual, list<u32> members, ids.UnitId unit) → bool {
+    for from members let m {
+        if is_type_assignable(types, actual, ids.type_id_new(unit, m)) then return true
+    }
+
+    return false
+}
+
+fn assignable_from_list_shape(table.TypeTable types, ids.TypeId actual, ids.TypeId expected) → bool {
+    let list<ids.TypeId> ∪ none actual_elem ← extract_list_elem(types, actual)
+    let list<ids.TypeId> ∪ none expected_elem ← extract_list_elem(types, expected)
+
+    if actual_elem ⊨ none or expected_elem ⊨ none then return false
+
+    if actual_elem.length() ≡ 0 or expected_elem.length() ≡ 0 then return false
+
+    return is_dynamic_array(types, expected) and member_type_equals(types, actual_elem[0], expected_elem[0])
+}
+
+fn assignable_from_union(table.TypeTable types, list<u32> members, ids.UnitId unit, ids.TypeId expected) → bool {
+    for from members let m {
+        if ¬ is_type_assignable(types, ids.type_id_new(unit, m), expected) then return false
+    }
+
+    return true
+}
+
+fn assignable_from_option(table.TypeTable types, ids.TypeId from_inner, ids.TypeId expected) → bool {
+    if ¬ table_id_in_bounds(types, expected) then return false
+
+    let table.TypeForm exp_form ← table_form_at(types, expected)
+
+    match exp_form {
+        case Option let to_inner then return is_type_assignable(types, from_inner, ids.type_id_new(expected.unit, to_inner))
+        case Tuple let ? then return false
+        default {
+            let ids.TypeId inner_peeled ← peel_alias_and_ref(types, from_inner)
+
+            if table_id_in_bounds(types, inner_peeled) {
+                let table.TypeForm inner_form ← table_form_at(types, inner_peeled)
+
+                match inner_form {
+                    case Tuple let ? then return false
+                    default {}
+                }
+            }
+
+            return is_type_assignable(types, from_inner, expected)
+        }
+    }
+}
+
+fn assignable_to_dest(table.TypeTable types, ids.TypeId a, ids.TypeId e) → bool {
+    if ¬ table_id_in_bounds(types, e) then return false
+
+    let table.TypeForm exp_form ← table_form_at(types, e)
+
+    match exp_form {
+        case Union let members then return assignable_to_union(types, a, members, e.unit)
+        case Option let inner then return assignable_to_option(types, a, ids.type_id_new(e.unit, inner))
+        case Array let ? then return assignable_from_list_shape(types, a, e)
+        default then return false
+    }
+}
+
+@ public
+fn is_type_assignable(table.TypeTable types, ids.TypeId actual, ids.TypeId expected) → bool {
+    let ids.TypeId a ← peel_alias_and_ref(types, actual)
+    let ids.TypeId e ← peel_alias_and_ref(types, expected)
+
+    if type_is_error(types, a) or type_is_error(types, e) then return true
+
+    if type_is_never(types, a) then return true
+
+    if safe_table_equals(types, a, e) then return true
+
+    if type_is_unknown(types, e) then return true
+
+    if type_is_unknown(types, a) then return false
+
+    if table_id_in_bounds(types, a) {
+        let table.TypeForm src_form ← table_form_at(types, a)
+
+        match src_form {
+            case Union let members then return assignable_from_union(types, members, a.unit, e)
+            case Option let from_inner {
+                if assignable_to_dest(types, a, e) then return true
+
+                return assignable_from_option(types, ids.type_id_new(a.unit, from_inner), e)
+            }
+            default {}
+        }
+    }
+
+    return assignable_to_dest(types, a, e)
+}
+
+fn is_dynamic_array(table.TypeTable types, ids.TypeId id) → bool {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return false
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Array let ? then return true
+        default then return false
+    }
+}
+
+fn extract_list_elem(table.TypeTable types, ids.TypeId id) → list<ids.TypeId> ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Array let elem then return [ids.type_id_new(peeled.unit, elem)]
+        case BoundedArray let elem, ? then return [ids.type_id_new(peeled.unit, elem)]
+        case RangedArray let elem, ?, ?, ? then return [ids.type_id_new(peeled.unit, elem)]
+        default then return null
+    }
+}
+
+@ public
+fn list_capacity_of(table.TypeTable types, ids.TypeId id) → ids.IndexId ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case BoundedArray let ?, cap_idx then return ids.index_id_new(peeled.unit, cap_idx)
+        default then return null
+    }
+}
+
+@ public
+fn safe_index_equals(table.TypeTable types, ids.IndexId a, ids.IndexId b) → bool {
+    if ids.index_id_equal(a, b) then return true
+
+    do {
+        let table.IndexExpr ea ← table.table_get_index(types, a)
+        let table.IndexExpr eb ← table.table_get_index(types, b)
+
+        match ea {
+            case Literal let va {
+                match eb {
+                    case Literal let vb then return va ≡ vb
+                    default then return false
+                }
+            }
+            default then return false
+        }
+    }
+    catch err {
+        return false
+    }
+}
+
+# =========================================================================
+# COMMON TYPE JOIN
+# =========================================================================
+@ public
+fn common_type(mut AggregateEnv env, ids.TypeId a, ids.TypeId b, span_mod.Span span) → ids.TypeId {
+    let ids.TypeId ar ← peel_alias_and_ref(env.types, a)
+    let ids.TypeId br ← peel_alias_and_ref(env.types, b)
+
+    if type_is_error(env.types, ar) or type_is_error(env.types, br) then return env.error_ty
+
+    if type_is_never(env.types, ar) then return br
+
+    if type_is_never(env.types, br) then return ar
+
+    if safe_table_equals(env.types, ar, br) then return ar
+
+    if is_type_assignable(env.types, ar, br) then return br
+
+    if is_type_assignable(env.types, br, ar) then return ar
+
+    if type_is_none(env.types, ar) then return table.table_intern(mut env.types, variant Option { inner ← br.index })
+
+    if type_is_none(env.types, br) then return table.table_intern(mut env.types, variant Option { inner ← ar.index })
+
+    emit_diag(mut env, "E0856", span)
+    return env.error_ty
+}
+
+@ public
+fn array_common_type(mut AggregateEnv env, ids.TypeId a, ids.TypeId b, span_mod.Span span) → ids.TypeId {
+    let list<ids.TypeId> ∪ none ae ← extract_list_elem(env.types, a)
+    let list<ids.TypeId> ∪ none be ← extract_list_elem(env.types, b)
+
+    if ae ⊭ none and be ⊭ none {
+        let ids.TypeId elem ← common_type(mut env, ae[0], be[0], span)
+        let ids.IndexId ∪ none acap ← list_capacity_of(env.types, a)
+        let ids.IndexId ∪ none bcap ← list_capacity_of(env.types, b)
+
+        if acap ⊭ none and bcap ⊭ none and safe_index_equals(env.types, acap, bcap) {
+            return table.table_intern(mut env.types, variant BoundedArray { elem ← elem.index, cap_idx ← acap.index })
+        }
+
+        return table.table_intern(mut env.types, variant Array { elem ← elem.index })
+    }
+
+    return common_type(mut env, a, b, span)
+}
+
+# =========================================================================
+# METADATA LOOKUP
+# =========================================================================
+@ public
+fn find_struct_meta(AggregateEnv env, ids.DefId def_id) → StructMeta ∪ none {
+    for from env.structs let info {
+        if ids.def_id_equal(info.def_id, def_id) then return info
+    }
+
+    return null
+}
+
+@ public
+fn find_enum_meta(AggregateEnv env, ids.DefId def_id) → EnumMeta ∪ none {
+    for from env.enums let info {
+        if ids.def_id_equal(info.def_id, def_id) then return info
+    }
+
+    return null
+}
+
+@ public
+fn find_variant_meta(AggregateEnv env, ids.DefId def_id) → VariantMeta ∪ none {
+    for from env.variants let info {
+        if ids.def_id_equal(info.def_id, def_id) then return info
+    }
+
+    return null
+}
+
+fn find_struct_field(StructMeta info, symbol.SymbolId name) → StructFieldMeta ∪ none {
+    for from info.fields let field {
+        if field.name.index ≡ name.index then return field
+    }
+
+    return null
+}
+
+fn find_variant_field(VariantMeta info, symbol.SymbolId name) → VariantFieldMeta ∪ none {
+    for from info.shared_fields let sf {
+        if sf.name.index ≡ name.index then return sf
+    }
+
+    for from info.fields let vf {
+        if vf.name.index ≡ name.index then return vf
+    }
+
+    return null
+}
+
+fn symbol_list_contains(list<unsigned> indices, symbol.SymbolId name) → bool {
+    for from indices let idx {
+        if idx ≡ name.index then return true
+    }
+
+    return false
+}
+
+# =========================================================================
+# TUPLE CHECKING (mirrors aggregate.rs::check_tuple)
+# =========================================================================
+fn extract_tuple_elems(table.TypeTable types, ids.TypeId id) → list<ids.TypeId> ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Tuple let members {
+            mut list<ids.TypeId> out ← empty
+
+            for from members let m {
+                out.append(ids.type_id_new(peeled.unit, m))
+            }
+
+            return out
+        }
+        default then return null
+    }
+}
+
+fn resolve_tuple_element_types(table.TypeTable types, list<ids.TypeId> ∪ none explicit_types, ids.TypeId ∪ none expected) → list<ids.TypeId> ∪ none {
+    if expected ⊭ none {
+        let list<ids.TypeId> ∪ none exp_elems ← extract_tuple_elems(types, expected)
+
+        if exp_elems ⊭ none then return exp_elems
+    }
+
+    return explicit_types
+}
+
+fn check_single_tuple_item(mut AggregateEnv env, TupleItemEntry item, ids.TypeId ∪ none exp_ty) → u32 {
+    if item.is_named_bounded_place {
+        emit_diag(mut env, "E1665", item.span)
+    }
+
+    if exp_ty ⊨ none then return item.ty.index
+
+    if ¬ is_type_assignable(env.types, item.ty, exp_ty) {
+        emit_diag(mut env, "E0881", item.span)
+    }
+
+    return exp_ty.index
+}
+
+@ public
+fn check_tuple_elements(mut AggregateEnv env, list<TupleItemEntry> items, list<ids.TypeId> ∪ none explicit_types, ids.TypeId ∪ none expected, span_mod.Span span) → AggregateResult {
+    let unsigned errors_before ← env.error_count
+    let list<ids.TypeId> ∪ none element_types ← resolve_tuple_element_types(env.types, explicit_types, expected)
+
+    if element_types ⊭ none and element_types.length() ≢ items.length() {
+        let span_mod.Span arity_span ← when items.length() ≻ 0 then items[0].span else span
+        emit_diag_args(mut env, "E1319", arity_span, [diag.arg_new("actual", "§"(items.length())), diag.arg_new("expected", "§"(element_types.length()))])
+    }
+
+    mut list<u32> out_members ← empty
+
+    for exclusive items.length() let i {
+        let signed idx ↤ i ⊥ 0
+        mut ids.TypeId ∪ none exp_ty ← null
+
+        if element_types ⊭ none and i ≺ element_types.length() {
+            exp_ty ← element_types[idx]
+        }
+
+        out_members.append(check_single_tuple_item(mut env, items[idx], exp_ty))
+    }
+
+    let ids.TypeId result_ty ← table.table_intern(mut env.types, variant Tuple { members ← out_members })
+    return AggregateResult { ty ← result_ty, ok ← env.error_count ≡ errors_before }
+}
+
+# =========================================================================
+# ARRAY / LIST CHECKING (mirrors aggregate.rs::check_array)
+# =========================================================================
+@ public
+fn check_ranged_literal_length(mut AggregateEnv env, ids.TypeId ranged, unsigned length, span_mod.Span span) → ids.TypeId {
+    let ids.TypeId peeled ← peel_alias_and_ref(env.types, ranged)
+
+    if ¬ table_id_in_bounds(env.types, peeled) then return ranged
+
+    let table.TypeForm form ← table_form_at(env.types, peeled)
+
+    match form {
+        case RangedArray let ?, min, has_max, max {
+            let u64 len_u64 ↤ length ⊥ 0
+
+            if len_u64 ≽ min and (¬ has_max or len_u64 ≼ max) {
+                return ranged
+            }
+
+            emit_diag(mut env, "E1238", span)
+            return env.error_ty
+        }
+        default then return ranged
+    }
+}
+
+fn has_spread_element(list<ArrayElementEntry> elements) → bool {
+    for from elements let elem {
+        match elem {
+            case ElemSpread let ?, ?, ? then return true
+            default {}
+        }
+    }
+
+    return false
+}
+
+fn first_infer_element_span(list<ArrayElementEntry> elements) → span_mod.Span ∪ none {
+    for from elements let elem {
+        match elem {
+            case ElemInfer let sp then return sp
+            default {}
+        }
+    }
+
+    return null
+}
+
+fn check_single_array_element(mut AggregateEnv env, ArrayElementEntry elem, ids.TypeId ∪ none expected_elem) → ids.TypeId {
+    match elem {
+        case ElemExpr let ty, is_named, sp {
+            if is_named {
+                emit_diag(mut env, "E1665", sp)
+            }
+
+            if expected_elem ⊭ none and ¬ is_type_assignable(env.types, ty, expected_elem) {
+                emit_diag(mut env, "E0826", sp)
+                return expected_elem
+            }
+
+            return ty
+        }
+        case ElemSpread let ty, is_named, sp {
+            if is_named {
+                emit_diag(mut env, "E1665", sp)
+            }
+
+            let list<ids.TypeId> ∪ none spread_elem ← extract_list_elem(env.types, ty)
+
+            if spread_elem ⊨ none {
+                emit_diag(mut env, "E1096", sp)
+                return env.error_ty
+            }
+
+            let ids.TypeId inner ← spread_elem[0]
+
+            if expected_elem ⊭ none and ¬ is_type_assignable(env.types, inner, expected_elem) {
+                emit_diag(mut env, "E0827", sp)
+                return expected_elem
+            }
+
+            return inner
+        }
+        case ElemInfer let sp {
+            emit_diag(mut env, "E1286", sp)
+            return env.error_ty
+        }
+    }
+}
+
+fn expected_ranged_type(table.TypeTable types, ids.TypeId id) → ids.TypeId ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case RangedArray let ?, ?, ?, ? then return peeled
+        case Option let inner then return expected_ranged_type(types, ids.type_id_new(peeled.unit, inner))
+        default then return null
+    }
+}
+
+fn expected_list_info(table.TypeTable types, ids.TypeId id) → list<ids.TypeId> ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Array let elem then return [ids.type_id_new(peeled.unit, elem)]
+        case BoundedArray let elem, ? then return [ids.type_id_new(peeled.unit, elem)]
+        case RangedArray let elem, ?, ?, ? then return [ids.type_id_new(peeled.unit, elem)]
+        case Option let inner then return expected_list_info(types, ids.type_id_new(peeled.unit, inner))
+        default then return null
+    }
+}
+
+fn array_element_span(ArrayElementEntry elem) → span_mod.Span {
+    match elem {
+        case ElemExpr let ?, ?, sp then return sp
+        case ElemSpread let ?, ?, sp then return sp
+        case ElemInfer let sp then return sp
+    }
+}
+
+fn resolve_bounded_result(mut AggregateEnv env, ids.TypeId elem_ty, ids.TypeId ∪ none expected, bool has_spread, unsigned len) → ids.TypeId {
+    if has_spread {
+        return table.table_intern(mut env.types, variant Array { elem ← elem_ty.index })
+    }
+
+    let u64 len_u64 ↤ len ⊥ 0
+
+    if expected ⊨ none {
+        let ids.IndexId exact_cap ← table.table_intern_index(mut env.types, variant Literal { value ← len_u64 })
+        return table.table_intern(mut env.types, variant BoundedArray { elem ← elem_ty.index, cap_idx ← exact_cap.index })
+    }
+
+    let ids.IndexId ∪ none cap ← list_capacity_of(env.types, expected)
+
+    if cap ⊨ none {
+        return table.table_intern(mut env.types, variant Array { elem ← elem_ty.index })
+    }
+
+    do {
+        let table.IndexExpr cap_expr ← table.table_get_index(env.types, cap)
+
+        match cap_expr {
+            case Literal let max_len {
+                if len_u64 ≼ max_len or len ≡ 0 {
+                    return table.table_intern(mut env.types, variant BoundedArray { elem ← elem_ty.index, cap_idx ← cap.index })
+                }
+            }
+            default {}
+        }
+    }
+    catch err {}
+
+    let ids.IndexId exact_cap ← table.table_intern_index(mut env.types, variant Literal { value ← len_u64 })
+    return table.table_intern(mut env.types, variant BoundedArray { elem ← elem_ty.index, cap_idx ← exact_cap.index })
+}
+
+@ public
+fn check_array_elements(mut AggregateEnv env, list<ArrayElementEntry> elements, ids.TypeId ∪ none expected, span_mod.Span span) → AggregateResult {
+    let unsigned errors_before ← env.error_count
+    let span_mod.Span ∪ none infer_span ← first_infer_element_span(elements)
+
+    if infer_span ⊭ none {
+        emit_diag(mut env, "E1286", infer_span)
+        return AggregateResult { ty ← env.error_ty, ok ← false }
+    }
+
+    let bool has_spread ← has_spread_element(elements)
+    mut ids.TypeId ∪ none expected_elem ← null
+
+    if expected ⊭ none {
+        let list<ids.TypeId> ∪ none info ← expected_list_info(env.types, expected)
+
+        if info ⊭ none {
+            expected_elem ← info[0]
+        }
+    }
+
+    mut ids.TypeId ∪ none elem_ty ← null
+
+    for from elements let elem {
+        let ids.TypeId cur ← check_single_array_element(mut env, elem, expected_elem)
+        let span_mod.Span elem_sp ← array_element_span(elem)
+
+        if elem_ty ⊨ none {
+            elem_ty ← cur
+        }
+        else {
+            elem_ty ← array_common_type(mut env, elem_ty, cur, elem_sp)
+        }
+    }
+
+    let ids.TypeId fallback_elem ← expected_elem ⁇ table.table_primitive(env.types, Unknown)
+    let ids.TypeId final_elem ← elem_ty ⁇ fallback_elem
+
+    if expected ⊭ none and ¬ has_spread {
+        let ids.TypeId ∪ none ranged ← expected_ranged_type(env.types, expected)
+
+        if ranged ⊭ none {
+            let ids.TypeId checked_ranged ← check_ranged_literal_length(mut env, ranged, elements.length(), span)
+            return AggregateResult { ty ← checked_ranged, ok ← env.error_count ≡ errors_before }
+        }
+    }
+
+    let ids.TypeId result_ty ← resolve_bounded_result(mut env, final_elem, expected, has_spread, elements.length())
+    return AggregateResult { ty ← result_ty, ok ← env.error_count ≡ errors_before }
+}
+
+# =========================================================================
+# NOMINAL STRUCT, RECORD & VARIANT CONSTRUCTOR CHECKING
+# =========================================================================
+fn check_field_store(mut AggregateEnv env, StructFieldMeta field_info, ObjectFieldEntry entry, span_mod.Span span) → void {
+    let ids.TypeId ∪ none val_ty ← entry.value_ty
+
+    if ¬ entry.has_value or val_ty ⊨ none {
+        emit_diag(mut env, "E0542", span)
+        return
+    }
+
+    if entry.value_is_named_bounded_place {
+        emit_diag(mut env, "E1665", entry.value_span)
+    }
+
+    let bool optional_ok ← field_info.optional and type_is_none(env.types, val_ty)
+
+    if ¬ optional_ok and ¬ is_type_assignable(env.types, val_ty, field_info.ty) {
+        emit_diag(mut env, "E0881", entry.value_span)
+    }
+}
+
+fn check_copy_source(mut AggregateEnv env, ids.DefId target_def, ids.TypeId target_ty, ObjectFieldEntry entry, span_mod.Span span) → void {
+    let ids.TypeId ∪ none val_ty ← entry.value_ty
+
+    if val_ty ⊨ none {
+        emit_diag(mut env, "E0858", span)
+        return
+    }
+
+    let ids.DefId ∪ none src_def ← struct_def_of(env.types, val_ty)
+
+    if src_def ⊨ none or ¬ ids.def_id_equal(src_def, target_def) {
+        emit_diag(mut env, "E0858", entry.value_span)
+        return
+    }
+
+    if ¬ is_type_assignable(env.types, val_ty, target_ty) {
+        emit_diag(mut env, "E0858", entry.value_span)
+    }
+}
+
+fn struct_entry_name(ObjectFieldKey key) → symbol.SymbolId ∪ none {
+    match key {
+        case IdentField let name then return name
+        case StringField let name then return name
+        default then return null
+    }
+}
+
+fn check_one_struct_entry(mut AggregateEnv env, StructMeta info, ids.DefId def_id, ids.TypeId target_ty, ObjectFieldEntry entry, mut list<unsigned> supplied, span_mod.Span span) → bool {
+    match entry.key {
+        case ComputedKey {
+            emit_diag(mut env, "E1261", entry.value_span)
+            return false
+        }
+        case SpreadSource {
+            check_copy_source(mut env, def_id, target_ty, entry, span)
+            return true
+        }
+        default {}
+    }
+
+    let symbol.SymbolId ∪ none fname ← struct_entry_name(entry.key)
+
+    if fname ⊨ none then return false
+
+    let StructFieldMeta ∪ none field_info ← find_struct_field(info, fname)
+
+    if field_info ⊨ none {
+        emit_diag(mut env, "E0546", entry.value_span)
+        return false
+    }
+
+    supplied.append(fname.index)
+    check_field_store(mut env, field_info, entry, span)
+    return false
+}
+
+@ public
+fn check_struct_fields(mut AggregateEnv env, ids.DefId def_id, list<ObjectFieldEntry> entries, ids.TypeId target_ty, span_mod.Span span) → AggregateResult {
+    let unsigned errors_before ← env.error_count
+    let StructMeta ∪ none info ← find_struct_meta(env, def_id)
+
+    if info ⊨ none {
+        emit_diag(mut env, "E0527", span)
+        return AggregateResult { ty ← env.error_ty, ok ← false }
+    }
+
+    mut list<unsigned> supplied ← empty
+    mut bool has_source ← false
+
+    for from entries let entry {
+        if check_one_struct_entry(mut env, info, def_id, target_ty, entry, mut supplied, span) {
+            has_source ← true
+        }
+    }
+
+    if ¬ has_source {
+        for from info.fields let field_info {
+            if field_info.required and field_info.visible and ¬ symbol_list_contains(supplied, field_info.name) {
+                emit_diag(mut env, "E0536", field_info.span)
+            }
+        }
+    }
+
+    return AggregateResult { ty ← target_ty, ok ← env.error_count ≡ errors_before }
+}
+
+fn find_record_field(list<table.RecordFieldKey> fields, symbol.SymbolId name) → table.RecordFieldKey ∪ none {
+    for from fields let f {
+        if f.symbol_raw ↦ unsigned ≡ name.index then return f
+    }
+
+    return null
+}
+
+fn check_one_record_entry(mut AggregateEnv env, list<table.RecordFieldKey> expected_fields, ids.TypeId peeled, ObjectFieldEntry entry, mut list<unsigned> supplied, span_mod.Span span) → bool {
+    match entry.key {
+        case ComputedKey {
+            emit_diag(mut env, "E1261", entry.value_span)
+            return false
+        }
+        case SpreadSource {
+            let ids.TypeId ∪ none val_ty ← entry.value_ty
+
+            if val_ty ⊨ none or ¬ member_type_equals(env.types, val_ty, peeled) {
+                emit_diag(mut env, "E0858", entry.value_span)
+            }
+
+            return true
+        }
+        default {}
+    }
+
+    let symbol.SymbolId ∪ none fname ← struct_entry_name(entry.key)
+
+    if fname ⊨ none then return false
+
+    let table.RecordFieldKey ∪ none fkey ← find_record_field(expected_fields, fname)
+
+    if fkey ⊨ none {
+        emit_diag(mut env, "E0511", entry.value_span)
+        return false
+    }
+
+    supplied.append(fname.index)
+    let ids.TypeId exp_ty ← ids.type_id_new(peeled.unit, fkey.type_index)
+    let ids.TypeId ∪ none val_ty ← entry.value_ty
+
+    if ¬ entry.has_value or val_ty ⊨ none {
+        emit_diag(mut env, "E0542", span)
+        return false
+    }
+
+    if ¬ is_type_assignable(env.types, val_ty, exp_ty) {
+        emit_diag(mut env, "E0881", entry.value_span)
+    }
+
+    return false
+}
+
+fn extract_record_fields(table.TypeTable types, ids.TypeId peeled) → list<table.RecordFieldKey> ∪ none {
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Record let fields then return fields
+        default then return null
+    }
+}
+
+@ public
+fn check_record_fields(mut AggregateEnv env, ids.TypeId target_ty, list<ObjectFieldEntry> entries, span_mod.Span span) → AggregateResult {
+    let unsigned errors_before ← env.error_count
+    let ids.TypeId peeled ← peel_alias_and_ref(env.types, target_ty)
+    let list<table.RecordFieldKey> ∪ none expected_fields ← extract_record_fields(env.types, peeled)
+
+    if expected_fields ⊨ none {
+        emit_diag(mut env, "E0858", span)
+        return AggregateResult { ty ← env.error_ty, ok ← false }
+    }
+
+    mut list<unsigned> supplied ← empty
+    mut bool has_source ← false
+
+    for from entries let entry {
+        if check_one_record_entry(mut env, expected_fields, peeled, entry, mut supplied, span) {
+            has_source ← true
+        }
+    }
+
+    if ¬ has_source {
+        for from expected_fields let fkey {
+            let symbol.SymbolId sym ← symbol.symbol_new(peeled.unit.value, fkey.symbol_raw ↦ unsigned)
+
+            if ¬ symbol_list_contains(supplied, sym) {
+                emit_diag(mut env, "E0536", span)
+            }
+        }
+    }
+
+    return AggregateResult { ty ← target_ty, ok ← env.error_count ≡ errors_before }
+}
+
+fn check_variant_missing_fields(mut AggregateEnv env, list<VariantFieldMeta> expected, list<unsigned> supplied) → void {
+    for from expected let vf {
+        if ¬ symbol_list_contains(supplied, vf.name) {
+            emit_diag(mut env, "E0536", vf.span)
+        }
+    }
+}
+
+fn check_one_variant_entry(mut AggregateEnv env, VariantMeta info, ObjectFieldEntry entry, mut list<unsigned> supplied, span_mod.Span span) → void {
+    let symbol.SymbolId ∪ none fname ← struct_entry_name(entry.key)
+
+    if fname ⊨ none {
+        emit_diag(mut env, "E0537", entry.value_span)
+        return
+    }
+
+    let VariantFieldMeta ∪ none vf ← find_variant_field(info, fname)
+
+    if vf ⊨ none {
+        emit_diag(mut env, "E0551", entry.value_span)
+        return
+    }
+
+    if symbol_list_contains(supplied, fname) {
+        emit_diag(mut env, "E0533", entry.value_span)
+        return
+    }
+
+    supplied.append(fname.index)
+    let ids.TypeId ∪ none val_ty ← entry.value_ty
+
+    if ¬ entry.has_value or val_ty ⊨ none {
+        emit_diag(mut env, "E0542", span)
+        return
+    }
+
+    if ¬ is_type_assignable(env.types, val_ty, vf.ty) {
+        emit_diag(mut env, "E0881", entry.value_span)
+    }
+}
+
+@ public
+fn check_variant_constructor(mut AggregateEnv env, ids.DefId variant_def, list<ObjectFieldEntry> entries, ids.TypeId ∪ none expected_enum_ty, span_mod.Span span) → AggregateResult {
+    let unsigned errors_before ← env.error_count
+    let VariantMeta ∪ none info ← find_variant_meta(env, variant_def)
+
+    if info ⊨ none {
+        emit_diag(mut env, "E0512", span)
+        return AggregateResult { ty ← env.error_ty, ok ← false }
+    }
+
+    let ids.TypeId parent_ty ← table.table_intern(mut env.types, variant Enum { def_raw ← info.parent_enum.raw })
+
+    if expected_enum_ty ⊭ none {
+        let ids.DefId ∪ none exp_enum ← enum_def_of(env.types, expected_enum_ty)
+
+        if exp_enum ⊭ none and ¬ ids.def_id_equal(exp_enum, info.parent_enum) {
+            emit_diag(mut env, "E1086", span)
+        }
+    }
+
+    mut list<unsigned> supplied ← empty
+
+    for from entries let entry {
+        check_one_variant_entry(mut env, info, entry, mut supplied, span)
+    }
+
+    check_variant_missing_fields(mut env, info.shared_fields, supplied)
+    check_variant_missing_fields(mut env, info.fields, supplied)
+    return AggregateResult { ty ← parent_ty, ok ← env.error_count ≡ errors_before }
+}
+
+# =========================================================================
+# OPTIONAL CHECKING
+# =========================================================================
+@ public
+fn check_optional_value(mut AggregateEnv env, ids.TypeId value_ty, ids.TypeId inner_ty, span_mod.Span span) → AggregateResult {
+    let unsigned errors_before ← env.error_count
+    let ids.TypeId opt_ty ← table.table_intern(mut env.types, variant Option { inner ← inner_ty.index })
+
+    if ¬ is_type_assignable(env.types, value_ty, opt_ty) {
+        emit_diag(mut env, "E0881", span)
+    }
+
+    return AggregateResult { ty ← opt_ty, ok ← env.error_count ≡ errors_before }
+}
+
+# =========================================================================
+# CLOSURE SIGNATURE CHECKING (mirrors aggregate.rs::check_closure)
+# =========================================================================
+fn extract_func_params_and_ret(table.TypeTable types, ids.TypeId id) → list<u32> ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Func let params, ?, ?, ?, ?, ?, ?, ?, ?, ? then return params
+        default then return null
+    }
+}
+
+fn extract_func_ret(table.TypeTable types, ids.TypeId id) → ids.TypeId ∪ none {
+    let ids.TypeId peeled ← peel_alias_and_ref(types, id)
+
+    if ¬ table_id_in_bounds(types, peeled) then return null
+
+    let table.TypeForm form ← table_form_at(types, peeled)
+
+    match form {
+        case Func let ?, ret, ?, ?, ?, ?, ?, ?, ?, ? then return ids.type_id_new(peeled.unit, ret)
+        default then return null
+    }
+}
+
+fn check_closure_param(mut AggregateEnv env, ClosureParamEntry p, list<u32> ∪ none exp_params, unsigned i) → u32 {
+    if exp_params ⊭ none and i ≺ exp_params.length() {
+        let signed idx ↤ i ⊥ 0
+        let ids.TypeId exp_p ← ids.type_id_new(p.ty.unit, exp_params[idx])
+
+        if ¬ is_type_assignable(env.types, p.ty, exp_p) {
+            emit_diag(mut env, "E0852", p.span)
+        }
+    }
+
+    return p.ty.index
+}
+
+@ public
+fn check_closure_signature(mut AggregateEnv env, ClosureCheckInput input) → AggregateResult {
+    let unsigned errors_before ← env.error_count
+    let ids.TypeId ∪ none exp_sig ← input.expected_sig
+    let list<u32> ∪ none exp_params ← when exp_sig ⊭ none then extract_func_params_and_ret(env.types, exp_sig) else null
+    let ids.TypeId ∪ none exp_ret ← when exp_sig ⊭ none then extract_func_ret(env.types, exp_sig) else null
+    mut list<u32> param_indices ← empty
+
+    for exclusive input.params.length() let i {
+        let signed idx ↤ i ⊥ 0
+        param_indices.append(check_closure_param(mut env, input.params[idx], exp_params, i))
+    }
+
+    let ids.TypeId ∪ none target_ret ← input.explicit_ret ⁇ exp_ret
+
+    if target_ret ⊭ none and ¬ input.body_is_statement and ¬ is_type_assignable(env.types, input.body_ty, target_ret) {
+        emit_diag(mut env, "E0853", input.body_span)
+    }
+
+    let ids.TypeId final_ret ← target_ret ⁇ input.body_ty
+    let ids.TypeId ∪ none exp_err ← input.explicit_err
+    let bool has_err ← exp_err ⊭ none
+    let u32 err_idx ← when exp_err ⊭ none then exp_err.index else 0
+    let ids.TypeId fn_ty ← table.table_intern(mut env.types, variant Func { params ← param_indices, ret ← final_ret.index, has_err ← has_err, err ← err_idx, is_async ← false, is_generator ← false, is_pure ← input.is_pure, is_readonly ← input.is_readonly, is_static ← input.is_static, is_capturing ← input.is_capturing })
+    return AggregateResult { ty ← fn_ty, ok ← env.error_count ≡ errors_before }
+}
+
+# =========================================================================
+# CLOSING CONTRACT REGISTRATION (mirrors closing.rs)
+# =========================================================================
+@ public
+fn register_closing_contract(mut AggregateEnv env, ClosingInterfaceMeta meta, symbol.SymbolId close_name) → bool {
+    let bool name_ok ← meta.method_name.index ≡ close_name.index
+    let bool arity_ok ← meta.type_param_count ≡ 0 and meta.param_count ≡ 0
+    let ids.TypeId ∪ none rty ← meta.ret_ty
+    let ids.TypeId ∪ none ety ← meta.err_ty
+    let bool ret_ok ← rty ⊭ none and type_is_primitive(env.types, rty, table.Bool)
+    let bool err_ok ← ety ⊭ none and type_is_primitive(env.types, ety, table.String)
+
+    if ¬ (name_ok and arity_ok and ret_ok and err_ok) {
+        emit_diag(mut env, "E1484", meta.span)
+        return false
+    }
+
+    if env.closing_contract ⊭ none and ¬ ids.def_id_equal(env.closing_contract, meta.def_id) {
+        emit_diag(mut env, "E1485", meta.span)
+        return false
+    }
+
+    env.closing_contract ← meta.def_id
+    return true
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-types:ids"
+import from "radix-types:table"
+
+fn mk_env() → AggregateEnv {
+    let ids.UnitId u ← ids.unit_id_new(1)
+    mut table.TypeTable t ← table.table_new(u)
+    return aggregate_env_new(1, "test.fab", mut t)
+}
+
+fn sym(unsigned raw) → symbol.SymbolId {
+    return symbol.symbol_new(1, raw)
+}
+
+fn def_id(unsigned raw) → ids.DefId {
+    return ids.def_id_new(ids.unit_id_new(1), raw ↦ u32 ⊥ 0)
+}
+
+describe "Tuple checking" {
+    test "accepts matching explicit and contextual tuples" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.types, String)
+        let span_mod.Span sp ← span_mod.span_new(0, 5)
+        let ids.TypeId exp ← table.table_intern(mut env.types, variant Tuple { members ← [i_ty.index, s_ty.index] })
+        let AggregateResult res ← check_tuple_elements(mut env, [TupleItemEntry { ty ← i_ty, is_named_bounded_place ← false, span ← sp }, TupleItemEntry { ty ← s_ty, is_named_bounded_place ← false, span ← sp }], null, exp, sp)
+        assert res.ok
+        assert env_error_count(env) ≡ 0
+    }
+
+    test "emits E1319 with actual/expected args on tuple arity mismatch" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let span_mod.Span sp ← span_mod.span_new(1, 6)
+        let ids.TypeId exp ← table.table_intern(mut env.types, variant Tuple { members ← [i_ty.index, i_ty.index] })
+        let AggregateResult res ← check_tuple_elements(mut env, [TupleItemEntry { ty ← i_ty, is_named_bounded_place ← false, span ← sp }], null, exp, sp)
+        assert ¬ res.ok
+        assert env_has_code(env, "E1319")
+    }
+
+    test "rejects unmarked bounded buffer named place in tuple with E1665" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let span_mod.Span sp ← span_mod.span_new(2, 4)
+        let AggregateResult res ← check_tuple_elements(mut env, [TupleItemEntry { ty ← i_ty, is_named_bounded_place ← true, span ← sp }], null, null, sp)
+        assert ¬ res.ok
+        assert env_has_code(env, "E1665")
+    }
+}
+
+describe "List and array checking" {
+    test "validates homogeneous list, exact no-context literal bound, and bounded capacity fit" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.IndexId cap4 ← table.table_intern_index(mut env.types, variant Literal { value ← 4 })
+        let ids.TypeId bounded ← table.table_intern(mut env.types, variant BoundedArray { elem ← i_ty.index, cap_idx ← cap4.index })
+        let span_mod.Span sp ← span_mod.span_new(0, 8)
+        let list<ArrayElementEntry> elems ← [variant ElemExpr { ty ← i_ty, is_named_bounded_place ← false, span ← sp }, variant ElemExpr { ty ← i_ty, is_named_bounded_place ← false, span ← sp }]
+        let AggregateResult res ← check_array_elements(mut env, elems, bounded, sp)
+        assert res.ok
+        assert ids.type_id_equal(res.ty, bounded)
+
+        let AggregateResult exact_res ← check_array_elements(mut env, elems, null, sp)
+        assert exact_res.ok
+        let ids.IndexId ∪ none exact_cap ← list_capacity_of(env.types, exact_res.ty)
+        assert exact_cap ⊭ none
+        do {
+            let table.IndexExpr cap_expr ← table.table_get_index(env.types, exact_cap)
+
+            match cap_expr {
+                case Literal let v then assert v ≡ 2
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "rejects ranged list length out of range with E1238" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.TypeId ranged ← table.table_intern(mut env.types, variant RangedArray { elem ← i_ty.index, min ← 2, has_max ← true, max ← 3 })
+        let span_mod.Span sp ← span_mod.span_new(0, 4)
+        let list<ArrayElementEntry> elems ← [variant ElemExpr { ty ← i_ty, is_named_bounded_place ← false, span ← sp }]
+        let AggregateResult res ← check_array_elements(mut env, elems, ranged, sp)
+        assert ¬ res.ok
+        assert env_has_code(env, "E1238")
+    }
+
+    test "rejects non-list spread with E1096 and shape hole with E1286" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let span_mod.Span sp ← span_mod.span_new(0, 4)
+        let AggregateResult spread_res ← check_array_elements(mut env, [variant ElemSpread { ty ← i_ty, is_named_bounded_place ← false, span ← sp }], null, sp)
+        assert ¬ spread_res.ok
+        assert env_has_code(env, "E1096")
+
+        let AggregateResult infer_res ← check_array_elements(mut env, [variant ElemInfer { span ← sp }], null, sp)
+        assert ¬ infer_res.ok
+        assert env_has_code(env, "E1286")
+    }
+
+    test "rejects incompatible spread and heterogeneous element types" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.types, String)
+        let ids.TypeId s_list ← table.table_intern(mut env.types, variant Array { elem ← s_ty.index })
+        let ids.TypeId i_list ← table.table_intern(mut env.types, variant Array { elem ← i_ty.index })
+        let span_mod.Span sp ← span_mod.span_new(0, 6)
+        let AggregateResult r1 ← check_array_elements(mut env, [variant ElemSpread { ty ← s_list, is_named_bounded_place ← false, span ← sp }], i_list, sp)
+        assert ¬ r1.ok
+        assert env_has_code(env, "E0827")
+
+        let AggregateResult r2 ← check_array_elements(mut env, [variant ElemExpr { ty ← i_ty, is_named_bounded_place ← false, span ← sp }, variant ElemExpr { ty ← s_ty, is_named_bounded_place ← false, span ← sp }], null, sp)
+        assert ¬ r2.ok
+        assert env_has_code(env, "E0856")
+    }
+}
+
+describe "Nominal struct, record, optional, and variant checking" {
+    test "validates struct fields including optional omission and null" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.types, String)
+        let ids.TypeId n_ty ← table.table_primitive(env.types, None)
+        let span_mod.Span sp ← span_mod.span_new(0, 10)
+        let ids.DefId st_def ← def_id(4100)
+        let ids.TypeId st_ty ← table.table_intern(mut env.types, variant Struct { def_raw ← st_def.raw })
+        let StructMeta meta ← StructMeta { def_id ← st_def, name ← sym(1), fields ← [StructFieldMeta { name ← sym(2), ty ← i_ty, required ← true, optional ← false, immutable ← true, visible ← true, span ← sp }, StructFieldMeta { name ← sym(3), ty ← s_ty, required ← false, optional ← true, immutable ← true, visible ← true, span ← sp }], visible_to_construct ← true, is_generic ← false }
+        register_struct(mut env, meta)
+
+        let AggregateResult ok_res ← check_struct_fields(mut env, st_def, [ObjectFieldEntry { key ← variant IdentField { name ← sym(2) }, has_value ← true, value_ty ← i_ty, value_is_named_bounded_place ← false, value_span ← sp }, ObjectFieldEntry { key ← variant IdentField { name ← sym(3) }, has_value ← true, value_ty ← n_ty, value_is_named_bounded_place ← false, value_span ← sp }], st_ty, sp)
+        assert ok_res.ok
+        assert env_error_count(env) ≡ 0
+    }
+
+    test "rejects missing required field, unknown field, wrong field type, computed key, and bad copy source" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.types, String)
+        let span_mod.Span sp ← span_mod.span_new(0, 10)
+        let ids.DefId st_def ← def_id(4101)
+        let ids.TypeId st_ty ← table.table_intern(mut env.types, variant Struct { def_raw ← st_def.raw })
+        register_struct(mut env, StructMeta { def_id ← st_def, name ← sym(10), fields ← [StructFieldMeta { name ← sym(11), ty ← i_ty, required ← true, optional ← false, immutable ← true, visible ← true, span ← sp }], visible_to_construct ← true, is_generic ← false })
+
+        let AggregateResult bad_res ← check_struct_fields(mut env, st_def, [ObjectFieldEntry { key ← variant IdentField { name ← sym(99) }, has_value ← true, value_ty ← i_ty, value_is_named_bounded_place ← false, value_span ← sp }, ObjectFieldEntry { key ← variant ComputedKey, has_value ← true, value_ty ← i_ty, value_is_named_bounded_place ← false, value_span ← sp }], st_ty, sp)
+        assert ¬ bad_res.ok
+        assert env_has_code(env, "E0546")
+        assert env_has_code(env, "E1261")
+        assert env_has_code(env, "E0536")
+
+        let AggregateResult bad_init ← check_struct_fields(mut env, st_def, [ObjectFieldEntry { key ← variant IdentField { name ← sym(11) }, has_value ← true, value_ty ← s_ty, value_is_named_bounded_place ← false, value_span ← sp }, ObjectFieldEntry { key ← variant SpreadSource, has_value ← true, value_ty ← s_ty, value_is_named_bounded_place ← false, value_span ← sp }], st_ty, sp)
+        assert ¬ bad_init.ok
+        assert env_has_code(env, "E0881")
+        assert env_has_code(env, "E0858")
+    }
+
+    test "validates variant constructors with shared fields and rejects wrong enum or missing fields" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.types, String)
+        let span_mod.Span sp ← span_mod.span_new(0, 12)
+        let ids.DefId e_def ← def_id(4200)
+        let ids.DefId other_enum ← def_id(4201)
+        let ids.DefId v_def ← def_id(4210)
+        let ids.TypeId e_ty ← table.table_intern(mut env.types, variant Enum { def_raw ← e_def.raw })
+        let ids.TypeId other_ty ← table.table_intern(mut env.types, variant Enum { def_raw ← other_enum.raw })
+        register_enum(mut env, EnumMeta { def_id ← e_def, name ← sym(20), variants ← [v_def] })
+        register_variant(mut env, VariantMeta { def_id ← v_def, parent_enum ← e_def, name ← sym(21), fields ← [VariantFieldMeta { name ← sym(23), ty ← i_ty, span ← sp }], shared_fields ← [VariantFieldMeta { name ← sym(22), ty ← s_ty, span ← sp }] })
+
+        let AggregateResult ok_res ← check_variant_constructor(mut env, v_def, [ObjectFieldEntry { key ← variant IdentField { name ← sym(22) }, has_value ← true, value_ty ← s_ty, value_is_named_bounded_place ← false, value_span ← sp }, ObjectFieldEntry { key ← variant IdentField { name ← sym(23) }, has_value ← true, value_ty ← i_ty, value_is_named_bounded_place ← false, value_span ← sp }], e_ty, sp)
+        assert ok_res.ok
+        assert ids.type_id_equal(ok_res.ty, e_ty)
+
+        let AggregateResult bad_res ← check_variant_constructor(mut env, v_def, [ObjectFieldEntry { key ← variant IdentField { name ← sym(22) }, has_value ← true, value_ty ← s_ty, value_is_named_bounded_place ← false, value_span ← sp }], other_ty, sp)
+        assert ¬ bad_res.ok
+        assert env_has_code(env, "E1086")
+        assert env_has_code(env, "E0536")
+    }
+
+    test "accepts optional wrap for T and none and rejects unrelated types" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.TypeId n_ty ← table.table_primitive(env.types, None)
+        let ids.TypeId s_ty ← table.table_primitive(env.types, String)
+        let span_mod.Span sp ← span_mod.span_new(0, 4)
+        assert check_optional_value(mut env, i_ty, i_ty, sp).ok
+        assert check_optional_value(mut env, n_ty, i_ty, sp).ok
+        assert ¬ check_optional_value(mut env, s_ty, i_ty, sp).ok
+        assert env_has_code(env, "E0881")
+    }
+
+    test "enforces directional Unknown, source Union, and Option assignability rules" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.types, String)
+        let ids.TypeId b_ty ← table.table_primitive(env.types, Bool)
+        let ids.TypeId unk_ty ← table.table_primitive(env.types, Unknown)
+        let ids.TypeId opt_i ← table.table_intern(mut env.types, variant Option { inner ← i_ty.index })
+        let ids.TypeId tup_i ← table.table_intern(mut env.types, variant Tuple { members ← [i_ty.index] })
+        let ids.TypeId opt_tup ← table.table_intern(mut env.types, variant Option { inner ← tup_i.index })
+        let ids.TypeId u_is ← table.table_intern(mut env.types, variant Union { members ← [i_ty.index, s_ty.index] })
+        let ids.TypeId u_isb ← table.table_intern(mut env.types, variant Union { members ← [i_ty.index, s_ty.index, b_ty.index] })
+
+        assert ¬ is_type_assignable(env.types, unk_ty, i_ty)
+        assert is_type_assignable(env.types, i_ty, unk_ty)
+        assert is_type_assignable(env.types, unk_ty, unk_ty)
+        assert is_type_assignable(env.types, u_is, u_isb)
+        assert ¬ is_type_assignable(env.types, u_is, i_ty)
+        assert is_type_assignable(env.types, opt_i, i_ty)
+        assert ¬ is_type_assignable(env.types, opt_tup, tup_i)
+    }
+
+    test "checks closure signature mismatches and closing contract shape" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.types, String)
+        let ids.TypeId b_ty ← table.table_primitive(env.types, Bool)
+        let span_mod.Span sp ← span_mod.span_new(0, 6)
+        let ids.TypeId exp_sig ← table.table_intern(mut env.types, variant Func { params ← [i_ty.index], ret ← b_ty.index, has_err ← false, err ← 0, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_capturing ← false })
+        let ClosureCheckInput bad_closure ← ClosureCheckInput { params ← [ClosureParamEntry { def_id ← def_id(4300), name ← sym(30), ty ← s_ty, mode ← ParamOwned, optional ← false, span ← sp }], explicit_ret ← null, explicit_err ← null, body_ty ← s_ty, body_is_statement ← false, body_span ← sp, is_capturing ← false, is_pure ← false, is_readonly ← false, is_static ← false, expected_sig ← exp_sig }
+        let AggregateResult cres ← check_closure_signature(mut env, bad_closure)
+        assert ¬ cres.ok
+        assert env_has_code(env, "E0852")
+        assert env_has_code(env, "E0853")
+
+        let symbol.SymbolId close_sym ← sym(40)
+        assert register_closing_contract(mut env, ClosingInterfaceMeta { def_id ← def_id(4400), method_name ← close_sym, param_count ← 0, type_param_count ← 0, ret_ty ← b_ty, err_ty ← s_ty, span ← sp }, close_sym)
+        assert ¬ register_closing_contract(mut env, ClosingInterfaceMeta { def_id ← def_id(4401), method_name ← close_sym, param_count ← 0, type_param_count ← 0, ret_ty ← b_ty, err_ty ← s_ty, span ← sp }, close_sym)
+        assert env_has_code(env, "E1485")
+        assert ¬ register_closing_contract(mut env, ClosingInterfaceMeta { def_id ← def_id(4402), method_name ← close_sym, param_count ← 1, type_param_count ← 0, ret_ty ← b_ty, err_ty ← s_ty, span ← sp }, close_sym)
+        assert env_has_code(env, "E1484")
+    }
+}
