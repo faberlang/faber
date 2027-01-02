@@ -8,6 +8,7 @@ use super::candidate::ExtremumDirection;
 use super::layout::{FactorIndexError, FactorTableLayout};
 use super::range_proof::{ExactIntRange, ExecutionTargetContract, IntegerRangeProof, ProvenIntWidth};
 use super::safety::{ReuseLegality, SafetyDeclineReason, SpaceSafetyReport};
+use super::seed::IncumbentState;
 use crate::lower::space::SpaceLoweringDescriptor;
 use std::collections::BTreeMap;
 
@@ -810,5 +811,58 @@ impl PrefixBoundTable {
             free_axis_bounds,
             total_bound,
         }))
+    }
+}
+
+/// Strict prefix-pruning decision against a verified feasible incumbent.
+#[allow(dead_code)] // Consumed by downstream optimization phases and tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrefixPruneDecision {
+    Keep,
+    EliminateStrict,
+    EmptySuffix,
+    Unseeded,
+}
+
+/// Return `true` only when `bound` strictly excludes every completion better than or tied with
+/// `incumbent_score` in `direction` (`bound == incumbent_score` always keeps).
+#[allow(dead_code)] // Consumed by downstream optimization phases and tests.
+#[must_use]
+pub const fn prefix_bound_strictly_eliminates(
+    direction: ExtremumDirection,
+    bound: i128,
+    incumbent_score: i128,
+) -> bool {
+    match direction {
+        ExtremumDirection::Min => bound > incumbent_score,
+        ExtremumDirection::Max => bound < incumbent_score,
+    }
+}
+
+/// Decide whether a prefix evaluation may be strictly pruned against `incumbent` in `direction`.
+#[allow(dead_code)] // Consumed by downstream optimization phases and tests.
+#[must_use]
+pub fn decide_prefix_pruning(
+    evaluation: &PrefixBoundEvaluation,
+    incumbent: &IncumbentState,
+    direction: ExtremumDirection,
+) -> PrefixPruneDecision {
+    match evaluation {
+        PrefixBoundEvaluation::EmptySuffix => PrefixPruneDecision::EmptySuffix,
+        PrefixBoundEvaluation::Bounded(breakdown) => {
+            if breakdown.direction != direction {
+                return PrefixPruneDecision::Keep;
+            }
+            match incumbent {
+                IncumbentState::Absent => PrefixPruneDecision::Unseeded,
+                IncumbentState::Present(inc) => {
+                    if prefix_bound_strictly_eliminates(direction, breakdown.total_bound, inc.score) {
+                        PrefixPruneDecision::EliminateStrict
+                    } else {
+                        PrefixPruneDecision::Keep
+                    }
+                }
+            }
+        }
     }
 }

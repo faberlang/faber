@@ -78,6 +78,10 @@ mod plan_test;
 mod prefix_bounds_test;
 
 #[cfg(test)]
+#[path = "prefix_bounds_oracle_test.rs"]
+mod prefix_bounds_oracle_test;
+
+#[cfg(test)]
 #[path = "range_proof_test.rs"]
 mod range_proof_test;
 
