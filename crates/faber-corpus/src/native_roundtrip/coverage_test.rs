@@ -732,3 +732,50 @@ fn write_coverage_outputs_is_deterministic_across_repeated_writes() {
         assert_eq!(a.ok(), b.ok(), "{filename} must be byte-identical");
     }
 }
+
+#[test]
+fn observe_source_bytes_resolves_embedded_en_pack_without_source_path() -> Result<(), String> {
+    let source = b"+++ toml\nlocale = \"en\"\n\n+++ faber\nlet integer x \xE2\x86\x90 1\n";
+    let sha = handroll::sha256_hex(source);
+    let trace = observe_source_bytes("inline-en.fab", "en", source, &sha, None, None)?;
+    assert_eq!(trace.status, TraceStatus::Observed);
+    assert_eq!(
+        trace.lexer_error_count, 0,
+        "unexpected lex errors: {:?}",
+        trace.observed_diagnostics
+    );
+    assert_eq!(
+        trace.parse_error_count, 0,
+        "unexpected parse errors: {:?}",
+        trace.observed_diagnostics
+    );
+    Ok(())
+}
+
+#[test]
+fn observe_source_bytes_normalizes_diagnostic_id_and_analyzes_real_case() -> Result<(), String> {
+    let rel = "corpus/reference/case/sections/program-and-tests.fab";
+    let abs = repo_root().join(rel);
+    let raw = fs::read(&abs).map_err(|error| error.to_string())?;
+    let sha = handroll::sha256_hex(&raw);
+    let lib = repo_root().join("native");
+    let trace = observe_source_bytes(rel, "en", &raw, &sha, Some(&abs), Some(&lib))?;
+    assert_eq!(trace.status, TraceStatus::Observed);
+    assert!(trace.analyze_ran);
+    assert!(trace.hir_available);
+
+    let bad_source =
+        b"+++ toml\nlocale = \"en\"\n\n+++ faber\nlet x \xE2\x86\x90 1 \xE2\x89\xA0 2\n";
+    let bad_sha = handroll::sha256_hex(bad_source);
+    let bad_trace = observe_source_bytes("bad.fab", "en", bad_source, &bad_sha, None, None)?;
+    assert!(
+        bad_trace
+            .observed_diagnostics
+            .iter()
+            .filter_map(|diag| diag.diagnostic_id.as_deref())
+            .all(|id| id.starts_with('E') || id.starts_with('W') || id.starts_with('I')),
+        "diagnostic_id should match id.to_string(): {:?}",
+        bad_trace.observed_diagnostics
+    );
+    Ok(())
+}

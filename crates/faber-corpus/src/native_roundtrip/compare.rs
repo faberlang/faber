@@ -32,7 +32,7 @@ use faber_cli_core::commands::format::{BatchReconstructError, reconstruct_docume
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Schema version written into every comparison summary record.
 pub const COMPARE_SCHEMA_VERSION: u32 = 1;
@@ -1572,6 +1572,18 @@ fn compare_emitted_row(
         );
     }
 
+    if !ctx.candidate_source_errors.is_empty() {
+        return finish_mismatch(
+            row,
+            candidate,
+            CompareFailureKind::IncompleteGeneration,
+            "emitted candidate carried source error diagnostics".to_owned(),
+            None,
+            ctx.clone(),
+            raw_artifacts.clone(),
+        );
+    }
+
     if !ctx.candidate_post_source_errors.is_empty() || !ctx.candidate_reanalysis_errors.is_empty() {
         return finish_mismatch(
             row,
@@ -1673,8 +1685,10 @@ fn compare_emitted_row(
         ref_test_str,
     ) {
         Ok(assembled) => {
-            ctx.section_warnings
-                .extend(assembled.warnings.iter().map(record_formatter_diagnostic));
+            extend_unique_diagnostics(
+                &mut ctx.section_warnings,
+                assembled.warnings.iter().map(record_formatter_diagnostic),
+            );
             ctx.unknown_sections.extend(assembled.unknown_sections);
             assembled.document
         }
@@ -1720,8 +1734,10 @@ fn compare_emitted_row(
         cand_test_str,
     ) {
         Ok(assembled) => {
-            ctx.section_warnings
-                .extend(assembled.warnings.iter().map(record_formatter_diagnostic));
+            extend_unique_diagnostics(
+                &mut ctx.section_warnings,
+                assembled.warnings.iter().map(record_formatter_diagnostic),
+            );
             ctx.unknown_sections.extend(assembled.unknown_sections);
             assembled.document
         }
@@ -1822,8 +1838,8 @@ fn compare_emitted_row(
         );
     }
 
-    ctx.section_warnings.extend(ref_canon.warnings);
-    ctx.section_warnings.extend(cand_canon.warnings);
+    extend_unique_diagnostics(&mut ctx.section_warnings, ref_canon.warnings);
+    extend_unique_diagnostics(&mut ctx.section_warnings, cand_canon.warnings);
     ctx.unknown_sections.extend(ref_canon.unknown_sections);
     ctx.unknown_sections.extend(cand_canon.unknown_sections);
     ctx.unknown_sections.sort();
@@ -2465,6 +2481,21 @@ fn line_and_column(bytes: &[u8], offset: usize) -> (usize, usize) {
     (line, column)
 }
 
+fn extend_unique_diagnostics(
+    target: &mut Vec<RecordedDiagnostic>,
+    incoming: impl IntoIterator<Item = RecordedDiagnostic>,
+) {
+    for diag in incoming {
+        if !target.contains(&diag) {
+            target.push(diag);
+        }
+    }
+}
+
+fn format_visible_line_ending(line: &str) -> String {
+    line.replace('\r', "\\r").replace('\n', "\\n")
+}
+
 fn build_bounded_preview(
     reference: &[u8],
     candidate: &[u8],
@@ -2473,8 +2504,8 @@ fn build_bounded_preview(
 ) -> (String, bool) {
     let ref_text = String::from_utf8_lossy(reference);
     let cand_text = String::from_utf8_lossy(candidate);
-    let ref_lines: Vec<&str> = ref_text.lines().collect();
-    let cand_lines: Vec<&str> = cand_text.lines().collect();
+    let ref_lines: Vec<&str> = ref_text.split_inclusive('\n').collect();
+    let cand_lines: Vec<&str> = cand_text.split_inclusive('\n').collect();
     let total_lines = ref_lines.len().max(cand_lines.len());
     let center = diff_line_1based.saturating_sub(1);
     let start = center.saturating_sub(limits.context_lines);
@@ -2492,15 +2523,49 @@ fn build_bounded_preview(
         let cand_line = cand_lines.get(idx).copied();
         let line_no = idx + 1;
         let entries: Vec<String> = match (ref_line, cand_line) {
-            (Some(left), Some(right)) if left == right => vec![format!(" {line_no}| {left}\n")],
-            (Some(left), Some(right)) => {
-                vec![
-                    format!("-{line_no}| {left}\n"),
-                    format!("+{line_no}| {right}\n"),
-                ]
+            (Some(left), Some(right)) if left == right => {
+                vec![format!(
+                    " {line_no}| {}\n",
+                    left.trim_end_matches(['\r', '\n'])
+                )]
             }
-            (Some(left), None) => vec![format!("-{line_no}| {left}\n")],
-            (None, Some(right)) => vec![format!("+{line_no}| {right}\n")],
+            (Some(left), Some(right)) => {
+                let left_body = left.trim_end_matches(['\r', '\n']);
+                let right_body = right.trim_end_matches(['\r', '\n']);
+                if left_body == right_body {
+                    vec![
+                        format!("-{line_no}| {}\n", format_visible_line_ending(left)),
+                        format!("+{line_no}| {}\n", format_visible_line_ending(right)),
+                    ]
+                } else {
+                    vec![
+                        format!("-{line_no}| {left_body}\n"),
+                        format!("+{line_no}| {right_body}\n"),
+                    ]
+                }
+            }
+            (Some(left), None) => {
+                let body = left.trim_end_matches(['\r', '\n']);
+                if body.is_empty() {
+                    vec![format!(
+                        "-{line_no}| {}\n",
+                        format_visible_line_ending(left)
+                    )]
+                } else {
+                    vec![format!("-{line_no}| {body}\n")]
+                }
+            }
+            (None, Some(right)) => {
+                let body = right.trim_end_matches(['\r', '\n']);
+                if body.is_empty() {
+                    vec![format!(
+                        "+{line_no}| {}\n",
+                        format_visible_line_ending(right)
+                    )]
+                } else {
+                    vec![format!("+{line_no}| {body}\n")]
+                }
+            }
             (None, None) => Vec::new(),
         };
         for entry in entries {
@@ -2538,14 +2603,21 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(handroll::sha256_hex(&bytes))
 }
 
-fn hash_directory_tree(root: &Path) -> Result<String, String> {
+pub(crate) fn hash_directory_tree(root: &Path) -> Result<String, String> {
     let canonical = fs::canonicalize(root)
         .map_err(|error| format!("cannot resolve directory {}: {error}", root.display()))?;
     if !canonical.is_dir() {
         return Err(format!("path is not a directory: {}", canonical.display()));
     }
+    let mut visited_dirs = BTreeSet::new();
     let mut files = Vec::new();
-    collect_tree_files(&canonical, &canonical, &mut files)?;
+    collect_tree_files(
+        &canonical,
+        &canonical,
+        Path::new(""),
+        &mut visited_dirs,
+        &mut files,
+    )?;
     files.sort_by(|left, right| left.0.cmp(&right.0));
     let mut buf = String::new();
     for (rel, sha) in files {
@@ -2560,12 +2632,27 @@ fn hash_directory_tree(root: &Path) -> Result<String, String> {
 fn collect_tree_files(
     dir: &Path,
     root: &Path,
+    rel_prefix: &Path,
+    visited_dirs: &mut BTreeSet<PathBuf>,
     out: &mut Vec<(String, String)>,
 ) -> Result<(), String> {
-    let mut entries = fs::read_dir(dir)
-        .map_err(|error| format!("cannot read directory {}: {error}", dir.display()))?
+    let canonical_dir = fs::canonicalize(dir)
+        .map_err(|error| format!("cannot resolve directory {}: {error}", dir.display()))?;
+    if !canonical_dir.starts_with(root) {
+        return Err(format!("directory symlink escapes root: {}", dir.display()));
+    }
+    if !visited_dirs.insert(canonical_dir.clone()) {
+        return Ok(());
+    }
+    let mut entries = fs::read_dir(&canonical_dir)
+        .map_err(|error| format!("cannot read directory {}: {error}", canonical_dir.display()))?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("cannot iterate directory {}: {error}", dir.display()))?;
+        .map_err(|error| {
+            format!(
+                "cannot iterate directory {}: {error}",
+                canonical_dir.display()
+            )
+        })?;
     entries.sort_by_key(std::fs::DirEntry::file_name);
     for entry in entries {
         let name = entry.file_name();
@@ -2573,17 +2660,26 @@ fn collect_tree_files(
             continue;
         }
         let path = entry.path();
-        let meta = fs::metadata(&path)
+        let meta = fs::symlink_metadata(&path)
             .map_err(|error| format!("cannot stat {}: {error}", path.display()))?;
-        if meta.is_dir() {
-            collect_tree_files(&path, root, out)?;
-        } else if meta.is_file() {
-            let rel = path
-                .strip_prefix(root)
-                .map_err(|error| format!("cannot relativize {}: {error}", path.display()))?
-                .to_string_lossy()
-                .replace('\\', "/");
-            let sha = sha256_file(&path)?;
+        let resolved = if meta.file_type().is_symlink() {
+            let target = fs::canonicalize(&path)
+                .map_err(|error| format!("cannot resolve symlink {}: {error}", path.display()))?;
+            if !target.starts_with(root) {
+                return Err(format!("symlink escapes root: {}", path.display()));
+            }
+            target
+        } else {
+            path
+        };
+        let target_meta = fs::metadata(&resolved)
+            .map_err(|error| format!("cannot stat {}: {error}", resolved.display()))?;
+        let child_rel = rel_prefix.join(&name);
+        if target_meta.is_dir() {
+            collect_tree_files(&resolved, root, &child_rel, visited_dirs, out)?;
+        } else if target_meta.is_file() {
+            let rel = child_rel.to_string_lossy().replace('\\', "/");
+            let sha = sha256_file(&resolved)?;
             out.push((rel, sha));
         }
     }

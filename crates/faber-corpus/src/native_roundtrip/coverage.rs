@@ -23,8 +23,11 @@ use crate::native_roundtrip::snapshot::{
 };
 use faber_cli_core::commands::format::prepare_format_session;
 use faber_cli_core::library::reconfigure_library_home_for_input_with_override;
+use radix::Target;
 use radix::module::diagnostics::{Diagnostic, Severity};
-use radix::module::driver::{AnalyzeRequest, AnalyzedModule, analyze_source, peel_raw_source};
+use radix::module::driver::{
+    AnalyzeRequest, AnalyzedModule, FileFrontmatter, analyze_source, peel_raw_source,
+};
 use radix::module::hir::visit::{
     HirVisitor, walk_expr as walk_hir_expr, walk_item, walk_stmt as walk_hir_stmt,
 };
@@ -768,9 +771,21 @@ pub fn observe_source_bytes(
         prepare_format_session(path, source).ok()
     });
 
+    let embedded_locale_pack = if prepared_session
+        .as_ref()
+        .and_then(|prepared| prepared.session.config.locale_pack.as_ref())
+        .is_none()
+        && !locale.is_empty()
+    {
+        faber_package::package::embedded_conversion_locale_pack(locale).ok()
+    } else {
+        None
+    };
+
     let lex_result = match prepared_session
         .as_ref()
         .and_then(|prepared| prepared.session.config.locale_pack.as_ref())
+        .or(embedded_locale_pack.as_ref())
     {
         Some(pack) => lex_with_locale_pack(peeled.body, pack),
         None => lex(peeled.body),
@@ -781,7 +796,7 @@ pub fn observe_source_bytes(
         observed_diagnostics.push(ObservedDiagnosticSummary {
             phase: "lex".to_owned(),
             code: err.diagnostic_id.map(|id| id.code().to_owned()),
-            diagnostic_id: err.diagnostic_id.map(|id| id.name().to_owned()),
+            diagnostic_id: err.diagnostic_id.map(|id| id.to_string()),
             severity: "error".to_owned(),
         });
     }
@@ -801,7 +816,7 @@ pub fn observe_source_bytes(
         observed_diagnostics.push(ObservedDiagnosticSummary {
             phase: "parse".to_owned(),
             code: err.diagnostic_id.map(|id| id.code().to_owned()),
-            diagnostic_id: err.diagnostic_id.map(|id| id.name().to_owned()),
+            diagnostic_id: err.diagnostic_id.map(|id| id.to_string()),
             severity: "error".to_owned(),
         });
     }
@@ -829,7 +844,16 @@ pub fn observe_source_bytes(
             .and_then(|path| path.to_str())
             .unwrap_or(case_id);
         let analyzed_res = match prepare_program_module_for_name(name, source, &prepared.session) {
-            Ok(module_prep) => {
+            Ok(mut module_prep) => {
+                module_prep.session.config.keep_authored_constants = true;
+                module_prep.session.config.target = Target::HirFaber;
+                if let Some(Ok(file_routes)) = peeled
+                    .frontmatter
+                    .as_ref()
+                    .and_then(FileFrontmatter::routes_result)
+                {
+                    module_prep.session.config.route_aliases.extend(file_routes);
+                }
                 analyze_ran = true;
                 analyze_source(
                     &module_prep.session,
@@ -846,6 +870,7 @@ pub fn observe_source_bytes(
         match analyzed_res {
             Ok(analyzed) => {
                 hir_available = true;
+                record_compiler_diagnostics(&analyzed.diagnostics, &mut observed_diagnostics);
                 observe_analyzed_module(
                     &analyzed,
                     &mut hir_families,
@@ -1627,7 +1652,7 @@ fn record_compiler_diagnostics(
         out.push(ObservedDiagnosticSummary {
             phase: diag.phase.to_string(),
             code: diag.code.map(str::to_owned),
-            diagnostic_id: diag.diagnostic_id.map(|id| id.name().to_owned()),
+            diagnostic_id: diag.diagnostic_id.map(|id| id.to_string()),
             severity: severity.to_owned(),
         });
     }

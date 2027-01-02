@@ -16,7 +16,7 @@ use faber_corpus::native_roundtrip::snapshot::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Loaded and offline-verified baseline snapshot artifacts.
 #[derive(Debug, Clone)]
@@ -196,9 +196,21 @@ pub fn resolve_cases_root_for_baseline(
             suite_dir.display()
         ));
     }
-    let cases_dir = read_suite_cases_dir(&suite_dir)?;
-    let cases_root = fs::canonicalize(suite_dir.join(&cases_dir))
+    let suite_abs = fs::canonicalize(&suite_dir).map_err(|error| {
+        format!(
+            "cannot resolve suite directory {}: {error}",
+            suite_dir.display()
+        )
+    })?;
+    let cases_dir = read_suite_cases_dir(&suite_abs)?;
+    let cases_root = fs::canonicalize(suite_abs.join(&cases_dir))
         .map_err(|error| format!("cannot resolve cases_dir {}: {error}", cases_dir.display()))?;
+    if !cases_root.starts_with(&suite_abs) {
+        return Err(format!(
+            "cases_dir symlink escapes suite root: {}",
+            cases_dir.display()
+        ));
+    }
     if !cases_root.is_dir() {
         return Err(format!(
             "resolved cases_dir is not a directory: {}",
@@ -227,9 +239,14 @@ fn read_suite_cases_dir(suite_dir: &Path) -> Result<PathBuf, String> {
             manifest_path.display()
         ));
     }
-    if header.cases_dir.is_absolute() {
+    if header.cases_dir.is_absolute()
+        || header
+            .cases_dir
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
         return Err(format!(
-            "cases_dir must be relative in {}",
+            "cases_dir must stay relative to suite root in {}",
             manifest_path.display()
         ));
     }
@@ -505,7 +522,13 @@ pub fn hash_library_tree(root: &Path) -> Result<String, String> {
     }
     let mut visited_dirs = std::collections::BTreeSet::new();
     let mut entries = BTreeMap::new();
-    collect_regular_files(&canonical, &canonical, &mut visited_dirs, &mut entries)?;
+    collect_regular_files(
+        &canonical,
+        &canonical,
+        Path::new(""),
+        &mut visited_dirs,
+        &mut entries,
+    )?;
     let mut buf = String::new();
     for (rel, sha) in entries {
         buf.push_str(&rel);
@@ -618,6 +641,7 @@ pub fn sanitize_case_id_for_dir(case_id: &str) -> String {
 fn collect_regular_files(
     dir: &Path,
     root: &Path,
+    rel_prefix: &Path,
     visited_dirs: &mut std::collections::BTreeSet<PathBuf>,
     out: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
@@ -665,14 +689,11 @@ fn collect_regular_files(
         };
         let target_meta = fs::metadata(&resolved)
             .map_err(|error| format!("cannot stat {}: {error}", resolved.display()))?;
+        let child_rel = rel_prefix.join(&name);
         if target_meta.is_dir() {
-            collect_regular_files(&resolved, root, visited_dirs, out)?;
+            collect_regular_files(&resolved, root, &child_rel, visited_dirs, out)?;
         } else if target_meta.is_file() {
-            let rel = resolved
-                .strip_prefix(root)
-                .map_err(|error| format!("cannot relativize {}: {error}", resolved.display()))?
-                .to_string_lossy()
-                .replace('\\', "/");
+            let rel = child_rel.to_string_lossy().replace('\\', "/");
             let sha = sha256_file(&resolved)?;
             out.insert(rel, sha);
         }
