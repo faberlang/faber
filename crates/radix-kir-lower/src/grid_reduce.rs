@@ -193,6 +193,9 @@ use radix_kir::{
 };
 use std::collections::HashMap;
 
+#[path = "grid_reduce_arg_rows.rs"]
+pub(crate) mod arg_rows;
+pub(crate) use arg_rows::build_arg_rows;
 #[path = "grid_reduce_rows.rs"]
 mod rows;
 pub(crate) use rows::build_rows;
@@ -877,7 +880,7 @@ pub(crate) fn check(spec: &GridReduceSpec) -> Result<(), LowerError> {
         });
     }
     if is_arg(spec.op) {
-        if spec.group.is_some() {
+        if spec.group.is_some() && !arg_rows::is_valid_grouped_arg_spec(spec) {
             return Err(shape(
                 "a grouped arg reduction (its result is a coordinate)",
             ));
@@ -999,6 +1002,10 @@ mod aligned_tests;
 #[cfg(test)]
 #[path = "grid_reduce_fault_test.rs"]
 mod fault_walk_tests;
+
+#[cfg(test)]
+#[path = "grid_reduce_arg_rows_test.rs"]
+mod grouped_arg_tests;
 
 #[cfg(test)]
 #[path = "grid_reduce_test.rs"]
@@ -1833,6 +1840,9 @@ pub fn build(
     }
     check(spec)?;
     if let Some(group) = &spec.group {
+        if is_arg(spec.op) {
+            return arg_rows::build_from_spec(spec, target, tier);
+        }
         return if spec.ordered {
             ordered_group::build(spec, group, target, tier)
         } else {

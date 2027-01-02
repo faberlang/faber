@@ -48,7 +48,7 @@ fn remaining_axis(group: &crate::scan::ScanGroup, extents: &[u64]) -> Option<usi
 }
 
 /// Compare two seen scores, breaking ties by original dense ordinal.
-fn better(
+pub(super) fn better(
     op: FoldOp,
     ty: ScalarType,
     value: Expr,
