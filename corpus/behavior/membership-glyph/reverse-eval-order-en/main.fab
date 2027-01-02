@@ -1,0 +1,80 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Reverse membership ∋ and ∌ evaluate LHS carrier before RHS probe exactly once in written order and snapshot a local carrier before RHS mutation."
+
+[case.expect]
+exit = 0
+
++++ faber
+import from "norma:console"
+
+fn trace_list(mut list<string> log, string tag, list<signed> values) → list<signed> {
+    log.append(tag)
+    return values
+}
+
+fn trace_set(mut list<string> log, string tag, set<string> values) → set<string> {
+    log.append(tag)
+    return values
+}
+
+fn trace_map(mut list<string> log, string tag, map<string, signed> values) → map<string, signed> {
+    log.append(tag)
+    return values
+}
+
+fn trace_int(mut list<string> log, string tag, signed value) → signed {
+    log.append(tag)
+    return value
+}
+
+fn trace_str(mut list<string> log, string tag, string value) → string {
+    log.append(tag)
+    return value
+}
+
+fn bump_box(mut list<signed> box, signed next, signed result) → signed {
+    box[0] ← next
+    return result
+}
+
+fn main_check() → void {
+    mut list<string> log ← []
+
+    assert trace_list(mut log, "L1", [1, 2, 3]) ∋ trace_int(mut log, "R1", 2)
+    assert trace_list(mut log, "L2", [1, 2, 3]) ∌ trace_int(mut log, "R2", 9)
+
+    mut set<string> s ← empty
+    s.add("a")
+    assert trace_set(mut log, "L3", s) ∋ trace_str(mut log, "R3", "a")
+    assert trace_set(mut log, "L4", s) ∌ trace_str(mut log, "R4", "z")
+
+    mut map<string, signed> m ← empty
+    m["k"] ← 42
+    assert trace_map(mut log, "L5", m) ∋ trace_str(mut log, "R5", "k")
+    assert trace_map(mut log, "L6", m) ∌ trace_str(mut log, "R6", "v")
+
+    assert trace_int(mut log, "LO1", 2) ‥ trace_int(mut log, "HI1", 5) ∋ trace_int(mut log, "P1", 3)
+    assert trace_int(mut log, "LO2", 2) … trace_int(mut log, "HI2", 5) ∌ trace_int(mut log, "P2", 6)
+
+    let list<string> expected ← ["L1", "R1", "L2", "R2", "L3", "R3", "L4", "R4", "L5", "R5", "L6", "R6", "LO1", "HI1", "P1", "LO2", "HI2", "P2"]
+    assert log.length() ≡ expected.length()
+    for exclusive expected.length() let i {
+        assert log[i] ≡ expected[i]
+    }
+
+    # Snapshot verification: LHS bounds are evaluated before RHS mutates the box.
+    mut list<signed> box ← [2]
+    assert box[0] ‥ box[0] + 3 ∋ bump_box(mut box, 10, 3)
+    assert box[0] ≡ 10
+
+    console.out ⇇ "§\n"("ok")
+}
+
+main {
+    main_check()
+}
+
++++ text stdout
+ok

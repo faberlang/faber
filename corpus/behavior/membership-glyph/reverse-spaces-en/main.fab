@@ -1,0 +1,55 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Reverse membership ∋ and ∌ support nominal spaces, agree with ∈ and ∉, narrow points inside branches, and evaluate the point operand once."
+
+[case.expect]
+exit = 0
+
++++ faber
+space Worker {
+    axis unsigned team ∈ exclusive 4
+    axis unsigned slot ∈ exclusive 2
+}
+
+space Senior = Worker { with team ≽ 2 }
+
+fn trace_point(mut list<string> log, string tag, point<Worker> w) → point<Worker> {
+    log.append(tag)
+    return w
+}
+
+main {
+    mut unsigned senior_count ← 0
+    mut unsigned junior_count ← 0
+
+    for from Worker let w {
+        assert Senior ∋ w ≡ w ∈ Senior
+        assert Senior ∌ w ≡ w ∉ Senior
+
+        if Senior ∋ w {
+            let point<Senior> s ← w
+            assert s.team ≽ 2
+            senior_count ← senior_count + 1
+        }
+        else {
+            junior_count ← junior_count + 1
+        }
+    }
+
+    assert senior_count ≡ 4
+    assert junior_count ≡ 4
+
+    mut list<string> log ← []
+    for from Worker let w {
+        if w.team ≡ 2 and w.slot ≡ 0 {
+            assert Senior ∋ trace_point(mut log, "P1", w)
+        }
+        if w.team ≡ 0 and w.slot ≡ 0 {
+            assert Senior ∌ trace_point(mut log, "P2", w)
+        }
+    }
+    assert log.length() ≡ 2
+    assert log[0] ≡ "P2"
+    assert log[1] ≡ "P1"
+}

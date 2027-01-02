@@ -363,11 +363,20 @@ impl FunctionBuilder<'_> {
             return self.lower_range_membership(op == HirBinOp::NotInRange, lhs, rhs, expr);
         }
         if matches!(op, HirBinOp::Contains | HirBinOp::NotContains) {
-            self.errors.push(MirError::unsupported(
-                expr.span,
-                "reverse membership (`∋` / `∌`) before host lowering is implemented",
-            ));
-            return None;
+            let negated = op == HirBinOp::NotContains;
+            let lhs_ty = lhs
+                .ty
+                .map(|ty| self.normalized_type(self.types.peel_access_marker(ty).1));
+            if matches!(lhs_ty, Some(Type::Space(_))) {
+                if self.is_dependent_space_expr(lhs) {
+                    return self.lower_dependent_space_membership(rhs, lhs, negated, expr);
+                }
+                return self.lower_point_space_membership(rhs, lhs, negated, expr);
+            }
+            if matches!(lhs_ty, Some(Type::Range(..))) {
+                return self.lower_reverse_range_membership(negated, lhs, rhs, expr);
+            }
+            return self.lower_reverse_between_comparison(negated, lhs, rhs, expr);
         }
         // Glyph products dispatch by operand family before the primitive `mir_bin_op` fallback
         // (which fails them closed).
@@ -852,6 +861,42 @@ impl FunctionBuilder<'_> {
         Some(self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: contained }, ty, expr.span))
     }
 
+    /// Lower `carrier ∋ probe` / `carrier ∌ probe` evaluating LHS before RHS into temporaries.
+    pub(super) fn lower_reverse_between_comparison(
+        &mut self,
+        negated: bool,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let collection = self.bind_eval_temp(lhs)?;
+        let value = self.bind_eval_temp(rhs)?;
+        let ty = self.expr_ty(expr)?;
+        let contained = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Contains),
+            vec![collection, value],
+            ty,
+            expr.span,
+        );
+        if !negated {
+            return Some(contained);
+        }
+        Some(self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: contained }, ty, expr.span))
+    }
+
+    /// Evaluate an expression once and bind non-constant, non-temp operands into a fresh temp so
+    /// written LHS-then-RHS evaluation order is preserved before executing the membership test.
+    fn bind_eval_temp(&mut self, expr: &HirExpression) -> Option<MirOperand> {
+        let value = self.lower_expr_value(expr)?;
+        if matches!(value, MirOperand::Constant(_) | MirOperand::Temp(_)) {
+            return Some(value);
+        }
+        let ty = self
+            .operand_storage_ty(&value)
+            .or_else(|| self.expr_ty(expr))?;
+        Some(self.assign_temp(MirValueKind::Operand(value), ty, expr.span))
+    }
+
     /// Classify a binary expression on `Type::Complex` operands into its `MirComplexOp`.
     fn complex_binary_op(
         &self,
@@ -1008,6 +1053,53 @@ impl FunctionBuilder<'_> {
             )
         } else {
             let interval = self.lower_expr_value(rhs)?;
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::IntervalContains),
+                vec![interval, value],
+                ty,
+                expr.span,
+            )
+        };
+        if !negated {
+            return Some(contained);
+        }
+        Some(self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: contained }, ty, expr.span))
+    }
+
+    /// Lower `range ∋ probe` / `range ∌ probe`, evaluating the range carrier (LHS) before the
+    /// probe (RHS) into temporaries. Step-free literal ranges compare bounds directly without
+    /// constructing an interval object; other ranges use `IntervalContains`.
+    pub(super) fn lower_reverse_range_membership(
+        &mut self,
+        negated: bool,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let ty = self.expr_ty(expr)?;
+        let contained = if let HirExpressionKind::Range { start, end, step: None, kind, .. } = &lhs.kind {
+            let low = self.bind_eval_temp(start)?;
+            let high = self.bind_eval_temp(end)?;
+            let value = self.bind_eval_temp(rhs)?;
+            let upper = if matches!(kind, HirRangeKind::Inclusive) {
+                MirBinOp::LtEq
+            } else {
+                MirBinOp::Lt
+            };
+            let above = self.assign_temp(
+                MirValueKind::Binary { op: MirBinOp::GtEq, lhs: value.clone(), rhs: low },
+                ty,
+                expr.span,
+            );
+            let below = self.assign_temp(MirValueKind::Binary { op: upper, lhs: value, rhs: high }, ty, expr.span);
+            self.assign_temp(
+                MirValueKind::Binary { op: MirBinOp::And, lhs: above, rhs: below },
+                ty,
+                expr.span,
+            )
+        } else {
+            let interval = self.bind_eval_temp(lhs)?;
+            let value = self.bind_eval_temp(rhs)?;
             self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::IntervalContains),
                 vec![interval, value],

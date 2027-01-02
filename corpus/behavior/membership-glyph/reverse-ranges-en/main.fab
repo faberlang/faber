@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+category = "range"
+summary = "Reverse membership ∋ and ∌ match forward ∈ and ∉ over exclusive, inclusive, empty, variable, and stepped ranges."
+
+[case.expect]
+exit = 0
+
++++ faber
+main {
+    # Exclusive range (2 ‥ 5)
+    assert 2 ‥ 5 ∋ 2
+    assert 2 ‥ 5 ∋ 4
+    assert ¬ (2 ‥ 5 ∋ 5)
+    assert 2 ‥ 5 ∌ 5
+    assert 5 ∉ 2 ‥ 5 ≡ 2 ‥ 5 ∌ 5
+    assert 2 ‥ 5 ∌ 1
+
+    # Inclusive range (2 … 5)
+    assert 2 … 5 ∋ 2
+    assert 2 … 5 ∋ 5
+    assert ¬ (2 … 5 ∌ 5)
+    assert 2 … 5 ∌ 6
+
+    # Empty range
+    assert ¬ (5 ‥ 5 ∋ 5)
+    assert 5 ‥ 5 ∌ 5
+
+    # Range variable (IntervalContains path)
+    let _ r ← 2 ‥ 5
+    assert r ∋ 3
+    assert r ∌ 5
+
+    # Stepped range (IntervalContains path)
+    let _ stepped ← 0 ‥ 10 step 2
+    assert stepped ∋ 4
+    assert stepped ∌ 3
+    assert 0 ‥ 10 step 2 ∋ 8
+    assert 0 ‥ 10 step 2 ∌ 9
+
+    # Integer flow narrowing on range reverse membership
+    let signed probe ← 3
+    if 0 ‥ 5 ∋ probe {
+        assert probe ≽ 0 and probe ≺ 5
+    }
+}

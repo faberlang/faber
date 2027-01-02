@@ -1,7 +1,7 @@
 +++ toml
 locale = "en"
 category = "comparison"
-summary = "Reverse membership glyphs ∋ and ∌ are refused explicitly with E2064 pending host semantics, including inside nested Boolean expressions."
+summary = "Reverse text membership glyphs ∋ and ∌ are refused explicitly with E2064 pending text containment semantics (#4959), including inside nested Boolean expressions."
 diagnostics = ["E2064"]
 
 [case.expect]
@@ -9,6 +9,6 @@ check_only = true
 
 +++ faber
 main {
-    let list<signed> xs ← [1, 2, 3]
-    let bool combined ← (xs ∋ 2) and ¬(xs ∌ 4)
+    let string text ← "hello"
+    let bool combined ← (text ∋ "el") and ¬(text ∌ "zz")
 }

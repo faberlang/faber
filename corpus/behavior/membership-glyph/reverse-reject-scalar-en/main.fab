@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Reverse membership rejects a non-collection scalar on the left with E0965."
+diagnostics = ["E0965"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let bool bad ← 5 ∋ 1
+}

@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Reverse membership ∋ and ∌ match forward ∈ and ∉ over lists, whole-element string lists, sets, maps (keys not values), empty containers, and enum lists."
+
+[case.expect]
+exit = 0
+
++++ faber
+enum Color {
+    red,
+    green,
+    blue
+}
+
+main {
+    # Lists
+    let list<signed> primes ← [2, 3, 5, 7]
+    assert primes ∋ 5
+    assert 5 ∈ primes ≡ primes ∋ 5
+    assert primes ∌ 4
+    assert 4 ∉ primes ≡ primes ∌ 4
+    assert ¬ (primes ∋ 4)
+    assert ¬ (primes ∌ 5)
+
+    # Whole-element matching on list<string>
+    let list<string> titles ← ["hello world", "faber"]
+    let string word ← "world"
+    assert word ∈ titles ≡ false
+    assert titles ∋ word ≡ false
+    assert titles ∌ word ≡ true
+    assert titles ∋ "faber"
+    assert titles ∌ "fab"
+
+    # Empty list
+    let list<signed> empty_list ← []
+    assert empty_list ∋ 1 ≡ false
+    assert empty_list ∌ 1 ≡ true
+
+    # Sets
+    mut set<string> seen ← empty
+    seen.add("alpha")
+    seen.add("beta")
+    assert seen ∋ "alpha"
+    assert seen ∌ "gamma"
+    assert "beta" ∈ seen ≡ seen ∋ "beta"
+    assert "gamma" ∉ seen ≡ seen ∌ "gamma"
+
+    # Empty set
+    let set<signed> empty_set ← empty
+    assert empty_set ∋ 1 ≡ false
+    assert empty_set ∌ 1 ≡ true
+
+    # Maps test keys, never values
+    mut map<string, string> inventory ← empty
+    inventory["word"] ← "value_only"
+    assert "word" ∈ inventory ≡ true
+    assert inventory ∋ "word" ≡ true
+    assert inventory ∌ "word" ≡ false
+    assert inventory ∋ "value_only" ≡ false
+    assert inventory ∌ "value_only" ≡ true
+
+    # Empty map
+    let map<string, signed> empty_map ← empty
+    assert empty_map ∋ "k" ≡ false
+    assert empty_map ∌ "k" ≡ true
+
+    # Enum value list
+    let Color c ← Color.green
+    assert [Color.red, Color.green] ∋ c
+    assert [Color.red, Color.blue] ∌ c
+}

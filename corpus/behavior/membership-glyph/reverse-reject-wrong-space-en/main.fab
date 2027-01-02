@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Reverse membership rejects an incompatible nominal point on the right with E2030."
+diagnostics = ["E2030"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Left {
+    axis unsigned x ∈ exclusive 3
+}
+
+space Right {
+    axis unsigned y ∈ exclusive 3
+}
+
+main {
+    for from Left let p {
+        let bool bad ← Right ∋ p
+    }
+}

@@ -3,11 +3,11 @@ embed = true
 term = "∋"
 explains = ["∋", "∌"]
 kind = "operator-group"
-grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "comparison", "array_literal", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "comparison", "expression", "literal"]
 productions = ["comparison"]
 category = "comparison"
 canonical = true
-summary = "Reverse membership glyphs (∋ and ∌) are reserved at the comparison tier pending host semantics."
+summary = "Reverse membership glyphs (∋ and ∌) check collections, ranges, and spaces on the host; text containment remains reserved pending #4959."
 syntax = "<carrier> ∋ <value> | <carrier> ∌ <value>"
 related = ["∈", "∉"]
 locale = "en"
@@ -21,18 +21,19 @@ check_only = true
 \texttt{carrier ∋ x} is the reverse membership comparison glyph (carrier on the
 left, member on the right) and \texttt{carrier ∌ x} is its negation. Both sit
 at the ordinary comparison tier alongside \texttt{∈} and \texttt{∉} and
-preserve written operand order and negation without swapping side-effecting
-operands.
+preserve written left-to-right operand evaluation order and negation without
+swapping side-effecting operands.
 
 \subsection*{Status}
-Syntax, parsing, HIR representation, formatting, and FHIR wire encoding carry
-both glyphs while host semantics are pending. Semantic checking currently
-refuses \texttt{∋} and \texttt{∌} explicitly with \texttt{E2064}.
+Collections (lists, sets, maps, and ledgers), numeric ranges, and nominal
+spaces support both \texttt{∋} and \texttt{∌} on the host. Text reverse
+containment remains explicitly refused with \texttt{E2064} pending text
+containment semantics (\texttt{\#4959}).
 
 +++ faber
 main {
-    let list<signed> xs ← [1, 2, 3]
-    let bool has_two ← xs ∋ 2
-    let bool lacks_four ← xs ∌ 4
-    let bool both ← (xs ∋ 2) and (xs ∌ 4)
+    let string text ← "abc"
+    let bool has_a ← text ∋ "a"
+    let bool lacks_z ← text ∌ "z"
+    let bool both ← (text ∋ "a") and (text ∌ "z")
 }
