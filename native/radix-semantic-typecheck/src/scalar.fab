@@ -1,0 +1,2434 @@
++++ toml
+locale = "en"
+
++++ faber
+# Scalar numeric typing, width/range arithmetic, literal shaping, and scalar operators (#5029).
+# Mirrors crates/radix-types/src/{numeric_width,numeric_range}.rs and
+# crates/radix-semantic-typecheck/src/typecheck/{numeric_twin,ops/{numeric,operands,compare,membership}}.rs
+# at freeze SHA 81146b3acc60905e7d9eaf24b5b4e73cdf69dcd3.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-hir:module" let hir
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag
+
+const unsigned MAX_ALIAS_PEEL_STEPS = 64
+const i128 I128_MAX_VAL = 170141183460469231731687303715884105727
+const i128 I64_MAX_VAL = 9223372036854775807
+const i128 I64_MIN_VAL = -9223372036854775808
+const i128 U64_MAX_VAL = 18446744073709551615
+const i128 I32_MAX_VAL = 2147483647
+const i128 I32_MIN_VAL = -2147483648
+const i128 U32_MAX_VAL = 4294967295
+const i128 I16_MAX_VAL = 32767
+const i128 I16_MIN_VAL = -32768
+const i128 U16_MAX_VAL = 65535
+const i128 I8_MAX_VAL = 127
+const i128 I8_MIN_VAL = -128
+const i128 U8_MAX_VAL = 255
+const f64 F16_OVERFLOW_THRESHOLD = 65520.0
+const f64 BF16_OVERFLOW_THRESHOLD = 3.39617752923046e+38
+const f64 F32_OVERFLOW_THRESHOLD = 3.4028235677973366e+38
+
+@ public
+enum ScalarFamily {
+    Plain,
+    Modular,
+    Saturating,
+    PolicyTrapping,
+    PolicySaturating,
+    FloatParam,
+    SignedParam,
+    UnsignedParam,
+    DecimalParam
+}
+
+@ public
+class NumericShape {
+    let table.Primitive prim
+    let bool has_width
+    let table.NumericWidth width
+    let ScalarFamily family
+    let bool is_decimal
+}
+
+@ public
+class IntInterval {
+    let i128 lo
+    let i128 hi
+    let bool exact_overflow
+}
+
+@ public
+class ScalarContext {
+    let unsigned unit_id
+    let string file
+    let bool is_device
+    let bool in_query_predicate
+    let ids.TypeId error_ty
+    mut set<u32> field_expr_ids
+    mut set<u32> space_def_ids
+    mut diag.DiagnosticBag bag
+}
+
+@ public
+enum ConversionKind {
+    Identity,
+    Widening,
+    Narrowing,
+    UnsignedToSigned,
+    SignedToFloat,
+    FloatToInt,
+    IntToDecimal,
+    DecimalToInt,
+    FloatPolicyWrap,
+    IntPolicyWrap,
+    Invalid
+}
+
+@ public
+class MembershipPlan {
+    let hir.HirBinOp op
+    let bool eval_lhs_first
+    let bool is_range
+    let bool is_reverse
+    let bool is_space
+    let ids.TypeId carrier_ty
+    let bool absence_lhs
+    let bool absence_rhs
+}
+
+fn i128_min_val() → i128 {
+    return -I128_MAX_VAL - 1
+}
+
+@ public
+fn scalar_family_tag(ScalarFamily fam) → unsigned {
+    match fam {
+        case Plain then return 0
+        case Modular then return 1
+        case Saturating then return 2
+        case PolicyTrapping then return 3
+        case PolicySaturating then return 4
+        case FloatParam then return 5
+        case SignedParam then return 6
+        case UnsignedParam then return 7
+        case DecimalParam then return 8
+    }
+}
+
+@ public
+fn scalar_family_equal(ScalarFamily a, ScalarFamily b) → bool {
+    return scalar_family_tag(a) ≡ scalar_family_tag(b)
+}
+
+@ public
+fn scalar_family_is_policy_float(ScalarFamily fam) → bool {
+    match fam {
+        case PolicyTrapping or PolicySaturating then return true
+        default then return false
+    }
+}
+
+@ public
+fn context_new(unsigned unit_id, string file, bool is_device, mut table.TypeTable types) → ScalarContext {
+    let ids.TypeId err_ty ← table.table_error(mut types)
+    return ScalarContext { unit_id ← unit_id, file ← file, is_device ← is_device, in_query_predicate ← false, error_ty ← err_ty, field_expr_ids ← empty, space_def_ids ← empty, bag ← diag.bag_new() }
+}
+
+@ public
+fn context_with_query_predicate(ScalarContext ctx, bool active) → ScalarContext {
+    return ScalarContext { unit_id ← ctx.unit_id, file ← ctx.file, is_device ← ctx.is_device, in_query_predicate ← active, error_ty ← ctx.error_ty, field_expr_ids ← ctx.field_expr_ids, space_def_ids ← ctx.space_def_ids, bag ← ctx.bag }
+}
+
+@ public
+fn context_mark_field_expr(mut ScalarContext ctx, hir.HirExprId expr_id) → void {
+    ctx.field_expr_ids.add(expr_id.index)
+}
+
+@ public
+fn context_mark_space_def(mut ScalarContext ctx, ids.DefId def_id) → void {
+    ctx.space_def_ids.add(def_id.raw)
+}
+
+@ public
+fn context_error_count(ScalarContext ctx) → unsigned {
+    return diag.bag_error_count(ctx.bag)
+}
+
+@ public
+fn context_warning_count(ScalarContext ctx) → unsigned {
+    return diag.bag_warning_count(ctx.bag)
+}
+
+@ public
+fn context_has_code(ScalarContext ctx, string code) → bool {
+    for from diag.bag_items(ctx.bag) let d {
+        let string ∪ none c ← d.code
+
+        if c ⊭ none and c ≡ code {
+            return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn emit_scalar_error(mut ScalarContext ctx, string code, string name, span_mod.Span sp, string message) → void {
+    mut diag.Diagnostic d ← diag.diagnostic_error(diag.Typecheck)
+    d ← diag.diagnostic_with_code(d, code)
+    d ← diag.diagnostic_with_diagnostic_id(d, name)
+    d ← diag.diagnostic_with_file_span(d, ctx.unit_id, ctx.file, sp)
+    d ← diag.diagnostic_with_message(d, message)
+    diag.bag_push(mut ctx.bag, d)
+}
+
+@ public
+fn emit_scalar_warning(mut ScalarContext ctx, string code, string name, span_mod.Span sp, string message) → void {
+    mut diag.Diagnostic d ← diag.diagnostic_warning(diag.Typecheck)
+    d ← diag.diagnostic_with_code(d, code)
+    d ← diag.diagnostic_with_diagnostic_id(d, name)
+    d ← diag.diagnostic_with_file_span(d, ctx.unit_id, ctx.file, sp)
+    d ← diag.diagnostic_with_message(d, message)
+    diag.bag_push(mut ctx.bag, d)
+}
+
+# --- Width queries and interval math (mirrors radix-types numeric_width/numeric_range) ---
+
+@ public
+fn numeric_width_is_signed_int(table.NumericWidth w) → bool {
+    match w {
+        case I8 or I16 or I32 or I64 then return true
+        case SignedBits let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn numeric_width_is_unsigned_int(table.NumericWidth w) → bool {
+    match w {
+        case U8 or U16 or U32 or U64 then return true
+        case UnsignedBits let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn numeric_width_is_fixed_int(table.NumericWidth w) → bool {
+    return numeric_width_is_signed_int(w) or numeric_width_is_unsigned_int(w)
+}
+
+@ public
+fn numeric_width_is_float(table.NumericWidth w) → bool {
+    match w {
+        case F16 or BF16 or F32 or F64 then return true
+        case FloatBits let ?, ?, ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn numeric_width_is_decimal(table.NumericWidth w) → bool {
+    match w {
+        case D64 then return true
+        case DecimalBits let ?, ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn numeric_width_bit_width(table.NumericWidth w) → u16 ∪ none {
+    match w {
+        case I8 or U8 then return 8
+        case I16 or U16 then return 16
+        case I32 or U32 then return 32
+        case I64 or U64 then return 64
+        case SignedBits let bits then return bits
+        case UnsignedBits let bits then return bits
+        default then return null
+    }
+}
+
+@ public
+fn numeric_width_equal(table.NumericWidth a, table.NumericWidth b) → bool {
+    return numeric_width_spelling(a) ≡ numeric_width_spelling(b)
+}
+
+@ public
+fn numeric_width_spelling(table.NumericWidth w) → string {
+    match w {
+        case I8 then return "i8"
+        case I16 then return "i16"
+        case I32 then return "i32"
+        case I64 then return "i64"
+        case SignedBits let bits then return "signed[§]"(bits)
+        case U8 then return "u8"
+        case U16 then return "u16"
+        case U32 then return "u32"
+        case U64 then return "u64"
+        case UnsignedBits let bits then return "unsigned[§]"(bits)
+        case F16 then return "f16"
+        case BF16 then return "bf16"
+        case F32 then return "f32"
+        case F64 then return "f64"
+        case D64 then return "d64"
+        case Inf then return "inf"
+        case FloatBits let sign, exp, mant then return "float[§, §, §]"(sign, exp, mant)
+        case DecimalBits let width, scale then return "decimal[§, §]"(width, scale)
+    }
+}
+
+fn signed_bits_interval(u16 bits) → IntInterval ∪ none {
+    if bits ≡ 128 then return IntInterval { lo ← i128_min_val(), hi ← I128_MAX_VAL, exact_overflow ← false }
+
+    if bits ≺ 2 or bits ≻ 127 {
+        return null
+    }
+
+    let i128 one ← 1
+    let u16 shift ← bits - 1
+    let i128 half ← one ⇐ shift
+    return IntInterval { lo ← -half, hi ← half - 1, exact_overflow ← false }
+}
+
+fn unsigned_bits_interval(u16 bits) → IntInterval ∪ none {
+    if bits ≺ 1 or bits ≻ 127 {
+        return null
+    }
+
+    let u16 shift ← 127 - bits
+    let i128 hi ← I128_MAX_VAL ⇒ shift
+    return IntInterval { lo ← 0, hi ← hi, exact_overflow ← false }
+}
+
+@ public
+fn numeric_width_int_range(table.NumericWidth w) → IntInterval ∪ none {
+    match w {
+        case I8 then return IntInterval { lo ← I8_MIN_VAL, hi ← I8_MAX_VAL, exact_overflow ← false }
+        case I16 then return IntInterval { lo ← I16_MIN_VAL, hi ← I16_MAX_VAL, exact_overflow ← false }
+        case I32 then return IntInterval { lo ← I32_MIN_VAL, hi ← I32_MAX_VAL, exact_overflow ← false }
+        case I64 then return IntInterval { lo ← I64_MIN_VAL, hi ← I64_MAX_VAL, exact_overflow ← false }
+        case U8 then return IntInterval { lo ← 0, hi ← U8_MAX_VAL, exact_overflow ← false }
+        case U16 then return IntInterval { lo ← 0, hi ← U16_MAX_VAL, exact_overflow ← false }
+        case U32 then return IntInterval { lo ← 0, hi ← U32_MAX_VAL, exact_overflow ← false }
+        case U64 then return IntInterval { lo ← 0, hi ← U64_MAX_VAL, exact_overflow ← false }
+        case SignedBits let bits then return signed_bits_interval(bits)
+        case UnsignedBits let bits then return unsigned_bits_interval(bits)
+        default then return null
+    }
+}
+
+@ public
+fn numeric_width_contains_i128(table.NumericWidth w, i128 value) → bool {
+    match w {
+        case Inf then return true
+        default {
+            let IntInterval ∪ none rng ← numeric_width_int_range(w)
+
+            if rng ⊨ none then return false
+
+            return value ≽ rng.lo and value ≼ rng.hi
+        }
+    }
+}
+
+# Matches Rust NumericWidth::float_rank: BF16 has no widening rank (equality only).
+fn float_rank(table.NumericWidth w) → unsigned ∪ none {
+    match w {
+        case F16 then return 0
+        case F32 then return 1
+        case F64 then return 2
+        default then return null
+    }
+}
+
+@ public
+fn numeric_width_is_widening_assignable(table.NumericWidth src, table.NumericWidth dst) → bool {
+    if numeric_width_equal(src, dst) then return true
+
+    match dst {
+        case Inf then return numeric_width_is_fixed_int(src)
+        default {}
+    }
+
+    let u16 ∪ none sb ← numeric_width_bit_width(src)
+    let u16 ∪ none db ← numeric_width_bit_width(dst)
+
+    if sb ⊭ none and db ⊭ none {
+        if numeric_width_is_signed_int(src) and numeric_width_is_signed_int(dst) {
+            return sb ≼ db
+        }
+
+        if numeric_width_is_unsigned_int(src) and numeric_width_is_unsigned_int(dst) {
+            return sb ≼ db
+        }
+
+        if numeric_width_is_unsigned_int(src) and numeric_width_is_signed_int(dst) {
+            return sb ≺ db
+        }
+    }
+
+    let unsigned ∪ none fr ← float_rank(src)
+    let unsigned ∪ none tr ← float_rank(dst)
+
+    if fr ⊭ none and tr ⊭ none {
+        return fr ≼ tr
+    }
+
+    return false
+}
+
+@ public
+fn numeric_width_is_conversion_widening(table.NumericWidth src, table.NumericWidth dst) → bool {
+    let bool u_to_s ← numeric_width_is_unsigned_int(src) and numeric_width_is_signed_int(dst)
+
+    if numeric_width_is_widening_assignable(src, dst) and ¬ u_to_s {
+        return true
+    }
+
+    match dst {
+        case F64 then return numeric_width_is_signed_int(src)
+        default then return false
+    }
+}
+
+# Matches Rust FloatFormat::overflows_f64: round-to-nearest ties-to-even overflow threshold.
+@ public
+fn float_width_overflows(table.NumericWidth w, f64 value) → bool {
+    if value.nan() or value.infinite() {
+        return false
+    }
+
+    let f64 mag ← abs value
+
+    match w {
+        case F16 then return mag ≽ F16_OVERFLOW_THRESHOLD
+        case BF16 then return mag ≽ BF16_OVERFLOW_THRESHOLD
+        case F32 then return mag ≽ F32_OVERFLOW_THRESHOLD
+        default then return false
+    }
+}
+
+fn float_precision_bits(table.NumericWidth w) → unsigned ∪ none {
+    match w {
+        case F16 then return 11
+        case BF16 then return 8
+        case F32 then return 24
+        case F64 then return 53
+        default then return null
+    }
+}
+
+fn significant_bits_i128(i128 value) → unsigned {
+    let i128 min_v ← i128_min_val()
+
+    if value ≡ 0 then return 0
+
+    if value ≡ min_v then return 1
+
+    mut i128 mag ← when value ≺ 0 then -value else value
+
+    for ∞ while mag % 2 ≡ 0 {
+        mag ← mag / 2
+    }
+
+    mut unsigned bits ← 0
+
+    for ∞ while mag ≻ 0 {
+        mag ← mag / 2
+        bits ↑
+    }
+
+    return bits
+}
+
+# Matches Rust numeric_width::float_holds_integer: significant bits (trailing zeros stripped)
+# <= format precision_bits AND finite without round-to-nearest overflow.
+@ public
+fn float_width_holds_integer(table.NumericWidth w, i128 value) → bool {
+    let unsigned ∪ none prec ← float_precision_bits(w)
+
+    if prec ⊨ none then return false
+
+    if value ≡ 0 then return true
+
+    let unsigned sig ← significant_bits_i128(value)
+
+    if sig ≻ prec then return false
+
+    let f64 v ↤ value ⊥ 0.0
+    return ¬ float_width_overflows(w, abs v)
+}
+
+fn smallest_pow2_unsigned_width(i128 hi) → table.NumericWidth {
+    if hi ≼ U8_MAX_VAL then return variant U8
+
+    if hi ≼ U16_MAX_VAL then return variant U16
+
+    if hi ≼ U32_MAX_VAL then return variant U32
+
+    if hi ≼ U64_MAX_VAL then return variant U64
+
+    return variant UnsignedBits { bits ← 128 }
+}
+
+fn smallest_pow2_signed_width(i128 lo, i128 hi) → table.NumericWidth {
+    if lo ≽ I8_MIN_VAL and hi ≼ I8_MAX_VAL {
+        return variant I8
+    }
+
+    if lo ≽ I16_MIN_VAL and hi ≼ I16_MAX_VAL {
+        return variant I16
+    }
+
+    if lo ≽ I32_MIN_VAL and hi ≼ I32_MAX_VAL {
+        return variant I32
+    }
+
+    if lo ≽ I64_MIN_VAL and hi ≼ I64_MAX_VAL {
+        return variant I64
+    }
+
+    return variant SignedBits { bits ← 128 }
+}
+
+@ public
+fn numeric_width_smallest_for_interval(IntInterval rng) → table.NumericWidth {
+    if rng.exact_overflow {
+        if rng.lo ≺ 0 then return variant SignedBits { bits ← 256 }
+
+        return variant UnsignedBits { bits ← 256 }
+    }
+
+    if rng.lo ≽ 0 then return smallest_pow2_unsigned_width(rng.hi)
+
+    return smallest_pow2_signed_width(rng.lo, rng.hi)
+}
+
+fn safe_add_i128(i128 a, i128 b) → i128 ∪ none {
+    let i128 min_v ← i128_min_val()
+
+    if b ≻ 0 and a ≻ I128_MAX_VAL - b {
+        return null
+    }
+
+    if b ≺ 0 and a ≺ min_v - b {
+        return null
+    }
+
+    return a + b
+}
+
+fn safe_sub_i128(i128 a, i128 b) → i128 ∪ none {
+    let i128 min_v ← i128_min_val()
+
+    if b ≺ 0 and a ≻ I128_MAX_VAL + b {
+        return null
+    }
+
+    if b ≻ 0 and a ≺ min_v + b {
+        return null
+    }
+
+    return a - b
+}
+
+fn safe_mul_pos_pos(i128 a, i128 b) → i128 ∪ none {
+    if a ≻ I128_MAX_VAL / b then return null
+
+    return a * b
+}
+
+fn safe_mul_neg_neg(i128 a, i128 b) → i128 ∪ none {
+    let i128 min_v ← i128_min_val()
+
+    if a ≡ min_v or b ≡ min_v {
+        return null
+    }
+
+    if -a ≻ I128_MAX_VAL / -b then return null
+
+    return a * b
+}
+
+fn safe_mul_mixed(i128 pos, i128 neg) → i128 ∪ none {
+    let i128 min_v ← i128_min_val()
+    # Faber `/` floors and `%` keeps the divisor's sign (>= 0 since pos > 0).
+    # When min_v = q * pos + r with r > 0, q * pos = min_v - r < min_v overflows.
+    let i128 q ← min_v / pos
+
+    if neg ≺ q then return null
+
+    if neg ≡ q and min_v % pos ≢ 0 then return null
+
+    return pos * neg
+}
+
+# Pre-checks overflow via division bounds before multiplying (never traps on i128 overflow).
+fn safe_mul_i128(i128 a, i128 b) → i128 ∪ none {
+    if a ≡ 0 or b ≡ 0 {
+        return 0
+    }
+
+    if a ≻ 0 and b ≻ 0 {
+        return safe_mul_pos_pos(a, b)
+    }
+
+    if a ≺ 0 and b ≺ 0 {
+        return safe_mul_neg_neg(a, b)
+    }
+
+    if a ≻ 0 then return safe_mul_mixed(a, b)
+
+    return safe_mul_mixed(b, a)
+}
+
+fn bit_len_i128(i128 value) → unsigned {
+    let i128 min_v ← i128_min_val()
+
+    if value ≡ 0 then return 0
+
+    if value ≡ min_v then return 128
+
+    mut i128 mag ← when value ≺ 0 then -value else value
+    mut unsigned bits ← 0
+
+    for ∞ while mag ≻ 0 {
+        mag ← mag / 2
+        bits ↑
+    }
+
+    return bits
+}
+
+fn smallest_pow2_byte_bits_u(unsigned needed) → u16 {
+    if needed ≼ 8 then return 8
+
+    if needed ≼ 16 then return 16
+
+    if needed ≼ 32 then return 32
+
+    if needed ≼ 64 then return 64
+
+    if needed ≼ 128 then return 128
+
+    if needed ≼ 256 then return 256
+
+    if needed ≼ 512 then return 512
+
+    if needed ≼ 1024 then return 1024
+
+    if needed ≼ 2048 then return 2048
+
+    if needed ≼ 4096 then return 4096
+
+    if needed ≼ 8192 then return 8192
+
+    if needed ≼ 16384 then return 16384
+
+    if needed ≼ 32768 then return 32768
+
+    return 65535
+}
+
+fn max_interval_bit_len(IntInterval rng) → unsigned {
+    let unsigned bl ← bit_len_i128(rng.lo)
+    let unsigned bh ← bit_len_i128(rng.hi)
+    return when bl ≽ bh then bl else bh
+}
+
+# Mirrors Rust ExactRange::mul + smallest_width_exact:
+# Uses exact i128 corners when representable, otherwise derives container width from bit lengths
+# (e.g. u64 * u64 -> max 64 + 64 = 128 bits, nonnegative -> UnsignedBits(128)).
+@ public
+fn mul_interval_width(IntInterval a, IntInterval b) → table.NumericWidth {
+    let IntInterval prod ← interval_mul(a, b)
+
+    if ¬ prod.exact_overflow {
+        return numeric_width_smallest_for_interval(prod)
+    }
+
+    let unsigned a_bits ← max_interval_bit_len(a)
+    let unsigned b_bits ← max_interval_bit_len(b)
+    let bool nonneg ← a.lo ≽ 0 and b.lo ≽ 0
+    let unsigned needed ← a_bits + b_bits
+
+    if needed ≻ 65535 then return variant Inf
+
+    if nonneg {
+        let u16 bw ← smallest_pow2_byte_bits_u(needed)
+
+        if bw ≡ 64 then return variant U64
+
+        return variant UnsignedBits { bits ← bw }
+    }
+
+    let u16 sbw ← smallest_pow2_byte_bits_u(needed + 1)
+
+    if sbw ≡ 64 then return variant I64
+
+    return variant SignedBits { bits ← sbw }
+}
+
+@ public
+fn interval_add(IntInterval a, IntInterval b) → IntInterval {
+    if a.exact_overflow or b.exact_overflow {
+        let i128 neg_flag ← when a.lo ≺ 0 or b.lo ≺ 0 then -1 else 0
+        return IntInterval { lo ← neg_flag, hi ← 0, exact_overflow ← true }
+    }
+
+    let i128 ∪ none lo ← safe_add_i128(a.lo, b.lo)
+    let i128 ∪ none hi ← safe_add_i128(a.hi, b.hi)
+
+    if lo ⊨ none or hi ⊨ none {
+        let i128 neg_flag ← when a.lo ≺ 0 or b.lo ≺ 0 then -1 else 0
+        return IntInterval { lo ← neg_flag, hi ← 0, exact_overflow ← true }
+    }
+
+    return IntInterval { lo ← lo, hi ← hi, exact_overflow ← false }
+}
+
+@ public
+fn interval_sub(IntInterval a, IntInterval b) → IntInterval {
+    if a.exact_overflow or b.exact_overflow {
+        return IntInterval { lo ← -1, hi ← 0, exact_overflow ← true }
+    }
+
+    let i128 ∪ none lo ← safe_sub_i128(a.lo, b.hi)
+    let i128 ∪ none hi ← safe_sub_i128(a.hi, b.lo)
+
+    if lo ⊨ none or hi ⊨ none {
+        return IntInterval { lo ← -1, hi ← 0, exact_overflow ← true }
+    }
+
+    return IntInterval { lo ← lo, hi ← hi, exact_overflow ← false }
+}
+
+fn min_i128(i128 a, i128 b) → i128 {
+    return when a ≼ b then a else b
+}
+
+fn max_i128(i128 a, i128 b) → i128 {
+    return when a ≽ b then a else b
+}
+
+fn overflow_interval(bool is_neg) → IntInterval {
+    let i128 neg_flag ← when is_neg then -1 else 0
+    return IntInterval { lo ← neg_flag, hi ← 0, exact_overflow ← true }
+}
+
+@ public
+fn interval_mul(IntInterval a, IntInterval b) → IntInterval {
+    let bool is_neg ← a.lo ≺ 0 or b.lo ≺ 0
+
+    if a.exact_overflow or b.exact_overflow {
+        return overflow_interval(is_neg)
+    }
+
+    let i128 ∪ none p00 ← safe_mul_i128(a.lo, b.lo)
+    let i128 ∪ none p01 ← safe_mul_i128(a.lo, b.hi)
+    let i128 ∪ none p10 ← safe_mul_i128(a.hi, b.lo)
+    let i128 ∪ none p11 ← safe_mul_i128(a.hi, b.hi)
+
+    if p00 ⊨ none or p01 ⊨ none {
+        return overflow_interval(is_neg)
+    }
+
+    if p10 ⊨ none or p11 ⊨ none {
+        return overflow_interval(is_neg)
+    }
+
+    let i128 lo ← min_i128(min_i128(p00, p01), min_i128(p10, p11))
+    let i128 hi ← max_i128(max_i128(p00, p01), max_i128(p10, p11))
+    return IntInterval { lo ← lo, hi ← hi, exact_overflow ← false }
+}
+
+@ public
+fn interval_neg(IntInterval a) → IntInterval {
+    if a.exact_overflow {
+        return IntInterval { lo ← -1, hi ← 0, exact_overflow ← true }
+    }
+
+    let i128 min_v ← i128_min_val()
+
+    if a.lo ≡ min_v {
+        return IntInterval { lo ← -1, hi ← 0, exact_overflow ← true }
+    }
+
+    return IntInterval { lo ← -a.hi, hi ← -a.lo, exact_overflow ← false }
+}
+
+@ public
+fn interval_hull(IntInterval a, IntInterval b) → IntInterval {
+    if a.exact_overflow or b.exact_overflow {
+        let i128 neg_flag ← when a.lo ≺ 0 or b.lo ≺ 0 then -1 else 0
+        return IntInterval { lo ← neg_flag, hi ← 0, exact_overflow ← true }
+    }
+
+    return IntInterval { lo ← min_i128(a.lo, b.lo), hi ← max_i128(a.hi, b.hi), exact_overflow ← false }
+}
+
+# --- Type peeling and NumericShape classification ---
+
+fn parse_u32_decimal(string s) → u32 ∪ none {
+    let list<b8> raw ↤ s
+
+    if raw.length() ≡ 0 then return null
+
+    mut u64 acc ← 0
+
+    for from raw let b {
+        let u8 ch ↤ b
+
+        if ch ≺ 48 or ch ≻ 57 then return null
+
+        let u64 digit ↤ (ch - 48) ⊥ 0
+        acc ← acc * 10 + digit
+    }
+
+    let u32 out ↤ acc ⊥ 0
+
+    if out ↦ u64 ≢ acc then return null
+
+    return out
+}
+
+fn form_is_error_key(table.TypeForm form) → bool {
+    return table.structural_key(form) ≡ "E"
+}
+
+fn form_ref_inner_index(table.TypeForm form) → u32 ∪ none {
+    let string key ← table.structural_key(form)
+
+    if ¬ key.starts_with("REF:") then return null
+
+    let list<string> parts ← key.split(":")
+
+    if parts.length() ≢ 3 then return null
+
+    return parse_u32_decimal(parts[2])
+}
+
+fn form_alias_target_index(table.TypeForm form) → u32 ∪ none {
+    let string key ← table.structural_key(form)
+
+    if ¬ key.starts_with("AL:") then return null
+
+    let list<string> parts ← key.split(":")
+
+    if parts.length() ≢ 3 then return null
+
+    return parse_u32_decimal(parts[2])
+}
+
+fn form_array_elem_index(table.TypeForm form) → u32 ∪ none {
+    let string key ← table.structural_key(form)
+
+    if ¬ key.starts_with("AR:") then return null
+
+    let list<string> parts ← key.split(":")
+
+    if parts.length() ≢ 2 then return null
+
+    return parse_u32_decimal(parts[1])
+}
+
+@ public
+fn peel_access_and_alias(table.TypeTable t, ids.TypeId ty) → ids.TypeId {
+    mut ids.TypeId current ← ty
+
+    for exclusive MAX_ALIAS_PEEL_STEPS {
+        let table.TypeForm ∪ none form ← table.table_get(t, current) ⊥ null
+
+        if form ⊨ none then return current
+
+        let u32 ∪ none ref_inner ← form_ref_inner_index(form)
+
+        if ref_inner ⊭ none {
+            current ← ids.type_id_new(t.unit, ref_inner)
+            continue
+        }
+
+        let u32 ∪ none alias_target ← form_alias_target_index(form)
+
+        if alias_target ⊭ none {
+            current ← ids.type_id_new(t.unit, alias_target)
+            continue
+        }
+
+        return current
+    }
+
+    return current
+}
+
+@ public
+fn is_error_type(table.TypeTable t, ids.TypeId ty) → bool {
+    let ids.TypeId resolved ← peel_access_and_alias(t, ty)
+    let table.TypeForm ∪ none form ← table.table_get(t, resolved) ⊥ null
+
+    if form ⊨ none then return true
+
+    return form_is_error_key(form)
+}
+
+# Mirrors #5253 is_none_carrier: peels access markers and aliases up to 64 hops.
+@ public
+fn is_none_carrier(table.TypeTable t, ids.TypeId ty) → bool {
+    mut ids.TypeId current ← ty
+
+    for exclusive MAX_ALIAS_PEEL_STEPS {
+        let table.TypeForm ∪ none form ← table.table_get(t, current) ⊥ null
+
+        if form ⊨ none then return false
+
+        let u32 ∪ none ref_inner ← form_ref_inner_index(form)
+
+        if ref_inner ⊭ none {
+            current ← ids.type_id_new(t.unit, ref_inner)
+            continue
+        }
+
+        let u32 ∪ none alias_target ← form_alias_target_index(form)
+
+        if alias_target ⊭ none {
+            current ← ids.type_id_new(t.unit, alias_target)
+            continue
+        }
+
+        match form {
+            case Prim let prim then return table.primitive_tag(prim) ≡ 4
+            default then return false
+        }
+    }
+
+    return false
+}
+
+@ public
+fn nullable_inner(table.TypeTable t, ids.TypeId ty) → ids.TypeId ∪ none {
+    let ids.TypeId resolved ← peel_access_and_alias(t, ty)
+    let table.TypeForm ∪ none form ← table.table_get(t, resolved) ⊥ null
+
+    if form ⊨ none then return null
+
+    match form {
+        case Option let inner then return ids.type_id_new(t.unit, inner)
+        default then return null
+    }
+}
+
+@ public
+fn is_bool_type(table.TypeTable t, ids.TypeId ty) → bool {
+    let ids.TypeId resolved ← peel_access_and_alias(t, ty)
+    let table.TypeForm ∪ none form ← table.table_get(t, resolved) ⊥ null
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let prim then return table.primitive_tag(prim) ≡ 3
+        default then return false
+    }
+}
+
+@ public
+fn is_text_type(table.TypeTable t, ids.TypeId ty) → bool {
+    let ids.TypeId resolved ← peel_access_and_alias(t, ty)
+    let table.TypeForm ∪ none form ← table.table_get(t, resolved) ⊥ null
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let prim {
+            let u32 tag ← table.primitive_tag(prim)
+            return tag ≡ 0 or tag ≡ 13
+        }
+        default then return false
+    }
+}
+
+@ public
+fn is_rational_type(table.TypeTable t, ids.TypeId ty) → bool {
+    let ids.TypeId resolved ← peel_access_and_alias(t, ty)
+    let table.TypeForm ∪ none form ← table.table_get(t, resolved) ⊥ null
+
+    if form ⊨ none then return false
+
+    match form {
+        case Rational then return true
+        default then return false
+    }
+}
+
+fn shape_for_prim(table.Primitive prim) → NumericShape ∪ none {
+    switch table.primitive_tag(prim) {
+        case 1, 15 then return NumericShape { prim ← table.Int, has_width ← true, width ← variant I64, family ← Plain, is_decimal ← false }
+        case 16 then return NumericShape { prim ← table.Int, has_width ← true, width ← variant U64, family ← Plain, is_decimal ← false }
+        case 2 then return NumericShape { prim ← table.Float, has_width ← true, width ← variant F64, family ← Plain, is_decimal ← false }
+        case 17 then return NumericShape { prim ← table.Int, has_width ← true, width ← variant D64, family ← Plain, is_decimal ← true }
+        default then return null
+    }
+}
+
+fn family_from_int_policy(table.IntPolicy p) → ScalarFamily {
+    match p {
+        case IntTrapping then return Plain
+        case IntWrapping then return Modular
+        case IntSaturating then return Saturating
+    }
+}
+
+fn family_from_float_policy(table.FloatPolicy p) → ScalarFamily {
+    match p {
+        case FloatTrapping then return PolicyTrapping
+        case FloatSaturating then return PolicySaturating
+    }
+}
+
+@ public
+fn classify_numeric_shape(table.TypeTable t, ids.TypeId ty) → NumericShape ∪ none {
+    let ids.TypeId resolved ← peel_access_and_alias(t, ty)
+    let table.TypeForm ∪ none form ← table.table_get(t, resolved) ⊥ null
+
+    if form ⊨ none then return null
+
+    match form {
+        case Prim let prim then return shape_for_prim(prim)
+        case SizedNumeric let prim, width then return NumericShape { prim ← prim, has_width ← true, width ← width, family ← Plain, is_decimal ← numeric_width_is_decimal(width) }
+        case ModularWord let width then return NumericShape { prim ← table.Int, has_width ← true, width ← width, family ← Modular, is_decimal ← numeric_width_is_decimal(width) }
+        case SaturatingWord let width then return NumericShape { prim ← table.Int, has_width ← true, width ← width, family ← Saturating, is_decimal ← numeric_width_is_decimal(width) }
+        case RangedInt let policy, width, ?, ? then return NumericShape { prim ← table.Int, has_width ← true, width ← width, family ← family_from_int_policy(policy), is_decimal ← numeric_width_is_decimal(width) }
+        case PolicyFloat let policy, width then return NumericShape { prim ← table.Float, has_width ← true, width ← width, family ← family_from_float_policy(policy), is_decimal ← false }
+        case RangedFloat let policy, width, ?, ?, ? then return NumericShape { prim ← table.Float, has_width ← true, width ← width, family ← family_from_float_policy(policy), is_decimal ← false }
+        default then return null
+    }
+}
+
+@ public
+fn numeric_shape_without_integer_policy(NumericShape shape) → NumericShape {
+    let bool is_plain_int ← shape.prim ≡ table.Int and ¬ shape.is_decimal
+    let bool is_int_policy ← scalar_family_equal(shape.family, Modular) or scalar_family_equal(shape.family, Saturating)
+
+    if is_plain_int and is_int_policy {
+        return NumericShape { prim ← shape.prim, has_width ← shape.has_width, width ← shape.width, family ← Plain, is_decimal ← shape.is_decimal }
+    }
+
+    return shape
+}
+
+@ public
+fn numeric_shapes_match(table.TypeTable t, ids.TypeId lhs, ids.TypeId rhs) → bool {
+    let NumericShape ∪ none ls ← classify_numeric_shape(t, lhs)
+    let NumericShape ∪ none rs ← classify_numeric_shape(t, rhs)
+
+    if ls ⊨ none or rs ⊨ none {
+        return false
+    }
+
+    if ls.prim ≢ rs.prim or ls.has_width ≢ rs.has_width {
+        return false
+    }
+
+    if ¬ scalar_family_equal(ls.family, rs.family) then return false
+
+    if ls.has_width and ¬ numeric_width_equal(ls.width, rs.width) {
+        return false
+    }
+
+    return true
+}
+
+@ public
+fn intern_sized_int(mut table.TypeTable t, table.NumericWidth w) → ids.TypeId {
+    return table.table_intern(mut t, variant SizedNumeric { prim ← table.Int, width ← w })
+}
+
+@ public
+fn intern_sized_float(mut table.TypeTable t, table.NumericWidth w) → ids.TypeId {
+    return table.table_intern(mut t, variant SizedNumeric { prim ← table.Float, width ← w })
+}
+
+fn record_expr_ty(mut hir.HirModule m, hir.HirExprId expr_id, ids.TypeId ty) → ids.TypeId {
+    hir.module_set_expr_type(mut m, expr_id, ty) ⊥ pass
+    return ty
+}
+
+# --- Literal typing with expected-type propagation ---
+
+fn type_int_literal(mut hir.HirModule m, mut ScalarContext ctx, u64 value, ids.TypeId ∪ none expected, span_mod.Span sp) → ids.TypeId {
+    let i128 val ← value
+
+    if expected ⊭ none {
+        let NumericShape ∪ none es ← classify_numeric_shape(m.types, expected)
+
+        if es ⊭ none and es.prim ≡ table.Int and ¬ es.is_decimal and es.has_width {
+            if numeric_width_contains_i128(es.width, val) {
+                return intern_sized_int(mut m.types, es.width)
+            }
+
+            emit_scalar_error(mut ctx, "E0972", "IntLiteralOutOfRange", sp, "integer literal § out of range for §"(value, numeric_width_spelling(es.width)))
+            return ctx.error_ty
+        }
+    }
+
+    return table.table_primitive(m.types, table.Signed)
+}
+
+fn type_float_literal(mut hir.HirModule m, mut ScalarContext ctx, f64 value, ids.TypeId ∪ none expected, span_mod.Span sp) → ids.TypeId {
+    if expected ⊭ none {
+        let NumericShape ∪ none es ← classify_numeric_shape(m.types, expected)
+
+        if es ⊭ none and es.prim ≡ table.Float and es.has_width {
+            if float_width_overflows(es.width, value) {
+                emit_scalar_error(mut ctx, "E0886", "FloatConstantOutOfRange", sp, "float literal overflows §"(numeric_width_spelling(es.width)))
+                return ctx.error_ty
+            }
+
+            return intern_sized_float(mut m.types, es.width)
+        }
+    }
+
+    return table.table_primitive(m.types, table.Float)
+}
+
+fn type_float_text_literal(mut hir.HirModule m, mut ScalarContext ctx, f64 value, ids.TypeId ∪ none expected, span_mod.Span sp) → ids.TypeId {
+    if expected ⊭ none {
+        let NumericShape ∪ none es ← classify_numeric_shape(m.types, expected)
+
+        if es ⊭ none and es.is_decimal {
+            return peel_access_and_alias(m.types, expected)
+        }
+    }
+
+    return type_float_literal(mut m, mut ctx, value, expected, sp)
+}
+
+fn type_bigint_literal(mut hir.HirModule m, mut ScalarContext ctx, ids.TypeId ∪ none expected, span_mod.Span sp) → ids.TypeId {
+    if expected ⊭ none {
+        let NumericShape ∪ none es ← classify_numeric_shape(m.types, expected)
+
+        if es ⊭ none and es.prim ≡ table.Int and es.has_width {
+            match es.width {
+                case Inf then return intern_sized_int(mut m.types, variant Inf)
+                default {}
+            }
+        }
+    }
+
+    emit_scalar_error(mut ctx, "E0972", "IntLiteralOutOfRange", sp, "integer literal exceeds u64 without inf destination")
+    return ctx.error_ty
+}
+
+fn type_lit_value(mut hir.HirModule m, mut ScalarContext ctx, hir.HirLiteral lit, ids.TypeId ∪ none expected, span_mod.Span sp) → ids.TypeId {
+    match lit {
+        case hir.HirLiteral.Int let value then return type_int_literal(mut m, mut ctx, value, expected, sp)
+        case IntText let value, ? then return type_int_literal(mut m, mut ctx, value, expected, sp)
+        case BigInt let ? then return type_bigint_literal(mut m, mut ctx, expected, sp)
+        case hir.HirLiteral.Float let value then return type_float_literal(mut m, mut ctx, value, expected, sp)
+        case FloatText let value, ? then return type_float_text_literal(mut m, mut ctx, value, expected, sp)
+        case hir.HirLiteral.Infinity or hir.HirLiteral.NaN then return table.table_primitive(m.types, table.Float)
+        case StringLit let ? then return table.table_primitive(m.types, table.String)
+        case AsciiLit let ? then return table.table_primitive(m.types, table.Ascii)
+        case BytesLit let ? then return table.table_primitive(m.types, table.Bytes)
+        case BoolLit let ? then return table.table_primitive(m.types, table.Bool)
+        case NullLit then return table.table_primitive(m.types, table.None)
+    }
+}
+
+@ public
+fn type_literal(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, ids.TypeId ∪ none expected) → ids.TypeId {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return ctx.error_ty
+
+    match node.kind {
+        case hir.HirExpressionKind.Literal let lit {
+            let ids.TypeId result ← type_lit_value(mut m, mut ctx, lit, expected, node.span)
+            return record_expr_ty(mut m, expr_id, result)
+        }
+        default then return record_expr_ty(mut m, expr_id, ctx.error_ty)
+    }
+}
+
+# --- Family mismatch and binary numeric operator typing ---
+
+fn either_policy_float(NumericShape a, NumericShape b) → bool {
+    return scalar_family_is_policy_float(a.family) or scalar_family_is_policy_float(b.family)
+}
+
+fn shapes_conflict_for_numeric_bin(NumericShape lhs, NumericShape rhs) → bool {
+    let NumericShape lp ← numeric_shape_without_integer_policy(lhs)
+    let NumericShape rp ← numeric_shape_without_integer_policy(rhs)
+
+    if ¬ scalar_family_equal(lp.family, rp.family) then return true
+
+    if either_policy_float(lp, rp) and (lp.has_width ≢ rp.has_width or ¬ numeric_width_equal(lp.width, rp.width)) {
+        return true
+    }
+
+    return false
+}
+
+fn emit_family_mismatch(mut ScalarContext ctx, NumericShape lhs, NumericShape rhs, span_mod.Span sp) → void {
+    if either_policy_float(lhs, rhs) {
+        emit_scalar_error(mut ctx, "E1231", "PolicyFloatFamilyMismatch", sp, "incompatible policy float family or width")
+        return
+    }
+
+    emit_scalar_error(mut ctx, "E1203", "SemanticNumericArithmeticOperandsIdentical011", sp, "numeric operands require identical width and family")
+}
+
+@ public
+fn check_numeric_bin(hir.HirModule m, mut ScalarContext ctx, ids.TypeId lhs_ty, ids.TypeId rhs_ty, span_mod.Span sp) → ids.TypeId {
+    if is_error_type(m.types, lhs_ty) or is_error_type(m.types, rhs_ty) {
+        return ctx.error_ty
+    }
+
+    let NumericShape ∪ none ls ← classify_numeric_shape(m.types, lhs_ty)
+    let NumericShape ∪ none rs ← classify_numeric_shape(m.types, rhs_ty)
+
+    if ls ⊨ none or rs ⊨ none {
+        emit_scalar_error(mut ctx, "E1208", "SemanticNumericOperandsRequired011", sp, "numeric operands required")
+        return ctx.error_ty
+    }
+
+    if shapes_conflict_for_numeric_bin(ls, rs) {
+        emit_family_mismatch(mut ctx, ls, rs, sp)
+        return ctx.error_ty
+    }
+
+    if ls.prim ≡ table.Float or rs.prim ≡ table.Float {
+        return table.table_primitive(m.types, table.Float)
+    }
+
+    return table.table_primitive(m.types, table.Signed)
+}
+
+fn check_arithmetic_family_crossing(mut ScalarContext ctx, NumericShape ls, NumericShape rs, span_mod.Span sp) → bool {
+    if ls.prim ≡ rs.prim and ls.is_decimal ≡ rs.is_decimal {
+        return false
+    }
+
+    let bool l_f64 ← ls.prim ≡ table.Float and ls.has_width and numeric_width_equal(ls.width, variant F64)
+    let bool r_f64 ← rs.prim ≡ table.Float and rs.has_width and numeric_width_equal(rs.width, variant F64)
+
+    if ctx.is_device and (l_f64 or r_f64) {
+        emit_scalar_error(mut ctx, "E1183", "KernelFloatWideningRequiresConversion", sp, "kernel float widening to f64 requires explicit conversion")
+        return true
+    }
+
+    emit_scalar_error(mut ctx, "E1204", "NumericFamilyCrossingRequiresConversion", sp, "mixing integer, decimal, and float requires explicit conversion")
+    return true
+}
+
+fn try_widen_plain_pair(mut hir.HirModule m, mut ScalarContext ctx, NumericShape ls, NumericShape rs, span_mod.Span sp) → ids.TypeId ∪ none {
+    if ¬ scalar_family_equal(ls.family, Plain) or ¬ scalar_family_equal(rs.family, Plain) {
+        return null
+    }
+
+    if ¬ ls.has_width or ¬ rs.has_width or numeric_width_equal(ls.width, rs.width) {
+        return null
+    }
+
+    mut table.NumericWidth joined ← ls.width
+
+    if numeric_width_is_widening_assignable(ls.width, rs.width) {
+        joined ← rs.width
+    }
+    elif ¬ numeric_width_is_widening_assignable(rs.width, ls.width) {
+        return null
+    }
+
+    if ctx.is_device and ls.prim ≡ table.Float and numeric_width_equal(joined, variant F64) {
+        emit_scalar_error(mut ctx, "E1183", "KernelFloatWideningRequiresConversion", sp, "kernel float widening to f64 requires explicit conversion")
+        return ctx.error_ty
+    }
+
+    if ls.prim ≡ table.Int and ¬ ls.is_decimal {
+        return intern_sized_int(mut m.types, joined)
+    }
+
+    return intern_sized_float(mut m.types, joined)
+}
+
+@ public
+fn check_numeric_arithmetic_bin(mut hir.HirModule m, mut ScalarContext ctx, ids.TypeId lhs_ty, ids.TypeId rhs_ty, span_mod.Span sp) → ids.TypeId {
+    if is_error_type(m.types, lhs_ty) or is_error_type(m.types, rhs_ty) {
+        return ctx.error_ty
+    }
+
+    let NumericShape ∪ none lraw ← classify_numeric_shape(m.types, lhs_ty)
+    let NumericShape ∪ none rraw ← classify_numeric_shape(m.types, rhs_ty)
+
+    if lraw ⊨ none or rraw ⊨ none {
+        emit_scalar_error(mut ctx, "E1208", "SemanticNumericOperandsRequired011", sp, "numeric operands required")
+        return ctx.error_ty
+    }
+
+    # Ruling 51: integer cell store policies strip to plain width during arithmetic.
+    let NumericShape ls ← numeric_shape_without_integer_policy(lraw)
+    let NumericShape rs ← numeric_shape_without_integer_policy(rraw)
+
+    if check_arithmetic_family_crossing(mut ctx, ls, rs, sp) {
+        return ctx.error_ty
+    }
+
+    let ids.TypeId ∪ none widened ← try_widen_plain_pair(mut m, mut ctx, ls, rs, sp)
+
+    if widened ⊭ none then return widened
+
+    if ls.prim ≢ rs.prim or ls.has_width ≢ rs.has_width or (ls.has_width and ¬ numeric_width_equal(ls.width, rs.width)) {
+        emit_family_mismatch(mut ctx, ls, rs, sp)
+        return ctx.error_ty
+    }
+
+    if ¬ scalar_family_equal(ls.family, rs.family) {
+        emit_family_mismatch(mut ctx, ls, rs, sp)
+        return ctx.error_ty
+    }
+
+    if ls.prim ≡ table.Int and ¬ ls.is_decimal and ls.has_width {
+        return intern_sized_int(mut m.types, ls.width)
+    }
+
+    if ls.prim ≡ table.Float and ls.has_width {
+        return intern_sized_float(mut m.types, ls.width)
+    }
+
+    return peel_access_and_alias(m.types, lhs_ty)
+}
+
+@ public
+fn check_integer_bin(mut hir.HirModule m, mut ScalarContext ctx, ids.TypeId lhs_ty, ids.TypeId rhs_ty, span_mod.Span sp) → ids.TypeId {
+    if is_error_type(m.types, lhs_ty) or is_error_type(m.types, rhs_ty) {
+        return ctx.error_ty
+    }
+
+    let NumericShape ∪ none lraw ← classify_numeric_shape(m.types, lhs_ty)
+    let NumericShape ∪ none rraw ← classify_numeric_shape(m.types, rhs_ty)
+
+    if lraw ⊨ none or rraw ⊨ none or lraw.prim ≢ table.Int or rraw.prim ≢ table.Int {
+        emit_scalar_error(mut ctx, "E1174", "SemanticIntegerOperandsRequired011", sp, "integer operands required")
+        return ctx.error_ty
+    }
+
+    let NumericShape ls ← numeric_shape_without_integer_policy(lraw)
+    let NumericShape rs ← numeric_shape_without_integer_policy(rraw)
+
+    if ¬ ls.has_width or ¬ rs.has_width or ¬ numeric_width_equal(ls.width, rs.width) {
+        emit_scalar_error(mut ctx, "E1245", "SameWidthIntegerOperandsRequired", sp, "same-width integer operands required")
+        return ctx.error_ty
+    }
+
+    return intern_sized_int(mut m.types, ls.width)
+}
+
+@ public
+fn check_bool_bin(hir.HirModule m, mut ScalarContext ctx, ids.TypeId lhs_ty, ids.TypeId rhs_ty, span_mod.Span sp) → ids.TypeId {
+    let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+
+    if is_error_type(m.types, lhs_ty) or is_error_type(m.types, rhs_ty) {
+        return bool_ty
+    }
+
+    if ¬ is_bool_type(m.types, lhs_ty) or ¬ is_bool_type(m.types, rhs_ty) {
+        emit_scalar_error(mut ctx, "E1113", "SemanticBooleanOperandsRequired011", sp, "boolean operands required")
+    }
+
+    return bool_ty
+}
+
+# Host exact interval-based arithmetic result typing (e.g., u8 + u8 → u16, u8 - u8 → i16).
+@ public
+fn check_arithmetic_range_result(mut hir.HirModule m, ScalarContext ctx, hir.HirBinOp op, ids.TypeId lhs_ty, ids.TypeId rhs_ty, span_mod.Span ?) → ids.TypeId ∪ none {
+    if ctx.is_device then return null
+
+    let NumericShape ∪ none lraw ← classify_numeric_shape(m.types, lhs_ty)
+    let NumericShape ∪ none rraw ← classify_numeric_shape(m.types, rhs_ty)
+
+    if lraw ⊨ none or rraw ⊨ none {
+        return null
+    }
+
+    if lraw.prim ≢ table.Int or rraw.prim ≢ table.Int or lraw.is_decimal or rraw.is_decimal {
+        return null
+    }
+
+    if ¬ lraw.has_width or ¬ rraw.has_width {
+        return null
+    }
+
+    let IntInterval ∪ none la ← numeric_width_int_range(lraw.width)
+    let IntInterval ∪ none rb ← numeric_width_int_range(rraw.width)
+
+    if la ⊨ none or rb ⊨ none {
+        return null
+    }
+
+    match op {
+        case Add then return intern_sized_int(mut m.types, numeric_width_smallest_for_interval(interval_add(la, rb)))
+        case Sub then return intern_sized_int(mut m.types, numeric_width_smallest_for_interval(interval_sub(la, rb)))
+        case Mul then return intern_sized_int(mut m.types, mul_interval_width(la, rb))
+        default then return null
+    }
+}
+
+# --- #5253 Absence-aware predicate helpers ---
+
+fn absence_inner_if_field_read(ScalarContext ctx, table.TypeTable t, hir.HirExprId expr_id, ids.TypeId ty) → ids.TypeId ∪ none {
+    if ¬ ctx.in_query_predicate then return null
+
+    if expr_id.index ∉ ctx.field_expr_ids then return null
+
+    return nullable_inner(t, ty)
+}
+
+fn record_absence_pair(mut hir.HirModule m, ScalarContext ctx, hir.HirExprId expr_id, hir.HirExprId lhs_id, ids.TypeId lhs_ty, hir.HirExprId rhs_id, ids.TypeId rhs_ty) → void {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return
+
+    let ids.TypeId ∪ none li ← absence_inner_if_field_read(ctx, m.types, lhs_id, lhs_ty)
+    let ids.TypeId ∪ none ri ← absence_inner_if_field_read(ctx, m.types, rhs_id, rhs_ty)
+
+    if li ⊭ none or ri ⊭ none {
+        table.table_record_absence_predicate(mut m.types, node.hir_id, li ⊭ none, ri ⊭ none) ⊥ pass
+    }
+}
+
+fn unwrap_absence_ty(ScalarContext ctx, table.TypeTable t, hir.HirExprId expr_id, ids.TypeId ty) → ids.TypeId {
+    let ids.TypeId ∪ none inner ← absence_inner_if_field_read(ctx, t, expr_id, ty)
+
+    if inner ⊭ none then return inner
+
+    return ty
+}
+
+# --- Equality, ordering, and membership (#5253 & #5259) ---
+
+fn is_approx_eq_op(hir.HirBinOp op) → bool {
+    match op {
+        case ApproxEq or ApproxNotEq or FuzzyEq or FuzzyNotEq then return true
+        default then return false
+    }
+}
+
+fn is_exact_identity_op(hir.HirBinOp op) → bool {
+    match op {
+        case Is or IsNot then return true
+        default then return false
+    }
+}
+
+fn is_integer_value_pair(table.TypeTable t, ids.TypeId lhs_ty, ids.TypeId rhs_ty) → bool {
+    let NumericShape ∪ none ls ← classify_numeric_shape(t, lhs_ty)
+    let NumericShape ∪ none rs ← classify_numeric_shape(t, rhs_ty)
+
+    if ls ⊨ none or rs ⊨ none {
+        return false
+    }
+
+    return ls.prim ≡ table.Int and rs.prim ≡ table.Int and ¬ ls.is_decimal and ¬ rs.is_decimal
+}
+
+fn unwrap_float_literal_value(hir.HirModule m, hir.HirExprId expr_id) → f64 ∪ none {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return null
+
+    match node.kind {
+        case hir.HirExpressionKind.Literal let lit {
+            match lit {
+                case hir.HirLiteral.Float let value then return value
+                case FloatText let value, ? then return value
+                default then return null
+            }
+        }
+        case Unary let op, operand {
+            if op ⊨ Neg {
+                let f64 ∪ none inner ← unwrap_float_literal_value(m, operand)
+
+                if inner ⊭ none then return -inner
+            }
+
+            return null
+        }
+        default then return null
+    }
+}
+
+fn unwrap_int_literal_value(hir.HirModule m, hir.HirExprId expr_id) → i128 ∪ none {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return null
+
+    match node.kind {
+        case hir.HirExpressionKind.Literal let lit {
+            match lit {
+                case hir.HirLiteral.Int let value then return value
+                case IntText let value, ? then return value
+                default then return null
+            }
+        }
+        case Unary let op, operand {
+            if op ⊨ Neg {
+                let i128 ∪ none inner ← unwrap_int_literal_value(m, operand)
+
+                if inner ⊭ none then return -inner
+            }
+
+            return null
+        }
+        default then return null
+    }
+}
+
+# Rechecks a syntactic float or int literal beside a plain peer of the same family
+# (mirrors check_float_literal_beside_plain_float and equality_constant_exempt).
+# Unwraps absence-aware field peers when active so query-predicate `opt_f32 == 1.0` shapes `1.0` to `f32`.
+fn recheck_literal_beside_plain_peer(mut hir.HirModule m, ScalarContext ctx, hir.HirExprId lit_id, ids.TypeId lit_ty, hir.HirExprId peer_id, ids.TypeId peer_ty, bool allow_absence_unwrap) → ids.TypeId {
+    if ctx.is_device then return lit_ty
+
+    let ids.TypeId effective_peer ← when allow_absence_unwrap then unwrap_absence_ty(ctx, m.types, peer_id, peer_ty) else peer_ty
+    let NumericShape ∪ none ps ← classify_numeric_shape(m.types, effective_peer)
+
+    if ps ⊨ none or ¬ scalar_family_equal(ps.family, Plain) or ¬ ps.has_width {
+        return lit_ty
+    }
+
+    if ps.prim ≡ table.Float {
+        let f64 ∪ none fv ← unwrap_float_literal_value(m, lit_id)
+
+        if fv ⊭ none and ¬ float_width_overflows(ps.width, fv) {
+            let ids.TypeId shaped ← intern_sized_float(mut m.types, ps.width)
+            return record_expr_ty(mut m, lit_id, shaped)
+        }
+
+        return lit_ty
+    }
+
+    if ps.prim ≡ table.Int and ¬ ps.is_decimal {
+        let i128 ∪ none iv ← unwrap_int_literal_value(m, lit_id)
+
+        if iv ⊭ none and numeric_width_contains_i128(ps.width, iv) {
+            let ids.TypeId shaped ← intern_sized_int(mut m.types, ps.width)
+            return record_expr_ty(mut m, lit_id, shaped)
+        }
+    }
+
+    return lit_ty
+}
+
+fn check_exact_equality_gate(hir.HirModule m, mut ScalarContext ctx, ids.TypeId lhs_ty, ids.TypeId rhs_ty, bool either_nil, bool is_identity, span_mod.Span sp) → void {
+    if either_nil then return
+
+    if ¬ is_identity and is_integer_value_pair(m.types, lhs_ty, rhs_ty) then return
+
+    let bool same ← table.table_equals(m.types, peel_access_and_alias(m.types, lhs_ty), peel_access_and_alias(m.types, rhs_ty)) ⊥ false
+
+    if ¬ same {
+        emit_scalar_error(mut ctx, "E0872", "EqualityExactTypesRequired", sp, "exact equality requires matching types")
+    }
+}
+
+@ public
+fn check_equality_expr(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirBinOp op, hir.HirExprId lhs_id, hir.HirExprId rhs_id) → ids.TypeId {
+    let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return record_expr_ty(mut m, expr_id, bool_ty)
+
+    let ids.TypeId init_lhs ← check_scalar_expr(mut m, mut ctx, lhs_id, null)
+    let ids.TypeId init_rhs ← check_scalar_expr(mut m, mut ctx, rhs_id, null)
+
+    if is_error_type(m.types, init_lhs) or is_error_type(m.types, init_rhs) {
+        return record_expr_ty(mut m, expr_id, bool_ty)
+    }
+
+    let bool is_identity ← is_exact_identity_op(op)
+    let bool allow_unwrap ← ¬ is_identity and ¬ is_none_carrier(m.types, init_lhs) and ¬ is_none_carrier(m.types, init_rhs)
+    let ids.TypeId raw_rhs ← recheck_literal_beside_plain_peer(mut m, ctx, rhs_id, init_rhs, lhs_id, init_lhs, allow_unwrap)
+    let ids.TypeId raw_lhs ← recheck_literal_beside_plain_peer(mut m, ctx, lhs_id, init_lhs, rhs_id, raw_rhs, allow_unwrap)
+
+    # #5253: skip absence-aware recording/unwrapping when either side is none or op is is/is not.
+    let bool either_nil ← is_none_carrier(m.types, raw_lhs) or is_none_carrier(m.types, raw_rhs)
+    let bool skip_absence ← either_nil or is_identity
+
+    if ¬ skip_absence {
+        record_absence_pair(mut m, ctx, expr_id, lhs_id, raw_lhs, rhs_id, raw_rhs)
+    }
+
+    let ids.TypeId lhs_ty ← when skip_absence then raw_lhs else unwrap_absence_ty(ctx, m.types, lhs_id, raw_lhs)
+    let ids.TypeId rhs_ty ← when skip_absence then raw_rhs else unwrap_absence_ty(ctx, m.types, rhs_id, raw_rhs)
+
+    if is_approx_eq_op(op) {
+        check_approx_eq_pair(m, mut ctx, op, lhs_ty, rhs_ty, node.span)
+        return record_expr_ty(mut m, expr_id, bool_ty)
+    }
+
+    # Separate exact-type gate from absence-recording skip: `is`/`is not` still runs the gate.
+    check_exact_equality_gate(m, mut ctx, lhs_ty, rhs_ty, either_nil, is_identity, node.span)
+    return record_expr_ty(mut m, expr_id, bool_ty)
+}
+
+fn check_approx_eq_pair(hir.HirModule m, mut ScalarContext ctx, hir.HirBinOp op, ids.TypeId lhs_ty, ids.TypeId rhs_ty, span_mod.Span sp) → void {
+    let NumericShape ∪ none ls ← classify_numeric_shape(m.types, lhs_ty)
+    let NumericShape ∪ none rs ← classify_numeric_shape(m.types, rhs_ty)
+    let bool is_fuzzy ← op ⊨ FuzzyEq or op ⊨ FuzzyNotEq
+
+    if is_fuzzy and (ls ⊨ none or rs ⊨ none) {
+        emit_scalar_error(mut ctx, "E1211", "NumericValueEqualityOperandsRequired", sp, "fuzzy equality requires numeric operands")
+        return
+    }
+
+    let bool same ← table.table_equals(m.types, peel_access_and_alias(m.types, lhs_ty), peel_access_and_alias(m.types, rhs_ty)) ⊥ false
+
+    if same {
+        if op ⊨ ApproxEq or op ⊨ ApproxNotEq {
+            emit_scalar_warning(mut ctx, "W0065", "RedundantValueEquality", sp, "redundant promoted equality on identical types")
+        }
+
+        return
+    }
+
+    if ls ⊨ none or rs ⊨ none {
+        emit_scalar_error(mut ctx, "E1211", "NumericValueEqualityOperandsRequired", sp, "promoted equality requires compatible numeric operands")
+        return
+    }
+
+    let ids.TypeId ? ← check_numeric_bin(m, mut ctx, lhs_ty, rhs_ty, sp)
+}
+
+@ public
+fn check_ordering_expr(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirExprId lhs_id, hir.HirExprId rhs_id) → ids.TypeId {
+    let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return record_expr_ty(mut m, expr_id, bool_ty)
+
+    let ids.TypeId raw_lhs ← check_scalar_expr(mut m, mut ctx, lhs_id, null)
+    let ids.TypeId raw_rhs ← check_scalar_expr(mut m, mut ctx, rhs_id, null)
+
+    if is_error_type(m.types, raw_lhs) or is_error_type(m.types, raw_rhs) {
+        return record_expr_ty(mut m, expr_id, bool_ty)
+    }
+
+    # #5253: skip absence-aware unwrapping when either side is none.
+    let bool either_nil ← is_none_carrier(m.types, raw_lhs) or is_none_carrier(m.types, raw_rhs)
+
+    if ¬ either_nil {
+        record_absence_pair(mut m, ctx, expr_id, lhs_id, raw_lhs, rhs_id, raw_rhs)
+    }
+
+    let ids.TypeId lhs_ty ← when either_nil then raw_lhs else unwrap_absence_ty(ctx, m.types, lhs_id, raw_lhs)
+    let ids.TypeId rhs_ty ← when either_nil then raw_rhs else unwrap_absence_ty(ctx, m.types, rhs_id, raw_rhs)
+
+    if is_text_type(m.types, lhs_ty) and is_text_type(m.types, rhs_ty) {
+        return record_expr_ty(mut m, expr_id, bool_ty)
+    }
+
+    let ids.TypeId ? ← check_numeric_bin(m, mut ctx, lhs_ty, rhs_ty, node.span)
+    return record_expr_ty(mut m, expr_id, bool_ty)
+}
+
+fn membership_elem_or_key(table.TypeTable t, ids.TypeId carrier_ty) → ids.TypeId ∪ none {
+    let ids.TypeId resolved ← peel_access_and_alias(t, carrier_ty)
+    let table.TypeForm ∪ none form ← table.table_get(t, resolved) ⊥ null
+
+    if form ⊨ none then return null
+
+    let u32 ∪ none arr_elem ← form_array_elem_index(form)
+
+    if arr_elem ⊭ none then return ids.type_id_new(t.unit, arr_elem)
+
+    match form {
+        case BoundedArray let elem, ? then return ids.type_id_new(t.unit, elem)
+        case RangedArray let elem, ?, ?, ? then return ids.type_id_new(t.unit, elem)
+        case Set let elem then return ids.type_id_new(t.unit, elem)
+        case Map let key, ? then return ids.type_id_new(t.unit, key)
+        case Ledger let key, ? then return ids.type_id_new(t.unit, key)
+        default then return null
+    }
+}
+
+fn validate_membership_member(hir.HirModule m, mut ScalarContext ctx, ids.TypeId member_ty, ids.TypeId carrier_ty, span_mod.Span member_sp, span_mod.Span carrier_sp) → bool {
+    if is_error_type(m.types, carrier_ty) {
+        emit_scalar_error(mut ctx, "E0963", "MembershipOperandUnresolved", carrier_sp, "membership carrier type is unresolved")
+        return false
+    }
+
+    if is_text_type(m.types, carrier_ty) {
+        if ¬ is_text_type(m.types, member_ty) {
+            emit_scalar_error(mut ctx, "E0962", "MembershipOperandTypeMismatch", member_sp, "text membership requires text substring")
+        }
+
+        return true
+    }
+
+    let ids.TypeId ∪ none elem_ty ← membership_elem_or_key(m.types, carrier_ty)
+
+    if elem_ty ⊨ none {
+        emit_scalar_error(mut ctx, "E0965", "MembershipRequiresCollection", carrier_sp, "membership requires collection, range, space, or text")
+        return false
+    }
+
+    let bool match_exact ← table.table_equals(m.types, peel_access_and_alias(m.types, member_ty), peel_access_and_alias(m.types, elem_ty)) ⊥ false
+
+    if match_exact then return false
+
+    let NumericShape ∪ none ms ← classify_numeric_shape(m.types, member_ty)
+    let NumericShape ∪ none es ← classify_numeric_shape(m.types, elem_ty)
+
+    if ms ⊭ none and es ⊭ none and ms.prim ≡ table.Int and es.prim ≡ table.Int and ms.has_width and es.has_width and numeric_width_is_widening_assignable(ms.width, es.width) {
+        return false
+    }
+
+    emit_scalar_error(mut ctx, "E0962", "MembershipOperandTypeMismatch", member_sp, "member type does not match collection element or key type")
+    return false
+}
+
+fn empty_membership_plan(hir.HirBinOp op, bool is_range, bool is_reverse, ids.TypeId error_ty) → MembershipPlan {
+    return MembershipPlan { op ← op, eval_lhs_first ← true, is_range ← is_range, is_reverse ← is_reverse, is_space ← false, carrier_ty ← error_ty, absence_lhs ← false, absence_rhs ← false }
+}
+
+class MembershipSides {
+    let ids.TypeId member_ty
+    let ids.TypeId carrier_raw
+    let span_mod.Span member_sp
+    let span_mod.Span carrier_sp
+    let hir.HirExprId carrier_id
+}
+
+fn orient_membership_sides(bool is_reverse, ids.TypeId lhs_ty, ids.TypeId rhs_ty, hir.HirExpression lhs_node, hir.HirExpression rhs_node, hir.HirExprId lhs_id, hir.HirExprId rhs_id) → MembershipSides {
+    if is_reverse {
+        return MembershipSides { member_ty ← rhs_ty, carrier_raw ← lhs_ty, member_sp ← rhs_node.span, carrier_sp ← lhs_node.span, carrier_id ← lhs_id }
+    }
+
+    return MembershipSides { member_ty ← lhs_ty, carrier_raw ← rhs_ty, member_sp ← lhs_node.span, carrier_sp ← rhs_node.span, carrier_id ← rhs_id }
+}
+
+fn check_membership_sides(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirBinOp op, bool is_range, bool is_reverse, ids.TypeId lhs_ty, ids.TypeId rhs_ty, hir.HirExpression lhs_node, hir.HirExpression rhs_node, hir.HirExpression node, hir.HirExprId lhs_id, hir.HirExprId rhs_id) → MembershipPlan {
+    let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+    let MembershipSides sides ← orient_membership_sides(is_reverse, lhs_ty, rhs_ty, lhs_node, rhs_node, lhs_id, rhs_id)
+    let ids.TypeId ∪ none unwrapped ← absence_inner_if_field_read(ctx, m.types, sides.carrier_id, sides.carrier_raw)
+    let bool abs_lhs ← is_reverse and unwrapped ⊭ none
+    let bool abs_rhs ← ¬ is_reverse and unwrapped ⊭ none
+
+    if abs_lhs or abs_rhs {
+        table.table_record_absence_predicate(mut m.types, node.hir_id, abs_lhs, abs_rhs) ⊥ pass
+    }
+
+    let ids.TypeId carrier_ty ← when unwrapped ⊭ none then unwrapped else sides.carrier_raw
+    let bool is_text_carrier ← when is_range then false else validate_membership_member(m, mut ctx, sides.member_ty, carrier_ty, sides.member_sp, sides.carrier_sp)
+
+    if is_range {
+        let ids.TypeId ? ← check_numeric_bin(m, mut ctx, lhs_ty, rhs_ty, node.span)
+    }
+
+    let bool eval_lhs_first ← is_reverse or is_range or is_text_carrier
+    let ids.TypeId ? ← record_expr_ty(mut m, expr_id, bool_ty)
+    return MembershipPlan { op ← op, eval_lhs_first ← eval_lhs_first, is_range ← is_range, is_reverse ← is_reverse, is_space ← false, carrier_ty ← carrier_ty, absence_lhs ← abs_lhs, absence_rhs ← abs_rhs }
+}
+
+# #5259: Typechecking preserves written operand order (LHS then RHS) without swapping HIR.
+# Forward non-text collection membership records eval_lhs_first = false for the legacy host contract;
+# forward text/range/space and all reverse (∋/∌) containment record eval_lhs_first = true.
+@ public
+fn check_membership_expr(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirBinOp op, hir.HirExprId lhs_id, hir.HirExprId rhs_id) → MembershipPlan {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return empty_membership_plan(op, false, false, ctx.error_ty)
+
+    let bool is_reverse ← op ⊨ Contains or op ⊨ NotContains
+    let bool is_range ← op ⊨ InRange or op ⊨ NotInRange
+
+    # Written order: check LHS first, then RHS; never swap HIR operands.
+    let ids.TypeId lhs_ty ← check_scalar_expr(mut m, mut ctx, lhs_id, null)
+    let ids.TypeId rhs_ty ← check_scalar_expr(mut m, mut ctx, rhs_id, null)
+    let hir.HirExpression ∪ none lhs_node ← hir.module_expr(m, lhs_id) ⊥ null
+
+    if lhs_node ⊨ none then return empty_membership_plan(op, is_range, is_reverse, ctx.error_ty)
+
+    let hir.HirExpression ∪ none rhs_node ← hir.module_expr(m, rhs_id) ⊥ null
+
+    if rhs_node ⊨ none then return empty_membership_plan(op, is_range, is_reverse, ctx.error_ty)
+
+    return check_membership_sides(mut m, mut ctx, expr_id, op, is_range, is_reverse, lhs_ty, rhs_ty, lhs_node, rhs_node, node, lhs_id, rhs_id)
+}
+
+# --- Explicit conversions and static ascriptions ---
+
+fn classify_int_conversion(NumericShape ls, NumericShape rs) → ConversionKind {
+    if ¬ scalar_family_equal(ls.family, rs.family) then return IntPolicyWrap
+
+    if ¬ ls.has_width or ¬ rs.has_width {
+        return Invalid
+    }
+
+    if numeric_width_is_unsigned_int(ls.width) and numeric_width_is_signed_int(rs.width) {
+        return UnsignedToSigned
+    }
+
+    if numeric_width_is_widening_assignable(ls.width, rs.width) then return Widening
+
+    return Narrowing
+}
+
+fn classify_float_conversion(NumericShape ls, NumericShape rs) → ConversionKind {
+    if ¬ scalar_family_equal(ls.family, rs.family) then return FloatPolicyWrap
+
+    if ls.has_width and rs.has_width and numeric_width_is_widening_assignable(ls.width, rs.width) {
+        return Widening
+    }
+
+    return Narrowing
+}
+
+fn is_plain_int_shape(NumericShape s) → bool {
+    return s.prim ≡ table.Int and ¬ s.is_decimal
+}
+
+@ public
+fn classify_explicit_conversion(table.TypeTable t, ids.TypeId src_ty, ids.TypeId dst_ty, bool has_rounding_param) → ConversionKind {
+    let ids.TypeId src ← peel_access_and_alias(t, src_ty)
+    let ids.TypeId dst ← peel_access_and_alias(t, dst_ty)
+    let bool same ← table.table_equals(t, src, dst) ⊥ false
+
+    if same then return Identity
+
+    let NumericShape ∪ none ls ← classify_numeric_shape(t, src)
+    let NumericShape ∪ none rs ← classify_numeric_shape(t, dst)
+
+    if ls ⊨ none or rs ⊨ none {
+        return Invalid
+    }
+
+    if is_plain_int_shape(ls) and is_plain_int_shape(rs) {
+        return classify_int_conversion(ls, rs)
+    }
+
+    if ls.prim ≡ table.Float and rs.prim ≡ table.Float {
+        return classify_float_conversion(ls, rs)
+    }
+
+    if is_plain_int_shape(ls) and rs.prim ≡ table.Float {
+        return SignedToFloat
+    }
+
+    if ls.prim ≡ table.Float and is_plain_int_shape(rs) {
+        return when has_rounding_param then FloatToInt else Invalid
+    }
+
+    if is_plain_int_shape(ls) and rs.is_decimal {
+        return IntToDecimal
+    }
+
+    if ls.is_decimal and is_plain_int_shape(rs) {
+        return DecimalToInt
+    }
+
+    return Invalid
+}
+
+@ public
+fn check_explicit_conversion(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirExprId src_id, ids.TypeId dst_ty, bool has_rounding_param) → ids.TypeId {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return record_expr_ty(mut m, expr_id, dst_ty)
+
+    let ids.TypeId src_ty ← check_scalar_expr(mut m, mut ctx, src_id, null)
+
+    if is_error_type(m.types, src_ty) or is_error_type(m.types, dst_ty) {
+        return record_expr_ty(mut m, expr_id, dst_ty)
+    }
+
+    let NumericShape ∪ none ls ← classify_numeric_shape(m.types, src_ty)
+    let NumericShape ∪ none rs ← classify_numeric_shape(m.types, dst_ty)
+
+    if ls ⊭ none and rs ⊭ none and ls.prim ≡ table.Float and rs.prim ≡ table.Int and ¬ rs.is_decimal and ¬ has_rounding_param {
+        emit_scalar_error(mut ctx, "E1367", "FloatToIntegerRequiresRounding", node.span, "float to integer conversion requires via floor|ceil|half_even|trunc")
+        return record_expr_ty(mut m, expr_id, ctx.error_ty)
+    }
+
+    let ConversionKind kind ← classify_explicit_conversion(m.types, src_ty, dst_ty, has_rounding_param)
+
+    if kind ⊨ Invalid {
+        emit_scalar_error(mut ctx, "E1204", "NumericFamilyCrossingRequiresConversion", node.span, "unsupported explicit numeric conversion")
+        return record_expr_ty(mut m, expr_id, ctx.error_ty)
+    }
+
+    return record_expr_ty(mut m, expr_id, dst_ty)
+}
+
+@ public
+fn check_ascription(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirExprId src_id, ids.TypeId dst_ty) → ids.TypeId {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return record_expr_ty(mut m, expr_id, dst_ty)
+
+    let ids.TypeId src_ty ← check_scalar_expr(mut m, mut ctx, src_id, null)
+
+    if is_error_type(m.types, src_ty) or is_error_type(m.types, dst_ty) {
+        return record_expr_ty(mut m, expr_id, dst_ty)
+    }
+
+    let bool same ← table.table_equals(m.types, peel_access_and_alias(m.types, src_ty), peel_access_and_alias(m.types, dst_ty)) ⊥ false
+
+    if same then return record_expr_ty(mut m, expr_id, dst_ty)
+
+    let NumericShape ∪ none ls ← classify_numeric_shape(m.types, src_ty)
+    let NumericShape ∪ none rs ← classify_numeric_shape(m.types, dst_ty)
+
+    if ls ⊭ none and rs ⊭ none {
+        if ls.prim ≡ rs.prim and ls.is_decimal ≡ rs.is_decimal and ls.has_width and rs.has_width and numeric_width_is_widening_assignable(ls.width, rs.width) {
+            return record_expr_ty(mut m, expr_id, dst_ty)
+        }
+
+        emit_scalar_error(mut ctx, "E1392", "NumericAscriptionRequiresConversion", node.span, "numeric ascription cannot narrow or cross families; use ↦")
+        return record_expr_ty(mut m, expr_id, ctx.error_ty)
+    }
+
+    emit_scalar_error(mut ctx, "E0877", "ExpressionTypeMismatch", node.span, "ascription type mismatch")
+    return record_expr_ty(mut m, expr_id, ctx.error_ty)
+}
+
+# --- Unary and binary scalar dispatch ---
+
+@ public
+fn check_unary_scalar(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirUnOp op, hir.HirExprId operand_id, ids.TypeId ∪ none expected) → ids.TypeId {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return record_expr_ty(mut m, expr_id, ctx.error_ty)
+
+    let ids.TypeId operand_ty ← check_scalar_expr(mut m, mut ctx, operand_id, expected)
+
+    if is_error_type(m.types, operand_ty) {
+        return record_expr_ty(mut m, expr_id, ctx.error_ty)
+    }
+
+    match op {
+        case Not {
+            let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+
+            if ¬ is_bool_type(m.types, operand_ty) {
+                emit_scalar_error(mut ctx, "E1113", "SemanticBooleanOperandsRequired011", node.span, "boolean operand required for unary negation")
+            }
+
+            return record_expr_ty(mut m, expr_id, bool_ty)
+        }
+        case Neg {
+            let NumericShape ∪ none shape ← classify_numeric_shape(m.types, operand_ty)
+
+            if shape ⊨ none {
+                emit_scalar_error(mut ctx, "E1208", "SemanticNumericOperandsRequired011", node.span, "numeric operand required for unary minus")
+                return record_expr_ty(mut m, expr_id, ctx.error_ty)
+            }
+
+            if ¬ ctx.is_device and shape.prim ≡ table.Int and ¬ shape.is_decimal and shape.has_width {
+                let IntInterval ∪ none rng ← numeric_width_int_range(shape.width)
+
+                if rng ⊭ none {
+                    let ids.TypeId res_ty ← intern_sized_int(mut m.types, numeric_width_smallest_for_interval(interval_neg(rng)))
+                    return record_expr_ty(mut m, expr_id, res_ty)
+                }
+            }
+
+            return record_expr_ty(mut m, expr_id, operand_ty)
+        }
+        case BitNot {
+            let NumericShape ∪ none shape ← classify_numeric_shape(m.types, operand_ty)
+
+            if shape ⊨ none or shape.prim ≢ table.Int {
+                emit_scalar_error(mut ctx, "E1174", "SemanticIntegerOperandsRequired011", node.span, "integer operand required for bitwise not")
+                return record_expr_ty(mut m, expr_id, ctx.error_ty)
+            }
+
+            let ids.TypeId res_ty ← intern_sized_int(mut m.types, shape.width)
+            return record_expr_ty(mut m, expr_id, res_ty)
+        }
+    }
+}
+
+fn check_arithmetic_binary(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirBinOp op, hir.HirExprId lhs_id, hir.HirExprId rhs_id, ids.TypeId ∪ none expected) → ids.TypeId {
+    let hir.HirBinOp bin_op ← op
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return ctx.error_ty
+
+    let ids.TypeId lhs_ty ← check_scalar_expr(mut m, mut ctx, lhs_id, expected)
+    let ids.TypeId rhs_ty ← check_scalar_expr(mut m, mut ctx, rhs_id, expected)
+
+    if bin_op ⊨ TrueDiv {
+        let NumericShape ∪ none ls ← classify_numeric_shape(m.types, lhs_ty)
+        let NumericShape ∪ none rs ← classify_numeric_shape(m.types, rhs_ty)
+
+        if ls ⊭ none and rs ⊭ none {
+            let ids.TypeId flt_ty ← table.table_primitive(m.types, table.Float)
+            return record_expr_ty(mut m, expr_id, flt_ty)
+        }
+
+        emit_scalar_error(mut ctx, "E1208", "SemanticNumericOperandsRequired011", node.span, "numeric operands required for true division")
+        return record_expr_ty(mut m, expr_id, ctx.error_ty)
+    }
+
+    if bin_op ⊨ Div and expected ⊭ none {
+        let NumericShape ∪ none es ← classify_numeric_shape(m.types, expected)
+        let NumericShape ∪ none ls ← classify_numeric_shape(m.types, lhs_ty)
+        let NumericShape ∪ none rs ← classify_numeric_shape(m.types, rhs_ty)
+
+        if es ⊭ none and es.prim ≡ table.Float and ls ⊭ none and rs ⊭ none and ls.prim ≡ table.Int and rs.prim ≡ table.Int {
+            emit_scalar_error(mut ctx, "E0904", "IntegerQuotientToFloatRequiresTrueDivision", node.span, "integer quotient into float requires true division ÷")
+            return record_expr_ty(mut m, expr_id, ctx.error_ty)
+        }
+    }
+
+    let ids.TypeId ∪ none ranged ← check_arithmetic_range_result(mut m, ctx, op, lhs_ty, rhs_ty, node.span)
+
+    if ranged ⊭ none then return record_expr_ty(mut m, expr_id, ranged)
+
+    let ids.TypeId res_ty ← check_numeric_arithmetic_bin(mut m, mut ctx, lhs_ty, rhs_ty, node.span)
+    return record_expr_ty(mut m, expr_id, res_ty)
+}
+
+@ public
+fn check_binary_scalar(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirBinOp op, hir.HirExprId lhs_id, hir.HirExprId rhs_id, ids.TypeId ∪ none expected) → ids.TypeId {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return record_expr_ty(mut m, expr_id, ctx.error_ty)
+
+    match op {
+        case Add or Sub or Mul or Div or TrueDiv or Mod then return check_arithmetic_binary(mut m, mut ctx, expr_id, op, lhs_id, rhs_id, expected)
+        case hir.HirBinOp.And or hir.HirBinOp.Or {
+            let ids.TypeId lhs_ty ← check_scalar_expr(mut m, mut ctx, lhs_id, null)
+            let ids.TypeId rhs_ty ← check_scalar_expr(mut m, mut ctx, rhs_id, null)
+            let ids.TypeId res_ty ← check_bool_bin(m, mut ctx, lhs_ty, rhs_ty, node.span)
+            return record_expr_ty(mut m, expr_id, res_ty)
+        }
+        case BitAnd or BitOr or BitXor or Shl or Shr {
+            let ids.TypeId lhs_ty ← check_scalar_expr(mut m, mut ctx, lhs_id, expected)
+            let ids.TypeId rhs_ty ← check_scalar_expr(mut m, mut ctx, rhs_id, null)
+            let ids.TypeId res_ty ← check_integer_bin(mut m, mut ctx, lhs_ty, rhs_ty, node.span)
+            return record_expr_ty(mut m, expr_id, res_ty)
+        }
+        case Eq or NotEq or ApproxEq or ApproxNotEq or FuzzyEq or FuzzyNotEq or StrictEq or StrictNotEq or Is or IsNot then return check_equality_expr(mut m, mut ctx, expr_id, op, lhs_id, rhs_id)
+        case Lt or Gt or LtEq or GtEq then return check_ordering_expr(mut m, mut ctx, expr_id, lhs_id, rhs_id)
+        case InRange or NotInRange or Contains or NotContains {
+            let MembershipPlan ? ← check_membership_expr(mut m, mut ctx, expr_id, op, lhs_id, rhs_id)
+            let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+            return record_expr_ty(mut m, expr_id, bool_ty)
+        }
+        default {
+            let ids.TypeId lhs_ty ← check_scalar_expr(mut m, mut ctx, lhs_id, expected)
+            let ids.TypeId rhs_ty ← check_scalar_expr(mut m, mut ctx, rhs_id, expected)
+            let ids.TypeId res_ty ← check_numeric_bin(m, mut ctx, lhs_ty, rhs_ty, node.span)
+            return record_expr_ty(mut m, expr_id, res_ty)
+        }
+    }
+}
+
+# Main recursive scalar expression entry point; records inferred TypeId on originating HirExprId.
+@ public
+fn check_scalar_expr(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, ids.TypeId ∪ none expected) → ids.TypeId {
+    let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
+
+    if node ⊨ none then return ctx.error_ty
+
+    match node.kind {
+        case hir.HirExpressionKind.Literal let ? {
+            if expected ⊨ none and node.ty ⊭ none {
+                return record_expr_ty(mut m, expr_id, node.ty)
+            }
+
+            return type_literal(mut m, mut ctx, expr_id, expected)
+        }
+        case Path let def_id {
+            let ids.TypeId ∪ none bound ← hir.module_def_type(m, def_id) ⊥ null
+
+            if bound ⊭ none then return record_expr_ty(mut m, expr_id, bound)
+
+            if node.ty ⊭ none then return record_expr_ty(mut m, expr_id, node.ty)
+
+            return record_expr_ty(mut m, expr_id, ctx.error_ty)
+        }
+        case Unary let op, operand then return check_unary_scalar(mut m, mut ctx, expr_id, op, operand, expected)
+        case Binary let op, left, right then return check_binary_scalar(mut m, mut ctx, expr_id, op, left, right, expected)
+        case Conversion let source, target, params, ? then return check_explicit_conversion(mut m, mut ctx, expr_id, source, target, params.length() ≻ 0)
+        case Ascribe let source, target then return check_ascription(mut m, mut ctx, expr_id, source, target)
+        case hir.HirExpressionKind.Error then return record_expr_ty(mut m, expr_id, ctx.error_ty)
+        default {
+            if node.ty ⊭ none then return record_expr_ty(mut m, expr_id, node.ty)
+
+            return record_expr_ty(mut m, expr_id, ctx.error_ty)
+        }
+    }
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-hir:module" let hir
+import from "radix-diagnostics:span" let span_mod
+
+describe "Numeric width and interval widening" {
+    test "widens u8+u8 to u16, u8-u8 to i16, u64+u64 to u128, u64-u64 to i128" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut ScalarContext ctx ← context_new(1, "scalar.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId u8_ty ← intern_sized_int(mut m.types, variant U8)
+        let ids.TypeId u16_ty ← intern_sized_int(mut m.types, variant U16)
+        let ids.TypeId i16_ty ← intern_sized_int(mut m.types, variant I16)
+        let ids.TypeId u64_ty ← intern_sized_int(mut m.types, variant U64)
+        let ids.TypeId u128_ty ← intern_sized_int(mut m.types, variant UnsignedBits { bits ← 128 })
+        let ids.TypeId i128_ty ← intern_sized_int(mut m.types, variant SignedBits { bits ← 128 })
+
+        let hir.HirExprId a8 ← hir.module_add_int_literal(mut m, 200, u8_ty, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let hir.HirExprId b8 ← hir.module_add_int_literal(mut m, 100, u8_ty, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let hir.HirExprId add8 ← hir.module_add_expr(mut m, variant Binary { op ← Add, left ← a8, right ← b8 }, null, sp) ⊥ a8
+        let hir.HirExprId sub8 ← hir.module_add_expr(mut m, variant Binary { op ← Sub, left ← a8, right ← b8 }, null, sp) ⊥ a8
+
+        let ids.TypeId add8_ty ← check_scalar_expr(mut m, mut ctx, add8, null)
+        let ids.TypeId sub8_ty ← check_scalar_expr(mut m, mut ctx, sub8, null)
+        assert ids.type_id_equal(add8_ty, u16_ty)
+        assert ids.type_id_equal(sub8_ty, i16_ty)
+        assert ids.type_id_equal((hir.module_expr_type(m, add8) ⊥ null) ⁇ ctx.error_ty, u16_ty)
+        assert ids.type_id_equal((hir.module_expr_type(m, sub8) ⊥ null) ⁇ ctx.error_ty, i16_ty)
+
+        let ids.TypeId add64 ← check_arithmetic_range_result(mut m, ctx, Add, u64_ty, u64_ty, sp) ⁇ ctx.error_ty
+        let ids.TypeId sub64 ← check_arithmetic_range_result(mut m, ctx, Sub, u64_ty, u64_ty, sp) ⁇ ctx.error_ty
+        assert ids.type_id_equal(add64, u128_ty)
+        assert ids.type_id_equal(sub64, i128_ty)
+        assert context_error_count(ctx) ≡ 0
+    }
+
+    test "rejects out-of-range integer and float literals with real codes" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut ScalarContext ctx ← context_new(1, "scalar.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId u8_ty ← intern_sized_int(mut m.types, variant U8)
+        let ids.TypeId f16_ty ← intern_sized_float(mut m.types, variant F16)
+
+        let hir.HirExprId ok_int ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Int { value ← 255 } }, null, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let ids.TypeId ok_ty ← type_literal(mut m, mut ctx, ok_int, u8_ty)
+        assert ids.type_id_equal(ok_ty, u8_ty)
+        assert context_error_count(ctx) ≡ 0
+
+        let hir.HirExprId bad_int ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Int { value ← 256 } }, null, sp) ⊥ ok_int
+        let ids.TypeId bad_ty ← type_literal(mut m, mut ctx, bad_int, u8_ty)
+        assert ids.type_id_equal(bad_ty, ctx.error_ty)
+        assert context_has_code(ctx, "E0972")
+
+        let hir.HirExprId bad_flt ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 70000.0 } }, null, sp) ⊥ ok_int
+        let ids.TypeId bad_flt_ty ← type_literal(mut m, mut ctx, bad_flt, f16_ty)
+        assert ids.type_id_equal(bad_flt_ty, ctx.error_ty)
+        assert context_has_code(ctx, "E0886")
+    }
+}
+
+describe "Explicit conversions, ascriptions, and kernel rules" {
+    test "requires rounding mode for float to int and rejects narrowing ascription" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut ScalarContext ctx ← context_new(1, "scalar.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId f64_ty ← intern_sized_float(mut m.types, variant F64)
+        let ids.TypeId i32_ty ← intern_sized_int(mut m.types, variant I32)
+        let ids.TypeId i64_ty ← intern_sized_int(mut m.types, variant I64)
+
+        let hir.HirExprId f_lit ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 3.5 } }, f64_ty, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let hir.HirExprId bad_conv ← hir.module_add_expr(mut m, variant Conversion { source ← f_lit, target ← i32_ty, params ← empty, recovery ← null }, null, sp) ⊥ f_lit
+        let ids.TypeId bad_conv_ty ← check_scalar_expr(mut m, mut ctx, bad_conv, null)
+        assert ids.type_id_equal(bad_conv_ty, ctx.error_ty)
+        assert context_has_code(ctx, "E1367")
+
+        let _ round_sym ← hir.module_intern(m, "floor")
+        let hir.HirExprId ok_conv ← hir.module_add_expr(mut m, variant Conversion { source ← f_lit, target ← i32_ty, params ← [round_sym], recovery ← null }, null, sp) ⊥ f_lit
+        let ids.TypeId ok_conv_ty ← check_scalar_expr(mut m, mut ctx, ok_conv, null)
+        assert ids.type_id_equal(ok_conv_ty, i32_ty)
+
+        let hir.HirExprId wide_lit ← hir.module_add_int_literal(mut m, 42, i64_ty, sp) ⊥ f_lit
+        let hir.HirExprId bad_asc ← hir.module_add_expr(mut m, variant Ascribe { source ← wide_lit, target ← i32_ty }, null, sp) ⊥ f_lit
+        let ids.TypeId bad_asc_ty ← check_scalar_expr(mut m, mut ctx, bad_asc, null)
+        assert ids.type_id_equal(bad_asc_ty, ctx.error_ty)
+        assert context_has_code(ctx, "E1392")
+    }
+
+    test "rejects implicit float widening to f64 inside kernels and family crossing" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut ScalarContext kctx ← context_new(1, "kernel.fab", true, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId f32_ty ← intern_sized_float(mut m.types, variant F32)
+        let ids.TypeId f64_ty ← intern_sized_float(mut m.types, variant F64)
+        let ids.TypeId i64_ty ← intern_sized_int(mut m.types, variant I64)
+
+        let ids.TypeId k_res ← check_numeric_arithmetic_bin(mut m, mut kctx, f32_ty, f64_ty, sp)
+        assert ids.type_id_equal(k_res, kctx.error_ty)
+        assert context_has_code(kctx, "E1183")
+
+        mut ScalarContext hctx ← context_new(1, "host.fab", false, mut m.types)
+        let ids.TypeId cross_res ← check_numeric_arithmetic_bin(mut m, mut hctx, i64_ty, f64_ty, sp)
+        assert ids.type_id_equal(cross_res, hctx.error_ty)
+        assert context_has_code(hctx, "E1204")
+    }
+}
+
+describe "PR #5327 review regressions (float rank, thresholds, exact int, mul width, equality)" {
+    test "BF16 has no widening rank (f16/bf16 and bf16->f32 denied in widen, convert, ascribe)" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut ScalarContext ctx ← context_new(1, "bf16.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId f16_ty ← intern_sized_float(mut m.types, variant F16)
+        let ids.TypeId bf16_ty ← intern_sized_float(mut m.types, variant BF16)
+        let ids.TypeId f32_ty ← intern_sized_float(mut m.types, variant F32)
+        let ids.TypeId f64_ty ← intern_sized_float(mut m.types, variant F64)
+
+        assert ¬ numeric_width_is_widening_assignable(variant F16, variant BF16)
+        assert ¬ numeric_width_is_widening_assignable(variant BF16, variant F16)
+        assert ¬ numeric_width_is_widening_assignable(variant BF16, variant F32)
+        assert ¬ numeric_width_is_widening_assignable(variant BF16, variant F64)
+        assert numeric_width_is_widening_assignable(variant BF16, variant BF16)
+        assert numeric_width_is_widening_assignable(variant F16, variant F32)
+        assert numeric_width_is_widening_assignable(variant F32, variant F64)
+
+        assert classify_explicit_conversion(m.types, f16_ty, bf16_ty, false) ⊨ Narrowing
+        assert classify_explicit_conversion(m.types, bf16_ty, f32_ty, false) ⊨ Narrowing
+        assert classify_explicit_conversion(m.types, f16_ty, f32_ty, false) ⊨ Widening
+
+        let hir.HirExprId lit_f16 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 1.0 } }, f16_ty, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let hir.HirExprId asc_f16_bf16 ← hir.module_add_expr(mut m, variant Ascribe { source ← lit_f16, target ← bf16_ty }, null, sp) ⊥ lit_f16
+        assert ids.type_id_equal(check_scalar_expr(mut m, mut ctx, asc_f16_bf16, null), ctx.error_ty)
+        assert context_has_code(ctx, "E1392")
+
+        mut ScalarContext ctx2 ← context_new(1, "bf16_b.fab", false, mut m.types)
+        let hir.HirExprId lit_bf16 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 1.0 } }, bf16_ty, sp) ⊥ lit_f16
+        let hir.HirExprId asc_bf16_f32 ← hir.module_add_expr(mut m, variant Ascribe { source ← lit_bf16, target ← f32_ty }, null, sp) ⊥ lit_f16
+        assert ids.type_id_equal(check_scalar_expr(mut m, mut ctx2, asc_bf16_f32, null), ctx2.error_ty)
+        assert context_has_code(ctx2, "E1392")
+    }
+
+    test "float_width_overflows uses round-to-nearest ties-to-even thresholds" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut ScalarContext ctx ← context_new(1, "flt_thr.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId f16_ty ← intern_sized_float(mut m.types, variant F16)
+
+        assert ¬ float_width_overflows(variant F16, 65504.0)
+        assert ¬ float_width_overflows(variant F16, 65510.0)
+        assert ¬ float_width_overflows(variant F16, 65519.999)
+        assert float_width_overflows(variant F16, 65520.0)
+        assert ¬ float_width_overflows(variant BF16, 3.3895313892515355e+38)
+        assert float_width_overflows(variant BF16, 3.39617752923046e+38)
+        assert ¬ float_width_overflows(variant F32, 3.4028234663852886e+38)
+        assert float_width_overflows(variant F32, 3.4028235677973366e+38)
+
+        let hir.HirExprId ok_65510 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 65510.0 } }, null, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        assert ids.type_id_equal(type_literal(mut m, mut ctx, ok_65510, f16_ty), f16_ty)
+        assert context_error_count(ctx) ≡ 0
+
+        let hir.HirExprId bad_65520 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 65520.0 } }, null, sp) ⊥ ok_65510
+        assert ids.type_id_equal(type_literal(mut m, mut ctx, bad_65520, f16_ty), ctx.error_ty)
+        assert context_has_code(ctx, "E0886")
+    }
+
+    test "float_width_holds_integer checks stripped significant bits and overflow" {
+        assert float_width_holds_integer(variant F64, 0)
+        assert float_width_holds_integer(variant F64, 3458764513820540928)
+        assert ¬ float_width_holds_integer(variant F64, 9007199254740993)
+        assert float_width_holds_integer(variant F32, 3221225472)
+        assert ¬ float_width_holds_integer(variant F32, 16777217)
+        assert float_width_holds_integer(variant F16, 2048)
+        assert float_width_holds_integer(variant F16, 65504)
+        assert ¬ float_width_holds_integer(variant F16, 2049)
+        assert ¬ float_width_holds_integer(variant F16, 65536)
+        assert float_width_holds_integer(variant BF16, 256)
+        assert ¬ float_width_holds_integer(variant BF16, 257)
+    }
+
+    test "u64 * u64 derives UnsignedBits(128) without i128 overflow trap" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ScalarContext ctx ← context_new(1, "mul.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId u64_ty ← intern_sized_int(mut m.types, variant U64)
+        let ids.TypeId u128_ty ← intern_sized_int(mut m.types, variant UnsignedBits { bits ← 128 })
+        let ids.TypeId i128_ty ← intern_sized_int(mut m.types, variant SignedBits { bits ← 128 })
+        let ids.TypeId i64_ty ← intern_sized_int(mut m.types, variant I64)
+
+        let ids.TypeId mul_u64 ← check_arithmetic_range_result(mut m, ctx, Mul, u64_ty, u64_ty, sp) ⁇ ctx.error_ty
+        assert ids.type_id_equal(mul_u64, u128_ty)
+
+        let ids.TypeId mul_i64 ← check_arithmetic_range_result(mut m, ctx, Mul, i64_ty, i64_ty, sp) ⁇ ctx.error_ty
+        assert ids.type_id_equal(mul_i64, i128_ty)
+
+        let IntInterval ov ← interval_mul(IntInterval { lo ← 0, hi ← 170141183460469231731687303715884105727, exact_overflow ← false }, IntInterval { lo ← 2, hi ← 2, exact_overflow ← false })
+        assert ov.exact_overflow
+
+        # Mixed-sign floor-division boundary: I128_MAX * -2 overflows i128 without trapping.
+        let IntInterval ov_mixed ← interval_mul(IntInterval { lo ← 170141183460469231731687303715884105727, hi ← 170141183460469231731687303715884105727, exact_overflow ← false }, IntInterval { lo ← -2, hi ← -2, exact_overflow ← false })
+        assert ov_mixed.exact_overflow
+
+        # Exact boundary: 2 * -2^126 = i128::MIN fits without overflow.
+        let IntInterval exact_min ← interval_mul(IntInterval { lo ← 2, hi ← 2, exact_overflow ← false }, IntInterval { lo ← -85070591730234615865843651857942052864, hi ← -85070591730234615865843651857942052864, exact_overflow ← false })
+        assert ¬ exact_min.exact_overflow
+        assert exact_min.lo ≡ -170141183460469231731687303715884105728
+    }
+
+    test "equality separates absence skip from exact gate and shapes literals beside peers" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId i64_ty ← intern_sized_int(mut m.types, variant I64)
+        let ids.TypeId f64_ty ← intern_sized_float(mut m.types, variant F64)
+        let ids.TypeId f32_ty ← intern_sized_float(mut m.types, variant F32)
+        let ids.TypeId f16_ty ← intern_sized_float(mut m.types, variant F16)
+
+        # i64 is f64 must STILL run the exact-type gate and emit E0872.
+        mut ScalarContext ctx_is ← context_new(1, "eq_is.fab", false, mut m.types)
+        let ids.DefId di ← hir.module_alloc_user_def(mut m)
+        let ids.DefId df ← hir.module_alloc_user_def(mut m)
+        hir.module_set_def_type(mut m, di, i64_ty) ⊥ pass
+        hir.module_set_def_type(mut m, df, f64_ty) ⊥ pass
+        let hir.HirExprId pi ← hir.module_add_expr(mut m, variant Path { def_id ← di }, i64_ty, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let hir.HirExprId pf ← hir.module_add_expr(mut m, variant Path { def_id ← df }, f64_ty, sp) ⊥ pi
+        let hir.HirExprId is_bad ← hir.module_add_expr(mut m, variant Binary { op ← Is, left ← pi, right ← pf }, null, sp) ⊥ pi
+        let ids.TypeId ? ← check_scalar_expr(mut m, mut ctx_is, is_bad, null)
+        assert context_has_code(ctx_is, "E0872")
+
+        # f32 == 1.0 rechecks literal 1.0 beside plain f32 peer and passes cleanly.
+        mut ScalarContext ctx_flt ← context_new(1, "eq_flt.fab", false, mut m.types)
+        let ids.DefId df32 ← hir.module_alloc_user_def(mut m)
+        hir.module_set_def_type(mut m, df32, f32_ty) ⊥ pass
+        let hir.HirExprId pf32 ← hir.module_add_expr(mut m, variant Path { def_id ← df32 }, f32_ty, sp) ⊥ pi
+        let hir.HirExprId lit_one ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 1.0 } }, f64_ty, sp) ⊥ pi
+        let hir.HirExprId eq_ok ← hir.module_add_expr(mut m, variant Binary { op ← Eq, left ← pf32, right ← lit_one }, null, sp) ⊥ pi
+        let ids.TypeId ? ← check_scalar_expr(mut m, mut ctx_flt, eq_ok, null)
+        assert context_error_count(ctx_flt) ≡ 0
+        assert ids.type_id_equal((hir.module_expr_type(m, lit_one) ⊥ null) ⁇ ctx_flt.error_ty, f32_ty)
+
+        # f16 == 65510.0 fits f16 round-to-nearest; f16 == 65520.0 overflows and emits E0872.
+        mut ScalarContext ctx_f16 ← context_new(1, "eq_f16.fab", false, mut m.types)
+        let ids.DefId df16 ← hir.module_alloc_user_def(mut m)
+        hir.module_set_def_type(mut m, df16, f16_ty) ⊥ pass
+        let hir.HirExprId pf16 ← hir.module_add_expr(mut m, variant Path { def_id ← df16 }, f16_ty, sp) ⊥ pi
+        let hir.HirExprId lit_65510 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 65510.0 } }, f64_ty, sp) ⊥ pi
+        let hir.HirExprId eq_f16_ok ← hir.module_add_expr(mut m, variant Binary { op ← Eq, left ← pf16, right ← lit_65510 }, null, sp) ⊥ pi
+        let ids.TypeId ? ← check_scalar_expr(mut m, mut ctx_f16, eq_f16_ok, null)
+        assert context_error_count(ctx_f16) ≡ 0
+
+        let hir.HirExprId lit_65520 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 65520.0 } }, f64_ty, sp) ⊥ pi
+        let hir.HirExprId eq_f16_bad ← hir.module_add_expr(mut m, variant Binary { op ← Eq, left ← pf16, right ← lit_65520 }, null, sp) ⊥ pi
+        let ids.TypeId ? ← check_scalar_expr(mut m, mut ctx_f16, eq_f16_bad, null)
+        assert context_has_code(ctx_f16, "E0872")
+
+        # Query-predicate optional-f32 == 1.0 unwraps peer before shaping `1.0` to `f32` (no E0872).
+        let ids.TypeId opt_f32 ← table.table_intern(mut m.types, variant Option { inner ← f32_ty.index })
+        let ids.DefId dopt32 ← hir.module_alloc_user_def(mut m)
+        hir.module_set_def_type(mut m, dopt32, opt_f32) ⊥ pass
+        let hir.HirExprId popt32 ← hir.module_add_expr(mut m, variant Path { def_id ← dopt32 }, opt_f32, sp) ⊥ pi
+        let hir.HirExprId lit_one_q ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 1.0 } }, f64_ty, sp) ⊥ pi
+        let hir.HirExprId eq_opt_q ← hir.module_add_expr(mut m, variant Binary { op ← Eq, left ← popt32, right ← lit_one_q }, null, sp) ⊥ pi
+        mut ScalarContext ctx_qopt ← context_with_query_predicate(context_new(1, "eq_qopt.fab", false, mut m.types), true)
+        context_mark_field_expr(mut ctx_qopt, popt32)
+        let ids.TypeId ? ← check_scalar_expr(mut m, mut ctx_qopt, eq_opt_q, null)
+        assert context_error_count(ctx_qopt) ≡ 0
+        assert ids.type_id_equal((hir.module_expr_type(m, lit_one_q) ⊥ null) ⁇ ctx_qopt.error_ty, f32_ty)
+    }
+}
+
+describe "Absence-aware predicates (#5253) and membership order (#5259)" {
+    test "records absence-aware facts inside query predicates and skips none/is" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut ScalarContext base_ctx ← context_new(1, "pred.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId opt_i64 ← table.table_intern(mut m.types, variant Option { inner ← i64_ty.index })
+        let ids.TypeId none_ty ← table.table_primitive(m.types, table.None)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+
+        let ids.DefId f_def ← hir.module_alloc_user_def(mut m)
+        hir.module_set_def_type(mut m, f_def, opt_i64) ⊥ pass
+        let hir.HirExprId f_read ← hir.module_add_expr(mut m, variant Path { def_id ← f_def }, opt_i64, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let hir.HirExprId lit_five ← hir.module_add_int_literal(mut m, 5, i64_ty, sp) ⊥ f_read
+        let hir.HirExprId lit_null ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant NullLit }, none_ty, sp) ⊥ f_read
+
+        let hir.HirExprId cmp_ok ← hir.module_add_expr(mut m, variant Binary { op ← Gt, left ← f_read, right ← lit_five }, null, sp) ⊥ f_read
+        let hir.HirExprId cmp_null ← hir.module_add_expr(mut m, variant Binary { op ← Eq, left ← f_read, right ← lit_null }, null, sp) ⊥ f_read
+        let hir.HirExprId cmp_is ← hir.module_add_expr(mut m, variant Binary { op ← Is, left ← f_read, right ← lit_five }, null, sp) ⊥ f_read
+
+        mut ScalarContext qctx ← context_with_query_predicate(base_ctx, true)
+        context_mark_field_expr(mut qctx, f_read)
+
+        # Positive #5253: field read compared against concrete value records lhs=true, rhs=false.
+        let ids.TypeId gt_ty ← check_scalar_expr(mut m, mut qctx, cmp_ok, null)
+        assert ids.type_id_equal(gt_ty, bool_ty)
+        let hir.HirExpression cmp_ok_node ← hir.module_expr(m, cmp_ok) ⊥ (hir.HirExpression { id ← cmp_ok, hir_id ← ids.hir_id_new(u, 1), kind ← variant hir.HirExpressionKind.Error, ty ← null, span ← sp })
+        let table.AbsenceAwarePredicate ∪ none pred_ok ← table.table_get_absence_predicate(m.types, cmp_ok_node.hir_id) ⊥ null
+        assert pred_ok ⊭ none
+        if pred_ok ⊭ none {
+            assert pred_ok.lhs
+            assert ¬ pred_ok.rhs
+        }
+
+        # Negative #5253: comparison against null skips absence-aware recording.
+        let ids.TypeId ? ← check_scalar_expr(mut m, mut qctx, cmp_null, null)
+        let hir.HirExpression cmp_null_node ← hir.module_expr(m, cmp_null) ⊥ cmp_ok_node
+        assert (table.table_get_absence_predicate(m.types, cmp_null_node.hir_id) ⊥ null) ⊨ none
+
+        # Negative #5253: `is` identity test skips absence-aware recording.
+        let ids.TypeId ? ← check_scalar_expr(mut m, mut qctx, cmp_is, null)
+        let hir.HirExpression cmp_is_node ← hir.module_expr(m, cmp_is) ⊥ cmp_ok_node
+        assert (table.table_get_absence_predicate(m.types, cmp_is_node.hir_id) ⊥ null) ⊨ none
+
+        # Negative #5253: outside query predicate context, nothing is recorded.
+        let hir.HirExprId cmp_out ← hir.module_add_expr(mut m, variant Binary { op ← Gt, left ← f_read, right ← lit_five }, null, sp) ⊥ f_read
+        context_mark_field_expr(mut base_ctx, f_read)
+        let ids.TypeId ? ← check_scalar_expr(mut m, mut base_ctx, cmp_out, null)
+        let hir.HirExpression cmp_out_node ← hir.module_expr(m, cmp_out) ⊥ cmp_ok_node
+        assert (table.table_get_absence_predicate(m.types, cmp_out_node.hir_id) ⊥ null) ⊨ none
+    }
+
+    test "preserves written operand order and records #5259 evaluation order" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut ScalarContext ctx ← context_new(1, "mem.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId list_i64 ← table.table_intern(mut m.types, variant Set { elem ← i64_ty.index })
+        let ids.TypeId str_ty ← table.table_primitive(m.types, table.String)
+
+        let ids.DefId list_def ← hir.module_alloc_user_def(mut m)
+        hir.module_set_def_type(mut m, list_def, list_i64) ⊥ pass
+        let hir.HirExprId list_expr ← hir.module_add_expr(mut m, variant Path { def_id ← list_def }, list_i64, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let hir.HirExprId elem_expr ← hir.module_add_int_literal(mut m, 7, i64_ty, sp) ⊥ list_expr
+
+        # Reverse membership `list ∋ elem`: preserves Contains, carrier stays left, eval_lhs_first = true.
+        let hir.HirExprId rev_expr ← hir.module_add_expr(mut m, variant Binary { op ← Contains, left ← list_expr, right ← elem_expr }, null, sp) ⊥ list_expr
+        let MembershipPlan rev_plan ← check_membership_expr(mut m, mut ctx, rev_expr, Contains, list_expr, elem_expr)
+        assert rev_plan.is_reverse
+        assert rev_plan.eval_lhs_first
+        assert ids.type_id_equal(rev_plan.carrier_ty, list_i64)
+        assert context_error_count(ctx) ≡ 0
+
+        # Forward text containment: evaluates LHS then RHS.
+        let _ ab_sym ← hir.module_intern(m, "ab")
+        let _ abc_sym ← hir.module_intern(m, "abc")
+        let hir.HirExprId s1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant StringLit { value ← ab_sym } }, str_ty, sp) ⊥ list_expr
+        let hir.HirExprId s2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant StringLit { value ← abc_sym } }, str_ty, sp) ⊥ list_expr
+        let hir.HirExprId txt_expr ← hir.module_add_expr(mut m, variant Binary { op ← NotContains, left ← s2, right ← s1 }, null, sp) ⊥ list_expr
+        let MembershipPlan txt_plan ← check_membership_expr(mut m, mut ctx, txt_expr, NotContains, s2, s1)
+        assert txt_plan.is_reverse
+        assert txt_plan.eval_lhs_first
+        assert context_error_count(ctx) ≡ 0
+
+        # Forward non-text collection membership mismatch emits E0962.
+        let hir.HirExprId bad_mem ← hir.module_add_expr(mut m, variant Binary { op ← Contains, left ← list_expr, right ← s1 }, null, sp) ⊥ list_expr
+        let MembershipPlan ? ← check_membership_expr(mut m, mut ctx, bad_mem, Contains, list_expr, s1)
+        assert context_has_code(ctx, "E0962")
+    }
+}
