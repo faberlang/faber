@@ -1225,43 +1225,133 @@ fn opt_type_form(table.TypeTable types, ids.TypeId ty) → table.TypeForm ∪ no
     }
 }
 
-# Note (faber 1.44.0): `radix-types:table` is locked to alias `table` (E0470 via radix-hir),
-# which is rejected in `case`/`variant` position on `en` (E0438); unqualified `Literal`/`Affine`
-# collide with `HirExpressionKind.Literal` and `HirRangeBound.Affine` (E0514); and field access
-# after `if expr ⊨ table.IndexExpr.Literal` fails MIR validation. Fail closed (`null`) for those
-# two variants here until `radix-types:table` exposes `IndexExpr` literal/affine accessors.
-fn signed_literal_term(table.TypeTable types, ids.IndexId index_id) → i128 ∪ none {
-    let table.IndexExpr ? ← table.table_get_index(types, index_id) ⊥ variant Unspecified
-    return null
+union AxisTerm {
+    ConstTerm {
+        i128 value
+    },
+    SymbolicTerm {
+        AxisIdentity identity
+    }
 }
 
-fn axis_term_from_index(table.TypeTable types, ids.IndexId index_id) → BoundKey ∪ none {
+fn signed_literal_term_depth(table.TypeTable types, ids.IndexId index_id, unsigned depth) → i128 ∪ none {
+    if depth ≡ 0 then return null
+
+    let u64 ∪ none lit ← table.table_index_literal(types, index_id)
+
+    if lit ⊭ none {
+        let i128 v ↤ lit ⊥ 0
+        return v
+    }
+
+    let u32 ∪ none base_idx ← table.table_index_affine_base(types, index_id)
+    let signed ∪ none off ← table.table_index_affine_offset(types, index_id)
+
+    if base_idx ⊨ none or off ⊨ none then return null
+
+    let i128 ∪ none base_val ← signed_literal_term_depth(types, ids.index_id_new(types.unit, base_idx), depth - 1)
+
+    if base_val ⊨ none then return null
+
+    let i128 off_i128 ↤ off ⊥ 0
+    return checked_add_i128(base_val, off_i128)
+}
+
+fn signed_literal_term(table.TypeTable types, ids.IndexId index_id) → i128 ∪ none {
+    return signed_literal_term_depth(types, index_id, 64)
+}
+
+fn axis_term_affine(table.TypeTable types, u32 base_idx, signed off, unsigned depth) → AxisTerm ∪ none {
+    let AxisTerm ∪ none base_opt ← axis_term_depth(types, ids.index_id_new(types.unit, base_idx), depth - 1)
+
+    if base_opt ⊨ none then return null
+
+    let i128 off_i128 ↤ off ⊥ 0
+
+    match base_opt {
+        case ConstTerm let value {
+            let i128 ∪ none sum ← checked_add_i128(value, off_i128)
+
+            if sum ⊨ none or sum ≺ 0 then return null
+
+            return variant ConstTerm { value ← sum }
+        }
+        case SymbolicTerm let base_id then return variant SymbolicTerm { identity ← axis_identity_affine(base_id, off_i128) }
+    }
+}
+
+fn axis_term_depth(table.TypeTable types, ids.IndexId index_id, unsigned depth) → AxisTerm ∪ none {
+    if depth ≡ 0 then return null
+
+    let u64 ∪ none lit ← table.table_index_literal(types, index_id)
+
+    if lit ⊭ none {
+        let i128 v ↤ lit ⊥ 0
+        return variant ConstTerm { value ← v }
+    }
+
+    let u32 ∪ none base_idx ← table.table_index_affine_base(types, index_id)
+    let signed ∪ none off ← table.table_index_affine_offset(types, index_id)
+
+    if base_idx ⊭ none and off ⊭ none then return axis_term_affine(types, base_idx, off, depth)
+
     let table.IndexExpr expr ← table.table_get_index(types, index_id) ⊥ variant Unspecified
 
     match expr {
-        case IndexParam let symbol_raw then return variant Axis { identity ← axis_identity_param(symbol_raw) }
+        case IndexParam let symbol_raw then return variant SymbolicTerm { identity ← axis_identity_param(symbol_raw) }
         default then return null
+    }
+}
+
+fn axis_term_to_bound_key(AxisTerm term) → BoundKey {
+    match term {
+        case ConstTerm let value then return variant Const { value ← value }
+        case SymbolicTerm let identity then return variant Axis { identity ← identity }
     }
 }
 
 @ public
 fn axis_bound_from_index(table.TypeTable types, ids.IndexId index_id) → BoundKey ∪ none {
-    return axis_term_from_index(types, index_id)
+    let AxisTerm ∪ none term ← axis_term_depth(types, index_id, 64)
+
+    if term ⊨ none then return null
+
+    return axis_term_to_bound_key(term)
+}
+
+fn high_affine_minus_one_witness(table.TypeTable types, ids.IndexId index_id) → Endpoint ∪ none {
+    let u32 ∪ none base_idx ← table.table_index_affine_base(types, index_id)
+    let signed ∪ none off ← table.table_index_affine_offset(types, index_id)
+
+    if base_idx ⊨ none or off ⊨ none or off ≢ -1 then return null
+
+    let AxisTerm ∪ none base_opt ← axis_term_depth(types, ids.index_id_new(types.unit, base_idx), 63)
+
+    if base_opt ⊨ none then return null
+
+    match base_opt {
+        case SymbolicTerm let base_id then return endpoint_new(variant Axis { identity ← base_id }, true)
+        default then return null
+    }
 }
 
 @ public
 fn witness_endpoint(table.TypeTable types, ids.IndexId index_id, bool high) → Endpoint ∪ none {
+    if high {
+        let Endpoint ∪ none strict_ep ← high_affine_minus_one_witness(types, index_id)
+
+        if strict_ep ⊭ none then return strict_ep
+    }
+
     let i128 ∪ none lit_val ← signed_literal_term(types, index_id)
 
     if lit_val ⊭ none then return endpoint_new(variant Const { value ← lit_val }, false)
 
-    let BoundKey ∪ none key ← axis_term_from_index(types, index_id)
+    let AxisTerm ∪ none term ← axis_term_depth(types, index_id, 64)
 
-    if key ⊨ none then return null
+    if term ⊨ none then return null
 
-    if high then return endpoint_new(key, false)
-
-    return endpoint_new(key, false)
+    return endpoint_new(axis_term_to_bound_key(term), false)
 }
 
 # --- Count terms, FindOrigin, RangeSnapshot, and RangeFlow ---
@@ -2448,6 +2538,16 @@ fn strip_mutable_endpoint(Endpoint ∪ none ep, set<u32> mutable_defs, set<u32> 
         return null
     }
 
+    match ep.key {
+        case Binding let def_id {
+            if def_changes(def_id.raw, mutable_defs, aliased_defs) {
+                moved.add(def_id.raw)
+                return null
+            }
+        }
+        default then pass
+    }
+
     return ep
 }
 
@@ -2844,49 +2944,12 @@ enum CeilingVisit {
     Relaxed
 }
 
-fn const_ceiling_proves(Endpoint ep, i128 p_lo, bool strict) → bool {
-    let i128 ∪ none c_eff ← const_ceiling_val(ep)
-
-    if c_eff ⊨ none then return false
-
-    return when strict then c_eff ≺ p_lo else c_eff ≼ p_lo
-}
-
-fn param_lo_proves_const(RangeFlow flow, IntRange range, u32 param_raw, bool strict) → bool {
-    let IntRange ∪ none p_range ← flow.now.facts.get(param_raw)
-
-    if p_range ⊨ none then return false
-
-    let i128 ∪ none p_lo ← lo_const(p_range)
-
-    if p_lo ⊨ none then return false
-
-    for from range_ceilings(range) let ep {
-        if const_ceiling_proves(ep, p_lo, strict) then return true
-    }
-
-    return false
-}
-
-fn bound_is_param(BoundKey key) → u32 ∪ none {
-    match key {
-        case Axis let id {
-            if axis_base_eq(id.base_kind, Param) and id.transforms.length() ≡ 0 then return id.base_id
-
-            return null
-        }
-        default then return null
-    }
-}
-
 fn endpoint_intermediate_raw(Endpoint ep) → u32 ∪ none {
+    # Do NOT treat `Axis.Param(symbol_raw)` as a DefId raw: without an explicit
+    # `size_params.def_for_name` lookup, an unrelated binding sharing that raw
+    # number could invent a transitive ceiling proof.
     match ep.key {
         case Binding let d then return d.raw
-        case Axis let id {
-            if axis_base_eq(id.base_kind, Param) and id.transforms.length() ≡ 0 then return id.base_id
-
-            return null
-        }
         default then return null
     }
 }
@@ -2934,10 +2997,6 @@ fn ceiling_step(RangeFlow flow, Endpoint ep, BoundKey bound, bool strict, mut ma
 
 fn ceiling_walk(RangeFlow flow, IntRange range, BoundKey bound, bool strict, mut map<u32, CeilingVisit> visited) → bool {
     if flow_proves_at_most(flow, range, bound, strict) then return true
-
-    let u32 ∪ none p_raw ← bound_is_param(bound)
-
-    if p_raw ⊭ none and param_lo_proves_const(flow, range, p_raw, strict) then return true
 
     for from range_ceilings(range) let ep {
         if ceiling_step(flow, ep, bound, strict, mut visited) then return true
@@ -3048,16 +3107,9 @@ fn expr_bound_key(hir_mod.HirModule m, RangeFlow flow, hir_mod.HirExprId expr_id
 
     if len_src ⊭ none then return flow_live_length(flow, len_src)
 
-    let hir_mod.HirExpression ∪ none expr_opt ← opt_expr(m, expr_id)
-
-    if expr_opt ⊨ none then return null
-
-    let hir_mod.HirExpression expr ← expr_opt
-
-    match expr.kind {
-        case Path let def_id then return variant Binding { def_id ← def_id }
-        default then return null
-    }
+    # Do NOT emit `Binding` for arbitrary `Path` expressions: Rust's `exact_bound`
+    # admits only immutable paths, and mutable path ends must fail closed.
+    return null
 }
 
 fn range_of_binary(hir_mod.HirModule m, RangeFlow flow, hir_mod.HirBinOp op, hir_mod.HirExprId left, hir_mod.HirExprId right) → IntRange {
@@ -4109,6 +4161,16 @@ fn checker_visit_call_args(mut DefiniteChecker c, list<hir_mod.HirCallArg> args)
     }
 }
 
+fn checker_maybe_report_await_throw(mut DefiniteChecker c, hir_mod.HirExprId inner) → void {
+    if ¬ c.promise_reachable then return
+
+    let hir_mod.HirExpression ∪ none inner_expr ← opt_expr(c.mod, inner)
+
+    if inner_expr ⊭ none and is_promise_failable(c.mod.types, inner_expr.ty) {
+        checker_report_all_promises(mut c)
+    }
+}
+
 fn checker_visit_expr(mut DefiniteChecker c, hir_mod.HirExprId expr_id) → void {
     let hir_mod.HirExpression ∪ none e_opt ← opt_expr(c.mod, expr_id)
 
@@ -4126,7 +4188,10 @@ fn checker_visit_expr(mut DefiniteChecker c, hir_mod.HirExprId expr_id) → void
                 c.promise_reachable ← false
             }
         }
-        case Await let inner then checker_visit_expr(mut c, inner)
+        case Await let inner {
+            checker_visit_expr(mut c, inner)
+            checker_maybe_report_await_throw(mut c, inner)
+        }
         case ReturnAwait let inner {
             checker_visit_expr(mut c, inner)
             checker_report_all_promises(mut c)
@@ -4242,6 +4307,10 @@ fn checker_check_local(mut DefiniteChecker c, hir_mod.HirLocal local, span_mod.S
 
     let hir_mod.HirExprId init_id ← init_opt
     checker_visit_expr(mut c, init_id)
+
+    if local.is_await {
+        checker_maybe_report_await_throw(mut c, init_id)
+    }
 
     if (checker_expr_exits(c, init_id) ∧ EXIT_NORMAL) ≡ 0 then return
 
@@ -4727,11 +4796,39 @@ describe "RangeFlow mutation invalidation, versioning, and merges" {
         assert ¬ ep.strict
         assert bound_key_eq(ep.key, param_key)
 
+        let ids.IndexId lit_idx ← table.table_intern_index_literal(mut tt, 5)
+        let BoundKey ∪ none lit_key ← axis_bound_from_index(tt, lit_idx)
+        assert lit_key ⊭ none
+        assert bound_key_eq(lit_key, bound_const(5))
+        let Endpoint ∪ none lit_ep ← witness_endpoint(tt, lit_idx, true)
+        assert lit_ep ⊭ none and ¬ lit_ep.strict and bound_key_eq(lit_ep.key, bound_const(5))
+
+        let ids.IndexId lit_pos_shift ← table.table_intern_index_affine(mut tt, lit_idx.index, 3)
+        let BoundKey ∪ none pos_shift_key ← axis_bound_from_index(tt, lit_pos_shift)
+        assert pos_shift_key ⊭ none and bound_key_eq(pos_shift_key, bound_const(8))
+
+        # Negative affine literal folds in signed_literal_term / witness_endpoint, rejected in axis_bound_from_index.
+        let ids.IndexId lit_neg_shift ← table.table_intern_index_affine(mut tt, lit_idx.index, -9)
+        assert axis_bound_from_index(tt, lit_neg_shift) ⊨ none
+        let Endpoint ∪ none neg_ep ← witness_endpoint(tt, lit_neg_shift, false)
+        assert neg_ep ⊭ none and ¬ neg_ep.strict and bound_key_eq(neg_ep.key, bound_const(-4))
+
+        # Symbolic affine: `N + 2` preserves identity; `high = true` on `N - 1` yields strict `< N`.
+        let AxisIdentity base_ax ← axis_identity_param(7)
+        let ids.IndexId sym_plus ← table.table_intern_index_affine(mut tt, p_idx.index, 2)
+        let BoundKey ∪ none sym_plus_key ← axis_bound_from_index(tt, sym_plus)
+        assert sym_plus_key ⊭ none and bound_key_eq(sym_plus_key, bound_axis(axis_identity_affine(base_ax, 2)))
+
+        let ids.IndexId sym_minus_one ← table.table_intern_index_affine(mut tt, p_idx.index, -1)
+        let Endpoint ∪ none hi_witness ← witness_endpoint(tt, sym_minus_one, true)
+        assert hi_witness ⊭ none and hi_witness.strict and bound_key_eq(hi_witness.key, bound_axis(base_ax))
+        let Endpoint ∪ none lo_witness ← witness_endpoint(tt, sym_minus_one, false)
+        assert lo_witness ⊭ none and ¬ lo_witness.strict and bound_key_eq(lo_witness.key, bound_axis(axis_identity_affine(base_ax, -1)))
+
         let ids.IndexId unspec ← table.table_intern_index(mut tt, variant Unspecified)
         assert axis_bound_from_index(tt, unspec) ⊨ none
         assert witness_endpoint(tt, unspec, true) ⊨ none
 
-        let AxisIdentity base_ax ← axis_identity_param(7)
         let AxisIdentity shifted ← axis_identity_affine(base_ax, 4)
         let AxisIdentity halved ← axis_identity_divide(shifted, 2)
         let i128 ∪ none o_base ← axis_min_offset(base_ax)
@@ -4857,6 +4954,55 @@ describe "Short-circuit guards, indexing proofs, and access discharge" {
         let RangeUndo ? ← flow_assume(mut flow, c1, range_from_hi(bound_binding(c2), false))
         let RangeUndo ? ← flow_assume(mut flow, c2, range_from_hi(bound_binding(c1), false))
         assert ¬ range_proves_at_most_transitive(flow, flow_get(flow, c1) ⁇ range_unbounded(), xs_len_k, true)
+    }
+
+    test "Axis Param symbol_raw never collides with an unrelated DefId raw" {
+        let ids.UnitId u ← test_unit()
+        let ids.DefId unrelated ← ids.def_id_new(u, 77)
+        let ids.DefId idx ← ids.def_id_new(u, 4300)
+        let ids.DefId xs ← ids.def_id_new(u, 4301)
+        let BoundKey param_sym ← bound_axis(axis_identity_param(77))
+        mut RangeFlow flow ← flow_new(u)
+        let BoundKey xs_len_k ← flow_live_length(flow, xs)
+        # Unrelated binding happens to share raw=77 with the Param's symbol_raw.
+        let RangeUndo ? ← flow_assume(mut flow, unrelated, range_closed(bound_const(10), false, xs_len_k, true))
+        let RangeUndo ? ← flow_assume(mut flow, idx, range_from_hi(param_sym, false))
+        assert ¬ range_proves_at_most_transitive(flow, flow_get(flow, idx) ⁇ range_unbounded(), xs_len_k, true)
+        assert ¬ range_proves_at_most_transitive(flow, range_from_hi(bound_const(5), false), param_sym, false)
+    }
+
+    test "mutable-end slice is unproved after guard and after kill_mutable_sources" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, Bool)
+        let ids.DefId xs ← hir_mod.module_alloc_user_def(mut m)
+        let ids.DefId start_d ← hir_mod.module_alloc_user_def(mut m)
+        let ids.DefId end_d ← hir_mod.module_alloc_user_def(mut m)
+
+        let hir_mod.HirExprId s_p ← mk_path(mut m, start_d, int_ty)
+        let hir_mod.HirExprId e_p ← mk_path(mut m, end_d, int_ty)
+        let hir_mod.HirExprId guard_se ← mk_bin(mut m, LtEq, s_p, e_p, bool_ty)
+        mut RangeFlow flow ← flow_new(u)
+        let GuardBranchFacts gf ← refine_guard(m, flow, guard_se)
+        flow_restore(mut flow, gf.true_state)
+        let BoundKey xs_len_k ← flow_live_length(flow, xs)
+        let RangeUndo ? ← flow_assume(mut flow, start_d, range_from_lo(bound_const(0), false))
+        let RangeUndo ? ← flow_assume(mut flow, end_d, range_from_hi(xs_len_k, false))
+        # Because `end_d` is a Path (not proven immutable), guard does not install a Binding bound.
+        let AccessProof sl_guard ← prove_list_text_access(m, flow, AccessSlice, xs, [s_p, e_p], false)
+        assert ¬ sl_guard.proven and sl_guard.failure_channel_preserved
+
+        # Even if a Binding ceiling on `end_d` is assumed directly, kill_mutable_sources strips it.
+        let RangeUndo ? ← flow_assume(mut flow, start_d, range_from_hi(bound_binding(end_d), false))
+        mut set<u32> muts ← empty
+        muts.add(end_d.raw)
+        let set<u32> empty_aliased ← empty
+        flow_kill_mutable_sources(mut flow, muts, empty_aliased)
+        let IntRange s_after ← flow_get(flow, start_d) ⁇ range_unbounded()
+        assert ¬ range_proves_at_most(s_after, bound_binding(end_d), false)
+        let AccessProof sl_after ← prove_list_text_access(m, flow, AccessSlice, xs, [s_p, e_p], false)
+        assert ¬ sl_after.proven and sl_after.failure_channel_preserved
     }
 }
 
@@ -4988,5 +5134,50 @@ describe "Definite assignment and promise flow" {
         let DefiniteAssignmentResult res ← check_definite_assignment_module(m)
         assert ¬ res.ok
         assert has_diag_code(res, DIAG_POSSIBLY_UNINITIALIZED)
+    }
+
+    test "reports E1820 when pending failable promise is abandoned by awaited failable expression" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.TypeId str_ty ← table.table_primitive(m.types, String)
+        let ids.TypeId pf_ty ← table.table_intern(mut m.types, variant PromiseFailable { ok ← int_ty.index, err ← str_ty.index })
+        let ids.DefId p ← hir_mod.module_alloc_user_def(mut m)
+        let hir_mod.HirExprId init_p ← mk_int_lit(mut m, 1, pf_ty)
+        let hir_mod.HirStmtId decl_p ← mk_local_stmt(mut m, p, "p", pf_ty, init_p, false)
+        let hir_mod.HirExprId inner_f ← mk_int_lit(mut m, 2, pf_ty)
+        let hir_mod.HirExprId await_e ← mk_expr(mut m, variant Await { inner ← inner_f }, int_ty)
+        let hir_mod.HirStmtId await_stmt ← hir_mod.module_add_stmt(mut m, variant Expr { expr ← await_e }, test_span())
+        let hir_mod.HirExprId p_read ← mk_path(mut m, p, pf_ty)
+        let hir_mod.HirStmtId ret_p ← mk_ret(mut m, p_read)
+        let hir_mod.HirBlockId body ← mk_block(mut m, [decl_p, await_stmt, ret_p])
+        set_entry(mut m, body)
+
+        let DefiniteAssignmentResult res ← check_definite_assignment_module(m)
+        assert ¬ res.ok
+        assert has_diag_code(res, DIAG_FAILABLE_PROMISE_DROPPED)
+
+        # Also cover `is_await` local initializer with failable promise type.
+        mut hir_mod.HirModule m2 ← hir_mod.module_new(u)
+        let ids.TypeId int2 ← table.table_primitive(m2.types, table.Primitive.Int)
+        let ids.TypeId str2 ← table.table_primitive(m2.types, String)
+        let ids.TypeId pf2 ← table.table_intern(mut m2.types, variant PromiseFailable { ok ← int2.index, err ← str2.index })
+        let ids.DefId p2 ← hir_mod.module_alloc_user_def(mut m2)
+        let ids.DefId w2 ← hir_mod.module_alloc_user_def(mut m2)
+        let hir_mod.HirExprId init_p2 ← mk_int_lit(mut m2, 1, pf2)
+        let hir_mod.HirStmtId decl_p2 ← mk_local_stmt(mut m2, p2, "p", pf2, init_p2, false)
+        let hir_mod.HirExprId init_w2 ← mk_int_lit(mut m2, 2, pf2)
+        let symbol.SymbolId wsym ← hir_mod.module_intern(m2, "w")
+        let hir_mod.HirTypeAnnId wann ← mk_ann(mut m2, int2)
+        let hir_mod.HirLocal wloc ← hir_mod.HirLocal { def_id ← w2, name ← wsym, ty ← wann, init ← init_w2, mutable ← false, is_await ← true, runtime_provided ← false, size ← hir_mod.HirLocalSize.None }
+        let hir_mod.HirStmtId decl_w2 ← hir_mod.module_add_stmt(mut m2, variant Local { local ← wloc }, test_span())
+        let hir_mod.HirExprId p2_read ← mk_path(mut m2, p2, pf2)
+        let hir_mod.HirStmtId ret_p2 ← mk_ret(mut m2, p2_read)
+        let hir_mod.HirBlockId body2 ← mk_block(mut m2, [decl_p2, decl_w2, ret_p2])
+        set_entry(mut m2, body2)
+
+        let DefiniteAssignmentResult res2 ← check_definite_assignment_module(m2)
+        assert ¬ res2.ok
+        assert has_diag_code(res2, DIAG_FAILABLE_PROMISE_DROPPED)
     }
 }
