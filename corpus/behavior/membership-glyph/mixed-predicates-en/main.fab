@@ -1,0 +1,67 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "All four membership glyphs (∈, ∉, ∋, ∌) share comparison precedence inside mixed Boolean predicates across collections, maps, ranges, and literal text substrings while preserving written LHS-then-RHS once-only evaluation order."
+
+[case.expect]
+exit = 0
+
++++ faber
+import from "norma:console"
+
+fn trace_str(mut list<string> log, string tag, string value) → string {
+    log.append(tag)
+    return value
+}
+
+fn trace_list(mut list<string> log, string tag, list<string> values) → list<string> {
+    log.append(tag)
+    return values
+}
+
+fn trace_int(mut list<string> log, string tag, signed value) → signed {
+    log.append(tag)
+    return value
+}
+
+main {
+    let signed year ← 2018
+    let string publisher ← "Press"
+    let string excluded ← "Other"
+    let list<string> publishers ← ["Press", "House"]
+    let string title ← "Bluebird Field Guide"
+    let string word ← "bird"
+    mut set<string> tags ← empty
+    tags.add("nature")
+    tags.add("optics")
+    mut map<string, string> codes ← empty
+    codes["isbn"] ← "value_only"
+
+    # Recorded Query C1 mixed predicate plus all four membership glyphs in one precedence context.
+    assert year ≽ 2010 and publisher ≢ excluded and publisher ∈ publishers and title ∋ word
+    assert word ∈ title and "Bird" ∉ title and publishers ∋ publisher and publishers ∌ excluded
+    assert "nature" ∈ tags and tags ∋ "optics" and "missing" ∉ tags and tags ∌ "missing"
+    assert "isbn" ∈ codes and codes ∋ "isbn" and "value_only" ∉ codes and codes ∌ "value_only"
+    assert year ∈ 2010 … 2020 and 2010 … 2020 ∋ year and 2020 ∉ 2010 ‥ 2020 and 2010 ‥ 2020 ∌ 2020
+
+    # Whole-element list<string> remains distinct from text substring containment.
+    let list<string> titles ← ["Bluebird"]
+    assert word ∉ titles and titles ∌ word and word ∈ title and title ∋ word
+
+    # Written LHS-then-RHS once-only evaluation order across all four glyphs in one expression.
+    mut list<string> log ← []
+    let bool ordered ← trace_str(mut log, "1L", "bird") ∈ trace_str(mut log, "1R", "Bluebird") and trace_str(mut log, "2L", "Bird") ∉ trace_str(mut log, "2R", "Bluebird") and trace_list(mut log, "3L", ["Press"]) ∋ trace_str(mut log, "3R", "Press") and trace_list(mut log, "4L", ["Press"]) ∌ trace_str(mut log, "4R", "Other") and trace_int(mut log, "5L", 1) ‥ trace_int(mut log, "5R", 5) ∋ trace_int(mut log, "5P", 3) and trace_int(mut log, "6L", 1) … trace_int(mut log, "6R", 5) ∌ trace_int(mut log, "6P", 9)
+    assert ordered
+
+    let list<string> expected ← ["1L", "1R", "2L", "2R", "3L", "3R", "4L", "4R", "5L", "5R", "5P", "6L", "6R", "6P"]
+    assert log.length() ≡ expected.length()
+
+    for exclusive expected.length() let i {
+        assert log[i] ≡ expected[i]
+    }
+
+    console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+ok

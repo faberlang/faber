@@ -271,8 +271,10 @@ Naming a space, storing one member and traversing every member are distinct cost
     `.argsort([<via desc>])`, `.topk([<via asc>], k)` (tensor `.topk<size K[, via asc|desc]>([axis k])`),
     `sort via asc|desc from xs let r ∴ [r.a, r.b]` (stable new list; in-place
     `xs.sort(key)`; keyless copy `xs.sorted()`).
-  - Inclusion, membership & shaped comparisons: `∈`/`∉` (collections & ranges;
-    never text `E0964`), `⊂ ⊆ ⊃ ⊇` / `.subset`..`.supseteq` (`set<T>` and
+  - Inclusion, membership & shaped comparisons: `∈`/`∉` and reverse `∋`/`∌`
+    (collections, ranges, spaces, and symmetric literal substring containment
+    on text; lists of strings still compare whole elements), `⊂ ⊆ ⊃ ⊇` /
+    `.subset`..`.supseteq` (`set<T>` and
     unit-step `range<T>`), `⊏ ⊑ ⊐ ⊒` / `.below`..`.aboveeq` (fused whole-shape
     scalar `bool` comparisons without mask allocation, `E1726`–`E1730`),
     `m.det()` (2×2–4×4 `f32`/`f64`, `E1954`).

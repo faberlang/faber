@@ -3010,10 +3010,7 @@ fn write_binary_inner(
         return write_membership(codegen, op, lhs, rhs, writer);
     }
     if matches!(op, HirBinOp::Contains | HirBinOp::NotContains) {
-        return Err(not_yet(
-            "reverse_membership",
-            "reverse membership `∋` / `∌`",
-        ));
+        return write_reverse_membership(codegen, op, lhs, rhs, writer);
     }
     if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq) {
         return write_fuzzy_comparison(codegen, op, lhs, rhs, writer);
@@ -3170,16 +3167,40 @@ fn write_membership(
         writer.write(if negated { "))" } else { ")" });
         return Ok(());
     }
+    let is_text = rhs.ty.is_some_and(|ty| {
+        matches!(
+            codegen.types.get(crate::arith::peel(codegen, ty)),
+            Type::Primitive(radix_types::Primitive::String | radix_types::Primitive::Ascii)
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. }
+        )
+    });
+    if is_text {
+        writer.write(if negated {
+            "(lambda __lhs, __rhs: __lhs not in __rhs)("
+        } else {
+            "(lambda __lhs, __rhs: __lhs in __rhs)("
+        });
+        generate_expr(codegen, lhs, writer)?;
+        writer.write(", ");
+        generate_expr(codegen, rhs, writer)?;
+        writer.write(")");
+        return Ok(());
+    }
     let sequence = rhs.ty.is_some_and(|ty| {
         matches!(
             codegen.types.get(crate::arith::peel(codegen, ty)),
-            Type::Array(_) | Type::BoundedArray { .. } | Type::Set(_) | Type::Map(_, _)
+            Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::Set(_)
+                | Type::Map(_, _)
         )
     });
     if !sequence {
         return Err(not_yet(
             "collection_membership",
-            "membership in a value that is not a list, set or map",
+            "membership in a value that is not a list, set, map, or text",
         ));
     }
     if membership_float_elements(codegen, rhs) {
@@ -3200,6 +3221,101 @@ fn write_membership(
     generate_expr(codegen, rhs, writer)?;
     writer.write(")");
     Ok(())
+}
+
+/// `carrier ∋ probe` / `carrier ∌ probe`, preserving written LHS-then-RHS
+/// once-only evaluation order via left-to-right Python lambda arguments.
+fn write_reverse_membership(
+    codegen: &PythonCodegen<'_>,
+    op: HirBinOp,
+    lhs: &HirExpression,
+    rhs: &HirExpression,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    let negated = matches!(op, HirBinOp::NotContains);
+    let lhs_shape = lhs
+        .ty
+        .map(|ty| codegen.types.get(crate::arith::peel(codegen, ty)).clone());
+    match lhs_shape {
+        Some(Type::Space(_)) => {
+            return Err(not_yet(
+                "reverse_membership_space",
+                "reverse membership over spaces",
+            ));
+        }
+        Some(Type::Ledger(..)) => {
+            return Err(not_yet(
+                "reverse_membership_ledger",
+                "reverse membership over ledger",
+            ));
+        }
+        Some(Type::Range(..)) => {
+            let HirExpressionKind::Range {
+                start,
+                end,
+                step: None,
+                kind,
+                ..
+            } = &lhs.kind
+            else {
+                return Err(not_yet(
+                    "reverse_range_membership",
+                    "reverse membership in a range value or a stepped range",
+                ));
+            };
+            let upper = if *kind == radix_hir::HirRangeKind::Inclusive {
+                "<="
+            } else {
+                "<"
+            };
+            let open = if negated {
+                format!("(lambda __lo, __hi, __x: not (__lo <= __x {upper} __hi))(")
+            } else {
+                format!("(lambda __lo, __hi, __x: __lo <= __x {upper} __hi)(")
+            };
+            writer.write(&open);
+            generate_expr(codegen, start, writer)?;
+            writer.write(", ");
+            generate_expr(codegen, end, writer)?;
+            writer.write(", ");
+            generate_expr(codegen, rhs, writer)?;
+            writer.write(")");
+            Ok(())
+        }
+        Some(
+            Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::Set(_)
+            | Type::Map(_, _)
+            | Type::Primitive(radix_types::Primitive::String | radix_types::Primitive::Ascii)
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. },
+        ) => {
+            if membership_float_elements(codegen, lhs) {
+                writer.write(if negated {
+                    "(lambda __h, __n: not _faber_contains(__h, __n))("
+                } else {
+                    "(lambda __h, __n: _faber_contains(__h, __n))("
+                });
+            } else {
+                writer.write(if negated {
+                    "(lambda __h, __n: __n not in __h)("
+                } else {
+                    "(lambda __h, __n: __n in __h)("
+                });
+            }
+            generate_expr(codegen, lhs, writer)?;
+            writer.write(", ");
+            generate_expr(codegen, rhs, writer)?;
+            writer.write(")");
+            Ok(())
+        }
+        _ => Err(not_yet(
+            "reverse_membership",
+            "reverse membership in a value that is not a list, set, map, range, or text",
+        )),
+    }
 }
 
 /// The fall-through binary emission: the coalesce form and the plain

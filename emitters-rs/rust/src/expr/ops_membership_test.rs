@@ -180,3 +180,152 @@ fn fixtures() {{
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn symmetric_membership_preserves_lhs_then_rhs_order_and_refuses_spaces_and_ledgers() {
+    let mut types = TypeTable::new();
+    let str_ty = types.intern(Type::Primitive(Primitive::String));
+    let ascii_ty = types.intern(Type::Primitive(Primitive::Ascii));
+    let i64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64));
+    let list_str_ty = types.intern(Type::Array(str_ty));
+    let set_str_ty = types.intern(Type::Set(str_ty));
+    let map_str_ty = types.intern(Type::Map(str_ty, i64_ty));
+    let ledger_ty = types.intern(Type::Ledger(str_ty, i64_ty));
+    let space_ty = types.intern(Type::Space(radix_hir::DefId(99)));
+    let step_id = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let range_ty = types.intern(Type::Range(i64_ty, step_id));
+
+    let node = |id, ty| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Path(radix_hir::DefId(id)),
+        ty: Some(ty),
+        span: Span::new(0, 0),
+    };
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let interner = Interner::new();
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+
+    let emit = |op, lhs, rhs, wrap| {
+        let mut writer = CodeWriter::new();
+        let mut emitter = ExprEmitter::new(
+            &codegen,
+            &types,
+            &mut writer,
+            ExprEmitPolicy::new(false, false, false),
+        );
+        emitter.expr_overrides = vec![(HirId(1), "lhs_val".into()), (HirId(2), "rhs_val".into())];
+        generate_binary_expr_with_emitter(&mut emitter, op, &lhs, &rhs, None, wrap, None)
+            .map(|()| writer.finish())
+    };
+
+    // Forward text `∈`/`∉` binds LHS needle strictly before RHS haystack.
+    let fwd_text = emit(HirBinOp::Between, node(1, str_ty), node(2, str_ty), false).unwrap();
+    let lhs_pos = fwd_text.find("lhs_val").unwrap();
+    let rhs_pos = fwd_text.find("rhs_val").unwrap();
+    assert!(lhs_pos < rhs_pos, "expected LHS before RHS: {fwd_text}");
+    assert_eq!(fwd_text.matches("lhs_val").count(), 1, "{fwd_text}");
+    assert_eq!(fwd_text.matches("rhs_val").count(), 1, "{fwd_text}");
+    assert!(
+        fwd_text.contains("__haystack.contains(__needle.as_str())"),
+        "{fwd_text}"
+    );
+
+    let fwd_text_neg = emit(
+        HirBinOp::NotBetween,
+        node(1, ascii_ty),
+        node(2, str_ty),
+        true,
+    )
+    .unwrap();
+    assert!(fwd_text_neg.starts_with("(!{"), "{fwd_text_neg}");
+    assert!(
+        fwd_text_neg.find("lhs_val").unwrap() < fwd_text_neg.find("rhs_val").unwrap(),
+        "{fwd_text_neg}"
+    );
+
+    // Reverse text `∋`/`∌` binds LHS haystack strictly before RHS needle.
+    let rev_text = emit(
+        HirBinOp::Contains,
+        node(1, str_ty),
+        node(2, ascii_ty),
+        false,
+    )
+    .unwrap();
+    assert!(
+        rev_text.find("lhs_val").unwrap() < rev_text.find("rhs_val").unwrap(),
+        "{rev_text}"
+    );
+    assert_eq!(rev_text.matches("lhs_val").count(), 1, "{rev_text}");
+    assert_eq!(rev_text.matches("rhs_val").count(), 1, "{rev_text}");
+    assert!(rev_text.contains("let __haystack: String = "), "{rev_text}");
+    assert!(rev_text.contains("let __needle: String = "), "{rev_text}");
+
+    let rev_text_neg = emit(
+        HirBinOp::NotContains,
+        node(1, str_ty),
+        node(2, str_ty),
+        true,
+    )
+    .unwrap();
+    assert!(rev_text_neg.starts_with("(!{"), "{rev_text_neg}");
+
+    // Reverse collections and ranges keep LHS receiver evaluated once before RHS member.
+    for (lhs_ty, rhs_ty, needle_fragment) in [
+        (
+            list_str_ty,
+            str_ty,
+            "let __haystack = &(lhs_val); let __needle = &(rhs_val);",
+        ),
+        (set_str_ty, str_ty, "(lhs_val).contains("),
+        (map_str_ty, str_ty, "(lhs_val).contains_key("),
+        (range_ty, i64_ty, "lhs_val.continet("),
+    ] {
+        let out = emit(HirBinOp::Contains, node(1, lhs_ty), node(2, rhs_ty), false).unwrap();
+        assert!(
+            out.contains(needle_fragment),
+            "missing {needle_fragment} in {out}"
+        );
+        assert!(
+            out.find("lhs_val").unwrap() < out.find("rhs_val").unwrap(),
+            "{out}"
+        );
+        assert_eq!(out.matches("lhs_val").count(), 1, "{out}");
+        assert_eq!(out.matches("rhs_val").count(), 1, "{out}");
+    }
+
+    // Spaces and ledgers refuse explicitly in both directions.
+    assert!(emit(HirBinOp::Between, node(1, i64_ty), node(2, space_ty), false).is_err());
+    assert!(
+        emit(
+            HirBinOp::Contains,
+            node(1, space_ty),
+            node(2, i64_ty),
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        emit(
+            HirBinOp::Between,
+            node(1, str_ty),
+            node(2, ledger_ty),
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        emit(
+            HirBinOp::Contains,
+            node(1, ledger_ty),
+            node(2, str_ty),
+            false
+        )
+        .is_err()
+    );
+}

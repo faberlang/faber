@@ -285,7 +285,7 @@ fn binop_to_swift(op: HirBinOp, modular: bool) -> Result<&'static str, CodegenEr
             args: Vec::new(),
         }),
         Contains | NotContains => Err(CodegenError {
-            message: "reverse membership `∋` / `∌` is not yet supported on Swift".to_owned(),
+            message: "reverse membership `∋` / `∌` has no Swift operator token".to_owned(),
             args: Vec::new(),
         }),
         // Interim 1A: glyph products fail closed on the Swift lane; Phase 3 parity.
@@ -698,6 +698,110 @@ fn try_generate_fuzzy_or_membership(
     if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq) {
         generate_fuzzy_comparison(codegen, op, lhs, rhs, writer)?;
         return Ok(true);
+    }
+    if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) {
+        if let Some(rhs_ty) = rhs.ty.map(|ty| codegen.ty(ty)) {
+            match rhs_ty {
+                Type::Space(_) => {
+                    return Err(CodegenError {
+                        message: "membership over spaces is not yet supported on Swift".to_owned(),
+                        args: Vec::new(),
+                    });
+                }
+                Type::Ledger(..) => {
+                    return Err(CodegenError {
+                        message: "membership over ledger is not yet supported on Swift".to_owned(),
+                        args: Vec::new(),
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) && is_text_carrier(rhs, codegen) {
+        if matches!(op, HirBinOp::NotBetween) {
+            writer.write("!");
+        }
+        writer.write("{ let __lhs = ");
+        write_text_value_operand(codegen, lhs, writer)?;
+        writer.write("; let __rhs = ");
+        write_text_value_operand(codegen, rhs, writer)?;
+        writer.write("; return faberTextContains(__rhs, __lhs) }()");
+        return Ok(true);
+    }
+    if matches!(op, HirBinOp::Contains | HirBinOp::NotContains) {
+        let negated = matches!(op, HirBinOp::NotContains);
+        let lhs_ty = lhs.ty.map(|ty| codegen.ty(ty));
+        match lhs_ty {
+            Some(Type::Space(_)) => {
+                return Err(CodegenError {
+                    message: "reverse membership over spaces is not yet supported on Swift"
+                        .to_owned(),
+                    args: Vec::new(),
+                });
+            }
+            Some(Type::Ledger(..)) => {
+                return Err(CodegenError {
+                    message: "reverse membership over ledger is not yet supported on Swift"
+                        .to_owned(),
+                    args: Vec::new(),
+                });
+            }
+            _ if is_text_carrier(lhs, codegen) => {
+                if negated {
+                    writer.write("!");
+                }
+                writer.write("{ let __lhs = ");
+                write_text_value_operand(codegen, lhs, writer)?;
+                writer.write("; let __rhs = ");
+                write_text_value_operand(codegen, rhs, writer)?;
+                writer.write("; return faberTextContains(__lhs, __rhs) }()");
+                return Ok(true);
+            }
+            _ if is_map_expr(codegen, lhs) => {
+                writer.write("{ let __lhs = ");
+                generate_expr(codegen, lhs, writer)?;
+                writer.write("; let __rhs = ");
+                generate_expr(codegen, rhs, writer)?;
+                writer.write(if negated {
+                    "; return __lhs[__rhs] == nil }()"
+                } else {
+                    "; return __lhs[__rhs] != nil }()"
+                });
+                return Ok(true);
+            }
+            Some(Type::Range(..)) => {
+                if negated {
+                    writer.write("!");
+                }
+                generate_range_membership_expr(codegen, rhs, lhs, writer)?;
+                return Ok(true);
+            }
+            Some(
+                Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::Set(_),
+            ) => {
+                if negated {
+                    writer.write("!");
+                }
+                writer.write("{ let __lhs = ");
+                generate_expr(codegen, lhs, writer)?;
+                writer.write("; let __rhs = ");
+                generate_expr(codegen, rhs, writer)?;
+                writer.write("; return __lhs.contains(__rhs) }()");
+                return Ok(true);
+            }
+            _ => {
+                return Err(CodegenError {
+                    message:
+                        "reverse membership requires a collection, range, or text left operand"
+                            .to_owned(),
+                    args: Vec::new(),
+                });
+            }
+        }
     }
     if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) && is_map_expr(codegen, rhs) {
         // `Dictionary.contains` takes a predicate or an element tuple, never

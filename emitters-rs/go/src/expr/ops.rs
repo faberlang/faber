@@ -66,7 +66,7 @@ pub(super) fn binop_to_go(op: HirBinOp) -> Result<&'static str, CodegenError> {
             args: Vec::new(),
         }),
         Contains | NotContains => Err(CodegenError {
-            message: "reverse membership `∋` / `∌` is not yet supported on Go".to_owned(),
+            message: "reverse membership `∋` / `∌` has no Go operator token".to_owned(),
             args: Vec::new(),
         }),
         // Glyphs without a shaped-carrier lowering have no Go token.
@@ -3423,6 +3423,10 @@ pub(super) fn generate_binary_expr(
         writer.write("!");
         return generate_binary_expr(codegen, expr, positive, lhs, rhs, writer);
     }
+    if matches!(op, HirBinOp::NotContains) {
+        writer.write("!");
+        return generate_binary_expr(codegen, expr, HirBinOp::Contains, lhs, rhs, writer);
+    }
     // Raw bits (`b8..b64`, need 6a13d711): a shift acts at the type's width.
     if matches!(op, HirBinOp::Shl | HirBinOp::Shr)
         && let Some(Type::Bits(width)) = lhs
@@ -3627,8 +3631,19 @@ fn try_generate_collection_binary(
             return Ok(true);
         }
         return Err(CodegenError {
-            message: "`between` operator requires a collection (array, set, or map) operand"
+            message: "`between` operator requires a collection (array, set, map) or text operand"
                 .to_owned(),
+            args: Vec::new(),
+        });
+    }
+    if matches!(op, HirBinOp::Contains) {
+        if generate_reverse_membership_expr(codegen, lhs, rhs, writer)? {
+            return Ok(true);
+        }
+        return Err(CodegenError {
+            message:
+                "reverse membership `∋` / `∌` requires a collection, range, or text left operand"
+                    .to_owned(),
             args: Vec::new(),
         });
     }
@@ -4224,6 +4239,101 @@ fn generate_membership_expr(
             writer.write("; _, ok := ");
             generate_expr(codegen, rhs, writer)?;
             writer.write("[needle]; return ok }()");
+            Ok(true)
+        }
+        Type::Primitive(Primitive::String | Primitive::Ascii)
+        | Type::BoundedString { .. }
+        | Type::BoundedAscii { .. } => {
+            writer.write("func() bool { needle := ");
+            generate_expr(codegen, lhs, writer)?;
+            writer.write("; haystack := ");
+            generate_expr(codegen, rhs, writer)?;
+            writer.write("; return strings.Contains(haystack, needle) }()");
+            Ok(true)
+        }
+        Type::Space(_) => Err(CodegenError {
+            message: "membership over spaces is not yet supported on Go".to_owned(),
+            args: Vec::new(),
+        }),
+        Type::Ledger(..) => Err(CodegenError {
+            message: "membership over ledger is not yet supported on Go".to_owned(),
+            args: Vec::new(),
+        }),
+        _ => Ok(false),
+    }
+}
+
+fn generate_reverse_membership_expr(
+    codegen: &GoCodegen<'_>,
+    lhs: &HirExpression,
+    rhs: &HirExpression,
+    writer: &mut CodeWriter,
+) -> Result<bool, CodegenError> {
+    let Some(lhs_ty) = lhs
+        .ty
+        .map(|ty| normalize_receiver_type(codegen.types.get(ty), codegen.types))
+    else {
+        return Ok(false);
+    };
+    match lhs_ty {
+        Type::Space(_) => Err(CodegenError {
+            message: "reverse membership over spaces is not yet supported on Go".to_owned(),
+            args: Vec::new(),
+        }),
+        Type::Ledger(..) => Err(CodegenError {
+            message: "reverse membership over ledger is not yet supported on Go".to_owned(),
+            args: Vec::new(),
+        }),
+        Type::Range(..) => {
+            writer.write("func() bool { carrier := ");
+            generate_expr(codegen, lhs, writer)?;
+            writer.write("; needle := ");
+            generate_expr(codegen, rhs, writer)?;
+            writer.write("; return carrier.Continet(needle) }()");
+            Ok(true)
+        }
+        Type::Primitive(Primitive::String | Primitive::Ascii)
+        | Type::BoundedString { .. }
+        | Type::BoundedAscii { .. } => {
+            writer.write("func() bool { haystack := ");
+            generate_expr(codegen, lhs, writer)?;
+            writer.write("; needle := ");
+            generate_expr(codegen, rhs, writer)?;
+            writer.write("; return strings.Contains(haystack, needle) }()");
+            Ok(true)
+        }
+        Type::Array(elem_ty)
+        | Type::BoundedArray {
+            element: elem_ty, ..
+        } => {
+            writer.write("func() bool { haystack := ");
+            generate_expr(codegen, lhs, writer)?;
+            writer.write("; needle := ");
+            generate_expr_for_go_type(codegen, rhs, *elem_ty, writer)?;
+            let equal = if super::is_inf_key(codegen, *elem_ty) {
+                format!("{}(item, needle) == 0", codegen.rt_helper(&INF_CMP)?)
+            } else {
+                "item == needle".to_owned()
+            };
+            writer.write(&format!(
+                "; for _, item := range haystack {{ if {equal} {{ return true }} }}; return false }}()"
+            ));
+            Ok(true)
+        }
+        Type::Set(elem_ty) => {
+            writer.write("func() bool { carrier := ");
+            generate_expr(codegen, lhs, writer)?;
+            writer.write("; needle := ");
+            super::generate_set_key_expr(codegen, rhs, *elem_ty, writer)?;
+            writer.write("; _, ok := carrier[needle]; return ok }()");
+            Ok(true)
+        }
+        Type::Map(key_ty, _) => {
+            writer.write("func() bool { carrier := ");
+            generate_expr(codegen, lhs, writer)?;
+            writer.write("; needle := ");
+            super::generate_map_key_expr(codegen, rhs, *key_ty, writer)?;
+            writer.write("; _, ok := carrier[needle]; return ok }()");
             Ok(true)
         }
         _ => Ok(false),

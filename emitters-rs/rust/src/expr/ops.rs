@@ -915,11 +915,236 @@ fn membership_method_for_type(ty: Option<TypeId>, types: &TypeTable) -> &'static
     }
 }
 
+fn write_membership_text_as_string(
+    emitter: &mut ExprEmitter<'_, '_>,
+    expr: &HirExpression,
+) -> Result<(), CodegenError> {
+    let is_option_param = matches!(
+        &expr.kind,
+        HirExpressionKind::Path(def_id) if emitter.codegen.binding_stores_option(*def_id)
+    );
+    emitter.writer.write("ToString::to_string(&(");
+    if is_option_param {
+        if !super::narrow_shadow::write_shadowed_ref(
+            emitter.codegen,
+            emitter.types,
+            expr,
+            emitter.writer,
+        ) {
+            emitter.expr(expr)?;
+            emitter.writer.write(".as_ref().unwrap()");
+        }
+    } else {
+        emitter.expr(expr)?;
+    }
+    emitter.writer.write("))");
+    Ok(())
+}
+
+/// Emit text substring containment while binding LHS strictly before RHS into
+/// owned `String` temporaries so written evaluation order, single evaluation,
+/// and borrow release before RHS side effects all hold.
+fn write_text_membership_expr(
+    emitter: &mut ExprEmitter<'_, '_>,
+    haystack: &HirExpression,
+    needle: &HirExpression,
+    haystack_first: bool,
+    wrap: bool,
+    negated: bool,
+) -> Result<(), CodegenError> {
+    let (first, second, first_name, second_name) = if haystack_first {
+        (haystack, needle, "__haystack", "__needle")
+    } else {
+        (needle, haystack, "__needle", "__haystack")
+    };
+    if wrap && negated {
+        emitter.writer.write("(");
+    }
+    if negated {
+        emitter.writer.write("!");
+    }
+    emitter.writer.write("{ let ");
+    emitter.writer.write(first_name);
+    emitter.writer.write(": String = ");
+    write_membership_text_as_string(emitter, first)?;
+    emitter.writer.write("; let ");
+    emitter.writer.write(second_name);
+    emitter.writer.write(": String = ");
+    write_membership_text_as_string(emitter, second)?;
+    emitter
+        .writer
+        .write("; __haystack.contains(__needle.as_str()) }");
+    if wrap && negated {
+        emitter.writer.write(")");
+    }
+    Ok(())
+}
+
+fn generate_range_membership_with_emitter(
+    emitter: &mut ExprEmitter<'_, '_>,
+    member: &HirExpression,
+    range: &HirExpression,
+    wrap: bool,
+) -> Result<(), CodegenError> {
+    // `intra` honors the range's declared inclusivity via `continet`.
+    if wrap {
+        emitter.writer.write("(");
+    }
+    let bound_width = range
+        .ty
+        .and_then(|ty| match type_from_id(ty, emitter.types) {
+            Type::Range(bound, _) => crate::float_cell::effective_width(emitter.types, bound),
+            _ => None,
+        });
+    let parts = if let HirExpressionKind::Range {
+        start, end, step, ..
+    } = &range.kind
+    {
+        Some((start.as_ref(), end.as_ref(), step.as_deref()))
+    } else {
+        None
+    };
+    let is_magnus = super::control::range_value_uses_magnus(emitter, range.ty, parts);
+    let inline_carrier = if is_magnus {
+        None
+    } else if let Some((start, end, step)) = parts {
+        let widths: Option<Vec<_>> = [Some(start), Some(end), step, Some(member)]
+            .into_iter()
+            .flatten()
+            .map(|expr| {
+                expr.ty
+                    .and_then(|ty| crate::float_cell::effective_width(emitter.types, ty))
+            })
+            .collect();
+        widths.as_deref().and_then(membership_integer_join)
+    } else {
+        None
+    };
+    if let HirExpressionKind::Range {
+        start,
+        end,
+        step,
+        kind,
+        ..
+    } = &range.kind
+    {
+        if let Some(carrier) = inline_carrier {
+            emitter
+                .writer
+                .write(&format!("{{ let __range_start: {carrier} = ("));
+            emitter.expr_unwrapped(start)?;
+            emitter
+                .writer
+                .write(&format!(") as {carrier}; let __range_end: {carrier} = ("));
+            emitter.expr_unwrapped(end)?;
+            emitter.writer.write(&format!(") as {carrier}"));
+            if let Some(step) = step {
+                emitter
+                    .writer
+                    .write(&format!("; let __range_step: {carrier} = ("));
+                emitter.expr_unwrapped(step)?;
+                emitter.writer.write(&format!(
+                    ") as {carrier}; faber::trap::require(__range_step > 0, faber::Trap::RangeStep)"
+                ));
+            }
+            emitter.writer.write("; faber::Intervallum::");
+            emitter.writer.write(match (kind, step.is_some()) {
+                (radix_hir::HirRangeKind::Inclusive, false) => "inclusive",
+                (radix_hir::HirRangeKind::Exclusive, false) => "exclusive",
+                (radix_hir::HirRangeKind::Inclusive, true) => "inclusive_per",
+                (radix_hir::HirRangeKind::Exclusive, true) => "exclusive_per",
+            });
+            emitter.writer.write("(__range_start, __range_end");
+            if step.is_some() {
+                emitter.writer.write(", __range_step");
+            }
+            emitter.writer.write(") }");
+        } else {
+            super::control::generate_range_value_with_emitter(
+                emitter,
+                start,
+                end,
+                step.as_deref(),
+                *kind,
+                range.ty,
+            )?;
+        }
+    } else if range
+        .ty
+        .is_some_and(|ty| matches!(type_from_id(ty, emitter.types), Type::Range(..)))
+    {
+        emitter.expr(range)?;
+    } else {
+        // Typecheck resolves `InRange` only for an intervallum right
+        // operand; any other shape reaching here is a contract break,
+        // never a silent `false`.
+        return Err(CodegenError {
+            message: "range membership reached codegen without an intervallum right operand"
+                .to_owned(),
+            args: Vec::new(),
+        });
+    }
+    if is_magnus {
+        emitter.writer.write(".continet(");
+        super::big_integer_int::write_ref(emitter, member)?;
+        emitter.writer.write(")");
+    } else {
+        let member_width = member
+            .ty
+            .and_then(|ty| crate::float_cell::effective_width(emitter.types, ty));
+        let carrier = if parts.is_some() {
+            inline_carrier
+        } else if let (Some(bound), Some(operand)) = (bound_width, member_width) {
+            let joined = membership_integer_join(&[bound, operand]);
+            joined.filter(|carrier| *carrier == crate::types::numeric_carrier_rust_type(bound))
+        } else {
+            None
+        };
+        if let Some(carrier) = carrier {
+            emitter.writer.write(".continet(&((");
+            generate_cast_operand(emitter, member)?;
+            emitter.writer.write(&format!(") as {carrier}))"));
+        } else {
+            emitter.writer.write(".continet(&(");
+            if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, member) {
+                emitter.generate_narrowed_owned(member)?;
+            } else {
+                emitter.expr(member)?;
+            }
+            emitter.writer.write("))");
+        }
+    }
+    if wrap {
+        emitter.writer.write(")");
+    }
+    Ok(())
+}
+
 fn generate_between_expr_with_emitter(
     emitter: &mut ExprEmitter<'_, '_>,
     lhs: &HirExpression,
     rhs: &HirExpression,
 ) -> Result<(), CodegenError> {
+    if let Some(rhs_ty) = rhs.ty {
+        match peeled_type_from_id(rhs_ty, emitter.types) {
+            Type::Space(_) => {
+                return Err(CodegenError {
+                    message: "membership over spaces is not yet supported on Rust".to_owned(),
+                    args: Vec::new(),
+                });
+            }
+            Type::Ledger(..) => {
+                return Err(CodegenError {
+                    message: "membership over ledger is not yet supported on Rust".to_owned(),
+                    args: Vec::new(),
+                });
+            }
+            _ => {}
+        }
+    }
+    if is_cord_text_expr(rhs, emitter.types) {
+        return write_text_membership_expr(emitter, rhs, lhs, false, false, false);
+    }
     if emitter.codegen.uses_shared_collection_handles()
         && matches!(rhs.kind, HirExpressionKind::Field(..))
         && let Some(Type::Map(key_ty, _)) = rhs.ty.map(|ty| type_from_id(ty, emitter.types))
@@ -1000,12 +1225,14 @@ fn generate_between_expr_with_emitter(
         emitter.generate_narrowed_use(lhs)?;
         emitter.writer.write(").as_str())");
     } else if membership_method == "contains_key"
-        && matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::String(_)))
+        && let HirExpressionKind::Literal(HirLiteral::String(sym)) = lhs.kind
     {
-        // A string literal key is already a `&str`: `&"k"` is `&&str`, which
-        // neither a `String`-keyed nor a `&str`-keyed map accepts (E0277).
+        // Emit string literal keys as plain `&str`: bounded literal typing
+        // lowers through `TextusN::new(...)`, which `HashMap::contains_key`
+        // cannot borrow as `String` (E0308/E0277), and `&"k"` is `&&str`.
+        let key = emitter.codegen.resolve_symbol(sym);
         emitter.writer.write("(");
-        emitter.expr(lhs)?;
+        super::literal::write_rust_string_literal(key, emitter.writer);
         emitter.writer.write(")");
     } else {
         emitter.writer.write("(&(");
@@ -1620,145 +1847,71 @@ pub(super) fn generate_binary_expr_with_emitter(
         }
         HirBinOp::Coalesce => generate_coalesce_expr_with_emitter(emitter, lhs, rhs)?,
         HirBinOp::InRange => {
-            // `intra` honors the range's declared inclusivity via `continet`.
-            if wrap {
-                emitter.writer.write("(");
-            }
-            let bound_width = rhs.ty.and_then(|ty| match type_from_id(ty, emitter.types) {
-                Type::Range(bound, _) => crate::float_cell::effective_width(emitter.types, bound),
-                _ => None,
-            });
-            let parts = if let HirExpressionKind::Range {
-                start, end, step, ..
-            } = &rhs.kind
-            {
-                Some((start.as_ref(), end.as_ref(), step.as_deref()))
-            } else {
-                None
-            };
-            let is_magnus = super::control::range_value_uses_magnus(emitter, rhs.ty, parts);
-            let inline_carrier = if is_magnus {
-                None
-            } else if let Some((start, end, step)) = parts {
-                let widths: Option<Vec<_>> = [Some(start), Some(end), step, Some(lhs)]
-                    .into_iter()
-                    .flatten()
-                    .map(|expr| {
-                        expr.ty
-                            .and_then(|ty| crate::float_cell::effective_width(emitter.types, ty))
-                    })
-                    .collect();
-                widths.as_deref().and_then(membership_integer_join)
-            } else {
-                None
-            };
-            if let HirExpressionKind::Range {
-                start,
-                end,
-                step,
-                kind,
-                ..
-            } = &rhs.kind
-            {
-                if let Some(carrier) = inline_carrier {
-                    emitter
-                        .writer
-                        .write(&format!("{{ let __range_start: {carrier} = ("));
-                    emitter.expr_unwrapped(start)?;
-                    emitter
-                        .writer
-                        .write(&format!(") as {carrier}; let __range_end: {carrier} = ("));
-                    emitter.expr_unwrapped(end)?;
-                    emitter.writer.write(&format!(") as {carrier}"));
-                    if let Some(step) = step {
-                        emitter
-                            .writer
-                            .write(&format!("; let __range_step: {carrier} = ("));
-                        emitter.expr_unwrapped(step)?;
-                        emitter.writer.write(&format!(
-                            ") as {carrier}; faber::trap::require(__range_step > 0, faber::Trap::RangeStep)"
-                        ));
-                    }
-                    emitter.writer.write("; faber::Intervallum::");
-                    emitter.writer.write(match (kind, step.is_some()) {
-                        (radix_hir::HirRangeKind::Inclusive, false) => "inclusive",
-                        (radix_hir::HirRangeKind::Exclusive, false) => "exclusive",
-                        (radix_hir::HirRangeKind::Inclusive, true) => "inclusive_per",
-                        (radix_hir::HirRangeKind::Exclusive, true) => "exclusive_per",
-                    });
-                    emitter.writer.write("(__range_start, __range_end");
-                    if step.is_some() {
-                        emitter.writer.write(", __range_step");
-                    }
-                    emitter.writer.write(") }");
-                } else {
-                    super::control::generate_range_value_with_emitter(
-                        emitter,
-                        start,
-                        end,
-                        step.as_deref(),
-                        *kind,
-                        rhs.ty,
-                    )?;
-                }
-            } else if rhs
-                .ty
-                .is_some_and(|ty| matches!(type_from_id(ty, emitter.types), Type::Range(..)))
-            {
-                emitter.expr(rhs)?;
-            } else {
-                // Typecheck resolves `InRange` only for an intervallum right
-                // operand; any other shape reaching here is a contract break,
-                // never a silent `false`.
-                return Err(CodegenError {
-                    message:
-                        "range membership reached codegen without an intervallum right operand"
-                            .to_owned(),
-                    args: Vec::new(),
-                });
-            }
-            if is_magnus {
-                emitter.writer.write(".continet(");
-                super::big_integer_int::write_ref(emitter, lhs)?;
-                emitter.writer.write(")");
-            } else {
-                let lhs_width = lhs
-                    .ty
-                    .and_then(|ty| crate::float_cell::effective_width(emitter.types, ty));
-                let carrier = if parts.is_some() {
-                    inline_carrier
-                } else if let (Some(bound), Some(operand)) = (bound_width, lhs_width) {
-                    let joined = membership_integer_join(&[bound, operand]);
-                    joined.filter(|carrier| {
-                        *carrier == crate::types::numeric_carrier_rust_type(bound)
-                    })
-                } else {
-                    None
-                };
-                if let Some(carrier) = carrier {
-                    emitter.writer.write(".continet(&((");
-                    generate_cast_operand(emitter, lhs)?;
-                    emitter.writer.write(&format!(") as {carrier}))"));
-                } else {
-                    emitter.writer.write(".continet(&(");
-                    if super::expr_requires_narrowed_option_unwrap(
-                        emitter.codegen,
-                        emitter.types,
-                        lhs,
-                    ) {
-                        emitter.generate_narrowed_owned(lhs)?;
-                    } else {
-                        emitter.expr(lhs)?;
-                    }
-                    emitter.writer.write("))");
-                }
-            }
-            if wrap {
-                emitter.writer.write(")");
-            }
+            generate_range_membership_with_emitter(emitter, lhs, rhs, wrap)?;
         }
         HirBinOp::Between => {
             generate_between_expr_with_emitter(emitter, lhs, rhs)?;
+        }
+        HirBinOp::Contains | HirBinOp::NotContains => {
+            let negated = matches!(op, HirBinOp::NotContains);
+            let lhs_ty = lhs.ty.map(|ty| peeled_type_from_id(ty, emitter.types));
+            match lhs_ty {
+                Some(Type::Space(_)) => {
+                    return Err(CodegenError {
+                        message: "reverse membership over spaces is not yet supported on Rust"
+                            .to_owned(),
+                        args: Vec::new(),
+                    });
+                }
+                Some(Type::Ledger(..)) => {
+                    return Err(CodegenError {
+                        message: "reverse membership over ledger is not yet supported on Rust"
+                            .to_owned(),
+                        args: Vec::new(),
+                    });
+                }
+                Some(Type::Range(..)) => {
+                    if wrap {
+                        emitter.writer.write("(");
+                    }
+                    if negated {
+                        emitter.writer.write("!");
+                    }
+                    generate_range_membership_with_emitter(emitter, rhs, lhs, false)?;
+                    if wrap {
+                        emitter.writer.write(")");
+                    }
+                }
+                _ if is_cord_text_expr(lhs, emitter.types) => {
+                    write_text_membership_expr(emitter, lhs, rhs, true, wrap, negated)?;
+                }
+                Some(
+                    Type::Array(_)
+                    | Type::BoundedArray { .. }
+                    | Type::RangedArray { .. }
+                    | Type::Set(_)
+                    | Type::Map(_, _),
+                ) => {
+                    if wrap {
+                        emitter.writer.write("(");
+                    }
+                    if negated {
+                        emitter.writer.write("!");
+                    }
+                    generate_between_expr_with_emitter(emitter, rhs, lhs)?;
+                    if wrap {
+                        emitter.writer.write(")");
+                    }
+                }
+                _ => {
+                    return Err(CodegenError {
+                        message:
+                            "reverse membership requires a collection, range, or text left operand"
+                                .to_owned(),
+                        args: Vec::new(),
+                    });
+                }
+            }
         }
         HirBinOp::NotInRange | HirBinOp::NotBetween => {
             // `∉` is the negation of the positive form's emission: both
