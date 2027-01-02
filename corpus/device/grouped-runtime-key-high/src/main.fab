@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Query B3 (#4953): high runtime grouping key (equal to bucket extent 3) must
+# trap with the fatal bounds fault before any bucket access and emit no output
+# after the trap.
+@ public
+kernel bucket_sum(tensor<i64, [3]> values, tensor<i32, [3]> keys) → tensor<i64, [3]> {
+    return ∑ from values at [i] per [keys[i]] thread lane let value ∴ value
+}
+
+main {
+    let tensor<i64, [3]> values ↤ [4, 3, 5]
+    let tensor<i32, [3]> keys ↤ [2, 3, 2]
+    console.out ⇇ "§\n"(bucket_sum(values, keys))
+    console.out ⇇ "AFTER_TRAP\n"
+}
