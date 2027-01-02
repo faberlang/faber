@@ -1,0 +1,190 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Space predicates and without holes normalize reverse membership ∋ and ∌ symmetrically with ∈ and ∉ over literal lists, half-open ranges, and inclusive ranges."
+
+[case.expect]
+exit = 0
+
++++ faber
+space Worker {
+    axis signed team ∈ 0 ‥ 4
+
+    fn in_upper() → bool ∴ 2 ‥ 4 ∋ team
+}
+
+space FwdHalfOpenPos = Worker { with team ∈ 2 ‥ 4 }
+
+space RevHalfOpenPos = Worker { with 2 ‥ 4 ∋ team }
+
+space FwdHalfOpenNeg = Worker { with team ∉ 2 ‥ 4 }
+
+space RevHalfOpenNeg = Worker { with 2 ‥ 4 ∌ team }
+
+space WithoutRevHalfOpen = Worker { without 2 ‥ 4 ∋ team }
+
+space WithoutRevHalfOpenNeg = Worker { without 0 ‥ 2 ∌ team }
+
+space FwdInclusivePos = Worker { with team ∈ 2 … 3 }
+
+space RevInclusivePos = Worker { with 2 … 3 ∋ team }
+
+space FwdInclusiveNeg = Worker { with team ∉ 2 … 3 }
+
+space RevInclusiveNeg = Worker { with 2 … 3 ∌ team }
+
+space WithoutRevInclusive = Worker { without 2 … 3 ∋ team }
+
+space WithoutRevInclusiveNeg = Worker { without 0 … 1 ∌ team }
+
+space FwdListPos = Worker { with team ∈ [2, 3] }
+
+space RevListPos = Worker { with [2, 3] ∋ team }
+
+space FwdListNeg = Worker { with team ∉ [2, 3] }
+
+space RevListNeg = Worker { with [2, 3] ∌ team }
+
+space WithoutRevList = Worker { without [2, 3] ∋ team }
+
+space WithoutRevListNeg = Worker { without [0, 1] ∌ team }
+
+space RevSteppedPos = Worker { with 0 ‥ 4 step 2 ∋ team }
+
+space RevSteppedNeg = Worker { with 0 ‥ 4 step 2 ∌ team }
+
+fn assert_pair(list<signed> got, signed a, signed b) → void {
+    assert got.length() ≡ 2
+    assert got[0] ≡ a
+    assert got[1] ≡ b
+}
+
+main {
+    mut list<signed> fwd_ho_pos ← []
+    for from FwdHalfOpenPos let w {
+        fwd_ho_pos.append(w.team)
+    }
+    assert_pair(fwd_ho_pos, 2, 3)
+
+    mut list<signed> rev_ho_pos ← []
+    for from RevHalfOpenPos let w {
+        rev_ho_pos.append(w.team)
+    }
+    assert_pair(rev_ho_pos, 2, 3)
+
+    mut list<signed> fwd_ho_neg ← []
+    for from FwdHalfOpenNeg let w {
+        fwd_ho_neg.append(w.team)
+    }
+    assert_pair(fwd_ho_neg, 0, 1)
+
+    mut list<signed> rev_ho_neg ← []
+    for from RevHalfOpenNeg let w {
+        rev_ho_neg.append(w.team)
+    }
+    assert_pair(rev_ho_neg, 0, 1)
+
+    mut list<signed> without_ho ← []
+    for from WithoutRevHalfOpen let w {
+        without_ho.append(w.team)
+    }
+    assert_pair(without_ho, 0, 1)
+
+    mut list<signed> without_ho_neg ← []
+    for from WithoutRevHalfOpenNeg let w {
+        without_ho_neg.append(w.team)
+    }
+    assert_pair(without_ho_neg, 0, 1)
+
+    mut list<signed> fwd_inc_pos ← []
+    for from FwdInclusivePos let w {
+        fwd_inc_pos.append(w.team)
+    }
+    assert_pair(fwd_inc_pos, 2, 3)
+
+    mut list<signed> rev_inc_pos ← []
+    for from RevInclusivePos let w {
+        rev_inc_pos.append(w.team)
+    }
+    assert_pair(rev_inc_pos, 2, 3)
+
+    mut list<signed> fwd_inc_neg ← []
+    for from FwdInclusiveNeg let w {
+        fwd_inc_neg.append(w.team)
+    }
+    assert_pair(fwd_inc_neg, 0, 1)
+
+    mut list<signed> rev_inc_neg ← []
+    for from RevInclusiveNeg let w {
+        rev_inc_neg.append(w.team)
+    }
+    assert_pair(rev_inc_neg, 0, 1)
+
+    mut list<signed> without_inc ← []
+    for from WithoutRevInclusive let w {
+        without_inc.append(w.team)
+    }
+    assert_pair(without_inc, 0, 1)
+
+    mut list<signed> without_inc_neg ← []
+    for from WithoutRevInclusiveNeg let w {
+        without_inc_neg.append(w.team)
+    }
+    assert_pair(without_inc_neg, 0, 1)
+
+    mut list<signed> fwd_list_pos ← []
+    for from FwdListPos let w {
+        fwd_list_pos.append(w.team)
+    }
+    assert_pair(fwd_list_pos, 2, 3)
+
+    mut list<signed> rev_list_pos ← []
+    for from RevListPos let w {
+        rev_list_pos.append(w.team)
+    }
+    assert_pair(rev_list_pos, 2, 3)
+
+    mut list<signed> fwd_list_neg ← []
+    for from FwdListNeg let w {
+        fwd_list_neg.append(w.team)
+    }
+    assert_pair(fwd_list_neg, 0, 1)
+
+    mut list<signed> rev_list_neg ← []
+    for from RevListNeg let w {
+        rev_list_neg.append(w.team)
+    }
+    assert_pair(rev_list_neg, 0, 1)
+
+    mut list<signed> without_list ← []
+    for from WithoutRevList let w {
+        without_list.append(w.team)
+    }
+    assert_pair(without_list, 0, 1)
+
+    mut list<signed> without_list_neg ← []
+    for from WithoutRevListNeg let w {
+        without_list_neg.append(w.team)
+    }
+    assert_pair(without_list_neg, 0, 1)
+
+    mut list<signed> rev_step_pos ← []
+    for from RevSteppedPos let w {
+        rev_step_pos.append(w.team)
+    }
+    assert_pair(rev_step_pos, 0, 2)
+
+    mut list<signed> rev_step_neg ← []
+    for from RevSteppedNeg let w {
+        rev_step_neg.append(w.team)
+    }
+    assert_pair(rev_step_neg, 1, 3)
+
+    mut list<signed> method_ref ← []
+    for from Worker let w {
+        if w.in_upper() {
+            method_ref.append(w.team)
+        }
+    }
+    assert_pair(method_ref, 2, 3)
+}

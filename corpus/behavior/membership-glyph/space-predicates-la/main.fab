@@ -1,0 +1,68 @@
++++ toml
+locale = "la"
+category = "comparison"
+summary = "Praedicata spatiorum et foramina sine pertenentiam inversam ∋ et ∌ symmetrice cum ∈ et ∉ super indicibus et intervallis normalizant."
+
+[case.expect]
+exit = 0
+
++++ faber
+spatium Opifex {
+    axis signatus turma ∈ 0 ‥ 4
+}
+
+spatium IntervallumPos = Opifex { cum 2 ‥ 4 ∋ turma }
+
+spatium IntervallumNeg = Opifex { cum 2 ‥ 4 ∌ turma }
+
+spatium InclusumPos = Opifex { cum 2 … 3 ∋ turma }
+
+spatium IndexPos = Opifex { cum [2, 3] ∋ turma }
+
+spatium IndexNeg = Opifex { cum [2, 3] ∌ turma }
+
+spatium SineIndex = Opifex { sine [2, 3] ∋ turma }
+
+functio proba_par(lista<signatus> inventa, signatus a, signatus b) → vacuum {
+    adfirma inventa.longitudo() ≡ 2
+    adfirma inventa[0] ≡ a
+    adfirma inventa[1] ≡ b
+}
+
+incipit {
+    varia lista<signatus> interv_pos ← []
+    itera ex IntervallumPos sit o {
+        interv_pos.appende(o.turma)
+    }
+    proba_par(interv_pos, 2, 3)
+
+    varia lista<signatus> interv_neg ← []
+    itera ex IntervallumNeg sit o {
+        interv_neg.appende(o.turma)
+    }
+    proba_par(interv_neg, 0, 1)
+
+    varia lista<signatus> inc_pos ← []
+    itera ex InclusumPos sit o {
+        inc_pos.appende(o.turma)
+    }
+    proba_par(inc_pos, 2, 3)
+
+    varia lista<signatus> idx_pos ← []
+    itera ex IndexPos sit o {
+        idx_pos.appende(o.turma)
+    }
+    proba_par(idx_pos, 2, 3)
+
+    varia lista<signatus> idx_neg ← []
+    itera ex IndexNeg sit o {
+        idx_neg.appende(o.turma)
+    }
+    proba_par(idx_neg, 0, 1)
+
+    varia lista<signatus> sine_idx ← []
+    itera ex SineIndex sit o {
+        sine_idx.appende(o.turma)
+    }
+    proba_par(sine_idx, 0, 1)
+}

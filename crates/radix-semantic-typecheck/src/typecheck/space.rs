@@ -2816,26 +2816,37 @@ impl TypeChecker<'_> {
                 self.validate_space_method_expr(method_name, operand, ctx, deps)
             }
             HirExpressionKind::Binary(op, lhs, rhs) => {
-                let lhs_ok = self.validate_space_method_expr(method_name, lhs, ctx, deps);
-                let rhs_ok = if matches!(
-                    op,
-                    HirBinOp::Between
-                        | HirBinOp::NotBetween
-                        | HirBinOp::InRange
-                        | HirBinOp::NotInRange
-                ) && let HirExpressionKind::Range {
-                    start, end, step, ..
-                } = &rhs.kind
-                {
-                    let start_ok = self.validate_space_method_expr(method_name, start, ctx, deps);
-                    let end_ok = self.validate_space_method_expr(method_name, end, ctx, deps);
-                    let step_ok = step
-                        .as_deref()
-                        .is_none_or(|s| self.validate_space_method_expr(method_name, s, ctx, deps));
-                    start_ok && end_ok && step_ok
-                } else {
-                    self.validate_space_method_expr(method_name, rhs, ctx, deps)
+                let mut check_range_or_expr = |side: &HirExpression, expect_range: bool| {
+                    if expect_range
+                        && let HirExpressionKind::Range {
+                            start, end, step, ..
+                        } = &peel_implicit_store_wrappers(side).kind
+                    {
+                        let start_ok =
+                            self.validate_space_method_expr(method_name, start, ctx, deps);
+                        let end_ok = self.validate_space_method_expr(method_name, end, ctx, deps);
+                        let step_ok = step.as_deref().is_none_or(|s| {
+                            self.validate_space_method_expr(method_name, s, ctx, deps)
+                        });
+                        start_ok && end_ok && step_ok
+                    } else {
+                        self.validate_space_method_expr(method_name, side, ctx, deps)
+                    }
                 };
+                let lhs_ok = check_range_or_expr(
+                    lhs,
+                    matches!(op, HirBinOp::Contains | HirBinOp::NotContains),
+                );
+                let rhs_ok = check_range_or_expr(
+                    rhs,
+                    matches!(
+                        op,
+                        HirBinOp::Between
+                            | HirBinOp::NotBetween
+                            | HirBinOp::InRange
+                            | HirBinOp::NotInRange
+                    ),
+                );
                 lhs_ok && rhs_ok
             }
             HirExpressionKind::Call(callee, type_args, args, _) => {
@@ -3379,18 +3390,20 @@ impl TypeChecker<'_> {
                 }
                 self.collect_predicate_cmp_numeric_tys_expr(lhs, out);
                 self.collect_predicate_cmp_numeric_tys_expr(rhs, out);
-                if let HirExpressionKind::Range { start, end, .. } =
-                    &peel_implicit_store_wrappers(rhs).kind
-                {
-                    self.collect_predicate_cmp_numeric_tys_expr(start, out);
-                    self.collect_predicate_cmp_numeric_tys_expr(end, out);
-                } else if let HirExpressionKind::Array(elems) =
-                    &peel_implicit_store_wrappers(rhs).kind
-                {
-                    for elem in elems {
-                        if let HirArrayElement::Expr(e) = elem {
-                            self.collect_predicate_cmp_numeric_tys_expr(e, out);
-                        }
+            }
+            HirExpressionKind::Range {
+                start, end, step, ..
+            } => {
+                self.collect_predicate_cmp_numeric_tys_expr(start, out);
+                self.collect_predicate_cmp_numeric_tys_expr(end, out);
+                if let Some(step_expr) = step.as_deref() {
+                    self.collect_predicate_cmp_numeric_tys_expr(step_expr, out);
+                }
+            }
+            HirExpressionKind::Array(elems) => {
+                for elem in elems {
+                    if let HirArrayElement::Expr(e) = elem {
+                        self.collect_predicate_cmp_numeric_tys_expr(e, out);
                     }
                 }
             }
@@ -3707,6 +3720,140 @@ fn expr_uses_only_static_int_leaves_with(
     }
 }
 
+pub(super) enum MembershipCarrierKind {
+    RangeOnly,
+    ArrayOnly,
+    RangeOrArray,
+}
+
+pub(super) fn classify_membership_binop<'a>(
+    op: HirBinOp,
+    lhs: &'a HirExpression,
+    rhs: &'a HirExpression,
+) -> Option<(
+    &'a HirExpression,
+    &'a HirExpression,
+    bool,
+    MembershipCarrierKind,
+    bool,
+)> {
+    match op {
+        HirBinOp::InRange => Some((lhs, rhs, false, MembershipCarrierKind::RangeOnly, false)),
+        HirBinOp::NotInRange => Some((lhs, rhs, true, MembershipCarrierKind::RangeOnly, false)),
+        HirBinOp::Between => Some((lhs, rhs, false, MembershipCarrierKind::ArrayOnly, false)),
+        HirBinOp::NotBetween => Some((lhs, rhs, true, MembershipCarrierKind::ArrayOnly, false)),
+        HirBinOp::Contains => Some((rhs, lhs, false, MembershipCarrierKind::RangeOrArray, true)),
+        HirBinOp::NotContains => Some((rhs, lhs, true, MembershipCarrierKind::RangeOrArray, true)),
+        _ => None,
+    }
+}
+
+enum NormalizedPredicateCarrier {
+    Range {
+        start: Option<SpacePredicateExpr>,
+        end: Option<SpacePredicateExpr>,
+        inclusive: bool,
+        step: u64,
+    },
+    List(Option<Vec<SpacePredicateExpr>>),
+}
+
+fn normalize_space_predicate_membership_carrier(
+    carrier: &HirExpression,
+    carrier_kind: MembershipCarrierKind,
+    axis_map: Option<&FxHashMap<DefId, u32>>,
+    types: &mut TypeTable,
+    env: &SpacePredicateEnv<'_>,
+    report: &mut dyn FnMut(SpacePredicateFail, Span),
+) -> Result<NormalizedPredicateCarrier, ()> {
+    let carrier_inner = peel_implicit_store_wrappers(carrier);
+    match &carrier_inner.kind {
+        HirExpressionKind::Range {
+            start,
+            end,
+            step,
+            kind,
+            ..
+        } if !matches!(carrier_kind, MembershipCarrierKind::ArrayOnly) => {
+            if radix_hir::unbounded_range_direction(end).is_some() {
+                report(SpacePredicateFail::UnsupportedExpr, end.span);
+                Err(())
+            } else {
+                let s = normalize_space_predicate_with(start, axis_map, types, env, report);
+                let e = normalize_space_predicate_with(end, axis_map, types, env, report);
+                let step_val = if let Some(step_expr) = step.as_deref() {
+                    if let Some(v) = static_const_int_expr_with(
+                        step_expr,
+                        env.const_int_values,
+                        env.is_static_const_int,
+                    ) && let Ok(parsed) = u64::try_from(v)
+                        && parsed > 0
+                    {
+                        Ok(parsed)
+                    } else {
+                        report(SpacePredicateFail::RuntimeInput, step_expr.span);
+                        Err(())
+                    }
+                } else {
+                    Ok(1)
+                };
+                match (s, e, step_val) {
+                    (Ok(start), Ok(end), Ok(step)) => Ok(NormalizedPredicateCarrier::Range {
+                        start,
+                        end,
+                        inclusive: matches!(kind, HirRangeKind::Inclusive),
+                        step,
+                    }),
+                    _ => Err(()),
+                }
+            }
+        }
+        HirExpressionKind::Array(elements)
+            if !matches!(carrier_kind, MembershipCarrierKind::RangeOnly) =>
+        {
+            let mut elems = Vec::with_capacity(elements.len());
+            let mut all_present = true;
+            let mut ok = true;
+            for element in elements {
+                match element {
+                    HirArrayElement::Expr(elem_expr) => {
+                        match normalize_space_predicate_with(
+                            elem_expr, axis_map, types, env, report,
+                        ) {
+                            Ok(Some(norm)) => elems.push(norm),
+                            Ok(None) => all_present = false,
+                            Err(()) => ok = false,
+                        }
+                    }
+                    HirArrayElement::Spread(spread_expr) => {
+                        report(SpacePredicateFail::RuntimeInput, spread_expr.span);
+                        ok = false;
+                    }
+                    HirArrayElement::Infer(span) => {
+                        report(SpacePredicateFail::UnsupportedExpr, *span);
+                        ok = false;
+                    }
+                }
+            }
+            if ok {
+                Ok(NormalizedPredicateCarrier::List(
+                    all_present.then_some(elems),
+                ))
+            } else {
+                Err(())
+            }
+        }
+        HirExpressionKind::Path(_) => {
+            report(SpacePredicateFail::RuntimeInput, carrier_inner.span);
+            Err(())
+        }
+        _ => {
+            report(SpacePredicateFail::UnsupportedExpr, carrier_inner.span);
+            Err(())
+        }
+    }
+}
+
 fn normalize_space_predicate_with(
     expr: &HirExpression,
     axis_map: Option<&FxHashMap<DefId, u32>>,
@@ -3814,129 +3961,56 @@ fn normalize_space_predicate_with(
             }))
         }
         HirExpressionKind::Binary(op, lhs, rhs) => {
-            if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
-                let negated = matches!(op, HirBinOp::NotInRange);
-                let lhs_norm = normalize_space_predicate_with(lhs, axis_map, types, env, report);
-                let rhs_inner = peel_implicit_store_wrappers(rhs);
-                let rhs_norm = match &rhs_inner.kind {
-                    HirExpressionKind::Range {
-                        start,
-                        end,
-                        step,
-                        kind,
-                        ..
-                    } => {
-                        if radix_hir::unbounded_range_direction(end).is_some() {
-                            report(SpacePredicateFail::UnsupportedExpr, end.span);
-                            Err(())
-                        } else {
-                            let s =
-                                normalize_space_predicate_with(start, axis_map, types, env, report);
-                            let e =
-                                normalize_space_predicate_with(end, axis_map, types, env, report);
-                            let step_val = if let Some(step_expr) = step.as_deref() {
-                                if let Some(v) = static_const_int_expr_with(
-                                    step_expr,
-                                    env.const_int_values,
-                                    env.is_static_const_int,
-                                ) && let Ok(parsed) = u64::try_from(v)
-                                    && parsed > 0
-                                {
-                                    Ok(parsed)
-                                } else {
-                                    report(SpacePredicateFail::RuntimeInput, step_expr.span);
-                                    Err(())
-                                }
-                            } else {
-                                Ok(1)
-                            };
-                            match (s, e, step_val) {
-                                (Ok(start_opt), Ok(end_opt), Ok(step_num)) => Ok(Some((
-                                    start_opt,
-                                    end_opt,
-                                    matches!(kind, HirRangeKind::Inclusive),
-                                    step_num,
-                                ))),
-                                _ => Err(()),
-                            }
-                        }
-                    }
-                    HirExpressionKind::Path(_) => {
-                        report(SpacePredicateFail::RuntimeInput, rhs_inner.span);
-                        Err(())
-                    }
-                    _ => {
-                        report(SpacePredicateFail::UnsupportedExpr, rhs_inner.span);
-                        Err(())
-                    }
+            if let Some((probe, carrier, negated, carrier_kind, is_reverse)) =
+                classify_membership_binop(*op, lhs, rhs)
+            {
+                let (probe_norm, carrier_norm) = if is_reverse {
+                    let c = normalize_space_predicate_membership_carrier(
+                        carrier,
+                        carrier_kind,
+                        axis_map,
+                        types,
+                        env,
+                        report,
+                    );
+                    let p = normalize_space_predicate_with(probe, axis_map, types, env, report);
+                    (p, c)
+                } else {
+                    let p = normalize_space_predicate_with(probe, axis_map, types, env, report);
+                    let c = normalize_space_predicate_membership_carrier(
+                        carrier,
+                        carrier_kind,
+                        axis_map,
+                        types,
+                        env,
+                        report,
+                    );
+                    (p, c)
                 };
-                return match (lhs_norm, rhs_norm) {
-                    (Ok(Some(value)), Ok(Some((Some(start), Some(end), inclusive, step)))) => {
-                        Ok(Some(SpacePredicateExpr::InRange {
-                            value: Box::new(value),
-                            start: Box::new(start),
-                            end: Box::new(end),
+                return match (probe_norm, carrier_norm) {
+                    (
+                        Ok(Some(value)),
+                        Ok(NormalizedPredicateCarrier::Range {
+                            start: Some(start),
+                            end: Some(end),
                             inclusive,
                             step,
+                        }),
+                    ) => Ok(Some(SpacePredicateExpr::InRange {
+                        value: Box::new(value),
+                        start: Box::new(start),
+                        end: Box::new(end),
+                        inclusive,
+                        step,
+                        negated,
+                    })),
+                    (Ok(Some(value)), Ok(NormalizedPredicateCarrier::List(Some(elements)))) => {
+                        Ok(Some(SpacePredicateExpr::InList {
+                            value: Box::new(value),
+                            elements,
                             negated,
                         }))
                     }
-                    (Ok(_), Ok(_)) => Ok(None),
-                    _ => Err(()),
-                };
-            }
-
-            if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) {
-                let negated = matches!(op, HirBinOp::NotBetween);
-                let lhs_norm = normalize_space_predicate_with(lhs, axis_map, types, env, report);
-                let rhs_inner = peel_implicit_store_wrappers(rhs);
-                let rhs_norm = match &rhs_inner.kind {
-                    HirExpressionKind::Array(elements) => {
-                        let mut elems = Vec::with_capacity(elements.len());
-                        let mut all_present = true;
-                        let mut ok = true;
-                        for element in elements {
-                            match element {
-                                HirArrayElement::Expr(elem_expr) => {
-                                    match normalize_space_predicate_with(
-                                        elem_expr, axis_map, types, env, report,
-                                    ) {
-                                        Ok(Some(norm)) => elems.push(norm),
-                                        Ok(None) => all_present = false,
-                                        Err(()) => ok = false,
-                                    }
-                                }
-                                HirArrayElement::Spread(spread_expr) => {
-                                    report(SpacePredicateFail::RuntimeInput, spread_expr.span);
-                                    ok = false;
-                                }
-                                HirArrayElement::Infer(span) => {
-                                    report(SpacePredicateFail::UnsupportedExpr, *span);
-                                    ok = false;
-                                }
-                            }
-                        }
-                        if ok {
-                            Ok(all_present.then_some(elems))
-                        } else {
-                            Err(())
-                        }
-                    }
-                    HirExpressionKind::Path(_) => {
-                        report(SpacePredicateFail::RuntimeInput, rhs_inner.span);
-                        Err(())
-                    }
-                    _ => {
-                        report(SpacePredicateFail::UnsupportedExpr, rhs_inner.span);
-                        Err(())
-                    }
-                };
-                return match (lhs_norm, rhs_norm) {
-                    (Ok(Some(value)), Ok(Some(elements))) => Ok(Some(SpacePredicateExpr::InList {
-                        value: Box::new(value),
-                        elements,
-                        negated,
-                    })),
                     (Ok(_), Ok(_)) => Ok(None),
                     _ => Err(()),
                 };
@@ -3992,16 +4066,16 @@ fn normalize_space_predicate_with(
                 | HirBinOp::Cross
                 | HirBinOp::TensorProduct
                 | HirBinOp::Hadamard
-                | HirBinOp::HadamardDiv
-                | HirBinOp::Contains
-                | HirBinOp::NotContains => {
+                | HirBinOp::HadamardDiv => {
                     report(SpacePredicateFail::UnsupportedExpr, inner.span);
                     return Err(());
                 }
                 HirBinOp::InRange
                 | HirBinOp::NotInRange
                 | HirBinOp::Between
-                | HirBinOp::NotBetween => unreachable!("handled above"),
+                | HirBinOp::NotBetween
+                | HirBinOp::Contains
+                | HirBinOp::NotContains => unreachable!("handled above"),
             };
             match (lhs_opt, rhs_opt) {
                 (Some(l), Some(r)) => Ok(Some(SpacePredicateExpr::Binary {

@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Space predicates reject an axis string carrier in reverse membership as runtime input with E2018."
+diagnostics = ["E2018"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Words {
+    axis string tag ∈ ["ab", "cd"]
+}
+
+space Bad = Words { with tag ∋ "a" }
