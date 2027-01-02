@@ -40,7 +40,40 @@ def load_script():
 FHIR_BUNDLE_STUB = 'mkdir -p "$bundle"; touch "$bundle/faber-hir.toml"'
 
 
+def passing_targets_lines() -> str:
+    rows = [
+        "faber available=yes check=yes build=yes run=no package=no leaves=- note=re-emit",
+        "metal available=yes check=yes build=yes run=yes package=yes leaves=- note=metal",
+        "fhir available=yes check=yes build=yes run=no package=yes leaves=- note=fhir",
+        "clif available=yes check=yes build=yes run=no package=yes leaves=- note=clif",
+    ]
+    for target in (
+        "amd",
+        "basic",
+        "c",
+        "cuda",
+        "fortran",
+        "go",
+        "haskell",
+        "isa",
+        "odin",
+        "pascal",
+        "python",
+        "rust",
+        "swift",
+        "ts",
+        "wasm",
+        "wgsl",
+    ):
+        rows.append(
+            f"{target} available=yes check=no build=no run=no package=no leaves=- "
+            f"note=stub plugin=in-process://faber-emit-{target}"
+        )
+    return "\\n".join(rows)
+
+
 def passing_stub(version: str) -> str:
+    targets_payload = passing_targets_lines()
     return (
         "#!/bin/sh\n"
         'if [ "$1" = "--version" ]; then\n'
@@ -53,8 +86,27 @@ def passing_stub(version: str) -> str:
         '  build) [ "$2" = "--target" ] && [ "$3" = "fhir" ] || exit 1; '
         'bundle="$4/target/faber-hir"; '
         f'{FHIR_BUNDLE_STUB}; printf "%s\\n" "$bundle" ;;\n'
-        "  emit) printf 'fn main() {}\\n' ;;\n"
-        "  targets) echo 'rust ts go swift python c metal cuda amd isa basic fortran haskell pascal wasm wgsl' ;;\n"
+        '  emit) case "$3" in\n'
+        "    amd) printf 'target triple = \"amdgcn-amd-amdhsa\"\\n' ;;\n"
+        "    basic) printf '10 REM FABER BASIC\\n20 END\\n' ;;\n"
+        "    c) printf 'int main(void) { return 0; }\\n' ;;\n"
+        "    cuda) printf '.version 7.8\\n.visible .entry kir_k0() {}\\n' ;;\n"
+        "    fortran) printf 'program main\\nend program main\\n' ;;\n"
+        "    go) printf 'package main\\nfunc main() {}\\n' ;;\n"
+        "    haskell) printf 'module Main (main) where\\nmain :: IO ()\\nmain = pure ()\\n' ;;\n"
+        "    isa) printf '\\177ELF\\002\\001\\001\\000\\000\\000' ;;\n"
+        "    metal) printf '#include <metal_stdlib>\\nkernel void kir_k0() {}\\n' ;;\n"
+        "    odin) printf 'package main\\nmain :: proc() {}\\n' ;;\n"
+        "    pascal) printf 'program faber_program;\\nbegin\\nend.\\n' ;;\n"
+        "    python) printf 'def main(): pass\\n' ;;\n"
+        "    rust) printf 'fn main() {}\\n' ;;\n"
+        "    swift) printf 'func main() {}\\n' ;;\n"
+        "    ts) printf 'function main() {}\\n' ;;\n"
+        "    wasm) printf '\\000asm\\001\\000\\000\\000\\000' ;;\n"
+        "    wgsl) printf '@compute @workgroup_size(1)\\nfn main() {}\\n' ;;\n"
+        "    *) echo \"unknown target: $3\" >&2; exit 2 ;;\n"
+        "  esac ;;\n"
+        f"  targets) printf '{targets_payload}\\n' ;;\n"
         "  doctor) printf 'library_home_source=embedded\\n' ;;\n"
         "  check|explain) exit 0 ;;\n"
         "  *) exit 0 ;;\n"
@@ -526,6 +578,100 @@ class SmokeTestReleaseArchiveTests(unittest.TestCase):
         self.assertIn("[FAIL] archive layout: bin/faber", res.stdout)
         self.assertIn("UNRELEASABLE:", res.stdout)
         self.assertIn("(class layout)", res.stdout)
+
+    def test_emitter_smoke_specs_match_in_process_emitters(self) -> None:
+        self.assertEqual(
+            tuple(sorted(self.mod.EMITTER_SMOKE_SPECS)),
+            self.mod.IN_PROCESS_EMITTERS,
+        )
+
+    def test_unavailable_emitter_in_targets_is_rejected(self) -> None:
+        stub = passing_stub(VERSION).replace(
+            "fortran available=yes check=no build=no run=no package=no leaves=- note=stub plugin=in-process://faber-emit-fortran",
+            "fortran available=no check=no build=no run=no package=no leaves=- note=external plugin unavailable: error[E1933] plugin=in-process://faber-emit-fortran",
+        )
+        archive = build_release_archive(self.root, stub=stub, version=VERSION)
+        res = self.run_script("--archive", str(archive), "--version", VERSION, "--triple", TRIPLE)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("UNRELEASABLE:", res.stdout)
+        self.assertIn("(class codegen-error)", res.stdout)
+        self.assertIn("error[E1933]", res.stdout)
+
+        neg = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", TRIPLE,
+            "--expect-fail-class", "codegen-error",
+        )
+        self.assertEqual(neg.returncode, 0, neg.stdout + neg.stderr)
+        self.assertIn("negative proof GREEN", neg.stdout)
+
+    def test_missing_in_process_emitter_in_targets_is_rejected(self) -> None:
+        stub = passing_stub(VERSION).replace(
+            "\\nodin available=yes check=no build=no run=no package=no leaves=- note=stub plugin=in-process://faber-emit-odin",
+            "",
+        )
+        archive = build_release_archive(self.root, stub=stub, version=VERSION)
+        res = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", TRIPLE,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("UNRELEASABLE:", res.stdout)
+        self.assertIn("(class layout)", res.stdout)
+        self.assertIn("missing in-process targets: odin", res.stdout)
+
+    def test_disk_plugin_instead_of_in_process_is_rejected(self) -> None:
+        stub = passing_stub(VERSION).replace(
+            "plugin=in-process://faber-emit-odin",
+            "plugin=/tmp/faber-emit-odin",
+        )
+        archive = build_release_archive(self.root, stub=stub, version=VERSION)
+        res = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", TRIPLE,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("UNRELEASABLE:", res.stdout)
+        self.assertIn("(class layout)", res.stdout)
+        self.assertIn("targets not served in-process: odin", res.stdout)
+
+    def test_emitter_shape_hash_refusal_is_rejected(self) -> None:
+        stub = (
+            passing_stub(VERSION)
+            .replace(
+                "    wasm) printf '\\000asm\\001\\000\\000\\000\\000' ;;\n",
+                "    wasm) echo 'error: unsupported HIR shape hash' >&2; exit 65 ;;\n",
+            )
+            .replace(
+                "    wgsl) printf '@compute @workgroup_size(1)\\nfn main() {}\\n' ;;\n",
+                "    wgsl) echo 'error: unsupported HIR shape' >&2; exit 70 ;;\n",
+            )
+        )
+        archive = build_release_archive(self.root, stub=stub, version=VERSION)
+        res = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", TRIPLE,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("UNRELEASABLE:", res.stdout)
+        self.assertIn("(class codegen-error)", res.stdout)
+        self.assertIn("wasm: exit 65", res.stdout)
+        self.assertIn("wgsl: exit 70", res.stdout)
+
+    def test_binary_emitter_invalid_header_is_rejected(self) -> None:
+        stub = passing_stub(VERSION).replace(
+            "    wasm) printf '\\000asm\\001\\000\\000\\000\\000' ;;\n",
+            "    wasm) printf 'not-a-wasm-module\\n' ;;\n",
+        )
+        archive = build_release_archive(self.root, stub=stub, version=VERSION)
+        res = self.run_script("--archive", str(archive), "--version", VERSION, "--triple", TRIPLE)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("UNRELEASABLE:", res.stdout)
+        self.assertIn("(class codegen-error)", res.stdout)
+        self.assertIn("WebAssembly magic/version header", res.stdout)
+
+        neg = self.run_script(
+            "--archive", str(archive), "--version", VERSION, "--triple", TRIPLE,
+            "--expect-fail-class", "codegen-error",
+        )
+        self.assertEqual(neg.returncode, 0, neg.stdout + neg.stderr)
+        self.assertIn("negative proof GREEN", neg.stdout)
 
 
 if __name__ == "__main__":

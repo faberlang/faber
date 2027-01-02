@@ -14,8 +14,11 @@ sibling checkouts, no env overrides) and verifies strictly artifact integrity:
   3. MINIMAL EXECUTION (`codegen-error`) — `faber run <hello-world>` executes
      and prints `Salve, munde!` exactly; a Norma consumer also exercises
      console, text and JSON on the default engine.
-  4. PORTABLE LIBRARY (`codegen-error`) — `faber build --target fhir` prints
-     the bundle directory containing `faber-hir.toml`.
+  4. PORTABLE LIBRARY & IN-PROCESS EMITTERS (`codegen-error` / `layout`) —
+     `faber build --target fhir` prints the bundle directory containing
+     `faber-hir.toml`; `faber targets` reports all 17 in-process emitters as
+     `available=yes` with `plugin=in-process://...`; and `faber emit --target`
+     succeeds with valid output across all 17 in-process emitters.
   5. EXACT VERSION IDENTITY (`version-mismatch`) — `faber --version` first line
      is exactly `faber <version>`.
 
@@ -40,6 +43,8 @@ Exactly one of --archive / --download-into is required.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
+import concurrent.futures
 import os
 import shutil
 import subprocess
@@ -71,6 +76,37 @@ LAYOUT_CLASS = "layout"
 
 EXPECTED_CLASSES = (PACK_CLASS, VERSION_CLASS, CODEGEN_CLASS, JOURNEY_CLASS)
 
+IN_PROCESS_EMITTERS = (
+    "amd",
+    "basic",
+    "c",
+    "cuda",
+    "fortran",
+    "go",
+    "haskell",
+    "isa",
+    "metal",
+    "odin",
+    "pascal",
+    "python",
+    "rust",
+    "swift",
+    "ts",
+    "wasm",
+    "wgsl",
+)
+
+# `metal` is both a built-in compiler target and an in-process KIR provider,
+# so its `faber targets` row omits a `plugin=in-process://...` suffix.
+BUILTIN_IN_PROCESS_EMITTERS = frozenset({"metal"})
+
+WASM_MAGIC_HEADER = b"\x00asm\x01\x00\x00\x00"
+ISA_OBJECT_MAGICS = (
+    b"\x7fELF",            # ELF64 (Linux x86-64)
+    b"\xcf\xfa\xed\xfe",  # Mach-O 64-bit little-endian (macOS arm64 / default)
+    b"\x64\x86",           # COFF x86-64 (Windows)
+)
+
 
 def run(args: list[str], env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -80,6 +116,15 @@ def run(args: list[str], env: dict[str, str], cwd: Path) -> subprocess.Completed
         capture_output=True,
         text=True,
         encoding="utf-8",
+    )
+
+
+def run_bytes(args: list[str], env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        args,
+        env=env,
+        cwd=str(cwd),
+        capture_output=True,
     )
 
 
@@ -160,6 +205,161 @@ def write_norma_consumer(root: Path) -> Path:
         encoding="utf-8",
     )
     return root
+
+
+def write_emitter_smoke_fixtures(root: Path) -> dict[str, Path]:
+    """Minimal self-contained `.fab` fixtures covering host, WGSL, and KIR emitters."""
+    root.mkdir(parents=True, exist_ok=True)
+    host = root / "host.fab"
+    host.write_text(
+        '+++ toml\nlocale = "en"\n\n+++ faber\nmain {\n'
+        "    let signed x ← 20 + 22\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    wgsl = root / "wgsl.fab"
+    wgsl.write_text(
+        '+++ toml\nlocale = "en"\n\n+++ faber\nmain {\n'
+        "    mut i32 x ← 20 ↦ i32\n"
+        "    x ← x + (22 ↦ i32)\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    kernel = root / "kernel.fab"
+    kernel.write_text(
+        '+++ toml\nlocale = "en"\n\n+++ faber\n@ public\n'
+        "kernel scale(f32 x) → f32 {\n"
+        "    return x + 1.0\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    return {"host": host, "wgsl": wgsl, "kernel": kernel}
+
+
+def _check_text_contains(*needles: str, case_insensitive: bool = False) -> Callable[[bytes], str | None]:
+    def validate(raw: bytes) -> str | None:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            return f"stdout is not valid UTF-8 ({exc})"
+        if not text.strip():
+            return "emitted empty stdout"
+        haystack = text.lower() if case_insensitive else text
+        for needle in needles:
+            probe = needle.lower() if case_insensitive else needle
+            if probe not in haystack:
+                preview = text.strip()[:200]
+                return f"stdout missing expected marker {needle!r} (got: {preview!r})"
+        return None
+
+    return validate
+
+
+def _check_wasm_bytes(raw: bytes) -> str | None:
+    if len(raw) <= len(WASM_MAGIC_HEADER) or not raw.startswith(WASM_MAGIC_HEADER):
+        return f"stdout missing WebAssembly magic/version header ({len(raw)} bytes)"
+    return None
+
+
+def _check_isa_bytes(raw: bytes) -> str | None:
+    if len(raw) <= 8 or not raw.startswith(ISA_OBJECT_MAGICS):
+        return f"stdout missing native object magic header ({len(raw)} bytes: {raw[:8]!r})"
+    return None
+
+
+EMITTER_SMOKE_SPECS: dict[str, tuple[str, Callable[[bytes], str | None]]] = {
+    "amd": ("kernel", _check_text_contains("amdgcn")),
+    "basic": ("host", _check_text_contains("END")),
+    "c": ("host", _check_text_contains("main(")),
+    "cuda": ("kernel", _check_text_contains(".entry ")),
+    "fortran": ("host", _check_text_contains("program main", case_insensitive=True)),
+    "go": ("host", _check_text_contains("package main")),
+    "haskell": ("host", _check_text_contains("module Main")),
+    "isa": ("host", _check_isa_bytes),
+    "metal": ("kernel", _check_text_contains("metal_stdlib")),
+    "odin": ("host", _check_text_contains("package main")),
+    "pascal": ("host", _check_text_contains("program ", "end.", case_insensitive=True)),
+    "python": ("host", _check_text_contains()),
+    "rust": ("host", _check_text_contains("fn main()")),
+    "swift": ("host", _check_text_contains()),
+    "ts": ("host", _check_text_contains()),
+    "wasm": ("host", _check_wasm_bytes),
+    "wgsl": ("wgsl", _check_text_contains("@compute", "fn main()")),
+}
+
+
+def check_in_process_targets(stdout: str) -> tuple[bool, str, str]:
+    """Verify `faber targets` reports all 17 in-process emitters as available."""
+    rows: dict[str, list[str]] = {}
+    unavailable: list[str] = []
+    for raw_line in stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        tokens = line.split()
+        name = tokens[0]
+        rows[name] = tokens
+        avail = tokens[1] if len(tokens) > 1 else ""
+        if avail != "available=yes":
+            unavailable.append(line)
+
+    missing: list[str] = []
+    not_in_process: list[str] = []
+    for target in IN_PROCESS_EMITTERS:
+        tokens = rows.get(target)
+        if tokens is None:
+            missing.append(target)
+            continue
+        if target not in BUILTIN_IN_PROCESS_EMITTERS:
+            expected_plugin = f"plugin=in-process://faber-emit-{target}"
+            if expected_plugin not in tokens:
+                not_in_process.append(f"{target} (expected {expected_plugin})")
+
+    problems: list[str] = []
+    if unavailable:
+        problems.append("unavailable targets:\n  " + "\n  ".join(unavailable))
+    if missing:
+        problems.append("missing in-process targets: " + ", ".join(missing))
+    if not_in_process:
+        problems.append("targets not served in-process: " + ", ".join(not_in_process))
+    if not problems:
+        return True, "", ""
+    fail_class = CODEGEN_CLASS if unavailable else LAYOUT_CLASS
+    return False, fail_class, "\n".join(problems)
+
+
+def smoke_in_process_emitters(
+    bare: Path, work: Path, env: dict[str, str]
+) -> tuple[bool, str]:
+    """Run `faber emit --target <t>` across all 17 in-process emitters in parallel."""
+    fixtures = write_emitter_smoke_fixtures(work / "emit-smoke")
+
+    def run_one(target: str) -> tuple[str, str | None]:
+        fixture_key, validator = EMITTER_SMOKE_SPECS[target]
+        res = run_bytes(
+            [str(bare), "emit", "--target", target, str(fixtures[fixture_key])],
+            env,
+            work,
+        )
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout).decode("utf-8", errors="replace").strip()
+            if len(err) > 800:
+                err = err[-800:]
+            return target, f"exit {res.returncode}: {err}"
+        issue = validator(res.stdout)
+        return target, issue
+
+    failures: list[str] = []
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=min(8, len(IN_PROCESS_EMITTERS))
+    ) as pool:
+        results = list(pool.map(run_one, IN_PROCESS_EMITTERS))
+    for target, issue in results:
+        if issue is not None:
+            failures.append(f"{target}: {issue}")
+    if failures:
+        return False, "\n".join(failures)
+    return True, ""
 
 
 def fhir_interface_leg(binary: Path, work: Path, env: dict[str, str]) -> tuple[bool, str, str]:
@@ -416,40 +616,21 @@ def smoke_archive(
     if not ok:
         return False, CODEGEN_CLASS, label, detail
 
-    label = "in-process emitters: faber emit --target rust emits hello-world without sibling emitters/"
-    res = run([str(bare), "emit", "--target", "rust", str(hello / "src" / "main.fab")], env, work)
-    ok = res.returncode == 0 and "fn main()" in res.stdout
-    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
-    if not ok:
-        return False, CODEGEN_CLASS, label, stderr_detail(res)
-
-    label = "in-process emitters: faber targets lists all 17 in-process emitters"
+    label = f"in-process emitters: faber targets reports all {len(IN_PROCESS_EMITTERS)} in-process emitters available"
     res = run([str(bare), "targets"], env, work)
-    ok = res.returncode == 0 and all(
-        t in res.stdout
-        for t in (
-            "rust",
-            "ts",
-            "go",
-            "swift",
-            "python",
-            "c",
-            "metal",
-            "cuda",
-            "odin",
-            "amd",
-            "isa",
-            "basic",
-            "fortran",
-            "haskell",
-            "pascal",
-            "wasm",
-            "wgsl",
-        )
-    )
+    if res.returncode != 0:
+        print(f"  [FAIL] {label}")
+        return False, LAYOUT_CLASS, label, stderr_detail(res)
+    ok, fail_class, detail = check_in_process_targets(res.stdout)
     print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
     if not ok:
-        return False, LAYOUT_CLASS, label, stderr_detail(res)
+        return False, fail_class, label, detail
+
+    label = f"in-process emitters: faber emit succeeds for all {len(IN_PROCESS_EMITTERS)} in-process emitters"
+    ok, detail = smoke_in_process_emitters(bare, work, env)
+    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+    if not ok:
+        return False, CODEGEN_CLASS, label, detail
 
     res = run([str(binary), "--version"], env, work)
     version_line = res.stdout.splitlines()[0] if res.stdout.splitlines() else ""
@@ -521,7 +702,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
-    work = Path(tempfile.mkdtemp(prefix="faber-smoke-"))
+    work = Path(tempfile.mkdtemp(prefix="faber-smoke-")).resolve()
     try:
         if args.download_into:
             archive = download_release_archive(
