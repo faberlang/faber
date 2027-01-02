@@ -927,6 +927,7 @@ tree_sitter_missing = []
 # | Expression | `numeratio` | count reduction operator (en `count`) |
 # | Expression | `prima` | first-match reduction operator (en `first`; contextual) |
 # | Expression | `ordinata` | sort expression head (en `sort`; contextual) |
+# | Expression | `secundum` | triangle sort key list introducer (en `by`; contextual) |
 # | Expression | `ascendens` | ascending sort direction (en `asc`; contextual) |
 # | Expression | `descendens` | descending sort direction (en `desc`; contextual) |
 # | Expression | `pro` | grouped reduction clause (en `per`; contextual) |

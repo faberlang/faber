@@ -10,8 +10,9 @@ canonical = true
 summary = "Postfix triangle sort keys controlling direction and missing-value placement."
 syntax = "sort from <source> by [<key> ▲|▼|△|▽, ...] [range|exclusive|inclusive <expr>]"
 aliases = ["triangle sort", "sort key direction"]
-related = ["ordinata", "↑", "↓"]
+related = ["↑", "↓"]
 locale = "en"
+no_expected = "declaration-only"
 
 [case.expect]
 check_only = true
