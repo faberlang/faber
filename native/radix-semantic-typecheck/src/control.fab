@@ -297,10 +297,6 @@ fn type_label(ids.TypeId ty) → string {
     return "Type§"(ty.index)
 }
 
-fn def_label(ids.DefId d) → string {
-    return "Def§"(d.raw)
-}
-
 fn ctrl_form_in_bounds(table.TypeTable types, ids.TypeId id) → bool {
     return id.unit.value ≡ types.unit.value and id.index ↦ unsigned ≺ types.entries.length()
 }
@@ -792,152 +788,386 @@ fn check_multi_subject_closed(mut ControlEnv env, MatchCheckInput input) → voi
     }
 }
 
-fn check_single_subject_enum_coverage(ControlEnv env, PatternArena arena, ids.DefId enum_def, list<MatchArmInput> arms) → CoverageResult {
-    let agg.EnumMeta ∪ none meta ← agg.find_enum_meta(env.agg_env, enum_def)
+union CovHead {
+    HeadWild,
+    HeadVariant {
+        u32 def_raw
+    },
+    HeadBool {
+        bool value
+    },
+    HeadType {
+        ids.TypeId ty
+    },
+    HeadNil,
+    HeadValue
+}
 
-    if meta ⊨ none then return Unchecked
+union CovSpace {
+    SpaceEnum {
+        list<u32> variants
+    },
+    SpaceBool,
+    SpaceUnion {
+        list<ids.TypeId> members
+    },
+    SpaceOpen,
+    SpaceUnknownEnum
+}
 
-    mut list<u32> covered ← empty
+fn variant_payload_all_catchall(PatternArena arena, list<unsigned> fields) → bool {
+    for from fields let f {
+        if ¬ is_catchall_pattern(arena, f) then return false
+    }
 
-    for from arms let arm {
-        if arm.pattern_indices.length() ≡ 0 then continue
+    return true
+}
 
-        for from expand_alternatives(arena, arm.pattern_indices[0]) let p {
-            if is_catchall_pattern(arena, p) then return Covered
+fn cov_space_for(ControlEnv env, ids.TypeId ty) → CovSpace {
+    let ids.DefId ∪ none enum_def ← agg.enum_def_of(env.agg_env.types, ty)
 
-            let ids.DefId ∪ none vdef ← pattern_variant_def(arena, p)
+    if enum_def ⊭ none {
+        let agg.EnumMeta ∪ none meta ← agg.find_enum_meta(env.agg_env, enum_def)
 
-            if vdef ⊭ none {
-                covered.append(vdef.raw)
+        if meta ⊨ none then return SpaceUnknownEnum
+
+        mut list<u32> vs ← empty
+
+        for from meta.variants let v {
+            vs.append(v.raw)
+        }
+
+        return variant SpaceEnum { variants ← vs }
+    }
+
+    if agg.type_is_bool(env.agg_env.types, ty) then return SpaceBool
+
+    let list<ids.TypeId> ∪ none members ← agg.union_members_of(env.agg_env.types, ty)
+
+    if members ⊭ none then return variant SpaceUnion { members ← members }
+
+    return SpaceOpen
+}
+
+fn cov_head_for(ControlEnv env, PatternArena arena, unsigned pat_idx, CovSpace space, ids.TypeId col_ty) → CovHead ∪ none {
+    let PatternNode node ← pattern_at(arena, pat_idx)
+
+    match node {
+        case PatWildcard then return HeadWild
+        case PatBinding let ?, ? then return HeadWild
+        case PatAlias let ?, ?, inner then return cov_head_for(env, arena, inner, space, col_ty)
+        case PatOr let ? then return null
+        case PatVariant let vdef, fields {
+            if ¬ variant_payload_all_catchall(arena, fields) then return null
+
+            return variant HeadVariant { def_raw ← vdef.raw }
+        }
+        case PatTypeTest let ty, candidate, ?, ? {
+            if candidate ⊭ none {
+                match space {
+                    case SpaceEnum let ? then return variant HeadVariant { def_raw ← candidate.raw }
+                    default {}
+                }
+            }
+
+            if agg.safe_table_equals(env.agg_env.types, ty, col_ty) then return HeadWild
+
+            return variant HeadType { ty ← ty }
+        }
+        case PatBoolLit let v then return variant HeadBool { value ← v }
+        case PatNilLit then return HeadNil
+        case PatIntLit let ?, ? then return HeadValue
+        case PatTextLit let ?, ? then return HeadValue
+    }
+}
+
+fn cov_head_is_wild(CovHead h) → bool {
+    match h {
+        case HeadWild then return true
+        default then return false
+    }
+}
+
+fn cov_head_fits(CovHead head, CovSpace space) → bool {
+    match head {
+        case HeadWild then return true
+        case HeadBool let ? {
+            match space {
+                case SpaceBool then return true
+                default then return false
+            }
+        }
+        case HeadVariant let def_raw {
+            match space {
+                case SpaceEnum let vs then return list_has_u32(vs, def_raw)
+                default then return false
+            }
+        }
+        case HeadType let ? {
+            match space {
+                case SpaceUnion let ? then return true
+                case SpaceOpen then return true
+                default then return false
+            }
+        }
+        case HeadNil {
+            match space {
+                case SpaceUnion let ? then return true
+                case SpaceOpen then return true
+                default then return false
+            }
+        }
+        case HeadValue {
+            match space {
+                case SpaceOpen then return true
+                default then return false
+            }
+        }
+    }
+}
+
+fn cov_head_covers_ctor(ControlEnv env, CovHead head, CovHead ctor) → bool {
+    match head {
+        case HeadWild then return true
+        case HeadVariant let a {
+            match ctor {
+                case HeadVariant let b then return a ≡ b
+                default then return false
+            }
+        }
+        case HeadBool let a {
+            match ctor {
+                case HeadBool let b then return a ≡ b
+                default then return false
+            }
+        }
+        case HeadType let a {
+            match ctor {
+                case HeadType let b then return agg.safe_table_equals(env.agg_env.types, a, b)
+                default then return false
+            }
+        }
+        case HeadNil {
+            match ctor {
+                case HeadType let m then return agg.type_is_none(env.agg_env.types, m)
+                default then return false
+            }
+        }
+        case HeadValue then return false
+    }
+}
+
+fn cov_ctor_label(CovHead ctor) → string {
+    match ctor {
+        case HeadVariant let def_raw then return "Def§"(def_raw)
+        case HeadBool let v then return when v then "true" else "false"
+        case HeadType let ty then return type_label(ty)
+        default then return "_"
+    }
+}
+
+fn cov_space_ctors(CovSpace space) → list<CovHead> ∪ none {
+    match space {
+        case SpaceEnum let vs {
+            mut list<CovHead> out ← empty
+
+            for from vs let v {
+                out.append(variant HeadVariant { def_raw ← v })
+            }
+
+            return out
+        }
+        case SpaceBool then return [variant HeadBool { value ← true }, variant HeadBool { value ← false }]
+        case SpaceUnion let members {
+            mut list<CovHead> out ← empty
+
+            for from members let m {
+                out.append(variant HeadType { ty ← m })
+            }
+
+            return out
+        }
+        default then return null
+    }
+}
+
+fn cov_tail_row(list<CovHead> row) → list<CovHead> {
+    mut list<CovHead> out ← empty
+
+    for range 1 ‥ row.length() let i {
+        let signed idx ↤ i ⊥ 0
+        out.append(row[idx])
+    }
+
+    return out
+}
+
+fn cov_default_rows(list<list<CovHead>> rows) → list<list<CovHead>> {
+    mut list<list<CovHead>> out ← empty
+
+    for from rows let row {
+        if row.length() ≻ 0 and cov_head_is_wild(row[0]) {
+            out.append(cov_tail_row(row))
+        }
+    }
+
+    return out
+}
+
+fn cov_specialize_rows(ControlEnv env, list<list<CovHead>> rows, CovHead ctor) → list<list<CovHead>> {
+    mut list<list<CovHead>> out ← empty
+
+    for from rows let row {
+        if row.length() ≻ 0 and cov_head_covers_ctor(env, row[0], ctor) {
+            out.append(cov_tail_row(row))
+        }
+    }
+
+    return out
+}
+
+fn cov_ctor_named(ControlEnv env, list<list<CovHead>> rows, CovHead ctor) → bool {
+    for from rows let row {
+        if row.length() ≻ 0 and ¬ cov_head_is_wild(row[0]) and cov_head_covers_ctor(env, row[0], ctor) {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn cov_tail_spaces(list<CovSpace> spaces) → list<CovSpace> {
+    mut list<CovSpace> out ← empty
+
+    for range 1 ‥ spaces.length() let i {
+        let signed idx ↤ i ⊥ 0
+        out.append(spaces[idx])
+    }
+
+    return out
+}
+
+fn cov_prepend(string head, list<string> rest) → list<string> {
+    mut list<string> out ← [head]
+    out.extend(rest)
+    return out
+}
+
+fn cov_missing_with_ctors(ControlEnv env, list<list<CovHead>> rows, list<CovSpace> rest, list<CovHead> ctors) → CoverageResult {
+    for from ctors let ctor {
+        if ¬ cov_ctor_named(env, rows, ctor) {
+            let CoverageResult sub ← cov_missing(env, cov_default_rows(rows), rest)
+
+            match sub {
+                case Missing let w then return variant Missing { witness ← cov_prepend(cov_ctor_label(ctor), w) }
+                default then return sub
             }
         }
     }
 
-    for from meta.variants let expected_v {
-        if ¬ list_has_u32(covered, expected_v.raw) {
-            return variant Missing { witness ← [def_label(expected_v)] }
+    for from ctors let ctor {
+        let CoverageResult sub ← cov_missing(env, cov_specialize_rows(env, rows, ctor), rest)
+
+        match sub {
+            case Missing let w then return variant Missing { witness ← cov_prepend(cov_ctor_label(ctor), w) }
+            default {}
         }
     }
 
     return Covered
 }
 
-fn bool_arm_flags(PatternArena arena, MatchArmInput arm) → unsigned {
-    if arm.pattern_indices.length() ≡ 0 then return 0
+fn cov_missing(ControlEnv env, list<list<CovHead>> rows, list<CovSpace> spaces) → CoverageResult {
+    if spaces.length() ≡ 0 {
+        if rows.length() ≡ 0 then return variant Missing { witness ← [] }
 
-    mut unsigned mask ← 0
+        return Covered
+    }
 
-    for from expand_alternatives(arena, arm.pattern_indices[0]) let p {
-        if is_catchall_pattern(arena, p) then return 4
+    let list<CovSpace> rest ← cov_tail_spaces(spaces)
+    let list<CovHead> ∪ none ctors ← cov_space_ctors(spaces[0])
 
-        let bool ∪ none bv ← pattern_bool_value(arena, p)
+    if ctors ⊨ none {
+        let CoverageResult sub ← cov_missing(env, cov_default_rows(rows), rest)
 
-        if bv ⊭ none {
-            if bv {
-                mask ← mask ∨ 1
-            }
-            else {
-                mask ← mask ∨ 2
-            }
+        match sub {
+            case Missing let w then return variant Missing { witness ← cov_prepend("_", w) }
+            default then return sub
         }
     }
 
-    return mask
+    return cov_missing_with_ctors(env, rows, rest, ctors)
 }
 
-fn check_single_subject_bool_coverage(PatternArena arena, list<MatchArmInput> arms) → CoverageResult {
-    mut unsigned seen ← 0
+fn expand_arm_col(ControlEnv env, PatternArena arena, list<list<CovHead>> arm_rows, unsigned pat_idx, CovSpace space, ids.TypeId col_ty, mut list<list<CovHead>> next_rows) → bool {
+    let list<unsigned> alts ← expand_alternatives(arena, pat_idx)
+
+    if alts.length() ≡ 0 then return false
+
+    for from arm_rows let row {
+        for from alts let alt {
+            let CovHead ∪ none h ← cov_head_for(env, arena, alt, space, col_ty)
+
+            if h ⊨ none then return false
+
+            if ¬ cov_head_fits(h, space) then return false
+
+            mut list<CovHead> ext ← empty
+            ext.extend(row)
+            ext.append(h)
+            next_rows.append(ext)
+        }
+    }
+
+    return true
+}
+
+fn build_arm_cov_rows(ControlEnv env, PatternArena arena, MatchArmInput arm, list<CovSpace> spaces, list<ids.TypeId> scrutinee_tys, mut list<list<CovHead>> rows) → bool {
+    mut list<list<CovHead>> arm_rows ← [[]]
+
+    for exclusive spaces.length() let col {
+        let signed cidx ↤ col ⊥ 0
+        mut list<list<CovHead>> next_rows ← empty
+
+        if ¬ expand_arm_col(env, arena, arm_rows, arm.pattern_indices[cidx], spaces[cidx], scrutinee_tys[cidx], mut next_rows) {
+            return false
+        }
+
+        arm_rows ← next_rows
+    }
+
+    rows.extend(arm_rows)
+    return true
+}
+
+@ public
+fn compute_coverage(ControlEnv env, PatternArena arena, list<ids.TypeId> scrutinee_tys, list<MatchArmInput> arms) → CoverageResult {
+    let unsigned col_count ← scrutinee_tys.length()
 
     for from arms let arm {
-        let unsigned bits ← bool_arm_flags(arena, arm)
-
-        if bits ≡ 4 then return Covered
-
-        seen ← seen ∨ bits
+        if arm.pattern_indices.length() ≢ col_count then return Skipped
     }
 
-    if (seen ∧ 1) ≡ 0 then return variant Missing { witness ← ["true"] }
+    mut list<CovSpace> spaces ← empty
 
-    if (seen ∧ 2) ≡ 0 then return variant Missing { witness ← ["false"] }
-
-    return Covered
-}
-
-fn record_union_arm_coverage(PatternArena arena, MatchArmInput arm, mut list<ids.TypeId> covered_tys) → unsigned {
-    if arm.pattern_indices.length() ≡ 0 then return 0
-
-    mut unsigned flags ← 0
-
-    for from expand_alternatives(arena, arm.pattern_indices[0]) let p {
-        if is_catchall_pattern(arena, p) then return 2
-
-        if is_null_literal_pattern(arena, p) {
-            flags ← 1
-            continue
-        }
-
-        let ids.TypeId ∪ none t ← pattern_pure_type(arena, p)
-
-        if t ⊭ none {
-            covered_tys.append(t)
-        }
+    for from scrutinee_tys let sty {
+        spaces.append(cov_space_for(env, sty))
     }
 
-    return flags
-}
-
-fn check_single_subject_union_coverage(ControlEnv env, PatternArena arena, list<ids.TypeId> members, list<MatchArmInput> arms) → CoverageResult {
-    mut list<ids.TypeId> covered_tys ← empty
-    mut bool covered_null ← false
+    mut list<list<CovHead>> rows ← empty
 
     for from arms let arm {
-        let unsigned flags ← record_union_arm_coverage(arena, arm, mut covered_tys)
-
-        if flags ≡ 2 then return Covered
-
-        if flags ≡ 1 {
-            covered_null ← true
+        if ¬ build_arm_cov_rows(env, arena, arm, spaces, scrutinee_tys, mut rows) {
+            return Unchecked
         }
     }
 
-    for from members let m {
-        let bool is_nil ← agg.type_is_none(env.agg_env.types, m)
-
-        if is_nil and covered_null then continue
-
-        if ¬ type_list_contains(env.agg_env.types, covered_tys, m) {
-            return variant Missing { witness ← [type_label(m)] }
-        }
-    }
-
-    return Covered
+    return cov_missing(env, rows, spaces)
 }
 
 @ public
 fn compute_single_subject_coverage(ControlEnv env, PatternArena arena, ids.TypeId scrutinee_ty, list<MatchArmInput> arms) → CoverageResult {
-    let ids.DefId ∪ none enum_def ← agg.enum_def_of(env.agg_env.types, scrutinee_ty)
-
-    if enum_def ⊭ none {
-        return check_single_subject_enum_coverage(env, arena, enum_def, arms)
-    }
-
-    if agg.type_is_bool(env.agg_env.types, scrutinee_ty) {
-        return check_single_subject_bool_coverage(arena, arms)
-    }
-
-    let list<ids.TypeId> ∪ none members ← agg.union_members_of(env.agg_env.types, scrutinee_ty)
-
-    if members ⊭ none {
-        return check_single_subject_union_coverage(env, arena, members, arms)
-    }
-
-    for from arms let arm {
-        if arm.pattern_indices.length() ≻ 0 and is_catchall_pattern(arena, arm.pattern_indices[0]) {
-            return Covered
-        }
-    }
-
-    return variant Missing { witness ← ["_"] }
+    return compute_coverage(env, arena, [scrutinee_ty], arms)
 }
 
 fn record_arm_head_dup(mut ControlEnv env, PatternArena arena, unsigned p, span_mod.Span arm_span, mut list<u32> seen_variants, mut list<ids.TypeId> seen_types, mut list<string> seen_literals) → bool {
@@ -1015,7 +1245,15 @@ fn arm_has_explicit_null(ControlEnv env, PatternArena arena, MatchArmInput arm) 
     return false
 }
 
-fn emit_coverage_result(mut ControlEnv env, ids.TypeId scrutinee_ty, bool is_switch_elige, CoverageResult cov, span_mod.Span span) → void {
+fn witness_all_open(list<string> witness) → bool {
+    for from witness let part {
+        if part ≢ "_" then return false
+    }
+
+    return true
+}
+
+fn emit_coverage_result(mut ControlEnv env, list<ids.TypeId> scrutinee_tys, bool is_switch_elige, CoverageResult cov, span_mod.Span span) → void {
     match cov {
         case Covered {}
         case Skipped {}
@@ -1023,14 +1261,14 @@ fn emit_coverage_result(mut ControlEnv env, ids.TypeId scrutinee_ty, bool is_swi
             emit_ctrl(mut env, "W0048", span)
         }
         case Missing let witness {
-            if is_switch_elige and witness.length() ≡ 1 and witness[0] ≡ "_" then return
+            if is_switch_elige and witness_all_open(witness) then return
 
-            let string missing_str ← witness.join(", ")
+            let string missing_str ← when witness.length() ≡ 1 then witness[0] else "(§)"(witness.join(", "))
 
-            if agg.enum_def_of(env.agg_env.types, scrutinee_ty) ⊭ none {
+            if scrutinee_tys.length() ≡ 1 and agg.enum_def_of(env.agg_env.types, scrutinee_tys[0]) ⊭ none {
                 emit_ctrl_args(mut env, "E1517", span, [diag.arg_new("missing", missing_str)])
             }
-            elif agg.union_members_of(env.agg_env.types, scrutinee_ty) ⊭ none {
+            elif scrutinee_tys.length() ≡ 1 and agg.union_members_of(env.agg_env.types, scrutinee_tys[0]) ⊭ none {
                 emit_ctrl_args(mut env, "E1516", span, [diag.arg_new("missing", missing_str)])
             }
             else {
@@ -1121,11 +1359,11 @@ fn check_match_expr(mut ControlEnv env, mut PatternArena arena, MatchCheckInput 
         }
     }
 
-    mut CoverageResult cov ← Unchecked
+    mut CoverageResult cov ← Skipped
 
-    if input.scrutinee_tys.length() ≡ 1 {
-        cov ← compute_single_subject_coverage(env, arena, input.scrutinee_tys[0], input.arms)
-        emit_coverage_result(mut env, input.scrutinee_tys[0], input.is_switch_elige, cov, input.span)
+    if input.scrutinee_tys.length() ≻ 0 {
+        cov ← compute_coverage(env, arena, input.scrutinee_tys, input.arms)
+        emit_coverage_result(mut env, input.scrutinee_tys, input.is_switch_elige, cov, input.span)
     }
 
     let ids.TypeId final_ty ← result_ty ⁇ table.table_primitive(env.agg_env.types, table.Void)
@@ -1224,6 +1462,26 @@ fn check_carried_reduce_path(mut ControlEnv env, ExitFlags body_exits, span_mod.
     return false
 }
 
+fn join_inferred_return(mut ControlEnv env, ids.TypeId existing, ids.TypeId ret_val) → ids.TypeId ∪ none {
+    if agg.type_is_never(env.agg_env.types, existing) then return ret_val
+
+    if agg.type_is_never(env.agg_env.types, ret_val) then return existing
+
+    if agg.is_type_assignable(env.agg_env.types, ret_val, existing) then return existing
+
+    if agg.is_type_assignable(env.agg_env.types, existing, ret_val) then return ret_val
+
+    if agg.type_is_none(env.agg_env.types, existing) and ¬ agg.type_is_none(env.agg_env.types, ret_val) {
+        return table.table_intern(mut env.agg_env.types, variant Option { inner ← ret_val.index })
+    }
+
+    if agg.type_is_none(env.agg_env.types, ret_val) and ¬ agg.type_is_none(env.agg_env.types, existing) {
+        return table.table_intern(mut env.agg_env.types, variant Option { inner ← existing.index })
+    }
+
+    return null
+}
+
 @ public
 fn check_return_stmt(mut ControlEnv env, ids.TypeId ∪ none value_ty, span_mod.Span span) → bool {
     if ¬ env.allows_return {
@@ -1250,15 +1508,16 @@ fn check_return_stmt(mut ControlEnv env, ids.TypeId ∪ none value_ty, span_mod.
         return true
     }
 
-    if ¬ agg.is_type_assignable(env.agg_env.types, ret_val, existing) and ¬ agg.is_type_assignable(env.agg_env.types, existing, ret_val) {
+    let ids.TypeId ex_copy ← ids.type_id_new(ids.unit_id_new(existing.unit.value), existing.index)
+    let ids.TypeId rv_copy ← ids.type_id_new(ids.unit_id_new(ret_val.unit.value), ret_val.index)
+    let ids.TypeId ∪ none joined ← join_inferred_return(mut env, ex_copy, rv_copy)
+
+    if joined ⊨ none {
         emit_ctrl(mut env, "E0898", span)
         return false
     }
 
-    if agg.type_is_never(env.agg_env.types, existing) and ¬ agg.type_is_never(env.agg_env.types, ret_val) {
-        env.inferred_return ← ret_val
-    }
-
+    env.inferred_return ← joined
     return true
 }
 
@@ -1287,20 +1546,66 @@ fn open_error_slot(mut ControlEnv env) → unsigned {
     return slot_id
 }
 
+fn push_union_children_or_leaf(table.TypeTable types, ids.TypeId cur, mut list<ids.TypeId> pending, mut list<ids.TypeId> distinct) → void {
+    let ids.TypeId peeled ← agg.peel_alias_and_ref(types, cur)
+
+    if ctrl_form_in_bounds(types, peeled) {
+        let table.TypeForm pform ← ctrl_form_at(types, peeled)
+
+        match pform {
+            case Union let nested {
+                for reverse 0 ‥ nested.length() let j {
+                    let signed nidx ↤ j ⊥ 0
+                    pending.append(ids.type_id_new(peeled.unit, nested[nidx]))
+                }
+
+                return
+            }
+            default {}
+        }
+    }
+
+    if ¬ agg.type_is_error(types, peeled) and ¬ type_list_contains(types, distinct, peeled) {
+        distinct.append(peeled)
+    }
+}
+
+fn flatten_slot_error_members(table.TypeTable types, list<ids.TypeId> raw_members) → list<ids.TypeId> {
+    mut list<ids.TypeId> pending ← empty
+
+    for reverse 0 ‥ raw_members.length() let i {
+        let signed idx ↤ i ⊥ 0
+        pending.append(raw_members[idx])
+    }
+
+    mut list<ids.TypeId> distinct ← empty
+
+    for ∞ while pending.length() ≻ 0 {
+        let unsigned plen ← pending.length()
+        let signed last_idx ↤ (plen - 1) ⊥ 0
+        let ids.TypeId cur ← pending[last_idx]
+        pending ← pending.slice(0, plen - 1) ⊥ []
+        push_union_children_or_leaf(types, cur, mut pending, mut distinct)
+    }
+
+    return distinct
+}
+
 @ public
 fn solve_error_slot(mut ControlEnv env, unsigned slot_id) → ids.TypeId {
     if slot_id ≽ env.error_slots.length() then return table.table_primitive(env.agg_env.types, table.Unknown)
 
     let signed idx ↤ slot_id ⊥ 0
     let ErrorSlot slot ← env.error_slots[idx]
+    let list<ids.TypeId> distinct ← flatten_slot_error_members(env.agg_env.types, slot.members)
 
-    if slot.members.length() ≡ 0 then return table.table_primitive(env.agg_env.types, table.Unknown)
+    if distinct.length() ≡ 0 then return table.table_primitive(env.agg_env.types, table.Unknown)
 
-    if slot.members.length() ≡ 1 then return slot.members[0]
+    if distinct.length() ≡ 1 then return distinct[0]
 
     mut list<u32> ids_list ← empty
 
-    for from slot.members let m {
+    for from distinct let m {
         ids_list.append(m.index)
     }
 
@@ -1619,6 +1924,49 @@ describe "Exhaustiveness, omnia, switch, and reachability" {
         assert control_has_code(env, "W0024")
     }
 
+    test "checks multi-subject enum product coverage (E1515) and non-catchall payload (W0048)" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let ids.TypeId b_ty ← table.table_primitive(env.agg_env.types, table.Bool)
+        let ids.DefId e_def ← def_id(5500)
+        let ids.DefId v1 ← def_id(5501)
+        let ids.DefId v2 ← def_id(5502)
+        let ids.TypeId e_ty ← table.table_intern(mut env.agg_env.types, variant Enum { def_raw ← e_def.raw })
+        let span_mod.Span sp ← span_mod.span_new(0, 10)
+        agg.register_enum(mut env.agg_env, agg.EnumMeta { def_id ← e_def, name ← sym(50), variants ← [v1, v2] })
+        agg.register_variant(mut env.agg_env, agg.VariantMeta { def_id ← v1, parent_enum ← e_def, name ← sym(51), fields ← [], shared_fields ← [] })
+        agg.register_variant(mut env.agg_env, agg.VariantMeta { def_id ← v2, parent_enum ← e_def, name ← sym(52), fields ← [], shared_fields ← [] })
+
+        mut PatternArena arena ← pattern_arena_new()
+        let unsigned p1 ← pattern_alloc(mut arena, variant PatVariant { variant_def ← v1, field_indices ← [] })
+        let unsigned p2 ← pattern_alloc(mut arena, variant PatVariant { variant_def ← v2, field_indices ← [] })
+
+        # Incomplete two-subject enum match (missing v2, v2) -> E1515
+        let MatchCheckOutcome miss2 ← check_match_expr(mut env, mut arena, MatchCheckInput { scrutinee_tys ← [e_ty, e_ty], scrutinee_bindings ← [null, null], arms ← [MatchArmInput { pattern_indices ← [p1, p1], body_ty ← i_ty, body_diverges ← false, span ← sp }, MatchArmInput { pattern_indices ← [p1, p2], body_ty ← i_ty, body_diverges ← false, span ← sp }, MatchArmInput { pattern_indices ← [p2, p1], body_ty ← i_ty, body_diverges ← false, span ← sp }], is_exhaustive_omnia ← false, is_switch_elige ← false, expected_ty ← null, span ← sp })
+        assert ¬ miss2.ok
+        assert control_has_code(env, "E1515")
+
+        # Exhaustive two-subject enum match -> ok
+        let MatchCheckOutcome ok2 ← check_match_expr(mut env, mut arena, MatchCheckInput { scrutinee_tys ← [e_ty, e_ty], scrutinee_bindings ← [null, null], arms ← [MatchArmInput { pattern_indices ← [p1, p1], body_ty ← i_ty, body_diverges ← false, span ← sp }, MatchArmInput { pattern_indices ← [p1, p2], body_ty ← i_ty, body_diverges ← false, span ← sp }, MatchArmInput { pattern_indices ← [p2, p1], body_ty ← i_ty, body_diverges ← false, span ← sp }, MatchArmInput { pattern_indices ← [p2, p2], body_ty ← i_ty, body_diverges ← false, span ← sp }], is_exhaustive_omnia ← false, is_switch_elige ← false, expected_ty ← null, span ← sp })
+        assert ok2.ok
+
+        # Bool-payload variant matched only on true -> Unchecked (W0048), not Covered
+        let ids.DefId ep ← def_id(5600)
+        let ids.DefId vf ← def_id(5601)
+        let ids.TypeId ep_ty ← table.table_intern(mut env.agg_env.types, variant Enum { def_raw ← ep.raw })
+        agg.register_enum(mut env.agg_env, agg.EnumMeta { def_id ← ep, name ← sym(60), variants ← [vf] })
+        agg.register_variant(mut env.agg_env, agg.VariantMeta { def_id ← vf, parent_enum ← ep, name ← sym(61), fields ← [agg.VariantFieldMeta { name ← sym(62), ty ← b_ty, span ← sp }], shared_fields ← [] })
+        let unsigned pt ← pattern_alloc(mut arena, variant PatBoolLit { value ← true })
+        let unsigned p_flag_true ← pattern_alloc(mut arena, variant PatVariant { variant_def ← vf, field_indices ← [pt] })
+        let MatchCheckOutcome partial ← check_match_expr(mut env, mut arena, MatchCheckInput { scrutinee_tys ← [ep_ty], scrutinee_bindings ← [null], arms ← [MatchArmInput { pattern_indices ← [p_flag_true], body_ty ← i_ty, body_diverges ← false, span ← sp }], is_exhaustive_omnia ← false, is_switch_elige ← false, expected_ty ← null, span ← sp })
+        assert control_has_code(env, "W0048")
+
+        match partial.coverage {
+            case Unchecked {}
+            default then assert false
+        }
+    }
+
     test "allows open switch without default and rejects multi-subject open match E0871" {
         mut ControlEnv env ← mk_ctrl()
         let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
@@ -1636,6 +1984,43 @@ describe "Exhaustiveness, omnia, switch, and reachability" {
 }
 
 describe "Return paths and error-channel propagation" {
+    test "joins inferred return Signed with None into Option and rejects incompatible E0898" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let ids.TypeId n_ty ← table.table_primitive(env.agg_env.types, table.None)
+        let ids.TypeId s_ty ← table.table_primitive(env.agg_env.types, table.String)
+        let ids.TypeId opt_i ← table.table_intern(mut env.agg_env.types, variant Option { inner ← i_ty.index })
+        let span_mod.Span sp ← span_mod.span_new(0, 6)
+
+        assert check_return_stmt(mut env, i_ty, sp)
+        assert check_return_stmt(mut env, n_ty, sp)
+        let ids.TypeId ∪ none inferred ← env.inferred_return
+        assert inferred ⊭ none and ids.type_id_equal(inferred, opt_i)
+        assert ¬ check_return_stmt(mut env, s_ty, sp)
+        assert control_has_code(env, "E0898")
+    }
+
+    test "flattens nested union error slots and drops error sentinels" {
+        mut ControlEnv env ← mk_ctrl()
+        let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.agg_env.types, table.String)
+        let ids.TypeId b_ty ← table.table_primitive(env.agg_env.types, table.Bool)
+        let ids.TypeId err_ty ← ids.type_id_new(ids.unit_id_new(1), env.agg_env.error_ty.index)
+        let ids.TypeId u_is ← table.table_intern(mut env.agg_env.types, variant Union { members ← [i_ty.index, s_ty.index] })
+        let span_mod.Span sp ← span_mod.span_new(0, 6)
+
+        let unsigned slot ← open_error_slot(mut env)
+        env.error_sink ← variant SinkTrap { slot_id ← slot }
+        assert check_failable_call(mut env, u_is, sp)
+        assert check_failable_call(mut env, b_ty, sp)
+        assert check_failable_call(mut env, i_ty, sp)
+        assert check_failable_call(mut env, err_ty, sp)
+
+        let ids.TypeId solved ← solve_error_slot(mut env, slot)
+        let list<ids.TypeId> ∪ none flat_members ← agg.union_members_of(env.agg_env.types, solved)
+        assert flat_members ⊭ none and flat_members.length() ≡ 3
+    }
+
     test "checks normal, error-handled, and fallthrough return paths" {
         mut ControlEnv env ← mk_ctrl()
         let ids.TypeId i_ty ← table.table_primitive(env.agg_env.types, table.Signed)

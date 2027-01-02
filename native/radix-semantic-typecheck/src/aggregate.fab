@@ -460,6 +460,52 @@ fn assignable_from_list_shape(table.TypeTable types, ids.TypeId actual, ids.Type
     return is_dynamic_array(types, expected) and member_type_equals(types, actual_elem[0], expected_elem[0])
 }
 
+fn assignable_from_union(table.TypeTable types, list<u32> members, ids.UnitId unit, ids.TypeId expected) → bool {
+    for from members let m {
+        if ¬ is_type_assignable(types, ids.type_id_new(unit, m), expected) then return false
+    }
+
+    return true
+}
+
+fn assignable_from_option(table.TypeTable types, ids.TypeId from_inner, ids.TypeId expected) → bool {
+    if ¬ table_id_in_bounds(types, expected) then return false
+
+    let table.TypeForm exp_form ← table_form_at(types, expected)
+
+    match exp_form {
+        case Option let to_inner then return is_type_assignable(types, from_inner, ids.type_id_new(expected.unit, to_inner))
+        case Tuple let ? then return false
+        default {
+            let ids.TypeId inner_peeled ← peel_alias_and_ref(types, from_inner)
+
+            if table_id_in_bounds(types, inner_peeled) {
+                let table.TypeForm inner_form ← table_form_at(types, inner_peeled)
+
+                match inner_form {
+                    case Tuple let ? then return false
+                    default {}
+                }
+            }
+
+            return is_type_assignable(types, from_inner, expected)
+        }
+    }
+}
+
+fn assignable_to_dest(table.TypeTable types, ids.TypeId a, ids.TypeId e) → bool {
+    if ¬ table_id_in_bounds(types, e) then return false
+
+    let table.TypeForm exp_form ← table_form_at(types, e)
+
+    match exp_form {
+        case Union let members then return assignable_to_union(types, a, members, e.unit)
+        case Option let inner then return assignable_to_option(types, a, ids.type_id_new(e.unit, inner))
+        case Array let ? then return assignable_from_list_shape(types, a, e)
+        default then return false
+    }
+}
+
 @ public
 fn is_type_assignable(table.TypeTable types, ids.TypeId actual, ids.TypeId expected) → bool {
     let ids.TypeId a ← peel_alias_and_ref(types, actual)
@@ -469,20 +515,27 @@ fn is_type_assignable(table.TypeTable types, ids.TypeId actual, ids.TypeId expec
 
     if type_is_never(types, a) then return true
 
-    if type_is_unknown(types, e) or type_is_unknown(types, a) then return true
-
     if safe_table_equals(types, a, e) then return true
 
-    if ¬ table_id_in_bounds(types, e) then return false
+    if type_is_unknown(types, e) then return true
 
-    let table.TypeForm exp_form ← table_form_at(types, e)
+    if type_is_unknown(types, a) then return false
 
-    match exp_form {
-        case Option let inner then return assignable_to_option(types, a, ids.type_id_new(e.unit, inner))
-        case Union let members then return assignable_to_union(types, a, members, e.unit)
-        case Array let ? then return assignable_from_list_shape(types, a, e)
-        default then return false
+    if table_id_in_bounds(types, a) {
+        let table.TypeForm src_form ← table_form_at(types, a)
+
+        match src_form {
+            case Union let members then return assignable_from_union(types, members, a.unit, e)
+            case Option let from_inner {
+                if assignable_to_dest(types, a, e) then return true
+
+                return assignable_from_option(types, ids.type_id_new(a.unit, from_inner), e)
+            }
+            default {}
+        }
     }
+
+    return assignable_to_dest(types, a, e)
 }
 
 fn is_dynamic_array(table.TypeTable types, ids.TypeId id) → bool {
@@ -860,8 +913,15 @@ fn array_element_span(ArrayElementEntry elem) → span_mod.Span {
 }
 
 fn resolve_bounded_result(mut AggregateEnv env, ids.TypeId elem_ty, ids.TypeId ∪ none expected, bool has_spread, unsigned len) → ids.TypeId {
-    if has_spread or expected ⊨ none {
+    if has_spread {
         return table.table_intern(mut env.types, variant Array { elem ← elem_ty.index })
+    }
+
+    let u64 len_u64 ↤ len ⊥ 0
+
+    if expected ⊨ none {
+        let ids.IndexId exact_cap ← table.table_intern_index(mut env.types, variant Literal { value ← len_u64 })
+        return table.table_intern(mut env.types, variant BoundedArray { elem ← elem_ty.index, cap_idx ← exact_cap.index })
     }
 
     let ids.IndexId ∪ none cap ← list_capacity_of(env.types, expected)
@@ -869,8 +929,6 @@ fn resolve_bounded_result(mut AggregateEnv env, ids.TypeId elem_ty, ids.TypeId �
     if cap ⊨ none {
         return table.table_intern(mut env.types, variant Array { elem ← elem_ty.index })
     }
-
-    let u64 len_u64 ↤ len ⊥ 0
 
     do {
         let table.IndexExpr cap_expr ← table.table_get_index(env.types, cap)
@@ -1382,7 +1440,7 @@ describe "Tuple checking" {
 }
 
 describe "List and array checking" {
-    test "validates homogeneous list and bounded capacity fit" {
+    test "validates homogeneous list, exact no-context literal bound, and bounded capacity fit" {
         mut AggregateEnv env ← mk_env()
         let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
         let ids.IndexId cap4 ← table.table_intern_index(mut env.types, variant Literal { value ← 4 })
@@ -1392,6 +1450,22 @@ describe "List and array checking" {
         let AggregateResult res ← check_array_elements(mut env, elems, bounded, sp)
         assert res.ok
         assert ids.type_id_equal(res.ty, bounded)
+
+        let AggregateResult exact_res ← check_array_elements(mut env, elems, null, sp)
+        assert exact_res.ok
+        let ids.IndexId ∪ none exact_cap ← list_capacity_of(env.types, exact_res.ty)
+        assert exact_cap ⊭ none
+        do {
+            let table.IndexExpr cap_expr ← table.table_get_index(env.types, exact_cap)
+
+            match cap_expr {
+                case Literal let v then assert v ≡ 2
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
     }
 
     test "rejects ranged list length out of range with E1238" {
@@ -1506,6 +1580,27 @@ describe "Nominal struct, record, optional, and variant checking" {
         assert check_optional_value(mut env, n_ty, i_ty, sp).ok
         assert ¬ check_optional_value(mut env, s_ty, i_ty, sp).ok
         assert env_has_code(env, "E0881")
+    }
+
+    test "enforces directional Unknown, source Union, and Option assignability rules" {
+        mut AggregateEnv env ← mk_env()
+        let ids.TypeId i_ty ← table.table_primitive(env.types, Signed)
+        let ids.TypeId s_ty ← table.table_primitive(env.types, String)
+        let ids.TypeId b_ty ← table.table_primitive(env.types, Bool)
+        let ids.TypeId unk_ty ← table.table_primitive(env.types, Unknown)
+        let ids.TypeId opt_i ← table.table_intern(mut env.types, variant Option { inner ← i_ty.index })
+        let ids.TypeId tup_i ← table.table_intern(mut env.types, variant Tuple { members ← [i_ty.index] })
+        let ids.TypeId opt_tup ← table.table_intern(mut env.types, variant Option { inner ← tup_i.index })
+        let ids.TypeId u_is ← table.table_intern(mut env.types, variant Union { members ← [i_ty.index, s_ty.index] })
+        let ids.TypeId u_isb ← table.table_intern(mut env.types, variant Union { members ← [i_ty.index, s_ty.index, b_ty.index] })
+
+        assert ¬ is_type_assignable(env.types, unk_ty, i_ty)
+        assert is_type_assignable(env.types, i_ty, unk_ty)
+        assert is_type_assignable(env.types, unk_ty, unk_ty)
+        assert is_type_assignable(env.types, u_is, u_isb)
+        assert ¬ is_type_assignable(env.types, u_is, i_ty)
+        assert is_type_assignable(env.types, opt_i, i_ty)
+        assert ¬ is_type_assignable(env.types, opt_tup, tup_i)
     }
 
     test "checks closure signature mismatches and closing contract shape" {
