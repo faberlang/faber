@@ -805,7 +805,7 @@ fn append_witness_form(mut TypeLowerContext ctx, WitnessTypeForm form) → u32 {
     return idx
 }
 
-fn lower_range_bound_witness(ast.RangeBound bound) → WitnessRangeBound {
+fn lower_range_bound_witness(TypeLowerContext ctx, ast.RangeBound bound) → WitnessRangeBound {
     match bound {
         case BoundInt let digits, negative, ? {
             let string text ← when negative then "-" + digits else digits
@@ -813,7 +813,7 @@ fn lower_range_bound_witness(ast.RangeBound bound) → WitnessRangeBound {
         }
         case BoundFloat let ?, text, negative, ? {
             let string prefix ← when negative then "-" else ""
-            return variant WbLiteral { text ← prefix + "§"(text.index) }
+            return variant WbLiteral { text ← prefix + sym_text(ctx, text) }
         }
         case BoundUnbounded let negative, ? then return variant WbUnbounded { negative ← negative }
         case BoundName let name, lifted, ? then return variant WbName { name ← name.name, lifted ← lifted }
@@ -821,7 +821,7 @@ fn lower_range_bound_witness(ast.RangeBound bound) → WitnessRangeBound {
     }
 }
 
-fn lower_range_arg_witness(ast.RangeArg range) → WitnessRangeArg {
+fn lower_range_arg_witness(TypeLowerContext ctx, ast.RangeArg range) → WitnessRangeArg {
     mut bool inclusive ← false
 
     match range.kind {
@@ -831,7 +831,7 @@ fn lower_range_arg_witness(ast.RangeArg range) → WitnessRangeArg {
         case RangeExclusive {}
     }
 
-    return WitnessRangeArg { lo ← lower_range_bound_witness(range.lo), hi ← lower_range_bound_witness(range.hi), inclusive ← inclusive }
+    return WitnessRangeArg { lo ← lower_range_bound_witness(ctx, range.lo), hi ← lower_range_bound_witness(ctx, range.hi), inclusive ← inclusive }
 }
 
 fn complete_type_form_head(ast.TypeSyntaxKind kind, ast.TypeFormLevel level, TypeFormFrame frame) → WitnessFormHead {
@@ -867,7 +867,7 @@ fn capture_node_form(mut TypeLowerContext ctx, ast.TypeSyntaxNode node, TypeId b
         case NamedType let ?, raw_args {
             for from raw_args let g {
                 match g {
-                    case ArgRange let range then args.append(variant WaRange { range ← lower_range_arg_witness(range) })
+                    case ArgRange let range then args.append(variant WaRange { range ← lower_range_arg_witness(ctx, range) })
                     default {}
                 }
             }
@@ -2543,7 +2543,7 @@ fn lower_generic_arg(mut TypeLowerContext ctx, ast.GenericArg arg) → LoweredAp
             return variant AppliedType { ty ← lower_named_type(mut ctx, -1, ident, []) }
         }
         case ArgRange let range {
-            let WitnessRangeArg witness ← lower_range_arg_witness(range)
+            let WitnessRangeArg witness ← lower_range_arg_witness(ctx, range)
             push_parent_form_arg(mut ctx, variant WaRange { range ← witness })
             return variant AppliedRange { range ← witness }
         }
@@ -2809,7 +2809,7 @@ import from "radix-lexer:symbol"
 import from "radix-syntax:ids" let { UnitId as SynUnitId, TypeSyntaxId, make_unit_id }
 import from "radix-syntax:storage"
 import from "radix-syntax:ast"
-import from "radix-types:ids" let { UnitId as TypeUnitId, TypeId, DefId, unit_id_new }
+import from "radix-types:ids" let { UnitId as TypeUnitId, TypeId, DefId, unit_id_new, def_id_new }
 import from "radix-types:table"
 import from "radix-semantic-core:scope"
 
@@ -3006,6 +3006,88 @@ describe "E6 lower/types" {
             let TypeSyntaxId t_non_opt ← mk_type_node(ctx4.ast_store, variant UnionType { members ← [t_ref_list_4, t_str_4] }, sp, null, false, ast.FORM_LONG, null)
             let TypeId ? ← lower_type(mut ctx4, t_non_opt)
             assert type_lower_first_error_code(ctx4) ≡ "E1697"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "preserves float range bound text instead of raw interner index" {
+        let span_mod.Span sp ← span_mod.span_new(0, 12)
+        mut TypeLowerContext ctx ← empty_ctx(14)
+        let symbol.SymbolId lo_sym ← ctx.interner.intern("0.0")
+        let symbol.SymbolId hi_sym ← ctx.interner.intern("1.0")
+        let symbol.SymbolId neg_sym ← ctx.interner.intern("1.5")
+
+        do {
+            let TypeSyntaxId t_f32 ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("f32"), sp), args ← [] }, sp, null, false, ast.FORM_SHORT, null)
+            let ast.RangeBound b_lo ← variant ast.RangeBound.BoundFloat { value ← 0.0, text ← lo_sym, negative ← false, span ← sp }
+            let ast.RangeBound b_hi ← variant ast.RangeBound.BoundFloat { value ← 1.0, text ← hi_sym, negative ← false, span ← sp }
+            let ast.RangeBound b_neg ← variant ast.RangeBound.BoundFloat { value ← -1.5, text ← neg_sym, negative ← true, span ← sp }
+            let ast.RangeArg rng ← ast.RangeArg { kind ← variant ast.RangeKind.RangeInclusive, lo ← b_lo, hi ← b_hi, sized ← false, span ← sp }
+            let TypeSyntaxId t_ranged ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("trapping"), sp), args ← [variant ArgType { ty ← t_f32 }, variant ArgRange { range ← rng }] }, sp, null, false, ast.FORM_POLICY, null)
+            let WitnessTypeSite site ← WitnessTypeSite { owner_def_id ← def_id_new(unit_id_new(14), 99), slot ← variant WsDeclared }
+            let TypeId ? ← lower_authored_type(mut ctx, site, t_ranged, false, false)
+
+            mut bool saw_lo ← false
+            mut bool saw_hi ← false
+
+            for from ctx.witness_forms let wf {
+                for from wf.args let wa {
+                    match wa {
+                        case WaRange let range {
+                            match range.lo {
+                                case WbLiteral let text {
+                                    if text ≡ "0.0" {
+                                        saw_lo ← true
+                                    }
+                                    assert text ≢ "§"(lo_sym.index)
+                                }
+                                default then pass
+                            }
+
+                            match range.hi {
+                                case WbLiteral let text {
+                                    if text ≡ "1.0" {
+                                        saw_hi ← true
+                                    }
+                                    assert text ≢ "§"(hi_sym.index)
+                                }
+                                default then pass
+                            }
+                        }
+                        default then pass
+                    }
+                }
+            }
+
+            assert saw_lo
+            assert saw_hi
+
+            let ast.RangeArg neg_rng ← ast.RangeArg { kind ← variant ast.RangeKind.RangeExclusive, lo ← b_neg, hi ← b_hi, sized ← false, span ← sp }
+            let TypeSyntaxId t_neg ← mk_type_node(ctx.ast_store, variant NamedType { name ← ast.ident_new(ctx.interner.intern("trapping"), sp), args ← [variant ArgType { ty ← t_f32 }, variant ArgRange { range ← neg_rng }] }, sp, null, false, ast.FORM_POLICY, null)
+            let TypeId ? ← lower_authored_type(mut ctx, site, t_neg, false, false)
+            mut bool saw_neg ← false
+
+            for from ctx.witness_forms let wf {
+                for from wf.args let wa {
+                    match wa {
+                        case WaRange let range {
+                            match range.lo {
+                                case WbLiteral let text {
+                                    if text ≡ "-1.5" {
+                                        saw_neg ← true
+                                    }
+                                }
+                                default then pass
+                            }
+                        }
+                        default then pass
+                    }
+                }
+            }
+
+            assert saw_neg
         }
         catch unexpected {
             assert false

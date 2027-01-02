@@ -8,12 +8,14 @@ locale = "en"
 import from "radix-types:ids"
 import from "radix-lexer:symbol"
 import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
 import from "./writer" let w
 import from "./state" let st
 import from "./literal" let lit_mod
 import from "./module" let mod
 import from "./names" let names_mod
 import from "./types" let types_mod
+import from "./trivia" let trivia_mod
 
 # --- Pattern family marker for record/tensor type patterns ---
 
@@ -205,12 +207,60 @@ fn try_write_compact_arm_then(st.PrinterContext ctx, mod.PrinterHooks hooks, hir
     return true
 }
 
+fn arm_block_has_trivia(st.PrinterContext ctx, hir.HirBlock blk, trivia_mod.TriviaIndex t_idx) → bool ⇥ st.PrinterError {
+    mut list<ids.HirId> stmt_hirs ← empty
+
+    for from blk.stmts let sid {
+        let hir.HirStatement stmt ← ctx.lookup_stmt(sid)
+
+        if t_idx.for_continuation(stmt.hir_id) ⊭ none then return true
+
+        stmt_hirs.append(stmt.hir_id)
+    }
+
+    mut ids.HirId ∪ none tail_hir ← null
+
+    if blk.tail_expr ⊭ none {
+        let hir.HirExpression tail ← ctx.lookup_expr(blk.tail_expr)
+
+        if t_idx.for_continuation(tail.hir_id) ⊭ none then return true
+
+        tail_hir ← tail.hir_id
+    }
+
+    return t_idx.block_has_trivia(stmt_hirs, tail_hir, blk.end)
+}
+
+fn write_arm_leading_trivia(ids.HirId hir_id, bool wrote_any, trivia_mod.TriviaIndex t_idx, symbol.Interner interner, mut w.CodeWriter out) → void {
+    let list<pres.HirTrivia> ∪ none lead ← t_idx.for_hir(hir_id)
+
+    if lead ⊭ none {
+        if wrote_any {
+            out.newline()
+        }
+
+        let list<pres.HirTrivia> trimmed ← trivia_mod.trim_boundary_newlines(lead, true, true)
+
+        if trimmed.length() ≻ 0 {
+            trivia_mod.write_leading_trivia(trimmed, interner, mut out) ⊥ pass
+        }
+
+        return
+    }
+
+    if wrote_any and t_idx.has_blank_line_before(hir_id) {
+        out.newline()
+    }
+}
+
 fn try_write_compact_arm_block(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlockId block_id, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
     let unsigned mode ← compact_arm_mode(ctx.format_style)
 
     if mode ≡ 0 then return false
 
     let hir.HirBlock blk ← ctx.lookup_block(block_id)
+
+    if arm_block_has_trivia(ctx, blk, ctx.trivia()) then return false
 
     if blk.tail_expr ⊭ none or blk.stmts.length() ≢ 1 then return false
 
@@ -219,13 +269,49 @@ fn try_write_compact_arm_block(st.PrinterContext ctx, mod.PrinterHooks hooks, hi
     return try_write_compact_arm_then(ctx, hooks, blk, mut out)
 }
 
+fn write_arm_end_trivia(pres.HirBlockEnd ∪ none end, trivia_mod.TriviaIndex t_idx, symbol.Interner interner, mut w.CodeWriter out) → void {
+    if end ⊨ none then return
+
+    let list<pres.HirTrivia> ∪ none end_lead ← t_idx.for_anchor(end.id)
+
+    if end_lead ⊨ none then return
+
+    let list<pres.HirTrivia> trimmed ← trivia_mod.trim_boundary_newlines(end_lead, true, true)
+
+    if trimmed.length() ≻ 0 {
+        trivia_mod.write_leading_trivia(trimmed, interner, mut out) ⊥ pass
+    }
+}
+
+fn write_arm_block_contents(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlock blk, trivia_mod.TriviaIndex t_idx, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mut bool wrote_any ← false
+
+    for from blk.stmts let stmt_id {
+        let hir.HirStatement stmt ← ctx.lookup_stmt(stmt_id)
+        write_arm_leading_trivia(stmt.hir_id, wrote_any, t_idx, ctx.module_ref.interner, mut out)
+        mod.emit_stmt_node(ctx, hooks, stmt_id, mut out)
+        wrote_any ← true
+    }
+
+    if blk.tail_expr ⊭ none {
+        let hir.HirExpression tail ← ctx.lookup_expr(blk.tail_expr)
+        write_arm_leading_trivia(tail.hir_id, wrote_any, t_idx, ctx.module_ref.interner, mut out)
+        mod.emit_expr_node(ctx, hooks, blk.tail_expr, mut out)
+        out.newline()
+    }
+
+    write_arm_end_trivia(blk.end, t_idx, ctx.module_ref.interner, mut out)
+}
+
 fn write_arm_block_braced(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let trivia_mod.TriviaIndex t_idx ← ctx.trivia()
     let hir.HirBlock blk ← ctx.lookup_block(block_id)
+    let bool has_trivia ← arm_block_has_trivia(ctx, blk, t_idx)
     let bool is_empty ← blk.stmts.length() ≡ 0 and blk.tail_expr ⊨ none
     let bool is_pass_only ← blk.tail_expr ⊨ none and blk.stmts.length() ≡ 1 and arm_is_unit_pass_stmt(ctx.lookup_stmt(blk.stmts[0]))
     let bool collapse_empty ← ctx.format_style ∈ [st.FormatStyle.Compact, st.FormatStyle.Common]
 
-    if collapse_empty and (is_empty or is_pass_only) {
+    if collapse_empty and ¬ has_trivia and (is_empty or is_pass_only) {
         out.write(" {}")
         return
     }
@@ -233,18 +319,11 @@ fn write_arm_block_braced(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.Hir
     out.writeln(" {")
     out.indent()
 
-    if st.format_style_is_canonical(ctx.format_style) and is_empty {
+    if st.format_style_is_canonical(ctx.format_style) and ¬ has_trivia and is_empty {
         out.writeln(ctx.surface.keyword("tacet"))
     }
     else {
-        for from blk.stmts let stmt_id {
-            mod.emit_stmt_node(ctx, hooks, stmt_id, mut out)
-        }
-
-        if blk.tail_expr ⊭ none {
-            mod.emit_expr_node(ctx, hooks, blk.tail_expr, mut out)
-            out.newline()
-        }
+        write_arm_block_contents(ctx, hooks, blk, t_idx, mut out)
     }
 
     out.dedent()
@@ -852,5 +931,43 @@ describe "pattern emission in en and la" {
         }
 
         assert caught_arm
+    }
+
+    test "comment inside single-stmt match arm prevents compact collapse and survives emission" {
+        let ids.UnitId u ← ids.unit_id_new(5)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let hir.HirExprId lit1 ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirStmtId ret1 ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Return { value ← lit1 }, s0)
+        let hir.HirStatement ret1_stmt ← hir.module_stmt(m, ret1) ⊥ hir.HirStatement { id ← ret1, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirStatementKind.Pass, span ← s0 }
+        let symbol.SymbolId cmt_sym ← hir.module_intern(m, " arm comment")
+        let pres.HirSourceAnchorId anchor ← pres.anchor_new(u, 55)
+        m.presentation.trivia.attachments.append(pres.HirTriviaAttachment { anchor ← anchor, leading ← [variant pres.HirTrivia.CommentLine { text ← cmt_sym, span ← s0 }], inline_trivia ← empty, trailing ← empty })
+        m.presentation.trivia.owners.append(pres.HirTriviaOwner { id ← anchor, kind ← pres.HirTriviaOwnerKind.Statement, semantic ← variant pres.HirOwnerRef.Hir { id ← ret1_stmt.hir_id } })
+
+        let hir.HirBlockId arm_blk ← hir.module_add_block(mut m, [ret1], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let st.PrinterContext cmp ← load_ctx(m, "en", st.FormatStyle.Compact)
+        mut w.CodeWriter out ← w.new_writer()
+
+        let mod.PrinterHooks hooks ← mod.PrinterHooks { emit_type ← null, emit_expr ← null, emit_stmt ← fn (st.PrinterContext ctx, hir.HirStmtId sid, mut w.CodeWriter o) → void ⇥ st.PrinterError {
+            o.writeln("return 1")
+        }, emit_block ← null, emit_item ← null }
+
+        let hir.HirExprId scrut ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirPatternId pat ← add_pat(mut m, variant hir.HirPatternKind.Wildcard)
+        let list<MatchArmSpec> arms ← [match_arm_block([pat], arm_blk)]
+
+        do {
+            write_match_expr(cmp, hooks, names_mod.name_table_empty(u), [scrut], arms, false, false, false, mut out)
+        }
+        catch err {
+            panic "unexpected match arm trivia error: §"(err)
+        }
+
+        let string got ← out.finish()
+        assert got.contains("{\n")
+        assert got.contains("# arm comment\n")
+        assert ¬ got.contains("∴")
     }
 }

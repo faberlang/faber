@@ -1175,11 +1175,11 @@ fn lower_func_decl(mut DeclState st, DeclId decl_id, list<ast.Annotation> raw_an
     record_item_entry(mut st, rec)
 }
 
-fn lower_class_field(mut DeclState st, ast.ClassMember member, ast.FieldModifier ∪ none modifier, bool is_optional, TypeSyntaxId ty_id, ast.Ident name, ExprId ∪ none init_expr, u32 ordinal) → tuple<meta: LoweredFieldMeta, hir_field: hir.HirField ∪ none> {
+fn lower_class_field(mut DeclState st, DefId owner_def, ast.ClassMember member, ast.FieldModifier ∪ none modifier, bool is_optional, TypeSyntaxId ty_id, ast.Ident name, ExprId ∪ none init_expr, u32 ordinal) → tuple<meta: LoweredFieldMeta, hir_field: hir.HirField ∪ none> {
     let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, member.annotations, true)
     let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, member.annotations)
     let DefId fdef ← alloc_synth_def(mut st)
-    let types_mod.WitnessTypeSite site ← types_mod.WitnessTypeSite { owner_def_id ← fdef, slot ← variant types_mod.WitnessTypeSlot.WsField { ordinal ← ordinal } }
+    let types_mod.WitnessTypeSite site ← types_mod.WitnessTypeSite { owner_def_id ← owner_def, slot ← variant types_mod.WitnessTypeSlot.WsField { ordinal ← ordinal } }
     let TypeId fty ← types_mod.lower_authored_type(mut st.ty_ctx, site, ty_id, false, false)
     set_def_type(mut st, fdef, fty)
     let LoweredFieldMeta meta ← LoweredFieldMeta { def_id ← fdef, name ← name.name, modifier ← modifier, is_optional ← is_optional, ty ← fty, ordinal ← ordinal, visibility ← vis, annotations ← anns, has_init ← init_expr ⊭ none, span ← member.span }
@@ -1214,7 +1214,8 @@ fn lower_class_method(mut DeclState st, DefId owner_def, ast.ClassMember member,
     mut hir.HirTypeAnnId ∪ none ret_ann ← null
 
     if ret_id ⊭ none {
-        let TypeId rty ← types_mod.lower_signature_type(mut st.ty_ctx, ret_id)
+        let types_mod.WitnessTypeSite rsite ← types_mod.WitnessTypeSite { owner_def_id ← mdef, slot ← variant types_mod.WitnessTypeSlot.WsReturn }
+        let TypeId rty ← types_mod.lower_authored_type(mut st.ty_ctx, rsite, ret_id, false, true)
         ret_ty ← rty
         ret_ann ← add_type_ann(mut st, rty, member.span)
     }
@@ -1223,7 +1224,7 @@ fn lower_class_method(mut DeclState st, DefId owner_def, ast.ClassMember member,
     mut hir.HirTypeAnnId ∪ none err_ann ← null
 
     if err_id ⊭ none {
-        err_ty ← types_mod.inhabited_error_channel(st.ty_ctx.types, types_mod.lower_signature_type(mut st.ty_ctx, err_id))
+        err_ty ← types_mod.lower_authored_error_type(mut st.ty_ctx, mdef, err_id)
 
         if err_ty ⊭ none {
             err_ann ← add_type_ann(mut st, err_ty, member.span)
@@ -1277,7 +1278,7 @@ fn lower_class_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident n
 
         match mnode.kind {
             case FieldDecl let modifier, is_optional, ty_id, fname, init_expr {
-                let _ res ← lower_class_field(mut st, member, modifier, is_optional, ty_id, fname, init_expr, field_ord)
+                let _ res ← lower_class_field(mut st, def_id, member, modifier, is_optional, ty_id, fname, init_expr, field_ord)
                 fields.append(res[0])
                 let hir.HirField ∪ none hf_opt ← res[1]
 
@@ -2369,6 +2370,82 @@ describe "E6 lower/decl" {
             assert out.pending_bodies.length() ≡ 2
             assert out.pending_bodies[0].body_kind ≡ "test"
             assert out.pending_bodies[1].body_kind ≡ "test"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "records class field witness under struct def_id and method return/error witnesses under method def_id" {
+        let SynUnitId syn_u ← make_unit_id(11)
+        let TypeUnitId typ_u ← unit_id_new(11)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(11)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 20)
+
+        do {
+            let TypeSyntaxId t_i64 ← mk_named_ty(store, interner, "signed", sp)
+            let TypeSyntaxId t_str ← mk_named_ty(store, interner, "string", sp)
+            let DeclId f_decl ← store.insert_decl(ast.decl_node_new(variant FieldDecl { modifier ← ast.FieldModifier.FieldLet, is_optional ← false, ty ← t_i64, name ← ast.ident_new(interner.intern("count"), sp), init ← null }, sp, [], [], null), null)
+            let ast.ClassMember f_mem ← ast.ClassMember { leading_trivia ← [], annotations ← [], decl ← f_decl, span ← sp, trailing_comment ← null }
+            let DeclId m_decl ← store.insert_decl(ast.decl_node_new(variant FuncDecl { name ← ast.ident_new(interner.intern("read"), sp), type_params ← [], params ← [], modifiers ← [], posture ← ast.CallablePosture.SyncFinite, ret ← t_i64, err ← t_str, body ← null, kernel_head ← false, is_arena ← false }, sp, [], [], null), null)
+            let ast.ClassMember m_mem ← ast.ClassMember { leading_trivia ← [], annotations ← [], decl ← m_decl, span ← sp, trailing_comment ← null }
+            let StmtId s_cls ← mk_decl_stmt(store, variant ClassDecl { name ← ast.ident_new(interner.intern("Box"), sp), type_params ← [], implements ← [], members ← [f_mem, m_mem], end_trivia ← [], opener_comment ← null }, [], sp)
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_cls], [], [], sp)
+            let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "box.fab")
+
+            assert out.ok
+            assert out.items.length() ≡ 1
+            let _ struct_def ← out.items[0].def_id
+            assert out.items[0].fields.length() ≡ 1
+            let _ field_def ← out.items[0].fields[0].def_id
+            assert struct_def.raw ≢ field_def.raw
+            assert out.items[0].methods.length() ≡ 1
+            let _ method_def ← out.items[0].methods[0].def_id
+
+            mut bool saw_field ← false
+            mut bool saw_ret ← false
+            mut bool saw_err ← false
+
+            for from out.module.presentation.authored_types let authored {
+                match authored.site.slot {
+                    case pres.HirTypeSlot.Field let ord {
+                        assert ord ≡ 0 ∷ u32
+
+                        match authored.site.owner {
+                            case Def let owner_id {
+                                assert owner_id.raw ≡ struct_def.raw
+                                saw_field ← true
+                            }
+                            default then assert false
+                        }
+                    }
+                    case pres.HirTypeSlot.Return {
+                        match authored.site.owner {
+                            case Def let owner_id {
+                                assert owner_id.raw ≡ method_def.raw
+                                saw_ret ← true
+                            }
+                            default then assert false
+                        }
+                    }
+                    case pres.HirTypeSlot.ErrorSlot {
+                        match authored.site.owner {
+                            case Def let owner_id {
+                                assert owner_id.raw ≡ method_def.raw
+                                saw_err ← true
+                            }
+                            default then assert false
+                        }
+                    }
+                    default then pass
+                }
+            }
+
+            assert saw_field
+            assert saw_ret
+            assert saw_err
         }
         catch unexpected {
             assert false
