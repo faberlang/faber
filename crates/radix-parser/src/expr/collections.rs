@@ -126,7 +126,7 @@ impl Parser {
     }
 
     /// Parse the reduction clauses after the operator (`reducta via Op` or a
-    /// glyph head `Σ` / `Π` / `∀` / `∃`).
+    /// glyph head `Σ` / `Π` / `∀` / `∃` / `⊓` / `⊔`).
     pub(super) fn parse_reduce_after_op(
         &mut self,
         start: Span,

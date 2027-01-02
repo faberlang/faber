@@ -1981,7 +1981,10 @@ operations are shaped to the complex operand’s component type.
 
 **Extrema (`⊔` / `⊓`):** `a ⊔ b` is the maximum and `a ⊓ b` the minimum of
 two values. They are pure arithmetic operators at the additive tier with `+`
-and `-`, left-associative: `a ⊔ b ⊓ c` is `(a ⊔ b) ⊓ c`.
+and `-`, left-associative: `a ⊔ b ⊓ c` is `(a ⊔ b) ⊓ c`. At expression start,
+`⊓` and `⊔` are prefix reduction heads equivalent to `reducta via minima` and
+`reducta via maxima` (`en` `reduce via min` / `reduce via max`), sharing the
+same reduction rules for grouping, filters, empty groups, and fallbacks.
 
 **Into (`⇇`):** The `(value, target)` pair determines the operation. For tensors, `target ⇇ value` copies into existing storage. It binds above assignment and below ternary: `output ⇇ (q ⋅ kt) ⊙ s` copies the whole product. The destination is a writable local, parameter or field, or an inline leading-axis index, sized slice or explicit `formata` (en `view`) on such storage. Immutable targets are `copy_into_target_immutable`; saved/strided views and two-argument slices are `copy_into_target_view`. Inline windows also check as `mut` arguments of the window's shape. Source and destination must have equal element types and shapes (`copy_into_type_mismatch`, `incompatible_tensor_index`); symbolic shapes compare in declared-symbol space. A runtime mismatch traps. Direct and saved windows alias their whole backing root, including `←` aliases; overlapping copies are `copy_into_alias` even at different offsets. Value-position `view<_>()` remains fresh. Host MIR lowers windows as views. Whole-tensor `←` rebinds a host parameter; it cannot rebind a kernel output buffer (`mut_tensor_param_rebind`).
 

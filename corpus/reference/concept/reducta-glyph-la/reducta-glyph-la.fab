@@ -33,9 +33,17 @@ functio quadrata_ante(signatus n) → signatus {
     redde ∑ ante n sit k ∴ k * k
 }
 
+functio minimum_translata(tensor<f32, [4]> a) → f32 {
+    redde ⊓ ex a apud [i] sit x ∴ x - 1.0
+}
+
+functio maximum_translata(tensor<f32, [4]> a) → f32 {
+    redde ⊔ ex a apud [i] sit x ∴ x + 1.0
+}
+
 incipit {
     sit lista<f32> plana ← [1.0, 2.0, 3.0, 4.0]
-    sit tensor<f32, [4]> a ← plana ↦ tensor<f32, [4]>
+    sit tensor<f32, [4]> a ↤ plana
     console.out ⇇ "§\n"(summa_dupla(a))
     console.out ⇇ "§\n"(factum_auctum(a))
     console.out ⇇ "§\n"(omnes_positivi(a))
@@ -43,8 +51,13 @@ incipit {
     console.out ⇇ "§\n"(quadrata_ante(4))
     console.out ⇇ "§\n"(quadrata_ante(0))
     console.out ⇇ "§\n"(quadrata_ante(-3))
-    console.out ⇇ "§\n"(∑ ante 0)
-    console.out ⇇ "§\n"(∏ ante -3)
+    console.out ⇇ "§\n"(∑ ante 0 sit k ∴ k)
+    console.out ⇇ "§\n"(∏ ante (-3) sit k ∴ k)
+    console.out ⇇ "§\n"(minimum_translata(a))
+    console.out ⇇ "§\n"(maximum_translata(a))
+    console.out ⇇ "§\n"(⊓ ante 0 sit k ∴ k)
+    console.out ⇇ "§\n"(⊔ ante 0 sit k ∴ k)
+    console.out ⇇ "§\n"(minimum_translata(a) ⊔ 2.0)
 }
 
 +++ text stdout
@@ -57,3 +70,8 @@ verum
 0
 0
 1
+0.0
+5.0
+nihil
+nihil
+2.0

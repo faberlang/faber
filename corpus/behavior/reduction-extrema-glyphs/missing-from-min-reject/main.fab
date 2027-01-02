@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5053"
+diagnostics = ["E0233"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(tf32[4] values) → f32 {
+    return ⊓ values
+}

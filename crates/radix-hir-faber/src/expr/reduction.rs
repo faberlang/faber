@@ -100,7 +100,7 @@ struct CollectedStep<'a> {
 }
 
 impl crate::FaberCodegen<'_> {
-    /// Emit a `Reduction` expression (`∑`/`∏`/`∀`/`∃` or `reducta via <op> ...`).
+    /// Emit a `Reduction` expression (`∑`/`∏`/`∀`/`∃`/`⊓`/`⊔` or `reducta via <op> ...`).
     pub(super) fn write_reduction_expr<S: KeywordSurface>(
         &self,
         expr: &HirExpression,
@@ -321,7 +321,7 @@ impl crate::FaberCodegen<'_> {
         (None, vec![None; lockstep.len()])
     }
 
-    /// Emit the reduction head glyph (`∑`/`∏`/`∀`/`∃`) or `reducta via <op>`.
+    /// Emit the reduction head glyph (`∑`/`∏`/`∀`/`∃`/`⊓`/`⊔`) or `reducta via <op>`.
     fn write_reduction_head(
         &self,
         op: HirReductionOp,
@@ -342,6 +342,8 @@ impl crate::FaberCodegen<'_> {
             HirReductionOp::Product => Some("∏"),
             HirReductionOp::All => Some("∀"),
             HirReductionOp::Any => Some("∃"),
+            HirReductionOp::Min => Some("⊓"),
+            HirReductionOp::Max => Some("⊔"),
             _ => None,
         });
         if let Some(glyph) = glyph {

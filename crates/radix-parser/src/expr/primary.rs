@@ -85,6 +85,8 @@ impl Parser {
             TokenKind::Pi => Some(ReduceOp::Product),
             TokenKind::ForAll => Some(ReduceOp::All),
             TokenKind::Exists => Some(ReduceOp::Any),
+            TokenKind::Minimum => Some(ReduceOp::Min),
+            TokenKind::Maximum => Some(ReduceOp::Max),
             _ => None,
         } {
             let start = self.current_span();

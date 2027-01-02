@@ -1,0 +1,102 @@
++++ toml
+locale = "la"
+origin = "faberlang/faber#5053"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio maxima_gregata_glyph(tensor<f32, [4]> values) → tensor<f32, [3]> {
+    redde ⊔ ex values apud [i] pro [i % 2] ⁇ singula 99.0
+}
+
+functio minima_gregata_glyph(tensor<f32, [4]> values) → tensor<f32, [3]> {
+    redde ⊓ ex values apud [i] pro [i % 2] ⁇ singula -99.0
+}
+
+functio maxima_gregata_verbum(tensor<f32, [4]> values) → tensor<f32, [3]> {
+    redde ⊔ ex values apud [i] pro [i % 2] ⁇ singula 99.0
+}
+
+functio minima_gregata_verbum(tensor<f32, [4]> values) → tensor<f32, [3]> {
+    redde ⊓ ex values apud [i] pro [i % 2] ⁇ singula -99.0
+}
+
+incipit {
+    sit tensor<f32, [4]> values ← [-2.0, -5.0, -3.0, -4.0] ↦ tensor<f32, [4]>
+
+    # Nonempty finite domain
+    sit f32 min_g ← ⊓ ex values
+    sit f32 min_w ← reducta via minima ex values
+    sit f32 max_g ← ⊔ ex values
+    sit f32 max_w ← reducta via maxima ex values
+    console.out ⇇ "§\n"(min_g ≡ min_w)
+    console.out ⇇ "§\n"(max_g ≡ max_w)
+    console.out ⇇ "§ §\n"(min_g, max_g)
+
+    # Transformed term
+    sit f32 tmin_g ← ⊓ ex values apud [i] sit x ∴ x * x - 1.0
+    sit f32 tmin_w ← reducta via minima ex values apud [i] sit x ∴ x * x - 1.0
+    sit f32 tmax_g ← ⊔ ex values apud [i] sit x ∴ x * x - 1.0
+    sit f32 tmax_w ← reducta via maxima ex values apud [i] sit x ∴ x * x - 1.0
+    console.out ⇇ "§\n"(tmin_g ≡ tmin_w)
+    console.out ⇇ "§\n"(tmax_g ≡ tmax_w)
+    console.out ⇇ "§ §\n"(tmin_g, tmax_g)
+
+    # Empty optional result
+    sit signatus ∪ nihil empty_min_g ← ⊓ ante 0
+    sit signatus ∪ nihil empty_min_w ← reducta via minima ante 0
+    sit signatus ∪ nihil empty_max_g ← ⊔ ante 0
+    sit signatus ∪ nihil empty_max_w ← reducta via maxima ante 0
+    console.out ⇇ "§ §\n"(empty_min_g, empty_min_w)
+    console.out ⇇ "§ §\n"(empty_max_g, empty_max_w)
+
+    # Explicit fallback
+    sit signatus fb_min_g ← (⊓ ante 0) ⁇ 42
+    sit signatus fb_min_w ← (reducta via minima ante 0) ⁇ 42
+    sit signatus fb_max_g ← (⊔ ante 0) ⁇ (-42)
+    sit signatus fb_max_w ← (reducta via maxima ante 0) ⁇ (-42)
+    console.out ⇇ "§\n"(fb_min_g ≡ fb_min_w)
+    console.out ⇇ "§\n"(fb_max_g ≡ fb_max_w)
+    console.out ⇇ "§ §\n"(fb_min_g, fb_max_g)
+
+    # Grouped empty bucket
+    sit tensor<f32, [3]> hi_g ← maxima_gregata_glyph(values)
+    sit tensor<f32, [3]> hi_w ← maxima_gregata_verbum(values)
+    sit tensor<f32, [3]> lo_g ← minima_gregata_glyph(values)
+    sit tensor<f32, [3]> lo_w ← minima_gregata_verbum(values)
+    console.out ⇇ "§ § §\n"(hi_g[[0]], hi_g[[1]], hi_g[[2]])
+    console.out ⇇ "§ § §\n"(hi_w[[0]], hi_w[[1]], hi_w[[2]])
+    console.out ⇇ "§ § §\n"(lo_g[[0]], lo_g[[1]], lo_g[[2]])
+    console.out ⇇ "§ § §\n"(lo_w[[0]], lo_w[[1]], lo_w[[2]])
+
+    # Both infix and prefix in the same case, plus additive precedence
+    sit signatus infix_clamp ← 9 ⊔ 4 ⊓ 8
+    sit signatus prec_a ← 2 ⊔ 5 - 4
+    sit signatus prec_b ← 2 + 3 ⊓ 4
+    sit f32 combined ← (⊓ ex values) ⊔ -4.0 ⊓ (⊔ ex values)
+    sit f32 prefix_with_infix_src ← ⊔ ex (values ⊔ -3.5 ⊓ -2.5)
+    console.out ⇇ "§ § §\n"(infix_clamp, prec_a, prec_b)
+    console.out ⇇ "§ §\n"(combined, prefix_with_infix_src)
+}
+
++++ text stdout
+verum
+verum
+-5.0 -2.0
+verum
+verum
+3.0 24.0
+nihil nihil
+nihil nihil
+verum
+verum
+42 -42
+-2.0 -4.0 99.0
+-2.0 -4.0 99.0
+-3.0 -5.0 -99.0
+-3.0 -5.0 -99.0
+8 1 4
+-4.0 -2.5

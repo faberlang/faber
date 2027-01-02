@@ -1,0 +1,102 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5053"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn grouped_max_glyph(tensor<f32, [4]> values) → tensor<f32, [3]> {
+    return ⊔ from values at [i] per [i % 2] ⁇ each 99.0
+}
+
+fn grouped_min_glyph(tensor<f32, [4]> values) → tensor<f32, [3]> {
+    return ⊓ from values at [i] per [i % 2] ⁇ each -99.0
+}
+
+fn grouped_max_word(tensor<f32, [4]> values) → tensor<f32, [3]> {
+    return ⊔ from values at [i] per [i % 2] ⁇ each 99.0
+}
+
+fn grouped_min_word(tensor<f32, [4]> values) → tensor<f32, [3]> {
+    return ⊓ from values at [i] per [i % 2] ⁇ each -99.0
+}
+
+main {
+    let tf32[4] values ← [-2.0, -5.0, -3.0, -4.0] ↦ tensor<f32, [4]>
+
+    # Nonempty finite domain
+    let f32 min_g ← ⊓ from values
+    let f32 min_w ← reduce via min from values
+    let f32 max_g ← ⊔ from values
+    let f32 max_w ← reduce via max from values
+    console.out ⇇ "§\n"(min_g ≡ min_w)
+    console.out ⇇ "§\n"(max_g ≡ max_w)
+    console.out ⇇ "§ §\n"(min_g, max_g)
+
+    # Transformed term
+    let f32 tmin_g ← ⊓ from values at [i] let x ∴ x * x - 1.0
+    let f32 tmin_w ← reduce via min from values at [i] let x ∴ x * x - 1.0
+    let f32 tmax_g ← ⊔ from values at [i] let x ∴ x * x - 1.0
+    let f32 tmax_w ← reduce via max from values at [i] let x ∴ x * x - 1.0
+    console.out ⇇ "§\n"(tmin_g ≡ tmin_w)
+    console.out ⇇ "§\n"(tmax_g ≡ tmax_w)
+    console.out ⇇ "§ §\n"(tmin_g, tmax_g)
+
+    # Empty optional result
+    let signed ∪ none empty_min_g ← ⊓ exclusive 0
+    let signed ∪ none empty_min_w ← reduce via min exclusive 0
+    let signed ∪ none empty_max_g ← ⊔ exclusive 0
+    let signed ∪ none empty_max_w ← reduce via max exclusive 0
+    console.out ⇇ "§ §\n"(empty_min_g, empty_min_w)
+    console.out ⇇ "§ §\n"(empty_max_g, empty_max_w)
+
+    # Explicit fallback
+    let signed fb_min_g ← (⊓ exclusive 0) ⁇ 42
+    let signed fb_min_w ← (reduce via min exclusive 0) ⁇ 42
+    let signed fb_max_g ← (⊔ exclusive 0) ⁇ (-42)
+    let signed fb_max_w ← (reduce via max exclusive 0) ⁇ (-42)
+    console.out ⇇ "§\n"(fb_min_g ≡ fb_min_w)
+    console.out ⇇ "§\n"(fb_max_g ≡ fb_max_w)
+    console.out ⇇ "§ §\n"(fb_min_g, fb_max_g)
+
+    # Grouped empty bucket
+    let tensor<f32, [3]> hi_g ← grouped_max_glyph(values)
+    let tensor<f32, [3]> hi_w ← grouped_max_word(values)
+    let tensor<f32, [3]> lo_g ← grouped_min_glyph(values)
+    let tensor<f32, [3]> lo_w ← grouped_min_word(values)
+    console.out ⇇ "§ § §\n"(hi_g[[0]], hi_g[[1]], hi_g[[2]])
+    console.out ⇇ "§ § §\n"(hi_w[[0]], hi_w[[1]], hi_w[[2]])
+    console.out ⇇ "§ § §\n"(lo_g[[0]], lo_g[[1]], lo_g[[2]])
+    console.out ⇇ "§ § §\n"(lo_w[[0]], lo_w[[1]], lo_w[[2]])
+
+    # Both infix and prefix in the same case, plus additive precedence
+    let signed infix_clamp ← 9 ⊔ 4 ⊓ 8
+    let signed prec_a ← 2 ⊔ 5 - 4
+    let signed prec_b ← 2 + 3 ⊓ 4
+    let f32 combined ← (⊓ from values) ⊔ -4.0 ⊓ (⊔ from values)
+    let f32 prefix_with_infix_src ← ⊔ from (values ⊔ -3.5 ⊓ -2.5)
+    console.out ⇇ "§ § §\n"(infix_clamp, prec_a, prec_b)
+    console.out ⇇ "§ §\n"(combined, prefix_with_infix_src)
+}
+
++++ text stdout
+true
+true
+-5.0 -2.0
+true
+true
+3.0 24.0
+none none
+none none
+true
+true
+42 -42
+-2.0 -4.0 99.0
+-2.0 -4.0 99.0
+-3.0 -5.0 -99.0
+-3.0 -5.0 -99.0
+8 1 4
+-4.0 -2.5

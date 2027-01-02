@@ -5,8 +5,8 @@ term = "reducta-glyph-en"
 explains = ["∀", "∃", "∏", "∑"]
 kind = "concept"
 category = "reduction"
-summary = "Reduction glyphs compute sums, products, and all-or-any predicates over a source."
-syntax = "∑ | ∏ | ∀ | ∃ from source at [index] let value ∴ expression"
+summary = "Reduction glyphs compute sums, products, predicates, and extrema over a source."
+syntax = "∑ | ∏ | ∀ | ∃ | ⊓ | ⊔ from source at [index] let value ∴ expression"
 grammar = ["latex_explain_section", "reducta_head", "reducta_expr", "reducta_body"]
 productions = ["reducta_head", "reducta_expr", "reducta_body"]
 canonical = true
@@ -16,21 +16,28 @@ diagnostics = ["E1765"]
 
 +++ latex explain
 \subsection*{Model}
-The four glyphs are the big operators over a finite index set $I$ with a term
+The six glyphs are the big operators over a finite index set $I$ with a term
 $t_i$ per member:
 \[
   \texttt{∑} = \sum_{i \in I} t_i, \qquad
   \texttt{∏} = \prod_{i \in I} t_i, \qquad
   \texttt{∀} = \bigwedge_{i \in I} t_i, \qquad
-  \texttt{∃} = \bigvee_{i \in I} t_i .
+  \texttt{∃} = \bigvee_{i \in I} t_i, \qquad
+  \texttt{⊓} = \min_{i \in I} t_i, \qquad
+  \texttt{⊔} = \max_{i \in I} t_i .
 \]
-Each is a fold with an identity element ($0$, $1$, true, false), so an empty
-source needs no special case: \texttt{∑ exclusive 0} is $0$ and
-\texttt{∏ exclusive -3} is $1$. The source is a tensor or matrix after
-\texttt{from}, or an implied range such as \texttt{exclusive n}; \texttt{at [i]}
-names the coordinates; the term is the expression after \texttt{∴}.
-\texttt{∑} and \texttt{∏} need a numeric scalar term, \texttt{∀} and
-\texttt{∃} a \texttt{bool}.
+The first four are folds with an identity element ($0$, $1$, true, false), so
+an empty source needs no special case: \texttt{∑ exclusive 0} is $0$ and
+\texttt{∏ exclusive -3} is $1$. \texttt{⊓} and \texttt{⊔} at expression start
+are equivalent to \texttt{reduce via min} and \texttt{reduce via max}; they
+keep their infix meanings (\texttt{a ⊓ b}, \texttt{a ⊔ b}) and precedence, and
+yield an optional result on an empty domain unless paired with a fallback such
+as \texttt{coalesce} or \texttt{⁇ each}. The source is a tensor or matrix
+after \texttt{from}, or an implied range such as \texttt{exclusive n};
+\texttt{at [i]} names the coordinates; the term is the expression after
+\texttt{∴}. \texttt{∑} and \texttt{∏} need a numeric scalar term,
+\texttt{∀} and \texttt{∃} a \texttt{bool}, and \texttt{⊓} and \texttt{⊔} an
+ordered scalar term.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
@@ -38,7 +45,10 @@ names the coordinates; the term is the expression after \texttt{∴}.
         on a rank-one source the \texttt{at} clause may be left out.
   \item Sum over an index range with an implied range:
         \texttt{∑ exclusive n let k ∴ k * k}.
-  \item Use the word form (\texttt{reduce via sum}, \texttt{max}, \texttt{first},
+  \item Reduce extrema with \texttt{⊓ from a at [i] let x ∴ x} and
+        \texttt{⊔ from a at [i] let x ∴ x}, supplying \texttt{coalesce} or
+        \texttt{⁇ each} when a non-optional fallback is required.
+  \item Use the word form (\texttt{reduce via first}, \texttt{count},
         \dots) for the operators that have no glyph.
 \end{itemize}
 
@@ -49,26 +59,27 @@ names the coordinates; the term is the expression after \texttt{∴}.
   \item \textbf{Using the wrong term type (\texttt{E1031}, \texttt{E1032}):}
         a \texttt{∑} or \texttt{∏} term must be a numeric scalar, a \texttt{∀}
         or \texttt{∃} term must be a \texttt{bool}.
-  \item \textbf{Leaving out \texttt{from} (\texttt{E0233}):} \texttt{∑ t} has no
-        reduction source; write \texttt{∑ from t at [i] let x ∴ x}.
+  \item \textbf{Leaving out \texttt{from} (\texttt{E0233}):} \texttt{∑ t} or
+        \texttt{⊓ t} has no reduction source; write
+        \texttt{∑ from t at [i] let x ∴ x} or \texttt{⊓ from t at [i] let x ∴ x}.
 \end{itemize}
 
 +++ faber
 import from "norma:console"
 
-fn double_sum(tf32[4] a) → f32 {
+fn double_sum(tensor<f32, [4]> a) → f32 {
     return ∑ from a at [i] let x ∴ 2.0 * x
 }
 
-fn shifted_product(tf32[4] a) → f32 {
+fn shifted_product(tensor<f32, [4]> a) → f32 {
     return ∏ from a at [i] let x ∴ x + 1.0
 }
 
-fn all_pos(tf32[4] a) → bool {
+fn all_pos(tensor<f32, [4]> a) → bool {
     return ∀ from a at [i] let x ∴ x ≻ 0.0
 }
 
-fn any_huge(tf32[4] a) → bool {
+fn any_huge(tensor<f32, [4]> a) → bool {
     return ∃ from a at [i] let x ∴ x ≻ 2.5
 }
 
@@ -76,9 +87,17 @@ fn range_squares(signed n) → signed {
     return ∑ exclusive n let k ∴ k * k
 }
 
+fn min_shifted(tensor<f32, [4]> a) → f32 {
+    return ⊓ from a at [i] let x ∴ x - 1.0
+}
+
+fn max_shifted(tensor<f32, [4]> a) → f32 {
+    return ⊔ from a at [i] let x ∴ x + 1.0
+}
+
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-    let tf32[4] a ← flat ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> a ↤ flat
     console.out ⇇ "§\n"(double_sum(a))
     console.out ⇇ "§\n"(shifted_product(a))
     console.out ⇇ "§\n"(all_pos(a))
@@ -86,8 +105,13 @@ main {
     console.out ⇇ "§\n"(range_squares(4))
     console.out ⇇ "§\n"(range_squares(0))
     console.out ⇇ "§\n"(range_squares(-3))
-    console.out ⇇ "§\n"(∑ exclusive 0)
-    console.out ⇇ "§\n"(∏ exclusive -3)
+    console.out ⇇ "§\n"(∑ exclusive 0 let k ∴ k)
+    console.out ⇇ "§\n"(∏ exclusive (-3) let k ∴ k)
+    console.out ⇇ "§\n"(min_shifted(a))
+    console.out ⇇ "§\n"(max_shifted(a))
+    console.out ⇇ "§\n"(⊓ exclusive 0 let k ∴ k)
+    console.out ⇇ "§\n"(⊔ exclusive 0 let k ∴ k)
+    console.out ⇇ "§\n"(min_shifted(a) ⊔ 2.0)
 }
 
 +++ text stdout
@@ -100,3 +124,8 @@ true
 0
 0
 1
+0.0
+5.0
+none
+none
+2.0
