@@ -2184,7 +2184,18 @@ fn analyze_grid_operands(
         return Err(fused());
     }
     let preconditions = precond.finalize(block, emission, &fused)?;
-    if input_record && (cpu_only_group_key || !group_captures.is_empty() || returned.is_none()) {
+    let checked_runtime_record_key = input_record
+        && !reduce.ordered
+        && op == MirReduceOp::Sum
+        && returned.is_some()
+        && cpu_only_group_key
+        && group
+            .as_ref()
+            .is_some_and(|group| has_single_checked_i32_tensor_key(group, &group_captures));
+    if input_record
+        && !checked_runtime_record_key
+        && (cpu_only_group_key || !group_captures.is_empty() || returned.is_none())
+    {
         return Err(refuse(
             "a record-element grouped grid reduction without a proven positional group key",
         ));
@@ -2249,6 +2260,19 @@ fn is_direct_gpu_grouped_sum_copy(
         && elems.get(&operands.output).copied() == Some(ScalarType::F32)
 }
 
+fn has_single_checked_i32_tensor_key(group: &ScanGroup, group_captures: &[TermCapture]) -> bool {
+    group.axes.len() == 1
+        && group.axes[0].min == 0
+        && !group.axes[0].block.is_empty()
+        && matches!(
+            group_captures,
+            [TermCapture::Tensor {
+                elem: ScalarType::I32,
+                ..
+            }]
+        )
+}
+
 /// Whether a grouped reduction uses a single checked runtime `i32` tensor key
 /// (`per [keys[i]]`) for an unordered returned `i64` sum on CPU or Metal.
 fn is_checked_runtime_i32_key_sum(
@@ -2270,18 +2294,41 @@ fn is_checked_runtime_i32_key_sum(
         && operands.term.is_none()
         && elems.get(&source).copied() == Some(ScalarType::I64)
         && elems.get(&operands.output).copied() == Some(ScalarType::I64)
-        && operands.group.as_ref().is_some_and(|group| {
-            group.axes.len() == 1
-                && group.axes[0].min == 0
-                && !group.axes[0].block.is_empty()
-                && matches!(
-                    operands.group_captures.as_slice(),
-                    [TermCapture::Tensor {
-                        elem: ScalarType::I32,
-                        ..
-                    }]
-                )
+        && operands
+            .group
+            .as_ref()
+            .is_some_and(|group| has_single_checked_i32_tensor_key(group, &operands.group_captures))
+}
+
+/// Whether a grouped reduction reads a raw packed record source with a
+/// capture-free scalar `i64` member projection term (`let a ∴ a.field`) and a
+/// single checked runtime `i32` slot-mapping tensor (`per [slots[i]]`) for an
+/// unordered returned `i64` sum on CPU or Metal (`#4955`).
+///
+/// Kept distinct from [`is_checked_runtime_i32_key_sum`] (`#4953`), which
+/// covers fixed-bucket scalar `i64` tensor inputs without a term helper.
+fn is_checked_runtime_i32_key_record_sum(
+    operands: &GridOperands,
+    elems: &BTreeMap<u32, ScalarType>,
+    target: &Target,
+) -> bool {
+    operands.source.is_some()
+        && matches!(target.kind, TargetKind::Cranelift | TargetKind::Metal)
+        && operands.cpu_only_group_key
+        && !operands.ordered
+        && operands.input_record
+        && !operands.cpu_only_group_copy
+        && operands.virtual_domain.is_none()
+        && operands.op == MirReduceOp::Sum
+        && operands.value != ReduceValue::D64
+        && operands.term.as_ref().is_some_and(|term| {
+            term.stage.captures.is_empty() && term.stage.value_scalar == ScalarType::I64
         })
+        && elems.get(&operands.output).copied() == Some(ScalarType::I64)
+        && operands
+            .group
+            .as_ref()
+            .is_some_and(|group| has_single_checked_i32_tensor_key(group, &operands.group_captures))
 }
 
 /// The grid-reduce spec of a plan over its operands, each typed by `elems`
@@ -2305,13 +2352,18 @@ pub fn grid_spec(
     }
     let direct_gpu_grouped_sum_copy = is_direct_gpu_grouped_sum_copy(operands, elems, target);
     let checked_runtime_i32_key_sum = is_checked_runtime_i32_key_sum(operands, elems, target);
+    let checked_runtime_i32_key_record_sum =
+        is_checked_runtime_i32_key_record_sum(operands, elems, target);
     if target.kind != radix_kir::TargetKind::Cranelift {
         if operands.cpu_only_group_copy && !direct_gpu_grouped_sum_copy {
             return Err(refuse(
                 "a grouped or arg grid reduction followed by more body",
             ));
         }
-        if operands.cpu_only_group_key && !checked_runtime_i32_key_sum {
+        if operands.cpu_only_group_key
+            && !checked_runtime_i32_key_sum
+            && !checked_runtime_i32_key_record_sum
+        {
             return Err(refuse(
                 "a grouped grid reduction whose key is not proven to land in its bucket",
             ));
@@ -2343,12 +2395,12 @@ pub fn grid_spec(
             if operands.group.is_none()
                 || operands.op != MirReduceOp::Sum
                 || operands.ordered
-                || operands.cpu_only_group_key
                 || operands.cpu_only_group_copy
-                || !operands.group_captures.is_empty()
+                || ((operands.cpu_only_group_key || !operands.group_captures.is_empty())
+                    && !checked_runtime_i32_key_record_sum)
             {
                 return Err(refuse(
-                    "a record-element grid reduction that is not a grouped sum with positional keys",
+                    "a record-element grid reduction that is not a grouped sum with positional or checked i32 tensor keys",
                 ));
             }
             let term = operands
@@ -2481,6 +2533,7 @@ pub fn grid_spec(
     if operands.cpu_only_group_key
         && operands.op == MirReduceOp::Sum
         && !checked_runtime_i32_key_sum
+        && !checked_runtime_i32_key_record_sum
         && (source != ScalarType::F32 || output_elem != ScalarType::F32 || operands.term.is_some())
     {
         return Err(refuse(

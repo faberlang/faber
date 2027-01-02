@@ -92,6 +92,7 @@ cases = [
     "eligible-scope",
     "eligible-tensor-scope",
     "grouped-rank3-prefix",
+    "grouped-record-shorthand",
     "grouped-record-sum",
     "grouped-record-sum-bad-layout",
     "grouped-runtime-key-high",
