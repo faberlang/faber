@@ -1,0 +1,19 @@
+[package]
+name = "radix_intrinsics"
+version = "0.1.0"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["rust", "clif"]
+
+[library]
+provider = "radix-intrinsics"
+
+[locale]
+locale = "en"
+
+[format]
+style = "common"
