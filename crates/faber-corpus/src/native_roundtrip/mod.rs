@@ -6,6 +6,7 @@
 //! persistence plus integrity verification (`snapshot`).
 
 pub mod compare;
+pub mod coverage;
 pub mod inventory;
 pub mod normalize;
 pub mod outcome;
