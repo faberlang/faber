@@ -376,6 +376,67 @@ fn builds_all_ten_controls_from_real_a6_baselines_with_minimal_deltas() -> Resul
     );
     assert!(load_control_seeds(&emitted_dir, &repo_root()).is_err());
 
+    // Verify 3-path suite keeps non-seed rows in dropped_row (only 1 row dropped, 2 remain),
+    // and fails closed when baseline_paths.len() != baseline_row_count.
+    let third_path = "corpus/reference/case/other/third.fab".to_owned();
+    let three_paths = vec![
+        emitted.row.path.clone(),
+        third_path.clone(),
+        reject.row.path.clone(),
+    ];
+    let three_controls = build_control_suite_with_rows(&emitted, &reject, &three_paths, 3)?;
+    let dropped_three = three_controls
+        .iter()
+        .find(|control| control.kind == ControlKind::DroppedRow)
+        .ok_or_else(|| "missing dropped_row control in 3-path suite".to_owned())?;
+    match &dropped_three.payload {
+        ControlPayload::DroppedRow {
+            baseline_count,
+            dropped_path,
+            remaining_paths,
+            ..
+        } => {
+            assert_eq!(*baseline_count, 3);
+            assert_eq!(dropped_path, &emitted.row.path);
+            assert_eq!(remaining_paths.len(), 2);
+            assert_eq!(remaining_paths, &vec![third_path, reject.row.path.clone()]);
+            assert!(!remaining_paths.contains(dropped_path));
+        }
+        _ => return Err("unexpected payload for dropped_row in 3-path suite".to_owned()),
+    }
+
+    // Fail closed when baseline_paths.len() disagrees with baseline_row_count.
+    assert!(build_control_suite_with_rows(&emitted, &reject, &baseline_paths, 3).is_err());
+    assert!(build_control_suite_with_rows(&emitted, &reject, &three_paths, 2).is_err());
+
+    // Verify build_control_suite forwards seeds.baseline_paths rather than just seed paths.
+    let snap_bytes = fs::read(emitted_dir.join(SNAPSHOT_FILE)).map_err(|err| err.to_string())?;
+    let metadata: SnapshotMetadata =
+        serde_json::from_slice(&snap_bytes).map_err(|err| err.to_string())?;
+    let seed_set = super::ControlSeedSet {
+        emitted,
+        reject,
+        metadata,
+        baseline_paths: three_paths,
+        baseline_row_count: 3,
+    };
+    let suite_from_seeds = super::build_control_suite(&seed_set)?;
+    let dropped_from_seeds = suite_from_seeds
+        .iter()
+        .find(|control| control.kind == ControlKind::DroppedRow)
+        .ok_or_else(|| "missing dropped_row control from seed set".to_owned())?;
+    match &dropped_from_seeds.payload {
+        ControlPayload::DroppedRow {
+            baseline_count,
+            remaining_paths,
+            ..
+        } => {
+            assert_eq!(*baseline_count, 3);
+            assert_eq!(remaining_paths.len(), 2);
+        }
+        _ => return Err("unexpected payload for dropped_row from seed set".to_owned()),
+    }
+
     Ok(())
 }
 

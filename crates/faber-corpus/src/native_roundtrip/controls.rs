@@ -232,6 +232,8 @@ pub struct ControlSeedSet {
     pub reject: BaselineControlInput,
     /// Snapshot metadata read from `snapshot.json`.
     pub metadata: SnapshotMetadata,
+    /// Complete ordered list of baseline manifest row paths (length equals `baseline_row_count`).
+    pub baseline_paths: Vec<String>,
     /// Total baseline rows present in the snapshot manifest/results.
     pub baseline_row_count: usize,
 }
@@ -469,6 +471,18 @@ pub fn load_control_seeds(
         ));
     }
 
+    let baseline_paths: Vec<String> = manifest_rows
+        .iter()
+        .map(|entry| entry.path.clone())
+        .collect();
+    let baseline_row_count = metadata.reconciliation.inventoried_count;
+    if baseline_paths.len() != baseline_row_count {
+        return Err(format!(
+            "baseline manifest path count ({}) does not match reconciliation inventoried_count ({baseline_row_count})",
+            baseline_paths.len()
+        ));
+    }
+
     let mut fallback_emitted: Option<BaselineControlInput> = None;
     let mut preferred_emitted: Option<BaselineControlInput> = None;
     let mut selected_reject: Option<BaselineControlInput> = None;
@@ -517,7 +531,8 @@ pub fn load_control_seeds(
     })?;
 
     Ok(ControlSeedSet {
-        baseline_row_count: metadata.reconciliation.inventoried_count,
+        baseline_paths,
+        baseline_row_count,
         emitted,
         reject,
         metadata,
@@ -532,23 +547,32 @@ pub fn load_control_seeds(
 /// Fails closed if any seed lacks required blobs, frontmatter, a mutable literal, a replaceable
 /// diagnostic code, or a valid SHA-256 digest.
 pub fn build_control_suite(seeds: &ControlSeedSet) -> Result<Vec<ControlMutation>, String> {
-    let emitted = &seeds.emitted;
-    let reject = &seeds.reject;
-    let all_paths = vec![emitted.row.path.clone(), reject.row.path.clone()];
-    build_control_suite_with_rows(emitted, reject, &all_paths, seeds.baseline_row_count)
+    build_control_suite_with_rows(
+        &seeds.emitted,
+        &seeds.reject,
+        &seeds.baseline_paths,
+        seeds.baseline_row_count,
+    )
 }
 
 /// Construct the full deterministic control suite using an explicit baseline row-path list.
 ///
 /// # Errors
 ///
-/// Same failure modes as [`build_control_suite`].
+/// Fails closed if `baseline_paths.len() != baseline_row_count`, or for any failure mode of
+/// [`build_control_suite`].
 pub fn build_control_suite_with_rows(
     emitted: &BaselineControlInput,
     reject: &BaselineControlInput,
     baseline_paths: &[String],
     baseline_row_count: usize,
 ) -> Result<Vec<ControlMutation>, String> {
+    if baseline_paths.len() != baseline_row_count {
+        return Err(format!(
+            "baseline_paths length ({}) does not match baseline_row_count ({baseline_row_count})",
+            baseline_paths.len()
+        ));
+    }
     let baseline_doc = emitted.reconstructed.as_deref().ok_or_else(|| {
         format!(
             "{}: emitted seed missing reconstructed document blob",
@@ -556,15 +580,14 @@ pub fn build_control_suite_with_rows(
         )
     })?;
     let baseline_doc_sha = handroll::sha256_hex(baseline_doc.as_bytes());
-    let effective_count = baseline_row_count.max(baseline_paths.len());
 
     let clean = build_clean_control(emitted, baseline_doc, &baseline_doc_sha);
     let changed_value = build_changed_value_control(emitted, baseline_doc, &baseline_doc_sha)?;
     let header_only = build_header_only_control(emitted, baseline_doc, &baseline_doc_sha)?;
     let wrong_diag = build_wrong_diagnostic_control(reject)?;
     let stale_hash = build_stale_hash_control(emitted)?;
-    let dropped_row = build_dropped_row_control(emitted, baseline_paths, effective_count)?;
-    let extra_row = build_extra_row_control(emitted, baseline_paths, effective_count)?;
+    let dropped_row = build_dropped_row_control(emitted, baseline_paths, baseline_row_count)?;
+    let extra_row = build_extra_row_control(emitted, baseline_paths, baseline_row_count)?;
     let source_echo = build_source_echo_control(emitted, &baseline_doc_sha);
     let timeout = build_transport_fault_control(
         ControlKind::Timeout,
@@ -1283,6 +1306,12 @@ fn build_dropped_row_control(
         .filter(|path| *path != &emitted.row.path)
         .cloned()
         .collect();
+    if remaining_paths.len() + 1 != baseline_count {
+        return Err(format!(
+            "dropped_row must remove exactly 1 row from baseline_count {baseline_count}, but {} remain",
+            remaining_paths.len()
+        ));
+    }
     Ok(ControlMutation {
         schema: CONTROLS_SCHEMA_VERSION,
         name: ControlKind::DroppedRow.as_str().to_owned(),
