@@ -331,17 +331,24 @@ fn collect_value_reads(function: &MirFunction) -> FxHashSet<MirValueId> {
     reads.0
 }
 
+fn place_base_slot(base: &crate::MirPlaceBase) -> MirSlot {
+    match base {
+        crate::MirPlaceBase::Local(local) => MirSlot::Local(*local),
+        crate::MirPlaceBase::Temp(temp) => MirSlot::Temp(*temp),
+    }
+}
+
 /// Clone a function, replacing recognized `TensorShape` and static literal shape-list operands
 /// with verified expansion witnesses.
 ///
 /// Only single-block functions are analyzed. A shape slot must have exactly one unprojected
-/// statement destination and be produced by `TensorShape`, a constant positive-integer array
-/// `Construct`, or a bare `Assign` forward from an earlier recognized slot. This is a
-/// straight-line syntactic proof, not general alias/dominance analysis. The input must already
-/// be well-formed MIR with coherent type facts. Only consumed shape producers/copies rendered
-/// unread by replacement are removed; shared/escaping shape lists stay live for later device
-/// admission. Local/temp declarations and the terminator are retained even when their
-/// shape-list producers become dead.
+/// statement destination, no projected writes or call/mutating-intrinsic escapes, and be
+/// produced by `TensorShape`, a constant positive-integer array `Construct`, or a bare `Assign`
+/// forward from an earlier recognized slot. This is a straight-line syntactic proof, not general
+/// alias/dominance analysis. The input must already be well-formed MIR with coherent type facts.
+/// Only consumed shape producers/copies rendered unread by replacement are removed; shared/escaping
+/// shape lists stay live for later device admission. Local/temp declarations and the terminator
+/// are retained even when their shape-list producers become dead.
 ///
 /// # Errors
 /// Returns `ShapeFoldError` with `NotDeviceMaterializable` if a recognized expansion's tensor
@@ -359,14 +366,50 @@ pub fn fold_expansion_witnesses(
     if function.blocks.len() != 1 {
         return Ok(function.clone());
     }
-    // Counting first prevents a later whole-slot write to the same shape-list slot from
-    // invalidating an earlier witness recorded during the forward scan.
+    // Count every destination base (including projected writes such as `dims[0] = 99`) and
+    // track slots touched by projected writes, ordinary calls, or non-expand runtime calls so a
+    // mutated or escaped witness slot is never folded or erased.
     let mut definitions = FxHashMap::<MirSlot, usize>::default();
-    for statement in function.blocks.iter().flat_map(|b| &b.statements) {
-        if let Some(slot) = crate::read_analysis::statement_destination_place(statement)
-            .and_then(MirSlot::from_place)
-        {
+    let mut unsafe_witness_slots = FxHashSet::<MirSlot>::default();
+    for statement in &function.blocks[0].statements {
+        if let Some(dest) = crate::read_analysis::statement_destination_place(statement) {
+            let slot = place_base_slot(&dest.base);
             *definitions.entry(slot).or_default() += 1;
+            if !dest.projections.is_empty() {
+                unsafe_witness_slots.insert(slot);
+            }
+        }
+        match &statement.kind {
+            MirStatementKind::Call { args, .. } => {
+                for arg in args {
+                    if let Some(slot) =
+                        crate::read_analysis::operand_slot(arg).map(|base| place_base_slot(&base))
+                    {
+                        unsafe_witness_slots.insert(slot);
+                    }
+                }
+            }
+            MirStatementKind::RuntimeCall { call, .. }
+                if call.intrinsic != MirIntrinsic::Collection(MirCollectionOp::TensorExpand) =>
+            {
+                for arg in &call.args {
+                    if let Some(slot) =
+                        crate::read_analysis::operand_slot(arg).map(|base| place_base_slot(&base))
+                    {
+                        unsafe_witness_slots.insert(slot);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let crate::MirTerminatorKind::TryCall { args, .. } = &function.blocks[0].terminator.kind {
+        for arg in args {
+            if let Some(slot) =
+                crate::read_analysis::operand_slot(arg).map(|base| place_base_slot(&base))
+            {
+                unsafe_witness_slots.insert(slot);
+            }
         }
     }
     let mut witnesses = FxHashMap::<MirSlot, FoldedWitness>::default();
@@ -377,7 +420,7 @@ pub fn fold_expansion_witnesses(
         else {
             continue;
         };
-        if definitions.get(&slot) != Some(&1) {
+        if definitions.get(&slot) != Some(&1) || unsafe_witness_slots.contains(&slot) {
             continue;
         }
         let source = match &statement.kind {

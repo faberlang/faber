@@ -453,3 +453,34 @@ fn unit_witness_for_call_still_rejects_unproven_incompatible_shapes() {
     let validation = MirValidationContext::new(&types);
     assert!(TensorExpansion::for_call(&function, call, &validation).is_none());
 }
+
+#[test]
+fn projected_write_to_witness_array_prevents_folding_and_erasure() {
+    let mut types = TypeTable::new();
+    let mut function = static_list_expansion_function(&mut types, &[2, 1], &[2, 3], &[2, 3], true);
+    let span = radix_lexer::Span::default();
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    function.blocks[0].statements.insert(
+        2,
+        MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace {
+                    base: MirPlaceBase::Local(MirLocalId(2)),
+                    projections: vec![MirProjection::Index(MirOperand::Constant(
+                        MirConstant::Int(0),
+                    ))],
+                },
+                value: MirValue {
+                    id: MirValueId(1),
+                    kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(99))),
+                    ty: i64_ty,
+                    span,
+                },
+            },
+            span,
+        },
+    );
+    let validation = MirValidationContext::new(&types);
+    let folded = fold_expansion_witnesses(&function, &validation).unwrap();
+    assert_eq!(folded, function);
+}

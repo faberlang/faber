@@ -731,6 +731,9 @@ impl KernelWalk<'_, '_> {
         receiver_ty: TypeId,
         arg: &HirCallArg,
     ) -> bool {
+        if arg.spread || arg.name.is_some() {
+            return false;
+        }
         let HirExpressionKind::Array(elements) = &arg.expr.kind else {
             return false;
         };

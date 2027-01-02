@@ -7,7 +7,12 @@ summary = "Refuse an underdetermined shape hole in kernel tensor expansion."
 import from "faber:console"
 
 @ public
-kernel bad_hole(tf32[2, 3] x, tf32[2, 1] means) → tf32[2, 3] {
+kernel bad_hole(tf32[2, 1] means) → tf32[2, 3] {
+    return means.expanded([_, _])
+}
+
+@ public
+kernel bad_hole_local(tf32[2, 3] x, tf32[2, 1] means) → tf32[2, 3] {
     let tf32[2, 3] repeated ← means.expanded([_, _])
     return x - repeated
 }
@@ -15,5 +20,5 @@ kernel bad_hole(tf32[2, 3] x, tf32[2, 1] means) → tf32[2, 3] {
 main {
     let tf32[2, 3] x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
     let tf32[2, 1] means ↤ [3.0, 8.0]
-    console.out ⇇ "§\n"(bad_hole(x, means))
+    console.out ⇇ "§\n§\n"(bad_hole(means), bad_hole_local(x, means))
 }
