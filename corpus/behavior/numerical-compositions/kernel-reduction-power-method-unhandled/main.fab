@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+diagnostics = ["E1137", "E0991"]
+summary = "Reject an unhandled failable .power(2) method call inside a kernel reduction."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel distances<size B, size D>(tf32[B, D] r, tf32[D] q) → tf32[B] {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        return (x - q[[j]]).power(2)
+    }
+}
+
+main {
+    let tf32[3, 2] r ↤ [1.0, 2.0, 4.0, 6.0, 0.0, 1.0]
+    let tf32[2] q ↤ [1.0, 2.0]
+    console.out ⇇ "§\n"(distances(r, q))
+}
