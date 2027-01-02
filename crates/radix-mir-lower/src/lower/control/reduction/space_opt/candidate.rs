@@ -438,7 +438,7 @@ fn mutation_target_root(mut expr: &HirExpression) -> Option<DefId> {
     }
 }
 
-fn body_has_effects(body: &HirBlock, filter: Option<&HirExpression>) -> bool {
+pub(super) fn body_has_effects(body: &HirBlock, filter: Option<&HirExpression>) -> bool {
     struct EffectScan {
         local_defs: FxHashSet<DefId>,
         loop_depth: usize,
