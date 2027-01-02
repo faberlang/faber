@@ -1,6 +1,120 @@
 # Space conformance evidence
 
-> **Current evidence vs. target specification:** This page records **measured** conformance on implemented ordinary spaces (`#3064`), finite function spaces (`#4278`), **repeated-domain structured point axes** (`#4395` / `#4411`: Rulings 1–7 on the CLIF host), and the **independent finite observation and horizon oracle** (`#4673`). Qualification of numeric and finite endomap powers in both superscript and `.power(n)` spellings (`#4691`, P5 of `#4656`) lives in [`docs/verification/finite-power-qualification.md`](./finite-power-qualification.md). The design contract for Rulings 2–5 lives in [`docs/design/structured-point-axes.md`](../design/structured-point-axes.md); source emitters (`c`, `go`, `python`, `rust`, `swift`, `ts`) and device lanes/kernels remain explicitly refused as documented below.
+> **Current evidence vs. target specification:** This page records **measured** conformance on the **first-delivery query host and device evidence matrix** (`#4933` / `#4986`), implemented ordinary spaces (`#3064`), finite function spaces (`#4278`), **repeated-domain structured point axes** (`#4395` / `#4411`: Rulings 1–7 on the CLIF host), and the **independent finite observation and horizon oracle** (`#4673`). Qualification of numeric and finite endomap powers in both superscript and `.power(n)` spellings (`#4691`, P5 of `#4656`) lives in [`docs/verification/finite-power-qualification.md`](./finite-power-qualification.md). The design contract for Rulings 2–5 lives in [`docs/design/structured-point-axes.md`](../design/structured-point-axes.md); source emitters (`c`, `go`, `python`, `rust`, `swift`, `ts`) and device lanes/kernels remain explicitly refused where documented below.
+
+## First-delivery query host and device evidence matrix (#4933, #4986)
+
+This matrix publishes the measured final qualification for Epic `#4933` at
+revision `e611d8f56` (`e611d8f567f34d4f74422cfaa009c59b4a2eb9d7`). Only active
+first-delivery paths are counted; deferred or parked follow-ups are listed
+separately below.
+
+### Compiler identity and verification environment
+
+- **Revision:** `e611d8f56` (`e611d8f567f34d4f74422cfaa009c59b4a2eb9d7`)
+- **Version:** `faber 1.46.0` (built from this revision with
+  `cargo build --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust,emit-metal`;
+  canonical `faber ...` commands are shown below)
+- **Host / GPU:** macOS `arm64` with `Apple M5 Max` (`Metal` memory budget
+  `115,448,725,504` bytes)
+- **`faber targets` (compiled into this verification binary):**
+  - `faber` (`available=yes check=yes build=yes run=no package=no`)
+  - `metal` (`available=yes check=yes build=yes run=yes package=yes`)
+  - `fhir` (`available=yes check=yes build=yes run=no package=yes`)
+  - `clif` (`available=yes check=yes build=yes run=no package=yes`)
+  - `rust` (`available=yes check=no build=yes run=no package=yes`)
+- **Backends not compiled in or unavailable on this host:** source emitters
+  `c`, `go`, `python`, `swift`, `ts`, and GPU backends `cuda`, `amd` (ROCm),
+  and `wgsl` (WebGPU) are absent from this build. CUDA, AMD/ROCm, and WGSL
+  hardware execution remain **unverified** on this macOS host.
+
+### 1. Parse / Check and formatting
+
+| Command | Scope | Observed result |
+| --- | --- | --- |
+| `faber check --library-home native --deny W0046 corpus/product/query-observations` | Integrated host query package (`#4985`) | Pass (`ok`) |
+| `faber format --common --check corpus/product/query-observations` | `domain.fab` and `main.fab` | Pass (`2 files already formatted`) |
+
+### 2. Host execution (`clif-jit`)
+
+| Command | Scope | Observed summary |
+| --- | --- | --- |
+| `faber corpus corpus/product/query-observations --target clif-jit` | `#4985` integrated package | `1 case(s): 1 passed, 0 refused (0 designed, 0 not-yet, 0 never), 0 not-applicable, failed: 0 [pass]` |
+| `faber run --library-home native --device cpu corpus/product/query-observations` | `#4985` direct stdout check | `links=3 pairs=2 x_links=2 x_objs=1 untagged=C \| present=4 hole_len=4 \| containment=ok active_pubs=2 \| groups=5 filtered=4 multikey=6 pos=2 \| field_groups=2 labeled=5 \| p1=[103,106,105,104] p2=[102,101,108,107] price_sum=120 nulls=2` |
+| `faber corpus corpus/behavior --filter query- --target clif-jit` | Absence predicates, labeled `at`, fresh `per`, named axis/record/multikey grouping, grouped aggregates, tuple composition, `query-roundtrip` | `56 case(s): 15 passed, 41 refused (41 designed, 0 not-yet, 0 never), 0 not-applicable, failed: 0 [pass]` |
+| `faber corpus corpus/behavior --filter membership-glyph --target clif-jit` | `∈`/`∉`/`∋`/`∌` collections, ranges, spaces, literal substring containment | `22 case(s): 16 passed, 6 refused (6 designed, 0 not-yet, 0 never), 0 not-applicable, failed: 0 [pass]` |
+| `faber corpus corpus/behavior --filter sort-triangle --target clif-jit` | Triangle sort keys `▲`/`▼`/`△`/`▽` and trailing `range`/`exclusive`/`inclusive` | `16 case(s): 7 passed, 9 refused (9 designed, 0 not-yet, 0 never), 0 not-applicable, failed: 0 [pass]` |
+| `faber corpus corpus/behavior --filter function-space-rule-table --target clif-jit` | `#4970` explicit host rule-table lookup | `1 case(s): 1 passed, 0 refused (0 designed, 0 not-yet, 0 never), 0 not-applicable, failed: 0 [pass]` |
+| `faber corpus corpus/reference --filter reducta-pro --target clif-jit` | `reducta-pro*` `en`/`la` reference concepts + multikey reject | `6 case(s): 5 passed, 1 refused (1 designed, 0 not-yet, 0 never), 0 not-applicable, failed: 0 [pass]` |
+| `faber corpus corpus/device --filter grouped-record --target clif-jit` | `#4952`, `#4955`, and `grouped-record-sum-bad-layout` (`exit 65` match) | `3 case(s): 3 passed, 0 refused (0 designed, 0 not-yet, 0 never), 0 not-applicable, failed: 0 [pass]` |
+| `faber corpus corpus/device --filter grouped-runtime-key --target clif-jit` | `#4953` plus `-neg` and `-high` (`exit 70` traps) | `3 case(s): 3 passed, 0 refused (0 designed, 0 not-yet, 0 never), 0 not-applicable, failed: 0 [pass]` |
+| `faber corpus corpus/device --filter virtual-grouped --target clif-jit` | `#4954` (`virtual-grouped-named-axis`) | `1 case(s): 1 passed, 0 refused (0 designed, 0 not-yet, 0 never), 0 not-applicable, failed: 0 [pass]` |
+
+### 3. Emit / reload (`roundtrip`, `convert`, and `ir export-dual`)
+
+| Command | Scope | Observed result |
+| --- | --- | --- |
+| `faber corpus corpus/behavior --filter query- --target roundtrip` | Includes `query-roundtrip/en/main.fab` and `query-roundtrip/la/main.fab` (`#4950`) | `56 cases: 15 passed, 41 refused (41 designed, 0 not-yet, 0 never), 0 failed [pass]` |
+| `faber corpus corpus/behavior --filter membership-glyph --target roundtrip` | Reverse & substring containment round-trip | `22 cases: 16 passed, 6 refused (6 designed, 0 not-yet, 0 never), 0 failed [pass]` |
+| `faber corpus corpus/behavior --filter sort-triangle --target roundtrip` | Triangle sort & trailing range round-trip | `16 cases: 7 passed, 9 refused (9 designed, 0 not-yet, 0 never), 0 failed [pass]` |
+| `faber corpus corpus/behavior --filter function-space-rule-table --target roundtrip` | `#4970` rule-table fixture round-trip | `1 case: 1 passed, 0 refused, 0 failed [pass]` |
+| `faber corpus corpus/reference --filter reducta-pro --target roundtrip` | `reducta-pro*` concepts + `E1011` reject | `6 cases: 5 passed, 1 refused (1 designed, E1011), 0 failed [pass]` |
+| `faber convert --to la` / `--to en` + `check` + `run` | `corpus/behavior/query-roundtrip/{en,la}/main.fab` (frontmatter reduced to `locale` only) | Both check `ok` and execute on `clif-jit` with exact stdout: `omitted=7,7`, `labeled=4027,4035`, `multi=3,5,8`, `mixed=11,5`, `legacy=[8.0, 0.0, 13.0]` |
+| `faber ir export-dual` | `corpus/behavior/query-roundtrip/{en,la}/main.fab` | Refused in this build session with `non-neutral policy refused for dual export: active session, document frontmatter, or request violates neutral dual-cache policy` (both with corpus `[case.*]` frontmatter and with frontmatter reduced to `locale` only) |
+
+### 4 & 5. CPU KIR (`--device cpu`) and live Apple Metal GPU (`--device metal`)
+
+Every fixture below was run through all three commands at `e611d8f56`:
+
+```sh
+faber emit -t metal --library-home native <src>
+faber run --library-home native --device cpu --stats-file <cpu.json> <src>
+faber run --library-home native --device metal --stats-file <metal.json> <src>
+```
+
+CPU KIR and Metal GPU produced **byte-identical program stdout** on all six
+fixtures, with `cpu_launch_count = 0` and `gpu_launch_count > 0` on every
+Metal run.
+
+| Fixture (origin) | `emit -t metal` | CPU KIR launches (`cpu` / `gpu`) | CPU peak bytes | Metal launches (`cpu` / `gpu` / distinct entries) | Metal peak bytes | H2D / D2H bytes | CPU ≡ Metal stdout |
+| --- | --- | --- | ---: | --- | ---: | --- | --- |
+| [`corpus/device/grouped-record-sum/src/main.fab`](../../corpus/device/grouped-record-sum/src/main.fab) (`#4952`) | `ok`, `58,751 B`, `15` kernels | `15 / 0` (`15` KIR stages) | `1,008` | `0 / 15` (`15` entries: `kir_k{0,3,6,9,12}_{init,chunks,combine}`) | `4,195,312` | `768 / 120` | Exact (`numeric: [3, 0, 9]`, `record: [3, 0, 9]`, `padded: [3, 0, 9]`, `numeric-wide: [3, 0, 9]`, `padded-wide: [3, 0, 9]`) |
+| [`corpus/device/grouped-runtime-key-sum/src/main.fab`](../../corpus/device/grouped-runtime-key-sum/src/main.fab) (`#4953`) | `ok`, `30,133 B`, `9` kernels | `15 / 0` (`15` KIR stages) | `252` | `0 / 15` (`9` entries: `kir_k0_*` × 3, `kir_k6_*` × 1, `kir_k10_*` × 1) | `4,194,556` | `60 / 120` | Exact (`runtime: [3, 0, 9]`, `dyn: [3, 0, 9]`, `first: [12, 0, 0]`, `last: [0, 0, 12]`, `pos: [4, 3, 5]`) |
+| [`corpus/device/virtual-grouped-named-axis/src/main.fab`](../../corpus/device/virtual-grouped-named-axis/src/main.fab) (`#4954`) | `ok`, `66,070 B`, `42` kernels | `42 / 0` (`42` KIR stages) | `528` | `0 / 42` (`42` entries: `virtual_group_{init,chunks,combine}` + `virtual_terms` where needed) | `4,194,832` | `8 / 152` | Exact (`masked_omit/label/expl: 30.0 20.0 30.0`, `filtered_omit/label: 1.0 0.0 1.0`, `presence_sum/expl: 0.0 0.0 3.0`, `presence_cnt: 2.0 0.0 1.0`, `equal_omit: 4023.0 4053.0`, `equal_label: 4024.0 4056.0`, `equal_split: 0.0 4055.0`, `multi: 7.0 5.0 0.0 5.0`, `reord: 7.0 0.0 5.0 5.0`) |
+| [`corpus/device/virtual-grouped-sum/src/main.fab`](../../corpus/device/virtual-grouped-sum/src/main.fab) (baseline control) | `ok`, `31,707 B`, `19` kernels | `19 / 0` (`19` KIR stages) | `308` | `0 / 19` (`19` entries: `kir_k{0,5,10,14,19,24}_*` + `kir_k19_virtual_terms`) | `4,194,612` | `20 / 88` | Exact (`glyph: 7.0 5.0 0.0 5.0`, `word: 7.0 5.0 0.0 5.0`, `rows: 12.0 5.0`, `indexed: 70.0 50.0 0.0 50.0`, `masked: 30.0 30.0 0.0 30.0`, `wide: 300.0 276.0 0.0 276.0`) |
+| [`corpus/device/grouped-record-shorthand/src/main.fab`](../../corpus/device/grouped-record-shorthand/src/main.fab) (`#4955`) | `ok`, `41,896 B`, `12` kernels | `12 / 0` (`12` KIR stages) | `340` | `0 / 12` (`12` entries: `kir_k{3,11,13,15}_{init,chunks,combine}`) | `4,194,644` | `196 / 72` | Exact (`shuf: 2010=3 2012=9`, `moved: 2010=3 2011=4 2012=5`, `zero: 2015=0 present=true`, `empty: 0 filtered: 0`, `numeric: [3, 0, 9]`) |
+| [`corpus/behavior/function-space-rule-table/main.fab`](../../corpus/behavior/function-space-rule-table/main.fab) (`#4970`) | `ok`, `1,149 B`, `1` kernel | `1 / 0` (`1` KIR stage) | `80` | `0 / 1` (`1` entry: `kir_k3`) | `80` | `48 / 32` | Exact (`0→1`, `1→0`, `2→1`, `3→1`, `3→1`, `1→0`, `0→1`, `2→1`) |
+
+### 6. Deliberate target, device, and semantic refusals
+
+| Category | Case / command | Observed code / exit | Notes |
+| --- | --- | --- | --- |
+| Source target `E1765` (live-verified on `rust`) | `faber build -t rust --library-home native corpus/product/query-observations` | `E1765` (`exit 65`) | `finite function-space values and queries are not supported on the rust target` |
+| Source target `E1765` (live-verified on `rust`) | `faber build -t rust --library-home native corpus/behavior/function-space-rule-table/main.fab` | `E1765` (`exit 65`) | Same target admission refusal |
+| Source target `E1765` (manifest-pinned) | `13` manifests under `corpus/behavior/query-*/`, `corpus/behavior/function-space-rule-table/`, `corpus/product/query-observations/` | `[case.targets.{c,go,python,rust,swift,ts}]` = `["E1765"]` | `c`, `go`, `python`, `swift`, `ts` are not compiled into this `emit-rust,emit-metal` build |
+| Non-mapping device kernel on `rust` | `faber build -t rust --library-home native corpus/device/grouped-record-sum/src/main.fab` | `exit 70` (plugin refusal) | `rustc` rejected emitted code (`planata`/`structa` device kernel surface) |
+| Device mapping refusal `E1741` | `faber emit -t metal --library-home native corpus/behavior/function-space-device-reject/main.fab` | `E1741` (`exit 65`) | Lookup and application outside lane-form bounded `u8` ordinal table |
+| C emitter containment refusal (source inspection) | `emitters-rs/c/src/expr/labels.rs` (`HirBinOp::Contains \| HirBinOp::NotContains`) | Unsupported (`"reverse membership"`) | `#4960` qualified Go, Python, Rust, Swift, and TS; C emitter is not compiled into this build |
+| Device record layout refusal | `corpus/device/grouped-record-sum-bad-layout/src/main.fab` | CPU `E0478` (`exit 65`); Metal run `E0478` (`exit 65`); `emit -t metal` `E1747` (`exit 65`) | CPU / `emit -t metal`: `kernel device view element: f64 field`; Metal run: `kernel_target_requirements_not_met` (`f64` has no native Metal lane) |
+| Device runtime-key bounds traps | `corpus/device/grouped-runtime-key-neg/src/main.fab`, `grouped-runtime-key-high/src/main.fab` | CPU `E0474` (`exit 70`); Metal `E0474` (`exit 70`) | Both backends trap with `E_DEVICE_KERNEL_FAULT: index out of range` (attributed to `launch:2`) |
+| Query semantic/syntax refusals (`41` in `query-`) | `faber corpus corpus/behavior --filter query- --target clif-jit` | All `41` designed | `E0103` (1), `E0132` (5, duplicate grouping keys), `E0510` (2, `per` alias / projected before binder), `E0872`/`E0962`/`E0965`/`E1208` (2, absence-predicate type mismatch / outside query), `E0910` (2, partial labeled `at`), `E1008` (9, float/nullable/string grouping keys), `E1011` (1, positional rank mismatch), `E1031` (3, nullable string min/sum & fixed-bucket nullable), `E1032` (1, nullable count), `E2018`/`E2055` (1, static space capture), `E2024` (2, unknown/unrelated axis), `E2056` (1, field domain mismatch), `E2072` (1, unnamed tensor in labeled `at`), `E2073` (2, mixed labeled/unlabeled `at`), `E2074` (2, out-of-order labeled `at`), `E2075` (1, duplicate binding in labeled `at`), `E2077` (4, unknown/incompatible fresh `per` key), `E2078` (1, ambiguous fresh `per` key) |
+| Membership refusals (`6` in `membership-glyph`) | `faber corpus corpus/behavior --filter membership-glyph --target clif-jit` | All `6` designed | `E0962` (3), `E0963` (1, empty unresolved), `E0965` (1), `E2030` (1, wrong space) |
+| Triangle sort refusals (`9` in `sort-triangle`) | `faber corpus corpus/behavior --filter sort-triangle --target clif-jit` | All `9` designed | `E1061` (1, unordered key), `E2065` (1, range before source), `E2066` (1, arrow in triangle sort), `E2067` (1, duplicate direction), `E2068` (1, unknown key), `E2069` (1, ambiguous key), `E2070` (2, invalid/stepped range), `E2071` (1, empty keys) |
+| Multikey fixed-bucket reject (`1` in `reducta-pro`) | `corpus/reference/reject/reducta/reducta-pro-multikey-reject.fab` | `E1011` (designed) | Fixed-bucket tensor result rank must equal key count |
+
+### 7. Deferred / parked work outside first delivery (`#4933`)
+
+The following items are explicitly **outside** Epic `#4933` first delivery and
+are not claimed by the evidence above:
+
+- `#4967`–`#4969`: general, lazy, and device-native function-space value representations
+- `#4972`–`#4973`: non-host and automatic function-space rule tabulation
+- `#4984`: additional sort orderings and locale collation rules
+- `#4987`: broader device-native maps and extrema reductions
+- Window functions, ranking, top-k query syntax, `HAVING`, and a dedicated `mean` keyword
+- General implicit/automatic map conversions and automatic query fusion
+- Nullable grouping keys (`E1008`)
+- GPU backend execution on CUDA, AMD/ROCm, and WGSL/WebGPU (unverified on this macOS host)
 
 ## Independent finite observation and horizon oracle (#4673)
 

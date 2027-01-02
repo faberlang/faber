@@ -392,6 +392,13 @@ main {
     folds over immutable `<c>`, ending every path in `return <next>` or `stop`
     (la `siste`; immediate exit returning last accepted state).
   - **Ordered prefix scan:** `scan via <op> [total inclusive|exclusive] from xs [at [i]] [per key] [order asc|desc] thread lane let v { return v }`.
+- **First-delivery queries (`#4933`):**
+  - **Labeled `at`:** `at [axis: pos, ...]` on declared spaces and fields binds each axis to both its semantic value and zero-based position in declaration order (partial, mixed, reordered, duplicate, or unnamed-tensor forms are rejected with `E0910`, `E2072`–`E2075`).
+  - **Named grouping `per [k]` / `per [k1, k2]`:** fresh axis/field names in `per` over spaces, fields, records, or tensors return an observed-key `map` (absent keys stay absent; observed zero stays `0`; all-missing nullable groups stay `null`). Legacy fixed-bucket tensor grouping (`per [i]` / `per [buckets[i]]` with an expected tensor result shape) fills unobserved buckets with the identity. Float, nullable, and string grouping keys (`E1008`) and duplicate keys (`E0132`) are rejected.
+  - **Containment & nullable field predicates:** symmetric `∈`/`∉`/`∋`/`∌` cover collections, ranges, spaces, and literal text substrings (lists of strings compare whole elements). Inside `for`/`reduce` filters over `field<D, T ∪ none>`, ordering/equality/containment are two-valued and absence-aware (absent yields `false`; `≡ null`/`≢ null` test presence; ordinary nullable locals outside queries stay rejected).
+  - **Prefix extrema & tuple composition:** `⊓` (min) and `⊔` (max) join `∑`/`∏`/`∀`/`∃` as reduction heads. Compose multiple grouped reductions in an inferred labeled tuple (`tuple<total: _, lowest: _, highest: _> [∑ from ..., ⊓ from ..., ⊔ from ...]`) supporting field access, numeric indexing, and destructuring.
+  - **Triangle sort keys & trailing ranges:** `sort from xs by [price △, year ▼, title ▲, id ▲] [range a ‥ b | range a … b | exclusive n | inclusive n]` (`▲` asc nulls-last, `△` asc nulls-first, `▼` desc nulls-last, `▽` desc nulls-first; invalid/stepped/pre-source ranges or malformed keys are rejected with `E1061`, `E2065`–`E2071`).
+  - **Not yet supported / deferred:** nullable grouping keys, window/rank/top-k query syntax, `HAVING`, a `mean` keyword, general map conversions, automatic query fusion, general/lazy/device function-space values (`E1741`/`E1765`; explicit host tabulation works), automatic rule tabulation, and extra collation orderings.
 - **Dispatch:**
   - `match x { case Variant let a, ? { … } default { … } }` — closed sets only
     (unions, enums, variants; `E0870`); `match all` requires exhaustiveness and
