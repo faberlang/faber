@@ -463,6 +463,11 @@ fn lower_decl_first_error(LowerDeclOutput out) → diagnostic.Diagnostic ∪ non
     return errs[0]
 }
 
+@ public
+fn lower_decl_index_literal_value(table.IndexExpr idx) → u64 ∪ none {
+    return types_mod.index_expr_literal_value(idx)
+}
+
 # =========================================================================
 # Internal diagnostics, IDs, and witness-to-HIR conversion
 # =========================================================================
@@ -814,6 +819,30 @@ fn resolve_callable_posture(mut DeclState st, ast.CallablePosture written, list<
     return written
 }
 
+fn fetch_type_syntax_decl(ast.AstStore store, TypeSyntaxId id) → ast.TypeSyntaxNode ∪ none {
+    do {
+        return store.type_syntax(id)
+    }
+    catch err {
+        return null
+    }
+}
+
+fn has_ty_mode_mut(ast.AstStore store, TypeSyntaxId id) → bool {
+    let ast.TypeSyntaxNode ∪ none node ← fetch_type_syntax_decl(store, id)
+
+    if node ⊨ none then return false
+
+    let ast.TypeMode ∪ none tm ← node.mode
+
+    if tm ⊨ none then return false
+
+    match tm {
+        case ModeMut then return true
+        default then return false
+    }
+}
+
 fn check_readonly_params(mut DeclState st, bool is_readonly, list<LoweredParamMeta> params, list<ast.Param> raw_params) → void {
     if ¬ is_readonly then return
 
@@ -822,8 +851,9 @@ fn check_readonly_params(mut DeclState st, bool is_readonly, list<LoweredParamMe
     for exclusive count let i {
         let bool mode_mut ← is_hir_mode_mut(params[i].mode)
         let bool raw_mut ← is_ast_param_mut(raw_params[i].mode)
+        let bool ty_mut ← has_ty_mode_mut(st.ast_store, raw_params[i].ty)
 
-        if mode_mut or raw_mut {
+        if mode_mut or raw_mut or ty_mut {
             let string pname ← resolve_sym_text(st, params[i].name)
             push_diag(mut st, "E0987", params[i].span, "name", pname)
         }
@@ -939,13 +969,44 @@ fn resolve_type_param_bounds(mut DeclState st, mut list<LoweredTypeParam> lowere
     }
 }
 
+fn is_ast_param_axis(ast.ParamMode mode) → bool {
+    match mode {
+        case ParamAxis then return true
+        default then return false
+    }
+}
+
+fn is_union_type_node(ast.TypeSyntaxNode node) → bool {
+    match node.kind {
+        case UnionType let ? then return true
+        default then return false
+    }
+}
+
+fn is_mutable_ref_key(table.TypeTable types, TypeId ty) → bool {
+    let string key ← types_mod.type_structural_key(types, ty)
+    return key.starts_with("REF:1:")
+}
+
+fn resolve_hir_param_mode(ast.AstStore store, ast.ParamMode param_mode, TypeSyntaxId ty_id, table.TypeTable types, TypeId lowered_ty) → hir.HirParamMode {
+    if is_ast_param_axis(param_mode) then return hir.HirParamMode.Axis
+
+    let ast.TypeSyntaxNode ∪ none ty_node ← fetch_type_syntax_decl(store, ty_id)
+
+    if ty_node ⊭ none and ty_node.mode ⊭ none then return lower_type_mode_to_hir_param_mode(ty_node.mode)
+
+    if ty_node ⊭ none and is_union_type_node(ty_node) and is_mutable_ref_key(types, lowered_ty) then return hir.HirParamMode.Mut
+
+    return lower_param_mode(param_mode)
+}
+
 fn lower_single_param(mut DeclState st, ast.Param param, bool use_alias, u32 ordinal) → LoweredParamMeta {
     let DefId param_def ← alloc_synth_def(mut st)
     let symbol.SymbolId binding_name ← when use_alias and param.alias ⊭ none then param.alias.name else param.name.name
     let types_mod.WitnessTypeSite site ← types_mod.WitnessTypeSite { owner_def_id ← param_def, slot ← variant types_mod.WitnessTypeSlot.WsParameter { ordinal ← ordinal } }
     let TypeId ty ← types_mod.lower_authored_type(mut st.ty_ctx, site, param.ty, true, false)
     set_def_type(mut st, param_def, ty)
-    let hir.HirParamMode mode ← lower_param_mode(param.mode)
+    let hir.HirParamMode mode ← resolve_hir_param_mode(st.ast_store, param.mode, param.ty, st.ty_ctx.types, ty)
     let bool is_opt ← param.is_optional or param.default_expr ⊭ none
     return LoweredParamMeta { def_id ← param_def, name ← binding_name, ty ← ty, mode ← mode, is_optional ← is_opt, is_rest ← param.is_rest, has_default ← param.default_expr ⊭ none, default_expr_id ← param.default_expr, ordinal ← ordinal, span ← param.span }
 }
@@ -1031,7 +1092,7 @@ fn lower_var_decl(mut DeclState st, DeclId decl_id, list<ast.Annotation> raw_ann
     record_item_entry(mut st, rec)
 }
 
-fn lower_size_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident name, bool is_static, span_mod.Span sp) → void {
+fn lower_size_decl(mut DeclState st, DeclId decl_id, list<ast.Annotation> raw_anns, ast.Ident name, ExprId init_expr, bool is_static, span_mod.Span sp) → void {
     let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
     let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
 
@@ -1043,6 +1104,7 @@ fn lower_size_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident na
     let DefId def_id ← decl_def_or_synth(mut st, name.name)
     let TypeId int_ty ← table.table_primitive(st.ty_ctx.types, table.Int)
     set_def_type(mut st, def_id, int_ty)
+    st.pending_bodies.append(PendingBody { owner_def_id ← def_id, item_id ← null, decl_id ← decl_id, body_kind ← "size_init", params ← [], type_params ← [], block ← null, init_expr ← init_expr, span ← sp })
     let LoweredDeclRecord rec ← LoweredDeclRecord { is_static_const ← true, target_ty ← int_ty } from empty_decl_record(def_id, name.name, ItemSize, vis, anns, sp)
     record_item_entry(mut st, rec)
 }
@@ -1244,6 +1306,71 @@ fn lower_class_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident n
     record_item_entry(mut st, rec)
 }
 
+fn fetch_expr_node_decl(ast.AstStore store, ExprId id) → ast.ExprNode ∪ none {
+    do {
+        return store.expr(id)
+    }
+    catch err {
+        return null
+    }
+}
+
+fn u64_to_i64_checked(u64 v) → i64 ∪ none {
+    if v ≻ 9223372036854775807 then return null
+
+    let i64 iv ↤ v ⊥ 0
+    return iv
+}
+
+fn eval_literal_enum_value(ast.Literal lit) → pres.HirEnumValuePresentation ∪ none {
+    match lit {
+        case LitInt let v {
+            let i64 ∪ none iv ← u64_to_i64_checked(v)
+
+            if iv ⊨ none then return null
+
+            return variant pres.HirEnumValuePresentation.Integer { value ← iv }
+        }
+        case LitIntText let v, ? {
+            let i64 ∪ none iv ← u64_to_i64_checked(v)
+
+            if iv ⊨ none then return null
+
+            return variant pres.HirEnumValuePresentation.Integer { value ← iv }
+        }
+        case LitString let text then return variant pres.HirEnumValuePresentation.StringVal { value ← text }
+        default then return null
+    }
+}
+
+fn lower_enum_member_value(ast.AstStore store, ExprId ∪ none value_id) → pres.HirEnumValuePresentation ∪ none {
+    if value_id ⊨ none then return null
+
+    let ast.ExprNode ∪ none node ← fetch_expr_node_decl(store, value_id)
+
+    if node ⊨ none then return null
+
+    match node.kind {
+        case LiteralExpr let lit then return eval_literal_enum_value(lit)
+        case UnaryExpr let op, operand {
+            match op {
+                case OpNeg {
+                    let pres.HirEnumValuePresentation ∪ none inner ← lower_enum_member_value(store, operand)
+
+                    if inner ⊨ none then return null
+
+                    match inner {
+                        case pres.HirEnumValuePresentation.Integer let v then return variant pres.HirEnumValuePresentation.Integer { value ← 0 - v }
+                        default then return null
+                    }
+                }
+                default then return null
+            }
+        }
+        default then return null
+    }
+}
+
 fn lower_enum_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident name, list<ast.EnumMember> members, span_mod.Span sp) → void {
     let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
     let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
@@ -1254,9 +1381,10 @@ fn lower_enum_decl(mut DeclState st, list<ast.Annotation> raw_anns, ast.Ident na
 
     for from members let m {
         let DefId vdef ← variant_def_or_synth(mut st, def_id, m.name.name)
+        let pres.HirEnumValuePresentation ∪ none pval ← lower_enum_member_value(st.ast_store, m.value)
         vmetas.append(LoweredVariantMeta { def_id ← vdef, name ← m.name.name, fields ← [], span ← m.span })
         hvariants.append(hir.HirVariant { def_id ← vdef, name ← m.name.name, fields ← [], span ← m.span })
-        pmembers.append(pres.HirEnumMemberPresentation { def_id ← vdef, value ← null })
+        pmembers.append(pres.HirEnumMemberPresentation { def_id ← vdef, value ← pval })
     }
 
     st.module.presentation.decls.ordo_enums.append(pres.HirEnumPresentation { def_id ← def_id, members ← pmembers })
@@ -1476,12 +1604,37 @@ fn lower_import_decl(mut DeclState st, list<ast.Annotation> raw_anns, symbol.Sym
     record_item_entry(mut st, rec)
 }
 
+fn lower_describe_decl(mut DeclState st, list<ast.Annotation> raw_anns, symbol.SymbolId name, list<DeclId> members, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← alloc_synth_def(mut st)
+    let LoweredDeclRecord rec ← empty_decl_record(def_id, name, ItemDescribe, vis, anns, sp)
+    record_item_entry(mut st, rec)
+
+    for from members let member_id {
+        let ast.DeclNode ∪ none mnode ← fetch_decl_node(st.ast_store, member_id)
+
+        if mnode ⊨ none then continue
+
+        lower_decl_node(mut st, member_id, mnode, [])
+    }
+}
+
+fn lower_test_decl(mut DeclState st, DeclId decl_id, list<ast.Annotation> raw_anns, symbol.SymbolId name, ast.BlockStmt body, span_mod.Span sp) → void {
+    let scope.VisibilityTier vis ← check_annotation_visibility_list(mut st, raw_anns, false)
+    let list<LoweredAnnotation> anns ← lower_annotation_list(mut st, raw_anns)
+    let DefId def_id ← alloc_synth_def(mut st)
+    st.pending_bodies.append(PendingBody { owner_def_id ← def_id, item_id ← null, decl_id ← decl_id, body_kind ← "test", params ← [], type_params ← [], block ← body, init_expr ← null, span ← sp })
+    let LoweredDeclRecord rec ← empty_decl_record(def_id, name, ItemTest, vis, anns, sp)
+    record_item_entry(mut st, rec)
+}
+
 fn lower_decl_node(mut DeclState st, DeclId decl_id, ast.DeclNode decl, list<ast.Annotation> stmt_anns) → void {
     let list<ast.Annotation> anns ← merge_ast_anns(stmt_anns, decl.annotations)
 
     match decl.kind {
         case VarDecl let mutability, await_form, ty_id, binding, init_expr, compile_time then lower_var_decl(mut st, decl_id, anns, mutability, await_form, ty_id, binding, init_expr, compile_time, decl.span)
-        case SizeDecl let name, ?, is_static then lower_size_decl(mut st, anns, name, is_static, decl.span)
+        case SizeDecl let name, init_expr, is_static then lower_size_decl(mut st, decl_id, anns, name, init_expr, is_static, decl.span)
         case FuncDecl let name, tps, params, mods, posture, ret_id, err_id, body, khead, is_arena then lower_func_decl(mut st, decl_id, anns, name, tps, params, mods, posture, ret_id, err_id, body, khead, is_arena, decl.span)
         case ClassDecl let name, tps, impls, members, ?, ? then lower_class_decl(mut st, anns, name, tps, impls, members, decl.span)
         case InterfaceDecl let name, tps, methods, sizes then lower_interface_decl(mut st, anns, name, tps, methods, sizes, decl.span)
@@ -1491,6 +1644,8 @@ fn lower_decl_node(mut DeclState st, DeclId decl_id, ast.DeclNode decl, list<ast
         case EnumDecl let name, members, ? then lower_enum_decl(mut st, anns, name, members, decl.span)
         case UnionDecl let name, tps, shared, variants, ? then lower_union_decl(mut st, anns, name, tps, shared, variants, decl.span)
         case ImportDecl let path, is_public, kind, bindings then lower_import_decl(mut st, anns, path, is_public, kind, bindings, decl.span)
+        case DescribeDecl let name, ?, members, ? then lower_describe_decl(mut st, anns, name, members, decl.span)
+        case TestDecl let name, ?, body then lower_test_decl(mut st, decl_id, anns, name, body, decl.span)
         default {}
     }
 }
@@ -1530,6 +1685,194 @@ fn lower_top_stmt(mut DeclState st, StmtId stmt_id) → void {
     }
 }
 
+fn eval_static_size_unary(ast.UnOp op, i64 val) → i64 ∪ none {
+    match op {
+        case OpNeg {
+            let i64 r ← 0 - val
+            return r
+        }
+        case OpBitNot {
+            let i64 r ← -1 - val
+            return r
+        }
+        default then return null
+    }
+}
+
+fn eval_static_size_shift(ast.BinOp op, i64 a, i64 b) → i64 ∪ none {
+    if b ≺ 0 or b ≽ 63 then return null
+
+    mut i64 r ← a
+
+    for exclusive b let ? {
+        match op {
+            case OpShl {
+                r ← r * 2
+            }
+            case OpShr {
+                r ← r / 2
+            }
+            default then return null
+        }
+    }
+
+    return r
+}
+
+fn eval_static_size_bits(ast.BinOp op, i64 a, i64 b) → i64 ∪ none {
+    let b64 ba ← a ↦ b64 ⊥ 0
+    let b64 bb ← b ↦ b64 ⊥ 0
+
+    match op {
+        case OpBitAnd {
+            let b64 res ← ba ∧ bb
+            let i64 r ← res ↦ i64 ⊥ 0
+            return r
+        }
+        case OpBitOr {
+            let b64 res ← ba ∨ bb
+            let i64 r ← res ↦ i64 ⊥ 0
+            return r
+        }
+        case OpBitXor {
+            let b64 res ← ba ⊻ bb
+            let i64 r ← res ↦ i64 ⊥ 0
+            return r
+        }
+        case OpShl then return eval_static_size_shift(op, a, b)
+        case OpShr then return eval_static_size_shift(op, a, b)
+        default then return null
+    }
+}
+
+fn eval_static_size_binary(ast.BinOp op, i64 a, i64 b) → i64 ∪ none {
+    match op {
+        case OpAdd then return a + b
+        case OpSub then return a - b
+        case OpMul then return a * b
+        case OpDiv {
+            if b ≡ 0 then return null
+
+            return a / b
+        }
+        case OpMod {
+            if b ≡ 0 then return null
+
+            return a % b
+        }
+        default then return eval_static_size_bits(op, a, b)
+    }
+}
+
+fn eval_static_size_expr(ast.AstStore store, ExprId expr_id, map<unsigned, i64> values) → i64 ∪ none {
+    let ast.ExprNode ∪ none node ← fetch_expr_node_decl(store, expr_id)
+
+    if node ⊨ none then return null
+
+    match node.kind {
+        case LiteralExpr let lit {
+            match lit {
+                case LitInt let v then return u64_to_i64_checked(v)
+                case LitIntText let v, ? then return u64_to_i64_checked(v)
+                default then return null
+            }
+        }
+        case IdentExpr let id then return values.get(id.name.index)
+        case ParenExpr let inner then return eval_static_size_expr(store, inner, values)
+        case ConversionExpr let inner, ?, via_hint, recovery {
+            if via_hint ⊭ none or recovery ⊭ none then return null
+
+            return eval_static_size_expr(store, inner, values)
+        }
+        case UnaryExpr let op, operand {
+            let i64 ∪ none v ← eval_static_size_expr(store, operand, values)
+
+            if v ⊨ none then return null
+
+            return eval_static_size_unary(op, v)
+        }
+        case BinaryExpr let op, lhs, rhs {
+            let i64 ∪ none a ← eval_static_size_expr(store, lhs, values)
+            let i64 ∪ none b ← eval_static_size_expr(store, rhs, values)
+
+            if a ⊨ none or b ⊨ none then return null
+
+            return eval_static_size_binary(op, a, b)
+        }
+        default then return null
+    }
+}
+
+fn static_size_decl_pair(ast.DeclNode decl) → tuple<name: symbol.SymbolId, init: ExprId> ∪ none {
+    match decl.kind {
+        case SizeDecl let name, init_expr, is_static {
+            if is_static then return tuple<name: symbol.SymbolId, init: ExprId> [name.name, init_expr]
+        }
+        case VarDecl let ?, ?, ?, binding, init_expr, compile_time {
+            if compile_time and init_expr ⊭ none {
+                let symbol.SymbolId ∪ none bname ← binding_ident_name(binding)
+
+                if bname ⊭ none then return tuple<name: symbol.SymbolId, init: ExprId> [bname, init_expr]
+            }
+        }
+        default {}
+    }
+
+    return null
+}
+
+fn static_size_stmt_pair(ast.AstStore store, StmtId stmt_id) → tuple<name: symbol.SymbolId, init: ExprId> ∪ none {
+    do {
+        let ast.StmtNode stmt ← store.stmt(stmt_id)
+
+        match stmt.kind {
+            case DeclStmt let decl_id then return static_size_decl_pair(store.decl(decl_id))
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+fn collect_static_sizes_pass(ast.AstStore store, mut types_mod.TypeLowerContext ty_ctx, ast.Program program, mut map<unsigned, i64> values) → bool {
+    mut bool changed ← false
+
+    for from program.statements let stmt_id {
+        let _ pair ← static_size_stmt_pair(store, stmt_id)
+
+        if pair ⊨ none then continue
+
+        let symbol.SymbolId name_sym ← pair[0]
+        let ExprId init_expr ← pair[1]
+
+        if values.get(name_sym.index) ⊭ none then continue
+
+        let i64 ∪ none val ← eval_static_size_expr(store, init_expr, values)
+
+        if val ⊨ none then continue
+
+        values[name_sym.index] ← val
+        changed ← true
+
+        if val ≽ 0 {
+            let u64 vu ↤ val ⊥ 0
+            types_mod.type_lower_register_static_size(mut ty_ctx, name_sym, vu)
+        }
+    }
+
+    return changed
+}
+
+fn collect_module_static_sizes(ast.AstStore store, mut types_mod.TypeLowerContext ty_ctx, ast.Program program) → void {
+    mut map<unsigned, i64> values ← empty
+    let unsigned max_passes ← program.statements.length() + 1
+
+    for exclusive max_passes let ? {
+        if ¬ collect_static_sizes_pass(store, mut ty_ctx, program, mut values) then break
+    }
+}
+
 # =========================================================================
 # Public entry points for E7 (#5028) and coordinator (#5037)
 # =========================================================================
@@ -1537,7 +1880,8 @@ fn lower_top_stmt(mut DeclState st, StmtId stmt_id) → void {
 fn lower_declarations(ast.AstStore ast_store, ast.Program program, symbol.Interner interner, resolve.ResolveOutput resolved, table.TypeTable types, string file) → LowerDeclOutput {
     let TypeUnitId unit ← table.table_unit(types)
     let types_mod.ResolvedTypeSites type_sites ← build_resolved_type_sites(resolved)
-    let types_mod.TypeLowerContext ty_ctx ← types_mod.type_lower_context_new(ast_store, interner, type_sites, types, file)
+    mut types_mod.TypeLowerContext ty_ctx ← types_mod.type_lower_context_new(ast_store, interner, type_sites, types, file)
+    collect_module_static_sizes(ast_store, mut ty_ctx, program)
     mut hir.HirModule hmod ← hir.module_new(unit)
     hmod.types ← ty_ctx.types
     hmod.interner ← ty_ctx.interner
@@ -1596,6 +1940,7 @@ import from "radix-syntax:ast"
 import from "radix-types:ids" let { UnitId as TypeUnitId, def_id_make_companion, unit_id_new }
 import from "radix-types:table"
 import from "radix-semantic-core:scope"
+import from "radix-hir:module" let hir
 import from "radix-hir:presentation" let pres
 
 fn mk_ann(symbol.Interner interner, string name, span_mod.Span sp) → ast.Annotation {
@@ -1846,6 +2191,178 @@ describe "E6 lower/decl" {
             assert out.items[3].is_static_const
             assert has_error_code(out, "E0807")
             assert has_error_code(out, "E0763")
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "pre-scans forward module static size for ShapeVar and queues size_init PendingBody" {
+        let SynUnitId syn_u ← make_unit_id(7)
+        let TypeUnitId typ_u ← unit_id_new(7)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(7)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 20)
+
+        do {
+            let symbol.SymbolId n_sym ← interner.intern("N")
+            let TypeSyntaxId f32_ty ← mk_named_ty(store, interner, "f32", sp)
+            let TypeSyntaxId tensor_ty ← mk_type(store, variant TensorType { elem ← f32_ty, shape ← variant ShapeVar { name ← ast.ident_new(n_sym, sp) } }, sp)
+            let ast.Param p ← ast.Param { is_optional ← false, mode ← ast.ParamOwned, is_rest ← false, ty ← tensor_ty, name ← ast.ident_new(interner.intern("v"), sp), alias ← null, default_expr ← null, span ← sp }
+            let StmtId s_fn ← mk_decl_stmt(store, variant FuncDecl { name ← ast.ident_new(interner.intern("use_n"), sp), type_params ← [], params ← [p], modifiers ← [], posture ← ast.CallablePosture.SyncFinite, ret ← null, err ← null, body ← null, kernel_head ← false, is_arena ← false }, [], sp)
+
+            let _ four_expr ← store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitInt { value ← 4 } }, sp), null)
+            let StmtId s_size ← mk_decl_stmt(store, variant SizeDecl { name ← ast.ident_new(n_sym, sp), init ← four_expr, is_static ← true }, [], sp)
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_fn, s_size], [], [], sp)
+            let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "fwd_size.fab")
+
+            # Upstream resolve.fab:2790 checks scope_table_frame_count (total allocated frames,
+            # which does not shrink on exit) > 1 and emits spurious E0559 for a top-level SizeDecl
+            # after any FuncDecl; assert no E0515 and verify pre-scanned Literal(4) directly.
+            assert ¬ has_error_code(out, "E0515")
+            assert out.items.length() ≡ 2
+            assert out.pending_bodies.length() ≡ 1
+            assert out.pending_bodies[0].body_kind ≡ "size_init"
+
+            let string tkey ← table.structural_key(table.table_get(out.module.types, out.items[0].params[0].ty))
+            assert tkey.starts_with("TE:")
+            assert out.module.types.indices.length() ≻ 0
+            let signed last_i ← out.module.types.indices.length() - 1
+            let u64 ∪ none lval ← lower_decl_index_literal_value(out.module.types.indices[last_i])
+            assert lval ⊭ none
+            assert lval ≡ 4
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "applies Axis > ty.mode > param.mode precedence and checks ty.mode Mut in readonly" {
+        let SynUnitId syn_u ← make_unit_id(8)
+        let TypeUnitId typ_u ← unit_id_new(8)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(8)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 20)
+
+        do {
+            let TypeSyntaxId signed_ty ← mk_named_ty(store, interner, "signed", sp)
+            let TypeSyntaxId mut_signed_ty ← store.insert_type_syntax(ast.type_syntax_node_new(variant NamedType { name ← ast.ident_new(interner.intern("signed"), sp), args ← [] }, sp, ast.ModeMut, false, ast.form_level(ast.FORM_LONG), null), null)
+            let TypeSyntaxId ref_list_ty ← store.insert_type_syntax(ast.type_syntax_node_new(variant NamedType { name ← ast.ident_new(interner.intern("list"), sp), args ← [variant ArgType { ty ← signed_ty }] }, sp, ast.ModeRef, false, ast.form_level(ast.FORM_LONG), null), null)
+
+            let ast.Param p_mut ← ast.Param { is_optional ← false, mode ← ast.ParamOwned, is_rest ← false, ty ← mut_signed_ty, name ← ast.ident_new(interner.intern("a"), sp), alias ← null, default_expr ← null, span ← sp }
+            let ast.Param p_ref ← ast.Param { is_optional ← false, mode ← ast.ParamOwned, is_rest ← false, ty ← ref_list_ty, name ← ast.ident_new(interner.intern("b"), sp), alias ← null, default_expr ← null, span ← sp }
+            let ast.Param p_axis ← ast.Param { is_optional ← false, mode ← ast.ParamAxis, is_rest ← false, ty ← mut_signed_ty, name ← ast.ident_new(interner.intern("ax"), sp), alias ← null, default_expr ← null, span ← sp }
+            let StmtId s_fn ← mk_decl_stmt(store, variant FuncDecl { name ← ast.ident_new(interner.intern("modes"), sp), type_params ← [], params ← [p_mut, p_ref, p_axis], modifiers ← [ast.ModReadonly], posture ← ast.CallablePosture.SyncFinite, ret ← null, err ← null, body ← null, kernel_head ← false, is_arena ← false }, [], sp)
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_fn], [], [], sp)
+            let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "modes.fab")
+
+            assert ¬ out.ok
+            assert has_error_code(out, "E0987")
+            let _ m0 ← out.items[0].params[0].mode
+            let _ m1 ← out.items[0].params[1].mode
+            let _ m2 ← out.items[0].params[2].mode
+
+            match m0 {
+                case hir.HirParamMode.Mut then assert true
+                default then assert false
+            }
+
+            match m1 {
+                case hir.HirParamMode.Ref then assert true
+                default then assert false
+            }
+
+            match m2 {
+                case hir.HirParamMode.Axis then assert true
+                default then assert false
+            }
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "preserves authored enum integer and string discriminants in presentation" {
+        let SynUnitId syn_u ← make_unit_id(9)
+        let TypeUnitId typ_u ← unit_id_new(9)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(9)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 20)
+
+        do {
+            let _ one_expr ← store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitInt { value ← 1 } }, sp), null)
+            let symbol.SymbolId two_sym ← interner.intern("two")
+            let _ two_expr ← store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitString { text ← two_sym } }, sp), null)
+            let ast.EnumMember e1 ← ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(interner.intern("A"), sp), value ← one_expr, span ← sp }
+            let ast.EnumMember e2 ← ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(interner.intern("B"), sp), value ← two_expr, span ← sp }
+            let ast.EnumMember e3 ← ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(interner.intern("C"), sp), value ← null, span ← sp }
+            let StmtId s_enum ← mk_decl_stmt(store, variant EnumDecl { name ← ast.ident_new(interner.intern("E"), sp), members ← [e1, e2, e3], end_trivia ← [] }, [], sp)
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_enum], [], [], sp)
+            let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "enum_vals.fab")
+
+            assert out.ok
+            assert out.module.presentation.decls.ordo_enums.length() ≡ 1
+            let _ members ← out.module.presentation.decls.ordo_enums[0].members
+            assert members.length() ≡ 3
+            assert members[0].value ⊭ none
+            assert members[1].value ⊭ none
+            assert members[2].value ⊨ none
+
+            let _ mv0 ← members[0].value
+            let _ mv1 ← members[1].value
+
+            if mv0 ⊭ none {
+                let pres.HirEnumValuePresentation val0 ← mv0
+
+                match val0 {
+                    case pres.HirEnumValuePresentation.Integer let v then assert v ≡ 1
+                    default then assert false
+                }
+            }
+
+            if mv1 ⊭ none {
+                let pres.HirEnumValuePresentation val1 ← mv1
+
+                match val1 {
+                    case pres.HirEnumValuePresentation.StringVal let s then assert s.index ≡ two_sym.index
+                    default then assert false
+                }
+            }
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "lowers DescribeDecl and nested TestDecl in authored order with PendingBody" {
+        let SynUnitId syn_u ← make_unit_id(10)
+        let TypeUnitId typ_u ← unit_id_new(10)
+        let ast.AstStore store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(10)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let span_mod.Span sp ← span_mod.span_new(0, 20)
+
+        do {
+            let ast.BlockStmt empty_body ← ast.block_stmt_empty(sp, [], null)
+            let DeclId t1 ← store.insert_decl(ast.decl_node_new(variant TestDecl { name ← interner.intern("case_one"), modifiers ← [], body ← empty_body }, sp, [], [], null), null)
+            let DeclId t2 ← store.insert_decl(ast.decl_node_new(variant TestDecl { name ← interner.intern("case_two"), modifiers ← [], body ← empty_body }, sp, [], [], null), null)
+            let StmtId s_desc ← mk_decl_stmt(store, variant DescribeDecl { name ← interner.intern("suite"), hooks ← [], members ← [t1, t2], end_trivia ← [] }, [], sp)
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_desc], [], [], sp)
+            let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "suite.fab")
+
+            assert out.ok
+            assert out.items.length() ≡ 3
+            assert lowered_item_kind_tag(out.items[0].kind) ≡ "describe"
+            assert lowered_item_kind_tag(out.items[1].kind) ≡ "test"
+            assert lowered_item_kind_tag(out.items[2].kind) ≡ "test"
+            assert out.pending_bodies.length() ≡ 2
+            assert out.pending_bodies[0].body_kind ≡ "test"
+            assert out.pending_bodies[1].body_kind ≡ "test"
         }
         catch unexpected {
             assert false

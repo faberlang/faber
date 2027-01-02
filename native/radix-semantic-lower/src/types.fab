@@ -346,6 +346,14 @@ fn type_structural_key(table.TypeTable types, TypeId ty) → string {
 }
 
 @ public
+fn index_expr_literal_value(table.IndexExpr idx) → u64 ∪ none {
+    match idx {
+        case Literal let value then return value
+        default then return null
+    }
+}
+
+@ public
 fn witness_form_at(TypeLowerContext ctx, u32 index) → WitnessTypeForm ∪ none {
     let signed slot ↤ index ⊥ -1
 
@@ -1976,18 +1984,134 @@ fn check_union_policy_collisions(mut TypeLowerContext ctx, list<u32> raw_members
     return kept
 }
 
-fn lower_union_type(mut TypeLowerContext ctx, list<TypeSyntaxId> members) → TypeId {
-    if members.length() ≡ 0 {
-        push_err(mut ctx, "E0620")
+class UnionLowerResult {
+    let TypeId ty
+    let ast.TypeMode ∪ none hoisted_mode
+}
+
+fn is_ref_or_mut_mode(ast.TypeMode mode) → bool {
+    match mode {
+        case ModeRef then return true
+        case ModeMut then return true
+        default then return false
+    }
+}
+
+fn lower_type_node_unmarked(mut TypeLowerContext ctx, signed raw, ast.TypeSyntaxNode node) → TypeId {
+    set_cur_span(mut ctx, node.span.start, node.span.end)
+    let bool capturing ← ctx.form_frames.length() ≻ 0
+
+    if capturing {
+        push_form_frame(mut ctx)
+    }
+
+    let TypeId ∪ none primary ← lower_type_kind_primary(mut ctx, raw, node.kind)
+    let TypeId base_ty ← when primary ⊭ none then primary else lower_type_kind_secondary(mut ctx, node.kind)
+    mut TypeId final_ty ← copy base_ty
+
+    if node.nullable {
+        final_ty ← table.table_intern(mut ctx.types, variant Option { inner ← base_ty.index })
+    }
+
+    if capturing {
+        capture_node_form(mut ctx, node, base_ty, base_ty, final_ty)
+    }
+
+    return final_ty
+}
+
+fn lower_hoisted_union_member(mut TypeLowerContext ctx, TypeSyntaxId id) → TypeId {
+    let ast.TypeSyntaxNode ∪ none node ← fetch_type_syntax_node(ctx.ast_store, id)
+
+    if node ⊨ none {
+        push_err(mut ctx, "E0762")
         return intern_error_ty(mut ctx)
     }
 
+    let TypeId lowered ← lower_type_node_unmarked(mut ctx, id.node.raw, node)
+
+    if is_scalar_for_access_marker(ctx.types, lowered) {
+        push_err(mut ctx, "E0739")
+        return intern_error_ty(mut ctx)
+    }
+
+    return lowered
+}
+
+fn find_hoisted_union_member(ast.AstStore store, list<TypeSyntaxId> members) → tuple<marked_idx: signed, seen_modes: unsigned, mode: ast.TypeMode ∪ none> {
+    mut signed marked_idx ← -1
+    mut unsigned seen_modes ← 0
+    mut ast.TypeMode ∪ none found_mode ← null
+
+    for exclusive members.length() let i {
+        let ast.TypeSyntaxNode ∪ none node ← fetch_type_syntax_node(store, members[i])
+
+        if node ⊨ none then continue
+
+        if node.mode ⊭ none {
+            seen_modes ↑
+
+            if is_ref_or_mut_mode(node.mode) {
+                marked_idx ← i
+                found_mode ← node.mode
+            }
+        }
+    }
+
+    return tuple<marked_idx: signed, seen_modes: unsigned, mode: ast.TypeMode ∪ none> [marked_idx, seen_modes, found_mode]
+}
+
+fn finish_union_type_id(mut TypeLowerContext ctx, TypeId base, bool had_none) → TypeId {
+    if had_none and is_prim_tag(ctx.types, base, table.Never) then return intern_prim(ctx, table.None)
+
+    if had_none then return table.table_intern(mut ctx.types, variant Option { inner ← base.index })
+
+    return base
+}
+
+fn filter_union_never_members(table.TypeTable types, TypeUnitId unit, list<u32> checked, bool has_non_never) → list<u32> {
+    mut list<u32> cleaned ← []
+
+    for from checked let mid {
+        let TypeId cur ← TypeId { unit ← unit, index ← mid }
+
+        if has_non_never and is_prim_tag(types, cur, table.Never) then continue
+
+        cleaned.append(mid)
+    }
+
+    return cleaned
+}
+
+fn finalize_hoisted_union(mut TypeLowerContext ctx, TypeId union_id, signed marked_idx, unsigned seen_modes, bool had_none, ast.TypeMode ∪ none candidate_mode) → UnionLowerResult {
+    let bool single_mode ← marked_idx ≽ 0 and seen_modes ≡ 1
+
+    if single_mode and ¬ had_none {
+        push_err(mut ctx, "E1697")
+        return UnionLowerResult { ty ← union_id, hoisted_mode ← null }
+    }
+
+    let ast.TypeMode ∪ none hoisted ← when single_mode and had_none then candidate_mode else null
+    return UnionLowerResult { ty ← union_id, hoisted_mode ← hoisted }
+}
+
+fn lower_union_type_hoisted(mut TypeLowerContext ctx, list<TypeSyntaxId> members) → UnionLowerResult {
+    if members.length() ≡ 0 {
+        push_err(mut ctx, "E0620")
+        return UnionLowerResult { ty ← intern_error_ty(mut ctx), hoisted_mode ← null }
+    }
+
+    let _ scan ← find_hoisted_union_member(ctx.ast_store, members)
+    let signed marked_idx ← scan[0]
+    let unsigned seen_modes ← scan[1]
+    let ast.TypeMode ∪ none candidate_mode ← scan[2]
     mut list<u32> non_none ← []
     mut bool had_none ← false
     mut bool has_non_never ← false
 
-    for from members let mid {
-        let TypeId lowered ← lower_nested_type(mut ctx, mid)
+    for exclusive members.length() let i {
+        let TypeSyntaxId mid ← members[i]
+        let TypeId lowered ← when marked_idx ≡ i then lower_hoisted_union_member(mut ctx, mid) else lower_nested_type(mut ctx, mid)
 
         if is_prim_tag(ctx.types, lowered, table.None) {
             had_none ← true
@@ -2004,28 +2128,20 @@ fn lower_union_type(mut TypeLowerContext ctx, list<TypeSyntaxId> members) → Ty
     }
 
     let list<u32> checked ← check_union_policy_collisions(mut ctx, non_none)
-    mut list<u32> cleaned ← []
-
-    for from checked let mid {
-        let TypeId cur ← TypeId { unit ← ctx.unit, index ← mid }
-
-        if has_non_never and is_prim_tag(ctx.types, cur, table.Never) then continue
-
-        cleaned.append(mid)
-    }
+    let list<u32> cleaned ← filter_union_never_members(ctx.types, ctx.unit, checked, has_non_never)
 
     if cleaned.length() ≡ 0 {
         push_err(mut ctx, "E0771")
-        return intern_error_ty(mut ctx)
+        return UnionLowerResult { ty ← intern_error_ty(mut ctx), hoisted_mode ← null }
     }
 
     let TypeId base ← when cleaned.length() ≡ 1 then TypeId { unit ← ctx.unit, index ← cleaned[0] } else table.table_intern(mut ctx.types, variant Union { members ← cleaned })
+    let TypeId union_id ← finish_union_type_id(mut ctx, base, had_none)
+    return finalize_hoisted_union(mut ctx, union_id, marked_idx, seen_modes, had_none, candidate_mode)
+}
 
-    if had_none and is_prim_tag(ctx.types, base, table.Never) then return intern_prim(ctx, table.None)
-
-    if had_none then return table.table_intern(mut ctx.types, variant Option { inner ← base.index })
-
-    return base
+fn lower_union_type(mut TypeLowerContext ctx, list<TypeSyntaxId> members) → TypeId {
+    return lower_union_type_hoisted(mut ctx, members).ty
 }
 
 fn lower_intersection_type(mut TypeLowerContext ctx, list<TypeSyntaxId> members) → TypeId {
@@ -2524,12 +2640,26 @@ fn lower_type_with_context(mut TypeLowerContext ctx, TypeSyntaxId id, bool allow
         push_form_frame(mut ctx)
     }
 
-    let TypeId ∪ none primary ← lower_type_kind_primary(mut ctx, id.node.raw, node.kind)
-    let TypeId base_ty ← when primary ⊭ none then primary else lower_type_kind_secondary(mut ctx, node.kind)
+    mut ast.TypeMode ∪ none hoisted_mode ← null
+    mut TypeId base_ty ← intern_error_ty(mut ctx)
+
+    match node.kind {
+        case UnionType let members {
+            let UnionLowerResult ures ← lower_union_type_hoisted(mut ctx, members)
+            base_ty ← ures.ty
+            hoisted_mode ← ures.hoisted_mode
+        }
+        default {
+            let TypeId ∪ none primary ← lower_type_kind_primary(mut ctx, id.node.raw, node.kind)
+            base_ty ← when primary ⊭ none then primary else lower_type_kind_secondary(mut ctx, node.kind)
+        }
+    }
+
+    let ast.TypeMode ∪ none effective_mode ← when node.mode ⊭ none then node.mode else hoisted_mode
     mut TypeId marked_ty ← copy base_ty
 
-    if node.mode ⊭ none {
-        marked_ty ← apply_access_marker(mut ctx, base_ty, node.mode, allow_scalar_ref_mut)
+    if effective_mode ⊭ none {
+        marked_ty ← apply_access_marker(mut ctx, base_ty, effective_mode, allow_scalar_ref_mut)
     }
 
     mut TypeId final_ty ← copy marked_ty
@@ -2796,6 +2926,48 @@ describe "E6 lower/types" {
             let TypeSyntaxId t_bad_wrap ← mk_type_node(ctx3.ast_store, variant NamedType { name ← ast.ident_new(ctx3.interner.intern("wrapping"), sp), args ← [variant ArgType { ty ← t_f32 }] }, sp, null, false, ast.FORM_POLICY, null)
             let TypeId ? ← lower_type(mut ctx3, t_bad_wrap)
             assert type_lower_first_error_code(ctx3) ≡ "E0666"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "hoists single ref/mut marker in optional union and rejects invalid forms" {
+        let span_mod.Span sp ← span_mod.span_new(0, 12)
+
+        do {
+            mut TypeLowerContext ctx1 ← empty_ctx(10)
+            let TypeSyntaxId t_i32 ← mk_type_node(ctx1.ast_store, variant NamedType { name ← ast.ident_new(ctx1.interner.intern("i32"), sp), args ← [] }, sp, null, false, ast.FORM_SHORT, null)
+            let TypeSyntaxId t_ref_list ← mk_type_node(ctx1.ast_store, variant NamedType { name ← ast.ident_new(ctx1.interner.intern("list"), sp), args ← [variant ArgType { ty ← t_i32 }] }, sp, ast.ModeRef, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_none ← mk_type_node(ctx1.ast_store, variant NamedType { name ← ast.ident_new(ctx1.interner.intern("none"), sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_opt_ref ← mk_type_node(ctx1.ast_store, variant UnionType { members ← [t_ref_list, t_none] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeId lowered_ref ← lower_type(mut ctx1, t_opt_ref)
+            assert type_lower_ok(ctx1)
+            assert type_structural_key(ctx1.types, lowered_ref).starts_with("REF:0:")
+
+            mut TypeLowerContext ctx2 ← empty_ctx(11)
+            let TypeSyntaxId t_i32_2 ← mk_type_node(ctx2.ast_store, variant NamedType { name ← ast.ident_new(ctx2.interner.intern("i32"), sp), args ← [] }, sp, null, false, ast.FORM_SHORT, null)
+            let TypeSyntaxId t_mut_list ← mk_type_node(ctx2.ast_store, variant NamedType { name ← ast.ident_new(ctx2.interner.intern("list"), sp), args ← [variant ArgType { ty ← t_i32_2 }] }, sp, ast.ModeMut, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_none_2 ← mk_type_node(ctx2.ast_store, variant NamedType { name ← ast.ident_new(ctx2.interner.intern("none"), sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_opt_mut ← mk_type_node(ctx2.ast_store, variant UnionType { members ← [t_mut_list, t_none_2] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeId lowered_mut ← lower_type(mut ctx2, t_opt_mut)
+            assert type_lower_ok(ctx2)
+            assert type_structural_key(ctx2.types, lowered_mut).starts_with("REF:1:")
+
+            mut TypeLowerContext ctx3 ← empty_ctx(12)
+            let TypeSyntaxId t_ref_scalar ← mk_type_node(ctx3.ast_store, variant NamedType { name ← ast.ident_new(ctx3.interner.intern("i32"), sp), args ← [] }, sp, ast.ModeRef, false, ast.FORM_SHORT, null)
+            let TypeSyntaxId t_none_3 ← mk_type_node(ctx3.ast_store, variant NamedType { name ← ast.ident_new(ctx3.interner.intern("none"), sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_bad_scalar ← mk_type_node(ctx3.ast_store, variant UnionType { members ← [t_ref_scalar, t_none_3] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeId ? ← lower_type(mut ctx3, t_bad_scalar)
+            assert type_lower_first_error_code(ctx3) ≡ "E0739"
+
+            mut TypeLowerContext ctx4 ← empty_ctx(13)
+            let TypeSyntaxId t_i32_4 ← mk_type_node(ctx4.ast_store, variant NamedType { name ← ast.ident_new(ctx4.interner.intern("i32"), sp), args ← [] }, sp, null, false, ast.FORM_SHORT, null)
+            let TypeSyntaxId t_ref_list_4 ← mk_type_node(ctx4.ast_store, variant NamedType { name ← ast.ident_new(ctx4.interner.intern("list"), sp), args ← [variant ArgType { ty ← t_i32_4 }] }, sp, ast.ModeRef, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_str_4 ← mk_type_node(ctx4.ast_store, variant NamedType { name ← ast.ident_new(ctx4.interner.intern("string"), sp), args ← [] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeSyntaxId t_non_opt ← mk_type_node(ctx4.ast_store, variant UnionType { members ← [t_ref_list_4, t_str_4] }, sp, null, false, ast.FORM_LONG, null)
+            let TypeId ? ← lower_type(mut ctx4, t_non_opt)
+            assert type_lower_first_error_code(ctx4) ≡ "E1697"
         }
         catch unexpected {
             assert false
