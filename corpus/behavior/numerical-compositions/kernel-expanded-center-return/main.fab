@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+summary = "Return expanded pointwise subtraction directly without a mutable output parameter."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel center(tensor<f32, [2, 3]> x, tensor<f32, [2, 1]> means) → tensor<f32, [2, 3]> {
+    return x - means.expanded(x.shape())
+}
+
+@ public
+kernel center_mut(tensor<f32, [2, 3]> x, tensor<f32, [2, 1]> means, mut tensor<f32, [2, 3]> out) → void {
+    out ⇇ x - means.expanded(x.shape())
+}
+
+@ public
+kernel center_singleton(tensor<f32, [2, 3]> x, tensor<f32, [1, 1]> bias) → tensor<f32, [2, 3]> {
+    return x - bias.expanded(x.shape())
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, -2.0, 8.0, 6.0]
+    let tensor<f32, [2, 1]> means ↤ [3.0, 8.0]
+    let tensor<f32, [2, 1]> means_next ↤ [-1.0, 4.0]
+    let tensor<f32, [1, 1]> bias ↤ [-2.0]
+    let tensor<f32, [2, 3]> first ← center(x, means)
+    mut tensor<f32, [2, 3]> control ← empty
+    center_mut(x, means, mut control)
+    let tensor<f32, [2, 3]> second ← center(x, means_next)
+    let tensor<f32, [2, 3]> shifted ← center_singleton(x, bias)
+    console.out ⇇ "§\n§\n§\n§\n§\n§\n"(first, control, second, shifted, x, means)
+}
+
++++ text stdout
+[-2.0, 2.0, 0.0, -10.0, 0.0, -2.0]
+[-2.0, 2.0, 0.0, -10.0, 0.0, -2.0]
+[2.0, 6.0, 4.0, -6.0, 4.0, 2.0]
+[3.0, 7.0, 5.0, 0.0, 10.0, 8.0]
+[1.0, 5.0, 3.0, -2.0, 8.0, 6.0]
+[3.0, 8.0]

@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+diagnostics = ["E0899"]
+summary = "Refuse ordinary unequal-shape tensor subtraction without explicit expansion."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel unequal_sub(tensor<f32, [2, 3]> x, tensor<f32, [2, 1]> means) → tensor<f32, [2, 3]> {
+    return x - means
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tensor<f32, [2, 1]> means ↤ [3.0, 8.0]
+    console.out ⇇ "§\n"(unequal_sub(x, means))
+}

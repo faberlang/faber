@@ -3895,7 +3895,10 @@ impl MirKernelSignature {
             // equality law. A rectangular transpose preserves that count;
             // only a scalar return may use a one-element output for a larger
             // input buffer.
-            if !scalar_return && param_element_count != return_element_count {
+            if !scalar_return
+                && param_element_count != return_element_count
+                && !super::expanded_return::is_proven_expanded_return_kernel(function, validation)
+            {
                 return Err(MirAbiError::new(ERR_KERNEL_IO_ELEMENT_MISMATCH));
             }
         }
@@ -3998,6 +4001,7 @@ impl MirKernelSignature {
                 })
         });
         let mut input_resources = Vec::with_capacity(inputs.len());
+        let mut expanded_return_proven: Option<bool> = None;
         for (binding, input) in inputs.iter().enumerate() {
             let vector = vector_param_layout(input.ty, validation)?;
             let (input_element_ty, input_element_count) = if vector.is_some() {
@@ -4025,7 +4029,14 @@ impl MirKernelSignature {
             if !routed && vector.is_none() && !Self::is_kernel_scalar_type(input.ty, validation)? {
                 require_same_element_type(input_element_ty, return_element_ty, validation)?;
                 if !scalar_return && input_element_count != return_element_count {
-                    return Err(MirAbiError::new(ERR_KERNEL_IO_ELEMENT_MISMATCH));
+                    let proven = *expanded_return_proven.get_or_insert_with(|| {
+                        super::expanded_return::is_proven_expanded_return_kernel(
+                            function, validation,
+                        )
+                    });
+                    if !proven {
+                        return Err(MirAbiError::new(ERR_KERNEL_IO_ELEMENT_MISMATCH));
+                    }
                 }
             }
             input_resources.push(MirKernelResource {

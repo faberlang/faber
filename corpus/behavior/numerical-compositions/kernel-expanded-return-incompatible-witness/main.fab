@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+diagnostics = ["E0478"]
+summary = "Refuse returned-tensor kernel expansion when an extent is incompatible with the witness shape."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel center_bad_extent(tensor<f32, [2, 3]> x, tensor<f32, [2, 2]> means) → tensor<f32, [2, 3]> {
+    return x - means.expanded(x.shape())
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tensor<f32, [2, 2]> means ↤ [1.0, 2.0, 3.0, 4.0]
+    console.out ⇇ "§\n"(center_bad_extent(x, means))
+}
