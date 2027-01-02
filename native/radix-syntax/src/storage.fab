@@ -165,6 +165,18 @@ fn copy_node_ids(list<ids.NodeId> source) → list<ids.NodeId> {
     return out
 }
 
+fn prune_node_ids_below(list<ids.NodeId> source, signed limit) → list<ids.NodeId> {
+    mut list<ids.NodeId> kept ← []
+
+    for from source let item {
+        if item.raw ≺ limit {
+            kept.append(item)
+        }
+    }
+
+    return kept
+}
+
 fn snapshot_node(NodeRecord rec) → NodeInfo {
     return NodeInfo { node ← rec.node, kind ← rec.kind, slot ← rec.slot, parent ← rec.parent, children ← copy_node_ids(rec.children) }
 }
@@ -214,6 +226,22 @@ class KindTable<P> {
         }
 
         return out
+    }
+
+    # Truncate this table to at most `keep` entries (used by parser rollback).
+    fn truncate_to(signed keep) → void {
+        let signed current ← self.length()
+
+        if keep ≽ current then return
+
+        let signed limit ← when keep ≺ 0 then 0 else keep
+        mut list<KindEntry<P>> kept ← []
+
+        for exclusive limit let i {
+            kept.append(self.entries[i])
+        }
+
+        self.entries ← kept
     }
 }
 
@@ -460,6 +488,30 @@ class SyntaxStore<D, E, S, P, T> {
     # Return type-syntax entries in exact insertion order.
     fn type_syntax_entries() → list<KindEntry<T>> {
         return self.type_table.items()
+    }
+
+    # Roll back global nodes, surviving child links, and per-kind tables to a checkpoint.
+    fn truncate_to(signed node_keep, signed decl_keep, signed expr_keep, signed stmt_keep, signed pattern_keep, signed type_keep) → void {
+        let signed current_nodes ← self.node_count()
+
+        if node_keep ≺ current_nodes {
+            let signed limit ← when node_keep ≺ 0 then 0 else node_keep
+            mut list<NodeRecord> kept_nodes ← []
+
+            for exclusive limit let i {
+                let NodeRecord rec ← self.nodes[i]
+                let list<ids.NodeId> kept_children ← prune_node_ids_below(rec.children, limit)
+                kept_nodes.append(NodeRecord { node ← rec.node, kind ← rec.kind, slot ← rec.slot, parent ← rec.parent, children ← kept_children })
+            }
+
+            self.nodes ← kept_nodes
+        }
+
+        self.decl_table.truncate_to(decl_keep)
+        self.expr_table.truncate_to(expr_keep)
+        self.stmt_table.truncate_to(stmt_keep)
+        self.pattern_table.truncate_to(pattern_keep)
+        self.type_table.truncate_to(type_keep)
     }
 }
 
@@ -750,6 +802,39 @@ describe "syntax storage" {
                 cross_rejected ← storage_error_tag(err) ≡ "foreign_unit"
             }
             assert cross_rejected
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "truncates node and per-kind tables while pruning discarded child links" {
+        let ids.UnitId unit ← ids.make_unit_id(0)
+        let SyntaxStore<string, string, string, string, string> store ← make_syntax_store(unit)
+
+        do {
+            let ids.StmtId root ← store.insert_stmt("root", null)
+            let ids.ExprId kept ← store.insert_expr("kept", root.node)
+            let signed n_keep ← store.node_count()
+            let signed d_keep ← store.decl_count()
+            let signed e_keep ← store.expr_count()
+            let signed s_keep ← store.stmt_count()
+            let signed p_keep ← store.pattern_count()
+            let signed t_keep ← store.type_syntax_count()
+
+            let ids.ExprId ? ← store.insert_expr("discarded", root.node)
+            assert store.node_count() ≡ 3
+            assert store.children_of(root.node).length() ≡ 2
+
+            store.truncate_to(n_keep, d_keep, e_keep, s_keep, p_keep, t_keep)
+            assert store.node_count() ≡ 2
+            assert store.expr_count() ≡ 1
+            let list<ids.NodeId> kids ← store.children_of(root.node)
+            assert kids.length() ≡ 1 and kids[0].same(kept.node)
+
+            let ids.ExprId reused ← store.insert_expr("reused", root.node)
+            assert reused.node.raw ≡ 2 and reused.slot ≡ 1
+            assert store.expr(reused) ≡ "reused"
         }
         catch unexpected {
             assert false

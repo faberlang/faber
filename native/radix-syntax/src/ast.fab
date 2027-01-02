@@ -1565,6 +1565,11 @@ class AstStore {
     fn all_nodes() → list<storage.NodeInfo> {
         return self.store.all_nodes()
     }
+
+    # Roll back AST node allocations and per-kind tables to a saved parser checkpoint.
+    fn truncate_to(signed node_keep, signed decl_keep, signed expr_keep, signed stmt_keep, signed pattern_keep, signed type_keep) → void {
+        self.store.truncate_to(node_keep, decl_keep, expr_keep, stmt_keep, pattern_keep, type_keep)
+    }
 }
 
 # =========================================================================
