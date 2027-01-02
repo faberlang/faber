@@ -4,8 +4,9 @@ use clap::{Parser, Subcommand};
 use faber_corpus::native_roundtrip::inventory::{run_inventory, write_inventory_outputs};
 use faber_corpus::native_roundtrip::normalize::{run_normalize, write_normalize_outputs};
 use faber_corpus::native_roundtrip::reference::{run_reference, write_reference_outputs};
+use faber_corpus::native_roundtrip::shard::{BaselineShardOptions, run_baseline_shard};
 use faber_corpus::native_roundtrip::snapshot::{
-    BaselineOptions, VerifyOptions, capture_baseline, verify_snapshot,
+    BaselineOptions, VerifyOptions, capture_baseline, compare_snapshots, verify_snapshot,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -79,6 +80,31 @@ enum Command {
         /// Optional external formatter binary path hashed into `formatter_binary_sha256`.
         #[arg(long)]
         formatter_bin: Option<PathBuf>,
+        /// Number of parallel worker processes (`1` runs in-process sequentially).
+        #[arg(long, default_value_t = 1)]
+        jobs: usize,
+    },
+    /// Internal worker subcommand for parallel `baseline --jobs` sharding.
+    #[command(hide = true)]
+    BaselineShard {
+        /// Path to the corpus suite directory (must contain `corpus.toml`).
+        #[arg(long)]
+        suite: PathBuf,
+        /// Path to the precomputed `manifest.jsonl`.
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Output directory for this shard's results and blobs.
+        #[arg(long)]
+        out: PathBuf,
+        /// Zero-based shard index.
+        #[arg(long)]
+        shard_index: usize,
+        /// Total shard count.
+        #[arg(long)]
+        shard_count: usize,
+        /// Optional library-home override.
+        #[arg(long)]
+        library_home: Option<PathBuf>,
     },
     /// Verify snapshot artifact integrity, row invariants, and live environment consistency.
     Verify {
@@ -94,6 +120,15 @@ enum Command {
         /// Check internal integrity and self-consistency only (skip live environment checks).
         #[arg(long)]
         offline: bool,
+    },
+    /// Verify two snapshots offline and assert byte-for-byte replay equality.
+    Compare {
+        /// First snapshot directory.
+        #[arg(long)]
+        a: PathBuf,
+        /// Second snapshot directory.
+        #[arg(long)]
+        b: PathBuf,
     },
 }
 
@@ -122,12 +157,14 @@ fn main() -> ExitCode {
             case,
             library_home,
             formatter_bin,
+            jobs,
         } => capture_baseline(&BaselineOptions {
             suite,
             out_dir: out,
             case_filter: case,
             library_home,
             formatter_bin,
+            jobs,
         })
         .map(|report| {
             let manifest_short = report
@@ -146,6 +183,24 @@ fn main() -> ExitCode {
                 report.case_count,
                 report.metadata.eligibility.as_str(),
             );
+        }),
+        Command::BaselineShard {
+            suite,
+            manifest,
+            out,
+            shard_index,
+            shard_count,
+            library_home,
+        } => run_baseline_shard(&BaselineShardOptions {
+            suite,
+            manifest,
+            out_dir: out,
+            shard_index,
+            shard_count,
+            library_home,
+        })
+        .map(|count| {
+            println!("baseline-shard: {shard_index}/{shard_count} ({count} case(s))");
         }),
         Command::Verify {
             baseline,
@@ -170,6 +225,9 @@ fn main() -> ExitCode {
                 report.blob_count,
                 report.metadata.eligibility.as_str(),
             );
+        }),
+        Command::Compare { a, b } => compare_snapshots(&a, &b).map(|()| {
+            println!("compare: OK {} == {}", a.display(), b.display());
         }),
     };
     match result {

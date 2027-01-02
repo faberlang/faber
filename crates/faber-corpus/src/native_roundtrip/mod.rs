@@ -9,4 +9,5 @@ pub mod inventory;
 pub mod normalize;
 pub mod outcome;
 pub mod reference;
+pub mod shard;
 pub mod snapshot;
