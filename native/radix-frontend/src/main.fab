@@ -65,8 +65,8 @@ class BatchFlags {
     mut string ∪ none responses = null
     mut string ∪ none locale_root = null
     mut string ∪ none norma_locale_root = null
-    mut string lane = DEFAULT_LANE
-    mut string revision = DEFAULT_REVISION
+    mut string ∪ none lane = null
+    mut string ∪ none revision = null
     mut string ∪ none binary_sha256 = null
 }
 
@@ -109,14 +109,20 @@ fn parse_batch_flag(mut BatchFlags flags, string flag, string value_text) → st
             return null
         }
         case "--lane" {
+            if flags.lane ⊭ none then return "duplicate flag: --lane"
+
             flags.lane ← value_text
             return null
         }
         case "--revision" {
+            if flags.revision ⊭ none then return "duplicate flag: --revision"
+
             flags.revision ← value_text
             return null
         }
         case "--binary-sha256" {
+            if flags.binary_sha256 ⊭ none then return "duplicate flag: --binary-sha256"
+
             flags.binary_sha256 ← value_text
             return null
         }
@@ -131,11 +137,11 @@ fn build_batch_action(BatchFlags flags) → Action {
         return usage_error_action("batch requires --workspace <dir>")
     }
 
-    let response.ProviderInfo provider ← response.ProviderInfo { name ← PROVIDER_NAME, version ← FRONTEND_VERSION, revision ← flags.revision, binary_sha256 ← flags.binary_sha256 }
+    let response.ProviderInfo provider ← response.ProviderInfo { name ← PROVIDER_NAME, version ← FRONTEND_VERSION, revision ← flags.revision ⁇ DEFAULT_REVISION, binary_sha256 ← flags.binary_sha256 }
     let string req_path ← flags.requests ⁇ fs.join([workspace, request.REQUESTS_FILE])
     let string in_dir ← flags.inputs ⁇ fs.join([workspace, request.INPUTS_SUBDIR])
     let string out_path ← flags.responses ⁇ fs.join([workspace, request.OUTPUT_SUBDIR, request.RESPONSES_FILE])
-    let batch.WorkerConfig cfg ← batch.WorkerConfig { workspace_dir ← workspace, requests_path ← req_path, inputs_dir ← in_dir, responses_path ← out_path, provider ← provider, lane ← flags.lane, limits ← request.default_limits(), locale_root ← flags.locale_root, norma_locale_root ← flags.norma_locale_root }
+    let batch.WorkerConfig cfg ← batch.WorkerConfig { workspace_dir ← workspace, requests_path ← req_path, inputs_dir ← in_dir, responses_path ← out_path, provider ← provider, lane ← flags.lane ⁇ DEFAULT_LANE, limits ← request.default_limits(), locale_root ← flags.locale_root, norma_locale_root ← flags.norma_locale_root }
     return variant Batch { config ← cfg }
 }
 
@@ -263,6 +269,9 @@ describe "radix-frontend CLI" {
         assert action_tag(frontend.classify_args(["batch", "--unknown", "x"])) ≡ "usage:unknown flag for batch: --unknown"
         assert action_tag(frontend.classify_args(["batch", "--workspace", "a", "--workspace", "b"])) ≡ "usage:duplicate flag: --workspace"
         assert action_tag(frontend.classify_args(["batch", "--workspace", "a", "--locale-root", "l1", "--locale-root", "l2"])) ≡ "usage:duplicate flag: --locale-root"
+        assert action_tag(frontend.classify_args(["batch", "--workspace", "a", "--lane", "x", "--lane", "y"])) ≡ "usage:duplicate flag: --lane"
+        assert action_tag(frontend.classify_args(["batch", "--workspace", "a", "--revision", "r1", "--revision", "r2"])) ≡ "usage:duplicate flag: --revision"
+        assert action_tag(frontend.classify_args(["batch", "--workspace", "a", "--binary-sha256", "aa", "--binary-sha256", "bb"])) ≡ "usage:duplicate flag: --binary-sha256"
     }
 
     test "returns explicit unsupported action for unknown commands" {

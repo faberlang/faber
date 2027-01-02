@@ -297,7 +297,23 @@ fn validate_emitted_outcome(request.BatchCaseRequest item, CandidateCaseResponse
     }
 }
 
-fn validate_source_error_outcome(CandidateCaseResponse resp, bool has_src_err) → void ⇥ request.ProtocolError {
+fn all_required_flags_passed(request.SectionRoles roles, SectionEmitFlags ∪ none pflags, SectionEmitFlags ∪ none tflags) → bool {
+    if ¬ roles.has_program and ¬ roles.has_test_section {
+        return false
+    }
+
+    if roles.has_program and (pflags ⊨ none or ¬ all_flags_passed(pflags)) {
+        return false
+    }
+
+    if roles.has_test_section and (tflags ⊨ none or ¬ all_flags_passed(tflags)) {
+        return false
+    }
+
+    return true
+}
+
+fn validate_source_error_outcome(request.BatchCaseRequest item, CandidateCaseResponse resp, bool has_src_err) → void ⇥ request.ProtocolError {
     if resp.stage ∉ [Prepare, SourceAnalysis] then throw request.invalid_schema("§: source_error response must have stage prepare or source_analysis, got §"(resp.case_id, stage_name(resp.stage)))
 
     if resp.raw_program ⊭ none or resp.raw_test ⊭ none {
@@ -308,20 +324,7 @@ fn validate_source_error_outcome(CandidateCaseResponse resp, bool has_src_err) �
 
     if resp.post_source_diagnostics.length() ≻ 0 then throw request.invalid_schema("§: source_error response must not carry post_source_diagnostics"(resp.case_id))
 
-    let SectionEmitFlags ∪ none pflags ← resp.program_flags
-    let SectionEmitFlags ∪ none tflags ← resp.test_flags
-
-    if pflags ⊭ none and tflags ⊭ none and all_flags_passed(pflags) and all_flags_passed(tflags) {
-        throw request.invalid_schema("§: source_error response must not claim all section flags passed"(resp.case_id))
-    }
-
-    if pflags ⊭ none and tflags ⊨ none and all_flags_passed(pflags) {
-        throw request.invalid_schema("§: source_error response must not claim all section flags passed"(resp.case_id))
-    }
-
-    if pflags ⊨ none and tflags ⊭ none and all_flags_passed(tflags) {
-        throw request.invalid_schema("§: source_error response must not claim all section flags passed"(resp.case_id))
-    }
+    if all_required_flags_passed(item.section_roles, resp.program_flags, resp.test_flags) then throw request.invalid_schema("§: source_error response must not claim all section flags passed"(resp.case_id))
 }
 
 fn validate_non_emitted_outcome(CandidateCaseResponse resp, bool has_err) → void ⇥ request.ProtocolError {
@@ -404,7 +407,7 @@ fn validate_response_against_request(request.BatchCaseRequest item, CandidateCas
 
     match resp.outcome {
         case Emitted then validate_emitted_outcome(item, resp, has_err, limits)
-        case SourceError then validate_source_error_outcome(resp, has_src_err)
+        case SourceError then validate_source_error_outcome(item, resp, has_src_err)
         case Unsupported then validate_non_emitted_outcome(resp, has_err)
         case Failed then validate_non_emitted_outcome(resp, has_err)
     }
@@ -523,7 +526,8 @@ fn diagnostic_value(RecordedDiagnostic diag) → value {
     let DiagnosticSpan ∪ none span ← diag.span
 
     if span ⊨ none {
-        obj["span"] ← request.val_opt_str(null)
+        let value n ← null
+        obj["span"] ← n
     }
     else {
         mut map<string, value> span_obj ← empty
@@ -795,5 +799,164 @@ describe "B1 response validation and serialization" {
         }
 
         assert kind ≡ "invalid_schema"
+    }
+
+    test "serializes emitted response with raw_program, program_flags, and null-field warning intact" {
+        let request.BatchRequest batch ← sample_request()
+        let response.ProviderInfo prov ← sample_provider()
+        let response.RawSectionBody body ← must_raw_body("main {}\n")
+        let response.SectionEmitFlags flags ← response.SectionEmitFlags {
+            analysis_ran ← true,
+            generator_invoked ← true,
+            reanalysis_ran ← true,
+            reanalysis_passed ← true
+        }
+        let response.RecordedDiagnostic warn ← response.RecordedDiagnostic {
+            severity ← "warning",
+            phase ← "parse",
+            code ← "W0005",
+            diagnostic_id ← null,
+            issue ← null,
+            span ← null,
+            line ← null
+        }
+        let response.RecordedDiagnostic all_null ← response.RecordedDiagnostic {
+            severity ← "info",
+            phase ← "parse",
+            code ← null,
+            diagnostic_id ← null,
+            issue ← null,
+            span ← null,
+            line ← null
+        }
+        let response.CandidateCaseResponse resp ← response.CandidateCaseResponse {
+            schema ← 1,
+            case_id ← batch.cases[0].case_id,
+            logical_path ← batch.cases[0].logical_path,
+            original_sha256 ← batch.cases[0].original_sha256,
+            locale ← batch.cases[0].locale,
+            provider ← prov,
+            provenance ← response.ResponseProvenance {
+                library_context_sha256 ← batch.cases[0].library_context_sha256,
+                effective_locale ← "en",
+                generator_substituted ← false,
+                lane ← "native_worker"
+            },
+            outcome ← response.CandidateOutcome.Emitted,
+            stage ← response.CandidateStage.Complete,
+            program_flags ← flags,
+            raw_program ← body,
+            source_diagnostics ← [warn, all_null]
+        }
+        let response.BatchResponseSet set_out ← response.BatchResponseSet {
+            responses ← [resp],
+            end ← response.BatchResponseEnd {
+                schema ← 1,
+                response_count ← 1,
+                manifest_sha256 ← batch.end.manifest_sha256,
+                library_context_sha256 ← batch.end.library_context_sha256,
+                provider ← prov
+            }
+        }
+        let string wire ← response.serialize_batch_responses(batch, set_out, request.default_limits()) ⊥ ""
+        assert wire.contains(«"outcome":"emitted"»)
+        assert wire.contains(«"raw_program"»)
+        assert wire.contains(«"program_flags"»)
+        assert wire.contains(«"code":"W0005"»)
+        assert wire.contains(«"code":null»)
+        assert wire.contains(«"diagnostic_id":null»)
+        assert wire.contains(«"issue":null»)
+        assert wire.contains(«"span":null»)
+        assert wire.contains(«"line":null»)
+    }
+
+    test "accepts mixed-section source_error when only program_flags passed and test_flags is absent" {
+        let string sha_in ← "0000000000000000000000000000000000000000000000000000000000000000"
+        let string sha_ctx ← "1111111111111111111111111111111111111111111111111111111111111111"
+        let request.BatchCaseRequest mixed ← request.BatchCaseRequest {
+            schema ← 1,
+            case_id ← "case/mixed.fab",
+            logical_path ← "corpus/reference/case/mixed.fab",
+            original_sha256 ← sha_in,
+            locale ← "en",
+            relative_input_path ← "case/mixed.fab",
+            library_context_sha256 ← sha_ctx,
+            section_roles ← request.SectionRoles {
+                has_program ← true,
+                has_test_section ← true,
+                test_only ← false
+            }
+        }
+        let response.ProviderInfo prov ← sample_provider()
+        let response.SectionEmitFlags passed ← response.SectionEmitFlags {
+            analysis_ran ← true,
+            generator_invoked ← true,
+            reanalysis_ran ← true,
+            reanalysis_passed ← true
+        }
+        let response.RecordedDiagnostic err ← response.RecordedDiagnostic {
+            severity ← "error",
+            phase ← "parse",
+            code ← "E0456"
+        }
+        let response.CandidateCaseResponse partial ← response.CandidateCaseResponse {
+            schema ← 1,
+            case_id ← mixed.case_id,
+            logical_path ← mixed.logical_path,
+            original_sha256 ← mixed.original_sha256,
+            locale ← mixed.locale,
+            provider ← prov,
+            provenance ← response.ResponseProvenance {
+                library_context_sha256 ← sha_ctx,
+                effective_locale ← "en",
+                generator_substituted ← false,
+                lane ← "native_worker"
+            },
+            outcome ← response.CandidateOutcome.SourceError,
+            stage ← response.CandidateStage.SourceAnalysis,
+            program_flags ← passed,
+            test_flags ← null,
+            source_diagnostics ← [err]
+        }
+        mut string partial_kind ← "ok"
+
+        do {
+            response.validate_response_against_request(mixed, partial, prov, request.default_limits())
+        }
+        catch e {
+            partial_kind ← request.error_kind(e)
+        }
+
+        assert partial_kind ≡ "ok"
+
+        let response.CandidateCaseResponse both_passed ← response.CandidateCaseResponse {
+            schema ← 1,
+            case_id ← mixed.case_id,
+            logical_path ← mixed.logical_path,
+            original_sha256 ← mixed.original_sha256,
+            locale ← mixed.locale,
+            provider ← prov,
+            provenance ← response.ResponseProvenance {
+                library_context_sha256 ← sha_ctx,
+                effective_locale ← "en",
+                generator_substituted ← false,
+                lane ← "native_worker"
+            },
+            outcome ← response.CandidateOutcome.SourceError,
+            stage ← response.CandidateStage.SourceAnalysis,
+            program_flags ← passed,
+            test_flags ← passed,
+            source_diagnostics ← [err]
+        }
+        mut string both_kind ← "ok"
+
+        do {
+            response.validate_response_against_request(mixed, both_passed, prov, request.default_limits())
+        }
+        catch e {
+            both_kind ← request.error_kind(e)
+        }
+
+        assert both_kind ≡ "invalid_schema"
     }
 }

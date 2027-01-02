@@ -89,12 +89,21 @@ fn infer_norma_root(string locale_root, string ∪ none explicit_norma) → stri
     if explicit_norma ⊭ none then return explicit_norma
 
     let string parent_dir ← fs.parent(locale_root)
-
-    if parent_dir ≡ "" then return null
-
-    let string candidate ← fs.join([parent_dir, "native", "norma", "locale"])
+    let string candidate ← when parent_dir ∈ ["", "."] then fs.join(["native", "norma", "locale"]) else fs.join([parent_dir, "native", "norma", "locale"])
 
     if fs.is_directory(candidate) then return candidate
+
+    return null
+}
+
+fn resolve_workspace_norma_root(string workspace_dir, string ∪ none explicit_norma) → string ∪ none {
+    if explicit_norma ⊭ none then return explicit_norma
+
+    if workspace_dir ≢ "" {
+        let string ctx_norma ← fs.join([workspace_dir, request.CONTEXT_SUBDIR, "norma", "locale"])
+
+        if fs.is_directory(ctx_norma) then return ctx_norma
+    }
 
     return null
 }
@@ -121,15 +130,21 @@ fn load_locale_env(string locale_root, string ∪ none norma_locale_root coalesc
 
 @ public
 fn resolve_locale_env(string workspace_dir, string ∪ none explicit_locale_root, string ∪ none explicit_norma_root) → LocaleEnv {
+    let string ∪ none norma_root ← resolve_workspace_norma_root(workspace_dir, explicit_norma_root)
+
     if explicit_locale_root ⊭ none {
-        return load_locale_env(explicit_locale_root, explicit_norma_root)
+        return load_locale_env(explicit_locale_root, norma_root)
     }
+
+    let string ws_locale ← fs.join([workspace_dir, "locale"])
+
+    if workspace_dir ≢ "" and fs.is_directory(ws_locale) then return load_locale_env(ws_locale, norma_root)
 
     let string ctx_locale ← fs.join([workspace_dir, request.CONTEXT_SUBDIR, "locale"])
 
-    if fs.is_directory(ctx_locale) then return load_locale_env(ctx_locale, explicit_norma_root)
+    if workspace_dir ≢ "" and fs.is_directory(ctx_locale) then return load_locale_env(ctx_locale, norma_root)
 
-    if fs.is_directory("locale") then return load_locale_env("locale", explicit_norma_root)
+    if fs.is_directory("locale") then return load_locale_env("locale", norma_root)
 
     return empty_locale_env(null)
 }
@@ -254,6 +269,21 @@ fn document_error_flat_code(document.DocumentError err) → string {
     }
 }
 
+fn document_error_facts(document.DocumentError err) → list<diagnostic.DiagnosticArg> {
+    match err {
+        case MalformedMarker let ?, ?, ?, ?, ?, marker then return [diagnostic.DiagnosticArg { name ← "marker", value ← marker }]
+        case UnknownFormat let ?, ?, ?, ?, ?, format then return [diagnostic.DiagnosticArg { name ← "format", value ← format }]
+        case EmptySection let ?, ?, ?, ?, ?, format then return [diagnostic.DiagnosticArg { name ← "format", value ← format }]
+        case UnknownName let ?, ?, ?, ?, ?, format, name then return [diagnostic.DiagnosticArg { name ← "format", value ← format }, diagnostic.DiagnosticArg { name ← "name", value ← name }]
+        case DuplicateSection let ?, ?, ?, ?, ?, section then return [diagnostic.DiagnosticArg { name ← "section", value ← section }]
+        case Base64HashMissing let ?, ?, ?, ?, ?, actual then return [diagnostic.DiagnosticArg { name ← "actual", value ← actual }]
+        case Base64HashMismatch let ?, ?, ?, ?, ?, actual then return [diagnostic.DiagnosticArg { name ← "actual", value ← actual }]
+        case InvalidBase64 let ?, ?, ?, ?, ?, reason then return [diagnostic.DiagnosticArg { name ← "reason", value ← reason }]
+        case SectionAfterSignature let ?, ?, ?, ?, ?, section then return [diagnostic.DiagnosticArg { name ← "section", value ← section }]
+        default then return empty
+    }
+}
+
 fn attach_doc_location(diagnostic.Diagnostic base, unsigned unit_id, string path, signed start_off, signed end_off, signed ∪ none line_no) → diagnostic.Diagnostic {
     let unsigned s ↤ start_off ⊔ 0
     let unsigned e ↤ end_off ⊔ start_off ⊔ 0
@@ -266,25 +296,35 @@ fn attach_doc_location(diagnostic.Diagnostic base, unsigned unit_id, string path
 
 fn build_document_error_diagnostic(unsigned unit_id, string logical_path, document.DocumentError err) → diagnostic.Diagnostic {
     let string code ← document_error_flat_code(err)
-    let string issue ← document.document_error_issue(err)
-    let diagnostic.Diagnostic base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.DiagnosticPhase.Parse) ⁇ diagnostic.diagnostic_with_code(diagnostic.diagnostic_error(diagnostic.DiagnosticPhase.Parse), code)
-    let diagnostic.Diagnostic with_issue ← diagnostic.diagnostic_with_arg(base, "issue", issue)
-    return attach_doc_location(with_issue, unit_id, logical_path, err.byte_offset, err.byte_end, err.line)
+    mut diagnostic.Diagnostic current ← diagnostic.diagnostic_from_flat_id(code, diagnostic.DiagnosticPhase.Parse) ⁇ diagnostic.diagnostic_with_code(diagnostic.diagnostic_error(diagnostic.DiagnosticPhase.Parse), code)
+
+    for from document_error_facts(err) let fact {
+        current ← diagnostic.diagnostic_with_arg(current, fact.name, fact.value)
+    }
+
+    return attach_doc_location(current, unit_id, logical_path, err.byte_offset, err.byte_end, err.line)
 }
 
 fn build_document_warning_diagnostic(unsigned unit_id, string logical_path, document.DocumentWarning warn) → diagnostic.Diagnostic {
     let string issue ← document.document_warning_issue(warn)
     let string code ← when issue ≡ "base64_section_over_cap" then "W0006" else "W0005"
     let diagnostic.Diagnostic base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.DiagnosticPhase.Parse) ⁇ diagnostic.diagnostic_with_code(diagnostic.diagnostic_warning(diagnostic.DiagnosticPhase.Parse), code)
-    let diagnostic.Diagnostic with_issue ← diagnostic.diagnostic_with_arg(base, "issue", issue)
-    return attach_doc_location(with_issue, unit_id, logical_path, warn.byte_offset, warn.byte_end, warn.line)
+    return attach_doc_location(base, unit_id, logical_path, warn.byte_offset, warn.byte_end, warn.line)
 }
 
-fn build_locale_diagnostic(unsigned unit_id, string logical_path, string code, string ∪ none locale_id, span_mod.Span ∪ none span) → diagnostic.Diagnostic {
-    let diagnostic.Diagnostic base ← diagnostic.diagnostic_from_flat_id(code, diagnostic.DiagnosticPhase.Lex) ⁇ diagnostic.diagnostic_with_code(diagnostic.diagnostic_error(diagnostic.DiagnosticPhase.Lex), code)
-    let diagnostic.Diagnostic with_id ← when locale_id ⊨ none then base else diagnostic.diagnostic_with_arg(base, "locale_id", locale_id)
+fn build_locale_diagnostic(unsigned unit_id, string logical_path, string code, string ∪ none locale_id, string ∪ none detail, span_mod.Span ∪ none span) → diagnostic.Diagnostic {
+    mut diagnostic.Diagnostic current ← diagnostic.diagnostic_from_flat_id(code, diagnostic.DiagnosticPhase.Lex) ⁇ diagnostic.diagnostic_with_code(diagnostic.diagnostic_error(diagnostic.DiagnosticPhase.Lex), code)
+
+    if locale_id ⊭ none {
+        current ← diagnostic.diagnostic_with_arg(current, "locale_id", locale_id)
+    }
+
+    if code ≡ "E0088" and detail ⊭ none {
+        current ← diagnostic.diagnostic_with_arg(current, "detail", detail)
+    }
+
     let span_mod.Span target ← span ⁇ span_mod.span_default()
-    return diagnostic.diagnostic_with_file_span(with_id, unit_id, logical_path, target)
+    return diagnostic.diagnostic_with_file_span(current, unit_id, logical_path, target)
 }
 
 fn locale_error_code(pk.LocaleError err) → string {
@@ -316,19 +356,19 @@ fn frontmatter_range_span(document.PeeledDocument doc) → span_mod.Span ∪ non
 # =========================================================================
 # RESPONSE BUILDERS (STRICT B1 SCHEMA, NO PROSE OR EXTRA FIELDS)
 # =========================================================================
-fn build_source_error_response(request.BatchCaseRequest item, response.ProviderInfo provider, string lane, response.CandidateStage stage, diagnostic.DiagnosticBag bag) → response.CandidateCaseResponse {
-    return response.CandidateCaseResponse { schema ← request.PROTOCOL_SCHEMA_VERSION, case_id ← item.case_id, logical_path ← item.logical_path, original_sha256 ← item.original_sha256, locale ← item.locale, provider ← provider, provenance ← response.ResponseProvenance { library_context_sha256 ← item.library_context_sha256, effective_locale ← item.locale, generator_substituted ← false, lane ← lane }, outcome ← response.CandidateOutcome.SourceError, stage ← stage, source_diagnostics ← encode_diagnostics(diagnostic.bag_items(bag)), post_source_diagnostics ← empty }
+fn build_source_error_response(request.BatchCaseRequest item, response.ProviderInfo provider, string lane, response.CandidateStage stage, string effective_locale, diagnostic.DiagnosticBag bag) → response.CandidateCaseResponse {
+    return response.CandidateCaseResponse { schema ← request.PROTOCOL_SCHEMA_VERSION, case_id ← item.case_id, logical_path ← item.logical_path, original_sha256 ← item.original_sha256, locale ← item.locale, provider ← provider, provenance ← response.ResponseProvenance { library_context_sha256 ← item.library_context_sha256, effective_locale ← effective_locale, generator_substituted ← false, lane ← lane }, outcome ← response.CandidateOutcome.SourceError, stage ← stage, source_diagnostics ← encode_diagnostics(diagnostic.bag_items(bag)), post_source_diagnostics ← empty }
 }
 
-fn build_unsupported_smoke_response(request.BatchCaseRequest item, response.ProviderInfo provider, string lane, diagnostic.DiagnosticBag bag) → response.CandidateCaseResponse {
-    return response.CandidateCaseResponse { schema ← request.PROTOCOL_SCHEMA_VERSION, case_id ← item.case_id, logical_path ← item.logical_path, original_sha256 ← item.original_sha256, locale ← item.locale, provider ← provider, provenance ← response.ResponseProvenance { library_context_sha256 ← item.library_context_sha256, effective_locale ← item.locale, generator_substituted ← false, lane ← lane }, outcome ← response.CandidateOutcome.Unsupported, stage ← response.CandidateStage.SourceAnalysis, source_diagnostics ← encode_diagnostics(diagnostic.bag_items(bag)), post_source_diagnostics ← empty, reason ← UNSUPPORTED_REASON }
+fn build_unsupported_smoke_response(request.BatchCaseRequest item, response.ProviderInfo provider, string lane, string effective_locale, diagnostic.DiagnosticBag bag) → response.CandidateCaseResponse {
+    return response.CandidateCaseResponse { schema ← request.PROTOCOL_SCHEMA_VERSION, case_id ← item.case_id, logical_path ← item.logical_path, original_sha256 ← item.original_sha256, locale ← item.locale, provider ← provider, provenance ← response.ResponseProvenance { library_context_sha256 ← item.library_context_sha256, effective_locale ← effective_locale, generator_substituted ← false, lane ← lane }, outcome ← response.CandidateOutcome.Unsupported, stage ← response.CandidateStage.SourceAnalysis, source_diagnostics ← encode_diagnostics(diagnostic.bag_items(bag)), post_source_diagnostics ← empty, reason ← UNSUPPORTED_REASON }
 }
 
 fn fail_smoke_result(request.BatchCaseRequest item, response.ProviderInfo provider, string lane, response.CandidateStage stage, document.PeeledDocument ∪ none doc, string ∪ none sel_locale, string ∪ none sel_origin, diagnostic.DiagnosticBag bag) → ScanSmokeResult {
     let bool has_prog ← when doc ⊨ none then item.section_roles.has_program else doc.has_program
     let bool has_test ← when doc ⊨ none then item.section_roles.has_test_section else doc.test_section ⊭ none
     let bool test_only ← when doc ⊨ none then item.section_roles.test_only else document.is_test_only(doc)
-    let response.CandidateCaseResponse resp ← build_source_error_response(item, provider, lane, stage, bag)
+    let response.CandidateCaseResponse resp ← build_source_error_response(item, provider, lane, stage, item.locale, bag)
     return ScanSmokeResult { case_id ← item.case_id, selected_locale ← sel_locale, selection_origin ← sel_origin, has_program ← has_prog, has_test_section ← has_test, test_only ← test_only, token_count ← 0, invalid_count ← 0, interned_count ← 0, first_doc_span ← null, last_doc_span ← null, diagnostics ← bag, response ← resp }
 }
 
@@ -392,7 +432,7 @@ fn check_frontmatter_locale_type(document.PeeledDocument doc, unsigned unit_id, 
 
     match res {
         case WrongType {
-            let diagnostic.Diagnostic diag ← build_locale_diagnostic(unit_id, logical_path, "E0090", null, frontmatter_range_span(doc))
+            let diagnostic.Diagnostic diag ← build_locale_diagnostic(unit_id, logical_path, "E0090", null, null, frontmatter_range_span(doc))
             diagnostic.bag_push(mut bag, diag)
             return false
         }
@@ -407,7 +447,7 @@ fn select_case_pack(LocaleEnv locale_env, request.BatchCaseRequest item, documen
     if store ⊨ none {
         let string target_locale ← doc.effective_locale ⁇ item.locale
         let string code ← when locale_env.load_error ⊨ none then "E0089" else "E0088"
-        diagnostic.bag_push(mut bag, build_locale_diagnostic(unit_id, item.logical_path, code, target_locale, fm_span))
+        diagnostic.bag_push(mut bag, build_locale_diagnostic(unit_id, item.logical_path, code, target_locale, locale_env.load_error, fm_span))
         return null
     }
 
@@ -419,7 +459,8 @@ fn select_case_pack(LocaleEnv locale_env, request.BatchCaseRequest item, documen
     catch err {
         let string code ← locale_error_code(err)
         let string ∪ none bad_id ← locale_error_id(err, doc.effective_locale ⁇ item.locale)
-        diagnostic.bag_push(mut bag, build_locale_diagnostic(unit_id, item.logical_path, code, bad_id, fm_span))
+        let string ∪ none detail ← when code ≡ "E0088" then err.message else null
+        diagnostic.bag_push(mut bag, build_locale_diagnostic(unit_id, item.logical_path, code, bad_id, detail, fm_span))
         return null
     }
 }
@@ -437,7 +478,7 @@ fn scan_peeled_sections(unsigned base_unit_id, string logical_path, document.Pee
     mut span_mod.Span ∪ none last_span ← null
 
     if doc.has_program {
-        let SectionSmokeStats prog ← scan_section_smoke(base_unit_id * 2 + 1, logical_path, doc.body, doc.body_byte_offset, mut bag)
+        let SectionSmokeStats prog ← scan_section_smoke(base_unit_id * 3 + 1, logical_path, doc.body, doc.body_byte_offset, mut bag)
         total_tokens ← total_tokens + prog.token_count
         total_invalid ← total_invalid + prog.invalid_count
         total_interned ← total_interned + prog.interned_count
@@ -448,7 +489,7 @@ fn scan_peeled_sections(unsigned base_unit_id, string logical_path, document.Pee
     let document.SectionSpan ∪ none test_sec ← doc.test_section
 
     if test_sec ⊭ none {
-        let SectionSmokeStats test_stats ← scan_section_smoke(base_unit_id * 2 + 2, logical_path, test_sec.content, test_sec.payload_range.start, mut bag)
+        let SectionSmokeStats test_stats ← scan_section_smoke(base_unit_id * 3 + 2, logical_path, test_sec.content, test_sec.payload_range.start, mut bag)
         total_tokens ← total_tokens + test_stats.token_count
         total_invalid ← total_invalid + test_stats.invalid_count
         total_interned ← total_interned + test_stats.interned_count
@@ -461,6 +502,7 @@ fn scan_peeled_sections(unsigned base_unit_id, string logical_path, document.Pee
 
 @ public
 fn scan_document_smoke(unsigned unit_id, request.BatchCaseRequest item, string raw_source, LocaleEnv locale_env, response.ProviderInfo provider, string lane) → ScanSmokeResult {
+    let unsigned doc_unit_id ← unit_id * 3
     mut diagnostic.DiagnosticBag bag ← diagnostic.bag_new()
     let document.PeeledDocument doc
 
@@ -468,19 +510,19 @@ fn scan_document_smoke(unsigned unit_id, request.BatchCaseRequest item, string r
         doc ← document.peel_document(item.logical_path, raw_source, document.default_document_context())
     }
     catch err {
-        diagnostic.bag_push(mut bag, build_document_error_diagnostic(unit_id, item.logical_path, err))
+        diagnostic.bag_push(mut bag, build_document_error_diagnostic(doc_unit_id, item.logical_path, err))
         return fail_smoke_result(item, provider, lane, response.CandidateStage.Prepare, null, null, null, bag)
     }
 
     for from doc.warnings let warn {
-        diagnostic.bag_push(mut bag, build_document_warning_diagnostic(unit_id, item.logical_path, warn))
+        diagnostic.bag_push(mut bag, build_document_warning_diagnostic(doc_unit_id, item.logical_path, warn))
     }
 
-    if ¬ check_frontmatter_locale_type(doc, unit_id, item.logical_path, mut bag) {
+    if ¬ check_frontmatter_locale_type(doc, doc_unit_id, item.logical_path, mut bag) {
         return fail_smoke_result(item, provider, lane, response.CandidateStage.Prepare, doc, null, null, bag)
     }
 
-    let pk.SelectedPack ∪ none selected ← select_case_pack(locale_env, item, doc, unit_id, mut bag)
+    let pk.SelectedPack ∪ none selected ← select_case_pack(locale_env, item, doc, doc_unit_id, mut bag)
 
     if selected ⊨ none {
         return fail_smoke_result(item, provider, lane, response.CandidateStage.Prepare, doc, null, null, bag)
@@ -492,7 +534,7 @@ fn scan_document_smoke(unsigned unit_id, request.BatchCaseRequest item, string r
     let SectionSmokeStats stats ← scan_peeled_sections(unit_id, item.logical_path, doc, mut bag)
     let bool test_only ← document.is_test_only(doc)
     let bool has_test ← doc.test_section ⊭ none
-    let response.CandidateCaseResponse resp ← when diagnostic.bag_has_errors(bag) then build_source_error_response(item, provider, lane, response.CandidateStage.SourceAnalysis, bag) else build_unsupported_smoke_response(item, provider, lane, bag)
+    let response.CandidateCaseResponse resp ← when diagnostic.bag_has_errors(bag) then build_source_error_response(item, provider, lane, response.CandidateStage.SourceAnalysis, item.locale, bag) else build_unsupported_smoke_response(item, provider, lane, item.locale, bag)
     return ScanSmokeResult { case_id ← item.case_id, selected_locale ← sel_locale, selection_origin ← sel_origin, has_program ← doc.has_program, has_test_section ← has_test, test_only ← test_only, token_count ← stats.token_count, invalid_count ← stats.invalid_count, interned_count ← stats.interned_count, first_doc_span ← stats.first_doc_span, last_doc_span ← stats.last_doc_span, diagnostics ← bag, response ← resp }
 }
 
@@ -500,6 +542,7 @@ fn scan_document_smoke(unsigned unit_id, request.BatchCaseRequest item, string r
 import from "faber:fs"
 import from "radix-diagnostics:span" let span_mod
 import from "radix-diagnostics:diagnostic"
+import from "radix-locale:pack" let pk
 import from "./request"
 import from "./response"
 
@@ -596,14 +639,35 @@ describe "C7 scanner smoke integration" {
         assert r1.response.source_diagnostics.length() ≡ 1
         assert r1.response.source_diagnostics[0].phase ≡ "parse"
         assert (r1.response.source_diagnostics[0].code ⁇ "") ≡ "E0466"
-        assert (r1.response.source_diagnostics[0].issue ⁇ "") ≡ "unknown_section_format"
+        assert r1.response.source_diagnostics[0].issue ⊨ none
+        assert r1.response.source_diagnostics[0].args.length() ≡ 1
+        assert r1.response.source_diagnostics[0].args[0].name ≡ "format"
+        assert r1.response.source_diagnostics[0].args[0].value ≡ "bogus"
 
         let string bad_sexp ← "+++ sexp bogus\n(hir)\n"
         let request.BatchCaseRequest c2 ← make_case("bad_sexp.fab", "bad_sexp.fab", bad_sexp, "en", true, false)
         let ScanSmokeResult r2 ← scan_document_smoke(2 ↦ unsigned, c2, bad_sexp, env, test_provider(), "native_worker")
         assert response.outcome_name(r2.response.outcome) ≡ "source_error"
         assert (r2.response.source_diagnostics[0].code ⁇ "") ≡ "E0459"
-        assert (r2.response.source_diagnostics[0].issue ⁇ "") ≡ "unknown_section_name"
+        assert r2.response.source_diagnostics[0].issue ⊨ none
+        assert r2.response.source_diagnostics[0].args.length() ≡ 2
+        assert r2.response.source_diagnostics[0].args[0].name ≡ "format"
+        assert r2.response.source_diagnostics[0].args[0].value ≡ "sexp"
+        assert r2.response.source_diagnostics[0].args[1].name ≡ "name"
+        assert r2.response.source_diagnostics[0].args[1].value ≡ "bogus"
+
+        let string long_b64 ← "main {}\n\n+++ base64 stdin sha256:2f617f4789492c761be62ea114a24952fd681333e9838f2fa85b9d104e326a47\nYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5emFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6\n"
+        let request.BatchCaseRequest c3 ← make_case("warn_b64.fab", "warn_b64.fab", long_b64, "en", true, false)
+        let ScanSmokeResult r3 ← scan_document_smoke(3 ↦ unsigned, c3, long_b64, env, test_provider(), "native_worker")
+        assert r3.response.source_diagnostics.length() ≡ 1
+        assert (r3.response.source_diagnostics[0].code ⁇ "") ≡ "W0005"
+        assert r3.response.source_diagnostics[0].issue ⊨ none
+        assert r3.response.source_diagnostics[0].args.length() ≡ 0
+        let list<diagnostic.Diagnostic> r1_items ← diagnostic.bag_items(r1.diagnostics)
+        let list<diagnostic.Diagnostic> r2_items ← diagnostic.bag_items(r2.diagnostics)
+        let list<diagnostic.Diagnostic> r3_items ← diagnostic.bag_items(r3.diagnostics)
+        assert r1_items[0].unit_id ≢ r2_items[0].unit_id
+        assert r2_items[0].unit_id ≢ r3_items[0].unit_id
     }
 
     test "reports unknown, invalid, non-string, and missing-root locales as lex source_error" {
@@ -614,9 +678,11 @@ describe "C7 scanner smoke integration" {
         assert response.outcome_name(r_unk.response.outcome) ≡ "source_error"
         assert r_unk.response.source_diagnostics[0].phase ≡ "lex"
         assert (r_unk.response.source_diagnostics[0].code ⁇ "") ≡ "E0088"
-        assert r_unk.response.source_diagnostics[0].args.length() ≡ 1
+        assert r_unk.response.source_diagnostics[0].args.length() ≡ 2
         assert r_unk.response.source_diagnostics[0].args[0].name ≡ "locale_id"
         assert r_unk.response.source_diagnostics[0].args[0].value ≡ "zz"
+        assert r_unk.response.source_diagnostics[0].args[1].name ≡ "detail"
+        assert r_unk.response.source_diagnostics[0].args[1].value.length() ≻ 0
 
         let string invalid_src ← «+++ toml↵locale = "../bad"↵↵+++ faber↵main {}↵»
         let request.BatchCaseRequest c_inv ← make_case("inv.fab", "inv.fab", invalid_src, "en", true, false)
@@ -650,5 +716,69 @@ describe "C7 scanner smoke integration" {
         assert ¬ recorded_diagnostics_equal(dup, changed)
         let list<response.RecordedDiagnostic> single ← encode_diagnostics([d1])
         assert ¬ recorded_diagnostics_equal(dup, single)
+    }
+
+    test "loads Norma library_members from relative locale and workspace context/norma/locale" {
+        let LocaleEnv rel_env ← resolve_locale_env("", "locale", null)
+        let pk.LocalePackStore ∪ none rel_store ← rel_env.store
+        assert rel_store ⊭ none
+        if rel_store ⊨ none then panic "expected relative locale store"
+        assert (rel_env.norma_locale_root ⁇ "") ≡ "native/norma/locale"
+        let pk.LocalePack ∪ none rel_en ← rel_store.packs.get("en")
+        assert rel_en ⊭ none
+        if rel_en ⊨ none then panic "expected en pack"
+        assert rel_en.member_entries.length() ≻ 0
+
+        let string ws ← fs.create_temp_dir("", "radix-norma-ws-") ⊥ ""
+        assert ws.length() ≻ 0
+
+        do {
+            fs.create_dir(fs.join([ws, "context", "locale", "en"]))
+            fs.create_dir(fs.join([ws, "context", "locale", "la"]))
+            fs.create_dir(fs.join([ws, "context", "norma", "locale", "en"]))
+            fs.create_dir(fs.join([ws, "context", "norma", "locale", "la"]))
+            fs.write_file(fs.join([ws, "context", "locale", "en", "pack.toml"]), fs.read_file<string>("locale/en/pack.toml"))
+            fs.write_file(fs.join([ws, "context", "locale", "la", "pack.toml"]), fs.read_file<string>("locale/la/pack.toml"))
+            fs.write_file(fs.join([ws, "context", "norma", "locale", "en", "pack.toml"]), fs.read_file<string>("native/norma/locale/en/pack.toml"))
+            fs.write_file(fs.join([ws, "context", "norma", "locale", "la", "pack.toml"]), fs.read_file<string>("native/norma/locale/la/pack.toml"))
+        }
+        catch err {
+            panic "failed to populate workspace fixture: §"(err)
+        }
+
+        let LocaleEnv ws_env ← resolve_locale_env(ws, null, null)
+        let pk.LocalePackStore ∪ none ws_store ← ws_env.store
+        assert ws_store ⊭ none
+        if ws_store ⊨ none then panic "expected workspace locale store"
+        assert (ws_env.norma_locale_root ⁇ "") ≡ fs.join([ws, "context", "norma", "locale"])
+        let pk.LocalePack ∪ none ws_en ← ws_store.packs.get("en")
+        let pk.LocalePack ∪ none ws_la ← ws_store.packs.get("la")
+        assert ws_en ⊭ none and ws_la ⊭ none
+        if ws_en ⊨ none or ws_la ⊨ none then panic "expected en and la packs"
+        assert ws_en.member_entries.length() ≻ 0
+        assert ws_la.member_entries.length() ≻ 0
+        fs.remove_tree(ws) ⊥ pass
+    }
+
+    test "keeps item.locale in effective_locale provenance on frontmatter mismatch" {
+        let LocaleEnv env ← load_locale_env("locale", "native/norma/locale")
+        let string la_src ← «+++ toml↵locale = "la"↵↵+++ faber↵incipit {}↵»
+        let request.BatchCaseRequest req_en ← make_case("mismatch.fab", "mismatch.fab", la_src, "en", true, false)
+        let response.ProviderInfo prov ← test_provider()
+        let ScanSmokeResult res ← scan_document_smoke(5 ↦ unsigned, req_en, la_src, env, prov, "native_worker")
+        assert (res.selected_locale ⁇ "") ≡ "la"
+        assert res.response.provenance.effective_locale ≡ "en"
+        mut string validate_err ← "ok"
+
+        do {
+            response.validate_response_against_request(req_en, res.response, prov, request.default_limits())
+        }
+        catch err {
+            validate_err ← request.error_kind(err)
+        }
+
+        assert validate_err ≡ "ok"
+        let string wire ← response.serialize_response_record(res.response, request.default_limits()) ⊥ ""
+        assert wire.contains(«"effective_locale":"en"»)
     }
 }
