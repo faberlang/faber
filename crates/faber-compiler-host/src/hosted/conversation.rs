@@ -581,7 +581,9 @@ impl State {
         let ids: Vec<i64> = self.active.keys().copied().collect();
         for id in ids {
             if let Some(result) = self.mesh.take_completion(id) {
-                let active = self.active.remove(&id).expect("active RPC");
+                let Some(active) = self.active.remove(&id) else {
+                    continue;
+                };
                 if let Some(call) = active.completion {
                     done.push((
                         call,
@@ -778,11 +780,11 @@ impl State {
             done.push((cmd.call, Err("missing message".into())));
             return;
         };
-        let incoming = self
-            .incoming
-            .remove(&token)
-            .expect("validated token")
-            .envelope;
+        let Some(incoming) = self.incoming.remove(&token) else {
+            done.push((cmd.call, Err("invalid or expired token".into())));
+            return;
+        };
+        let incoming = incoming.envelope;
         let envelope = AgentEnvelope {
             origin: incoming.destination,
             destination: incoming.origin,
@@ -834,7 +836,9 @@ impl State {
                 let Ok(token) = self.allocate() else {
                     return;
                 };
-                let session = self.sessions.get_mut(&owner).expect("authorized session");
+                let Some(session) = self.sessions.get_mut(&owner) else {
+                    return;
+                };
                 let mut output = peer_output(&envelope);
                 output["token"] = json!(token);
                 output["conversation"] = json!(envelope.conversation);
@@ -866,15 +870,14 @@ impl State {
             let Some(session) = self.sessions.get_mut(&owner) else {
                 continue;
             };
-            if session
-                .waiting
-                .as_ref()
-                .is_some_and(|c| c.cancelled.load(Ordering::Acquire) || c.expires <= now)
+            if let Some(call) = session.waiting.as_ref()
+                && (call.cancelled.load(Ordering::Acquire) || call.expires <= now)
+                && let Some(call) = session.waiting.take()
             {
                 self.waiting_count -= 1;
                 self.waiting_owners.remove(&owner);
                 done.push((
-                    session.waiting.take().expect("waiting"),
+                    call,
                     Err("local cancellation or deadline; remote outcome unconfirmed".into()),
                 ));
             }

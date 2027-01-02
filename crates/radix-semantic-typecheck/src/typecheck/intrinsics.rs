@@ -4281,10 +4281,7 @@ fn resolve_return_type(
             fields.insert(left_sym, left_pt);
             fields.insert(right_sym, right_pt);
             let pair_ty = checker.types.intern(Type::Record(fields));
-            let _ = checker.types.primitive(Primitive::Bool);
-            let _ = checker.types.primitive(Primitive::Int);
-            let _ = checker.types.primitive(Primitive::Void);
-            let _ = checker
+            checker
                 .types
                 .sized_numeric(Primitive::Int, NumericWidth::Inf);
             checker.types.array(pair_ty)

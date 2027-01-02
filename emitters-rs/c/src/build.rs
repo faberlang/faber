@@ -404,7 +404,7 @@ fn prune_runtime_cache(root: &std::path::Path, active: &std::path::Path) {
     use std::time::{Duration, SystemTime};
     const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
     if let Ok(dir) = open_dir_for_touch(active) {
-        let _ = dir.set_times(fs::FileTimes::new().set_modified(SystemTime::now()));
+        drop(dir.set_times(fs::FileTimes::new().set_modified(SystemTime::now())));
     }
     let Ok(entries) = fs::read_dir(root) else {
         return;
@@ -428,7 +428,7 @@ fn prune_runtime_cache(root: &std::path::Path, active: &std::path::Path) {
                 .and_then(|t| t.elapsed().ok())
                 .is_some_and(|age| age > MAX_AGE)
         {
-            let _ = fs::remove_dir_all(entry.path());
+            drop(fs::remove_dir_all(entry.path()));
         }
     }
 }

@@ -295,7 +295,6 @@ fn encode(content: &Content) -> Result<String, String> {
     }
     .filter(|n| *n <= MAX_ENTRY_BYTES)
     .ok_or("history entry byte limit exceeded")?;
-    let _ = size;
     let value = match content {
         Content::RawMessage { role, body, .. } => json!({"kind":"message", "role":format!("{role:?}").to_lowercase(), "body":body}),
         Content::Message { role, origin, body } => json!({"kind":"message", "role":format!("{role:?}").to_lowercase(), "origin":origin,"body":body}),

@@ -888,7 +888,7 @@ pub fn generate_stmt(
             write_expr_stmt(codegen, expr, writer, current_return_ty)?;
         }
         HirStatementKind::ReturnThread(value) => {
-            if value.is_some() || codegen.kernel_launch().is_none() {
+            if value.is_some() {
                 return Err(CodegenError::not_yet(
                     "return thread lowering is pending".to_owned(),
                     vec![DiagnosticArg::new(
@@ -897,7 +897,15 @@ pub fn generate_stmt(
                     )],
                 ));
             }
-            let launch = codegen.kernel_launch().expect("checked lane launch");
+            let Some(launch) = codegen.kernel_launch() else {
+                return Err(CodegenError::not_yet(
+                    "return thread lowering is pending".to_owned(),
+                    vec![DiagnosticArg::new(
+                        "issue",
+                        "return_thread_lowering_pending",
+                    )],
+                ));
+            };
             writer.writeln(&format!("continue {}", launch.return_label));
         }
         HirStatementKind::ReduceNext(value) => {

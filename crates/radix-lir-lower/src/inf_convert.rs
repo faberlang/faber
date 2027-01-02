@@ -1109,16 +1109,18 @@ impl FnLowerer<'_> {
                 Ok(true)
             }
             // `valor ∪ none -> inf`
-            (LoweredValue::Physical { addr, layout, .. }, ValueRepr::Handle(HandleKind::Inf))
-                if matches!(
-                    &layout.kind,
-                    AggregateLayoutKind::Option { payload, .. }
-                        if matches!(payload.as_ref(), ValueRepr::Handle(HandleKind::Value))
-                ) =>
+            (
+                LoweredValue::Physical {
+                    addr, ref layout, ..
+                },
+                ValueRepr::Handle(HandleKind::Inf),
+            ) if let AggregateLayoutKind::Option {
+                payload,
+                payload_offset,
+                ..
+            } = &layout.kind
+                && matches!(payload.as_ref(), ValueRepr::Handle(HandleKind::Value)) =>
             {
-                let AggregateLayoutKind::Option { payload_offset, .. } = layout.kind else {
-                    unreachable!()
-                };
                 let tag = self.alloc_val();
                 cursor.insts.push(Inst {
                     results: vec![(tag, Ty::I8)],
@@ -1134,7 +1136,7 @@ impl FnLowerer<'_> {
                     results: vec![(payload_ptr, Ty::Ptr)],
                     op: Op::Load {
                         addr,
-                        offset: i32::try_from(payload_offset).unwrap_or(8),
+                        offset: i32::try_from(*payload_offset).unwrap_or(8),
                         ty: Ty::Ptr,
                         flags: MemFlags::natural(),
                     },

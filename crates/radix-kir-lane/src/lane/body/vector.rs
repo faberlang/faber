@@ -1002,7 +1002,7 @@ impl Body<'_> {
                 lanes
             }
             4 => self.extract_wide_load(&buffer, base_index, AccessWidth::W4, 4),
-            _ => unreachable!("extent checked to be in {{2, 3, 4}}"),
+            _ => return Err(internal("extent checked to be in {2, 3, 4}")),
         };
         for ((var, carrier), lane) in vars.into_iter().zip(lanes) {
             let lane = if narrows {
@@ -1120,7 +1120,7 @@ impl Body<'_> {
                     align,
                 });
             }
-            _ => unreachable!("extent checked to be in {{2, 3, 4}}"),
+            _ => return Err(internal("extent checked to be in {2, 3, 4}")),
         }
         Ok(())
     }

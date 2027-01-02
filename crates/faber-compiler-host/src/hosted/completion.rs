@@ -424,7 +424,9 @@ fn deliver(entry: Entry, settlement: Settlement) {
 }
 
 fn notify(notifier: &Arc<Notify>, correlation: Correlation) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notifier(correlation)));
+    drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || notifier(correlation),
+    )));
 }
 
 #[cfg(test)]

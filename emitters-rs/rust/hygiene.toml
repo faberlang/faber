@@ -4,14 +4,13 @@ exclude_path_suffixes = [
 ]
 
 [budgets]
-    # WHY: minted at D-03 baseline; frozen, not audited here.
-unwrap = 25
-expect = 4
-    # WHY: minted at D-03 baseline; frozen, not audited here.
+unwrap = 0
+    # WHY: two serde_json serializations in protocol.rs (capabilities and refusal structs).
+expect = 2
 panic = 0
 unreachable = 0
 todo = 0
 unimplemented = 0
-let_underscore = 3
-inline_test_modules = 3
-test_attr_in_production = 3
+let_underscore = 2
+inline_test_modules = 0
+test_attr_in_production = 0

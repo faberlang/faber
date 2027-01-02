@@ -684,7 +684,7 @@ impl TypeChecker<'_> {
             {
                 match dom.specialize(&size_args, self.types) {
                     Ok(spec) => {
-                        let _ = self.validate_space_domain_metrics(&spec, span);
+                        self.validate_space_domain_metrics(&spec, span);
                         Some(spec)
                     }
                     Err(err) => {

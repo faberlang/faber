@@ -1094,7 +1094,6 @@ impl FunctionBuilder<'_> {
             self.switch_to(admitted);
             match action {
                 DependentVisitAction::Loop {
-                    binding,
                     point_ty,
                     point_local,
                     prelude_entries,
@@ -1128,7 +1127,6 @@ impl FunctionBuilder<'_> {
                         );
                         saved_prelude.push(def_id);
                     }
-                    let _ = binding;
                     self.scopes.breakables.push(BreakableContext {
                         lane_exit: None,
                         perge_target: Some(skip),
@@ -1683,7 +1681,7 @@ impl FunctionBuilder<'_> {
                         SpacePredicateBinOp::Shl => (MirBinOp::Shl, op_ty),
                         SpacePredicateBinOp::Shr => (MirBinOp::Shr, op_ty),
                         SpacePredicateBinOp::And | SpacePredicateBinOp::Or | SpacePredicateBinOp::TrueDiv => {
-                            unreachable!()
+                            return None;
                         }
                     };
                     let res = self.binary_temp(mir_op, lval, rval, MirType::semantic(res_ty), span);

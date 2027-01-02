@@ -22,17 +22,17 @@ impl Observer {
             assert!(records.is_none(), "observer already installed");
             *records = Some(Vec::new());
         });
-        let _ = radix_program_core::read_observer::install_hook(Some(record));
+        radix_program_core::read_observer::install_hook(Some(record));
         Self(std::marker::PhantomData)
     }
     pub fn collect(self) -> Vec<(Kind, PathBuf)> {
-        let _ = radix_program_core::read_observer::install_hook(None);
-        RECORDS.with(|records| records.borrow_mut().take().unwrap())
+        radix_program_core::read_observer::install_hook(None);
+        RECORDS.with(|records| records.borrow_mut().take().unwrap_or_default())
     }
 }
 impl Drop for Observer {
     fn drop(&mut self) {
-        let _ = radix_program_core::read_observer::install_hook(None);
+        radix_program_core::read_observer::install_hook(None);
         RECORDS.with(|records| {
             records.borrow_mut().take();
         });

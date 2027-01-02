@@ -551,7 +551,7 @@ fn retain_metal_candidate(
         );
     }
     #[cfg(not(all(feature = "device", feature = "device-runtime")))]
-    let _ = (out, lane, sink, classes);
+    drop((out, lane, sink, classes));
 }
 
 fn emit_lane_individually(

@@ -348,13 +348,11 @@ pub fn recognize(kernel: &Kernel) -> Result<Reduction, String> {
         return Err("unsupported effect or fault".into());
     }
     find(&kernel.body, &mut Env::new(), &mut Vec::new(), &mut found);
-    if found.len() != 1 {
-        return Err(format!(
-            "expected one recognized loop, found {}",
-            found.len()
-        ));
-    }
-    let (reduction, accumulator) = found.pop().unwrap();
+    let len = found.len();
+    let mut iter = found.into_iter();
+    let (Some((reduction, accumulator)), None) = (iter.next(), iter.next()) else {
+        return Err(format!("expected one recognized loop, found {len}"));
+    };
     if !valid_store(&kernel.body, accumulator) {
         return Err("unexpected output store".into());
     }

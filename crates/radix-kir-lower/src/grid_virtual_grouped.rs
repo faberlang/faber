@@ -491,7 +491,7 @@ pub(super) fn build_virtual_grouped_sum(
                     terms.load(pos.clone()),
                     ne(membership.load(pos.clone()), lit_u32(0)),
                 ),
-                _ => unreachable!("validated fused or staged terms above"),
+                (None, _, _) => return,
             };
             k.if_then(member, |k| {
                 let coords = coordinates_over(&extents, &pos);

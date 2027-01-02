@@ -600,7 +600,12 @@ impl KernelPrinter<'_> {
                     false,
                 )?,
             };
-            let base = base.as_ref().expect("non-residual store has base");
+            let Some(base) = base.as_ref() else {
+                return Err(PrintError::internal(
+                    "non-residual store missing base",
+                    "ptx",
+                ));
+            };
             let offset = self.tile_offset(&rows[index], &cols[index], &pitch, false);
             let address = self.tile_element(base, &offset);
             self.line(format!(

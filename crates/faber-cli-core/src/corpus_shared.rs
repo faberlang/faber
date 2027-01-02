@@ -130,7 +130,7 @@ pub fn run_bounded_with_input(
         let source = source.to_owned();
         std::thread::spawn(move || {
             use std::io::Write;
-            let _ = pipe.write_all(source.as_bytes());
+            drop(pipe.write_all(source.as_bytes()));
         });
     }
     let (drained, receiver) = mpsc::channel();

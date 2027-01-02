@@ -850,7 +850,7 @@ impl FnLowerer<'_> {
                         info: info.clone(),
                     },
                     ValueRepr::Handle(k) => LoweredValue::Handle { ptr, kind: *k },
-                    _ => unreachable!(),
+                    _ => return Err(refuse("runtime-call-promote", &self.name)),
                 };
                 match self.emit_graph_value(
                     GraphOp::Promote { child },

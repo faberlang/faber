@@ -895,7 +895,7 @@ impl FnLowerer<'_> {
             ..
         } = &opt_layout.kind
         else {
-            unreachable!();
+            return Err(refuse("runtime-call-sermo", &self.name));
         };
         let class = self.emit_const(&mut cursor.insts, Constant::I32(VALOR_CLASS_NIHIL as i32));
         let zero_origin = self.emit_const(&mut cursor.insts, Constant::I32(0));

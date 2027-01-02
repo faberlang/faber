@@ -26,10 +26,9 @@ pub struct AgentArgs {
 }
 
 /// Dispatch `faber agent`.
-pub fn cmd_agent(args: &AgentArgs) {
+pub fn cmd_agent(#[cfg_attr(not(feature = "agent"), allow(unused_variables))] args: &AgentArgs) {
     #[cfg(not(feature = "agent"))]
     {
-        let _ = args;
         eprintln!("error: `faber agent` requires the `agent` feature (spike build)");
         exit_status::exit_usage();
     }

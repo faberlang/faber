@@ -553,7 +553,7 @@ pub(crate) fn escape_swift_string(s: &str) -> String {
             '\r' => out.push_str("\\r"),
             '\0' => out.push_str("\\0"),
             ch if (ch as u32) < 0x20 || ch == '\x7F' => {
-                let _ = write!(out, "\\u{{{:04X}}}", ch as u32);
+                out.push_str(&format!("\\u{{{:04X}}}", ch as u32));
             }
             ch => out.push(ch),
         }

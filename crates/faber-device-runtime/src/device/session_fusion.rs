@@ -269,10 +269,13 @@ impl SessionKernelDispatcher {
         s.commands += 1;
         s.revision = self.session.proven_revision();
         s.fast_calls += 1;
-        let count = entry
+        let Some(count) = entry
             .and_then(|entry| self.kir_launches.get_mut(entry))
             .and_then(|counts| counts.first_mut())
-            .expect("validated launch counter");
+        else {
+            self.session.flush_proven()?;
+            return Ok(false);
+        };
         *count += 1;
         if !s.awaiting_combine {
             s.awaiting_combine = true;
@@ -480,10 +483,10 @@ impl SessionKernelDispatcher {
                     },
                 );
             }
-            let cached = self
-                .metal_fused_cache
-                .get(&key)
-                .expect("cache entry was inserted");
+            let Some(cached) = self.metal_fused_cache.get(&key) else {
+                self.session.flush_proven()?;
+                return Ok(false);
+            };
             let plan = Arc::clone(&cached.plan);
             if plan.rows == 0
                 || plan.rows % s.producer_plan.rows != 0
@@ -538,7 +541,10 @@ impl SessionKernelDispatcher {
     }
 
     fn finish_fusion_pair(&mut self, mut s: FusionState) -> HostResult<bool> {
-        let c = s.combine.as_ref().expect("combine was installed");
+        let Some(c) = s.combine.as_ref() else {
+            self.session.flush_proven()?;
+            return Ok(false);
+        };
         if u64::from(s.pairs) * u64::from(s.producer_plan.rows) == u64::from(c.plan.rows) {
             let fused_slots = [
                 s.producer_slots[1].clone(),

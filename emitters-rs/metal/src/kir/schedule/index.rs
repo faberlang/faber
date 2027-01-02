@@ -218,7 +218,7 @@ fn render(
             if std::mem::discriminant(&a.kind) != std::mem::discriminant(&b.kind) {
                 return Err("mixed signedness in index select".into());
             }
-            let (yes, no) = if then.as_ref() == cond_compare_left(cond) {
+            let (yes, no) = if then.as_ref() == cond_compare_left(cond)? {
                 (&a.index.text, &b.index.text)
             } else {
                 (&b.index.text, &a.index.text)
@@ -257,11 +257,13 @@ fn render(
     }
 }
 
-fn cond_compare_left(cond: &Expr) -> &Expr {
+fn cond_compare_left(cond: &Expr) -> Result<&Expr, String> {
     if let Expr::Compare(_, left, _) = cond {
-        left
+        Ok(left)
     } else {
-        unreachable!()
+        Err(format!(
+            "expected compare condition in select, got {cond:?}"
+        ))
     }
 }
 
@@ -549,7 +551,7 @@ fn remap_expr(expr: &Expr, extent: u32, per_outer: u32, depth: usize) -> Result<
             ..
         } => remap_expr(value, extent, per_outer, depth + 1),
         Expr::Arith(
-            op @ (ArithOp::Add
+            ArithOp::Add
             | ArithOp::Sub
             | ArithOp::Mul
             | ArithOp::Div
@@ -557,11 +559,10 @@ fn remap_expr(expr: &Expr, extent: u32, per_outer: u32, depth: usize) -> Result<
             | ArithOp::Shr
             | ArithOp::BitAnd
             | ArithOp::BitOr
-            | ArithOp::BitXor),
+            | ArithOp::BitXor,
             a,
             b,
         ) => {
-            let _ = op;
             remap_expr(a, extent, per_outer, depth + 1)?;
             remap_expr(b, extent, per_outer, depth + 1)
         }

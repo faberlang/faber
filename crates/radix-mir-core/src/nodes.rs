@@ -3298,10 +3298,9 @@ pub fn norma_symbol(module: &str, source: u32) -> Option<String> {
     {
         return None;
     }
-    use std::fmt::Write as _;
     let mut name = String::from("faber_norma_v1_");
     for byte in module.bytes() {
-        write!(name, "{byte:02x}").expect("write into String");
+        name.push_str(&format!("{byte:02x}"));
     }
     Some(format!("{name}_{source}"))
 }

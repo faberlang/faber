@@ -1516,9 +1516,8 @@ impl FnLowerer<'_> {
         info: ScalarInfo,
         cases: &[radix_mir_core::MirSwitchCase],
         default_bb: radix_lir::BlockId,
-        cursor: &mut BlockCursor,
+        _cursor: &mut BlockCursor,
     ) -> Result<Term, LowerError> {
-        let _ = cursor;
         let is_unsigned = info.is_unsigned() || info.is_raw_bits();
         let range = info.int_range();
         let mut next = default_bb;

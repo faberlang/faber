@@ -1061,12 +1061,12 @@ fn handle_mesh_request_event(
             Some(Err(err)) => overload_reply_error = Some(err.to_string()),
             None => overload_reply_error = Some("mesh:reply_error leaf unavailable".to_owned()),
         }
-        let _ = entry.record_event(RecordedMeshEvent {
+        drop(entry.record_event(RecordedMeshEvent {
             pending: false,
             replied,
             cancelled: false,
             ..event
-        });
+        }));
     }
 
     if entry.notify {

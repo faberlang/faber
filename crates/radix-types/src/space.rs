@@ -2698,10 +2698,11 @@ impl SpaceDomainSpec {
             };
         }
 
-        let concrete_extents: Vec<u64> = shape
-            .iter()
-            .map(|e| e.expect("capacity is Some so every axis extent is concrete"))
-            .collect();
+        let Some(concrete_extents) = shape.iter().copied().collect::<Option<Vec<u64>>>() else {
+            return SpaceCardinality::Unknown {
+                reason: SpaceCardinalityUnknownReason::Symbolic,
+            };
+        };
         self.count_constrained_streaming(&concrete_extents, types, budget, visited, memo)
     }
 
@@ -2830,14 +2831,9 @@ impl SpaceDomainSpec {
         let mut memo = FxHashMap::default();
         let mut resolved_axes = Vec::with_capacity(self.axes.len());
         for axis in &self.axes {
-            let ext = match axis_extent_with_budget(
-                axis,
-                types,
-                EXACT_COUNT_BUDGET,
-                &mut visited,
-                &mut memo,
-            ) {
-                AxisExtentResult::Concrete(ext) => ext,
+            match axis_extent_with_budget(axis, types, EXACT_COUNT_BUDGET, &mut visited, &mut memo)
+            {
+                AxisExtentResult::Concrete(_) => {}
                 AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
                     bound,
                     limit,
@@ -2856,8 +2852,7 @@ impl SpaceDomainSpec {
                 AxisExtentResult::Arithmetic(err) => {
                     return Err(map_index_error(err));
                 }
-            };
-            let _ = ext;
+            }
             let resolved_domain = axis.domain.resolve_concrete(types)?;
             resolved_axes.push(SpaceAxisSpec {
                 def_id: axis.def_id,
@@ -3018,7 +3013,7 @@ impl SpaceDomainSpec {
         coords: &[SpaceAxisValue],
         types: &TypeTable,
     ) -> Result<bool, SpaceDecodeError> {
-        let _ = encode_coordinates_impl(&self.axes, coords, Some(types))?;
+        encode_coordinates_impl(&self.axes, coords, Some(types))?;
         self.eval_predicate_with_types(coords, types)
             .map_err(SpaceDecodeError::from_predicate_error)
     }
@@ -3610,7 +3605,7 @@ impl<'a> SpaceCoordinateCodec<'a> {
         &self,
         coords: &[SpaceAxisValue],
     ) -> Result<bool, SpaceDecodeError> {
-        let _ = encode_coordinates_impl(&self.spec.axes, coords, Some(self.types))?;
+        encode_coordinates_impl(&self.spec.axes, coords, Some(self.types))?;
         self.spec
             .eval_predicate_with_types(coords, self.types)
             .map_err(SpaceDecodeError::from_predicate_error)
@@ -3710,8 +3705,7 @@ impl SpaceAxisDomain {
                 }
                 let lo = resolve_concrete_int(start, Some(types))?;
                 let hi = resolve_concrete_int(end, Some(types))?;
-                let _ =
-                    compute_int_range_count(lo, hi, *inclusive, *step).map_err(map_index_error)?;
+                compute_int_range_count(lo, hi, *inclusive, *step).map_err(map_index_error)?;
                 Ok(Self::IntRange {
                     start: SpaceAxisValue::Int(lo),
                     end: SpaceAxisValue::Int(hi),
@@ -4148,29 +4142,27 @@ impl SpaceAxisSpec {
     ) -> Result<u64, SpaceDecodeError> {
         let mut visited = FxHashSet::default();
         let mut memo = FxHashMap::default();
-        let _ =
-            match axis_extent_with_budget(self, types, EXACT_COUNT_BUDGET, &mut visited, &mut memo)
-            {
-                AxisExtentResult::Concrete(extent) => extent,
-                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
-                    bound,
+        match axis_extent_with_budget(self, types, EXACT_COUNT_BUDGET, &mut visited, &mut memo) {
+            AxisExtentResult::Concrete(_) => {}
+            AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::BudgetExceeded {
+                bound,
+                limit,
+            }) => {
+                return Err(SpaceDecodeError::BudgetExceeded {
+                    bound: bound.to_u128().unwrap_or(u128::MAX),
                     limit,
-                }) => {
-                    return Err(SpaceDecodeError::BudgetExceeded {
-                        bound: bound.to_u128().unwrap_or(u128::MAX),
-                        limit,
-                    });
-                }
-                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
-                    return Err(SpaceDecodeError::from_predicate_error(err));
-                }
-                AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
-                    return Err(SpaceDecodeError::SymbolicDomain);
-                }
-                AxisExtentResult::Arithmetic(err) => {
-                    return Err(map_index_error(err));
-                }
-            };
+                });
+            }
+            AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::PredicateError(err)) => {
+                return Err(SpaceDecodeError::from_predicate_error(err));
+            }
+            AxisExtentResult::Deferred(SpaceCardinalityUnknownReason::Symbolic) => {
+                return Err(SpaceDecodeError::SymbolicDomain);
+            }
+            AxisExtentResult::Arithmetic(err) => {
+                return Err(map_index_error(err));
+            }
+        }
         let declared_space = axis_ty_space_ref(self.ty, types);
         self.domain.encode_value_for_axis(
             self.order,
@@ -5030,12 +5022,12 @@ fn ensure_all_axis_values_concrete_visited(
         match &axis.domain {
             SpaceAxisDomain::Values(values) => {
                 for val in values {
-                    let _ = resolve_concrete_axis_value(val, types)?;
+                    resolve_concrete_axis_value(val, types)?;
                 }
             }
             SpaceAxisDomain::IntRange { start, end, .. } => {
-                let _ = resolve_concrete_int(start, types)?;
-                let _ = resolve_concrete_int(end, types)?;
+                resolve_concrete_int(start, types)?;
+                resolve_concrete_int(end, types)?;
             }
             SpaceAxisDomain::Space(source_ref) => {
                 let Some(types) = types else {
@@ -5804,7 +5796,7 @@ pub(crate) fn eval_predicate_binary(
         | SpacePredicateBinOp::Shl
         | SpacePredicateBinOp::Shr => eval_predicate_bitwise(op, lhs, rhs),
         SpacePredicateBinOp::And | SpacePredicateBinOp::Or => {
-            unreachable!("short-circuit logical operators handled before binary evaluation")
+            Err(SpacePredicateEvalError::TypeMismatch)
         }
     }
 }
@@ -5834,7 +5826,7 @@ fn eval_predicate_arith(
                         .ok_or(SpacePredicateEvalError::ArithmeticOverflow)?;
                     b.checked_mul(q).and_then(|prod| a.checked_sub(prod))
                 }
-                _ => unreachable!("non-arithmetic op"),
+                _ => return Err(SpacePredicateEvalError::TypeMismatch),
             };
             out.map(SpaceAxisValue::Int)
                 .ok_or(SpacePredicateEvalError::ArithmeticOverflow)
@@ -5851,7 +5843,7 @@ fn eval_predicate_arith(
                 SpacePredicateBinOp::Mul => a * b,
                 SpacePredicateBinOp::Div => a / b,
                 SpacePredicateBinOp::Mod => a % b,
-                _ => unreachable!("non-arithmetic op"),
+                _ => return Err(SpacePredicateEvalError::TypeMismatch),
             };
             if out.is_finite() {
                 Ok(SpaceAxisValue::FloatBits(
@@ -5900,7 +5892,7 @@ fn eval_predicate_bitwise(
                 a >> shift
             }
         }
-        _ => unreachable!("non-bitwise op"),
+        _ => return Err(SpacePredicateEvalError::TypeMismatch),
     };
     Ok(SpaceAxisValue::Int(out))
 }
@@ -5936,7 +5928,7 @@ fn eval_predicate_order(
         SpacePredicateBinOp::LtEq => cmp.is_le(),
         SpacePredicateBinOp::Gt => cmp.is_gt(),
         SpacePredicateBinOp::GtEq => cmp.is_ge(),
-        _ => unreachable!("non-ordering op"),
+        _ => return Err(SpacePredicateEvalError::TypeMismatch),
     })
 }
 

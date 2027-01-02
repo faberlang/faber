@@ -1494,7 +1494,7 @@ impl FnLowerer<'_> {
                     base_place: origin,
                 }
             }
-            _ => unreachable!(),
+            _ => return Err(refuse("runtime-call-convert", &self.name)),
         };
         self.write_opt_dest(dest, val, cur, comp)?;
         Ok(true)

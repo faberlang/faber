@@ -223,19 +223,16 @@ impl FnLowerer<'_> {
                         Some(len),
                     )
                 }
-                LoweredValue::Physical { addr, layout, .. }
-                    if matches!(layout.kind, AggregateLayoutKind::BoundedArray { .. }) =>
+                LoweredValue::Physical {
+                    addr, ref layout, ..
+                } if let AggregateLayoutKind::BoundedArray {
+                    elem,
+                    elem_stride,
+                    data_offset,
+                    ..
+                } = &layout.kind =>
                 {
-                    let AggregateLayoutKind::BoundedArray {
-                        elem,
-                        elem_stride,
-                        data_offset,
-                        ..
-                    } = layout.kind
-                    else {
-                        unreachable!()
-                    };
-                    let elem_repr = *elem;
+                    let elem_repr = *elem.clone();
                     if !is_supported_elem_repr(&elem_repr) {
                         return Err(refuse("runtime-call-collection", &self.name));
                     }
@@ -244,8 +241,8 @@ impl FnLowerer<'_> {
                         LiftOperandSource::BoundedArray {
                             addr,
                             elem_repr,
-                            elem_stride,
-                            data_offset,
+                            elem_stride: *elem_stride,
+                            data_offset: *data_offset,
                         },
                         Some(len),
                     )

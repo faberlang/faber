@@ -1463,10 +1463,12 @@ pub(crate) fn write_indexed_list_alias(
     emitter: &mut ExprEmitter<'_, '_>,
     def_id: DefId,
 ) -> Result<(), CodegenError> {
-    let projection = emitter
-        .codegen
-        .indexed_list_alias(def_id)
-        .expect("planned indexed alias");
+    let Some(projection) = emitter.codegen.indexed_list_alias(def_id) else {
+        return Err(CodegenError::not_yet(
+            "missing planned indexed list alias",
+            vec![],
+        ));
+    };
     let name = emitter.codegen.temp_name('w', def_id.0);
     emitter.expr_overrides.push((projection.index.id, name));
     emitter.writer.write("(*(");

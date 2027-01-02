@@ -1393,8 +1393,11 @@ impl FnLowerer<'_> {
                             None => too_long,
                         });
                     }
+                    let Some(oob) = oob else {
+                        return Err(refuse("runtime-call-convert", &self.name));
+                    };
                     self.emit_bounded_conv_check(
-                        oob.unwrap(),
+                        oob,
                         handle,
                         conv,
                         &dst_repr,
@@ -1682,7 +1685,7 @@ impl FnLowerer<'_> {
                         completed,
                     )?
                 }
-                _ => unreachable!(),
+                _ => return Err(refuse("runtime-call-convert", &self.name)),
             };
             completed.push(Block {
                 id: fail_cursor.cur_bb_id,

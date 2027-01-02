@@ -566,10 +566,10 @@ enum IndexWord {
 }
 
 impl IndexWord {
-    fn lit(self, value: u64) -> Expr {
+    fn lit(self, value: u32) -> Expr {
         match self {
-            Self::U32 => lit_u32(u32::try_from(value).expect("u32 grid index literal")),
-            Self::U64 => lit_u64(value),
+            Self::U32 => lit_u32(value),
+            Self::U64 => lit_u64(u64::from(value)),
         }
     }
 
@@ -2663,8 +2663,8 @@ fn bind_slot_value(
     } else {
         // The strides the element rederives per index are loop-invariant: the
         // block stride and this slot's offset bind once, ahead of the fold.
-        let stride = kernel.bind(wrap_mul(word.lit(block), wide(w.clone())));
-        let offset = kernel.bind(wrap_mul(wide(slot.clone()), word.lit(block)));
+        let stride = kernel.bind(wrap_mul(word.lit(block_u32), wide(w.clone())));
+        let offset = kernel.bind(wrap_mul(wide(slot.clone()), word.lit(block_u32)));
         // The statement-fused term: the lanes compute it here, over this
         // slot's own positions, and the fold below reads what they wrote.
         // Lane 0's element-0 value (shared, behind the barrier) replaces the
@@ -3469,7 +3469,11 @@ fn build_virtual_into(
     target: &Target,
     tier: KernelTier,
 ) -> Result<(), LowerError> {
-    let domain = spec.virtual_domain.as_ref().expect("virtual domain");
+    let Some(domain) = spec.virtual_domain.as_ref() else {
+        return Err(LowerError::NotYet {
+            recipe: "virtual grid reduction missing domain",
+        });
+    };
     let refuse = |recipe| LowerError::NotYet { recipe };
     let arg = is_arg(spec.op);
     let grouped = spec.group.is_some();
@@ -3746,8 +3750,10 @@ fn build_virtual_into(
                 |k| {
                     let zero = if compute == ScalarType::Bool {
                         radix_kir::build::expr::lit_bool(false)
+                    } else if let Some(zero) = identity(FoldOp::Sum, compute) {
+                        zero
                     } else {
-                        identity(FoldOp::Sum, compute).expect("numeric zero")
+                        lit_u32(0)
                     };
                     k.store(terms.at(at.clone()), zero);
                     k.store(membership.at(at.clone()), lit_u32(0));
@@ -3865,7 +3871,7 @@ fn build_virtual_into(
         let member = match (&fused, &membership) {
             (Some(fused), _) => fused.at(&safe).1,
             (None, Some(membership)) => ne(membership.load(safe), lit_u32(0)),
-            _ => unreachable!("virtual plan has membership"),
+            (None, None) => return radix_kir::build::expr::lit_bool(false),
         };
         and(in_bounds, member)
     };
@@ -3875,7 +3881,7 @@ fn build_virtual_into(
         match (&fused, &terms) {
             (Some(fused), _) => fused.at(&safe).0,
             (None, Some(terms)) => terms.load(safe),
-            _ => unreachable!("virtual plan has terms"),
+            (None, None) => lit_u32(0),
         }
     };
     let partial_order = if layout.canonical_float {

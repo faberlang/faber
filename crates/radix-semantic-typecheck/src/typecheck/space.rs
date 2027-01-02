@@ -461,11 +461,7 @@ impl TypeChecker<'_> {
             );
             return self.error_type;
         }
-        let _ = self.types.primitive(Primitive::Bool);
-        let _ = self.types.primitive(Primitive::Int);
-        let _ = self.types.primitive(Primitive::Void);
-        let _ = self
-            .types
+        self.types
             .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
         let elem_ty = self.types.point(opposite_domain);
         self.types.array(elem_ty)
@@ -1207,7 +1203,7 @@ impl TypeChecker<'_> {
                 }
             }
             HirSpaceExprKind::Binder { .. } => {
-                let _ = self.check_binder_expr(body)?;
+                self.check_binder_expr(body)?;
                 Some(radix_types::SpaceBinderFiber::Nested)
             }
             _ => {
@@ -1274,16 +1270,16 @@ impl TypeChecker<'_> {
             }
             // Intern constituent point types so MIR validation and CLIF lowering
             // can resolve tagged sum fields immutably without mutating TypeTable.
-            let _ = self.types.point(domain_ref.clone());
+            self.types.point(domain_ref.clone());
             match &body_fiber {
                 Some(radix_types::SpaceBinderFiber::Constant(fiber_ref)) => {
-                    let _ = self.types.point(fiber_ref.clone());
+                    self.types.point(fiber_ref.clone());
                 }
                 Some(
                     radix_types::SpaceBinderFiber::ConstantDomain { .. }
                     | radix_types::SpaceBinderFiber::Family { .. },
                 ) => {
-                    let _ = self.types.point(body_ref.clone());
+                    self.types.point(body_ref.clone());
                 }
                 Some(radix_types::SpaceBinderFiber::Nested) | None => {}
             }
@@ -1599,7 +1595,7 @@ impl TypeChecker<'_> {
         }
         match self.types.resolve_space_ref_domain(space_ref) {
             Ok(Some(spec)) => {
-                let _ = self.validate_space_domain_metrics(&spec, span);
+                self.validate_space_domain_metrics(&spec, span);
             }
             Ok(None) => {}
             Err(err) => {
@@ -2617,7 +2613,7 @@ impl TypeChecker<'_> {
             let site = StoreSite::new(HirStoreKind::Return)
                 .named(method.name)
                 .with_mismatch_issue(DiagnosticId::SpaceMethodReturnTypeMismatch);
-            let _ = self.check_store_expr(&mut method.body, method.ret_ty, site);
+            self.check_store_expr(&mut method.body, method.ret_ty, site);
         }
 
         // Omit colliding or impure/invalid methods from the domain spec so recovery
@@ -4056,7 +4052,10 @@ fn normalize_space_predicate_with(
                         HirBinOp::LtEq => SpacePredicateBinOp::LtEq,
                         HirBinOp::Gt => SpacePredicateBinOp::Gt,
                         HirBinOp::GtEq => SpacePredicateBinOp::GtEq,
-                        _ => unreachable!(),
+                        _ => {
+                            report(SpacePredicateFail::UnsupportedExpr, inner.span);
+                            return Err(());
+                        }
                     }
                 }
                 HirBinOp::FuzzyEq
@@ -4075,7 +4074,10 @@ fn normalize_space_predicate_with(
                 | HirBinOp::Between
                 | HirBinOp::NotBetween
                 | HirBinOp::Contains
-                | HirBinOp::NotContains => unreachable!("handled above"),
+                | HirBinOp::NotContains => {
+                    report(SpacePredicateFail::UnsupportedExpr, inner.span);
+                    return Err(());
+                }
             };
             match (lhs_opt, rhs_opt) {
                 (Some(l), Some(r)) => Ok(Some(SpacePredicateExpr::Binary {
@@ -5300,7 +5302,7 @@ impl TypeChecker<'_> {
                             );
                             if let Some(value) = &mut field.value {
                                 let site = StoreSite::new(HirStoreKind::Field).named(name);
-                                let _ = self.check_store_expr(value, axis.ty, site);
+                                self.check_store_expr(value, axis.ty, site);
                             }
                             continue;
                         }

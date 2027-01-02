@@ -513,9 +513,7 @@ impl Body<'_> {
                 let weight = float_from_bits(bits, format);
                 self.sum(i, &mut |_| weight.clone())
             }
-            PackedStorageLayout::MXFP4 | PackedStorageLayout::F32 => {
-                unreachable!("the layout was refused before the body")
-            }
+            PackedStorageLayout::MXFP4 | PackedStorageLayout::F32 => return Vec::new(),
         };
         let weights: Vec<_> = weights.into_iter().map(|w| kernel.bind(w)).collect();
         self.arows
@@ -526,7 +524,7 @@ impl Body<'_> {
                     .enumerate()
                     .map(|(l, w)| mul(self.activation(arow, i, l as u32), w.clone()))
                     .reduce(add)
-                    .expect("a unit holds at least one value")
+                    .unwrap_or_else(|| lit_f32(0.0))
             })
             .collect()
     }

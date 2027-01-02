@@ -265,7 +265,12 @@ impl<'i, 'a> Utf16Cursor<'i, 'a> {
             Ok(exact) => exact,
             Err(insert) => insert.saturating_sub(1),
         };
-        let (start, end) = index.line_content_bounds(line).expect("indexed line");
+        let Some((start, end)) = index.line_content_bounds(line) else {
+            return Utf16Position {
+                line: line as u32,
+                character: 0,
+            };
+        };
         let effective = clamped.min(end);
         if line != self.line || effective < self.byte {
             self.line = line;

@@ -190,9 +190,10 @@ pub(super) fn generate_for_guard_view_inner(
     }
 
     if let Some(guard) = view.guard {
-        let break_block = view.guard_break_block().expect("guard present");
-        generate_guard_if_stmt(emitter, guard, &break_block, view.loop_ty, hygiene)?;
-        emitter.writer.ensure_line_start();
+        if let Some(break_block) = view.guard_break_block() {
+            generate_guard_if_stmt(emitter, guard, &break_block, view.loop_ty, hygiene)?;
+            emitter.writer.ensure_line_start();
+        }
     }
 
     if let Some(filter) = view.filter {

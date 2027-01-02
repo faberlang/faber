@@ -158,11 +158,9 @@ impl TypeChecker<'_> {
         // Ensure carrier/host helper types exist in the type table for MIR lowering
         // of bounded mapping-point element packing/unpacking (`#4444`).
         if let CompactFieldElementKind::MappingPoint(mapping) = kind {
-            let _ = self
-                .types
+            self.types
                 .sized_numeric(Primitive::Int, mapping.carrier.numeric_width());
-            let _ = self.types.sized_numeric(Primitive::Int, NumericWidth::Inf);
-            let _ = self.types.primitive(Primitive::Bool);
+            self.types.sized_numeric(Primitive::Int, NumericWidth::Inf);
         }
         // Runtime checks (dynamic extent, live handle, dense kind, stride/offset,
         // byte-count overflow, alignment, bool 0/1 validity, and canonical mapping
@@ -210,7 +208,7 @@ impl TypeChecker<'_> {
         }
         // Ensure the coordinate-list wrapper type exists for MIR masked field access.
         let int_ty = self.number_type();
-        let _ = self.types.array(int_ty);
+        self.types.array(int_ty);
         self.check_conversion_failure_channel(source_ty, target_resolved, span);
         target_resolved
     }
