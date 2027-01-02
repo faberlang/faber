@@ -17,7 +17,6 @@ import from "./literal" let lit_mod
 import from "./module" let mod
 import from "./names" let names_mod
 import from "./types" let types_mod
-import from "./figura" let fig
 
 const string ANNOTATION_FIELD_FINIS = "finis"
 
@@ -457,9 +456,49 @@ class ImportDeclSpec {
 }
 
 @ public
+union TestModifierSpec {
+    ExpectedFailure,
+    Skip {
+        symbol.SymbolId reason
+    },
+    Future {
+        symbol.SymbolId reason
+    },
+    Only,
+    Tag {
+        symbol.SymbolId tag
+    },
+    Timeout {
+        u64 value
+    },
+    Measure,
+    Repeat {
+        u64 value
+    },
+    Flaky {
+        u64 value
+    },
+    OnlyIn {
+        symbol.SymbolId env
+    }
+}
+
+@ public
+class ProbaSpec {
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let list<TestModifierSpec> modifiers
+    let bool is_async
+    let hir.HirBlockId ∪ none body
+}
+
+@ public
 union DeclItemSpec {
     FnDecl {
         CallableSpec spec
+    },
+    ProbaDecl {
+        ProbaSpec spec
     },
     StructDecl {
         StructSpec spec
@@ -1094,10 +1133,10 @@ fn find_kernel_ann(list<AnnotationSpec> anns) → AnnotationSpec ∪ none {
     return null
 }
 
-fn emits_kernel_head(st.PrinterContext ctx, list<AnnotationSpec> anns, ids.DefId ∪ none owner, bool explicit_kernel) → bool {
+fn emits_kernel_head(st.PrinterContext ctx, list<AnnotationSpec> anns, ids.DefId ∪ none owner) → bool {
     let AnnotationSpec ∪ none marker ← find_kernel_ann(anns)
 
-    if marker ⊨ none then return explicit_kernel
+    if marker ⊨ none then return false
 
     if ¬ st.format_style_is_preserve(ctx.format_style) then return true
 
@@ -1105,7 +1144,7 @@ fn emits_kernel_head(st.PrinterContext ctx, list<AnnotationSpec> anns, ids.DefId
 
     if owner ⊭ none and ctx.has_def_flag(owner, st.DEF_FLAG_KERNEL_HEAD) then return true
 
-    return explicit_kernel
+    return false
 }
 
 fn write_filtered_fn_annotations(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<AnnotationSpec> anns, bool skip_kernel, bool skip_route, ids.DefId ∪ none owner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
@@ -1214,7 +1253,7 @@ fn delegate_body_strict(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBl
 fn emit_callable_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, CallableSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     let AnnotationSpec ∪ none route_head ← find_route_head(spec.annotations)
     let bool skip_route ← route_head ⊭ none
-    let bool kernel_head ← ¬ skip_route and emits_kernel_head(ctx, spec.annotations, spec.owner, spec.is_kernel)
+    let bool kernel_head ← ¬ skip_route and emits_kernel_head(ctx, spec.annotations, spec.owner)
 
     if spec.deprecation ⊭ none {
         write_deprecation(ctx, spec.deprecation, mut out)
@@ -1552,28 +1591,12 @@ fn write_space_constraint_body(st.PrinterContext ctx, mod.PrinterHooks hooks, Sp
 fn write_space_applied_arg(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, SpaceAppliedArg arg, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     match arg {
         case TypeArg let ty then write_slot_type(ctx, names, hooks, null, pres.HirTypeSlot.Declared, ty, mut out)
-        case SizeArg let size_id {
-            do {
-                let table.IndexExpr idx_expr ← table.table_get_index(ctx.module_ref.types, size_id)
-                let fig.IndexView view ← fig.inspect_index(idx_expr)
-                out.write(ctx.surface.keyword("magnitudo"))
-                out.write(" ")
-
-                if view.kind ≡ fig.IndexKind.Lit {
-                    out.write("§"(view.lit_value))
-                }
-                elif view.kind ≡ fig.IndexKind.IdxParam {
-                    out.write(ctx.resolve_symbol(symbol.symbol_new(ctx.module_ref.unit.value, view.sym_raw ↦ unsigned)))
-                }
-                else {
-                    throw unknown_decl_error("space_size_arg", "unsupported_index_expr", size_id.index)
-                }
-            }
-            catch err {
-                throw variant TypeLookupError { message ← "space size arg lookup failed for IndexId(§)"(size_id.index), detail ← "IndexId(§)"(size_id.index) }
-            }
+        case SizeArg let size_id then out.write(types_mod.vector_width(ctx, size_id))
+        case PolicyArg let name {
+            out.write(ctx.surface.keyword("via"))
+            out.write(" ")
+            out.write(when name.length() ≡ 0 then "_" else name)
         }
-        case PolicyArg let name then out.write(name)
     }
 }
 
@@ -1672,7 +1695,19 @@ fn write_space_expr_prec(st.PrinterContext ctx, names_mod.NameTable names, mod.P
             write_space_infix(ctx, names, hooks, pool, left, space_binop_glyph(op), right, my_prec, my_prec + 1, parent_prec, mut out)
         }
         case Relation let left, right then write_space_infix(ctx, names, hooks, pool, left, "↔", right, 1, 1, parent_prec + 1, mut out)
-        case Mapping let domain, codomain then write_space_infix(ctx, names, hooks, pool, domain, "→", codomain, 1, 0, parent_prec + 1, mut out)
+        case Mapping let domain, codomain {
+            let SpaceExprNode codomain_node ← lookup_space_node(pool, codomain)
+            mut unsigned right_prec ← 0
+
+            match codomain_node {
+                case Relation let ?, ? {
+                    right_prec ← 1
+                }
+                default then pass
+            }
+
+            write_space_infix(ctx, names, hooks, pool, domain, "→", codomain, 1, right_prec, parent_prec + 1, mut out)
+        }
         case Refine let base, constraints {
             write_space_expr_prec(ctx, names, hooks, pool, base, 4, mut out)
             write_space_refinement(ctx, names, hooks, constraints, mut out)
@@ -1854,7 +1889,30 @@ fn write_import_spec_head(st.PrinterContext ctx, ImportDeclSpec spec, string pat
     }
 }
 
-fn write_selective_import_entries(st.PrinterContext ctx, list<hir.HirImportItem> items, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+fn write_selective_import_entry(st.PrinterContext ctx, names_mod.NameTable names, symbol.SymbolId path_sym, hir.HirImportItem item, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string source_name ← require_name(ctx, item.name, "import_item")
+    let string projected ← names_mod.project_namespace_member(ctx, names, path_sym, item.name) ⁇ source_name
+    out.write(projected)
+
+    if item.alias ⊭ none {
+        let string alias_name ← require_name(ctx, item.alias, "import_alias")
+
+        if alias_name ≢ projected {
+            out.write(" ")
+            out.write(ctx.surface.keyword("ut"))
+            out.write(" ")
+            out.write(alias_name)
+        }
+    }
+    elif projected ≢ source_name and names.selective_def_renames.get(item.def_id.raw) ⊨ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("ut"))
+        out.write(" ")
+        out.write(source_name)
+    }
+}
+
+fn write_selective_import_entries(st.PrinterContext ctx, names_mod.NameTable names, symbol.SymbolId path_sym, list<hir.HirImportItem> items, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     out.write(" ")
     out.write(ctx.surface.keyword("sit"))
     out.write(" {")
@@ -1865,14 +1923,7 @@ fn write_selective_import_entries(st.PrinterContext ctx, list<hir.HirImportItem>
         }
 
         out.write(" ")
-        out.write(require_name(ctx, item.name, "import_item"))
-
-        if item.alias ⊭ none {
-            out.write(" ")
-            out.write(ctx.surface.keyword("ut"))
-            out.write(" ")
-            out.write(require_name(ctx, item.alias, "import_alias"))
-        }
+        write_selective_import_entry(ctx, names, path_sym, item, mut out)
     }
 
     if items.length() ≻ 0 {
@@ -1880,6 +1931,54 @@ fn write_selective_import_entries(st.PrinterContext ctx, list<hir.HirImportItem>
     }
 
     out.writeln("}")
+}
+
+fn all_same_import_local(st.PrinterContext ctx, list<hir.HirImportItem> items, symbol.SymbolId first_local) → bool ⇥ st.PrinterError {
+    let string first_name ← require_name(ctx, first_local, "import_local")
+
+    for from items let item {
+        let symbol.SymbolId local_sym ← item.alias ⁇ item.name
+        let string local_name ← require_name(ctx, local_sym, "import_local")
+
+        if local_name ≢ first_name then return false
+    }
+
+    return true
+}
+
+fn write_non_selective_import_binding(st.PrinterContext ctx, ImportDeclSpec spec, string path, symbol.SymbolId local_sym, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string local_name ← require_name(ctx, local_sym, "import_local")
+
+    if spec.target ⊭ none or spec.is_public or local_name ≢ default_import_name(path) {
+        out.write(" ")
+        out.write(ctx.surface.keyword("sit"))
+        out.write(" ")
+        out.write(local_name)
+    }
+}
+
+fn write_non_selective_import_items(st.PrinterContext ctx, ImportDeclSpec spec, string path, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if spec.items.length() ≡ 0 {
+        write_import_spec_head(ctx, spec, path, mut out)
+        out.newline()
+        return
+    }
+
+    let symbol.SymbolId first_local ← spec.items[0].alias ⁇ spec.items[0].name
+
+    if spec.items.length() ≻ 1 and all_same_import_local(ctx, spec.items, first_local) {
+        write_import_spec_head(ctx, spec, path, mut out)
+        write_non_selective_import_binding(ctx, spec, path, first_local, mut out)
+        out.newline()
+        return
+    }
+
+    for from spec.items let item {
+        let symbol.SymbolId local_sym ← item.alias ⁇ item.name
+        write_import_spec_head(ctx, spec, path, mut out)
+        write_non_selective_import_binding(ctx, spec, path, local_sym, mut out)
+        out.newline()
+    }
 }
 
 @ public
@@ -1892,26 +1991,57 @@ fn emit_import_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.Printe
     }
 
     let string path ← require_name(ctx, spec.path, "import_path")
-    write_import_spec_head(ctx, spec, path, mut out)
 
     if spec.selective {
-        write_selective_import_entries(ctx, spec.items, mut out)
+        write_import_spec_head(ctx, spec, path, mut out)
+        write_selective_import_entries(ctx, names, spec.path, spec.items, mut out)
         return
     }
 
-    if spec.items.length() ≻ 0 {
-        let symbol.SymbolId local_sym ← spec.items[0].alias ⁇ spec.items[0].name
-        let string local_name ← require_name(ctx, local_sym, "import_local")
+    write_non_selective_import_items(ctx, spec, path, mut out)
+}
 
-        if spec.target ⊭ none or spec.is_public or local_name ≢ default_import_name(path) {
-            out.write(" ")
-            out.write(ctx.surface.keyword("sit"))
-            out.write(" ")
-            out.write(local_name)
-        }
+# --- Proba (test) declaration emission ---
+
+fn write_quoted_test_mod(st.PrinterContext ctx, string kw_id, symbol.SymbolId value_sym, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword(kw_id))
+    out.write(" ")
+    lit_mod.write_quoted_text(require_name(ctx, value_sym, "test_modifier"), mut out)
+}
+
+fn write_test_modifier(st.PrinterContext ctx, TestModifierSpec modifier, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match modifier {
+        case ExpectedFailure then out.write(ctx.surface.keyword("erratur"))
+        case Skip let reason then write_quoted_test_mod(ctx, "omitte", reason, mut out)
+        case Future let reason then write_quoted_test_mod(ctx, "futurum", reason, mut out)
+        case Only then out.write(ctx.surface.keyword("solum"))
+        case Tag let tag_sym then write_quoted_test_mod(ctx, "tag", tag_sym, mut out)
+        case Timeout let n then out.write("§ §"(ctx.surface.keyword("temporis"), n))
+        case Measure then out.write(ctx.surface.keyword("metior"))
+        case Repeat let n then out.write("§ §"(ctx.surface.keyword("repete"), n))
+        case Flaky let n then out.write("§ §"(ctx.surface.keyword("fragilis"), n))
+        case OnlyIn let env then write_quoted_test_mod(ctx, "solum_in", env, mut out)
+    }
+}
+
+@ public
+fn emit_proba_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ProbaSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, spec.annotations, null, mut out)
+    out.write(ctx.surface.keyword("proba"))
+    out.write(" ")
+    lit_mod.write_quoted_text(require_name(ctx, spec.name, "test"), mut out)
+
+    for from spec.modifiers let modifier {
+        out.write(" ")
+        write_test_modifier(ctx, modifier, mut out)
     }
 
-    out.newline()
+    if spec.is_async {
+        out.write(" ")
+        out.write(ctx.surface.keyword("fiet"))
+    }
+
+    delegate_body_strict(ctx, hooks, spec.body, mut out)
 }
 
 # --- Unified ordered declaration-spec dispatcher ---
@@ -1920,6 +2050,7 @@ fn emit_import_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.Printe
 fn emit_decl_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, DeclItemSpec decl, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     match decl {
         case FnDecl let spec then emit_callable_spec(ctx, names, hooks, spec, mut out)
+        case ProbaDecl let spec then emit_proba_spec(ctx, names, hooks, spec, mut out)
         case StructDecl let spec then emit_struct_spec(ctx, names, hooks, spec, mut out)
         case EnumDecl let spec then emit_enum_spec(ctx, names, hooks, spec, mut out)
         case InterfaceDecl let spec then emit_interface_spec(ctx, names, hooks, spec, mut out)
@@ -1995,7 +2126,7 @@ fn emit_hir_function_body(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.Hir
 
 fn emit_hir_callable(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.DefId ∪ none owner, hir.HirFunction func, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     let CallableSpec spec ← hir_fn_to_spec(ctx, owner, func)
-    let bool kernel_head ← emits_kernel_head(ctx, spec.annotations, spec.owner, spec.is_kernel)
+    let bool kernel_head ← emits_kernel_head(ctx, spec.annotations, spec.owner)
     write_callable_head(ctx, names, hooks, spec, null, kernel_head, mut out)
     out.write("(")
     write_param_specs(ctx, names, hooks, spec.params, mut out)
@@ -2197,6 +2328,29 @@ fn load_surface(string locale_id) → st.LocaleSurface {
     }
     catch err {
         panic "failed to load locale pack '§': §"(locale_id, err)
+    }
+}
+
+fn load_surface_with_norma(string locale_id) → st.LocaleSurface {
+    do {
+        let string base_toml ← fs.read_file<string>("locale/§/pack.toml"(locale_id))
+        let pk.LocalePack base ← pk.parse_reader_pack(base_toml)
+        let string frag_toml ← «[pack]
+id = "§"
+schema_version = 2
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "reverse"
+surface = "retorta"
+»(locale_id)
+        let pk.LibraryMemberPack frag ← pk.parse_library_pack(frag_toml)
+        return st.locale_surface_from_pack(pk.merge_library_members(base, frag))
+    }
+    catch err {
+        panic "failed to load norma locale pack '§': §"(locale_id, err)
     }
 }
 
@@ -2502,5 +2656,91 @@ describe "F4 nominal families, sibling ordering, and E2 integration" {
         }
 
         assert caught_name
+    }
+
+    test "emits fn head when is_kernel is true without nucleum marker in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(8)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.DefId fn_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId fn_name ← hir.module_intern(m, "plain")
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let d.CallableSpec spec ← d.CallableSpec { owner ← fn_def, annotations ← empty, deprecation ← null, name ← fn_name, type_params ← empty, params ← empty, cli_args ← null, modifier_bindings ← empty, is_readonly ← false, is_capturing ← false, is_pure ← false, is_static ← false, is_arena ← false, is_kernel ← true, posture ← d.CallablePosture.SyncFinite, ret_ty ← null, err_ty ← null, body ← null }
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), variant d.DeclItemSpec.FnDecl { spec ← spec }) ≡ "fn plain()\n"
+        assert must_render_decl(make_ctx(m, load_surface("la")), names, mod.default_hooks(), variant d.DeclItemSpec.FnDecl { spec ← spec }) ≡ "functio plain()\n"
+    }
+
+    test "emits space specialization with via policy, size hole, affine size, and parenthesized mapping to relation" {
+        let ids.UnitId u ← ids.unit_id_new(9)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.DefId a_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId b_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId c_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId sp_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId n_sym ← hir.module_intern(m, "N")
+        let ids.IndexId sz_hole ← table.table_intern_index(mut m.types, variant IndexInfer { var_id ← 0 })
+        let ids.IndexId sz_n ← table.table_intern_index(mut m.types, variant IndexParam { symbol_raw ← n_sym.index ↦ u32 ⊥ 0 })
+        let ids.IndexId sz_aff ← fig.intern_affine_index(mut m.types, sz_n.index, 2)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[a_def.raw] ← hir.module_intern(m, "Grid")
+        names.defs[b_def.raw] ← hir.module_intern(m, "Left")
+        names.defs[c_def.raw] ← hir.module_intern(m, "Right")
+
+        let d.SpaceExprPool spec_pool ← d.SpaceExprPool { nodes ← [variant d.SpaceExprNode.SpaceNamed { def_id ← a_def, path ← empty }, variant d.SpaceExprNode.Specialize { base ← 0, args ← [variant d.SpaceAppliedArg.PolicyArg { name ← "masked" }, variant d.SpaceAppliedArg.SizeArg { size_id ← sz_hole }, variant d.SpaceAppliedArg.SizeArg { size_id ← sz_aff }] }], root ← 1 }
+        let d.DeclItemSpec spec_decl ← variant d.DeclItemSpec.SpaceDecl { spec ← d.SpaceDeclSpec { def_id ← sp_def, annotations ← empty, name ← hir.module_intern(m, "Spec"), type_params ← empty, value_params ← empty, derived ← spec_pool, axes ← empty, constraints ← empty, methods ← empty } }
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), spec_decl) ≡ "space Spec = Grid<via masked, size _, size (N + 2)>\n"
+        assert must_render_decl(make_ctx(m, load_surface("la")), names, mod.default_hooks(), spec_decl) ≡ "spatium Spec = Grid<via masked, magnitudo _, magnitudo (N + 2)>\n"
+
+        let d.SpaceExprPool map_pool ← d.SpaceExprPool { nodes ← [variant d.SpaceExprNode.SpaceNamed { def_id ← a_def, path ← empty }, variant d.SpaceExprNode.SpaceNamed { def_id ← b_def, path ← empty }, variant d.SpaceExprNode.SpaceNamed { def_id ← c_def, path ← empty }, variant d.SpaceExprNode.Relation { left ← 1, right ← 2 }, variant d.SpaceExprNode.Mapping { domain ← 0, codomain ← 3 }], root ← 4 }
+        let d.DeclItemSpec map_decl ← variant d.DeclItemSpec.SpaceDecl { spec ← d.SpaceDeclSpec { def_id ← sp_def, annotations ← empty, name ← hir.module_intern(m, "MapRel"), type_params ← empty, value_params ← empty, derived ← map_pool, axes ← empty, constraints ← empty, methods ← empty } }
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), map_decl) ≡ "space MapRel = Grid → (Left ↔ Right)\n"
+    }
+
+    test "emits projected selective imports, elides redundant alias, and emits all distinct non-selective bindings" {
+        let ids.UnitId u ← ids.unit_id_new(10)
+        mut hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId path_sym ← hir.module_intern(m, "norma:text")
+        let symbol.SymbolId src_sym ← hir.module_intern(m, "reverse")
+        let symbol.SymbolId proj_sym ← hir.module_intern(m, "retorta")
+        let ids.DefId d1 ← hir.module_alloc_user_def(mut m)
+        let ids.DefId d2 ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId first_sym ← hir.module_intern(m, "alpha")
+        let symbol.SymbolId second_sym ← hir.module_intern(m, "beta")
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let pk.LibraryIdentity lib_id ← pk.make_library_identity("norma", ["text"], "")
+        names_mod.register_namespace_member(mut names, path_sym, src_sym, names_mod.LibraryMemberRef { identity ← lib_id, owner ← null, kind ← pk.MemberKind.Function, canonical ← "reverse" })
+
+        let st.LocaleSurface la_with_norma ← load_surface_with_norma("la")
+
+        let d.DeclItemSpec sel_elided ← variant d.DeclItemSpec.ImportDecl { spec ← d.ImportDeclSpec { annotations ← empty, path ← path_sym, target ← null, is_public ← true, selective ← true, items ← [hir.HirImportItem { def_id ← d1, name ← src_sym, alias ← proj_sym }] } }
+        let string got1 ← must_render_decl(make_ctx(m, la_with_norma), names, mod.default_hooks(), sel_elided)
+        if got1 ≢ "importa ex \"norma:text\" publica sit { retorta }\n" then panic "sel_elided GOT: §"(got1)
+
+        let d.DeclItemSpec sel_kept ← variant d.DeclItemSpec.ImportDecl { spec ← d.ImportDeclSpec { annotations ← empty, path ← path_sym, target ← null, is_public ← true, selective ← true, items ← [hir.HirImportItem { def_id ← d1, name ← src_sym, alias ← null }] } }
+        let string got2 ← must_render_decl(make_ctx(m, la_with_norma), names, mod.default_hooks(), sel_kept)
+        if got2 ≢ "importa ex \"norma:text\" publica sit { retorta ut reverse }\n" then panic "sel_kept GOT: §"(got2)
+
+        let d.DeclItemSpec multi_decl ← variant d.DeclItemSpec.ImportDecl { spec ← d.ImportDeclSpec { annotations ← empty, path ← path_sym, target ← null, is_public ← true, selective ← false, items ← [hir.HirImportItem { def_id ← d1, name ← first_sym, alias ← null }, hir.HirImportItem { def_id ← d2, name ← second_sym, alias ← null }] } }
+        let string got3 ← must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), multi_decl)
+        if got3 ≢ "import from \"norma:text\" public let alpha\nimport from \"norma:text\" public let beta\n" then panic "multi_decl GOT: §"(got3)
+
+        let d.DeclItemSpec dedup_decl ← variant d.DeclItemSpec.ImportDecl { spec ← d.ImportDeclSpec { annotations ← empty, path ← path_sym, target ← null, is_public ← true, selective ← false, items ← [hir.HirImportItem { def_id ← d1, name ← first_sym, alias ← null }, hir.HirImportItem { def_id ← d2, name ← first_sym, alias ← null }] } }
+        let string got4 ← must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), dedup_decl)
+        if got4 ≢ "import from \"norma:text\" public let alpha\n" then panic "dedup_decl GOT: §"(got4)
+    }
+
+    test "emits proba declarations with modifiers, async posture, and exact body-ID handoff in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(11)
+        mut hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId tname ← hir.module_intern(m, "checks contract")
+        let symbol.SymbolId tag_sym ← hir.module_intern(m, "unit")
+        let symbol.SymbolId env_sym ← hir.module_intern(m, "linux")
+        let hir.HirBlockId ? ← add_empty_block(mut m)
+        let hir.HirBlockId body_id ← add_empty_block(mut m)
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let list<d.TestModifierSpec> mods ← [variant d.TestModifierSpec.ExpectedFailure, variant d.TestModifierSpec.Only, variant d.TestModifierSpec.Tag { tag ← tag_sym }, variant d.TestModifierSpec.Timeout { value ← 30 }, variant d.TestModifierSpec.Measure, variant d.TestModifierSpec.Repeat { value ← 2 }, variant d.TestModifierSpec.Flaky { value ← 1 }, variant d.TestModifierSpec.OnlyIn { env ← env_sym }]
+        let d.DeclItemSpec proba_decl ← variant d.DeclItemSpec.ProbaDecl { spec ← d.ProbaSpec { annotations ← empty, name ← tname, modifiers ← mods, is_async ← true, body ← body_id } }
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, make_recording_hooks(), proba_decl) ≡ "test \"checks contract\" expect_failure only tag \"unit\" timeout 30 bench repeat 2 flaky 1 only_in \"linux\" async { /*BODY:u11:b1*/ }\n"
+        assert must_render_decl(make_ctx(m, load_surface("la")), names, make_recording_hooks(), proba_decl) ≡ "proba \"checks contract\" erratur solum tag \"unit\" temporis 30 metior repete 2 fragilis 1 solum_in \"linux\" fiet { /*BODY:u11:b1*/ }\n"
     }
 }
