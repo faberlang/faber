@@ -1,0 +1,1193 @@
++++ toml
+locale = "en"
+
++++ faber
+# Structured diagnostic records, phase taxonomies, lex/parse catalog identities,
+# and phase outcomes for native frontend consumers (`#5007` C3).
+# Independent of localized prose, JSON encoding, executables, and B1 wire code.
+
+import from "./span" let span_mod
+
+@ public
+enum Edition {
+    Balbus,
+    Hyginus
+}
+
+@ public
+enum Severity {
+    Error,
+    Warning,
+    Info
+}
+
+@ public
+enum DiagnosticPhase {
+    Io,
+    Lex,
+    Parse,
+    Resolve,
+    Lower,
+    Typecheck,
+    Analysis,
+    Mir,
+    Codegen,
+    Tool
+}
+
+@ public
+enum PhaseFamily {
+    FamilyIo,
+    FamilyLex,
+    FamilyParse,
+    FamilySemantic,
+    FamilyMir,
+    FamilyCodegen,
+    FamilyTool
+}
+
+@ public
+enum LexErrorKind {
+    UnterminatedString,
+    NumberInvalid,
+    EscapeInvalid,
+    CharacterUnexpected,
+    CommentSyntaxInvalid,
+    InlineComment
+}
+
+@ public
+enum ParseErrorKind {
+    LexError,
+    Expected,
+    Unexpected,
+    ModifierDuplicate,
+    AnnotationInvalid,
+    DeclarationInvalid,
+    ModifierInvalid,
+    ParameterInvalid,
+    TypeParameterInvalid,
+    ClassBodyAbsent,
+    ClassNameAbsent,
+    FunctionBodyAbsent,
+    FunctionNameAbsent,
+    CasuArmInvalid,
+    CasuValueInvalid,
+    PatternInvalid,
+    StatementInvalid,
+    BlockAbsent,
+    ThereforeWrongContext,
+    ErgoWrongContext,
+    ConditionAbsent,
+    AssignmentTargetInvalid,
+    CallArgumentInvalid,
+    ExpressionInvalid,
+    LiteralInvalid,
+    MemberAccessInvalid,
+    OperatorInvalid,
+    UnterminatedGroup,
+    TypeInvalid,
+    TypeAnnotationInvalid,
+    UnterminatedTypeParams,
+    ImportInvalid,
+    CommentPlacementInvalid
+}
+
+@ public
+union PhaseErrorKind {
+    LexFailure {
+        LexErrorKind kind
+    },
+    ParseFailure {
+        ParseErrorKind kind
+    },
+    SemanticFailure {
+        string kind_name
+    }
+}
+
+@ public
+class DiagnosticArg {
+    let string name
+    let string value
+}
+
+@ public
+class CatalogEntry {
+    let string code
+    let string name
+    let Severity severity
+    let DiagnosticPhase phase
+}
+
+@ public
+class Diagnostic {
+    let unsigned unit_id
+    let Severity severity
+    let DiagnosticPhase phase
+    let string ∪ none code
+    let string ∪ none diagnostic_id
+    let PhaseErrorKind ∪ none error_kind
+    let list<DiagnosticArg> args
+    let string file
+    let span_mod.Span ∪ none span
+    let unsigned ∪ none line
+    let string ∪ none source_line
+    let string ∪ none message
+    let string ∪ none help
+}
+
+@ public
+class DiagnosticBag {
+    mut list<Diagnostic> items
+}
+
+@ public
+class PhaseOutcome {
+    let DiagnosticPhase phase
+    let bool ok
+    let list<Diagnostic> diagnostics
+}
+
+const u8 BYTE_E = 69
+const u8 BYTE_W = 87
+const u8 BYTE_I = 73
+const u8 BYTE_ZERO = 48
+const u8 BYTE_NINE = 57
+
+# =========================================================================
+# EDITION IDENTITY
+# =========================================================================
+@ public
+fn edition_name(Edition edition) → string {
+    match edition {
+        case Balbus then return "balbus"
+        case Hyginus then return "hyginus"
+    }
+}
+
+@ public
+fn edition_parse(string spelling) → Edition ∪ none {
+    switch spelling {
+        case "balbus" then return Balbus
+        case "hyginus" then return Hyginus
+        default then return null
+    }
+}
+
+@ public
+fn edition_ordinal(Edition edition) → unsigned {
+    match edition {
+        case Balbus then return 0
+        case Hyginus then return 1
+    }
+}
+
+@ public
+fn edition_next(Edition edition) → Edition ∪ none {
+    match edition {
+        case Balbus then return Hyginus
+        case Hyginus then return null
+    }
+}
+
+@ public
+fn edition_at_least(Edition current, Edition target) → bool {
+    return edition_ordinal(current) ≽ edition_ordinal(target)
+}
+
+# =========================================================================
+# SEVERITY & PHASE TAXONOMY
+# =========================================================================
+@ public
+fn severity_name(Severity severity) → string {
+    match severity {
+        case Error then return "error"
+        case Warning then return "warning"
+        case Info then return "info"
+    }
+}
+
+@ public
+fn severity_eq(Severity a, Severity b) → bool {
+    return severity_name(a) ≡ severity_name(b)
+}
+
+@ public
+fn phase_name(DiagnosticPhase phase) → string {
+    match phase {
+        case Io then return "io"
+        case Lex then return "lex"
+        case Parse then return "parse"
+        case Resolve then return "resolve"
+        case Lower then return "lower"
+        case Typecheck then return "typecheck"
+        case Analysis then return "analysis"
+        case Mir then return "mir"
+        case Codegen then return "codegen"
+        case Tool then return "tool"
+    }
+}
+
+@ public
+fn phase_parse(string name) → DiagnosticPhase ∪ none {
+    switch name {
+        case "io" then return Io
+        case "lex" then return Lex
+        case "parse" then return Parse
+        case "resolve" then return Resolve
+        case "lower" then return Lower
+        case "typecheck" then return Typecheck
+        case "analysis" then return Analysis
+        case "mir" then return Mir
+        case "codegen" then return Codegen
+        case "tool" then return Tool
+        default then return null
+    }
+}
+
+@ public
+fn phase_eq(DiagnosticPhase a, DiagnosticPhase b) → bool {
+    return phase_name(a) ≡ phase_name(b)
+}
+
+@ public
+fn phase_family(DiagnosticPhase phase) → PhaseFamily {
+    match phase {
+        case Io then return FamilyIo
+        case Lex then return FamilyLex
+        case Parse then return FamilyParse
+        case Resolve then return FamilySemantic
+        case Lower then return FamilySemantic
+        case Typecheck then return FamilySemantic
+        case Analysis then return FamilySemantic
+        case Mir then return FamilyMir
+        case Codegen then return FamilyCodegen
+        case Tool then return FamilyTool
+    }
+}
+
+@ public
+fn phase_family_name(PhaseFamily family) → string {
+    match family {
+        case FamilyIo then return "io"
+        case FamilyLex then return "lex"
+        case FamilyParse then return "parse"
+        case FamilySemantic then return "semantic"
+        case FamilyMir then return "mir"
+        case FamilyCodegen then return "codegen"
+        case FamilyTool then return "tool"
+    }
+}
+
+@ public
+fn phase_is_source(DiagnosticPhase phase) → bool {
+    let PhaseFamily fam ← phase_family(phase)
+
+    match fam {
+        case FamilyLex then return true
+        case FamilyParse then return true
+        case FamilySemantic then return true
+        default then return false
+    }
+}
+
+# =========================================================================
+# NAMED ARGUMENTS
+# =========================================================================
+@ public
+fn arg_new(string name, string value) → DiagnosticArg {
+    return DiagnosticArg { name ← name, value ← value }
+}
+
+@ public
+fn arg_value(list<DiagnosticArg> args, string name) → string ∪ none {
+    let DiagnosticArg ∪ none found ← args.find(fn (DiagnosticArg arg) capture → bool ∴ arg.name ≡ name)
+
+    if found ⊨ none then return null
+
+    return found.value
+}
+
+@ public
+fn args_eq(list<DiagnosticArg> a, list<DiagnosticArg> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        if a[i].name ≢ b[i].name then return false
+
+        if a[i].value ≢ b[i].value then return false
+    }
+
+    return true
+}
+
+fn copy_args(list<DiagnosticArg> args) → list<DiagnosticArg> {
+    mut list<DiagnosticArg> out ← []
+
+    for from args let arg {
+        out.append(DiagnosticArg { name ← arg.name, value ← arg.value })
+    }
+
+    return out
+}
+
+fn args_without_issue(list<DiagnosticArg> args) → list<DiagnosticArg> {
+    mut list<DiagnosticArg> out ← []
+
+    for from args let arg {
+        if arg.name ≢ "issue" {
+            out.append(DiagnosticArg { name ← arg.name, value ← arg.value })
+        }
+    }
+
+    return out
+}
+
+# =========================================================================
+# FLAT CODE VALIDATION, RETIRED CODES & LEX/PARSE CATALOG IDENTITIES
+# =========================================================================
+fn is_ascii_digit_byte(u8 value) → bool {
+    return value ≽ BYTE_ZERO and value ≼ BYTE_NINE
+}
+
+@ public
+fn is_flat_diagnostic_code(string code) → bool {
+    let list<b8> raw ↤ code
+
+    if raw.length() ≢ 5 then return false
+
+    let u8 prefix ↤ raw[0]
+
+    if prefix ∉ [BYTE_E, BYTE_W, BYTE_I] then return false
+
+    let u8 d1 ↤ raw[1]
+    let u8 d2 ↤ raw[2]
+    let u8 d3 ↤ raw[3]
+    let u8 d4 ↤ raw[4]
+
+    if ¬ is_ascii_digit_byte(d1) or ¬ is_ascii_digit_byte(d2) {
+        return false
+    }
+
+    if ¬ is_ascii_digit_byte(d3) or ¬ is_ascii_digit_byte(d4) {
+        return false
+    }
+
+    return ¬ (d1 ≡ BYTE_ZERO and d2 ≡ BYTE_ZERO and d3 ≡ BYTE_ZERO and d4 ≡ BYTE_ZERO)
+}
+
+@ public
+fn severity_for_flat_code(string code) → Severity ∪ none {
+    if ¬ is_flat_diagnostic_code(code) then return null
+
+    let list<b8> raw ↤ code
+    let u8 prefix ↤ raw[0]
+
+    if prefix ≡ BYTE_E then return Error
+
+    if prefix ≡ BYTE_W then return Warning
+
+    if prefix ≡ BYTE_I then return Info
+
+    return null
+}
+
+@ public
+fn is_retired_code(string code) → bool {
+    return code ∈ ["E0362", "E0380", "E0627", "E0990", "E1130", "E1131", "E1132", "E1158", "E1289", "E1296", "E1309", "E1311", "E1312", "E1313", "E1593", "E1718", "E1841"]
+}
+
+@ public
+fn lex_legacy_code(LexErrorKind kind) → string {
+    match kind {
+        case UnterminatedString then return "LEX001"
+        case NumberInvalid then return "LEX002"
+        case EscapeInvalid then return "LEX003"
+        case CharacterUnexpected then return "LEX004"
+        case CommentSyntaxInvalid then return "LEX006"
+        case InlineComment then return "LEX007"
+    }
+}
+
+@ public
+fn lex_all_kinds() → list<LexErrorKind> {
+    return [UnterminatedString, NumberInvalid, EscapeInvalid, CharacterUnexpected, CommentSyntaxInvalid, InlineComment]
+}
+
+fn parse_legacy_decl_code(ParseErrorKind kind) → string ∪ none {
+    match kind {
+        case LexError then return "PARSE000"
+        case Expected then return "PARSE001"
+        case Unexpected then return "PARSE002"
+        case DeclarationInvalid then return "PARSE010"
+        case FunctionNameAbsent then return "PARSE011"
+        case FunctionBodyAbsent then return "PARSE012"
+        case ClassNameAbsent then return "PARSE013"
+        case ClassBodyAbsent then return "PARSE014"
+        case ParameterInvalid then return "PARSE015"
+        case TypeParameterInvalid then return "PARSE016"
+        case ModifierInvalid then return "PARSE017"
+        case AnnotationInvalid then return "PARSE018"
+        case ModifierDuplicate then return "PARSE019"
+        default then return null
+    }
+}
+
+fn parse_legacy_stmt_code(ParseErrorKind kind) → string ∪ none {
+    match kind {
+        case StatementInvalid then return "PARSE020"
+        case ConditionAbsent then return "PARSE021"
+        case BlockAbsent then return "PARSE022"
+        case PatternInvalid then return "PARSE023"
+        case CasuArmInvalid then return "PARSE024"
+        case CasuValueInvalid then return "PARSE025"
+        case ThereforeWrongContext then return "PARSE026"
+        case ErgoWrongContext then return "PARSE027"
+        default then return null
+    }
+}
+
+fn parse_legacy_expr_type_code(ParseErrorKind kind) → string ∪ none {
+    match kind {
+        case ExpressionInvalid then return "PARSE030"
+        case LiteralInvalid then return "PARSE031"
+        case OperatorInvalid then return "PARSE032"
+        case UnterminatedGroup then return "PARSE033"
+        case CallArgumentInvalid then return "PARSE034"
+        case MemberAccessInvalid then return "PARSE035"
+        case AssignmentTargetInvalid then return "PARSE036"
+        case TypeInvalid then return "PARSE040"
+        case TypeAnnotationInvalid then return "PARSE041"
+        case UnterminatedTypeParams then return "PARSE042"
+        case ImportInvalid then return "PARSE050"
+        case CommentPlacementInvalid then return "PARSE060"
+        default then return null
+    }
+}
+
+@ public
+fn parse_legacy_code(ParseErrorKind kind) → string {
+    let string ∪ none decl_code ← parse_legacy_decl_code(kind)
+
+    if decl_code ≢ null then return decl_code
+
+    let string ∪ none stmt_code ← parse_legacy_stmt_code(kind)
+
+    if stmt_code ≢ null then return stmt_code
+
+    let string ∪ none expr_code ← parse_legacy_expr_type_code(kind)
+    assert expr_code ≢ null
+    return expr_code
+}
+
+@ public
+fn parse_all_kinds() → list<ParseErrorKind> {
+    return [LexError, Expected, Unexpected, ModifierDuplicate, AnnotationInvalid, DeclarationInvalid, ModifierInvalid, ParameterInvalid, TypeParameterInvalid, ClassBodyAbsent, ClassNameAbsent, FunctionBodyAbsent, FunctionNameAbsent, CasuArmInvalid, CasuValueInvalid, PatternInvalid, StatementInvalid, BlockAbsent, ThereforeWrongContext, ErgoWrongContext, ConditionAbsent, AssignmentTargetInvalid, CallArgumentInvalid, ExpressionInvalid, LiteralInvalid, MemberAccessInvalid, OperatorInvalid, UnterminatedGroup, TypeInvalid, TypeAnnotationInvalid, UnterminatedTypeParams, ImportInvalid, CommentPlacementInvalid]
+}
+
+fn lex_entry_literals(string code) → CatalogEntry ∪ none {
+    switch code {
+        case "E0062" then return CatalogEntry { code ← "E0062", name ← "EmptyRegexLiteral", severity ← Error, phase ← Lex }
+        case "E0063" then return CatalogEntry { code ← "E0063", name ← "NewlineInAsciiLiteral", severity ← Error, phase ← Lex }
+        case "E0064" then return CatalogEntry { code ← "E0064", name ← "NewlineInStringLiteral", severity ← Error, phase ← Lex }
+        case "E0065" then return CatalogEntry { code ← "E0065", name ← "UnterminatedAsciiLiteral", severity ← Error, phase ← Lex }
+        case "E0066" then return CatalogEntry { code ← "E0066", name ← "UnterminatedBacktickTemplateLiteral", severity ← Error, phase ← Lex }
+        case "E0067" then return CatalogEntry { code ← "E0067", name ← "UnterminatedGuillemetBlockStringLiteral", severity ← Error, phase ← Lex }
+        case "E0068" then return CatalogEntry { code ← "E0068", name ← "UnterminatedBytesLiteral", severity ← Error, phase ← Lex }
+        case "E0069" then return CatalogEntry { code ← "E0069", name ← "UnterminatedRegexLiteral", severity ← Error, phase ← Lex }
+        case "E0070" then return CatalogEntry { code ← "E0070", name ← "UnterminatedStringLiteral", severity ← Error, phase ← Lex }
+        case "E0071" then return CatalogEntry { code ← "E0071", name ← "FloatOverflow", severity ← Error, phase ← Lex }
+        case "E0072" then return CatalogEntry { code ← "E0072", name ← "FloatUnderflow", severity ← Error, phase ← Lex }
+        default then return null
+    }
+}
+
+fn lex_entry_numbers_comments(string code) → CatalogEntry ∪ none {
+    switch code {
+        case "E0073" then return CatalogEntry { code ← "E0073", name ← "InvalidBinaryNumber", severity ← Error, phase ← Lex }
+        case "E0074" then return CatalogEntry { code ← "E0074", name ← "InvalidFloatingPointNumber", severity ← Error, phase ← Lex }
+        case "E0075" then return CatalogEntry { code ← "E0075", name ← "InvalidHexadecimalNumber", severity ← Error, phase ← Lex }
+        case "E0076" then return CatalogEntry { code ← "E0076", name ← "InvalidInteger", severity ← Error, phase ← Lex }
+        case "E0077" then return CatalogEntry { code ← "E0077", name ← "InvalidOctalNumber", severity ← Error, phase ← Lex }
+        case "E0078" then return CatalogEntry { code ← "E0078", name ← "UnknownEscape", severity ← Error, phase ← Lex }
+        case "E0079" then return CatalogEntry { code ← "E0079", name ← "HomoglyphDidYouMean", severity ← Error, phase ← Lex }
+        case "E0080" then return CatalogEntry { code ← "E0080", name ← "UnexpectedCharacter", severity ← Error, phase ← Lex }
+        case "E0081" then return CatalogEntry { code ← "E0081", name ← "CStyleBlockComment", severity ← Error, phase ← Lex }
+        case "E0082" then return CatalogEntry { code ← "E0082", name ← "CStyleLineComment", severity ← Error, phase ← Lex }
+        case "E0083" then return CatalogEntry { code ← "E0083", name ← "UnterminatedCStyleBlockComment", severity ← Error, phase ← Lex }
+        case "E0084" then return CatalogEntry { code ← "E0084", name ← "InlineComment", severity ← Error, phase ← Lex }
+        case "E0085" then return CatalogEntry { code ← "E0085", name ← "InlineHashAfterCode", severity ← Error, phase ← Lex }
+        default then return null
+    }
+}
+
+fn lex_entry_glyphs_and_extra(string code) → CatalogEntry ∪ none {
+    switch code {
+        case "E0396" then return CatalogEntry { code ← "E0396", name ← "DotGlyphRetired", severity ← Error, phase ← Lex }
+        case "E0400" then return CatalogEntry { code ← "E0400", name ← "ExtremaGlyphRetired", severity ← Error, phase ← Lex }
+        case "E0404" then return CatalogEntry { code ← "E0404", name ← "NeqGlyphRetired", severity ← Error, phase ← Lex }
+        case "E0406" then return CatalogEntry { code ← "E0406", name ← "OrderingGlyphRetired", severity ← Error, phase ← Lex }
+        case "E0410" then return CatalogEntry { code ← "E0410", name ← "TransposeGlyphRetired", severity ← Error, phase ← Lex }
+        case "E1851" then return CatalogEntry { code ← "E1851", name ← "AsciiOperatorRetired", severity ← Error, phase ← Lex }
+        case "E1887" then return CatalogEntry { code ← "E1887", name ← "BidiControlCharacter", severity ← Error, phase ← Lex }
+        case "E1915" then return CatalogEntry { code ← "E1915", name ← "GuillemetIndentMismatch", severity ← Error, phase ← Lex }
+        case "E2062" then return CatalogEntry { code ← "E2062", name ← "InvalidSuperscriptExponent", severity ← Error, phase ← Lex }
+        case "E2063" then return CatalogEntry { code ← "E2063", name ← "SuperscriptExponentOverflow", severity ← Error, phase ← Lex }
+        default then return null
+    }
+}
+
+fn parse_and_locale_entry(string code) → CatalogEntry ∪ none {
+    switch code {
+        case "E0086" then return CatalogEntry { code ← "E0086", name ← "LibraryLocalePackLoadFailed", severity ← Error, phase ← Tool }
+        case "E0087" then return CatalogEntry { code ← "E0087", name ← "InvalidId", severity ← Error, phase ← Tool }
+        case "E0088" then return CatalogEntry { code ← "E0088", name ← "LoadFailed", severity ← Error, phase ← Tool }
+        case "E0089" then return CatalogEntry { code ← "E0089", name ← "NoRoot", severity ← Error, phase ← Tool }
+        case "E0090" then return CatalogEntry { code ← "E0090", name ← "NotAString", severity ← Error, phase ← Tool }
+        case "E0091" then return CatalogEntry { code ← "E0091", name ← "OutsideRoot", severity ← Error, phase ← Tool }
+        case "E0092" then return CatalogEntry { code ← "E0092", name ← "Unresolved", severity ← Error, phase ← Tool }
+        case "E0093" then return CatalogEntry { code ← "E0093", name ← "LexError", severity ← Error, phase ← Parse }
+        case "E0357" then return CatalogEntry { code ← "E0357", name ← "StatementInvalid", severity ← Error, phase ← Parse }
+        case "E0411" then return CatalogEntry { code ← "E0411", name ← "WrongLocaleKeyword", severity ← Error, phase ← Parse }
+        case "E1801" then return CatalogEntry { code ← "E1801", name ← "KernelAnnotationHeadRetired", severity ← Error, phase ← Parse }
+        case "W0001" then return CatalogEntry { code ← "W0001", name ← "LocaleKeywordSuggestion", severity ← Warning, phase ← Tool }
+        case "W0003" then return CatalogEntry { code ← "W0003", name ← "MixedScriptIdentifier", severity ← Warning, phase ← Tool }
+        case "I0008" then return CatalogEntry { code ← "I0008", name ← "LocaleSpellingDeprecated", severity ← Info, phase ← Parse }
+        case "I0010" then return CatalogEntry { code ← "I0010", name ← "RadixAnnotationDeprecated", severity ← Info, phase ← Parse }
+        default then return null
+    }
+}
+
+@ public
+fn lookup_lex_parse_entry(string code) → CatalogEntry ∪ none {
+    let CatalogEntry ∪ none lit ← lex_entry_literals(code)
+
+    if lit ≢ null then return lit
+
+    let CatalogEntry ∪ none num ← lex_entry_numbers_comments(code)
+
+    if num ≢ null then return num
+
+    let CatalogEntry ∪ none glyph ← lex_entry_glyphs_and_extra(code)
+
+    if glyph ≢ null then return glyph
+
+    return parse_and_locale_entry(code)
+}
+
+@ public
+fn is_known_lex_code(string code) → bool {
+    let CatalogEntry ∪ none entry ← lookup_lex_parse_entry(code)
+
+    if entry ⊨ none then return false
+
+    return phase_eq(entry.phase, Lex)
+}
+
+# =========================================================================
+# DIAGNOSTIC CONSTRUCTORS & BUILDERS
+# =========================================================================
+@ public
+fn diagnostic_new(Severity severity, DiagnosticPhase phase) → Diagnostic {
+    return Diagnostic { unit_id ← 0, severity ← severity, phase ← phase, code ← null, diagnostic_id ← null, error_kind ← null, args ← [], file ← "", span ← null, line ← null, source_line ← null, message ← null, help ← null }
+}
+
+@ public
+fn diagnostic_error(DiagnosticPhase phase) → Diagnostic {
+    return diagnostic_new(Error, phase)
+}
+
+@ public
+fn diagnostic_warning(DiagnosticPhase phase) → Diagnostic {
+    return diagnostic_new(Warning, phase)
+}
+
+@ public
+fn diagnostic_info(DiagnosticPhase phase) → Diagnostic {
+    return diagnostic_new(Info, phase)
+}
+
+@ public
+fn diagnostic_from_flat_id(string code, DiagnosticPhase phase) → Diagnostic ∪ none {
+    let Severity ∪ none sev ← severity_for_flat_code(code)
+
+    if sev ⊨ none then return null
+
+    return Diagnostic { unit_id ← 0, severity ← sev, phase ← phase, code ← code, diagnostic_id ← code, error_kind ← null, args ← [], file ← "", span ← null, line ← null, source_line ← null, message ← null, help ← null }
+}
+
+@ public
+fn diagnostic_with_severity(Diagnostic d, Severity severity) → Diagnostic {
+    return Diagnostic { severity ← severity } from d
+}
+
+@ public
+fn diagnostic_with_phase(Diagnostic d, DiagnosticPhase phase) → Diagnostic {
+    return Diagnostic { phase ← phase } from d
+}
+
+@ public
+fn diagnostic_with_code(Diagnostic d, string code) → Diagnostic {
+    return Diagnostic { code ← code } from d
+}
+
+@ public
+fn diagnostic_with_diagnostic_id(Diagnostic d, string id) → Diagnostic {
+    return Diagnostic { diagnostic_id ← id } from d
+}
+
+@ public
+fn diagnostic_with_bridged_id(Diagnostic d, string id) → Diagnostic {
+    let list<DiagnosticArg> filtered ← args_without_issue(d.args)
+    return Diagnostic { code ← id, diagnostic_id ← id, args ← filtered } from d
+}
+
+@ public
+fn diagnostic_with_error_kind(Diagnostic d, PhaseErrorKind kind) → Diagnostic {
+    return Diagnostic { error_kind ← kind } from d
+}
+
+@ public
+fn diagnostic_with_lex_kind(Diagnostic d, LexErrorKind kind) → Diagnostic {
+    return Diagnostic { error_kind ← variant LexFailure { kind ← kind } } from d
+}
+
+@ public
+fn diagnostic_with_parse_kind(Diagnostic d, ParseErrorKind kind) → Diagnostic {
+    return Diagnostic { error_kind ← variant ParseFailure { kind ← kind } } from d
+}
+
+@ public
+fn diagnostic_with_args(Diagnostic d, list<DiagnosticArg> args) → Diagnostic {
+    return Diagnostic { args ← copy_args(args) } from d
+}
+
+@ public
+fn diagnostic_with_arg(Diagnostic d, string name, string value) → Diagnostic {
+    mut list<DiagnosticArg> next ← copy_args(d.args)
+    next.append(DiagnosticArg { name ← name, value ← value })
+    return Diagnostic { args ← next } from d
+}
+
+@ public
+fn diagnostic_with_file_span(Diagnostic d, unsigned unit_id, string file, span_mod.Span span) → Diagnostic {
+    return Diagnostic { unit_id ← unit_id, file ← file, span ← span } from d
+}
+
+@ public
+fn diagnostic_with_line(Diagnostic d, unsigned line) → Diagnostic {
+    return Diagnostic { line ← line } from d
+}
+
+@ public
+fn diagnostic_with_source_line(Diagnostic d, string source_line) → Diagnostic {
+    return Diagnostic { source_line ← source_line } from d
+}
+
+@ public
+fn diagnostic_with_source_context(Diagnostic d, span_mod.SourceIdentity source, string doc_text, span_mod.Span section_span) → Diagnostic {
+    let span_mod.Span doc_span ← span_mod.span_translate(section_span, source.body_byte_offset)
+    let unsigned line_no ← span_mod.offset_to_line(doc_text, doc_span.start)
+    let string snippet ← span_mod.get_line_at_offset(doc_text, doc_span.start)
+    return Diagnostic { unit_id ← source.unit_id, file ← source.file, span ← doc_span, line ← line_no, source_line ← snippet } from d
+}
+
+@ public
+fn diagnostic_with_message(Diagnostic d, string message) → Diagnostic {
+    return Diagnostic { message ← message } from d
+}
+
+@ public
+fn diagnostic_with_help(Diagnostic d, string help) → Diagnostic {
+    return Diagnostic { help ← help } from d
+}
+
+# =========================================================================
+# DIAGNOSTIC QUERIES & EQUALITY
+# =========================================================================
+@ public
+fn diagnostic_issue(Diagnostic d) → string ∪ none {
+    return arg_value(d.args, "issue")
+}
+
+@ public
+fn diagnostic_effective_code(Diagnostic d) → string ∪ none {
+    if d.code ≢ null then return d.code
+
+    return d.diagnostic_id
+}
+
+@ public
+fn diagnostic_identity(string code) → string {
+    return code
+}
+
+@ public
+fn diagnostic_is_error(Diagnostic d) → bool {
+    return severity_eq(d.severity, Error)
+}
+
+@ public
+fn diagnostic_lex_kind(Diagnostic d) → LexErrorKind ∪ none {
+    let PhaseErrorKind ∪ none kind ← d.error_kind
+
+    if kind ⊨ none then return null
+
+    match kind {
+        case LexFailure let k then return k
+        default then return null
+    }
+}
+
+@ public
+fn diagnostic_parse_kind(Diagnostic d) → ParseErrorKind ∪ none {
+    let PhaseErrorKind ∪ none kind ← d.error_kind
+
+    if kind ⊨ none then return null
+
+    match kind {
+        case ParseFailure let k then return k
+        default then return null
+    }
+}
+
+@ public
+fn diagnostic_display_location(Diagnostic d) → string {
+    let unsigned ∪ none line_no ← d.line
+
+    if line_no ⊭ none {
+        if d.file.length() ≡ 0 then return "§"(line_no)
+
+        return "§:§"(d.file, line_no)
+    }
+
+    let span_mod.Span ∪ none sp ← d.span
+
+    if sp ⊭ none {
+        if d.file.length() ≡ 0 then return "§"(sp.start)
+
+        return "§:§"(d.file, sp.start)
+    }
+
+    return d.file
+}
+
+fn opt_string_eq(string ∪ none a, string ∪ none b) → bool {
+    if a ⊨ none then return b ⊨ none
+
+    if b ⊨ none then return false
+
+    return a ≡ b
+}
+
+fn opt_unsigned_eq(unsigned ∪ none a, unsigned ∪ none b) → bool {
+    if a ⊨ none then return b ⊨ none
+
+    if b ⊨ none then return false
+
+    return a ≡ b
+}
+
+fn opt_span_eq(span_mod.Span ∪ none a, span_mod.Span ∪ none b) → bool {
+    if a ⊨ none then return b ⊨ none
+
+    if b ⊨ none then return false
+
+    return span_mod.span_eq(a, b)
+}
+
+@ public
+fn diagnostic_semantic_eq(Diagnostic a, Diagnostic b) → bool {
+    if ¬ severity_eq(a.severity, b.severity) then return false
+
+    if ¬ phase_eq(a.phase, b.phase) then return false
+
+    if ¬ opt_string_eq(a.code, b.code) then return false
+
+    if ¬ opt_string_eq(a.diagnostic_id, b.diagnostic_id) then return false
+
+    return args_eq(a.args, b.args)
+}
+
+@ public
+fn diagnostic_exact_eq(Diagnostic a, Diagnostic b) → bool {
+    if ¬ diagnostic_semantic_eq(a, b) then return false
+
+    if a.unit_id ≢ b.unit_id then return false
+
+    if a.file ≢ b.file then return false
+
+    if ¬ opt_span_eq(a.span, b.span) then return false
+
+    return opt_unsigned_eq(a.line, b.line)
+}
+
+# =========================================================================
+# DIAGNOSTIC BAG (PRESERVES REPEATED DIAGNOSTICS IN INSERTION ORDER)
+# =========================================================================
+@ public
+fn bag_new() → DiagnosticBag {
+    return DiagnosticBag { items ← [] }
+}
+
+@ public
+fn bag_push(mut DiagnosticBag bag, Diagnostic diag) → void {
+    bag.items.append(diag)
+}
+
+@ public
+fn bag_extend(mut DiagnosticBag bag, list<Diagnostic> diags) → void {
+    for from diags let diag {
+        bag.items.append(diag)
+    }
+}
+
+@ public
+fn bag_len(DiagnosticBag bag) → unsigned {
+    return bag.items.length()
+}
+
+@ public
+fn bag_count_severity(DiagnosticBag bag, Severity target) → unsigned {
+    mut unsigned count ← 0
+
+    for from bag.items let diag {
+        if severity_eq(diag.severity, target) {
+            count ↑
+        }
+    }
+
+    return count
+}
+
+@ public
+fn bag_error_count(DiagnosticBag bag) → unsigned {
+    return bag_count_severity(bag, Error)
+}
+
+@ public
+fn bag_warning_count(DiagnosticBag bag) → unsigned {
+    return bag_count_severity(bag, Warning)
+}
+
+@ public
+fn bag_info_count(DiagnosticBag bag) → unsigned {
+    return bag_count_severity(bag, Info)
+}
+
+@ public
+fn bag_has_errors(DiagnosticBag bag) → bool {
+    return bag.items.any(fn (Diagnostic diag) capture → bool ∴ diagnostic_is_error(diag))
+}
+
+@ public
+fn bag_items(DiagnosticBag bag) → list<Diagnostic> {
+    mut list<Diagnostic> out ← []
+
+    for from bag.items let diag {
+        out.append(diag)
+    }
+
+    return out
+}
+
+@ public
+fn bag_errors(DiagnosticBag bag) → list<Diagnostic> {
+    mut list<Diagnostic> out ← []
+
+    for from bag.items let diag {
+        if diagnostic_is_error(diag) {
+            out.append(diag)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn bag_filter_by_unit(DiagnosticBag bag, unsigned unit_id) → list<Diagnostic> {
+    mut list<Diagnostic> out ← []
+
+    for from bag.items let diag {
+        if diag.unit_id ≡ unit_id {
+            out.append(diag)
+        }
+    }
+
+    return out
+}
+
+# =========================================================================
+# PHASE OUTCOMES
+# =========================================================================
+@ public
+fn phase_outcome_ok(DiagnosticPhase phase) → PhaseOutcome {
+    return PhaseOutcome { phase ← phase, ok ← true, diagnostics ← [] }
+}
+
+@ public
+fn phase_outcome_with_diagnostics(DiagnosticPhase phase, list<Diagnostic> diagnostics) → PhaseOutcome {
+    let bool has_err ← diagnostics.any(fn (Diagnostic diag) capture → bool ∴ diagnostic_is_error(diag))
+    return PhaseOutcome { phase ← phase, ok ← ¬ has_err, diagnostics ← diagnostics }
+}
+
+@ public
+fn phase_outcome_failed(DiagnosticPhase phase, list<Diagnostic> diagnostics) → PhaseOutcome {
+    return PhaseOutcome { phase ← phase, ok ← false, diagnostics ← diagnostics }
+}
+
+@ public
+fn phase_outcome_is_ok(PhaseOutcome outcome) → bool {
+    return outcome.ok
+}
+
+@ public
+fn phase_outcome_error_count(PhaseOutcome outcome) → unsigned {
+    mut unsigned count ← 0
+
+    for from outcome.diagnostics let diag {
+        if diagnostic_is_error(diag) {
+            count ↑
+        }
+    }
+
+    return count
+}
+
+@ public
+fn phase_outcome_warning_count(PhaseOutcome outcome) → unsigned {
+    mut unsigned count ← 0
+
+    for from outcome.diagnostics let diag {
+        if severity_eq(diag.severity, Warning) {
+            count ↑
+        }
+    }
+
+    return count
+}
+
++++ faber test
+import from "./span" let span_mod
+
+describe "Edition identity" {
+    test "orders and parses exact lowercase edition names" {
+        assert edition_name(Balbus) ≡ "balbus"
+        assert edition_name(Hyginus) ≡ "hyginus"
+        assert edition_ordinal(Balbus) ≡ 0
+        assert edition_ordinal(Hyginus) ≡ 1
+        assert edition_at_least(Hyginus, Balbus)
+        assert ¬ edition_at_least(Balbus, Hyginus)
+        assert edition_parse("balbus") ≢ null
+        assert edition_parse("hyginus") ≢ null
+        assert edition_parse("Balbus") ≡ null
+        assert edition_parse(" balbus") ≡ null
+        assert edition_parse("2026") ≡ null
+        assert edition_next(Balbus) ≢ null
+        assert edition_next(Hyginus) ≡ null
+    }
+}
+
+describe "Flat code validation and lex/parse catalog" {
+    test "validates [EWI]nnnn syntax and rejects malformed or zero codes" {
+        assert is_flat_diagnostic_code("E0001")
+        assert is_flat_diagnostic_code("W0046")
+        assert is_flat_diagnostic_code("I0008")
+        assert ¬ is_flat_diagnostic_code("")
+        assert ¬ is_flat_diagnostic_code("E0000")
+        assert ¬ is_flat_diagnostic_code("E001")
+        assert ¬ is_flat_diagnostic_code("E00001")
+        assert ¬ is_flat_diagnostic_code("X0001")
+        assert ¬ is_flat_diagnostic_code("e0001")
+        assert ¬ is_flat_diagnostic_code("LEX001")
+        assert severity_for_flat_code("E0085") ≢ null
+        assert severity_for_flat_code("W0001") ≢ null
+        assert severity_for_flat_code("I0010") ≢ null
+        assert severity_for_flat_code("E0000") ≡ null
+    }
+
+    test "tracks all 17 retired codes without marking active codes retired" {
+        let list<string> retired ← ["E0362", "E0380", "E0627", "E0990", "E1130", "E1131", "E1132", "E1158", "E1289", "E1296", "E1309", "E1311", "E1312", "E1313", "E1593", "E1718", "E1841"]
+        assert retired.length() ≡ 17
+
+        for from retired let code {
+            assert is_retired_code(code)
+        }
+
+        assert ¬ is_retired_code("E0085")
+        assert ¬ is_retired_code("E0411")
+    }
+
+    test "preserves LEX and PARSE legacy code tables and LEX005 gap" {
+        assert lex_all_kinds().length() ≡ 6
+        assert lex_legacy_code(UnterminatedString) ≡ "LEX001"
+        assert lex_legacy_code(NumberInvalid) ≡ "LEX002"
+        assert lex_legacy_code(EscapeInvalid) ≡ "LEX003"
+        assert lex_legacy_code(CharacterUnexpected) ≡ "LEX004"
+        assert lex_legacy_code(CommentSyntaxInvalid) ≡ "LEX006"
+        assert lex_legacy_code(InlineComment) ≡ "LEX007"
+        assert parse_all_kinds().length() ≡ 33
+        assert parse_legacy_code(LexError) ≡ "PARSE000"
+        assert parse_legacy_code(Expected) ≡ "PARSE001"
+        assert parse_legacy_code(CommentPlacementInvalid) ≡ "PARSE060"
+    }
+
+    test "looks up lex/parse flat catalog identities" {
+        assert is_known_lex_code("E0062")
+        assert is_known_lex_code("E0085")
+        assert is_known_lex_code("E0396")
+        assert is_known_lex_code("E1851")
+        assert is_known_lex_code("E1887")
+        assert is_known_lex_code("E1915")
+        assert is_known_lex_code("E2062")
+        assert is_known_lex_code("E2063")
+        assert ¬ is_known_lex_code("E0411")
+        let CatalogEntry ∪ none wrong_kw ← lookup_lex_parse_entry("E0411")
+        assert wrong_kw ≢ null
+        assert wrong_kw.name ≡ "WrongLocaleKeyword"
+        assert phase_eq(wrong_kw.phase, Parse)
+        let CatalogEntry ∪ none suggestion ← lookup_lex_parse_entry("W0001")
+        assert suggestion ≢ null
+        assert severity_eq(suggestion.severity, Warning)
+    }
+}
+
+describe "Duplicate diagnostics and argument precedence" {
+    test "preserves duplicate errors and isolates units in DiagnosticBag" {
+        let Diagnostic ∪ none base ← diagnostic_from_flat_id("E0085", Lex)
+        assert base ≢ null
+        let Diagnostic first ← diagnostic_with_file_span(diagnostic_with_arg(base, "comment", "# a"), 1, "u1.fab", span_mod.span_new(10, 13))
+        let Diagnostic second ← diagnostic_with_file_span(diagnostic_with_arg(base, "comment", "# a"), 1, "u1.fab", span_mod.span_new(10, 13))
+        let Diagnostic other_unit ← diagnostic_with_file_span(diagnostic_with_arg(base, "comment", "# b"), 2, "u2.fab", span_mod.span_new(4, 7))
+        mut DiagnosticBag bag ← bag_new()
+        bag_push(mut bag, first)
+        bag_push(mut bag, second)
+        bag_push(mut bag, other_unit)
+        assert bag_len(bag) ≡ 3
+        assert bag_error_count(bag) ≡ 3
+        assert bag_has_errors(bag)
+        assert bag_filter_by_unit(bag, 1).length() ≡ 2
+        assert bag_filter_by_unit(bag, 2).length() ≡ 1
+        assert diagnostic_exact_eq(first, second)
+    }
+
+    test "first duplicate named argument wins and empty string counts as present" {
+        let Diagnostic d ← diagnostic_with_arg(diagnostic_with_arg(diagnostic_error(Parse), "issue", ""), "issue", "later")
+        let string ∪ none iss ← diagnostic_issue(d)
+        assert iss ≢ null
+        assert iss ≡ ""
+        assert d.args.length() ≡ 2
+        let Diagnostic bridged ← diagnostic_with_bridged_id(d, "E0411")
+        let string ∪ none eff ← diagnostic_effective_code(bridged)
+        assert eff ≢ null
+        assert eff ≡ "E0411"
+        assert diagnostic_issue(bridged) ≡ null
+        assert bridged.args.length() ≡ 0
+    }
+}
+
+describe "A6 reject records (English and Latin)" {
+    test "represents English lex reject E0085 inline-comment-unfinished-expression-reject.fab" {
+        let Diagnostic ∪ none raw ← diagnostic_from_flat_id("E0085", Lex)
+        assert raw ≢ null
+        let Diagnostic with_kind ← diagnostic_with_lex_kind(raw, InlineComment)
+        let Diagnostic with_comment ← diagnostic_with_arg(with_kind, "comment", "# unfinished expression")
+        let span_mod.SourceIdentity src ← span_mod.source_identity_new(1, "corpus/reference/reject/functio/inline-comment-unfinished-expression-reject.fab", 537)
+        let string doc_stub ← "fn value() → signed {\n    let signed answer ← 1 + # unfinished expression\n        2\n    return answer\n}\n"
+        let Diagnostic d ← diagnostic_with_file_span(with_comment, src.unit_id, src.file, span_mod.span_translate(span_mod.span_new(54, 77), src.body_byte_offset))
+        assert diagnostic_is_error(d)
+        assert phase_eq(d.phase, Lex)
+        assert phase_is_source(d.phase)
+        assert diagnostic_identity("E0085") ≡ "E0085"
+        let string ∪ none eff ← diagnostic_effective_code(d)
+        assert eff ≢ null
+        assert eff ≡ "E0085"
+        assert diagnostic_lex_kind(d) ≢ null
+        let string ∪ none comment ← arg_value(d.args, "comment")
+        assert comment ≢ null
+        assert comment ≡ "# unfinished expression"
+        assert d.span ≢ null
+        assert span_mod.span_eq(d.span, span_mod.span_new(591, 614))
+        assert span_mod.get_line_at_offset(doc_stub, 54) ≡ "    let signed answer ← 1 + # unfinished expression"
+    }
+
+    test "represents English parse reject E0411 functio-en.fab and detects changed named arg" {
+        let Diagnostic ∪ none raw ← diagnostic_from_flat_id("E0411", Parse)
+        assert raw ≢ null
+        let Diagnostic base ← diagnostic_with_parse_kind(diagnostic_with_arg(diagnostic_with_arg(raw, "keyword", "functio"), "expected", "fn"), ExpressionInvalid)
+        let Diagnostic en_prose ← diagnostic_with_message(base, "keyword `functio` is not declared on this reader surface")
+        let Diagnostic la_prose ← diagnostic_with_message(base, "verbum clavis non declaratum est")
+        # Semantic equality ignores localized prose completely.
+        assert diagnostic_semantic_eq(en_prose, la_prose)
+        # Changed named argument value MUST be detected.
+        let Diagnostic changed_expected ← diagnostic_with_parse_kind(diagnostic_with_arg(diagnostic_with_arg(raw, "keyword", "functio"), "expected", "functio"), ExpressionInvalid)
+        assert ¬ diagnostic_semantic_eq(base, changed_expected)
+        # Changed named argument key MUST be detected.
+        let Diagnostic changed_key ← diagnostic_with_parse_kind(diagnostic_with_arg(diagnostic_with_arg(raw, "keyword", "functio"), "replacement", "fn"), ExpressionInvalid)
+        assert ¬ diagnostic_semantic_eq(base, changed_key)
+        # Original-document span translation (body offset 291 + 0..7 = 291..298).
+        let span_mod.Span doc_span ← span_mod.span_translate(span_mod.span_new(0, 7), 291)
+        let Diagnostic located ← diagnostic_with_file_span(base, 2, "corpus/reference/reject/wrong-locale-keyword/functio-en.fab", doc_span)
+        assert diagnostic_display_location(located) ≡ "corpus/reference/reject/wrong-locale-keyword/functio-en.fab:291"
+        assert diagnostic_parse_kind(located) ≢ null
+    }
+
+    test "represents Latin A6 reject records E1259 and E0998" {
+        let Diagnostic ∪ none raw_sorted ← diagnostic_from_flat_id("E1259", Analysis)
+        assert raw_sorted ≢ null
+        let Diagnostic sorted_reject ← diagnostic_with_file_span(raw_sorted, 3, "corpus/reference/reject/sorted-key-retired-la/sorted-key-retired-la.fab", span_mod.span_translate(span_mod.span_new(111, 113), 317))
+        assert phase_eq(sorted_reject.phase, Analysis)
+        assert phase_is_source(sorted_reject.phase)
+        let string ∪ none eff_sorted ← diagnostic_effective_code(sorted_reject)
+        assert eff_sorted ≢ null
+        assert eff_sorted ≡ "E1259"
+        assert sorted_reject.span ≢ null
+        assert span_mod.span_eq(sorted_reject.span, span_mod.span_new(428, 430))
+        let Diagnostic ∪ none raw_carry ← diagnostic_from_flat_id("E0998", Analysis)
+        assert raw_carry ≢ null
+        let Diagnostic carry_reject ← diagnostic_with_file_span(raw_carry, 4, "corpus/reference/reject/reducta-carry-bare-return-la/reducta-carry-bare-return-la.fab", span_mod.span_translate(span_mod.span_new(127, 132), 393))
+        assert phase_eq(carry_reject.phase, Analysis)
+        let string ∪ none eff_carry ← diagnostic_effective_code(carry_reject)
+        assert eff_carry ≢ null
+        assert eff_carry ≡ "E0998"
+        assert carry_reject.span ≢ null
+        assert span_mod.span_eq(carry_reject.span, span_mod.span_new(520, 525))
+    }
+}
+
+describe "Phase outcomes and source context" {
+    test "distinguishes ok, warning-only ok, and failed phase outcomes" {
+        let PhaseOutcome clean ← phase_outcome_ok(Lex)
+        assert phase_outcome_is_ok(clean)
+        assert phase_outcome_error_count(clean) ≡ 0
+        let Diagnostic ∪ none warn ← diagnostic_from_flat_id("W0001", Tool)
+        assert warn ≢ null
+        let PhaseOutcome warn_only ← phase_outcome_with_diagnostics(Tool, [warn])
+        assert phase_outcome_is_ok(warn_only)
+        assert phase_outcome_warning_count(warn_only) ≡ 1
+        assert phase_outcome_error_count(warn_only) ≡ 0
+        let Diagnostic ∪ none err ← diagnostic_from_flat_id("E0085", Lex)
+        assert err ≢ null
+        let PhaseOutcome failed ← phase_outcome_with_diagnostics(Lex, [warn, err])
+        assert ¬ phase_outcome_is_ok(failed)
+        assert phase_outcome_error_count(failed) ≡ 1
+        assert phase_outcome_warning_count(failed) ≡ 1
+    }
+
+    test "attaches translated test-section source context and line location" {
+        let string doc ← «+++ toml↵locale = "en"↵↵+++ faber↵let signed x ← 1↵↵+++ faber test↵test "t" {↵    assert x ≡ 1↵}↵»
+        let span_mod.SourceIdentity test_src ← span_mod.source_identity_new(9, "sample.fab", 69)
+        let Diagnostic ∪ none base ← diagnostic_from_flat_id("E0357", Parse)
+        assert base ≢ null
+        let Diagnostic ctx ← diagnostic_with_source_context(base, test_src, doc, span_mod.span_new(15, 21))
+        assert ctx.unit_id ≡ 9
+        assert ctx.line ≢ null
+        assert ctx.line ≡ 9
+        assert ctx.source_line ≢ null
+        assert ctx.source_line ≡ "    assert x ≡ 1"
+        assert ctx.span ≢ null
+        assert span_mod.span_eq(ctx.span, span_mod.span_new(84, 90))
+        assert diagnostic_display_location(ctx) ≡ "sample.fab:9"
+    }
+}

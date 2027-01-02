@@ -1,0 +1,20 @@
+[package]
+name = "radix_diagnostics"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "radix_diagnostics"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[locale]
+locale = "en"
+
+[format]
+style = "common"
