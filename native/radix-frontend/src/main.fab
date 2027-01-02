@@ -1,0 +1,139 @@
++++ toml
+locale = "en"
+
++++ faber
+# Target-neutral native frontend candidate scaffold (`radix-frontend`).
+#
+# Self-contained pre-B1 entry point for Phase C (#4990, issue #5005):
+# exposes version/help output and returns an explicit unsupported response
+# until #5006 adopts the B1 protocol. Libraries own domain types once; this
+# executable owns CLI dispatch and process I/O only.
+
+import from "faber:console"
+import from "faber:process"
+
+const string BINARY_NAME = "radix-frontend"
+const string FRONTEND_VERSION = "0.1.0"
+const signed EXIT_OK = 0
+const signed EXIT_USAGE = 64
+const signed EXIT_UNAVAILABLE = 69
+
+@ public
+union Action {
+    Version,
+    Help,
+    Unsupported {
+        string reason
+    },
+    UsageError {
+        string reason
+    }
+}
+
+@ public
+fn version_text() → string {
+    return "§ §"(BINARY_NAME, FRONTEND_VERSION)
+}
+
+@ public
+fn usage_text() → string {
+    return "usage: § <version | --version | -V | help | --help | -h>"(BINARY_NAME)
+}
+
+fn unsupported_action(string reason) → Action {
+    return variant Unsupported { reason ← reason }
+}
+
+fn usage_error_action(string reason) → Action {
+    return variant UsageError { reason ← reason }
+}
+
+@ public
+fn classify_args(list<string> args) → Action {
+    if args.length() ≡ 0 then return unsupported_action("no command specified; B1 protocol not yet adopted (#5006)")
+
+    let string cmd ← args[0]
+
+    if cmd ∈ ["version", "--version", "-V"] {
+        if args.length() ≻ 1 then return usage_error_action("unexpected argument after §: §"(cmd, args[1]))
+
+        return variant Version
+    }
+
+    if cmd ∈ ["help", "--help", "-h"] {
+        if args.length() ≻ 1 then return usage_error_action("unexpected argument after §: §"(cmd, args[1]))
+
+        return variant Help
+    }
+
+    return unsupported_action("unsupported command `§`; B1 protocol not yet adopted (#5006)"(cmd))
+}
+
+fn run_action(Action action) → signed {
+    match action {
+        case Version {
+            console.out ⇇ "§\n"(version_text())
+            return EXIT_OK
+        }
+        case Help {
+            console.out ⇇ "§\n"(usage_text())
+            return EXIT_OK
+        }
+        case Unsupported let reason {
+            console.err ⇇ "§: §\n"(BINARY_NAME, reason)
+            return EXIT_UNAVAILABLE
+        }
+        case UsageError let reason {
+            console.err ⇇ "§: §\n"(BINARY_NAME, reason)
+            return EXIT_USAGE
+        }
+    }
+}
+
+main {
+    let signed status ← run_action(classify_args(process.argv()))
+
+    if status ≢ EXIT_OK {
+        process.exit_process(status)
+    }
+}
+
++++ faber test
+import from "./main" let frontend
+
+fn action_tag(frontend.Action action) → string {
+    match action {
+        case Version then return "version"
+        case Help then return "help"
+        case Unsupported let reason then return "unsupported:§"(reason)
+        case UsageError let reason then return "usage:§"(reason)
+    }
+}
+
+describe "radix-frontend scaffold CLI" {
+    test "formats version and usage text" {
+        assert frontend.version_text() ≡ "radix-frontend 0.1.0"
+        assert frontend.usage_text() ≡ "usage: radix-frontend <version | --version | -V | help | --help | -h>"
+    }
+
+    test "accepts version and help spellings" {
+        assert action_tag(frontend.classify_args(["version"])) ≡ "version"
+        assert action_tag(frontend.classify_args(["--version"])) ≡ "version"
+        assert action_tag(frontend.classify_args(["-V"])) ≡ "version"
+        assert action_tag(frontend.classify_args(["help"])) ≡ "help"
+        assert action_tag(frontend.classify_args(["--help"])) ≡ "help"
+        assert action_tag(frontend.classify_args(["-h"])) ≡ "help"
+    }
+
+    test "rejects trailing arguments on version and help" {
+        assert action_tag(frontend.classify_args(["version", "extra"])) ≡ "usage:unexpected argument after version: extra"
+        assert action_tag(frontend.classify_args(["--help", "more"])) ≡ "usage:unexpected argument after --help: more"
+    }
+
+    test "returns explicit unsupported action before B1 adoption" {
+        let list<string> no_args ← empty
+        assert action_tag(frontend.classify_args(no_args)) ≡ "unsupported:no command specified; B1 protocol not yet adopted (#5006)"
+        assert action_tag(frontend.classify_args(["check", "main.fab"])) ≡ "unsupported:unsupported command `check`; B1 protocol not yet adopted (#5006)"
+        assert action_tag(frontend.classify_args(["capabilities"])) ≡ "unsupported:unsupported command `capabilities`; B1 protocol not yet adopted (#5006)"
+    }
+}
