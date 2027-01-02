@@ -1,5 +1,5 @@
 //! Static explicit tensor expansion (`TensorExpand`) in pointwise `Elementwise`
-//! kernels with proven mutable-output delivery.
+//! kernels with proven mutable-output or returned-tensor delivery.
 
 use super::*;
 
@@ -16,11 +16,11 @@ pub(super) fn live_args(call: &radix_mir::MirRuntimeCall) -> &[MirOperand] {
 
 impl Lowering<'_> {
     /// Lower a verified static `TensorExpand` inside a pointwise `Elementwise`
-    /// kernel with proven mutable-output delivery by projecting `self.state.lane`
-    /// onto the immutable `f32` source parameter via `expansion.index_terms()`
-    /// and reading directly with scalar `self.load` (never materializing a
-    /// repeated buffer, never issuing wide W4 reads on stretched axes, and never
-    /// reading values from the shape-witness operand).
+    /// kernel with proven mutable-output or returned-tensor delivery by projecting
+    /// `self.state.lane` onto the immutable `f32` source parameter via
+    /// `expansion.index_terms()` and reading directly with scalar `self.load`
+    /// (never materializing a repeated buffer, never issuing wide W4 reads on
+    /// stretched axes, and never reading values from the shape-witness operand).
     pub(super) fn tensor_expand(
         &mut self,
         call: &radix_mir::MirRuntimeCall,
@@ -34,15 +34,26 @@ impl Lowering<'_> {
                 "a tensor expansion outside a pointwise elementwise kernel",
             ));
         }
-        if self.projection.outs.is_empty()
-            || self
+        let mutable_outputs = !self.projection.outs.is_empty()
+            && self
                 .projection
                 .outs
                 .iter()
-                .any(|out| !out.parameter || out.local.is_none())
-        {
+                .all(|out| out.parameter && out.local.is_some());
+        let returned_output = self.projection.outs.len() == 1
+            && !self.projection.outs[0].parameter
+            && self.projection.outs[0].local.is_none()
+            && self.kernel.signature.output.source_local.is_none()
+            && self.kernel.signature.output.access == radix_mir::MirKernelResourceAccess::Write
+            && !self
+                .kernel
+                .function
+                .params
+                .iter()
+                .any(|param| param.mode == radix_mir::MirParamMode::MutRef);
+        if !mutable_outputs && !returned_output {
             return Err(not_yet(
-                "a tensor expansion without a mutable output tensor parameter",
+                "a tensor expansion without a mutable output or proven returned tensor",
             ));
         }
         let expansion = radix_mir::tensor_expansion::TensorExpansion::for_call(
@@ -126,7 +137,7 @@ impl Lowering<'_> {
         }
         let ResultDomain::Literal {
             count: domain_count,
-            dims: Some(domain_dims),
+            dims: domain_dims,
         } = &self.domain
         else {
             return Err(not_yet(
@@ -138,18 +149,52 @@ impl Lowering<'_> {
             .iter()
             .try_fold(1_u64, |acc, dim| acc.checked_mul(*dim))
             .ok_or_else(|| impossible("a tensor expansion of more than 2^64 elements"))?;
-        if result_count != *domain_count || expansion.result_shape != *domain_dims {
+        if result_count != *domain_count {
             return Err(not_yet(
                 "a tensor expansion whose result shape disagrees with the kernel output shape",
             ));
         }
-        if self.projection.outs.iter().any(|out| {
-            out.shape.as_deref().and_then(literal_dims).as_deref()
-                != Some(expansion.result_shape.as_slice())
-        }) {
-            return Err(not_yet(
-                "a tensor expansion whose result shape disagrees with a mutable output shape",
-            ));
+        if mutable_outputs {
+            let Some(domain_dims) = domain_dims.as_ref() else {
+                return Err(not_yet(
+                    "a tensor expansion in a run-time or unshaped result domain",
+                ));
+            };
+            if expansion.result_shape != *domain_dims {
+                return Err(not_yet(
+                    "a tensor expansion whose result shape disagrees with the kernel output shape",
+                ));
+            }
+            if self.projection.outs.iter().any(|out| {
+                out.shape.as_deref().and_then(literal_dims).as_deref()
+                    != Some(expansion.result_shape.as_slice())
+            }) {
+                return Err(not_yet(
+                    "a tensor expansion whose result shape disagrees with a mutable output shape",
+                ));
+            }
+        } else {
+            let return_dims = self.projection.outs[0]
+                .shape
+                .as_deref()
+                .and_then(literal_dims)
+                .or_else(|| {
+                    tensor_axes(self.kernel.context, self.kernel.function.return_ty)
+                        .as_deref()
+                        .and_then(literal_dims)
+                })
+                .ok_or_else(|| {
+                    not_yet("a tensor expansion in a run-time or unshaped result domain")
+                })?;
+            if domain_dims
+                .as_ref()
+                .is_some_and(|dims| dims != &return_dims)
+                || expansion.result_shape != return_dims
+            {
+                return Err(not_yet(
+                    "a tensor expansion whose result shape disagrees with the kernel output shape",
+                ));
+            }
         }
         let mut src_index: Option<Expr> = None;
         for (_target_axis, target_stride, target_extent, source_stride) in expansion.index_terms() {
