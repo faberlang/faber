@@ -1,0 +1,75 @@
++++ toml
+locale = "en"
+summary = "Verify IEEE exceptional values and issue 4816 chunk-boundary rounding with superscripts in kernel reductions."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel pow2_row<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ (x - q[[j]])²
+}
+
+@ public
+kernel pow2_elem<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x²
+}
+
+@ public
+kernel pow3_elem<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x³
+}
+
+@ public
+kernel pow_inv1_elem<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x⁻¹
+}
+
+@ public
+kernel pow_inv2_elem<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x⁻²
+}
+
+@ public
+kernel pow_inv3_elem<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x⁻³
+}
+
+main {
+    let tensor<f32, [6, 1]> edge ↤ [-0.0, 0.0, -2.0, ∞, -∞, NaN]
+    console.out ⇇ "§\n"(pow2_elem(edge))
+    console.out ⇇ "§\n"(pow3_elem(edge))
+    console.out ⇇ "§\n"(pow_inv1_elem(edge))
+    console.out ⇇ "§\n"(pow_inv2_elem(edge))
+    console.out ⇇ "§\n"(pow_inv3_elem(edge))
+
+    # Preserve issue 4816 64 vs 65 global block rounding boundaries with (x - q[[j]])².
+    mut tensor<f32, [1024, 256]> aligned ← tensor<f32, [1024, 256]> {}
+    let tensor<f32, [256]> q256 ← tensor<f32, [256]> {}
+    aligned[[0, 0]] ← 4096.0
+    aligned[[0, 64]] ← 1.0
+    aligned[[0, 65]] ← 1.0
+    let _ a ← pow2_row(aligned, q256)
+
+    mut tensor<f32, [1025, 256]> taller ← tensor<f32, [1025, 256]> {}
+    taller[[0, 0]] ← 4096.0
+    taller[[0, 64]] ← 1.0
+    taller[[0, 65]] ← 1.0
+    let _ b ← pow2_row(taller, q256)
+
+    mut tensor<f32, [5, 65]> misaligned ← tensor<f32, [5, 65]> {}
+    misaligned[[1, 0]] ← 4096.0
+    misaligned[[1, 63]] ← 1.0
+    misaligned[[1, 64]] ← 1.0
+    let tensor<f32, [65]> q65 ← tensor<f32, [65]> {}
+    let _ c ← pow2_row(misaligned, q65)
+    console.out ⇇ "§ § §\n"(a[[0]], b[[0]], c[[1]])
+}
+
++++ text stdout
+[0.0, 0.0, 4.0, inf, inf, NaN]
+[0.0, 0.0, -8.0, inf, -inf, NaN]
+[-inf, inf, -0.5, 0.0, 0.0, NaN]
+[inf, inf, 0.25, 0.0, 0.0, NaN]
+[-inf, inf, -0.125, 0.0, 0.0, NaN]
+16777218.0 16777216.0 16777218.0

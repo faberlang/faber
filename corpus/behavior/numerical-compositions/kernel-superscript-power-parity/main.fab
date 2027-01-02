@@ -1,0 +1,78 @@
++++ toml
+locale = "en"
+summary = "Verify admitted numeric superscripts in both reduction heads alongside explicit controls and outside-reduction recovery."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel dist_sum_glyph<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ (x - q[[j]])²
+}
+
+@ public
+kernel dist_sum_word<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q) → tensor<f32, [B]> {
+    return reduce via sum from r at [i, j] per [i] thread lane let x {
+        return (x - q[[j]])²
+    }
+}
+
+@ public
+kernel dist_mul_control<size B, size D>(tensor<f32, [B, D]> r, tensor<f32, [D]> q) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        let f32 d ← x - q[[j]]
+        return d * d
+    }
+}
+
+@ public
+kernel sum_pow0<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x⁰
+}
+
+@ public
+kernel sum_pow1<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x¹
+}
+
+@ public
+kernel sum_pow3<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x³
+}
+
+@ public
+kernel sum_pow4<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x⁴
+}
+
+@ public
+kernel sum_pow_inv1<size B, size D>(tensor<f32, [B, D]> r) → tensor<f32, [B]> {
+    return ∑ from r at [i, j] per [i] thread lane let x ∴ x⁻¹
+}
+
+main {
+    let tensor<f32, [3, 2]> r ↤ [1.0, 2.0, 4.0, 6.0, 0.0, 1.0]
+    let tensor<f32, [2]> q ↤ [1.0, 2.0]
+    let tensor<f32, [2, 2]> bases ↤ [2.0, -3.0, 0.5, -2.0]
+    let f32 outside ← (3.0 - 1.0).power(2) ⊥ 0.0
+    console.out ⇇ "§\n"(dist_sum_glyph(r, q))
+    console.out ⇇ "§\n"(dist_sum_word(r, q))
+    console.out ⇇ "§\n"(dist_mul_control(r, q))
+    console.out ⇇ "§\n"(sum_pow0(bases))
+    console.out ⇇ "§\n"(sum_pow1(bases))
+    console.out ⇇ "§\n"(sum_pow3(bases))
+    console.out ⇇ "§\n"(sum_pow4(bases))
+    console.out ⇇ "§\n"(sum_pow_inv1(bases))
+    console.out ⇇ "§\n"(outside)
+}
+
++++ text stdout
+[0.0, 25.0, 2.0]
+[0.0, 25.0, 2.0]
+[0.0, 25.0, 2.0]
+[2.0, 2.0]
+[-1.0, -1.5]
+[-19.0, -7.875]
+[97.0, 16.0625]
+[0.16666666, 1.5]
+4.0

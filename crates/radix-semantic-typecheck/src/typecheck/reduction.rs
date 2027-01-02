@@ -4296,6 +4296,7 @@ impl ReductionBodyState {
         } else if !(is_allowed_device_method(checker.interner.map_or("", |i| i.resolve(method)))
             && is_device_value_type(receiver.ty.unwrap_or(checker.error_type), checker.types))
             && !is_float_classification_method(checker, receiver, method, args.len())
+            && !is_direct_numeric_power_method(checker, receiver, method, args.len())
         {
             let namespace = match &receiver.kind {
                 HirExpressionKind::Path(def) => checker
@@ -4533,6 +4534,49 @@ fn is_float_classification_method(
             radix_intrinsics::IntrinsicMirKind::FloatClassification(_)
         )
     })
+}
+
+/// Test whether the call is a direct numeric superscript power (`x²`, `x³`, `x⁻¹`, etc.)
+/// resolved through `GLYPH_POWER_MARKER` on a numeric device scalar receiver.
+///
+/// Method-named `.power(n)` / `.potentia(n)` calls, non-scalar receivers (such as finite
+/// space mappings or strings), and host-only `Rational` receivers remain rejected here.
+fn is_direct_numeric_power_method(
+    checker: &TypeChecker<'_>,
+    receiver: &HirExpression,
+    method: Symbol,
+    arg_count: usize,
+) -> bool {
+    if arg_count != 1 {
+        return false;
+    }
+    let Some(interner) = checker.interner else {
+        return false;
+    };
+    if interner.resolve(method) != radix_semantic_core::passes::shared::GLYPH_POWER_MARKER {
+        return false;
+    }
+    let Some(receiver_ty) = receiver.ty else {
+        return false;
+    };
+    let mut payload_ty = checker
+        .types
+        .peel_access_marker(checker.resolve_inferred_type(receiver_ty))
+        .1;
+    while let Type::Alias(_, inner) = checker.types.get(payload_ty) {
+        payload_ty = *inner;
+    }
+    if matches!(checker.types.get(payload_ty), Type::Rational)
+        || !is_numeric_scalar(checker.types, payload_ty)
+    {
+        return false;
+    }
+    radix_intrinsics::lookup_method_for_type_id(payload_ty, checker.types, "power", arg_count)
+        .is_some_and(|entry| {
+            entry.receiver == radix_intrinsics::IntrinsicReceiver::Numeric
+                && radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
+                    == Some(radix_intrinsics::IntrinsicId::Power)
+        })
 }
 
 /// Whether `object` is a tensor or matrix, so `object[[…]]` is an element read whose

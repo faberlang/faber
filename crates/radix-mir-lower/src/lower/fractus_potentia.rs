@@ -82,6 +82,44 @@ fn float(value: f64) -> MirOperand {
     MirOperand::Constant(MirConstant::Float(value))
 }
 
+/// Maximum integral exponent magnitude specialized on the inline device path.
+const MAX_SPECIALIZED_EXPONENT: i32 = 64;
+
+/// Convert a finite integral float literal in `[-64, 64]` to `i32`.
+fn const_f64_integral_exponent(value: f64) -> Option<i32> {
+    if !value.is_finite()
+        || value.fract() != 0.0
+        || !(-f64::from(MAX_SPECIALIZED_EXPONENT)..=f64::from(MAX_SPECIALIZED_EXPONENT)).contains(&value)
+    {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "value is verified finite, integral, and in -64.0..=64.0"
+    )]
+    Some(value as i32)
+}
+
+/// Extract an exact small integral exponent (`|n| <= 64`) from a pure constant HIR
+/// exponent expression without emitting dead exponent temps on the device path.
+fn const_hir_integral_exponent(expr: &HirExpression) -> Option<i32> {
+    match &expr.kind {
+        HirExpressionKind::Marked { expr: inner, .. } | HirExpressionKind::Widen { operand: inner, .. } => {
+            const_hir_integral_exponent(inner)
+        }
+        HirExpressionKind::Unary(HirUnOp::Neg, inner) => {
+            const_hir_integral_exponent(inner).and_then(|n| n.checked_neg())
+        }
+        HirExpressionKind::Literal(HirLiteral::Int(value) | HirLiteral::IntText { value, .. }) => i32::try_from(*value)
+            .ok()
+            .filter(|n| *n <= MAX_SPECIALIZED_EXPONENT),
+        HirExpressionKind::Literal(HirLiteral::Float(value) | HirLiteral::FloatText { value, .. }) => {
+            const_f64_integral_exponent(*value)
+        }
+        _ => None,
+    }
+}
+
 impl FunctionBuilder<'_> {
     /// Lower a scalar floating power, outlining host calls into a cached synthetic helper.
     ///
@@ -89,7 +127,8 @@ impl FunctionBuilder<'_> {
     /// result type on `expr`; operand compatibility is the caller's responsibility. On success,
     /// both operands are lowered once in source order before any branch or call. Host bodies
     /// (`self.device.role.is_none()`) emit a single call to the cached `(ty, ty) -> ty` helper;
-    /// device/kernel bodies expand inline at the call site.
+    /// device/kernel bodies expand inline at the call site, specializing constant integral
+    /// exponents in `[-64, 64]` into acyclic MIR so term lowering remains loop-free.
     ///
     /// # Errors
     ///
@@ -107,13 +146,142 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let x = self.lower_expr_value(receiver)?;
-        let y = self.lower_expr_value(&arg.expr)?;
         let span = expr.span;
         if self.device.role.is_none() {
+            let y = self.lower_expr_value(&arg.expr)?;
             let helper = self.push_float_pow_helper(ty, span);
             return self.emit_call(MirCallee::Function(helper), vec![x, y], ty, span);
         }
+        if let Some(n) = const_hir_integral_exponent(&arg.expr) {
+            return Some(self.lower_fractus_potentia_const(x, n, ty, span));
+        }
+        let y = self.lower_expr_value(&arg.expr)?;
+        if let MirOperand::Constant(MirConstant::Float(value)) = &y
+            && let Some(n) = const_f64_integral_exponent(*value)
+        {
+            return Some(self.lower_fractus_potentia_const(x, n, ty, span));
+        }
         Some(self.lower_fractus_potentia_body(x, y, ty, span))
+    }
+
+    /// Lower a device/inline scalar floating power with a known constant integral exponent
+    /// in `[-64, 64]` into acyclic MIR strictly equivalent to `lower_fractus_potentia_body`.
+    fn lower_fractus_potentia_const(&mut self, x: MirOperand, n: i32, ty: MirType, span: Span) -> MirOperand {
+        match n {
+            0 => self.assign_temp(MirValueKind::Operand(float(1.0)), ty, span),
+            1 => x,
+            -1 => self.binary_temp(MirBinOp::Div, float(1.0), x, ty, span),
+            2..=MAX_SPECIALIZED_EXPONENT =>
+            {
+                #[expect(clippy::cast_sign_loss, reason = "n is matched in 2..=64")]
+                self.lower_unrolled_positive_pow(x, n as u32, ty, span)
+            }
+            -64..=-2 =>
+            {
+                #[expect(clippy::cast_sign_loss, reason = "n is matched in -64..=-2")]
+                self.lower_fractus_potentia_const_negative(x, (-n) as u32, ty, span)
+            }
+            _ => self.lower_fractus_potentia_body(x, float(f64::from(n)), ty, span),
+        }
+    }
+
+    /// Emit straight-line unrolled binary exponentiation matching `lower_positive_pow`'s
+    /// exact multiplication order for `2 <= count <= 64`.
+    fn lower_unrolled_positive_pow(&mut self, x: MirOperand, mut count: u32, ty: MirType, span: Span) -> MirOperand {
+        debug_assert!((2..=64).contains(&count));
+        let mut acc: Option<MirOperand> = None;
+        let mut base = x;
+        while count > 0 {
+            if count % 2 != 0 {
+                acc = Some(match acc {
+                    None => base.clone(),
+                    Some(prev) => self.binary_temp(MirBinOp::Mul, prev, base.clone(), ty, span),
+                });
+            }
+            count /= 2;
+            if count > 0 {
+                base = self.binary_temp(MirBinOp::Mul, base.clone(), base, ty, span);
+            }
+        }
+        acc.unwrap_or(base)
+    }
+
+    /// Lower a negative constant integral exponent `-64 <= -m <= -2` without loops while
+    /// preserving `lower_fractus_potentia_body`'s IEEE rules and subnormal overflow fallback.
+    fn lower_fractus_potentia_const_negative(&mut self, x: MirOperand, m: u32, ty: MirType, span: Span) -> MirOperand {
+        let frame = PowFrame {
+            ty,
+            bool_ty: MirType::semantic(self.types.primitive(Primitive::Bool)),
+            span,
+            result: self.push_temp(ty, span),
+            join: self.fresh_block(span),
+        };
+        let odd = m % 2 != 0;
+
+        let x_ordered = self.pow_bool(MirBinOp::Eq, x.clone(), x.clone(), frame);
+        self.pow_unless(x_ordered, frame, |this, _| this.pow_return(float(f64::NAN), frame));
+
+        let x_zero = self.pow_bool(MirBinOp::Eq, x.clone(), float(0.0), frame);
+        self.pow_when(x_zero, frame, |this, _| {
+            if odd {
+                let reciprocal = this.binary_temp(MirBinOp::Div, float(1.0), x.clone(), ty, span);
+                this.pow_return(reciprocal, frame);
+            } else {
+                this.pow_return(float(f64::INFINITY), frame);
+            }
+        });
+
+        let x_pos_inf = self.pow_bool(MirBinOp::Eq, x.clone(), float(f64::INFINITY), frame);
+        let x_neg_inf = self.pow_bool(MirBinOp::Eq, x.clone(), float(f64::NEG_INFINITY), frame);
+        let x_inf = self.pow_bool(MirBinOp::Or, x_pos_inf, x_neg_inf, frame);
+        self.pow_when(x_inf, frame, |this, _| {
+            if odd {
+                let reciprocal = this.binary_temp(MirBinOp::Div, float(1.0), x.clone(), ty, span);
+                this.pow_return(reciprocal, frame);
+            } else {
+                this.pow_return(float(0.0), frame);
+            }
+        });
+
+        let x_negative = self.pow_bool(MirBinOp::Lt, x.clone(), float(0.0), frame);
+        let abs_x_place = self.pow_local(x.clone(), frame);
+        self.pow_when(x_negative.clone(), frame, |this, next| {
+            let negated = this.assign_temp(MirValueKind::Unary { op: MirUnOp::Neg, operand: x.clone() }, ty, span);
+            this.assign(abs_x_place.clone(), negated, ty, span);
+            this.terminate_current(MirTerminatorKind::Goto(next), span);
+        });
+        let abs_x = MirOperand::Place(abs_x_place);
+        let raised = self.lower_unrolled_positive_pow(abs_x.clone(), m, ty, span);
+        let overflowed = self.pow_bool(MirBinOp::Eq, raised.clone(), float(f64::INFINITY), frame);
+
+        let mag_place = self.pow_local(float(0.0), frame);
+        let overflow_block = self.fresh_block(span);
+        let invert_block = self.fresh_block(span);
+        let after_mag = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: overflowed, then_block: overflow_block, else_block: invert_block },
+            span,
+        );
+
+        self.switch_to(overflow_block);
+        self.lower_transcendental_pow(abs_x, float(-f64::from(m)), false, mag_place.clone(), after_mag, frame);
+
+        self.switch_to(invert_block);
+        let inverse = self.binary_temp(MirBinOp::Div, float(1.0), raised, ty, span);
+        self.assign(mag_place.clone(), inverse, ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(after_mag), span);
+
+        self.switch_to(after_mag);
+        let mag = MirOperand::Place(mag_place);
+        if odd {
+            let negated = self.assign_temp(MirValueKind::Unary { op: MirUnOp::Neg, operand: mag.clone() }, ty, span);
+            self.pow_select(x_negative, negated, mag, frame);
+        } else {
+            self.pow_return(mag, frame);
+        }
+
+        self.switch_to(frame.join);
+        MirOperand::Temp(frame.result)
     }
 
     /// Cache an infallible host floating-point power helper `(ty, ty) -> ty`.
@@ -401,12 +569,31 @@ impl FunctionBuilder<'_> {
         // The half-power uses the dedicated square-root operation rather than an
         // approximation through logarithms. Other exponents need the guarded Exp path.
         self.switch_to(transcendental);
-        let y_half = self.pow_bool(MirBinOp::Eq, y.clone(), float(0.5), frame);
-        self.pow_when(y_half, frame, |this, _| {
-            let root = this.assign_temp(MirValueKind::Unary { op: MirUnOp::Sqrt, operand: a.clone() }, ty, span);
-            this.assign(out_place.clone(), root, ty, span);
-            this.terminate_current(MirTerminatorKind::Goto(done), span);
-        });
+        self.lower_transcendental_pow(a, y, true, out_place, done, frame);
+
+        self.switch_to(done);
+        MirOperand::Temp(out)
+    }
+
+    /// Lower the guarded `Sqrt` / `Exp(y * Log(a))` path into `out_place`, terminating at `done`.
+    fn lower_transcendental_pow(
+        &mut self,
+        a: MirOperand,
+        y: MirOperand,
+        allow_half_sqrt: bool,
+        out_place: MirPlace,
+        done: MirBlockId,
+        frame: PowFrame,
+    ) {
+        let PowFrame { ty, span, .. } = frame;
+        if allow_half_sqrt {
+            let y_half = self.pow_bool(MirBinOp::Eq, y.clone(), float(0.5), frame);
+            self.pow_when(y_half, frame, |this, _| {
+                let root = this.assign_temp(MirValueKind::Unary { op: MirUnOp::Sqrt, operand: a.clone() }, ty, span);
+                this.assign(out_place.clone(), root, ty, span);
+                this.terminate_current(MirTerminatorKind::Goto(done), span);
+            });
+        }
         // Kernel bodies use the same narrow-power path in host/reference and device execution;
         // only ordinary host functions widen narrow transcendental powers to binary64.
         let widened = self.device.role.is_none() && self.pow_uses_narrow_float(ty);
@@ -466,9 +653,6 @@ impl FunctionBuilder<'_> {
         let rounded = self.pow_convert(squared, calculation_ty, ty, span);
         self.assign(out_place, rounded, ty, span);
         self.terminate_current(MirTerminatorKind::Goto(done), span);
-
-        self.switch_to(done);
-        MirOperand::Temp(out)
     }
 
     /// Whether the analyzed result carrier has less precision than binary64.

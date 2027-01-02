@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+diagnostics = ["E0992"]
+summary = "Reject captured mutable state writes inside a reduction using a direct superscript."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel bad_capture<size B, size D>(tf32[B, D] r, tf32[D] q) → tf32[B] {
+    mut f32 acc ← 0.0
+    return ∑ from r at [i, j] per [i] thread lane let x {
+        acc ← acc + 1.0
+        return (x - q[[j]])²
+    }
+}
+
+main {
+    let tf32[3, 2] r ↤ [1.0, 2.0, 4.0, 6.0, 0.0, 1.0]
+    let tf32[2] q ↤ [1.0, 2.0]
+    console.out ⇇ "§\n"(bad_capture(r, q))
+}

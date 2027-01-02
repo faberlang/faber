@@ -224,3 +224,171 @@ fn kernel_float_power_stays_inline() {
 
     validate(&types, vec![caller]);
 }
+
+fn has_back_edge(function: &MirFunction) -> bool {
+    let mut state = vec![0u8; function.blocks.len()];
+    fn dfs(function: &MirFunction, index: usize, state: &mut [u8]) -> bool {
+        state[index] = 1;
+        let succs: Vec<usize> = match &function.blocks[index].terminator.kind {
+            MirTerminatorKind::Goto(target) => vec![target.0 as usize],
+            MirTerminatorKind::Branch { then_block, else_block, .. } => {
+                vec![then_block.0 as usize, else_block.0 as usize]
+            }
+            MirTerminatorKind::Switch { cases, default, .. } => cases
+                .iter()
+                .map(|c| c.target.0 as usize)
+                .chain(std::iter::once(default.0 as usize))
+                .collect(),
+            MirTerminatorKind::TryCall { ok_block, error_block, .. } => {
+                vec![ok_block.0 as usize, error_block.0 as usize]
+            }
+            MirTerminatorKind::Return(_) | MirTerminatorKind::ReturnError(_) | MirTerminatorKind::Unreachable => {
+                Vec::new()
+            }
+        };
+        for succ in succs {
+            if state[succ] == 1 || (state[succ] == 0 && dfs(function, succ, state)) {
+                return true;
+            }
+        }
+        state[index] = 2;
+        false
+    }
+    dfs(function, 0, &mut state)
+}
+
+fn count_binop(function: &MirFunction, target_op: MirBinOp) -> usize {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign {
+                    value: MirValue { kind: MirValueKind::Binary { op, .. }, .. },
+                    ..
+                } if *op == target_op
+            )
+        })
+        .count()
+}
+
+fn lower_kernel_power_expr(types: &TypeTable, ty: TypeId, exp_expr: HirExpression) -> MirFunction {
+    let mir_ty = MirType::semantic(ty);
+    // Non-trivial receiver `(3.0 - 1.0)` verifies single receiver evaluation.
+    let mut receiver_builder = FunctionBuilder::for_function(
+        types,
+        None,
+        FunctionBuilderContext::empty(),
+        MirFunctionId(0),
+        Some(MirDeviceRole::Kernel),
+        None,
+    );
+    let p_local = receiver_builder.next_local_id();
+    receiver_builder.storage.params.push(MirParam {
+        local: p_local,
+        name: None,
+        ty: mir_ty,
+        mode: MirParamMode::Owned,
+        span: Span::default(),
+    });
+    receiver_builder.storage.locals.push(MirLocalDecl {
+        id: p_local,
+        name: None,
+        ty: mir_ty,
+        mutable: false,
+        span: Span::default(),
+    });
+    let p_entry = receiver_builder.fresh_block(Span::default());
+    receiver_builder.switch_to(p_entry);
+    let sub_receiver = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Binary(
+            radix_hir::HirBinOp::Sub,
+            Box::new(HirExpression {
+                id: HirId(2),
+                kind: HirExpressionKind::Literal(HirLiteral::Float(3.0)),
+                ty: Some(ty),
+                span: Span::default(),
+            }),
+            Box::new(float_literal(1.0, ty, HirId(3))),
+        ),
+        ty: Some(ty),
+        span: Span::default(),
+    };
+    let arg = HirCallArg { name: None, spread: false, marker: None, expr: exp_expr, span: Span::default() };
+    let expr = HirExpression {
+        id: HirId(4),
+        kind: HirExpressionKind::MethodCall(
+            Box::new(sub_receiver.clone()),
+            Symbol(0),
+            Vec::new(),
+            vec![arg.clone()],
+            None,
+        ),
+        ty: Some(ty),
+        span: Span::default(),
+    };
+    let result = receiver_builder
+        .lower_fractus_potentia(&sub_receiver, &[arg], &expr)
+        .expect("kernel constant power lowers");
+    let (caller, synthetics) = caller_function(receiver_builder, mir_ty, result);
+    assert!(synthetics.is_empty(), "kernel power must remain inline");
+    assert!(count_helper_calls(&caller).is_empty());
+    validate(types, vec![caller.clone()]);
+    caller
+}
+
+#[test]
+fn kernel_constant_integral_exponents_are_acyclic_and_single_eval() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+
+    for (label, exp_expr, expected_muls) in [
+        ("exp_0", float_literal(0.0, f32_ty, HirId(10)), 0),
+        ("exp_1", float_literal(1.0, f32_ty, HirId(11)), 0),
+        (
+            "exp_neg_1",
+            HirExpression {
+                id: HirId(12),
+                kind: HirExpressionKind::Unary(
+                    radix_hir::HirUnOp::Neg,
+                    Box::new(float_literal(1.0, f32_ty, HirId(13))),
+                ),
+                ty: Some(f32_ty),
+                span: Span::default(),
+            },
+            0,
+        ),
+        ("exp_2", float_literal(2.0, f32_ty, HirId(14)), 1),
+        ("exp_3", float_literal(3.0, f32_ty, HirId(15)), 2),
+        ("exp_4", float_literal(4.0, f32_ty, HirId(16)), 2),
+    ] {
+        let caller = lower_kernel_power_expr(&types, f32_ty, exp_expr);
+        assert_eq!(caller.blocks.len(), 1, "{label} must lower to a single block");
+        assert!(!has_back_edge(&caller), "{label} must have zero back-edges");
+        assert_eq!(count_binop(&caller, MirBinOp::Sub), 1, "{label} must evaluate receiver once");
+        assert_eq!(count_binop(&caller, MirBinOp::Mul), expected_muls, "{label} mul count");
+    }
+
+    let neg_two = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, Box::new(float_literal(2.0, f32_ty, HirId(21)))),
+        ty: Some(f32_ty),
+        span: Span::default(),
+    };
+    let caller_neg2 = lower_kernel_power_expr(&types, f32_ty, neg_two);
+    assert!(!has_back_edge(&caller_neg2), "exp_neg_2 must have zero back-edges");
+    assert_eq!(
+        count_binop(&caller_neg2, MirBinOp::Sub),
+        1,
+        "exp_neg_2 must evaluate receiver once"
+    );
+    assert!(
+        radix_mir::structurize::structurize(&caller_neg2)
+            .or_else(|_| radix_mir::structurize::structurize_duplicating_tails(&caller_neg2))
+            .is_ok(),
+        "exp_neg_2 CFG must structurize cleanly for KIR term lowering"
+    );
+}
