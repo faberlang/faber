@@ -1,0 +1,1658 @@
++++ toml
+locale = "en"
+
++++ faber
+# Sort source selection, selector typing, triangle key orderability, and paging bounds (#5287, E18).
+# Ports crates/radix-semantic-typecheck/src/typecheck/sort_expr.rs using ./projection (#5286)
+# and covers #5252, #5255, #5262, #5274, and #5276. Pure checking only: no MIR sorting.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag_mod
+import from "radix-semantic-typecheck:projection" let proj
+
+# --- Registry diagnostic codes (crates/radix-diagnostics/src/registry.rs) ---
+
+@ public
+const string SORT_BODY_REQUIRES_RETURN_CODE = "E1060"
+
+@ public
+const string SORT_KEY_UNORDERED_CODE = "E1061"
+
+@ public
+const string SORT_REF_REQUIRES_MAP_CODE = "E1062"
+
+@ public
+const string SORT_SOURCE_NOT_COLLECTION_CODE = "E1063"
+
+@ public
+const string SORT_SOURCE_UNORDERED_CODE = "E1064"
+
+@ public
+const string SORT_TENSOR_UNSUPPORTED_CODE = "E1065"
+
+@ public
+const string SORT_KEY_UNKNOWN_CODE = "E2068"
+
+@ public
+const string SORT_KEY_AMBIGUOUS_CODE = "E2069"
+
+@ public
+const string SORT_RANGE_INVALID_CODE = "E2070"
+
+# --- Enums and typed sort operands ---
+
+@ public
+enum NumericParamKind {
+    ParamSigned,
+    ParamUnsigned,
+    ParamFloat,
+    ParamDecimal
+}
+
+@ public
+enum SortSourceMode {
+    Values,
+    Keys
+}
+
+@ public
+union SortSourceKind {
+    SourceArray {
+        ids.TypeId element
+    },
+    SourceSet {
+        ids.TypeId element
+    },
+    SourceMap {
+        ids.TypeId key
+        ids.TypeId value
+    },
+    SourceTensor,
+    SourceOther
+}
+
+@ public
+enum SortDirection {
+    AscNullsLast,
+    AscNullsFirst,
+    DescNullsLast,
+    DescNullsFirst
+}
+
+@ public
+enum SortRangeMode {
+    PageRange,
+    PageExclusive,
+    PageInclusive
+}
+
+@ public
+class SortSelectorOperand {
+    let ids.DefId binding_def_id
+    let ids.SymbolId binding_name
+    let ids.TypeId ∪ none inferred_key_ty
+    let span_mod.Span body_span
+}
+
+@ public
+class SortKeyOperand {
+    let ids.SymbolId name
+    let string key_text
+    let SortDirection direction
+    let span_mod.Span span
+    mut ids.TypeId ∪ none ty
+}
+
+@ public
+union SortRangeExprKind {
+    RangeLiteral {
+        ids.TypeId ∪ none start_ty
+        ids.TypeId ∪ none end_ty
+        bool has_step
+    },
+    ScalarExpr {
+        ids.TypeId expr_ty
+    },
+    ErrorExpr
+}
+
+@ public
+class SortRangeOperand {
+    let SortRangeMode mode
+    let SortRangeExprKind expr
+    let span_mod.Span span
+}
+
+@ public
+union SortError {
+    SortForeignUnit {
+        unsigned expected_unit
+        unsigned actual_unit
+    },
+    SortProjectionError {
+        string detail
+    },
+    SortTableError {
+        string detail
+    }
+}
+
+@ public
+class SortContext {
+    let ids.UnitId unit
+    let string file
+    mut map<u32, NumericParamKind> numeric_params
+    let ids.TypeId error_ty
+    mut diag_mod.DiagnosticBag diagnostics
+}
+
+# --- Context lifecycle and diagnostic recording ---
+
+@ public
+fn sort_context_new(ids.UnitId unit, string file, ids.TypeId error_ty) → SortContext {
+    return SortContext { unit ← unit, file ← file, numeric_params ← empty, error_ty ← error_ty, diagnostics ← diag_mod.bag_new() }
+}
+
+@ public
+fn sort_register_numeric_param(mut SortContext ctx, ids.SymbolId sym, NumericParamKind kind) → void ⇥ SortError {
+    check_unit(ctx.unit, sym.unit)
+    ctx.numeric_params[sym.raw] ← kind
+}
+
+@ public
+fn sort_clear_diagnostics(mut SortContext ctx) → void {
+    ctx.diagnostics ← diag_mod.bag_new()
+}
+
+@ public
+fn sort_diagnostics(SortContext ctx) → list<diag_mod.Diagnostic> {
+    return diag_mod.bag_items(ctx.diagnostics)
+}
+
+@ public
+fn sort_error_count(SortContext ctx) → unsigned {
+    return diag_mod.bag_error_count(ctx.diagnostics)
+}
+
+fn check_unit(ids.UnitId expected, ids.UnitId actual) → void ⇥ SortError {
+    if actual.value ≢ expected.value then throw variant SortForeignUnit { expected_unit ← expected.value, actual_unit ← actual.value }
+}
+
+fn check_context_units(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx) → void ⇥ SortError {
+    check_unit(types.unit, proj_ctx.unit)
+    check_unit(types.unit, sort_ctx.unit)
+}
+
+fn map_table_err(table.TypeTableError err) → SortError {
+    match err {
+        case TableForeignUnit let expected_unit, actual_unit then return variant SortForeignUnit { expected_unit ← expected_unit, actual_unit ← actual_unit }
+        default then return variant SortTableError { detail ← "type table error" }
+    }
+}
+
+fn map_proj_err(proj.ProjectionError err) → SortError {
+    match err {
+        case ProjForeignUnit let expected_unit, actual_unit then return variant SortForeignUnit { expected_unit ← expected_unit, actual_unit ← actual_unit }
+        default then return variant SortProjectionError { detail ← "projection error" }
+    }
+}
+
+fn emit_sort_error(mut SortContext ctx, string code, span_mod.Span span) → void {
+    let diag_mod.Diagnostic ∪ none base_opt ← diag_mod.diagnostic_from_flat_id(code, Typecheck)
+    assert base_opt ⊭ none
+    let diag_mod.Diagnostic with_kind ← diag_mod.diagnostic_with_error_kind(base_opt, variant SemanticFailure { kind_name ← "TypeMismatch" })
+    let diag_mod.Diagnostic located ← diag_mod.diagnostic_with_file_span(with_kind, ctx.unit.value, ctx.file, span)
+    diag_mod.bag_push(mut ctx.diagnostics, located)
+}
+
+fn emit_sort_key_error(mut SortContext ctx, string code, span_mod.Span span, string key_name) → void {
+    let diag_mod.Diagnostic ∪ none base_opt ← diag_mod.diagnostic_from_flat_id(code, Typecheck)
+    assert base_opt ⊭ none
+    let diag_mod.Diagnostic with_kind ← diag_mod.diagnostic_with_error_kind(base_opt, variant SemanticFailure { kind_name ← "TypeMismatch" })
+    let diag_mod.Diagnostic located ← diag_mod.diagnostic_with_file_span(with_kind, ctx.unit.value, ctx.file, span)
+    let diag_mod.Diagnostic with_arg ← diag_mod.diagnostic_with_arg(located, "key", key_name)
+    diag_mod.bag_push(mut ctx.diagnostics, with_arg)
+}
+
+# --- Table & overlay peeling helpers ---
+
+fn is_ext_type(ids.TypeId id) → bool {
+    return id.index ≽ proj.EXT_TYPE_INDEX_BASE
+}
+
+fn safe_get_type(table.TypeTable types, ids.TypeId id) → table.TypeForm ⇥ SortError {
+    do {
+        return table.table_get(types, id)
+    }
+    catch err {
+        throw map_table_err(err)
+    }
+}
+
+fn safe_peel_access_marker(table.TypeTable types, proj.ProjectionContext proj_ctx, ids.TypeId ty) → proj.AccessMarkerPeel ⇥ SortError {
+    do {
+        return proj.peel_access_marker(types, proj_ctx, ty)
+    }
+    catch err {
+        throw map_proj_err(err)
+    }
+}
+
+fn get_ext_form(proj.ProjectionContext proj_ctx, ids.TypeId id) → proj.ExtTypeForm ⇥ SortError {
+    check_unit(proj_ctx.unit, id.unit)
+    let unsigned slot ← (id.index - proj.EXT_TYPE_INDEX_BASE) ↦ unsigned ⊥ 0
+    let unsigned len ← proj_ctx.ext_types.length()
+    reject slot ≽ len throw variant SortProjectionError { detail ← "ext type out of range" }
+    return proj_ctx.ext_types[slot ↦ signed ⊥ 0]
+}
+
+fn infer_sub_step(table.TypeTable types, proj.ProjectionContext proj_ctx, ids.TypeId current) → ids.TypeId ∪ none ⇥ SortError {
+    if is_ext_type(current) {
+        let proj.ExtTypeForm ext ← get_ext_form(proj_ctx, current)
+
+        match ext {
+            case ExtMarkerHole let var_id, ? then return proj_ctx.infer_subs.get(var_id)
+            default then return null
+        }
+    }
+
+    let table.TypeForm form ← safe_get_type(types, current)
+
+    match form {
+        case Infer let var_id then return proj_ctx.infer_subs.get(var_id)
+        case InferUnion let var_id then return proj_ctx.infer_subs.get(var_id)
+        default then return null
+    }
+}
+
+@ public
+fn resolve_inferred_type(table.TypeTable types, proj.ProjectionContext proj_ctx, ids.TypeId ty) → ids.TypeId ⇥ SortError {
+    check_unit(types.unit, proj_ctx.unit)
+    check_unit(types.unit, ty.unit)
+    mut ids.TypeId current ← ty
+
+    for exclusive proj.MAX_SOURCE_PEEL_STEPS let ? {
+        let ids.TypeId ∪ none next ← infer_sub_step(types, proj_ctx, current)
+
+        if next ⊨ none then return current
+
+        current ← next
+    }
+
+    return current
+}
+
+fn peel_resolved_payload(table.TypeTable types, proj.ProjectionContext proj_ctx, ids.TypeId ty) → ids.TypeId ⇥ SortError {
+    let ids.TypeId resolved ← resolve_inferred_type(types, proj_ctx, ty)
+    let proj.AccessMarkerPeel peeled ← safe_peel_access_marker(types, proj_ctx, resolved)
+    return peeled.inner
+}
+
+fn peel_aliases_only(table.TypeTable types, ids.TypeId ty) → ids.TypeId ⇥ SortError {
+    mut ids.TypeId current ← ty
+
+    for exclusive proj.MAX_SOURCE_PEEL_STEPS let ? {
+        if is_ext_type(current) then return current
+
+        let table.TypeForm form ← safe_get_type(types, current)
+
+        match form {
+            case Alias let ?, target then current ← ids.type_id_new(types.unit, target)
+            default then return current
+        }
+    }
+
+    return current
+}
+
+fn peel_alias_or_ref_step(table.TypeTable types, proj.ProjectionContext proj_ctx, ids.TypeId current) → ids.TypeId ∪ none ⇥ SortError {
+    if is_ext_type(current) {
+        let proj.ExtTypeForm ext ← get_ext_form(proj_ctx, current)
+
+        match ext {
+            case ExtRef let ?, inner then return inner
+            default then return null
+        }
+    }
+
+    let table.TypeForm form ← safe_get_type(types, current)
+
+    match form {
+        case Alias let ?, target then return ids.type_id_new(types.unit, target)
+        case Ref let ?, inner then return ids.type_id_new(types.unit, inner)
+        default then return null
+    }
+}
+
+# --- Source classification & selection ---
+
+@ public
+fn classify_sort_source(table.TypeTable types, proj.ProjectionContext proj_ctx, ids.TypeId source_ty) → SortSourceKind ⇥ SortError {
+    check_unit(types.unit, proj_ctx.unit)
+    check_unit(types.unit, source_ty.unit)
+    let ids.TypeId dispatch ← peel_resolved_payload(types, proj_ctx, source_ty)
+
+    if is_ext_type(dispatch) then return variant SourceOther
+
+    let table.TypeForm form ← safe_get_type(types, dispatch)
+
+    # Note: Sparse is not yet represented in E1 radix-types:table TypeForm.
+    match form {
+        case Array let elem then return variant SourceArray { element ← ids.type_id_new(types.unit, elem) }
+        case BoundedArray let elem, ? then return variant SourceArray { element ← ids.type_id_new(types.unit, elem) }
+        case RangedArray let elem, ?, ?, ? then return variant SourceArray { element ← ids.type_id_new(types.unit, elem) }
+        case Set let elem then return variant SourceSet { element ← ids.type_id_new(types.unit, elem) }
+        case Map let key, val then return variant SourceMap { key ← ids.type_id_new(types.unit, key), value ← ids.type_id_new(types.unit, val) }
+        case Ledger let key, val then return variant SourceMap { key ← ids.type_id_new(types.unit, key), value ← ids.type_id_new(types.unit, val) }
+        case Tensor let ?, ? then return variant SourceTensor
+        case Matrix let ?, ? then return variant SourceTensor
+        default then return variant SourceOther
+    }
+}
+
+fn select_sort_element(mut SortContext sort_ctx, SortSourceKind kind, SortSourceMode source_mode, span_mod.Span source_span) → ids.TypeId ∪ none {
+    match kind {
+        case SourceTensor {
+            emit_sort_error(mut sort_ctx, SORT_TENSOR_UNSUPPORTED_CODE, source_span)
+            return null
+        }
+        case SourceOther {
+            emit_sort_error(mut sort_ctx, SORT_SOURCE_NOT_COLLECTION_CODE, source_span)
+            return null
+        }
+        case SourceArray let element {
+            match source_mode {
+                case Values then return element
+                case Keys {
+                    emit_sort_error(mut sort_ctx, SORT_REF_REQUIRES_MAP_CODE, source_span)
+                    return null
+                }
+            }
+        }
+        case SourceSet let element {
+            match source_mode {
+                case Values then return element
+                case Keys {
+                    emit_sort_error(mut sort_ctx, SORT_REF_REQUIRES_MAP_CODE, source_span)
+                    return null
+                }
+            }
+        }
+        case SourceMap let key, value {
+            match source_mode {
+                case Values then return value
+                case Keys then return key
+            }
+        }
+    }
+}
+
+# --- Scalar, tuple, triangle, and union orderability predicates ---
+
+@ public
+fn width_is_decimal(table.NumericWidth width) → bool {
+    match width {
+        case D64 then return true
+        case DecimalBits let ?, ? then return true
+        default then return false
+    }
+}
+
+fn param_kind_for_symbol(SortContext sort_ctx, u32 sym_raw) → NumericParamKind ∪ none {
+    return sort_ctx.numeric_params.get(sym_raw)
+}
+
+fn is_integer_param_kind(NumericParamKind ∪ none kind) → bool {
+    if kind ⊨ none then return false
+
+    match kind {
+        case ParamSigned then return true
+        case ParamUnsigned then return true
+        default then return false
+    }
+}
+
+fn is_float_param_kind(NumericParamKind ∪ none kind) → bool {
+    if kind ⊨ none then return false
+
+    match kind {
+        case ParamFloat then return true
+        default then return false
+    }
+}
+
+fn is_decimal_param_kind(NumericParamKind ∪ none kind) → bool {
+    if kind ⊨ none then return false
+
+    match kind {
+        case ParamDecimal then return true
+        default then return false
+    }
+}
+
+fn is_integer_prim(table.Primitive prim) → bool {
+    match prim {
+        case Int or Signed or Unsigned then return true
+        default then return false
+    }
+}
+
+fn is_decimal_prim(table.Primitive prim) → bool {
+    match prim {
+        case Decimal then return true
+        default then return false
+    }
+}
+
+fn is_float_prim(table.Primitive prim) → bool {
+    match prim {
+        case Float then return true
+        default then return false
+    }
+}
+
+fn is_string_prim(table.Primitive prim) → bool {
+    match prim {
+        case String then return true
+        default then return false
+    }
+}
+
+fn is_bool_prim(table.Primitive prim) → bool {
+    match prim {
+        case Bool then return true
+        default then return false
+    }
+}
+
+fn is_sized_integer_form(table.Primitive prim, table.NumericWidth width) → bool {
+    return is_integer_prim(prim) and ¬ width_is_decimal(width)
+}
+
+fn is_sized_decimal_form(table.Primitive prim, table.NumericWidth width) → bool {
+    return is_decimal_prim(prim) or width_is_decimal(width)
+}
+
+fn is_integer_payload(table.TypeTable types, SortContext sort_ctx, ids.TypeId payload) → bool ⇥ SortError {
+    if is_ext_type(payload) then return false
+
+    let table.TypeForm form ← safe_get_type(types, payload)
+
+    match form {
+        case Prim let prim then return is_integer_prim(prim)
+        case SizedNumeric let prim, width then return is_integer_prim(prim) or is_sized_decimal_form(prim, width)
+        case ModularWord let ? then return true
+        case SaturatingWord let ? then return true
+        case RangedInt let ?, ?, ?, ? then return true
+        case Param let sym_raw then return is_integer_param_kind(param_kind_for_symbol(sort_ctx, sym_raw))
+        default then return false
+    }
+}
+
+@ public
+fn is_integer_carrier(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    check_context_units(types, proj_ctx, sort_ctx)
+    check_unit(types.unit, ty.unit)
+    let ids.TypeId payload ← peel_resolved_payload(types, proj_ctx, ty)
+    let ids.TypeId unaliased ← peel_aliases_only(types, payload)
+    return is_integer_payload(types, sort_ctx, unaliased)
+}
+
+# Whole-number integer carriers admitted for paging counts and range endpoints (#5252).
+# Excludes scaled decimal widths (d64, decimal[W, S]) and Primitive::Decimal.
+@ public
+fn is_integer_step_carrier(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    check_context_units(types, proj_ctx, sort_ctx)
+    check_unit(types.unit, ty.unit)
+    let ids.TypeId payload ← peel_resolved_payload(types, proj_ctx, ty)
+    let ids.TypeId unaliased ← peel_aliases_only(types, payload)
+
+    if is_ext_type(unaliased) then return false
+
+    let table.TypeForm form ← safe_get_type(types, unaliased)
+
+    match form {
+        case Prim let prim then return is_integer_prim(prim)
+        case SizedNumeric let prim, width then return is_sized_integer_form(prim, width)
+        case ModularWord let ? then return true
+        case SaturatingWord let ? then return true
+        case RangedInt let ?, ?, ?, ? then return true
+        case Param let sym_raw then return is_integer_param_kind(param_kind_for_symbol(sort_ctx, sym_raw))
+        default then return false
+    }
+}
+
+@ public
+fn is_float_carrier(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    check_context_units(types, proj_ctx, sort_ctx)
+    check_unit(types.unit, ty.unit)
+    let ids.TypeId payload ← peel_resolved_payload(types, proj_ctx, ty)
+    let ids.TypeId unaliased ← peel_aliases_only(types, payload)
+
+    if is_ext_type(unaliased) then return false
+
+    let table.TypeForm form ← safe_get_type(types, unaliased)
+
+    match form {
+        case Prim let prim then return is_float_prim(prim)
+        case SizedNumeric let prim, ? then return is_float_prim(prim)
+        case PolicyFloat let ?, ? then return true
+        case RangedFloat let ?, ?, ?, ?, ? then return true
+        case Param let sym_raw then return is_float_param_kind(param_kind_for_symbol(sort_ctx, sym_raw))
+        default then return false
+    }
+}
+
+fn is_decimal_carrier(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    let ids.TypeId payload ← peel_resolved_payload(types, proj_ctx, ty)
+    let ids.TypeId unaliased ← peel_aliases_only(types, payload)
+
+    if is_ext_type(unaliased) then return false
+
+    let table.TypeForm form ← safe_get_type(types, unaliased)
+
+    match form {
+        case Prim let prim then return is_decimal_prim(prim)
+        case SizedNumeric let prim, width then return is_sized_decimal_form(prim, width)
+        case Param let sym_raw then return is_decimal_param_kind(param_kind_for_symbol(sort_ctx, sym_raw))
+        default then return false
+    }
+}
+
+@ public
+fn is_numeric_carrier(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    if is_integer_carrier(types, proj_ctx, sort_ctx, ty) then return true
+
+    if is_float_carrier(types, proj_ctx, sort_ctx, ty) then return true
+
+    return is_decimal_carrier(types, proj_ctx, sort_ctx, ty)
+}
+
+# Unbounded textus only (bounded string and ascii return false, matching lookup.rs::is_text).
+@ public
+fn is_text_carrier(table.TypeTable types, proj.ProjectionContext proj_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    check_unit(types.unit, proj_ctx.unit)
+    check_unit(types.unit, ty.unit)
+    let ids.TypeId payload ← peel_resolved_payload(types, proj_ctx, ty)
+
+    if is_ext_type(payload) then return false
+
+    let table.TypeForm form ← safe_get_type(types, payload)
+
+    match form {
+        case Prim let prim then return is_string_prim(prim)
+        default then return false
+    }
+}
+
+@ public
+fn is_bool_carrier(table.TypeTable types, proj.ProjectionContext proj_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    check_unit(types.unit, proj_ctx.unit)
+    check_unit(types.unit, ty.unit)
+    let ids.TypeId payload ← peel_resolved_payload(types, proj_ctx, ty)
+
+    if is_ext_type(payload) then return false
+
+    let table.TypeForm form ← safe_get_type(types, payload)
+
+    match form {
+        case Prim let prim then return is_bool_prim(prim)
+        default then return false
+    }
+}
+
+@ public
+fn is_sort_orderable(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    if is_numeric_carrier(types, proj_ctx, sort_ctx, ty) then return true
+
+    if is_text_carrier(types, proj_ctx, ty) then return true
+
+    return is_bool_carrier(types, proj_ctx, ty)
+}
+
+fn check_tuple_members_orderable(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, list<u32> members, unsigned depth) → bool ⇥ SortError {
+    if members.length() ≡ 0 then return false
+
+    for from members let m_raw {
+        let ids.TypeId m_ty ← ids.type_id_new(types.unit, m_raw)
+
+        if ¬ is_sort_key_orderable_depth(types, proj_ctx, sort_ctx, m_ty, depth + 1) then return false
+    }
+
+    return true
+}
+
+fn is_sort_key_orderable_depth(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ty, unsigned depth) → bool ⇥ SortError {
+    if depth ≻ proj.MAX_SOURCE_PEEL_STEPS then return false
+
+    let ids.TypeId resolved ← resolve_inferred_type(types, proj_ctx, ty)
+    let proj.AccessMarkerPeel peeled ← safe_peel_access_marker(types, proj_ctx, resolved)
+
+    if is_ext_type(peeled.inner) then return is_sort_orderable(types, proj_ctx, sort_ctx, resolved)
+
+    let table.TypeForm form ← safe_get_type(types, peeled.inner)
+
+    match form {
+        case Tuple let members then return check_tuple_members_orderable(types, proj_ctx, sort_ctx, members, depth)
+        default then return is_sort_orderable(types, proj_ctx, sort_ctx, resolved)
+    }
+}
+
+# Selector-key predicate: numeric/text/bool scalar or nonempty tuple of recursively orderable keys.
+@ public
+fn is_sort_key_orderable(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    check_context_units(types, proj_ctx, sort_ctx)
+    check_unit(types.unit, ty.unit)
+    return is_sort_key_orderable_depth(types, proj_ctx, sort_ctx, ty, 0)
+}
+
+# Triangle-key predicate (#4979, #5276): selector orderability optionally wrapped in one Option<T>.
+# Peels inference, aliases, and references before checking for a single outer Option wrapper.
+@ public
+fn is_triangle_sort_key_orderable(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    check_context_units(types, proj_ctx, sort_ctx)
+    check_unit(types.unit, ty.unit)
+    mut ids.TypeId current ← ty
+
+    for exclusive proj.MAX_SOURCE_PEEL_STEPS let ? {
+        current ← resolve_inferred_type(types, proj_ctx, current)
+        let ids.TypeId ∪ none peeled ← peel_alias_or_ref_step(types, proj_ctx, current)
+
+        if peeled ⊭ none {
+            current ← peeled
+            continue
+        }
+
+        if is_ext_type(current) then return is_sort_key_orderable_depth(types, proj_ctx, sort_ctx, current, 0)
+
+        let table.TypeForm form ← safe_get_type(types, current)
+
+        match form {
+            case Option let inner then return is_sort_key_orderable_depth(types, proj_ctx, sort_ctx, resolve_inferred_type(types, proj_ctx, ids.type_id_new(types.unit, inner)), 0)
+            default then return is_sort_key_orderable_depth(types, proj_ctx, sort_ctx, current, 0)
+        }
+    }
+
+    return false
+}
+
+# Check whether ty peels through inference vars, access markers, aliases, and refs to Type::Union.
+@ public
+fn element_peels_to_union(table.TypeTable types, proj.ProjectionContext proj_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    check_unit(types.unit, proj_ctx.unit)
+    check_unit(types.unit, ty.unit)
+    mut ids.TypeId current ← ty
+
+    for exclusive proj.MAX_SOURCE_PEEL_STEPS let ? {
+        current ← resolve_inferred_type(types, proj_ctx, current)
+        let ids.TypeId ∪ none peeled ← peel_alias_or_ref_step(types, proj_ctx, current)
+
+        if peeled ⊭ none {
+            current ← peeled
+            continue
+        }
+
+        if is_ext_type(current) then return false
+
+        let table.TypeForm form ← safe_get_type(types, current)
+
+        match form {
+            case Union let ? then return true
+            default then return false
+        }
+    }
+
+    return false
+}
+
+# --- Pre-MIR interning helper for selector sorts ---
+
+fn intern_selector_carriers(mut table.TypeTable types, ids.TypeId element, ids.TypeId key) → ids.TypeId {
+    let ids.TypeId result ← table.table_intern(mut types, variant Array { elem ← element.index })
+    let ids.TypeId ? ← table.table_intern(mut types, variant Array { elem ← key.index })
+    let list<u32> params ← [element.index]
+    let ids.TypeId ? ← table.table_intern(mut types, variant Func { params ← params, ret ← key.index, has_err ← false, err ← 0, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_capturing ← true })
+    return result
+}
+
+# --- Main typechecking entry points ---
+
+# Type one unkeyed or selector sort expression and intern its MIR carriers.
+@ public
+fn check_sort_expr(mut table.TypeTable types, proj.ProjectionContext proj_ctx, mut SortContext sort_ctx, SortSourceMode source_mode, ids.TypeId source_ty, span_mod.Span source_span, SortSelectorOperand ∪ none selector, span_mod.Span sort_span) → ids.TypeId ⇥ SortError {
+    check_context_units(types, proj_ctx, sort_ctx)
+    check_unit(types.unit, source_ty.unit)
+    let ids.TypeId dispatch ← peel_resolved_payload(types, proj_ctx, source_ty)
+
+    if ids.type_id_equal(dispatch, sort_ctx.error_ty) then return sort_ctx.error_ty
+
+    let SortSourceKind kind ← classify_sort_source(types, proj_ctx, dispatch)
+    let ids.TypeId ∪ none elem_opt ← select_sort_element(mut sort_ctx, kind, source_mode, source_span)
+
+    if elem_opt ⊨ none then return sort_ctx.error_ty
+
+    let ids.TypeId element ← resolve_inferred_type(types, proj_ctx, elem_opt)
+
+    if selector ⊨ none {
+        if ¬ ids.type_id_equal(element, sort_ctx.error_ty) and ¬ is_sort_orderable(types, proj_ctx, sort_ctx, element) {
+            emit_sort_error(mut sort_ctx, SORT_SOURCE_UNORDERED_CODE, sort_span)
+            return sort_ctx.error_ty
+        }
+
+        return table.table_intern(mut types, variant Array { elem ← element.index })
+    }
+
+    if selector.inferred_key_ty ⊨ none {
+        emit_sort_error(mut sort_ctx, SORT_BODY_REQUIRES_RETURN_CODE, selector.body_span)
+        return sort_ctx.error_ty
+    }
+
+    let ids.TypeId key ← resolve_inferred_type(types, proj_ctx, selector.inferred_key_ty)
+
+    if ¬ ids.type_id_equal(key, sort_ctx.error_ty) and ¬ is_sort_key_orderable(types, proj_ctx, sort_ctx, key) {
+        emit_sort_error(mut sort_ctx, SORT_KEY_UNORDERED_CODE, sort_span)
+        return sort_ctx.error_ty
+    }
+
+    return intern_selector_carriers(mut types, element, key)
+}
+
+# --- Triangle sort key and paging validation helpers ---
+
+fn safe_lookup_projection(table.TypeTable types, proj.ProjectionContext proj_ctx, ids.TypeId element, ids.SymbolId name) → proj.ProjectionLookup ⇥ SortError {
+    do {
+        return proj.lookup_named_projection(types, proj_ctx, element, name)
+    }
+    catch err {
+        throw map_proj_err(err)
+    }
+}
+
+fn safe_effective_read_type(mut table.TypeTable types, mut proj.ProjectionContext proj_ctx, ids.TypeId element, proj.ResolvedProjection resolved) → ids.TypeId ⇥ SortError {
+    do {
+        return proj.effective_projection_read_type(mut types, mut proj_ctx, element, resolved)
+    }
+    catch err {
+        throw map_proj_err(err)
+    }
+}
+
+fn check_one_triangle_key(mut table.TypeTable types, mut proj.ProjectionContext proj_ctx, mut SortContext sort_ctx, ids.TypeId element, bool is_union_element, mut SortKeyOperand key) → bool ⇥ SortError {
+    let proj.ProjectionLookup lookup ← safe_lookup_projection(types, proj_ctx, element, key.name)
+
+    match lookup {
+        case Resolved let resolved {
+            # Refuse union sort keys rather than emitting an invalid field projection (#5274).
+            if is_union_element {
+                emit_sort_key_error(mut sort_ctx, SORT_KEY_AMBIGUOUS_CODE, key.span, key.key_text)
+                return false
+            }
+
+            let ids.TypeId effective_ty ← safe_effective_read_type(mut types, mut proj_ctx, element, resolved)
+            let ids.TypeId value_ty ← resolve_inferred_type(types, proj_ctx, effective_ty)
+            key.ty ← value_ty
+
+            if ¬ ids.type_id_equal(value_ty, sort_ctx.error_ty) and ¬ is_triangle_sort_key_orderable(types, proj_ctx, sort_ctx, value_ty) {
+                emit_sort_error(mut sort_ctx, SORT_KEY_UNORDERED_CODE, key.span)
+                return false
+            }
+
+            return true
+        }
+        case Absent {
+            emit_sort_key_error(mut sort_ctx, SORT_KEY_UNKNOWN_CODE, key.span, key.key_text)
+            return false
+        }
+        case Ambiguous let ? {
+            emit_sort_key_error(mut sort_ctx, SORT_KEY_AMBIGUOUS_CODE, key.span, key.key_text)
+            return false
+        }
+    }
+}
+
+fn is_whole_integer_or_error(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ty) → bool ⇥ SortError {
+    let ids.TypeId resolved ← resolve_inferred_type(types, proj_ctx, ty)
+
+    if ids.type_id_equal(resolved, sort_ctx.error_ty) then return true
+
+    return is_integer_step_carrier(types, proj_ctx, sort_ctx, resolved)
+}
+
+fn check_opt_endpoint(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ∪ none endpoint) → bool ⇥ SortError {
+    if endpoint ⊨ none then return false
+
+    return is_whole_integer_or_error(types, proj_ctx, sort_ctx, endpoint)
+}
+
+fn check_range_literal_operand(table.TypeTable types, proj.ProjectionContext proj_ctx, SortContext sort_ctx, ids.TypeId ∪ none start_ty, ids.TypeId ∪ none end_ty, bool has_step) → bool ⇥ SortError {
+    if has_step then return false
+
+    let bool start_ok ← check_opt_endpoint(types, proj_ctx, sort_ctx, start_ty)
+    let bool end_ok ← check_opt_endpoint(types, proj_ctx, sort_ctx, end_ty)
+    return start_ok and end_ok
+}
+
+fn check_sort_range(table.TypeTable types, proj.ProjectionContext proj_ctx, mut SortContext sort_ctx, SortRangeOperand range) → bool ⇥ SortError {
+    match range.expr {
+        case ErrorExpr then return true
+        case RangeLiteral let start_ty, end_ty, has_step {
+            match range.mode {
+                case PageRange {
+                    let bool valid ← check_range_literal_operand(types, proj_ctx, sort_ctx, start_ty, end_ty, has_step)
+
+                    if ¬ valid {
+                        emit_sort_error(mut sort_ctx, SORT_RANGE_INVALID_CODE, range.span)
+                        return false
+                    }
+
+                    return true
+                }
+                default {
+                    emit_sort_error(mut sort_ctx, SORT_RANGE_INVALID_CODE, range.span)
+                    return false
+                }
+            }
+        }
+        case ScalarExpr let expr_ty {
+            let ids.TypeId resolved ← resolve_inferred_type(types, proj_ctx, expr_ty)
+
+            if ids.type_id_equal(resolved, sort_ctx.error_ty) then return true
+
+            match range.mode {
+                case PageRange {
+                    emit_sort_error(mut sort_ctx, SORT_RANGE_INVALID_CODE, range.span)
+                    return false
+                }
+                default {
+                    if ¬ is_integer_step_carrier(types, proj_ctx, sort_ctx, resolved) {
+                        emit_sort_error(mut sort_ctx, SORT_RANGE_INVALID_CODE, range.span)
+                        return false
+                    }
+
+                    return true
+                }
+            }
+        }
+    }
+}
+
+# Check a triangle-keyed sort expression (`sort from|ref <source> by [<key> <triangle>, ...] [range|exclusive|inclusive <expr>]`).
+@ public
+fn check_sort_keys_expr(mut table.TypeTable types, mut proj.ProjectionContext proj_ctx, mut SortContext sort_ctx, SortSourceMode source_mode, ids.TypeId source_ty, span_mod.Span source_span, mut list<SortKeyOperand> keys, SortRangeOperand ∪ none range) → ids.TypeId ⇥ SortError {
+    check_context_units(types, proj_ctx, sort_ctx)
+    check_unit(types.unit, source_ty.unit)
+    let ids.TypeId dispatch ← peel_resolved_payload(types, proj_ctx, source_ty)
+
+    if ids.type_id_equal(dispatch, sort_ctx.error_ty) then return sort_ctx.error_ty
+
+    let SortSourceKind kind ← classify_sort_source(types, proj_ctx, dispatch)
+    let ids.TypeId ∪ none elem_opt ← select_sort_element(mut sort_ctx, kind, source_mode, source_span)
+
+    if elem_opt ⊨ none then return sort_ctx.error_ty
+
+    let ids.TypeId element ← resolve_inferred_type(types, proj_ctx, elem_opt)
+    let bool is_union_element ← element_peels_to_union(types, proj_ctx, element)
+    mut bool failed ← false
+
+    for exclusive keys.length() let i {
+        let signed idx ↤ i ⊥ 0
+        mut SortKeyOperand key ← keys[idx]
+        let bool key_ok ← check_one_triangle_key(mut types, mut proj_ctx, mut sort_ctx, element, is_union_element, mut key)
+        keys[idx] ← key
+
+        if ¬ key_ok {
+            failed ← true
+        }
+    }
+
+    if range ⊭ none {
+        let bool range_ok ← check_sort_range(types, proj_ctx, mut sort_ctx, range)
+
+        if ¬ range_ok {
+            failed ← true
+        }
+    }
+
+    if failed then return sort_ctx.error_ty
+
+    return table.table_intern(mut types, variant Array { elem ← element.index })
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag_mod
+import from "radix-semantic-typecheck:projection" let proj
+
+fn make_field_info(ids.TypeId ty, bool opt, span_mod.Span sp) → proj.StructFieldInfo {
+    return proj.StructFieldInfo { ty ← ty, optional ← opt, required ← ¬ opt, span ← sp, modifier ← null, visibility ← VisPublic }
+}
+
+fn make_key(ids.SymbolId sym, string text, SortDirection dir, span_mod.Span sp) → SortKeyOperand {
+    return SortKeyOperand { name ← sym, key_text ← text, direction ← dir, span ← sp, ty ← null }
+}
+
+fn assert_key_ty_eq(SortKeyOperand key, ids.TypeId expected) → void {
+    let ids.TypeId ∪ none got ← key.ty
+    assert got ⊭ none
+    assert ids.type_id_equal(got, expected)
+}
+
+fn assert_diag(diag_mod.Diagnostic d, string code, span_mod.Span sp, string ∪ none key_arg) → void {
+    assert diag_mod.severity_eq(d.severity, diag_mod.Severity.Error)
+    assert diag_mod.phase_eq(d.phase, Typecheck)
+    let string ∪ none got_code ← d.code
+    assert got_code ⊭ none
+    assert got_code ≡ code
+    let string ∪ none got_id ← d.diagnostic_id
+    assert got_id ⊭ none
+    assert got_id ≡ code
+    let span_mod.Span ∪ none got_sp ← d.span
+    assert got_sp ⊭ none
+    assert span_mod.span_eq(got_sp, sp)
+
+    let diag_mod.PhaseErrorKind ∪ none ek ← d.error_kind
+    assert ek ⊭ none
+
+    match ek {
+        case SemanticFailure let kind_name then assert kind_name ≡ "TypeMismatch"
+        default then assert false
+    }
+
+    if key_arg ⊨ none {
+        assert d.args.length() ≡ 0
+        return
+    }
+
+    assert d.args.length() ≡ 1
+    assert d.args[0].name ≡ "key"
+    assert d.args[0].value ≡ key_arg
+}
+
+fn register_row_field(mut proj.ProjectionContext proj_ctx, ids.DefId owner, ids.SymbolId name, ids.TypeId ty, bool opt, span_mod.Span sp) → void {
+    do {
+        proj.projection_register_struct_field(mut proj_ctx, owner, name, make_field_info(ty, opt, sp))
+    }
+    catch err {
+        assert false
+    }
+}
+
+fn register_type_params(mut proj.ProjectionContext proj_ctx, ids.DefId owner, list<ids.SymbolId> params) → void {
+    do {
+        proj.projection_register_type_params(mut proj_ctx, owner, params)
+    }
+    catch err {
+        assert false
+    }
+}
+
+fn run_sort_expr(mut table.TypeTable types, proj.ProjectionContext proj_ctx, mut SortContext sort_ctx, SortSourceMode mode, ids.TypeId src_ty, span_mod.Span src_sp, SortSelectorOperand ∪ none sel, span_mod.Span sort_sp) → ids.TypeId {
+    do {
+        return check_sort_expr(mut types, proj_ctx, mut sort_ctx, mode, src_ty, src_sp, sel, sort_sp)
+    }
+    catch err {
+        assert false
+        return sort_ctx.error_ty
+    }
+}
+
+fn run_sort_keys(mut table.TypeTable types, mut proj.ProjectionContext proj_ctx, mut SortContext sort_ctx, SortSourceMode mode, ids.TypeId src_ty, span_mod.Span src_sp, mut list<SortKeyOperand> keys, SortRangeOperand ∪ none range) → ids.TypeId {
+    do {
+        return check_sort_keys_expr(mut types, mut proj_ctx, mut sort_ctx, mode, src_ty, src_sp, mut keys, range)
+    }
+    catch err {
+        assert false
+        return sort_ctx.error_ty
+    }
+}
+
+fn intern_applied(mut proj.ProjectionContext proj_ctx, ids.TypeId base, list<proj.AppliedArg> args) → ids.TypeId {
+    do {
+        return proj.projection_intern_applied(mut proj_ctx, base, args)
+    }
+    catch err {
+        assert false
+        return base
+    }
+}
+
+describe "sort source selection and selector typing" {
+    test "accepts lists, sets, maps, and ledgers and rejects tensor/non-collection/ref-non-map" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u, "sort.fab", err_ty)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Signed)
+        let ids.TypeId str_ty ← table.table_primitive(types, String)
+        let ids.TypeId bool_ty ← table.table_primitive(types, Bool)
+        let ids.IndexId cap_idx ← table.table_intern_index(mut types, variant Literal { value ← 4 })
+        let ids.TypeId list_ty ← table.table_intern(mut types, variant Array { elem ← i64_ty.index })
+        let ids.TypeId bounded_ty ← table.table_intern(mut types, variant BoundedArray { elem ← i64_ty.index, cap_idx ← cap_idx.index })
+        let ids.TypeId ranged_ty ← table.table_intern(mut types, variant RangedArray { elem ← i64_ty.index, min ← 1, has_max ← true, max ← 8 })
+        let ids.TypeId set_ty ← table.table_intern(mut types, variant Set { elem ← str_ty.index })
+        let ids.TypeId map_ty ← table.table_intern(mut types, variant Map { key ← str_ty.index, val ← i64_ty.index })
+        let ids.TypeId ledger_ty ← table.table_intern(mut types, variant Ledger { key ← bool_ty.index, val ← i64_ty.index })
+        let ids.TypeId tensor_ty ← table.table_intern(mut types, variant Tensor { elem ← i64_ty.index, shape_idx ← cap_idx.index })
+        let ids.TypeId matrix_ty ← table.table_intern(mut types, variant Matrix { elem ← i64_ty.index, shape_idx ← cap_idx.index })
+        let ids.TypeId vec_ty ← table.table_intern(mut types, variant Vector { elem ← i64_ty.index, shape_idx ← cap_idx.index })
+        let span_mod.Span sp_src ← span_mod.span_new(5, 12)
+        let span_mod.Span sp_sort ← span_mod.span_new(0, 20)
+
+        let ids.TypeId r_list ← run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, list_ty, sp_src, null, sp_sort)
+        assert ids.type_id_equal(r_list, list_ty)
+        let ids.TypeId r_bounded ← run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, bounded_ty, sp_src, null, sp_sort)
+        assert ids.type_id_equal(r_bounded, list_ty)
+        let ids.TypeId r_ranged ← run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, ranged_ty, sp_src, null, sp_sort)
+        assert ids.type_id_equal(r_ranged, list_ty)
+        let ids.TypeId r_set ← run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, set_ty, sp_src, null, sp_sort)
+        assert ids.type_id_equal(r_set, table.table_intern(mut types, variant Array { elem ← str_ty.index }))
+        let ids.TypeId r_map_val ← run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, map_ty, sp_src, null, sp_sort)
+        assert ids.type_id_equal(r_map_val, list_ty)
+        let ids.TypeId r_map_key ← run_sort_expr(mut types, proj_ctx, mut sort_ctx, Keys, map_ty, sp_src, null, sp_sort)
+        assert ids.type_id_equal(r_map_key, table.table_intern(mut types, variant Array { elem ← str_ty.index }))
+        let ids.TypeId r_ledger_key ← run_sort_expr(mut types, proj_ctx, mut sort_ctx, Keys, ledger_ty, sp_src, null, sp_sort)
+        assert ids.type_id_equal(r_ledger_key, table.table_intern(mut types, variant Array { elem ← bool_ty.index }))
+        assert sort_error_count(sort_ctx) ≡ 0
+
+        # Error source does not stack a second diagnostic.
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, err_ty, sp_src, null, sp_sort), err_ty)
+        assert sort_error_count(sort_ctx) ≡ 0
+
+        # Tensor, matrix, vector, primitive, and ref-on-list/set.
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, tensor_ty, sp_src, null, sp_sort), err_ty)
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, matrix_ty, sp_src, null, sp_sort), err_ty)
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, vec_ty, sp_src, null, sp_sort), err_ty)
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, i64_ty, sp_src, null, sp_sort), err_ty)
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Keys, list_ty, sp_src, null, sp_sort), err_ty)
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Keys, set_ty, sp_src, null, sp_sort), err_ty)
+
+        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        assert diags.length() ≡ 6
+        assert_diag(diags[0], SORT_TENSOR_UNSUPPORTED_CODE, sp_src, null)
+        assert_diag(diags[1], SORT_TENSOR_UNSUPPORTED_CODE, sp_src, null)
+        assert_diag(diags[2], SORT_SOURCE_NOT_COLLECTION_CODE, sp_src, null)
+        assert_diag(diags[3], SORT_SOURCE_NOT_COLLECTION_CODE, sp_src, null)
+        assert_diag(diags[4], SORT_REF_REQUIRES_MAP_CODE, sp_src, null)
+        assert_diag(diags[5], SORT_REF_REQUIRES_MAP_CODE, sp_src, null)
+    }
+
+    test "selector interns element list, key list, and selector fn; enforces return and orderability" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u, "sel.fab", err_ty)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Signed)
+        let ids.TypeId str_ty ← table.table_primitive(types, String)
+        let ids.TypeId ascii_ty ← table.table_primitive(types, Ascii)
+        let ids.TypeId opt_i64 ← table.table_intern(mut types, variant Option { inner ← i64_ty.index })
+        let ids.TypeId row_ty ← table.table_intern(mut types, variant Struct { def_raw ← 4100 })
+        let ids.TypeId rows_ty ← table.table_intern(mut types, variant Array { elem ← row_ty.index })
+        let ids.TypeId pair_ty ← table.table_intern(mut types, variant Tuple { members ← [i64_ty.index, str_ty.index] })
+        let ids.TypeId empty_tuple_ty ← table.table_intern(mut types, variant Tuple { members ← empty })
+        let ids.DefId bind_def ← ids.def_id_new(u, 4200)
+        let ids.SymbolId bind_sym ← ids.symbol_id_new(u, 10)
+        let span_mod.Span sp_src ← span_mod.span_new(10, 14)
+        let span_mod.Span sp_body ← span_mod.span_new(20, 35)
+        let span_mod.Span sp_sort ← span_mod.span_new(0, 36)
+
+        # Valid selector returning tuple<signed, string> interns all 3 carriers.
+        let SortSelectorOperand ok_sel ← SortSelectorOperand { binding_def_id ← bind_def, binding_name ← bind_sym, inferred_key_ty ← pair_ty, body_span ← sp_body }
+        let ids.TypeId res ← run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, ok_sel, sp_sort)
+        assert ids.type_id_equal(res, rows_ty)
+        assert sort_error_count(sort_ctx) ≡ 0
+        assert table.table_find_interned(types, variant Array { elem ← pair_ty.index }) ⊭ none
+        assert table.table_find_interned(types, variant Func { params ← [row_ty.index], ret ← pair_ty.index, has_err ← false, err ← 0, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_capturing ← true }) ⊭ none
+
+        # Missing return (E1060), unordered selector keys (E1061), unordered unkeyed terms (E1064).
+        let SortSelectorOperand no_ret ← SortSelectorOperand { binding_def_id ← bind_def, binding_name ← bind_sym, inferred_key_ty ← null, body_span ← sp_body }
+        let SortSelectorOperand bad_empty ← SortSelectorOperand { binding_def_id ← bind_def, binding_name ← bind_sym, inferred_key_ty ← empty_tuple_ty, body_span ← sp_body }
+        let SortSelectorOperand bad_opt ← SortSelectorOperand { binding_def_id ← bind_def, binding_name ← bind_sym, inferred_key_ty ← opt_i64, body_span ← sp_body }
+        let SortSelectorOperand err_sel ← SortSelectorOperand { binding_def_id ← bind_def, binding_name ← bind_sym, inferred_key_ty ← err_ty, body_span ← sp_body }
+        let ids.TypeId ascii_list ← table.table_intern(mut types, variant Array { elem ← ascii_ty.index })
+        let ids.TypeId pair_list ← table.table_intern(mut types, variant Array { elem ← pair_ty.index })
+
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, no_ret, sp_sort), err_ty)
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, bad_empty, sp_sort), err_ty)
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, bad_opt, sp_sort), err_ty)
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, ascii_list, sp_src, null, sp_sort), err_ty)
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, pair_list, sp_src, null, sp_sort), err_ty)
+        # Error key stays exempt from E1061 and returns Array(element).
+        assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, err_sel, sp_sort), rows_ty)
+
+        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        assert diags.length() ≡ 5
+        assert_diag(diags[0], SORT_BODY_REQUIRES_RETURN_CODE, sp_body, null)
+        assert_diag(diags[1], SORT_KEY_UNORDERED_CODE, sp_sort, null)
+        assert_diag(diags[2], SORT_KEY_UNORDERED_CODE, sp_sort, null)
+        assert_diag(diags[3], SORT_SOURCE_UNORDERED_CODE, sp_sort, null)
+        assert_diag(diags[4], SORT_SOURCE_UNORDERED_CODE, sp_sort, null)
+    }
+}
+
+describe "#5252 decimal counts and range endpoints" {
+    test "rejects d64, aliased decimal, decimal[8], decimal[32,2], and Primitive::Decimal" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u, "dec.fab", err_ty)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Signed)
+        let ids.TypeId u64_ty ← table.table_primitive(types, Unsigned)
+        let ids.TypeId d64_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant D64 })
+        let ids.TypeId dec_alias ← table.table_intern(mut types, variant Alias { def_raw ← 4300, target ← d64_ty.index })
+        let ids.TypeId dec8_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant DecimalBits { width ← 64, scale ← 8 } })
+        let ids.TypeId dec32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant DecimalBits { width ← 32, scale ← 2 } })
+        let ids.TypeId dec_prim ← table.table_primitive(types, Decimal)
+        let ids.DefId book_def ← ids.def_id_new(u, 4310)
+        let ids.SymbolId year_sym ← ids.symbol_id_new(u, 20)
+        let span_mod.Span sp_src ← span_mod.span_new(2, 7)
+        let span_mod.Span sp_key ← span_mod.span_new(12, 16)
+        let span_mod.Span sp_range ← span_mod.span_new(20, 35)
+        let ids.TypeId book_ty ← table.table_intern(mut types, variant Struct { def_raw ← book_def.raw })
+        let ids.TypeId books_ty ← table.table_intern(mut types, variant Array { elem ← book_ty.index })
+        register_row_field(mut proj_ctx, book_def, year_sym, i64_ty, false, sp_key)
+
+        let list<ids.TypeId> decimals ← [d64_ty, dec_alias, dec8_ty, dec32_ty, dec_prim]
+
+        for from decimals let dec_ty {
+            mut list<SortKeyOperand> k1 ← [make_key(year_sym, "year", DescNullsLast, sp_key)]
+            let SortRangeOperand ex ← SortRangeOperand { mode ← PageExclusive, expr ← variant ScalarExpr { expr_ty ← dec_ty }, span ← sp_range }
+            assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut k1, ex), err_ty)
+
+            mut list<SortKeyOperand> k2 ← [make_key(year_sym, "year", DescNullsLast, sp_key)]
+            let SortRangeOperand inc ← SortRangeOperand { mode ← PageInclusive, expr ← variant ScalarExpr { expr_ty ← dec_ty }, span ← sp_range }
+            assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut k2, inc), err_ty)
+        }
+
+        # Single decimal endpoint and both decimal endpoints.
+        mut list<SortKeyOperand> ke1 ← [make_key(year_sym, "year", DescNullsLast, sp_key)]
+        let SortRangeOperand hi_dec ← SortRangeOperand { mode ← PageRange, expr ← variant RangeLiteral { start_ty ← i64_ty, end_ty ← d64_ty, has_step ← false }, span ← sp_range }
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut ke1, hi_dec), err_ty)
+
+        mut list<SortKeyOperand> ke2 ← [make_key(year_sym, "year", DescNullsLast, sp_key)]
+        let SortRangeOperand lo_dec ← SortRangeOperand { mode ← PageRange, expr ← variant RangeLiteral { start_ty ← dec_alias, end_ty ← i64_ty, has_step ← false }, span ← sp_range }
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut ke2, lo_dec), err_ty)
+
+        mut list<SortKeyOperand> ke3 ← [make_key(year_sym, "year", DescNullsLast, sp_key)]
+        let SortRangeOperand both_dec ← SortRangeOperand { mode ← PageRange, expr ← variant RangeLiteral { start_ty ← dec8_ty, end_ty ← dec32_ty, has_step ← false }, span ← sp_range }
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut ke3, both_dec), err_ty)
+
+        # Stepped range and mismatched range/scalar modes.
+        mut list<SortKeyOperand> ks1 ← [make_key(year_sym, "year", DescNullsLast, sp_key)]
+        let SortRangeOperand stepped ← SortRangeOperand { mode ← PageRange, expr ← variant RangeLiteral { start_ty ← i64_ty, end_ty ← u64_ty, has_step ← true }, span ← sp_range }
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut ks1, stepped), err_ty)
+
+        mut list<SortKeyOperand> ks2 ← [make_key(year_sym, "year", DescNullsLast, sp_key)]
+        let SortRangeOperand range_as_excl ← SortRangeOperand { mode ← PageExclusive, expr ← variant RangeLiteral { start_ty ← i64_ty, end_ty ← u64_ty, has_step ← false }, span ← sp_range }
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut ks2, range_as_excl), err_ty)
+
+        mut list<SortKeyOperand> ks3 ← [make_key(year_sym, "year", DescNullsLast, sp_key)]
+        let SortRangeOperand scalar_as_range ← SortRangeOperand { mode ← PageRange, expr ← variant ScalarExpr { expr_ty ← i64_ty }, span ← sp_range }
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut ks3, scalar_as_range), err_ty)
+
+        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        assert diags.length() ≡ 16
+
+        for from diags let d {
+            assert_diag(d, SORT_RANGE_INVALID_CODE, sp_range, null)
+        }
+
+        # Valid whole-integer bounds and error-suppressed range.
+        sort_clear_diagnostics(mut sort_ctx)
+        mut list<SortKeyOperand> ok_k ← [make_key(year_sym, "year", DescNullsLast, sp_key)]
+        let SortRangeOperand ok_range ← SortRangeOperand { mode ← PageRange, expr ← variant RangeLiteral { start_ty ← i64_ty, end_ty ← u64_ty, has_step ← false }, span ← sp_range }
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut ok_k, ok_range), books_ty)
+
+        mut list<SortKeyOperand> ok_err_r ← [make_key(year_sym, "year", DescNullsLast, sp_key)]
+        let SortRangeOperand err_range ← SortRangeOperand { mode ← PageExclusive, expr ← variant ScalarExpr { expr_ty ← err_ty }, span ← sp_range }
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, books_ty, sp_src, mut ok_err_r, err_range), books_ty)
+        assert sort_error_count(sort_ctx) ≡ 0
+    }
+}
+
+describe "#5255 optional and applied generic struct fields" {
+    test "wraps optional once, interns applied generic compounds, and enforces orderability" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u, "opt_gen.fab", err_ty)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Signed)
+        let ids.TypeId opt_i64 ← table.table_intern(mut types, variant Option { inner ← i64_ty.index })
+        let ids.TypeId list_i64 ← table.table_intern(mut types, variant Array { elem ← i64_ty.index })
+        let ids.SymbolId t_sym ← ids.symbol_id_new(u, 30)
+        let ids.TypeId t_param ← table.table_intern(mut types, variant Param { symbol_raw ← t_sym.raw })
+        let ids.SymbolId price_sym ← ids.symbol_id_new(u, 31)
+        let span_mod.Span sp_src ← span_mod.span_new(0, 4)
+        let span_mod.Span sp_key ← span_mod.span_new(9, 14)
+
+        let ids.DefId opt_row_def ← ids.def_id_new(u, 4400)
+        let ids.TypeId opt_row ← table.table_intern(mut types, variant Struct { def_raw ← opt_row_def.raw })
+        let ids.TypeId opt_rows ← table.table_intern(mut types, variant Array { elem ← opt_row.index })
+        register_row_field(mut proj_ctx, opt_row_def, price_sym, i64_ty, true, sp_key)
+
+        let ids.DefId gen_row_def ← ids.def_id_new(u, 4401)
+        let ids.TypeId gen_base ← table.table_intern(mut types, variant Struct { def_raw ← gen_row_def.raw })
+        register_type_params(mut proj_ctx, gen_row_def, [t_sym])
+        register_row_field(mut proj_ctx, gen_row_def, price_sym, t_param, false, sp_key)
+
+        let ids.DefId gen_opt_def ← ids.def_id_new(u, 4402)
+        let ids.TypeId gen_opt_base ← table.table_intern(mut types, variant Struct { def_raw ← gen_opt_def.raw })
+        register_type_params(mut proj_ctx, gen_opt_def, [t_sym])
+        register_row_field(mut proj_ctx, gen_opt_def, price_sym, t_param, true, sp_key)
+
+        let ids.TypeId gen_i64 ← intern_applied(mut proj_ctx, gen_base, [variant ArgType { ty ← i64_ty }])
+        let ids.TypeId gen_list ← intern_applied(mut proj_ctx, gen_base, [variant ArgType { ty ← list_i64 }])
+        let ids.TypeId gen_opt_i64 ← intern_applied(mut proj_ctx, gen_opt_base, [variant ArgType { ty ← i64_ty }])
+        let ids.TypeId gen_opt_null_i64 ← intern_applied(mut proj_ctx, gen_opt_base, [variant ArgType { ty ← opt_i64 }])
+        let ids.TypeId gen_i64_rows ← table.table_intern(mut types, variant Array { elem ← gen_i64.index })
+        let ids.TypeId gen_list_rows ← table.table_intern(mut types, variant Array { elem ← gen_list.index })
+        let ids.TypeId gen_opt_i64_rows ← table.table_intern(mut types, variant Array { elem ← gen_opt_i64.index })
+        let ids.TypeId gen_opt_null_rows ← table.table_intern(mut types, variant Array { elem ← gen_opt_null_i64.index })
+
+        mut list<SortKeyOperand> k_opt ← [make_key(price_sym, "price", AscNullsFirst, sp_key)]
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, opt_rows, sp_src, mut k_opt, null), opt_rows)
+        assert_key_ty_eq(k_opt[0], opt_i64)
+
+        mut list<SortKeyOperand> k_gen ← [make_key(price_sym, "price", AscNullsLast, sp_key)]
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, gen_i64_rows, sp_src, mut k_gen, null), gen_i64_rows)
+        assert_key_ty_eq(k_gen[0], i64_ty)
+
+        mut list<SortKeyOperand> k_gen_opt ← [make_key(price_sym, "price", DescNullsFirst, sp_key)]
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, gen_opt_i64_rows, sp_src, mut k_gen_opt, null), gen_opt_i64_rows)
+        assert_key_ty_eq(k_gen_opt[0], opt_i64)
+
+        # Already-nullable generic optional field must NOT double-wrap.
+        mut list<SortKeyOperand> k_gen_opt_null ← [make_key(price_sym, "price", DescNullsLast, sp_key)]
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, gen_opt_null_rows, sp_src, mut k_gen_opt_null, null), gen_opt_null_rows)
+        assert_key_ty_eq(k_gen_opt_null[0], opt_i64)
+        assert sort_error_count(sort_ctx) ≡ 0
+
+        # Applied generic unordered compound field rejects with E1061.
+        mut list<SortKeyOperand> k_gen_list ← [make_key(price_sym, "price", AscNullsLast, sp_key)]
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, gen_list_rows, sp_src, mut k_gen_list, null), err_ty)
+        assert_key_ty_eq(k_gen_list[0], list_i64)
+        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        assert diags.length() ≡ 1
+        assert_diag(diags[0], SORT_KEY_UNORDERED_CODE, sp_key, null)
+    }
+}
+
+describe "#5262 invalid source refusal" {
+    test "non-collection source with triangle key and wide u64 range emits only E1063" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u, "bad_src.fab", err_ty)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Signed)
+        let ids.TypeId u64_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Unsigned, width ← variant U64 })
+        let ids.SymbolId id_sym ← ids.symbol_id_new(u, 40)
+        let span_mod.Span sp_src ← span_mod.span_new(10, 12)
+        let span_mod.Span sp_key ← span_mod.span_new(17, 19)
+        let span_mod.Span sp_range ← span_mod.span_new(23, 35)
+        mut list<SortKeyOperand> keys ← [make_key(id_sym, "id", AscNullsLast, sp_key)]
+        let SortRangeOperand range ← SortRangeOperand { mode ← PageRange, expr ← variant RangeLiteral { start_ty ← i64_ty, end_ty ← u64_ty, has_step ← false }, span ← sp_range }
+
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, i64_ty, sp_src, mut keys, range), err_ty)
+        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        assert diags.length() ≡ 1
+        assert_diag(diags[0], SORT_SOURCE_NOT_COLLECTION_CODE, sp_src, null)
+    }
+}
+
+describe "#5274 all four union-key rejections" {
+    test "keeps ambiguous union keys (E2069) distinct from missing keys (E2068)" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u, "union.fab", err_ty)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Signed)
+        let ids.TypeId str_ty ← table.table_primitive(types, String)
+        let ids.TypeId bool_ty ← table.table_primitive(types, Bool)
+        let ids.SymbolId id_sym ← ids.symbol_id_new(u, 50)
+        let ids.SymbolId mark_sym ← ids.symbol_id_new(u, 51)
+        let ids.SymbolId name_sym ← ids.symbol_id_new(u, 52)
+        let ids.SymbolId active_sym ← ids.symbol_id_new(u, 53)
+        let span_mod.Span sp_src ← span_mod.span_new(1, 5)
+        let span_mod.Span sp_key ← span_mod.span_new(10, 12)
+
+        # 1. Union of classes sharing same field name `id`.
+        let ids.DefId ca_def ← ids.def_id_new(u, 4500)
+        let ids.DefId cb_def ← ids.def_id_new(u, 4501)
+        let ids.TypeId ca_ty ← table.table_intern(mut types, variant Struct { def_raw ← ca_def.raw })
+        let ids.TypeId cb_ty ← table.table_intern(mut types, variant Struct { def_raw ← cb_def.raw })
+        register_row_field(mut proj_ctx, ca_def, id_sym, i64_ty, false, sp_key)
+        register_row_field(mut proj_ctx, ca_def, mark_sym, i64_ty, false, sp_key)
+        register_row_field(mut proj_ctx, cb_def, id_sym, i64_ty, false, sp_key)
+        register_row_field(mut proj_ctx, cb_def, name_sym, str_ty, false, sp_key)
+        let ids.TypeId u_class ← table.table_intern(mut types, variant Union { members ← [ca_ty.index, cb_ty.index] })
+        let ids.TypeId u_class_list ← table.table_intern(mut types, variant Array { elem ← u_class.index })
+
+        # 2. Union of records with incompatible key types (`id: signed` vs `id: string`).
+        let ids.TypeId ra_ty ← table.table_intern(mut types, variant Record { fields ← [table.RecordFieldKey { symbol_raw ← id_sym.raw, type_index ← i64_ty.index }, table.RecordFieldKey { symbol_raw ← mark_sym.raw, type_index ← i64_ty.index }] })
+        let ids.TypeId rb_incompat ← table.table_intern(mut types, variant Record { fields ← [table.RecordFieldKey { symbol_raw ← id_sym.raw, type_index ← str_ty.index }, table.RecordFieldKey { symbol_raw ← name_sym.raw, type_index ← str_ty.index }] })
+        let ids.TypeId u_incompat ← table.table_intern(mut types, variant Union { members ← [ra_ty.index, rb_incompat.index] })
+        let ids.TypeId u_incompat_list ← table.table_intern(mut types, variant Array { elem ← u_incompat.index })
+
+        # 3. Union of records with missing key (`B` lacks `id`).
+        let ids.TypeId rb_missing ← table.table_intern(mut types, variant Record { fields ← [table.RecordFieldKey { symbol_raw ← name_sym.raw, type_index ← str_ty.index }] })
+        let ids.TypeId u_missing ← table.table_intern(mut types, variant Union { members ← [ra_ty.index, rb_missing.index] })
+        let ids.TypeId u_missing_list ← table.table_intern(mut types, variant Array { elem ← u_missing.index })
+
+        # 4. Union of records sharing compatible `id: signed` (direct, aliased, nested, ref-wrapped).
+        let ids.TypeId rb_shared ← table.table_intern(mut types, variant Record { fields ← [table.RecordFieldKey { symbol_raw ← id_sym.raw, type_index ← i64_ty.index }, table.RecordFieldKey { symbol_raw ← name_sym.raw, type_index ← str_ty.index }] })
+        let ids.TypeId rc_shared ← table.table_intern(mut types, variant Record { fields ← [table.RecordFieldKey { symbol_raw ← id_sym.raw, type_index ← i64_ty.index }, table.RecordFieldKey { symbol_raw ← active_sym.raw, type_index ← bool_ty.index }] })
+        let ids.TypeId u_shared ← table.table_intern(mut types, variant Union { members ← [ra_ty.index, rb_shared.index] })
+        let ids.TypeId u_shared_alias ← table.table_intern(mut types, variant Alias { def_raw ← 4502, target ← u_shared.index })
+        let ids.TypeId u_shared_nested ← table.table_intern(mut types, variant Union { members ← [u_shared_alias.index, rc_shared.index] })
+        let ids.TypeId u_shared_ref ← table.table_intern(mut types, variant Ref { mutability ← Immutable, inner ← u_shared_alias.index })
+
+        mut list<SortKeyOperand> k1 ← [make_key(id_sym, "id", AscNullsLast, sp_key)]
+        mut list<SortKeyOperand> k2 ← [make_key(id_sym, "id", AscNullsLast, sp_key)]
+        mut list<SortKeyOperand> k3 ← [make_key(id_sym, "id", AscNullsLast, sp_key)]
+        mut list<SortKeyOperand> k4a ← [make_key(id_sym, "id", AscNullsLast, sp_key)]
+        mut list<SortKeyOperand> k4b ← [make_key(id_sym, "id", DescNullsLast, sp_key)]
+        mut list<SortKeyOperand> k4c ← [make_key(id_sym, "id", AscNullsLast, sp_key)]
+        mut list<SortKeyOperand> k4d ← [make_key(id_sym, "id", AscNullsLast, sp_key)]
+
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, u_class_list, sp_src, mut k1, null), err_ty)
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, u_incompat_list, sp_src, mut k2, null), err_ty)
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, u_missing_list, sp_src, mut k3, null), err_ty)
+        let ids.TypeId u_shared_list ← table.table_intern(mut types, variant Array { elem ← u_shared.index })
+        let ids.TypeId u_shared_alias_list ← table.table_intern(mut types, variant Array { elem ← u_shared_alias.index })
+        let ids.TypeId u_shared_nested_list ← table.table_intern(mut types, variant Array { elem ← u_shared_nested.index })
+        let ids.TypeId u_shared_ref_list ← table.table_intern(mut types, variant Array { elem ← u_shared_ref.index })
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, u_shared_list, sp_src, mut k4a, null), err_ty)
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, u_shared_alias_list, sp_src, mut k4b, null), err_ty)
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, u_shared_nested_list, sp_src, mut k4c, null), err_ty)
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, u_shared_ref_list, sp_src, mut k4d, null), err_ty)
+
+        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        assert diags.length() ≡ 7
+        assert_diag(diags[0], SORT_KEY_AMBIGUOUS_CODE, sp_key, "id")
+        assert_diag(diags[1], SORT_KEY_AMBIGUOUS_CODE, sp_key, "id")
+        assert_diag(diags[2], SORT_KEY_UNKNOWN_CODE, sp_key, "id")
+        assert_diag(diags[3], SORT_KEY_AMBIGUOUS_CODE, sp_key, "id")
+        assert_diag(diags[4], SORT_KEY_AMBIGUOUS_CODE, sp_key, "id")
+        assert_diag(diags[5], SORT_KEY_AMBIGUOUS_CODE, sp_key, "id")
+        assert_diag(diags[6], SORT_KEY_AMBIGUOUS_CODE, sp_key, "id")
+    }
+}
+
+describe "#5276 tuple-key regressions and selector/triangle order agreement" {
+    test "agrees on valid pairs, nested, mixed, float, outer optional, alias, and ref tuples" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u, "tuple_ok.fab", err_ty)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Signed)
+        let ids.TypeId str_ty ← table.table_primitive(types, String)
+        let ids.TypeId bool_ty ← table.table_primitive(types, Bool)
+        let ids.TypeId f64_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F64 })
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← variant F32 })
+        let ids.TypeId pair_ty ← table.table_intern(mut types, variant Tuple { members ← [i64_ty.index, i64_ty.index] })
+        let ids.TypeId inner_ty ← table.table_intern(mut types, variant Tuple { members ← [i64_ty.index, str_ty.index] })
+        let ids.TypeId nested_ty ← table.table_intern(mut types, variant Tuple { members ← [inner_ty.index, i64_ty.index] })
+        let ids.TypeId mixed_ty ← table.table_intern(mut types, variant Tuple { members ← [i64_ty.index, str_ty.index, bool_ty.index] })
+        let ids.TypeId float64_tup ← table.table_intern(mut types, variant Tuple { members ← [f64_ty.index, i64_ty.index] })
+        let ids.TypeId float32_tup ← table.table_intern(mut types, variant Tuple { members ← [f32_ty.index, i64_ty.index] })
+        let ids.TypeId opt_pair ← table.table_intern(mut types, variant Option { inner ← pair_ty.index })
+        let ids.TypeId pair_alias ← table.table_intern(mut types, variant Alias { def_raw ← 4600, target ← pair_ty.index })
+        let ids.TypeId opt_alias ← table.table_intern(mut types, variant Alias { def_raw ← 4601, target ← opt_pair.index })
+        let ids.TypeId ref_alias_opt ← table.table_intern(mut types, variant Ref { mutability ← Immutable, inner ← opt_alias.index })
+        let ids.TypeId ref_pair ← table.table_intern(mut types, variant Ref { mutability ← Immutable, inner ← pair_alias.index })
+
+        let ids.DefId row_def ← ids.def_id_new(u, 4610)
+        let ids.TypeId row_ty ← table.table_intern(mut types, variant Struct { def_raw ← row_def.raw })
+        let ids.TypeId rows_ty ← table.table_intern(mut types, variant Array { elem ← row_ty.index })
+        let span_mod.Span sp_src ← span_mod.span_new(0, 4)
+        let span_mod.Span sp_key ← span_mod.span_new(9, 13)
+        let span_mod.Span sp_body ← span_mod.span_new(15, 25)
+        let span_mod.Span sp_sort ← span_mod.span_new(0, 26)
+        let ids.DefId bdef ← ids.def_id_new(u, 4620)
+        let ids.SymbolId bsym ← ids.symbol_id_new(u, 60)
+
+        # Non-optional tuples pass BOTH selector and triangle checks.
+        let list<ids.TypeId> both_ok ← [pair_ty, nested_ty, mixed_ty, float64_tup, float32_tup, pair_alias, ref_pair]
+
+        for from both_ok at [idx] let tup_ty {
+            let ids.SymbolId ksym ← ids.symbol_id_new(u, 70 + (idx ↦ u32 ⊥ 0))
+            register_row_field(mut proj_ctx, row_def, ksym, tup_ty, false, sp_key)
+            mut list<SortKeyOperand> tkeys ← [make_key(ksym, "k", AscNullsLast, sp_key)]
+            assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, mut tkeys, null), rows_ty)
+            let SortSelectorOperand sel ← SortSelectorOperand { binding_def_id ← bdef, binding_name ← bsym, inferred_key_ty ← tup_ty, body_span ← sp_body }
+            assert ids.type_id_equal(run_sort_expr(mut types, proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, sel, sp_sort), rows_ty)
+        }
+
+        # Outer optional tuples (direct, optional field, aliased, ref-wrapped) pass triangle sort.
+        let list<ids.TypeId> tri_opt_ok ← [opt_pair, opt_alias, ref_alias_opt]
+
+        for from tri_opt_ok at [idx] let tup_ty {
+            let ids.SymbolId ksym ← ids.symbol_id_new(u, 90 + (idx ↦ u32 ⊥ 0))
+            register_row_field(mut proj_ctx, row_def, ksym, tup_ty, false, sp_key)
+            mut list<SortKeyOperand> tkeys ← [make_key(ksym, "ok", DescNullsFirst, sp_key)]
+            assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, mut tkeys, null), rows_ty)
+        }
+
+        # Optional field wrapping a tuple (like OptPairRow).
+        let ids.SymbolId opt_field_sym ← ids.symbol_id_new(u, 99)
+        register_row_field(mut proj_ctx, row_def, opt_field_sym, pair_ty, true, sp_key)
+        mut list<SortKeyOperand> opt_field_keys ← [make_key(opt_field_sym, "opt_pair", AscNullsFirst, sp_key)]
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, mut opt_field_keys, null), rows_ty)
+        assert_key_ty_eq(opt_field_keys[0], opt_pair)
+        assert sort_error_count(sort_ctx) ≡ 0
+    }
+
+    test "rejects inner optional, record, unordered list, alias/ref wrappers, and preserves key diagnostic order" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u, "tuple_bad.fab", err_ty)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Signed)
+        let ids.TypeId opt_i64 ← table.table_intern(mut types, variant Option { inner ← i64_ty.index })
+        let ids.TypeId opt_alias ← table.table_intern(mut types, variant Alias { def_raw ← 4700, target ← opt_i64.index })
+        let ids.TypeId list_i64 ← table.table_intern(mut types, variant Array { elem ← i64_ty.index })
+        let ids.TypeId list_alias ← table.table_intern(mut types, variant Alias { def_raw ← 4701, target ← list_i64.index })
+        let ids.TypeId item_struct ← table.table_intern(mut types, variant Struct { def_raw ← 4702 })
+        let ids.SymbolId id_sym ← ids.symbol_id_new(u, 110)
+        let ids.TypeId item_record ← table.table_intern(mut types, variant Record { fields ← [table.RecordFieldKey { symbol_raw ← id_sym.raw, type_index ← i64_ty.index }] })
+        let ids.TypeId empty_tup ← table.table_intern(mut types, variant Tuple { members ← empty })
+        let ids.TypeId tup_inner_opt ← table.table_intern(mut types, variant Tuple { members ← [i64_ty.index, opt_i64.index] })
+        let ids.TypeId tup_opt_alias ← table.table_intern(mut types, variant Tuple { members ← [i64_ty.index, opt_alias.index] })
+        let ids.TypeId tup_struct ← table.table_intern(mut types, variant Tuple { members ← [i64_ty.index, item_struct.index] })
+        let ids.TypeId tup_record ← table.table_intern(mut types, variant Tuple { members ← [i64_ty.index, item_record.index] })
+        let ids.TypeId tup_list ← table.table_intern(mut types, variant Tuple { members ← [i64_ty.index, list_i64.index] })
+        let ids.TypeId tup_list_alias ← table.table_intern(mut types, variant Tuple { members ← [i64_ty.index, list_alias.index] })
+        let ids.TypeId tup_list_ref ← table.table_intern(mut types, variant Ref { mutability ← Immutable, inner ← tup_list.index })
+        let ids.TypeId opt_opt ← table.table_intern(mut types, variant Option { inner ← opt_i64.index })
+        let ids.TypeId opt_empty ← table.table_intern(mut types, variant Option { inner ← empty_tup.index })
+
+        let ids.DefId row_def ← ids.def_id_new(u, 4710)
+        let ids.TypeId row_ty ← table.table_intern(mut types, variant Struct { def_raw ← row_def.raw })
+        let ids.TypeId rows_ty ← table.table_intern(mut types, variant Array { elem ← row_ty.index })
+        let span_mod.Span sp_src ← span_mod.span_new(0, 4)
+        let span_mod.Span sp_k1 ← span_mod.span_new(10, 14)
+        let span_mod.Span sp_k2 ← span_mod.span_new(18, 22)
+        let span_mod.Span sp_r ← span_mod.span_new(30, 40)
+
+        let list<ids.TypeId> bad_types ← [tup_inner_opt, tup_opt_alias, tup_struct, tup_record, tup_list, tup_list_alias, tup_list_ref, opt_opt, opt_empty]
+
+        for from bad_types at [idx] let bad_ty {
+            let ids.SymbolId ksym ← ids.symbol_id_new(u, 120 + (idx ↦ u32 ⊥ 0))
+            register_row_field(mut proj_ctx, row_def, ksym, bad_ty, false, sp_k1)
+            mut list<SortKeyOperand> keys ← [make_key(ksym, "bad", AscNullsLast, sp_k1)]
+            assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, mut keys, null), err_ty)
+        }
+
+        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        assert diags.length() ≡ 9
+
+        for from diags let d {
+            assert_diag(d, SORT_KEY_UNORDERED_CODE, sp_k1, null)
+        }
+
+        # Verify exact diagnostic order across unknown key, unordered key, and invalid decimal range.
+        sort_clear_diagnostics(mut sort_ctx)
+        let ids.SymbolId missing_sym ← ids.symbol_id_new(u, 199)
+        let ids.SymbolId bad_sym ← ids.symbol_id_new(u, 120)
+        let ids.TypeId d64_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant D64 })
+        mut list<SortKeyOperand> multi ← [make_key(missing_sym, "missing", AscNullsLast, sp_k1), make_key(bad_sym, "bad", DescNullsLast, sp_k2)]
+        let SortRangeOperand dec_range ← SortRangeOperand { mode ← PageExclusive, expr ← variant ScalarExpr { expr_ty ← d64_ty }, span ← sp_r }
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, mut multi, dec_range), err_ty)
+        let list<diag_mod.Diagnostic> ordered ← sort_diagnostics(sort_ctx)
+        assert ordered.length() ≡ 3
+        assert_diag(ordered[0], SORT_KEY_UNKNOWN_CODE, sp_k1, "missing")
+        assert_diag(ordered[1], SORT_KEY_UNORDERED_CODE, sp_k2, null)
+        assert_diag(ordered[2], SORT_RANGE_INVALID_CODE, sp_r, null)
+    }
+}
+
+describe "numeric param families, policy words, and triangle source/range edge cases" {
+    test "classifies NumericParamKind, policy/ranged integers, floats, and decimal step refusals" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u, "params.fab", err_ty)
+        let ids.SymbolId s_sym ← ids.symbol_id_new(u, 200)
+        let ids.SymbolId u_sym ← ids.symbol_id_new(u, 201)
+        let ids.SymbolId f_sym ← ids.symbol_id_new(u, 202)
+        let ids.SymbolId d_sym ← ids.symbol_id_new(u, 203)
+
+        do {
+            sort_register_numeric_param(mut sort_ctx, s_sym, ParamSigned)
+            sort_register_numeric_param(mut sort_ctx, u_sym, ParamUnsigned)
+            sort_register_numeric_param(mut sort_ctx, f_sym, ParamFloat)
+            sort_register_numeric_param(mut sort_ctx, d_sym, ParamDecimal)
+
+            let ids.TypeId p_signed ← table.table_intern(mut types, variant Param { symbol_raw ← s_sym.raw })
+            let ids.TypeId p_unsigned ← table.table_intern(mut types, variant Param { symbol_raw ← u_sym.raw })
+            let ids.TypeId p_float ← table.table_intern(mut types, variant Param { symbol_raw ← f_sym.raw })
+            let ids.TypeId p_decimal ← table.table_intern(mut types, variant Param { symbol_raw ← d_sym.raw })
+            let ids.TypeId mod_u32 ← table.table_intern(mut types, variant ModularWord { width ← variant U32 })
+            let ids.TypeId sat_i32 ← table.table_intern(mut types, variant SaturatingWord { width ← variant I32 })
+            let ids.TypeId ranged_i64 ← table.table_intern(mut types, variant RangedInt { policy ← IntTrapping, width ← variant I64, lo ← 0 ∷ i128, hi ← 10 ∷ i128 })
+            let ids.TypeId pol_f32 ← table.table_intern(mut types, variant PolicyFloat { policy ← FloatSaturating, width ← variant F32 })
+            let ids.TypeId rng_f64 ← table.table_intern(mut types, variant RangedFloat { policy ← FloatTrapping, width ← variant F64, lo_bits ← 0, hi_bits ← 0, hi_inclusive ← true })
+            let ids.TypeId d64_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← variant D64 })
+            let ids.TypeId b8_ty ← table.table_intern(mut types, variant Bits { width ← variant B8 })
+
+            assert is_integer_step_carrier(types, proj_ctx, sort_ctx, p_signed)
+            assert is_integer_step_carrier(types, proj_ctx, sort_ctx, p_unsigned)
+            assert is_integer_step_carrier(types, proj_ctx, sort_ctx, mod_u32)
+            assert is_integer_step_carrier(types, proj_ctx, sort_ctx, sat_i32)
+            assert is_integer_step_carrier(types, proj_ctx, sort_ctx, ranged_i64)
+            assert ¬ is_integer_step_carrier(types, proj_ctx, sort_ctx, p_float)
+            assert ¬ is_integer_step_carrier(types, proj_ctx, sort_ctx, p_decimal)
+            assert ¬ is_integer_step_carrier(types, proj_ctx, sort_ctx, d64_ty)
+            assert ¬ is_integer_step_carrier(types, proj_ctx, sort_ctx, b8_ty)
+
+            assert is_float_carrier(types, proj_ctx, sort_ctx, p_float)
+            assert is_float_carrier(types, proj_ctx, sort_ctx, pol_f32)
+            assert is_float_carrier(types, proj_ctx, sort_ctx, rng_f64)
+            assert is_sort_orderable(types, proj_ctx, sort_ctx, p_decimal)
+            assert is_sort_orderable(types, proj_ctx, sort_ctx, d64_ty)
+            assert ¬ is_sort_orderable(types, proj_ctx, sort_ctx, b8_ty)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "handles triangle tensor/ref/error sources, null endpoints, and ErrorExpr" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u, "edge.fab", err_ty)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Signed)
+        let ids.IndexId cap_idx ← table.table_intern_index(mut types, variant Literal { value ← 4 })
+        let ids.TypeId tensor_ty ← table.table_intern(mut types, variant Tensor { elem ← i64_ty.index, shape_idx ← cap_idx.index })
+        let ids.DefId row_def ← ids.def_id_new(u, 4800)
+        let ids.SymbolId id_sym ← ids.symbol_id_new(u, 210)
+        let ids.TypeId row_ty ← table.table_intern(mut types, variant Struct { def_raw ← row_def.raw })
+        let ids.TypeId rows_ty ← table.table_intern(mut types, variant Array { elem ← row_ty.index })
+        let ids.TypeId map_ty ← table.table_intern(mut types, variant Map { key ← row_ty.index, val ← i64_ty.index })
+        let span_mod.Span sp_src ← span_mod.span_new(0, 4)
+        let span_mod.Span sp_k ← span_mod.span_new(9, 11)
+        let span_mod.Span sp_r ← span_mod.span_new(15, 25)
+        register_row_field(mut proj_ctx, row_def, id_sym, i64_ty, false, sp_k)
+
+        mut list<SortKeyOperand> k_err ← [make_key(id_sym, "id", AscNullsLast, sp_k)]
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, err_ty, sp_src, mut k_err, null), err_ty)
+        assert sort_error_count(sort_ctx) ≡ 0
+
+        # ref on map sorts keys (row_ty) cleanly; ErrorExpr suppresses E2070.
+        mut list<SortKeyOperand> k_map ← [make_key(id_sym, "id", AscNullsLast, sp_k)]
+        let SortRangeOperand err_expr_range ← SortRangeOperand { mode ← PageRange, expr ← variant ErrorExpr, span ← sp_r }
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Keys, map_ty, sp_src, mut k_map, err_expr_range), rows_ty)
+        assert sort_error_count(sort_ctx) ≡ 0
+
+        mut list<SortKeyOperand> k_tensor ← [make_key(id_sym, "id", AscNullsLast, sp_k)]
+        mut list<SortKeyOperand> k_ref_list ← [make_key(id_sym, "id", AscNullsLast, sp_k)]
+        mut list<SortKeyOperand> k_null_end ← [make_key(id_sym, "id", AscNullsLast, sp_k)]
+        let SortRangeOperand null_end_range ← SortRangeOperand { mode ← PageRange, expr ← variant RangeLiteral { start_ty ← i64_ty, end_ty ← null, has_step ← false }, span ← sp_r }
+
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, tensor_ty, sp_src, mut k_tensor, null), err_ty)
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Keys, rows_ty, sp_src, mut k_ref_list, null), err_ty)
+        assert ids.type_id_equal(run_sort_keys(mut types, mut proj_ctx, mut sort_ctx, Values, rows_ty, sp_src, mut k_null_end, null_end_range), err_ty)
+
+        let list<diag_mod.Diagnostic> diags ← sort_diagnostics(sort_ctx)
+        assert diags.length() ≡ 3
+        assert_diag(diags[0], SORT_TENSOR_UNSUPPORTED_CODE, sp_src, null)
+        assert_diag(diags[1], SORT_REF_REQUIRES_MAP_CODE, sp_src, null)
+        assert_diag(diags[2], SORT_RANGE_INVALID_CODE, sp_r, null)
+    }
+}
+
+describe "unit isolation" {
+    test "rejects foreign UnitId on numeric param registration and checking" {
+        let ids.UnitId u1 ← ids.unit_id_new(1)
+        let ids.UnitId u2 ← ids.unit_id_new(2)
+        mut table.TypeTable types ← table.table_new(u1)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u1)
+        let ids.TypeId err_ty ← table.table_error(mut types)
+        mut SortContext sort_ctx ← sort_context_new(u1, "unit.fab", err_ty)
+        mut bool saw_foreign ← false
+
+        do {
+            sort_register_numeric_param(mut sort_ctx, ids.symbol_id_new(u2, 5), ParamSigned)
+        }
+        catch err {
+            match err {
+                case SortForeignUnit let expected_unit, actual_unit {
+                    saw_foreign ← expected_unit ≡ 1 and actual_unit ≡ 2
+                }
+                default then assert false
+            }
+        }
+
+        assert saw_foreign
+
+        mut bool saw_check_foreign ← false
+        let ids.TypeId foreign_ty ← ids.type_id_new(u2, 0)
+
+        do {
+            let bool ? ← is_sort_orderable(types, proj_ctx, sort_ctx, foreign_ty)
+        }
+        catch err {
+            match err {
+                case SortForeignUnit let expected_unit, actual_unit {
+                    saw_check_foreign ← expected_unit ≡ 1 and actual_unit ≡ 2
+                }
+                default then assert false
+            }
+        }
+
+        assert saw_check_foreign
+    }
+}
