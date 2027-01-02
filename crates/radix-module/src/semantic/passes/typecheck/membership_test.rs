@@ -37,39 +37,41 @@ fn rejects(source: &str, id: DiagnosticId, found: Option<&str>) {
 }
 
 #[test]
-fn text_right_operand_is_rejected_for_a_text_left() {
-    // OD-1: no membership operator over text; the text method is the spelling.
-    rejects(
-        "incipit { sit textus c ← \"7\"\n nota c ∈ \"0123456789\" }",
-        DiagnosticId::MembershipOverText,
-        Some("textus"),
+fn text_right_operand_accepts_text_left() {
+    let result = compile("incipit { sit textus c ← \"7\"\n nota c ∈ \"0123456789\" }");
+    assert!(
+        result.diagnostics.iter().all(|diag| !diag.is_error()),
+        "diagnostics: {:?}",
+        result.diagnostics
     );
 }
 
 #[test]
-fn text_right_operand_is_rejected_whatever_the_left_operand() {
+fn text_right_operand_rejects_non_text_left() {
     rejects(
         "incipit { sit signatus n ← 5\n sit textus t ← \"abc\"\n nota n ∈ t }",
-        DiagnosticId::MembershipOverText,
-        Some("textus"),
+        DiagnosticId::MembershipOperandTypeMismatch,
+        None,
     );
 }
 
 #[test]
-fn negated_text_right_operand_is_rejected() {
-    rejects(
-        "incipit { sit textus t ← \"abc\"\n nota \"a\" ∉ t }",
-        DiagnosticId::MembershipOverText,
-        Some("textus"),
+fn negated_text_right_operand_accepts_text_left() {
+    let result = compile("incipit { sit textus t ← \"abc\"\n nota \"a\" ∉ t }");
+    assert!(
+        result.diagnostics.iter().all(|diag| !diag.is_error()),
+        "diagnostics: {:?}",
+        result.diagnostics
     );
 }
 
 #[test]
-fn ascii_right_operand_is_rejected() {
-    rejects(
-        "incipit { sit ascii t ← 'abc'\n nota 'a' ∈ t }",
-        DiagnosticId::MembershipOverText,
-        Some("ascii"),
+fn ascii_right_operand_accepts_ascii_left() {
+    let result = compile("incipit { sit ascii t ← 'abc'\n nota 'a' ∈ t }");
+    assert!(
+        result.diagnostics.iter().all(|diag| !diag.is_error()),
+        "diagnostics: {:?}",
+        result.diagnostics
     );
 }
 

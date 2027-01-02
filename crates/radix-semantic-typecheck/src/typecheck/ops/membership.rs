@@ -6,7 +6,8 @@
 //! `intervallum` (rewriting to `InRange`/`NotInRange`), a space, or a collection (rewriting to
 //! `Between`/`NotBetween`). Reverse membership preserves `Contains`/`NotContains` and written
 //! operand order (carrier on the left, member on the right), reuses the same space, range, and
-//! collection checks, and keeps text reverse containment refused with `E2064` pending #4959.
+//! collection checks, and supports symmetric literal substring containment over text carriers
+//! (`string`, `ascii`, `string[N]`, `ascii[N]`) matching `text.contains(needle)`.
 
 use crate::passes::typecheck::TypeChecker;
 use crate::{NumericWidth, Primitive, SemanticErrorKind, Type, TypeId};
@@ -19,14 +20,14 @@ impl TypeChecker<'_> {
     /// Both operands are checked in written order (preserving space-source handling
     /// on the left carrier) without rewriting the operator or swapping operands.
     /// Non-text carriers mirror forward `∈`/`∉`: nominal/dependent spaces, ranges,
-    /// lists (including bounded/ranged), sets, maps, and ledgers. Text carriers
-    /// remain explicitly refused with `E2064` pending #4959.
+    /// lists (including bounded/ranged), sets, maps, ledgers, and text carriers
+    /// (`string`, `ascii`, `string[N]`, `ascii[N]`) via literal substring containment.
     pub(in crate::typecheck) fn check_reverse_membership(
         &mut self,
-        op: HirBinOp,
+        _op: HirBinOp,
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
-        span: Span,
+        _span: Span,
     ) -> TypeId {
         let lhs_ty = if let Some(space_ty) = self.space_iteration_source_type(lhs) {
             lhs.ty = Some(space_ty);
@@ -50,11 +51,7 @@ impl TypeChecker<'_> {
             self.check_range_membership_operand(rhs_ty, bound, rhs.span);
             return self.bool_type();
         }
-        let glyph = match op {
-            HirBinOp::NotContains => "∌",
-            _ => "∋",
-        };
-        self.check_membership_carrier(rhs, lhs_ty, rhs.span, lhs.span, Some((glyph, span)));
+        self.check_membership_carrier(rhs, lhs_ty, rhs.span, lhs.span);
         self.bool_type()
     }
 
@@ -218,10 +215,11 @@ impl TypeChecker<'_> {
     ///
     /// # Errors
     ///
-    /// Text carriers (bounded or not) use `membership_over_text`; other unsupported
-    /// carriers use `membership_requires_collection`. Unresolved probed types use
+    /// Text carriers (bounded or not) validate the probe against `textus` and diagnose
+    /// mismatches with `membership_operand_type_mismatch`; other unsupported carriers use
+    /// `membership_requires_collection`. Unresolved probed types use
     /// `membership_operand_unresolved`. Right-side rejections append a `TypeMismatch`
-    /// issue at `rhs_span` with the original right type as `found`; element/key
+    /// issue at `rhs_span` with the original right type as `found`; element/key/probe
     /// unification diagnoses at `lhs_span`. No success flag is returned; apart from the
     /// narrowed-integer widening, no source expression is rewritten by this helper.
     pub(in crate::typecheck) fn check_membership_rhs(
@@ -231,20 +229,16 @@ impl TypeChecker<'_> {
         lhs_span: Span,
         rhs_span: Span,
     ) {
-        self.check_membership_carrier(lhs, rhs_ty, lhs_span, rhs_span, None);
+        self.check_membership_carrier(lhs, rhs_ty, lhs_span, rhs_span);
     }
 
-    /// Shared collection-carrier validation for forward (`∈`/`∉`) and reverse (`∋`/`∌`).
-    ///
-    /// When `reverse_text_pending` is `Some((glyph, expr_span))`, text carriers are
-    /// refused with `E2064` pending #4959 instead of `E0964`.
+    /// Shared carrier validation for forward (`∈`/`∉`) and reverse (`∋`/`∌`).
     fn check_membership_carrier(
         &mut self,
         member: &mut HirExpression,
         carrier_ty: TypeId,
         member_span: Span,
         carrier_span: Span,
-        reverse_text_pending: Option<(&'static str, Span)>,
     ) {
         let member_ty = member.ty.unwrap_or(self.error_type);
         let (_, payload) = self
@@ -299,21 +293,14 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::String | Primitive::Ascii)
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. } => {
-                if let Some((glyph, expr_span)) = reverse_text_pending {
-                    self.error_id_with_args(
-                        SemanticErrorKind::TypeMismatch,
-                        radix_diagnostics::DiagnosticId::ReverseMembershipNotImplemented,
-                        expr_span,
-                        &[("glyph", glyph.to_owned())],
-                    );
-                } else {
-                    // Text containment uses a method, not collection membership.
-                    self.reject_membership_operand(
-                        radix_diagnostics::DiagnosticId::MembershipOverText,
-                        carrier_ty,
-                        carrier_span,
-                    );
-                }
+                // Symmetric literal substring containment matches `text.contains(needle)`.
+                let text_ty = self.text_type();
+                self.unify_carrier_assign(
+                    member_ty,
+                    text_ty,
+                    member_span,
+                    radix_diagnostics::DiagnosticId::MembershipOperandTypeMismatch,
+                );
             }
             _ => self.reject_membership_operand(
                 radix_diagnostics::DiagnosticId::MembershipRequiresCollection,

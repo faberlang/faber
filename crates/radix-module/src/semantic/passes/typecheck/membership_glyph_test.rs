@@ -104,14 +104,13 @@ fn retired_keyword_spellings_fail_at_parse_with_the_migration_diagnostic() {
 }
 
 #[test]
-fn text_right_operand_is_rejected_in_both_polarities() {
-    // OD-1: membership never applies to text; the text method does.
+fn text_right_operand_is_accepted_in_both_polarities() {
     for source in [
         "incipit { sit textus t ← \"abc\"\n nota \"a\" ∈ t }",
         "incipit { sit textus t ← \"abc\"\n nota \"a\" ∉ t }",
         "incipit { nota \"a\" ∈ \"abc\" }",
     ] {
-        rejects(source, DiagnosticId::MembershipOverText);
+        assert_accepts(source);
     }
 }
 

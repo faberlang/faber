@@ -7,14 +7,13 @@ grammar = ["fab_file", "latex_explain_section", "program", "statement", "stateme
 productions = ["comparison"]
 category = "comparison"
 canonical = true
-summary = "Reverse membership glyphs (∋ and ∌) check collections, ranges, and spaces on the host; text containment remains reserved pending substring support."
+summary = "Reverse membership glyphs (∋ and ∌) check collections, ranges, spaces, and literal substring containment on text."
 syntax = "<carrier> ∋ <value> | <carrier> ∌ <value>"
 related = ["∈", "∉"]
 locale = "en"
-diagnostics = ["E2064"]
 
 [case.expect]
-check_only = true
+exit = 0
 
 +++ latex explain
 \subsection*{Model}
@@ -25,15 +24,22 @@ preserve written left-to-right operand evaluation order and negation without
 swapping side-effecting operands.
 
 \subsection*{Status}
-Collections (lists, sets, maps, and ledgers), numeric ranges, and nominal
-spaces support both \texttt{∋} and \texttt{∌} on the host. Text reverse
-containment remains explicitly refused with \texttt{E2064} pending text
-containment semantics (\texttt{\#4959}).
+Collections (lists, sets, maps, and ledgers), numeric ranges, nominal spaces,
+and text carriers (\texttt{string}, \texttt{ascii}, and bounded forms) all
+support both \texttt{∋} and \texttt{∌} on the host. Over text, both directions
+test literal case-sensitive contiguous substring containment matching
+\texttt{text.contains(needle)}.
 
 +++ faber
+import from "norma:console"
+
 main {
-    let string text ← "abc"
-    let bool has_a ← text ∋ "a"
-    let bool lacks_z ← text ∌ "z"
-    let bool both ← (text ∋ "a") and (text ∌ "z")
+    let string text ← "Bluebird"
+    assert text ∋ "bird"
+    assert text ∌ "Bird"
+    assert text ∋ "Blue" and text ∌ "zz"
+    console.out ⇇ "§\n"("ok")
 }
+
++++ text stdout
+ok

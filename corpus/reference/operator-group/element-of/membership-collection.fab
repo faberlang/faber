@@ -19,12 +19,13 @@ diagnostics = ["E1765"]
 \subsection*{Model}
 \texttt{x ∈ C} is the set-theoretic membership relation $x \in C$, and
 \texttt{x ∉ C} is its negation, both at the comparison tier. The right side is
-a finite collection (a list, a set, or a map, where it tests the keys) or a
-range. Elements are compared with \texttt{≡}, so the element type of the
-collection and the left operand must agree. Over a range the test is interval
-containment: \texttt{x ∈ lo … hi} includes \texttt{hi} and \texttt{x ∈ lo ‥ hi}
-stops before it. Text is not a collection here: a substring question is
-\texttt{s.contains("a")}.
+a finite collection (a list, a set, or a map, where it tests the keys), a
+range, or text. Over collections, elements are compared with \texttt{≡}, so
+the element type of the collection and the left operand must agree. Over a
+range the test is interval containment: \texttt{x ∈ lo … hi} includes
+\texttt{hi} and \texttt{x ∈ lo ‥ hi} stops before it. Over text,
+\texttt{needle ∈ haystack} tests literal case-sensitive contiguous substring
+containment matching \texttt{haystack.contains(needle)}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
@@ -34,14 +35,17 @@ stops before it. Text is not a collection here: a substring question is
         comparisons joined by \texttt{and}.
   \item Test map keys with \texttt{k ∈ table}, and use \texttt{∉} rather than
         negating the whole test.
+  \item Test substrings with \texttt{"bird" ∈ "Bluebird"} or
+        \texttt{"Bluebird" ∋ "bird"}; lists of strings still compare whole
+        elements.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{A scalar on the right (\texttt{E0965}):}
-        \texttt{1 ∈ 5} has no collection or range to search.
-  \item \textbf{Searching text (\texttt{E0964}):} \texttt{"a" ∈ "abc"} is
-        refused; call \texttt{contains}.
+        \texttt{1 ∈ 5} has no collection, range, or text to search.
+  \item \textbf{Non-text probe on text (\texttt{E0962}):}
+        \texttt{1 ∈ "abc"} searches text for an integer.
   \item \textbf{Mismatched element types (\texttt{E0962}):}
         \texttt{"x" ∈ [1, 2]} compares a string with integers.
 \end{itemize}

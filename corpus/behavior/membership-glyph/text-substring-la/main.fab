@@ -1,0 +1,46 @@
++++ toml
+locale = "la"
+category = "comparison"
+summary = "Pertinentia et continentia subtextus litteralis (∈, ∉, ∋, ∌) cum textus.continet congruunt et a collectionibus integris separatae manent."
+
+[case.expect]
+exit = 0
+
++++ faber
+importa ex "norma:console"
+
+functio verifica(textus titulus, textus verbum) → vacuum {
+    sit bivalens basis ← titulus.continet(verbum)
+    adfirma verbum ∈ titulus ≡ basis
+    adfirma titulus ∋ verbum ≡ basis
+    adfirma verbum ∉ titulus ≡ ¬ basis
+    adfirma titulus ∌ verbum ≡ ¬ basis
+}
+
+incipit {
+    sit textus titulus ← "Bluebird"
+    sit textus verbum ← "bird"
+    sit lista<textus> tituli ← ["Bluebird"]
+    adfirma verbum ∈ titulus
+    adfirma titulus ∋ verbum
+    adfirma "Bird" ∉ titulus
+    adfirma titulus ∌ "Bird"
+    adfirma verbum ∈ tituli ≡ falsum
+    adfirma tituli ∋ verbum ≡ falsum
+
+    verifica("Bluebird", "Blue")
+    verifica("Bluebird", "ueb")
+    verifica("Bluebird", "bird")
+    verifica("Bluebird", "Bird")
+    verifica("Bluebird", "")
+    verifica("", "a")
+    verifica("", "")
+    verifica("café", "é")
+    verifica("日本語", "本")
+    verifica("a🚀b", "🚀")
+
+    console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+ok
