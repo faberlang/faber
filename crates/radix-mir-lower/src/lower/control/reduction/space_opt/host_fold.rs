@@ -101,20 +101,20 @@ pub(in crate::lower) struct HostRouteOptions<'a> {
     pub preflight_override: Option<IntegerRangeProof>,
 }
 
-struct ValidatedFoldInputs {
-    op: SpaceExtremumOp,
-    hir_op: HirReductionOp,
-    start_i64: i64,
-    end_i64: i64,
-    extents_i64: Vec<i64>,
-    strides_i64: Vec<i64>,
-    term_id: TypeId,
-    term_ty: MirType,
-    accumulator_ty: MirType,
-    acc_id: TypeId,
-    acc_ty: MirType,
-    int_ty: MirType,
-    bool_ty: MirType,
+pub(super) struct ValidatedFoldInputs {
+    pub(super) op: SpaceExtremumOp,
+    pub(super) hir_op: HirReductionOp,
+    pub(super) start_i64: i64,
+    pub(super) end_i64: i64,
+    pub(super) extents_i64: Vec<i64>,
+    pub(super) strides_i64: Vec<i64>,
+    pub(super) term_id: TypeId,
+    pub(super) term_ty: MirType,
+    pub(super) accumulator_ty: MirType,
+    pub(super) acc_id: TypeId,
+    pub(super) acc_ty: MirType,
+    pub(super) int_ty: MirType,
+    pub(super) bool_ty: MirType,
 }
 
 const fn to_hir_op(op: SpaceExtremumOp) -> HirReductionOp {
@@ -208,7 +208,7 @@ fn extract_term_type(body: &HirBlock) -> Option<TypeId> {
         .or_else(|| body.expr.as_ref().and_then(|tail| tail.ty))
 }
 
-fn collect_inner_sum_row_vars(body: Option<&HirBlock>, out: &mut Vec<DefId>) {
+pub(super) fn collect_inner_sum_row_vars(body: Option<&HirBlock>, out: &mut Vec<DefId>) {
     struct RowVarFinder<'a>(&'a mut Vec<DefId>);
     impl HirVisitor for RowVarFinder<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
@@ -581,7 +581,7 @@ pub(super) fn prove_row_plan_for_host_with_extent(
     Some(proof)
 }
 
-enum PreparedFoldPlan {
+pub(super) enum PreparedFoldPlan {
     Scalar(super::normalize::NormalizedQuadratic, IntegerRangeProof),
     RowSum(RowFactorPlan, IntegerRangeProof),
 }
@@ -669,7 +669,7 @@ impl FunctionBuilder<'_> {
         Ok((op, hir_op, term_id, acc_id, int_id))
     }
 
-    fn validate_fold_inputs(
+    pub(super) fn validate_fold_inputs(
         &self,
         request: &HostFactoredFoldRequest<'_>,
     ) -> Result<ValidatedFoldInputs, HostFoldDecline> {
@@ -742,7 +742,13 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    fn emit_convert_score(&mut self, operand: MirOperand, src_id: TypeId, dst_id: TypeId, span: Span) -> MirOperand {
+    pub(super) fn emit_convert_score(
+        &mut self,
+        operand: MirOperand,
+        src_id: TypeId,
+        dst_id: TypeId,
+        span: Span,
+    ) -> MirOperand {
         if self.types.equals(src_id, dst_id) {
             return operand;
         }
@@ -765,7 +771,7 @@ impl FunctionBuilder<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn emit_update_factored_partial(
+    pub(super) fn emit_update_factored_partial(
         &mut self,
         dst: &HostFactoredPartial,
         cand_score: MirOperand,
@@ -853,7 +859,7 @@ impl FunctionBuilder<'_> {
         self.switch_to(join);
     }
 
-    fn init_empty_partial(
+    pub(super) fn init_empty_partial(
         &mut self,
         op: SpaceExtremumOp,
         hir_op: HirReductionOp,
@@ -895,7 +901,7 @@ impl FunctionBuilder<'_> {
         Ok(HostFactoredPartial { op, bucket, winner_ordinal, term_ty, accumulator_ty })
     }
 
-    fn emit_decode_positions(
+    pub(super) fn emit_decode_positions(
         &mut self,
         request: &HostFactoredFoldRequest<'_>,
         validated: &ValidatedFoldInputs,
@@ -956,7 +962,7 @@ impl FunctionBuilder<'_> {
         Ok(positions)
     }
 
-    fn emit_loop_membership_guard(
+    pub(super) fn emit_loop_membership_guard(
         &mut self,
         request: &HostFactoredFoldRequest<'_>,
         validated: &ValidatedFoldInputs,
@@ -1008,7 +1014,7 @@ impl FunctionBuilder<'_> {
         Ok(())
     }
 
-    fn emit_factored_score(
+    pub(super) fn emit_factored_score(
         &mut self,
         tables: &PreparedHostFactorTables,
         const_local: MirLocalId,
@@ -1319,7 +1325,7 @@ impl FunctionBuilder<'_> {
         .ok_or(HostFoldDecline::MissingResultType)
     }
 
-    fn try_prepare_factored_plan(
+    pub(super) fn try_prepare_factored_plan(
         &self,
         reduction: ReductionExpr<'_>,
         options: &HostRouteOptions<'_>,
@@ -1403,7 +1409,7 @@ impl FunctionBuilder<'_> {
         None
     }
 
-    fn lower_direct_route_result(&mut self, reduction: ReductionExpr<'_>) -> Option<HostFactoredFoldResult> {
+    pub(super) fn lower_direct_route_result(&mut self, reduction: ReductionExpr<'_>) -> Option<HostFactoredFoldResult> {
         let fold_entry_block = self.storage.frontier.current()?;
         let operand = self.lower_space_reduction(reduction)?;
         let fold_exit_block = self.storage.frontier.current().unwrap_or(fold_entry_block);
