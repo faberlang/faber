@@ -606,6 +606,21 @@ fn canonicalize_form(TypeForm form) → TypeForm {
         case Union let members then return variant Union { members ← canonical_u32_list(members) }
         case Intersection let members then return variant Intersection { members ← canonical_u32_list(members) }
         case Record let fields then return variant Record { fields ← canonical_record_fields(fields) }
+        case RangedArray let elem, min, has_max, max {
+            if has_max then return form
+
+            return variant RangedArray { elem ← elem, min ← min, has_max ← false, max ← 0 }
+        }
+        case Heap let elem, has_cap, cap_idx, direction {
+            if has_cap then return form
+
+            return variant Heap { elem ← elem, has_cap ← false, cap_idx ← 0, direction ← direction }
+        }
+        case Func let params, ret, has_err, err, is_async, is_generator, is_pure, is_readonly, is_static, is_capturing {
+            if has_err then return form
+
+            return variant Func { params ← params, ret ← ret, has_err ← false, err ← 0, is_async ← is_async, is_generator ← is_generator, is_pure ← is_pure, is_readonly ← is_readonly, is_static ← is_static, is_capturing ← is_capturing }
+        }
         default then return form
     }
 }
@@ -870,23 +885,325 @@ fn scalar_coerce_key(TypeForm form) → unsigned ∪ none {
     }
 }
 
-@ public
-fn table_equals(TypeTable t, ids.TypeId a, ids.TypeId b) → bool ⇥ TypeTableError {
-    let ids.TypeId pa ← table_peel_alias(t, a)
-    let ids.TypeId pb ← table_peel_alias(t, b)
+class SingleChild {
+    let unsigned tag
+    let u32 elem
+}
+
+class PairChild {
+    let unsigned tag
+    let u32 first
+    let u32 second
+}
+
+class ShapedChild {
+    let unsigned tag
+    let u32 elem
+    let u32 shape
+}
+
+fn single_child_of(TypeForm form) → SingleChild ∪ none {
+    match form {
+        case Array let e then return SingleChild { tag ← 1, elem ← e }
+        case Queue let e then return SingleChild { tag ← 2, elem ← e }
+        case Stack let e then return SingleChild { tag ← 3, elem ← e }
+        case Set let e then return SingleChild { tag ← 4, elem ← e }
+        case Option let i then return SingleChild { tag ← 5, elem ← i }
+        case Promise let i then return SingleChild { tag ← 6, elem ← i }
+        case Cursor let e then return SingleChild { tag ← 7, elem ← e }
+        case Atomic let i then return SingleChild { tag ← 8, elem ← i }
+        case Complex let c then return SingleChild { tag ← 9, elem ← c }
+        default then return null
+    }
+}
+
+fn pair_child_of(TypeForm form) → PairChild ∪ none {
+    match form {
+        case Map let k, v then return PairChild { tag ← 1, first ← k, second ← v }
+        case Ledger let k, v then return PairChild { tag ← 2, first ← k, second ← v }
+        case PromiseFailable let o, e then return PairChild { tag ← 3, first ← o, second ← e }
+        case AsyncCursor let e, r then return PairChild { tag ← 4, first ← e, second ← r }
+        default then return null
+    }
+}
+
+fn shaped_child_of(TypeForm form) → ShapedChild ∪ none {
+    match form {
+        case Tensor let e, s then return ShapedChild { tag ← 1, elem ← e, shape ← s }
+        case Vector let e, s then return ShapedChild { tag ← 2, elem ← e, shape ← s }
+        case Matrix let e, s then return ShapedChild { tag ← 3, elem ← e, shape ← s }
+        default then return null
+    }
+}
+
+fn equal_child_id(TypeTable t, u32 a, u32 b, mut list<string> active) → bool ⇥ TypeTableError {
+    return table_equals_active(t, ids.type_id_new(t.unit, a), ids.type_id_new(t.unit, b), mut active)
+}
+
+fn equal_id_list_ordered(TypeTable t, list<u32> a, list<u32> b, mut list<string> active) → bool ⇥ TypeTableError {
+    if a.length() ≢ b.length() then return false
+
+    for from a at [i] let member_a {
+        let bool eq ← equal_child_id(t, member_a, b[i], mut active)
+
+        if ¬ eq then return false
+    }
+
+    return true
+}
+
+fn id_matches_any(TypeTable t, u32 target, list<u32> candidates, mut list<string> active) → bool ⇥ TypeTableError {
+    for from candidates let cand {
+        if equal_child_id(t, target, cand, mut active) then return true
+    }
+
+    return false
+}
+
+fn equal_id_list_unordered(TypeTable t, list<u32> a, list<u32> b, mut list<string> active) → bool ⇥ TypeTableError {
+    if a.length() ≢ b.length() then return false
+
+    for from a let member_a {
+        if ¬ id_matches_any(t, member_a, b, mut active) then return false
+    }
+
+    for from b let member_b {
+        if ¬ id_matches_any(t, member_b, a, mut active) then return false
+    }
+
+    return true
+}
+
+fn equal_record_fields(TypeTable t, list<RecordFieldKey> a, list<RecordFieldKey> b, mut list<string> active) → bool ⇥ TypeTableError {
+    if a.length() ≢ b.length() then return false
+
+    let list<RecordFieldKey> ca ← canonical_record_fields(a)
+    let list<RecordFieldKey> cb ← canonical_record_fields(b)
+
+    for from ca at [i] let fa {
+        let RecordFieldKey fb ← cb[i]
+
+        if fa.symbol_raw ≢ fb.symbol_raw then return false
+
+        if ¬ equal_child_id(t, fa.type_index, fb.type_index, mut active) then return false
+    }
+
+    return true
+}
+
+fn equal_single_containers(TypeTable t, TypeForm fa, TypeForm fb, mut list<string> active) → bool ∪ none ⇥ TypeTableError {
+    let SingleChild ∪ none sa ← single_child_of(fa)
+
+    if sa ⊨ none then return null
+
+    let SingleChild ∪ none sb ← single_child_of(fb)
+
+    if sb ⊨ none or sa.tag ≢ sb.tag {
+        return false
+    }
+
+    return equal_child_id(t, sa.elem, sb.elem, mut active)
+}
+
+fn equal_ref_forms(TypeTable t, TypeForm fa, TypeForm fb, mut list<string> active) → bool ∪ none ⇥ TypeTableError {
+    match fa {
+        case Ref let ma, ia {
+            match fb {
+                case Ref let mb, ib then return mutability_tag(ma) ≡ mutability_tag(mb) and equal_child_id(t, ia, ib, mut active)
+                default then return false
+            }
+        }
+        case BoundedArray let ea, ca {
+            match fb {
+                case BoundedArray let eb, cb then return ca ≡ cb and equal_child_id(t, ea, eb, mut active)
+                default then return false
+            }
+        }
+        case RangedArray let ea, mina, hma, maxa {
+            match fb {
+                case RangedArray let eb, minb, hmb, maxb then return mina ≡ minb and hma ≡ hmb and (¬ hma or maxa ≡ maxb) and equal_child_id(t, ea, eb, mut active)
+                default then return false
+            }
+        }
+        default then return null
+    }
+}
+
+fn equal_pair_containers(TypeTable t, TypeForm fa, TypeForm fb, mut list<string> active) → bool ∪ none ⇥ TypeTableError {
+    let PairChild ∪ none pa ← pair_child_of(fa)
+
+    if pa ⊨ none then return equal_ref_forms(t, fa, fb, mut active)
+
+    let PairChild ∪ none pb ← pair_child_of(fb)
+
+    if pb ⊨ none or pa.tag ≢ pb.tag {
+        return false
+    }
+
+    return equal_child_id(t, pa.first, pb.first, mut active) and equal_child_id(t, pa.second, pb.second, mut active)
+}
+
+fn equal_heap_forms(TypeTable t, TypeForm fa, TypeForm fb, mut list<string> active) → bool ∪ none ⇥ TypeTableError {
+    match fa {
+        case Heap let ea, hca, ca, da {
+            match fb {
+                case Heap let eb, hcb, cb, db {
+                    let bool meta_ok ← hca ≡ hcb and (¬ hca or ca ≡ cb) and heap_direction_tag(da) ≡ heap_direction_tag(db)
+
+                    if ¬ meta_ok then return false
+
+                    return equal_child_id(t, ea, eb, mut active)
+                }
+                default then return false
+            }
+        }
+        default then return null
+    }
+}
+
+fn equal_shaped_forms(TypeTable t, TypeForm fa, TypeForm fb, mut list<string> active) → bool ∪ none ⇥ TypeTableError {
+    let ShapedChild ∪ none sa ← shaped_child_of(fa)
+
+    if sa ⊨ none then return equal_heap_forms(t, fa, fb, mut active)
+
+    let ShapedChild ∪ none sb ← shaped_child_of(fb)
+
+    if sb ⊨ none or sa.tag ≢ sb.tag {
+        return false
+    }
+
+    return sa.shape ≡ sb.shape and equal_child_id(t, sa.elem, sb.elem, mut active)
+}
+
+fn func_flags_key(bool has_err, bool is_async, bool is_gen, bool is_pure, bool is_ro, bool is_static, bool is_cap) → string {
+    return "§:§:§:§:§:§:§"(bool_tag(has_err), bool_tag(is_async), bool_tag(is_gen), bool_tag(is_pure), bool_tag(is_ro), bool_tag(is_static), bool_tag(is_cap))
+}
+
+fn equal_func_forms(TypeTable t, TypeForm fa, TypeForm fb, mut list<string> active) → bool ∪ none ⇥ TypeTableError {
+    match fa {
+        case Func let pa, ra, hea, ea, aa, ga, pua, roa, sta, ca {
+            match fb {
+                case Func let pb, rb, heb, eb, ab, gb, pub, rob, stb, cb {
+                    if func_flags_key(hea, aa, ga, pua, roa, sta, ca) ≢ func_flags_key(heb, ab, gb, pub, rob, stb, cb) then return false
+
+                    if hea and ¬ equal_child_id(t, ea, eb, mut active) {
+                        return false
+                    }
+
+                    return equal_child_id(t, ra, rb, mut active) and equal_id_list_ordered(t, pa, pb, mut active)
+                }
+                default then return false
+            }
+        }
+        default then return null
+    }
+}
+
+fn equal_compound_forms(TypeTable t, TypeForm fa, TypeForm fb, mut list<string> active) → bool ∪ none ⇥ TypeTableError {
+    match fa {
+        case Tuple let ma {
+            match fb {
+                case Tuple let mb then return equal_id_list_ordered(t, ma, mb, mut active)
+                default then return false
+            }
+        }
+        case Record let ra {
+            match fb {
+                case Record let rb then return equal_record_fields(t, ra, rb, mut active)
+                default then return false
+            }
+        }
+        case Union let ma {
+            match fb {
+                case Union let mb then return equal_id_list_unordered(t, ma, mb, mut active)
+                default then return false
+            }
+        }
+        case Intersection let ma {
+            match fb {
+                case Intersection let mb then return equal_id_list_unordered(t, ma, mb, mut active)
+                default then return false
+            }
+        }
+        default then return equal_func_forms(t, fa, fb, mut active)
+    }
+}
+
+fn table_equals_forms(TypeTable t, TypeForm fa, TypeForm fb, mut list<string> active) → bool ⇥ TypeTableError {
+    let bool ∪ none single ← equal_single_containers(t, fa, fb, mut active)
+
+    if single ⊭ none then return single
+
+    let bool ∪ none pair ← equal_pair_containers(t, fa, fb, mut active)
+
+    if pair ⊭ none then return pair
+
+    let bool ∪ none shaped ← equal_shaped_forms(t, fa, fb, mut active)
+
+    if shaped ⊭ none then return shaped
+
+    let bool ∪ none compound ← equal_compound_forms(t, fa, fb, mut active)
+
+    if compound ⊭ none then return compound
+
+    return structural_key(fa) ≡ structural_key(fb)
+}
+
+fn peel_alias_or_null(TypeTable t, ids.TypeId id) → ids.TypeId ∪ none ⇥ TypeTableError {
+    mut ids.TypeId current ← id
+    mut set<u32> seen ← empty
+
+    for ∞ {
+        let TypeForm form ← table_get(t, current)
+
+        match form {
+            case Alias let ?, target {
+                if current.index ∈ seen then return null
+
+                seen.add(current.index)
+                current ← ids.type_id_new(t.unit, target)
+            }
+            default then return current
+        }
+    }
+}
+
+fn table_equals_active(TypeTable t, ids.TypeId a, ids.TypeId b, mut list<string> active) → bool ⇥ TypeTableError {
+    let ids.TypeId ∪ none pa ← peel_alias_or_null(t, a)
+    let ids.TypeId ∪ none pb ← peel_alias_or_null(t, b)
+
+    if pa ⊨ none or pb ⊨ none {
+        return false
+    }
 
     if pa.index ≡ pb.index then return true
 
+    let string pair_key ← "§:§"(pa.index, pb.index)
+
+    if pair_key ∈ active then return false
+
+    active.append(pair_key)
     let TypeForm fa ← table_get(t, pa)
     let TypeForm fb ← table_get(t, pb)
     let unsigned ∪ none ca ← scalar_coerce_key(fa)
     let unsigned ∪ none cb ← scalar_coerce_key(fb)
+    mut bool same ← false
 
     if ca ⊭ none and cb ⊭ none {
-        return ca ≡ cb
+        same ← ca ≡ cb
+    }
+    else {
+        same ← table_equals_forms(t, fa, fb, mut active)
     }
 
-    return structural_key(fa) ≡ structural_key(fb)
+    let _ ? ← active.remove_last()
+    return same
+}
+
+@ public
+fn table_equals(TypeTable t, ids.TypeId a, ids.TypeId b) → bool ⇥ TypeTableError {
+    mut list<string> active ← empty
+    return table_equals_active(t, a, b, mut active)
 }
 
 # Transient absence-aware predicate facts (#5253 / #5230), never serialized.
@@ -1081,6 +1398,25 @@ fn validate_snapshot_indices(list<IndexExpr> indices) → list<IndexExpr> ⇥ Ty
     return out
 }
 
+fn validate_snapshot_primitives(list<TypeForm> entries, set<u32> seen_prims) → void ⇥ TypeTableError {
+    let unsigned types_len ← entries.length()
+
+    for from required_primitives() let prim {
+        let u32 tag ← primitive_tag(prim)
+        reject tag ∉ seen_prims throw variant SnapshotMissingPrimitive { tag ← tag }
+        reject tag ≽ types_len throw variant SnapshotInvalidShape { index ← tag }
+        let signed slot ↤ tag ⊥ 0
+        let TypeForm at_slot ← entries[slot]
+
+        match at_slot {
+            case Prim let found {
+                reject primitive_tag(found) ≢ tag throw variant SnapshotInvalidShape { index ← tag }
+            }
+            default then throw variant SnapshotInvalidShape { index ← tag }
+        }
+    }
+}
+
 # Rebuilds table from snapshot; resets transient absence_aware_predicates and refinement counter (#5253).
 @ public
 fn table_from_snapshot(TypeTableSnapshot snap) → TypeTable ⇥ TypeTableError {
@@ -1111,11 +1447,7 @@ fn table_from_snapshot(TypeTableSnapshot snap) → TypeTable ⇥ TypeTableError 
         entries_copy.append(canon)
     }
 
-    for from required_primitives() let prim {
-        let u32 tag ← primitive_tag(prim)
-        reject tag ∉ seen_prims throw variant SnapshotMissingPrimitive { tag ← tag }
-    }
-
+    validate_snapshot_primitives(entries_copy, seen_prims)
     let list<IndexExpr> indices_copy ← validate_snapshot_indices(snap.indices)
 
     return TypeTable { unit ← snap.unit, entries ← entries_copy, intern_map ← intern_map, indices ← indices_copy, absence_aware_predicates ← empty, next_index_var ← snap.next_index_var, authored_bits ← snap.authored_bits, authored_page_width ← snap.authored_page_width, has_next_imported_refinement ← true, next_imported_space_refinement ← ids.IMPORTED_SPACE_REFINEMENT_START }
@@ -1195,12 +1527,18 @@ fn classify_sized_int_width(NumericWidth width) → NumericWidth ⇥ TypeTableEr
 @ public
 fn classify_observed_group_key_type(TypeTable t, ids.TypeId ty) → NumericWidth ⇥ TypeTableError {
     mut ids.TypeId current ← ty
+    mut bool ref_seen ← false
 
     for exclusive MAX_KEY_PEEL_STEPS {
         let TypeForm form ← table_get(t, current)
 
         match form {
-            case Ref let ?, inner then current ← ids.type_id_new(t.unit, inner)
+            case Ref let ?, inner {
+                if ref_seen then throw variant KeyTypeRejected { reason ← NotSupportedInteger }
+
+                ref_seen ← true
+                current ← ids.type_id_new(t.unit, inner)
+            }
             case Alias let ?, inner then current ← ids.type_id_new(t.unit, inner)
             case Option let ? then throw variant KeyTypeRejected { reason ← NullableKey }
             case Union let ? then throw variant KeyTypeRejected { reason ← UnionKey }
@@ -1844,5 +2182,148 @@ describe "Observed-group bounds and slot alignment (#5244)" {
             assert false
         }
         assert eq_ok
+    }
+
+    test "allows at most one Ref wrapper on observed-group key types" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let list<Primitive> prims ← required_primitives()
+        mut TypeTable t ← table_new(u)
+        let ids.TypeId i64_id ← table_primitive(t, prims[1])
+        let ids.TypeId ref_i64 ← table_intern(mut t, variant Ref { mutability ← Immutable, inner ← i64_id.index })
+        let ids.TypeId alias_ref ← table_intern(mut t, variant Alias { def_raw ← ids.USER_DEF_ID_BASE + 20, target ← ref_i64.index })
+        let ids.TypeId double_ref ← table_intern(mut t, variant Ref { mutability ← Immutable, inner ← ref_i64.index })
+        let ids.TypeId ref_alias_ref ← table_intern(mut t, variant Ref { mutability ← Mutable, inner ← alias_ref.index })
+
+        mut bool single_ok ← false
+        do {
+            let NumericWidth w1 ← classify_observed_group_key_type(t, ref_i64)
+            let NumericWidth w2 ← classify_observed_group_key_type(t, alias_ref)
+            let bool w1_is_i64 ← when w1 ⊨ I64 then true else false
+            let bool w2_is_i64 ← when w2 ⊨ I64 then true else false
+            single_ok ← w1_is_i64 and w2_is_i64
+        }
+        catch err {
+            assert false
+        }
+        assert single_ok
+
+        mut bool double_rejected ← false
+        do {
+            let NumericWidth ? ← classify_observed_group_key_type(t, double_ref)
+            assert false
+        }
+        catch err {
+            match err {
+                case KeyTypeRejected let reason then double_rejected ← observed_group_key_error_tag(reason) ≡ 4
+                default then assert false
+            }
+        }
+        assert double_rejected
+
+        mut bool nested_alias_ref_rejected ← false
+        do {
+            let NumericWidth ? ← classify_observed_group_key_type(t, ref_alias_ref)
+            assert false
+        }
+        catch err {
+            match err {
+                case KeyTypeRejected let reason then nested_alias_ref_rejected ← observed_group_key_error_tag(reason) ≡ 4
+                default then assert false
+            }
+        }
+        assert nested_alias_ref_rejected
+    }
+}
+
+describe "Review regressions: snapshots, recursive equality, and canonicalization" {
+    test "rejects snapshot whose primitive entries are permuted" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let TypeTable t ← table_new(u)
+        let TypeTableSnapshot base ← table_snapshot(t)
+        mut list<TypeForm> swapped ← empty
+
+        for from base.entries let entry {
+            swapped.append(entry)
+        }
+
+        let TypeForm first ← swapped[0]
+        swapped[0] ← swapped[1]
+        swapped[1] ← first
+
+        let TypeTableSnapshot bad ← TypeTableSnapshot { unit ← base.unit, entries ← swapped, indices ← base.indices, next_index_var ← base.next_index_var, authored_bits ← base.authored_bits, authored_page_width ← base.authored_page_width }
+        mut bool rejected ← false
+        do {
+            let TypeTable ? ← table_from_snapshot(bad)
+            assert false
+        }
+        catch err {
+            match err {
+                case SnapshotInvalidShape let ? then rejected ← true
+                default then assert false
+            }
+        }
+        assert rejected
+    }
+
+    test "canonicalizes absent optional fields on Heap, Func, and RangedArray" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut TypeTable t ← table_new(u)
+        let ids.TypeId i64_id ← table_primitive(t, required_primitives()[1])
+
+        let ids.TypeId h1 ← table_intern(mut t, variant Heap { elem ← i64_id.index, has_cap ← false, cap_idx ← 0, direction ← Ascending })
+        let ids.TypeId h2 ← table_intern(mut t, variant Heap { elem ← i64_id.index, has_cap ← false, cap_idx ← 99, direction ← Ascending })
+        assert ids.type_id_equal(h1, h2)
+
+        let ids.TypeId f1 ← table_intern(mut t, variant Func { params ← [i64_id.index], ret ← i64_id.index, has_err ← false, err ← 0, is_async ← false, is_generator ← false, is_pure ← true, is_readonly ← false, is_static ← false, is_capturing ← false })
+        let ids.TypeId f2 ← table_intern(mut t, variant Func { params ← [i64_id.index], ret ← i64_id.index, has_err ← false, err ← 77, is_async ← false, is_generator ← false, is_pure ← true, is_readonly ← false, is_static ← false, is_capturing ← false })
+        assert ids.type_id_equal(f1, f2)
+
+        let ids.TypeId r1 ← table_intern(mut t, variant RangedArray { elem ← i64_id.index, min ← 1, has_max ← false, max ← 0 })
+        let ids.TypeId r2 ← table_intern(mut t, variant RangedArray { elem ← i64_id.index, min ← 1, has_max ← false, max ← 555 })
+        assert ids.type_id_equal(r1, r2)
+
+        let ids.TypeId r3 ← table_intern(mut t, variant RangedArray { elem ← i64_id.index, min ← 1, has_max ← true, max ← 5 })
+        let ids.TypeId r4 ← table_intern(mut t, variant RangedArray { elem ← i64_id.index, min ← 1, has_max ← true, max ← 9 })
+        assert ¬ ids.type_id_equal(r3, r4)
+    }
+
+    test "table_equals recurses through nested aliases and scalar coercion with cycle guard" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let list<Primitive> prims ← required_primitives()
+        mut TypeTable t ← table_new(u)
+        let ids.TypeId str_id ← table_primitive(t, prims[0])
+        let ids.TypeId int_id ← table_primitive(t, prims[1])
+        let ids.TypeId signed_id ← table_primitive(t, prims[15])
+        let ids.TypeId i32_id ← table_intern(mut t, variant SizedNumeric { prim ← prims[1], width ← variant I32 })
+        let ids.TypeId alias_int ← table_intern(mut t, variant Alias { def_raw ← ids.USER_DEF_ID_BASE + 30, target ← int_id.index })
+
+        let ids.TypeId arr_alias ← table_intern(mut t, variant Array { elem ← alias_int.index })
+        let ids.TypeId arr_int ← table_intern(mut t, variant Array { elem ← int_id.index })
+        let ids.TypeId arr_signed ← table_intern(mut t, variant Array { elem ← signed_id.index })
+        let ids.TypeId arr_i32 ← table_intern(mut t, variant Array { elem ← i32_id.index })
+        assert (table_equals(t, arr_alias, arr_int) ⊥ false)
+        assert (table_equals(t, arr_int, arr_signed) ⊥ false)
+        assert ¬ (table_equals(t, arr_i32, arr_int) ⊥ true)
+
+        let ids.TypeId tup_alias ← table_intern(mut t, variant Tuple { members ← [alias_int.index, alias_int.index] })
+        let ids.TypeId tup_int ← table_intern(mut t, variant Tuple { members ← [int_id.index, int_id.index] })
+        assert (table_equals(t, tup_alias, tup_int) ⊥ false)
+
+        let ids.TypeId map_alias ← table_intern(mut t, variant Map { key ← str_id.index, val ← alias_int.index })
+        let ids.TypeId map_signed ← table_intern(mut t, variant Map { key ← str_id.index, val ← signed_id.index })
+        assert (table_equals(t, map_alias, map_signed) ⊥ false)
+
+        let ids.TypeId opt_alias ← table_intern(mut t, variant Option { inner ← alias_int.index })
+        let ids.TypeId opt_int ← table_intern(mut t, variant Option { inner ← int_id.index })
+        assert (table_equals(t, opt_alias, opt_int) ⊥ false)
+
+        let ids.TypeId uni_alias ← table_intern(mut t, variant Union { members ← [alias_int.index, str_id.index] })
+        let ids.TypeId uni_signed ← table_intern(mut t, variant Union { members ← [str_id.index, signed_id.index] })
+        assert (table_equals(t, uni_alias, uni_signed) ⊥ false)
+
+        let ids.TypeId cyc_id ← ids.type_id_new(u, table_type_count(t) ↦ u32 ⊥ 0)
+        let ids.TypeId ? ← table_intern(mut t, variant Alias { def_raw ← ids.USER_DEF_ID_BASE + 31, target ← cyc_id.index })
+        let ids.TypeId arr_cyc ← table_intern(mut t, variant Array { elem ← cyc_id.index })
+        assert ¬ (table_equals(t, arr_cyc, arr_int) ⊥ true)
     }
 }
