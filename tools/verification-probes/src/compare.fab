@@ -1,0 +1,861 @@
++++ toml
+locale = "en"
+
++++ faber
+# compare.fab — report-only verification probe receipt comparator
+#
+# Compares a baseline Receipt against a candidate Receipt while keeping current
+# candidate failures strictly separated from comparison deltas.
+
+import from "./receipt" let rc
+
+import from "faber:json"
+
+@ public
+class CurrentFailure {
+    let rc.ResultKey key
+    let string status
+    let string ∪ none diagnostic_code
+    let string ∪ none diagnostic_phase
+    let signed ∪ none fault_count
+    let string ∪ none detail
+}
+
+@ public
+class OptionDiff {
+    let string option_key
+    let string ∪ none baseline_value
+    let string ∪ none candidate_value
+}
+
+@ public
+class MetadataDiff {
+    let string field
+    let string baseline_value
+    let string candidate_value
+}
+
+@ public
+class StatusChange {
+    let rc.ResultKey key
+    let string baseline_status
+    let string candidate_status
+    let string kind
+    let string ∪ none detail
+}
+
+@ public
+class DiagnosticIdentityChange {
+    let rc.ResultKey key
+    let string status
+    let string ∪ none baseline_code
+    let string ∪ none baseline_phase
+    let string ∪ none candidate_code
+    let string ∪ none candidate_phase
+}
+
+@ public
+class FaultCountGrowth {
+    let rc.ResultKey key
+    let signed baseline_faults
+    let signed candidate_faults
+    let signed delta
+}
+
+@ public
+class ComparisonReport {
+    let rc.RunMetadata baseline_meta
+    let rc.RunMetadata candidate_meta
+    let signed baseline_row_count
+    let signed candidate_row_count
+    let list<CurrentFailure> current_failures
+    let list<MetadataDiff> metadata_diffs
+    let list<OptionDiff> incompatible_options
+    let list<StatusChange> pass_to_refusal
+    let list<StatusChange> status_changes
+    let list<DiagnosticIdentityChange> diagnostic_identity_changes
+    let list<FaultCountGrowth> growing_fault_counts
+    let list<rc.ProbeResult> missing_rows
+    let list<rc.ProbeResult> extra_rows
+}
+
+@ public
+fn is_current_failure(rc.ProbeResult row) → bool {
+    if rc.is_failing_status(row.status) then return true
+
+    let signed ∪ none fc ← row.fault_count
+
+    if fc ⊨ none then return false
+
+    return fc ≻ 0
+}
+
+fn opt_str_differs(string ∪ none a, string ∪ none b) → bool {
+    if a ⊨ none and b ⊨ none {
+        return false
+    }
+
+    if a ⊨ none or b ⊨ none {
+        return true
+    }
+
+    return a ≢ b
+}
+
+fn collect_current_failures(list<rc.ProbeResult> candidate_rows) → list<CurrentFailure> {
+    mut list<CurrentFailure> out ← empty
+
+    for from candidate_rows let row {
+        if is_current_failure(row) {
+            out.append(CurrentFailure { key ← row.key, status ← row.status, diagnostic_code ← row.diagnostic_code, diagnostic_phase ← row.diagnostic_phase, fault_count ← row.fault_count, detail ← row.detail })
+        }
+    }
+
+    return out
+}
+
+fn diff_metadata(rc.RunMetadata baseline, rc.RunMetadata candidate) → list<MetadataDiff> {
+    mut list<MetadataDiff> out ← empty
+
+    if baseline.schema_version ≢ candidate.schema_version {
+        out.append(MetadataDiff { field ← "schema_version", baseline_value ← "§"(baseline.schema_version), candidate_value ← "§"(candidate.schema_version) })
+    }
+
+    if baseline.compiler_revision ≢ candidate.compiler_revision {
+        out.append(MetadataDiff { field ← "compiler_revision", baseline_value ← baseline.compiler_revision, candidate_value ← candidate.compiler_revision })
+    }
+
+    if baseline.provider ≢ candidate.provider {
+        out.append(MetadataDiff { field ← "provider", baseline_value ← baseline.provider, candidate_value ← candidate.provider })
+    }
+
+    return out
+}
+
+fn sorted_option_keys(map<string, string> baseline, map<string, string> candidate) → list<string> {
+    mut set<string> seen ← empty
+    mut list<string> keys ← empty
+
+    for from baseline.keys() let k {
+        if k ∉ seen {
+            seen.add(k)
+            keys.append(k)
+        }
+    }
+
+    for from candidate.keys() let k {
+        if k ∉ seen {
+            seen.add(k)
+            keys.append(k)
+        }
+    }
+
+    return keys.sorted()
+}
+
+fn diff_options(map<string, string> baseline, map<string, string> candidate) → list<OptionDiff> {
+    mut list<OptionDiff> out ← empty
+
+    for from sorted_option_keys(baseline, candidate) let k {
+        let string ∪ none b_val ← baseline.get(k)
+        let string ∪ none c_val ← candidate.get(k)
+
+        if opt_str_differs(b_val, c_val) {
+            out.append(OptionDiff { option_key ← k, baseline_value ← b_val, candidate_value ← c_val })
+        }
+    }
+
+    return out
+}
+
+fn index_rows(list<rc.ProbeResult> rows) → map<string, rc.ProbeResult> {
+    mut map<string, rc.ProbeResult> out ← empty
+
+    for from rows let row {
+        out[rc.key_string(row.key)] ← row
+    }
+
+    return out
+}
+
+fn classify_status_change(string old_status, string new_status) → string {
+    if old_status ≡ "pass" and new_status ≡ "refused" {
+        return "pass_to_refusal"
+    }
+
+    let bool old_fail ← rc.is_failing_status(old_status)
+    let bool new_fail ← rc.is_failing_status(new_status)
+
+    if new_fail and ¬ old_fail {
+        return "regression"
+    }
+
+    if old_status ≡ "pass" and new_status ≢ "pass" {
+        return "regression"
+    }
+
+    if new_status ≡ "pass" and old_status ≢ "pass" {
+        return "improvement"
+    }
+
+    if old_fail and ¬ new_fail {
+        return "improvement"
+    }
+
+    return "changed"
+}
+
+fn maybe_fault_growth(rc.ProbeResult old, rc.ProbeResult new) → FaultCountGrowth ∪ none {
+    let signed ∪ none old_fc ← old.fault_count
+    let signed ∪ none new_fc ← new.fault_count
+
+    if old_fc ⊨ none then return null
+
+    if new_fc ⊨ none then return null
+
+    if new_fc ≼ old_fc then return null
+
+    let signed delta ← new_fc - old_fc
+    return FaultCountGrowth { key ← new.key, baseline_faults ← old_fc, candidate_faults ← new_fc, delta ← delta }
+}
+
+fn compare_matched_pair(rc.ProbeResult old, rc.ProbeResult new, mut list<StatusChange> pass_to_refusal, mut list<StatusChange> status_changes, mut list<DiagnosticIdentityChange> diag_changes, mut list<FaultCountGrowth> fault_growths) → void {
+    if old.status ≢ new.status {
+        let string kind ← classify_status_change(old.status, new.status)
+        let StatusChange change ← StatusChange { key ← new.key, baseline_status ← old.status, candidate_status ← new.status, kind ← kind, detail ← new.detail }
+        status_changes.append(change)
+
+        if kind ≡ "pass_to_refusal" {
+            pass_to_refusal.append(change)
+        }
+    }
+
+    if opt_str_differs(old.diagnostic_code, new.diagnostic_code) or opt_str_differs(old.diagnostic_phase, new.diagnostic_phase) {
+        diag_changes.append(DiagnosticIdentityChange { key ← new.key, status ← new.status, baseline_code ← old.diagnostic_code, baseline_phase ← old.diagnostic_phase, candidate_code ← new.diagnostic_code, candidate_phase ← new.diagnostic_phase })
+    }
+
+    let FaultCountGrowth ∪ none growth ← maybe_fault_growth(old, new)
+
+    if growth ⊭ none {
+        fault_growths.append(growth)
+    }
+}
+
+@ public
+fn compare_receipts(rc.Receipt baseline, rc.Receipt candidate) → ComparisonReport {
+    let list<rc.ProbeResult> base_rows ← rc.canonical_rows(baseline.rows)
+    let list<rc.ProbeResult> cand_rows ← rc.canonical_rows(candidate.rows)
+    let map<string, rc.ProbeResult> base_map ← index_rows(base_rows)
+    let map<string, rc.ProbeResult> cand_map ← index_rows(cand_rows)
+    let list<CurrentFailure> current_failures ← collect_current_failures(cand_rows)
+    let list<MetadataDiff> metadata_diffs ← diff_metadata(baseline.meta, candidate.meta)
+    let list<OptionDiff> incompatible_options ← diff_options(baseline.meta.options, candidate.meta.options)
+    mut list<StatusChange> pass_to_refusal ← empty
+    mut list<StatusChange> status_changes ← empty
+    mut list<DiagnosticIdentityChange> diag_changes ← empty
+    mut list<FaultCountGrowth> fault_growths ← empty
+    mut list<rc.ProbeResult> missing_rows ← empty
+    mut list<rc.ProbeResult> extra_rows ← empty
+
+    for from base_rows let old {
+        let string ks ← rc.key_string(old.key)
+
+        if cand_map.has(ks) {
+            let rc.ProbeResult new ← cand_map[ks]
+            compare_matched_pair(old, new, mut pass_to_refusal, mut status_changes, mut diag_changes, mut fault_growths)
+        }
+        else {
+            missing_rows.append(old)
+        }
+    }
+
+    for from cand_rows let row {
+        let string ks ← rc.key_string(row.key)
+
+        if ¬ base_map.has(ks) {
+            extra_rows.append(row)
+        }
+    }
+
+    return ComparisonReport { baseline_meta ← baseline.meta, candidate_meta ← candidate.meta, baseline_row_count ← base_rows.length(), candidate_row_count ← cand_rows.length(), current_failures ← current_failures, metadata_diffs ← metadata_diffs, incompatible_options ← incompatible_options, pass_to_refusal ← pass_to_refusal, status_changes ← status_changes, diagnostic_identity_changes ← diag_changes, growing_fault_counts ← fault_growths, missing_rows ← missing_rows, extra_rows ← extra_rows }
+}
+
+@ public
+fn compare_jsonl(string baseline_wire, string candidate_wire) → ComparisonReport ⇥ rc.ReceiptError {
+    let rc.Receipt baseline ← rc.parse_jsonl(baseline_wire)
+    let rc.Receipt candidate ← rc.parse_jsonl(candidate_wire)
+    return compare_receipts(baseline, candidate)
+}
+
+fn fmt_opt_str(string ∪ none val, string fallback) → string {
+    if val ⊨ none then return fallback
+
+    return val
+}
+
+fn fmt_opt_signed(signed ∪ none val, string fallback) → string {
+    if val ⊨ none then return fallback
+
+    return "§"(val)
+}
+
+fn append_current_failures_section(mut list<string> lines, list<CurrentFailure> failures) → void {
+    lines.append("Current Absolute Failures (§):"(failures.length()))
+
+    if failures.length() ≡ 0 {
+        lines.append("  (none)")
+        return
+    }
+
+    for from failures let f {
+        let string line ← "  - § status=§ code=§ phase=§ faults=§ detail=§"(rc.key_string(f.key), f.status, fmt_opt_str(f.diagnostic_code, "-"), fmt_opt_str(f.diagnostic_phase, "-"), fmt_opt_signed(f.fault_count, "-"), fmt_opt_str(f.detail, "-"))
+        lines.append(line)
+    }
+}
+
+fn append_metadata_options_section(mut list<string> lines, list<MetadataDiff> meta_diffs, list<OptionDiff> opt_diffs) → void {
+    let signed total ← meta_diffs.length() + opt_diffs.length()
+    lines.append("")
+    lines.append("Incompatible Options & Metadata (§):"(total))
+
+    if total ≡ 0 {
+        lines.append("  (none)")
+        return
+    }
+
+    for from meta_diffs let m {
+        lines.append("  - meta §: § -> §"(m.field, m.baseline_value, m.candidate_value))
+    }
+
+    for from opt_diffs let o {
+        lines.append("  - option §: § -> §"(o.option_key, fmt_opt_str(o.baseline_value, "<missing>"), fmt_opt_str(o.candidate_value, "<missing>")))
+    }
+}
+
+fn append_status_list(mut list<string> lines, string title, list<StatusChange> items, bool include_kind) → void {
+    lines.append("")
+    lines.append("§ (§):"(title, items.length()))
+
+    if items.length() ≡ 0 {
+        lines.append("  (none)")
+        return
+    }
+
+    for from items let s {
+        let string detail_str ← fmt_opt_str(s.detail, "-")
+
+        if include_kind {
+            lines.append("  - [§] §: § -> § detail=§"(s.kind, rc.key_string(s.key), s.baseline_status, s.candidate_status, detail_str))
+        }
+        else {
+            lines.append("  - §: § -> § detail=§"(rc.key_string(s.key), s.baseline_status, s.candidate_status, detail_str))
+        }
+    }
+}
+
+fn append_diag_identity_section(mut list<string> lines, list<DiagnosticIdentityChange> items) → void {
+    lines.append("")
+    lines.append("Diagnostic Identity Changes (§):"(items.length()))
+
+    if items.length() ≡ 0 {
+        lines.append("  (none)")
+        return
+    }
+
+    for from items let d {
+        let string line ← "  - § (§): (§, §) -> (§, §)"(rc.key_string(d.key), d.status, fmt_opt_str(d.baseline_code, "-"), fmt_opt_str(d.baseline_phase, "-"), fmt_opt_str(d.candidate_code, "-"), fmt_opt_str(d.candidate_phase, "-"))
+        lines.append(line)
+    }
+}
+
+fn append_fault_growth_section(mut list<string> lines, list<FaultCountGrowth> items) → void {
+    lines.append("")
+    lines.append("Growing Fault Counts (§):"(items.length()))
+
+    if items.length() ≡ 0 {
+        lines.append("  (none)")
+        return
+    }
+
+    for from items let g {
+        lines.append("  - §: § -> § (+§)"(rc.key_string(g.key), g.baseline_faults, g.candidate_faults, g.delta))
+    }
+}
+
+fn append_row_list_section(mut list<string> lines, string title, list<rc.ProbeResult> rows) → void {
+    lines.append("")
+    lines.append("§ (§):"(title, rows.length()))
+
+    if rows.length() ≡ 0 {
+        lines.append("  (none)")
+        return
+    }
+
+    for from rows let row {
+        lines.append("  - § status=§"(rc.key_string(row.key), row.status))
+    }
+}
+
+@ public
+fn render_report_text(ComparisonReport report) → string {
+    mut list<string> lines ← empty
+    lines.append("Baseline: rev=§ provider=§ rows=§"(report.baseline_meta.compiler_revision, report.baseline_meta.provider, report.baseline_row_count))
+    lines.append("Candidate: rev=§ provider=§ rows=§"(report.candidate_meta.compiler_revision, report.candidate_meta.provider, report.candidate_row_count))
+    lines.append("")
+    append_current_failures_section(mut lines, report.current_failures)
+    append_metadata_options_section(mut lines, report.metadata_diffs, report.incompatible_options)
+    append_status_list(mut lines, "Pass-to-Refusal", report.pass_to_refusal, false)
+    append_status_list(mut lines, "Status Changes", report.status_changes, true)
+    append_diag_identity_section(mut lines, report.diagnostic_identity_changes)
+    append_fault_growth_section(mut lines, report.growing_fault_counts)
+    append_row_list_section(mut lines, "Missing Rows", report.missing_rows)
+    append_row_list_section(mut lines, "Extra Rows", report.extra_rows)
+    return lines.join("\n") + "\n"
+}
+
+fn opt_str_val(string ∪ none val) → value {
+    if val ⊨ none then return null ↦ value
+
+    return val ↦ value
+}
+
+fn opt_signed_val(signed ∪ none val) → value {
+    if val ⊨ none then return null ↦ value
+
+    return val ↦ value
+}
+
+fn key_to_value(rc.ResultKey key) → value {
+    mut map<string, value> fields ← empty
+    fields["probe"] ↤ key.probe
+    fields["case_id"] ↤ key.case_id
+    fields["input_locale"] ↤ key.input_locale
+    fields["diagnostic_locale"] ↤ key.diagnostic_locale
+    fields["target"] ↤ key.target
+    fields["mode"] ↤ key.mode
+    return fields ↦ value
+}
+
+fn meta_to_value(rc.RunMetadata meta) → value {
+    mut map<string, value> opts ← empty
+
+    for from meta.options at [k] let v {
+        opts[k] ↤ v
+    }
+
+    mut map<string, value> fields ← empty
+    fields["schema_version"] ↤ meta.schema_version
+    fields["compiler_revision"] ↤ meta.compiler_revision
+    fields["provider"] ↤ meta.provider
+    fields["options"] ↤ opts
+    return fields ↦ value
+}
+
+fn current_failure_to_value(CurrentFailure f) → value {
+    mut map<string, value> fields ← empty
+    fields["key"] ← key_to_value(f.key)
+    fields["status"] ↤ f.status
+    fields["diagnostic_code"] ← opt_str_val(f.diagnostic_code)
+    fields["diagnostic_phase"] ← opt_str_val(f.diagnostic_phase)
+    fields["fault_count"] ← opt_signed_val(f.fault_count)
+    fields["detail"] ← opt_str_val(f.detail)
+    return fields ↦ value
+}
+
+fn metadata_diff_to_value(MetadataDiff m) → value {
+    mut map<string, value> fields ← empty
+    fields["field"] ↤ m.field
+    fields["baseline_value"] ↤ m.baseline_value
+    fields["candidate_value"] ↤ m.candidate_value
+    return fields ↦ value
+}
+
+fn option_diff_to_value(OptionDiff o) → value {
+    mut map<string, value> fields ← empty
+    fields["option_key"] ↤ o.option_key
+    fields["baseline_value"] ← opt_str_val(o.baseline_value)
+    fields["candidate_value"] ← opt_str_val(o.candidate_value)
+    return fields ↦ value
+}
+
+fn status_change_to_value(StatusChange s) → value {
+    mut map<string, value> fields ← empty
+    fields["key"] ← key_to_value(s.key)
+    fields["baseline_status"] ↤ s.baseline_status
+    fields["candidate_status"] ↤ s.candidate_status
+    fields["kind"] ↤ s.kind
+    fields["detail"] ← opt_str_val(s.detail)
+    return fields ↦ value
+}
+
+fn diag_change_to_value(DiagnosticIdentityChange d) → value {
+    mut map<string, value> fields ← empty
+    fields["key"] ← key_to_value(d.key)
+    fields["status"] ↤ d.status
+    fields["baseline_code"] ← opt_str_val(d.baseline_code)
+    fields["baseline_phase"] ← opt_str_val(d.baseline_phase)
+    fields["candidate_code"] ← opt_str_val(d.candidate_code)
+    fields["candidate_phase"] ← opt_str_val(d.candidate_phase)
+    return fields ↦ value
+}
+
+fn fault_growth_to_value(FaultCountGrowth g) → value {
+    mut map<string, value> fields ← empty
+    fields["key"] ← key_to_value(g.key)
+    fields["baseline_faults"] ↤ g.baseline_faults
+    fields["candidate_faults"] ↤ g.candidate_faults
+    fields["delta"] ↤ g.delta
+    return fields ↦ value
+}
+
+fn probe_row_to_value(rc.ProbeResult row) → value {
+    mut map<string, value> fields ← empty
+    fields["key"] ← key_to_value(row.key)
+    fields["status"] ↤ row.status
+    fields["diagnostic_code"] ← opt_str_val(row.diagnostic_code)
+    fields["diagnostic_phase"] ← opt_str_val(row.diagnostic_phase)
+    fields["diagnostic_text"] ← opt_str_val(row.diagnostic_text)
+    fields["exit_code"] ← opt_signed_val(row.exit_code)
+    fields["elapsed_ms"] ← opt_signed_val(row.elapsed_ms)
+    fields["fault_count"] ← opt_signed_val(row.fault_count)
+    fields["detail"] ← opt_str_val(row.detail)
+    return fields ↦ value
+}
+
+@ public
+fn render_report_json(ComparisonReport report) → string ⇥ string {
+    mut map<string, value> root ← empty
+    root["baseline_meta"] ← meta_to_value(report.baseline_meta)
+    root["candidate_meta"] ← meta_to_value(report.candidate_meta)
+    root["baseline_row_count"] ↤ report.baseline_row_count
+    root["candidate_row_count"] ↤ report.candidate_row_count
+    root["current_failures"] ↤ report.current_failures.map(fn (CurrentFailure f) capture ∴ current_failure_to_value(f))
+    root["metadata_diffs"] ↤ report.metadata_diffs.map(fn (MetadataDiff m) capture ∴ metadata_diff_to_value(m))
+    root["incompatible_options"] ↤ report.incompatible_options.map(fn (OptionDiff o) capture ∴ option_diff_to_value(o))
+    root["pass_to_refusal"] ↤ report.pass_to_refusal.map(fn (StatusChange s) capture ∴ status_change_to_value(s))
+    root["status_changes"] ↤ report.status_changes.map(fn (StatusChange s) capture ∴ status_change_to_value(s))
+    root["diagnostic_identity_changes"] ↤ report.diagnostic_identity_changes.map(fn (DiagnosticIdentityChange d) capture ∴ diag_change_to_value(d))
+    root["growing_fault_counts"] ↤ report.growing_fault_counts.map(fn (FaultCountGrowth g) capture ∴ fault_growth_to_value(g))
+    root["missing_rows"] ↤ report.missing_rows.map(fn (rc.ProbeResult r) capture ∴ probe_row_to_value(r))
+    root["extra_rows"] ↤ report.extra_rows.map(fn (rc.ProbeResult r) capture ∴ probe_row_to_value(r))
+    let json doc ↤ root ↦ value
+    return json.stringify_pretty(doc, 2) + "\n"
+}
+
++++ faber test
+import from "./receipt" let rc
+
+import from "faber:json"
+
+import from "faber:value"
+
+fn mk_key(string probe, string case_id) → rc.ResultKey {
+    return rc.ResultKey {
+        probe ← probe,
+        case_id ← case_id,
+        input_locale ← "en",
+        diagnostic_locale ← "en",
+        target ← "clif",
+        mode ← "check"
+    }
+}
+
+fn mk_meta(string rev, string provider, map<string, string> opts) → rc.RunMetadata {
+    return rc.RunMetadata {
+        schema_version ← rc.SCHEMA_VERSION,
+        compiler_revision ← rev,
+        provider ← provider,
+        options ← opts
+    }
+}
+
+fn mk_row(
+    rc.ResultKey key,
+    string status,
+    string ∪ none code,
+    string ∪ none phase,
+    string ∪ none text,
+    signed ∪ none faults,
+    string ∪ none detail
+) → rc.ProbeResult {
+    return rc.ProbeResult {
+        key ← key,
+        status ← status,
+        diagnostic_code ← code,
+        diagnostic_phase ← phase,
+        diagnostic_text ← text,
+        exit_code ← 0,
+        elapsed_ms ← 1,
+        fault_count ← faults,
+        detail ← detail
+    }
+}
+
+fn empty_opts() → map<string, string> {
+    mut map<string, string> out ← empty
+    return out
+}
+
+fn render_json_ok(ComparisonReport report) → string {
+    do {
+        return render_report_json(report)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn parse_json_ok(string text) → value {
+    do {
+        let json doc ← json.parse(text)
+        let value root ↤ doc
+        return root
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn compare_jsonl_ok(string base_wire, string cand_wire) → ComparisonReport {
+    do {
+        return compare_jsonl(base_wire, cand_wire)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+describe "verification probe receipt comparator" {
+    test "self-comparison of broken run preserves all current failures with empty deltas" {
+        let rc.ProbeResult ok_row ← mk_row(mk_key("compile", "a-pass"), "pass", null, null, null, 0, null)
+        let rc.ProbeResult fail_row ← mk_row(mk_key("compile", "b-fail"), "compile_failure", "E0438", "semantic", "bad type", 1, "check failed")
+        let rc.ProbeResult fault_row ← mk_row(mk_key("run", "c-faults"), "refused", "E0900", "lower", "refused", 3, "faults present")
+        let rc.Receipt broken ← rc.Receipt {
+            meta ← mk_meta("1.45.0", "clif-jit", empty_opts()),
+            rows ← [fault_row, fail_row, ok_row]
+        }
+        let ComparisonReport report ← compare_receipts(broken, broken)
+        assert report.metadata_diffs.length() ≡ 0
+        assert report.incompatible_options.length() ≡ 0
+        assert report.pass_to_refusal.length() ≡ 0
+        assert report.status_changes.length() ≡ 0
+        assert report.diagnostic_identity_changes.length() ≡ 0
+        assert report.growing_fault_counts.length() ≡ 0
+        assert report.missing_rows.length() ≡ 0
+        assert report.extra_rows.length() ≡ 0
+        assert report.current_failures.length() ≡ 2
+        assert report.current_failures[0].key.case_id ≡ "b-fail"
+        assert report.current_failures[0].status ≡ "compile_failure"
+        assert report.current_failures[1].key.case_id ≡ "c-faults"
+        assert (report.current_failures[1].fault_count coalesce 0) ≡ 3
+        let string rendered ← render_report_text(report)
+        assert rendered.contains("Current Absolute Failures (2):")
+        assert rendered.contains("b-fail")
+        assert rendered.contains("c-faults")
+        assert rendered.contains("compile_failure")
+    }
+
+    test "surfaces pass_to_refusal and other status change kinds" {
+        let rc.ResultKey k_ptr ← mk_key("p", "case-ptr")
+        let rc.ResultKey k_reg ← mk_key("p", "case-reg")
+        let rc.ResultKey k_imp ← mk_key("p", "case-imp")
+        let rc.ResultKey k_chg ← mk_key("p", "case-chg")
+        let rc.Receipt base ← rc.Receipt {
+            meta ← mk_meta("rev-1", "clif", empty_opts()),
+            rows ← [
+                mk_row(k_ptr, "pass", null, null, null, 0, null),
+                mk_row(k_reg, "pass", null, null, null, 0, null),
+                mk_row(k_imp, "fail", "E0001", "check", "failed", 1, null),
+                mk_row(k_chg, "not_applicable", null, null, null, null, null)
+            ]
+        }
+        let rc.Receipt cand ← rc.Receipt {
+            meta ← mk_meta("rev-1", "clif", empty_opts()),
+            rows ← [
+                mk_row(k_ptr, "refused", "E0293", "parse", "refused", 0, "now refused"),
+                mk_row(k_reg, "compile_failure", "E0400", "mir", "crashed", 1, "regressed"),
+                mk_row(k_imp, "pass", null, null, null, 0, "fixed"),
+                mk_row(k_chg, "refused", null, null, null, 0, "reclassified")
+            ]
+        }
+        let ComparisonReport report ← compare_receipts(base, cand)
+        assert report.pass_to_refusal.length() ≡ 1
+        assert report.pass_to_refusal[0].key.case_id ≡ "case-ptr"
+        assert report.pass_to_refusal[0].baseline_status ≡ "pass"
+        assert report.pass_to_refusal[0].candidate_status ≡ "refused"
+        assert report.pass_to_refusal[0].kind ≡ "pass_to_refusal"
+        assert report.status_changes.length() ≡ 4
+        assert report.status_changes[0].kind ≡ "changed"
+        assert report.status_changes[1].kind ≡ "improvement"
+        assert report.status_changes[2].kind ≡ "pass_to_refusal"
+        assert report.status_changes[3].kind ≡ "regression"
+    }
+
+    test "tracks diagnostic identity code and phase changes while ignoring prose text" {
+        let rc.ResultKey k_code ← mk_key("diag", "code-chg")
+        let rc.ResultKey k_phase ← mk_key("diag", "phase-chg")
+        let rc.ResultKey k_null ← mk_key("diag", "null-to-code")
+        let rc.ResultKey k_prose ← mk_key("diag", "prose-only")
+        let rc.Receipt base ← rc.Receipt {
+            meta ← mk_meta("rev-1", "clif", empty_opts()),
+            rows ← [
+                mk_row(k_code, "refused", "E0293", "parse", "old message", 0, null),
+                mk_row(k_null, "refused", null, null, null, 0, null),
+                mk_row(k_phase, "refused", "E0438", "parse", "msg", 0, null),
+                mk_row(k_prose, "refused", "E0100", "analysis", "wording v1", 0, null)
+            ]
+        }
+        let rc.Receipt cand ← rc.Receipt {
+            meta ← mk_meta("rev-1", "clif", empty_opts()),
+            rows ← [
+                mk_row(k_code, "refused", "E0297", "parse", "old message", 0, null),
+                mk_row(k_null, "refused", "E0200", "parse", null, 0, null),
+                mk_row(k_phase, "refused", "E0438", "analysis", "msg", 0, null),
+                mk_row(k_prose, "refused", "E0100", "analysis", "completely different wording v2", 0, null)
+            ]
+        }
+        let ComparisonReport report ← compare_receipts(base, cand)
+        assert report.status_changes.length() ≡ 0
+        assert report.diagnostic_identity_changes.length() ≡ 3
+        assert report.diagnostic_identity_changes[0].key.case_id ≡ "code-chg"
+        assert report.diagnostic_identity_changes[0].status ≡ "refused"
+        assert (report.diagnostic_identity_changes[0].baseline_code coalesce "") ≡ "E0293"
+        assert (report.diagnostic_identity_changes[0].candidate_code coalesce "") ≡ "E0297"
+        assert report.diagnostic_identity_changes[1].key.case_id ≡ "null-to-code"
+        assert report.diagnostic_identity_changes[1].baseline_code ⊨ none
+        assert (report.diagnostic_identity_changes[1].candidate_code coalesce "") ≡ "E0200"
+        assert report.diagnostic_identity_changes[2].key.case_id ≡ "phase-chg"
+        assert (report.diagnostic_identity_changes[2].baseline_phase coalesce "") ≡ "parse"
+        assert (report.diagnostic_identity_changes[2].candidate_phase coalesce "") ≡ "analysis"
+    }
+
+    test "reports missing baseline rows and extra candidate rows in canonical order" {
+        let rc.ProbeResult shared ← mk_row(mk_key("p", "b-shared"), "pass", null, null, null, 0, null)
+        let rc.ProbeResult removed_a ← mk_row(mk_key("p", "a-removed"), "pass", null, null, null, 0, null)
+        let rc.ProbeResult removed_z ← mk_row(mk_key("p", "z-removed"), "fail", "E1", "parse", null, 1, null)
+        let rc.ProbeResult added_c ← mk_row(mk_key("p", "c-added"), "pass", null, null, null, 0, null)
+        let rc.Receipt base ← rc.Receipt {
+            meta ← mk_meta("rev-1", "clif", empty_opts()),
+            rows ← [removed_z, shared, removed_a]
+        }
+        let rc.Receipt cand ← rc.Receipt {
+            meta ← mk_meta("rev-1", "clif", empty_opts()),
+            rows ← [added_c, shared]
+        }
+        let ComparisonReport report ← compare_receipts(base, cand)
+        assert report.missing_rows.length() ≡ 2
+        assert report.missing_rows[0].key.case_id ≡ "a-removed"
+        assert report.missing_rows[1].key.case_id ≡ "z-removed"
+        assert report.extra_rows.length() ≡ 1
+        assert report.extra_rows[0].key.case_id ≡ "c-added"
+    }
+
+    test "detects incompatible options in sorted key order and metadata diffs" {
+        mut map<string, string> base_opts ← empty
+        base_opts["same"] ← "1"
+        base_opts["zeta"] ← "old"
+        base_opts["alpha_removed"] ← "gone"
+        mut map<string, string> cand_opts ← empty
+        cand_opts["same"] ← "1"
+        cand_opts["zeta"] ← "new"
+        cand_opts["beta_added"] ← "here"
+        let rc.Receipt base ← rc.Receipt {
+            meta ← mk_meta("1.44.0", "clif", base_opts),
+            rows ← empty
+        }
+        let rc.Receipt cand ← rc.Receipt {
+            meta ← mk_meta("1.45.0", "llvm", cand_opts),
+            rows ← empty
+        }
+        let ComparisonReport report ← compare_receipts(base, cand)
+        assert report.metadata_diffs.length() ≡ 2
+        assert report.metadata_diffs[0].field ≡ "compiler_revision"
+        assert report.metadata_diffs[0].baseline_value ≡ "1.44.0"
+        assert report.metadata_diffs[0].candidate_value ≡ "1.45.0"
+        assert report.metadata_diffs[1].field ≡ "provider"
+        assert report.metadata_diffs[1].baseline_value ≡ "clif"
+        assert report.metadata_diffs[1].candidate_value ≡ "llvm"
+        assert report.incompatible_options.length() ≡ 3
+        assert report.incompatible_options[0].option_key ≡ "alpha_removed"
+        assert (report.incompatible_options[0].baseline_value coalesce "") ≡ "gone"
+        assert report.incompatible_options[0].candidate_value ⊨ none
+        assert report.incompatible_options[1].option_key ≡ "beta_added"
+        assert report.incompatible_options[1].baseline_value ⊨ none
+        assert (report.incompatible_options[1].candidate_value coalesce "") ≡ "here"
+        assert report.incompatible_options[2].option_key ≡ "zeta"
+        assert (report.incompatible_options[2].baseline_value coalesce "") ≡ "old"
+        assert (report.incompatible_options[2].candidate_value coalesce "") ≡ "new"
+    }
+
+    test "tracks growing fault counts and preserves unknown vs zero" {
+        let rc.ProbeResult z_to_two_b ← mk_row(mk_key("f", "01-z-to-2"), "refused", null, null, null, 0, null)
+        let rc.ProbeResult z_to_two_c ← mk_row(mk_key("f", "01-z-to-2"), "refused", null, null, null, 2, null)
+        let rc.ProbeResult one_to_four_b ← mk_row(mk_key("f", "02-1-to-4"), "refused", null, null, null, 1, null)
+        let rc.ProbeResult one_to_four_c ← mk_row(mk_key("f", "02-1-to-4"), "refused", null, null, null, 4, null)
+        let rc.ProbeResult null_to_zero_b ← mk_row(mk_key("f", "03-null-to-0"), "refused", null, null, null, null, null)
+        let rc.ProbeResult null_to_zero_c ← mk_row(mk_key("f", "03-null-to-0"), "refused", null, null, null, 0, null)
+        let rc.ProbeResult null_to_two_b ← mk_row(mk_key("f", "04-null-to-2"), "refused", null, null, null, null, null)
+        let rc.ProbeResult null_to_two_c ← mk_row(mk_key("f", "04-null-to-2"), "refused", null, null, null, 2, null)
+        let rc.ProbeResult two_to_two_b ← mk_row(mk_key("f", "05-2-to-2"), "refused", null, null, null, 2, null)
+        let rc.ProbeResult two_to_two_c ← mk_row(mk_key("f", "05-2-to-2"), "refused", null, null, null, 2, null)
+        let rc.ProbeResult three_to_one_b ← mk_row(mk_key("f", "06-3-to-1"), "refused", null, null, null, 3, null)
+        let rc.ProbeResult three_to_one_c ← mk_row(mk_key("f", "06-3-to-1"), "refused", null, null, null, 1, null)
+        assert ¬ is_current_failure(null_to_zero_b)
+        assert ¬ is_current_failure(null_to_zero_c)
+        assert is_current_failure(null_to_two_c)
+        let rc.Receipt base ← rc.Receipt {
+            meta ← mk_meta("rev", "clif", empty_opts()),
+            rows ← [z_to_two_b, one_to_four_b, null_to_zero_b, null_to_two_b, two_to_two_b, three_to_one_b]
+        }
+        let rc.Receipt cand ← rc.Receipt {
+            meta ← mk_meta("rev", "clif", empty_opts()),
+            rows ← [z_to_two_c, one_to_four_c, null_to_zero_c, null_to_two_c, two_to_two_c, three_to_one_c]
+        }
+        let ComparisonReport report ← compare_receipts(base, cand)
+        assert report.growing_fault_counts.length() ≡ 2
+        assert report.growing_fault_counts[0].key.case_id ≡ "01-z-to-2"
+        assert report.growing_fault_counts[0].baseline_faults ≡ 0
+        assert report.growing_fault_counts[0].candidate_faults ≡ 2
+        assert report.growing_fault_counts[0].delta ≡ 2
+        assert report.growing_fault_counts[1].key.case_id ≡ "02-1-to-4"
+        assert report.growing_fault_counts[1].baseline_faults ≡ 1
+        assert report.growing_fault_counts[1].candidate_faults ≡ 4
+        assert report.growing_fault_counts[1].delta ≡ 3
+    }
+
+    test "round-trips compare_jsonl, render_report_json, and render_report_text sections" {
+        let string base_wire ← "§\n§\n§\n"(
+            «{"kind":"meta","schema_version":1,"compiler_revision":"rev-a","provider":"clif","options":{"opt":"1"}}»,
+            «{"kind":"result","probe":"p","case":"c2","input_locale":"en","diagnostic_locale":"en","target":"clif","mode":"check","status":"pass","fault_count":0}»,
+            «{"kind":"result","probe":"p","case":"c1","input_locale":"en","diagnostic_locale":"en","target":"clif","mode":"check","status":"pass","fault_count":0}»
+        )
+        let string cand_wire ← "§\n§\n§\n"(
+            «{"kind":"meta","schema_version":1,"compiler_revision":"rev-b","provider":"clif","options":{"opt":"2"}}»,
+            «{"kind":"result","probe":"p","case":"c3","input_locale":"en","diagnostic_locale":"en","target":"clif","mode":"check","status":"fail","diagnostic_code":"E0999","diagnostic_phase":"codegen","fault_count":1}»,
+            «{"kind":"result","probe":"p","case":"c1","input_locale":"en","diagnostic_locale":"en","target":"clif","mode":"check","status":"refused","diagnostic_code":"E0293","diagnostic_phase":"parse","fault_count":0}»
+        )
+        let ComparisonReport report ← compare_jsonl_ok(base_wire, cand_wire)
+        assert report.current_failures.length() ≡ 1
+        assert report.pass_to_refusal.length() ≡ 1
+        assert report.missing_rows.length() ≡ 1
+        assert report.extra_rows.length() ≡ 1
+        let string json_text ← render_json_ok(report)
+        let value parsed ← parse_json_ok(json_text)
+        assert value.is_map(parsed)
+        assert (value.find(parsed, "baseline_meta.compiler_revision") ↦ string ⊥ "") ≡ "rev-a"
+        assert (value.find(parsed, "candidate_meta.compiler_revision") ↦ string ⊥ "") ≡ "rev-b"
+        assert value.is_list(value.get(parsed, "current_failures"))
+        assert value.is_list(value.get(parsed, "pass_to_refusal"))
+        let string text_report ← render_report_text(report)
+        let signed p1 ← text_report.find("Current Absolute Failures (1):") coalesce -1
+        let signed p2 ← text_report.find("Incompatible Options & Metadata (2):") coalesce -1
+        let signed p3 ← text_report.find("Pass-to-Refusal (1):") coalesce -1
+        let signed p4 ← text_report.find("Status Changes (1):") coalesce -1
+        let signed p5 ← text_report.find("Diagnostic Identity Changes (1):") coalesce -1
+        let signed p6 ← text_report.find("Growing Fault Counts (0):") coalesce -1
+        let signed p7 ← text_report.find("Missing Rows (1):") coalesce -1
+        let signed p8 ← text_report.find("Extra Rows (1):") coalesce -1
+        assert p1 ≽ 0 and p1 ≺ p2 and p2 ≺ p3 and p3 ≺ p4
+        assert p4 ≺ p5 and p5 ≺ p6 and p6 ≺ p7 and p7 ≺ p8
+    }
+}
