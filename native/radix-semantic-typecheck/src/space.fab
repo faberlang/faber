@@ -1343,9 +1343,9 @@ fn space_application_compatibility(SpaceRegistry reg, u32 a_start, u32 a_end, u3
 
     if wa ⊨ none or wb ⊨ none then return FamUnknown
 
-    if wa.root_def_raw ≢ wb.root_def_raw then return FamIncompatible
+    if wa.root_def_raw ≢ wb.root_def_raw then return FamUnknown
 
-    if ¬ applied_args_eq(wa.generic_args, wb.generic_args) then return FamIncompatible
+    if ¬ applied_args_eq(wa.generic_args, wb.generic_args) then return FamUnknown
 
     if wa.dependent_value_args.length() ≡ 0 and wb.dependent_value_args.length() ≡ 0 {
         return FamEquivalent
@@ -1899,6 +1899,24 @@ fn check_array_carrier(mut SpaceRegistry reg, list<PredOperandNode> nodes, list<
     return space_intern_pred(mut reg, variant PredInList { value_id ← p_id, elem_ids ← norm_elems, negated ← negated })
 }
 
+fn carrier_kind_disallows(MembershipCarrierKind allowed, PredOperandExpr kind) → bool {
+    match allowed {
+        case RangeOnly {
+            match kind {
+                case OpArray let ?, ?, ? then return true
+                default then return false
+            }
+        }
+        case ArrayOnly {
+            match kind {
+                case OpRange let ?, ?, ?, ?, ?, ?, ? then return true
+                default then return false
+            }
+        }
+        case RangeOrArray then return false
+    }
+}
+
 # Normalize forward (∈/∉) and reverse (∋/∌) membership in space predicates and dependent bounds (#5256).
 @ public
 fn check_space_membership_predicate(mut SpaceRegistry reg, table.TypeTable types, MembershipClassifyResult cls, list<PredOperandNode> nodes, u32 lhs_idx, u32 rhs_idx, map<u32, u32> axis_orders, mut diag_mod.DiagnosticBag bag, bool is_axis_bound) → MembershipCheckResult {
@@ -1907,6 +1925,11 @@ fn check_space_membership_predicate(mut SpaceRegistry reg, table.TypeTable types
     let PredOperandNode ∪ none cnode ← pred_operand_at(nodes, carrier_idx)
 
     if cnode ⊨ none {
+        return MembershipCheckResult { ok ← false, predicate_id ← null, swapped_for_norm ← cls.is_reverse, eval_order ← OrderLhsThenRhs }
+    }
+
+    if carrier_kind_disallows(cls.carrier_kind, cnode.kind) {
+        space_diag_simple(mut bag, DIAG_SPACE_PRED_UNSUPPORTED, reg.unit_id, reg.file, cnode.span)
         return MembershipCheckResult { ok ← false, predicate_id ← null, swapped_for_norm ← cls.is_reverse, eval_order ← OrderLhsThenRhs }
     }
 
@@ -1982,8 +2005,8 @@ fn eval_pred_in_list(SpaceRegistry reg, u32 value_id, list<u32> elem_ids, bool n
     return out
 }
 
-fn eval_pred_unary(SpaceRegistry reg, SpacePredUnOp op, u32 operand_id, list<SpaceAxisValue ∪ none> coords) → bool ∪ none {
-    let bool ∪ none inner ← eval_predicate_partial(reg, operand_id, coords)
+fn eval_pred_unary(SpaceRegistry reg, SpacePredUnOp op, u32 operand_id, list<SpaceAxisValue ∪ none> coords, unsigned depth) → bool ∪ none {
+    let bool ∪ none inner ← eval_predicate_partial_depth(reg, operand_id, coords, depth + 1)
 
     if inner ⊨ none then return null
 
@@ -1996,8 +2019,9 @@ fn eval_pred_unary(SpaceRegistry reg, SpacePredUnOp op, u32 operand_id, list<Spa
     }
 }
 
-@ public
-fn eval_predicate_partial(SpaceRegistry reg, u32 pred_id, list<SpaceAxisValue ∪ none> coords) → bool ∪ none {
+fn eval_predicate_partial_depth(SpaceRegistry reg, u32 pred_id, list<SpaceAxisValue ∪ none> coords, unsigned depth) → bool ∪ none {
+    if depth ≽ SPACE_MAX_RECURSION_DEPTH then return null
+
     let SpacePredicateNode ∪ none node ← space_get_pred(reg, pred_id)
 
     if node ⊨ none then return null
@@ -2010,12 +2034,17 @@ fn eval_predicate_partial(SpaceRegistry reg, u32 pred_id, list<SpaceAxisValue �
                 default then return null
             }
         }
-        case PredUnary let op, operand_id then return eval_pred_unary(reg, op, operand_id, coords)
-        case PredBinary let op, lhs_id, rhs_id then return eval_pred_binary(reg, op, lhs_id, rhs_id, coords)
+        case PredUnary let op, operand_id then return eval_pred_unary(reg, op, operand_id, coords, depth)
+        case PredBinary let op, lhs_id, rhs_id then return eval_pred_binary(reg, op, lhs_id, rhs_id, coords, depth)
         case PredInRange let value_id, start_id, end_id, inclusive, step, negated then return eval_pred_in_range(reg, value_id, start_id, end_id, inclusive, step, negated, coords)
         case PredInList let value_id, elem_ids, negated then return eval_pred_in_list(reg, value_id, elem_ids, negated, coords)
         default then return null
     }
+}
+
+@ public
+fn eval_predicate_partial(SpaceRegistry reg, u32 pred_id, list<SpaceAxisValue ∪ none> coords) → bool ∪ none {
+    return eval_predicate_partial_depth(reg, pred_id, coords, 0)
 }
 
 fn eval_pred_value(SpaceRegistry reg, u32 pred_id, list<SpaceAxisValue ∪ none> coords) → SpaceAxisValue ∪ none {
@@ -2060,10 +2089,10 @@ fn eval_pred_logic(bool ∪ none l, bool ∪ none r, bool is_and) → bool ∪ n
     return null
 }
 
-fn eval_pred_binary(SpaceRegistry reg, SpacePredBinOp op, u32 lhs_id, u32 rhs_id, list<SpaceAxisValue ∪ none> coords) → bool ∪ none {
+fn eval_pred_binary(SpaceRegistry reg, SpacePredBinOp op, u32 lhs_id, u32 rhs_id, list<SpaceAxisValue ∪ none> coords, unsigned depth) → bool ∪ none {
     match op {
-        case PredAnd then return eval_pred_logic(eval_predicate_partial(reg, lhs_id, coords), eval_predicate_partial(reg, rhs_id, coords), true)
-        case PredOr then return eval_pred_logic(eval_predicate_partial(reg, lhs_id, coords), eval_predicate_partial(reg, rhs_id, coords), false)
+        case PredAnd then return eval_pred_logic(eval_predicate_partial_depth(reg, lhs_id, coords, depth + 1), eval_predicate_partial_depth(reg, rhs_id, coords, depth + 1), true)
+        case PredOr then return eval_pred_logic(eval_predicate_partial_depth(reg, lhs_id, coords, depth + 1), eval_predicate_partial_depth(reg, rhs_id, coords, depth + 1), false)
         case PredEq {
             let SpaceAxisValue ∪ none l ← eval_pred_value(reg, lhs_id, coords)
             let SpaceAxisValue ∪ none r ← eval_pred_value(reg, rhs_id, coords)
@@ -2266,7 +2295,7 @@ fn family_param_matches_arg(SpaceFamilyParam param, SpaceAppliedArg arg) → boo
 
 @ public
 fn check_family_value_witnesses(SpaceRegistry reg, SpaceFamilySpec family, list<SpaceWitnessArg> value_args, list<bool> arg_is_mutable, span_mod.Span span, mut diag_mod.DiagnosticBag bag) → SpaceApplicationWitness ∪ none {
-    if family.params.length() ≻ 0 or value_args.length() ≢ family.value_params.length() {
+    if family.params.length() ≻ 0 or value_args.length() ≢ family.value_params.length() or arg_is_mutable.length() ≢ value_args.length() {
         space_diag_simple(mut bag, DIAG_SPACE_FAMILY_WITNESS_MISMATCH, reg.unit_id, reg.file, span)
         return null
     }
@@ -2872,6 +2901,24 @@ describe "Nominal domain identity vs equal cardinality" {
         assert check_point_store_compat(reg, ref_a, ref_a_sub, true, false, false) ≡ UnresolvedCompatible
         assert check_point_store_compat(reg, ref_a, ref_b, false, false, false) ≡ Incompatible
     }
+
+    test "mismatched family application roots and generic args stay unknown" {
+        mut SpaceRegistry reg ← space_registry_new(1, "fam-compat.fab")
+        let u32 p0 ← reg.true_pred_id
+        let u32 ref_a ← space_register_domain(mut reg, SpaceDomainSpec { space_def_raw ← 4096, size_param_syms ← [], axes ← [], methods ← [], predicate_id ← p0 }, "A")
+        let u32 ref_b ← space_register_domain(mut reg, SpaceDomainSpec { space_def_raw ← 4097, size_param_syms ← [], axes ← [], methods ← [], predicate_id ← p0 }, "B")
+        let u32 app_a ← space_intern_ref(mut reg, variant Apply { base_id ← ref_a, span_start ← 10, span_end ← 20 })
+        let u32 app_b ← space_intern_ref(mut reg, variant Apply { base_id ← ref_b, span_start ← 30, span_end ← 40 })
+        let u32 app_a2 ← space_intern_ref(mut reg, variant Apply { base_id ← ref_a, span_start ← 50, span_end ← 60 })
+        space_register_witness(mut reg, 10, 20, SpaceApplicationWitness { root_def_raw ← 4096, generic_args ← [variant AppliedSizeArg { index_raw ← 1 }], value_args ← [], dependent_value_args ← [], constant_domain ← null })
+        space_register_witness(mut reg, 30, 40, SpaceApplicationWitness { root_def_raw ← 4097, generic_args ← [variant AppliedSizeArg { index_raw ← 1 }], value_args ← [], dependent_value_args ← [], constant_domain ← null })
+        space_register_witness(mut reg, 50, 60, SpaceApplicationWitness { root_def_raw ← 4096, generic_args ← [variant AppliedSizeArg { index_raw ← 2 }], value_args ← [], dependent_value_args ← [], constant_domain ← null })
+
+        assert space_application_compatibility(reg, 10, 20, 30, 40) ≡ FamUnknown
+        assert space_ref_subset(reg, app_a, app_b, 0) ⊨ none
+        assert space_application_compatibility(reg, 10, 20, 50, 60) ≡ FamUnknown
+        assert space_ref_subset(reg, app_a, app_a2, 0) ⊨ none
+    }
 }
 
 describe "Reverse membership normalization (#5256) and eval order (#5259)" {
@@ -3030,6 +3077,29 @@ describe "Reverse membership normalization (#5256) and eval order (#5259)" {
         ]
         assert ¬ check_space_membership_predicate(mut r4, types, cls_pos, n4, 2, 3, axis_orders, mut b4, false).ok
         assert b4.items.length() ≡ 1 and is_code(b4.items[0].code, "E1235")
+
+        # 5. Carrier kind mismatch: RangeOnly with OpArray and ArrayOnly with OpRange -> E2021
+        let MembershipClassifyResult ∪ none cls_range_only ← classify_membership_op(hir_mod.InRange)
+        let MembershipClassifyResult ∪ none cls_array_only ← classify_membership_name("between")
+        assert cls_range_only ⊭ none and cls_array_only ⊭ none
+        mut SpaceRegistry r5 ← space_registry_new(1, "reject-carrier-kind.fab")
+        mut diag_mod.DiagnosticBag b5 ← diag_mod.bag_new()
+        let list<PredOperandNode> n_arr ← [
+            PredOperandNode { kind ← variant OpAxisRef { def_raw ← 5000, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpIntLit { value ← 2, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpArray { elem_idxs ← [1], has_spread ← false, has_infer ← false }, span ← sp }
+        ]
+        assert ¬ check_space_membership_predicate(mut r5, types, cls_range_only, n_arr, 0, 2, axis_orders, mut b5, false).ok
+        assert b5.items.length() ≡ 1 and is_code(b5.items[0].code, "E2021")
+
+        let list<PredOperandNode> n_rng ← [
+            PredOperandNode { kind ← variant OpAxisRef { def_raw ← 5000, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpIntLit { value ← 0, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpIntLit { value ← 4, ty_index ← signed_ty }, span ← sp },
+            PredOperandNode { kind ← variant OpRange { start_idx ← 1, end_idx ← 2, inclusive ← false, end_unbounded ← false, has_step ← false, step_const ← 1, step_is_runtime ← false }, span ← sp }
+        ]
+        assert ¬ check_space_membership_predicate(mut r5, types, cls_array_only, n_rng, 0, 3, axis_orders, mut b5, false).ok
+        assert b5.items.length() ≡ 2 and is_code(b5.items[1].code, "E2021")
     }
 }
 
@@ -3047,8 +3117,19 @@ describe "Families, witnesses, dependent axes, points, relations, and fields" {
         let SpaceApplicationWitness ∪ none w_ok ← check_family_value_witnesses(reg, applied_fam, [SpaceWitnessArg { def_raw ← 90, ty_index ← 15 }], [false], sp, mut bag)
         assert w_ok ⊭ none and w_ok.dependent_value_args.length() ≡ 1
         assert check_family_value_witnesses(reg, applied_fam, [SpaceWitnessArg { def_raw ← 90, ty_index ← 15 }], [true], sp, mut bag) ⊨ none
+        assert check_family_value_witnesses(reg, applied_fam, [SpaceWitnessArg { def_raw ← 90, ty_index ← 15 }], [], sp, mut bag) ⊨ none
+        assert is_code(bag.items[2].code, "E2053")
         assert ¬ check_family_witness_escape(reg, true, sp, mut bag)
-        assert is_code(bag.items[2].code, "E2054")
+        assert is_code(bag.items[3].code, "E2054")
+    }
+
+    test "cyclic predicate evaluation terminates with null at depth cap" {
+        mut SpaceRegistry reg ← space_registry_new(1, "cyclic-pred.fab")
+        let unsigned raw_self ← reg.predicates.length()
+        let u32 self_id ↤ raw_self ⊥ 0
+        let u32 inserted ← space_intern_pred(mut reg, variant PredUnary { op ← PredNot, operand_id ← self_id })
+        assert inserted ≡ self_id
+        assert eval_predicate_partial(reg, self_id, []) ⊨ none
     }
 
     test "rejects forward dependent axis cycles, duplicate coordinates, and invalid points" {
