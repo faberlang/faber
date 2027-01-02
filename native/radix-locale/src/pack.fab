@@ -1,0 +1,1223 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Role in the Native Frontend}
+\texttt{native/radix-locale/src/pack.fab} loads, validates, seals, and selects
+reader locale packs for English (\texttt{en}) and Latin (\texttt{la}) as pure
+data. It covers the B6 G10/G11 core pack-loading, member-fragment merging, and
+locale-selection precedence contracts from \texttt{crates/radix-locale/src/lib.rs}
+and \texttt{crates/radix-module/src/driver/mod.rs}.
+
+\subsection*{Separation and Sealing Contract}
+\begin{itemize}
+  \item \textbf{Four disjoint namespaces:} \texttt{Keyword},
+        \texttt{Annotation} (the 62 \texttt{KeywordKind::Annotation} keys from
+        \texttt{crates/radix-lexer/src/keywords.rs}), \texttt{Type}, and
+        \texttt{ProviderMember} (scoped by provider, package, module path,
+        optional owner, and member kind) keep separate forward and reverse maps.
+  \item \textbf{Exact spelling contract:} Reverse-lookup keys use the exact
+        source spelling as supplied; callers must NFKC-normalize input before
+        lookup, matching \texttt{LocalePack::keyword\_latin\_key}.
+  \item \textbf{Precedence:} \texttt{resolve\_locale\_selection} enforces
+        \texttt{explicit > source > package > product} (\texttt{"en"}) without
+        mutating any process-global state, so repeated selections in one process
+        remain fully isolated.
+  \item \textbf{No transport or rendering:} Failures return structured
+        \texttt{LocaleError} values; diagnostic rendering belongs to downstream
+        leaves.
+\end{itemize}
+
++++ faber
+# Sealed reader locale pack loading, validation, merging, and selection (C5 / #5009).
+# Mirrors core en/la contracts from crates/radix-locale/src/lib.rs and driver/mod.rs.
+import from "faber:toml"
+
+@ public
+const signed LOCALE_PACK_SCHEMA_VERSION = 2
+
+@ public
+const string DEFAULT_PRODUCT_LOCALE = "en"
+
+@ public
+const list<string> SUPPORTED_CORE_LOCALES = ["en", "la"]
+
+const list<string> ANNOTATION_KEYWORD_KEYS = ["air", "alias", "allowed", "annotatio", "backward", "binding", "bound_resource_binding", "brevis", "cli", "closing", "commune", "contract", "conversio", "conversion", "cursor", "descriptio", "faber", "field", "forma", "fragment", "fragment_output", "futura", "hir-direct", "imperia", "imperium", "intutus", "json", "lane", "laxus", "longum", "meta", "methodus", "mir", "nega", "nomen", "nondum", "note", "nucleum", "obsoletum", "operandus", "optio", "ordering", "param", "permitte", "pipeline", "radix", "ratio", "replace", "resource_binding", "retired", "role", "route", "shader_contract", "since", "sinking", "target", "tier", "ubique", "varying", "versio", "verte", "vertex_layout"]
+
+const list<string> GROUP_CONDITIONAL = ["si", "sin", "secus"]
+const list<string> GROUP_CHOICE = ["elige", "casu", "ceterum"]
+const list<string> GROUP_PATTERN_CHOICE = ["discerne", "casu", "ceterum"]
+const list<string> GROUP_TRY_RECOVERY = ["cape"]
+const list<string> GROUP_LOOP = ["donec", "dum", "fac", "itera", "apud", "perge", "rumpe"]
+const list<string> GROUP_CLOSURE = ["clausura", "nucleum"]
+const list<string> GROUP_RELATIONAL_VIEW = ["schema", "columna"]
+
+@ public
+enum MemberKind {
+    Function,
+    MemberType,
+    Const,
+    Method,
+    Field,
+    Variant
+}
+
+@ public
+enum LocaleNamespace {
+    Keyword,
+    Annotation,
+    TypeName,
+    ProviderMember
+}
+
+@ public
+enum LocaleSelectionSource {
+    Explicit,
+    Source,
+    Package,
+    Product
+}
+
+@ public
+union LocaleError {
+    @ shared
+    string message
+
+    InvalidLocaleId {
+        string locale_id
+    },
+    UnknownPack {
+        string locale_id
+    },
+    EmptyPackId,
+    UnsupportedSchemaVersion {
+        signed found
+        signed expected
+    },
+    SelfInherits {
+        string id
+    },
+    SelfFallback {
+        string id
+    },
+    MalformedPack {
+        string detail
+    },
+    MissingKeywordGroupMember {
+        string group
+        string keyword
+    },
+    DuplicateSpelling {
+        string section
+        string spelling
+    },
+    InvalidLibraryMember {
+        string provider
+        string field
+    },
+    DuplicateLibraryMemberSurface {
+        string provider
+        string owner
+        string surface
+    },
+    PackPairMismatch {
+        string namespace
+        string missing_key
+        string pack_id
+    }
+}
+
+@ public
+class LibraryIdentity {
+    let string provider
+    let string package
+    let list<string> module_path
+}
+
+@ public
+class MemberKey {
+    let LibraryIdentity identity
+    let string ∪ none owner
+    let MemberKind kind
+    let string canonical
+}
+
+@ public
+class MemberEntry {
+    let MemberKey key
+    let string surface
+}
+
+@ public
+class LocaleSelector {
+    let string ∪ none explicit_locale
+    let string ∪ none source_locale
+    let string ∪ none package_locale
+    let string product_locale
+}
+
+@ public
+class LocaleSelection {
+    let string locale_id
+    let LocaleSelectionSource origin
+}
+
+@ public
+class SelectedPack {
+    let LocalePack pack
+    let LocaleSelectionSource origin
+}
+
+@ public
+class LocalePack {
+    let string id
+    let signed schema_version
+    let string ∪ none inherits
+    let list<string> fallback
+    let map<string, string> keywords_by_id
+    let map<string, string> keywords_by_spelling
+    let map<string, list<string>> keyword_aliases_by_id
+    let map<string, string> annotations_by_id
+    let map<string, string> annotations_by_spelling
+    let map<string, list<string>> annotation_aliases_by_id
+    let map<string, string> types_by_id
+    let map<string, string> types_by_spelling
+    let map<string, list<string>> type_aliases_by_id
+    let list<MemberEntry> member_entries
+    let map<string, string> members_by_canonical
+    let map<string, string> members_by_surface
+    let map<string, list<string>> member_surfaces_by_canonical
+    let set<string> defined_identities
+}
+
+@ public
+class PackHeader {
+    let string id
+    let signed schema_version
+    let string ∪ none inherits
+    let list<string> fallback
+}
+
+@ public
+class LibraryMemberPack {
+    let PackHeader header
+    let list<MemberEntry> member_entries
+}
+
+@ public
+class LocalePackStore {
+    let map<string, LocalePack> packs
+}
+
+@ public
+fn is_annotation_keyword_key(string key) → bool {
+    return key ∈ ANNOTATION_KEYWORD_KEYS
+}
+
+@ public
+fn member_kind_from_str(string raw) → MemberKind ∪ none {
+    switch raw {
+        case "function" then return Function
+        case "type" then return MemberType
+        case "const" then return Const
+        case "method" then return Method
+        case "field" then return Field
+        case "variant" then return Variant
+        default then return null
+    }
+}
+
+@ public
+fn member_kind_as_str(MemberKind kind) → string {
+    match kind {
+        case Function then return "function"
+        case MemberType then return "type"
+        case Const then return "const"
+        case Method then return "method"
+        case Field then return "field"
+        case Variant then return "variant"
+    }
+}
+
+@ public
+fn namespace_as_str(LocaleNamespace namespace) → string {
+    match namespace {
+        case Keyword then return "keyword"
+        case Annotation then return "annotation"
+        case TypeName then return "type"
+        case ProviderMember then return "provider_member"
+    }
+}
+
+@ public
+fn namespace_keyword() → LocaleNamespace {
+    return Keyword
+}
+
+@ public
+fn namespace_annotation() → LocaleNamespace {
+    return Annotation
+}
+
+@ public
+fn namespace_type() → LocaleNamespace {
+    return TypeName
+}
+
+@ public
+fn namespace_provider_member() → LocaleNamespace {
+    return ProviderMember
+}
+
+@ public
+fn selection_source_as_str(LocaleSelectionSource origin) → string {
+    match origin {
+        case Explicit then return "explicit"
+        case Source then return "source"
+        case Package then return "package"
+        case Product then return "product"
+    }
+}
+
+@ public
+fn default_selector() → LocaleSelector {
+    return LocaleSelector { explicit_locale ← null, source_locale ← null, package_locale ← null, product_locale ← DEFAULT_PRODUCT_LOCALE }
+}
+
+@ public
+fn make_selector(string ∪ none explicit_locale, string ∪ none source_locale, string ∪ none package_locale, string product_locale coalesce DEFAULT_PRODUCT_LOCALE) → LocaleSelector {
+    return LocaleSelector { explicit_locale ← explicit_locale, source_locale ← source_locale, package_locale ← package_locale, product_locale ← product_locale }
+}
+
+@ public
+fn make_library_identity(string provider, list<string> module_path, string package coalesce "") → LibraryIdentity {
+    let list<string> path_copy ← copy module_path
+    return LibraryIdentity { provider ← provider, package ← package, module_path ← path_copy }
+}
+
+fn encode_part(string text) → string {
+    return "§:§"(text.length(), text)
+}
+
+fn encode_path(list<string> parts) → string {
+    mut list<string> pieces ← ["§"(parts.length())]
+
+    for from parts let part {
+        pieces.append(encode_part(part))
+    }
+
+    return pieces.join("/")
+}
+
+fn encode_owner(string ∪ none owner) → string {
+    if owner ⊨ none then return "0"
+
+    return "1:§"(encode_part(owner))
+}
+
+@ public
+fn identity_key(LibraryIdentity identity) → string {
+    return "§|§|§"(encode_part(identity.provider), encode_part(identity.package), encode_path(identity.module_path))
+}
+
+@ public
+fn member_canonical_key(LibraryIdentity identity, string ∪ none owner, MemberKind kind, string canonical) → string {
+    let string id_part ← identity_key(identity)
+    let string owner_part ← encode_owner(owner)
+    let string kind_part ← encode_part(member_kind_as_str(kind))
+    let string name_part ← encode_part(canonical)
+    return "§|§|§|§"(id_part, owner_part, kind_part, name_part)
+}
+
+@ public
+fn member_surface_key(LibraryIdentity identity, string ∪ none owner, MemberKind kind, string surface) → string {
+    let string id_part ← identity_key(identity)
+    let string owner_part ← encode_owner(owner)
+    let string kind_part ← encode_part(member_kind_as_str(kind))
+    let string name_part ← encode_part(surface)
+    return "§|§|§|§"(id_part, owner_part, kind_part, name_part)
+}
+
+fn member_scope_key(LibraryIdentity identity, string ∪ none owner, string surface) → string {
+    return "§|§|§"(identity_key(identity), encode_owner(owner), encode_part(surface))
+}
+
+fn format_identity(LibraryIdentity identity) → string {
+    if identity.package.trim().is_empty() then return "§:§"(identity.provider, identity.module_path.join("/"))
+
+    return "§(§):§"(identity.provider, identity.package, identity.module_path.join("/"))
+}
+
+fn malformed(string detail) → LocaleError {
+    return variant MalformedPack { message ← detail, detail ← detail }
+}
+
+fn parse_toml_doc(string toml_text) → map<string, value> ⇥ LocaleError {
+    do {
+        let value doc ← toml.parse(toml_text)
+
+        if doc ⊭ map<string, value> then throw malformed("pack document must be a TOML table")
+
+        let map<string, value> root ↤ doc ⊥ empty
+        return root
+    }
+    catch err {
+        match err {
+            case LocaleError then throw err
+            case string then throw malformed(err)
+        }
+    }
+}
+
+fn parse_fallback_list(value raw) → list<string> ⇥ LocaleError {
+    if raw ⊨ none then return []
+
+    if raw ⊭ list<value> then throw malformed("pack.fallback must be an array of strings")
+
+    let list<value> items ↤ raw ⊥ empty
+    mut list<string> out ← []
+
+    for from items let item {
+        if item ⊭ string then throw malformed("pack.fallback entries must be strings")
+
+        out.append(item ↦ string ⊥ "")
+    }
+
+    return out
+}
+
+fn parse_header(map<string, value> root) → PackHeader ⇥ LocaleError {
+    let value pack_node ← root.get("pack")
+
+    if pack_node ⊨ none then throw malformed("missing [pack] header table")
+
+    if pack_node ⊭ map<string, value> then throw malformed("[pack] header must be a table")
+
+    let map<string, value> table ↤ pack_node ⊥ empty
+    let value id_node ← table.get("id")
+
+    if id_node ⊨ none then throw malformed("missing pack.id")
+
+    if id_node ⊭ string then throw malformed("pack.id must be a string")
+
+    let string id ↤ id_node ⊥ ""
+    let signed version ← parse_schema_version(table.get("schema_version"))
+    let string ∪ none inherits ← parse_optional_string(table.get("inherits"), "pack.inherits")
+    let list<string> fallback ← parse_fallback_list(table.get("fallback"))
+    let PackHeader header ← _ { id ← id, schema_version ← version, inherits ← inherits, fallback ← fallback }
+    validate_header(header)
+    return header
+}
+
+fn parse_schema_version(value raw) → signed ⇥ LocaleError {
+    if raw ⊨ none then return LOCALE_PACK_SCHEMA_VERSION
+
+    if raw ⊭ signed then throw malformed("pack.schema_version must be an integer")
+
+    return raw ↦ signed ⊥ 0
+}
+
+fn parse_optional_string(value raw, string label) → string ∪ none ⇥ LocaleError {
+    if raw ⊨ none then return null
+
+    if raw ⊭ string then throw malformed("§ must be a string"(label))
+
+    return raw ↦ string ⊥ ""
+}
+
+fn validate_header(PackHeader header) → void ⇥ LocaleError {
+    if header.id.trim().is_empty() then throw variant EmptyPackId { message ← "pack id cannot be empty" }
+
+    if header.schema_version ≢ LOCALE_PACK_SCHEMA_VERSION then throw variant UnsupportedSchemaVersion { message ← "unsupported locale pack schema_version § (expected §)"(header.schema_version, LOCALE_PACK_SCHEMA_VERSION), found ← header.schema_version, expected ← LOCALE_PACK_SCHEMA_VERSION }
+
+    let string ∪ none parent ← header.inherits
+
+    if parent ⊭ none and parent ≡ header.id {
+        throw variant SelfInherits { message ← "locale pack '§' cannot inherit from itself"(header.id), id ← header.id }
+    }
+
+    if header.id ∈ header.fallback then throw variant SelfFallback { message ← "locale pack '§' cannot list itself in fallback"(header.id), id ← header.id }
+}
+
+class SurfaceRow {
+    let string canonical
+    let list<string> aliases
+}
+
+fn parse_surface_row(string section, string key, value raw) → SurfaceRow ⇥ LocaleError {
+    if raw ⊨ string {
+        let string canonical ↤ raw ⊥ ""
+        return SurfaceRow { canonical ← canonical, aliases ← [] }
+    }
+
+    if raw ⊭ map<string, value> then throw malformed("§.§ must be a string or { canonical, aliases } table"(section, key))
+
+    let map<string, value> table ↤ raw ⊥ empty
+    let value canon_node ← table.get("canonical")
+
+    if canon_node ⊨ none or canon_node ⊭ string {
+        throw malformed("§.§.canonical must be a string"(section, key))
+    }
+
+    let string canonical ↤ canon_node ⊥ ""
+    let list<string> aliases ← parse_alias_list(section, key, table.get("aliases"))
+    return SurfaceRow { canonical ← canonical, aliases ← aliases }
+}
+
+fn parse_alias_list(string section, string key, value raw) → list<string> ⇥ LocaleError {
+    if raw ⊨ none then return []
+
+    if raw ⊭ list<value> then throw malformed("§.§.aliases must be an array of strings"(section, key))
+
+    let list<value> items ↤ raw ⊥ empty
+    mut list<string> out ← []
+
+    for from items let item {
+        if item ⊭ string then throw malformed("§.§.aliases entries must be strings"(section, key))
+
+        out.append(item ↦ string ⊥ "")
+    }
+
+    return out
+}
+
+fn sanctioned_keyword_shares(map<string, SurfaceRow> rows) → set<string> {
+    mut set<string> sanctioned ← empty
+    let SurfaceRow ∪ none field_row ← rows.get("field")
+    let SurfaceRow ∪ none ager_row ← rows.get("ager")
+
+    if field_row ⊭ none and ager_row ⊭ none and field_row.canonical ≡ ager_row.canonical {
+        sanctioned.add("ager")
+    }
+
+    let SurfaceRow ∪ none local_row ← rows.get("varia")
+    let SurfaceRow ∪ none param_row ← rows.get("in")
+
+    if local_row ⊭ none and param_row ⊭ none and local_row.canonical ≡ param_row.canonical {
+        sanctioned.add("in")
+    }
+
+    add_range_scan_share(rows, "ante", "scan_exclusive", mut sanctioned)
+    add_range_scan_share(rows, "usque", "scan_inclusive", mut sanctioned)
+    return sanctioned
+}
+
+fn add_range_scan_share(map<string, SurfaceRow> rows, string range_key, string scan_key, mut set<string> sanctioned) → void {
+    let SurfaceRow ∪ none range_row ← rows.get(range_key)
+    let SurfaceRow ∪ none scan_row ← rows.get(scan_key)
+
+    if range_row ⊭ none and scan_row ⊭ none and range_row.canonical ≡ scan_row.canonical {
+        sanctioned.add(scan_key)
+    }
+}
+
+fn check_unique_surface_row(string section, SurfaceRow row, mut set<string> seen) → void ⇥ LocaleError {
+    if row.canonical ∈ seen then throw variant DuplicateSpelling { message ← "duplicate spelling '§' in [§]"(row.canonical, section), section ← section, spelling ← row.canonical }
+
+    seen.add(row.canonical)
+
+    for from row.aliases let alias {
+        if alias ∈ seen then throw variant DuplicateSpelling { message ← "duplicate spelling '§' in [§]"(alias, section), section ← section, spelling ← alias }
+
+        seen.add(alias)
+    }
+}
+
+fn parse_surface_section(map<string, value> root, string section) → map<string, SurfaceRow> ⇥ LocaleError {
+    let value node ← root.get(section)
+
+    if node ⊨ none then return empty
+
+    if node ⊭ map<string, value> then throw malformed("[§] must be a table"(section))
+
+    let map<string, value> table ↤ node ⊥ empty
+    mut map<string, SurfaceRow> out ← empty
+
+    for ref table let key {
+        let value raw ← table.get(key)
+        out[key] ← parse_surface_row(section, key, raw)
+    }
+
+    return out
+}
+
+fn validate_keyword_group(string group_name, list<string> members, map<string, SurfaceRow> rows) → void ⇥ LocaleError {
+    mut bool any_present ← false
+
+    for from members let key {
+        if rows.has(key) {
+            any_present ← true
+        }
+    }
+
+    if ¬ any_present then return
+
+    for from members let key {
+        if ¬ rows.has(key) then throw variant MissingKeywordGroupMember { message ← "keyword group '§' is missing member '§'"(group_name, key), group ← group_name, keyword ← key }
+    }
+}
+
+fn validate_keyword_groups(map<string, SurfaceRow> rows) → void ⇥ LocaleError {
+    validate_keyword_group("conditional", GROUP_CONDITIONAL, rows)
+    validate_keyword_group("choice", GROUP_CHOICE, rows)
+    validate_keyword_group("pattern_choice", GROUP_PATTERN_CHOICE, rows)
+    validate_keyword_group("try_recovery", GROUP_TRY_RECOVERY, rows)
+    validate_keyword_group("loop", GROUP_LOOP, rows)
+    validate_keyword_group("closure", GROUP_CLOSURE, rows)
+    validate_keyword_group("relational_view", GROUP_RELATIONAL_VIEW, rows)
+}
+
+fn validate_unique_keyword_rows(map<string, SurfaceRow> rows) → void ⇥ LocaleError {
+    let set<string> sanctioned ← sanctioned_keyword_shares(rows)
+    mut set<string> seen ← empty
+
+    for ref rows let key {
+        if key ∈ sanctioned then continue
+
+        let SurfaceRow ∪ none row ← rows.get(key)
+
+        if row ⊭ none {
+            check_unique_surface_row("keywords", row, mut seen)
+        }
+    }
+}
+
+fn validate_unique_type_rows(map<string, SurfaceRow> rows) → void ⇥ LocaleError {
+    mut set<string> seen ← empty
+
+    for ref rows let key {
+        let SurfaceRow ∪ none row ← rows.get(key)
+
+        if row ⊭ none {
+            check_unique_surface_row("types", row, mut seen)
+        }
+    }
+}
+
+fn insert_reverse_row(string key, SurfaceRow row, mut map<string, string> by_spelling) → void {
+    by_spelling[row.canonical] ← key
+
+    for from row.aliases let alias {
+        by_spelling[alias] ← key
+    }
+}
+
+fn pin_keyword_owner(map<string, SurfaceRow> rows, string key, mut map<string, string> by_spelling) → void {
+    let SurfaceRow ∪ none row ← rows.get(key)
+
+    if row ⊨ none then return
+
+    insert_reverse_row(key, row, mut by_spelling)
+}
+
+fn parse_string_list_field(map<string, value> table, string field, string provider) → list<string> ⇥ LocaleError {
+    let value raw ← table.get(field)
+
+    if raw ⊨ none or raw ⊭ list<value> {
+        throw variant InvalidLibraryMember { message ← "library member '§' has invalid '§'"(provider, field), provider ← provider, field ← field }
+    }
+
+    let list<value> items ↤ raw ⊥ empty
+    mut list<string> out ← []
+
+    for from items let item {
+        if item ⊭ string then throw variant InvalidLibraryMember { message ← "library member '§' has non-string '§' element"(provider, field), provider ← provider, field ← field }
+
+        let string part ↤ item ⊥ ""
+
+        if part.trim().is_empty() then throw variant InvalidLibraryMember { message ← "library member '§' has empty '§' element"(provider, field), provider ← provider, field ← field }
+
+        out.append(part)
+    }
+
+    if out.is_empty() then throw variant InvalidLibraryMember { message ← "library member '§' has empty '§'"(provider, field), provider ← provider, field ← field }
+
+    return out
+}
+
+fn require_nonempty_member_string(map<string, value> table, string field, string provider) → string ⇥ LocaleError {
+    let value raw ← table.get(field)
+
+    if raw ⊨ none or raw ⊭ string {
+        throw variant InvalidLibraryMember { message ← "library member '§' has invalid '§'"(provider, field), provider ← provider, field ← field }
+    }
+
+    let string text ↤ raw ⊥ ""
+
+    if text.trim().is_empty() then throw variant InvalidLibraryMember { message ← "library member '§' has empty '§'"(provider, field), provider ← provider, field ← field }
+
+    return text
+}
+
+fn parse_member_owner(map<string, value> table, string provider) → string ∪ none ⇥ LocaleError {
+    let value raw ← table.get("owner")
+
+    if raw ⊨ none then return null
+
+    if raw ⊭ string then throw variant InvalidLibraryMember { message ← "library member '§' has invalid 'owner'"(provider), provider ← provider, field ← "owner" }
+
+    let string owner ↤ raw ⊥ ""
+
+    if owner.trim().is_empty() then throw variant InvalidLibraryMember { message ← "library member '§' has empty 'owner'"(provider), provider ← provider, field ← "owner" }
+
+    return owner
+}
+
+fn parse_member_entry(value raw) → MemberEntry ⇥ LocaleError {
+    if raw ⊭ map<string, value> then throw malformed("[[library_members]] entry must be a table")
+
+    let map<string, value> table ↤ raw ⊥ empty
+    let string provider ← require_nonempty_member_string(table, "provider", "<unknown>")
+    let string package ← parse_optional_string(table.get("package"), "library_members.package") ⁇ ""
+    let list<string> module_path ← parse_string_list_field(table, "module_path", provider)
+    let string ∪ none owner ← parse_member_owner(table, provider)
+    let string kind_raw ← require_nonempty_member_string(table, "kind", provider)
+    let MemberKind ∪ none kind ← member_kind_from_str(kind_raw)
+
+    if kind ⊨ none then throw variant InvalidLibraryMember { message ← "library member '§' has unknown kind '§'"(provider, kind_raw), provider ← provider, field ← "kind" }
+
+    let string canonical ← require_nonempty_member_string(table, "canonical", provider)
+    let string surface ← require_nonempty_member_string(table, "surface", provider)
+    let LibraryIdentity identity ← _ { provider ← provider, package ← package, module_path ← module_path }
+    let MemberKey key ← _ { identity ← identity, owner ← owner, kind ← kind, canonical ← canonical }
+    return MemberEntry { key ← key, surface ← surface }
+}
+
+fn parse_library_entries(map<string, value> root) → list<MemberEntry> ⇥ LocaleError {
+    let value raw ← root.get("library_members")
+
+    if raw ⊨ none then return []
+
+    if raw ⊭ list<value> then throw malformed("[[library_members]] must be an array of tables")
+
+    let list<value> items ↤ raw ⊥ empty
+    mut list<MemberEntry> entries ← []
+
+    for from items let item {
+        entries.append(parse_member_entry(item))
+    }
+
+    validate_member_entries(entries)
+    return entries
+}
+
+fn validate_member_entries(list<MemberEntry> entries) → void ⇥ LocaleError {
+    mut set<string> seen_surfaces ← empty
+    mut map<string, string> canonical_for_scope ← empty
+
+    for from entries let entry {
+        let string scope ← member_scope_key(entry.key.identity, entry.key.owner, entry.surface)
+        let string canon_id ← member_canonical_key(entry.key.identity, entry.key.owner, entry.key.kind, entry.key.canonical)
+
+        if scope ∈ seen_surfaces {
+            let string ∪ none prior ← canonical_for_scope.get(scope)
+
+            if prior ⊭ none and prior ≢ canon_id {
+                let string owner_label ← entry.key.owner ⁇ "<module>"
+                throw variant DuplicateLibraryMemberSurface { message ← "duplicate library member surface '§' in § (owner §)"(entry.surface, format_identity(entry.key.identity), owner_label), provider ← format_identity(entry.key.identity), owner ← owner_label, surface ← entry.surface }
+            }
+        }
+
+        seen_surfaces.add(scope)
+        canonical_for_scope[scope] ← canon_id
+    }
+}
+
+fn append_unique_surface(mut list<string> target, string surface) → void {
+    if surface ∉ target {
+        target.append(surface)
+    }
+}
+
+class MemberIndexes {
+    let list<MemberEntry> entries
+    let map<string, string> by_canonical
+    let map<string, string> by_surface
+    let map<string, list<string>> surfaces_by_canonical
+    let set<string> defined_identities
+}
+
+fn build_member_indexes(list<MemberEntry> entries) → MemberIndexes {
+    mut map<string, string> by_canonical ← empty
+    mut map<string, string> by_surface ← empty
+    mut map<string, list<string>> surfaces_by_canonical ← empty
+    mut set<string> defined_identities ← empty
+
+    for from entries let entry {
+        let string ckey ← member_canonical_key(entry.key.identity, entry.key.owner, entry.key.kind, entry.key.canonical)
+        let string skey ← member_surface_key(entry.key.identity, entry.key.owner, entry.key.kind, entry.surface)
+        by_canonical[ckey] ← entry.surface
+        by_surface[skey] ← entry.key.canonical
+        defined_identities.add(identity_key(entry.key.identity))
+        let list<string> ∪ none existing ← surfaces_by_canonical.get(ckey)
+        mut list<string> declared ← empty
+
+        if existing ⊭ none {
+            declared ← copy existing
+        }
+
+        append_unique_surface(mut declared, entry.surface)
+        surfaces_by_canonical[ckey] ← declared
+    }
+
+    let list<MemberEntry> entries_copy ← copy entries
+    return MemberIndexes { entries ← entries_copy, by_canonical ← by_canonical, by_surface ← by_surface, surfaces_by_canonical ← surfaces_by_canonical, defined_identities ← defined_identities }
+}
+
+@ public
+fn parse_reader_pack(string toml_text) → LocalePack ⇥ LocaleError {
+    let map<string, value> root ← parse_toml_doc(toml_text)
+    let PackHeader header ← parse_header(root)
+    let map<string, SurfaceRow> all_keywords ← parse_surface_section(root, "keywords")
+    let map<string, SurfaceRow> all_types ← parse_surface_section(root, "types")
+    validate_keyword_groups(all_keywords)
+    validate_unique_keyword_rows(all_keywords)
+    validate_unique_type_rows(all_types)
+    let list<MemberEntry> entries ← parse_library_entries(root)
+    let MemberIndexes members ← build_member_indexes(entries)
+    return seal_reader_pack(header, all_keywords, all_types, members)
+}
+
+fn seal_reader_pack(PackHeader header, map<string, SurfaceRow> all_keywords, map<string, SurfaceRow> all_types, MemberIndexes members) → LocalePack {
+    mut map<string, string> kw_by_id ← empty
+    mut map<string, string> kw_by_spelling ← empty
+    mut map<string, list<string>> kw_aliases ← empty
+    mut map<string, string> ann_by_id ← empty
+    mut map<string, string> ann_by_spelling ← empty
+    mut map<string, list<string>> ann_aliases ← empty
+
+    for ref all_keywords let key {
+        let SurfaceRow ∪ none row ← all_keywords.get(key)
+
+        if row ⊨ none then continue
+
+        if is_annotation_keyword_key(key) {
+            ann_by_id[key] ← row.canonical
+            ann_aliases[key] ← copy row.aliases
+            insert_reverse_row(key, row, mut ann_by_spelling)
+        }
+        else {
+            kw_by_id[key] ← row.canonical
+            kw_aliases[key] ← copy row.aliases
+            insert_reverse_row(key, row, mut kw_by_spelling)
+        }
+    }
+
+    pin_keyword_owner(all_keywords, "varia", mut kw_by_spelling)
+    pin_keyword_owner(all_keywords, "ante", mut kw_by_spelling)
+    pin_keyword_owner(all_keywords, "usque", mut kw_by_spelling)
+
+    mut map<string, string> ty_by_id ← empty
+    mut map<string, string> ty_by_spelling ← empty
+    mut map<string, list<string>> ty_aliases ← empty
+
+    for ref all_types let key {
+        let SurfaceRow ∪ none row ← all_types.get(key)
+
+        if row ⊨ none then continue
+
+        ty_by_id[key] ← row.canonical
+        ty_aliases[key] ← copy row.aliases
+        insert_reverse_row(key, row, mut ty_by_spelling)
+    }
+
+    let list<string> fallback_copy ← copy header.fallback
+    return LocalePack { id ← header.id, schema_version ← header.schema_version, inherits ← header.inherits, fallback ← fallback_copy, keywords_by_id ← kw_by_id, keywords_by_spelling ← kw_by_spelling, keyword_aliases_by_id ← kw_aliases, annotations_by_id ← ann_by_id, annotations_by_spelling ← ann_by_spelling, annotation_aliases_by_id ← ann_aliases, types_by_id ← ty_by_id, types_by_spelling ← ty_by_spelling, type_aliases_by_id ← ty_aliases, member_entries ← members.entries, members_by_canonical ← members.by_canonical, members_by_surface ← members.by_surface, member_surfaces_by_canonical ← members.surfaces_by_canonical, defined_identities ← members.defined_identities }
+}
+
+@ public
+fn parse_library_pack(string toml_text) → LibraryMemberPack ⇥ LocaleError {
+    let map<string, value> root ← parse_toml_doc(toml_text)
+    let PackHeader header ← parse_header(root)
+    let list<MemberEntry> entries ← parse_library_entries(root)
+    return LibraryMemberPack { header ← header, member_entries ← entries }
+}
+
+@ public
+fn merge_library_members(LocalePack pack, LibraryMemberPack fragment) → LocalePack ⇥ LocaleError {
+    if fragment.header.id ≢ pack.id then throw malformed("cannot merge library pack '§' into reader pack '§'"(fragment.header.id, pack.id))
+
+    if fragment.header.schema_version ≢ LOCALE_PACK_SCHEMA_VERSION then throw variant UnsupportedSchemaVersion { message ← "unsupported library pack schema_version § (expected §)"(fragment.header.schema_version, LOCALE_PACK_SCHEMA_VERSION), found ← fragment.header.schema_version, expected ← LOCALE_PACK_SCHEMA_VERSION }
+
+    mut list<MemberEntry> combined ← copy pack.member_entries
+
+    for from fragment.member_entries let entry {
+        combined.append(entry)
+    }
+
+    validate_member_entries(combined)
+    let MemberIndexes members ← build_member_indexes(combined)
+    let list<string> fallback_copy ← copy pack.fallback
+    let map<string, string> kw_by_id ← copy pack.keywords_by_id
+    let map<string, string> kw_by_spelling ← copy pack.keywords_by_spelling
+    let map<string, list<string>> kw_aliases ← copy pack.keyword_aliases_by_id
+    let map<string, string> ann_by_id ← copy pack.annotations_by_id
+    let map<string, string> ann_by_spelling ← copy pack.annotations_by_spelling
+    let map<string, list<string>> ann_aliases ← copy pack.annotation_aliases_by_id
+    let map<string, string> ty_by_id ← copy pack.types_by_id
+    let map<string, string> ty_by_spelling ← copy pack.types_by_spelling
+    let map<string, list<string>> ty_aliases ← copy pack.type_aliases_by_id
+    return LocalePack { id ← pack.id, schema_version ← pack.schema_version, inherits ← pack.inherits, fallback ← fallback_copy, keywords_by_id ← kw_by_id, keywords_by_spelling ← kw_by_spelling, keyword_aliases_by_id ← kw_aliases, annotations_by_id ← ann_by_id, annotations_by_spelling ← ann_by_spelling, annotation_aliases_by_id ← ann_aliases, types_by_id ← ty_by_id, types_by_spelling ← ty_by_spelling, type_aliases_by_id ← ty_aliases, member_entries ← members.entries, members_by_canonical ← members.by_canonical, members_by_surface ← members.by_surface, member_surfaces_by_canonical ← members.surfaces_by_canonical, defined_identities ← members.defined_identities }
+}
+
+fn check_namespace_keys(string namespace, string expected_pack_id, map<string, string> expected, map<string, string> actual) → void ⇥ LocaleError {
+    for ref expected let key {
+        if ¬ actual.has(key) then throw variant PackPairMismatch { message ← "pack '§' is missing § key '§' declared by '§'"(expected_pack_id, namespace, key, expected_pack_id), namespace ← namespace, missing_key ← key, pack_id ← expected_pack_id }
+    }
+}
+
+@ public
+fn verify_pack_pair(LocalePack first, LocalePack second) → void ⇥ LocaleError {
+    if first.id ≡ second.id then throw malformed("paired locale packs must have distinct ids (both are '§')"(first.id))
+
+    check_namespace_keys("keyword", second.id, first.keywords_by_id, second.keywords_by_id)
+    check_namespace_keys("keyword", first.id, second.keywords_by_id, first.keywords_by_id)
+    check_namespace_keys("annotation", second.id, first.annotations_by_id, second.annotations_by_id)
+    check_namespace_keys("annotation", first.id, second.annotations_by_id, first.annotations_by_id)
+    check_namespace_keys("type", second.id, first.types_by_id, second.types_by_id)
+    check_namespace_keys("type", first.id, second.types_by_id, first.types_by_id)
+}
+
+@ public
+fn has_latin_fallback(LocalePack pack) → bool {
+    let string ∪ none parent ← pack.inherits
+
+    if parent ⊭ none and parent ≡ "la" {
+        return true
+    }
+
+    return "la" ∈ pack.fallback
+}
+
+@ public
+fn validate_locale_id(string locale_id) → void ⇥ LocaleError {
+    if locale_id.is_empty() or locale_id.trim().is_empty() {
+        throw variant InvalidLocaleId { message ← "locale identifier cannot be empty", locale_id ← locale_id }
+    }
+
+    if locale_id.contains("/") or locale_id.contains("\\") or locale_id ∈ [".", ".."] {
+        throw variant InvalidLocaleId { message ← "invalid locale identifier '§'"(locale_id), locale_id ← locale_id }
+    }
+}
+
+fn require_known_locale(string locale_id, list<string> known_ids) → void ⇥ LocaleError {
+    validate_locale_id(locale_id)
+
+    if locale_id ∉ known_ids then throw variant UnknownPack { message ← "unknown locale pack '§'"(locale_id), locale_id ← locale_id }
+}
+
+@ public
+fn resolve_locale_selection(LocaleSelector selector, list<string> known_ids) → LocaleSelection ⇥ LocaleError {
+    let string ∪ none explicit_id ← selector.explicit_locale
+
+    if explicit_id ⊭ none {
+        require_known_locale(explicit_id, known_ids)
+        return LocaleSelection { locale_id ← explicit_id, origin ← Explicit }
+    }
+
+    let string ∪ none source_id ← selector.source_locale
+
+    if source_id ⊭ none {
+        require_known_locale(source_id, known_ids)
+        return LocaleSelection { locale_id ← source_id, origin ← Source }
+    }
+
+    let string ∪ none package_id ← selector.package_locale
+
+    if package_id ⊭ none {
+        require_known_locale(package_id, known_ids)
+        return LocaleSelection { locale_id ← package_id, origin ← Package }
+    }
+
+    require_known_locale(selector.product_locale, known_ids)
+    return LocaleSelection { locale_id ← selector.product_locale, origin ← Product }
+}
+
+@ public
+fn new_pack_store(list<LocalePack> packs) → LocalePackStore ⇥ LocaleError {
+    mut map<string, LocalePack> by_id ← empty
+
+    for from packs let pack {
+        if by_id.has(pack.id) then throw malformed("duplicate locale pack id '§' in store"(pack.id))
+
+        by_id[pack.id] ← pack
+    }
+
+    return LocalePackStore { packs ← by_id }
+}
+
+@ public
+fn store_locale_ids(LocalePackStore store) → list<string> {
+    mut list<string> ids ← []
+
+    for ref store.packs let key {
+        ids.append(key)
+    }
+
+    return ids
+}
+
+@ public
+fn select_pack(LocalePackStore store, LocaleSelector selector) → SelectedPack ⇥ LocaleError {
+    let LocaleSelection selection ← resolve_locale_selection(selector, store_locale_ids(store))
+    let LocalePack ∪ none pack ← store.packs.get(selection.locale_id)
+
+    if pack ⊨ none then throw variant UnknownPack { message ← "unknown locale pack '§'"(selection.locale_id), locale_id ← selection.locale_id }
+
+    return SelectedPack { pack ← pack, origin ← selection.origin }
+}
+
++++ faber test
+import from "faber:fs"
+
+fn load_real_pack(string reader_path, string norma_path) → LocalePack ⇥ LocaleError {
+    do {
+        let string reader_toml ← fs.read_file<string>(reader_path)
+        let string norma_toml ← fs.read_file<string>(norma_path)
+        let LocalePack base ← parse_reader_pack(reader_toml)
+        let LibraryMemberPack frag ← parse_library_pack(norma_toml)
+        return merge_library_members(base, frag)
+    }
+    catch err {
+        match err {
+            case LocaleError then throw err
+            default then throw variant MalformedPack { message ← "failed reading pack fixtures", detail ← "failed reading pack fixtures" }
+        }
+    }
+}
+
+describe "pack loading and sealing" {
+    test "loads real en and la packs with paired Norma fragments" {
+        do {
+            let LocalePack en_pack ← load_real_pack("locale/en/pack.toml", "native/norma/locale/en/pack.toml")
+            let LocalePack la_pack ← load_real_pack("locale/la/pack.toml", "native/norma/locale/la/pack.toml")
+            verify_pack_pair(en_pack, la_pack)
+            assert en_pack.id ≡ "en"
+            assert la_pack.id ≡ "la"
+            assert en_pack.schema_version ≡ 2
+            assert la_pack.schema_version ≡ 2
+            assert en_pack.keywords_by_id.length() ≻ 150
+            assert en_pack.annotations_by_id.length() ≡ 61
+            assert la_pack.annotations_by_id.length() ≡ 61
+            assert en_pack.types_by_id.length() ≡ 58
+            assert la_pack.types_by_id.length() ≡ 58
+            assert en_pack.member_entries.length() ≡ 426
+            assert la_pack.member_entries.length() ≡ 462
+            assert ¬ has_latin_fallback(en_pack)
+            assert ¬ has_latin_fallback(la_pack)
+        }
+        catch err {
+            panic "unexpected pack load failure: §"(err.message)
+        }
+    }
+
+    test "rejects stale schema_version and malformed headers" {
+        let string stale ← «
+            [pack]
+            id = "en"
+            schema_version = 1
+        »
+        mut bool saw_stale ← false
+
+        do {
+            let LocalePack ? ← parse_reader_pack(stale)
+        }
+        catch err {
+            match err {
+                case UnsupportedSchemaVersion let ?, found, expected {
+                    saw_stale ← found ≡ 1 and expected ≡ 2
+                }
+                default then pass
+            }
+        }
+
+        assert saw_stale
+    }
+
+    test "rejects partial keyword group and duplicate raw spelling" {
+        let string partial ← «
+            [pack]
+            id = "en"
+            schema_version = 2
+
+            [keywords]
+            si = "if"
+        »
+        mut bool saw_missing_group ← false
+
+        do {
+            let LocalePack ? ← parse_reader_pack(partial)
+        }
+        catch err {
+            match err {
+                case MissingKeywordGroupMember let ?, group, keyword {
+                    saw_missing_group ← group ≡ "conditional" and keyword ≡ "sin"
+                }
+                default then pass
+            }
+        }
+
+        assert saw_missing_group
+
+        let string dup ← «
+            [pack]
+            id = "en"
+            schema_version = 2
+
+            [keywords]
+            si = "if"
+            sin = "if"
+            secus = "else"
+        »
+        mut bool saw_dup ← false
+
+        do {
+            let LocalePack ? ← parse_reader_pack(dup)
+        }
+        catch err {
+            match err {
+                case DuplicateSpelling let ?, section, spelling {
+                    saw_dup ← section ≡ "keywords" and spelling ≡ "if"
+                }
+                default then pass
+            }
+        }
+
+        assert saw_dup
+    }
+
+    test "rejects paired packs with mismatched canonical key sets" {
+        let string first_toml ← «
+            [pack]
+            id = "en"
+            schema_version = 2
+
+            [keywords]
+            si = "if"
+            sin = "elif"
+            secus = "else"
+        »
+        let string second_toml ← «
+            [pack]
+            id = "la"
+            schema_version = 2
+
+            [keywords]
+            si = "si"
+            sin = "sin"
+            secus = "secus"
+
+            [types]
+            textus = "textus"
+        »
+        mut bool saw_mismatch ← false
+
+        do {
+            let LocalePack first ← parse_reader_pack(first_toml)
+            let LocalePack second ← parse_reader_pack(second_toml)
+            verify_pack_pair(first, second)
+        }
+        catch err {
+            match err {
+                case PackPairMismatch let ?, namespace, missing_key, pack_id {
+                    saw_mismatch ← namespace ≡ "type" and missing_key ≡ "textus" and pack_id ≡ "en"
+                }
+                default then pass
+            }
+        }
+
+        assert saw_mismatch
+    }
+
+    test "enforces explicit > source > package > product precedence" {
+        let list<string> known ← ["en", "la"]
+
+        do {
+            let LocaleSelection s1 ← resolve_locale_selection(make_selector("la", "en", "en", "en"), known)
+            assert s1.locale_id ≡ "la"
+            assert selection_source_as_str(s1.origin) ≡ "explicit"
+
+            let LocaleSelection s2 ← resolve_locale_selection(make_selector(null, "la", "en", "en"), known)
+            assert s2.locale_id ≡ "la"
+            assert selection_source_as_str(s2.origin) ≡ "source"
+
+            let LocaleSelection s3 ← resolve_locale_selection(make_selector(null, null, "la", "en"), known)
+            assert s3.locale_id ≡ "la"
+            assert selection_source_as_str(s3.origin) ≡ "package"
+
+            let LocaleSelection s4 ← resolve_locale_selection(default_selector(), known)
+            assert s4.locale_id ≡ "en"
+            assert selection_source_as_str(s4.origin) ≡ "product"
+
+            let LocaleSelection s5 ← resolve_locale_selection(make_selector("la", "../bad", "fr", "en"), known)
+            assert s5.locale_id ≡ "la"
+            assert selection_source_as_str(s5.origin) ≡ "explicit"
+        }
+        catch err {
+            panic "unexpected selection error: §"(err.message)
+        }
+    }
+
+    test "rejects unknown pack ids and path traversal selectors" {
+        let list<string> known ← ["en", "la"]
+        mut bool saw_unknown ← false
+
+        do {
+            let LocaleSelection ? ← resolve_locale_selection(make_selector(null, "fr", null, "en"), known)
+        }
+        catch err {
+            match err {
+                case UnknownPack let ?, locale_id {
+                    saw_unknown ← locale_id ≡ "fr"
+                }
+                default then pass
+            }
+        }
+
+        assert saw_unknown
+
+        mut bool saw_invalid ← false
+
+        do {
+            let LocaleSelection ? ← resolve_locale_selection(make_selector("../en", null, null, "en"), known)
+        }
+        catch err {
+            match err {
+                case InvalidLocaleId let ?, locale_id {
+                    saw_invalid ← locale_id ≡ "../en"
+                }
+                default then pass
+            }
+        }
+
+        assert saw_invalid
+    }
+
+    test "rejects merging library fragment for a different locale" {
+        let string en_toml ← «
+            [pack]
+            id = "en"
+            schema_version = 2
+        »
+        let string la_frag ← «
+            [pack]
+            id = "la"
+            schema_version = 2
+        »
+        mut bool saw_cross_merge ← false
+
+        do {
+            let LocalePack en_pack ← parse_reader_pack(en_toml)
+            let LibraryMemberPack frag ← parse_library_pack(la_frag)
+            let LocalePack ? ← merge_library_members(en_pack, frag)
+        }
+        catch err {
+            match err {
+                case MalformedPack let ?, ? then saw_cross_merge ← true
+                default then pass
+            }
+        }
+
+        assert saw_cross_merge
+    }
+}

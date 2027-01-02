@@ -1,0 +1,457 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Bidirectional Sealed Lookup}
+\texttt{native/radix-locale/src/lookup.fab} provides bidirectional lookup
+(spelling $\to$ canonical ID and canonical ID $\to$ spelling) over a sealed
+\texttt{LocalePack} across all four disjoint namespaces: keywords, annotations,
+types, and scoped provider members.
+
+\subsection*{Strict Refusal Rules}
+\begin{itemize}
+  \item Every miss throws \texttt{LookupError::Missing} carrying the active
+        \texttt{pack\_id}, \texttt{namespace}, and original \texttt{key}.
+  \item No cross-pack fallback, no Latin alias fallback, no identifier
+        translation, and no diagnostic-prose formatting occur here.
+  \item Policy-word lookups (\texttt{conversion\_policy\_id},
+        \texttt{reduction\_policy\_id}, \texttt{sort\_policy\_id}) enforce the
+        exact policy key sets from \texttt{crates/radix-locale/src/lib.rs}.
+\end{itemize}
+
++++ faber
+# Bidirectional sealed reader-pack lookup across disjoint namespaces (C5 / #5009).
+# Returns canonical IDs, spellings, or LookupError with the original key.
+import from "./pack" let pk
+
+const list<string> CONVERSION_POLICY_KEYS = ["le", "be", "hex", "bin", "oct", "code", "floor", "ceil", "trunc", "half_even"]
+
+const list<string> REDUCTION_POLICY_KEYS = ["summa", "factum", "maxima", "minima", "argmaxima", "argminima", "omnia", "quilibet", "numeratio", "prima"]
+
+const list<string> SORT_POLICY_KEYS = ["ascendens", "descendens"]
+
+@ public
+union LookupError {
+    @ shared
+    string message
+
+    Missing {
+        string pack_id
+        pk.LocaleNamespace namespace
+        string key
+    }
+}
+
+fn not_found(pk.LocalePack pack, pk.LocaleNamespace namespace, string key) → LookupError {
+    let string ns ← pk.namespace_as_str(namespace)
+    return variant Missing { message ← "§ '§' not found in pack '§'"(ns, key, pack.id), pack_id ← pack.id, namespace ← namespace, key ← key }
+}
+
+fn require_entry(pk.LocalePack pack, pk.LocaleNamespace namespace, map<string, string> table, string key) → string ⇥ LookupError {
+    let string ∪ none found ← table.get(key)
+
+    if found ⊨ none then throw not_found(pack, namespace, key)
+
+    return found
+}
+
+@ public
+fn keyword_id_for_spelling(pk.LocalePack pack, string spelling) → string ⇥ LookupError {
+    return require_entry(pack, pk.namespace_keyword(), pack.keywords_by_spelling, spelling)
+}
+
+@ public
+fn keyword_spelling_for_id(pk.LocalePack pack, string canonical_id) → string ⇥ LookupError {
+    return require_entry(pack, pk.namespace_keyword(), pack.keywords_by_id, canonical_id)
+}
+
+@ public
+fn keyword_id_opt(pk.LocalePack pack, string spelling) → string ∪ none {
+    return pack.keywords_by_spelling.get(spelling)
+}
+
+@ public
+fn keyword_spelling_opt(pk.LocalePack pack, string canonical_id) → string ∪ none {
+    return pack.keywords_by_id.get(canonical_id)
+}
+
+@ public
+fn annotation_id_for_spelling(pk.LocalePack pack, string spelling) → string ⇥ LookupError {
+    return require_entry(pack, pk.namespace_annotation(), pack.annotations_by_spelling, spelling)
+}
+
+@ public
+fn annotation_spelling_for_id(pk.LocalePack pack, string canonical_id) → string ⇥ LookupError {
+    return require_entry(pack, pk.namespace_annotation(), pack.annotations_by_id, canonical_id)
+}
+
+@ public
+fn annotation_id_opt(pk.LocalePack pack, string spelling) → string ∪ none {
+    return pack.annotations_by_spelling.get(spelling)
+}
+
+@ public
+fn annotation_spelling_opt(pk.LocalePack pack, string canonical_id) → string ∪ none {
+    return pack.annotations_by_id.get(canonical_id)
+}
+
+@ public
+fn type_id_for_spelling(pk.LocalePack pack, string spelling) → string ⇥ LookupError {
+    return require_entry(pack, pk.namespace_type(), pack.types_by_spelling, spelling)
+}
+
+@ public
+fn type_spelling_for_id(pk.LocalePack pack, string canonical_id) → string ⇥ LookupError {
+    return require_entry(pack, pk.namespace_type(), pack.types_by_id, canonical_id)
+}
+
+@ public
+fn type_id_opt(pk.LocalePack pack, string spelling) → string ∪ none {
+    return pack.types_by_spelling.get(spelling)
+}
+
+@ public
+fn type_spelling_opt(pk.LocalePack pack, string canonical_id) → string ∪ none {
+    return pack.types_by_id.get(canonical_id)
+}
+
+@ public
+fn defines_library_identity(pk.LocalePack pack, pk.LibraryIdentity identity) → bool {
+    return pk.identity_key(identity) ∈ pack.defined_identities
+}
+
+@ public
+fn member_canonical_for_surface(pk.LocalePack pack, pk.LibraryIdentity identity, string ∪ none owner, pk.MemberKind kind, string surface) → string ⇥ LookupError {
+    let string skey ← pk.member_surface_key(identity, owner, kind, surface)
+    let string ∪ none found ← pack.members_by_surface.get(skey)
+
+    if found ⊨ none then throw not_found(pack, pk.namespace_provider_member(), surface)
+
+    return found
+}
+
+@ public
+fn member_surface_for_canonical(pk.LocalePack pack, pk.LibraryIdentity identity, string ∪ none owner, pk.MemberKind kind, string canonical) → string ⇥ LookupError {
+    let string ckey ← pk.member_canonical_key(identity, owner, kind, canonical)
+    let string ∪ none found ← pack.members_by_canonical.get(ckey)
+
+    if found ⊨ none then throw not_found(pack, pk.namespace_provider_member(), canonical)
+
+    return found
+}
+
+@ public
+fn member_surfaces_for_canonical(pk.LocalePack pack, pk.LibraryIdentity identity, string ∪ none owner, pk.MemberKind kind, string canonical) → list<string> {
+    let string ckey ← pk.member_canonical_key(identity, owner, kind, canonical)
+    let list<string> ∪ none found ← pack.member_surfaces_by_canonical.get(ckey)
+
+    if found ⊨ none then return []
+
+    let list<string> copied ← copy found
+    return copied
+}
+
+fn policy_id_for_spelling(pk.LocalePack pack, string spelling, list<string> allowed_keys) → string ⇥ LookupError {
+    let string key ← keyword_id_for_spelling(pack, spelling)
+
+    if key ∉ allowed_keys then throw not_found(pack, pk.namespace_keyword(), spelling)
+
+    return key
+}
+
+@ public
+fn conversion_policy_id(pk.LocalePack pack, string spelling) → string ⇥ LookupError {
+    return policy_id_for_spelling(pack, spelling, CONVERSION_POLICY_KEYS)
+}
+
+@ public
+fn reduction_policy_id(pk.LocalePack pack, string spelling) → string ⇥ LookupError {
+    return policy_id_for_spelling(pack, spelling, REDUCTION_POLICY_KEYS)
+}
+
+@ public
+fn sort_policy_id(pk.LocalePack pack, string spelling) → string ⇥ LookupError {
+    return policy_id_for_spelling(pack, spelling, SORT_POLICY_KEYS)
+}
+
+@ public
+fn lookup_id(pk.LocalePack pack, pk.LocaleNamespace namespace, string spelling) → string ⇥ LookupError {
+    switch pk.namespace_as_str(namespace) {
+        case "keyword" then return keyword_id_for_spelling(pack, spelling)
+        case "annotation" then return annotation_id_for_spelling(pack, spelling)
+        case "type" then return type_id_for_spelling(pack, spelling)
+        default then throw not_found(pack, pk.namespace_provider_member(), spelling)
+    }
+}
+
+@ public
+fn lookup_spelling(pk.LocalePack pack, pk.LocaleNamespace namespace, string canonical_id) → string ⇥ LookupError {
+    switch pk.namespace_as_str(namespace) {
+        case "keyword" then return keyword_spelling_for_id(pack, canonical_id)
+        case "annotation" then return annotation_spelling_for_id(pack, canonical_id)
+        case "type" then return type_spelling_for_id(pack, canonical_id)
+        default then throw not_found(pack, pk.namespace_provider_member(), canonical_id)
+    }
+}
+
++++ faber test
+import from "faber:fs"
+import from "./pack" let pk
+
+fn load_store() → pk.LocalePackStore {
+    do {
+        let pk.LocalePack en_base ← pk.parse_reader_pack(fs.read_file<string>("locale/en/pack.toml"))
+        let pk.LibraryMemberPack en_frag ← pk.parse_library_pack(fs.read_file<string>("native/norma/locale/en/pack.toml"))
+        let pk.LocalePack en_pack ← pk.merge_library_members(en_base, en_frag)
+        let pk.LocalePack la_base ← pk.parse_reader_pack(fs.read_file<string>("locale/la/pack.toml"))
+        let pk.LibraryMemberPack la_frag ← pk.parse_library_pack(fs.read_file<string>("native/norma/locale/la/pack.toml"))
+        let pk.LocalePack la_pack ← pk.merge_library_members(la_base, la_frag)
+        pk.verify_pack_pair(en_pack, la_pack)
+        return pk.new_pack_store([en_pack, la_pack])
+    }
+    catch err {
+        panic "failed to load test store: §"(err)
+    }
+}
+
+fn assert_missing(pk.LocaleNamespace expected_ns, string expected_pack, string expected_key, LookupError err) → void {
+    match err {
+        case Missing let ?, pack_id, namespace, key {
+            assert pack_id ≡ expected_pack
+            assert pk.namespace_as_str(namespace) ≡ pk.namespace_as_str(expected_ns)
+            assert key ≡ expected_key
+        }
+    }
+}
+
+describe "bidirectional sealed lookup" {
+    test "resolves keywords, annotations, types, and provider members in en and la" {
+        let pk.LocalePackStore store ← load_store()
+        let pk.LibraryIdentity text_id ← pk.make_library_identity("norma", ["text"])
+
+        do {
+            let _ en_sel ← pk.select_pack(store, pk.make_selector("en", null, null))
+            let pk.LocalePack en_pack ← en_sel.pack
+            assert keyword_id_for_spelling(en_pack, "fn") ≡ "functio"
+            assert keyword_spelling_for_id(en_pack, "functio") ≡ "fn"
+            assert keyword_id_for_spelling(en_pack, "mut") ≡ "varia"
+            assert keyword_id_for_spelling(en_pack, "exclusive") ≡ "ante"
+            assert keyword_spelling_for_id(en_pack, "scan_exclusive") ≡ "exclusive"
+            assert keyword_id_for_spelling(en_pack, "field") ≡ "ager"
+            assert annotation_id_for_spelling(en_pack, "description") ≡ "descriptio"
+            assert annotation_spelling_for_id(en_pack, "descriptio") ≡ "description"
+            assert annotation_id_for_spelling(en_pack, "field") ≡ "field"
+            assert type_id_for_spelling(en_pack, "string") ≡ "textus"
+            assert type_spelling_for_id(en_pack, "textus") ≡ "string"
+            assert type_id_for_spelling(en_pack, "record") ≡ "ratio"
+            assert annotation_id_for_spelling(en_pack, "ratio") ≡ "ratio"
+            assert defines_library_identity(en_pack, text_id)
+            assert member_canonical_for_surface(en_pack, text_id, null, pk.MemberKind.Function, "reverse") ≡ "reverse"
+            assert member_surface_for_canonical(en_pack, text_id, null, pk.MemberKind.Function, "reverse") ≡ "reverse"
+
+            let _ la_sel ← pk.select_pack(store, pk.make_selector("la", null, null))
+            let pk.LocalePack la_pack ← la_sel.pack
+            assert keyword_id_for_spelling(la_pack, "functio") ≡ "functio"
+            assert keyword_spelling_for_id(la_pack, "functio") ≡ "functio"
+            assert keyword_id_for_spelling(la_pack, "ager") ≡ "ager"
+            assert annotation_id_for_spelling(la_pack, "descriptio") ≡ "descriptio"
+            assert annotation_spelling_for_id(la_pack, "descriptio") ≡ "descriptio"
+            assert type_id_for_spelling(la_pack, "textus") ≡ "textus"
+            assert type_spelling_for_id(la_pack, "textus") ≡ "textus"
+            assert member_canonical_for_surface(la_pack, text_id, null, pk.MemberKind.Function, "retorta") ≡ "reverse"
+            assert member_surface_for_canonical(la_pack, text_id, null, pk.MemberKind.Function, "reverse") ≡ "retorta"
+        }
+        catch err {
+            panic "unexpected lookup failure: §"(err)
+        }
+    }
+
+    test "keeps namespaces strictly separate" {
+        let pk.LocalePackStore store ← load_store()
+
+        do {
+            let _ en_sel ← pk.select_pack(store, pk.make_selector("en", null, null))
+            let pk.LocalePack en_pack ← en_sel.pack
+
+            mut bool rejected_type_as_kw ← false
+
+            do {
+                let string ? ← keyword_id_for_spelling(en_pack, "string")
+            }
+            catch err {
+                assert_missing(pk.LocaleNamespace.Keyword, "en", "string", err)
+                rejected_type_as_kw ← true
+            }
+
+            assert rejected_type_as_kw
+
+            mut bool rejected_ann_as_kw ← false
+
+            do {
+                let string ? ← keyword_id_for_spelling(en_pack, "description")
+            }
+            catch err {
+                assert_missing(pk.LocaleNamespace.Keyword, "en", "description", err)
+                rejected_ann_as_kw ← true
+            }
+
+            assert rejected_ann_as_kw
+
+            mut bool rejected_kw_as_type ← false
+
+            do {
+                let string ? ← type_id_for_spelling(en_pack, "fn")
+            }
+            catch err {
+                assert_missing(pk.LocaleNamespace.TypeName, "en", "fn", err)
+                rejected_kw_as_type ← true
+            }
+
+            assert rejected_kw_as_type
+
+            mut bool rejected_kw_as_ann ← false
+
+            do {
+                let string ? ← annotation_id_for_spelling(en_pack, "fn")
+            }
+            catch err {
+                assert_missing(pk.LocaleNamespace.Annotation, "en", "fn", err)
+                rejected_kw_as_ann ← true
+            }
+
+            assert rejected_kw_as_ann
+        }
+        catch err {
+            panic "unexpected store failure: §"(err)
+        }
+    }
+
+    test "refuses cross-pack mixing and unmapped identifier translation" {
+        let pk.LocalePackStore store ← load_store()
+        let pk.LibraryIdentity text_id ← pk.make_library_identity("norma", ["text"])
+
+        do {
+            let _ en_sel ← pk.select_pack(store, pk.make_selector("en", null, null))
+            let pk.LocalePack en_pack ← en_sel.pack
+            let _ la_sel ← pk.select_pack(store, pk.make_selector("la", null, null))
+            let pk.LocalePack la_pack ← la_sel.pack
+
+            mut bool saw_la_kw_in_en ← false
+
+            do {
+                let string ? ← keyword_id_for_spelling(en_pack, "functio")
+            }
+            catch err {
+                assert_missing(pk.LocaleNamespace.Keyword, "en", "functio", err)
+                saw_la_kw_in_en ← true
+            }
+
+            assert saw_la_kw_in_en
+
+            mut bool saw_la_ty_in_en ← false
+
+            do {
+                let string ? ← type_id_for_spelling(en_pack, "textus")
+            }
+            catch err {
+                assert_missing(pk.LocaleNamespace.TypeName, "en", "textus", err)
+                saw_la_ty_in_en ← true
+            }
+
+            assert saw_la_ty_in_en
+
+            mut bool saw_en_kw_in_la ← false
+
+            do {
+                let string ? ← keyword_id_for_spelling(la_pack, "fn")
+            }
+            catch err {
+                assert_missing(pk.LocaleNamespace.Keyword, "la", "fn", err)
+                saw_en_kw_in_la ← true
+            }
+
+            assert saw_en_kw_in_la
+
+            mut bool saw_en_member_in_la ← false
+
+            do {
+                let string ? ← member_canonical_for_surface(la_pack, text_id, null, pk.MemberKind.Function, "reverse")
+            }
+            catch err {
+                assert_missing(pk.LocaleNamespace.ProviderMember, "la", "reverse", err)
+                saw_en_member_in_la ← true
+            }
+
+            assert saw_en_member_in_la
+
+            mut bool saw_unmapped_ident ← false
+
+            do {
+                let string ? ← member_canonical_for_surface(en_pack, text_id, null, pk.MemberKind.Function, "my_user_helper")
+            }
+            catch err {
+                assert_missing(pk.LocaleNamespace.ProviderMember, "en", "my_user_helper", err)
+                saw_unmapped_ident ← true
+            }
+
+            assert saw_unmapped_ident
+        }
+        catch err {
+            panic "unexpected store failure: §"(err)
+        }
+    }
+
+    test "isolates repeated locale selections in one process" {
+        let pk.LocalePackStore store ← load_store()
+
+        do {
+            let _ first ← pk.select_pack(store, pk.make_selector("en", null, null))
+            assert keyword_id_for_spelling(first.pack, "fn") ≡ "functio"
+            assert keyword_id_opt(first.pack, "functio") ⊨ none
+
+            let _ second ← pk.select_pack(store, pk.make_selector("la", "en", "en"))
+            assert keyword_id_for_spelling(second.pack, "functio") ≡ "functio"
+            assert keyword_id_opt(second.pack, "fn") ⊨ none
+
+            let _ third ← pk.select_pack(store, pk.make_selector(null, "en", "la"))
+            assert keyword_id_for_spelling(third.pack, "fn") ≡ "functio"
+            assert keyword_id_opt(third.pack, "functio") ⊨ none
+            assert keyword_id_for_spelling(second.pack, "functio") ≡ "functio"
+        }
+        catch err {
+            panic "unexpected repeated selection failure: §"(err)
+        }
+    }
+
+    test "resolves policy words strictly by category" {
+        let pk.LocalePackStore store ← load_store()
+
+        do {
+            let _ en_sel ← pk.select_pack(store, pk.make_selector("en", null, null))
+            let pk.LocalePack en_pack ← en_sel.pack
+            assert conversion_policy_id(en_pack, "le") ≡ "le"
+            assert reduction_policy_id(en_pack, "sum") ≡ "summa"
+            assert sort_policy_id(en_pack, "asc") ≡ "ascendens"
+
+            let _ la_sel ← pk.select_pack(store, pk.make_selector("la", null, null))
+            let pk.LocalePack la_pack ← la_sel.pack
+            assert reduction_policy_id(la_pack, "summa") ≡ "summa"
+            assert sort_policy_id(la_pack, "descendens") ≡ "descendens"
+
+            mut bool rejected_wrong_policy ← false
+
+            do {
+                let string ? ← sort_policy_id(en_pack, "sum")
+            }
+            catch err {
+                assert_missing(pk.LocaleNamespace.Keyword, "en", "sum", err)
+                rejected_wrong_policy ← true
+            }
+
+            assert rejected_wrong_policy
+        }
+        catch err {
+            panic "unexpected policy lookup failure: §"(err)
+        }
+    }
+}
