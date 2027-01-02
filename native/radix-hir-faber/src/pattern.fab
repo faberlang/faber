@@ -1,0 +1,856 @@
++++ toml
+locale = "en"
+
++++ faber
+# Match-arm layout, switch/match dispatch, and recursive pattern emission (F5 / #5042).
+# Mirrors `crates/radix-hir-faber/src/pattern.rs` and `expr/control.rs` dispatch helpers.
+# Fails explicitly via `PrinterError` on missing pattern/child IDs or invalid arm bodies.
+import from "radix-types:ids"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "./writer" let w
+import from "./state" let st
+import from "./literal" let lit_mod
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./types" let types_mod
+
+# --- Pattern family marker for record/tensor type patterns ---
+
+@ public
+enum PatternFamily {
+    Record,
+    Tensor
+}
+
+# --- Arm and policy-dispatch specifications ---
+
+@ public
+class MatchArmSpec {
+    let list<hir.HirPatternId> patterns
+    let hir.HirBlockId ∪ none body_block
+    let hir.HirExprId ∪ none body_expr
+}
+
+@ public
+fn match_arm_block(list<hir.HirPatternId> patterns, hir.HirBlockId body_block) → MatchArmSpec {
+    return MatchArmSpec { patterns ← patterns, body_block ← body_block, body_expr ← null }
+}
+
+@ public
+fn match_arm_expr(list<hir.HirPatternId> patterns, hir.HirExprId body_expr) → MatchArmSpec {
+    return MatchArmSpec { patterns ← patterns, body_block ← null, body_expr ← body_expr }
+}
+
+@ public
+union PolicyPatternSpec {
+    Member {
+        symbol.SymbolId name
+    },
+    Wildcard,
+    Or {
+        list<PolicyPatternSpec> alts
+    }
+}
+
+@ public
+class PolicyDispatchArmSpec {
+    let bool is_default
+    let PolicyPatternSpec pattern
+    let hir.HirBlockId ∪ none body_block
+    let hir.HirExprId ∪ none body_expr
+}
+
+# --- Checked pattern lookup ---
+
+@ public
+fn lookup_pattern(st.PrinterContext ctx, hir.HirPatternId pat_id) → hir.HirPattern ⇥ st.PrinterError {
+    do {
+        return hir.module_pattern(ctx.module_ref, pat_id)
+    }
+    catch err {
+        throw variant ModuleLookupError { message ← "pattern lookup failed for index §"(pat_id.index), detail ← "index §"(pat_id.index) }
+    }
+}
+
+# --- Pattern classification helpers ---
+
+fn is_wildcard_pattern(st.PrinterContext ctx, hir.HirPatternId pat_id) → bool ⇥ st.PrinterError {
+    let hir.HirPattern pat ← lookup_pattern(ctx, pat_id)
+
+    match pat.kind {
+        case hir.HirPatternKind.Wildcard then return true
+        default then return false
+    }
+}
+
+fn arm_is_all_wildcard(st.PrinterContext ctx, MatchArmSpec arm) → bool ⇥ st.PrinterError {
+    if arm.patterns.length() ≡ 0 then return false
+
+    for from arm.patterns let pat_id {
+        if ¬ is_wildcard_pattern(ctx, pat_id) then return false
+    }
+
+    return true
+}
+
+fn single_or_alts(st.PrinterContext ctx, list<hir.HirPatternId> patterns) → list<hir.HirPatternId> ∪ none ⇥ st.PrinterError {
+    if patterns.length() ≢ 1 then return null
+
+    let hir.HirPattern pat ← lookup_pattern(ctx, patterns[0])
+
+    match pat.kind {
+        case hir.HirPatternKind.Or let alts then return alts
+        default then return null
+    }
+}
+
+fn arm_is_unit_pass_stmt(hir.HirStatement stmt) → bool {
+    match stmt.kind {
+        case hir.HirStatementKind.Pass then return true
+        default then return false
+    }
+}
+
+fn compact_arm_mode(st.FormatStyle style) → unsigned {
+    match style {
+        case st.FormatStyle.Compact then return 2
+        case st.FormatStyle.Common then return 1
+        case st.FormatStyle.Preserve or st.FormatStyle.Canonical then return 0
+    }
+}
+
+fn arm_expr_is_compact_safe(hir.HirExpression expr) → bool {
+    match expr.kind {
+        case hir.HirExpressionKind.BlockExpr let ? then return false
+        case hir.HirExpressionKind.If let ?, ?, ? then return false
+        case hir.HirExpressionKind.ReturnAwait let ? then return false
+        default then return true
+    }
+}
+
+fn arm_expr_is_compact_then(st.PrinterContext ctx, hir.HirExpression expr) → bool ⇥ st.PrinterError {
+    match expr.kind {
+        case hir.HirExpressionKind.BlockExpr let blk_id {
+            let hir.HirBlock blk ← ctx.lookup_block(blk_id)
+
+            if blk.breakable ⊭ none or blk.end ⊭ none or blk.tail_expr ⊭ none then return false
+
+            if blk.stmts.length() ≢ 1 then return false
+
+            return arm_is_unit_pass_stmt(ctx.lookup_stmt(blk.stmts[0]))
+        }
+        case hir.HirExpressionKind.If let ?, ?, ? then return false
+        default then return true
+    }
+}
+
+fn arm_stmt_is_compact_then(st.PrinterContext ctx, hir.HirStatement stmt) → bool ⇥ st.PrinterError {
+    match stmt.kind {
+        case hir.HirStatementKind.Return let ? then return true
+        case hir.HirStatementKind.ReturnThread let ? then return true
+        case hir.HirStatementKind.Break then return true
+        case hir.HirStatementKind.Continue then return true
+        case hir.HirStatementKind.IncDec let ?, ? then return true
+        case hir.HirStatementKind.Pass then return ctx.format_style ∈ [st.FormatStyle.Preserve, st.FormatStyle.Canonical]
+        case hir.HirStatementKind.Local let ? then return false
+        case hir.HirStatementKind.Expr let expr_id {
+            let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+            if ctx.presentation.discards.get(expr.hir_id.raw) ⊭ none then return false
+
+            return arm_expr_is_compact_then(ctx, expr)
+        }
+    }
+}
+
+fn try_write_compact_arm_return(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlock blk, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let hir.HirStatement stmt ← ctx.lookup_stmt(blk.stmts[0])
+
+    match stmt.kind {
+        case hir.HirStatementKind.Return let value {
+            if value ⊨ none then return false
+
+            let hir.HirExpression expr ← ctx.lookup_expr(value)
+
+            if ¬ arm_expr_is_compact_safe(expr) then return false
+
+            out.write(" ∴ ")
+            mod.emit_expr_node(ctx, hooks, value, mut out)
+            return true
+        }
+        default then return false
+    }
+}
+
+fn try_write_compact_arm_then(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlock blk, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let hir.HirStatement stmt ← ctx.lookup_stmt(blk.stmts[0])
+
+    if ¬ arm_stmt_is_compact_then(ctx, stmt) then return false
+
+    out.write(" ")
+    out.write(ctx.surface.keyword("ergo"))
+    out.write(" ")
+    let w.WriterMark mark ← out.mark()
+    mod.emit_stmt_node(ctx, hooks, blk.stmts[0], mut out)
+
+    if out.byte_len() ≻ 0 {
+        out.strip_final_newline()
+    }
+    else {
+        out.rewind(mark)
+        return false
+    }
+
+    return true
+}
+
+fn try_write_compact_arm_block(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlockId block_id, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let unsigned mode ← compact_arm_mode(ctx.format_style)
+
+    if mode ≡ 0 then return false
+
+    let hir.HirBlock blk ← ctx.lookup_block(block_id)
+
+    if blk.tail_expr ⊭ none or blk.stmts.length() ≢ 1 then return false
+
+    if mode ≡ 2 and try_write_compact_arm_return(ctx, hooks, blk, mut out) then return true
+
+    return try_write_compact_arm_then(ctx, hooks, blk, mut out)
+}
+
+fn write_arm_block_braced(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirBlock blk ← ctx.lookup_block(block_id)
+    let bool is_empty ← blk.stmts.length() ≡ 0 and blk.tail_expr ⊨ none
+    let bool is_pass_only ← blk.tail_expr ⊨ none and blk.stmts.length() ≡ 1 and arm_is_unit_pass_stmt(ctx.lookup_stmt(blk.stmts[0]))
+    let bool collapse_empty ← ctx.format_style ∈ [st.FormatStyle.Compact, st.FormatStyle.Common]
+
+    if collapse_empty and (is_empty or is_pass_only) {
+        out.write(" {}")
+        return
+    }
+
+    out.writeln(" {")
+    out.indent()
+
+    if st.format_style_is_canonical(ctx.format_style) and is_empty {
+        out.writeln(ctx.surface.keyword("tacet"))
+    }
+    else {
+        for from blk.stmts let stmt_id {
+            mod.emit_stmt_node(ctx, hooks, stmt_id, mut out)
+        }
+
+        if blk.tail_expr ⊭ none {
+            mod.emit_expr_node(ctx, hooks, blk.tail_expr, mut out)
+            out.newline()
+        }
+    }
+
+    out.dedent()
+    out.write("}")
+}
+
+# --- Recursive pattern emitters ---
+
+@ public
+fn write_binding_patterns(st.PrinterContext ctx, names_mod.NameTable names, list<hir.HirPatternId> pat_ids, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from pat_ids at [idx] let pat_id {
+        if idx ≻ 0 {
+            out.write(", ")
+        }
+
+        if is_wildcard_pattern(ctx, pat_id) {
+            # Payload slots that bind nothing emit the name hole `?`, never `_`.
+            out.write("?")
+            continue
+        }
+
+        write_pattern(ctx, names, pat_id, mut out)
+    }
+}
+
+@ public
+fn write_arm_patterns(st.PrinterContext ctx, names_mod.NameTable names, list<hir.HirPatternId> pat_ids, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from pat_ids at [idx] let pat_id {
+        if idx ≻ 0 {
+            out.write(" ")
+            out.write(ctx.surface.keyword("cum"))
+            out.write(" ")
+        }
+
+        write_pattern(ctx, names, pat_id, mut out)
+    }
+}
+
+fn write_or_pattern(st.PrinterContext ctx, names_mod.NameTable names, list<hir.HirPatternId> alts, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from alts at [idx] let alt_id {
+        if idx ≻ 0 {
+            out.write(" ")
+            out.write(ctx.surface.keyword("aut"))
+            out.write(" ")
+        }
+
+        write_pattern(ctx, names, alt_id, mut out)
+    }
+}
+
+fn write_variant_pattern(st.PrinterContext ctx, names_mod.NameTable names, ids.DefId def_id, list<hir.HirPatternId> fields, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string spelling ← names_mod.resolve_variant_spelling(ctx, names, def_id, true)
+    out.write(spelling)
+
+    if fields.length() ≻ 0 {
+        out.write(" ")
+        out.write(ctx.surface.keyword("sit"))
+        out.write(" ")
+        write_binding_patterns(ctx, names, fields, mut out)
+    }
+}
+
+@ public
+fn write_pattern_node(st.PrinterContext ctx, names_mod.NameTable names, hir.HirPattern pat, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match pat.kind {
+        case hir.HirPatternKind.Wildcard then out.write("_")
+        case hir.HirPatternKind.Binding let def_id, name {
+            let symbol.SymbolId resolved ← names_mod.resolve_binding_symbol(names, def_id, name)
+            out.write(ctx.resolve_symbol(resolved))
+        }
+        case hir.HirPatternKind.Alias let def_id, name, inner {
+            write_pattern(ctx, names, inner, mut out)
+            let symbol.SymbolId resolved ← names_mod.resolve_binding_symbol(names, def_id, name)
+            out.write(" ")
+            out.write(ctx.surface.keyword("ut"))
+            out.write(" ")
+            out.write(ctx.resolve_symbol(resolved))
+        }
+        case hir.HirPatternKind.Variant let def_id, fields then write_variant_pattern(ctx, names, def_id, fields, mut out)
+        case hir.HirPatternKind.Or let alts then write_or_pattern(ctx, names, alts, mut out)
+        case hir.HirPatternKind.LiteralPat let lit then lit_mod.write_literal(lit, ctx, mut out)
+    }
+}
+
+@ public
+fn write_pattern(st.PrinterContext ctx, names_mod.NameTable names, hir.HirPatternId pat_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirPattern pat ← lookup_pattern(ctx, pat_id)
+    write_pattern_node(ctx, names, pat, mut out)
+}
+
+@ public
+fn write_negated_literal_pattern(st.PrinterContext ctx, hir.HirLiteral lit, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write("-")
+    lit_mod.write_literal(lit, ctx, mut out)
+}
+
+@ public
+fn write_family_pattern(st.PrinterContext ctx, names_mod.NameTable names, PatternFamily family, ids.DefId ∪ none binding_def, symbol.SymbolId ∪ none binding_name, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match family {
+        case Record then out.write(ctx.surface.type_name("ratio"))
+        case Tensor then out.write(ctx.surface.type_name("tensor"))
+    }
+
+    if binding_def ⊭ none and binding_name ⊭ none {
+        let symbol.SymbolId resolved ← names_mod.resolve_binding_symbol(names, binding_def, binding_name)
+        out.write(" ")
+        out.write(ctx.surface.keyword("ut"))
+        out.write(" ")
+        out.write(ctx.resolve_symbol(resolved))
+    }
+}
+
+@ public
+fn write_type_test_pattern(st.PrinterContext ctx, names_mod.NameTable names, ids.TypeId ty, ids.DefId ∪ none candidate, ids.DefId ∪ none binding_def, symbol.SymbolId ∪ none binding_name, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if candidate ⊭ none {
+        out.write(names_mod.name_for_def_imported(ctx, names, candidate))
+    }
+    else {
+        out.write(types_mod.type_to_faber(ctx, names, ty))
+    }
+
+    if binding_def ⊭ none and binding_name ⊭ none {
+        let symbol.SymbolId resolved ← names_mod.resolve_binding_symbol(names, binding_def, binding_name)
+        out.write(" ")
+        out.write(ctx.surface.keyword("sit"))
+        out.write(" ")
+        out.write(ctx.resolve_symbol(resolved))
+    }
+}
+
+# --- Arm body and full match/switch dispatch emitters ---
+
+fn write_arm_body(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlockId ∪ none body_block, hir.HirExprId ∪ none body_expr, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if body_block ⊭ none {
+        if try_write_compact_arm_block(ctx, hooks, body_block, mut out) {
+            out.newline()
+            return
+        }
+
+        write_arm_block_braced(ctx, hooks, body_block, mut out)
+        out.newline()
+        return
+    }
+
+    if body_expr ⊨ none {
+        throw variant UnknownNodeKind { message ← "match arm missing both body_block and body_expr", family ← "match_arm", detail ← "empty_body", node_id ← 0 }
+    }
+
+    out.writeln(" {")
+    out.indent()
+    mod.emit_expr_node(ctx, hooks, body_expr, mut out)
+    out.newline()
+    out.dedent()
+    out.writeln("}")
+}
+
+@ public
+fn write_match_arm_body(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlockId ∪ none body_block, hir.HirExprId ∪ none body_expr, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if body_block ⊭ none {
+        let hir.HirBlock blk ← ctx.lookup_block(body_block)
+
+        for from blk.stmts let stmt_id {
+            mod.emit_stmt_node(ctx, hooks, stmt_id, mut out)
+        }
+
+        if blk.tail_expr ⊭ none {
+            mod.emit_expr_node(ctx, hooks, blk.tail_expr, mut out)
+            out.newline()
+        }
+
+        return
+    }
+
+    if body_expr ⊨ none {
+        throw variant UnknownNodeKind { message ← "match arm missing both body_block and body_expr", family ← "match_arm", detail ← "empty_body", node_id ← 0 }
+    }
+
+    mod.emit_expr_node(ctx, hooks, body_expr, mut out)
+    out.newline()
+}
+
+fn write_arm_head(st.PrinterContext ctx, names_mod.NameTable names, MatchArmSpec arm, bool is_default, bool authored_elige, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if is_default {
+        out.write(ctx.surface.keyword("ceterum"))
+        return
+    }
+
+    out.write(ctx.surface.keyword("casu"))
+    out.write(" ")
+
+    if authored_elige {
+        let list<hir.HirPatternId> ∪ none alts ← single_or_alts(ctx, arm.patterns)
+
+        if alts ⊭ none {
+            for from alts at [idx] let alt_id {
+                if idx ≻ 0 {
+                    out.write(", ")
+                }
+
+                write_pattern(ctx, names, alt_id, mut out)
+            }
+
+            return
+        }
+    }
+
+    write_arm_patterns(ctx, names, arm.patterns, mut out)
+}
+
+@ public
+fn write_match_arms(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, list<MatchArmSpec> arms, bool authored_elige, bool authored_default, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let unsigned total ← arms.length()
+
+    for from arms at [idx] let arm {
+        let bool is_last ← idx + 1 ≡ total
+        let bool is_default ← authored_default and is_last and arm_is_all_wildcard(ctx, arm)
+        write_arm_head(ctx, names, arm, is_default, authored_elige, mut out)
+        write_arm_body(ctx, hooks, arm.body_block, arm.body_expr, mut out)
+    }
+}
+
+@ public
+fn write_match_expr(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, list<hir.HirExprId> scrutinees, list<MatchArmSpec> arms, bool exhaustive, bool authored_elige, bool authored_default, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if scrutinees.length() ≡ 0 {
+        throw variant UnknownNodeKind { message ← "match expression missing scrutinees", family ← "match", detail ← "empty_scrutinees", node_id ← 0 }
+    }
+
+    let bool use_elige ← authored_elige and ¬ exhaustive and scrutinees.length() ≡ 1
+    let bool use_default ← use_elige or authored_default
+    let string head_key ← when use_elige then "elige" else "discerne"
+    out.write(ctx.surface.keyword(head_key))
+
+    if exhaustive {
+        out.write(" ")
+        out.write(ctx.surface.keyword("omnia"))
+    }
+
+    out.write(" ")
+
+    for from scrutinees at [idx] let scrut_id {
+        if idx ≻ 0 {
+            out.write(" ")
+            out.write(ctx.surface.keyword("cum"))
+            out.write(" ")
+        }
+
+        mod.emit_expr_node(ctx, hooks, scrut_id, mut out)
+    }
+
+    out.writeln(" {")
+    out.indent()
+    write_match_arms(ctx, hooks, names, arms, use_elige, use_default, mut out)
+    out.dedent()
+    out.write("}")
+}
+
+@ public
+fn write_policy_pattern(st.PrinterContext ctx, PolicyPatternSpec pat, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match pat {
+        case Member let name then out.write(ctx.resolve_symbol(name))
+        case Wildcard then out.write("_")
+        case Or let alts {
+            for from alts at [idx] let alt {
+                if idx ≻ 0 {
+                    out.write(" ")
+                    out.write(ctx.surface.keyword("aut"))
+                    out.write(" ")
+                }
+
+                write_policy_pattern(ctx, alt, mut out)
+            }
+        }
+    }
+}
+
+@ public
+fn write_policy_dispatch(st.PrinterContext ctx, mod.PrinterHooks hooks, symbol.SymbolId param, list<PolicyDispatchArmSpec> arms, bool exhaustive, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("discerne"))
+
+    if exhaustive {
+        out.write(" ")
+        out.write(ctx.surface.keyword("omnia"))
+    }
+
+    out.write(" ")
+    out.write(ctx.resolve_symbol(param))
+    out.writeln(" {")
+    out.indent()
+
+    for from arms let arm {
+        if arm.is_default {
+            out.write(ctx.surface.keyword("ceterum"))
+        }
+        else {
+            out.write(ctx.surface.keyword("casu"))
+            out.write(" ")
+            write_policy_pattern(ctx, arm.pattern, mut out)
+        }
+
+        write_arm_body(ctx, hooks, arm.body_block, arm.body_expr, mut out)
+    }
+
+    out.dedent()
+    out.write("}")
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./pattern" let pat_self
+
+fn load_ctx(hir.HirModule m, string locale_id, st.FormatStyle style) → st.PrinterContext {
+    do {
+        let pk.LocalePack pack ← pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id)))
+        let st.LocaleSurface surface ← st.locale_surface_from_pack(pack)
+        let st.PresentationIndex pidx ← st.presentation_index_from(m.presentation, m.interner)
+        let st.ModuleDefIndex midx ← st.module_def_index_from(m, st.imported_spellings_empty())
+        return st.printer_context_new(m, surface, style, null, st.imported_spellings_empty(), st.normalizer_set_empty(), pidx, midx, st.render_state_new())
+    }
+    catch err {
+        panic "failed to load test context: §"(err)
+    }
+}
+
+fn path_hooks() → mod.PrinterHooks {
+    return mod.PrinterHooks { emit_type ← null, emit_expr ← fn (st.PrinterContext ctx, hir.HirExprId id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+        let hir.HirExpression node ← ctx.lookup_expr(id)
+
+        match node.kind {
+            case hir.HirExpressionKind.Literal let lit then mod.emit_expr_node(ctx, mod.default_hooks(), id, mut out)
+            case hir.HirExpressionKind.Path let def_id {
+                let names_mod.NameTable nt ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+                out.write(names_mod.name_for_def_imported(ctx, nt, def_id))
+            }
+            default then out.write("expr_§"(id.index))
+        }
+    }, emit_stmt ← null, emit_block ← null, emit_item ← null }
+}
+
+fn add_pat(mut hir.HirModule m, hir.HirPatternKind kind) → hir.HirPatternId {
+    return hir.module_add_pattern(mut m, kind, span_mod.span_default()) ⊥ hir.HirPatternId { unit ← m.unit, index ← 0 }
+}
+
+fn add_ret_blk(mut hir.HirModule m, u64 value) → hir.HirBlockId {
+    let span_mod.Span s0 ← span_mod.span_default()
+    let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+    let hir.HirExprId lit ← hir.module_add_int_literal(mut m, value, i64_ty, s0) ⊥ hir.HirExprId { unit ← m.unit, index ← 0 }
+    let hir.HirStmtId ret ← hir.module_add_return_stmt(mut m, lit, s0) ⊥ hir.HirStmtId { unit ← m.unit, index ← 0 }
+    return hir.module_add_block(mut m, [ret], null, s0, null) ⊥ hir.HirBlockId { unit ← m.unit, index ← 0 }
+}
+
+describe "pattern emission in en and la" {
+    test "emits wildcard, binding, alias, or, variant with name hole, and literal patterns" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.DefId v_rect ← hir.module_alloc_user_def(mut m)
+        let ids.DefId d_w ← hir.module_alloc_user_def(mut m)
+        let ids.DefId d_alias ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId s_rect ← hir.module_intern(m, "Rect")
+        let symbol.SymbolId s_w ← hir.module_intern(m, "w")
+        let symbol.SymbolId s_whole ← hir.module_intern(m, "whole")
+        let symbol.SymbolId s_hex ← hir.module_intern(m, "0xFF")
+        let ids.DefId enum_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId s_shape ← hir.module_intern(m, "Shape")
+        let hir.HirVariant v_node ← hir.HirVariant { def_id ← v_rect, name ← s_rect, fields ← empty, span ← s0 }
+        let hir.HirItemId ? ← hir.module_add_enum(mut m, enum_def, s_shape, [v_node], s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        let hir.HirPatternId p_wild ← add_pat(mut m, variant hir.HirPatternKind.Wildcard)
+        let hir.HirPatternId p_w ← add_pat(mut m, variant hir.HirPatternKind.Binding { def_id ← d_w, name ← s_w })
+        let hir.HirPatternId p_var ← add_pat(mut m, variant hir.HirPatternKind.Variant { def_id ← v_rect, fields ← [p_w, p_wild] })
+        let hir.HirPatternId p_alias ← add_pat(mut m, variant hir.HirPatternKind.Alias { def_id ← d_alias, name ← s_whole, inner ← p_var })
+        let hir.HirPatternId p_hex ← add_pat(mut m, variant hir.HirPatternKind.LiteralPat { lit ← variant hir.HirLiteral.IntText { value ← 255, text ← s_hex } })
+        let hir.HirPatternId p_one ← add_pat(mut m, variant hir.HirPatternKind.LiteralPat { lit ← variant hir.HirLiteral.Int { value ← 1 } })
+        let hir.HirPatternId p_or ← add_pat(mut m, variant hir.HirPatternKind.Or { alts ← [p_one, p_hex] })
+
+        let st.PrinterContext en ← load_ctx(m, "en", st.FormatStyle.Canonical)
+        let st.PrinterContext la ← load_ctx(m, "la", st.FormatStyle.Canonical)
+        let names_mod.NameTable en_names ← names_mod.collect_names_with_imported(m, st.imported_spellings_empty()) ⊥ names_mod.name_table_empty(u)
+
+        mut w.CodeWriter o1 ← w.new_writer()
+        mut w.CodeWriter o2 ← w.new_writer()
+        mut w.CodeWriter o3 ← w.new_writer()
+        mut w.CodeWriter o4 ← w.new_writer()
+        mut w.CodeWriter o5 ← w.new_writer()
+        mut w.CodeWriter o6 ← w.new_writer()
+
+        do {
+            write_pattern(en, en_names, p_wild, mut o1)
+            write_pattern(en, en_names, p_alias, mut o2)
+            write_pattern(en, en_names, p_or, mut o3)
+            write_pattern(la, en_names, p_alias, mut o4)
+            write_pattern(la, en_names, p_or, mut o5)
+            write_negated_literal_pattern(en, variant hir.HirLiteral.Int { value ← 3 }, mut o6)
+        }
+        catch err {
+            panic "unexpected pattern error: §"(err)
+        }
+
+        assert o1.finish() ≡ "_"
+        assert o2.finish() ≡ "Rect let w, ? as whole"
+        assert o3.finish() ≡ "1 or 0xFF"
+        assert o4.finish() ≡ "Rect sit w, ? ut whole"
+        assert o5.finish() ≡ "1 aut 0xFF"
+        assert o6.finish() ≡ "-3"
+    }
+
+    test "emits multi-arm match and switch dispatch in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let hir.HirExprId scr ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirPatternId p1 ← add_pat(mut m, variant hir.HirPatternKind.LiteralPat { lit ← variant hir.HirLiteral.Int { value ← 1 } })
+        let hir.HirPatternId p2 ← add_pat(mut m, variant hir.HirPatternKind.LiteralPat { lit ← variant hir.HirLiteral.Int { value ← 2 } })
+        let hir.HirPatternId p_or ← add_pat(mut m, variant hir.HirPatternKind.Or { alts ← [p1, p2] })
+        let hir.HirPatternId p_wild ← add_pat(mut m, variant hir.HirPatternKind.Wildcard)
+        let hir.HirBlockId b1 ← add_ret_blk(mut m, 10)
+        let hir.HirBlockId b2 ← add_ret_blk(mut m, 0)
+        let list<MatchArmSpec> arms ← [match_arm_block([p_or], b1), match_arm_block([p_wild], b2)]
+
+        let st.PrinterContext en_canon ← load_ctx(m, "en", st.FormatStyle.Canonical)
+        let st.PrinterContext la_canon ← load_ctx(m, "la", st.FormatStyle.Canonical)
+        let st.PrinterContext en_compact ← load_ctx(m, "en", st.FormatStyle.Compact)
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        mut w.CodeWriter sw_en ← w.new_writer()
+        mut w.CodeWriter sw_la ← w.new_writer()
+        mut w.CodeWriter m_en ← w.new_writer()
+        mut w.CodeWriter m_la ← w.new_writer()
+        mut w.CodeWriter m_cmp ← w.new_writer()
+
+        do {
+            write_match_expr(en_canon, path_hooks(), names, [scr], arms, false, true, true, mut sw_en)
+            write_match_expr(la_canon, path_hooks(), names, [scr], arms, false, true, true, mut sw_la)
+            write_match_expr(en_canon, path_hooks(), names, [scr, scr], arms, true, false, false, mut m_en)
+            write_match_expr(la_canon, path_hooks(), names, [scr, scr], arms, true, false, false, mut m_la)
+            write_match_expr(en_compact, path_hooks(), names, [scr], arms, false, true, true, mut m_cmp)
+        }
+        catch err {
+            panic "unexpected match emit error: §"(err)
+        }
+
+        assert sw_en.finish() ≡ "switch 1 {\n    case 1, 2 {\n        return 10\n    }\n    default {\n        return 0\n    }\n}"
+        assert sw_la.finish() ≡ "elige 1 {\n    casu 1, 2 {\n        redde 10\n    }\n    ceterum {\n        redde 0\n    }\n}"
+        assert m_en.finish() ≡ "match all 1 with 1 {\n    case 1 or 2 {\n        return 10\n    }\n    case _ {\n        return 0\n    }\n}"
+        assert m_la.finish() ≡ "discerne omnia 1 cum 1 {\n    casu 1 aut 2 {\n        redde 10\n    }\n    casu _ {\n        redde 0\n    }\n}"
+        assert m_cmp.finish() ≡ "switch 1 {\n    case 1, 2 ∴ 10\n    default ∴ 0\n}"
+    }
+
+    test "emits family and type-test patterns in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.DefId d_x ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId s_x ← hir.module_intern(m, "x")
+        let st.PrinterContext en ← load_ctx(m, "en", st.FormatStyle.Canonical)
+        let st.PrinterContext la ← load_ctx(m, "la", st.FormatStyle.Canonical)
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        mut w.CodeWriter o1 ← w.new_writer()
+        mut w.CodeWriter o2 ← w.new_writer()
+        mut w.CodeWriter o3 ← w.new_writer()
+        mut w.CodeWriter o4 ← w.new_writer()
+
+        do {
+            write_family_pattern(en, names, pat_self.PatternFamily.Record, d_x, s_x, mut o1)
+            write_family_pattern(la, names, pat_self.PatternFamily.Tensor, null, null, mut o2)
+            write_type_test_pattern(en, names, i64_ty, null, d_x, s_x, mut o3)
+            write_type_test_pattern(la, names, i64_ty, null, d_x, s_x, mut o4)
+        }
+        catch err {
+            panic "unexpected family/type-test error: §"(err)
+        }
+
+        assert o1.finish() ≡ "record as x"
+        assert o2.finish() ≡ "tensor"
+        assert o3.finish() ≡ "signed let x"
+        assert o4.finish() ≡ "signatus sit x"
+    }
+
+    test "keeps If, non-unit BlockExpr, and discard arms braced in Compact and Common styles" {
+        let ids.UnitId u ← ids.unit_id_new(5)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let hir.HirExprId scr ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId c_true ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.BoolLit { value ← true } }, bool_ty, s0) ⊥ scr
+        let hir.HirBlockId b_then ← add_ret_blk(mut m, 10)
+        let hir.HirExprId if_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.If { cond ← c_true, then_block ← b_then, else_block ← null }, null, s0) ⊥ scr
+        let hir.HirStmtId s_if ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← if_expr }, s0)
+        let hir.HirBlockId b_if_arm ← hir.module_add_block(mut m, [s_if], null, s0, null) ⊥ b_then
+
+        let hir.HirExprId blk_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.BlockExpr { block ← b_then }, null, s0) ⊥ scr
+        let hir.HirStmtId s_blk ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← blk_expr }, s0)
+        let hir.HirBlockId b_blk_arm ← hir.module_add_block(mut m, [s_blk], null, s0, null) ⊥ b_then
+
+        let hir.HirExprId disc_expr ← hir.module_add_int_literal(mut m, 42, i64_ty, s0) ⊥ scr
+        let hir.HirExpression disc_node ← hir.module_expr(m, disc_expr) ⊥ hir.HirExpression { id ← disc_expr, hir_id ← ids.hir_id_new(u, 1), kind ← variant hir.HirExpressionKind.Error, ty ← null, span ← s0 }
+        assert disc_node.hir_id.raw ≢ disc_expr.index
+        let pres.HirDiscardBinding disc ← pres.HirDiscardBinding { expr_id ← disc_node.hir_id, ty ← i64_ty, mutable ← false, await_form ← pres.HirDiscardAwait.Sync }
+        pres.presentation_record_discard(mut m.presentation, disc) ⊥ pass
+        let hir.HirStmtId s_disc ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← disc_expr }, s0)
+        let hir.HirBlockId b_disc_arm ← hir.module_add_block(mut m, [s_disc], null, s0, null) ⊥ b_then
+
+        let hir.HirPatternId p1 ← add_pat(mut m, variant hir.HirPatternKind.LiteralPat { lit ← variant hir.HirLiteral.Int { value ← 1 } })
+        let hir.HirPatternId p2 ← add_pat(mut m, variant hir.HirPatternKind.LiteralPat { lit ← variant hir.HirLiteral.Int { value ← 2 } })
+        let hir.HirPatternId p3 ← add_pat(mut m, variant hir.HirPatternKind.LiteralPat { lit ← variant hir.HirLiteral.Int { value ← 3 } })
+        let list<MatchArmSpec> arms ← [match_arm_block([p1], b_if_arm), match_arm_block([p2], b_blk_arm), match_arm_block([p3], b_disc_arm)]
+
+        let mod.PrinterHooks hooks ← mod.PrinterHooks { emit_type ← null, emit_expr ← fn (st.PrinterContext ctx, hir.HirExprId id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+            let hir.HirExpression node ← ctx.lookup_expr(id)
+
+            match node.kind {
+                case hir.HirExpressionKind.If let ?, ?, ? then out.write("if true { return 10 }")
+                case hir.HirExpressionKind.BlockExpr let ? then out.write("{ return 10 }")
+                default then mod.emit_expr_node(ctx, mod.default_hooks(), id, mut out)
+            }
+        }, emit_stmt ← fn (st.PrinterContext ctx, hir.HirStmtId id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+            let hir.HirStatement node ← ctx.lookup_stmt(id)
+
+            match node.kind {
+                case hir.HirStatementKind.Expr let eid {
+                    let hir.HirExpression enode ← ctx.lookup_expr(eid)
+
+                    match enode.kind {
+                        case hir.HirExpressionKind.If let ?, ?, ? then out.writeln("if true { return 10 }")
+                        case hir.HirExpressionKind.BlockExpr let ? then out.writeln("{ return 10 }")
+                        default then out.writeln("let signed ? ← 42")
+                    }
+                }
+                default then mod.emit_stmt_node(ctx, mod.default_hooks(), id, mut out)
+            }
+        }, emit_block ← null, emit_item ← null }
+
+        let st.PrinterContext en_cmp ← load_ctx(m, "en", st.FormatStyle.Compact)
+        let st.PrinterContext en_cmn ← load_ctx(m, "en", st.FormatStyle.Common)
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        mut w.CodeWriter out_cmp ← w.new_writer()
+        mut w.CodeWriter out_cmn ← w.new_writer()
+
+        do {
+            write_match_expr(en_cmp, hooks, names, [scr], arms, false, true, false, mut out_cmp)
+            write_match_expr(en_cmn, hooks, names, [scr], arms, false, true, false, mut out_cmn)
+        }
+        catch err {
+            panic "unexpected braced arm error: §"(err)
+        }
+
+        let string expected ← "switch 1 {\n    case 1 {\n        if true { return 10 }\n    }\n    case 2 {\n        { return 10 }\n    }\n    case 3 {\n        let signed ? ← 42\n    }\n}"
+        assert out_cmp.finish() ≡ expected
+        assert out_cmn.finish() ≡ expected
+    }
+
+    test "fails explicitly on missing pattern ID and empty match scrutinees" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        mut hir.HirModule m ← hir.module_new(u)
+        let st.PrinterContext en ← load_ctx(m, "en", st.FormatStyle.Canonical)
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+        mut w.CodeWriter out ← w.new_writer()
+        mut bool caught_pat ← false
+
+        do {
+            write_pattern(en, names, hir.HirPatternId { unit ← u, index ← 99 }, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_pat ← true
+        }
+
+        assert caught_pat
+
+        mut bool caught_scr ← false
+
+        do {
+            write_match_expr(en, mod.default_hooks(), names, empty, empty, false, false, false, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "unknown_node_kind:match"
+            caught_scr ← true
+        }
+
+        assert caught_scr
+
+        mut bool caught_arm ← false
+
+        do {
+            write_match_arm_body(en, mod.default_hooks(), null, null, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "unknown_node_kind:match_arm"
+            caught_arm ← true
+        }
+
+        assert caught_arm
+    }
+}
