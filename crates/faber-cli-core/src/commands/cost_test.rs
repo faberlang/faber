@@ -1,8 +1,10 @@
 //! Pins for `faber cost` human output and the versioned `--json` contract.
 
 use super::cost::{
-    COST_LEGEND, COST_REPORT_VERSION, CostReport, SOURCE_LINE_CAP, build_report, parse_min_class,
-    render_human, render_json_compact, test_input_path, test_site,
+    COST_LEGEND, COST_REPORT_VERSION, CostReport, CostSpanJson, SOURCE_LINE_CAP,
+    SpaceOptAlgebraicJson, SpaceOptCostJson, SpaceOptNumericProofJson, SpaceOptPendingGuardJson,
+    SpaceOptimizationCompileTimeJson, SpaceOptimizationJson, SpaceOptimizationRuntimeJson,
+    build_report, parse_min_class, render_human, render_json_compact, test_input_path, test_site,
 };
 use crate::cli::{Cli, Command};
 use clap::{CommandFactory, Parser};
@@ -688,4 +690,286 @@ fn human_renderer_strips_control_bytes_json_preserves_them() {
     assert_eq!(value["sites"][0]["name"], "mean\u{1b}[31msq");
     assert_eq!(value["sites"][0]["file"], "src/\u{1b}[31mmain.fab");
     assert_eq!(value["functions"][0]["name"], "mean\u{1b}[31msq");
+}
+
+fn synthetic_space_opt(
+    owner_function: &str,
+    selected_route: &'static str,
+    algebraic_legality: SpaceOptAlgebraicJson,
+    numeric_proof: SpaceOptNumericProofJson,
+    cost_decision: SpaceOptCostJson,
+    split_depth: Option<usize>,
+    decline_category: Option<&'static str>,
+    pending_guards: Vec<SpaceOptPendingGuardJson>,
+) -> SpaceOptimizationJson {
+    SpaceOptimizationJson {
+        owner_function: owner_function.to_owned(),
+        reduction_hir_id: 42,
+        span: CostSpanJson {
+            start: 100,
+            end: 160,
+        },
+        compile_time: SpaceOptimizationCompileTimeJson {
+            operator: "min".to_owned(),
+            space_name: Some("Dials".to_owned()),
+            rank: Some(3),
+            extents: vec![3, 3, 2],
+            capacity: Some(18),
+            capacity_text: None,
+            free_axis_indices: vec![0, 1, 2],
+            free_axis_names: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
+            dependencies_evaluated: true,
+            captured_input_count: 0,
+            algebraic_legality,
+            numeric_proof,
+            estimated_bytes: Some(240),
+            budget_bytes: 1_048_576,
+            cost_decision,
+            split_depth,
+            selected_route,
+            decline_category,
+            decline_detail: None,
+        },
+        runtime: SpaceOptimizationRuntimeJson {
+            pending_guards,
+            selectivity: "unmeasured (compile-time inspection; pruning depends on runtime inputs)",
+        },
+    }
+}
+
+#[test]
+fn space_opt_7_1_empty_space_optimizations_keeps_v1_human_and_json_identical() {
+    let report = synthetic_report(CostClass::C0);
+    assert!(report.space_optimizations.is_empty());
+    let human = render_human(&report);
+    assert!(!human.contains("space optimizations:"));
+    let compact = render_json_compact(&report).expect("compact json");
+    assert_eq!(compact, SYNTHETIC_COMPACT);
+    let value: Value = serde_json::from_str(&compact).expect("parse json");
+    assert_key_set(&value, &ROOT_KEYS);
+    assert!(value.get("space_optimizations").is_none());
+}
+
+#[test]
+fn space_opt_7_1_renders_compile_time_and_runtime_sections_cleanly() {
+    let mut report = synthetic_report(CostClass::C0);
+    report.space_optimizations.push(synthetic_space_opt(
+        "dials_min",
+        "direct",
+        SpaceOptAlgebraicJson {
+            status: "legal",
+            source_kind: Some("scalar"),
+            constant_terms: Some(0),
+            unary_terms: Some(3),
+            pair_terms: Some(3),
+            potential_layout_cells: Some(30),
+            potential_layout_bytes: Some(240),
+            decline_category: None,
+            blocking_expr_kind: None,
+            blocking_span: None,
+        },
+        SpaceOptNumericProofJson {
+            status: "proven",
+            cell_width: Some("i64"),
+            accumulator_width: Some("i64"),
+            requires_runtime_preflight: Some(false),
+            reason: None,
+        },
+        SpaceOptCostJson {
+            status: "uneconomic",
+            direct_work: Some(180),
+            factored_work: Some(909),
+            required_bytes: None,
+            budget_bytes: None,
+            min_crossover_rows: None,
+        },
+        None,
+        Some("uneconomic"),
+        Vec::new(),
+    ));
+    report.space_optimizations.push(synthetic_space_opt(
+        "bounded_grid",
+        "bounded",
+        SpaceOptAlgebraicJson {
+            status: "legal",
+            source_kind: Some("scalar"),
+            constant_terms: Some(0),
+            unary_terms: Some(2),
+            pair_terms: Some(1),
+            potential_layout_cells: Some(121),
+            potential_layout_bytes: Some(968),
+            decline_category: None,
+            blocking_expr_kind: None,
+            blocking_span: None,
+        },
+        SpaceOptNumericProofJson {
+            status: "proven",
+            cell_width: Some("i64"),
+            accumulator_width: Some("i64"),
+            requires_runtime_preflight: Some(false),
+            reason: None,
+        },
+        SpaceOptCostJson {
+            status: "uneconomic",
+            direct_work: Some(700),
+            factored_work: Some(2791),
+            required_bytes: None,
+            budget_bytes: None,
+            min_crossover_rows: None,
+        },
+        Some(1),
+        None,
+        vec![SpaceOptPendingGuardJson {
+            kind: "bounded-pilot-dense-switch",
+            tensor_count: None,
+            row_extent: None,
+            min_rows: None,
+            pilot_prefixes: Some(4),
+        }],
+    ));
+
+    let human = render_human(&report);
+    assert!(human.contains("\nspace optimizations:\n"), "{human}");
+    assert!(human.contains("extents=[3, 3, 2]"), "{human}");
+    assert!(human.contains("layout_cells=30"), "{human}");
+    assert!(
+        human.contains("cost=uneconomic(direct=180, factored=909"),
+        "{human}"
+    );
+    assert!(human.contains("route=bounded split_depth=1"), "{human}");
+    assert!(
+        human.contains("pending_guards=bounded-pilot-dense-switch(pilot_prefixes=4)"),
+        "{human}"
+    );
+    assert!(human.contains("selectivity=unmeasured"), "{human}");
+
+    let compact = render_json_compact(&report).expect("compact json");
+    let value: Value = serde_json::from_str(&compact).expect("parse json");
+    assert_eq!(
+        value["space_optimizations"]
+            .as_array()
+            .expect("array")
+            .len(),
+        2
+    );
+    assert_eq!(
+        value["space_optimizations"][0]["compile_time"]["algebraic_legality"]["status"],
+        "legal"
+    );
+    assert_eq!(
+        value["space_optimizations"][0]["compile_time"]["cost_decision"]["status"],
+        "uneconomic"
+    );
+    assert_eq!(
+        value["space_optimizations"][0]["compile_time"]["selected_route"],
+        "direct"
+    );
+    assert_eq!(
+        value["space_optimizations"][1]["compile_time"]["selected_route"],
+        "bounded"
+    );
+    assert_eq!(
+        value["space_optimizations"][1]["compile_time"]["split_depth"],
+        1
+    );
+    assert_eq!(
+        value["space_optimizations"][1]["runtime"]["pending_guards"][0]["kind"],
+        "bounded-pilot-dense-switch"
+    );
+}
+
+#[test]
+fn space_opt_7_1_human_renderer_strips_control_bytes_in_space_optimizations() {
+    let mut report = synthetic_report(CostClass::C0);
+    report.space_optimizations.push(synthetic_space_opt(
+        "bad\x1b[31mfn",
+        "direct",
+        SpaceOptAlgebraicJson {
+            status: "declined",
+            source_kind: None,
+            constant_terms: None,
+            unary_terms: None,
+            pair_terms: None,
+            potential_layout_cells: None,
+            potential_layout_bytes: None,
+            decline_category: Some("unproven-trap"),
+            blocking_expr_kind: Some("binary-div\x1b[31m".to_owned()),
+            blocking_span: Some(CostSpanJson { start: 10, end: 15 }),
+        },
+        SpaceOptNumericProofJson {
+            status: "not-evaluated",
+            cell_width: None,
+            accumulator_width: None,
+            requires_runtime_preflight: None,
+            reason: None,
+        },
+        SpaceOptCostJson {
+            status: "not-evaluated",
+            direct_work: None,
+            factored_work: None,
+            required_bytes: None,
+            budget_bytes: None,
+            min_crossover_rows: None,
+        },
+        None,
+        Some("unproven-trap"),
+        Vec::new(),
+    ));
+    let human = render_human(&report);
+    assert!(!human.contains('\u{1b}'), "{human:?}");
+    assert!(human.contains("bad[31mfn"), "{human}");
+    assert!(human.contains("binary-div[31m"), "{human}");
+}
+
+#[test]
+fn space_opt_7_1_distinguishes_unmeasured_deps_from_zero_free_axes() {
+    let mut report = synthetic_report(CostClass::C0);
+    let mut not_evaluated = synthetic_space_opt(
+        "early_decline",
+        "direct",
+        SpaceOptAlgebraicJson {
+            status: "declined",
+            source_kind: None,
+            constant_terms: None,
+            unary_terms: None,
+            pair_terms: None,
+            potential_layout_cells: None,
+            potential_layout_bytes: None,
+            decline_category: Some("filter-or-effectful-identity"),
+            blocking_expr_kind: Some("reduction-filter".to_owned()),
+            blocking_span: Some(CostSpanJson { start: 10, end: 15 }),
+        },
+        SpaceOptNumericProofJson {
+            status: "not-evaluated",
+            cell_width: None,
+            accumulator_width: None,
+            requires_runtime_preflight: None,
+            reason: None,
+        },
+        SpaceOptCostJson {
+            status: "not-evaluated",
+            direct_work: None,
+            factored_work: None,
+            required_bytes: None,
+            budget_bytes: None,
+            min_crossover_rows: None,
+        },
+        None,
+        Some("filter-or-effectful-identity"),
+        Vec::new(),
+    );
+    not_evaluated.compile_time.free_axis_indices.clear();
+    not_evaluated.compile_time.free_axis_names.clear();
+    not_evaluated.compile_time.dependencies_evaluated = false;
+
+    let mut zero_axes = not_evaluated.clone();
+    zero_axes.owner_function = "constant_body".to_owned();
+    zero_axes.compile_time.dependencies_evaluated = true;
+
+    report.space_optimizations.push(not_evaluated);
+    report.space_optimizations.push(zero_axes);
+
+    let human = render_human(&report);
+    assert!(human.contains("deps=not-evaluated"), "{human}");
+    assert!(human.contains("deps=[none]"), "{human}");
 }
