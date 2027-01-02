@@ -1,0 +1,758 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Provides unit-owned, ordered node storage and tree topology for the native
+Faber frontend (\texttt{radix\_syntax}). This module is generic over payload
+types \texttt{<D, E, S, P, T>} so it introduces no concrete AST, symbol, span,
+type, or HIR representations (concrete syntax records belong to \texttt{\#5014}).
+
+\subsection*{Invariants}
+\begin{itemize}
+  \item Every source unit owns one monotonic \texttt{NodeId} allocation order
+        starting at zero, stored in \texttt{nodes} and kept distinct from each
+        kind's storage offset (\texttt{slot}).
+  \item Each insertion appends to the unit's global node sequence and to its
+        per-kind \texttt{KindTable}, assigning a fresh occurrence identity even
+        for equal-valued payloads.
+  \item Checked lookups reject foreign-unit handles (\texttt{ForeignUnit}),
+        negative or out-of-bounds nodes (\texttt{InvalidNode}), negative or
+        out-of-bounds offsets (\texttt{InvalidSlot}), wrong node kinds
+        (\texttt{KindMismatch}), and mismatched \texttt{(node, slot)} pairs
+        (\texttt{IdMismatch}).
+  \item Parent/child links support both top-down attachment (non-null
+        \texttt{parent} argument on \texttt{insert\_*}) and bottom-up
+        attachment (\texttt{append\_child}), rejecting invalid parents without
+        consuming a \texttt{NodeId}, as well as duplicate parent assignment and
+        cycles.
+  \item Ordered iteration helpers (\texttt{all\_nodes}, \texttt{decls},
+        \texttt{exprs}, \texttt{stmts}, \texttt{patterns},
+        \texttt{type\_syntax\_entries}) return copied snapshot lists in exact
+        allocation/insertion order so callers cannot mutate internal storage.
+\end{itemize}
+
+\subsection*{Construction and Lookup API}
+Construct a unit store with \texttt{make\_syntax\_store<D, E, S, P, T>(unit)}.
+Insert with \texttt{insert\_decl}, \texttt{insert\_expr},
+\texttt{insert\_stmt}, \texttt{insert\_pattern}, and
+\texttt{insert\_type\_syntax} (passing \texttt{null} for root/unattached nodes
+or a parent \texttt{NodeId}). Read payloads with \texttt{decl},
+\texttt{expr}, \texttt{stmt}, \texttt{pattern}, and \texttt{type\_syntax}.
+Inspect topology with \texttt{node\_info}, \texttt{kind\_of},
+\texttt{parent\_of}, and \texttt{children\_of}.
+
++++ faber
+# Unit-owned, ordered syntax node storage and tree topology for `radix_syntax`.
+# Generic over payload types so concrete AST, symbol, span, type, and HIR live elsewhere.
+import from "./ids"
+
+# Typed error union returned by checked storage insertion, linking, and lookup.
+@ public
+union StorageError {
+    @ shared
+    string message
+
+    ForeignUnit {
+        signed expected_unit
+        signed actual_unit
+    },
+    InvalidNode {
+        signed node_raw
+    },
+    InvalidSlot {
+        ids.SyntaxKind kind
+        signed slot
+    },
+    KindMismatch {
+        ids.SyntaxKind expected
+        ids.SyntaxKind actual
+    },
+    IdMismatch {
+        signed node_raw
+        signed slot
+        signed stored_node_raw
+    },
+    ParentAlreadySet {
+        signed child_raw
+        signed existing_parent_raw
+        signed requested_parent_raw
+    },
+    CycleDetected {
+        signed parent_raw
+        signed child_raw
+    }
+}
+
+# One payload entry inside a per-kind storage table.
+@ public
+class KindEntry<P> {
+    let ids.NodeId node
+    let signed slot
+    let P payload
+}
+
+# Read-only snapshot of one allocated node's identity, offset, and topology.
+@ public
+class NodeInfo {
+    let ids.NodeId node
+    let ids.SyntaxKind kind
+    let signed slot
+    let ids.NodeId ∪ none parent
+    let list<ids.NodeId> children
+}
+
+# Backing record holding global node metadata and ordered child IDs.
+# Callers receive immutable `NodeInfo` snapshots rather than this record.
+@ public
+class NodeRecord {
+    let ids.NodeId node
+    let ids.SyntaxKind kind
+    let signed slot
+    mut ids.NodeId ∪ none parent = null
+    mut list<ids.NodeId> children = []
+}
+
+# Stable variant name for a storage error (useful in diagnostics and tests).
+@ public
+fn storage_error_tag(StorageError err) → string {
+    match err {
+        case ForeignUnit let ?, ?, ? then return "foreign_unit"
+        case InvalidNode let ?, ? then return "invalid_node"
+        case InvalidSlot let ?, ?, ? then return "invalid_slot"
+        case KindMismatch let ?, ?, ? then return "kind_mismatch"
+        case IdMismatch let ?, ?, ?, ? then return "id_mismatch"
+        case ParentAlreadySet let ?, ?, ?, ? then return "parent_already_set"
+        case CycleDetected let ?, ?, ? then return "cycle_detected"
+    }
+}
+
+fn foreign_unit_error(signed expected_unit, signed actual_unit) → StorageError {
+    return variant ForeignUnit { message ← "syntax ID belongs to unit §, expected unit §"(actual_unit, expected_unit), expected_unit ← expected_unit, actual_unit ← actual_unit }
+}
+
+fn invalid_node_error(signed node_raw) → StorageError {
+    return variant InvalidNode { message ← "node ID § is out of bounds"(node_raw), node_raw ← node_raw }
+}
+
+fn invalid_slot_error(ids.SyntaxKind kind, signed slot) → StorageError {
+    return variant InvalidSlot { message ← "§ slot § is out of bounds"(ids.syntax_kind_name(kind), slot), kind ← kind, slot ← slot }
+}
+
+fn kind_mismatch_error(ids.SyntaxKind expected, ids.SyntaxKind actual) → StorageError {
+    return variant KindMismatch { message ← "expected § node, found §"(ids.syntax_kind_name(expected), ids.syntax_kind_name(actual)), expected ← expected, actual ← actual }
+}
+
+fn id_mismatch_error(signed node_raw, signed slot, signed stored_node_raw) → StorageError {
+    return variant IdMismatch { message ← "node § and slot § disagree with stored node §"(node_raw, slot, stored_node_raw), node_raw ← node_raw, slot ← slot, stored_node_raw ← stored_node_raw }
+}
+
+fn parent_already_set_error(signed child_raw, signed existing_parent_raw, signed requested_parent_raw) → StorageError {
+    return variant ParentAlreadySet { message ← "node § already has parent §, cannot attach to §"(child_raw, existing_parent_raw, requested_parent_raw), child_raw ← child_raw, existing_parent_raw ← existing_parent_raw, requested_parent_raw ← requested_parent_raw }
+}
+
+fn cycle_detected_error(signed parent_raw, signed child_raw) → StorageError {
+    return variant CycleDetected { message ← "cannot attach node § under § without creating a cycle"(child_raw, parent_raw), parent_raw ← parent_raw, child_raw ← child_raw }
+}
+
+fn copy_node_ids(list<ids.NodeId> source) → list<ids.NodeId> {
+    mut list<ids.NodeId> out ← []
+
+    for from source let item {
+        out.append(item)
+    }
+
+    return out
+}
+
+fn snapshot_node(NodeRecord rec) → NodeInfo {
+    return NodeInfo { node ← rec.node, kind ← rec.kind, slot ← rec.slot, parent ← rec.parent, children ← copy_node_ids(rec.children) }
+}
+
+# Ordered, unit-tagged payload table for one syntax family.
+@ public
+class KindTable<P> {
+    let ids.UnitId unit
+    let ids.SyntaxKind kind
+    mut list<KindEntry<P>> entries = []
+
+    fn length() → signed {
+        return self.entries.length()
+    }
+
+    # Append a payload paired with its unit-wide NodeId and return its new slot offset.
+    fn insert(ids.NodeId node, P payload) → signed ⇥ StorageError {
+        reject node.unit.raw ≢ self.unit.raw throw foreign_unit_error(self.unit.raw, node.unit.raw)
+        let signed slot ← self.length()
+        self.entries.append(KindEntry { node ← node, slot ← slot, payload ← payload })
+        return slot
+    }
+
+    # Look up a payload by (node, slot), rejecting foreign units, out-of-range slots, and mismatches.
+    fn get_checked(ids.NodeId node, signed slot) → P ⇥ StorageError {
+        reject node.unit.raw ≢ self.unit.raw throw foreign_unit_error(self.unit.raw, node.unit.raw)
+        let signed count ← self.length()
+        require slot ≽ 0 and slot ≺ count throw invalid_slot_error(self.kind, slot)
+        let KindEntry<P> entry ← self.entries[slot]
+        reject entry.node.raw ≢ node.raw throw id_mismatch_error(node.raw, slot, entry.node.raw)
+        return entry.payload
+    }
+
+    # Look up the full entry record at a per-kind storage offset.
+    fn entry_at(signed slot) → KindEntry<P> ⇥ StorageError {
+        let signed count ← self.length()
+        require slot ≽ 0 and slot ≺ count throw invalid_slot_error(self.kind, slot)
+        return self.entries[slot]
+    }
+
+    # Return a shallow copy of entries in exact insertion order.
+    fn items() → list<KindEntry<P>> {
+        mut list<KindEntry<P>> out ← []
+
+        for from self.entries let entry {
+            out.append(entry)
+        }
+
+        return out
+    }
+}
+
+# Create an empty per-kind payload table bound to one unit and syntax family.
+@ public
+fn make_kind_table<P>(ids.UnitId unit, ids.SyntaxKind kind) → KindTable<P> {
+    return KindTable { unit ← unit, kind ← kind }
+}
+
+# Unit-owned syntax store holding one monotonic NodeId sequence and five per-kind tables.
+@ public
+class SyntaxStore<D, E, S, P, T> {
+    let ids.UnitId unit
+    mut list<NodeRecord> nodes = []
+    mut KindTable<D> decl_table
+    mut KindTable<E> expr_table
+    mut KindTable<S> stmt_table
+    mut KindTable<P> pattern_table
+    mut KindTable<T> type_table
+
+    fn unit_id() → ids.UnitId {
+        return self.unit
+    }
+
+    fn node_count() → signed {
+        return self.nodes.length()
+    }
+
+    fn decl_count() → signed {
+        return self.decl_table.length()
+    }
+
+    fn expr_count() → signed {
+        return self.expr_table.length()
+    }
+
+    fn stmt_count() → signed {
+        return self.stmt_table.length()
+    }
+
+    fn pattern_count() → signed {
+        return self.pattern_table.length()
+    }
+
+    fn type_syntax_count() → signed {
+        return self.type_table.length()
+    }
+
+    fn validate_node_id(ids.NodeId id) → signed ⇥ StorageError {
+        reject id.unit.raw ≢ self.unit.raw throw foreign_unit_error(self.unit.raw, id.unit.raw)
+        let signed count ← self.node_count()
+        require id.raw ≽ 0 and id.raw ≺ count throw invalid_node_error(id.raw)
+        return id.raw
+    }
+
+    fn validate_parent_opt(ids.NodeId ∪ none parent) → signed ∪ none ⇥ StorageError {
+        if parent ⊨ none then return null
+
+        let signed parent_raw ← self.validate_node_id(parent)
+        return parent_raw
+    }
+
+    fn allocate_node(ids.SyntaxKind kind, signed slot, signed ∪ none parent_raw) → ids.NodeId {
+        let signed raw ← self.node_count()
+        let ids.NodeId node ← ids.make_node_id(self.unit, raw)
+        mut ids.NodeId ∪ none parent_id ← null
+
+        if parent_raw ⊭ none {
+            let ids.NodeId resolved ← ids.make_node_id(self.unit, parent_raw)
+            parent_id ← resolved
+            self.nodes[parent_raw].children.append(node)
+        }
+
+        self.nodes.append(NodeRecord { node ← node, kind ← kind, slot ← slot, parent ← parent_id })
+        return node
+    }
+
+    fn check_typed_ref(ids.NodeId node, signed slot, ids.SyntaxKind expected_kind) → void ⇥ StorageError {
+        let signed raw ← self.validate_node_id(node)
+        let NodeRecord rec ← self.nodes[raw]
+        reject rec.kind ≢ expected_kind throw kind_mismatch_error(expected_kind, rec.kind)
+        reject rec.slot ≢ slot throw id_mismatch_error(raw, slot, rec.node.raw)
+    }
+
+    fn would_create_cycle(signed parent_raw, signed child_raw) → bool {
+        mut ids.NodeId ∪ none cursor ← ids.make_node_id(self.unit, parent_raw)
+        let signed limit ← self.node_count()
+
+        for exclusive limit {
+            if cursor ⊨ none then return false
+
+            if cursor.raw ≡ child_raw then return true
+
+            cursor ← self.nodes[cursor.raw].parent
+        }
+
+        return true
+    }
+
+    # Insert a declaration payload, preserving allocation order and optional parent attachment.
+    fn insert_decl(D payload, ids.NodeId ∪ none parent) → ids.DeclId ⇥ StorageError {
+        let signed ∪ none parent_raw ← self.validate_parent_opt(parent)
+        let ids.NodeId node ← ids.make_node_id(self.unit, self.node_count())
+        let signed slot ← self.decl_table.insert(node, payload)
+        let ids.NodeId stored ← self.allocate_node(ids.kind_decl(), slot, parent_raw)
+        return ids.make_decl_id(stored, slot)
+    }
+
+    # Insert an expression payload, preserving allocation order and optional parent attachment.
+    fn insert_expr(E payload, ids.NodeId ∪ none parent) → ids.ExprId ⇥ StorageError {
+        let signed ∪ none parent_raw ← self.validate_parent_opt(parent)
+        let ids.NodeId node ← ids.make_node_id(self.unit, self.node_count())
+        let signed slot ← self.expr_table.insert(node, payload)
+        let ids.NodeId stored ← self.allocate_node(ids.kind_expr(), slot, parent_raw)
+        return ids.make_expr_id(stored, slot)
+    }
+
+    # Insert a statement payload, preserving allocation order and optional parent attachment.
+    fn insert_stmt(S payload, ids.NodeId ∪ none parent) → ids.StmtId ⇥ StorageError {
+        let signed ∪ none parent_raw ← self.validate_parent_opt(parent)
+        let ids.NodeId node ← ids.make_node_id(self.unit, self.node_count())
+        let signed slot ← self.stmt_table.insert(node, payload)
+        let ids.NodeId stored ← self.allocate_node(ids.kind_stmt(), slot, parent_raw)
+        return ids.make_stmt_id(stored, slot)
+    }
+
+    # Insert a pattern payload, preserving allocation order and optional parent attachment.
+    fn insert_pattern(P payload, ids.NodeId ∪ none parent) → ids.PatternId ⇥ StorageError {
+        let signed ∪ none parent_raw ← self.validate_parent_opt(parent)
+        let ids.NodeId node ← ids.make_node_id(self.unit, self.node_count())
+        let signed slot ← self.pattern_table.insert(node, payload)
+        let ids.NodeId stored ← self.allocate_node(ids.kind_pattern(), slot, parent_raw)
+        return ids.make_pattern_id(stored, slot)
+    }
+
+    # Insert a type-syntax payload, preserving allocation order and optional parent attachment.
+    fn insert_type_syntax(T payload, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ⇥ StorageError {
+        let signed ∪ none parent_raw ← self.validate_parent_opt(parent)
+        let ids.NodeId node ← ids.make_node_id(self.unit, self.node_count())
+        let signed slot ← self.type_table.insert(node, payload)
+        let ids.NodeId stored ← self.allocate_node(ids.kind_type_syntax(), slot, parent_raw)
+        return ids.make_type_syntax_id(stored, slot)
+    }
+
+    # Attach an already-allocated child node to the end of parent's ordered children list.
+    fn append_child(ids.NodeId parent, ids.NodeId child) → void ⇥ StorageError {
+        let signed parent_raw ← self.validate_node_id(parent)
+        let signed child_raw ← self.validate_node_id(child)
+        reject parent_raw ≡ child_raw throw cycle_detected_error(parent_raw, child_raw)
+        let ids.NodeId ∪ none existing ← self.nodes[child_raw].parent
+
+        if existing ⊭ none then throw parent_already_set_error(child_raw, existing.raw, parent_raw)
+
+        reject self.would_create_cycle(parent_raw, child_raw) throw cycle_detected_error(parent_raw, child_raw)
+        self.nodes[child_raw].parent ← ids.make_node_id(self.unit, parent_raw)
+        self.nodes[parent_raw].children.append(ids.make_node_id(self.unit, child_raw))
+    }
+
+    # Checked lookup for a declaration payload.
+    fn decl(ids.DeclId id) → D ⇥ StorageError {
+        self.check_typed_ref(id.node, id.slot, ids.kind_decl())
+        return self.decl_table.get_checked(id.node, id.slot)
+    }
+
+    # Checked lookup for an expression payload.
+    fn expr(ids.ExprId id) → E ⇥ StorageError {
+        self.check_typed_ref(id.node, id.slot, ids.kind_expr())
+        return self.expr_table.get_checked(id.node, id.slot)
+    }
+
+    # Checked lookup for a statement payload.
+    fn stmt(ids.StmtId id) → S ⇥ StorageError {
+        self.check_typed_ref(id.node, id.slot, ids.kind_stmt())
+        return self.stmt_table.get_checked(id.node, id.slot)
+    }
+
+    # Checked lookup for a pattern payload.
+    fn pattern(ids.PatternId id) → P ⇥ StorageError {
+        self.check_typed_ref(id.node, id.slot, ids.kind_pattern())
+        return self.pattern_table.get_checked(id.node, id.slot)
+    }
+
+    # Checked lookup for a type-syntax payload.
+    fn type_syntax(ids.TypeSyntaxId id) → T ⇥ StorageError {
+        self.check_typed_ref(id.node, id.slot, ids.kind_type_syntax())
+        return self.type_table.get_checked(id.node, id.slot)
+    }
+
+    # Return an immutable snapshot of node identity, kind, slot, parent, and ordered children.
+    fn node_info(ids.NodeId id) → NodeInfo ⇥ StorageError {
+        let signed raw ← self.validate_node_id(id)
+        return snapshot_node(self.nodes[raw])
+    }
+
+    # Return the syntax family tag for a valid node in this unit.
+    fn kind_of(ids.NodeId id) → ids.SyntaxKind ⇥ StorageError {
+        let signed raw ← self.validate_node_id(id)
+        return self.nodes[raw].kind
+    }
+
+    # Return the parent node ID, or null for a root/unattached node.
+    fn parent_of(ids.NodeId id) → ids.NodeId ∪ none ⇥ StorageError {
+        let signed raw ← self.validate_node_id(id)
+        return self.nodes[raw].parent
+    }
+
+    # Return a copy of child node IDs in exact attachment order.
+    fn children_of(ids.NodeId id) → list<ids.NodeId> ⇥ StorageError {
+        let signed raw ← self.validate_node_id(id)
+        return copy_node_ids(self.nodes[raw].children)
+    }
+
+    # Return immutable snapshots of all allocated nodes in monotonic allocation order.
+    fn all_nodes() → list<NodeInfo> {
+        mut list<NodeInfo> out ← []
+
+        for from self.nodes let rec {
+            out.append(snapshot_node(rec))
+        }
+
+        return out
+    }
+
+    # Return declaration entries in exact insertion order.
+    fn decls() → list<KindEntry<D>> {
+        return self.decl_table.items()
+    }
+
+    # Return expression entries in exact insertion order.
+    fn exprs() → list<KindEntry<E>> {
+        return self.expr_table.items()
+    }
+
+    # Return statement entries in exact insertion order.
+    fn stmts() → list<KindEntry<S>> {
+        return self.stmt_table.items()
+    }
+
+    # Return pattern entries in exact insertion order.
+    fn patterns() → list<KindEntry<P>> {
+        return self.pattern_table.items()
+    }
+
+    # Return type-syntax entries in exact insertion order.
+    fn type_syntax_entries() → list<KindEntry<T>> {
+        return self.type_table.items()
+    }
+}
+
+# Construct an empty syntax store owned by one source unit.
+@ public
+fn make_syntax_store<D, E, S, P, T>(ids.UnitId unit) → SyntaxStore<D, E, S, P, T> {
+    return SyntaxStore { unit ← unit, decl_table ← make_kind_table(unit, ids.kind_decl()), expr_table ← make_kind_table(unit, ids.kind_expr()), stmt_table ← make_kind_table(unit, ids.kind_stmt()), pattern_table ← make_kind_table(unit, ids.kind_pattern()), type_table ← make_kind_table(unit, ids.kind_type_syntax()) }
+}
+
++++ faber test
+import from "./ids"
+
+describe "syntax storage" {
+    test "allocates one monotonic node order distinct from per-kind slots" {
+        let ids.UnitId unit ← ids.make_unit_id(0)
+        let SyntaxStore<string, string, string, string, string> store ← make_syntax_store(unit)
+
+        do {
+            let ids.DeclId d0 ← store.insert_decl("fn_a", null)
+            let ids.ExprId e0 ← store.insert_expr("lit_1", null)
+            let ids.StmtId s0 ← store.insert_stmt("ret_stmt", null)
+            let ids.PatternId p0 ← store.insert_pattern("wild", null)
+            let ids.TypeSyntaxId t0 ← store.insert_type_syntax("signed", null)
+            let ids.ExprId e1 ← store.insert_expr("lit_2", null)
+
+            assert d0.node.raw ≡ 0 and d0.slot ≡ 0
+            assert e0.node.raw ≡ 1 and e0.slot ≡ 0
+            assert s0.node.raw ≡ 2 and s0.slot ≡ 0
+            assert p0.node.raw ≡ 3 and p0.slot ≡ 0
+            assert t0.node.raw ≡ 4 and t0.slot ≡ 0
+            assert e1.node.raw ≡ 5 and e1.slot ≡ 1
+
+            assert store.node_count() ≡ 6
+            assert store.decl_count() ≡ 1
+            assert store.expr_count() ≡ 2
+            assert store.stmt_count() ≡ 1
+            assert store.pattern_count() ≡ 1
+            assert store.type_syntax_count() ≡ 1
+
+            assert store.decl(d0) ≡ "fn_a"
+            assert store.expr(e0) ≡ "lit_1"
+            assert store.stmt(s0) ≡ "ret_stmt"
+            assert store.pattern(p0) ≡ "wild"
+            assert store.type_syntax(t0) ≡ "signed"
+            assert store.expr(e1) ≡ "lit_2"
+
+            let list<NodeInfo> nodes ← store.all_nodes()
+            assert nodes.length() ≡ 6
+            assert nodes[0].kind ≡ ids.kind_decl() and nodes[0].node.raw ≡ 0 and nodes[0].slot ≡ 0
+            assert nodes[1].kind ≡ ids.kind_expr() and nodes[1].node.raw ≡ 1 and nodes[1].slot ≡ 0
+            assert nodes[5].kind ≡ ids.kind_expr() and nodes[5].node.raw ≡ 5 and nodes[5].slot ≡ 1
+
+            let list<KindEntry<string>> expr_items ← store.exprs()
+            assert expr_items.length() ≡ 2
+            assert expr_items[0].node.raw ≡ 1 and expr_items[0].slot ≡ 0 and expr_items[0].payload ≡ "lit_1"
+            assert expr_items[1].node.raw ≡ 5 and expr_items[1].slot ≡ 1 and expr_items[1].payload ≡ "lit_2"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "preserves distinct occurrence identity for equal-valued text" {
+        let ids.UnitId unit ← ids.make_unit_id(0)
+        let SyntaxStore<string, string, string, string, string> store ← make_syntax_store(unit)
+
+        do {
+            let ids.ExprId first ← store.insert_expr("x", null)
+            let ids.ExprId second ← store.insert_expr("x", null)
+
+            assert store.expr(first) ≡ store.expr(second)
+            assert ¬ first.same(second)
+            assert first.node.raw ≡ 0 and first.slot ≡ 0
+            assert second.node.raw ≡ 1 and second.slot ≡ 1
+
+            let list<KindEntry<string>> items ← store.exprs()
+            assert items.length() ≡ 2
+            assert items[0].payload ≡ "x" and items[0].node.raw ≡ 0
+            assert items[1].payload ≡ "x" and items[1].node.raw ≡ 1
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "tracks parent and two ordered children in both top-down and bottom-up order" {
+        let ids.UnitId unit ← ids.make_unit_id(0)
+        let SyntaxStore<string, string, string, string, string> store ← make_syntax_store(unit)
+
+        do {
+            let ids.ExprId top_parent ← store.insert_expr("add", null)
+            let ids.ExprId top_left ← store.insert_expr("lhs", top_parent.node)
+            let ids.ExprId top_right ← store.insert_expr("rhs", top_parent.node)
+
+            let list<ids.NodeId> top_kids ← store.children_of(top_parent.node)
+            assert top_kids.length() ≡ 2
+            assert top_kids[0].same(top_left.node)
+            assert top_kids[1].same(top_right.node)
+
+            let ids.NodeId ∪ none lp ← store.parent_of(top_left.node)
+            let ids.NodeId ∪ none rp ← store.parent_of(top_right.node)
+            assert lp ⊭ none and lp.same(top_parent.node)
+            assert rp ⊭ none and rp.same(top_parent.node)
+            assert store.parent_of(top_parent.node) ⊨ none
+
+            let ids.ExprId bot_left ← store.insert_expr("first", null)
+            let ids.ExprId bot_right ← store.insert_expr("second", null)
+            let ids.StmtId bot_parent ← store.insert_stmt("pair", null)
+            store.append_child(bot_parent.node, bot_left.node)
+            store.append_child(bot_parent.node, bot_right.node)
+
+            let list<ids.NodeId> bot_kids ← store.children_of(bot_parent.node)
+            assert bot_kids.length() ≡ 2
+            assert bot_kids[0].same(bot_left.node)
+            assert bot_kids[1].same(bot_right.node)
+            let ids.NodeId ∪ none blp ← store.parent_of(bot_left.node)
+            assert blp ⊭ none and blp.same(bot_parent.node)
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "rejects foreign-unit, negative, out-of-bounds, kind-mismatched, and tampered references" {
+        let ids.UnitId u0 ← ids.make_unit_id(0)
+        let ids.UnitId u1 ← ids.make_unit_id(1)
+        let SyntaxStore<string, string, string, string, string> s0 ← make_syntax_store(u0)
+        let SyntaxStore<string, string, string, string, string> s1 ← make_syntax_store(u1)
+
+        do {
+            let ids.DeclId d0 ← s0.insert_decl("decl_0", null)
+            let ids.ExprId e0 ← s0.insert_expr("expr_0", null)
+            let ids.ExprId e1_foreign ← s1.insert_expr("foreign", null)
+
+            mut bool saw_foreign_lookup ← false
+            do {
+                let string ? ← s0.expr(e1_foreign)
+            }
+            catch err {
+                saw_foreign_lookup ← storage_error_tag(err) ≡ "foreign_unit"
+            }
+            assert saw_foreign_lookup
+
+            mut bool saw_foreign_parent ← false
+            do {
+                let ids.ExprId ? ← s0.insert_expr("bad_child", e1_foreign.node)
+            }
+            catch err {
+                saw_foreign_parent ← storage_error_tag(err) ≡ "foreign_unit"
+            }
+            assert saw_foreign_parent
+            assert s0.node_count() ≡ 2
+
+            mut bool saw_negative_node ← false
+            do {
+                let ids.ExprId neg ← ids.make_expr_id(ids.make_node_id(u0, -1), 0)
+                let string ? ← s0.expr(neg)
+            }
+            catch err {
+                saw_negative_node ← storage_error_tag(err) ≡ "invalid_node"
+            }
+            assert saw_negative_node
+
+            mut bool saw_invalid_node ← false
+            do {
+                let ids.ExprId bad ← ids.make_expr_id(ids.make_node_id(u0, 99), 0)
+                let string ? ← s0.expr(bad)
+            }
+            catch err {
+                saw_invalid_node ← storage_error_tag(err) ≡ "invalid_node"
+            }
+            assert saw_invalid_node
+
+            mut bool saw_invalid_slot ← false
+            let KindTable<string> tbl ← make_kind_table(u0, ids.kind_expr())
+            do {
+                let KindEntry<string> ? ← tbl.entry_at(0)
+            }
+            catch err {
+                saw_invalid_slot ← storage_error_tag(err) ≡ "invalid_slot"
+            }
+            assert saw_invalid_slot
+
+            mut bool saw_negative_slot ← false
+            do {
+                let KindEntry<string> ? ← tbl.entry_at(-1)
+            }
+            catch err {
+                saw_negative_slot ← storage_error_tag(err) ≡ "invalid_slot"
+            }
+            assert saw_negative_slot
+
+            mut bool saw_kind_mismatch ← false
+            do {
+                let ids.ExprId wrong_kind ← ids.make_expr_id(d0.node, 0)
+                let string ? ← s0.expr(wrong_kind)
+            }
+            catch err {
+                saw_kind_mismatch ← storage_error_tag(err) ≡ "kind_mismatch"
+            }
+            assert saw_kind_mismatch
+
+            mut bool saw_id_mismatch ← false
+            do {
+                let ids.ExprId tampered ← ids.make_expr_id(e0.node, 1)
+                let string ? ← s0.expr(tampered)
+            }
+            catch err {
+                saw_id_mismatch ← storage_error_tag(err) ≡ "id_mismatch"
+            }
+            assert saw_id_mismatch
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "rejects duplicate parent attachment and cycles" {
+        let ids.UnitId unit ← ids.make_unit_id(0)
+        let SyntaxStore<string, string, string, string, string> store ← make_syntax_store(unit)
+
+        do {
+            let ids.ExprId root ← store.insert_expr("root", null)
+            let ids.ExprId mid ← store.insert_expr("mid", root.node)
+            let ids.ExprId other ← store.insert_expr("other", null)
+
+            mut bool saw_duplicate_parent ← false
+            do {
+                store.append_child(other.node, mid.node)
+            }
+            catch err {
+                saw_duplicate_parent ← storage_error_tag(err) ≡ "parent_already_set"
+            }
+            assert saw_duplicate_parent
+
+            mut bool saw_self_cycle ← false
+            do {
+                store.append_child(root.node, root.node)
+            }
+            catch err {
+                saw_self_cycle ← storage_error_tag(err) ≡ "cycle_detected"
+            }
+            assert saw_self_cycle
+
+            mut bool saw_ancestor_cycle ← false
+            do {
+                store.append_child(mid.node, root.node)
+            }
+            catch err {
+                saw_ancestor_cycle ← storage_error_tag(err) ≡ "cycle_detected"
+            }
+            assert saw_ancestor_cycle
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "keeps separate successive program and test units isolated" {
+        let ids.UnitSequence units ← ids.make_unit_sequence()
+        let ids.UnitId program_unit ← units.allocate()
+        let ids.UnitId test_unit ← units.allocate()
+
+        let SyntaxStore<string, string, string, string, string> program_store ← make_syntax_store(program_unit)
+        let SyntaxStore<string, string, string, string, string> test_store ← make_syntax_store(test_unit)
+
+        do {
+            let ids.StmtId p_stmt ← program_store.insert_stmt("main_stmt", null)
+            let ids.ExprId p_expr ← program_store.insert_expr("prog_val", p_stmt.node)
+
+            let ids.StmtId t_stmt ← test_store.insert_stmt("test_stmt", null)
+            let ids.ExprId t_expr ← test_store.insert_expr("test_val", t_stmt.node)
+
+            assert program_store.unit_id().raw ≡ 0
+            assert test_store.unit_id().raw ≡ 1
+            assert p_stmt.node.raw ≡ 0 and t_stmt.node.raw ≡ 0
+            assert p_expr.node.raw ≡ 1 and t_expr.node.raw ≡ 1
+            assert ¬ p_expr.same(t_expr)
+
+            assert program_store.expr(p_expr) ≡ "prog_val"
+            assert test_store.expr(t_expr) ≡ "test_val"
+
+            mut bool cross_rejected ← false
+            do {
+                let string ? ← test_store.expr(p_expr)
+            }
+            catch err {
+                cross_rejected ← storage_error_tag(err) ≡ "foreign_unit"
+            }
+            assert cross_rejected
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+}

@@ -1,0 +1,338 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Defines unit-owned, typed syntax indices for the native Faber frontend
+(\texttt{radix\_syntax}). Every index carries its owning \texttt{UnitId}, a
+source-unit-wide monotonic \texttt{NodeId}, and (for per-kind indices) its
+separate per-kind storage offset (\texttt{slot}).
+
+\subsection*{Comparison to Rust \texttt{radix-syntax}}
+In \texttt{crates/radix-syntax/src/ast.rs} (freeze \texttt{8fb987073}),
+\texttt{pub type NodeId = u32} identifies only statements and expressions with
+no unit tag, starting at zero. This module extends that model to all five
+syntax families (\texttt{Decl}, \texttt{Expr}, \texttt{Stmt}, \texttt{Pattern},
+\texttt{TypeSyntax}) and tags every handle with its owning \texttt{UnitId} so
+foreign-unit references are rejected. Zero remains a valid ID, not an absent
+sentinel.
+
+Raw numbers use \texttt{signed} for direct compatibility with Faber 1.44.0
+list indexing and Cranelift JIT test lowering (matching \texttt{deque.fab} and
+\texttt{sorted\_map.fab}); storage checks enforce the non-negative domain
+(\texttt{>= 0}) on every lookup and attachment.
+
+\subsection*{Construction API}
+Allocate unit identities with \texttt{make\_unit\_sequence()} (or explicit
+\texttt{make\_unit\_id(raw)}). Typed handles are constructed by
+\texttt{SyntaxStore} in \texttt{storage.fab}, or directly via
+\texttt{make\_node\_id}, \texttt{make\_decl\_id}, \texttt{make\_expr\_id},
+\texttt{make\_stmt\_id}, \texttt{make\_pattern\_id}, and
+\texttt{make\_type\_syntax\_id}.
+
++++ faber
+# Unit-owned, typed syntax indices for native `radix_syntax`.
+# Keeps global per-unit node identity distinct from per-kind storage offsets.
+# Identity of one parsed source unit (program or test unit).
+@ public
+class UnitId {
+    let signed raw
+
+    fn same(UnitId other) → bool {
+        return self.raw ≡ other.raw
+    }
+}
+
+# Deterministic allocator producing distinct successive unit identities from 0.
+@ public
+class UnitSequence {
+    mut signed next_raw = 0
+
+    fn allocate() → UnitId {
+        let signed raw ← self.next_raw
+        self.next_raw ← raw + 1
+        return UnitId { raw ← raw }
+    }
+}
+
+# Syntax family tag for node storage dispatch and cross-kind validation.
+@ public
+enum SyntaxKind {
+    Decl,
+    Expr,
+    Stmt,
+    Pattern,
+    TypeSyntax
+}
+
+# Monotonic node identity within one source unit; zero is a valid node.
+@ public
+class NodeId {
+    let UnitId unit
+    let signed raw
+
+    fn same_unit(UnitId other) → bool {
+        return self.unit.raw ≡ other.raw
+    }
+
+    fn same(NodeId other) → bool {
+        return self.unit.raw ≡ other.unit.raw and self.raw ≡ other.raw
+    }
+}
+
+# Typed index for a declaration payload.
+@ public
+class DeclId {
+    let NodeId node
+    let signed slot
+
+    fn unit() → UnitId {
+        return self.node.unit
+    }
+
+    fn kind() → SyntaxKind {
+        return Decl
+    }
+
+    fn same_unit(UnitId other) → bool {
+        return self.node.same_unit(other)
+    }
+
+    fn same(DeclId other) → bool {
+        return self.node.same(other.node) and self.slot ≡ other.slot
+    }
+}
+
+# Typed index for an expression payload.
+@ public
+class ExprId {
+    let NodeId node
+    let signed slot
+
+    fn unit() → UnitId {
+        return self.node.unit
+    }
+
+    fn kind() → SyntaxKind {
+        return Expr
+    }
+
+    fn same_unit(UnitId other) → bool {
+        return self.node.same_unit(other)
+    }
+
+    fn same(ExprId other) → bool {
+        return self.node.same(other.node) and self.slot ≡ other.slot
+    }
+}
+
+# Typed index for a statement payload.
+@ public
+class StmtId {
+    let NodeId node
+    let signed slot
+
+    fn unit() → UnitId {
+        return self.node.unit
+    }
+
+    fn kind() → SyntaxKind {
+        return Stmt
+    }
+
+    fn same_unit(UnitId other) → bool {
+        return self.node.same_unit(other)
+    }
+
+    fn same(StmtId other) → bool {
+        return self.node.same(other.node) and self.slot ≡ other.slot
+    }
+}
+
+# Typed index for a pattern payload.
+@ public
+class PatternId {
+    let NodeId node
+    let signed slot
+
+    fn unit() → UnitId {
+        return self.node.unit
+    }
+
+    fn kind() → SyntaxKind {
+        return Pattern
+    }
+
+    fn same_unit(UnitId other) → bool {
+        return self.node.same_unit(other)
+    }
+
+    fn same(PatternId other) → bool {
+        return self.node.same(other.node) and self.slot ≡ other.slot
+    }
+}
+
+# Typed index for a type-syntax payload.
+@ public
+class TypeSyntaxId {
+    let NodeId node
+    let signed slot
+
+    fn unit() → UnitId {
+        return self.node.unit
+    }
+
+    fn kind() → SyntaxKind {
+        return TypeSyntax
+    }
+
+    fn same_unit(UnitId other) → bool {
+        return self.node.same_unit(other)
+    }
+
+    fn same(TypeSyntaxId other) → bool {
+        return self.node.same(other.node) and self.slot ≡ other.slot
+    }
+}
+
+# Return the declaration syntax kind tag (also format-safe across modules).
+@ public
+fn kind_decl() → SyntaxKind {
+    return Decl
+}
+
+# Return the expression syntax kind tag (also format-safe across modules).
+@ public
+fn kind_expr() → SyntaxKind {
+    return Expr
+}
+
+# Return the statement syntax kind tag (also format-safe across modules).
+@ public
+fn kind_stmt() → SyntaxKind {
+    return Stmt
+}
+
+# Return the pattern syntax kind tag (also format-safe across modules).
+@ public
+fn kind_pattern() → SyntaxKind {
+    return Pattern
+}
+
+# Return the type-syntax kind tag (also format-safe across modules).
+@ public
+fn kind_type_syntax() → SyntaxKind {
+    return TypeSyntax
+}
+
+# Stable display name for a syntax family tag.
+@ public
+fn syntax_kind_name(SyntaxKind kind) → string {
+    match kind {
+        case Decl then return "decl"
+        case Expr then return "expr"
+        case Stmt then return "stmt"
+        case Pattern then return "pattern"
+        case TypeSyntax then return "type_syntax"
+    }
+}
+
+# Construct a unit identity from an explicit raw number.
+@ public
+fn make_unit_id(signed raw) → UnitId {
+    return UnitId { raw ← raw }
+}
+
+# Create a fresh zero-based unit sequence allocator.
+@ public
+fn make_unit_sequence() → UnitSequence {
+    return UnitSequence {}
+}
+
+# Construct a unit-owned node identity from an explicit raw number.
+@ public
+fn make_node_id(UnitId unit, signed raw) → NodeId {
+    return NodeId { unit ← unit, raw ← raw }
+}
+
+# Construct a typed declaration index pairing node identity and storage slot.
+@ public
+fn make_decl_id(NodeId node, signed slot) → DeclId {
+    return DeclId { node ← node, slot ← slot }
+}
+
+# Construct a typed expression index pairing node identity and storage slot.
+@ public
+fn make_expr_id(NodeId node, signed slot) → ExprId {
+    return ExprId { node ← node, slot ← slot }
+}
+
+# Construct a typed statement index pairing node identity and storage slot.
+@ public
+fn make_stmt_id(NodeId node, signed slot) → StmtId {
+    return StmtId { node ← node, slot ← slot }
+}
+
+# Construct a typed pattern index pairing node identity and storage slot.
+@ public
+fn make_pattern_id(NodeId node, signed slot) → PatternId {
+    return PatternId { node ← node, slot ← slot }
+}
+
+# Construct a typed type-syntax index pairing node identity and storage slot.
+@ public
+fn make_type_syntax_id(NodeId node, signed slot) → TypeSyntaxId {
+    return TypeSyntaxId { node ← node, slot ← slot }
+}
+
++++ faber test
+describe "unit and syntax ids" {
+    test "allocates deterministic successive unit identities from zero" {
+        let UnitSequence units ← make_unit_sequence()
+        let UnitId program_unit ← units.allocate()
+        let UnitId test_unit ← units.allocate()
+        assert program_unit.raw ≡ 0
+        assert test_unit.raw ≡ 1
+        assert program_unit.same(make_unit_id(0))
+        assert ¬ program_unit.same(test_unit)
+    }
+
+    test "distinguishes equal raw node numbers across foreign units" {
+        let UnitId u0 ← make_unit_id(0)
+        let UnitId u1 ← make_unit_id(1)
+        let NodeId n0 ← make_node_id(u0, 0)
+        let NodeId n1 ← make_node_id(u1, 0)
+        assert n0.raw ≡ n1.raw
+        assert n0.same_unit(u0)
+        assert ¬ n0.same_unit(u1)
+        assert ¬ n0.same(n1)
+        assert n0.same(make_node_id(u0, 0))
+    }
+
+    test "keeps node identity distinct from per-kind storage offset" {
+        let UnitId u0 ← make_unit_id(0)
+        let DeclId d ← make_decl_id(make_node_id(u0, 0), 0)
+        let ExprId e ← make_expr_id(make_node_id(u0, 3), 0)
+        let StmtId s ← make_stmt_id(make_node_id(u0, 4), 1)
+        let PatternId p ← make_pattern_id(make_node_id(u0, 5), 0)
+        let TypeSyntaxId t ← make_type_syntax_id(make_node_id(u0, 6), 2)
+
+        assert d.node.raw ≡ 0 and d.slot ≡ 0 and d.kind() ≡ Decl
+        assert e.node.raw ≡ 3 and e.slot ≡ 0 and e.kind() ≡ Expr
+        assert s.node.raw ≡ 4 and s.slot ≡ 1 and s.kind() ≡ Stmt
+        assert p.node.raw ≡ 5 and p.slot ≡ 0 and p.kind() ≡ Pattern
+        assert t.node.raw ≡ 6 and t.slot ≡ 2 and t.kind() ≡ TypeSyntax
+
+        assert ¬ e.same(make_expr_id(make_node_id(u0, 3), 1))
+        assert ¬ e.same(make_expr_id(make_node_id(u0, 2), 0))
+        assert ¬ e.same(make_expr_id(make_node_id(make_unit_id(1), 3), 0))
+    }
+
+    test "formats stable kind names" {
+        assert syntax_kind_name(Decl) ≡ "decl"
+        assert syntax_kind_name(Expr) ≡ "expr"
+        assert syntax_kind_name(Stmt) ≡ "stmt"
+        assert syntax_kind_name(Pattern) ≡ "pattern"
+        assert syntax_kind_name(TypeSyntax) ≡ "type_syntax"
+    }
+}

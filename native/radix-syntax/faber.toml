@@ -1,0 +1,19 @@
+[package]
+name = "radix_syntax"
+version = "0.1.0"
+
+[build]
+kind = "lib"
+targets = ["rust", "clif"]
+
+[library]
+provider = "radix_syntax"
+
+[paths]
+source = "src"
+
+[locale]
+locale = "en"
+
+[format]
+style = "common"
