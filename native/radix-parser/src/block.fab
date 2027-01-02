@@ -178,11 +178,43 @@ fn parse_block_stmt(mut parser.Parser p, mut parser_stmt.StmtContext ctx, parser
 @ public
 fn parse_program_blocks(mut parser.Parser p, mut parser_stmt.StmtContext ctx, parser_stmt.StmtHooks hooks) → ast.Program ⇥ storage.StorageError {
     let span_mod.Span start_span ← p.current_span()
-    let list<ids.StmtId> stmts ← parse_statement_sequence(mut p, mut ctx, hooks, false, null)
+    let ast.RegionDecl ∪ none region ← p.try_parse_region_decl()
+    mut list<ids.StmtId> stmts ← []
+    mut unsigned count ← 0
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted and count ≺ MAX_BLOCK_STATEMENTS {
+        if p.reject_misplaced_region_decl(region ⊭ none) then continue
+
+        skip_stray_semicolons(mut p)
+
+        if p.is_at_end() then break
+
+        let unsigned before ← p.pos
+        let ids.StmtId ∪ none sid ← hooks.parse_stmt(mut p, mut ctx, null)
+
+        if sid ⊭ none {
+            stmts.append(sid)
+        }
+        else {
+            ctx.error_recovery_events ↑
+            p.synchronize(false)
+        }
+
+        count ↑
+
+        if ¬ p.ensure_progress(before, "program_sequence") then break
+    }
+
     let list<trivia.Trivia> end_trivia ← p.parse_block_end_trivia()
     let span_mod.Span end_span ← p.previous_span()
     let span_mod.Span prog_span ← when stmts.length() ≡ 0 and end_trivia.length() ≡ 0 then start_span else span_mod.span_merge(start_span, end_span)
-    return ast.program_new(p.unit, null, stmts, ctx.expr_ctx.shaped_operator_spans, end_trivia, prog_span)
+    let ast.Program program ← ast.program_new(p.unit, region, stmts, ctx.expr_ctx.shaped_operator_spans, end_trivia, prog_span)
+
+    if ¬ p.budget_exhausted {
+        p.check_unclaimed_comments(program)
+    }
+
+    return program
 }
 
 # =========================================================================
@@ -807,6 +839,28 @@ describe "D8 block parsing, anchors, recovery, and nested control flow" {
             assert sid ⊭ none
             assert la_p.diagnostics.length() ≡ 0
             assert la_ctx.block_handoffs.length() ≽ 1
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "parse_program_blocks parses leading module header and runs comment claim check" {
+        mut BlockTestStream en_s ← new_bstream()
+        en_s.ident("module")
+        en_s.ident("demo")
+        en_s.ident("pass")
+        mut parser.Parser en_p ← en_s.finish()
+        mut parser_stmt.StmtContext en_ctx ← parser_stmt.stmt_context_for_locale("en")
+
+        do {
+            let ast.Program prog ← parse_program_blocks(mut en_p, mut en_ctx, default_wired_stmt_hooks())
+            assert en_p.diagnostics.length() ≡ 0
+            let ast.RegionDecl ∪ none reg ← prog.region
+            assert reg ⊭ none
+            assert (en_p.interner.resolve(reg.name.name) ⁇ "") ≡ "demo"
+            assert prog.statements.length() ≡ 1
         }
         catch err {
             let storage.StorageError ? ← err

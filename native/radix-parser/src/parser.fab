@@ -308,6 +308,85 @@ fn build_parse_diag(unsigned unit_id, string code, diagnostic.ParseErrorKind kin
     return diagnostic.diagnostic_with_message(with_loc, message)
 }
 
+fn is_diag_lex_phase(diagnostic.Diagnostic d) → bool {
+    match d.phase {
+        case Lex then return true
+        default then return false
+    }
+}
+
+fn build_inline_comment_diag(unsigned unit_id, span_mod.Span err_span, string comment_text) → diagnostic.Diagnostic {
+    let diagnostic.Diagnostic base ← diagnostic.diagnostic_from_flat_id("E0085", diagnostic.DiagnosticPhase.Lex) ⁇ diagnostic.diagnostic_with_code(diagnostic.diagnostic_error(diagnostic.DiagnosticPhase.Lex), "E0085")
+    let diagnostic.Diagnostic with_arg ← diagnostic.diagnostic_with_arg(base, "comment", comment_text)
+    let diagnostic.Diagnostic with_loc ← diagnostic.diagnostic_with_file_span(with_arg, unit_id, "", err_span)
+    return diagnostic.diagnostic_with_message(with_loc, "inline '#' comment is not allowed here")
+}
+
+fn build_comment_placement_diag(unsigned unit_id, span_mod.Span err_span, string comment_text) → diagnostic.Diagnostic {
+    let diagnostic.Diagnostic base ← build_parse_diag(unit_id, "E0469", diagnostic.CommentPlacementInvalid, err_span, "comment cannot be placed here")
+    let diagnostic.Diagnostic with_issue ← diagnostic.diagnostic_with_arg(base, "issue", "invalid_comment_placement")
+    return diagnostic.diagnostic_with_arg(with_issue, "comment", comment_text)
+}
+
+fn is_expr_syntax_kind(ids.SyntaxKind kind) → bool {
+    match kind {
+        case Expr then return true
+        default then return false
+    }
+}
+
+fn claim_trivia_into(list<trivia.Trivia> items, mut set<unsigned> claimed) → void {
+    for from items let item {
+        match item {
+            case Comment let line then claimed.add(line.span.start)
+            default then pass
+        }
+    }
+}
+
+fn claim_comment_into(trivia.CommentLine ∪ none comment, mut set<unsigned> claimed) → void {
+    if comment ⊨ none then return
+
+    claimed.add(comment.span.start)
+}
+
+fn claim_union_trivia(list<ast.VariantDecl> variants, mut set<unsigned> claimed) → void {
+    for from variants let var_decl {
+        claim_trivia_into(var_decl.leading_trivia, mut claimed)
+    }
+}
+
+fn claim_space_trivia(list<trivia.Trivia> end_trivia, mut set<unsigned> claimed) → void {
+    claim_trivia_into(end_trivia, mut claimed)
+}
+
+fn claim_iface_trivia(list<ast.InterfaceSize> sizes, list<ast.InterfaceMethod> methods, mut set<unsigned> claimed) → void {
+    for from sizes let sz {
+        claim_trivia_into(sz.leading_trivia, mut claimed)
+    }
+
+    for from methods let m {
+        claim_trivia_into(m.leading_trivia, mut claimed)
+    }
+}
+
+fn claim_enum_trivia(list<ast.EnumMember> members, mut set<unsigned> claimed) → void {
+    for from members let m {
+        claim_trivia_into(m.leading_trivia, mut claimed)
+    }
+}
+
+fn claim_schema_trivia(list<trivia.Trivia> end_trivia, mut set<unsigned> claimed) → void {
+    claim_trivia_into(end_trivia, mut claimed)
+}
+
+fn region_ident_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case Ident let sym then return sym
+        default then return null
+    }
+}
+
 fn truncate_diags(list<diagnostic.Diagnostic> source, unsigned keep) → list<diagnostic.Diagnostic> {
     mut list<diagnostic.Diagnostic> out ← []
     let unsigned limit ← when keep ≼ source.length() ↦ unsigned ⊥ 0 then keep else source.length() ↦ unsigned ⊥ 0
@@ -480,6 +559,34 @@ class Parser {
         return false
     }
 
+    # Raw token index for non-trivia lookahead offset `offset` relative to the cursor.
+    fn raw_index_at_non_trivia_offset(unsigned offset) → unsigned {
+        let unsigned start ← self.effective_non_trivia_start()
+        let unsigned target ← start + offset
+        let unsigned count ↤ self.non_trivia_indices.length()
+
+        if target ≺ count then return self.non_trivia_indices[to_index(target)]
+
+        return self.token_count()
+    }
+
+    # Whether two non-trivia lookahead offsets sit on the same source line (no token cap).
+    fn same_line_between_offsets(unsigned first_off, unsigned second_off) → bool {
+        let unsigned first_idx ← self.raw_index_at_non_trivia_offset(first_off)
+        let unsigned second_idx ← self.raw_index_at_non_trivia_offset(second_off)
+        let unsigned limit ← self.token_count()
+
+        if first_idx ≽ limit or second_idx ≽ limit then return false
+
+        if second_idx ≼ first_idx then return true
+
+        for range (first_idx + 1) ‥ second_idx let i {
+            if token_is_newline(self.token_at_raw(i)) then return false
+        }
+
+        return true
+    }
+
     # Consume one raw token, preserving trivia. Stops safely at end of stream.
     fn advance_raw() → token.Token {
         let token.Token tok ← self.peek_raw()
@@ -561,6 +668,269 @@ class Parser {
     # Record a parse error diagnostic at the supplied span_mod.
     fn record_error(string code, diagnostic.ParseErrorKind kind, span_mod.Span err_span, string message) → void {
         self.record_diagnostic(build_parse_diag(self.unit_unsigned(), code, kind, err_span, message))
+    }
+
+    # Record a lex-phase diagnostic before any existing non-lex parse diagnostics.
+    fn record_lex_diagnostic_front(diagnostic.Diagnostic diag) → void {
+        let unsigned current ↤ self.diagnostics.length()
+
+        if current ≽ self.options.max_errors {
+            self.budget_exhausted ← true
+            return
+        }
+
+        mut signed insert_at ← 0
+
+        for exclusive self.diagnostics.length() let i {
+            if ¬ is_diag_lex_phase(self.diagnostics[i]) then break
+
+            insert_at ↑
+        }
+
+        self.diagnostics.insert(insert_at, diag) ⊥ pass
+
+        if self.diagnostics.length() ↦ unsigned ⊥ 0 ≽ self.options.max_errors {
+            self.budget_exhausted ← true
+        }
+    }
+
+    # Collect claimed comment starts from a block and its statements.
+    fn claim_block(ast.BlockStmt blk, mut set<unsigned> claimed) → void ⇥ storage.StorageError {
+        claim_trivia_into(blk.end_trivia, mut claimed)
+        claim_comment_into(blk.opener_comment, mut claimed)
+
+        for from blk.statements let sid {
+            self.claim_stmt(sid, mut claimed)
+        }
+    }
+
+    fn claim_if_body(ast.IfBody body, mut set<unsigned> claimed) → void ⇥ storage.StorageError {
+        match body {
+            case BodyBlock let blk then self.claim_block(blk, mut claimed)
+            case BodyThen let sid then self.claim_stmt(sid, mut claimed)
+        }
+    }
+
+    fn claim_catch(ast.CatchClause ∪ none catch_clause, mut set<unsigned> claimed) → void ⇥ storage.StorageError {
+        if catch_clause ⊨ none then return
+
+        claim_trivia_into(catch_clause.leading_trivia, mut claimed)
+        self.claim_block(catch_clause.body, mut claimed)
+    }
+
+    fn claim_else(ast.ElseClause ∪ none else_clause, mut set<unsigned> claimed) → void ⇥ storage.StorageError {
+        if else_clause ⊨ none then return
+
+        match else_clause {
+            case ElseBlock let body, catch_clause, leading_trivia {
+                claim_trivia_into(leading_trivia, mut claimed)
+                self.claim_block(body, mut claimed)
+                self.claim_catch(catch_clause, mut claimed)
+            }
+            case ElseStmt let stmt, catch_clause, leading_trivia {
+                claim_trivia_into(leading_trivia, mut claimed)
+                self.claim_stmt(stmt, mut claimed)
+                self.claim_catch(catch_clause, mut claimed)
+            }
+        }
+    }
+
+    fn claim_class_members(list<ast.ClassMember> members, list<trivia.Trivia> end_trivia, trivia.CommentLine ∪ none opener_comment, mut set<unsigned> claimed) → void ⇥ storage.StorageError {
+        claim_trivia_into(end_trivia, mut claimed)
+        claim_comment_into(opener_comment, mut claimed)
+
+        for from members let m {
+            claim_trivia_into(m.leading_trivia, mut claimed)
+            claim_comment_into(m.trailing_comment, mut claimed)
+            self.claim_decl(m.decl, mut claimed)
+        }
+    }
+
+    fn claim_decl(ids.DeclId did, mut set<unsigned> claimed) → void ⇥ storage.StorageError {
+        let ast.DeclNode dnode ← self.ast.decl(did)
+        claim_trivia_into(dnode.leading_trivia, mut claimed)
+        claim_comment_into(dnode.trailing_comment, mut claimed)
+
+        match dnode.kind {
+            case FuncDecl let ?, ?, ?, ?, ?, ?, ?, body, ?, ? {
+                if body ⊭ none then self.claim_block(body, mut claimed)
+            }
+            case ClassDecl let ?, ?, ?, members, end_trivia, opener_comment then self.claim_class_members(members, end_trivia, opener_comment, mut claimed)
+            case InterfaceDecl let ?, ?, methods, sizes then claim_iface_trivia(sizes, methods, mut claimed)
+            case SchemaDecl let ?, ?, end_trivia then claim_schema_trivia(end_trivia, mut claimed)
+            case SpaceDecl let ?, ?, ?, ?, ?, end_trivia, ? then claim_space_trivia(end_trivia, mut claimed)
+            case EnumDecl let ?, members, end_trivia {
+                claim_trivia_into(end_trivia, mut claimed)
+                claim_enum_trivia(members, mut claimed)
+            }
+            case UnionDecl let ?, ?, ?, variants, end_trivia {
+                claim_trivia_into(end_trivia, mut claimed)
+                claim_union_trivia(variants, mut claimed)
+            }
+            case DescribeDecl let ?, hooks, members, end_trivia {
+                claim_trivia_into(end_trivia, mut claimed)
+
+                for from hooks let hook {
+                    self.claim_block(hook.body, mut claimed)
+                }
+
+                for from members let member_did {
+                    self.claim_decl(member_did, mut claimed)
+                }
+            }
+            case TestDecl let ?, ?, ?, body then self.claim_block(body, mut claimed)
+            default then pass
+        }
+    }
+
+    fn claim_switch_arms(list<ast.SwitchCase> cases, ast.DefaultCase ∪ none default_case, ast.CatchClause ∪ none catch_clause, mut set<unsigned> claimed) → void ⇥ storage.StorageError {
+        for from cases let c {
+            self.claim_if_body(c.body, mut claimed)
+        }
+
+        if default_case ⊭ none then self.claim_if_body(default_case.body, mut claimed)
+
+        self.claim_catch(catch_clause, mut claimed)
+    }
+
+    fn claim_match_arms(list<ast.MatchArm> arms, ast.DefaultCase ∪ none default_case, mut set<unsigned> claimed) → void ⇥ storage.StorageError {
+        for from arms let arm {
+            self.claim_if_body(arm.body, mut claimed)
+        }
+
+        if default_case ⊭ none then self.claim_if_body(default_case.body, mut claimed)
+    }
+
+    fn claim_stmt(ids.StmtId sid, mut set<unsigned> claimed) → void ⇥ storage.StorageError {
+        let ast.StmtNode snode ← self.ast.stmt(sid)
+        claim_trivia_into(snode.leading_trivia, mut claimed)
+        claim_comment_into(snode.trailing_comment, mut claimed)
+
+        match snode.kind {
+            case DeclStmt let did then self.claim_decl(did, mut claimed)
+            case BlockStmtNode let blk then self.claim_block(blk, mut claimed)
+            case IfStmt let ?, then_body, catch_clause, else_clause {
+                self.claim_if_body(then_body, mut claimed)
+                self.claim_catch(catch_clause, mut claimed)
+                self.claim_else(else_clause, mut claimed)
+            }
+            case ForStmt let ?, ?, ?, ?, ?, ?, ?, body, catch_clause {
+                self.claim_if_body(body, mut claimed)
+                self.claim_catch(catch_clause, mut claimed)
+            }
+            case SwitchStmt let ?, cases, default_case, catch_clause then self.claim_switch_arms(cases, default_case, catch_clause, mut claimed)
+            case MatchStmt let ?, ?, arms, default_case then self.claim_match_arms(arms, default_case, mut claimed)
+            case GuardStmt let clauses {
+                for from clauses let cl {
+                    self.claim_if_body(cl.body, mut claimed)
+                }
+            }
+            case DoStmt let ?, ?, body, catch_clause {
+                self.claim_block(body, mut claimed)
+                self.claim_catch(catch_clause, mut claimed)
+            }
+            case EntryStmt let ?, body, ?, ? then self.claim_if_body(body, mut claimed)
+            default then pass
+        }
+    }
+
+    fn claim_expr_owned_blocks(mut set<unsigned> claimed) → void ⇥ storage.StorageError {
+        for from self.ast.all_nodes() let info {
+            if ¬ is_expr_syntax_kind(info.kind) then continue
+
+            let ids.ExprId eid ← ids.make_expr_id(info.node, info.slot)
+            let ast.ExprNode enode ← self.ast.expr(eid)
+
+            match enode.kind {
+                case TrapExpr let body then self.claim_block(body, mut claimed)
+                case ComptimeExpr let body then self.claim_block(body, mut claimed)
+                case ClosureExpr let ?, ?, ?, ?, ?, ?, ?, body {
+                    match body {
+                        case ClosureBlockBody let blk then self.claim_block(blk, mut claimed)
+                        default then pass
+                    }
+                }
+                default then pass
+            }
+        }
+    }
+
+    # Port of `crates/radix-parser/src/claim.rs`: diagnose unclaimed comments.
+    fn check_unclaimed_comments(ast.Program program) → void ⇥ storage.StorageError {
+        if self.budget_exhausted then return
+
+        mut set<unsigned> claimed ← empty
+        claim_trivia_into(program.end_trivia, mut claimed)
+
+        if program.region ⊭ none {
+            claim_trivia_into(program.region.leading_trivia, mut claimed)
+        }
+
+        for from program.statements let sid {
+            self.claim_stmt(sid, mut claimed)
+        }
+
+        self.claim_expr_owned_blocks(mut claimed)
+        let unsigned unit_raw ← self.unit_unsigned()
+
+        for from self.tokens let tok {
+            if claimed.has(tok.start) then continue
+
+            let span_mod.Span tok_sp ← span_of_token(tok)
+
+            match tok.kind {
+                case InlineLineComment let sym {
+                    let string text ← self.interner.resolve(sym) ⁇ ""
+                    self.record_lex_diagnostic_front(build_inline_comment_diag(unit_raw, tok_sp, text))
+                }
+                case LineComment let sym {
+                    let string text ← self.interner.resolve(sym) ⁇ ""
+                    self.record_diagnostic(build_comment_placement_diag(unit_raw, tok_sp, text))
+                }
+                default then pass
+            }
+        }
+    }
+
+    # Recognize contextual `module NAME` (`regio NAME`) at the current cursor.
+    fn region_decl_name_sym() → symbol.SymbolId ∪ none {
+        if ¬ self.check_word_pair("module", "regio") then return null
+
+        return region_ident_sym(self.peek_at(1))
+    }
+
+    # Parse an optional leading `module NAME` (`regio NAME`) header, rewinding if absent.
+    fn try_parse_region_decl() → ast.RegionDecl ∪ none {
+        let CursorMark mark ← self.checkpoint()
+        let list<trivia.Trivia> leading ← self.parse_leading_trivia()
+        let symbol.SymbolId ∪ none name_sym ← self.region_decl_name_sym()
+
+        if name_sym ⊨ none {
+            self.restore(mark)
+            return null
+        }
+
+        let span_mod.Span start_sp ← self.current_span()
+        self.advance()
+        self.advance()
+        let span_mod.Span name_sp ← self.previous_span()
+        let ast.Ident ident ← ast.ident_new(name_sym, name_sp)
+        return ast.RegionDecl { name ← ident, annotations ← [], span ← span_mod.span_merge(start_sp, name_sp), leading_trivia ← leading }
+    }
+
+    # Diagnose a misplaced or duplicate `module NAME` (`regio NAME`) header cleanly.
+    fn reject_misplaced_region_decl(bool has_region) → bool {
+        let ast.RegionDecl ∪ none decl ← self.try_parse_region_decl()
+
+        if decl ⊨ none then return false
+
+        let string code ← when has_region then "E0300" else "E0301"
+        let string msg ← when has_region then "duplicate module declaration" else "module declaration must appear before all other declarations"
+        let symbol.SymbolId raw_sym ← decl.name.name
+        let string name_text ← self.interner.resolve(symbol.symbol_new(raw_sym.unit, raw_sym.index)) ⁇ ""
+        let diagnostic.Diagnostic base ← build_parse_diag(self.unit_unsigned(), code, diagnostic.DeclarationInvalid, decl.span, msg)
+        self.record_diagnostic(diagnostic.diagnostic_with_arg(base, "name", name_text))
+        return true
     }
 
     # Enter one recursive grammar level; returns false and exhausts budget if too deep.
@@ -1011,9 +1381,12 @@ class Parser {
     # Parse a complete EOF-terminated token stream into a `ParseResult`.
     fn parse_program() → ParseResult ⇥ storage.StorageError {
         let span_mod.Span start_span ← self.current_span()
+        let ast.RegionDecl ∪ none region ← self.try_parse_region_decl()
         mut list<ids.StmtId> stmts ← []
 
         for ∞ while ¬ self.is_at_end() and ¬ self.budget_exhausted {
+            if self.reject_misplaced_region_decl(region ⊭ none) then continue
+
             let unsigned before ← self.pos
             let ids.StmtId ∪ none parsed ← self.parse_statement(null)
 
@@ -1030,7 +1403,12 @@ class Parser {
         let list<trivia.Trivia> end_trivia ← self.parse_block_end_trivia()
         let span_mod.Span end_span ← self.previous_span()
         let span_mod.Span prog_span ← when stmts.length() ≡ 0 and end_trivia.length() ≡ 0 then start_span else span_mod.span_merge(start_span, end_span)
-        let ast.Program program ← ast.program_new(self.unit, null, stmts, [], end_trivia, prog_span)
+        let ast.Program program ← ast.program_new(self.unit, region, stmts, [], end_trivia, prog_span)
+
+        if ¬ self.budget_exhausted {
+            self.check_unclaimed_comments(program)
+        }
+
         return ParseResult { program ← program, ast ← self.ast, diagnostics ← self.diagnostics, interner ← self.interner, budget_exhausted ← self.budget_exhausted }
     }
 }
@@ -1521,6 +1899,86 @@ describe "D3 parser cursor, trivia, recovery, and #5217" {
             assert ¬ parse_result_ok(res)
             assert res.diagnostics.length() ≽ 1
             assert res.program.statements.length() ≡ 0
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses leading module/regio header and diagnoses misplaced or duplicate header" {
+        let symbol.Interner i_en ← symbol.interner_new(15)
+        let list<token.Token> en_tokens ← [
+            token.token_ident(i_en.intern("module"), 0, 6),
+            token.token_ident(i_en.intern("alpha"), 7, 12),
+            token.token_ident(i_en.intern("pass"), 13, 17),
+            token.token_ident(i_en.intern("module"), 18, 24),
+            token.token_ident(i_en.intern("beta"), 25, 29),
+            token.token_eof(29)
+        ]
+
+        let symbol.Interner i_la ← symbol.interner_new(16)
+        let list<token.Token> la_tokens ← [
+            token.token_ident(i_la.intern("pass"), 0, 4),
+            token.token_ident(i_la.intern("regio"), 5, 10),
+            token.token_ident(i_la.intern("gamma"), 11, 16),
+            token.token_eof(16)
+        ]
+
+        do {
+            let ParseResult r_en ← parse_tokens_default(ids.make_unit_id(15), en_tokens, i_en)
+            let ast.RegionDecl ∪ none en_reg ← r_en.program.region
+            assert en_reg ⊭ none
+            assert (i_en.resolve(en_reg.name.name) ⁇ "") ≡ "alpha"
+            assert r_en.diagnostics.length() ≡ 1
+            assert (r_en.diagnostics[0].code ⁇ "") ≡ "E0300"
+
+            let ParseResult r_la ← parse_tokens_default(ids.make_unit_id(16), la_tokens, i_la)
+            assert r_la.program.region ⊨ none
+            assert r_la.diagnostics.length() ≡ 1
+            assert (r_la.diagnostics[0].code ⁇ "") ≡ "E0301"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "emits E0085 for unclaimed inline comment and E0469 for unclaimed line comment" {
+        let symbol.Interner interner ← symbol.interner_new(17)
+        let symbol.SymbolId bad_inline ← interner.intern("bad inline")
+        let symbol.SymbolId stray_line ← interner.intern("stray line")
+        let list<token.Token> tokens ← [
+            token.token_ident(interner.intern("f"), 0, 1),
+            token.token_new(variant LParen, 1, 2),
+            token.token_integer(1 ∷ u64, 2, 3),
+            token.token_new(variant InlineLineComment { symbol_id ← bad_inline }, 4, 16),
+            token.token_new(variant LineComment { symbol_id ← stray_line }, 17, 29),
+            token.token_new(variant Comma, 30, 31),
+            token.token_integer(2 ∷ u64, 32, 33),
+            token.token_new(variant RParen, 33, 34),
+            token.token_eof(34)
+        ]
+
+        do {
+            let ParseResult res ← parse_tokens_default(ids.make_unit_id(17), tokens, interner)
+            assert ¬ parse_result_ok(res)
+            mut bool saw_e0085 ← false
+            mut bool saw_e0469 ← false
+
+            for from res.diagnostics let d {
+                let string dcode ← d.code ⁇ ""
+
+                if dcode ≡ "E0085" {
+                    saw_e0085 ← true
+                    assert diagnostic.phase_name(d.phase) ≡ "lex"
+                }
+
+                if dcode ≡ "E0469" {
+                    saw_e0469 ← true
+                }
+            }
+
+            assert saw_e0085
+            assert saw_e0469
         }
         catch err {
             assert false

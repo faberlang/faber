@@ -64,6 +64,8 @@ class AnnotationField {
     let Ident name
     let string raw_value
     let span_mod.Span span
+    let ids.ExprId ∪ none expr_id = null
+    let ids.TypeSyntaxId ∪ none ty_id = null
 }
 
 # Source-shaped annotation attached to a declaration, statement, or member.
@@ -423,6 +425,13 @@ union RangeBound {
         Ident name
         bool lifted
         span_mod.Span span
+    },
+    BoundAffine {
+        Ident name
+        bool lifted
+        string digits
+        bool negative
+        span_mod.Span span
     }
 }
 
@@ -463,6 +472,31 @@ union ShapeExpr {
     },
     ShapeRange {
         RangeArg range
+    },
+    ShapeAdd {
+        ShapeExpr base
+        u64 offset
+        span_mod.Span span
+    },
+    ShapeSub {
+        ShapeExpr base
+        u64 offset
+        span_mod.Span span
+    },
+    ShapeAddExpr {
+        ShapeExpr lhs
+        ShapeExpr rhs
+        span_mod.Span span
+    },
+    ShapeSubExpr {
+        ShapeExpr lhs
+        ShapeExpr rhs
+        span_mod.Span span
+    },
+    ShapeDiv {
+        ShapeExpr base
+        u64 divisor
+        span_mod.Span span
     }
 }
 
@@ -1426,6 +1460,7 @@ union DeclKind {
         list<SpaceConstraint> constraints
         list<SpaceMethod> methods
         list<trivia.Trivia> end_trivia
+        unsigned ∪ none derived
     },
     EnumDecl {
         Ident name
@@ -1444,6 +1479,7 @@ union DeclKind {
         bool is_public
         ImportKind kind
         list<ImportBinding> bindings
+        bool inferred
     },
     DescribeDecl {
         symbol.SymbolId name
@@ -1454,6 +1490,7 @@ union DeclKind {
     TestDecl {
         symbol.SymbolId name
         list<TestModifier> modifiers
+        list<TestModifierEntry> modifier_entries
         BlockStmt body
     }
 }
@@ -1793,6 +1830,14 @@ fn make_lit_int_expr(u64 value, span_mod.Span lit_span) → ExprNode {
 @ public
 fn make_argument(ids.ExprId value, span_mod.Span arg_span) → Argument {
     return Argument { label ← null, is_spread ← false, marker ← null, is_axis ← false, value ← value, span ← arg_span }
+}
+
+# Authored test modifier entry carrying an optional reason string symbol.
+# Placed after existing AST types to keep `faber 1.44.0` MIR test-link DefIds stable.
+@ public
+class TestModifierEntry {
+    let TestModifier kind
+    let symbol.SymbolId ∪ none reason
 }
 
 +++ faber test

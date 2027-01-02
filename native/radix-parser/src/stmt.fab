@@ -253,8 +253,14 @@ fn stmt_expr_generic_arg_reader(mut parser.Parser p, mut parser_expr.ExprContext
     return parser_types.parse_type_argument(p, mut ts, parent, parser_types.default_expr_reader)
 }
 
+fn stmt_expr_is_type_rhs_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let parser_expr.ExprContext ? ← ctx
+    mut parser_types.TypeParseState ts ← parser_types.make_type_parse_state()
+    return parser_types.parse_is_type_rhs(p, mut ts, parent, parser_types.default_expr_reader)
+}
+
 fn make_stmt_expr_hooks() → ExprHooks {
-    return parser_expr.make_expr_hooks(stmt_expr_type_reader, stmt_expr_conv_target_reader, stmt_expr_generic_arg_reader, parser_expr.default_aggregate_reader)
+    return ExprHooks { type_reader ← stmt_expr_type_reader, conversion_target_reader ← stmt_expr_conv_target_reader, generic_arg_reader ← stmt_expr_generic_arg_reader, aggregate_reader ← parser_expr.default_aggregate_reader, is_type_rhs_reader ← stmt_expr_is_type_rhs_reader }
 }
 
 # Function-field callback bundle decoupling `stmt.fab` from `block.fab` and `#5020`.
