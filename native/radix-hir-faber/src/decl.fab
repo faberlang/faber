@@ -1,0 +1,2746 @@
++++ toml
+locale = "en"
+
++++ faber
+# Declaration, annotation, generic, and callable-signature printer for F4 (#5041).
+# Mirrors `crates/radix-hir-faber/src/{decl,annotation}.rs` against E1/E2/C5/F1/F2 packages.
+# Delegates executable bodies strictly to supplied callbacks and refuses unknown/missing inputs.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+import from "./literal" let lit_mod
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./types" let types_mod
+
+const string ANNOTATION_FIELD_FINIS = "finis"
+
+# --- Shared declaration metadata types ---
+
+@ public
+enum CallablePosture {
+    SyncFinite,
+    AsyncFinite,
+    SyncStream,
+    AsyncStream
+}
+
+@ public
+enum KernelTier {
+    Default,
+    Relaxed,
+    Unsafe
+}
+
+@ public
+enum FieldModifier {
+    Let,
+    Mut,
+    Const
+}
+
+@ public
+enum SpaceParamKind {
+    Space,
+    Point
+}
+
+@ public
+enum SpaceConstraintPolarity {
+    With,
+    Without
+}
+
+@ public
+enum SpaceBinOp {
+    Product,
+    Intersection,
+    Union,
+    Difference
+}
+
+@ public
+enum GenericParamKind {
+    Type,
+    Size,
+    Policy
+}
+
+@ public
+enum GenericConstraintKind {
+    Any,
+    Float,
+    Signed,
+    Unsigned,
+    Bits,
+    Word,
+    Page,
+    Decimal,
+    Implements
+}
+
+@ public
+class ContractRefSpec {
+    let ids.DefId contract
+    let list<ids.TypeId> args
+}
+
+@ public
+union GenericDomain {
+    NamedEnum {
+        symbol.SymbolId enum_name
+    },
+    Members {
+        list<symbol.SymbolId> members
+    }
+}
+
+@ public
+union GenericDefault {
+    TypeDef {
+        ids.TypeId ty
+    },
+    SizeDef {
+        u64 value
+    },
+    PolicyDef {
+        symbol.SymbolId member
+    },
+    PolicyHole
+}
+
+@ public
+class GenericParamSpec {
+    let symbol.SymbolId name
+    let GenericParamKind kind
+    let GenericConstraintKind constraint
+    let list<ContractRefSpec> bounds
+    let SpaceParamKind ∪ none witness_kind
+    let GenericDomain ∪ none domain
+    let GenericDefault ∪ none default_val
+}
+
+@ public
+union AnnotationValue {
+    Str {
+        string text
+    },
+    Sym {
+        symbol.SymbolId sym
+    },
+    Bool {
+        bool value
+    },
+    Int {
+        i64 value
+    },
+    Float {
+        f64 value
+    },
+    Nil,
+    Type {
+        ids.TypeId ty
+    },
+    Expr {
+        hir.HirExprId expr_id
+    }
+}
+
+@ public
+class AnnotationField {
+    let string name
+    let AnnotationValue value
+    let bool required_key
+}
+
+@ public
+class AnnotationSpec {
+    let string family
+    let list<AnnotationField> fields
+    let list<string> raw_args
+    let bool required
+    let bool brace_authored
+    let KernelTier kernel_tier
+    let symbol.SymbolId ∪ none route
+    let bool route_head_form
+    let bool route_external
+    let string ∪ none kernel_suffix
+    let string ∪ none shader_role
+}
+
+@ public
+class DeprecationSpec {
+    let symbol.SymbolId ∪ none since
+    let symbol.SymbolId ∪ none note
+    let symbol.SymbolId ∪ none replace
+    let symbol.SymbolId ∪ none retired
+}
+
+@ public
+class AvailabilitySpec {
+    let symbol.SymbolId ∪ none target
+    let symbol.SymbolId ∪ none reason
+}
+
+@ public
+class FunctionModifierSpec {
+    let string kind
+    let symbol.SymbolId name
+}
+
+@ public
+class ParamSpec {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let ids.TypeId ty
+    let hir.HirParamMode mode
+    let bool optional
+    let hir.HirExprId ∪ none default_expr
+}
+
+@ public
+class CallableSpec {
+    let ids.DefId ∪ none owner
+    let list<AnnotationSpec> annotations
+    let DeprecationSpec ∪ none deprecation
+    let symbol.SymbolId name
+    let list<GenericParamSpec> type_params
+    let list<ParamSpec> params
+    let symbol.SymbolId ∪ none cli_args
+    let list<FunctionModifierSpec> modifier_bindings
+    let bool is_readonly
+    let bool is_capturing
+    let bool is_pure
+    let bool is_static
+    let bool is_arena
+    let bool is_kernel
+    let CallablePosture posture
+    let ids.TypeId ∪ none ret_ty
+    let ids.TypeId ∪ none err_ty
+    let hir.HirBlockId ∪ none body
+}
+
+@ public
+class FieldSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let FieldModifier ∪ none modifier
+    let ids.TypeId ty
+    let symbol.SymbolId name
+    let bool optional
+    let bool associated_size
+    let hir.HirExprId ∪ none init
+}
+
+@ public
+class StructSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let list<GenericParamSpec> type_params
+    let list<ContractRefSpec> implements_list
+    let list<FieldSpec> fields
+    let list<CallableSpec> methods
+}
+
+@ public
+class VariantFieldSpec {
+    let ids.TypeId ty
+    let symbol.SymbolId name
+}
+
+@ public
+class VariantSpec {
+    let ids.DefId def_id
+    let DeprecationSpec ∪ none deprecation
+    let symbol.SymbolId name
+    let bool has_int_value
+    let i64 int_value
+    let symbol.SymbolId ∪ none str_value
+    let list<VariantFieldSpec> fields
+}
+
+@ public
+class EnumSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let list<GenericParamSpec> type_params
+    let bool is_ordo
+    let list<VariantFieldSpec> shared_fields
+    let list<VariantSpec> variants
+}
+
+@ public
+class InterfaceSizeSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+}
+
+@ public
+class InterfaceMethodSpec {
+    let ids.DefId def_id
+    let DeprecationSpec ∪ none deprecation
+    let list<AvailabilitySpec> availability
+    let symbol.SymbolId name
+    let list<ParamSpec> params
+    let bool is_readonly
+    let bool is_capturing
+    let bool is_pure
+    let bool is_static
+    let CallablePosture posture
+    let ids.TypeId ∪ none ret_ty
+    let ids.TypeId ∪ none err_ty
+}
+
+@ public
+class InterfaceSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let list<GenericParamSpec> type_params
+    let list<InterfaceSizeSpec> sizes
+    let list<InterfaceMethodSpec> methods
+}
+
+@ public
+class TypeAliasSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let list<GenericParamSpec> type_params
+    let ids.TypeId target
+}
+
+@ public
+class SchemaColumnSpec {
+    let ids.TypeId ty
+    let symbol.SymbolId name
+    let symbol.SymbolId source
+}
+
+@ public
+class SchemaSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let list<SchemaColumnSpec> columns
+}
+
+@ public
+class SpaceConstraintSpec {
+    let list<AnnotationSpec> annotations
+    let SpaceConstraintPolarity polarity
+    let hir.HirExprId predicate
+}
+
+@ public
+class SpaceAxisSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let ids.TypeId ty
+    let hir.HirExprId domain_expr
+}
+
+@ public
+class SpaceMethodSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let ids.TypeId ret_ty
+    let hir.HirExprId body
+}
+
+@ public
+union SpaceAppliedArg {
+    TypeArg {
+        ids.TypeId ty
+    },
+    SizeArg {
+        ids.IndexId size_id
+    },
+    PolicyArg {
+        string name
+    }
+}
+
+@ public
+union SpaceExprNode {
+    SpaceNamed {
+        ids.DefId ∪ none def_id
+        list<symbol.SymbolId> path
+    },
+    Paren {
+        signed inner
+    },
+    Specialize {
+        signed base
+        list<SpaceAppliedArg> args
+    },
+    Apply {
+        signed base
+        list<hir.HirExprId> args
+    },
+    SpaceBinary {
+        SpaceBinOp op
+        signed left
+        signed right
+    },
+    Relation {
+        signed left
+        signed right
+    },
+    Mapping {
+        signed domain
+        signed codomain
+    },
+    Refine {
+        signed base
+        list<SpaceConstraintSpec> constraints
+    },
+    Binder {
+        bool is_product
+        symbol.SymbolId binder
+        signed domain
+        signed body
+    }
+}
+
+@ public
+class SpaceExprPool {
+    let list<SpaceExprNode> nodes
+    let signed root
+}
+
+@ public
+class SpaceDeclSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let list<GenericParamSpec> type_params
+    let list<ParamSpec> value_params
+    let SpaceExprPool ∪ none derived
+    let list<SpaceAxisSpec> axes
+    let list<SpaceConstraintSpec> constraints
+    let list<SpaceMethodSpec> methods
+}
+
+@ public
+class ConstDeclSpec {
+    let ids.DefId def_id
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let ids.TypeId ∪ none ty
+    let hir.HirExprId value
+    let bool mutable
+    let bool is_statica
+    let bool is_size_decl
+    let bool is_await_assign
+}
+
+@ public
+class ImportDeclSpec {
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId path
+    let symbol.SymbolId ∪ none target
+    let bool is_public
+    let bool selective
+    let list<hir.HirImportItem> items
+}
+
+@ public
+union TestModifierSpec {
+    ExpectedFailure,
+    Skip {
+        symbol.SymbolId reason
+    },
+    Future {
+        symbol.SymbolId reason
+    },
+    Only,
+    Tag {
+        symbol.SymbolId tag
+    },
+    Timeout {
+        u64 value
+    },
+    Measure,
+    Repeat {
+        u64 value
+    },
+    Flaky {
+        u64 value
+    },
+    OnlyIn {
+        symbol.SymbolId env
+    }
+}
+
+@ public
+class ProbaSpec {
+    let list<AnnotationSpec> annotations
+    let symbol.SymbolId name
+    let list<TestModifierSpec> modifiers
+    let bool is_async
+    let hir.HirBlockId ∪ none body
+}
+
+@ public
+union DeclItemSpec {
+    FnDecl {
+        CallableSpec spec
+    },
+    ProbaDecl {
+        ProbaSpec spec
+    },
+    StructDecl {
+        StructSpec spec
+    },
+    EnumDecl {
+        EnumSpec spec
+    },
+    InterfaceDecl {
+        InterfaceSpec spec
+    },
+    TypeAliasDecl {
+        TypeAliasSpec spec
+    },
+    SchemaDecl {
+        SchemaSpec spec
+    },
+    SpaceDecl {
+        SpaceDeclSpec spec
+    },
+    ConstDecl {
+        ConstDeclSpec spec
+    },
+    ImportDecl {
+        ImportDeclSpec spec
+    },
+    UnknownDecl {
+        string detail
+        u32 node_id
+    }
+}
+
+# --- Simple spec constructors ---
+
+@ public
+fn annotation_marker(string family, bool required) → AnnotationSpec {
+    return AnnotationSpec { family ← family, fields ← empty, raw_args ← empty, required ← required, brace_authored ← false, kernel_tier ← KernelTier.Default, route ← null, route_head_form ← false, route_external ← false, kernel_suffix ← null, shader_role ← null }
+}
+
+# --- Internal error, symbol, and lookup helpers ---
+
+fn missing_decl_name(string kind, u32 node_id) → st.PrinterError {
+    return variant MissingSymbol { message ← "empty or missing § name (node_id=§)"(kind, node_id), symbol_index ← node_id ↦ unsigned }
+}
+
+fn unknown_decl_error(string family, string detail, u32 node_id) → st.PrinterError {
+    return variant UnknownNodeKind { message ← "unsupported § kind '§' (id=§)"(family, detail, node_id), family ← family, detail ← detail, node_id ← node_id }
+}
+
+fn missing_annotation_error(st.LocaleSurface surface, string canonical_id) → st.PrinterError {
+    return variant MissingLocaleSpelling { message ← "unresolved required annotation '§' in pack '§'"(canonical_id, surface.pack_id()), namespace ← "annotation", canonical_id ← canonical_id, pack_id ← surface.pack_id() }
+}
+
+fn require_name(st.PrinterContext ctx, symbol.SymbolId sym, string kind) → string ⇥ st.PrinterError {
+    let string resolved ← ctx.resolve_symbol(sym)
+
+    if resolved.length() ≡ 0 then throw missing_decl_name(kind, sym.index ↦ u32 ⊥ 0)
+
+    return resolved
+}
+
+fn is_latin_surface(st.LocaleSurface surface) → bool {
+    do {
+        return resolve_annotation_word(surface, "obsoletum", true) ≡ "obsoletum"
+    }
+    catch err {
+        return false
+    }
+}
+
+fn resolve_annotation_word(st.LocaleSurface surface, string word, bool required) → string ⇥ st.PrinterError {
+    if word.length() ≡ 0 then throw missing_annotation_error(surface, word)
+
+    if pk.is_annotation_keyword_key(word) {
+        let string ∪ none ann ← surface.pack.annotations_by_id.get(word)
+
+        if ann ⊭ none then return ann
+
+        if required then throw missing_annotation_error(surface, word)
+    }
+
+    let string ∪ none kw ← surface.pack.keywords_by_id.get(word)
+
+    if kw ⊭ none then return kw
+
+    if required then throw missing_annotation_error(surface, word)
+
+    return word
+}
+
+fn resolve_route_head_keyword(st.LocaleSurface surface) → string ⇥ st.PrinterError {
+    let string spelling ← surface.keyword("responsum")
+
+    if spelling ≡ "responsum" then return surface.keyword("ad")
+
+    return spelling
+}
+
+fn kernel_tier_key(KernelTier tier) → string ∪ none {
+    match tier {
+        case Default then return null
+        case Relaxed then return "laxus"
+        case Unsafe then return "intutus"
+    }
+}
+
+fn type_is_ref(st.PrinterContext ctx, ids.TypeId ty) → bool ⇥ st.PrinterError {
+    let table.TypeForm form ← ctx.lookup_type(ty)
+    return table.structural_key(form).starts_with("REF:")
+}
+
+fn write_slot_type(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.DefId ∪ none owner, pres.HirTypeSlot slot, ids.TypeId ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if owner ⊭ none {
+        let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant pres.HirOwnerRef.Def { id ← owner }, slot ← slot }
+        let pres.HirTypeForm ∪ none authored ← ctx.presentation.authored_type_form(site)
+
+        if authored ⊭ none {
+            types_mod.write_type_at(ctx, names, site, ty, mut out)
+            return
+        }
+    }
+
+    if hooks.emit_type ⊭ none {
+        let _ hook ← hooks.emit_type
+        hook(ctx, ty, mut out)
+        return
+    }
+
+    types_mod.write_type(ctx, names, ty, mut out)
+}
+
+fn emit_expr_via(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mod.emit_expr_node(ctx, hooks, expr_id, mut out)
+}
+
+# --- Annotation, deprecation, and availability emission ---
+
+fn write_annotation_value(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, AnnotationValue value, ids.DefId ∪ none owner, u32 ann_ord, u32 ∪ none field_ord, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match value {
+        case Str let text then lit_mod.write_decoded_text_literal(text, ctx.format_style, mut out)
+        case Sym let sym then out.write(require_name(ctx, sym, "annotation_symbol"))
+        case Bool let flag then out.write(ctx.surface.keyword(when flag then "verum" else "falsum"))
+        case Int let n then out.write("§"(n))
+        case AnnotationValue.Float let f then out.write(lit_mod.format_float_literal(f))
+        case AnnotationValue.Nil then out.write(ctx.surface.keyword("nulla"))
+        case AnnotationValue.Type let ty {
+            if owner ⊭ none and field_ord ⊭ none {
+                let pres.HirTypeSlot slot ← variant pres.HirTypeSlot.AnnotationField { annotation ← ann_ord, field ← field_ord }
+                write_slot_type(ctx, names, hooks, owner, slot, ty, mut out)
+            }
+            else {
+                write_slot_type(ctx, names, hooks, null, pres.HirTypeSlot.Declared, ty, mut out)
+            }
+        }
+        case Expr let expr_id then emit_expr_via(ctx, hooks, expr_id, mut out)
+    }
+}
+
+fn write_annotation_fields(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, AnnotationSpec ann, ids.DefId ∪ none owner, u32 ann_ord, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(" { ")
+    mut u32 type_ord ← 0
+
+    for from ann.fields at [i] let field {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        let string key ← resolve_annotation_word(ctx.surface, field.name, field.required_key)
+        out.write(key)
+        out.write(" = ")
+        mut u32 ∪ none f_ord ← null
+
+        match field.value {
+            case AnnotationValue.Type let ? {
+                f_ord ← type_ord
+                type_ord ← type_ord + 1
+            }
+            default then pass
+        }
+
+        write_annotation_value(ctx, names, hooks, field.value, owner, ann_ord, f_ord, mut out)
+    }
+
+    out.write(" }")
+}
+
+fn write_special_annotation(st.PrinterContext ctx, AnnotationSpec ann, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    if ann.shader_role ⊭ none {
+        out.write("@ ")
+        out.write(resolve_annotation_word(ctx.surface, ann.family, ann.required))
+        out.write(" ")
+        lit_mod.write_quoted_text(ann.shader_role, mut out)
+        return true
+    }
+
+    if ann.route ⊭ none {
+        out.write("@ ")
+        out.write(resolve_route_head_keyword(ctx.surface))
+        out.write(" '")
+        out.write(require_name(ctx, ann.route, "route"))
+        out.write("'")
+        return true
+    }
+
+    if ann.kernel_suffix ⊭ none {
+        out.write("@ ")
+        out.write(resolve_annotation_word(ctx.surface, "faber", true))
+        out.write(" kernel { suffix = ")
+        lit_mod.write_quoted_text(ann.kernel_suffix, mut out)
+        out.write(" }")
+        return true
+    }
+
+    return false
+}
+
+fn write_raw_args(list<string> raw_args, mut w.CodeWriter out) → void {
+    for from raw_args let arg {
+        out.write(" ")
+        out.write(arg)
+    }
+}
+
+fn is_diagnostic_directive(AnnotationSpec ann) → bool {
+    if ann.family ≢ "faber" or ann.raw_args.length() ≡ 0 then return false
+
+    return ann.raw_args[0] ∈ ["permitte", "mone", "nega"]
+}
+
+fn write_diagnostic_annotation(st.PrinterContext ctx, AnnotationSpec ann, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string level ← resolve_annotation_word(ctx.surface, ann.raw_args[0], true)
+    out.write("@ ")
+    out.write(resolve_annotation_word(ctx.surface, "faber", true))
+    out.write(" ")
+    out.write(level)
+    out.write("(")
+
+    for range 1 ‥ ann.raw_args.length() let i {
+        if i ≻ 1 {
+            out.write(", ")
+        }
+
+        out.write(ann.raw_args[i])
+    }
+
+    out.write(")")
+}
+
+@ public
+fn write_annotation(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, AnnotationSpec ann, ids.DefId ∪ none owner, u32 ann_ord, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if write_special_annotation(ctx, ann, mut out) then return
+
+    if is_diagnostic_directive(ann) {
+        write_diagnostic_annotation(ctx, ann, mut out)
+        return
+    }
+
+    let string family_word ← resolve_annotation_word(ctx.surface, ann.family, ann.required)
+    out.write("@ ")
+    out.write(family_word)
+
+    let string ∪ none tier_key ← kernel_tier_key(ann.kernel_tier)
+
+    if tier_key ⊭ none {
+        out.write(" ")
+        out.write(resolve_annotation_word(ctx.surface, tier_key, true))
+        return
+    }
+
+    if ann.fields.length() ≡ 0 and ann.raw_args.length() ≡ 0 {
+        if st.format_style_is_canonical(ctx.format_style) and ann.brace_authored {
+            out.write(" {}")
+        }
+
+        return
+    }
+
+    if ann.fields.length() ≻ 0 {
+        write_annotation_fields(ctx, names, hooks, ann, owner, ann_ord, mut out)
+    }
+
+    write_raw_args(ann.raw_args, mut out)
+}
+
+@ public
+fn write_annotations(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<AnnotationSpec> anns, ids.DefId ∪ none owner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from anns at [i] let ann {
+        let u32 ord ↤ i ⊥ 0
+        write_annotation(ctx, names, hooks, ann, owner, ord, mut out)
+        out.newline()
+    }
+}
+
+fn push_dep_field(st.PrinterContext ctx, bool is_first, string key, symbol.SymbolId value_sym, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if ¬ is_first {
+        out.write(", ")
+    }
+
+    out.write(key)
+    out.write(" = ")
+    lit_mod.write_decoded_text_literal(require_name(ctx, value_sym, "deprecation"), ctx.format_style, mut out)
+}
+
+fn dep_is_empty(DeprecationSpec dep) → bool {
+    return dep.since ⊨ none and dep.note ⊨ none and dep.replace ⊨ none and dep.retired ⊨ none
+}
+
+fn push_opt_dep_field(st.PrinterContext ctx, bool is_first, string key, symbol.SymbolId ∪ none value_sym, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    if value_sym ⊨ none then return is_first
+
+    push_dep_field(ctx, is_first, key, value_sym, mut out)
+    return false
+}
+
+@ public
+fn write_deprecation(st.PrinterContext ctx, DeprecationSpec dep, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let bool latin ← is_latin_surface(ctx.surface)
+    out.write("@ ")
+    out.write(resolve_annotation_word(ctx.surface, "faber", true))
+    out.write(" ")
+    out.write(resolve_annotation_word(ctx.surface, "obsoletum", true))
+
+    if dep_is_empty(dep) {
+        if st.format_style_is_canonical(ctx.format_style) {
+            out.write(" {}")
+        }
+
+        out.newline()
+        return
+    }
+
+    out.write(" { ")
+    mut bool first ← true
+    first ← push_opt_dep_field(ctx, first, when latin then "ex" else "since", dep.since, mut out)
+    first ← push_opt_dep_field(ctx, first, when latin then "ratio" else "note", dep.note, mut out)
+    first ← push_opt_dep_field(ctx, first, when latin then "pro" else "replace", dep.replace, mut out)
+    let bool ? ← push_opt_dep_field(ctx, first, when latin then ANNOTATION_FIELD_FINIS else "retired", dep.retired, mut out)
+    out.writeln(" }")
+}
+
+@ public
+fn write_availability(st.PrinterContext ctx, AvailabilitySpec avail, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write("@ ")
+    out.write(resolve_annotation_word(ctx.surface, "nondum", true))
+
+    if avail.target ⊨ none and avail.reason ⊨ none {
+        out.newline()
+        return
+    }
+
+    out.write(" { ")
+
+    if avail.target ⊭ none {
+        out.write(resolve_annotation_word(ctx.surface, "target", true))
+        out.write(" = ")
+        out.write(require_name(ctx, avail.target, "availability_target"))
+    }
+
+    if avail.target ⊭ none and avail.reason ⊭ none {
+        out.write(", ")
+    }
+
+    if avail.reason ⊭ none {
+        out.write(resolve_annotation_word(ctx.surface, "ratio", true))
+        out.write(" = ")
+        lit_mod.write_decoded_text_literal(require_name(ctx, avail.reason, "availability_reason"), ctx.format_style, mut out)
+    }
+
+    out.writeln(" }")
+}
+
+# --- Generic parameter, domain, and contract emission ---
+
+fn generic_constraint_word(st.LocaleSurface surface, GenericConstraintKind constraint) → string ∪ none ⇥ st.PrinterError {
+    match constraint {
+        case GenericConstraintKind.Float then return surface.type_name("fractus")
+        case Signed then return surface.keyword("signatus")
+        case Unsigned then return surface.keyword("insignatus")
+        case Bits then return surface.keyword("bits")
+        case Word then return surface.keyword("verbum")
+        case Page then return surface.keyword("pagina")
+        case Decimal then return surface.type_name("decimalis")
+        case Any or Implements then return null
+    }
+}
+
+fn write_contract_ref(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ContractRefSpec contract, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(names_mod.name_for_def_imported(ctx, names, contract.contract))
+
+    if contract.args.length() ≡ 0 then return
+
+    out.write("<")
+
+    for from contract.args at [i] let arg {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        write_slot_type(ctx, names, hooks, null, pres.HirTypeSlot.Declared, arg, mut out)
+    }
+
+    out.write(">")
+}
+
+fn write_generic_domain(st.PrinterContext ctx, GenericDomain domain, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(" ∈ ")
+
+    match domain {
+        case NamedEnum let enum_name then out.write(require_name(ctx, enum_name, "generic_domain"))
+        case Members let members {
+            out.write("[")
+
+            for from members at [i] let member {
+                if i ≻ 0 {
+                    out.write(", ")
+                }
+
+                out.write(require_name(ctx, member, "generic_domain_member"))
+            }
+
+            out.write("]")
+        }
+    }
+}
+
+fn write_generic_default(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, GenericDefault default_val, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(" = ")
+
+    match default_val {
+        case TypeDef let ty then write_slot_type(ctx, names, hooks, null, pres.HirTypeSlot.Declared, ty, mut out)
+        case SizeDef let value then out.write("§"(value))
+        case PolicyDef let member then out.write(require_name(ctx, member, "policy_default"))
+        case PolicyHole then out.write("_")
+    }
+}
+
+fn write_type_generic_param(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, GenericParamSpec param, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string ∪ none cword ← generic_constraint_word(ctx.surface, param.constraint)
+
+    if cword ⊭ none {
+        out.write(cword)
+        out.write(" ")
+    }
+
+    out.write(require_name(ctx, param.name, "type_param"))
+
+    if param.constraint ≢ GenericConstraintKind.Implements or param.bounds.length() ≡ 0 then return
+
+    out.write(" ")
+    out.write(ctx.surface.keyword("implet"))
+    out.write(" ")
+
+    for from param.bounds at [j] let bound {
+        if j ≻ 0 {
+            out.write(" ∩ ")
+        }
+
+        write_contract_ref(ctx, names, hooks, bound, mut out)
+    }
+}
+
+fn write_one_generic_param(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, GenericParamSpec param, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if param.witness_kind ⊭ none {
+        let string wk ← when param.witness_kind ≡ SpaceParamKind.Space then "spatium" else "punctum"
+        out.write(ctx.surface.keyword(wk))
+        out.write(" ")
+    }
+
+    match param.kind {
+        case GenericParamKind.Type then write_type_generic_param(ctx, names, hooks, param, mut out)
+        case Size {
+            out.write(ctx.surface.keyword("magnitudo"))
+            out.write(" ")
+            out.write(require_name(ctx, param.name, "size_param"))
+        }
+        case Policy {
+            out.write(ctx.surface.keyword("via"))
+            out.write(" ")
+            out.write(require_name(ctx, param.name, "policy_param"))
+        }
+    }
+
+    if param.domain ⊭ none {
+        write_generic_domain(ctx, param.domain, mut out)
+    }
+
+    if param.default_val ⊭ none {
+        write_generic_default(ctx, names, hooks, param.default_val, mut out)
+    }
+}
+
+@ public
+fn write_generic_params(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<GenericParamSpec> params, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if params.length() ≡ 0 then return
+
+    out.write("<")
+
+    for from params at [i] let param {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        write_one_generic_param(ctx, names, hooks, param, mut out)
+    }
+
+    out.write(">")
+}
+
+# --- Parameters, modifiers, postures, result channels, and body handoff ---
+
+fn param_mode_keyword(hir.HirParamMode mode) → string ∪ none {
+    match mode {
+        case hir.HirParamMode.Ref then return "de"
+        case hir.HirParamMode.Mut then return "in"
+        case hir.HirParamMode.From then return "own"
+        case hir.HirParamMode.Axis then return "axis"
+        case hir.HirParamMode.Owned then return null
+    }
+}
+
+fn write_param_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ParamSpec param, u32 ordinal, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if ¬ type_is_ref(ctx, param.ty) {
+        let string ∪ none mkey ← param_mode_keyword(param.mode)
+
+        if mkey ⊭ none {
+            out.write(ctx.surface.keyword(mkey))
+            out.write(" ")
+        }
+    }
+
+    let pres.HirTypeSlot slot ← variant pres.HirTypeSlot.Parameter { ordinal ← ordinal }
+    write_slot_type(ctx, names, hooks, param.def_id, slot, param.ty, mut out)
+    out.write(" ")
+    out.write(require_name(ctx, param.name, "param"))
+
+    if param.optional {
+        out.write(" ")
+        out.write(ctx.surface.keyword("sponte"))
+    }
+
+    if param.default_expr ⊭ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("vel"))
+        out.write(" ")
+        emit_expr_via(ctx, hooks, param.default_expr, mut out)
+    }
+}
+
+fn write_param_specs(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<ParamSpec> params, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from params at [i] let param {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        let u32 ord ↤ i ⊥ 0
+        write_param_spec(ctx, names, hooks, param, ord, mut out)
+    }
+}
+
+fn write_purity_modifiers(st.LocaleSurface surface, bool is_readonly, bool is_capturing, bool is_pure, bool is_static, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if is_readonly {
+        out.write(" ")
+        out.write(surface.keyword("immutata"))
+    }
+
+    if is_capturing {
+        out.write(" ")
+        out.write(surface.keyword("captura"))
+    }
+
+    if is_pure {
+        out.write(" ")
+        out.write(surface.keyword("purus"))
+    }
+
+    if is_static {
+        out.write(" ")
+        out.write(surface.keyword("generis"))
+    }
+}
+
+fn write_posture(st.LocaleSurface surface, CallablePosture posture, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match posture {
+        case SyncFinite then pass
+        case AsyncFinite {
+            out.write(" ")
+            out.write(surface.keyword("fiet"))
+        }
+        case SyncStream {
+            out.write(" ")
+            out.write(surface.keyword("fiunt"))
+        }
+        case AsyncStream {
+            out.write(" ")
+            out.write(surface.keyword("flumen"))
+        }
+    }
+}
+
+fn write_result_channels(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.TypeId ∪ none ret_ty, ids.TypeId ∪ none err_ty, ids.DefId ∪ none owner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if ret_ty ⊭ none {
+        out.write(" → ")
+        write_slot_type(ctx, names, hooks, owner, pres.HirTypeSlot.Return, ret_ty, mut out)
+    }
+
+    if err_ty ⊭ none {
+        out.write(" ⇥ ")
+        write_slot_type(ctx, names, hooks, owner, pres.HirTypeSlot.ErrorSlot, err_ty, mut out)
+    }
+}
+
+fn has_legacy_posture_ann(list<AnnotationSpec> anns) → bool {
+    for from anns let ann {
+        if ann.family ∈ ["futura", "cursor"] then return true
+    }
+
+    return false
+}
+
+fn find_route_head(list<AnnotationSpec> anns) → AnnotationSpec ∪ none {
+    for from anns let ann {
+        if ann.route ⊭ none and (ann.route_head_form or ann.route_external) then return ann
+    }
+
+    return null
+}
+
+fn find_kernel_ann(list<AnnotationSpec> anns) → AnnotationSpec ∪ none {
+    for from anns let ann {
+        if ann.family ≡ "nucleum" then return ann
+    }
+
+    return null
+}
+
+fn emits_kernel_head(st.PrinterContext ctx, list<AnnotationSpec> anns, ids.DefId ∪ none owner) → bool {
+    let AnnotationSpec ∪ none marker ← find_kernel_ann(anns)
+
+    if marker ⊨ none then return false
+
+    if ¬ st.format_style_is_preserve(ctx.format_style) then return true
+
+    if ctx.normalizers.normalizes_kernel_heads() then return true
+
+    if owner ⊭ none and ctx.has_def_flag(owner, st.DEF_FLAG_KERNEL_HEAD) then return true
+
+    return false
+}
+
+fn write_filtered_fn_annotations(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<AnnotationSpec> anns, bool skip_kernel, bool skip_route, ids.DefId ∪ none owner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from anns at [i] let ann {
+        if skip_kernel and ann.family ≡ "nucleum" then continue
+
+        if skip_route and ann.route ⊭ none then continue
+
+        let u32 ord ↤ i ⊥ 0
+        write_annotation(ctx, names, hooks, ann, owner, ord, mut out)
+        out.newline()
+    }
+}
+
+fn write_fn_modifier_bindings(st.PrinterContext ctx, list<FunctionModifierSpec> bindings, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from bindings let binding {
+        mut string kw_id ← "exitus"
+
+        if binding.kind ≡ "errors" {
+            kw_id ← "errata"
+        }
+        elif binding.kind ≡ "options" {
+            kw_id ← "optiones"
+        }
+        elif binding.kind ≢ "exit" {
+            throw unknown_decl_error("function_modifier", binding.kind, 0)
+        }
+
+        out.write(" ")
+        out.write(ctx.surface.keyword(kw_id))
+        out.write(" ")
+        out.write(require_name(ctx, binding.name, "function_modifier_name"))
+    }
+}
+
+fn write_callable_head(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, CallableSpec spec, AnnotationSpec ∪ none route_head, bool kernel_head, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if route_head ⊭ none and route_head.route ⊭ none {
+        out.write(resolve_route_head_keyword(ctx.surface))
+        out.write(" '")
+        out.write(require_name(ctx, route_head.route, "route"))
+        out.write("' ")
+        return
+    }
+
+    let string head_key ← when kernel_head then "nucleum" else "functio"
+    out.write(resolve_annotation_word(ctx.surface, head_key, true))
+    out.write(" ")
+    out.write(require_name(ctx, spec.name, "function"))
+    write_generic_params(ctx, names, hooks, spec.type_params, mut out)
+}
+
+fn write_callable_tail_modifiers(st.PrinterContext ctx, CallableSpec spec, AnnotationSpec ∪ none route_head, bool kernel_head, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if spec.cli_args ⊭ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("argumenta"))
+        out.write(" ")
+        out.write(require_name(ctx, spec.cli_args, "cli_args"))
+    }
+
+    write_fn_modifier_bindings(ctx, spec.modifier_bindings, mut out)
+    write_purity_modifiers(ctx.surface, spec.is_readonly, spec.is_capturing, spec.is_pure, spec.is_static, mut out)
+
+    if spec.is_arena {
+        out.write(" ")
+        out.write(ctx.surface.keyword("arena"))
+    }
+
+    if route_head ⊭ none and route_head.route_external {
+        out.write(" ")
+        out.write(ctx.surface.keyword("externa"))
+    }
+
+    if kernel_head {
+        let AnnotationSpec ∪ none marker ← find_kernel_ann(spec.annotations)
+
+        if marker ⊭ none {
+            let string ∪ none tier_key ← kernel_tier_key(marker.kernel_tier)
+
+            if tier_key ⊭ none {
+                out.write(" ")
+                out.write(resolve_annotation_word(ctx.surface, tier_key, true))
+            }
+        }
+    }
+
+    if ¬ has_legacy_posture_ann(spec.annotations) {
+        write_posture(ctx.surface, spec.posture, mut out)
+    }
+}
+
+fn delegate_body_strict(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlockId ∪ none body_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if body_id ⊨ none {
+        out.newline()
+        return
+    }
+
+    if hooks.emit_block ⊨ none {
+        throw unknown_decl_error("body", "missing_emit_block_hook", body_id.index)
+    }
+
+    let _ hook ← hooks.emit_block
+    hook(ctx, body_id, mut out)
+}
+
+@ public
+fn emit_callable_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, CallableSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let AnnotationSpec ∪ none route_head ← find_route_head(spec.annotations)
+    let bool skip_route ← route_head ⊭ none
+    let bool kernel_head ← ¬ skip_route and emits_kernel_head(ctx, spec.annotations, spec.owner)
+
+    if spec.deprecation ⊭ none {
+        write_deprecation(ctx, spec.deprecation, mut out)
+    }
+
+    write_filtered_fn_annotations(ctx, names, hooks, spec.annotations, kernel_head, skip_route, spec.owner, mut out)
+    write_callable_head(ctx, names, hooks, spec, route_head, kernel_head, mut out)
+    out.write("(")
+    write_param_specs(ctx, names, hooks, spec.params, mut out)
+    out.write(")")
+    write_callable_tail_modifiers(ctx, spec, route_head, kernel_head, mut out)
+    write_result_channels(ctx, names, hooks, spec.ret_ty, spec.err_ty, spec.owner, mut out)
+    delegate_body_strict(ctx, hooks, spec.body, mut out)
+}
+
+# --- Nominal declaration spec emitters ---
+
+fn field_modifier_key(FieldModifier modifier) → string {
+    match modifier {
+        case Let then return "sit"
+        case Mut then return "varia"
+        case Const then return "fixum"
+    }
+}
+
+fn write_field_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.DefId owner, FieldSpec field, u32 ordinal, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, field.annotations, field.def_id, mut out)
+
+    if field.modifier ⊭ none {
+        out.write(ctx.surface.keyword(field_modifier_key(field.modifier)))
+        out.write(" ")
+    }
+
+    if field.associated_size or ctx.has_def_flag(field.def_id, st.DEF_FLAG_ASSOCIATED_SIZE) {
+        out.write(ctx.surface.keyword("magnitudo"))
+    }
+    else {
+        let pres.HirTypeSlot slot ← variant pres.HirTypeSlot.Field { ordinal ← ordinal }
+        write_slot_type(ctx, names, hooks, owner, slot, field.ty, mut out)
+    }
+
+    out.write(" ")
+    out.write(require_name(ctx, field.name, "field"))
+
+    if field.optional {
+        out.write(" ")
+        out.write(ctx.surface.keyword("sponte"))
+    }
+
+    if field.init ⊭ none {
+        out.write(" = ")
+        emit_expr_via(ctx, hooks, field.init, mut out)
+    }
+
+    out.newline()
+}
+
+@ public
+fn emit_struct_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, StructSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, spec.annotations, spec.def_id, mut out)
+    out.write(ctx.surface.keyword("genus"))
+    out.write(" ")
+    out.write(require_name(ctx, spec.name, "class"))
+    write_generic_params(ctx, names, hooks, spec.type_params, mut out)
+
+    if spec.implements_list.length() ≻ 0 {
+        out.write(" ")
+        out.write(ctx.surface.keyword("implet"))
+        out.write(" ")
+
+        for from spec.implements_list at [i] let contract {
+            if i ≻ 0 {
+                out.write(", ")
+            }
+
+            write_contract_ref(ctx, names, hooks, contract, mut out)
+        }
+    }
+
+    out.writeln(" {")
+    out.indent()
+
+    for from spec.fields at [i] let field {
+        let u32 ord ↤ i ⊥ 0
+        write_field_spec(ctx, names, hooks, spec.def_id, field, ord, mut out)
+    }
+
+    for from spec.methods at [i] let method {
+        if spec.fields.length() ≻ 0 or i ≻ 0 {
+            out.newline()
+        }
+
+        emit_callable_spec(ctx, names, hooks, method, mut out)
+    }
+
+    out.dedent()
+    out.writeln("}")
+}
+
+fn write_shared_fields(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.DefId owner, list<VariantFieldSpec> fields, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if fields.length() ≡ 0 then return
+
+    out.write("@ ")
+    out.write(names_mod.annotation_spelling(ctx.surface, "commune"))
+
+    if st.format_style_is_canonical(ctx.format_style) {
+        out.write(" {}")
+    }
+
+    out.newline()
+
+    for from fields at [i] let field {
+        let u32 ord ↤ i ⊥ 0
+        let pres.HirTypeSlot slot ← variant pres.HirTypeSlot.Field { ordinal ← ord }
+        write_slot_type(ctx, names, hooks, owner, slot, field.ty, mut out)
+        out.write(" ")
+        out.write(require_name(ctx, field.name, "shared_field"))
+        out.newline()
+    }
+}
+
+fn write_variant_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, VariantSpec v, bool is_last, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if v.deprecation ⊭ none {
+        write_deprecation(ctx, v.deprecation, mut out)
+    }
+
+    out.write(require_name(ctx, v.name, "variant"))
+
+    if v.has_int_value {
+        out.write(" = §"(v.int_value))
+    }
+    elif v.str_value ⊭ none {
+        out.write(" = ")
+        lit_mod.write_decoded_text_literal(require_name(ctx, v.str_value, "enum_value"), ctx.format_style, mut out)
+    }
+
+    if v.fields.length() ≻ 0 {
+        out.writeln(" {")
+        out.indent()
+
+        for from v.fields at [j] let field {
+            let u32 ord ↤ j ⊥ 0
+            let pres.HirTypeSlot slot ← variant pres.HirTypeSlot.Field { ordinal ← ord }
+            write_slot_type(ctx, names, hooks, v.def_id, slot, field.ty, mut out)
+            out.write(" ")
+            out.write(require_name(ctx, field.name, "variant_field"))
+            out.newline()
+        }
+
+        out.dedent()
+        out.write("}")
+    }
+
+    if is_last {
+        out.newline()
+    }
+    else {
+        out.writeln(",")
+    }
+}
+
+@ public
+fn emit_enum_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, EnumSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, spec.annotations, spec.def_id, mut out)
+    let bool ordo ← spec.is_ordo or ctx.presentation.ordo_enum(spec.def_id) ⊭ none
+    out.write(ctx.surface.keyword(when ordo then "ordo" else "discretio"))
+    out.write(" ")
+    out.write(require_name(ctx, spec.name, "enum"))
+    write_generic_params(ctx, names, hooks, spec.type_params, mut out)
+    out.writeln(" {")
+    out.indent()
+    write_shared_fields(ctx, names, hooks, spec.def_id, spec.shared_fields, mut out)
+
+    if spec.shared_fields.length() ≻ 0 and spec.variants.length() ≻ 0 {
+        out.newline()
+    }
+
+    let signed count ← spec.variants.length()
+
+    for from spec.variants at [i] let v {
+        write_variant_spec(ctx, names, hooks, v, i + 1 ≡ count, mut out)
+    }
+
+    out.dedent()
+    out.writeln("}")
+}
+
+fn write_interface_method_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, InterfaceMethodSpec method, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if method.deprecation ⊭ none {
+        write_deprecation(ctx, method.deprecation, mut out)
+    }
+
+    for from method.availability let avail {
+        write_availability(ctx, avail, mut out)
+    }
+
+    out.write(ctx.surface.keyword("functio"))
+    out.write(" ")
+    out.write(require_name(ctx, method.name, "interface_method"))
+    out.write("(")
+    write_param_specs(ctx, names, hooks, method.params, mut out)
+    out.write(")")
+    write_purity_modifiers(ctx.surface, method.is_readonly, method.is_capturing, method.is_pure, method.is_static, mut out)
+    write_posture(ctx.surface, method.posture, mut out)
+    write_result_channels(ctx, names, hooks, method.ret_ty, method.err_ty, method.def_id, mut out)
+    out.newline()
+}
+
+@ public
+fn emit_interface_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, InterfaceSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, spec.annotations, spec.def_id, mut out)
+    out.write(ctx.surface.keyword("implendum"))
+    out.write(" ")
+    out.write(require_name(ctx, spec.name, "interface"))
+    write_generic_params(ctx, names, hooks, spec.type_params, mut out)
+    out.writeln(" {")
+    out.indent()
+
+    for from spec.sizes let sz {
+        write_annotations(ctx, names, hooks, sz.annotations, sz.def_id, mut out)
+        out.write(ctx.surface.keyword("fixum"))
+        out.write(" ")
+        out.write(ctx.surface.keyword("magnitudo"))
+        out.write(" ")
+        out.write(require_name(ctx, sz.name, "interface_size"))
+        out.newline()
+    }
+
+    if spec.sizes.length() ≻ 0 and spec.methods.length() ≻ 0 {
+        out.newline()
+    }
+
+    for from spec.methods at [i] let method {
+        if i ≻ 0 {
+            out.newline()
+        }
+
+        write_interface_method_spec(ctx, names, hooks, method, mut out)
+    }
+
+    out.dedent()
+    out.writeln("}")
+}
+
+@ public
+fn emit_type_alias_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, TypeAliasSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, spec.annotations, spec.def_id, mut out)
+    out.write(ctx.surface.keyword("typus"))
+    out.write(" ")
+    out.write(require_name(ctx, spec.name, "type_alias"))
+    write_generic_params(ctx, names, hooks, spec.type_params, mut out)
+    out.write(" = ")
+    write_slot_type(ctx, names, hooks, spec.def_id, pres.HirTypeSlot.AliasBody, spec.target, mut out)
+    out.newline()
+}
+
+@ public
+fn emit_schema_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, SchemaSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, spec.annotations, spec.def_id, mut out)
+    out.write(ctx.surface.keyword("schema"))
+    out.write(" ")
+    out.write(require_name(ctx, spec.name, "schema"))
+    out.writeln(" {")
+    out.indent()
+
+    for from spec.columns at [i] let col {
+        out.write(ctx.surface.keyword("columna"))
+        out.write(" ")
+        let u32 ord ↤ i ⊥ 0
+        let pres.HirTypeSlot slot ← variant pres.HirTypeSlot.Field { ordinal ← ord }
+        write_slot_type(ctx, names, hooks, spec.def_id, slot, col.ty, mut out)
+        out.write(" ")
+        let string col_name ← require_name(ctx, col.name, "schema_column")
+        let string src_name ← require_name(ctx, col.source, "schema_source")
+        out.write(col_name)
+
+        if src_name ≢ col_name {
+            out.write(" : ")
+            out.write(src_name)
+        }
+
+        out.newline()
+    }
+
+    out.dedent()
+    out.writeln("}")
+}
+
+# --- Space domain algebra and space declaration emission ---
+
+fn space_binop_prec(SpaceBinOp op) → unsigned {
+    match op {
+        case Product then return 3
+        case Intersection then return 2
+        case Union or Difference then return 1
+    }
+}
+
+fn space_binop_glyph(SpaceBinOp op) → string {
+    match op {
+        case Product then return "×"
+        case Intersection then return "∩"
+        case Union then return "∪"
+        case Difference then return "∖"
+    }
+}
+
+fn lookup_space_node(SpaceExprPool pool, signed idx) → SpaceExprNode ⇥ st.PrinterError {
+    if idx ≺ 0 or idx ≽ pool.nodes.length() {
+        throw unknown_decl_error("space_expr", "index_out_of_range", idx ↦ u32 ⊥ 0)
+    }
+
+    return pool.nodes[idx]
+}
+
+fn space_ends_with_refine(SpaceExprPool pool, signed idx) → bool ⇥ st.PrinterError {
+    let SpaceExprNode node ← lookup_space_node(pool, idx)
+
+    match node {
+        case Refine let ?, ? then return true
+        case Mapping let ?, codomain then return space_ends_with_refine(pool, codomain)
+        case Relation let ?, right then return space_ends_with_refine(pool, right)
+        case SpaceBinary let ?, ?, right then return space_ends_with_refine(pool, right)
+        default then return false
+    }
+}
+
+fn write_space_constraint_body(st.PrinterContext ctx, mod.PrinterHooks hooks, SpaceConstraintSpec c, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string kw ← when c.polarity ≡ SpaceConstraintPolarity.With then "cum" else "sine"
+    out.write(ctx.surface.keyword(kw))
+    out.write(" ")
+    emit_expr_via(ctx, hooks, c.predicate, mut out)
+}
+
+fn write_space_applied_arg(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, SpaceAppliedArg arg, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match arg {
+        case TypeArg let ty then write_slot_type(ctx, names, hooks, null, pres.HirTypeSlot.Declared, ty, mut out)
+        case SizeArg let size_id then out.write(types_mod.vector_width(ctx, size_id))
+        case PolicyArg let name {
+            out.write(ctx.surface.keyword("via"))
+            out.write(" ")
+            out.write(when name.length() ≡ 0 then "_" else name)
+        }
+    }
+}
+
+fn write_space_named(st.PrinterContext ctx, names_mod.NameTable names, ids.DefId ∪ none def_id, list<symbol.SymbolId> path, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if path.length() ≻ 0 {
+        out.write(names_mod.render_imported_type_path(ctx, names, def_id, path))
+        return
+    }
+
+    if def_id ⊭ none {
+        out.write(names_mod.name_for_def_imported(ctx, names, def_id))
+    }
+}
+
+fn write_space_specialize(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, SpaceExprPool pool, signed base, list<SpaceAppliedArg> args, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_space_expr_prec(ctx, names, hooks, pool, base, 4, mut out)
+    out.write("<")
+
+    for from args at [i] let arg {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        write_space_applied_arg(ctx, names, hooks, arg, mut out)
+    }
+
+    out.write(">")
+}
+
+fn write_space_apply(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, SpaceExprPool pool, signed base, list<hir.HirExprId> args, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_space_expr_prec(ctx, names, hooks, pool, base, 4, mut out)
+    out.write("(")
+
+    for from args at [i] let arg {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        emit_expr_via(ctx, hooks, arg, mut out)
+    }
+
+    out.write(")")
+}
+
+fn write_space_infix(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, SpaceExprPool pool, signed left, string glyph, signed right, unsigned my_prec, unsigned right_prec, unsigned parent_prec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let bool wrap ← my_prec ≺ parent_prec
+
+    if wrap {
+        out.write("(")
+    }
+
+    write_space_expr_prec(ctx, names, hooks, pool, left, my_prec, mut out)
+    out.write(" § "(glyph))
+    write_space_expr_prec(ctx, names, hooks, pool, right, right_prec, mut out)
+
+    if wrap {
+        out.write(")")
+    }
+}
+
+fn write_space_binder(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, SpaceExprPool pool, bool is_product, symbol.SymbolId binder, signed domain, signed body, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(when is_product then "∏ " else "∑ ")
+    out.write(require_name(ctx, binder, "space_binder"))
+    out.write(" ∈ ")
+    let bool wrap_dom ← space_ends_with_refine(pool, domain)
+
+    if wrap_dom {
+        out.write("(")
+    }
+
+    write_space_expr_prec(ctx, names, hooks, pool, domain, 0, mut out)
+
+    if wrap_dom {
+        out.write(")")
+    }
+
+    out.write(" { ")
+    write_space_expr_prec(ctx, names, hooks, pool, body, 0, mut out)
+    out.write(" }")
+}
+
+fn write_space_expr_prec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, SpaceExprPool pool, signed idx, unsigned parent_prec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let SpaceExprNode node ← lookup_space_node(pool, idx)
+
+    match node {
+        case SpaceNamed let def_id, path then write_space_named(ctx, names, def_id, path, mut out)
+        case Paren let inner {
+            out.write("(")
+            write_space_expr_prec(ctx, names, hooks, pool, inner, 0, mut out)
+            out.write(")")
+        }
+        case Specialize let base, args then write_space_specialize(ctx, names, hooks, pool, base, args, mut out)
+        case Apply let base, args then write_space_apply(ctx, names, hooks, pool, base, args, mut out)
+        case SpaceBinary let op, left, right {
+            let unsigned my_prec ← space_binop_prec(op)
+            write_space_infix(ctx, names, hooks, pool, left, space_binop_glyph(op), right, my_prec, my_prec + 1, parent_prec, mut out)
+        }
+        case Relation let left, right then write_space_infix(ctx, names, hooks, pool, left, "↔", right, 1, 1, parent_prec + 1, mut out)
+        case Mapping let domain, codomain {
+            let SpaceExprNode codomain_node ← lookup_space_node(pool, codomain)
+            mut unsigned right_prec ← 0
+
+            match codomain_node {
+                case Relation let ?, ? {
+                    right_prec ← 1
+                }
+                default then pass
+            }
+
+            write_space_infix(ctx, names, hooks, pool, domain, "→", codomain, 1, right_prec, parent_prec + 1, mut out)
+        }
+        case Refine let base, constraints {
+            write_space_expr_prec(ctx, names, hooks, pool, base, 4, mut out)
+            write_space_refinement(ctx, names, hooks, constraints, mut out)
+        }
+        case Binder let is_product, binder, domain, body then write_space_binder(ctx, names, hooks, pool, is_product, binder, domain, body, mut out)
+    }
+}
+
+fn write_space_refinement(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<SpaceConstraintSpec> constraints, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if constraints.length() ≡ 0 {
+        out.write(" {}")
+        return
+    }
+
+    if constraints.length() ≡ 1 and constraints[0].annotations.length() ≡ 0 {
+        out.write(" { ")
+        write_space_constraint_body(ctx, hooks, constraints[0], mut out)
+        out.write(" }")
+        return
+    }
+
+    out.writeln(" {")
+    out.indent()
+
+    for from constraints let c {
+        write_annotations(ctx, names, hooks, c.annotations, null, mut out)
+        write_space_constraint_body(ctx, hooks, c, mut out)
+        out.newline()
+    }
+
+    out.dedent()
+    out.write("}")
+}
+
+fn write_space_body(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, SpaceDeclSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.writeln(" {")
+    out.indent()
+
+    for from spec.axes at [i] let axis {
+        write_annotations(ctx, names, hooks, axis.annotations, axis.def_id, mut out)
+        out.write(ctx.surface.keyword("axis"))
+        out.write(" ")
+        let u32 ord ↤ i ⊥ 0
+        let pres.HirTypeSlot slot ← variant pres.HirTypeSlot.Field { ordinal ← ord }
+        write_slot_type(ctx, names, hooks, axis.def_id, slot, axis.ty, mut out)
+        out.write(" ")
+        out.write(require_name(ctx, axis.name, "space_axis"))
+        out.write(" ∈ ")
+        emit_expr_via(ctx, hooks, axis.domain_expr, mut out)
+        out.newline()
+    }
+
+    if spec.axes.length() ≻ 0 and spec.constraints.length() ≻ 0 {
+        out.newline()
+    }
+
+    for from spec.constraints let c {
+        write_annotations(ctx, names, hooks, c.annotations, null, mut out)
+        write_space_constraint_body(ctx, hooks, c, mut out)
+        out.newline()
+    }
+
+    if (spec.axes.length() ≻ 0 or spec.constraints.length() ≻ 0) and spec.methods.length() ≻ 0 {
+        out.newline()
+    }
+
+    for from spec.methods at [i] let method {
+        if i ≻ 0 {
+            out.newline()
+        }
+
+        write_annotations(ctx, names, hooks, method.annotations, method.def_id, mut out)
+        out.write(ctx.surface.keyword("functio"))
+        out.write(" ")
+        out.write(require_name(ctx, method.name, "space_method"))
+        out.write("() → ")
+        write_slot_type(ctx, names, hooks, method.def_id, pres.HirTypeSlot.Return, method.ret_ty, mut out)
+        out.write(" ∴ ")
+        emit_expr_via(ctx, hooks, method.body, mut out)
+        out.newline()
+    }
+
+    out.dedent()
+    out.writeln("}")
+}
+
+@ public
+fn emit_space_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, SpaceDeclSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, spec.annotations, spec.def_id, mut out)
+    out.write(ctx.surface.keyword("spatium"))
+    out.write(" ")
+    out.write(require_name(ctx, spec.name, "space"))
+    write_generic_params(ctx, names, hooks, spec.type_params, mut out)
+
+    if spec.value_params.length() ≻ 0 {
+        out.write("(")
+        write_param_specs(ctx, names, hooks, spec.value_params, mut out)
+        out.write(")")
+    }
+
+    if spec.derived ⊭ none {
+        out.write(" = ")
+        write_space_expr_prec(ctx, names, hooks, spec.derived, spec.derived.root, 0, mut out)
+        out.newline()
+        return
+    }
+
+    write_space_body(ctx, names, hooks, spec, mut out)
+}
+
+# --- Module-level constant and import spec emitters ---
+
+@ public
+fn emit_const_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ConstDeclSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, spec.annotations, spec.def_id, mut out)
+
+    if spec.is_size_decl {
+        out.write(ctx.surface.keyword("fixum"))
+        out.write(" ")
+        out.write(ctx.surface.keyword("magnitudo"))
+        out.write(" ")
+    }
+    else {
+        let string kw ← when ¬ spec.is_statica and spec.mutable then "varia" else "fixum"
+        out.write(ctx.surface.keyword(kw))
+        out.write(" ")
+
+        if spec.ty ⊭ none {
+            write_slot_type(ctx, names, hooks, spec.def_id, pres.HirTypeSlot.Declared, spec.ty, mut out)
+            out.write(" ")
+        }
+    }
+
+    out.write(require_name(ctx, spec.name, "constant"))
+
+    if spec.is_statica {
+        out.write(" = ")
+    }
+    elif spec.is_await_assign {
+        out.write(" ↢ ")
+    }
+    else {
+        out.write(" ← ")
+    }
+
+    emit_expr_via(ctx, hooks, spec.value, mut out)
+    out.newline()
+}
+
+fn default_import_name(string path) → string {
+    let list<string> by_slash ← path.split("/")
+    let string tail_slash ← by_slash[by_slash.length() - 1]
+    let list<string> by_colon ← tail_slash.split(":")
+    let string tail ← by_colon[by_colon.length() - 1]
+
+    if tail.ends_with(".fab") then return tail.slice(0, tail.length() - 4) ⊥ tail
+
+    return tail
+}
+
+fn write_import_spec_head(st.PrinterContext ctx, ImportDeclSpec spec, string path, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("importa"))
+    out.write(" ")
+
+    if spec.target ⊭ none {
+        out.write(require_name(ctx, spec.target, "import_target"))
+        out.write(" ")
+    }
+    else {
+        out.write(ctx.surface.keyword("ex"))
+        out.write(" ")
+    }
+
+    lit_mod.write_quoted_text(path, mut out)
+
+    if spec.is_public {
+        out.write(" ")
+        out.write(ctx.surface.keyword("publica"))
+    }
+}
+
+fn write_selective_import_entry(st.PrinterContext ctx, names_mod.NameTable names, symbol.SymbolId path_sym, hir.HirImportItem item, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string source_name ← require_name(ctx, item.name, "import_item")
+    let string projected ← names_mod.project_namespace_member(ctx, names, path_sym, item.name) ⁇ source_name
+    out.write(projected)
+
+    if item.alias ⊭ none {
+        let string alias_name ← require_name(ctx, item.alias, "import_alias")
+
+        if alias_name ≢ projected {
+            out.write(" ")
+            out.write(ctx.surface.keyword("ut"))
+            out.write(" ")
+            out.write(alias_name)
+        }
+    }
+    elif projected ≢ source_name and names.selective_def_renames.get(item.def_id.raw) ⊨ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("ut"))
+        out.write(" ")
+        out.write(source_name)
+    }
+}
+
+fn write_selective_import_entries(st.PrinterContext ctx, names_mod.NameTable names, symbol.SymbolId path_sym, list<hir.HirImportItem> items, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(" ")
+    out.write(ctx.surface.keyword("sit"))
+    out.write(" {")
+
+    for from items at [i] let item {
+        if i ≻ 0 {
+            out.write(",")
+        }
+
+        out.write(" ")
+        write_selective_import_entry(ctx, names, path_sym, item, mut out)
+    }
+
+    if items.length() ≻ 0 {
+        out.write(" ")
+    }
+
+    out.writeln("}")
+}
+
+fn all_same_import_local(st.PrinterContext ctx, list<hir.HirImportItem> items, symbol.SymbolId first_local) → bool ⇥ st.PrinterError {
+    let string first_name ← require_name(ctx, first_local, "import_local")
+
+    for from items let item {
+        let symbol.SymbolId local_sym ← item.alias ⁇ item.name
+        let string local_name ← require_name(ctx, local_sym, "import_local")
+
+        if local_name ≢ first_name then return false
+    }
+
+    return true
+}
+
+fn write_non_selective_import_binding(st.PrinterContext ctx, ImportDeclSpec spec, string path, symbol.SymbolId local_sym, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string local_name ← require_name(ctx, local_sym, "import_local")
+
+    if spec.target ⊭ none or spec.is_public or local_name ≢ default_import_name(path) {
+        out.write(" ")
+        out.write(ctx.surface.keyword("sit"))
+        out.write(" ")
+        out.write(local_name)
+    }
+}
+
+fn write_non_selective_import_items(st.PrinterContext ctx, ImportDeclSpec spec, string path, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if spec.items.length() ≡ 0 {
+        write_import_spec_head(ctx, spec, path, mut out)
+        out.newline()
+        return
+    }
+
+    let symbol.SymbolId first_local ← spec.items[0].alias ⁇ spec.items[0].name
+
+    if spec.items.length() ≻ 1 and all_same_import_local(ctx, spec.items, first_local) {
+        write_import_spec_head(ctx, spec, path, mut out)
+        write_non_selective_import_binding(ctx, spec, path, first_local, mut out)
+        out.newline()
+        return
+    }
+
+    for from spec.items let item {
+        let symbol.SymbolId local_sym ← item.alias ⁇ item.name
+        write_import_spec_head(ctx, spec, path, mut out)
+        write_non_selective_import_binding(ctx, spec, path, local_sym, mut out)
+        out.newline()
+    }
+}
+
+@ public
+fn emit_import_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ImportDeclSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, spec.annotations, null, mut out)
+
+    if spec.target ⊨ none and ¬ spec.is_public {
+        names_mod.write_import_decl(ctx, names, spec.path, spec.selective, spec.items, mut out)
+        return
+    }
+
+    let string path ← require_name(ctx, spec.path, "import_path")
+
+    if spec.selective {
+        write_import_spec_head(ctx, spec, path, mut out)
+        write_selective_import_entries(ctx, names, spec.path, spec.items, mut out)
+        return
+    }
+
+    write_non_selective_import_items(ctx, spec, path, mut out)
+}
+
+# --- Proba (test) declaration emission ---
+
+fn write_quoted_test_mod(st.PrinterContext ctx, string kw_id, symbol.SymbolId value_sym, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword(kw_id))
+    out.write(" ")
+    lit_mod.write_quoted_text(require_name(ctx, value_sym, "test_modifier"), mut out)
+}
+
+fn write_test_modifier(st.PrinterContext ctx, TestModifierSpec modifier, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match modifier {
+        case ExpectedFailure then out.write(ctx.surface.keyword("erratur"))
+        case Skip let reason then write_quoted_test_mod(ctx, "omitte", reason, mut out)
+        case Future let reason then write_quoted_test_mod(ctx, "futurum", reason, mut out)
+        case Only then out.write(ctx.surface.keyword("solum"))
+        case Tag let tag_sym then write_quoted_test_mod(ctx, "tag", tag_sym, mut out)
+        case Timeout let n then out.write("§ §"(ctx.surface.keyword("temporis"), n))
+        case Measure then out.write(ctx.surface.keyword("metior"))
+        case Repeat let n then out.write("§ §"(ctx.surface.keyword("repete"), n))
+        case Flaky let n then out.write("§ §"(ctx.surface.keyword("fragilis"), n))
+        case OnlyIn let env then write_quoted_test_mod(ctx, "solum_in", env, mut out)
+    }
+}
+
+@ public
+fn emit_proba_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ProbaSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    write_annotations(ctx, names, hooks, spec.annotations, null, mut out)
+    out.write(ctx.surface.keyword("proba"))
+    out.write(" ")
+    lit_mod.write_quoted_text(require_name(ctx, spec.name, "test"), mut out)
+
+    for from spec.modifiers let modifier {
+        out.write(" ")
+        write_test_modifier(ctx, modifier, mut out)
+    }
+
+    if spec.is_async {
+        out.write(" ")
+        out.write(ctx.surface.keyword("fiet"))
+    }
+
+    delegate_body_strict(ctx, hooks, spec.body, mut out)
+}
+
+# --- Unified ordered declaration-spec dispatcher ---
+
+@ public
+fn emit_decl_spec(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, DeclItemSpec decl, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match decl {
+        case FnDecl let spec then emit_callable_spec(ctx, names, hooks, spec, mut out)
+        case ProbaDecl let spec then emit_proba_spec(ctx, names, hooks, spec, mut out)
+        case StructDecl let spec then emit_struct_spec(ctx, names, hooks, spec, mut out)
+        case EnumDecl let spec then emit_enum_spec(ctx, names, hooks, spec, mut out)
+        case InterfaceDecl let spec then emit_interface_spec(ctx, names, hooks, spec, mut out)
+        case TypeAliasDecl let spec then emit_type_alias_spec(ctx, names, hooks, spec, mut out)
+        case SchemaDecl let spec then emit_schema_spec(ctx, names, hooks, spec, mut out)
+        case SpaceDecl let spec then emit_space_spec(ctx, names, hooks, spec, mut out)
+        case ConstDecl let spec then emit_const_spec(ctx, names, hooks, spec, mut out)
+        case ImportDecl let spec then emit_import_spec(ctx, names, hooks, spec, mut out)
+        case UnknownDecl let detail, node_id then throw unknown_decl_error("item", detail, node_id)
+    }
+}
+
+@ public
+fn emit_decl_specs(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, list<DeclItemSpec> decls, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    for from decls at [i] let decl {
+        if i ≻ 0 {
+            out.newline()
+        }
+
+        emit_decl_spec(ctx, names, hooks, decl, mut out)
+    }
+}
+
+# --- Direct E2 HIR module item emission & PrinterHooks adapters ---
+
+fn hir_param_to_spec(st.PrinterContext ctx, hir.HirParam param) → ParamSpec ⇥ st.PrinterError {
+    let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(param.ty)
+    return ParamSpec { def_id ← param.def_id, name ← param.name, ty ← ann.ty, mode ← param.mode, optional ← param.optional, default_expr ← param.default_expr }
+}
+
+fn hir_fn_posture(hir.HirFunction func) → CallablePosture {
+    if func.is_async and func.is_generator then return CallablePosture.AsyncStream
+
+    if func.is_async then return CallablePosture.AsyncFinite
+
+    if func.is_generator then return CallablePosture.SyncStream
+
+    return CallablePosture.SyncFinite
+}
+
+fn hir_fn_to_spec(st.PrinterContext ctx, ids.DefId ∪ none owner, hir.HirFunction func) → CallableSpec ⇥ st.PrinterError {
+    mut list<ParamSpec> params ← empty
+
+    for from func.params let p {
+        params.append(hir_param_to_spec(ctx, p))
+    }
+
+    mut ids.TypeId ∪ none ret_ty ← null
+
+    if func.ret_ty ⊭ none {
+        let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(func.ret_ty)
+        ret_ty ← ann.ty
+    }
+
+    mut ids.TypeId ∪ none err_ty ← null
+
+    if func.err_ty ⊭ none {
+        let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(func.err_ty)
+        err_ty ← ann.ty
+    }
+
+    return CallableSpec { owner ← owner, annotations ← empty, deprecation ← null, name ← func.name, type_params ← empty, params ← params, cli_args ← null, modifier_bindings ← empty, is_readonly ← func.is_readonly, is_capturing ← false, is_pure ← func.is_pure, is_static ← func.is_static, is_arena ← func.is_arena, is_kernel ← func.is_kernel, posture ← hir_fn_posture(func), ret_ty ← ret_ty, err_ty ← err_ty, body ← func.body }
+}
+
+fn emit_hir_function_body(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirBlockId ∪ none body_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if body_id ⊨ none {
+        out.newline()
+        return
+    }
+
+    mod.emit_block_node(ctx, hooks, body_id, mut out)
+}
+
+fn emit_hir_callable(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.DefId ∪ none owner, hir.HirFunction func, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let CallableSpec spec ← hir_fn_to_spec(ctx, owner, func)
+    let bool kernel_head ← emits_kernel_head(ctx, spec.annotations, spec.owner)
+    write_callable_head(ctx, names, hooks, spec, null, kernel_head, mut out)
+    out.write("(")
+    write_param_specs(ctx, names, hooks, spec.params, mut out)
+    out.write(")")
+    write_callable_tail_modifiers(ctx, spec, null, kernel_head, mut out)
+    write_result_channels(ctx, names, hooks, spec.ret_ty, spec.err_ty, spec.owner, mut out)
+    emit_hir_function_body(ctx, hooks, spec.body, mut out)
+}
+
+fn emit_hir_struct(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.DefId def_id, symbol.SymbolId name, list<hir.HirField> fields, list<hir.HirMethod> methods, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("genus"))
+    out.write(" ")
+    out.write(require_name(ctx, name, "class"))
+    out.writeln(" {")
+    out.indent()
+
+    for from fields at [i] let f {
+        let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(f.ty)
+        let FieldSpec fspec ← FieldSpec { def_id ← f.def_id, annotations ← empty, modifier ← FieldModifier.Let, ty ← ann.ty, name ← f.name, optional ← false, associated_size ← false, init ← f.init }
+        let u32 ord ↤ i ⊥ 0
+        write_field_spec(ctx, names, hooks, def_id, fspec, ord, mut out)
+    }
+
+    for from methods at [i] let m {
+        if fields.length() ≻ 0 or i ≻ 0 {
+            out.newline()
+        }
+
+        emit_hir_callable(ctx, names, hooks, m.def_id, m.func, mut out)
+    }
+
+    out.dedent()
+    out.writeln("}")
+}
+
+fn find_ordo_member_value(pres.HirEnumPresentation ∪ none ordo_pres, ids.DefId def_id) → pres.HirEnumValuePresentation ∪ none {
+    if ordo_pres ⊨ none then return null
+
+    for from ordo_pres.members let mem {
+        if mem.def_id.raw ≡ def_id.raw then return mem.value
+    }
+
+    return null
+}
+
+fn hir_variant_to_spec(st.PrinterContext ctx, pres.HirEnumPresentation ∪ none ordo_pres, hir.HirVariant v) → VariantSpec ⇥ st.PrinterError {
+    mut list<VariantFieldSpec> vfields ← empty
+
+    for from v.fields let vf {
+        let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(vf.ty)
+        vfields.append(VariantFieldSpec { ty ← ann.ty, name ← vf.name })
+    }
+
+    mut bool has_int ← false
+    mut i64 int_val ← 0
+    mut symbol.SymbolId ∪ none str_val ← null
+    let pres.HirEnumValuePresentation ∪ none val ← find_ordo_member_value(ordo_pres, v.def_id)
+
+    if val ⊭ none {
+        match val {
+            case pres.HirEnumValuePresentation.Integer let iv {
+                has_int ← true
+                int_val ← iv
+            }
+            case StringVal let sv then str_val ← sv
+        }
+    }
+
+    return VariantSpec { def_id ← v.def_id, deprecation ← null, name ← v.name, has_int_value ← has_int, int_value ← int_val, str_value ← str_val, fields ← vfields }
+}
+
+fn emit_hir_enum(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.DefId def_id, symbol.SymbolId name, list<hir.HirVariant> variants, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mut list<VariantSpec> vspecs ← empty
+    let pres.HirEnumPresentation ∪ none ordo_pres ← ctx.presentation.ordo_enum(def_id)
+
+    for from variants let v {
+        vspecs.append(hir_variant_to_spec(ctx, ordo_pres, v))
+    }
+
+    let EnumSpec spec ← EnumSpec { def_id ← def_id, annotations ← empty, name ← name, type_params ← empty, is_ordo ← ordo_pres ⊭ none, shared_fields ← empty, variants ← vspecs }
+    emit_enum_spec(ctx, names, hooks, spec, mut out)
+}
+
+fn emit_hir_interface(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.DefId def_id, symbol.SymbolId name, list<hir.HirInterfaceMethod> methods, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mut list<InterfaceMethodSpec> mspecs ← empty
+
+    for from methods let m {
+        mut list<ParamSpec> params ← empty
+
+        for from m.params let p {
+            params.append(hir_param_to_spec(ctx, p))
+        }
+
+        mut ids.TypeId ∪ none ret_ty ← null
+
+        if m.ret_ty ⊭ none {
+            let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(m.ret_ty)
+            ret_ty ← ann.ty
+        }
+
+        mut ids.TypeId ∪ none err_ty ← null
+
+        if m.err_ty ⊭ none {
+            let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(m.err_ty)
+            err_ty ← ann.ty
+        }
+
+        mspecs.append(InterfaceMethodSpec { def_id ← m.def_id, deprecation ← null, availability ← empty, name ← m.name, params ← params, is_readonly ← false, is_capturing ← false, is_pure ← false, is_static ← false, posture ← CallablePosture.SyncFinite, ret_ty ← ret_ty, err_ty ← err_ty })
+    }
+
+    let InterfaceSpec spec ← InterfaceSpec { def_id ← def_id, annotations ← empty, name ← name, type_params ← empty, sizes ← empty, methods ← mspecs }
+    emit_interface_spec(ctx, names, hooks, spec, mut out)
+}
+
+@ public
+fn emit_hir_item(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirItemId item_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirItem item ← ctx.lookup_item(item_id)
+
+    match item.kind {
+        case hir.HirItemKind.Function let func then emit_hir_callable(ctx, names, hooks, item.def_id, func, mut out)
+        case hir.HirItemKind.Struct let name, fields, methods then emit_hir_struct(ctx, names, hooks, item.def_id, name, fields, methods, mut out)
+        case hir.HirItemKind.Enum let name, variants then emit_hir_enum(ctx, names, hooks, item.def_id, name, variants, mut out)
+        case hir.HirItemKind.Interface let name, methods then emit_hir_interface(ctx, names, hooks, item.def_id, name, methods, mut out)
+        case hir.HirItemKind.TypeAlias let name, target {
+            let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(target)
+            let TypeAliasSpec spec ← TypeAliasSpec { def_id ← item.def_id, annotations ← empty, name ← name, type_params ← empty, target ← ann.ty }
+            emit_type_alias_spec(ctx, names, hooks, spec, mut out)
+        }
+        case hir.HirItemKind.Constant let name, ty_ann, value, mutable {
+            mut ids.TypeId ∪ none ty ← null
+
+            if ty_ann ⊭ none {
+                let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(ty_ann)
+                ty ← ann.ty
+            }
+
+            let ConstDeclSpec spec ← ConstDeclSpec { def_id ← item.def_id, annotations ← empty, name ← name, ty ← ty, value ← value, mutable ← mutable, is_statica ← false, is_size_decl ← false, is_await_assign ← ctx.has_def_flag(item.def_id, st.DEF_FLAG_AWAIT_ASSIGNMENT) }
+            emit_const_spec(ctx, names, hooks, spec, mut out)
+        }
+        case hir.HirItemKind.Import let ?, ?, ? then names_mod.write_import_item(ctx, names, item, mut out)
+    }
+}
+
+@ public
+fn emit_hir_module_decls(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mut bool wrote_any ← false
+
+    for from ctx.module_ref.root_items let item_id {
+        let hir.HirItem item ← ctx.lookup_item(item_id)
+
+        if ids.def_id_is_builtin(item.def_id) then continue
+
+        if wrote_any {
+            out.newline()
+        }
+
+        emit_hir_item(ctx, names, hooks, item_id, mut out)
+        wrote_any ← true
+    }
+}
+
+@ public
+fn emit_hir_item_with_collected_names(st.PrinterContext ctx, hir.HirItemId item_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    let mod.PrinterHooks hooks ← mod.PrinterHooks { emit_type ← types_mod.make_emit_type_hook(), emit_expr ← null, emit_stmt ← null, emit_block ← null, emit_item ← null }
+    emit_hir_item(ctx, names, hooks, item_id, mut out)
+}
+
+@ public
+fn make_emit_item_hook() → mod.EmitItemHook {
+    return emit_hir_item_with_collected_names
+}
+
+@ public
+fn make_decl_hooks(mod.PrinterHooks child_hooks) → mod.PrinterHooks {
+    let mod.EmitTypeHook type_hook ← child_hooks.emit_type ⁇ types_mod.make_emit_type_hook()
+    return mod.PrinterHooks { emit_type ← type_hook, emit_expr ← child_hooks.emit_expr, emit_stmt ← child_hooks.emit_stmt, emit_block ← child_hooks.emit_block, emit_item ← make_emit_item_hook() }
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./figura" let fig
+import from "./decl" let d
+
+fn load_surface(string locale_id) → st.LocaleSurface {
+    do {
+        return st.locale_surface_from_pack(pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id))))
+    }
+    catch err {
+        panic "failed to load locale pack '§': §"(locale_id, err)
+    }
+}
+
+fn load_surface_with_norma(string locale_id) → st.LocaleSurface {
+    do {
+        let string base_toml ← fs.read_file<string>("locale/§/pack.toml"(locale_id))
+        let pk.LocalePack base ← pk.parse_reader_pack(base_toml)
+        let string frag_toml ← «[pack]
+id = "§"
+schema_version = 2
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "reverse"
+surface = "retorta"
+»(locale_id)
+        let pk.LibraryMemberPack frag ← pk.parse_library_pack(frag_toml)
+        return st.locale_surface_from_pack(pk.merge_library_members(base, frag))
+    }
+    catch err {
+        panic "failed to load norma locale pack '§': §"(locale_id, err)
+    }
+}
+
+fn make_ctx(hir.HirModule m, st.LocaleSurface surface) → st.PrinterContext {
+    let st.PresentationIndex pidx ← st.presentation_index_from(m.presentation, m.interner)
+    let st.ModuleDefIndex midx ← st.module_def_index_from(m, st.imported_spellings_empty())
+    return st.printer_context_new(m, surface, st.FormatStyle.Canonical, null, st.imported_spellings_empty(), st.normalizer_set_empty(), pidx, midx, st.render_state_new())
+}
+
+fn make_recording_hooks() → mod.PrinterHooks {
+    let mod.EmitBlockHook block_hook ← fn (st.PrinterContext ctx, hir.HirBlockId id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+        out.writeln(" { /*BODY:u§:b§*/ }"(id.unit.value, id.index))
+    }
+    return mod.PrinterHooks { emit_type ← null, emit_expr ← null, emit_stmt ← null, emit_block ← block_hook, emit_item ← null }
+}
+
+fn must_render_decl(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, d.DeclItemSpec decl) → string {
+    mut w.CodeWriter out ← w.new_writer()
+
+    do {
+        emit_decl_spec(ctx, names, hooks, decl, mut out)
+        return out.finish()
+    }
+    catch err {
+        panic "unexpected decl error: §"(err)
+    }
+}
+
+fn add_type_ann(mut hir.HirModule m, ids.TypeId ty) → hir.HirTypeAnnId {
+    do {
+        return hir.module_add_type_ann(mut m, ty, span_mod.span_default())
+    }
+    catch err {
+        panic "failed to add type ann: §"(err)
+    }
+}
+
+fn add_int_expr(mut hir.HirModule m, u64 value, ids.TypeId ty) → hir.HirExprId {
+    do {
+        return hir.module_add_int_literal(mut m, value, ty, span_mod.span_default())
+    }
+    catch err {
+        panic "failed to add int literal: §"(err)
+    }
+}
+
+fn add_empty_block(mut hir.HirModule m) → hir.HirBlockId {
+    do {
+        return hir.module_add_block(mut m, empty, null, span_mod.span_default(), null)
+    }
+    catch err {
+        panic "failed to add block: §"(err)
+    }
+}
+
+describe "F4 callable signatures, annotations, and body handoff" {
+    test "emits annotated generic function with modes, posture, channels, and exact body-ID handoff" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId str_ty ← table.table_primitive(m.types, table.String)
+        let ids.TypeId ref_str_ty ← fig.intern_ref_type(mut m.types, table.Immutable, str_ty.index)
+        let ids.DefId fn_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId p0_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId p1_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId trait_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId fn_name ← hir.module_intern(m, "compute")
+        let symbol.SymbolId t_sym ← hir.module_intern(m, "T")
+        let symbol.SymbolId n_sym ← hir.module_intern(m, "N")
+        let symbol.SymbolId v_sym ← hir.module_intern(m, "V")
+        let symbol.SymbolId fast_sym ← hir.module_intern(m, "fast")
+        let symbol.SymbolId p0_name ← hir.module_intern(m, "input")
+        let symbol.SymbolId p1_name ← hir.module_intern(m, "count")
+        let symbol.SymbolId dep_note ← hir.module_intern(m, "use compute_v2")
+        let hir.HirExprId def_expr ← add_int_expr(mut m, 7, i64_ty)
+        let hir.HirBlockId ? ← add_empty_block(mut m)
+        let hir.HirBlockId body_id ← add_empty_block(mut m)
+
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[trait_def.raw] ← hir.module_intern(m, "Numeric")
+
+        let list<d.GenericParamSpec> tparams ← [d.GenericParamSpec { name ← t_sym, kind ← d.GenericParamKind.Type, constraint ← d.GenericConstraintKind.Implements, bounds ← [d.ContractRefSpec { contract ← trait_def, args ← empty }], witness_kind ← null, domain ← null, default_val ← null }, d.GenericParamSpec { name ← n_sym, kind ← d.GenericParamKind.Size, constraint ← d.GenericConstraintKind.Any, bounds ← empty, witness_kind ← null, domain ← null, default_val ← variant d.GenericDefault.SizeDef { value ← 4 } }, d.GenericParamSpec { name ← v_sym, kind ← d.GenericParamKind.Policy, constraint ← d.GenericConstraintKind.Any, bounds ← empty, witness_kind ← null, domain ← variant d.GenericDomain.Members { members ← [fast_sym] }, default_val ← variant d.GenericDefault.PolicyDef { member ← fast_sym } }]
+        let list<d.ParamSpec> params ← [d.ParamSpec { def_id ← p0_def, name ← p0_name, ty ← ref_str_ty, mode ← hir.HirParamMode.Ref, optional ← false, default_expr ← null }, d.ParamSpec { def_id ← p1_def, name ← p1_name, ty ← i64_ty, mode ← hir.HirParamMode.Mut, optional ← true, default_expr ← def_expr }]
+        let list<d.AnnotationSpec> anns ← [d.annotation_marker("publica", true), d.AnnotationSpec { family ← "faber", fields ← empty, raw_args ← ["permitte", "W0046"], required ← true, brace_authored ← false, kernel_tier ← d.KernelTier.Default, route ← null, route_head_form ← false, route_external ← false, kernel_suffix ← null, shader_role ← null }]
+        let d.CallableSpec spec ← d.CallableSpec { owner ← fn_def, annotations ← anns, deprecation ← d.DeprecationSpec { since ← null, note ← dep_note, replace ← null, retired ← null }, name ← fn_name, type_params ← tparams, params ← params, cli_args ← null, modifier_bindings ← empty, is_readonly ← true, is_capturing ← false, is_pure ← true, is_static ← false, is_arena ← true, is_kernel ← false, posture ← d.CallablePosture.AsyncFinite, ret_ty ← i64_ty, err_ty ← str_ty, body ← body_id }
+
+        let string en_out ← must_render_decl(make_ctx(m, load_surface("en")), names, make_recording_hooks(), variant d.DeclItemSpec.FnDecl { spec ← spec })
+        assert en_out ≡ "@ faber deprecated { note = \"use compute_v2\" }\n@ public\n@ faber allow(W0046)\nfn compute<T implements Numeric, size N = 4, via V ∈ [fast] = fast>(ref string input, mut signed count optional coalesce 7) readonly pure arena async → signed ⇥ string { /*BODY:u1:b1*/ }\n"
+
+        let string la_out ← must_render_decl(make_ctx(m, load_surface("la")), names, make_recording_hooks(), variant d.DeclItemSpec.FnDecl { spec ← spec })
+        assert la_out ≡ "@ faber obsoletum { ratio = \"use compute_v2\" }\n@ publica\n@ faber permitte(W0046)\nfunctio compute<T implet Numeric, magnitudo N = 4, via V ∈ [fast] = fast>(de textus input, varia signatus count sponte vel 7) immutata purus arena fiet → signatus ⇥ textus { /*BODY:u1:b1*/ }\n"
+    }
+
+    test "emits kernel head, relaxed tier, suffix, and answer external routes in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.DefId k_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId k_name ← hir.module_intern(m, "saxpy")
+        let symbol.SymbolId route_sym ← hir.module_intern(m, "@org/pkg:ping")
+        let hir.HirBlockId body_id ← add_empty_block(mut m)
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let d.AnnotationSpec k_ann ← d.AnnotationSpec { family ← "nucleum", fields ← empty, raw_args ← empty, required ← true, brace_authored ← false, kernel_tier ← d.KernelTier.Relaxed, route ← null, route_head_form ← false, route_external ← false, kernel_suffix ← null, shader_role ← null }
+        let d.AnnotationSpec suffix_ann ← d.AnnotationSpec { family ← "faber", fields ← empty, raw_args ← empty, required ← true, brace_authored ← false, kernel_tier ← d.KernelTier.Default, route ← null, route_head_form ← false, route_external ← false, kernel_suffix ← "v2", shader_role ← null }
+        let d.CallableSpec k_spec ← d.CallableSpec { owner ← k_def, annotations ← [k_ann, suffix_ann], deprecation ← null, name ← k_name, type_params ← empty, params ← empty, cli_args ← null, modifier_bindings ← empty, is_readonly ← false, is_capturing ← false, is_pure ← false, is_static ← false, is_arena ← false, is_kernel ← true, posture ← d.CallablePosture.SyncFinite, ret_ty ← i64_ty, err_ty ← null, body ← body_id }
+
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, make_recording_hooks(), variant d.DeclItemSpec.FnDecl { spec ← k_spec }) ≡ "@ faber kernel { suffix = \"v2\" }\nkernel saxpy() relaxed → signed { /*BODY:u2:b0*/ }\n"
+        assert must_render_decl(make_ctx(m, load_surface("la")), names, make_recording_hooks(), variant d.DeclItemSpec.FnDecl { spec ← k_spec }) ≡ "@ faber kernel { suffix = \"v2\" }\nnucleum saxpy() laxus → signatus { /*BODY:u2:b0*/ }\n"
+
+        let d.AnnotationSpec ans_ann ← d.AnnotationSpec { family ← "responsum", fields ← empty, raw_args ← empty, required ← true, brace_authored ← false, kernel_tier ← d.KernelTier.Default, route ← route_sym, route_head_form ← true, route_external ← true, kernel_suffix ← null, shader_role ← null }
+        let d.CallableSpec ans_spec ← d.CallableSpec { owner ← k_def, annotations ← [ans_ann], deprecation ← null, name ← k_name, type_params ← empty, params ← empty, cli_args ← null, modifier_bindings ← empty, is_readonly ← false, is_capturing ← false, is_pure ← false, is_static ← false, is_arena ← false, is_kernel ← false, posture ← d.CallablePosture.SyncFinite, ret_ty ← i64_ty, err_ty ← null, body ← null }
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), variant d.DeclItemSpec.FnDecl { spec ← ans_spec }) ≡ "answer '@org/pkg:ping' () external → signed\n"
+        assert must_render_decl(make_ctx(m, load_surface("la")), names, mod.default_hooks(), variant d.DeclItemSpec.FnDecl { spec ← ans_spec }) ≡ "ad '@org/pkg:ping' () externa → signatus\n"
+    }
+
+    test "refuses missing emit_block callback instead of synthesizing an empty body" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        mut hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId fn_name ← hir.module_intern(m, "real_body")
+        let hir.HirBlockId body_id ← add_empty_block(mut m)
+        let d.CallableSpec spec ← d.CallableSpec { owner ← null, annotations ← empty, deprecation ← null, name ← fn_name, type_params ← empty, params ← empty, cli_args ← null, modifier_bindings ← empty, is_readonly ← false, is_capturing ← false, is_pure ← false, is_static ← false, is_arena ← false, is_kernel ← false, posture ← d.CallablePosture.SyncFinite, ret_ty ← null, err_ty ← null, body ← body_id }
+        mut w.CodeWriter out ← w.new_writer()
+        mut bool refused ← false
+
+        do {
+            emit_callable_spec(make_ctx(m, load_surface("en")), names_mod.name_table_empty(u), mod.default_hooks(), spec, mut out)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "unknown_node_kind:body"
+            refused ← true
+        }
+
+        assert refused
+    }
+}
+
+fn assert_contains(string haystack, string needle, string label) → void {
+    if ¬ haystack.contains(needle) {
+        panic "§ missing:\n---\n§\n---\nGOT:\n---\n§\n---"(label, needle, haystack)
+    }
+}
+
+describe "F4 nominal families, sibling ordering, and E2 integration" {
+    test "emits class, union with shared & payload fields, enum, interface, type alias, schema, space, const, and import in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId str_ty ← table.table_primitive(m.types, table.String)
+        let ids.DefId iface_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId cls_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId fld_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId sz_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId m_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId union_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId va_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId vb_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId enum_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId alias_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId schema_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId space_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId axis_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId const_def ← hir.module_alloc_user_def(mut m)
+        let hir.HirExprId lit1 ← add_int_expr(mut m, 1, i64_ty)
+        let hir.HirBlockId m_body ← add_empty_block(mut m)
+        let symbol.SymbolId iface_name ← hir.module_intern(m, "Show")
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[iface_def.raw] ← iface_name
+
+        let d.DeclItemSpec imp_decl ← variant d.DeclItemSpec.ImportDecl { spec ← d.ImportDeclSpec { annotations ← empty, path ← hir.module_intern(m, "faber:fs"), target ← null, is_public ← true, selective ← false, items ← [hir.HirImportItem { def_id ← hir.module_alloc_user_def(mut m), name ← hir.module_intern(m, "fs"), alias ← null }] } }
+        let d.DeclItemSpec const_decl ← variant d.DeclItemSpec.ConstDecl { spec ← d.ConstDeclSpec { def_id ← const_def, annotations ← empty, name ← hir.module_intern(m, "LIMIT"), ty ← i64_ty, value ← lit1, mutable ← false, is_statica ← true, is_size_decl ← false, is_await_assign ← false } }
+        let d.DeclItemSpec size_decl ← variant d.DeclItemSpec.ConstDecl { spec ← d.ConstDeclSpec { def_id ← sz_def, annotations ← empty, name ← hir.module_intern(m, "WIDTH"), ty ← null, value ← lit1, mutable ← false, is_statica ← true, is_size_decl ← true, is_await_assign ← false } }
+        let d.DeclItemSpec alias_decl ← variant d.DeclItemSpec.TypeAliasDecl { spec ← d.TypeAliasSpec { def_id ← alias_def, annotations ← empty, name ← hir.module_intern(m, "Count"), type_params ← empty, target ← i64_ty } }
+        let d.DeclItemSpec iface_decl ← variant d.DeclItemSpec.InterfaceDecl { spec ← d.InterfaceSpec { def_id ← iface_def, annotations ← empty, name ← iface_name, type_params ← empty, sizes ← [d.InterfaceSizeSpec { def_id ← sz_def, annotations ← empty, name ← hir.module_intern(m, "D") }], methods ← [d.InterfaceMethodSpec { def_id ← m_def, deprecation ← null, availability ← [d.AvailabilitySpec { target ← null, reason ← hir.module_intern(m, "draft") }], name ← hir.module_intern(m, "render"), params ← empty, is_readonly ← true, is_capturing ← false, is_pure ← true, is_static ← false, posture ← d.CallablePosture.SyncFinite, ret_ty ← str_ty, err_ty ← null }] } }
+        let d.DeclItemSpec cls_decl ← variant d.DeclItemSpec.StructDecl { spec ← d.StructSpec { def_id ← cls_def, annotations ← [d.annotation_marker("publica", true)], name ← hir.module_intern(m, "Box"), type_params ← [d.GenericParamSpec { name ← hir.module_intern(m, "F"), kind ← d.GenericParamKind.Type, constraint ← d.GenericConstraintKind.Float, bounds ← empty, witness_kind ← null, domain ← null, default_val ← null }], implements_list ← [d.ContractRefSpec { contract ← iface_def, args ← empty }], fields ← [d.FieldSpec { def_id ← fld_def, annotations ← empty, modifier ← d.FieldModifier.Mut, ty ← i64_ty, name ← hir.module_intern(m, "val"), optional ← true, associated_size ← false, init ← lit1 }], methods ← [d.CallableSpec { owner ← m_def, annotations ← empty, deprecation ← null, name ← hir.module_intern(m, "get"), type_params ← empty, params ← empty, cli_args ← null, modifier_bindings ← empty, is_readonly ← false, is_capturing ← false, is_pure ← false, is_static ← false, is_arena ← false, is_kernel ← false, posture ← d.CallablePosture.SyncFinite, ret_ty ← i64_ty, err_ty ← null, body ← m_body }] } }
+        let d.DeclItemSpec union_decl ← variant d.DeclItemSpec.EnumDecl { spec ← d.EnumSpec { def_id ← union_def, annotations ← empty, name ← hir.module_intern(m, "Msg"), type_params ← empty, is_ordo ← false, shared_fields ← [d.VariantFieldSpec { ty ← str_ty, name ← hir.module_intern(m, "tag") }], variants ← [d.VariantSpec { def_id ← va_def, deprecation ← null, name ← hir.module_intern(m, "Data"), has_int_value ← false, int_value ← 0, str_value ← null, fields ← [d.VariantFieldSpec { ty ← i64_ty, name ← hir.module_intern(m, "n") }] }, d.VariantSpec { def_id ← vb_def, deprecation ← null, name ← hir.module_intern(m, "Stop"), has_int_value ← false, int_value ← 0, str_value ← null, fields ← empty }] } }
+        let d.DeclItemSpec enum_decl ← variant d.DeclItemSpec.EnumDecl { spec ← d.EnumSpec { def_id ← enum_def, annotations ← empty, name ← hir.module_intern(m, "Code"), type_params ← empty, is_ordo ← true, shared_fields ← empty, variants ← [d.VariantSpec { def_id ← va_def, deprecation ← null, name ← hir.module_intern(m, "Ok"), has_int_value ← true, int_value ← 0, str_value ← null, fields ← empty }, d.VariantSpec { def_id ← vb_def, deprecation ← null, name ← hir.module_intern(m, "Err"), has_int_value ← true, int_value ← 1, str_value ← null, fields ← empty }] } }
+        let d.DeclItemSpec schema_decl ← variant d.DeclItemSpec.SchemaDecl { spec ← d.SchemaSpec { def_id ← schema_def, annotations ← empty, name ← hir.module_intern(m, "Row"), columns ← [d.SchemaColumnSpec { ty ← i64_ty, name ← hir.module_intern(m, "id"), source ← hir.module_intern(m, "row_id") }] } }
+        let d.DeclItemSpec space_decl ← variant d.DeclItemSpec.SpaceDecl { spec ← d.SpaceDeclSpec { def_id ← space_def, annotations ← empty, name ← hir.module_intern(m, "Grid"), type_params ← empty, value_params ← empty, derived ← null, axes ← [d.SpaceAxisSpec { def_id ← axis_def, annotations ← empty, name ← hir.module_intern(m, "x"), ty ← i64_ty, domain_expr ← lit1 }], constraints ← empty, methods ← empty } }
+
+        let list<d.DeclItemSpec> ordered ← [imp_decl, const_decl, size_decl, alias_decl, iface_decl, cls_decl, union_decl, enum_decl, schema_decl, space_decl]
+        mut w.CodeWriter en_w ← w.new_writer()
+
+        do {
+            emit_decl_specs(make_ctx(m, load_surface("en")), names, make_recording_hooks(), ordered, mut en_w)
+        }
+        catch err {
+            panic "unexpected en decls error: §"(err)
+        }
+
+        let string en_text ← en_w.finish()
+        assert_contains(en_text, "import from \"faber:fs\" public let fs\n\nconst signed LIMIT = 1\n\nconst size WIDTH = 1\n\ntype Count = signed\n", "en head")
+        assert_contains(en_text, "interface Show {\n    const size D\n\n    @ unstable { ratio = \"draft\" }\n    fn render() readonly pure → string\n}\n", "en interface")
+        assert_contains(en_text, "@ public\nclass Box<float F> implements Show {\n    mut signed val optional = 1\n\n    fn get() → signed { /*BODY:u4:b§*/ }\n}\n"(m_body.index), "en class")
+        assert_contains(en_text, "union Msg {\n    @ shared {}\n    string tag\n\n    Data {\n        signed n\n    },\n    Stop\n}\n", "en union")
+        assert_contains(en_text, "enum Code {\n    Ok = 0,\n    Err = 1\n}\n", "en enum")
+        assert_contains(en_text, "schema Row {\n    column signed id : row_id\n}\n", "en schema")
+        assert_contains(en_text, "space Grid {\n    axis signed x ∈ 1\n}\n", "en space")
+
+        mut w.CodeWriter la_w ← w.new_writer()
+
+        do {
+            emit_decl_specs(make_ctx(m, load_surface("la")), names, make_recording_hooks(), ordered, mut la_w)
+        }
+        catch err {
+            panic "unexpected la decls error: §"(err)
+        }
+
+        let string la_text ← la_w.finish()
+        assert_contains(la_text, "importa ex \"faber:fs\" publica sit fs\n", "la import")
+        assert_contains(la_text, "fixum magnitudo WIDTH = 1\n", "la size")
+        assert_contains(la_text, "typus Count = signatus\n", "la alias")
+        assert_contains(la_text, "implendum Show {", "la interface")
+        assert_contains(la_text, "genus Box<fractus F> implet Show {", "la class")
+        assert_contains(la_text, "discretio Msg {", "la union")
+        assert_contains(la_text, "@ commune {}", "la shared")
+        assert_contains(la_text, "ordo Code {", "la enum")
+        assert_contains(la_text, "columna signatus id : row_id", "la schema")
+        assert_contains(la_text, "spatium Grid {", "la space")
+    }
+
+    test "emits derived space algebra equation with precedence and parens" {
+        let ids.UnitId u ← ids.unit_id_new(5)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.DefId a_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId b_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId sp_def ← hir.module_alloc_user_def(mut m)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[a_def.raw] ← hir.module_intern(m, "A")
+        names.defs[b_def.raw] ← hir.module_intern(m, "B")
+
+        let d.SpaceExprPool pool ← d.SpaceExprPool { nodes ← [variant d.SpaceExprNode.SpaceNamed { def_id ← a_def, path ← empty }, variant d.SpaceExprNode.SpaceNamed { def_id ← b_def, path ← empty }, variant d.SpaceExprNode.SpaceBinary { op ← d.SpaceBinOp.Union, left ← 0, right ← 1 }, variant d.SpaceExprNode.SpaceBinary { op ← d.SpaceBinOp.Product, left ← 2, right ← 0 }], root ← 3 }
+        let d.DeclItemSpec sp_decl ← variant d.DeclItemSpec.SpaceDecl { spec ← d.SpaceDeclSpec { def_id ← sp_def, annotations ← empty, name ← hir.module_intern(m, "Prod"), type_params ← empty, value_params ← empty, derived ← pool, axes ← empty, constraints ← empty, methods ← empty } }
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), sp_decl) ≡ "space Prod = (A ∪ B) × A\n"
+    }
+
+    test "integrates with FaberCodegen via make_decl_hooks for E2 HIR items" {
+        let ids.UnitId u ← ids.unit_id_new(6)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let hir.HirTypeAnnId i64_ann ← add_type_ann(mut m, i64_ty)
+        let hir.HirItemId ? ← hir.build_typed_literal_fn(mut m, "first", 10, table.Signed, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let ids.DefId td ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId num_name ← hir.module_intern(m, "Num")
+        let hir.HirItemId ? ← hir.module_add_item(mut m, td, variant hir.HirItemKind.TypeAlias { name ← num_name, target ← i64_ann }, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        mut mod.FaberCodegen cg ← mod.new_codegen()
+        cg.with_hooks(make_decl_hooks(mod.default_hooks()))
+
+        do {
+            let mod.FaberOutput en_out ← cg.generate(m, m.presentation, load_surface("en"))
+            assert en_out.code ≡ "fn first() → signed {\n    return 10\n}\n\ntype Num = signed\n"
+            let mod.FaberOutput la_out ← cg.generate(m, m.presentation, load_surface("la"))
+            assert la_out.code ≡ "functio first() → signatus {\n    redde 10\n}\n\ntypus Num = signatus\n"
+        }
+        catch err {
+            panic "unexpected FaberCodegen error: §"(err)
+        }
+    }
+
+    test "refuses unresolved required annotation, unknown declaration kind, and missing symbol name" {
+        let ids.UnitId u ← ids.unit_id_new(7)
+        mut hir.HirModule m ← hir.module_new(u)
+        let st.PrinterContext ctx ← make_ctx(m, load_surface("en"))
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        mut w.CodeWriter out1 ← w.new_writer()
+        mut bool caught_ann ← false
+
+        do {
+            write_annotation(ctx, names, mod.default_hooks(), d.annotation_marker("nonexistent_required_ann", true), null, 0, mut out1)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "missing_locale_spelling"
+            caught_ann ← true
+        }
+
+        assert caught_ann
+
+        mut w.CodeWriter out2 ← w.new_writer()
+        mut bool caught_unknown ← false
+
+        do {
+            emit_decl_spec(ctx, names, mod.default_hooks(), variant d.DeclItemSpec.UnknownDecl { detail ← "future_decl", node_id ← 42 }, mut out2)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "unknown_node_kind:item"
+            caught_unknown ← true
+        }
+
+        assert caught_unknown
+
+        mut w.CodeWriter out3 ← w.new_writer()
+        mut bool caught_name ← false
+        let symbol.SymbolId bad_sym ← symbol.symbol_new(u.value, 9999)
+
+        do {
+            emit_decl_spec(ctx, names, mod.default_hooks(), variant d.DeclItemSpec.TypeAliasDecl { spec ← d.TypeAliasSpec { def_id ← hir.module_alloc_user_def(mut m), annotations ← empty, name ← bad_sym, type_params ← empty, target ← table.table_primitive(m.types, table.Signed) } }, mut out3)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "missing_symbol"
+            caught_name ← true
+        }
+
+        assert caught_name
+    }
+
+    test "emits fn head when is_kernel is true without nucleum marker in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(8)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.DefId fn_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId fn_name ← hir.module_intern(m, "plain")
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let d.CallableSpec spec ← d.CallableSpec { owner ← fn_def, annotations ← empty, deprecation ← null, name ← fn_name, type_params ← empty, params ← empty, cli_args ← null, modifier_bindings ← empty, is_readonly ← false, is_capturing ← false, is_pure ← false, is_static ← false, is_arena ← false, is_kernel ← true, posture ← d.CallablePosture.SyncFinite, ret_ty ← null, err_ty ← null, body ← null }
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), variant d.DeclItemSpec.FnDecl { spec ← spec }) ≡ "fn plain()\n"
+        assert must_render_decl(make_ctx(m, load_surface("la")), names, mod.default_hooks(), variant d.DeclItemSpec.FnDecl { spec ← spec }) ≡ "functio plain()\n"
+    }
+
+    test "emits space specialization with via policy, size hole, affine size, and parenthesized mapping to relation" {
+        let ids.UnitId u ← ids.unit_id_new(9)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.DefId a_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId b_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId c_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId sp_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId n_sym ← hir.module_intern(m, "N")
+        let ids.IndexId sz_hole ← table.table_intern_index(mut m.types, variant IndexInfer { var_id ← 0 })
+        let ids.IndexId sz_n ← table.table_intern_index(mut m.types, variant IndexParam { symbol_raw ← n_sym.index ↦ u32 ⊥ 0 })
+        let ids.IndexId sz_aff ← fig.intern_affine_index(mut m.types, sz_n.index, 2)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        names.defs[a_def.raw] ← hir.module_intern(m, "Grid")
+        names.defs[b_def.raw] ← hir.module_intern(m, "Left")
+        names.defs[c_def.raw] ← hir.module_intern(m, "Right")
+
+        let d.SpaceExprPool spec_pool ← d.SpaceExprPool { nodes ← [variant d.SpaceExprNode.SpaceNamed { def_id ← a_def, path ← empty }, variant d.SpaceExprNode.Specialize { base ← 0, args ← [variant d.SpaceAppliedArg.PolicyArg { name ← "masked" }, variant d.SpaceAppliedArg.SizeArg { size_id ← sz_hole }, variant d.SpaceAppliedArg.SizeArg { size_id ← sz_aff }] }], root ← 1 }
+        let d.DeclItemSpec spec_decl ← variant d.DeclItemSpec.SpaceDecl { spec ← d.SpaceDeclSpec { def_id ← sp_def, annotations ← empty, name ← hir.module_intern(m, "Spec"), type_params ← empty, value_params ← empty, derived ← spec_pool, axes ← empty, constraints ← empty, methods ← empty } }
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), spec_decl) ≡ "space Spec = Grid<via masked, size _, size (N + 2)>\n"
+        assert must_render_decl(make_ctx(m, load_surface("la")), names, mod.default_hooks(), spec_decl) ≡ "spatium Spec = Grid<via masked, magnitudo _, magnitudo (N + 2)>\n"
+
+        let d.SpaceExprPool map_pool ← d.SpaceExprPool { nodes ← [variant d.SpaceExprNode.SpaceNamed { def_id ← a_def, path ← empty }, variant d.SpaceExprNode.SpaceNamed { def_id ← b_def, path ← empty }, variant d.SpaceExprNode.SpaceNamed { def_id ← c_def, path ← empty }, variant d.SpaceExprNode.Relation { left ← 1, right ← 2 }, variant d.SpaceExprNode.Mapping { domain ← 0, codomain ← 3 }], root ← 4 }
+        let d.DeclItemSpec map_decl ← variant d.DeclItemSpec.SpaceDecl { spec ← d.SpaceDeclSpec { def_id ← sp_def, annotations ← empty, name ← hir.module_intern(m, "MapRel"), type_params ← empty, value_params ← empty, derived ← map_pool, axes ← empty, constraints ← empty, methods ← empty } }
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), map_decl) ≡ "space MapRel = Grid → (Left ↔ Right)\n"
+    }
+
+    test "emits projected selective imports, elides redundant alias, and emits all distinct non-selective bindings" {
+        let ids.UnitId u ← ids.unit_id_new(10)
+        mut hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId path_sym ← hir.module_intern(m, "norma:text")
+        let symbol.SymbolId src_sym ← hir.module_intern(m, "reverse")
+        let symbol.SymbolId proj_sym ← hir.module_intern(m, "retorta")
+        let ids.DefId d1 ← hir.module_alloc_user_def(mut m)
+        let ids.DefId d2 ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId first_sym ← hir.module_intern(m, "alpha")
+        let symbol.SymbolId second_sym ← hir.module_intern(m, "beta")
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let pk.LibraryIdentity lib_id ← pk.make_library_identity("norma", ["text"], "")
+        names_mod.register_namespace_member(mut names, path_sym, src_sym, names_mod.LibraryMemberRef { identity ← lib_id, owner ← null, kind ← pk.MemberKind.Function, canonical ← "reverse" })
+
+        let st.LocaleSurface la_with_norma ← load_surface_with_norma("la")
+
+        let d.DeclItemSpec sel_elided ← variant d.DeclItemSpec.ImportDecl { spec ← d.ImportDeclSpec { annotations ← empty, path ← path_sym, target ← null, is_public ← true, selective ← true, items ← [hir.HirImportItem { def_id ← d1, name ← src_sym, alias ← proj_sym }] } }
+        let string got1 ← must_render_decl(make_ctx(m, la_with_norma), names, mod.default_hooks(), sel_elided)
+        if got1 ≢ "importa ex \"norma:text\" publica sit { retorta }\n" then panic "sel_elided GOT: §"(got1)
+
+        let d.DeclItemSpec sel_kept ← variant d.DeclItemSpec.ImportDecl { spec ← d.ImportDeclSpec { annotations ← empty, path ← path_sym, target ← null, is_public ← true, selective ← true, items ← [hir.HirImportItem { def_id ← d1, name ← src_sym, alias ← null }] } }
+        let string got2 ← must_render_decl(make_ctx(m, la_with_norma), names, mod.default_hooks(), sel_kept)
+        if got2 ≢ "importa ex \"norma:text\" publica sit { retorta ut reverse }\n" then panic "sel_kept GOT: §"(got2)
+
+        let d.DeclItemSpec multi_decl ← variant d.DeclItemSpec.ImportDecl { spec ← d.ImportDeclSpec { annotations ← empty, path ← path_sym, target ← null, is_public ← true, selective ← false, items ← [hir.HirImportItem { def_id ← d1, name ← first_sym, alias ← null }, hir.HirImportItem { def_id ← d2, name ← second_sym, alias ← null }] } }
+        let string got3 ← must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), multi_decl)
+        if got3 ≢ "import from \"norma:text\" public let alpha\nimport from \"norma:text\" public let beta\n" then panic "multi_decl GOT: §"(got3)
+
+        let d.DeclItemSpec dedup_decl ← variant d.DeclItemSpec.ImportDecl { spec ← d.ImportDeclSpec { annotations ← empty, path ← path_sym, target ← null, is_public ← true, selective ← false, items ← [hir.HirImportItem { def_id ← d1, name ← first_sym, alias ← null }, hir.HirImportItem { def_id ← d2, name ← first_sym, alias ← null }] } }
+        let string got4 ← must_render_decl(make_ctx(m, load_surface("en")), names, mod.default_hooks(), dedup_decl)
+        if got4 ≢ "import from \"norma:text\" public let alpha\n" then panic "dedup_decl GOT: §"(got4)
+    }
+
+    test "emits proba declarations with modifiers, async posture, and exact body-ID handoff in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(11)
+        mut hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId tname ← hir.module_intern(m, "checks contract")
+        let symbol.SymbolId tag_sym ← hir.module_intern(m, "unit")
+        let symbol.SymbolId env_sym ← hir.module_intern(m, "linux")
+        let hir.HirBlockId ? ← add_empty_block(mut m)
+        let hir.HirBlockId body_id ← add_empty_block(mut m)
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let list<d.TestModifierSpec> mods ← [variant d.TestModifierSpec.ExpectedFailure, variant d.TestModifierSpec.Only, variant d.TestModifierSpec.Tag { tag ← tag_sym }, variant d.TestModifierSpec.Timeout { value ← 30 }, variant d.TestModifierSpec.Measure, variant d.TestModifierSpec.Repeat { value ← 2 }, variant d.TestModifierSpec.Flaky { value ← 1 }, variant d.TestModifierSpec.OnlyIn { env ← env_sym }]
+        let d.DeclItemSpec proba_decl ← variant d.DeclItemSpec.ProbaDecl { spec ← d.ProbaSpec { annotations ← empty, name ← tname, modifiers ← mods, is_async ← true, body ← body_id } }
+        assert must_render_decl(make_ctx(m, load_surface("en")), names, make_recording_hooks(), proba_decl) ≡ "test \"checks contract\" expect_failure only tag \"unit\" timeout 30 bench repeat 2 flaky 1 only_in \"linux\" async { /*BODY:u11:b1*/ }\n"
+        assert must_render_decl(make_ctx(m, load_surface("la")), names, make_recording_hooks(), proba_decl) ≡ "proba \"checks contract\" erratur solum tag \"unit\" temporis 30 metior repete 2 fragilis 1 solum_in \"linux\" fiet { /*BODY:u11:b1*/ }\n"
+    }
+}
