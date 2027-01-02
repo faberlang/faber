@@ -1,0 +1,1887 @@
++++ toml
+locale = "en"
+
++++ faber
+# Statement, block, control-flow, loop, and error-handling emission (F5 / #5042).
+# Mirrors `crates/radix-hir-faber/src/{stmt.rs, expr/control.rs, expr/loops.rs}`.
+# Fails explicitly via `PrinterError` on missing child IDs or unknown statement kinds.
+import from "radix-types:ids"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "./writer" let w
+import from "./state" let st
+import from "./literal" let lit_mod
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./types" let types_mod
+import from "./trivia" let trivia_mod
+
+# --- Block layout and loop clause enums/specs ---
+
+@ public
+enum EmptyBlockShape {
+    Empty,
+    PassOnly,
+    NonEmpty
+}
+
+@ public
+enum CompactBlockMode {
+    ThereforeOrThen,
+    ThereforeOnly,
+    ThenOnly
+}
+
+@ public
+enum LoopGuardPolarity {
+    While,
+    Until
+}
+
+@ public
+class LoopGuardSpec {
+    let LoopGuardPolarity polarity
+    let hir.HirExprId cond
+}
+
+@ public
+enum ForMode {
+    From,
+    Ref,
+    Exclusive,
+    Inclusive,
+    Range,
+    Reverse,
+    Infinite
+}
+
+@ public
+enum ThreadMode {
+    Lane,
+    Group
+}
+
+@ public
+class LoopTargetCoord {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+}
+
+@ public
+class LoopSpec {
+    let ForMode mode
+    let list<hir.HirExprId> sources
+    let hir.HirExprId ∪ none range_end
+    let hir.HirExprId ∪ none step
+    let list<LoopTargetCoord> coordinates
+    let ThreadMode ∪ none thread_mode
+    let bool mutable
+    let list<LoopTargetCoord> binders
+    let LoopGuardSpec ∪ none guard
+    let hir.HirExprId ∪ none filter
+    let hir.HirBlockId body
+}
+
+@ public
+class GuardClauseSpec {
+    let hir.HirExprId cond
+    let hir.HirBlockId body
+}
+
+# --- Expression dispatch with local fallback for control/error nodes ---
+
+fn is_stmt_pass(hir.HirStatement stmt) → bool {
+    match stmt.kind {
+        case hir.HirStatementKind.Pass then return true
+        default then return false
+    }
+}
+
+fn is_unit_pass_block(hir.HirBlock blk) → bool {
+    if blk.breakable ⊭ none or blk.end ⊭ none or blk.tail_expr ⊭ none then return false
+
+    if blk.stmts.length() ≢ 1 then return false
+
+    return true
+}
+
+fn is_unit_pass_literal_ctx(st.PrinterContext ctx, hir.HirBlock blk) → bool ⇥ st.PrinterError {
+    if ¬ is_unit_pass_block(blk) then return false
+
+    let hir.HirStatement stmt ← ctx.lookup_stmt(blk.stmts[0])
+    return is_stmt_pass(stmt)
+}
+
+fn is_compact_then_expr(st.PrinterContext ctx, hir.HirExpression expr) → bool ⇥ st.PrinterError {
+    match expr.kind {
+        case hir.HirExpressionKind.BlockExpr let blk_id {
+            let hir.HirBlock blk ← ctx.lookup_block(blk_id)
+            return is_unit_pass_literal_ctx(ctx, blk)
+        }
+        case hir.HirExpressionKind.If let ?, ?, ? then return false
+        default then return true
+    }
+}
+
+fn is_compact_therefore_expr(st.PrinterContext ctx, hir.HirExpression expr) → bool ⇥ st.PrinterError {
+    match expr.kind {
+        case hir.HirExpressionKind.ReturnAwait let ? then return false
+        default then return is_compact_then_expr(ctx, expr)
+    }
+}
+
+fn is_compact_then_stmt(st.PrinterContext ctx, hir.HirStatement stmt) → bool ⇥ st.PrinterError {
+    match stmt.kind {
+        case hir.HirStatementKind.Return let ? then return true
+        case hir.HirStatementKind.ReturnThread let ? then return true
+        case hir.HirStatementKind.Break then return true
+        case hir.HirStatementKind.Continue then return true
+        case hir.HirStatementKind.IncDec let ?, ? then return true
+        case hir.HirStatementKind.Pass then return ctx.format_style ∈ [st.FormatStyle.Preserve, st.FormatStyle.Canonical]
+        case hir.HirStatementKind.Local let ? then return false
+        case hir.HirStatementKind.Expr let expr_id {
+            if ctx.presentation.discards.get(expr_id.index) ⊭ none then return false
+
+            let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+            return is_compact_then_expr(ctx, expr)
+        }
+    }
+}
+
+fn is_common_inline_if_exit_stmt(st.PrinterContext ctx, hir.HirStatement stmt) → bool ⇥ st.PrinterError {
+    match stmt.kind {
+        case hir.HirStatementKind.Return let ? then return true
+        case hir.HirStatementKind.ReturnThread let ? then return true
+        case hir.HirStatementKind.Break then return true
+        case hir.HirStatementKind.Continue then return true
+        case hir.HirStatementKind.Expr let expr_id {
+            let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+            match expr.kind {
+                case hir.HirExpressionKind.Throw let ? then return true
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn expr_has_compound_and_or(st.PrinterContext ctx, hir.HirExprId expr_id) → bool ⇥ st.PrinterError {
+    let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+    match expr.kind {
+        case hir.HirExpressionKind.Binary let op, left, right {
+            match op {
+                case hir.HirBinOp.And or hir.HirBinOp.Or then return true
+                default then return expr_has_compound_and_or(ctx, left) or expr_has_compound_and_or(ctx, right)
+            }
+        }
+        case hir.HirExpressionKind.Unary let ?, operand then return expr_has_compound_and_or(ctx, operand)
+        default then return false
+    }
+}
+
+fn current_line_width(w.CodeWriter out) → unsigned {
+    let string full ← out.as_str()
+    let list<string> lines ← full.split("\n")
+
+    if lines.length() ≡ 0 then return 0
+
+    return lines[lines.length() - 1].length()
+}
+
+fn common_inline_line_exceeds_width(st.PrinterContext ctx, w.CodeWriter out) → bool {
+    let unsigned ∪ none width ← ctx.format_width
+
+    if width ⊨ none then return false
+
+    return current_line_width(out) ≻ width
+}
+
+fn common_if_may_inline(st.PrinterContext ctx, hir.HirExprId ∪ none cond_id, hir.HirBlock blk) → bool ⇥ st.PrinterError {
+    if cond_id ⊨ none then return false
+
+    if expr_has_compound_and_or(ctx, cond_id) then return false
+
+    if blk.tail_expr ⊭ none {
+        if blk.stmts.length() ≢ 0 then return false
+
+        let hir.HirExpression tail ← ctx.lookup_expr(blk.tail_expr)
+        return is_compact_then_expr(ctx, tail)
+    }
+
+    if blk.stmts.length() ≢ 1 then return false
+
+    let hir.HirStatement stmt ← ctx.lookup_stmt(blk.stmts[0])
+    return is_common_inline_if_exit_stmt(ctx, stmt)
+}
+
+fn emit_child_expr(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if hooks.emit_expr ⊭ none {
+        let _ hook ← hooks.emit_expr
+        hook(ctx, expr_id, mut out)
+        return
+    }
+
+    let hir.HirExpression node ← ctx.lookup_expr(expr_id)
+
+    match node.kind {
+        case hir.HirExpressionKind.Literal let lit then lit_mod.write_literal(lit, ctx, mut out)
+        case hir.HirExpressionKind.Path let def_id then out.write(names_mod.name_for_def_imported(ctx, names, def_id))
+        case hir.HirExpressionKind.Throw let value then write_throw_expr(ctx, hooks, names, value, mut out)
+        case hir.HirExpressionKind.Panic let msg then write_panic_expr(ctx, hooks, names, msg, mut out)
+        case hir.HirExpressionKind.Assert let cond, msg then write_assert_expr(ctx, hooks, names, cond, msg, mut out)
+        case hir.HirExpressionKind.Await let inner {
+            out.write(ctx.surface.keyword("exspecta"))
+            out.write(" ")
+            emit_child_expr(ctx, hooks, names, inner, mut out)
+        }
+        case hir.HirExpressionKind.ReturnAwait let inner {
+            out.write(ctx.surface.keyword("exspecta"))
+            out.write(" ")
+            emit_child_expr(ctx, hooks, names, inner, mut out)
+        }
+        case hir.HirExpressionKind.Yield let inner {
+            out.write(ctx.surface.keyword("cede"))
+            out.write(" ")
+            emit_child_expr(ctx, hooks, names, inner, mut out)
+        }
+        case hir.HirExpressionKind.BlockExpr let blk_id then write_block_expr(ctx, hooks, names, blk_id, mut out)
+        case hir.HirExpressionKind.If let cond, then_blk, else_blk then write_if_expr(ctx, hooks, names, node.hir_id, cond, then_blk, else_blk, mut out)
+        case hir.HirExpressionKind.Assign let target, source {
+            emit_child_expr(ctx, hooks, names, target, mut out)
+            out.write(" ← ")
+            emit_child_expr(ctx, hooks, names, source, mut out)
+        }
+        case hir.HirExpressionKind.Ascribe let source, ty {
+            emit_child_expr(ctx, hooks, names, source, mut out)
+            out.write(" ∷ ")
+            out.write(types_mod.type_to_faber(ctx, names, ty))
+        }
+        case hir.HirExpressionKind.Conversion let source, target, params, recovery {
+            emit_child_expr(ctx, hooks, names, source, mut out)
+            out.write(" ↦ ")
+            out.write(types_mod.type_to_faber(ctx, names, target))
+            write_conversion_via(ctx, params, mut out)
+
+            if recovery ⊭ none {
+                out.write(" ⊥ ")
+                emit_child_expr(ctx, hooks, names, recovery, mut out)
+            }
+        }
+        case hir.HirExpressionKind.Error then throw variant HirErrorNode { message ← "HIR contains an error expression node (hir_id=§)"(node.hir_id.raw), hir_id ← node.hir_id.raw }
+        default then mod.emit_expr_node(ctx, hooks, expr_id, mut out)
+    }
+}
+
+fn write_conversion_via(st.PrinterContext ctx, list<symbol.SymbolId> params, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if params.length() ≡ 0 then return
+
+    out.write(" ")
+    out.write(ctx.surface.keyword("via"))
+    out.write(" ")
+
+    for from params at [i] let p {
+        if i ≻ 0 {
+            out.write(" ")
+        }
+
+        out.write(ctx.resolve_symbol(p))
+    }
+}
+
+# --- Breakable / do-block modifiers ---
+
+@ public
+fn write_breakable_kind(st.PrinterContext ctx, hir.HirBreakableKind kind, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("fac"))
+
+    match kind {
+        case hir.HirBreakableKind.Do then return
+        case hir.HirBreakableKind.DoAll {
+            out.write(" ")
+            out.write(ctx.surface.keyword("omnia"))
+        }
+        case hir.HirBreakableKind.DoBatch {
+            out.write(" ")
+            out.write(ctx.surface.keyword("gregatim"))
+        }
+        case hir.HirBreakableKind.DoDevice {
+            out.write(" ")
+            out.write(ctx.surface.keyword("machina"))
+        }
+        case hir.HirBreakableKind.DoEligible {
+            out.write(" ")
+            out.write(ctx.surface.keyword("idonea"))
+        }
+    }
+}
+
+# --- Empty block shape and compact block body emission ---
+
+@ public
+fn empty_block_shape(st.PrinterContext ctx, hir.HirBlock blk, signed start, bool include_tail_expr) → EmptyBlockShape ⇥ st.PrinterError {
+    if include_tail_expr and blk.tail_expr ⊭ none then return EmptyBlockShape.NonEmpty
+
+    let signed total ← blk.stmts.length()
+    mut signed authored_count ← 0
+    mut hir.HirStatement ∪ none first_authored ← null
+
+    for range start ‥ total let i {
+        let hir.HirStatement stmt ← ctx.lookup_stmt(blk.stmts[i])
+
+        match stmt.kind {
+            case hir.HirStatementKind.Local let loc {
+                if loc.runtime_provided then continue
+            }
+            default then pass
+        }
+
+        if authored_count ≡ 0 {
+            first_authored ← stmt
+        }
+
+        authored_count ↑
+    }
+
+    if authored_count ≡ 0 then return EmptyBlockShape.Empty
+
+    if authored_count ≡ 1 and first_authored ⊭ none and is_stmt_pass(first_authored) {
+        return EmptyBlockShape.PassOnly
+    }
+
+    return EmptyBlockShape.NonEmpty
+}
+
+fn try_write_compact_single_stmt(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirStmtId stmt_id, bool allow_therefore, bool allow_then, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let hir.HirStatement stmt ← ctx.lookup_stmt(stmt_id)
+
+    if allow_therefore {
+        match stmt.kind {
+            case hir.HirStatementKind.Return let value {
+                if value ⊭ none {
+                    let hir.HirExpression expr ← ctx.lookup_expr(value)
+
+                    if is_compact_therefore_expr(ctx, expr) {
+                        out.write(" ∴ ")
+                        emit_child_expr(ctx, hooks, names, value, mut out)
+                        return true
+                    }
+                }
+            }
+            default then pass
+        }
+    }
+
+    if allow_then and is_compact_then_stmt(ctx, stmt) {
+        out.write(" ")
+        out.write(ctx.surface.keyword("ergo"))
+        out.write(" ")
+        let w.WriterMark mark ← out.mark()
+        write_stmt_without_trivia(ctx, hooks, names, stmt, mut out)
+
+        if out.byte_len() ≻ 0 {
+            out.strip_final_newline()
+            return true
+        }
+
+        out.rewind(mark)
+    }
+
+    return false
+}
+
+fn try_write_compact_tail(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId tail_id, bool allow_therefore, bool allow_then, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let hir.HirExpression tail ← ctx.lookup_expr(tail_id)
+
+    if allow_therefore and is_compact_therefore_expr(ctx, tail) {
+        out.write(" ∴ ")
+        emit_child_expr(ctx, hooks, names, tail_id, mut out)
+        return true
+    }
+
+    if allow_then {
+        out.write(" ")
+        out.write(ctx.surface.keyword("ergo"))
+        out.write(" ")
+        out.write(ctx.surface.keyword("redde"))
+        out.write(" ")
+        emit_child_expr(ctx, hooks, names, tail_id, mut out)
+        return true
+    }
+
+    return false
+}
+
+@ public
+fn try_write_compact_block_body(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirBlock blk, bool allow_tail_return, CompactBlockMode mode, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let bool allow_therefore ← mode ∈ [CompactBlockMode.ThereforeOrThen, CompactBlockMode.ThereforeOnly]
+    let bool allow_then ← mode ∈ [CompactBlockMode.ThereforeOrThen, CompactBlockMode.ThenOnly]
+
+    if blk.tail_expr ⊨ none and blk.stmts.length() ≡ 1 {
+        return try_write_compact_single_stmt(ctx, hooks, names, blk.stmts[0], allow_therefore, allow_then, mut out)
+    }
+
+    if allow_tail_return and blk.stmts.length() ≡ 0 and blk.tail_expr ⊭ none {
+        return try_write_compact_tail(ctx, hooks, names, blk.tail_expr, allow_therefore, allow_then, mut out)
+    }
+
+    return false
+}
+
+# --- Block emission ---
+
+@ public
+fn write_block_from(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirBlock blk, signed start, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let signed total ← blk.stmts.length()
+    mut list<hir.HirStmtId> slice ← empty
+
+    for range start ‥ total let i {
+        slice.append(blk.stmts[i])
+    }
+
+    let bool ? ← write_stmts(ctx, hooks, names, slice, mut out)
+
+    if blk.tail_expr ⊭ none {
+        emit_child_expr(ctx, hooks, names, blk.tail_expr, mut out)
+        out.newline()
+    }
+}
+
+@ public
+fn write_braced_block_from(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirBlock blk, signed start, bool include_tail_expr, bool leading_space, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let EmptyBlockShape shape ← empty_block_shape(ctx, blk, start, include_tail_expr)
+
+    if leading_space {
+        out.write(" ")
+    }
+
+    let bool collapse_empty ← ctx.format_style ∈ [st.FormatStyle.Compact, st.FormatStyle.Common]
+
+    if collapse_empty and shape ∈ [EmptyBlockShape.Empty, EmptyBlockShape.PassOnly] {
+        out.write("{}")
+        return
+    }
+
+    out.writeln("{")
+    out.indent()
+
+    if st.format_style_is_canonical(ctx.format_style) and shape ≡ EmptyBlockShape.Empty {
+        out.writeln(ctx.surface.keyword("tacet"))
+    }
+    elif include_tail_expr {
+        write_block_from(ctx, hooks, names, blk, start, mut out)
+    }
+    else {
+        let signed total ← blk.stmts.length()
+        mut list<hir.HirStmtId> slice ← empty
+
+        for range start ‥ total let i {
+            slice.append(blk.stmts[i])
+        }
+
+        let bool ? ← write_stmts(ctx, hooks, names, slice, mut out)
+    }
+
+    out.dedent()
+    out.write("}")
+}
+
+@ public
+fn write_block(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirBlock blk ← ctx.lookup_block(block_id)
+    write_block_from(ctx, hooks, names, blk, 0, mut out)
+}
+
+@ public
+fn write_block_expr(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirBlock blk ← ctx.lookup_block(block_id)
+
+    if is_unit_pass_literal_ctx(ctx, blk) {
+        out.write(ctx.surface.keyword("tacet"))
+        return
+    }
+
+    if blk.breakable ⊭ none {
+        write_breakable_kind(ctx, blk.breakable, mut out)
+        out.write(" ")
+    }
+
+    write_braced_block_from(ctx, hooks, names, blk, 0, true, false, mut out)
+}
+
+# --- Error-handling and control-flow expression emitters ---
+
+@ public
+fn write_throw_expr(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId value_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("iace"))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, value_id, mut out)
+}
+
+@ public
+fn write_panic_expr(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId msg_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("mori"))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, msg_id, mut out)
+}
+
+@ public
+fn write_assert_expr(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId cond_id, hir.HirExprId ∪ none msg_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("adfirma"))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, cond_id, mut out)
+
+    if msg_id ⊭ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("mori"))
+        out.write(" ")
+        emit_child_expr(ctx, hooks, names, msg_id, mut out)
+    }
+}
+
+@ public
+fn write_trap_block(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirBlockId body_block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirBlock blk ← ctx.lookup_block(body_block_id)
+    out.write(ctx.surface.keyword("capta"))
+    write_braced_block_from(ctx, hooks, names, blk, 0, true, true, mut out)
+}
+
+@ public
+fn write_catch_clause(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, symbol.SymbolId ∪ none binding_name, hir.HirBlockId catch_body_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirBlock blk ← ctx.lookup_block(catch_body_id)
+    mut signed skip_local ← 0
+    mut symbol.SymbolId ∪ none resolved_name ← binding_name
+
+    if blk.stmts.length() ≻ 0 {
+        let hir.HirStatement first ← ctx.lookup_stmt(blk.stmts[0])
+
+        match first.kind {
+            case hir.HirStatementKind.Local let loc {
+                if loc.runtime_provided {
+                    skip_local ← 1
+                }
+
+                if resolved_name ⊨ none {
+                    resolved_name ← loc.name
+                }
+            }
+            default then pass
+        }
+    }
+
+    out.write(ctx.surface.keyword("cape"))
+    out.write(" ")
+
+    if resolved_name ⊭ none {
+        out.write(ctx.resolve_symbol(resolved_name))
+    }
+    else {
+        out.write("_")
+    }
+
+    write_braced_block_from(ctx, hooks, names, blk, skip_local, true, true, mut out)
+}
+
+@ public
+fn write_try_catch(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirBlockId body_block_id, symbol.SymbolId ∪ none binding_name, hir.HirBlockId catch_body_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirBlock blk ← ctx.lookup_block(body_block_id)
+
+    if blk.breakable ⊭ none {
+        write_breakable_kind(ctx, blk.breakable, mut out)
+    }
+    else {
+        out.write(ctx.surface.keyword("fac"))
+    }
+
+    write_braced_block_from(ctx, hooks, names, blk, 0, true, true, mut out)
+    out.newline()
+    write_catch_clause(ctx, hooks, names, binding_name, catch_body_id, mut out)
+}
+
+# --- Branches, guards, and value conditionals ---
+
+fn try_write_if_then_body(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId ∪ none cond_id, hir.HirBlock blk, bool allow_tail_return, CompactBlockMode mode, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    if ctx.format_style ≡ st.FormatStyle.Common and ¬ common_if_may_inline(ctx, cond_id, blk) {
+        return false
+    }
+
+    let w.WriterMark mark ← out.mark()
+    let unsigned before_len ← out.byte_len()
+
+    if ¬ try_write_compact_block_body(ctx, hooks, names, blk, allow_tail_return, mode, mut out) {
+        return false
+    }
+
+    if ctx.format_style ≡ st.FormatStyle.Common {
+        let string full ← out.as_str()
+        let unsigned after_len ← out.byte_len()
+        let signed start_idx ↤ before_len ⊥ 0
+        let signed end_idx ↤ after_len ⊥ 0
+        let string tail ← full.slice(start_idx, end_idx) ⊥ ""
+        let bool has_nl ← tail.contains("\n")
+
+        if has_nl or common_inline_line_exceeds_width(ctx, out) {
+            out.rewind(mark)
+            return false
+        }
+    }
+
+    return true
+}
+
+fn si_compact_mode(st.PrinterContext ctx, hir.HirBlock blk) → CompactBlockMode ∪ none {
+    match ctx.format_style {
+        case st.FormatStyle.Preserve {
+            if blk.end ⊨ none then return CompactBlockMode.ThenOnly
+
+            return null
+        }
+        case st.FormatStyle.Canonical then return null
+        case st.FormatStyle.Compact then return CompactBlockMode.ThereforeOrThen
+        case st.FormatStyle.Common then return CompactBlockMode.ThenOnly
+    }
+}
+
+@ public
+fn write_si_branch_body(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId ∪ none cond_id, hir.HirBlock blk, bool allow_compact, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let CompactBlockMode ∪ none mode ← si_compact_mode(ctx, blk)
+
+    if allow_compact and mode ⊭ none {
+        if try_write_if_then_body(ctx, hooks, names, cond_id, blk, blk.end ⊨ none, mode, mut out) {
+            return
+        }
+    }
+
+    write_braced_block_from(ctx, hooks, names, blk, 0, true, true, mut out)
+}
+
+fn as_sin_branch_parts(st.PrinterContext ctx, hir.HirBlock blk) → hir.HirExpression ∪ none ⇥ st.PrinterError {
+    if blk.stmts.length() ≢ 0 or blk.tail_expr ⊨ none then return null
+
+    let hir.HirExpression tail ← ctx.lookup_expr(blk.tail_expr)
+
+    match tail.kind {
+        case hir.HirExpressionKind.If let ?, ?, ? then return tail
+        default then return null
+    }
+}
+
+@ public
+fn write_guard_stmt(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId cond_id, hir.HirBlockId then_block_id, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let hir.HirBlock then_blk ← ctx.lookup_block(then_block_id)
+
+    if then_blk.tail_expr ⊭ none or then_blk.stmts.length() ≢ 1 then return false
+
+    let hir.HirStatement stmt ← ctx.lookup_stmt(then_blk.stmts[0])
+    mut hir.HirExprId ∪ none thrown_id ← null
+
+    match stmt.kind {
+        case hir.HirStatementKind.Expr let expr_id {
+            let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+            match expr.kind {
+                case hir.HirExpressionKind.Throw let err_id {
+                    thrown_id ← err_id
+                }
+                default then return false
+            }
+        }
+        default then return false
+    }
+
+    let hir.HirExprId ∪ none thrown ← thrown_id
+
+    if thrown ⊨ none then return false
+
+    let hir.HirExpression cond ← ctx.lookup_expr(cond_id)
+
+    match cond.kind {
+        case hir.HirExpressionKind.Unary let op, inner {
+            match op {
+                case hir.HirUnOp.Not {
+                    out.write(ctx.surface.keyword("requirit"))
+                    out.write(" ")
+                    emit_child_expr(ctx, hooks, names, inner, mut out)
+                }
+                default {
+                    out.write(ctx.surface.keyword("reice"))
+                    out.write(" ")
+                    emit_child_expr(ctx, hooks, names, cond_id, mut out)
+                }
+            }
+        }
+        default {
+            out.write(ctx.surface.keyword("reice"))
+            out.write(" ")
+            emit_child_expr(ctx, hooks, names, cond_id, mut out)
+        }
+    }
+
+    out.write(" ")
+    out.write(ctx.surface.keyword("iace"))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, thrown, mut out)
+    return true
+}
+
+@ public
+fn write_guard_block(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, list<GuardClauseSpec> clauses, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("custodi"))
+    out.writeln(" {")
+    out.indent()
+
+    for from clauses let clause {
+        let hir.HirBlock body ← ctx.lookup_block(clause.body)
+        out.write(ctx.surface.keyword("si"))
+        out.write(" ")
+        emit_child_expr(ctx, hooks, names, clause.cond, mut out)
+        write_si_branch_body(ctx, hooks, names, clause.cond, body, ctx.format_style ∈ [st.FormatStyle.Compact, st.FormatStyle.Common], mut out)
+        out.newline()
+    }
+
+    out.dedent()
+    out.write("}")
+}
+
+fn bare_tail_expr(hir.HirBlock blk) → hir.HirExprId ∪ none {
+    if blk.stmts.length() ≢ 0 then return null
+
+    return blk.tail_expr
+}
+
+@ public
+fn write_check_ballot(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId cond_id, hir.HirBlockId then_block_id, hir.HirBlockId ∪ none else_block_id, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    if else_block_id ⊨ none then return false
+
+    let hir.HirBlock then_blk ← ctx.lookup_block(then_block_id)
+    let hir.HirBlock else_blk ← ctx.lookup_block(else_block_id)
+
+    if as_sin_branch_parts(ctx, else_blk) ⊭ none then return false
+
+    let hir.HirExprId ∪ none then_tail ← bare_tail_expr(then_blk)
+    let hir.HirExprId ∪ none else_tail ← bare_tail_expr(else_blk)
+
+    if then_tail ⊨ none or else_tail ⊨ none then return false
+
+    out.write(ctx.surface.keyword("ubi"))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, cond_id, mut out)
+    out.write(" ")
+    out.write(ctx.surface.keyword("ergo"))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, then_tail, mut out)
+    out.write(" ")
+    out.write(ctx.surface.keyword("secus"))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, else_tail, mut out)
+    return true
+}
+
+@ public
+fn write_if_chain(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId cond_id, hir.HirBlockId then_block_id, hir.HirBlockId ∪ none else_block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let bool allow_chain_compact ← ctx.format_style ≢ st.FormatStyle.Common
+    let hir.HirBlock then_blk ← ctx.lookup_block(then_block_id)
+    out.write(ctx.surface.keyword("si"))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, cond_id, mut out)
+    write_si_branch_body(ctx, hooks, names, cond_id, then_blk, else_block_id ⊨ none or allow_chain_compact, mut out)
+
+    mut hir.HirBlockId ∪ none next_else ← else_block_id
+
+    for ∞ while next_else ⊭ none {
+        let hir.HirBlock blk ← ctx.lookup_block(next_else)
+        out.newline()
+        let hir.HirExpression ∪ none sin_expr ← as_sin_branch_parts(ctx, blk)
+
+        if sin_expr ⊨ none {
+            out.write(ctx.surface.keyword("secus"))
+            write_si_branch_body(ctx, hooks, names, null, blk, allow_chain_compact, mut out)
+            break
+        }
+
+        match sin_expr.kind {
+            case hir.HirExpressionKind.If let sin_cond, sin_then, sin_else {
+                let hir.HirBlock sin_then_blk ← ctx.lookup_block(sin_then)
+                out.write(ctx.surface.keyword("sin"))
+                out.write(" ")
+                emit_child_expr(ctx, hooks, names, sin_cond, mut out)
+                write_si_branch_body(ctx, hooks, names, sin_cond, sin_then_blk, allow_chain_compact, mut out)
+                next_else ← sin_else
+            }
+            default then break
+        }
+    }
+}
+
+@ public
+fn write_if_expr(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, ids.HirId expr_id, hir.HirExprId cond_id, hir.HirBlockId then_block_id, hir.HirBlockId ∪ none else_block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if else_block_id ⊨ none and ctx.has_expr_flag(expr_id, st.EXPR_FLAG_GUARD_SI) {
+        if write_guard_stmt(ctx, hooks, names, cond_id, then_block_id, mut out) then return
+    }
+
+    if write_check_ballot(ctx, hooks, names, cond_id, then_block_id, else_block_id, mut out) then return
+
+    write_if_chain(ctx, hooks, names, cond_id, then_block_id, else_block_id, mut out)
+}
+
+# --- Targeted jumps and loop emission ---
+
+@ public
+fn write_apud_coordinates(st.PrinterContext ctx, list<LoopTargetCoord> coords, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if coords.length() ≡ 0 then return
+
+    out.write(" ")
+    out.write(ctx.surface.keyword("apud"))
+    out.write(" [")
+
+    for from coords at [i] let c {
+        if i ≻ 0 {
+            out.write(", ")
+        }
+
+        out.write(ctx.resolve_symbol(c.name))
+    }
+
+    out.write("]")
+}
+
+@ public
+fn write_targeted_jump(st.PrinterContext ctx, bool is_break, list<LoopTargetCoord> coords, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string kw ← when is_break then "rumpe" else "perge"
+    out.write(ctx.surface.keyword(kw))
+    write_apud_coordinates(ctx, coords, mut out)
+    out.newline()
+}
+
+@ public
+fn write_loop_binder_marker(st.PrinterContext ctx, bool mutable, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string imm ← ctx.surface.keyword("sit")
+
+    if mutable {
+        if imm ≢ "sit" {
+            out.write(imm)
+            out.write(" ")
+        }
+
+        out.write(ctx.surface.keyword("varia"))
+        return
+    }
+
+    out.write(imm)
+}
+
+fn write_for_sources(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, LoopSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExprId ∪ none rend ← spec.range_end
+
+    match spec.mode {
+        case ForMode.From {
+            out.write(ctx.surface.keyword("ex"))
+            out.write(" ")
+            write_lockstep_sources(ctx, hooks, names, spec.sources, mut out)
+        }
+        case ForMode.Ref {
+            out.write(ctx.surface.keyword("de"))
+            out.write(" ")
+            write_lockstep_sources(ctx, hooks, names, spec.sources, mut out)
+        }
+        case ForMode.Exclusive {
+            if rend ⊨ none then throw variant UnknownNodeKind { message ← "exclusive loop missing range_end", family ← "loop", detail ← "missing_range_end", node_id ← 0 }
+
+            out.write(ctx.surface.keyword("ante"))
+            out.write(" ")
+            emit_child_expr(ctx, hooks, names, rend, mut out)
+        }
+        case ForMode.Inclusive {
+            if rend ⊨ none then throw variant UnknownNodeKind { message ← "inclusive loop missing range_end", family ← "loop", detail ← "missing_range_end", node_id ← 0 }
+
+            out.write(ctx.surface.keyword("usque"))
+            out.write(" ")
+            emit_child_expr(ctx, hooks, names, rend, mut out)
+        }
+        case ForMode.Range {
+            if spec.sources.length() ≡ 0 or rend ⊨ none then throw variant UnknownNodeKind { message ← "range loop missing start or end", family ← "loop", detail ← "missing_range_bound", node_id ← 0 }
+
+            out.write(ctx.surface.keyword("intervallum"))
+            out.write(" ")
+            emit_child_expr(ctx, hooks, names, spec.sources[0], mut out)
+            out.write(" ‥ ")
+            emit_child_expr(ctx, hooks, names, rend, mut out)
+        }
+        case ForMode.Reverse {
+            if spec.sources.length() ≡ 0 or rend ⊨ none then throw variant UnknownNodeKind { message ← "reverse loop missing start or end", family ← "loop", detail ← "missing_range_bound", node_id ← 0 }
+
+            out.write(ctx.surface.keyword("retro"))
+            out.write(" ")
+            emit_child_expr(ctx, hooks, names, spec.sources[0], mut out)
+            out.write(" … ")
+            emit_child_expr(ctx, hooks, names, rend, mut out)
+        }
+        case ForMode.Infinite then out.write("∞")
+    }
+
+    if spec.step ⊭ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("per"))
+        out.write(" ")
+        emit_child_expr(ctx, hooks, names, spec.step, mut out)
+    }
+}
+
+fn write_lockstep_sources(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, list<hir.HirExprId> sources, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if sources.length() ≡ 0 then throw variant UnknownNodeKind { message ← "for loop missing iteration source", family ← "loop", detail ← "empty_sources", node_id ← 0 }
+
+    for from sources at [i] let src_id {
+        if i ≻ 0 {
+            out.write(" ")
+            out.write(ctx.surface.keyword("cum"))
+            out.write(" ")
+        }
+
+        emit_child_expr(ctx, hooks, names, src_id, mut out)
+    }
+}
+
+fn write_thread_clause(st.PrinterContext ctx, ThreadMode ∪ none mode, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if mode ⊨ none then return
+
+    out.write(" ")
+    out.write(ctx.surface.keyword("filum"))
+
+    match mode {
+        case ThreadMode.Lane then out.write(" lane")
+        case ThreadMode.Group then out.write(" group")
+    }
+}
+
+fn write_loop_guards(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, LoopGuardSpec ∪ none guard, hir.HirExprId ∪ none filter, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if guard ⊭ none {
+        mut string kw ← "dum"
+
+        match guard.polarity {
+            case LoopGuardPolarity.While then kw ← "dum"
+            case LoopGuardPolarity.Until then kw ← "donec"
+        }
+
+        out.write(" ")
+        out.write(ctx.surface.keyword(kw))
+        out.write(" ")
+        emit_child_expr(ctx, hooks, names, guard.cond, mut out)
+    }
+
+    if filter ⊭ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("si"))
+        out.write(" ")
+        emit_child_expr(ctx, hooks, names, filter, mut out)
+    }
+}
+
+@ public
+fn write_for_loop(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, LoopSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("itera"))
+    out.write(" ")
+    write_for_sources(ctx, hooks, names, spec, mut out)
+    write_apud_coordinates(ctx, spec.coordinates, mut out)
+    write_thread_clause(ctx, spec.thread_mode, mut out)
+
+    if spec.binders.length() ≻ 0 {
+        out.write(" ")
+        write_loop_binder_marker(ctx, spec.mutable, mut out)
+        out.write(" ")
+
+        for from spec.binders at [i] let b {
+            if i ≻ 0 {
+                out.write(" ")
+                out.write(ctx.surface.keyword("cum"))
+                out.write(" ")
+            }
+
+            out.write(ctx.resolve_symbol(names_mod.resolve_binding_symbol(names, b.def_id, b.name)))
+        }
+    }
+
+    write_loop_guards(ctx, hooks, names, spec.guard, spec.filter, mut out)
+    let hir.HirBlock body ← ctx.lookup_block(spec.body)
+    write_braced_block_from(ctx, hooks, names, body, 0, true, true, mut out)
+}
+
+@ public
+fn write_while_loop(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId cond_id, hir.HirBlockId body_block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("dum"))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, cond_id, mut out)
+    let hir.HirBlock body ← ctx.lookup_block(body_block_id)
+    write_braced_block_from(ctx, hooks, names, body, 0, true, true, mut out)
+}
+
+# --- Destructuring and discard statement recovery ---
+
+@ public
+fn destructure_keyword(st.PrinterContext ctx, pres.HirDestructureBinding binding) → string ⇥ st.PrinterError {
+    let string kw ← when binding.mutable then "varia" else "sit"
+    return ctx.surface.keyword(kw)
+}
+
+fn format_array_destructure_items(st.PrinterContext ctx, list<symbol.SymbolId ∪ none> elements) → list<string> ⇥ st.PrinterError {
+    mut list<string> items ← empty
+
+    for from elements let elem {
+        if elem ⊨ none {
+            items.append("?")
+        }
+        else {
+            items.append(ctx.resolve_symbol(elem))
+        }
+    }
+
+    return items
+}
+
+fn format_object_destructure_items(st.PrinterContext ctx, list<symbol.SymbolId> fields, list<symbol.SymbolId ∪ none> aliases) → list<string> ⇥ st.PrinterError {
+    mut list<string> items ← empty
+    let string as_word ← ctx.surface.keyword("ut")
+
+    for from fields at [i] let field {
+        let string fname ← ctx.resolve_symbol(field)
+
+        if i ≺ aliases.length() {
+            let symbol.SymbolId ∪ none alias_sym ← aliases[i]
+
+            if alias_sym ⊭ none {
+                items.append("§ § §"(fname, as_word, ctx.resolve_symbol(alias_sym)))
+                continue
+            }
+        }
+
+        items.append(fname)
+    }
+
+    return items
+}
+
+@ public
+fn write_destructure_pattern(st.PrinterContext ctx, pres.HirDestructurePattern pattern, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    mut string open ← "["
+    mut string close ← "]"
+    mut list<string> items ← empty
+    mut symbol.SymbolId ∪ none rest_sym ← null
+
+    match pattern {
+        case pres.HirDestructurePattern.ArrayPat let elements, rest {
+            open ← "["
+            close ← "]"
+            items ← format_array_destructure_items(ctx, elements)
+            rest_sym ← rest
+        }
+        case pres.HirDestructurePattern.ObjectPat let fields, aliases, rest {
+            open ← "{"
+            close ← "}"
+            items ← format_object_destructure_items(ctx, fields, aliases)
+            rest_sym ← rest
+        }
+    }
+
+    if rest_sym ⊭ none {
+        items.append("§ §"(ctx.surface.keyword("ceteri"), ctx.resolve_symbol(rest_sym)))
+    }
+
+    out.write(open)
+    out.write(items.join(", "))
+    out.write(close)
+}
+
+fn destructure_place_from_init(st.PrinterContext ctx, hir.HirExprId init_id) → hir.HirExprId ⇥ st.PrinterError {
+    let hir.HirExpression init ← ctx.lookup_expr(init_id)
+
+    match init.kind {
+        case hir.HirExpressionKind.Index let subject, ? then return subject
+        case hir.HirExpressionKind.Field let subject, ? then return subject
+        case hir.HirExpressionKind.MethodCall let subject, ?, ?, ?, ? then return subject
+        case hir.HirExpressionKind.Tuple let elements {
+            if elements.length() ≡ 0 then return init_id
+
+            let hir.HirExpression first ← ctx.lookup_expr(elements[0])
+
+            match first.kind {
+                case hir.HirExpressionKind.Index let subject, ? then return subject
+                default then return init_id
+            }
+        }
+        default then return init_id
+    }
+}
+
+fn try_destructure_subject(st.PrinterContext ctx, pres.HirDestructureBinding binding, hir.HirStatement first) → hir.HirExprId ∪ none ⇥ st.PrinterError {
+    match first.kind {
+        case hir.HirStatementKind.Local let loc {
+            if loc.init ⊨ none then return null
+
+            if binding.hoisted then return loc.init
+
+            return destructure_place_from_init(ctx, loc.init)
+        }
+        case hir.HirStatementKind.Expr let expr_id {
+            if binding.hoisted then return null
+
+            return expr_id
+        }
+        default then return null
+    }
+}
+
+fn destructure_ids_match(st.PrinterContext ctx, list<hir.HirStmtId> stmt_ids, signed start, list<ids.HirId> expected) → bool ⇥ st.PrinterError {
+    if expected.length() ≡ 0 then return false
+
+    let unsigned exp_u ← expected.length()
+    let signed exp_len ↤ exp_u ⊥ 0
+
+    if start + exp_len ≻ stmt_ids.length() then return false
+
+    for from expected at [offset] let exp_id {
+        let unsigned off_u ← offset
+        let signed off_s ↤ off_u ⊥ 0
+        let hir.HirStatement stmt ← ctx.lookup_stmt(stmt_ids[start + off_s])
+
+        if stmt.hir_id.raw ≢ exp_id.raw then return false
+    }
+
+    return true
+}
+
+fn stmt_is_yield_of_def(st.PrinterContext ctx, hir.HirStatement stmt, ids.DefId def_id) → bool ⇥ st.PrinterError {
+    mut hir.HirExprId ∪ none expr_id_opt ← null
+
+    match stmt.kind {
+        case hir.HirStatementKind.Expr let expr_id {
+            expr_id_opt ← expr_id
+        }
+        default then return false
+    }
+
+    if expr_id_opt ⊨ none then return false
+
+    let hir.HirExpression expr ← ctx.lookup_expr(expr_id_opt)
+    mut hir.HirExprId ∪ none val_id_opt ← null
+
+    match expr.kind {
+        case hir.HirExpressionKind.Yield let val_id {
+            val_id_opt ← val_id
+        }
+        default then return false
+    }
+
+    if val_id_opt ⊨ none then return false
+
+    let hir.HirExpression val ← ctx.lookup_expr(val_id_opt)
+
+    match val.kind {
+        case hir.HirExpressionKind.Path let pdef then return pdef.raw ≡ def_id.raw
+        default then return false
+    }
+}
+
+fn try_yield_await_subject(st.PrinterContext ctx, list<hir.HirStmtId> stmt_ids, signed start) → hir.HirExprId ∪ none ⇥ st.PrinterError {
+    if start + 2 ≻ stmt_ids.length() then return null
+
+    let hir.HirStatement first ← ctx.lookup_stmt(stmt_ids[start])
+
+    match first.kind {
+        case hir.HirStatementKind.Local let loc {
+            if ¬ loc.is_await or loc.init ⊨ none then return null
+
+            if ¬ ctx.has_def_flag(loc.def_id, st.DEF_FLAG_YIELD_AWAIT) then return null
+
+            let hir.HirStatement second ← ctx.lookup_stmt(stmt_ids[start + 1])
+
+            if stmt_is_yield_of_def(ctx, second, loc.def_id) then return loc.init
+
+            return null
+        }
+        default then return null
+    }
+}
+
+fn discard_keyword(st.PrinterContext ctx, pres.HirDiscardBinding discard, bool is_await) → string ⇥ st.PrinterError {
+    if discard.mutable then return ctx.surface.keyword("varia")
+
+    if ¬ is_await and discard.ty ⊨ none then return ctx.surface.keyword("fixum")
+
+    return ctx.surface.keyword("sit")
+}
+
+fn discard_rhs_id(st.PrinterContext ctx, hir.HirExprId expr_id, bool is_await) → hir.HirExprId ⇥ st.PrinterError {
+    if ¬ is_await then return expr_id
+
+    let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+    match expr.kind {
+        case hir.HirExpressionKind.Await let inner then return inner
+        default then return expr_id
+    }
+}
+
+fn write_discard_arrow(st.PrinterContext ctx, pres.HirDiscardBinding discard, bool is_await, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let bool is_arrow_form ← discard.await_form ≡ pres.HirDiscardAwait.Arrow
+    let bool non_compact_arrow ← is_arrow_form and ctx.format_style ≢ st.FormatStyle.Compact
+    let bool canon_await ← is_await and st.format_style_is_canonical(ctx.format_style)
+
+    if non_compact_arrow or canon_await {
+        out.write("? ← ")
+        out.write(ctx.surface.keyword("exspecta"))
+        out.write(" ")
+        return
+    }
+
+    if is_await {
+        out.write("? ↢ ")
+        return
+    }
+
+    out.write("? ← ")
+}
+
+fn write_discard_stmt(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, pres.HirDiscardBinding discard, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let bool is_await ← pres.discard_await_is_await(discard.await_form)
+    out.write(discard_keyword(ctx, discard, is_await))
+    out.write(" ")
+
+    if discard.ty ⊭ none {
+        let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant pres.HirOwnerRef.Hir { id ← ids.hir_id_new(ctx.module_ref.unit, expr_id.index) }, slot ← variant pres.HirTypeSlot.DiscardBinding }
+        out.write(types_mod.type_to_faber_at(ctx, names, site, discard.ty))
+        out.write(" ")
+    }
+
+    let hir.HirExprId rhs_id ← discard_rhs_id(ctx, expr_id, is_await)
+    write_discard_arrow(ctx, discard, is_await, mut out)
+    emit_child_expr(ctx, hooks, names, rhs_id, mut out)
+    out.newline()
+}
+
+# --- Local declaration statement emission ---
+
+fn write_size_local(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirLocal loc, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let bool is_static ← loc.size ≡ hir.HirLocalSize.Static
+    let string kw_key ← when is_static then "fixum" else "sit"
+    out.write(ctx.surface.keyword(kw_key))
+    out.write(" ")
+    out.write(ctx.surface.keyword("magnitudo"))
+    out.write(" ")
+    out.write(ctx.resolve_symbol(loc.name))
+
+    if loc.init ⊭ none {
+        out.write(when is_static then " = " else " ← ")
+        emit_child_expr(ctx, hooks, names, loc.init, mut out)
+    }
+
+    out.newline()
+}
+
+fn try_write_local_conversion_assign(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirLocal loc, string rendered_ty, bool compile_time, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    if st.format_style_is_preserve(ctx.format_style) or rendered_ty ≡ "_" or compile_time or loc.is_await then return false
+
+    let hir.HirExprId ∪ none init_id ← loc.init
+    let hir.HirTypeAnnId ∪ none loc_ty_id ← loc.ty
+
+    if init_id ⊨ none or loc_ty_id ⊨ none then return false
+
+    let hir.HirExpression init_expr ← ctx.lookup_expr(init_id)
+
+    if ctx.is_lane_protected(init_expr.hir_id) then return false
+
+    match init_expr.kind {
+        case hir.HirExpressionKind.Conversion let source, target, params, recovery {
+            let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(loc_ty_id)
+
+            if ann.ty.unit.value ≢ target.unit.value or ann.ty.index ≢ target.index then return false
+
+            out.write(" ↤ ")
+            emit_child_expr(ctx, hooks, names, source, mut out)
+            write_conversion_via(ctx, params, mut out)
+
+            if recovery ⊭ none {
+                out.write(" ⊥ ")
+                emit_child_expr(ctx, hooks, names, recovery, mut out)
+            }
+
+            return true
+        }
+        default then return false
+    }
+}
+
+fn write_local_prefix(st.PrinterContext ctx, hir.HirLocal loc, string rendered_ty, bool await_assign, bool compile_time, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if ¬ loc.mutable {
+        let string kw_key ← when compile_time then "fixum" else "sit"
+        out.write(ctx.surface.keyword(kw_key))
+        out.write(" ")
+        return
+    }
+
+    let string ref_prefix ← "§ "(ctx.surface.keyword("de"))
+    let bool is_ref_shape ← rendered_ty.starts_with(ref_prefix) and loc.init ⊭ none
+    let bool is_ref_local ← ¬ loc.is_await and ¬ await_assign and is_ref_shape
+
+    if ¬ is_ref_local {
+        out.write(ctx.surface.keyword("varia"))
+        out.write(" ")
+    }
+}
+
+fn write_local_init(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirLocal loc, string rendered_ty, bool await_assign, bool compile_time, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExprId ∪ none init_id ← loc.init
+
+    if init_id ⊨ none then return
+
+    if try_write_local_conversion_assign(ctx, hooks, names, loc, rendered_ty, compile_time, mut out) then return
+
+    let bool canon_or_non_assign ← st.format_style_is_canonical(ctx.format_style) or ¬ await_assign
+    let bool arrow_await ← loc.is_await and ctx.format_style ≢ st.FormatStyle.Compact and canon_or_non_assign
+
+    if compile_time {
+        out.write(" = ")
+    }
+    elif ¬ arrow_await and (await_assign or loc.is_await) {
+        out.write(" ↢ ")
+    }
+    else {
+        out.write(" ← ")
+    }
+
+    if arrow_await {
+        out.write(ctx.surface.keyword("exspecta"))
+        out.write(" ")
+    }
+
+    emit_child_expr(ctx, hooks, names, init_id, mut out)
+}
+
+fn write_local_stmt(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirLocal loc, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if loc.size ≢ hir.HirLocalSize.None {
+        write_size_local(ctx, hooks, names, loc, mut out)
+        return
+    }
+
+    let bool await_assign ← ctx.has_def_flag(loc.def_id, st.DEF_FLAG_AWAIT_ASSIGNMENT)
+    let bool compile_time ← ctx.has_def_flag(loc.def_id, st.DEF_FLAG_COMPILE_TIME_LOCAL)
+    let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant pres.HirOwnerRef.Def { id ← loc.def_id }, slot ← variant pres.HirTypeSlot.Declared }
+    mut string rendered_ty ← "_"
+
+    if loc.ty ⊭ none {
+        let hir.HirTypeAnnotation ann ← ctx.lookup_type_ann(loc.ty)
+        rendered_ty ← types_mod.type_to_faber_at(ctx, names, site, ann.ty)
+    }
+
+    write_local_prefix(ctx, loc, rendered_ty, await_assign, compile_time, mut out)
+    out.write(rendered_ty)
+    out.write(" ")
+    out.write(ctx.resolve_symbol(loc.name))
+    write_local_init(ctx, hooks, names, loc, rendered_ty, await_assign, compile_time, mut out)
+    out.newline()
+}
+
+# --- Statement emission and destructuring/yield-await runs ---
+
+fn write_return_stmt(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirExprId ∪ none value, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("redde"))
+
+    if value ⊨ none {
+        out.newline()
+        return
+    }
+
+    let hir.HirExpression expr ← ctx.lookup_expr(value)
+
+    match expr.kind {
+        case hir.HirExpressionKind.ReturnAwait let future {
+            out.write(" ")
+            out.write(ctx.surface.keyword("exspecta"))
+            out.write(" ")
+            emit_child_expr(ctx, hooks, names, future, mut out)
+        }
+        default {
+            out.write(" ")
+            emit_child_expr(ctx, hooks, names, value, mut out)
+        }
+    }
+
+    out.newline()
+}
+
+@ public
+fn write_stmt_without_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirStatement stmt, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match stmt.kind {
+        case hir.HirStatementKind.Local let loc then write_local_stmt(ctx, hooks, names, loc, mut out)
+        case hir.HirStatementKind.Expr let expr_id {
+            let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+            let pres.HirDiscardBinding ∪ none discard ← ctx.presentation.discards.get(expr.hir_id.raw)
+
+            if discard ⊭ none {
+                write_discard_stmt(ctx, hooks, names, discard, expr_id, mut out)
+                return
+            }
+
+            emit_child_expr(ctx, hooks, names, expr_id, mut out)
+            out.newline()
+        }
+        case hir.HirStatementKind.Return let value then write_return_stmt(ctx, hooks, names, value, mut out)
+        case hir.HirStatementKind.ReturnThread let value {
+            out.write(ctx.surface.keyword("redde"))
+            out.write(" ")
+            out.write(ctx.surface.keyword("filum"))
+
+            if value ⊭ none {
+                out.write(" ")
+                emit_child_expr(ctx, hooks, names, value, mut out)
+            }
+
+            out.newline()
+        }
+        case hir.HirStatementKind.Break then out.writeln(ctx.surface.keyword("rumpe"))
+        case hir.HirStatementKind.Continue then out.writeln(ctx.surface.keyword("perge"))
+        case hir.HirStatementKind.Pass then out.writeln(ctx.surface.keyword("tacet"))
+        case hir.HirStatementKind.IncDec let target, op {
+            emit_child_expr(ctx, hooks, names, target, mut out)
+
+            match op {
+                case hir.HirIncDecOp.Inc then out.write(" ↑")
+                case hir.HirIncDecOp.Dec then out.write(" ↓")
+            }
+
+            out.newline()
+        }
+    }
+}
+
+fn write_stmt_leading_trivia(ids.HirId hir_id, bool follows_code, trivia_mod.TriviaIndex t_idx, symbol.Interner interner, mut w.CodeWriter out) → void {
+    let list<pres.HirTrivia> ∪ none lead ← t_idx.for_hir(hir_id)
+
+    if lead ⊭ none {
+        if follows_code {
+            out.newline()
+        }
+
+        let list<pres.HirTrivia> trimmed ← trivia_mod.trim_boundary_newlines(lead, true, true)
+
+        if trimmed.length() ≻ 0 {
+            trivia_mod.write_leading_trivia(trimmed, interner, mut out) ⊥ pass
+        }
+
+        return
+    }
+
+    if follows_code and t_idx.has_blank_line_before(hir_id) {
+        out.newline()
+    }
+}
+
+fn try_write_yield_await_run(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, list<hir.HirStmtId> stmt_ids, signed index, hir.HirStatement stmt, bool wrote_any, trivia_mod.TriviaIndex ∪ none t_idx, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let hir.HirExprId ∪ none ya_subject ← try_yield_await_subject(ctx, stmt_ids, index)
+
+    if ya_subject ⊨ none then return false
+
+    if t_idx ⊭ none {
+        write_stmt_leading_trivia(stmt.hir_id, wrote_any, t_idx, ctx.module_ref.interner, mut out)
+    }
+
+    out.write(ctx.surface.keyword("cede"))
+    out.write(" ")
+    out.write(ctx.surface.keyword("exspecta"))
+    out.write(" ")
+    emit_child_expr(ctx, hooks, names, ya_subject, mut out)
+    out.newline()
+    return true
+}
+
+fn try_write_destructure_run(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, list<hir.HirStmtId> stmt_ids, signed index, hir.HirStatement stmt, bool wrote_any, trivia_mod.TriviaIndex ∪ none t_idx, mut w.CodeWriter out) → signed ⇥ st.PrinterError {
+    let pres.HirDestructureBinding ∪ none destruct ← ctx.presentation.destructures.get(stmt.hir_id.raw)
+
+    if destruct ⊨ none then return 0
+
+    if ¬ destructure_ids_match(ctx, stmt_ids, index, destruct.stmt_ids) then return 0
+
+    let hir.HirExprId ∪ none subject ← try_destructure_subject(ctx, destruct, stmt)
+
+    if subject ⊨ none then return 0
+
+    if t_idx ⊭ none {
+        write_stmt_leading_trivia(stmt.hir_id, wrote_any, t_idx, ctx.module_ref.interner, mut out)
+    }
+
+    out.write(destructure_keyword(ctx, destruct))
+    out.write(" ")
+    write_destructure_pattern(ctx, destruct.pattern, mut out)
+    out.write(" ← ")
+
+    if destruct.is_await {
+        out.write(ctx.surface.keyword("exspecta"))
+        out.write(" ")
+    }
+
+    emit_child_expr(ctx, hooks, names, subject, mut out)
+    out.newline()
+    let unsigned run_u ← destruct.stmt_ids.length()
+    let signed run_len ↤ run_u ⊥ 1
+    return run_len
+}
+
+fn is_runtime_provided_local(hir.HirStatement stmt) → bool {
+    match stmt.kind {
+        case hir.HirStatementKind.Local let loc then return loc.runtime_provided
+        default then return false
+    }
+}
+
+@ public
+fn write_stmts_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, list<hir.HirStmtId> stmt_ids, trivia_mod.TriviaIndex ∪ none t_idx, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    mut signed index ← 0
+    mut bool wrote_any ← false
+    let signed total ← stmt_ids.length()
+
+    for ∞ while index ≺ total {
+        let hir.HirStatement stmt ← ctx.lookup_stmt(stmt_ids[index])
+
+        if try_write_yield_await_run(ctx, hooks, names, stmt_ids, index, stmt, wrote_any, t_idx, mut out) {
+            wrote_any ← true
+            index ← index + 2
+            continue
+        }
+
+        let signed consumed ← try_write_destructure_run(ctx, hooks, names, stmt_ids, index, stmt, wrote_any, t_idx, mut out)
+
+        if consumed ≻ 0 {
+            wrote_any ← true
+            index ← index + consumed
+            continue
+        }
+
+        index ↑
+
+        if is_runtime_provided_local(stmt) then continue
+
+        if t_idx ⊭ none {
+            write_stmt_leading_trivia(stmt.hir_id, wrote_any, t_idx, ctx.module_ref.interner, mut out)
+        }
+
+        wrote_any ← true
+        write_stmt_without_trivia(ctx, hooks, names, stmt, mut out)
+    }
+
+    return wrote_any
+}
+
+@ public
+fn write_stmts(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, list<hir.HirStmtId> stmt_ids, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    return write_stmts_with_trivia(ctx, hooks, names, stmt_ids, null, mut out)
+}
+
+@ public
+fn write_stmt(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirStmtId stmt_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirStatement stmt ← ctx.lookup_stmt(stmt_id)
+    write_stmt_without_trivia(ctx, hooks, names, stmt, mut out)
+}
+
+# --- Hook factories for module.PrinterHooks (#5044) ---
+
+@ public
+fn emit_stmt_with_collected_names(st.PrinterContext ctx, hir.HirStmtId stmt_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    write_stmt(ctx, mod.default_hooks(), names, stmt_id, mut out)
+}
+
+@ public
+fn emit_block_with_collected_names(st.PrinterContext ctx, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    let hir.HirBlock blk ← ctx.lookup_block(block_id)
+    write_braced_block_from(ctx, mod.default_hooks(), names, blk, 0, true, true, mut out)
+}
+
+@ public
+fn make_emit_stmt_hook() → mod.EmitStmtHook {
+    return emit_stmt_with_collected_names
+}
+
+@ public
+fn make_emit_block_hook() → mod.EmitBlockHook {
+    return emit_block_with_collected_names
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+import from "./module" let mod
+import from "./names" let names_mod
+import from "./stmt" let stmt_self
+
+fn load_ctx(hir.HirModule m, string locale_id, st.FormatStyle style, unsigned ∪ none width) → st.PrinterContext {
+    do {
+        let pk.LocalePack pack ← pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id)))
+        let st.LocaleSurface surface ← st.locale_surface_from_pack(pack)
+        let st.PresentationIndex pidx ← st.presentation_index_from(m.presentation, m.interner)
+        let st.ModuleDefIndex midx ← st.module_def_index_from(m, st.imported_spellings_empty())
+        return st.printer_context_new(m, surface, style, width, st.imported_spellings_empty(), st.normalizer_set_empty(), pidx, midx, st.render_state_new())
+    }
+    catch err {
+        panic "failed to load test context: §"(err)
+    }
+}
+
+fn add_local_stmt(mut hir.HirModule m, string name, ids.TypeId ∪ none ty, hir.HirExprId ∪ none init, bool mutable, bool is_await, hir.HirLocalSize size) → hir.HirStmtId {
+    let span_mod.Span s0 ← span_mod.span_default()
+    let ids.DefId def_id ← hir.module_alloc_user_def(mut m)
+    let symbol.SymbolId sym ← hir.module_intern(m, name)
+    mut hir.HirTypeAnnId ∪ none ann ← null
+
+    if ty ⊭ none {
+        ann ← hir.module_add_type_ann(mut m, ty, s0) ⊥ null
+    }
+
+    let hir.HirLocal loc ← hir.HirLocal { def_id ← def_id, name ← sym, ty ← ann, init ← init, mutable ← mutable, is_await ← is_await, runtime_provided ← false, size ← size }
+    return hir.module_add_stmt(mut m, variant hir.HirStatementKind.Local { local ← loc }, s0)
+}
+
+fn add_expr_stmt(mut hir.HirModule m, hir.HirExprId expr_id) → hir.HirStmtId {
+    return hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← expr_id }, span_mod.span_default())
+}
+
+fn add_path(mut hir.HirModule m, ids.DefId def_id, ids.TypeId ty) → hir.HirExprId {
+    return hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← def_id }, ty, span_mod.span_default()) ⊥ hir.HirExprId { unit ← m.unit, index ← 0 }
+}
+
+describe "statements, locals, and blocks in en and la" {
+    test "emits let, mut, const, size, return, break, continue, pass, inc/dec, and nested blocks" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let hir.HirExprId e1 ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId e2 ← hir.module_add_int_literal(mut m, 2, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        let hir.HirStmtId s_let ← add_local_stmt(mut m, "x", i64_ty, e1, false, false, hir.HirLocalSize.None)
+        let hir.HirStmtId s_mut ← add_local_stmt(mut m, "y", i64_ty, e2, true, false, hir.HirLocalSize.None)
+        let hir.HirStmtId s_size ← add_local_stmt(mut m, "N", null, e2, false, false, hir.HirLocalSize.Static)
+        let ids.DefId dy ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId sy ← hir.module_intern(m, "y")
+        let hir.HirExprId py ← add_path(mut m, dy, i64_ty)
+        let hir.HirStmtId s_inc ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.IncDec { target ← py, op ← hir.HirIncDecOp.Inc }, s0)
+        let hir.HirStmtId s_pass ← hir.module_add_pass_stmt(mut m, s0)
+        let hir.HirStmtId s_ret ← hir.module_add_return_stmt(mut m, e1, s0) ⊥ s_pass
+        let hir.HirBlockId inner_blk ← hir.module_add_block(mut m, [s_pass], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirExprId inner_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.BlockExpr { block ← inner_blk }, null, s0) ⊥ e1
+        let hir.HirStmtId s_nested ← add_expr_stmt(mut m, inner_expr)
+        let hir.HirBlockId outer_blk ← hir.module_add_block(mut m, [s_let, s_mut, s_size, s_inc, s_nested, s_ret], null, s0, null) ⊥ inner_blk
+
+        let st.PrinterContext en ← load_ctx(m, "en", st.FormatStyle.Canonical, null)
+        let st.PrinterContext la ← load_ctx(m, "la", st.FormatStyle.Canonical, null)
+        mut names_mod.NameTable nt ← names_mod.collect_names_with_imported(m, st.imported_spellings_empty()) ⊥ names_mod.name_table_empty(u)
+        nt.defs[dy.raw] ← sy
+
+        mut w.CodeWriter en_out ← w.new_writer()
+        mut w.CodeWriter la_out ← w.new_writer()
+
+        do {
+            write_block(en, mod.default_hooks(), nt, outer_blk, mut en_out)
+            write_block(la, mod.default_hooks(), nt, outer_blk, mut la_out)
+        }
+        catch err {
+            panic "unexpected block emit error: §"(err)
+        }
+
+        assert en_out.finish() ≡ "let signed x ← 1\nmut signed y ← 2\nconst size N = 2\ny ↑\npass\nreturn 1\n"
+        assert la_out.finish() ≡ "sit signatus x ← 1\nvaria signatus y ← 2\nfixum magnitudo N = 2\ny ↑\ntacet\nredde 1\n"
+    }
+
+    test "emits throw, catch, guard, early return, if/elif/else, and when in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let symbol.SymbolId s_err ← hir.module_intern(m, "boom")
+        let symbol.SymbolId s_e ← hir.module_intern(m, "e")
+        let hir.HirExprId c_true ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.BoolLit { value ← true } }, bool_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId c_false ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.BoolLit { value ← false } }, bool_ty, s0) ⊥ c_true
+        let hir.HirExprId neg_cond ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.Not, operand ← c_true }, bool_ty, s0) ⊥ c_true
+        let hir.HirExprId err_str ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.StringLit { value ← s_err } }, null, s0) ⊥ c_true
+        let hir.HirExprId throw_ex ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Throw { value ← err_str }, null, s0) ⊥ c_true
+        let hir.HirExprId e1 ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ c_true
+        let hir.HirExprId e2 ← hir.module_add_int_literal(mut m, 2, i64_ty, s0) ⊥ c_true
+
+        let hir.HirStmtId s_throw ← add_expr_stmt(mut m, throw_ex)
+        let hir.HirStmtId s_ret1 ← hir.module_add_return_stmt(mut m, e1, s0) ⊥ s_throw
+        let hir.HirStmtId s_ret2 ← hir.module_add_return_stmt(mut m, e2, s0) ⊥ s_throw
+        let hir.HirBlockId b_throw ← hir.module_add_block(mut m, [s_throw], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirBlockId b_ret1 ← hir.module_add_block(mut m, [s_ret1], null, s0, null) ⊥ b_throw
+        let hir.HirBlockId b_ret2 ← hir.module_add_block(mut m, [s_ret2], null, s0, null) ⊥ b_throw
+        let hir.HirExprId nested_if ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.If { cond ← c_false, then_block ← b_ret1, else_block ← b_ret2 }, null, s0) ⊥ c_true
+        let hir.HirBlockId b_elif ← hir.module_add_block(mut m, empty, nested_if, s0, null) ⊥ b_throw
+
+        let st.PrinterContext en ← load_ctx(m, "en", st.FormatStyle.Canonical, null)
+        let st.PrinterContext la ← load_ctx(m, "la", st.FormatStyle.Canonical, null)
+        let st.PrinterContext en_common ← load_ctx(m, "en", st.FormatStyle.Common, 80)
+        let names_mod.NameTable nt ← names_mod.name_table_empty(u)
+
+        mut w.CodeWriter o_guard_en ← w.new_writer()
+        mut w.CodeWriter o_guard_la ← w.new_writer()
+        mut w.CodeWriter o_try_en ← w.new_writer()
+        mut w.CodeWriter o_try_la ← w.new_writer()
+        mut w.CodeWriter o_if_en ← w.new_writer()
+        mut w.CodeWriter o_if_la ← w.new_writer()
+        mut w.CodeWriter o_inline_en ← w.new_writer()
+
+        do {
+            let bool ? ← write_guard_stmt(en, mod.default_hooks(), nt, neg_cond, b_throw, mut o_guard_en)
+            let bool ? ← write_guard_stmt(la, mod.default_hooks(), nt, c_false, b_throw, mut o_guard_la)
+            write_try_catch(en, mod.default_hooks(), nt, b_throw, s_e, b_ret2, mut o_try_en)
+            write_try_catch(la, mod.default_hooks(), nt, b_throw, s_e, b_ret2, mut o_try_la)
+            write_if_chain(en, mod.default_hooks(), nt, c_true, b_ret1, b_elif, mut o_if_en)
+            write_if_chain(la, mod.default_hooks(), nt, c_true, b_ret1, b_elif, mut o_if_la)
+            write_if_chain(en_common, mod.default_hooks(), nt, c_true, b_ret1, null, mut o_inline_en)
+        }
+        catch err {
+            panic "unexpected control emit error: §"(err)
+        }
+
+        assert o_guard_en.finish() ≡ «require true throw "boom"»
+        assert o_guard_la.finish() ≡ «reice falsum iace "boom"»
+        assert o_try_en.finish() ≡ "do {\n    throw \"boom\"\n}\ncatch e {\n    return 2\n}"
+        assert o_try_la.finish() ≡ "fac {\n    iace \"boom\"\n}\ncape e {\n    redde 2\n}"
+        assert o_if_en.finish() ≡ "if true {\n    return 1\n}\nelif false {\n    return 1\n}\nelse {\n    return 2\n}"
+        assert o_if_la.finish() ≡ "si verum {\n    redde 1\n}\nsin falsum {\n    redde 1\n}\nsecus {\n    redde 2\n}"
+        assert o_inline_en.finish() ≡ "if true then return 1"
+    }
+
+    test "emits loops with termination, filter, lockstep, thread lane, and targeted jumps" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+        let ids.DefId da ← hir.module_alloc_user_def(mut m)
+        let ids.DefId db ← hir.module_alloc_user_def(mut m)
+        let ids.DefId dx ← hir.module_alloc_user_def(mut m)
+        let ids.DefId dy ← hir.module_alloc_user_def(mut m)
+        let ids.DefId dr ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId sa ← hir.module_intern(m, "xs")
+        let symbol.SymbolId sb ← hir.module_intern(m, "ys")
+        let symbol.SymbolId sx ← hir.module_intern(m, "x")
+        let symbol.SymbolId sy ← hir.module_intern(m, "y")
+        let symbol.SymbolId sr ← hir.module_intern(m, "r")
+
+        let hir.HirExprId pa ← add_path(mut m, da, i64_ty)
+        let hir.HirExprId pb ← add_path(mut m, db, i64_ty)
+        let hir.HirExprId e0 ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ pa
+        let hir.HirExprId e10 ← hir.module_add_int_literal(mut m, 10, i64_ty, s0) ⊥ pa
+        let hir.HirExprId e2 ← hir.module_add_int_literal(mut m, 2, i64_ty, s0) ⊥ pa
+        let hir.HirExprId c_true ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.BoolLit { value ← true } }, bool_ty, s0) ⊥ pa
+        let hir.HirStmtId s_pass ← hir.module_add_pass_stmt(mut m, s0)
+        let hir.HirBlockId body ← hir.module_add_block(mut m, [s_pass], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+
+        let LoopSpec lockstep ← LoopSpec { mode ← stmt_self.ForMode.From, sources ← [pa, pb], range_end ← null, step ← null, coordinates ← [LoopTargetCoord { def_id ← dr, name ← sr }], thread_mode ← stmt_self.ThreadMode.Lane, mutable ← true, binders ← [LoopTargetCoord { def_id ← dx, name ← sx }, LoopTargetCoord { def_id ← dy, name ← sy }], guard ← LoopGuardSpec { polarity ← stmt_self.LoopGuardPolarity.Until, cond ← c_true }, filter ← c_true, body ← body }
+        let LoopSpec rev_step ← LoopSpec { mode ← stmt_self.ForMode.Reverse, sources ← [e0], range_end ← e10, step ← e2, coordinates ← empty, thread_mode ← null, mutable ← false, binders ← [LoopTargetCoord { def_id ← dx, name ← sx }], guard ← LoopGuardSpec { polarity ← stmt_self.LoopGuardPolarity.While, cond ← c_true }, filter ← null, body ← body }
+
+        let st.PrinterContext en ← load_ctx(m, "en", st.FormatStyle.Canonical, null)
+        let st.PrinterContext la ← load_ctx(m, "la", st.FormatStyle.Canonical, null)
+        mut names_mod.NameTable nt ← names_mod.name_table_empty(u)
+        nt.defs[da.raw] ← sa
+        nt.defs[db.raw] ← sb
+
+        mut w.CodeWriter o_ls_en ← w.new_writer()
+        mut w.CodeWriter o_ls_la ← w.new_writer()
+        mut w.CodeWriter o_rev_en ← w.new_writer()
+        mut w.CodeWriter o_jmp_en ← w.new_writer()
+        mut w.CodeWriter o_jmp_la ← w.new_writer()
+
+        do {
+            write_for_loop(en, mod.default_hooks(), nt, lockstep, mut o_ls_en)
+            write_for_loop(la, mod.default_hooks(), nt, lockstep, mut o_ls_la)
+            write_for_loop(en, mod.default_hooks(), nt, rev_step, mut o_rev_en)
+            write_targeted_jump(en, true, [LoopTargetCoord { def_id ← dr, name ← sr }], mut o_jmp_en)
+            write_targeted_jump(la, false, [LoopTargetCoord { def_id ← dr, name ← sr }], mut o_jmp_la)
+        }
+        catch err {
+            panic "unexpected loop emit error: §"(err)
+        }
+
+        assert o_ls_en.finish() ≡ "for from xs with ys at [r] thread lane let mut x with y until true if true {\n    pass\n}"
+        assert o_ls_la.finish() ≡ "itera ex xs cum ys apud [r] filum lane varia x cum y donec verum si verum {\n    tacet\n}"
+        assert o_rev_en.finish() ≡ "for reverse 0 … 10 step 2 let x while true {\n    pass\n}"
+        assert o_jmp_en.finish() ≡ "break at [r]\n"
+        assert o_jmp_la.finish() ≡ "perge apud [r]\n"
+    }
+
+    test "emits destructuring patterns and fails explicitly on missing child IDs" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        mut hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId sa ← hir.module_intern(m, "a")
+        let symbol.SymbolId sf ← hir.module_intern(m, "field")
+        let symbol.SymbolId salias ← hir.module_intern(m, "renamed")
+        let symbol.SymbolId srest ← hir.module_intern(m, "more")
+
+        let pres.HirDestructurePattern arr_pat ← variant pres.HirDestructurePattern.ArrayPat { elements ← [sa, null], rest ← srest }
+        let pres.HirDestructurePattern obj_pat ← variant pres.HirDestructurePattern.ObjectPat { fields ← [sf], aliases ← [salias], rest ← srest }
+        let st.PrinterContext en ← load_ctx(m, "en", st.FormatStyle.Canonical, null)
+        let st.PrinterContext la ← load_ctx(m, "la", st.FormatStyle.Canonical, null)
+        let names_mod.NameTable nt ← names_mod.name_table_empty(u)
+
+        mut w.CodeWriter o_arr_en ← w.new_writer()
+        mut w.CodeWriter o_obj_la ← w.new_writer()
+
+        do {
+            write_destructure_pattern(en, arr_pat, mut o_arr_en)
+            write_destructure_pattern(la, obj_pat, mut o_obj_la)
+        }
+        catch err {
+            panic "unexpected destructure error: §"(err)
+        }
+
+        assert o_arr_en.finish() ≡ "[a, ?, rest more]"
+        assert o_obj_la.finish() ≡ "{field ut renamed, ceteri more}"
+
+        mut bool caught_stmt ← false
+
+        do {
+            write_stmt(en, mod.default_hooks(), nt, hir.HirStmtId { unit ← u, index ← 99 }, mut o_arr_en)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_stmt ← true
+        }
+
+        assert caught_stmt
+
+        mut bool caught_blk ← false
+
+        do {
+            write_block(en, mod.default_hooks(), nt, hir.HirBlockId { unit ← u, index ← 99 }, mut o_arr_en)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_blk ← true
+        }
+
+        assert caught_blk
+
+        mut bool caught_loop ← false
+        let LoopSpec bad_loop ← LoopSpec { mode ← stmt_self.ForMode.From, sources ← empty, range_end ← null, step ← null, coordinates ← empty, thread_mode ← null, mutable ← false, binders ← empty, guard ← null, filter ← null, body ← hir.HirBlockId { unit ← u, index ← 0 } }
+
+        do {
+            write_for_loop(en, mod.default_hooks(), nt, bad_loop, mut o_arr_en)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "unknown_node_kind:loop"
+            caught_loop ← true
+        }
+
+        assert caught_loop
+    }
+}
