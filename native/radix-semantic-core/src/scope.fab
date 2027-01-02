@@ -1,0 +1,1289 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Implements the per-unit lexical scope table, declaration binding records,
+imported-binding table, separate namespaces, and duplicate detection for the
+native Faber frontend (\texttt{radix\_semantic\_core}, E3 \texttt{\#5024}).
+Mirrors \texttt{crates/radix-semantic-core/src/scope.rs},
+\texttt{scope/state.rs}, and \texttt{passes/visibility\_annotation.rs} at
+freeze \texttt{eddf125c0}.
+
+\subsection*{Key Invariants}
+\begin{itemize}
+  \item Three separate per-frame namespaces (\texttt{ValueNs},
+        \texttt{TypeNs}, \texttt{ModuleNs}) prevent value, type, and import
+        module bindings from clobbering one another.
+  \item Lexical shadowing is maintained eagerly per namespace via undo logs
+        replayed in LIFO order on \texttt{scope\_table\_exit}, restoring outer
+        bindings exactly.
+  \item \texttt{DefId} allocation is strictly monotonic and unit-scoped:
+        user definitions start at \texttt{USER\_DEF\_ID\_BASE} (\texttt{4096})
+        and builtins start at \texttt{1}.
+  \item Duplicate bindings in the same frame and namespace never overwrite the
+        first declaration; they return a structured \texttt{DuplicateDecl}
+        preserving both the original and duplicate spans.
+  \item Enum/union variants and space axes/methods are indexed separately by
+        parent \texttt{DefId}, never polluting the bare-name namespace.
+\end{itemize}
+
++++ faber
+# Per-unit lexical scopes, separate namespaces, and binding metadata (#5024 E3).
+# Mirrors crates/radix-semantic-core/src/{scope.rs,scope/state.rs} at eddf125c0.
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-lexer:symbol"
+import from "radix-syntax:ast"
+import from "radix-types:ids"
+
+const u32 BUILTIN_DEF_ID_BASE = 1
+
+@ public
+enum VisibilityTier {
+    VisPublic,
+    VisInternal,
+    VisPrivate
+}
+
+@ public
+enum Namespace {
+    ValueNs,
+    TypeNs,
+    ModuleNs
+}
+
+@ public
+enum SymbolKind {
+    SymLocal,
+    SymLane,
+    SymParam,
+    SymFunction,
+    SymMethod,
+    SymStruct,
+    SymEnum,
+    SymVariant,
+    SymField,
+    SymInterface,
+    SymTypeAlias,
+    SymTypeParam,
+    SymIndexParam,
+    SymPolicyParam,
+    SymSchema,
+    SymSpace,
+    SymSpaceAxis,
+    SymModule
+}
+
+@ public
+enum ScopeKind {
+    GlobalScope,
+    ModuleScope,
+    FunctionScope,
+    BlockScope,
+    LoopScope,
+    BreakableScope,
+    MatchScope,
+    CarriedReduceScope
+}
+
+@ public
+class AnnotationFieldRecord {
+    let symbol.SymbolId name
+    let string raw_value
+    let span_mod.Span span
+}
+
+@ public
+class AnnotationRecord {
+    let symbol.SymbolId name
+    let list<AnnotationFieldRecord> fields
+    let list<symbol.SymbolId> raw_args
+    let span_mod.Span span
+}
+
+@ public
+class ScopeId {
+    let unsigned index
+}
+
+@ public
+class ScopeDelta {
+    let Namespace ns
+    let unsigned sym_index
+    let u32 ∪ none prev_def_raw
+}
+
+@ public
+class ScopeFrame {
+    let ScopeId id
+    let ScopeId ∪ none parent
+    let ScopeKind kind
+    mut map<unsigned, u32> values
+    mut map<unsigned, u32> types
+    mut map<unsigned, u32> modules
+    mut list<ScopeDelta> deltas
+}
+
+@ public
+class DeclBinding {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let SymbolKind kind
+    let Namespace namespace
+    let VisibilityTier visibility
+    let list<AnnotationRecord> annotations
+    let bool is_mutable
+    let span_mod.Span span
+    let ScopeId scope
+    let ids.TypeId ∪ none ty
+    let ids.DefId ∪ none parent_def
+}
+
+# Typed imported-binding input shared across E4 (#5025) and E5 (#5026).
+@ public
+class ImportedBinding {
+    let symbol.SymbolId local_name
+    let symbol.SymbolId canonical_name
+    let symbol.SymbolId module_path
+    let ids.DefId def_id
+    let SymbolKind kind
+    let Namespace namespace
+    let VisibilityTier visibility
+    let bool is_selective
+    let bool is_inferred
+    let bool is_public_reexport
+    let span_mod.Span span
+}
+
+@ public
+class DuplicateDecl {
+    let symbol.SymbolId name
+    let Namespace namespace
+    let ids.DefId first_def_id
+    let span_mod.Span first_span
+    let span_mod.Span duplicate_span
+}
+
+@ public
+union ScopeError {
+    ForeignUnit {
+        unsigned expected_unit
+        unsigned actual_unit
+    },
+    DuplicateBinding {
+        DuplicateDecl duplicate
+    },
+    DefIdOverflow {
+        u32 next_raw
+    },
+    InvalidScope {
+        unsigned scope_index
+    }
+}
+
+@ public
+class ScopeTable {
+    let ids.UnitId unit
+    mut u32 next_user_def_raw
+    mut u32 next_builtin_def_raw
+    mut list<ScopeFrame> frames
+    mut ScopeId current_scope
+    mut map<unsigned, u32> value_shadow
+    mut map<unsigned, u32> type_shadow
+    mut map<unsigned, u32> module_shadow
+    mut map<u32, DeclBinding> bindings_by_def
+    mut list<DeclBinding> binding_order
+    mut map<string, u32> variants_by_parent
+    mut map<string, u32> space_members_by_parent
+    mut list<ImportedBinding> imported_order
+    mut map<unsigned, unsigned> imported_by_local
+    mut map<u32, unsigned> imported_by_def
+}
+
+# =========================================================================
+# Metadata helpers & format-safe cross-module enum constructors
+# =========================================================================
+@ public
+fn vis_public() → VisibilityTier {
+    return VisPublic
+}
+
+@ public
+fn vis_internal() → VisibilityTier {
+    return VisInternal
+}
+
+@ public
+fn vis_private() → VisibilityTier {
+    return VisPrivate
+}
+
+@ public
+fn ns_value() → Namespace {
+    return ValueNs
+}
+
+@ public
+fn ns_type() → Namespace {
+    return TypeNs
+}
+
+@ public
+fn ns_module() → Namespace {
+    return ModuleNs
+}
+
+@ public
+fn sym_local() → SymbolKind {
+    return SymLocal
+}
+
+@ public
+fn sym_lane() → SymbolKind {
+    return SymLane
+}
+
+@ public
+fn sym_param() → SymbolKind {
+    return SymParam
+}
+
+@ public
+fn sym_function() → SymbolKind {
+    return SymFunction
+}
+
+@ public
+fn sym_method() → SymbolKind {
+    return SymMethod
+}
+
+@ public
+fn sym_struct() → SymbolKind {
+    return SymStruct
+}
+
+@ public
+fn sym_enum() → SymbolKind {
+    return SymEnum
+}
+
+@ public
+fn sym_variant() → SymbolKind {
+    return SymVariant
+}
+
+@ public
+fn sym_field() → SymbolKind {
+    return SymField
+}
+
+@ public
+fn sym_interface() → SymbolKind {
+    return SymInterface
+}
+
+@ public
+fn sym_type_alias() → SymbolKind {
+    return SymTypeAlias
+}
+
+@ public
+fn sym_type_param() → SymbolKind {
+    return SymTypeParam
+}
+
+@ public
+fn sym_index_param() → SymbolKind {
+    return SymIndexParam
+}
+
+@ public
+fn sym_policy_param() → SymbolKind {
+    return SymPolicyParam
+}
+
+@ public
+fn sym_schema() → SymbolKind {
+    return SymSchema
+}
+
+@ public
+fn sym_space() → SymbolKind {
+    return SymSpace
+}
+
+@ public
+fn sym_space_axis() → SymbolKind {
+    return SymSpaceAxis
+}
+
+@ public
+fn sym_module() → SymbolKind {
+    return SymModule
+}
+
+@ public
+fn scope_global() → ScopeKind {
+    return GlobalScope
+}
+
+@ public
+fn scope_module() → ScopeKind {
+    return ModuleScope
+}
+
+@ public
+fn scope_function() → ScopeKind {
+    return FunctionScope
+}
+
+@ public
+fn scope_block() → ScopeKind {
+    return BlockScope
+}
+
+@ public
+fn scope_loop() → ScopeKind {
+    return LoopScope
+}
+
+@ public
+fn scope_breakable() → ScopeKind {
+    return BreakableScope
+}
+
+@ public
+fn scope_match() → ScopeKind {
+    return MatchScope
+}
+
+@ public
+fn scope_carried_reduce() → ScopeKind {
+    return CarriedReduceScope
+}
+
+@ public
+fn scope_error_tag(ScopeError err) → string {
+    match err {
+        case ForeignUnit let ?, ? then return "foreign_unit"
+        case DuplicateBinding let ? then return "duplicate_binding"
+        case DefIdOverflow let ? then return "def_id_overflow"
+        case InvalidScope let ? then return "invalid_scope"
+    }
+}
+
+@ public
+fn scope_error_duplicate(ScopeError err) → DuplicateDecl ∪ none {
+    match err {
+        case DuplicateBinding let dup then return dup
+        default then return null
+    }
+}
+
+@ public
+fn scope_error_detail(ScopeError err) → string {
+    match err {
+        case DuplicateBinding let dup then return "duplicate_binding:§"(dup.name.index)
+        case ForeignUnit let expected_unit, actual_unit then return "foreign_unit:§!=§"(actual_unit, expected_unit)
+        case DefIdOverflow let next_raw then return "def_id_overflow:§"(next_raw)
+        case InvalidScope let scope_index then return "invalid_scope:§"(scope_index)
+    }
+}
+
+@ public
+fn visibility_tier_name(VisibilityTier tier) → string {
+    match tier {
+        case VisPublic then return "public"
+        case VisInternal then return "internal"
+        case VisPrivate then return "private"
+    }
+}
+
+@ public
+fn visibility_tier_eq(VisibilityTier a, VisibilityTier b) → bool {
+    return visibility_tier_name(a) ≡ visibility_tier_name(b)
+}
+
+@ public
+fn namespace_name(Namespace ns) → string {
+    match ns {
+        case ValueNs then return "value"
+        case TypeNs then return "type"
+        case ModuleNs then return "module"
+    }
+}
+
+@ public
+fn namespace_eq(Namespace a, Namespace b) → bool {
+    return namespace_name(a) ≡ namespace_name(b)
+}
+
+@ public
+fn symbol_kind_is_type(SymbolKind kind) → bool {
+    match kind {
+        case SymStruct then return true
+        case SymEnum then return true
+        case SymInterface then return true
+        case SymTypeAlias then return true
+        case SymTypeParam then return true
+        case SymSchema then return true
+        case SymSpace then return true
+        default then return false
+    }
+}
+
+@ public
+fn symbol_kind_is_value(SymbolKind kind) → bool {
+    if symbol_kind_is_type(kind) then return false
+
+    match kind {
+        case SymIndexParam then return false
+        case SymPolicyParam then return false
+        default then return true
+    }
+}
+
+@ public
+fn symbol_kind_namespace(SymbolKind kind) → Namespace {
+    if symbol_kind_is_type(kind) then return TypeNs
+
+    match kind {
+        case SymModule then return ModuleNs
+        default then return ValueNs
+    }
+}
+
+fn symbol_kind_primary_name(SymbolKind kind) → string ∪ none {
+    match kind {
+        case SymLocal then return "local"
+        case SymLane then return "lane"
+        case SymParam then return "param"
+        case SymFunction then return "function"
+        case SymMethod then return "method"
+        case SymStruct then return "struct"
+        case SymEnum then return "enum"
+        case SymVariant then return "variant"
+        case SymField then return "field"
+        default then return null
+    }
+}
+
+@ public
+fn symbol_kind_name(SymbolKind kind) → string {
+    let string ∪ none primary ← symbol_kind_primary_name(kind)
+
+    if primary ⊭ none then return primary
+
+    match kind {
+        case SymInterface then return "interface"
+        case SymTypeAlias then return "type_alias"
+        case SymTypeParam then return "type_param"
+        case SymIndexParam then return "index_param"
+        case SymPolicyParam then return "policy_param"
+        case SymSchema then return "schema"
+        case SymSpace then return "space"
+        case SymSpaceAxis then return "space_axis"
+        case SymModule then return "module"
+        default then return "unknown"
+    }
+}
+
+@ public
+fn extract_annotation(ast.Annotation ann) → AnnotationRecord {
+    mut list<AnnotationFieldRecord> fields ← []
+
+    for from ann.fields let field {
+        fields.append(AnnotationFieldRecord { name ← field.name.name, raw_value ← field.raw_value, span ← field.span })
+    }
+
+    mut list<symbol.SymbolId> raw_args ← []
+
+    for from ann.raw_args let arg {
+        raw_args.append(arg)
+    }
+
+    return AnnotationRecord { name ← ann.name.name, fields ← fields, raw_args ← raw_args, span ← ann.span }
+}
+
+@ public
+fn extract_annotations(list<ast.Annotation> anns) → list<AnnotationRecord> {
+    mut list<AnnotationRecord> out ← []
+
+    for from anns let ann {
+        out.append(extract_annotation(ann))
+    }
+
+    return out
+}
+
+@ public
+fn merge_annotations(list<AnnotationRecord> first, list<AnnotationRecord> second) → list<AnnotationRecord> {
+    mut list<AnnotationRecord> out ← []
+
+    for from first let item {
+        out.append(item)
+    }
+
+    for from second let item {
+        out.append(item)
+    }
+
+    return out
+}
+
+fn annotation_visibility_tier(AnnotationRecord ann, symbol.Interner interner) → VisibilityTier ∪ none {
+    let string ∪ none raw_name ← interner.resolve(ann.name)
+
+    if raw_name ⊨ none then return null
+
+    if raw_name ∈ ["public", "publica"] then return VisPublic
+
+    if raw_name ∈ ["internal", "interna"] then return VisInternal
+
+    if raw_name ∈ ["private", "privata"] then return VisPrivate
+
+    return null
+}
+
+@ public
+fn visibility_for_decl(list<AnnotationRecord> anns, symbol.Interner interner) → VisibilityTier {
+    for from anns let ann {
+        let VisibilityTier ∪ none tier ← annotation_visibility_tier(ann, interner)
+
+        if tier ⊭ none then return tier
+    }
+
+    return VisPrivate
+}
+
+@ public
+fn visibility_for_member(list<AnnotationRecord> anns, symbol.Interner interner) → VisibilityTier {
+    for from anns let ann {
+        let VisibilityTier ∪ none tier ← annotation_visibility_tier(ann, interner)
+
+        if tier ⊭ none then return tier
+    }
+
+    return VisPublic
+}
+
+@ public
+fn decl_export_tier(list<AnnotationRecord> anns, symbol.Interner interner) → VisibilityTier ∪ none {
+    for from anns let ann {
+        let VisibilityTier ∪ none tier ← annotation_visibility_tier(ann, interner)
+
+        if tier ⊭ none and ¬ visibility_tier_eq(tier, VisPrivate) then return tier
+    }
+
+    return null
+}
+
+@ public
+fn has_private_annotation(list<AnnotationRecord> anns, symbol.Interner interner) → bool {
+    for from anns let ann {
+        let VisibilityTier ∪ none tier ← annotation_visibility_tier(ann, interner)
+
+        if tier ⊭ none and visibility_tier_eq(tier, VisPrivate) then return true
+    }
+
+    return false
+}
+
+# =========================================================================
+# Diagnostic builders preserving first declaration span & exact named args
+# =========================================================================
+@ public
+fn duplicate_diagnostic(DuplicateDecl dup, string name_text, unsigned unit_id, string file) → diagnostic.Diagnostic {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id("E0559", Resolve)
+    assert base ⊭ none
+    let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, unit_id, file, dup.duplicate_span)
+    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "name", name_text)
+    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "namespace", namespace_name(dup.namespace))
+    let diagnostic.Diagnostic d3 ← diagnostic.diagnostic_with_arg(d2, "first_start", "§"(dup.first_span.start))
+    let diagnostic.Diagnostic d4 ← diagnostic.diagnostic_with_arg(d3, "first_end", "§"(dup.first_span.end))
+    let diagnostic.Diagnostic d5 ← diagnostic.diagnostic_with_arg(d4, "duplicate_start", "§"(dup.duplicate_span.start))
+    return diagnostic.diagnostic_with_arg(d5, "duplicate_end", "§"(dup.duplicate_span.end))
+}
+
+# =========================================================================
+# Internal helpers
+# =========================================================================
+fn frame_slot(unsigned idx) → signed {
+    return idx ↦ signed ⊥ 0
+}
+
+fn check_symbol_unit(ScopeTable table, symbol.SymbolId sym) → void ⇥ ScopeError {
+    if sym.unit ≢ table.unit.value then throw variant ForeignUnit { expected_unit ← table.unit.value, actual_unit ← sym.unit }
+}
+
+fn check_def_unit(ScopeTable table, ids.DefId id) → void ⇥ ScopeError {
+    if ¬ ids.def_id_same_unit(id, table.unit) then throw variant ForeignUnit { expected_unit ← table.unit.value, actual_unit ← id.unit.value }
+}
+
+fn make_scope_frame(ScopeId id, ScopeId ∪ none parent, ScopeKind kind) → ScopeFrame {
+    return ScopeFrame { id ← id, parent ← parent, kind ← kind, values ← empty, types ← empty, modules ← empty, deltas ← [] }
+}
+
+fn frame_lookup_ns(ScopeFrame frame, Namespace ns, unsigned sym_index) → u32 ∪ none {
+    match ns {
+        case ValueNs then return frame.values.get(sym_index)
+        case TypeNs then return frame.types.get(sym_index)
+        case ModuleNs then return frame.modules.get(sym_index)
+    }
+}
+
+fn frame_insert_ns(mut ScopeFrame frame, Namespace ns, unsigned sym_index, u32 def_raw) → void {
+    match ns {
+        case ValueNs {
+            frame.values[sym_index] ← def_raw
+        }
+        case TypeNs {
+            frame.types[sym_index] ← def_raw
+        }
+        case ModuleNs {
+            frame.modules[sym_index] ← def_raw
+        }
+    }
+}
+
+fn shadow_get_ns(ScopeTable table, Namespace ns, unsigned sym_index) → u32 ∪ none {
+    match ns {
+        case ValueNs then return table.value_shadow.get(sym_index)
+        case TypeNs then return table.type_shadow.get(sym_index)
+        case ModuleNs then return table.module_shadow.get(sym_index)
+    }
+}
+
+fn shadow_set_ns(mut ScopeTable table, Namespace ns, unsigned sym_index, u32 def_raw) → void {
+    match ns {
+        case ValueNs {
+            table.value_shadow[sym_index] ← def_raw
+        }
+        case TypeNs {
+            table.type_shadow[sym_index] ← def_raw
+        }
+        case ModuleNs {
+            table.module_shadow[sym_index] ← def_raw
+        }
+    }
+}
+
+fn shadow_remove_ns(mut ScopeTable table, Namespace ns, unsigned sym_index) → void {
+    match ns {
+        case ValueNs {
+            table.value_shadow.delete(sym_index)
+        }
+        case TypeNs {
+            table.type_shadow.delete(sym_index)
+        }
+        case ModuleNs {
+            table.module_shadow.delete(sym_index)
+        }
+    }
+}
+
+fn restore_delta(mut ScopeTable table, ScopeDelta delta) → void {
+    let u32 ∪ none prev ← delta.prev_def_raw
+
+    if prev ⊨ none {
+        shadow_remove_ns(mut table, delta.ns, delta.sym_index)
+        return
+    }
+
+    shadow_set_ns(mut table, delta.ns, delta.sym_index, prev)
+}
+
+fn qualified_member_key(u32 parent_raw, unsigned sym_index) → string {
+    return "§:§"(parent_raw, sym_index)
+}
+
+fn qualified_space_member_key(u32 parent_raw, SymbolKind kind, unsigned sym_index) → string {
+    return "§:§:§"(parent_raw, symbol_kind_name(kind), sym_index)
+}
+
+fn copy_bindings(list<DeclBinding> source) → list<DeclBinding> {
+    mut list<DeclBinding> out ← []
+
+    for from source let item {
+        out.append(item)
+    }
+
+    return out
+}
+
+fn copy_imports(list<ImportedBinding> source) → list<ImportedBinding> {
+    mut list<ImportedBinding> out ← []
+
+    for from source let item {
+        out.append(item)
+    }
+
+    return out
+}
+
+# =========================================================================
+# ScopeTable construction, frame push/pop, and DefId allocation
+# =========================================================================
+@ public
+fn scope_table_new(ids.UnitId unit) → ScopeTable {
+    let ScopeId root_id ← ScopeId { index ← 0 }
+    let ScopeFrame root ← make_scope_frame(root_id, null, GlobalScope)
+    return ScopeTable { unit ← unit, next_user_def_raw ← ids.USER_DEF_ID_BASE, next_builtin_def_raw ← BUILTIN_DEF_ID_BASE, frames ← [root], current_scope ← root_id, value_shadow ← empty, type_shadow ← empty, module_shadow ← empty, bindings_by_def ← empty, binding_order ← [], variants_by_parent ← empty, space_members_by_parent ← empty, imported_order ← [], imported_by_local ← empty, imported_by_def ← empty }
+}
+
+@ public
+fn scope_table_current_id(ScopeTable table) → ScopeId {
+    return table.current_scope
+}
+
+@ public
+fn scope_table_frame_count(ScopeTable table) → unsigned {
+    return table.frames.length()
+}
+
+@ public
+fn scope_table_enter(mut ScopeTable table, ScopeKind kind) → ScopeId {
+    let unsigned raw_idx ← table.frames.length()
+    let ScopeId new_id ← ScopeId { index ← raw_idx }
+    let ScopeFrame frame ← make_scope_frame(new_id, table.current_scope, kind)
+    table.frames.append(frame)
+    table.current_scope ← new_id
+    return new_id
+}
+
+@ public
+fn scope_table_exit(mut ScopeTable table) → void {
+    let signed idx ← frame_slot(table.current_scope.index)
+    let ScopeId ∪ none parent ← table.frames[idx].parent
+
+    if parent ⊨ none then return
+
+    let list<ScopeDelta> deltas ← table.frames[idx].deltas
+    table.frames[idx].deltas ← []
+    table.current_scope ← parent
+    let unsigned count ← deltas.length()
+
+    for reverse 0 ‥ count let i {
+        restore_delta(mut table, deltas[i])
+    }
+}
+
+@ public
+fn scope_table_fresh_user_def_id(mut ScopeTable table) → ids.DefId ⇥ ScopeError {
+    let u32 raw ← table.next_user_def_raw
+    reject raw ≽ ids.HIR_SYNTHETIC_DEF_ID_BASE throw variant DefIdOverflow { next_raw ← raw }
+    table.next_user_def_raw ← raw + 1
+    return ids.def_id_new(table.unit, raw)
+}
+
+@ public
+fn scope_table_fresh_builtin_def_id(mut ScopeTable table) → ids.DefId ⇥ ScopeError {
+    let u32 raw ← table.next_builtin_def_raw
+    reject raw ≽ ids.USER_DEF_ID_BASE throw variant DefIdOverflow { next_raw ← raw }
+    table.next_builtin_def_raw ← raw + 1
+    return ids.def_id_new(table.unit, raw)
+}
+
+# =========================================================================
+# Control-flow context queries (mirrors LexicalScopes)
+# =========================================================================
+fn is_loop_kind(ScopeKind kind) → bool {
+    match kind {
+        case LoopScope then return true
+        case CarriedReduceScope then return true
+        default then return false
+    }
+}
+
+fn is_breakable_kind(ScopeKind kind) → bool {
+    if is_loop_kind(kind) then return true
+
+    match kind {
+        case BreakableScope then return true
+        default then return false
+    }
+}
+
+fn is_function_kind(ScopeKind kind) → bool {
+    match kind {
+        case FunctionScope then return true
+        default then return false
+    }
+}
+
+@ public
+fn scope_table_in_loop(ScopeTable table) → bool {
+    mut ScopeId ∪ none cursor ← table.current_scope
+    let unsigned limit ← table.frames.length()
+
+    for exclusive limit {
+        if cursor ⊨ none then return false
+
+        let ScopeFrame frame ← table.frames[frame_slot(cursor.index)]
+
+        if is_loop_kind(frame.kind) then return true
+
+        if is_function_kind(frame.kind) then return false
+
+        cursor ← frame.parent
+    }
+
+    return false
+}
+
+@ public
+fn scope_table_in_breakable(ScopeTable table) → bool {
+    mut ScopeId ∪ none cursor ← table.current_scope
+    let unsigned limit ← table.frames.length()
+
+    for exclusive limit {
+        if cursor ⊨ none then return false
+
+        let ScopeFrame frame ← table.frames[frame_slot(cursor.index)]
+
+        if is_breakable_kind(frame.kind) then return true
+
+        if is_function_kind(frame.kind) then return false
+
+        cursor ← frame.parent
+    }
+
+    return false
+}
+
+@ public
+fn scope_table_in_function(ScopeTable table) → bool {
+    mut ScopeId ∪ none cursor ← table.current_scope
+    let unsigned limit ← table.frames.length()
+
+    for exclusive limit {
+        if cursor ⊨ none then return false
+
+        let ScopeFrame frame ← table.frames[frame_slot(cursor.index)]
+
+        if is_function_kind(frame.kind) then return true
+
+        match frame.kind {
+            case CarriedReduceScope then return true
+            default {}
+        }
+
+        cursor ← frame.parent
+    }
+
+    return false
+}
+
+# =========================================================================
+# Binding, parent-qualified members, and lookup
+# =========================================================================
+@ public
+fn scope_table_bind_decl(mut ScopeTable table, ids.DefId def_id, symbol.SymbolId name, SymbolKind kind, VisibilityTier visibility, list<AnnotationRecord> annotations, bool is_mutable, span_mod.Span decl_span) → DeclBinding ⇥ ScopeError {
+    check_def_unit(table, def_id)
+    check_symbol_unit(table, name)
+    let Namespace ns ← symbol_kind_namespace(kind)
+    let signed cur_idx ← frame_slot(table.current_scope.index)
+    let u32 ∪ none existing_raw ← frame_lookup_ns(table.frames[cur_idx], ns, name.index)
+
+    if existing_raw ⊭ none {
+        let DeclBinding first ← table.bindings_by_def[existing_raw]
+        let DuplicateDecl dup ← DuplicateDecl { name ← name, namespace ← ns, first_def_id ← first.def_id, first_span ← first.span, duplicate_span ← decl_span }
+        throw variant DuplicateBinding { duplicate ← dup }
+    }
+
+    let u32 ∪ none prev_shadow ← shadow_get_ns(table, ns, name.index)
+    frame_insert_ns(mut table.frames[cur_idx], ns, name.index, def_id.raw)
+    table.frames[cur_idx].deltas.append(ScopeDelta { ns ← ns, sym_index ← name.index, prev_def_raw ← prev_shadow })
+    shadow_set_ns(mut table, ns, name.index, def_id.raw)
+    let DeclBinding binding ← DeclBinding { def_id ← def_id, name ← name, kind ← kind, namespace ← ns, visibility ← visibility, annotations ← annotations, is_mutable ← is_mutable, span ← decl_span, scope ← table.current_scope, ty ← null, parent_def ← null }
+    table.bindings_by_def[def_id.raw] ← binding
+    table.binding_order.append(binding)
+    return binding
+}
+
+@ public
+fn scope_table_define_fresh(mut ScopeTable table, symbol.SymbolId name, SymbolKind kind, VisibilityTier visibility, list<AnnotationRecord> annotations, bool is_mutable, span_mod.Span decl_span) → DeclBinding ⇥ ScopeError {
+    let ids.DefId def_id ← scope_table_fresh_user_def_id(mut table)
+    return scope_table_bind_decl(mut table, def_id, name, kind, visibility, annotations, is_mutable, decl_span)
+}
+
+@ public
+fn scope_table_define_variant(mut ScopeTable table, ids.DefId parent_def, symbol.SymbolId name, VisibilityTier visibility, list<AnnotationRecord> annotations, span_mod.Span decl_span) → DeclBinding ⇥ ScopeError {
+    check_def_unit(table, parent_def)
+    check_symbol_unit(table, name)
+    let string key ← qualified_member_key(parent_def.raw, name.index)
+    let u32 ∪ none existing_raw ← table.variants_by_parent.get(key)
+
+    if existing_raw ⊭ none {
+        let DeclBinding first ← table.bindings_by_def[existing_raw]
+        let DuplicateDecl dup ← DuplicateDecl { name ← name, namespace ← ValueNs, first_def_id ← first.def_id, first_span ← first.span, duplicate_span ← decl_span }
+        throw variant DuplicateBinding { duplicate ← dup }
+    }
+
+    let ids.DefId def_id ← scope_table_fresh_user_def_id(mut table)
+    table.variants_by_parent[key] ← def_id.raw
+    let DeclBinding binding ← DeclBinding { def_id ← def_id, name ← name, kind ← SymVariant, namespace ← ValueNs, visibility ← visibility, annotations ← annotations, is_mutable ← false, span ← decl_span, scope ← table.current_scope, ty ← null, parent_def ← parent_def }
+    table.bindings_by_def[def_id.raw] ← binding
+    table.binding_order.append(binding)
+    return binding
+}
+
+@ public
+fn scope_table_define_space_member(mut ScopeTable table, ids.DefId space_def, symbol.SymbolId name, SymbolKind kind, VisibilityTier visibility, list<AnnotationRecord> annotations, span_mod.Span decl_span) → DeclBinding ⇥ ScopeError {
+    check_def_unit(table, space_def)
+    check_symbol_unit(table, name)
+    let string key ← qualified_space_member_key(space_def.raw, kind, name.index)
+    let u32 ∪ none existing_raw ← table.space_members_by_parent.get(key)
+
+    if existing_raw ⊭ none {
+        let DeclBinding first ← table.bindings_by_def[existing_raw]
+        let DuplicateDecl dup ← DuplicateDecl { name ← name, namespace ← ValueNs, first_def_id ← first.def_id, first_span ← first.span, duplicate_span ← decl_span }
+        throw variant DuplicateBinding { duplicate ← dup }
+    }
+
+    let ids.DefId def_id ← scope_table_fresh_user_def_id(mut table)
+    table.space_members_by_parent[key] ← def_id.raw
+    let DeclBinding binding ← DeclBinding { def_id ← def_id, name ← name, kind ← kind, namespace ← ValueNs, visibility ← visibility, annotations ← annotations, is_mutable ← false, span ← decl_span, scope ← table.current_scope, ty ← null, parent_def ← space_def }
+    table.bindings_by_def[def_id.raw] ← binding
+    table.binding_order.append(binding)
+    return binding
+}
+
+@ public
+fn scope_table_lookup_in_ns(ScopeTable table, Namespace ns, symbol.SymbolId name) → DeclBinding ∪ none {
+    if name.unit ≢ table.unit.value then return null
+
+    let u32 ∪ none raw ← shadow_get_ns(table, ns, name.index)
+
+    if raw ⊨ none then return null
+
+    return table.bindings_by_def.get(raw)
+}
+
+@ public
+fn scope_table_lookup_value(ScopeTable table, symbol.SymbolId name) → DeclBinding ∪ none {
+    return scope_table_lookup_in_ns(table, ValueNs, name)
+}
+
+@ public
+fn scope_table_lookup_type(ScopeTable table, symbol.SymbolId name) → DeclBinding ∪ none {
+    return scope_table_lookup_in_ns(table, TypeNs, name)
+}
+
+@ public
+fn scope_table_lookup_module(ScopeTable table, symbol.SymbolId name) → DeclBinding ∪ none {
+    return scope_table_lookup_in_ns(table, ModuleNs, name)
+}
+
+@ public
+fn scope_table_lookup_current_frame(ScopeTable table, Namespace ns, symbol.SymbolId name) → DeclBinding ∪ none {
+    if name.unit ≢ table.unit.value then return null
+
+    let u32 ∪ none raw ← frame_lookup_ns(table.frames[frame_slot(table.current_scope.index)], ns, name.index)
+
+    if raw ⊨ none then return null
+
+    return table.bindings_by_def.get(raw)
+}
+
+@ public
+fn scope_table_get_binding(ScopeTable table, ids.DefId def_id) → DeclBinding ∪ none {
+    if ¬ ids.def_id_same_unit(def_id, table.unit) then return null
+
+    return table.bindings_by_def.get(def_id.raw)
+}
+
+@ public
+fn scope_table_all_bindings(ScopeTable table) → list<DeclBinding> {
+    return copy_bindings(table.binding_order)
+}
+
+@ public
+fn scope_table_lookup_variant(ScopeTable table, ids.DefId parent_def, symbol.SymbolId name) → DeclBinding ∪ none {
+    if ¬ ids.def_id_same_unit(parent_def, table.unit) then return null
+
+    if name.unit ≢ table.unit.value then return null
+
+    let u32 ∪ none raw ← table.variants_by_parent.get(qualified_member_key(parent_def.raw, name.index))
+
+    if raw ⊨ none then return null
+
+    return table.bindings_by_def.get(raw)
+}
+
+@ public
+fn scope_table_lookup_space_member(ScopeTable table, ids.DefId space_def, SymbolKind kind, symbol.SymbolId name) → DeclBinding ∪ none {
+    if ¬ ids.def_id_same_unit(space_def, table.unit) then return null
+
+    if name.unit ≢ table.unit.value then return null
+
+    let u32 ∪ none raw ← table.space_members_by_parent.get(qualified_space_member_key(space_def.raw, kind, name.index))
+
+    if raw ⊨ none then return null
+
+    return table.bindings_by_def.get(raw)
+}
+
+@ public
+fn scope_table_lookup_space_axis(ScopeTable table, ids.DefId space_def, symbol.SymbolId name) → DeclBinding ∪ none {
+    return scope_table_lookup_space_member(table, space_def, SymSpaceAxis, name)
+}
+
+@ public
+fn scope_table_lookup_space_method(ScopeTable table, ids.DefId space_def, symbol.SymbolId name) → DeclBinding ∪ none {
+    return scope_table_lookup_space_member(table, space_def, SymMethod, name)
+}
+
+# =========================================================================
+# Imported-binding table shared by E4 (#5025) and E5 (#5026)
+# =========================================================================
+@ public
+fn scope_table_register_imported_binding(mut ScopeTable table, ImportedBinding binding) → void ⇥ ScopeError {
+    check_def_unit(table, binding.def_id)
+    check_symbol_unit(table, binding.local_name)
+    check_symbol_unit(table, binding.canonical_name)
+    check_symbol_unit(table, binding.module_path)
+    let unsigned slot ← table.imported_order.length()
+    table.imported_order.append(binding)
+    table.imported_by_local[binding.local_name.index] ← slot
+    table.imported_by_def[binding.def_id.raw] ← slot
+}
+
+@ public
+fn scope_table_imported_bindings(ScopeTable table) → list<ImportedBinding> {
+    return copy_imports(table.imported_order)
+}
+
+@ public
+fn scope_table_lookup_imported_by_local(ScopeTable table, symbol.SymbolId local_name) → ImportedBinding ∪ none {
+    if local_name.unit ≢ table.unit.value then return null
+
+    let unsigned ∪ none slot ← table.imported_by_local.get(local_name.index)
+
+    if slot ⊨ none then return null
+
+    return table.imported_order.get(slot ↦ signed ⊥ -1)
+}
+
+@ public
+fn scope_table_lookup_imported_by_def(ScopeTable table, ids.DefId def_id) → ImportedBinding ∪ none {
+    if ¬ ids.def_id_same_unit(def_id, table.unit) then return null
+
+    let unsigned ∪ none slot ← table.imported_by_def.get(def_id.raw)
+
+    if slot ⊨ none then return null
+
+    return table.imported_order.get(slot ↦ signed ⊥ -1)
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-lexer:symbol"
+import from "radix-types:ids"
+
+describe "ScopeTable namespaces and shadowing" {
+    test "keeps value, type, and module namespaces separate in one frame" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let symbol.SymbolId shared ← interner.intern("Node")
+        mut ScopeTable table ← scope_table_new(u)
+
+        do {
+            let DeclBinding val_b ← scope_table_define_fresh(mut table, shared, sym_function(), vis_public(), [], false, span_mod.span_new(0, 4))
+            let DeclBinding typ_b ← scope_table_define_fresh(mut table, shared, sym_struct(), vis_private(), [], false, span_mod.span_new(10, 14))
+            let DeclBinding mod_b ← scope_table_define_fresh(mut table, shared, sym_module(), vis_private(), [], false, span_mod.span_new(20, 24))
+
+            assert val_b.def_id.raw ≡ ids.USER_DEF_ID_BASE
+            assert typ_b.def_id.raw ≡ ids.USER_DEF_ID_BASE + 1
+            assert mod_b.def_id.raw ≡ ids.USER_DEF_ID_BASE + 2
+
+            let DeclBinding ∪ none found_val ← scope_table_lookup_value(table, shared)
+            let DeclBinding ∪ none found_typ ← scope_table_lookup_type(table, shared)
+            let DeclBinding ∪ none found_mod ← scope_table_lookup_module(table, shared)
+
+            assert found_val ⊭ none and found_val.def_id.raw ≡ val_b.def_id.raw
+            assert found_typ ⊭ none and found_typ.def_id.raw ≡ typ_b.def_id.raw
+            assert found_mod ⊭ none and found_mod.def_id.raw ≡ mod_b.def_id.raw
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "shadows outer bindings and restores LIFO state on exit" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let symbol.SymbolId x_sym ← interner.intern("x")
+        mut ScopeTable table ← scope_table_new(u)
+
+        do {
+            let DeclBinding outer ← scope_table_define_fresh(mut table, x_sym, sym_local(), vis_private(), [], false, span_mod.span_new(0, 1))
+            let ScopeId fn_scope ← scope_table_enter(mut table, scope_function())
+            assert fn_scope.index ≡ 1
+            assert scope_table_in_function(table)
+            assert ¬ scope_table_in_loop(table)
+
+            let DeclBinding inner ← scope_table_define_fresh(mut table, x_sym, sym_local(), vis_private(), [], true, span_mod.span_new(10, 11))
+            let DeclBinding ∪ none shadowed ← scope_table_lookup_value(table, x_sym)
+            assert shadowed ⊭ none and shadowed.def_id.raw ≡ inner.def_id.raw
+            assert shadowed.is_mutable
+
+            let ScopeId loop_scope ← scope_table_enter(mut table, scope_loop())
+            assert loop_scope.index ≡ 2
+            assert scope_table_in_loop(table)
+            assert scope_table_in_breakable(table)
+            assert scope_table_lookup_current_frame(table, ns_value(), x_sym) ⊨ none
+
+            scope_table_exit(mut table)
+            assert ¬ scope_table_in_loop(table)
+            scope_table_exit(mut table)
+            assert ¬ scope_table_in_function(table)
+
+            let DeclBinding ∪ none restored ← scope_table_lookup_value(table, x_sym)
+            assert restored ⊭ none and restored.def_id.raw ≡ outer.def_id.raw
+            assert ¬ restored.is_mutable
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "rejects same-frame duplicate preserving first binding and exact spans" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        let symbol.Interner interner ← symbol.interner_new(2)
+        let symbol.SymbolId dup_sym ← interner.intern("alpha")
+        mut ScopeTable table ← scope_table_new(u)
+
+        do {
+            let DeclBinding first ← scope_table_define_fresh(mut table, dup_sym, sym_function(), vis_public(), [], false, span_mod.span_new(5, 10))
+            mut bool caught_dup ← false
+
+            do {
+                let DeclBinding ? ← scope_table_define_fresh(mut table, dup_sym, sym_function(), vis_private(), [], false, span_mod.span_new(40, 45))
+            }
+            catch err {
+                let DuplicateDecl ∪ none dup ← scope_error_duplicate(err)
+                assert dup ⊭ none
+                caught_dup ← true
+                assert dup.first_def_id.raw ≡ first.def_id.raw
+                assert span_mod.span_eq(dup.first_span, span_mod.span_new(5, 10))
+                assert span_mod.span_eq(dup.duplicate_span, span_mod.span_new(40, 45))
+
+                let diagnostic.Diagnostic d ← duplicate_diagnostic(dup, "alpha", 2, "sample.fab")
+                assert (diagnostic.diagnostic_effective_code(d) ⁇ "") ≡ "E0559"
+                assert (diagnostic.arg_value(d.args, "name") ⁇ "") ≡ "alpha"
+                assert (diagnostic.arg_value(d.args, "namespace") ⁇ "") ≡ "value"
+                assert (diagnostic.arg_value(d.args, "first_start") ⁇ "") ≡ "5"
+                assert (diagnostic.arg_value(d.args, "first_end") ⁇ "") ≡ "10"
+                assert (diagnostic.arg_value(d.args, "duplicate_start") ⁇ "") ≡ "40"
+                assert (diagnostic.arg_value(d.args, "duplicate_end") ⁇ "") ≡ "45"
+            }
+
+            assert caught_dup
+            let DeclBinding ∪ none kept ← scope_table_lookup_value(table, dup_sym)
+            assert kept ⊭ none and kept.def_id.raw ≡ first.def_id.raw
+            assert visibility_tier_eq(kept.visibility, vis_public())
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "isolates variants by parent DefId and records imported bindings" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        let symbol.Interner interner ← symbol.interner_new(3)
+        let symbol.SymbolId enum_a ← interner.intern("A")
+        let symbol.SymbolId enum_b ← interner.intern("B")
+        let symbol.SymbolId shared_v ← interner.intern("Empty")
+        let symbol.SymbolId mod_sym ← interner.intern("console")
+        let symbol.SymbolId path_sym ← interner.intern("faber:console")
+        mut ScopeTable table ← scope_table_new(u)
+
+        do {
+            let DeclBinding def_a ← scope_table_define_fresh(mut table, enum_a, sym_enum(), vis_public(), [], false, span_mod.span_new(0, 1))
+            let DeclBinding def_b ← scope_table_define_fresh(mut table, enum_b, sym_enum(), vis_public(), [], false, span_mod.span_new(2, 3))
+            let DeclBinding va ← scope_table_define_variant(mut table, def_a.def_id, shared_v, vis_public(), [], span_mod.span_new(4, 9))
+            let DeclBinding vb ← scope_table_define_variant(mut table, def_b.def_id, shared_v, vis_public(), [], span_mod.span_new(10, 15))
+
+            assert va.def_id.raw ≢ vb.def_id.raw
+            assert scope_table_lookup_value(table, shared_v) ⊨ none
+
+            let DeclBinding ∪ none look_a ← scope_table_lookup_variant(table, def_a.def_id, shared_v)
+            let DeclBinding ∪ none look_b ← scope_table_lookup_variant(table, def_b.def_id, shared_v)
+            assert look_a ⊭ none and look_a.def_id.raw ≡ va.def_id.raw
+            assert look_b ⊭ none and look_b.def_id.raw ≡ vb.def_id.raw
+
+            let DeclBinding mod_decl ← scope_table_define_fresh(mut table, mod_sym, sym_module(), vis_private(), [], false, span_mod.span_new(20, 27))
+            let ImportedBinding imp ← ImportedBinding { local_name ← mod_sym, canonical_name ← mod_sym, module_path ← path_sym, def_id ← mod_decl.def_id, kind ← sym_module(), namespace ← ns_module(), visibility ← vis_private(), is_selective ← false, is_inferred ← true, is_public_reexport ← false, span ← span_mod.span_new(20, 27) }
+            scope_table_register_imported_binding(mut table, imp)
+
+            let ImportedBinding ∪ none by_name ← scope_table_lookup_imported_by_local(table, mod_sym)
+            let ImportedBinding ∪ none by_def ← scope_table_lookup_imported_by_def(table, mod_decl.def_id)
+            assert by_name ⊭ none and by_name.def_id.raw ≡ mod_decl.def_id.raw
+            assert by_def ⊭ none and by_def.canonical_name.index ≡ mod_sym.index
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "separates space axes and methods with the same name while rejecting duplicates per kind" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        let symbol.Interner interner ← symbol.interner_new(4)
+        let symbol.SymbolId space_sym ← interner.intern("Grid")
+        let symbol.SymbolId shared_member ← interner.intern("dim")
+        mut ScopeTable table ← scope_table_new(u)
+
+        do {
+            let DeclBinding sp ← scope_table_define_fresh(mut table, space_sym, sym_space(), vis_public(), [], false, span_mod.span_new(0, 4))
+            let DeclBinding axis ← scope_table_define_space_member(mut table, sp.def_id, shared_member, sym_space_axis(), vis_public(), [], span_mod.span_new(6, 9))
+            let DeclBinding method ← scope_table_define_space_member(mut table, sp.def_id, shared_member, sym_method(), vis_public(), [], span_mod.span_new(12, 15))
+
+            assert axis.def_id.raw ≢ method.def_id.raw
+            let DeclBinding ∪ none found_axis ← scope_table_lookup_space_axis(table, sp.def_id, shared_member)
+            let DeclBinding ∪ none found_method ← scope_table_lookup_space_method(table, sp.def_id, shared_member)
+            let DeclBinding ∪ none found_by_kind ← scope_table_lookup_space_member(table, sp.def_id, sym_method(), shared_member)
+            assert found_axis ⊭ none and found_axis.def_id.raw ≡ axis.def_id.raw
+            assert found_method ⊭ none and found_method.def_id.raw ≡ method.def_id.raw
+            assert found_by_kind ⊭ none and found_by_kind.def_id.raw ≡ method.def_id.raw
+
+            mut bool saw_dup_axis ← false
+
+            do {
+                let DeclBinding ? ← scope_table_define_space_member(mut table, sp.def_id, shared_member, sym_space_axis(), vis_public(), [], span_mod.span_new(20, 23))
+            }
+            catch err {
+                let DuplicateDecl ∪ none dup ← scope_error_duplicate(err)
+                assert dup ⊭ none
+                saw_dup_axis ← true
+                assert dup.first_def_id.raw ≡ axis.def_id.raw
+                assert span_mod.span_eq(dup.first_span, span_mod.span_new(6, 9))
+                assert span_mod.span_eq(dup.duplicate_span, span_mod.span_new(20, 23))
+            }
+
+            assert saw_dup_axis
+
+            mut bool saw_dup_method ← false
+
+            do {
+                let DeclBinding ? ← scope_table_define_space_member(mut table, sp.def_id, shared_member, sym_method(), vis_public(), [], span_mod.span_new(30, 33))
+            }
+            catch err {
+                let DuplicateDecl ∪ none dup ← scope_error_duplicate(err)
+                assert dup ⊭ none
+                saw_dup_method ← true
+                assert dup.first_def_id.raw ≡ method.def_id.raw
+                assert span_mod.span_eq(dup.first_span, span_mod.span_new(12, 15))
+                assert span_mod.span_eq(dup.duplicate_span, span_mod.span_new(30, 33))
+            }
+
+            assert saw_dup_method
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+}
