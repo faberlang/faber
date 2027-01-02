@@ -429,6 +429,7 @@ class FaberCodegen {
 
         self.render_state.clear_error()
         self.render_state.clear_parameter_names()
+        self.render_state.clear_trivia_cache()
         self.presentation ← st.presentation_index_from(presentation, m.interner)
         self.module_defs ← st.module_def_index_from(m, self.imported)
 
@@ -479,6 +480,7 @@ import from "radix-hir:presentation" let pres
 import from "radix-locale:pack" let pk
 import from "./writer" let w
 import from "./state" let st
+import from "./trivia" let trivia_mod
 
 fn load_surface(string locale_id) → st.LocaleSurface {
     do {
@@ -685,5 +687,55 @@ describe "F1 module printer vertical slice" {
         cg.with_hooks(custom)
 
         assert generate_ok(cg, m, m.presentation, load_surface("en")) ≡ "fn hooked() → signed {\n    return /*expr:0*/\n}\n"
+    }
+
+    test "FaberCodegen clears cached TriviaIndex across consecutive generate calls" {
+        let ids.UnitId u ← ids.unit_id_new(7)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let st.LocaleSurface en ← load_surface("en")
+
+        mut hir.HirModule m1 ← hir.module_new(u)
+        let hir.HirItemId item1_id ← hir.build_typed_literal_fn(mut m1, "first", 1, table.Signed, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let hir.HirItem item1 ← hir.module_item(m1, item1_id) ⊥ hir.HirItem { id ← item1_id, hir_id ← ids.hir_id_new(u, 0), def_id ← ids.def_id_new(u, 0), kind ← variant hir.HirItemKind.Enum { name ← hir.module_intern(m1, "x"), variants ← empty }, span ← s0 }
+        let symbol.SymbolId cmt1 ← hir.module_intern(m1, " first module comment")
+        let pres.HirSourceAnchorId a1 ← pres.anchor_new(u, 10)
+        m1.presentation.trivia.attachments.append(pres.HirTriviaAttachment { anchor ← a1, leading ← [variant pres.HirTrivia.CommentLine { text ← cmt1, span ← s0 }], inline_trivia ← empty, trailing ← empty })
+        m1.presentation.trivia.owners.append(pres.HirTriviaOwner { id ← a1, kind ← pres.HirTriviaOwnerKind.Item, semantic ← variant pres.HirOwnerRef.Hir { id ← item1.hir_id } })
+
+        mut hir.HirModule m2 ← hir.module_new(u)
+        let hir.HirItemId item2_id ← hir.build_typed_literal_fn(mut m2, "second", 2, table.Signed, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let hir.HirItem item2 ← hir.module_item(m2, item2_id) ⊥ hir.HirItem { id ← item2_id, hir_id ← ids.hir_id_new(u, 0), def_id ← ids.def_id_new(u, 0), kind ← variant hir.HirItemKind.Enum { name ← hir.module_intern(m2, "x"), variants ← empty }, span ← s0 }
+        let symbol.SymbolId cmt2 ← hir.module_intern(m2, " second module comment")
+        let pres.HirSourceAnchorId a2 ← pres.anchor_new(u, 10)
+        m2.presentation.trivia.attachments.append(pres.HirTriviaAttachment { anchor ← a2, leading ← [variant pres.HirTrivia.CommentLine { text ← cmt2, span ← s0 }], inline_trivia ← empty, trailing ← empty })
+        m2.presentation.trivia.owners.append(pres.HirTriviaOwner { id ← a2, kind ← pres.HirTriviaOwnerKind.Item, semantic ← variant pres.HirOwnerRef.Hir { id ← item2.hir_id } })
+
+        mut hir.HirModule m3 ← hir.module_new(u)
+        let hir.HirItemId ? ← hir.build_typed_literal_fn(mut m3, "third", 3, table.Signed, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        let PrinterHooks hooks ← PrinterHooks { emit_type ← null, emit_expr ← null, emit_stmt ← null, emit_block ← null, emit_item ← fn (st.PrinterContext ctx, hir.HirItemId iid, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+            let hir.HirItem item ← ctx.lookup_item(iid)
+            let list<pres.HirTrivia> ∪ none lead ← ctx.trivia().for_hir(item.hir_id)
+
+            if lead ⊭ none {
+                trivia_mod.write_leading_trivia(lead, ctx.module_ref.interner, mut out) ⊥ pass
+            }
+
+            emit_item_node(ctx, default_hooks(), iid, mut out)
+        } }
+
+        mut FaberCodegen cg ← new_codegen()
+        cg.with_hooks(hooks)
+
+        let string out1 ← generate_ok(cg, m1, m1.presentation, en)
+        let string out2 ← generate_ok(cg, m2, m2.presentation, en)
+        let string out3 ← generate_ok(cg, m3, m3.presentation, en)
+
+        assert out1.contains("# first module comment\n")
+        assert ¬ out1.contains("# second module comment")
+        assert out2.contains("# second module comment\n")
+        assert ¬ out2.contains("# first module comment")
+        assert ¬ out3.contains("# first module comment")
+        assert ¬ out3.contains("# second module comment")
     }
 }

@@ -128,6 +128,7 @@ class ReemittedSection {
 @ public
 class FilteredModule {
     let list<hir.HirItemId> kept_items
+    let list<hir.HirItem> stripped_items
     let signed stripped_count
 }
 
@@ -209,6 +210,7 @@ fn item_is_synthetic_self_import(hir.HirModule m, hir.HirItem item, string ∪ n
 @ public
 fn filter_synthetic_self_imports(hir.HirModule m, string ∪ none explicit_spec, bool require_match) → FilteredModule ⇥ ReemitError {
     mut list<hir.HirItemId> kept ← empty
+    mut list<hir.HirItem> stripped_items ← empty
     mut signed stripped ← 0
 
     for from m.root_items let item_id {
@@ -222,6 +224,7 @@ fn filter_synthetic_self_imports(hir.HirModule m, string ∪ none explicit_spec,
         }
 
         if item_is_synthetic_self_import(m, item, explicit_spec) {
+            stripped_items.append(item)
             stripped ↑
             continue
         }
@@ -237,7 +240,7 @@ fn filter_synthetic_self_imports(hir.HirModule m, string ∪ none explicit_spec,
         throw variant SelfImportError { message ← "expected synthetic self-test import missing from test section HIR", detail ← "missing_required" }
     }
 
-    return FilteredModule { kept_items ← kept, stripped_count ← stripped }
+    return FilteredModule { kept_items ← kept, stripped_items ← stripped_items, stripped_count ← stripped }
 }
 
 # --- #5289 trivia helpers (explicit SymbolError propagation, no silent drops) ---
@@ -537,8 +540,10 @@ fn write_block_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_
     }
 
     let bool has_trivia ← t_idx.block_has_trivia(stmt_hirs, tail_hir, blk.end)
+    let bool is_empty ← blk.stmts.length() ≡ 0 and blk.tail_expr ⊨ none
+    let bool collapse_empty ← ctx.format_style ∈ [st.FormatStyle.Compact, st.FormatStyle.Common]
 
-    if blk.stmts.length() ≡ 0 and blk.tail_expr ⊨ none and ¬ has_trivia {
+    if is_empty and ¬ has_trivia and collapse_empty {
         out.write(" {}")
         attach_block_end_after_brace(blk.end, t_idx, ctx.module_ref.interner, mut out)
         return
@@ -546,13 +551,20 @@ fn write_block_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_
 
     out.writeln(" {")
     out.indent()
-    let bool wrote_any ← emit_stmt_list_with_trivia(ctx, hooks, names, blk.stmts, t_idx, mut out)
 
-    if blk.tail_expr ⊭ none {
-        emit_tail_expr_with_trivia(ctx, hooks, blk.tail_expr, wrote_any, t_idx, mut out)
+    if is_empty and ¬ has_trivia and st.format_style_is_canonical(ctx.format_style) {
+        out.writeln(ctx.surface.keyword("tacet"))
+    }
+    else {
+        let bool wrote_any ← emit_stmt_list_with_trivia(ctx, hooks, names, blk.stmts, t_idx, mut out)
+
+        if blk.tail_expr ⊭ none {
+            emit_tail_expr_with_trivia(ctx, hooks, blk.tail_expr, wrote_any, t_idx, mut out)
+        }
+
+        write_block_end_trivia(blk.end, t_idx, ctx.module_ref.interner, mut out)
     }
 
-    write_block_end_trivia(blk.end, t_idx, ctx.module_ref.interner, mut out)
     out.dedent()
     out.write("}")
     attach_block_end_after_brace(blk.end, t_idx, ctx.module_ref.interner, mut out)
@@ -560,35 +572,74 @@ fn write_block_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_
 
 # --- Unified wired PrinterHooks across all radix-hir-faber child families ---
 
+fn dispatch_emit_type(st.PrinterContext ctx, names_mod.NameTable names, ids.TypeId ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    types_mod.write_type(ctx, names, ty, mut out)
+}
+
+fn dispatch_emit_expr(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression expr ← ctx.lookup_expr(expr_id)
+
+    match expr.kind {
+        case hir.HirExpressionKind.BlockExpr let block_id {
+            stmt_mod.write_block_expr(ctx, hooks, names, block_id, mut out)
+            return
+        }
+        case hir.HirExpressionKind.If let cond, then_block, else_block {
+            stmt_mod.write_if_expr(ctx, hooks, names, expr.hir_id, cond, then_block, else_block, mut out)
+            return
+        }
+        case hir.HirExpressionKind.Tuple let ? {
+            let agg.AggregateEnv env ← agg.new_aggregate_env(ctx, names, hooks)
+            agg.write_tuple_expr(env, expr_id, mut out)
+            return
+        }
+        default then pass
+    }
+
+    expr_mod.write_expr(ctx, names, hooks, expr_id, mut out)
+}
+
+fn dispatch_emit_stmt(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirStmtId stmt_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    stmt_mod.write_stmt(ctx, hooks, names, stmt_id, mut out)
+}
+
+fn dispatch_emit_block(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let trivia_mod.TriviaIndex t_idx ← ctx.trivia()
+    let hir.HirBlock blk ← ctx.lookup_block(block_id)
+    write_block_with_trivia(ctx, hooks, names, blk, t_idx, mut out)
+}
+
+fn dispatch_emit_item(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, hir.HirItemId item_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    decl_mod.emit_hir_item(ctx, names, hooks, item_id, mut out)
+}
+
 fn wired_emit_type(st.PrinterContext ctx, ids.TypeId ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
-    types_mod.write_type(ctx, names, ty, mut out)
+    dispatch_emit_type(ctx, names, ty, mut out)
 }
 
 fn wired_emit_expr(st.PrinterContext ctx, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
     let mod.PrinterHooks hooks ← wired_hooks()
-    expr_mod.write_expr(ctx, names, hooks, expr_id, mut out)
+    dispatch_emit_expr(ctx, names, hooks, expr_id, mut out)
 }
 
 fn wired_emit_stmt(st.PrinterContext ctx, hir.HirStmtId stmt_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
     let mod.PrinterHooks hooks ← wired_hooks()
-    stmt_mod.write_stmt(ctx, hooks, names, stmt_id, mut out)
+    dispatch_emit_stmt(ctx, names, hooks, stmt_id, mut out)
 }
 
 fn wired_emit_block(st.PrinterContext ctx, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
     let mod.PrinterHooks hooks ← wired_hooks()
-    let trivia_mod.TriviaIndex t_idx ← trivia_mod.trivia_index_from_presentation(ctx.module_ref.presentation)
-    let hir.HirBlock blk ← ctx.lookup_block(block_id)
-    write_block_with_trivia(ctx, hooks, names, blk, t_idx, mut out)
+    dispatch_emit_block(ctx, names, hooks, block_id, mut out)
 }
 
 fn wired_emit_item(st.PrinterContext ctx, hir.HirItemId item_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
     let mod.PrinterHooks hooks ← wired_hooks()
-    decl_mod.emit_hir_item(ctx, names, hooks, item_id, mut out)
+    dispatch_emit_item(ctx, names, hooks, item_id, mut out)
 }
 
 @ public
@@ -753,8 +804,9 @@ fn emit_explicit_entry(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.
     let list<pres.HirTrivia> ∪ none trl ← t_idx.entry_trailing_trivia()
     let list<ids.HirId> stmt_hirs ← collect_stmt_hirs(ctx, entry.stmts)
     let bool body_has_trivia ← t_idx.block_has_trivia(stmt_hirs, null, entry.end)
+    let bool collapse_empty ← ctx.format_style ∈ [st.FormatStyle.Compact, st.FormatStyle.Common]
 
-    if entry.stmts.length() ≡ 0 and ¬ body_has_trivia {
+    if entry.stmts.length() ≡ 0 and ¬ body_has_trivia and collapse_empty {
         out.write(" {}")
         write_inline_run(inl, m.interner, mut out)
 
@@ -771,8 +823,15 @@ fn emit_explicit_entry(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.
     write_inline_run(inl, m.interner, mut out)
     out.newline()
     out.indent()
-    let bool ? ← emit_stmt_list_with_trivia(ctx, hooks, names, entry.stmts, t_idx, mut out)
-    write_block_end_trivia(entry.end, t_idx, m.interner, mut out)
+
+    if entry.stmts.length() ≡ 0 and ¬ body_has_trivia and st.format_style_is_canonical(ctx.format_style) {
+        out.writeln(ctx.surface.keyword("tacet"))
+    }
+    else {
+        let bool ? ← emit_stmt_list_with_trivia(ctx, hooks, names, entry.stmts, t_idx, mut out)
+        write_block_end_trivia(entry.end, t_idx, m.interner, mut out)
+    }
+
     out.dedent()
     out.write("}")
     write_trailing_run(trl, m.interner, mut out)
@@ -846,16 +905,31 @@ class EmitBodyOutcome {
     let unsigned trivia_anchor_count
 }
 
-fn emit_module_body(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, st.FormatStyle style, unsigned ∪ none width, st.ImportedSpellings imported, st.NormalizerSet normalizers, list<hir.HirItemId> item_ids) → EmitBodyOutcome ⇥ st.PrinterError {
+fn flush_stripped_item_trivia(list<hir.HirItem> stripped_items, bool wrote_any, trivia_mod.TriviaIndex t_idx, symbol.Interner interner, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    mut bool wrote ← wrote_any
+
+    for from stripped_items let sitem {
+        let list<pres.HirTrivia> ∪ none lead ← t_idx.for_hir(sitem.hir_id) ⁇ t_idx.for_def(sitem.def_id)
+
+        if lead ⊭ none {
+            write_lead_run(lead, interner, ¬ wrote, wrote, mut out)
+            wrote ← true
+        }
+    }
+
+    return wrote
+}
+
+fn emit_module_body(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, st.FormatStyle style, unsigned ∪ none width, st.ImportedSpellings imported, st.NormalizerSet normalizers, list<hir.HirItemId> item_ids, list<hir.HirItem> stripped_items coalesce empty) → EmitBodyOutcome ⇥ st.PrinterError {
     reject_error_exprs(m)
     let hir.HirModule eff_m ← hir.HirModule { presentation ← presentation } from m
     let st.PresentationIndex pidx ← st.presentation_index_from(presentation, eff_m.interner)
     let st.ModuleDefIndex midx ← st.module_def_index_from(eff_m, imported)
-    let trivia_mod.TriviaIndex t_idx ← trivia_mod.trivia_index_from_presentation(presentation)
-    let names_mod.NameTable names ← names_mod.collect_names_with_imported(eff_m, imported)
     let st.RenderState rstate ← st.render_state_new()
     let unsigned ∪ none effective_width ← when (width ⊭ none and width ≡ 0) then null else width
     let st.PrinterContext ctx ← st.printer_context_new(eff_m, surface, style, effective_width, imported, normalizers, pidx, midx, rstate)
+    let trivia_mod.TriviaIndex t_idx ← ctx.trivia()
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(eff_m, imported)
     let mod.PrinterHooks hooks ← wired_hooks()
     mut w.CodeWriter out ← w.new_writer()
     mut bool wrote_any ← false
@@ -872,7 +946,8 @@ fn emit_module_body(hir.HirModule m, pres.HirPresentation presentation, st.Local
     }
 
     let EntryEmitOutcome entry_out ← emit_entry_with_trivia(ctx, hooks, names, eff_m, presentation, wrote_any, t_idx, mut out)
-    emit_program_end_trivia(entry_out.wrote_any, t_idx, eff_m.interner, mut out)
+    let bool wrote_after_stripped ← flush_stripped_item_trivia(stripped_items, entry_out.wrote_any, t_idx, eff_m.interner, mut out)
+    emit_program_end_trivia(wrote_after_stripped, t_idx, eff_m.interner, mut out)
     let st.PrinterError ∪ none deferred ← rstate.take_error()
 
     if deferred ⊭ none then throw deferred
@@ -983,7 +1058,7 @@ fn reemit_test_with_surface(hir.HirModule m, pres.HirPresentation presentation, 
     let EmitBodyOutcome out
 
     do {
-        out ← emit_module_body(m, presentation, surface, eff_style, width, imp, norm, filtered.kept_items)
+        out ← emit_module_body(m, presentation, surface, eff_style, width, imp, norm, filtered.kept_items, filtered.stripped_items)
     }
     catch err {
         throw wrap_printer_err(err)
@@ -1720,5 +1795,111 @@ describe "F7-08..F7-14 document boundaries, self-import stripping, and negative 
         assert en_sec.provenance.entry_explicit
         assert la_sec.code.contains("incipit exitus 0 {")
         assert la_sec.provenance.entry_explicit
+    }
+
+    test "F7-18 wired_emit_expr routes If, Tuple, and BlockExpr with pass and breakable headers" {
+        let ids.UnitId u ← ids.unit_id_new(64)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId f64_ty ← table.table_primitive(m.types, table.Float)
+        let ids.TypeId tup_ty ← fig.intern_tuple_type(mut m.types, [i64_ty.index, f64_ty.index])
+        let hir.HirExprId cond_id ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.BoolLit { value ← true } }, bool_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId e1 ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId e2 ← hir.module_add_int_literal(mut m, 2, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId ef ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Float { value ← 3.5 } }, f64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        # Value conditional `when true then 1 else 2`
+        let hir.HirBlockId then_b ← hir.module_add_block(mut m, empty, e1, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirBlockId else_b ← hir.module_add_block(mut m, empty, e2, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 1 }
+        let hir.HirExprId if_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.If { cond ← cond_id, then_block ← then_b, else_block ← else_b }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        # Typed tuple keeps `tuple<...>` head
+        let hir.HirExprId tup_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Tuple { elements ← [e1, ef] }, tup_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        # BlockExpr: unit pass literal and breakable `do` without stray leading space
+        let hir.HirStmtId p_stmt ← hir.module_add_pass_stmt(mut m, s0)
+        let hir.HirBlockId pass_blk ← hir.module_add_block(mut m, [p_stmt], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 2 }
+        let hir.HirExprId pass_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.BlockExpr { block ← pass_blk }, null, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirBlockId do_blk ← hir.module_add_block(mut m, [p_stmt], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 3 }
+        m.blocks[do_blk.index] ← hir.HirBlock { breakable ← hir.HirBreakableKind.Do } from m.blocks[do_blk.index]
+        let hir.HirExprId do_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.BlockExpr { block ← do_blk }, null, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        let st.PrinterContext en_ctx ← make_ctx(m, m.presentation, load_surface("en"))
+        let _ hooks ← re.wired_hooks()
+        let _ emit_expr ← hooks.emit_expr
+        assert emit_expr ⊭ none
+
+        mut w.CodeWriter w_if ← w.new_writer()
+        mut w.CodeWriter w_tup ← w.new_writer()
+        mut w.CodeWriter w_pass ← w.new_writer()
+        mut w.CodeWriter w_do ← w.new_writer()
+
+        do {
+            emit_expr(en_ctx, if_expr, mut w_if)
+            emit_expr(en_ctx, tup_expr, mut w_tup)
+            emit_expr(en_ctx, pass_expr, mut w_pass)
+            emit_expr(en_ctx, do_expr, mut w_do)
+        }
+        catch err {
+            panic "unexpected wired_emit_expr error: §"(err)
+        }
+
+        let string got_if ← w_if.finish()
+        let string got_tup ← w_tup.finish()
+        let string got_pass ← w_pass.finish()
+        let string got_do ← w_do.finish()
+
+        if got_if ≢ "when true then 1 else 2" then panic "IF GOT: §"(got_if)
+
+        if got_tup ≢ "tuple<signed, float> [1, 3.5]" then panic "TUP GOT: §"(got_tup)
+
+        if got_pass ≢ "pass" then panic "PASS GOT: §"(got_pass)
+
+        if got_do ≢ "do {\n    pass\n}" then panic "DO GOT: §"(got_do)
+    }
+
+    test "F7-19 empty block collapses in Common/Compact and emits pass in Canonical" {
+        let ids.UnitId u ← ids.unit_id_new(65)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let symbol.SymbolId fn_sym ← hir.module_intern(m, "noop")
+        let hir.HirBlockId empty_blk ← hir.module_add_block(mut m, empty, null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let ids.DefId fn_def ← hir.module_alloc_user_def(mut m)
+        let hir.HirItemId ? ← hir.module_add_fn(mut m, fn_def, fn_sym, empty, null, null, empty_blk, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        let re.ReemittedSection en_canon ← must_reemit_program(m, m.presentation, load_surface("en"))
+        assert en_canon.code ≡ "fn noop() {\n    pass\n}\n"
+
+        let re.ReemittedSection en_common
+        let re.ReemittedSection en_compact
+
+        do {
+            en_common ← re.reemit_program_with_surface(m, m.presentation, load_surface("en"), st.FormatStyle.Common)
+            en_compact ← re.reemit_program_with_surface(m, m.presentation, load_surface("en"), st.FormatStyle.Compact)
+        }
+        catch err {
+            panic "unexpected reemit error: §"(err)
+        }
+
+        assert en_common.code ≡ "fn noop() {}\n"
+        assert en_compact.code ≡ "fn noop() {}\n"
+    }
+
+    test "F7-20 preserves leading trivia above stripped synthetic self-test import" {
+        let ids.UnitId u ← ids.unit_id_new(66)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule tst ← build_test_module_with_imports(u, "keep_comment", ["./__faber_convert_self_1"])
+        let hir.HirItem imp_item ← hir.module_item(tst, tst.root_items[0]) ⊥ hir.HirItem { id ← tst.root_items[0], def_id ← ids.def_id_new(u, 0), hir_id ← ids.hir_id_new(u, 0), kind ← variant hir.HirItemKind.Enum { name ← hir.module_intern(tst, "x"), variants ← empty }, span ← s0 }
+        let symbol.SymbolId cmt_sym ← hir.module_intern(tst, " trailing test note")
+        let pres.HirSourceAnchorId anchor ← pres.anchor_new(u, 777)
+        tst.presentation.trivia.attachments.append(pres.HirTriviaAttachment { anchor ← anchor, leading ← [variant pres.HirTrivia.CommentLine { text ← cmt_sym, span ← s0 }], inline_trivia ← empty, trailing ← empty })
+        tst.presentation.trivia.owners.append(pres.HirTriviaOwner { id ← anchor, kind ← pres.HirTriviaOwnerKind.Item, semantic ← variant pres.HirOwnerRef.Hir { id ← imp_item.hir_id } })
+
+        let re.ReemittedSection en_sec ← must_reemit_test(tst, tst.presentation, load_surface("en"), "./__faber_convert_self_1", true)
+        assert en_sec.stripped_self_imports ≡ 1
+        assert ¬ en_sec.code.contains("./__faber_convert_self_1")
+        assert en_sec.code.contains("# trailing test note\n")
     }
 }

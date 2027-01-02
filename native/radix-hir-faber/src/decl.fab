@@ -2126,7 +2126,7 @@ fn emit_hir_function_body(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.Hir
 
 fn emit_hir_callable(st.PrinterContext ctx, names_mod.NameTable names, mod.PrinterHooks hooks, ids.DefId ∪ none owner, hir.HirFunction func, mut w.CodeWriter out) → void ⇥ st.PrinterError {
     let CallableSpec spec ← hir_fn_to_spec(ctx, owner, func)
-    let bool kernel_head ← emits_kernel_head(ctx, spec.annotations, spec.owner)
+    let bool kernel_head ← emits_kernel_head(ctx, spec.annotations, spec.owner) or (func.is_kernel and owner ⊭ none and ctx.has_def_flag(owner, st.DEF_FLAG_KERNEL_HEAD))
     write_callable_head(ctx, names, hooks, spec, null, kernel_head, mut out)
     out.write("(")
     write_param_specs(ctx, names, hooks, spec.params, mut out)
@@ -2742,5 +2742,36 @@ describe "F4 nominal families, sibling ordering, and E2 integration" {
         let d.DeclItemSpec proba_decl ← variant d.DeclItemSpec.ProbaDecl { spec ← d.ProbaSpec { annotations ← empty, name ← tname, modifiers ← mods, is_async ← true, body ← body_id } }
         assert must_render_decl(make_ctx(m, load_surface("en")), names, make_recording_hooks(), proba_decl) ≡ "test \"checks contract\" expect_failure only tag \"unit\" timeout 30 bench repeat 2 flaky 1 only_in \"linux\" async { /*BODY:u11:b1*/ }\n"
         assert must_render_decl(make_ctx(m, load_surface("la")), names, make_recording_hooks(), proba_decl) ≡ "proba \"checks contract\" erratur solum tag \"unit\" temporis 30 metior repete 2 fragilis 1 solum_in \"linux\" fiet { /*BODY:u11:b1*/ }\n"
+    }
+
+    test "emit_hir_item emits kernel/nucleum head when is_kernel and DEF_FLAG_KERNEL_HEAD are both set" {
+        let ids.UnitId u ← ids.unit_id_new(12)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.DefId marked_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId unmarked_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId kname ← hir.module_intern(m, "saxpy")
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let hir.HirFunction kfn ← hir.HirFunction { name ← kname, params ← empty, ret_ty ← null, err_ty ← null, body ← null, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← true }
+        let hir.HirItemId marked_item ← hir.module_add_item(mut m, marked_def, variant hir.HirItemKind.Function { func ← kfn }, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let hir.HirItemId unmarked_item ← hir.module_add_item(mut m, unmarked_def, variant hir.HirItemKind.Function { func ← kfn }, s0) ⊥ hir.HirItemId { unit ← u, index ← 1 }
+        pres.presentation_mark_def(mut m.presentation, marked_def, pres.HirDefMarkKind.KernelHead) ⊥ pass
+
+        mut w.CodeWriter en_marked ← w.new_writer()
+        mut w.CodeWriter la_marked ← w.new_writer()
+        mut w.CodeWriter en_unmarked ← w.new_writer()
+
+        do {
+            emit_hir_item(make_ctx(m, load_surface("en")), names, mod.default_hooks(), marked_item, mut en_marked)
+            emit_hir_item(make_ctx(m, load_surface("la")), names, mod.default_hooks(), marked_item, mut la_marked)
+            emit_hir_item(make_ctx(m, load_surface("en")), names, mod.default_hooks(), unmarked_item, mut en_unmarked)
+        }
+        catch err {
+            panic "unexpected emit_hir_item error: §"(err)
+        }
+
+        assert en_marked.finish() ≡ "kernel saxpy()\n"
+        assert la_marked.finish() ≡ "nucleum saxpy()\n"
+        assert en_unmarked.finish() ≡ "fn saxpy()\n"
     }
 }

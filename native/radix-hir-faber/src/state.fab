@@ -12,6 +12,7 @@ import from "radix-hir:module" let hir
 import from "radix-hir:presentation" let pres
 import from "radix-locale:pack" let pk
 import from "radix-locale:lookup" let locale_lookup
+import from "./trivia" let trivia_mod
 
 # --- Output formatting style and normalizers ---
 
@@ -599,6 +600,7 @@ class RenderState {
     mut map<u32, symbol.SymbolId> parameter_names
     mut PrinterError ∪ none deferred_error
     mut set<u32> lane_protected_exprs
+    mut trivia_mod.TriviaIndex ∪ none cached_trivia
 
     fn clear_error() → void {
         self.deferred_error ← null
@@ -647,11 +649,25 @@ class RenderState {
     fn is_lane_protected(u32 hir_raw) → bool {
         return hir_raw ∈ self.lane_protected_exprs
     }
+
+    fn clear_trivia_cache() → void {
+        self.cached_trivia ← null
+    }
+
+    fn trivia_index_or_build(pres.HirPresentation presentation) → trivia_mod.TriviaIndex {
+        let trivia_mod.TriviaIndex ∪ none existing ← self.cached_trivia
+
+        if existing ⊭ none then return existing
+
+        let trivia_mod.TriviaIndex built ← trivia_mod.trivia_index_from_presentation(presentation)
+        self.cached_trivia ← built
+        return built
+    }
 }
 
 @ public
 fn render_state_new() → RenderState {
-    return RenderState { parameter_names ← empty, deferred_error ← null, lane_protected_exprs ← empty }
+    return RenderState { parameter_names ← empty, deferred_error ← null, lane_protected_exprs ← empty, cached_trivia ← null }
 }
 
 # --- Sealed locale surface backed by radix-locale:lookup ---
@@ -806,6 +822,10 @@ class PrinterContext {
 
     fn is_lane_protected(ids.HirId id) → bool {
         return self.render_state.is_lane_protected(id.raw)
+    }
+
+    fn trivia() → trivia_mod.TriviaIndex {
+        return self.render_state.trivia_index_or_build(self.module_ref.presentation)
     }
 }
 

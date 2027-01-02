@@ -179,6 +179,11 @@ fn write_call_args(st.PrinterContext ctx, names_mod.NameTable names, mod.Printer
             out.write(", ")
         }
 
+        if arg.name ⊭ none {
+            out.write(ctx.resolve_symbol(arg.name))
+            out.write(": ")
+        }
+
         if arg.marker ⊭ none {
             write_arg_marker(arg.marker, ctx.surface, mut out)
         }
@@ -927,7 +932,9 @@ fn write_expr_effect_kind(st.PrinterContext ctx, names_mod.NameTable names, mod.
             write_expr(ctx, names, hooks, cond, mut out)
 
             if message ⊭ none {
-                out.write(", ")
+                out.write(" ")
+                out.write(ctx.surface.keyword("mori"))
+                out.write(" ")
                 write_expr(ctx, names, hooks, message, mut out)
             }
         }
@@ -1489,5 +1496,31 @@ describe "PR #5349 review regressions" {
         assert render_with_names(m, names, mod.default_hooks(), coal_plain, "en", st.FormatStyle.Canonical) ≡ "a ⁇ b"
         assert render_with_names(m, names, mod.default_hooks(), coal_each, "en", st.FormatStyle.Canonical) ≡ "a ⁇ each b"
         assert render_with_names(m, names, mod.default_hooks(), coal_each, "la", st.FormatStyle.Canonical) ≡ "a ⁇ singula b"
+    }
+
+    test "emits Assert message with panic/mori keyword and preserves named call arguments" {
+        let ids.UnitId u ← ids.unit_id_new(12)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+        let ids.TypeId str_ty ← table.table_primitive(m.types, table.String)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        mut names_mod.NameTable names ← names_mod.name_table_empty(u)
+
+        let hir.HirExprId cond ← add_named_var(mut m, "ok", bool_ty, mut names)
+        let symbol.SymbolId msg_sym ← hir.module_intern(m, "boom")
+        let hir.HirExprId msg ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.StringLit { value ← msg_sym } }, str_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId assert_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Assert { cond ← cond, message ← msg }, null, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        assert render_with_names(m, names, mod.default_hooks(), assert_expr, "en", st.FormatStyle.Canonical) ≡ «assert ok panic "boom"»
+        assert render_with_names(m, names, mod.default_hooks(), assert_expr, "la", st.FormatStyle.Canonical) ≡ «adfirma ok mori "boom"»
+
+        let hir.HirExprId callee ← add_named_var(mut m, "connect", i64_ty, mut names)
+        let hir.HirExprId port_val ← hir.module_add_int_literal(mut m, 8080, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let symbol.SymbolId port_sym ← hir.module_intern(m, "port")
+        let hir.HirCallArg named_arg ← hir.HirCallArg { name ← port_sym, spread ← false, marker ← null, expr ← port_val, span ← s0 }
+        let hir.HirExprId call_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Call { callee ← callee, type_args ← empty, args ← [named_arg], err_conv ← null }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+
+        assert render_with_names(m, names, mod.default_hooks(), call_expr, "en", st.FormatStyle.Canonical) ≡ "connect(port: 8080)"
     }
 }
