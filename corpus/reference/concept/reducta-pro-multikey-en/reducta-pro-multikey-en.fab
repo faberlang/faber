@@ -41,34 +41,27 @@ import from "norma:console"
 #   • `ka[i, j]` inside the key list, or `ka[i][j]` — the key list takes one
 #     expression per result axis
 #
-# See also: reducta-pro, reducta-axis-rank3-en
+# See also: reducta-pro, reducta-pro-named-en, reducta-axis-rank3-en
 # =============================================================================
-
-fn per_cell(tf32[2, 2, 3] cube) → tf32[2, 2] {
-    return reduce via sum from cube at [i, j, k] per [i, j] let s {
-        return s
-    }
+fn per_cell(tensor<f32, [2, 2, 3]> cube) → tensor<f32, [2, 2]> {
+    return ∑ from cube at [i, j, k] per [i, j] let s ∴ s
 }
 
-fn big_per_cell(tf32[2, 2, 3] cube) → tensor<signed, [2, 2]> {
-    return reduce via count from cube at [i, j, k] per [i, j] let s {
-        return s ≻ 5.0
-    }
+fn big_per_cell(tensor<f32, [2, 2, 3]> cube) → tensor<signed, [2, 2]> {
+    return reduce via count from cube at [i, j, k] per [i, j] let s ∴ s ≻ 5.0
 }
 
-fn per_bucket(tf32[6] weights, tensor<signed, [6]> rows, tensor<signed, [6]> cols) → tf32[2, 3] {
-    return reduce via sum from weights at [i] per [rows[i], cols[i]] let s {
-        return s
-    }
+fn per_bucket(tensor<f32, [6]> weights, tensor<signed, [6]> rows, tensor<signed, [6]> cols) → tensor<f32, [2, 3]> {
+    return ∑ from weights at [i] per [rows[i], cols[i]] let s ∴ s
 }
 
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
-    let tf32[2, 2, 3] cube ← flat ↦ tensor<f32, [2, 2, 3]>
+    let tensor<f32, [2, 2, 3]> cube ↤ flat
     let list<f32> loose ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-    let tf32[6] weights ← loose ↦ tensor<f32, [6]>
-    let tensor<signed, [6]> rows ← [0, 0, 1, 1, 0, 1] ↦ tensor<signed, [6]>
-    let tensor<signed, [6]> cols ← [0, 2, 1, 1, 0, 2] ↦ tensor<signed, [6]>
+    let tensor<f32, [6]> weights ↤ loose
+    let tensor<signed, [6]> rows ↤ [0, 0, 1, 1, 0, 1]
+    let tensor<signed, [6]> cols ↤ [0, 2, 1, 1, 0, 2]
     console.out ⇇ "§\n"(per_cell(cube))
     console.out ⇇ "§\n"(big_per_cell(cube))
     console.out ⇇ "§\n"(per_bucket(weights, rows, cols))

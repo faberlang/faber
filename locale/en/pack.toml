@@ -4715,7 +4715,7 @@ help = "for a space, group by its positional coordinates; use `first` without gr
 
 [diagnostics.E1011]
 message = "a grouped reduction with N keys produces a result tensor of rank N"
-help = "make the expected result tensor's rank equal the number of keys, or drop a key"
+help = "for fixed-bucket tensor results, make the expected result tensor's rank equal the number of keys, or drop a key; named observed-key grouping returns a map instead"
 
 [diagnostics.E1012]
 message = "a grouped reduction needs coordinates"

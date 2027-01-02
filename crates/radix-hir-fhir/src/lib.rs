@@ -127,6 +127,8 @@ mod validate_artifact_test;
 #[cfg(test)]
 mod validate_external_defs_test;
 #[cfg(test)]
+mod validate_query_presentation_test;
+#[cfg(test)]
 mod widen_node_test;
 
 /// Code-locale display words defined with the unit wire schema.

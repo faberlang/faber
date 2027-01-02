@@ -1244,6 +1244,7 @@ fn validate_referential_integrity_inner(
     // references in serialized order.
     let mut def_registry = collect_def_registry(artifact);
     register_assoc_size_paths(&artifact.types, &mut def_registry, &artifact.interner)?;
+    register_query_presentation_defs(artifact, &mut def_registry)?;
     collect_carried_provider_defs(&artifact.provider_units, &mut def_registry);
 
     // Reject external definitions that collide with locally declared HIR DefIds.
@@ -1842,6 +1843,14 @@ pub(crate) fn collect_all_def_ids_for_pass(
     for &(path, base, _) in artifact.types.assoc_size_value_indices() {
         defs.insert(path);
         defs.insert(base);
+    }
+    for coord in &artifact.presentation.loops.labeled_coordinates {
+        if coord.stmt_id.is_none() {
+            defs.insert(coord.label_local);
+        }
+    }
+    for candidate in &artifact.presentation.loops.group_key_candidates {
+        defs.insert(candidate.def_id);
     }
     for index in artifact.types.indices() {
         if let radix_types::IndexExpr::Runtime(source) = index {
