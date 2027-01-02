@@ -31,38 +31,50 @@ functio proba_par(lista<signatus> inventa, signatus a, signatus b) → vacuum {
 
 incipit {
     varia lista<signatus> interv_pos ← []
+
     itera ex IntervallumPos sit o {
         interv_pos.appende(o.turma)
     }
+
     proba_par(interv_pos, 2, 3)
 
     varia lista<signatus> interv_neg ← []
+
     itera ex IntervallumNeg sit o {
         interv_neg.appende(o.turma)
     }
+
     proba_par(interv_neg, 0, 1)
 
     varia lista<signatus> inc_pos ← []
+
     itera ex InclusumPos sit o {
         inc_pos.appende(o.turma)
     }
+
     proba_par(inc_pos, 2, 3)
 
     varia lista<signatus> idx_pos ← []
+
     itera ex IndexPos sit o {
         idx_pos.appende(o.turma)
     }
+
     proba_par(idx_pos, 2, 3)
 
     varia lista<signatus> idx_neg ← []
+
     itera ex IndexNeg sit o {
         idx_neg.appende(o.turma)
     }
+
     proba_par(idx_neg, 0, 1)
 
     varia lista<signatus> sine_idx ← []
+
     itera ex SineIndex sit o {
         sine_idx.appende(o.turma)
     }
+
     proba_par(sine_idx, 0, 1)
 }

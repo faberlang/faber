@@ -61,130 +61,172 @@ fn assert_pair(list<signed> got, signed a, signed b) → void {
 
 main {
     mut list<signed> fwd_ho_pos ← []
+
     for from FwdHalfOpenPos let w {
         fwd_ho_pos.append(w.team)
     }
+
     assert_pair(fwd_ho_pos, 2, 3)
 
     mut list<signed> rev_ho_pos ← []
+
     for from RevHalfOpenPos let w {
         rev_ho_pos.append(w.team)
     }
+
     assert_pair(rev_ho_pos, 2, 3)
 
     mut list<signed> fwd_ho_neg ← []
+
     for from FwdHalfOpenNeg let w {
         fwd_ho_neg.append(w.team)
     }
+
     assert_pair(fwd_ho_neg, 0, 1)
 
     mut list<signed> rev_ho_neg ← []
+
     for from RevHalfOpenNeg let w {
         rev_ho_neg.append(w.team)
     }
+
     assert_pair(rev_ho_neg, 0, 1)
 
     mut list<signed> without_ho ← []
+
     for from WithoutRevHalfOpen let w {
         without_ho.append(w.team)
     }
+
     assert_pair(without_ho, 0, 1)
 
     mut list<signed> without_ho_neg ← []
+
     for from WithoutRevHalfOpenNeg let w {
         without_ho_neg.append(w.team)
     }
+
     assert_pair(without_ho_neg, 0, 1)
 
     mut list<signed> fwd_inc_pos ← []
+
     for from FwdInclusivePos let w {
         fwd_inc_pos.append(w.team)
     }
+
     assert_pair(fwd_inc_pos, 2, 3)
 
     mut list<signed> rev_inc_pos ← []
+
     for from RevInclusivePos let w {
         rev_inc_pos.append(w.team)
     }
+
     assert_pair(rev_inc_pos, 2, 3)
 
     mut list<signed> fwd_inc_neg ← []
+
     for from FwdInclusiveNeg let w {
         fwd_inc_neg.append(w.team)
     }
+
     assert_pair(fwd_inc_neg, 0, 1)
 
     mut list<signed> rev_inc_neg ← []
+
     for from RevInclusiveNeg let w {
         rev_inc_neg.append(w.team)
     }
+
     assert_pair(rev_inc_neg, 0, 1)
 
     mut list<signed> without_inc ← []
+
     for from WithoutRevInclusive let w {
         without_inc.append(w.team)
     }
+
     assert_pair(without_inc, 0, 1)
 
     mut list<signed> without_inc_neg ← []
+
     for from WithoutRevInclusiveNeg let w {
         without_inc_neg.append(w.team)
     }
+
     assert_pair(without_inc_neg, 0, 1)
 
     mut list<signed> fwd_list_pos ← []
+
     for from FwdListPos let w {
         fwd_list_pos.append(w.team)
     }
+
     assert_pair(fwd_list_pos, 2, 3)
 
     mut list<signed> rev_list_pos ← []
+
     for from RevListPos let w {
         rev_list_pos.append(w.team)
     }
+
     assert_pair(rev_list_pos, 2, 3)
 
     mut list<signed> fwd_list_neg ← []
+
     for from FwdListNeg let w {
         fwd_list_neg.append(w.team)
     }
+
     assert_pair(fwd_list_neg, 0, 1)
 
     mut list<signed> rev_list_neg ← []
+
     for from RevListNeg let w {
         rev_list_neg.append(w.team)
     }
+
     assert_pair(rev_list_neg, 0, 1)
 
     mut list<signed> without_list ← []
+
     for from WithoutRevList let w {
         without_list.append(w.team)
     }
+
     assert_pair(without_list, 0, 1)
 
     mut list<signed> without_list_neg ← []
+
     for from WithoutRevListNeg let w {
         without_list_neg.append(w.team)
     }
+
     assert_pair(without_list_neg, 0, 1)
 
     mut list<signed> rev_step_pos ← []
+
     for from RevSteppedPos let w {
         rev_step_pos.append(w.team)
     }
+
     assert_pair(rev_step_pos, 0, 2)
 
     mut list<signed> rev_step_neg ← []
+
     for from RevSteppedNeg let w {
         rev_step_neg.append(w.team)
     }
+
     assert_pair(rev_step_neg, 1, 3)
 
     mut list<signed> method_ref ← []
+
     for from Worker let w {
         if w.in_upper() {
             method_ref.append(w.team)
         }
     }
+
     assert_pair(method_ref, 2, 3)
 }
