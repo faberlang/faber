@@ -368,14 +368,18 @@ fn record_var_assign(mut Analyzer ctx, signed var_id, NodeDraft val, bool in_loo
     if val.kir_ty ≢ target_ty then return set_var_mismatch(mut ctx.vars[idx], var_id, target_ty, val.kir_ty, wide)
 
     let VarSnapshot cur ← VarSnapshot { kir_ty ← ctx.vars[idx].kir_ty, is_wide ← ctx.vars[idx].is_wide, assigned ← ctx.vars[idx].assigned, proved ← ctx.vars[idx].proved, lo ← ctx.vars[idx].lo, hi ← ctx.vars[idx].hi, refusal_shape ← ctx.vars[idx].refusal_shape, refusal_reason ← ctx.vars[idx].refusal_reason }
-    let VarSnapshot next ← next_var_snapshot(var_id, cur, snapshot_from_node(val))
+    let VarSnapshot val_snap ← snapshot_from_node(val)
+    let VarSnapshot next ← next_var_snapshot(var_id, cur, val_snap)
     ctx.vars[idx].assigned ← next.assigned
     ctx.vars[idx].proved ← next.proved
     ctx.vars[idx].lo ← next.lo
     ctx.vars[idx].hi ← next.hi
     ctx.vars[idx].refusal_shape ← next.refusal_shape
     ctx.vars[idx].refusal_reason ← next.refusal_reason
-    return next
+
+    if cur.refusal_shape ≢ "" then return next
+
+    return val_snap
 }
 
 fn axis_dim(kir_admit.AdmittedLaunch launch, string kind, string axis) → signed {
@@ -1028,11 +1032,20 @@ fn analyze_block(mut Analyzer ctx, signed block_id, mut map<signed, VarSnapshot>
         return false
     }
 
+    mut bool terminated ← false
+    mut map<signed, VarSnapshot> dead_env ← empty
+
     for from ctx.decoded.nodes[block_id].children let stmt_id {
-        if analyze_stmt(mut ctx, stmt_id, mut env, in_loop) then return true
+        if terminated {
+            let _ ? ← analyze_stmt(mut ctx, stmt_id, mut dead_env, in_loop)
+        }
+        elif analyze_stmt(mut ctx, stmt_id, mut env, in_loop) {
+            terminated ← true
+            dead_env ← clone_env(env)
+        }
     }
 
-    return false
+    return terminated
 }
 
 fn mark_var_eligible(mut Analyzer ctx, signed var_id, mut set<signed> seen_vars) → void {
@@ -1407,9 +1420,17 @@ fn analyze_body(body.Body decoded, kir_admit.AdmittedLaunch launch) → BoundsRe
 
     if decoded.roots.length() ≻ 0 {
         mut map<signed, VarSnapshot> env ← empty
+        mut bool terminated ← false
+        mut map<signed, VarSnapshot> dead_env ← empty
 
         for from decoded.roots let stmt_id {
-            if analyze_stmt(mut ctx, stmt_id, mut env, false) then break
+            if terminated {
+                let _ ? ← analyze_stmt(mut ctx, stmt_id, mut dead_env, false)
+            }
+            elif analyze_stmt(mut ctx, stmt_id, mut env, false) {
+                terminated ← true
+                dead_env ← clone_env(env)
+            }
         }
 
         for from decoded.roots let stmt_id {
@@ -2235,4 +2256,95 @@ test "refuses wide value escaping through Assign and narrowing Convert into Stor
     assert ¬ r.ok
     assert r.refusal_shape ≡ "escaping-wide-value"
     assert var_narrowed_type(r, 1) ≡ null
+}
+
+test "refuses trailing overflowing Add after Return in body" {
+    mut BodyBuilder b ← new_builder()
+    let signed big ← add_int(mut b, "U64", "3000000000")
+    let signed let0 ← add_let(mut b, 0, big)
+    let signed vr0_live ← add_var_ref(mut b, 0)
+    let signed zf ← add_f32(mut b, "0")
+    let signed st ← add_store(mut b, "b1", vr0_live, zf)
+    let signed ret_s ← add_return(mut b)
+    let signed vr0_a ← add_var_ref(mut b, 0)
+    let signed vr0_b ← add_var_ref(mut b, 0)
+    let signed dead_add ← add_arith(mut b, "Add", vr0_a, vr0_b)
+    let signed let1 ← add_let(mut b, 1, dead_add)
+    let BoundsReport r ← analyze_builder(mut b, [let0, st, ret_s, let1], make_launch(1, 64))
+    assert ¬ r.ok
+    assert r.refusal_shape ≡ "intermediate-overflow"
+    assert ¬ r.nodes[dead_add].proved
+    assert r.nodes[dead_add].refusal_shape ≡ "intermediate-overflow"
+}
+
+test "refuses trailing overflowing Add after both-returning If/Else" {
+    mut BodyBuilder b ← new_builder()
+    let signed big ← add_int(mut b, "U64", "3000000000")
+    let signed let0 ← add_let(mut b, 0, big)
+    let signed lane ← add_lane_expr(mut b, "U64")
+    let signed lim ← add_int(mut b, "U64", "32")
+    let signed cond ← add_compare(mut b, "Lt", lane, lim)
+    let signed ret_t ← add_return(mut b)
+    let signed then_b ← add_block(mut b, [ret_t])
+    let signed ret_e ← add_return(mut b)
+    let signed else_b ← add_block(mut b, [ret_e])
+    let signed if_s ← add_if(mut b, cond, then_b, else_b)
+    let signed vr0_a ← add_var_ref(mut b, 0)
+    let signed vr0_b ← add_var_ref(mut b, 0)
+    let signed dead_add ← add_arith(mut b, "Add", vr0_a, vr0_b)
+    let signed let1 ← add_let(mut b, 1, dead_add)
+    let BoundsReport r ← analyze_builder(mut b, [let0, if_s, let1], make_launch(1, 64))
+    assert ¬ r.ok
+    assert r.refusal_shape ≡ "intermediate-overflow"
+    assert ¬ r.nodes[dead_add].proved
+    assert r.nodes[dead_add].refusal_shape ≡ "intermediate-overflow"
+}
+
+test "refuses trailing escaping wide Store.value and unproved wide Const after Return" {
+    mut BodyBuilder b_esc ← new_builder()
+    let signed c5 ← add_int(mut b_esc, "I64", "5")
+    let signed let0 ← add_let(mut b_esc, 0, c5)
+    let signed ret_esc ← add_return(mut b_esc)
+    let signed idx0 ← add_int(mut b_esc, "U32", "0")
+    let signed vr0 ← add_var_ref(mut b_esc, 0)
+    let signed st_esc ← add_store(mut b_esc, "b0", idx0, vr0)
+    let BoundsReport r_esc ← analyze_builder(mut b_esc, [let0, ret_esc, st_esc], make_launch(1, 64))
+    assert ¬ r_esc.ok
+    assert r_esc.refusal_shape ≡ "escaping-wide-value"
+
+    mut BodyBuilder b_big ← new_builder()
+    let signed ret_big ← add_return(mut b_big)
+    let signed huge ← add_int(mut b_big, "U64", "5000000000")
+    let signed let_big ← add_let(mut b_big, 0, huge)
+    let BoundsReport r_big ← analyze_builder(mut b_big, [ret_big, let_big], make_launch(1, 64))
+    assert ¬ r_big.ok
+    assert r_big.refusal_shape ≡ "bounds-exceed-32bit"
+}
+
+test "preserves live else branch bounds after early Return with dead trailing assign in then" {
+    mut BodyBuilder b ← new_builder()
+    let signed decl ← add_var_decl(mut b, 1, "I64")
+    let signed lane ← add_lane_expr(mut b, "U64")
+    let signed lim ← add_int(mut b, "U64", "32")
+    let signed cond ← add_compare(mut b, "Ge", lane, lim)
+    let signed ret_s ← add_return(mut b)
+    let signed c50 ← add_int(mut b, "I64", "50")
+    let signed a50 ← add_assign(mut b, 1, c50)
+    let signed then_b ← add_block(mut b, [ret_s, a50])
+    let signed c10 ← add_int(mut b, "I64", "10")
+    let signed a10 ← add_assign(mut b, 1, c10)
+    let signed else_b ← add_block(mut b, [a10])
+    let signed if_s ← add_if(mut b, cond, then_b, else_b)
+    let signed vr_after ← add_var_ref(mut b, 1)
+    let signed pad ← add_int(mut b, "I64", "2147483637")
+    let signed add_after ← add_arith(mut b, "Add", vr_after, pad)
+    let signed zf ← add_f32(mut b, "0")
+    let signed st ← add_store(mut b, "b0", add_after, zf)
+    let BoundsReport r ← analyze_builder(mut b, [decl, if_s, st], make_launch(1, 64))
+    assert r.ok
+    assert (var_narrowed_type(r, 1) ⁇ "") ≡ "i32"
+    assert r.nodes[vr_after].lo ≡ 10
+    assert r.nodes[vr_after].hi ≡ 10
+    assert r.nodes[add_after].lo ≡ 2147483647
+    assert r.nodes[add_after].hi ≡ 2147483647
 }
