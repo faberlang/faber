@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+diagnostics = ["E1010"]
+summary = "Reject grouped argmin in a kernel when using a non-positional key."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel bad_key(tf32[2, 3] d) → tensor<tuple<i32, i32> ∪ none, [2]> {
+    return reduce via argmin from d at [i, j] per [i % 2] thread lane let v {
+        return v
+    }
+}
+
+main {
+    let tf32[2, 3] d ↤ [4.0, 4.0, 25.0, 13.0, 1.0, 4.0]
+    console.out ⇇ "§\n"(bad_key(d))
+}

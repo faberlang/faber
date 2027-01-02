@@ -385,18 +385,20 @@ fn grouped_sum_count_max_and_min_are_selected_in_local_and_return_positions() {
         if let HirExpressionKind::Reduction { filum, .. } = &mut unbound_arg.kind {
             *filum = None;
         }
-        assert!(
-            select_lane_region(&block(
-                vec![statement(
-                    55,
-                    HirStatementKind::Return(Some(unbound_arg)),
-                    span
-                )],
-                None,
-            ))
-            .expect("unbound grouped arg scan")
-            .is_none()
+        let unbound_block = block(
+            vec![statement(
+                55,
+                HirStatementKind::Return(Some(unbound_arg)),
+                span,
+            )],
+            None,
         );
+        let selected = select_lane_region(&unbound_block)
+            .expect("unbound grouped arg scan")
+            .expect("unbound grouped arg region");
+        assert_eq!(selected.expression.id, HirId(54));
+        assert_eq!(selected.kind, LaneRegionKind::Reduction);
+        assert!(!selected.filum_authored);
     }
 }
 

@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E0478"]
+summary = "Refuse grouped argmin returning optional cells without coalesce."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel optional_cells(tensor<f32, [2, 3]> d) → tensor<i32 ∪ none, [2]> {
+    return d.argmin(axis 1)
+}
+
+main {
+    let tensor<f32, [2, 3]> d ↤ [4.0, 4.0, 25.0, 13.0, 1.0, 4.0]
+    console.out ⇇ "§\n"(optional_cells(d))
+}

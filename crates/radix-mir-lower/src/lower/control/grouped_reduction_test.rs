@@ -168,3 +168,17 @@ fn finalize_filum_group_dimensions_populates_concrete_extents_and_rejects_runtim
         "unsupported_mir_lowering_grouped_grid_reduction_requires_literal_result_extents_not_yet"
     );
 }
+
+#[test]
+fn filum_reduce_result_form_admits_grouped_tensor_only_in_grid_form() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let lit_2 = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![lit_2]));
+    let tensor_ty = types.tensor_with_shape(i32_ty, shape);
+
+    assert!(filum_reduce_result_form(&types, tensor_ty, MirFilumForm::Grid, true, None));
+    assert!(!filum_reduce_result_form(&types, tensor_ty, MirFilumForm::Grid, false, None));
+    assert!(!filum_reduce_result_form(&types, tensor_ty, MirFilumForm::Nested, true, None));
+    assert!(!filum_reduce_result_form(&types, tensor_ty, MirFilumForm::Declared, true, None));
+}

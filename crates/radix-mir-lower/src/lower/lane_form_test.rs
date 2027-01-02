@@ -2187,3 +2187,149 @@ fn group_axis_split_refuses_unsupported_nested_lane_sites() {
         );
     });
 }
+
+#[test]
+fn coalesce_route_preserves_grid_group_and_rejects_nested_group() {
+    let mut types = TypeTable::new();
+    crate::lower::lane_form::ensure_lane_word_type(&mut types);
+    let f32_ty = types.sized_numeric(TypesPrimitive::Float, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(TypesPrimitive::Int, NumericWidth::I32);
+    let d0 = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let d1 = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let in_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![d0, d1]));
+    let out_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![d0]));
+    let in_tensor = types.tensor_with_shape(f32_ty, in_shape);
+    let out_tensor = types.tensor_with_shape(i32_ty, out_shape);
+    let opt_i32_ty = types.option(i32_ty);
+    let opt_out_tensor = types.tensor_with_shape(opt_i32_ty, out_shape);
+
+    let span = Span::default();
+    let source_def = DefId(90);
+    let row_def = DefId(91);
+    let col_def = DefId(92);
+    let reduction = HirExpression {
+        id: HirId(2),
+        ty: Some(opt_out_tensor),
+        span,
+        kind: HirExpressionKind::Reduction {
+            op: HirReductionOp::ArgMin,
+            source: Box::new(HirExpression {
+                id: HirId(1),
+                kind: HirExpressionKind::Path(source_def),
+                ty: Some(in_tensor),
+                span,
+            }),
+            lockstep: Vec::new(),
+            coordinates: vec![(row_def, Symbol(3)), (col_def, Symbol(4))],
+            walk_coordinates: Vec::new(),
+            group: Some(Box::new(HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Path(row_def),
+                ty: Some(i32_ty),
+                span,
+            })),
+            filum: None,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
+        },
+    };
+    let identity =
+        HirExpression { id: HirId(4), kind: HirExpressionKind::Literal(HirLiteral::Int(0)), ty: Some(i32_ty), span };
+    let outer = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(out_tensor), span };
+
+    // Grid form preserves `group` even when `filum` is `None`.
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_test_binding(source_def, MirType::semantic(in_tensor), false);
+    let entry = builder.fresh_block(span);
+    builder.switch_to(entry);
+    let lowered = builder.lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid);
+    assert!(lowered.is_some(), "{:?}", builder.errors);
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    let op = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|stmt| match &stmt.kind {
+            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                MirIntrinsic::ThreadReduce(op) => Some(op),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("grouped argmin grid coalesce emits ThreadReduce");
+    assert_eq!(op.form, MirFilumForm::Grid);
+    assert_eq!(op.op, radix_mir::MirReduceOp::ArgMin);
+    assert!(op.group.is_some());
+    assert_eq!(op.group.as_ref().unwrap().dimensions, vec![2]);
+
+    // Nested form continues to reject grouped or threadless reductions.
+    let mut nested_builder = FunctionBuilder::new(&types);
+    nested_builder.add_test_binding(source_def, MirType::semantic(in_tensor), false);
+    let nested_entry = nested_builder.fresh_block(span);
+    nested_builder.switch_to(nested_entry);
+    assert!(
+        nested_builder
+            .lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Nested)
+            .is_none()
+    );
+}
+
+#[test]
+fn coalesce_route_refuses_grouped_virtual_space_with_error() {
+    let mut types = TypeTable::new();
+    crate::lower::lane_form::ensure_lane_word_type(&mut types);
+    let space_ty = types.intern(Type::Space(DefId(700)));
+    let i32_ty = types.sized_numeric(TypesPrimitive::Int, NumericWidth::I32);
+    let span = Span::default();
+    let row_def = DefId(91);
+    let reduction = HirExpression {
+        id: HirId(2),
+        ty: Some(i32_ty),
+        span,
+        kind: HirExpressionKind::Reduction {
+            op: HirReductionOp::Max,
+            source: Box::new(HirExpression {
+                id: HirId(1),
+                kind: HirExpressionKind::Path(DefId(90)),
+                ty: Some(space_ty),
+                span,
+            }),
+            lockstep: Vec::new(),
+            coordinates: vec![(row_def, Symbol(3))],
+            walk_coordinates: Vec::new(),
+            group: Some(Box::new(HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Path(row_def),
+                ty: Some(i32_ty),
+                span,
+            })),
+            filum: Some(radix_hir::HirFilumDirective::Lane),
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
+        },
+    };
+    let identity =
+        HirExpression { id: HirId(4), kind: HirExpressionKind::Literal(HirLiteral::Int(0)), ty: Some(i32_ty), span };
+    let outer = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(i32_ty), span };
+
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(span);
+    builder.switch_to(entry);
+    let lowered = builder.lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid);
+    assert!(lowered.is_none());
+    assert_eq!(builder.errors.len(), 1, "{:?}", builder.errors);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_grouped_virtual_reduction_coalesce_not_yet"
+    );
+}

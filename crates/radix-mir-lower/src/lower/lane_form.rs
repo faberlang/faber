@@ -510,7 +510,8 @@ impl FunctionBuilder<'_> {
             source,
             lockstep,
             coordinates,
-            filum: Some(directive),
+            group,
+            filum,
             binding,
             filter,
             body,
@@ -521,6 +522,14 @@ impl FunctionBuilder<'_> {
         else {
             return None;
         };
+        let valid_form = match form {
+            MirFilumForm::Grid => filum.is_some() || group.is_some(),
+            MirFilumForm::Nested => filum.is_some() && group.is_none(),
+            MirFilumForm::Declared => filum.is_some(),
+        };
+        if !valid_form {
+            return None;
+        }
         if !lockstep.is_empty() {
             self.errors.push(MirError {
                 message: "unsupported MIR lowering: lockstep reduction sources have no lowering".into(),
@@ -547,13 +556,25 @@ impl FunctionBuilder<'_> {
                     .push(MirError::not_yet(expr.span, "nested virtual reduction coalesce"));
                 return None;
             }
+            if group.is_some() {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "grouped virtual reduction coalesce"));
+                return None;
+            }
+            let Some(directive) = *filum else {
+                self.errors.push(MirError::not_yet(
+                    expr.span,
+                    "virtual reduction coalesce without thread directive",
+                ));
+                return None;
+            };
             let request = super::control::reduction::ReductionExpr {
                 op: *op,
                 source,
                 lockstep,
                 coordinates,
                 group: None,
-                filum: Some(*directive),
+                filum: Some(directive),
                 binding: binding.as_ref(),
                 filter: filter.as_deref(),
                 body: body.as_ref(),
@@ -568,9 +589,13 @@ impl FunctionBuilder<'_> {
                 op: *op,
                 form,
                 source,
-                group: None,
+                group: if form == MirFilumForm::Grid {
+                    group.as_deref()
+                } else {
+                    None
+                },
                 coordinates,
-                filum: Some(*directive),
+                filum: *filum,
                 binding: binding.as_ref(),
                 filter: filter.as_deref(),
                 body: body.as_ref(),

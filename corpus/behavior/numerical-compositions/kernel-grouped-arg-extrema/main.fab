@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+summary = "Exercise grouped argmin and argmax with ties, signed zeros, NaNs, and width-one rows."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel row_argmin_explicit(tensor<f32, [6, 3]> d) → tensor<i32, [6]> {
+    return reduce via argmin from d at [i, j] per [i] thread lane let v {
+        return v
+    } ⁇ each -1
+}
+
+@ public
+kernel row_argmax_explicit(tensor<f32, [6, 3]> d) → tensor<i32, [6]> {
+    return reduce via argmax from d at [i, j] per [i] thread lane let v {
+        return v
+    } ⁇ each -1
+}
+
+@ public
+kernel row_argmin_axis(tensor<f32, [6, 3]> d) → tensor<i32, [6]> {
+    return d.argmin(axis 1) ⁇ each (-1)
+}
+
+@ public
+kernel row_argmax_axis(tensor<f32, [6, 3]> d) → tensor<i32, [6]> {
+    return d.argmax(axis 1) ⁇ each (-1)
+}
+
+@ public
+kernel width_one_argmin(tensor<f32, [3, 1]> d) → tensor<i32, [3]> {
+    return d.argmin(axis 1) ⁇ each (-1)
+}
+
+@ public
+kernel width_one_argmax(tensor<f32, [3, 1]> d) → tensor<i32, [3]> {
+    return reduce via argmax from d at [i, j] per [i] thread lane let v {
+        return v
+    } ⁇ each -1
+}
+
+main {
+    let tensor<f32, [6, 3]> d ↤ [4.0, 4.0, 25.0, 9.0, 2.0, 2.0, 1.0, -0.0, 0.0, -0.0, 0.0, -5.0, NaN, 3.0, NaN, NaN, NaN, NaN]
+    let tensor<f32, [3, 1]> narrow ↤ [7.0, NaN, -2.0]
+    console.out ⇇ "§\n"(row_argmin_explicit(d))
+    console.out ⇇ "§\n"(row_argmin_axis(d))
+    console.out ⇇ "§\n"(row_argmax_explicit(d))
+    console.out ⇇ "§\n"(row_argmax_axis(d))
+    console.out ⇇ "§\n"(width_one_argmin(narrow))
+    console.out ⇇ "§\n"(width_one_argmax(narrow))
+}
+
++++ text stdout
+[0, 1, 1, 2, 1, 0]
+[0, 1, 1, 2, 1, 0]
+[2, 0, 0, 0, 1, 0]
+[2, 0, 0, 0, 1, 0]
+[0, 0, 0]
+[0, 0, 0]
