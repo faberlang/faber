@@ -180,6 +180,22 @@ impl Validator<'_, '_> {
                     "tensor expand tensor witness has no exact compatible static shape",
                 );
             }
+        } else if matches!(
+            call.args.get(1),
+            Some(MirOperand::Constant(MirConstant::Unit))
+        ) {
+            if crate::tensor_expansion::TensorExpansion::for_static_types(
+                receiver_ty,
+                call.return_ty,
+                self.context,
+            )
+            .is_none()
+            {
+                self.error(
+                    span,
+                    "tensor expand static witness has no exact compatible static shape",
+                );
+            }
         } else if !radix_types::is_integer_index_vector(
             self.context.types.as_table(),
             shape_ty.semantic_id(),

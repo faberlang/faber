@@ -1,6 +1,5 @@
 +++ toml
 locale = "en"
-diagnostics = ["E0679"]
 summary = "A kernel expands row means over columns before subtraction."
 
 +++ faber

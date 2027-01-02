@@ -559,6 +559,50 @@ fn emit_checked_div_mod(mut es.FnState st, mb.WasmModule mod, bool is_unsigned, 
     st.local_get(q_loc)
 }
 
+fn emit_pow_post_check(mut es.FnState st, mb.WasmModule mod, signed res_wty, bool direct_trap) → void {
+    if ¬ direct_trap {
+        es.emit_post_failable_check(mut st, mod, res_wty)
+        return
+    }
+
+    let signed tmp_loc ← when res_wty ≢ 0 then st.alloc_local(-1, res_wty) else -1
+
+    if tmp_loc ≽ 0 {
+        st.local_set(tmp_loc)
+    }
+
+    st.call(mod.imp_err_is_set)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.call(mod.imp_err_take)
+    st.op(binary.OP_I32_WRAP_I64)
+    st.i32_const(0)
+    st.call(mod.imp_trap)
+    st.op(binary.OP_UNREACHABLE)
+    st.op(binary.OP_END)
+
+    if tmp_loc ≽ 0 {
+        st.local_get(tmp_loc)
+    }
+}
+
+fn emit_pow_neg_exp_fail(mut es.FnState st, mb.WasmModule mod, bool direct_trap) → void {
+    st.i64_const(0)
+    st.i64_const(-1)
+    st.i32_const(0)
+    st.call(mod.imp_i64_pow)
+    st.op(binary.OP_DROP)
+
+    if direct_trap {
+        emit_pow_post_check(mut st, mod, 0, true)
+        return
+    }
+
+    st.ctrl_depth ← st.ctrl_depth + 1
+    es.emit_err_unwind(mut st)
+    st.ctrl_depth ← st.ctrl_depth - 1
+}
+
 @ public
 fn emit_int_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname, signed word_w, bool is_unsigned) → void {
     let signed eff_w ← when word_w ≻ 0 then word_w else 64
@@ -633,10 +677,10 @@ fn emit_int_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, 
             st.local_get(b_loc)
             st.op(binary.OP_END)
         }
-        case "power", "potentia" {
+        case "power", "potentia", "__faber_glyph_power" {
             st.i32_const(when is_unsigned then 1 else 0)
             st.call(mod.imp_i64_pow)
-            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+            emit_pow_post_check(mut st, mod, binary.VAL_I64, mname ≡ "__faber_glyph_power")
         }
         case "clz" {
             if eff_w ≺ 64 {
@@ -687,7 +731,7 @@ fn emit_int_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, 
 }
 
 @ public
-fn emit_modular_power_op(mut es.FnState st, mb.WasmModule mod, signed word_w, bool is_unsigned) → void {
+fn emit_modular_power_op(mut es.FnState st, mb.WasmModule mod, signed word_w, bool is_unsigned, bool direct_trap) → void {
     let signed eff_w ← when word_w ≻ 0 then word_w else 64
     let signed exp_loc ← st.alloc_local(-1, binary.VAL_I64)
     let signed base_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -701,7 +745,14 @@ fn emit_modular_power_op(mut es.FnState st, mb.WasmModule mod, signed word_w, bo
         st.op(binary.OP_I64_LT_S)
         st.op(binary.OP_IF)
         st.op(binary.BLOCK_VOID)
-        emit_int_method_err(mut st, mod)
+
+        if direct_trap {
+            emit_pow_neg_exp_fail(mut st, mod, true)
+        }
+        else {
+            emit_int_method_err(mut st, mod)
+        }
+
         st.op(binary.OP_END)
     }
 
@@ -816,7 +867,8 @@ fn emit_inf_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, 
             st.local_get(b_loc)
             st.op(binary.OP_END)
         }
-        case "power", "potentia" {
+        case "power", "potentia", "__faber_glyph_power" {
+            let bool direct_trap ← mname ≡ "__faber_glyph_power"
             let signed exp_loc ← st.alloc_local(-1, binary.VAL_I32)
             let signed base_loc ← st.alloc_local(-1, binary.VAL_I32)
             let signed res_loc ← st.alloc_local(-1, binary.VAL_I32)
@@ -837,14 +889,7 @@ fn emit_inf_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, 
             st.op(binary.OP_I32_LT_S)
             st.op(binary.OP_IF)
             st.op(binary.BLOCK_VOID)
-            st.i64_const(0)
-            st.i64_const(-1)
-            st.i32_const(0)
-            st.call(mod.imp_i64_pow)
-            st.op(binary.OP_DROP)
-            st.ctrl_depth ← st.ctrl_depth + 1
-            es.emit_err_unwind(mut st)
-            st.ctrl_depth ← st.ctrl_depth - 1
+            emit_pow_neg_exp_fail(mut st, mod, direct_trap)
             st.op(binary.OP_END)
             st.local_get(one_loc)
             st.local_set(res_loc)
@@ -875,7 +920,7 @@ fn emit_inf_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, 
             st.local_get(base_loc)
             st.i32_const(2)
             st.call(mod.imp_inf_binop)
-            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+            emit_pow_post_check(mut st, mod, binary.VAL_I32, direct_trap)
             st.local_set(res_loc)
             st.ctrl_depth ← st.ctrl_depth - 1
             st.op(binary.OP_END)
@@ -895,7 +940,7 @@ fn emit_inf_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, 
             st.local_get(base_loc)
             st.i32_const(2)
             st.call(mod.imp_inf_binop)
-            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+            emit_pow_post_check(mut st, mod, binary.VAL_I32, direct_trap)
             st.local_set(base_loc)
             st.op(binary.OP_BR)
             binary.write_u32(mut st.code, 0)
@@ -981,7 +1026,8 @@ fn emit_wide_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err,
             st.local_get(b_loc)
             st.op(binary.OP_END)
         }
-        case "power", "potentia" {
+        case "power", "potentia", "__faber_glyph_power" {
+            let bool direct_trap ← mname ≡ "__faber_glyph_power"
             let signed exp_loc ← st.alloc_local(-1, binary.VAL_I64)
             let signed base_loc ← st.alloc_local(-1, binary.VAL_I64)
             let signed res_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -1004,14 +1050,7 @@ fn emit_wide_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err,
             st.op(binary.OP_I64_LT_S)
             st.op(binary.OP_IF)
             st.op(binary.BLOCK_VOID)
-            st.i64_const(0)
-            st.i64_const(-1)
-            st.i32_const(0)
-            st.call(mod.imp_i64_pow)
-            st.op(binary.OP_DROP)
-            st.ctrl_depth ← st.ctrl_depth + 1
-            es.emit_err_unwind(mut st)
-            st.ctrl_depth ← st.ctrl_depth - 1
+            emit_pow_neg_exp_fail(mut st, mod, direct_trap)
             st.op(binary.OP_END)
             st.local_get(one_loc)
             st.local_set(res_loc)
@@ -1048,7 +1087,7 @@ fn emit_wide_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err,
             st.i32_const(0x7e)
             st.i32_const(width)
             st.call(mod.imp_wide_op)
-            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+            emit_pow_post_check(mut st, mod, binary.VAL_I64, direct_trap)
             st.local_set(res_loc)
             st.ctrl_depth ← st.ctrl_depth - 1
             st.op(binary.OP_END)
@@ -1072,7 +1111,7 @@ fn emit_wide_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err,
             st.i32_const(0x7e)
             st.i32_const(width)
             st.call(mod.imp_wide_op)
-            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+            emit_pow_post_check(mut st, mod, binary.VAL_I64, direct_trap)
             st.local_set(base_loc)
             st.op(binary.OP_BR)
             binary.write_u32(mut st.code, 0)

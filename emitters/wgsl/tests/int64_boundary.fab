@@ -1,0 +1,294 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{WGSL 64-bit integer and address-narrowing boundary}
+Core WGSL lacks native 64-bit integer (\texttt{i64}/\texttt{u64}) and binary64
+(\texttt{f64}) types, so \texttt{--kir-target wgsl} omits \texttt{Int64} and
+\texttt{Float64} capabilities and refuses genuine 64-bit data operations at KIR
+lowering before reaching the WGSL printer. Meanwhile, legal \texttt{f32} lane
+kernels carry compiler-generated \texttt{U64}/\texttt{I64} lane-index
+temporaries that narrow to \texttt{u32}/\texttt{i32} when proved within 32-bit
+bounds, while the WGSL printer independently refuses direct KIR documents
+carrying 64-bit data, 64-bit target features, escaping wide values, or unproved
+address bounds with zero emitted artifacts.
+
++++ faber
+import from "faber:console"
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:process"
+import from "faber:value"
+
+@ public
+class CommandCapture {
+    let signed status
+    let string stdout_text
+    let string stderr_text
+}
+
+fn resolve_wgsl_root() → string {
+    let string repo_rel ← path.join(["emitters", "wgsl"])
+
+    if fs.is_directory(path.join([repo_rel, "src"])) then return fs.resolve(repo_rel)
+
+    if fs.is_directory("src") then return fs.resolve(".")
+
+    let string ∪ none script ← process.script_path()
+
+    if script ⊭ none then return fs.resolve(path.parent(path.parent(script)))
+
+    return fs.resolve(".")
+}
+
+fn read_kir_fixture(string name) → string {
+    let string wgsl_root ← resolve_wgsl_root()
+    let string p ← path.join([wgsl_root, "tests", "fixtures", "kir", name])
+    return fs.read_file<string>(p) ⊥ ""
+}
+
+fn relative_path_between(string from_dir, string to_dir) → string {
+    let list<string> from_parts ← fs.resolve(from_dir).split("/")
+    let list<string> to_parts ← fs.resolve(to_dir).split("/")
+    mut signed common ← 0
+
+    for ∞ while common ≺ from_parts.length() and common ≺ to_parts.length() {
+        if from_parts[common] ≢ to_parts[common] then break
+
+        common ↑
+    }
+
+    mut list<string> rel ← []
+    mut signed up ← common
+
+    for ∞ while up ≺ from_parts.length() {
+        rel.append("..")
+        up ↑
+    }
+
+    mut signed down ← common
+
+    for ∞ while down ≺ to_parts.length() {
+        if to_parts[down] ≢ "" {
+            rel.append(to_parts[down])
+        }
+
+        down ↑
+    }
+
+    if rel.length() ≡ 0 then return "."
+
+    return rel.join("/")
+}
+
+fn capture_cmd(list<string> cmd, string stdin_text) → CommandCapture {
+    let value res ← process.capture_with(cmd, process.CaptureOptions { stdin ← stdin_text }) ⊥ null
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    return CommandCapture { status ← status, stdout_text ← stdout_text, stderr_text ← stderr_text }
+}
+
+fn faber_bin() → string {
+    return process.read_env("FABER") ⁇ "faber"
+}
+
+fn lib_home() → string {
+    return process.read_env("FABER_LIBRARY_HOME") ⁇ "native"
+}
+
+fn emit_wgsl_kir_on_source(string prefix, string filename, string source) → CommandCapture {
+    let string tmp_dir ← fs.create_temp_dir("", prefix) ⊥ ""
+    assert tmp_dir ≢ ""
+    let string fab_path ← path.join([tmp_dir, filename])
+    mut CommandCapture cap ← CommandCapture { status ← -1, stdout_text ← "", stderr_text ← "" }
+    mut bool wrote ← false
+
+    do {
+        fs.write_file(fab_path, source)
+        wrote ← true
+    }
+    catch err {
+        let _ ? ← err
+        wrote ← false
+    }
+
+    if wrote {
+        mut list<string> cmd ← [faber_bin(), "emit"]
+        let string lh ← lib_home()
+
+        if lh.length() ≻ 0 {
+            cmd.append("--library-home")
+            cmd.append(lh)
+        }
+
+        cmd.extend(["-t", "kir", "--kir-target", "wgsl", fab_path])
+        cap ← capture_cmd(cmd, "")
+    }
+
+    fs.remove_tree(tmp_dir) ⊥ pass
+    assert wrote
+    return cap
+}
+
+fn run_wgsl_cli_kir(string kir_doc) → CommandCapture {
+    let string main_fab ← path.join([resolve_wgsl_root(), "src", "main.fab"])
+    mut list<string> cmd ← [faber_bin(), "run"]
+    let string lh ← lib_home()
+
+    if lh.length() ≻ 0 {
+        cmd.append("--library-home")
+        cmd.append(lh)
+    }
+
+    cmd.extend([main_fab, "--", "emit", "--input-tier", "kir", "--json", "-"])
+    return capture_cmd(cmd, kir_doc)
+}
+
+fn probe_manifest_toml(string rel_wgsl_src) → string {
+    return "[package]\nname = \"wgsl-int64-boundary-probe\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[paths.templates]\nwgsl = \"§\"\n\n[locale]\nlocale = \"en\"\n"(rel_wgsl_src)
+}
+
+fn probe_header_and_helpers() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "faber:fs"↵import from "faber:json" let json_codec↵import from "faber:kir"↵import from "faber:kir/body"↵import from "faber:kir/body_decode"↵import from "faber:kir/program"↵import from "faber:kir/target"↵import from "faber:process"↵import from "faber:sexp"↵import from "faber:text"↵import from "§wgsl/kir_admit"↵import from "§wgsl/kir_bindings"↵import from "§wgsl/kir_bounds"↵import from "§wgsl/kir_doc"↵import from "§wgsl/kir_entry"↵import from "§wgsl/kir_index"↵import from "§wgsl/kir_locals"↵import from "§wgsl/kir_names"↵↵class DecodedBundle {↵    let sexp.Tree tree↵    let program.Program program↵    let program.Stage stage↵    let target.Target target↵    let kir_admit.AdmittedStage admitted↵    let body.Body decoded↵    let kir_bounds.BoundsReport report↵}↵↵class BodyBuilder {↵    mut list<body.Node> nodes↵}↵↵fn make_launch(signed gx, signed wx) → kir_admit.AdmittedLaunch {↵    return kir_admit.AdmittedLaunch { grid_x ← gx, grid_y ← 1, grid_z ← 1, workgroup_x ← wx, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← wx }↵}↵↵fn make_stage(string prog_name, string stage_name, signed gx, signed wx) → kir_admit.AdmittedStage {↵    return kir_admit.AdmittedStage { program_name ← prog_name, stage_name ← stage_name, tier ← "Default", determinism ← "Bounded", launch ← make_launch(gx, wx) }↵}↵↵fn make_writer(kir_admit.AdmittedStage stage, body.Body decoded) → kir_locals.BodyWriter {↵    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()↵    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)↵    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← stage.program_name, logical_name ← stage.stage_name, wgsl_name ← stage.stage_name, launch ← stage.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }↵    mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(entry, k_names)↵    w.indent ← 0↵    return w↵}↵↵fn assert_no_64bit_tokens(string wgsl_src) → void {↵    assert ¬ wgsl_src.contains("i64")↵    assert ¬ wgsl_src.contains("u64")↵    assert ¬ wgsl_src.contains("I64")↵    assert ¬ wgsl_src.contains("U64")↵    assert ¬ wgsl_src.contains("f64")↵    assert ¬ wgsl_src.contains("F64")↵}↵↵fn decode_kir_bundle(string doc, bool run_admit) → DecodedBundle {↵    let list<b8> raw ← text.encode(doc)↵    assert raw.length() ≻ 0↵    let kir.KirLimits k_lim ← kir_doc.default_kir_limits()↵    let body.Limits b_lim ← kir_doc.default_body_limits()↵    let list<kir.Envelope> envs ← kir.decode(raw, k_lim) ⊥ []↵    assert envs.length() ≡ 1↵    let kir.Envelope env ← envs[0]↵    let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), k_lim.target_bytes, k_lim.target_depth) ⊥ target.Target { schema ← 0, id ← "", kind ← "", subgroup_width ← 0, max_workgroup ← 0, max_grid ← [], shared_bytes ← 0, shared_banks ← null, shared_pad ← 0, vector_width_bytes ← 0, vector_align ← "", uniform_control_required ← false, fragments ← [], routines ← [], math_library ← "", fill ← target.FillRules { grid_partial_cap ← 0, gemv_rows_per_workgroup ← 0 }, max_private_bytes ← null, features ← [] }↵    let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id) ⊥ program.Program { tree ← env.tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }↵    assert prog.stages.length() ≡ 1↵    let program.Stage st ← prog.stages[0]↵    mut kir_admit.AdmittedStage admitted ← make_stage(prog.name, st.work.name, 1, 64)↵    if run_admit {↵        admitted ← kir_admit.admit_program(prog, tgt) ⊥ make_stage("", "", 0, 0)↵        assert admitted.stage_name ≢ ""↵    }↵    let body.Body decoded ← body_decode.decode(prog.tree, st.work.body, b_lim) ⊥ body.Body { nodes ← [], roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }↵    let kir_bounds.BoundsReport report ← when run_admit then kir_bounds.analyze_body(decoded, admitted.launch) else kir_bounds.BoundsReport { nodes ← [], vars ← [], var_index ← empty, ok ← false, refusal_shape ← "", refusal_reason ← "" }↵    return DecodedBundle { tree ← env.tree, program ← prog, stage ← st, target ← tgt, admitted ← admitted, decoded ← decoded, report ← report }↵}↵»
+}
+
+fn probe_lowering_helpers() → string {
+    return «fn check_wide_vars(kir_bounds.BoundsReport report) → bool {↵    mut bool saw_wide ← false↵    for from report.vars let vb {↵        if ¬ vb.is_wide then continue↵        assert vb.proved↵        assert vb.eligible_use↵        assert ¬ vb.escaped_use↵        assert vb.narrowed_ty ∈ ["u32", "i32"]↵        saw_wide ← true↵    }↵    return saw_wide↵}↵↵fn lower_positive_doc(string doc) → string {↵    let DecodedBundle fx ← decode_kir_bundle(doc, true)↵    kir_index.require_bounds_ok(fx.report) ⊥ pass↵    assert fx.report.ok↵    assert check_wide_vars(fx.report)↵    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()↵    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)↵    let kir_bindings.BindingPlan bindings ← kir_bindings.plan_bindings(fx.tree, fx.stage, fx.decoded, mut mod_names) ⊥ kir_bindings.BindingPlan { stage_name ← "", all_params ← [], bindings ← [], unused_carriers ← [] }↵    assert bindings.bindings.length() ≻ 0↵    let string decls ← kir_bindings.emit_binding_decls(bindings)↵    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(fx.admitted, fx.decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← "", logical_name ← "", wgsl_name ← "", launch ← fx.admitted.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }↵    mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(entry, k_names)↵    w.indent ← 0↵    for from fx.decoded.nodes let node {↵        if node.kind ≡ "Let" and node.children.length() ≡ 1 {↵            let signed rhs_id ← node.children[0]↵            let bool is_wide_let ← fx.report.nodes[rhs_id].is_wide or (kir_bounds.var_narrowed_type(fx.report, node.var) ≢ null)↵            if is_wide_let { kir_index.emit_index_let_stmt(mut w, fx.decoded, fx.report, node) ⊥ pass }↵        }↵        elif node.kind ≡ "If" and node.children.length() ≽ 1 {↵            let kir_locals.TypedExpr g ← kir_index.emit_proven_guard_expr(w, fx.decoded, fx.report, node.children[0]) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }↵            assert g.wgsl_ty ≡ "bool"↵            kir_locals.emit_line(mut w, "if (§) { return; }"(g.code))↵        }↵        elif node.role ≡ "place" and node.kind ≡ "Buffer" and node.children.length() ≡ 1 {↵            let kir_locals.TypedExpr idx ← kir_index.emit_buffer_index_expr(w, fx.decoded, fx.report, node.children[0]) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }↵            assert idx.wgsl_ty ∈ ["u32", "i32"]↵            kir_locals.emit_line(mut w, "let _idx: § = §;"(idx.wgsl_ty, idx.code))↵        }↵    }↵    kir_locals.emit_return_stmt(mut w)↵    let string wgsl ← decls + "\n" + kir_entry.emit_entry_module(entry, w.lines)↵    assert_no_64bit_tokens(wgsl)↵    return wgsl↵}↵»
+}
+
+fn probe_builder_helpers() → string {
+    return «fn new_builder() → BodyBuilder {↵    return BodyBuilder { nodes ← [body.freeze_node(body.new_draft("Block", "block"))] }↵}↵↵fn push_node(mut BodyBuilder b, body.Node n) → signed {↵    let signed id ← b.nodes.length()↵    b.nodes.append(n)↵    return id↵}↵↵fn add_axis(mut BodyBuilder b, string kind, string axis) → signed {↵    mut body.NodeDraft d ← body.new_draft(kind, "expr")↵    d.op ← axis↵    return push_node(mut b, body.freeze_node(d))↵}↵↵fn add_int(mut BodyBuilder b, string ty, string text) → signed {↵    mut body.NodeDraft d ← body.new_draft("Const", "expr")↵    d.op ← "Int"↵    d.ty ← ty↵    d.text ← text↵    return push_node(mut b, body.freeze_node(d))↵}↵↵fn add_f32(mut BodyBuilder b, string bits) → signed {↵    mut body.NodeDraft d ← body.new_draft("Const", "expr")↵    d.op ← "Float"↵    d.ty ← "F32"↵    d.text ← bits↵    return push_node(mut b, body.freeze_node(d))↵}↵↵fn add_f64(mut BodyBuilder b, string bits) → signed {↵    mut body.NodeDraft d ← body.new_draft("Const", "expr")↵    d.op ← "Float"↵    d.ty ← "F64"↵    d.text ← bits↵    return push_node(mut b, body.freeze_node(d))↵}↵↵fn add_convert(mut BodyBuilder b, string to_ty, signed val_id, string policy, bool ranged) → signed {↵    mut body.NodeDraft d ← body.new_draft("Convert", "expr")↵    d.ty ← to_ty↵    d.policy ← policy↵    d.policy_ranged ← ranged↵    d.rounding ← "NearestEven"↵    d.children ← [val_id]↵    return push_node(mut b, body.freeze_node(d))↵}↵↵fn add_arith(mut BodyBuilder b, string op, signed lhs, signed rhs) → signed {↵    mut body.NodeDraft d ← body.new_draft("Arith", "expr")↵    d.op ← op↵    d.children ← [lhs, rhs]↵    return push_node(mut b, body.freeze_node(d))↵}↵↵fn add_buffer(mut BodyBuilder b, string param, signed idx_id) → signed {↵    mut body.NodeDraft d ← body.new_draft("Buffer", "place")↵    d.text ← param↵    d.children ← [idx_id]↵    return push_node(mut b, body.freeze_node(d))↵}↵↵fn add_load(mut BodyBuilder b, string param, signed idx_id) → signed {↵    let signed place ← add_buffer(mut b, param, idx_id)↵    mut body.NodeDraft d ← body.new_draft("Load", "expr")↵    d.width ← "W1"↵    d.align ← "Element"↵    d.children ← [place]↵    return push_node(mut b, body.freeze_node(d))↵}↵↵fn add_var_decl(mut BodyBuilder b, signed var_id, string scalar_ty) → signed {↵    mut body.NodeDraft d ← body.new_draft("Var", "stmt")↵    d.var ← var_id↵    d.type_kind ← "Scalar"↵    d.ty ← scalar_ty↵    return push_node(mut b, body.freeze_node(d))↵}↵↵fn add_store(mut BodyBuilder b, string param, signed idx_id, signed val_id) → signed {↵    let signed place ← add_buffer(mut b, param, idx_id)↵    mut body.NodeDraft d ← body.new_draft("Store", "stmt")↵    d.width ← "W1"↵    d.policy ← "Plain"↵    d.align ← "Element"↵    d.children ← [place, val_id]↵    return push_node(mut b, body.freeze_node(d))↵}↵↵fn finish_body(mut BodyBuilder b, list<signed> roots) → body.Body {↵    let body.Node r0 ← b.nodes[0]↵    b.nodes[0] ← body.Node { kind ← r0.kind, role ← r0.role, text ← r0.text, op ← r0.op, ty ← r0.ty, type_kind ← r0.type_kind, policy ← r0.policy, policy_ranged ← r0.policy_ranged, policy_lo ← r0.policy_lo, policy_hi ← r0.policy_hi, rounding ← r0.rounding, width ← r0.width, align ← r0.align, align_bytes ← r0.align_bytes, var ← r0.var, type_node ← r0.type_node, axis ← r0.axis, meta ← r0.meta, size_node ← r0.size_node, flag_a ← r0.flag_a, flag_b ← r0.flag_b, children ← roots }↵    return body.Body { nodes ← b.nodes, roots ← roots, folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }↵}↵»
+}
+
+fn probe_refusal_helpers() → string {
+    return «fn expect_admit_err(program.Program prog, target.Target tgt) → kir_admit.AdmitError {↵    do {↵        let _ ? ← kir_admit.admit_program(prog, tgt)↵        panic "expected AdmitError"↵    }↵    catch err { return err }↵}↵↵fn expect_binding_err(sexp.Tree tree, program.Stage stage, body.Body decoded, mut kir_names.ModuleNames mod_names) → kir_bindings.BindingError {↵    do {↵        let _ ? ← kir_bindings.plan_bindings(tree, stage, decoded, mut mod_names)↵        panic "expected BindingError"↵    }↵    catch err { return err }↵}↵↵fn expect_bounds_err(kir_bounds.BoundsReport report) → kir_locals.CodegenError {↵    do {↵        kir_index.require_bounds_ok(report)↵        panic "expected bounds CodegenError"↵    }↵    catch err { return err }↵}↵↵fn expect_buf_err(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → kir_locals.CodegenError {↵    do {↵        let _ ? ← kir_index.emit_buffer_index_expr(w, decoded, report, node_id)↵        panic "expected buffer index CodegenError"↵    }↵    catch err { return err }↵}↵↵fn expect_index_err(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → kir_locals.CodegenError {↵    do {↵        let _ ? ← kir_index.emit_proven_index_expr(w, decoded, report, node_id)↵        panic "expected index CodegenError"↵    }↵    catch err { return err }↵}↵↵fn expect_var_stmt_err(mut kir_locals.BodyWriter w, body.Node stmt) → kir_locals.CodegenError {↵    do {↵        kir_locals.emit_var_stmt(mut w, stmt)↵        panic "expected var CodegenError"↵    }↵    catch err { return err }↵}↵↵fn expect_const_err(body.Node node) → kir_locals.CodegenError {↵    do {↵        let _ ? ← kir_locals.format_const_expr(node)↵        panic "expected const CodegenError"↵    }↵    catch err { return err }↵}↵↵fn expect_scalar_ty_err(string ty) → kir_locals.CodegenError {↵    do {↵        let _ ? ← kir_locals.wgsl_scalar_type(ty)↵        panic "expected scalar type CodegenError"↵    }↵    catch err { return err }↵}↵↵fn sexp_buf(string name, string access, string scalar_ty) → string {↵    return «(object ("Buffer" (object ("access" (string "» + access + «")) ("align" (string "Element")) ("elem" (object ("Value" (object ("Scalar" (string "» + scalar_ty + «")))))) ("name" (string "» + name + «")))))»↵}↵↵fn sexp_storage_doc(string stage_name, string scalar_ty, bool used) → string {↵    let string p_arr ← «(array » + sexp_buf("b0", "Read", scalar_ty) + «)»↵    let string load_s ← «(object ("Let" (object ("value" (object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "0")))))))) ("param" (string "b0")))))) ("width" (string "W1")))))) ("var" (number 0))))) »↵    let string body_arr ← «(array » + (when used then load_s else "") + «(string "Return"))»↵    return «+++ toml↵↵+++ sexp kir↵(kir-programs↵(kir (object ("program" (object ("determinism" (string "Bounded")) ("extent_map" (object ("entries" (array)))) ("name" (string "» + stage_name + «")) ("scratch" (array)) ("selection" (null)) ("stages" (array (object ("launch" (object ("grid" (array (object ("Literal" (number 1))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))) ("workgroup" (array (object ("Literal" (number 64))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))))) ("span" (object ("First" (object ("reason" (string "Unstated")))))) ("work" (object ("Kernel" (object ("assumptions" (array)) ("body" » + body_arr + «) ("domain" (string "Lane")) ("name" (string "» + stage_name + «")) ("params" » + p_arr + «) ("private" (array)) ("shared" (array)) ("signature" » + p_arr + «)))))))) ("target" (string "wgsl")) ("tier" (string "Default")))) ("schema" (number 1)) ("target" (string "{\"schema\":1,\"id\":\"wgsl\",\"kind\":\"wgsl\",\"subgroup_width\":1,\"max_workgroup\":256,\"max_grid\":[65535,65535,65535],\"shared_bytes\":16384,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"natural\",\"uniform_control_required\":true,\"fragments\":[],\"routines\":[],\"math_library\":\"wgsl-builtins\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[\"shared-memory\",\"workgroup-barrier\",\"subgroup-fold\",\"atomic-workgroup\",\"atomic-device\",\"dot\",\"packed\"]}"))))↵)↵»↵}↵↵fn assert_unproved_addr(mut BodyBuilder b, list<signed> roots, signed idx_id, string shape) → void {↵    let body.Body decoded ← finish_body(mut b, roots)↵    let kir_admit.AdmittedStage stage ← make_stage("p_addr", "k_addr", 1, 64)↵    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, stage.launch)↵    assert ¬ report.ok↵    assert report.refusal_shape ≡ shape↵    let kir_locals.BodyWriter w ← make_writer(stage, decoded)↵    let kir_locals.CodegenError eb ← expect_bounds_err(report)↵    assert eb.issue ≡ "wgsl_kir_wide_refused" and eb.shape ≡ shape↵    let kir_locals.CodegenError ebuf ← expect_buf_err(w, decoded, report, idx_id)↵    assert ebuf.issue ≡ "wgsl_kir_wide_refused"↵    let kir_locals.CodegenError eidx ← expect_index_err(w, decoded, report, idx_id)↵    assert eidx.issue ≡ "wgsl_kir_wide_refused" and eidx.shape ≡ shape↵}↵»
+}
+
+fn probe_check_fns() → string {
+    return «@ public↵fn run_positive_checks(string flat_doc, string nondiv_doc, string live_doc) → void {↵    for from [flat_doc, nondiv_doc, live_doc] let doc {↵        let string wgsl ← lower_positive_doc(doc)↵        assert wgsl.contains("@compute @workgroup_size(")↵        assert wgsl.contains("u32")↵        assert wgsl.contains("i32")↵    }↵}↵↵@ public↵fn run_feature_refusal_checks(string base_doc) → void {↵    for from ["int64", "float64"] let feat {↵        let string bad_doc ← base_doc.replace(«\"packed\"», «\"» + feat + «\"»)↵        let kir_doc.KirEmitResult res ← kir_doc.emit_kir_bytes(text.encode(bad_doc), false)↵        assert ¬ res.ok↵        assert res.status ≡ 2↵        assert res.output ≡ ""↵        assert res.refusal_json.contains(«"issue":"wgsl_kir_target_refused"»)↵        assert res.refusal_json.contains(«"shape":"target-descriptor"»)↵        assert res.refusal_json.contains(feat)↵        let DecodedBundle raw ← decode_kir_bundle(bad_doc, false)↵        let kir_admit.AdmitError err ← expect_admit_err(raw.program, raw.target)↵        assert err.issue ≡ "wgsl_kir_target_refused"↵        assert err.shape ≡ "target-descriptor"↵    }↵}↵↵@ public↵fn run_binding_refusal_checks() → void {↵    for from ["I64", "U64", "F64"] let ty {↵        for from [true, false] let used {↵            let DecodedBundle fx ← decode_kir_bundle(sexp_storage_doc("k_bind", ty, used), false)↵            mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()↵            let kir_bindings.BindingError err ← expect_binding_err(fx.tree, fx.stage, fx.decoded, mut mod_names)↵            assert err.issue ≡ "wgsl_kir_binding_refused"↵            assert err.shape ≡ "storage-type"↵            assert err.message.contains(ty)↵            assert kir_names.lookup_resource(mod_names, "b0") ≡ null↵        }↵    }↵}↵↵@ public↵fn run_escaping_store_checks() → void {↵    for from ["I64", "U64"] let wide_ty {↵        mut BodyBuilder b ← new_builder()↵        let signed idx0 ← add_int(mut b, "U32", "0")↵        let signed tiny ← add_int(mut b, wide_ty, "5")↵        let signed st ← add_store(mut b, "b0", idx0, tiny)↵        let body.Body decoded ← finish_body(mut b, [st])↵        let kir_admit.AdmittedStage stage ← make_stage("p_esc", "k_esc", 1, 64)↵        let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, stage.launch)↵        assert ¬ report.ok↵        assert report.refusal_shape ≡ "escaping-wide-value"↵        assert kir_bounds.node_narrowed_type(report, tiny) ≡ null↵        let kir_locals.CodegenError eb ← expect_bounds_err(report)↵        assert eb.issue ≡ "wgsl_kir_wide_refused" and eb.shape ≡ "escaping-wide-value"↵        let kir_locals.BodyWriter w ← make_writer(stage, decoded)↵        let kir_locals.CodegenError ei ← expect_index_err(w, decoded, report, tiny)↵        assert ei.issue ≡ "wgsl_kir_wide_refused" and ei.shape ≡ "escaping-wide-value"↵    }↵}↵↵@ public↵fn run_bypass_locals_and_f64_checks() → void {↵    let kir_admit.AdmittedStage stage ← make_stage("p_byp", "k_byp", 1, 64)↵    let body.Body empty_b ← body.Body { nodes ← [], roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }↵    mut kir_locals.BodyWriter w ← make_writer(stage, empty_b)↵    for from ["I64", "U64"] let ty {↵        mut BodyBuilder bv ← new_builder()↵        let signed d ← add_var_decl(mut bv, 1, ty)↵        let kir_locals.CodegenError ev ← expect_var_stmt_err(mut w, bv.nodes[d])↵        assert ev.issue ≡ "wgsl_kir_wide_refused" and ev.shape ≡ "wide-int-unproved"↵        mut BodyBuilder bl ← new_builder()↵        let signed c ← add_int(mut bl, ty, "5")↵        let kir_locals.CodegenError ec ← expect_const_err(bl.nodes[c])↵        assert ec.issue ≡ "wgsl_kir_wide_refused" and ec.shape ≡ "wide-int-unproved"↵        assert (expect_scalar_ty_err(ty)).issue ≡ "wgsl_kir_wide_refused"↵    }↵    mut BodyBuilder bf ← new_builder()↵    let signed df ← add_var_decl(mut bf, 2, "F64")↵    let kir_locals.CodegenError efv ← expect_var_stmt_err(mut w, bf.nodes[df])↵    assert efv.issue ≡ "wgsl_kir_type_refused" and efv.shape ≡ "unsupported-f64"↵    mut BodyBuilder bfl ← new_builder()↵    let signed lf ← add_f64(mut bfl, "4607182418800017408")↵    let kir_locals.CodegenError efl ← expect_const_err(bfl.nodes[lf])↵    assert efl.issue ≡ "wgsl_kir_type_refused" and efl.shape ≡ "unsupported-f64"↵    let kir_locals.CodegenError eft ← expect_scalar_ty_err("F64")↵    assert eft.issue ≡ "wgsl_kir_type_refused" and eft.shape ≡ "unsupported-f64"↵}↵↵@ public↵fn run_unproved_address_checks() → void {↵    mut BodyBuilder b_load ← new_builder()↵    let signed z0 ← add_int(mut b_load, "U32", "0")↵    let signed ld ← add_load(mut b_load, "b0", z0)↵    let signed conv_ld ← add_convert(mut b_load, "I64", ld, "Plain", false)↵    let signed zf_ld ← add_f32(mut b_load, "0")↵    let signed st_ld ← add_store(mut b_load, "b1", conv_ld, zf_ld)↵    assert_unproved_addr(mut b_load, [st_ld], conv_ld, "unproved-range")↵    mut BodyBuilder b_ov ← new_builder()↵    let signed lhs ← add_int(mut b_ov, "I64", "2000000000")↵    let signed three ← add_int(mut b_ov, "I64", "3")↵    let signed mul ← add_arith(mut b_ov, "Mul", lhs, three)↵    let signed six_b ← add_int(mut b_ov, "I64", "6000000000")↵    let signed sub ← add_arith(mut b_ov, "Sub", mul, six_b)↵    let signed zf_ov ← add_f32(mut b_ov, "0")↵    let signed st_ov ← add_store(mut b_ov, "b0", sub, zf_ov)↵    assert_unproved_addr(mut b_ov, [st_ov], sub, "intermediate-overflow")↵    mut BodyBuilder b_u32p1 ← new_builder()↵    let signed over_u32 ← add_int(mut b_u32p1, "U64", "4294967296")↵    let signed zf_u32p1 ← add_f32(mut b_u32p1, "0")↵    let signed st_u32p1 ← add_store(mut b_u32p1, "b0", over_u32, zf_u32p1)↵    assert_unproved_addr(mut b_u32p1, [st_u32p1], over_u32, "bounds-exceed-32bit")↵    mut BodyBuilder b_wrap ← new_builder()↵    let signed tid ← add_axis(mut b_wrap, "ThreadId", "X")↵    let signed conv_wrap ← add_convert(mut b_wrap, "I64", tid, "Wrapping", false)↵    let signed zf_wrap ← add_f32(mut b_wrap, "0")↵    let signed st_wrap ← add_store(mut b_wrap, "b0", conv_wrap, zf_wrap)↵    assert_unproved_addr(mut b_wrap, [st_wrap], conv_wrap, "unsupported-policy")↵}↵»
+}
+
+fn probe_entry_and_tests(string data_dir) → string {
+    let string flat_p ← path.join([data_dir, "flat_copy.kir"])
+    let string nondiv_p ← path.join([data_dir, "nondiv_transform.kir"])
+    let string live_p ← path.join([data_dir, "live_f32.kir"])
+    return "main {\n    let string flat_doc ← fs.read_file<string>(\"§\") ⊥ \"\"\n    let string nondiv_doc ← fs.read_file<string>(\"§\") ⊥ \"\"\n    let string live_doc ← fs.read_file<string>(\"§\") ⊥ \"\"\n    run_positive_checks(flat_doc, nondiv_doc, live_doc)\n    run_feature_refusal_checks(flat_doc)\n    run_binding_refusal_checks()\n    run_escaping_store_checks()\n    run_bypass_locals_and_f64_checks()\n    run_unproved_address_checks()\n}\n\n+++ faber test\nimport from \"faber:fs\" let tfs\ntest \"positive boundary narrows compiler-generated wide lane indices\" {\n    run_positive_checks(tfs.read_file<string>(\"§\") ⊥ \"\", tfs.read_file<string>(\"§\") ⊥ \"\", tfs.read_file<string>(\"§\") ⊥ \"\")\n}\ntest \"direct KIR admission refuses int64 and float64 descriptor features\" {\n    run_feature_refusal_checks(tfs.read_file<string>(\"§\") ⊥ \"\")\n}\ntest \"direct KIR binding planner refuses I64, U64, and F64 buffers\" {\n    run_binding_refusal_checks()\n}\ntest \"direct KIR bounds and index refuse Store.value wide escapes\" {\n    run_escaping_store_checks()\n}\ntest \"direct KIR locals refuse unnarrowed I64/U64 and F64 literals\" {\n    run_bypass_locals_and_f64_checks()\n}\ntest \"direct KIR bounds and index refuse unproved addresses\" {\n    run_unproved_address_checks()\n}\n"(flat_p, nondiv_p, live_p, flat_p, nondiv_p, live_p, flat_p)
+}
+
+fn write_probe_package(string tmp_dir, string flat_doc, string nondiv_doc, string live_doc) → string {
+    let string src_dir ← path.join([tmp_dir, "src"])
+    let string data_dir ← path.join([tmp_dir, "data"])
+    let string wgsl_src ← path.join([resolve_wgsl_root(), "src"])
+    let string rel_src ← relative_path_between(tmp_dir, wgsl_src)
+    let string probe_fab ← path.join([src_dir, "main.fab"])
+    let list<string> parts ← [probe_header_and_helpers(), probe_lowering_helpers(), probe_builder_helpers(), probe_refusal_helpers(), probe_check_fns(), probe_entry_and_tests(data_dir)]
+
+    do {
+        fs.create_dir(src_dir)
+        fs.create_dir(data_dir)
+        fs.write_file(path.join([tmp_dir, "faber.toml"]), probe_manifest_toml(rel_src))
+        fs.write_file(path.join([data_dir, "flat_copy.kir"]), flat_doc)
+        fs.write_file(path.join([data_dir, "nondiv_transform.kir"]), nondiv_doc)
+        fs.write_file(path.join([data_dir, "live_f32.kir"]), live_doc)
+        fs.write_file(probe_fab, parts.join("\n"))
+    }
+    catch err {
+        let _ ? ← err
+        return ""
+    }
+
+    return probe_fab
+}
+
+@ public
+fn verify_compiler_layer_gate() → void {
+    let list<list<string>> cases ← [["i64_lane.fab", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵kernel i64_lane(tensor<i64, [64]> a, mut tensor<i64, [64]> o) → void {↵    for from a at [i] thread lane let x {↵        o[[i]] ← x + 1↵    }↵}↵», "Int64", "int64"], ["u64_pack.fab", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵kernel u64_pack(tensor<u64, [64]> a, mut tensor<u64, [64]> o) → void {↵    for from a at [i] thread lane let x {↵        o[[i]] ← ((x ∧ 255) ⇐ 8) ∨ 1↵    }↵}↵», "Int64", "int64"], ["f64_lane.fab", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵kernel f64_lane(tensor<f64, [64]> a, mut tensor<f64, [64]> o) → void {↵    for from a at [i] thread lane let x {↵        o[[i]] ← x * 2.0↵    }↵}↵», "Float64", "float64"], ["i64_local_in_f32.fab", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵kernel i64_local(tensor<f32, [64]> a, mut tensor<f32, [64]> o) → void {↵    for from a at [i] thread lane let x {↵        let i64 n ← 7↵        o[[i]] ← x + (n ↦ f32)↵    }↵}↵», "Int64", "int64"]]
+
+    for from cases let c {
+        let CommandCapture cap ← emit_wgsl_kir_on_source("wgsl-int64-gate-", c[0], c[1])
+        assert cap.status ≢ 0
+        assert cap.stdout_text ≡ ""
+        assert ¬ cap.stdout_text.contains("+++ sexp kir")
+        assert ¬ cap.stderr_text.contains("+++ sexp kir")
+        assert cap.stderr_text.contains("wgsl")
+        assert cap.stderr_text.contains(c[2]) or cap.stderr_text.contains(c[3])
+    }
+}
+
+@ public
+fn verify_wgsl_cli_feature_refusal() → void {
+    let string base_doc ← read_kir_fixture("flat_copy.kir")
+    assert base_doc.length() ≻ 0
+
+    for from ["int64", "float64"] let feat {
+        let string bad_doc ← base_doc.replace(«\"packed\"», «\"§\"»(feat))
+        let CommandCapture cap ← run_wgsl_cli_kir(bad_doc)
+        assert cap.status ≡ 2
+        assert cap.stdout_text ≡ ""
+        assert cap.stderr_text.contains(«"issue":"wgsl_kir_target_refused"»)
+        assert cap.stderr_text.contains(«"shape":"target-descriptor"»)
+        assert cap.stderr_text.contains(feat)
+    }
+}
+
+@ public
+fn verify_mounted_wgsl_emitter_suite() → void {
+    let string legal_src ← «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵kernel f32_lane_transform(tensor<f32, [70]> src, mut tensor<f32, [70]> dst) → void {↵    for from src at [i] thread lane let x {↵        dst[[i]] ← x * 2.0 + 1.0↵    }↵}↵»
+    let CommandCapture live ← emit_wgsl_kir_on_source("wgsl-int64-pos-", "legal_f32.fab", legal_src)
+    assert live.status ≡ 0
+    assert live.stderr_text ≡ ""
+    assert live.stdout_text.contains("+++ sexp kir")
+    assert live.stdout_text.contains(«("to" (string "U64"))»)
+    assert live.stdout_text.contains(«("to" (string "I64"))»)
+
+    let string flat_doc ← read_kir_fixture("flat_copy.kir")
+    let string nondiv_doc ← read_kir_fixture("nondiv_transform.kir")
+    assert flat_doc.length() ≻ 0
+    assert nondiv_doc.length() ≻ 0
+
+    let string tmp_dir ← fs.create_temp_dir("", "wgsl-int64-probe-") ⊥ ""
+    assert tmp_dir ≢ ""
+    let string probe_fab ← write_probe_package(tmp_dir, flat_doc, nondiv_doc, live.stdout_text)
+    mut CommandCapture res ← CommandCapture { status ← -1, stdout_text ← "", stderr_text ← "" }
+
+    if probe_fab ≢ "" {
+        mut list<string> cmd ← [faber_bin(), "test"]
+        let string lh ← lib_home()
+
+        if lh.length() ≻ 0 {
+            cmd.append("--library-home")
+            cmd.append(lh)
+        }
+
+        cmd.append(probe_fab)
+        res ← capture_cmd(cmd, "")
+    }
+
+    fs.remove_tree(tmp_dir) ⊥ pass
+    assert probe_fab ≢ ""
+    assert res.status ≡ 0
+    assert res.stdout_text.contains("6 passed; 0 failed")
+}
+
+main {
+    verify_compiler_layer_gate()
+    verify_wgsl_cli_feature_refusal()
+    verify_mounted_wgsl_emitter_suite()
+    console.out ⇇ "PASS wgsl int64 boundary suite\n"
+}
+
++++ faber test
+test "compiler layer gate refuses i64, u64, and f64 kernels with empty stdout" {
+    verify_compiler_layer_gate()
+}
+
+test "WGSL emitter CLI refuses direct KIR with int64 or float64 descriptor features" {
+    verify_wgsl_cli_feature_refusal()
+}
+
+test "positive narrowing and direct KIR emitter refusals pass across all WGSL layers" {
+    verify_mounted_wgsl_emitter_suite()
+}

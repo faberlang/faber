@@ -229,7 +229,9 @@ impl SelfWriteScan<'_> {
         if class_def(self.types, ty).is_some_and(|def| self.known.contains(&(def, name))) {
             return true;
         }
-        lookup_method_for_type_id(ty, self.types, self.interner.resolve(name), arg_count)
+        let method_name =
+            crate::passes::shared::normalize_power_glyph_name(self.interner.resolve(name));
+        lookup_method_for_type_id(ty, self.types, method_name, arg_count)
             .is_some_and(is_mutating_receiver)
     }
 }

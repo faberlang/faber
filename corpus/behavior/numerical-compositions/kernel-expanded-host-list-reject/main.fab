@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+diagnostics = ["E0679"]
+summary = "Preserve E0679 rejection for a real host list binding passed to kernel tensor expansion."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel host_list(tf32[2, 3] x, tf32[2, 1] means) → tf32[2, 3] {
+    let list<signed> dims ← [2, 3]
+    return x - means.expanded(dims)
+}
+
+main {
+    let tf32[2, 3] x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tf32[2, 1] means ↤ [3.0, 8.0]
+    console.out ⇇ "§\n"(host_list(x, means))
+}

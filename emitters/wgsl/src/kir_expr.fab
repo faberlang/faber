@@ -1,0 +1,1011 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pure typed WGSL scalar expression emitter over decoded KIR nodes:
+# arithmetic, unary, comparison, eager-safe selection, and plain scalar conversions.
+
+import from "faber:kir/body"
+import from "./kir_entry"
+import from "./kir_locals"
+import from "./kir_names"
+
+const list<string> SCALAR_WGSL_TYPES = ["f32", "i32", "u32", "bool"]
+
+const list<string> SAFE_EAGER_ARITH_OPS = ["Add", "Sub", "Mul", "BitAnd", "BitOr", "BitXor", "And", "Or"]
+
+fn make_error(string category, string issue, string shape, string message) → kir_locals.CodegenError {
+    return kir_locals.CodegenError { category ← category, issue ← issue, shape ← shape, message ← message }
+}
+
+fn type_error(string shape, string message) → kir_locals.CodegenError {
+    return make_error("unsupported", "wgsl_kir_type_refused", shape, message)
+}
+
+fn op_error(string shape, string message) → kir_locals.CodegenError {
+    return make_error("unsupported", "wgsl_kir_op_refused", shape, message)
+}
+
+fn select_error(string shape, string message) → kir_locals.CodegenError {
+    return make_error("unsupported", "wgsl_kir_select_refused", shape, message)
+}
+
+fn convert_error(string shape, string message) → kir_locals.CodegenError {
+    return make_error("unsupported", "wgsl_kir_convert_refused", shape, message)
+}
+
+fn expr_error(string category, string shape, string message) → kir_locals.CodegenError {
+    return make_error(category, "wgsl_kir_expr_refused", shape, message)
+}
+
+fn ref_error(string shape, string message) → kir_locals.CodegenError {
+    return make_error("invalid", "wgsl_kir_ref_error", shape, message)
+}
+
+fn stmt_error(string category, string shape, string message) → kir_locals.CodegenError {
+    return make_error(category, "wgsl_kir_stmt_refused", shape, message)
+}
+
+fn float_arith_symbol(string op) → string ⇥ kir_locals.CodegenError {
+    switch op {
+        case "Add" then return "+"
+        case "Sub" then return "-"
+        case "Mul" then return "*"
+        case "Div" then return "/"
+        case "Rem" then throw op_error("unsupported-float-rem", "floating-point `Rem` is unsupported in pure WGSL scalar expressions")
+        case "WrapAdd", "WrapSub", "WrapMul", "WrapShl" then throw op_error("unsupported-overflow-op", "overflow policy op `§` is unsupported on `f32` in WGSL"(op))
+        case "Shl", "Shr" then throw op_error("unsupported-shift", "shift op `§` is unsupported on `f32` in WGSL"(op))
+        default then throw op_error("unsupported-op", "arithmetic op `§` is unsupported on `f32` in WGSL"(op))
+    }
+}
+
+fn int_arith_symbol(string op, string wgsl_ty) → string ⇥ kir_locals.CodegenError {
+    switch op {
+        case "Add" then return "+"
+        case "Sub" then return "-"
+        case "Mul" then return "*"
+        case "BitAnd" then return "&"
+        case "BitOr" then return "|"
+        case "BitXor" then return "^"
+        case "Div", "Rem" then throw op_error("unsupported-int-div", "integer `§` on `§` is refused on WGSL (WGSL `/` truncates toward zero while Faber floors toward -inf)"(op, wgsl_ty))
+        case "WrapAdd", "WrapSub", "WrapMul", "WrapShl" then throw op_error("unsupported-overflow-op", "explicit wrapping op `§` on `§` is refused on WGSL"(op, wgsl_ty))
+        case "Shl", "Shr" then throw op_error("unsupported-shift", "shift op `§` on `§` is refused on WGSL"(op, wgsl_ty))
+        default then throw op_error("unsupported-op", "arithmetic op `§` is unsupported on `§` in WGSL"(op, wgsl_ty))
+    }
+}
+
+fn bool_arith_symbol(string op) → string ⇥ kir_locals.CodegenError {
+    switch op {
+        case "And" then return "&&"
+        case "Or" then return "||"
+        case "WrapAdd", "WrapSub", "WrapMul", "WrapShl" then throw op_error("unsupported-overflow-op", "overflow op `§` is unsupported on `bool` in WGSL"(op))
+        case "Shl", "Shr" then throw op_error("unsupported-shift", "shift op `§` is unsupported on `bool` in WGSL"(op))
+        default then throw op_error("unsupported-op", "arithmetic op `§` is unsupported on `bool` in WGSL"(op))
+    }
+}
+
+@ public
+fn emit_arith_op(string op, kir_locals.TypedExpr lhs, kir_locals.TypedExpr rhs) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if lhs.wgsl_ty ≢ rhs.wgsl_ty then throw type_error("type-mismatch", "binary op `§` operand type mismatch: `§` vs `§`"(op, lhs.wgsl_ty, rhs.wgsl_ty))
+
+    mut string symbol ← ""
+
+    switch lhs.wgsl_ty {
+        case "f32" then symbol ← float_arith_symbol(op)
+        case "i32", "u32" then symbol ← int_arith_symbol(op, lhs.wgsl_ty)
+        case "bool" then symbol ← bool_arith_symbol(op)
+        default then throw type_error("unsupported-type", "binary op `§` unsupported on scalar type `§`"(op, lhs.wgsl_ty))
+    }
+
+    return kir_locals.TypedExpr { code ← "(§ § §)"(lhs.code, symbol, rhs.code), wgsl_ty ← lhs.wgsl_ty }
+}
+
+@ public
+fn emit_unary_op(string op, kir_locals.TypedExpr val) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    switch op {
+        case "Neg" {
+            if val.wgsl_ty ∉ ["f32", "i32"] then throw op_error("unsupported-op", "unary `Neg` is unsupported on `§` in WGSL"(val.wgsl_ty))
+
+            return kir_locals.TypedExpr { code ← "(-§)"(val.code), wgsl_ty ← val.wgsl_ty }
+        }
+        case "Not" {
+            if val.wgsl_ty ≢ "bool" then throw op_error("unsupported-op", "unary `Not` requires `bool`, got `§`"(val.wgsl_ty))
+
+            return kir_locals.TypedExpr { code ← "(!§)"(val.code), wgsl_ty ← "bool" }
+        }
+        case "BitNot" {
+            if val.wgsl_ty ∉ ["i32", "u32"] then throw op_error("unsupported-op", "unary `BitNot` requires integer `i32` or `u32`, got `§`"(val.wgsl_ty))
+
+            return kir_locals.TypedExpr { code ← "(~§)"(val.code), wgsl_ty ← val.wgsl_ty }
+        }
+        default then throw op_error("unsupported-op", "unary op `§` is unsupported in WGSL"(op))
+    }
+}
+
+fn compare_symbol(string op, string wgsl_ty) → string ⇥ kir_locals.CodegenError {
+    switch op {
+        case "Eq" then return "=="
+        case "Ne" then return "!="
+        case "Lt" {
+            if wgsl_ty ≡ "bool" then throw op_error("unsupported-op", "ordered comparison `Lt` is unsupported on `bool` in WGSL")
+
+            return "<"
+        }
+        case "Le" {
+            if wgsl_ty ≡ "bool" then throw op_error("unsupported-op", "ordered comparison `Le` is unsupported on `bool` in WGSL")
+
+            return "<="
+        }
+        case "Gt" {
+            if wgsl_ty ≡ "bool" then throw op_error("unsupported-op", "ordered comparison `Gt` is unsupported on `bool` in WGSL")
+
+            return ">"
+        }
+        case "Ge" {
+            if wgsl_ty ≡ "bool" then throw op_error("unsupported-op", "ordered comparison `Ge` is unsupported on `bool` in WGSL")
+
+            return ">="
+        }
+        default then throw op_error("unsupported-op", "comparison op `§` is unsupported in WGSL"(op))
+    }
+}
+
+@ public
+fn emit_compare_op(string op, kir_locals.TypedExpr lhs, kir_locals.TypedExpr rhs) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if lhs.wgsl_ty ≢ rhs.wgsl_ty then throw type_error("type-mismatch", "comparison `§` operand type mismatch: `§` vs `§`"(op, lhs.wgsl_ty, rhs.wgsl_ty))
+
+    if lhs.wgsl_ty ∉ SCALAR_WGSL_TYPES then throw type_error("unsupported-type", "comparison `§` unsupported on scalar type `§`"(op, lhs.wgsl_ty))
+
+    let string symbol ← compare_symbol(op, lhs.wgsl_ty)
+    return kir_locals.TypedExpr { code ← "(§ § §)"(lhs.code, symbol, rhs.code), wgsl_ty ← "bool" }
+}
+
+@ public
+fn emit_select_op(kir_locals.TypedExpr cond, kir_locals.TypedExpr then_val, kir_locals.TypedExpr else_val) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if cond.wgsl_ty ≢ "bool" then throw type_error("type-mismatch", "`Select` condition must be `bool`, got `§`"(cond.wgsl_ty))
+
+    if then_val.wgsl_ty ≢ else_val.wgsl_ty then throw type_error("type-mismatch", "`Select` arm type mismatch: then `§` vs otherwise `§`"(then_val.wgsl_ty, else_val.wgsl_ty))
+
+    if then_val.wgsl_ty ∉ SCALAR_WGSL_TYPES then throw type_error("unsupported-type", "`Select` unsupported on scalar type `§`"(then_val.wgsl_ty))
+
+    return kir_locals.TypedExpr { code ← "select(§, §, §)"(else_val.code, then_val.code, cond.code), wgsl_ty ← then_val.wgsl_ty }
+}
+
+fn check_eager_safe_node(body.Node node, signed node_id) → void ⇥ kir_locals.CodegenError {
+    switch node.kind {
+        case "Const", "Var", "GroupId", "ThreadId", "GroupSize", "Unary", "Compare", "Select" then return
+        case "Convert" {
+            if node.policy ≢ "Plain" or node.policy_ranged {
+                throw select_error("unsafe-eager-select", "`Select` arm contains non-plain or ranged `Convert` at node `§` (policy `§`), which is unsafe for eager WGSL `select`"(node_id, node.policy))
+            }
+
+            return
+        }
+        case "Arith" {
+            if node.op ∈ SAFE_EAGER_ARITH_OPS then return
+
+            throw select_error("unsafe-eager-select", "`Select` arm contains potentially trapping or unsupported `Arith` op `§` at node `§`, which is unsafe for eager WGSL `select`"(node.op, node_id))
+        }
+        default then throw select_error("unsafe-eager-select", "`Select` arm contains potentially trapping or effectful node kind `§` at node `§`, which is unsafe for eager WGSL `select`"(node.kind, node_id))
+    }
+}
+
+@ public
+fn check_eager_safe_subtree(body.Body decoded, signed root_id) → void ⇥ kir_locals.CodegenError {
+    mut list<signed> pending ← [root_id]
+    mut set<signed> seen ← empty
+    mut signed cursor ← 0
+
+    for ∞ while cursor ≺ pending.length() {
+        let signed nid ← pending[cursor]
+        cursor ↑
+
+        if nid ≺ 0 or nid ≽ decoded.nodes.length() {
+            throw ref_error("invalid-node", "expression node id `§` out of range in `Select` arm"(nid))
+        }
+
+        if seen.has(nid) then continue
+
+        seen.add(nid)
+        let body.Node node ← decoded.nodes[nid]
+        check_eager_safe_node(node, nid)
+
+        for from node.children let child_id {
+            pending.append(child_id)
+        }
+    }
+}
+
+@ public
+fn emit_convert_op(string target_kir_ty, string policy, bool policy_ranged, string rounding, kir_locals.TypedExpr src) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if policy ≢ "Plain" or policy_ranged {
+        throw convert_error("unsupported-convert-policy", "scalar `Convert` requires unranged `Plain` policy on WGSL (got `§`)"(policy))
+    }
+
+    let string dst_ty ← kir_locals.wgsl_scalar_type(target_kir_ty)
+
+    if src.wgsl_ty ≡ dst_ty then return src
+
+    if dst_ty ≡ "f32" and src.wgsl_ty ∈ ["i32", "u32"] {
+        if rounding ≢ "NearestEven" then throw convert_error("unsupported-rounding", "integer-to-`f32` `Convert` requires `NearestEven` rounding on WGSL (got `§`)"(rounding))
+
+        return kir_locals.TypedExpr { code ← "f32(§)"(src.code), wgsl_ty ← "f32" }
+    }
+
+    throw convert_error("unsupported-convert", "unchecked scalar `Convert` from `§` to `§` is refused on WGSL"(src.wgsl_ty, dst_ty))
+}
+
+@ public
+fn emit_scalar_convert(kir_locals.BodyWriter w, body.Body decoded, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.children.length() ≢ 1 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `Convert` requires 1 operand, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    if node.policy ≢ "Plain" or node.policy_ranged {
+        throw convert_error("unsupported-convert-policy", "program `§`, stage `§`: `Convert` requires unranged `Plain` policy on WGSL (got `§`)"(w.entry.program_name, w.entry.logical_name, node.policy))
+    }
+
+    let string ? ← kir_locals.wgsl_scalar_type(node.ty)
+    let kir_locals.TypedExpr src ← emit_pure_expr(w, decoded, node.children[0])
+    return emit_convert_op(node.ty, node.policy, node.policy_ranged, node.rounding, src)
+}
+
+fn emit_unary_node(kir_locals.BodyWriter w, body.Body decoded, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.children.length() ≢ 1 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `Unary` requires 1 operand, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    let kir_locals.TypedExpr val ← emit_pure_expr(w, decoded, node.children[0])
+    return emit_unary_op(node.op, val)
+}
+
+fn emit_binary_node(kir_locals.BodyWriter w, body.Body decoded, body.Node node, bool is_compare) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.children.length() ≢ 2 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `§` requires 2 operands, got §"(w.entry.program_name, w.entry.logical_name, node.kind, node.children.length()))
+
+    let kir_locals.TypedExpr lhs ← emit_pure_expr(w, decoded, node.children[0])
+    let kir_locals.TypedExpr rhs ← emit_pure_expr(w, decoded, node.children[1])
+
+    if is_compare then return emit_compare_op(node.op, lhs, rhs)
+
+    return emit_arith_op(node.op, lhs, rhs)
+}
+
+fn emit_select_node(kir_locals.BodyWriter w, body.Body decoded, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node.children.length() ≢ 3 then throw expr_error("invalid", "malformed-expr", "program `§`, stage `§`: `Select` requires 3 operands, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    check_eager_safe_subtree(decoded, node.children[1])
+    check_eager_safe_subtree(decoded, node.children[2])
+    let kir_locals.TypedExpr cond ← emit_pure_expr(w, decoded, node.children[0])
+    let kir_locals.TypedExpr then_val ← emit_pure_expr(w, decoded, node.children[1])
+    let kir_locals.TypedExpr else_val ← emit_pure_expr(w, decoded, node.children[2])
+    return emit_select_op(cond, then_val, else_val)
+}
+
+@ public
+fn emit_pure_expr(kir_locals.BodyWriter w, body.Body decoded, signed node_id) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
+        throw ref_error("invalid-node", "program `§`, stage `§`: expression node id `§` out of range"(w.entry.program_name, w.entry.logical_name, node_id))
+    }
+
+    let body.Node node ← decoded.nodes[node_id]
+
+    switch node.kind {
+        case "Const", "Var", "GroupId", "ThreadId", "GroupSize" then return kir_locals.emit_scalar_expr(w, decoded, node_id)
+        case "Unary" then return emit_unary_node(w, decoded, node)
+        case "Arith" then return emit_binary_node(w, decoded, node, false)
+        case "Compare" then return emit_binary_node(w, decoded, node, true)
+        case "Select" then return emit_select_node(w, decoded, node)
+        case "Convert" then return emit_scalar_convert(w, decoded, node)
+        default then throw make_error("not_yet", "wgsl_kir_not_implemented", node.kind, "program `§`, stage `§`: KIR expression kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, node.kind))
+    }
+}
+
+fn emit_body_line(mut kir_locals.BodyWriter w, string stmt_text) → void {
+    if stmt_text ≡ "" {
+        w.lines.append("")
+        return
+    }
+
+    if w.indent ≼ 0 {
+        w.lines.append(stmt_text)
+        return
+    }
+
+    mut list<string> parts ← []
+
+    for range 0 ‥ w.indent {
+        parts.append("    ")
+    }
+
+    w.lines.append("§§"(parts.join(""), stmt_text))
+}
+
+fn emit_pure_let_stmt(mut kir_locals.BodyWriter w, body.Body decoded, body.Node node) → void ⇥ kir_locals.CodegenError {
+    if node.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Let` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    let kir_locals.TypedExpr rhs ← emit_pure_expr(w, decoded, node.children[0])
+    let kir_locals.LocalSlot slot ← kir_locals.declare_local(mut w, node.var, rhs.wgsl_ty, false)
+    emit_body_line(mut w, "let §: § = §;"(slot.wgsl_name, slot.wgsl_ty, rhs.code))
+}
+
+fn emit_pure_assign_stmt(mut kir_locals.BodyWriter w, body.Body decoded, body.Node node) → void ⇥ kir_locals.CodegenError {
+    let kir_locals.LocalSlot ∪ none found ← kir_locals.lookup_local(w, node.var)
+
+    if found ⊨ none then throw ref_error("undefined-local", "program `§`, stage `§`: assignment to undefined local var `§`"(w.entry.program_name, w.entry.logical_name, node.var))
+
+    let kir_locals.LocalSlot slot ↤ found
+
+    if ¬ slot.is_mutable then throw stmt_error("invalid", "immutable-assign", "program `§`, stage `§`: cannot assign to immutable local `§` (var_id §)"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, node.var))
+
+    if node.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Assign` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
+
+    let kir_locals.TypedExpr rhs ← emit_pure_expr(w, decoded, node.children[0])
+
+    if rhs.wgsl_ty ≢ slot.wgsl_ty then throw type_error("type-mismatch", "program `§`, stage `§`: cannot assign `§` expression to `§` local `§`"(w.entry.program_name, w.entry.logical_name, rhs.wgsl_ty, slot.wgsl_ty, slot.wgsl_name))
+
+    emit_body_line(mut w, "§ = §;"(slot.wgsl_name, rhs.code))
+}
+
+fn emit_pure_stmt(mut kir_locals.BodyWriter w, body.Body decoded, signed node_id) → void ⇥ kir_locals.CodegenError {
+    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
+        throw ref_error("invalid-node", "program `§`, stage `§`: statement node id `§` out of range"(w.entry.program_name, w.entry.logical_name, node_id))
+    }
+
+    let body.Node stmt ← decoded.nodes[node_id]
+
+    switch stmt.kind {
+        case "Var" then kir_locals.emit_var_stmt(mut w, stmt)
+        case "Let" then emit_pure_let_stmt(mut w, decoded, stmt)
+        case "Assign" then emit_pure_assign_stmt(mut w, decoded, stmt)
+        case "Return" then kir_locals.emit_return_stmt(mut w)
+        default then throw make_error("not_yet", "wgsl_kir_not_implemented", stmt.kind, "program `§`, stage `§`: KIR statement kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, stmt.kind))
+    }
+}
+
+fn emit_pure_block(mut kir_locals.BodyWriter w, body.Body decoded, list<signed> stmt_ids) → void ⇥ kir_locals.CodegenError {
+    for from stmt_ids let stmt_id {
+        emit_pure_stmt(mut w, decoded, stmt_id)
+    }
+}
+
+@ public
+fn emit_pure_module(kir_entry.EntryPlan entry, kir_names.KernelNames names, body.Body decoded) → string ⇥ kir_locals.CodegenError {
+    if decoded.nodes.length() ≡ 0 or decoded.nodes[0].kind ≢ "Block" {
+        throw stmt_error("invalid", "missing-root-block", "program `§`, stage `§`: KIR body missing root Block node"(entry.program_name, entry.logical_name))
+    }
+
+    mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(entry, names)
+    w.indent ← 0
+    emit_pure_block(mut w, decoded, decoded.nodes[0].children)
+    return kir_entry.emit_entry_module(entry, w.lines)
+}
+
++++ faber test
+import from "faber:fault"
+import from "faber:kir/body"
+import from "faber:process"
+import from "faber:value"
+import from "./kir_admit"
+import from "./kir_entry"
+import from "./kir_locals"
+import from "./kir_names"
+
+fn const_node(string op, string ty, string text) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← op
+    d.ty ← ty
+    d.text ← text
+    return body.freeze_node(d)
+}
+
+fn var_stmt_node(signed var_id, string type_kind, string ty) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Var", "stmt")
+    d.var ← var_id
+    d.type_kind ← type_kind
+    d.ty ← ty
+    return body.freeze_node(d)
+}
+
+fn let_stmt_node(signed var_id, signed expr_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Let", "stmt")
+    d.var ← var_id
+    d.children ← [expr_id]
+    return body.freeze_node(d)
+}
+
+fn assign_stmt_node(signed var_id, signed expr_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Assign", "stmt")
+    d.var ← var_id
+    d.children ← [expr_id]
+    return body.freeze_node(d)
+}
+
+fn var_expr_node(signed var_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Var", "expr")
+    d.var ← var_id
+    return body.freeze_node(d)
+}
+
+fn axis_expr_node(string kind, string axis) → body.Node {
+    mut body.NodeDraft d ← body.new_draft(kind, "expr")
+    d.op ← axis
+    return body.freeze_node(d)
+}
+
+fn unary_node(string op, signed child_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Unary", "expr")
+    d.op ← op
+    d.children ← [child_id]
+    return body.freeze_node(d)
+}
+
+fn binary_node(string kind, string op, signed lhs_id, signed rhs_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft(kind, "expr")
+    d.op ← op
+    d.children ← [lhs_id, rhs_id]
+    return body.freeze_node(d)
+}
+
+fn select_node(signed cond_id, signed then_id, signed else_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Select", "expr")
+    d.children ← [cond_id, then_id, else_id]
+    return body.freeze_node(d)
+}
+
+fn convert_node(string to_ty, string policy, bool ranged, string rounding, signed val_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Convert", "expr")
+    d.ty ← to_ty
+    d.policy ← policy
+    d.policy_ranged ← ranged
+    d.rounding ← rounding
+    d.children ← [val_id]
+    return body.freeze_node(d)
+}
+
+fn load_node(signed place_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Load", "expr")
+    d.width ← "W1"
+    d.align ← "Element"
+    d.children ← [place_id]
+    return body.freeze_node(d)
+}
+
+fn packed_load_node(signed place_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("PackedLoad", "expr")
+    d.width ← "W1"
+    d.align ← "Element"
+    d.children ← [place_id]
+    return body.freeze_node(d)
+}
+
+fn buffer_place_node(string param_name, signed idx_id) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Buffer", "place")
+    d.text ← param_name
+    d.children ← [idx_id]
+    return body.freeze_node(d)
+}
+
+fn math_node(string func_name, list<signed> arg_ids) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Math", "expr")
+    d.op ← func_name
+    d.children ← arg_ids
+    return body.freeze_node(d)
+}
+
+fn block_node(list<signed> children) → body.Node {
+    mut body.NodeDraft d ← body.new_draft("Block", "block")
+    d.children ← children
+    return body.freeze_node(d)
+}
+
+fn make_body(list<body.Node> nodes) → body.Body {
+    return body.Body { nodes ← nodes, roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+}
+
+fn make_plan_and_names(string prog_name, string stage_name, body.Body decoded) → kir_locals.BodyWriter {
+    let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 64, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← 64 }
+    let kir_admit.AdmittedStage stage ← kir_admit.AdmittedStage { program_name ← prog_name, stage_name ← stage_name, tier ← "Default", determinism ← "Bounded", launch ← launch }
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← prog_name, logical_name ← stage_name, wgsl_name ← stage_name, launch ← launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+    return kir_locals.new_body_writer(entry, k_names)
+}
+
+fn typed(string code, string ty) → kir_locals.TypedExpr {
+    return kir_locals.TypedExpr { code ← code, wgsl_ty ← ty }
+}
+
+fn expect_arith_error(string op, kir_locals.TypedExpr lhs, kir_locals.TypedExpr rhs) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_arith_op(op, lhs, rhs)
+        panic "expected emit_arith_op error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_unary_error(string op, kir_locals.TypedExpr val) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_unary_op(op, val)
+        panic "expected emit_unary_op error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_compare_error(string op, kir_locals.TypedExpr lhs, kir_locals.TypedExpr rhs) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_compare_op(op, lhs, rhs)
+        panic "expected emit_compare_op error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_select_op_error(kir_locals.TypedExpr cond, kir_locals.TypedExpr then_val, kir_locals.TypedExpr else_val) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_select_op(cond, then_val, else_val)
+        panic "expected emit_select_op error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_expr_error(kir_locals.BodyWriter w, body.Body decoded, signed node_id) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_pure_expr(w, decoded, node_id)
+        panic "expected emit_pure_expr error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_module_error(kir_entry.EntryPlan entry, kir_names.KernelNames names, body.Body decoded) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_pure_module(entry, names, decoded)
+        panic "expected emit_pure_module error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn validate_with_naga_if_present(string wgsl_src) → void {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(["naga", "--stdin-file-path", "kir_expr_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
+    }
+    catch err {
+        match err {
+            case fault.IoFault.NotFound let ? then return
+            case _ then panic "unexpected naga invocation failure"
+        }
+    }
+
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    assert status ≡ 0
+    assert stderr_text ≡ ""
+}
+
+test "preserves exact nested arithmetic parenthesization without reassociation or contraction" {
+    # Tree A: ((v_0 - v_1) * v_2) / v_3
+    # Tree B: (v_0 - (v_1 * v_2)) / v_3
+    mut list<body.Node> nodes ← []
+    # 0..3: vars 0, 1, 2, 3
+    nodes.append(var_expr_node(0))
+    nodes.append(var_expr_node(1))
+    nodes.append(var_expr_node(2))
+    nodes.append(var_expr_node(3))
+    # 4: (v_0 - v_1)
+    nodes.append(binary_node("Arith", "Sub", 0, 1))
+    # 5: ((v_0 - v_1) * v_2)
+    nodes.append(binary_node("Arith", "Mul", 4, 2))
+    # 6: (((v_0 - v_1) * v_2) / v_3)
+    nodes.append(binary_node("Arith", "Div", 5, 3))
+    # 7: (v_1 * v_2)
+    nodes.append(binary_node("Arith", "Mul", 1, 2))
+    # 8: (v_0 - (v_1 * v_2))
+    nodes.append(binary_node("Arith", "Sub", 0, 7))
+    # 9: ((v_0 - (v_1 * v_2)) / v_3)
+    nodes.append(binary_node("Arith", "Div", 8, 3))
+
+    let body.Body decoded ← make_body(nodes)
+    mut kir_locals.BodyWriter w ← make_plan_and_names("p_assoc", "k_assoc", decoded)
+    let _ ? ← kir_locals.declare_local(mut w, 0, "f32", false) ⊥ kir_locals.LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+    let _ ? ← kir_locals.declare_local(mut w, 1, "f32", false) ⊥ kir_locals.LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+    let _ ? ← kir_locals.declare_local(mut w, 2, "f32", false) ⊥ kir_locals.LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+    let _ ? ← kir_locals.declare_local(mut w, 3, "f32", false) ⊥ kir_locals.LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+
+    let kir_locals.TypedExpr tree_a ← emit_pure_expr(w, decoded, 6) ⊥ typed("", "")
+    let kir_locals.TypedExpr tree_b ← emit_pure_expr(w, decoded, 9) ⊥ typed("", "")
+    assert tree_a.wgsl_ty ≡ "f32"
+    assert tree_b.wgsl_ty ≡ "f32"
+    assert tree_a.code ≡ "(((v_0 - v_1) * v_2) / v_3)"
+    assert tree_b.code ≡ "((v_0 - (v_1 * v_2)) / v_3)"
+    assert tree_a.code ≢ tree_b.code
+
+    # Integer Add/Sub/Mul/BitAnd/BitOr/BitXor and Unary Neg/Not/BitNot
+    let kir_locals.TypedExpr i_add ← emit_arith_op("Add", typed("a", "i32"), typed("b", "i32")) ⊥ typed("", "")
+    let kir_locals.TypedExpr i_sub ← emit_arith_op("Sub", i_add, typed("c", "i32")) ⊥ typed("", "")
+    let kir_locals.TypedExpr u_mul ← emit_arith_op("Mul", typed("x", "u32"), typed("y", "u32")) ⊥ typed("", "")
+    let kir_locals.TypedExpr u_band ← emit_arith_op("BitAnd", u_mul, typed("m", "u32")) ⊥ typed("", "")
+    let kir_locals.TypedExpr u_bor ← emit_arith_op("BitOr", u_band, typed("n", "u32")) ⊥ typed("", "")
+    let kir_locals.TypedExpr i_bxor ← emit_arith_op("BitXor", i_sub, typed("k", "i32")) ⊥ typed("", "")
+    assert i_bxor.code ≡ "(((a + b) - c) ^ k)"
+    assert u_bor.code ≡ "(((x * y) & m) | n)"
+
+    assert (emit_unary_op("Neg", typed("v_0", "f32")) ⊥ typed("", "")).code ≡ "(-v_0)"
+    assert (emit_unary_op("Neg", typed("v_1", "i32")) ⊥ typed("", "")).code ≡ "(-v_1)"
+    assert (emit_unary_op("Not", typed("v_2", "bool")) ⊥ typed("", "")).code ≡ "(!v_2)"
+    assert (emit_unary_op("BitNot", typed("v_3", "u32")) ⊥ typed("", "")).code ≡ "(~v_3)"
+}
+
+test "emits opposite comparison directions and boolean combinations" {
+    let kir_locals.TypedExpr a ← typed("v_0", "f32")
+    let kir_locals.TypedExpr b ← typed("v_1", "f32")
+
+    let kir_locals.TypedExpr lt ← emit_compare_op("Lt", a, b) ⊥ typed("", "")
+    let kir_locals.TypedExpr gt ← emit_compare_op("Gt", a, b) ⊥ typed("", "")
+    let kir_locals.TypedExpr le ← emit_compare_op("Le", a, b) ⊥ typed("", "")
+    let kir_locals.TypedExpr ge ← emit_compare_op("Ge", a, b) ⊥ typed("", "")
+    let kir_locals.TypedExpr eq ← emit_compare_op("Eq", a, b) ⊥ typed("", "")
+    let kir_locals.TypedExpr ne ← emit_compare_op("Ne", a, b) ⊥ typed("", "")
+
+    assert lt.wgsl_ty ≡ "bool"
+    assert lt.code ≡ "(v_0 < v_1)"
+    assert gt.code ≡ "(v_0 > v_1)"
+    assert le.code ≡ "(v_0 <= v_1)"
+    assert ge.code ≡ "(v_0 >= v_1)"
+    assert eq.code ≡ "(v_0 == v_1)"
+    assert ne.code ≡ "(v_0 != v_1)"
+
+    let kir_locals.TypedExpr not_gt ← emit_unary_op("Not", gt) ⊥ typed("", "")
+    let kir_locals.TypedExpr combined ← emit_arith_op("And", lt, emit_arith_op("Or", not_gt, eq) ⊥ typed("", "")) ⊥ typed("", "")
+    assert combined.wgsl_ty ≡ "bool"
+    assert combined.code ≡ "((v_0 < v_1) && ((!(v_0 > v_1)) || (v_0 == v_1)))"
+
+    let kir_locals.TypedExpr beq ← emit_compare_op("Eq", typed("p", "bool"), typed("q", "bool")) ⊥ typed("", "")
+    let kir_locals.TypedExpr bne ← emit_compare_op("Ne", typed("p", "bool"), typed("q", "bool")) ⊥ typed("", "")
+    assert beq.code ≡ "(p == q)"
+    assert bne.code ≡ "(p != q)"
+
+    assert (emit_compare_op("Lt", typed("i_a", "i32"), typed("i_b", "i32")) ⊥ typed("", "")).code ≡ "(i_a < i_b)"
+    assert (emit_compare_op("Ge", typed("i_a", "i32"), typed("i_b", "i32")) ⊥ typed("", "")).code ≡ "(i_a >= i_b)"
+    assert (emit_compare_op("Gt", typed("u_a", "u32"), typed("u_b", "u32")) ⊥ typed("", "")).code ≡ "(u_a > u_b)"
+    assert (emit_compare_op("Le", typed("u_a", "u32"), typed("u_b", "u32")) ⊥ typed("", "")).code ≡ "(u_a <= u_b)"
+    assert (emit_compare_op("Eq", typed("u_a", "u32"), typed("u_b", "u32")) ⊥ typed("", "")).code ≡ "(u_a == u_b)"
+    assert (emit_compare_op("Ne", typed("i_a", "i32"), typed("i_b", "i32")) ⊥ typed("", "")).code ≡ "(i_a != i_b)"
+}
+
+test "emits asymmetric Select with WGSL select(otherwise, then, cond) order and nested clamping" {
+    # Select(cond: v_0 < v_1, then: 10.0, otherwise: 20.0)
+    # Must emit: select(<20.0>, <10.0>, (v_0 < v_1))
+    mut list<body.Node> nodes ← []
+    # 0..2: v_0 (f32), v_1 (f32), v_2 (f32)
+    nodes.append(var_expr_node(0))
+    nodes.append(var_expr_node(1))
+    nodes.append(var_expr_node(2))
+    # 3: 10.0 (0x41200000 = 4621819117588971520)
+    nodes.append(const_node("Float", "F32", "4621819117588971520"))
+    # 4: 20.0 (0x41a00000 = 4626322717216342016)
+    nodes.append(const_node("Float", "F32", "4626322717216342016"))
+    # 5: v_0 < v_1
+    nodes.append(binary_node("Compare", "Lt", 0, 1))
+    # 6: Select(5, 3, 4) -> select(bitcast<f32>(0x41a00000u), bitcast<f32>(0x41200000u), (v_0 < v_1))
+    nodes.append(select_node(5, 3, 4))
+    # 7: v_2 > 20.0
+    nodes.append(binary_node("Compare", "Gt", 2, 4))
+    # 8: v_2 < 10.0
+    nodes.append(binary_node("Compare", "Lt", 2, 3))
+    # 9: Select(7, 4, 2) -> clamp upper
+    nodes.append(select_node(7, 4, 2))
+    # 10: Select(8, 3, 9) -> clamp lower + upper
+    nodes.append(select_node(8, 3, 9))
+
+    let body.Body decoded ← make_body(nodes)
+    mut kir_locals.BodyWriter w ← make_plan_and_names("p_sel", "k_sel", decoded)
+    let _ ? ← kir_locals.declare_local(mut w, 0, "f32", false) ⊥ kir_locals.LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+    let _ ? ← kir_locals.declare_local(mut w, 1, "f32", false) ⊥ kir_locals.LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+    let _ ? ← kir_locals.declare_local(mut w, 2, "f32", false) ⊥ kir_locals.LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+
+    let kir_locals.TypedExpr asym ← emit_pure_expr(w, decoded, 6) ⊥ typed("", "")
+    assert asym.wgsl_ty ≡ "f32"
+    assert asym.code ≡ "select(bitcast<f32>(0x41a00000u), bitcast<f32>(0x41200000u), (v_0 < v_1))"
+
+    let kir_locals.TypedExpr clamped ← emit_pure_expr(w, decoded, 10) ⊥ typed("", "")
+    assert clamped.wgsl_ty ≡ "f32"
+    assert clamped.code ≡ "select(select(v_2, bitcast<f32>(0x41a00000u), (v_2 > bitcast<f32>(0x41a00000u))), bitcast<f32>(0x41200000u), (v_2 < bitcast<f32>(0x41200000u)))"
+
+    let kir_locals.TypedExpr i_sel ← emit_select_op(typed("(k > 0i)", "bool"), typed("1i", "i32"), typed("2i", "i32")) ⊥ typed("", "")
+    assert i_sel.wgsl_ty ≡ "i32"
+    assert i_sel.code ≡ "select(2i, 1i, (k > 0i))"
+}
+
+test "emits plain integer-to-f32 and identity scalar conversions" {
+    mut list<body.Node> nodes ← []
+    # 0: var 0 (i32), 1: var 1 (u32), 2: var 2 (f32)
+    nodes.append(var_expr_node(0))
+    nodes.append(var_expr_node(1))
+    nodes.append(var_expr_node(2))
+    # 3: Convert(i32 -> f32)
+    nodes.append(convert_node("F32", "Plain", false, "NearestEven", 0))
+    # 4: Convert(u32 -> f32)
+    nodes.append(convert_node("F32", "Plain", false, "NearestEven", 1))
+    # 5: Convert(f32 -> f32) identity
+    nodes.append(convert_node("F32", "Plain", false, "NearestEven", 2))
+    # 6: Convert(i32 -> i32) identity
+    nodes.append(convert_node("I32", "Plain", false, "NearestEven", 0))
+
+    let body.Body decoded ← make_body(nodes)
+    mut kir_locals.BodyWriter w ← make_plan_and_names("p_cvt", "k_cvt", decoded)
+    let _ ? ← kir_locals.declare_local(mut w, 0, "i32", false) ⊥ kir_locals.LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+    let _ ? ← kir_locals.declare_local(mut w, 1, "u32", false) ⊥ kir_locals.LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+    let _ ? ← kir_locals.declare_local(mut w, 2, "f32", false) ⊥ kir_locals.LocalSlot { var_id ← -1, wgsl_name ← "", wgsl_ty ← "", is_mutable ← false }
+
+    let kir_locals.TypedExpr i2f ← emit_pure_expr(w, decoded, 3) ⊥ typed("", "")
+    let kir_locals.TypedExpr u2f ← emit_pure_expr(w, decoded, 4) ⊥ typed("", "")
+    let kir_locals.TypedExpr f2f ← emit_pure_expr(w, decoded, 5) ⊥ typed("", "")
+    let kir_locals.TypedExpr i2i ← emit_pure_expr(w, decoded, 6) ⊥ typed("", "")
+    let kir_locals.TypedExpr i2f_direct ← emit_scalar_convert(w, decoded, nodes[3]) ⊥ typed("", "")
+    let kir_locals.TypedExpr u2f_comb ← emit_convert_op("F32", "Plain", false, "NearestEven", typed("v_1", "u32")) ⊥ typed("", "")
+    assert i2f_direct.code ≡ "f32(v_0)"
+    assert u2f_comb.code ≡ "f32(v_1)"
+    assert i2f.wgsl_ty ≡ "f32"
+    assert i2f.code ≡ "f32(v_0)"
+    assert u2f.wgsl_ty ≡ "f32"
+    assert u2f.code ≡ "f32(v_1)"
+    assert f2f.wgsl_ty ≡ "f32"
+    assert f2f.code ≡ "v_2"
+    assert i2i.wgsl_ty ≡ "i32"
+    assert i2i.code ≡ "v_0"
+}
+
+test "emits complete WGSL compute module with arithmetic, comparisons, boolean ops, conversions, and nested select, validated by naga" {
+    mut list<body.Node> nodes ← []
+    nodes.append(block_node([1, 2, 4, 6, 9, 12, 20, 28, 36]))
+    # 1: var v_0: f32
+    nodes.append(var_stmt_node(0, "Scalar", "F32"))
+    # 2..3: let v_1: i32 = -5i
+    nodes.append(let_stmt_node(1, 3))
+    nodes.append(const_node("Int", "I32", "-5"))
+    # 4..5: let v_2: u32 = ThreadId.X
+    nodes.append(let_stmt_node(2, 5))
+    nodes.append(axis_expr_node("ThreadId", "X"))
+    # 6..8: let v_3: f32 = f32(Var(1))
+    nodes.append(let_stmt_node(3, 7))
+    nodes.append(convert_node("F32", "Plain", false, "NearestEven", 8))
+    nodes.append(var_expr_node(1))
+    # 9..11: let v_4: f32 = f32(Var(2))
+    nodes.append(let_stmt_node(4, 10))
+    nodes.append(convert_node("F32", "Plain", false, "NearestEven", 11))
+    nodes.append(var_expr_node(2))
+    # 12..19: let v_5: f32 = (((v_3 - v_4) * 2.0) / 4.0)
+    nodes.append(let_stmt_node(5, 19))
+    nodes.append(var_expr_node(3))
+    nodes.append(var_expr_node(4))
+    nodes.append(const_node("Float", "F32", "4611686018427387904"))
+    nodes.append(const_node("Float", "F32", "4616189618054758400"))
+    nodes.append(binary_node("Arith", "Sub", 13, 14))
+    nodes.append(binary_node("Arith", "Mul", 17, 15))
+    nodes.append(binary_node("Arith", "Div", 18, 16))
+    # 20..27: let v_6: bool = ((!(v_5 < 10.0)) && (v_5 >= 0.0))
+    nodes.append(let_stmt_node(6, 27))
+    nodes.append(var_expr_node(5))
+    nodes.append(const_node("Float", "F32", "4621819117588971520"))
+    nodes.append(const_node("Float", "F32", "0"))
+    nodes.append(binary_node("Compare", "Lt", 21, 22))
+    nodes.append(unary_node("Not", 24))
+    nodes.append(binary_node("Compare", "Ge", 21, 23))
+    nodes.append(binary_node("Arith", "And", 25, 26))
+    # 28..35: v_0 = select(select(10.0, (-v_5), (v_5 > 20.0)), 20.0, (v_6 || (v_5 < 10.0)))
+    nodes.append(assign_stmt_node(0, 35))
+    nodes.append(const_node("Float", "F32", "4626322717216342016"))
+    nodes.append(unary_node("Neg", 21))
+    nodes.append(binary_node("Compare", "Gt", 21, 29))
+    nodes.append(select_node(31, 30, 22))
+    nodes.append(var_expr_node(6))
+    nodes.append(binary_node("Arith", "Or", 33, 24))
+    nodes.append(select_node(34, 29, 32))
+    # 36: return
+    nodes.append(body.leaf_node("Return", "stmt"))
+
+    let body.Body decoded ← make_body(nodes)
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_admit.AdmittedLaunch launch ← kir_admit.AdmittedLaunch { grid_x ← 1, grid_y ← 1, grid_z ← 1, workgroup_x ← 64, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← 64 }
+    let kir_admit.AdmittedStage stage ← kir_admit.AdmittedStage { program_name ← "p_expr", stage_name ← "k_expr", tier ← "Default", determinism ← "Bounded", launch ← launch }
+    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← "p_expr", logical_name ← "k_expr", wgsl_name ← "k_expr", launch ← launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← true, thread_id_param ← "lid" }
+
+    let string wgsl ← emit_pure_module(entry, k_names, decoded) ⊥ ""
+    assert wgsl.contains("let v_3: f32 = f32(v_1);\n")
+    assert wgsl.contains("let v_4: f32 = f32(v_2);\n")
+    assert wgsl.contains("let v_5: f32 = (((v_3 - v_4) * bitcast<f32>(0x40000000u)) / bitcast<f32>(0x40800000u));\n")
+    assert wgsl.contains("let v_6: bool = ((!(v_5 < bitcast<f32>(0x41200000u))) && (v_5 >= bitcast<f32>(0x00000000u)));\n")
+    assert wgsl.contains("v_0 = select(select(bitcast<f32>(0x41200000u), (-v_5), (v_5 > bitcast<f32>(0x41a00000u))), bitcast<f32>(0x41a00000u), (v_6 || (v_5 < bitcast<f32>(0x41200000u))));\n")
+    validate_with_naga_if_present(wgsl)
+}
+
+test "refuses integer div/rem, wrapping/shift ops, and unsupported arith/unary/compare combinations" {
+    for from ["i32", "u32"] let int_ty {
+        for from ["Div", "Rem"] let bad_div {
+            let kir_locals.CodegenError err ← expect_arith_error(bad_div, typed("a", int_ty), typed("b", int_ty))
+            assert err.issue ≡ "wgsl_kir_op_refused"
+            assert err.shape ≡ "unsupported-int-div"
+        }
+
+        for from ["WrapAdd", "WrapSub", "WrapMul", "WrapShl"] let wrap_op {
+            let kir_locals.CodegenError err ← expect_arith_error(wrap_op, typed("a", int_ty), typed("b", int_ty))
+            assert err.issue ≡ "wgsl_kir_op_refused"
+            assert err.shape ≡ "unsupported-overflow-op"
+        }
+
+        for from ["Shl", "Shr"] let shift_op {
+            let kir_locals.CodegenError err ← expect_arith_error(shift_op, typed("a", int_ty), typed("b", int_ty))
+            assert err.issue ≡ "wgsl_kir_op_refused"
+            assert err.shape ≡ "unsupported-shift"
+        }
+
+        for from ["And", "Or"] let bool_op {
+            let kir_locals.CodegenError err ← expect_arith_error(bool_op, typed("a", int_ty), typed("b", int_ty))
+            assert err.issue ≡ "wgsl_kir_op_refused"
+        }
+    }
+
+    let kir_locals.CodegenError frem ← expect_arith_error("Rem", typed("a", "f32"), typed("b", "f32"))
+    assert frem.issue ≡ "wgsl_kir_op_refused"
+
+    for from ["BitAnd", "BitOr", "BitXor", "And", "Or", "WrapAdd", "Shl"] let bad_f32 {
+        let kir_locals.CodegenError err ← expect_arith_error(bad_f32, typed("a", "f32"), typed("b", "f32"))
+        assert err.issue ≡ "wgsl_kir_op_refused"
+    }
+
+    for from ["Add", "Sub", "Mul", "Div", "BitAnd", "WrapAdd", "Shl"] let bad_bool {
+        let kir_locals.CodegenError err ← expect_arith_error(bad_bool, typed("a", "bool"), typed("b", "bool"))
+        assert err.issue ≡ "wgsl_kir_op_refused"
+    }
+
+    assert (expect_arith_error("Add", typed("a", "f32"), typed("b", "i32"))).shape ≡ "type-mismatch"
+    assert (expect_compare_error("Lt", typed("a", "i32"), typed("b", "u32"))).shape ≡ "type-mismatch"
+
+    for from ["Lt", "Le", "Gt", "Ge"] let ord_op {
+        assert (expect_compare_error(ord_op, typed("p", "bool"), typed("q", "bool"))).issue ≡ "wgsl_kir_op_refused"
+    }
+
+    assert (expect_unary_error("Neg", typed("u", "u32"))).issue ≡ "wgsl_kir_op_refused"
+    assert (expect_unary_error("Neg", typed("b", "bool"))).issue ≡ "wgsl_kir_op_refused"
+    assert (expect_unary_error("Not", typed("i", "i32"))).issue ≡ "wgsl_kir_op_refused"
+    assert (expect_unary_error("Not", typed("f", "f32"))).issue ≡ "wgsl_kir_op_refused"
+    assert (expect_unary_error("BitNot", typed("f", "f32"))).issue ≡ "wgsl_kir_op_refused"
+    assert (expect_unary_error("BitNot", typed("b", "bool"))).issue ≡ "wgsl_kir_op_refused"
+}
+
+test "refuses eager-unsafe Select arms with Load, PackedLoad, Div, Rem, Math, Fma, Atomic, and non-plain Convert" {
+    # Shared leaf nodes:
+    # 0: cond (bool true)
+    # 1: safe f32 (1.0)
+    # 2: safe f32 (2.0)
+    # 3: Buffer("buf", idx=4)
+    # 4: Const(U32, 0)
+    # 5: Load(3)
+    # 6: PackedLoad(3)
+    # 7: Arith(Div, 1, 2)
+    # 8: Arith(Rem, 1, 2)
+    # 9: Math("Log", [1])
+    # 10: Fma(1, 2, 1)
+    # 11: Atomic
+    # 12: Convert(F32, Trapping, 4)
+    # 13: Select(0, 5, 1) -> Load in then
+    # 14: Select(0, 1, 7) -> Div in otherwise
+    # 15: Select(0, 9, 1) -> Math(Log) in then
+    # 16: Select(0, 1, 6) -> PackedLoad in otherwise
+    # 17: Select(0, 8, 1) -> Rem in then
+    # 18: Select(0, 10, 1) -> Fma in then
+    # 19: Select(0, 1, 11) -> Atomic in otherwise
+    # 20: Select(0, 12, 1) -> Trapping Convert in then
+    # 21: Select(0, 13, 1) -> nested unsafe Load in then
+    mut list<body.Node> nodes ← []
+    nodes.append(const_node("Bool", "Bool", "true"))
+    nodes.append(const_node("Float", "F32", "4607182418800017408"))
+    nodes.append(const_node("Float", "F32", "4611686018427387904"))
+    nodes.append(buffer_place_node("buf", 4))
+    nodes.append(const_node("Int", "U32", "0"))
+    nodes.append(load_node(3))
+    nodes.append(packed_load_node(3))
+    nodes.append(binary_node("Arith", "Div", 1, 2))
+    nodes.append(binary_node("Arith", "Rem", 1, 2))
+    nodes.append(math_node("Log", [1]))
+    nodes.append(binary_node("Fma", "", 1, 2))
+    nodes.append(body.leaf_node("Atomic", "expr"))
+    nodes.append(convert_node("F32", "Trapping", false, "NearestEven", 4))
+    nodes.append(select_node(0, 5, 1))
+    nodes.append(select_node(0, 1, 7))
+    nodes.append(select_node(0, 9, 1))
+    nodes.append(select_node(0, 1, 6))
+    nodes.append(select_node(0, 8, 1))
+    nodes.append(select_node(0, 10, 1))
+    nodes.append(select_node(0, 1, 11))
+    nodes.append(select_node(0, 12, 1))
+    nodes.append(select_node(0, 13, 1))
+
+    let body.Body decoded ← make_body(nodes)
+    let kir_locals.BodyWriter w ← make_plan_and_names("p_unsafe", "k_unsafe", decoded)
+
+    for range 13 ‥ 22 let sel_id {
+        let kir_locals.CodegenError err ← expect_expr_error(w, decoded, sel_id)
+        assert err.issue ≡ "wgsl_kir_select_refused"
+        assert err.shape ≡ "unsafe-eager-select"
+    }
+
+    assert (expect_select_op_error(typed("x", "i32"), typed("a", "f32"), typed("b", "f32"))).shape ≡ "type-mismatch"
+    assert (expect_select_op_error(typed("c", "bool"), typed("a", "f32"), typed("b", "i32"))).shape ≡ "type-mismatch"
+
+    check_eager_safe_subtree(decoded, 1) ⊥ pass
+
+    do {
+        check_eager_safe_subtree(decoded, 5)
+        panic "expected check_eager_safe_subtree error on Load"
+    }
+    catch err {
+        assert err.issue ≡ "wgsl_kir_select_refused"
+        assert err.shape ≡ "unsafe-eager-select"
+    }
+}
+
+test "refuses unsafe or wide scalar Convert policies and unknown KIR kinds" {
+    mut list<body.Node> nodes ← []
+    # 0: Const(F32, 1.0)
+    nodes.append(const_node("Float", "F32", "4607182418800017408"))
+    # 1: Const(I32, 7)
+    nodes.append(const_node("Int", "I32", "7"))
+    # 2: Const(U32, 7)
+    nodes.append(const_node("Int", "U32", "7"))
+    # 3: Wrapping Convert(I32 -> I32)
+    nodes.append(convert_node("I32", "Wrapping", false, "NearestEven", 1))
+    # 4: Saturating Convert(I32 -> I32)
+    nodes.append(convert_node("I32", "Saturating", false, "NearestEven", 1))
+    # 5: Trapping Convert(I32 -> I32)
+    nodes.append(convert_node("I32", "Trapping", false, "NearestEven", 1))
+    # 6: Ranged Plain Convert(I32 -> I32)
+    nodes.append(convert_node("I32", "Plain", true, "NearestEven", 1))
+    # 7: TowardZero Convert(I32 -> F32)
+    nodes.append(convert_node("F32", "Plain", false, "TowardZero", 1))
+    # 8: Unchecked F32 -> I32
+    nodes.append(convert_node("I32", "Plain", false, "NearestEven", 0))
+    # 9: Unchecked F32 -> U32
+    nodes.append(convert_node("U32", "Plain", false, "NearestEven", 0))
+    # 10: Cross-signed I32 -> U32
+    nodes.append(convert_node("U32", "Plain", false, "NearestEven", 1))
+    # 11: Cross-signed U32 -> I32
+    nodes.append(convert_node("I32", "Plain", false, "NearestEven", 2))
+    # 12: Target I64
+    nodes.append(convert_node("I64", "Plain", false, "NearestEven", 1))
+    # 13: Target U64
+    nodes.append(convert_node("U64", "Plain", false, "NearestEven", 2))
+    # 14: Target F64
+    nodes.append(convert_node("F64", "Plain", false, "NearestEven", 0))
+    # 15: Unknown expr kind (Dot)
+    nodes.append(body.leaf_node("Dot", "expr"))
+
+    let body.Body decoded ← make_body(nodes)
+    let kir_locals.BodyWriter w ← make_plan_and_names("p_cvt_err", "k_cvt_err", decoded)
+
+    for range 3 ‥ 12 let cvt_id {
+        let kir_locals.CodegenError err ← expect_expr_error(w, decoded, cvt_id)
+        assert err.issue ≡ "wgsl_kir_convert_refused"
+    }
+
+    assert (expect_expr_error(w, decoded, 12)).issue ≡ "wgsl_kir_wide_refused"
+    assert (expect_expr_error(w, decoded, 13)).issue ≡ "wgsl_kir_wide_refused"
+    assert (expect_expr_error(w, decoded, 14)).issue ≡ "wgsl_kir_type_refused"
+    assert (expect_expr_error(w, decoded, 15)).issue ≡ "wgsl_kir_not_implemented"
+
+    let body.Body bad_stmt_body ← make_body([block_node([1]), body.leaf_node("Store", "stmt")])
+    let kir_locals.BodyWriter w_stmt ← make_plan_and_names("p_stmt_err", "k_stmt_err", bad_stmt_body)
+    let kir_locals.CodegenError stmt_err ← expect_module_error(w_stmt.entry, w_stmt.names, bad_stmt_body)
+    assert stmt_err.issue ≡ "wgsl_kir_not_implemented"
+    assert stmt_err.shape ≡ "Store"
+}

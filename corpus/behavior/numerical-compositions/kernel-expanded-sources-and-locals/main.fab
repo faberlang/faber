@@ -1,0 +1,53 @@
++++ toml
+locale = "en"
+summary = "Verify static tensor expansion across literal, uniquely inferred hole, and shape-query sources in inline and named-local kernel forms."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel inline_literal(tensor<f32, [2, 3]> x, tensor<f32, [2, 1]> means) → tensor<f32, [2, 3]> {
+    return x - means.expanded([2, 3])
+}
+
+@ public
+kernel local_hole(tensor<f32, [2, 3]> x, tensor<f32, [2, 1]> means) → tensor<f32, [2, 3]> {
+    let tensor<f32, [2, 3]> repeated ← means.expanded([_, 3])
+    return x - repeated
+}
+
+@ public
+kernel local_shape(tensor<f32, [2, 3]> x, tensor<f32, [2, 1]> means) → tensor<f32, [2, 3]> {
+    let tensor<f32, [2, 3]> repeated ← means.expanded(x.shape())
+    return x - repeated
+}
+
+@ public
+kernel local_repeated_read(tensor<f32, [2, 3]> x, tensor<f32, [2, 1]> means) → tensor<f32, [2, 3]> {
+    let tensor<f32, [2, 3]> repeated ← means.expanded([_, 3])
+    return x - repeated - repeated
+}
+
+@ public
+kernel broadcast_only(tensor<f32, [2, 1]> means) → tensor<f32, [2, 3]> {
+    return means.expanded([2, 3])
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tensor<f32, [2, 1]> means ↤ [3.0, 8.0]
+    let tensor<f32, [2, 3]> a ← inline_literal(x, means)
+    let tensor<f32, [2, 3]> b ← local_hole(x, means)
+    let tensor<f32, [2, 3]> c ← local_shape(x, means)
+    let tensor<f32, [2, 3]> d ← local_repeated_read(x, means)
+    let tensor<f32, [2, 3]> e ← broadcast_only(means)
+    console.out ⇇ "§\n§\n§\n§\n§\n§\n"(a, b, c, d, e, means)
+}
+
++++ text stdout
+[-2.0, 2.0, 0.0, 0.0, 0.0, 0.0]
+[-2.0, 2.0, 0.0, 0.0, 0.0, 0.0]
+[-2.0, 2.0, 0.0, 0.0, 0.0, 0.0]
+[-5.0, -1.0, -3.0, -8.0, -8.0, -8.0]
+[3.0, 3.0, 3.0, 8.0, 8.0, 8.0]
+[3.0, 8.0]

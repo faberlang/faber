@@ -101,3 +101,15 @@ Additional verified Track 7 refusals and boundaries:
 | [`function-space-device-reject`](../../corpus/behavior/function-space-device-reject/main.fab) | `en` behavior | Device lookup & application refusal (`E1741`) | Check-only refusal on `metal` and `clif-jit` kernel |
 
 Metadata persistence and invalidation across imports and v2 IR caches for mapping-valued axes are exercised by `radix-module` and `radix-program` (`persisted_mapping_valued_axis_reconstructs_and_refuses_corrupt_provider`). Erasure/inspection of exact, symbolic, factored, and deferred configuration counts is exercised by `reports_configuration_counts_with_mapping_axes` in [`crates/faber/src/commands/space_inspect_test.rs`](../../crates/faber/src/commands/space_inspect_test.rs).
+
+---
+
+## First-delivery explicit rule-table and query target status (#4933, #4986)
+
+At revision `e611d8f56` (`faber 1.46.0`, built with `--features emit-rust,emit-metal`),
+the explicit host-side rule-table workaround and query target boundaries are
+measured directly in [`docs/verification/space-conformance.md`](../verification/space-conformance.md#first-delivery-query-host-and-device-evidence-matrix-4933-4986):
+
+- **Explicit rule-table materialization (`#4970`):** [`corpus/behavior/function-space-rule-table/main.fab`](../../corpus/behavior/function-space-rule-table/main.fab) evaluates a bounded `Features → Bit` mapping on the host, writes its four truth values into `tensor<u32, [4]>`, and reads that table inside a guarded `thread lane` kernel. It passes `clif-jit`, `roundtrip`, `emit -t metal` (`1,149 B`, `1` kernel), CPU KIR (`1` CPU launch, `80 B` peak), and live Apple Metal GPU (`1` GPU launch, `kir_k3`, `80 B` peak, `48 B` H2D / `32 B` D2H) with exact stdout parity.
+- **Refused targets (live-verified):** `faber build -t rust` refuses both [`corpus/product/query-observations`](../../corpus/product/query-observations/main.fab) and [`corpus/behavior/function-space-rule-table/main.fab`](../../corpus/behavior/function-space-rule-table/main.fab) with `E1765` (`exit 65`). `faber emit -t metal` refuses [`corpus/behavior/function-space-device-reject/main.fab`](../../corpus/behavior/function-space-device-reject/main.fab) with `E1741` (`exit 65`) at lookup and application. Thirteen query/rule-table corpus manifests also pin `[case.targets.{c,go,python,rust,swift,ts}] = ["E1765"]`; `c`, `go`, `python`, `swift`, `ts`, `cuda`, `amd`, and `wgsl` are not compiled into this verification build, and CUDA/AMD/WGSL GPU execution remains unverified on this macOS host.
+- **Outside first delivery (`#4933`):** General, lazy, and device-native function-space representations (`#4967`–`#4969`), non-host and automatic rule tabulation (`#4972`–`#4973`), additional sort orderings/collation (`#4984`), and broader device-native maps/extrema (`#4987`) remain deferred.

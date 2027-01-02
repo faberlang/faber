@@ -1,0 +1,528 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4985"
+summary = "Integrated synthetic host query package: duplicated-edge/untagged-object control (#4964), absence-aware predicates, symmetric containment, named single/multi-key grouping with holes and labeled at, inferred labeled tuple aggregates, and multi-key triangle sort with two-page slicing."
+
+[case]
+category = "package"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./domain"
+import from "faber:console"
+
+fn sample_observations() → list<domain.Observation> {
+    return [domain.Observation { id ← 101, pub_id ← 1, year ← 2024, title ← "Harbor Almanac", amount ← 10, price ← 20 }, domain.Observation { id ← 102, pub_id ← 1, year ← 2024, title ← "Alpine Notes", amount ← 30, price ← 20 }, domain.Observation { id ← 103, pub_id ← 2, year ← 2023, title ← "Coastal Atlas", amount ← -10, price ← null }, domain.Observation { id ← 104, pub_id ← 2, year ← 2023, title ← "Bay Charts", amount ← 10, price ← 10 }, domain.Observation { id ← 105, pub_id ← 1, year ← 2022, title ← "Delta Log", amount ← 0, price ← 0 }, domain.Observation { id ← 106, pub_id ← 2, year ← 2022, title ← "Estuary Guide", amount ← null, price ← null }, domain.Observation { id ← 107, pub_id ← 3, year ← 2021, title ← "Fjord Index", amount ← 50, price ← 40 }, domain.Observation { id ← 108, pub_id ← 2, year ← 2025, title ← "Glacier Survey", amount ← null, price ← 30 }]
+}
+
+fn format_ids(list<domain.Observation> rows) → string {
+    mut list<string> parts ← []
+
+    for from rows let row {
+        parts.append("§"(row.id))
+    }
+
+    return parts.join(",")
+}
+
+fn sum_present_prices(list<domain.Observation> rows) → signed {
+    mut signed total ← 0
+
+    for from rows let row {
+        let signed ∪ none maybe_price ← row.price
+
+        if maybe_price ≢ null {
+            let signed p ← maybe_price ⁇ 0
+            total ← total + p
+        }
+    }
+
+    return total
+}
+
+fn count_missing_prices(list<domain.Observation> rows) → unsigned {
+    mut unsigned missing ← 0
+
+    for from rows let row if row.price ≡ null {
+        missing ← missing + 1
+    }
+
+    return missing
+}
+
+fn any_requested(point<domain.ObjLabelRel> rel, point<domain.Obj> obj, list<point<domain.Label>> req) → bool {
+    mut list<bool> hits ← []
+
+    for from req let lbl {
+        hits.append(rel(obj, lbl))
+    }
+
+    return ∃ from 0 ‥ hits.length() let i ∴ hits[i]
+}
+
+fn all_requested(point<domain.ObjLabelRel> rel, point<domain.Obj> obj, list<point<domain.Label>> req) → bool {
+    mut list<bool> hits ← []
+
+    for from req let lbl {
+        hits.append(rel(obj, lbl))
+    }
+
+    return ∀ from 0 ‥ hits.length() let i ∴ hits[i]
+}
+
+fn none_requested(point<domain.ObjLabelRel> rel, point<domain.Obj> obj, list<point<domain.Label>> req) → bool {
+    return ¬ any_requested(rel, obj, req)
+}
+
+fn verify_label_quantifiers(point<domain.ObjLabelRel> rel, point<domain.Obj> a, point<domain.Obj> b, point<domain.Obj> c, point<domain.Label> x, point<domain.Label> y) → void {
+    let list<point<domain.Label>> empty_req ← []
+    assert any_requested(rel, a, empty_req) ≡ false
+    assert all_requested(rel, a, empty_req) ≡ true
+    assert none_requested(rel, a, empty_req) ≡ true
+    assert none_requested(rel, c, empty_req) ≡ true
+
+    let list<point<domain.Label>> only_x ← [x]
+    assert any_requested(rel, a, only_x) ≡ true
+    assert all_requested(rel, a, only_x) ≡ true
+    assert none_requested(rel, a, only_x) ≡ false
+    assert none_requested(rel, b, only_x) ≡ true
+    assert none_requested(rel, c, only_x) ≡ true
+
+    let list<point<domain.Label>> both_xy ← [x, y]
+    assert any_requested(rel, a, both_xy) ≡ true
+    assert all_requested(rel, a, both_xy) ≡ false
+    assert any_requested(rel, b, both_xy) ≡ true
+    assert all_requested(rel, b, both_xy) ≡ false
+    assert any_requested(rel, c, both_xy) ≡ false
+    assert none_requested(rel, c, both_xy) ≡ true
+}
+
+fn obj_name(point<domain.Obj> obj) → string {
+    if obj.id ≡ 0 then return "A"
+
+    if obj.id ≡ 1 then return "B"
+
+    return "C"
+}
+
+fn verify_pair_equivalence(point<domain.ObjLabelRel> pair_rel, point<domain.LinkObj> link_object, point<domain.LinkLabel> link_label) → void {
+    for from domain.Obj let obj {
+        for from domain.Label let lbl {
+            let bool via_links ← ∃ from domain.Link let e ∴ link_object(e) ≡ obj and link_label(e) ≡ lbl
+            assert pair_rel(obj, lbl) ≡ via_links
+        }
+    }
+}
+
+fn find_untagged_objects(point<domain.ObjLabelRel> pair_rel, point<domain.LinkObj> link_object) → list<string> {
+    mut list<string> untagged ← []
+
+    for from domain.Obj let obj {
+        let unsigned incident ← ∑ from domain.Link let e if link_object(e) ≡ obj ∴ 1
+        let bool has_pair ← pair_rel.left_fiber(obj).length() ≻ 0
+        assert has_pair ≡ incident ≻ 0
+
+        if ¬ has_pair {
+            untagged.append(obj_name(obj))
+        }
+    }
+
+    return untagged
+}
+
+fn verify_link_control() → string {
+    # Total endpoint mappings over e0=(A,X), e1=(A,X), e2=(B,Y).
+    # LinkObj base-3 [0,0,1] = 1; LinkLabel base-2 [0,0,1] = 1.
+    let point<domain.LinkObj> link_object ← domain.LinkObj[1]
+    let point<domain.LinkLabel> link_label ← domain.LinkLabel[1]
+    let point<domain.Obj> obj_a ← domain.Obj[0]
+    let point<domain.Obj> obj_b ← domain.Obj[1]
+    let point<domain.Obj> obj_c ← domain.Obj[2]
+    let point<domain.Label> lbl_x ← domain.Label[0]
+    let point<domain.Label> lbl_y ← domain.Label[1]
+
+    assert link_object(domain.Link[0]) ≡ obj_a
+    assert link_label(domain.Link[0]) ≡ lbl_x
+    assert link_object(domain.Link[1]) ≡ obj_a
+    assert link_label(domain.Link[1]) ≡ lbl_x
+    assert link_object(domain.Link[2]) ≡ obj_b
+    assert link_label(domain.Link[2]) ≡ lbl_y
+
+    # Boolean pair relation (A,X)=bit5(32) | (B,Y)=bit2(4) = 36 carries existence only.
+    let point<domain.ObjLabelRel> pair_rel ← domain.ObjLabelRel[36]
+    assert pair_rel.pairs().length() ≡ 2
+    assert domain.Link.length() ≡ 3
+    verify_pair_equivalence(pair_rel, link_object, link_label)
+
+    # Multiplicity for label X comes from Link endpoints: 2 links (e0, e1), 1 distinct object {A}.
+    mut unsigned x_links ← 0
+    mut set<inf> x_object_ords ← empty
+
+    for from domain.Link let e if link_label(e) ≡ lbl_x {
+        x_links ← x_links + 1
+        x_object_ords.add(domain.Obj.ordinal(link_object(e)))
+    }
+
+    assert x_links ≡ 2
+    assert x_object_ords.length() ≡ 1
+    assert domain.Obj.ordinal(obj_a) ∈ x_object_ords
+    assert pair_rel.right_fiber(lbl_x).length() ≡ 1
+    assert pair_rel.right_fiber(lbl_x)[0] ≡ obj_a
+
+    # Anti-selection finds untagged {C} with 0 links and empty left fiber.
+    let list<string> untagged ← find_untagged_objects(pair_rel, link_object)
+    assert untagged.length() ≡ 1
+    assert untagged[0] ≡ "C"
+    assert pair_rel.left_fiber(obj_c).length() ≡ 0
+
+    verify_label_quantifiers(pair_rel, obj_a, obj_b, obj_c, lbl_x, lbl_y)
+    return "links=§ pairs=§ x_links=§ x_objs=§ untagged=§"(domain.Link.length(), pair_rel.pairs().length(), x_links, x_object_ords.length(), untagged.join(","))
+}
+
+fn verify_price_predicates(field<domain.Slot, signed ∪ none> price) → void {
+    let unsigned gt_20 ← ∑ from domain.Slot let s if price[s] ≻ 20 ∴ s.id
+    let unsigned le_20 ← ∑ from domain.Slot let s if price[s] ≼ 20 ∴ s.id
+    let unsigned not_gt_20 ← ∑ from domain.Slot let s if ¬ (price[s] ≻ 20) ∴ s.id
+    let unsigned rev_gt_20 ← ∑ from domain.Slot let s if 20 ≺ price[s] ∴ s.id
+    let unsigned eq_zero ← ∑ from domain.Slot let s if price[s] ≡ 0 ∴ s.id
+    let unsigned absent ← ∑ from domain.Slot let s if price[s] ≡ null ∴ s.id
+    let unsigned present ← ∑ from domain.Slot let s if price[s] ≢ null ∴ 1
+
+    # Slots: 1→0, 2→15, 3→null, 4→35, 5→null, 6→50.
+    assert gt_20 ≡ 10
+    assert rev_gt_20 ≡ 10
+    assert le_20 ≡ 3
+    assert not_gt_20 ≡ 11
+    assert eq_zero ≡ 1
+    assert absent ≡ 8
+    assert present ≡ 4
+}
+
+fn verify_title_predicates(field<domain.Slot, string ∪ none> title) → void {
+    # Slots: 1→"", 2→"Harbor Almanac", 3→null, 4→"Alpine Field Notes", 5→"Coastal Atlas", 6→null.
+    let unsigned eq_empty ← ∑ from domain.Slot let s if title[s] ≡ "" ∴ s.id
+    let unsigned is_null ← ∑ from domain.Slot let s if title[s] ≡ null ∴ s.id
+    let unsigned has_empty ← ∑ from domain.Slot let s if title[s] ∋ "" ∴ s.id
+    let unsigned not_has_empty ← ∑ from domain.Slot let s if title[s] ∌ "" ∴ s.id
+    let unsigned has_al ← ∑ from domain.Slot let s if title[s] ∋ "Al" ∴ s.id
+    let unsigned in_al ← ∑ from domain.Slot let s if "Al" ∈ title[s] ∴ s.id
+    let unsigned no_al ← ∑ from domain.Slot let s if title[s] ∌ "Al" ∴ s.id
+    let unsigned guarded_no_al ← ∑ from domain.Slot let s if title[s] ≢ null and title[s] ∌ "Al" ∴ s.id
+
+    assert eq_empty ≡ 1
+    assert is_null ≡ 9
+    assert has_empty ≡ 12
+    assert not_has_empty ≡ 9
+    assert has_al ≡ 6
+    assert in_al ≡ 6
+    assert no_al ≡ 15
+    assert guarded_no_al ≡ 6
+}
+
+fn verify_absence_predicates() → string ⇥ ConversionFault {
+    let list<signed ∪ none> prices_list ← [0, 15, null, 35, null, 50]
+    let list<string ∪ none> titles_list ← ["", "Harbor Almanac", null, "Alpine Field Notes", "Coastal Atlas", null]
+    let tensor<signed ∪ none, [6]> raw_prices ↤ prices_list
+    let tensor<string ∪ none, [6]> raw_titles ↤ titles_list
+    let field<domain.Slot, signed ∪ none> price ↤ raw_prices
+    let field<domain.Slot, string ∪ none> title ↤ raw_titles
+
+    verify_price_predicates(price)
+    verify_title_predicates(title)
+
+    # Space hole (id=3 in SlotWithHole) is distinct from stored null at admitted slot 5.
+    let list<signed ∪ none> hole_list ← [0, 15, 35, null]
+    let tensor<signed ∪ none, [4]> raw_hole ↤ hole_list
+    let field<domain.SlotWithHole, signed ∪ none> hole_price ↤ raw_hole
+    assert domain.SlotWithHole.capacity() ≡ 5 and domain.SlotWithHole.length() ≡ 4
+    let unsigned hole_pop ← ∑ from domain.SlotWithHole let s ∴ 1
+    let unsigned hole_null ← ∑ from domain.SlotWithHole let s if hole_price[s] ≡ null ∴ s.id
+    assert hole_pop ≡ 4 and hole_null ≡ 5
+    return "present=§ hole_len=§"(4, hole_pop)
+}
+
+fn verify_symmetric_containment() → string {
+    # Substring containment vs whole-element list containment.
+    let string title ← "Harbor Almanac"
+    let list<string> titles ← [title, "Coastal Atlas"]
+    assert "Harbor" ∈ title and title ∋ "Harbor"
+    assert "harbor" ∉ title and title ∌ "harbor"
+    assert "Harbor" ∉ titles and titles ∌ "Harbor"
+    assert titles ∋ title
+
+    # Set and map key membership (never map values).
+    let i32 y2022 ← 2022
+    let i32 y2024 ← 2024
+    let i32 y2025 ← 2025
+    mut set<i32> years ← empty
+    years.add(y2022)
+    years.add(y2024)
+    assert years ∋ y2024 and y2024 ∈ years
+    assert years ∌ y2025 and y2025 ∉ years
+
+    mut map<string, string> labels ← empty
+    labels["k1"] ← "value_only"
+    assert labels ∋ "k1" and "k1" ∈ labels
+    assert labels ∌ "value_only" and "value_only" ∉ labels
+
+    # Range containment.
+    assert 2023 … 2024 ∋ 2024 and 2024 ∈ 2023 … 2024
+    assert 2023 ‥ 2025 ∌ 2025 and 2025 ∉ 2023 ‥ 2025
+
+    # Refined space domain containment.
+    mut unsigned active_count ← 0
+
+    for from domain.Pub let p {
+        assert domain.ActivePub ∋ p ≡ p ∈ domain.ActivePub
+
+        if domain.ActivePub ∋ p {
+            active_count ← active_count + 1
+        }
+    }
+
+    assert active_count ≡ 2
+    return "containment=ok active_pubs=§"(active_count)
+}
+
+fn verify_multikey_and_filtered(list<domain.Observation> obs) → tuple<filtered: unsigned, multikey: unsigned> {
+    let i32 y2021 ← 2021
+    let i32 y2022 ← 2022
+    let i32 y2023 ← 2023
+    let i32 y2024 ← 2024
+    let i32 y2025 ← 2025
+    let i32 p1 ← 1
+    let i32 p2 ← 2
+    let i32 p3 ← 3
+
+    # Filter excluding pub_id = 3 removes the entire 2021 group.
+    let _ filtered ← tuple<total: _, card: _> [∑ from obs per [year] let o if o.pub_id ≢ 3 ∴ o.amount, reduce via count from obs per [year] let o if o.pub_id ≢ 3 ∴ true]
+    assert filtered.total.length() ≡ 4
+    assert y2021 ∉ filtered.total
+    assert filtered.total.get(y2021) ≡ null
+    assert filtered.total[y2024] ⁇ (-1) ≡ 40
+    assert filtered.card[y2022] ≡ 2
+
+    # Multi-key grouping per [pub_id, year].
+    let _ by_pub_year ← tuple<total: _, lowest: _, highest: _> [∑ from obs per [pub_id, year] let o ∴ o.amount, ⊓ from obs per [pub_id, year] let o ∴ o.amount, ⊔ from obs per [pub_id, year] let o ∴ o.amount]
+    assert by_pub_year.total.length() ≡ 6
+    assert by_pub_year.total[[p1, y2024]] ⁇ (-1) ≡ 40
+    assert by_pub_year[0][[p1, y2024]] ⁇ (-1) ≡ 40
+    assert by_pub_year.lowest[[p2, y2023]] ⁇ (-1) ≡ -10
+    assert by_pub_year.highest[[p2, y2023]] ⁇ (-1) ≡ 10
+    assert by_pub_year.total[[p2, y2025]] ≡ null
+    assert by_pub_year.total.get([p2, y2025]) ≡ null
+    assert by_pub_year.total[[p3, y2021]] ⁇ (-1) ≡ 50
+    assert tuple<pub_id: i32, year: i32> [p1, y2023] ∉ by_pub_year.total
+    assert by_pub_year.total.get([p1, y2023]) ≡ null
+
+    return tuple<filtered: unsigned, multikey: unsigned> [filtered.total.length(), by_pub_year.total.length()]
+}
+
+fn select_positive_years(map<i32, signed ∪ none> total) → set<i32> {
+    mut set<i32> positive_years ← empty
+
+    for ref total let y {
+        let signed ∪ none maybe_total ← total[y]
+
+        if maybe_total ≢ null {
+            let signed val ← maybe_total ⁇ 0
+
+            if val ≻ 0 {
+                positive_years.add(y)
+            }
+        }
+    }
+
+    return positive_years
+}
+
+fn verify_grouped_and_tuples(list<domain.Observation> obs) → string {
+    let i32 y2021 ← 2021
+    let i32 y2022 ← 2022
+    let i32 y2023 ← 2023
+    let i32 y2024 ← 2024
+    let i32 y2025 ← 2025
+    let i32 y2026 ← 2026
+
+    let _ summary ← tuple<total: _, lowest: _, highest: _, card: _> [∑ from obs per [year] let o ∴ o.amount, ⊓ from obs per [year] let o ∴ o.amount, ⊔ from obs per [year] let o ∴ o.amount, reduce via count from obs per [year] let o ∴ true]
+    let _ present_by_year ← reduce via count from obs per [year] let o ∴ o.amount ≢ null
+    let {total, lowest, highest, card} ← summary
+
+    # 2024: [10, 30]
+    assert total[y2024] ⁇ (-1) ≡ 40
+    assert summary[0][y2024] ⁇ (-1) ≡ 40
+    assert lowest[y2024] ⁇ (-1) ≡ 10
+    assert summary[1][y2024] ⁇ (-1) ≡ 10
+    assert highest[y2024] ⁇ (-1) ≡ 30
+    assert summary[2][y2024] ⁇ (-1) ≡ 30
+    assert card[y2024] ≡ 2
+    assert summary[3][y2024] ≡ 2
+    assert present_by_year[y2024] ≡ 2
+
+    # Observed zeros: 2022=[0, null], 2023=[-10, 10].
+    assert y2022 ∈ total
+    assert total[y2022] ⁇ (-1) ≡ 0
+    assert present_by_year[y2022] ≡ 1
+    assert y2023 ∈ total
+    assert total[y2023] ⁇ (-1) ≡ 0
+    assert lowest[y2023] ⁇ (-1) ≡ -10
+    assert highest[y2023] ⁇ (-1) ≡ 10
+    assert present_by_year[y2023] ≡ 2
+
+    # All-missing group 2025 preserves key with null (never zero).
+    assert y2025 ∈ total
+    assert total[y2025] ≡ null
+    assert summary[0][y2025] ≡ null
+    assert lowest[y2025] ≡ null
+    assert highest[y2025] ≡ null
+    assert card[y2025] ≡ 1
+    assert present_by_year[y2025] ≡ 0
+
+    # Absent key 2026 is distinct from observed zero.
+    assert y2026 ∉ total
+    assert total.get(y2026) ≡ null
+    assert lowest.get(y2026) ≡ null
+    assert card.get(y2026) ≡ null
+
+    # Threshold filtering over observed keys (compare sets by mutual subset, not ≡).
+    let set<i32> positive_years ← select_positive_years(total)
+    mut set<i32> expected_years ← empty
+    expected_years.add(y2021)
+    expected_years.add(y2024)
+    assert positive_years.length() ≡ 2
+    assert positive_years ⊆ expected_years
+    assert expected_years ⊆ positive_years
+
+    let tuple<filtered: unsigned, multikey: unsigned> extra ← verify_multikey_and_filtered(obs)
+    return "groups=§ filtered=§ multikey=§ pos=§"(total.length(), extra.filtered, extra.multikey, positive_years.length())
+}
+
+fn verify_space_field_grouping() → string ⇥ ConversionFault {
+    # Admitted points (5): (10,2022), (10,2024), (20,2022), (20,2023), (20,2024). Hole: (10,2023).
+    let list<signed ∪ none> raw_vals ← [5, 7, -3, 3, null]
+    let tensor<signed ∪ none, [5]> raw_tensor ↤ raw_vals
+    let field<domain.RegionYear, signed ∪ none> delta ↤ raw_tensor
+
+    let i32 r10 ← 10
+    let i32 r20 ← 20
+    let i32 y2022 ← 2022
+    let i32 y2023 ← 2023
+    let i32 y2024 ← 2024
+
+    let _ by_region ← tuple<total: _, card: _> [reduce via sum from delta per [region], reduce via count from delta per [region] let v ∴ true]
+    assert by_region.total.length() ≡ 2
+    assert by_region.total[r10] ⁇ (-1) ≡ 12 and by_region.card[r10] ≡ 2
+    assert r20 ∈ by_region.total and by_region.total[r20] ⁇ (-1) ≡ 0 and by_region.card[r20] ≡ 3
+
+    let _ labeled ← ∑ from delta at [region: ri, year: yi] per [region, yi] let v ∴ v
+    assert labeled.length() ≡ 5
+    assert tuple<i32, signed> [r10, 1] ∉ labeled
+    assert labeled[[r10, 0]] ⁇ (-1) ≡ 5
+    assert labeled[[r10, 2]] ⁇ (-1) ≡ 7
+    assert labeled[[r20, 0]] ⁇ (-1) ≡ -3
+    assert labeled[[r20, 1]] ⁇ (-1) ≡ 3
+    assert tuple<i32, signed> [r20, 2] ∈ labeled and labeled[[r20, 2]] ≡ null
+
+    let _ sp_total ← ∑ from domain.RegionYear per [region, year] let p ∴ p.region + p.year
+    assert sp_total.length() ≡ 5
+    assert tuple<i32, i32> [r10, y2023] ∉ sp_total
+    assert sp_total[[r20, y2023]] ≡ 2043
+    assert sp_total[[r10, y2022]] ≡ 2032
+    assert sp_total[[r10, y2024]] ≡ 2034
+    assert sp_total[[r20, y2022]] ≡ 2042
+    assert sp_total[[r20, y2024]] ≡ 2044
+    return "field_groups=§ labeled=§"(by_region.total.length(), labeled.length())
+}
+
+fn concat_pages(list<domain.Observation> p1, list<domain.Observation> p2) → list<domain.Observation> {
+    mut list<domain.Observation> out ← []
+
+    for from p1 let row {
+        out.append(row)
+    }
+
+    for from p2 let row {
+        out.append(row)
+    }
+
+    return out
+}
+
+fn verify_sorting_and_paging(list<domain.Observation> obs) → string {
+    let list<domain.Observation> full ← sort from obs by [price △, year ▼, title ▲, id ▲]
+    let list<domain.Observation> page1 ← sort from obs by [price △, year ▼, title ▲, id ▲] range 0 ‥ 4
+    let list<domain.Observation> page2 ← sort from obs by [price △, year ▼, title ▲, id ▲] range 4 ‥ 8
+    let list<domain.Observation> excl4 ← sort from obs by [price △, year ▼, title ▲, id ▲] exclusive 4
+    let list<domain.Observation> incl3 ← sort from obs by [price △, year ▼, title ▲, id ▲] inclusive 3
+    let list<domain.Observation> past ← sort from obs by [price △, year ▼, title ▲, id ▲] range 8 ‥ 12
+
+    assert page1.length() ≡ 4 and page2.length() ≡ 4 and past.length() ≡ 0
+    assert format_ids(page1) ≡ "103,106,105,104"
+    assert format_ids(page2) ≡ "102,101,108,107"
+    assert format_ids(excl4) ≡ format_ids(page1)
+    assert format_ids(incl3) ≡ format_ids(page1)
+    assert format_ids(concat_pages(page1, page2)) ≡ format_ids(full)
+
+    # Pages are strictly disjoint and preserve exact totals.
+    mut set<signed> seen_p1 ← empty
+
+    for from page1 let row {
+        seen_p1.add(row.id)
+    }
+
+    for from page2 let row {
+        assert row.id ∉ seen_p1
+    }
+
+    assert sum_present_prices(page1) + sum_present_prices(page2) ≡ sum_present_prices(full)
+    assert sum_present_prices(full) ≡ 120
+    assert count_missing_prices(page1) + count_missing_prices(page2) ≡ count_missing_prices(full)
+    assert count_missing_prices(full) ≡ 2
+
+    # Check ▲ (nulls last ascending) and ▽ (nulls first descending).
+    let list<domain.Observation> nulls_last ← sort from obs by [price ▲, year ▼, title ▲, id ▲]
+    let list<domain.Observation> nulls_first_desc ← sort from obs by [price ▽, year ▲, title ▼, id ▲]
+    assert format_ids(nulls_last) ≡ "105,104,102,101,108,107,103,106"
+    assert format_ids(nulls_first_desc) ≡ "106,103,107,108,101,102,104,105"
+
+    return "p1=[§] p2=[§] price_sum=§ nulls=§"(format_ids(page1), format_ids(page2), sum_present_prices(full), count_missing_prices(full))
+}
+
+main {
+    do {
+        let list<domain.Observation> obs ← sample_observations()
+        let string links ← verify_link_control()
+        let string absence ← verify_absence_predicates()
+        let string contains ← verify_symmetric_containment()
+        let string grouped ← verify_grouped_and_tuples(obs)
+        let string space_field ← verify_space_field_grouping()
+        let string paged ← verify_sorting_and_paging(obs)
+        console.out ⇇ "§ | § | § | § | § | §\n"(links, absence, contains, grouped, space_field, paged)
+    }
+    catch err {
+        panic "§"(err)
+    }
+}
+
++++ text stdout
+links=3 pairs=2 x_links=2 x_objs=1 untagged=C | present=4 hole_len=4 | containment=ok active_pubs=2 | groups=5 filtered=4 multikey=6 pos=2 | field_groups=2 labeled=5 | p1=[103,106,105,104] p2=[102,101,108,107] price_sum=120 nulls=2

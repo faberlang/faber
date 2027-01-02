@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E1137"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn failable() → signed ⇥ string {
+    throw "boom"
+}
+
+fn bad() → signed {
+    return failable()²
+}

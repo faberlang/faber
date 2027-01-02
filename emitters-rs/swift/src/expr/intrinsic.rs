@@ -252,9 +252,13 @@ pub(super) fn try_generate_receiver_intrinsic(
     };
     let method_name = codegen.resolve_symbol(method);
     let is_rounding_glyph = method_name.starts_with("__faber_glyph_round:");
-    let lookup_name = method_name
-        .strip_prefix("__faber_glyph_round:")
-        .unwrap_or(method_name);
+    let lookup_name = if method_name == "__faber_glyph_power" {
+        "power"
+    } else {
+        method_name
+            .strip_prefix("__faber_glyph_round:")
+            .unwrap_or(method_name)
+    };
     let Some(entry) =
         lookup_method_for_type_id(receiver_ty, codegen.types, lookup_name, args.len())
     else {

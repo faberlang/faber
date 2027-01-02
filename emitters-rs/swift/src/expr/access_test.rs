@@ -1479,3 +1479,153 @@ fn char_classification_and_list_string_join_intrinsics_lower() {
     generate_method_call_expr(&codegen, &list_recv, join, &[sep_arg], &mut writer).unwrap();
     assert_eq!(writer.finish(), "parts.joined(separator: \"+\")");
 }
+
+#[test]
+fn decimal_superscript_power_traps_fatally_inside_failable_frame() {
+    let mut owned_types = TypeTable::new();
+    let d64_ty = owned_types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::D64,
+    ));
+    let inf_ty = owned_types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::Inf,
+    ));
+    let signed_ty = owned_types.primitive(Primitive::Signed);
+    let types: &'static TypeTable = Box::leak(Box::new(owned_types));
+
+    let mut interner = Interner::new();
+    let d_sym = interner.intern("d");
+    let glyph_pow = interner.intern("__faber_glyph_power");
+    let method_pow = interner.intern("power");
+    let interner: &'static Interner = Box::leak(Box::new(interner));
+
+    let hir = HirModule {
+        items: vec![],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let mut codegen = SwiftCodegen::new(Box::leak(Box::new(hir)), types, interner);
+    codegen.names.register_def(DefId(10), d_sym);
+    codegen.replace_in_failable_fn(true);
+
+    let recv = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::Path(DefId(10)),
+        ty: Some(d64_ty),
+        span: Span::new(0, 0),
+    };
+    let exp_arg = radix_hir::HirCallArg {
+        name: None,
+        spread: false,
+        marker: None,
+        expr: HirExpression {
+            id: HirId(11),
+            kind: HirExpressionKind::Unary(
+                radix_hir::HirUnOp::Neg,
+                Box::new(HirExpression {
+                    id: HirId(12),
+                    kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(1)),
+                    ty: Some(signed_ty),
+                    span: Span::new(0, 0),
+                }),
+            ),
+            ty: Some(signed_ty),
+            span: Span::new(0, 0),
+        },
+        span: Span::new(0, 0),
+    };
+
+    let mut glyph_writer = CodeWriter::new();
+    generate_method_call_expr(
+        &codegen,
+        &recv,
+        glyph_pow,
+        &[exp_arg.clone()],
+        &mut glyph_writer,
+    )
+    .unwrap();
+    let glyph_out = glyph_writer.finish();
+    assert!(
+        glyph_out.contains("faberDecStore(")
+            && glyph_out.contains("faberFail(\"integer power failed: negative exponent\", 70)"),
+        "direct decimal superscript power must trap fatally:\n{glyph_out}"
+    );
+    assert!(
+        !glyph_out.contains("FaberRuntimeError") && !glyph_out.contains("try "),
+        "direct decimal superscript power must not emit recoverable throws/try:\n{glyph_out}"
+    );
+
+    let mut method_writer = CodeWriter::new();
+    generate_method_call_expr(&codegen, &recv, method_pow, &[exp_arg], &mut method_writer).unwrap();
+    let method_out = method_writer.finish();
+    assert!(
+        method_out.contains("try { () throws -> FaberDec")
+            && method_out.contains("throw FaberRuntimeError.error"),
+        "explicit decimal .power(n) must keep throwing recovery path:\n{method_out}"
+    );
+
+    let mut inf_interner = Interner::new();
+    let n_sym = inf_interner.intern("n");
+    let inf_glyph_pow = inf_interner.intern("__faber_glyph_power");
+    let inf_method_pow = inf_interner.intern("power");
+    let inf_interner: &'static Interner = Box::leak(Box::new(inf_interner));
+    let inf_hir = HirModule {
+        items: vec![],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let mut inf_codegen = SwiftCodegen::new(Box::leak(Box::new(inf_hir)), types, inf_interner);
+    inf_codegen.names.register_def(DefId(20), n_sym);
+    inf_codegen.replace_in_failable_fn(true);
+
+    let inf_recv = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::Path(DefId(20)),
+        ty: Some(inf_ty),
+        span: Span::new(0, 0),
+    };
+    let inf_exp = radix_hir::HirCallArg {
+        name: None,
+        spread: false,
+        marker: None,
+        expr: HirExpression {
+            id: HirId(21),
+            kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(2)),
+            ty: Some(signed_ty),
+            span: Span::new(0, 0),
+        },
+        span: Span::new(0, 0),
+    };
+    let mut inf_glyph_writer = CodeWriter::new();
+    generate_method_call_expr(
+        &inf_codegen,
+        &inf_recv,
+        inf_glyph_pow,
+        &[inf_exp.clone()],
+        &mut inf_glyph_writer,
+    )
+    .unwrap();
+    let inf_glyph_out = inf_glyph_writer.finish();
+    assert!(
+        inf_glyph_out.starts_with("faberMPow(") && !inf_glyph_out.contains("try "),
+        "direct inf superscript power must emit fatal faberMPow:\n{inf_glyph_out}"
+    );
+    let mut inf_method_writer = CodeWriter::new();
+    generate_method_call_expr(
+        &inf_codegen,
+        &inf_recv,
+        inf_method_pow,
+        &[inf_exp],
+        &mut inf_method_writer,
+    )
+    .unwrap();
+    assert!(
+        inf_method_writer.finish().starts_with("faberMPow("),
+        "inf .power(n) must also emit faberMPow"
+    );
+}

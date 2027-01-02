@@ -1,6 +1,6 @@
 +++ toml
 locale = "en"
-diagnostics = ["E0478"]
+diagnostics = ["E0899"]
 summary = "Refuse kernel tensor expansion when source and witness share element count but differ in shape."
 
 +++ faber

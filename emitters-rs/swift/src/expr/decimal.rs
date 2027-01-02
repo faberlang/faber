@@ -278,12 +278,21 @@ pub(super) fn is_decimal(codegen: &SwiftCodegen<'_>, expr: &HirExpression) -> bo
     decimal_expr_width(expr, codegen.types).is_some()
 }
 
+/// Map the direct superscript power glyph marker to `"power"` for decimal dispatch.
+fn normalize_decimal_method(name: &str) -> &str {
+    if name == "__faber_glyph_power" {
+        "power"
+    } else {
+        name
+    }
+}
+
 /// Whether `expr` is unstored decimal arithmetic, or a branching construct
 /// whose tails are (n5c): a store rounds the whole once.
 pub(super) fn is_computation(codegen: &SwiftCodegen<'_>, expr: &HirExpression) -> bool {
     is_decimal_computation(expr, codegen.types, codegen.interner())
         || matches!(&expr.kind, HirExpressionKind::MethodCall(receiver, method, _, args, _)
-            if is_decimal(codegen, receiver) && matches!(IntrinsicId::from_canonical_key(codegen.resolve_symbol(*method)), Some(IntrinsicId::Power | IntrinsicId::Divided | IntrinsicId::Modulo | IntrinsicId::ShiftedLeft | IntrinsicId::ShiftedRight)) && args.len() == 1)
+            if is_decimal(codegen, receiver) && matches!(IntrinsicId::from_canonical_key(normalize_decimal_method(codegen.resolve_symbol(*method))), Some(IntrinsicId::Power | IntrinsicId::Divided | IntrinsicId::Modulo | IntrinsicId::ShiftedLeft | IntrinsicId::ShiftedRight)) && args.len() == 1)
         || matches!(&expr.kind, HirExpressionKind::MethodCall(receiver, method, _, args, _)
             if IntrinsicId::from_canonical_key(codegen.resolve_symbol(*method)) == Some(IntrinsicId::Abs) && args.is_empty() && is_decimal(codegen, receiver) && is_computation(codegen, receiver))
         || matches!(&expr.kind, HirExpressionKind::MethodCall(receiver, method, _, args, _)
@@ -420,12 +429,19 @@ pub(super) fn write_dec(
         return write_dec_branching(codegen, expr, writer);
     }
     if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
-        && IntrinsicId::from_canonical_key(codegen.resolve_symbol(*method))
+        && let raw_name = codegen.resolve_symbol(*method)
+        && IntrinsicId::from_canonical_key(normalize_decimal_method(raw_name))
             == Some(IntrinsicId::Power)
         && is_decimal(codegen, receiver)
         && let [arg] = args.as_slice()
     {
-        return write_decimal_power(codegen, receiver, &arg.expr, writer);
+        return write_decimal_power(
+            codegen,
+            receiver,
+            &arg.expr,
+            raw_name == "__faber_glyph_power",
+            writer,
+        );
     }
     if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
         && matches!(
@@ -608,7 +624,7 @@ pub(super) fn try_generate_decimal_method(
     if !is_decimal_receiver {
         return Ok(false);
     }
-    let method_id = IntrinsicId::from_canonical_key(method_name);
+    let method_id = IntrinsicId::from_canonical_key(normalize_decimal_method(method_name));
     match method_id {
         Some(IntrinsicId::Abs) if args.is_empty() => {
             writer.write("{ () -> Int64 in let v: Int64 = ");
@@ -730,7 +746,13 @@ pub(super) fn try_generate_decimal_method(
         }
         Some(IntrinsicId::Power) if args.len() == 1 => {
             writer.write("faberDecStore(");
-            write_decimal_power(codegen, receiver, &args[0].expr, writer)?;
+            write_decimal_power(
+                codegen,
+                receiver,
+                &args[0].expr,
+                method_name == "__faber_glyph_power",
+                writer,
+            )?;
             writer.write(", \"expression result\", \"\")");
         }
         Some(IntrinsicId::Sqrt) if args.is_empty() => {
@@ -748,8 +770,34 @@ fn write_decimal_power(
     codegen: &SwiftCodegen<'_>,
     receiver: &HirExpression,
     exponent: &HirExpression,
+    direct_trap: bool,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
+    if direct_trap {
+        codegen.uses_trap_helpers.set(true);
+        writer.write(
+            "{ (baseArg: FaberDec, nArg: Int64) -> FaberDec in \
+             var base = baseArg; var n = nArg; \
+             if n < 0 { faberFail(\"integer power failed: negative exponent\", 70) }; \
+             var acc = faberDecOf(100000000); \
+             while n > 0 { if n & 1 == 1 { acc = faberDecMul(acc, base) }; \
+             if n > 1 { base = faberDecMul(base, base) }; n >>= 1 }; \
+             return acc }(",
+        );
+        write_dec(codegen, receiver, writer)?;
+        writer.write(", ");
+        if is_decimal(codegen, exponent) {
+            writer.write("faberDecToInt(");
+            write_dec(codegen, exponent, writer)?;
+            writer.write(")");
+        } else {
+            writer.write("Int64(");
+            generate_expr(codegen, exponent, writer)?;
+            writer.write(")");
+        }
+        writer.write(")");
+        return Ok(());
+    }
     codegen.uses_runtime_error.set(true);
     let unhandled = !codegen.in_call_default.get() && !codegen.can_throw();
     if unhandled {

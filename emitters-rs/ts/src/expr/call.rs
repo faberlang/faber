@@ -1993,6 +1993,57 @@ fn try_generate_numeric_method_call(
         writer.write(", \"expression result\", \"\")");
         return Ok(true);
     }
+    if method_name == "__faber_glyph_power" && args.len() == 1 && !args[0].spread {
+        if decimal_receiver {
+            write_decimal_power(codegen, receiver, &args[0].expr, writer)?;
+            return Ok(true);
+        }
+        if is_float {
+            writer.write(&codegen.runtime_helper(&FLOAT_POWER));
+            writer.write("(");
+            generate_expr(codegen, receiver, writer)?;
+            writer.write(", ");
+            generate_expr(codegen, &args[0].expr, writer)?;
+            writer.write(")");
+            return Ok(true);
+        }
+        let bounded_trapping_int = receiver.ty.is_some_and(|ty| {
+            match normalize_receiver_type(codegen.types.get(ty), codegen) {
+                Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned) => true,
+                Type::SizedNumeric(
+                    Primitive::Int | Primitive::Signed | Primitive::Unsigned,
+                    width,
+                ) => !width.is_unbounded() && !width.is_decimal(),
+                _ => false,
+            }
+        });
+        if bounded_trapping_int {
+            let needs_number = expr
+                .ty
+                .and_then(|ty| exact::shape_of_type_id(codegen.types, ty))
+                .is_some_and(|shape| !types::is_bigint_word(shape.width));
+            if needs_number {
+                writer.write("Number(");
+            }
+            writer.write(&codegen.runtime_helper(&EXACT_POW));
+            writer.write("(");
+            generate_expr(codegen, receiver, writer)?;
+            writer.write(", ");
+            generate_expr(codegen, &args[0].expr, writer)?;
+            writer.write(")");
+            if needs_number {
+                writer.write(")");
+            }
+            return Ok(true);
+        }
+        return Err(CodegenError::not_yet(
+            "TypeScript direct numeric power has no lowering for this carrier".to_owned(),
+            vec![DiagnosticArg::new(
+                "issue",
+                "ts_failable_scalar_arith_unsupported",
+            )],
+        ));
+    }
     if decimal_receiver
         && args.len() == 1
         && !args[0].spread

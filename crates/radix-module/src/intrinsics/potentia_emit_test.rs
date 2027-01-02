@@ -51,8 +51,20 @@ fn issues(source: &str, target: Target) -> Vec<String> {
 }
 
 #[test]
-fn superscript_powers_match_explicit_power_method_in_mir() {
-    let pairs = [
+fn superscript_powers_split_infallible_mir_from_failable_power_method() {
+    let float_pairs = [
+        (
+            "float_pow_neg1",
+            "functio f(fractus x) → fractus ⇥ textus { redde x⁻¹ }\n",
+            "functio f(fractus x) → fractus ⇥ textus { redde x.power(-1) }\n",
+        ),
+        (
+            "f32_pow2",
+            "functio f(f32 x) → f32 ⇥ textus { redde x² }\n",
+            "functio f(f32 x) → f32 ⇥ textus { redde x.power(2) }\n",
+        ),
+    ];
+    let integer_pairs = [
         (
             "int_pow2",
             "functio f(signatus x) → signatus ⇥ textus { redde x² }\n",
@@ -94,16 +106,6 @@ fn superscript_powers_match_explicit_power_method_in_mir() {
             "functio f(saturatus<u8> x) → saturatus<u8> ⇥ textus { redde x.power(10) }\n",
         ),
         (
-            "float_pow_neg1",
-            "functio f(fractus x) → fractus ⇥ textus { redde x⁻¹ }\n",
-            "functio f(fractus x) → fractus ⇥ textus { redde x.power(-1) }\n",
-        ),
-        (
-            "f32_pow2",
-            "functio f(f32 x) → f32 ⇥ textus { redde x² }\n",
-            "functio f(f32 x) → f32 ⇥ textus { redde x.power(2) }\n",
-        ),
-        (
             "d64_pow2",
             "functio f(d64 x) → d64 ⇥ textus { redde x² }\n",
             "functio f(d64 x) → d64 ⇥ textus { redde x.power(2) }\n",
@@ -132,29 +134,26 @@ fn superscript_powers_match_explicit_power_method_in_mir() {
             .unwrap_or_else(|e| panic!("{label}: MIR lowering failed: {e:?}"))
     };
 
-    fn normalize_hint_sym(dump: &str) -> String {
-        // Explicit `.power(2)` interns `"power"` during lexing, shifting the interner index
-        // of trailing hint symbols like `"half_even"` by 1 compared to `x²`.
-        let mut out = String::with_capacity(dump.len());
-        let mut rest = dump;
-        while let Some(pos) = rest.find("hints [sym#") {
-            out.push_str(&rest[..pos]);
-            out.push_str("hints [sym#<HINT>");
-            let after = &rest[pos + "hints [sym#".len()..];
-            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-            rest = &after[digits..];
-        }
-        out.push_str(rest);
-        out
-    }
-
-    for (label, sup_src, method_src) in pairs {
+    for (label, sup_src, method_src) in float_pairs {
         let sup_mir = lower(label, sup_src);
         let method_mir = lower(label, method_src);
-        assert_eq!(
-            normalize_hint_sym(&sup_mir),
-            normalize_hint_sym(&method_mir),
-            "{label}: MIR dump diverged"
+        assert_eq!(sup_mir, method_mir, "{label}: float MIR dump diverged");
+    }
+
+    for (label, sup_src, method_src) in integer_pairs {
+        let sup_mir = lower(label, sup_src);
+        let method_mir = lower(label, method_src);
+        assert!(
+            sup_mir.contains("= call f1(") && !sup_mir.contains("try_call f1("),
+            "{label}: direct superscript must emit infallible call:\n{sup_mir}"
+        );
+        assert!(
+            sup_mir.contains("runtime panic(") && !sup_mir.contains("return_error"),
+            "{label}: direct superscript helper must panic with no return_error:\n{sup_mir}"
+        );
+        assert!(
+            method_mir.contains("try_call f1(") && method_mir.contains("return_error"),
+            "{label}: explicit .power() must emit try_call + return_error:\n{method_mir}"
         );
     }
 }

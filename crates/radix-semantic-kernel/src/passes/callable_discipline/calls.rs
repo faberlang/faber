@@ -201,7 +201,9 @@ pub(super) fn resolve_method_call_target(
         return ResolvedMethodCall::Other;
     }
 
-    let method_name = ctx.interner.resolve(method);
+    let method_name = radix_semantic_core::passes::shared::normalize_power_glyph_name(
+        ctx.interner.resolve(method),
+    );
     let entry =
         lookup_method_for_type_id(receiver_ty, ctx.types, method_name, args.len()).or_else(|| {
             receivers_for_type_id(receiver_ty, ctx.types)

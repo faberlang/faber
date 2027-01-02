@@ -268,6 +268,7 @@ fn formats_superscript_on_callable_result_and_chained_call() {
     let seed_def = DefId(USER_DEF_ID_BASE + 1);
     names.insert(evolve_def, interner.intern("evolve"));
     names.insert(seed_def, interner.intern("seed"));
+    let glyph_power_sym = interner.intern("__faber_glyph_power");
     let power_sym = interner.intern("power");
 
     let mk = |id: u32, kind: HirExpressionKind| HirExpression {
@@ -280,7 +281,7 @@ fn formats_superscript_on_callable_result_and_chained_call() {
         1,
         HirExpressionKind::MethodCall(
             Box::new(mk(2, HirExpressionKind::Path(evolve_def))),
-            power_sym,
+            glyph_power_sym,
             Vec::new(),
             vec![HirCallArg {
                 name: None,
@@ -308,13 +309,10 @@ fn formats_superscript_on_callable_result_and_chained_call() {
         ),
     );
 
-    let mut codegen = FaberCodegen::new(&types, &interner);
-    codegen
-        .presentation
-        .expr_surface
-        .insert_flag(HirId(1), crate::state::ExprWitnessFlags::GLYPH);
+    // Stripped presentation (no GLYPH flag) still emits superscript for `__faber_glyph_power`.
+    let plain = FaberCodegen::new(&types, &interner);
     let mut writer = radix_codegen_shared::CodeWriter::new();
-    codegen.write_expr(
+    plain.write_expr(
         &call_expr,
         &names,
         &PowerLocale { english: true },
@@ -322,11 +320,46 @@ fn formats_superscript_on_callable_result_and_chained_call() {
     );
     assert_eq!(writer.finish(), "evolve²(seed)");
 
-    // Without GLYPH flag, `power` keeps explicit method syntax.
-    let plain = FaberCodegen::new(&types, &interner);
+    // Explicit `power` keeps method syntax even when GLYPH presentation flag is set.
+    let method_sq = mk(
+        6,
+        HirExpressionKind::MethodCall(
+            Box::new(mk(7, HirExpressionKind::Path(evolve_def))),
+            power_sym,
+            Vec::new(),
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: None,
+                expr: mk(8, HirExpressionKind::Literal(HirLiteral::Int(2))),
+                span: Span::new(0, 0),
+            }],
+            None,
+        ),
+    );
+    let method_call_expr = mk(
+        9,
+        HirExpressionKind::Call(
+            Box::new(method_sq),
+            Vec::new(),
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: None,
+                expr: mk(5, HirExpressionKind::Path(seed_def)),
+                span: Span::new(0, 0),
+            }],
+            None,
+        ),
+    );
+    let mut codegen = FaberCodegen::new(&types, &interner);
+    codegen
+        .presentation
+        .expr_surface
+        .insert_flag(HirId(6), crate::state::ExprWitnessFlags::GLYPH);
     let mut writer2 = radix_codegen_shared::CodeWriter::new();
-    plain.write_expr(
-        &call_expr,
+    codegen.write_expr(
+        &method_call_expr,
         &names,
         &PowerLocale { english: true },
         &mut writer2,
@@ -338,7 +371,7 @@ fn formats_superscript_on_callable_result_and_chained_call() {
         10,
         HirExpressionKind::MethodCall(
             Box::new(mk(11, HirExpressionKind::Path(seed_def))),
-            power_sym,
+            glyph_power_sym,
             Vec::new(),
             vec![HirCallArg {
                 name: None,
@@ -356,16 +389,58 @@ fn formats_superscript_on_callable_result_and_chained_call() {
             None,
         ),
     );
-    codegen
-        .presentation
-        .expr_surface
-        .insert_flag(HirId(10), crate::state::ExprWitnessFlags::GLYPH);
     let mut writer3 = radix_codegen_shared::CodeWriter::new();
-    codegen.write_expr(
+    plain.write_expr(
         &neg_zero,
         &names,
         &PowerLocale { english: true },
         &mut writer3,
     );
     assert_eq!(writer3.finish(), "seed⁻⁰");
+}
+
+#[test]
+fn stripped_presentation_preserves_superscript_vs_method_across_styles() {
+    let source = r"fn demo(float x, signed n) → float ⇥ text {
+    let float a ← x² + (x²)³ + x⁻¹
+    let float b ← x.power(2)
+    let signed s ← n²
+    return a + b + (s ↦ float)
+}
+";
+    let locale = PowerLocale { english: true };
+    let mut parsed = parse(lex_with_locale_pack(source, &locale));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().expect("program");
+    let mut interner = parsed.interner;
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(
+        radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path("en"),
+        )
+        .expect("load en pack"),
+    );
+    let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let stripped = radix_hir::HirPresentation::empty();
+    for style in [
+        FormatStyle::Preserve,
+        FormatStyle::Common,
+        FormatStyle::Canonical,
+        FormatStyle::Compact,
+    ] {
+        let output = FaberCodegen::new(&analysis.types, &interner)
+            .with_format_style(style)
+            .generate(hir, &stripped, &locale)
+            .expect("format with stripped presentation");
+        for expected in ["x²", "(x²)³", "x⁻¹", "x.power(2)", "n²"] {
+            assert!(
+                output.code.contains(expected),
+                "expected `{expected}` for style {style:?} with stripped presentation:\n{}",
+                output.code
+            );
+        }
+        assert!(!output.code.contains("__faber_glyph_power"));
+    }
 }

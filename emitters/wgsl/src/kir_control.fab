@@ -1,0 +1,989 @@
++++ toml
+locale = "en"
+
++++ faber
+# Structured KIR-to-WGSL control-flow lowering: if/else blocks, lexical scopes,
+# early return, partial-workgroup guards, and explicit control/effect refusals.
+
+import from "faber:kir/body"
+import from "./kir_bounds"
+import from "./kir_entry"
+import from "./kir_expr"
+import from "./kir_index"
+import from "./kir_locals"
+import from "./kir_names"
+
+fn codegen_error(string category, string issue, string shape, string message) → kir_locals.CodegenError {
+    return kir_locals.CodegenError { category ← category, issue ← issue, shape ← shape, message ← message }
+}
+
+fn control_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("unsupported", "wgsl_kir_control_refused", shape, message)
+}
+
+fn type_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("unsupported", "wgsl_kir_type_refused", shape, message)
+}
+
+fn ref_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("invalid", "wgsl_kir_ref_error", shape, message)
+}
+
+fn stmt_error(string category, string shape, string message) → kir_locals.CodegenError {
+    return codegen_error(category, "wgsl_kir_stmt_refused", shape, message)
+}
+
+fn not_implemented_error(string shape, string message) → kir_locals.CodegenError {
+    return codegen_error("not_yet", "wgsl_kir_not_implemented", shape, message)
+}
+
+fn check_node_bounds(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id, string role_label) → void ⇥ kir_locals.CodegenError {
+    if node_id ≺ 0 or node_id ≽ decoded.nodes.length() {
+        throw ref_error("invalid-node", "program `§`, stage `§`: § node id `§` out of range"(w.entry.program_name, w.entry.logical_name, role_label, node_id))
+    }
+
+    if node_id ≽ report.nodes.length() then throw ref_error("invalid-node", "program `§`, stage `§`: bounds report missing § node id `§`"(w.entry.program_name, w.entry.logical_name, role_label, node_id))
+}
+
+fn var_is_wide_in_report(kir_bounds.BoundsReport report, signed var_id) → bool {
+    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
+
+    if idx ≺ 0 or idx ≽ report.vars.length() {
+        return false
+    }
+
+    return report.vars[idx].is_wide
+}
+
+@ public
+fn subtree_uses_wide(body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → bool {
+    mut list<signed> pending ← [node_id]
+    mut set<signed> seen ← empty
+    mut signed cursor ← 0
+
+    for ∞ while cursor ≺ pending.length() {
+        let signed nid ← pending[cursor]
+        cursor ↑
+
+        if nid ≺ 0 or nid ≽ decoded.nodes.length() or nid ≽ report.nodes.length() {
+            continue
+        }
+
+        if seen.has(nid) then continue
+
+        seen.add(nid)
+
+        if report.nodes[nid].is_wide then return true
+
+        for from decoded.nodes[nid].children let child_id {
+            pending.append(child_id)
+        }
+    }
+
+    return false
+}
+
+@ public
+fn emit_if_cond(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed cond_id) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+    check_node_bounds(w, decoded, report, cond_id, "condition")
+
+    if subtree_uses_wide(decoded, report, cond_id) then return kir_index.emit_proven_guard_expr(w, decoded, report, cond_id)
+
+    let kir_locals.TypedExpr res ← kir_expr.emit_pure_expr(w, decoded, cond_id)
+
+    if res.wgsl_ty ≢ "bool" then throw type_error("type-mismatch", "program `§`, stage `§`: `If` condition must have WGSL type `bool`, got `§`"(w.entry.program_name, w.entry.logical_name, res.wgsl_ty))
+
+    return res
+}
+
+@ public
+fn check_supported_control_stmt(body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    switch stmt.kind {
+        case "Loop" then throw control_error("unsupported-loop", "KIR `Loop` statement is unsupported on WGSL")
+        case "For" then throw control_error("unsupported-for", "KIR `For` statement is unsupported on WGSL")
+        case "Break" then throw control_error("unsupported-break", "KIR `Break` statement is unsupported on WGSL")
+        case "Continue" then throw control_error("unsupported-continue", "KIR `Continue` statement is unsupported on WGSL")
+        case "Barrier" then throw control_error("unsupported-barrier", "KIR `Barrier` statement is unsupported on WGSL")
+        case "Fence" then throw control_error("unsupported-fence", "KIR `Fence` statement is unsupported on WGSL")
+        case "Atomic" then throw control_error("unsupported-atomic", "KIR `Atomic` statement is unsupported on WGSL")
+        case "Fold" then throw control_error("unsupported-fold", "KIR `Fold` statement is unsupported on WGSL")
+        case "Scan" then throw control_error("unsupported-scan", "KIR `Scan` statement is unsupported on WGSL")
+        case "FragFill", "FragLoad", "FragStore", "TileMma", "Matmul2d" then throw control_error("unsupported-tile", "KIR tile statement `§` is unsupported on WGSL"(stmt.kind))
+        case "Fault" then throw control_error("unsupported-fault", "KIR `Fault` statement is unsupported on WGSL")
+        default then return
+    }
+}
+
+@ public
+fn emit_if_open(mut kir_locals.BodyWriter w, string cond_code) → void {
+    kir_locals.emit_line(mut w, "if (§) {"(cond_code))
+    w.indent ↑
+    kir_locals.push_scope(mut w)
+}
+
+@ public
+fn emit_if_else(mut kir_locals.BodyWriter w) → void {
+    kir_locals.pop_scope(mut w)
+
+    if w.indent ≻ 0 {
+        w.indent ↓
+    }
+
+    kir_locals.emit_line(mut w, "} else {")
+    w.indent ↑
+    kir_locals.push_scope(mut w)
+}
+
+@ public
+fn emit_if_close(mut kir_locals.BodyWriter w) → void {
+    kir_locals.pop_scope(mut w)
+
+    if w.indent ≻ 0 {
+        w.indent ↓
+    }
+
+    kir_locals.emit_line(mut w, "}")
+}
+
+fn emit_control_var_stmt(mut kir_locals.BodyWriter w, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.ty ∈ ["I64", "U64"] or var_is_wide_in_report(report, stmt.var) or kir_bounds.var_narrowed_type(report, stmt.var) ≢ null {
+        kir_index.emit_index_var_stmt(mut w, report, stmt)
+        return
+    }
+
+    kir_locals.emit_var_stmt(mut w, stmt)
+}
+
+fn emit_control_let_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Let` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
+
+    let signed expr_id ← stmt.children[0]
+    check_node_bounds(w, decoded, report, expr_id, "expression")
+
+    if subtree_uses_wide(decoded, report, expr_id) or report.nodes[expr_id].is_wide or var_is_wide_in_report(report, stmt.var) {
+        kir_index.emit_index_let_stmt(mut w, decoded, report, stmt)
+        return
+    }
+
+    let kir_locals.TypedExpr rhs ← kir_expr.emit_pure_expr(w, decoded, expr_id)
+    let kir_locals.LocalSlot slot ← kir_locals.declare_local(mut w, stmt.var, rhs.wgsl_ty, false)
+    kir_locals.emit_line(mut w, "let §: § = §;"(slot.wgsl_name, slot.wgsl_ty, rhs.code))
+}
+
+fn emit_control_assign_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Assign` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
+
+    let signed expr_id ← stmt.children[0]
+    check_node_bounds(w, decoded, report, expr_id, "expression")
+
+    if kir_bounds.var_narrowed_type(report, stmt.var) ≢ null or var_is_wide_in_report(report, stmt.var) or subtree_uses_wide(decoded, report, expr_id) {
+        kir_index.emit_index_assign_stmt(mut w, decoded, report, stmt)
+        return
+    }
+
+    let kir_locals.LocalSlot ∪ none found ← kir_locals.lookup_local(w, stmt.var)
+
+    if found ⊨ none then throw ref_error("undefined-local", "program `§`, stage `§`: assignment to undefined local var `§`"(w.entry.program_name, w.entry.logical_name, stmt.var))
+
+    let kir_locals.LocalSlot slot ↤ found
+
+    if ¬ slot.is_mutable then throw stmt_error("invalid", "immutable-assign", "program `§`, stage `§`: cannot assign to immutable local `§` (var_id §)"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, stmt.var))
+
+    let kir_locals.TypedExpr rhs ← kir_expr.emit_pure_expr(w, decoded, expr_id)
+
+    if rhs.wgsl_ty ≢ slot.wgsl_ty then throw type_error("type-mismatch", "program `§`, stage `§`: cannot assign `§` expression to `§` local `§`"(w.entry.program_name, w.entry.logical_name, rhs.wgsl_ty, slot.wgsl_ty, slot.wgsl_name))
+
+    kir_locals.emit_line(mut w, "§ = §;"(slot.wgsl_name, rhs.code))
+}
+
+fn validate_block_node(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed block_id, string label) → void ⇥ kir_locals.CodegenError {
+    check_node_bounds(w, decoded, report, block_id, label)
+    let body.Node blk ← decoded.nodes[block_id]
+
+    if blk.kind ≢ "Block" then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: expected `Block` at § node `§`, got `§`"(w.entry.program_name, w.entry.logical_name, label, block_id, blk.kind))
+}
+
+fn restore_writer_frame(mut kir_locals.BodyWriter w, signed saved_indent, signed saved_scopes) → void {
+    for ∞ while w.scopes.length() ≻ saved_scopes {
+        kir_locals.pop_scope(mut w)
+    }
+
+    w.indent ← saved_indent
+}
+
+fn emit_control_if_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.children.length() ≢ 3 then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `If` statement requires 3 children (cond, then, else), got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
+
+    let signed cond_id ← stmt.children[0]
+    let signed then_id ← stmt.children[1]
+    let signed else_id ← stmt.children[2]
+    validate_block_node(w, decoded, report, then_id, "then block")
+    validate_block_node(w, decoded, report, else_id, "else block")
+    let kir_locals.TypedExpr cond ← emit_if_cond(w, decoded, report, cond_id)
+    let signed saved_indent ← w.indent
+    let signed saved_scopes ← w.scopes.length()
+
+    do {
+        emit_if_open(mut w, cond.code)
+        emit_control_block(mut w, decoded, report, then_id)
+
+        if decoded.nodes[else_id].children.length() ≻ 0 {
+            emit_if_else(mut w)
+            emit_control_block(mut w, decoded, report, else_id)
+        }
+
+        emit_if_close(mut w)
+    }
+    catch err {
+        restore_writer_frame(mut w, saved_indent, saved_scopes)
+        throw err
+    }
+}
+
+fn emit_control_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed stmt_id) → void ⇥ kir_locals.CodegenError {
+    check_node_bounds(w, decoded, report, stmt_id, "statement")
+    let body.Node stmt ← decoded.nodes[stmt_id]
+
+    switch stmt.kind {
+        case "Var" then emit_control_var_stmt(mut w, report, stmt)
+        case "Let" then emit_control_let_stmt(mut w, decoded, report, stmt)
+        case "Assign" then emit_control_assign_stmt(mut w, decoded, report, stmt)
+        case "If" then emit_control_if_stmt(mut w, decoded, report, stmt)
+        case "Return" then kir_locals.emit_return_stmt(mut w)
+        default {
+            check_supported_control_stmt(stmt)
+            throw not_implemented_error(stmt.kind, "program `§`, stage `§`: KIR statement kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, stmt.kind))
+        }
+    }
+}
+
+@ public
+fn emit_control_block(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed block_id) → void ⇥ kir_locals.CodegenError {
+    validate_block_node(w, decoded, report, block_id, "block")
+
+    for from decoded.nodes[block_id].children let stmt_id {
+        emit_control_stmt(mut w, decoded, report, stmt_id)
+    }
+}
+
+@ public
+fn emit_control_module(kir_entry.EntryPlan entry, kir_bounds.BoundsReport report, kir_names.KernelNames names, body.Body decoded) → string ⇥ kir_locals.CodegenError {
+    kir_index.require_bounds_ok(report)
+
+    if decoded.nodes.length() ≡ 0 or decoded.nodes[0].kind ≢ "Block" {
+        throw stmt_error("invalid", "missing-root-block", "program `§`, stage `§`: KIR body missing root Block node"(entry.program_name, entry.logical_name))
+    }
+
+    mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(entry, names)
+    w.indent ← 0
+    emit_control_block(mut w, decoded, report, 0)
+    return kir_entry.emit_entry_module(entry, w.lines)
+}
+
++++ faber test
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:kir"
+import from "faber:kir/body"
+import from "faber:kir/body_decode"
+import from "faber:kir/program"
+import from "faber:kir/target"
+import from "faber:process"
+import from "faber:sexp"
+import from "faber:value"
+import from "./kir_admit"
+import from "./kir_bounds"
+import from "./kir_entry"
+import from "./kir_locals"
+import from "./kir_names"
+
+class DecodedFixture {
+    let kir_admit.AdmittedStage stage
+    let body.Body body
+    let kir_bounds.BoundsReport report
+}
+
+class BodyBuilder {
+    mut list<body.Node> nodes
+}
+
+fn read_fixture_bytes(string name) → list<b8> {
+    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+
+    if fs.exists(repo_rel) then return fs.read_bytes(repo_rel) ⊥ []
+
+    let string pkg_rel ← path.join(["tests", "fixtures", "kir", name])
+    return fs.read_bytes(pkg_rel) ⊥ []
+}
+
+fn decode_fixture(string name) → DecodedFixture {
+    let list<b8> raw ← read_fixture_bytes(name)
+    assert raw.length() ≻ 0
+    let sexp.Limits wire ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire ← wire, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
+    let list<kir.Envelope> envs ← kir.decode(raw, limits) ⊥ []
+    assert envs.length() ≡ 1
+    let kir.Envelope env ← envs[0]
+    let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), limits.target_bytes, limits.target_depth) ⊥ target.Target { schema ← 0, id ← "", kind ← "", subgroup_width ← 0, max_workgroup ← 0, max_grid ← [], shared_bytes ← 0, shared_banks ← null, shared_pad ← 0, vector_width_bytes ← 0, vector_align ← "", uniform_control_required ← false, fragments ← [], routines ← [], math_library ← "", fill ← target.FillRules { grid_partial_cap ← 0, gemv_rows_per_workgroup ← 0 }, max_private_bytes ← null, features ← [] }
+    let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id) ⊥ program.Program { tree ← env.tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }
+    let kir_admit.AdmittedStage stage ← kir_admit.admit_program(prog, tgt) ⊥ kir_admit.AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← kir_admit.AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
+    let body.Limits blim ← body.Limits { nodes ← 524288, depth ← 128 }
+    let body.Body decoded ← body_decode.decode(prog.tree, prog.stages[0].work.body, blim) ⊥ body.Body { nodes ← [], roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, stage.launch)
+    return DecodedFixture { stage ← stage, body ← decoded, report ← report }
+}
+
+fn make_launch(signed gx, signed wx) → kir_admit.AdmittedLaunch {
+    return kir_admit.AdmittedLaunch { grid_x ← gx, grid_y ← 1, grid_z ← 1, workgroup_x ← wx, workgroup_y ← 1, workgroup_z ← 1, workgroup_threads ← wx }
+}
+
+fn make_stage(string prog_name, string stage_name, signed gx, signed wx) → kir_admit.AdmittedStage {
+    return kir_admit.AdmittedStage { program_name ← prog_name, stage_name ← stage_name, tier ← "Default", determinism ← "Bounded", launch ← make_launch(gx, wx) }
+}
+
+fn make_entry(kir_admit.AdmittedStage stage, body.Body decoded) → kir_entry.EntryPlan {
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    return kir_entry.plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← stage.program_name, logical_name ← stage.stage_name, wgsl_name ← stage.stage_name, launch ← stage.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+}
+
+fn make_writer(kir_admit.AdmittedStage stage, body.Body decoded) → kir_locals.BodyWriter {
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ kir_entry.EntryPlan { program_name ← stage.program_name, logical_name ← stage.stage_name, wgsl_name ← stage.stage_name, launch ← stage.launch, uses_group_id ← false, group_id_param ← "", uses_thread_id ← false, thread_id_param ← "" }
+    mut kir_locals.BodyWriter w ← kir_locals.new_body_writer(entry, k_names)
+    w.indent ← 0
+    return w
+}
+
+fn new_builder() → BodyBuilder {
+    let body.NodeDraft root ← body.new_draft("Block", "block")
+    return BodyBuilder { nodes ← [body.freeze_node(root)] }
+}
+
+fn push_node(mut BodyBuilder b, body.Node n) → signed {
+    let signed id ← b.nodes.length()
+    b.nodes.append(n)
+    return id
+}
+
+fn add_block(mut BodyBuilder b, list<signed> stmts) → signed {
+    mut body.NodeDraft d ← body.new_draft("Block", "block")
+    d.children ← stmts
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_axis(mut BodyBuilder b, string kind, string axis) → signed {
+    mut body.NodeDraft d ← body.new_draft(kind, "expr")
+    d.op ← axis
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_int(mut BodyBuilder b, string ty, string text) → signed {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← "Int"
+    d.ty ← ty
+    d.text ← text
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_bool(mut BodyBuilder b, string text) → signed {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← "Bool"
+    d.ty ← "Bool"
+    d.text ← text
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_f32(mut BodyBuilder b, string bits) → signed {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← "Float"
+    d.ty ← "F32"
+    d.text ← bits
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_convert(mut BodyBuilder b, string to_ty, signed val_id, string policy, bool ranged) → signed {
+    mut body.NodeDraft d ← body.new_draft("Convert", "expr")
+    d.ty ← to_ty
+    d.policy ← policy
+    d.policy_ranged ← ranged
+    d.rounding ← "NearestEven"
+    d.children ← [val_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_arith(mut BodyBuilder b, string op, signed lhs, signed rhs) → signed {
+    mut body.NodeDraft d ← body.new_draft("Arith", "expr")
+    d.op ← op
+    d.children ← [lhs, rhs]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_unary(mut BodyBuilder b, string op, signed x) → signed {
+    mut body.NodeDraft d ← body.new_draft("Unary", "expr")
+    d.op ← op
+    d.children ← [x]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_compare(mut BodyBuilder b, string op, signed lhs, signed rhs) → signed {
+    mut body.NodeDraft d ← body.new_draft("Compare", "expr")
+    d.op ← op
+    d.children ← [lhs, rhs]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_var_ref(mut BodyBuilder b, signed var_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Var", "expr")
+    d.var ← var_id
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_buffer(mut BodyBuilder b, string param, signed idx_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Buffer", "place")
+    d.text ← param
+    d.children ← [idx_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_load(mut BodyBuilder b, string param, signed idx_id) → signed {
+    let signed place ← add_buffer(mut b, param, idx_id)
+    mut body.NodeDraft d ← body.new_draft("Load", "expr")
+    d.width ← "W1"
+    d.align ← "Element"
+    d.children ← [place]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_var_decl(mut BodyBuilder b, signed var_id, string scalar_ty) → signed {
+    mut body.NodeDraft d ← body.new_draft("Var", "stmt")
+    d.var ← var_id
+    d.type_kind ← "Scalar"
+    d.ty ← scalar_ty
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_let(mut BodyBuilder b, signed var_id, signed expr_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Let", "stmt")
+    d.var ← var_id
+    d.children ← [expr_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_assign(mut BodyBuilder b, signed var_id, signed expr_id) → signed {
+    mut body.NodeDraft d ← body.new_draft("Assign", "stmt")
+    d.var ← var_id
+    d.children ← [expr_id]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_if(mut BodyBuilder b, signed cond_id, signed then_blk, signed else_blk) → signed {
+    mut body.NodeDraft d ← body.new_draft("If", "stmt")
+    d.children ← [cond_id, then_blk, else_blk]
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_return(mut BodyBuilder b) → signed {
+    return push_node(mut b, body.leaf_node("Return", "stmt"))
+}
+
+fn add_lane_expr(mut BodyBuilder b, string target_ty) → signed {
+    let signed gid_raw ← add_axis(mut b, "GroupId", "X")
+    let signed gid ← add_convert(mut b, "U64", gid_raw, "Plain", false)
+    let signed gsz_raw ← add_axis(mut b, "GroupSize", "X")
+    let signed gsz ← add_convert(mut b, "U64", gsz_raw, "Plain", false)
+    let signed tid_raw ← add_axis(mut b, "ThreadId", "X")
+    let signed tid ← add_convert(mut b, "U64", tid_raw, "Plain", false)
+    let signed mul ← add_arith(mut b, "Mul", gid, gsz)
+    let signed u64_lane ← add_arith(mut b, "Add", mul, tid)
+
+    if target_ty ≡ "U64" then return u64_lane
+
+    return add_convert(mut b, target_ty, u64_lane, "Plain", false)
+}
+
+fn finish_body(mut BodyBuilder b, list<signed> roots) → body.Body {
+    let body.Node root0 ← b.nodes[0]
+    b.nodes[0] ← body.Node { kind ← root0.kind, role ← root0.role, text ← root0.text, op ← root0.op, ty ← root0.ty, type_kind ← root0.type_kind, policy ← root0.policy, policy_ranged ← root0.policy_ranged, policy_lo ← root0.policy_lo, policy_hi ← root0.policy_hi, rounding ← root0.rounding, width ← root0.width, align ← root0.align, align_bytes ← root0.align_bytes, var ← root0.var, type_node ← root0.type_node, axis ← root0.axis, meta ← root0.meta, size_node ← root0.size_node, flag_a ← root0.flag_a, flag_b ← root0.flag_b, children ← roots }
+    return body.Body { nodes ← b.nodes, roots ← roots, folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+}
+
+fn validate_with_naga_if_present(string wgsl_src) → void {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(["naga", "--stdin-file-path", "kir_control_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
+    }
+    catch err {
+        match err {
+            case fault.IoFault.NotFound let ? then return
+            case _ then panic "unexpected naga invocation failure"
+        }
+    }
+
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    assert status ≡ 0
+    assert stderr_text ≡ ""
+}
+
+fn assert_no_64bit_tokens(string wgsl_src) → void {
+    assert ¬ wgsl_src.contains("i64")
+    assert ¬ wgsl_src.contains("u64")
+    assert ¬ wgsl_src.contains("I64")
+    assert ¬ wgsl_src.contains("U64")
+}
+
+fn expect_cond_err(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed cond_id) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_if_cond(w, decoded, report, cond_id)
+        panic "expected emit_if_cond error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_check_stmt_err(body.Node stmt) → kir_locals.CodegenError {
+    do {
+        check_supported_control_stmt(stmt)
+        panic "expected check_supported_control_stmt error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_module_err(kir_entry.EntryPlan entry, kir_bounds.BoundsReport report, kir_names.KernelNames names, body.Body decoded) → kir_locals.CodegenError {
+    do {
+        let _ ? ← emit_control_module(entry, report, names, decoded)
+        panic "expected emit_control_module error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn expect_block_err(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed block_id) → kir_locals.CodegenError {
+    do {
+        emit_control_block(mut w, decoded, report, block_id)
+        panic "expected emit_control_block error"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn must_emit_block(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed block_id) → void {
+    do {
+        emit_control_block(mut w, decoded, report, block_id)
+    }
+    catch err {
+        panic "unexpected emit_control_block error (issue=§, shape=§): §"(err.issue, err.shape, err.message)
+    }
+}
+
+fn must_emit_module(kir_entry.EntryPlan entry, kir_bounds.BoundsReport report, kir_names.KernelNames names, body.Body decoded) → string {
+    do {
+        return emit_control_module(entry, report, names, decoded)
+    }
+    catch err {
+        panic "unexpected emit_control_module error (issue=§, shape=§): §"(err.issue, err.shape, err.message)
+    }
+}
+
+fn build_control_stmt_body(body.Node stmt) → body.Body {
+    mut list<body.Node> nodes ← []
+    mut list<body.FoldMeta> folds ← []
+    mut list<body.ScanMeta> scans ← []
+    mut list<body.AtomicMeta> atomics ← []
+    let body.Node empty_blk ← body.leaf_node("Block", "block")
+    let body.Node zero_u32 ← body.Node { kind ← "Const", role ← "expr", text ← "0", op ← "Int", ty ← "U32", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← 0, var ← -1, type_node ← -1, axis ← -1, meta ← -1, size_node ← -1, flag_a ← false, flag_b ← false, children ← [] }
+    let body.Node zero_f32 ← body.Node { kind ← "Const", role ← "expr", text ← "0", op ← "Float", ty ← "F32", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← 0, var ← -1, type_node ← -1, axis ← -1, meta ← -1, size_node ← -1, flag_a ← false, flag_b ← false, children ← [] }
+    let body.Node buf_place ← body.Node { kind ← "Buffer", role ← "place", text ← "b0", op ← "", ty ← "", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← 0, var ← -1, type_node ← -1, axis ← -1, meta ← -1, size_node ← -1, flag_a ← false, flag_b ← false, children ← [2] }
+    # Placeholders: 0=root block, 1=stmt, 2=zero_u32, 3=zero_f32, 4=empty_blk, 5=buf_place
+    nodes.append(body.Node { kind ← "Block", role ← "block", text ← "", op ← "", ty ← "", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← 0, var ← -1, type_node ← -1, axis ← -1, meta ← -1, size_node ← -1, flag_a ← false, flag_b ← false, children ← [1] })
+    mut body.Node built ← stmt
+
+    switch stmt.kind {
+        case "Loop" {
+            built ← body.Node { kind ← "Loop", role ← "stmt", text ← "", op ← "", ty ← "", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← 0, var ← -1, type_node ← -1, axis ← -1, meta ← -1, size_node ← -1, flag_a ← false, flag_b ← false, children ← [4] }
+        }
+        case "For" {
+            built ← body.Node { kind ← "For", role ← "stmt", text ← "", op ← "", ty ← "", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← 0, var ← 0, type_node ← -1, axis ← -1, meta ← -1, size_node ← -1, flag_a ← false, flag_b ← false, children ← [2, 2, 4] }
+        }
+        case "Fold" {
+            folds.append(body.FoldMeta { op ← "Sum", ty ← "F32", scope ← "Workgroup", domain_count ← 64, domain_index ← 10, order_kind ← "Block", partials ← 1, has_grid ← false, grid_partials ← 0, grid_combine ← "", result ← 11 })
+            built ← body.Node { kind ← "Fold", role ← "stmt", text ← "", op ← "", ty ← "", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← 0, var ← -1, type_node ← -1, axis ← -1, meta ← 0, size_node ← -1, flag_a ← false, flag_b ← false, children ← [3] }
+        }
+        case "Scan" {
+            scans.append(body.ScanMeta { op ← "Sum", total ← "Inclusive", domain_count ← 64, domain_index ← 10, order_kind ← "Block", block_size ← 64, group_size ← 64, carry_order ← "Asc" })
+            built ← body.Node { kind ← "Scan", role ← "stmt", text ← "", op ← "", ty ← "", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← 0, var ← -1, type_node ← -1, axis ← -1, meta ← 0, size_node ← -1, flag_a ← false, flag_b ← false, children ← [3, 5] }
+        }
+        case "Atomic" {
+            atomics.append(body.AtomicMeta { op ← "Add", scope ← "Device", order ← "Relaxed", has_expected ← false, has_result ← false, result ← -1 })
+            built ← body.Node { kind ← "Atomic", role ← "stmt", text ← "", op ← "", ty ← "", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← 0, var ← -1, type_node ← -1, axis ← -1, meta ← 0, size_node ← -1, flag_a ← false, flag_b ← false, children ← [5, 3] }
+        }
+        case "Store" {
+            built ← body.Node { kind ← "Store", role ← "stmt", text ← "", op ← "", ty ← "", type_kind ← "", policy ← "Plain", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "W1", align ← "Element", align_bytes ← 0, var ← -1, type_node ← -1, axis ← -1, meta ← -1, size_node ← -1, flag_a ← false, flag_b ← false, children ← [5, 3] }
+        }
+        default {}
+    }
+
+    nodes.append(built)
+    nodes.append(zero_u32)
+    nodes.append(zero_f32)
+    nodes.append(empty_blk)
+    nodes.append(buf_place)
+    return body.Body { nodes ← nodes, roots ← [1], folds ← folds, scans ← scans, frags ← [], epilogues ← [], matmuls ← [], atomics ← atomics }
+}
+
+test "preserves branch-only outer mutable assignments and enforces lexical branch scopes without select" {
+    mut BodyBuilder b ← new_builder()
+    # 1: var v_0: f32
+    let signed decl_f ← add_var_decl(mut b, 0, "F32")
+    # 2: var v_1: i64 (narrowed to i32)
+    let signed decl_i ← add_var_decl(mut b, 1, "I64")
+    # 3..4: v_0 = 0.0f
+    let signed f0 ← add_f32(mut b, "0")
+    let signed init_f ← add_assign(mut b, 0, f0)
+    # 5..6: v_1 = 1i64
+    let signed i1 ← add_int(mut b, "I64", "1")
+    let signed init_i ← add_assign(mut b, 1, i1)
+    # 7..9: cond: (ThreadId.X < 32u)
+    let signed tid ← add_axis(mut b, "ThreadId", "X")
+    let signed c32 ← add_int(mut b, "U32", "32")
+    let signed cond ← add_compare(mut b, "Lt", tid, c32)
+    # then: let v_2: f32 = 1.0f; v_0 = v_2; v_1 = 10i64
+    let signed f1 ← add_f32(mut b, "4607182418800017408")
+    let signed let_t ← add_let(mut b, 2, f1)
+    let signed vr2 ← add_var_ref(mut b, 2)
+    let signed as_ft ← add_assign(mut b, 0, vr2)
+    let signed i10 ← add_int(mut b, "I64", "10")
+    let signed as_it ← add_assign(mut b, 1, i10)
+    let signed then_b ← add_block(mut b, [let_t, as_ft, as_it])
+    # else: let v_3: f32 = 2.0f; v_0 = v_3; v_1 = 20i64
+    let signed f2 ← add_f32(mut b, "4611686018427387904")
+    let signed let_e ← add_let(mut b, 3, f2)
+    let signed vr3 ← add_var_ref(mut b, 3)
+    let signed as_fe ← add_assign(mut b, 0, vr3)
+    let signed i20 ← add_int(mut b, "I64", "20")
+    let signed as_ie ← add_assign(mut b, 1, i20)
+    let signed else_b ← add_block(mut b, [let_e, as_fe, as_ie])
+    let signed if_s ← add_if(mut b, cond, then_b, else_b)
+    # Post-if read of outer locals (including wide v_1 in an eligible guard use)
+    let signed vr0 ← add_var_ref(mut b, 0)
+    let signed let_out ← add_let(mut b, 4, vr0)
+    let signed vr1 ← add_var_ref(mut b, 1)
+    let signed i20_lim ← add_int(mut b, "I64", "20")
+    let signed wide_guard ← add_compare(mut b, "Gt", vr1, i20_lim)
+    let signed ret_guard ← add_return(mut b)
+    let signed guard_th ← add_block(mut b, [ret_guard])
+    let signed guard_el ← add_block(mut b, [])
+    let signed guard_if ← add_if(mut b, wide_guard, guard_th, guard_el)
+    let signed ret_s ← add_return(mut b)
+
+    let body.Body decoded ← finish_body(mut b, [decl_f, decl_i, init_f, init_i, if_s, let_out, guard_if, ret_s])
+    let kir_admit.AdmittedStage stage ← make_stage("p_branch", "k_branch", 1, 64)
+    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, stage.launch)
+    assert report.ok
+
+    # Direct scope-stack check around emit_if_open / emit_if_else / emit_if_close
+    mut kir_locals.BodyWriter w ← make_writer(stage, decoded)
+    must_emit_block(mut w, decoded, report, 0)
+    assert kir_locals.lookup_local(w, 0) ≢ null
+    assert kir_locals.lookup_local(w, 1) ≢ null
+    assert kir_locals.lookup_local(w, 4) ≢ null
+    assert kir_locals.lookup_local(w, 2) ≡ null
+    assert kir_locals.lookup_local(w, 3) ≡ null
+    assert w.scopes.length() ≡ 1
+    assert w.indent ≡ 0
+
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(stage, decoded, mut mod_names, mut k_names) ⊥ make_entry(stage, decoded)
+    let string wgsl ← must_emit_module(entry, report, k_names, decoded)
+    assert ¬ wgsl.contains("select(")
+    assert wgsl.contains("    if ((lid.x < 32u)) {\n")
+    assert wgsl.contains("        let v_2: f32 = bitcast<f32>(0x3f800000u);\n")
+    assert wgsl.contains("        v_0 = v_2;\n")
+    assert wgsl.contains("        v_1 = 10i;\n")
+    assert wgsl.contains("    } else {\n")
+    assert wgsl.contains("        let v_3: f32 = bitcast<f32>(0x40000000u);\n")
+    assert wgsl.contains("        v_0 = v_3;\n")
+    assert wgsl.contains("        v_1 = 20i;\n")
+    assert wgsl.contains("    }\n")
+    assert wgsl.contains("    let v_4: f32 = v_0;\n")
+    assert wgsl.contains("    if ((v_1 > 20i)) {\n        return;\n    }\n")
+    assert wgsl.contains("    return;\n")
+    assert_no_64bit_tokens(wgsl)
+    validate_with_naga_if_present(wgsl)
+
+    # Confirm branch-local var 2 cannot be assigned after if_s closes
+    mut BodyBuilder b_leak ← new_builder()
+    let signed lk_tid ← add_axis(mut b_leak, "ThreadId", "X")
+    let signed lk_c32 ← add_int(mut b_leak, "U32", "32")
+    let signed lk_cond ← add_compare(mut b_leak, "Lt", lk_tid, lk_c32)
+    let signed lk_f1 ← add_f32(mut b_leak, "4607182418800017408")
+    let signed lk_let ← add_let(mut b_leak, 2, lk_f1)
+    let signed lk_then ← add_block(mut b_leak, [lk_let])
+    let signed lk_else ← add_block(mut b_leak, [])
+    let signed lk_if ← add_if(mut b_leak, lk_cond, lk_then, lk_else)
+    let signed lk_assign ← add_assign(mut b_leak, 2, lk_f1)
+    let body.Body dec_leak ← finish_body(mut b_leak, [lk_if, lk_assign])
+    let kir_bounds.BoundsReport rep_leak ← kir_bounds.analyze_body(dec_leak, stage.launch)
+    mut kir_locals.BodyWriter w_leak ← make_writer(stage, dec_leak)
+    let kir_locals.CodegenError leak_err ← expect_block_err(mut w_leak, dec_leak, rep_leak, 0)
+    assert leak_err.issue ≡ "wgsl_kir_ref_error"
+    assert leak_err.shape ≡ "undefined-local"
+}
+
+test "emits partial-workgroup 514-element 9x64 guard, nested conditionals, and exact-multiple 512-element control validated by naga" {
+    # Case A: 514 elements across 9 workgroups of 64 (576 lanes -> 62 excess excluded before subsequent work)
+    mut BodyBuilder b ← new_builder()
+    let signed decl_acc ← add_var_decl(mut b, 0, "F32")
+    let signed decl_tag ← add_var_decl(mut b, 1, "I32")
+    let signed f_zero ← add_f32(mut b, "0")
+    let signed init_acc ← add_assign(mut b, 0, f_zero)
+    let signed i_zero ← add_int(mut b, "I32", "0")
+    let signed init_tag ← add_assign(mut b, 1, i_zero)
+
+    # Guard: if (((wg_id.x * 64u) + lid.x) >= 514u) { return; }
+    let signed lane_u64 ← add_lane_expr(mut b, "U64")
+    let signed c514 ← add_int(mut b, "U64", "514")
+    let signed guard_cond ← add_compare(mut b, "Ge", lane_u64, c514)
+    let signed guard_ret ← add_return(mut b)
+    let signed guard_then ← add_block(mut b, [guard_ret])
+    let signed guard_else ← add_block(mut b, [])
+    let signed guard_if ← add_if(mut b, guard_cond, guard_then, guard_else)
+
+    # Subsequent work: nested if (c1) { if (c2) { ... } else { ... } } else { ... }
+    let signed tid ← add_axis(mut b, "ThreadId", "X")
+    let signed let_tid ← add_let(mut b, 2, tid)
+    let signed vr_tid ← add_var_ref(mut b, 2)
+    let signed c32 ← add_int(mut b, "U32", "32")
+    let signed c16 ← add_int(mut b, "U32", "16")
+    let signed c1 ← add_compare(mut b, "Lt", vr_tid, c32)
+    let signed c2 ← add_compare(mut b, "Lt", vr_tid, c16)
+
+    let signed f_one ← add_f32(mut b, "4607182418800017408")
+    let signed f_two ← add_f32(mut b, "4611686018427387904")
+    let signed f_four ← add_f32(mut b, "4616189618054758400")
+    let signed i_one ← add_int(mut b, "I32", "1")
+    let signed i_two ← add_int(mut b, "I32", "2")
+    let signed i_three ← add_int(mut b, "I32", "3")
+
+    let signed a_inner_t_f ← add_assign(mut b, 0, f_one)
+    let signed a_inner_t_i ← add_assign(mut b, 1, i_one)
+    let signed inner_then ← add_block(mut b, [a_inner_t_f, a_inner_t_i])
+
+    let signed a_inner_e_f ← add_assign(mut b, 0, f_two)
+    let signed a_inner_e_i ← add_assign(mut b, 1, i_two)
+    let signed inner_else ← add_block(mut b, [a_inner_e_f, a_inner_e_i])
+
+    let signed inner_if ← add_if(mut b, c2, inner_then, inner_else)
+    let signed outer_then ← add_block(mut b, [inner_if])
+
+    let signed a_outer_e_f ← add_assign(mut b, 0, f_four)
+    let signed a_outer_e_i ← add_assign(mut b, 1, i_three)
+    let signed outer_else ← add_block(mut b, [a_outer_e_f, a_outer_e_i])
+
+    let signed outer_if ← add_if(mut b, c1, outer_then, outer_else)
+    let signed tail_ret ← add_return(mut b)
+
+    let body.Body dec_514 ← finish_body(mut b, [decl_acc, decl_tag, init_acc, init_tag, guard_if, let_tid, outer_if, tail_ret])
+    let kir_admit.AdmittedStage stg_514 ← make_stage("p_514", "k_514", 9, 64)
+    let kir_bounds.BoundsReport rep_514 ← kir_bounds.analyze_body(dec_514, stg_514.launch)
+    assert rep_514.ok
+
+    mut kir_names.ModuleNames mod_514 ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_514 ← kir_names.new_kernel_names(mod_514)
+    let kir_entry.EntryPlan ent_514 ← kir_entry.plan_entry(stg_514, dec_514, mut mod_514, mut k_514) ⊥ make_entry(stg_514, dec_514)
+    assert ent_514.launch.grid_x ≡ 9
+    assert ent_514.launch.workgroup_x ≡ 64
+
+    let string wgsl_514 ← must_emit_module(ent_514, rep_514, k_514, dec_514)
+    assert wgsl_514.contains("if ((((wg_id.x * 64u) + lid.x) >= 514u)) {\n        return;\n    }\n")
+    assert wgsl_514.contains("    let v_2: u32 = lid.x;\n")
+    assert wgsl_514.contains("    if ((v_2 < 32u)) {\n        if ((v_2 < 16u)) {\n            v_0 = bitcast<f32>(0x3f800000u);\n            v_1 = 1i;\n        } else {\n            v_0 = bitcast<f32>(0x40000000u);\n            v_1 = 2i;\n        }\n    } else {\n        v_0 = bitcast<f32>(0x40800000u);\n        v_1 = 3i;\n    }\n")
+    assert ¬ wgsl_514.contains("select(")
+    assert_no_64bit_tokens(wgsl_514)
+    validate_with_naga_if_present(wgsl_514)
+
+    # Case B: Exact-multiple 512 elements across 8 workgroups of 64 (no guard)
+    mut BodyBuilder b_512 ← new_builder()
+    let signed decl_512 ← add_var_decl(mut b_512, 0, "F32")
+    let signed tid_512 ← add_axis(mut b_512, "ThreadId", "X")
+    let signed let_tid_512 ← add_let(mut b_512, 1, tid_512)
+    let signed vr_tid_512 ← add_var_ref(mut b_512, 1)
+    let signed c8 ← add_int(mut b_512, "U32", "8")
+    let signed cond_512 ← add_compare(mut b_512, "Lt", vr_tid_512, c8)
+    let signed f_one_512 ← add_f32(mut b_512, "4607182418800017408")
+    let signed f_zero_512 ← add_f32(mut b_512, "0")
+    let signed as_one_512 ← add_assign(mut b_512, 0, f_one_512)
+    let signed as_zero_512 ← add_assign(mut b_512, 0, f_zero_512)
+    let signed th_512 ← add_block(mut b_512, [as_one_512])
+    let signed el_512 ← add_block(mut b_512, [as_zero_512])
+    let signed if_512 ← add_if(mut b_512, cond_512, th_512, el_512)
+    let signed ret_512 ← add_return(mut b_512)
+    let body.Body dec_512 ← finish_body(mut b_512, [decl_512, let_tid_512, if_512, ret_512])
+    let kir_admit.AdmittedStage stg_512 ← make_stage("p_512", "k_512", 8, 64)
+    let kir_bounds.BoundsReport rep_512 ← kir_bounds.analyze_body(dec_512, stg_512.launch)
+    assert rep_512.ok
+    mut kir_names.ModuleNames mod_512 ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_512 ← kir_names.new_kernel_names(mod_512)
+    let kir_entry.EntryPlan ent_512 ← kir_entry.plan_entry(stg_512, dec_512, mut mod_512, mut k_512) ⊥ make_entry(stg_512, dec_512)
+    let string wgsl_512 ← must_emit_module(ent_512, rep_512, k_512, dec_512)
+    assert ¬ wgsl_512.contains(">= 512u")
+    assert ¬ wgsl_512.contains("select(")
+    assert_no_64bit_tokens(wgsl_512)
+    validate_with_naga_if_present(wgsl_512)
+}
+
+test "lowers nondiv_transform.kir wide guard via emit_if_cond and detects wide vs pure subtrees" {
+    let DecodedFixture fix ← decode_fixture("nondiv_transform.kir")
+    assert fix.report.ok
+    assert subtree_uses_wide(fix.body, fix.report, 7)
+    let kir_locals.BodyWriter w ← make_writer(fix.stage, fix.body)
+    let kir_locals.TypedExpr guard ← emit_if_cond(w, fix.body, fix.report, 7) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert guard.wgsl_ty ≡ "bool"
+    assert guard.code ≡ "(((wg_id.x * 64u) + lid.x) >= 70u)"
+
+    # Full module on nondiv_transform.kir fails closed (Load/Store handled by #980/#982) without panicking
+    mut kir_names.ModuleNames mod_names ← kir_names.new_module_names()
+    mut kir_names.KernelNames k_names ← kir_names.new_kernel_names(mod_names)
+    let kir_entry.EntryPlan entry ← kir_entry.plan_entry(fix.stage, fix.body, mut mod_names, mut k_names) ⊥ make_entry(fix.stage, fix.body)
+    let kir_locals.CodegenError nd_err ← expect_module_err(entry, fix.report, k_names, fix.body)
+    assert nd_err.issue ∈ ["wgsl_kir_not_implemented", "wgsl_kir_wide_refused"]
+
+    # Pure boolean condition via kir_expr + cycle guard on subtree_uses_wide
+    mut BodyBuilder b ← new_builder()
+    let signed decl_b ← add_var_decl(mut b, 0, "Bool")
+    let signed bt ← add_bool(mut b, "true")
+    let signed as_b ← add_assign(mut b, 0, bt)
+    let signed vr_b ← add_var_ref(mut b, 0)
+    let signed not_b ← add_unary(mut b, "Not", vr_b)
+    let signed ret_b ← add_return(mut b)
+    let signed th ← add_block(mut b, [ret_b])
+    let signed el ← add_block(mut b, [])
+    let signed if_b ← add_if(mut b, not_b, th, el)
+    let body.Body dec_b ← finish_body(mut b, [decl_b, as_b, if_b])
+    let kir_admit.AdmittedStage stg_b ← make_stage("p_bool", "k_bool", 1, 64)
+    let kir_bounds.BoundsReport rep_b ← kir_bounds.analyze_body(dec_b, stg_b.launch)
+    assert rep_b.ok
+    assert ¬ subtree_uses_wide(dec_b, rep_b, not_b)
+    assert ¬ subtree_uses_wide(dec_b, rep_b, -1)
+    assert ¬ subtree_uses_wide(dec_b, rep_b, 9999)
+
+    mut kir_locals.BodyWriter w_b ← make_writer(stg_b, dec_b)
+    must_emit_block(mut w_b, dec_b, rep_b, 0)
+    assert w_b.lines.join("\n").contains("if ((!v_0)) {")
+
+    # Cycle guard test: synthetic cyclic node graph in subtree_uses_wide
+    mut body.NodeDraft cyc0 ← body.new_draft("Unary", "expr")
+    cyc0.op ← "Not"
+    cyc0.children ← [1]
+    mut body.NodeDraft cyc1 ← body.new_draft("Unary", "expr")
+    cyc1.op ← "Not"
+    cyc1.children ← [0]
+    let body.Body cyc_body ← body.Body { nodes ← [body.freeze_node(cyc0), body.freeze_node(cyc1)], roots ← [], folds ← [], scans ← [], frags ← [], epilogues ← [], matmuls ← [], atomics ← [] }
+    let kir_bounds.BoundsReport cyc_rep ← kir_bounds.analyze_body(cyc_body, stg_b.launch)
+    assert ¬ subtree_uses_wide(cyc_body, cyc_rep, 0)
+}
+
+test "refuses unsupported control constructs, non-boolean If conditions, and unproved wide guards" {
+    let list<list<string>> refused_cases ← [["Loop", "unsupported-loop"], ["For", "unsupported-for"], ["Break", "unsupported-break"], ["Continue", "unsupported-continue"], ["Barrier", "unsupported-barrier"], ["Fence", "unsupported-fence"], ["Atomic", "unsupported-atomic"], ["Fold", "unsupported-fold"], ["Scan", "unsupported-scan"], ["FragFill", "unsupported-tile"], ["FragLoad", "unsupported-tile"], ["FragStore", "unsupported-tile"], ["TileMma", "unsupported-tile"], ["Matmul2d", "unsupported-tile"], ["Fault", "unsupported-fault"]]
+
+    for from refused_cases let c {
+        let body.Node stmt ← body.leaf_node(c[0], "stmt")
+        let kir_locals.CodegenError direct_err ← expect_check_stmt_err(stmt)
+        assert direct_err.issue ≡ "wgsl_kir_control_refused"
+        assert direct_err.shape ≡ c[1]
+
+        let body.Body mod_body ← build_control_stmt_body(stmt)
+        let kir_admit.AdmittedStage stg ← make_stage("p_ref", "k_ref", 1, 64)
+        let kir_bounds.BoundsReport rep ← kir_bounds.analyze_body(mod_body, stg.launch)
+        assert rep.ok
+        mut kir_names.ModuleNames mn ← kir_names.new_module_names()
+        mut kir_names.KernelNames kn ← kir_names.new_kernel_names(mn)
+        let kir_entry.EntryPlan ent ← kir_entry.plan_entry(stg, mod_body, mut mn, mut kn) ⊥ make_entry(stg, mod_body)
+        let kir_locals.CodegenError mod_err ← expect_module_err(ent, rep, kn, mod_body)
+        assert mod_err.issue ≡ "wgsl_kir_control_refused"
+        assert mod_err.shape ≡ c[1]
+    }
+
+    # Supported statements pass check_supported_control_stmt
+    for from ["Var", "Let", "Assign", "If", "Return", "Store"] let ok_kind {
+        do {
+            check_supported_control_stmt(body.leaf_node(ok_kind, "stmt"))
+        }
+        catch err {
+            panic "unexpected check_supported_control_stmt error for `§` (issue=§, shape=§): §"(ok_kind, err.issue, err.shape, err.message)
+        }
+    }
+
+    # Store throws wgsl_kir_not_implemented
+    let body.Body st_body ← build_control_stmt_body(body.leaf_node("Store", "stmt"))
+    let kir_admit.AdmittedStage stg_st ← make_stage("p_st", "k_st", 1, 64)
+    let kir_bounds.BoundsReport rep_st ← kir_bounds.analyze_body(st_body, stg_st.launch)
+    mut kir_names.ModuleNames mn_st ← kir_names.new_module_names()
+    mut kir_names.KernelNames kn_st ← kir_names.new_kernel_names(mn_st)
+    let kir_entry.EntryPlan ent_st ← kir_entry.plan_entry(stg_st, st_body, mut mn_st, mut kn_st) ⊥ make_entry(stg_st, st_body)
+    let kir_locals.CodegenError st_err ← expect_module_err(ent_st, rep_st, kn_st, st_body)
+    assert st_err.issue ≡ "wgsl_kir_not_implemented"
+    assert st_err.shape ≡ "Store"
+
+    # Non-boolean If condition refused
+    for from [["Int", "I32", "1"], ["Int", "U32", "1"], ["Float", "F32", "4607182418800017408"]] let lit {
+        mut BodyBuilder b_nb ← new_builder()
+        let signed bad_cond ← when lit[0] ≡ "Int" then add_int(mut b_nb, lit[1], lit[2]) else add_f32(mut b_nb, lit[2])
+        let signed th_nb ← add_block(mut b_nb, [])
+        let signed el_nb ← add_block(mut b_nb, [])
+        let signed if_nb ← add_if(mut b_nb, bad_cond, th_nb, el_nb)
+        let body.Body dec_nb ← finish_body(mut b_nb, [if_nb])
+        let kir_bounds.BoundsReport rep_nb ← kir_bounds.analyze_body(dec_nb, stg_st.launch)
+        let kir_locals.BodyWriter w_nb ← make_writer(stg_st, dec_nb)
+        let kir_locals.CodegenError cond_err ← expect_cond_err(w_nb, dec_nb, rep_nb, bad_cond)
+        assert cond_err.issue ≡ "wgsl_kir_type_refused"
+        assert cond_err.shape ≡ "type-mismatch"
+    }
+
+    # Unproved wide If guard refused (Load -> Convert(U64) >= 10u64)
+    mut BodyBuilder b_uw ← new_builder()
+    let signed z_u32 ← add_int(mut b_uw, "U32", "0")
+    let signed ld ← add_load(mut b_uw, "b0", z_u32)
+    let signed conv_u64 ← add_convert(mut b_uw, "U64", ld, "Plain", false)
+    let signed c10_u64 ← add_int(mut b_uw, "U64", "10")
+    let signed bad_guard ← add_compare(mut b_uw, "Ge", conv_u64, c10_u64)
+    let signed ret_uw ← add_return(mut b_uw)
+    let signed th_uw ← add_block(mut b_uw, [ret_uw])
+    let signed el_uw ← add_block(mut b_uw, [])
+    let signed if_uw ← add_if(mut b_uw, bad_guard, th_uw, el_uw)
+    let body.Body dec_uw ← finish_body(mut b_uw, [if_uw])
+    let kir_bounds.BoundsReport rep_uw ← kir_bounds.analyze_body(dec_uw, stg_st.launch)
+    let kir_locals.BodyWriter w_uw ← make_writer(stg_st, dec_uw)
+    let kir_locals.CodegenError uw_err ← expect_cond_err(w_uw, dec_uw, rep_uw, bad_guard)
+    assert uw_err.issue ≡ "wgsl_kir_wide_refused"
+    assert uw_err.shape ≡ "unproved-range"
+
+    # Error inside branch restores scope depth and indent
+    mut BodyBuilder b_rest ← new_builder()
+    let signed c_true ← add_bool(mut b_rest, "true")
+    let signed el_rest ← add_block(mut b_rest, [])
+    mut body.NodeDraft loop_draft ← body.new_draft("Loop", "stmt")
+    loop_draft.children ← [el_rest]
+    let signed bad_stmt ← push_node(mut b_rest, body.freeze_node(loop_draft))
+    let signed th_rest ← add_block(mut b_rest, [bad_stmt])
+    let signed if_rest ← add_if(mut b_rest, c_true, th_rest, el_rest)
+    let body.Body dec_rest ← finish_body(mut b_rest, [if_rest])
+    let kir_bounds.BoundsReport rep_rest ← kir_bounds.analyze_body(dec_rest, stg_st.launch)
+    mut kir_locals.BodyWriter w_rest ← make_writer(stg_st, dec_rest)
+    let kir_locals.CodegenError rest_err ← expect_block_err(mut w_rest, dec_rest, rep_rest, 0)
+    assert rest_err.issue ≡ "wgsl_kir_control_refused"
+    assert w_rest.scopes.length() ≡ 1
+    assert w_rest.indent ≡ 0
+}

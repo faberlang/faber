@@ -18,13 +18,9 @@ fn bounded_list_method(string operation, string base, list<string> args, signed 
             return "(lambda _xs, _v: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) >= § else _xs.append(_v))(§, §)"(cap, base, args[0])
         }
 
-        if operation ≡ "extende" {
-            return "(lambda _xs, _vs: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) + len(_vs) > § else _xs.extend(_vs))(§, §)"(cap, base, args[0])
-        }
+        if operation ≡ "extende" then return "(lambda _xs, _vs: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) + len(_vs) > § else _xs.extend(_vs))(§, §)"(cap, base, args[0])
 
-        if operation ≡ "addita" {
-            return "(lambda _xs, _v: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) >= § else _xs + [_v])(§, §)"(cap, base, args[0])
-        }
+        if operation ≡ "addita" then return "(lambda _xs, _v: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) >= § else _xs + [_v])(§, §)"(cap, base, args[0])
     }
 
     throw "unsupported bounded list mutation"
@@ -94,13 +90,21 @@ fn float_unary_expr(string operation, string var_name) → string {
 
     if operation ≡ "recip" then return "_fdiv(1.0, §)"(var_name)
 
-    if operation ≡ "floor" or operation ≡ "__faber_glyph_round:floor" then return "math.floor(§)"(var_name)
+    if operation ≡ "floor" or operation ≡ "__faber_glyph_round:floor" {
+        return "math.floor(§)"(var_name)
+    }
 
-    if operation ≡ "ceil" or operation ≡ "ceiling" or operation ≡ "__faber_glyph_round:ceil" or operation ≡ "__faber_glyph_round:ceiling" then return "math.ceil(§)"(var_name)
+    if operation ≡ "ceil" or operation ≡ "ceiling" or operation ≡ "__faber_glyph_round:ceil" or operation ≡ "__faber_glyph_round:ceiling" {
+        return "math.ceil(§)"(var_name)
+    }
 
-    if operation ≡ "round" or operation ≡ "__faber_glyph_round:round" then return "round(§)"(var_name)
+    if operation ≡ "round" or operation ≡ "__faber_glyph_round:round" {
+        return "round(§)"(var_name)
+    }
 
-    if operation ≡ "trunc" or operation ≡ "truncate" then return "math.trunc(§)"(var_name)
+    if operation ≡ "trunc" or operation ≡ "truncate" {
+        return "math.trunc(§)"(var_name)
+    }
 
     return ""
 }
@@ -124,12 +128,24 @@ fn float_method(string operation, string base, list<string> args) → string ⇥
     if args.length() ≡ 1 {
         mut string raw ← ""
 
-        if operation ≡ "power" then raw ← "_float_power(§, §)"(base, args[0])
-        elif operation ≡ "atan2" then raw ← "math.atan2(§, §)"(base, args[0])
-        elif operation ≡ "hypot" then raw ← "math.hypot(§, §)"(base, args[0])
-        elif operation ≡ "minimus" then raw ← "(lambda _a, _b: math.nan if math.isnan(_a) or math.isnan(_b) else (_a if _a < _b or (_a == _b and math.copysign(1.0, _a) < 0) else _b))(§, §)"(base, args[0])
-        elif operation ≡ "maximus" then raw ← "(lambda _a, _b: math.nan if math.isnan(_a) or math.isnan(_b) else (_a if _a > _b or (_a == _b and math.copysign(1.0, _a) > 0) else _b))(§, §)"(base, args[0])
-        elif operation ≡ "ldexp" then raw ← "(lambda _x, _k: _x if not math.isfinite(_x) or _x == 0.0 else (math.copysign(math.inf, _x) if math.frexp(_x)[1] + _k > 1024 else (math.copysign(0.0, _x) if math.frexp(_x)[1] + _k < -1075 else math.ldexp(_x, _k))))(§, §)"(base, args[0])
+        if operation ≡ "power" or operation ≡ "__faber_glyph_power" {
+            raw ← "_float_power(§, §)"(base, args[0])
+        }
+        elif operation ≡ "atan2" {
+            raw ← "math.atan2(§, §)"(base, args[0])
+        }
+        elif operation ≡ "hypot" {
+            raw ← "math.hypot(§, §)"(base, args[0])
+        }
+        elif operation ≡ "minimus" {
+            raw ← "(lambda _a, _b: math.nan if math.isnan(_a) or math.isnan(_b) else (_a if _a < _b or (_a == _b and math.copysign(1.0, _a) < 0) else _b))(§, §)"(base, args[0])
+        }
+        elif operation ≡ "maximus" {
+            raw ← "(lambda _a, _b: math.nan if math.isnan(_a) or math.isnan(_b) else (_a if _a > _b or (_a == _b and math.copysign(1.0, _a) > 0) else _b))(§, §)"(base, args[0])
+        }
+        elif operation ≡ "ldexp" {
+            raw ← "(lambda _x, _k: _x if not math.isfinite(_x) or _x == 0.0 else (math.copysign(math.inf, _x) if math.frexp(_x)[1] + _k > 1024 else (math.copysign(0.0, _x) if math.frexp(_x)[1] + _k < -1075 else math.ldexp(_x, _k))))(§, §)"(base, args[0])
+        }
         else {
             throw "unsupported float method " + operation
         }
@@ -175,7 +191,9 @@ fn reduction_op_expr(string op, string res_ty, string items_expr, signed bits co
 
         if res_ty ≡ "f32" then return "__import__('functools').reduce(lambda _a, _b: _f32(_a + _b), §, _f32(0.0))"(items_expr)
 
-        if res_ty ≡ "int" and check_int_bounds then return int_bounds_reduce_expr("+", "0", items_expr, bits, is_signed)
+        if res_ty ≡ "int" and check_int_bounds {
+            return int_bounds_reduce_expr("+", "0", items_expr, bits, is_signed)
+        }
 
         return "sum(§)"(items_expr)
     }
@@ -192,9 +210,7 @@ fn reduction_op_expr(string op, string res_ty, string items_expr, signed bits co
         return "math.prod(§)"(items_expr)
     }
 
-    if op ≡ "max" {
-        return "(lambda _xs: max([_v for _v in _xs if not (isinstance(_v, float) and math.isnan(_v))], key=_order, default=(_xs[0] if _xs else None)))(§)"(items_expr)
-    }
+    if op ≡ "max" then return "(lambda _xs: max([_v for _v in _xs if not (isinstance(_v, float) and math.isnan(_v))], key=_order, default=(_xs[0] if _xs else None)))(§)"(items_expr)
 
     return "(lambda _xs: min([_v for _v in _xs if not (isinstance(_v, float) and math.isnan(_v))], key=_order, default=(_xs[0] if _xs else None)))(§)"(items_expr)
 }
@@ -240,7 +256,9 @@ fn list_method(string operation, string base, list<string> args) → string ⇥ 
 
         if operation ≡ "apud" then return "_at(§, §)"(base, args[0])
 
-        if operation ≡ "appende" or operation ≡ "immerge" then return "§.append(§)"(base, args[0])
+        if operation ≡ "appende" or operation ≡ "immerge" {
+            return "§.append(§)"(base, args[0])
+        }
 
         if operation ≡ "addita" then return "(§ + [§])"(base, args[0])
 
@@ -258,32 +276,54 @@ fn list_method(string operation, string base, list<string> args) → string ⇥ 
 
         if operation ≡ "positio" then return "(lambda _xs, _f: next((_i for _i, _v in enumerate(_xs) if _f(_v)), None))(§, §)"(base, args[0])
 
-        if operation ≡ "omnia" or operation ≡ "all" then return "(lambda _xs, _f: all(_f(_v) for _v in _xs))(§, §)"(base, args[0])
+        if operation ≡ "omnia" or operation ≡ "all" {
+            return "(lambda _xs, _f: all(_f(_v) for _v in _xs))(§, §)"(base, args[0])
+        }
 
-        if operation ≡ "quilibet" or operation ≡ "any" then return "(lambda _xs, _f: any(_f(_v) for _v in _xs))(§, §)"(base, args[0])
+        if operation ≡ "quilibet" or operation ≡ "any" {
+            return "(lambda _xs, _f: any(_f(_v) for _v in _xs))(§, §)"(base, args[0])
+        }
 
-        if operation ≡ "reperta" or operation ≡ "find" then return "(lambda _xs, _f: next((_v for _v in _xs if _f(_v)), None))(§, §)"(base, args[0])
+        if operation ≡ "reperta" or operation ≡ "find" {
+            return "(lambda _xs, _f: next((_v for _v in _xs if _f(_v)), None))(§, §)"(base, args[0])
+        }
 
-        if operation ≡ "filtrata" or operation ≡ "filter" then return "(lambda _xs, _f: [_v for _v in _xs if _f(_v)])(§, §)"(base, args[0])
+        if operation ≡ "filtrata" or operation ≡ "filter" {
+            return "(lambda _xs, _f: [_v for _v in _xs if _f(_v)])(§, §)"(base, args[0])
+        }
 
-        if operation ≡ "mappata" or operation ≡ "map" then return "(lambda _xs, _f: [_f(_v) for _v in _xs])(§, §)"(base, args[0])
+        if operation ≡ "mappata" or operation ≡ "map" {
+            return "(lambda _xs, _f: [_f(_v) for _v in _xs])(§, §)"(base, args[0])
+        }
 
-        if operation ≡ "numerata" or operation ≡ "count" then return "(lambda _xs, _f: sum(1 for _v in _xs if _f(_v)))(§, §)"(base, args[0])
+        if operation ≡ "numerata" or operation ≡ "count" {
+            return "(lambda _xs, _f: sum(1 for _v in _xs if _f(_v)))(§, §)"(base, args[0])
+        }
 
         if operation ≡ "maximus" then return "(lambda _xs, _v: ([max(_x, _y) for _x, _y in zip(_xs, _v)] if len(_xs) == len(_v) else _trap('list maximus length mismatch')) if isinstance(_v, list) else [max(_x, _v) for _x in _xs])(§, §)"(base, args[0])
 
         if operation ≡ "minimus" then return "(lambda _xs, _v: ([min(_x, _y) for _x, _y in zip(_xs, _v)] if len(_xs) == len(_v) else _trap('list minimus length mismatch')) if isinstance(_v, list) else [min(_x, _v) for _x in _xs])(§, §)"(base, args[0])
     }
 
-    if args.length() ≡ 2 and operation ≡ "sectio" then return "_slice(§, §, §)"(base, args[0], args[1])
+    if args.length() ≡ 2 and operation ≡ "sectio" {
+        return "_slice(§, §, §)"(base, args[0], args[1])
+    }
 
-    if args.length() ≡ 2 and (operation ≡ "reducta" or operation ≡ "reduce") then return "(lambda _xs, _f, _init: __import__('functools').reduce(_f, _xs, _init))(§, §, §)"(base, args[0], args[1])
+    if args.length() ≡ 2 and (operation ≡ "reducta" or operation ≡ "reduce") {
+        return "(lambda _xs, _f, _init: __import__('functools').reduce(_f, _xs, _init))(§, §, §)"(base, args[0], args[1])
+    }
 
-    if args.length() ≡ 2 and operation ≡ "insere" then return "(lambda _xs, _i, _v: (_ for _ in ()).throw(_Failure('list insert index out of bounds')) if not 0 <= _i <= len(_xs) else _xs.insert(_i, _v))(§, §, §)"(base, args[0], args[1])
+    if args.length() ≡ 2 and operation ≡ "insere" {
+        return "(lambda _xs, _i, _v: (_ for _ in ()).throw(_Failure('list insert index out of bounds')) if not 0 <= _i <= len(_xs) else _xs.insert(_i, _v))(§, §, §)"(base, args[0], args[1])
+    }
 
-    if args.length() ≡ 2 and operation ≡ "commuta" then return "(lambda _xs, _i, _j: (_ for _ in ()).throw(_Failure('list swap index out of bounds')) if not (0 <= _i < len(_xs) and 0 <= _j < len(_xs)) else (lambda _a, _b: (_xs.__setitem__(_i, _b), _xs.__setitem__(_j, _a), None)[2])(_xs[_i], _xs[_j]))(§, §, §)"(base, args[0], args[1])
+    if args.length() ≡ 2 and operation ≡ "commuta" {
+        return "(lambda _xs, _i, _j: (_ for _ in ()).throw(_Failure('list swap index out of bounds')) if not (0 <= _i < len(_xs) and 0 <= _j < len(_xs)) else (lambda _a, _b: (_xs.__setitem__(_i, _b), _xs.__setitem__(_j, _a), None)[2])(_xs[_i], _xs[_j]))(§, §, §)"(base, args[0], args[1])
+    }
 
-    if args.length() ≡ 2 and operation ≡ "clamp" then return "(lambda _xs, _lo, _hi: [min(max(_x, _lo), _hi) for _x in _xs])(§, §, §)"(base, args[0], args[1])
+    if args.length() ≡ 2 and operation ≡ "clamp" {
+        return "(lambda _xs, _lo, _hi: [min(max(_x, _lo), _hi) for _x in _xs])(§, §, §)"(base, args[0], args[1])
+    }
 
     throw "unsupported list method"
 }
@@ -433,20 +473,30 @@ fn set_method(string operation, string base, list<string> args) → string ⇥ s
 
 @ public
 fn swizzle_index(string ch) → signed {
-    if ch ≡ "x" or ch ≡ "r" or ch ≡ "s" then return 0
+    if ch ≡ "x" or ch ≡ "r" or ch ≡ "s" {
+        return 0
+    }
 
-    if ch ≡ "y" or ch ≡ "g" or ch ≡ "t" then return 1
+    if ch ≡ "y" or ch ≡ "g" or ch ≡ "t" {
+        return 1
+    }
 
-    if ch ≡ "z" or ch ≡ "b" or ch ≡ "p" then return 2
+    if ch ≡ "z" or ch ≡ "b" or ch ≡ "p" {
+        return 2
+    }
 
-    if ch ≡ "w" or ch ≡ "a" or ch ≡ "q" then return 3
+    if ch ≡ "w" or ch ≡ "a" or ch ≡ "q" {
+        return 3
+    }
 
     return -1
 }
 
 @ public
 fn swizzle_expr(string base, string name) → string ⇥ string {
-    if name.length() ≡ 0 or name.length() ≻ 4 then throw "unsupported vector field " + name
+    if name.length() ≡ 0 or name.length() ≻ 4 {
+        throw "unsupported vector field " + name
+    }
 
     mut list<string> picks ← []
 
@@ -476,13 +526,17 @@ fn fma_scalar_expr(string el, string a, string b, string c) → string {
 fn matrix_inverse_expr(string el, signed dim, string base) → string ⇥ string {
     mut string wrap ← "float"
 
-    if el ≡ "f16" then wrap ← "_f16"
-    elif el ≡ "bf16" then wrap ← "_bf16"
-    elif el ≡ "f32" then wrap ← "_f32"
-
-    if dim ≡ 2 {
-        return "(lambda _m: (lambda _d: None if _d == 0 else [[§(_m[1][1] / _d), §(-_m[0][1] / _d)], [§(-_m[1][0] / _d), §(_m[0][0] / _d)]])(_m[0][0] * _m[1][1] - _m[0][1] * _m[1][0]))(§)"(wrap, wrap, wrap, wrap, base)
+    if el ≡ "f16" {
+        wrap ← "_f16"
     }
+    elif el ≡ "bf16" {
+        wrap ← "_bf16"
+    }
+    elif el ≡ "f32" {
+        wrap ← "_f32"
+    }
+
+    if dim ≡ 2 then return "(lambda _m: (lambda _d: None if _d == 0 else [[§(_m[1][1] / _d), §(-_m[0][1] / _d)], [§(-_m[1][0] / _d), §(_m[0][0] / _d)]])(_m[0][0] * _m[1][1] - _m[0][1] * _m[1][0]))(§)"(wrap, wrap, wrap, wrap, base)
 
     if dim ≡ 3 or dim ≡ 4 {
         return "(lambda _m: (lambda _n: (lambda _aug: (lambda _ok: [[§(_aug[_i][_n + _j]) for _j in range(_n)] for _i in range(_n)] if _ok else None)((lambda _a: all((lambda _piv: False if _piv < 0 else (lambda _tmp: (_a.__setitem__(_k, [float(_x) / float(_a[_piv][_k]) for _x in _a[_piv]]), _a.__setitem__(_piv, _tmp) if _piv != _k else None, [(_a.__setitem__(_r, [_a[_r][_c] - _a[_r][_k] * _a[_k][_c] for _c in range(2 * _n)])) for _r in range(_n) if _r != _k], True)[-1])(_a[_k]))(next((_r for _r in range(_k, _n) if _a[_r][_k] != 0), -1)) for _k in range(_n)))(_aug)))([list(_m[_i]) + [1.0 if _i == _j else 0.0 for _j in range(_n)] for _i in range(_n)]))(len(_m)))(§)"(wrap, base)
@@ -493,17 +547,11 @@ fn matrix_inverse_expr(string el, signed dim, string base) → string ⇥ string
 
 @ public
 fn matrix_det_expr(signed dim, string base) → string ⇥ string {
-    if dim ≡ 2 {
-        return "(lambda _m: _m[0][0] * _m[1][1] - _m[0][1] * _m[1][0])(§)"(base)
-    }
+    if dim ≡ 2 then return "(lambda _m: _m[0][0] * _m[1][1] - _m[0][1] * _m[1][0])(§)"(base)
 
-    if dim ≡ 3 {
-        return "(lambda _m: _m[0][0] * (_m[1][1] * _m[2][2] - _m[1][2] * _m[2][1]) - _m[0][1] * (_m[1][0] * _m[2][2] - _m[1][2] * _m[2][0]) + _m[0][2] * (_m[1][0] * _m[2][1] - _m[1][1] * _m[2][0]))(§)"(base)
-    }
+    if dim ≡ 3 then return "(lambda _m: _m[0][0] * (_m[1][1] * _m[2][2] - _m[1][2] * _m[2][1]) - _m[0][1] * (_m[1][0] * _m[2][2] - _m[1][2] * _m[2][0]) + _m[0][2] * (_m[1][0] * _m[2][1] - _m[1][1] * _m[2][0]))(§)"(base)
 
-    if dim ≡ 4 {
-        return "(lambda _m: sum(((-1) ** _c) * _m[0][_c] * (lambda _s: _s[0][0] * (_s[1][1] * _s[2][2] - _s[1][2] * _s[2][1]) - _s[0][1] * (_s[1][0] * _s[2][2] - _s[1][2] * _s[2][0]) + _s[0][2] * (_s[1][0] * _s[2][1] - _s[1][1] * _s[2][0]))([[_m[_r][_j] for _j in range(4) if _j != _c] for _r in range(1, 4)]) for _c in range(4)))(§)"(base)
-    }
+    if dim ≡ 4 then return "(lambda _m: sum(((-1) ** _c) * _m[0][_c] * (lambda _s: _s[0][0] * (_s[1][1] * _s[2][2] - _s[1][2] * _s[2][1]) - _s[0][1] * (_s[1][0] * _s[2][2] - _s[1][2] * _s[2][0]) + _s[0][2] * (_s[1][0] * _s[2][1] - _s[1][1] * _s[2][0]))([[_m[_r][_j] for _j in range(4) if _j != _c] for _r in range(1, 4)]) for _c in range(4)))(§)"(base)
 
     throw "unsupported matrix determinant dimension"
 }
@@ -514,7 +562,9 @@ fn register_bin_body(string op, string el, string lhs, string rhs, bool ops_floa
 
     if op ≡ "sub" then return expr_values.wrap_reg_elem(el, "(§ - §)"(lhs, rhs))
 
-    if op ≡ "mul" or op ≡ "hadamard" then return expr_values.wrap_reg_elem(el, "(§ * §)"(lhs, rhs))
+    if op ≡ "mul" or op ≡ "hadamard" {
+        return expr_values.wrap_reg_elem(el, "(§ * §)"(lhs, rhs))
+    }
 
     if op ≡ "true-div" {
         if ops_float then return expr_values.wrap_reg_elem(el, "_fdiv(§, §)"(lhs, rhs))
@@ -621,9 +671,13 @@ fn range_method(string operation, string base, list<string> args) → string ⇥
 fn range_bin_expr(string op, string lhs, string rhs) → string ⇥ string {
     let _ norm ← "(lambda _r: None if not _r else (min(_r[0], _r[-1]), max(_r[0], _r[-1])))"
 
-    if op ≡ "eq" or op ≡ "approx-eq" then return "(lambda _a, _b: §(_a) == §(_b))(§, §)"(norm, norm, lhs, rhs)
+    if op ≡ "eq" or op ≡ "approx-eq" {
+        return "(lambda _a, _b: §(_a) == §(_b))(§, §)"(norm, norm, lhs, rhs)
+    }
 
-    if op ≡ "ne" or op ≡ "approx-not-eq" then return "(lambda _a, _b: §(_a) != §(_b))(§, §)"(norm, norm, lhs, rhs)
+    if op ≡ "ne" or op ≡ "approx-not-eq" {
+        return "(lambda _a, _b: §(_a) != §(_b))(§, §)"(norm, norm, lhs, rhs)
+    }
 
     if op ≡ "lt" then return "(lambda _a, _b: _b is not None and (_a is None or (_a[0] >= _b[0] and _a[1] <= _b[1] and _a != _b)))(§(§), §(§))"(norm, lhs, norm, rhs)
 
@@ -642,11 +696,15 @@ fn seq_cell_op(string op, string lhs, string rhs, bool is_float) → string {
 
     if op ≡ "sub" then return "(§ - §)"(lhs, rhs)
 
-    if op ≡ "mul" or op ≡ "hadamard" then return "(§ * §)"(lhs, rhs)
+    if op ≡ "mul" or op ≡ "hadamard" {
+        return "(§ * §)"(lhs, rhs)
+    }
 
     if op ≡ "true-div" then return "_fdiv(§, §)"(lhs, rhs)
 
-    if op ≡ "div" or op ≡ "hadamard-div" then return when is_float then "_fdiv(§, §)"(lhs, rhs) else "_divide(§, §, operator.floordiv)"(lhs, rhs)
+    if op ≡ "div" or op ≡ "hadamard-div" {
+        return when is_float then "_fdiv(§, §)"(lhs, rhs) else "_divide(§, §, operator.floordiv)"(lhs, rhs)
+    }
 
     if op ≡ "mod" then return when is_float then "_fmod(§, §)"(lhs, rhs) else "_divide(§, §, operator.mod)"(lhs, rhs)
 
@@ -672,8 +730,8 @@ fn seq_cell_op(string op, string lhs, string rhs, bool is_float) → string {
 }
 
 @ public
-fn int_power_expr(string base, string exp, string wrapped_res) → string {
-    let _ neg_err ← "(_ for _ in ()).throw(_Failure('integer power failed: negative exponent', 70, 'ERR037'))"
+fn int_power_expr(string base, string exp, string wrapped_res, bool direct_trap coalesce false) → string {
+    let _ neg_err ← when direct_trap then "_trap('integer power failed: negative exponent', 70, 'ERR037')" else "(_ for _ in ()).throw(_Failure('integer power failed: negative exponent', 70, 'ERR037'))"
     let _ big_err ← "_trap('inf size exhausted in multiplication', 70)"
     let _ raw ← "(§ if _e < 0 else (§ if abs(_b) > 1 and _e * _b.bit_length() > 1048576 else (_b ** _e)))"(neg_err, big_err)
 
@@ -717,9 +775,13 @@ fn regex_method(string operation, string base, list<string> args) → string ⇥
         if ["split", "divide"].contains(operation) then return "(lambda _r, _s: _r.split(_s))(§, §)"(base, args[0])
     }
 
-    if args.length() ≡ 2 and ["replace", "muta"].contains(operation) then return "(lambda _r, _s, _rep: _r.sub(_rep, _s))(§, §, §)"(base, args[0], args[1])
+    if args.length() ≡ 2 and ["replace", "muta"].contains(operation) {
+        return "(lambda _r, _s, _rep: _r.sub(_rep, _s))(§, §, §)"(base, args[0], args[1])
+    }
 
-    if args.length() ≡ 0 and ["pattern", "text", "textus"].contains(operation) then return "(§).pattern"(base)
+    if args.length() ≡ 0 and ["pattern", "text", "textus"].contains(operation) {
+        return "(§).pattern"(base)
+    }
 
     throw "unsupported regex method " + operation
 }
@@ -736,9 +798,13 @@ fn match_method(string operation, string base, list<string> args) → string ⇥
         if ["groups", "greges"].contains(operation) then return "(§)['groups']"(base)
     }
 
-    if args.length() ≡ 1 and ["group", "grex", "coetus"].contains(operation) then return "(lambda _m, _i: _m['text'] if _i == 0 else (_m['groups'][_i - 1] if 1 <= _i <= len(_m['groups']) else None))(§, §)"(base, args[0])
+    if args.length() ≡ 1 and ["group", "grex", "coetus"].contains(operation) {
+        return "(lambda _m, _i: _m['text'] if _i == 0 else (_m['groups'][_i - 1] if 1 <= _i <= len(_m['groups']) else None))(§, §)"(base, args[0])
+    }
 
-    if args.length() ≡ 1 and ["named", "nominatus"].contains(operation) then return "(lambda _m, _k: _m['named'].get(_k))(§, §)"(base, args[0])
+    if args.length() ≡ 1 and ["named", "nominatus"].contains(operation) {
+        return "(lambda _m, _k: _m['named'].get(_k))(§, §)"(base, args[0])
+    }
 
     throw "unsupported match method " + operation
 }
@@ -750,12 +816,16 @@ fn big_int_literal(string raw) → string ⇥ string {
     for from raw let ch {
         let _ s ← ch ↦ string
 
-        if s ≢ "_" then clean ← clean + s
+        if s ≢ "_" {
+            clean ← clean + s
+        }
     }
 
     if clean.length() ≡ 0 then throw "invalid big-int literal"
 
-    if clean.starts_with("0x") or clean.starts_with("0X") or clean.starts_with("0b") or clean.starts_with("0B") or clean.starts_with("0o") or clean.starts_with("0O") then return clean
+    if clean.starts_with("0x") or clean.starts_with("0X") or clean.starts_with("0b") or clean.starts_with("0B") or clean.starts_with("0o") or clean.starts_with("0O") {
+        return clean
+    }
 
     for from clean let ch {
         if ¬ "0123456789-".contains(ch ↦ string) then throw "invalid big-int literal"

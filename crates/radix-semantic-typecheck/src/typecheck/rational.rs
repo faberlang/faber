@@ -262,6 +262,9 @@ impl TypeChecker<'_> {
         if let Some(stripped) = method_name.strip_prefix("__faber_glyph_round:") {
             return Some((stripped.to_owned(), true));
         }
+        if method_name == radix_semantic_core::passes::shared::GLYPH_POWER_MARKER {
+            return Some(("power".to_owned(), false));
+        }
         if let Some(pack) = self.config.locale_pack {
             for family in [IntrinsicReceiver::Float, IntrinsicReceiver::Numeric] {
                 if let Some(canonical) = pack.intrinsic_canonical(family, method_name) {
@@ -295,6 +298,7 @@ impl TypeChecker<'_> {
         }
         let resolved_ty = self.resolve_inferred_type(receiver_ty);
         let (_, rational_ty) = self.types.peel_access_marker(resolved_ty);
+        let is_power_glyph = method_name == radix_semantic_core::passes::shared::GLYPH_POWER_MARKER;
         let Some((canonical, is_rounding_glyph)) =
             self.resolve_rational_method_canonical(method_name)
         else {
@@ -329,7 +333,9 @@ impl TypeChecker<'_> {
                     self.invalid_operand_types(DiagnosticId::WrongNumberOfArguments, span);
                     return Some(self.error_type);
                 }
-                self.rewrite_rational_canonical_symbol(name, id.canonical_key());
+                if !is_power_glyph {
+                    self.rewrite_rational_canonical_symbol(name, id.canonical_key());
+                }
                 Some(rational_ty)
             }
             // One-argument exact arithmetic and extrema methods (`⊔`, `⊓`, `.min()`, `.max()`).
@@ -360,7 +366,9 @@ impl TypeChecker<'_> {
                         return Some(self.error_type);
                     }
                 }
-                self.rewrite_rational_canonical_symbol(name, id.canonical_key());
+                if !is_power_glyph {
+                    self.rewrite_rational_canonical_symbol(name, id.canonical_key());
+                }
                 Some(rational_ty)
             }
             // Exact integer exponentiation, including negative exponents.
@@ -385,7 +393,9 @@ impl TypeChecker<'_> {
                     }
                     self.widen_into_inf(&mut args[0].expr, arg_ty, inf_ty);
                 }
-                self.rewrite_rational_canonical_symbol(name, id.canonical_key());
+                if !is_power_glyph {
+                    self.rewrite_rational_canonical_symbol(name, id.canonical_key());
+                }
                 Some(rational_ty)
             }
             // Bitwise, shift, and modulo methods are refused as an operator family.

@@ -2403,7 +2403,12 @@ pub(super) fn exact_method(
     {
         return None;
     }
-    match (IntrinsicId::from_canonical_key(method), args.len()) {
+    let canonical = if method == "__faber_glyph_power" {
+        "power"
+    } else {
+        method
+    };
+    match (IntrinsicId::from_canonical_key(canonical), args.len()) {
         (Some(IntrinsicId::Abs), 0) => Some(ExactMethod::Absolute),
         (Some(IntrinsicId::Power), 1) => Some(ExactMethod::Power),
         _ => None,
@@ -2417,9 +2422,11 @@ pub(super) fn generate_exact_method(
     receiver: &HirExpression,
     args: &[radix_hir::HirCallArg],
     result_ty: Option<TypeId>,
+    direct_trap: bool,
 ) -> Result<(), CodegenError> {
     let width = width_of(result_ty, emitter.types)?;
     if matches!(kind, ExactMethod::Power)
+        && !direct_trap
         && super::call::intrinsics::scalar_arith_is_handled_or_propagating(emitter)
     {
         let target_rust = match width {

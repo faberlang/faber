@@ -188,6 +188,8 @@ pub(crate) use radix_kir_builders::helpers::{
 pub struct GridOperands {
     /// Proven contiguous rows selected by an exact retained coordinate prefix.
     pub retained_prefix: Option<RetainedPrefix>,
+    /// Concrete source axis extents when statically known.
+    pub source_dims: Option<Vec<u64>>,
     /// Whether this reduction requires a defined combination order.
     pub ordered: bool,
     /// The term, when it computes on its element.
@@ -476,7 +478,7 @@ fn is_scalar_i64_record_projection(
 
 /// Whether `function` is a reduction term that returns its source element:
 /// the last parameter (after the coordinates), returned from the one block
-/// with nothing computed.
+/// directly or through a forward def-before-use copy chain of matching type.
 pub(crate) fn returns_its_element(function: &MirFunction, rank: u8) -> bool {
     let [block] = function.blocks.as_slice() else {
         return false;
@@ -484,12 +486,43 @@ pub(crate) fn returns_its_element(function: &MirFunction, rank: u8) -> bool {
     let Some(element) = function.params.last() else {
         return false;
     };
-    function.params.len() == usize::from(rank) + 1
-        && block.statements.is_empty()
-        && matches!(
-            &block.terminator.kind,
-            MirTerminatorKind::Return(Some(operand)) if operand_local(operand) == Some(element.local)
-        )
+    if function.params.len() != usize::from(rank) + 1 || function.return_ty != element.ty {
+        return false;
+    }
+    let MirTerminatorKind::Return(Some(returned)) = &block.terminator.kind else {
+        return false;
+    };
+    let slot_ty = |slot| match slot {
+        Slot::Temp(id) => function.temps.iter().find(|t| t.id == id).map(|t| t.ty),
+        Slot::Local(id) => function.locals.iter().find(|l| l.id == id).map(|l| l.ty),
+    };
+    let mut written = BTreeSet::new();
+    let mut current = Slot::Local(element.local);
+    for statement in &block.statements {
+        let MirStatementKind::Assign { place, value } = &statement.kind else {
+            return false;
+        };
+        let MirValueKind::Operand(operand) = &value.kind else {
+            return false;
+        };
+        if value.ty != element.ty || slot_of_operand(operand) != Some(current) {
+            return false;
+        }
+        let Some(dest) = slot_of_place(place) else {
+            return false;
+        };
+        if function
+            .params
+            .iter()
+            .any(|param| Slot::Local(param.local) == dest)
+            || slot_ty(dest) != Some(element.ty)
+            || !written.insert(dest)
+        {
+            return false;
+        }
+        current = dest;
+    }
+    slot_of_operand(returned) == Some(current)
 }
 
 /// The cell count of `resource`, as a size: the declared literal, or the
@@ -1757,6 +1790,7 @@ fn analyze_grid_operands(
         };
         return Ok(GridOperands {
             retained_prefix: None,
+            source_dims: None,
             ordered: reduce.ordered,
             declared_body: false,
             term: None,
@@ -1899,7 +1933,7 @@ fn analyze_grid_operands(
                 ));
             }
             (Some(lowered), true)
-        } else if returns_its_element(helper, *rank) {
+        } else if captured.is_empty() && returns_its_element(helper, *rank) {
             (None, false)
         } else {
             let lowered = lower_term_helper(
@@ -2235,6 +2269,7 @@ fn analyze_grid_operands(
     }
     let operands = GridOperands {
         retained_prefix,
+        source_dims: dims,
         ordered: reduce.ordered,
         declared_body: reduce.term_captures.is_none(),
         term,
@@ -2281,6 +2316,49 @@ fn analyze_grid_operands(
         }
     }
     Ok(operands)
+}
+
+/// Whether `group` maps every bucket directly from distinct source
+/// coordinate axes covering `rank - 1` axes with matching source extents,
+/// without captures, remapping, or modulo/quotient scatter.
+fn is_positional_axis_group(group: &ScanGroup, rank: u8, source_dims: Option<&[u64]>) -> bool {
+    let rank_usize = usize::from(rank);
+    let Some(dims) = source_dims.filter(|dims| dims.len() == rank_usize) else {
+        return false;
+    };
+    if rank < 2 || group.axes.len() != rank_usize - 1 {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    for axis in &group.axes {
+        if axis.min != 0 || !axis.block.is_empty() || axis.coords.len() != rank_usize {
+            return false;
+        }
+        let Some(coord_index) = axis.coords.iter().position(|&var| {
+            axis.value == radix_kir::build::expr::convert(Expr::Var(var), ScalarType::I64)
+        }) else {
+            return false;
+        };
+        if dims[coord_index] != axis.extent || !seen.insert(coord_index) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `operands` is an unordered, non-virtual, non-record grouped
+/// identity sum keyed directly by positional source coordinate axes.
+fn is_identity_axis_sum(operands: &GridOperands) -> bool {
+    !operands.ordered
+        && operands.op == MirReduceOp::Sum
+        && operands.term.is_none()
+        && operands.virtual_domain.is_none()
+        && !operands.input_record
+        && !operands.cpu_only_group_key
+        && operands.group_captures.is_empty()
+        && operands.group.as_ref().is_some_and(|group| {
+            is_positional_axis_group(group, operands.rank, operands.source_dims.as_deref())
+        })
 }
 
 /// Whether a grouped copy-into reduction is a proven plain direct-store `f32`
@@ -2508,22 +2586,24 @@ pub fn grid_spec(
                 .element_scalar
         }
     };
-    // The declared identity form is executable on Metal for the rank-three,
-    // two-coordinate f32 reduction, and on GPU targets for proven direct-store
-    // f32 grouped sums. Other declared sums keep their previous refusal rather
-    // than inheriting this path without their coverage.
+    let metal_identity_axis_sum = target.kind == TargetKind::Metal
+        && source == ScalarType::F32
+        && !operands.cpu_only_group_copy
+        && is_identity_axis_sum(operands)
+        && operands.group.as_ref().is_some_and(|group| {
+            (operands.rank == 3 && group.axes.len() == 2)
+                || (operands.rank == 2 && group.axes.len() == 1)
+        });
+    // The declared identity form is executable on Metal for rank-two
+    // one-axis and rank-three two-axis f32 reductions, and on GPU targets for
+    // proven direct-store f32 grouped sums. Other declared sums keep their
+    // previous refusal rather than inheriting this path without their coverage.
     if operands.declared_body
         && operands.group.is_some()
         && operands.op == MirReduceOp::Sum
         && target.kind != TargetKind::Cranelift
         && !direct_gpu_grouped_sum_copy
-        && !(target.kind == TargetKind::Metal
-            && operands.rank == 3
-            && operands
-                .group
-                .as_ref()
-                .is_some_and(|group| group.axes.len() == 2)
-            && source == ScalarType::F32)
+        && !metal_identity_axis_sum
     {
         return Err(refuse("a grid reduction whose term is a declared body"));
     }
@@ -2748,10 +2828,14 @@ pub fn lower_grid_kernel(
     tier: KernelTier,
     determinism: Determinism,
 ) -> Result<Vec<Program>, LowerError> {
+    let identity_axis_sum = is_identity_axis_sum(operands);
     if !operands.ordered
         && operands.group.is_some()
         && operands.op == MirReduceOp::Sum
-        && (operands.declared_body || operands.cpu_only_group_copy || operands.cpu_only_group_key)
+        && (identity_axis_sum
+            || operands.declared_body
+            || operands.cpu_only_group_copy
+            || operands.cpu_only_group_key)
     {
         let spec = grid_spec(name, operands, elems, determinism, target)?;
         if target.kind == radix_kir::TargetKind::Cranelift
@@ -2760,8 +2844,8 @@ pub fn lower_grid_kernel(
             && spec.term.is_none()
         {
             // Copy destinations and quotient keys are newly admitted CPU forms.
-            // Limit their per-bucket rescans; previously supported returned sums
-            // retain their existing lowering, and helper terms use staged folds.
+            // Limit their per-bucket rescans; identity axis sums keep exact
+            // per-bucket lowering, and scatter/helper terms use staged folds.
             if (operands.cpu_only_group_copy || operands.cpu_only_group_key)
                 && spec
                     .group
@@ -2867,3 +2951,7 @@ mod axis_sum_copy_tests;
 #[cfg(test)]
 #[path = "grid_precondition_test.rs"]
 mod precondition_tests;
+
+#[cfg(test)]
+#[path = "grid_identity_sum_test.rs"]
+mod identity_sum_tests;

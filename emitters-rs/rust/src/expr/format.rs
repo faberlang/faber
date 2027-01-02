@@ -969,13 +969,17 @@ pub(super) fn formatted_wide_power<'a>(
     let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &arg.kind else {
         return None;
     };
-    if radix_intrinsics::IntrinsicId::from_canonical_key(emitter.codegen.resolve_symbol(*method))
+    let method_name = emitter.codegen.resolve_symbol(*method);
+    let is_power_glyph = method_name == "__faber_glyph_power";
+    let canonical = if is_power_glyph { "power" } else { method_name };
+    if radix_intrinsics::IntrinsicId::from_canonical_key(canonical)
         != Some(radix_intrinsics::IntrinsicId::Power)
         || args.len() != 1
         || !super::exact_int::integer_width(receiver, emitter.types)
             .and_then(|width| width.int_bit_width())
             .is_some_and(|bits| bits <= 64)
-        || super::call::intrinsics::scalar_arith_is_handled_or_propagating(emitter)
+        || (!is_power_glyph
+            && super::call::intrinsics::scalar_arith_is_handled_or_propagating(emitter))
         || !matches!(
             args[0].expr.kind,
             HirExpressionKind::Literal(HirLiteral::Int(_))
