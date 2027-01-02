@@ -83,6 +83,16 @@ enum ConversionKind {
     DecimalToInt,
     FloatPolicyWrap,
     IntPolicyWrap,
+    StringToBytes,
+    BytesToString,
+    StringToAscii,
+    AsciiToString,
+    StringToNumeric,
+    ValueToString,
+    EnumToInt,
+    IntToEnum,
+    BoolToInt,
+    IntToBool,
     Invalid
 }
 
@@ -175,20 +185,20 @@ fn context_has_code(ScalarContext ctx, string code) → bool {
 }
 
 @ public
-fn emit_scalar_error(mut ScalarContext ctx, string code, string name, span_mod.Span sp, string message) → void {
-    mut diag.Diagnostic d ← diag.diagnostic_error(diag.Typecheck)
+fn emit_scalar_error(mut ScalarContext ctx, string code, string ?, span_mod.Span sp, string message) → void {
+    mut diag.Diagnostic d ← diag.diagnostic_error(diag.Analysis)
     d ← diag.diagnostic_with_code(d, code)
-    d ← diag.diagnostic_with_diagnostic_id(d, name)
+    d ← diag.diagnostic_with_diagnostic_id(d, code)
     d ← diag.diagnostic_with_file_span(d, ctx.unit_id, ctx.file, sp)
     d ← diag.diagnostic_with_message(d, message)
     diag.bag_push(mut ctx.bag, d)
 }
 
 @ public
-fn emit_scalar_warning(mut ScalarContext ctx, string code, string name, span_mod.Span sp, string message) → void {
-    mut diag.Diagnostic d ← diag.diagnostic_warning(diag.Typecheck)
+fn emit_scalar_warning(mut ScalarContext ctx, string code, string ?, span_mod.Span sp, string message) → void {
+    mut diag.Diagnostic d ← diag.diagnostic_warning(diag.Analysis)
     d ← diag.diagnostic_with_code(d, code)
-    d ← diag.diagnostic_with_diagnostic_id(d, name)
+    d ← diag.diagnostic_with_diagnostic_id(d, code)
     d ← diag.diagnostic_with_file_span(d, ctx.unit_id, ctx.file, sp)
     d ← diag.diagnostic_with_message(d, message)
     diag.bag_push(mut ctx.bag, d)
@@ -1789,6 +1799,105 @@ fn is_plain_int_shape(NumericShape s) → bool {
     return s.prim ≡ table.Int and ¬ s.is_decimal
 }
 
+fn prim_matches(table.TypeTable t, ids.TypeId ty, unsigned tag) → bool {
+    let table.TypeForm ∪ none form ← table.table_get(t, peel_access_and_alias(t, ty)) ⊥ null
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let p then return table.primitive_tag(p) ≡ tag
+        default then return false
+    }
+}
+
+fn is_enum_ty(table.TypeTable t, ids.TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← table.table_get(t, peel_access_and_alias(t, ty)) ⊥ null
+
+    if form ⊨ none then return false
+
+    return table.structural_key(form).starts_with("NE:")
+}
+
+fn is_byte_scalar_ty(table.TypeTable t, u32 elem_idx) → bool {
+    let ids.TypeId ety ← ids.type_id_new(t.unit, elem_idx)
+    let table.TypeForm ∪ none form ← table.table_get(t, peel_access_and_alias(t, ety)) ⊥ null
+
+    if form ⊨ none then return false
+
+    match form {
+        case Prim let p then return table.primitive_tag(p) ≡ 8
+        case Bits let w {
+            match w {
+                case B8 then return true
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn is_byte_list_ty(table.TypeTable t, ids.TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← table.table_get(t, peel_access_and_alias(t, ty)) ⊥ null
+
+    if form ⊨ none then return false
+
+    let u32 ∪ none arr_elem ← form_array_elem_index(form)
+
+    if arr_elem ⊭ none then return is_byte_scalar_ty(t, arr_elem)
+
+    match form {
+        case Prim let p then return table.primitive_tag(p) ≡ 8
+        case BoundedArray let elem, ? then return is_byte_scalar_ty(t, elem)
+        default then return false
+    }
+}
+
+fn classify_text_conversion(table.TypeTable t, ids.TypeId src, ids.TypeId dst, NumericShape ∪ none ls, NumericShape ∪ none rs) → ConversionKind ∪ none {
+    let bool src_str ← prim_matches(t, src, 0)
+    let bool dst_str ← prim_matches(t, dst, 0)
+    let bool src_ascii ← prim_matches(t, src, 13)
+    let bool dst_ascii ← prim_matches(t, dst, 13)
+    let bool src_bytes ← is_byte_list_ty(t, src)
+    let bool dst_bytes ← is_byte_list_ty(t, dst)
+
+    if src_str and dst_bytes then return StringToBytes
+
+    if src_bytes and dst_str then return BytesToString
+
+    if src_str and dst_ascii then return StringToAscii
+
+    if src_ascii and dst_str then return AsciiToString
+
+    if (src_str or src_ascii) and rs ⊭ none then return StringToNumeric
+
+    if dst_str and (ls ⊭ none or prim_matches(t, src, 3) or is_enum_ty(t, src)) then return ValueToString
+
+    return null
+}
+
+fn classify_non_numeric_conversion(table.TypeTable t, ids.TypeId src, ids.TypeId dst, NumericShape ∪ none ls, NumericShape ∪ none rs) → ConversionKind {
+    let ConversionKind ∪ none text_kind ← classify_text_conversion(t, src, dst, ls, rs)
+
+    if text_kind ⊭ none then return text_kind
+
+    let bool src_enum ← is_enum_ty(t, src)
+    let bool dst_enum ← is_enum_ty(t, dst)
+    let bool src_bool ← prim_matches(t, src, 3)
+    let bool dst_bool ← prim_matches(t, dst, 3)
+    let bool src_int ← ls ⊭ none and is_plain_int_shape(ls)
+    let bool dst_int ← rs ⊭ none and is_plain_int_shape(rs)
+
+    if src_enum and dst_int then return EnumToInt
+
+    if src_int and dst_enum then return IntToEnum
+
+    if src_bool and dst_int then return BoolToInt
+
+    if src_int and dst_bool then return IntToBool
+
+    return Invalid
+}
+
 @ public
 fn classify_explicit_conversion(table.TypeTable t, ids.TypeId src_ty, ids.TypeId dst_ty, bool has_rounding_param) → ConversionKind {
     let ids.TypeId src ← peel_access_and_alias(t, src_ty)
@@ -1801,7 +1910,7 @@ fn classify_explicit_conversion(table.TypeTable t, ids.TypeId src_ty, ids.TypeId
     let NumericShape ∪ none rs ← classify_numeric_shape(t, dst)
 
     if ls ⊨ none or rs ⊨ none {
-        return Invalid
+        return classify_non_numeric_conversion(t, src, dst, ls, rs)
     }
 
     if is_plain_int_shape(ls) and is_plain_int_shape(rs) {
@@ -1832,7 +1941,7 @@ fn classify_explicit_conversion(table.TypeTable t, ids.TypeId src_ty, ids.TypeId
 }
 
 @ public
-fn check_explicit_conversion(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirExprId src_id, ids.TypeId dst_ty, bool has_rounding_param) → ids.TypeId {
+fn check_explicit_conversion_with_recovery(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirExprId src_id, ids.TypeId dst_ty, bool has_rounding_param, bool has_recovery, bool allow_failable) → ids.TypeId {
     let hir.HirExpression ∪ none node ← hir.module_expr(m, expr_id) ⊥ null
 
     if node ⊨ none then return record_expr_ty(mut m, expr_id, dst_ty)
@@ -1847,18 +1956,28 @@ fn check_explicit_conversion(mut hir.HirModule m, mut ScalarContext ctx, hir.Hir
     let NumericShape ∪ none rs ← classify_numeric_shape(m.types, dst_ty)
 
     if ls ⊭ none and rs ⊭ none and ls.prim ≡ table.Float and rs.prim ≡ table.Int and ¬ rs.is_decimal and ¬ has_rounding_param {
-        emit_scalar_error(mut ctx, "E1367", "FloatToIntegerRequiresRounding", node.span, "float to integer conversion requires via floor|ceil|half_even|trunc")
+        emit_scalar_error(mut ctx, "E1367", "E1367", node.span, "float to integer conversion requires via floor|ceil|half_even|trunc")
         return record_expr_ty(mut m, expr_id, ctx.error_ty)
     }
 
     let ConversionKind kind ← classify_explicit_conversion(m.types, src_ty, dst_ty, has_rounding_param)
 
     if kind ⊨ Invalid {
-        emit_scalar_error(mut ctx, "E1204", "NumericFamilyCrossingRequiresConversion", node.span, "unsupported explicit numeric conversion")
+        emit_scalar_error(mut ctx, "E1204", "E1204", node.span, "unsupported explicit numeric conversion")
+        return record_expr_ty(mut m, expr_id, ctx.error_ty)
+    }
+
+    if (kind ⊨ StringToNumeric or kind ⊨ IntToEnum) and ¬ has_recovery and ¬ allow_failable {
+        emit_scalar_error(mut ctx, "E1138", "E1138", node.span, "failable explicit conversion requires recovery fallback or enclosing error channel")
         return record_expr_ty(mut m, expr_id, ctx.error_ty)
     }
 
     return record_expr_ty(mut m, expr_id, dst_ty)
+}
+
+@ public
+fn check_explicit_conversion(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId expr_id, hir.HirExprId src_id, ids.TypeId dst_ty, bool has_rounding_param) → ids.TypeId {
+    return check_explicit_conversion_with_recovery(mut m, mut ctx, expr_id, src_id, dst_ty, has_rounding_param, true, true)
 }
 
 @ public
@@ -2053,7 +2172,7 @@ fn check_scalar_expr(mut hir.HirModule m, mut ScalarContext ctx, hir.HirExprId e
         }
         case Unary let op, operand then return check_unary_scalar(mut m, mut ctx, expr_id, op, operand, expected)
         case Binary let op, left, right then return check_binary_scalar(mut m, mut ctx, expr_id, op, left, right, expected)
-        case Conversion let source, target, params, ? then return check_explicit_conversion(mut m, mut ctx, expr_id, source, target, params.length() ≻ 0)
+        case Conversion let source, target, params, recovery then return check_explicit_conversion_with_recovery(mut m, mut ctx, expr_id, source, target, params.length() ≻ 0, recovery ⊭ none, false)
         case Ascribe let source, target then return check_ascription(mut m, mut ctx, expr_id, source, target)
         case hir.HirExpressionKind.Error then return record_expr_ty(mut m, expr_id, ctx.error_ty)
         default {
@@ -2069,6 +2188,7 @@ import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-hir:module" let hir
 import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag
 
 describe "Numeric width and interval widening" {
     test "widens u8+u8 to u16, u8-u8 to i16, u64+u64 to u128, u64-u64 to i128" {
@@ -2430,5 +2550,52 @@ describe "Absence-aware predicates (#5253) and membership order (#5259)" {
         let hir.HirExprId bad_mem ← hir.module_add_expr(mut m, variant Binary { op ← Contains, left ← list_expr, right ← s1 }, null, sp) ⊥ list_expr
         let MembershipPlan ? ← check_membership_expr(mut m, mut ctx, bad_mem, Contains, list_expr, s1)
         assert context_has_code(ctx, "E0962")
+    }
+
+    test "accepts non-numeric explicit conversions and checks failable parse recovery and Analysis phase" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut ScalarContext ctx ← context_new(1, "conv.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId str_ty ← table.table_primitive(m.types, table.String)
+        let ids.TypeId ascii_ty ← table.table_primitive(m.types, table.Ascii)
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+        let ids.TypeId signed_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId b8_ty ← table.table_intern(mut m.types, variant Bits { width ← variant B8 })
+        let ids.IndexId sz4 ← table.table_intern_index_literal(mut m.types, 4)
+        let ids.TypeId bytes_ty ← table.table_primitive(m.types, table.Bytes)
+        let ids.TypeId list_b8 ← table.table_intern(mut m.types, variant BoundedArray { elem ← b8_ty.index, cap_idx ← sz4.index })
+
+        assert classify_explicit_conversion(m.types, str_ty, bytes_ty, false) ⊨ StringToBytes
+        assert classify_explicit_conversion(m.types, bytes_ty, str_ty, false) ⊨ BytesToString
+        assert classify_explicit_conversion(m.types, str_ty, list_b8, false) ⊨ StringToBytes
+        assert classify_explicit_conversion(m.types, list_b8, str_ty, false) ⊨ BytesToString
+        assert classify_explicit_conversion(m.types, str_ty, ascii_ty, false) ⊨ StringToAscii
+        assert classify_explicit_conversion(m.types, ascii_ty, str_ty, false) ⊨ AsciiToString
+        assert classify_explicit_conversion(m.types, str_ty, signed_ty, false) ⊨ StringToNumeric
+        assert classify_explicit_conversion(m.types, signed_ty, str_ty, false) ⊨ ValueToString
+        assert classify_explicit_conversion(m.types, bool_ty, str_ty, false) ⊨ ValueToString
+        assert classify_explicit_conversion(m.types, bool_ty, signed_ty, false) ⊨ BoolToInt
+        assert classify_explicit_conversion(m.types, signed_ty, bool_ty, false) ⊨ IntToBool
+
+        let _ raw_sym ← hir.module_intern(m, "42")
+        let hir.HirExprId raw_str ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Literal { lit ← variant StringLit { value ← raw_sym } }, str_ty, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let hir.HirExprId zero ← hir.module_add_int_literal(mut m, 0, signed_ty, sp) ⊥ raw_str
+
+        let hir.HirExprId to_bytes ← hir.module_add_expr(mut m, variant Conversion { source ← raw_str, target ← list_b8, params ← empty, recovery ← null }, null, sp) ⊥ raw_str
+        assert ids.type_id_equal(check_scalar_expr(mut m, mut ctx, to_bytes, null), list_b8)
+
+        let hir.HirExprId parse_ok ← hir.module_add_expr(mut m, variant Conversion { source ← raw_str, target ← signed_ty, params ← empty, recovery ← zero }, null, sp) ⊥ raw_str
+        assert ids.type_id_equal(check_scalar_expr(mut m, mut ctx, parse_ok, null), signed_ty)
+        assert context_error_count(ctx) ≡ 0
+
+        let hir.HirExprId parse_no_rec ← hir.module_add_expr(mut m, variant Conversion { source ← raw_str, target ← signed_ty, params ← empty, recovery ← null }, null, sp) ⊥ raw_str
+        let ids.TypeId ? ← check_scalar_expr(mut m, mut ctx, parse_no_rec, null)
+        assert context_has_code(ctx, "E1138")
+
+        let list<diag.Diagnostic> items ← diag.bag_items(ctx.bag)
+        assert items.length() ≻ 0
+        assert diag.phase_name(items[0].phase) ≡ "analysis"
+        assert (items[0].diagnostic_id ⁇ "") ≡ (items[0].code ⁇ "")
     }
 }

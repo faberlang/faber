@@ -1131,6 +1131,37 @@ fn collect_reads_expr_list(hir.HirModule m, list<hir.HirExprId> elems, mut list<
     }
 }
 
+fn collect_reads_in_block(hir.HirModule m, hir.HirBlockId block_id, mut list<u32> out) → void {
+    let hir.HirBlock ∪ none blk ← hir.module_block(m, block_id) ⊥ null
+
+    if blk ⊨ none then return
+
+    for from blk.stmts let sid {
+        let hir.HirStatement ∪ none stmt ← hir.module_stmt(m, sid) ⊥ null
+
+        if stmt ⊨ none then continue
+
+        match stmt.kind {
+            case Local let local {
+                if local.init ⊭ none {
+                    collect_reads_in_expr(m, local.init, mut out)
+                }
+            }
+            case Expr let eid then collect_reads_in_expr(m, eid, mut out)
+            case hir.HirStatementKind.Return let val {
+                if val ⊭ none {
+                    collect_reads_in_expr(m, val, mut out)
+                }
+            }
+            default then pass
+        }
+    }
+
+    if blk.tail_expr ⊭ none {
+        collect_reads_in_expr(m, blk.tail_expr, mut out)
+    }
+}
+
 fn collect_reads_in_expr(hir.HirModule m, hir.HirExprId expr_id, mut list<u32> out) → void {
     let hir.HirExpression ∪ none expr ← hir.module_expr(m, expr_id) ⊥ null
 
@@ -1178,6 +1209,15 @@ fn collect_reads_in_expr(hir.HirModule m, hir.HirExprId expr_id, mut list<u32> o
                 collect_reads_in_expr(m, msg, mut out)
             }
         }
+        case If let cond, tb, eb {
+            collect_reads_in_expr(m, cond, mut out)
+            collect_reads_in_block(m, tb, mut out)
+
+            if eb ⊭ none {
+                collect_reads_in_block(m, eb, mut out)
+            }
+        }
+        case BlockExpr let inner_blk then collect_reads_in_block(m, inner_blk, mut out)
         default then pass
     }
 }
@@ -2460,5 +2500,64 @@ describe "Provenance merging across multiple returns (#5328)" {
             rejected_disallow_multi ← true
         }
         assert rejected_disallow_multi
+    }
+
+    test "propagates borrower reads inside If and BlockExpr to enclosing region liveness" {
+        let ids.UnitId u ← ids.unit_id_new(9)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId f32_ty ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.IndexId shape ← table.table_intern_index(mut m.types, variant Unspecified)
+        let ids.TypeId tensor_ty ← table.table_intern(mut m.types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape.index })
+        let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId void_ty ← table.table_primitive(m.types, table.Void)
+        let hir.HirTypeAnnId t_ann ← hir.module_add_type_ann(mut m, tensor_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+
+        let ids.DefId buf_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId v_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId flag_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId sink_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId v_name ← hir.module_intern(m, "v")
+        let symbol.SymbolId slice_sym ← hir.module_intern(m, "slice")
+        let symbol.SymbolId push_sym ← hir.module_intern(m, "push")
+
+        let hir.HirExprId buf_e1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← buf_def }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId slice_call ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← buf_e1, method ← slice_sym, type_args ← empty, args ← empty, err_conv ← null }, tensor_ty, s0) ⊥ buf_e1
+        let hir.HirStmtId s_let ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Local { local ← hir.HirLocal { def_id ← v_def, name ← v_name, ty ← t_ann, init ← slice_call, mutable ← false, is_await ← false, runtime_provided ← false, size ← hir.HirLocalSize.None } }, s0)
+
+        let hir.HirExprId buf_e2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← buf_def }, tensor_ty, s0) ⊥ buf_e1
+        let hir.HirExprId one_e ← hir.module_add_int_literal(mut m, 1, int_ty, s0) ⊥ buf_e1
+        let hir.HirExprId push_call ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← buf_e2, method ← push_sym, type_args ← empty, args ← [hir.HirCallArg { name ← null, spread ← false, marker ← null, expr ← one_e, span ← s0 }], err_conv ← null }, void_ty, s0) ⊥ buf_e1
+        let hir.HirStmtId s_push ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← push_call }, s0)
+
+        let hir.HirExprId v_use ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← v_def }, tensor_ty, s0) ⊥ buf_e1
+        let hir.HirExprId sink_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← sink_def }, void_ty, s0) ⊥ buf_e1
+        let hir.HirExprId sink_call ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Call { callee ← sink_e, type_args ← empty, args ← [hir.HirCallArg { name ← null, spread ← false, marker ← null, expr ← v_use, span ← s0 }], err_conv ← null }, void_ty, s0) ⊥ buf_e1
+        let hir.HirStmtId s_sink ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← sink_call }, s0)
+        let hir.HirBlockId inner_blk ← hir.module_add_block(mut m, [s_sink], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirExprId blk_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.BlockExpr { block ← inner_blk }, void_ty, s0) ⊥ buf_e1
+        let hir.HirStmtId s_blk ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← blk_expr }, s0)
+        let hir.HirBlockId then_blk ← hir.module_add_block(mut m, [s_blk], null, s0, null) ⊥ inner_blk
+        let hir.HirExprId flag_e ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← flag_def }, bool_ty, s0) ⊥ buf_e1
+        let hir.HirExprId if_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.If { cond ← flag_e, then_block ← then_blk, else_block ← null }, void_ty, s0) ⊥ buf_e1
+        let hir.HirStmtId s_if ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← if_expr }, s0)
+
+        let hir.HirBlockId body ← hir.module_add_block(mut m, [s_let, s_push, s_if], null, s0, null) ⊥ inner_blk
+        let symbol.SymbolId fn_name ← hir.module_intern(m, "nested_live")
+        let symbol.SymbolId buf_name ← hir.module_intern(m, "buf")
+        let hir.HirParam buf_p ← hir.HirParam { def_id ← buf_def, name ← buf_name, ty ← t_ann, mode ← hir.HirParamMode.Mut, optional ← false, default_expr ← null, span ← s0 }
+        let ids.DefId fn_def ← hir.module_alloc_user_def(mut m)
+        let hir.HirItemId ? ← hir.module_add_fn(mut m, fn_def, fn_name, [buf_p], null, null, body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        let RegionFacts facts ← analyze_regions(m) ⊥ region_facts_empty(u)
+        assert facts.regions.length() ≻ 0
+        assert s_push.index ∈ facts.regions[0].live_stmt_indices
+        assert s_if.index ∈ facts.regions[0].live_stmt_indices
+        let hir.HirStmtId ∪ none lu ← facts.regions[0].last_use_stmt
+        assert lu ⊭ none
+        if lu ⊭ none {
+            assert lu.index ≡ s_if.index
+        }
     }
 }

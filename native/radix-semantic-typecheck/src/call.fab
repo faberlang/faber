@@ -96,6 +96,7 @@ class GenericParamDecl {
     let GenericParamKind kind
     let GenericDefault default_value
     let list<string> policy_domain
+    let u32 ∪ none symbol_raw = null
 }
 
 @ public
@@ -381,7 +382,7 @@ fn call_clear_diagnostics(mut CallContext ctx) → void {
 # --- Diagnostic emission ---
 
 fn emit_error(mut CallContext ctx, string code, span_mod.Span span, string detail) → void {
-    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, Typecheck)
+    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, Analysis)
 
     if base ⊨ none then return
 
@@ -390,7 +391,7 @@ fn emit_error(mut CallContext ctx, string code, span_mod.Span span, string detai
 }
 
 fn emit_error_with_args(mut CallContext ctx, string code, span_mod.Span span, string detail, list<diag.DiagnosticArg> args) → void {
-    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, Typecheck)
+    let diag.Diagnostic ∪ none base ← diag.diagnostic_from_flat_id(code, Analysis)
 
     if base ⊨ none then return
 
@@ -650,19 +651,26 @@ fn bind_policy_hole(mut CallContext ctx, u32 hole_id, string word, span_mod.Span
     return false
 }
 
+fn unify_array_elem_of(table.TypeForm form) → u32 ∪ none {
+    match form {
+        case Array let e then return e
+        case BoundedArray let e, ? then return e
+        case RangedArray let e, ?, ?, ? then return e
+        default then return null
+    }
+}
+
 fn unify_array_or_queue(mut table.TypeTable types, mut CallContext ctx, table.TypeForm lf, table.TypeForm rf, span_mod.Span span, string code) → ids.TypeId ∪ none {
     let ids.UnitId unit ← ids.unit_id_new(types.unit.value)
+    let u32 ∪ none la ← unify_array_elem_of(lf)
+    let u32 ∪ none ra ← unify_array_elem_of(rf)
+
+    if la ⊭ none and ra ⊭ none {
+        let ids.TypeId inner ← unify_types(mut types, mut ctx, ids.type_id_new(unit, la), ids.type_id_new(unit, ra), span, code)
+        return table.table_intern(mut types, variant Array { elem ← inner.index })
+    }
 
     match lf {
-        case Array let a {
-            match rf {
-                case Array let b {
-                    let ids.TypeId inner ← unify_types(mut types, mut ctx, ids.type_id_new(unit, a), ids.type_id_new(unit, b), span, code)
-                    return table.table_intern(mut types, variant Array { elem ← inner.index })
-                }
-                default then return null
-            }
-        }
         case Queue let a {
             match rf {
                 case Queue let b {
@@ -742,8 +750,49 @@ fn unify_tuple_pair(mut table.TypeTable types, mut CallContext ctx, list<u32> ma
     return table.table_intern(mut types, variant Tuple { members ← type_ids_to_u32s(elems) })
 }
 
+fn unify_shaped_pair(mut table.TypeTable types, mut CallContext ctx, table.TypeForm lf, table.TypeForm rf, span_mod.Span span, string code) → ids.TypeId ∪ none {
+    let ids.UnitId unit ← ids.unit_id_new(types.unit.value)
+
+    match lf {
+        case Tensor let ea, sa {
+            match rf {
+                case Tensor let eb, sb {
+                    let ids.TypeId elem ← unify_types(mut types, mut ctx, ids.type_id_new(unit, ea), ids.type_id_new(unit, eb), span, code)
+                    let ids.IndexId shape ← unify_indices(types, mut ctx, ids.index_id_new(unit, sa), ids.index_id_new(unit, sb), span)
+                    return table.table_intern(mut types, variant Tensor { elem ← elem.index, shape_idx ← shape.index })
+                }
+                default then return null
+            }
+        }
+        case Vector let ea, sa {
+            match rf {
+                case Vector let eb, sb {
+                    let ids.TypeId elem ← unify_types(mut types, mut ctx, ids.type_id_new(unit, ea), ids.type_id_new(unit, eb), span, code)
+                    let ids.IndexId shape ← unify_indices(types, mut ctx, ids.index_id_new(unit, sa), ids.index_id_new(unit, sb), span)
+                    return table.table_intern(mut types, variant Vector { elem ← elem.index, shape_idx ← shape.index })
+                }
+                default then return null
+            }
+        }
+        case Matrix let ea, sa {
+            match rf {
+                case Matrix let eb, sb {
+                    let ids.TypeId elem ← unify_types(mut types, mut ctx, ids.type_id_new(unit, ea), ids.type_id_new(unit, eb), span, code)
+                    let ids.IndexId shape ← unify_indices(types, mut ctx, ids.index_id_new(unit, sa), ids.index_id_new(unit, sb), span)
+                    return table.table_intern(mut types, variant Matrix { elem ← elem.index, shape_idx ← shape.index })
+                }
+                default then return null
+            }
+        }
+        default then return null
+    }
+}
+
 fn unify_binary_pair(mut table.TypeTable types, mut CallContext ctx, table.TypeForm lf, table.TypeForm rf, span_mod.Span span, string code) → ids.TypeId ∪ none {
     let ids.UnitId unit ← ids.unit_id_new(types.unit.value)
+    let ids.TypeId ∪ none shaped ← unify_shaped_pair(mut types, mut ctx, lf, rf, span, code)
+
+    if shaped ⊭ none then return shaped
 
     match lf {
         case Map let ka, va {
@@ -762,16 +811,6 @@ fn unify_binary_pair(mut table.TypeTable types, mut CallContext ctx, table.TypeF
                     let ids.TypeId ok_ty ← unify_types(mut types, mut ctx, ids.type_id_new(unit, oka), ids.type_id_new(unit, okb), span, code)
                     let ids.TypeId err_ty ← unify_types(mut types, mut ctx, ids.type_id_new(unit, erra), ids.type_id_new(unit, errb), span, code)
                     return table.table_intern(mut types, variant PromiseFailable { ok ← ok_ty.index, err ← err_ty.index })
-                }
-                default then return null
-            }
-        }
-        case Tensor let ea, sa {
-            match rf {
-                case Tensor let eb, sb {
-                    let ids.TypeId elem ← unify_types(mut types, mut ctx, ids.type_id_new(unit, ea), ids.type_id_new(unit, eb), span, code)
-                    let ids.IndexId shape ← unify_indices(types, mut ctx, ids.index_id_new(unit, sa), ids.index_id_new(unit, sb), span)
-                    return table.table_intern(mut types, variant Tensor { elem ← elem.index, shape_idx ← shape.index })
                 }
                 default then return null
             }
@@ -905,11 +944,13 @@ fn unify_types(mut table.TypeTable types, mut CallContext ctx, ids.TypeId a, ids
 
 # --- Type substitution for instantiated generic signatures ---
 
-fn sub_index(table.TypeTable types, CallContext ctx, ids.IndexId id, map<u32, ids.IndexId> size_map) → ids.IndexId {
+fn sub_index(mut table.TypeTable types, CallContext ctx, ids.IndexId id, map<u32, ids.IndexId> size_map) → ids.IndexId {
     let ids.IndexId cur ← resolve_index_expr(types, ctx, id)
     let table.IndexExpr ∪ none expr ← table.table_get_index(types, cur) ⊥ null
 
     if expr ⊨ none then return cur
+
+    let ids.UnitId unit ← ids.unit_id_new(types.unit.value)
 
     match expr {
         case IndexParam let sym_raw {
@@ -919,7 +960,77 @@ fn sub_index(table.TypeTable types, CallContext ctx, ids.IndexId id, map<u32, id
 
             return cur
         }
+        case IndexTuple let dims {
+            mut list<u32> next_dims ← []
+            mut bool changed ← false
+
+            for from dims let dim_raw {
+                let ids.IndexId next_dim ← sub_index(mut types, ctx, ids.index_id_new(unit, dim_raw), size_map)
+
+                if next_dim.index ≢ dim_raw {
+                    changed ← true
+                }
+
+                next_dims.append(next_dim.index)
+            }
+
+            if ¬ changed then return cur
+
+            return table.table_intern_index(mut types, variant IndexTuple { elems ← next_dims })
+        }
+        case Affine let base_raw, offset {
+            let ids.IndexId next_base ← sub_index(mut types, ctx, ids.index_id_new(unit, base_raw), size_map)
+
+            if next_base.index ≡ base_raw then return cur
+
+            return table.table_intern_index(mut types, variant Affine { base ← next_base.index, offset ← offset })
+        }
         default then return cur
+    }
+}
+
+fn sub_type_id_list(mut table.TypeTable types, CallContext ctx, list<u32> items, map<u32, ids.TypeId> type_map, map<u32, ids.IndexId> size_map) → list<u32> {
+    let ids.UnitId unit ← ids.unit_id_new(types.unit.value)
+    mut list<u32> next ← []
+
+    for from items let m {
+        next.append(substitute_type(mut types, ctx, ids.type_id_new(unit, m), type_map, size_map).index)
+    }
+
+    return next
+}
+
+fn sub_extra_unary_form(mut table.TypeTable types, CallContext ctx, table.TypeForm form, map<u32, ids.TypeId> type_map, map<u32, ids.IndexId> size_map) → ids.TypeId ∪ none {
+    let ids.UnitId unit ← ids.unit_id_new(types.unit.value)
+
+    match form {
+        case Ref let mutability, inner {
+            let ids.TypeId ni ← substitute_type(mut types, ctx, ids.type_id_new(unit, inner), type_map, size_map)
+            return table.table_intern(mut types, variant Ref { mutability ← mutability, inner ← ni.index })
+        }
+        case Atomic let inner {
+            let ids.TypeId ni ← substitute_type(mut types, ctx, ids.type_id_new(unit, inner), type_map, size_map)
+            return table.table_intern(mut types, variant Atomic { inner ← ni.index })
+        }
+        case Cursor let elem {
+            let ids.TypeId ne ← substitute_type(mut types, ctx, ids.type_id_new(unit, elem), type_map, size_map)
+            return table.table_intern(mut types, variant Cursor { elem ← ne.index })
+        }
+        case BoundedArray let e, cap {
+            let ids.TypeId ne ← substitute_type(mut types, ctx, ids.type_id_new(unit, e), type_map, size_map)
+            let ids.IndexId nc ← sub_index(mut types, ctx, ids.index_id_new(unit, cap), size_map)
+            return table.table_intern(mut types, variant BoundedArray { elem ← ne.index, cap_idx ← nc.index })
+        }
+        case RangedArray let e, min, has_max, max {
+            let ids.TypeId ne ← substitute_type(mut types, ctx, ids.type_id_new(unit, e), type_map, size_map)
+            return table.table_intern(mut types, variant RangedArray { elem ← ne.index, min ← min, has_max ← has_max, max ← max })
+        }
+        case Heap let e, has_cap, cap, direction {
+            let ids.TypeId ne ← substitute_type(mut types, ctx, ids.type_id_new(unit, e), type_map, size_map)
+            let u32 nc ← when has_cap then sub_index(mut types, ctx, ids.index_id_new(unit, cap), size_map).index else cap
+            return table.table_intern(mut types, variant Heap { elem ← ne.index, has_cap ← has_cap, cap_idx ← nc, direction ← direction })
+        }
+        default then return null
     }
 }
 
@@ -955,10 +1066,51 @@ fn sub_unary_form(mut table.TypeTable types, CallContext ctx, table.TypeForm for
             let ids.TypeId nc ← substitute_type(mut types, ctx, ids.type_id_new(unit, comp), type_map, size_map)
             return table.table_intern(mut types, variant Complex { component ← nc.index })
         }
-        case BoundedArray let e, cap {
-            let ids.TypeId ne ← substitute_type(mut types, ctx, ids.type_id_new(unit, e), type_map, size_map)
-            let ids.IndexId nc ← sub_index(types, ctx, ids.index_id_new(unit, cap), size_map)
-            return table.table_intern(mut types, variant BoundedArray { elem ← ne.index, cap_idx ← nc.index })
+        default then return sub_extra_unary_form(mut types, ctx, form, type_map, size_map)
+    }
+}
+
+fn sub_composite_form(mut table.TypeTable types, CallContext ctx, table.TypeForm form, map<u32, ids.TypeId> type_map, map<u32, ids.IndexId> size_map) → ids.TypeId ∪ none {
+    let ids.UnitId unit ← ids.unit_id_new(types.unit.value)
+
+    match form {
+        case Ledger let k, v {
+            let ids.TypeId nk ← substitute_type(mut types, ctx, ids.type_id_new(unit, k), type_map, size_map)
+            let ids.TypeId nv ← substitute_type(mut types, ctx, ids.type_id_new(unit, v), type_map, size_map)
+            return table.table_intern(mut types, variant Ledger { key ← nk.index, val ← nv.index })
+        }
+        case AsyncCursor let elem, err {
+            let ids.TypeId ne ← substitute_type(mut types, ctx, ids.type_id_new(unit, elem), type_map, size_map)
+            let ids.TypeId nerr ← substitute_type(mut types, ctx, ids.type_id_new(unit, err), type_map, size_map)
+            return table.table_intern(mut types, variant AsyncCursor { elem ← ne.index, err ← nerr.index })
+        }
+        case Tuple let members {
+            let list<u32> next ← sub_type_id_list(mut types, ctx, members, type_map, size_map)
+            return table.table_intern(mut types, variant Tuple { members ← next })
+        }
+        case Union let members {
+            let list<u32> next ← sub_type_id_list(mut types, ctx, members, type_map, size_map)
+            return table.table_intern(mut types, variant Union { members ← next })
+        }
+        case Intersection let members {
+            let list<u32> next ← sub_type_id_list(mut types, ctx, members, type_map, size_map)
+            return table.table_intern(mut types, variant Intersection { members ← next })
+        }
+        case Record let fields {
+            mut list<table.RecordFieldKey> next_fields ← []
+
+            for from fields let f {
+                let ids.TypeId nf ← substitute_type(mut types, ctx, ids.type_id_new(unit, f.type_index), type_map, size_map)
+                next_fields.append(table.RecordFieldKey { symbol_raw ← f.symbol_raw, type_index ← nf.index })
+            }
+
+            return table.table_intern(mut types, variant Record { fields ← next_fields })
+        }
+        case Func let params, ret, has_err, err, is_async, is_generator, is_pure, is_readonly, is_static, is_capturing {
+            let list<u32> np ← sub_type_id_list(mut types, ctx, params, type_map, size_map)
+            let u32 nr ← substitute_type(mut types, ctx, ids.type_id_new(unit, ret), type_map, size_map).index
+            let u32 ne ← when has_err then substitute_type(mut types, ctx, ids.type_id_new(unit, err), type_map, size_map).index else err
+            return table.table_intern(mut types, variant Func { params ← np, ret ← nr, has_err ← has_err, err ← ne, is_async ← is_async, is_generator ← is_generator, is_pure ← is_pure, is_readonly ← is_readonly, is_static ← is_static, is_capturing ← is_capturing })
         }
         default then return null
     }
@@ -980,29 +1132,20 @@ fn sub_compound_form(mut table.TypeTable types, CallContext ctx, table.TypeForm 
         }
         case Tensor let e, sh {
             let ids.TypeId ne ← substitute_type(mut types, ctx, ids.type_id_new(unit, e), type_map, size_map)
-            let ids.IndexId nsh ← sub_index(types, ctx, ids.index_id_new(unit, sh), size_map)
+            let ids.IndexId nsh ← sub_index(mut types, ctx, ids.index_id_new(unit, sh), size_map)
             return table.table_intern(mut types, variant Tensor { elem ← ne.index, shape_idx ← nsh.index })
         }
         case Vector let e, sh {
             let ids.TypeId ne ← substitute_type(mut types, ctx, ids.type_id_new(unit, e), type_map, size_map)
-            let ids.IndexId nsh ← sub_index(types, ctx, ids.index_id_new(unit, sh), size_map)
+            let ids.IndexId nsh ← sub_index(mut types, ctx, ids.index_id_new(unit, sh), size_map)
             return table.table_intern(mut types, variant Vector { elem ← ne.index, shape_idx ← nsh.index })
         }
         case Matrix let e, sh {
             let ids.TypeId ne ← substitute_type(mut types, ctx, ids.type_id_new(unit, e), type_map, size_map)
-            let ids.IndexId nsh ← sub_index(types, ctx, ids.index_id_new(unit, sh), size_map)
+            let ids.IndexId nsh ← sub_index(mut types, ctx, ids.index_id_new(unit, sh), size_map)
             return table.table_intern(mut types, variant Matrix { elem ← ne.index, shape_idx ← nsh.index })
         }
-        case Tuple let members {
-            mut list<ids.TypeId> next ← []
-
-            for from members let m {
-                next.append(substitute_type(mut types, ctx, ids.type_id_new(unit, m), type_map, size_map))
-            }
-
-            return table.table_intern(mut types, variant Tuple { members ← type_ids_to_u32s(next) })
-        }
-        default then return null
+        default then return sub_composite_form(mut types, ctx, form, type_map, size_map)
     }
 }
 
@@ -1014,7 +1157,7 @@ fn substitute_type(mut table.TypeTable types, CallContext ctx, ids.TypeId ty, ma
     if param_sym ⊭ none {
         let ids.TypeId ∪ none rep ← type_map.get(param_sym)
 
-        if rep ⊭ none then return rep
+        if rep ⊭ none then return resolve_inferred_type(types, ctx, rep)
 
         return cur
     }
@@ -1162,6 +1305,12 @@ fn hash_param_name(string name) → u32 {
     return acc
 }
 
+fn generic_param_key(GenericParamDecl decl) → u32 {
+    if decl.symbol_raw ⊭ none then return decl.symbol_raw
+
+    return hash_param_name(decl.name)
+}
+
 fn bind_declared_type_params(mut table.TypeTable types, mut CallContext ctx, list<GenericParamDecl> params, list<ids.TypeId> explicit_args, mut GenericBindResult res) → void {
     for exclusive params.length() let i {
         let signed idx ↤ i ⊥ 0
@@ -1179,7 +1328,7 @@ fn bind_declared_type_params(mut table.TypeTable types, mut CallContext ctx, lis
         }
 
         res.applied_args.append(variant ArgType { ty ← chosen })
-        res.type_map[hash_param_name(decl.name)] ← chosen
+        res.type_map[generic_param_key(decl)] ← chosen
     }
 }
 
@@ -1200,7 +1349,7 @@ fn bind_declared_size_params(mut table.TypeTable types, mut CallContext ctx, lis
         }
 
         res.applied_args.append(variant ArgSize { size_idx ← chosen })
-        res.size_map[hash_param_name(decl.name)] ← chosen
+        res.size_map[generic_param_key(decl)] ← chosen
     }
 }
 
@@ -1953,24 +2102,57 @@ fn resolve_namespace_intrinsic_call(mut table.TypeTable types, mut CallContext c
         return failed_selection(mut types, origin, canonical)
     }
 
-    mut ids.TypeId result_ty ← table.table_primitive(types, Value)
+    mut ids.TypeId payload_ty ← table.table_primitive(types, Value)
 
     if explicit_args.length() ≻ 0 {
         let ExplicitGenericArg first_arg ← explicit_args[0]
 
         match first_arg {
-            case ExplicitType let ty then result_ty ← ty
+            case ExplicitType let ty then payload_ty ← ty
             default {}
         }
     }
 
+    let ids.TypeId result_ty ← namespace_result_type(mut types, row.return_kind, payload_ty)
     return SelectedDefinition { origin ← origin, display_name ← canonical, sig ← null, intrinsic_row ← null, result_ty ← result_ty, error_ty ← null, bound_args ← explicit_args_to_applied(explicit_args), bound_policies ← empty, bound_arg_positions ← arg_positions(args.length()), filled_default_slots ← [], ok ← true }
+}
+
+fn is_shaped_tensor_carrier(table.TypeTable types, ids.TypeId ty) → bool {
+    let table.TypeForm ∪ none form ← safe_get_type(types, ty)
+
+    if form ⊨ none then return false
+
+    match form {
+        case Tensor let ?, ? then return true
+        case Vector let ?, ? then return true
+        case Matrix let ?, ? then return true
+        default then return false
+    }
+}
+
+fn namespace_result_type(mut table.TypeTable types, intr.NamespaceReturnKind kind, ids.TypeId payload_ty) → ids.TypeId {
+    match kind {
+        case NsGenericType {
+            if is_shaped_tensor_carrier(types, payload_ty) then return payload_ty
+
+            let ids.IndexId unspec ← table.table_intern_index(mut types, variant Unspecified)
+            return table.table_intern(mut types, variant Tensor { elem ← payload_ty.index, shape_idx ← unspec.index })
+        }
+        case NsSendView {
+            let ids.TypeId send_cursor ← table.table_intern(mut types, variant Cursor { elem ← payload_ty.index })
+            return table.table_intern(mut types, variant Ref { mutability ← Mutable, inner ← send_cursor.index })
+        }
+        case NsReceiveView {
+            return table.table_intern(mut types, variant Cursor { elem ← payload_ty.index })
+        }
+    }
 }
 
 +++ faber test
 import from "radix-types:ids"
 import from "radix-types:table"
 import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag
 import from "radix-intrinsics:registry" let intr
 import from "./projection" let proj
 
@@ -2339,5 +2521,200 @@ describe "Methods, imported functions, projection fields, and intrinsics" {
         assert creata_ok.bound_args.length() ≡ 1
         assert creata_ok.bound_arg_positions.length() ≡ 1
         assert creata_ok.bound_arg_positions[0] ≡ 0
+
+        call_clear_diagnostics(mut ctx)
+        let SelectedDefinition creata_scalar ← resolve_namespace_intrinsic_call(mut types, mut ctx, "tensor", "creata", [variant ExplicitType { ty ← f32_ty }], [make_arg(int_ty, ArgNone)], make_span())
+        assert creata_scalar.ok
+        do {
+            let table.TypeForm tf ← table.table_get(types, creata_scalar.result_ty)
+            match tf {
+                case Tensor let elem, shape_idx {
+                    assert elem ≡ f32_ty.index
+                    let table.IndexExpr sh ← table.table_get_index(types, ids.index_id_new(u, shape_idx))
+                    assert sh ⊨ Unspecified
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+
+        let SelectedDefinition send_view ← resolve_namespace_intrinsic_call(mut types, mut ctx, "sermo", "meus", [variant ExplicitType { ty ← int_ty }], [], make_span())
+        assert send_view.ok
+        let ids.TypeId value_ty ← table.table_primitive(types, Value)
+        assert ¬ ids.type_id_equal(send_view.result_ty, value_ty)
+        do {
+            let table.TypeForm sf ← table.table_get(types, send_view.result_ty)
+            assert table.structural_key(sf).starts_with("REF:")
+        }
+        catch err {
+            assert false
+        }
+
+        let SelectedDefinition recv_view ← resolve_namespace_intrinsic_call(mut types, mut ctx, "sermo", "tuus", [variant ExplicitType { ty ← int_ty }], [], make_span())
+        assert recv_view.ok
+        assert ¬ ids.type_id_equal(recv_view.result_ty, value_ty)
+        assert ¬ ids.type_id_equal(recv_view.result_ty, send_view.result_ty)
+        do {
+            let table.TypeForm rf ← table.table_get(types, recv_view.result_ty)
+            assert table.structural_key(rf).starts_with("CU:")
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "substitutes real SymbolId generic params, IndexTuple, Affine, and compound types" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        mut CallContext ctx ← call_context_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Int)
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← F32 })
+        let ids.TypeId str_ty ← table.table_primitive(types, String)
+        let ids.TypeId t_param ← table.table_intern(mut types, variant Param { symbol_raw ← 0 })
+        let ids.IndexId n_param ← table.table_intern_index(mut types, variant IndexParam { symbol_raw ← 1 })
+        let ids.IndexId m_param ← table.table_intern_index(mut types, variant IndexParam { symbol_raw ← 2 })
+        let ids.IndexId nm_tuple ← table.table_intern_index(mut types, variant IndexTuple { elems ← [n_param.index, m_param.index] })
+        let ids.IndexId n_plus_1 ← table.table_intern_index(mut types, variant Affine { base ← n_param.index, offset ← 1 })
+        let ids.TypeId tensor_t_nm ← table.table_intern(mut types, variant Tensor { elem ← t_param.index, shape_idx ← nm_tuple.index })
+        let ids.TypeId vec_t_np1 ← table.table_intern(mut types, variant Vector { elem ← t_param.index, shape_idx ← n_plus_1.index })
+        let ids.IndexId sz4 ← table.table_intern_index(mut types, variant Literal { value ← 4 })
+        let ids.IndexId sz8 ← table.table_intern_index(mut types, variant Literal { value ← 8 })
+
+        let GenericParamDecl tp ← GenericParamDecl { name ← "T", kind ← ParamType, default_value ← variant GDefaultNone, policy_domain ← [], symbol_raw ← 0 }
+        let GenericParamDecl np ← GenericParamDecl { name ← "N", kind ← ParamSize, default_value ← variant GDefaultNone, policy_domain ← [], symbol_raw ← 1 }
+        let GenericParamDecl mp ← GenericParamDecl { name ← "M", kind ← ParamSize, default_value ← variant GDefaultNone, policy_domain ← [], symbol_raw ← 2 }
+        let ids.DefId fn_id ← ids.def_id_new(u, 4501)
+        let ids.TypeId tup_ret ← table.table_intern(mut types, variant Tuple { members ← [tensor_t_nm.index, vec_t_np1.index] })
+        call_register_function(mut ctx, empty_func_sig(fn_id, "shaped", [tp, np, mp], [], tup_ret, null))
+
+        let SelectedDefinition sel ← resolve_function_call(mut types, proj_ctx, mut ctx, fn_id, [variant ExplicitType { ty ← f32_ty }, variant ExplicitSize { size_idx ← sz4 }, variant ExplicitSize { size_idx ← sz8 }], [], ErrUnhandled, make_span())
+        assert sel.ok
+        assert sel.ok
+        do {
+            let table.TypeForm ret_form ← table.table_get(types, sel.result_ty)
+            match ret_form {
+                case Tuple let members {
+                    assert members.length() ≡ 2
+                    let table.TypeForm tf0 ← table.table_get(types, ids.type_id_new(u, members[0]))
+                    match tf0 {
+                        case Tensor let elem, shape_idx {
+                            assert elem ≡ f32_ty.index
+                            let table.IndexExpr sh0 ← table.table_get_index(types, ids.index_id_new(u, shape_idx))
+                            match sh0 {
+                                case IndexTuple let dims {
+                                    assert dims.length() ≡ 2
+                                    assert dims[0] ≡ sz4.index
+                                    assert dims[1] ≡ sz8.index
+                                }
+                                default then assert false
+                            }
+                        }
+                        default then assert false
+                    }
+                    let table.TypeForm tf1 ← table.table_get(types, ids.type_id_new(u, members[1]))
+                    match tf1 {
+                        case Vector let elem, shape_idx {
+                            assert elem ≡ f32_ty.index
+                            let table.IndexExpr sh1 ← table.table_get_index(types, ids.index_id_new(u, shape_idx))
+                            match sh1 {
+                                case Affine let base_raw, offset {
+                                    assert base_raw ≡ sz4.index
+                                    assert offset ≡ 1
+                                }
+                                default then assert false
+                            }
+                        }
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+
+        mut map<u32, ids.TypeId> tmap ← empty
+        let u32 sym0 ← 0
+        tmap[sym0] ← i64_ty
+        mut map<u32, ids.IndexId> smap ← empty
+        let u32 sym1 ← 1
+        smap[sym1] ← sz4
+
+        let ids.TypeId ref_t ← table.table_intern(mut types, variant Ref { mutability ← Immutable, inner ← t_param.index })
+        let ids.TypeId exp_ref ← table.table_intern(mut types, variant Ref { mutability ← Immutable, inner ← i64_ty.index })
+        assert ids.type_id_equal(substitute_type(mut types, ctx, ref_t, tmap, smap), exp_ref)
+
+        let ids.TypeId uni_t ← table.table_intern(mut types, variant Union { members ← [t_param.index, str_ty.index] })
+        let ids.TypeId exp_uni ← table.table_intern(mut types, variant Union { members ← [i64_ty.index, str_ty.index] })
+        assert ids.type_id_equal(substitute_type(mut types, ctx, uni_t, tmap, smap), exp_uni)
+
+        let ids.TypeId inter_t ← table.table_intern(mut types, variant Intersection { members ← [t_param.index, str_ty.index] })
+        let ids.TypeId exp_inter ← table.table_intern(mut types, variant Intersection { members ← [i64_ty.index, str_ty.index] })
+        assert ids.type_id_equal(substitute_type(mut types, ctx, inter_t, tmap, smap), exp_inter)
+
+        let ids.TypeId rec_t ← table.table_intern(mut types, variant Record { fields ← [table.RecordFieldKey { symbol_raw ← 7, type_index ← t_param.index }] })
+        let ids.TypeId exp_rec ← table.table_intern(mut types, variant Record { fields ← [table.RecordFieldKey { symbol_raw ← 7, type_index ← i64_ty.index }] })
+        assert ids.type_id_equal(substitute_type(mut types, ctx, rec_t, tmap, smap), exp_rec)
+
+        let ids.TypeId fn_t ← table.table_intern(mut types, variant Func { params ← [t_param.index], ret ← t_param.index, has_err ← true, err ← t_param.index, is_async ← false, is_generator ← false, is_pure ← true, is_readonly ← false, is_static ← false, is_capturing ← false })
+        let ids.TypeId exp_fn ← table.table_intern(mut types, variant Func { params ← [i64_ty.index], ret ← i64_ty.index, has_err ← true, err ← i64_ty.index, is_async ← false, is_generator ← false, is_pure ← true, is_readonly ← false, is_static ← false, is_capturing ← false })
+        assert ids.type_id_equal(substitute_type(mut types, ctx, fn_t, tmap, smap), exp_fn)
+
+        let ids.TypeId heap_t ← table.table_intern(mut types, variant Heap { elem ← t_param.index, has_cap ← true, cap_idx ← n_param.index, direction ← Ascending })
+        let ids.TypeId exp_heap ← table.table_intern(mut types, variant Heap { elem ← i64_ty.index, has_cap ← true, cap_idx ← sz4.index, direction ← Ascending })
+        assert ids.type_id_equal(substitute_type(mut types, ctx, heap_t, tmap, smap), exp_heap)
+
+        let ids.TypeId atom_t ← table.table_intern(mut types, variant Atomic { inner ← t_param.index })
+        let ids.TypeId exp_atom ← table.table_intern(mut types, variant Atomic { inner ← i64_ty.index })
+        assert ids.type_id_equal(substitute_type(mut types, ctx, atom_t, tmap, smap), exp_atom)
+
+        let ids.TypeId cur_t ← table.table_intern(mut types, variant Cursor { elem ← t_param.index })
+        let ids.TypeId exp_cur ← table.table_intern(mut types, variant Cursor { elem ← i64_ty.index })
+        assert ids.type_id_equal(substitute_type(mut types, ctx, cur_t, tmap, smap), exp_cur)
+
+        let ids.TypeId acur_t ← table.table_intern(mut types, variant AsyncCursor { elem ← t_param.index, err ← str_ty.index })
+        let ids.TypeId exp_acur ← table.table_intern(mut types, variant AsyncCursor { elem ← i64_ty.index, err ← str_ty.index })
+        assert ids.type_id_equal(substitute_type(mut types, ctx, acur_t, tmap, smap), exp_acur)
+
+        let ids.TypeId led_t ← table.table_intern(mut types, variant Ledger { key ← str_ty.index, val ← t_param.index })
+        let ids.TypeId exp_led ← table.table_intern(mut types, variant Ledger { key ← str_ty.index, val ← i64_ty.index })
+        assert ids.type_id_equal(substitute_type(mut types, ctx, led_t, tmap, smap), exp_led)
+    }
+
+    test "unifies BoundedArray with Array in generic call and emits Analysis diagnostics" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(u)
+        mut CallContext ctx ← call_context_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(types, Signed)
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← F32 })
+        let ids.IndexId sz2 ← table.table_intern_index(mut types, variant Literal { value ← 2 })
+        let ids.TypeId b_arr ← table.table_intern(mut types, variant BoundedArray { elem ← i64_ty.index, cap_idx ← sz2.index })
+        let ids.TypeId t_param ← table.table_intern(mut types, variant Param { symbol_raw ← 0 })
+        let ids.TypeId list_t ← table.table_intern(mut types, variant Array { elem ← t_param.index })
+        let GenericParamDecl tp ← GenericParamDecl { name ← "T", kind ← ParamType, default_value ← variant GDefaultNone, policy_domain ← [], symbol_raw ← 0 }
+        let ids.DefId head_id ← ids.def_id_new(u, 4502)
+        call_register_function(mut ctx, empty_func_sig(head_id, "head", [tp], [ParamSig { name ← "xs", ty ← list_t, mode ← ModeRef, optional ← false, sponte ← false, is_axis ← false, has_default ← false }], t_param, null))
+
+        let SelectedDefinition sel ← resolve_function_call(mut types, proj_ctx, mut ctx, head_id, [], [make_arg(b_arr, ArgNone)], ErrUnhandled, make_span())
+        assert sel.ok
+        assert ids.type_id_equal(sel.result_ty, i64_ty)
+
+        let ids.IndexId sh_u ← table.table_intern_index(mut types, variant Unspecified)
+        let ids.TypeId vec_a ← table.table_intern(mut types, variant Vector { elem ← f32_ty.index, shape_idx ← sh_u.index })
+        let ids.TypeId mat_a ← table.table_intern(mut types, variant Matrix { elem ← f32_ty.index, shape_idx ← sh_u.index })
+        assert ids.type_id_equal(unify_types(mut types, mut ctx, vec_a, vec_a, make_span(), "E0877"), vec_a)
+        assert ids.type_id_equal(unify_types(mut types, mut ctx, mat_a, mat_a, make_span(), "E0877"), mat_a)
+
+        let SelectedDefinition bad ← resolve_namespace_intrinsic_call(mut types, mut ctx, "tensor", "creata", [], [make_arg(i64_ty, ArgNone)], make_span())
+        assert ¬ bad.ok
+        let list<diag.Diagnostic> items ← diag.bag_items(ctx.diagnostics)
+        assert items.length() ≻ 0
+        assert diag.phase_name(items[0].phase) ≡ "analysis"
+        assert (items[0].diagnostic_id ⁇ "") ≡ (items[0].code ⁇ "")
     }
 }

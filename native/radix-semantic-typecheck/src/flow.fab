@@ -3068,6 +3068,7 @@ fn expr_const_int(hir_mod.HirModule m, hir_mod.HirExprId expr_id) → i128 ∪ n
     return res.value
 }
 
+@ public
 fn is_pure_length_call(hir_mod.HirModule m, hir_mod.HirExprId expr_id) → ids.DefId ∪ none {
     let hir_mod.HirExpression ∪ none expr_opt ← opt_expr(m, expr_id)
 
@@ -3081,7 +3082,7 @@ fn is_pure_length_call(hir_mod.HirModule m, hir_mod.HirExprId expr_id) → ids.D
 
             let string ∪ none name ← m.interner.resolve(method)
 
-            if name ⊨ none or name ≢ "length" then return null
+            if name ⊨ none or name ∉ ["length", "longitudo"] then return null
 
             let hir_mod.HirExpression ∪ none recv_opt ← opt_expr(m, receiver)
 
@@ -3736,6 +3737,7 @@ class DefiniteChecker {
     mut set<u32> repointable
     mut set<u32> throw_sites
     mut set<string> mutating_methods
+    mut map<u32, string> def_names
     mut diag_mod.DiagnosticBag diags
 }
 
@@ -3743,7 +3745,7 @@ fn checker_new(hir_mod.HirModule m, set<u32> sponte_defs, set<u32> throw_sites, 
     let set<u32> sp ← copy sponte_defs
     let set<u32> ts ← copy throw_sites
     let set<string> mm ← copy mutating_methods
-    return DefiniteChecker { mod ← m, states ← empty, promises ← empty, promise_spans ← empty, promise_types ← empty, promise_reported ← empty, promise_reachable ← true, sponte_slots ← sp, write_once ← empty, repointable ← empty, throw_sites ← ts, mutating_methods ← mm, diags ← diag_mod.bag_new() }
+    return DefiniteChecker { mod ← m, states ← empty, promises ← empty, promise_spans ← empty, promise_types ← empty, promise_reported ← empty, promise_reachable ← true, sponte_slots ← sp, write_once ← empty, repointable ← empty, throw_sites ← ts, mutating_methods ← mm, def_names ← empty, diags ← diag_mod.bag_new() }
 }
 
 fn checker_reset(mut DefiniteChecker c, set<u32> base_sponte) → void {
@@ -3756,9 +3758,10 @@ fn checker_reset(mut DefiniteChecker c, set<u32> base_sponte) → void {
     c.sponte_slots ← copy base_sponte
     c.write_once ← empty
     c.repointable ← empty
+    c.def_names ← empty
 }
 
-fn checker_emit(mut DefiniteChecker c, string code, span_mod.Span span) → void {
+fn checker_emit(mut DefiniteChecker c, string code, span_mod.Span span, string name) → void {
     # Construct directly from severity_for_flat_code rather than unwrapping
     # diagnostic_from_flat_id's large Diagnostic ∪ none return, which clif-jit
     # in faber 1.44.0 miscompiles in co-located test builds (SIGILL in severity_name).
@@ -3766,8 +3769,12 @@ fn checker_emit(mut DefiniteChecker c, string code, span_mod.Span span) → void
 
     if sev ⊨ none then return
 
-    let diag_mod.Diagnostic d ← diag_mod.Diagnostic { unit_id ← c.mod.unit.value, severity ← sev, phase ← Analysis, code ← code, diagnostic_id ← code, error_kind ← null, args ← [], file ← "", span ← span, line ← null, source_line ← null, message ← null, help ← null }
+    let diag_mod.Diagnostic d ← diag_mod.Diagnostic { unit_id ← c.mod.unit.value, severity ← sev, phase ← Analysis, code ← code, diagnostic_id ← code, error_kind ← null, args ← [diag_mod.arg_new("name", name)], file ← "", span ← span, line ← null, source_line ← null, message ← null, help ← null }
     diag_mod.bag_push(mut c.diags, d)
+}
+
+fn checker_def_name(DefiniteChecker c, u32 raw) → string {
+    return c.def_names.get(raw) ⁇ "value"
 }
 
 fn is_promise_failable(table.TypeTable types, ids.TypeId ∪ none ty) → bool {
@@ -3808,7 +3815,8 @@ fn checker_report_promise(mut DefiniteChecker c, u32 raw) → void {
             let span_mod.Span ∪ none sp ← c.promise_spans.get(raw)
 
             if sp ⊭ none {
-                checker_emit(mut c, DIAG_FAILABLE_PROMISE_DROPPED, sp)
+                let string bname ← checker_def_name(c, raw)
+                checker_emit(mut c, DIAG_FAILABLE_PROMISE_DROPPED, sp, bname)
             }
         }
         case Consumed then pass
@@ -3832,7 +3840,8 @@ fn checker_enforce_write_once(mut DefiniteChecker c, u32 raw, span_mod.Span span
 
     if c.repointable.has(raw) {
         if ¬ repoint {
-            checker_emit(mut c, DIAG_ASSIGN_TO_FROM_PARAMETER, span)
+            let string bname ← checker_def_name(c, raw)
+            checker_emit(mut c, DIAG_ASSIGN_TO_FROM_PARAMETER, span, bname)
         }
 
         return
@@ -3844,7 +3853,10 @@ fn checker_enforce_write_once(mut DefiniteChecker c, u32 raw, span_mod.Span span
 
     match st {
         case Unassigned then return
-        default then checker_emit(mut c, DIAG_IMMUTABLE_SECOND_ASSIGNMENT, span)
+        default {
+            let string bname ← checker_def_name(c, raw)
+            checker_emit(mut c, DIAG_IMMUTABLE_SECOND_ASSIGNMENT, span, bname)
+        }
     }
 }
 
@@ -3860,7 +3872,8 @@ fn checker_read_binding(mut DefiniteChecker c, u32 raw, span_mod.Span span) → 
     if st ⊨ none then return
 
     if ¬ init_is_definitely_initialized(st) {
-        checker_emit(mut c, DIAG_POSSIBLY_UNINITIALIZED, span)
+        let string bname ← checker_def_name(c, raw)
+        checker_emit(mut c, DIAG_POSSIBLY_UNINITIALIZED, span, bname)
     }
 }
 
@@ -3902,6 +3915,12 @@ fn checker_param_is_owned_or_from(hir_mod.HirParamMode mode) → bool {
 fn checker_register_param(mut DefiniteChecker c, hir_mod.HirParam param) → void {
     let u32 raw ← param.def_id.raw
     checker_track(mut c, raw)
+    let string ∪ none pname ← c.mod.interner.resolve(param.name)
+
+    if pname ⊭ none {
+        c.def_names[raw] ← pname
+    }
+
     let hir_mod.HirTypeAnnotation ∪ none ann ← opt_type_ann(c.mod, param.ty)
 
     if ann ⊨ none then return
@@ -4030,21 +4049,16 @@ fn checker_assign_target(mut DefiniteChecker c, hir_mod.HirExprId target_id) →
 }
 
 fn checker_check_mutating_method(mut DefiniteChecker c, hir_mod.HirExprId recv_id, symbol.SymbolId method_sym, span_mod.Span span) → void {
-    let hir_mod.HirExpression ∪ none recv ← opt_expr(c.mod, recv_id)
+    let ids.DefId ∪ none root ← root_def_of_expr(c.mod, recv_id)
 
-    if recv ⊨ none then return
+    if root ⊨ none then return
 
-    match recv.kind {
-        case Path let def_id {
-            if ¬ c.write_once.has(def_id.raw) then return
+    if ¬ c.write_once.has(root.raw) then return
 
-            let string ∪ none mname ← c.mod.interner.resolve(method_sym)
+    let string ∪ none mname ← c.mod.interner.resolve(method_sym)
 
-            if mname ⊭ none and c.mutating_methods.has(mname) {
-                checker_emit(mut c, DIAG_MUTATING_METHOD_ON_IMMUTABLE, span)
-            }
-        }
-        default then pass
+    if mname ⊭ none and c.mutating_methods.has(mname) {
+        checker_emit(mut c, DIAG_MUTATING_METHOD_ON_IMMUTABLE, span, mname)
     }
 }
 
@@ -4298,6 +4312,11 @@ fn checker_check_local(mut DefiniteChecker c, hir_mod.HirLocal local, span_mod.S
     }
 
     let string ∪ none name ← c.mod.interner.resolve(local.name)
+
+    if name ⊭ none {
+        c.def_names[raw] ← name
+    }
+
     let bool name_hole ← name ⊭ none and name ≡ "?"
     let ids.TypeId ∪ none ty ← resolve_local_type(c, local)
     record_local_promise(mut c, local, span, ty, name_hole)
@@ -4449,11 +4468,21 @@ fn check_definite_assignment(hir_mod.HirModule m, set<u32> sponte_defs, set<u32>
     return DefiniteAssignmentResult { ok ← ok, diagnostics ← c.diags, outcome ← outcome, final_states ← c.states }
 }
 
+fn default_mutating_methods() → set<string> {
+    mut set<string> out ← empty
+    let list<string> names ← ["append", "appende", "extend", "extende", "insert", "inserta", "remove", "remove_last", "detrahe", "pop", "pop_front", "pop_back", "push", "prepend", "clear", "sort", "ordina", "reverse", "verte", "swap", "fill", "imple", "set", "muta", "sink"]
+
+    for from names let n {
+        out.add(n)
+    }
+
+    return out
+}
+
 @ public
 fn check_definite_assignment_module(hir_mod.HirModule m) → DefiniteAssignmentResult {
     let set<u32> empty_u32 ← empty
-    let set<string> empty_str ← empty
-    return check_definite_assignment(m, empty_u32, empty_u32, empty_str)
+    return check_definite_assignment(m, empty_u32, empty_u32, default_mutating_methods())
 }
 
 @ public
@@ -5179,5 +5208,44 @@ describe "Definite assignment and promise flow" {
         let DefiniteAssignmentResult res2 ← check_definite_assignment_module(m2)
         assert ¬ res2.ok
         assert has_diag_code(res2, DIAG_FAILABLE_PROMISE_DROPPED)
+    }
+
+    test "accepts Latin longitudo in is_pure_length_call, walks nested mutating receiver, and seeds default mutators" {
+        let ids.UnitId u ← test_unit()
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let ids.TypeId int_ty ← table.table_primitive(m.types, table.Primitive.Int)
+        let ids.DefId xs_def ← hir_mod.module_alloc_user_def(mut m)
+        let symbol.SymbolId long_sym ← hir_mod.module_intern(m, "longitudo")
+        let hir_mod.HirExprId xs_e ← mk_path(mut m, xs_def, int_ty)
+        let hir_mod.HirExprId long_call ← mk_expr(mut m, variant MethodCall { receiver ← xs_e, method ← long_sym, type_args ← empty, args ← empty, err_conv ← null }, int_ty)
+        let ids.DefId ∪ none len_root ← is_pure_length_call(m, long_call)
+        assert len_root ⊭ none
+        assert len_root.raw ≡ xs_def.raw
+
+        # holder.items.append(1) on immutable holder emits E1503 with seeded defaults & Analysis phase + name arg.
+        let ids.DefId holder_def ← hir_mod.module_alloc_user_def(mut m)
+        let symbol.SymbolId items_sym ← hir_mod.module_intern(m, "items")
+        let symbol.SymbolId append_sym ← hir_mod.module_intern(m, "append")
+        let hir_mod.HirExprId init_h ← mk_int_lit(mut m, 0, int_ty)
+        let hir_mod.HirStmtId decl_h ← mk_local_stmt(mut m, holder_def, "holder", int_ty, init_h, false)
+        let hir_mod.HirExprId h_path ← mk_path(mut m, holder_def, int_ty)
+        let hir_mod.HirExprId h_items ← mk_expr(mut m, variant hir_mod.HirExpressionKind.Field { target ← h_path, name ← items_sym }, int_ty)
+        let hir_mod.HirExprId one ← mk_int_lit(mut m, 1, int_ty)
+        let hir_mod.HirCallArg arg_one ← hir_mod.HirCallArg { name ← null, spread ← false, marker ← null, expr ← one, span ← test_span() }
+        let hir_mod.HirExprId app_call ← mk_expr(mut m, variant MethodCall { receiver ← h_items, method ← append_sym, type_args ← empty, args ← [arg_one], err_conv ← null }, int_ty)
+        let hir_mod.HirStmtId app_stmt ← hir_mod.module_add_stmt(mut m, variant Expr { expr ← app_call }, test_span())
+        let hir_mod.HirBlockId body ← mk_block(mut m, [decl_h, app_stmt])
+        set_entry(mut m, body)
+
+        let DefiniteAssignmentResult res ← check_definite_assignment_module(m)
+        assert ¬ res.ok
+        assert has_diag_code(res, DIAG_MUTATING_METHOD_ON_IMMUTABLE)
+        let list<diag_mod.Diagnostic> diags ← diag_mod.bag_items(res.diagnostics)
+        assert diags.length() ≻ 0
+        assert diag_mod.phase_name(diags[0].phase) ≡ "analysis"
+        assert (diags[0].diagnostic_id ⁇ "") ≡ DIAG_MUTATING_METHOD_ON_IMMUTABLE
+        assert diags[0].args.length() ≻ 0
+        assert diags[0].args[0].name ≡ "name"
+        assert diags[0].args[0].value ≡ "append"
     }
 }
