@@ -1,0 +1,395 @@
++++ toml
+locale = "en"
+
++++ faber
+# Indentation-aware UTF-8 source writer with speculative rewind marks.
+# Ports the `radix_codegen_shared::{CodeWriter, WriterMark}` subset used by
+# `crates/radix-hir-faber` with writer-local state only.
+# Uses `let list<b8> src ↤ text` because `faber format` (`Target::HirFaber`)
+# currently rejects zero-copy `text.bytes()` views with E1935.
+
+const b8 NEWLINE_RAW = 10 ∷ b8
+const b8 SPACE_RAW = 32 ∷ b8
+const u8 NEWLINE_BYTE = 10
+const u8 UTF8_CONT_START = 128
+const u8 UTF8_CONT_END = 192
+
+@ public
+class WriterMark {
+    @ private
+    let signed len
+    @ private
+    let unsigned indent
+    @ private
+    let bool at_line_start
+}
+
+@ public
+class CodeWriter {
+    @ private
+    mut list<b8> buffer = empty
+    @ private
+    mut unsigned depth = 0
+    @ private
+    mut bool at_line_start = true
+
+    @ private
+    fn apply_indent() → void {
+        if ¬ self.at_line_start then return
+
+        for exclusive self.depth {
+            self.buffer.append(SPACE_RAW)
+            self.buffer.append(SPACE_RAW)
+            self.buffer.append(SPACE_RAW)
+            self.buffer.append(SPACE_RAW)
+        }
+
+        self.at_line_start ← false
+    }
+
+    fn finish() → string {
+        if self.buffer.length() ≡ 0 then return ""
+
+        return self.buffer ↦ string ⊥ ""
+    }
+
+    fn as_str() → string {
+        return self.finish()
+    }
+
+    fn as_bytes() → list<b8> {
+        let list<b8> snapshot ← copy self.buffer
+        return snapshot
+    }
+
+    fn byte_len() → unsigned {
+        return self.buffer.length() ↦ unsigned
+    }
+
+    fn is_at_line_start() → bool {
+        return self.at_line_start
+    }
+
+    fn indent_depth() → unsigned {
+        return self.depth
+    }
+
+    fn mark() → WriterMark {
+        return WriterMark { len ← self.buffer.length(), indent ← self.depth, at_line_start ← self.at_line_start }
+    }
+
+    fn rewind(WriterMark mark) → void {
+        let signed current_len ← self.buffer.length()
+
+        if mark.len ≺ current_len {
+            if mark.len ≻ 0 {
+                let u8 b ↤ self.buffer[mark.len]
+
+                if b ≽ UTF8_CONT_START and b ≺ UTF8_CONT_END {
+                    panic "rewind mark is not on a UTF-8 byte boundary"
+                }
+            }
+
+            let signed drop_count ← current_len - mark.len
+
+            for exclusive drop_count {
+                let _ ? ← self.buffer.remove_last()
+            }
+        }
+
+        self.depth ← mark.indent
+        self.at_line_start ← mark.at_line_start
+    }
+
+    # Raw writes bypass block indentation and never normalize line endings.
+    # Line-start state becomes `text.ends_with("\n")`, including `false` for "".
+    fn write_raw(string text) → void {
+        let list<b8> src ↤ text
+        mut bool ended_with_nl ← false
+
+        for from src let b {
+            self.buffer.append(b)
+            ended_with_nl ← b ↦ u8 ≡ NEWLINE_BYTE
+        }
+
+        self.at_line_start ← ended_with_nl
+    }
+
+    fn write(string text) → void {
+        let list<b8> src ↤ text
+
+        for from src let b {
+            if b ↦ u8 ≡ NEWLINE_BYTE {
+                self.newline()
+            }
+            else {
+                self.apply_indent()
+                self.buffer.append(b)
+            }
+        }
+    }
+
+    fn writeln(string text) → void {
+        self.write(text)
+        self.newline()
+    }
+
+    fn newline() → void {
+        self.buffer.append(NEWLINE_RAW)
+        self.at_line_start ← true
+    }
+
+    fn strip_final_newline() → void {
+        let signed n ← self.buffer.length()
+
+        if n ≡ 0 then return
+
+        let u8 last ↤ self.buffer[n - 1]
+
+        if last ≢ NEWLINE_BYTE then return
+
+        let _ ? ← self.buffer.remove_last()
+        let signed after ← self.buffer.length()
+        self.at_line_start ← after ≡ 0 or self.buffer[after - 1] ↦ u8 ≡ NEWLINE_BYTE
+    }
+
+    fn ensure_line_start() → void {
+        if ¬ self.at_line_start {
+            self.newline()
+        }
+    }
+
+    fn indent() → void {
+        self.depth ↑
+    }
+
+    fn dedent() → void {
+        if self.depth ≻ 0 {
+            self.depth ↓
+        }
+    }
+
+    fn indented((mut CodeWriter) → void body) → void {
+        self.indent()
+        body(mut self)
+        self.dedent()
+    }
+}
+
+@ public
+fn new_writer() → CodeWriter {
+    return CodeWriter {}
+}
+
++++ faber test
+import from "./writer" let w
+
+describe "CodeWriter" {
+    test "indents nested blocks and keeps blank lines free of spaces" {
+        mut w.CodeWriter out ← w.new_writer()
+        out.writeln("root")
+        out.indent()
+        out.writeln("child")
+        out.newline()
+        out.indent()
+        out.write("deep1\n\ndeep2\n")
+        out.dedent()
+        out.writeln("sibling")
+        out.dedent()
+        out.dedent()
+        out.writeln("tail")
+        assert out.finish() ≡ "root\n    child\n\n        deep1\n\n        deep2\n    sibling\ntail\n"
+    }
+
+    test "scoped indented restores outer depth" {
+        mut w.CodeWriter out ← w.new_writer()
+        out.writeln("a")
+        out.indented(fn (mut w.CodeWriter inner) {
+            inner.writeln("b")
+            inner.indented(fn (mut w.CodeWriter deepest) {
+                deepest.writeln("c")
+            })
+            inner.writeln("d")
+        })
+        out.write("e")
+        assert out.finish() ≡ "a\n    b\n        c\n    d\ne"
+    }
+
+    test "preserves trailing newline presence and absence" {
+        mut w.CodeWriter with_nl ← w.new_writer()
+        with_nl.write("alpha\n")
+        assert with_nl.is_at_line_start()
+        assert with_nl.finish() ≡ "alpha\n"
+
+        mut w.CodeWriter without_nl ← w.new_writer()
+        without_nl.write("alpha")
+        assert ¬ without_nl.is_at_line_start()
+        assert without_nl.finish() ≡ "alpha"
+    }
+
+    test "strip_final_newline updates line-start state accurately" {
+        mut w.CodeWriter out ← w.new_writer()
+        out.indent()
+        out.writeln("return 1")
+        out.strip_final_newline()
+        assert ¬ out.is_at_line_start()
+        out.write(", next")
+        out.newline()
+        assert out.is_at_line_start()
+        out.write("end")
+        assert out.finish() ≡ "    return 1, next\n    end"
+
+        mut w.CodeWriter single ← w.new_writer()
+        single.newline()
+        single.strip_final_newline()
+        assert single.is_at_line_start()
+        assert single.finish() ≡ ""
+
+        mut w.CodeWriter blank ← w.new_writer()
+        blank.write("a\n\n")
+        blank.strip_final_newline()
+        assert blank.is_at_line_start()
+        assert blank.finish() ≡ "a\n"
+    }
+
+    test "ensure_line_start appends newline only when mid-line" {
+        mut w.CodeWriter out ← w.new_writer()
+        out.ensure_line_start()
+        assert out.finish() ≡ ""
+        out.write("hello")
+        out.ensure_line_start()
+        assert out.finish() ≡ "hello\n"
+        out.ensure_line_start()
+        assert out.finish() ≡ "hello\n"
+    }
+
+    test "write_raw preserves multiline bytes and empty-write line state" {
+        mut w.CodeWriter out ← w.new_writer()
+        out.indent()
+        out.write("«")
+        out.write_raw("line one\r\nstill line one")
+        assert ¬ out.is_at_line_start()
+        out.write("»\n")
+        assert out.is_at_line_start()
+        out.write("after")
+        assert out.finish() ≡ "    «line one\r\nstill line one»\n    after"
+
+        # Empty raw write sets line-start state to false, matching Rust CodeWriter.
+        mut w.CodeWriter empty_raw ← w.new_writer()
+        empty_raw.indent()
+        empty_raw.write_raw("")
+        assert ¬ empty_raw.is_at_line_start()
+        empty_raw.strip_final_newline()
+        assert ¬ empty_raw.is_at_line_start()
+        empty_raw.write("x\ny")
+        assert empty_raw.finish() ≡ "x\n    y"
+
+        # Ordinary empty write leaves line-start state untouched.
+        mut w.CodeWriter empty_write ← w.new_writer()
+        empty_write.indent()
+        empty_write.write("")
+        assert empty_write.is_at_line_start()
+        empty_write.write("z")
+        assert empty_write.finish() ≡ "    z"
+
+        # Raw write ending with newline restores line-start without indenting itself.
+        mut w.CodeWriter raw_nl ← w.new_writer()
+        raw_nl.indent()
+        raw_nl.write_raw("é\nλ\n")
+        assert raw_nl.is_at_line_start()
+        raw_nl.write("tail")
+        assert raw_nl.finish() ≡ "é\nλ\n    tail"
+    }
+
+    test "empty writer yields empty string and zero bytes" {
+        mut w.CodeWriter out ← w.new_writer()
+        assert out.byte_len() ≡ 0
+        assert out.as_bytes().length() ≡ 0
+        assert out.as_str() ≡ ""
+        assert out.finish() ≡ ""
+        assert out.is_at_line_start()
+        assert out.indent_depth() ≡ 0
+    }
+
+    test "preserves exact UTF-8 bytes and byte_len for multibyte text" {
+        mut w.CodeWriter out ← w.new_writer()
+        out.indent()
+        out.write("λ→é")
+        let string expected ← "    λ→é"
+        assert out.as_str() ≡ expected
+        assert out.finish() ≡ expected
+        assert out.byte_len() ≡ 11
+        let list<b8> raw ← out.as_bytes()
+        assert raw.length() ≡ 11
+        let list<b8> expected_bytes ↤ expected
+        assert raw ≅ expected_bytes
+    }
+
+    test "speculative rewind restores bytes, indent, and line-start across nested marks" {
+        mut w.CodeWriter out ← w.new_writer()
+        let w.WriterMark m0 ← out.mark()
+        out.write("start\n")
+        let w.WriterMark m1 ← out.mark()
+        assert out.byte_len() ≡ 6
+        assert out.indent_depth() ≡ 0
+        assert out.is_at_line_start()
+
+        out.indent()
+        out.write("mid")
+        let w.WriterMark m2 ← out.mark()
+        assert out.byte_len() ≡ 13
+        assert out.indent_depth() ≡ 1
+        assert ¬ out.is_at_line_start()
+
+        out.indent()
+        out.write("\nspeculative λ\n")
+        out.write_raw("")
+        assert out.indent_depth() ≡ 2
+        assert ¬ out.is_at_line_start()
+
+        out.rewind(m2)
+        assert out.byte_len() ≡ 13
+        assert out.indent_depth() ≡ 1
+        assert ¬ out.is_at_line_start()
+        assert out.as_str() ≡ "start\n    mid"
+
+        out.write(" ok")
+        assert out.as_str() ≡ "start\n    mid ok"
+
+        out.rewind(m1)
+        assert out.byte_len() ≡ 6
+        assert out.indent_depth() ≡ 0
+        assert out.is_at_line_start()
+        assert out.as_str() ≡ "start\n"
+
+        out.rewind(m0)
+        assert out.byte_len() ≡ 0
+        assert out.indent_depth() ≡ 0
+        assert out.is_at_line_start()
+        assert out.as_str() ≡ ""
+
+        out.write("final")
+        assert out.finish() ≡ "final"
+    }
+
+    test "two writers remain completely independent" {
+        mut w.CodeWriter a ← w.new_writer()
+        mut w.CodeWriter b ← w.new_writer()
+        a.indent()
+        a.writeln("alpha")
+        b.write("beta")
+        let w.WriterMark ma ← a.mark()
+        let w.WriterMark mb ← b.mark()
+        a.indent()
+        a.write("scratch-a")
+        b.write_raw("\nraw-b\n")
+        a.rewind(ma)
+        assert a.finish() ≡ "    alpha\n"
+        assert b.finish() ≡ "beta\nraw-b\n"
+        assert a.indent_depth() ≡ 1
+        assert b.indent_depth() ≡ 0
+        b.rewind(mb)
+        assert b.finish() ≡ "beta"
+        assert a.finish() ≡ "    alpha\n"
+    }
+}
