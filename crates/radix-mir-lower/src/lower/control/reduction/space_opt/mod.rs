@@ -4,6 +4,7 @@ pub mod candidate;
 pub mod deps;
 pub mod layout;
 pub mod normalize;
+pub mod range_proof;
 pub mod safety;
 
 #[allow(unused_imports)]
@@ -14,6 +15,8 @@ pub use deps::*;
 pub use layout::*;
 #[allow(unused_imports)]
 pub use normalize::*;
+#[allow(unused_imports)]
+pub use range_proof::*;
 #[allow(unused_imports)]
 pub use safety::*;
 
@@ -32,6 +35,10 @@ mod layout_test;
 #[cfg(test)]
 #[path = "normalize_test.rs"]
 mod normalize_test;
+
+#[cfg(test)]
+#[path = "range_proof_test.rs"]
+mod range_proof_test;
 
 #[cfg(test)]
 #[path = "safety_test.rs"]
