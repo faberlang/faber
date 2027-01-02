@@ -1736,7 +1736,7 @@ fn generate_expr_with_emitter_inner(
                     receiver,
                     args,
                     expr.ty,
-                    name == "__faber_glyph_power",
+                    name == "__faber_glyph_power:direct",
                 )?;
             }
         }

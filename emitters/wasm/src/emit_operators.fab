@@ -677,10 +677,10 @@ fn emit_int_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, 
             st.local_get(b_loc)
             st.op(binary.OP_END)
         }
-        case "power", "potentia", "__faber_glyph_power" {
+        case "power", "potentia", "__faber_glyph_power:direct" {
             st.i32_const(when is_unsigned then 1 else 0)
             st.call(mod.imp_i64_pow)
-            emit_pow_post_check(mut st, mod, binary.VAL_I64, mname ≡ "__faber_glyph_power")
+            emit_pow_post_check(mut st, mod, binary.VAL_I64, mname ≡ "__faber_glyph_power:direct")
         }
         case "clz" {
             if eff_w ≺ 64 {
@@ -867,8 +867,8 @@ fn emit_inf_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, 
             st.local_get(b_loc)
             st.op(binary.OP_END)
         }
-        case "power", "potentia", "__faber_glyph_power" {
-            let bool direct_trap ← mname ≡ "__faber_glyph_power"
+        case "power", "potentia", "__faber_glyph_power:direct" {
+            let bool direct_trap ← mname ≡ "__faber_glyph_power:direct"
             let signed exp_loc ← st.alloc_local(-1, binary.VAL_I32)
             let signed base_loc ← st.alloc_local(-1, binary.VAL_I32)
             let signed res_loc ← st.alloc_local(-1, binary.VAL_I32)
@@ -1026,8 +1026,8 @@ fn emit_wide_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err,
             st.local_get(b_loc)
             st.op(binary.OP_END)
         }
-        case "power", "potentia", "__faber_glyph_power" {
-            let bool direct_trap ← mname ≡ "__faber_glyph_power"
+        case "power", "potentia", "__faber_glyph_power:direct" {
+            let bool direct_trap ← mname ≡ "__faber_glyph_power:direct"
             let signed exp_loc ← st.alloc_local(-1, binary.VAL_I64)
             let signed base_loc ← st.alloc_local(-1, binary.VAL_I64)
             let signed res_loc ← st.alloc_local(-1, binary.VAL_I64)

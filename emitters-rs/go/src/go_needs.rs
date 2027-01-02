@@ -1434,7 +1434,7 @@ impl GoImportWalker<'_> {
                 self.needs.require_import("math");
             }
         }
-        let method = if method == "__faber_glyph_power" {
+        let method = if method == "__faber_glyph_power:direct" {
             "power"
         } else {
             method

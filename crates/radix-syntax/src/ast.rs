@@ -1946,6 +1946,8 @@ pub enum ExprKind {
     Member(MemberExpr),
     /// Computed index access.
     Index(IndexExpr),
+    /// Postfix superscript integer power: `x²`, `x⁰`, `x⁻¹²`.
+    SuperscriptPower(SuperscriptPowerExpr),
     /// Postfix gradient selection: `call(...) ∇ [places]?`.
     Gradient(GradientExpr),
     /// Optional chain: `x?.y`, `x?[y]`, `x?(args)`.
@@ -2771,6 +2773,23 @@ pub struct IndexExpr {
     pub object: Box<Expr>,
     /// Index expression; bounds and index type are not checked here.
     pub index: Box<Expr>,
+}
+
+/// Postfix superscript integer power (`x²`, `x⁰`, `x⁻¹²`).
+///
+/// Kept as a dedicated syntax node rather than desugaring to an ordinary method
+/// call so source-written member calls can never impersonate direct superscript
+/// power semantics.
+#[derive(Debug, Serialize)]
+pub struct SuperscriptPowerExpr {
+    /// Receiver expression to which the exponent applies.
+    pub object: Box<Expr>,
+    /// Whether a leading superscript minus (`⁻`) was authored.
+    pub negative: bool,
+    /// Unsigned integer exponent magnitude.
+    pub value: u64,
+    /// Source span of the superscript integer token.
+    pub exponent_span: Span,
 }
 
 /// Postfix gradient-selection expression: `call(...) ∇` or `call(...) ∇ [places]`.

@@ -66,7 +66,7 @@ pub(super) fn try_generate_intrinsic_method_call(
     let method_name = emitter.codegen.resolve_symbol(method);
     let rounding_glyph_name = method_name.strip_prefix("__faber_glyph_round:");
     let is_rounding_glyph = rounding_glyph_name.is_some();
-    let is_power_glyph = method_name == "__faber_glyph_power";
+    let is_power_glyph = method_name == "__faber_glyph_power:direct";
     let lookup_name = if is_power_glyph {
         "power"
     } else {

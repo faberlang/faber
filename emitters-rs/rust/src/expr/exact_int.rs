@@ -2403,7 +2403,7 @@ pub(super) fn exact_method(
     {
         return None;
     }
-    let canonical = if method == "__faber_glyph_power" {
+    let canonical = if method == "__faber_glyph_power:direct" {
         "power"
     } else {
         method

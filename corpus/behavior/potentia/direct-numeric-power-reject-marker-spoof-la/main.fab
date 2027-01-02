@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E0547"]
+summary = "Reject authored __faber_glyph_power(n) on numeric receiver with a variable exponent in Latin reader surface."
+
+[case.expect]
+check_only = true
+
++++ faber
+functio mala(signatus x, signatus n) → signatus {
+    redde x.__faber_glyph_power(n)
+}

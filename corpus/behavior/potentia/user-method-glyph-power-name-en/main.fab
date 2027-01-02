@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+summary = "Allow a user-defined class method named __faber_glyph_power without impersonating superscript power."
+
++++ faber
+import from "faber:console"
+
+class Boxed {
+    let signed value
+
+    fn __faber_glyph_power(signed n) → signed {
+        return self.value + n * 10
+    }
+}
+
+main {
+    let Boxed b ← Boxed { value ← 3 }
+    let signed result ← b.__faber_glyph_power(2)
+    assert result ≡ 23
+    console.out ⇇ "§\n"(result)
+}
+
++++ text stdout
+23

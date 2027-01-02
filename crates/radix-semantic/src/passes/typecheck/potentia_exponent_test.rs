@@ -93,11 +93,7 @@ fn expr_shape(expr: &HirExpression, fixture: &AnalyzedFixture) -> String {
         ),
         HirExpressionKind::MethodCall(recv, name, type_args, args, conv) => {
             let name = fixture.interner.resolve(*name);
-            let name = if name == "__faber_glyph_power" {
-                "power"
-            } else {
-                name
-            };
+            let name = radix_semantic_core::passes::shared::normalize_power_glyph_name(name);
             let args: Vec<String> = args
                 .iter()
                 .map(|HirCallArg { expr, .. }| expr_shape(expr, fixture))

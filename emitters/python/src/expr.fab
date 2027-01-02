@@ -3889,7 +3889,7 @@ fn method_call(mut state.Emitter em, signed call_node, signed result_type, list<
         return expr_methods.set_method(operation, base, args)
     }
 
-    if ["int", "float", "f16", "bf16", "f32", "f64"].contains(kind) and (operation ≡ "power" or operation ≡ "__faber_glyph_power") {
+    if ["int", "float", "f16", "bf16", "f32", "f64"].contains(kind) and (operation ≡ "power" or operation ≡ "__faber_glyph_power:direct") {
         let _ args ← arguments(mut em, parts[4])
 
         if args.length() ≢ 1 then throw "invalid power arguments"
@@ -3897,7 +3897,7 @@ fn method_call(mut state.Emitter em, signed call_node, signed result_type, list<
         if kind ≡ "int" {
             let _ res_tag ← em.tag(em.type_node(result_type))
             let _ wrapped ← when ["modular-word", "saturating-word"].contains(res_tag) then em.word(result_type, "_p", "") else ""
-            return expr_methods.int_power_expr(emit_expr(mut em, parts[1]), args[0], wrapped, operation ≡ "__faber_glyph_power")
+            return expr_methods.int_power_expr(emit_expr(mut em, parts[1]), args[0], wrapped, operation ≡ "__faber_glyph_power:direct")
         }
 
         let _ code ← "_float_power(§, §)"(emit_expr(mut em, parts[1]), args[0])

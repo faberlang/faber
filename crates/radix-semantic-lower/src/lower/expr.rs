@@ -339,6 +339,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         }
         ExprKind::Member(member) => lowerer.lower_membrum(member, id),
         ExprKind::Index(index) => lowerer.lower_index(index),
+        ExprKind::SuperscriptPower(power) => lowerer.lower_superscript_power(power, id),
         ExprKind::Gradient(gradient) => lowerer.lower_gradient(gradient),
         ExprKind::OptionalChain(optional) => lowerer.lower_optional_chain(optional),
         ExprKind::NonNull(non_null) => lowerer.lower_non_null(non_null),
@@ -1901,8 +1902,7 @@ impl Lowerer<'_> {
                 let (recv, name) = self.flatten_dotted_method_callee(member);
                 let name = self.canonicalize_namespace_member(&recv, name);
                 let method_spelling = self.interner.resolve(name);
-                if method_spelling == GLYPH_POWER_MARKER
-                    || method_spelling == GLYPH_TRANSPOSE_MARKER
+                if method_spelling == GLYPH_TRANSPOSE_MARKER
                     || method_spelling == GLYPH_IMAGINARY_MARKER
                 {
                     self.presentation
@@ -2908,6 +2908,54 @@ impl Lowerer<'_> {
         let idx = lower_expr(self, &index.index);
 
         HirExpressionKind::Index(Box::new(object), Box::new(idx))
+    }
+
+    /// Lower a dedicated postfix superscript integer power (`x²`, `x⁰`, `x⁻¹²`)
+    /// to a method call carrying the lexically unspellable `GLYPH_POWER_MARKER`.
+    ///
+    /// Marking the node with `HirExprMarkKind::Glyph` and recording `exponent_span`
+    /// in `member_name_spans` keeps presentation and diagnostics (such as `E0978`)
+    /// anchored on the authored superscript token while preventing any source-written
+    /// method call from impersonating the direct-trap power operation.
+    fn lower_superscript_power(
+        &mut self,
+        power: &radix_syntax::SuperscriptPowerExpr,
+        id: HirId,
+    ) -> HirExpressionKind {
+        let object = lower_expr(self, &power.object);
+        // Typecheck borrows the interner immutably; pre-intern canonical digits
+        // so float/decimal coercion preserves exact `FloatText` instead of falling
+        // back to `Float` (which breaks superscript round-trip formatting).
+        self.interner.intern(&power.value.to_string());
+        let magnitude = HirExpression {
+            id: self.next_hir_id(),
+            kind: HirExpressionKind::Literal(HirLiteral::Int(power.value)),
+            ty: None,
+            span: power.exponent_span,
+        };
+        let exp_expr = if power.negative {
+            HirExpression {
+                id: self.next_hir_id(),
+                kind: HirExpressionKind::Unary(HirUnOp::Neg, Box::new(magnitude)),
+                ty: None,
+                span: power.exponent_span,
+            }
+        } else {
+            magnitude
+        };
+        let arg = radix_hir::HirCallArg {
+            name: None,
+            spread: false,
+            marker: None,
+            expr: exp_expr,
+            span: power.exponent_span,
+        };
+        let marker = self.interner.intern(GLYPH_POWER_MARKER);
+        self.presentation
+            .exprs
+            .mark(id, radix_hir::HirExprMarkKind::Glyph);
+        self.member_name_spans.insert(id, power.exponent_span);
+        HirExpressionKind::MethodCall(Box::new(object), marker, Vec::new(), vec![arg], None)
     }
 
     /// Lower a gradient expression: the forward call, plus the lowered

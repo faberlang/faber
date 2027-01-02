@@ -45,7 +45,7 @@ impl Emitter<'_> {
         args: &[HirCallArg],
     ) -> Result<Operand, CodegenError> {
         let name = self.names.resolve_symbol(method).to_owned();
-        let lookup_name = if name == "__faber_glyph_power" {
+        let lookup_name = if name == "__faber_glyph_power:direct" {
             "power"
         } else {
             &name

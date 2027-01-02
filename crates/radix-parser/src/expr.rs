@@ -72,16 +72,6 @@ pub(super) const GLYPH_TRANSPOSE_METHOD: &str = "__faber_glyph_transpose";
 /// and MIR lowering constructs the rotated complex value directly.
 pub(super) const GLYPH_IMAGINARY_METHOD: &str = "__faber_glyph_imaginary";
 
-/// Internal method spelling used to carry postfix superscript integer powers (`x²`, `r⁻¹`)
-/// through syntax.
-///
-/// Parser construction interns this name once; postfix parsing emits a single-argument
-/// member call carrying the signed/unsigned integer literal. Semantic lowering rewrites
-/// this marker to the canonical `power` method name and records `HirExprMarkKind::Glyph`
-/// so typechecking, lowering, and backends share `.power(n)` while Faber re-emission
-/// preserves the authored superscript spelling.
-pub(super) const GLYPH_POWER_METHOD: &str = "__faber_glyph_power";
-
 /// Select which syntax node wraps a payload after a combined postfix token.
 #[derive(Clone, Copy)]
 enum PostfixFamily {

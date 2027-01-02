@@ -618,7 +618,7 @@ fn try_generate_inf_method(
     args: &[HirCallArg],
     writer: &mut CodeWriter,
 ) -> Result<bool, CodegenError> {
-    let canonical = if method == "__faber_glyph_power" {
+    let canonical = if method == "__faber_glyph_power:direct" {
         "power"
     } else {
         method

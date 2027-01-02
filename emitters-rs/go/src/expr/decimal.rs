@@ -390,7 +390,7 @@ pub(super) fn try_generate_decimal_method(
                 "; if {cmp}(v, {of}(0)) > 0 {{ return 100000000 }}; if {cmp}(v, {of}(0)) < 0 {{ return -100000000 }}; return 0 }}()"
             ));
         }
-        "power" | "__faber_glyph_power" if args.len() == 1 => {
+        "power" | "__faber_glyph_power:direct" if args.len() == 1 => {
             let mul = codegen.rt_helper(&DEC_MUL)?;
             writer.write(&format!("func() int64 {{ base := {of}("));
             write_stored(codegen, receiver, "expression result", "", writer)?;

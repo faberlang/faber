@@ -248,6 +248,7 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             scan_rust_expr(&index.object, file, diagnostics);
             scan_rust_expr(&index.index, file, diagnostics);
         }
+        ExprKind::SuperscriptPower(power) => scan_rust_expr(&power.object, file, diagnostics),
         ExprKind::Gradient(gradient) => {
             scan_rust_expr(&gradient.call, file, diagnostics);
             for selector in &gradient.selectors {

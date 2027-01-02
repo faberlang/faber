@@ -268,7 +268,7 @@ fn formats_superscript_on_callable_result_and_chained_call() {
     let seed_def = DefId(USER_DEF_ID_BASE + 1);
     names.insert(evolve_def, interner.intern("evolve"));
     names.insert(seed_def, interner.intern("seed"));
-    let glyph_power_sym = interner.intern("__faber_glyph_power");
+    let glyph_power_sym = interner.intern("__faber_glyph_power:direct");
     let power_sym = interner.intern("power");
 
     let mk = |id: u32, kind: HirExpressionKind| HirExpression {
@@ -309,7 +309,7 @@ fn formats_superscript_on_callable_result_and_chained_call() {
         ),
     );
 
-    // Stripped presentation (no GLYPH flag) still emits superscript for `__faber_glyph_power`.
+    // Stripped presentation (no GLYPH flag) still emits superscript for `__faber_glyph_power:direct`.
     let plain = FaberCodegen::new(&types, &interner);
     let mut writer = radix_codegen_shared::CodeWriter::new();
     plain.write_expr(
@@ -397,6 +397,51 @@ fn formats_superscript_on_callable_result_and_chained_call() {
         &mut writer3,
     );
     assert_eq!(writer3.finish(), "seed⁻⁰");
+
+    // Ordinary user method named `__faber_glyph_power` stays a method call even
+    // when stripped presentation or the GLYPH flag is present.
+    let mut user_interner = Interner::new();
+    let mut user_names: FxHashMap<DefId, Symbol> = FxHashMap::default();
+    user_names.insert(seed_def, user_interner.intern("seed"));
+    let user_spoof_sym = user_interner.intern("__faber_glyph_power");
+    let spoof_call = mk(
+        14,
+        HirExpressionKind::MethodCall(
+            Box::new(mk(15, HirExpressionKind::Path(seed_def))),
+            user_spoof_sym,
+            Vec::new(),
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: None,
+                expr: mk(16, HirExpressionKind::Literal(HirLiteral::Int(2))),
+                span: Span::new(0, 0),
+            }],
+            None,
+        ),
+    );
+    let user_plain = FaberCodegen::new(&types, &user_interner);
+    let mut writer4 = radix_codegen_shared::CodeWriter::new();
+    user_plain.write_expr(
+        &spoof_call,
+        &user_names,
+        &PowerLocale { english: true },
+        &mut writer4,
+    );
+    assert_eq!(writer4.finish(), "seed.__faber_glyph_power(2)");
+    let mut user_flagged = FaberCodegen::new(&types, &user_interner);
+    user_flagged
+        .presentation
+        .expr_surface
+        .insert_flag(HirId(14), crate::state::ExprWitnessFlags::GLYPH);
+    let mut writer5 = radix_codegen_shared::CodeWriter::new();
+    user_flagged.write_expr(
+        &spoof_call,
+        &user_names,
+        &PowerLocale { english: true },
+        &mut writer5,
+    );
+    assert_eq!(writer5.finish(), "seed.__faber_glyph_power(2)");
 }
 
 #[test]

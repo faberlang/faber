@@ -1381,3 +1381,50 @@ fn reverse_membership_binops_roundtrip_preserving_operand_order() {
         assert_eq!(decoded, expr);
     }
 }
+
+#[test]
+fn power_glyph_marker_and_user_method_roundtrip_distinctly() {
+    let mut source = Interner::new();
+    let types = TypeTable::new();
+    let direct_sym = source.intern("__faber_glyph_power:direct");
+    let user_sym = source.intern("__faber_glyph_power");
+    let mk_call = |id: u32, method: Symbol| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::MethodCall(
+            Box::new(expr(
+                id + 1,
+                HirExpressionKind::Path(DefId(USER_DEF_ID_BASE)),
+            )),
+            method,
+            Vec::new(),
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: None,
+                expr: expr(id + 2, HirExpressionKind::Literal(HirLiteral::Int(2))),
+                span: Span::new(0, 1),
+            }],
+            None,
+        ),
+        ty: None,
+        span: Span::new(0, 2),
+    };
+    let direct_wire = encode_hir_expression(&mk_call(1, direct_sym), &source).unwrap();
+    let user_wire = encode_hir_expression(&mk_call(1, user_sym), &source).unwrap();
+    assert_ne!(
+        direct_wire.to_string_compact(),
+        user_wire.to_string_compact()
+    );
+
+    let mut dest = Interner::new();
+    let direct_decoded = decode_hir_expression(&direct_wire, &mut dest, &types).unwrap();
+    let user_decoded = decode_hir_expression(&user_wire, &mut dest, &types).unwrap();
+    let HirExpressionKind::MethodCall(_, direct_name, _, _, _) = &direct_decoded.kind else {
+        panic!("expected MethodCall for direct power glyph");
+    };
+    let HirExpressionKind::MethodCall(_, user_name, _, _, _) = &user_decoded.kind else {
+        panic!("expected MethodCall for user method");
+    };
+    assert_eq!(dest.resolve(*direct_name), "__faber_glyph_power:direct");
+    assert_eq!(dest.resolve(*user_name), "__faber_glyph_power");
+}

@@ -128,7 +128,7 @@ fn float_method(string operation, string base, list<string> args) → string ⇥
     if args.length() ≡ 1 {
         mut string raw ← ""
 
-        if operation ≡ "power" or operation ≡ "__faber_glyph_power" {
+        if operation ≡ "power" or operation ≡ "__faber_glyph_power:direct" {
             raw ← "_float_power(§, §)"(base, args[0])
         }
         elif operation ≡ "atan2" {
