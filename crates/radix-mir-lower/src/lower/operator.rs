@@ -4,9 +4,9 @@
 use super::{
     DefId, FunctionBuilder, HirBinOp, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirLiteral,
     HirRangeKind, HirUnOp, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCollectionOp,
-    MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase,
-    MirTerminatorKind, MirType, MirTypeCheckOp, MirUnOp, MirValueKind, NumericWidth, Primitive, Type, TypeId,
-    mir_bin_op, mir_un_op,
+    MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirOperand, MirOptionOp,
+    MirOptionUnwrapMode, MirPlace, MirPlaceBase, MirTerminatorKind, MirType, MirTypeCheckOp, MirUnOp, MirValueKind,
+    NumericWidth, Primitive, Type, TypeId, mir_bin_op, mir_un_op,
 };
 
 fn scaled_view<'a>(operand: &'a HirExpression, interner: &super::Interner) -> Option<&'a HirExpression> {
@@ -25,7 +25,7 @@ fn scaled_view<'a>(operand: &'a HirExpression, interner: &super::Interner) -> Op
 }
 
 impl FunctionBuilder<'_> {
-    fn is_nullable_field_index_expr(&self, expr: &HirExpression) -> bool {
+    fn nullable_field_index_inner(&self, expr: &HirExpression) -> Option<TypeId> {
         let mut cursor = expr;
         loop {
             match &cursor.kind {
@@ -33,20 +33,16 @@ impl FunctionBuilder<'_> {
                 | HirExpressionKind::Ref(_, inner)
                 | HirExpressionKind::Deref(inner) => cursor = inner,
                 HirExpressionKind::Index(object, _) => {
-                    let Some(obj_ty) = object.ty else {
-                        return false;
-                    };
+                    let obj_ty = object.ty?;
                     let obj_norm = self.normalized_type(self.types.peel_access_marker(obj_ty).1);
-                    return matches!(
-                        obj_norm,
-                        Type::Field { element, .. }
-                            if self
-                                .types
-                                .nullable_inner(self.types.peel_access_marker(*element).1)
-                                .is_some()
-                    );
+                    let Type::Field { element, .. } = obj_norm else {
+                        return None;
+                    };
+                    return self
+                        .types
+                        .nullable_inner(self.types.peel_access_marker(*element).1);
                 }
-                _ => return false,
+                _ => return None,
             }
         }
     }
@@ -69,13 +65,230 @@ impl FunctionBuilder<'_> {
                 | HirBinOp::StrictNotEq
                 | HirBinOp::ApproxEq
                 | HirBinOp::ApproxNotEq
-                | HirBinOp::Is
-                | HirBinOp::IsNot
                 | HirBinOp::Contains
                 | HirBinOp::NotContains
                 | HirBinOp::Between
                 | HirBinOp::NotBetween
-        ) && (self.is_nullable_field_index_expr(lhs) || self.is_nullable_field_index_expr(rhs))
+        ) && (self.nullable_field_index_inner(lhs).is_some() || self.nullable_field_index_inner(rhs).is_some())
+    }
+
+    /// Lower a two-valued absence-aware comparison, equality, or containment predicate
+    /// over one or two nullable typed field reads (`field<D, T ∪ none>[id]`, `#4963`).
+    ///
+    /// Evaluates LHS once then RHS once in written order, checks presence tags via
+    /// `MirUnOp::IsNil` before unwrapping any payload (`MirOptionOp::Unwrap::Assume`),
+    /// and never conflates `none` with a present empty string `""` or genuine `0`.
+    fn lower_absence_aware_nullable_field_predicate(
+        &mut self,
+        op: HirBinOp,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let lhs_inner = self.nullable_field_index_inner(lhs);
+        let rhs_inner = self.nullable_field_index_inner(rhs);
+        let is_membership = matches!(
+            op,
+            HirBinOp::Contains | HirBinOp::NotContains | HirBinOp::Between | HirBinOp::NotBetween
+        );
+        let lhs_raw = if !is_membership && let Some(lit) = self.exact_comparison_literal_operand(lhs) {
+            lit
+        } else {
+            self.bind_eval_temp(lhs)?
+        };
+        let rhs_raw = if !is_membership && let Some(lit) = self.exact_comparison_literal_operand(rhs) {
+            lit
+        } else {
+            self.bind_eval_temp(rhs)?
+        };
+        let bool_ty = self.expr_ty(expr)?;
+        let any_nil = match (lhs_inner, rhs_inner) {
+            (Some(_), None) => self.lower_nil_test(true, lhs_raw.clone(), bool_ty, lhs.span),
+            (None, Some(_)) => self.lower_nil_test(true, rhs_raw.clone(), bool_ty, rhs.span),
+            (Some(_), Some(_)) => {
+                let l_nil = self.lower_nil_test(true, lhs_raw.clone(), bool_ty, lhs.span);
+                let r_nil = self.lower_nil_test(true, rhs_raw.clone(), bool_ty, rhs.span);
+                self.assign_temp(
+                    MirValueKind::Binary { op: MirBinOp::Or, lhs: l_nil, rhs: r_nil },
+                    bool_ty,
+                    expr.span,
+                )
+            }
+            (None, None) => return None,
+        };
+        let absent_result = matches!(
+            op,
+            HirBinOp::NotEq
+                | HirBinOp::StrictNotEq
+                | HirBinOp::ApproxNotEq
+                | HirBinOp::NotContains
+                | HirBinOp::NotBetween
+        );
+        let result = self.push_temp(bool_ty, expr.span);
+        let result_place = MirPlace::temp(result);
+        let absent_block = self.fresh_block(expr.span);
+        let present_block = self.fresh_block(expr.span);
+        let join_block = self.fresh_block(expr.span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: any_nil, then_block: absent_block, else_block: present_block },
+            expr.span,
+        );
+
+        self.switch_to(absent_block);
+        self.assign(
+            result_place.clone(),
+            MirOperand::Constant(MirConstant::Bool(absent_result)),
+            bool_ty,
+            expr.span,
+        );
+        let absent_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_block), expr.span);
+
+        self.switch_to(present_block);
+        let mut lhs_val = match lhs_inner {
+            Some(inner) => self.assign_temp(
+                MirValueKind::Option(MirOptionOp::Unwrap { value: lhs_raw, mode: MirOptionUnwrapMode::Assume }),
+                MirType::semantic(inner),
+                lhs.span,
+            ),
+            None => lhs_raw,
+        };
+        let mut rhs_val = match rhs_inner {
+            Some(inner) => self.assign_temp(
+                MirValueKind::Option(MirOptionOp::Unwrap { value: rhs_raw, mode: MirOptionUnwrapMode::Assume }),
+                MirType::semantic(inner),
+                rhs.span,
+            ),
+            None => rhs_raw,
+        };
+        let lhs_eff_ty = lhs_inner.or(lhs.ty);
+        let rhs_eff_ty = rhs_inner.or(rhs.ty);
+        let inner_result = if is_membership {
+            let (mut carrier, carrier_ty, carrier_span, mut needle, needle_ty, needle_span, negated) = match op {
+                HirBinOp::Contains | HirBinOp::NotContains => (
+                    lhs_val,
+                    lhs_eff_ty,
+                    lhs.span,
+                    rhs_val,
+                    rhs_eff_ty,
+                    rhs.span,
+                    op == HirBinOp::NotContains,
+                ),
+                HirBinOp::Between | HirBinOp::NotBetween => (
+                    rhs_val,
+                    rhs_eff_ty,
+                    rhs.span,
+                    lhs_val,
+                    lhs_eff_ty,
+                    lhs.span,
+                    op == HirBinOp::NotBetween,
+                ),
+                _ => return None,
+            };
+            if carrier_ty.is_some_and(|ty| self.is_cord_text_type(ty)) {
+                carrier = self.widen_text_value(carrier, carrier_span)?;
+                if needle_ty.is_some_and(|ty| self.is_cord_text_type(ty)) {
+                    needle = self.widen_text_value(needle, needle_span)?;
+                }
+            }
+            let contained = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Contains),
+                vec![carrier, needle],
+                bool_ty,
+                expr.span,
+            );
+            if negated {
+                self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: contained }, bool_ty, expr.span)
+            } else {
+                contained
+            }
+        } else {
+            let Some(mir_op) = mir_bin_op(op) else {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "binary operator without a MIR primitive"));
+                return None;
+            };
+            if matches!(op, HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq) {
+                lhs_val = self.widen_bounded_cord_value(lhs_val, lhs.span)?;
+                rhs_val = self.widen_bounded_cord_value(rhs_val, rhs.span)?;
+            } else if matches!(op, HirBinOp::ApproxEq | HirBinOp::ApproxNotEq)
+                && lhs_eff_ty.is_some_and(|ty| self.is_cord_text_type(ty))
+                && rhs_eff_ty.is_some_and(|ty| self.is_cord_text_type(ty))
+            {
+                lhs_val = self.widen_text_value(lhs_val, lhs.span)?;
+                rhs_val = self.widen_text_value(rhs_val, rhs.span)?;
+            }
+            self.assign_temp(
+                MirValueKind::Binary { op: mir_op, lhs: lhs_val, rhs: rhs_val },
+                bool_ty,
+                expr.span,
+            )
+        };
+        self.assign(result_place, inner_result, bool_ty, expr.span);
+        let present_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_block), expr.span);
+
+        if absent_reaches || present_reaches {
+            self.switch_to(join_block);
+        } else {
+            self.seal_unreachable(join_block, expr.span);
+        }
+        Some(MirOperand::Temp(result))
+    }
+
+    fn widen_text_value(&mut self, operand: MirOperand, span: super::Span) -> Option<MirOperand> {
+        let textus = MirType::semantic(self.types.primitive(Primitive::String));
+        let carrier = self.operand_carrier_ty(&operand);
+        match carrier.map(|ty| self.normalized_type(ty.semantic_id())) {
+            Some(Type::Primitive(Primitive::Ascii)) => {
+                Some(self.assign_temp(MirValueKind::Operand(operand), textus, span))
+            }
+            Some(Type::BoundedString { .. } | Type::BoundedAscii { .. }) => {
+                let source_ty = carrier?;
+                Some(self.runtime_call_value(
+                    MirIntrinsic::Convert(MirConversion {
+                        store: None,
+                        flavor: MirConversionFlavor::Runtime,
+                        source_ty,
+                        target_ty: textus,
+                        params: Vec::new(),
+                        recovery: None,
+                        recovery_block: None,
+                        struct_defaults: Vec::new(),
+                    }),
+                    vec![operand],
+                    textus,
+                    span,
+                ))
+            }
+            _ => Some(operand),
+        }
+    }
+
+    fn widen_bounded_cord_value(&mut self, operand: MirOperand, span: super::Span) -> Option<MirOperand> {
+        let Some(source_ty) = self.operand_carrier_ty(&operand) else {
+            return Some(operand);
+        };
+        if !matches!(
+            self.normalized_type(source_ty.semantic_id()),
+            Type::BoundedString { .. } | Type::BoundedAscii { .. }
+        ) {
+            return Some(operand);
+        }
+        let target_ty = MirType::semantic(self.types.primitive(Primitive::String));
+        Some(self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty,
+                target_ty,
+                params: Vec::new(),
+                recovery: None,
+                recovery_block: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![operand],
+            target_ty,
+            span,
+        ))
     }
 
     fn lower_scaled_product(
@@ -341,12 +554,11 @@ impl FunctionBuilder<'_> {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        if self.is_absence_aware_nullable_field_predicate_op(op, lhs, rhs) {
-            self.errors.push(MirError::unsupported(
-                expr.span,
-                "absence-aware nullable field predicate lowering is not implemented yet",
-            ));
-            return None;
+        if self.is_absence_aware_nullable_field_predicate_op(op, lhs, rhs)
+            && !matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::Nil))
+            && !matches!(rhs.kind, HirExpressionKind::Literal(HirLiteral::Nil))
+        {
+            return self.lower_absence_aware_nullable_field_predicate(op, lhs, rhs, expr);
         }
         // A scalar operator over tensors is one elementwise lift; both operands are always
         // evaluated, so it precedes the short-circuit.

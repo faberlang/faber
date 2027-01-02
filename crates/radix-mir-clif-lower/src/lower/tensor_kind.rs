@@ -120,7 +120,8 @@ pub(crate) fn packed_tensor_kind_code(table: &TypeTable, element: TypeId) -> Opt
 pub(crate) fn optional_tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
         Type::Option(inner)
-            if dense_kind_code(table, *inner).is_some()
+            if (dense_kind_code(table, *inner).is_some()
+                || matches!(resolve(table, *inner), Type::Primitive(Primitive::String)))
                 && !matches!(
                     resolve(table, *inner),
                     Type::SizedNumeric(Primitive::Int, NumericWidth::DecimalBits(_))

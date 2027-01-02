@@ -836,6 +836,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_validate_compact_field(
                 && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
                 && values.iter().all(|&b| b <= 1)
         }
+        (DenseKind::Opt, Cells::Raw(DenseKind::Opt, values)) => {
+            values.len() == expected_len_usize
+                && (values.as_ptr() as usize).is_multiple_of(elem_align_usize)
+        }
         _ => false,
     };
     if !aligned_and_sized {

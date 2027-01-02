@@ -854,15 +854,53 @@ pub fn masked_field_domain_layout(
     })
 }
 
-/// Element kinds admitted by compact host field views (`#4442`, `#4444`):
-/// native dense scalars or bounded finite mapping points stored as canonical
-/// fixed-width unsigned ordinals while preserving nominal `point<M>` identity.
+/// Nullable element kinds admitted by compact host field views (`#4963`):
+/// stored in a dense `TENSOR_KIND_OPT` backing (`0` for `none`, live `Present` box
+/// pointer when present) so presence and payload are strictly distinct (including
+/// `none` vs `0` and `none` vs present `""`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CompactNullableFieldKind {
+    /// Nullable native dense scalar (`Option<T>`).
+    Scalar(CompactScalarFieldKind),
+    /// Nullable UTF-8 `string` (`Option<string>`).
+    String,
+}
+
+/// Classify a field element type as a host-supported nullable compact element
+/// (`T ∪ none` over a native dense scalar or `string`, `#4963`).
+#[must_use]
+pub fn compact_nullable_field_kind(
+    types: &TypeTable,
+    element: TypeId,
+) -> Option<CompactNullableFieldKind> {
+    use crate::{Primitive, Type};
+    let peeled = types.peel_access_marker(element).1;
+    let inner = types.nullable_inner(peeled)?;
+    let mut current = types.peel_access_marker(inner).1;
+    loop {
+        match types.get(current) {
+            Type::Alias(_, next) => current = types.peel_access_marker(*next).1,
+            Type::Primitive(Primitive::String) => return Some(CompactNullableFieldKind::String),
+            _ => {
+                return compact_scalar_field_kind(types, current)
+                    .map(CompactNullableFieldKind::Scalar);
+            }
+        }
+    }
+}
+
+/// Element kinds admitted by compact host field views (`#4442`, `#4444`, `#4963`):
+/// native dense scalars, bounded finite mapping points stored as canonical
+/// fixed-width unsigned ordinals while preserving nominal `point<M>` identity,
+/// or nullable scalars/`string` backed by `TENSOR_KIND_OPT`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CompactFieldElementKind {
     /// Native dense scalar cell (`#4442`).
     Scalar(CompactScalarFieldKind),
     /// Bounded finite mapping point packed into an unsigned dense carrier (`#4444`).
     MappingPoint(crate::space_mapping_point::BoundedMappingPointElement),
+    /// Nullable dense scalar or `string` stored in a boxed optional carrier (`#4963`).
+    Nullable(CompactNullableFieldKind),
 }
 
 impl CompactFieldElementKind {
@@ -872,6 +910,7 @@ impl CompactFieldElementKind {
         match self {
             Self::Scalar(kind) => kind.elem_bytes(),
             Self::MappingPoint(mapping) => mapping.carrier.elem_bytes(),
+            Self::Nullable(_) => 8,
         }
     }
 
@@ -881,19 +920,22 @@ impl CompactFieldElementKind {
         match self {
             Self::Scalar(kind) => kind.elem_align(),
             Self::MappingPoint(mapping) => mapping.carrier.elem_align(),
+            Self::Nullable(_) => 8,
         }
     }
 
-    /// Native dense backing scalar kind for runtime validation.
+    /// Native dense backing scalar kind for runtime validation, or `None` for
+    /// boxed optional (`TENSOR_KIND_OPT`) nullable fields.
     #[must_use]
-    pub const fn backing_scalar_kind(self) -> CompactScalarFieldKind {
+    pub const fn backing_scalar_kind(self) -> Option<CompactScalarFieldKind> {
         match self {
-            Self::Scalar(kind) => kind,
-            Self::MappingPoint(mapping) => match mapping.carrier {
+            Self::Scalar(kind) => Some(kind),
+            Self::MappingPoint(mapping) => Some(match mapping.carrier {
                 crate::space_mapping_point::MappingPointCarrier::U8 => CompactScalarFieldKind::U8,
                 crate::space_mapping_point::MappingPointCarrier::U32 => CompactScalarFieldKind::U32,
                 crate::space_mapping_point::MappingPointCarrier::U64 => CompactScalarFieldKind::U64,
-            },
+            }),
+            Self::Nullable(_) => None,
         }
     }
 
@@ -902,7 +944,7 @@ impl CompactFieldElementKind {
     #[must_use]
     pub const fn validation_cardinality_limit(self) -> u64 {
         match self {
-            Self::Scalar(_) => 0,
+            Self::Scalar(_) | Self::Nullable(_) => 0,
             Self::MappingPoint(mapping) => mapping.validation_cardinality_limit(),
         }
     }
@@ -928,12 +970,16 @@ impl CompactFieldElementKind {
                     mapping.carrier,
                 )
             }
+            Self::Nullable(kind) => {
+                compact_nullable_field_kind(types, src_elem) == Some(kind)
+                    && types.equals(src_elem, dst_elem)
+            }
         }
     }
 }
 
-/// Classify a field element type as a host-supported compact scalar or bounded
-/// finite mapping point element (`#4442`, `#4444`).
+/// Classify a field element type as a host-supported compact scalar, bounded
+/// finite mapping point, or nullable scalar/`string` element (`#4442`, `#4444`, `#4963`).
 #[must_use]
 pub fn compact_field_element_kind(
     types: &TypeTable,
@@ -942,17 +988,20 @@ pub fn compact_field_element_kind(
     if let Some(kind) = compact_scalar_field_kind(types, element) {
         return Some(CompactFieldElementKind::Scalar(kind));
     }
+    if let Some(kind) = compact_nullable_field_kind(types, element) {
+        return Some(CompactFieldElementKind::Nullable(kind));
+    }
     crate::space_mapping_point::bounded_mapping_point_element(types, element)
         .map(CompactFieldElementKind::MappingPoint)
 }
 
 /// Return the physical element type stored inside a compact field's backing tensor:
-/// `element` itself for dense scalars, or the already-interned fixed-width unsigned
-/// carrier (`u8`/`u32`/`u64`) for bounded mapping points.
+/// `element` itself for dense scalars and nullable elements, or the already-interned
+/// fixed-width unsigned carrier (`u8`/`u32`/`u64`) for bounded mapping points.
 #[must_use]
 pub fn compact_field_carrier_type(types: &TypeTable, element: TypeId) -> Option<TypeId> {
     match compact_field_element_kind(types, element)? {
-        CompactFieldElementKind::Scalar(_) => Some(element),
+        CompactFieldElementKind::Scalar(_) | CompactFieldElementKind::Nullable(_) => Some(element),
         CompactFieldElementKind::MappingPoint(mapping) => {
             let width = mapping.carrier.numeric_width();
             types

@@ -252,17 +252,6 @@ impl FunctionBuilder<'_> {
             self.errors.push(MirError::unsupported(expr.span, message));
             return None;
         }
-        if self
-            .types
-            .nullable_inner(self.types.peel_access_marker(element).1)
-            .is_some()
-        {
-            self.errors.push(MirError::unsupported(
-                expr.span,
-                "nullable domain-indexed field read lowering is not implemented yet",
-            ));
-            return None;
-        }
         let (kind, descriptor) = match layout {
             FieldLayout::Compact => {
                 let (kind, descriptor) = self.require_supported_compact_field(&domain, element, expr.span)?;
@@ -285,7 +274,7 @@ impl FunctionBuilder<'_> {
             FieldLayout::Masked => self.lower_field_indices(&descriptor, index, expr.id, expr.span)?,
         };
         match kind {
-            CompactFieldElementKind::Scalar(_) => Some(self.runtime_call_value(
+            CompactFieldElementKind::Scalar(_) | CompactFieldElementKind::Nullable(_) => Some(self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::TensorGet),
                 vec![receiver, coord],
                 elem_ty,
@@ -357,17 +346,6 @@ impl FunctionBuilder<'_> {
             self.errors.push(MirError::unsupported(span, message));
             return None;
         }
-        if self
-            .types
-            .nullable_inner(self.types.peel_access_marker(element).1)
-            .is_some()
-        {
-            self.errors.push(MirError::unsupported(
-                span,
-                "nullable domain-indexed field write lowering is not implemented yet",
-            ));
-            return None;
-        }
         let (kind, descriptor) = match layout {
             FieldLayout::Compact => self.require_supported_compact_field(&domain, element, span)?,
             FieldLayout::Masked => {
@@ -380,7 +358,9 @@ impl FunctionBuilder<'_> {
             FieldLayout::Compact => {
                 let ordinal = self.lower_field_ordinal(&descriptor, index, lhs.id, span)?;
                 let value = match kind {
-                    CompactFieldElementKind::Scalar(_) => self.lower_expr_value(rhs)?,
+                    CompactFieldElementKind::Scalar(_) | CompactFieldElementKind::Nullable(_) => {
+                        self.lower_expr_value(rhs)?
+                    }
                     CompactFieldElementKind::MappingPoint(mapping) => {
                         let Some(carrier_id) = compact_field_carrier_type(self.types, element) else {
                             self.errors

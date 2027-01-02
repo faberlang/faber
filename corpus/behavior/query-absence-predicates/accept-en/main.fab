@@ -1,117 +1,310 @@
 +++ toml
 locale = "en"
 category = "comparison"
-summary = "Absence-aware query predicates over nullable typed fields typecheck to bool in for and reduce filters without requiring presence guards; MIR lowering refuses with E0470 until execution lands."
-diagnostics = ["E0470"]
+origin = "faberlang/faber#4963"
+summary = "Two-valued absence-aware query predicates over nullable typed fields execute cleanly in for and reduce filters across ordering, equality, symmetric containment, negation, empty string vs none, zero vs none, hole vs none, and refreshed field states."
 
 [case.expect]
-check_only = true
-stderr_contains = "absence-aware nullable field predicate lowering is not implemented yet"
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
 
 +++ faber
-# Query D1/D2 (#4961, #4962) examples over BookId = [1, 2, 3]:
-#   prices: [10, 50, none]
-#   titles: ["Sailing", "Fishing", none]
-#   publishers: ["Penguin", "Orbit", none]
+# Query D1/D2/D3 (#4961, #4962, #4963) executable conformance over typed nullable fields.
 
 space BookId {
     axis unsigned id ∈ [1, 2, 3]
 }
 
-fn count_for_order_eq(field<BookId, signed ∪ none> price, field<BookId, string ∪ none> publisher) → unsigned {
-    mut unsigned hits ← 0
+space BookIdWithHole {
+    axis unsigned id ∈ [1, 2, 3, 4]
 
-    # Ordering: price > 25 selects {2}; price <= 25 selects {1}; !(price > 25) selects {1, 3}.
+    without id ≡ 3
+}
+
+space Pair {
+    axis unsigned id ∈ [1, 2]
+}
+
+space Item {
+    axis ascii[1] code ∈ ['A', 'B', 'C']
+}
+
+fn check_prices(field<BookId, signed ∪ none> price) → void {
+    mut unsigned gt_sum ← 0
+    mut unsigned le_sum ← 0
+    mut unsigned not_gt_sum ← 0
+    mut unsigned rev_gt_sum ← 0
+    mut signed present_total ← 0
+    mut unsigned present_count ← 0
+    mut unsigned absent_count ← 0
+
     for from BookId let id if price[id] ≻ 25 {
-        hits ← hits + 1
+        gt_sum ← gt_sum + id.id
     }
 
     for from BookId let id if price[id] ≼ 25 {
-        hits ← hits + 1
+        le_sum ← le_sum + id.id
     }
 
     for from BookId let id if ¬ (price[id] ≻ 25) {
-        hits ← hits + 1
+        not_gt_sum ← not_gt_sum + id.id
     }
 
     for from BookId let id if 25 ≺ price[id] {
-        hits ← hits + 1
+        rev_gt_sum ← rev_gt_sum + id.id
     }
 
-    # Equality: absent is unequal to every present value.
-    for from BookId let id if publisher[id] ≡ "Penguin" {
-        hits ← hits + 1
-    }
-
-    for from BookId let id if publisher[id] ≢ "Penguin" {
-        hits ← hits + 1
-    }
-
-    for from BookId let id if "Penguin" ≡ publisher[id] {
-        hits ← hits + 1
-    }
-
-    return hits
-}
-
-fn count_for_containment(field<BookId, signed ∪ none> price, field<BookId, string ∪ none> title) → unsigned {
-    mut unsigned hits ← 0
-
-    # Symmetric containment: absent container contains nothing.
-    for from BookId let id if title[id] ∋ "Sailing" {
-        hits ← hits + 1
-    }
-
-    for from BookId let id if "Sailing" ∈ title[id] {
-        hits ← hits + 1
-    }
-
-    for from BookId let id if title[id] ∌ "Sailing" {
-        hits ← hits + 1
-    }
-
-    for from BookId let id if "Sailing" ∉ title[id] {
-        hits ← hits + 1
-    }
-
-    # Explicit presence tests and guarded negative containment.
     for from BookId let id if price[id] ≢ null {
-        hits ← hits + 1
+        let signed p ← price[id] ⁇ 0
+        present_total ← present_total + p
+        present_count ← present_count + 1
     }
 
     for from BookId let id if price[id] ≡ null {
-        hits ← hits + 1
+        absent_count ← absent_count + 1
+    }
+
+    assert gt_sum ≡ 2
+    assert le_sum ≡ 1
+    assert not_gt_sum ≡ 4
+    assert rev_gt_sum ≡ 2
+    assert present_total ≡ 60
+    assert present_count ≡ 2
+    assert absent_count ≡ 1
+
+    let unsigned r_gt ← ∑ from BookId let id if price[id] ≻ 25 ∴ id.id
+    let unsigned r_le ← ∑ from BookId let id if price[id] ≼ 25 ∴ id.id
+    let unsigned r_not_gt ← ∑ from BookId let id if ¬ (price[id] ≻ 25) ∴ id.id
+    let unsigned r_present ← ∑ from BookId let id if price[id] ≢ null ∴ 1
+    let unsigned r_pop ← ∑ from BookId let id ∴ 1
+
+    assert r_gt ≡ 2
+    assert r_le ≡ 1
+    assert r_not_gt ≡ 4
+    assert r_present ≡ 2
+    assert r_pop ≡ 3
+}
+
+fn check_publishers(field<BookId, string ∪ none> publisher) → void {
+    mut unsigned eq_sum ← 0
+    mut unsigned rev_eq_sum ← 0
+    mut unsigned ne_sum ← 0
+
+    for from BookId let id if publisher[id] ≡ "Penguin" {
+        eq_sum ← eq_sum + id.id
+    }
+
+    for from BookId let id if "Penguin" ≡ publisher[id] {
+        rev_eq_sum ← rev_eq_sum + id.id
+    }
+
+    for from BookId let id if publisher[id] ≢ "Penguin" {
+        ne_sum ← ne_sum + id.id
+    }
+
+    assert eq_sum ≡ 1
+    assert rev_eq_sum ≡ 1
+    assert ne_sum ≡ 5
+
+    let unsigned r_eq ← ∑ from BookId let id if publisher[id] ≡ "Penguin" ∴ id.id
+    let unsigned r_ne ← ∑ from BookId let id if publisher[id] ≢ "Penguin" ∴ id.id
+
+    assert r_eq ≡ 1
+    assert r_ne ≡ 5
+}
+
+fn check_titles(field<BookId, string ∪ none> title) → void {
+    mut unsigned has_sum ← 0
+    mut unsigned in_sum ← 0
+    mut unsigned no_sum ← 0
+    mut unsigned not_in_sum ← 0
+    mut unsigned guarded_no_sum ← 0
+
+    for from BookId let id if title[id] ∋ "Sailing" {
+        has_sum ← has_sum + id.id
+    }
+
+    for from BookId let id if "Sailing" ∈ title[id] {
+        in_sum ← in_sum + id.id
+    }
+
+    for from BookId let id if title[id] ∌ "Sailing" {
+        no_sum ← no_sum + id.id
+    }
+
+    for from BookId let id if "Sailing" ∉ title[id] {
+        not_in_sum ← not_in_sum + id.id
     }
 
     for from BookId let id if title[id] ≢ null and title[id] ∌ "Sailing" {
-        hits ← hits + 1
+        guarded_no_sum ← guarded_no_sum + id.id
     }
 
-    return hits
+    assert has_sum ≡ 1
+    assert in_sum ≡ 1
+    assert no_sum ≡ 5
+    assert not_in_sum ≡ 5
+    assert guarded_no_sum ≡ 2
+
+    let unsigned r_has ← ∑ from BookId let id if title[id] ∋ "Sailing" ∴ id.id
+    let unsigned r_in ← ∑ from BookId let id if "Sailing" ∈ title[id] ∴ id.id
+    let unsigned r_no ← ∑ from BookId let id if title[id] ∌ "Sailing" ∴ id.id
+    let unsigned r_not_in ← ∑ from BookId let id if "Sailing" ∉ title[id] ∴ id.id
+    let unsigned r_guarded ← ∑ from BookId let id if title[id] ≢ null and title[id] ∌ "Sailing" ∴ id.id
+
+    assert r_has ≡ 1
+    assert r_in ≡ 1
+    assert r_no ≡ 5
+    assert r_not_in ≡ 5
+    assert r_guarded ≡ 2
 }
 
-fn count_reduce_predicates(field<BookId, signed ∪ none> price, field<BookId, string ∪ none> publisher, field<BookId, string ∪ none> title) → unsigned {
-    let unsigned gt ← ∑ from BookId let id if price[id] ≻ 25 ∴ 1
+fn check_empty_string_vs_none(field<Pair, string ∪ none> titles) → void {
+    # Point 1 holds present ""; point 2 holds none.
+    let unsigned in_empty ← ∑ from Pair let id if "" ∈ titles[id] ∴ id.id
+    let unsigned has_empty ← ∑ from Pair let id if titles[id] ∋ "" ∴ id.id
+    let unsigned not_in_empty ← ∑ from Pair let id if "" ∉ titles[id] ∴ id.id
+    let unsigned not_has_empty ← ∑ from Pair let id if titles[id] ∌ "" ∴ id.id
+    let unsigned present_only ← ∑ from Pair let id if titles[id] ≢ null ∴ id.id
+    let unsigned absent_only ← ∑ from Pair let id if titles[id] ≡ null ∴ id.id
 
-    let unsigned le ← ∑ from BookId let id if price[id] ≼ 25 ∴ 1
+    assert in_empty ≡ 1
+    assert has_empty ≡ 1
+    assert not_in_empty ≡ 2
+    assert not_has_empty ≡ 2
+    assert present_only ≡ 1
+    assert absent_only ≡ 2
+}
 
-    let unsigned not_gt ← ∑ from BookId let id if ¬ (price[id] ≻ 25) ∴ 1
+fn check_zero_vs_none(field<Pair, signed ∪ none> values) → void {
+    # Point 1 holds genuine 0; point 2 holds none.
+    let unsigned le_25 ← ∑ from Pair let id if values[id] ≼ 25 ∴ id.id
+    let unsigned not_gt_25 ← ∑ from Pair let id if ¬ (values[id] ≻ 25) ∴ id.id
+    let unsigned eq_zero ← ∑ from Pair let id if values[id] ≡ 0 ∴ id.id
+    let unsigned ne_zero ← ∑ from Pair let id if values[id] ≢ 0 ∴ id.id
+    let unsigned present_only ← ∑ from Pair let id if values[id] ≢ null ∴ id.id
+    let unsigned absent_only ← ∑ from Pair let id if values[id] ≡ null ∴ id.id
+    let unsigned present_count ← ∑ from Pair let id if values[id] ≢ null ∴ 1
+    let unsigned pop ← ∑ from Pair let id ∴ 1
 
-    let unsigned eq_pub ← ∑ from BookId let id if publisher[id] ≡ "Penguin" ∴ 1
+    assert le_25 ≡ 1
+    assert not_gt_25 ≡ 3
+    assert eq_zero ≡ 1
+    assert ne_zero ≡ 2
+    assert present_only ≡ 1
+    assert absent_only ≡ 2
+    assert present_count ≡ 1
+    assert pop ≡ 2
+}
 
-    let unsigned ne_pub ← ∑ from BookId let id if publisher[id] ≢ "Penguin" ∴ 1
+fn check_hole_vs_none(field<BookIdWithHole, signed ∪ none> price) → void {
+    # Admitted points are [1, 2, 4] with prices [10, 50, none]; id=3 is a space hole.
+    assert BookIdWithHole.capacity() ≡ 4
+    assert BookIdWithHole.length() ≡ 3
 
-    let unsigned has_sail ← ∑ from BookId let id if title[id] ∋ "Sailing" ∴ 1
+    let unsigned gt_25 ← ∑ from BookIdWithHole let id if price[id] ≻ 25 ∴ id.id
+    let unsigned le_25 ← ∑ from BookIdWithHole let id if price[id] ≼ 25 ∴ id.id
+    let unsigned not_gt_25 ← ∑ from BookIdWithHole let id if ¬ (price[id] ≻ 25) ∴ id.id
+    let unsigned pop ← ∑ from BookIdWithHole let id ∴ 1
 
-    let unsigned in_sail ← ∑ from BookId let id if "Sailing" ∈ title[id] ∴ 1
+    assert gt_25 ≡ 2
+    assert le_25 ≡ 1
+    assert not_gt_25 ≡ 5
+    assert pop ≡ 3
+}
 
-    let unsigned no_sail ← ∑ from BookId let id if title[id] ∌ "Sailing" ∴ 1
+fn below_twenty_mask(field<Item, signed ∪ none> price) → unsigned {
+    mut unsigned mask ← 0
+    mut unsigned rev_mask ← 0
 
-    let unsigned not_in_sail ← ∑ from BookId let id if "Sailing" ∉ title[id] ∴ 1
+    for from Item let p if price[p] ≺ 20 {
+        if p.code ≡ 'A' {
+            mask ← mask + 1
+        }
+        elif p.code ≡ 'B' {
+            mask ← mask + 2
+        }
+        else {
+            mask ← mask + 4
+        }
+    }
 
-    let unsigned present_only ← ∑ from BookId let id if price[id] ≢ null ∴ 1
+    # Second predicate sharing the same stable field input agrees completely.
+    for from Item let p if 20 ≻ price[p] {
+        if p.code ≡ 'A' {
+            rev_mask ← rev_mask + 1
+        }
+        elif p.code ≡ 'B' {
+            rev_mask ← rev_mask + 2
+        }
+        else {
+            rev_mask ← rev_mask + 4
+        }
+    }
 
-    let unsigned guarded_no_sail ← ∑ from BookId let id if title[id] ≢ null and title[id] ∌ "Sailing" ∴ 1
+    assert mask ≡ rev_mask
+    return mask
+}
 
-    return gt + le + not_gt + eq_pub + ne_pub + has_sail + in_sail + no_sail + not_in_sail + present_only + guarded_no_sail
+main {
+    do {
+        let list<signed ∪ none> prices_list ← [10, 50, null]
+        let list<string ∪ none> publishers_list ← ["Penguin", "Orbit", null]
+        let list<string ∪ none> titles_list ← ["Sailing", "Fishing", null]
+        let tensor<signed ∪ none, [3]> raw_prices ↤ prices_list
+        let tensor<string ∪ none, [3]> raw_publishers ↤ publishers_list
+        let tensor<string ∪ none, [3]> raw_titles ↤ titles_list
+        let field<BookId, signed ∪ none> price ↤ raw_prices
+        let field<BookId, string ∪ none> publisher ↤ raw_publishers
+        let field<BookId, string ∪ none> title ↤ raw_titles
+
+        check_prices(price)
+        check_publishers(publisher)
+        check_titles(title)
+
+        let list<string ∪ none> empty_list ← ["", null]
+        let tensor<string ∪ none, [2]> raw_empty ↤ empty_list
+        let field<Pair, string ∪ none> empty_vs_none ↤ raw_empty
+        check_empty_string_vs_none(empty_vs_none)
+
+        let list<signed ∪ none> zero_list ← [0, null]
+        let tensor<signed ∪ none, [2]> raw_zero ↤ zero_list
+        let field<Pair, signed ∪ none> zero_vs_none ↤ raw_zero
+        check_zero_vs_none(zero_vs_none)
+
+        let field<BookIdWithHole, signed ∪ none> holed_price ↤ raw_prices
+        check_hole_vs_none(holed_price)
+
+        # Three temporal depth states over A, B, C refreshed between evaluations.
+        let list<signed ∪ none> depth_list ← [10, 25, 15]
+        mut tensor<signed ∪ none, [3]> raw_depth ↤ depth_list
+        mut field<Item, signed ∪ none> depth_price ↤ raw_depth
+        assert below_twenty_mask(depth_price) ≡ 5
+
+        depth_price[Item[1]] ← 12
+        assert below_twenty_mask(depth_price) ≡ 7
+
+        depth_price[Item[2]] ← 30
+        assert below_twenty_mask(depth_price) ≡ 3
+    }
+    catch err {
+        panic "§"(err)
+    }
 }
