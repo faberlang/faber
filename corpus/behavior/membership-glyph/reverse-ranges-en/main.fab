@@ -40,6 +40,7 @@ main {
 
     # Integer flow narrowing on range reverse membership
     let signed probe ← 3
+
     if 0 ‥ 5 ∋ probe {
         assert probe ≽ 0 and probe ≺ 5
     }

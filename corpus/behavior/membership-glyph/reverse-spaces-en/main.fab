@@ -41,14 +41,17 @@ main {
     assert junior_count ≡ 4
 
     mut list<string> log ← []
+
     for from Worker let w {
         if w.team ≡ 2 and w.slot ≡ 0 {
             assert Senior ∋ trace_point(mut log, "P1", w)
         }
+
         if w.team ≡ 0 and w.slot ≡ 0 {
             assert Senior ∌ trace_point(mut log, "P2", w)
         }
     }
+
     assert log.length() ≡ 2
     assert log[0] ≡ "P2"
     assert log[1] ≡ "P1"

@@ -60,6 +60,7 @@ fn main_check() → void {
 
     let list<string> expected ← ["L1", "R1", "L2", "R2", "L3", "R3", "L4", "R4", "L5", "R5", "L6", "R6", "LO1", "HI1", "P1", "LO2", "HI2", "P2"]
     assert log.length() ≡ expected.length()
+
     for exclusive expected.length() let i {
         assert log[i] ≡ expected[i]
     }
