@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Query B8 (#5225): preserves checked slot indexing on `record_slot_sum` — an
+# invalid slot (-1) traps with the fatal bounds fault before any bucket access
+# and emits no output after the trap.
+class Row {
+    let i32 year
+    let i64 checkouts
+}
+
+@ public
+kernel record_slot_sum<size N, size K>(tensor<Row, [N]> rows, tensor<i32, [N]> slots) → tensor<i64, [K]> {
+    return ∑ from rows at [i] per [slots[i]] thread lane let a ∴ a.checkouts
+}
+
+main {
+    let list<Row> rows ← [Row { year ← 2012, checkouts ← 4 }, Row { year ← 2010, checkouts ← 3 }, Row { year ← 2012, checkouts ← 5 }]
+    let tensor<Row, [3]> row_tensor ↤ rows
+    let tensor<i32, [3]> bad_slots ↤ [0, -1, 0]
+    console.out ⇇ "§\n"(record_slot_sum<size 3, size 2>(row_tensor, bad_slots))
+    console.out ⇇ "AFTER_TRAP\n"
+}

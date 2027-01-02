@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Query B8 (#5225): direct zero-shape ABI rejection control. Passing zero-extent
+# tensors (`tensor<Row, [0]>`, `tensor<i32, [0]>`, `tensor<i64, [0]>`) directly
+# to `record_slot_sum` without the dispatch short-circuit fails E0478 during
+# device ABI synthesis.
+class Row {
+    let i32 year
+    let i64 checkouts
+}
+
+@ public
+kernel record_slot_sum<size N, size K>(tensor<Row, [N]> rows, tensor<i32, [N]> slots) → tensor<i64, [K]> {
+    return ∑ from rows at [i] per [slots[i]] thread lane let a ∴ a.checkouts
+}
+
+main {
+    let list<Row> row_list ← []
+    let list<i32> slot_list ← []
+    let tensor<Row, [0]> rows ↤ row_list
+    let tensor<i32, [0]> slots ↤ slot_list
+    let tensor<i64, [0]> out ← record_slot_sum<size 0, size 0>(rows, slots)
+    console.out ⇇ "§\n"(out)
+}

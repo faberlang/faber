@@ -1,0 +1,128 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# Query B8 (#5225): empty input branch routed through the shared prepared-key
+# and row-slot dispatch path. Short-circuits before positive-extent tensor
+# construction or kernel launch and matches the host reference.
+class Row {
+    let i32 year
+    let i64 checkouts
+}
+
+@ public
+kernel record_slot_sum<size N, size K>(tensor<Row, [N]> rows, tensor<i32, [N]> slots) → tensor<i64, [K]> {
+    return ∑ from rows at [i] per [slots[i]] thread lane let a ∴ a.checkouts
+}
+
+fn host_sum(list<Row> rows) → map<i32, i64> {
+    return ∑ from rows per [year] let a ∴ a.checkouts
+}
+
+fn filter_min_year(list<Row> rows, i32 min_year) → list<Row> {
+    mut list<Row> admitted ← []
+
+    for from rows let row {
+        if row.year ≻ min_year {
+            admitted.append(row)
+        }
+    }
+
+    return admitted
+}
+
+fn prepare_observed_keys(list<Row> rows) → list<i32> {
+    mut list<i32> keys ← []
+    mut map<i32, i32> seen ← empty
+
+    for from rows let row {
+        if row.year ∉ seen {
+            seen[row.year] ↤ (keys.length()) ⊥ 0
+            keys.append(row.year)
+        }
+    }
+
+    return keys
+}
+
+fn prepare_row_slots(list<Row> rows, list<i32> keys) → list<i32> {
+    mut map<i32, i32> slot_of ← empty
+    mut i32 idx ← 0
+
+    for from keys let key {
+        slot_of[key] ← idx
+        idx ↑
+    }
+
+    mut list<i32> slots ← []
+
+    for from rows let row {
+        slots.append(slot_of[row.year])
+    }
+
+    return slots
+}
+
+fn collect_keyed_totals(list<i32> keys, list<i64> totals) → map<i32, i64> {
+    mut map<i32, i64> out ← empty
+
+    for exclusive keys.length() let idx {
+        out[keys[idx]] ← totals[idx]
+    }
+
+    return out
+}
+
+fn dispatch_record_sum(list<Row> rows, i32 min_year) → map<i32, i64> ⇥ string ∪ ConversionFault {
+    let list<Row> admitted ← filter_min_year(rows, min_year)
+    let list<i32> keys ← prepare_observed_keys(admitted)
+    let list<i32> slot_list ← prepare_row_slots(admitted, keys)
+
+    if admitted.length() ≡ 0 or keys.length() ≡ 0 {
+        return empty
+    }
+
+    let size N ← admitted.length()
+    let tensor<Row, [size N]> row_tensor ↤ admitted
+    let tensor<i32, [size N]> slot_tensor ↤ slot_list
+
+    switch keys.length() {
+        case 1 then return collect_keyed_totals(keys, record_slot_sum<size N, size 1>(row_tensor, slot_tensor).flatten())
+        case 2 then return collect_keyed_totals(keys, record_slot_sum<size N, size 2>(row_tensor, slot_tensor).flatten())
+        case 3 then return collect_keyed_totals(keys, record_slot_sum<size N, size 3>(row_tensor, slot_tensor).flatten())
+        default then throw "unsupported key count"
+    }
+}
+
+fn assert_map_parity(map<i32, i64> dev_map, map<i32, i64> host_map) → void {
+    assert dev_map.length() ≡ host_map.length()
+
+    for ref host_map let k {
+        assert k ∈ dev_map
+        assert dev_map[k] ≡ host_map[k]
+    }
+
+    for ref dev_map let k {
+        assert k ∈ host_map
+    }
+}
+
+main {
+    let i32 y2011 ← 2011
+    let list<Row> none_rows ← []
+    let list<i32> keys ← prepare_observed_keys(none_rows)
+    let map<i32, i64> dev_map ← dispatch_record_sum(none_rows, 0)
+    let map<i32, i64> host_map ← host_sum(none_rows)
+    assert keys.length() ≡ 0
+    assert dev_map.length() ≡ 0
+    assert host_map.length() ≡ 0
+    assert y2011 ∉ dev_map
+    assert dev_map.get(y2011) ≡ null
+    assert_map_parity(dev_map, host_map)
+    console.out ⇇ "empty: keys=§ dev=§ host=§\n"(keys.length(), dev_map.length(), host_map.length())
+}
+
++++ text stdout
+empty: keys=0 dev=0 host=0
