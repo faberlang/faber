@@ -1,14 +1,15 @@
 //! Proof helper admitting static `f32` returned-tensor kernels with verified `TensorExpand` reads.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::collection_recipe_ops::is_elementwise_collection_op;
+use crate::local_ty::operand_ty;
 use crate::tensor_expansion::{TensorExpansion, fold_expansion_witnesses};
 use crate::tensor_type::{is_default_float_type, is_kernel_element_layout, tensor_literal_dims};
 use crate::{
-    MirCollectionOp, MirFunction, MirIntrinsic, MirLayoutKind, MirLocalId, MirOperand,
-    MirParamMode, MirPlaceBase, MirScalarLayout, MirStatementKind, MirTempId, MirTerminatorKind,
-    MirType, MirValidationContext, MirValueId, MirValueKind,
+    MirCollectionOp, MirConstant, MirFunction, MirIntrinsic, MirLayoutKind, MirLocalId, MirOperand,
+    MirParamMode, MirPlaceBase, MirScalarLayout, MirStatement, MirStatementKind, MirTempId,
+    MirTerminatorKind, MirType, MirValidationContext, MirValueId, MirValueKind,
 };
 
 use super::{device_view_element_count, tensor_element_type, vector_param_layout};
@@ -39,33 +40,297 @@ fn is_f32_scalar_type(ty: MirType, validation: &MirValidationContext<'_>) -> boo
         )
 }
 
-fn record_live_operand(
+fn is_f32_tensor_with_shape(
+    ty: MirType,
+    expected_shape: &[u64],
+    validation: &MirValidationContext<'_>,
+) -> bool {
+    let Some(elem) = tensor_element_type(ty, validation) else {
+        return false;
+    };
+    if !is_f32_scalar_type(elem, validation) {
+        return false;
+    }
+    tensor_literal_dims(ty, validation).ok().as_deref() == Some(expected_shape)
+}
+
+fn is_f32_tensor_or_scalar(
+    ty: MirType,
+    expected_shape: &[u64],
+    validation: &MirValidationContext<'_>,
+) -> bool {
+    is_f32_scalar_type(ty, validation) || is_f32_tensor_with_shape(ty, expected_shape, validation)
+}
+
+struct LiveTracker<'a> {
+    slots: &'a mut BTreeSet<Slot>,
+    values: &'a mut BTreeSet<MirValueId>,
+    expanded_reads: &'a mut BTreeSet<MirLocalId>,
+}
+
+fn check_non_expanded_operand(
+    function: &MirFunction,
     operand: &MirOperand,
-    unequal_params: &BTreeMap<MirLocalId, Vec<u64>>,
-    live_slots: &mut BTreeSet<Slot>,
-    live_values: &mut BTreeSet<MirValueId>,
+    return_shape: &[u64],
+    unequal_params: &BTreeSet<MirLocalId>,
+    validation: &MirValidationContext<'_>,
+    tracker: Option<&mut LiveTracker<'_>>,
 ) -> bool {
     match operand {
         MirOperand::Place(place) => {
             if !place.projections.is_empty() {
                 return false;
             }
-            if matches!(place.base, MirPlaceBase::Local(local) if unequal_params.contains_key(&local))
-            {
+            if matches!(place.base, MirPlaceBase::Local(local) if unequal_params.contains(&local)) {
                 return false;
             }
-            live_slots.insert(Slot::from_base(&place.base));
+            let Some(ty) = operand_ty(function, operand) else {
+                return false;
+            };
+            if !is_f32_tensor_or_scalar(ty, return_shape, validation) {
+                return false;
+            }
+            if let Some(tracker) = tracker {
+                tracker.slots.insert(Slot::from_base(&place.base));
+            }
             true
         }
         MirOperand::Temp(temp) => {
-            live_slots.insert(Slot::Temp(*temp));
+            let Some(ty) = operand_ty(function, operand) else {
+                return false;
+            };
+            if !is_f32_tensor_or_scalar(ty, return_shape, validation) {
+                return false;
+            }
+            if let Some(tracker) = tracker {
+                tracker.slots.insert(Slot::Temp(*temp));
+            }
             true
         }
         MirOperand::Value(value) => {
-            live_values.insert(*value);
+            let Some(ty) = operand_ty(function, operand) else {
+                return false;
+            };
+            if !is_f32_tensor_or_scalar(ty, return_shape, validation) {
+                return false;
+            }
+            if let Some(tracker) = tracker {
+                tracker.values.insert(*value);
+            }
             true
         }
-        MirOperand::Constant(_) => true,
+        MirOperand::Constant(constant) => matches!(constant, MirConstant::Float(_)),
+    }
+}
+
+fn validate_tensor_expand_call(
+    folded: &MirFunction,
+    call: &crate::MirRuntimeCall,
+    return_shape: &[u64],
+    validation: &MirValidationContext<'_>,
+) -> Option<MirLocalId> {
+    let expansion = TensorExpansion::for_call(folded, call, validation)?;
+    if expansion.result_shape != return_shape {
+        return None;
+    }
+    if !is_f32_tensor_with_shape(call.return_ty, return_shape, validation) {
+        return None;
+    }
+    let MirOperand::Place(source_place) = call.args.first()? else {
+        return None;
+    };
+    if !source_place.projections.is_empty() {
+        return None;
+    }
+    let MirPlaceBase::Local(source_local) = source_place.base else {
+        return None;
+    };
+    let param = folded
+        .params
+        .iter()
+        .find(|param| param.local == source_local)?;
+    if !matches!(param.mode, MirParamMode::Owned | MirParamMode::Ref) {
+        return None;
+    }
+    if !is_f32_tensor_with_shape(param.ty, &expansion.source_shape, validation) {
+        return None;
+    }
+    Some(source_local)
+}
+
+fn validate_statement(
+    folded: &MirFunction,
+    statement: &MirStatement,
+    return_shape: &[u64],
+    param_locals: &BTreeSet<MirLocalId>,
+    unequal_params: &BTreeSet<MirLocalId>,
+    validation: &MirValidationContext<'_>,
+    mut tracker: Option<&mut LiveTracker<'_>>,
+) -> bool {
+    if matches!(statement.kind, MirStatementKind::Call { .. }) {
+        return false;
+    }
+    let Some(destination) = crate::read_analysis::statement_destination_place(statement) else {
+        return false;
+    };
+    if !destination.projections.is_empty() {
+        return false;
+    }
+    if matches!(destination.base, MirPlaceBase::Local(local) if param_locals.contains(&local)) {
+        return false;
+    }
+    let dest_operand = match &destination.base {
+        MirPlaceBase::Local(local) => MirOperand::Place(crate::MirPlace::local(*local)),
+        MirPlaceBase::Temp(temp) => MirOperand::Temp(*temp),
+    };
+    let Some(dest_ty) = operand_ty(folded, &dest_operand) else {
+        return false;
+    };
+    if !is_f32_tensor_or_scalar(dest_ty, return_shape, validation) {
+        return false;
+    }
+
+    match &statement.kind {
+        MirStatementKind::Assign { value, .. } => {
+            if !is_f32_tensor_or_scalar(value.ty, return_shape, validation) {
+                return false;
+            }
+            match &value.kind {
+                MirValueKind::Operand(operand) | MirValueKind::Unary { operand, .. } => {
+                    check_non_expanded_operand(
+                        folded,
+                        operand,
+                        return_shape,
+                        unequal_params,
+                        validation,
+                        tracker,
+                    )
+                }
+                MirValueKind::Binary { lhs, rhs, .. } => {
+                    check_non_expanded_operand(
+                        folded,
+                        lhs,
+                        return_shape,
+                        unequal_params,
+                        validation,
+                        tracker.as_deref_mut(),
+                    ) && check_non_expanded_operand(
+                        folded,
+                        rhs,
+                        return_shape,
+                        unequal_params,
+                        validation,
+                        tracker,
+                    )
+                }
+                MirValueKind::Closure(_)
+                | MirValueKind::Option(_)
+                | MirValueKind::TensorExtent { .. } => false,
+            }
+        }
+        MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+            MirIntrinsic::Collection(MirCollectionOp::TensorExpand) => {
+                let Some(source_local) =
+                    validate_tensor_expand_call(folded, call, return_shape, validation)
+                else {
+                    return false;
+                };
+                if let Some(tracker) = tracker {
+                    // Only `call.args[0]` supplies element values; `call.args[1]` is a shape
+                    // witness only and never enters the value read set.
+                    tracker.slots.insert(Slot::Local(source_local));
+                    if unequal_params.contains(&source_local) {
+                        tracker.expanded_reads.insert(source_local);
+                    }
+                }
+                true
+            }
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill) => {
+                if !is_f32_tensor_with_shape(call.return_ty, return_shape, validation) {
+                    return false;
+                }
+                let Some((receiver, [scalar])) = call.args.split_first() else {
+                    return false;
+                };
+                let scalar_ok = match scalar {
+                    MirOperand::Constant(constant) => matches!(constant, MirConstant::Float(_)),
+                    _ => operand_ty(folded, scalar)
+                        .is_some_and(|ty| is_f32_scalar_type(ty, validation)),
+                };
+                check_non_expanded_operand(
+                    folded,
+                    receiver,
+                    return_shape,
+                    unequal_params,
+                    validation,
+                    tracker.as_deref_mut(),
+                ) && scalar_ok
+                    && check_non_expanded_operand(
+                        folded,
+                        scalar,
+                        return_shape,
+                        unequal_params,
+                        validation,
+                        tracker,
+                    )
+            }
+            MirIntrinsic::Collection(op)
+                if is_elementwise_collection_op(*op)
+                    && !matches!(
+                        op,
+                        MirCollectionOp::TensorExpand | MirCollectionOp::TensorShift
+                    ) =>
+            {
+                if !is_f32_tensor_with_shape(call.return_ty, return_shape, validation) {
+                    return false;
+                }
+                call.args.iter().all(|arg| {
+                    check_non_expanded_operand(
+                        folded,
+                        arg,
+                        return_shape,
+                        unequal_params,
+                        validation,
+                        tracker.as_deref_mut(),
+                    )
+                })
+            }
+            MirIntrinsic::TensorLift(_) => {
+                if !is_f32_tensor_with_shape(call.return_ty, return_shape, validation) {
+                    return false;
+                }
+                call.args.iter().all(|arg| {
+                    check_non_expanded_operand(
+                        folded,
+                        arg,
+                        return_shape,
+                        unequal_params,
+                        validation,
+                        tracker.as_deref_mut(),
+                    )
+                })
+            }
+            MirIntrinsic::Convert(conversion) => {
+                if !is_f32_tensor_or_scalar(call.return_ty, return_shape, validation)
+                    || !is_f32_tensor_or_scalar(conversion.source_ty, return_shape, validation)
+                    || !is_f32_tensor_or_scalar(conversion.target_ty, return_shape, validation)
+                {
+                    return false;
+                }
+                call.args.iter().all(|arg| {
+                    check_non_expanded_operand(
+                        folded,
+                        arg,
+                        return_shape,
+                        unequal_params,
+                        validation,
+                        tracker.as_deref_mut(),
+                    )
+                })
+            }
+            _ => false,
+        },
+        MirStatementKind::Construct { .. } | MirStatementKind::Call { .. } => false,
     }
 }
 
@@ -74,7 +339,8 @@ fn record_live_operand(
 ///
 /// Fails closed (`false`) on multi-block functions, non-`f32` or non-static tensor types,
 /// `MutRef` parameters, witness-fold errors, incompatible expansion shapes, direct/unexpanded
-/// reads of an unequal-count input, unused unequal-count inputs, or non-elementwise/impure ops.
+/// reads of an unequal-count input, unused unequal-count inputs, or non-elementwise/impure ops
+/// anywhere in the block (including dead statements).
 pub(super) fn is_proven_expanded_return_kernel(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -94,16 +360,13 @@ pub(super) fn is_proven_expanded_return_kernel(
         return false;
     }
 
-    let Some(return_elem) = tensor_element_type(function.return_ty, validation) else {
-        return false;
-    };
-    if !is_f32_scalar_type(return_elem, validation) {
-        return false;
-    }
     let Ok(return_shape) = tensor_literal_dims(function.return_ty, validation) else {
         return false;
     };
     if return_shape.is_empty() || return_shape.contains(&0) {
+        return false;
+    }
+    if !is_f32_tensor_with_shape(function.return_ty, &return_shape, validation) {
         return false;
     }
     let Ok(return_element_count) = device_view_element_count(function.return_ty, validation) else {
@@ -128,7 +391,7 @@ pub(super) fn is_proven_expanded_return_kernel(
     };
 
     let mut param_locals = BTreeSet::new();
-    let mut unequal_params = BTreeMap::new();
+    let mut unequal_params = BTreeSet::new();
     for param in &folded.params {
         param_locals.insert(param.local);
         let Ok(layout) = validation.layouts.layout_for_type(param.ty) else {
@@ -148,19 +411,20 @@ pub(super) fn is_proven_expanded_return_kernel(
                     return false;
                 };
                 if count != return_element_count {
-                    let Some(elem) = tensor_element_type(param.ty, validation) else {
-                        return false;
-                    };
-                    if !is_f32_scalar_type(elem, validation) {
-                        return false;
-                    }
                     let Ok(shape) = tensor_literal_dims(param.ty, validation) else {
                         return false;
                     };
-                    if shape.is_empty() || shape.contains(&0) {
+                    if shape.is_empty()
+                        || shape.contains(&0)
+                        || shape
+                            .iter()
+                            .try_fold(1_u64, |acc, dim| acc.checked_mul(*dim))
+                            != Some(count)
+                        || !is_f32_tensor_with_shape(param.ty, &shape, validation)
+                    {
                         return false;
                     }
-                    unequal_params.insert(param.local, shape);
+                    unequal_params.insert(param.local);
                 }
             }
             _ => return false,
@@ -172,33 +436,30 @@ pub(super) fn is_proven_expanded_return_kernel(
 
     let mut live_slots = BTreeSet::new();
     let mut live_values = BTreeSet::new();
-    if !record_live_operand(
-        return_operand,
-        &unequal_params,
-        &mut live_slots,
-        &mut live_values,
-    ) {
+    let mut expanded_reads = BTreeSet::new();
+    {
+        let mut tracker = LiveTracker {
+            slots: &mut live_slots,
+            values: &mut live_values,
+            expanded_reads: &mut expanded_reads,
+        };
+        if !check_non_expanded_operand(
+            &folded,
+            return_operand,
+            &return_shape,
+            &unequal_params,
+            validation,
+            Some(&mut tracker),
+        ) {
+            return false;
+        }
+    }
+    if operand_ty(&folded, return_operand)
+        .is_none_or(|ty| !is_f32_tensor_with_shape(ty, &return_shape, validation))
+    {
         return false;
     }
 
-    // Refuse any side-effecting call, destination-free statement, projected write, or
-    // parameter write anywhere in the block before tracing the live elementwise slice.
-    for statement in &block.statements {
-        if matches!(statement.kind, MirStatementKind::Call { .. }) {
-            return false;
-        }
-        let Some(destination) = crate::read_analysis::statement_destination_place(statement) else {
-            return false;
-        };
-        if !destination.projections.is_empty() {
-            return false;
-        }
-        if matches!(destination.base, MirPlaceBase::Local(local) if param_locals.contains(&local)) {
-            return false;
-        }
-    }
-
-    let mut expanded_reads = BTreeSet::new();
     for statement in block.statements.iter().rev() {
         let (destination, own_value) = match &statement.kind {
             MirStatementKind::Assign { place, value } => (Some(place), Some(value.id)),
@@ -209,154 +470,26 @@ pub(super) fn is_proven_expanded_return_kernel(
         let is_live = destination
             .is_some_and(|place| live_slots.contains(&Slot::from_base(&place.base)))
             || own_value.is_some_and(|id| live_values.contains(&id));
-        if !is_live {
-            continue;
-        }
-
-        match &statement.kind {
-            MirStatementKind::Assign { value, .. } => match &value.kind {
-                MirValueKind::Operand(operand) | MirValueKind::Unary { operand, .. } => {
-                    if !record_live_operand(
-                        operand,
-                        &unequal_params,
-                        &mut live_slots,
-                        &mut live_values,
-                    ) {
-                        return false;
-                    }
-                }
-                MirValueKind::Binary { lhs, rhs, .. } => {
-                    if !record_live_operand(lhs, &unequal_params, &mut live_slots, &mut live_values)
-                        || !record_live_operand(
-                            rhs,
-                            &unequal_params,
-                            &mut live_slots,
-                            &mut live_values,
-                        )
-                    {
-                        return false;
-                    }
-                }
-                MirValueKind::Closure(_)
-                | MirValueKind::Option(_)
-                | MirValueKind::TensorExtent { .. } => return false,
-            },
-            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::Collection(MirCollectionOp::TensorExpand) => {
-                    let Some(expansion) = TensorExpansion::for_call(&folded, call, validation)
-                    else {
-                        return false;
-                    };
-                    if expansion.result_shape != return_shape {
-                        return false;
-                    }
-                    let Some(result_elem) = tensor_element_type(call.return_ty, validation) else {
-                        return false;
-                    };
-                    if !is_f32_scalar_type(result_elem, validation) {
-                        return false;
-                    }
-                    if tensor_literal_dims(call.return_ty, validation)
-                        .ok()
-                        .as_deref()
-                        != Some(return_shape.as_slice())
-                    {
-                        return false;
-                    }
-                    let Some(MirOperand::Place(source_place)) = call.args.first() else {
-                        return false;
-                    };
-                    if !source_place.projections.is_empty() {
-                        return false;
-                    }
-                    let MirPlaceBase::Local(source_local) = source_place.base else {
-                        return false;
-                    };
-                    let Some(param) = folded
-                        .params
-                        .iter()
-                        .find(|param| param.local == source_local)
-                    else {
-                        return false;
-                    };
-                    if !matches!(param.mode, MirParamMode::Owned | MirParamMode::Ref) {
-                        return false;
-                    }
-                    let Some(param_elem) = tensor_element_type(param.ty, validation) else {
-                        return false;
-                    };
-                    if !is_f32_scalar_type(param_elem, validation) {
-                        return false;
-                    }
-                    if tensor_literal_dims(param.ty, validation).ok().as_deref()
-                        != Some(expansion.source_shape.as_slice())
-                    {
-                        return false;
-                    }
-                    // Only `call.args[0]` supplies element values; `call.args[1]` is a shape
-                    // witness only and never enters the value read set.
-                    live_slots.insert(Slot::Local(source_local));
-                    if unequal_params.contains_key(&source_local) {
-                        expanded_reads.insert(source_local);
-                    }
-                }
-                MirIntrinsic::Collection(MirCollectionOp::TensorFill) => {
-                    let Some((receiver, rest)) = call.args.split_first() else {
-                        return false;
-                    };
-                    if matches!(receiver, MirOperand::Place(place) if matches!(place.base, MirPlaceBase::Local(local) if unequal_params.contains_key(&local)))
-                    {
-                        return false;
-                    }
-                    for arg in rest {
-                        if !record_live_operand(
-                            arg,
-                            &unequal_params,
-                            &mut live_slots,
-                            &mut live_values,
-                        ) {
-                            return false;
-                        }
-                    }
-                }
-                MirIntrinsic::Collection(op)
-                    if is_elementwise_collection_op(*op)
-                        && !matches!(
-                            op,
-                            MirCollectionOp::TensorExpand | MirCollectionOp::TensorShift
-                        ) =>
-                {
-                    for arg in &call.args {
-                        if !record_live_operand(
-                            arg,
-                            &unequal_params,
-                            &mut live_slots,
-                            &mut live_values,
-                        ) {
-                            return false;
-                        }
-                    }
-                }
-                MirIntrinsic::TensorLift(_) | MirIntrinsic::Convert(_) => {
-                    for arg in &call.args {
-                        if !record_live_operand(
-                            arg,
-                            &unequal_params,
-                            &mut live_slots,
-                            &mut live_values,
-                        ) {
-                            return false;
-                        }
-                    }
-                }
-                _ => return false,
-            },
-            MirStatementKind::Construct { .. } | MirStatementKind::Call { .. } => return false,
+        let mut tracker = LiveTracker {
+            slots: &mut live_slots,
+            values: &mut live_values,
+            expanded_reads: &mut expanded_reads,
+        };
+        if !validate_statement(
+            &folded,
+            statement,
+            &return_shape,
+            &param_locals,
+            &unequal_params,
+            validation,
+            is_live.then_some(&mut tracker),
+        ) {
+            return false;
         }
     }
 
     unequal_params
-        .keys()
+        .iter()
         .all(|local| expanded_reads.contains(local))
 }
 

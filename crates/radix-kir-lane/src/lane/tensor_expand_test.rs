@@ -802,6 +802,117 @@ fn tensor_expand_refuses_non_f32_writable_non_parameter_mismatched_and_non_eleme
             error,
             "a tensor expansion without a mutable output or proven returned tensor",
         );
+
+        // (a) Returned output with a MutRef parameter must refuse.
+        let mut mutref_param_fn = function.clone();
+        mutref_param_fn.params[0].mode = MirParamMode::MutRef;
+        let mutref_param_kernel = LaneKernel {
+            name: "return_buffer_with_mutref_param",
+            function: &mutref_param_fn,
+            signature: &signature,
+            context: &context,
+            domain: Some(0),
+            rank: 2,
+            nested_workgroup: None,
+            functions: &[],
+            recoverable: &[],
+            checked_slots: &[],
+        };
+        let error = lower_tensor_kernel(
+            &mutref_param_kernel,
+            &CollectionKernelPlan::Elementwise,
+            &Target::cranelift(),
+            KernelTier::Default,
+            Determinism::Bounded,
+        )
+        .expect_err("returned output with MutRef param must refuse");
+        assert_not_yet(
+            error,
+            "a tensor expansion without a mutable output or proven returned tensor",
+        );
+
+        // (b) Returned output with ReadWrite access or non-None source_local must refuse.
+        let mut rw_output_sig = signature.clone();
+        rw_output_sig.output.access = MirKernelResourceAccess::ReadWrite;
+        let rw_output_kernel = LaneKernel {
+            name: "return_buffer_readwrite_output",
+            function: &function,
+            signature: &rw_output_sig,
+            context: &context,
+            domain: Some(0),
+            rank: 2,
+            nested_workgroup: None,
+            functions: &[],
+            recoverable: &[],
+            checked_slots: &[],
+        };
+        let error = lower_tensor_kernel(
+            &rw_output_kernel,
+            &CollectionKernelPlan::Elementwise,
+            &Target::cranelift(),
+            KernelTier::Default,
+            Determinism::Bounded,
+        )
+        .expect_err("ReadWrite returned output must refuse");
+        assert_not_yet(
+            error,
+            "a tensor expansion without a mutable output or proven returned tensor",
+        );
+
+        let mut sourced_output_sig = signature.clone();
+        sourced_output_sig.output.source_local = Some(MirLocalId(99));
+        let sourced_output_kernel = LaneKernel {
+            name: "return_buffer_sourced_output",
+            function: &function,
+            signature: &sourced_output_sig,
+            context: &context,
+            domain: Some(0),
+            rank: 2,
+            nested_workgroup: None,
+            functions: &[],
+            recoverable: &[],
+            checked_slots: &[],
+        };
+        let error = lower_tensor_kernel(
+            &sourced_output_kernel,
+            &CollectionKernelPlan::Elementwise,
+            &Target::cranelift(),
+            KernelTier::Default,
+            Determinism::Bounded,
+        )
+        .expect_err("returned output with source_local must refuse");
+        assert_not_yet(
+            error,
+            "a tensor expansion without a mutable output or proven returned tensor",
+        );
+
+        // (c) Mixed mutable parameter + returned output (`outs = [mut_param, return_buf]`) must refuse.
+        let mut mixed_sig = signature.clone();
+        mixed_sig.input.access = MirKernelResourceAccess::ReadWrite;
+        let mixed_kernel = LaneKernel {
+            name: "return_buffer_mixed_outs",
+            function: &function,
+            signature: &mixed_sig,
+            context: &context,
+            domain: Some(0),
+            rank: 2,
+            nested_workgroup: None,
+            functions: &[],
+            recoverable: &[],
+            checked_slots: &[],
+        };
+        let error = lower_tensor_kernel(
+            &mixed_kernel,
+            &CollectionKernelPlan::Elementwise,
+            &Target::cranelift(),
+            KernelTier::Default,
+            Determinism::Bounded,
+        )
+        .expect_err("mixed mutable + returned outputs must refuse");
+        assert_not_yet(
+            error,
+            "a tensor expansion without a mutable output or proven returned tensor",
+        );
     }
     // 6. Non-parameter (computed local) source
     {

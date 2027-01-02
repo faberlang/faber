@@ -174,22 +174,28 @@ impl Lowering<'_> {
                 ));
             }
         } else {
-            let return_dims = self.projection.outs[0]
+            let out_dims = self.projection.outs[0]
                 .shape
                 .as_deref()
-                .and_then(literal_dims)
-                .or_else(|| {
-                    tensor_axes(self.kernel.context, self.kernel.function.return_ty)
-                        .as_deref()
-                        .and_then(literal_dims)
+                .map(|axes| {
+                    literal_dims(axes).ok_or_else(|| {
+                        not_yet("a tensor expansion in a run-time or unshaped result domain")
+                    })
                 })
+                .transpose()?;
+            let return_dims = tensor_axes(self.kernel.context, self.kernel.function.return_ty)
+                .as_deref()
+                .and_then(literal_dims)
                 .ok_or_else(|| {
                     not_yet("a tensor expansion in a run-time or unshaped result domain")
                 })?;
             if domain_dims
                 .as_ref()
-                .is_some_and(|dims| dims != &return_dims)
-                || expansion.result_shape != return_dims
+                .is_some_and(|dims| dims != &expansion.result_shape)
+                || out_dims
+                    .as_ref()
+                    .is_some_and(|dims| dims != &expansion.result_shape)
+                || return_dims != expansion.result_shape
             {
                 return Err(not_yet(
                     "a tensor expansion whose result shape disagrees with the kernel output shape",

@@ -523,4 +523,136 @@ fn expanded_return_preserves_element_mismatch_on_unproven_and_mixed_cases() {
             .expect_err("multi-block expanded return must refuse");
         assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
     }
+
+    // 8. Dead unexpanded TensorSub(x, means) still fails closed
+    {
+        let mut types = TypeTable::new();
+        let (mut function, x_ty, _means_ty, _elem_ty, _) = expanded_center_function(
+            &mut types,
+            Primitive::Float,
+            NumericWidth::F32,
+            &[2, 3],
+            &[2, 1],
+            true,
+        );
+        let span = Span::default();
+        function.locals.push(MirLocal {
+            id: MirLocalId(3),
+            name: None,
+            ty: x_ty,
+            mutable: false,
+            span,
+        });
+        function.blocks[0].statements.push(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(3))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorSub),
+                    args: vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    ],
+                    return_ty: x_ty,
+                },
+            },
+            span,
+        });
+        let validation = device_validation(&types);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("dead unexpanded subtraction of smaller input must refuse");
+        assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
+    }
+
+    // 9. Dead TensorSum / TensorMatMul still fail closed
+    for op in [MirCollectionOp::Sum, MirCollectionOp::TensorMatMul] {
+        let mut types = TypeTable::new();
+        let (mut function, x_ty, _means_ty, elem_ty, _) = expanded_center_function(
+            &mut types,
+            Primitive::Float,
+            NumericWidth::F32,
+            &[2, 3],
+            &[2, 1],
+            true,
+        );
+        let span = Span::default();
+        let dead_ty = if op == MirCollectionOp::Sum {
+            elem_ty
+        } else {
+            x_ty
+        };
+        function.locals.push(MirLocal {
+            id: MirLocalId(3),
+            name: None,
+            ty: dead_ty,
+            mutable: false,
+            span,
+        });
+        function.blocks[0].statements.push(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(3))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(op),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                    return_ty: dead_ty,
+                },
+            },
+            span,
+        });
+        let validation = device_validation(&types);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("dead non-elementwise op must refuse");
+        assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
+    }
+
+    // 10. Aliasing `let t = means; TensorFill(t, 0.0)` must fail closed
+    {
+        let mut types = TypeTable::new();
+        let (mut function, x_ty, means_ty, elem_ty, _) = expanded_center_function(
+            &mut types,
+            Primitive::Float,
+            NumericWidth::F32,
+            &[2, 3],
+            &[2, 1],
+            true,
+        );
+        let span = Span::default();
+        function.locals.push(MirLocal {
+            id: MirLocalId(3),
+            name: None,
+            ty: means_ty,
+            mutable: false,
+            span,
+        });
+        function.blocks[0].statements.push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(3)),
+                value: MirValue {
+                    id: MirValueId(1),
+                    kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+                    ty: means_ty,
+                    span,
+                },
+            },
+            span,
+        });
+        function.blocks[0].statements.push(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(2))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+                    args: vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                        MirOperand::Constant(crate::MirConstant::Float(0.0)),
+                    ],
+                    return_ty: x_ty,
+                },
+            },
+            span,
+        });
+        let _ = elem_ty;
+        let validation = device_validation(&types);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("aliased TensorFill receiver from smaller input must refuse");
+        assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
+    }
 }
