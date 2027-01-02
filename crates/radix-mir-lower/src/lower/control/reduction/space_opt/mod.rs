@@ -7,6 +7,7 @@ pub mod host_prep;
 pub mod layout;
 pub mod normalize;
 pub mod plan;
+pub mod prefix_bounds;
 pub mod range_proof;
 pub mod row_factors;
 pub mod safety;
@@ -25,6 +26,8 @@ pub use layout::*;
 pub use normalize::*;
 #[allow(unused_imports)]
 pub use plan::*;
+#[allow(unused_imports)]
+pub use prefix_bounds::*;
 #[allow(unused_imports)]
 pub use range_proof::*;
 #[allow(unused_imports)]
@@ -59,6 +62,10 @@ mod normalize_test;
 #[cfg(test)]
 #[path = "plan_test.rs"]
 mod plan_test;
+
+#[cfg(test)]
+#[path = "prefix_bounds_test.rs"]
+mod prefix_bounds_test;
 
 #[cfg(test)]
 #[path = "range_proof_test.rs"]
