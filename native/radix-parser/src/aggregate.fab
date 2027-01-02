@@ -2110,12 +2110,42 @@ fn tok_is_conversio_arrow(token.Token tok) → bool {
     }
 }
 
+fn bracket_binding_starts_reduce_body(parser.Parser p) → bool {
+    mut unsigned offset ← 1
+    mut unsigned depth ← 0
+
+    for ∞ while ¬ tok_is_eof(p.peek_at(offset)) {
+        let token.Token cur ← p.peek_at(offset)
+
+        if tok_is_lbracket(cur) {
+            depth ↑
+        }
+        elif tok_is_rbracket(cur) {
+            if depth ≡ 0 then return false
+
+            depth ↓
+
+            if depth ≡ 0 {
+                offset ↑
+                break
+            }
+        }
+
+        offset ↑
+    }
+
+    if depth ≢ 0 then return false
+
+    let token.Token after ← p.peek_at(offset)
+    return tok_is_lbrace(after) or tok_is_therefore(after) or tok_is_word_pair(p, after, "if", "si") or tok_is_word_pair(p, after, "while", "dum") or tok_is_word_pair(p, after, "until", "donec")
+}
+
 fn has_inline_reduce_body(parser.Parser p) → bool {
     let bool is_binder ← tok_is_word_pair(p, p.peek_at(0), "let", "sit") or tok_is_word_pair(p, p.peek_at(0), "mut", "varia")
 
     if ¬ is_binder then return false
 
-    if tok_is_lbracket(p.peek_at(1)) then return true
+    if tok_is_lbracket(p.peek_at(1)) then return bracket_binding_starts_reduce_body(p)
 
     if tok_ident_sym(p.peek_at(1)) ⊨ none then return false
 
@@ -2210,7 +2240,7 @@ fn validate_reduce_tail(mut parser.Parser p, span_mod.Span start, unsigned locks
         return false
     }
 
-    if ¬ has_body or tail.binding_pattern ⊭ none then return true
+    if ¬ has_body then return true
 
     let unsigned expected ← 1 + lockstep_len
     let unsigned actual ← 1 + (tail.lockstep_bindings.length() ↦ unsigned ⊥ 0)
@@ -3064,6 +3094,21 @@ describe "collection query headers" {
             mut expr.ExprContext csl ← expr.expr_context_new()
             assert parse_sort_header(mut psl, mut csl, expr.default_expr_hooks(), default_aggregate_hooks()) ⊨ none
             assert count_errors(psl) ≻ 0
+
+            let list<token.Token> ls_pat_arity ← [tok_id(interner, "reduce", 0), tok_id(interner, "via", 7), tok_id(interner, "sum", 11), tok_id(interner, "from", 15), tok_id(interner, "a", 20), tok_id(interner, "with", 22), tok_id(interner, "b", 27), tok_id(interner, "let", 29), tok_p(variant LBracket, 33, 34), tok_id(interner, "x", 34), tok_p(variant Comma, 35, 36), tok_id(interner, "y", 37), tok_p(variant RBracket, 38, 39), tok_p(variant Therefore, 40, 43), tok_id(interner, "x", 44), token.token_eof(45)]
+            mut parser.Parser pr_pa ← mk_parser(ls_pat_arity, interner)
+            mut expr.ExprContext cr_pa ← expr.expr_context_new()
+            assert parse_reduce_header(mut pr_pa, mut cr_pa, expr.default_expr_hooks(), default_aggregate_hooks()) ⊨ none
+            assert count_errors(pr_pa) ≻ 0
+
+            let list<token.Token> bodyless_destr ← [tok_id(interner, "reduce", 0), tok_id(interner, "via", 7), tok_id(interner, "sum", 11), tok_id(interner, "from", 15), tok_id(interner, "xs", 20), tok_id(interner, "let", 23), tok_p(variant LBracket, 27, 28), tok_id(interner, "a", 28), tok_p(variant Comma, 29, 30), tok_id(interner, "b", 31), tok_p(variant RBracket, 32, 33), tok_p(variant Assign, 34, 35), tok_id(interner, "pair", 36), token.token_eof(40)]
+            mut parser.Parser pr_bd ← mk_parser(bodyless_destr, interner)
+            mut expr.ExprContext cr_bd ← expr.expr_context_new()
+            let ReduceSpec ∪ none bd_red ← parse_reduce_header(mut pr_bd, mut cr_bd, expr.default_expr_hooks(), default_aggregate_hooks())
+            assert bd_red ⊭ none
+            assert bd_red.body ⊨ none
+            assert bd_red.binding_pattern ⊨ none
+            assert count_errors(pr_bd) ≡ 0
         }
         catch err {
             assert false
