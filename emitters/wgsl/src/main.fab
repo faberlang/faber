@@ -19,6 +19,8 @@ import from "norma:sexp"
 
 import from "./emit"
 
+import from "./kir_doc"
+
 import from "./protocol"
 
 @ public
@@ -27,6 +29,15 @@ class DocumentResult {
     let signed status
     let string output
     let string refusal_json
+}
+
+@ public
+class CliOptions {
+    mut string command = ""
+    mut string input_tier = "hir"
+    mut string input_path = ""
+    mut string output_path = ""
+    mut bool as_json = false
 }
 
 @ public
@@ -39,18 +50,14 @@ fn hir_limits() → envelope.Limits {
     return envelope.Limits { wire = wire, sections = 64 }
 }
 
-fn is_section_error(string reason) → bool {
-    return reason ∈ ["missing IR section", "duplicate IR section", "empty IR section", "malformed IR section marker", "malformed section marker", "malformed legacy header", "unterminated legacy header", "duplicate section", "misplaced toml section", "empty section", "byte order mark", "invalid UTF-8", "input limit exceeded", "section limit exceeded"]
-}
-
 fn refusal_from_hir_error(envelope.HirError err) → DocumentResult {
     match err {
-        case UnsupportedSchema let reason then return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "unsupported", "wgsl_schema_error", "hir schema", "§; expected schema §"(reason, envelope.schema_version())) }
-        case UnsupportedShape let reason then return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "unsupported", "wgsl_schema_error", "hir schema", "§; expected shape §"(reason, envelope.shape_hash())) }
-        case UnsupportedFeature let reason then return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "unsupported", "wgsl_schema_error", "hir feature", reason) }
-        case LimitExceeded let reason then return DocumentResult { ok ← false, status ← 65, output ← "", refusal_json ← protocol.format_refusal("refusal", "sexp", "wgsl_sexp_error", "hir-sexp", reason) }
-        case Malformed let reason, node {
-            if node ≡ -1 or is_section_error(reason) {
+        case envelope.HirError.UnsupportedSchema let reason then return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "unsupported", "wgsl_schema_error", "hir schema", "§; expected schema §"(reason, envelope.schema_version())) }
+        case envelope.HirError.UnsupportedShape let reason then return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "unsupported", "wgsl_schema_error", "hir schema", "§; expected shape §"(reason, envelope.shape_hash())) }
+        case envelope.HirError.UnsupportedFeature let reason then return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "unsupported", "wgsl_schema_error", "hir feature", reason) }
+        case envelope.HirError.LimitExceeded let reason then return DocumentResult { ok ← false, status ← 65, output ← "", refusal_json ← protocol.format_refusal("refusal", "sexp", "wgsl_sexp_error", "hir-sexp", reason) }
+        case envelope.HirError.Malformed let reason, node {
+            if node ≡ -1 or protocol.is_section_error(reason) {
                 return DocumentResult { ok ← false, status ← 65, output ← "", refusal_json ← protocol.format_refusal("refusal", "section", "wgsl_section_error", "hir-section", reason) }
             }
 
@@ -92,6 +99,25 @@ fn emit_document_bytes(list<b8> bytes) → DocumentResult {
     }
 }
 
+fn emit_kir_bytes(list<b8> bytes, bool as_json) → DocumentResult {
+    let kir_doc.KirEmitResult res ← kir_doc.emit_kir_bytes(bytes, as_json)
+    return DocumentResult { ok ← res.ok, status ← res.status, output ← res.output, refusal_json ← res.refusal_json }
+}
+
+@ public
+fn emit_kir_document(string document) → DocumentResult {
+    return emit_kir_bytes(document ↦ list<b8>, false)
+}
+
+@ public
+fn emit_bytes_for_tier(list<b8> bytes, string input_tier, bool as_json) → DocumentResult {
+    if input_tier ≡ "kir" then return emit_kir_bytes(bytes, as_json)
+
+    if as_json then return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "unsupported", protocol.ISSUE_UNSUPPORTED, "hir-json", "--json output is not supported for HIR input") }
+
+    return emit_document_bytes(bytes)
+}
+
 fn read_stdin_bytes() → list<b8> ⇥ string {
     mut list<b8> out ← []
 
@@ -103,7 +129,7 @@ fn read_stdin_bytes() → list<b8> ⇥ string {
         }
         catch err {
             let _ ? ← err
-            throw "failed to read HIR input"
+            throw "failed to read input"
         }
 
         if chunk ⊨ none then break
@@ -120,42 +146,196 @@ fn read_stdin_bytes() → list<b8> ⇥ string {
     return out
 }
 
-fn load_and_emit(list<string> args) → DocumentResult {
-    if args.length() ≽ 2 and args[1] ≢ "-" {
-        let string path ← args[1]
-        mut string document ← ""
+@ public
+fn usage_refusal(string message) → DocumentResult {
+    return DocumentResult { ok ← false, status ← 64, output ← "", refusal_json ← protocol.format_refusal("refusal", "usage", "wgsl_usage_error", "cli", message) }
+}
 
-        do {
-            document ← fs.read_file<string>(path)
-        }
-        catch err {
-            let _ ? ← err
-            return DocumentResult { ok ← false, status ← 66, output ← "", refusal_json ← protocol.format_refusal("refusal", "io", "wgsl_io_error", "io", "failed to read §"(path)) }
-        }
+fn io_refusal(string message) → DocumentResult {
+    return DocumentResult { ok ← false, status ← 66, output ← "", refusal_json ← protocol.format_refusal("refusal", "io", "wgsl_io_error", "io", message) }
+}
 
-        return emit_document(document)
+fn require_flag_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    if idx + 1 ≽ args.length() then throw "`§` requires a value"(flag)
+
+    let string val ← args[idx + 1]
+
+    if val ≡ "" then throw "`§` requires a non-empty value"(flag)
+
+    return val
+}
+
+fn require_non_empty_suffix(string arg, signed prefix_len, string flag) → string ⇥ string {
+    let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
+
+    if val ≡ "" then throw "`§` requires a non-empty value"(flag)
+
+    return val
+}
+
+fn validate_input_tier(string val) → string ⇥ string {
+    if val ∈ ["hir", "kir"] then return val
+
+    throw "invalid `--input-tier` value `§`; expected `hir` or `kir`"(val)
+}
+
+fn assign_positional(mut CliOptions opts, string arg) → void ⇥ string {
+    if arg ≡ "" then throw "input path cannot be empty"
+
+    if opts.input_path ≢ "" then throw "unexpected positional argument: §"(arg)
+
+    opts.input_path ← arg
+}
+
+fn parse_emit_option(mut CliOptions opts, list<string> args, signed idx) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--json" {
+        opts.as_json ← true
+        return idx + 1
+    }
+
+    if arg ∈ ["-o", "--output"] {
+        opts.output_path ← require_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--output=") {
+        opts.output_path ← require_non_empty_suffix(arg, 9, "--output")
+        return idx + 1
+    }
+
+    if arg ≡ "--input-tier" {
+        opts.input_tier ← validate_input_tier(require_flag_value(args, idx, arg))
+        return idx + 2
+    }
+
+    if arg.starts_with("--input-tier=") {
+        opts.input_tier ← validate_input_tier(require_non_empty_suffix(arg, 13, "--input-tier"))
+        return idx + 1
+    }
+
+    throw "unknown flag: §"(arg)
+}
+
+fn parse_emit_step(mut CliOptions opts, list<string> args, signed idx, mut bool positional_only) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if positional_only {
+        assign_positional(mut opts, arg)
+        return idx + 1
+    }
+
+    if arg ≡ "--" {
+        positional_only ← true
+        return idx + 1
+    }
+
+    if arg.starts_with("-") and arg ≢ "-" {
+        return parse_emit_option(mut opts, args, idx)
+    }
+
+    assign_positional(mut opts, arg)
+    return idx + 1
+}
+
+@ public
+fn parse_cli_args(list<string> args) → CliOptions ⇥ string {
+    if args.length() ≺ 1 then throw "missing command; usage: faber-emit-wgsl <capabilities | emit [--input-tier hir|kir] [--json] [-o path] [path|-]>"
+
+    let string cmd ← args[0]
+
+    if cmd ∈ ["capabilities", "--capabilities"] {
+        if args.length() ≻ 1 then throw "unexpected argument after capabilities: §"(args[1])
+
+        return CliOptions { command ← "capabilities" }
+    }
+
+    if cmd ≢ "emit" then throw "unknown command `§`; expected `capabilities` or `emit`"(cmd)
+
+    mut CliOptions opts ← CliOptions { command ← "emit" }
+    mut bool positional_only ← false
+    mut signed i ← 1
+
+    for ∞ while i ≺ args.length() {
+        i ← parse_emit_step(mut opts, args, i, mut positional_only)
+    }
+
+    return opts
+}
+
+fn load_input_bytes(string path) → list<b8> ⇥ string {
+    if path ∈ ["", "-"] then return read_stdin_bytes()
+
+    do {
+        return fs.read_bytes(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read §"(path)
+    }
+}
+
+@ public
+fn run_emit_options(CliOptions opts) → DocumentResult {
+    if opts.input_tier ≡ "hir" and opts.as_json {
+        return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "unsupported", protocol.ISSUE_UNSUPPORTED, "hir-json", "--json output is not supported for HIR input") }
     }
 
     do {
-        let list<b8> bytes ← read_stdin_bytes()
-        return emit_document_bytes(bytes)
+        let list<b8> bytes ← load_input_bytes(opts.input_path)
+        return emit_bytes_for_tier(bytes, opts.input_tier, opts.as_json)
     }
     catch err {
-        return DocumentResult { ok ← false, status ← 66, output ← "", refusal_json ← protocol.format_refusal("refusal", "io", "wgsl_io_error", "io", err) }
+        return io_refusal(err)
+    }
+}
+
+fn exit_with_refusal(DocumentResult result) → never {
+    do {
+        console.warn_line(result.refusal_json)
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(result.status)
+}
+
+fn write_output_or_exit(string output_path, string output) → void {
+    if output_path ∈ ["", "-"] {
+        do {
+            console.write_partial(output)
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        return
+    }
+
+    do {
+        fs.write_file(output_path, output)
+    }
+    catch err {
+        let _ ? ← err
+        exit_with_refusal(io_refusal("failed to write §"(output_path)))
     }
 }
 
 main {
     let list<string> args ← process.argv()
+    mut CliOptions opts ← CliOptions {}
 
-    if args.length() ≺ 1 {
-        console.warn_line("usage: faber-emit-wgsl <capabilities | emit [path|-]>")
-        process.exit_process(64)
+    do {
+        opts ← parse_cli_args(args)
+    }
+    catch err {
+        exit_with_refusal(usage_refusal(err))
     }
 
-    let string cmd ← args[0]
-
-    if cmd ∈ ["capabilities", "--capabilities"] {
+    if opts.command ≡ "capabilities" {
         do {
             console.write_line(capabilities_json())
         }
@@ -167,34 +347,18 @@ main {
         process.exit_process(0)
     }
 
-    if cmd ≢ "emit" {
-        console.warn_line("usage: faber-emit-wgsl <capabilities | emit [path|-]>")
-        process.exit_process(64)
-    }
-
-    let DocumentResult result ← load_and_emit(args)
+    let DocumentResult result ← run_emit_options(opts)
 
     if ¬ result.ok {
-        do {
-            console.warn_line(result.refusal_json)
-        }
-        catch err {
-            let _ ? ← err
-        }
-
-        process.exit_process(result.status)
+        exit_with_refusal(result)
     }
 
-    do {
-        console.write_partial(result.output)
-    }
-    catch err {
-        let _ ? ← err
-        process.exit_process(1)
-    }
+    write_output_or_exit(opts.output_path, result.output)
 }
 
 +++ faber test
+import from "norma:fs" let test_fs
+import from "norma:fs/path" let test_path
 import from "norma:hir/envelope" let test_envelope
 
 fn schema_doc_with_entry(string header, string items, string entry) → string {
@@ -417,4 +581,149 @@ test "default HIR route refuses malformed targeted jump payload in entry block" 
     assert res.output.length() ≡ 0
     assert res.refusal_json.contains(«"issue":"wgsl_sexp_error"»)
     assert res.refusal_json.contains("control target coordinates must be non-empty")
+}
+
+fn cli_parse_error(list<string> args) → string {
+    do {
+        let _ ? ← parse_cli_args(args)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn kir_fixture_path(string name) → string {
+    let string repo_rel ← test_path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+
+    if test_fs.exists(repo_rel) then return repo_rel
+
+    return test_path.join(["tests", "fixtures", "kir", name])
+}
+
+test "CLI parser accepts capabilities, input-tier, json, output, and positional forms" {
+    let CliOptions cap1 ← parse_cli_args(["capabilities"]) ⊥ CliOptions {}
+    assert cap1.command ≡ "capabilities"
+    let CliOptions cap2 ← parse_cli_args(["--capabilities"]) ⊥ CliOptions {}
+    assert cap2.command ≡ "capabilities"
+
+    let CliOptions def_opts ← parse_cli_args(["emit"]) ⊥ CliOptions {}
+    assert def_opts.command ≡ "emit"
+    assert def_opts.input_tier ≡ "hir"
+    assert def_opts.input_path ≡ ""
+    assert def_opts.output_path ≡ ""
+    assert ¬def_opts.as_json
+
+    let CliOptions hir_opts ← parse_cli_args(["emit", "--input-tier", "hir", "-o", "out.wgsl", "shader.hir"]) ⊥ CliOptions {}
+    assert hir_opts.input_tier ≡ "hir"
+    assert hir_opts.output_path ≡ "out.wgsl"
+    assert hir_opts.input_path ≡ "shader.hir"
+
+    let CliOptions kir_opts ← parse_cli_args(["emit", "--input-tier", "kir", "--json", "--output=out.json", "-"]) ⊥ CliOptions {}
+    assert kir_opts.input_tier ≡ "kir"
+    assert kir_opts.as_json
+    assert kir_opts.output_path ≡ "out.json"
+    assert kir_opts.input_path ≡ "-"
+
+    let CliOptions eq_opts ← parse_cli_args(["emit", "--input-tier=kir", "--output", "k.wgsl", "--", "-dash.kir"]) ⊥ CliOptions {}
+    assert eq_opts.input_tier ≡ "kir"
+    assert eq_opts.output_path ≡ "k.wgsl"
+    assert eq_opts.input_path ≡ "-dash.kir"
+}
+
+test "CLI parser rejects bad commands, flags, input tiers, missing values, and extra positionals" {
+    let list<list<string>> cases ← [[], ["bogus"], ["capabilities", "--json"], ["emit", "--input-tier", "bogus"], ["emit", "--input-tier"], ["emit", "--input-tier="], ["emit", "-o"], ["emit", "--output"], ["emit", "--output="], ["emit", "--unknown"], ["emit", "a.kir", "b.kir"], ["emit", "-", "b.kir"]]
+
+    for from cases let bad_args {
+        let string err ← cli_parse_error(bad_args)
+        assert err ≢ ""
+        let DocumentResult ref_res ← usage_refusal(err)
+        assert ¬ref_res.ok
+        assert ref_res.status ≡ 64
+        assert ref_res.output.length() ≡ 0
+        assert ref_res.refusal_json.contains(«"kind":"refusal"»)
+        assert ref_res.refusal_json.contains(«"category":"usage"»)
+        assert ref_res.refusal_json.contains(«"issue":"wgsl_usage_error"»)
+        assert ref_res.refusal_json.contains(«"target":"wgsl"»)
+        assert ref_res.refusal_json.contains(«"shape":"cli"»)
+    }
+}
+
+test "HIR --json refuses with exit 2 and empty stdout" {
+    let CliOptions opts ← parse_cli_args(["emit", "--input-tier", "hir", "--json", "-"]) ⊥ CliOptions {}
+    let DocumentResult res ← run_emit_options(opts)
+    assert ¬res.ok
+    assert res.status ≡ 2
+    assert res.output.length() ≡ 0
+    assert res.refusal_json.contains(«"issue":"wgsl_target_unsupported"»)
+    assert res.refusal_json.contains(«"shape":"hir-json"»)
+
+    let DocumentResult bytes_res ← emit_bytes_for_tier([], "hir", true)
+    assert ¬bytes_res.ok
+    assert bytes_res.status ≡ 2
+    assert bytes_res.output.length() ≡ 0
+    assert bytes_res.refusal_json.contains(«"issue":"wgsl_target_unsupported"»)
+}
+
+test "emit_kir_document decodes KIR fixtures and refuses HIR documents" {
+    let string kir_text ← test_fs.read_file<string>(kir_fixture_path("flat_copy.kir")) ⊥ ""
+    assert kir_text.length() ≻ 0
+    let DocumentResult kir_res ← emit_kir_document(kir_text)
+    assert ¬kir_res.ok
+    assert kir_res.status ≡ 2
+    assert kir_res.output.length() ≡ 0
+    assert kir_res.refusal_json.contains(«"issue":"wgsl_kir_not_implemented"»)
+    assert kir_res.refusal_json.contains(«"shape":"kir-printer"»)
+
+    let DocumentResult bad_hir ← emit_kir_document("+++ toml\n\n+++ sexp hir\n(artifact)\n")
+    assert ¬bad_hir.ok
+    assert bad_hir.status ≡ 65
+    assert bad_hir.output.length() ≡ 0
+    assert bad_hir.refusal_json.contains(«"issue":"wgsl_section_error"»)
+    assert bad_hir.refusal_json.contains(«"shape":"kir-section"»)
+}
+
+test "file and stdin byte buffers produce identical results across HIR and KIR tiers" {
+    for from ["flat_copy.kir", "nondiv_transform.kir"] let fname {
+        let string path ← kir_fixture_path(fname)
+        let list<b8> raw ← test_fs.read_bytes(path) ⊥ []
+        assert raw.length() ≻ 0
+
+        let CliOptions file_opts ← parse_cli_args(["emit", "--input-tier", "kir", path]) ⊥ CliOptions {}
+        let DocumentResult file_res ← run_emit_options(file_opts)
+        let DocumentResult stdin_res ← emit_bytes_for_tier(raw, "kir", false)
+        assert file_res.ok ≡ stdin_res.ok
+        assert file_res.status ≡ stdin_res.status
+        assert file_res.output ≡ stdin_res.output
+        assert file_res.refusal_json ≡ stdin_res.refusal_json
+        assert file_res.status ≡ 2
+        assert file_res.refusal_json.contains(«"issue":"wgsl_kir_not_implemented"»)
+    }
+
+    let string stmts ← «(statement 0 (span 0 0)
+      (return
+        (expression 0 (span 0 0) 18
+          (binary add
+            (expression 1 (span 0 0) 18 (path (def hir-synthetic 0)))
+            (expression 2 (span 0 0) 18 (path (def hir-synthetic 0)))))))»
+    let string hir_doc ← schema_doc(current_header(), fn_item(stmts))
+    let list<b8> hir_bytes ↤ hir_doc
+    let DocumentResult text_res ← emit_document(hir_doc)
+    let DocumentResult byte_res ← emit_bytes_for_tier(hir_bytes, "hir", false)
+    assert text_res.ok
+    assert byte_res.ok
+    assert text_res.status ≡ byte_res.status
+    assert text_res.output ≡ byte_res.output
+    assert text_res.refusal_json ≡ byte_res.refusal_json
+}
+
+test "missing input file fails with exit 66 wgsl_io_error and empty stdout" {
+    let CliOptions opts ← parse_cli_args(["emit", "--input-tier", "kir", "/definitely_missing_wgsl_kir_input.kir"]) ⊥ CliOptions {}
+    let DocumentResult res ← run_emit_options(opts)
+    assert ¬res.ok
+    assert res.status ≡ 66
+    assert res.output.length() ≡ 0
+    assert res.refusal_json.contains(«"category":"io"»)
+    assert res.refusal_json.contains(«"issue":"wgsl_io_error"»)
+    assert res.refusal_json.contains(«"shape":"io"»)
 }

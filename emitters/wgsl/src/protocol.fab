@@ -24,30 +24,12 @@ const string ISSUE_WIDE_INT = "wide_int_width_target_unsupported_not_yet"
 
 @ public
 fn capabilities_json() → string {
-    return «{
-  "protocol_version": 1,
-  "target": "wgsl",
-  "description": "Pure-Faber WebGPU Shading Language (.wgsl) emitter plugin consuming +++ sexp hir",
-  "output_extension": "wgsl",
-  "supports_package": false,
-  "supports_build": false,
-  "supports_run": false,
-  "input_tiers": ["hir"],
-  "schema_versions": {
-    "hir": §
-  }
-}»(envelope.schema_version())
+    return «{↵  "protocol_version": 1,↵  "target": "wgsl",↵  "description": "Pure-Faber WebGPU Shading Language (.wgsl) emitter plugin consuming +++ sexp hir",↵  "output_extension": "wgsl",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["hir"],↵  "schema_versions": {↵    "hir": §↵  }↵}»(envelope.schema_version())
 }
 
 @ public
 fn format_refusal(string kind, string category, string issue, string shape, string message) → string {
-    return «{"kind":§,"category":§,"issue":§,"target":"wgsl","shape":§,"message":§}»(
-        json_escape(kind),
-        json_escape(category),
-        json_escape(issue),
-        json_escape(shape),
-        json_escape(message)
-    )
+    return «{"kind":§,"category":§,"issue":§,"target":"wgsl","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
 }
 
 @ public
@@ -60,6 +42,11 @@ fn write_refusal(string kind, string category, string issue, string shape, strin
     catch err {
         let _ ? ← err
     }
+}
+
+@ public
+fn is_section_error(string reason) → bool {
+    return reason ∈ ["missing IR section", "duplicate IR section", "empty IR section", "malformed IR section marker", "malformed section marker", "malformed legacy header", "unterminated legacy header", "duplicate section", "misplaced toml section", "empty section", "byte order mark", "invalid UTF-8", "input limit exceeded", "section limit exceeded", "invalid base64 section", "invalid base64 digest"]
 }
 
 fn json_escape(string s) → string {
