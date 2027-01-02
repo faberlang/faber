@@ -7,7 +7,7 @@ kind = "lib"
 targets = ["rust", "clif"]
 
 [library]
-provider = "radix_syntax"
+provider = "radix-syntax"
 
 [paths]
 source = "src"
