@@ -1,0 +1,162 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5218"
+
++++ faber
+import from "norma:console"
+
+class OptRow {
+    let signed price optional
+    let signed id
+}
+
+class NullRow {
+    let signed ∪ none price
+    let signed id
+}
+
+class GenRow<T> {
+    let T price
+    let signed id
+}
+
+class GenOptRow<T> {
+    let T price optional
+    let signed id
+}
+
+fn opt_ids(list<OptRow> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn null_ids(list<NullRow> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn gen_ids(list<GenRow<signed>> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn gen_opt_ids(list<GenOptRow<signed>> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+main {
+    let list<OptRow> opt_rows ← [OptRow { price ← 0, id ← 1 }, OptRow { id ← 2 }, OptRow { price ← -2, id ← 3 }]
+    let list<NullRow> null_rows ← [NullRow { price ← 0, id ← 1 }, NullRow { price ← null, id ← 2 }, NullRow { price ← -2, id ← 3 }]
+    let list<GenRow<signed>> gen_rows ← [GenRow<signed> { price ← 0, id ← 1 }, GenRow<signed> { price ← 5, id ← 2 }, GenRow<signed> { price ← -2, id ← 3 }]
+    let list<GenOptRow<signed>> gen_opt_rows ← [GenOptRow<signed> { price ← 0, id ← 1 }, GenOptRow<signed> { id ← 2 }, GenOptRow<signed> { price ← -2, id ← 3 }]
+
+    # Direct optional member read control.
+    assert opt_rows[1].price ≡ null
+    assert opt_rows[0].price ≢ null
+    assert opt_rows[2].price ≢ null
+    let signed ∪ none p0 ← opt_rows[0].price
+    let signed ∪ none p2 ← opt_rows[2].price
+
+    if p0 ≢ null {
+        assert p0 ≡ 0
+    }
+
+    if p2 ≢ null {
+        assert p2 ≡ -2
+    }
+
+    assert gen_opt_rows[1].price ≡ null
+    let signed ∪ none gp0 ← gen_opt_rows[0].price
+    let signed ∪ none gp2 ← gen_opt_rows[2].price
+    assert gp0 ≢ null
+    assert gp2 ≢ null
+
+    if gp0 ≢ null {
+        assert gp0 ≡ 0
+    }
+
+    if gp2 ≢ null {
+        assert gp2 ≡ -2
+    }
+
+    let string opt_asc_last ← opt_ids(sort from opt_rows by [price ▲])
+    let string opt_desc_last ← opt_ids(sort from opt_rows by [price ▼])
+    let string opt_asc_first ← opt_ids(sort from opt_rows by [price △])
+    let string opt_desc_first ← opt_ids(sort from opt_rows by [price ▽])
+
+    let string null_asc_last ← null_ids(sort from null_rows by [price ▲])
+    let string null_desc_last ← null_ids(sort from null_rows by [price ▼])
+    let string null_asc_first ← null_ids(sort from null_rows by [price △])
+    let string null_desc_first ← null_ids(sort from null_rows by [price ▽])
+
+    let string gen_opt_asc_last ← gen_opt_ids(sort from gen_opt_rows by [price ▲])
+    let string gen_opt_desc_last ← gen_opt_ids(sort from gen_opt_rows by [price ▼])
+    let string gen_opt_asc_first ← gen_opt_ids(sort from gen_opt_rows by [price △])
+    let string gen_opt_desc_first ← gen_opt_ids(sort from gen_opt_rows by [price ▽])
+
+    assert opt_asc_last ≡ null_asc_last
+    assert opt_desc_last ≡ null_desc_last
+    assert opt_asc_first ≡ null_asc_first
+    assert opt_desc_first ≡ null_desc_first
+
+    assert gen_opt_asc_last ≡ null_asc_last
+    assert gen_opt_desc_last ≡ null_desc_last
+    assert gen_opt_asc_first ≡ null_asc_first
+    assert gen_opt_desc_first ≡ null_desc_first
+
+    console.out ⇇ "asc-last: §\n"(opt_asc_last)
+    console.out ⇇ "desc-last: §\n"(opt_desc_last)
+    console.out ⇇ "asc-first: §\n"(opt_asc_first)
+    console.out ⇇ "desc-first: §\n"(opt_desc_first)
+    console.out ⇇ "gen-asc: §\n"(gen_ids(sort from gen_rows by [price ▲]))
+    console.out ⇇ "gen-desc: §\n"(gen_ids(sort from gen_rows by [price ▼]))
+}
+
++++ text stdout
+asc-last: 3 1 2
+desc-last: 1 3 2
+asc-first: 2 3 1
+desc-first: 2 1 3
+gen-asc: 3 1 2
+gen-desc: 2 1 3

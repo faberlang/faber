@@ -1,0 +1,66 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5218"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+class Row<T> {
+    let T year
+    let i64 amount
+}
+
+class OptRow {
+    let i32 year optional
+    let i64 amount
+}
+
+main {
+    let i32 zero ← 0
+    let i32 one ← 1
+    let list<Row<i32>> rows ← [Row<i32> { year ← 0, amount ← 2 }, Row<i32> { year ← 0, amount ← 3 }, Row<i32> { year ← 1, amount ← 4 }]
+    let map<i32, i64> sums ← ∑ from rows per [year] let r ∴ r.amount
+    assert sums.length() ≡ 2
+    assert sums[zero] ≡ 5
+    assert sums[one] ≡ 4
+
+    let OptRow omitted ← OptRow { amount ← 7 }
+    let OptRow present ← OptRow { year ← 0, amount ← 9 }
+    assert omitted.year ≡ null
+    assert present.year ≢ null
+
+    if present.year ≢ null {
+        assert present.year ≡ zero
+    }
+
+    let list<Row<i32>> sorted ← sort from rows by [year ▼]
+    assert sorted[0].year ≡ 1
+    assert sorted[1].amount ≡ 2
+    assert sorted[2].amount ≡ 3
+
+    console.out ⇇ "ok zero=§ one=§ first=§\n"(sums[zero], sums[one], sorted[0].year)
+}
+
++++ text stdout
+ok zero=5 one=4 first=1

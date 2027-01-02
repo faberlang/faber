@@ -1460,14 +1460,17 @@ pub fn check_reduction_expr(
                 .interner
                 .map_or("", |i| i.resolve(cand.name))
                 .to_owned();
-            let lookup = if is_space || is_field_source {
-                checker.lookup_named_projection(source_dispatch, cand.name)
+            let (effective_source_ty, lookup) = if is_space || is_field_source {
+                (
+                    source_dispatch,
+                    checker.lookup_named_projection(source_dispatch, cand.name),
+                )
             } else {
                 match checker.lookup_named_projection(source_dispatch, cand.name) {
                     super::projection_lookup::ProjectionLookup::Absent => {
-                        checker.lookup_named_projection(element, cand.name)
+                        (element, checker.lookup_named_projection(element, cand.name))
                     }
-                    other => other,
+                    other => (source_dispatch, other),
                 }
             };
             let cand_ty = match lookup {
@@ -1475,7 +1478,7 @@ pub fn check_reduction_expr(
                     if proj.domain_mapping.is_some() {
                         candidate_is_record_member = false;
                     }
-                    proj.value_ty
+                    checker.effective_projection_read_type(effective_source_ty, &proj)
                 }
                 super::projection_lookup::ProjectionLookup::Absent => {
                     candidate_failed = true;
