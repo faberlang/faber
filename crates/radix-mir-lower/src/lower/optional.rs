@@ -58,13 +58,13 @@ impl FunctionBuilder<'_> {
         if self.is_none_carrier_expr(rhs) {
             let operand = self.lower_expr_value(lhs)?;
             if !matches!(rhs.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
-                let _ = self.lower_expr_value(rhs)?;
+                drop(self.lower_expr_value(rhs)?);
             }
             return Some(self.lower_nil_test(matches!(op, HirBinOp::Is | HirBinOp::Eq), operand, result_ty, expr.span));
         }
         if self.is_none_carrier_expr(lhs) {
             if !matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::Nil)) {
-                let _ = self.lower_expr_value(lhs)?;
+                drop(self.lower_expr_value(lhs)?);
             }
             let operand = self.lower_expr_value(rhs)?;
             return Some(self.lower_nil_test(matches!(op, HirBinOp::Is | HirBinOp::Eq), operand, result_ty, expr.span));
