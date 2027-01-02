@@ -2,6 +2,7 @@
 
 pub mod candidate;
 pub mod deps;
+pub mod device_plan;
 pub mod float_contract;
 pub mod float_enclosure;
 pub mod float_screen;
@@ -21,6 +22,8 @@ pub mod seed;
 pub use candidate::*;
 #[allow(unused_imports)]
 pub use deps::*;
+#[allow(unused_imports)]
+pub use device_plan::*;
 #[allow(unused_imports)]
 pub use float_contract::*;
 #[allow(unused_imports)]
@@ -57,6 +60,10 @@ mod candidate_test;
 #[cfg(test)]
 #[path = "deps_test.rs"]
 mod deps_test;
+
+#[cfg(test)]
+#[path = "device_plan_test.rs"]
+mod device_plan_test;
 
 #[cfg(test)]
 #[path = "float_contract_test.rs"]

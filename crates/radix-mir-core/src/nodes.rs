@@ -2391,6 +2391,408 @@ pub struct MirVirtualReduceDomain {
     pub has_fallback: bool,
     /// Operand count immediately preceding the predicate function constant.
     pub predicate_captures: u32,
+    /// Optional validated integer factor plan for device whole-space extremum optimization.
+    #[serde(default)]
+    pub integer_factor_plan: Option<MirDeviceSpaceFactorPlan>,
+}
+
+/// Typed index into [`MirDeviceSpaceFactorPlan::captures`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct MirFactorCaptureId(pub u32);
+
+/// Signed integer carrier width admitted for device factor tables and accumulators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MirDeviceIntWidth {
+    /// 32-bit signed integer carrier.
+    I32,
+    /// 64-bit signed integer carrier.
+    I64,
+}
+
+impl MirDeviceIntWidth {
+    /// Carrier width in bits (`32` or `64`).
+    #[must_use]
+    pub const fn bits(self) -> u16 {
+        match self {
+            Self::I32 => 32,
+            Self::I64 => 64,
+        }
+    }
+
+    /// Carrier size in bytes (`4` or `8`).
+    #[must_use]
+    pub const fn bytes(self) -> u64 {
+        match self {
+            Self::I32 => 4,
+            Self::I64 => 8,
+        }
+    }
+
+    /// Minimum signed integer representable in this width.
+    #[must_use]
+    pub const fn min_value(self) -> i128 {
+        match self {
+            Self::I32 => i32::MIN as i128,
+            Self::I64 => i64::MIN as i128,
+        }
+    }
+
+    /// Maximum signed integer representable in this width.
+    #[must_use]
+    pub const fn max_value(self) -> i128 {
+        match self {
+            Self::I32 => i32::MAX as i128,
+            Self::I64 => i64::MAX as i128,
+        }
+    }
+
+    /// Return `true` when `[lo, hi]` is non-empty and fits within this width.
+    #[must_use]
+    pub const fn fits_i128(self, lo: i128, hi: i128) -> bool {
+        lo <= hi && lo >= self.min_value() && hi <= self.max_value()
+    }
+
+    /// Return `true` when `range` is valid and fits within this width.
+    #[must_use]
+    pub const fn fits_range(self, range: MirDeviceIntRange) -> bool {
+        self.fits_i128(range.lo as i128, range.hi as i128)
+    }
+}
+
+/// Closed signed integer interval `[lo, hi]` (`lo <= hi`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MirDeviceIntRange {
+    /// Inclusive lower bound.
+    pub lo: i64,
+    /// Inclusive upper bound.
+    pub hi: i64,
+}
+
+impl MirDeviceIntRange {
+    /// Construct a closed interval when `lo <= hi`.
+    #[must_use]
+    pub const fn new(lo: i64, hi: i64) -> Option<Self> {
+        if lo <= hi {
+            Some(Self { lo, hi })
+        } else {
+            None
+        }
+    }
+
+    /// Return `true` when `lo <= hi`.
+    #[must_use]
+    pub const fn is_valid(self) -> bool {
+        self.lo <= self.hi
+    }
+}
+
+/// Extremum operator carried by a device space factor plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirDeviceSpaceExtremumOp {
+    /// Minimum scalar score.
+    Min,
+    /// Maximum scalar score.
+    Max,
+    /// Point minimizing the score.
+    ArgMin,
+    /// Point maximizing the score.
+    ArgMax,
+}
+
+impl MirDeviceSpaceExtremumOp {
+    /// Stable lowercase spelling for dumps.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::ArgMin => "argmin",
+            Self::ArgMax => "argmax",
+        }
+    }
+
+    /// Return `true` when this operator matches `op`.
+    #[must_use]
+    pub const fn matches_reduce_op(self, op: MirReduceOp) -> bool {
+        matches!(
+            (self, op),
+            (Self::Min, MirReduceOp::Min)
+                | (Self::Max, MirReduceOp::Max)
+                | (Self::ArgMin, MirReduceOp::ArgMin)
+                | (Self::ArgMax, MirReduceOp::ArgMax)
+        )
+    }
+}
+
+/// Deterministic tie-breaking policy required for extremum factor plans.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirDeviceTieBreak {
+    /// Ties preserve the earliest member in declaration ordinal order.
+    FirstDeclarationOrdinal,
+}
+
+/// Output shape and fallback contract for a device space extremum factor plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirDeviceOutputBinding {
+    /// Scalar `min`/`max` score output.
+    ScalarScore {
+        /// Signed integer width of the score output.
+        output_width: MirDeviceIntWidth,
+        /// Whether the enclosing reduction carries a fallback operand.
+        has_fallback: bool,
+    },
+    /// Point or coordinate-tuple `argmin`/`argmax` output.
+    ArgPointCoordinates {
+        /// Number of coordinate axes.
+        rank: u8,
+    },
+}
+
+/// Concrete axis domain encoded without host pointers or runtime allocations.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirDeviceAxisDomain {
+    /// Arithmetic progression of `len` elements starting at `start` with stride `step`.
+    Range {
+        /// Starting value.
+        start: i64,
+        /// Step between consecutive elements.
+        step: i64,
+        /// Positive element count along this axis.
+        len: u64,
+    },
+    /// Exact ordered discrete integer values along this axis.
+    ExplicitValues(Vec<i64>),
+}
+
+/// Domain membership contract for a device space factor plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirDeviceMembership {
+    /// Every dense bounding-box point is a member.
+    Unconstrained,
+    /// Membership is filtered by the reduction's predicate helper.
+    PredicateHelper {
+        /// Number of capture operands preceding the predicate helper function constant.
+        predicate_captures: u32,
+    },
+}
+
+/// Kind and static shape/width bounds of a captured term operand.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirDeviceFactorCaptureKind {
+    /// Captured integer scalar value.
+    Scalar {
+        /// Signed integer width fitting the scalar capture.
+        width: MirDeviceIntWidth,
+    },
+    /// Captured read-only integer tensor.
+    ReadOnlyTensor {
+        /// Static tensor rank.
+        rank: u8,
+        /// Element integer width.
+        elem_width: MirDeviceIntWidth,
+        /// Known tensor extents when static.
+        shape: Vec<u64>,
+    },
+}
+
+/// Captured operand descriptor aligned with `ThreadReduce` term-capture operands and parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MirDeviceFactorCapture {
+    /// Typed plan-local capture identifier (`0..captures.len()`).
+    pub id: MirFactorCaptureId,
+    /// Zero-based index inside the `ThreadReduce` term-capture operand segment.
+    pub term_capture_index: u32,
+    /// Matching capture parameter local in the term helper function.
+    pub param_local: MirLocalId,
+    /// Scalar or read-only tensor metadata.
+    pub kind: MirDeviceFactorCaptureKind,
+}
+
+/// Logical cell and aligned byte placement of one factor slice inside device scratch storage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MirDeviceFactorSlice {
+    /// Logical cell offset within the factor scratch buffer.
+    pub offset_cells: u64,
+    /// Number of logical cells in this slice.
+    pub len_cells: u64,
+    /// Aligned byte offset within the factor scratch buffer.
+    pub offset_bytes: u64,
+    /// Byte length (`len_cells * cell_size_bytes`).
+    pub len_bytes: u64,
+}
+
+/// Indexing mode used when a row-sum tensor read indexes a space axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirDeviceRowAxisIndexMode {
+    /// Tensor index is the axis coordinate position (`0..extent`).
+    CoordinatePosition,
+    /// Tensor index is the decoded axis value.
+    AxisValue,
+}
+
+/// Typed algebraic or row-sum term recipe inside a constant, unary, or pair factor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirDeviceFactorTerm {
+    /// Constant integer term `value`.
+    Constant {
+        /// Constant contribution.
+        value: i64,
+    },
+    /// Linear term `coeff * x_axis`.
+    AxisLinear {
+        /// Axis index in declaration order.
+        axis: u32,
+        /// Signed coefficient.
+        coeff: i64,
+    },
+    /// Quadratic square term `coeff * x_axis^2`.
+    AxisSquare {
+        /// Axis index in declaration order.
+        axis: u32,
+        /// Signed coefficient.
+        coeff: i64,
+    },
+    /// Bilinear cross term `coeff * x_left * x_right` (`left_axis < right_axis`).
+    AxisPairProduct {
+        /// Left axis index (`left_axis < right_axis`).
+        left_axis: u32,
+        /// Right axis index.
+        right_axis: u32,
+        /// Signed coefficient.
+        coeff: i64,
+    },
+    /// Scalar capture term `coeff * capture`.
+    ScalarCapture {
+        /// Plan-local scalar capture ID.
+        capture: MirFactorCaptureId,
+        /// Signed coefficient.
+        coeff: i64,
+    },
+    /// Axis scaled by scalar capture `coeff * x_axis * capture`.
+    AxisByScalarCapture {
+        /// Axis index in declaration order.
+        axis: u32,
+        /// Plan-local scalar capture ID.
+        capture: MirFactorCaptureId,
+        /// Signed coefficient.
+        coeff: i64,
+    },
+    /// Row-sum tensor contribution referenced via a validated read-only tensor capture.
+    RowSumTerm {
+        /// Finite row count.
+        row_extent: u64,
+        /// Plan-local read-only tensor capture ID.
+        row_tensor_capture: MirFactorCaptureId,
+        /// Tensor dimension indexed by the row variable.
+        row_dim: u8,
+        /// Optional axis index slot `(tensor_dim, axis_index, mode)`.
+        axis_dim: Option<(u8, u32, MirDeviceRowAxisIndexMode)>,
+        /// Signed coefficient.
+        coeff: i64,
+    },
+}
+
+/// Constant factor slice and proven bounds.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MirDeviceConstantFactor {
+    /// Single-cell slice placement in scratch storage.
+    pub slice: MirDeviceFactorSlice,
+    /// Constant factor terms.
+    pub terms: Vec<MirDeviceFactorTerm>,
+    /// Proven signed range of the constant factor.
+    pub proven_range: MirDeviceIntRange,
+}
+
+/// Unary factor slice for one space axis.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MirDeviceUnaryFactor {
+    /// Axis index in declaration order.
+    pub axis: u32,
+    /// Axis extent matching `ordered_extents[axis]`.
+    pub extent: u64,
+    /// Slice placement in scratch storage.
+    pub slice: MirDeviceFactorSlice,
+    /// Unary terms referencing only `axis`.
+    pub terms: Vec<MirDeviceFactorTerm>,
+    /// Proven signed range across all intermediates and cells of this unary slice.
+    pub proven_range: MirDeviceIntRange,
+}
+
+/// Canonical pairwise factor slice with `left_axis < right_axis`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MirDevicePairFactor {
+    /// Left axis index (`left_axis < right_axis`).
+    pub left_axis: u32,
+    /// Right axis index.
+    pub right_axis: u32,
+    /// Extent of `left_axis`.
+    pub left_extent: u64,
+    /// Extent of `right_axis`.
+    pub right_extent: u64,
+    /// Slice placement in scratch storage (`left_extent * right_extent` cells).
+    pub slice: MirDeviceFactorSlice,
+    /// Pair terms referencing only `left_axis` and `right_axis`.
+    pub terms: Vec<MirDeviceFactorTerm>,
+    /// Proven signed range across all intermediates and cells of this pair slice.
+    pub proven_range: MirDeviceIntRange,
+}
+
+/// Scratch buffer geometry, alignment, and capacity limits for a device factor plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MirDeviceScratchLimits {
+    /// Bytes per factor table cell (`4` or `8`).
+    pub cell_size_bytes: u64,
+    /// Power-of-two slice alignment in bytes (`>= cell_size_bytes`).
+    pub alignment_bytes: u64,
+    /// Configured maximum scratch budget in bytes.
+    pub max_scratch_bytes: u64,
+    /// Maximum addressable scratch byte offset (`<= u32::MAX`).
+    pub max_address_bytes: u64,
+    /// Total logical factor cells across constant, unary, and pair slices.
+    pub logical_cell_count: u64,
+    /// Total padded scratch size in bytes.
+    pub padded_total_bytes: u64,
+}
+
+/// Serializable, target-bounded exact-integer factor plan carried on [`MirVirtualReduceDomain`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirDeviceSpaceFactorPlan {
+    /// Extremum operator (`min`, `max`, `argmin`, `argmax`).
+    pub op: MirDeviceSpaceExtremumOp,
+    /// Tie-breaking rule (`FirstDeclarationOrdinal`).
+    pub tie_break: MirDeviceTieBreak,
+    /// Output shape and fallback contract.
+    pub output_binding: MirDeviceOutputBinding,
+    /// Bounding axis extents in exact declaration order.
+    pub ordered_extents: Vec<u64>,
+    /// Coordinate parameter locals of the term helper in exact declaration order.
+    pub coordinate_locals: Vec<MirLocalId>,
+    /// Element binder parameter local of the term helper.
+    pub term_binder: MirLocalId,
+    /// Concrete axis domains in declaration order.
+    pub axis_domains: Vec<MirDeviceAxisDomain>,
+    /// Domain membership filter contract.
+    pub membership: MirDeviceMembership,
+    /// Captured operands referenced by factor terms.
+    pub captures: Vec<MirDeviceFactorCapture>,
+    /// Proven carrier width for factor table cells (`I32` or `I64`).
+    pub table_cell_width: MirDeviceIntWidth,
+    /// Proven carrier width for summing factor terms (`I32` or `I64`).
+    pub accumulator_width: MirDeviceIntWidth,
+    /// Target maximum integer accumulator width in bits (`32` or `64`).
+    pub device_max_bits: u16,
+    /// Proven closed signed range of the final score.
+    pub proven_score_range: MirDeviceIntRange,
+    /// Proven closed signed hull covering all intermediates and conservative running sums.
+    pub proven_intermediate_hull: MirDeviceIntRange,
+    /// Constant factor table slice and recipe.
+    pub constant: MirDeviceConstantFactor,
+    /// Strictly ascending unary factor slices.
+    pub unary: Vec<MirDeviceUnaryFactor>,
+    /// Strictly ascending canonical pair factor slices (`left_axis < right_axis`).
+    pub pairs: Vec<MirDevicePairFactor>,
+    /// Scratch storage limits and padded size.
+    pub scratch: MirDeviceScratchLimits,
 }
 
 /// The literal output shape and per-axis key helpers of a grouped reduction.
