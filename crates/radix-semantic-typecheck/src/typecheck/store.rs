@@ -1841,8 +1841,8 @@ impl TypeChecker<'_> {
     /// - For a ranged float slot (`trapping` or `saturating`): every store into a ranged float
     ///   cell — literals, constant expressions, arithmetic from a cell of the same base
     ///   policy/width, and values from the same or another range / unranged cell of the same base —
-    ///   gets an implicit store node. Only an authored `↦` conversion already targeting that exact
-    ///   ranged float skips an extra wrapper.
+    ///   gets an implicit store node. Only an authored `↦` or `↤` conversion already targeting that
+    ///   exact ranged float skips an extra wrapper.
     /// - For an unranged `trapping<W>` or `saturating<W>` slot: arithmetic over a cell of the
     ///   same width gets that cell's store check; untyped float constants that violate or clamp
     ///   under the cell's policy (`∞`, `-∞`, `NaN`, or format-forbidden literals such as `0.0` in
@@ -1877,6 +1877,7 @@ impl TypeChecker<'_> {
             if matches!(
                 expr.kind,
                 HirExpressionKind::Conversion { implicit: None, .. }
+                    | HirExpressionKind::ConversionAssign { .. }
             ) && self.types.equals(ty_peeled, target)
             {
                 return None;

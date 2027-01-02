@@ -569,6 +569,7 @@ impl Aliases {
         types: &TypeTable,
         interner: &Interner,
     ) -> Facts {
+        let root_def = root;
         let root = Root::Def(root);
         match &expr.kind {
             HirExpressionKind::Empty | HirExpressionKind::Array(_) => Facts::fresh(root),
@@ -614,6 +615,21 @@ impl Aliases {
             } if source.ty.is_some_and(|source_ty| {
                 lowers_list_to_fresh_tensor(source, source_ty, *target, types)
             }) =>
+            {
+                Facts::fresh(root)
+            }
+            HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery: None,
+                params,
+            } if params.is_empty()
+                && matches!(target.kind, HirExpressionKind::Path(def) if def == root_def)
+                && expr.ty.is_some_and(|target_ty| {
+                    source.ty.is_some_and(|source_ty| {
+                        lowers_list_to_fresh_tensor(source, source_ty, target_ty, types)
+                    })
+                }) =>
             {
                 Facts::fresh(root)
             }
@@ -1125,6 +1141,22 @@ struct Declarations {
 impl HirVisitor for Declarations {
     fn visit_local(&mut self, local: &HirLocal) {
         self.bindings.push(local.clone());
+        if let Some(init) = &local.init
+            && let HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            } = &init.kind
+            && matches!(target.kind, HirExpressionKind::Path(def) if def == local.def_id)
+        {
+            self.visit_def(local.def_id, local.name);
+            self.visit_expr(source);
+            if let Some(recovery) = recovery {
+                self.visit_expr(recovery);
+            }
+            return;
+        }
         walk_local(self, local);
     }
 
