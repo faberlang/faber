@@ -1074,14 +1074,52 @@ fn space_opt_1_4_carrier_overflow_range_and_marked_mut_soundness() {
         }
     );
 
-    // 2. if k != 0 { 12 / (k * k) } on unknown k: i64 must decline (k = 1 << 32 has k*k == 0 mod 2^64).
+    // 2a. Unknown-scalar plain-int arithmetic k * k must decline with PotentialArithmeticOverflow.
     let small_source = fx.path(small_space_def, small_space_ty);
     let small_shell = fx.reduction_shell(HirReductionOp::Min, &small_source, fx.int_ty);
     let k_def = DefId(500);
+    let plain_k_sq = fx.bin(HirBinOp::Mul, fx.path(k_def, fx.int_ty), fx.path(k_def, fx.int_ty), fx.int_ty);
+    let plain_k_sq_id = plain_k_sq.id;
+    let body_plain_k_sq = HirBlock::simple(vec![fx.return_stmt(plain_k_sq)], None, Span::default());
+    let red_plain_k_sq = ReductionExpr {
+        op: HirReductionOp::Min,
+        source: &small_source,
+        lockstep: &[],
+        coordinates: &[],
+        group: None,
+        filum: None,
+        binding: Some(&binding),
+        filter: None,
+        body: Some(&body_plain_k_sq),
+        identity: None,
+        conversion: None,
+        expr: &small_shell,
+    };
+    let cand_small = builder
+        .discover_space_extremum_candidate(red_plain_k_sq)
+        .unwrap();
+    let deps_plain_k_sq = builder
+        .analyze_space_extremum_dependencies(&cand_small, red_plain_k_sq, DependencyBudget::default())
+        .unwrap();
+    let report_plain_k_sq = builder.analyze_space_extremum_safety(
+        &cand_small,
+        red_plain_k_sq,
+        &deps_plain_k_sq,
+        &SafetyInputFacts::default(),
+    );
+    assert_eq!(
+        report_plain_k_sq.legality,
+        ReuseLegality::Declined {
+            failing_expr: Some(plain_k_sq_id),
+            reason: SafetyDeclineReason::PotentialArithmeticOverflow,
+        }
+    );
+
+    // 2b. if k != 0 { 12 / (k * k) } on unknown plain i64 declines on the unproven Mul overflow first.
     let k_ne_zero = fx.bin(HirBinOp::NotEq, fx.path(k_def, fx.int_ty), fx.int_lit(0), fx.bool_ty);
     let k_sq = fx.bin(HirBinOp::Mul, fx.path(k_def, fx.int_ty), fx.path(k_def, fx.int_ty), fx.int_ty);
+    let k_sq_id = k_sq.id;
     let div_k_sq = fx.bin(HirBinOp::Div, fx.int_lit(12), k_sq, fx.int_ty);
-    let div_k_sq_id = div_k_sq.id;
     let if_k = fx.expr(
         HirExpressionKind::If {
             cond: Box::new(k_ne_zero),
@@ -1092,21 +1130,7 @@ fn space_opt_1_4_carrier_overflow_range_and_marked_mut_soundness() {
         Some(fx.int_ty),
     );
     let body_k = HirBlock::simple(vec![fx.return_stmt(if_k)], None, Span::default());
-    let red_k = ReductionExpr {
-        op: HirReductionOp::Min,
-        source: &small_source,
-        lockstep: &[],
-        coordinates: &[],
-        group: None,
-        filum: None,
-        binding: Some(&binding),
-        filter: None,
-        body: Some(&body_k),
-        identity: None,
-        conversion: None,
-        expr: &small_shell,
-    };
-    let cand_small = builder.discover_space_extremum_candidate(red_k).unwrap();
+    let red_k = ReductionExpr { body: Some(&body_k), ..red_plain_k_sq };
     let deps_k = builder
         .analyze_space_extremum_dependencies(&cand_small, red_k, DependencyBudget::default())
         .unwrap();
@@ -1114,7 +1138,42 @@ fn space_opt_1_4_carrier_overflow_range_and_marked_mut_soundness() {
     assert_eq!(
         report_k.legality,
         ReuseLegality::Declined {
-            failing_expr: Some(div_k_sq_id),
+            failing_expr: Some(k_sq_id),
+            reason: SafetyDeclineReason::PotentialArithmeticOverflow,
+        }
+    );
+
+    // 2c. Wrapping ModularWord(I64): if k != 0 { 12 / (k * k) } still declines with PotentialDivisionOrModByZero
+    // because combine_mul drops nonzero when interval is None (k = 1 << 32 has k*k == 0 mod 2^64).
+    let wrap_k_ne_zero = fx.bin(HirBinOp::NotEq, fx.path(k_def, wrap_i64_ty), fx.int_lit(0), fx.bool_ty);
+    let wrap_k_sq = fx.bin(
+        HirBinOp::Mul,
+        fx.path(k_def, wrap_i64_ty),
+        fx.path(k_def, wrap_i64_ty),
+        wrap_i64_ty,
+    );
+    let wrap_div_k_sq = fx.bin(HirBinOp::Div, fx.int_lit(12), wrap_k_sq, wrap_i64_ty);
+    let wrap_div_k_sq_id = wrap_div_k_sq.id;
+    let wrap_if_k = fx.expr(
+        HirExpressionKind::If {
+            cond: Box::new(wrap_k_ne_zero),
+            then_block: HirBlock::simple(vec![], Some(Box::new(wrap_div_k_sq)), Span::default()),
+            then_catch: None,
+            else_block: Some(HirBlock::simple(vec![], Some(Box::new(fx.int_lit(0))), Span::default())),
+        },
+        Some(wrap_i64_ty),
+    );
+    let body_wrap_k = HirBlock::simple(vec![fx.return_stmt(wrap_if_k)], None, Span::default());
+    let red_wrap_k = ReductionExpr { body: Some(&body_wrap_k), ..red_plain_k_sq };
+    let deps_wrap_k = builder
+        .analyze_space_extremum_dependencies(&cand_small, red_wrap_k, DependencyBudget::default())
+        .unwrap();
+    let report_wrap_k =
+        builder.analyze_space_extremum_safety(&cand_small, red_wrap_k, &deps_wrap_k, &SafetyInputFacts::default());
+    assert_eq!(
+        report_wrap_k.legality,
+        ReuseLegality::Declined {
+            failing_expr: Some(wrap_div_k_sq_id),
             reason: SafetyDeclineReason::PotentialDivisionOrModByZero,
         }
     );

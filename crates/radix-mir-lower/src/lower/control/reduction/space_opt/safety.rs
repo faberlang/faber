@@ -1615,8 +1615,7 @@ impl<'a> SafetyAnalyzer<'a> {
                     let exceeded = ov || fact.interval.is_some_and(|iv| !iv.is_subset_of(c_lo, c_hi));
                     let safe_fact = if fits { fact } else { RegionFact::default() };
                     let traps = match policy {
-                        None => exceeded,
-                        Some(IntPolicy::Trapping) => exceeded || !fits,
+                        None | Some(IntPolicy::Trapping) => exceeded || !fits,
                         Some(IntPolicy::Wrapping | IntPolicy::Saturating) => false,
                     };
                     (safe_fact, traps)
