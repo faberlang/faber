@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4946"
+diagnostics = ["E2078"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class RowA {
+    let i32 year
+    let i32 amount
+}
+
+class RowB {
+    let i32 year
+    let i32 amount
+}
+
+fn bad(list<RowA ∪ RowB> rows) → void {
+    let _ a ← reduce via sum from rows per [year] let r {
+        return 1
+    }
+}

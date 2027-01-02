@@ -2873,7 +2873,9 @@ impl TypeChecker<'_> {
                 source_span,
             );
             for w in &owned {
-                strip_stmts.push(w.stmt_id);
+                if let Some(stmt_id) = w.stmt_id {
+                    strip_stmts.push(stmt_id);
+                }
                 strip_locals.push(w.label_local);
             }
         } else if !matches!(
@@ -2889,7 +2891,9 @@ impl TypeChecker<'_> {
                 );
             }
             for w in &owned {
-                strip_stmts.push(w.stmt_id);
+                if let Some(stmt_id) = w.stmt_id {
+                    strip_stmts.push(stmt_id);
+                }
                 strip_locals.push(w.label_local);
             }
         } else {
@@ -2913,7 +2917,9 @@ impl TypeChecker<'_> {
                             source_span,
                             &[("spatium", space_name.clone()), ("axis", axis_spelling)],
                         );
-                        strip_stmts.push(w.stmt_id);
+                        if let Some(stmt_id) = w.stmt_id {
+                            strip_stmts.push(stmt_id);
+                        }
                         strip_locals.push(w.label_local);
                     }
                     super::projection_lookup::ProjectionLookup::Ambiguous(_) => {
@@ -2923,7 +2929,9 @@ impl TypeChecker<'_> {
                             source_span,
                             &[("spatium", space_name.clone()), ("axis", axis_spelling)],
                         );
-                        strip_stmts.push(w.stmt_id);
+                        if let Some(stmt_id) = w.stmt_id {
+                            strip_stmts.push(stmt_id);
+                        }
                         strip_locals.push(w.label_local);
                     }
                     super::projection_lookup::ProjectionLookup::Resolved(proj) => {
@@ -2933,7 +2941,9 @@ impl TypeChecker<'_> {
                                 radix_diagnostics::DiagnosticId::LabeledApudRequiresSpace,
                                 source_span,
                             );
-                            strip_stmts.push(w.stmt_id);
+                            if let Some(stmt_id) = w.stmt_id {
+                                strip_stmts.push(stmt_id);
+                            }
                             strip_locals.push(w.label_local);
                             continue;
                         };
@@ -2966,9 +2976,9 @@ impl TypeChecker<'_> {
                 .retain(|stmt| !strip_stmts.contains(&stmt.id));
             let removed = before - block.statements.len();
             *guard_prelude_len = guard_prelude_len.saturating_sub(removed);
-            self.presentation
-                .labeled_coordinates
-                .retain(|w| !(w.expr == expr_id && strip_stmts.contains(&w.stmt_id)));
+            self.presentation.labeled_coordinates.retain(|w| {
+                !(w.expr == expr_id && w.stmt_id.is_some_and(|id| strip_stmts.contains(&id)))
+            });
             if bind_stripped_in_scope {
                 for def_id in strip_locals {
                     self.insert_binding_with_scalar(def_id, self.error_type, false, false);

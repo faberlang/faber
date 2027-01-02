@@ -176,7 +176,7 @@ impl Parser {
         }
         let lockstep_active = !lockstep.is_empty();
         let apud = if self.eat_keyword_ident(TokenKind::Apud) {
-            self.parse_coordinate_clause()?
+            self.parse_labeled_coordinate_clause()?
         } else {
             Vec::new()
         };

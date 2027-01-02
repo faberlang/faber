@@ -263,7 +263,7 @@ locale = "en"
   (presentation
     (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit #nil)
     (exprs (marks) (payloads))
-    (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords) (labeled-coords))
+    (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords) (labeled-coords) (group-key-candidates))
     (bindings (discards) (destructures) (modifiers))
     (decls (dmarks) (ordered-enums) (variant-paths))
     (authored-types)

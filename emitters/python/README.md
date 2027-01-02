@@ -8,7 +8,7 @@ Installing the preview does not change the compiler's built-in Python route.
 
 Use a compiler that supplies `norma:hir/envelope`, `norma:ir/document`, `norma:ir/package`,
 `norma:ir/package_fs`, and
-HIR 184 with shape hash `15874492814029229113`. Inspect the `header` of a
+HIR 185 with shape hash `3376512447201412063`. Inspect the `header` of a
 compiler-generated HIR document to check both values. A schema match alone
 is insufficient. The reader verifies a SHA-256 annotation when present, then
 validates the envelope and payload through `norma:hir/envelope`.

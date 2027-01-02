@@ -8994,6 +8994,14 @@ help = "da cuique signo axis et vinculo positionis nomen distinctum"
 message = "axis `{axis}` in `{spatium}` ambiguus est"
 help = "renomina vel distingue axem in `{spatium}` antequam eum per `apud` signatum vincis"
 
+[diagnostics.E2077]
+message = "clavis congregandi ignota `{key}` in fonte reductionis"
+help = "utere axe spatii declarato, membro legibili typi elementi fontis, aut expressione explicita in ambitu vincta"
+
+[diagnostics.E2078]
+message = "clavis congregandi ambigua `{key}` in fonte reductionis"
+help = "distingue `{key}` in fonte aut da expressionem congregandi explicitam"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

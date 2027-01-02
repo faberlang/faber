@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4946"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An outer binding `k` keeps its existing expression resolution in `per [k]`
+# and must not be turned into a fresh named-key candidate.
+fn bucket_into_outer(tensor<signed, [3]> values) → tensor<signed, [3]> {
+    let signed k ← 1
+    return reduce via sum from values at [i] per [k]
+}
+
+main {
+    let list<signed> vl ← [4, 3, 5]
+    let tensor<signed, [3]> values ← vl ↦ tensor<signed, [3]>
+    console.out ⇇ "§\n"(bucket_into_outer(values))
+}
+
++++ text stdout
+[0, 12, 0]

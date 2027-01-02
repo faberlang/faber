@@ -2106,7 +2106,7 @@ pub struct ReduceExpr {
     /// Additional lockstep sources joined by `with`; empty for a single-source reduction.
     pub lockstep: Vec<Expr>,
     /// Coordinate binders in source order; empty when no coordinate clause was written.
-    pub apud: Vec<Ident>,
+    pub apud: Vec<CoordinateBinding>,
     /// Grouping expression from `pro`, or `None` for an ungrouped reduction.
     pub group: Option<Box<Expr>>,
     /// Directive word from the `filum` clause, or `None` when no lane clause was written.

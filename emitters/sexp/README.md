@@ -1,7 +1,7 @@
 # Racket validation emitter
 
 `faber-emit-sexp` produces a single `#lang racket` module. This plugin
-advertises protocol 1, HIR schema derived from `norma:hir/envelope` (184),
+advertises protocol 1, HIR schema derived from `norma:hir/envelope` (185),
 and self-contained MIR 5. Entry HIR sections (including `sha256:`-framed
 headers) are validated through `norma:hir/envelope` against the approved
 schema version, shape hash, and payload rules before CLI planning.

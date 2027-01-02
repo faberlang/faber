@@ -2256,6 +2256,8 @@ define_diagnostic_registry! {
     (LabeledApudAxisOrderMismatch, "E2074", Error),
     (LabeledApudBindingCollision, "E2075", Error),
     (LabeledApudAxisAmbiguous, "E2076", Error),
+    (GroupKeyUnknown, "E2077", Error),
+    (GroupKeyAmbiguous, "E2078", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

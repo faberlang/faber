@@ -109,6 +109,12 @@ fn reject_unsupported_sections(
             "labeled coordinate witnesses are not carried",
         )?;
     }
+    if !value.loops.group_key_candidates.is_empty() {
+        reject(
+            "loops/group-key-candidates",
+            "group key candidate witnesses are not carried",
+        )?;
+    }
     if !value.bindings.discards.is_empty() {
         reject("bindings/discards", "discard bindings are not carried")?;
     }

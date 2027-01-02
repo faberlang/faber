@@ -126,9 +126,9 @@ fn find_flags_mut(v: &mut Sexp) -> Option<&mut Vec<Sexp>> {
 
 #[test]
 fn hir_function_is_arena_roundtrips_at_current_schema() {
-    assert_eq!(SCHEMA_VERSION, 184);
-    // Mapping, Relation, Apply, Binder, Contains/NotContains, SortKeys, and HirLabeledCoordinate variants are checked separately.
-    assert_eq!(wire_shape_hash(), 15_874_492_814_029_229_113);
+    assert_eq!(SCHEMA_VERSION, 185);
+    // Mapping, Relation, Apply, Binder, Contains/NotContains, SortKeys, HirLabeledCoordinate, and HirGroupKeyCandidate variants are checked separately.
+    assert_eq!(wire_shape_hash(), 3_376_512_447_201_412_063);
 
     for is_arena in [false, true] {
         let artifact = sample_artifact(is_arena);

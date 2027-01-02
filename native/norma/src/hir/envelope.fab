@@ -90,10 +90,10 @@ class HeaderInfo {
 }
 
 # Active HIR wire identity. Kept as exported accessors beside header admission
-# so callers can inspect either legacy schema 184 or canonical format 1.
+# so callers can inspect either legacy schema 185 or canonical format 1.
 @ public
 fn schema_version() → signed {
-    return 184
+    return 185
 }
 
 @ public
@@ -103,7 +103,7 @@ fn canonical_format_version() → signed {
 
 @ public
 fn shape_hash() → string {
-    return "15874492814029229113"
+    return "3376512447201412063"
 }
 
 @ public
@@ -2185,7 +2185,12 @@ fn presentation_loops(sexp.Tree tree, signed loops) → void ⇥ wire.WireError 
         let signed row ← wire.child(tree, labeled, i)
         wire.integer(tree, wire.child(tree, row, 1), false)
         wire.integer(tree, wire.child(tree, row, 2), false)
-        wire.integer(tree, wire.child(tree, row, 3), false)
+        let signed stmt_id_node ← wire.child(tree, row, 3)
+
+        if ¬ is_nil(tree, stmt_id_node) {
+            wire.integer(tree, stmt_id_node, false)
+        }
+
         let signed label_def ← wire.child(tree, row, 4)
         wire.expect_tag(tree, label_def, "def")
         wire.expect_arity(tree, label_def, 3)
@@ -2193,6 +2198,18 @@ fn presentation_loops(sexp.Tree tree, signed loops) → void ⇥ wire.WireError 
         let signed pos_def ← wire.child(tree, row, 6)
         wire.expect_tag(tree, pos_def, "def")
         wire.expect_arity(tree, pos_def, 3)
+    }
+
+    let signed group_key_candidates ← wire.child(tree, loops, 6)
+
+    for range 1 ‥ wire.arity(tree, group_key_candidates) let i {
+        let signed row ← wire.child(tree, group_key_candidates, i)
+        wire.integer(tree, wire.child(tree, row, 1), false)
+        wire.integer(tree, wire.child(tree, row, 2), false)
+        let signed def ← wire.child(tree, row, 3)
+        wire.expect_tag(tree, def, "def")
+        wire.expect_arity(tree, def, 3)
+        wire.string_atom(tree, wire.child(tree, row, 4))
     }
 }
 
@@ -4176,7 +4193,7 @@ fn structural_presentation(sexp.Tree tree, signed root, signed off, bool folded)
     }
 
     tagged(tree, presentation, 2, "exprs", 3)
-    tagged(tree, presentation, 3, "loops", 6)
+    tagged(tree, presentation, 3, "loops", 7)
     tagged(tree, presentation, 4, "bindings", 4)
     tagged(tree, presentation, 5, "decls", 4)
     tagged(tree, presentation, 6, "authored-types", -1)
@@ -4194,11 +4211,13 @@ fn structural_presentation(sexp.Tree tree, signed root, signed off, bool folded)
     tagged(tree, loops, 3, "scan-conversions", -1)
     tagged(tree, loops, 4, "range-coords", -1)
     tagged(tree, loops, 5, "labeled-coords", -1)
+    tagged(tree, loops, 6, "group-key-candidates", -1)
     rows(tree, loops, 1, "conv-binder", 4)
     rows(tree, loops, 2, "axis-sugar", 4)
     rows(tree, loops, 3, "scan-conversion", 3)
     rows(tree, loops, 4, "range-coord", 5)
     rows(tree, loops, 5, "labeled-coord", 7)
+    rows(tree, loops, 6, "group-key-candidate", 5)
     presentation_loops(tree, loops)
     let signed bindings ← wire.child(tree, presentation, 4)
     tagged(tree, bindings, 1, "discards", -1)
@@ -5033,7 +5052,7 @@ import from "./envelope" let envelope
 import from "faber:sexp" let sexp
 
 fn hir_fixture() → string {
-    return "(\n  artifact\n  (header 184 15874492814029229113)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape " + "#nil)\n    (authored-bits 0)\n    (authored-page-width " + "#f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      " + "#nil\n      (span 0 0)\n      (discipline " + "#false " + "#false " + "#false)\n      " + "#nil\n      " + "#nil\n    )\n    (annotations)\n    " + "#nil\n    " + "#false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      " + "#nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n      (labeled-coords)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  " + "#nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) " + "#nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering " + "#nil)\n    (ordering-bindings)\n    (closing " + "#nil)\n    (sinking " + "#nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  " + "#nil\n  (deprecations (module " + "#nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n"
+    return "(\n  artifact\n  (header 185 3376512447201412063)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape " + "#nil)\n    (authored-bits 0)\n    (authored-page-width " + "#f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      " + "#nil\n      (span 0 0)\n      (discipline " + "#false " + "#false " + "#false)\n      " + "#nil\n      " + "#nil\n    )\n    (annotations)\n    " + "#nil\n    " + "#false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      " + "#nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n      (labeled-coords) (group-key-candidates)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  " + "#nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) " + "#nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering " + "#nil)\n    (ordering-bindings)\n    (closing " + "#nil)\n    (sinking " + "#nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  " + "#nil\n  (deprecations (module " + "#nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n"
 }
 
 
@@ -5224,14 +5243,14 @@ fn decode_identity_status(string source) → string {
     }
 }
 
-describe "schema 184 identity gate and payload validation" {
-    test "advertises and admits schema 184 and rejects stale, future, mismatched, and unsupported headers" {
-        assert envelope.schema_version() ≡ 184
-        assert envelope.shape_hash() ≡ "15874492814029229113"
+describe "schema 185 identity gate and payload validation" {
+    test "advertises and admits schema 185 and rejects stale, future, mismatched, and unsupported headers" {
+        assert envelope.schema_version() ≡ 185
+        assert envelope.shape_hash() ≡ "3376512447201412063"
         let string fixture ← hir_fixture()
-        let string live_header ← "(header 184 15874492814029229113)"
-        assert decode_identity_status(fixture) ≡ "ok:legacy:184"
-        assert decode_identity_status(fixture.replace(live_header, "(header 184 0015874492814029229113)")) ≡ "ok:legacy:184"
+        let string live_header ← "(header 185 3376512447201412063)"
+        assert decode_identity_status(fixture) ≡ "ok:legacy:185"
+        assert decode_identity_status(fixture.replace(live_header, "(header 185 003376512447201412063)")) ≡ "ok:legacy:185"
         assert decode_identity_status(fixture.replace(live_header, "(header 169 8636301201451487047)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 171 8886903966102475540)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 172 8886903966102475540)")) ≡ "unsupported-schema"
@@ -5249,12 +5268,14 @@ describe "schema 184 identity gate and payload validation" {
         assert decode_identity_status(fixture.replace(live_header, "(header 182 5237544957430797510)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 183 5237544957430797510)")) ≡ "unsupported-schema"
         assert decode_identity_status(fixture.replace(live_header, "(header 183 15874492814029229113)")) ≡ "unsupported-schema"
-        assert decode_identity_status(fixture.replace(live_header, "(header 185 15874492814029229113)")) ≡ "unsupported-schema"
-        assert decode_identity_status(fixture.replace(live_header, "(header 184 1102591725344453730)")) ≡ "unsupported-shape"
-        assert decode_identity_status(fixture.replace(live_header, "(header 184 8636301201451487047)")) ≡ "unsupported-shape"
-        assert decode_identity_status(fixture.replace(live_header, "(header 184 15874492814029229112)")) ≡ "unsupported-shape"
-        assert decode_identity_status(fixture.replace(live_header, "(header 184 15874492814029229114)")) ≡ "unsupported-shape"
-        assert decode_identity_status(fixture.replace(live_header, "(header 184 99999999999999999999)")) ≡ "malformed:invalid HIR shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 184 15874492814029229113)")) ≡ "unsupported-schema"
+        assert decode_identity_status(fixture.replace(live_header, "(header 184 3376512447201412063)")) ≡ "unsupported-schema"
+        assert decode_identity_status(fixture.replace(live_header, "(header 186 3376512447201412063)")) ≡ "unsupported-schema"
+        assert decode_identity_status(fixture.replace(live_header, "(header 185 1102591725344453730)")) ≡ "unsupported-shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 185 8636301201451487047)")) ≡ "unsupported-shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 185 3376512447201412062)")) ≡ "unsupported-shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 185 3376512447201412064)")) ≡ "unsupported-shape"
+        assert decode_identity_status(fixture.replace(live_header, "(header 185 99999999999999999999)")) ≡ "malformed:invalid HIR shape"
         assert decode_identity_status("(hir (format 1) (requires (future-v99)))") ≡ "unsupported-feature:unsupported HIR feature(s): future-v99"
     }
 

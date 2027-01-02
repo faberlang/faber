@@ -358,8 +358,23 @@ impl FunctionBuilder<'_> {
             .types
             .find_equal(&Type::Point(radix_types::SpaceRef::Named(space)))?;
         let point_ty = MirType::semantic(point_id);
+        if reduction.group.is_some()
+            && expr
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Primitive(Primitive::Unknown)))
+        {
+            self.errors
+                .push(MirError::not_yet(expr.span, "named-key grouped space reduction pending #4947"));
+            return None;
+        }
         let result_ty = MirType::semantic(expr.ty?);
-        let body = body?;
+        let Some(body) = body else {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "bodyless or named-key space reduction pending #4947",
+            ));
+            return None;
+        };
         let binding = binding?;
         struct TermType(Option<TypeId>);
         impl HirVisitor for TermType {
@@ -799,8 +814,23 @@ impl FunctionBuilder<'_> {
             .types
             .find_equal(&Type::Point(radix_types::SpaceRef::Named(space)))?;
         let point_ty = MirType::semantic(point_id);
+        if reduction.group.is_some()
+            && expr
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Primitive(Primitive::Unknown)))
+        {
+            self.errors
+                .push(MirError::not_yet(expr.span, "named-key grouped space reduction pending #4947"));
+            return None;
+        }
         let result_ty = MirType::semantic(expr.ty?);
-        let body = body?;
+        let Some(body) = body else {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "bodyless or named-key space reduction pending #4947",
+            ));
+            return None;
+        };
         let binding = binding?;
         struct TermType(Option<TypeId>);
         impl HirVisitor for TermType {

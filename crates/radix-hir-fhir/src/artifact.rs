@@ -1056,7 +1056,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 182 adds reverse membership binary operators (`Contains` / `NotContains`).
 /// Version 183 adds triangle-keyed sort expressions (`SortKeys`) with trailing observation ranges.
 /// Version 184 adds labeled coordinate witnesses (`HirLabeledCoordinate`) to `HirLoopPresentation`.
-pub const SCHEMA_VERSION: u32 = 184;
+/// Version 185 makes `HirLabeledCoordinate::stmt_id` optional for reductions and adds `HirGroupKeyCandidate` (#4946).
+pub const SCHEMA_VERSION: u32 = 185;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

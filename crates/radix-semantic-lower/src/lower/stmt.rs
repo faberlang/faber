@@ -1870,7 +1870,7 @@ impl Lowerer<'_> {
                 .push(radix_hir::HirLabeledCoordinate {
                     expr: expr_id,
                     slot: pending.slot,
-                    stmt_id: pending.stmt_id,
+                    stmt_id: Some(pending.stmt_id),
                     label_local: pending.label_local,
                     label: pending.label,
                     position_local: pending.position_local,

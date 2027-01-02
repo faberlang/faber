@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4946"
+diagnostics = ["E0510"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Sale {
+    let i32 year
+    let i32 amount
+}
+
+fn bad(tensor<Sale, [3]> xs) → void {
+    let _ a ← reduce via sum from xs per [a.year] let a {
+        return a.amount
+    }
+}
