@@ -132,42 +132,6 @@ fn is_wide_convert_node(kir_bounds.BoundsReport report, body.Node node) → bool
     return report.nodes[child_id].is_wide
 }
 
-fn enqueue_children(list<signed> children, mut list<signed> pending) → void {
-    for from children let child_id {
-        pending.append(child_id)
-    }
-}
-
-fn subtree_uses_wide_value(body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → bool {
-    mut list<signed> pending ← [node_id]
-    mut set<signed> seen ← empty
-    mut signed cursor ← 0
-
-    for ∞ while cursor ≺ pending.length() {
-        let signed nid ← pending[cursor]
-        cursor ↑
-
-        if nid ≺ 0 or nid ≽ decoded.nodes.length() or nid ≽ report.nodes.length() {
-            continue
-        }
-
-        if seen.has(nid) then continue
-
-        seen.add(nid)
-        let body.Node node ← decoded.nodes[nid]
-
-        if node.role ≡ "place" or node.kind ∈ ["Load", "PackedLoad"] {
-            continue
-        }
-
-        if report.nodes[nid].is_wide then return true
-
-        enqueue_children(node.children, mut pending)
-    }
-
-    return false
-}
-
 fn emit_stage_math(StageContext ctx, kir_locals.BodyWriter w, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
     if node.op ∉ ["Sqrt", "Log"] then throw codegen_math_error("unsupported", "unsupported-math-op", "program `§`, stage `§`: KIR `Math` intrinsic `§` is unsupported on WGSL (only `f32` `Sqrt` and `Log` are lowered)"(w.entry.program_name, w.entry.logical_name, node.op))
 
@@ -219,15 +183,20 @@ fn emit_stage_select(StageContext ctx, kir_locals.BodyWriter w, body.Node node) 
     return kir_expr.emit_select_op(cond, then_val, else_val)
 }
 
-fn emit_stage_convert(StageContext ctx, kir_locals.BodyWriter w, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+fn emit_stage_convert(StageContext ctx, kir_locals.BodyWriter w, body.Node node, kir_bounds.NodeBound nb) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
     if node.children.length() ≢ 1 then throw codegen_expr_error("malformed-expr", "program `§`, stage `§`: `Convert` requires 1 operand, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
 
     if node.policy ≢ "Plain" or node.policy_ranged {
         throw codegen_convert_error("unsupported-convert-policy", "program `§`, stage `§`: `Convert` requires unranged `Plain` policy on WGSL (got `§`)"(w.entry.program_name, w.entry.logical_name, node.policy))
     }
 
-    let string ? ← kir_locals.wgsl_scalar_type(node.ty)
+    let string dst_ty ← kir_locals.wgsl_scalar_type(node.ty)
     let kir_locals.TypedExpr src ← emit_stage_expr(ctx, w, node.children[0])
+
+    if src.wgsl_ty ∈ ["u32", "i32"] and dst_ty ∈ ["u32", "i32"] and src.wgsl_ty ≢ dst_ty and nb.proved and nb.narrowed_ty ≡ dst_ty {
+        return kir_locals.TypedExpr { code ← "§(§)"(dst_ty, src.code), wgsl_ty ← dst_ty }
+    }
+
     return kir_expr.emit_convert_op(node.ty, node.policy, node.policy_ranged, node.rounding, src)
 }
 
@@ -239,7 +208,7 @@ fn dispatch_scalar_expr(StageContext ctx, kir_locals.BodyWriter w, signed node_i
         case "Unary" then return emit_stage_unary(ctx, w, node)
         case "Compare" then return emit_stage_binary(ctx, w, node, true)
         case "Select" then return emit_stage_select(ctx, w, node)
-        case "Convert" then return emit_stage_convert(ctx, w, node)
+        case "Convert" then return emit_stage_convert(ctx, w, node, ctx.report.nodes[node_id])
         case "Const", "Var", "GroupId", "ThreadId", "GroupSize" then return kir_locals.emit_scalar_expr(w, ctx.decoded, node_id)
         default then throw codegen_not_impl_error(node.kind, "program `§`, stage `§`: KIR expression kind `§` is not yet implemented on WGSL"(w.entry.program_name, w.entry.logical_name, node.kind))
     }
@@ -255,10 +224,6 @@ fn emit_stage_expr(StageContext ctx, kir_locals.BodyWriter w, signed node_id) �
 
     if nb.is_wide or is_wide_convert_node(ctx.report, node) {
         return kir_index.emit_proven_index_expr(w, ctx.decoded, ctx.report, node_id)
-    }
-
-    if node.kind ≡ "Compare" and subtree_uses_wide_value(ctx.decoded, ctx.report, node_id) {
-        return kir_index.emit_proven_guard_expr(w, ctx.decoded, ctx.report, node_id)
     }
 
     if nb.refusal_shape ≢ "" then throw codegen_error("unsupported", "wgsl_kir_wide_refused", nb.refusal_shape, nb.refusal_reason)
@@ -743,4 +708,43 @@ test "fails closed on Deterministic math, eager-unsafe Select, unsupported Loop,
     let StageError esc_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_esc", "k_esc", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, esc_body)))
     assert esc_err.issue ≡ "wgsl_kir_wide_refused"
     assert esc_err.shape ≡ "escaping-wide-value"
+}
+
+test "routes mixed wide-convert and Load Compare operands independently" {
+    let string params_arr ← «(array §)»(sexp_buf("b0", "Read", "U32"))
+    let string lhs ← «(object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "U32")) ("value" (object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "U64")) ("value" (object ("ThreadId" (string "X")))))))))))»
+    let string rhs ← «(object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "0")))))))) ("param" (string "b0")))))) ("width" (string "W1")))))»
+    let string cond ← «(object ("Compare" (array (string "Lt") § §)))»(lhs, rhs)
+    let string body_arr ← «(array (object ("If" (object ("cond" §) ("else_block" (array)) ("then_block" (array (string "Return")))))) (string "Return"))»(cond)
+    let StageOutput out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_mixed_cmp", "k_mixed_cmp", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, body_arr)))
+    assert out.wgsl.contains("(lid.x < b0[0u])")
+    assert_no_64bit_tokens(out.wgsl)
+    validate_with_naga_if_present(out.wgsl)
+}
+
+test "emits proven narrow u32 to i32 Convert and refuses unproved or out-of-range conversions" {
+    let string params_arr ← «(array § §)»(sexp_buf("b0", "Read", "U32"), sexp_buf("b1", "ReadWrite", "I32"))
+
+    # Proven: ThreadId(X) fits [0, 63] inside I32
+    let string proven_cvt ← «(object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "I32")) ("value" (object ("ThreadId" (string "X")))))))»
+    let string proven_body ← «(array (object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" (object ("ThreadId" (string "X")))) ("param" (string "b1")))))) ("value" §) ("width" (string "W1"))))) (string "Return"))»(proven_cvt)
+    let StageOutput out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_cvt_ok", "k_cvt_ok", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, proven_body)))
+    assert out.wgsl.contains("b1[lid.x] = i32(lid.x);")
+    assert_no_64bit_tokens(out.wgsl)
+    validate_with_naga_if_present(out.wgsl)
+
+    # Unproved: Load from u32 buffer
+    let string load_u32 ← «(object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" (object ("ThreadId" (string "X")))) ("param" (string "b0")))))) ("width" (string "W1")))))»
+    let string unproved_cvt ← «(object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "I32")) ("value" §))))»(load_u32)
+    let string unproved_body ← «(array (object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" (object ("ThreadId" (string "X")))) ("param" (string "b1")))))) ("value" §) ("width" (string "W1"))))) (string "Return"))»(unproved_cvt)
+    let StageError unproved_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_cvt_load", "k_cvt_load", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, unproved_body)))
+    assert unproved_err.issue ≡ "wgsl_kir_convert_refused"
+    assert unproved_err.shape ≡ "unsupported-convert"
+
+    # Out-of-range: U32 literal 3000000000 exceeds I32.MAX
+    let string oor_cvt ← «(object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "I32")) ("value" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "3000000000")))))))))))»
+    let string oor_body ← «(array (object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" (object ("ThreadId" (string "X")))) ("param" (string "b1")))))) ("value" §) ("width" (string "W1"))))) (string "Return"))»(oor_cvt)
+    let StageError oor_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_cvt_oor", "k_cvt_oor", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, oor_body)))
+    assert oor_err.issue ≡ "wgsl_kir_convert_refused"
+    assert oor_err.shape ≡ "unsupported-convert"
 }
