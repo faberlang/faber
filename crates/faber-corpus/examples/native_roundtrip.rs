@@ -203,40 +203,12 @@ fn main() -> ExitCode {
             library_home,
             expected_manifest,
             offline,
-        } => expected_manifest
-            .as_deref()
-            .map(|path| {
-                fs::read(path)
-                    .map(|bytes| handroll::sha256_hex(&bytes))
-                    .map_err(|error| {
-                        format!(
-                            "cannot read expected manifest {}: {error}",
-                            path.display()
-                        )
-                    })
-            })
-            .transpose()
-            .and_then(|expected_manifest_sha256| {
-                verify_snapshot(
-                    &baseline,
-                    &VerifyOptions {
-                        offline,
-                        library_home,
-                        expected_manifest_sha256,
-                        ..VerifyOptions::default()
-                    },
-                )
-            })
-            .map(|report| {
-            let mode = if report.offline { "offline" } else { "online" };
-            println!(
-                "verify: OK {} ({} case(s), {} blob(s), eligibility={}, mode={mode})",
-                report.baseline_dir.display(),
-                report.case_count,
-                report.blob_count,
-                report.metadata.eligibility.as_str(),
-            );
-        }),
+        } => run_verify_command(
+            &baseline,
+            library_home,
+            expected_manifest.as_deref(),
+            offline,
+        ),
         Command::Compare { a, b } => compare_snapshots(&a, &b).map(|()| {
             println!("compare: OK {} == {}", a.display(), b.display());
         }),
@@ -248,4 +220,39 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_verify_command(
+    baseline: &std::path::Path,
+    library_home: Option<PathBuf>,
+    expected_manifest: Option<&std::path::Path>,
+    offline: bool,
+) -> Result<(), String> {
+    let expected_manifest_sha256 = expected_manifest
+        .map(|path| {
+            fs::read(path)
+                .map(|bytes| handroll::sha256_hex(&bytes))
+                .map_err(|error| {
+                    format!("cannot read expected manifest {}: {error}", path.display())
+                })
+        })
+        .transpose()?;
+    let report = verify_snapshot(
+        baseline,
+        &VerifyOptions {
+            offline,
+            library_home,
+            expected_manifest_sha256,
+            ..VerifyOptions::default()
+        },
+    )?;
+    let mode = if report.offline { "offline" } else { "online" };
+    println!(
+        "verify: OK {} ({} case(s), {} blob(s), eligibility={}, mode={mode})",
+        report.baseline_dir.display(),
+        report.case_count,
+        report.blob_count,
+        report.metadata.eligibility.as_str(),
+    );
+    Ok(())
 }
