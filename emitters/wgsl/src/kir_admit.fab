@@ -1,0 +1,515 @@
++++ toml
+locale = "en"
+
++++ faber
+# WGSL-specific target identity, stage eligibility, memory domain, and launch
+# limit admission checks over decoded canonical KIR programs.
+
+import from "faber:kir/program"
+import from "faber:kir/target"
+
+@ public
+const signed WGSL_MAX_WORKGROUP_X = 256
+
+@ public
+const signed WGSL_MAX_WORKGROUP_Y = 256
+
+@ public
+const signed WGSL_MAX_WORKGROUP_Z = 64
+
+@ public
+const signed WGSL_MAX_WORKGROUP_INVOCATIONS = 256
+
+@ public
+const signed WGSL_MAX_GRID_DIM = 65535
+
+const list<string> ALLOWED_WGSL_FEATURES = ["shared-memory", "workgroup-barrier", "subgroup-fold", "atomic-workgroup", "atomic-device", "dot", "packed"]
+
+@ public
+class KirInput {
+    let program.Program program
+    let target.Target target
+}
+
+@ public
+class AdmittedLaunch {
+    let signed grid_x
+    let signed grid_y
+    let signed grid_z
+    let signed workgroup_x
+    let signed workgroup_y
+    let signed workgroup_z
+    let signed workgroup_threads
+}
+
+@ public
+class AdmittedStage {
+    let string program_name
+    let string stage_name
+    let string tier
+    let string determinism
+    let AdmittedLaunch launch
+}
+
+@ public
+class AdmitError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+}
+
+fn target_refused(string shape, string message) → AdmitError {
+    return AdmitError { category ← "unsupported", issue ← "wgsl_kir_target_refused", shape ← shape, message ← message }
+}
+
+fn descriptor_refused(string message) → AdmitError {
+    return AdmitError { category ← "invalid", issue ← "wgsl_kir_target_refused", shape ← "target-descriptor", message ← message }
+}
+
+fn stage_refused(string category, string shape, string message) → AdmitError {
+    return AdmitError { category ← category, issue ← "wgsl_kir_stage_refused", shape ← shape, message ← message }
+}
+
+fn memory_refused(string message) → AdmitError {
+    return AdmitError { category ← "unsupported", issue ← "wgsl_kir_memory_refused", shape ← "memory-domain", message ← message }
+}
+
+fn launch_refused(string category, string shape, string message) → AdmitError {
+    return AdmitError { category ← category, issue ← "wgsl_kir_launch_refused", shape ← shape, message ← message }
+}
+
+fn check_target_profile(program.Program prog, target.Target tgt) → void ⇥ AdmitError {
+    if tgt.id ≢ "wgsl" then throw target_refused("target-profile", "program `§`: unsupported KIR target profile `§` (expected `wgsl`)"(prog.name, tgt.id))
+
+    if tgt.kind ≢ "wgsl" then throw target_refused("target-profile", "program `§`: unsupported KIR target kind `§` (expected `wgsl`)"(prog.name, tgt.kind))
+
+    if prog.target ≢ "wgsl" then throw target_refused("target-profile", "program `§`: unsupported program target `§` (expected `wgsl`)"(prog.name, prog.target))
+}
+
+fn check_target_grid(string prog_name, list<inf> max_grid) → void ⇥ AdmitError {
+    if max_grid.length() ≢ 3 then throw descriptor_refused("program `§`: `wgsl` target `max_grid` must have 3 axes, got §"(prog_name, max_grid.length()))
+
+    let inf grid_cap ↤ WGSL_MAX_GRID_DIM
+
+    for range 0 ‥ 3 let i {
+        let inf limit ← max_grid[i]
+
+        if limit ≺ 1 or limit ≻ grid_cap {
+            throw descriptor_refused("program `§`: `wgsl` target `max_grid[§]` (§) outside 1..§"(prog_name, i, limit, WGSL_MAX_GRID_DIM))
+        }
+    }
+}
+
+fn check_target_features(string prog_name, target.Target tgt) → void ⇥ AdmitError {
+    if tgt.fragments.length() ≻ 0 then throw target_refused("target-descriptor", "program `§`: `wgsl` target does not support fragment entries (found §)"(prog_name, tgt.fragments.length()))
+
+    if tgt.routines.length() ≻ 0 then throw target_refused("target-descriptor", "program `§`: `wgsl` target does not support routine entries (found §)"(prog_name, tgt.routines.length()))
+
+    for from tgt.features let feat {
+        if feat ∉ ALLOWED_WGSL_FEATURES then throw target_refused("target-descriptor", "program `§`: unsupported `wgsl` target feature `§`"(prog_name, feat))
+    }
+}
+
+fn check_target_descriptor(program.Program prog, target.Target tgt) → void ⇥ AdmitError {
+    if tgt.schema ≢ 1 then throw descriptor_refused("program `§`: invalid `wgsl` target schema § (expected 1)"(prog.name, tgt.schema))
+
+    if tgt.math_library ≢ "wgsl-builtins" then throw descriptor_refused("program `§`: incompatible `wgsl` math library `§` (expected `wgsl-builtins`)"(prog.name, tgt.math_library))
+
+    if tgt.subgroup_width ≢ 1 then throw descriptor_refused("program `§`: incompatible `wgsl` subgroup width § (expected 1)"(prog.name, tgt.subgroup_width))
+
+    if ¬ tgt.uniform_control_required then throw descriptor_refused("program `§`: `wgsl` target descriptor requires `uniform_control_required` = true"(prog.name))
+
+    if tgt.max_workgroup ∉ 1 … WGSL_MAX_WORKGROUP_INVOCATIONS then throw descriptor_refused("program `§`: `wgsl` target `max_workgroup` (§) outside 1..§"(prog.name, tgt.max_workgroup, WGSL_MAX_WORKGROUP_INVOCATIONS))
+
+    check_target_grid(prog.name, tgt.max_grid)
+    check_target_features(prog.name, tgt)
+}
+
+fn check_program_and_stage(program.Program prog) → program.Stage ⇥ AdmitError {
+    if prog.scratch.length() ≻ 0 then throw memory_refused("program `§`: scratch buffer `§` is unsupported on WGSL"(prog.name, prog.scratch[0].name))
+
+    if prog.stages.length() ≡ 0 then throw stage_refused("invalid", "stage-count", "program `§`: expected 1 stage, found 0"(prog.name))
+
+    if prog.stages.length() ≻ 1 then throw stage_refused("unsupported", "stage-count", "program `§`: expected 1 stage, found § (extra stage `§`)"(prog.name, prog.stages.length(), prog.stages[1].work.name))
+
+    let program.Stage st ← prog.stages[0]
+    let string sname ← st.work.name
+
+    if st.work.kind ≡ "Routine" then throw stage_refused("unsupported", "routine-stage", "program `§`, stage 0 (`§`): routine stages are unsupported on WGSL"(prog.name, sname))
+
+    if st.work.kind ≢ "Kernel" then throw stage_refused("unsupported", "stage-kind", "program `§`, stage `§`: unsupported stage kind `§` (expected `Kernel`)"(prog.name, sname, st.work.kind))
+
+    if st.work.domain ≢ "Lane" then throw stage_refused("unsupported", "kernel-domain", "program `§`, stage `§`: unsupported kernel domain `§` (expected `Lane`)"(prog.name, sname, st.work.domain))
+
+    if st.span.kind ≢ "First" then throw stage_refused("unsupported", "stage-span", "program `§`, stage `§`: unsupported stage span `§` (expected `First`)"(prog.name, sname, st.span.kind))
+
+    if st.work.shared_arrays.length() ≻ 0 then throw memory_refused("program `§`, stage `§`: shared array `§` is unsupported on WGSL"(prog.name, sname, st.work.shared_arrays[0].name))
+
+    if st.work.private_arrays.length() ≻ 0 then throw memory_refused("program `§`, stage `§`: private array `§` is unsupported on WGSL"(prog.name, sname, st.work.private_arrays[0].name))
+
+    return st
+}
+
+fn check_literal_dim(string prog_name, string stage_name, string axis_name, program.SizeExpr expr) → signed ⇥ AdmitError {
+    if expr.kind ≢ "Literal" then throw launch_refused("unsupported", "launch-dynamic", "program `§`, stage `§`: dynamic launch § (`§`) is unsupported on WGSL"(prog_name, stage_name, axis_name, expr.kind))
+
+    if expr.literal ≼ 0 then throw launch_refused("invalid", "launch-bounds", "program `§`, stage `§`: launch § must be positive (got §)"(prog_name, stage_name, axis_name, expr.literal))
+
+    return expr.literal
+}
+
+fn check_workgroup_axis(string prog_name, string stage_name, string axis_name, signed dim, signed axis_cap, signed target_cap) → void ⇥ AdmitError {
+    let signed effective_cap ← when target_cap ≺ axis_cap then target_cap else axis_cap
+
+    if dim ≻ effective_cap then throw launch_refused("invalid", "launch-bounds", "program `§`, stage `§`: launch § (§) exceeds WGSL limit §"(prog_name, stage_name, axis_name, dim, effective_cap))
+}
+
+fn check_grid_axis(string prog_name, string stage_name, string axis_name, signed dim, inf target_cap) → void ⇥ AdmitError {
+    let inf grid_cap ↤ WGSL_MAX_GRID_DIM
+    let inf effective_cap ← when target_cap ≺ grid_cap then target_cap else grid_cap
+    let inf dim_inf ↤ dim
+
+    if dim_inf ≻ effective_cap then throw launch_refused("invalid", "launch-bounds", "program `§`, stage `§`: launch § (§) exceeds WGSL limit §"(prog_name, stage_name, axis_name, dim, effective_cap))
+}
+
+fn check_launch(string prog_name, string stage_name, program.Launch launch, target.Target tgt) → AdmittedLaunch ⇥ AdmitError {
+    if launch.grid.length() ≢ 3 or launch.workgroup.length() ≢ 3 {
+        throw launch_refused("invalid", "launch-bounds", "program `§`, stage `§`: expected 3D launch dimensions (grid=§, workgroup=§)"(prog_name, stage_name, launch.grid.length(), launch.workgroup.length()))
+    }
+
+    let signed gx ← check_literal_dim(prog_name, stage_name, "grid.x", launch.grid[0])
+    let signed gy ← check_literal_dim(prog_name, stage_name, "grid.y", launch.grid[1])
+    let signed gz ← check_literal_dim(prog_name, stage_name, "grid.z", launch.grid[2])
+    let signed wx ← check_literal_dim(prog_name, stage_name, "workgroup.x", launch.workgroup[0])
+    let signed wy ← check_literal_dim(prog_name, stage_name, "workgroup.y", launch.workgroup[1])
+    let signed wz ← check_literal_dim(prog_name, stage_name, "workgroup.z", launch.workgroup[2])
+    check_workgroup_axis(prog_name, stage_name, "workgroup.x", wx, WGSL_MAX_WORKGROUP_X, tgt.max_workgroup)
+    check_workgroup_axis(prog_name, stage_name, "workgroup.y", wy, WGSL_MAX_WORKGROUP_Y, tgt.max_workgroup)
+    check_workgroup_axis(prog_name, stage_name, "workgroup.z", wz, WGSL_MAX_WORKGROUP_Z, tgt.max_workgroup)
+    let inf total ← (wx ↦ inf) * (wy ↦ inf) * (wz ↦ inf)
+    let inf inv_cap ↤ WGSL_MAX_WORKGROUP_INVOCATIONS
+    let inf target_inv_cap ↤ tgt.max_workgroup
+    let inf effective_inv_cap ← when target_inv_cap ≺ inv_cap then target_inv_cap else inv_cap
+
+    if total ≻ effective_inv_cap then throw launch_refused("invalid", "launch-bounds", "program `§`, stage `§`: workgroup invocations §×§×§=§ exceed WGSL limit §"(prog_name, stage_name, wx, wy, wz, total, effective_inv_cap))
+
+    check_grid_axis(prog_name, stage_name, "grid.x", gx, tgt.max_grid[0])
+    check_grid_axis(prog_name, stage_name, "grid.y", gy, tgt.max_grid[1])
+    check_grid_axis(prog_name, stage_name, "grid.z", gz, tgt.max_grid[2])
+    let signed threads ↤ total ⊥ 0
+    return AdmittedLaunch { grid_x ← gx, grid_y ← gy, grid_z ← gz, workgroup_x ← wx, workgroup_y ← wy, workgroup_z ← wz, workgroup_threads ← threads }
+}
+
+@ public
+fn admit_program(program.Program prog, target.Target tgt) → AdmittedStage ⇥ AdmitError {
+    check_target_profile(prog, tgt)
+    check_target_descriptor(prog, tgt)
+    let program.Stage st ← check_program_and_stage(prog)
+    let AdmittedLaunch launch ← check_launch(prog.name, st.work.name, st.launch, tgt)
+    return AdmittedStage { program_name ← prog.name, stage_name ← st.work.name, tier ← prog.tier, determinism ← prog.determinism, launch ← launch }
+}
+
+@ public
+fn admit_programs(list<KirInput> inputs) → AdmittedStage ⇥ AdmitError {
+    if inputs.length() ≡ 0 then throw stage_refused("invalid", "program-count", "empty KIR program collection")
+
+    if inputs.length() ≻ 1 then throw stage_refused("unsupported", "program-count", "program `§`: expected single KIR program, got § programs (extra program `§`)"(inputs[0].program.name, inputs.length(), inputs[1].program.name))
+
+    let KirInput only ← inputs[0]
+    return admit_program(only.program, only.target)
+}
+
++++ faber test
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:kir"
+import from "faber:kir/program"
+import from "faber:kir/target"
+import from "faber:sexp"
+
+fn read_fixture_bytes(string name) → list<b8> {
+    let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
+
+    if fs.exists(repo_rel) {
+        return fs.read_bytes(repo_rel) ⊥ []
+    }
+
+    let string pkg_rel ← path.join(["tests", "fixtures", "kir", name])
+    return fs.read_bytes(pkg_rel) ⊥ []
+}
+
+fn decode_fixture(string name) → KirInput {
+    let list<b8> raw ← read_fixture_bytes(name)
+    assert raw.length() ≻ 0
+    let sexp.Limits wire ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire ← wire, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
+    let list<kir.Envelope> envs ← kir.decode(raw, limits) ⊥ []
+    assert envs.length() ≡ 1
+    let kir.Envelope env ← envs[0]
+    let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), limits.target_bytes, limits.target_depth) ⊥ target.Target { schema ← 0, id ← "", kind ← "", subgroup_width ← 0, max_workgroup ← 0, max_grid ← [], shared_bytes ← 0, shared_banks ← null, shared_pad ← 0, vector_width_bytes ← 0, vector_align ← "", uniform_control_required ← false, fragments ← [], routines ← [], math_library ← "", fill ← target.FillRules { grid_partial_cap ← 0, gemv_rows_per_workgroup ← 0 }, max_private_bytes ← null, features ← [] }
+    let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id) ⊥ program.Program { tree ← env.tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }
+    return KirInput { program ← prog, target ← tgt }
+}
+
+fn lit_dim(signed n) → program.SizeExpr {
+    return program.SizeExpr { kind ← "Literal", literal ← n, buffer ← "", axis ← 0, left ← -1, right ← -1 }
+}
+
+fn make_launch(signed gx, signed gy, signed gz, signed wx, signed wy, signed wz) → program.Launch {
+    return program.Launch { grid ← [lit_dim(gx), lit_dim(gy), lit_dim(gz)], workgroup ← [lit_dim(wx), lit_dim(wy), lit_dim(wz)] }
+}
+
+fn expect_refused(list<KirInput> inputs) → AdmitError {
+    do {
+        let _ ? ← admit_programs(inputs)
+        panic "expected admission refusal"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn with_launch(KirInput base, program.Launch launch) → KirInput {
+    let program.Stage st0 ← base.program.stages[0]
+    let program.Stage st ← program.Stage { launch ← launch } from st0
+    let program.Program prog ← program.Program { stages ← [st] } from base.program
+    return KirInput { program ← prog, target ← base.target }
+}
+
+test "admits flat_copy and nondiv_transform fixtures and preserves exact launch dimensions" {
+    let KirInput flat ← decode_fixture("flat_copy.kir")
+    let AdmittedStage flat_admitted ← admit_programs([flat]) ⊥ AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
+    assert flat_admitted.program_name ≡ "k0"
+    assert flat_admitted.stage_name ≡ "k0"
+    assert flat_admitted.tier ≡ "Default"
+    assert flat_admitted.determinism ≡ "Bounded"
+    assert flat_admitted.launch.grid_x ≡ 1
+    assert flat_admitted.launch.grid_y ≡ 1
+    assert flat_admitted.launch.grid_z ≡ 1
+    assert flat_admitted.launch.workgroup_x ≡ 64
+    assert flat_admitted.launch.workgroup_y ≡ 1
+    assert flat_admitted.launch.workgroup_z ≡ 1
+    assert flat_admitted.launch.workgroup_threads ≡ 64
+
+    let KirInput nondiv ← decode_fixture("nondiv_transform.kir")
+    let AdmittedStage nondiv_admitted ← admit_programs([nondiv]) ⊥ AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
+    assert nondiv_admitted.program_name ≡ "k0"
+    assert nondiv_admitted.stage_name ≡ "k0"
+    assert nondiv_admitted.launch.grid_x ≡ 2
+    assert nondiv_admitted.launch.grid_y ≡ 1
+    assert nondiv_admitted.launch.grid_z ≡ 1
+    assert nondiv_admitted.launch.workgroup_x ≡ 64
+    assert nondiv_admitted.launch.workgroup_y ≡ 1
+    assert nondiv_admitted.launch.workgroup_z ≡ 1
+    assert nondiv_admitted.launch.workgroup_threads ≡ 64
+}
+
+test "admits exact WGSL workgroup and grid boundary launches" {
+    let KirInput base ← decode_fixture("flat_copy.kir")
+    let list<list<signed>> cases ← [[1, 1, 1, 256, 1, 1, 256], [1, 1, 1, 1, 256, 1, 256], [1, 1, 1, 1, 1, 64, 64], [1, 1, 1, 8, 8, 4, 256], [65535, 65535, 65535, 1, 1, 1, 1]]
+
+    for from cases let c {
+        let KirInput inp ← with_launch(base, make_launch(c[0], c[1], c[2], c[3], c[4], c[5]))
+        let AdmittedStage res ← admit_programs([inp]) ⊥ AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
+        assert res.launch.grid_x ≡ c[0]
+        assert res.launch.grid_y ≡ c[1]
+        assert res.launch.grid_z ≡ c[2]
+        assert res.launch.workgroup_x ≡ c[3]
+        assert res.launch.workgroup_y ≡ c[4]
+        assert res.launch.workgroup_z ≡ c[5]
+        assert res.launch.workgroup_threads ≡ c[6]
+    }
+}
+
+test "refuses one-past boundary, non-positive, product overflow, and dynamic launches" {
+    let KirInput base ← decode_fixture("flat_copy.kir")
+    let list<list<signed>> oob_cases ← [[1, 1, 1, 257, 1, 1], [1, 1, 1, 1, 257, 1], [1, 1, 1, 1, 1, 65], [1, 1, 1, 16, 16, 2], [1, 1, 1, 0, 1, 1], [65536, 1, 1, 1, 1, 1], [1, 65536, 1, 1, 1, 1], [1, 1, 65536, 1, 1, 1], [0, 1, 1, 1, 1, 1]]
+
+    for from oob_cases let c {
+        let AdmitError err ← expect_refused([with_launch(base, make_launch(c[0], c[1], c[2], c[3], c[4], c[5]))])
+        assert err.category ≡ "invalid"
+        assert err.issue ≡ "wgsl_kir_launch_refused"
+        assert err.shape ≡ "launch-bounds"
+        assert err.message.contains("k0")
+    }
+
+    let program.SizeExpr dyn ← program.SizeExpr { kind ← "Extent", literal ← 0, buffer ← "b0", axis ← 0, left ← -1, right ← -1 }
+    let program.Launch dyn_wg ← program.Launch { grid ← [lit_dim(1), lit_dim(1), lit_dim(1)], workgroup ← [dyn, lit_dim(1), lit_dim(1)] }
+    let AdmitError dyn_wg_err ← expect_refused([with_launch(base, dyn_wg)])
+    assert dyn_wg_err.category ≡ "unsupported"
+    assert dyn_wg_err.issue ≡ "wgsl_kir_launch_refused"
+    assert dyn_wg_err.shape ≡ "launch-dynamic"
+    assert dyn_wg_err.message.contains("k0")
+    assert dyn_wg_err.message.contains("workgroup.x")
+
+    let program.Launch dyn_grid ← program.Launch { grid ← [lit_dim(1), dyn, lit_dim(1)], workgroup ← [lit_dim(64), lit_dim(1), lit_dim(1)] }
+    let AdmitError dyn_grid_err ← expect_refused([with_launch(base, dyn_grid)])
+    assert dyn_grid_err.issue ≡ "wgsl_kir_launch_refused"
+    assert dyn_grid_err.shape ≡ "launch-dynamic"
+    assert dyn_grid_err.message.contains("grid.y")
+}
+
+test "refuses foreign target profiles and mismatched target descriptors" {
+    let KirInput base ← decode_fixture("flat_copy.kir")
+
+    let target.Target metal_tgt ← target.Target { id ← "metal", kind ← "metal" } from base.target
+    let program.Program metal_prog ← program.Program { target ← "metal" } from base.program
+    let AdmitError metal_err ← expect_refused([KirInput { program ← metal_prog, target ← metal_tgt }])
+    assert metal_err.category ≡ "unsupported"
+    assert metal_err.issue ≡ "wgsl_kir_target_refused"
+    assert metal_err.shape ≡ "target-profile"
+    assert metal_err.message.contains("metal")
+    assert metal_err.message.contains("k0")
+
+    let target.Target nvptx_tgt ← target.Target { id ← "nvptx-sm80", kind ← "nvptx" } from base.target
+    let program.Program nvptx_prog ← program.Program { target ← "nvptx-sm80" } from base.program
+    let AdmitError nvptx_err ← expect_refused([KirInput { program ← nvptx_prog, target ← nvptx_tgt }])
+    assert nvptx_err.issue ≡ "wgsl_kir_target_refused"
+    assert nvptx_err.shape ≡ "target-profile"
+    assert nvptx_err.message.contains("nvptx-sm80")
+
+    let target.Target bad_math ← target.Target { math_library ← "libdevice" } from base.target
+    let AdmitError math_err ← expect_refused([KirInput { program ← base.program, target ← bad_math }])
+    assert math_err.issue ≡ "wgsl_kir_target_refused"
+    assert math_err.shape ≡ "target-descriptor"
+    assert math_err.message.contains("libdevice")
+
+    let target.Target bad_feat ← target.Target { features ← ["shared-memory", "int64"] } from base.target
+    let AdmitError feat_err ← expect_refused([KirInput { program ← base.program, target ← bad_feat }])
+    assert feat_err.issue ≡ "wgsl_kir_target_refused"
+    assert feat_err.shape ≡ "target-descriptor"
+    assert feat_err.message.contains("int64")
+
+    let target.Target bad_sg ← target.Target { subgroup_width ← 32 } from base.target
+    let AdmitError sg_err ← expect_refused([KirInput { program ← base.program, target ← bad_sg }])
+    assert sg_err.issue ≡ "wgsl_kir_target_refused"
+    assert sg_err.shape ≡ "target-descriptor"
+    assert sg_err.message.contains("subgroup width")
+
+    let target.Target bad_ucf ← target.Target { uniform_control_required ← false } from base.target
+    let AdmitError ucf_err ← expect_refused([KirInput { program ← base.program, target ← bad_ucf }])
+    assert ucf_err.issue ≡ "wgsl_kir_target_refused"
+    assert ucf_err.shape ≡ "target-descriptor"
+
+    let target.Target bad_schema ← target.Target { schema ← 2 } from base.target
+    let AdmitError schema_err ← expect_refused([KirInput { program ← base.program, target ← bad_schema }])
+    assert schema_err.issue ≡ "wgsl_kir_target_refused"
+    assert schema_err.shape ≡ "target-descriptor"
+
+    let target.Target bad_wg_cap ← target.Target { max_workgroup ← 512 } from base.target
+    let AdmitError wg_cap_err ← expect_refused([KirInput { program ← base.program, target ← bad_wg_cap }])
+    assert wg_cap_err.issue ≡ "wgsl_kir_target_refused"
+    assert wg_cap_err.shape ≡ "target-descriptor"
+
+    let target.Target bad_grid_cap ← target.Target { max_grid ← [65536, 65535, 65535] } from base.target
+    let AdmitError grid_cap_err ← expect_refused([KirInput { program ← base.program, target ← bad_grid_cap }])
+    assert grid_cap_err.issue ≡ "wgsl_kir_target_refused"
+    assert grid_cap_err.shape ≡ "target-descriptor"
+
+    let target.FragmentEntry frag ← target.FragmentEntry { elem ← "f32", bits ← 32, acc ← "f32", tier ← "default", shape ← target.FragShape { m ← 8, n ← 8, k ← 8 }, precision ← "exact" }
+    let target.Target bad_frag ← target.Target { fragments ← [frag] } from base.target
+    let AdmitError frag_err ← expect_refused([KirInput { program ← base.program, target ← bad_frag }])
+    assert frag_err.issue ≡ "wgsl_kir_target_refused"
+    assert frag_err.shape ≡ "target-descriptor"
+
+    let target.RoutineEntry rout ← target.RoutineEntry { op ← "gemm", elem ← "f32", provider ← "accelerate", min_work ← 1 }
+    let target.Target bad_rout ← target.Target { routines ← [rout] } from base.target
+    let AdmitError rout_err ← expect_refused([KirInput { program ← base.program, target ← bad_rout }])
+    assert rout_err.issue ≡ "wgsl_kir_target_refused"
+    assert rout_err.shape ≡ "target-descriptor"
+}
+
+test "refuses empty/extra programs, stage counts, routines, non-Lane domains, non-First spans, and unsupported memory domains" {
+    let KirInput base ← decode_fixture("flat_copy.kir")
+
+    let AdmitError empty_err ← expect_refused([])
+    assert empty_err.issue ≡ "wgsl_kir_stage_refused"
+    assert empty_err.shape ≡ "program-count"
+    assert empty_err.message.contains("empty KIR program collection")
+
+    let program.Program p1 ← program.Program { name ← "p_extra" } from base.program
+    let AdmitError two_progs ← expect_refused([base, KirInput { program ← p1, target ← base.target }])
+    assert two_progs.issue ≡ "wgsl_kir_stage_refused"
+    assert two_progs.shape ≡ "program-count"
+    assert two_progs.message.contains("p_extra")
+
+    let program.Program zero_stages ← program.Program { stages ← [] } from base.program
+    let AdmitError zero_stage_err ← expect_refused([KirInput { program ← zero_stages, target ← base.target }])
+    assert zero_stage_err.issue ≡ "wgsl_kir_stage_refused"
+    assert zero_stage_err.shape ≡ "stage-count"
+
+    let program.Stage st0 ← base.program.stages[0]
+    let program.Work w1 ← program.Work { name ← "k_extra" } from st0.work
+    let program.Stage st1 ← program.Stage { work ← w1 } from st0
+    let program.Program two_stages ← program.Program { stages ← [st0, st1] } from base.program
+    let AdmitError two_stage_err ← expect_refused([KirInput { program ← two_stages, target ← base.target }])
+    assert two_stage_err.issue ≡ "wgsl_kir_stage_refused"
+    assert two_stage_err.shape ≡ "stage-count"
+    assert two_stage_err.message.contains("k_extra")
+
+    let program.Work routine_w ← program.Work { kind ← "Routine", name ← "gemm_stage" } from st0.work
+    let program.Stage routine_st ← program.Stage { work ← routine_w } from st0
+    let AdmitError routine_err ← expect_refused([KirInput { program ← program.Program { stages ← [routine_st] } from base.program, target ← base.target }])
+    assert routine_err.issue ≡ "wgsl_kir_stage_refused"
+    assert routine_err.shape ≡ "routine-stage"
+    assert routine_err.message.contains("gemm_stage")
+
+    let program.Work group_w ← program.Work { domain ← "Group" } from st0.work
+    let program.Stage group_st ← program.Stage { work ← group_w } from st0
+    let AdmitError group_err ← expect_refused([KirInput { program ← program.Program { stages ← [group_st] } from base.program, target ← base.target }])
+    assert group_err.issue ≡ "wgsl_kir_stage_refused"
+    assert group_err.shape ≡ "kernel-domain"
+    assert group_err.message.contains("Group")
+
+    let program.Span split_span ← program.Span { kind ← "SplitLanes" } from st0.span
+    let program.Stage split_st ← program.Stage { span ← split_span } from st0
+    let AdmitError span_err ← expect_refused([KirInput { program ← program.Program { stages ← [split_st] } from base.program, target ← base.target }])
+    assert span_err.issue ≡ "wgsl_kir_stage_refused"
+    assert span_err.shape ≡ "stage-span"
+    assert span_err.message.contains("SplitLanes")
+
+    let program.ArrayMetadata arr_meta ← program.ArrayMetadata { name ← "shmem0", type_node ← 0, length_node ← 0, max_len ← "", stride ← "", init_node ← -1, has_init ← false, init ← [] }
+    let program.Work sh_w ← program.Work { shared_arrays ← [arr_meta] } from st0.work
+    let AdmitError sh_err ← expect_refused([KirInput { program ← program.Program { stages ← [program.Stage { work ← sh_w } from st0] } from base.program, target ← base.target }])
+    assert sh_err.issue ≡ "wgsl_kir_memory_refused"
+    assert sh_err.shape ≡ "memory-domain"
+    assert sh_err.message.contains("shmem0")
+
+    let program.ArrayMetadata priv_meta ← program.ArrayMetadata { name ← "priv0", type_node ← 0, length_node ← 0, max_len ← "", stride ← "", init_node ← -1, has_init ← false, init ← [] }
+    let program.Work priv_w ← program.Work { private_arrays ← [priv_meta] } from st0.work
+    let AdmitError priv_err ← expect_refused([KirInput { program ← program.Program { stages ← [program.Stage { work ← priv_w } from st0] } from base.program, target ← base.target }])
+    assert priv_err.issue ≡ "wgsl_kir_memory_refused"
+    assert priv_err.shape ≡ "memory-domain"
+    assert priv_err.message.contains("priv0")
+
+    let program.Scratch sc_meta ← program.Scratch { name ← "scratch0", type_node ← 0, length_node ← 0, init ← "Zero" }
+    let AdmitError sc_err ← expect_refused([KirInput { program ← program.Program { scratch ← [sc_meta] } from base.program, target ← base.target }])
+    assert sc_err.issue ≡ "wgsl_kir_memory_refused"
+    assert sc_err.shape ≡ "memory-domain"
+    assert sc_err.message.contains("scratch0")
+}
+
+test "enforces tighter descriptor bounds and prevents product overflow" {
+    let KirInput base ← decode_fixture("flat_copy.kir")
+    let target.Target tight_wg ← target.Target { max_workgroup ← 128 } from base.target
+    let KirInput ok_tight ← KirInput { program ← with_launch(base, make_launch(1, 1, 1, 8, 16, 1)).program, target ← tight_wg }
+    let AdmittedStage admitted ← admit_programs([ok_tight]) ⊥ AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
+    assert admitted.launch.workgroup_threads ≡ 128
+
+    let KirInput bad_tight ← KirInput { program ← with_launch(base, make_launch(1, 1, 1, 129, 1, 1)).program, target ← tight_wg }
+    let AdmitError tight_err ← expect_refused([bad_tight])
+    assert tight_err.issue ≡ "wgsl_kir_launch_refused"
+    assert tight_err.shape ≡ "launch-bounds"
+
+    let target.Target tight_grid ← target.Target { max_grid ← [100, 100, 100] } from base.target
+    let KirInput bad_grid ← KirInput { program ← with_launch(base, make_launch(101, 1, 1, 1, 1, 1)).program, target ← tight_grid }
+    let AdmitError grid_err ← expect_refused([bad_grid])
+    assert grid_err.issue ≡ "wgsl_kir_launch_refused"
+    assert grid_err.shape ≡ "launch-bounds"
+
+    let AdmitError huge_err ← expect_refused([with_launch(base, make_launch(1, 1, 1, 200, 200, 64))])
+    assert huge_err.issue ≡ "wgsl_kir_launch_refused"
+    assert huge_err.shape ≡ "launch-bounds"
+}
