@@ -607,11 +607,17 @@ fn convert_form_level(types_mod.WitnessFormLevel lvl) → pres.HirTypeFormLevel 
     }
 }
 
+fn parse_signed_i128_digits(string digits, bool negative) → i128 {
+    let i128 mag ↤ digits ⊥ (0 ∷ i128)
+    return when negative then -mag else mag
+}
+
 fn convert_range_bound(types_mod.WitnessRangeBound b) → pres.HirRangeBound {
     match b {
         case WbLiteral let text then return variant pres.HirRangeBound.Literal { text ← text }
         case WbUnbounded let negative then return variant pres.HirRangeBound.Unbounded { negative ← negative }
         case WbName let name, lifted then return variant pres.HirRangeBound.Name { name ← name, lifted ← lifted }
+        case WbAffine let name, lifted, digits, negative then return variant pres.HirRangeBound.Affine { name ← name, lifted ← lifted, offset ← parse_signed_i128_digits(digits, negative) }
     }
 }
 
@@ -1640,12 +1646,12 @@ fn lower_decl_node(mut DeclState st, DeclId decl_id, ast.DeclNode decl, list<ast
         case InterfaceDecl let name, tps, methods, sizes then lower_interface_decl(mut st, anns, name, tps, methods, sizes, decl.span)
         case TypeAliasDecl let name, tps, ty_id then lower_type_alias_decl(mut st, anns, name, tps, ty_id, decl.span)
         case SchemaDecl let name, cols, ? then lower_schema_decl(mut st, anns, name, cols, decl.span)
-        case SpaceDecl let name, tps, axes, ?, methods, ? then lower_space_decl(mut st, anns, name, tps, axes, methods, decl.span)
+        case SpaceDecl let name, tps, axes, ?, methods, ?, ? then lower_space_decl(mut st, anns, name, tps, axes, methods, decl.span)
         case EnumDecl let name, members, ? then lower_enum_decl(mut st, anns, name, members, decl.span)
         case UnionDecl let name, tps, shared, variants, ? then lower_union_decl(mut st, anns, name, tps, shared, variants, decl.span)
-        case ImportDecl let path, is_public, kind, bindings then lower_import_decl(mut st, anns, path, is_public, kind, bindings, decl.span)
+        case ImportDecl let path, is_public, kind, bindings, ? then lower_import_decl(mut st, anns, path, is_public, kind, bindings, decl.span)
         case DescribeDecl let name, ?, members, ? then lower_describe_decl(mut st, anns, name, members, decl.span)
-        case TestDecl let name, ?, body then lower_test_decl(mut st, decl_id, anns, name, body, decl.span)
+        case TestDecl let name, ?, ?, body then lower_test_decl(mut st, decl_id, anns, name, body, decl.span)
         default {}
     }
 }
@@ -2078,7 +2084,7 @@ describe "E6 lower/decl" {
             let symbol.SymbolId orig_sym ← interner.intern("read_file")
             let symbol.SymbolId alias_sym ← interner.intern("rf")
             let ast.ImportBinding b ← ast.ImportBinding { name ← ast.ident_new(orig_sym, sp), alias ← ast.ident_new(alias_sym, sp), span ← sp }
-            let StmtId s_imp ← mk_decl_stmt(store, variant ImportDecl { path ← path_sym, is_public ← true, kind ← ast.ImportSelective, bindings ← [b] }, [], sp)
+            let StmtId s_imp ← mk_decl_stmt(store, variant ImportDecl { path ← path_sym, is_public ← true, kind ← ast.ImportSelective, bindings ← [b], inferred ← false }, [], sp)
             let ast.Program prog ← ast.program_new(syn_u, null, [s_imp], [], [], sp)
             mut LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "imp.fab")
 
@@ -2349,8 +2355,8 @@ describe "E6 lower/decl" {
 
         do {
             let ast.BlockStmt empty_body ← ast.block_stmt_empty(sp, [], null)
-            let DeclId t1 ← store.insert_decl(ast.decl_node_new(variant TestDecl { name ← interner.intern("case_one"), modifiers ← [], body ← empty_body }, sp, [], [], null), null)
-            let DeclId t2 ← store.insert_decl(ast.decl_node_new(variant TestDecl { name ← interner.intern("case_two"), modifiers ← [], body ← empty_body }, sp, [], [], null), null)
+            let DeclId t1 ← store.insert_decl(ast.decl_node_new(variant TestDecl { name ← interner.intern("case_one"), modifiers ← [], modifier_entries ← [], body ← empty_body }, sp, [], [], null), null)
+            let DeclId t2 ← store.insert_decl(ast.decl_node_new(variant TestDecl { name ← interner.intern("case_two"), modifiers ← [], modifier_entries ← [], body ← empty_body }, sp, [], [], null), null)
             let StmtId s_desc ← mk_decl_stmt(store, variant DescribeDecl { name ← interner.intern("suite"), hooks ← [], members ← [t1, t2], end_trivia ← [] }, [], sp)
             let ast.Program prog ← ast.program_new(syn_u, null, [s_desc], [], [], sp)
             let LowerDeclOutput out ← lower_declarations_unit(store, prog, interner, types, "suite.fab")
