@@ -767,30 +767,126 @@ fn parse_space_type_slot(mut parser.Parser p, mut SpecialContext ctx, SpecialHoo
     return hooks.parse_type(mut p, mut ctx.decl_ctx, null)
 }
 
-fn parse_space_generic_params(mut parser.Parser p, SpecialContext ctx) → list<ast.TypeParam> {
+fn parse_space_contract_ref(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks) → ast.ContractRef ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let ast.Ident ∪ none name ← parse_ident(mut p, diagnostic.Expected, "contract name")
+
+    if name ⊨ none then return null
+
+    mut list<ids.TypeSyntaxId> args ← []
+
+    if eat_tok(p, "<") {
+        for ∞ while ¬ tok_is(p.peek(), ">") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+            let ids.TypeSyntaxId ∪ none ty ← hooks.parse_type(mut p, mut ctx.decl_ctx, null)
+
+            if ty ⊭ none {
+                args.append(ty)
+            }
+
+            if ¬ eat_tok(p, ",") then break
+        }
+
+        expect_tok(mut p, ">", diagnostic.UnterminatedTypeParams, "E0357", "expected '>' in contract reference")
+    }
+
+    return ast.ContractRef { name ← name, args ← args, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_space_numeric_param_kind(parser.Parser p, SpecialContext ctx) → ast.NumericParamKind ∪ none {
+    if eat_kw(p, ctx, "float", "fractus") then return ast.NumFloat
+
+    if eat_kw(p, ctx, "signed", "signatus") then return ast.NumSigned
+
+    if eat_kw(p, ctx, "unsigned", "insignatus") then return ast.NumUnsigned
+
+    if eat_kw(p, ctx, "bits", "octeti") then return ast.NumBits
+
+    if eat_kw(p, ctx, "word", "verbum") then return ast.NumWord
+
+    if eat_kw(p, ctx, "page", "pagina") then return ast.NumPage
+
+    if eat_kw(p, ctx, "decimal", "decimalis") then return ast.NumDecimal
+
+    return null
+}
+
+fn parse_one_space_type_param(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks) → ast.TypeParam ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    mut ast.GenericParamKind gkind ← ast.GenericType
+    mut ast.SpaceParamKind ∪ none space_kind ← null
+    mut ast.NumericParamKind ∪ none num_kind ← null
+
+    if eat_kw(p, ctx, "size", "magnitudo") {
+        gkind ← ast.GenericSize
+    }
+    elif eat_kw(p, ctx, "via", "via") {
+        gkind ← ast.GenericPolicy
+    }
+    elif eat_kw(p, ctx, "space", "spatium") {
+        space_kind ← ast.SpaceWitness
+    }
+    elif eat_kw(p, ctx, "point", "punctum") {
+        space_kind ← ast.PointWitness
+    }
+    else {
+        num_kind ← parse_space_numeric_param_kind(p, ctx)
+    }
+
+    let ast.Ident ∪ none name ← parse_ident(mut p, diagnostic.TypeParameterInvalid, "space generic parameter")
+
+    if name ⊨ none then return null
+
+    mut list<ast.ContractRef> bounds ← []
+
+    if eat_tok(p, ":") or eat_kw(p, ctx, "implements", "implet") {
+        let ast.ContractRef ∪ none cref ← parse_space_contract_ref(mut p, mut ctx, hooks)
+
+        if cref ⊭ none {
+            bounds.append(cref)
+        }
+    }
+
+    mut ids.TypeSyntaxId ∪ none default_ty ← null
+
+    if eat_tok(p, "=") {
+        default_ty ← hooks.parse_type(mut p, mut ctx.decl_ctx, null)
+    }
+
+    return ast.TypeParam { kind ← gkind, space_kind ← space_kind, name ← name, numeric_kind ← num_kind, default_type ← default_ty, bounds ← bounds, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn check_space_generic_sep(mut parser.Parser p) → bool {
+    if eat_tok(p, ",") {
+        if tok_is(p.peek(), ">") {
+            p.record_error("E0357", diagnostic.TypeParameterInvalid, p.current_span(), "trailing comma in space generic parameter list")
+            return false
+        }
+
+        return true
+    }
+
+    if ¬ tok_is(p.peek(), ">") {
+        p.record_error("E0357", diagnostic.TypeParameterInvalid, p.current_span(), "expected ',' or '>' in space generic parameter list")
+        return false
+    }
+
+    return true
+}
+
+fn parse_space_generic_params(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks) → list<ast.TypeParam> ⇥ storage.StorageError {
     mut list<ast.TypeParam> params ← []
 
     if ¬ eat_tok(p, "<") then return params
 
     for ∞ while ¬ tok_is(p.peek(), ">") and ¬ p.is_at_end() and ¬ p.budget_exhausted {
         let unsigned before ← p.pos
-        let span_mod.Span start ← p.current_span()
-        mut ast.GenericParamKind gkind ← ast.GenericType
+        let ast.TypeParam ∪ none tp ← parse_one_space_type_param(mut p, mut ctx, hooks)
 
-        if eat_kw(p, ctx, "size", "magnitudo") {
-            gkind ← ast.GenericSize
-        }
-        elif eat_kw(p, ctx, "via", "via") {
-            gkind ← ast.GenericPolicy
+        if tp ⊭ none {
+            params.append(tp)
         }
 
-        let ast.Ident ∪ none name ← parse_ident(mut p, diagnostic.TypeParameterInvalid, "space generic parameter")
-
-        if name ⊭ none {
-            params.append(ast.TypeParam { kind ← gkind, space_kind ← null, name ← name, numeric_kind ← null, default_type ← null, bounds ← [], span ← span_mod.span_merge(start, p.previous_span()) })
-        }
-
-        if ¬ eat_tok(p, ",") then break
+        if ¬ check_space_generic_sep(mut p) then break
 
         if ¬ p.ensure_progress(before, "space_generic_params") then break
     }
@@ -1194,24 +1290,28 @@ fn parse_space_union_expr(mut parser.Parser p, mut SpecialContext ctx, SpecialHo
 }
 
 fn parse_space_mapping_tail(mut parser.Parser p, mut SpecialContext ctx, SpecialHooks hooks, bool allow_refinement, ids.NodeId ∪ none parent) → SpaceExprId ⇥ storage.StorageError {
+    let span_mod.Span entry_start ← p.current_span()
+
+    if ¬ p.enter_nested(diagnostic.TypeInvalid, entry_start) {
+        return ctx.insert_space_expr(variant SpaceError { reason ← "depth_exhausted" }, entry_start)
+    }
+
     let SpaceExprId domain ← parse_space_union_expr(mut p, mut ctx, hooks, allow_refinement, parent)
 
     if tok_is(p.peek(), "↔") {
         p.record_error("E2045", diagnostic.Expected, p.current_span(), "cannot chain '↔' with '→'; parenthesize to disambiguate")
+        p.leave_nested()
         return domain
     }
 
-    if ¬ eat_tok(p, "→") then return domain
-
-    let span_mod.Span start ← p.current_span()
-
-    if ¬ p.enter_nested(diagnostic.TypeInvalid, start) then return domain
+    if ¬ eat_tok(p, "→") {
+        p.leave_nested()
+        return domain
+    }
 
     let SpaceExprId codomain ← parse_space_mapping_tail(mut p, mut ctx, hooks, allow_refinement, parent)
+    let span_mod.Span sp ← space_pair_span(ctx, domain, codomain, entry_start, p.previous_span())
     p.leave_nested()
-    let SpaceExprNode ∪ none dnode ← ctx.space_expr(domain)
-    let SpaceExprNode ∪ none cnode ← ctx.space_expr(codomain)
-    let span_mod.Span sp ← span_mod.span_merge(when dnode ⊭ none then dnode.span else start, when cnode ⊭ none then cnode.span else p.previous_span())
     return ctx.insert_space_expr(variant SpaceMapping { domain ← domain, codomain ← codomain }, sp)
 }
 
@@ -1462,7 +1562,7 @@ fn parse_space_decl_core(mut parser.Parser p, mut SpecialContext ctx, SpecialHoo
 
     if name ⊨ none then return null
 
-    let list<ast.TypeParam> type_params ← parse_space_generic_params(mut p, ctx)
+    let list<ast.TypeParam> type_params ← parse_space_generic_params(mut p, mut ctx, hooks)
     let list<ast.Param> value_params ← parse_space_value_params(mut p, mut ctx, hooks)
 
     if eat_tok(p, "=") {
@@ -2508,6 +2608,149 @@ describe "D9 specialized heads: space, kernel, route, and testsuite" {
             let ids.DeclId ∪ none d ← parse_describe_decl_entry(mut p, mut ctx, hooks, null)
             assert d ⊭ none
             assert has_diag_code(p.diagnostics, "E1922")
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses space generic witness params (space, point, size, bound, default) in en and la" {
+        let symbol.Interner i_en ← symbol.interner_new(9)
+        let list<token.Token> t_en ← [
+            mk_ident(i_en, "space", 0),
+            mk_ident(i_en, "Worker", 6),
+            token.token_new(variant LtAscii, 12, 13),
+            mk_ident(i_en, "space", 13),
+            mk_ident(i_en, "T", 19),
+            token.token_new(variant Comma, 20, 21),
+            mk_ident(i_en, "point", 22),
+            mk_ident(i_en, "P", 28),
+            token.token_new(variant Comma, 29, 30),
+            mk_ident(i_en, "size", 31),
+            mk_ident(i_en, "N", 36),
+            token.token_new(variant GtAscii, 37, 38),
+            token.token_new(variant LParen, 38, 39),
+            mk_ident(i_en, "signed", 39),
+            mk_ident(i_en, "k", 46),
+            token.token_new(variant RParen, 47, 48),
+            token.token_new(variant Eq, 49, 50),
+            mk_ident(i_en, "T", 51),
+            token.token_eof(52)
+        ]
+
+        mut parser.Parser p_en ← parser.parser_new(ids.make_unit_id(9), t_en, i_en, parser.default_parse_options())
+        mut SpecialContext c_en ← special_context_for_locale("en")
+        let SpecialHooks hooks ← default_special_hooks()
+
+        do {
+            let list<ids.DeclId> d_en ← parse_special_unit(mut p_en, mut c_en, hooks)
+            assert d_en.length() ≡ 1
+            assert p_en.diagnostics.length() ≡ 0
+            let ast.DeclNode node ← p_en.ast.decl(d_en[0])
+            mut bool ok_en ← false
+
+            match node.kind {
+                case SpaceDecl let ?, tps, ?, ?, ?, ? {
+                    if tps.length() ≡ 3 {
+                        let ast.SpaceParamKind ∪ none sk0 ← tps[0].space_kind
+                        let ast.SpaceParamKind ∪ none sk1 ← tps[1].space_kind
+                        let bool s0 ← sk0 ⊭ none and sk0 ≡ ast.SpaceWitness
+                        let bool s1 ← sk1 ⊭ none and sk1 ≡ ast.PointWitness
+                        let bool s2 ← tps[2].kind ≡ ast.GenericSize and tps[2].space_kind ⊨ none
+                        ok_en ← s0 and s1 and s2
+                    }
+                }
+                default then pass
+            }
+
+            assert ok_en
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner i_la ← symbol.interner_new(10)
+        let list<token.Token> t_la ← [
+            mk_ident(i_la, "spatium", 0),
+            mk_ident(i_la, "Opus", 8),
+            token.token_new(variant LtAscii, 12, 13),
+            mk_ident(i_la, "spatium", 13),
+            mk_ident(i_la, "T", 21),
+            token.token_new(variant Comma, 22, 23),
+            mk_ident(i_la, "punctum", 24),
+            mk_ident(i_la, "P", 32),
+            token.token_new(variant Comma, 33, 34),
+            mk_ident(i_la, "magnitudo", 35),
+            mk_ident(i_la, "N", 45),
+            token.token_new(variant Comma, 46, 47),
+            mk_ident(i_la, "U", 48),
+            token.token_new(variant Colon, 49, 50),
+            mk_ident(i_la, "Ord", 51),
+            token.token_new(variant Eq, 55, 56),
+            mk_ident(i_la, "Base", 57),
+            token.token_new(variant GtAscii, 61, 62),
+            token.token_new(variant LBrace, 63, 64),
+            token.token_new(variant RBrace, 64, 65),
+            token.token_eof(65)
+        ]
+
+        mut parser.Parser p_la ← parser.parser_new(ids.make_unit_id(10), t_la, i_la, parser.default_parse_options())
+        mut SpecialContext c_la ← special_context_for_locale("la")
+
+        do {
+            let list<ids.DeclId> d_la ← parse_special_unit(mut p_la, mut c_la, hooks)
+            assert d_la.length() ≡ 1
+            assert p_la.diagnostics.length() ≡ 0
+            let ast.DeclNode node ← p_la.ast.decl(d_la[0])
+            mut bool ok_la ← false
+
+            match node.kind {
+                case SpaceDecl let ?, tps, ?, ?, ?, ? {
+                    if tps.length() ≡ 4 {
+                        let ast.SpaceParamKind ∪ none sk0 ← tps[0].space_kind
+                        let ast.SpaceParamKind ∪ none sk1 ← tps[1].space_kind
+                        let bool s0 ← sk0 ⊭ none and sk0 ≡ ast.SpaceWitness
+                        let bool s1 ← sk1 ⊭ none and sk1 ≡ ast.PointWitness
+                        let bool s2 ← tps[2].kind ≡ ast.GenericSize
+                        let bool s3 ← tps[3].bounds.length() ≡ 1 and tps[3].default_type ⊭ none
+                        ok_la ← s0 and s1 and s2 and s3
+                    }
+                }
+                default then pass
+            }
+
+            assert ok_la
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "exhausts nesting budget on deep space mapping arrow chains instead of overflowing" {
+        let symbol.Interner interner ← symbol.interner_new(11)
+        mut list<token.Token> tokens ← [
+            mk_ident(interner, "space", 0),
+            mk_ident(interner, "Deep", 6),
+            token.token_new(variant Eq, 11, 12),
+            mk_ident(interner, "A", 13)
+        ]
+        mut unsigned pos ← 15
+
+        for exclusive 40 let ? {
+            tokens.append(token.token_new(variant Arrow, pos, pos + 1))
+            tokens.append(mk_ident(interner, "A", pos + 2))
+            pos ← pos + 4
+        }
+
+        tokens.append(token.token_eof(pos))
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(11), tokens, interner, parser.default_parse_options())
+        mut SpecialContext ctx ← special_context_for_locale("en")
+        let SpecialHooks hooks ← default_special_hooks()
+
+        do {
+            let list<ids.DeclId> ? ← parse_special_unit(mut p, mut ctx, hooks)
+            assert p.budget_exhausted
+            assert has_diag_code(p.diagnostics, "E0357")
         }
         catch err {
             assert false

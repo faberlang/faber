@@ -659,6 +659,18 @@ class ProgramExportScan {
     mut bool has_space = false
 }
 
+fn var_decl_ident_name(ast.DeclKind kind, symbol.Interner interner) → string ∪ none {
+    match kind {
+        case VarDecl let ?, ?, ?, binding, ?, ? {
+            match binding {
+                case BindIdent let name then return interner.resolve(name.name)
+                default then return null
+            }
+        }
+        default then return null
+    }
+}
+
 fn scan_program_exports(ParsedSiblingUnit prog_unit) → ProgramExportScan ⇥ storage.StorageError {
     mut ProgramExportScan scan ← ProgramExportScan {}
 
@@ -667,7 +679,8 @@ fn scan_program_exports(ParsedSiblingUnit prog_unit) → ProgramExportScan ⇥ s
 
         if decl_is_space(node.kind) then scan.has_space ← true
 
-        let string ∪ none name ← decl_primary_name(node.kind, prog_unit.interner)
+        let string ∪ none primary ← decl_primary_name(node.kind, prog_unit.interner)
+        let string ∪ none name ← when primary ⊭ none then primary else var_decl_ident_name(node.kind, prog_unit.interner)
 
         if name ⊭ none {
             append_unique(mut scan.declarations, name)
@@ -676,8 +689,6 @@ fn scan_program_exports(ParsedSiblingUnit prog_unit) → ProgramExportScan ⇥ s
                 append_unique(mut scan.public_exports, name)
             }
         }
-
-        collect_var_decl_name(node.kind, prog_unit.interner, mut scan.declarations)
     }
 
     return scan
@@ -1110,5 +1121,67 @@ describe "D9 sibling +++ faber and +++ faber test section parsing" {
         let signed prefix_len ← "test \"a\" {}\n".length()
         let signed line_end_s ← emitted.length() - 1
         assert strip_self_import_span(emitted, span_mod.span_new(prefix_len ↦ unsigned ⊥ 0, line_end_s ↦ unsigned ⊥ 0)) ≡ "test \"a\" {}\n"
+    }
+
+    test "exports public const and let VarDecls into public_export_names and self_import_names" {
+        let string src ← "+++ faber\n@ public\nconst signed LIMIT = 42\n@ public\nlet signed BASE ← 1\nlet signed HIDDEN ← 0\n\n+++ faber test\ntest \"uses_const\" {}\n"
+        let SplitDocumentSections split ← split_faber_sections("consts.fab", src)
+        assert split.program_presence ≡ ProgramPresent and split.test_presence ≡ TestPresent
+
+        let symbol.Interner p_int ← symbol.interner_new(30)
+        let list<token.Token> p_toks ← [
+            token.token_new(variant At, 0, 1),
+            mk_ident(p_int, "public", 2),
+            token.token_newline(8, 9),
+            mk_ident(p_int, "const", 9),
+            mk_ident(p_int, "signed", 15),
+            mk_ident(p_int, "LIMIT", 22),
+            token.token_new(variant Eq, 28, 29),
+            token.token_integer(42 ∷ u64, 30, 32),
+            token.token_newline(32, 33),
+            token.token_new(variant At, 33, 34),
+            mk_ident(p_int, "public", 35),
+            token.token_newline(41, 42),
+            mk_ident(p_int, "let", 42),
+            mk_ident(p_int, "signed", 46),
+            mk_ident(p_int, "BASE", 53),
+            token.token_new(variant Assign, 58, 61),
+            token.token_integer(1 ∷ u64, 62, 63),
+            token.token_newline(63, 64),
+            mk_ident(p_int, "let", 64),
+            mk_ident(p_int, "signed", 68),
+            mk_ident(p_int, "HIDDEN", 75),
+            token.token_new(variant Assign, 82, 85),
+            token.token_integer(0 ∷ u64, 86, 87),
+            token.token_eof(87)
+        ]
+
+        let symbol.Interner t_int ← symbol.interner_new(31)
+        let list<token.Token> t_toks ← [
+            mk_ident(t_int, "test", 0),
+            mk_str(t_int, "uses_const", 5),
+            token.token_new(variant LBrace, 18, 19),
+            token.token_new(variant RBrace, 19, 20),
+            token.token_eof(20)
+        ]
+
+        do {
+            let ParsedTestDocument doc ← parse_sibling_document_from_slices(split, p_toks, p_int, t_toks, t_int, parser.default_parse_options(), "en", special.default_special_hooks())
+            assert doc.program_unit ⊭ none and doc.test_unit ⊭ none
+            let ParsedSiblingUnit pu ← doc.program_unit
+            let ParsedSiblingUnit tu ← doc.test_unit
+            assert pu.ok and tu.ok
+            assert doc.sibling_meta.program_declaration_names.length() ≡ 3
+            assert doc.sibling_meta.public_export_names.length() ≡ 2
+            assert doc.sibling_meta.public_export_names[0] ≡ "BASE"
+            assert doc.sibling_meta.public_export_names[1] ≡ "LIMIT"
+            assert doc.sibling_meta.self_import_names.length() ≡ 2
+            let string ∪ none synth ← build_self_import_line(doc.sibling_meta.self_test_specifier, doc.sibling_meta.self_import_names, "en")
+            assert synth ⊭ none
+            assert synth ≡ «import from "./__faber_convert_self" let { BASE, LIMIT }»
+        }
+        catch err {
+            assert false
+        }
     }
 }
