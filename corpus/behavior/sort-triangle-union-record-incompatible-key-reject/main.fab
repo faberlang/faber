@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5236"
+diagnostics = ["E2069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+type A = record<id: signed, mark: signed>
+type B = record<id: string, name: string>
+
+fn bad_union_incompatible_key(list<A ∪ B> rows) → list<A ∪ B> {
+    return sort from rows by [id ▲]
+}
