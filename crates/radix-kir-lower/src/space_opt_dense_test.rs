@@ -1572,6 +1572,8 @@ fn space_opt_6_3_runtime_overflow_faults_and_mixed_widths_and_trailing_empty_gro
         result_presence_name: Some("present"),
         fallback: None,
         combine_wg: 1,
+        incumbent_out: None,
+        scored_count_out: None,
     };
     assert!(matches!(
         crate::space_opt_dense::build_combine_stage(&bad_combine),

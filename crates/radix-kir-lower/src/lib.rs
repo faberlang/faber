@@ -73,6 +73,7 @@ pub mod space_opt_bounds;
 pub mod space_opt_compact;
 pub mod space_opt_dense;
 pub mod space_opt_prep;
+pub mod space_opt_suffix;
 pub mod tensor_topk_recipe;
 
 #[cfg(test)]
@@ -102,6 +103,10 @@ mod space_opt_compact_test;
 mod space_opt_dense_test;
 #[cfg(test)]
 mod space_opt_prep_test;
+#[cfg(test)]
+mod space_opt_suffix_test;
+#[cfg(test)]
+mod space_opt_suffix_validation_test;
 
 #[cfg(test)]
 mod device_program_lane_suite_test;

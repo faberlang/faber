@@ -31,6 +31,8 @@ pub struct SpaceOptDenseCombineSpec<'a> {
     pub result_presence_name: Option<&'a str>,
     pub fallback: Option<i64>,
     pub combine_wg: u32,
+    pub incumbent_out: Option<(&'a str, &'a str, &'a str)>,
+    pub scored_count_out: Option<(&'a str, &'a str)>,
 }
 
 /// Stable extremum comparator over `(valid, score, source_ordinal)` tuples.
@@ -131,7 +133,7 @@ fn signed_add_overflows_u32(acc: &Expr, term: &Expr) -> Expr {
     select(or(pos_ovf, neg_ovf), lit_u32(1), lit_u32(0))
 }
 
-fn gather_factored_score(
+pub(crate) fn gather_factored_score(
     k: &mut KernelBuilder,
     prep: &SpaceOptPrepLayout,
     positions: &[Expr],
@@ -187,7 +189,7 @@ fn gather_factored_score(
     score
 }
 
-fn bind_membership_captures(k: &mut KernelBuilder, captures: &[TermCapture]) {
+pub(crate) fn bind_membership_captures(k: &mut KernelBuilder, captures: &[TermCapture]) {
     let mut bound = BTreeSet::new();
     for cap in captures {
         match cap {
@@ -452,7 +454,7 @@ fn remap_block(
     Ok(out)
 }
 
-fn eval_membership(
+pub(crate) fn eval_membership(
     k: &mut KernelBuilder,
     membership: &SpaceOptDenseMembership,
     positions: &[Expr],
@@ -486,8 +488,44 @@ fn emit_workgroup_reduce_and_finish(
     lane_overflow: Option<Expr>,
     on_winner: impl FnOnce(&mut KernelBuilder, Expr, Expr, Expr, Option<Expr>),
 ) {
+    emit_workgroup_reduce_with_scored(
+        k,
+        op,
+        acc_scalar,
+        wg,
+        track_overflow,
+        lane_valid,
+        lane_score,
+        lane_ord,
+        lane_overflow,
+        None,
+        |k, best_v, best_s, best_o, best_ovf, _| on_winner(k, best_v, best_s, best_o, best_ovf),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_workgroup_reduce_with_scored(
+    k: &mut KernelBuilder,
+    op: MirDeviceSpaceExtremumOp,
+    acc_scalar: ScalarType,
+    wg: u32,
+    track_overflow: bool,
+    lane_valid: Expr,
+    lane_score: Expr,
+    lane_ord: Expr,
+    lane_overflow: Option<Expr>,
+    lane_scored: Option<Expr>,
+    on_winner: impl FnOnce(&mut KernelBuilder, Expr, Expr, Expr, Option<Expr>, Option<Expr>),
+) {
     if wg == 1 {
-        on_winner(k, lane_valid, lane_score, lane_ord, lane_overflow);
+        on_winner(
+            k,
+            lane_valid,
+            lane_score,
+            lane_ord,
+            lane_overflow,
+            lane_scored,
+        );
         return;
     }
 
@@ -495,7 +533,10 @@ fn emit_workgroup_reduce_and_finish(
     let sh_valid = k.shared("sh_valid", ScalarType::U32, wg_size.clone());
     let sh_score = k.shared("sh_score", acc_scalar, wg_size.clone());
     let sh_ord = k.shared("sh_ord", ScalarType::U64, wg_size.clone());
-    let sh_ovf = track_overflow.then(|| k.shared("sh_overflow", ScalarType::U32, wg_size));
+    let sh_ovf = track_overflow.then(|| k.shared("sh_overflow", ScalarType::U32, wg_size.clone()));
+    let sh_scored = lane_scored
+        .as_ref()
+        .map(|_| k.shared("sh_scored", ScalarType::U64, wg_size));
 
     let tid = k.bind(thread_x());
     k.store(sh_valid.at(tid.clone()), lane_valid);
@@ -503,6 +544,9 @@ fn emit_workgroup_reduce_and_finish(
     k.store(sh_ord.at(tid.clone()), lane_ord);
     if let (Some(sh_ovf), Some(lane_ovf)) = (&sh_ovf, lane_overflow) {
         k.store(sh_ovf.at(tid.clone()), lane_ovf);
+    }
+    if let (Some(sh_sc), Some(lane_sc)) = (&sh_scored, lane_scored) {
+        k.store(sh_sc.at(tid.clone()), lane_sc);
     }
 
     let mut stride = wg / 2;
@@ -531,8 +575,13 @@ fn emit_workgroup_reduce_and_finish(
                 k.store(sh_ord.at(tid.clone()), other_o);
             });
             if let Some(sh_ovf) = &sh_ovf {
-                let merged_ovf = bit_or(sh_ovf.load(tid.clone()), sh_ovf.load(peer));
+                let merged_ovf = bit_or(sh_ovf.load(tid.clone()), sh_ovf.load(peer.clone()));
                 k.store(sh_ovf.at(tid.clone()), merged_ovf);
+            }
+            if let Some(sh_sc) = &sh_scored {
+                let sum_sc =
+                    Expr::arith(ArithOp::WrapAdd, sh_sc.load(tid.clone()), sh_sc.load(peer));
+                k.store(sh_sc.at(tid.clone()), sum_sc);
             }
         });
         stride /= 2;
@@ -543,7 +592,8 @@ fn emit_workgroup_reduce_and_finish(
         let best_s = k.bind(sh_score.load(lit_u32(0)));
         let best_o = k.bind(sh_ord.load(lit_u32(0)));
         let best_ovf = sh_ovf.as_ref().map(|sh| k.bind(sh.load(lit_u32(0))));
-        on_winner(k, best_v, best_s, best_o, best_ovf);
+        let best_sc = sh_scored.as_ref().map(|sh| k.bind(sh.load(lit_u32(0))));
+        on_winner(k, best_v, best_s, best_o, best_ovf, best_sc);
     });
 }
 
@@ -666,6 +716,42 @@ fn validate_combine_spec(spec: &SpaceOptDenseCombineSpec<'_>) -> Result<(), Spac
             "combine stage requires result_presence_name or fallback",
         ));
     }
+    let mut names = BTreeSet::new();
+    fn check_unique<'a>(
+        names: &mut BTreeSet<&'a str>,
+        name: &'a str,
+    ) -> Result<(), SpaceOptDenseError> {
+        if name.is_empty() {
+            return Err(SpaceOptDenseError::NameCollision(
+                "combine stage buffer or scratch name cannot be empty",
+            ));
+        }
+        if !names.insert(name) {
+            return Err(SpaceOptDenseError::NameCollision(
+                "combine stage buffer or scratch name collides",
+            ));
+        }
+        Ok(())
+    }
+    check_unique(&mut names, spec.output_name)?;
+    if let Some(presence) = spec.result_presence_name {
+        check_unique(&mut names, presence)?;
+    }
+    check_unique(&mut names, &spec.partial_layout.valid_name)?;
+    check_unique(&mut names, &spec.partial_layout.score_name)?;
+    check_unique(&mut names, &spec.partial_layout.ordinal_name)?;
+    if let Some(ovf) = &spec.partial_layout.overflow_name {
+        check_unique(&mut names, ovf)?;
+    }
+    if let Some((inc_v, inc_s, inc_o)) = spec.incumbent_out {
+        check_unique(&mut names, inc_v)?;
+        check_unique(&mut names, inc_s)?;
+        check_unique(&mut names, inc_o)?;
+    }
+    if let Some((partial_scored, scored_out)) = spec.scored_count_out {
+        check_unique(&mut names, partial_scored)?;
+        check_unique(&mut names, scored_out)?;
+    }
     match spec.op {
         MirDeviceSpaceExtremumOp::Min | MirDeviceSpaceExtremumOp::Max => {
             if spec.arg_coords != ArgCoords::Flat {
@@ -712,11 +798,27 @@ pub fn build_combine_stage(
     let present = spec
         .result_presence_name
         .map(|name| k.buffer(name, ScalarType::U32, Access::Write));
+    let incumbent_out = spec.incumbent_out.map(|(v_name, s_name, o_name)| {
+        (
+            k.buffer(v_name, ScalarType::U32, Access::Write),
+            k.buffer(s_name, acc_scalar, Access::Write),
+            k.buffer(o_name, ScalarType::U64, Access::Write),
+        )
+    });
+    let scored_out = spec.scored_count_out.map(|(scratch_name, out_name)| {
+        (
+            scratch_name,
+            k.buffer(out_name, ScalarType::U64, Access::Write),
+        )
+    });
 
     let lane_valid = k.var(ScalarType::U32, lit_u32(0));
     let lane_score = k.var(acc_scalar, lit_int(acc_scalar, 0));
     let lane_ord = k.var(ScalarType::U64, lit_u64(0));
     let lane_overflow = track_overflow.then(|| k.var(ScalarType::U32, lit_u32(0)));
+    let lane_scored = scored_out
+        .as_ref()
+        .map(|_| k.var(ScalarType::U64, lit_u64(0)));
 
     let s_init = k.bind(convert(thread_x(), ScalarType::U64));
     k.for_range(
@@ -750,8 +852,15 @@ pub fn build_combine_stage(
             if let (Some(ovf_name), Some(ovf_local)) =
                 (&spec.partial_layout.overflow_name, lane_overflow)
             {
-                let povf = k.bind(load(scratch_at(ovf_name, s)));
+                let povf = k.bind(load(scratch_at(ovf_name, s.clone())));
                 k.assign(ovf_local, bit_or(ovf_local.get(), povf));
+            }
+            if let (Some((scored_scratch, _)), Some(scored_local)) = (&scored_out, lane_scored) {
+                let psc = k.bind(load(scratch_at(scored_scratch, s)));
+                k.assign(
+                    scored_local,
+                    Expr::arith(ArithOp::WrapAdd, scored_local.get(), psc),
+                );
             }
         },
     );
@@ -770,7 +879,7 @@ pub fn build_combine_stage(
         );
     };
 
-    emit_workgroup_reduce_and_finish(
+    emit_workgroup_reduce_with_scored(
         &mut k,
         spec.op,
         acc_scalar,
@@ -780,11 +889,9 @@ pub fn build_combine_stage(
         lane_score.get(),
         lane_ord.get(),
         lane_overflow.map(Local::get),
-        |k, best_v, best_s, best_o, best_ovf| {
+        lane_scored.map(Local::get),
+        |k, best_v, best_s, best_o, best_ovf, best_scored| {
             let emit_result = |k: &mut KernelBuilder| {
-                if let Some(present_buf) = &present {
-                    k.store(present_buf.at(lit_u32(0)), best_v.clone());
-                }
                 k.if_else(
                     ne(best_v.clone(), lit_u32(0)),
                     |then_k| match spec.op {
@@ -821,6 +928,18 @@ pub fn build_combine_stage(
                         }
                     },
                 );
+                // Commit sidecars only after the (possibly trapping) output store succeeds.
+                if let Some(present_buf) = &present {
+                    k.store(present_buf.at(lit_u32(0)), best_v.clone());
+                }
+                if let Some((inc_v, inc_s, inc_o)) = &incumbent_out {
+                    k.store(inc_v.at(lit_u32(0)), best_v.clone());
+                    k.store(inc_s.at(lit_u32(0)), best_s.clone());
+                    k.store(inc_o.at(lit_u32(0)), best_o.clone());
+                }
+                if let (Some((_, scored_buf)), Some(total_scored)) = (&scored_out, best_scored) {
+                    k.store(scored_buf.at(lit_u32(0)), total_scored);
+                }
             };
 
             if let Some(ovf) = best_ovf {
