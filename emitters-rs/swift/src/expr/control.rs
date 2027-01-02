@@ -1175,8 +1175,10 @@ pub(super) fn write_swift_intervallum_display(
 /// Emit a range literal in its stored-value representation. The implied
 /// zero start rides in the carrier's fifth slot so every stored consumer
 /// keeps the ascending-only walk of the head it came from.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn write_swift_intervallum_value(
     codegen: &SwiftCodegen<'_>,
+    range_ty: Option<TypeId>,
     start: &HirExpression,
     end: &HirExpression,
     step: Option<&HirExpression>,
@@ -1184,10 +1186,29 @@ pub(super) fn write_swift_intervallum_value(
     implied_start: bool,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
+    let bound_ty = range_ty.and_then(|ty| {
+        let mut ty = ty;
+        loop {
+            match codegen.ty(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Range(bound, _) => return Some(*bound),
+                _ => return None,
+            }
+        }
+    });
+    let write_bound = |expr: &HirExpression, writer: &mut CodeWriter| -> Result<(), CodegenError> {
+        let Some(bound) = bound_ty else {
+            return generate_expr(codegen, expr, writer);
+        };
+        if super::inf::is_inf_type(codegen, bound) {
+            return super::inf::write_inf_destination(codegen, expr, writer);
+        }
+        super::ops::write_membership_probe_value(codegen, expr, bound, false, writer)
+    };
     writer.write("(");
-    generate_expr(codegen, start, writer)?;
+    write_bound(start, writer)?;
     writer.write(", ");
-    generate_expr(codegen, end, writer)?;
+    write_bound(end, writer)?;
     writer.write(if kind == HirRangeKind::Inclusive {
         ", true, "
     } else {

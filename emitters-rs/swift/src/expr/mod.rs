@@ -1840,12 +1840,14 @@ fn generate_slot_expr_control(
             descending,
             ..
         } => {
-            if expr.ty.is_some_and(|ty| {
-                let target = optional_payload(codegen, ty).unwrap_or(ty);
-                control::is_intervallum_type(codegen, target)
-            }) {
+            if let Some(range_ty) = expr
+                .ty
+                .map(|ty| optional_payload(codegen, ty).unwrap_or(ty))
+                .filter(|ty| control::is_intervallum_type(codegen, *ty))
+            {
                 control::write_swift_intervallum_value(
                     codegen,
+                    Some(range_ty),
                     start,
                     end,
                     step.as_deref(),

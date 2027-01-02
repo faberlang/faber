@@ -1,0 +1,154 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Reverse membership ∋ and ∌ preserve element/key/bound types for typed literals and variables and observe in-place aliased mutations while preserving computed-receiver left-to-right evaluation order."
+
+[case.expect]
+exit = 0
+
++++ faber
+import from "norma:console"
+
+fn list_has_i64_lit(list<i64> xs) → bool {
+    return xs ∋ 2
+}
+
+fn list_lacks_i64_lit(list<i64> xs) → bool {
+    return xs ∌ 9
+}
+
+fn list_has_i64_var(list<i64> xs, i64 k) → bool {
+    return xs ∋ k
+}
+
+fn list_has_i64_from_i32(list<i64> xs, i32 k) → bool {
+    return xs ∋ k
+}
+
+fn list_has_i32(list<i32> xs, i32 k) → bool {
+    return xs ∋ 2 ↦ i32 and xs ∋ k and xs ∌ 9 ↦ i32
+}
+
+fn set_has_i64(set<i64> s, i64 k) → bool {
+    return s ∋ 2 and s ∋ k and s ∌ 9
+}
+
+fn map_has_i64(map<i64, i64> m, i64 k) → bool {
+    # Keys 10, 20 map to values 100, 200; keys are tested, never values.
+    return m ∋ 10 and m ∋ k and m ∌ 100 and m ∌ 200
+}
+
+fn map_has_i32(map<i32, string> m, i32 k) → bool {
+    return m ∋ 1 ↦ i32 and m ∋ k and m ∌ 99 ↦ i32
+}
+
+fn range_i64_half_open(i64 lo, i64 hi, i64 k) → bool {
+    return lo ‥ hi ∋ 2 and lo ‥ hi ∋ lo and lo ‥ hi ∌ hi and lo ‥ hi ∋ k and lo ‥ hi ∌ 99
+}
+
+fn range_i64_inclusive(i64 lo, i64 hi, i64 k) → bool {
+    let _ r ← lo … hi
+    return r ∋ 2 and r ∋ lo and r ∋ hi and r ∋ k and r ∌ 5
+}
+
+fn range_i32_bounds(i32 lo, i32 hi, i32 k) → bool {
+    return lo ‥ hi ∋ 2 ↦ i32 and lo … hi ∋ k and lo ‥ hi ∌ hi
+}
+
+fn bump_list(mut list<i64> xs, mut list<string> log, i64 appended, i64 probe) → i64 {
+    log.append("bump_list")
+    xs.append(appended)
+    return probe
+}
+
+fn bump_set(mut set<i64> s, mut list<string> log, i64 v) → i64 {
+    log.append("bump_set")
+    s.add(v)
+    return v
+}
+
+fn bump_map(mut map<i64, string> m, mut list<string> log, i64 k) → i64 {
+    log.append("bump_map")
+    m[k] ← "added"
+    return k
+}
+
+fn read_probe(mut list<string> log, string tag, i64 v) → i64 {
+    log.append(tag)
+    return v
+}
+
+fn get_list(mut list<string> log, string tag, list<i64> xs) → list<i64> {
+    log.append(tag)
+    return xs
+}
+
+main {
+    let list<i64> xs64 ← [2, 3]
+    let i64 k64 ← 3
+    let i32 k32 ↤ 2
+    assert list_has_i64_lit(xs64)
+    assert list_lacks_i64_lit(xs64)
+    assert ¬ (xs64 ∌ 2)
+    assert list_has_i64_var(xs64, k64)
+    assert list_has_i64_from_i32(xs64, k32)
+    assert list_has_i32([2 ↦ i32, 3 ↦ i32], 3 ↦ i32)
+
+    let set<i64> s64 ← [2, 3]
+    assert set_has_i64(s64, k64)
+
+    mut map<i64, i64> m64 ← empty
+    m64[10] ← 100
+    m64[20] ← 200
+    assert map_has_i64(m64, 20)
+
+    mut map<i32, string> m32 ← empty
+    m32[1 ↦ i32] ← "one"
+    m32[2 ↦ i32] ← "two"
+    assert map_has_i32(m32, 2 ↦ i32)
+
+    assert range_i64_half_open(1, 4, 3)
+    assert range_i64_inclusive(1, 4, 4)
+    assert range_i32_bounds(1 ↦ i32, 4 ↦ i32, 4 ↦ i32)
+
+    # Aliased append & negation with call log
+    mut list<string> log ← []
+    mut list<i64> mut_xs ← [1]
+    assert mut_xs ∋ bump_list(mut mut_xs, mut log, 4, 4)
+    assert mut_xs.length() ≡ 2
+    assert ¬ (mut_xs ∌ bump_list(mut mut_xs, mut log, 5, 5))
+    assert mut_xs.length() ≡ 3
+    assert mut_xs ∌ bump_list(mut mut_xs, mut log, 6, 99)
+    assert mut_xs.length() ≡ 4
+
+    # Aliased set and map mutations
+    mut set<i64> mut_s ← [1]
+    assert mut_s ∋ bump_set(mut mut_s, mut log, 4)
+    assert mut_s ∌ bump_set(mut mut_s, mut log, 5) ≡ false
+    assert mut_s.length() ≡ 3
+
+    mut map<i64, string> mut_m ← empty
+    assert mut_m ∋ bump_map(mut mut_m, mut log, 7)
+    assert mut_m ∌ bump_map(mut mut_m, mut log, 8) ≡ false
+    assert mut_m.length() ≡ 2
+
+    # No-mutation control
+    assert mut_xs ∋ read_probe(mut log, "CTRL1", 4)
+    assert mut_xs ∌ read_probe(mut log, "CTRL2", 42)
+
+    # Computed-receiver control (left-to-right, once-only)
+    assert get_list(mut log, "COMP_L1", [10, 20]) ∋ read_probe(mut log, "COMP_R1", 20)
+    assert get_list(mut log, "COMP_L2", [10, 20]) ∌ read_probe(mut log, "COMP_R2", 99)
+
+    let list<string> expected ← ["bump_list", "bump_list", "bump_list", "bump_set", "bump_set", "bump_map", "bump_map", "CTRL1", "CTRL2", "COMP_L1", "COMP_R1", "COMP_L2", "COMP_R2"]
+    assert log.length() ≡ expected.length()
+
+    for exclusive expected.length() let i {
+        assert log[i] ≡ expected[i]
+    }
+
+    console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+ok
