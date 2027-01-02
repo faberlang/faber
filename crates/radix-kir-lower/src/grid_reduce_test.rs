@@ -261,6 +261,7 @@ fn an_exact_grouped_sum_iterates_the_wide_source_count() {
         &Target::cranelift(),
         KernelTier::Default,
         false,
+        &super::ExactBucketPlan::FullScan,
     )
     .expect("an oversized exact grouped sum plans");
     let kernel = program.stages[0].kernel().expect("exact stage");

@@ -390,12 +390,34 @@ fn direct_gpu_grouped_axis_sum_copy_validates_and_preserves_refusals() {
     assert_gpu_oracle_sum(3, 5, 0);
     assert_gpu_oracle_sum(5, 3, 0);
 
-    // CPU retains the exact-sum rescan limit for > 8 buckets and runs for <= 8 buckets.
+    // Proven positional copy-into identity sums lower linearly without the
+    // rescan bucket cap; non-positional copy-into forms still refuse > 8 buckets.
+    let cpu_big = lower_grid_kernel(
+        "sum_typed_axis1",
+        &big_operands,
+        &elems,
+        &Target::cranelift(),
+        KernelTier::Default,
+        Determinism::Bounded,
+    )
+    .expect("cpu positional copy-into identity sum lowers linearly for > 8 buckets");
+    assert_eq!(cpu_big.len(), 1);
+    radix_kir::validate(&cpu_big[0], &Target::cranelift()).expect("cpu big KIR validates");
+    assert_eq!(
+        cpu_big[0]
+            .stages
+            .iter()
+            .map(|stage| stage.name())
+            .collect::<Vec<_>>(),
+        ["sum_typed_axis1.exact", "sum_typed_axis1.publish"]
+    );
+    let mut non_positional_big = big_operands.clone();
+    non_positional_big.cpu_only_group_key = true;
     assert_refused_recipe(
-        "cpu > 8 buckets",
+        "cpu non-positional > 8 buckets",
         lower_grid_kernel(
             "sum_typed_axis1",
-            &big_operands,
+            &non_positional_big,
             &elems,
             &Target::cranelift(),
             KernelTier::Default,

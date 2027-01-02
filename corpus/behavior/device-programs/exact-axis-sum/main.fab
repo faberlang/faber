@@ -13,17 +13,45 @@ kernel row_totals<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [R]> {
 }
 
 @ public
+kernel row_totals_glyph<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [R]> {
+    return ∑ from xs at [i, j] per [i] thread lane let v ∴ v
+}
+
+@ public
+kernel row_totals_reduce<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [R]> {
+    return reduce via sum from xs at [i, j] per [i] thread lane let v ∴ v
+}
+
+@ public
 kernel column_totals<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [C]> {
     return xs.sum(axis 0)
+}
+
+@ public
+kernel column_totals_glyph<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [C]> {
+    return ∑ from xs at [i, j] per [j] thread lane let v ∴ v
+}
+
+@ public
+kernel column_totals_reduce<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [C]> {
+    return reduce via sum from xs at [i, j] per [j] thread lane let v ∴ v
 }
 
 main {
     let tensor<f32, [2, 3]> rows ← [100000000.0, 1.0, -100000000.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [2, 3]>
     let tensor<f32, [3, 2]> columns ← [100000000.0, 2.0, 1.0, 3.0, -100000000.0, 4.0] ↦ tensor<f32, [3, 2]>
     console.out ⇇ "§\n"(row_totals(rows))
+    console.out ⇇ "§\n"(row_totals_glyph(rows))
+    console.out ⇇ "§\n"(row_totals_reduce(rows))
     console.out ⇇ "§\n"(column_totals(columns))
+    console.out ⇇ "§\n"(column_totals_glyph(columns))
+    console.out ⇇ "§\n"(column_totals_reduce(columns))
 }
 
 +++ text stdout
 [1.0, 15.0]
+[1.0, 15.0]
+[1.0, 15.0]
+[1.0, 9.0]
+[1.0, 9.0]
 [1.0, 9.0]

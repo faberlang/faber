@@ -1,6 +1,6 @@
 +++ toml
 locale = "en"
-summary = "All three identity axis-sum spellings produce identical results across ordinary values, cancellation, 64/65 chunk boundaries, signed zeros, infinities, and NaNs."
+summary = "All identity axis-sum spellings produce identical results across ordinary values, cancellation, 64/65 chunk boundaries, rank-3 axes, signed zeros, infinities, and NaNs."
 
 +++ faber
 import from "faber:console"
@@ -13,6 +13,11 @@ kernel sum_method<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
 @ public
 kernel sum_glyph<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
     return ∑ from x at [i, j] per [i] thread lane let v ∴ v
+}
+
+@ public
+kernel sum_reduce<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return reduce via sum from x at [i, j] per [i] thread lane let v ∴ v
 }
 
 @ public
@@ -34,11 +39,61 @@ kernel col_glyph<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [C]> {
 }
 
 @ public
+kernel col_reduce<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [C]> {
+    return reduce via sum from x at [i, j] per [j] thread lane let v ∴ v
+}
+
+@ public
 kernel col_block<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [C]> {
     return ∑ from x at [i, j] per [j] thread lane let v {
         let f32 copy ← v
         return copy
     }
+}
+
+@ public
+kernel r3_trailing_method<size A, size B, size C>(tensor<f32, [A, B, C]> x) → tensor<f32, [A, B]> {
+    return x.sum(axis 2)
+}
+
+@ public
+kernel r3_trailing_glyph<size A, size B, size C>(tensor<f32, [A, B, C]> x) → tensor<f32, [A, B]> {
+    return ∑ from x at [i, j, k] per [i, j] thread lane let v ∴ v
+}
+
+@ public
+kernel r3_trailing_reduce<size A, size B, size C>(tensor<f32, [A, B, C]> x) → tensor<f32, [A, B]> {
+    return reduce via sum from x at [i, j, k] per [i, j] thread lane let v ∴ v
+}
+
+@ public
+kernel r3_middle_method<size A, size B, size C>(tensor<f32, [A, B, C]> x) → tensor<f32, [A, C]> {
+    return x.sum(axis 1)
+}
+
+@ public
+kernel r3_middle_glyph<size A, size B, size C>(tensor<f32, [A, B, C]> x) → tensor<f32, [A, C]> {
+    return ∑ from x at [i, j, k] per [i, k] thread lane let v ∴ v
+}
+
+@ public
+kernel r3_middle_reduce<size A, size B, size C>(tensor<f32, [A, B, C]> x) → tensor<f32, [A, C]> {
+    return reduce via sum from x at [i, j, k] per [i, k] thread lane let v ∴ v
+}
+
+@ public
+kernel r3_leading_method<size A, size B, size C>(tensor<f32, [A, B, C]> x) → tensor<f32, [B, C]> {
+    return x.sum(axis 0)
+}
+
+@ public
+kernel r3_leading_glyph<size A, size B, size C>(tensor<f32, [A, B, C]> x) → tensor<f32, [B, C]> {
+    return ∑ from x at [i, j, k] per [j, k] thread lane let v ∴ v
+}
+
+@ public
+kernel r3_leading_reduce<size A, size B, size C>(tensor<f32, [A, B, C]> x) → tensor<f32, [B, C]> {
+    return reduce via sum from x at [i, j, k] per [j, k] thread lane let v ∴ v
 }
 
 fn same_f32_bits(f32 a, f32 b) → bool {
@@ -49,9 +104,17 @@ fn same_f32_bits(f32 a, f32 b) → bool {
     return (a ↦ b32) ↦ u32 ≡ (b ↦ b32) ↦ u32
 }
 
-fn assert_three_match<size R>(tensor<f32, [R]> a, tensor<f32, [R]> b, tensor<f32, [R]> c) → void {
+fn assert_four_match<size R>(tensor<f32, [R]> a, tensor<f32, [R]> b, tensor<f32, [R]> c, tensor<f32, [R]> d) → void {
     for exclusive R let i {
-        assert same_f32_bits(a[[i]], b[[i]]) and same_f32_bits(b[[i]], c[[i]])
+        assert same_f32_bits(a[[i]], b[[i]]) and same_f32_bits(b[[i]], c[[i]]) and same_f32_bits(c[[i]], d[[i]])
+    }
+}
+
+fn assert_three_match_2d<size A, size B>(tensor<f32, [A, B]> a, tensor<f32, [A, B]> b, tensor<f32, [A, B]> c) → void {
+    for exclusive A let i {
+        for exclusive B let j {
+            assert same_f32_bits(a[[i, j]], b[[i, j]]) and same_f32_bits(b[[i, j]], c[[i, j]])
+        }
     }
 }
 
@@ -59,14 +122,16 @@ fn check_ordinary() → void {
     let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
     let tensor<f32, [2]> a ← sum_method(x)
     let tensor<f32, [2]> b ← sum_glyph(x)
-    let tensor<f32, [2]> c ← sum_block(x)
-    assert_three_match(a, b, c)
+    let tensor<f32, [2]> c ← sum_reduce(x)
+    let tensor<f32, [2]> d ← sum_block(x)
+    assert_four_match(a, b, c, d)
 
     let tensor<f32, [3, 2]> y ↤ [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tensor<f32, [2]> ca ← col_method(y)
     let tensor<f32, [2]> cb ← col_glyph(y)
-    let tensor<f32, [2]> cc ← col_block(y)
-    assert_three_match(ca, cb, cc)
+    let tensor<f32, [2]> cc ← col_reduce(y)
+    let tensor<f32, [2]> cd ← col_block(y)
+    assert_four_match(ca, cb, cc, cd)
     console.out ⇇ "§ §\n"(a, ca)
 }
 
@@ -74,17 +139,55 @@ fn check_cancellation() → void {
     let tensor<f32, [2, 3]> rows ↤ [100000000.0, 1.0, -100000000.0, 4.0, 5.0, 6.0]
     let tensor<f32, [2]> a ← sum_method(rows)
     let tensor<f32, [2]> b ← sum_glyph(rows)
-    let tensor<f32, [2]> c ← sum_block(rows)
-    assert_three_match(a, b, c)
+    let tensor<f32, [2]> c ← sum_reduce(rows)
+    let tensor<f32, [2]> d ← sum_block(rows)
+    assert_four_match(a, b, c, d)
     assert (a[[0]] ≡ 0.0 or a[[0]] ≡ 1.0) and a[[1]] ≡ 15.0
 
     let tensor<f32, [3, 2]> cols ↤ [100000000.0, 2.0, 1.0, 3.0, -100000000.0, 4.0]
     let tensor<f32, [2]> ca ← col_method(cols)
     let tensor<f32, [2]> cb ← col_glyph(cols)
-    let tensor<f32, [2]> cc ← col_block(cols)
-    assert_three_match(ca, cb, cc)
+    let tensor<f32, [2]> cc ← col_reduce(cols)
+    let tensor<f32, [2]> cd ← col_block(cols)
+    assert_four_match(ca, cb, cc, cd)
     assert (ca[[0]] ≡ 0.0 or ca[[0]] ≡ 1.0) and ca[[1]] ≡ 9.0
     console.out ⇇ "cancel match\n"
+}
+
+fn check_rank3() → void {
+    mut tensor<f32, [2, 2, 3]> t ← tensor<f32, [2, 2, 3]> {}
+    t[[0, 0, 0]] ← 100000000.0
+    t[[0, 0, 1]] ← 1.0
+    t[[0, 0, 2]] ← -100000000.0
+    t[[0, 1, 0]] ← 2.0
+    t[[0, 1, 1]] ← 3.0
+    t[[0, 1, 2]] ← 4.0
+    t[[1, 0, 0]] ← 5.0
+    t[[1, 0, 1]] ← 6.0
+    t[[1, 0, 2]] ← 7.0
+    t[[1, 1, 0]] ← 8.0
+    t[[1, 1, 1]] ← 9.0
+    t[[1, 1, 2]] ← 10.0
+
+    let tensor<f32, [2, 2]> tr_m ← r3_trailing_method(t)
+    let tensor<f32, [2, 2]> tr_g ← r3_trailing_glyph(t)
+    let tensor<f32, [2, 2]> tr_r ← r3_trailing_reduce(t)
+    assert_three_match_2d(tr_m, tr_g, tr_r)
+    assert (tr_m[[0, 0]] ≡ 0.0 or tr_m[[0, 0]] ≡ 1.0) and tr_m[[0, 1]] ≡ 9.0
+    assert tr_m[[1, 0]] ≡ 18.0 and tr_m[[1, 1]] ≡ 27.0
+
+    let tensor<f32, [2, 3]> mid_m ← r3_middle_method(t)
+    let tensor<f32, [2, 3]> mid_g ← r3_middle_glyph(t)
+    let tensor<f32, [2, 3]> mid_r ← r3_middle_reduce(t)
+    assert_three_match_2d(mid_m, mid_g, mid_r)
+    assert mid_m[[0, 1]] ≡ 4.0 and mid_m[[1, 0]] ≡ 13.0
+
+    let tensor<f32, [2, 3]> lead_m ← r3_leading_method(t)
+    let tensor<f32, [2, 3]> lead_g ← r3_leading_glyph(t)
+    let tensor<f32, [2, 3]> lead_r ← r3_leading_reduce(t)
+    assert_three_match_2d(lead_m, lead_g, lead_r)
+    assert lead_m[[0, 1]] ≡ 7.0 and lead_m[[1, 2]] ≡ 14.0
+    console.out ⇇ "rank3 match\n"
 }
 
 fn check_chunk_boundaries() → void {
@@ -95,8 +198,9 @@ fn check_chunk_boundaries() → void {
     c64[[1, 63]] ← 4.0
     let tensor<f32, [2]> a64 ← sum_method(c64)
     let tensor<f32, [2]> b64 ← sum_glyph(c64)
-    let tensor<f32, [2]> c64_res ← sum_block(c64)
-    assert_three_match(a64, b64, c64_res)
+    let tensor<f32, [2]> c64_r ← sum_reduce(c64)
+    let tensor<f32, [2]> d64 ← sum_block(c64)
+    assert_four_match(a64, b64, c64_r, d64)
     assert a64[[1]] ≡ 4.0
 
     mut tensor<f32, [2, 65]> c65 ← tensor<f32, [2, 65]> {}
@@ -106,8 +210,9 @@ fn check_chunk_boundaries() → void {
     c65[[1, 64]] ← 5.0
     let tensor<f32, [2]> a65 ← sum_method(c65)
     let tensor<f32, [2]> b65 ← sum_glyph(c65)
-    let tensor<f32, [2]> c65_res ← sum_block(c65)
-    assert_three_match(a65, b65, c65_res)
+    let tensor<f32, [2]> c65_r ← sum_reduce(c65)
+    let tensor<f32, [2]> d65 ← sum_block(c65)
+    assert_four_match(a65, b65, c65_r, d65)
     assert a65[[1]] ≡ 5.0
     console.out ⇇ "chunks match\n"
 }
@@ -130,8 +235,9 @@ fn check_special_values() → void {
     special[[5, 1]] ← 3.0
     let tensor<f32, [6]> a ← sum_method(special)
     let tensor<f32, [6]> b ← sum_glyph(special)
-    let tensor<f32, [6]> c ← sum_block(special)
-    assert_three_match(a, b, c)
+    let tensor<f32, [6]> c ← sum_reduce(special)
+    let tensor<f32, [6]> d ← sum_block(special)
+    assert_four_match(a, b, c, d)
     assert a[[0]] ≡ 0.0 and a[[1]] ≡ 0.0
     assert a[[2]].infinite() and a[[2]] ≻ 0.0
     assert a[[3]].infinite() and a[[3]] ≺ 0.0
@@ -142,6 +248,7 @@ fn check_special_values() → void {
 main {
     check_ordinary()
     check_cancellation()
+    check_rank3()
     check_chunk_boundaries()
     check_special_values()
 }
@@ -149,5 +256,6 @@ main {
 +++ text stdout
 [9.0, 24.0] [9.0, 12.0]
 cancel match
+rank3 match
 chunks match
 special match
