@@ -1,0 +1,545 @@
++++ toml
+locale = "en"
+
++++ faber
+# Byte-offset UTF-8 cursor for native `radix-lexer`.
+# Mirrors `Cursor` (`crates/radix-lexer/src/cursor.rs`) at freeze `8fb987073`.
+# Walks `list<b8>` directly with RFC 3629 validation so malformed sequences
+# always make strict 1-byte progress without panicking or going past EOF.
+
+import from "./symbol"
+import from "./token"
+
+@ public
+const u32 REPLACEMENT_SCALAR = 65533
+
+@ public
+class CursorStep {
+    let u32 scalar
+    let unsigned width
+    let bool valid
+    let unsigned start
+    let unsigned end
+}
+
+fn byte_at_u32(list<b8> bytes, unsigned index) → u32 {
+    return (bytes[index ↦ signed ⊥ 0] ↦ u8) ↦ u32
+}
+
+fn is_cont_byte(u32 b) → bool {
+    return b ≽ 128 and b ≼ 191
+}
+
+fn decode_two_byte(list<b8> bytes, unsigned offset, unsigned len, u32 b0) → CursorStep {
+    if offset + 2 ≻ len then return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+
+    let u32 b1 ← byte_at_u32(bytes, offset + 1)
+
+    if ¬ is_cont_byte(b1) then return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+
+    let u32 code ← (b0 - 192) * 64 + (b1 - 128)
+    return CursorStep { scalar ← code, width ← 2, valid ← true, start ← offset, end ← offset + 2 }
+}
+
+fn decode_three_byte(list<b8> bytes, unsigned offset, unsigned len, u32 b0) → CursorStep {
+    if offset + 3 ≻ len then return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+
+    let u32 b1 ← byte_at_u32(bytes, offset + 1)
+    let u32 b2 ← byte_at_u32(bytes, offset + 2)
+
+    if ¬ is_cont_byte(b1) or ¬ is_cont_byte(b2) {
+        return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+    }
+
+    if b0 ≡ 224 and b1 ≺ 160 {
+        return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+    }
+
+    if b0 ≡ 237 and b1 ≽ 160 {
+        return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+    }
+
+    let u32 high ← (b0 - 224) * 4096 + (b1 - 128) * 64
+    let u32 code ← high + (b2 - 128)
+    return CursorStep { scalar ← code, width ← 3, valid ← true, start ← offset, end ← offset + 3 }
+}
+
+fn decode_four_byte(list<b8> bytes, unsigned offset, unsigned len, u32 b0) → CursorStep {
+    if offset + 4 ≻ len then return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+
+    let u32 b1 ← byte_at_u32(bytes, offset + 1)
+    let u32 b2 ← byte_at_u32(bytes, offset + 2)
+    let u32 b3 ← byte_at_u32(bytes, offset + 3)
+
+    if ¬ is_cont_byte(b1) or ¬ is_cont_byte(b2) or ¬ is_cont_byte(b3) {
+        return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+    }
+
+    if b0 ≡ 240 and b1 ≺ 144 {
+        return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+    }
+
+    if b0 ≡ 244 and b1 ≽ 144 {
+        return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+    }
+
+    let u32 upper ← (b0 - 240) * 262144 + (b1 - 128) * 4096
+    let u32 lower ← (b2 - 128) * 64 + (b3 - 128)
+    return CursorStep { scalar ← upper + lower, width ← 4, valid ← true, start ← offset, end ← offset + 4 }
+}
+
+@ public
+fn decode_utf8_at(list<b8> bytes, unsigned offset) → CursorStep ∪ none {
+    let unsigned len ↤ bytes.length()
+
+    if offset ≽ len then return null
+
+    let u32 b0 ← byte_at_u32(bytes, offset)
+
+    if b0 ≺ 128 then return CursorStep { scalar ← b0, width ← 1, valid ← true, start ← offset, end ← offset + 1 }
+
+    if b0 ≽ 194 and b0 ≼ 223 {
+        return decode_two_byte(bytes, offset, len, b0)
+    }
+
+    if b0 ≽ 224 and b0 ≼ 239 {
+        return decode_three_byte(bytes, offset, len, b0)
+    }
+
+    if b0 ≽ 240 and b0 ≼ 244 {
+        return decode_four_byte(bytes, offset, len, b0)
+    }
+
+    return CursorStep { scalar ← REPLACEMENT_SCALAR, width ← 1, valid ← false, start ← offset, end ← offset + 1 }
+}
+
+@ public
+class Cursor {
+    let list<b8> bytes
+    mut unsigned offset
+
+    fn len() → unsigned {
+        return self.bytes.length() ↦ unsigned ⊥ 0
+    }
+
+    fn pos() → unsigned {
+        return self.offset
+    }
+
+    fn remaining() → unsigned {
+        let unsigned total ← self.len()
+
+        if self.offset ≽ total then return 0
+
+        return total - self.offset
+    }
+
+    fn is_eof() → bool {
+        return self.offset ≽ self.len()
+    }
+
+    fn is_char_boundary(unsigned at) → bool {
+        let unsigned total ← self.len()
+
+        if at ≡ 0 or at ≡ total {
+            return true
+        }
+
+        if at ≻ total then return false
+
+        return ¬ is_cont_byte(byte_at_u32(self.bytes, at))
+    }
+
+    fn peek_byte() → u8 ∪ none {
+        if self.is_eof() then return null
+
+        return self.bytes[self.offset ↦ signed ⊥ 0] ↦ u8
+    }
+
+    fn peek_byte_at(unsigned delta) → u8 ∪ none {
+        let unsigned target ← self.offset + delta
+
+        if target ≽ self.len() then return null
+
+        return self.bytes[target ↦ signed ⊥ 0] ↦ u8
+    }
+
+    fn peek() → CursorStep ∪ none {
+        return decode_utf8_at(self.bytes, self.offset)
+    }
+
+    fn peek_next() → CursorStep ∪ none {
+        let CursorStep ∪ none first ← self.peek()
+
+        if first ⊨ none then return null
+
+        return decode_utf8_at(self.bytes, first.end)
+    }
+
+    fn advance_byte() → u8 ∪ none {
+        if self.is_eof() then return null
+
+        let u8 b ↤ self.bytes[self.offset ↦ signed ⊥ 0]
+        self.offset ← self.offset + 1
+        return b
+    }
+
+    fn advance() → CursorStep ∪ none {
+        let CursorStep ∪ none step ← self.peek()
+
+        if step ⊨ none then return null
+
+        self.offset ← step.end
+        return step
+    }
+
+    fn eat_byte(u8 expected) → bool {
+        let u8 ∪ none next ← self.peek_byte()
+
+        if next ⊨ none or next ≢ expected {
+            return false
+        }
+
+        self.offset ← self.offset + 1
+        return true
+    }
+
+    fn eat_scalar(u32 expected) → bool {
+        let CursorStep ∪ none next ← self.peek()
+
+        if next ⊨ none or ¬ next.valid or next.scalar ≢ expected {
+            return false
+        }
+
+        self.offset ← next.end
+        return true
+    }
+
+    fn eat_while_bytes((u8) → bool predicate) → unsigned {
+        mut unsigned consumed ← 0
+
+        for ∞ {
+            let u8 ∪ none next ← self.peek_byte()
+
+            if next ⊨ none or ¬ predicate(next) {
+                break
+            }
+
+            self.offset ← self.offset + 1
+            consumed ← consumed + 1
+        }
+
+        return consumed
+    }
+
+    fn eat_while((CursorStep) → bool predicate) → unsigned {
+        mut unsigned consumed ← 0
+
+        for ∞ {
+            let CursorStep ∪ none next ← self.peek()
+
+            if next ⊨ none or ¬ predicate(next) {
+                break
+            }
+
+            self.offset ← next.end
+            consumed ← consumed + 1
+        }
+
+        return consumed
+    }
+
+    fn slice_bytes(unsigned start, unsigned end) → list<b8> ∪ none {
+        let unsigned total ← self.len()
+
+        if start ≻ end or end ≻ total {
+            return null
+        }
+
+        do {
+            let list<b8> piece ← self.bytes.slice(start ↦ signed ⊥ -1, end ↦ signed ⊥ -1)
+            return piece
+        }
+        catch err {
+            return null
+        }
+    }
+
+    fn slice_text(unsigned start, unsigned end) → string ∪ none {
+        if ¬ self.is_char_boundary(start) or ¬ self.is_char_boundary(end) {
+            return null
+        }
+
+        let list<b8> ∪ none raw ← self.slice_bytes(start, end)
+
+        if raw ⊨ none then return null
+
+        do {
+            let string decoded ↤ raw
+            return decoded
+        }
+        catch err {
+            return null
+        }
+    }
+
+    fn rest_bytes() → list<b8> {
+        let list<b8> ∪ none raw ← self.slice_bytes(self.offset, self.len())
+
+        if raw ⊨ none then return empty
+
+        return raw
+    }
+
+    fn rest_text() → string ∪ none {
+        return self.slice_text(self.offset, self.len())
+    }
+}
+
+@ public
+fn cursor_from_bytes(list<b8> bytes) → Cursor {
+    return Cursor { bytes ← bytes, offset ← 0 }
+}
+
+@ public
+fn cursor_from_source(string source) → Cursor {
+    let list<b8> raw ↤ source
+    return Cursor { bytes ← raw, offset ← 0 }
+}
+
+# Smoke path callable by the batch worker (`#5011` wires it to the protocol).
+@ public
+class CursorSmokeReport {
+    let unsigned unit
+    let unsigned byte_len
+    let unsigned end_pos
+    let unsigned scalar_count
+    let unsigned invalid_count
+    let list<token.Token> tokens
+    let symbol.Interner interner
+}
+
+fn is_smoke_space(u32 s) → bool {
+    return s ≡ 32 or s ≡ 9
+}
+
+fn is_smoke_word(CursorStep step) → bool {
+    if ¬ step.valid then return false
+
+    let u32 s ← step.scalar
+    let bool ascii_alpha ← (s ≽ 65 and s ≼ 90) or (s ≽ 97 and s ≼ 122)
+    let bool ascii_digit ← s ≽ 48 and s ≼ 57
+    return ascii_alpha or ascii_digit or s ≡ 95 or s ≽ 128
+}
+
+fn smoke_punct_kind(u32 s) → token.TokenKind ∪ none {
+    return token.token_kind_for_ascii_punct(s)
+}
+
+class SmokeStep {
+    let token.Token ∪ none token
+    let unsigned scalars
+}
+
+fn smoke_token_for_step(mut Cursor cursor, symbol.Interner interner, CursorStep step) → SmokeStep {
+    if ¬ step.valid then return SmokeStep { token ← token.token_invalid(step.start, step.end), scalars ← 1 }
+
+    if step.scalar ≡ 13 {
+        mut unsigned end ← step.end
+        mut unsigned consumed ← 1
+
+        if cursor.eat_byte(10 ∷ u8) {
+            end ← cursor.pos()
+            consumed ← 2
+        }
+
+        return SmokeStep { token ← token.token_newline(step.start, end), scalars ← consumed }
+    }
+
+    if step.scalar ≡ 10 then return SmokeStep { token ← token.token_newline(step.start, step.end), scalars ← 1 }
+
+    if is_smoke_space(step.scalar) then return SmokeStep { token ← null, scalars ← 1 }
+
+    if is_smoke_word(step) {
+        let unsigned extra ← cursor.eat_while(is_smoke_word)
+        let unsigned end ← cursor.pos()
+        let string spelling ← cursor.slice_text(step.start, end) ⁇ ""
+        let symbol.SymbolId sym ← interner.intern(spelling)
+        return SmokeStep { token ← token.token_ident(sym, step.start, end), scalars ← 1 + extra }
+    }
+
+    let token.TokenKind ∪ none punct ← smoke_punct_kind(step.scalar)
+
+    if punct ⊭ none then return SmokeStep { token ← token.token_new(punct, step.start, step.end), scalars ← 1 }
+
+    return SmokeStep { token ← token.token_invalid(step.start, step.end), scalars ← 1 }
+}
+
+@ public
+fn cursor_smoke(unsigned unit, list<b8> bytes) → CursorSmokeReport {
+    mut Cursor cursor ← cursor_from_bytes(bytes)
+    let symbol.Interner interner ← symbol.interner_new(unit)
+    mut list<token.Token> tokens ← empty
+    mut unsigned scalar_count ← 0
+    mut unsigned invalid_count ← 0
+
+    for ∞ {
+        let CursorStep ∪ none step ← cursor.advance()
+
+        if step ⊨ none then break
+
+        if ¬ step.valid {
+            invalid_count ← invalid_count + 1
+        }
+
+        let SmokeStep result ← smoke_token_for_step(mut cursor, interner, step)
+        scalar_count ← scalar_count + result.scalars
+        let token.Token ∪ none tok ← result.token
+
+        if tok ⊭ none {
+            tokens.append(tok)
+        }
+    }
+
+    tokens.append(token.token_eof(cursor.pos()))
+    return CursorSmokeReport { unit ← unit, byte_len ← cursor.len(), end_pos ← cursor.pos(), scalar_count ← scalar_count, invalid_count ← invalid_count, tokens ← tokens, interner ← interner }
+}
+
+@ public
+fn cursor_smoke_source(unsigned unit, string source) → CursorSmokeReport {
+    let list<b8> raw ↤ source
+    return cursor_smoke(unit, raw)
+}
+
++++ faber test
+import from "./symbol"
+
+describe "C6 byte cursor" {
+    test "c6.cur.mixed_width_utf8_spans" {
+        let Cursor cursor ← cursor_from_source("aβ𐍈")
+        assert cursor.pos() ≡ 0
+        assert cursor.len() ≡ 7
+        assert ¬ cursor.is_eof()
+
+        let CursorStep ∪ none s1 ← cursor.advance()
+        assert s1 ⊭ none
+        assert s1.valid and s1.scalar ≡ 97 and s1.width ≡ 1 and s1.start ≡ 0 and s1.end ≡ 1
+
+        let CursorStep ∪ none s2 ← cursor.advance()
+        assert s2 ⊭ none
+        assert s2.valid and s2.scalar ≡ 946 and s2.width ≡ 2 and s2.start ≡ 1 and s2.end ≡ 3
+
+        let CursorStep ∪ none s3 ← cursor.advance()
+        assert s3 ⊭ none
+        assert s3.valid and s3.scalar ≡ 66376 and s3.width ≡ 4 and s3.start ≡ 3 and s3.end ≡ 7
+
+        assert cursor.pos() ≡ 7
+        assert cursor.is_eof()
+        assert cursor.advance() ⊨ none
+        assert cursor.pos() ≡ 7
+        assert (cursor.slice_text(1, 7) ⁇ "") ≡ "β𐍈"
+        assert cursor.slice_text(2, 7) ⊨ none
+        assert cursor.slice_bytes(7, 8) ⊨ none
+        assert cursor.slice_bytes(4, 2) ⊨ none
+    }
+
+    test "c6.cur.lookahead_and_empty_and_one_past_end" {
+        let Cursor empty_cur ← cursor_from_source("")
+        assert empty_cur.is_eof()
+        assert empty_cur.pos() ≡ 0
+        assert empty_cur.len() ≡ 0
+        assert empty_cur.remaining() ≡ 0
+        assert empty_cur.peek() ⊨ none
+        assert empty_cur.peek_next() ⊨ none
+        assert empty_cur.advance() ⊨ none
+        assert empty_cur.pos() ≡ 0
+        assert (empty_cur.slice_text(0, 0) ⁇ "bad") ≡ ""
+        assert empty_cur.slice_text(0, 1) ⊨ none
+
+        let Cursor two ← cursor_from_source("ab")
+        let CursorStep ∪ none p1 ← two.peek()
+        let CursorStep ∪ none p2 ← two.peek_next()
+        assert p1 ⊭ none and p1.scalar ≡ 97
+        assert p2 ⊭ none and p2.scalar ≡ 98
+        assert two.pos() ≡ 0
+        assert two.eat_scalar(97)
+        assert ¬ two.eat_scalar(97)
+        assert two.eat_byte(98 ∷ u8)
+        assert two.is_eof()
+        assert ¬ two.eat_byte(98 ∷ u8)
+        assert two.pos() ≡ 2
+    }
+
+    test "c6.cur.combining_marks_and_adjacent_glyphs" {
+        let Cursor cursor ← cursor_from_source("e\u{0301}→λ")
+        assert cursor.len() ≡ 8
+        let CursorStep ∪ none e_step ← cursor.advance()
+        let CursorStep ∪ none mark ← cursor.advance()
+        let CursorStep ∪ none arrow ← cursor.advance()
+        let CursorStep ∪ none lam ← cursor.advance()
+        assert e_step ⊭ none and e_step.start ≡ 0 and e_step.end ≡ 1
+        assert mark ⊭ none and mark.scalar ≡ 769 and mark.start ≡ 1 and mark.end ≡ 3
+        assert arrow ⊭ none and arrow.scalar ≡ 8594 and arrow.start ≡ 3 and arrow.end ≡ 6
+        assert lam ⊭ none and lam.scalar ≡ 955 and lam.start ≡ 6 and lam.end ≡ 8
+        assert (cursor.slice_text(0, 3) ⁇ "") ≡ "e\u{0301}"
+        assert (cursor.slice_text(3, 6) ⁇ "") ≡ "→"
+        assert (cursor.slice_text(6, 8) ⁇ "") ≡ "λ"
+    }
+
+    test "c6.cur.malformed_utf8_makes_stable_progress" {
+        let list<b8> raw ← |c3 28 ff e0 80 af ed a0 80 f4 90 80 80 61 e2 82|
+        let Cursor cursor ← cursor_from_bytes(raw)
+        mut unsigned steps ← 0
+        mut unsigned invalid_steps ← 0
+        mut unsigned seen_a ← 0
+        mut unsigned last_end ← 0
+
+        for ∞ {
+            let CursorStep ∪ none step ← cursor.advance()
+
+            if step ⊨ none then break
+
+            assert step.start ≡ last_end
+            assert step.end ≡ step.start + step.width
+            assert step.width ≽ 1
+            last_end ← step.end
+            steps ← steps + 1
+
+            if step.valid {
+                if step.scalar ≡ 97 then seen_a ← seen_a + 1
+            }
+            else {
+                invalid_steps ← invalid_steps + 1
+            }
+        }
+
+        assert last_end ≡ cursor.len()
+        assert cursor.is_eof()
+        assert seen_a ≡ 1
+        assert invalid_steps ≡ 14
+        assert steps ≡ 16
+    }
+
+    test "c6.cur.smoke_path_repeats_and_isolation" {
+        let CursorSmokeReport r1 ← cursor_smoke_source(1 ↦ unsigned, "foo,foo\r\nbar")
+        let CursorSmokeReport r2 ← cursor_smoke_source(2 ↦ unsigned, "foo")
+        assert r1.end_pos ≡ r1.byte_len
+        assert r1.invalid_count ≡ 0
+        assert r1.interner.length() ≡ 2
+        assert r1.tokens.length() ≡ 6
+        assert r1.tokens[0].span_len() ≡ 3
+        assert r1.tokens[0].start ≡ 0 and r1.tokens[0].end ≡ 3
+        assert r1.tokens[1].start ≡ 3 and r1.tokens[1].end ≡ 4
+        assert r1.tokens[2].start ≡ 4 and r1.tokens[2].end ≡ 7
+        assert r1.tokens[3].start ≡ 7 and r1.tokens[3].end ≡ 9
+        assert r1.tokens[4].start ≡ 9 and r1.tokens[4].end ≡ 12
+        assert r1.tokens[5].is_eof() and r1.tokens[5].start ≡ 12 and r1.tokens[5].end ≡ 12
+
+        let symbol.SymbolId ∪ none foo_1 ← r1.interner.lookup("foo")
+        let symbol.SymbolId ∪ none foo_2 ← r2.interner.lookup("foo")
+        assert foo_1 ⊭ none and foo_2 ⊭ none
+        assert ¬ symbol.symbol_equal(foo_1, foo_2)
+        assert r1.interner.resolve(foo_2) ⊨ none
+        assert r2.interner.resolve(foo_1) ⊨ none
+    }
+}

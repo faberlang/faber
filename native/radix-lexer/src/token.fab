@@ -1,0 +1,456 @@
++++ toml
+locale = "en"
+
++++ faber
+# Token payloads and original-source byte-offset constructors for native `radix-lexer`.
+# Mirrors `MathAtom`, `Token`, and non-keyword `TokenKind` variants in `token.rs`
+# at freeze `8fb987073`. No `radix-diagnostics` import: consumers build `#5007` spans
+# from `(token.start, token.end)`. Keyword identities live in D1 (`#5012`).
+
+import from "./symbol"
+
+@ public
+enum MathAtom {
+    Pi
+}
+
+@ public
+fn math_atom_glyph(MathAtom atom) → string {
+    match atom {
+        case Pi then return "π"
+    }
+}
+
+@ public
+fn math_atom_value(MathAtom atom) → f64 {
+    match atom {
+        case Pi then return 3.141592653589793
+    }
+}
+
+@ public
+fn math_atom_digits(MathAtom atom) → string {
+    match atom {
+        case Pi then return "3.14159265358979323846264338328"
+    }
+}
+
+@ public
+union TokenKind {
+    # Identifiers and literals
+    Ident {
+        symbol.SymbolId symbol_id
+    },
+    Underscore {
+        symbol.SymbolId symbol_id
+    },
+    Integer {
+        u64 value
+    },
+    BigInteger {
+        symbol.SymbolId symbol_id
+    },
+    Infinity,
+    MathAtomVal {
+        MathAtom atom
+    },
+    FloatText {
+        f64 value
+        symbol.SymbolId text
+    },
+    StringLit {
+        symbol.SymbolId symbol_id
+    },
+    AsciiString {
+        symbol.SymbolId symbol_id
+    },
+    BacktickString {
+        symbol.SymbolId symbol_id
+    },
+    BytesString {
+        symbol.SymbolId symbol_id
+    },
+    RegexString {
+        symbol.SymbolId symbol_id
+    },
+
+    # Punctuation
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Colon,
+    Semicolon,
+    Dot,
+    Arrow,
+    RelationArrow,
+    ExitArrow,
+    UpTack,
+    Check,
+    Ballot,
+    Pilcrow,
+    Cup,
+    Cap,
+    SetMinus,
+    At,
+
+    # Membership and inclusion glyphs
+    ElementOf,
+    NotElementOf,
+    ContainsMember,
+    NotContainsMember,
+    Subset,
+    SubsetEq,
+    Supset,
+    SupsetEq,
+
+    # Operators, radicals, bitwise, logical, tensor products, extrema
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Obelus,
+    RadicalSqrt,
+    RadicalCbrt,
+    RadicalFourth,
+    Percent,
+    BitwiseAnd,
+    BitwiseOr,
+    BitwiseXor,
+    BitwiseNot,
+    LogicalNot,
+    BitwiseShl,
+    BitwiseShr,
+    Transfer,
+    SinkInto,
+    Bang,
+    Question,
+    MiddleDot,
+    Cross,
+    CircledTimes,
+    CircledDot,
+    CircledDivide,
+    Maximum,
+    Minimum,
+    Transpose,
+    Imaginary,
+    SuperscriptInt {
+        bool negative
+        u64 value
+    },
+    RetiredGlyph {
+        string canonical
+        string code
+    },
+    Nabla,
+
+    # Reduction heads
+    Sigma,
+    PiHead,
+    ForAll,
+    Exists,
+
+    # Assignment, conversion, ascription, and comparison
+    Eq,
+    Assign,
+    AwaitAssign,
+    Conversio,
+    ConversioShaped,
+    ConversioAssign,
+    ConversioShapedAssign,
+    Verte,
+    EqEq,
+    EqEqEq,
+    ApproxEq,
+    ApproxNotEq,
+    FuzzyEq,
+    FuzzyNotEq,
+    BangEq,
+    Satisfies,
+    NotSatisfies,
+    BangEqEq,
+    Lt,
+    Gt,
+    LtAscii,
+    GtAscii,
+    LtEq,
+    GtEq,
+    SquareBelow,
+    SquareBelowEq,
+    SquareAbove,
+    SquareAboveEq,
+
+    # Postfix step and rounding
+    PostInc,
+    PostDec,
+    FloorOpen,
+    FloorClose,
+    CeilOpen,
+    CeilClose,
+
+    # Sort triangles
+    TriangleUpFilled,
+    TriangleDownFilled,
+    TriangleUpHollow,
+    TriangleDownHollow,
+
+    # Optional chaining and coalesce
+    QuestionBracket,
+    QuestionParen,
+    BangBracket,
+    BangParen,
+    Coalesce,
+
+    # Range and therefore
+    DotDot,
+    Ellipsis,
+    Therefore,
+
+    # Comments and trivia
+    LineComment {
+        symbol.SymbolId symbol_id
+    },
+    InlineLineComment {
+        symbol.SymbolId symbol_id
+    },
+    Newline,
+
+    # Special
+    Eof,
+    Error
+}
+
+@ public
+fn kind_is_comment(TokenKind kind) → bool {
+    match kind {
+        case LineComment let ? then return true
+        case InlineLineComment let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn kind_is_trivia(TokenKind kind) → bool {
+    match kind {
+        case LineComment let ? then return true
+        case InlineLineComment let ? then return true
+        case Newline then return true
+        default then return false
+    }
+}
+
+@ public
+fn kind_is_eof(TokenKind kind) → bool {
+    match kind {
+        case Eof then return true
+        default then return false
+    }
+}
+
+@ public
+fn kind_is_error(TokenKind kind) → bool {
+    match kind {
+        case Error then return true
+        default then return false
+    }
+}
+
+@ public
+class Token {
+    let TokenKind kind
+    let unsigned start
+    let unsigned end
+
+    fn span_len() → unsigned {
+        if self.end ≺ self.start then return 0
+
+        return self.end - self.start
+    }
+
+    fn is_empty_span() → bool {
+        return self.start ≽ self.end
+    }
+
+    fn is_ordered() → bool {
+        return self.start ≼ self.end
+    }
+
+    fn is_comment() → bool {
+        return kind_is_comment(self.kind)
+    }
+
+    fn is_trivia() → bool {
+        return kind_is_trivia(self.kind)
+    }
+
+    fn is_eof() → bool {
+        return kind_is_eof(self.kind)
+    }
+
+    fn is_error() → bool {
+        return kind_is_error(self.kind)
+    }
+}
+
+@ public
+fn token_new(TokenKind kind, unsigned start, unsigned end) → Token {
+    return Token { kind ← kind, start ← start, end ← end }
+}
+
+@ public
+fn token_ident(symbol.SymbolId sym, unsigned start, unsigned end) → Token {
+    return token_new(variant Ident { symbol_id ← sym }, start, end)
+}
+
+@ public
+fn token_underscore(symbol.SymbolId sym, unsigned start, unsigned end) → Token {
+    return token_new(variant Underscore { symbol_id ← sym }, start, end)
+}
+
+@ public
+fn token_integer(u64 value, unsigned start, unsigned end) → Token {
+    return token_new(variant Integer { value ← value }, start, end)
+}
+
+@ public
+fn token_big_integer(symbol.SymbolId sym, unsigned start, unsigned end) → Token {
+    return token_new(variant BigInteger { symbol_id ← sym }, start, end)
+}
+
+@ public
+fn token_float(f64 value, symbol.SymbolId text, unsigned start, unsigned end) → Token {
+    return token_new(variant FloatText { value ← value, text ← text }, start, end)
+}
+
+@ public
+fn token_string(symbol.SymbolId sym, unsigned start, unsigned end) → Token {
+    return token_new(variant StringLit { symbol_id ← sym }, start, end)
+}
+
+@ public
+fn token_ascii_string(symbol.SymbolId sym, unsigned start, unsigned end) → Token {
+    return token_new(variant AsciiString { symbol_id ← sym }, start, end)
+}
+
+@ public
+fn token_backtick_string(symbol.SymbolId sym, unsigned start, unsigned end) → Token {
+    return token_new(variant BacktickString { symbol_id ← sym }, start, end)
+}
+
+@ public
+fn token_bytes_string(symbol.SymbolId sym, unsigned start, unsigned end) → Token {
+    return token_new(variant BytesString { symbol_id ← sym }, start, end)
+}
+
+@ public
+fn token_regex_string(symbol.SymbolId sym, unsigned start, unsigned end) → Token {
+    return token_new(variant RegexString { symbol_id ← sym }, start, end)
+}
+
+@ public
+fn token_line_comment(symbol.SymbolId sym, unsigned start, unsigned end) → Token {
+    return token_new(variant LineComment { symbol_id ← sym }, start, end)
+}
+
+@ public
+fn token_inline_comment(symbol.SymbolId sym, unsigned start, unsigned end) → Token {
+    return token_new(variant InlineLineComment { symbol_id ← sym }, start, end)
+}
+
+@ public
+fn token_newline(unsigned start, unsigned end) → Token {
+    return token_new(variant Newline, start, end)
+}
+
+@ public
+fn token_invalid(unsigned start, unsigned end) → Token {
+    return token_new(variant Error, start, end)
+}
+
+@ public
+fn token_eof(unsigned pos) → Token {
+    return token_new(variant Eof, pos, pos)
+}
+
+@ public
+fn token_kind_for_ascii_punct(u32 scalar) → TokenKind ∪ none {
+    switch scalar {
+        case 40 then return variant LParen
+        case 41 then return variant RParen
+        case 123 then return variant LBrace
+        case 125 then return variant RBrace
+        case 91 then return variant LBracket
+        case 93 then return variant RBracket
+        case 44 then return variant Comma
+        case 58 then return variant Colon
+        case 59 then return variant Semicolon
+        case 46 then return variant Dot
+        case 61 then return variant Eq
+        case 43 then return variant Plus
+        case 45 then return variant Minus
+        case 42 then return variant Star
+        case 47 then return variant Slash
+        default then return null
+    }
+}
+
++++ faber test
+import from "./symbol"
+
+describe "C6 tokens and spans" {
+    test "c6.tok.equal_spellings_keep_distinct_source_spans" {
+        let symbol.Interner interner ← symbol.interner_new(5 ↦ unsigned)
+        let symbol.SymbolId sym_a ← interner.intern("name")
+        let symbol.SymbolId sym_b ← interner.intern("name")
+        let Token t1 ← token_ident(sym_a, 0, 4)
+        let Token t2 ← token_ident(sym_b, 8, 12)
+        assert symbol.symbol_equal(sym_a, sym_b)
+        assert t1.start ≡ 0 and t1.end ≡ 4 and t1.span_len() ≡ 4
+        assert t2.start ≡ 8 and t2.end ≡ 12 and t2.span_len() ≡ 4
+        assert ¬ t1.is_trivia() and ¬ t1.is_comment() and ¬ t1.is_eof() and ¬ t1.is_error()
+    }
+
+    test "c6.tok.trivia_comment_invalid_and_eof_classification" {
+        let symbol.Interner interner ← symbol.interner_new(6 ↦ unsigned)
+        let symbol.SymbolId note ← interner.intern("note")
+        let Token lc ← token_line_comment(note, 0, 5)
+        let Token ilc ← token_inline_comment(note, 10, 15)
+        let Token nl ← token_newline(5, 7)
+        let Token bad ← token_invalid(7, 8)
+        let Token eof ← token_eof(15)
+
+        assert lc.is_comment() and lc.is_trivia()
+        assert ilc.is_comment() and ilc.is_trivia()
+        assert nl.is_trivia() and ¬ nl.is_comment() and nl.span_len() ≡ 2
+        assert bad.is_error() and ¬ bad.is_trivia() and ¬ bad.is_eof()
+        assert eof.is_eof() and eof.is_empty_span() and eof.span_len() ≡ 0
+    }
+
+    test "c6.tok.literal_and_atom_payloads" {
+        let symbol.Interner interner ← symbol.interner_new(7 ↦ unsigned)
+        let symbol.SymbolId raw ← interner.intern_raw("1.50")
+        let Token ft ← token_float(1.5, raw, 0, 4)
+        let Token iv ← token_integer(42 ∷ u64, 5, 7)
+        let Token st ← token_string(raw, 8, 14)
+
+        mut string seen ← ""
+
+        match ft.kind {
+            case FloatText let value, text {
+                if value ≡ 1.5 and (interner.resolve(text) ⁇ "") ≡ "1.50" {
+                    seen ← "float"
+                }
+            }
+            default then seen ← "other"
+        }
+
+        assert seen ≡ "float"
+        assert iv.span_len() ≡ 2
+        assert st.span_len() ≡ 6
+        assert math_atom_glyph(Pi) ≡ "π"
+        assert math_atom_digits(Pi) ≡ "3.14159265358979323846264338328"
+    }
+}
