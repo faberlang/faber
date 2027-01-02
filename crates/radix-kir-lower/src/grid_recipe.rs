@@ -1793,7 +1793,10 @@ fn analyze_grid_operands(
         });
     }
     let mut arg_coords = crate::grid_reduce::ArgCoords::Flat;
-    if matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) && *rank != 1 && !grouped {
+    if matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+        && *rank != 1
+        && !(grouped && reduce.virtual_domain.is_none())
+    {
         // The winner of a higher-rank source is its row-major coordinate tuple, which the result
         // layout must carry as `rank` cells; the layout rules own the named refusals for a result
         // the kernel ABI does not admit (for example an optional with no scalar or tuple payload).
@@ -2057,7 +2060,11 @@ fn analyze_grid_operands(
     if grouped && matches!(op, MirReduceOp::Max | MirReduceOp::Min) && term.is_some() {
         return Err(refuse("a grouped grid extremum with a computed term"));
     }
-    if grouped && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) && term.is_some() {
+    if grouped
+        && reduce.virtual_domain.is_none()
+        && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+        && term.is_some()
+    {
         return Err(refuse("a grouped grid reduction of an arg extremum"));
     }
     if reduce.op == MirReduceOp::Count && term.is_none() {
@@ -2066,7 +2073,9 @@ fn analyze_grid_operands(
     let signature = &emission.signature;
     let dims = source_dimensions(emission, source_local, context);
     let retained_prefix = if source_field.is_none()
-        && (op == MirReduceOp::Sum || matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin))
+        && (op == MirReduceOp::Sum
+            || (reduce.virtual_domain.is_none()
+                && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)))
         && !reduce.ordered
         && returned.is_some()
     {
@@ -2224,49 +2233,7 @@ fn analyze_grid_operands(
             "a record-element grouped grid reduction without a proven positional group key",
         ));
     }
-    if grouped && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) {
-        let scalar_of = |ty: radix_mir::MirType| match captured_kind(context, ty) {
-            Ok(CapturedKind::Scalar(scalar)) => Some(scalar),
-            _ => None,
-        };
-        let valid_types = scalar_of(source_resource.element_ty) == Some(ScalarType::F32)
-            && scalar_of(signature.output.element_ty) == Some(ScalarType::I32);
-        let valid_prefix = retained_prefix.as_ref().is_some_and(|prefix| {
-            prefix.dims.len() == 2
-                && prefix.retained == 1
-                && prefix.rows > 0
-                && prefix.width > 0
-                && prefix.width - 1 <= i32::MAX as u64
-                && prefix
-                    .rows
-                    .checked_mul(prefix.width)
-                    .is_some_and(|total| total <= radix_kir::program::INDEX_LIMIT)
-        });
-        let valid_group = group.as_ref().is_some_and(|group| {
-            group.axes.len() == 1
-                && crate::grid_reduce::arg_rows::is_direct_axis0_key(&group.axes[0])
-        });
-        let valid_fallback =
-            group_empty.is_none_or(crate::grid_reduce::arg_rows::is_valid_i32_fallback);
-        if !valid_types
-            || !valid_prefix
-            || !valid_group
-            || !valid_fallback
-            || *rank != 2
-            || reduce.ordered
-            || term.is_some()
-            || cpu_only_group_key
-            || returned.is_none()
-            || input_record
-            || !group_captures.is_empty()
-            || !preconditions.is_empty()
-            || !matches!(out_index, OutOperand::Const(0))
-            || !matches!(arg_coords, crate::grid_reduce::ArgCoords::Flat)
-        {
-            return Err(refuse("a grouped grid reduction of an arg extremum"));
-        }
-    }
-    Ok(GridOperands {
+    let operands = GridOperands {
         retained_prefix,
         ordered: reduce.ordered,
         declared_body: reduce.term_captures.is_none(),
@@ -2291,7 +2258,29 @@ fn analyze_grid_operands(
         rank: *rank,
         arg_coords,
         preconditions,
-    })
+    };
+    if grouped
+        && reduce.virtual_domain.is_none()
+        && matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+    {
+        let scalar_of = |ty: radix_mir::MirType| match captured_kind(context, ty) {
+            Ok(CapturedKind::Scalar(scalar)) => Some(scalar),
+            _ => None,
+        };
+        let Some((source_scalar, output_scalar)) =
+            scalar_of(source_resource.element_ty).zip(scalar_of(signature.output.element_ty))
+        else {
+            return Err(refuse("a grouped grid reduction of an arg extremum"));
+        };
+        let elems = BTreeMap::from([
+            (source_resource.binding, source_scalar),
+            (signature.output.binding, output_scalar),
+        ]);
+        if !crate::grid_reduce::arg_rows::is_valid_grouped_arg_operands(&operands, &elems) {
+            return Err(refuse("a grouped grid reduction of an arg extremum"));
+        }
+    }
+    Ok(operands)
 }
 
 /// Whether a grouped copy-into reduction is a proven plain direct-store `f32`
@@ -2658,6 +2647,17 @@ pub fn grid_spec(
                 .try_fold(1u64, |n, extent| n.checked_mul(*extent))
                 .ok_or(shape("virtual grid reduction extent overflow"))?,
         )
+    } else if operands.group.is_some() && arg {
+        let prefix = operands
+            .retained_prefix
+            .as_ref()
+            .ok_or_else(|| refuse("a grouped grid reduction of an arg extremum"))?;
+        Size::lit(
+            prefix
+                .rows
+                .checked_mul(prefix.width)
+                .ok_or_else(|| refuse("a grouped grid reduction of an arg extremum"))?,
+        )
     } else {
         (0..operands.rank)
             .map(|axis| Size::extent(&input, axis))
@@ -2708,7 +2708,11 @@ pub fn grid_spec(
         input,
         output: buffer_name(operands.output),
         output_elem,
-        output_policy: operands.output_policy,
+        output_policy: if operands.group.is_some() && arg && operands.virtual_domain.is_none() {
+            StorePolicy::Plain
+        } else {
+            operands.output_policy
+        },
         out_index: match &operands.out_index {
             OutOperand::Const(index) => crate::grid_reduce::OutIndex::Const(*index),
             OutOperand::Scratch => crate::grid_reduce::OutIndex::Scratch,

@@ -2,7 +2,10 @@
 
 use crate::CollectionKernelPlan;
 use crate::KernelEmission;
-use crate::grid_recipe::{OutOperand, RetainedPrefix, grid_operands, grid_spec, lower_grid_kernel};
+use crate::grid_recipe::{
+    GridPrecondExpr, GridPrecondition, OutOperand, RetainedPrefix, grid_operands, grid_spec,
+    lower_grid_kernel,
+};
 use crate::grid_reduce::{
     ArgCoords, GridCombine, GridReduceSpec, OutIndex, TermCapture, TermStage, build, check,
 };
@@ -712,6 +715,42 @@ fn grouped_arg_rejects_invalid_specs_operands_and_mir_fail_closed() {
     assert!(check(&bad_rank).is_err());
     assert!(build(&bad_rank, &Target::cranelift(), KernelTier::Default).is_err());
 
+    let mut symbolic_count = grouped_arg_spec(FoldOp::ArgMin, 2, 3, None);
+    symbolic_count.count = Size::Mul(
+        Box::new(Size::extent("x", 0)),
+        Box::new(Size::extent("x", 1)),
+    );
+    assert!(check(&symbolic_count).is_err());
+    assert!(build(&symbolic_count, &Target::cranelift(), KernelTier::Default).is_err());
+
+    // Lossy key conversion chains (narrowing I8 or float F32 round-trip) must fail closed.
+    for lossy_ty in [ScalarType::I8, ScalarType::F32] {
+        let mut lossy_key = grouped_arg_spec(FoldOp::ArgMin, 2, 3, None);
+        let coord0 = VarId(KEY_VAR_BASE);
+        lossy_key.group.as_mut().unwrap().axes[0].value =
+            convert(convert(Expr::Var(coord0), lossy_ty), ScalarType::I64);
+        assert!(check(&lossy_key).is_err(), "lossy {lossy_ty:?} key");
+        assert!(
+            build(&lossy_key, &Target::cranelift(), KernelTier::Default).is_err(),
+            "lossy {lossy_ty:?} key build"
+        );
+    }
+
+    // Non-Plain StorePolicy must fail closed in spec check/build and operand lowering.
+    for policy in [
+        StorePolicy::Trapping,
+        StorePolicy::Wrapping,
+        StorePolicy::Saturating,
+    ] {
+        let mut bad_policy = grouped_arg_spec(FoldOp::ArgMin, 2, 3, None);
+        bad_policy.output_policy = policy;
+        assert!(check(&bad_policy).is_err(), "policy {policy:?}");
+        assert!(
+            build(&bad_policy, &Target::cranelift(), KernelTier::Default).is_err(),
+            "policy {policy:?} build"
+        );
+    }
+
     // 2. Operand-level rejections (rank != 2, missing retained_prefix, nonzero out_index, etc.).
     let (emission, plan, types, functions) =
         grouped_arg_mir_emission(MirReduceOp::ArgMin, 2, 3, 0, true, true, Some(-1));
@@ -719,6 +758,67 @@ fn grouped_arg_rejects_invalid_specs_operands_and_mir_fail_closed() {
     let base_operands = grid_operands(&emission, &plan, &functions, &context).unwrap();
 
     for target in [Target::cranelift(), Target::metal()] {
+        let mut lossy_op = base_operands.clone();
+        let coord0 = VarId(KEY_VAR_BASE);
+        lossy_op.group.as_mut().unwrap().axes[0].value =
+            convert(convert(Expr::Var(coord0), ScalarType::I8), ScalarType::I64);
+        assert!(
+            lower_grid_kernel(
+                "k",
+                &lossy_op,
+                &elems,
+                &target,
+                KernelTier::Default,
+                Determinism::Bounded,
+            )
+            .is_err()
+        );
+
+        for policy in [StorePolicy::Wrapping, StorePolicy::Saturating] {
+            let mut bad_policy_op = base_operands.clone();
+            bad_policy_op.output_policy = policy;
+            assert!(
+                lower_grid_kernel(
+                    "k",
+                    &bad_policy_op,
+                    &elems,
+                    &target,
+                    KernelTier::Default,
+                    Determinism::Bounded,
+                )
+                .is_err()
+            );
+        }
+
+        let mut record_op = base_operands.clone();
+        record_op.input_record = true;
+        assert!(
+            lower_grid_kernel(
+                "k",
+                &record_op,
+                &elems,
+                &target,
+                KernelTier::Default,
+                Determinism::Bounded,
+            )
+            .is_err()
+        );
+
+        let mut precond_op = base_operands.clone();
+        precond_op.preconditions.push(GridPrecondition {
+            cond: GridPrecondExpr::Bool(false),
+        });
+        assert!(
+            lower_grid_kernel(
+                "k",
+                &precond_op,
+                &elems,
+                &target,
+                KernelTier::Default,
+                Determinism::Bounded,
+            )
+            .is_err()
+        );
         let mut missing_prefix = base_operands.clone();
         missing_prefix.retained_prefix = None;
         assert!(

@@ -5,7 +5,6 @@ use super::*;
 pub(crate) fn is_valid_i32_fallback(value: f64) -> bool {
     value.is_finite()
         && value.fract() == 0.0
-        && value.abs() <= 9_007_199_254_740_992.0
         && value >= f64::from(i32::MIN)
         && value <= f64::from(i32::MAX)
 }
@@ -15,7 +14,10 @@ pub(crate) fn is_direct_axis0_key(axis: &crate::scan::KeyAxis) -> bool {
         return false;
     }
     let mut expr = &axis.value;
-    while let Expr::Convert { value, .. } = expr {
+    while let Expr::Convert { value, to, .. } = expr {
+        if !matches!(to, ScalarType::I64 | ScalarType::U64) {
+            return false;
+        }
         expr = value;
     }
     matches!(expr, Expr::Var(var) if *var == axis.coords[0])
@@ -38,6 +40,10 @@ pub(crate) fn is_valid_grouped_arg_operands(
         || operands.rank != 2
         || !matches!(operands.out_index, crate::grid_recipe::OutOperand::Const(0))
         || !matches!(operands.arg_coords, ArgCoords::Flat)
+        || !matches!(
+            operands.output_policy,
+            StorePolicy::Plain | StorePolicy::Trapping
+        )
         || operands.value != crate::lane::ReduceValue::Number
         || !operands.preconditions.is_empty()
         || operands
@@ -90,6 +96,7 @@ pub(crate) fn is_valid_grouped_arg_spec(spec: &GridReduceSpec) -> bool {
         || spec.term.is_some()
         || !spec.group_captures.is_empty()
         || spec.output_elem != ScalarType::I32
+        || spec.output_policy != StorePolicy::Plain
         || !matches!(spec.out_index, OutIndex::Const(0))
         || !matches!(spec.arg_coords, ArgCoords::Flat)
         || spec.combine != GridCombine::TwoStage
@@ -109,14 +116,6 @@ pub(crate) fn is_valid_grouped_arg_spec(spec: &GridReduceSpec) -> bool {
         || !is_direct_axis0_key(axis)
     {
         return false;
-    }
-    let symbolic_2d = spec.count
-        == Size::Mul(
-            Box::new(Size::extent(&spec.input, 0)),
-            Box::new(Size::extent(&spec.input, 1)),
-        );
-    if symbolic_2d {
-        return true;
     }
     let Ok(total) = spec.count.eval(&radix_kir::NamedExtents::new()) else {
         return false;
