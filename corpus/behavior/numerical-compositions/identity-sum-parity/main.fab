@@ -1,0 +1,151 @@
++++ toml
+locale = "en"
+summary = "All three identity axis-sum spellings produce identical results across ordinary values, cancellation, 64/65 chunk boundaries, signed zeros, infinities, and NaNs."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel sum_method<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return x.sum(axis 1)
+}
+
+@ public
+kernel sum_glyph<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return ∑ from x at [i, j] per [i] thread lane let v ∴ v
+}
+
+@ public
+kernel sum_block<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return ∑ from x at [i, j] per [i] thread lane let v {
+        let f32 copy ← v
+        return copy
+    }
+}
+
+@ public
+kernel col_method<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [C]> {
+    return x.sum(axis 0)
+}
+
+@ public
+kernel col_glyph<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [C]> {
+    return ∑ from x at [i, j] per [j] thread lane let v ∴ v
+}
+
+@ public
+kernel col_block<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [C]> {
+    return ∑ from x at [i, j] per [j] thread lane let v {
+        let f32 copy ← v
+        return copy
+    }
+}
+
+fn same_f32_bits(f32 a, f32 b) → bool {
+    if a.nan() or b.nan() {
+        return a.nan() and b.nan()
+    }
+
+    return (a ↦ b32) ↦ u32 ≡ (b ↦ b32) ↦ u32
+}
+
+fn assert_three_match<size R>(tensor<f32, [R]> a, tensor<f32, [R]> b, tensor<f32, [R]> c) → void {
+    for exclusive R let i {
+        assert same_f32_bits(a[[i]], b[[i]]) and same_f32_bits(b[[i]], c[[i]])
+    }
+}
+
+fn check_ordinary() → void {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tensor<f32, [2]> a ← sum_method(x)
+    let tensor<f32, [2]> b ← sum_glyph(x)
+    let tensor<f32, [2]> c ← sum_block(x)
+    assert_three_match(a, b, c)
+
+    let tensor<f32, [3, 2]> y ↤ [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tensor<f32, [2]> ca ← col_method(y)
+    let tensor<f32, [2]> cb ← col_glyph(y)
+    let tensor<f32, [2]> cc ← col_block(y)
+    assert_three_match(ca, cb, cc)
+    console.out ⇇ "§ §\n"(a, ca)
+}
+
+fn check_cancellation() → void {
+    let tensor<f32, [2, 3]> rows ↤ [100000000.0, 1.0, -100000000.0, 4.0, 5.0, 6.0]
+    let tensor<f32, [2]> a ← sum_method(rows)
+    let tensor<f32, [2]> b ← sum_glyph(rows)
+    let tensor<f32, [2]> c ← sum_block(rows)
+    assert_three_match(a, b, c)
+    assert (a[[0]] ≡ 0.0 or a[[0]] ≡ 1.0) and a[[1]] ≡ 15.0
+
+    let tensor<f32, [3, 2]> cols ↤ [100000000.0, 2.0, 1.0, 3.0, -100000000.0, 4.0]
+    let tensor<f32, [2]> ca ← col_method(cols)
+    let tensor<f32, [2]> cb ← col_glyph(cols)
+    let tensor<f32, [2]> cc ← col_block(cols)
+    assert_three_match(ca, cb, cc)
+    assert (ca[[0]] ≡ 0.0 or ca[[0]] ≡ 1.0) and ca[[1]] ≡ 9.0
+    console.out ⇇ "cancel match\n"
+}
+
+fn check_chunk_boundaries() → void {
+    mut tensor<f32, [2, 64]> c64 ← tensor<f32, [2, 64]> {}
+    c64[[0, 0]] ← 16777216.0
+    c64[[0, 62]] ← 1.0
+    c64[[0, 63]] ← 1.0
+    c64[[1, 63]] ← 4.0
+    let tensor<f32, [2]> a64 ← sum_method(c64)
+    let tensor<f32, [2]> b64 ← sum_glyph(c64)
+    let tensor<f32, [2]> c64_res ← sum_block(c64)
+    assert_three_match(a64, b64, c64_res)
+    assert a64[[1]] ≡ 4.0
+
+    mut tensor<f32, [2, 65]> c65 ← tensor<f32, [2, 65]> {}
+    c65[[0, 0]] ← 16777216.0
+    c65[[0, 63]] ← 1.0
+    c65[[0, 64]] ← 1.0
+    c65[[1, 64]] ← 5.0
+    let tensor<f32, [2]> a65 ← sum_method(c65)
+    let tensor<f32, [2]> b65 ← sum_glyph(c65)
+    let tensor<f32, [2]> c65_res ← sum_block(c65)
+    assert_three_match(a65, b65, c65_res)
+    assert a65[[1]] ≡ 5.0
+    console.out ⇇ "chunks match\n"
+}
+
+fn check_special_values() → void {
+    mut tensor<f32, [6, 4]> special ← tensor<f32, [6, 4]> {}
+    for exclusive 4 let j {
+        special[[0, j]] ← -0.0
+    }
+    special[[1, 0]] ← -0.0
+    special[[2, 0]] ← ∞
+    special[[2, 1]] ← 1.0
+    special[[3, 0]] ← -∞
+    special[[3, 1]] ← 2.0
+    special[[4, 0]] ← ∞
+    special[[4, 1]] ← -∞
+    special[[5, 0]] ← NaN
+    special[[5, 1]] ← 3.0
+    let tensor<f32, [6]> a ← sum_method(special)
+    let tensor<f32, [6]> b ← sum_glyph(special)
+    let tensor<f32, [6]> c ← sum_block(special)
+    assert_three_match(a, b, c)
+    assert a[[0]] ≡ 0.0 and a[[1]] ≡ 0.0
+    assert a[[2]].infinite() and a[[2]] ≻ 0.0
+    assert a[[3]].infinite() and a[[3]] ≺ 0.0
+    assert a[[4]].nan() and a[[5]].nan()
+    console.out ⇇ "special match\n"
+}
+
+main {
+    check_ordinary()
+    check_cancellation()
+    check_chunk_boundaries()
+    check_special_values()
+}
+
++++ text stdout
+[9.0, 24.0] [9.0, 12.0]
+cancel match
+chunks match
+special match
