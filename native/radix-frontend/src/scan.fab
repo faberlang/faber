@@ -368,7 +368,7 @@ fn fail_smoke_result(request.BatchCaseRequest item, response.ProviderInfo provid
     let bool has_prog ← when doc ⊨ none then item.section_roles.has_program else doc.has_program
     let bool has_test ← when doc ⊨ none then item.section_roles.has_test_section else doc.test_section ⊭ none
     let bool test_only ← when doc ⊨ none then item.section_roles.test_only else document.is_test_only(doc)
-    let response.CandidateCaseResponse resp ← build_source_error_response(item, provider, lane, stage, sel_locale ⁇ item.locale, bag)
+    let response.CandidateCaseResponse resp ← build_source_error_response(item, provider, lane, stage, item.locale, bag)
     return ScanSmokeResult { case_id ← item.case_id, selected_locale ← sel_locale, selection_origin ← sel_origin, has_program ← has_prog, has_test_section ← has_test, test_only ← test_only, token_count ← 0, invalid_count ← 0, interned_count ← 0, first_doc_span ← null, last_doc_span ← null, diagnostics ← bag, response ← resp }
 }
 
@@ -534,7 +534,7 @@ fn scan_document_smoke(unsigned unit_id, request.BatchCaseRequest item, string r
     let SectionSmokeStats stats ← scan_peeled_sections(unit_id, item.logical_path, doc, mut bag)
     let bool test_only ← document.is_test_only(doc)
     let bool has_test ← doc.test_section ⊭ none
-    let response.CandidateCaseResponse resp ← when diagnostic.bag_has_errors(bag) then build_source_error_response(item, provider, lane, response.CandidateStage.SourceAnalysis, sel_locale, bag) else build_unsupported_smoke_response(item, provider, lane, sel_locale, bag)
+    let response.CandidateCaseResponse resp ← when diagnostic.bag_has_errors(bag) then build_source_error_response(item, provider, lane, response.CandidateStage.SourceAnalysis, item.locale, bag) else build_unsupported_smoke_response(item, provider, lane, item.locale, bag)
     return ScanSmokeResult { case_id ← item.case_id, selected_locale ← sel_locale, selection_origin ← sel_origin, has_program ← doc.has_program, has_test_section ← has_test, test_only ← test_only, token_count ← stats.token_count, invalid_count ← stats.invalid_count, interned_count ← stats.interned_count, first_doc_span ← stats.first_doc_span, last_doc_span ← stats.last_doc_span, diagnostics ← bag, response ← resp }
 }
 
@@ -760,12 +760,25 @@ describe "C7 scanner smoke integration" {
         fs.remove_tree(ws) ⊥ pass
     }
 
-    test "records selected pack id in effective_locale provenance" {
+    test "keeps item.locale in effective_locale provenance on frontmatter mismatch" {
         let LocaleEnv env ← load_locale_env("locale", "native/norma/locale")
         let string la_src ← «+++ toml↵locale = "la"↵↵+++ faber↵incipit {}↵»
         let request.BatchCaseRequest req_en ← make_case("mismatch.fab", "mismatch.fab", la_src, "en", true, false)
-        let ScanSmokeResult res ← scan_document_smoke(5 ↦ unsigned, req_en, la_src, env, test_provider(), "native_worker")
+        let response.ProviderInfo prov ← test_provider()
+        let ScanSmokeResult res ← scan_document_smoke(5 ↦ unsigned, req_en, la_src, env, prov, "native_worker")
         assert (res.selected_locale ⁇ "") ≡ "la"
-        assert res.response.provenance.effective_locale ≡ "la"
+        assert res.response.provenance.effective_locale ≡ "en"
+        mut string validate_err ← "ok"
+
+        do {
+            response.validate_response_against_request(req_en, res.response, prov, request.default_limits())
+        }
+        catch err {
+            validate_err ← request.error_kind(err)
+        }
+
+        assert validate_err ≡ "ok"
+        let string wire ← response.serialize_response_record(res.response, request.default_limits()) ⊥ ""
+        assert wire.contains(«"effective_locale":"en"»)
     }
 }
