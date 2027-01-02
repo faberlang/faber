@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+kind = "concept"
+category = "iteration"
+grammar = ["labeled_apud_clause", "labeled_apud_item", "itera_stmt"]
+summary = "Labeled at-clauses bind both a declared space axis coordinate and its zero-based position."
+
++++ faber
+import from "faber:console"
+
+space Span {
+    axis i32 year ∈ [2010, 2012]
+}
+
+main {
+    for from Span at [year: i] let p {
+        console.out ⇇ "year=§ pos=§\n"(year, i)
+    }
+}
+
++++ text stdout
+year=2010 pos=0
+year=2012 pos=1
