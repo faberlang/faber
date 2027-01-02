@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5218"
+diagnostics = ["E1008"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Row<T> {
+    let T year optional
+    let i64 amount
+}
+
+fn bad(list<Row<i32>> rows) → void {
+    let _ a ← ∑ from rows per [year] let r ∴ r.amount
+}

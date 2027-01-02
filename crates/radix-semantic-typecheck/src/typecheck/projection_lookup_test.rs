@@ -1032,3 +1032,146 @@ fn applied_generic_struct_still_enforces_privacy_and_const_exclusions() {
         ProjectionLookup::Absent
     );
 }
+
+#[test]
+fn effective_projection_read_type_wraps_optional_once_and_interns_compound_substitutions() {
+    let mut interner = Interner::new();
+    let t_sym = interner.intern("T");
+    let year_sym = interner.intern("year");
+    let maybe_sym = interner.intern("maybe");
+    let items_sym = interner.intern("items");
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let t_param = types.intern(Type::Param(t_sym));
+    let opt_t = types.option(t_param);
+    let list_t = types.array(t_param);
+
+    let row_def = DefId(0x2020);
+    let opt_row_def = DefId(0x2021);
+    let row_base = types.intern(Type::Struct(row_def));
+    let opt_row_base = types.intern(Type::Struct(opt_row_def));
+    let row_i32 = types.intern(Type::Applied(row_base, vec![AppliedArg::Type(i32_ty)]));
+    let ref_row_i32 = types.access_marker(radix_types::AccessMarker::Ref, row_i32);
+    let opt_row_ty = opt_row_base;
+    let union_row_i32 = types.intern(Type::Union(vec![row_i32, row_i32]));
+
+    // Intentionally do NOT pre-intern Option<i32> or list<i32>.
+    assert!(types.find_interned(&Type::Option(i32_ty)).is_none());
+    assert!(types.find_interned(&Type::Array(i32_ty)).is_none());
+
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+
+    let mut row_fields = FxHashMap::default();
+    row_fields.insert(
+        year_sym,
+        StructFieldInfo {
+            ty: t_param,
+            optional: true,
+            modifier: Some(FieldModifier::Let),
+            visibility: MemberVisibility::Public,
+            required: false,
+            span: Span::default(),
+        },
+    );
+    row_fields.insert(
+        maybe_sym,
+        StructFieldInfo {
+            ty: opt_t,
+            optional: true,
+            modifier: Some(FieldModifier::Let),
+            visibility: MemberVisibility::Public,
+            required: false,
+            span: Span::default(),
+        },
+    );
+    row_fields.insert(
+        items_sym,
+        StructFieldInfo {
+            ty: list_t,
+            optional: false,
+            modifier: Some(FieldModifier::Let),
+            visibility: MemberVisibility::Public,
+            required: true,
+            span: Span::default(),
+        },
+    );
+    checker.nominals.structs.insert(
+        row_def,
+        StructInfo {
+            fields: row_fields,
+            methods: FxHashMap::default(),
+            method_visibility: FxHashMap::default(),
+        },
+    );
+    checker
+        .nominals
+        .type_params_by_def
+        .insert(row_def, vec![t_sym]);
+
+    let mut opt_row_fields = FxHashMap::default();
+    opt_row_fields.insert(
+        year_sym,
+        StructFieldInfo {
+            ty: i32_ty,
+            optional: true,
+            modifier: Some(FieldModifier::Let),
+            visibility: MemberVisibility::Public,
+            required: false,
+            span: Span::default(),
+        },
+    );
+    checker.nominals.structs.insert(
+        opt_row_def,
+        StructInfo {
+            fields: opt_row_fields,
+            methods: FxHashMap::default(),
+            method_visibility: FxHashMap::default(),
+        },
+    );
+
+    // `lookup_named_projection` itself remains side-effect-free.
+    let before = checker.types.type_count();
+    let plain_opt_proj = assert_resolved(checker.lookup_named_projection(opt_row_ty, year_sym));
+    assert_eq!(plain_opt_proj.value_ty, i32_ty);
+    assert_eq!(
+        plain_opt_proj.decl,
+        ProjectionDecl::StructMember {
+            owner_def_id: opt_row_def,
+            name: year_sym,
+            optional: true,
+        }
+    );
+    let generic_year_proj = assert_resolved(checker.lookup_named_projection(row_i32, year_sym));
+    assert_eq!(generic_year_proj.value_ty, i32_ty);
+    let generic_maybe_proj = assert_resolved(checker.lookup_named_projection(row_i32, maybe_sym));
+    let generic_items_proj = assert_resolved(checker.lookup_named_projection(row_i32, items_sym));
+    let union_items_proj =
+        assert_resolved(checker.lookup_named_projection(union_row_i32, items_sym));
+    let ref_year_proj = assert_resolved(checker.lookup_named_projection(ref_row_i32, year_sym));
+    assert_eq!(checker.types.type_count(), before);
+
+    // `effective_projection_read_type` interns compound substituted types and wraps optional once.
+    let opt_i32 = checker.effective_projection_read_type(opt_row_ty, &plain_opt_proj);
+    assert_eq!(checker.types.get(opt_i32), &Type::Option(i32_ty));
+    assert_eq!(
+        checker.effective_projection_read_type(row_i32, &generic_year_proj),
+        opt_i32
+    );
+    assert_eq!(
+        checker.effective_projection_read_type(row_i32, &generic_maybe_proj),
+        opt_i32
+    );
+    let list_i32 = checker.effective_projection_read_type(row_i32, &generic_items_proj);
+    assert_eq!(checker.types.get(list_i32), &Type::Array(i32_ty));
+    assert_eq!(
+        checker.effective_projection_read_type(union_row_i32, &union_items_proj),
+        list_i32
+    );
+
+    let ref_year_ty = checker.effective_projection_read_type(ref_row_i32, &ref_year_proj);
+    assert_eq!(
+        checker.types.peel_access_marker(ref_year_ty),
+        (Some(radix_types::AccessMarker::Ref), opt_i32)
+    );
+}

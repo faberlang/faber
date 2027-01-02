@@ -296,7 +296,8 @@ pub(super) fn check_sort_keys_expr(
             .to_owned();
         match checker.lookup_named_projection(element, key.name) {
             super::projection_lookup::ProjectionLookup::Resolved(proj) => {
-                let value_ty = checker.resolve_inferred_type(proj.value_ty);
+                let effective_ty = checker.effective_projection_read_type(element, &proj);
+                let value_ty = checker.resolve_inferred_type(effective_ty);
                 key.ty = Some(value_ty);
                 if value_ty != checker.error_type
                     && !is_triangle_sort_key_orderable(checker, value_ty)

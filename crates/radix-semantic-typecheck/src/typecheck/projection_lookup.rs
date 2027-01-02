@@ -405,6 +405,78 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Resolve the effective read type of a [`ResolvedProjection`], mirroring
+    /// ordinary member access (`access.rs`):
+    ///
+    /// - For [`ProjectionDecl::StructMember`], instantiates the declared field
+    ///   type via [`Self::applied_field_type`] so compound substituted types
+    ///   (such as `option<i32>` or `list<i32>`) intern cleanly even when absent
+    ///   during the side-effect-free [`Self::lookup_named_projection`] pass, and
+    ///   wraps `optional` fields in `Type::Option` at most once (guarded by
+    ///   [`TypeTable::nullable_inner`]).
+    /// - For space axes, field axes, and record members, keeps `proj.value_ty`.
+    /// - Preserves `AccessMarker::Ref` on non-scalar projected values when
+    ///   `source_ty` is a ref view.
+    pub fn effective_projection_read_type(
+        &mut self,
+        source_ty: TypeId,
+        proj: &ResolvedProjection,
+    ) -> TypeId {
+        let field_ty = match proj.decl {
+            ProjectionDecl::StructMember {
+                owner_def_id,
+                name,
+                optional,
+            } => {
+                let raw_ty = self
+                    .nominals
+                    .structs
+                    .get(&owner_def_id)
+                    .and_then(|info| info.fields.get(&name))
+                    .map_or(proj.value_ty, |field| field.ty);
+                let owner_ty = self.projection_struct_receiver(source_ty, owner_def_id);
+                let substituted = self.applied_field_type(owner_ty, owner_def_id, raw_ty);
+                if optional && self.types.nullable_inner(substituted).is_none() {
+                    self.types.option(substituted)
+                } else {
+                    substituted
+                }
+            }
+            ProjectionDecl::SpaceAxis { .. } | ProjectionDecl::RecordMember { .. } => proj.value_ty,
+        };
+        if self.types.is_ref_view(source_ty)
+            && !self.types.is_scalar_for_access_marker(field_ty)
+            && !self.types.is_ref_view(field_ty)
+        {
+            self.types
+                .access_marker(radix_types::AccessMarker::Ref, field_ty)
+        } else {
+            field_ty
+        }
+    }
+
+    fn projection_struct_receiver(&self, source_ty: TypeId, owner_def_id: DefId) -> TypeId {
+        let peeled = self.peel_source_type_readonly(source_ty);
+        if let Type::Union(members) = self.types.get(peeled) {
+            for &member in members {
+                let member_peeled = self.peel_source_type_readonly(member);
+                match self.types.get(member_peeled) {
+                    Type::Applied(base, _)
+                        if matches!(
+                            self.types.get(self.peel_source_type_readonly(*base)),
+                            Type::Struct(def) if *def == owner_def_id
+                        ) =>
+                    {
+                        return member_peeled;
+                    }
+                    Type::Struct(def) if *def == owner_def_id => return member_peeled,
+                    _ => {}
+                }
+            }
+        }
+        peeled
+    }
+
     /// Follow inference substitutions, type aliases, access markers, and `ref`
     /// wrappers using immutable reads only (no path compression or interning).
     fn peel_source_type_readonly(&self, ty: TypeId) -> TypeId {
