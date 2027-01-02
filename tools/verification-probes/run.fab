@@ -1,0 +1,610 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# run.fab — fsh entry point for bounded verification-probes smoke runs and comparisons
+#
+# Provides --smoke, --compare, and --corrupt subcommands over receipt.fab,
+# covering.fab, compare.fab, reject_identity.fab, and feature_pairs.fab.
+
+import from "./src/compare" let cmp
+
+import from "./src/feature_pairs"
+
+import from "./src/receipt" let rc
+
+import from "./src/reject_identity"
+
+import from "faber:console"
+
+import from "faber:fs"
+
+import from "faber:process"
+
+import from "faber:time"
+
+import from "faber:value"
+
+@ public
+union CliCommand {
+    Help,
+    Smoke {
+        string out_path
+        string faber_bin
+        string root_dir
+    },
+    Compare {
+        string baseline_path
+        string candidate_path
+        bool json_output
+    },
+    Corrupt {
+        string input_path
+        string output_path
+    }
+}
+
+fn default_smoke_out(string root_dir) → string {
+    if root_dir ≡ "." then return "target/verification-probes/smoke-latest.jsonl"
+
+    return fs.join([root_dir, "target", "verification-probes", "smoke-latest.jsonl"])
+}
+
+fn require_next_arg(list<string> args, signed idx, string flag) → string ⇥ string {
+    let signed next_idx ← idx + 1
+
+    if next_idx ≽ args.length() then throw "§ requires a value"(flag)
+
+    let string val ← args[next_idx]
+
+    if val ≡ "" then throw "§ requires a non-empty value"(flag)
+
+    return val
+}
+
+fn parse_smoke_args(list<string> args) → CliCommand ⇥ string {
+    mut string root_dir ← "."
+    mut string ∪ none out_opt ← null
+    mut string faber_bin ← "faber"
+    mut signed idx ← 1
+
+    for ∞ while idx ≺ args.length() {
+        let string flag ← args[idx]
+
+        switch flag {
+            case "--out" {
+                out_opt ← require_next_arg(args, idx, flag)
+                idx ← idx + 2
+            }
+            case "--faber" {
+                faber_bin ← require_next_arg(args, idx, flag)
+                idx ← idx + 2
+            }
+            case "--root" {
+                root_dir ← require_next_arg(args, idx, flag)
+                idx ← idx + 2
+            }
+            default then throw "unknown --smoke option: §"(flag)
+        }
+    }
+
+    let string out_path ← out_opt ⁇ default_smoke_out(root_dir)
+    return variant Smoke { out_path ← out_path, faber_bin ← faber_bin, root_dir ← root_dir }
+}
+
+fn parse_compare_args(list<string> args) → CliCommand ⇥ string {
+    mut list<string> paths ← empty
+    mut bool json_output ← false
+
+    for range 1 ‥ args.length() let idx {
+        let string arg ← args[idx]
+
+        if arg ≡ "--json" {
+            json_output ← true
+            continue
+        }
+
+        if arg.starts_with("-") then throw "unknown --compare option: §"(arg)
+
+        paths.append(arg)
+    }
+
+    if paths.length() ≢ 2 then throw "--compare requires <baseline.jsonl> <candidate.jsonl>"
+
+    if paths[0] ≡ "" or paths[1] ≡ "" {
+        throw "--compare paths must not be empty"
+    }
+
+    return variant Compare { baseline_path ← paths[0], candidate_path ← paths[1], json_output ← json_output }
+}
+
+fn parse_corrupt_args(list<string> args) → CliCommand ⇥ string {
+    if args.length() ≢ 3 then throw "--corrupt requires <input.jsonl> <output.jsonl>"
+
+    let string input_path ← args[1]
+    let string output_path ← args[2]
+
+    if input_path.starts_with("-") or output_path.starts_with("-") {
+        throw "--corrupt takes two file paths"
+    }
+
+    if input_path ≡ "" or output_path ≡ "" {
+        throw "--corrupt paths must not be empty"
+    }
+
+    return variant Corrupt { input_path ← input_path, output_path ← output_path }
+}
+
+@ public
+fn parse_cli(list<string> args) → CliCommand ⇥ string {
+    if args.length() ≡ 0 then throw "missing command; use --smoke, --compare, --corrupt, or --help"
+
+    let string cmd ← args[0]
+
+    switch cmd {
+        case "--help", "-h" {
+            if args.length() ≻ 1 then throw "unexpected argument after §"(cmd)
+
+            return variant Help
+        }
+        case "--smoke" then return parse_smoke_args(args)
+        case "--compare" then return parse_compare_args(args)
+        case "--corrupt" then return parse_corrupt_args(args)
+        default then throw "unknown command: §"(cmd)
+    }
+}
+
+fn usage_text() → string {
+    return «Usage:↵  fsh tools/verification-probes/run.fab --smoke [--out <path>] [--faber <bin>] [--root <dir>]↵  fsh tools/verification-probes/run.fab --compare <baseline.jsonl> <candidate.jsonl> [--json]↵  fsh tools/verification-probes/run.fab --corrupt <input.jsonl> <output.jsonl>↵  fsh tools/verification-probes/run.fab --help»
+}
+
+fn ensure_dir_tree(string dir_path) → void ⇥ string {
+    if dir_path ∈ ["", ".", "/"] then return
+
+    if fs.exists(dir_path) then return
+
+    let string grand ← fs.parent(dir_path)
+
+    if grand ≢ dir_path {
+        ensure_dir_tree(grand)
+    }
+
+    do {
+        fs.create_dir(dir_path)
+    }
+    catch err {
+        if ¬ fs.exists(dir_path) then throw "failed to create directory §"(dir_path)
+    }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        throw "failed to read §"(path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    let string parent ← fs.parent(path)
+    ensure_dir_tree(parent)
+
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        throw "failed to write §"(path)
+    }
+}
+
+fn resolve_compiler_revision(string root, string faber_bin) → string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← root }
+
+    do {
+        let value res ← process.capture_with([faber_bin, "--version"], opts)
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+        let string trimmed ← stdout_text.trim()
+
+        if status ≡ 0 and trimmed ≢ "" {
+            return trimmed
+        }
+
+        return "unknown"
+    }
+    catch err {
+        return "unknown"
+    }
+}
+
+fn resolve_provider(string root, string faber_bin) → string {
+    do {
+        let map<string, feature_pairs.ProviderInfo> providers ← feature_pairs.probe_providers(root, faber_bin)
+
+        if providers.has("clif-jit") and providers["clif-jit"].available {
+            return "clif-jit+faber-corpus"
+        }
+
+        return "faber-corpus"
+    }
+    catch err {
+        return "clif-jit+faber-corpus"
+    }
+}
+
+fn count_statuses(list<rc.ProbeResult> rows) → map<string, signed> {
+    mut map<string, signed> counts ← empty
+
+    for from rows let row {
+        let signed prev ← counts.get(row.status) ⁇ 0
+        counts[row.status] ← prev + 1
+    }
+
+    return counts
+}
+
+fn format_status_counts(map<string, signed> counts) → string {
+    let list<string> keys ← counts.keys().sorted()
+    mut list<string> parts ← empty
+
+    for from keys let k {
+        parts.append("§=§"(k, counts[k]))
+    }
+
+    return parts.join(" ")
+}
+
+fn make_refused_corruption(rc.ProbeResult row) → rc.ProbeResult {
+    return rc.ProbeResult { status ← "refused", diagnostic_code ← "E9999", diagnostic_phase ← "parse", diagnostic_text ← "synthetic corrupted refusal", fault_count ← 0, detail ← "synthetic semantic corruption: pass to refusal" } from row
+}
+
+fn make_compile_failure_corruption(rc.ProbeResult row) → rc.ProbeResult {
+    return rc.ProbeResult { status ← "compile_failure", diagnostic_code ← "E9998", diagnostic_phase ← "codegen", diagnostic_text ← "synthetic corrupted compile failure", fault_count ← 2, detail ← "synthetic semantic corruption: compile failure with faults" } from row
+}
+
+fn parse_receipt_or_fail(string wire) → rc.Receipt ⇥ string {
+    do {
+        return rc.parse_jsonl(wire)
+    }
+    catch err {
+        throw "§"(err.message)
+    }
+}
+
+fn compare_jsonl_or_fail(string base_wire, string cand_wire) → cmp.ComparisonReport ⇥ string {
+    do {
+        return cmp.compare_jsonl(base_wire, cand_wire)
+    }
+    catch err {
+        throw "§"(err.message)
+    }
+}
+
+@ public
+fn corrupt_receipt_jsonl(string wire) → string ⇥ string {
+    let rc.Receipt parsed ← parse_receipt_or_fail(wire)
+
+    let signed total ← parsed.rows.length()
+    let signed limit ← when total ≽ 3 then total - 1 else total
+    mut list<rc.ProbeResult> mutated ← empty
+    mut signed pass_seen ← 0
+
+    for exclusive limit let idx {
+        let rc.ProbeResult row ← parsed.rows[idx]
+
+        if row.status ≡ "pass" and pass_seen ≡ 0 {
+            mutated.append(make_refused_corruption(row))
+            pass_seen ↑
+            continue
+        }
+
+        if row.status ≡ "pass" and pass_seen ≡ 1 {
+            mutated.append(make_compile_failure_corruption(row))
+            pass_seen ↑
+            continue
+        }
+
+        mutated.append(row)
+    }
+
+    let rc.Receipt out ← rc.Receipt { meta ← parsed.meta, rows ← mutated }
+    return rc.render_jsonl(out)
+}
+
+fn execute_smoke(string out_path, string faber_bin, string root_dir) → void ⇥ string {
+    let signed started_ms ← time.monotonic_ms()
+    let list<rc.ProbeResult> reject_rows ← reject_identity.run_probe(root_dir, reject_identity.default_smoke_cases(), faber_bin, 4)
+    let feature_pairs.FeaturePairsRun fp_run ← feature_pairs.run_probe(root_dir, feature_pairs.smoke_axes(), feature_pairs.default_fixtures(), faber_bin)
+    let signed wall_ms ← time.monotonic_ms() - started_ms ⊔ 0
+    let string revision ← resolve_compiler_revision(root_dir, faber_bin)
+    let string provider ← resolve_provider(root_dir, faber_bin)
+    mut map<string, string> opts ← empty
+    opts["mode"] ← "smoke"
+    opts["probes"] ← "reject_identity,feature_pairs"
+    opts["max_jobs"] ← "4"
+    let rc.RunMetadata meta ← rc.RunMetadata { schema_version ← rc.SCHEMA_VERSION, compiler_revision ← revision, provider ← provider, options ← opts }
+    mut list<rc.ProbeResult> all_rows ← empty
+    all_rows.extend(reject_rows)
+    all_rows.extend(fp_run.results)
+    let rc.Receipt receipt ← rc.Receipt { meta ← meta, rows ← rc.canonical_rows(all_rows) }
+    let string wire ← rc.render_jsonl(receipt)
+
+    let rc.Receipt verified ← parse_receipt_or_fail(wire)
+    write_text(out_path, wire)
+    let map<string, signed> status_counts ← count_statuses(verified.rows)
+    console.out ⇇ "verification-probes smoke run complete\n"
+    console.out ⇇ "  revision: §\n"(revision)
+    console.out ⇇ "  provider: §\n"(provider)
+    console.out ⇇ "  receipt:  §\n"(out_path)
+    console.out ⇇ "  rows:     § (reject_identity=§, feature_pairs=§)\n"(verified.rows.length(), reject_rows.length(), fp_run.results.length())
+    console.out ⇇ "  statuses: §\n"(format_status_counts(status_counts))
+    console.out ⇇ "  coverage: §/§ pairs covered (missing_combinations=§)\n"(fp_run.plan.universe_coverage.covered_pairs, fp_run.plan.universe_coverage.required_pairs, fp_run.plan.missing_combinations.length())
+    console.out ⇇ "  wall_ms:  §\n"(wall_ms)
+}
+
+fn execute_compare(string baseline_path, string candidate_path, bool json_output) → void ⇥ string {
+    let string base_wire ← read_text(baseline_path)
+    let string cand_wire ← read_text(candidate_path)
+    let cmp.ComparisonReport report ← compare_jsonl_or_fail(base_wire, cand_wire)
+
+    if json_output {
+        console.out ⇇ "§"(cmp.render_report_json(report))
+    }
+    else {
+        console.out ⇇ "§"(cmp.render_report_text(report))
+    }
+}
+
+fn execute_corrupt(string input_path, string output_path) → void ⇥ string {
+    let string wire ← read_text(input_path)
+    let string corrupted ← corrupt_receipt_jsonl(wire)
+    write_text(output_path, corrupted)
+    console.out ⇇ "wrote corrupted receipt to §\n"(output_path)
+}
+
+fn run_command(CliCommand cmd) → void ⇥ string {
+    match cmd {
+        case Help then console.out ⇇ "§\n"(usage_text())
+        case Smoke let out_path, faber_bin, root_dir then execute_smoke(out_path, faber_bin, root_dir)
+        case Compare let baseline_path, candidate_path, json_output then execute_compare(baseline_path, candidate_path, json_output)
+        case Corrupt let input_path, output_path then execute_corrupt(input_path, output_path)
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+    mut CliCommand cmd ← variant Help
+
+    do {
+        cmd ← parse_cli(args)
+    }
+    catch err {
+        console.err ⇇ "error: §\n§\n"(err, usage_text())
+        process.exit_process(64)
+    }
+
+    do {
+        run_command(cmd)
+    }
+    catch err {
+        console.err ⇇ "error: §\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+
+import from "./src/compare" let cmp
+
+import from "./src/receipt" let rc
+
+fn expect_cli_error(list<string> args) → string {
+    do {
+        let CliCommand ? ← parse_cli(args)
+        return "ok"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn must_parse_cli(list<string> args) → CliCommand {
+    do {
+        return parse_cli(args)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn mk_row(string case_id, string status) → rc.ProbeResult {
+    return rc.ProbeResult {
+        key ← rc.ResultKey {
+            probe ← "reject_identity",
+            case_id ← case_id,
+            input_locale ← "en",
+            diagnostic_locale ← "en",
+            target ← "check",
+            mode ← "check"
+        },
+        status ← status,
+        diagnostic_code ← null,
+        diagnostic_phase ← null,
+        diagnostic_text ← null,
+        exit_code ← 0,
+        elapsed_ms ← 5,
+        fault_count ← 0,
+        detail ← null
+    }
+}
+
+fn clean_receipt_wire() → string {
+    mut map<string, string> opts ← empty
+    opts["mode"] ← "smoke"
+    let rc.RunMetadata meta ← rc.RunMetadata {
+        schema_version ← rc.SCHEMA_VERSION,
+        compiler_revision ← "faber 1.45.0-danger-zone",
+        provider ← "clif-jit+faber-corpus",
+        options ← opts
+    }
+    let list<rc.ProbeResult> rows ← [
+        mk_row("case-01", "pass"),
+        mk_row("case-02", "pass"),
+        mk_row("case-03", "pass"),
+        mk_row("case-04", "refused")
+    ]
+    let rc.Receipt receipt ← rc.Receipt { meta ← meta, rows ← rows }
+
+    do {
+        return rc.render_jsonl(receipt)
+    }
+    catch err {
+        panic err
+    }
+}
+
+describe "verification-probes runner" {
+    test "parses CLI arguments for smoke, compare, corrupt, help, and rejects bad args" {
+        let CliCommand help_long ← must_parse_cli(["--help"])
+
+        match help_long {
+            case Help {}
+            default then assert false
+        }
+
+        let CliCommand help_short ← must_parse_cli(["-h"])
+
+        match help_short {
+            case Help {}
+            default then assert false
+        }
+
+        let CliCommand smoke_default ← must_parse_cli(["--smoke"])
+
+        match smoke_default {
+            case Smoke let out_path, faber_bin, root_dir {
+                assert out_path ≡ "target/verification-probes/smoke-latest.jsonl"
+                assert faber_bin ≡ "faber"
+                assert root_dir ≡ "."
+            }
+            default then assert false
+        }
+
+        let CliCommand smoke_custom ← must_parse_cli(["--smoke", "--out", "target/verification-probes/custom.jsonl", "--faber", "custom-faber", "--root", "custom-root"])
+
+        match smoke_custom {
+            case Smoke let out_path, faber_bin, root_dir {
+                assert out_path ≡ "target/verification-probes/custom.jsonl"
+                assert faber_bin ≡ "custom-faber"
+                assert root_dir ≡ "custom-root"
+            }
+            default then assert false
+        }
+
+        let CliCommand cmp_text ← must_parse_cli(["--compare", "a.jsonl", "b.jsonl"])
+
+        match cmp_text {
+            case Compare let baseline_path, candidate_path, json_output {
+                assert baseline_path ≡ "a.jsonl"
+                assert candidate_path ≡ "b.jsonl"
+                assert json_output ≡ false
+            }
+            default then assert false
+        }
+
+        let CliCommand cmp_json ← must_parse_cli(["--compare", "a.jsonl", "b.jsonl", "--json"])
+
+        match cmp_json {
+            case Compare let baseline_path, candidate_path, json_output {
+                assert baseline_path ≡ "a.jsonl"
+                assert candidate_path ≡ "b.jsonl"
+                assert json_output ≡ true
+            }
+            default then assert false
+        }
+
+        let CliCommand corrupt_cmd ← must_parse_cli(["--corrupt", "in.jsonl", "out.jsonl"])
+
+        match corrupt_cmd {
+            case Corrupt let input_path, output_path {
+                assert input_path ≡ "in.jsonl"
+                assert output_path ≡ "out.jsonl"
+            }
+            default then assert false
+        }
+
+        assert expect_cli_error([]) ≢ "ok"
+        assert expect_cli_error(["--bogus"]) ≢ "ok"
+        assert expect_cli_error(["--smoke", "--out"]) ≢ "ok"
+        assert expect_cli_error(["--smoke", "--bogus"]) ≢ "ok"
+        assert expect_cli_error(["--compare", "only-one.jsonl"]) ≢ "ok"
+        assert expect_cli_error(["--compare", "a.jsonl", "b.jsonl", "--bogus"]) ≢ "ok"
+        assert expect_cli_error(["--corrupt", "only-one.jsonl"]) ≢ "ok"
+        assert expect_cli_error(["--help", "extra"]) ≢ "ok"
+    }
+
+    test "unchanged clean receipt produces zero failures and zero deltas, while corrupted receipt surfaces all semantic findings" {
+        let string clean_wire ← clean_receipt_wire()
+
+        do {
+            let cmp.ComparisonReport same_report ← cmp.compare_jsonl(clean_wire, clean_wire)
+            assert same_report.current_failures.length() ≡ 0
+            assert same_report.metadata_diffs.length() ≡ 0
+            assert same_report.incompatible_options.length() ≡ 0
+            assert same_report.pass_to_refusal.length() ≡ 0
+            assert same_report.status_changes.length() ≡ 0
+            assert same_report.diagnostic_identity_changes.length() ≡ 0
+            assert same_report.growing_fault_counts.length() ≡ 0
+            assert same_report.missing_rows.length() ≡ 0
+            assert same_report.extra_rows.length() ≡ 0
+        }
+        catch err {
+            assert false
+        }
+
+        do {
+            let string corrupted_wire ← corrupt_receipt_jsonl(clean_wire)
+            let cmp.ComparisonReport corrupt_report ← cmp.compare_jsonl(clean_wire, corrupted_wire)
+            assert corrupt_report.current_failures.length() ≻ 0
+            assert corrupt_report.pass_to_refusal.length() ≡ 1
+            assert corrupt_report.status_changes.length() ≡ 2
+            assert corrupt_report.diagnostic_identity_changes.length() ≡ 2
+            assert corrupt_report.growing_fault_counts.length() ≡ 1
+            assert corrupt_report.missing_rows.length() ≡ 1
+            assert corrupt_report.current_failures[0].status ≡ "compile_failure"
+            assert (corrupt_report.current_failures[0].fault_count coalesce 0) ≡ 2
+            assert corrupt_report.pass_to_refusal[0].key.case_id ≡ "case-01"
+            assert (corrupt_report.pass_to_refusal[0].candidate_status) ≡ "refused"
+            assert corrupt_report.growing_fault_counts[0].key.case_id ≡ "case-02"
+            assert corrupt_report.growing_fault_counts[0].delta ≡ 2
+            assert corrupt_report.missing_rows[0].key.case_id ≡ "case-04"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "structurally corrupted receipts are rejected cleanly with ReceiptError" {
+        let string clean_wire ← clean_receipt_wire()
+        let string bad_status_wire ← clean_wire.replace(«"status":"pass"», «"status":"nonsense"»)
+        let string bad_json_wire ← clean_wire + "{not valid json\n"
+        let list<string> lines ← clean_wire.trim().split("\n")
+        let string dup_key_wire ← clean_wire + lines[1] + "\n"
+
+        for from [bad_status_wire, bad_json_wire, dup_key_wire] let broken_wire {
+            mut bool saw_receipt_error ← false
+
+            do {
+                let cmp.ComparisonReport ? ← cmp.compare_jsonl(clean_wire, broken_wire)
+            }
+            catch err {
+                saw_receipt_error ← true
+                assert err.message ≢ ""
+            }
+
+            assert saw_receipt_error
+        }
+    }
+}
