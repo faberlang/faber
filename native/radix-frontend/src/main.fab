@@ -92,6 +92,7 @@ fn run_action(Action action) → signed {
 
 main {
     let signed status ← run_action(classify_args(process.argv()))
+
     if status ≢ EXIT_OK {
         process.exit_process(status)
     }
