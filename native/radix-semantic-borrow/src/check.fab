@@ -277,6 +277,11 @@ fn is_shared_kind(BorrowKind kind) → bool {
     }
 }
 
+@ public
+fn borrow_kind_new(bool shared) → BorrowKind {
+    return when shared then Shared else Mutable
+}
+
 fn is_param_mode_ref(hir.HirParamMode mode) → bool {
     match mode {
         case hir.HirParamMode.Ref then return true
@@ -1451,17 +1456,46 @@ fn clone_ledger(map<u32, BorrowState> src) → map<u32, BorrowState> {
     return out
 }
 
+fn field_borrow_matches(FieldBorrow a, FieldBorrow b) → bool {
+    return is_shared_kind(a.kind) ≡ is_shared_kind(b.kind) and path_eq(a.path, b.path)
+}
+
+fn has_field_borrow(list<FieldBorrow> items, FieldBorrow target) → bool {
+    for from items let existing {
+        if field_borrow_matches(existing, target) then return true
+    }
+
+    return false
+}
+
+fn region_borrow_matches(TrackedRegionBorrow a, TrackedRegionBorrow b) → bool {
+    return a.borrower_raw ≡ b.borrower_raw and is_shared_kind(a.kind) ≡ is_shared_kind(b.kind)
+}
+
+fn has_region_borrow(list<TrackedRegionBorrow> items, TrackedRegionBorrow target) → bool {
+    for from items let existing {
+        if region_borrow_matches(existing, target) then return true
+    }
+
+    return false
+}
+
+@ public
 fn join_borrow_states(BorrowState ts, BorrowState es) → BorrowState {
     mut list<FieldBorrow> fb ← copy_field_borrows(ts.field_borrows)
 
     for from es.field_borrows let item {
-        fb.append(item)
+        if ¬ has_field_borrow(fb, item) {
+            fb.append(item)
+        }
     }
 
     mut list<TrackedRegionBorrow> rb ← copy_region_borrows(ts.region_borrows)
 
     for from es.region_borrows let item {
-        rb.append(item)
+        if ¬ has_region_borrow(rb, item) {
+            rb.append(item)
+        }
     }
 
     let unsigned max_shared ← when ts.shared_count ≻ es.shared_count then ts.shared_count else es.shared_count
@@ -1511,7 +1545,12 @@ fn struct_def_raw_of_expr(hir.HirModule m, hir.HirExprId expr_id) → u32 ∪ no
 }
 
 fn find_method_contract_index(hir.HirModule m, CheckerState st, hir.HirExprId receiver_id, symbol.SymbolId method) → signed {
+    let ids.TypeId ∪ none recv_ty ← hir.module_expr_type(m, receiver_id) ⊥ null
+    let bool has_recv_ty ← recv_ty ⊭ none
     let u32 ∪ none owner_raw ← struct_def_raw_of_expr(m, receiver_id)
+
+    if has_recv_ty and owner_raw ⊨ none then return -1
+
     let u32 name_idx ↤ method.index ⊥ 0
 
     for exclusive st.method_contracts.length() let i {
@@ -2738,5 +2777,79 @@ describe "Review regressions: nonmut agg E1502 and alias origin propagation (#53
         let BorrowResult r ← check_modes(m)
         let list<string> codes ← diagnostic_codes(r)
         assert CODE_WRITE_WHILE_BORROWED ∈ codes or CODE_CANNOT_MOVE_WHILE_BORROWED ∈ codes
+    }
+
+    test "deduplicates pre-existing field_borrows and region_borrows across If join" {
+        let list<u32> p1 ← [1]
+        let list<u32> p2 ← [2]
+        let BorrowKind bk_s ← borrow_kind_new(true)
+        let BorrowKind bk_m ← borrow_kind_new(false)
+        let FieldBorrow fb_a ← FieldBorrow { path ← p1, kind ← bk_s }
+        let FieldBorrow fb_b ← FieldBorrow { path ← p2, kind ← bk_s }
+        let FieldBorrow fb_m ← FieldBorrow { path ← p1, kind ← bk_m }
+        let TrackedRegionBorrow rb_a ← TrackedRegionBorrow { borrower_raw ← 10, source_raw ← 1, source_path ← empty, kind ← bk_s }
+        let TrackedRegionBorrow rb_b ← TrackedRegionBorrow { borrower_raw ← 11, source_raw ← 1, source_path ← empty, kind ← bk_s }
+        let TrackedRegionBorrow rb_m ← TrackedRegionBorrow { borrower_raw ← 10, source_raw ← 1, source_path ← empty, kind ← bk_m }
+
+        let BorrowState then_s ← BorrowState { moved ← false, shared_count ← 1, mut_active ← false, field_borrows ← [fb_a], region_borrows ← [rb_a] }
+        let BorrowState else_same ← BorrowState { moved ← false, shared_count ← 1, mut_active ← false, field_borrows ← [fb_a], region_borrows ← [rb_a] }
+        let BorrowState joined_same ← join_borrow_states(then_s, else_same)
+        assert joined_same.field_borrows.length() ≡ 1
+        assert joined_same.region_borrows.length() ≡ 1
+
+        let BorrowState else_diff ← BorrowState { moved ← false, shared_count ← 1, mut_active ← false, field_borrows ← [fb_a, fb_b, fb_m], region_borrows ← [rb_a, rb_b, rb_m] }
+        let BorrowState joined_diff ← join_borrow_states(then_s, else_diff)
+        assert joined_diff.field_borrows.length() ≡ 3
+        assert joined_diff.region_borrows.length() ≡ 3
+    }
+
+    test "non-struct tensor receiver does not inherit same-named struct Owned method contract" {
+        let ids.UnitId u ← ids.unit_id_new(33)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId tensor_ty ← make_tensor_type(mut m)
+        let hir.HirTypeAnnId t_ann ← hir.module_add_type_ann(mut m, tensor_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+        let ids.DefId box_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId m_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId fn_tensor_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId fn_untyped_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId buf_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId unk_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId box_nm ← hir.module_intern(m, "Box")
+        let symbol.SymbolId reset_nm ← hir.module_intern(m, "reset")
+        let symbol.SymbolId fn_tensor_nm ← hir.module_intern(m, "use_tensor_reset")
+        let symbol.SymbolId fn_untyped_nm ← hir.module_intern(m, "use_untyped_reset")
+        let symbol.SymbolId buf_nm ← hir.module_intern(m, "buf")
+
+        let hir.HirBlockId m_body ← hir.module_add_block(mut m, empty, null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let hir.HirFunction m_fn ← hir.HirFunction { name ← reset_nm, params ← empty, ret_ty ← null, err_ty ← null, body ← m_body, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← false }
+        let hir.HirMethod owned_reset ← hir.HirMethod { def_id ← m_def, func ← m_fn, receiver ← hir.HirReceiver.Owned, span ← s0 }
+        let hir.HirItemId ? ← hir.module_add_item(mut m, box_def, variant hir.HirItemKind.Struct { name ← box_nm, fields ← empty, methods ← [owned_reset] }, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        # Known non-struct tensor receiver calling reset() twice must NOT inherit Box.reset (Owned).
+        let hir.HirExprId buf_e1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← buf_def }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId buf_e2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← buf_def }, tensor_ty, s0) ⊥ buf_e1
+        let hir.HirExprId call_r1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← buf_e1, method ← reset_nm, type_args ← empty, args ← empty, err_conv ← null }, null, s0) ⊥ buf_e1
+        let hir.HirExprId call_r2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← buf_e2, method ← reset_nm, type_args ← empty, args ← empty, err_conv ← null }, null, s0) ⊥ buf_e1
+        let hir.HirStmtId st_r1 ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← call_r1 }, s0)
+        let hir.HirStmtId st_r2 ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← call_r2 }, s0)
+        let hir.HirBlockId t_body ← hir.module_add_block(mut m, [st_r1, st_r2], null, s0, null) ⊥ m_body
+        let hir.HirParam buf_p ← hir.HirParam { def_id ← buf_def, name ← buf_nm, ty ← t_ann, mode ← hir.HirParamMode.Owned, optional ← false, default_expr ← null, span ← s0 }
+        let hir.HirItemId ? ← hir.module_add_fn(mut m, fn_tensor_def, fn_tensor_nm, [buf_p], null, null, t_body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        # Missing-type receiver (ty == null) still falls back by name and hits Box.reset (Owned) -> E1528.
+        let hir.HirExprId unk_e1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← unk_def }, null, s0) ⊥ buf_e1
+        let hir.HirExprId unk_e2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← unk_def }, null, s0) ⊥ buf_e1
+        let hir.HirExprId ucall_1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← unk_e1, method ← reset_nm, type_args ← empty, args ← empty, err_conv ← null }, null, s0) ⊥ buf_e1
+        let hir.HirExprId ucall_2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.MethodCall { receiver ← unk_e2, method ← reset_nm, type_args ← empty, args ← empty, err_conv ← null }, null, s0) ⊥ buf_e1
+        let hir.HirStmtId ust_1 ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← ucall_1 }, s0)
+        let hir.HirStmtId ust_2 ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← ucall_2 }, s0)
+        let hir.HirBlockId u_body ← hir.module_add_block(mut m, [ust_1, ust_2], null, s0, null) ⊥ m_body
+        let hir.HirItemId ? ← hir.module_add_fn(mut m, fn_untyped_def, fn_untyped_nm, empty, null, null, u_body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        let BorrowResult r ← check_modes(m)
+        let list<string> codes ← diagnostic_codes(r)
+        assert codes.length() ≡ 1
+        assert codes[0] ≡ CODE_USE_AFTER_MOVE
     }
 }
