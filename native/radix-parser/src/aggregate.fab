@@ -234,12 +234,17 @@ class ReduceSpec {
     let ReductionOperator op
     let ids.ExprId source
     let list<ids.ExprId> lockstep
+    let list<ast.CoordinateBinding> apud
     let bool has_group
     let ids.ExprId ∪ none group
     let ast.Ident ∪ none thread_lane
     let ast.AstMutability mutability
     let ast.Ident ∪ none binding
+    let ast.BindingPattern ∪ none binding_pattern
     let list<ast.Ident> lockstep_bindings
+    let ids.TypeSyntaxId ∪ none binding_conversion
+    let list<ids.TypeSyntaxId ∪ none> lockstep_binding_conversions
+    let list<ids.ExprId> filters
     let ast.BlockStmt ∪ none body
     let span_mod.Span span
 }
@@ -263,6 +268,7 @@ class ScanSpec {
     let ReductionOperator op
     let ScanTotal total
     let ids.ExprId source
+    let list<ast.Ident> apud
     let SortDirection order
     let ids.ExprId ∪ none group
     let ast.Ident ∪ none thread_lane
@@ -1469,29 +1475,69 @@ class ClosureModifiers {
     mut bool is_static = false
 }
 
-fn parse_closure_modifiers(mut parser.Parser p) → ClosureModifiers {
+fn apply_closure_modifier(mut parser.Parser p, mut ClosureModifiers mods) → bool ∪ none {
+    if p.eat_word_pair("capture", "captura") {
+        if mods.is_capturing {
+            p.record_error("E0357", diagnostic.ModifierDuplicate, p.previous_span(), "duplicate 'capture' modifier on closure")
+            return null
+        }
+
+        mods.is_capturing ← true
+        return true
+    }
+
+    if p.eat_word_pair("pure", "purus") {
+        if mods.is_pure {
+            p.record_error("E0357", diagnostic.ModifierDuplicate, p.previous_span(), "duplicate 'pure' modifier on closure")
+            return null
+        }
+
+        mods.is_pure ← true
+        return true
+    }
+
+    if p.eat_word_pair("readonly", "immutata") {
+        if mods.is_readonly {
+            p.record_error("E0357", diagnostic.ModifierDuplicate, p.previous_span(), "duplicate 'readonly' modifier on closure")
+            return null
+        }
+
+        mods.is_readonly ← true
+        return true
+    }
+
+    if p.eat_word_pair("static", "generis") {
+        if mods.is_static {
+            p.record_error("E0357", diagnostic.ModifierDuplicate, p.previous_span(), "duplicate 'static' modifier on closure")
+            return null
+        }
+
+        mods.is_static ← true
+        return true
+    }
+
+    return false
+}
+
+fn parse_closure_modifiers(mut parser.Parser p) → ClosureModifiers ∪ none {
     mut ClosureModifiers mods ← ClosureModifiers {}
 
     for ∞ while ¬ p.is_at_end() {
-        if p.eat_word_pair("capture", "captura") {
-            mods.is_capturing ← true
+        if p.eat_word_pair("free", "liber") {
+            p.record_error("E0357", diagnostic.ModifierInvalid, p.previous_span(), "retired 'free'/'liber' modifier on closure")
+            return null
         }
-        elif p.eat_word_pair("pure", "purus") {
-            mods.is_pure ← true
+
+        if p.eat_word_pair("arena", "arena") {
+            p.record_error("E1967", diagnostic.DeclarationInvalid, p.previous_span(), "'arena' modifier is not allowed on closures")
+            return null
         }
-        elif p.eat_word_pair("readonly", "immutata") {
-            mods.is_readonly ← true
-        }
-        elif p.eat_word_pair("static", "generis") {
-            mods.is_static ← true
-        }
-        elif p.check_word("arena") {
-            p.record_error("E1967", diagnostic.ModifierInvalid, p.current_span(), "'arena' modifier is not allowed on closures")
-            p.advance()
-        }
-        else {
-            break
-        }
+
+        let bool ∪ none matched ← apply_closure_modifier(mut p, mut mods)
+
+        if matched ⊨ none then return null
+
+        if ¬ matched then break
     }
 
     return mods
@@ -1646,7 +1692,10 @@ fn parse_anonymous_fn_expr(mut parser.Parser p, mut expr.ExprContext ctx, expr.E
         return null
     }
 
-    let ClosureModifiers mods ← parse_closure_modifiers(mut p)
+    let ClosureModifiers ∪ none mods ← parse_closure_modifiers(mut p)
+
+    if mods ⊨ none then return null
+
     mut ids.TypeSyntaxId ∪ none ret_ty ← null
 
     if tok_is_arrow(p.peek()) {
@@ -1853,67 +1902,351 @@ fn parse_binder_mutability(mut parser.Parser p) → ast.AstMutability ∪ none {
     return null
 }
 
+fn parse_coordinate_ident(mut parser.Parser p) → ast.Ident ∪ none {
+    let symbol.SymbolId ∪ none sym ← tok_ident_sym(p.peek())
+
+    if sym ⊨ none {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected coordinate identifier in 'at [...]'")
+        return null
+    }
+
+    let ast.Ident ident ← ast.ident_new(sym, p.current_span())
+    p.advance()
+    return ident
+}
+
+fn parse_coordinate_clause(mut parser.Parser p) → list<ast.Ident> ∪ none {
+    if ¬ tok_is_lbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '[' to start coordinate clause")
+        return null
+    }
+
+    p.advance()
+    let ast.Ident ∪ none first ← parse_coordinate_ident(mut p)
+
+    if first ⊨ none then return null
+
+    mut list<ast.Ident> coords ← [first]
+
+    for ∞ while tok_is_comma(p.peek()) {
+        p.advance()
+        let ast.Ident ∪ none item ← parse_coordinate_ident(mut p)
+
+        if item ⊨ none then return null
+
+        coords.append(item)
+    }
+
+    if ¬ tok_is_rbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ']' to close coordinate clause")
+        return null
+    }
+
+    p.advance()
+    return coords
+}
+
+fn parse_labeled_coordinate_item(mut parser.Parser p) → ast.CoordinateBinding ∪ none {
+    let ast.Ident ∪ none first ← parse_coordinate_ident(mut p)
+
+    if first ⊨ none then return null
+
+    if ¬ tok_is_colon(p.peek()) then return ast.CoordinateBinding { label ← null, binding ← first }
+
+    p.advance()
+    let ast.Ident ∪ none binding ← parse_coordinate_ident(mut p)
+
+    if binding ⊨ none then return null
+
+    return ast.CoordinateBinding { label ← first, binding ← binding }
+}
+
+fn parse_labeled_coordinate_clause(mut parser.Parser p) → list<ast.CoordinateBinding> ∪ none {
+    if ¬ tok_is_lbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected '[' to start coordinate clause")
+        return null
+    }
+
+    p.advance()
+    let ast.CoordinateBinding ∪ none first ← parse_labeled_coordinate_item(mut p)
+
+    if first ⊨ none then return null
+
+    mut list<ast.CoordinateBinding> coords ← [first]
+
+    for ∞ while tok_is_comma(p.peek()) {
+        p.advance()
+        let ast.CoordinateBinding ∪ none item ← parse_labeled_coordinate_item(mut p)
+
+        if item ⊨ none then return null
+
+        coords.append(item)
+    }
+
+    if ¬ tok_is_rbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ']' to close coordinate clause")
+        return null
+    }
+
+    p.advance()
+    return coords
+}
+
+fn parse_query_rest_binding(mut parser.Parser p) → ast.Ident ∪ none {
+    let ast.Ident ∪ none r ← parse_coordinate_ident(mut p)
+
+    if r ⊨ none then return null
+
+    if tok_is_comma(p.peek()) {
+        p.record_error("E0357", diagnostic.PatternInvalid, p.current_span(), "'rest' binding must be last in bracket binding pattern")
+        return null
+    }
+
+    return r
+}
+
+fn step_query_bracket_sep(mut parser.Parser p) → bool ∪ none {
+    if tok_is_comma(p.peek()) {
+        p.advance()
+        return true
+    }
+
+    if tok_is_rbracket(p.peek()) then return false
+
+    p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected ',' or ']' in bracket binding pattern")
+    return null
+}
+
+fn parse_query_bracket_binding(mut parser.Parser p) → ast.BindingPattern ∪ none {
+    let span_mod.Span start ← p.current_span()
+
+    if ¬ tok_is_lbracket(p.peek()) then return null
+
+    p.advance()
+    mut list<ast.BindingPattern> elements ← []
+    mut ast.Ident ∪ none rest ← null
+
+    for ∞ while ¬ tok_is_rbracket(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        if p.eat_word_pair("rest", "ceteri") {
+            let ast.Ident ∪ none r ← parse_query_rest_binding(mut p)
+
+            if r ⊨ none then return null
+
+            rest ← r
+            break
+        }
+
+        let ast.BindingPattern ∪ none elem ← parse_query_elem_binding(mut p)
+
+        if elem ⊨ none then return null
+
+        elements.append(elem)
+        let bool ∪ none cont ← step_query_bracket_sep(mut p)
+
+        if cont ⊨ none then return null
+
+        if ¬ cont then break
+    }
+
+    if ¬ tok_is_rbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ']' to close bracket binding pattern")
+        return null
+    }
+
+    p.advance()
+    return variant BindArray { elements ← elements, rest ← rest, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+fn parse_query_elem_binding(mut parser.Parser p) → ast.BindingPattern ∪ none {
+    if tok_is_lbracket(p.peek()) then return parse_query_bracket_binding(mut p)
+
+    if tok_is_question(p.peek()) {
+        let span_mod.Span qs ← p.current_span()
+        p.advance()
+        return variant BindNameHole { span ← qs }
+    }
+
+    if tok_is_underscore(p.peek()) {
+        p.record_error("E0323", diagnostic.PatternInvalid, p.current_span(), "type hole '_' is not allowed in a binding name slot; use '?'")
+        return null
+    }
+
+    let ast.Ident ∪ none ident ← parse_coordinate_ident(mut p)
+
+    if ident ⊨ none then return null
+
+    return variant BindIdent { name ← ident }
+}
+
+fn parse_loop_filters(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks) → list<ids.ExprId> ∪ none ⇥ storage.StorageError {
+    mut list<ids.ExprId> filters ← []
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        if p.eat_word_pair("if", "si") {
+            let ids.ExprId ∪ none cond ← expr.parse_expression_before_block(mut p, mut ctx, expr_hooks, null)
+
+            if cond ⊨ none then return null
+
+            filters.append(cond)
+        }
+        elif p.check_word_pair("while", "dum") or p.check_word_pair("until", "donec") {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "'while'/'until' guards are not allowed in reductions")
+            p.advance()
+            let ids.ExprId ∪ none ? ← expr.parse_expression_before_block(mut p, mut ctx, expr_hooks, null)
+            return null
+        }
+        else {
+            break
+        }
+    }
+
+    return filters
+}
+
+fn tok_is_conversio_arrow(token.Token tok) → bool {
+    match tok.kind {
+        case Conversio then return true
+        default then return false
+    }
+}
+
 fn has_inline_reduce_body(parser.Parser p) → bool {
     let bool is_binder ← tok_is_word_pair(p, p.peek_at(0), "let", "sit") or tok_is_word_pair(p, p.peek_at(0), "mut", "varia")
 
     if ¬ is_binder then return false
 
+    if tok_is_lbracket(p.peek_at(1)) then return true
+
     if tok_ident_sym(p.peek_at(1)) ⊨ none then return false
 
     let token.Token next ← p.peek_at(2)
-    return tok_is_lbrace(next) or tok_is_therefore(next) or tok_is_word_pair(p, next, "with", "cum")
+    return tok_is_lbrace(next) or tok_is_therefore(next) or tok_is_word_pair(p, next, "with", "cum") or tok_is_word_pair(p, next, "if", "si") or tok_is_conversio_arrow(next)
 }
 
 class ReduceBodyTail {
     let ast.AstMutability mutability
     let ast.Ident ∪ none binding
+    let ast.BindingPattern ∪ none binding_pattern
     let list<ast.Ident> lockstep_bindings
+    let ids.TypeSyntaxId ∪ none binding_conversion
+    let list<ids.TypeSyntaxId ∪ none> lockstep_binding_conversions
+    let list<ids.ExprId> filters
     let ast.BlockStmt ∪ none body
 }
 
-fn parse_reduce_body_tail(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ReduceBodyTail ∪ none ⇥ storage.StorageError {
-    if ¬ has_inline_reduce_body(p) {
-        return ReduceBodyTail { mutability ← Immutable, binding ← null, lockstep_bindings ← [], body ← null }
-    }
+fn empty_reduce_body_tail() → ReduceBodyTail {
+    return ReduceBodyTail { mutability ← Immutable, binding ← null, binding_pattern ← null, lockstep_bindings ← [], binding_conversion ← null, lockstep_binding_conversions ← [], filters ← [], body ← null }
+}
 
-    let ast.AstMutability mutability ← parse_binder_mutability(mut p) ⁇ Immutable
-    let symbol.SymbolId ∪ none bsym ← tok_ident_sym(p.peek())
+fn parse_optional_binder_conversion(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    if ¬ tok_is_conversio_arrow(p.peek()) then return null
 
-    if bsym ⊨ none then return null
-
-    let ast.Ident binding ← ast.ident_new(bsym, p.current_span())
     p.advance()
-    mut list<ast.Ident> lockstep_bindings ← []
+    return agg_hooks.parse_type(mut p, mut ctx, expr_hooks, null)
+}
 
-    for ∞ while p.eat_word_pair("with", "cum") {
-        let symbol.SymbolId ∪ none esym ← tok_ident_sym(p.peek())
+fn parse_bracket_reduce_tail(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks, ast.AstMutability mutability) → ReduceBodyTail ∪ none ⇥ storage.StorageError {
+    let ast.BindingPattern ∪ none pat ← parse_query_bracket_binding(mut p)
 
-        if esym ⊨ none then return null
+    if pat ⊨ none then return null
 
-        lockstep_bindings.append(ast.ident_new(esym, p.current_span()))
-        p.advance()
-    }
+    let list<ids.ExprId> ∪ none filters ← parse_loop_filters(mut p, mut ctx, expr_hooks)
+
+    if filters ⊨ none then return null
 
     let ast.BlockStmt ∪ none body ← parse_reduce_body(mut p, mut ctx, expr_hooks, agg_hooks)
-    return ReduceBodyTail { mutability ← mutability, binding ← binding, lockstep_bindings ← lockstep_bindings, body ← body }
+
+    if body ⊨ none then return null
+
+    return ReduceBodyTail { mutability ← mutability, binding ← null, binding_pattern ← pat, lockstep_bindings ← [], binding_conversion ← null, lockstep_binding_conversions ← [], filters ← filters, body ← body }
+}
+
+fn parse_reduce_body_tail(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ReduceBodyTail ∪ none ⇥ storage.StorageError {
+    if ¬ has_inline_reduce_body(p) then return empty_reduce_body_tail()
+
+    let ast.AstMutability mutability ← parse_binder_mutability(mut p) ⁇ Immutable
+
+    if tok_is_lbracket(p.peek()) then return parse_bracket_reduce_tail(mut p, mut ctx, expr_hooks, agg_hooks, mutability)
+
+    let ast.Ident ∪ none binding ← parse_coordinate_ident(mut p)
+
+    if binding ⊨ none then return null
+
+    let ids.TypeSyntaxId ∪ none first_conv ← parse_optional_binder_conversion(mut p, mut ctx, expr_hooks, agg_hooks)
+    mut list<ast.Ident> lockstep_bindings ← []
+    mut list<ids.TypeSyntaxId ∪ none> lockstep_convs ← []
+
+    for ∞ while p.eat_word_pair("with", "cum") {
+        let ast.Ident ∪ none extra ← parse_coordinate_ident(mut p)
+
+        if extra ⊨ none then return null
+
+        lockstep_bindings.append(extra)
+        lockstep_convs.append(parse_optional_binder_conversion(mut p, mut ctx, expr_hooks, agg_hooks))
+    }
+
+    let list<ids.ExprId> ∪ none filters ← parse_loop_filters(mut p, mut ctx, expr_hooks)
+
+    if filters ⊨ none then return null
+
+    let ast.BlockStmt ∪ none body ← parse_reduce_body(mut p, mut ctx, expr_hooks, agg_hooks)
+
+    if body ⊨ none then return null
+
+    return ReduceBodyTail { mutability ← mutability, binding ← binding, binding_pattern ← null, lockstep_bindings ← lockstep_bindings, binding_conversion ← first_conv, lockstep_binding_conversions ← lockstep_convs, filters ← filters, body ← body }
 }
 
 fn parse_optional_thread_lane(mut parser.Parser p) → ast.Ident ∪ none {
     if ¬ p.eat_word_pair("thread", "filum") then return null
 
-    let symbol.SymbolId ∪ none lsym ← tok_ident_sym(p.peek())
+    return parse_coordinate_ident(mut p)
+}
 
-    if lsym ⊨ none {
-        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected lane name after 'thread'")
+fn validate_reduce_tail(mut parser.Parser p, span_mod.Span start, unsigned lockstep_len, ReduceBodyTail tail) → bool {
+    let bool has_body ← tail.body ⊭ none
+
+    if lockstep_len ≻ 0 and ¬ has_body {
+        p.record_error("E0357", diagnostic.Expected, start, "lockstep reduction requires an inline body")
+        return false
+    }
+
+    if ¬ has_body or tail.binding_pattern ⊭ none then return true
+
+    let unsigned expected ← 1 + lockstep_len
+    let unsigned actual ← 1 + (tail.lockstep_bindings.length() ↦ unsigned ⊥ 0)
+
+    if actual ≢ expected {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "lockstep reduction binder arity mismatch: expected §, found §"(expected, actual))
+        return false
+    }
+
+    return true
+}
+
+fn parse_reduce_clauses_head(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks) → list<ids.ExprId> ∪ none ⇥ storage.StorageError {
+    if ¬ p.eat_word_pair("from", "ex") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'from' source in reduction")
         return null
     }
 
-    let ast.Ident lane ← ast.ident_new(lsym, p.current_span())
-    p.advance()
-    return lane
+    let ids.ExprId ∪ none source ← parse_range_expr(mut p, mut ctx, expr_hooks, true, null)
+
+    if source ⊨ none then return null
+
+    mut list<ids.ExprId> sources ← [source]
+
+    for ∞ while p.eat_word_pair("with", "cum") {
+        let ids.ExprId ∪ none extra ← parse_range_expr(mut p, mut ctx, expr_hooks, true, null)
+
+        if extra ⊨ none then return null
+
+        sources.append(extra)
+    }
+
+    return sources
 }
 
-# Parse a `reduce via <op> from <source> [with <src>] [per <key>] [thread <lane>] [let <b> body]` expression.
+# Parse a `reduce via <op> from <source> [with <src>] [at [...]] [per <key>] [thread <lane>] [let <b> [if <cond>] body]` expression.
 @ public
 fn parse_reduce_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ReduceSpec ∪ none ⇥ storage.StorageError {
     let span_mod.Span start ← p.current_span()
@@ -1932,23 +2265,25 @@ fn parse_reduce_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprH
 
     if op ⊨ none then return null
 
-    if ¬ p.eat_word_pair("from", "ex") {
-        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'from' source in reduction")
-        return null
-    }
+    let list<ids.ExprId> ∪ none sources ← parse_reduce_clauses_head(mut p, mut ctx, expr_hooks)
 
-    let ids.ExprId ∪ none source ← parse_range_expr(mut p, mut ctx, expr_hooks, true, null)
+    if sources ⊨ none then return null
 
-    if source ⊨ none then return null
-
+    let ids.ExprId primary_source ← sources[0]
     mut list<ids.ExprId> lockstep ← []
 
-    for ∞ while p.eat_word_pair("with", "cum") {
-        let ids.ExprId ∪ none extra ← parse_range_expr(mut p, mut ctx, expr_hooks, true, null)
+    for range 1 ‥ sources.length() let idx {
+        lockstep.append(sources[idx])
+    }
 
-        if extra ⊨ none then return null
+    mut list<ast.CoordinateBinding> apud ← []
 
-        lockstep.append(extra)
+    if p.eat_word_pair("at", "apud") {
+        let list<ast.CoordinateBinding> ∪ none parsed_apud ← parse_labeled_coordinate_clause(mut p)
+
+        if parsed_apud ⊨ none then return null
+
+        apud ← parsed_apud
     }
 
     mut ids.ExprId ∪ none group ← null
@@ -1956,6 +2291,7 @@ fn parse_reduce_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprH
     if p.eat_word_pair("per", "pro") {
         if lockstep.length() ≻ 0 {
             p.record_error("E0357", diagnostic.Unexpected, p.previous_span(), "lockstep reduction cannot combine 'with' and 'per'")
+            return null
         }
 
         group ← expr.parse_unary(mut p, mut ctx, expr_hooks, null)
@@ -1966,14 +2302,17 @@ fn parse_reduce_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprH
     if p.check_word_pair("while", "dum") or p.check_word_pair("until", "donec") {
         p.record_error("E0357", diagnostic.Unexpected, p.current_span(), "'while'/'until' guards are not allowed in reductions")
         p.advance()
-        expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+        let ids.ExprId ∪ none ? ← expr.parse_expression(mut p, mut ctx, expr_hooks, null)
+        return null
     }
 
     let ReduceBodyTail ∪ none tail ← parse_reduce_body_tail(mut p, mut ctx, expr_hooks, agg_hooks)
 
     if tail ⊨ none then return null
 
-    return ReduceSpec { glyph ← false, op ← op, source ← source, lockstep ← lockstep, has_group ← group ⊭ none, group ← group, thread_lane ← lane, mutability ← tail.mutability, binding ← tail.binding, lockstep_bindings ← tail.lockstep_bindings, body ← tail.body, span ← span_mod.span_merge(start, p.previous_span()) }
+    if ¬ validate_reduce_tail(mut p, start, lockstep.length() ↦ unsigned ⊥ 0, tail) then return null
+
+    return ReduceSpec { glyph ← false, op ← op, source ← primary_source, lockstep ← lockstep, apud ← apud, has_group ← group ⊭ none, group ← group, thread_lane ← lane, mutability ← tail.mutability, binding ← tail.binding, binding_pattern ← tail.binding_pattern, lockstep_bindings ← tail.lockstep_bindings, binding_conversion ← tail.binding_conversion, lockstep_binding_conversions ← tail.lockstep_binding_conversions, filters ← tail.filters, body ← tail.body, span ← span_mod.span_merge(start, p.previous_span()) }
 }
 
 fn match_sort_triangle(token.Token tok) → SortKeyDirection ∪ none {
@@ -1993,6 +2332,12 @@ fn parse_sort_key_list(mut parser.Parser p) → list<SortKeySpec> ∪ none {
     }
 
     p.advance()
+
+    if tok_is_rbracket(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "sort key list cannot be empty")
+        return null
+    }
+
     mut list<SortKeySpec> keys ← []
 
     for ∞ while ¬ tok_is_rbracket(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
@@ -2038,6 +2383,12 @@ fn parse_sort_key_list(mut parser.Parser p) → list<SortKeySpec> ∪ none {
     }
 
     p.advance()
+
+    if keys.length() ≡ 0 {
+        p.record_error("E0357", diagnostic.Expected, p.previous_span(), "sort key list cannot be empty")
+        return null
+    }
+
     return keys
 }
 
@@ -2123,6 +2474,11 @@ fn parse_sort_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHoo
 
     if tail ⊨ none then return null
 
+    if tail.lockstep_bindings.length() ≻ 0 or tail.binding_pattern ⊭ none {
+        p.record_error("E0357", diagnostic.Unexpected, p.current_span(), "sort does not accept lockstep 'with' or bracket bindings")
+        return null
+    }
+
     return SortSpec { direction ← order, source_mode ← mode, source ← source, keys ← [], mutability ← tail.mutability, binding ← tail.binding, body ← tail.body, span ← span_mod.span_merge(start, p.previous_span()) }
 }
 
@@ -2148,7 +2504,39 @@ fn parse_scan_order(mut parser.Parser p) → SortDirection ∪ none {
     return null
 }
 
-# Parse a `scan via <op> [total inclusive|exclusive] from <src> [order asc|desc]` header.
+class ScanRequiredTail {
+    let ast.Ident lane
+    let ast.Ident binding
+    let ast.BlockStmt body
+}
+
+fn parse_scan_required_tail(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ScanRequiredTail ∪ none ⇥ storage.StorageError {
+    if ¬ p.eat_word_pair("thread", "filum") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'thread' lane clause in scan")
+        return null
+    }
+
+    let ast.Ident ∪ none lane ← parse_coordinate_ident(mut p)
+
+    if lane ⊨ none then return null
+
+    if ¬ p.eat_word_pair("let", "sit") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'let' binder in scan")
+        return null
+    }
+
+    let ast.Ident ∪ none binding ← parse_coordinate_ident(mut p)
+
+    if binding ⊨ none then return null
+
+    let ast.BlockStmt ∪ none body ← parse_reduce_body(mut p, mut ctx, expr_hooks, agg_hooks)
+
+    if body ⊨ none then return null
+
+    return ScanRequiredTail { lane ← lane, binding ← binding, body ← body }
+}
+
+# Parse a `scan via <op> [total inclusive|exclusive] from <src> at [...] [per <k>] [order asc|desc] thread <lane> let <b> <body>` header.
 @ public
 fn parse_scan_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, AggregateHooks agg_hooks) → ScanSpec ∪ none ⇥ storage.StorageError {
     let span_mod.Span start ← p.current_span()
@@ -2180,17 +2568,25 @@ fn parse_scan_header(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHoo
 
     if source ⊨ none then return null
 
+    if ¬ p.eat_word_pair("at", "apud") {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected 'at' coordinate clause in scan")
+        return null
+    }
+
+    let list<ast.Ident> ∪ none apud ← parse_coordinate_clause(mut p)
+
+    if apud ⊨ none then return null
+
     let ids.ExprId ∪ none group ← when p.eat_word_pair("per", "pro") then expr.parse_expression(mut p, mut ctx, expr_hooks, null) else null
     let SortDirection ∪ none order ← parse_scan_order(mut p)
 
     if order ⊨ none then return null
 
-    let ast.Ident ∪ none lane ← parse_optional_thread_lane(mut p)
-    let ReduceBodyTail ∪ none tail ← parse_reduce_body_tail(mut p, mut ctx, expr_hooks, agg_hooks)
+    let ScanRequiredTail ∪ none tail ← parse_scan_required_tail(mut p, mut ctx, expr_hooks, agg_hooks)
 
     if tail ⊨ none then return null
 
-    return ScanSpec { op ← op, total ← total, source ← source, order ← order, group ← group, thread_lane ← lane, binding ← tail.binding, body ← tail.body, span ← span_mod.span_merge(start, p.previous_span()) }
+    return ScanSpec { op ← op, total ← total, source ← source, apud ← apud, order ← order, group ← group, thread_lane ← tail.lane, binding ← tail.binding, body ← tail.body, span ← span_mod.span_merge(start, p.previous_span()) }
 }
 
 +++ faber test
@@ -2539,15 +2935,27 @@ describe "closures" {
         }
     }
 
-    test "refuses arena on closure and retired '∴ do { }' wrapper" {
+    test "refuses arena, duplicate modifiers, retired free, and '∴ do { }' wrapper" {
         let symbol.Interner interner ← symbol.interner_new(0)
 
         do {
             let list<token.Token> arena_toks ← [tok_id(interner, "fn", 0), tok_p(variant LParen, 3, 4), tok_p(variant RParen, 4, 5), tok_id(interner, "arena", 6), tok_p(variant Therefore, 12, 15), tok_int(1 ∷ u64, 16, 17), token.token_eof(17)]
             mut parser.Parser p1 ← mk_parser(arena_toks, interner)
             mut expr.ExprContext c1 ← expr.expr_context_new()
-            let ids.ExprId ∪ none ? ← parse_anonymous_fn_expr(mut p1, mut c1, expr.default_expr_hooks(), default_aggregate_hooks(), null)
+            assert parse_anonymous_fn_expr(mut p1, mut c1, expr.default_expr_hooks(), default_aggregate_hooks(), null) ⊨ none
             assert count_errors(p1) ≻ 0
+
+            let list<token.Token> dup_toks ← [tok_id(interner, "fn", 0), tok_p(variant LParen, 3, 4), tok_p(variant RParen, 4, 5), tok_id(interner, "pure", 6), tok_id(interner, "pure", 11), tok_p(variant Therefore, 16, 19), tok_int(1 ∷ u64, 20, 21), token.token_eof(21)]
+            mut parser.Parser pd ← mk_parser(dup_toks, interner)
+            mut expr.ExprContext cd ← expr.expr_context_new()
+            assert parse_anonymous_fn_expr(mut pd, mut cd, expr.default_expr_hooks(), default_aggregate_hooks(), null) ⊨ none
+            assert count_errors(pd) ≻ 0
+
+            let list<token.Token> free_toks ← [tok_id(interner, "fn", 0), tok_p(variant LParen, 3, 4), tok_p(variant RParen, 4, 5), tok_id(interner, "free", 6), tok_p(variant Therefore, 11, 14), tok_int(1 ∷ u64, 15, 16), token.token_eof(16)]
+            mut parser.Parser pf ← mk_parser(free_toks, interner)
+            mut expr.ExprContext cf ← expr.expr_context_new()
+            assert parse_anonymous_fn_expr(mut pf, mut cf, expr.default_expr_hooks(), default_aggregate_hooks(), null) ⊨ none
+            assert count_errors(pf) ≻ 0
 
             let list<token.Token> do_toks ← [tok_id(interner, "fn", 0), tok_p(variant LParen, 3, 4), tok_p(variant RParen, 4, 5), tok_p(variant Therefore, 6, 9), tok_id(interner, "do", 10), tok_p(variant LBrace, 13, 14), tok_p(variant RBrace, 14, 15), token.token_eof(15)]
             mut parser.Parser p2 ← mk_parser(do_toks, interner)
@@ -2595,14 +3003,67 @@ describe "collection query headers" {
             assert count_errors(p2) ≡ 0
             assert srt.keys.length() ≡ 2
 
-            let list<token.Token> scan_toks ← [tok_id(interner, "scan", 0), tok_id(interner, "via", 5), tok_id(interner, "sum", 9), tok_id(interner, "total", 13), tok_id(interner, "exclusive", 19), tok_id(interner, "from", 29), tok_id(interner, "xs", 34), tok_id(interner, "order", 37), tok_id(interner, "desc", 43), token.token_eof(47)]
+            let list<token.Token> scan_toks ← [tok_id(interner, "scan", 0), tok_id(interner, "via", 5), tok_id(interner, "sum", 9), tok_id(interner, "total", 13), tok_id(interner, "exclusive", 19), tok_id(interner, "from", 29), tok_id(interner, "xs", 34), tok_id(interner, "at", 37), tok_p(variant LBracket, 40, 41), tok_id(interner, "i", 41), tok_p(variant RBracket, 42, 43), tok_id(interner, "order", 44), tok_id(interner, "desc", 50), tok_id(interner, "thread", 55), tok_id(interner, "lane", 62), tok_id(interner, "let", 67), tok_id(interner, "x", 71), tok_p(variant Therefore, 73, 76), tok_id(interner, "x", 77), token.token_eof(78)]
             mut parser.Parser p3 ← mk_parser(scan_toks, interner)
             mut expr.ExprContext c3 ← expr.expr_context_new()
             let ScanSpec ∪ none scn ← parse_scan_header(mut p3, mut c3, expr.default_expr_hooks(), default_aggregate_hooks())
             assert scn ⊭ none
             assert count_errors(p3) ≡ 0
+            assert scn.apud.length() ≡ 1
             assert scn.total ≡ ScanExclusive
             assert scn.order ≡ DirDescending
+            assert scn.thread_lane ⊭ none
+            assert scn.binding ⊭ none
+            assert scn.body ⊭ none
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "refuses malformed scan, lockstep reduce, while/until, empty sort keys, and sort lockstep bindings" {
+        let symbol.Interner interner ← symbol.interner_new(0)
+
+        do {
+            let list<token.Token> bare_scan ← [tok_id(interner, "scan", 0), tok_id(interner, "via", 5), tok_id(interner, "sum", 9), tok_id(interner, "from", 13), tok_id(interner, "xs", 18), token.token_eof(20)]
+            mut parser.Parser ps ← mk_parser(bare_scan, interner)
+            mut expr.ExprContext cs ← expr.expr_context_new()
+            assert parse_scan_header(mut ps, mut cs, expr.default_expr_hooks(), default_aggregate_hooks()) ⊨ none
+            assert count_errors(ps) ≻ 0
+
+            let list<token.Token> ls_no_body ← [tok_id(interner, "reduce", 0), tok_id(interner, "via", 7), tok_id(interner, "sum", 11), tok_id(interner, "from", 15), tok_id(interner, "a", 20), tok_id(interner, "with", 22), tok_id(interner, "b", 27), token.token_eof(28)]
+            mut parser.Parser pr1 ← mk_parser(ls_no_body, interner)
+            mut expr.ExprContext cr1 ← expr.expr_context_new()
+            assert parse_reduce_header(mut pr1, mut cr1, expr.default_expr_hooks(), default_aggregate_hooks()) ⊨ none
+            assert count_errors(pr1) ≻ 0
+
+            let list<token.Token> ls_arity ← [tok_id(interner, "reduce", 0), tok_id(interner, "via", 7), tok_id(interner, "sum", 11), tok_id(interner, "from", 15), tok_id(interner, "a", 20), tok_id(interner, "with", 22), tok_id(interner, "b", 27), tok_id(interner, "let", 29), tok_id(interner, "x", 33), tok_p(variant Therefore, 35, 38), tok_id(interner, "x", 39), token.token_eof(40)]
+            mut parser.Parser pr2 ← mk_parser(ls_arity, interner)
+            mut expr.ExprContext cr2 ← expr.expr_context_new()
+            assert parse_reduce_header(mut pr2, mut cr2, expr.default_expr_hooks(), default_aggregate_hooks()) ⊨ none
+            assert count_errors(pr2) ≻ 0
+
+            let list<token.Token> ls_ok ← [tok_id(interner, "reduce", 0), tok_id(interner, "via", 7), tok_id(interner, "sum", 11), tok_id(interner, "from", 15), tok_id(interner, "a", 20), tok_id(interner, "with", 22), tok_id(interner, "b", 27), tok_id(interner, "at", 29), tok_p(variant LBracket, 32, 33), tok_id(interner, "r", 33), tok_p(variant Colon, 34, 35), tok_id(interner, "i", 36), tok_p(variant RBracket, 37, 38), tok_id(interner, "let", 39), tok_id(interner, "x", 43), tok_id(interner, "with", 45), tok_id(interner, "y", 50), tok_id(interner, "if", 52), tok_id(interner, "ok", 55), tok_p(variant Therefore, 58, 61), tok_id(interner, "x", 62), token.token_eof(63)]
+            mut parser.Parser pr3 ← mk_parser(ls_ok, interner)
+            mut expr.ExprContext cr3 ← expr.expr_context_new()
+            let ReduceSpec ∪ none ok_red ← parse_reduce_header(mut pr3, mut cr3, expr.default_expr_hooks(), default_aggregate_hooks())
+            assert ok_red ⊭ none
+            assert count_errors(pr3) ≡ 0
+            assert ok_red.apud.length() ≡ 1
+            assert ok_red.filters.length() ≡ 1
+            assert ok_red.lockstep_bindings.length() ≡ 1
+
+            let list<token.Token> empty_sort ← [tok_id(interner, "sort", 0), tok_id(interner, "from", 5), tok_id(interner, "rows", 10), tok_id(interner, "by", 15), tok_p(variant LBracket, 18, 19), tok_p(variant RBracket, 19, 20), token.token_eof(20)]
+            mut parser.Parser pse ← mk_parser(empty_sort, interner)
+            mut expr.ExprContext cse ← expr.expr_context_new()
+            assert parse_sort_header(mut pse, mut cse, expr.default_expr_hooks(), default_aggregate_hooks()) ⊨ none
+            assert count_errors(pse) ≻ 0
+
+            let list<token.Token> sort_ls ← [tok_id(interner, "sort", 0), tok_id(interner, "via", 5), tok_id(interner, "asc", 9), tok_id(interner, "from", 13), tok_id(interner, "rows", 18), tok_id(interner, "let", 23), tok_id(interner, "a", 27), tok_id(interner, "with", 29), tok_id(interner, "b", 34), tok_p(variant Therefore, 36, 39), tok_id(interner, "a", 40), token.token_eof(41)]
+            mut parser.Parser psl ← mk_parser(sort_ls, interner)
+            mut expr.ExprContext csl ← expr.expr_context_new()
+            assert parse_sort_header(mut psl, mut csl, expr.default_expr_hooks(), default_aggregate_hooks()) ⊨ none
+            assert count_errors(psl) ≻ 0
         }
         catch err {
             assert false

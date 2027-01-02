@@ -8,11 +8,10 @@ for the native Faber frontend (\texttt{radix\_parser}), mirroring
 \texttt{crates/radix-parser/src/pattern.rs} at freeze \texttt{eddf125c0}.
 
 \subsection*{Child-Reader Boundary}
-Uses \texttt{./expr} (\texttt{\#5016}) for optional pattern guards and
-\texttt{./parser} (\texttt{\#5014}) for cursor state, diagnostics, and
+Uses \texttt{./parser} (\texttt{\#5014}) for cursor state, diagnostics, and
 bracket/brace recovery. Type-pattern candidates delegate to a caller-supplied
 \texttt{PatternHooks} callback interface so \texttt{\#5021} can wire
-\texttt{./types} without circular imports.
+\texttt{./types} cleanly.
 
 \subsection*{Key Invariants}
 \begin{itemize}
@@ -26,9 +25,9 @@ bracket/brace recovery. Type-pattern candidates delegate to a caller-supplied
         Negated numeric literals preserve the unnegated payload and merged
         span; minus before non-numeric tokens is never consumed.
   \item Destructuring binding patterns support nested array/object forms,
-        wildcard \texttt{\_}, name hole \texttt{?}, and trailing
-        \texttt{spread}/\texttt{sparge} rest bindings with finite bracket/brace
-        recovery.
+        name hole \texttt{?}, and trailing \texttt{rest}/\texttt{ceteri}
+        remainder bindings with finite bracket/brace recovery. Type hole
+        \texttt{\_} is refused in binding name slots.
 \end{itemize}
 
 +++ faber
@@ -41,7 +40,6 @@ import from "radix-lexer:token"
 import from "radix-syntax:ast"
 import from "radix-syntax:ids"
 import from "radix-syntax:storage"
-import from "./expr"
 import from "./parser"
 
 # =========================================================================
@@ -51,12 +49,14 @@ import from "./parser"
 @ public
 interface PatternHooks {
     fn is_type_head(parser.Parser p, token.Token tok) → bool
-    fn parse_type(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError
+    fn parse_type(mut parser.Parser p, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError
 }
 
-# Default pattern hooks recognizing built-in scalar/null type words and `./expr` simple types.
+# Default pattern hooks recognizing built-in scalar/null type words and simple type heads.
 @ public
 class DefaultPatternHooks implements PatternHooks {
+    let bool use_defaults
+
     fn is_type_head(parser.Parser p, token.Token tok) → bool {
         let string ∪ none word ← p.ident_text(tok)
 
@@ -65,23 +65,24 @@ class DefaultPatternHooks implements PatternHooks {
         return is_builtin_pattern_type_word(word)
     }
 
-    fn parse_type(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
-        return expr_hooks.parse_type(mut p, mut ctx, parent)
+    fn parse_type(mut parser.Parser p, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+        let token.Token tok ← p.peek()
+        let string ∪ none word ← p.ident_text(tok)
+
+        if word ⊨ none then return null
+
+        let span_mod.Span tok_s ← span_of_tok(tok)
+        let symbol.SymbolId sym ← p.interner.intern(word)
+        p.advance()
+        let ast.TypeSyntaxKind kind ← variant NamedType { name ← ast.ident_new(sym, tok_s), args ← [] }
+        return p.ast.insert_type_syntax(ast.type_syntax_node_new(kind, tok_s, null, false, ast.form_level(ast.FORM_LONG), null), parent)
     }
 }
 
 # Construct default pattern child-reader callbacks.
 @ public
 fn default_pattern_hooks() → DefaultPatternHooks {
-    return DefaultPatternHooks {}
-}
-
-# Parsed case arm head pairing subject patterns with an optional `if <expr>` guard.
-@ public
-class GuardedPatterns {
-    let list<ids.PatternId> patterns
-    let ids.ExprId ∪ none guard
-    let span_mod.Span span
+    return DefaultPatternHooks { use_defaults ← true }
 }
 
 # =========================================================================
@@ -197,7 +198,7 @@ fn is_binder_head_word(parser.Parser p, unsigned offset) → bool {
 
 fn is_arm_body_start(parser.Parser p) → bool {
     let token.Token tok ← p.peek()
-    return tok_is_lbrace(tok) or tok_is_therefore(tok) or tok_is_word_pair(p, tok, "then", "ergo") or tok_is_word_pair(p, tok, "if", "si")
+    return tok_is_lbrace(tok) or tok_is_therefore(tok) or tok_is_word_pair(p, tok, "then", "ergo")
 }
 
 fn insert_pat_node(parser.Parser p, ast.PatternKind kind, span_mod.Span pat_span, ids.NodeId ∪ none parent) → ids.PatternId ⇥ storage.StorageError {
@@ -475,7 +476,7 @@ fn parse_pattern_bind(mut parser.Parser p) → ast.PatternBind ∪ none {
 # =========================================================================
 # Parse one pattern atom: wildcard, literal, negated literal, type pattern, or ident/path.
 @ public
-fn parse_pattern_atom(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, PatternHooks pat_hooks, ids.NodeId ∪ none parent) → ids.PatternId ∪ none ⇥ storage.StorageError {
+fn parse_pattern_atom(mut parser.Parser p, PatternHooks pat_hooks, ids.NodeId ∪ none parent) → ids.PatternId ∪ none ⇥ storage.StorageError {
     if tok_is_underscore(p.peek()) {
         let span_mod.Span ws ← p.current_span()
         p.advance()
@@ -495,7 +496,7 @@ fn parse_pattern_atom(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHo
 
     if pat_hooks.is_type_head(p, p.peek()) and ¬ tok_is_dot(p.peek_at(1)) {
         let span_mod.Span start ← p.current_span()
-        let ids.TypeSyntaxId ∪ none ty_id ← pat_hooks.parse_type(mut p, mut ctx, expr_hooks, null)
+        let ids.TypeSyntaxId ∪ none ty_id ← pat_hooks.parse_type(mut p, null)
 
         if ty_id ⊨ none then return null
 
@@ -542,9 +543,9 @@ fn parse_pattern_atom(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHo
 
 # Parse one subject pattern or flat `or`/`aut` alternative group.
 @ public
-fn parse_pattern(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, PatternHooks pat_hooks, ids.NodeId ∪ none parent) → ids.PatternId ∪ none ⇥ storage.StorageError {
+fn parse_pattern(mut parser.Parser p, PatternHooks pat_hooks, ids.NodeId ∪ none parent) → ids.PatternId ∪ none ⇥ storage.StorageError {
     let span_mod.Span start ← p.current_span()
-    let ids.PatternId ∪ none first ← parse_pattern_atom(mut p, mut ctx, expr_hooks, pat_hooks, null)
+    let ids.PatternId ∪ none first ← parse_pattern_atom(mut p, pat_hooks, null)
 
     if first ⊨ none then return null
 
@@ -559,7 +560,7 @@ fn parse_pattern(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks e
     mut list<ids.PatternId> alts ← [first]
 
     for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
-        let ids.PatternId ∪ none next_alt ← parse_pattern_atom(mut p, mut ctx, expr_hooks, pat_hooks, null)
+        let ids.PatternId ∪ none next_alt ← parse_pattern_atom(mut p, pat_hooks, null)
 
         if next_alt ⊨ none then return null
 
@@ -581,12 +582,12 @@ fn parse_pattern(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks e
 # Parse a nonempty `with`/`cum`-separated vector of arm-head patterns after `case`.
 # Retired commas emit a diagnostic once and recover as `with`/`cum`.
 @ public
-fn parse_patterns(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, PatternHooks pat_hooks, ids.NodeId ∪ none parent) → list<ids.PatternId> ∪ none ⇥ storage.StorageError {
+fn parse_patterns(mut parser.Parser p, PatternHooks pat_hooks, ids.NodeId ∪ none parent) → list<ids.PatternId> ∪ none ⇥ storage.StorageError {
     mut list<ids.PatternId> patterns ← []
     mut bool comma_reported ← false
 
     for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
-        let ids.PatternId ∪ none pat ← parse_pattern(mut p, mut ctx, expr_hooks, pat_hooks, parent)
+        let ids.PatternId ∪ none pat ← parse_pattern(mut p, pat_hooks, parent)
 
         if pat ⊨ none then return null
 
@@ -617,34 +618,15 @@ fn parse_patterns(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks 
     return patterns
 }
 
-# Parse case arm-head patterns plus an optional `if <expr>` guard clause.
-@ public
-fn parse_guarded_patterns(mut parser.Parser p, mut expr.ExprContext ctx, expr.ExprHooks expr_hooks, PatternHooks pat_hooks, ids.NodeId ∪ none parent) → GuardedPatterns ∪ none ⇥ storage.StorageError {
-    let span_mod.Span start ← p.current_span()
-    let list<ids.PatternId> ∪ none patterns ← parse_patterns(mut p, mut ctx, expr_hooks, pat_hooks, parent)
-
-    if patterns ⊨ none then return null
-
-    mut ids.ExprId ∪ none guard ← null
-
-    if p.eat_word_pair("if", "si") {
-        guard ← expr.parse_expression_before_block(mut p, mut ctx, expr_hooks, parent)
-
-        if guard ⊨ none then return null
-    }
-
-    return GuardedPatterns { patterns ← patterns, guard ← guard, span ← span_mod.span_merge(start, p.previous_span()) }
-}
-
 # =========================================================================
-# Nested destructuring binding patterns (let [a, [b, ?], spread r] / { x, y as z })
+# Nested destructuring binding patterns (let [a, [b, ?], rest r] / { x, y as z })
 # =========================================================================
 fn parse_rest_binding_ident(mut parser.Parser p, bool is_brace) → ast.Ident ∪ none {
     let string kind_name ← when is_brace then "object" else "array"
     let symbol.SymbolId ∪ none rsym ← tok_ident_sym(p.peek())
 
     if rsym ⊨ none {
-        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected identifier after 'spread' in § pattern"(kind_name))
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected identifier after 'rest' in § pattern"(kind_name))
 
         if is_brace {
             recover_to_closing_brace(p)
@@ -664,7 +646,7 @@ fn parse_rest_binding_ident(mut parser.Parser p, bool is_brace) → ast.Ident �
         let bool closed ← when is_brace then tok_is_rbrace(p.peek()) else tok_is_rbracket(p.peek())
 
         if ¬ closed {
-            p.record_error("E0357", diagnostic.PatternInvalid, p.current_span(), "'spread' rest binding must be last in § pattern"(kind_name))
+            p.record_error("E0357", diagnostic.PatternInvalid, p.current_span(), "'rest' binding must be last in § pattern"(kind_name))
         }
     }
 
@@ -707,7 +689,7 @@ fn parse_array_binding_pattern(mut parser.Parser p) → ast.BindingPattern ∪ n
     for ∞ while ¬ tok_is_rbracket(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
         let unsigned before ← p.pos
 
-        if p.eat_word_pair("spread", "sparge") {
+        if p.eat_word_pair("rest", "ceteri") {
             rest ← parse_rest_binding_ident(mut p, false)
             break
         }
@@ -776,7 +758,7 @@ fn parse_object_binding_pattern(mut parser.Parser p) → ast.BindingPattern ∪ 
     for ∞ while ¬ tok_is_rbrace(p.peek()) and ¬ p.is_at_end() and ¬ p.budget_exhausted {
         let unsigned before ← p.pos
 
-        if p.eat_word_pair("spread", "sparge") {
+        if p.eat_word_pair("rest", "ceteri") {
             rest ← parse_rest_binding_ident(mut p, true)
             break
         }
@@ -806,7 +788,8 @@ fn parse_object_binding_pattern(mut parser.Parser p) → ast.BindingPattern ∪ 
     return variant BindObject { fields ← fields, rest ← rest, span ← span_mod.span_merge(start, p.previous_span()) }
 }
 
-# Parse a destructuring binding pattern: identifier, `_`, `?`, `[...]`, or `{...}`.
+# Parse a destructuring binding pattern: identifier, `?`, `[...]`, or `{...}`.
+# Type hole `_` is refused in binding name slots (use `?` instead).
 @ public
 fn parse_binding_pattern(mut parser.Parser p) → ast.BindingPattern ∪ none {
     if tok_is_lbracket(p.peek()) then return parse_array_binding_pattern(mut p)
@@ -816,7 +799,8 @@ fn parse_binding_pattern(mut parser.Parser p) → ast.BindingPattern ∪ none {
     if tok_is_underscore(p.peek()) {
         let span_mod.Span ws ← p.current_span()
         p.advance()
-        return variant BindWildcard { span ← ws }
+        p.record_error("E0323", diagnostic.PatternInvalid, ws, "type hole '_' is not allowed in a binding name slot; use '?'")
+        return null
     }
 
     if tok_is_question(p.peek()) {
@@ -828,7 +812,7 @@ fn parse_binding_pattern(mut parser.Parser p) → ast.BindingPattern ∪ none {
     let symbol.SymbolId ∪ none sym ← tok_ident_sym(p.peek())
 
     if sym ⊨ none {
-        p.record_error("E0357", diagnostic.PatternInvalid, p.current_span(), "expected binding name, '?', '_', '[...]', or '{...}'")
+        p.record_error("E0357", diagnostic.PatternInvalid, p.current_span(), "expected binding name, '?', '[...]', or '{...}'")
         return null
     }
 
@@ -843,7 +827,6 @@ import from "radix-lexer:symbol"
 import from "radix-lexer:token"
 import from "radix-syntax:ast"
 import from "radix-syntax:ids"
-import from "./expr"
 import from "./parser"
 
 fn mk_parser(list<token.Token> tokens, symbol.Interner interner) → parser.Parser {
@@ -887,8 +870,7 @@ describe "match and case arm-head patterns" {
 
         do {
             mut parser.Parser pw ← mk_parser([tok_p(variant Underscore { symbol_id ← interner.intern("_") }, 0, 1), tok_p(variant LBrace, 2, 3), token.token_eof(3)], interner)
-            mut expr.ExprContext c ← expr.expr_context_new()
-            let ids.PatternId ∪ none pat_w ← parse_pattern_atom(mut pw, mut c, expr.default_expr_hooks(), default_pattern_hooks(), null)
+            let ids.PatternId ∪ none pat_w ← parse_pattern_atom(mut pw, default_pattern_hooks(), null)
             assert pat_w ⊭ none
             assert count_errors(pw) ≡ 0
 
@@ -900,8 +882,7 @@ describe "match and case arm-head patterns" {
             }
 
             mut parser.Parser pn ← mk_parser([tok_p(variant Minus, 0, 1), tok_int(42 ∷ u64, 1, 3), tok_p(variant LBrace, 4, 5), token.token_eof(5)], interner)
-            mut expr.ExprContext c2 ← expr.expr_context_new()
-            let ids.PatternId ∪ none pat_n ← parse_pattern_atom(mut pn, mut c2, expr.default_expr_hooks(), default_pattern_hooks(), null)
+            let ids.PatternId ∪ none pat_n ← parse_pattern_atom(mut pn, default_pattern_hooks(), null)
             assert pat_n ⊭ none
             assert count_errors(pn) ≡ 0
             let ast.PatternNode pn_node ← pn.ast.pattern(pat_n)
@@ -917,8 +898,7 @@ describe "match and case arm-head patterns" {
             }
 
             mut parser.Parser pb ← mk_parser([tok_id(interner, "true", 0), tok_p(variant LBrace, 5, 6), token.token_eof(6)], interner)
-            mut expr.ExprContext c3 ← expr.expr_context_new()
-            let ids.PatternId ∪ none pat_b ← parse_pattern_atom(mut pb, mut c3, expr.default_expr_hooks(), default_pattern_hooks(), null)
+            let ids.PatternId ∪ none pat_b ← parse_pattern_atom(mut pb, default_pattern_hooks(), null)
             assert pat_b ⊭ none
             let ast.PatternNode pb_node ← pb.ast.pattern(pat_b)
 
@@ -933,8 +913,7 @@ describe "match and case arm-head patterns" {
             }
 
             mut parser.Parser ps ← mk_parser([tok_str(interner, "ok", 0), tok_p(variant LBrace, 5, 6), token.token_eof(6)], interner)
-            mut expr.ExprContext c4 ← expr.expr_context_new()
-            let ids.PatternId ∪ none pat_s ← parse_pattern_atom(mut ps, mut c4, expr.default_expr_hooks(), default_pattern_hooks(), null)
+            let ids.PatternId ∪ none pat_s ← parse_pattern_atom(mut ps, default_pattern_hooks(), null)
             assert pat_s ⊭ none
         }
         catch err {
@@ -948,8 +927,7 @@ describe "match and case arm-head patterns" {
         do {
             let list<token.Token> path_toks ← [tok_id(interner, "Err", 0), tok_p(variant Dot, 3, 4), tok_id(interner, "Bad", 4), tok_id(interner, "let", 8), tok_p(variant Question, 12, 13), tok_p(variant Comma, 13, 14), tok_id(interner, "msg", 15), tok_id(interner, "as", 19), tok_id(interner, "m", 22), tok_p(variant LBrace, 24, 25), token.token_eof(25)]
             mut parser.Parser p ← mk_parser(path_toks, interner)
-            mut expr.ExprContext c ← expr.expr_context_new()
-            let list<ids.PatternId> ∪ none pats ← parse_patterns(mut p, mut c, expr.default_expr_hooks(), default_pattern_hooks(), null)
+            let list<ids.PatternId> ∪ none pats ← parse_patterns(mut p, default_pattern_hooks(), null)
             assert pats ⊭ none
             assert pats.length() ≡ 1
             assert count_errors(p) ≡ 0
@@ -971,8 +949,7 @@ describe "match and case arm-head patterns" {
 
             let list<token.Token> ty_toks ← [tok_id(interner, "string", 0), tok_id(interner, "as", 7), tok_id(interner, "s", 10), tok_p(variant LBrace, 12, 13), token.token_eof(13)]
             mut parser.Parser pt ← mk_parser(ty_toks, interner)
-            mut expr.ExprContext ct ← expr.expr_context_new()
-            let ids.PatternId ∪ none pat_t ← parse_pattern_atom(mut pt, mut ct, expr.default_expr_hooks(), default_pattern_hooks(), null)
+            let ids.PatternId ∪ none pat_t ← parse_pattern_atom(mut pt, default_pattern_hooks(), null)
             assert pat_t ⊭ none
             assert count_errors(pt) ≡ 0
 
@@ -993,25 +970,28 @@ describe "match and case arm-head patterns" {
         }
     }
 
-    test "parses or-patterns, multi-subject with-patterns, and optional guards" {
+    test "parses or-patterns and multi-subject with-patterns and refuses trailing if" {
         let symbol.Interner interner ← symbol.interner_new(0)
 
         do {
-            let list<token.Token> toks ← [tok_id(interner, "A", 0), tok_id(interner, "or", 2), tok_id(interner, "B", 5), tok_id(interner, "with", 7), tok_id(interner, "C", 12), tok_id(interner, "if", 14), tok_id(interner, "ok", 17), tok_p(variant LBrace, 20, 21), token.token_eof(21)]
+            let list<token.Token> toks ← [tok_id(interner, "A", 0), tok_id(interner, "or", 2), tok_id(interner, "B", 5), tok_id(interner, "with", 7), tok_id(interner, "C", 12), tok_p(variant LBrace, 14, 15), token.token_eof(15)]
             mut parser.Parser p ← mk_parser(toks, interner)
-            mut expr.ExprContext c ← expr.expr_context_new()
-            let GuardedPatterns ∪ none gp ← parse_guarded_patterns(mut p, mut c, expr.default_expr_hooks(), default_pattern_hooks(), null)
-            assert gp ⊭ none
+            let list<ids.PatternId> ∪ none pats ← parse_patterns(mut p, default_pattern_hooks(), null)
+            assert pats ⊭ none
             assert count_errors(p) ≡ 0
-            assert gp.patterns.length() ≡ 2
-            assert gp.guard ⊭ none
+            assert pats.length() ≡ 2
 
-            let ast.PatternNode gp0_node ← p.ast.pattern(gp.patterns[0])
+            let ast.PatternNode p0_node ← p.ast.pattern(pats[0])
 
-            match gp0_node.kind {
+            match p0_node.kind {
                 case OrPattern let alts then assert alts.length() ≡ 2
                 default then assert false
             }
+
+            let list<token.Token> guarded_toks ← [tok_id(interner, "A", 0), tok_id(interner, "if", 2), tok_id(interner, "ok", 5), tok_p(variant LBrace, 8, 9), token.token_eof(9)]
+            mut parser.Parser pg ← mk_parser(guarded_toks, interner)
+            assert parse_patterns(mut pg, default_pattern_hooks(), null) ⊨ none
+            assert count_errors(pg) ≻ 0
         }
         catch err {
             assert false
@@ -1024,8 +1004,7 @@ describe "match and case arm-head patterns" {
         do {
             let list<token.Token> toks ← [tok_id(interner, "A", 0), tok_id(interner, "let", 2), tok_id(interner, "x", 6), tok_p(variant Comma, 7, 8), tok_id(interner, "B", 9), tok_id(interner, "let", 11), tok_id(interner, "y", 15), tok_p(variant LBrace, 17, 18), token.token_eof(18)]
             mut parser.Parser p ← mk_parser(toks, interner)
-            mut expr.ExprContext c ← expr.expr_context_new()
-            let list<ids.PatternId> ∪ none pats ← parse_patterns(mut p, mut c, expr.default_expr_hooks(), default_pattern_hooks(), null)
+            let list<ids.PatternId> ∪ none pats ← parse_patterns(mut p, default_pattern_hooks(), null)
             assert pats ⊭ none
             assert pats.length() ≡ 2
             assert count_errors(p) ≡ 1
@@ -1037,9 +1016,9 @@ describe "match and case arm-head patterns" {
 }
 
 describe "nested destructuring binding patterns" {
-    test "parses nested array and object destructuring with rest/spread and name holes" {
+    test "parses nested array and object destructuring with rest/ceteri and name holes" {
         let symbol.Interner interner ← symbol.interner_new(0)
-        let list<token.Token> arr_toks ← [tok_p(variant LBracket, 0, 1), tok_id(interner, "a", 1), tok_p(variant Comma, 2, 3), tok_p(variant LBracket, 4, 5), tok_id(interner, "b", 5), tok_p(variant Comma, 6, 7), tok_p(variant Question, 8, 9), tok_p(variant RBracket, 9, 10), tok_p(variant Comma, 10, 11), tok_id(interner, "spread", 12), tok_id(interner, "rest", 19), tok_p(variant RBracket, 23, 24), token.token_eof(24)]
+        let list<token.Token> arr_toks ← [tok_p(variant LBracket, 0, 1), tok_id(interner, "a", 1), tok_p(variant Comma, 2, 3), tok_p(variant LBracket, 4, 5), tok_id(interner, "b", 5), tok_p(variant Comma, 6, 7), tok_p(variant Question, 8, 9), tok_p(variant RBracket, 9, 10), tok_p(variant Comma, 10, 11), tok_id(interner, "rest", 12), tok_id(interner, "tail", 17), tok_p(variant RBracket, 21, 22), token.token_eof(22)]
         mut parser.Parser pa ← mk_parser(arr_toks, interner)
         let ast.BindingPattern ∪ none bp_arr ← parse_binding_pattern(mut pa)
         assert bp_arr ⊭ none
@@ -1060,7 +1039,7 @@ describe "nested destructuring binding patterns" {
             default then assert false
         }
 
-        let list<token.Token> obj_toks ← [tok_p(variant LBrace, 0, 1), tok_id(interner, "x", 2), tok_p(variant Comma, 3, 4), tok_id(interner, "y", 5), tok_id(interner, "as", 7), tok_id(interner, "z", 10), tok_p(variant Comma, 11, 12), tok_id(interner, "spread", 13), tok_id(interner, "tail", 20), tok_p(variant RBrace, 25, 26), token.token_eof(26)]
+        let list<token.Token> obj_toks ← [tok_p(variant LBrace, 0, 1), tok_id(interner, "x", 2), tok_p(variant Comma, 3, 4), tok_id(interner, "y", 5), tok_id(interner, "as", 7), tok_id(interner, "z", 10), tok_p(variant Comma, 11, 12), tok_id(interner, "ceteri", 13), tok_id(interner, "tail", 20), tok_p(variant RBrace, 25, 26), token.token_eof(26)]
         mut parser.Parser po ← mk_parser(obj_toks, interner)
         let ast.BindingPattern ∪ none bp_obj ← parse_binding_pattern(mut po)
         assert bp_obj ⊭ none
@@ -1075,17 +1054,31 @@ describe "nested destructuring binding patterns" {
         }
     }
 
-    test "recovers from unclosed bracket and refuses non-trailing spread" {
+    test "refuses underscore type hole in binding name slots and non-trailing rest" {
         let symbol.Interner interner ← symbol.interner_new(0)
+        mut parser.Parser pu ← mk_parser([tok_p(variant Underscore { symbol_id ← interner.intern("_") }, 0, 1), token.token_eof(1)], interner)
+        assert parse_binding_pattern(mut pu) ⊨ none
+        assert count_errors(pu) ≻ 0
+
+        let list<token.Token> arr_u ← [tok_p(variant LBracket, 0, 1), tok_p(variant Underscore { symbol_id ← interner.intern("_") }, 1, 2), tok_p(variant RBracket, 2, 3), token.token_eof(3)]
+        mut parser.Parser pau ← mk_parser(arr_u, interner)
+        let ast.BindingPattern ∪ none ? ← parse_binding_pattern(mut pau)
+        assert count_errors(pau) ≻ 0
+
         let list<token.Token> unclosed ← [tok_p(variant LBracket, 0, 1), tok_id(interner, "a", 1), tok_p(variant Comma, 2, 3), tok_id(interner, "b", 4), token.token_eof(5)]
         mut parser.Parser p1 ← mk_parser(unclosed, interner)
         assert parse_binding_pattern(mut p1) ⊨ none
         assert count_errors(p1) ≻ 0
         assert p1.is_at_end()
 
-        let list<token.Token> mid_spread ← [tok_p(variant LBracket, 0, 1), tok_id(interner, "spread", 1), tok_id(interner, "r", 8), tok_p(variant Comma, 9, 10), tok_id(interner, "x", 11), tok_p(variant RBracket, 12, 13), token.token_eof(13)]
-        mut parser.Parser p2 ← mk_parser(mid_spread, interner)
+        let list<token.Token> mid_rest ← [tok_p(variant LBracket, 0, 1), tok_id(interner, "rest", 1), tok_id(interner, "r", 6), tok_p(variant Comma, 7, 8), tok_id(interner, "x", 9), tok_p(variant RBracket, 10, 11), token.token_eof(11)]
+        mut parser.Parser p2 ← mk_parser(mid_rest, interner)
         let ast.BindingPattern ∪ none ? ← parse_binding_pattern(mut p2)
         assert count_errors(p2) ≻ 0
+
+        let list<token.Token> spread_toks ← [tok_p(variant LBracket, 0, 1), tok_id(interner, "spread", 1), tok_id(interner, "r", 8), tok_p(variant RBracket, 9, 10), token.token_eof(10)]
+        mut parser.Parser ps ← mk_parser(spread_toks, interner)
+        let ast.BindingPattern ∪ none ? ← parse_binding_pattern(mut ps)
+        assert count_errors(ps) ≻ 0
     }
 }
