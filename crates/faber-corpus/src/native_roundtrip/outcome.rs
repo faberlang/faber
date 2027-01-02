@@ -25,9 +25,11 @@ use crate::{
     judge_reject_diagnostic_tokens, resolve_case,
 };
 use radix::module::diagnostics::{DiagnosticId, is_flat_diagnostic_code, lookup_by_code};
+use radix::module::semantic::{catalog_semantic, catalog_syntax};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 /// Schema version written into every judged outcome record.
 pub const OUTCOME_SCHEMA_VERSION: u32 = 1;
@@ -164,13 +166,45 @@ pub struct DiagnosticKey {
     pub args: Vec<DiagnosticKeyArg>,
 }
 
+/// Return whether a named diagnostic argument is volatile or non-portable and must be excluded
+/// from [`DiagnosticKey`] equality identity.
+///
+/// Source byte offsets, spans, and line numbers (`binding_start`, `binding_end`,
+/// `definition_start`, `definition_end`, `capture_span`, `capture_spans`, `previous_span`,
+/// `first_line`) shift with formatting and layout. On `E1792` (`FaberDirectiveInvalid`), `reason`
+/// carries a rendered English prose sentence rather than a stable diagnostic slug.
+#[must_use]
+pub fn is_volatile_diagnostic_arg(code_or_id: Option<&str>, arg_name: &str) -> bool {
+    if matches!(
+        arg_name,
+        "binding_start"
+            | "binding_end"
+            | "definition_start"
+            | "definition_end"
+            | "capture_span"
+            | "capture_spans"
+            | "previous_span"
+            | "first_line"
+    ) {
+        return true;
+    }
+    arg_name == "reason" && code_or_id == Some(DiagnosticId::FaberDirectiveInvalid.code())
+}
+
+fn is_volatile_for_diagnostic(diagnostic: &RecordedDiagnostic, arg_name: &str) -> bool {
+    is_volatile_diagnostic_arg(diagnostic.code.as_deref(), arg_name)
+        || is_volatile_diagnostic_arg(diagnostic.diagnostic_id.as_deref(), arg_name)
+}
+
 impl DiagnosticKey {
-    /// Construct a prose-free key from a [`RecordedDiagnostic`], omitting spans and line numbers.
+    /// Construct a prose-free key from a [`RecordedDiagnostic`], omitting spans, line numbers,
+    /// and classified volatile/prose arguments.
     #[must_use]
     pub fn from_recorded(diagnostic: &RecordedDiagnostic) -> Self {
         let mut args: Vec<DiagnosticKeyArg> = diagnostic
             .args
             .iter()
+            .filter(|arg| !is_volatile_for_diagnostic(diagnostic, &arg.name))
             .map(|arg| DiagnosticKeyArg {
                 name: arg.name.clone(),
                 value: arg.value.clone(),
@@ -205,6 +239,9 @@ pub struct StructuredDiagnosticSummary {
     pub multiplicity: usize,
     /// Original source locations retained for diagnostics and diffs.
     pub locations: Vec<DiagnosticLocation>,
+    /// Excluded volatile or rendered-prose arguments retained for human investigation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volatile_args: Vec<DiagnosticKeyArg>,
 }
 
 /// Key and occurrence count reported in [`DiagnosticMultisetDiff`].
@@ -280,6 +317,8 @@ pub enum TokenMatchStatus {
     /// Matched a source-phase error diagnostic whose phase family conflicted with the expected
     /// phase family.
     WrongPhase,
+    /// No authoritative expected phase family exists for this token (fail-closed).
+    UnmappedPhase,
     /// Appeared only in post-source error diagnostics (cannot satisfy a source reject).
     PostSourceOnly,
 }
@@ -417,30 +456,45 @@ pub fn resolve_source_expectations(
 }
 
 /// Group `diagnostics` into sorted, prose-free [`StructuredDiagnosticSummary`] rows preserving
-/// multiplicity and keeping original locations outside key equality.
+/// multiplicity and keeping original locations and volatile arguments outside key equality.
 #[must_use]
 pub fn summarize_diagnostics(
     diagnostics: &[RecordedDiagnostic],
 ) -> Vec<StructuredDiagnosticSummary> {
-    let mut grouped: BTreeMap<DiagnosticKey, (usize, Vec<DiagnosticLocation>)> = BTreeMap::new();
+    let mut grouped: BTreeMap<
+        DiagnosticKey,
+        (usize, Vec<DiagnosticLocation>, Vec<DiagnosticKeyArg>),
+    > = BTreeMap::new();
     for diagnostic in diagnostics {
         let key = DiagnosticKey::from_recorded(diagnostic);
-        let entry = grouped.entry(key).or_insert_with(|| (0, Vec::new()));
+        let entry = grouped
+            .entry(key)
+            .or_insert_with(|| (0, Vec::new(), Vec::new()));
         entry.0 += 1;
         entry.1.push(DiagnosticLocation {
             span: diagnostic.span,
             line: diagnostic.line,
         });
+        for arg in &diagnostic.args {
+            if is_volatile_for_diagnostic(diagnostic, &arg.name) {
+                entry.2.push(DiagnosticKeyArg {
+                    name: arg.name.clone(),
+                    value: arg.value.clone(),
+                });
+            }
+        }
     }
     grouped
         .into_iter()
-        .map(
-            |(key, (multiplicity, locations))| StructuredDiagnosticSummary {
+        .map(|(key, (multiplicity, locations, mut volatile_args))| {
+            volatile_args.sort();
+            StructuredDiagnosticSummary {
                 key,
                 multiplicity,
                 locations,
-            },
-        )
+                volatile_args,
+            }
+        })
         .collect()
 }
 
@@ -497,96 +551,360 @@ pub fn compare_diagnostic_multisets(
     }
 }
 
-/// Resolve the expected [`PhaseFamily`] for a canonical diagnostic token when determinable.
+const IO_PHASES: &[PhaseFamily] = &[PhaseFamily::Io];
+const TOOL_PHASES: &[PhaseFamily] = &[PhaseFamily::Tool];
+const LEX_PHASES: &[PhaseFamily] = &[PhaseFamily::Lex];
+const PARSE_PHASES: &[PhaseFamily] = &[PhaseFamily::Parse];
+const SEMANTIC_PHASES: &[PhaseFamily] = &[PhaseFamily::Semantic];
+const MIR_PHASES: &[PhaseFamily] = &[PhaseFamily::Mir];
+const CODEGEN_PHASES: &[PhaseFamily] = &[PhaseFamily::Codegen];
+const LEX_PARSE_PHASES: &[PhaseFamily] = &[PhaseFamily::Lex, PhaseFamily::Parse];
+const PARSE_SEMANTIC_PHASES: &[PhaseFamily] = &[PhaseFamily::Parse, PhaseFamily::Semantic];
+const CODEGEN_SEMANTIC_PHASES: &[PhaseFamily] = &[PhaseFamily::Codegen, PhaseFamily::Semantic];
+
+const IO_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
+    DiagnosticId::SourceReadFailed,
+    DiagnosticId::StdinReadFailed,
+    DiagnosticId::LoadFailed,
+    DiagnosticId::LibraryLocalePackLoadFailed,
+];
+
+const TOOL_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
+    DiagnosticId::LocaleKeywordSuggestion,
+    DiagnosticId::MixedScriptIdentifier,
+    DiagnosticId::LocaleSpellingDeprecated,
+    DiagnosticId::RadixAnnotationDeprecated,
+    DiagnosticId::PackageBuildFailed,
+    DiagnosticId::PackageFeatureNotYet,
+    DiagnosticId::Unresolved,
+    DiagnosticId::MissingFaberSection,
+    DiagnosticId::SignedDocumentImmutable,
+];
+
+const CODEGEN_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
+    DiagnosticId::GoBareConversionInFailableContext,
+    DiagnosticId::GoSizeValueUnbound,
+    DiagnosticId::RustTypedHandledParseConversionNotYet,
+];
+
+const LEX_PARSE_DIAGNOSTIC_IDS: &[DiagnosticId] = &[DiagnosticId::AsciiOperatorRetired];
+
+const PARSE_SEMANTIC_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
+    DiagnosticId::FieldLayoutInvalid,
+    DiagnosticId::HeapArity,
+    DiagnosticId::HeapDirection,
+    DiagnosticId::PrefixNotRetired,
+    DiagnosticId::RetiredNanValueSpelling,
+    DiagnosticId::VarRetired,
+];
+
+const CODEGEN_SEMANTIC_DIAGNOSTIC_IDS: &[DiagnosticId] = &[DiagnosticId::CodegenUnsupportedNotYet];
+
+#[rustfmt::skip]
+const LEX_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
+    DiagnosticId::BidiControlCharacter, DiagnosticId::CStyleBlockComment, DiagnosticId::CStyleLineComment,
+    DiagnosticId::DotGlyphRetired, DiagnosticId::EmptyRegexLiteral, DiagnosticId::ExtremaGlyphRetired,
+    DiagnosticId::FloatOverflow, DiagnosticId::FloatUnderflow, DiagnosticId::GuillemetIndentMismatch,
+    DiagnosticId::HomoglyphDidYouMean, DiagnosticId::InvalidBinaryNumber, DiagnosticId::InvalidFloatingPointNumber,
+    DiagnosticId::InvalidHexadecimalNumber, DiagnosticId::InvalidInteger, DiagnosticId::InvalidOctalNumber,
+    DiagnosticId::InvalidSuperscriptExponent, DiagnosticId::NeqGlyphRetired, DiagnosticId::NewlineInAsciiLiteral,
+    DiagnosticId::NewlineInStringLiteral, DiagnosticId::OrderingGlyphRetired, DiagnosticId::SuperscriptExponentOverflow,
+    DiagnosticId::TransposeGlyphRetired, DiagnosticId::UnexpectedCharacter, DiagnosticId::UnknownEscape,
+    DiagnosticId::UnterminatedAsciiLiteral, DiagnosticId::UnterminatedBacktickTemplateLiteral, DiagnosticId::UnterminatedBytesLiteral,
+    DiagnosticId::UnterminatedCStyleBlockComment, DiagnosticId::UnterminatedGuillemetBlockStringLiteral, DiagnosticId::UnterminatedRegexLiteral,
+    DiagnosticId::UnterminatedStringLiteral,
+];
+
+#[rustfmt::skip]
+const PARSE_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
+    DiagnosticId::ArenaOnAnswerDecl, DiagnosticId::ArenaOnClosure, DiagnosticId::ArenaOnFunctionType,
+    DiagnosticId::ArenaOnInterfaceMethod, DiagnosticId::ArenaOnKernelDecl, DiagnosticId::AssertElseRejected,
+    DiagnosticId::AssertMessageParticle, DiagnosticId::BinderConstRetired, DiagnosticId::BindingTypeSlotRequired,
+    DiagnosticId::BlockAbsent, DiagnosticId::CaptureOnFunctionDecl, DiagnosticId::CeilingFloorDelimiters,
+    DiagnosticId::ComparisonAsciiRetired, DiagnosticId::ConditionalNested, DiagnosticId::ConversionViaMissingHint,
+    DiagnosticId::CopyIntoChain, DiagnosticId::CursorAnnotationRetired, DiagnosticId::DefaultRequiresFailable,
+    DiagnosticId::DoModifierRedundant, DiagnosticId::DuplicateKernelTier, DiagnosticId::ElseIfElseIf,
+    DiagnosticId::ExpectedExpression, DiagnosticId::ExpectedKeyword, DiagnosticId::ForLoopBareCommaSource,
+    DiagnosticId::ForLoopBinderConversionRequiresName, DiagnosticId::ForLoopBinderIntroducerRequired, DiagnosticId::ForLoopBinderTypeBeforeName,
+    DiagnosticId::ForLoopDuplicateFilter, DiagnosticId::ForLoopDuplicateUntil, DiagnosticId::ForLoopDuplicateWhile,
+    DiagnosticId::ForLoopFromCommaClause, DiagnosticId::ForLoopMixedTerminationGuards, DiagnosticId::ForLoopSourceSortReduceUnbound,
+    DiagnosticId::ForLoopUntilAfterFilter, DiagnosticId::ForLoopWhileAfterFilter, DiagnosticId::FormatChained,
+    DiagnosticId::FormatSpecNotLiteral, DiagnosticId::FutureAnnotationRetired, DiagnosticId::ImpliedRangeInfinityRefused,
+    DiagnosticId::InlineHashAfterCode, DiagnosticId::IntTypeSpellingRetired, DiagnosticId::ItemListTrailingComma,
+    DiagnosticId::JsonQuotedKey, DiagnosticId::JsonUnknownIdentifierValue, DiagnosticId::KernelFragmentModeRetired,
+    DiagnosticId::KernelTierNotKernel, DiagnosticId::LockstepAndRetired, DiagnosticId::ModifierLiberRetired,
+    DiagnosticId::NameHoleWritableRefused, DiagnosticId::NullableTypeSuffixRetired, DiagnosticId::NumericWrapperRetired,
+    DiagnosticId::ParamBitsArity, DiagnosticId::ParseReductionUnknownOperator, DiagnosticId::ParseResultMissingProgram,
+    DiagnosticId::ParseSortUnknownDirection, DiagnosticId::ProbandumBodyEnd, DiagnosticId::ProbandumBodyStart,
+    DiagnosticId::RangeBoundRequired, DiagnosticId::RangeStartRequired, DiagnosticId::RecoveryUsesExitArrow,
+    DiagnosticId::ReduceUntilRefused, DiagnosticId::ReduceWhileRefused, DiagnosticId::ReductionBinderTypeBeforeName,
+    DiagnosticId::ReductionCommaClause, DiagnosticId::ReductionLegacyHead, DiagnosticId::ReductionLockstepBinderArity,
+    DiagnosticId::ReductionLockstepGroupRefused, DiagnosticId::ReductionLockstepRequiresBody, DiagnosticId::ReductionRequiresVia,
+    DiagnosticId::RefBinderRefused, DiagnosticId::RefFieldRefused, DiagnosticId::RejectThrow,
+    DiagnosticId::RequireThrow, DiagnosticId::RuntimeConstRetired, DiagnosticId::SinkIntoGlyphRetired,
+    DiagnosticId::StaticMemberRetired, DiagnosticId::TestCaseOrSetup, DiagnosticId::TestModifierInteger,
+    DiagnosticId::ThreadModeMissing, DiagnosticId::ThreadModeUnknown, DiagnosticId::UnderscoreNameRefused,
+    DiagnosticId::UnderscoreNameSlotRetired, DiagnosticId::UnionRequiresVariant, DiagnosticId::UnknownKernelTier,
+    DiagnosticId::WordsPagesAngleSyntaxRetired, DiagnosticId::WrongLocaleImportField, DiagnosticId::WrongLocaleKeyword,
+    DiagnosticId::WrongLocaleType,
+];
+
+#[rustfmt::skip]
+const SEMANTIC_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
+    DiagnosticId::AdRouteDuplicate, DiagnosticId::AnnotatioInvalidAttachment, DiagnosticId::AnnotatioUnknownContract,
+    DiagnosticId::AnswerHandlerMultipleRoutes, DiagnosticId::AnswerHandlerNotTopLevelFunction, DiagnosticId::AnswerRouteReserved,
+    DiagnosticId::ApudCoordinateShadowing, DiagnosticId::ArenaDoDeviceForbidden, DiagnosticId::ArenaExitTypeNotPromotable,
+    DiagnosticId::ArenaGenericForbidden, DiagnosticId::ArenaInputTypeForbidden, DiagnosticId::ArenaMutNonScalarParam,
+    DiagnosticId::ArenaMutReceiverForbidden, DiagnosticId::ArenaPostureForbidden, DiagnosticId::ArenaThreadForbidden,
+    DiagnosticId::ArrayIndexMustBeInt, DiagnosticId::ArraySpreadRequiresList, DiagnosticId::AsciiLiteralTooLong,
+    DiagnosticId::AssertConditionTypeMismatch, DiagnosticId::AssignThroughRef, DiagnosticId::AssignToFromParameter,
+    DiagnosticId::AssignmentToConstField, DiagnosticId::AssignmentToConstMember, DiagnosticId::AssignmentTypeMismatch,
+    DiagnosticId::AwaitBindRequiresAsyncContext, DiagnosticId::AxisReductionOutOfRange, DiagnosticId::BareBitsRequiresWidth,
+    DiagnosticId::BitsArithmeticRefused, DiagnosticId::BitsConversionWidthMismatch, DiagnosticId::BitsLiteralOutOfRange,
+    DiagnosticId::BitsOperandMismatch, DiagnosticId::BitsParamDefaultNotBits, DiagnosticId::BitsParamTypeArgNotBits,
+    DiagnosticId::BitsViaClauseNotAllowed, DiagnosticId::BitsViaClauseRequired, DiagnosticId::BoundedAsciiRequiresExplicitTextConversion,
+    DiagnosticId::BoundedBufferCapture, DiagnosticId::BoundedBufferNamedPlace, DiagnosticId::BreakInThreadBody,
+    DiagnosticId::BreakOutsideBreakable, DiagnosticId::BytesLiteralInvalidCharacter, DiagnosticId::BytesLiteralOddDigitCount,
+    DiagnosticId::BytesLiteralTemplateApplication, DiagnosticId::CallDefaultOnInfallibleCall, DiagnosticId::CallMarkerMismatch,
+    DiagnosticId::CallMarkerMissing, DiagnosticId::CallMarkerOnReadOnly, DiagnosticId::CannotMoveWhileBorrowed,
+    DiagnosticId::CapacityHoleRequiresSize, DiagnosticId::CapacityNeedsSize, DiagnosticId::CatchallArm,
+    DiagnosticId::ClosureCaptureForbidden, DiagnosticId::CommonTypeMismatch, DiagnosticId::ComptimeCapturesLocal,
+    DiagnosticId::ComptimeTypeParameter, DiagnosticId::ConstSharedIntoVar, DiagnosticId::ConstructionSourceTypeMismatch,
+    DiagnosticId::ContinueOutsideLoop, DiagnosticId::ControlFlowFallthrough, DiagnosticId::ConversionViaBitsRetired,
+    DiagnosticId::ConversionViaPolicyParamMismatch, DiagnosticId::ConversionViaUnknownHint, DiagnosticId::CopiaElementNotHashable,
+    DiagnosticId::CopyIntoAlias, DiagnosticId::CopyIntoTargetImmutable, DiagnosticId::CopyIntoTargetNotStorage,
+    DiagnosticId::CopyIntoTargetView, DiagnosticId::CopyIntoTypeMismatch, DiagnosticId::CopyIntoValueUsed,
+    DiagnosticId::CopyNonduplicableMember, DiagnosticId::DecimalLiteralOutOfRange, DiagnosticId::DecimalRadixHintRejected,
+    DiagnosticId::DoDeviceNested, DiagnosticId::DuplicateLiteral, DiagnosticId::DuplicateVariant,
+    DiagnosticId::ElementwiseDivisionRequiresGlyph, DiagnosticId::ExplicitValueNeedsMarker, DiagnosticId::ExpressionTypeMismatch,
+    DiagnosticId::ExpressionTypeMismatchArity, DiagnosticId::ExtendRequiresPlainList, DiagnosticId::FaberDirectiveInvalid,
+    DiagnosticId::FailableCallRequiresHandler, DiagnosticId::FailableConversionRequiresHandler, DiagnosticId::FieldInitializerTypeMismatch,
+    DiagnosticId::FieldIntoOwn, DiagnosticId::FloatParamDefaultNotFloat, DiagnosticId::FloatParamTypeArgNotFloat,
+    DiagnosticId::FloatToIntegerRequiresRounding, DiagnosticId::ForLoopApudArityMismatch, DiagnosticId::ForLoopBinderClauseShapeMismatch,
+    DiagnosticId::ForLoopLaneRangeRequiresZeroOrigin, DiagnosticId::ForLoopLockstepAtCoordinateCardinality, DiagnosticId::ForLoopLockstepBinderPatternUnsupported,
+    DiagnosticId::ForLoopLockstepLengthMismatch, DiagnosticId::ForLoopLockstepLengthUnproven, DiagnosticId::ForLoopLockstepMapOrSetUnsupported,
+    DiagnosticId::ForLoopLockstepSourceBinderArityMismatch, DiagnosticId::ForLoopLockstepSourceRequiresList, DiagnosticId::ForLoopLockstepTensorShapeUnproven,
+    DiagnosticId::ForLoopLoop, DiagnosticId::ForLoopSourceNotIterable, DiagnosticId::ForLoopUntilMultiHeadRefused,
+    DiagnosticId::ForLoopUntilThreadRefused, DiagnosticId::ForLoopWhileMultiHeadRefused, DiagnosticId::ForLoopWhileThreadRefused,
+    DiagnosticId::FormatSpecMalformed, DiagnosticId::FormatSpecPartInvalid, DiagnosticId::FormatSpecPresetNotAllowed,
+    DiagnosticId::FormatSpecPresetRequired, DiagnosticId::FormatTypeUnsupported, DiagnosticId::GenericTypeArgBound,
+    DiagnosticId::GlyphCrossWidthMismatch, DiagnosticId::GlyphHadamardShapesMismatch, DiagnosticId::GlyphInnerDimMismatch,
+    DiagnosticId::GlyphOperandsUnsupported, DiagnosticId::GlyphScalarOperand, DiagnosticId::GlyphTransposeRank1NoRowColumnDistinction,
+    DiagnosticId::ImmutableSecondAssignment, DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver, DiagnosticId::ImplementsMethodSignatureMismatch,
+    DiagnosticId::ImplementsMissingMethod, DiagnosticId::ImportConversionRequired, DiagnosticId::ImportModulePrivate,
+    DiagnosticId::ImportTargetBound, DiagnosticId::InclusionOperandTypeMismatch, DiagnosticId::InclusionRequiresSet,
+    DiagnosticId::IncompatibleTensorIndex, DiagnosticId::IndexIntoOwn, DiagnosticId::IndexProvablyOutOfBounds,
+    DiagnosticId::IndexRangeNotContained, DiagnosticId::IndexingRequiresArrayOrMap, DiagnosticId::InferredMutPolicyValue,
+    DiagnosticId::InitializerAnnotationMismatch, DiagnosticId::IntLiteralOutOfRange, DiagnosticId::IntegerParamTrueDivisionRefused,
+    DiagnosticId::IntervalArity, DiagnosticId::IntervalBound, DiagnosticId::IntervalValueStepUnsupported,
+    DiagnosticId::IntoPairUndefined, DiagnosticId::JsonDuplicateKey, DiagnosticId::JsonMapKeyMustBeString,
+    DiagnosticId::KernelArgumentOverlap, DiagnosticId::KernelFloatWideningRequiresConversion, DiagnosticId::KernelHostCall,
+    DiagnosticId::KernelHostEffect, DiagnosticId::KernelHostType, DiagnosticId::KernelNumericWidthRequired,
+    DiagnosticId::KernelPrivateHostCall, DiagnosticId::KernelRawLaneId, DiagnosticId::KernelUnboundedListSize,
+    DiagnosticId::KernelUnboundedLoop, DiagnosticId::LaneIndependenceUnproven, DiagnosticId::ListBitsWholeEqualityOnly,
+    DiagnosticId::ListCapacityMismatch, DiagnosticId::ListCountNeedsSize, DiagnosticId::ListDivideRequiresGlyph,
+    DiagnosticId::ListMultiplyRequiresGlyph, DiagnosticId::ListToStringUnsupported, DiagnosticId::LoopCollectionShapeChange,
+    DiagnosticId::MainExitOutOfRange, DiagnosticId::MainExitRequiresInteger, DiagnosticId::MapArity,
+    DiagnosticId::MapIndexTypeMismatch, DiagnosticId::MapKeyNotHashable, DiagnosticId::MatchPatternNotInClosedSet,
+    DiagnosticId::MathWordShadowed, DiagnosticId::MatrixBracketCoordinateUnrepresentable, DiagnosticId::MatrixMultiplyRequiresGlyph,
+    DiagnosticId::MemberPrivateCall, DiagnosticId::MemberPrivateConstruct, DiagnosticId::MemberPrivateRead,
+    DiagnosticId::MemberPrivateWrite, DiagnosticId::MembershipOperandTypeMismatch, DiagnosticId::MembershipOperandUnresolved,
+    DiagnosticId::MembershipRequiresCollection, DiagnosticId::MissingDirective, DiagnosticId::MissingRequiredStructField,
+    DiagnosticId::MissingVariants, DiagnosticId::MixedTemplateActualsUnsupported, DiagnosticId::MixedTypeTestPatternUnsupported,
+    DiagnosticId::ModularWordUnsignedWidthRequired, DiagnosticId::MovedInLoop, DiagnosticId::MovedNameCapturedByClosure,
+    DiagnosticId::MutIntoOwn, DiagnosticId::MutTensorParamRebind, DiagnosticId::MutableBorrowConflict,
+    DiagnosticId::MutatingReceiverThroughRef, DiagnosticId::NamespaceMissingExport, DiagnosticId::NondumFunctionForTarget,
+    DiagnosticId::NumericAscriptionRequiresConversion, DiagnosticId::NumericFamilyCrossingRequiresConversion, DiagnosticId::NumericToBytesUnspecified,
+    DiagnosticId::NumericValueEqualityOperandsRequired, DiagnosticId::OutputWordShadowed, DiagnosticId::OwnArgumentLoopBinder,
+    DiagnosticId::OwnArgumentModuleConstant, DiagnosticId::OwnArgumentNotLocalBinding, DiagnosticId::OwnArgumentUnmarkedParameter,
+    DiagnosticId::PageParamDefaultNotPage, DiagnosticId::PageParamTypeArgNotPage, DiagnosticId::PagesArithmeticRefused,
+    DiagnosticId::PagesCountOutOfRange, DiagnosticId::PagesOperandMismatch, DiagnosticId::PagesOrderingRefused,
+    DiagnosticId::PagesShiftRefused, DiagnosticId::ParamBitsExtentNotStatic, DiagnosticId::ParamBitsInvalidWidth,
+    DiagnosticId::ParamIntInvalidWidth, DiagnosticId::PatternTypeMismatch, DiagnosticId::PayloadVariantRequiresConstructor,
+    DiagnosticId::PolicyDomainDuplicateMember, DiagnosticId::PossiblyUninitialized, DiagnosticId::PostfixIncDecIntOperand,
+    DiagnosticId::ProtectedReserved, DiagnosticId::PureCaptureMutationForbidden, DiagnosticId::PureHostEffectForbidden,
+    DiagnosticId::PureImpureCallForbidden, DiagnosticId::RadixTypeBoundedParam, DiagnosticId::RangedListBoundNegative,
+    DiagnosticId::RangedListBoundNotConstant, DiagnosticId::RangedListLengthOutOfRange, DiagnosticId::RangedListPolicyWord,
+    DiagnosticId::RangedListRangeEmpty, DiagnosticId::RangedPolicyBoundNotConstant, DiagnosticId::RangedPolicyBoundValueName,
+    DiagnosticId::RangedPolicyFloatBoundIntegerWidth, DiagnosticId::RangedPolicyRangeEmpty, DiagnosticId::RangedPolicyRangeOutsideWidth,
+    DiagnosticId::RangedPolicyUnsignedNegativeBound, DiagnosticId::RangedPolicyWidthUnsupported, DiagnosticId::RangedPolicyWordRequired,
+    DiagnosticId::ReadonlyMutParamForbidden, DiagnosticId::ReadonlyMutationForbidden, DiagnosticId::RecoveryTypeMismatch,
+    DiagnosticId::ReductionBodyEffect, DiagnosticId::ReductionCarryBareReturn, DiagnosticId::ReductionCarryBreakRefused,
+    DiagnosticId::ReductionCarryContinueRefused, DiagnosticId::ReductionCarryFallthrough, DiagnosticId::ReductionCarryNextType,
+    DiagnosticId::ReductionFirstRequiresBody, DiagnosticId::ReductionGroupOpUnsupported, DiagnosticId::ReductionGroupRankMismatch,
+    DiagnosticId::ReductionLaneRequiresBody, DiagnosticId::ReductionLaneRequiresKernelKernel, DiagnosticId::ReductionLockstepShapeUnproven,
+    DiagnosticId::ReductionLockstepUnsupported, DiagnosticId::ReductionParamRequiresExpectedType, DiagnosticId::ReductionRangeSourceApud,
+    DiagnosticId::ReductionRangeSourceGrouped, DiagnosticId::ReductionRangeSourceLane, DiagnosticId::ReductionRangeSourcePositional,
+    DiagnosticId::ReductionRangeSourceRequiresBody, DiagnosticId::ReductionRequiresShapedIterable, DiagnosticId::ReductionStopInClosure,
+    DiagnosticId::ReductionStopInLane, DiagnosticId::ReductionStopOutsideCarried, DiagnosticId::ReductionTermTypeNotBool,
+    DiagnosticId::ReductionTermTypeNotScalar, DiagnosticId::ReductionUnknownOperator, DiagnosticId::RefIntoOwn,
+    DiagnosticId::RefToMutOrOwnPosition, DiagnosticId::RefViewEscapeClosure, DiagnosticId::RefViewEscapeReturn,
+    DiagnosticId::RefViewEscapeStore, DiagnosticId::RethrowInRecovery, DiagnosticId::ReturnInThreadBody,
+    DiagnosticId::ReturnOutsideFunction, DiagnosticId::ReturnThreadInNestedBody, DiagnosticId::ReturnThreadOutsideLane,
+    DiagnosticId::ReturnThreadWithValue, DiagnosticId::RuntimeConversion, DiagnosticId::ScalarAccessMarker,
+    DiagnosticId::ScanExclusiveExtremumUnsupported, DiagnosticId::ScanGroupDomainUnbounded, DiagnosticId::ScanOperatorUnsupported,
+    DiagnosticId::ScanUnknownOperator, DiagnosticId::SelectiveImportMissingMember, DiagnosticId::SemanticArgumentTypeMismatch,
+    DiagnosticId::SemanticAtomicElement, DiagnosticId::SemanticCalleeNotCallable012, DiagnosticId::SemanticGradientExpressionUnsupported,
+    DiagnosticId::SemanticIntegerOperandRequired011, DiagnosticId::SemanticNumericArithmeticOperandsIdentical011, DiagnosticId::SemanticNumericOperandsRequired011,
+    DiagnosticId::SemanticRangeStepMustBeNumeric011, DiagnosticId::SemanticRemovedDecimalWidthD32008, DiagnosticId::SemanticResultMissingAccessFacts,
+    DiagnosticId::SemanticResultMissingHir, DiagnosticId::SemanticUseAfterMove050, DiagnosticId::ShadowedVariable,
+    DiagnosticId::ShapedCompareElementTypeMismatch, DiagnosticId::ShapedCompareFamilyMismatch, DiagnosticId::ShapedCompareNumericElementRequired,
+    DiagnosticId::ShapedCompareRequiresShaped, DiagnosticId::ShapedCompareShapeMismatch, DiagnosticId::SharedIntoOwn,
+    DiagnosticId::ShiftCountNegative, DiagnosticId::SignedParamDefaultNotSigned, DiagnosticId::SignedParamTypeArgNotSigned,
+    DiagnosticId::SinkIntoItemTypeMismatch, DiagnosticId::SizeMarkerRequired, DiagnosticId::SliceViewSizeNotStatic,
+    DiagnosticId::SliceViewSizeRequired, DiagnosticId::SortRefRequiresMap, DiagnosticId::SortSourceUnordered,
+    DiagnosticId::SortTensorUnsupported, DiagnosticId::SortUnknownDirection, DiagnosticId::SortedKeyRetired,
+    DiagnosticId::SpaceDuplicateAxis, DiagnosticId::SpaceMappingClosureUnproven, DiagnosticId::SpaceRelationNotProvable,
+    DiagnosticId::SparsaElementNotNumeric, DiagnosticId::SparsaTensorShapeMismatch, DiagnosticId::StaticAllocationForbidden,
+    DiagnosticId::StaticAsyncForbidden, DiagnosticId::StaticCallForbidden, DiagnosticId::StaticCaptureForbidden,
+    DiagnosticId::StoreConstantOutOfRange, DiagnosticId::StringIndexMustBeIntOrRange, DiagnosticId::StringLiteralTooLong,
+    DiagnosticId::StringToListUnsupported, DiagnosticId::TargetedControlCrossesBoundary, DiagnosticId::TargetedControlGroupMismatch,
+    DiagnosticId::TargetedControlUnknownCoordinate, DiagnosticId::TemplateApplicationArityMismatch, DiagnosticId::TemplateHoleIndexGap,
+    DiagnosticId::TemplateTypeArgs, DiagnosticId::TensorEdgePolicyCapture, DiagnosticId::TensorElementUnbounded,
+    DiagnosticId::TensorFormataElementCountMismatch, DiagnosticId::TensorMultiplyRequiresGlyph, DiagnosticId::TensorViewEscape,
+    DiagnosticId::ThrowRequiresAlternateExit, DiagnosticId::TopLevelStatementBesideEntry, DiagnosticId::TransferSinkRetired,
+    DiagnosticId::TypeAliasCycle, DiagnosticId::TypeMismatch, DiagnosticId::UnboundedRangeDescendingEndRetired,
+    DiagnosticId::UnboundedRangeInclusiveRefused, DiagnosticId::UnboundedRangeOutsideLoop, DiagnosticId::UnfillableTemplateHole,
+    DiagnosticId::UnionMembersDifferOnlyInPolicy, DiagnosticId::UnknownDirective, DiagnosticId::UnknownField,
+    DiagnosticId::UnknownIdentifier, DiagnosticId::UnknownLibraryModule, DiagnosticId::UnknownMethod,
+    DiagnosticId::UnknownTemplateHoleLabel, DiagnosticId::UnknownType, DiagnosticId::UnknownVariant,
+    DiagnosticId::UnmarkedIntoOwn, DiagnosticId::UnsignedParamDefaultNotUnsigned, DiagnosticId::UnsignedParamNegationRefused,
+    DiagnosticId::UnsignedParamTypeArgNotUnsigned, DiagnosticId::UnsupportedConversion, DiagnosticId::UseAfterOwn,
+    DiagnosticId::UseWhileMutablyBorrowed, DiagnosticId::VariantParentAmbiguousInTypeTest, DiagnosticId::VariantPatternArityMismatch,
+    DiagnosticId::VectorMultiplyRequiresGlyph, DiagnosticId::VectorWidthNeedsSize, DiagnosticId::VerteSourceNotConstructor,
+    DiagnosticId::WordConversionRecoveryUnsupported, DiagnosticId::WordParamDefaultNotWord, DiagnosticId::WordParamTypeArgNotWord,
+    DiagnosticId::WordsCountOutOfRange, DiagnosticId::WriteWhileBorrowed, DiagnosticId::WrongNumberOfArguments,
+    DiagnosticId::YieldRequiresGenerator,
+];
+
+fn legacy_code_phase_map() -> &'static BTreeMap<&'static str, PhaseFamily> {
+    static MAP: OnceLock<BTreeMap<&'static str, PhaseFamily>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map = BTreeMap::new();
+        for &kind in catalog_syntax::LEX_ERROR_KINDS {
+            map.insert(catalog_syntax::lex_spec(kind).code, PhaseFamily::Lex);
+        }
+        for &kind in catalog_syntax::PARSE_ERROR_KINDS {
+            map.insert(catalog_syntax::parse_spec(kind).code, PhaseFamily::Parse);
+        }
+        for &kind in catalog_semantic::SEMANTIC_ERROR_KINDS {
+            map.insert(
+                catalog_semantic::semantic_spec(kind).code,
+                PhaseFamily::Semantic,
+            );
+        }
+        for &kind in catalog_semantic::WARNING_KINDS {
+            let spec = catalog_semantic::semantic_spec(
+                radix::module::diagnostics::SemanticErrorKind::Warning(kind),
+            );
+            map.insert(spec.code, PhaseFamily::Semantic);
+        }
+        map
+    })
+}
+
+fn diagnostic_id_phase_map() -> &'static BTreeMap<DiagnosticId, &'static [PhaseFamily]> {
+    static MAP: OnceLock<BTreeMap<DiagnosticId, &'static [PhaseFamily]>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map = BTreeMap::new();
+        for &id in IO_DIAGNOSTIC_IDS {
+            map.insert(id, IO_PHASES);
+        }
+        for &id in TOOL_DIAGNOSTIC_IDS {
+            map.insert(id, TOOL_PHASES);
+        }
+        for &id in LEX_DIAGNOSTIC_IDS {
+            map.insert(id, LEX_PHASES);
+        }
+        for &id in PARSE_DIAGNOSTIC_IDS {
+            map.insert(id, PARSE_PHASES);
+        }
+        for &id in SEMANTIC_DIAGNOSTIC_IDS {
+            map.insert(id, SEMANTIC_PHASES);
+        }
+        for &id in CODEGEN_DIAGNOSTIC_IDS {
+            map.insert(id, CODEGEN_PHASES);
+        }
+        for &id in LEX_PARSE_DIAGNOSTIC_IDS {
+            map.insert(id, LEX_PARSE_PHASES);
+        }
+        for &id in PARSE_SEMANTIC_DIAGNOSTIC_IDS {
+            map.insert(id, PARSE_SEMANTIC_PHASES);
+        }
+        for &id in CODEGEN_SEMANTIC_DIAGNOSTIC_IDS {
+            map.insert(id, CODEGEN_SEMANTIC_PHASES);
+        }
+        map
+    })
+}
+
+/// Resolve all authoritative allowed [`PhaseFamily`] values for a canonical diagnostic token.
 ///
-/// Inspects legacy `CODE:issue` prefixes (`LEX*`, `PARSE*`, `SEM*`, `RESOLVE*`, `TYPE*`, `LOWER*`,
-/// `WARN*`, `MIR*`, `CODEGEN*`, `IO*`, `LOCALE*`, `PKG*`, `TOOL*`) and flat `[EWI]nnnn` entries
-/// via `radix::module::diagnostics::lookup_by_code`.
-///
-/// Because `radix_diagnostics::DiagnosticEntry` does not yet store a `DiagnosticPhase` field (and
-/// flat numbers carry no phase meaning), unmapped flat codes return `None`. Callers comparing
-/// against a captured reference row may supply exact per-token phases via
-/// [`judge_case_outcome_with_phases`].
+/// Legacy `CODE:issue` tokens are resolved from the compiler's exported syntax and semantic
+/// catalogs (`radix::module::semantic::{catalog_syntax, catalog_semantic}`) plus explicit
+/// envelope prefixes (`MIR`, `CODEGEN`, `IO`, `LOCALE`, `PKG`, `TOOL`). Flat `[EWI]nnnn` codes
+/// are resolved via `radix::module::diagnostics::lookup_by_code` against the authoritative
+/// emit-site phase table; unmapped codes return `None` and callers must fail closed.
 #[must_use]
-pub fn expected_phase_family(token: &str) -> Option<PhaseFamily> {
+pub fn expected_phase_families(token: &str) -> Option<&'static [PhaseFamily]> {
     if is_flat_diagnostic_code(token) {
         let entry = lookup_by_code(token)?;
-        return phase_family_for_diagnostic_id(entry.id);
+        return phase_families_for_diagnostic_id(entry.id);
     }
-    let prefix = token
+    let code = token
         .split_once(':')
-        .map_or(token, |(code, _)| code)
+        .map_or(token, |(prefix, _)| prefix)
         .to_ascii_uppercase();
-    if prefix.starts_with("LEX") {
-        Some(PhaseFamily::Lex)
-    } else if prefix.starts_with("PARSE") {
-        Some(PhaseFamily::Parse)
-    } else if prefix.starts_with("SEM")
-        || prefix.starts_with("RESOLVE")
-        || prefix.starts_with("TYPE")
-        || prefix.starts_with("LOWER")
-        || prefix.starts_with("WARN")
-    {
-        Some(PhaseFamily::Semantic)
-    } else if prefix.starts_with("MIR") {
-        Some(PhaseFamily::Mir)
-    } else if prefix.starts_with("CODEGEN") {
-        Some(PhaseFamily::Codegen)
-    } else if prefix.starts_with("IO") {
-        Some(PhaseFamily::Io)
-    } else if prefix.starts_with("LOCALE")
-        || prefix.starts_with("PKG")
-        || prefix.starts_with("TOOL")
-    {
-        Some(PhaseFamily::Tool)
+    if let Some(&family) = legacy_code_phase_map().get(code.as_str()) {
+        return Some(single_phase_slice(family));
+    }
+    if code.starts_with("MIR") {
+        Some(MIR_PHASES)
+    } else if code.starts_with("CODEGEN") {
+        Some(CODEGEN_PHASES)
+    } else if code.starts_with("IO") {
+        Some(IO_PHASES)
+    } else if code.starts_with("LOCALE") || code.starts_with("PKG") || code.starts_with("TOOL") {
+        Some(TOOL_PHASES)
     } else {
         None
     }
 }
 
-/// Map known central-registry [`DiagnosticId`] variants onto their [`PhaseFamily`].
+/// Resolve the primary expected [`PhaseFamily`] for a canonical diagnostic token when
+/// determinable.
+///
+/// Multi-phase diagnostics return their first allowed phase family; callers checking phase
+/// compatibility should use [`expected_phase_families`] so every valid emit phase is accepted.
+/// Unmapped tokens return `None`.
+#[must_use]
+pub fn expected_phase_family(token: &str) -> Option<PhaseFamily> {
+    expected_phase_families(token).and_then(|phases| phases.first().copied())
+}
+
+const fn single_phase_slice(family: PhaseFamily) -> &'static [PhaseFamily] {
+    match family {
+        PhaseFamily::Io => IO_PHASES,
+        PhaseFamily::Lex => LEX_PHASES,
+        PhaseFamily::Parse => PARSE_PHASES,
+        PhaseFamily::Semantic => SEMANTIC_PHASES,
+        PhaseFamily::Mir => MIR_PHASES,
+        PhaseFamily::Codegen => CODEGEN_PHASES,
+        PhaseFamily::Tool => TOOL_PHASES,
+    }
+}
+
+/// Map central-registry [`DiagnosticId`] variants onto their authoritative allowed
+/// [`PhaseFamily`] slice based on compiler emit sites.
 ///
 /// Never infers phase from numeric code ranges.
-fn phase_family_for_diagnostic_id(id: DiagnosticId) -> Option<PhaseFamily> {
-    if matches!(
-        id,
-        DiagnosticId::SourceReadFailed
-            | DiagnosticId::StdinReadFailed
-            | DiagnosticId::LoadFailed
-            | DiagnosticId::LibraryLocalePackLoadFailed
-    ) {
-        return Some(PhaseFamily::Io);
-    }
-    if matches!(
-        id,
-        DiagnosticId::LocaleKeywordSuggestion
-            | DiagnosticId::MixedScriptIdentifier
-            | DiagnosticId::LocaleSpellingDeprecated
-            | DiagnosticId::RadixAnnotationDeprecated
-            | DiagnosticId::PackageBuildFailed
-            | DiagnosticId::PackageFeatureNotYet
-            | DiagnosticId::ImportTargetBound
-            | DiagnosticId::Unresolved
-            | DiagnosticId::MissingFaberSection
-            | DiagnosticId::SignedDocumentImmutable
-    ) {
-        return Some(PhaseFamily::Tool);
-    }
-    if matches!(
-        id,
-        DiagnosticId::UnterminatedStringLiteral | DiagnosticId::UnknownEscape
-    ) {
-        return Some(PhaseFamily::Lex);
-    }
-    if matches!(
-        id,
-        DiagnosticId::ExpectedKeyword | DiagnosticId::ParseResultMissingProgram
-    ) {
-        return Some(PhaseFamily::Parse);
+fn phase_families_for_diagnostic_id(id: DiagnosticId) -> Option<&'static [PhaseFamily]> {
+    if let Some(&phases) = diagnostic_id_phase_map().get(&id) {
+        return Some(phases);
     }
     let name = id.name();
     if name.starts_with("Mir") || name.starts_with("UnsupportedMirLowering") {
-        return Some(PhaseFamily::Mir);
+        return Some(MIR_PHASES);
     }
     if name.starts_with("Codegen")
         || matches!(
@@ -594,41 +912,7 @@ fn phase_family_for_diagnostic_id(id: DiagnosticId) -> Option<PhaseFamily> {
             Some(RefusalClass::NotYet | RefusalClass::Never)
         )
     {
-        return Some(PhaseFamily::Codegen);
-    }
-    if matches!(
-        id,
-        DiagnosticId::FormatTypeUnsupported
-            | DiagnosticId::ConversionViaUnknownHint
-            | DiagnosticId::ConversionViaMissingHint
-            | DiagnosticId::UnsupportedConversion
-            | DiagnosticId::TypeMismatch
-            | DiagnosticId::ExpressionTypeMismatch
-            | DiagnosticId::ExpressionTypeMismatchArity
-            | DiagnosticId::PureCaptureMutationForbidden
-            | DiagnosticId::StoreConstantOutOfRange
-            | DiagnosticId::SemanticResultMissingAccessFacts
-            | DiagnosticId::SemanticResultMissingHir
-            | DiagnosticId::WriteWhileBorrowed
-            | DiagnosticId::AssignThroughRef
-            | DiagnosticId::PossiblyUninitialized
-            | DiagnosticId::BoundedBufferCapture
-            | DiagnosticId::BoundedBufferNamedPlace
-            | DiagnosticId::ExplicitValueNeedsMarker
-            | DiagnosticId::LoopCollectionShapeChange
-            | DiagnosticId::BitsConversionWidthMismatch
-            | DiagnosticId::BitsViaClauseNotAllowed
-            | DiagnosticId::MathWordShadowed
-            | DiagnosticId::OutputWordShadowed
-            | DiagnosticId::ForLoopLockstepLengthMismatch
-            | DiagnosticId::LaneIndependenceUnproven
-            | DiagnosticId::ReductionBodyEffect
-            | DiagnosticId::ReductionLockstepUnsupported
-            | DiagnosticId::ScanOperatorUnsupported
-            | DiagnosticId::KernelFragmentModeRetired
-            | DiagnosticId::LockstepAndRetired
-    ) {
-        return Some(PhaseFamily::Semantic);
+        return Some(CODEGEN_PHASES);
     }
     None
 }
@@ -969,18 +1253,37 @@ fn judge_expected_source_reject(
     let mut failures = Vec::new();
 
     for token in expected_tokens {
-        let expected_phase = expected_phases
+        let expected_families: Option<&[PhaseFamily]> = expected_phases
             .and_then(|map| map.get(token).copied())
-            .or_else(|| expected_phase_family(token));
+            .map(single_phase_slice)
+            .or_else(|| expected_phase_families(token));
+        let expected_phase = expected_families.and_then(|families| families.first().copied());
 
         let matching_source: Vec<&RecordedDiagnostic> = source_error_diags
             .iter()
             .filter(|diag| diagnostic_matches_token(diag, token))
             .collect();
 
+        if expected_families.is_none() {
+            let observed = matching_source.first().copied().or_else(|| {
+                post_source_error_diags
+                    .iter()
+                    .find(|diag| diagnostic_matches_token(diag, token))
+            });
+            details.push(ExpectedRejectDetail {
+                token: token.clone(),
+                expected_phase: None,
+                matched_phase: observed.map(|diag| diag.phase.clone()),
+                matched_code: observed.and_then(|diag| diag.code.clone()),
+                status: TokenMatchStatus::UnmappedPhase,
+            });
+            failures.push(format!("{token}: unmapped expected phase (fail-closed)"));
+            continue;
+        }
+
         if let Some(matched) = matching_source
             .iter()
-            .find(|diag| phase_is_compatible(expected_phase, &diag.phase))
+            .find(|diag| phase_is_compatible(expected_families, &diag.phase))
         {
             details.push(ExpectedRejectDetail {
                 token: token.clone(),
@@ -1003,7 +1306,7 @@ fn judge_expected_source_reject(
             failures.push(format!(
                 "{token}: wrong phase '{}' (expected {})",
                 wrong_phase_diag.phase,
-                expected_phase.map_or("source phase", PhaseFamily::as_str)
+                format_expected_phases(expected_families)
             ));
             continue;
         }
@@ -1182,14 +1485,26 @@ fn diagnostic_matches_token(diag: &RecordedDiagnostic, expected: &str) -> bool {
     false
 }
 
-/// Check strict phase-family compatibility between an expected phase and observed phase label.
-fn phase_is_compatible(expected: Option<PhaseFamily>, observed_phase: &str) -> bool {
+/// Check strict phase-family compatibility between expected phase families and an observed phase
+/// label. Fails closed when `expected` is `None`.
+fn phase_is_compatible(expected: Option<&[PhaseFamily]>, observed_phase: &str) -> bool {
     let Some(observed) = PhaseFamily::from_phase(observed_phase) else {
         return false;
     };
+    let Some(expected_families) = expected else {
+        return false;
+    };
+    expected_families.contains(&observed)
+}
+
+fn format_expected_phases(expected: Option<&[PhaseFamily]>) -> String {
     match expected {
-        Some(expected_family) => observed == expected_family,
-        None => observed.is_source_phase(),
+        Some(families) if !families.is_empty() => families
+            .iter()
+            .map(|family| family.as_str())
+            .collect::<Vec<_>>()
+            .join("|"),
+        _ => "unmapped".to_owned(),
     }
 }
 
