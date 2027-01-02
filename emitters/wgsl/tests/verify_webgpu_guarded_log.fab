@@ -1,0 +1,867 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end WebGPU browser verifier for guarded natural logarithms and
+# partial-workgroup sentinel isolation over reflection-driven WGSL kernels.
+
+import from "faber:console"
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:process"
+import from "faber:value"
+
+const float LOG_FLOOR = 1.0e-6
+const float SENTINEL_VALUE = -999.0
+const float LOG_TOLERANCE = 1.0e-5
+
+@ public
+class CliConfig {
+    let string faber_bin
+    let string plugin_bin
+    let string library_home
+    let string node_bin
+    let string chrome_bin
+    let string naga_bin
+    let bool naga_explicit
+}
+
+@ public
+class LaunchGeometry {
+    let list<signed> workgroup_size
+    let list<signed> dispatch_workgroups
+    let signed total_lanes
+}
+
+@ public
+class HarnessResult {
+    let string status
+    let signed exit_code
+    let string browser_ua
+    let string adapter_vendor
+    let string adapter_arch
+    let bool adapter_fallback
+    let string entry
+    let string dispatch_workgroups
+    let string output_buffer
+    let signed output_count
+    let float max_abs_error
+    let signed mismatches
+    let signed sentinel_mismatches
+    let string sample_actual
+    let string validation_errors
+    let string error
+    let string reason
+}
+
+class BufferSummary {
+    let signed count
+    let float max_err
+    let signed mismatches
+    let signed sentinel_mismatches
+    let string sample
+}
+
+@ public
+class BuiltLogJob {
+    let value job_value
+    let string input_name
+    let string output_name
+    let string entry
+    let LaunchGeometry geometry
+    let list<float> inputs
+    let list<float> expected_outputs
+}
+
+fn io_error_text(fault.IoFault err) → string {
+    match err {
+        case fault.IoFault.NotFound let p then return "not found: §"(p)
+        case fault.IoFault.Permission let p then return "permission denied: §"(p)
+        case fault.IoFault.IsADirectory let p then return "is a directory: §"(p)
+        case fault.IoFault.NotADirectory let p then return "not a directory: §"(p)
+        default then return "I/O error"
+    }
+}
+
+fn resolve_tests_dir() → string {
+    let string ∪ none script ← process.script_path()
+
+    if script ⊭ none then return path.parent(script)
+
+    return path.join(["emitters", "wgsl", "tests"])
+}
+
+fn take_flag_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    require idx + 1 ≺ args.length() throw "§ requires a value"(flag)
+    let string val ← args[idx + 1]
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn split_eq_flag(string arg, string prefix, string flag) → string ⇥ string {
+    let string val ← arg.slice(prefix.length(), arg.length()) ⊥ ""
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn apply_flag_value(string flag, string val, mut list<string> opts, mut bool naga_explicit) → void ⇥ string {
+    switch flag {
+        case "--faber" then opts[0] ← val
+        case "--plugin" then opts[1] ← val
+        case "--library-home" then opts[2] ← val
+        case "--node" then opts[3] ← val
+        case "--chrome" then opts[4] ← val
+        case "--naga" {
+            opts[5] ← val
+            naga_explicit ← true
+        }
+        default then throw "unknown argument: §"(flag)
+    }
+}
+
+fn parse_eq_option(string arg, mut list<string> opts, mut bool naga_explicit) → bool ⇥ string {
+    let list<string> flags ← ["--faber", "--plugin", "--library-home", "--node", "--chrome", "--naga"]
+
+    for from flags let flag {
+        let string prefix ← "§="(flag)
+
+        if arg.starts_with(prefix) {
+            let string val ← split_eq_flag(arg, prefix, flag)
+            apply_flag_value(flag, val, mut opts, mut naga_explicit)
+            return true
+        }
+    }
+
+    return false
+}
+
+fn parse_cli_step(list<string> args, signed idx, mut list<string> opts, mut bool naga_explicit) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if parse_eq_option(arg, mut opts, mut naga_explicit) then return idx + 1
+
+    let string val ← take_flag_value(args, idx, arg)
+    apply_flag_value(arg, val, mut opts, mut naga_explicit)
+    return idx + 2
+}
+
+@ public
+fn parse_cli(list<string> args) → CliConfig ⇥ string {
+    let string plugin_default ← process.read_env("FABER_EMIT_WGSL_BIN") ⁇ "faber-emit-wgsl"
+    let string naga_default ← process.read_env("NAGA") ⁇ "naga"
+    mut list<string> opts ← ["faber", plugin_default, "native", "node", "", naga_default]
+    mut bool naga_explicit ← false
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        i ← parse_cli_step(args, i, mut opts, mut naga_explicit)
+    }
+
+    return CliConfig { faber_bin ← opts[0], plugin_bin ← opts[1], library_home ← opts[2], node_bin ← opts[3], chrome_bin ← opts[4], naga_bin ← opts[5], naga_explicit ← naga_explicit }
+}
+
+@ public
+fn build_guarded_log_inputs(unsigned count, float floor_val) → list<float> ⇥ string {
+    require count ≽ 16 throw "expected at least 16 inputs for landmark coverage, got §"(count)
+    let list<float> landmarks ← [0.0, -0.5, 1.0e-9, 0.5 * floor_val, floor_val, 2.0 * floor_val, 0.25, 0.5, 1.0, 2.0, 2.718281828459045, 10.0, 100.0, -10.0]
+    mut list<float> values ← []
+
+    for from landmarks let item {
+        values.append(item)
+    }
+
+    let unsigned tail_start ← count - 2
+
+    for range landmarks.length() ‥ (tail_start ↦ signed ⊥ 0) let idx {
+        let signed k ← idx % 5
+        mut float sample ← 1.0
+
+        switch k {
+            case 0 then sample ← -((idx ↦ float) * 0.25)
+            case 1 then sample ← floor_val * (0.1 + (idx % 7 ↦ float) * 0.1)
+            case 2 then sample ← floor_val * (1.5 + (idx % 9 ↦ float))
+            case 3 then sample ← 0.1 + (idx % 15 ↦ float) * 0.06
+            default then sample ← 1.25 + (idx % 31 ↦ float) * 0.75
+        }
+
+        values.append(sample)
+    }
+
+    # Distinct non-trivial values on the final two valid lanes (e.g. 512 and 513).
+    values.append(7.5)
+    values.append(0.125)
+    return values
+}
+
+@ public
+fn reference_guarded_log(list<float> inputs, float floor_val) → list<float> ⇥ string {
+    let f32 floor_f32 ↤ floor_val
+    mut list<float> out ← []
+
+    for from inputs at [idx] let x {
+        let f32 x_f32 ↤ x
+        let float clamped ← when x_f32 ≻ floor_f32 then x_f32 ↦ float else floor_f32 ↦ float
+        let float y ← ln clamped
+        require y.finite() throw "non-finite reference log at lane § for input §"(idx, x)
+        out.append(y)
+    }
+
+    return out
+}
+
+fn float_list_to_value(list<float> xs) → value {
+    mut list<value> out ← []
+
+    for from xs let x {
+        out.append(x ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn padded_input_values(list<float> inputs, unsigned total_lanes, float pad_val) → value {
+    mut list<value> out ← []
+
+    for from inputs let x {
+        out.append(x ↦ value)
+    }
+
+    if total_lanes ≻ inputs.length() ↦ unsigned ⊥ 0 {
+        let unsigned extra ← total_lanes - (inputs.length() ↦ unsigned ⊥ 0)
+
+        for exclusive extra {
+            out.append(pad_val ↦ value)
+        }
+    }
+
+    return out ↦ value
+}
+
+fn fill_float_value_list(unsigned count, float fill_val) → value {
+    mut list<value> out ← []
+
+    for exclusive count {
+        out.append(fill_val ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn clone_map(value obj, string label) → map<string, value> ⇥ string {
+    require obj ⊨ map<string, value> throw "expected JSON object for §"(label)
+
+    do {
+        let map<string, value> src ↤ obj
+        mut map<string, value> copy_map ← empty
+
+        for ref src let k {
+            copy_map[k] ← src[k]
+        }
+
+        return copy_map
+    }
+    catch err {
+        throw "failed to clone map for §: §"(label, err)
+    }
+}
+
+fn clone_list(value arr, string label) → list<value> ⇥ string {
+    require arr ⊨ list<value> throw "expected JSON array for §"(label)
+
+    do {
+        let list<value> src ↤ arr
+        mut list<value> copy_list ← []
+
+        for from src let item {
+            copy_list.append(item)
+        }
+
+        return copy_list
+    }
+    catch err {
+        throw "failed to clone list for §: §"(label, err)
+    }
+}
+
+fn stringify_value(value v) → string ⇥ string {
+    do {
+        let json doc ↤ v
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        throw "failed to serialize JSON value: §"(err)
+    }
+}
+
+fn parse_json_value(string raw, string label) → value ⇥ string {
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value v ↤ doc
+        return v
+    }
+    catch err {
+        throw "invalid § JSON: §"(label, err)
+    }
+}
+
+fn read_positive_triple(value arr_val, string label) → list<signed> ⇥ string {
+    let list<value> items ← clone_list(arr_val, label)
+    require items.length() ≡ 3 throw "§ must have 3 dimensions, got §"(label, items.length())
+    mut list<signed> dims ← []
+
+    for from items at [i] let item {
+        require value.is_int(item) throw "§[§] must be an integer"(label, i)
+        let signed n ↤ item ⊥ 0
+        require n ≻ 0 throw "§[§] must be positive, got §"(label, i, n)
+        dims.append(n)
+    }
+
+    return dims
+}
+
+@ public
+fn extract_launch_geometry(value refl) → LaunchGeometry ⇥ string {
+    require refl ⊨ map<string, value> throw "reflection must be a JSON object"
+    let list<signed> wg ← read_positive_triple(value.get(refl, "workgroup_size"), "reflection.workgroup_size")
+    let list<signed> grid ← read_positive_triple(value.get(refl, "dispatch_workgroups"), "reflection.dispatch_workgroups")
+    let value total_val ← value.get(refl, "total_lanes")
+    require value.is_int(total_val) throw "reflection.total_lanes must be an integer"
+    let signed total_lanes ↤ total_val ⊥ 0
+    let signed expected_total ← wg[0] * wg[1] * wg[2] * grid[0] * grid[1] * grid[2]
+    require total_lanes ≡ expected_total throw "reflection.total_lanes (§) != workgroup * dispatch (§)"(total_lanes, expected_total)
+    return LaunchGeometry { workgroup_size ← wg, dispatch_workgroups ← grid, total_lanes ← total_lanes }
+}
+
+fn build_output_expected_spec(list<float> expected_outputs, unsigned logical_count, unsigned total_lanes) → map<string, value> {
+    mut map<string, value> exp_desc ← empty
+    exp_desc["values"] ← float_list_to_value(expected_outputs)
+    exp_desc["tolerance"] ↤ LOG_TOLERANCE
+
+    if total_lanes ≻ logical_count {
+        exp_desc["sentinel_start"] ↤ logical_count ↦ signed ⊥ 0
+        exp_desc["sentinel_value"] ↤ SENTINEL_VALUE
+    }
+
+    return exp_desc
+}
+
+@ public
+fn build_guarded_log_job(string envelope_json, list<float> inputs, float floor_val) → BuiltLogJob ⇥ string {
+    let value env ← parse_json_value(envelope_json, "emitter envelope")
+    let string wgsl ↤ (value.get(env, "wgsl")) ⊥ ""
+    require wgsl.length() ≻ 0 throw "emitter envelope missing non-empty `wgsl`"
+    let value refl ← value.get(env, "reflection")
+    require refl ⊨ map<string, value> throw "emitter envelope missing `reflection` object"
+    let string entry ↤ (value.get(refl, "entry")) ⊥ ""
+    require entry.length() ≻ 0 throw "reflection missing non-empty `entry`"
+
+    let LaunchGeometry geom ← extract_launch_geometry(refl)
+    let unsigned logical_count ↤ (inputs.length()) ⊥ 0
+    let unsigned total_lanes ↤ geom.total_lanes ⊥ 0
+    require total_lanes ≽ logical_count throw "reflection.total_lanes (§) < logical input count (§)"(total_lanes, logical_count)
+
+    let list<float> expected_outputs ← reference_guarded_log(inputs, floor_val)
+    let list<value> bindings ← clone_list(value.get(refl, "bindings"), "reflection.bindings")
+    require bindings.length() ≡ 2 throw "expected 2 reflected storage bindings, got §"(bindings.length())
+
+    mut string input_name ← ""
+    mut string output_name ← ""
+    mut map<string, value> buffers_map ← empty
+    mut map<string, value> expected_map ← empty
+
+    for from bindings let b {
+        let string lname ↤ (value.get(b, "logical_name")) ⊥ ""
+        let string access ↤ (value.get(b, "access")) ⊥ ""
+        let string elem_type ↤ (value.get(b, "element_type")) ⊥ ""
+        require lname.length() ≻ 0 throw "reflected binding missing `logical_name`"
+        require elem_type ≡ "f32" throw "expected f32 binding `§`, got `§`"(lname, elem_type)
+
+        if access ≡ "read" {
+            require input_name ≡ "" throw "duplicate read binding: §"(lname)
+            input_name ← lname
+            mut map<string, value> desc ← empty
+            desc["type"] ↤ elem_type
+
+            # Pad excess tail lanes with valid 1.0 so unguarded invocations would overwrite output sentinels.
+            desc["values"] ← padded_input_values(inputs, total_lanes, 1.0)
+            buffers_map[lname] ↤ desc
+        }
+        elif access ≡ "read_write" {
+            require output_name ≡ "" throw "duplicate read_write binding: §"(lname)
+            output_name ← lname
+            mut map<string, value> desc ← empty
+            desc["type"] ↤ elem_type
+            desc["values"] ← fill_float_value_list(total_lanes, SENTINEL_VALUE)
+            desc["readback"] ↤ true
+            buffers_map[lname] ↤ desc
+            expected_map[lname] ↤ build_output_expected_spec(expected_outputs, logical_count, total_lanes)
+        }
+        else {
+            throw "unexpected binding access `§` on `§`"(access, lname)
+        }
+    }
+
+    require input_name.length() ≻ 0 throw "reflection missing read input binding"
+    require output_name.length() ≻ 0 throw "reflection missing read_write output binding"
+
+    mut map<string, value> job_map ← empty
+    job_map["wgsl"] ↤ wgsl
+    job_map["reflection"] ← refl
+    job_map["buffers"] ↤ buffers_map
+    job_map["expected"] ↤ expected_map
+    return BuiltLogJob { job_value ↤ job_map, input_name ← input_name, output_name ← output_name, entry ← entry, geometry ← geom, inputs ← inputs, expected_outputs ← expected_outputs }
+}
+
+@ public
+fn corrupt_sentinel_slot(value job_val, string buffer_name, signed slot_index, float altered_val) → value ⇥ string {
+    mut map<string, value> job_map ← clone_map(job_val, "job")
+    mut map<string, value> bufs_map ← clone_map(job_map.get("buffers") ⁇ null, "job.buffers")
+    require bufs_map.has(buffer_name) throw "missing buffer `§`"(buffer_name)
+    mut map<string, value> buf_desc ← clone_map(bufs_map.get(buffer_name) ⁇ null, "job.buffers[buf]")
+    mut list<value> vals ← clone_list(buf_desc.get("values") ⁇ null, "buffer.values")
+    require slot_index ≽ 0 and slot_index ≺ vals.length() throw "slot_index § out of bounds"(slot_index)
+    vals[slot_index] ↤ altered_val
+    buf_desc["values"] ↤ vals
+    bufs_map[buffer_name] ↤ buf_desc
+    job_map["buffers"] ↤ bufs_map
+    return job_map ↦ value
+}
+
+@ public
+fn corrupt_expected_value(value job_val, string buffer_name, signed value_index, float delta) → value ⇥ string {
+    mut map<string, value> job_map ← clone_map(job_val, "job")
+    mut map<string, value> exp_map ← clone_map(job_map.get("expected") ⁇ null, "job.expected")
+    require exp_map.has(buffer_name) throw "missing expected buffer `§`"(buffer_name)
+    mut map<string, value> buf_exp ← clone_map(exp_map.get(buffer_name) ⁇ null, "job.expected[buf]")
+    mut list<value> vals ← clone_list(buf_exp.get("values") ⁇ null, "expected.values")
+    require value_index ≽ 0 and value_index ≺ vals.length() throw "value_index § out of bounds"(value_index)
+    let float cur ↤ vals[value_index] ⊥ 0.0
+    vals[value_index] ↤ cur + delta
+    buf_exp["values"] ↤ vals
+    exp_map[buffer_name] ↤ buf_exp
+    job_map["expected"] ↤ exp_map
+    return job_map ↦ value
+}
+
+fn format_number_list(value list_val) → string {
+    if list_val ⊭ list<value> then return "[]"
+
+    let list<value> items ← clone_list(list_val, "list") ⊥ []
+    mut list<string> parts ← []
+
+    for from items let item {
+        if item ⊨ signed {
+            let signed n ↤ item ⊥ 0
+            parts.append("§"(n))
+        }
+        elif item ⊨ float {
+            let float f ↤ item ⊥ 0.0
+            parts.append("§"(f))
+        }
+        else {
+            parts.append("?")
+        }
+    }
+
+    return "[§]"(parts.join(", "))
+}
+
+fn format_string_list(value list_val) → string {
+    if list_val ⊭ list<value> then return ""
+
+    let list<value> items ← clone_list(list_val, "strings") ⊥ []
+    mut list<string> parts ← []
+
+    for from items let item {
+        let string s ↤ item ⊥ ""
+
+        if s.length() ≻ 0 {
+            parts.append(s)
+        }
+    }
+
+    return parts.join("; ")
+}
+
+fn extract_buffer_summary(value buffers_val, string output_name) → BufferSummary {
+    if buffers_val ⊭ map<string, value> then return BufferSummary { count ← 0, max_err ← 0.0, mismatches ← 0, sentinel_mismatches ← 0, sample ← "[]" }
+
+    let value buf_val ← value.get(buffers_val, output_name)
+
+    if buf_val ⊭ map<string, value> then return BufferSummary { count ← 0, max_err ← 0.0, mismatches ← 0, sentinel_mismatches ← 0, sample ← "[]" }
+
+    let signed count ↤ (value.get(buf_val, "count")) ⊥ 0
+    let float max_err ↤ (value.get(buf_val, "max_abs_error")) ⊥ 0.0
+    let signed mismatches ↤ (value.get(buf_val, "mismatches")) ⊥ 0
+    let signed sent_mm ↤ (value.get(buf_val, "sentinel_mismatches")) ⊥ 0
+    let string sample ← format_number_list(value.get(buf_val, "sample_actual"))
+    return BufferSummary { count ← count, max_err ← max_err, mismatches ← mismatches, sentinel_mismatches ← sent_mm, sample ← sample }
+}
+
+@ public
+fn classify_harness_result(signed exit_code, string stdout_text, string output_name) → HarnessResult ⇥ string {
+    let string trimmed ← stdout_text.trim()
+    require trimmed.length() ≻ 0 throw "WebGPU harness produced empty stdout (exit §)"(exit_code)
+    let value res ← parse_json_value(trimmed, "harness result")
+    require res ⊨ map<string, value> throw "harness result must be a JSON object"
+    let string status ↤ (value.get(res, "status")) ⊥ ""
+    require status ∈ ["PASS", "FAIL", "UNAVAILABLE"] throw "unexpected harness status `§`"(status)
+
+    let value browser_val ← value.get(res, "browser")
+    let string browser_ua ↤ (value.get(browser_val, "userAgent")) ⊥ ""
+    let value adapter_val ← value.get(res, "adapter")
+    let string vendor ↤ (value.get(adapter_val, "vendor")) ⊥ ""
+    let string arch ↤ (value.get(adapter_val, "architecture")) ⊥ ""
+    let bool fallback ↤ (value.get(adapter_val, "isFallbackAdapter")) ⊥ false
+    let string entry ↤ (value.get(res, "entry")) ⊥ ""
+    let string dispatch ← format_number_list(value.get(res, "dispatch_workgroups"))
+    let string val_errs ← format_string_list(value.get(res, "validation_errors"))
+    let string err_msg ↤ (value.get(res, "error")) ⊥ ""
+    let string reason ↤ (value.get(res, "reason")) ⊥ ""
+    let BufferSummary buf_info ← extract_buffer_summary(value.get(res, "buffers"), output_name)
+
+    return HarnessResult { status ← status, exit_code ← exit_code, browser_ua ← browser_ua, adapter_vendor ← vendor, adapter_arch ← arch, adapter_fallback ← fallback, entry ← entry, dispatch_workgroups ← dispatch, output_buffer ← output_name, output_count ← buf_info.count, max_abs_error ← buf_info.max_err, mismatches ← buf_info.mismatches, sentinel_mismatches ← buf_info.sentinel_mismatches, sample_actual ← buf_info.sample, validation_errors ← val_errs, error ← err_msg, reason ← reason }
+}
+
+fn emit_kir_for_fab(CliConfig cfg, string fab_path) → string ⇥ string {
+    mut list<string> cmd ← [cfg.faber_bin, "emit"]
+
+    if cfg.library_home.length() ≻ 0 {
+        cmd.append("--library-home")
+        cmd.append(cfg.library_home)
+    }
+
+    cmd.extend(["-t", "kir", "--kir-target", "wgsl", fab_path])
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.faber_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "faber emit kir failed for § (exit §): §"(fab_path, status, stderr_text)
+    return stdout_text
+}
+
+fn emit_wgsl_json_envelope(CliConfig cfg, string kir_text) → string ⇥ string {
+    let list<string> cmd ← [cfg.plugin_bin, "emit", "--input-tier", "kir", "--json", "-"]
+    let process.CaptureOptions opts ← process.CaptureOptions { stdin ← kir_text }
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(cmd, opts)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.plugin_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "WGSL plugin emit --json failed (exit §): §"(status, stderr_text)
+    return stdout_text
+}
+
+fn validate_wgsl_with_naga(CliConfig cfg, string tmp_dir, string label, string envelope_json) → void ⇥ string {
+    let value env ← parse_json_value(envelope_json, "emitter envelope")
+    let string wgsl ↤ (value.get(env, "wgsl")) ⊥ ""
+    require wgsl.length() ≻ 0 throw "emitter envelope missing `wgsl` for naga check"
+    let string wgsl_path ← path.join([tmp_dir, "§.wgsl"(label)])
+
+    do {
+        fs.write_file(wgsl_path, wgsl)
+    }
+    catch err {
+        throw "failed to write temp WGSL for §: §"(label, io_error_text(err))
+    }
+
+    mut value res ← null
+
+    do {
+        res ← process.capture([cfg.naga_bin, wgsl_path])
+    }
+    catch err {
+        if ¬ cfg.naga_explicit and err ⊨ fault.IoFault.NotFound {
+            console.out ⇇ "SKIP naga-static: fixture=§ (`§` not found)\n"(label, cfg.naga_bin)
+            return
+        }
+
+        throw "failed to run naga `§` for §: §"(cfg.naga_bin, label, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 and stderr_text.trim().length() ≡ 0 throw "naga static validation failed for § (exit §): §"(label, status, stderr_text.trim())
+    console.out ⇇ "PASS naga-static: fixture=§ validator=§\n"(label, cfg.naga_bin)
+}
+
+fn run_webgpu_job(CliConfig cfg, string runner_js, string job_path, value job_val, string output_name) → HarnessResult ⇥ string {
+    let string job_json ← stringify_value(job_val)
+
+    do {
+        fs.write_file(job_path, job_json)
+    }
+    catch err {
+        throw "failed to write job file §: §"(job_path, io_error_text(err))
+    }
+
+    mut list<string> cmd ← [cfg.node_bin, runner_js, "--job", job_path]
+
+    if cfg.chrome_bin.length() ≻ 0 {
+        cmd.append("--chrome")
+        cmd.append(cfg.chrome_bin)
+    }
+
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.node_bin, io_error_text(err))
+    }
+
+    let signed exit_code ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+
+    do {
+        return classify_harness_result(exit_code, stdout_text, output_name)
+    }
+    catch err {
+        throw "§ (stderr: §)"(err, stderr_text.trim())
+    }
+}
+
+fn verify_fixture(CliConfig cfg, string tests_dir, string runner_js, string tmp_dir, string fixture_name, unsigned logical_count) → BuiltLogJob ⇥ string {
+    let string fab_path ← path.join([tests_dir, "fixtures", "kir", "§.fab"(fixture_name)])
+    let string kir_text ← emit_kir_for_fab(cfg, fab_path)
+    let string env_json ← emit_wgsl_json_envelope(cfg, kir_text)
+    validate_wgsl_with_naga(cfg, tmp_dir, fixture_name, env_json)
+
+    let list<float> inputs ← build_guarded_log_inputs(logical_count, LOG_FLOOR)
+    let BuiltLogJob built ← build_guarded_log_job(env_json, inputs, LOG_FLOOR)
+    let string job_path ← path.join([tmp_dir, "§_pass.json"(fixture_name)])
+    let HarnessResult res ← run_webgpu_job(cfg, runner_js, job_path, built.job_value, built.output_name)
+
+    if res.status ≡ "UNAVAILABLE" then throw "UNAVAILABLE: §"(res.reason)
+
+    require res.exit_code ≡ 0 and res.status ≡ "PASS" throw "§ expected WebGPU PASS (exit 0), got § (exit §): §"(fixture_name, res.status, res.exit_code, res.error)
+    require res.mismatches ≡ 0 throw "§ reported § valid-lane mismatches"(fixture_name, res.mismatches)
+    require res.sentinel_mismatches ≡ 0 throw "§ reported § sentinel mismatches"(fixture_name, res.sentinel_mismatches)
+    require res.max_abs_error ≼ LOG_TOLERANCE throw "§ max_abs_error § exceeds tolerance §"(fixture_name, res.max_abs_error, LOG_TOLERANCE)
+
+    let signed idx_a ← (logical_count ↦ signed ⊥ 0) - 2
+    let signed idx_b ← (logical_count ↦ signed ⊥ 0) - 1
+    let signed sentinel_slots ← built.geometry.total_lanes - (logical_count ↦ signed ⊥ 0)
+
+    console.out ⇇ "PASS webgpu-exec (non-Naga): fixture=§ entry=§ workgroup=§ dispatch=§ total_lanes=§ buffer_count=§ adapter=§/§ fallback=§ max_abs_error=§ (tol=§) mismatches=§ sentinel_mismatches=§ (sentinel_slots=§)\n"(fixture_name, res.entry, built.geometry.workgroup_size, res.dispatch_workgroups, built.geometry.total_lanes, res.output_count, res.adapter_vendor, res.adapter_arch, res.adapter_fallback, res.max_abs_error, LOG_TOLERANCE, res.mismatches, res.sentinel_mismatches, sentinel_slots)
+    console.out ⇇ "  final_two_valid_lanes: lane[§]=(in=§, ref_ln=§), lane[§]=(in=§, ref_ln=§) sample_actual[0..7]=§\n"(idx_a, built.inputs[idx_a], built.expected_outputs[idx_a], idx_b, built.inputs[idx_b], built.expected_outputs[idx_b], res.sample_actual)
+    console.out ⇇ "  browser: §\n"(res.browser_ua)
+    return built
+}
+
+fn verify_negative_control(CliConfig cfg, string runner_js, string tmp_dir, string label, value bad_job, string output_name, bool expect_sentinel_mismatch) → void ⇥ string {
+    let string job_path ← path.join([tmp_dir, "neg_§.json"(label)])
+    let HarnessResult res ← run_webgpu_job(cfg, runner_js, job_path, bad_job, output_name)
+
+    if res.status ≡ "UNAVAILABLE" then throw "UNAVAILABLE: §"(res.reason)
+
+    require res.exit_code ≡ 1 and res.status ≡ "FAIL" throw "negative control `§` expected FAIL (exit 1), got § (exit §)"(label, res.status, res.exit_code)
+
+    if expect_sentinel_mismatch {
+        require res.sentinel_mismatches ≻ 0 throw "negative control `§` expected sentinel_mismatches > 0, got §"(label, res.sentinel_mismatches)
+    }
+    else {
+        require res.mismatches ≻ 0 throw "negative control `§` expected mismatches > 0, got §"(label, res.mismatches)
+    }
+
+    let string diag ← when res.error.length() ≻ 0 then res.error else res.validation_errors
+    require diag.length() ≻ 0 throw "negative control `§` failed without diagnostic message"(label)
+    console.out ⇇ "PASS negative-control [§]: status=§ exit=§ mismatches=§ sentinel_mismatches=§ diagnostic=§\n"(label, res.status, res.exit_code, res.mismatches, res.sentinel_mismatches, diag)
+}
+
+fn run_all_checks(CliConfig cfg, string tests_dir, string runner_js, string tmp_dir) → void ⇥ string {
+    let BuiltLogJob job64 ← verify_fixture(cfg, tests_dir, runner_js, tmp_dir, "guarded_log_64", 64)
+    require job64.geometry.total_lanes ≡ 64 throw "expected exact-group control total_lanes=64, got §"(job64.geometry.total_lanes)
+
+    let BuiltLogJob job514 ← verify_fixture(cfg, tests_dir, runner_js, tmp_dir, "guarded_log_514", 514)
+    require job514.geometry.total_lanes ≻ 514 throw "expected partial-workgroup total_lanes > 514, got §"(job514.geometry.total_lanes)
+
+    # Negative control 1: alter sentinel fill at slot 514 while expecting -999.0 -> sentinel_mismatches > 0.
+    let value bad_sentinel ← corrupt_sentinel_slot(job514.job_value, job514.output_name, 514, -998.0)
+    verify_negative_control(cfg, runner_js, tmp_dir, "sentinel_mismatch_514", bad_sentinel, job514.output_name, true)
+
+    # Negative control 2: alter valid lane 513 (final valid lane in partial workgroup) -> valid-lane mismatch.
+    let value bad_lane_513 ← corrupt_expected_value(job514.job_value, job514.output_name, 513, 1.0)
+    verify_negative_control(cfg, runner_js, tmp_dir, "valid_lane_513_mismatch", bad_lane_513, job514.output_name, false)
+}
+
+main {
+    mut string tmp_dir ← ""
+
+    do {
+        let CliConfig cfg ← parse_cli(process.argv())
+        let string tests_dir ← resolve_tests_dir()
+        let string runner_js ← path.join([tests_dir, "webgpu_harness", "run_webgpu.mjs"])
+
+        do {
+            tmp_dir ← fs.create_temp_dir("", "wgsl_guarded_log_")
+        }
+        catch err {
+            throw "failed to create temp dir: §"(io_error_text(err))
+        }
+
+        run_all_checks(cfg, tests_dir, runner_js, tmp_dir)
+        fs.remove_tree(tmp_dir) ⊥ pass
+    }
+    catch err {
+        if tmp_dir.length() ≻ 0 {
+            fs.remove_tree(tmp_dir) ⊥ pass
+        }
+
+        let string msg ↤ err
+
+        if msg.starts_with("UNAVAILABLE:") {
+            console.err ⇇ "§\n"(msg)
+            process.exit_process(3)
+        }
+
+        console.err ⇇ "error: §\n"(msg)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "faber:json" let test_json
+import from "faber:value" let test_value
+import from "./verify_webgpu_guarded_log" let { BuiltLogJob, CliConfig, HarnessResult, LaunchGeometry, build_guarded_log_inputs, build_guarded_log_job, classify_harness_result, corrupt_expected_value, corrupt_sentinel_slot, extract_launch_geometry, parse_cli, reference_guarded_log }
+
+fn synthetic_log_envelope(string entry, signed wg_x, signed grid_x, signed total_lanes) → string {
+    return «{"schema":1,"target":"wgsl","wgsl":"@compute @workgroup_size(§, 1, 1)\nfn §() {}\n","reflection":{"schema":1,"target":"wgsl","entry":§,"workgroup_size":[§,1,1],"dispatch_workgroups":[§,1,1],"total_lanes":§,"bindings":[{"logical_name":"b0","group":0,"binding":0,"address_space":"storage","access":"read","element_type":"f32","elem_stride_bytes":4},{"logical_name":"b1","group":0,"binding":1,"address_space":"storage","access":"read_write","element_type":"f32","elem_stride_bytes":4}]}}»(wg_x, entry, «"§"»(entry), wg_x, grid_x, total_lanes)
+}
+
+test "builds landmark inputs and finite guarded-log reference" {
+    let list<float> xs ← build_guarded_log_inputs(514, 1.0e-6) ⊥ []
+    assert xs.length() ≡ 514
+    assert xs[0] ≡ 0.0
+    assert xs[1] ≡ -0.5
+    assert xs[2] ≡ 1.0e-9
+    assert xs[4] ≡ 1.0e-6
+    assert xs[8] ≡ 1.0
+    assert xs[9] ≡ 2.0
+    assert xs[12] ≡ 100.0
+    assert xs[512] ≢ xs[513]
+
+    let list<float> refs ← reference_guarded_log(xs, 1.0e-6) ⊥ []
+    assert refs.length() ≡ 514
+    assert refs[0] ≡ refs[4]
+    assert refs[1] ≡ refs[4]
+    assert refs[2] ≡ refs[4]
+    assert refs[8] ≡ 0.0
+    assert (refs[10] - 1.0).abs() ≺ 1.0e-6
+}
+
+fn parse_envelope_reflection(string raw) → value {
+    do {
+        let json doc ← test_json.parse(raw)
+        let value env ↤ doc
+        return test_value.get(env, "reflection")
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn as_value_list(value v) → list<value> {
+    let list<value> out ↤ v ⊥ []
+    return out
+}
+
+test "derives launch geometry and rejects mismatched total_lanes" {
+    let LaunchGeometry geom ← extract_launch_geometry(parse_envelope_reflection(synthetic_log_envelope("k0", 64, 9, 576))) ⊥ LaunchGeometry { workgroup_size ← [], dispatch_workgroups ← [], total_lanes ← 0 }
+    assert geom.workgroup_size[0] ≡ 64
+    assert geom.dispatch_workgroups[0] ≡ 9
+    assert geom.total_lanes ≡ 576
+
+    mut bool rejected ← false
+
+    do {
+        let _ ? ← extract_launch_geometry(parse_envelope_reflection(synthetic_log_envelope("k0", 64, 9, 514)))
+    }
+    catch err {
+        rejected ← err.contains("total_lanes")
+    }
+
+    assert rejected
+}
+
+test "builds sentinel-padded job for partial workgroups" {
+    let list<float> xs ← build_guarded_log_inputs(514, 1.0e-6) ⊥ []
+    let string env514 ← synthetic_log_envelope("k0", 64, 9, 576)
+    let BuiltLogJob job514 ← build_guarded_log_job(env514, xs, 1.0e-6) ⊥ BuiltLogJob { job_value ← null, input_name ← "", output_name ← "", entry ← "", geometry ← LaunchGeometry { workgroup_size ← [], dispatch_workgroups ← [], total_lanes ← 0 }, inputs ← [], expected_outputs ← [] }
+    assert job514.geometry.total_lanes ≡ 576
+    assert job514.geometry.dispatch_workgroups[0] ≡ 9
+
+    let value bufs ← test_value.get(job514.job_value, "buffers")
+    let list<value> b0_vals ← as_value_list(test_value.get(test_value.get(bufs, "b0"), "values"))
+    let list<value> b1_vals ← as_value_list(test_value.get(test_value.get(bufs, "b1"), "values"))
+    assert b0_vals.length() ≡ 576
+    assert b1_vals.length() ≡ 576
+    let float sent514 ↤ b1_vals[514] ⊥ 0.0
+    assert sent514 ≡ -999.0
+
+    let value exp_b1 ← test_value.get(test_value.get(job514.job_value, "expected"), "b1")
+    assert (test_value.get(exp_b1, "sentinel_start") ↦ signed ⊥ -1) ≡ 514
+    let float exp_sent ↤ (test_value.get(exp_b1, "sentinel_value")) ⊥ 0.0
+    assert exp_sent ≡ -999.0
+    let list<value> exp_vals ← as_value_list(test_value.get(exp_b1, "values"))
+    assert exp_vals.length() ≡ 514
+}
+
+test "omits sentinel tail on exact-group 64 control and mutates negative controls immutably" {
+    let list<float> xs64 ← build_guarded_log_inputs(64, 1.0e-6) ⊥ []
+    let string env64 ← synthetic_log_envelope("k0", 64, 1, 64)
+    let BuiltLogJob job64 ← build_guarded_log_job(env64, xs64, 1.0e-6) ⊥ BuiltLogJob { job_value ← null, input_name ← "", output_name ← "", entry ← "", geometry ← LaunchGeometry { workgroup_size ← [], dispatch_workgroups ← [], total_lanes ← 0 }, inputs ← [], expected_outputs ← [] }
+    assert job64.geometry.total_lanes ≡ 64
+    let value exp64 ← test_value.get(test_value.get(job64.job_value, "expected"), "b1")
+    assert test_value.get(exp64, "sentinel_start") ≡ null
+
+    let list<float> xs514 ← build_guarded_log_inputs(514, 1.0e-6) ⊥ []
+    let BuiltLogJob job514 ← build_guarded_log_job(synthetic_log_envelope("k0", 64, 9, 576), xs514, 1.0e-6) ⊥ BuiltLogJob { job_value ← null, input_name ← "", output_name ← "", entry ← "", geometry ← LaunchGeometry { workgroup_size ← [], dispatch_workgroups ← [], total_lanes ← 0 }, inputs ← [], expected_outputs ← [] }
+
+    let value bad_sent ← corrupt_sentinel_slot(job514.job_value, "b1", 514, -998.0) ⊥ null
+    let float altered_s ↤ (test_value.get_index(test_value.get(test_value.get(test_value.get(bad_sent, "buffers"), "b1"), "values"), 514)) ⊥ 0.0
+    let float orig_s ↤ (test_value.get_index(test_value.get(test_value.get(test_value.get(job514.job_value, "buffers"), "b1"), "values"), 514)) ⊥ 0.0
+    assert altered_s ≡ -998.0
+    assert orig_s ≡ -999.0
+
+    let value bad_exp ← corrupt_expected_value(job514.job_value, "b1", 513, 1.0) ⊥ null
+    let float altered_513 ↤ (test_value.get_index(test_value.get(test_value.get(test_value.get(bad_exp, "expected"), "b1"), "values"), 513)) ⊥ 0.0
+    let float orig_513 ↤ (test_value.get_index(test_value.get(test_value.get(test_value.get(job514.job_value, "expected"), "b1"), "values"), 513)) ⊥ 0.0
+    assert altered_513 ≡ orig_513 + 1.0
+}
+
+test "classifies harness JSON including sentinel_mismatches and parses --naga CLI flag" {
+    let string fail_json ← «{"status":"FAIL","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k0","dispatch_workgroups":[9,1,1],"validation_errors":[],"buffers":{"b1":{"count":576,"max_abs_error":0.000001,"mismatches":0,"sentinel_mismatches":1,"sample_actual":[-13.8]}},"error":"sentinel `b1`[514]: actual=-998, expected=-999"}»
+    let HarnessResult res ← classify_harness_result(1, fail_json, "b1") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← false, entry ← "", dispatch_workgroups ← "", output_buffer ← "", output_count ← 0, max_abs_error ← 0.0, mismatches ← 0, sentinel_mismatches ← 0, sample_actual ← "", validation_errors ← "", error ← "", reason ← "" }
+    assert res.status ≡ "FAIL"
+    assert res.output_count ≡ 576
+    assert res.sentinel_mismatches ≡ 1
+    assert res.mismatches ≡ 0
+
+    let CliConfig cfg ← parse_cli(["--faber", "my-faber", "--plugin=my-plugin", "--library-home", "native", "--node", "my-node", "--chrome=/c", "--naga", "/naga"]) ⊥ CliConfig { faber_bin ← "", plugin_bin ← "", library_home ← "", node_bin ← "", chrome_bin ← "", naga_bin ← "", naga_explicit ← false }
+    assert cfg.faber_bin ≡ "my-faber"
+    assert cfg.plugin_bin ≡ "my-plugin"
+    assert cfg.naga_bin ≡ "/naga"
+    assert cfg.naga_explicit ≡ true
+}

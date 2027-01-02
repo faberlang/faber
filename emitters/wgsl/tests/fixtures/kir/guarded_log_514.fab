@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel guarded_log_514_lane(tensor<f32, [514]> src, mut tensor<f32, [514]> dst) → void {
+    for from src at [i] thread lane let v {
+        let f32 floored ← when v ≻ 1.0e-6 then v else 1.0e-6
+        dst[[i]] ← ln floored
+    }
+}
