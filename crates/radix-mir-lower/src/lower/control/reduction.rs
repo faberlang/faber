@@ -297,20 +297,22 @@ impl<'a> FunctionBuilder<'a> {
         true
     }
 
-    /// Lower a host single-key named record/class member grouped reduction (`#4948`)
-    /// into a fresh `map<KeyTy, ValueTy>` over observed keys only.
+    /// Lower a host named record/class member grouped reduction (`#4948`, `#4949`)
+    /// into a fresh `map<MapKeyTy, ValueTy>` over observed keys only.
     ///
-    /// Evaluates `source` once and each row element once, reads the resolved member key
-    /// from that evaluated row, binds the candidate `DefId` to the key for `filter` and
-    /// `body`, skips filtered-out rows without interning their key, and accumulates into
-    /// the fresh map using `Contains` / `Index` / `Put`.
+    /// Evaluates `source` once and each row element once, reads every resolved member
+    /// key from that evaluated row, binds each candidate `DefId` for `filter` and
+    /// `body`, skips filtered-out rows without interning their key, and accumulates
+    /// into the fresh map using `Contains` / `Index` / `Put`. Single-key reductions
+    /// key directly by `K`; multi-key reductions key by `tuple<K1, K2, ...>` in
+    /// authored `per [...]` slot order.
     fn lower_named_record_group_reduction(
         &mut self,
         reduction: ReductionExpr<'_>,
         plan: radix_types::NamedGroupReductionPlan,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
-        let ReductionExpr { op, source, coordinates, binding, filter, body, expr, .. } = reduction;
+        let ReductionExpr { op, source, coordinates, group, binding, filter, body, expr, .. } = reduction;
         let span = expr.span;
         if self.is_device_lowering() {
             self.errors
@@ -326,12 +328,27 @@ impl<'a> FunctionBuilder<'a> {
                 return None;
             }
         };
-        if let Err(err) = radix_types::classify_observed_group_key_type(self.types, plan.key_ty) {
+        let Some(group) = group else {
             self.errors.push(MirError::unsupported(
                 span,
-                format!("unsupported observed-group key type: {err:?}"),
+                "named-key grouped reduction missing group expression",
             ));
             return None;
+        };
+        let group_keys = radix_hir::reduction_group_keys(group);
+        if group_keys.is_empty() || group_keys.len() != plan.slot_key_tys.len() {
+            self.errors
+                .push(MirError::unsupported(span, "named-key grouped reduction key arity mismatch"));
+            return None;
+        }
+        for &slot_ty in &plan.slot_key_tys {
+            if let Err(err) = radix_types::classify_observed_group_key_type(self.types, slot_ty) {
+                self.errors.push(MirError::unsupported(
+                    span,
+                    format!("unsupported observed-group key type: {err:?}"),
+                ));
+                return None;
+            }
         }
         let source_ty = self.types.peel_access_marker(source.ty?).1;
         enum SourceKind {
@@ -383,14 +400,13 @@ impl<'a> FunctionBuilder<'a> {
         };
         let Some(map_ty_id) = self
             .types
-            .find_equal(&Type::Map(plan.key_ty, plan.value_ty))
+            .find_equal(&Type::Map(plan.map_key_ty, plan.value_ty))
         else {
             self.errors
                 .push(MirError::missing_type(span, "named-key grouped reduction result map"));
             return None;
         };
         let map_ty = MirType::semantic(map_ty_id);
-        let key_ty = MirType::semantic(plan.key_ty);
         let value_ty = MirType::semantic(plan.value_ty);
         let element_ty = MirType::semantic(element);
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
@@ -415,7 +431,7 @@ impl<'a> FunctionBuilder<'a> {
         };
         let term_ty = MirType::semantic(term);
 
-        // Fresh empty observation-local result map (`map<KeyTy, ValueTy>`).
+        // Fresh empty observation-local result map (`map<MapKeyTy, ValueTy>`).
         let map = self.construct_temp(MirAggregateKind::Map, MirAggregateFields::Keyed(Vec::new()), map_ty, span);
         // Evaluate source exactly once before walking rows.
         let source_val = self.lower_expr_value(source)?;
@@ -429,14 +445,25 @@ impl<'a> FunctionBuilder<'a> {
             mutable: true,
             span,
         });
-        let key_local = self.next_local_id();
-        self.storage.locals.push(MirLocalDecl {
-            id: key_local,
-            name: Some(plan.field_name),
-            ty: key_ty,
-            mutable: true,
-            span,
-        });
+        let mut member_key_locals: Vec<(MirLocalId, radix_types::NamedGroupKeySpec)> =
+            Vec::with_capacity(plan.member_keys.len());
+        let mut prev_keys: Vec<(DefId, Option<LocalBinding>)> = Vec::with_capacity(plan.member_keys.len());
+        for spec in &plan.member_keys {
+            let key_local = self.next_local_id();
+            let key_ty = MirType::semantic(spec.key_ty);
+            self.storage.locals.push(MirLocalDecl {
+                id: key_local,
+                name: Some(spec.field_name),
+                ty: key_ty,
+                mutable: true,
+                span,
+            });
+            let prev = self
+                .bindings
+                .insert(spec.key_def_id, LocalBinding { local: key_local, ty: key_ty });
+            prev_keys.push((spec.key_def_id, prev));
+            member_key_locals.push((key_local, *spec));
+        }
         let term_local = self.next_local_id();
         self.storage
             .locals
@@ -447,20 +474,24 @@ impl<'a> FunctionBuilder<'a> {
                 .insert(*def, LocalBinding { local: row_local, ty: element_ty })
                 .map(|old| (*def, old))
         });
-        let prev_key = self
-            .bindings
-            .insert(plan.key_def_id, LocalBinding { local: key_local, ty: key_ty });
 
         let after_block = self.fresh_block(span);
 
         // Shared leaf body: row_local is already assigned once for this row.
         let emit_leaf = |builder: &mut Self, next_iter: MirBlockId, row_val: MirOperand| -> Option<()> {
             builder.assign(MirPlace::local(row_local), row_val, element_ty, span);
-            let mut key_place = MirPlace::local(row_local);
-            key_place
-                .projections
-                .push(MirProjection::Field(plan.field_name));
-            builder.assign(MirPlace::local(key_local), MirOperand::Place(key_place), key_ty, span);
+            for &(key_local, spec) in &member_key_locals {
+                let mut key_place = MirPlace::local(row_local);
+                key_place
+                    .projections
+                    .push(MirProjection::Field(spec.field_name));
+                builder.assign(
+                    MirPlace::local(key_local),
+                    MirOperand::Place(key_place),
+                    MirType::semantic(spec.key_ty),
+                    span,
+                );
+            }
             if let Some(filter) = filter {
                 let cond = builder.lower_expr_value(filter)?;
                 let passed = builder.fresh_block(span);
@@ -524,7 +555,7 @@ impl<'a> FunctionBuilder<'a> {
                     span,
                 )
             };
-            let key_op = MirOperand::Place(MirPlace::local(key_local));
+            let key_op = builder.lower_observed_group_key_operand(group, plan.map_key_ty, span)?;
             let found = builder.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Contains),
                 vec![map.clone(), key_op.clone()],
@@ -727,12 +758,14 @@ impl<'a> FunctionBuilder<'a> {
         if let Some((def, old)) = prev_row {
             self.bindings.insert(def, old);
         }
-        match prev_key {
-            Some(old) => {
-                self.bindings.insert(plan.key_def_id, old);
-            }
-            None => {
-                self.bindings.remove(&plan.key_def_id);
+        for (def_id, prev) in prev_keys {
+            match prev {
+                Some(old) => {
+                    self.bindings.insert(def_id, old);
+                }
+                None => {
+                    self.bindings.remove(&def_id);
+                }
             }
         }
         walk_result?;
@@ -885,7 +918,7 @@ impl<'a> FunctionBuilder<'a> {
         };
         if conversion.is_none()
             && !self.is_device_lowering()
-            && let Some(plan) = self.types.named_group_reductions.get(&expr.id.0).copied()
+            && let Some(plan) = self.types.named_group_reductions.get(&expr.id.0).cloned()
         {
             return self.lower_named_record_group_reduction(reduction, plan);
         }

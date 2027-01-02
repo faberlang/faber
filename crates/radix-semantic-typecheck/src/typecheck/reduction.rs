@@ -1112,7 +1112,7 @@ pub fn check_reduction_expr(
     } else if let Type::Field {
         domain, element, ..
     } = checker.types.get(source_dispatch).clone()
-        && !owned_candidates.is_empty()
+        && (!owned_candidates.is_empty() || !owned_labels.is_empty())
     {
         let extent = checker
             .types
@@ -1329,6 +1329,7 @@ pub fn check_reduction_expr(
     // Validate any labeled `at [axis: pos]` coordinates on this reduction and bind
     // their semantic axis locals in scope before checking `group`, `filter`, and `body`.
     let mut labeled_defs: Vec<DefId> = Vec::with_capacity(owned_labels.len());
+    let mut label_names: Vec<(DefId, Symbol)> = Vec::with_capacity(owned_labels.len());
     if !owned_labels.is_empty() {
         if owned_labels.len() != coordinates.len() {
             checker.error_id(
@@ -1339,8 +1340,16 @@ pub fn check_reduction_expr(
             for w in &owned_labels {
                 checker.insert_binding_with_scalar(w.label_local, checker.error_type, false, false);
                 labeled_defs.push(w.label_local);
+                label_names.push((w.label_local, w.label));
             }
-        } else if !matches!(checker.types.get(source_dispatch), Type::Space(_)) {
+        } else if !matches!(
+            checker.types.get(source_dispatch),
+            Type::Space(_)
+                | Type::Field {
+                    domain: radix_types::SpaceRef::Named(_),
+                    ..
+                }
+        ) {
             if !matches!(checker.types.get(source_dispatch), Type::Error) {
                 checker.error_id(
                     SemanticErrorKind::TypeMismatch,
@@ -1351,10 +1360,18 @@ pub fn check_reduction_expr(
             for w in &owned_labels {
                 checker.insert_binding_with_scalar(w.label_local, checker.error_type, false, false);
                 labeled_defs.push(w.label_local);
+                label_names.push((w.label_local, w.label));
             }
         } else {
-            let Type::Space(space_def) = checker.types.get(source_dispatch).clone() else {
-                unreachable!();
+            let Some(space_def) = (match checker.types.get(source_dispatch) {
+                Type::Space(def)
+                | Type::Field {
+                    domain: radix_types::SpaceRef::Named(def),
+                    ..
+                } => Some(*def),
+                _ => None,
+            }) else {
+                return checker.error_type;
             };
             let space_name = checker.space_def_display_name(space_def);
             let axis_names: Vec<Symbol> = checker
@@ -1424,6 +1441,7 @@ pub fn check_reduction_expr(
                 };
                 checker.insert_binding_with_scalar(w.label_local, label_ty, false, false);
                 labeled_defs.push(w.label_local);
+                label_names.push((w.label_local, w.label));
             }
         }
     }
@@ -1510,13 +1528,14 @@ pub fn check_reduction_expr(
     let grouped_arg_axis = group
         .as_deref()
         .and_then(|group| grouped_arg_reduced_axis(group, coordinates));
-    let mut named_group_single_key: Option<(TypeId, Span)> = None;
     let device_space_named_group = checker.body.posture.is_device_function()
         && space_domain.is_some()
         && has_named_group
         && op == HirReductionOp::Sum
         && expected_group.is_some();
     let mut device_space_named_group_valid = false;
+    let mut named_group_keys: Vec<(TypeId, Span, bool)> = Vec::new();
+    let mut duplicate_named_key: Option<(String, Span)> = None;
     if let Some(group) = group {
         if coordinates.is_empty() && !has_named_group {
             checker.error_id(
@@ -1529,12 +1548,25 @@ pub fn check_reduction_expr(
         let group_ty = checker.resolve_inferred_type(group_ty);
         let key_count = if has_named_group {
             let group_keys = radix_hir::reduction_group_keys(group);
-            if group_keys.len() == 1 {
-                named_group_single_key = Some((
-                    group_keys[0].ty.unwrap_or(checker.error_type),
-                    group_keys[0].span,
-                ));
-            }
+            duplicate_named_key = find_duplicate_named_group_key(
+                checker,
+                &group_keys,
+                &owned_candidates,
+                &labeled_defs,
+                &label_names,
+                coordinates,
+            );
+            named_group_keys = group_keys
+                .iter()
+                .map(|key| {
+                    let is_pos_coord = matches!(
+                        key.kind,
+                        HirExpressionKind::Path(def_id)
+                            if coordinates.iter().any(|(coord_id, _)| *coord_id == def_id)
+                    );
+                    (key.ty.unwrap_or(checker.error_type), key.span, is_pos_coord)
+                })
+                .collect();
             Some(group_keys.len())
         } else {
             check_group_keys(checker, group, group_ty)
@@ -1838,9 +1870,10 @@ pub fn check_reduction_expr(
     }
     if grouped {
         if has_named_group {
-            // Named-key grouped reductions (#4946). Single-key space/field axis
-            // grouping (#4947) and single-key record/class member grouping on host
-            // list/array/tensor sources (#4948) resolve to `map<K, V>` under the
+            // Named-key grouped reductions (#4946). Single-key (#4947, #4948)
+            // and multi-key / mixed (#4949) space, field, and record/class
+            // member grouping on host resolve to `map<K, V>` for one key and
+            // `map<tuple<k1: K1, ...>, V>` for two or more keys under the
             // #4944/#5052 observed-key contract.
             if candidate_failed {
                 return checker.error_type;
@@ -1854,82 +1887,136 @@ pub fn check_reduction_expr(
                     return checker.error_type;
                 }
             }
+            if let Some((label, dup_span)) = duplicate_named_key {
+                checker.error_id_with_args(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::DuplicateTupleElementLabel,
+                    dup_span,
+                    &[("label", label)],
+                );
+                return checker.error_type;
+            }
             if !checker.body.posture.is_device_function()
                 && matches!(op, HirReductionOp::Sum | HirReductionOp::Product)
+                && !named_group_keys.is_empty()
             {
-                if (space_domain.is_some() || is_field_source)
-                    && let Some((raw_key_ty, key_span)) = named_group_single_key
-                {
-                    let key_ty = checker.resolve_inferred_type(raw_key_ty);
-                    if key_ty == checker.error_type {
-                        return checker.error_type;
+                let validate_slot_keys = |checker: &mut TypeChecker<'_>,
+                                          keys: &[(TypeId, Span, bool)],
+                                          result_ty: TypeId|
+                 -> Option<(
+                    Vec<TypeId>,
+                    Vec<radix_types::NumericWidth>,
+                    TypeId,
+                )> {
+                    let mut slot_tys = Vec::with_capacity(keys.len());
+                    let mut slot_widths = Vec::with_capacity(keys.len());
+                    let mut value_ty = result_ty;
+                    for &(raw_key_ty, key_span, is_pos_coord) in keys {
+                        // Loop-local `host_coordinate_types` narrows positional `at`
+                        // binders to `trapping<i64, 0 ‥ N>` for bounds elision;
+                        // expose plain `signed` in the public result map key type.
+                        let key_ty = if is_pos_coord {
+                            checker.number_type()
+                        } else {
+                            checker.resolve_inferred_type(raw_key_ty)
+                        };
+                        if key_ty == checker.error_type {
+                            return None;
+                        }
+                        match observed_grouped_result_cell(checker, result_ty, key_ty) {
+                            Ok(GroupedResultCarrier::ObservedKeyField {
+                                key_ty,
+                                key_width,
+                                value_ty: resolved_val,
+                                ..
+                            }) => {
+                                slot_tys.push(key_ty);
+                                slot_widths.push(key_width);
+                                value_ty = resolved_val;
+                            }
+                            Ok(GroupedResultCarrier::FixedBucketTensor { .. }) => return None,
+                            Err(_) => {
+                                checker.error_id(
+                                    SemanticErrorKind::TypeMismatch,
+                                    radix_diagnostics::DiagnosticId::ReductionGroupKeyNotInteger,
+                                    key_span,
+                                );
+                                return None;
+                            }
+                        }
                     }
-                    return match observed_grouped_result_cell(checker, result, key_ty) {
-                        Ok(GroupedResultCarrier::ObservedKeyField {
-                            key_ty, value_ty, ..
-                        }) => {
-                            checker.types.option(value_ty);
-                            checker.types.map(key_ty, value_ty)
-                        }
-                        Ok(GroupedResultCarrier::FixedBucketTensor { .. }) => checker.error_type,
-                        Err(_) => {
-                            checker.error_id(
-                                SemanticErrorKind::TypeMismatch,
-                                radix_diagnostics::DiagnosticId::ReductionGroupKeyNotInteger,
-                                key_span,
-                            );
-                            checker.error_type
-                        }
+                    Some((slot_tys, slot_widths, value_ty))
+                };
+                if space_domain.is_some() || is_field_source {
+                    let Some((slot_tys, _, value_ty)) =
+                        validate_slot_keys(checker, &named_group_keys, result)
+                    else {
+                        return checker.error_type;
                     };
+                    let map_key_ty = if slot_tys.len() == 1 {
+                        slot_tys[0]
+                    } else {
+                        checker.types.tuple(slot_tys)
+                    };
+                    checker.types.option(value_ty);
+                    return checker.types.map(map_key_ty, value_ty);
                 }
                 if !is_space
                     && !is_field_source
                     && is_named_record_group_source
                     && candidate_is_record_member
-                    && bound_candidates.len() == 1
-                    && group_key_count == 1
+                    && !bound_candidates.is_empty()
+                    && group_key_count == named_group_keys.len()
                 {
-                    let (key_def_id, field_name, key_ty) = bound_candidates[0];
-                    match observed_grouped_result_cell(checker, result, key_ty) {
-                        Ok(GroupedResultCarrier::ObservedKeyField {
-                            key_ty,
-                            key_width,
-                            value_ty,
-                            ..
-                        }) => {
-                            checker.types.named_group_reductions.insert(
-                                expr_id.0,
-                                radix_types::NamedGroupReductionPlan {
-                                    key_def_id,
-                                    field_name,
-                                    key_ty,
-                                    key_width,
-                                    value_ty,
-                                },
-                            );
-                            let number = checker.number_type();
-                            checker.types.array(number);
-                            checker.types.option(number);
-                            checker.types.option(element);
-                            checker.types.option(value_ty);
-                            return checker.types.map(key_ty, value_ty);
-                        }
-                        Err(_) => {
+                    let Some((slot_tys, _, value_ty)) =
+                        validate_slot_keys(checker, &named_group_keys, result)
+                    else {
+                        return checker.error_type;
+                    };
+                    let mut member_keys = Vec::with_capacity(bound_candidates.len());
+                    for &(key_def_id, field_name, raw_ty) in &bound_candidates {
+                        let Ok(GroupedResultCarrier::ObservedKeyField {
+                            key_ty, key_width, ..
+                        }) = observed_grouped_result_cell(checker, result, raw_ty)
+                        else {
                             checker.error_id(
                                 SemanticErrorKind::TypeMismatch,
                                 radix_diagnostics::DiagnosticId::ReductionGroupKeyNotInteger,
                                 group_span,
                             );
                             return checker.error_type;
-                        }
-                        Ok(GroupedResultCarrier::FixedBucketTensor { .. }) => {
-                            return checker.error_type;
-                        }
+                        };
+                        member_keys.push(radix_types::NamedGroupKeySpec {
+                            key_def_id,
+                            field_name,
+                            key_ty,
+                            key_width,
+                        });
                     }
+                    let map_key_ty = if slot_tys.len() == 1 {
+                        slot_tys[0]
+                    } else {
+                        checker.types.tuple(slot_tys.clone())
+                    };
+                    checker.types.named_group_reductions.insert(
+                        expr_id.0,
+                        radix_types::NamedGroupReductionPlan {
+                            member_keys,
+                            slot_key_tys: slot_tys,
+                            map_key_ty,
+                            value_ty,
+                        },
+                    );
+                    let number = checker.number_type();
+                    checker.types.array(number);
+                    checker.types.option(number);
+                    checker.types.option(element);
+                    checker.types.option(value_ty);
+                    return checker.types.map(map_key_ty, value_ty);
                 }
             }
-            // Multi-key (#4949), count/extrema (#4976), and device (#4954/#4955)
-            // named-key grouped reductions stay pending.
+            // Count/extrema (#4976) and device (#4954/#4955) named-key grouped
+            // reductions stay pending.
             return checker.types.primitive(Primitive::Unknown);
         }
         if let Some((_, shape)) = expected_group {
@@ -1996,6 +2083,63 @@ fn named_space_group_axes(
         axes.push(axis);
     }
     Some(axes)
+}
+
+/// Detect duplicate key names or bindings inside a named-key `per [...]` list (`#4949`).
+///
+/// Checks both repeated fresh member/axis candidates (same symbol) and repeated
+/// `Path(DefId)` references (such as `at [year: i, qty: j] per [year, year]` or
+/// mixed `per [year, i, i]`).
+fn find_duplicate_named_group_key(
+    checker: &TypeChecker<'_>,
+    group_keys: &[&HirExpression],
+    owned_candidates: &[radix_hir::HirGroupKeyCandidate],
+    labeled_defs: &[DefId],
+    label_names: &[(DefId, Symbol)],
+    coordinates: &[(DefId, Symbol)],
+) -> Option<(String, Span)> {
+    let mut seen_names: Vec<Symbol> = Vec::with_capacity(group_keys.len());
+    let mut seen_defs: Vec<DefId> = Vec::with_capacity(group_keys.len());
+    for (slot, key) in group_keys.iter().enumerate() {
+        let name = owned_candidates
+            .iter()
+            .find(|c| c.slot as usize == slot)
+            .map(|c| c.name)
+            .or_else(|| {
+                let HirExpressionKind::Path(def_id) = key.kind else {
+                    return None;
+                };
+                if labeled_defs.contains(&def_id) {
+                    label_names
+                        .iter()
+                        .find(|(id, _)| *id == def_id)
+                        .map(|(_, sym)| *sym)
+                } else {
+                    coordinates
+                        .iter()
+                        .find(|(id, _)| *id == def_id)
+                        .map(|(_, sym)| *sym)
+                }
+            });
+        if let Some(sym) = name {
+            if seen_names.contains(&sym) {
+                let spelling = checker.interner.map_or("", |i| i.resolve(sym)).to_owned();
+                return Some((spelling, key.span));
+            }
+            seen_names.push(sym);
+        }
+        if let HirExpressionKind::Path(def_id) = key.kind {
+            if seen_defs.contains(&def_id) {
+                let spelling = name
+                    .and_then(|sym| checker.interner.map(|i| i.resolve(sym)))
+                    .unwrap_or("")
+                    .to_owned();
+                return Some((spelling, key.span));
+            }
+            seen_defs.push(def_id);
+        }
+    }
+    None
 }
 
 /// Refuse a term whose type the operator cannot consume.

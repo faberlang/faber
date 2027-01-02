@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4949"
+diagnostics = ["E1008"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Row {
+    let i32 year
+    let i64 checkouts
+}
+
+fn bad(list<Row> rows, f64 outer_f) → void {
+    let _ a ← reduce via sum from rows per [year, outer_f] let r {
+        return r.checkouts
+    }
+}
