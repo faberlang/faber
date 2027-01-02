@@ -477,6 +477,11 @@ fn space_opt_7_1_inspection_matches_actual_lowering_decisions() {
                     HostPlanDeclineReason::LoweringPreconditionFailed => {
                         SpaceOptDeclineCategory::LoweringPreconditionFailed
                     }
+                    HostPlanDeclineReason::FloatDeclined(_) => {
+                        assert_eq!(inspection.selected_route, SpaceOptRouteKind::Direct);
+                        assert!(inspection.decline_category.is_some());
+                        continue;
+                    }
                 };
                 assert_eq!(inspection.decline_category, Some(expected_cat));
             }
@@ -490,6 +495,12 @@ fn space_opt_7_1_inspection_matches_actual_lowering_decisions() {
                     inspection.estimated_bytes,
                     decision.peak_scratch.as_ref().map(|p| p.padded_total_bytes)
                 );
+            }
+            HostSpaceOptSelection::FloatRefined { split_depth, .. } => {
+                assert_eq!(inspection.selected_route, SpaceOptRouteKind::FloatRefined);
+                assert_eq!(inspection.split_depth, Some(*split_depth));
+                assert_eq!(inspection.decline_category, None);
+                assert!(!inspect_has_guard);
             }
             HostSpaceOptSelection::Bounded {
                 split_depth,

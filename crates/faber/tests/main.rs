@@ -126,6 +126,7 @@ mod runtime_size_witness_test;
 mod shell_cli_test;
 mod signed_input_cli_test;
 mod sigpipe_test;
+mod space_opt_float_source_test;
 mod space_opt_inspect_test;
 #[cfg(feature = "mir-clif")]
 mod space_reduction_test;
