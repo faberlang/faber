@@ -1,0 +1,306 @@
+# Native Frontend Roundtrip Coverage Map & Source Inventory Index (`#5004`)
+
+Phase B · **B4** of epic `#23` (`#4989`). Companion Rust module:
+[`crates/faber-corpus/src/native_roundtrip/coverage.rs`](../../crates/faber-corpus/src/native_roundtrip/coverage.rs)
+(tests in [`coverage_test.rs`](../../crates/faber-corpus/src/native_roundtrip/coverage_test.rs)).
+
+This document defines:
+
+1. How B4 maps **real Rust stage observations** against the immutable Phase A
+   (A6) baseline (`b1b97ed8c5d1377fdfcd2a953d422cb807ca735f`, `2,344`
+   `corpus/reference` cases) without inferring execution from filenames.
+2. How the **six independent source inventory files** (`#5264`–`#5269`) under
+   `docs/verification/native-roundtrip/` join to B4 rows and C–F leaves
+   (`#5005`–`#5045`).
+3. How **post-A6 `#4989` changes** and non-reference suites (`behavior`,
+   `product`, `device`, newer `reference` files) stay visible in a separate
+   supplemental replay without altering the immutable A6 denominator.
+4. Focused replay, full batch replay, and baseline-refresh rules.
+
+> **Scope boundary:** `#5263` (B5) owns CLI wiring for
+> `native_roundtrip coverage --baseline DIR --out DIR` and the combined
+> full-suite Rust replay proof. B4 exports the library API in `coverage.rs` and
+> registers only `pub mod coverage;` in `native_roundtrip/mod.rs` with zero
+> cross-imports to unmerged B1–B3 modules.
+
+---
+
+## Pinned A6 Denominator (Immutable)
+
+Authoritative published baseline:
+[`docs/verification/native-roundtrip.md`](native-roundtrip.md) and
+[`docs/verification/native-roundtrip-summary.json`](native-roundtrip-summary.json).
+
+| Field | Pinned A6 Value |
+| --- | --- |
+| `git_revision` | `b1b97ed8c5d1377fdfcd2a953d422cb807ca735f` |
+| `git_dirty` | `false` |
+| `suite` | `corpus/reference` |
+| `suite_revision` | `83cf3bf98f0007877a9ad698d3282a9776d0bb65` |
+| `eligibility` | `eligible_green` |
+| `manifest_sha256` | `173bab697abb66690a1893534214b6d63d117ec4d5931182a8fd9e9ba524c374` |
+| `results_sha256` | `89355e7e43f89fedf62504c6200b7ce8831f1abcb9fb141776f55377c9ee5801` |
+| `canonical_corpus_sha256` | `27dcfc82bd1833320567b5aad36d7cd0283d6d3d8a6254b88022becc243dfe32` |
+| Total reconciled IDs | **`2,344`** (`1,460` `emitted` + `884` `expected_reject`) |
+| By locale | `2,089` `en` (`1,349` emitted / `740` expected_reject) + `255` `la` (`111` emitted / `144` expected_reject) |
+| Special sections | `8` with `+++ faber test` section; `4` test-only (no program body) |
+| `[case.targets.faber] accepts = true` | `38` emitted cases (`21` post-eval `E1069` + `5` numeric specialization + `10` target-bound + `2` `E1438` imports) |
+| `unique_blob_count` | `3,545` |
+
+Reconciliation enforces **every one** of the `2,344` A6 IDs exactly once.
+Note that two A6 files carry non-ASCII directory names
+(`corpus/reference/reject/⇥/recovery-exit-arrow-reject.fab` and
+`corpus/reference/reject/⊥/infallible-call-default-reject.fab`); inspect Git
+trees with `-c core.quotepath=false` when verifying the raw file count
+(`2,344` at `b1b97ed8c5d1377fdfcd2a953d422cb807ca735f`).
+
+Because untracked bulk A6 snapshot artifacts (`manifest.jsonl`, `results.jsonl`,
+`blobs/`) are not committed in Git and are absent from clean checkouts, full
+2,344-case trace capture and independent replay are executed in `#5263` against
+freshly verified A6 snapshots.
+
+---
+
+## Real Rust Stage Observation & Deterministic Smoke Selection
+
+`coverage.rs` never infers execution or ownership from filenames. For every
+case row in a verified snapshot:
+
+1. **Snapshot verification (fail-closed):** Runs `snapshot::verify_snapshot`
+   offline to validate schema versions, `complete = true`, `manifest_sha256`,
+   `results_sha256`, sorted/unique/aligned rows, blob hashes, and re-derived
+   outcomes.
+2. **Pinned-input identity check:** When a source root is supplied (or inferred
+   from the snapshot's enclosing Git checkout), hashes the pinned file bytes
+   and rejects any mismatch against `manifest.jsonl`'s `input_sha256` with
+   `CoverageBlockerKind::IdentityMismatch` (`TraceStatus::IdentityMismatch`).
+   Missing files record `CoverageBlockerKind::MissingPinnedInput`.
+3. **Real Rust stage tracing (`observe_source_bytes`):**
+   - `peel_raw_source` for physical document sections (`toml`, `faber`,
+     `faber test`, and auxiliary sections).
+   - `prepare_format_session` + `lex_with_locale_pack` / `lex` for real lexer
+     errors and locale-aware tokens.
+   - `parse_with_options` + `SyntaxObserverVisitor` (`radix_syntax::Visitor`)
+     recording exhaustive `syntax:stmt_*`, `syntax:expr_*`, `syntax:type_*`
+     families and real `import:target_native:*`, `import:origin:*`, and
+     `import:kind:*` declarations. Visitor depth overflow is reported honestly
+     as `TraceStatus::Truncated` (and raises an `IncompleteEvidence` blocker).
+   - `prepare_program_module_for_name` + `analyze_source` +
+     `HirObserverVisitor` (`radix_hir::visit::HirVisitor`) recording exhaustive
+     `hir:item_*`, `hir:stmt_*`, `hir:expr_*` families, real semantic fact
+     tables (`may_fail`, `direct_failure`, `async`, `generator`,
+     `requires_await`, `shape_obligations`, `shape_size_bindings`,
+     `tensor_edge_policies`, `ordo_order`, `kernel_requirements`,
+     `device_regions`, `kernel_eligibility`, `callable_discipline`,
+     `local_constants`, `annotation_contracts`, `provenance`, `cli_program`,
+     `discard_binding`, `library_bindings`, `library_items`), and real
+     diagnostics (`phase`, `code`, `diagnostic_id`, `severity`).
+4. **Deterministic smoke selection (`select_smoke_families`):**
+   - Groups reconciled rows by every observed family key (`locale:*`,
+     `outcome:*`, `stage:*`, `section:*`, `bound_target:*`,
+     `target_override:*`, `printer:*`, `diag_phase:*`, `diag_code:*`,
+     `warning_code:*`, `syntax:*`, `hir:*`, `import:*`, `semantic:*`).
+   - Selects the lexicographically smallest `case_id` with `outcome == emitted`
+     as `positive_case_id` and the lexicographically smallest `case_id` with
+     `outcome == expected_reject` as `negative_case_id`.
+   - Reports missing positive or negative coverage explicitly via
+     `positive_missing_reason` / `negative_missing_reason`.
+5. **Explicit blocked results:** Coverage returns `status = "blocked"` (with
+   structured `CoverageBlocker` records) on any baseline fault, denominator
+   mismatch (`!= 2,344`), non-reference suite, dirty tree, `--case` filter,
+   revision mismatch, duplicate `case_id`, missing C–F owner, incomplete
+   evidence (missing blobs, missing `source_errors`, missing traces when
+   required, truncated AST walk), missing pinned input, SHA-256 mismatch, or
+   mixed non-reference suite path (`corpus/behavior/`, `corpus/product/`,
+   `corpus/device/`).
+
+### Library API Handed to `#5263`
+
+| Item | Signature / Purpose |
+| --- | --- |
+| `coverage` | `pub fn coverage(baseline_dir: &Path, out_dir: &Path) -> Result<CoverageSummary, String>` — backs `coverage --baseline DIR --out DIR` |
+| `run_coverage` | `pub fn run_coverage(baseline_dir: &Path) -> Result<CoverageOutput, String>` |
+| `run_coverage_with_options` | `pub fn run_coverage_with_options(options: &CoverageOptions) -> Result<CoverageOutput, String>` |
+| `write_coverage_outputs` | `pub fn write_coverage_outputs(out_dir: &Path, output: &CoverageOutput) -> Result<(), String>` |
+| `source_inventory_index` | `pub fn source_inventory_index(repo_root: Option<&Path>) -> Vec<SourceInventoryEntry>` |
+| `observe_source_bytes` | `pub fn observe_source_bytes(case_id: &str, locale: &str, raw_bytes: &[u8], expected_sha256: &str, source_path: Option<&Path>, library_home: Option<&Path>) -> Result<ObservedStageTrace, String>` |
+| `select_smoke_families` | `pub fn select_smoke_families(rows: &[CoverageRow]) -> Vec<SmokeFamilySelection>` |
+| `map_owners_for_row` | `pub fn map_owners_for_row(row: &CoverageRow) -> Vec<String>` |
+
+Persisted artifacts written by `write_coverage_outputs`:
+
+- `coverage.jsonl` — sorted per-case `CoverageRow` records (keyed by `case_id`)
+- `coverage_summary.json` — reconciliation verdict, denominators, counts, blockers, and supplemental exclusions
+- `smoke_selection.json` — deterministic positive/negative smoke selections per observed family
+- `source_inventory_index.json` — canonical six-document Rust inventory index (`#5264`–`#5269`)
+
+---
+
+## Six Independent Source Inventory Index (`#5264`–`#5269`)
+
+All six independent inventories live under `docs/verification/native-roundtrip/`.
+Each inventory joins to B4 coverage rows by **`rust_symbol_or_behavior_group + case_id`**.
+File counts below reflect the checkout at `3a4699289` (`prod` excludes `*_test.rs`).
+
+| Issue | Label | Inventory Document | Repo-Relative Rust Paths | File Counts (`prod` / `*_test.rs`) | Primary C–F Leaves |
+| --- | --- | --- | --- | --- | --- |
+| `#5264` | `input` | `docs/verification/native-roundtrip/input.md` | `crates/radix-diagnostics`, `crates/radix-semantic-catalog`, `crates/radix-locale`, `crates/radix-lexer`, plus frontmatter/section selection (`crates/radix-module/src/driver/source.rs`) | `9/6`, `4/0`, `2/2`, `12/14` | `#5007`–`#5013` |
+| `#5265` | `parser` | `docs/verification/native-roundtrip/parser.md` | `crates/radix-syntax`, `crates/radix-parser` | `9/4`, `31/115` | `#5014`–`#5021` |
+| `#5266` | `model` | `docs/verification/native-roundtrip/model.md` | `crates/radix-types`, `crates/radix-hir`, `crates/radix-semantic-core`, `crates/radix-semantic-lower` | `45/39`, `15/8`, `85/6`, `21/1` | `#5022`–`#5028` |
+| `#5267` | `typecheck` | `docs/verification/native-roundtrip/typecheck.md` | `crates/radix-semantic-typecheck`, `crates/radix-intrinsics` | `100/19`, `2/5` | `#5029`–`#5034` |
+| `#5268` | `passes` | `docs/verification/native-roundtrip/passes.md` | `crates/radix-semantic`, `crates/radix-semantic-facts`, `crates/radix-semantic-borrow`, `crates/radix-semantic-passes`, `crates/radix-semantic-kernel` | `4/513`, `27/3`, `10/6`, `30/0`, `37/7` | `#5035`–`#5037` |
+| `#5269` | `printer` | `docs/verification/native-roundtrip/printer.md` | `crates/radix-hir-faber`, `crates/radix-format` | `21/48`, `7/43` | `#5038`–`#5045` |
+
+### Mandatory Join & Gap Policy
+
+- **Join key:** `rust_symbol_or_behavior_group + case_id` (using the exact
+  suite-relative slash-separated `case_id` from `manifest.jsonl`).
+- **Zero-row visibility:** Keep uncovered Rust branches, Rust-only unit
+  assertions, and every post-A6 `#4989` change visible even when they match
+  zero A6 `corpus/reference` rows.
+- **No unowned gaps:** Every gap MUST name an owning C–F leaf (`#5005`–`#5045`)
+  and the focused test to add (or an explicit out-of-scope backend/device
+  owner).
+- **Split oversized groups:** Before porting any group whose Rust surface is
+  too large for one bounded PR (for example `crates/radix-semantic-typecheck`
+  with 100 production files or `crates/radix-semantic-core` with 85 production
+  files), split it into ordered sub-groups owned by distinct leaf PRs.
+
+---
+
+## C–F Leaf Ownership Matrix (`#5005`–`#5045`)
+
+| Phase | Leaf | Title | Primary Observed Families / Scope |
+| --- | --- | --- | --- |
+| C | `#5005` | C1 · Scaffold target-neutral candidate and package smoke check | Candidate scaffolding |
+| C | `#5006` | C2 · Read and emit bounded batch records inside the candidate | Batch protocol wiring |
+| C | `#5007` | C3 · Represent spans, diagnostic identities and phase outcomes | `diag_phase:*`, `diag_code:*`, `warning_code:*`, `outcome:*`, `stage:*`, `bound_target:*`, `target_override:*` |
+| C | `#5008` | C4 · Split source documents without losing their context | `section:toml`, `section:faber`, `section:test_only`, auxiliary `section:*` |
+| C | `#5009` | C5 · Load sealed reader packs and resolve English and Latin spellings | `locale:*` |
+| C | `#5010` | C6 · Introduce the per-unit interner and byte cursor | Scanner foundation |
+| C | `#5011` | C7 · Run the first native scanner smoke batch through the protocol | `locale:*` scanner smoke |
+| D | `#5012` | D1 · Scan identifiers, glyphs, trivia and operator boundaries | `diag_phase:lex` |
+| D | `#5013` | D2 · Scan numeric and quoted literal families | `diag_phase:lex`, `syntax:expr_literal` |
+| D | `#5014` | D3 · Introduce indexed syntax nodes, source anchors and parser recovery | `diag_phase:parse` |
+| D | `#5015` | D4 · Parse type heads, generic arguments and shape syntax | `syntax:type_*` |
+| D | `#5016` | D5 · Parse expression precedence, calls and postfix operations | Scalar/postfix `syntax:expr_*` |
+| D | `#5017` | D6 · Parse collections, closures, ranges and pattern operands | `syntax:expr_array`, `object`, `tuple`, `closure`, `range`, `construct`, `reduce`, `carried_reduce`, `scan`, `map`, `sort`, `sort_keys` |
+| D | `#5018` | D7 · Parse declarations, annotations and import contracts | Declaration `syntax:stmt_*`, `import:*` |
+| D | `#5019` | D8 · Parse control flow, statement blocks and loop clauses | Control-flow `syntax:stmt_*` |
+| D | `#5020` | D9 · Complete specialized reference heads and test-section parsing | `section:faber_test`, `syntax:stmt_describe`, `test`, `extract`, `entry` |
+| D | `#5021` | D10 · Audit the complete native parser against the reference inventory | Full parser reconciliation |
+| E | `#5022` | E1 · Own type and definition identities in one unit | `radix-types` identities |
+| E | `#5023` | E2 · Add HIR node storage and presentation witnesses | `hir:item_*`, `hir:stmt_*`, `hir:expr_*` storage |
+| E | `#5024` | E3 · Collect declarations and bind lexical scopes | `diag_phase:resolve` |
+| E | `#5025` | E4 · Resolve reference imports and sibling test visibility | `import:*` |
+| E | `#5026` | E5 · Resolve identifiers, nominal types and member spellings | `diag_phase:resolve` |
+| E | `#5027` | E6 · Lower items, signatures and type uses to HIR | `hir:item_*` |
+| E | `#5028` | E7 · Lower expressions, statements, patterns and control flow | `hir:stmt_*`, `hir:expr_*`, `diag_phase:lower` |
+| E | `#5029` | E8 · Implement scalar typing, destinations and numeric operators | `diag_phase:typecheck` |
+| E | `#5030` | E9 · Type calls, generics, member lookup and intrinsics | `diag_phase:typecheck` |
+| E | `#5031` | E10 · Check aggregates, pattern binding and error channels | `semantic:may_fail`, `direct_failure`, `async`, `generator`, `requires_await` |
+| E | `#5032` | E11 · Carry flow facts through indexing, guards and assignments | General `semantic:*` flow facts |
+| E | `#5033` | E12 · Check shape witnesses, tensor access and reductions | `semantic:shape_*`, `semantic:tensor_*` |
+| E | `#5034` | E13 · Check finite domains, space members and field access | `semantic:ordo_order` |
+| E | `#5035` | E14 · Check ownership, mutation and region escapes | `semantic:provenance`, `diag_phase:analysis` |
+| E | `#5036` | E15 · Preserve kernel, purity and execution-region diagnostics | `semantic:kernel_*`, `semantic:device_*`, `semantic:callable_discipline`, `diag_phase:analysis` |
+| E | `#5037` | E16 · Sequence post-check passes and retain the analyzed snapshot | `semantic:local_constants`, `annotation_contracts`, `cli_program`, `discard_binding`, `library_*` |
+| F | `#5038` | F1 · Start the HIR printer with a literal-return vertical slice | `printer:program_emitted` |
+| F | `#5039` | F2 · Print scoped names, authored types and imports | `import:*` printing |
+| F | `#5040` | F3 · Print operators, scalar expressions and calls | Scalar/call `hir:expr_*` printing |
+| F | `#5041` | F4 · Print declarations, attributes and callable signatures | `hir:item_*` printing |
+| F | `#5042` | F5 · Print statements, patterns, blocks and control flow | `hir:stmt_*` printing |
+| F | `#5043` | F6 · Print aggregates, spaces and shaped expressions | Aggregate/shaped `hir:expr_*` printing |
+| F | `#5044` | F7 · Restore presentation, test siblings and complete-document boundaries | `section:faber_test`, auxiliary `section:*`, `printer:canonical_*` |
+| F | `#5045` | F8 · Wire typed HIR to the candidate and replay every reference family | Full candidate replay integration |
+
+---
+
+## Post-A6 `#4989` Changes (Kept Outside the A6 Denominator)
+
+Between A6 (`b1b97ed8c5d1377fdfcd2a953d422cb807ca735f`) and HEAD (`3a4699289`):
+
+- **`corpus/reference`:** `+2` `.fab` files added (NOT in the `2,344` A6 denominator):
+  - `corpus/reference/concept/space-opt-7-3/space-opt-7-3.fab` (`#5250`)
+  - `corpus/reference/concept/space-opt-7-4/space-opt-7-4.fab` (`#5275`)
+- **`corpus/behavior`:** `54` changed `.fab` paths (48 through `230637892` + 6 through `3a4699289`, e.g., `#5276`).
+- **`corpus/device`:** `14` changed `.fab` paths.
+- **`corpus/product`:** excluded from A6 denominator.
+
+| Merged Work (`#4989`) | Owning Leaves | Required Separate Evidence |
+| --- | --- | --- |
+| `#5217` (superscript powers vs method calls) | `#5014`, `#5016`, `#5026`, `#5028`, `#5036`, `#5040` | Trace genuine superscript syntax through visitors, resolution, lowering, kernel checks, and printing; cover lookalikes and spoof refusals |
+| `#5244`, `#5245` (observed-group bounds, generic projection) | `#5022`, `#5030` | Review Rust tests even with zero corpus changes |
+| `#5250` (cross-route space-opt controls) | `#5034`, `#5043`, `#5047` | Replay `corpus/reference/concept/space-opt-7-3/space-opt-7-3.fab` in the supplemental replay |
+| `#5252`, `#5254`, `#5255`, `#5274`, `#5276` (decimal paging, named axis keys, optional/generic projection, union/tuple sort keys) | `#5030`, `#5031`, `#5033` | Reconcile with behavior and device cases separately |
+| `#5253`, `#5261` (typed absence & checked predicates) | `#5022`, `#5029`, `#5035`, `#5036` | Trace through type tables, facts, and specialization |
+| `#5256`, `#5259` (space membership, eval-order regression) | `#5029`, `#5034`, `#5040` | Include all seven space membership cases and both operand directions |
+| `#5212`, `#5213`, `#5215`, `#5249`, `#5251`, `#5262`, `#5270` (downstream MIR/KIR/Rust fixes) | `#5047` + affected switches | Retain power, liveness, reduction, float order, tuple specialization, wide page bounds, and nullable map lookup controls |
+| `#5196`, `#5211`, `#5257` (device coverage, empty/filtered groups) | `#5268`, `#5047` | Track independently of source acceptance |
+| `#5275` (`space-opt-7-4` calibration docs/fixture) | `#5034`, `#5043`, `#5047` | Replay `corpus/reference/concept/space-opt-7-4/space-opt-7-4.fab` in the supplemental replay |
+
+---
+
+## Replay Workflows
+
+### 1. Focused Replay (Single Case or Smoke Subset)
+
+After `#5263` wires the CLI command, run a focused coverage/replay pass on one
+pinned A6 case or family smoke selection without touching the full baseline:
+
+```bash
+# Verify a pinned A6 baseline offline first.
+$BIN verify --baseline target/native-roundtrip/a6-run-1 --offline
+
+# Generate coverage map, smoke selection, and inventory index.
+$BIN coverage --baseline target/native-roundtrip/a6-run-1 --out target/native-roundtrip/coverage-a6
+
+# Focused single-case replay (never overwrites the A6 denominator).
+$BIN baseline --suite corpus/reference \
+  --case corpus/reference/annotation/cape/receptio-air.fab \
+  --out target/native-roundtrip/focused-cape-la
+```
+
+### 2. Full A6 Batch Replay (Immutable `2,344` Denominator)
+
+```bash
+# From a clean checkout of b1b97ed8c5d1377fdfcd2a953d422cb807ca735f:
+./scripta/regen-fab-crates
+cargo build --locked -p faber-corpus --example native_roundtrip
+BIN=target/debug/examples/native_roundtrip
+
+$BIN baseline --suite corpus/reference --out target/native-roundtrip/a6-run-1 --jobs 16
+$BIN verify --baseline target/native-roundtrip/a6-run-1
+$BIN coverage --baseline target/native-roundtrip/a6-run-1 --out target/native-roundtrip/coverage-a6
+```
+
+Require `coverage_summary.json` to report `status = "ready"`,
+`total_cases = 2344`, `reconciled_once_count = 2344`, `duplicate_case_ids = []`,
+and `blockers = []`.
+
+### 3. Separate Supplemental Replay (Post-A6 Additions & Non-Reference Suites)
+
+Never append post-A6 files, `corpus/behavior`, `corpus/product`, or
+`corpus/device` cases into `a6-run-1` or `coverage-a6`. Record each
+supplemental replay separately with all required identity fields:
+
+| Field | Required Value |
+| --- | --- |
+| `origin_sha` | Exact HEAD commit SHA being evaluated (e.g., `3a46992891900a471f843ea20212d8cf8df988e2` or newer clean SHA) |
+| `flags` | Exact Cargo features and CLI flags (e.g., `--no-default-features --features hir-faber`, `--route faber`, `--library-home native`) |
+| `provider` | Exact binary path/SHA-256 and formatter mode (`in_process`) |
+| `ids` | Explicit sorted list of supplemental IDs (starting with `concept/space-opt-7-3/space-opt-7-3.fab` and `concept/space-opt-7-4/space-opt-7-4.fab`, plus any scoped behavior/product/device IDs) |
+| `expected_results` | Per-ID expected outcome (`emitted`, `expected_reject` with phase+codes, or backend execution control verdict) |
+
+### 4. Baseline Refresh Policy
+
+A6 remains immutable while Phase B–F progress. Any future baseline refresh
+(moving away from `b1b97ed8c5d1377fdfcd2a953d422cb807ca735f`) requires:
+
+1. **Old fingerprints:** `git_revision`, `suite_revision`, `manifest_sha256`,
+   `results_sha256`, `canonical_corpus_sha256`, `locale_content_sha256`,
+   `library_content_sha256`, and `runner_binary_sha256`.
+2. **New fingerprints:** the matching complete tuple from a clean, two-replay
+   byte-identical capture with online `verify`.
+3. **Reviewed per-case diff:** every added, removed, or outcome-changed ID
+   reconciled explicitly with owning PR/issue and zero unexplained residuals.
