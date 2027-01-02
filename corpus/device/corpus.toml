@@ -122,6 +122,13 @@ cases = [
     "training-sources",
     "training-sources-lockstep",
     "unchecked-index",
+    "virtual-grouped-bad-key-bool",
+    "virtual-grouped-bad-key-duplicate",
+    "virtual-grouped-bad-key-float",
+    "virtual-grouped-bad-key-labeled",
+    "virtual-grouped-bad-key-second",
+    "virtual-grouped-bad-rank",
     "virtual-grouped-named-axis",
+    "virtual-grouped-positional-key",
     "virtual-space-parity",
 ]

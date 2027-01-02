@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5223"
+
++++ faber
+import from "faber:console"
+
+space Sample {
+    axis f32 year ∈ [1.0, 2.0]
+    axis i32 change ∈ [-3, 3]
+}
+
+@ public
+kernel totals() → tensor<f32, [2]> {
+    return ∑ from Sample per [year] thread lane let p ∴ p.change ↦ f32
+}
+
+main {
+    console.out ⇇ "device §\n"(totals())
+}

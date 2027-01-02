@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5223"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+space FloatBoolSpace {
+    axis f32 f ∈ [1.0, 2.0]
+    axis bool b ∈ [false, true]
+    axis i32 val ∈ [10, 20]
+}
+
+space NoncontigSigned {
+    axis i32 year ∈ [-10, 2010, 2025]
+    axis i32 val ∈ [1, 3]
+}
+
+main {
+    let tensor<f32, [2]> pf ← ∑ from FloatBoolSpace at [i, j, k] per [i] let p ∴ (p.val ↦ f32) + p.f
+    let tensor<i32, [2]> pb ← ∑ from FloatBoolSpace at [f: i, b: j, val: k] per [j] let p ∴ p.val
+    let _ mx ← ∑ from FloatBoolSpace at [f: i, b: j, val: k] per [val, i] let p ∴ (p.val ↦ f32) + p.f
+    let _ sn ← ∑ from NoncontigSigned per [year] let p ∴ p.val
+
+    let i32 v10 ← 10
+    let i32 v20 ← 20
+    let signed i0 ← 0
+    let signed i1 ← 1
+    let i32 y_neg ← -10
+    let i32 y_2010 ← 2010
+    let i32 y_2025 ← 2025
+
+    assert pf[0] ≡ 64.0 and pf[1] ≡ 68.0
+    assert pb[0] ≡ 60 and pb[1] ≡ 60
+    assert mx.length() ≡ 4
+    assert mx[[v10, i0]] ≡ 22.0
+    assert mx[[v10, i1]] ≡ 24.0
+    assert mx[[v20, i0]] ≡ 42.0
+    assert mx[[v20, i1]] ≡ 44.0
+    assert sn.length() ≡ 3
+    assert sn[y_neg] ≡ 4 and sn[y_2010] ≡ 4 and sn[y_2025] ≡ 4
+
+    console.out ⇇ "pf=§,§ pb=§,§ sn=§,§,§\n"(pf[0], pf[1], pb[0], pb[1], sn[y_neg], sn[y_2010], sn[y_2025])
+}
+
++++ text stdout
+pf=64.0,68.0 pb=60,60 sn=4,4,4
