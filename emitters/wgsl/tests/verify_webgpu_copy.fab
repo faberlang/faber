@@ -1,0 +1,689 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end WebGPU browser execution verifier for reflection-driven WGSL
+# compute kernels. Separate from static Naga validation.
+
+import from "faber:console"
+
+import from "faber:fault"
+
+import from "faber:fs"
+
+import from "faber:fs/path"
+
+import from "faber:json" let json_codec
+
+import from "faber:process"
+
+import from "faber:value"
+
+@ public
+class CliConfig {
+    let string faber_bin
+    let string plugin_bin
+    let string library_home
+    let string node_bin
+    let string chrome_bin
+}
+
+@ public
+class HarnessResult {
+    let string status
+    let signed exit_code
+    let string browser_ua
+    let string adapter_vendor
+    let string adapter_arch
+    let bool adapter_fallback
+    let string entry
+    let string dispatch_workgroups
+    let string output_buffer
+    let float max_abs_error
+    let signed mismatches
+    let string sample_actual
+    let string validation_errors
+    let string error
+    let string reason
+}
+
+class BufferSummary {
+    let float max_err
+    let signed mismatches
+    let string sample
+}
+
+@ public
+class BuiltJob {
+    let value job_value
+    let string input_name
+    let string output_name
+    let string entry
+}
+
+fn io_error_text(fault.IoFault err) → string {
+    match err {
+        case fault.IoFault.NotFound let p then return "not found: §"(p)
+        case fault.IoFault.Permission let p then return "permission denied: §"(p)
+        case fault.IoFault.IsADirectory let p then return "is a directory: §"(p)
+        case fault.IoFault.NotADirectory let p then return "not a directory: §"(p)
+        default then return "I/O error"
+    }
+}
+
+@ public
+fn resolve_tests_dir() → string {
+    let string ∪ none script ← process.script_path()
+
+    if script ⊭ none then return path.parent(script)
+
+    return path.join(["emitters", "wgsl", "tests"])
+}
+
+fn take_flag_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    require idx + 1 ≺ args.length() throw "§ requires a value"(flag)
+    let string val ← args[idx + 1]
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn parse_cli_step(list<string> args, signed idx, mut string faber_bin, mut string plugin_bin, mut string library_home, mut string node_bin, mut string chrome_bin) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--faber" {
+        faber_bin ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--faber=") {
+        faber_bin ← arg.slice(8, arg.length()) ⊥ ""
+        require faber_bin.length() ≻ 0 throw "--faber requires a non-empty value"
+        return idx + 1
+    }
+
+    if arg ≡ "--plugin" {
+        plugin_bin ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--plugin=") {
+        plugin_bin ← arg.slice(9, arg.length()) ⊥ ""
+        require plugin_bin.length() ≻ 0 throw "--plugin requires a non-empty value"
+        return idx + 1
+    }
+
+    if arg ≡ "--library-home" {
+        library_home ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--library-home=") {
+        library_home ← arg.slice(15, arg.length()) ⊥ ""
+        require library_home.length() ≻ 0 throw "--library-home requires a non-empty value"
+        return idx + 1
+    }
+
+    if arg ≡ "--node" {
+        node_bin ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--node=") {
+        node_bin ← arg.slice(7, arg.length()) ⊥ ""
+        require node_bin.length() ≻ 0 throw "--node requires a non-empty value"
+        return idx + 1
+    }
+
+    if arg ≡ "--chrome" {
+        chrome_bin ← take_flag_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--chrome=") {
+        chrome_bin ← arg.slice(9, arg.length()) ⊥ ""
+        require chrome_bin.length() ≻ 0 throw "--chrome requires a non-empty value"
+        return idx + 1
+    }
+
+    throw "unknown argument: §"(arg)
+}
+
+@ public
+fn parse_cli(list<string> args) → CliConfig ⇥ string {
+    mut string faber_bin ← "faber"
+    mut string plugin_bin ← process.read_env("FABER_EMIT_WGSL_BIN") ⁇ "faber-emit-wgsl"
+    mut string library_home ← "native"
+    mut string node_bin ← "node"
+    mut string chrome_bin ← ""
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        i ← parse_cli_step(args, i, mut faber_bin, mut plugin_bin, mut library_home, mut node_bin, mut chrome_bin)
+    }
+
+    return CliConfig { faber_bin ← faber_bin, plugin_bin ← plugin_bin, library_home ← library_home, node_bin ← node_bin, chrome_bin ← chrome_bin }
+}
+
+@ public
+fn deterministic_copy_inputs(unsigned count) → list<float> {
+    mut list<float> values ← []
+
+    for exclusive count let i {
+        # Exact binary quarter-steps covering negative, zero (at i=17), fractional, and positive values.
+        let signed shifted ← (i ↦ signed ⊥ 0) - 17
+        values.append((shifted ↦ float) * 0.25)
+    }
+
+    return values
+}
+
+fn float_list_to_value(list<float> xs) → value {
+    mut list<value> out ← []
+
+    for from xs let x {
+        out.append(x ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn fill_float_value_list(unsigned count, float fill_val) → value {
+    mut list<value> out ← []
+
+    for exclusive count {
+        out.append(fill_val ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn clone_map(value obj, string label) → map<string, value> ⇥ string {
+    require obj ⊨ map<string, value> throw "expected JSON object for §"(label)
+
+    do {
+        let map<string, value> src ↤ obj
+        mut map<string, value> copy_map ← empty
+
+        for ref src let k {
+            copy_map[k] ← src[k]
+        }
+
+        return copy_map
+    }
+    catch err {
+        throw "failed to clone map for §: §"(label, err)
+    }
+}
+
+fn clone_list(value arr, string label) → list<value> ⇥ string {
+    require arr ⊨ list<value> throw "expected JSON array for §"(label)
+
+    do {
+        let list<value> src ↤ arr
+        mut list<value> copy_list ← []
+
+        for from src let item {
+            copy_list.append(item)
+        }
+
+        return copy_list
+    }
+    catch err {
+        throw "failed to clone list for §: §"(label, err)
+    }
+}
+
+fn stringify_value(value v) → string ⇥ string {
+    do {
+        let json doc ↤ v
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        throw "failed to serialize JSON value: §"(err)
+    }
+}
+
+fn parse_json_value(string raw, string label) → value ⇥ string {
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value v ↤ doc
+        return v
+    }
+    catch err {
+        throw "invalid § JSON: §"(label, err)
+    }
+}
+
+@ public
+fn build_copy_job_from_envelope(string envelope_json, list<float> input_values) → BuiltJob ⇥ string {
+    let value env ← parse_json_value(envelope_json, "emitter envelope")
+    let string wgsl ↤ (value.get(env, "wgsl")) ⊥ ""
+    require wgsl.length() ≻ 0 throw "emitter envelope is missing non-empty `wgsl`"
+    let value refl ← value.get(env, "reflection")
+    require refl ⊨ map<string, value> throw "emitter envelope is missing `reflection` object"
+    let string entry ↤ (value.get(refl, "entry")) ⊥ ""
+    require entry.length() ≻ 0 throw "reflection is missing non-empty `entry`"
+    let list<value> bindings ← clone_list(value.get(refl, "bindings"), "reflection.bindings")
+    require bindings.length() ≡ 2 throw "expected 2 reflected storage bindings, got §"(bindings.length())
+
+    mut string input_name ← ""
+    mut string output_name ← ""
+    mut map<string, value> buffers_map ← empty
+    mut map<string, value> expected_map ← empty
+    let unsigned count ↤ (input_values.length()) ⊥ 0
+
+    for from bindings let b {
+        let string lname ↤ (value.get(b, "logical_name")) ⊥ ""
+        let string access ↤ (value.get(b, "access")) ⊥ ""
+        let string elem_type ↤ (value.get(b, "element_type")) ⊥ ""
+        require lname.length() ≻ 0 throw "reflected binding is missing `logical_name`"
+        require elem_type ≡ "f32" throw "expected f32 binding `§`, got `§`"(lname, elem_type)
+
+        if access ≡ "read" {
+            require input_name ≡ "" throw "duplicate read binding: §"(lname)
+            input_name ← lname
+            mut map<string, value> desc ← empty
+            desc["type"] ↤ elem_type
+            desc["values"] ← float_list_to_value(input_values)
+            buffers_map[lname] ↤ desc
+        }
+        elif access ≡ "read_write" {
+            require output_name ≡ "" throw "duplicate read_write binding: §"(lname)
+            output_name ← lname
+            mut map<string, value> desc ← empty
+            desc["type"] ↤ elem_type
+            desc["values"] ← fill_float_value_list(count, -999.0)
+            desc["readback"] ↤ true
+            buffers_map[lname] ↤ desc
+
+            mut map<string, value> exp_desc ← empty
+            exp_desc["values"] ← float_list_to_value(input_values)
+            exp_desc["tolerance"] ↤ 0.0
+            expected_map[lname] ↤ exp_desc
+        }
+        else {
+            throw "unexpected binding access `§` on `§`"(access, lname)
+        }
+    }
+
+    require input_name.length() ≻ 0 throw "reflection missing read input binding"
+    require output_name.length() ≻ 0 throw "reflection missing read_write output binding"
+
+    mut map<string, value> job_map ← empty
+    job_map["wgsl"] ↤ wgsl
+    job_map["reflection"] ← refl
+    job_map["buffers"] ↤ buffers_map
+    job_map["expected"] ↤ expected_map
+    return BuiltJob { job_value ↤ job_map, input_name ← input_name, output_name ← output_name, entry ← entry }
+}
+
+@ public
+fn corrupt_entry_name(value job_val, string bad_entry) → value ⇥ string {
+    mut map<string, value> job_map ← clone_map(job_val, "job")
+    mut map<string, value> refl_map ← clone_map(job_map.get("reflection") ⁇ null, "job.reflection")
+    refl_map["entry"] ↤ bad_entry
+    job_map["reflection"] ↤ refl_map
+    return job_map ↦ value
+}
+
+@ public
+fn corrupt_binding_slot(value job_val, signed binding_index, signed bad_binding) → value ⇥ string {
+    mut map<string, value> job_map ← clone_map(job_val, "job")
+    mut map<string, value> refl_map ← clone_map(job_map.get("reflection") ⁇ null, "job.reflection")
+    mut list<value> bindings ← clone_list(refl_map.get("bindings") ⁇ null, "reflection.bindings")
+    require binding_index ≽ 0 and binding_index ≺ bindings.length() throw "binding_index § out of bounds"(binding_index)
+    mut map<string, value> slot_map ← clone_map(bindings[binding_index], "reflection.bindings[i]")
+    slot_map["binding"] ↤ bad_binding
+    bindings[binding_index] ↤ slot_map
+    refl_map["bindings"] ↤ bindings
+    job_map["reflection"] ↤ refl_map
+    return job_map ↦ value
+}
+
+@ public
+fn corrupt_expected_value(value job_val, string buffer_name, signed value_index, float delta) → value ⇥ string {
+    mut map<string, value> job_map ← clone_map(job_val, "job")
+    mut map<string, value> exp_map ← clone_map(job_map.get("expected") ⁇ null, "job.expected")
+    require exp_map.has(buffer_name) throw "missing expected buffer `§`"(buffer_name)
+    mut map<string, value> buf_exp ← clone_map(exp_map.get(buffer_name) ⁇ null, "job.expected[buf]")
+    mut list<value> vals ← clone_list(buf_exp.get("values") ⁇ null, "expected.values")
+    require value_index ≽ 0 and value_index ≺ vals.length() throw "value_index § out of bounds"(value_index)
+    let float cur ↤ vals[value_index] ⊥ 0.0
+    vals[value_index] ↤ cur + delta
+    buf_exp["values"] ↤ vals
+    exp_map[buffer_name] ↤ buf_exp
+    job_map["expected"] ↤ exp_map
+    return job_map ↦ value
+}
+
+fn format_number_list(value list_val) → string {
+    if list_val ⊭ list<value> then return "[]"
+
+    let list<value> items ← clone_list(list_val, "list") ⊥ []
+    mut list<string> parts ← []
+
+    for from items let item {
+        if item ⊨ signed {
+            let signed n ↤ item ⊥ 0
+            parts.append("§"(n))
+        }
+        elif item ⊨ float {
+            let float f ↤ item ⊥ 0.0
+            parts.append("§"(f))
+        }
+        else {
+            parts.append("?")
+        }
+    }
+
+    return "[§]"(parts.join(", "))
+}
+
+fn format_string_list(value list_val) → string {
+    if list_val ⊭ list<value> then return ""
+
+    let list<value> items ← clone_list(list_val, "strings") ⊥ []
+    mut list<string> parts ← []
+
+    for from items let item {
+        let string s ↤ item ⊥ ""
+
+        if s.length() ≻ 0 {
+            parts.append(s)
+        }
+    }
+
+    return parts.join("; ")
+}
+
+fn extract_buffer_summary(value buffers_val, string output_name) → BufferSummary {
+    if buffers_val ⊭ map<string, value> then return BufferSummary { max_err ← 0.0, mismatches ← 0, sample ← "[]" }
+
+    let value buf_val ← value.get(buffers_val, output_name)
+
+    if buf_val ⊭ map<string, value> then return BufferSummary { max_err ← 0.0, mismatches ← 0, sample ← "[]" }
+
+    let float max_err ↤ (value.get(buf_val, "max_abs_error")) ⊥ 0.0
+    let signed mismatches ↤ (value.get(buf_val, "mismatches")) ⊥ 0
+    let string sample ← format_number_list(value.get(buf_val, "sample_actual"))
+    return BufferSummary { max_err ← max_err, mismatches ← mismatches, sample ← sample }
+}
+
+@ public
+fn classify_harness_result(signed exit_code, string stdout_text, string output_name) → HarnessResult ⇥ string {
+    let string trimmed ← stdout_text.trim()
+    require trimmed.length() ≻ 0 throw "WebGPU harness produced empty stdout (exit §)"(exit_code)
+    let value res ← parse_json_value(trimmed, "harness result")
+    require res ⊨ map<string, value> throw "harness result must be a JSON object"
+    let string status ↤ (value.get(res, "status")) ⊥ ""
+    require status ∈ ["PASS", "FAIL", "UNAVAILABLE"] throw "unexpected harness status `§`"(status)
+
+    let value browser_val ← value.get(res, "browser")
+    let string browser_ua ↤ (value.get(browser_val, "userAgent")) ⊥ ""
+    let value adapter_val ← value.get(res, "adapter")
+    let string vendor ↤ (value.get(adapter_val, "vendor")) ⊥ ""
+    let string arch ↤ (value.get(adapter_val, "architecture")) ⊥ ""
+    let bool fallback ↤ (value.get(adapter_val, "isFallbackAdapter")) ⊥ false
+    let string entry ↤ (value.get(res, "entry")) ⊥ ""
+    let string dispatch ← format_number_list(value.get(res, "dispatch_workgroups"))
+    let string val_errs ← format_string_list(value.get(res, "validation_errors"))
+    let string err_msg ↤ (value.get(res, "error")) ⊥ ""
+    let string reason ↤ (value.get(res, "reason")) ⊥ ""
+    let BufferSummary buf_info ← extract_buffer_summary(value.get(res, "buffers"), output_name)
+
+    return HarnessResult { status ← status, exit_code ← exit_code, browser_ua ← browser_ua, adapter_vendor ← vendor, adapter_arch ← arch, adapter_fallback ← fallback, entry ← entry, dispatch_workgroups ← dispatch, output_buffer ← output_name, max_abs_error ← buf_info.max_err, mismatches ← buf_info.mismatches, sample_actual ← buf_info.sample, validation_errors ← val_errs, error ← err_msg, reason ← reason }
+}
+
+fn emit_kir_for_fab(CliConfig cfg, string fab_path) → string ⇥ string {
+    mut list<string> cmd ← [cfg.faber_bin, "emit"]
+
+    if cfg.library_home.length() ≻ 0 {
+        cmd.append("--library-home")
+        cmd.append(cfg.library_home)
+    }
+
+    cmd.extend(["-t", "kir", "--kir-target", "wgsl", fab_path])
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.faber_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "faber emit kir failed for § (exit §): §"(fab_path, status, stderr_text)
+    return stdout_text
+}
+
+fn emit_wgsl_json_envelope(CliConfig cfg, string kir_text) → string ⇥ string {
+    let list<string> cmd ← [cfg.plugin_bin, "emit", "--input-tier", "kir", "--json", "-"]
+    let process.CaptureOptions opts ← process.CaptureOptions { stdin ← kir_text }
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(cmd, opts)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.plugin_bin, io_error_text(err))
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    require status ≡ 0 throw "WGSL plugin emit --json failed (exit §): §"(status, stderr_text)
+    return stdout_text
+}
+
+fn run_webgpu_job(CliConfig cfg, string runner_js, string job_path, value job_val, string output_name) → HarnessResult ⇥ string {
+    let string job_json ← stringify_value(job_val)
+
+    do {
+        fs.write_file(job_path, job_json)
+    }
+    catch err {
+        throw "failed to write job file §: §"(job_path, io_error_text(err))
+    }
+
+    mut list<string> cmd ← [cfg.node_bin, runner_js, "--job", job_path]
+
+    if cfg.chrome_bin.length() ≻ 0 {
+        cmd.append("--chrome")
+        cmd.append(cfg.chrome_bin)
+    }
+
+    mut value res ← null
+
+    do {
+        res ← process.capture(cmd)
+    }
+    catch err {
+        throw "failed to run `§`: §"(cfg.node_bin, io_error_text(err))
+    }
+
+    let signed exit_code ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+
+    do {
+        return classify_harness_result(exit_code, stdout_text, output_name)
+    }
+    catch err {
+        throw "§ (stderr: §)"(err, stderr_text.trim())
+    }
+}
+
+fn verify_positive_fixture(CliConfig cfg, string tests_dir, string runner_js, string tmp_dir, string fixture_name) → BuiltJob ⇥ string {
+    let string fab_path ← path.join([tests_dir, "fixtures", "kir", "§.fab"(fixture_name)])
+    let string kir_text ← emit_kir_for_fab(cfg, fab_path)
+    let string env_json ← emit_wgsl_json_envelope(cfg, kir_text)
+    let list<float> inputs ← deterministic_copy_inputs(64)
+    let BuiltJob built ← build_copy_job_from_envelope(env_json, inputs)
+    let string job_path ← path.join([tmp_dir, "§_pass.json"(fixture_name)])
+    let HarnessResult res ← run_webgpu_job(cfg, runner_js, job_path, built.job_value, built.output_name)
+
+    if res.status ≡ "UNAVAILABLE" then throw "UNAVAILABLE: §"(res.reason)
+
+    require res.exit_code ≡ 0 and res.status ≡ "PASS" throw "§ expected WebGPU PASS (exit 0), got § (exit §): §"(fixture_name, res.status, res.exit_code, res.error)
+    require res.mismatches ≡ 0 throw "§ reported § mismatches"(fixture_name, res.mismatches)
+    require res.max_abs_error ≡ 0.0 throw "§ expected max_abs_error 0.0, got §"(fixture_name, res.max_abs_error)
+
+    console.out ⇇ "PASS webgpu-exec (non-Naga): fixture=§ entry=§ dispatch=§ input=§ output=§ adapter=§/§ fallback=§ max_abs_error=§ sample_actual=§\n"(fixture_name, res.entry, res.dispatch_workgroups, built.input_name, built.output_name, res.adapter_vendor, res.adapter_arch, res.adapter_fallback, res.max_abs_error, res.sample_actual)
+    console.out ⇇ "  browser: §\n"(res.browser_ua)
+    return built
+}
+
+fn verify_negative_control(CliConfig cfg, string runner_js, string tmp_dir, string label, value bad_job, string output_name) → void ⇥ string {
+    let string job_path ← path.join([tmp_dir, "neg_§.json"(label)])
+    let HarnessResult res ← run_webgpu_job(cfg, runner_js, job_path, bad_job, output_name)
+
+    if res.status ≡ "UNAVAILABLE" then throw "UNAVAILABLE: §"(res.reason)
+
+    require res.exit_code ≡ 1 and res.status ≡ "FAIL" throw "negative control `§` expected FAIL (exit 1), got § (exit §)"(label, res.status, res.exit_code)
+    let string diag ← when res.error.length() ≻ 0 then res.error else res.validation_errors
+    require diag.length() ≻ 0 throw "negative control `§` failed without diagnostic message"(label)
+    console.out ⇇ "PASS negative-control [§]: status=§ exit=§ diagnostic=§\n"(label, res.status, res.exit_code, diag)
+}
+
+fn run_all_checks(CliConfig cfg, string tests_dir, string runner_js, string tmp_dir) → void ⇥ string {
+    let BuiltJob ? ← verify_positive_fixture(cfg, tests_dir, runner_js, tmp_dir, "flat_copy")
+    let BuiltJob reordered ← verify_positive_fixture(cfg, tests_dir, runner_js, tmp_dir, "copy_reordered")
+
+    let value bad_entry ← corrupt_entry_name(reordered.job_value, "nonexistent_entry_point")
+    verify_negative_control(cfg, runner_js, tmp_dir, "corrupted_entry", bad_entry, reordered.output_name)
+
+    let value bad_binding ← corrupt_binding_slot(reordered.job_value, 0, 9)
+    verify_negative_control(cfg, runner_js, tmp_dir, "corrupted_binding", bad_binding, reordered.output_name)
+
+    let value bad_expected ← corrupt_expected_value(reordered.job_value, reordered.output_name, 0, 1.0)
+    verify_negative_control(cfg, runner_js, tmp_dir, "wrong_expected_value", bad_expected, reordered.output_name)
+}
+
+main {
+    mut string tmp_dir ← ""
+
+    do {
+        let CliConfig cfg ← parse_cli(process.argv())
+        let string tests_dir ← resolve_tests_dir()
+        let string runner_js ← path.join([tests_dir, "webgpu_harness", "run_webgpu.mjs"])
+
+        do {
+            tmp_dir ← fs.create_temp_dir("", "wgsl_webgpu_verify_")
+        }
+        catch err {
+            throw "failed to create temp dir: §"(io_error_text(err))
+        }
+
+        run_all_checks(cfg, tests_dir, runner_js, tmp_dir)
+        fs.remove_tree(tmp_dir) ⊥ pass
+    }
+    catch err {
+        if tmp_dir.length() ≻ 0 {
+            fs.remove_tree(tmp_dir) ⊥ pass
+        }
+
+        let string msg ↤ err
+
+        if msg.starts_with("UNAVAILABLE:") {
+            console.err ⇇ "§\n"(msg)
+            process.exit_process(3)
+        }
+
+        console.err ⇇ "error: §\n"(msg)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "faber:json" let test_json
+
+import from "faber:value" let test_value
+
+import from "./verify_webgpu_copy" let { BuiltJob, CliConfig, HarnessResult, build_copy_job_from_envelope, classify_harness_result, corrupt_binding_slot, corrupt_entry_name, corrupt_expected_value, deterministic_copy_inputs, parse_cli }
+
+fn synthetic_envelope(string entry, string b0_name, string b0_access, string b1_name, string b1_access) → string {
+    return «{"schema":1,"target":"wgsl","wgsl":"@compute @workgroup_size(64, 1, 1)\nfn §() {}\n","reflection":{"schema":1,"target":"wgsl","entry":§,"dispatch_workgroups":[1,1,1],"bindings":[{"logical_name":§,"group":0,"binding":0,"address_space":"storage","access":§,"element_type":"f32","elem_stride_bytes":4},{"logical_name":§,"group":0,"binding":1,"address_space":"storage","access":§,"element_type":"f32","elem_stride_bytes":4}]}}»(entry, «"§"»(entry), «"§"»(b0_name), «"§"»(b0_access), «"§"»(b1_name), «"§"»(b1_access))
+}
+
+test "builds reflection-driven job JSON for standard and reordered parameter orders" {
+    let list<float> inputs ← deterministic_copy_inputs(4)
+    assert inputs.length() ≡ 4
+
+    let string flat_env ← synthetic_envelope("k0", "b0", "read", "b1", "read_write")
+    let BuiltJob flat_job ← build_copy_job_from_envelope(flat_env, inputs) ⊥ BuiltJob { job_value ← null, input_name ← "", output_name ← "", entry ← "" }
+    assert flat_job.entry ≡ "k0"
+    assert flat_job.input_name ≡ "b0"
+    assert flat_job.output_name ≡ "b1"
+    let value flat_bufs ← test_value.get(flat_job.job_value, "buffers")
+    assert (test_value.get(test_value.get(flat_bufs, "b0"), "type") ↦ string ⊥ "") ≡ "f32"
+    assert (test_value.get(test_value.get(flat_bufs, "b1"), "readback") ↦ bool ⊥ false) ≡ true
+
+    let string reordered_env ← synthetic_envelope("transfer_reordered", "dst_out", "read_write", "src_in", "read")
+    let BuiltJob reordered_job ← build_copy_job_from_envelope(reordered_env, inputs) ⊥ BuiltJob { job_value ← null, input_name ← "", output_name ← "", entry ← "" }
+    assert reordered_job.entry ≡ "transfer_reordered"
+    assert reordered_job.input_name ≡ "src_in"
+    assert reordered_job.output_name ≡ "dst_out"
+    let value reordered_exp ← test_value.get(reordered_job.job_value, "expected")
+    assert test_value.get(reordered_exp, "dst_out") ≢ null
+    assert test_value.get(reordered_exp, "src_in") ≡ null
+}
+
+test "corrupts entry, binding slot, and expected output without mutating original job" {
+    let list<float> inputs ← deterministic_copy_inputs(4)
+    let string env ← synthetic_envelope("k0", "dst_out", "read_write", "src_in", "read")
+    let BuiltJob built ← build_copy_job_from_envelope(env, inputs) ⊥ BuiltJob { job_value ← null, input_name ← "", output_name ← "", entry ← "" }
+
+    let value bad_entry ← corrupt_entry_name(built.job_value, "missing_entry") ⊥ null
+    assert (test_value.get(test_value.get(bad_entry, "reflection"), "entry") ↦ string ⊥ "") ≡ "missing_entry"
+    assert (test_value.get(test_value.get(built.job_value, "reflection"), "entry") ↦ string ⊥ "") ≡ "k0"
+
+    let value bad_bind ← corrupt_binding_slot(built.job_value, 0, 9) ⊥ null
+    let value bad_b0 ← test_value.get_index(test_value.get(test_value.get(bad_bind, "reflection"), "bindings"), 0)
+    let value orig_b0 ← test_value.get_index(test_value.get(test_value.get(built.job_value, "reflection"), "bindings"), 0)
+    assert (test_value.get(bad_b0, "binding") ↦ signed ⊥ -1) ≡ 9
+    assert (test_value.get(orig_b0, "binding") ↦ signed ⊥ -1) ≡ 0
+
+    let value bad_exp ← corrupt_expected_value(built.job_value, "dst_out", 0, 1.0) ⊥ null
+    let value bad_vals ← test_value.get(test_value.get(test_value.get(bad_exp, "expected"), "dst_out"), "values")
+    let value orig_vals ← test_value.get(test_value.get(test_value.get(built.job_value, "expected"), "dst_out"), "values")
+    let float bad0 ↤ (test_value.get_index(bad_vals, 0)) ⊥ 0.0
+    let float orig0 ↤ (test_value.get_index(orig_vals, 0)) ⊥ 0.0
+    assert bad0 ≡ orig0 + 1.0
+}
+
+test "classifies PASS, FAIL, and UNAVAILABLE harness result JSON" {
+    let string pass_json ← «{"status":"PASS","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"k0","dispatch_workgroups":[1,1,1],"validation_errors":[],"buffers":{"b1":{"count":64,"max_abs_error":0,"mismatches":0,"sentinel_mismatches":0,"sample_actual":[-4.25,-4]}},"error":null}»
+    let HarnessResult pass_res ← classify_harness_result(0, pass_json, "b1") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← true, entry ← "", dispatch_workgroups ← "", output_buffer ← "", max_abs_error ← 1.0, mismatches ← 1, sample_actual ← "", validation_errors ← "", error ← "", reason ← "" }
+    assert pass_res.status ≡ "PASS"
+    assert pass_res.adapter_vendor ≡ "apple"
+    assert pass_res.adapter_arch ≡ "metal-3"
+    assert ¬ pass_res.adapter_fallback
+    assert pass_res.max_abs_error ≡ 0.0
+    assert pass_res.mismatches ≡ 0
+
+    let string fail_json ← «{"status":"FAIL","browser":{"userAgent":"HeadlessChrome/159"},"adapter":{"vendor":"apple","architecture":"metal-3","isFallbackAdapter":false},"entry":"missing","dispatch_workgroups":[1,1,1],"validation_errors":["validation: Entry point missing does not exist"],"buffers":{},"error":"Pipeline failed"}»
+    let HarnessResult fail_res ← classify_harness_result(1, fail_json, "b1") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← false, entry ← "", dispatch_workgroups ← "", output_buffer ← "", max_abs_error ← 0.0, mismatches ← 0, sample_actual ← "", validation_errors ← "", error ← "", reason ← "" }
+    assert fail_res.status ≡ "FAIL"
+    assert fail_res.exit_code ≡ 1
+    assert fail_res.error ≡ "Pipeline failed"
+    assert fail_res.validation_errors.contains("missing")
+
+    let string unavail_json ← «{"status":"UNAVAILABLE","reason":"No Chrome binary found","browser":null,"adapter":null,"entry":null,"dispatch_workgroups":null,"validation_errors":[],"buffers":{},"error":null}»
+    let HarnessResult unavail_res ← classify_harness_result(3, unavail_json, "b1") ⊥ HarnessResult { status ← "", exit_code ← -1, browser_ua ← "", adapter_vendor ← "", adapter_arch ← "", adapter_fallback ← false, entry ← "", dispatch_workgroups ← "", output_buffer ← "", max_abs_error ← 0.0, mismatches ← 0, sample_actual ← "", validation_errors ← "", error ← "", reason ← "" }
+    assert unavail_res.status ≡ "UNAVAILABLE"
+    assert unavail_res.exit_code ≡ 3
+    assert unavail_res.reason ≡ "No Chrome binary found"
+}
+
+test "parses CLI flags cleanly" {
+    let CliConfig cfg ← parse_cli(["--faber", "my-faber", "--plugin=my-plugin", "--library-home", "nat", "--node", "my-node", "--chrome", "/path/chrome"]) ⊥ CliConfig { faber_bin ← "", plugin_bin ← "", library_home ← "", node_bin ← "", chrome_bin ← "" }
+    assert cfg.faber_bin ≡ "my-faber"
+    assert cfg.plugin_bin ≡ "my-plugin"
+    assert cfg.library_home ≡ "nat"
+    assert cfg.node_bin ≡ "my-node"
+    assert cfg.chrome_bin ≡ "/path/chrome"
+}

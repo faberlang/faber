@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Faber WGSL WebGPU Verification Harness</title>
+</head>
+<body>
+<script type="module">
+function typedArrayCtor(elementType) {
+  switch (elementType) {
+    case "f32":
+      return Float32Array;
+    case "i32":
+      return Int32Array;
+    case "u32":
+      return Uint32Array;
+    default:
+      throw new Error(`Unsupported storage element_type: ${String(elementType)}`);
+  }
+}
+
+async function postResult(payload) {
+  try {
+    await fetch("/result", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    console.error("Failed to POST /result:", err);
+  }
+}
+
+async function getAdapterMetadata(adapter) {
+  let info = adapter.info || null;
+  if (!info && typeof adapter.requestAdapterInfo === "function") {
+    try {
+      info = await adapter.requestAdapterInfo();
+    } catch (_) {
+      info = null;
+    }
+  }
+  return {
+    vendor: info?.vendor ?? "",
+    architecture: info?.architecture ?? "",
+    device: info?.device ?? "",
+    description: info?.description ?? "",
+    isFallbackAdapter: Boolean(adapter.isFallbackAdapter ?? info?.isFallbackAdapter ?? false),
+  };
+}
+
+async function popErrorScopes(device) {
+  const scopes = ["internal", "out-of-memory", "validation"];
+  const errors = [];
+  for (const kind of scopes) {
+    try {
+      const err = await device.popErrorScope();
+      if (err) {
+        errors.push(`${kind}: ${err.message}`);
+      }
+    } catch (err) {
+      errors.push(`${kind}-pop: ${err?.message || String(err)}`);
+    }
+  }
+  return errors;
+}
+
+function validateJobAndPlanBindings(job) {
+  if (!job || typeof job !== "object") {
+    throw new Error("Job payload must be a JSON object");
+  }
+  if (typeof job.wgsl !== "string" || job.wgsl.length === 0) {
+    throw new Error("Job is missing non-empty `wgsl` source");
+  }
+  const refl = job.reflection;
+  if (!refl || typeof refl !== "object") {
+    throw new Error("Job is missing `reflection` object");
+  }
+  if (typeof refl.entry !== "string" || refl.entry.length === 0) {
+    throw new Error("Reflection is missing non-empty `entry` name");
+  }
+  if (
+    !Array.isArray(refl.dispatch_workgroups) ||
+    refl.dispatch_workgroups.length !== 3 ||
+    !refl.dispatch_workgroups.every((d) => Number.isInteger(d) && d > 0)
+  ) {
+    throw new Error(`Invalid reflection.dispatch_workgroups: ${JSON.stringify(refl.dispatch_workgroups)}`);
+  }
+  if (!Array.isArray(refl.bindings)) {
+    throw new Error("Reflection is missing `bindings` array");
+  }
+  if (!job.buffers || typeof job.buffers !== "object") {
+    throw new Error("Job is missing `buffers` map");
+  }
+
+  const seenSlots = new Set();
+  const seenNames = new Set();
+  const expectedMap = job.expected && typeof job.expected === "object" ? job.expected : {};
+  const planned = [];
+
+  for (const b of refl.bindings) {
+    if (!b || typeof b !== "object") {
+      throw new Error("Reflection binding entry must be an object");
+    }
+    const name = b.logical_name;
+    if (typeof name !== "string" || name.length === 0) {
+      throw new Error("Reflection binding is missing `logical_name`");
+    }
+    if (seenNames.has(name)) {
+      throw new Error(`Duplicate reflected binding logical_name: ${name}`);
+    }
+    seenNames.add(name);
+
+    if (b.address_space !== "storage") {
+      throw new Error(`Binding \`${name}\` has unsupported address_space \`${String(b.address_space)}\` (expected \`storage\`)`);
+    }
+    if (b.elem_stride_bytes !== 4) {
+      throw new Error(`Binding \`${name}\` has unsupported elem_stride_bytes \`${String(b.elem_stride_bytes)}\` (expected 4)`);
+    }
+    if (!["f32", "i32", "u32"].includes(b.element_type)) {
+      throw new Error(`Binding \`${name}\` has unsupported element_type \`${String(b.element_type)}\``);
+    }
+    if (!["read", "read_write"].includes(b.access)) {
+      throw new Error(`Binding \`${name}\` has unsupported access \`${String(b.access)}\``);
+    }
+    if (!Number.isInteger(b.group) || b.group < 0 || !Number.isInteger(b.binding) || b.binding < 0) {
+      throw new Error(`Binding \`${name}\` has invalid group/binding: (${String(b.group)}, ${String(b.binding)})`);
+    }
+    const slotKey = `${b.group}:${b.binding}`;
+    if (seenSlots.has(slotKey)) {
+      throw new Error(`Duplicate reflected binding slot (${b.group}, ${b.binding})`);
+    }
+    seenSlots.add(slotKey);
+
+    if (!Object.prototype.hasOwnProperty.call(job.buffers, name)) {
+      throw new Error(`Reflected binding \`${name}\` is missing from job.buffers`);
+    }
+    const desc = job.buffers[name];
+    if (!desc || typeof desc !== "object") {
+      throw new Error(`Buffer descriptor for \`${name}\` must be an object`);
+    }
+    const declaredType = desc.type ?? desc.element_type;
+    if (declaredType !== b.element_type) {
+      throw new Error(`Buffer \`${name}\` declared type \`${String(declaredType)}\` does not match reflected element_type \`${b.element_type}\``);
+    }
+
+    let count;
+    if (Array.isArray(desc.values)) {
+      if (!desc.values.every((v) => typeof v === "number")) {
+        throw new Error(`Buffer \`${name}\` values must all be numbers`);
+      }
+      count = desc.values.length;
+    } else if (Number.isInteger(desc.length)) {
+      count = desc.length;
+    } else {
+      throw new Error(`Buffer \`${name}\` must specify \`values\` array or integer \`length\``);
+    }
+    if (count <= 0) {
+      throw new Error(`Buffer \`${name}\` length must be positive (got ${count})`);
+    }
+
+    const needsReadback =
+      Boolean(desc.readback) ||
+      Object.prototype.hasOwnProperty.call(expectedMap, name) ||
+      b.access === "read_write";
+
+    planned.push({
+      logicalName: name,
+      group: b.group,
+      binding: b.binding,
+      access: b.access,
+      elementType: b.element_type,
+      count,
+      byteLength: count * 4,
+      values: Array.isArray(desc.values) ? desc.values : null,
+      needsReadback,
+    });
+  }
+
+  for (const expName of Object.keys(expectedMap)) {
+    if (!seenNames.has(expName)) {
+      throw new Error(`Expected buffer \`${expName}\` is not present in reflection.bindings`);
+    }
+  }
+
+  return planned;
+}
+
+function compareExpected(job, readbackValues) {
+  const expectedMap = job.expected && typeof job.expected === "object" ? job.expected : {};
+  const buffersResult = {};
+  const failureReasons = [];
+
+  for (const [name, actual] of Object.entries(readbackValues)) {
+    if (!Object.prototype.hasOwnProperty.call(expectedMap, name)) {
+      buffersResult[name] = {
+        count: actual.length,
+        max_abs_error: 0,
+        mismatches: 0,
+        sentinel_mismatches: 0,
+        sample_actual: actual.slice(0, 8),
+      };
+      continue;
+    }
+
+    const spec = expectedMap[name];
+    if (!spec || typeof spec !== "object" || !Array.isArray(spec.values)) {
+      failureReasons.push(`Expected spec for \`${name}\` must have a \`values\` array`);
+      buffersResult[name] = {
+        count: actual.length,
+        max_abs_error: Infinity,
+        mismatches: actual.length,
+        sentinel_mismatches: 0,
+        sample_actual: actual.slice(0, 8),
+      };
+      continue;
+    }
+
+    const expectedVals = spec.values;
+    const tolerance = typeof spec.tolerance === "number" ? spec.tolerance : 0.0;
+    const hasSentinel = Number.isInteger(spec.sentinel_start);
+    const sentinelStart = hasSentinel ? spec.sentinel_start : expectedVals.length;
+    const sentinelValue = spec.sentinel_value;
+
+    let maxAbsError = 0;
+    let mismatches = 0;
+    let sentinelMismatches = 0;
+    let firstMismatch = null;
+
+    if (actual.length < expectedVals.length || (!hasSentinel && actual.length !== expectedVals.length)) {
+      failureReasons.push(`Buffer \`${name}\` length ${actual.length} does not match expected length ${expectedVals.length}`);
+      mismatches += Math.abs(actual.length - expectedVals.length) + 1;
+    }
+
+    const checkLen = Math.min(actual.length, expectedVals.length);
+    for (let i = 0; i < checkLen; i++) {
+      const a = actual[i];
+      const e = expectedVals[i];
+      if (!Number.isFinite(a) || !Number.isFinite(e)) {
+        if (Number.isNaN(a) || Number.isNaN(e) || a !== e) {
+          mismatches++;
+          if (!firstMismatch) {
+            firstMismatch = `buffer \`${name}\`[${i}]: actual=${a}, expected=${e}`;
+          }
+        }
+        continue;
+      }
+      const absErr = Math.abs(a - e);
+      if (absErr > maxAbsError) {
+        maxAbsError = absErr;
+      }
+      if (absErr > tolerance) {
+        mismatches++;
+        if (!firstMismatch) {
+          firstMismatch = `buffer \`${name}\`[${i}]: actual=${a}, expected=${e}, abs_err=${absErr} > tolerance=${tolerance}`;
+        }
+      }
+    }
+
+    if (hasSentinel) {
+      if (sentinelStart < 0 || sentinelStart > actual.length) {
+        failureReasons.push(`Invalid sentinel_start ${sentinelStart} for buffer \`${name}\` of length ${actual.length}`);
+        sentinelMismatches++;
+      } else {
+        for (let i = sentinelStart; i < actual.length; i++) {
+          const a = actual[i];
+          if (Number.isNaN(a) || a !== sentinelValue) {
+            sentinelMismatches++;
+            if (!firstMismatch) {
+              firstMismatch = `sentinel \`${name}\`[${i}]: actual=${a}, expected=${sentinelValue}`;
+            }
+          }
+        }
+      }
+    }
+
+    if (firstMismatch) {
+      failureReasons.push(firstMismatch);
+    }
+
+    buffersResult[name] = {
+      count: actual.length,
+      max_abs_error: maxAbsError,
+      mismatches,
+      sentinel_mismatches: sentinelMismatches,
+      sample_actual: actual.slice(0, 8),
+    };
+  }
+
+  for (const expName of Object.keys(expectedMap)) {
+    if (!Object.prototype.hasOwnProperty.call(buffersResult, expName)) {
+      failureReasons.push(`Expected buffer \`${expName}\` was not read back`);
+    }
+  }
+
+  return { buffersResult, failureReasons };
+}
+
+async function run() {
+  const browser = { userAgent: navigator.userAgent };
+  const baseResult = {
+    status: "FAIL",
+    browser,
+    adapter: null,
+    entry: null,
+    dispatch_workgroups: null,
+    compilation_messages: [],
+    validation_errors: [],
+    buffers: {},
+    error: null,
+  };
+
+  let job;
+  try {
+    const resp = await fetch("/job.json", { cache: "no-store" });
+    if (!resp.ok) {
+      throw new Error(`GET /job.json failed with HTTP ${resp.status}`);
+    }
+    job = await resp.json();
+    baseResult.entry = job?.reflection?.entry ?? null;
+    baseResult.dispatch_workgroups = job?.reflection?.dispatch_workgroups ?? null;
+  } catch (err) {
+    baseResult.error = err?.message || String(err);
+    await postResult(baseResult);
+    return;
+  }
+
+  if (!navigator.gpu) {
+    await postResult({
+      ...baseResult,
+      status: "UNAVAILABLE",
+      reason: "navigator.gpu is not available in this browser context",
+      error: null,
+    });
+    return;
+  }
+
+  let adapter = null;
+  try {
+    adapter = await navigator.gpu.requestAdapter();
+  } catch (err) {
+    await postResult({
+      ...baseResult,
+      status: "UNAVAILABLE",
+      reason: `requestAdapter() failed: ${err?.message || String(err)}`,
+      error: null,
+    });
+    return;
+  }
+
+  if (!adapter) {
+    await postResult({
+      ...baseResult,
+      status: "UNAVAILABLE",
+      reason: "navigator.gpu.requestAdapter() returned null",
+      error: null,
+    });
+    return;
+  }
+
+  baseResult.adapter = await getAdapterMetadata(adapter);
+
+  let plannedBindings;
+  try {
+    plannedBindings = validateJobAndPlanBindings(job);
+  } catch (err) {
+    baseResult.error = err?.message || String(err);
+    await postResult(baseResult);
+    return;
+  }
+
+  let device;
+  try {
+    device = await adapter.requestDevice();
+  } catch (err) {
+    baseResult.error = `requestDevice() failed: ${err?.message || String(err)}`;
+    await postResult(baseResult);
+    return;
+  }
+
+  let deviceLostMessage = null;
+  device.lost.then((info) => {
+    deviceLostMessage = `GPUDevice lost (${info?.reason || "unknown"}): ${info?.message || ""}`;
+  });
+  const uncapturedErrors = [];
+  device.addEventListener("uncapturederror", (event) => {
+    uncapturedErrors.push(`uncaptured: ${event.error?.message || String(event.error)}`);
+  });
+
+  const gpuBuffers = [];
+  const stagingBuffers = [];
+  let executionError = null;
+  const readbackValues = {};
+
+  device.pushErrorScope("validation");
+  device.pushErrorScope("out-of-memory");
+  device.pushErrorScope("internal");
+
+  try {
+    const module = device.createShaderModule({ code: job.wgsl });
+    const compInfo = await module.getCompilationInfo();
+    baseResult.compilation_messages = compInfo.messages.map((m) => ({
+      type: m.type,
+      message: m.message,
+      lineNum: m.lineNum,
+      linePos: m.linePos,
+      offset: m.offset,
+      length: m.length,
+    }));
+
+    const compErrors = baseResult.compilation_messages.filter((m) => m.type === "error");
+    if (compErrors.length > 0) {
+      throw new Error(
+        `WGSL compilation failed: ${compErrors.map((m) => `line ${m.lineNum}:${m.linePos} ${m.message}`).join("; ")}`
+      );
+    }
+
+    const groupMap = new Map();
+    let maxGroup = -1;
+    for (const item of plannedBindings) {
+      const Ctor = typedArrayCtor(item.elementType);
+      const usage =
+        GPUBufferUsage.STORAGE |
+        GPUBufferUsage.COPY_DST |
+        (item.needsReadback ? GPUBufferUsage.COPY_SRC : 0);
+      const gpuBuf = device.createBuffer({
+        size: item.byteLength,
+        usage,
+      });
+      gpuBuffers.push(gpuBuf);
+
+      const hostData = item.values !== null ? Ctor.from(item.values) : new Ctor(item.count);
+      device.queue.writeBuffer(gpuBuf, 0, hostData);
+
+      const prepared = { ...item, gpuBuf };
+      if (!groupMap.has(item.group)) {
+        groupMap.set(item.group, []);
+      }
+      groupMap.get(item.group).push(prepared);
+      if (item.group > maxGroup) {
+        maxGroup = item.group;
+      }
+    }
+
+    const bindGroupLayouts = [];
+    const bindGroups = new Map();
+    for (let g = 0; g <= maxGroup; g++) {
+      const entries = groupMap.get(g) || [];
+      const layout = device.createBindGroupLayout({
+        entries: entries.map((e) => ({
+          binding: e.binding,
+          visibility: GPUShaderStage.COMPUTE,
+          buffer: {
+            type: e.access === "read" ? "read-only-storage" : "storage",
+          },
+        })),
+      });
+      bindGroupLayouts.push(layout);
+      const bindGroup = device.createBindGroup({
+        layout,
+        entries: entries.map((e) => ({
+          binding: e.binding,
+          resource: { buffer: e.gpuBuf },
+        })),
+      });
+      bindGroups.set(g, bindGroup);
+    }
+
+    const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts });
+    const pipeline = await device.createComputePipelineAsync({
+      layout: pipelineLayout,
+      compute: {
+        module,
+        entryPoint: job.reflection.entry,
+      },
+    });
+
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    for (const [groupIdx, bg] of bindGroups.entries()) {
+      pass.setBindGroup(groupIdx, bg);
+    }
+    const [gx, gy, gz] = job.reflection.dispatch_workgroups;
+    pass.dispatchWorkgroups(gx, gy, gz);
+    pass.end();
+
+    const copyTargets = [];
+    for (const entries of groupMap.values()) {
+      for (const item of entries) {
+        if (!item.needsReadback) continue;
+        const staging = device.createBuffer({
+          size: item.byteLength,
+          usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+        });
+        stagingBuffers.push(staging);
+        encoder.copyBufferToBuffer(item.gpuBuf, 0, staging, 0, item.byteLength);
+        copyTargets.push({ ...item, staging });
+      }
+    }
+
+    device.queue.submit([encoder.finish()]);
+    await device.queue.onSubmittedWorkDone();
+
+    for (const target of copyTargets) {
+      await target.staging.mapAsync(GPUMapMode.READ);
+      const mapped = target.staging.getMappedRange();
+      const Ctor = typedArrayCtor(target.elementType);
+      readbackValues[target.logicalName] = Array.from(new Ctor(mapped.slice(0)));
+      target.staging.unmap();
+    }
+  } catch (err) {
+    executionError = err?.message || String(err);
+  } finally {
+    const scopeErrors = await popErrorScopes(device);
+    for (const buf of stagingBuffers) {
+      try {
+        buf.destroy();
+      } catch (_) {}
+    }
+    for (const buf of gpuBuffers) {
+      try {
+        buf.destroy();
+      } catch (_) {}
+    }
+    baseResult.validation_errors = [
+      ...scopeErrors,
+      ...uncapturedErrors,
+      ...(deviceLostMessage ? [deviceLostMessage] : []),
+    ];
+  }
+
+  if (executionError || baseResult.validation_errors.length > 0) {
+    baseResult.status = "FAIL";
+    baseResult.error = executionError || baseResult.validation_errors.join("; ");
+    await postResult(baseResult);
+    return;
+  }
+
+  const { buffersResult, failureReasons } = compareExpected(job, readbackValues);
+  baseResult.buffers = buffersResult;
+
+  if (failureReasons.length > 0) {
+    baseResult.status = "FAIL";
+    baseResult.error = failureReasons.join("; ");
+  } else {
+    baseResult.status = "PASS";
+    baseResult.error = null;
+  }
+
+  await postResult(baseResult);
+}
+
+run().catch(async (err) => {
+  await postResult({
+    status: "FAIL",
+    browser: { userAgent: navigator.userAgent },
+    adapter: null,
+    entry: null,
+    dispatch_workgroups: null,
+    compilation_messages: [],
+    validation_errors: [],
+    buffers: {},
+    error: `Unhandled harness error: ${err?.message || String(err)}`,
+  });
+});
+</script>
+</body>
+</html>

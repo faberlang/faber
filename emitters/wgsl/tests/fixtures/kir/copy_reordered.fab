@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel transfer_reordered(mut tensor<f32, [64]> dst_out, tensor<f32, [64]> src_in) → void {
+    for from src_in at [i] thread lane let v {
+        dst_out[[i]] ← v
+    }
+}
