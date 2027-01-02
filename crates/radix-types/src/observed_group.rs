@@ -16,8 +16,8 @@
 //!   ([`ObservedGroupField::same_observed_entries`]), never by slot or iteration order.
 
 use crate::space::{
-    FieldAddress, MaskedFieldDomainLayout, MemberOrdinal, SpaceAxisDomain, SpaceAxisSpec,
-    SpaceAxisValue, SpaceDecodeError, SpaceDomainSpec, SpacePredicateExpr,
+    EXACT_COUNT_BUDGET, FieldAddress, MaskedFieldDomainLayout, MemberOrdinal, SpaceAxisDomain,
+    SpaceAxisSpec, SpaceAxisValue, SpaceDecodeError, SpaceDomainSpec, SpacePredicateExpr,
 };
 use crate::{DefId, IndexExpr, IntPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
 use handroll::FxHashMap;
@@ -83,7 +83,7 @@ pub enum ObservedGroupKeyError {
 pub enum ObservedGroupError {
     /// Unsupported grouping key type.
     KeyType(ObservedGroupKeyError),
-    /// `input_bound` does not fit in the host signed index range (`i64`).
+    /// `input_bound` exceeds the host index range, byte-size limit, or [`EXACT_COUNT_BUDGET`].
     InvalidInputBound {
         /// Requested input bound.
         input_bound: usize,
@@ -202,16 +202,15 @@ impl ObservedGroupKeyTable {
     ///
     /// # Errors
     /// Returns [`ObservedGroupError::KeyType`] for unsupported key types or
-    /// [`ObservedGroupError::InvalidInputBound`] if `input_bound` exceeds `i64::MAX`.
+    /// [`ObservedGroupError::InvalidInputBound`] if `input_bound` exceeds `i64::MAX`,
+    /// host `isize` byte capacity, or [`EXACT_COUNT_BUDGET`].
     pub fn new(
         input_bound: usize,
         key_ty: TypeId,
         types: &TypeTable,
     ) -> Result<Self, ObservedGroupError> {
         let key_width = classify_observed_group_key_type(types, key_ty)?;
-        if i64::try_from(input_bound).is_err() {
-            return Err(ObservedGroupError::InvalidInputBound { input_bound });
-        }
+        validate_input_bound(input_bound, std::mem::size_of::<i128>())?;
         Ok(Self {
             key_ty,
             key_width,
@@ -386,20 +385,26 @@ impl ObservedGroupKeyTable {
 #[derive(Debug, Clone)]
 pub struct ObservedGroupField<T> {
     key_table: ObservedGroupKeyTable,
-    values: Vec<T>,
+    values: Vec<Option<T>>,
     present_bits: Vec<u8>,
     present_count: usize,
 }
 
 impl<T> ObservedGroupField<T> {
     /// Create an empty observed-group field over an initialized key table.
+    ///
+    /// Any keys already interned in `key_table` receive aligned, unpopulated slots
+    /// (`is_present_slot` is `false` until observed or explicitly populated).
     #[must_use]
     pub fn new(key_table: ObservedGroupKeyTable) -> Self {
         let bound = key_table.input_bound();
+        let slot_count = key_table.len();
+        let mut values = Vec::with_capacity(bound.max(slot_count));
+        values.resize_with(slot_count, || None);
         Self {
             key_table,
-            values: Vec::with_capacity(bound),
-            present_bits: vec![0u8; bound.div_ceil(8)],
+            values,
+            present_bits: vec![0u8; bound.max(slot_count).div_ceil(8)],
             present_count: 0,
         }
     }
@@ -414,6 +419,7 @@ impl<T> ObservedGroupField<T> {
         types: &TypeTable,
     ) -> Result<Self, ObservedGroupError> {
         let key_table = ObservedGroupKeyTable::new(input_bound, key_ty, types)?;
+        validate_input_bound(input_bound, std::mem::size_of::<Option<T>>())?;
         Ok(Self::new(key_table))
     }
 
@@ -465,10 +471,7 @@ impl<T> ObservedGroupField<T> {
         let Ok(index) = usize::try_from(slot.0) else {
             return false;
         };
-        if index >= self.values.len() {
-            return false;
-        }
-        bit_is_set(&self.present_bits, index)
+        bit_is_set(&self.present_bits, index) && self.values.get(index).is_some_and(Option::is_some)
     }
 
     /// Whether `key` has been observed and has its independent validity bit set.
@@ -493,7 +496,7 @@ impl<T> ObservedGroupField<T> {
     ) -> Result<(MemberOrdinal, bool), ObservedGroupError> {
         let (slot, is_new) = self.key_table.intern_key(key)?;
         if is_new {
-            self.values.push(placeholder);
+            self.values.push(Some(placeholder));
         }
         Ok((slot, is_new))
     }
@@ -517,7 +520,7 @@ impl<T> ObservedGroupField<T> {
                 len: self.values.len(),
             });
         };
-        *cell = value;
+        *cell = Some(value);
         if !bit_is_set(&self.present_bits, index) {
             set_bit(&mut self.present_bits, index);
             self.present_count += 1;
@@ -542,13 +545,23 @@ impl<T> ObservedGroupField<T> {
         let (slot, is_new) = self.key_table.intern_key(key)?;
         let index = usize::try_from(slot.0).map_err(|_| ObservedGroupError::Overflow)?;
         if is_new {
-            self.values.push(init);
+            self.values.push(Some(init));
             set_bit(&mut self.present_bits, index);
             self.present_count += 1;
         } else if bit_is_set(&self.present_bits, index) {
-            combine(&mut self.values[index])?;
+            let cell = self
+                .values
+                .get_mut(index)
+                .and_then(Option::as_mut)
+                .ok_or(ObservedGroupError::SlotAbsent { slot })?;
+            combine(cell)?;
         } else {
-            self.values[index] = init;
+            let len = self.values.len();
+            let cell = self
+                .values
+                .get_mut(index)
+                .ok_or(ObservedGroupError::SlotOutOfRange { slot, len })?;
+            *cell = Some(init);
             set_bit(&mut self.present_bits, index);
             self.present_count += 1;
         }
@@ -560,10 +573,10 @@ impl<T> ObservedGroupField<T> {
     pub fn get_by_key(&self, key: i128) -> Option<&T> {
         let slot = self.key_table.slot_for_key(key)?;
         let index = usize::try_from(slot.0).ok()?;
-        if index >= self.values.len() || !bit_is_set(&self.present_bits, index) {
+        if !bit_is_set(&self.present_bits, index) {
             return None;
         }
-        self.values.get(index)
+        self.values.get(index)?.as_ref()
     }
 
     /// Read the observed value for `key`, guarding absent and unpopulated reads.
@@ -588,16 +601,19 @@ impl<T> ObservedGroupField<T> {
             slot,
             len: self.values.len(),
         })?;
-        if !bit_is_set(&self.present_bits, index) {
-            return Err(ObservedGroupError::SlotAbsent { slot });
-        }
-        let value = self
+        let slot_entry = self
             .values
             .get(index)
             .ok_or(ObservedGroupError::SlotOutOfRange {
                 slot,
                 len: self.values.len(),
             })?;
+        if !bit_is_set(&self.present_bits, index) {
+            return Err(ObservedGroupError::SlotAbsent { slot });
+        }
+        let value = slot_entry
+            .as_ref()
+            .ok_or(ObservedGroupError::SlotAbsent { slot })?;
         Ok((key, value))
     }
 
@@ -619,7 +635,9 @@ impl<T> ObservedGroupField<T> {
             .enumerate()
             .filter_map(|(index, (key, value))| {
                 if bit_is_set(&self.present_bits, index) {
-                    Some((key, MemberOrdinal(index as u128), value))
+                    value
+                        .as_ref()
+                        .map(|val| (key, MemberOrdinal(index as u128), val))
                 } else {
                     None
                 }
@@ -711,6 +729,21 @@ impl ObservedGroupField<i128> {
             Ok(())
         })
     }
+}
+
+pub(crate) fn validate_input_bound(
+    input_bound: usize,
+    elem_bytes: usize,
+) -> Result<(), ObservedGroupError> {
+    let fits_i64 = i64::try_from(input_bound).is_ok();
+    let fits_budget = u128::try_from(input_bound).is_ok_and(|n| n <= EXACT_COUNT_BUDGET);
+    let fits_bytes = input_bound
+        .checked_mul(elem_bytes)
+        .is_some_and(|bytes| isize::try_from(bytes).is_ok());
+    if !(fits_i64 && fits_budget && fits_bytes) {
+        return Err(ObservedGroupError::InvalidInputBound { input_bound });
+    }
+    Ok(())
 }
 
 #[inline]
