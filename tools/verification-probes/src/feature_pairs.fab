@@ -1,0 +1,854 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pairwise feature x mode x target verification probe over on-disk corpus fixtures.
+# Selects compact covering subsets with covering.fab, queries live targets,
+# batches ordinary `faber corpus` runs by (suite, target), and classifies receipts.
+
+import from "./covering" let cov
+
+import from "./receipt" let rc
+
+import from "faber:fs"
+
+import from "faber:json"
+
+import from "faber:process"
+
+import from "faber:time"
+
+import from "faber:value"
+
+@ public
+class FixtureSpec {
+    let string feature
+    let string mode
+    let string suite
+    let string case_id
+    let string input_locale
+}
+
+@ public
+class MissingCombination {
+    let string feature
+    let string mode
+    let string target
+    let string reason
+}
+
+@ public
+class SelectedCase {
+    let string feature
+    let string mode
+    let string target
+    let string suite
+    let string case_id
+    let string input_locale
+}
+
+@ public
+class ProviderInfo {
+    let string target
+    let bool available
+    let string note
+}
+
+@ public
+class FeaturePairsPlan {
+    let list<cov.Axis> axes
+    let list<list<string>> universe
+    let list<SelectedCase> selected
+    let list<MissingCombination> missing_combinations
+    let cov.CoverageReport universe_coverage
+    let cov.CoverageReport unrestricted_coverage
+}
+
+@ public
+class FeaturePairsRun {
+    let FeaturePairsPlan plan
+    let list<rc.ProbeResult> results
+}
+
+class CorpusCaseOutput {
+    let string case_id
+    let string status
+    let string ∪ none phase
+    let string ∪ none reason
+    let string ∪ none refusal_feature
+    let signed ∪ none exit_code
+    let signed ∪ none elapsed_ms
+}
+
+class BatchGroup {
+    let string suite
+    let string target
+    let list<SelectedCase> items
+}
+
+@ public
+fn default_fixtures() → list<FixtureSpec> {
+    return [FixtureSpec { feature ← "errors", mode ← "single_file", suite ← "corpus/reference", case_id ← "keyword/requirit/requirit.fab", input_locale ← "en" }, FixtureSpec { feature ← "errors", mode ← "package", suite ← "corpus/product", case_id ← "go-failable-imports", input_locale ← "en" }, FixtureSpec { feature ← "interfaces", mode ← "single_file", suite ← "corpus/reference", case_id ← "keyword/implet/implet-dispatch.fab", input_locale ← "en" }, FixtureSpec { feature ← "interfaces", mode ← "package", suite ← "corpus/product", case_id ← "alias-contract-import", input_locale ← "en" }, FixtureSpec { feature ← "unions", mode ← "single_file", suite ← "corpus/reference", case_id ← "operator-group/cup/unio.fab", input_locale ← "en" }, FixtureSpec { feature ← "unions", mode ← "package", suite ← "corpus/product", case_id ← "module-imported-union", input_locale ← "en" }, FixtureSpec { feature ← "generics", mode ← "single_file", suite ← "corpus/reference", case_id ← "concept/generic/generic.fab", input_locale ← "en" }]
+}
+
+@ public
+fn default_axes() → list<cov.Axis> {
+    return [cov.Axis { name ← "feature", values ← ["errors", "interfaces", "unions", "generics"] }, cov.Axis { name ← "mode", values ← ["single_file", "package"] }, cov.Axis { name ← "target", values ← ["clif-jit", "isa", "python", "roundtrip", "wasm"] }]
+}
+
+@ public
+fn smoke_axes() → list<cov.Axis> {
+    return [cov.Axis { name ← "feature", values ← ["errors", "interfaces", "unions"] }, cov.Axis { name ← "mode", values ← ["single_file", "package"] }, cov.Axis { name ← "target", values ← ["clif-jit", "isa", "python", "roundtrip", "wasm"] }]
+}
+
+fn fixture_key(string feature, string mode) → string {
+    return "§\t§"(feature, mode)
+}
+
+fn fixture_disk_path(string repo_root, FixtureSpec spec) → string {
+    if repo_root ≡ "" then return fs.join([spec.suite, spec.case_id])
+
+    return fs.join([repo_root, spec.suite, spec.case_id])
+}
+
+fn index_fixtures(string repo_root, list<FixtureSpec> fixtures) → map<string, FixtureSpec> ⇥ string {
+    mut map<string, FixtureSpec> indexed ← empty
+
+    for from fixtures let spec {
+        let string path ← fixture_disk_path(repo_root, spec)
+
+        if ¬ fs.exists(path) then throw "missing on-disk corpus fixture: §"(path)
+
+        let string k ← fixture_key(spec.feature, spec.mode)
+
+        if indexed.has(k) then throw "duplicate fixture for (§, §)"(spec.feature, spec.mode)
+
+        indexed[k] ← spec
+    }
+
+    return indexed
+}
+
+fn find_axis_index(list<cov.Axis> axes, string name) → signed ⇥ string {
+    for from axes at [idx] let axis {
+        if axis.name ≡ name then return idx
+    }
+
+    throw "missing required axis: §"(name)
+}
+
+fn cartesian_or_fail(list<cov.Axis> axes) → list<list<string>> ⇥ string {
+    do {
+        return cov.cartesian_product(axes)
+    }
+    catch err {
+        throw "§"(err.message)
+    }
+}
+
+fn select_or_fail(list<cov.Axis> axes, list<list<string>> universe) → list<list<string>> ⇥ string {
+    do {
+        return cov.select_pairwise_from_universe(axes, universe)
+    }
+    catch err {
+        throw "§"(err.message)
+    }
+}
+
+fn verify_universe_or_fail(list<cov.Axis> axes, list<list<string>> universe, list<list<string>> rows) → cov.CoverageReport ⇥ string {
+    do {
+        return cov.verify_pairs_against_universe(axes, universe, rows)
+    }
+    catch err {
+        throw "§"(err.message)
+    }
+}
+
+fn verify_unrestricted_or_fail(list<cov.Axis> axes, list<list<string>> rows) → cov.CoverageReport ⇥ string {
+    do {
+        return cov.verify_pairs(axes, rows)
+    }
+    catch err {
+        throw "§"(err.message)
+    }
+}
+
+fn build_selected_cases(list<list<string>> rows, signed feat_idx, signed mode_idx, signed target_idx, map<string, FixtureSpec> fixture_map) → list<SelectedCase> {
+    mut list<SelectedCase> out ← []
+
+    for from rows let row {
+        let string feat ← row[feat_idx]
+        let string mode ← row[mode_idx]
+        let string target ← row[target_idx]
+        let FixtureSpec spec ← fixture_map[fixture_key(feat, mode)]
+        out.append(SelectedCase { feature ← feat, mode ← mode, target ← target, suite ← spec.suite, case_id ← spec.case_id, input_locale ← spec.input_locale })
+    }
+
+    return out
+}
+
+@ public
+fn build_plan(string repo_root, list<cov.Axis> axes, list<FixtureSpec> fixtures) → FeaturePairsPlan ⇥ string {
+    let map<string, FixtureSpec> fixture_map ← index_fixtures(repo_root, fixtures)
+
+    if axes.length() ≢ 3 then throw "expected 3 axes (feature, mode, target), got §"(axes.length())
+
+    let signed feat_idx ← find_axis_index(axes, "feature")
+    let signed mode_idx ← find_axis_index(axes, "mode")
+    let signed target_idx ← find_axis_index(axes, "target")
+    let list<list<string>> product ← cartesian_or_fail(axes)
+    mut list<list<string>> universe ← []
+    mut list<MissingCombination> missing ← []
+
+    for from product let row {
+        let string feat ← row[feat_idx]
+        let string mode ← row[mode_idx]
+        let string target ← row[target_idx]
+
+        if mode ≡ "package" and target ≡ "roundtrip" {
+            missing.append(MissingCombination { feature ← feat, mode ← mode, target ← target, reason ← "corpus/product/corpus.toml marks roundtrip on package mode as not-applicable" })
+            continue
+        }
+
+        if ¬ fixture_map.has(fixture_key(feat, mode)) {
+            missing.append(MissingCombination { feature ← feat, mode ← mode, target ← target, reason ← "no documented on-disk fixture for (feature, mode)" })
+            continue
+        }
+
+        universe.append(row)
+    }
+
+    let list<list<string>> selected_rows ← select_or_fail(axes, universe)
+    let list<SelectedCase> selected ← build_selected_cases(selected_rows, feat_idx, mode_idx, target_idx, fixture_map)
+    let cov.CoverageReport universe_cov ← verify_universe_or_fail(axes, universe, selected_rows)
+    let cov.CoverageReport unrestricted_cov ← verify_unrestricted_or_fail(axes, selected_rows)
+    return FeaturePairsPlan { axes ← axes, universe ← universe, selected ← selected, missing_combinations ← missing, universe_coverage ← universe_cov, unrestricted_coverage ← unrestricted_cov }
+}
+
+fn strip_trailing_cr(string raw) → string {
+    if ¬ raw.ends_with("\r") then return raw
+
+    return raw.slice(0, raw.length() - 1) ⊥ raw
+}
+
+fn parse_target_note(string line, string marker) → string {
+    let signed ∪ none note_idx ← line.find("note=")
+
+    if note_idx ⊭ none {
+        let signed start ← note_idx + 5
+        return line.slice(start, line.length()) ⊥ ""
+    }
+
+    let signed ∪ none mark_idx ← line.find(marker)
+
+    if mark_idx ⊨ none then return ""
+
+    let signed after_mark ← mark_idx + marker.length()
+    let string tail ← line.slice(after_mark, line.length()) ⊥ ""
+    return tail.trim()
+}
+
+fn parse_target_line(string raw_line) → ProviderInfo ∪ none {
+    let string line ← strip_trailing_cr(raw_line).trim()
+
+    if line ≡ "" then return null
+
+    let signed ∪ none space_idx ← line.find(" ")
+
+    if space_idx ⊨ none then return null
+
+    let string name ← line.slice(0, space_idx) ⊥ ""
+
+    if name ≡ "" then return null
+
+    if line.contains(" available=yes") then return ProviderInfo { target ← name, available ← true, note ← parse_target_note(line, " available=yes") }
+
+    if line.contains(" available=no") then return ProviderInfo { target ← name, available ← false, note ← parse_target_note(line, " available=no") }
+
+    return null
+}
+
+@ public
+fn parse_targets_output(string raw_output) → map<string, ProviderInfo> {
+    mut map<string, ProviderInfo> providers ← empty
+
+    for from raw_output.split("\n") let raw_line {
+        let ProviderInfo ∪ none info ← parse_target_line(raw_line)
+
+        if info ⊭ none {
+            providers[info.target] ← info
+        }
+    }
+
+    if providers.has("clif") and ¬ providers.has("clif-jit") {
+        let ProviderInfo base ← providers["clif"]
+        providers["clif-jit"] ← ProviderInfo { target ← "clif-jit", available ← base.available, note ← base.note }
+    }
+
+    if providers.has("faber") and ¬ providers.has("roundtrip") {
+        let ProviderInfo base ← providers["faber"]
+        providers["roundtrip"] ← ProviderInfo { target ← "roundtrip", available ← base.available, note ← base.note }
+    }
+
+    return providers
+}
+
+@ public
+fn probe_providers(string repo_root, string faber_bin coalesce "faber") → map<string, ProviderInfo> ⇥ string {
+    let list<string> argv ← [faber_bin, "targets"]
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← repo_root }
+    mut value res ↤ null
+
+    do {
+        res ← process.capture_with(argv, opts)
+    }
+    catch err {
+        throw "failed to run `§ targets`: §"(faber_bin, err.path)
+    }
+
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+
+    if status ≢ 0 then throw "faber targets failed (exit §): §"(status, stderr_text)
+
+    return parse_targets_output(stdout_text)
+}
+
+fn is_four_digits_tail(string seg) → bool {
+    mut signed idx ← 0
+
+    for from seg let ch {
+        if idx ≻ 0 and ¬ ch.digit() {
+            return false
+        }
+
+        idx ↑
+    }
+
+    return idx ≡ 5
+}
+
+fn extract_error_code(string text) → string ∪ none {
+    let signed len ← text.length()
+
+    if len ≺ 5 then return null
+
+    mut signed cursor ← 0
+
+    for ∞ while cursor ≼ len - 5 {
+        let signed ∪ none pos ← text.find("E", cursor)
+
+        if pos ⊨ none then return null
+
+        if pos + 5 ≻ len then return null
+
+        let string seg ← text.slice(pos, pos + 5) ⊥ ""
+
+        if seg.length() ≡ 5 and is_four_digits_tail(seg) {
+            return seg
+        }
+
+        cursor ← pos + 1
+    }
+
+    return null
+}
+
+fn is_unsupported_reason(string ∪ none reason) → bool {
+    if reason ⊨ none then return false
+
+    if reason.contains("E1933") then return true
+
+    if reason.contains("external plugin unavailable") then return true
+
+    return reason.contains("unknown target")
+}
+
+fn is_compile_failure(string ∪ none phase, string ∪ none reason) → bool {
+    if phase ⊭ none and phase ∈ ["build", "emit", "check"] {
+        return true
+    }
+
+    if reason ⊨ none then return false
+
+    if reason.starts_with("build failed") then return true
+
+    return reason.starts_with("emit failed")
+}
+
+fn non_empty_or_null(string text) → string ∪ none {
+    if text ≡ "" then return null
+
+    return text
+}
+
+fn resolve_diag_code(string ∪ none refusal_feature, string ∪ none reason, string provider_note) → string ∪ none {
+    if refusal_feature ⊭ none and refusal_feature ≢ "" {
+        return refusal_feature
+    }
+
+    if reason ⊭ none {
+        let string ∪ none from_reason ← extract_error_code(reason)
+
+        if from_reason ⊭ none then return from_reason
+    }
+
+    return extract_error_code(provider_note)
+}
+
+fn make_key(SelectedCase item) → rc.ResultKey {
+    return rc.ResultKey { probe ← "feature_pairs", case_id ← item.case_id, input_locale ← item.input_locale, diagnostic_locale ← "en", target ← item.target, mode ← item.mode }
+}
+
+fn classify_unsupported(rc.ResultKey key, ProviderInfo provider, string ∪ none runner_phase, string ∪ none runner_reason, string ∪ none refusal_feature, signed ∪ none exit_code, signed ∪ none elapsed_ms) → rc.ProbeResult {
+    let string ∪ none code ← resolve_diag_code(refusal_feature, runner_reason, provider.note)
+    let string ∪ none diag_text ← when runner_reason ⊭ none then runner_reason else non_empty_or_null(provider.note)
+    let string ∪ none note_opt ← non_empty_or_null(provider.note)
+    let string ∪ none detail ← when ¬ provider.available and note_opt ⊭ none then note_opt else runner_reason
+    return rc.ProbeResult { key ← key, status ← "unsupported_provider", diagnostic_code ← code, diagnostic_phase ← runner_phase, diagnostic_text ← diag_text, exit_code ← exit_code, elapsed_ms ← elapsed_ms, fault_count ← 0, detail ← detail }
+}
+
+fn classify_failure(rc.ResultKey key, string ∪ none runner_phase, string ∪ none runner_reason, string ∪ none refusal_feature, signed ∪ none exit_code, signed ∪ none elapsed_ms) → rc.ProbeResult {
+    let string ∪ none code ← resolve_diag_code(refusal_feature, runner_reason, "")
+
+    if is_compile_failure(runner_phase, runner_reason) then return rc.ProbeResult { key ← key, status ← "compile_failure", diagnostic_code ← code, diagnostic_phase ← runner_phase, diagnostic_text ← runner_reason, exit_code ← exit_code, elapsed_ms ← elapsed_ms, fault_count ← 1, detail ← runner_reason }
+
+    let string phase ← runner_phase ⁇ "run"
+    return rc.ProbeResult { key ← key, status ← "executable_mismatch", diagnostic_code ← code, diagnostic_phase ← phase, diagnostic_text ← runner_reason, exit_code ← exit_code, elapsed_ms ← elapsed_ms, fault_count ← 1, detail ← runner_reason }
+}
+
+@ public
+fn classify_corpus_case(SelectedCase item, ProviderInfo provider, string runner_status, string ∪ none runner_phase, string ∪ none runner_reason, string ∪ none refusal_feature, signed ∪ none exit_code, signed ∪ none elapsed_ms) → rc.ProbeResult {
+    let rc.ResultKey key ← make_key(item)
+
+    if ¬ provider.available or is_unsupported_reason(runner_reason) {
+        return classify_unsupported(key, provider, runner_phase, runner_reason, refusal_feature, exit_code, elapsed_ms)
+    }
+
+    if runner_status ≡ "pass" then return rc.ProbeResult { key ← key, status ← "pass", diagnostic_code ← null, diagnostic_phase ← runner_phase, diagnostic_text ← null, exit_code ← exit_code, elapsed_ms ← elapsed_ms, fault_count ← 0, detail ← null }
+
+    if runner_status ≡ "refused" then return rc.ProbeResult { key ← key, status ← "refused", diagnostic_code ← resolve_diag_code(refusal_feature, runner_reason, ""), diagnostic_phase ← runner_phase, diagnostic_text ← runner_reason, exit_code ← exit_code, elapsed_ms ← elapsed_ms, fault_count ← 0, detail ← runner_reason }
+
+    if runner_status ≡ "not-applicable" then return rc.ProbeResult { key ← key, status ← "not_applicable", diagnostic_code ← null, diagnostic_phase ← runner_phase, diagnostic_text ← runner_reason, exit_code ← exit_code, elapsed_ms ← elapsed_ms, fault_count ← 0, detail ← runner_reason }
+
+    if runner_status ≡ "fail" then return classify_failure(key, runner_phase, runner_reason, refusal_feature, exit_code, elapsed_ms)
+
+    let string ∪ none code ← resolve_diag_code(refusal_feature, runner_reason, "")
+    let string fallback_detail ← "unrecognized runner status: §"(runner_status)
+    let string ∪ none detail ← when runner_reason ⊭ none then runner_reason else fallback_detail
+    return rc.ProbeResult { key ← key, status ← "error", diagnostic_code ← code, diagnostic_phase ← runner_phase, diagnostic_text ← runner_reason, exit_code ← exit_code, elapsed_ms ← elapsed_ms, fault_count ← 1, detail ← detail }
+}
+
+fn opt_string_field(map<string, value> obj, string field) → string ∪ none {
+    if ¬ obj.has(field) then return null
+
+    let value raw ← obj[field]
+
+    if raw ⊨ none then return null
+
+    if ¬ value.is_string(raw) then return null
+
+    do {
+        return raw ↦ string
+    }
+    catch err {
+        return null
+    }
+}
+
+fn opt_signed_field(map<string, value> obj, string field) → signed ∪ none {
+    if ¬ obj.has(field) then return null
+
+    let value raw ← obj[field]
+
+    if raw ⊨ none then return null
+
+    if ¬ value.is_int(raw) then return null
+
+    do {
+        return raw ↦ signed
+    }
+    catch err {
+        return null
+    }
+}
+
+fn parse_timing_total_ms(value root) → signed ∪ none {
+    let value raw ← value.find(root, "timing_ms.total")
+
+    if raw ⊨ none then return null
+
+    if value.is_int(raw) {
+        do {
+            return raw ↦ signed
+        }
+        catch err {
+            return null
+        }
+    }
+
+    if value.is_float(raw) {
+        do {
+            let float ms_float ↤ raw
+            return ms_float ↦ signed via half_even
+        }
+        catch err {
+            return null
+        }
+    }
+
+    return null
+}
+
+fn parse_corpus_case_line(string line) → CorpusCaseOutput ∪ none ⇥ string {
+    let json doc ← json.parse(line)
+    let value root ↤ doc
+
+    if ¬ value.is_map(root) then throw "expected JSON object from faber corpus"
+
+    let map<string, value> obj ↤ root ⊥ empty
+    let string ∪ none record_type ← opt_string_field(obj, "type")
+
+    if record_type ⊨ none or record_type ≢ "case" {
+        return null
+    }
+
+    let string ∪ none case_id ← opt_string_field(obj, "case")
+
+    if case_id ⊨ none or case_id ≡ "" {
+        throw "corpus case record missing 'case' field"
+    }
+
+    let string ∪ none status ← opt_string_field(obj, "status")
+
+    if status ⊨ none or status ≡ "" {
+        throw "corpus case record missing 'status' field"
+    }
+
+    return CorpusCaseOutput { case_id ← case_id, status ← status, phase ← opt_string_field(obj, "phase"), reason ← opt_string_field(obj, "reason"), refusal_feature ← opt_string_field(obj, "refusal_feature"), exit_code ← opt_signed_field(obj, "exit"), elapsed_ms ← parse_timing_total_ms(root) }
+}
+
+fn parse_corpus_jsonl(string stdout_text) → map<string, CorpusCaseOutput> ⇥ string {
+    mut map<string, CorpusCaseOutput> parsed ← empty
+
+    for from stdout_text.split("\n") let raw_line {
+        let string line ← strip_trailing_cr(raw_line).trim()
+
+        if line ≡ "" then continue
+
+        let CorpusCaseOutput ∪ none item ← parse_corpus_case_line(line)
+
+        if item ⊭ none {
+            parsed[item.case_id] ← item
+        }
+    }
+
+    return parsed
+}
+
+fn group_available_batches(list<SelectedCase> selected, map<string, ProviderInfo> providers, mut list<rc.ProbeResult> results) → list<BatchGroup> {
+    mut map<string, signed> key_to_idx ← empty
+    mut list<BatchGroup> batches ← []
+
+    for from selected let item {
+        let ProviderInfo provider ← providers.get(item.target) ⁇ ProviderInfo { target ← item.target, available ← false, note ← "target missing from faber targets" }
+
+        if ¬ provider.available {
+            results.append(classify_corpus_case(item, provider, "unsupported_provider", null, provider.note, extract_error_code(provider.note), null, 0))
+            continue
+        }
+
+        let string gk ← "§\t§"(item.suite, item.target)
+
+        if key_to_idx.has(gk) {
+            let signed idx ← key_to_idx[gk]
+            batches[idx].items.append(item)
+            continue
+        }
+
+        let signed next_idx ← batches.length()
+        key_to_idx[gk] ← next_idx
+        batches.append(BatchGroup { suite ← item.suite, target ← item.target, items ← [item] })
+    }
+
+    return batches
+}
+
+fn run_corpus_batch(string repo_root, string faber_bin, BatchGroup batch, ProviderInfo provider) → list<rc.ProbeResult> ⇥ string {
+    mut list<string> case_ids ← []
+
+    for from batch.items let item {
+        case_ids.append(item.case_id)
+    }
+
+    let string csv ← case_ids.join(",")
+    let list<string> argv ← [faber_bin, "corpus", batch.suite, "--case", csv, "--target", batch.target]
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← repo_root }
+    let signed started_ms ← time.monotonic_ms()
+    mut signed proc_exit ← -1
+    mut string stdout_text ← ""
+    mut string stderr_text ← ""
+
+    do {
+        let value res ← process.capture_with(argv, opts)
+        proc_exit ↤ (value.get(res, "status")) ⊥ -1
+        stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+        stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    }
+    catch err {
+        throw "failed to run `§ corpus`: §"(faber_bin, err.path)
+    }
+
+    let signed wall_ms ← time.monotonic_ms() - started_ms ⊔ 0
+    let map<string, CorpusCaseOutput> parsed ← parse_corpus_jsonl(stdout_text)
+    mut list<rc.ProbeResult> batch_results ← []
+
+    for from batch.items let item {
+        if ¬ parsed.has(item.case_id) then throw "faber corpus (§ --target §) omitted case § (exit=§, stderr=§)"(batch.suite, batch.target, item.case_id, proc_exit, stderr_text)
+
+        let CorpusCaseOutput out ← parsed[item.case_id]
+        let signed elapsed ← out.elapsed_ms ⁇ wall_ms
+        batch_results.append(classify_corpus_case(item, provider, out.status, out.phase, out.reason, out.refusal_feature, out.exit_code, elapsed))
+    }
+
+    return batch_results
+}
+
+@ public
+fn run_probe(string repo_root, list<cov.Axis> axes, list<FixtureSpec> fixtures, string faber_bin coalesce "faber") → FeaturePairsRun ⇥ string {
+    let FeaturePairsPlan plan ← build_plan(repo_root, axes, fixtures)
+    let map<string, ProviderInfo> providers ← probe_providers(repo_root, faber_bin)
+    mut list<rc.ProbeResult> results ← []
+    let list<BatchGroup> batches ← group_available_batches(plan.selected, providers, mut results)
+
+    for from batches let batch {
+        let ProviderInfo provider ← providers[batch.target]
+        let list<rc.ProbeResult> batch_results ← run_corpus_batch(repo_root, faber_bin, batch, provider)
+        results.extend(batch_results)
+    }
+
+    return FeaturePairsRun { plan ← plan, results ← rc.canonical_rows(results) }
+}
+
++++ faber test
+
+import from "./covering" let cov
+
+import from "./receipt" let rc
+
+fn sample_case(string target, string mode) → SelectedCase {
+    return SelectedCase {
+        feature ← "errors",
+        mode ← mode,
+        target ← target,
+        suite ← "corpus/product",
+        case_id ← "go-failable-imports",
+        input_locale ← "en"
+    }
+}
+
+fn has_missing_combo(list<MissingCombination> items, string feature, string mode, string target) → bool {
+    for from items let item {
+        if item.feature ≡ feature and item.mode ≡ mode and item.target ≡ target then return true
+    }
+
+    return false
+}
+
+fn has_uncovered_pair(list<cov.PairLabel> pairs, string axis_a, string value_a, string axis_b, string value_b) → bool {
+    for from pairs let p {
+        if p.axis_a ≡ axis_a and p.value_a ≡ value_a and p.axis_b ≡ axis_b and p.value_b ≡ value_b then return true
+    }
+
+    return false
+}
+
+fn must_plan(string repo_root, list<cov.Axis> axes, list<FixtureSpec> fixtures) → FeaturePairsPlan {
+    do {
+        return build_plan(repo_root, axes, fixtures)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn must_run_probe(string repo_root, list<cov.Axis> axes, list<FixtureSpec> fixtures, string faber_bin) → FeaturePairsRun {
+    do {
+        return run_probe(repo_root, axes, fixtures, faber_bin)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn must_render_jsonl(rc.Receipt receipt) → string {
+    do {
+        return rc.render_jsonl(receipt)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn must_probe_providers(string repo_root, string faber_bin) → map<string, ProviderInfo> {
+    do {
+        return probe_providers(repo_root, faber_bin)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn must_parse_jsonl(string wire) → rc.Receipt {
+    do {
+        return rc.parse_jsonl(wire)
+    }
+    catch err {
+        panic err.message
+    }
+}
+
+describe "feature_pairs verification probe" {
+    test "builds pairwise plan and reports documented missing combinations and uncovered pairs" {
+        let list<FixtureSpec> fixtures ← default_fixtures()
+        assert fixtures.length() ≡ 7
+        let FeaturePairsPlan plan ← must_plan(".", default_axes(), fixtures)
+        assert plan.universe_coverage.complete ≡ true
+        assert plan.universe_coverage.uncovered.length() ≡ 0
+        assert plan.unrestricted_coverage.complete ≡ false
+        assert plan.selected.length() ≺ plan.universe.length()
+        assert has_missing_combo(plan.missing_combinations, "errors", "package", "roundtrip")
+        assert has_missing_combo(plan.missing_combinations, "interfaces", "package", "roundtrip")
+        assert has_missing_combo(plan.missing_combinations, "unions", "package", "roundtrip")
+        assert has_missing_combo(plan.missing_combinations, "generics", "package", "clif-jit")
+        assert has_missing_combo(plan.missing_combinations, "generics", "package", "roundtrip")
+        assert has_uncovered_pair(plan.unrestricted_coverage.uncovered, "mode", "package", "target", "roundtrip")
+        assert has_uncovered_pair(plan.unrestricted_coverage.uncovered, "feature", "generics", "mode", "package")
+    }
+
+    test "parses faber targets output and derives clif-jit and roundtrip availability" {
+        let string sample ← «
+            faber available=yes check=yes build=yes run=no package=no leaves=fs note=canonical Faber re-emission
+            clif available=yes check=yes build=yes run=no package=yes leaves=fs note=default build target
+            isa available=yes check=no build=yes run=yes package=yes leaves=- note=Pure-Faber direct-ISA
+            wasm available=no check=no build=no run=no package=no leaves=- note=external plugin unavailable: error[E1933] target=wasm tier=hir plugin_schema=169 host_schema=173
+        »
+        let map<string, ProviderInfo> providers ← parse_targets_output(sample)
+        assert providers.has("clif-jit")
+        assert providers.has("roundtrip")
+        assert providers.has("isa")
+        assert providers.has("wasm")
+        assert providers["clif-jit"].available ≡ true
+        assert providers["roundtrip"].available ≡ true
+        assert providers["isa"].available ≡ true
+        assert providers["wasm"].available ≡ false
+        assert providers["wasm"].note.contains("E1933")
+
+        let string minimal ← "clif available=yes\nfaber available=yes\nwasm available=no error[E1933]"
+        let map<string, ProviderInfo> minimal_providers ← parse_targets_output(minimal)
+        assert minimal_providers["clif-jit"].available ≡ true
+        assert minimal_providers["roundtrip"].available ≡ true
+        assert minimal_providers["wasm"].available ≡ false
+        assert minimal_providers["wasm"].note.contains("E1933")
+    }
+
+    test "classifies all seven distinct probe outcomes deterministically" {
+        let ProviderInfo avail ← ProviderInfo { target ← "python", available ← true, note ← "ok" }
+        let ProviderInfo unavail ← ProviderInfo { target ← "wasm", available ← false, note ← "external plugin unavailable: error[E1933] target=wasm" }
+        let SelectedCase item ← sample_case("python", "package")
+        let SelectedCase wasm_item ← sample_case("wasm", "single_file")
+
+        let rc.ProbeResult pass_res ← classify_corpus_case(item, avail, "pass", "run", null, null, 0, 12)
+        assert pass_res.status ≡ "pass"
+        assert (pass_res.fault_count coalesce -1) ≡ 0
+        assert pass_res.key.probe ≡ "feature_pairs"
+        assert pass_res.key.diagnostic_locale ≡ "en"
+
+        let rc.ProbeResult refused_res ← classify_corpus_case(item, avail, "refused", "build", "build failed: E1765: not supported", "E1765", 65, 44)
+        assert refused_res.status ≡ "refused"
+        assert (refused_res.fault_count coalesce -1) ≡ 0
+        assert (refused_res.diagnostic_code coalesce "") ≡ "E1765"
+
+        let rc.ProbeResult na_res ← classify_corpus_case(sample_case("roundtrip", "package"), avail, "not-applicable", null, "not standalone source", null, null, 1)
+        assert na_res.status ≡ "not_applicable"
+        assert (na_res.fault_count coalesce -1) ≡ 0
+
+        let rc.ProbeResult unavail_res ← classify_corpus_case(wasm_item, unavail, "unsupported_provider", null, unavail.note, null, null, 0)
+        assert unavail_res.status ≡ "unsupported_provider"
+        assert (unavail_res.fault_count coalesce -1) ≡ 0
+        assert (unavail_res.diagnostic_code coalesce "") ≡ "E1933"
+
+        let rc.ProbeResult reason_unavail ← classify_corpus_case(wasm_item, avail, "fail", "emit", "error[E1933] target=wasm external plugin unavailable", null, 69, 5)
+        assert reason_unavail.status ≡ "unsupported_provider"
+        assert (reason_unavail.fault_count coalesce -1) ≡ 0
+        assert (reason_unavail.diagnostic_code coalesce "") ≡ "E1933"
+
+        let rc.ProbeResult compile_build ← classify_corpus_case(item, avail, "fail", "build", "build failed: E0438", "E0438", 65, 19)
+        assert compile_build.status ≡ "compile_failure"
+        assert (compile_build.fault_count coalesce -1) ≡ 1
+        assert (compile_build.diagnostic_phase coalesce "") ≡ "build"
+
+        let rc.ProbeResult compile_emit ← classify_corpus_case(item, avail, "fail", "emit", "emit failed", null, 65, 9)
+        assert compile_emit.status ≡ "compile_failure"
+        assert (compile_emit.fault_count coalesce -1) ≡ 1
+        assert (compile_emit.diagnostic_phase coalesce "") ≡ "emit"
+
+        let rc.ProbeResult mismatch_res ← classify_corpus_case(item, avail, "fail", "run", "stdout mismatch", null, 0, 23)
+        assert mismatch_res.status ≡ "executable_mismatch"
+        assert (mismatch_res.fault_count coalesce -1) ≡ 1
+        assert (mismatch_res.diagnostic_phase coalesce "") ≡ "run"
+
+        let rc.ProbeResult error_res ← classify_corpus_case(item, avail, "mystery", null, "unexpected", null, 70, 3)
+        assert error_res.status ≡ "error"
+        assert (error_res.fault_count coalesce -1) ≡ 1
+    }
+
+    test "confirms smoke cases live against ordinary faber corpus runner and round-trips receipt" {
+        let FeaturePairsRun run ← must_run_probe(".", smoke_axes(), default_fixtures(), "faber")
+        assert run.results.length() ≡ run.plan.selected.length()
+        mut signed pass_count ← 0
+        mut signed unsupported_count ← 0
+        mut signed error_count ← 0
+        mut list<rc.ResultKey> wasm_keys ← []
+
+        for from run.results let row {
+            if row.status ≡ "pass" then pass_count ↑
+
+            if row.status ≡ "unsupported_provider" then unsupported_count ↑
+
+            if row.status ≡ "error" then error_count ↑
+
+            if row.key.target ≡ "wasm" {
+                assert row.status ∈ ["pass", "refused", "unsupported_provider"]
+                wasm_keys.append(row.key)
+            }
+        }
+
+        let map<string, ProviderInfo> live_providers ← must_probe_providers(".", "faber")
+        assert pass_count ≻ 0
+        assert wasm_keys.length() ≻ 0
+
+        if live_providers.has("wasm") and ¬ live_providers["wasm"].available {
+            assert unsupported_count ≻ 0
+        }
+
+        assert error_count ≡ 0
+
+        let rc.RunMetadata meta ← rc.RunMetadata {
+            schema_version ← rc.SCHEMA_VERSION,
+            compiler_revision ← "1.45.0-danger-zone",
+            provider ← "faber-corpus",
+            options ← empty
+        }
+        let rc.Receipt receipt ← rc.Receipt { meta ← meta, rows ← run.results }
+        let string wire ← must_render_jsonl(receipt)
+        let rc.Receipt back ← must_parse_jsonl(wire)
+        assert back.rows.length() ≡ run.results.length()
+        let list<rc.ResultKey> expected_keys ← run.results.map(fn (rc.ProbeResult r) capture ∴ r.key)
+        let rc.KeySetDiff diff ← rc.diff_receipt_keys(receipt, back)
+        assert diff.missing.length() ≡ 0
+        assert diff.extra.length() ≡ 0
+        assert expected_keys.length() ≡ run.results.length()
+    }
+}
