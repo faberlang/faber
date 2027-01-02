@@ -525,10 +525,10 @@ fn lex_entry_numbers_comments(string code) → CatalogEntry ∪ none {
 fn lex_entry_glyphs_and_extra(string code) → CatalogEntry ∪ none {
     switch code {
         case "E0396" then return CatalogEntry { code ← "E0396", name ← "DotGlyphRetired", severity ← Error, phase ← Parse }
-        case "E0400" then return CatalogEntry { code ← "E0400", name ← "ExtremaGlyphRetired", severity ← Error, phase ← Lex }
+        case "E0400" then return CatalogEntry { code ← "E0400", name ← "ExtremaGlyphRetired", severity ← Error, phase ← Parse }
         case "E0404" then return CatalogEntry { code ← "E0404", name ← "NeqGlyphRetired", severity ← Error, phase ← Parse }
-        case "E0406" then return CatalogEntry { code ← "E0406", name ← "OrderingGlyphRetired", severity ← Error, phase ← Lex }
-        case "E0410" then return CatalogEntry { code ← "E0410", name ← "TransposeGlyphRetired", severity ← Error, phase ← Lex }
+        case "E0406" then return CatalogEntry { code ← "E0406", name ← "OrderingGlyphRetired", severity ← Error, phase ← Parse }
+        case "E0410" then return CatalogEntry { code ← "E0410", name ← "TransposeGlyphRetired", severity ← Error, phase ← Parse }
         case "E1851" then return CatalogEntry { code ← "E1851", name ← "AsciiOperatorRetired", severity ← Error, phase ← Lex }
         case "E1887" then return CatalogEntry { code ← "E1887", name ← "BidiControlCharacter", severity ← Error, phase ← Lex }
         case "E1915" then return CatalogEntry { code ← "E1915", name ← "GuillemetIndentMismatch", severity ← Error, phase ← Lex }
@@ -1037,19 +1037,22 @@ describe "Flat code validation and lex/parse catalog" {
         assert is_known_lex_code("E0062")
         assert is_known_lex_code("E0085")
         assert ¬ is_known_lex_code("E0396")
+        assert ¬ is_known_lex_code("E0400")
         assert ¬ is_known_lex_code("E0404")
+        assert ¬ is_known_lex_code("E0406")
+        assert ¬ is_known_lex_code("E0410")
         assert is_known_lex_code("E1851")
         assert is_known_lex_code("E1887")
         assert is_known_lex_code("E1915")
         assert is_known_lex_code("E2062")
         assert is_known_lex_code("E2063")
         assert ¬ is_known_lex_code("E0411")
-        let CatalogEntry ∪ none dot_glyph ← lookup_lex_parse_entry("E0396")
-        assert dot_glyph ≢ null
-        assert phase_eq(dot_glyph.phase, Parse)
-        let CatalogEntry ∪ none neq_glyph ← lookup_lex_parse_entry("E0404")
-        assert neq_glyph ≢ null
-        assert phase_eq(neq_glyph.phase, Parse)
+        # All 7 retired glyphs (·, ⤒, ⤓, ᵀ, ≠, ≤, ≥) are diagnosed in Parse.
+        for from ["E0396", "E0400", "E0404", "E0406", "E0410"] let glyph_code {
+            let CatalogEntry ∪ none glyph_entry ← lookup_lex_parse_entry(glyph_code)
+            assert glyph_entry ≢ null
+            assert phase_eq(glyph_entry.phase, Parse)
+        }
         let CatalogEntry ∪ none pack_load ← lookup_lex_parse_entry("E0086")
         assert pack_load ≢ null
         assert phase_eq(pack_load.phase, Lex)
