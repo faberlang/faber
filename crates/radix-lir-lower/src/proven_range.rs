@@ -314,4 +314,4 @@ impl FnLowerer<'_> {
 
 #[cfg(test)]
 #[path = "proven_range_test.rs"]
-mod proven_range_test;
+mod tests;

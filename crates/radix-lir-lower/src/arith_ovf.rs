@@ -298,4 +298,4 @@ impl FnLowerer<'_> {
 
 #[cfg(test)]
 #[path = "arith_ovf_test.rs"]
-mod arith_ovf_test;
+mod tests;

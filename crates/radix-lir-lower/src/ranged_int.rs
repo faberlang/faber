@@ -1438,4 +1438,4 @@ impl FnLowerer<'_> {
 
 #[cfg(test)]
 #[path = "ranged_int_test.rs"]
-mod ranged_int_test;
+mod tests;

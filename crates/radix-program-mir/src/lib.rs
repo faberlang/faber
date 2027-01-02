@@ -42,11 +42,6 @@ pub(crate) use radix_ir_cache::ir_cache;
 #[cfg(not(test))]
 pub(crate) use radix_program::analyze;
 #[cfg(test)]
-pub(crate) mod analyze {
-    pub use radix_program::analyze::*;
-    pub use radix_program_cache::analyze_frontend_skip::*;
-}
-#[cfg(test)]
 pub(crate) use radix_program::dependency_closure;
 pub(crate) use radix_program::{
     LibraryImportBinding, discovery, import_graph, library, package_diagnostic_error, paths,
@@ -54,6 +49,8 @@ pub(crate) use radix_program::{
 };
 #[cfg(test)]
 pub(crate) use radix_program_cache::ir_cache;
+#[cfg(test)]
+pub(crate) use test_support::analyze;
 
 #[cfg(test)]
 pub(crate) mod test_support;

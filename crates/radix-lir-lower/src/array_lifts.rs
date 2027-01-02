@@ -816,4 +816,4 @@ impl FnLowerer<'_> {
 
 #[cfg(test)]
 #[path = "array_lifts_test.rs"]
-mod array_lifts_test;
+mod tests;
