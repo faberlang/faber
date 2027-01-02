@@ -473,6 +473,8 @@ impl Parser {
                 }
                 TokenKind::ElementOf => BinOp::Member,
                 TokenKind::NotElementOf => BinOp::NotMember,
+                TokenKind::ContainsMember => BinOp::Contains,
+                TokenKind::NotContainsMember => BinOp::NotContains,
                 TokenKind::Subset => BinOp::Subset,
                 TokenKind::SubsetEq => BinOp::SubsetEq,
                 TokenKind::Supset => BinOp::Supset,

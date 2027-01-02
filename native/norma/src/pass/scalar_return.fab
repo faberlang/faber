@@ -648,7 +648,21 @@ fn validate_unfolded_hir(list<b8> raw) → pass_proto.ValidatedHirUnit ⇥ pass_
 
     do {
         section ← document.select(raw, pass_proto.HIR_TIER, limits.wire.bytes, limits.sections)
-        let string doc ↤ raw
+    }
+    catch err {
+        throw pass_refusal(pass_proto.EXIT_DATA_ERROR, "section", "invalid_hir_unit_framing", "document", "§"(err))
+    }
+
+    mut string doc ← ""
+
+    do {
+        doc ↤ raw
+    }
+    catch err {
+        throw pass_refusal(pass_proto.EXIT_DATA_ERROR, "section", "invalid_hir_unit_framing", "document", "§"(err))
+    }
+
+    do {
         pass_proto.validate_unit_framing_text(doc)
     }
     catch err {

@@ -2543,6 +2543,11 @@ pub enum BinOp {
     Member,
     /// Negated membership (`∉`).
     NotMember,
+    // Reverse membership glyphs: `∋` / `∌` (written operand order preserved)
+    /// Reverse membership (`∋`); carrier on the left, member on the right.
+    Contains,
+    /// Negated reverse membership (`∌`); carrier on the left, member on the right.
+    NotContains,
     // Inclusion glyphs: `⊂` / `⊆` / `⊃` / `⊇` (backed 1-to-1 by inclusion methods)
     /// Strict subset (`⊂`).
     Subset,

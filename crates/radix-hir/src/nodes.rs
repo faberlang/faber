@@ -4123,6 +4123,12 @@ pub enum HirBinOp {
 
     /// Negated between test.
     NotBetween,
+
+    /// Reverse membership test (`∋`); preserves written operand order (carrier on left).
+    Contains,
+
+    /// Negated reverse membership test (`∌`); preserves written operand order (carrier on left).
+    NotContains,
 }
 
 impl HirBinOp {

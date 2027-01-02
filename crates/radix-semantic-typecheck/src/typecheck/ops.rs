@@ -397,6 +397,9 @@ impl TypeChecker<'_> {
             HirBinOp::InRange | HirBinOp::NotInRange | HirBinOp::Between | HirBinOp::NotBetween => {
                 unreachable!("membership is resolved by check_membership before check_binary")
             }
+            HirBinOp::Contains | HirBinOp::NotContains => {
+                self.check_reverse_membership(op, lhs, rhs, lhs.span.merge(rhs.span))
+            }
             HirBinOp::Coalesce => self.check_coalesce(lhs, rhs),
             HirBinOp::And => self.check_binary_and(lhs, rhs),
             HirBinOp::Or => self.check_binary_or(lhs, rhs),

@@ -1299,10 +1299,12 @@ pub(crate) fn group_bucket(kernel: &mut KernelBuilder, group: &ScanGroup, coords
             kernel.push(stmt.clone());
         }
         let key = convert(axis.value.clone(), ScalarType::I64);
-        let bucket = convert(
-            sub(key, lit_int(ScalarType::I64, axis.min)),
-            ScalarType::U64,
-        );
+        let shifted = if axis.min == 0 {
+            key
+        } else {
+            sub(key, lit_int(ScalarType::I64, axis.min))
+        };
+        let bucket = convert(shifted, ScalarType::U64);
         index = Some(match index {
             None => bucket,
             Some(prev) => add(mul(prev, lit_u64(axis.extent)), bucket),

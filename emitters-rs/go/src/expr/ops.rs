@@ -65,6 +65,10 @@ pub(super) fn binop_to_go(op: HirBinOp) -> Result<&'static str, CodegenError> {
             message: "negated membership `∉` has no Go operator token".to_owned(),
             args: Vec::new(),
         }),
+        Contains | NotContains => Err(CodegenError {
+            message: "reverse membership `∋` / `∌` is not yet supported on Go".to_owned(),
+            args: Vec::new(),
+        }),
         // Glyphs without a shaped-carrier lowering have no Go token.
         // `TrueDiv` is lowered before the operator table (`generate_binary_expr`).
         Dot | Cross | TensorProduct | Hadamard | HadamardDiv | TrueDiv => {

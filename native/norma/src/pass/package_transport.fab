@@ -92,6 +92,43 @@ fn read_manifest_bytes(string input_dir) → list<b8> ⇥ pass_proto.PassRefusal
     return raw
 }
 
+fn decode_package_checked(string wire, package.Limits limits) → package.Package ⇥ pass_proto.PassRefusal {
+    do {
+        return package.decode(wire, limits)
+    }
+    catch err {
+        throw package_error_to_refusal(err)
+    }
+}
+
+fn resolve_module_document(package.ModuleHandle mod) → package.DocumentHandle ⇥ pass_proto.PassRefusal {
+    do {
+        return package.module_document(mod)
+    }
+    catch err {
+        throw package_error_to_refusal(err)
+    }
+}
+
+fn check_hir_manifest(package.Package pkg) → void ⇥ pass_proto.PassRefusal {
+    mut list<package.DocumentHandle> devices ← []
+    mut string ∪ none enc ← null
+
+    do {
+        devices ← package.device(pkg)
+        enc ← package.hir_encoding(pkg)
+    }
+    catch err {
+        throw package_error_to_refusal(err)
+    }
+
+    if devices.length() ≻ 0 then throw make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "unsupported_device_document", "package.json", "HIR package pass transport forbids `device` documents")
+
+    if enc ≢ null and enc ≢ "text" {
+        throw make_refusal(pass_proto.EXIT_DATA_ERROR, "schema", "unsupported_hir_encoding", "package.json", "unsupported package HIR encoding")
+    }
+}
+
 fn decode_manifest_envelope(list<b8> manifest_bytes) → package.Package ⇥ pass_proto.PassRefusal {
     mut string wire ← ""
 
@@ -104,27 +141,9 @@ fn decode_manifest_envelope(list<b8> manifest_bytes) → package.Package ⇥ pas
     }
 
     let package.Limits limits ← package.Limits { bytes ← MAX_MANIFEST_BYTES, modules ← MAX_PACKAGE_MODULES, imports ← MAX_PACKAGE_EDGES, providers ← MAX_PACKAGE_EDGES }
-
-    do {
-        let package.Package pkg ← package.decode(wire, limits)
-        let list<package.DocumentHandle> devices ← package.device(pkg)
-
-        if devices.length() ≻ 0 then throw make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "unsupported_device_document", "package.json", "HIR package pass transport forbids `device` documents")
-
-        let string ∪ none enc ← package.hir_encoding(pkg)
-
-        if enc ≢ null and enc ≢ "text" {
-            throw make_refusal(pass_proto.EXIT_DATA_ERROR, "schema", "unsupported_hir_encoding", "package.json", "unsupported package HIR encoding")
-        }
-
-        return pkg
-    }
-    catch err {
-        match err {
-            case package.PackageError then throw package_error_to_refusal(err)
-            case pass_proto.PassRefusal then throw err
-        }
-    }
+    let package.Package pkg ← decode_package_checked(wire, limits)
+    check_hir_manifest(pkg)
+    return pkg
 }
 
 fn validate_module_doc_bytes(package.DocumentHandle doc_handle, string doc_path, list<b8> doc_bytes) → void ⇥ pass_proto.PassRefusal {
@@ -141,26 +160,23 @@ fn validate_module_doc_bytes(package.DocumentHandle doc_handle, string doc_path,
 }
 
 fn read_module_doc_bytes(string input_dir, package.ModuleHandle mod, string source, string unit_id) → PackageModuleUnit ⇥ pass_proto.PassRefusal {
-    mut string doc_path ← ""
+    let package.DocumentHandle doc_handle ← resolve_module_document(mod)
+    let string doc_path ← package.document_path(doc_handle)
+
+    if doc_path ≡ "package.json" then throw make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "invalid_module_document_path", "package.json", "module document path cannot be `package.json`")
+
+    let _ limits ← pass_proto.default_hir_limits()
+    mut list<b8> doc_bytes ← empty
 
     do {
-        let package.DocumentHandle doc_handle ← package.module_document(mod)
-        doc_path ← package.document_path(doc_handle)
-
-        if doc_path ≡ "package.json" then throw make_refusal(pass_proto.EXIT_DATA_ERROR, "package", "invalid_module_document_path", "package.json", "module document path cannot be `package.json`")
-
-        let _ limits ← pass_proto.default_hir_limits()
-        let list<b8> doc_bytes ← package_fs.read(input_dir, doc_handle, limits.wire.bytes)
-        validate_module_doc_bytes(doc_handle, doc_path, doc_bytes)
-        return PackageModuleUnit { source ← source, unit_id ← unit_id, document_path ← doc_path, bytes ← doc_bytes }
+        doc_bytes ← package_fs.read(input_dir, doc_handle, limits.wire.bytes)
     }
     catch err {
-        match err {
-            case package.PackageError then throw package_error_to_refusal(err)
-            case fault.IoFault then throw io_fault_to_refusal(err, doc_path, "failed to read module document `§`"(doc_path))
-            case pass_proto.PassRefusal then throw err
-        }
+        throw io_fault_to_refusal(err, doc_path, "failed to read module document `§`"(doc_path))
     }
+
+    validate_module_doc_bytes(doc_handle, doc_path, doc_bytes)
+    return PackageModuleUnit { source ← source, unit_id ← unit_id, document_path ← doc_path, bytes ← doc_bytes }
 }
 
 fn load_module_unit(string input_dir, package.ModuleHandle mod) → PackageModuleUnit ⇥ pass_proto.PassRefusal {

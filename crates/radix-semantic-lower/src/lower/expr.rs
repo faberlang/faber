@@ -1235,6 +1235,9 @@ impl Lowerer<'_> {
             // to the range forms by right-operand type.
             radix_syntax::BinOp::Member => HirBinOp::Between,
             radix_syntax::BinOp::NotMember => HirBinOp::NotBetween,
+            // Preserve written operand order and negation for reverse membership.
+            radix_syntax::BinOp::Contains => HirBinOp::Contains,
+            radix_syntax::BinOp::NotContains => HirBinOp::NotContains,
             radix_syntax::BinOp::Maximum => {
                 return self.lower_extremum_method_call("maximus", lhs, rhs);
             }

@@ -4168,6 +4168,8 @@ fn mir_bin_op(op: HirBinOp) -> Option<MirBinOp> {
         | HirBinOp::Between
         | HirBinOp::NotInRange
         | HirBinOp::NotBetween
+        | HirBinOp::Contains
+        | HirBinOp::NotContains
         | HirBinOp::Dot
         | HirBinOp::Cross
         | HirBinOp::TensorProduct

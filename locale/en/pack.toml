@@ -9257,6 +9257,10 @@ help = "write an optional superscript minus `⁻` followed by one or more supers
 message = "superscript exponent exceeds the supported integer range"
 help = "use a smaller superscript exponent or call `.power(n)` with a computed value"
 
+[diagnostics.E2064]
+message = "reverse membership `{glyph}` is not yet implemented"
+help = "rewrite using forward membership (`∈` or `∉`) until reverse containment semantics are implemented"
+
 [diagnostics.E2008]
 message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
 help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"

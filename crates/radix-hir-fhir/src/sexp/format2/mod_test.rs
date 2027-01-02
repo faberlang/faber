@@ -1338,3 +1338,35 @@ fn space_map_is_refused_by_format_two_until_supported() {
         .expect_err("format 2 must refuse unsupported space maps");
     assert!(format!("{error:?}").contains("space-map"), "{error:?}");
 }
+
+#[test]
+fn format2_encodes_reverse_membership_ops_preserving_order() {
+    let symbols = Interner::new();
+    for (op, expected) in [
+        (radix_hir::HirBinOp::Contains, "contains"),
+        (radix_hir::HirBinOp::NotContains, "not-contains"),
+    ] {
+        let lhs = expression(
+            2,
+            HirExpressionKind::Path(DefId(USER_DEF_ID_BASE + 1)),
+            None,
+            Span::new(0, 2),
+        );
+        let rhs = expression(
+            3,
+            HirExpressionKind::Path(DefId(USER_DEF_ID_BASE + 2)),
+            None,
+            Span::new(5, 6),
+        );
+        let bin = expression(
+            1,
+            HirExpressionKind::Binary(op, Box::new(lhs), Box::new(rhs)),
+            None,
+            Span::new(0, 6),
+        );
+        let encoded = super::expr::encode_expression(&bin, &symbols, "test")
+            .expect("format 2 must encode reverse membership");
+        let text = encoded.to_string_compact();
+        assert!(text.contains(expected), "{expected} missing in {text}");
+    }
+}

@@ -1191,7 +1191,11 @@ fn lower_group(
             .map_err(|_| {
                 refuse("a grouped grid reduction whose key the term lowering does not take")
             })?;
-            if term.vars >= KEY_VAR_SPAN - u32::from(rank) {
+            if term
+                .vars
+                .checked_add(1)
+                .is_none_or(|used| used >= KEY_VAR_SPAN.saturating_sub(u32::from(rank)))
+            {
                 return Err(refuse("a grouped grid reduction whose key is too large"));
             }
             if !matches!(
@@ -1209,7 +1213,8 @@ fn lower_group(
                     "a grouped grid reduction whose key is not an integer",
                 ));
             }
-            let key = radix_kir::build::expr::convert(term.value.clone(), ScalarType::I64);
+            let key_var = VarId(base + u32::from(rank) + term.vars);
+            let key = Expr::Var(key_var);
             let out_of_bucket = radix_kir::build::expr::or(
                 radix_kir::build::expr::lt(
                     key.clone(),
@@ -1221,18 +1226,22 @@ fn lower_group(
                 ),
             );
             let mut block = term.block;
+            block.push(Stmt::Let {
+                var: key_var,
+                value: radix_kir::build::expr::convert(term.value, ScalarType::I64),
+            });
             block.push(Stmt::If {
                 cond: out_of_bucket,
                 then_block: vec![Stmt::Fault(FaultRecord {
                     code: FAULT_FATAL_BOUNDS,
-                    detail: Some(key),
+                    detail: Some(key.clone()),
                 })],
                 else_block: Vec::new(),
             });
             axes.push(KeyAxis {
                 min: 0,
                 extent: *extent,
-                value: term.value,
+                value: key,
                 coords,
                 block,
             });
@@ -2240,6 +2249,41 @@ fn is_direct_gpu_grouped_sum_copy(
         && elems.get(&operands.output).copied() == Some(ScalarType::F32)
 }
 
+/// Whether a grouped reduction uses a single checked runtime `i32` tensor key
+/// (`per [keys[i]]`) for an unordered returned `i64` sum on CPU or Metal.
+fn is_checked_runtime_i32_key_sum(
+    operands: &GridOperands,
+    elems: &BTreeMap<u32, ScalarType>,
+    target: &Target,
+) -> bool {
+    let Some(source) = operands.source else {
+        return false;
+    };
+    matches!(target.kind, TargetKind::Cranelift | TargetKind::Metal)
+        && operands.cpu_only_group_key
+        && !operands.ordered
+        && !operands.input_record
+        && !operands.cpu_only_group_copy
+        && operands.virtual_domain.is_none()
+        && operands.op == MirReduceOp::Sum
+        && operands.value != ReduceValue::D64
+        && operands.term.is_none()
+        && elems.get(&source).copied() == Some(ScalarType::I64)
+        && elems.get(&operands.output).copied() == Some(ScalarType::I64)
+        && operands.group.as_ref().is_some_and(|group| {
+            group.axes.len() == 1
+                && group.axes[0].min == 0
+                && !group.axes[0].block.is_empty()
+                && matches!(
+                    operands.group_captures.as_slice(),
+                    [TermCapture::Tensor {
+                        elem: ScalarType::I32,
+                        ..
+                    }]
+                )
+        })
+}
+
 /// The grid-reduce spec of a plan over its operands, each typed by `elems`
 /// (MIR binding to element type) and computed under `determinism`.
 ///
@@ -2260,13 +2304,14 @@ pub fn grid_spec(
         ));
     }
     let direct_gpu_grouped_sum_copy = is_direct_gpu_grouped_sum_copy(operands, elems, target);
+    let checked_runtime_i32_key_sum = is_checked_runtime_i32_key_sum(operands, elems, target);
     if target.kind != radix_kir::TargetKind::Cranelift {
         if operands.cpu_only_group_copy && !direct_gpu_grouped_sum_copy {
             return Err(refuse(
                 "a grouped or arg grid reduction followed by more body",
             ));
         }
-        if operands.cpu_only_group_key {
+        if operands.cpu_only_group_key && !checked_runtime_i32_key_sum {
             return Err(refuse(
                 "a grouped grid reduction whose key is not proven to land in its bucket",
             ));
@@ -2435,6 +2480,7 @@ pub fn grid_spec(
     }
     if operands.cpu_only_group_key
         && operands.op == MirReduceOp::Sum
+        && !checked_runtime_i32_key_sum
         && (source != ScalarType::F32 || output_elem != ScalarType::F32 || operands.term.is_some())
     {
         return Err(refuse(

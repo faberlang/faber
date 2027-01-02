@@ -3992,7 +3992,9 @@ fn normalize_space_predicate_with(
                 | HirBinOp::Cross
                 | HirBinOp::TensorProduct
                 | HirBinOp::Hadamard
-                | HirBinOp::HadamardDiv => {
+                | HirBinOp::HadamardDiv
+                | HirBinOp::Contains
+                | HirBinOp::NotContains => {
                     report(SpacePredicateFail::UnsupportedExpr, inner.span);
                     return Err(());
                 }
