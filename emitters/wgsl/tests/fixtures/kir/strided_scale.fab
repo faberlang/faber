@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel strided_scale_lane(tensor<f32, [128]> src, tensor<f32, [4]> params, mut tensor<f32, [64]> dst) → void {
+    for from dst at [i] thread lane {
+        dst[[i]] ← src[[i * 2]] * params[[0]] + params[[1]]
+    }
+}

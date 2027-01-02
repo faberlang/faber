@@ -1,0 +1,937 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Reproducible WGSL kernel validator suite for compiler-generated KIR kernels.
+#
+# Drives source -> `faber emit -t kir --kir-target wgsl` -> `faber-emit-wgsl`
+# (`--input-tier kir --json` + plain-text / `-o` parity) -> reflection check -> `naga`.
+#
+# Usage:
+#   fsh emitters/wgsl/tests/validate_kernels.fab \
+#     --plugin <path-to-faber-emit-wgsl> \
+#     [--faber <path>] [--library-home <dir>] [--naga <path> | --skip-naga] \
+#     [--kernel <path>]... [--check-hir-baseline]
+
+import from "faber:console"
+import from "faber:fault"
+import from "faber:fs"
+import from "faber:fs/path"
+import from "faber:json" let json_codec
+import from "faber:process"
+import from "faber:value"
+
+@ public
+class CliConfig {
+    let string faber_bin
+    let string plugin_bin
+    let string library_home
+    let string naga_bin
+    let bool skip_naga
+    let bool check_hir_baseline
+    let list<string> extra_kernels
+}
+
+@ public
+class CommandResult {
+    let bool launched
+    let bool missing_binary
+    let signed status
+    let string stdout_text
+    let string stderr_text
+    let string launch_error
+}
+
+@ public
+class BindingExpectation {
+    let string logical_name
+    let string access
+    let string element_type
+}
+
+@ public
+class ReflectionExpectation {
+    let string entry
+    let string logical_entry
+    let list<signed> workgroup_size
+    let list<signed> dispatch_workgroups
+    let list<BindingExpectation> bindings
+}
+
+class BuiltinKernelSpec {
+    let string name
+    let string filename
+    let ReflectionExpectation expected
+}
+
+@ public
+class RefusalExpectation {
+    let string label
+    let signed expected_status
+    let string expected_issue
+    let string expected_shape
+    let string needle
+}
+
+@ public
+class NagaResult {
+    let bool ok
+    let bool skipped
+    let bool missing
+    let string message
+}
+
+class CapabilitiesInfo {
+    let string target
+    let list<string> input_tiers
+    let signed hir_schema
+}
+
+class SuiteStats {
+    mut signed positive_kernels = 0
+    mut signed negative_checks = 0
+    mut signed self_checks = 0
+    mut string hir_note = ""
+}
+
+fn builtin_specs() → list<BuiltinKernelSpec> {
+    let BindingExpectation b0_read ← BindingExpectation { logical_name ← "b0", access ← "read", element_type ← "f32" }
+    let BindingExpectation b1_read ← BindingExpectation { logical_name ← "b1", access ← "read", element_type ← "f32" }
+    let BindingExpectation b1_rw ← BindingExpectation { logical_name ← "b1", access ← "read_write", element_type ← "f32" }
+    let BindingExpectation b2_rw ← BindingExpectation { logical_name ← "b2", access ← "read_write", element_type ← "f32" }
+    return [BuiltinKernelSpec { name ← "flat_copy", filename ← "flat_copy.fab", expected ← ReflectionExpectation { entry ← "k0", logical_entry ← "k0", workgroup_size ← [64, 1, 1], dispatch_workgroups ← [1, 1, 1], bindings ← [b0_read, b1_rw] } }, BuiltinKernelSpec { name ← "nondiv_transform", filename ← "nondiv_transform.fab", expected ← ReflectionExpectation { entry ← "k0", logical_entry ← "k0", workgroup_size ← [64, 1, 1], dispatch_workgroups ← [2, 1, 1], bindings ← [b0_read, b1_rw] } }, BuiltinKernelSpec { name ← "strided_scale", filename ← "strided_scale.fab", expected ← ReflectionExpectation { entry ← "k0", logical_entry ← "k0", workgroup_size ← [64, 1, 1], dispatch_workgroups ← [1, 1, 1], bindings ← [b0_read, b1_read, b2_rw] } }]
+}
+
+fn resolve_tests_dir() → string {
+    let string ∪ none script ← process.script_path()
+
+    if script ⊭ none {
+        let string dir ← path.parent(script)
+
+        if fs.is_directory(path.join([dir, "fixtures", "kir"])) then return dir
+    }
+
+    return path.join(["emitters", "wgsl", "tests"])
+}
+
+fn io_error_text(fault.IoFault err) → string {
+    match err {
+        case fault.IoFault.NotFound let p then return "not found: §"(p)
+        case fault.IoFault.Permission let p then return "permission denied: §"(p)
+        case fault.IoFault.IsADirectory let p then return "is a directory: §"(p)
+        case fault.IoFault.NotADirectory let p then return "not a directory: §"(p)
+        default then return "I/O error"
+    }
+}
+
+fn non_empty_env(string ∪ none raw) → string {
+    if raw ⊨ none then return ""
+
+    let string val ↤ raw
+    return val.trim()
+}
+
+fn take_flag_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    require idx + 1 ≺ args.length() throw "§ requires a value"(flag)
+    let string val ← args[idx + 1]
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn split_flag_eq(string arg, string prefix) → string ∪ none {
+    if ¬ arg.starts_with(prefix) then return null
+
+    return arg.slice(prefix.length(), arg.length()) ⊥ ""
+}
+
+fn require_eq_value(string arg, string prefix, string flag) → string ⇥ string {
+    let string val ← split_flag_eq(arg, prefix) ⁇ ""
+    require val.length() ≻ 0 throw "§ requires a non-empty value"(flag)
+    return val
+}
+
+fn parse_cli_step(list<string> args, signed idx, mut list<string> str_opts, mut list<bool> bool_opts, mut list<string> kernels) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--skip-naga" {
+        bool_opts[0] ← true
+        return idx + 1
+    }
+
+    if arg ∈ ["--check-hir-baseline", "--self-test"] {
+        bool_opts[1] ← true
+        return idx + 1
+    }
+
+    if arg ≡ "--faber" {
+        str_opts[0] ← take_flag_value(args, idx, "--faber")
+        return idx + 2
+    }
+
+    if arg.starts_with("--faber=") {
+        str_opts[0] ← require_eq_value(arg, "--faber=", "--faber")
+        return idx + 1
+    }
+
+    if arg ≡ "--plugin" {
+        str_opts[1] ← take_flag_value(args, idx, "--plugin")
+        return idx + 2
+    }
+
+    if arg.starts_with("--plugin=") {
+        str_opts[1] ← require_eq_value(arg, "--plugin=", "--plugin")
+        return idx + 1
+    }
+
+    if arg ≡ "--library-home" {
+        str_opts[2] ← take_flag_value(args, idx, "--library-home")
+        return idx + 2
+    }
+
+    if arg.starts_with("--library-home=") {
+        str_opts[2] ← require_eq_value(arg, "--library-home=", "--library-home")
+        return idx + 1
+    }
+
+    if arg ≡ "--naga" {
+        str_opts[3] ← take_flag_value(args, idx, "--naga")
+        return idx + 2
+    }
+
+    if arg.starts_with("--naga=") {
+        str_opts[3] ← require_eq_value(arg, "--naga=", "--naga")
+        return idx + 1
+    }
+
+    if arg ≡ "--kernel" {
+        kernels.append(take_flag_value(args, idx, "--kernel"))
+        return idx + 2
+    }
+
+    if arg.starts_with("--kernel=") {
+        kernels.append(require_eq_value(arg, "--kernel=", "--kernel"))
+        return idx + 1
+    }
+
+    throw "unknown argument: §"(arg)
+}
+
+@ public
+fn parse_cli_with_env(list<string> args, string env_faber, string env_plugin, string env_naga) → CliConfig ⇥ string {
+    let string faber_def ← when env_faber.length() ≻ 0 then env_faber else "faber"
+    let string naga_def ← when env_naga.length() ≻ 0 then env_naga else "naga"
+    mut list<string> str_opts ← [faber_def, env_plugin, "native", naga_def]
+    mut list<bool> bool_opts ← [false, true]
+    mut list<string> kernels ← []
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        i ← parse_cli_step(args, i, mut str_opts, mut bool_opts, mut kernels)
+    }
+
+    require str_opts[1].length() ≻ 0 throw "missing required --plugin <path> (or FABER_EMIT_WGSL_BIN environment variable)"
+
+    if ¬ bool_opts[0] {
+        require str_opts[3].length() ≻ 0 throw "missing required --naga <path> (or pass --skip-naga)"
+    }
+
+    return CliConfig { faber_bin ← str_opts[0], plugin_bin ← str_opts[1], library_home ← str_opts[2], naga_bin ← str_opts[3], skip_naga ← bool_opts[0], check_hir_baseline ← bool_opts[1], extra_kernels ← kernels }
+}
+
+fn parse_cli(list<string> args) → CliConfig ⇥ string {
+    return parse_cli_with_env(args, non_empty_env(process.read_env("FABER")), non_empty_env(process.read_env("FABER_EMIT_WGSL_BIN")), non_empty_env(process.read_env("NAGA")))
+}
+
+fn run_cmd(list<string> cmd, string stdin_text) → CommandResult {
+    do {
+        let value res ← process.capture_with(cmd, process.CaptureOptions { stdin ← stdin_text })
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+        let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+        return CommandResult { launched ← true, missing_binary ← false, status ← status, stdout_text ← stdout_text, stderr_text ← stderr_text, launch_error ← "" }
+    }
+    catch err {
+        let bool is_missing ← err ⊨ fault.IoFault.NotFound
+        return CommandResult { launched ← false, missing_binary ← is_missing, status ← -1, stdout_text ← "", stderr_text ← "", launch_error ← io_error_text(err) }
+    }
+}
+
+fn parse_json_value(string raw) → value ⇥ string {
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value v ↤ doc
+        return v
+    }
+    catch err {
+        throw "invalid JSON: §"(err)
+    }
+}
+
+fn require_json_map(value v, string label) → value ⇥ string {
+    require value.is_map(v) throw "§ must be a JSON object"(label)
+    return v
+}
+
+fn require_json_list(value v, string label) → list<value> ⇥ string {
+    require value.is_list(v) throw "§ must be a JSON array"(label)
+    let list<value> items ↤ v ⊥ []
+    return items
+}
+
+fn require_json_int(value obj, string key, string label) → signed ⇥ string {
+    let value v ← value.get(obj, key)
+    require value.is_int(v) throw "§.§ must be an integer"(label, key)
+    let signed out ↤ v ⊥ 0
+    return out
+}
+
+fn require_json_str(value obj, string key, string label) → string ⇥ string {
+    let value v ← value.get(obj, key)
+    require value.is_string(v) throw "§.§ must be a string"(label, key)
+    let string out ↤ v ⊥ ""
+    return out
+}
+
+fn require_non_empty_str(value obj, string key, string label) → string ⇥ string {
+    let string out ← require_json_str(obj, key, label)
+    require out.length() ≻ 0 throw "§.§ must be non-empty"(label, key)
+    return out
+}
+
+fn check_positive_triple(value arr_v, string label) → list<signed> ⇥ string {
+    let list<value> items ← require_json_list(arr_v, label)
+    require items.length() ≡ 3 throw "§ must have length 3, got §"(label, items.length())
+    mut list<signed> out ← []
+
+    for from items at [idx] let item {
+        require value.is_int(item) throw "§[§] must be an integer"(label, idx)
+        let signed n ↤ item ⊥ 0
+        require n ≻ 0 throw "§[§] must be positive, got §"(label, idx, n)
+        out.append(n)
+    }
+
+    return out
+}
+
+fn check_binding_entry(value entry, signed slot) → void ⇥ string {
+    let string label ← "reflection.bindings[§]"(slot)
+    let value obj ← require_json_map(entry, label)
+    let string ? ← require_non_empty_str(obj, "logical_name", label)
+    let string ? ← require_non_empty_str(obj, "wgsl_name", label)
+    let signed grp ← require_json_int(obj, "group", label)
+    require grp ≡ 0 throw "§.group must be 0, got §"(label, grp)
+    let signed bslot ← require_json_int(obj, "binding", label)
+    require bslot ≡ slot throw "§.binding must be §, got §"(label, slot, bslot)
+    let string access ← require_json_str(obj, "access", label)
+    require access ∈ ["read", "read_write"] throw "§.access invalid: §"(label, access)
+    let string elem ← require_json_str(obj, "element_type", label)
+    require elem ∈ ["f32", "i32", "u32"] throw "§.element_type invalid: §"(label, elem)
+    let signed stride ← require_json_int(obj, "elem_stride_bytes", label)
+    require stride ≡ 4 throw "§.elem_stride_bytes must be 4, got §"(label, stride)
+}
+
+fn check_dispatch_record(value refl, string entry_name) → void ⇥ string {
+    let value disp ← require_json_map(value.get(refl, "dispatch"), "reflection.dispatch")
+    require require_json_str(disp, "target", "reflection.dispatch") ≡ "wgsl" throw "reflection.dispatch.target must be wgsl"
+    let list<value> stages ← require_json_list(value.get(disp, "stages"), "reflection.dispatch.stages")
+    require stages.length() ≡ 1 throw "reflection.dispatch.stages must have 1 entry"
+    let value st0 ← require_json_map(stages[0], "reflection.dispatch.stages[0]")
+    let string st_entry ← require_non_empty_str(st0, "entry", "reflection.dispatch.stages[0]")
+    require st_entry ≡ entry_name throw "dispatch entry `§` does not match reflection.entry `§`"(st_entry, entry_name)
+}
+
+@ public
+fn verify_reflection_structure(value refl) → void ⇥ string {
+    let value obj ← require_json_map(refl, "reflection")
+    let signed schema ← require_json_int(obj, "schema", "reflection")
+    require schema ≡ 1 throw "reflection.schema must be 1, got §"(schema)
+    require require_json_str(obj, "target", "reflection") ≡ "wgsl" throw "reflection.target must be wgsl"
+    let string entry ← require_non_empty_str(obj, "entry", "reflection")
+    let string ? ← require_non_empty_str(obj, "logical_entry", "reflection")
+    let list<signed> ? ← check_positive_triple(value.get(obj, "workgroup_size"), "reflection.workgroup_size")
+    let list<signed> ? ← check_positive_triple(value.get(obj, "dispatch_workgroups"), "reflection.dispatch_workgroups")
+    let list<value> binds ← require_json_list(value.get(obj, "bindings"), "reflection.bindings")
+    require binds.length() ≻ 0 throw "reflection.bindings must be non-empty"
+
+    for from binds at [slot] let b {
+        check_binding_entry(b, slot)
+    }
+
+    check_dispatch_record(obj, entry)
+}
+
+fn check_int_triple_match(list<signed> actual, list<signed> expected, string label) → void ⇥ string {
+    require actual.length() ≡ expected.length() throw "§ length mismatch"(label)
+
+    for range 0 ‥ actual.length() let i {
+        require actual[i] ≡ expected[i] throw "§[§]: expected §, got §"(label, i, expected[i], actual[i])
+    }
+}
+
+fn check_binding_expectation(value b_obj, signed slot, BindingExpectation exp) → void ⇥ string {
+    let string label ← "reflection.bindings[§]"(slot)
+    let string lname ← require_json_str(b_obj, "logical_name", label)
+    require lname ≡ exp.logical_name throw "§.logical_name: expected `§`, got `§`"(label, exp.logical_name, lname)
+    let string acc ← require_json_str(b_obj, "access", label)
+    require acc ≡ exp.access throw "§.access: expected `§`, got `§`"(label, exp.access, acc)
+    let string elem ← require_json_str(b_obj, "element_type", label)
+    require elem ≡ exp.element_type throw "§.element_type: expected `§`, got `§`"(label, exp.element_type, elem)
+}
+
+@ public
+fn verify_reflection_expectation(value refl, ReflectionExpectation exp) → void ⇥ string {
+    verify_reflection_structure(refl)
+    let string entry ← require_json_str(refl, "entry", "reflection")
+    require entry ≡ exp.entry throw "reflection.entry: expected `§`, got `§`"(exp.entry, entry)
+    let string lentry ← require_json_str(refl, "logical_entry", "reflection")
+    require lentry ≡ exp.logical_entry throw "reflection.logical_entry: expected `§`, got `§`"(exp.logical_entry, lentry)
+    let list<signed> wg ← check_positive_triple(value.get(refl, "workgroup_size"), "reflection.workgroup_size")
+    check_int_triple_match(wg, exp.workgroup_size, "reflection.workgroup_size")
+    let list<signed> grid ← check_positive_triple(value.get(refl, "dispatch_workgroups"), "reflection.dispatch_workgroups")
+    check_int_triple_match(grid, exp.dispatch_workgroups, "reflection.dispatch_workgroups")
+    let list<value> binds ← require_json_list(value.get(refl, "bindings"), "reflection.bindings")
+    require binds.length() ≡ exp.bindings.length() throw "reflection.bindings count: expected §, got §"(exp.bindings.length(), binds.length())
+
+    for range 0 ‥ binds.length() let i {
+        check_binding_expectation(binds[i], i, exp.bindings[i])
+    }
+}
+
+@ public
+fn verify_emit_envelope(string json_text, ReflectionExpectation ∪ none expected) → string ⇥ string {
+    let value env ← require_json_map(parse_json_value(json_text), "envelope")
+    let signed schema ← require_json_int(env, "schema", "envelope")
+    require schema ≡ 1 throw "envelope.schema must be 1, got §"(schema)
+    require require_json_str(env, "target", "envelope") ≡ "wgsl" throw "envelope.target must be wgsl"
+    let string wgsl ← require_non_empty_str(env, "wgsl", "envelope")
+    let value refl ← require_json_map(value.get(env, "reflection"), "envelope.reflection")
+
+    if expected ⊭ none {
+        let ReflectionExpectation exp ↤ expected
+        verify_reflection_expectation(refl, exp)
+    }
+    else {
+        verify_reflection_structure(refl)
+    }
+
+    return wgsl
+}
+
+fn last_non_empty_line(string text) → string {
+    let list<string> lines ← text.split("\n")
+    mut string last ← ""
+
+    for from lines let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.length() ≻ 0 {
+            last ← trimmed
+        }
+    }
+
+    return last
+}
+
+@ public
+fn verify_refusal_result(CommandResult res, RefusalExpectation exp) → void ⇥ string {
+    require res.launched throw "§: failed to run plugin: §"(exp.label, res.launch_error)
+    require res.status ≢ 0 throw "§: expected non-zero refusal exit, got 0"(exp.label)
+
+    if exp.expected_status ≻ 0 {
+        require res.status ≡ exp.expected_status throw "§: expected exit §, got §"(exp.label, exp.expected_status, res.status)
+    }
+
+    require res.stdout_text ≡ "" throw "§: expected empty stdout on refusal, got § bytes"(exp.label, res.stdout_text.length())
+    let string line ← last_non_empty_line(res.stderr_text)
+    require line.length() ≻ 0 throw "§: expected JSON refusal on stderr, got empty stderr"(exp.label)
+    let value payload ← require_json_map(parse_json_value(line), "refusal")
+    require require_json_str(payload, "kind", "refusal") ≡ "refusal" throw "§: refusal.kind must be `refusal`"(exp.label)
+    require require_json_str(payload, "target", "refusal") ≡ "wgsl" throw "§: refusal.target must be `wgsl`"(exp.label)
+
+    if exp.expected_issue.length() ≻ 0 {
+        let string issue ← require_json_str(payload, "issue", "refusal")
+        require issue ≡ exp.expected_issue throw "§: expected issue `§`, got `§`"(exp.label, exp.expected_issue, issue)
+    }
+
+    if exp.expected_shape.length() ≻ 0 {
+        let string shape ← require_json_str(payload, "shape", "refusal")
+        require shape ≡ exp.expected_shape throw "§: expected shape `§`, got `§`"(exp.label, exp.expected_shape, shape)
+    }
+
+    if exp.needle.length() ≻ 0 {
+        require res.stderr_text.contains(exp.needle) throw "§: stderr missing expected detail `§`"(exp.label, exp.needle)
+    }
+}
+
+fn cleanup_temp_file_and_dir(string file_path, string dir_path) → void {
+    fs.delete(file_path) ⊥ pass
+    fs.remove_tree(dir_path) ⊥ pass
+}
+
+@ public
+fn validate_with_naga(string naga_bin, bool skip_naga, string wgsl_code, string label) → NagaResult {
+    if skip_naga then return NagaResult { ok ← false, skipped ← true, missing ← false, message ← "VALIDATOR SKIPPED (not validated by naga)" }
+
+    let string tmp_dir ← fs.create_temp_dir("", "wgsl_naga_") ⊥ ""
+
+    if tmp_dir ≡ "" then return NagaResult { ok ← false, skipped ← false, missing ← false, message ← "failed to create temp directory for naga validation of §"(label) }
+
+    let string wgsl_path ← path.join([tmp_dir, "§.wgsl"(label)])
+
+    do {
+        fs.write_file(wgsl_path, wgsl_code)
+    }
+    catch err {
+        cleanup_temp_file_and_dir(wgsl_path, tmp_dir)
+        return NagaResult { ok ← false, skipped ← false, missing ← false, message ← "failed to write temp WGSL for §: §"(label, io_error_text(err)) }
+    }
+
+    let CommandResult res ← run_cmd([naga_bin, wgsl_path], "")
+    cleanup_temp_file_and_dir(wgsl_path, tmp_dir)
+
+    if ¬ res.launched then return NagaResult { ok ← false, skipped ← false, missing ← true, message ← "missing or unexecutable naga validator `§`: §"(naga_bin, res.launch_error) }
+
+    if res.status ≢ 0 or res.stderr_text.trim().length() ≻ 0 {
+        return NagaResult { ok ← false, skipped ← false, missing ← false, message ← "naga validation failed for § (exit §): §"(label, res.status, res.stderr_text.trim()) }
+    }
+
+    return NagaResult { ok ← true, skipped ← false, missing ← false, message ← "validated by naga" }
+}
+
+fn probe_faber_identity(CliConfig cfg) → string ⇥ string {
+    let CommandResult res ← run_cmd([cfg.faber_bin, "--version"], "")
+    require res.launched throw "failed to run faber `§`: §"(cfg.faber_bin, res.launch_error)
+    require res.status ≡ 0 throw "faber --version failed (exit §): §"(res.status, res.stderr_text.trim())
+    return last_non_empty_line(res.stdout_text)
+}
+
+fn parse_capabilities(value root) → CapabilitiesInfo ⇥ string {
+    let value obj ← require_json_map(root, "capabilities")
+    let signed pv ← require_json_int(obj, "protocol_version", "capabilities")
+    require pv ≡ 1 throw "capabilities.protocol_version must be 1, got §"(pv)
+    let string tgt ← require_json_str(obj, "target", "capabilities")
+    require tgt ≡ "wgsl" throw "capabilities.target must be wgsl, got §"(tgt)
+    require require_json_str(obj, "output_extension", "capabilities") ≡ "wgsl" throw "capabilities.output_extension must be wgsl"
+    require value.get(obj, "kir_target") ⊨ none throw "capabilities must not advertise kir_target"
+    let list<value> tiers_v ← require_json_list(value.get(obj, "input_tiers"), "capabilities.input_tiers")
+    mut list<string> tiers ← []
+
+    for from tiers_v let tv {
+        require value.is_string(tv) throw "capabilities.input_tiers entries must be strings"
+        let string t ↤ tv ⊥ ""
+        tiers.append(t)
+    }
+
+    require tiers.length() ≡ 1 and tiers[0] ≡ "hir" throw «capabilities.input_tiers must be ["hir"]»
+    let value schemas ← require_json_map(value.get(obj, "schema_versions"), "capabilities.schema_versions")
+    require value.get(schemas, "kir") ⊨ none throw "capabilities.schema_versions must not advertise kir"
+    let signed hir_schema ← require_json_int(schemas, "hir", "capabilities.schema_versions")
+    require hir_schema ≻ 0 throw "capabilities.schema_versions.hir must be positive"
+    return CapabilitiesInfo { target ← tgt, input_tiers ← tiers, hir_schema ← hir_schema }
+}
+
+fn probe_plugin_capabilities(CliConfig cfg) → CapabilitiesInfo ⇥ string {
+    let CommandResult res ← run_cmd([cfg.plugin_bin, "capabilities"], "")
+    require res.launched throw "plugin executable unavailable at `§`: §"(cfg.plugin_bin, res.launch_error)
+    require res.status ≡ 0 throw "plugin capabilities failed (exit §): §"(res.status, res.stderr_text.trim())
+    let value root ← parse_json_value(res.stdout_text)
+    return parse_capabilities(root)
+}
+
+fn probe_naga_identity(CliConfig cfg) → string ⇥ string {
+    if cfg.skip_naga then return "SKIPPED (explicitly omitted via --skip-naga — WGSL NOT validated)"
+
+    let CommandResult res ← run_cmd([cfg.naga_bin, "--version"], "")
+    require res.launched throw "naga validator unavailable at `§`: § (pass --skip-naga to explicitly skip WGSL validation)"(cfg.naga_bin, res.launch_error)
+    require res.status ≡ 0 throw "naga --version failed (exit §): §"(res.status, res.stderr_text.trim())
+    return last_non_empty_line(res.stdout_text)
+}
+
+fn emit_kir_from_fab(CliConfig cfg, string fab_path) → string ⇥ string {
+    require fs.exists(fab_path) throw "kernel source does not exist: §"(fab_path)
+    mut list<string> cmd ← [cfg.faber_bin, "emit"]
+
+    if cfg.library_home.length() ≻ 0 {
+        cmd.append("--library-home")
+        cmd.append(cfg.library_home)
+    }
+
+    cmd.extend(["-t", "kir", "--kir-target", "wgsl", fab_path])
+    let CommandResult res ← run_cmd(cmd, "")
+    require res.launched throw "failed to invoke faber emit for §: §"(fab_path, res.launch_error)
+    require res.status ≡ 0 throw "faber emit -t kir --kir-target wgsl failed for § (exit §): §"(fab_path, res.status, res.stderr_text.trim())
+    require res.stdout_text.contains("+++ sexp kir") throw "faber emit output for § missing `+++ sexp kir` section"(fab_path)
+    return res.stdout_text
+}
+
+fn verify_out_file_parity(CliConfig cfg, string kir_doc, string expected_wgsl, string label) → void ⇥ string {
+    let string tmp_dir ← fs.create_temp_dir("", "wgsl_out_") ⊥ ""
+    require tmp_dir.length() ≻ 0 throw "failed to create temp dir for -o parity check (§)"(label)
+    let string out_path ← path.join([tmp_dir, "§.wgsl"(label)])
+    let CommandResult res ← run_cmd([cfg.plugin_bin, "emit", "--input-tier", "kir", "-o", out_path, "-"], kir_doc)
+
+    if ¬ res.launched or res.status ≢ 0 or res.stdout_text ≢ "" or res.stderr_text ≢ "" {
+        cleanup_temp_file_and_dir(out_path, tmp_dir)
+        throw "§: plugin -o failed (status §, stdout=§, stderr=§)"(label, res.status, res.stdout_text.length(), res.stderr_text.trim())
+    }
+
+    let string file_wgsl ← fs.read_file<string>(out_path) ⊥ ""
+    cleanup_temp_file_and_dir(out_path, tmp_dir)
+    require file_wgsl ≡ expected_wgsl throw "§: -o output differs from JSON envelope.wgsl"(label)
+}
+
+fn validate_one_kernel(CliConfig cfg, string fab_path, string label, ReflectionExpectation ∪ none expected) → string ⇥ string {
+    let string kir_doc ← emit_kir_from_fab(cfg, fab_path)
+    let CommandResult json_res ← run_cmd([cfg.plugin_bin, "emit", "--input-tier", "kir", "--json", "-"], kir_doc)
+    require json_res.launched throw "§: failed to invoke plugin: §"(label, json_res.launch_error)
+    require json_res.status ≡ 0 throw "§: plugin --json failed (exit §): §"(label, json_res.status, json_res.stderr_text.trim())
+    require json_res.stderr_text ≡ "" throw "§: unexpected stderr on success: §"(label, json_res.stderr_text.trim())
+    let string wgsl ← verify_emit_envelope(json_res.stdout_text, expected)
+    let CommandResult text_res ← run_cmd([cfg.plugin_bin, "emit", "--input-tier", "kir", "-"], kir_doc)
+    require text_res.launched and text_res.status ≡ 0 and text_res.stderr_text ≡ "" throw "§: plain-text plugin emit failed (exit §)"(label, text_res.status)
+    require text_res.stdout_text ≡ wgsl throw "§: plain-text WGSL differs from JSON envelope.wgsl"(label)
+    verify_out_file_parity(cfg, kir_doc, wgsl, label)
+    let NagaResult naga_res ← validate_with_naga(cfg.naga_bin, cfg.skip_naga, wgsl, label)
+
+    if cfg.skip_naga {
+        console.out ⇇ "PASS kir-emit+reflect (naga SKIPPED): §\n"(label)
+        return kir_doc
+    }
+
+    require naga_res.ok throw naga_res.message
+    console.out ⇇ "PASS kir-emit+reflect+naga: §\n"(label)
+    return kir_doc
+}
+
+fn run_negative_kir_checks(CliConfig cfg, string base_kir_doc) → signed ⇥ string {
+    let string bad_sexp ← «+++ toml↵↵+++ sexp kir↵(kir (object ("schema" (number 1))↵»
+    let string wrong_tgt ← base_kir_doc.replace(«\"id\":\"wgsl\",\"kind\":\"wgsl\"», «\"id\":\"metal\",\"kind\":\"metal\"»).replace(«("target" (string "wgsl"))», «("target" (string "metal"))»)
+    let string wrong_dom ← base_kir_doc.replace(«("domain" (string "Lane"))», «("domain" (string "Cooperative"))»)
+    let string i64_buf ← base_kir_doc.replace(«("elem" (object ("Value" (object ("Scalar" (string "F32"))))))», «("elem" (object ("Value" (object ("Scalar" (string "I64"))))))»)
+    let list<RefusalExpectation> kir_cases ← [RefusalExpectation { label ← "malformed-kir-sexp", expected_status ← 65, expected_issue ← "wgsl_kir_codec_error", expected_shape ← "kir-sexp", needle ← "" }, RefusalExpectation { label ← "wrong-kir-target-metal", expected_status ← 2, expected_issue ← "wgsl_kir_target_refused", expected_shape ← "target-profile", needle ← "metal" }, RefusalExpectation { label ← "unsupported-kernel-domain", expected_status ← 2, expected_issue ← "wgsl_kir_stage_refused", expected_shape ← "kernel-domain", needle ← "Cooperative" }, RefusalExpectation { label ← "unsupported-i64-buffer", expected_status ← 2, expected_issue ← "wgsl_kir_binding_refused", expected_shape ← "storage-type", needle ← "I64" }]
+    let list<string> docs ← [bad_sexp, wrong_tgt, wrong_dom, i64_buf]
+
+    for range 0 ‥ kir_cases.length() let i {
+        let RefusalExpectation exp ← kir_cases[i]
+        let CommandResult res ← run_cmd([cfg.plugin_bin, "emit", "--input-tier", "kir", "--json", "-"], docs[i])
+        verify_refusal_result(res, exp)
+        console.out ⇇ "PASS negative refusal: §\n"(exp.label)
+    }
+
+    let RefusalExpectation hir_route_exp ← RefusalExpectation { label ← "kir-on-default-hir-route", expected_status ← 65, expected_issue ← "wgsl_section_error", expected_shape ← "hir-section", needle ← "missing IR section" }
+    let CommandResult hir_res ← run_cmd([cfg.plugin_bin, "emit", "-"], base_kir_doc)
+    verify_refusal_result(hir_res, hir_route_exp)
+    console.out ⇇ "PASS negative refusal: §\n"(hir_route_exp.label)
+    return kir_cases.length() + 1
+}
+
+fn check_reflection_mismatch_self_test(string valid_env_json) → void ⇥ string {
+    let BindingExpectation wrong_name ← BindingExpectation { logical_name ← "wrong_buf", access ← "read", element_type ← "f32" }
+    let BindingExpectation b1_rw ← BindingExpectation { logical_name ← "b1", access ← "read_write", element_type ← "f32" }
+    let ReflectionExpectation bad_exp ← ReflectionExpectation { entry ← "k0", logical_entry ← "k0", workgroup_size ← [64, 1, 1], dispatch_workgroups ← [1, 1, 1], bindings ← [wrong_name, b1_rw] }
+    mut bool rejected ← false
+
+    do {
+        let string ? ← verify_emit_envelope(valid_env_json, bad_exp)
+    }
+    catch err {
+        rejected ← err.contains("logical_name")
+    }
+
+    require rejected throw "self-test failed: wrong expected binding name was not rejected"
+}
+
+fn run_self_checks(CliConfig cfg, string valid_env_json) → signed ⇥ string {
+    check_reflection_mismatch_self_test(valid_env_json)
+    console.out ⇇ "PASS self-check: reflection mismatch rejected\n"
+    let NagaResult missing_res ← validate_with_naga("/nonexistent/naga-missing-self-test", false, "fn ok() -> i32 { return 1; }\n", "missing_probe")
+    require ¬ missing_res.ok and missing_res.missing throw "self-test failed: nonexistent naga did not report missing validator"
+    console.out ⇇ "PASS self-check: missing naga reported failure\n"
+
+    if cfg.skip_naga {
+        console.out ⇇ "SKIPPED self-check: malformed WGSL naga rejection (--skip-naga)\n"
+        return 2
+    }
+
+    let NagaResult bad_wgsl ← validate_with_naga(cfg.naga_bin, false, "fn broken( -> ) { @@@ }\n", "malformed_wgsl_probe")
+    require ¬ bad_wgsl.ok and ¬ bad_wgsl.missing throw "self-test failed: naga accepted malformed WGSL"
+    console.out ⇇ "PASS self-check: malformed WGSL rejected by naga\n"
+    return 3
+}
+
+fn extract_hir_schema_version(string hir_doc) → signed ⇥ string {
+    let signed hdr_idx ← hir_doc.find("(header ") ⁇ (-1)
+    require hdr_idx ≽ 0 throw "emitted HIR missing `(header ...)` node"
+    let string tail ← hir_doc.slice(hdr_idx + 8, hir_doc.length()) ⊥ ""
+    let list<string> parts ← tail.trim().split(" ")
+    require parts.length() ≽ 1 throw "malformed HIR header"
+
+    do {
+        let signed schema ↤ parts[0]
+        return schema
+    }
+    catch err {
+        let _ ? ← err
+        throw "non-integer HIR schema version `§`"(parts[0])
+    }
+}
+
+fn run_hir_baseline_step(CliConfig cfg, CapabilitiesInfo caps, string tests_dir) → string ⇥ string {
+    let string sample_fab ← path.join([tests_dir, "fixtures", "run", "math_kernel.fab"])
+    mut list<string> cmd ← [cfg.faber_bin, "emit"]
+
+    if cfg.library_home.length() ≻ 0 {
+        cmd.append("--library-home")
+        cmd.append(cfg.library_home)
+    }
+
+    cmd.extend(["--target", "hir", sample_fab])
+    let CommandResult hir_res ← run_cmd(cmd, "")
+    require hir_res.launched and hir_res.status ≡ 0 throw "faber emit --target hir failed for § (exit §)"(sample_fab, hir_res.status)
+    let signed host_schema ← extract_hir_schema_version(hir_res.stdout_text)
+
+    if host_schema ≢ caps.hir_schema {
+        let RefusalExpectation exp ← RefusalExpectation { label ← "hir-schema-mismatch", expected_status ← 2, expected_issue ← "wgsl_schema_error", expected_shape ← "hir schema", needle ← "" }
+        let CommandResult ref_res ← run_cmd([cfg.plugin_bin, "emit", "-"], hir_res.stdout_text)
+        verify_refusal_result(ref_res, exp)
+        let string note ← "schema mismatch (compiler emitted HIR schema §, plugin expects §) — HIR fixture validation skipped with explicit refusal verification"(host_schema, caps.hir_schema)
+        console.out ⇇ "NOTE hir baseline: §\n"(note)
+        return note
+    }
+
+    let CommandResult wgsl_res ← run_cmd([cfg.plugin_bin, "emit", "-"], hir_res.stdout_text)
+    require wgsl_res.launched and wgsl_res.status ≡ 0 throw "HIR baseline emit failed for §"(sample_fab)
+    let NagaResult naga_res ← validate_with_naga(cfg.naga_bin, cfg.skip_naga, wgsl_res.stdout_text, "hir_math_kernel")
+
+    if ¬ cfg.skip_naga {
+        require naga_res.ok throw naga_res.message
+    }
+
+    console.out ⇇ "PASS hir baseline: math_kernel.fab (schema §)\n"(host_schema)
+    return "matched schema §"(host_schema)
+}
+
+fn validate_extra_kernels(CliConfig cfg, mut SuiteStats stats) → void ⇥ string {
+    for from cfg.extra_kernels at [idx] let kpath {
+        let string label ← "custom_kernel_§"(idx)
+        let string ? ← validate_one_kernel(cfg, kpath, label, null)
+        stats.positive_kernels ↑
+    }
+}
+
+fn print_startup_identities(CliConfig cfg, string faber_ver, CapabilitiesInfo caps, string naga_ver) → void {
+    console.out ⇇ "tool faber: § (§)\n"(cfg.faber_bin, faber_ver)
+    console.out ⇇ "tool plugin: § (target=§, input_tiers=[§], schema_versions.hir=§)\n"(cfg.plugin_bin, caps.target, caps.input_tiers.join(","), caps.hir_schema)
+
+    if cfg.skip_naga {
+        console.out ⇇ "naga: §\n"(naga_ver)
+        return
+    }
+
+    console.out ⇇ "tool naga: § (§)\n"(cfg.naga_bin, naga_ver)
+}
+
+fn print_final_summary(CliConfig cfg, SuiteStats stats) → void {
+    if cfg.skip_naga {
+        console.out ⇇ "VALIDATOR SKIPPED (not validated by naga) (§ kernels, § negative checks, § self-checks; hir: §)\n"(stats.positive_kernels, stats.negative_checks, stats.self_checks, stats.hir_note)
+        return
+    }
+
+    console.out ⇇ "PASS wgsl kernel validator suite (§ kernels validated by naga, § negative checks, § self-checks; hir: §)\n"(stats.positive_kernels, stats.negative_checks, stats.self_checks, stats.hir_note)
+}
+
+fn run_suite(CliConfig cfg) → void ⇥ string {
+    let string faber_ver ← probe_faber_identity(cfg)
+    let CapabilitiesInfo caps ← probe_plugin_capabilities(cfg)
+    let string naga_ver ← probe_naga_identity(cfg)
+    print_startup_identities(cfg, faber_ver, caps, naga_ver)
+    let string tests_dir ← resolve_tests_dir()
+    let string kir_dir ← path.join([tests_dir, "fixtures", "kir"])
+    mut SuiteStats stats ← SuiteStats {}
+    mut string first_kir ← ""
+
+    for from builtin_specs() let spec {
+        let string fab_path ← path.join([kir_dir, spec.filename])
+        let string kir_doc ← validate_one_kernel(cfg, fab_path, spec.name, spec.expected)
+
+        if first_kir ≡ "" {
+            first_kir ← kir_doc
+        }
+
+        stats.positive_kernels ↑
+    }
+
+    validate_extra_kernels(cfg, mut stats)
+    let CommandResult env_res ← run_cmd([cfg.plugin_bin, "emit", "--input-tier", "kir", "--json", "-"], first_kir)
+    require env_res.launched and env_res.status ≡ 0 throw "failed to re-emit first kernel envelope for self-check"
+    stats.negative_checks ← run_negative_kir_checks(cfg, first_kir)
+    stats.self_checks ← run_self_checks(cfg, env_res.stdout_text)
+
+    if cfg.check_hir_baseline {
+        stats.hir_note ← run_hir_baseline_step(cfg, caps, tests_dir)
+    }
+
+    print_final_summary(cfg, stats)
+}
+
+main {
+    do {
+        let CliConfig cfg ← parse_cli(process.argv())
+        run_suite(cfg)
+    }
+    catch err {
+        console.err ⇇ "error: §\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+
+fn cli_error(list<string> args, string env_faber, string env_plugin, string env_naga) → string {
+    do {
+        let _ ? ← parse_cli_with_env(args, env_faber, env_plugin, env_naga)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn sample_valid_envelope_json() → string {
+    return «{"schema":1,"target":"wgsl","wgsl":"@compute @workgroup_size(64, 1, 1)\nfn k0() {\n return;\n}\n","reflection":{"schema":1,"target":"wgsl","program":"k0","entry":"k0","logical_entry":"k0","tier":"Default","determinism":"Bounded","workgroup_size":[64,1,1],"dispatch_workgroups":[1,1,1],"workgroup_threads":64,"total_lanes":64,"bindings":[{"param_index":0,"logical_name":"b0","wgsl_name":"b0","group":0,"binding":0,"address_space":"storage","access":"read","kir_access":"Read","element_type":"f32","kir_scalar":"F32","elem_stride_bytes":4,"align":"Element","align_bytes":0,"used_in_body":true,"is_bound":true,"treatment":"bound"},{"param_index":1,"logical_name":"b1","wgsl_name":"b1","group":0,"binding":1,"address_space":"storage","access":"read_write","kir_access":"ReadWrite","element_type":"f32","kir_scalar":"F32","elem_stride_bytes":4,"align":"Element","align_bytes":0,"used_in_body":true,"is_bound":true,"treatment":"bound"}],"dispatch":{"program":"k0","target":"wgsl","stages":[{"entry":"k0","bindings":[]}]}}}»
+}
+
+fn sample_expected_reflection() → ReflectionExpectation {
+    let BindingExpectation b0 ← BindingExpectation { logical_name ← "b0", access ← "read", element_type ← "f32" }
+    let BindingExpectation b1 ← BindingExpectation { logical_name ← "b1", access ← "read_write", element_type ← "f32" }
+    return ReflectionExpectation { entry ← "k0", logical_entry ← "k0", workgroup_size ← [64, 1, 1], dispatch_workgroups ← [1, 1, 1], bindings ← [b0, b1] }
+}
+
+test "parse_cli_with_env accepts explicit tools, repeatable --kernel, and --skip-naga" {
+    let CliConfig cfg ← parse_cli_with_env(["--faber", "/opt/faber", "--plugin", "/opt/wgsl", "--library-home", "lib", "--naga", "/opt/naga", "--kernel", "a.fab", "--kernel=b.fab", "--check-hir-baseline"], "", "", "") ⊥ CliConfig { faber_bin ← "", plugin_bin ← "", library_home ← "", naga_bin ← "", skip_naga ← false, check_hir_baseline ← false, extra_kernels ← [] }
+    assert cfg.faber_bin ≡ "/opt/faber"
+    assert cfg.plugin_bin ≡ "/opt/wgsl"
+    assert cfg.library_home ≡ "lib"
+    assert cfg.naga_bin ≡ "/opt/naga"
+    assert ¬ cfg.skip_naga
+    assert cfg.check_hir_baseline
+    assert cfg.extra_kernels.length() ≡ 2
+    assert cfg.extra_kernels[0] ≡ "a.fab"
+    assert cfg.extra_kernels[1] ≡ "b.fab"
+
+    let CliConfig skip_cfg ← parse_cli_with_env(["--skip-naga"], "faber-env", "/env/wgsl", "") ⊥ CliConfig { faber_bin ← "", plugin_bin ← "", library_home ← "", naga_bin ← "", skip_naga ← false, check_hir_baseline ← false, extra_kernels ← [] }
+    assert skip_cfg.faber_bin ≡ "faber-env"
+    assert skip_cfg.plugin_bin ≡ "/env/wgsl"
+    assert skip_cfg.skip_naga
+}
+
+test "parse_cli_with_env rejects missing plugin, missing flag values, and unknown flags" {
+    assert cli_error([], "faber", "", "naga").contains("--plugin")
+    assert cli_error(["--plugin"], "faber", "", "naga").contains("--plugin requires")
+    assert cli_error(["--plugin="], "faber", "", "naga").contains("--plugin requires")
+    assert cli_error(["--kernel"], "faber", "/p/wgsl", "naga").contains("--kernel requires")
+    assert cli_error(["--bogus"], "faber", "/p/wgsl", "naga").contains("unknown argument")
+}
+
+test "verify_emit_envelope accepts valid reflection and rejects wrong binding name or access" {
+    let string valid_json ← sample_valid_envelope_json()
+    let ReflectionExpectation good_exp ← sample_expected_reflection()
+    let string wgsl ← verify_emit_envelope(valid_json, good_exp) ⊥ ""
+    assert wgsl.contains("fn k0()")
+
+    let BindingExpectation bad_name ← BindingExpectation { logical_name ← "wrong", access ← "read", element_type ← "f32" }
+    let BindingExpectation b1 ← BindingExpectation { logical_name ← "b1", access ← "read_write", element_type ← "f32" }
+    let ReflectionExpectation wrong_name_exp ← ReflectionExpectation { bindings ← [bad_name, b1] } from good_exp
+    mut string err_name ← ""
+
+    do {
+        let string ? ← verify_emit_envelope(valid_json, wrong_name_exp)
+    }
+    catch err {
+        err_name ← err
+    }
+
+    assert err_name.contains("logical_name")
+
+    let BindingExpectation bad_access ← BindingExpectation { logical_name ← "b0", access ← "read_write", element_type ← "f32" }
+    let ReflectionExpectation wrong_acc_exp ← ReflectionExpectation { bindings ← [bad_access, b1] } from good_exp
+    mut string err_acc ← ""
+
+    do {
+        let string ? ← verify_emit_envelope(valid_json, wrong_acc_exp)
+    }
+    catch err {
+        err_acc ← err
+    }
+
+    assert err_acc.contains("access")
+
+    let string bad_slot_json ← valid_json.replace(«"binding":1», «"binding":2»)
+    mut string err_slot ← ""
+
+    do {
+        let string ? ← verify_emit_envelope(bad_slot_json, null)
+    }
+    catch err {
+        err_slot ← err
+    }
+
+    assert err_slot.contains("binding")
+}
+
+test "verify_refusal_result enforces empty stdout and structured refusal JSON" {
+    let RefusalExpectation exp ← RefusalExpectation { label ← "test-refusal", expected_status ← 65, expected_issue ← "wgsl_section_error", expected_shape ← "hir-section", needle ← "missing IR" }
+    let string valid_err ← «{"kind":"refusal","category":"section","issue":"wgsl_section_error","target":"wgsl","shape":"hir-section","message":"missing IR section"}»
+    let CommandResult ok_res ← CommandResult { launched ← true, missing_binary ← false, status ← 65, stdout_text ← "", stderr_text ← valid_err, launch_error ← "" }
+    mut bool passed ← false
+
+    do {
+        verify_refusal_result(ok_res, exp)
+        passed ← true
+    }
+    catch err {
+        let _ ? ← err
+        passed ← false
+    }
+
+    assert passed
+
+    let CommandResult non_empty_stdout ← CommandResult { launched ← true, missing_binary ← false, status ← 65, stdout_text ← "leaked", stderr_text ← valid_err, launch_error ← "" }
+    mut string out_err ← ""
+
+    do {
+        verify_refusal_result(non_empty_stdout, exp)
+    }
+    catch err {
+        out_err ← err
+    }
+
+    assert out_err.contains("empty stdout")
+
+    let CommandResult wrong_issue ← CommandResult { launched ← true, missing_binary ← false, status ← 65, stdout_text ← "", stderr_text ← valid_err.replace("wgsl_section_error", "other_issue"), launch_error ← "" }
+    mut string issue_err ← ""
+
+    do {
+        verify_refusal_result(wrong_issue, exp)
+    }
+    catch err {
+        issue_err ← err
+    }
+
+    assert issue_err.contains("expected issue")
+}
+
+test "validate_with_naga distinguishes missing validator and skipped validation" {
+    let NagaResult skipped ← validate_with_naga("naga", true, "fn k() {}", "skip_probe")
+    assert ¬ skipped.ok
+    assert skipped.skipped
+    assert ¬ skipped.missing
+    assert skipped.message.contains("VALIDATOR SKIPPED")
+
+    let NagaResult missing ← validate_with_naga("/nonexistent/naga-missing-unit-test", false, "fn k() {}", "miss_probe")
+    assert ¬ missing.ok
+    assert ¬ missing.skipped
+    assert missing.missing
+    assert missing.message.contains("missing or unexecutable naga")
+}
