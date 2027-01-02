@@ -26,7 +26,7 @@ KIR input and reflection output are selected strictly by explicit plugin CLI fla
   - Omitting the flag or passing `--input-tier hir` consumes canonical `+++ sexp hir`.
   - Passing `--input-tier kir` consumes canonical `+++ sexp kir` (schema `1`, target descriptor `id == "wgsl"` and `kind == "wgsl"`).
   - `--kir` is not reused for input selection because other emitters use `--kir` to mean "include KIR comments in emitted output".
-- **`--json`**: emits a JSON envelope `{"schema":1,"target":"wgsl","wgsl":...,"reflection":...}` containing the emitted WGSL source and WebGPU binding/dispatch reflection metadata (valid for `--input-tier kir`; refused with exit `2` on HIR). Omitting `--json` writes plain `.wgsl` text to stdout (or `-o <path>`).
+- **`--json`**: emits a JSON envelope `{"schema":1,"target":"wgsl","wgsl":...,"reflection":...}` containing the emitted WGSL source and WebGPU binding/dispatch reflection metadata (valid for `--input-tier kir`; refused with exit `2` on HIR). Omitting `--json` writes plain `.wgsl` text to stdout (or `-o <path>`). Note that `reflection.total_lanes` can exceed `Number.MAX_SAFE_INTEGER` (`2^53 - 1`) on extreme 3D grids (`65535^3 * 256 = 72054295553376000`), so browser JS hosts needing exact >53-bit lane counts should compute the product from `dispatch_workgroups` and `workgroup_size` using `BigInt`.
 - **File and stdin behavior:** passing `[path|-]` or omitting the path reads the full byte buffer in memory before emission; at most one positional argument is accepted (extra positionals fail with exit `64`); read/write failures fail with exit `66` (`wgsl_io_error`); failures write a single structured JSON refusal to stderr, leave stdout empty, and never overwrite an existing `-o` output file.
 
 ### Entry selection

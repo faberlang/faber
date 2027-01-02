@@ -163,12 +163,19 @@ fn admit_decoded_entries(list<DecodedKirEntry> entries) → kir_admit.AdmittedSt
     }
 }
 
+@ public
+fn stage_error_status(string issue) → signed {
+    if issue ∈ ["wgsl_section_error", "wgsl_kir_codec_error", "wgsl_kir_limit_error", "wgsl_kir_ref_error"] then return 65
+
+    return 2
+}
+
 fn emit_stage_checked(program.Program prog, kir_admit.AdmittedStage admitted, body.Limits body_limits) → kir_stage.StageOutput ⇥ KirDecodeError {
     do {
         return kir_stage.emit_admitted_stage(prog, admitted, body_limits)
     }
     catch err {
-        throw KirDecodeError { status ← 2, category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message }
+        throw KirDecodeError { status ← stage_error_status(err.issue), category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message }
     }
 }
 
@@ -505,4 +512,14 @@ test "refuses extra program, extra stage, routine stage, non-Lane domain, non-Fi
 
     let string sc_doc ← base_doc.replace(«("scratch" (array))», «("scratch" (array (object ("elem" (object ("Scalar" (string "F32")))) ("init" (string "Zero")) ("len" (object ("Literal" (number 16)))) ("name" (string "sc0")))))»)
     assert_admit_refusal(sc_doc, "wgsl_kir_memory_refused", "memory-domain", "sc0")
+}
+
+test "maps stage error issues to exit 65 for wire/ref/limit/section errors and exit 2 for refusals" {
+    for from ["wgsl_kir_ref_error", "wgsl_kir_limit_error", "wgsl_kir_codec_error", "wgsl_section_error"] let issue {
+        assert stage_error_status(issue) ≡ 65
+    }
+
+    for from ["wgsl_kir_target_refused", "wgsl_kir_wide_refused", "wgsl_kir_math_refused", "wgsl_kir_control_refused", "wgsl_kir_mem_refused", "wgsl_kir_binding_refused", "wgsl_kir_stage_refused"] let issue {
+        assert stage_error_status(issue) ≡ 2
+    }
 }

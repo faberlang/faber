@@ -314,7 +314,7 @@ fn write_output_or_exit(string output_path, string output) → void {
         }
         catch err {
             let _ ? ← err
-            process.exit_process(1)
+            exit_with_refusal(io_refusal("failed to write stdout"))
         }
 
         return
@@ -354,7 +354,7 @@ main {
         }
         catch err {
             let _ ? ← err
-            process.exit_process(1)
+            exit_with_refusal(io_refusal("failed to write stdout"))
         }
 
         process.exit_process(0)
@@ -373,6 +373,7 @@ import from "norma:fs/path" let test_path
 import from "norma:hir/envelope" let test_envelope
 import from "norma:json" let test_json
 import from "norma:value" let test_value
+import from "./protocol" let test_protocol
 
 fn schema_doc_with_entry(string header, string items, string entry) → string {
     return «+++ toml
@@ -797,4 +798,31 @@ test "missing input file fails with exit 66 wgsl_io_error and empty stdout" {
     assert res.refusal_json.contains(«"category":"io"»)
     assert res.refusal_json.contains(«"issue":"wgsl_io_error"»)
     assert res.refusal_json.contains(«"shape":"io"»)
+}
+
+test "refusal JSON escapes RFC 8259 control characters and round-trips message" {
+    let list<u8> msg_u8 ← [97, 0, 1, 8, 12, 31, 10, 13, 9, 34, 92, 122]
+    mut list<b8> msg_b8 ← []
+
+    for from msg_u8 let ub {
+        msg_b8.append(ub ↦ b8)
+    }
+
+    let string msg ← msg_b8 ↦ string ⊥ ""
+    assert msg.length() ≡ 12
+    let string line ← test_protocol.format_refusal("refusal", "invalid", "wgsl_kir_codec_error", "kir-sexp", msg)
+    assert line.contains(«\u0000\u0001\b\f\u001f\n\r\t\"\\»)
+    mut value parsed ← null
+
+    do {
+        let json doc ← test_json.parse(line)
+        parsed ↤ doc
+    }
+    catch err {
+        let _ ? ← err
+        panic "failed to parse refusal JSON with control characters"
+    }
+
+    assert parsed ≢ null
+    assert (test_value.get(parsed, "message") ↦ string ⊥ "") ≡ msg
 }

@@ -49,7 +49,42 @@ fn is_section_error(string reason) → bool {
     return reason ∈ ["missing IR section", "duplicate IR section", "empty IR section", "malformed IR section marker", "malformed section marker", "malformed legacy header", "unterminated legacy header", "duplicate section", "misplaced toml section", "empty section", "byte order mark", "invalid UTF-8", "input limit exceeded", "section limit exceeded", "invalid base64 section", "invalid base64 digest"]
 }
 
+fn escape_byte(signed b) → string {
+    switch b {
+        case 34 then return «\"»
+        case 92 then return "\\\\"
+        case 8 then return "\\b"
+        case 12 then return "\\f"
+        case 10 then return "\\n"
+        case 13 then return "\\r"
+        case 9 then return "\\t"
+        default then return "\\u00§"(b ¶ "02x")
+    }
+}
+
+@ public
 fn json_escape(string s) → string {
-    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
-    return «"§"»(escaped)
+    mut list<string> parts ← [«"»]
+    let list<b8> bytes ↤ s
+    mut signed start ← 0
+
+    for from bytes at [i] let raw {
+        let signed b ↤ raw ↦ u8
+
+        if b ≡ 34 or b ≡ 92 or b ≺ 32 {
+            if i ≻ start {
+                parts.append(bytes[start ‥ i] ↦ string ⊥ "")
+            }
+
+            parts.append(escape_byte(b))
+            start ← i + 1
+        }
+    }
+
+    if start ≺ bytes.length() {
+        parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "")
+    }
+
+    parts.append(«"»)
+    return parts.join("")
 }
