@@ -1,0 +1,582 @@
++++ toml
+locale = "en"
+
++++ faber
+# Deterministic WGSL identifier sanitization and scoped name allocation for
+# the KIR-to-WGSL kernel printer.
+
+@ public
+class AllocatedName {
+    let string logical
+    let string wgsl
+    let string kind
+}
+
+@ public
+class ModuleNames {
+    mut set<string> used = empty
+    mut map<string, string> entries = empty
+    mut map<string, string> resources = empty
+    mut list<AllocatedName> entry_list = []
+    mut list<AllocatedName> resource_list = []
+}
+
+@ public
+class KernelNames {
+    let ModuleNames module_names
+    mut set<string> used = empty
+    mut map<string, string> builtins = empty
+    mut map<signed, string> locals = empty
+    mut map<string, unsigned> temp_counters = empty
+}
+
+fn is_wgsl_keyword(string ident) → bool {
+    switch ident {
+        case "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default", "diagnostic", "discard", "else", "enable", "false", "fn", "for", "if", "let", "loop", "override", "requires", "return", "struct", "switch", "true", "var", "while" then return true
+        default then return false
+    }
+}
+
+fn is_wgsl_reserved_word(string ident) → bool {
+    switch ident {
+        case "NULL", "Self", "abstract", "active", "alignas", "alignof", "as", "asm", "asm_fragment", "async", "attribute", "auto", "await", "become", "binding_array", "cast", "catch", "class", "co_await", "co_return", "co_yield", "coherent", "column_major", "common", "compile", "compile_fragment", "concept", "const_cast", "consteval", "constexpr", "constinit", "crate", "debugger", "decltype", "delete", "demote", "demote_to_helper", "do", "dynamic_cast", "enum", "explicit", "export", "extends", "extern", "external", "fallthrough", "filter", "final", "finally", "friend", "from", "fxgroup", "get", "goto", "groupshared", "highp", "impl", "implements", "import", "inline", "instanceof", "interface", "layout", "lowp", "macro", "macro_rules", "match", "mediump", "meta", "mod", "module", "move", "mut", "mutable", "namespace", "new", "nil", "noexcept", "noinline", "nointerpolation", "non_coherent", "noncoherent", "noperspective", "null", "nullptr", "of", "operator", "package", "packoffset", "partition", "pass", "patch", "pixelfragment", "precise", "precision", "premerge", "priv", "protected", "pub", "public", "readonly", "ref", "regardless", "register", "reinterpret_cast", "require", "resource", "restrict", "self", "set", "shared", "sizeof", "smooth", "snorm", "static", "static_assert", "static_cast", "std", "subroutine", "super", "target", "template", "this", "thread_local", "throw", "trait", "try", "type", "typedef", "typeid", "typename", "typeof", "union", "unless", "unorm", "unsafe", "unsized", "use", "using", "varying", "virtual", "volatile", "wgsl", "where", "with", "writeonly", "yield" then return true
+        default then return false
+    }
+}
+
+fn is_wgsl_predeclared(string ident) → bool {
+    switch ident {
+        case "bool", "i32", "u32", "f32", "f16", "vec2", "vec3", "vec4", "vec2f", "vec3f", "vec4f", "vec2h", "vec3h", "vec4h", "vec2i", "vec3i", "vec4i", "vec2u", "vec3u", "vec4u", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4", "mat4x2", "mat4x3", "mat4x4", "mat2x2f", "mat2x3f", "mat2x4f", "mat3x2f", "mat3x3f", "mat3x4f", "mat4x2f", "mat4x3f", "mat4x4f", "mat2x2h", "mat2x3h", "mat2x4h", "mat3x2h", "mat3x3h", "mat3x4h", "mat4x2h", "mat4x3h", "mat4x4h", "array", "atomic", "ptr", "sampler", "sampler_comparison", "storage", "uniform", "workgroup", "private", "function", "read", "write", "read_write", "select", "sqrt", "log", "log2", "exp", "exp2", "fma", "abs", "min", "max", "clamp", "floor", "ceil", "trunc", "round", "sin", "cos", "tan", "pow", "dot", "cross", "length", "normalize", "workgroupBarrier", "storageBarrier", "bitcast", "arrayLength" then return true
+        default then return false
+    }
+}
+
+@ public
+fn is_reserved_wgsl(string ident) → bool {
+    if is_wgsl_keyword(ident) then return true
+
+    if is_wgsl_reserved_word(ident) then return true
+
+    return is_wgsl_predeclared(ident)
+}
+
+fn is_ascii_alpha(signed b) → bool {
+    if b ≽ 65 and b ≼ 90 {
+        return true
+    }
+
+    return b ≽ 97 and b ≼ 122
+}
+
+fn is_ascii_digit(signed b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn clean_ascii_bytes(string raw) → string {
+    let list<b8> raw_bytes ↤ raw
+    let b8 underscore ↤ 95 ↦ u8 ⊥ 0
+    mut list<b8> out ← []
+    mut bool has_alnum ← false
+    mut bool last_replaced ← false
+
+    for from raw_bytes let raw_b {
+        let signed b ↤ raw_b ↦ u8
+
+        if is_ascii_alpha(b) or is_ascii_digit(b) {
+            out.append(raw_b)
+            has_alnum ← true
+            last_replaced ← false
+        }
+        elif b ≡ 95 {
+            out.append(raw_b)
+            last_replaced ← false
+        }
+        elif ¬ last_replaced {
+            out.append(underscore)
+            last_replaced ← true
+        }
+    }
+
+    if ¬ has_alnum then return ""
+
+    return out ↦ string ⊥ ""
+}
+
+fn normalize_wgsl_ident(string cleaned, string default_stem) → string {
+    if cleaned.length() ≡ 0 then return default_stem
+
+    let list<b8> bs ↤ cleaned
+    let signed first ↤ bs[0] ↦ u8
+
+    if is_ascii_digit(first) then return "k_§"(cleaned)
+
+    if cleaned.starts_with("__") then return "k§"(cleaned)
+
+    if is_reserved_wgsl(cleaned) then return "k_§"(cleaned)
+
+    return cleaned
+}
+
+@ public
+fn sanitize_wgsl_stem(string raw, string fallback) → string {
+    let string clean_fb ← normalize_wgsl_ident(clean_ascii_bytes(fallback), "k_id")
+    return normalize_wgsl_ident(clean_ascii_bytes(raw), clean_fb)
+}
+
+@ public
+fn new_module_names() → ModuleNames {
+    return ModuleNames {}
+}
+
+@ public
+fn is_module_used(ModuleNames names, string ident) → bool {
+    return names.used.has(ident)
+}
+
+fn pick_unique_module_name(ModuleNames names, string stem) → string {
+    if ¬ is_module_used(names, stem) and ¬ is_reserved_wgsl(stem) {
+        return stem
+    }
+
+    mut unsigned n ← 1
+
+    for ∞ {
+        let string candidate ← "§_§"(stem, n)
+
+        if ¬ is_module_used(names, candidate) and ¬ is_reserved_wgsl(candidate) {
+            return candidate
+        }
+
+        n ↑
+    }
+}
+
+@ public
+fn alloc_entry(mut ModuleNames names, string logical_name) → string {
+    let string ∪ none existing ← names.entries.get(logical_name)
+
+    if existing ≢ null then return existing ⁇ ""
+
+    let string stem ← sanitize_wgsl_stem(logical_name, "entry")
+    let string wgsl_name ← pick_unique_module_name(names, stem)
+    names.used.add(wgsl_name)
+    names.entries[logical_name] ← wgsl_name
+    names.entry_list.append(AllocatedName { logical ← logical_name, wgsl ← wgsl_name, kind ← "entry" })
+    return wgsl_name
+}
+
+@ public
+fn lookup_entry(ModuleNames names, string logical_name) → string ∪ none {
+    return names.entries.get(logical_name)
+}
+
+@ public
+fn alloc_resource(mut ModuleNames names, string logical_name) → string {
+    let string ∪ none existing ← names.resources.get(logical_name)
+
+    if existing ≢ null then return existing ⁇ ""
+
+    let string stem ← sanitize_wgsl_stem(logical_name, "buf")
+    let string wgsl_name ← pick_unique_module_name(names, stem)
+    names.used.add(wgsl_name)
+    names.resources[logical_name] ← wgsl_name
+    names.resource_list.append(AllocatedName { logical ← logical_name, wgsl ← wgsl_name, kind ← "resource" })
+    return wgsl_name
+}
+
+@ public
+fn lookup_resource(ModuleNames names, string logical_name) → string ∪ none {
+    return names.resources.get(logical_name)
+}
+
+@ public
+fn entry_records(ModuleNames names) → list<AllocatedName> {
+    return [copy spread names.entry_list]
+}
+
+@ public
+fn resource_records(ModuleNames names) → list<AllocatedName> {
+    return [copy spread names.resource_list]
+}
+
+@ public
+fn new_kernel_names(ModuleNames module_names) → KernelNames {
+    return KernelNames { module_names ← module_names }
+}
+
+fn is_kernel_used(KernelNames scope, string ident) → bool {
+    if scope.used.has(ident) then return true
+
+    return is_module_used(scope.module_names, ident)
+}
+
+fn pick_unique_kernel_name(KernelNames scope, string stem) → string {
+    if ¬ is_kernel_used(scope, stem) and ¬ is_reserved_wgsl(stem) {
+        return stem
+    }
+
+    mut unsigned n ← 1
+
+    for ∞ {
+        let string candidate ← "§_§"(stem, n)
+
+        if ¬ is_kernel_used(scope, candidate) and ¬ is_reserved_wgsl(candidate) {
+            return candidate
+        }
+
+        n ↑
+    }
+}
+
+@ public
+fn alloc_builtin(mut KernelNames scope, string logical_key, string preferred_stem) → string {
+    let string ∪ none existing ← scope.builtins.get(logical_key)
+
+    if existing ≢ null then return existing ⁇ ""
+
+    let string stem ← sanitize_wgsl_stem(preferred_stem, sanitize_wgsl_stem(logical_key, "builtin"))
+    let string wgsl_name ← pick_unique_kernel_name(scope, stem)
+    scope.used.add(wgsl_name)
+    scope.builtins[logical_key] ← wgsl_name
+    return wgsl_name
+}
+
+@ public
+fn lookup_builtin(KernelNames scope, string logical_key) → string ∪ none {
+    return scope.builtins.get(logical_key)
+}
+
+@ public
+fn alloc_local(mut KernelNames scope, signed var_id) → string {
+    let string ∪ none existing ← scope.locals.get(var_id)
+
+    if existing ≢ null then return existing ⁇ ""
+
+    let string raw_stem ← when var_id ≺ 0 then "v_neg_§"(-var_id) else "v_§"(var_id)
+    let string stem ← sanitize_wgsl_stem(raw_stem, "local")
+    let string wgsl_name ← pick_unique_kernel_name(scope, stem)
+    scope.used.add(wgsl_name)
+    scope.locals[var_id] ← wgsl_name
+    return wgsl_name
+}
+
+@ public
+fn lookup_local(KernelNames scope, signed var_id) → string ∪ none {
+    return scope.locals.get(var_id)
+}
+
+@ public
+fn alloc_temp(mut KernelNames scope, string stem) → string {
+    let string base ← sanitize_wgsl_stem(stem, "tmp")
+
+    if ¬ is_kernel_used(scope, base) and ¬ is_reserved_wgsl(base) {
+        scope.used.add(base)
+
+        if ¬ (base ∈ scope.temp_counters) {
+            scope.temp_counters[base] ← 1
+        }
+
+        return base
+    }
+
+    mut unsigned n ← scope.temp_counters.get(base) ⁇ 1
+
+    for ∞ {
+        let string candidate ← "§_§"(base, n)
+
+        if ¬ is_kernel_used(scope, candidate) and ¬ is_reserved_wgsl(candidate) {
+            scope.used.add(candidate)
+            scope.temp_counters[base] ← n + 1
+            return candidate
+        }
+
+        n ↑
+    }
+}
+
++++ faber test
+import from "faber:fault"
+import from "faber:process"
+import from "faber:value"
+
+fn test_is_alpha(signed b) → bool {
+    if b ≽ 65 and b ≼ 90 then return true
+
+    return b ≽ 97 and b ≼ 122
+}
+
+fn test_is_digit(signed b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn is_valid_wgsl_ident(string ident) → bool {
+    if ident.length() ≡ 0 then return false
+
+    if ident ≡ "_" then return false
+
+    if ident.starts_with("__") then return false
+
+    if is_reserved_wgsl(ident) then return false
+
+    let list<b8> bs ↤ ident
+    let signed first ↤ bs[0] ↦ u8
+
+    if ¬ (test_is_alpha(first) or first ≡ 95) then return false
+
+    for range 1 ‥ bs.length() let i {
+        let signed b ↤ bs[i] ↦ u8
+
+        if ¬ (test_is_alpha(b) or test_is_digit(b) or b ≡ 95) then return false
+    }
+
+    return true
+}
+
+fn build_naga_probe_wgsl() → string {
+    mut ModuleNames mod ← new_module_names()
+    let string e0 ← alloc_entry(mut mod, "k0")
+    let string e1 ← alloc_entry(mut mod, "fn")
+    let string r_v0 ← alloc_resource(mut mod, "v_0")
+    let string r_uni ← alloc_resource(mut mod, "αβγ")
+    let string r_cafe ← alloc_resource(mut mod, "café")
+    let string r_res ← alloc_resource(mut mod, "storage")
+    let string r_ab1 ← alloc_resource(mut mod, "a-b")
+    let string r_ab2 ← alloc_resource(mut mod, "a_b")
+    let string r_k0 ← alloc_resource(mut mod, "k0")
+
+    mut KernelNames k0_scope ← new_kernel_names(mod)
+    let string k0_gid ← alloc_builtin(mut k0_scope, "global_invocation_id", "gid")
+    let string k0_wid ← alloc_builtin(mut k0_scope, "workgroup_id", "select")
+    let string k0_l0 ← alloc_local(mut k0_scope, 0)
+    let string k0_l1 ← alloc_local(mut k0_scope, 1)
+    let string k0_l5 ← alloc_local(mut k0_scope, 5)
+    let string k0_tmp ← alloc_temp(mut k0_scope, "tmp")
+
+    mut KernelNames k1_scope ← new_kernel_names(mod)
+    let string k1_gid ← alloc_builtin(mut k1_scope, "global_invocation_id", "gid")
+    let string k1_lid ← alloc_builtin(mut k1_scope, "local_invocation_id", "λ_val")
+    let string k1_l0 ← alloc_local(mut k1_scope, 0)
+    let string k1_l1 ← alloc_local(mut k1_scope, 1)
+    let string k1_l5 ← alloc_local(mut k1_scope, 5)
+    let string k1_tmp ← alloc_temp(mut k1_scope, "tmp")
+
+    mut list<string> lines ← []
+    let list<AllocatedName> res_recs ← resource_records(mod)
+
+    for from res_recs at [idx] let rec {
+        lines.append("@group(0) @binding(§) var<storage, read_write> §: array<f32>;"(idx, rec.wgsl))
+    }
+
+    lines.append("")
+    lines.append("@compute @workgroup_size(64)")
+    lines.append("fn §(@builtin(global_invocation_id) §: vec3<u32>, @builtin(workgroup_id) §: vec3<u32>) {"(e0, k0_gid, k0_wid))
+    lines.append("    let §: u32 = §.x + §.x;"(k0_l0, k0_gid, k0_wid))
+    lines.append("    let §: f32 = §[§];"(k0_l1, r_v0, k0_l0))
+    lines.append("    let §: f32 = §[§] + §[§];"(k0_l5, r_uni, k0_l0, r_cafe, k0_l0))
+    lines.append("    let §: f32 = select(§, § + §[§], § > 0.0);"(k0_tmp, k0_l1, k0_l5, r_res, k0_l0, k0_l1))
+    lines.append("    §[§] = §;"(r_k0, k0_l0, k0_tmp))
+    lines.append("}")
+    lines.append("")
+    lines.append("@compute @workgroup_size(64)")
+    lines.append("fn §(@builtin(global_invocation_id) §: vec3<u32>, @builtin(local_invocation_id) §: vec3<u32>) {"(e1, k1_gid, k1_lid))
+    lines.append("    let §: u32 = §.x + §.x;"(k1_l0, k1_gid, k1_lid))
+    lines.append("    let §: f32 = §[§];"(k1_l1, r_ab1, k1_l0))
+    lines.append("    let §: f32 = §[§];"(k1_l5, r_ab2, k1_l0))
+    lines.append("    let §: f32 = § + §;"(k1_tmp, k1_l1, k1_l5))
+    lines.append("    §[§] = §;"(r_ab2, k1_l0, k1_tmp))
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+test "sanitizes illegal characters, leading digits, underscores, and Unicode safely" {
+    assert sanitize_wgsl_stem("", "entry") ≡ "entry"
+    assert sanitize_wgsl_stem("_", "buf") ≡ "buf"
+    assert sanitize_wgsl_stem("___", "local") ≡ "local"
+    assert sanitize_wgsl_stem("---", "buf") ≡ "buf"
+    assert sanitize_wgsl_stem("αβγ", "buf") ≡ "buf"
+    assert sanitize_wgsl_stem("日本語", "entry") ≡ "entry"
+    assert sanitize_wgsl_stem("123abc", "entry") ≡ "k_123abc"
+    assert sanitize_wgsl_stem("0", "local") ≡ "k_0"
+    assert sanitize_wgsl_stem("__reserved", "local") ≡ "k__reserved"
+    assert sanitize_wgsl_stem("café", "buf") ≡ "caf_"
+    assert sanitize_wgsl_stem("λ_val", "local") ≡ "k__val"
+    assert sanitize_wgsl_stem("main", "entry") ≡ "main"
+    assert sanitize_wgsl_stem("_a", "local") ≡ "_a"
+    assert sanitize_wgsl_stem("a__b", "local") ≡ "a__b"
+    assert sanitize_wgsl_stem("", "fn") ≡ "k_fn"
+    assert sanitize_wgsl_stem("_", "") ≡ "k_id"
+    assert sanitize_wgsl_stem("foo\nbar", "local") ≡ "foo_bar"
+
+    for from ["", "_", "___", "__reserved", "123abc", "αβγ", "café", "λ_val", "日本語", "a-b", "x.y", "main"] let raw {
+        assert is_valid_wgsl_ident(sanitize_wgsl_stem(raw, "fallback"))
+    }
+}
+
+test "protects WGSL keywords, reserved words, and predeclared builtins while keeping main legal" {
+    let list<string> reserved_samples ← ["alias", "break", "const", "const_assert", "discard", "fn", "let", "override", "struct", "switch", "var", "NULL", "Self", "abstract", "binding_array", "class", "crate", "enum", "groupshared", "match", "null", "self", "shared", "type", "typeof", "wgsl", "yield", "bool", "i32", "u32", "f32", "f16", "vec2", "vec3f", "vec4u", "mat4x4", "array", "atomic", "ptr", "sampler", "sampler_comparison", "storage", "uniform", "workgroup", "private", "function", "read", "write", "read_write", "select", "sqrt", "fma", "sin", "cos", "dot", "cross", "workgroupBarrier", "storageBarrier", "bitcast", "arrayLength"]
+
+    for from reserved_samples let word {
+        assert is_reserved_wgsl(word)
+        let string sanitized ← sanitize_wgsl_stem(word, "entry")
+        assert sanitized ≡ "k_§"(word)
+        assert is_valid_wgsl_ident(sanitized)
+    }
+
+    assert ¬ is_reserved_wgsl("main")
+    assert ¬ is_reserved_wgsl("entry")
+    assert ¬ is_reserved_wgsl("v_0")
+}
+
+test "resolves entry and resource collisions deterministically with idempotence and insertion order" {
+    mut ModuleNames mod ← new_module_names()
+    assert alloc_entry(mut mod, "k0") ≡ "k0"
+    assert alloc_entry(mut mod, "k0") ≡ "k0"
+    assert alloc_resource(mut mod, "k0") ≡ "k0_1"
+    assert alloc_resource(mut mod, "k0") ≡ "k0_1"
+    assert alloc_resource(mut mod, "a-b") ≡ "a_b"
+    assert alloc_resource(mut mod, "a_b") ≡ "a_b_1"
+    assert alloc_resource(mut mod, "x.y") ≡ "x_y"
+    assert alloc_resource(mut mod, "x/y") ≡ "x_y_1"
+    assert alloc_entry(mut mod, "fn") ≡ "k_fn"
+    assert alloc_resource(mut mod, "fn") ≡ "k_fn_1"
+
+    assert (lookup_entry(mod, "k0") coalesce "") ≡ "k0"
+    assert (lookup_resource(mod, "k0") coalesce "") ≡ "k0_1"
+    assert lookup_entry(mod, "missing") ≡ null
+    assert lookup_resource(mod, "missing") ≡ null
+    assert is_module_used(mod, "k0")
+    assert is_module_used(mod, "k0_1")
+    assert ¬ is_module_used(mod, "unused_name")
+
+    let list<AllocatedName> entries ← entry_records(mod)
+    assert entries.length() ≡ 2
+    assert entries[0].logical ≡ "k0"
+    assert entries[0].wgsl ≡ "k0"
+    assert entries[0].kind ≡ "entry"
+    assert entries[1].logical ≡ "fn"
+    assert entries[1].wgsl ≡ "k_fn"
+    assert entries[1].kind ≡ "entry"
+
+    let list<AllocatedName> resources ← resource_records(mod)
+    assert resources.length() ≡ 6
+    assert resources[0].logical ≡ "k0"
+    assert resources[0].wgsl ≡ "k0_1"
+    assert resources[0].kind ≡ "resource"
+    assert resources[1].logical ≡ "a-b"
+    assert resources[1].wgsl ≡ "a_b"
+    assert resources[2].logical ≡ "a_b"
+    assert resources[2].wgsl ≡ "a_b_1"
+    assert resources[5].logical ≡ "fn"
+    assert resources[5].wgsl ≡ "k_fn_1"
+}
+
+test "allocates independent kernel scopes avoiding module shadows and cross-kernel pollution" {
+    mut ModuleNames mod ← new_module_names()
+    assert alloc_resource(mut mod, "v_0") ≡ "v_0"
+    assert alloc_resource(mut mod, "gid") ≡ "gid"
+    assert alloc_entry(mut mod, "v_5") ≡ "v_5"
+
+    mut KernelNames k1 ← new_kernel_names(mod)
+    mut KernelNames k2 ← new_kernel_names(mod)
+
+    assert alloc_builtin(mut k1, "global_invocation_id", "gid") ≡ "gid_1"
+    assert alloc_builtin(mut k1, "global_invocation_id", "gid") ≡ "gid_1"
+    assert (lookup_builtin(k1, "global_invocation_id") coalesce "") ≡ "gid_1"
+    assert lookup_builtin(k1, "workgroup_id") ≡ null
+
+    assert alloc_local(mut k1, 0) ≡ "v_0_1"
+    assert alloc_local(mut k1, 1) ≡ "v_1"
+    assert alloc_local(mut k1, 5) ≡ "v_5_1"
+    assert alloc_local(mut k1, 0) ≡ "v_0_1"
+    assert (lookup_local(k1, 5) coalesce "") ≡ "v_5_1"
+    assert lookup_local(k1, 99) ≡ null
+
+    assert alloc_builtin(mut k2, "global_invocation_id", "gid") ≡ "gid_1"
+    assert alloc_local(mut k2, 0) ≡ "v_0_1"
+    assert alloc_local(mut k2, 1) ≡ "v_1"
+    assert alloc_local(mut k2, 5) ≡ "v_5_1"
+
+    assert alloc_temp(mut k1, "tmp") ≡ "tmp"
+    assert alloc_temp(mut k1, "tmp") ≡ "tmp_1"
+    assert alloc_temp(mut k1, "v_1") ≡ "v_1_1"
+    assert alloc_temp(mut k1, "") ≡ "tmp_2"
+    assert alloc_temp(mut k1, "fn") ≡ "k_fn"
+    assert alloc_temp(mut k1, "123") ≡ "k_123"
+    assert alloc_local(mut k1, -1) ≡ "v_neg_1"
+    assert alloc_temp(mut k2, "tmp") ≡ "tmp"
+}
+
+test "skips multi-step collisions deterministically when _1 is already taken" {
+    mut ModuleNames mod ← new_module_names()
+    assert alloc_resource(mut mod, "a_b") ≡ "a_b"
+    assert alloc_resource(mut mod, "a_b_1") ≡ "a_b_1"
+    assert alloc_resource(mut mod, "a-b") ≡ "a_b_2"
+    assert alloc_entry(mut mod, "a/b") ≡ "a_b_3"
+}
+
+test "two fresh allocators with identical sequence produce byte-identical results" {
+    mut list<string> seq_a ← []
+    mut list<string> seq_b ← []
+
+    for exclusive 2 let run_idx {
+        mut ModuleNames mod ← new_module_names()
+        mut list<string> out ← []
+        out.append(alloc_entry(mut mod, "main"))
+        out.append(alloc_resource(mut mod, "main"))
+        out.append(alloc_resource(mut mod, "αβγ"))
+        out.append(alloc_resource(mut mod, "café"))
+        out.append(alloc_resource(mut mod, "v_0"))
+
+        mut KernelNames k ← new_kernel_names(mod)
+        out.append(alloc_builtin(mut k, "gid", "select"))
+        out.append(alloc_local(mut k, 0))
+        out.append(alloc_local(mut k, 1))
+        out.append(alloc_temp(mut k, "tmp"))
+        out.append(alloc_temp(mut k, "tmp"))
+
+        if run_idx ≡ 0 {
+            seq_a ← out
+        }
+        else {
+            seq_b ← out
+        }
+    }
+
+    assert seq_a.length() ≡ seq_b.length()
+
+    for exclusive seq_a.length() let i {
+        assert seq_a[i] ≡ seq_b[i]
+    }
+}
+
+fn validate_with_naga_if_present(string wgsl_src) → void {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(["naga", "--stdin-file-path", "kir_names_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
+    }
+    catch err {
+        match err {
+            case fault.IoFault.NotFound let ? then return
+            case _ then panic "unexpected naga invocation failure"
+        }
+    }
+
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    assert status ≡ 0
+    assert stderr_text ≡ ""
+}
+
+test "generated WGSL declaration module validates cleanly with naga" {
+    let string wgsl_src ← build_naga_probe_wgsl()
+    assert wgsl_src.contains("var<storage, read_write> v_0: array<f32>;")
+    assert wgsl_src.contains("var<storage, read_write> buf: array<f32>;")
+    assert wgsl_src.contains("var<storage, read_write> caf_: array<f32>;")
+    assert wgsl_src.contains("var<storage, read_write> k_storage: array<f32>;")
+    assert wgsl_src.contains("var<storage, read_write> k0_1: array<f32>;")
+    assert wgsl_src.contains("fn k0(")
+    assert wgsl_src.contains("fn k_fn(")
+    validate_with_naga_if_present(wgsl_src)
+}
