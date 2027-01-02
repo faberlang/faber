@@ -1,6 +1,6 @@
 [package]
 name = "faber-cli-core"
-version = "1.46.0"
+version = "1.47.0"
 edition = "2024"
 description = "Core CLI command handlers, device CLI runtime, test runner, and MCP/LSP wiring for Faber"
 license = "MIT OR Apache-2.0"

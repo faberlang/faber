@@ -1,6 +1,6 @@
 [package]
 name = "faber-package"
-version = "1.46.0"
+version = "1.47.0"
 edition = "2024"
 description = "Package discovery, locale policy, embedded runtimes, build recipes, and exit status contracts for Faber"
 license = "MIT OR Apache-2.0"

@@ -1,6 +1,6 @@
 [package]
 name = "faber-device-cli"
-version = "1.46.0"
+version = "1.47.0"
 edition = "2024"
 description = "In-tree device, GPU, and cluster CLI execution runtime for Faber"
 license = "MIT OR Apache-2.0"

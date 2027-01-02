@@ -744,7 +744,7 @@ dependencies = [
 
 [[package]]
 name = "faber-cli-core"
-version = "1.46.0"
+version = "1.47.0"
 dependencies = [
  "clap",
  "faber-compiler-host",
@@ -795,7 +795,7 @@ dependencies = [
 
 [[package]]
 name = "faber-clif-std"
-version = "1.46.0"
+version = "1.47.0"
 dependencies = [
  "cc",
  "radix-locale",
@@ -845,7 +845,7 @@ dependencies = [
 
 [[package]]
 name = "faber-corpus"
-version = "1.46.0"
+version = "1.47.0"
 dependencies = [
  "clap",
  "faber-cli-core",
@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "faber-device-cli"
-version = "1.46.0"
+version = "1.47.0"
 dependencies = [
  "faber-cli-core",
  "faber-cluster-runtime",
@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "faber-explain"
-version = "1.46.0"
+version = "1.47.0"
 dependencies = [
  "faber-package",
  "flate2",
@@ -1320,7 +1320,7 @@ dependencies = [
 
 [[package]]
 name = "faber-ir-driver"
-version = "1.46.0"
+version = "1.47.0"
 dependencies = [
  "clap",
  "faber-emitter-api",
@@ -1418,7 +1418,7 @@ dependencies = [
 
 [[package]]
 name = "faber-package"
-version = "1.46.0"
+version = "1.47.0"
 dependencies = [
  "clap",
  "faber-emitter-protocol",
@@ -1484,7 +1484,7 @@ version = "0.1.0"
 
 [[package]]
 name = "faber-stdlib-bundle"
-version = "1.46.0"
+version = "1.47.0"
 dependencies = [
  "flate2",
  "handroll",
