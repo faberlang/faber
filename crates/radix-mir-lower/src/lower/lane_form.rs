@@ -556,7 +556,18 @@ impl FunctionBuilder<'_> {
                     .push(MirError::not_yet(expr.span, "nested virtual reduction coalesce"));
                 return None;
             }
-            let directive = (*filum)?;
+            if group.is_some() {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "grouped virtual reduction coalesce"));
+                return None;
+            }
+            let Some(directive) = *filum else {
+                self.errors.push(MirError::not_yet(
+                    expr.span,
+                    "virtual reduction coalesce without thread directive",
+                ));
+                return None;
+            };
             let request = super::control::reduction::ReductionExpr {
                 op: *op,
                 source,

@@ -1569,7 +1569,7 @@ impl<'a> FunctionBuilder<'a> {
                 if grouped_grid_op {
                     "grouped grid reduction must be the top-level lane region"
                 } else {
-                    "a grouped `thread` reduction on the device supports sum, count, max and min"
+                    "a grouped `thread` reduction on the device supports sum, count, max, min, argmax, argmin, and ordered product"
                 },
             ));
             return None;
