@@ -394,9 +394,9 @@ impl super::FaberCodegen<'_> {
                         target: radix_hir::HirConversionTarget::Type(conv_ty),
                         params,
                         recovery,
-                        route: _,
+                        route,
                     } = &rhs.kind
-                    && !self.is_direct_return_route_conversion(rhs.id, source, params)
+                    && self.can_collapse_conversion_assign(rhs.id, source, params, route.as_ref())
                     && lhs.ty.is_some_and(|lt| {
                         self.types
                             .equals(self.types.peel_access_marker(lt).1, *conv_ty)

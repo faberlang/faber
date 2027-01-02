@@ -1608,7 +1608,6 @@ impl super::FaberCodegen<'_> {
                     self.write_expr_prec(recovery, 11, names, surface, writer);
                 }
             } else if !self.format_style.is_preserve()
-                && !self.is_lane_protected(init.id)
                 && declared_is_concrete
                 && !compile_time
                 && !local.is_await
@@ -1619,9 +1618,9 @@ impl super::FaberCodegen<'_> {
                     target: radix_hir::HirConversionTarget::Type(conv_ty),
                     params,
                     recovery,
-                    route: _,
+                    route,
                 } = &init.kind
-                && !self.is_direct_return_route_conversion(init.id, source, params)
+                && self.can_collapse_conversion_assign(init.id, source, params, route.as_ref())
                 && local.ty.is_some_and(|lt| {
                     self.types
                         .equals(self.types.peel_access_marker(lt).1, *conv_ty)

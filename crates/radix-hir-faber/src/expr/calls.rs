@@ -1462,12 +1462,16 @@ fn write_superscript_exponent(negative: bool, value: u64, writer: &mut CodeWrite
     }
 }
 
-/// Peel consecutive conversion nodes from an axis-sugar numerator.
+/// Peel consecutive conversion, shaped-conversion, and widening nodes from an axis-sugar numerator.
 fn strip_conversion_wrappers(mut expr: &HirExpression) -> &HirExpression {
-    while let HirExpressionKind::Conversion { source, .. } = &expr.kind {
-        expr = source;
+    loop {
+        match &expr.kind {
+            HirExpressionKind::Conversion { source, .. } => expr = source,
+            HirExpressionKind::ShapedConversion(shaped) => expr = &shaped.source,
+            HirExpressionKind::Widen { operand, .. } => expr = operand,
+            _ => return expr,
+        }
     }
-    expr
 }
 
 /// Clone a supported place/twin subtree and substitute its hoisted temporary paths.

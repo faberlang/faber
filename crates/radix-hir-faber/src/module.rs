@@ -265,7 +265,7 @@ impl FaberCodegen<'_> {
         self.render_state.borrow_mut().clear_parameter_names();
         self.render_state
             .borrow_mut()
-            .set_lane_protected_exprs(lane_protected_exprs_in_program(hir));
+            .set_lane_protected_exprs(lane_protected_exprs_in_program(hir, self.interner));
         self.module_defs = self.build_module_def_index(hir, &names, surface);
 
         let prev_group = self.write_module_items(presentation, hir, &names, surface, &mut writer);
@@ -668,7 +668,23 @@ impl FaberCodegen<'_> {
                 writer.write(" ");
                 self.write_expr(exit, names, surface, writer);
             }
-            self.write_braced_block_from(entry, 0, false, true, names, surface, writer);
+            let has_cli_annotation = hir.entry_annotations.iter().any(|ann| {
+                radix_syntax::AnnotationFamily::from_symbol(ann.family, self.interner)
+                    == Some(radix_syntax::AnnotationFamily::Cli)
+            });
+            let entry_end_trivia = entry
+                .end
+                .as_ref()
+                .is_some_and(|end| self.presentation.trivia.for_anchor(&end.id).is_some());
+            if self.format_style.is_canonical()
+                && has_cli_annotation
+                && !entry_end_trivia
+                && self.empty_block_shape(entry, 0, false) == crate::stmt::EmptyBlockShape::Empty
+            {
+                writer.write(" {}");
+            } else {
+                self.write_braced_block_from(entry, 0, false, true, names, surface, writer);
+            }
             writer.newline();
             Some(TopLevelGroup::Standalone)
         } else if !entry.statements.is_empty() || entry.expr.is_some() {
@@ -985,33 +1001,69 @@ struct UnsupportedLegacyExprFinder {
     found: Option<(&'static str, &'static str, radix_lexer::Span)>,
 }
 
-/// Collect ids of expressions inside threaded (lane) bodies.
+/// Collect ids of expressions inside threaded (lane) bodies and pure AIR functions.
 ///
 /// Lane-independence proof admits an explicit `place ← value ↦ T` store in a
 /// lane body but declines the conversion-assign spelling `place ↤ value`
-/// (unproved conversion effect, apart from narrow exemptions). The emitter's
-/// non-preserve collapse of the former into the latter would therefore emit
-/// lane bodies that fail re-validation, so [`FaberCodegen::generate`] marks
-/// every expression id under a threaded `for`, lockstep walk, reduction, or
-/// scan body and the collapse sites skip those ids. Marking is conservative:
+/// (unproved conversion effect, apart from narrow exemptions). Likewise, AIR
+/// purity (`E1583`) rejects `ConversionAssign` (`↤`) inside `@ radix` / `@ faber`
+/// functions with `lane = "air"` while admitting `let T v ← s ↦ T ⊥ 0`.
+/// The emitter's non-preserve collapse would therefore emit bodies that fail
+/// re-validation, so [`FaberCodegen::generate`] marks every expression id under
+/// a threaded `for`, lockstep walk, reduction, scan body, or AIR-lane
+/// function/method and the collapse sites skip those ids. Marking is conservative:
 /// a body under an ordered directive is protected too, which only keeps the
 /// explicit spelling.
-fn lane_protected_exprs_in_program(hir: &HirModule) -> FxHashSet<HirId> {
-    let mut collector = LaneProtectedExprCollector::default();
+fn lane_protected_exprs_in_program(hir: &HirModule, interner: &Interner) -> FxHashSet<HirId> {
+    let mut collector = LaneProtectedExprCollector {
+        interner,
+        depth: 0,
+        protected: FxHashSet::default(),
+    };
     radix_hir::visit::HirVisitor::visit_program(&mut collector, hir);
     collector.protected
 }
 
-/// Threaded-body tracker for [`lane_protected_exprs_in_program`].
-#[derive(Default)]
-struct LaneProtectedExprCollector {
-    /// Nesting depth of threaded bodies around the cursor.
+/// Whether any annotation selects the pure AIR lane (`@ radix` or `@ faber` with `lane = "air"`).
+fn has_air_lane_annotation(annotations: &[radix_hir::HirAnnotation], interner: &Interner) -> bool {
+    annotations.iter().any(|ann| {
+        if !radix_syntax::AnnotationFamily::from_symbol(ann.family, interner)
+            .is_some_and(radix_syntax::AnnotationFamily::is_faber_or_radix)
+        {
+            return false;
+        }
+        let field_is_air = ann.fields.iter().any(|field| {
+            radix_syntax::AnnotationFieldKey::from_symbol(field.name, interner)
+                == Some(radix_syntax::AnnotationFieldKey::Lane)
+                && matches!(
+                    field.value,
+                    radix_hir::HirAnnotationValue::String(sym)
+                        if interner.resolve(sym) == "air"
+                )
+        });
+        if field_is_air {
+            return true;
+        }
+        matches!(
+            ann.raw_args.as_slice(),
+            [dir, val]
+                if matches!(dir.kind, TokenKind::Ident(d) if interner.resolve(d) == "lane")
+                    && matches!(val.kind, TokenKind::String(v) if interner.resolve(v) == "air")
+        )
+    })
+}
+
+/// Threaded-body and AIR-lane tracker for [`lane_protected_exprs_in_program`].
+struct LaneProtectedExprCollector<'a> {
+    /// Interner matching `hir`, used to recognize AIR-lane annotations.
+    interner: &'a Interner,
+    /// Nesting depth of protected bodies around the cursor.
     depth: usize,
     /// Every expression id visited at positive depth.
     protected: FxHashSet<HirId>,
 }
 
-impl LaneProtectedExprCollector {
+impl LaneProtectedExprCollector<'_> {
     /// Visit `body` (and reduction `prelude` statements) at one deeper lane depth.
     fn visit_lane_body(&mut self, prelude: &[radix_hir::HirStatement], body: &radix_hir::HirBlock) {
         self.depth += 1;
@@ -1023,7 +1075,29 @@ impl LaneProtectedExprCollector {
     }
 }
 
-impl radix_hir::visit::HirVisitor for LaneProtectedExprCollector {
+impl radix_hir::visit::HirVisitor for LaneProtectedExprCollector<'_> {
+    fn visit_item(&mut self, item: &HirItem) {
+        if matches!(&item.kind, HirItemKind::Function(_))
+            && has_air_lane_annotation(&item.annotations, self.interner)
+        {
+            self.depth += 1;
+            radix_hir::visit::walk_item(self, item);
+            self.depth -= 1;
+            return;
+        }
+        radix_hir::visit::walk_item(self, item);
+    }
+
+    fn visit_method(&mut self, method: &radix_hir::HirMethod) {
+        if has_air_lane_annotation(&method.annotations, self.interner) {
+            self.depth += 1;
+            radix_hir::visit::walk_method(self, method);
+            self.depth -= 1;
+            return;
+        }
+        radix_hir::visit::walk_method(self, method);
+    }
+
     fn visit_expr(&mut self, expr: &HirExpression) {
         if self.depth > 0 {
             self.protected.insert(expr.id);
