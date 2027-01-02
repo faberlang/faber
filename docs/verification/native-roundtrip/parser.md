@@ -67,10 +67,14 @@ Affected downstream leaves for `#5217` (named explicitly below): `#5026` (E5 · 
 | `crates/radix-services/src/migrate/verify.rs:50` | `crate::parser::parse_with_options` | `program`, `errors`, `interner` | `crate::parser` |
 | `crates/radix-ide/src/index.rs:3338` | `radix_module::parser::parse_with_options` | `program`, `errors`, `interner` | `radix_module::parser` |
 | `crates/radix-lsp/src/index.rs:563` | `radix_module::parser::parse_with_options` | `program`, `errors`, `interner` | `radix_module::parser` |
+| `crates/faber-cli-core/src/commands/shell.rs:355` (`split_top_level_imports`, called from `wrap_inline_statements` at `:501`) | `radix::module::parser::parse` | `program` (`StmtKind::Import` `decl.span`, falls back to `split_top_level_imports_recovering` when `program` is `None`; ignores `errors`, `interner`, and deprecation side channels) | `radix::module::parser` |
+| `crates/faber-cli-core/src/commands/check_air.rs:198` (`advisory_rows` at `:174`) | `radix::module::parser::parse` | `program`, `errors` (returns `None` if non-empty), `interner` (ignores deprecation side channels) | `radix::module::parser` |
+| `crates/faber-package/src/source_probe.rs:33` (`source_declares_cli_entry`, reached from `crates/faber-cli-core/src/commands/run.rs:903` and `crates/faber-device-cli/src/run_cmd.rs:1308`) | `radix::module::parser::parse` | `program` (top-level `statement.annotations`), `interner` (`AnnotationKind::Cli(_)` and canonical `AnnotationKind::Braced` name `"cli"`; ignores `errors` and deprecation side channels) | `radix::module::parser` |
+| `crates/faber-corpus/src/sibling.rs:241` (`source_imports_with_spans`, called from `qualify_embedded_imports` at `:162`) | `radix::module::parser::parse` | `program` (`StmtKind::Import` `import.path` + `statement.span`), `errors` (returns `Err` if non-empty), `interner` (ignores deprecation side channels) | `radix::module::parser` |
 
 **Test-only caller:** `crates/radix-semantic/src/test_support.rs:34` (`use radix_parser::parse;`).
 
-**Manifest-only `Cargo.toml` dependencies (no direct `radix_parser::` call in production source):** `crates/faber/Cargo.toml`, `crates/faber-cli-core/Cargo.toml`, `crates/faber-device-cli/Cargo.toml`, `crates/faber-device-runtime/Cargo.toml`, `crates/faber-ir-driver/Cargo.toml`, `crates/faber-package/Cargo.toml`, `crates/radix-device-core/Cargo.toml`, `crates/radix-kir-builders/Cargo.toml`, `crates/radix-kir-lane/Cargo.toml`, `crates/radix-kir-lower/Cargo.toml`, `crates/radix-kir-plan/Cargo.toml`, `crates/radix-mir-lower/Cargo.toml`, `crates/radix-mir-monomorphize/Cargo.toml`, `emitters-rs/cuda/Cargo.toml`.
+**Manifest-only `Cargo.toml` dependencies (no direct `radix_parser::` or `radix::module::parser::` call in production source):** `crates/faber/Cargo.toml`, `crates/faber-device-cli/Cargo.toml` (reaches `source_declares_cli_entry` indirectly via `faber-package` at `crates/faber-device-cli/src/run_cmd.rs:1308`), `crates/faber-device-runtime/Cargo.toml`, `crates/faber-ir-driver/Cargo.toml`, `crates/radix-device-core/Cargo.toml`, `crates/radix-kir-builders/Cargo.toml`, `crates/radix-kir-lane/Cargo.toml`, `crates/radix-kir-lower/Cargo.toml`, `crates/radix-kir-plan/Cargo.toml`, `crates/radix-mir-lower/Cargo.toml`, `crates/radix-mir-monomorphize/Cargo.toml`, `emitters-rs/cuda/Cargo.toml`. *(Note: `crates/faber-cli-core/Cargo.toml` and `crates/faber-package/Cargo.toml` are active production callers via the `radix::module::parser` facade above; `crates/faber-corpus/Cargo.toml` reaches it through `radix`.)*
 
 ### Shared Callers Preventing Retirement of `radix-syntax`
 
@@ -158,7 +162,7 @@ Evidence vocabulary:
   - *Unsupported (negative, Rust-tested):* Retired C-family habits (`var`, `=`, `+=`, `..`, `...`, `..=`), `Purged` tombstone expiry, and budget exhaustion (`nesting_too_deep`, `expression_too_long`).
   - *Unobserved in A6:* Edition `Purged` horizon behavior and `SpeculationMark` refund invariants are Rust-only (`deprecation_test.rs`, `nesting_budget_test.rs`).
 - **Destination leaf:** `#5014`.
-- **Production callers:** All `18` callers listed in the switch-boundary table above.
+- **Production callers:** All `22` callers listed in the switch-boundary table above (`2` direct `radix_parser`, `19` `parse`/`parse_with_options` via `crate::parser` / `radix_module::parser` / `radix::module::parser`, and `1` `ParseError` conversion caller at `crates/radix-module/src/diagnostics/convert.rs:16`).
 - **Switchable unit / retirement blocker:** **Smallest complete switchable unit** is `parse_with_options` (plus `parse` wrapper and `ParseResult` side channels). Must switch together with `radix-module/src/parser/mod.rs` and the two direct `radix_parser` callers (`radix-format/src/compile.rs`, `radix-services/src/migrate/norma_to_faber.rs`).
 
 ### G5 · Post-Parse Comment Ownership & Claim Accounting (`#5014`)
