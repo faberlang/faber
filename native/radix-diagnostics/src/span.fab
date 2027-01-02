@@ -1,0 +1,341 @@
++++ toml
+locale = "en"
+
++++ faber
+# Original-document byte spans, source identities, and UTF-8-safe offset helpers.
+# Mirrors `crates/radix-diagnostics/src/span.rs` and source-context helpers in
+# `crates/radix-diagnostics/src/diagnostic.rs` for native frontend consumers.
+
+@ public
+const unsigned MAX_SOURCE_LINE_CHARS = 400
+
+@ public
+const string SOURCE_LINE_ELLIPSIS = "…"
+
+@ public
+const unsigned U32_MAX = 4294967295
+
+const u8 BYTE_LF = 10
+const u8 BYTE_UTF8_CONT_LO = 128
+const u8 BYTE_UTF8_CONT_HI = 192
+
+@ public
+class Span {
+    let unsigned start
+    let unsigned end
+}
+
+@ public
+class SourceIdentity {
+    let unsigned unit_id
+    let string file
+    let unsigned body_byte_offset
+}
+
+@ public
+class SourceSpan {
+    let SourceIdentity source
+    let Span span
+}
+
+@ public
+fn span_new(unsigned start, unsigned end) → Span {
+    assert start ≼ end
+    assert end ≼ U32_MAX
+    return Span { start ← start, end ← end }
+}
+
+@ public
+fn span_empty(unsigned offset) → Span {
+    assert offset ≼ U32_MAX
+    return Span { start ← offset, end ← offset }
+}
+
+@ public
+fn span_default() → Span {
+    return Span { start ← 0, end ← 0 }
+}
+
+@ public
+fn span_is_valid(Span span) → bool {
+    return span.start ≼ span.end and span.end ≼ U32_MAX
+}
+
+@ public
+fn span_len(Span span) → unsigned {
+    assert span.start ≼ span.end
+    return span.end - span.start
+}
+
+@ public
+fn span_is_empty(Span span) → bool {
+    return span.start ≡ span.end
+}
+
+fn min_unsigned(unsigned a, unsigned b) → unsigned {
+    return when a ≼ b then a else b
+}
+
+fn max_unsigned(unsigned a, unsigned b) → unsigned {
+    return when a ≽ b then a else b
+}
+
+@ public
+fn span_merge(Span a, Span b) → Span {
+    return Span { start ← min_unsigned(a.start, b.start), end ← max_unsigned(a.end, b.end) }
+}
+
+@ public
+fn span_translate(Span span, unsigned base_byte_offset) → Span {
+    assert span.start ≼ span.end
+    let unsigned doc_start ← span.start + base_byte_offset
+    let unsigned doc_end ← span.end + base_byte_offset
+    assert doc_end ≼ U32_MAX
+    return Span { start ← doc_start, end ← doc_end }
+}
+
+@ public
+fn span_eq(Span a, Span b) → bool {
+    return a.start ≡ b.start and a.end ≡ b.end
+}
+
+@ public
+fn source_identity_new(unsigned unit_id, string file, unsigned body_byte_offset) → SourceIdentity {
+    assert body_byte_offset ≼ U32_MAX
+    return SourceIdentity { unit_id ← unit_id, file ← file, body_byte_offset ← body_byte_offset }
+}
+
+@ public
+fn source_identity_plain(unsigned unit_id, string file) → SourceIdentity {
+    return SourceIdentity { unit_id ← unit_id, file ← file, body_byte_offset ← 0 }
+}
+
+@ public
+fn source_span_new(SourceIdentity source, Span span) → SourceSpan {
+    return SourceSpan { source ← source, span ← span }
+}
+
+@ public
+fn source_span_to_document(SourceSpan located) → Span {
+    return span_translate(located.span, located.source.body_byte_offset)
+}
+
+fn is_scalar_lead_byte(b8 raw_byte) → bool {
+    let u8 value ↤ raw_byte
+    return value ≺ BYTE_UTF8_CONT_LO or value ≽ BYTE_UTF8_CONT_HI
+}
+
+fn raw_byte_at(list<b8> raw, unsigned offset) → b8 {
+    assert offset ≼ U32_MAX
+    return raw[offset ↦ signed ⊥ 0]
+}
+
+fn raw_is_char_boundary(list<b8> raw, unsigned offset) → bool {
+    let unsigned total ← raw.length()
+
+    if offset ≡ 0 or offset ≡ total {
+        return true
+    }
+
+    if offset ≻ total then return false
+
+    return is_scalar_lead_byte(raw_byte_at(raw, offset))
+}
+
+@ public
+fn is_utf8_char_boundary(string source, unsigned offset) → bool {
+    let list<b8> raw ↤ source
+    return raw_is_char_boundary(raw, offset)
+}
+
+fn clamp_char_boundary(list<b8> raw, unsigned offset) → unsigned {
+    mut unsigned pos ← min_unsigned(offset, raw.length())
+
+    for ∞ while pos ≻ 0 and ¬ raw_is_char_boundary(raw, pos) {
+        pos ↓
+    }
+
+    return pos
+}
+
+@ public
+fn nearest_char_boundary(string source, unsigned offset) → unsigned {
+    let list<b8> raw ↤ source
+    return clamp_char_boundary(raw, offset)
+}
+
+fn count_lf_before(list<b8> raw, unsigned limit) → unsigned {
+    mut unsigned count ← 0
+
+    for exclusive limit let i {
+        if raw_byte_at(raw, i) ↦ u8 ≡ BYTE_LF {
+            count ↑
+        }
+    }
+
+    return count
+}
+
+@ public
+fn offset_to_line(string source, unsigned offset) → unsigned {
+    let list<b8> raw ↤ source
+    let unsigned total ← raw.length()
+    let unsigned pos ← clamp_char_boundary(raw, offset)
+    let unsigned newlines ← count_lf_before(raw, pos)
+    let bool ends_with_lf ← total ≻ 0 and raw_byte_at(raw, total - 1) ↦ u8 ≡ BYTE_LF
+    let unsigned line ← when pos ≡ total and ends_with_lf then newlines else newlines + 1
+    return min_unsigned(line, U32_MAX)
+}
+
+fn find_line_start(list<b8> raw, unsigned pos) → unsigned {
+    mut unsigned i ← pos
+
+    for ∞ while i ≻ 0 {
+        i ↓
+
+        if raw_byte_at(raw, i) ↦ u8 ≡ BYTE_LF then return i + 1
+    }
+
+    return 0
+}
+
+fn find_line_end(list<b8> raw, unsigned pos) → unsigned {
+    let unsigned total ← raw.length()
+
+    for range pos ‥ total let i {
+        if raw_byte_at(raw, i) ↦ u8 ≡ BYTE_LF then return i
+    }
+
+    return total
+}
+
+fn clip_line_utf8(list<b8> raw, unsigned start, unsigned end) → string {
+    mut unsigned scalars ← 0
+    mut unsigned cut ← end
+
+    for range start ‥ end let i {
+        if is_scalar_lead_byte(raw_byte_at(raw, i)) {
+            if scalars ≡ MAX_SOURCE_LINE_CHARS {
+                cut ← i
+                break
+            }
+
+            scalars ↑
+        }
+    }
+
+    let list<b8> slice_bytes ← raw.slice(start, cut) ⊥ []
+    let string text ↤ slice_bytes ⊥ ""
+
+    if cut ≺ end then return text + SOURCE_LINE_ELLIPSIS
+
+    return text
+}
+
+@ public
+fn get_line_at_offset(string source, unsigned offset) → string {
+    let list<b8> raw ↤ source
+    let unsigned pos ← clamp_char_boundary(raw, offset)
+    let unsigned start ← find_line_start(raw, pos)
+    let unsigned end ← find_line_end(raw, pos)
+    return clip_line_utf8(raw, start, end)
+}
+
++++ faber test
+describe "Span basics" {
+    test "constructs, measures, merges, and compares spans" {
+        let Span a ← span_new(2, 7)
+        let Span b ← span_new(5, 11)
+        assert span_is_valid(a)
+        assert span_len(a) ≡ 5
+        assert ¬ span_is_empty(a)
+        assert span_eq(span_merge(a, b), span_new(2, 11))
+    }
+
+    test "handles empty and default spans at zero and EOF" {
+        let Span d ← span_default()
+        let Span e ← span_empty(42)
+        assert span_is_empty(d)
+        assert span_len(d) ≡ 0
+        assert span_eq(d, span_empty(0))
+        assert span_is_empty(e)
+        assert span_len(e) ≡ 0
+        assert span_eq(span_merge(d, e), span_new(0, 42))
+    }
+}
+
+describe "ASCII offsets and line context" {
+    test "tracks one-based lines and LF-only boundaries" {
+        let string src ← "ab\ncd\nef"
+        assert offset_to_line(src, 0) ≡ 1
+        assert offset_to_line(src, 2) ≡ 1
+        assert offset_to_line(src, 3) ≡ 2
+        assert offset_to_line(src, 6) ≡ 3
+        assert get_line_at_offset(src, 0) ≡ "ab"
+        assert get_line_at_offset(src, 4) ≡ "cd"
+        assert get_line_at_offset(src, 7) ≡ "ef"
+    }
+
+    test "matches Rust trailing-LF divergence and CRLF retention" {
+        let string src ← "prima\nsecunda\ntertia\n"
+        assert offset_to_line(src, 1846) ≡ 3
+        assert get_line_at_offset(src, 1846) ≡ ""
+        assert get_line_at_offset(src, 8) ≡ "secunda"
+        assert offset_to_line("", 0) ≡ 1
+        assert get_line_at_offset("", 0) ≡ ""
+        assert offset_to_line("\n", 1) ≡ 1
+        assert offset_to_line("a\n\n", 3) ≡ 2
+        assert get_line_at_offset("a\r\nb\r\n", 0) ≡ "a\r"
+        assert offset_to_line("a\rb", 2) ≡ 1
+    }
+}
+
+describe "Multibyte UTF-8 safety" {
+    test "snaps interior byte offsets down to scalar boundaries" {
+        # "é" (2B: 0..2), "→" (3B: 2..5), "🦀" (4B: 5..9), "x" (1B: 9..10)
+        let string src ← "é→🦀x"
+        assert is_utf8_char_boundary(src, 0)
+        assert ¬ is_utf8_char_boundary(src, 1)
+        assert is_utf8_char_boundary(src, 2)
+        assert ¬ is_utf8_char_boundary(src, 3)
+        assert ¬ is_utf8_char_boundary(src, 4)
+        assert is_utf8_char_boundary(src, 5)
+        assert ¬ is_utf8_char_boundary(src, 7)
+        assert is_utf8_char_boundary(src, 9)
+        assert is_utf8_char_boundary(src, 10)
+        assert ¬ is_utf8_char_boundary(src, 11)
+        assert nearest_char_boundary(src, 1) ≡ 0
+        assert nearest_char_boundary(src, 4) ≡ 2
+        assert nearest_char_boundary(src, 8) ≡ 5
+        assert nearest_char_boundary(src, 99) ≡ 10
+        assert get_line_at_offset(src, 7) ≡ "é→🦀x"
+    }
+
+    test "clips lines at 400 Unicode scalars without splitting multibyte text" {
+        mut string long_line ← ""
+
+        for exclusive 410 let ? {
+            long_line ← long_line + "→"
+        }
+
+        let string clipped ← get_line_at_offset(long_line, 900)
+        assert clipped.length() ≡ 401
+        assert clipped.ends_with(SOURCE_LINE_ELLIPSIS)
+        assert clipped.starts_with("→→→")
+    }
+}
+
+describe "Test-section offset translation" {
+    test "translates section-relative span into original document coordinates" {
+        let string doc ← «+++ toml↵locale = "en"↵↵+++ faber↵let signed x ← 1↵↵+++ faber test↵test "t" {↵    assert x ≡ 1↵}↵»
+        let unsigned test_offset ← 69
+        let SourceIdentity test_src ← source_identity_new(7, "sample.fab", test_offset)
+        let Span section_span ← span_new(15, 21)
+        let SourceSpan located ← source_span_new(test_src, section_span)
+        let Span doc_span ← source_span_to_document(located)
+        assert doc_span.start ≡ 84
+        assert doc_span.end ≡ 90
+        assert offset_to_line(doc, doc_span.start) ≡ 9
+        assert get_line_at_offset(doc, doc_span.start) ≡ "    assert x ≡ 1"
+    }
+}
