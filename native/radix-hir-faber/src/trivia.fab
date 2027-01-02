@@ -1,0 +1,1108 @@
++++ toml
+locale = "en"
+
++++ faber
+# Owned presentation-trivia indexes and boundary-newline emission for source printing.
+# Mirrors crates/radix-hir-faber/src/trivia.rs (freeze 6b0c0f834) and extends it for
+# native E2 HirTrivia variants (CommentLine, InlineComment, TrailingComment, Newline)
+# and per-anchor leading, inline_trivia, and trailing attachment lists.
+# Unit-owned: every anchor, HirId, DefId, and SymbolId is scoped to one UnitId.
+import from "radix-types:ids"
+import from "radix-lexer:symbol"
+import from "radix-hir:presentation" let pres
+import from "./writer" let w
+
+fn is_comment(pres.HirTrivia item) → bool {
+    match item {
+        case CommentLine let ?, ? then return true
+        case InlineComment let ?, ? then return true
+        case TrailingComment let ?, ? then return true
+        case Newline let ? then return false
+    }
+}
+
+fn comment_symbol(pres.HirTrivia item) → symbol.SymbolId ∪ none {
+    match item {
+        case CommentLine let text, ? then return text
+        case InlineComment let text, ? then return text
+        case TrailingComment let text, ? then return text
+        case Newline let ? then return null
+    }
+}
+
+fn has_comment(list<pres.HirTrivia> trivia) → bool {
+    for from trivia let item {
+        if is_comment(item) then return true
+    }
+
+    return false
+}
+
+fn clone_trivia(list<pres.HirTrivia> src) → list<pres.HirTrivia> {
+    mut list<pres.HirTrivia> out ← empty
+    out.extend(src)
+    return out
+}
+
+fn shared_field_key(ids.DefId def_id, u32 ordinal) → string {
+    return "§:§"(def_id.raw, ordinal)
+}
+
+fn owner_is_continuation(pres.HirTriviaOwnerKind kind) → bool {
+    match kind {
+        case Continuation then return true
+        default then return false
+    }
+}
+
+fn is_trailing_variant(pres.HirTrivia item) → bool {
+    match item {
+        case TrailingComment let ?, ? then return true
+        case InlineComment let ?, ? then return true
+        case CommentLine let ?, ? then return false
+        case Newline let ? then return false
+    }
+}
+
+fn clone_optional_trivia(list<pres.HirTrivia> ∪ none src) → list<pres.HirTrivia> ∪ none {
+    if src ⊨ none then return null
+
+    return clone_trivia(src)
+}
+
+fn index_attachment(mut TriviaIndex idx, pres.HirTriviaAttachment att) → void {
+    if att.anchor.unit.value ≢ idx.unit.value then return
+
+    let u32 raw ← att.anchor.raw
+
+    if has_comment(att.leading) {
+        idx.attachments[raw] ← clone_trivia(att.leading)
+        let bool ? ← idx.blank_before.delete(raw)
+    }
+    elif att.leading.length() ≽ 2 {
+        let bool ? ← idx.attachments.delete(raw)
+        idx.blank_before.add(raw)
+    }
+    else {
+        let bool ? ← idx.attachments.delete(raw)
+        let bool ? ← idx.blank_before.delete(raw)
+    }
+
+    if has_comment(att.inline_trivia) {
+        idx.inline_attachments[raw] ← clone_trivia(att.inline_trivia)
+    }
+    else {
+        let bool ? ← idx.inline_attachments.delete(raw)
+    }
+
+    if has_comment(att.trailing) {
+        idx.trailing_attachments[raw] ← clone_trivia(att.trailing)
+    }
+    else {
+        let bool ? ← idx.trailing_attachments.delete(raw)
+    }
+}
+
+fn store_continuation_hir(mut TriviaIndex idx, ids.HirId id, list<pres.HirTrivia> ∪ none lead, list<pres.HirTrivia> ∪ none inl, list<pres.HirTrivia> ∪ none trl) → void {
+    if id.unit.value ≢ idx.unit.value then return
+
+    if lead ⊭ none {
+        idx.continuations[id.raw] ← clone_trivia(lead)
+    }
+
+    if inl ⊭ none {
+        idx.continuation_inline[id.raw] ← clone_trivia(inl)
+    }
+
+    if trl ⊭ none {
+        idx.continuation_trailing[id.raw] ← clone_trivia(trl)
+    }
+}
+
+fn store_continuation_def(mut TriviaIndex idx, ids.DefId def_id, list<pres.HirTrivia> ∪ none lead, list<pres.HirTrivia> ∪ none inl, list<pres.HirTrivia> ∪ none trl) → void {
+    if def_id.unit.value ≢ idx.unit.value then return
+
+    if lead ⊭ none {
+        idx.continuation_defs[def_id.raw] ← clone_trivia(lead)
+    }
+
+    if inl ⊭ none {
+        idx.continuation_def_inline[def_id.raw] ← clone_trivia(inl)
+    }
+
+    if trl ⊭ none {
+        idx.continuation_def_trailing[def_id.raw] ← clone_trivia(trl)
+    }
+}
+
+fn index_continuation_owner(mut TriviaIndex idx, u32 anchor_raw, pres.HirOwnerRef sem) → void {
+    let list<pres.HirTrivia> ∪ none lead ← idx.attachments.get(anchor_raw)
+    let list<pres.HirTrivia> ∪ none inl ← idx.inline_attachments.get(anchor_raw)
+    let list<pres.HirTrivia> ∪ none trl ← idx.trailing_attachments.get(anchor_raw)
+
+    match sem {
+        case Hir let id then store_continuation_hir(mut idx, id, lead, inl, trl)
+        case Def let def_id then store_continuation_def(mut idx, def_id, lead, inl, trl)
+    }
+}
+
+fn index_shared_field_owner(mut TriviaIndex idx, u32 anchor_raw, u32 ordinal, pres.HirOwnerRef sem) → void {
+    match sem {
+        case Def let def_id {
+            if def_id.unit.value ≡ idx.unit.value {
+                idx.by_union_shared_field[shared_field_key(def_id, ordinal)] ← anchor_raw
+            }
+        }
+        case Hir let ? {}
+    }
+}
+
+fn index_semantic_owner(mut TriviaIndex idx, u32 anchor_raw, pres.HirOwnerRef sem) → void {
+    match sem {
+        case Hir let id {
+            if id.unit.value ≡ idx.unit.value {
+                idx.by_hir[id.raw] ← anchor_raw
+            }
+        }
+        case Def let def_id {
+            if def_id.unit.value ≡ idx.unit.value {
+                idx.by_def[def_id.raw] ← anchor_raw
+            }
+        }
+    }
+}
+
+fn index_owner(mut TriviaIndex idx, pres.HirTriviaOwner owner) → void {
+    if owner.id.unit.value ≢ idx.unit.value then return
+
+    let pres.HirOwnerRef ∪ none sem ← owner.semantic
+
+    if sem ⊨ none then return
+
+    if owner_is_continuation(owner.kind) {
+        index_continuation_owner(mut idx, owner.id.raw, sem)
+        return
+    }
+
+    match owner.kind {
+        case UnionSharedField let ordinal then index_shared_field_owner(mut idx, owner.id.raw, ordinal, sem)
+        default then index_semantic_owner(mut idx, owner.id.raw, sem)
+    }
+}
+
+@ public
+class TriviaIndex {
+    @ private
+    let ids.UnitId unit
+    @ private
+    mut map<u32, list<pres.HirTrivia>> attachments = empty
+    @ private
+    mut map<u32, list<pres.HirTrivia>> inline_attachments = empty
+    @ private
+    mut map<u32, list<pres.HirTrivia>> trailing_attachments = empty
+    @ private
+    mut set<u32> blank_before = empty
+    @ private
+    mut map<u32, u32> by_hir = empty
+    @ private
+    mut map<u32, list<pres.HirTrivia>> continuations = empty
+    @ private
+    mut map<u32, list<pres.HirTrivia>> continuation_inline = empty
+    @ private
+    mut map<u32, list<pres.HirTrivia>> continuation_trailing = empty
+    @ private
+    mut map<u32, list<pres.HirTrivia>> continuation_defs = empty
+    @ private
+    mut map<u32, list<pres.HirTrivia>> continuation_def_inline = empty
+    @ private
+    mut map<u32, list<pres.HirTrivia>> continuation_def_trailing = empty
+    @ private
+    mut map<u32, u32> by_def = empty
+    @ private
+    mut map<string, u32> by_union_shared_field = empty
+    @ private
+    mut pres.HirSourceAnchorId ∪ none entry_start_anchor = null
+    @ private
+    mut pres.HirSourceAnchorId program_end_anchor
+
+    fn unit_id() → ids.UnitId {
+        return self.unit
+    }
+
+    @ private
+    fn lookup_lead_raw(u32 raw) → list<pres.HirTrivia> ∪ none {
+        return clone_optional_trivia(self.attachments.get(raw))
+    }
+
+    @ private
+    fn lookup_inline_raw(u32 raw) → list<pres.HirTrivia> ∪ none {
+        return clone_optional_trivia(self.inline_attachments.get(raw))
+    }
+
+    @ private
+    fn lookup_trailing_raw(u32 raw) → list<pres.HirTrivia> ∪ none {
+        return clone_optional_trivia(self.trailing_attachments.get(raw))
+    }
+
+    @ private
+    fn has_any_raw(u32 raw) → bool {
+        return self.attachments.get(raw) ⊭ none or self.inline_attachments.get(raw) ⊭ none or self.trailing_attachments.get(raw) ⊭ none
+    }
+
+    @ private
+    fn anchor_raw_for_hir(ids.HirId id) → u32 ∪ none {
+        if id.unit.value ≢ self.unit.value then return null
+
+        return self.by_hir.get(id.raw)
+    }
+
+    @ private
+    fn anchor_raw_for_def(ids.DefId def_id) → u32 ∪ none {
+        if def_id.unit.value ≢ self.unit.value then return null
+
+        return self.by_def.get(def_id.raw)
+    }
+
+    @ private
+    fn anchor_raw_for_shared(ids.DefId def_id, u32 ordinal) → u32 ∪ none {
+        if def_id.unit.value ≢ self.unit.value then return null
+
+        return self.by_union_shared_field.get(shared_field_key(def_id, ordinal))
+    }
+
+    fn for_anchor(pres.HirSourceAnchorId anchor) → list<pres.HirTrivia> ∪ none {
+        if anchor.unit.value ≢ self.unit.value then return null
+
+        return self.lookup_lead_raw(anchor.raw)
+    }
+
+    fn inline_for_anchor(pres.HirSourceAnchorId anchor) → list<pres.HirTrivia> ∪ none {
+        if anchor.unit.value ≢ self.unit.value then return null
+
+        return self.lookup_inline_raw(anchor.raw)
+    }
+
+    fn trailing_for_anchor(pres.HirSourceAnchorId anchor) → list<pres.HirTrivia> ∪ none {
+        if anchor.unit.value ≢ self.unit.value then return null
+
+        return self.lookup_trailing_raw(anchor.raw)
+    }
+
+    fn for_hir(ids.HirId id) → list<pres.HirTrivia> ∪ none {
+        let u32 ∪ none raw ← self.anchor_raw_for_hir(id)
+
+        if raw ⊨ none then return null
+
+        return self.lookup_lead_raw(raw)
+    }
+
+    fn inline_for_hir(ids.HirId id) → list<pres.HirTrivia> ∪ none {
+        let u32 ∪ none raw ← self.anchor_raw_for_hir(id)
+
+        if raw ⊨ none then return null
+
+        return self.lookup_inline_raw(raw)
+    }
+
+    fn trailing_for_hir(ids.HirId id) → list<pres.HirTrivia> ∪ none {
+        let u32 ∪ none raw ← self.anchor_raw_for_hir(id)
+
+        if raw ⊨ none then return null
+
+        return self.lookup_trailing_raw(raw)
+    }
+
+    fn for_continuation(ids.HirId id) → list<pres.HirTrivia> ∪ none {
+        if id.unit.value ≢ self.unit.value then return null
+
+        return clone_optional_trivia(self.continuations.get(id.raw))
+    }
+
+    fn inline_for_continuation(ids.HirId id) → list<pres.HirTrivia> ∪ none {
+        if id.unit.value ≢ self.unit.value then return null
+
+        return clone_optional_trivia(self.continuation_inline.get(id.raw))
+    }
+
+    fn trailing_for_continuation(ids.HirId id) → list<pres.HirTrivia> ∪ none {
+        if id.unit.value ≢ self.unit.value then return null
+
+        return clone_optional_trivia(self.continuation_trailing.get(id.raw))
+    }
+
+    fn for_continuation_def(ids.DefId def_id) → list<pres.HirTrivia> ∪ none {
+        if def_id.unit.value ≢ self.unit.value then return null
+
+        return clone_optional_trivia(self.continuation_defs.get(def_id.raw))
+    }
+
+    fn inline_for_continuation_def(ids.DefId def_id) → list<pres.HirTrivia> ∪ none {
+        if def_id.unit.value ≢ self.unit.value then return null
+
+        return clone_optional_trivia(self.continuation_def_inline.get(def_id.raw))
+    }
+
+    fn trailing_for_continuation_def(ids.DefId def_id) → list<pres.HirTrivia> ∪ none {
+        if def_id.unit.value ≢ self.unit.value then return null
+
+        return clone_optional_trivia(self.continuation_def_trailing.get(def_id.raw))
+    }
+
+    fn has_blank_line_before_anchor(pres.HirSourceAnchorId anchor) → bool {
+        if anchor.unit.value ≢ self.unit.value then return false
+
+        return anchor.raw ∈ self.blank_before
+    }
+
+    fn has_blank_line_before(ids.HirId id) → bool {
+        let u32 ∪ none raw ← self.anchor_raw_for_hir(id)
+
+        if raw ⊨ none then return false
+
+        return raw ∈ self.blank_before
+    }
+
+    fn has_blank_line_before_def(ids.DefId def_id) → bool {
+        let u32 ∪ none raw ← self.anchor_raw_for_def(def_id)
+
+        if raw ⊨ none then return false
+
+        return raw ∈ self.blank_before
+    }
+
+    fn for_def(ids.DefId def_id) → list<pres.HirTrivia> ∪ none {
+        let u32 ∪ none raw ← self.anchor_raw_for_def(def_id)
+
+        if raw ⊨ none then return null
+
+        return self.lookup_lead_raw(raw)
+    }
+
+    fn inline_for_def(ids.DefId def_id) → list<pres.HirTrivia> ∪ none {
+        let u32 ∪ none raw ← self.anchor_raw_for_def(def_id)
+
+        if raw ⊨ none then return null
+
+        return self.lookup_inline_raw(raw)
+    }
+
+    fn trailing_for_def(ids.DefId def_id) → list<pres.HirTrivia> ∪ none {
+        let u32 ∪ none raw ← self.anchor_raw_for_def(def_id)
+
+        if raw ⊨ none then return null
+
+        return self.lookup_trailing_raw(raw)
+    }
+
+    fn for_union_shared_field(ids.DefId def_id, u32 ordinal) → list<pres.HirTrivia> ∪ none {
+        let u32 ∪ none raw ← self.anchor_raw_for_shared(def_id, ordinal)
+
+        if raw ⊨ none then return null
+
+        return self.lookup_lead_raw(raw)
+    }
+
+    fn inline_for_union_shared_field(ids.DefId def_id, u32 ordinal) → list<pres.HirTrivia> ∪ none {
+        let u32 ∪ none raw ← self.anchor_raw_for_shared(def_id, ordinal)
+
+        if raw ⊨ none then return null
+
+        return self.lookup_inline_raw(raw)
+    }
+
+    fn trailing_for_union_shared_field(ids.DefId def_id, u32 ordinal) → list<pres.HirTrivia> ∪ none {
+        let u32 ∪ none raw ← self.anchor_raw_for_shared(def_id, ordinal)
+
+        if raw ⊨ none then return null
+
+        return self.lookup_trailing_raw(raw)
+    }
+
+    fn entry_anchor() → pres.HirSourceAnchorId ∪ none {
+        return self.entry_start_anchor
+    }
+
+    fn entry_trivia() → list<pres.HirTrivia> ∪ none {
+        let pres.HirSourceAnchorId ∪ none anchor ← self.entry_start_anchor
+
+        if anchor ⊨ none then return null
+
+        return self.for_anchor(anchor)
+    }
+
+    fn entry_inline_trivia() → list<pres.HirTrivia> ∪ none {
+        let pres.HirSourceAnchorId ∪ none anchor ← self.entry_start_anchor
+
+        if anchor ⊨ none then return null
+
+        return self.inline_for_anchor(anchor)
+    }
+
+    fn entry_trailing_trivia() → list<pres.HirTrivia> ∪ none {
+        let pres.HirSourceAnchorId ∪ none anchor ← self.entry_start_anchor
+
+        if anchor ⊨ none then return null
+
+        return self.trailing_for_anchor(anchor)
+    }
+
+    fn program_end_anchor() → pres.HirSourceAnchorId {
+        return self.program_end_anchor
+    }
+
+    fn program_end_trivia() → list<pres.HirTrivia> ∪ none {
+        return self.for_anchor(self.program_end_anchor)
+    }
+
+    fn program_end_inline_trivia() → list<pres.HirTrivia> ∪ none {
+        return self.inline_for_anchor(self.program_end_anchor)
+    }
+
+    fn program_end_trailing_trivia() → list<pres.HirTrivia> ∪ none {
+        return self.trailing_for_anchor(self.program_end_anchor)
+    }
+
+    # Takes resolved HirIds directly so trivia.fab stays decoupled from radix-hir:module
+    # (whose cross-module HirBlock.end field trips W0027/E0548 in faber format 1.44.0).
+    fn block_has_trivia(list<ids.HirId> stmt_hirs, ids.HirId ∪ none tail_hir, pres.HirBlockEnd ∪ none end) → bool {
+        if end ⊭ none and end.id.unit.value ≡ self.unit.value and self.has_any_raw(end.id.raw) {
+            return true
+        }
+
+        for from stmt_hirs let stmt_hir {
+            let u32 ∪ none raw ← self.anchor_raw_for_hir(stmt_hir)
+
+            if raw ⊭ none and self.has_any_raw(raw) {
+                return true
+            }
+        }
+
+        if tail_hir ⊭ none {
+            let u32 ∪ none tail_raw ← self.anchor_raw_for_hir(tail_hir)
+
+            if tail_raw ⊭ none and self.has_any_raw(tail_raw) {
+                return true
+            }
+        }
+
+        return false
+    }
+}
+
+@ public
+fn empty_trivia_index(ids.UnitId unit) → TriviaIndex {
+    return TriviaIndex { unit ← unit, program_end_anchor ← pres.anchor_new(unit, pres.PROGRAM_END_PLACEHOLDER_RAW) }
+}
+
+@ public
+fn default_trivia_index() → TriviaIndex {
+    return empty_trivia_index(ids.unit_id_new(0))
+}
+
+@ public
+fn trivia_index_from_presentation(pres.HirPresentation presentation) → TriviaIndex {
+    mut TriviaIndex idx ← empty_trivia_index(presentation.unit)
+
+    for from presentation.trivia.attachments let att {
+        index_attachment(mut idx, att)
+    }
+
+    for from presentation.trivia.owners let owner {
+        index_owner(mut idx, owner)
+    }
+
+    idx.entry_start_anchor ← pres.entry_start_anchor(presentation.trivia.entry)
+
+    if presentation.trivia.program_end.id.unit.value ≡ presentation.unit.value {
+        idx.program_end_anchor ← presentation.trivia.program_end.id
+    }
+
+    return idx
+}
+
+# Strip leading boundary newlines before the first comment in a file-start run.
+@ public
+fn at_file_start(list<pres.HirTrivia> trivia) → list<pres.HirTrivia> {
+    let signed len ← trivia.length()
+    mut signed count ← 0
+
+    for from trivia let item {
+        if is_comment(item) then break
+
+        count ↑
+    }
+
+    if count ≽ len then return empty
+
+    return trivia[count ‥ len]
+}
+
+# Strip one trailing boundary newline when a re-emitted annotation supplies its own break.
+@ public
+fn without_following_annotation(list<pres.HirTrivia> trivia) → list<pres.HirTrivia> {
+    let signed len ← trivia.length()
+
+    if len ≡ 0 then return empty
+
+    if is_comment(trivia[len - 1]) then return clone_trivia(trivia)
+
+    return trivia[0 ‥ len - 1]
+}
+
+# Drop leading and/or trailing boundary newlines while keeping internal blank lines intact.
+@ public
+fn trim_boundary_newlines(list<pres.HirTrivia> trivia, bool trim_leading, bool trim_trailing) → list<pres.HirTrivia> {
+    let signed len ← trivia.length()
+    mut signed start ← 0
+
+    if trim_leading {
+        start ← len
+
+        for exclusive len let i {
+            if is_comment(trivia[i]) {
+                start ← i
+                break
+            }
+        }
+    }
+
+    mut signed end ← len
+
+    if trim_trailing {
+        end ← start
+
+        for reverse 0 ‥ len let i {
+            if is_comment(trivia[i]) {
+                end ← i + 1
+                break
+            }
+        }
+    }
+
+    if start ≺ end then return trivia[start ‥ end]
+
+    return empty
+}
+
+# Emit leading trivia in source order with boundary-newline normalization.
+# Comment payloads exclude the leading `#`, matching crates/radix-hir-faber/src/trivia.rs.
+@ public
+fn write_leading_trivia(list<pres.HirTrivia> trivia, symbol.Interner interner, mut w.CodeWriter writer) → void ⇥ symbol.SymbolError {
+    let signed len ← trivia.length()
+
+    if len ≡ 0 then return
+
+    let signed start ← when is_comment(trivia[0]) then 0 else 1
+    mut unsigned pending_blank_lines ← 0
+    mut bool after_comment ← false
+
+    for range start ‥ len let i {
+        let pres.HirTrivia item ← trivia[i]
+        let symbol.SymbolId ∪ none sym ← comment_symbol(item)
+
+        if sym ⊭ none {
+            if pending_blank_lines ≻ 0 {
+                writer.newline()
+            }
+
+            pending_blank_lines ← 0
+            let string text ← interner.resolve_checked(sym)
+            writer.write("#")
+            writer.write(text)
+            writer.newline()
+            after_comment ← true
+        }
+        elif after_comment {
+            after_comment ← false
+        }
+        else {
+            pending_blank_lines ↑
+        }
+    }
+
+    if pending_blank_lines ≻ 0 {
+        writer.newline()
+    }
+}
+
+# Emit inline trivia attached after code on the current line.
+# Multiple inline comments split onto separate lines so no `#` swallows the next.
+@ public
+fn write_inline_trivia(list<pres.HirTrivia> trivia, symbol.Interner interner, mut w.CodeWriter writer) → void ⇥ symbol.SymbolError {
+    mut bool wrote_comment ← false
+
+    for from trivia let item {
+        let symbol.SymbolId ∪ none sym ← comment_symbol(item)
+
+        if sym ⊭ none {
+            if wrote_comment and ¬ writer.is_at_line_start() {
+                writer.newline()
+            }
+
+            let string text ← interner.resolve_checked(sym)
+            writer.write(when writer.is_at_line_start() then "#" else " #")
+            writer.write(text)
+            wrote_comment ← true
+        }
+        else {
+            writer.newline()
+        }
+    }
+}
+
+fn emit_trailing_comment(pres.HirTrivia item, symbol.SymbolId sym, symbol.Interner interner, mut w.CodeWriter writer) → void ⇥ symbol.SymbolError {
+    let string text ← interner.resolve_checked(sym)
+    let bool attach_inline ← is_trailing_variant(item) and ¬ writer.is_at_line_start()
+
+    if ¬ attach_inline and ¬ writer.is_at_line_start() {
+        writer.newline()
+    }
+
+    writer.write(when attach_inline then " #" else "#")
+    writer.write(text)
+    writer.newline()
+}
+
+# Emit trailing trivia in source order, absorbing each comment's terminating newline
+# and collapsing consecutive blank lines to one.
+@ public
+fn write_trailing_trivia(list<pres.HirTrivia> trivia, symbol.Interner interner, mut w.CodeWriter writer) → void ⇥ symbol.SymbolError {
+    let signed len ← trivia.length()
+
+    if len ≡ 0 then return
+
+    let signed start ← when writer.is_at_line_start() and ¬ is_comment(trivia[0]) then 1 else 0
+    mut unsigned pending_blank_lines ← 0
+    mut bool after_comment ← false
+
+    for range start ‥ len let i {
+        let pres.HirTrivia item ← trivia[i]
+        let symbol.SymbolId ∪ none sym ← comment_symbol(item)
+
+        if sym ⊭ none {
+            if pending_blank_lines ≻ 0 {
+                writer.newline()
+            }
+
+            pending_blank_lines ← 0
+            emit_trailing_comment(item, sym, interner, mut writer)
+            after_comment ← true
+        }
+        elif after_comment {
+            after_comment ← false
+        }
+        else {
+            pending_blank_lines ↑
+        }
+    }
+
+    if pending_blank_lines ≻ 0 {
+        writer.newline()
+    }
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:presentation" let pres
+import from "radix-hir:module" let hir_mod
+import from "./writer" let w
+
+fn mk_comment(mut symbol.Interner interner, string text) → pres.HirTrivia {
+    return variant CommentLine { text ← interner.intern(text), span ← span_mod.span_default() }
+}
+
+fn mk_inline(mut symbol.Interner interner, string text) → pres.HirTrivia {
+    return variant InlineComment { text ← interner.intern(text), span ← span_mod.span_default() }
+}
+
+fn mk_trailing(mut symbol.Interner interner, string text) → pres.HirTrivia {
+    return variant TrailingComment { text ← interner.intern(text), span ← span_mod.span_default() }
+}
+
+fn mk_nl() → pres.HirTrivia {
+    return variant Newline { span ← span_mod.span_default() }
+}
+
+fn render_leading(list<pres.HirTrivia> items, symbol.Interner interner) → string {
+    mut w.CodeWriter out ← w.new_writer()
+    write_leading_trivia(items, interner, mut out) ⊥ pass
+    return out.finish()
+}
+
+fn render_leading_indented(list<pres.HirTrivia> items, symbol.Interner interner) → string {
+    mut w.CodeWriter out ← w.new_writer()
+    out.indent()
+    write_leading_trivia(items, interner, mut out) ⊥ pass
+    return out.finish()
+}
+
+fn render_inline(string prefix, list<pres.HirTrivia> items, symbol.Interner interner) → string {
+    mut w.CodeWriter out ← w.new_writer()
+    out.write(prefix)
+    write_inline_trivia(items, interner, mut out) ⊥ pass
+    return out.finish()
+}
+
+fn render_trailing(string prefix, list<pres.HirTrivia> items, symbol.Interner interner) → string {
+    mut w.CodeWriter out ← w.new_writer()
+    out.write(prefix)
+    write_trailing_trivia(items, interner, mut out) ⊥ pass
+    return out.finish()
+}
+
+fn unwrap_trivia(list<pres.HirTrivia> ∪ none items) → list<pres.HirTrivia> {
+    if items ⊨ none then return empty
+
+    return items
+}
+
+fn assert_bytes_equal(string actual, string expected) → void {
+    assert actual ≡ expected
+    let list<b8> actual_bytes ↤ actual
+    let list<b8> expected_bytes ↤ expected
+    assert actual_bytes ≡ expected_bytes
+}
+
+describe "TriviaIndex lookups and duplicate comments" {
+    test "default and empty indexes return null for every slot including program end" {
+        let TriviaIndex def_idx ← default_trivia_index()
+        let ids.UnitId u ← ids.unit_id_new(5)
+        let TriviaIndex emp_idx ← empty_trivia_index(u)
+
+        assert def_idx.program_end_anchor().raw ≡ pres.PROGRAM_END_PLACEHOLDER_RAW
+        assert def_idx.program_end_trivia() ⊨ none
+        assert def_idx.entry_anchor() ⊨ none
+        assert def_idx.entry_trivia() ⊨ none
+        assert def_idx.for_anchor(pres.anchor_new(ids.unit_id_new(0), 1)) ⊨ none
+        assert def_idx.for_hir(ids.hir_id_new(ids.unit_id_new(0), 1)) ⊨ none
+        assert def_idx.for_def(ids.def_id_new(ids.unit_id_new(0), 4096)) ⊨ none
+        assert emp_idx.for_union_shared_field(ids.def_id_new(u, 4096), 0) ⊨ none
+        assert ¬ emp_idx.has_blank_line_before(ids.hir_id_new(u, 1))
+        assert ¬ emp_idx.has_blank_line_before_def(ids.def_id_new(u, 4096))
+        assert ¬ emp_idx.has_blank_line_before_anchor(pres.anchor_new(u, 1))
+    }
+
+    test "identical comments at distinct anchors remain separate and preserve order" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut symbol.Interner interner ← symbol.interner_new(u.value)
+        mut pres.HirPresentation p ← pres.presentation_empty_explicit_entry(u)
+        let pres.HirSourceAnchorId a_item ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_stmt ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_mem ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_shared ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_cont_h ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_cont_d ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_entry ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_end ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_absent ← pres.trivia_mint_anchor(mut p.trivia)
+        let ids.HirId h_item ← ids.hir_id_new(u, 10)
+        let ids.HirId h_stmt ← ids.hir_id_new(u, 11)
+        let ids.HirId h_cont ← ids.hir_id_new(u, 12)
+        let ids.DefId d_mem ← ids.def_id_new(u, 4096)
+        let ids.DefId d_union ← ids.def_id_new(u, 4097)
+        let ids.DefId d_catch ← ids.def_id_new(u, 4098)
+
+        pres.try_set_program_end(mut p.trivia, pres.HirModuleEnd { id ← a_end, span ← span_mod.span_default() }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_item, kind ← variant Item, semantic ← variant Hir { id ← h_item } }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_stmt, kind ← variant Statement, semantic ← variant Hir { id ← h_stmt } }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_mem, kind ← variant Member, semantic ← variant Def { id ← d_mem } }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_shared, kind ← variant UnionSharedField { ordinal ← 2 }, semantic ← variant Def { id ← d_union } }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_cont_h, kind ← variant Continuation, semantic ← variant Hir { id ← h_cont } }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_cont_d, kind ← variant Continuation, semantic ← variant Def { id ← d_catch } }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_entry, kind ← variant Entry, semantic ← null }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_end, kind ← variant ProgramEnd, semantic ← null }) ⊥ pass
+        pres.try_set_explicit_entry(mut p.trivia, a_entry) ⊥ pass
+
+        # Every slot carries the exact same interned comment text.
+        let pres.HirTrivia dup ← mk_comment(mut interner, " repeated")
+        let pres.HirTrivia dup_inline ← mk_inline(mut interner, " repeated")
+        let pres.HirTrivia dup_trail ← mk_trailing(mut interner, " repeated")
+        pres.try_append_leading_trivia(mut p.trivia, a_item, dup) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_item, mk_nl()) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_stmt, dup) ⊥ pass
+        pres.try_append_inline_trivia(mut p.trivia, a_stmt, dup_inline) ⊥ pass
+        pres.try_append_trailing_trivia(mut p.trivia, a_stmt, dup_trail) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_mem, dup) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_shared, dup) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_cont_h, dup) ⊥ pass
+        pres.try_append_inline_trivia(mut p.trivia, a_cont_h, dup_inline) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_cont_d, dup) ⊥ pass
+        pres.try_append_trailing_trivia(mut p.trivia, a_cont_d, dup_trail) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_entry, dup) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_end, dup) ⊥ pass
+
+        let TriviaIndex idx ← trivia_index_from_presentation(p)
+        assert idx.for_anchor(a_absent) ⊨ none
+        assert idx.for_hir(h_item) ⊭ none
+        assert idx.for_hir(h_stmt) ⊭ none
+        assert idx.inline_for_hir(h_stmt) ⊭ none
+        assert idx.trailing_for_hir(h_stmt) ⊭ none
+        assert idx.for_def(d_mem) ⊭ none
+        assert idx.for_def(d_union) ⊨ none
+        assert idx.for_union_shared_field(d_union, 2) ⊭ none
+        assert idx.for_union_shared_field(d_union, 1) ⊨ none
+        assert idx.for_hir(h_cont) ⊨ none
+        assert idx.for_continuation(h_cont) ⊭ none
+        assert idx.inline_for_continuation(h_cont) ⊭ none
+        assert idx.for_def(d_catch) ⊨ none
+        assert idx.for_continuation_def(d_catch) ⊭ none
+        assert idx.trailing_for_continuation_def(d_catch) ⊭ none
+        assert idx.entry_trivia() ⊭ none
+        assert idx.program_end_trivia() ⊭ none
+
+        # Emit all eight distinct occurrences in order and verify every single one survives.
+        mut w.CodeWriter out ← w.new_writer()
+        write_leading_trivia(unwrap_trivia(idx.for_hir(h_item)), interner, mut out) ⊥ pass
+        out.write("item\n")
+        write_leading_trivia(unwrap_trivia(idx.for_hir(h_stmt)), interner, mut out) ⊥ pass
+        out.write("stmt")
+        write_inline_trivia(unwrap_trivia(idx.inline_for_hir(h_stmt)), interner, mut out) ⊥ pass
+        write_trailing_trivia(unwrap_trivia(idx.trailing_for_hir(h_stmt)), interner, mut out) ⊥ pass
+        write_leading_trivia(unwrap_trivia(idx.for_def(d_mem)), interner, mut out) ⊥ pass
+        out.write("mem\n")
+        write_leading_trivia(unwrap_trivia(idx.for_union_shared_field(d_union, 2)), interner, mut out) ⊥ pass
+        out.write("shared\n")
+        write_leading_trivia(unwrap_trivia(idx.for_continuation(h_cont)), interner, mut out) ⊥ pass
+        out.write("else\n")
+        write_leading_trivia(unwrap_trivia(idx.for_continuation_def(d_catch)), interner, mut out) ⊥ pass
+        out.write("catch\n")
+        write_leading_trivia(unwrap_trivia(idx.entry_trivia()), interner, mut out) ⊥ pass
+        out.write("main\n")
+        write_leading_trivia(unwrap_trivia(idx.program_end_trivia()), interner, mut out) ⊥ pass
+        assert_bytes_equal(out.finish(), "# repeated\nitem\n# repeated\nstmt # repeated # repeated\n# repeated\nmem\n# repeated\nshared\n# repeated\nelse\n# repeated\ncatch\n# repeated\nmain\n# repeated\n")
+    }
+
+    test "newline-only attachments record blank-line facts without entering comment maps" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        mut pres.HirPresentation p ← pres.presentation_empty(u)
+        let pres.HirSourceAnchorId a_tight ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_blank ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_many ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a_def_blank ← pres.trivia_mint_anchor(mut p.trivia)
+        let ids.HirId h_tight ← ids.hir_id_new(u, 1)
+        let ids.HirId h_blank ← ids.hir_id_new(u, 2)
+        let ids.HirId h_many ← ids.hir_id_new(u, 3)
+        let ids.DefId d_blank ← ids.def_id_new(u, 4096)
+
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_tight, kind ← variant Statement, semantic ← variant Hir { id ← h_tight } }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_blank, kind ← variant Statement, semantic ← variant Hir { id ← h_blank } }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_many, kind ← variant Statement, semantic ← variant Hir { id ← h_many } }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a_def_blank, kind ← variant Member, semantic ← variant Def { id ← d_blank } }) ⊥ pass
+
+        pres.try_append_leading_trivia(mut p.trivia, a_tight, mk_nl()) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_blank, mk_nl()) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_blank, mk_nl()) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_many, mk_nl()) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_many, mk_nl()) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_many, mk_nl()) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_def_blank, mk_nl()) ⊥ pass
+        pres.try_append_leading_trivia(mut p.trivia, a_def_blank, mk_nl()) ⊥ pass
+
+        let TriviaIndex idx ← trivia_index_from_presentation(p)
+        assert idx.for_hir(h_tight) ⊨ none
+        assert ¬ idx.has_blank_line_before(h_tight)
+        assert idx.for_hir(h_blank) ⊨ none
+        assert idx.has_blank_line_before(h_blank)
+        assert idx.for_hir(h_many) ⊨ none
+        assert idx.has_blank_line_before(h_many)
+        assert idx.for_def(d_blank) ⊨ none
+        assert idx.has_blank_line_before_def(d_blank)
+    }
+
+    test "duplicate attachments overwrite earlier entries cleanly including blank-line transitions" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        mut symbol.Interner interner ← symbol.interner_new(u.value)
+        mut pres.HirPresentation p ← pres.presentation_empty(u)
+        let pres.HirSourceAnchorId a1 ← pres.trivia_mint_anchor(mut p.trivia)
+        let pres.HirSourceAnchorId a2 ← pres.trivia_mint_anchor(mut p.trivia)
+        let ids.HirId h1 ← ids.hir_id_new(u, 1)
+        let ids.HirId h2 ← ids.hir_id_new(u, 2)
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a1, kind ← variant Statement, semantic ← variant Hir { id ← h1 } }) ⊥ pass
+        pres.try_register_owner(mut p.trivia, pres.HirTriviaOwner { id ← a2, kind ← variant Statement, semantic ← variant Hir { id ← h2 } }) ⊥ pass
+
+        # Direct push simulates duplicate attachments for one anchor (last entry wins).
+        p.trivia.attachments.append(pres.HirTriviaAttachment { anchor ← a1, leading ← [mk_comment(mut interner, " old")], inline_trivia ← empty, trailing ← empty })
+        p.trivia.attachments.append(pres.HirTriviaAttachment { anchor ← a1, leading ← [mk_nl(), mk_nl()], inline_trivia ← empty, trailing ← empty })
+        p.trivia.attachments.append(pres.HirTriviaAttachment { anchor ← a2, leading ← [mk_nl(), mk_nl()], inline_trivia ← empty, trailing ← empty })
+        p.trivia.attachments.append(pres.HirTriviaAttachment { anchor ← a2, leading ← [mk_comment(mut interner, " new")], inline_trivia ← empty, trailing ← empty })
+
+        let TriviaIndex idx ← trivia_index_from_presentation(p)
+        assert idx.for_hir(h1) ⊨ none
+        assert idx.has_blank_line_before(h1)
+        assert ¬ idx.has_blank_line_before(h2)
+        assert_bytes_equal(render_leading(unwrap_trivia(idx.for_hir(h2)), interner), "# new\n")
+    }
+
+    test "block_has_trivia detects statement, tail, and block-end comments while ignoring blank lines" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        mut hir_mod.HirModule m ← hir_mod.module_new(u)
+        let span_mod.Span sp ← span_mod.span_default()
+        let pres.HirSourceAnchorId a_stmt ← pres.trivia_mint_anchor(mut m.presentation.trivia)
+        let pres.HirSourceAnchorId a_tail ← pres.trivia_mint_anchor(mut m.presentation.trivia)
+        let pres.HirSourceAnchorId a_end ← pres.trivia_mint_anchor(mut m.presentation.trivia)
+        let hir_mod.HirStmtId s_id ← hir_mod.module_add_pass_stmt(mut m, sp)
+        let hir_mod.HirStatement s ← hir_mod.module_stmt(m, s_id) ⊥ hir_mod.HirStatement { id ← s_id, hir_id ← ids.hir_id_new(u, 0), kind ← variant Pass, span ← sp }
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let hir_mod.HirExprId e_id ← hir_mod.module_add_int_literal(mut m, 1, i64_ty, sp) ⊥ hir_mod.HirExprId { unit ← u, index ← 0 }
+        let hir_mod.HirExpression e ← hir_mod.module_expr(m, e_id) ⊥ hir_mod.HirExpression { id ← e_id, hir_id ← ids.hir_id_new(u, 0), kind ← variant hir_mod.HirExpressionKind.Literal { lit ← variant hir_mod.HirLiteral.Int { value ← 1 } }, ty ← i64_ty, span ← sp }
+        let pres.HirBlockEnd b_end ← pres.HirBlockEnd { id ← a_end, span ← sp }
+        pres.try_register_block_end(mut m.presentation.trivia, b_end) ⊥ pass
+        let hir_mod.HirBlockId b_id ← hir_mod.module_add_block(mut m, [s_id], e_id, sp, b_end) ⊥ hir_mod.HirBlockId { unit ← u, index ← 0 }
+        let hir_mod.HirBlock blk ← hir_mod.module_block(m, b_id) ⊥ hir_mod.HirBlock { id ← b_id, stmts ← empty, tail_expr ← null, span ← sp, breakable ← null, end ← null }
+
+        pres.try_register_owner(mut m.presentation.trivia, pres.HirTriviaOwner { id ← a_stmt, kind ← variant Statement, semantic ← variant Hir { id ← s.hir_id } }) ⊥ pass
+        pres.try_register_owner(mut m.presentation.trivia, pres.HirTriviaOwner { id ← a_tail, kind ← variant Statement, semantic ← variant Hir { id ← e.hir_id } }) ⊥ pass
+        pres.try_register_owner(mut m.presentation.trivia, pres.HirTriviaOwner { id ← a_end, kind ← variant BlockEnd, semantic ← null }) ⊥ pass
+
+        # Blank line alone never prevents compacting a block.
+        pres.try_append_leading_trivia(mut m.presentation.trivia, a_stmt, mk_nl()) ⊥ pass
+        pres.try_append_leading_trivia(mut m.presentation.trivia, a_stmt, mk_nl()) ⊥ pass
+        let list<ids.HirId> block_stmt_hirs ← [s.hir_id]
+        let TriviaIndex blank_only ← trivia_index_from_presentation(m.presentation)
+        assert ¬ blank_only.block_has_trivia(block_stmt_hirs, e.hir_id, blk.end)
+
+        # Tail comment alone triggers block_has_trivia.
+        let pres.HirTrivia tail_comment ← mk_comment(mut m.interner, " tail")
+        pres.try_append_leading_trivia(mut m.presentation.trivia, a_tail, tail_comment) ⊥ pass
+        let TriviaIndex with_tail ← trivia_index_from_presentation(m.presentation)
+        assert with_tail.block_has_trivia(block_stmt_hirs, e.hir_id, blk.end)
+
+        # Block-end trailing comment triggers block_has_trivia.
+        mut pres.HirPresentation p_end ← pres.presentation_empty(u)
+        let pres.HirSourceAnchorId ae ← pres.trivia_mint_anchor(mut p_end.trivia)
+        let pres.HirBlockEnd end_rec ← pres.HirBlockEnd { id ← ae, span ← sp }
+        pres.try_register_block_end(mut p_end.trivia, end_rec) ⊥ pass
+        pres.try_register_owner(mut p_end.trivia, pres.HirTriviaOwner { id ← ae, kind ← variant BlockEnd, semantic ← null }) ⊥ pass
+        pres.try_append_trailing_trivia(mut p_end.trivia, ae, mk_trailing(mut m.interner, " end")) ⊥ pass
+        let TriviaIndex with_end ← trivia_index_from_presentation(p_end)
+        assert with_end.block_has_trivia(empty, null, end_rec)
+    }
+
+    test "unit isolation keeps successive program and test units independent" {
+        let ids.UnitId u_prog ← ids.unit_id_new(10)
+        let ids.UnitId u_test ← ids.unit_id_new(11)
+        mut symbol.Interner int_prog ← symbol.interner_new(u_prog.value)
+        mut symbol.Interner int_test ← symbol.interner_new(u_test.value)
+        mut pres.HirPresentation p_prog ← pres.presentation_empty(u_prog)
+        mut pres.HirPresentation p_test ← pres.presentation_empty(u_test)
+        let pres.HirSourceAnchorId ap ← pres.trivia_mint_anchor(mut p_prog.trivia)
+        let pres.HirSourceAnchorId at ← pres.trivia_mint_anchor(mut p_test.trivia)
+        assert ap.raw ≡ at.raw
+
+        let ids.HirId hp ← ids.hir_id_new(u_prog, 1)
+        let ids.HirId ht ← ids.hir_id_new(u_test, 1)
+        pres.try_register_owner(mut p_prog.trivia, pres.HirTriviaOwner { id ← ap, kind ← variant Item, semantic ← variant Hir { id ← hp } }) ⊥ pass
+        pres.try_register_owner(mut p_test.trivia, pres.HirTriviaOwner { id ← at, kind ← variant Item, semantic ← variant Hir { id ← ht } }) ⊥ pass
+        pres.try_append_leading_trivia(mut p_prog.trivia, ap, mk_comment(mut int_prog, " program unit")) ⊥ pass
+        pres.try_append_leading_trivia(mut p_test.trivia, at, mk_comment(mut int_test, " test unit")) ⊥ pass
+
+        let TriviaIndex idx_prog ← trivia_index_from_presentation(p_prog)
+        let TriviaIndex idx_test ← trivia_index_from_presentation(p_test)
+        assert idx_prog.for_anchor(at) ⊨ none
+        assert idx_test.for_anchor(ap) ⊨ none
+        assert idx_prog.for_hir(ht) ⊨ none
+        assert idx_test.for_hir(hp) ⊨ none
+        assert_bytes_equal(render_leading(unwrap_trivia(idx_prog.for_hir(hp)), int_prog), "# program unit\n")
+        assert_bytes_equal(render_leading(unwrap_trivia(idx_test.for_hir(ht)), int_test), "# test unit\n")
+    }
+}
+
+describe "boundary normalization and trivia emission" {
+    test "matches Rust write_leading_trivia blank-line collapse rules byte-for-byte" {
+        mut symbol.Interner interner ← symbol.interner_new(1)
+        assert_bytes_equal(render_leading(empty, interner), "")
+        assert_bytes_equal(render_leading([mk_nl()], interner), "")
+        assert_bytes_equal(render_leading([mk_nl(), mk_nl()], interner), "\n")
+
+        let list<pres.HirTrivia> before_run ← [mk_nl(), mk_nl(), mk_nl(), mk_nl(), mk_comment(mut interner, " after a run"), mk_nl()]
+        assert_bytes_equal(render_leading(before_run, interner), "\n# after a run\n")
+
+        let list<pres.HirTrivia> single_blank ← [mk_nl(), mk_nl(), mk_comment(mut interner, " one"), mk_nl()]
+        assert_bytes_equal(render_leading(single_blank, interner), "\n# one\n")
+
+        let list<pres.HirTrivia> no_blank ← [mk_nl(), mk_comment(mut interner, " none"), mk_nl()]
+        assert_bytes_equal(render_leading(no_blank, interner), "# none\n")
+
+        let list<pres.HirTrivia> between_run ← [mk_nl(), mk_comment(mut interner, " first"), mk_nl(), mk_nl(), mk_nl(), mk_comment(mut interner, " second"), mk_nl()]
+        assert_bytes_equal(render_leading(between_run, interner), "# first\n\n# second\n")
+
+        let list<pres.HirTrivia> after_run ← [mk_nl(), mk_comment(mut interner, " note"), mk_nl(), mk_nl(), mk_nl(), mk_nl()]
+        assert_bytes_equal(render_leading(after_run, interner), "# note\n\n")
+
+        assert_bytes_equal(render_leading_indented(between_run, interner), "    # first\n\n    # second\n")
+    }
+
+    test "at_file_start, without_following_annotation, and trim_boundary_newlines preserve interiors" {
+        mut symbol.Interner interner ← symbol.interner_new(1)
+        let list<pres.HirTrivia> head ← [mk_nl(), mk_nl(), mk_comment(mut interner, " head"), mk_nl()]
+        assert_bytes_equal(render_leading(at_file_start(head), interner), "# head\n")
+        assert at_file_start([mk_nl(), mk_nl()]).length() ≡ 0
+        assert at_file_start(empty).length() ≡ 0
+
+        let list<pres.HirTrivia> before_ann ← [mk_nl(), mk_comment(mut interner, " before ann"), mk_nl()]
+        let list<pres.HirTrivia> stripped ← without_following_annotation(before_ann)
+        assert stripped.length() ≡ 2
+        assert_bytes_equal(render_leading(stripped, interner), "# before ann\n")
+        assert without_following_annotation([mk_comment(mut interner, " bare")]).length() ≡ 1
+        assert without_following_annotation(empty).length() ≡ 0
+
+        let list<pres.HirTrivia> wrapped ← [mk_nl(), mk_nl(), mk_comment(mut interner, " p1"), mk_nl(), mk_nl(), mk_nl(), mk_comment(mut interner, " p2"), mk_nl(), mk_nl()]
+        assert_bytes_equal(render_leading(trim_boundary_newlines(wrapped, true, true), interner), "# p1\n\n# p2\n")
+        assert_bytes_equal(render_leading(trim_boundary_newlines(wrapped, true, false), interner), "# p1\n\n# p2\n\n")
+        assert_bytes_equal(render_leading(trim_boundary_newlines(wrapped, false, true), interner), "\n# p1\n\n# p2\n")
+        assert trim_boundary_newlines([mk_nl(), mk_nl()], true, true).length() ≡ 0
+    }
+
+    test "write_inline_trivia and write_trailing_trivia emit exact bytes without merging comments" {
+        mut symbol.Interner interner ← symbol.interner_new(1)
+        assert_bytes_equal(render_inline("let x ← 1", [mk_inline(mut interner, " note")], interner), "let x ← 1 # note")
+        assert_bytes_equal(render_inline("let x ← 1", [mk_inline(mut interner, " note"), mk_nl()], interner), "let x ← 1 # note\n")
+        assert_bytes_equal(render_inline("let x ← 1", [mk_inline(mut interner, " a"), mk_inline(mut interner, " b")], interner), "let x ← 1 # a\n# b")
+        assert_bytes_equal(render_inline("", [mk_inline(mut interner, " solo")], interner), "# solo")
+
+        assert_bytes_equal(render_trailing("let x ← 1", [mk_trailing(mut interner, " end")], interner), "let x ← 1 # end\n")
+        assert_bytes_equal(render_trailing("let x ← 1", [mk_trailing(mut interner, " end"), mk_nl()], interner), "let x ← 1 # end\n")
+        assert_bytes_equal(render_trailing("let x ← 1\n", [mk_trailing(mut interner, " end")], interner), "let x ← 1\n# end\n")
+        assert_bytes_equal(render_trailing("let x ← 1", [mk_trailing(mut interner, " first"), mk_nl(), mk_comment(mut interner, " second"), mk_nl()], interner), "let x ← 1 # first\n# second\n")
+        assert_bytes_equal(render_trailing("let x ← 1", [mk_comment(mut interner, " next line"), mk_nl()], interner), "let x ← 1\n# next line\n")
+    }
+
+    test "foreign or out-of-range comment symbols fail cleanly via SymbolError" {
+        mut symbol.Interner int_a ← symbol.interner_new(1)
+        let symbol.Interner int_b ← symbol.interner_new(2)
+        let pres.HirTrivia foreign ← mk_comment(mut int_a, " from a")
+        mut w.CodeWriter out ← w.new_writer()
+        mut bool saw_foreign ← false
+
+        do {
+            write_leading_trivia([foreign], int_b, mut out)
+        }
+        catch err {
+            match err {
+                case symbol.SymbolError.ForeignUnit let ?, ?, ? then saw_foreign ← true
+                case symbol.SymbolError.OutOfBounds let ?, ?, ?, ? then assert false
+            }
+        }
+
+        assert saw_foreign
+        assert out.finish() ≡ ""
+
+        let pres.HirTrivia oob ← variant CommentLine { text ← symbol.symbol_new(2, 99), span ← span_mod.span_default() }
+        mut bool saw_oob ← false
+
+        do {
+            write_inline_trivia([oob], int_b, mut out)
+        }
+        catch err {
+            match err {
+                case symbol.SymbolError.ForeignUnit let ?, ?, ? then assert false
+                case symbol.SymbolError.OutOfBounds let ?, ?, ?, ? then saw_oob ← true
+            }
+        }
+
+        assert saw_oob
+    }
+}
