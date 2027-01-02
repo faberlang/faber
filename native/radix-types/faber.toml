@@ -1,0 +1,19 @@
+[package]
+name = "radix_types"
+version = "0.1.0"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[library]
+provider = "radix_types"
+
+[locale]
+locale = "en"
+
+[format]
+style = "common"

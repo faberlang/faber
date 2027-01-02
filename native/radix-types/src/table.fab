@@ -1,0 +1,1848 @@
++++ toml
+locale = "en"
+
++++ faber
+# Unit-local type table, structural interning, snapshot reset (#5253), and observed-group bounds (#5244).
+# Mirrors crates/radix-types/src/{types,observed_group}.rs and types/{model,table_core}.rs at 8fb987073.
+# No string interner or parser dependency; display spellings stay separate from structural identity.
+import from "./ids"
+
+const unsigned MAX_KEY_PEEL_STEPS = 64
+const unsigned I64_MAX_UNSIGNED = 9223372036854775807
+const i128 I128_MAX = 170141183460469231731687303715884105727
+
+fn i128_min() → i128 {
+    return -I128_MAX - 1
+}
+
+@ public
+enum Primitive {
+    String,
+    Int,
+    Float,
+    Bool,
+    None,
+    Void,
+    Never,
+    Unknown,
+    Bytes,
+    Regex,
+    Match,
+    Json,
+    Value,
+    Ascii,
+    Instant,
+    Signed,
+    Unsigned,
+    Decimal
+}
+
+@ public
+enum IntPolicy {
+    IntTrapping,
+    IntWrapping,
+    IntSaturating
+}
+
+@ public
+enum FloatPolicy {
+    FloatTrapping,
+    FloatSaturating
+}
+
+@ public
+enum InstantPrecision {
+    Millis,
+    Micros,
+    Nanos
+}
+
+@ public
+enum SemanticMutability {
+    Immutable,
+    Mutable,
+    Own,
+    Copy
+}
+
+@ public
+enum HeapDirection {
+    Ascending,
+    Descending
+}
+
+@ public
+union NumericWidth {
+    I8,
+    I16,
+    I32,
+    I64,
+    SignedBits {
+        u16 bits
+    },
+    U8,
+    U16,
+    U32,
+    U64,
+    UnsignedBits {
+        u16 bits
+    },
+    F16,
+    BF16,
+    F32,
+    F64,
+    D64,
+    Inf,
+    FloatBits {
+        u16 sign
+        u16 exp
+        u16 mant
+    },
+    DecimalBits {
+        u16 width
+        u16 scale
+    }
+}
+
+@ public
+union BitsWidth {
+    B8,
+    B16,
+    B32,
+    B64,
+    Width {
+        u16 bits
+    }
+}
+
+@ public
+class RecordFieldKey {
+    let u32 symbol_raw
+    let u32 type_index
+}
+
+@ public
+union IndexExpr {
+    Literal {
+        u64 value
+    },
+    IndexParam {
+        u32 symbol_raw
+    },
+    LengthRange {
+        u64 min
+        bool has_max
+        u64 max
+        bool inclusive
+    },
+    Affine {
+        u32 base
+        signed offset
+    },
+    IndexTuple {
+        list<u32> elems
+    },
+    IndexInfer {
+        u32 var_id
+    },
+    Unspecified
+}
+
+@ public
+union TypeForm {
+    Prim {
+        Primitive prim
+    },
+    Error,
+    Rational,
+    SizedNumeric {
+        Primitive prim
+        NumericWidth width
+    },
+    Bits {
+        BitsWidth width
+    },
+    ModularWord {
+        NumericWidth width
+    },
+    SaturatingWord {
+        NumericWidth width
+    },
+    RangedInt {
+        IntPolicy policy
+        NumericWidth width
+        i128 lo
+        i128 hi
+    },
+    PolicyFloat {
+        FloatPolicy policy
+        NumericWidth width
+    },
+    RangedFloat {
+        FloatPolicy policy
+        NumericWidth width
+        u64 lo_bits
+        u64 hi_bits
+        bool hi_inclusive
+    },
+    SizedInstant {
+        InstantPrecision precision
+    },
+    Array {
+        u32 elem
+    },
+    BoundedArray {
+        u32 elem
+        u32 cap_idx
+    },
+    RangedArray {
+        u32 elem
+        u64 min
+        bool has_max
+        u64 max
+    },
+    Queue {
+        u32 elem
+    },
+    Stack {
+        u32 elem
+    },
+    Set {
+        u32 elem
+    },
+    Map {
+        u32 key
+        u32 val
+    },
+    Ledger {
+        u32 key
+        u32 val
+    },
+    Option {
+        u32 inner
+    },
+    Promise {
+        u32 inner
+    },
+    PromiseFailable {
+        u32 ok
+        u32 err
+    },
+    Cursor {
+        u32 elem
+    },
+    AsyncCursor {
+        u32 elem
+        u32 err
+    },
+    Atomic {
+        u32 inner
+    },
+    Complex {
+        u32 component
+    },
+    Ref {
+        SemanticMutability mutability
+        u32 inner
+    },
+    Struct {
+        u32 def_raw
+    },
+    Enum {
+        u32 def_raw
+    },
+    Interface {
+        u32 def_raw
+    },
+    Space {
+        u32 def_raw
+    },
+    Alias {
+        u32 def_raw
+        u32 target
+    },
+    Tuple {
+        list<u32> members
+    },
+    Record {
+        list<RecordFieldKey> fields
+    },
+    Union {
+        list<u32> members
+    },
+    Intersection {
+        list<u32> members
+    },
+    Tensor {
+        u32 elem
+        u32 shape_idx
+    },
+    Vector {
+        u32 elem
+        u32 shape_idx
+    },
+    Matrix {
+        u32 elem
+        u32 shape_idx
+    },
+    Heap {
+        u32 elem
+        bool has_cap
+        u32 cap_idx
+        HeapDirection direction
+    },
+    Func {
+        list<u32> params
+        u32 ret
+        bool has_err
+        u32 err
+        bool is_async
+        bool is_generator
+        bool is_pure
+        bool is_readonly
+        bool is_static
+        bool is_capturing
+    },
+    Param {
+        u32 symbol_raw
+    },
+    Infer {
+        u32 var_id
+    },
+    InferUnion {
+        u32 var_id
+    }
+}
+
+@ public
+class AbsenceAwarePredicate {
+    let bool lhs
+    let bool rhs
+}
+
+@ public
+enum ObservedGroupKeyError {
+    NullableKey,
+    UnionKey,
+    UnboundedInteger,
+    WidthExceedsI128,
+    NotSupportedInteger,
+    AliasCycle
+}
+
+@ public
+union TypeTableError {
+    TableForeignUnit {
+        unsigned expected_unit
+        unsigned actual_unit
+    },
+    TableOutOfRange {
+        u32 id
+        unsigned len
+    },
+    TableInvalidDefId {
+        u32 raw
+    },
+    SentinelHirId {
+        u32 raw
+    },
+    CyclicAlias {
+        u32 id
+    },
+    SnapshotMissingPrimitive {
+        u32 tag
+    },
+    SnapshotOutOfBounds {
+        unsigned entry_index
+    },
+    SnapshotInvalidShape {
+        u32 index
+    },
+    InvalidInputBound {
+        unsigned input_bound
+    },
+    KeyTypeRejected {
+        ObservedGroupKeyError reason
+    },
+    KeyOutOfWidthRange {
+        i128 key
+    },
+    CapacityExceeded {
+        unsigned input_bound
+    },
+    SlotOutOfRange {
+        unsigned slot
+        unsigned len
+    },
+    SlotAbsent {
+        unsigned slot
+    },
+    AbsentKey {
+        i128 key
+    },
+    Overflow
+}
+
+@ public
+class TypeTable {
+    let ids.UnitId unit
+    mut list<TypeForm> entries
+    mut map<string, u32> intern_map
+    mut list<IndexExpr> indices
+    mut map<u32, AbsenceAwarePredicate> absence_aware_predicates
+    mut u32 next_index_var
+    mut u64 authored_bits
+    mut bool authored_page_width
+    mut bool has_next_imported_refinement
+    mut u32 next_imported_space_refinement
+}
+
+@ public
+class TypeTableSnapshot {
+    let ids.UnitId unit
+    let list<TypeForm> entries
+    let list<IndexExpr> indices
+    let u32 next_index_var
+    let u64 authored_bits
+    let bool authored_page_width
+}
+
+@ public
+class ObservedGroupKeyTable {
+    let ids.TypeId key_ty
+    let NumericWidth key_width
+    let unsigned input_bound
+    mut list<i128> keys
+    mut map<i128, unsigned> slot_by_key
+}
+
+@ public
+class SlotInternResult {
+    let unsigned slot
+    let bool is_new
+}
+
+@ public
+class SlotEntryI64 {
+    let i128 key
+    let i64 value
+}
+
+@ public
+class ObservedGroupFieldI64 {
+    mut ObservedGroupKeyTable key_table
+    mut list<i64 ∪ none> values
+    mut list<u8> present_bits
+    mut unsigned present_count
+}
+
+# Exact seeding order from crates/radix-types/src/types.rs REQUIRED_PRIMITIVES.
+@ public
+fn required_primitives() → list<Primitive> {
+    return [String, Int, Float, Bool, None, Void, Never, Unknown, Bytes, Regex, Match, Json, Value, Ascii, Instant, Signed, Unsigned, Decimal]
+}
+
+@ public
+fn primitive_tag(Primitive prim) → u32 {
+    match prim {
+        case String then return 0
+        case Int then return 1
+        case Float then return 2
+        case Bool then return 3
+        case None then return 4
+        case Void then return 5
+        case Never then return 6
+        case Unknown then return 7
+        case Bytes then return 8
+        case Regex then return 9
+        case Match then return 10
+        case Json then return 11
+        case Value then return 12
+        case Ascii then return 13
+        case Instant then return 14
+        case Signed then return 15
+        case Unsigned then return 16
+        case Decimal then return 17
+    }
+}
+
+# Display spelling helper, strictly separate from TypeId identity and intern keys.
+@ public
+fn primitive_canonical_name(Primitive prim) → string {
+    match prim {
+        case Ascii then return "ascii"
+        case String then return "textus"
+        case Int then return "numerus"
+        case Float then return "fractus"
+        case Bool then return "bivalens"
+        case None then return "nihil"
+        case Void then return "vacuum"
+        case Never then return "numquam"
+        case Unknown then return "ignotum"
+        case Bytes then return "lista<b8>"
+        case Regex then return "regex"
+        case Match then return "match"
+        case Json then return "json"
+        case Value then return "valor"
+        case Instant then return "instans"
+        case Signed then return "signatus"
+        case Unsigned then return "insignatus"
+        case Decimal then return "decimalis"
+    }
+}
+
+fn int_policy_tag(IntPolicy p) → string {
+    match p {
+        case IntTrapping then return "0"
+        case IntWrapping then return "1"
+        case IntSaturating then return "2"
+    }
+}
+
+fn float_policy_tag(FloatPolicy p) → string {
+    match p {
+        case FloatTrapping then return "0"
+        case FloatSaturating then return "1"
+    }
+}
+
+fn instant_precision_tag(InstantPrecision p) → string {
+    match p {
+        case Millis then return "0"
+        case Micros then return "1"
+        case Nanos then return "2"
+    }
+}
+
+fn mutability_tag(SemanticMutability m) → string {
+    match m {
+        case Immutable then return "0"
+        case Mutable then return "1"
+        case Own then return "2"
+        case Copy then return "3"
+    }
+}
+
+fn heap_direction_tag(HeapDirection d) → string {
+    match d {
+        case Ascending then return "0"
+        case Descending then return "1"
+    }
+}
+
+fn numeric_width_key(NumericWidth w) → string {
+    match w {
+        case I8 then return "0"
+        case I16 then return "1"
+        case I32 then return "2"
+        case I64 then return "3"
+        case SignedBits let bits then return "4:§"(bits)
+        case U8 then return "5"
+        case U16 then return "6"
+        case U32 then return "7"
+        case U64 then return "8"
+        case UnsignedBits let bits then return "9:§"(bits)
+        case F16 then return "10"
+        case BF16 then return "11"
+        case F32 then return "12"
+        case F64 then return "13"
+        case D64 then return "14"
+        case Inf then return "15"
+        case FloatBits let sign, exp, mant then return "16:§:§:§"(sign, exp, mant)
+        case DecimalBits let width, scale then return "17:§:§"(width, scale)
+    }
+}
+
+fn bits_width_value(BitsWidth w) → u16 {
+    match w {
+        case B8 then return 8
+        case B16 then return 16
+        case B32 then return 32
+        case B64 then return 64
+        case Width let bits then return bits
+    }
+}
+
+fn join_u32_list(list<u32> values) → string {
+    mut list<string> parts ← empty
+
+    for from values let v {
+        parts.append("§"(v))
+    }
+
+    return "§:§"(values.length(), parts.join(","))
+}
+
+fn join_record_fields(list<RecordFieldKey> fields) → string {
+    mut list<string> parts ← empty
+
+    for from fields let f {
+        parts.append("§=§"(f.symbol_raw, f.type_index))
+    }
+
+    return "§:§"(fields.length(), parts.join(","))
+}
+
+fn bool_tag(bool v) → string {
+    if v then return "1"
+
+    return "0"
+}
+
+fn canonical_u32_list(list<u32> values) → list<u32> {
+    return sort via asc from values let v {
+        return v
+    }
+}
+
+fn canonical_record_fields(list<RecordFieldKey> fields) → list<RecordFieldKey> {
+    return sort via asc from fields let f {
+        return f.symbol_raw
+    }
+}
+
+fn canonicalize_form(TypeForm form) → TypeForm {
+    match form {
+        case Union let members then return variant Union { members ← canonical_u32_list(members) }
+        case Intersection let members then return variant Intersection { members ← canonical_u32_list(members) }
+        case Record let fields then return variant Record { fields ← canonical_record_fields(fields) }
+        default then return form
+    }
+}
+
+fn key_scalar_forms(TypeForm form) → string ∪ none {
+    match form {
+        case Prim let prim then return "P:§"(primitive_tag(prim))
+        case Error then return "E"
+        case Rational then return "R"
+        case SizedNumeric let prim, width then return "SN:§:§"(primitive_tag(prim), numeric_width_key(width))
+        case Bits let width then return "BW:§"(bits_width_value(width))
+        case ModularWord let width then return "MW:§"(numeric_width_key(width))
+        case SaturatingWord let width then return "SW:§"(numeric_width_key(width))
+        case RangedInt let policy, width, lo, hi then return "RI:§:§:§:§"(int_policy_tag(policy), numeric_width_key(width), lo, hi)
+        case PolicyFloat let policy, width then return "PF:§:§"(float_policy_tag(policy), numeric_width_key(width))
+        case RangedFloat let policy, width, lo_bits, hi_bits, hi_inclusive then return "RF:§:§:§:§:§"(float_policy_tag(policy), numeric_width_key(width), lo_bits, hi_bits, bool_tag(hi_inclusive))
+        case SizedInstant let precision then return "SI:§"(instant_precision_tag(precision))
+        case Param let symbol_raw then return "TP:§"(symbol_raw)
+        case Infer let var_id then return "IN:§"(var_id)
+        case InferUnion let var_id then return "IU:§"(var_id)
+        default then return null
+    }
+}
+
+fn key_container_forms(TypeForm form) → string ∪ none {
+    match form {
+        case Array let elem then return "AR:§"(elem)
+        case BoundedArray let elem, cap_idx then return "BA:§:§"(elem, cap_idx)
+        case RangedArray let elem, min, has_max, max then return "RA:§:§:§:§"(elem, min, bool_tag(has_max), max)
+        case Queue let elem then return "QU:§"(elem)
+        case Stack let elem then return "ST:§"(elem)
+        case Set let elem then return "SE:§"(elem)
+        case Map let key, val then return "MP:§:§"(key, val)
+        case Ledger let key, val then return "LG:§:§"(key, val)
+        case Option let inner then return "OP:§"(inner)
+        case Promise let inner then return "PR:§"(inner)
+        case PromiseFailable let ok, err then return "PE:§:§"(ok, err)
+        case Cursor let elem then return "CU:§"(elem)
+        case AsyncCursor let elem, err then return "AC:§:§"(elem, err)
+        case Atomic let inner then return "AT:§"(inner)
+        case Complex let component then return "CX:§"(component)
+        case Ref let mutability, inner then return "REF:§:§"(mutability_tag(mutability), inner)
+        default then return null
+    }
+}
+
+fn key_compound_forms(TypeForm form) → string {
+    match form {
+        case Struct let def_raw then return "NS:§"(def_raw)
+        case Enum let def_raw then return "NE:§"(def_raw)
+        case Interface let def_raw then return "NI:§"(def_raw)
+        case Space let def_raw then return "SP:§"(def_raw)
+        case Alias let def_raw, target then return "AL:§:§"(def_raw, target)
+        case Tuple let members then return "TU:§"(join_u32_list(members))
+        case Record let fields then return "RC:§"(join_record_fields(fields))
+        case Union let members then return "UN:§"(join_u32_list(members))
+        case Intersection let members then return "IS:§"(join_u32_list(members))
+        case Tensor let elem, shape_idx then return "TE:§:§"(elem, shape_idx)
+        case Vector let elem, shape_idx then return "VE:§:§"(elem, shape_idx)
+        case Matrix let elem, shape_idx then return "MX:§:§"(elem, shape_idx)
+        case Heap let elem, has_cap, cap_idx, direction then return "HP:§:§:§:§"(elem, bool_tag(has_cap), cap_idx, heap_direction_tag(direction))
+        case Func let params, ret, has_err, err, is_async, is_generator, is_pure, is_readonly, is_static, is_capturing then return "FN:§:§:§:§:§:§:§:§:§:§"(join_u32_list(params), ret, bool_tag(has_err), err, bool_tag(is_async), bool_tag(is_generator), bool_tag(is_pure), bool_tag(is_readonly), bool_tag(is_static), bool_tag(is_capturing))
+        default then return ""
+    }
+}
+
+# Injective internal hash-cons key over canonicalized TypeForm; never used for display.
+@ public
+fn structural_key(TypeForm form) → string {
+    let TypeForm canon ← canonicalize_form(form)
+    let string ∪ none scalar ← key_scalar_forms(canon)
+
+    if scalar ⊭ none then return scalar
+
+    let string ∪ none container ← key_container_forms(canon)
+
+    if container ⊭ none then return container
+
+    return key_compound_forms(canon)
+}
+
+fn bits_mask_for(BitsWidth w) → u64 {
+    let u16 bits ← bits_width_value(w)
+
+    if bits ≺ 1 or bits ≻ 64 {
+        return 0
+    }
+
+    return 1 ∷ u64 ⇐ (bits - 1)
+}
+
+@ public
+fn table_new(ids.UnitId unit) → TypeTable {
+    mut TypeTable t ← TypeTable { unit ← unit, entries ← empty, intern_map ← empty, indices ← empty, absence_aware_predicates ← empty, next_index_var ← 0, authored_bits ← 0, authored_page_width ← false, has_next_imported_refinement ← true, next_imported_space_refinement ← ids.IMPORTED_SPACE_REFINEMENT_START }
+
+    for from required_primitives() let prim {
+        let ids.TypeId ? ← table_intern(mut t, variant Prim { prim ← prim })
+    }
+
+    return t
+}
+
+@ public
+fn table_unit(TypeTable t) → ids.UnitId {
+    return t.unit
+}
+
+@ public
+fn table_type_count(TypeTable t) → unsigned {
+    return t.entries.length()
+}
+
+@ public
+fn table_primitive(TypeTable t, Primitive prim) → ids.TypeId {
+    return ids.type_id_new(t.unit, primitive_tag(prim))
+}
+
+@ public
+fn table_intern(mut TypeTable t, TypeForm form) → ids.TypeId {
+    match form {
+        case Bits let width {
+            {
+                let u64 mask ← bits_mask_for(width)
+
+                if mask ≻ 0 and (t.authored_bits / mask) % 2 ≡ 0 {
+                    t.authored_bits ← t.authored_bits + mask
+                }
+
+                if bits_width_value(width) ≡ 1024 {
+                    t.authored_page_width ← true
+                }
+            }
+        }
+        default {}
+    }
+
+    let TypeForm canon ← canonicalize_form(form)
+    let string key ← structural_key(canon)
+    let u32 ∪ none existing ← t.intern_map.get(key)
+
+    if existing ⊭ none then return ids.type_id_new(t.unit, existing)
+
+    let unsigned raw_len ← t.entries.length()
+    let u32 new_index ↤ raw_len ⊥ 0
+    assert new_index ↦ unsigned ≡ raw_len
+    t.entries.append(canon)
+    t.intern_map[key] ← new_index
+    return ids.type_id_new(t.unit, new_index)
+}
+
+@ public
+fn table_error(mut TypeTable t) → ids.TypeId {
+    return table_intern(mut t, variant Error)
+}
+
+@ public
+fn table_intern_index(mut TypeTable t, IndexExpr expr) → ids.IndexId {
+    let unsigned raw_len ← t.indices.length()
+    let u32 new_index ↤ raw_len ⊥ 0
+    assert new_index ↦ unsigned ≡ raw_len
+    t.indices.append(expr)
+    return ids.index_id_new(t.unit, new_index)
+}
+
+@ public
+fn table_get(TypeTable t, ids.TypeId id) → TypeForm ⇥ TypeTableError {
+    if id.unit.value ≢ t.unit.value then throw variant TableForeignUnit { expected_unit ← t.unit.value, actual_unit ← id.unit.value }
+
+    let unsigned len ← t.entries.length()
+    reject id.index ≽ len throw variant TableOutOfRange { id ← id.index, len ← len }
+    return t.entries[id.index]
+}
+
+@ public
+fn table_get_index(TypeTable t, ids.IndexId id) → IndexExpr ⇥ TypeTableError {
+    if id.unit.value ≢ t.unit.value then throw variant TableForeignUnit { expected_unit ← t.unit.value, actual_unit ← id.unit.value }
+
+    let unsigned len ← t.indices.length()
+    reject id.index ≽ len throw variant TableOutOfRange { id ← id.index, len ← len }
+    return t.indices[id.index]
+}
+
+@ public
+fn table_find_interned(TypeTable t, TypeForm form) → ids.TypeId ∪ none {
+    let string key ← structural_key(form)
+    let u32 ∪ none existing ← t.intern_map.get(key)
+
+    if existing ⊨ none then return null
+
+    return ids.type_id_new(t.unit, existing)
+}
+
+@ public
+fn table_find_struct(TypeTable t, ids.DefId def_id) → ids.TypeId ∪ none ⇥ TypeTableError {
+    if def_id.unit.value ≢ t.unit.value then throw variant TableForeignUnit { expected_unit ← t.unit.value, actual_unit ← def_id.unit.value }
+
+    reject ids.def_id_is_invalid(def_id) throw variant TableInvalidDefId { raw ← def_id.raw }
+    return table_find_interned(t, variant Struct { def_raw ← def_id.raw })
+}
+
+@ public
+fn table_peel_alias(TypeTable t, ids.TypeId id) → ids.TypeId ⇥ TypeTableError {
+    mut ids.TypeId current ← id
+    mut set<u32> seen ← empty
+
+    for ∞ {
+        let TypeForm form ← table_get(t, current)
+
+        match form {
+            case Alias let ?, target {
+                {
+                    if current.index ∈ seen then throw variant CyclicAlias { id ← current.index }
+
+                    seen.add(current.index)
+                    current ← ids.type_id_new(t.unit, target)
+                }
+            }
+            default then return current
+        }
+    }
+}
+
+fn scalar_coerce_key(TypeForm form) → unsigned ∪ none {
+    match form {
+        case Prim let prim {
+            {
+                match prim {
+                    case Int or Signed then return 1
+                    case Unsigned then return 2
+                    case Decimal then return 3
+                    case Float then return 4
+                    default then return null
+                }
+            }
+        }
+        case SizedNumeric let prim, width {
+            {
+                match prim {
+                    case Int {
+                        {
+                            match width {
+                                case I64 then return 1
+                                case U64 then return 2
+                                case D64 then return 3
+                                default then return null
+                            }
+                        }
+                    }
+                    case Float {
+                        {
+                            match width {
+                                case F64 then return 4
+                                default then return null
+                            }
+                        }
+                    }
+                    default then return null
+                }
+            }
+        }
+        default then return null
+    }
+}
+
+@ public
+fn table_equals(TypeTable t, ids.TypeId a, ids.TypeId b) → bool ⇥ TypeTableError {
+    let ids.TypeId pa ← table_peel_alias(t, a)
+    let ids.TypeId pb ← table_peel_alias(t, b)
+
+    if pa.index ≡ pb.index then return true
+
+    let TypeForm fa ← table_get(t, pa)
+    let TypeForm fb ← table_get(t, pb)
+    let unsigned ∪ none ca ← scalar_coerce_key(fa)
+    let unsigned ∪ none cb ← scalar_coerce_key(fb)
+
+    if ca ⊭ none and cb ⊭ none {
+        return ca ≡ cb
+    }
+
+    return structural_key(fa) ≡ structural_key(fb)
+}
+
+# Transient absence-aware predicate facts (#5253 / #5230), never serialized.
+@ public
+fn table_record_absence_predicate(mut TypeTable t, ids.HirId pred_id, bool lhs, bool rhs) → void ⇥ TypeTableError {
+    if pred_id.unit.value ≢ t.unit.value then throw variant TableForeignUnit { expected_unit ← t.unit.value, actual_unit ← pred_id.unit.value }
+
+    reject ids.hir_id_is_sentinel(pred_id) throw variant SentinelHirId { raw ← pred_id.raw }
+    t.absence_aware_predicates[pred_id.raw] ← AbsenceAwarePredicate { lhs ← lhs, rhs ← rhs }
+}
+
+@ public
+fn table_get_absence_predicate(TypeTable t, ids.HirId pred_id) → AbsenceAwarePredicate ∪ none ⇥ TypeTableError {
+    if pred_id.unit.value ≢ t.unit.value then throw variant TableForeignUnit { expected_unit ← t.unit.value, actual_unit ← pred_id.unit.value }
+
+    return t.absence_aware_predicates.get(pred_id.raw)
+}
+
+@ public
+fn table_absence_predicate_count(TypeTable t) → unsigned {
+    return t.absence_aware_predicates.length()
+}
+
+@ public
+fn table_next_imported_space_refinement(mut TypeTable t) → u32 ∪ none {
+    if ¬ t.has_next_imported_refinement then return null
+
+    let u32 current ← t.next_imported_space_refinement
+
+    if current ≡ 0 {
+        t.has_next_imported_refinement ← false
+    }
+    else {
+        t.next_imported_space_refinement ← current - 1
+    }
+
+    return current
+}
+
+@ public
+fn table_snapshot(TypeTable t) → TypeTableSnapshot {
+    mut list<TypeForm> entries_copy ← empty
+
+    for from t.entries let entry {
+        entries_copy.append(entry)
+    }
+
+    mut list<IndexExpr> indices_copy ← empty
+
+    for from t.indices let idx {
+        indices_copy.append(idx)
+    }
+
+    return TypeTableSnapshot { unit ← t.unit, entries ← entries_copy, indices ← indices_copy, next_index_var ← t.next_index_var, authored_bits ← t.authored_bits, authored_page_width ← t.authored_page_width }
+}
+
+fn check_type_ref(u32 id, unsigned types_len, unsigned entry_idx) → void ⇥ TypeTableError {
+    reject id ≽ types_len throw variant SnapshotOutOfBounds { entry_index ← entry_idx }
+}
+
+fn check_index_ref(u32 id, unsigned indices_len, unsigned entry_idx) → void ⇥ TypeTableError {
+    reject id ≽ indices_len throw variant SnapshotOutOfBounds { entry_index ← entry_idx }
+}
+
+fn check_type_list_refs(list<u32> ids_list, unsigned types_len, unsigned entry_idx) → void ⇥ TypeTableError {
+    for from ids_list let member {
+        check_type_ref(member, types_len, entry_idx)
+    }
+}
+
+fn check_form_refs_container(TypeForm form, unsigned types_len, unsigned indices_len, unsigned entry_idx) → void ⇥ TypeTableError {
+    match form {
+        case Array let elem then check_type_ref(elem, types_len, entry_idx)
+        case BoundedArray let elem, cap_idx {
+            {
+                check_type_ref(elem, types_len, entry_idx)
+                check_index_ref(cap_idx, indices_len, entry_idx)
+            }
+        }
+        case RangedArray let elem, ?, ?, ? then check_type_ref(elem, types_len, entry_idx)
+        case Queue let elem then check_type_ref(elem, types_len, entry_idx)
+        case Stack let elem then check_type_ref(elem, types_len, entry_idx)
+        case Set let elem then check_type_ref(elem, types_len, entry_idx)
+        case Map let key, val {
+            {
+                check_type_ref(key, types_len, entry_idx)
+                check_type_ref(val, types_len, entry_idx)
+            }
+        }
+        case Ledger let key, val {
+            {
+                check_type_ref(key, types_len, entry_idx)
+                check_type_ref(val, types_len, entry_idx)
+            }
+        }
+        case Option let inner then check_type_ref(inner, types_len, entry_idx)
+        case Promise let inner then check_type_ref(inner, types_len, entry_idx)
+        case PromiseFailable let ok, err {
+            {
+                check_type_ref(ok, types_len, entry_idx)
+                check_type_ref(err, types_len, entry_idx)
+            }
+        }
+        case Cursor let elem then check_type_ref(elem, types_len, entry_idx)
+        case AsyncCursor let elem, err {
+            {
+                check_type_ref(elem, types_len, entry_idx)
+                check_type_ref(err, types_len, entry_idx)
+            }
+        }
+        case Atomic let inner then check_type_ref(inner, types_len, entry_idx)
+        case Complex let component then check_type_ref(component, types_len, entry_idx)
+        case Ref let ?, inner then check_type_ref(inner, types_len, entry_idx)
+        default {}
+    }
+}
+
+fn check_form_refs_compound(TypeForm form, unsigned types_len, unsigned indices_len, unsigned entry_idx) → void ⇥ TypeTableError {
+    match form {
+        case Alias let ?, target then check_type_ref(target, types_len, entry_idx)
+        case Tuple let members then check_type_list_refs(members, types_len, entry_idx)
+        case Union let members then check_type_list_refs(members, types_len, entry_idx)
+        case Intersection let members then check_type_list_refs(members, types_len, entry_idx)
+        case Record let fields {
+            {
+                for from fields let f {
+                    check_type_ref(f.type_index, types_len, entry_idx)
+                }
+            }
+        }
+        case Tensor let elem, shape_idx {
+            {
+                check_type_ref(elem, types_len, entry_idx)
+                check_index_ref(shape_idx, indices_len, entry_idx)
+            }
+        }
+        case Vector let elem, shape_idx {
+            {
+                check_type_ref(elem, types_len, entry_idx)
+                check_index_ref(shape_idx, indices_len, entry_idx)
+            }
+        }
+        case Matrix let elem, shape_idx {
+            {
+                check_type_ref(elem, types_len, entry_idx)
+                check_index_ref(shape_idx, indices_len, entry_idx)
+            }
+        }
+        case Heap let elem, has_cap, cap_idx, ? {
+            {
+                check_type_ref(elem, types_len, entry_idx)
+
+                if has_cap {
+                    check_index_ref(cap_idx, indices_len, entry_idx)
+                }
+            }
+        }
+        case Func let params, ret, has_err, err, ?, ?, ?, ?, ?, ? {
+            {
+                check_type_list_refs(params, types_len, entry_idx)
+                check_type_ref(ret, types_len, entry_idx)
+
+                if has_err {
+                    check_type_ref(err, types_len, entry_idx)
+                }
+            }
+        }
+        default {}
+    }
+}
+
+fn validate_snapshot_indices(list<IndexExpr> indices) → list<IndexExpr> ⇥ TypeTableError {
+    let unsigned indices_len ← indices.length()
+    mut list<IndexExpr> out ← empty
+
+    for from indices at [i] let expr {
+        match expr {
+            case Affine let base, ? then check_index_ref(base, indices_len, i)
+            case IndexTuple let elems {
+                {
+                    for from elems let el {
+                        check_index_ref(el, indices_len, i)
+                    }
+                }
+            }
+            default {}
+        }
+
+        out.append(expr)
+    }
+
+    return out
+}
+
+# Rebuilds table from snapshot; resets transient absence_aware_predicates and refinement counter (#5253).
+@ public
+fn table_from_snapshot(TypeTableSnapshot snap) → TypeTable ⇥ TypeTableError {
+    mut set<u32> seen_prims ← empty
+    mut list<TypeForm> entries_copy ← empty
+    mut map<string, u32> intern_map ← empty
+    let unsigned types_len ← snap.entries.length()
+    let unsigned indices_len ← snap.indices.length()
+
+    for from snap.entries at [i] let entry {
+        check_form_refs_container(entry, types_len, indices_len, i)
+        check_form_refs_compound(entry, types_len, indices_len, i)
+
+        match entry {
+            case Prim let prim then seen_prims.add(primitive_tag(prim))
+            default {}
+        }
+
+        let TypeForm canon ← canonicalize_form(entry)
+        let string key ← structural_key(canon)
+
+        if intern_map.get(key) ⊨ none {
+            let u32 idx ↤ i ⊥ 0
+            reject idx ↦ unsigned ≢ i ↦ unsigned throw variant SnapshotOutOfBounds { entry_index ← i }
+            intern_map[key] ← idx
+        }
+
+        entries_copy.append(canon)
+    }
+
+    for from required_primitives() let prim {
+        let u32 tag ← primitive_tag(prim)
+        reject tag ∉ seen_prims throw variant SnapshotMissingPrimitive { tag ← tag }
+    }
+
+    let list<IndexExpr> indices_copy ← validate_snapshot_indices(snap.indices)
+
+    return TypeTable { unit ← snap.unit, entries ← entries_copy, intern_map ← intern_map, indices ← indices_copy, absence_aware_predicates ← empty, next_index_var ← snap.next_index_var, authored_bits ← snap.authored_bits, authored_page_width ← snap.authored_page_width, has_next_imported_refinement ← true, next_imported_space_refinement ← ids.IMPORTED_SPACE_REFINEMENT_START }
+}
+
+# --- #5244 Observed-group index bounds and slot alignment ---
+@ public
+fn validate_input_bound(unsigned input_bound, unsigned elem_bytes) → void ⇥ TypeTableError {
+    let unsigned budget ↤ ids.EXACT_COUNT_BUDGET
+    reject input_bound ≻ I64_MAX_UNSIGNED throw variant InvalidInputBound { input_bound ← input_bound }
+    reject input_bound ≻ budget throw variant InvalidInputBound { input_bound ← input_bound }
+
+    if elem_bytes ≻ 0 {
+        let unsigned limit ← I64_MAX_UNSIGNED / elem_bytes
+        reject input_bound ≻ limit throw variant InvalidInputBound { input_bound ← input_bound }
+    }
+}
+
+class WidthBounds {
+    let i128 lo
+    let i128 hi
+}
+
+fn signed_bits_range(u16 bits) → WidthBounds ∪ none {
+    if bits ≡ 128 then return WidthBounds { lo ← i128_min(), hi ← I128_MAX }
+
+    if bits ≺ 2 or bits ≻ 127 or bits ≡ 64 {
+        return null
+    }
+
+    let i128 one ← 1
+    let u16 shift ← bits - 1
+    let i128 half ← one ⇐ shift
+    return WidthBounds { lo ← -half, hi ← half - 1 }
+}
+
+fn unsigned_bits_range(u16 bits) → WidthBounds ∪ none {
+    if bits ≺ 1 or bits ≻ 127 or bits ≡ 64 {
+        return null
+    }
+
+    let i128 max_i128 ← I128_MAX
+    let u16 shift ← 127 - bits
+    let i128 hi ← max_i128 ⇒ shift
+    return WidthBounds { lo ← 0, hi ← hi }
+}
+
+fn width_integer_range(NumericWidth w) → WidthBounds ∪ none {
+    match w {
+        case I8 then return WidthBounds { lo ← -128, hi ← 127 }
+        case I16 then return WidthBounds { lo ← -32768, hi ← 32767 }
+        case I32 then return WidthBounds { lo ← -2147483648, hi ← 2147483647 }
+        case I64 then return WidthBounds { lo ← -9223372036854775808, hi ← 9223372036854775807 }
+        case U8 then return WidthBounds { lo ← 0, hi ← 255 }
+        case U16 then return WidthBounds { lo ← 0, hi ← 65535 }
+        case U32 then return WidthBounds { lo ← 0, hi ← 4294967295 }
+        case U64 then return WidthBounds { lo ← 0, hi ← 18446744073709551615 }
+        case SignedBits let bits then return signed_bits_range(bits)
+        case UnsignedBits let bits then return unsigned_bits_range(bits)
+        default then return null
+    }
+}
+
+fn classify_sized_int_width(NumericWidth width) → NumericWidth ⇥ TypeTableError {
+    match width {
+        case Inf then throw variant KeyTypeRejected { reason ← UnboundedInteger }
+        default {
+            {
+                if width_integer_range(width) ⊨ none then throw variant KeyTypeRejected { reason ← WidthExceedsI128 }
+
+                return width
+            }
+        }
+    }
+}
+
+@ public
+fn classify_observed_group_key_type(TypeTable t, ids.TypeId ty) → NumericWidth ⇥ TypeTableError {
+    mut ids.TypeId current ← ty
+
+    for exclusive MAX_KEY_PEEL_STEPS {
+        let TypeForm form ← table_get(t, current)
+
+        match form {
+            case Ref let ?, inner then current ← ids.type_id_new(t.unit, inner)
+            case Alias let ?, inner then current ← ids.type_id_new(t.unit, inner)
+            case Option let ? then throw variant KeyTypeRejected { reason ← NullableKey }
+            case Union let ? then throw variant KeyTypeRejected { reason ← UnionKey }
+            case Prim let prim {
+                {
+                    match prim {
+                        case Int or Signed then return variant I64
+                        case Unsigned then return variant U64
+                        default then throw variant KeyTypeRejected { reason ← NotSupportedInteger }
+                    }
+                }
+            }
+            case SizedNumeric let prim, width {
+                {
+                    if prim ≢ Int then throw variant KeyTypeRejected { reason ← NotSupportedInteger }
+
+                    return classify_sized_int_width(width)
+                }
+            }
+            case RangedInt let policy, width, ?, ? {
+                {
+                    if policy ≢ IntTrapping then throw variant KeyTypeRejected { reason ← NotSupportedInteger }
+
+                    return classify_sized_int_width(width)
+                }
+            }
+            default then throw variant KeyTypeRejected { reason ← NotSupportedInteger }
+        }
+    }
+
+    throw variant KeyTypeRejected { reason ← AliasCycle }
+}
+
+@ public
+fn observed_group_key_table_new(unsigned input_bound, ids.TypeId key_ty, TypeTable t) → ObservedGroupKeyTable ⇥ TypeTableError {
+    let NumericWidth key_width ← classify_observed_group_key_type(t, key_ty)
+
+    # Reject oversized or overflowing bounds before any allocation.
+    validate_input_bound(input_bound, 16)
+    return ObservedGroupKeyTable { key_ty ← key_ty, key_width ← key_width, input_bound ← input_bound, keys ← empty, slot_by_key ← empty }
+}
+
+fn validate_key_in_width(NumericWidth width, i128 key) → void ⇥ TypeTableError {
+    let WidthBounds ∪ none bounds ← width_integer_range(width)
+
+    if bounds ⊨ none then throw variant KeyTypeRejected { reason ← WidthExceedsI128 }
+
+    if key ≺ bounds.lo or key ≻ bounds.hi {
+        throw variant KeyOutOfWidthRange { key ← key }
+    }
+}
+
+@ public
+fn observed_group_intern_key(mut ObservedGroupKeyTable kt, i128 key) → SlotInternResult ⇥ TypeTableError {
+    validate_key_in_width(kt.key_width, key)
+    let unsigned ∪ none existing ← kt.slot_by_key.get(key)
+
+    if existing ⊭ none then return SlotInternResult { slot ← existing, is_new ← false }
+
+    let unsigned len ← kt.keys.length()
+    reject len ≽ kt.input_bound throw variant CapacityExceeded { input_bound ← kt.input_bound }
+    kt.keys.append(key)
+    kt.slot_by_key[key] ← len
+    return SlotInternResult { slot ← len, is_new ← true }
+}
+
+@ public
+fn observed_group_slot_for_key(ObservedGroupKeyTable kt, i128 key) → unsigned ∪ none {
+    return kt.slot_by_key.get(key)
+}
+
+@ public
+fn observed_group_key_for_slot(ObservedGroupKeyTable kt, unsigned slot) → i128 ⇥ TypeTableError {
+    let unsigned len ← kt.keys.length()
+    reject slot ≽ len throw variant SlotOutOfRange { slot ← slot, len ← len }
+    let signed idx ↤ slot ⊥ 0
+    return kt.keys[idx]
+}
+
+fn bit_is_set(list<u8> bits, unsigned index) → bool {
+    let unsigned byte_idx ← index / 8
+
+    if byte_idx ≽ bits.length() then return false
+
+    let signed bi ↤ byte_idx ⊥ 0
+    let u8 bit_off ↤ index % 8 ⊥ 0
+    let u8 mask ← 1 ∷ u8 ⇐ bit_off
+    return (bits[bi] / mask) % 2 ≢ 0
+}
+
+fn set_bit(mut list<u8> bits, unsigned index) → void {
+    let unsigned byte_idx ← index / 8
+
+    if byte_idx ≽ bits.length() then return
+
+    let signed bi ↤ byte_idx ⊥ 0
+    let u8 bit_off ↤ index % 8 ⊥ 0
+    let u8 mask ← 1 ∷ u8 ⇐ bit_off
+
+    if (bits[bi] / mask) % 2 ≡ 0 {
+        bits[bi] ← bits[bi] + mask
+    }
+}
+
+# Aligns unpopulated slots with any keys already interned in key_table (#5244).
+@ public
+fn observed_group_field_new(ObservedGroupKeyTable key_table) → ObservedGroupFieldI64 {
+    let unsigned bound ← key_table.input_bound
+    let unsigned slot_count ← key_table.keys.length()
+    let unsigned capacity ← when bound ≽ slot_count then bound else slot_count
+    mut list<i64 ∪ none> values ← empty
+
+    for exclusive slot_count {
+        values.append(null)
+    }
+
+    let unsigned byte_count ← (capacity + 7) / 8
+    mut list<u8> present_bits ← empty
+
+    for exclusive byte_count {
+        present_bits.append(0)
+    }
+
+    return ObservedGroupFieldI64 { key_table ← key_table, values ← values, present_bits ← present_bits, present_count ← 0 }
+}
+
+@ public
+fn observed_group_field_with_input_bound(unsigned input_bound, ids.TypeId key_ty, TypeTable t) → ObservedGroupFieldI64 ⇥ TypeTableError {
+    let ObservedGroupKeyTable kt ← observed_group_key_table_new(input_bound, key_ty, t)
+    validate_input_bound(input_bound, 16)
+    return observed_group_field_new(kt)
+}
+
+@ public
+fn observed_group_is_present_slot(ObservedGroupFieldI64 f, unsigned slot) → bool {
+    if slot ≽ f.values.length() then return false
+
+    let signed idx ↤ slot ⊥ 0
+    return bit_is_set(f.present_bits, slot) and f.values[idx] ⊭ none
+}
+
+@ public
+fn observed_group_is_present_key(ObservedGroupFieldI64 f, i128 key) → bool {
+    let unsigned ∪ none slot ← observed_group_slot_for_key(f.key_table, key)
+
+    if slot ⊨ none then return false
+
+    return observed_group_is_present_slot(f, slot)
+}
+
+@ public
+fn observed_group_reserve_slot(mut ObservedGroupFieldI64 f, i128 key, i64 placeholder) → SlotInternResult ⇥ TypeTableError {
+    let SlotInternResult res ← observed_group_intern_key(mut f.key_table, key)
+
+    if res.is_new {
+        f.values.append(placeholder)
+    }
+
+    return res
+}
+
+@ public
+fn observed_group_set_slot_value(mut ObservedGroupFieldI64 f, unsigned slot, i64 value) → void ⇥ TypeTableError {
+    let unsigned len ← f.values.length()
+    reject slot ≽ len throw variant SlotOutOfRange { slot ← slot, len ← len }
+    let signed idx ↤ slot ⊥ 0
+    f.values[idx] ← value
+
+    if ¬ bit_is_set(f.present_bits, slot) {
+        set_bit(mut f.present_bits, slot)
+        f.present_count ↑
+    }
+}
+
+@ public
+fn observed_group_observe_sum(mut ObservedGroupFieldI64 f, i128 key, i64 delta) → unsigned ⇥ TypeTableError {
+    let SlotInternResult res ← observed_group_intern_key(mut f.key_table, key)
+
+    if res.is_new {
+        f.values.append(delta)
+        set_bit(mut f.present_bits, res.slot)
+        f.present_count ↑
+        return res.slot
+    }
+
+    let signed idx ↤ res.slot ⊥ 0
+
+    if ¬ bit_is_set(f.present_bits, res.slot) {
+        f.values[idx] ← delta
+        set_bit(mut f.present_bits, res.slot)
+        f.present_count ↑
+        return res.slot
+    }
+
+    let i64 ∪ none cur ← f.values[idx]
+    reject cur ⊨ none throw variant SlotAbsent { slot ← res.slot }
+    let i128 cur_w ← cur
+    let i128 delta_w ← delta
+    let i128 wide_sum ← cur_w + delta_w
+    let i128 min_i64 ← -9223372036854775808
+    let i128 max_i64 ← 9223372036854775807
+    reject wide_sum ≺ min_i64 or wide_sum ≻ max_i64 throw variant Overflow
+    let i64 narrowed ↤ wide_sum ⊥ 0
+    f.values[idx] ← narrowed
+    return res.slot
+}
+
+@ public
+fn observed_group_get_by_key(ObservedGroupFieldI64 f, i128 key) → i64 ∪ none {
+    let unsigned ∪ none slot ← observed_group_slot_for_key(f.key_table, key)
+
+    if slot ⊨ none then return null
+
+    if ¬ bit_is_set(f.present_bits, slot) then return null
+
+    let signed idx ↤ slot ⊥ 0
+    return f.values[idx]
+}
+
+@ public
+fn observed_group_get_by_slot(ObservedGroupFieldI64 f, unsigned slot) → SlotEntryI64 ⇥ TypeTableError {
+    let i128 key ← observed_group_key_for_slot(f.key_table, slot)
+    let unsigned len ← f.values.length()
+    reject slot ≽ len throw variant SlotOutOfRange { slot ← slot, len ← len }
+    require bit_is_set(f.present_bits, slot) throw variant SlotAbsent { slot ← slot }
+    let signed idx ↤ slot ⊥ 0
+    let i64 ∪ none value ← f.values[idx]
+    reject value ⊨ none throw variant SlotAbsent { slot ← slot }
+    return SlotEntryI64 { key ← key, value ← value }
+}
+
+@ public
+fn observed_group_get_checked_by_key(ObservedGroupFieldI64 f, i128 key) → i64 ⇥ TypeTableError {
+    let unsigned ∪ none slot ← observed_group_slot_for_key(f.key_table, key)
+    reject slot ⊨ none throw variant AbsentKey { key ← key }
+    let SlotEntryI64 pair ← observed_group_get_by_slot(f, slot)
+    return pair.value
+}
+
+@ public
+fn observed_group_same_entries(ObservedGroupFieldI64 a, ObservedGroupFieldI64 b) → bool {
+    if a.present_count ≢ b.present_count then return false
+
+    for from a.key_table.keys at [i] let key {
+        if bit_is_set(a.present_bits, i) {
+            let i64 ∪ none av ← a.values[i]
+            let i64 ∪ none bv ← observed_group_get_by_key(b, key)
+
+            if av ⊨ none or bv ⊨ none or av ≢ bv {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+@ public
+fn int_policies() → list<IntPolicy> {
+    return [IntTrapping, IntWrapping, IntSaturating]
+}
+
+@ public
+fn observed_group_key_error_tag(ObservedGroupKeyError err) → unsigned {
+    match err {
+        case NullableKey then return 0
+        case UnionKey then return 1
+        case UnboundedInteger then return 2
+        case WidthExceedsI128 then return 3
+        case NotSupportedInteger then return 4
+        case AliasCycle then return 5
+    }
+}
+
++++ faber test
+import from "./ids" let ids
+
+describe "TypeTable seeding, interning, and identity" {
+    test "seeds all 18 primitives in exact production order with separate display spellings" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let TypeTable t ← table_new(u)
+        assert table_type_count(t) ≡ 18
+
+        let list<Primitive> prims ← required_primitives()
+        assert prims.length() ≡ 18
+
+        for from prims at [i] let prim {
+            let ids.TypeId id ← table_primitive(t, prim)
+            assert id.index ≡ i
+            let TypeForm got ← table_get(t, id) ⊥ variant Error
+            match got {
+                case Prim let p then assert primitive_tag(p) ≡ primitive_tag(prim)
+                default then assert false
+            }
+        }
+
+        assert primitive_canonical_name(prims[0]) ≡ "textus"
+        assert primitive_canonical_name(prims[15]) ≡ "signatus"
+        assert primitive_canonical_name(prims[16]) ≡ "insignatus"
+        assert primitive_canonical_name(prims[17]) ≡ "decimalis"
+    }
+
+    test "deduplicates identical structural forms and preserves order invariance where ruled" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let list<Primitive> prims ← required_primitives()
+        mut TypeTable t ← table_new(u)
+        let ids.TypeId i64_id ← table_primitive(t, prims[1])
+        let ids.TypeId str_id ← table_primitive(t, prims[0])
+
+        let ids.TypeId a1 ← table_intern(mut t, variant Array { elem ← i64_id.index })
+        let ids.TypeId a2 ← table_intern(mut t, variant Array { elem ← i64_id.index })
+        assert ids.type_id_equal(a1, a2)
+
+        let ids.TypeId u1 ← table_intern(mut t, variant Union { members ← [str_id.index, i64_id.index] })
+        let ids.TypeId u2 ← table_intern(mut t, variant Union { members ← [i64_id.index, str_id.index] })
+        assert ids.type_id_equal(u1, u2)
+
+        let ids.TypeId t1 ← table_intern(mut t, variant Tuple { members ← [i64_id.index, str_id.index] })
+        let ids.TypeId t2 ← table_intern(mut t, variant Tuple { members ← [str_id.index, i64_id.index] })
+        assert ¬ ids.type_id_equal(t1, t2)
+
+        let ids.TypeId r1 ← table_intern(mut t, variant Record { fields ← [RecordFieldKey { symbol_raw ← 2, type_index ← str_id.index }, RecordFieldKey { symbol_raw ← 1, type_index ← i64_id.index }] })
+        let ids.TypeId r2 ← table_intern(mut t, variant Record { fields ← [RecordFieldKey { symbol_raw ← 1, type_index ← i64_id.index }, RecordFieldKey { symbol_raw ← 2, type_index ← str_id.index }] })
+        assert ids.type_id_equal(r1, r2)
+    }
+
+    test "distinguishes widths, policies, optionality, and equal spellings in separate scopes" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let list<Primitive> prims ← required_primitives()
+        let list<IntPolicy> policies ← int_policies()
+        mut TypeTable t ← table_new(u)
+        let ids.TypeId i64_id ← table_primitive(t, prims[1])
+        let ids.TypeId i32_id ← table_intern(mut t, variant SizedNumeric { prim ← prims[1], width ← variant I32 })
+        let ids.TypeId u32_id ← table_intern(mut t, variant SizedNumeric { prim ← prims[1], width ← variant U32 })
+        assert ¬ ids.type_id_equal(i32_id, u32_id)
+        assert ¬ ids.type_id_equal(i32_id, i64_id)
+
+        let ids.TypeId trap_u8 ← table_intern(mut t, variant RangedInt { policy ← policies[0], width ← variant U8, lo ← 0, hi ← 10 })
+        let ids.TypeId wrap_u8 ← table_intern(mut t, variant RangedInt { policy ← policies[1], width ← variant U8, lo ← 0, hi ← 10 })
+        let ids.TypeId sat_u8 ← table_intern(mut t, variant RangedInt { policy ← policies[2], width ← variant U8, lo ← 0, hi ← 10 })
+        assert ¬ ids.type_id_equal(trap_u8, wrap_u8)
+        assert ¬ ids.type_id_equal(trap_u8, sat_u8)
+        assert ¬ ids.type_id_equal(wrap_u8, sat_u8)
+
+        let ids.TypeId opt_i64 ← table_intern(mut t, variant Option { inner ← i64_id.index })
+        assert ¬ ids.type_id_equal(i64_id, opt_i64)
+
+        let ids.DefId scope_a ← ids.def_id_new(u, ids.USER_DEF_ID_BASE)
+        let ids.DefId scope_b ← ids.def_id_new(u, ids.USER_DEF_ID_BASE + 1)
+        let ids.TypeId struct_a ← table_intern(mut t, variant Struct { def_raw ← scope_a.raw })
+        let ids.TypeId struct_b ← table_intern(mut t, variant Struct { def_raw ← scope_b.raw })
+        assert ¬ ids.type_id_equal(struct_a, struct_b)
+
+        let ids.TypeId alias_a ← table_intern(mut t, variant Alias { def_raw ← scope_a.raw, target ← i64_id.index })
+        let ids.TypeId alias_b ← table_intern(mut t, variant Alias { def_raw ← scope_b.raw, target ← i64_id.index })
+        assert ¬ ids.type_id_equal(alias_a, alias_b)
+        assert (table_equals(t, alias_a, i64_id) ⊥ false)
+        assert (table_equals(t, alias_a, alias_b) ⊥ false)
+    }
+
+    test "handles scalar coercion, alias cycle rejection, error sentinel, and foreign/out-of-range lookups" {
+        let ids.UnitId u1 ← ids.unit_id_new(1)
+        let ids.UnitId u2 ← ids.unit_id_new(2)
+        let list<Primitive> prims ← required_primitives()
+        mut TypeTable t ← table_new(u1)
+        let ids.TypeId int_id ← table_primitive(t, prims[1])
+        let ids.TypeId signed_id ← table_primitive(t, prims[15])
+        let ids.TypeId i64_id ← table_intern(mut t, variant SizedNumeric { prim ← prims[1], width ← variant I64 })
+        assert (table_equals(t, int_id, signed_id) ⊥ false)
+        assert (table_equals(t, int_id, i64_id) ⊥ false)
+
+        let ids.TypeId err1 ← table_error(mut t)
+        let ids.TypeId err2 ← table_error(mut t)
+        assert ids.type_id_equal(err1, err2)
+
+        mut bool foreign_rejected ← false
+        do {
+            let TypeForm ? ← table_get(t, ids.type_id_new(u2, 0))
+            assert false
+        }
+        catch err {
+            match err {
+                case TableForeignUnit let ?, ? then foreign_rejected ← true
+                default then assert false
+            }
+        }
+        assert foreign_rejected
+
+        mut bool oob_rejected ← false
+        do {
+            let TypeForm ? ← table_get(t, ids.type_id_new(u1, 999))
+            assert false
+        }
+        catch err {
+            match err {
+                case TableOutOfRange let ?, ? then oob_rejected ← true
+                default then assert false
+            }
+        }
+        assert oob_rejected
+
+        let ids.TypeId cyc_id ← ids.type_id_new(u1, table_type_count(t) ↦ u32 ⊥ 0)
+        let ids.TypeId ? ← table_intern(mut t, variant Alias { def_raw ← ids.USER_DEF_ID_BASE + 9, target ← cyc_id.index })
+        mut bool cycle_rejected ← false
+        do {
+            let ids.TypeId ? ← table_peel_alias(t, cyc_id)
+            assert false
+        }
+        catch err {
+            match err {
+                case CyclicAlias let ? then cycle_rejected ← true
+                default then assert false
+            }
+        }
+        assert cycle_rejected
+    }
+}
+
+describe "Transient absence-aware predicates (#5253)" {
+    test "records per-HirId flags and resets cleanly on snapshot hydration" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut TypeTable t ← table_new(u)
+        let ids.HirId pred ← ids.hir_id_new(u, 42)
+        let void ? ← table_record_absence_predicate(mut t, pred, true, false) ⊥ pass
+        assert table_absence_predicate_count(t) ≡ 1
+
+        let AbsenceAwarePredicate ∪ none hit ← table_get_absence_predicate(t, pred) ⊥ null
+        assert hit ⊭ none
+        if hit ⊭ none {
+            assert hit.lhs
+            assert ¬ hit.rhs
+        }
+
+        let u32 ∪ none ref1 ← table_next_imported_space_refinement(mut t)
+        assert ref1 ⊭ none
+        if ref1 ⊭ none {
+            assert ref1 ≡ ids.IMPORTED_SPACE_REFINEMENT_START
+        }
+
+        let u32 ∪ none ref2 ← table_next_imported_space_refinement(mut t)
+        assert ref2 ⊭ none
+        if ref2 ⊭ none {
+            assert ref2 ≡ ids.IMPORTED_SPACE_REFINEMENT_START - 1
+        }
+
+        let TypeTableSnapshot snap ← table_snapshot(t)
+        mut bool restored_ok ← false
+        do {
+            mut TypeTable restored ← table_from_snapshot(snap)
+            assert table_type_count(restored) ≡ table_type_count(t)
+            assert table_absence_predicate_count(restored) ≡ 0
+            assert (table_get_absence_predicate(restored, pred) ⊥ null) ⊨ none
+            let u32 ∪ none reset_ref ← table_next_imported_space_refinement(mut restored)
+            assert reset_ref ⊭ none
+            if reset_ref ⊭ none {
+                assert reset_ref ≡ ids.IMPORTED_SPACE_REFINEMENT_START
+            }
+            restored_ok ← true
+        }
+        catch err {
+            assert false
+        }
+        assert restored_ok
+    }
+
+    test "rejects sentinel HirId and foreign-unit predicate writes" {
+        let ids.UnitId u1 ← ids.unit_id_new(1)
+        let ids.UnitId u2 ← ids.unit_id_new(2)
+        mut TypeTable t ← table_new(u1)
+
+        mut bool sentinel_rejected ← false
+        do {
+            table_record_absence_predicate(mut t, ids.hir_id_new(u1, ids.HIR_ID_SENTINEL_MAX), true, true)
+            assert false
+        }
+        catch err {
+            match err {
+                case SentinelHirId let ? then sentinel_rejected ← true
+                default then assert false
+            }
+        }
+        assert sentinel_rejected
+
+        mut bool foreign_rejected ← false
+        do {
+            table_record_absence_predicate(mut t, ids.hir_id_new(u2, 1), true, false)
+            assert false
+        }
+        catch err {
+            match err {
+                case TableForeignUnit let ?, ? then foreign_rejected ← true
+                default then assert false
+            }
+        }
+        assert foreign_rejected
+    }
+}
+
+describe "Observed-group bounds and slot alignment (#5244)" {
+    test "rejects oversized and overflowing input_bound before allocating" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let list<Primitive> prims ← required_primitives()
+        let TypeTable t ← table_new(u)
+        let ids.TypeId i64_id ← table_primitive(t, prims[1])
+        let unsigned budget ↤ ids.EXACT_COUNT_BUDGET
+
+        mut bool budget_ok ← false
+        do {
+            let ObservedGroupKeyTable ? ← observed_group_key_table_new(budget, i64_id, t)
+            budget_ok ← true
+        }
+        catch err {
+            assert false
+        }
+        assert budget_ok
+
+        mut bool over_budget_rejected ← false
+        do {
+            let ObservedGroupFieldI64 ? ← observed_group_field_with_input_bound(budget + 1, i64_id, t)
+            assert false
+        }
+        catch err {
+            match err {
+                case InvalidInputBound let ? then over_budget_rejected ← true
+                default then assert false
+            }
+        }
+        assert over_budget_rejected
+
+        mut bool byte_overflow_rejected ← false
+        let unsigned huge_elem ← ((i64.MAX ↦ unsigned) / 16) + 1
+        do {
+            validate_input_bound(16, huge_elem)
+            assert false
+        }
+        catch err {
+            match err {
+                case InvalidInputBound let ? then byte_overflow_rejected ← true
+                default then assert false
+            }
+        }
+        assert byte_overflow_rejected
+    }
+
+    test "aligns prepopulated key tables and distinguishes observed zero from absent/reserved" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let list<Primitive> prims ← required_primitives()
+        let TypeTable t ← table_new(u)
+        let ids.TypeId i64_id ← table_primitive(t, prims[1])
+
+        mut bool aligned_ok ← false
+        do {
+            mut ObservedGroupKeyTable kt ← observed_group_key_table_new(4, i64_id, t)
+            let SlotInternResult pre ← observed_group_intern_key(mut kt, 2012)
+            assert pre.is_new
+            assert pre.slot ≡ 0
+
+            mut ObservedGroupFieldI64 f ← observed_group_field_new(kt)
+            assert ¬ observed_group_is_present_key(f, 2012)
+            assert observed_group_get_by_key(f, 2012) ⊨ none
+
+            let unsigned s0 ← observed_group_observe_sum(mut f, 2012, 4)
+            let unsigned s0_b ← observed_group_observe_sum(mut f, 2012, -4)
+            assert s0 ≡ 0 and s0_b ≡ 0
+            assert observed_group_is_present_key(f, 2012)
+            let i64 ∪ none v2012 ← observed_group_get_by_key(f, 2012)
+            assert v2012 ⊭ none
+            if v2012 ⊭ none {
+                assert v2012 ≡ 0
+            }
+
+            let SlotInternResult res ← observed_group_reserve_slot(mut f, 2015, 0)
+            assert res.is_new
+            assert ¬ observed_group_is_present_key(f, 2015)
+            assert observed_group_get_by_key(f, 2015) ⊨ none
+
+            observed_group_set_slot_value(mut f, res.slot, 7)
+            assert observed_group_is_present_key(f, 2015)
+            let i64 ∪ none v2015 ← observed_group_get_by_key(f, 2015)
+            assert v2015 ⊭ none
+            if v2015 ⊭ none {
+                assert v2015 ≡ 7
+            }
+            aligned_ok ← true
+        }
+        catch err {
+            assert false
+        }
+        assert aligned_ok
+    }
+
+    test "rejects unsupported key types and compares permutations by key identity" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let list<Primitive> prims ← required_primitives()
+        mut TypeTable t ← table_new(u)
+        let ids.TypeId i64_id ← table_primitive(t, prims[1])
+        let ids.TypeId opt_id ← table_intern(mut t, variant Option { inner ← i64_id.index })
+        let ids.TypeId str_id ← table_primitive(t, prims[0])
+        let ids.TypeId union_id ← table_intern(mut t, variant Union { members ← [i64_id.index, str_id.index] })
+
+        mut bool opt_rejected ← false
+        do {
+            let NumericWidth ? ← classify_observed_group_key_type(t, opt_id)
+            assert false
+        }
+        catch err {
+            match err {
+                case KeyTypeRejected let reason then opt_rejected ← observed_group_key_error_tag(reason) ≡ 0
+                default then assert false
+            }
+        }
+        assert opt_rejected
+
+        mut bool union_rejected ← false
+        do {
+            let NumericWidth ? ← classify_observed_group_key_type(t, union_id)
+            assert false
+        }
+        catch err {
+            match err {
+                case KeyTypeRejected let reason then union_rejected ← observed_group_key_error_tag(reason) ≡ 1
+                default then assert false
+            }
+        }
+        assert union_rejected
+
+        mut bool eq_ok ← false
+        do {
+            mut ObservedGroupFieldI64 a ← observed_group_field_with_input_bound(3, i64_id, t)
+            let unsigned ? ← observed_group_observe_sum(mut a, 2012, 4)
+            let unsigned ? ← observed_group_observe_sum(mut a, 2010, 3)
+            let unsigned ? ← observed_group_observe_sum(mut a, 2012, 5)
+
+            mut ObservedGroupFieldI64 b ← observed_group_field_with_input_bound(3, i64_id, t)
+            let unsigned ? ← observed_group_observe_sum(mut b, 2010, 3)
+            let unsigned ? ← observed_group_observe_sum(mut b, 2012, 9)
+
+            eq_ok ← observed_group_same_entries(a, b) and observed_group_get_by_key(a, 2011) ⊨ none
+        }
+        catch err {
+            assert false
+        }
+        assert eq_ok
+    }
+}
