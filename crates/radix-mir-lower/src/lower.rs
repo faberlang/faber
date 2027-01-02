@@ -115,6 +115,8 @@ pub mod space;
 mod space_dependent;
 mod space_mapping;
 mod space_mapping_power;
+/// Deterministic, zero-persisted-state recomputation of space-extremum optimizer facts.
+pub mod space_opt_facts;
 mod space_query;
 mod space_sum;
 
