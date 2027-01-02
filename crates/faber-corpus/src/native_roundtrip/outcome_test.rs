@@ -543,8 +543,9 @@ fn all_corpus_reference_reject_tokens_resolve_to_authoritative_phases() -> Resul
     assert_eq!(expected_phase_family("E1439"), Some(PhaseFamily::Semantic));
     assert_eq!(expected_phase_family("E0897"), Some(PhaseFamily::Semantic));
     assert_eq!(expected_phase_family("E1438"), Some(PhaseFamily::Semantic));
-    assert_eq!(expected_phase_family("E0396"), Some(PhaseFamily::Lex));
-    assert_eq!(expected_phase_family("E0404"), Some(PhaseFamily::Lex));
+    assert_eq!(expected_phase_family("E0085"), Some(PhaseFamily::Lex));
+    assert_eq!(expected_phase_family("E0396"), Some(PhaseFamily::Parse));
+    assert_eq!(expected_phase_family("E0404"), Some(PhaseFamily::Parse));
     assert_eq!(
         expected_phase_families("E0324"),
         Some(&[PhaseFamily::Parse, PhaseFamily::Semantic][..])
