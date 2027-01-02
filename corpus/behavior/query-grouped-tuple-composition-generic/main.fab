@@ -1,0 +1,80 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5231"
+summary = "Tuple projections (by label and index) over inferred, explicitly typed, heterogeneous, and type-aliased tuples pass directly to generic calls without MIR validation failure, while preserving dynamic list/tensor indexing."
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+type HeteroTuple = tuple<signed, string, bool>
+
+fn identity<T>(T x) → T {
+    return x
+}
+
+fn accept_signed(signed x) → signed {
+    return x + 1
+}
+
+fn accept_string(string s) → unsigned {
+    return s.length()
+}
+
+fn accept_bool(bool b) → bool {
+    return ¬ b
+}
+
+main {
+    do {
+        let _ inferred ← tuple<total: _, low: _> [10, 2]
+        assert identity(inferred.low) ≡ 2
+        assert identity(inferred[1]) ≡ 2
+
+        let tuple<total: signed, low: signed> explicit_pair ← tuple<total: signed, low: signed> [10, 2]
+        assert identity(explicit_pair.low) ≡ 2
+        assert identity(explicit_pair[1]) ≡ 2
+
+        let _ inferred_hetero ← tuple<total: _, label: _, ok: _> [42, "min", true]
+        assert accept_signed(identity(inferred_hetero.total)) ≡ 43
+        assert accept_string(identity(inferred_hetero.label)) ≡ 3
+        assert accept_bool(identity(inferred_hetero.ok)) ≡ false
+        assert accept_signed(identity(inferred_hetero[0])) ≡ 43
+        assert accept_string(identity(inferred_hetero[1])) ≡ 3
+        assert accept_bool(identity(inferred_hetero[2])) ≡ false
+
+        let tuple<total: signed, label: string, ok: bool> explicit_hetero ← tuple<total: signed, label: string, ok: bool> [42, "min", true]
+        assert accept_signed(identity(explicit_hetero.total)) ≡ 43
+        assert accept_string(identity(explicit_hetero.label)) ≡ 3
+        assert accept_bool(identity(explicit_hetero.ok)) ≡ false
+        assert accept_signed(identity(explicit_hetero[0])) ≡ 43
+        assert accept_string(identity(explicit_hetero[1])) ≡ 3
+        assert accept_bool(identity(explicit_hetero[2])) ≡ false
+
+        let HeteroTuple aliased ← tuple<signed, string, bool> [42, "min", true]
+        assert accept_signed(identity(aliased[0])) ≡ 43
+        assert accept_string(identity(aliased[1])) ≡ 3
+        assert accept_bool(identity(aliased[2])) ≡ false
+
+        # Ordinary dynamic list and tensor indexing passed directly to a generic call.
+        let list<signed> xs ← [10, 20, 30]
+        let signed idx ← 1
+        assert accept_signed(identity(xs[idx])) ≡ 21
+
+        let tensor<signed, [3]> ts ↤ [100, 200, 300]
+        assert accept_signed(identity(ts[idx])) ≡ 201
+
+        console.out ⇇ "ok\n"
+    }
+    catch err {
+        panic "§"(err)
+    }
+}
+
++++ text stdout
+ok
