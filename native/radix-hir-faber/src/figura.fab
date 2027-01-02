@@ -1,0 +1,104 @@
++++ toml
+locale = "en"
+
++++ faber
+# Collision-free `table.IndexExpr` inspection and `table.TypeForm` helpers for `types.fab`.
+# Imports only `radix-types:{ids,table}` so `Literal`, `Affine`, `Array`, `Tuple`, `Alias`,
+# `Struct`, `Ref`, and `Infer` match directly without colliding with `radix-hir` variants.
+import from "radix-types:ids"
+import from "radix-types:table"
+
+@ public
+enum IndexKind {
+    Lit,
+    IdxParam,
+    Range,
+    Aff,
+    Tup,
+    Hole,
+    Unspec
+}
+
+@ public
+class IndexView {
+    let IndexKind kind
+    let u64 lit_value
+    let u32 sym_raw
+    let u64 range_min
+    let bool range_has_max
+    let u64 range_max
+    let bool range_inclusive
+    let u32 affine_base
+    let signed affine_offset
+    let list<u32> tuple_elems
+}
+
+@ public
+fn inspect_index(table.IndexExpr expr) → IndexView {
+    match expr {
+        case Literal let value then return IndexView { kind ← Lit, lit_value ← value, sym_raw ← 0, range_min ← 0, range_has_max ← false, range_max ← 0, range_inclusive ← false, affine_base ← 0, affine_offset ← 0, tuple_elems ← empty }
+        case IndexParam let symbol_raw then return IndexView { kind ← IdxParam, lit_value ← 0, sym_raw ← symbol_raw, range_min ← 0, range_has_max ← false, range_max ← 0, range_inclusive ← false, affine_base ← 0, affine_offset ← 0, tuple_elems ← empty }
+        case LengthRange let min_val, has_max, max_val, inclusive then return IndexView { kind ← Range, lit_value ← 0, sym_raw ← 0, range_min ← min_val, range_has_max ← has_max, range_max ← max_val, range_inclusive ← inclusive, affine_base ← 0, affine_offset ← 0, tuple_elems ← empty }
+        case Affine let base, offset then return IndexView { kind ← Aff, lit_value ← 0, sym_raw ← 0, range_min ← 0, range_has_max ← false, range_max ← 0, range_inclusive ← false, affine_base ← base, affine_offset ← offset, tuple_elems ← empty }
+        case IndexTuple let elems then return IndexView { kind ← Tup, lit_value ← 0, sym_raw ← 0, range_min ← 0, range_has_max ← false, range_max ← 0, range_inclusive ← false, affine_base ← 0, affine_offset ← 0, tuple_elems ← elems }
+        case IndexInfer let ? then return IndexView { kind ← Hole, lit_value ← 0, sym_raw ← 0, range_min ← 0, range_has_max ← false, range_max ← 0, range_inclusive ← false, affine_base ← 0, affine_offset ← 0, tuple_elems ← empty }
+        case Unspecified then return IndexView { kind ← Unspec, lit_value ← 0, sym_raw ← 0, range_min ← 0, range_has_max ← false, range_max ← 0, range_inclusive ← false, affine_base ← 0, affine_offset ← 0, tuple_elems ← empty }
+    }
+}
+
+@ public
+fn is_index_literal(table.IndexExpr expr) → bool {
+    match expr {
+        case Literal let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn is_index_literal_or_param(table.IndexExpr expr) → bool {
+    match expr {
+        case Literal let ? then return true
+        case IndexParam let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn intern_literal_index(mut table.TypeTable t, u64 value) → ids.IndexId {
+    return table.table_intern_index(mut t, variant Literal { value ← value })
+}
+
+@ public
+fn intern_affine_index(mut table.TypeTable t, u32 base, signed offset) → ids.IndexId {
+    return table.table_intern_index(mut t, variant Affine { base ← base, offset ← offset })
+}
+
+@ public
+fn intern_array_type(mut table.TypeTable t, u32 elem) → ids.TypeId {
+    return table.table_intern(mut t, variant Array { elem ← elem })
+}
+
+@ public
+fn intern_tuple_type(mut table.TypeTable t, list<u32> members) → ids.TypeId {
+    return table.table_intern(mut t, variant Tuple { members ← members })
+}
+
+@ public
+fn intern_alias_type(mut table.TypeTable t, u32 def_raw, u32 target) → ids.TypeId {
+    return table.table_intern(mut t, variant Alias { def_raw ← def_raw, target ← target })
+}
+
+@ public
+fn intern_struct_type(mut table.TypeTable t, u32 def_raw) → ids.TypeId {
+    return table.table_intern(mut t, variant Struct { def_raw ← def_raw })
+}
+
+@ public
+fn intern_ref_type(mut table.TypeTable t, table.SemanticMutability mutability, u32 inner) → ids.TypeId {
+    return table.table_intern(mut t, variant Ref { mutability ← mutability, inner ← inner })
+}
+
+@ public
+fn intern_infer_type(mut table.TypeTable t, u32 var_id) → ids.TypeId {
+    return table.table_intern(mut t, variant Infer { var_id ← var_id })
+}

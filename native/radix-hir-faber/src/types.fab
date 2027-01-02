@@ -13,6 +13,7 @@ import from "./writer" let w
 import from "./state" let st
 import from "./module" let mod
 import from "./names" let names_mod
+import from "./figura" let fig
 
 const i128 U64_MAX_I128 = 18446744073709551615
 const i128 I128_MAX = 170141183460469231731687303715884105727
@@ -219,24 +220,6 @@ fn parse_u32_checked(string raw, string context) → u32 ⇥ st.PrinterError {
     }
 }
 
-fn parse_u64_checked(string raw, string context) → u64 ⇥ st.PrinterError {
-    do {
-        return raw ↦ u64
-    }
-    catch err {
-        throw malformed_type_form("invalid u64 '§' in §"(raw, context))
-    }
-}
-
-fn parse_i128_checked(string raw, string context) → i128 ⇥ st.PrinterError {
-    do {
-        return raw ↦ i128
-    }
-    catch err {
-        throw malformed_type_form("invalid i128 '§' in §"(raw, context))
-    }
-}
-
 fn parse_u32_csv(string csv, string context) → list<u32> ⇥ st.PrinterError {
     if csv.is_empty() then return empty
 
@@ -315,71 +298,26 @@ fn format_length_range_index(u64 min_val, bool has_max, u64 max_val, bool inclus
     return "§ § §"(min_val, glyph, endpoint)
 }
 
-fn extract_field_value(string debug_text, string field_name) → string ∪ none {
-    let string needle ← "§ = "(field_name)
-    let signed ∪ none start_pos ← debug_text.find(needle)
-
-    if start_pos ⊨ none then return null
-
-    let signed val_start ← start_pos + needle.length()
-    let string rest ← debug_text.slice(val_start, debug_text.length()) ⊥ ""
-    let signed ∪ none comma_pos ← rest.find(",")
-    let signed ∪ none brace_pos ← rest.find(" }")
-    mut signed end_pos ← rest.length()
-
-    if comma_pos ⊭ none and comma_pos ≺ end_pos {
-        end_pos ← comma_pos
-    }
-
-    if brace_pos ⊭ none and brace_pos ≺ end_pos {
-        end_pos ← brace_pos
-    }
-
-    return (rest.slice(0, end_pos) ⊥ "").trim()
-}
-
-fn format_literal_or_affine_index(st.PrinterContext ctx, table.IndexExpr expr, unsigned parent_prec) → string ⇥ st.PrinterError {
-    let string dbg ← "§"(expr)
-
-    if dbg.contains(".Literal ") {
-        let string ∪ none val_s ← extract_field_value(dbg, "value")
-
-        if val_s ⊨ none then throw malformed_type_form("malformed IndexExpr.Literal '§'"(dbg))
-
-        let u64 val ← parse_u64_checked(val_s, "IndexExpr.Literal")
-        return "§"(val)
-    }
-
-    if dbg.contains(".Affine ") {
-        let string ∪ none base_s ← extract_field_value(dbg, "base")
-        let string ∪ none off_s ← extract_field_value(dbg, "offset")
-
-        if base_s ⊨ none or off_s ⊨ none then throw malformed_type_form("malformed IndexExpr.Affine '§'"(dbg))
-
-        let u32 base ← parse_u32_checked(base_s, "IndexExpr.Affine.base")
-        let i128 offset ← parse_i128_checked(off_s, "IndexExpr.Affine.offset")
-        let string base_term ← format_shape_term_prec(ctx, index_id_for(ctx, base), 1)
-        let string sign ← when offset ≺ 0 then "-" else "+"
-        let string text ← "§ § §"(base_term, sign, i128_abs_decimal(offset))
-
-        if 1 ≺ parent_prec then return "(§)"(text)
-
-        return text
-    }
-
-    throw malformed_type_form("unsupported IndexExpr variant '§'"(dbg))
-}
-
 fn format_shape_term_prec(st.PrinterContext ctx, ids.IndexId id, unsigned parent_prec) → string ⇥ st.PrinterError {
-    let table.IndexExpr expr ← lookup_index(ctx, id)
+    let fig.IndexView view ← fig.inspect_index(lookup_index(ctx, id))
 
-    match expr {
-        case IndexParam let symbol_raw then return resolve_symbol_raw(ctx, symbol_raw)
-        case LengthRange let min_val, has_max, max_val, inclusive then return format_length_range_index(min_val, has_max, max_val, inclusive)
-        case IndexTuple let ? then return format_figura(ctx, id)
-        case IndexInfer let ? then return "_"
-        case Unspecified then return "_"
-        default then return format_literal_or_affine_index(ctx, expr, parent_prec)
+    match view.kind {
+        case Lit then return "§"(view.lit_value)
+        case IdxParam then return resolve_symbol_raw(ctx, view.sym_raw)
+        case Range then return format_length_range_index(view.range_min, view.range_has_max, view.range_max, view.range_inclusive)
+        case Aff {
+            let string base_term ← format_shape_term_prec(ctx, index_id_for(ctx, view.affine_base), 1)
+            let string sign ← when view.affine_offset ≺ 0 then "-" else "+"
+            let i128 off_i128 ← view.affine_offset ↦ i128
+            let string text ← "§ § §"(base_term, sign, i128_abs_decimal(off_i128))
+
+            if 1 ≺ parent_prec then return "(§)"(text)
+
+            return text
+        }
+        case Tup then return format_figura(ctx, id)
+        case Hole then return "_"
+        case Unspec then return "_"
     }
 }
 
@@ -390,15 +328,15 @@ fn format_figura_term(st.PrinterContext ctx, ids.IndexId index_id) → string �
 
 @ public
 fn format_figura(st.PrinterContext ctx, ids.IndexId index_id) → string ⇥ st.PrinterError {
-    let table.IndexExpr expr ← lookup_index(ctx, index_id)
+    let fig.IndexView view ← fig.inspect_index(lookup_index(ctx, index_id))
 
-    match expr {
-        case IndexTuple let elems {
-            if elems.length() ≡ 0 then return "[]"
+    match view.kind {
+        case Tup {
+            if view.tuple_elems.length() ≡ 0 then return "[]"
 
             mut list<string> parts ← empty
 
-            for from elems let dim {
+            for from view.tuple_elems let dim {
                 parts.append(format_figura(ctx, index_id_for(ctx, dim)))
             }
 
@@ -410,12 +348,12 @@ fn format_figura(st.PrinterContext ctx, ids.IndexId index_id) → string ⇥ st.
 
 @ public
 fn bracketed_capacity(st.PrinterContext ctx, ids.IndexId capacity) → string ⇥ st.PrinterError {
-    let table.IndexExpr expr ← lookup_index(ctx, capacity)
+    let fig.IndexView view ← fig.inspect_index(lookup_index(ctx, capacity))
 
-    match expr {
-        case IndexInfer let ? then return "[_]"
-        case Unspecified then return "[_]"
-        case IndexTuple let ? then return format_figura(ctx, capacity)
+    match view.kind {
+        case Hole then return "[_]"
+        case Unspec then return "[_]"
+        case Tup then return format_figura(ctx, capacity)
         default then return "[§]"(format_figura_term(ctx, capacity))
     }
 }
@@ -423,20 +361,15 @@ fn bracketed_capacity(st.PrinterContext ctx, ids.IndexId capacity) → string �
 @ public
 fn vector_width(st.PrinterContext ctx, ids.IndexId width) → string ⇥ st.PrinterError {
     let table.IndexExpr expr ← lookup_index(ctx, width)
+    let fig.IndexView view ← fig.inspect_index(expr)
     let string size_word ← ctx.surface.keyword("magnitudo")
 
-    match expr {
-        case IndexInfer let ? then return "§ _"(size_word)
-        case Unspecified then return "§ _"(size_word)
-        case IndexTuple let ? then return format_figura(ctx, width)
-        case IndexParam let ? then return "§ §"(size_word, format_figura_term(ctx, width))
-        default {
-            let string dbg ← "§"(expr)
-
-            if dbg.contains(".Literal ") then return "§ §"(size_word, format_figura_term(ctx, width))
-
-            return "§ (§)"(size_word, format_figura_term(ctx, width))
-        }
+    match view.kind {
+        case Hole then return "§ _"(size_word)
+        case Unspec then return "§ _"(size_word)
+        case Tup then return format_figura(ctx, width)
+        case Lit or IdxParam then return "§ §"(size_word, format_figura_term(ctx, width))
+        default then return "§ (§)"(size_word, format_figura_term(ctx, width))
     }
 }
 
@@ -464,12 +397,83 @@ fn flatten_option(st.PrinterContext ctx, ids.TypeId ty) → ids.TypeId ⇥ st.Pr
 
 # --- Compact fused-sugar helper ---
 
-fn fused_element_marker(st.PrinterContext ctx, u32 elem_idx) → string ∪ none ⇥ st.PrinterError {
+fn numeric_sugar_marker(st.PrinterContext ctx, u32 elem_idx) → string ∪ none ⇥ st.PrinterError {
+    let table.TypeForm form ← ctx.lookup_type(type_id_for(ctx, elem_idx))
+
+    match form {
+        case SizedNumeric let ?, width {
+            let string ∪ none marker ← int_width_shorthand(width) ⁇ float_width_shorthand(width)
+
+            if marker ⊨ none or marker ≡ "inf" then return null
+
+            return marker
+        }
+        default then return null
+    }
+}
+
+fn list_sugar_marker(st.PrinterContext ctx, u32 elem_idx) → string ∪ none ⇥ st.PrinterError {
     let table.TypeForm form ← ctx.lookup_type(type_id_for(ctx, elem_idx))
 
     match form {
         case Bits let width then return bits_shorthand(width)
-        case SizedNumeric let ?, width then return int_width_shorthand(width) ⁇ float_width_shorthand(width)
+        default then return numeric_sugar_marker(ctx, elem_idx)
+    }
+}
+
+fn complex_sugar_marker(st.PrinterContext ctx, u32 component_idx) → string ∪ none ⇥ st.PrinterError {
+    let table.TypeForm cf ← ctx.lookup_type(type_id_for(ctx, component_idx))
+
+    match cf {
+        case SizedNumeric let ?, width {
+            let string ∪ none marker ← float_width_shorthand(width)
+
+            if marker ∈ ["f32", "f64"] then return marker
+
+            return null
+        }
+        default then return null
+    }
+}
+
+fn try_compact_tensor_family(st.PrinterContext ctx, table.TypeForm form) → string ∪ none ⇥ st.PrinterError {
+    match form {
+        case Tensor let elem, shape_idx {
+            let string ∪ none marker ← numeric_sugar_marker(ctx, elem)
+
+            if marker ⊨ none then return null
+
+            let string shape_s ← format_figura(ctx, index_id_for(ctx, shape_idx))
+
+            if shape_s ≡ "_" or shape_s.starts_with("[") then return fused_with_shape("t", marker, shape_s)
+
+            return null
+        }
+        case Vector let elem, shape_idx {
+            let string ∪ none marker ← numeric_sugar_marker(ctx, elem)
+
+            if marker ⊨ none then return null
+
+            let ids.IndexId idx_id ← index_id_for(ctx, shape_idx)
+            let string shape_s ← format_figura(ctx, idx_id)
+
+            if shape_s ≡ "_" or shape_s.starts_with("[") or fig.is_index_literal_or_param(lookup_index(ctx, idx_id)) {
+                return fused_with_shape("v", marker, shape_s)
+            }
+
+            return null
+        }
+        case Matrix let elem, shape_idx {
+            let string ∪ none marker ← numeric_sugar_marker(ctx, elem)
+
+            if marker ⊨ none then return null
+
+            let string shape_s ← format_figura(ctx, index_id_for(ctx, shape_idx))
+
+            if shape_s.starts_with("[") then return fused_with_shape("m", marker, shape_s)
+
+            return null
+        }
         default then return null
     }
 }
@@ -479,7 +483,7 @@ fn try_compact_fused(st.PrinterContext ctx, table.TypeForm form) → string ∪ 
 
     if key.starts_with("AR:") {
         let u32 elem ← parse_u32_checked(key.slice(3, key.length()) ⊥ "", "Array key")
-        let string ∪ none marker ← fused_element_marker(ctx, elem)
+        let string ∪ none marker ← list_sugar_marker(ctx, elem)
 
         if marker ⊨ none then return null
 
@@ -494,41 +498,13 @@ fn try_compact_fused(st.PrinterContext ctx, table.TypeForm form) → string ∪ 
         }
         case Bits let width then return bits_shorthand(width)
         case Complex let component {
-            let table.TypeForm cf ← ctx.lookup_type(type_id_for(ctx, component))
-
-            match cf {
-                case SizedNumeric let ?, width {
-                    let string ∪ none marker ← float_width_shorthand(width)
-
-                    if marker ⊨ none then return null
-
-                    return "c§"(marker)
-                }
-                default then return null
-            }
-        }
-        case Tensor let elem, shape_idx {
-            let string ∪ none marker ← fused_element_marker(ctx, elem)
+            let string ∪ none marker ← complex_sugar_marker(ctx, component)
 
             if marker ⊨ none then return null
 
-            return fused_with_shape("t", marker, format_figura(ctx, index_id_for(ctx, shape_idx)))
+            return "c§"(marker)
         }
-        case Vector let elem, shape_idx {
-            let string ∪ none marker ← fused_element_marker(ctx, elem)
-
-            if marker ⊨ none then return null
-
-            return fused_with_shape("v", marker, format_figura(ctx, index_id_for(ctx, shape_idx)))
-        }
-        case Matrix let elem, shape_idx {
-            let string ∪ none marker ← fused_element_marker(ctx, elem)
-
-            if marker ⊨ none then return null
-
-            return fused_with_shape("m", marker, format_figura(ctx, index_id_for(ctx, shape_idx)))
-        }
-        default then return null
+        default then return try_compact_tensor_family(ctx, form)
     }
 }
 
@@ -1037,52 +1013,154 @@ fn render_semantic_tuple_form(st.PrinterContext ctx, names_mod.NameTable names, 
     return type_to_faber(ctx, names, form.ty)
 }
 
+fn render_semantic_unary_container(st.PrinterContext ctx, names_mod.NameTable names, pres.HirTypeForm form, table.TypeForm witness) → string ∪ none ⇥ st.PrinterError {
+    if form.args.length() ≢ 1 then return null
+
+    let string key ← table.structural_key(witness)
+
+    if key.starts_with("AR:") then return "§<§>"(ctx.surface.type_name("lista"), render_form_child_type(ctx, names, form.args[0]))
+
+    if key.starts_with("REF:") {
+        let list<string> parts ← key.split(":")
+
+        if parts.length() ≢ 3 then throw malformed_type_form("malformed Ref key '§'"(key))
+
+        return "§ §"(ref_mutability_tag_prefix(parts[1], ctx.surface), render_form_child_type(ctx, names, form.args[0]))
+    }
+
+    match witness {
+        case BoundedArray let ?, cap_idx then return "§<§, §>"(ctx.surface.type_name("lista"), render_form_child_type(ctx, names, form.args[0]), bracketed_capacity(ctx, index_id_for(ctx, cap_idx)))
+        case RangedArray let ?, min_val, has_max, max_val then return "§<§, §>"(ctx.surface.type_name("lista"), render_form_child_type(ctx, names, form.args[0]), list_range_to_faber(min_val, has_max, max_val))
+        case Queue let ? then return "§<§>"(ctx.surface.type_name("queue"), render_form_child_type(ctx, names, form.args[0]))
+        case Stack let ? then return "§<§>"(ctx.surface.type_name("stack"), render_form_child_type(ctx, names, form.args[0]))
+        case Set let ? then return "§<§>"(ctx.surface.type_name("copia"), render_form_child_type(ctx, names, form.args[0]))
+        case Atomic let ? then return "§<§>"(ctx.surface.type_name("atomic"), render_form_child_type(ctx, names, form.args[0]))
+        case Complex let ? then return "§<§>"(ctx.surface.type_name("complexus"), render_form_child_type(ctx, names, form.args[0]))
+        case Cursor let ? then return "§<§>"(ctx.surface.keyword("fiunt"), render_form_child_type(ctx, names, form.args[0]))
+        case Option let ? then return "§ ∪ §"(render_form_child_type(ctx, names, form.args[0]), ctx.surface.type_name("nihil"))
+        case Heap let ?, has_cap, cap_idx, direction {
+            mut string out ← "§<§"(ctx.surface.type_name("heap"), render_form_child_type(ctx, names, form.args[0]))
+
+            if has_cap {
+                out ← "§, § §"(out, ctx.surface.keyword("magnitudo"), format_figura(ctx, index_id_for(ctx, cap_idx)))
+            }
+
+            if is_heap_descending(direction) {
+                out ← "§, § §"(out, ctx.surface.keyword("via"), ctx.surface.keyword("descendens"))
+            }
+
+            return "§>"(out)
+        }
+        default then return null
+    }
+}
+
+fn render_semantic_async_or_pair(st.PrinterContext ctx, names_mod.NameTable names, pres.HirTypeForm form, table.TypeForm witness) → string ∪ none ⇥ st.PrinterError {
+    let signed argc ← form.args.length()
+
+    match witness {
+        case Map let ?, ? {
+            if argc ≡ 2 then return "§<§, §>"(ctx.surface.type_name("tabula"), render_form_child_type(ctx, names, form.args[0]), render_form_child_type(ctx, names, form.args[1]))
+
+            return null
+        }
+        case Ledger let ?, ? {
+            if argc ≡ 2 then return "§<§, §>"(ctx.surface.type_name("tabulae"), render_form_child_type(ctx, names, form.args[0]), render_form_child_type(ctx, names, form.args[1]))
+
+            return null
+        }
+        case Promise let ? {
+            if argc ∈ [1, 2] then return "§<§>"(ctx.surface.keyword("fiet"), render_form_child_type(ctx, names, form.args[0]))
+
+            return null
+        }
+        case PromiseFailable let ?, ? {
+            if argc ≡ 2 then return "§<§ ⇥ §>"(ctx.surface.keyword("fiet"), render_form_child_type(ctx, names, form.args[0]), render_form_child_type(ctx, names, form.args[1]))
+
+            return null
+        }
+        case AsyncCursor let ?, err {
+            let table.TypeForm err_form ← ctx.lookup_type(type_id_for(ctx, err))
+
+            if table.structural_key(err_form) ≡ "P:6" and argc ∈ [1, 2] {
+                return "§<§>"(ctx.surface.keyword("flumen"), render_form_child_type(ctx, names, form.args[0]))
+            }
+
+            if argc ≡ 2 then return "§<§ ⇥ §>"(ctx.surface.keyword("flumen"), render_form_child_type(ctx, names, form.args[0]), render_form_child_type(ctx, names, form.args[1]))
+
+            return null
+        }
+        default then return null
+    }
+}
+
+fn render_semantic_shaped_or_func(st.PrinterContext ctx, names_mod.NameTable names, pres.HirTypeForm form, table.TypeForm witness) → string ∪ none ⇥ st.PrinterError {
+    let signed argc ← form.args.length()
+
+    match witness {
+        case Tensor let ?, shape_idx {
+            if argc ∈ [1, 2] then return "§<§, §>"(ctx.surface.type_name("tensor"), render_form_child_type(ctx, names, form.args[0]), format_figura(ctx, index_id_for(ctx, shape_idx)))
+
+            return null
+        }
+        case Vector let ?, shape_idx {
+            if argc ∈ [1, 2] then return "§<§, §>"(ctx.surface.type_name("vector"), render_form_child_type(ctx, names, form.args[0]), bracketed_capacity(ctx, index_id_for(ctx, shape_idx)))
+
+            return null
+        }
+        case Matrix let ?, shape_idx {
+            if argc ∈ [1, 2] then return "§<§, §>"(ctx.surface.type_name("matrix"), render_form_child_type(ctx, names, form.args[0]), format_figura(ctx, index_id_for(ctx, shape_idx)))
+
+            return null
+        }
+        case Func let params, ?, has_err, ?, is_async, is_generator, is_pure, is_readonly, is_static, is_capturing {
+            let signed expected ← params.length() + 1 + (when has_err then 1 else 0)
+
+            if argc ≢ expected then return null
+
+            mut list<string> param_strs ← empty
+
+            for exclusive params.length() let i {
+                param_strs.append(render_form_child_type(ctx, names, form.args[i]))
+            }
+
+            let string mods_s ← format_func_modifiers(ctx.surface, is_async, is_generator, is_pure, is_readonly, is_static, is_capturing)
+            let string ret_s ← render_form_child_type(ctx, names, form.args[params.length()])
+
+            if has_err {
+                let string err_s ← render_form_child_type(ctx, names, form.args[params.length() + 1])
+                return "(§)§ → § ⇥ §"(param_strs.join(", "), mods_s, ret_s, err_s)
+            }
+
+            return "(§)§ → §"(param_strs.join(", "), mods_s, ret_s)
+        }
+        default then return null
+    }
+}
+
 fn render_semantic_collection_form(st.PrinterContext ctx, names_mod.NameTable names, pres.HirTypeForm form, table.TypeForm witness) → string ∪ none ⇥ st.PrinterError {
     let string key ← table.structural_key(witness)
 
-    if key.starts_with("AR:") {
-        if form.args.length() ≡ 1 then return "§<§>"(ctx.surface.type_name("lista"), render_form_child_type(ctx, names, form.args[0]))
-
-        return type_to_faber(ctx, names, form.ty)
-    }
-
     if key.starts_with("TU:") then return render_semantic_tuple_form(ctx, names, form, key)
 
+    let string ∪ none unary ← render_semantic_unary_container(ctx, names, form, witness)
+
+    if unary ⊭ none then return unary
+
+    let string ∪ none pair ← render_semantic_async_or_pair(ctx, names, form, witness)
+
+    if pair ⊭ none then return pair
+
     match witness {
-        case Queue let ? {
-            if form.args.length() ≡ 1 then return "§<§>"(ctx.surface.type_name("queue"), render_form_child_type(ctx, names, form.args[0]))
-
-            return type_to_faber(ctx, names, form.ty)
-        }
-        case Stack let ? {
-            if form.args.length() ≡ 1 then return "§<§>"(ctx.surface.type_name("stack"), render_form_child_type(ctx, names, form.args[0]))
-
-            return type_to_faber(ctx, names, form.ty)
-        }
-        case Set let ? {
-            if form.args.length() ≡ 1 then return "§<§>"(ctx.surface.type_name("copia"), render_form_child_type(ctx, names, form.args[0]))
-
-            return type_to_faber(ctx, names, form.ty)
-        }
-        case Map let ?, ? {
-            if form.args.length() ≡ 2 then return "§<§, §>"(ctx.surface.type_name("tabula"), render_form_child_type(ctx, names, form.args[0]), render_form_child_type(ctx, names, form.args[1]))
-
-            return type_to_faber(ctx, names, form.ty)
-        }
-        case Option let ? {
-            if form.args.length() ≡ 1 then return "§ ∪ §"(render_form_child_type(ctx, names, form.args[0]), ctx.surface.type_name("nihil"))
-
-            return type_to_faber(ctx, names, form.ty)
-        }
         case Record let fields {
             if form.args.length() ≡ fields.length() {
                 let list<string> items ← render_labeled_children(ctx, names, form)
                 return "§<§>"(ctx.surface.type_name("ratio"), items.join(", "))
             }
 
-            return type_to_faber(ctx, names, form.ty)
+            return null
         }
-        default then return null
+        default then return render_semantic_shaped_or_func(ctx, names, form, witness)
     }
 }
 
@@ -1101,16 +1179,6 @@ fn render_semantic_form(st.PrinterContext ctx, names_mod.NameTable names, pres.H
     let string ∪ none collection ← render_semantic_collection_form(ctx, names, form, witness)
 
     if collection ⊭ none then return collection
-
-    match witness {
-        case Tensor let ?, shape_idx {
-            if form.args.length() ≡ 2 {
-                let string elem ← render_form_child_type(ctx, names, form.args[0])
-                return "§<§, §>"(ctx.surface.type_name("tensor"), elem, format_figura(ctx, index_id_for(ctx, shape_idx)))
-            }
-        }
-        default then pass
-    }
 
     return type_to_faber(ctx, names, form.ty)
 }
@@ -1205,6 +1273,7 @@ import from "./writer" let w
 import from "./state" let st
 import from "./module" let mod
 import from "./names" let names_mod
+import from "./figura" let fig
 
 fn load_surface(string locale_id) → st.LocaleSurface {
     do {
@@ -1535,5 +1604,191 @@ describe "authored HirTypeForm rendering, hooks, and explicit failures" {
         }
 
         assert caught_bad_hole_args
+    }
+
+    test "prints literal, affine, and vector size-8 shapes via direct IndexExpr matching" {
+        let ids.UnitId u ← ids.unit_id_new(7)
+        mut hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId n_sym ← hir.module_intern(m, "N")
+        let ids.TypeId ty_f32 ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+
+        let ids.IndexId d2 ← fig.intern_literal_index(mut m.types, 2)
+        let ids.IndexId d8 ← fig.intern_literal_index(mut m.types, 8)
+        let ids.IndexId dn ← table.table_intern_index(mut m.types, variant IndexParam { symbol_raw ← n_sym.index ↦ u32 ⊥ 0 })
+        let ids.IndexId d_aff ← fig.intern_affine_index(mut m.types, dn.index, -1)
+        let ids.IndexId d_aff_nest ← fig.intern_affine_index(mut m.types, d_aff.index, 3)
+        let ids.IndexId shape_8 ← table.table_intern_index(mut m.types, variant IndexTuple { elems ← [d8.index] })
+        let ids.IndexId shape_aff ← table.table_intern_index(mut m.types, variant IndexTuple { elems ← [d2.index, d_aff.index] })
+
+        let ids.TypeId ty_t8 ← table.table_intern(mut m.types, variant Tensor { elem ← ty_f32.index, shape_idx ← shape_8.index })
+        let ids.TypeId ty_t_aff ← table.table_intern(mut m.types, variant Tensor { elem ← ty_f32.index, shape_idx ← shape_aff.index })
+        let ids.TypeId ty_v8 ← table.table_intern(mut m.types, variant Vector { elem ← ty_f32.index, shape_idx ← d8.index })
+
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let st.PrinterContext en_ctx ← make_ctx(m, "en", st.FormatStyle.Canonical, st.imported_spellings_empty())
+        let st.PrinterContext la_ctx ← make_ctx(m, "la", st.FormatStyle.Canonical, st.imported_spellings_empty())
+        let st.PrinterContext compact_ctx ← make_ctx(m, "en", st.FormatStyle.Compact, st.imported_spellings_empty())
+
+        assert must_type(en_ctx, names, ty_t8) ≡ "tensor<f32, [8]>"
+        assert must_type(compact_ctx, names, ty_t8) ≡ "tf32[8]"
+        assert must_type(en_ctx, names, ty_t_aff) ≡ "tensor<f32, [2, N - 1]>"
+        assert must_type(en_ctx, names, ty_v8) ≡ "vector<f32, [8]>"
+        assert must_type(compact_ctx, names, ty_v8) ≡ "vf32[8]"
+
+        do {
+            assert vector_width(en_ctx, d8) ≡ "size 8"
+            assert vector_width(la_ctx, d8) ≡ "magnitudo 8"
+            assert vector_width(en_ctx, d_aff) ≡ "size (N - 1)"
+            assert format_figura_term(en_ctx, d_aff_nest) ≡ "N - 1 + 3"
+        }
+        catch err {
+            panic "unexpected figura error: §"(err)
+        }
+    }
+
+    test "falls back canonically in Compact mode for invalid sugar widths and shapes" {
+        let ids.UnitId u ← ids.unit_id_new(8)
+        mut hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId n_sym ← hir.module_intern(m, "N")
+
+        let ids.TypeId ty_inf ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Int, width ← variant Inf })
+        let ids.TypeId ty_f16 ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F16 })
+        let ids.TypeId ty_bf16 ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant BF16 })
+        let ids.TypeId ty_f32 ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.TypeId ty_f64 ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F64 })
+        let ids.TypeId ty_b8 ← table.table_intern(mut m.types, variant Bits { width ← variant B8 })
+
+        let ids.IndexId d4 ← fig.intern_literal_index(mut m.types, 4)
+        let ids.IndexId d8 ← fig.intern_literal_index(mut m.types, 8)
+        let ids.IndexId d_hole ← table.table_intern_index(mut m.types, variant IndexInfer { var_id ← 0 })
+        let ids.IndexId dn ← table.table_intern_index(mut m.types, variant IndexParam { symbol_raw ← n_sym.index ↦ u32 ⊥ 0 })
+        let ids.IndexId d_aff ← fig.intern_affine_index(mut m.types, dn.index, 1)
+        let ids.IndexId d_rng ← table.table_intern_index(mut m.types, variant LengthRange { min ← 0, has_max ← true, max ← 7, inclusive ← false })
+        let ids.IndexId shape_4 ← table.table_intern_index(mut m.types, variant IndexTuple { elems ← [d4.index] })
+        let ids.IndexId shape_22 ← table.table_intern_index(mut m.types, variant IndexTuple { elems ← [d4.index, d4.index] })
+
+        let ids.TypeId ty_l_inf ← fig.intern_array_type(mut m.types, ty_inf.index)
+        let ids.TypeId ty_l_b8 ← fig.intern_array_type(mut m.types, ty_b8.index)
+        let ids.TypeId ty_c_f16 ← table.table_intern(mut m.types, variant Complex { component ← ty_f16.index })
+        let ids.TypeId ty_c_bf16 ← table.table_intern(mut m.types, variant Complex { component ← ty_bf16.index })
+        let ids.TypeId ty_c_f32 ← table.table_intern(mut m.types, variant Complex { component ← ty_f32.index })
+        let ids.TypeId ty_c_f64 ← table.table_intern(mut m.types, variant Complex { component ← ty_f64.index })
+        let ids.TypeId ty_t_inf ← table.table_intern(mut m.types, variant Tensor { elem ← ty_inf.index, shape_idx ← shape_4.index })
+        let ids.TypeId ty_t_b8 ← table.table_intern(mut m.types, variant Tensor { elem ← ty_b8.index, shape_idx ← shape_4.index })
+        let ids.TypeId ty_v_b8 ← table.table_intern(mut m.types, variant Vector { elem ← ty_b8.index, shape_idx ← d4.index })
+        let ids.TypeId ty_m_b8 ← table.table_intern(mut m.types, variant Matrix { elem ← ty_b8.index, shape_idx ← shape_22.index })
+        let ids.TypeId ty_t_lit ← table.table_intern(mut m.types, variant Tensor { elem ← ty_f32.index, shape_idx ← d8.index })
+        let ids.TypeId ty_t_aff ← table.table_intern(mut m.types, variant Tensor { elem ← ty_f32.index, shape_idx ← d_aff.index })
+        let ids.TypeId ty_t_rng ← table.table_intern(mut m.types, variant Tensor { elem ← ty_f32.index, shape_idx ← d_rng.index })
+        let ids.TypeId ty_v_aff ← table.table_intern(mut m.types, variant Vector { elem ← ty_f32.index, shape_idx ← d_aff.index })
+        let ids.TypeId ty_v_rng ← table.table_intern(mut m.types, variant Vector { elem ← ty_f32.index, shape_idx ← d_rng.index })
+        let ids.TypeId ty_m_hole ← table.table_intern(mut m.types, variant Matrix { elem ← ty_f32.index, shape_idx ← d_hole.index })
+        let ids.TypeId ty_m_lit ← table.table_intern(mut m.types, variant Matrix { elem ← ty_f32.index, shape_idx ← d4.index })
+
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let st.PrinterContext compact ← make_ctx(m, "en", st.FormatStyle.Compact, st.imported_spellings_empty())
+
+        assert must_type(compact, names, ty_l_inf) ≡ "list<inf>"
+        assert must_type(compact, names, ty_l_b8) ≡ "lb8"
+        assert must_type(compact, names, ty_c_f16) ≡ "complex<f16>"
+        assert must_type(compact, names, ty_c_bf16) ≡ "complex<bf16>"
+        assert must_type(compact, names, ty_c_f32) ≡ "cf32"
+        assert must_type(compact, names, ty_c_f64) ≡ "cf64"
+        assert must_type(compact, names, ty_t_inf) ≡ "tensor<inf, [4]>"
+        assert must_type(compact, names, ty_t_b8) ≡ "tensor<b8, [4]>"
+        assert must_type(compact, names, ty_v_b8) ≡ "vector<b8, [4]>"
+        assert must_type(compact, names, ty_m_b8) ≡ "matrix<b8, [4, 4]>"
+        assert must_type(compact, names, ty_t_lit) ≡ "tensor<f32, 8>"
+        assert must_type(compact, names, ty_t_aff) ≡ "tensor<f32, N + 1>"
+        assert must_type(compact, names, ty_t_rng) ≡ "tensor<f32, 0 ‥ 8>"
+        assert must_type(compact, names, ty_v_aff) ≡ "vector<f32, [N + 1]>"
+        assert must_type(compact, names, ty_v_rng) ≡ "vector<f32, [0 ‥ 8]>"
+        assert must_type(compact, names, ty_m_hole) ≡ "matrix<f32, _>"
+        assert must_type(compact, names, ty_m_lit) ≡ "matrix<f32, 4>"
+    }
+
+    test "preserves authored holes across all semantic container, async, ref, shaped, and func forms" {
+        let ids.UnitId u ← ids.unit_id_new(9)
+        mut hir.HirModule m ← hir.module_new(u)
+
+        let ids.TypeId ty_i64 ← table.table_primitive(m.types, table.Signed)
+        let ids.TypeId ty_str ← table.table_primitive(m.types, table.String)
+        let ids.TypeId ty_f32 ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.TypeId ty_never ← table.table_primitive(m.types, table.Never)
+        let ids.IndexId d4 ← fig.intern_literal_index(mut m.types, 4)
+        let ids.IndexId shape_44 ← table.table_intern_index(mut m.types, variant IndexTuple { elems ← [d4.index, d4.index] })
+
+        let ids.TypeId ty_b_arr ← table.table_intern(mut m.types, variant BoundedArray { elem ← ty_i64.index, cap_idx ← d4.index })
+        let ids.TypeId ty_r_arr ← table.table_intern(mut m.types, variant RangedArray { elem ← ty_i64.index, min ← 0, has_max ← true, max ← 8 })
+        let ids.TypeId ty_ledger ← table.table_intern(mut m.types, variant Ledger { key ← ty_str.index, val ← ty_i64.index })
+        let ids.TypeId ty_prom ← table.table_intern(mut m.types, variant Promise { inner ← ty_i64.index })
+        let ids.TypeId ty_prom_f ← table.table_intern(mut m.types, variant PromiseFailable { ok ← ty_i64.index, err ← ty_str.index })
+        let ids.TypeId ty_cur ← table.table_intern(mut m.types, variant Cursor { elem ← ty_i64.index })
+        let ids.TypeId ty_acur_ok ← table.table_intern(mut m.types, variant AsyncCursor { elem ← ty_i64.index, err ← ty_never.index })
+        let ids.TypeId ty_acur_f ← table.table_intern(mut m.types, variant AsyncCursor { elem ← ty_i64.index, err ← ty_str.index })
+        let ids.TypeId ty_atom ← table.table_intern(mut m.types, variant Atomic { inner ← ty_i64.index })
+        let ids.TypeId ty_cplx ← table.table_intern(mut m.types, variant Complex { component ← ty_f32.index })
+        let ids.TypeId ty_ref ← fig.intern_ref_type(mut m.types, table.Immutable, ty_i64.index)
+        let ids.TypeId ty_heap ← table.table_intern(mut m.types, variant Heap { elem ← ty_i64.index, has_cap ← true, cap_idx ← d4.index, direction ← table.Descending })
+        let ids.TypeId ty_vec ← table.table_intern(mut m.types, variant Vector { elem ← ty_f32.index, shape_idx ← d4.index })
+        let ids.TypeId ty_mat ← table.table_intern(mut m.types, variant Matrix { elem ← ty_f32.index, shape_idx ← shape_44.index })
+        let ids.TypeId ty_fn ← table.table_intern(mut m.types, variant Func { params ← [ty_i64.index], ret ← ty_f32.index, has_err ← true, err ← ty_str.index, is_async ← false, is_generator ← false, is_pure ← true, is_readonly ← false, is_static ← false, is_capturing ← false })
+
+        let u32 c_hole ← pres.presentation_record_type_form(mut m.presentation, pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 200) }, slot ← pres.HirTypeSlot.Declared }, pres.HirTypeForm { ty ← ty_i64, head ← variant pres.HirTypeFormHead.Infer, args ← empty, label ← null }) ⊥ 0
+        let u32 c_str ← pres.presentation_record_type_form(mut m.presentation, pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 201) }, slot ← pres.HirTypeSlot.Declared }, pres.HirTypeForm { ty ← ty_str, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← empty, label ← null }) ⊥ 0
+
+        let pres.HirTypeSite s_b_arr ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 210) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_r_arr ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 211) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_ledger ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 212) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_prom ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 213) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_prom_2 ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 214) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_prom_f ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 215) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_cur ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 216) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_acur_ok ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 217) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_acur_f ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 218) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_atom ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 219) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_cplx ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 220) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_ref ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 221) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_heap ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 222) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_vec ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 223) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_mat ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 224) }, slot ← pres.HirTypeSlot.Declared }
+        let pres.HirTypeSite s_fn ← pres.HirTypeSite { owner ← variant Hir { id ← ids.hir_id_new(u, 225) }, slot ← pres.HirTypeSlot.Declared }
+
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_b_arr, pres.HirTypeForm { ty ← ty_b_arr, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_r_arr, pres.HirTypeForm { ty ← ty_r_arr, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_ledger, pres.HirTypeForm { ty ← ty_ledger, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_str }, variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_prom, pres.HirTypeForm { ty ← ty_prom, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_prom_2, pres.HirTypeForm { ty ← ty_prom, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }, variant TypeArg { form_index ← c_str }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_prom_f, pres.HirTypeForm { ty ← ty_prom_f, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }, variant TypeArg { form_index ← c_str }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_cur, pres.HirTypeForm { ty ← ty_cur, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_acur_ok, pres.HirTypeForm { ty ← ty_acur_ok, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_acur_f, pres.HirTypeForm { ty ← ty_acur_f, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }, variant TypeArg { form_index ← c_str }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_atom, pres.HirTypeForm { ty ← ty_atom, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_cplx, pres.HirTypeForm { ty ← ty_cplx, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_ref, pres.HirTypeForm { ty ← ty_ref, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_heap, pres.HirTypeForm { ty ← ty_heap, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_vec, pres.HirTypeForm { ty ← ty_vec, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_mat, pres.HirTypeForm { ty ← ty_mat, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }], label ← null }) ⊥ 0
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, s_fn, pres.HirTypeForm { ty ← ty_fn, head ← variant Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← [variant TypeArg { form_index ← c_hole }, variant TypeArg { form_index ← c_hole }, variant TypeArg { form_index ← c_str }], label ← null }) ⊥ 0
+
+        let names_mod.NameTable names ← names_mod.name_table_empty(u)
+        let st.PrinterContext en_ctx ← make_ctx(m, "en", st.FormatStyle.Canonical, st.imported_spellings_empty())
+
+        assert must_type_at(en_ctx, names, s_b_arr, ty_b_arr) ≡ "list<_, [4]>"
+        assert must_type_at(en_ctx, names, s_r_arr, ty_r_arr) ≡ "list<_, [0 … 8]>"
+        assert must_type_at(en_ctx, names, s_ledger, ty_ledger) ≡ "ledger<string, _>"
+        assert must_type_at(en_ctx, names, s_prom, ty_prom) ≡ "async<_>"
+        assert must_type_at(en_ctx, names, s_prom_2, ty_prom) ≡ "async<_>"
+        assert must_type_at(en_ctx, names, s_prom_f, ty_prom_f) ≡ "async<_ ⇥ string>"
+        assert must_type_at(en_ctx, names, s_cur, ty_cur) ≡ "generator<_>"
+        assert must_type_at(en_ctx, names, s_acur_ok, ty_acur_ok) ≡ "stream<_>"
+        assert must_type_at(en_ctx, names, s_acur_f, ty_acur_f) ≡ "stream<_ ⇥ string>"
+        assert must_type_at(en_ctx, names, s_atom, ty_atom) ≡ "atomic<_>"
+        assert must_type_at(en_ctx, names, s_cplx, ty_cplx) ≡ "complex<_>"
+        assert must_type_at(en_ctx, names, s_ref, ty_ref) ≡ "ref _"
+        assert must_type_at(en_ctx, names, s_heap, ty_heap) ≡ "heap<_, size 4, via desc>"
+        assert must_type_at(en_ctx, names, s_vec, ty_vec) ≡ "vector<_, [4]>"
+        assert must_type_at(en_ctx, names, s_mat, ty_mat) ≡ "matrix<_, [4, 4]>"
+        assert must_type_at(en_ctx, names, s_fn, ty_fn) ≡ "(_) pure → _ ⇥ string"
     }
 }
