@@ -1,0 +1,1129 @@
++++ toml
+locale = "en"
+
++++ faber
+# Scoped name recovery, import emission, annotation/policy lookup, and library projection (F2 / #5039).
+# Mirrors `crates/radix-hir-faber/src/names.rs` and `surface.rs` against native E1/E2/C5 packages.
+# Fails explicitly via `PrinterError` on absent symbols, invalid/foreign DefIds, or missing locale keys.
+import from "radix-types:ids"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "radix-locale:lookup" let locale_lookup
+import from "./writer" let w
+import from "./state" let st
+
+const list<string> CONVERSION_POLICY_KEYS = ["le", "be", "hex", "bin", "oct", "code", "floor", "ceil", "trunc", "half_even"]
+const list<string> REDUCTION_POLICY_KEYS = ["summa", "factum", "maxima", "minima", "argmaxima", "argminima", "omnia", "quilibet", "numeratio", "prima"]
+const list<string> SORT_POLICY_KEYS = ["ascendens", "descendens"]
+const list<string> FAULT_FAMILY_KEYS = ["ConversioFault", "IndexFault", "MapFault", "RangeFault", "ArithmeticaFault"]
+
+# --- Built-in compiler-owned frame and fault identities ---
+
+@ public
+enum FrameFamily {
+    Channel,
+    Frame,
+    Trapped
+}
+
+@ public
+fn frame_family_canonical_key(FrameFamily family) → string {
+    match family {
+        case Channel then return "sermo"
+        case Frame then return "scrinium"
+        case Trapped then return "trapped"
+    }
+}
+
+@ public
+fn frame_family_from_latin(string name) → FrameFamily ∪ none {
+    switch name {
+        case "sermo" then return Channel
+        case "scrinium" then return Frame
+        case "trapped" then return Trapped
+        default then return null
+    }
+}
+
+@ public
+fn surface_frame_name(st.LocaleSurface surface, FrameFamily family) → string ⇥ st.PrinterError {
+    return surface.type_name(frame_family_canonical_key(family))
+}
+
+# --- Library member metadata for surface projection ---
+
+@ public
+class LibraryMemberRef {
+    let pk.LibraryIdentity identity
+    let string ∪ none owner
+    let pk.MemberKind kind
+    let string canonical
+}
+
+@ public
+class NominalOwnerRef {
+    let pk.LibraryIdentity identity
+    let string canonical
+}
+
+# --- Per-module scoped name and ambiguity table ---
+
+@ public
+class NameTable {
+    let ids.UnitId unit
+    mut map<u32, symbol.SymbolId> defs
+    mut map<u32, string> qualified_local_variants
+    mut set<u32> imported_variant_union_paths
+    mut set<u32> bare_imported_variants_safe
+    mut map<u32, string> selective_def_renames
+    mut map<unsigned, string> selective_type_renames
+    mut map<u32, symbol.SymbolId> runtime_value_names
+    mut map<string, LibraryMemberRef> namespace_members
+    mut map<u32, symbol.SymbolId> module_bindings
+    mut map<u32, NominalOwnerRef> nominal_owners
+}
+
+@ public
+fn name_table_empty(ids.UnitId unit) → NameTable {
+    return NameTable { unit ← unit, defs ← empty, qualified_local_variants ← empty, imported_variant_union_paths ← empty, bare_imported_variants_safe ← empty, selective_def_renames ← empty, selective_type_renames ← empty, runtime_value_names ← empty, namespace_members ← empty, module_bindings ← empty, nominal_owners ← empty }
+}
+
+@ public
+fn namespace_member_key(symbol.SymbolId namespace_sym, symbol.SymbolId member_sym) → string {
+    return "§:§:§:§"(namespace_sym.unit, namespace_sym.index, member_sym.unit, member_sym.index)
+}
+
+@ public
+fn register_namespace_member(mut NameTable names, symbol.SymbolId namespace_sym, symbol.SymbolId member_sym, LibraryMemberRef entry) → void {
+    names.namespace_members[namespace_member_key(namespace_sym, member_sym)] ← entry
+}
+
+@ public
+fn register_nominal_owner(mut NameTable names, ids.DefId def_id, NominalOwnerRef owner) → void {
+    names.nominal_owners[def_id.raw] ← owner
+}
+
+@ public
+fn register_module_binding(mut NameTable names, ids.DefId def_id, symbol.SymbolId namespace_sym) → void {
+    names.module_bindings[def_id.raw] ← namespace_sym
+}
+
+@ public
+fn register_selective_type_rename(mut NameTable names, symbol.SymbolId original, string renamed) → void {
+    names.selective_type_renames[original.index] ← renamed
+}
+
+# --- Unit / validity checks and companion filtering ---
+
+@ public
+fn is_companion_def(ids.DefId def_id) → bool {
+    return ids.def_id_is_companion(def_id)
+}
+
+@ public
+fn is_compiler_hidden_def(ids.DefId def_id) → bool {
+    return ids.def_id_is_builtin(def_id) or ids.def_id_is_companion(def_id)
+}
+
+@ public
+fn check_def_unit(ids.UnitId expected, ids.DefId def_id) → void ⇥ st.PrinterError {
+    if def_id.unit.value ≢ expected.value then throw variant ModuleLookupError { message ← "foreign DefId(§) from unit § (expected unit §)"(def_id.raw, def_id.unit.value, expected.value), detail ← "foreign DefId unit" }
+
+    if ids.def_id_is_invalid(def_id) then throw variant MissingSymbol { message ← "invalid DefId sentinel in unit §"(expected.value), symbol_index ← def_id.raw ↦ unsigned }
+}
+
+# --- Name collection and ambiguity discovery ---
+
+fn record_visit_defs(mut NameTable table, hir.HirVisitTrace trace) → void {
+    for from trace.events let ev {
+        match ev {
+            case VisitDef let def_id, name {
+                if def_id.unit.value ≡ table.unit.value {
+                    table.defs[def_id.raw] ← name
+                }
+            }
+            default then pass
+        }
+    }
+}
+
+fn record_loop_presentation_names(mut NameTable table, pres.HirPresentation p) → void {
+    for from p.loops.labeled_coordinates let coord {
+        if coord.label_local.unit.value ≡ table.unit.value and table.defs.get(coord.label_local.raw) ⊨ none {
+            table.defs[coord.label_local.raw] ← coord.label
+        }
+    }
+
+    for from p.loops.group_key_candidates let candidate {
+        if candidate.def_id.unit.value ≡ table.unit.value and table.defs.get(candidate.def_id.raw) ⊨ none {
+            table.defs[candidate.def_id.raw] ← candidate.name
+        }
+    }
+}
+
+fn record_one_import_rename(mut NameTable table, hir.HirModule m, hir.HirImportItem imp) → void ⇥ st.PrinterError {
+    let symbol.SymbolId ∪ none alias_sym ← imp.alias
+
+    if alias_sym ⊨ none then return
+
+    let string ∪ none renamed ← m.interner.resolve(alias_sym)
+
+    if renamed ⊨ none then throw variant MissingSymbol { message ← "missing import alias symbol § in unit §"(alias_sym.index, alias_sym.unit), symbol_index ← alias_sym.index }
+
+    table.selective_def_renames[imp.def_id.raw] ← renamed
+    table.selective_type_renames[imp.name.index] ← renamed
+}
+
+fn record_selective_import_renames(mut NameTable table, hir.HirModule m) → void ⇥ st.PrinterError {
+    for from m.items let item {
+        match item.kind {
+            case hir.HirItemKind.Import let ?, selective, import_items {
+                if selective {
+                    for from import_items let imp {
+                        record_one_import_rename(mut table, m, imp)
+                    }
+                }
+            }
+            default then pass
+        }
+    }
+}
+
+fn count_local_variant_names(hir.HirModule m) → map<unsigned, unsigned> {
+    mut map<unsigned, unsigned> counts ← empty
+
+    for from m.items let item {
+        match item.kind {
+            case hir.HirItemKind.Enum let ?, variants {
+                for from variants let v {
+                    let unsigned prev ← counts.get(v.name.index) ⁇ 0
+                    counts[v.name.index] ← prev + 1
+                }
+            }
+            default then pass
+        }
+    }
+
+    return counts
+}
+
+fn record_enum_ambiguous_variants(hir.HirModule m, map<unsigned, unsigned> counts, symbol.SymbolId enum_name_sym, list<hir.HirVariant> variants, mut map<u32, string> qualified) → void ⇥ st.PrinterError {
+    let string ∪ none union_name ← m.interner.resolve(enum_name_sym)
+
+    if union_name ⊨ none then throw variant MissingSymbol { message ← "missing enum name symbol § in unit §"(enum_name_sym.index, enum_name_sym.unit), symbol_index ← enum_name_sym.index }
+
+    for from variants let v {
+        if (counts.get(v.name.index) ⁇ 0) ≼ 1 then continue
+
+        let string ∪ none variant_name ← m.interner.resolve(v.name)
+
+        if variant_name ⊨ none then throw variant MissingSymbol { message ← "missing variant name symbol § in unit §"(v.name.index, v.name.unit), symbol_index ← v.name.index }
+
+        qualified[v.def_id.raw] ← "§.§"(union_name, variant_name)
+    }
+}
+
+@ public
+fn ambiguous_local_variant_spellings(hir.HirModule m) → map<u32, string> ⇥ st.PrinterError {
+    let map<unsigned, unsigned> counts ← count_local_variant_names(m)
+    mut map<u32, string> qualified ← empty
+
+    for from m.items let item {
+        match item.kind {
+            case hir.HirItemKind.Enum let enum_name_sym, variants then record_enum_ambiguous_variants(m, counts, enum_name_sym, variants, mut qualified)
+            default then pass
+        }
+    }
+
+    return qualified
+}
+
+fn collect_local_variant_strings(hir.HirModule m) → set<string> {
+    mut set<string> local_names ← empty
+
+    for from m.items let item {
+        match item.kind {
+            case hir.HirItemKind.Enum let ?, variants {
+                for from variants let v {
+                    let string ∪ none nm ← m.interner.resolve(v.name)
+
+                    if nm ⊭ none {
+                        local_names.add(nm)
+                    }
+                }
+            }
+            default then pass
+        }
+    }
+
+    return local_names
+}
+
+@ public
+fn imported_variants_needing_union_path(hir.HirModule m, st.ImportedSpellings imported) → set<u32> {
+    mut map<string, set<string>> namespaces_by_variant ← empty
+    mut list<u32> candidate_defs ← empty
+    mut list<string> candidate_variants ← empty
+
+    for ref imported.patterns let def_raw {
+        let string ∪ none spelling ← imported.patterns.get(def_raw)
+
+        if spelling ⊨ none then continue
+
+        let list<string> parts ← spelling.split(".")
+
+        if parts.length() ≺ 3 then continue
+
+        let string ns ← parts[0]
+        let string var_name ← parts[parts.length() - 1]
+        let set<string> ∪ none existing ← namespaces_by_variant.get(var_name)
+
+        if existing ⊨ none {
+            mut set<string> fresh ← empty
+            fresh.add(ns)
+            namespaces_by_variant[var_name] ← fresh
+        }
+        else {
+            mut set<string> updated ← copy existing
+            updated.add(ns)
+            namespaces_by_variant[var_name] ← updated
+        }
+
+        candidate_defs.append(def_raw)
+        candidate_variants.append(var_name)
+    }
+
+    let set<string> local_names ← collect_local_variant_strings(m)
+    mut set<u32> needs_path ← empty
+
+    for from candidate_defs at [i] let def_raw {
+        let string var_name ← candidate_variants[i]
+        let set<string> ∪ none ns_set ← namespaces_by_variant.get(var_name)
+        let bool multi_ns ← ns_set ⊭ none and ns_set.length() ≻ 1
+
+        if multi_ns or var_name ∈ local_names {
+            needs_path.add(def_raw)
+        }
+    }
+
+    return needs_path
+}
+
+@ public
+fn collect_names(hir.HirModule m) → NameTable ⇥ st.PrinterError {
+    mut hir.HirVisitTrace trace ← hir.visit_trace_new()
+
+    do {
+        hir.visit_module(m, mut trace)
+    }
+    catch err {
+        throw variant ModuleLookupError { message ← "failed to traverse HIR module while collecting names", detail ← "visit_module failed" }
+    }
+
+    mut NameTable table ← name_table_empty(m.unit)
+    record_visit_defs(mut table, trace)
+    record_loop_presentation_names(mut table, m.presentation)
+    record_selective_import_renames(mut table, m)
+    table.qualified_local_variants ← ambiguous_local_variant_spellings(m)
+    return table
+}
+
+@ public
+fn collect_names_with_imported(hir.HirModule m, st.ImportedSpellings imported) → NameTable ⇥ st.PrinterError {
+    mut NameTable table ← collect_names(m)
+    table.imported_variant_union_paths ← imported_variants_needing_union_path(m, imported)
+    return table
+}
+
+# --- Built-in family recognition helpers ---
+
+@ public
+fn builtin_frame_family(st.PrinterContext ctx, NameTable names, ids.DefId def_id) → FrameFamily ∪ none ⇥ st.PrinterError {
+    if ¬ ids.def_id_is_builtin(def_id) then return null
+
+    if def_id.unit.value ≢ ctx.module_ref.unit.value then return null
+
+    let symbol.SymbolId ∪ none sym ← names.defs.get(def_id.raw)
+
+    if sym ⊨ none then return null
+
+    return frame_family_from_latin(ctx.resolve_symbol(sym))
+}
+
+@ public
+fn builtin_fault_family_key(st.PrinterContext ctx, NameTable names, ids.DefId def_id) → string ∪ none ⇥ st.PrinterError {
+    if ¬ ids.def_id_is_builtin(def_id) then return null
+
+    if def_id.unit.value ≢ ctx.module_ref.unit.value then return null
+
+    let symbol.SymbolId ∪ none sym ← names.defs.get(def_id.raw)
+
+    if sym ⊨ none then return null
+
+    let string nm ← ctx.resolve_symbol(sym)
+
+    if nm ∈ FAULT_FAMILY_KEYS then return nm
+
+    return null
+}
+
+@ public
+fn builtin_erratum_carrier(st.PrinterContext ctx, NameTable names, ids.DefId def_id) → bool ⇥ st.PrinterError {
+    if ¬ ids.def_id_is_builtin(def_id) then return false
+
+    if def_id.unit.value ≢ ctx.module_ref.unit.value then return false
+
+    let symbol.SymbolId ∪ none sym ← names.defs.get(def_id.raw)
+
+    if sym ⊨ none then return false
+
+    return ctx.resolve_symbol(sym) ≡ "erratum"
+}
+
+class SplitQualified {
+    let string head
+    let string tail
+}
+
+fn split_first_dot(string spelling) → SplitQualified ∪ none {
+    let signed ∪ none pos ← spelling.find(".")
+
+    if pos ⊨ none then return null
+
+    let string head ← spelling.slice(0, pos) ⊥ ""
+    let string tail ← spelling.slice(pos + 1, spelling.length()) ⊥ ""
+    return SplitQualified { head ← head, tail ← tail }
+}
+
+@ public
+fn localize_fault_variant_path(st.PrinterContext ctx, NameTable names, string spelling) → string ∪ none ⇥ st.PrinterError {
+    let SplitQualified ∪ none parts ← split_first_dot(spelling)
+
+    if parts ⊨ none then return null
+
+    for ref names.defs let def_raw {
+        let ids.DefId candidate ← ids.def_id_new(names.unit, def_raw)
+
+        if ¬ ids.def_id_is_builtin(candidate) then continue
+
+        let symbol.SymbolId ∪ none sym ← names.defs.get(def_raw)
+
+        if sym ⊨ none then continue
+
+        let string resolved ← ctx.resolve_symbol(sym)
+
+        if resolved ≡ parts.head and resolved ∈ FAULT_FAMILY_KEYS {
+            return "§.§"(ctx.surface.type_name(resolved), parts.tail)
+        }
+    }
+
+    return null
+}
+
+# --- Core name resolution (fail-closed; no synthetic `def_N` placeholders) ---
+
+@ public
+fn name_for_def(st.PrinterContext ctx, NameTable names, ids.DefId def_id) → string ⇥ st.PrinterError {
+    check_def_unit(ctx.module_ref.unit, def_id)
+
+    let symbol.SymbolId ∪ none sym ← names.defs.get(def_id.raw)
+
+    if sym ⊨ none then throw variant MissingSymbol { message ← "missing definition name for DefId(§) in unit §"(def_id.raw, def_id.unit.value), symbol_index ← def_id.raw ↦ unsigned }
+
+    return ctx.resolve_symbol(sym)
+}
+
+@ public
+fn name_for_def_imported(st.PrinterContext ctx, NameTable names, ids.DefId def_id) → string ⇥ st.PrinterError {
+    check_def_unit(ctx.module_ref.unit, def_id)
+
+    let string ∪ none renamed ← names.selective_def_renames.get(def_id.raw)
+
+    if renamed ⊭ none then return renamed
+
+    let string ∪ none imported ← ctx.imported.defs.get(def_id.raw)
+
+    if imported ⊭ none then return imported
+
+    return name_for_def(ctx, names, def_id)
+}
+
+fn trailing_dot_segment(string spelling) → string ∪ none {
+    let list<string> parts ← spelling.split(".")
+
+    if parts.length() ≡ 0 then return null
+
+    let string last ← parts[parts.length() - 1]
+
+    if last.is_empty() then return null
+
+    return last
+}
+
+fn bare_imported_variant_spelling(st.PrinterContext ctx, ids.DefId def_id) → string ∪ none {
+    let string ∪ none from_defs ← ctx.imported.defs.get(def_id.raw)
+
+    if from_defs ⊭ none then return trailing_dot_segment(from_defs)
+
+    let string ∪ none from_pats ← ctx.imported.patterns.get(def_id.raw)
+
+    if from_pats ⊭ none then return trailing_dot_segment(from_pats)
+
+    return null
+}
+
+@ public
+fn resolve_variant_spelling(st.PrinterContext ctx, NameTable names, ids.DefId def_id, bool is_pattern) → string ⇥ st.PrinterError {
+    check_def_unit(ctx.module_ref.unit, def_id)
+
+    let string ∪ none witness ← ctx.presentation.authored_variant_spelling(def_id)
+
+    if witness ⊭ none {
+        let string ∪ none localized ← localize_fault_variant_path(ctx, names, witness)
+
+        if localized ⊭ none then return localized
+
+        return witness
+    }
+
+    let string ∪ none qual_local ← names.qualified_local_variants.get(def_id.raw)
+
+    if qual_local ⊭ none then return qual_local
+
+    if def_id.raw ∈ names.bare_imported_variants_safe or ctx.module_defs.is_bare_imported_variant_safe(def_id) {
+        let string ∪ none bare ← bare_imported_variant_spelling(ctx, def_id)
+
+        if bare ⊭ none then return bare
+    }
+
+    if is_pattern and (def_id.raw ∈ names.imported_variant_union_paths or ctx.module_defs.needs_imported_variant_union_path(def_id)) {
+        let string ∪ none pat ← ctx.imported.patterns.get(def_id.raw)
+
+        if pat ⊭ none and ¬ pat.is_empty() then return pat
+    }
+
+    return name_for_def_imported(ctx, names, def_id)
+}
+
+@ public
+fn resolve_binding_symbol(NameTable names, ids.DefId def_id, symbol.SymbolId fallback) → symbol.SymbolId {
+    return names.defs.get(def_id.raw) ⁇ fallback
+}
+
+# --- Library member projection via radix-locale:lookup ---
+
+@ public
+fn project_library_member_opt(st.LocaleSurface surface, pk.LibraryIdentity identity, string ∪ none owner, pk.MemberKind kind, string canonical) → string ∪ none {
+    do {
+        return locale_lookup.member_surface_for_canonical(surface.pack, identity, owner, kind, canonical)
+    }
+    catch err {
+        return null
+    }
+}
+
+@ public
+fn project_library_member(st.LocaleSurface surface, pk.LibraryIdentity identity, string ∪ none owner, pk.MemberKind kind, string canonical) → string {
+    return project_library_member_opt(surface, identity, owner, kind, canonical) ⁇ canonical
+}
+
+@ public
+fn require_library_member(st.LocaleSurface surface, pk.LibraryIdentity identity, string ∪ none owner, pk.MemberKind kind, string canonical) → string ⇥ st.PrinterError {
+    do {
+        return locale_lookup.member_surface_for_canonical(surface.pack, identity, owner, kind, canonical)
+    }
+    catch err {
+        throw variant MissingLocaleSpelling { message ← "missing library member spelling for '§' in pack '§'"(canonical, surface.pack_id()), namespace ← "provider_member", canonical_id ← canonical, pack_id ← surface.pack_id() }
+    }
+}
+
+@ public
+fn project_namespace_member(st.PrinterContext ctx, NameTable names, symbol.SymbolId namespace_sym, symbol.SymbolId member_sym) → string ∪ none {
+    let LibraryMemberRef ∪ none entry ← names.namespace_members.get(namespace_member_key(namespace_sym, member_sym))
+
+    if entry ⊨ none then return null
+
+    return project_library_member_opt(ctx.surface, entry.identity, entry.owner, entry.kind, entry.canonical)
+}
+
+@ public
+fn project_nominal_type(st.PrinterContext ctx, NameTable names, ids.DefId def_id) → string ∪ none {
+    let NominalOwnerRef ∪ none owner ← names.nominal_owners.get(def_id.raw)
+
+    if owner ⊨ none then return null
+
+    return project_library_member_opt(ctx.surface, owner.identity, null, pk.MemberKind.MemberType, owner.canonical)
+}
+
+@ public
+fn render_imported_type_path(st.PrinterContext ctx, NameTable names, ids.DefId ∪ none def_id, list<symbol.SymbolId> path) → string ⇥ st.PrinterError {
+    let signed len ← path.length()
+
+    if len ≡ 0 then throw variant MissingSymbol { message ← "empty type path in unit §"(ctx.module_ref.unit.value), symbol_index ← 0 }
+
+    if len ≡ 1 {
+        let string ∪ none renamed ← names.selective_type_renames.get(path[0].index)
+
+        if renamed ⊭ none then return renamed
+
+        return ctx.resolve_symbol(path[0])
+    }
+
+    let symbol.SymbolId first_sym ← path[0]
+    let symbol.SymbolId last_sym ← path[len - 1]
+    mut string ∪ none projected ← null
+
+    if def_id ⊭ none {
+        projected ← project_nominal_type(ctx, names, def_id)
+    }
+
+    if projected ⊨ none {
+        projected ← project_namespace_member(ctx, names, first_sym, last_sym)
+    }
+
+    mut list<string> segments ← empty
+
+    for exclusive len - 1 let i {
+        segments.append(ctx.resolve_symbol(path[i]))
+    }
+
+    if projected ⊭ none {
+        segments.append(projected)
+    }
+    else {
+        segments.append(ctx.resolve_symbol(last_sym))
+    }
+
+    return segments.join(".")
+}
+
+# --- Annotation, type-head, keyword, and policy-word locale surface helpers ---
+
+@ public
+fn keyword_spelling(st.LocaleSurface surface, string canonical_id) → string ⇥ st.PrinterError {
+    return surface.keyword(canonical_id)
+}
+
+@ public
+fn type_head_spelling(st.LocaleSurface surface, string canonical_id) → string ⇥ st.PrinterError {
+    return surface.type_name(canonical_id)
+}
+
+@ public
+fn annotation_spelling(st.LocaleSurface surface, string canonical_id) → string ⇥ st.PrinterError {
+    do {
+        return locale_lookup.annotation_spelling_for_id(surface.pack, canonical_id)
+    }
+    catch err {
+        throw variant MissingLocaleSpelling { message ← "missing annotation spelling for '§' in pack '§'"(canonical_id, surface.pack_id()), namespace ← "annotation", canonical_id ← canonical_id, pack_id ← surface.pack_id() }
+    }
+}
+
+@ public
+fn conversion_policy_spelling(st.LocaleSurface surface, string canonical_id) → string ⇥ st.PrinterError {
+    if canonical_id ∉ CONVERSION_POLICY_KEYS then throw variant MissingLocaleSpelling { message ← "unknown conversion policy '§'"(canonical_id), namespace ← "keyword", canonical_id ← canonical_id, pack_id ← surface.pack_id() }
+
+    return surface.keyword(canonical_id)
+}
+
+@ public
+fn reduction_policy_spelling(st.LocaleSurface surface, string canonical_id) → string ⇥ st.PrinterError {
+    if canonical_id ∉ REDUCTION_POLICY_KEYS then throw variant MissingLocaleSpelling { message ← "unknown reduction policy '§'"(canonical_id), namespace ← "keyword", canonical_id ← canonical_id, pack_id ← surface.pack_id() }
+
+    return surface.keyword(canonical_id)
+}
+
+@ public
+fn sort_policy_spelling(st.LocaleSurface surface, string canonical_id) → string ⇥ st.PrinterError {
+    if canonical_id ∉ SORT_POLICY_KEYS then throw variant MissingLocaleSpelling { message ← "unknown sort policy '§'"(canonical_id), namespace ← "keyword", canonical_id ← canonical_id, pack_id ← surface.pack_id() }
+
+    return surface.keyword(canonical_id)
+}
+
+@ public
+fn policy_word_spelling(st.LocaleSurface surface, string canonical_id) → string ⇥ st.PrinterError {
+    if canonical_id ∈ CONVERSION_POLICY_KEYS then return surface.keyword(canonical_id)
+
+    if canonical_id ∈ REDUCTION_POLICY_KEYS then return surface.keyword(canonical_id)
+
+    if canonical_id ∈ SORT_POLICY_KEYS then return surface.keyword(canonical_id)
+
+    throw variant MissingLocaleSpelling { message ← "unknown policy word '§' in pack '§'"(canonical_id, surface.pack_id()), namespace ← "keyword", canonical_id ← canonical_id, pack_id ← surface.pack_id() }
+}
+
+# --- Writer-facing scoped name, annotation, and import emission ---
+
+@ public
+fn write_scoped_name(st.PrinterContext ctx, NameTable names, ids.DefId def_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(name_for_def_imported(ctx, names, def_id))
+}
+
+@ public
+fn write_variant_name(st.PrinterContext ctx, NameTable names, ids.DefId def_id, bool is_pattern, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(resolve_variant_spelling(ctx, names, def_id, is_pattern))
+}
+
+@ public
+fn write_symbol_path(st.PrinterContext ctx, list<symbol.SymbolId> path, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if path.length() ≡ 0 then throw variant MissingSymbol { message ← "empty symbol path in unit §"(ctx.module_ref.unit.value), symbol_index ← 0 }
+
+    mut list<string> parts ← empty
+
+    for from path let sym {
+        parts.append(ctx.resolve_symbol(sym))
+    }
+
+    out.write(parts.join("."))
+}
+
+@ public
+fn write_annotation_name(st.LocaleSurface surface, string canonical_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write("@ ")
+    out.write(annotation_spelling(surface, canonical_id))
+}
+
+fn default_import_binding(string path) → string {
+    let list<string> by_slash ← path.split("/")
+    let string tail_slash ← by_slash[by_slash.length() - 1]
+    let list<string> by_colon ← tail_slash.split(":")
+    let string tail ← by_colon[by_colon.length() - 1]
+
+    if tail.ends_with(".fab") then return tail.slice(0, tail.length() - 4) ⊥ tail
+
+    return tail
+}
+
+fn write_selective_import_entry(st.PrinterContext ctx, NameTable names, symbol.SymbolId path_sym, hir.HirImportItem entry, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string source_name ← ctx.resolve_symbol(entry.name)
+    let string projected ← project_namespace_member(ctx, names, path_sym, entry.name) ⁇ source_name
+    out.write(projected)
+
+    if entry.alias ⊭ none {
+        let string alias_name ← ctx.resolve_symbol(entry.alias)
+
+        if alias_name ≢ projected {
+            out.write(" ")
+            out.write(ctx.surface.keyword("ut"))
+            out.write(" ")
+            out.write(alias_name)
+        }
+    }
+    elif projected ≢ source_name and names.selective_def_renames.get(entry.def_id.raw) ⊨ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("ut"))
+        out.write(" ")
+        out.write(source_name)
+    }
+}
+
+fn write_selective_import_list(st.PrinterContext ctx, NameTable names, symbol.SymbolId path_sym, list<hir.HirImportItem> entries, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(" ")
+    out.write(ctx.surface.keyword("sit"))
+    out.write(" {")
+
+    for from entries at [i] let entry {
+        if i ≻ 0 {
+            out.write(",")
+        }
+
+        out.write(" ")
+        write_selective_import_entry(ctx, names, path_sym, entry, mut out)
+    }
+
+    if entries.length() ≻ 0 {
+        out.write(" ")
+    }
+
+    out.write("}")
+    out.newline()
+}
+
+@ public
+fn write_import_decl(st.PrinterContext ctx, NameTable names, symbol.SymbolId path_sym, bool selective, list<hir.HirImportItem> entries, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string path ← ctx.resolve_symbol(path_sym)
+    out.write(ctx.surface.keyword("importa"))
+    out.write(" ")
+    out.write(ctx.surface.keyword("ex"))
+    out.write(" ")
+    out.write(«"»)
+    out.write(path)
+    out.write(«"»)
+
+    if selective {
+        write_selective_import_list(ctx, names, path_sym, entries, mut out)
+        return
+    }
+
+    if entries.length() ≻ 0 {
+        let hir.HirImportItem first ← entries[0]
+        let symbol.SymbolId local_sym ← first.alias ⁇ first.name
+        let string local_name ← ctx.resolve_symbol(local_sym)
+
+        if local_name ≢ default_import_binding(path) {
+            out.write(" ")
+            out.write(ctx.surface.keyword("sit"))
+            out.write(" ")
+            out.write(local_name)
+        }
+    }
+
+    out.newline()
+}
+
+@ public
+fn write_import_item(st.PrinterContext ctx, NameTable names, hir.HirItem item, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match item.kind {
+        case hir.HirItemKind.Import let path_sym, selective, entries then write_import_decl(ctx, names, path_sym, selective, entries, mut out)
+        default then throw variant UnknownNodeKind { message ← "expected Import item (id=§)"(item.hir_id.raw), family ← "item", detail ← "not_import", node_id ← item.hir_id.raw }
+    }
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+
+fn load_surface(string locale_id, bool with_norma) → st.LocaleSurface {
+    do {
+        let pk.LocalePack base ← pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id)))
+
+        if with_norma {
+            let pk.LibraryMemberPack frag ← pk.parse_library_pack(fs.read_file<string>("native/norma/locale/§/pack.toml"(locale_id)))
+            return st.locale_surface_from_pack(pk.merge_library_members(base, frag))
+        }
+
+        return st.locale_surface_from_pack(base)
+    }
+    catch err {
+        panic "failed to load locale pack '§': §"(locale_id, err)
+    }
+}
+
+fn make_ctx(hir.HirModule m, string locale_id, st.ImportedSpellings imp, bool with_norma) → st.PrinterContext {
+    let st.LocaleSurface surface ← load_surface(locale_id, with_norma)
+    let st.PresentationIndex pidx ← st.presentation_index_from(m.presentation, m.interner)
+    let st.ModuleDefIndex midx ← st.module_def_index_from(m, imp)
+    let st.RenderState rstate ← st.render_state_new()
+    return st.printer_context_new(m, surface, st.FormatStyle.Canonical, null, imp, st.normalizer_set_empty(), pidx, midx, rstate)
+}
+
+fn must_collect(hir.HirModule m, st.ImportedSpellings imp) → NameTable {
+    do {
+        return collect_names_with_imported(m, imp)
+    }
+    catch err {
+        panic "unexpected collect_names error: §"(err)
+    }
+}
+
+describe "names resolution and ambiguity qualification" {
+    test "resolves scoped names, imported spellings, and ambiguous local variants" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+
+        let ids.DefId e1_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId v1_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId e2_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId v2_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId v3_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId e1_nm ← hir.module_intern(m, "Alpha")
+        let symbol.SymbolId e2_nm ← hir.module_intern(m, "Beta")
+        let symbol.SymbolId shared_nm ← hir.module_intern(m, "Empty")
+        let symbol.SymbolId unique_nm ← hir.module_intern(m, "Solo")
+
+        let hir.HirVariant v1 ← hir.HirVariant { def_id ← v1_def, name ← shared_nm, fields ← empty, span ← s0 }
+        let hir.HirVariant v2 ← hir.HirVariant { def_id ← v2_def, name ← shared_nm, fields ← empty, span ← s0 }
+        let hir.HirVariant v3 ← hir.HirVariant { def_id ← v3_def, name ← unique_nm, fields ← empty, span ← s0 }
+        let hir.HirItemId ? ← hir.module_add_enum(mut m, e1_def, e1_nm, [v1], s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let hir.HirItemId ? ← hir.module_add_enum(mut m, e2_def, e2_nm, [v2, v3], s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        mut st.ImportedSpellings imp ← st.imported_spellings_empty()
+        let ids.DefId imp_def ← ids.def_id_new(u, 9001)
+        imp.defs[imp_def.raw] ← "base.Vector3"
+
+        let NameTable names ← must_collect(m, imp)
+        let st.PrinterContext ctx ← make_ctx(m, "en", imp, false)
+
+        do {
+            assert name_for_def(ctx, names, e1_def) ≡ "Alpha"
+            assert name_for_def_imported(ctx, names, imp_def) ≡ "base.Vector3"
+            assert resolve_variant_spelling(ctx, names, v1_def, false) ≡ "Alpha.Empty"
+            assert resolve_variant_spelling(ctx, names, v2_def, true) ≡ "Beta.Empty"
+            assert resolve_variant_spelling(ctx, names, v3_def, false) ≡ "Solo"
+        }
+        catch err {
+            panic "unexpected name lookup failure: §"(err)
+        }
+    }
+
+    test "qualifies imported variants colliding across namespaces or with local variants" {
+        let ids.UnitId u ← ids.unit_id_new(2)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+
+        let ids.DefId local_enum ← hir.module_alloc_user_def(mut m)
+        let ids.DefId local_var ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId local_enum_nm ← hir.module_intern(m, "Local")
+        let symbol.SymbolId dup_nm ← hir.module_intern(m, "Err")
+        let hir.HirItemId ? ← hir.module_add_enum(mut m, local_enum, local_enum_nm, [hir.HirVariant { def_id ← local_var, name ← dup_nm, fields ← empty, span ← s0 }], s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        mut st.ImportedSpellings imp ← st.imported_spellings_empty()
+        let ids.DefId ns_a_err ← ids.def_id_new(u, 8001)
+        let ids.DefId ns_a_ok ← ids.def_id_new(u, 8002)
+        let ids.DefId ns_b_tag ← ids.def_id_new(u, 8003)
+        let ids.DefId ns_c_tag ← ids.def_id_new(u, 8004)
+        imp.patterns[ns_a_err.raw] ← "a.Res.Err"
+        imp.patterns[ns_a_ok.raw] ← "a.Res.Ok"
+        imp.patterns[ns_b_tag.raw] ← "b.Kind.Tag"
+        imp.patterns[ns_c_tag.raw] ← "c.Kind.Tag"
+
+        let NameTable names ← must_collect(m, imp)
+        assert ns_a_err.raw ∈ names.imported_variant_union_paths
+        assert ns_a_ok.raw ∉ names.imported_variant_union_paths
+        assert ns_b_tag.raw ∈ names.imported_variant_union_paths
+        assert ns_c_tag.raw ∈ names.imported_variant_union_paths
+
+        let st.PrinterContext ctx ← make_ctx(m, "en", imp, false)
+
+        do {
+            assert resolve_variant_spelling(ctx, names, ns_a_err, true) ≡ "a.Res.Err"
+        }
+        catch err {
+            panic "unexpected imported variant failure: §"(err)
+        }
+    }
+
+    test "projects builtin fault family paths through en and la surfaces" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.DefId fault_def ← ids.def_id_new(u, 7)
+        let ids.DefId variant_def ← ids.def_id_new(u, 5000)
+        let symbol.SymbolId fault_sym ← hir.module_intern(m, "ConversioFault")
+        let symbol.SymbolId seg_a ← hir.module_intern(m, "ConversioFault")
+        let symbol.SymbolId seg_b ← hir.module_intern(m, "Invalid")
+        m.presentation.decls.variant_paths.append(pres.HirVariantPath { def_id ← variant_def, path ← [seg_a, seg_b] })
+
+        mut NameTable names ← name_table_empty(u)
+        names.defs[fault_def.raw] ← fault_sym
+        let st.ImportedSpellings imp ← st.imported_spellings_empty()
+        let st.PrinterContext en_ctx ← make_ctx(m, "en", imp, false)
+        let st.PrinterContext la_ctx ← make_ctx(m, "la", imp, false)
+
+        do {
+            assert resolve_variant_spelling(en_ctx, names, variant_def, false) ≡ "ConversionFault.Invalid"
+            assert resolve_variant_spelling(la_ctx, names, variant_def, false) ≡ "ConversioFault.Invalid"
+            assert builtin_frame_family(en_ctx, names, fault_def) ⊨ none
+            assert surface_frame_name(en_ctx.surface, Channel) ≡ "channel"
+            assert surface_frame_name(la_ctx.surface, Channel) ≡ "sermo"
+        }
+        catch err {
+            panic "unexpected fault projection error: §"(err)
+        }
+    }
+
+    test "fails explicitly on absent symbols, invalid DefIds, and foreign units" {
+        let ids.UnitId u1 ← ids.unit_id_new(1)
+        let ids.UnitId u2 ← ids.unit_id_new(2)
+        let hir.HirModule m ← hir.module_new(u1)
+        let NameTable names ← name_table_empty(u1)
+        let st.PrinterContext ctx ← make_ctx(m, "en", st.imported_spellings_empty(), false)
+
+        mut bool caught_absent ← false
+
+        do {
+            let string ? ← name_for_def(ctx, names, ids.def_id_new(u1, 4099))
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "missing_symbol"
+            caught_absent ← true
+        }
+
+        assert caught_absent
+
+        mut bool caught_invalid ← false
+
+        do {
+            let string ? ← name_for_def(ctx, names, ids.def_id_invalid(u1))
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "missing_symbol"
+            caught_invalid ← true
+        }
+
+        assert caught_invalid
+
+        mut bool caught_foreign ← false
+
+        do {
+            let string ? ← name_for_def(ctx, names, ids.def_id_new(u2, 4099))
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "module_lookup_error"
+            caught_foreign ← true
+        }
+
+        assert caught_foreign
+
+        assert is_companion_def(ids.def_id_new(u1, ids.COMPANION_DEF_ID_FLAG + 3))
+        assert is_compiler_hidden_def(ids.def_id_new(u1, 5))
+        assert ¬ is_compiler_hidden_def(ids.def_id_new(u1, ids.USER_DEF_ID_BASE))
+    }
+}
+
+describe "imports, annotations, policy words, and library members" {
+    test "emits bare, aliased, and selective imports in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        let span_mod.Span s0 ← span_mod.span_default()
+        mut hir.HirModule m ← hir.module_new(u)
+
+        let symbol.SymbolId path_console ← hir.module_intern(m, "faber:console")
+        let symbol.SymbolId path_fs ← hir.module_intern(m, "faber:fs")
+        let symbol.SymbolId nm_read ← hir.module_intern(m, "read_file")
+        let symbol.SymbolId nm_rf ← hir.module_intern(m, "rf")
+        let symbol.SymbolId nm_exists ← hir.module_intern(m, "exists")
+        let symbol.SymbolId alias_io ← hir.module_intern(m, "io")
+
+        let hir.HirImportItem it_read ← hir.HirImportItem { def_id ← hir.module_alloc_user_def(mut m), name ← nm_read, alias ← nm_rf }
+        let hir.HirImportItem it_exists ← hir.HirImportItem { def_id ← hir.module_alloc_user_def(mut m), name ← nm_exists, alias ← null }
+        let hir.HirImportItem it_alias ← hir.HirImportItem { def_id ← hir.module_alloc_user_def(mut m), name ← path_fs, alias ← alias_io }
+
+        let ids.DefId bare_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId sel_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId mod_def ← hir.module_alloc_user_def(mut m)
+        let hir.HirItemKind bare_kind ← variant hir.HirItemKind.Import { path ← path_console, selective ← false, items ← empty }
+        let hir.HirItemKind sel_kind ← variant hir.HirItemKind.Import { path ← path_fs, selective ← true, items ← [it_read, it_exists] }
+        let hir.HirItemKind mod_kind ← variant hir.HirItemKind.Import { path ← path_fs, selective ← false, items ← [it_alias] }
+        let hir.HirItemId bare_id ← hir.module_add_item(mut m, bare_def, bare_kind, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let hir.HirItemId sel_id ← hir.module_add_item(mut m, sel_def, sel_kind, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+        let hir.HirItemId mod_id ← hir.module_add_item(mut m, mod_def, mod_kind, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+        let st.ImportedSpellings imp ← st.imported_spellings_empty()
+        let NameTable names ← must_collect(m, imp)
+        let st.PrinterContext en_ctx ← make_ctx(m, "en", imp, false)
+        let st.PrinterContext la_ctx ← make_ctx(m, "la", imp, false)
+
+        mut w.CodeWriter en_out ← w.new_writer()
+        mut w.CodeWriter la_out ← w.new_writer()
+
+        do {
+            write_import_item(en_ctx, names, hir.module_item(m, bare_id), mut en_out)
+            write_import_item(en_ctx, names, hir.module_item(m, sel_id), mut en_out)
+            write_import_item(en_ctx, names, hir.module_item(m, mod_id), mut en_out)
+
+            write_import_item(la_ctx, names, hir.module_item(m, sel_id), mut la_out)
+            write_import_item(la_ctx, names, hir.module_item(m, mod_id), mut la_out)
+        }
+        catch err {
+            panic "unexpected import emission error: §"(err)
+        }
+
+        assert en_out.finish() ≡ "import from \"faber:console\"\nimport from \"faber:fs\" let { read_file as rf, exists }\nimport from \"faber:fs\" let io\n"
+        assert la_out.finish() ≡ "importa ex \"faber:fs\" sit { read_file ut rf, exists }\nimporta ex \"faber:fs\" sit io\n"
+    }
+
+    test "selects annotations, policy words, and library members in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(5)
+        let hir.HirModule m ← hir.module_new(u)
+        let st.ImportedSpellings imp ← st.imported_spellings_empty()
+        let st.PrinterContext en_ctx ← make_ctx(m, "en", imp, true)
+        let st.PrinterContext la_ctx ← make_ctx(m, "la", imp, true)
+        let pk.LibraryIdentity text_id ← pk.make_library_identity("norma", ["text"])
+
+        do {
+            assert annotation_spelling(en_ctx.surface, "descriptio") ≡ "description"
+            assert annotation_spelling(la_ctx.surface, "descriptio") ≡ "descriptio"
+            assert conversion_policy_spelling(en_ctx.surface, "le") ≡ "le"
+            assert reduction_policy_spelling(en_ctx.surface, "summa") ≡ "sum"
+            assert reduction_policy_spelling(la_ctx.surface, "summa") ≡ "summa"
+            assert sort_policy_spelling(en_ctx.surface, "descendens") ≡ "desc"
+            assert sort_policy_spelling(la_ctx.surface, "descendens") ≡ "descendens"
+            assert policy_word_spelling(en_ctx.surface, "half_even") ≡ "half_even"
+            assert project_library_member(en_ctx.surface, text_id, null, pk.MemberKind.Function, "reverse") ≡ "reverse"
+            assert project_library_member(la_ctx.surface, text_id, null, pk.MemberKind.Function, "reverse") ≡ "retorta"
+        }
+        catch err {
+            panic "unexpected locale projection error: §"(err)
+        }
+
+        mut bool caught_bad_ann ← false
+
+        do {
+            let string ? ← annotation_spelling(en_ctx.surface, "not_an_annotation")
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "missing_locale_spelling"
+            caught_bad_ann ← true
+        }
+
+        assert caught_bad_ann
+
+        mut bool caught_bad_policy ← false
+
+        do {
+            let string ? ← sort_policy_spelling(en_ctx.surface, "summa")
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "missing_locale_spelling"
+            caught_bad_policy ← true
+        }
+
+        assert caught_bad_policy
+
+        mut bool caught_missing_member ← false
+
+        do {
+            let string ? ← require_library_member(la_ctx.surface, text_id, null, pk.MemberKind.Function, "nonexistent_fn")
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "missing_locale_spelling"
+            caught_missing_member ← true
+        }
+
+        assert caught_missing_member
+    }
+
+    test "selective import renames and library member projection in type paths" {
+        let ids.UnitId u ← ids.unit_id_new(6)
+        let hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId ns_sym ← hir.module_intern(m, "txt")
+        let symbol.SymbolId fn_sym ← hir.module_intern(m, "reverse")
+        let symbol.SymbolId solo_sym ← hir.module_intern(m, "Vec")
+        let st.ImportedSpellings imp ← st.imported_spellings_empty()
+        let st.PrinterContext la_ctx ← make_ctx(m, "la", imp, true)
+
+        mut NameTable names ← name_table_empty(u)
+        let pk.LibraryIdentity text_id ← pk.make_library_identity("norma", ["text"])
+        register_namespace_member(mut names, ns_sym, fn_sym, LibraryMemberRef { identity ← text_id, owner ← null, kind ← pk.MemberKind.Function, canonical ← "reverse" })
+        register_selective_type_rename(mut names, solo_sym, "MyVec")
+
+        do {
+            assert render_imported_type_path(la_ctx, names, null, [ns_sym, fn_sym]) ≡ "txt.retorta"
+            assert render_imported_type_path(la_ctx, names, null, [solo_sym]) ≡ "MyVec"
+        }
+        catch err {
+            panic "unexpected type path error: §"(err)
+        }
+
+        mut bool caught_empty ← false
+
+        do {
+            let string ? ← render_imported_type_path(la_ctx, names, null, empty)
+        }
+        catch err {
+            assert st.printer_error_issue(err) ≡ "missing_symbol"
+            caught_empty ← true
+        }
+
+        assert caught_empty
+    }
+}
