@@ -1434,9 +1434,13 @@ impl GoImportWalker<'_> {
                 self.needs.require_import("math");
             }
         }
-        let method = method
-            .strip_prefix("__faber_glyph_round:")
-            .unwrap_or(method);
+        let method = if method == "__faber_glyph_power" {
+            "power"
+        } else {
+            method
+                .strip_prefix("__faber_glyph_round:")
+                .unwrap_or(method)
+        };
         match crate::expr::method_intrinsic(method) {
             Some(
                 IntrinsicId::Contains

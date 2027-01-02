@@ -5,7 +5,7 @@ kind = "operator-group"
 grammar = ["superscript_power_suffix", "call_expr"]
 productions = ["superscript_power_suffix"]
 category = "arithmetic"
-summary = "Postfix superscript integer powers desugar to `.power(n)` and preserve source spelling on round-trip."
+summary = "Postfix superscript integer powers trap on runtime failure with no alternate channel, while `.power(n)` keeps its failure contract."
 syntax = "<expression>²"
 related = ["power"]
 locale = "en"
@@ -16,8 +16,8 @@ import from "norma:console"
 main {
     let signed x ← 3
     let f64 r ← 2.0
-    console.out ⇇ "§\n"(x² ⊥ 0)
-    console.out ⇇ "§\n"(r⁻¹ ⊥ 0.0)
+    console.out ⇇ "§\n"(x²)
+    console.out ⇇ "§\n"(r⁻¹)
 }
 
 +++ text stdout

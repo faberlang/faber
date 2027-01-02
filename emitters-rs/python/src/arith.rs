@@ -410,7 +410,7 @@ pub(crate) fn classify_float_pow(
 ) -> Option<bool> {
     let ty_id = expr.ty?;
     let ty = peel_type(codegen, ty_id);
-    (method == "power"
+    ((method == "power" || method == "__faber_glyph_power")
         && args.len() == 1
         && matches!(
             ty,

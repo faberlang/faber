@@ -26,6 +26,16 @@ pub const INCLUSION_GLYPH_MARKER: &str = "__faber_glyph_inclusion:";
 /// Internal method name marking lowered postfix superscript integer powers (`x²`, `r⁻¹`).
 pub const GLYPH_POWER_MARKER: &str = "__faber_glyph_power";
 
+/// Map the direct superscript power marker to its catalog key `"power"`, leaving all other names intact.
+#[must_use]
+pub fn normalize_power_glyph_name(name: &str) -> &str {
+    if name == GLYPH_POWER_MARKER {
+        "power"
+    } else {
+        name
+    }
+}
+
 /// Transient lowering-to-typecheck metadata for a comma-separated `itera` head
 /// that carries an `apud` clause.
 #[derive(Debug, Clone)]

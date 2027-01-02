@@ -1322,13 +1322,11 @@ impl ReceiverEscapeScan<'_, '_> {
             // Imported or external method without an explicit `Some(false)` proof: fail closed.
             return false;
         }
-        radix_intrinsics::lookup_method_for_type_id(
-            ty,
-            self.ctx.types,
+        let method_name = radix_semantic_core::passes::shared::normalize_power_glyph_name(
             self.ctx.interner.resolve(name),
-            arg_count,
-        )
-        .is_some_and(|info| !radix_intrinsics::is_mutating_receiver(info))
+        );
+        radix_intrinsics::lookup_method_for_type_id(ty, self.ctx.types, method_name, arg_count)
+            .is_some_and(|info| !radix_intrinsics::is_mutating_receiver(info))
     }
 }
 

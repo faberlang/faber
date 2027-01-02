@@ -3311,7 +3311,7 @@ pub(in crate::expr) fn scalar_arith_is_handled_or_propagating(
     !matches!(trim_outcome(emitter), TrimOutcome::Trap)
 }
 
-pub(in crate::expr) fn finish_scalar_arith_outcome_for(
+fn finish_scalar_arith_outcome_for(
     emitter: &mut ExprEmitter<'_, '_>,
     outcome: TrimOutcome,
 ) -> Result<(), CodegenError> {

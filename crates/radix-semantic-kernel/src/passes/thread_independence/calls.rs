@@ -1536,9 +1536,11 @@ impl CarriedPurity<'_, '_> {
         if let Some(ty) = receiver.ty {
             let resolved = self.types.peel_access_marker(ty).1;
             let spelling = self.interner.resolve(method);
-            let spelling = spelling
-                .strip_prefix("__faber_glyph_round:")
-                .unwrap_or(spelling);
+            let spelling = radix_semantic_core::passes::shared::normalize_power_glyph_name(
+                spelling
+                    .strip_prefix("__faber_glyph_round:")
+                    .unwrap_or(spelling),
+            );
             if matches!(
                 spelling,
                 "__faber_glyph_transpose" | "__faber_glyph_imaginary"
@@ -1930,9 +1932,12 @@ fn analyze_callable_effects_inner(
                     } else if let Some(ty) = receiver.ty {
                         let resolved = self.ctx.types.peel_access_marker(ty).1;
                         let spelling = self.ctx.interner.resolve(*method);
-                        let spelling = spelling
-                            .strip_prefix("__faber_glyph_round:")
-                            .unwrap_or(spelling);
+                        let spelling =
+                            radix_semantic_core::passes::shared::normalize_power_glyph_name(
+                                spelling
+                                    .strip_prefix("__faber_glyph_round:")
+                                    .unwrap_or(spelling),
+                            );
                         let mut matched_intrinsic = matches!(
                             spelling,
                             "__faber_glyph_transpose" | "__faber_glyph_imaginary"

@@ -45,9 +45,17 @@ impl Emitter<'_> {
         args: &[HirCallArg],
     ) -> Result<Operand, CodegenError> {
         let name = self.names.resolve_symbol(method).to_owned();
-        let Some(entry) =
-            radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
-        else {
+        let lookup_name = if name == "__faber_glyph_power" {
+            "power"
+        } else {
+            &name
+        };
+        let Some(entry) = radix_intrinsics::lookup_method_for_type_id(
+            receiver_ty,
+            self.types,
+            lookup_name,
+            args.len(),
+        ) else {
             return Err(not_yet("method call"));
         };
         if !receiver.is_integer() {
