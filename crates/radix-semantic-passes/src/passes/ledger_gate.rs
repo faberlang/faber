@@ -144,6 +144,8 @@ impl Gate<'_> {
                         | HirBinOp::NotInRange
                         | HirBinOp::Between
                         | HirBinOp::NotBetween
+                        | HirBinOp::Contains
+                        | HirBinOp::NotContains
                         | HirBinOp::Eq
                         | HirBinOp::NotEq
                 ) =>

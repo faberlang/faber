@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Reverse membership rejects an unresolved empty carrier on the left with E0963."
+diagnostics = ["E0963"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    mut _ xs
+    let bool bad ← xs ∋ 1
+}

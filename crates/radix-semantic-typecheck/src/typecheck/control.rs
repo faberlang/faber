@@ -1649,14 +1649,21 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
             return (None, None);
         };
-        if matches!(op, HirBinOp::Between | HirBinOp::NotBetween)
-            && let HirExpressionKind::Path(def_id) = lhs.kind
-            && let Some(rhs_ty) = rhs.ty
-            && let rhs_payload = self
+        let point_space_pair = match op {
+            HirBinOp::Between => Some((true, lhs, rhs)),
+            HirBinOp::NotBetween => Some((false, lhs, rhs)),
+            HirBinOp::Contains => Some((true, rhs, lhs)),
+            HirBinOp::NotContains => Some((false, rhs, lhs)),
+            _ => None,
+        };
+        if let Some((positive, point_expr, space_expr)) = point_space_pair
+            && let HirExpressionKind::Path(def_id) = point_expr.kind
+            && let Some(space_ty) = space_expr.ty
+            && let space_payload = self
                 .types
-                .peel_access_marker(self.peel_nominal_aliases(self.resolve_inferred_type(rhs_ty)))
+                .peel_access_marker(self.peel_nominal_aliases(self.resolve_inferred_type(space_ty)))
                 .1
-            && let Type::Space(target_space) = self.types.get(rhs_payload).clone()
+            && let Type::Space(target_space) = self.types.get(space_payload).clone()
             && let Some(info) = self.lookup_binding(def_id)
         {
             let (marker, payload) = self.types.peel_access_marker(info.ty);
@@ -1670,7 +1677,7 @@ impl TypeChecker<'_> {
                         None => inner,
                     };
                     let fact = (FactKey::Binding(def_id), FactValue::ty(refined));
-                    return if *op == HirBinOp::Between {
+                    return if positive {
                         (Some(fact), None)
                     } else {
                         (None, Some(fact))

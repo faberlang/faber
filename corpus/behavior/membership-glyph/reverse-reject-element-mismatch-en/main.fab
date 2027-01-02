@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Reverse membership rejects mismatched element types on the right with E0962."
+diagnostics = ["E0962"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<signed> xs ← [1, 2, 3]
+    let bool bad ← xs ∋ "nope"
+}

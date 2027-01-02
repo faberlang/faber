@@ -8,7 +8,7 @@ Checked-source reachability is claimed only where the evidence records a probe; 
 
 ## Counts
 
-- `radix-mir-lower`: 219 sites (reachable: 3, internal: 77, unknown: 139).
+- `radix-mir-lower`: 218 sites (reachable: 3, internal: 77, unknown: 138).
 - `radix-mir-monomorphize`: 20 sites (reachable: 0, internal: 20, unknown: 0).
 
 ## Site rows
@@ -162,7 +162,6 @@ Checked-source reachability is claimed only where the evidence records a probe; 
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/literal.rs:265` | `lower_octeti_literal` | `MirError::unsupported` | `list<b8> literal failed decode before MIR lowering` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/operator.rs:144` | `lower_unary` | `MirError::unsupported` | `decimal literal carrier is outside the declared width` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/operator.rs:171` | `lower_unary` | `MirError::unsupported` | `decimal literal carrier is outside the declared width` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
-| radix-mir-lower | `crates/radix-mir-lower/src/lower/operator.rs:366` | `lower_binary` | `MirError::unsupported` | `reverse membership (`∋` / `∌`) before host lowering is implemented` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/path.rs:82` | `lower_unbound_path` | `MirError::unsupported` | `enum variant path is missing field metadata` | internal | Guard: crates/radix-mir-lower/src/lower/context.rs::record_enum_item and record_imported_enum_items populate variant names and payload types together with variant parents and enum variant lists. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/path.rs:86` | `lower_unbound_path` | `MirError::unsupported` | `payload enum variant path without constructor call` | internal | Guard: crates/radix-semantic/src/passes/typecheck/access.rs::check_path rejects bare payload variants with SEM011 payload_variant_requires_constructor while constructor calls use check_path_call. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/place.rs:92` | `refuse_tensor_window` | `MirError::unsupported` | `kernel tensor slice used as a value` | internal | Guard: crates/radix-semantic/src/passes/typecheck/tensor_index.rs::record_kernel_slice_binding and check_kernel_slice_access require fully proven slices and element accesses; access.rs::check_path refuses slice values; tensor_index.rs::kernel_slice_window_admitted requires i64-representable starts and positive i64 steps. |

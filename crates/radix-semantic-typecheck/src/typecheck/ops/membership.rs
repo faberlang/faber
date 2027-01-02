@@ -1,21 +1,26 @@
-//! Range, collection, and point-in-space membership (`∈`/`∉`).
+//! Range, collection, and point-in-space membership (`∈`/`∉` and `∋`/`∌`).
 //!
-//! `expr.rs` intercepts membership binary operators and delegates them to `check_membership`
-//! before calling `check_binary`. This module resolves whether the right operand is an
+//! `expr.rs` intercepts membership binary operators and delegates forward `∈`/`∉` to
+//! `check_membership` and reverse `∋`/`∌` to `check_reverse_membership` before calling
+//! `check_binary`. Forward membership resolves whether the right operand is an
 //! `intervallum` (rewriting to `InRange`/`NotInRange`), a space, or a collection (rewriting to
-//! `Between`/`NotBetween`), probes for unresolved element/key types before unification, and
-//! widens lossless narrower integer members to match the collection's element/key slot.
+//! `Between`/`NotBetween`). Reverse membership preserves `Contains`/`NotContains` and written
+//! operand order (carrier on the left, member on the right), reuses the same space, range, and
+//! collection checks, and keeps text reverse containment refused with `E2064` pending #4959.
 
 use crate::passes::typecheck::TypeChecker;
 use crate::{NumericWidth, Primitive, SemanticErrorKind, Type, TypeId};
-use radix_hir::{HirBinOp, HirExpression};
+use radix_hir::{DefId, HirBinOp, HirExpression};
 use radix_lexer::Span;
 
 impl TypeChecker<'_> {
-    /// Refuse reverse membership (`∋`/`∌`) explicitly pending C3/C4 host semantics.
+    /// Typecheck reverse membership (`∋`/`∌`) from the left operand's static carrier.
     ///
     /// Both operands are checked in written order (preserving space-source handling
     /// on the left carrier) without rewriting the operator or swapping operands.
+    /// Non-text carriers mirror forward `∈`/`∉`: nominal/dependent spaces, ranges,
+    /// lists (including bounded/ranged), sets, maps, and ledgers. Text carriers
+    /// remain explicitly refused with `E2064` pending #4959.
     pub(in crate::typecheck) fn check_reverse_membership(
         &mut self,
         op: HirBinOp,
@@ -32,18 +37,25 @@ impl TypeChecker<'_> {
             self.check_expr(lhs)
         };
         let rhs_ty = self.check_expr(rhs);
+        if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
+            return bottom;
+        }
+        let lhs_payload = self.peeled_value_carrier(lhs_ty);
+        let rhs_payload = self.peeled_value_carrier(rhs_ty);
+        if let Type::Space(space_def) = self.types.get(lhs_payload).clone() {
+            self.check_space_membership(space_def, lhs.span, rhs_payload, rhs.span);
+            return self.bool_type();
+        }
+        if let Some(bound) = self.intervallum_bound_type(lhs_ty) {
+            self.check_range_membership_operand(rhs_ty, bound, rhs.span);
+            return self.bool_type();
+        }
         let glyph = match op {
             HirBinOp::NotContains => "∌",
             _ => "∋",
         };
-        self.error_id_with_args(
-            SemanticErrorKind::TypeMismatch,
-            radix_diagnostics::DiagnosticId::ReverseMembershipNotImplemented,
-            span,
-            &[("glyph", glyph.to_owned())],
-        );
-        self.eager_bottom(lhs_ty, rhs_ty)
-            .unwrap_or_else(|| self.bool_type())
+        self.check_membership_carrier(rhs, lhs_ty, rhs.span, lhs.span, Some((glyph, span)));
+        self.bool_type()
     }
 
     /// Resolve `∈`/`∉` from the right operand's static carrier.
@@ -101,71 +113,7 @@ impl TypeChecker<'_> {
         let lhs_payload = self.peeled_value_carrier(lhs_ty);
         let rhs_payload = self.peeled_value_carrier(rhs_ty);
         if let Type::Space(space_def) = self.types.get(rhs_payload).clone() {
-            if !self.check_dependent_space_host_admission(space_def, rhs.span) {
-                return self.bool_type();
-            }
-            let compatible = match self.types.get(lhs_payload).clone() {
-                Type::Point(source) => {
-                    if let Some(target_domain) = self.types.space_domain(space_def).cloned() {
-                        self.types
-                            .resolve_space_ref_domain_readonly(&source)
-                            .ok()
-                            .flatten()
-                            .is_some_and(|source_domain| {
-                                source_domain
-                                    .set_operation(
-                                        &target_domain,
-                                        radix_syntax::SpaceBinOp::Intersection,
-                                        self.types,
-                                    )
-                                    .is_ok()
-                            })
-                    } else if let Some((_, target_axes)) = self.space_axis_summary(space_def) {
-                        let source_axes = self
-                            .types
-                            .resolve_space_ref_domain_readonly(&source)
-                            .ok()
-                            .flatten()
-                            .map(|dom| {
-                                dom.axes
-                                    .into_iter()
-                                    .map(|a| (a.name, a.ty))
-                                    .collect::<Vec<_>>()
-                            })
-                            .or_else(|| match &source {
-                                radix_types::SpaceRef::Named(src_def) => {
-                                    self.space_axis_summary(*src_def).map(|(_, axes)| axes)
-                                }
-                                radix_types::SpaceRef::Apply { base, .. } => match base.as_ref() {
-                                    radix_types::SpaceRef::Named(src_def) => {
-                                        self.space_axis_summary(*src_def).map(|(_, axes)| axes)
-                                    }
-                                    _ => None,
-                                },
-                                _ => None,
-                            });
-                        source_axes.is_some_and(|src_axes| {
-                            src_axes.len() == target_axes.len()
-                                && src_axes
-                                    .iter()
-                                    .zip(&target_axes)
-                                    .all(|((sn, st), (tn, tt))| {
-                                        sn == tn && self.types.equals(*st, *tt)
-                                    })
-                        })
-                    } else {
-                        false
-                    }
-                }
-                _ => false,
-            };
-            if !compatible {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::SpaceSetIncompatible,
-                    lhs.span,
-                );
-            }
+            self.check_space_membership(space_def, rhs.span, lhs_payload, lhs.span);
             return self.bool_type();
         }
         if let Some(bound) = range_bound {
@@ -174,6 +122,79 @@ impl TypeChecker<'_> {
             self.check_membership_rhs(lhs, rhs_ty, lhs.span, rhs.span);
         }
         self.bool_type()
+    }
+
+    /// Check point-in-space membership compatibility for both `p ∈ S` and `S ∋ p`.
+    fn check_space_membership(
+        &mut self,
+        space_def: DefId,
+        space_span: Span,
+        point_payload: TypeId,
+        point_span: Span,
+    ) {
+        if !self.check_dependent_space_host_admission(space_def, space_span) {
+            return;
+        }
+        let compatible = match self.types.get(point_payload).clone() {
+            Type::Point(source) => {
+                if let Some(target_domain) = self.types.space_domain(space_def).cloned() {
+                    self.types
+                        .resolve_space_ref_domain_readonly(&source)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|source_domain| {
+                            source_domain
+                                .set_operation(
+                                    &target_domain,
+                                    radix_syntax::SpaceBinOp::Intersection,
+                                    self.types,
+                                )
+                                .is_ok()
+                        })
+                } else if let Some((_, target_axes)) = self.space_axis_summary(space_def) {
+                    let source_axes = self
+                        .types
+                        .resolve_space_ref_domain_readonly(&source)
+                        .ok()
+                        .flatten()
+                        .map(|dom| {
+                            dom.axes
+                                .into_iter()
+                                .map(|a| (a.name, a.ty))
+                                .collect::<Vec<_>>()
+                        })
+                        .or_else(|| match &source {
+                            radix_types::SpaceRef::Named(src_def) => {
+                                self.space_axis_summary(*src_def).map(|(_, axes)| axes)
+                            }
+                            radix_types::SpaceRef::Apply { base, .. } => match base.as_ref() {
+                                radix_types::SpaceRef::Named(src_def) => {
+                                    self.space_axis_summary(*src_def).map(|(_, axes)| axes)
+                                }
+                                _ => None,
+                            },
+                            _ => None,
+                        });
+                    source_axes.is_some_and(|src_axes| {
+                        src_axes.len() == target_axes.len()
+                            && src_axes
+                                .iter()
+                                .zip(&target_axes)
+                                .all(|((sn, st), (tn, tt))| sn == tn && self.types.equals(*st, *tt))
+                    })
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if !compatible {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::SpaceSetIncompatible,
+                point_span,
+            );
+        }
     }
 
     /// Validate collection membership against a known element or key type.
@@ -210,10 +231,25 @@ impl TypeChecker<'_> {
         lhs_span: Span,
         rhs_span: Span,
     ) {
-        let lhs_ty = lhs.ty.unwrap_or(self.error_type);
+        self.check_membership_carrier(lhs, rhs_ty, lhs_span, rhs_span, None);
+    }
+
+    /// Shared collection-carrier validation for forward (`∈`/`∉`) and reverse (`∋`/`∌`).
+    ///
+    /// When `reverse_text_pending` is `Some((glyph, expr_span))`, text carriers are
+    /// refused with `E2064` pending #4959 instead of `E0964`.
+    fn check_membership_carrier(
+        &mut self,
+        member: &mut HirExpression,
+        carrier_ty: TypeId,
+        member_span: Span,
+        carrier_span: Span,
+        reverse_text_pending: Option<(&'static str, Span)>,
+    ) {
+        let member_ty = member.ty.unwrap_or(self.error_type);
         let (_, payload) = self
             .types
-            .peel_access_marker(self.resolve_inferred_type(rhs_ty));
+            .peel_access_marker(self.resolve_inferred_type(carrier_ty));
         let payload = self.resolve_inferred_type(payload);
         let shape = self.types.get(payload).clone();
         let probed = match &shape {
@@ -233,8 +269,8 @@ impl TypeChecker<'_> {
         if unresolved {
             self.reject_membership_operand(
                 radix_diagnostics::DiagnosticId::MembershipOperandUnresolved,
-                rhs_ty,
-                rhs_span,
+                carrier_ty,
+                carrier_span,
             );
             return;
         }
@@ -243,37 +279,46 @@ impl TypeChecker<'_> {
             | Type::Set(elem)
             | Type::BoundedArray { element: elem, .. }
             | Type::RangedArray { element: elem, .. } => {
-                let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, elem);
+                let member_ty = self.widen_narrow_integer_member(member, member_ty, elem);
                 self.unify_carrier_assign(
-                    lhs_ty,
+                    member_ty,
                     elem,
-                    lhs_span,
+                    member_span,
                     radix_diagnostics::DiagnosticId::MembershipOperandTypeMismatch,
                 );
             }
             Type::Map(key, _) | Type::Ledger(key, _) => {
-                let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, key);
+                let member_ty = self.widen_narrow_integer_member(member, member_ty, key);
                 self.unify_carrier_assign(
-                    lhs_ty,
+                    member_ty,
                     key,
-                    lhs_span,
+                    member_span,
                     radix_diagnostics::DiagnosticId::MembershipOperandTypeMismatch,
                 );
             }
             Type::Primitive(Primitive::String | Primitive::Ascii)
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. } => {
-                // Text containment uses a method, not collection membership.
-                self.reject_membership_operand(
-                    radix_diagnostics::DiagnosticId::MembershipOverText,
-                    rhs_ty,
-                    rhs_span,
-                );
+                if let Some((glyph, expr_span)) = reverse_text_pending {
+                    self.error_id_with_args(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::ReverseMembershipNotImplemented,
+                        expr_span,
+                        &[("glyph", glyph.to_owned())],
+                    );
+                } else {
+                    // Text containment uses a method, not collection membership.
+                    self.reject_membership_operand(
+                        radix_diagnostics::DiagnosticId::MembershipOverText,
+                        carrier_ty,
+                        carrier_span,
+                    );
+                }
             }
             _ => self.reject_membership_operand(
                 radix_diagnostics::DiagnosticId::MembershipRequiresCollection,
-                rhs_ty,
-                rhs_span,
+                carrier_ty,
+                carrier_span,
             ),
         }
     }

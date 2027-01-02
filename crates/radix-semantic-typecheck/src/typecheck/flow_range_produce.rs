@@ -1943,11 +1943,18 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
             return None;
         };
-        if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
-            if !self.is_integer_expr(lhs) {
+        let range_pair = match op {
+            HirBinOp::InRange => Some((true, lhs, rhs)),
+            HirBinOp::NotInRange => Some((false, lhs, rhs)),
+            HirBinOp::Contains => Some((true, rhs, lhs)),
+            HirBinOp::NotContains => Some((false, rhs, lhs)),
+            _ => None,
+        };
+        if let Some((positive, value_expr, range_expr)) = range_pair {
+            if !self.is_integer_expr(value_expr) {
                 return None;
             }
-            let (subject, offset) = self.peel_offset_integer_subject(lhs)?;
+            let (subject, offset) = self.peel_offset_integer_subject(value_expr)?;
             let neg_offset = offset.checked_neg()?;
             let HirExpressionKind::Range {
                 start,
@@ -1955,7 +1962,7 @@ impl TypeChecker<'_> {
                 step,
                 kind,
                 ..
-            } = &rhs.kind
+            } = &range_expr.kind
             else {
                 return None;
             };
@@ -1986,11 +1993,7 @@ impl TypeChecker<'_> {
             .normalized();
             let fact = (!range.is_unbounded())
                 .then(|| (FactKey::Binding(subject), FactValue::range(range)));
-            return Some(if *op == HirBinOp::InRange {
-                (fact, None)
-            } else {
-                (None, fact)
-            });
+            return Some(if positive { (fact, None) } else { (None, fact) });
         }
         if !matches!(
             op,
