@@ -1,0 +1,1460 @@
++++ toml
+locale = "en"
+
++++ faber
+# Presentation sidecar, trivia anchors, and surface witnesses for native frontend E2 (#5023).
+# Mirrors crates/radix-hir/src/presentation.rs at ab7d50681.
+# Unit-owned: every anchor, HirId, DefId, TypeId, IndexId, and SymbolId is checked against unit.
+import from "radix-types:ids"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+
+@ public
+const u32 PROGRAM_END_PLACEHOLDER_RAW = 0
+
+@ public
+class HirSourceAnchorId {
+    let ids.UnitId unit
+    let u32 raw
+}
+
+@ public
+union HirOwnerRef {
+    Hir {
+        ids.HirId id
+    },
+    Def {
+        ids.DefId id
+    }
+}
+
+@ public
+union HirPresentationError {
+    PresForeignUnit {
+        unsigned expected_unit
+        unsigned actual_unit
+    },
+    PresInvalidDefId {
+        u32 raw
+    },
+    PresSentinelHirId {
+        u32 raw
+    },
+    DuplicateOwnerAnchor {
+        u32 anchor
+    },
+    BlockEndOwnerWithoutEnd {
+        u32 anchor
+    },
+    ProgramEndOwnerMismatch {
+        u32 anchor
+    },
+    EndAnchorReusedAsOwner {
+        u32 anchor
+    },
+    UnknownAttachmentAnchor {
+        u32 anchor
+    },
+    DuplicateAttachmentAnchor {
+        u32 anchor
+    },
+    DuplicateBlockEndAnchor {
+        u32 anchor
+    },
+    ProgramEndCollidesWithBlockEnd {
+        u32 anchor
+    },
+    UnknownEntryAnchor {
+        u32 anchor
+    },
+    UnknownRegionAnchor {
+        u32 anchor
+    },
+    TypeFormOutOfRange {
+        u32 index
+        unsigned len
+    }
+}
+
+@ public
+union HirTrivia {
+    CommentLine {
+        symbol.SymbolId text
+        span_mod.Span span
+    },
+    InlineComment {
+        symbol.SymbolId text
+        span_mod.Span span
+    },
+    TrailingComment {
+        symbol.SymbolId text
+        span_mod.Span span
+    },
+    Newline {
+        span_mod.Span span
+    }
+}
+
+@ public
+union HirTriviaOwnerKind {
+    Item,
+    Statement,
+    Member,
+    UnionSharedField {
+        u32 ordinal
+    },
+    Entry,
+    BlockEnd,
+    ProgramEnd,
+    Region,
+    Continuation
+}
+
+@ public
+class HirTriviaOwner {
+    let HirSourceAnchorId id
+    let HirTriviaOwnerKind kind
+    let HirOwnerRef ∪ none semantic
+}
+
+@ public
+class HirTriviaAttachment {
+    let HirSourceAnchorId anchor
+    mut list<HirTrivia> leading
+    mut list<HirTrivia> inline_trivia
+    mut list<HirTrivia> trailing
+}
+
+@ public
+class HirBlockEnd {
+    let HirSourceAnchorId id
+    let span_mod.Span span
+}
+
+@ public
+class HirModuleEnd {
+    let HirSourceAnchorId id
+    let span_mod.Span span
+}
+
+@ public
+union HirEntryPresentation {
+    Implicit,
+    Explicit {
+        HirSourceAnchorId ∪ none start_anchor
+    }
+}
+
+@ public
+class HirRegion {
+    let symbol.SymbolId name
+    let span_mod.Span span
+    let HirSourceAnchorId ∪ none anchor
+    let list<symbol.SymbolId> doc
+}
+
+@ public
+class HirTriviaSidecar {
+    let ids.UnitId unit
+    mut list<HirTriviaOwner> owners
+    mut list<HirTriviaAttachment> attachments
+    mut list<HirBlockEnd> block_ends
+    mut HirModuleEnd program_end
+    mut HirEntryPresentation entry
+    mut HirRegion ∪ none region
+    mut u32 next_anchor_raw
+}
+
+# Closed set of boolean authored-surface marks keyed by expression HirId (includes #5217 Glyph).
+@ public
+enum HirExprMarkKind {
+    GuardIf,
+    SwitchExpression,
+    Glyph,
+    CoalesceEach,
+    FourthRoot,
+    NumericTwin,
+    EmptyDense,
+    InferredConstructor,
+    FieldConversionAssign,
+    FieldEquals,
+    ClosureThen,
+    ParenthesizedCall,
+    MatchDefault,
+    DeprecatedDebugOutput
+}
+
+@ public
+class HirExprMark {
+    let ids.HirId id
+    let HirExprMarkKind kind
+}
+
+@ public
+union HirExprPayload {
+    TupleLabel {
+        ids.HirId expr_id
+        symbol.SymbolId label
+    },
+    Embed {
+        ids.HirId expr_id
+        symbol.SymbolId path
+    },
+    TemplateHoles {
+        ids.HirId expr_id
+        symbol.SymbolId template
+        list<symbol.SymbolId> hole_labels
+        list<u32> hole_slots
+    },
+    IntLiteralText {
+        ids.HirId expr_id
+        symbol.SymbolId text
+    },
+    RouteText {
+        ids.HirId expr_id
+        symbol.SymbolId text
+    }
+}
+
+@ public
+class HirExprPresentation {
+    mut list<HirExprMark> marks
+    mut list<HirExprPayload> payloads
+}
+
+@ public
+enum HirAxisMethod {
+    Sum,
+    Mean,
+    Max,
+    Min,
+    ArgMax,
+    ArgMin
+}
+
+@ public
+class HirConvertedBinder {
+    let ids.HirId expr
+    let ids.DefId binder
+    let ids.HirId local_stmt
+}
+
+@ public
+class HirAxisSugar {
+    let ids.HirId id
+    let u32 axis
+    let HirAxisMethod method
+}
+
+@ public
+class HirScanBinderConversion {
+    let ids.HirId expr
+    let ids.DefId local
+}
+
+@ public
+class HirRangeCoordinate {
+    let ids.HirId expr
+    let ids.HirId stmt_id
+    let ids.DefId local
+    let symbol.SymbolId name
+}
+
+@ public
+class HirLabeledCoordinate {
+    let ids.HirId expr
+    let u32 slot
+    let ids.HirId ∪ none stmt_id
+    let ids.DefId label_local
+    let symbol.SymbolId label
+    let ids.DefId position_local
+}
+
+@ public
+class HirGroupKeyCandidate {
+    let ids.HirId expr
+    let u32 slot
+    let ids.DefId def_id
+    let symbol.SymbolId name
+}
+
+@ public
+class HirLoopPresentation {
+    mut list<HirConvertedBinder> converted_binders
+    mut list<HirAxisSugar> axis_sugar
+    mut list<HirScanBinderConversion> scan_binder_conversions
+    mut list<HirRangeCoordinate> range_coordinates
+    mut list<HirLabeledCoordinate> labeled_coordinates
+    mut list<HirGroupKeyCandidate> group_key_candidates
+}
+
+@ public
+enum HirDiscardAwait {
+    Sync,
+    Morphology,
+    Assignment,
+    Arrow
+}
+
+@ public
+class HirDiscardBinding {
+    let ids.HirId expr_id
+    let ids.TypeId ∪ none ty
+    let bool mutable
+    let HirDiscardAwait await_form
+}
+
+@ public
+union HirDestructurePattern {
+    ArrayPat {
+        list<symbol.SymbolId ∪ none> elements
+        symbol.SymbolId ∪ none rest
+    },
+    ObjectPat {
+        list<symbol.SymbolId> fields
+        list<symbol.SymbolId ∪ none> aliases
+        symbol.SymbolId ∪ none rest
+    }
+}
+
+@ public
+class HirDestructureBinding {
+    let list<ids.HirId> stmt_ids
+    let bool hoisted
+    let HirDestructurePattern pattern
+    let bool mutable
+    let bool is_await
+}
+
+@ public
+enum HirFunctionModifierKind {
+    Errors,
+    Options,
+    Exit
+}
+
+@ public
+class HirFunctionModifierBinding {
+    let ids.DefId local
+    let HirFunctionModifierKind kind
+}
+
+@ public
+class HirBindingPresentation {
+    mut list<HirDiscardBinding> discards
+    mut list<HirDestructureBinding> destructures
+    mut list<HirFunctionModifierBinding> function_modifiers
+}
+
+@ public
+enum HirDefMarkKind {
+    AwaitAssignment,
+    YieldAwait,
+    CompileTimeLocal,
+    KernelHead,
+    AssociatedSize
+}
+
+@ public
+class HirDefMark {
+    let ids.DefId def_id
+    let HirDefMarkKind kind
+}
+
+@ public
+union HirEnumValuePresentation {
+    Integer {
+        i64 value
+    },
+    StringVal {
+        symbol.SymbolId value
+    }
+}
+
+@ public
+class HirEnumMemberPresentation {
+    let ids.DefId def_id
+    let HirEnumValuePresentation ∪ none value
+}
+
+@ public
+class HirEnumPresentation {
+    let ids.DefId def_id
+    let list<HirEnumMemberPresentation> members
+}
+
+@ public
+class HirVariantPath {
+    let ids.DefId def_id
+    let list<symbol.SymbolId> path
+}
+
+@ public
+class HirDeclPresentation {
+    mut list<HirDefMark> marks
+    mut list<HirEnumPresentation> ordo_enums
+    mut list<HirVariantPath> variant_paths
+}
+
+@ public
+enum HirTypeFormLevel {
+    Canonical,
+    Common,
+    Compact
+}
+
+@ public
+union HirTypeSlot {
+    Declared,
+    AliasBody,
+    Parameter {
+        u32 ordinal
+    },
+    Return,
+    ErrorSlot,
+    Field {
+        u32 ordinal
+    },
+    AnnotationField {
+        u32 annotation
+        u32 field
+    },
+    ClosureParameter {
+        u32 ordinal
+    },
+    TupleTypeArgument {
+        u32 ordinal
+    },
+    AscriptionTarget,
+    ConversionTarget,
+    TypedZero,
+    TypeCheckTarget,
+    PatternType,
+    DiscardBinding
+}
+
+@ public
+class HirTypeSite {
+    let HirOwnerRef owner
+    let HirTypeSlot slot
+}
+
+@ public
+union HirRangeBound {
+    Literal {
+        string text
+    },
+    Unbounded {
+        bool negative
+    },
+    Name {
+        symbol.SymbolId name
+        bool lifted
+    },
+    Affine {
+        symbol.SymbolId name
+        bool lifted
+        i128 offset
+    }
+}
+
+@ public
+class HirRangeArgument {
+    let HirRangeBound lo
+    let HirRangeBound hi
+    let bool inclusive
+}
+
+@ public
+union HirTypeFormHead {
+    Semantic {
+        HirTypeFormLevel level
+    },
+    Named {
+        ids.DefId def_id
+        list<symbol.SymbolId> path
+    },
+    ImportedAlias {
+        list<symbol.SymbolId> path
+    },
+    Infer,
+    UnionHole
+}
+
+@ public
+union HirTypeFormArg {
+    TypeArg {
+        u32 form_index
+    },
+    SizeArg {
+        ids.IndexId index_id
+    },
+    NameArg {
+        symbol.SymbolId name
+    },
+    RangeArg {
+        HirRangeArgument range
+    }
+}
+
+@ public
+class HirTypeForm {
+    let ids.TypeId ty
+    let HirTypeFormHead head
+    let list<HirTypeFormArg> args
+    let symbol.SymbolId ∪ none label
+}
+
+@ public
+class HirAuthoredTypeUse {
+    let HirTypeSite site
+    let u32 root_form
+}
+
+@ public
+class HirReductionPrelude {
+    let ids.HirId reduction
+    let list<ids.HirId> locals
+}
+
+@ public
+class HirPresentation {
+    let ids.UnitId unit
+    mut HirTriviaSidecar trivia
+    mut HirExprPresentation exprs
+    mut HirLoopPresentation loops
+    mut HirBindingPresentation bindings
+    mut HirDeclPresentation decls
+    mut list<HirTypeForm> type_forms
+    mut list<HirAuthoredTypeUse> authored_types
+    mut list<HirReductionPrelude> reduction_preludes
+}
+
+# --- Unit and identity checks ---
+fn check_unit(ids.UnitId expected, ids.UnitId actual) → void ⇥ HirPresentationError {
+    if expected.value ≢ actual.value then throw variant PresForeignUnit { expected_unit ← expected.value, actual_unit ← actual.value }
+}
+
+fn check_symbol_unit(ids.UnitId expected, symbol.SymbolId sym) → void ⇥ HirPresentationError {
+    if expected.value ≢ sym.unit then throw variant PresForeignUnit { expected_unit ← expected.value, actual_unit ← sym.unit }
+}
+
+fn check_hir_id(ids.UnitId unit, ids.HirId id) → void ⇥ HirPresentationError {
+    check_unit(unit, id.unit)
+    reject ids.hir_id_is_sentinel(id) throw variant PresSentinelHirId { raw ← id.raw }
+}
+
+fn check_def_id(ids.UnitId unit, ids.DefId id) → void ⇥ HirPresentationError {
+    check_unit(unit, id.unit)
+    reject ids.def_id_is_invalid(id) throw variant PresInvalidDefId { raw ← id.raw }
+}
+
+fn check_owner_ref(ids.UnitId unit, HirOwnerRef owner) → void ⇥ HirPresentationError {
+    match owner {
+        case Hir let id then check_hir_id(unit, id)
+        case Def let id then check_def_id(unit, id)
+    }
+}
+
+fn owner_ref_equal(HirOwnerRef a, HirOwnerRef b) → bool {
+    match a {
+        case Hir let ia {
+            match b {
+                case Hir let ib then return ids.hir_id_equal(ia, ib)
+                case Def let ? then return false
+            }
+        }
+        case Def let da {
+            match b {
+                case Hir let ? then return false
+                case Def let db then return ids.def_id_equal(da, db)
+            }
+        }
+    }
+}
+
+fn type_slot_key(HirTypeSlot slot) → string {
+    match slot {
+        case Declared then return "declared"
+        case AliasBody then return "alias"
+        case Parameter let ordinal then return "param:§"(ordinal)
+        case Return then return "return"
+        case ErrorSlot then return "error"
+        case Field let ordinal then return "field:§"(ordinal)
+        case AnnotationField let annotation, field then return "ann:§:§"(annotation, field)
+        case ClosureParameter let ordinal then return "cparam:§"(ordinal)
+        case TupleTypeArgument let ordinal then return "tup:§"(ordinal)
+        case AscriptionTarget then return "ascribe"
+        case ConversionTarget then return "convert"
+        case TypedZero then return "zero"
+        case TypeCheckTarget then return "check"
+        case PatternType then return "pattern"
+        case DiscardBinding then return "discard"
+    }
+}
+
+@ public
+fn type_site_equal(HirTypeSite a, HirTypeSite b) → bool {
+    if ¬ owner_ref_equal(a.owner, b.owner) then return false
+
+    return type_slot_key(a.slot) ≡ type_slot_key(b.slot)
+}
+
+@ public
+fn anchor_new(ids.UnitId unit, u32 raw) → HirSourceAnchorId {
+    return HirSourceAnchorId { unit ← unit, raw ← raw }
+}
+
+@ public
+fn anchor_equal(HirSourceAnchorId a, HirSourceAnchorId b) → bool {
+    return a.unit.value ≡ b.unit.value and a.raw ≡ b.raw
+}
+
+@ public
+fn entry_is_explicit(HirEntryPresentation entry) → bool {
+    match entry {
+        case Implicit then return false
+        case Explicit let ? then return true
+    }
+}
+
+@ public
+fn entry_start_anchor(HirEntryPresentation entry) → HirSourceAnchorId ∪ none {
+    match entry {
+        case Implicit then return null
+        case Explicit let start_anchor then return start_anchor
+    }
+}
+
+@ public
+fn discard_await_is_await(HirDiscardAwait form) → bool {
+    match form {
+        case Sync then return false
+        case Morphology or Assignment or Arrow then return true
+    }
+}
+
+@ public
+fn discard_await_is_assignment(HirDiscardAwait form) → bool {
+    match form {
+        case Assignment then return true
+        case Sync or Morphology or Arrow then return false
+    }
+}
+
+fn expr_mark_kind_tag(HirExprMarkKind kind) → u32 {
+    match kind {
+        case GuardIf then return 0
+        case SwitchExpression then return 1
+        case Glyph then return 2
+        case CoalesceEach then return 3
+        case FourthRoot then return 4
+        case NumericTwin then return 5
+        case EmptyDense then return 6
+        case InferredConstructor then return 7
+        case FieldConversionAssign then return 8
+        case FieldEquals then return 9
+        case ClosureThen then return 10
+        case ParenthesizedCall then return 11
+        case MatchDefault then return 12
+        case DeprecatedDebugOutput then return 13
+    }
+}
+
+fn def_mark_kind_tag(HirDefMarkKind kind) → u32 {
+    match kind {
+        case AwaitAssignment then return 0
+        case YieldAwait then return 1
+        case CompileTimeLocal then return 2
+        case KernelHead then return 3
+        case AssociatedSize then return 4
+    }
+}
+
+fn is_owner_kind_block_end(HirTriviaOwnerKind kind) → bool {
+    match kind {
+        case BlockEnd then return true
+        default then return false
+    }
+}
+
+fn is_owner_kind_program_end(HirTriviaOwnerKind kind) → bool {
+    match kind {
+        case ProgramEnd then return true
+        default then return false
+    }
+}
+
+fn is_owner_kind_entry(HirTriviaOwnerKind kind) → bool {
+    match kind {
+        case Entry then return true
+        default then return false
+    }
+}
+
+fn is_owner_kind_region(HirTriviaOwnerKind kind) → bool {
+    match kind {
+        case Region then return true
+        default then return false
+    }
+}
+
+fn check_trivia_unit(ids.UnitId unit, HirTrivia item) → void ⇥ HirPresentationError {
+    match item {
+        case CommentLine let text, ? then check_symbol_unit(unit, text)
+        case InlineComment let text, ? then check_symbol_unit(unit, text)
+        case TrailingComment let text, ? then check_symbol_unit(unit, text)
+        case Newline let ? {}
+    }
+}
+
+fn check_trivia_list_units(ids.UnitId unit, list<HirTrivia> items) → void ⇥ HirPresentationError {
+    for from items let item {
+        check_trivia_unit(unit, item)
+    }
+}
+
+# --- Trivia sidecar constructors and checked transitions ---
+@ public
+fn trivia_sidecar_empty(ids.UnitId unit) → HirTriviaSidecar {
+    let HirModuleEnd end ← HirModuleEnd { id ← anchor_new(unit, PROGRAM_END_PLACEHOLDER_RAW), span ← span_mod.span_default() }
+    return HirTriviaSidecar { unit ← unit, owners ← empty, attachments ← empty, block_ends ← empty, program_end ← end, entry ← variant Implicit, region ← null, next_anchor_raw ← 1 }
+}
+
+@ public
+fn trivia_sidecar_empty_explicit_entry(ids.UnitId unit) → HirTriviaSidecar {
+    mut HirTriviaSidecar s ← trivia_sidecar_empty(unit)
+    s.entry ← variant Explicit { start_anchor ← null }
+    return s
+}
+
+@ public
+fn trivia_mint_anchor(mut HirTriviaSidecar sidecar) → HirSourceAnchorId {
+    let u32 raw ← sidecar.next_anchor_raw
+    sidecar.next_anchor_raw ← raw + 1
+    return anchor_new(sidecar.unit, raw)
+}
+
+fn has_owner_anchor(HirTriviaSidecar sidecar, u32 raw) → bool {
+    for from sidecar.owners let existing {
+        if existing.id.raw ≡ raw then return true
+    }
+
+    return false
+}
+
+fn has_block_end_anchor(HirTriviaSidecar sidecar, u32 raw) → bool {
+    for from sidecar.block_ends let end {
+        if end.id.raw ≡ raw then return true
+    }
+
+    return false
+}
+
+fn find_attachment_index(HirTriviaSidecar sidecar, u32 raw) → unsigned ∪ none {
+    for from sidecar.attachments at [i] let att {
+        if att.anchor.raw ≡ raw then return i
+    }
+
+    return null
+}
+
+@ public
+fn try_register_owner(mut HirTriviaSidecar sidecar, HirTriviaOwner owner) → void ⇥ HirPresentationError {
+    check_unit(sidecar.unit, owner.id.unit)
+
+    let HirOwnerRef ∪ none sem ← owner.semantic
+
+    if sem ⊭ none {
+        check_owner_ref(sidecar.unit, sem)
+    }
+
+    reject has_owner_anchor(sidecar, owner.id.raw) throw variant DuplicateOwnerAnchor { anchor ← owner.id.raw }
+
+    let bool is_block_end ← has_block_end_anchor(sidecar, owner.id.raw)
+    let bool is_program_end ← sidecar.program_end.id.raw ≡ owner.id.raw
+
+    if is_owner_kind_block_end(owner.kind) {
+        reject ¬ is_block_end and ¬ is_program_end throw variant BlockEndOwnerWithoutEnd { anchor ← owner.id.raw }
+    }
+    elif is_owner_kind_program_end(owner.kind) {
+        require is_program_end throw variant ProgramEndOwnerMismatch { anchor ← owner.id.raw }
+    }
+    else {
+        reject is_block_end or is_program_end throw variant EndAnchorReusedAsOwner { anchor ← owner.id.raw }
+    }
+
+    sidecar.owners.append(owner)
+}
+
+@ public
+fn try_register_block_end(mut HirTriviaSidecar sidecar, HirBlockEnd end) → void ⇥ HirPresentationError {
+    check_unit(sidecar.unit, end.id.unit)
+    reject has_block_end_anchor(sidecar, end.id.raw) throw variant DuplicateBlockEndAnchor { anchor ← end.id.raw }
+    reject sidecar.program_end.id.raw ≡ end.id.raw throw variant ProgramEndCollidesWithBlockEnd { anchor ← end.id.raw }
+
+    for from sidecar.owners let owner {
+        if owner.id.raw ≡ end.id.raw and ¬ is_owner_kind_block_end(owner.kind) {
+            throw variant EndAnchorReusedAsOwner { anchor ← end.id.raw }
+        }
+    }
+
+    sidecar.block_ends.append(end)
+}
+
+@ public
+fn try_set_program_end(mut HirTriviaSidecar sidecar, HirModuleEnd end) → void ⇥ HirPresentationError {
+    check_unit(sidecar.unit, end.id.unit)
+    reject has_block_end_anchor(sidecar, end.id.raw) throw variant ProgramEndCollidesWithBlockEnd { anchor ← end.id.raw }
+
+    for from sidecar.owners let owner {
+        if owner.id.raw ≡ end.id.raw and ¬ is_owner_kind_program_end(owner.kind) {
+            throw variant EndAnchorReusedAsOwner { anchor ← end.id.raw }
+        }
+    }
+
+    sidecar.program_end ← end
+}
+
+@ public
+fn try_attach_trivia(mut HirTriviaSidecar sidecar, HirTriviaAttachment attachment) → void ⇥ HirPresentationError {
+    check_unit(sidecar.unit, attachment.anchor.unit)
+    check_trivia_list_units(sidecar.unit, attachment.leading)
+    check_trivia_list_units(sidecar.unit, attachment.inline_trivia)
+    check_trivia_list_units(sidecar.unit, attachment.trailing)
+    require has_owner_anchor(sidecar, attachment.anchor.raw) throw variant UnknownAttachmentAnchor { anchor ← attachment.anchor.raw }
+    reject find_attachment_index(sidecar, attachment.anchor.raw) ⊭ none throw variant DuplicateAttachmentAnchor { anchor ← attachment.anchor.raw }
+    sidecar.attachments.append(attachment)
+}
+
+fn ensure_attachment_slot(mut HirTriviaSidecar sidecar, HirSourceAnchorId anchor) → unsigned ⇥ HirPresentationError {
+    check_unit(sidecar.unit, anchor.unit)
+    require has_owner_anchor(sidecar, anchor.raw) throw variant UnknownAttachmentAnchor { anchor ← anchor.raw }
+
+    let unsigned ∪ none existing ← find_attachment_index(sidecar, anchor.raw)
+
+    if existing ⊭ none then return existing
+
+    let unsigned idx ← sidecar.attachments.length()
+    sidecar.attachments.append(HirTriviaAttachment { anchor ← anchor, leading ← empty, inline_trivia ← empty, trailing ← empty })
+    return idx
+}
+
+@ public
+fn try_append_leading_trivia(mut HirTriviaSidecar sidecar, HirSourceAnchorId anchor, HirTrivia item) → void ⇥ HirPresentationError {
+    check_trivia_unit(sidecar.unit, item)
+    let unsigned idx ← ensure_attachment_slot(mut sidecar, anchor)
+    let signed slot ↤ idx ⊥ 0
+    sidecar.attachments[slot].leading.append(item)
+}
+
+@ public
+fn try_append_inline_trivia(mut HirTriviaSidecar sidecar, HirSourceAnchorId anchor, HirTrivia item) → void ⇥ HirPresentationError {
+    check_trivia_unit(sidecar.unit, item)
+    let unsigned idx ← ensure_attachment_slot(mut sidecar, anchor)
+    let signed slot ↤ idx ⊥ 0
+    sidecar.attachments[slot].inline_trivia.append(item)
+}
+
+@ public
+fn try_append_trailing_trivia(mut HirTriviaSidecar sidecar, HirSourceAnchorId anchor, HirTrivia item) → void ⇥ HirPresentationError {
+    check_trivia_unit(sidecar.unit, item)
+    let unsigned idx ← ensure_attachment_slot(mut sidecar, anchor)
+    let signed slot ↤ idx ⊥ 0
+    sidecar.attachments[slot].trailing.append(item)
+}
+
+@ public
+fn try_set_explicit_entry(mut HirTriviaSidecar sidecar, HirSourceAnchorId ∪ none start_anchor) → void ⇥ HirPresentationError {
+    if start_anchor ⊭ none {
+        check_unit(sidecar.unit, start_anchor.unit)
+        mut bool found_entry ← false
+
+        for from sidecar.owners let owner {
+            if owner.id.raw ≡ start_anchor.raw and is_owner_kind_entry(owner.kind) {
+                found_entry ← true
+            }
+        }
+
+        require found_entry throw variant UnknownEntryAnchor { anchor ← start_anchor.raw }
+    }
+
+    sidecar.entry ← variant Explicit { start_anchor ← start_anchor }
+}
+
+@ public
+fn try_set_region(mut HirTriviaSidecar sidecar, HirRegion region) → void ⇥ HirPresentationError {
+    check_symbol_unit(sidecar.unit, region.name)
+
+    for from region.doc let line {
+        check_symbol_unit(sidecar.unit, line)
+    }
+
+    let HirSourceAnchorId ∪ none anchor ← region.anchor
+
+    if anchor ⊭ none {
+        check_unit(sidecar.unit, anchor.unit)
+        mut bool found_region ← false
+
+        for from sidecar.owners let owner {
+            if owner.id.raw ≡ anchor.raw and is_owner_kind_region(owner.kind) {
+                found_region ← true
+            }
+        }
+
+        require found_region throw variant UnknownRegionAnchor { anchor ← anchor.raw }
+    }
+
+    sidecar.region ← region
+}
+
+# --- Checked trivia lookups for #5289 (F9 trivia) and #5038 (F1 printer) ---
+@ public
+fn find_owner(HirTriviaSidecar sidecar, HirSourceAnchorId anchor) → HirTriviaOwner ∪ none ⇥ HirPresentationError {
+    check_unit(sidecar.unit, anchor.unit)
+
+    for from sidecar.owners let owner {
+        if owner.id.raw ≡ anchor.raw then return owner
+    }
+
+    return null
+}
+
+@ public
+fn find_owner_for_hir(HirTriviaSidecar sidecar, ids.HirId hir_id) → HirTriviaOwner ∪ none ⇥ HirPresentationError {
+    check_hir_id(sidecar.unit, hir_id)
+
+    for from sidecar.owners let owner {
+        let HirOwnerRef ∪ none sem ← owner.semantic
+
+        if sem ⊭ none {
+            match sem {
+                case Hir let id {
+                    if ids.hir_id_equal(id, hir_id) then return owner
+                }
+                case Def let ? {}
+            }
+        }
+    }
+
+    return null
+}
+
+@ public
+fn find_owner_for_def(HirTriviaSidecar sidecar, ids.DefId def_id) → HirTriviaOwner ∪ none ⇥ HirPresentationError {
+    check_def_id(sidecar.unit, def_id)
+
+    for from sidecar.owners let owner {
+        let HirOwnerRef ∪ none sem ← owner.semantic
+
+        if sem ⊭ none {
+            match sem {
+                case Hir let ? {}
+                case Def let id {
+                    if ids.def_id_equal(id, def_id) then return owner
+                }
+            }
+        }
+    }
+
+    return null
+}
+
+@ public
+fn find_entry_owner(HirTriviaSidecar sidecar) → HirTriviaOwner ∪ none {
+    for from sidecar.owners let owner {
+        if is_owner_kind_entry(owner.kind) then return owner
+    }
+
+    return null
+}
+
+@ public
+fn find_program_end_owner(HirTriviaSidecar sidecar) → HirTriviaOwner ∪ none {
+    for from sidecar.owners let owner {
+        if is_owner_kind_program_end(owner.kind) then return owner
+    }
+
+    return null
+}
+
+@ public
+fn find_block_end(HirTriviaSidecar sidecar, HirSourceAnchorId anchor) → HirBlockEnd ∪ none ⇥ HirPresentationError {
+    check_unit(sidecar.unit, anchor.unit)
+
+    for from sidecar.block_ends let end {
+        if end.id.raw ≡ anchor.raw then return end
+    }
+
+    return null
+}
+
+@ public
+fn find_attachment(HirTriviaSidecar sidecar, HirSourceAnchorId anchor) → HirTriviaAttachment ∪ none ⇥ HirPresentationError {
+    check_unit(sidecar.unit, anchor.unit)
+
+    let unsigned ∪ none idx ← find_attachment_index(sidecar, anchor.raw)
+
+    if idx ⊨ none then return null
+
+    let signed slot ↤ idx ⊥ 0
+    return sidecar.attachments[slot]
+}
+
+@ public
+fn leading_trivia_at(HirTriviaSidecar sidecar, HirSourceAnchorId anchor) → list<HirTrivia> ⇥ HirPresentationError {
+    let HirTriviaAttachment ∪ none att ← find_attachment(sidecar, anchor)
+
+    if att ⊨ none then return empty
+
+    mut list<HirTrivia> out ← empty
+    out.extend(att.leading)
+    return out
+}
+
+@ public
+fn inline_trivia_at(HirTriviaSidecar sidecar, HirSourceAnchorId anchor) → list<HirTrivia> ⇥ HirPresentationError {
+    let HirTriviaAttachment ∪ none att ← find_attachment(sidecar, anchor)
+
+    if att ⊨ none then return empty
+
+    mut list<HirTrivia> out ← empty
+    out.extend(att.inline_trivia)
+    return out
+}
+
+@ public
+fn trailing_trivia_at(HirTriviaSidecar sidecar, HirSourceAnchorId anchor) → list<HirTrivia> ⇥ HirPresentationError {
+    let HirTriviaAttachment ∪ none att ← find_attachment(sidecar, anchor)
+
+    if att ⊨ none then return empty
+
+    mut list<HirTrivia> out ← empty
+    out.extend(att.trailing)
+    return out
+}
+
+fn should_keep_owner(HirTriviaOwner owner, set<u32> removed_hirs, set<u32> removed_defs, set<u32> removed_block_ends) → bool {
+    let HirOwnerRef ∪ none sem ← owner.semantic
+
+    if sem ⊭ none {
+        match sem {
+            case Hir let id then return id.raw ∉ removed_hirs
+            case Def let id then return id.raw ∉ removed_defs
+        }
+    }
+
+    if is_owner_kind_block_end(owner.kind) then return owner.id.raw ∉ removed_block_ends
+
+    return true
+}
+
+@ public
+fn trivia_prune_removed_nodes(mut HirTriviaSidecar sidecar, set<u32> removed_hirs, set<u32> removed_defs, set<u32> removed_block_ends) → void {
+    mut list<HirTriviaOwner> kept_owners ← empty
+    mut set<u32> live_anchors ← empty
+
+    for from sidecar.owners let owner {
+        if should_keep_owner(owner, removed_hirs, removed_defs, removed_block_ends) {
+            kept_owners.append(owner)
+            live_anchors.add(owner.id.raw)
+        }
+    }
+
+    mut list<HirTriviaAttachment> kept_attachments ← empty
+
+    for from sidecar.attachments let att {
+        if att.anchor.raw ∈ live_anchors {
+            kept_attachments.append(att)
+        }
+    }
+
+    mut list<HirBlockEnd> kept_ends ← empty
+
+    for from sidecar.block_ends let end {
+        if end.id.raw ∉ removed_block_ends {
+            kept_ends.append(end)
+        }
+    }
+
+    sidecar.owners ← kept_owners
+    sidecar.attachments ← kept_attachments
+    sidecar.block_ends ← kept_ends
+}
+
+# --- Top-level HirPresentation constructors and checked witness API ---
+@ public
+fn presentation_empty(ids.UnitId unit) → HirPresentation {
+    let HirExprPresentation exprs ← HirExprPresentation { marks ← empty, payloads ← empty }
+    let HirLoopPresentation loops ← HirLoopPresentation { converted_binders ← empty, axis_sugar ← empty, scan_binder_conversions ← empty, range_coordinates ← empty, labeled_coordinates ← empty, group_key_candidates ← empty }
+    let HirBindingPresentation bindings ← HirBindingPresentation { discards ← empty, destructures ← empty, function_modifiers ← empty }
+    let HirDeclPresentation decls ← HirDeclPresentation { marks ← empty, ordo_enums ← empty, variant_paths ← empty }
+    return HirPresentation { unit ← unit, trivia ← trivia_sidecar_empty(unit), exprs ← exprs, loops ← loops, bindings ← bindings, decls ← decls, type_forms ← empty, authored_types ← empty, reduction_preludes ← empty }
+}
+
+@ public
+fn presentation_empty_explicit_entry(ids.UnitId unit) → HirPresentation {
+    mut HirPresentation p ← presentation_empty(unit)
+    p.trivia ← trivia_sidecar_empty_explicit_entry(unit)
+    return p
+}
+
+@ public
+fn presentation_mark_expr(mut HirPresentation p, ids.HirId expr_id, HirExprMarkKind kind) → void ⇥ HirPresentationError {
+    check_hir_id(p.unit, expr_id)
+    p.exprs.marks.append(HirExprMark { id ← expr_id, kind ← kind })
+}
+
+@ public
+fn presentation_has_expr_mark(HirPresentation p, ids.HirId expr_id, HirExprMarkKind kind) → bool ⇥ HirPresentationError {
+    check_hir_id(p.unit, expr_id)
+
+    let u32 target_tag ← expr_mark_kind_tag(kind)
+
+    for from p.exprs.marks let mark {
+        if mark.id.raw ≡ expr_id.raw and expr_mark_kind_tag(mark.kind) ≡ target_tag {
+            return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn presentation_expr_ids_with_mark(HirPresentation p, HirExprMarkKind kind) → list<ids.HirId> {
+    mut list<ids.HirId> out ← empty
+    let u32 target_tag ← expr_mark_kind_tag(kind)
+
+    for from p.exprs.marks let mark {
+        if expr_mark_kind_tag(mark.kind) ≡ target_tag {
+            out.append(mark.id)
+        }
+    }
+
+    return out
+}
+
+fn check_payload_units(ids.UnitId unit, HirExprPayload payload) → void ⇥ HirPresentationError {
+    match payload {
+        case TupleLabel let expr_id, label {
+            check_hir_id(unit, expr_id)
+            check_symbol_unit(unit, label)
+        }
+        case Embed let expr_id, path {
+            check_hir_id(unit, expr_id)
+            check_symbol_unit(unit, path)
+        }
+        case TemplateHoles let expr_id, template, hole_labels, ? {
+            check_hir_id(unit, expr_id)
+            check_symbol_unit(unit, template)
+
+            for from hole_labels let lbl {
+                check_symbol_unit(unit, lbl)
+            }
+        }
+        case IntLiteralText let expr_id, text {
+            check_hir_id(unit, expr_id)
+            check_symbol_unit(unit, text)
+        }
+        case RouteText let expr_id, text {
+            check_hir_id(unit, expr_id)
+            check_symbol_unit(unit, text)
+        }
+    }
+}
+
+fn payload_expr_id(HirExprPayload payload) → ids.HirId {
+    match payload {
+        case TupleLabel let expr_id, ? then return expr_id
+        case Embed let expr_id, ? then return expr_id
+        case TemplateHoles let expr_id, ?, ?, ? then return expr_id
+        case IntLiteralText let expr_id, ? then return expr_id
+        case RouteText let expr_id, ? then return expr_id
+    }
+}
+
+@ public
+fn presentation_push_expr_payload(mut HirPresentation p, HirExprPayload payload) → void ⇥ HirPresentationError {
+    check_payload_units(p.unit, payload)
+    p.exprs.payloads.append(payload)
+}
+
+@ public
+fn presentation_expr_payload_for(HirPresentation p, ids.HirId expr_id) → HirExprPayload ∪ none ⇥ HirPresentationError {
+    check_hir_id(p.unit, expr_id)
+
+    for from p.exprs.payloads let payload {
+        if payload_expr_id(payload).raw ≡ expr_id.raw then return payload
+    }
+
+    return null
+}
+
+@ public
+fn presentation_mark_def(mut HirPresentation p, ids.DefId def_id, HirDefMarkKind kind) → void ⇥ HirPresentationError {
+    check_def_id(p.unit, def_id)
+    p.decls.marks.append(HirDefMark { def_id ← def_id, kind ← kind })
+}
+
+@ public
+fn presentation_has_def_mark(HirPresentation p, ids.DefId def_id, HirDefMarkKind kind) → bool ⇥ HirPresentationError {
+    check_def_id(p.unit, def_id)
+
+    let u32 target_tag ← def_mark_kind_tag(kind)
+
+    for from p.decls.marks let mark {
+        if mark.def_id.raw ≡ def_id.raw and def_mark_kind_tag(mark.kind) ≡ target_tag {
+            return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn presentation_record_discard(mut HirPresentation p, HirDiscardBinding binding) → void ⇥ HirPresentationError {
+    check_hir_id(p.unit, binding.expr_id)
+
+    if binding.ty ⊭ none {
+        check_unit(p.unit, binding.ty.unit)
+    }
+
+    p.bindings.discards.append(binding)
+}
+
+@ public
+fn presentation_record_fn_modifier(mut HirPresentation p, HirFunctionModifierBinding binding) → void ⇥ HirPresentationError {
+    check_def_id(p.unit, binding.local)
+    p.bindings.function_modifiers.append(binding)
+}
+
+@ public
+fn presentation_record_type_form(mut HirPresentation p, HirTypeSite site, HirTypeForm form) → u32 ⇥ HirPresentationError {
+    check_owner_ref(p.unit, site.owner)
+    check_unit(p.unit, form.ty.unit)
+
+    if form.label ⊭ none {
+        check_symbol_unit(p.unit, form.label)
+    }
+
+    let unsigned idx_u ← p.type_forms.length()
+    let u32 idx ↤ idx_u ⊥ 0
+    assert idx ↦ unsigned ≡ idx_u
+    p.type_forms.append(form)
+    p.authored_types.append(HirAuthoredTypeUse { site ← site, root_form ← idx })
+    return idx
+}
+
+@ public
+fn presentation_type_form_get(HirPresentation p, u32 index) → HirTypeForm ⇥ HirPresentationError {
+    let unsigned len ← p.type_forms.length()
+    reject index ≽ len throw variant TypeFormOutOfRange { index ← index, len ← len }
+    return p.type_forms[index]
+}
+
+@ public
+fn presentation_authored_type_at(HirPresentation p, HirTypeSite site) → HirTypeForm ∪ none ⇥ HirPresentationError {
+    check_owner_ref(p.unit, site.owner)
+
+    for from p.authored_types let use_rec {
+        if type_site_equal(use_rec.site, site) then return presentation_type_form_get(p, use_rec.root_form)
+    }
+
+    return null
+}
+
+fn keep_authored_type_use(HirAuthoredTypeUse rec, set<u32> removed_hirs, set<u32> removed_defs) → bool {
+    match rec.site.owner {
+        case Hir let id then return id.raw ∉ removed_hirs
+        case Def let id then return id.raw ∉ removed_defs
+    }
+}
+
+fn prune_expr_marks_and_payloads(mut HirExprPresentation exprs, set<u32> removed_hirs) → void {
+    mut list<HirExprMark> kept_expr_marks ← empty
+
+    for from exprs.marks let mark {
+        if mark.id.raw ∉ removed_hirs {
+            kept_expr_marks.append(mark)
+        }
+    }
+
+    mut list<HirExprPayload> kept_payloads ← empty
+
+    for from exprs.payloads let payload {
+        if payload_expr_id(payload).raw ∉ removed_hirs {
+            kept_payloads.append(payload)
+        }
+    }
+
+    exprs.marks ← kept_expr_marks
+    exprs.payloads ← kept_payloads
+}
+
+@ public
+fn presentation_prune_removed(mut HirPresentation p, set<u32> removed_hirs, set<u32> removed_defs, set<u32> removed_block_ends) → void {
+    prune_expr_marks_and_payloads(mut p.exprs, removed_hirs)
+    mut list<HirDefMark> kept_def_marks ← empty
+
+    for from p.decls.marks let mark {
+        if mark.def_id.raw ∉ removed_defs {
+            kept_def_marks.append(mark)
+        }
+    }
+
+    mut list<HirAuthoredTypeUse> kept_types ← empty
+
+    for from p.authored_types let rec {
+        if keep_authored_type_use(rec, removed_hirs, removed_defs) {
+            kept_types.append(rec)
+        }
+    }
+
+    p.decls.marks ← kept_def_marks
+    p.authored_types ← kept_types
+    trivia_prune_removed_nodes(mut p.trivia, removed_hirs, removed_defs, removed_block_ends)
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+
+describe "HirPresentation trivia and anchors" {
+    test "two identical comments at different anchors remain distinct" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut symbol.Interner interner ← symbol.interner_new(u.value)
+        let symbol.SymbolId same_comment ← interner.intern("# note")
+        mut HirPresentation p ← presentation_empty(u)
+
+        let HirSourceAnchorId a1 ← trivia_mint_anchor(mut p.trivia)
+        let HirSourceAnchorId a2 ← trivia_mint_anchor(mut p.trivia)
+        let ids.HirId h1 ← ids.hir_id_new(u, 1)
+        let ids.HirId h2 ← ids.hir_id_new(u, 2)
+        let span_mod.Span s1 ← span_mod.span_new(0, 6)
+        let span_mod.Span s2 ← span_mod.span_new(20, 26)
+
+        try_register_owner(mut p.trivia, HirTriviaOwner { id ← a1, kind ← variant Item, semantic ← variant Hir { id ← h1 } }) ⊥ pass
+        try_register_owner(mut p.trivia, HirTriviaOwner { id ← a2, kind ← variant Statement, semantic ← variant Hir { id ← h2 } }) ⊥ pass
+        try_append_leading_trivia(mut p.trivia, a1, variant CommentLine { text ← same_comment, span ← s1 }) ⊥ pass
+        try_append_inline_trivia(mut p.trivia, a1, variant InlineComment { text ← same_comment, span ← s1 }) ⊥ pass
+        try_append_trailing_trivia(mut p.trivia, a2, variant TrailingComment { text ← same_comment, span ← s2 }) ⊥ pass
+        try_append_leading_trivia(mut p.trivia, a2, variant Newline { span ← span_mod.span_new(19, 20) }) ⊥ pass
+
+        assert ¬ anchor_equal(a1, a2)
+        assert (leading_trivia_at(p.trivia, a1) ⊥ []).length() ≡ 1
+        assert (inline_trivia_at(p.trivia, a1) ⊥ []).length() ≡ 1
+        assert (trailing_trivia_at(p.trivia, a1) ⊥ []).length() ≡ 0
+        assert (leading_trivia_at(p.trivia, a2) ⊥ []).length() ≡ 1
+        assert (trailing_trivia_at(p.trivia, a2) ⊥ []).length() ≡ 1
+        assert (find_owner_for_hir(p.trivia, h1) ⊥ null) ⊭ none
+        assert (find_owner_for_hir(p.trivia, h2) ⊥ null) ⊭ none
+        assert p.trivia.attachments.length() ≡ 2
+    }
+
+    test "illegal trivia transitions and foreign units fail without mutation" {
+        let ids.UnitId u1 ← ids.unit_id_new(1)
+        let ids.UnitId u2 ← ids.unit_id_new(2)
+        mut HirPresentation p ← presentation_empty(u1)
+
+        let HirSourceAnchorId foreign_anchor ← anchor_new(u2, 99)
+        mut bool caught_foreign ← false
+        do {
+            try_register_owner(mut p.trivia, HirTriviaOwner { id ← foreign_anchor, kind ← variant Item, semantic ← null })
+        }
+        catch err {
+            match err {
+                case PresForeignUnit let ?, ? then caught_foreign ← true
+                default then assert false
+            }
+        }
+        assert caught_foreign
+        assert p.trivia.owners.length() ≡ 0
+
+        let HirSourceAnchorId a_end ← trivia_mint_anchor(mut p.trivia)
+        mut bool caught_block_end ← false
+        do {
+            try_register_owner(mut p.trivia, HirTriviaOwner { id ← a_end, kind ← variant BlockEnd, semantic ← null })
+        }
+        catch err {
+            match err {
+                case BlockEndOwnerWithoutEnd let ? then caught_block_end ← true
+                default then assert false
+            }
+        }
+        assert caught_block_end
+        assert p.trivia.owners.length() ≡ 0
+
+        let HirSourceAnchorId a_unknown ← trivia_mint_anchor(mut p.trivia)
+        mut bool caught_unknown ← false
+        do {
+            try_append_leading_trivia(mut p.trivia, a_unknown, variant Newline { span ← span_mod.span_default() })
+        }
+        catch err {
+            match err {
+                case UnknownAttachmentAnchor let ? then caught_unknown ← true
+                default then assert false
+            }
+        }
+        assert caught_unknown
+        assert p.trivia.attachments.length() ≡ 0
+    }
+
+    test "preserves #5217 glyph-power mark and rejects foreign-unit marks" {
+        let ids.UnitId u1 ← ids.unit_id_new(1)
+        let ids.UnitId u2 ← ids.unit_id_new(2)
+        mut HirPresentation p ← presentation_empty(u1)
+        let ids.HirId expr_id ← ids.hir_id_new(u1, 10)
+        presentation_mark_expr(mut p, expr_id, Glyph) ⊥ pass
+        assert presentation_has_expr_mark(p, expr_id, Glyph) ⊥ false
+        assert ¬ (presentation_has_expr_mark(p, expr_id, GuardIf) ⊥ true)
+        assert presentation_expr_ids_with_mark(p, Glyph).length() ≡ 1
+
+        mut bool rejected_foreign ← false
+        do {
+            presentation_mark_expr(mut p, ids.hir_id_new(u2, 10), Glyph)
+        }
+        catch err {
+            match err {
+                case PresForeignUnit let ?, ? then rejected_foreign ← true
+                default then assert false
+            }
+        }
+        assert rejected_foreign
+    }
+
+    test "records authored type forms and prunes removed owners before attachments" {
+        let ids.UnitId u ← ids.unit_id_new(4)
+        mut HirPresentation p ← presentation_empty(u)
+        let ids.HirId h_keep ← ids.hir_id_new(u, 1)
+        let ids.HirId h_drop ← ids.hir_id_new(u, 2)
+        let ids.TypeId t0 ← ids.type_id_new(u, 15)
+        let HirTypeSite s_keep ← HirTypeSite { owner ← variant Hir { id ← h_keep }, slot ← variant Return }
+        let HirTypeSite s_drop ← HirTypeSite { owner ← variant Hir { id ← h_drop }, slot ← variant Declared }
+        let HirTypeForm f_keep ← HirTypeForm { ty ← t0, head ← variant Semantic { level ← Common }, args ← empty, label ← null }
+        let HirTypeForm f_drop ← HirTypeForm { ty ← t0, head ← variant Infer, args ← empty, label ← null }
+
+        let u32 idx ← presentation_record_type_form(mut p, s_keep, f_keep) ⊥ 99
+        assert idx ≡ 0
+        let u32 ? ← presentation_record_type_form(mut p, s_drop, f_drop) ⊥ 99
+        assert (presentation_authored_type_at(p, s_keep) ⊥ null) ⊭ none
+        assert (presentation_authored_type_at(p, s_drop) ⊥ null) ⊭ none
+
+        let HirSourceAnchorId a_keep ← trivia_mint_anchor(mut p.trivia)
+        let HirSourceAnchorId a_drop ← trivia_mint_anchor(mut p.trivia)
+        try_register_owner(mut p.trivia, HirTriviaOwner { id ← a_keep, kind ← variant Statement, semantic ← variant Hir { id ← h_keep } }) ⊥ pass
+        try_register_owner(mut p.trivia, HirTriviaOwner { id ← a_drop, kind ← variant Statement, semantic ← variant Hir { id ← h_drop } }) ⊥ pass
+        try_append_leading_trivia(mut p.trivia, a_keep, variant Newline { span ← span_mod.span_default() }) ⊥ pass
+        try_append_leading_trivia(mut p.trivia, a_drop, variant Newline { span ← span_mod.span_default() }) ⊥ pass
+
+        mut set<u32> drop_hirs ← empty
+        drop_hirs.add(h_drop.raw)
+        mut set<u32> empty_set ← empty
+        presentation_prune_removed(mut p, drop_hirs, empty_set, empty_set)
+
+        assert p.trivia.owners.length() ≡ 1
+        assert p.trivia.attachments.length() ≡ 1
+        assert (presentation_authored_type_at(p, s_keep) ⊥ null) ⊭ none
+        assert (presentation_authored_type_at(p, s_drop) ⊥ null) ⊨ none
+    }
+}

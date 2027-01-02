@@ -1,0 +1,1499 @@
++++ toml
+locale = "en"
+
++++ faber
+# Unit-owned indexed HIR module storage, checked lookups, fixture builders, and deterministic walker.
+# Mirrors crates/radix-hir/src/{nodes,visit}.rs at ab7d50681 for native frontend E2 (#5023).
+# Keeps TypeTable, Interner, and HirPresentation bound to one UnitId with checked cross-unit rejection.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "./presentation" let pres
+
+# --- Typed per-unit arena IDs ---
+
+@ public
+class HirItemId {
+    let ids.UnitId unit
+    let u32 index
+}
+
+@ public
+class HirStmtId {
+    let ids.UnitId unit
+    let u32 index
+}
+
+@ public
+class HirExprId {
+    let ids.UnitId unit
+    let u32 index
+}
+
+@ public
+class HirPatternId {
+    let ids.UnitId unit
+    let u32 index
+}
+
+@ public
+class HirTypeAnnId {
+    let ids.UnitId unit
+    let u32 index
+}
+
+@ public
+class HirBlockId {
+    let ids.UnitId unit
+    let u32 index
+}
+
+@ public
+union HirModuleError {
+    ModForeignUnit {
+        unsigned expected_unit
+        unsigned actual_unit
+    },
+    ModInvalidDefId {
+        u32 raw
+    },
+    ModSentinelHirId {
+        u32 raw
+    },
+    ItemOutOfRange {
+        u32 index
+        unsigned len
+    },
+    StmtOutOfRange {
+        u32 index
+        unsigned len
+    },
+    ExprOutOfRange {
+        u32 index
+        unsigned len
+    },
+    PatternOutOfRange {
+        u32 index
+        unsigned len
+    },
+    TypeAnnOutOfRange {
+        u32 index
+        unsigned len
+    },
+    BlockOutOfRange {
+        u32 index
+        unsigned len
+    },
+    UnknownHirId {
+        u32 raw
+    },
+    UnknownTypeId {
+        u32 index
+        unsigned len
+    },
+    PresentationError {
+        string detail
+    }
+}
+
+# --- Node taxonomy ---
+
+@ public
+enum HirArgMarker {
+    Ref,
+    Mut,
+    Own,
+    Copy,
+    Axis
+}
+
+@ public
+enum HirParamMode {
+    Owned,
+    Ref,
+    Mut,
+    From,
+    Axis
+}
+
+@ public
+enum HirReceiver {
+    None,
+    Ref,
+    MutRef,
+    Owned
+}
+
+@ public
+enum HirLocalSize {
+    None,
+    Runtime,
+    Static
+}
+
+@ public
+enum HirBreakableKind {
+    Do,
+    DoAll,
+    DoBatch,
+    DoDevice,
+    DoEligible
+}
+
+@ public
+enum HirIncDecOp {
+    Inc,
+    Dec
+}
+
+@ public
+enum HirUnOp {
+    Neg,
+    Not,
+    BitNot
+}
+
+@ public
+enum HirBinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    TrueDiv,
+    Mod,
+    Dot,
+    Cross,
+    TensorProduct,
+    Hadamard,
+    HadamardDiv,
+    Eq,
+    NotEq,
+    ApproxEq,
+    ApproxNotEq,
+    FuzzyEq,
+    FuzzyNotEq,
+    StrictEq,
+    StrictNotEq,
+    Lt,
+    Gt,
+    LtEq,
+    GtEq,
+    And,
+    Or,
+    Coalesce,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    Is,
+    IsNot,
+    InRange,
+    NotInRange,
+    Contains,
+    NotContains
+}
+
+@ public
+union HirLiteral {
+    Int {
+        u64 value
+    },
+    IntText {
+        u64 value
+        symbol.SymbolId text
+    },
+    BigInt {
+        string digits
+    },
+    Infinity,
+    NaN,
+    Float {
+        f64 value
+    },
+    FloatText {
+        f64 value
+        symbol.SymbolId text
+    },
+    StringLit {
+        symbol.SymbolId value
+    },
+    AsciiLit {
+        symbol.SymbolId value
+    },
+    BytesLit {
+        symbol.SymbolId raw
+    },
+    BoolLit {
+        bool value
+    },
+    NullLit
+}
+
+@ public
+class HirCallArg {
+    let symbol.SymbolId ∪ none name
+    let bool spread
+    let HirArgMarker ∪ none marker
+    let HirExprId expr
+    let span_mod.Span span
+}
+
+@ public
+class HirTypeAnnotation {
+    let HirTypeAnnId id
+    let ids.HirId hir_id
+    let ids.TypeId ty
+    let span_mod.Span span
+}
+
+@ public
+union HirPatternKind {
+    Wildcard,
+    Binding {
+        ids.DefId def_id
+        symbol.SymbolId name
+    },
+    Alias {
+        ids.DefId def_id
+        symbol.SymbolId name
+        HirPatternId inner
+    },
+    Variant {
+        ids.DefId def_id
+        list<HirPatternId> fields
+    },
+    Or {
+        list<HirPatternId> alts
+    },
+    LiteralPat {
+        HirLiteral lit
+    }
+}
+
+@ public
+class HirPattern {
+    let HirPatternId id
+    let ids.HirId hir_id
+    let HirPatternKind kind
+    let span_mod.Span span
+}
+
+@ public
+union HirExpressionKind {
+    Path {
+        ids.DefId def_id
+    },
+    Literal {
+        HirLiteral lit
+    },
+    Empty,
+    Binary {
+        HirBinOp op
+        HirExprId left
+        HirExprId right
+    },
+    Unary {
+        HirUnOp op
+        HirExprId operand
+    },
+    Call {
+        HirExprId callee
+        list<ids.TypeId> type_args
+        list<HirCallArg> args
+        ids.DefId ∪ none err_conv
+    },
+    MethodCall {
+        HirExprId receiver
+        symbol.SymbolId method
+        list<ids.TypeId> type_args
+        list<HirCallArg> args
+        ids.DefId ∪ none err_conv
+    },
+    Field {
+        HirExprId target
+        symbol.SymbolId name
+    },
+    Index {
+        HirExprId target
+        HirExprId index
+    },
+    BlockExpr {
+        HirBlockId block
+    },
+    If {
+        HirExprId cond
+        HirBlockId then_block
+        HirBlockId ∪ none else_block
+    },
+    Assign {
+        HirExprId target
+        HirExprId source
+    },
+    Conversion {
+        HirExprId source
+        ids.TypeId target
+        list<symbol.SymbolId> params
+        HirExprId ∪ none recovery
+    },
+    Ascribe {
+        HirExprId source
+        ids.TypeId target
+    },
+    Array {
+        list<HirExprId> elements
+    },
+    Tuple {
+        list<HirExprId> elements
+    },
+    ReturnAwait {
+        HirExprId inner
+    },
+    Await {
+        HirExprId inner
+    },
+    Yield {
+        HirExprId inner
+    },
+    Throw {
+        HirExprId value
+    },
+    Panic {
+        HirExprId message
+    },
+    Assert {
+        HirExprId cond
+        HirExprId ∪ none message
+    },
+    Error
+}
+
+@ public
+class HirExpression {
+    let HirExprId id
+    let ids.HirId hir_id
+    let HirExpressionKind kind
+    mut ids.TypeId ∪ none ty
+    let span_mod.Span span
+}
+
+@ public
+class HirLocal {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let HirTypeAnnId ∪ none ty
+    let HirExprId ∪ none init
+    let bool mutable
+    let bool is_await
+    let bool runtime_provided
+    let HirLocalSize size
+}
+
+@ public
+union HirStatementKind {
+    Local {
+        HirLocal local
+    },
+    Expr {
+        HirExprId expr
+    },
+    Return {
+        HirExprId ∪ none value
+    },
+    ReturnThread {
+        HirExprId ∪ none value
+    },
+    Break,
+    Continue,
+    Pass,
+    IncDec {
+        HirExprId target
+        HirIncDecOp op
+    }
+}
+
+@ public
+class HirStatement {
+    let HirStmtId id
+    let ids.HirId hir_id
+    let HirStatementKind kind
+    let span_mod.Span span
+}
+
+@ public
+class HirBlock {
+    let HirBlockId id
+    let list<HirStmtId> stmts
+    let HirExprId ∪ none tail_expr
+    let span_mod.Span span
+    let HirBreakableKind ∪ none breakable
+    let pres.HirBlockEnd ∪ none end
+}
+
+@ public
+class HirParam {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let HirTypeAnnId ty
+    let HirParamMode mode
+    let bool optional
+    let HirExprId ∪ none default_expr
+    let span_mod.Span span
+}
+
+@ public
+class HirFunction {
+    let symbol.SymbolId name
+    let list<HirParam> params
+    let HirTypeAnnId ∪ none ret_ty
+    let HirTypeAnnId ∪ none err_ty
+    let HirBlockId ∪ none body
+    let bool is_async
+    let bool is_generator
+    let bool is_pure
+    let bool is_readonly
+    let bool is_static
+    let bool is_arena
+    let bool is_kernel
+}
+
+@ public
+class HirField {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let HirTypeAnnId ty
+    let HirExprId ∪ none init
+    let span_mod.Span span
+}
+
+@ public
+class HirMethod {
+    let ids.DefId def_id
+    let HirFunction func
+    let HirReceiver receiver
+    let span_mod.Span span
+}
+
+@ public
+class HirVariantField {
+    let symbol.SymbolId name
+    let HirTypeAnnId ty
+    let span_mod.Span span
+}
+
+@ public
+class HirVariant {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let list<HirVariantField> fields
+    let span_mod.Span span
+}
+
+@ public
+class HirInterfaceMethod {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let list<HirParam> params
+    let HirTypeAnnId ∪ none ret_ty
+    let HirTypeAnnId ∪ none err_ty
+    let span_mod.Span span
+}
+
+@ public
+class HirImportItem {
+    let ids.DefId def_id
+    let symbol.SymbolId name
+    let symbol.SymbolId ∪ none alias
+}
+
+@ public
+union HirItemKind {
+    Function {
+        HirFunction func
+    },
+    Struct {
+        symbol.SymbolId name
+        list<HirField> fields
+        list<HirMethod> methods
+    },
+    Enum {
+        symbol.SymbolId name
+        list<HirVariant> variants
+    },
+    Interface {
+        symbol.SymbolId name
+        list<HirInterfaceMethod> methods
+    },
+    TypeAlias {
+        symbol.SymbolId name
+        HirTypeAnnId target
+    },
+    Constant {
+        symbol.SymbolId name
+        HirTypeAnnId ∪ none ty
+        HirExprId value
+        bool mutable
+    },
+    Import {
+        symbol.SymbolId path
+        bool selective
+        list<HirImportItem> items
+    }
+}
+
+@ public
+class HirItem {
+    let HirItemId id
+    let ids.HirId hir_id
+    let ids.DefId def_id
+    let HirItemKind kind
+    let span_mod.Span span
+}
+
+@ public
+class HirModule {
+    let ids.UnitId unit
+    mut table.TypeTable types
+    mut symbol.Interner interner
+    mut pres.HirPresentation presentation
+    mut u32 next_hir_raw
+    mut u32 next_user_def_raw
+    mut u32 next_synthetic_def_raw
+    mut list<HirItem> items
+    mut list<HirStatement> stmts
+    mut list<HirExpression> exprs
+    mut list<HirPattern> patterns
+    mut list<HirTypeAnnotation> type_anns
+    mut list<HirBlock> blocks
+    mut list<HirItemId> root_items
+    mut HirBlockId ∪ none entry
+    mut bool entry_is_async
+    mut symbol.SymbolId ∪ none entry_args_name
+    mut map<u32, ids.TypeId> expr_types
+    mut map<u32, ids.TypeId> def_types
+    mut map<u32, u32> item_by_hir
+    mut map<u32, u32> stmt_by_hir
+    mut map<u32, u32> expr_by_hir
+}
+
+# --- Visit trace ---
+
+@ public
+union HirVisitEvent {
+    EnterModule {
+        ids.UnitId unit
+    },
+    EnterItem {
+        HirItemId id
+        ids.HirId hir_id
+        ids.DefId def_id
+    },
+    VisitDef {
+        ids.DefId def_id
+        symbol.SymbolId name
+    },
+    EnterBlock {
+        HirBlockId id
+    },
+    EnterStmt {
+        HirStmtId id
+        ids.HirId hir_id
+        bool is_pass
+    },
+    EnterExpr {
+        HirExprId id
+        ids.HirId hir_id
+    },
+    EnterPattern {
+        HirPatternId id
+        ids.HirId hir_id
+    },
+    EnterTypeAnn {
+        HirTypeAnnId id
+        ids.HirId hir_id
+        ids.TypeId ty
+    }
+}
+
+@ public
+class HirVisitTrace {
+    mut list<HirVisitEvent> events
+}
+
+@ public
+fn visit_trace_new() → HirVisitTrace {
+    return HirVisitTrace { events ← empty }
+}
+
+# --- Unit checks ---
+
+fn check_unit(ids.UnitId expected, ids.UnitId actual) → void ⇥ HirModuleError {
+    if expected.value ≢ actual.value then throw variant ModForeignUnit { expected_unit ← expected.value, actual_unit ← actual.value }
+}
+
+fn check_symbol_unit(HirModule m, symbol.SymbolId sym) → void ⇥ HirModuleError {
+    if m.unit.value ≢ sym.unit then throw variant ModForeignUnit { expected_unit ← m.unit.value, actual_unit ← sym.unit }
+}
+
+fn check_def_id(HirModule m, ids.DefId id) → void ⇥ HirModuleError {
+    check_unit(m.unit, id.unit)
+    reject ids.def_id_is_invalid(id) throw variant ModInvalidDefId { raw ← id.raw }
+}
+
+fn check_hir_id(HirModule m, ids.HirId id) → void ⇥ HirModuleError {
+    check_unit(m.unit, id.unit)
+    reject ids.hir_id_is_sentinel(id) throw variant ModSentinelHirId { raw ← id.raw }
+}
+
+fn check_type_id(HirModule m, ids.TypeId ty) → void ⇥ HirModuleError {
+    check_unit(m.unit, ty.unit)
+
+    let unsigned len ← table.table_type_count(m.types)
+    reject ty.index ≽ len throw variant UnknownTypeId { index ← ty.index, len ← len }
+}
+
+# --- Constructor and allocators ---
+
+@ public
+fn module_new(ids.UnitId unit) → HirModule {
+    return HirModule { unit ← unit, types ← table.table_new(unit), interner ← symbol.interner_new(unit.value), presentation ← pres.presentation_empty(unit), next_hir_raw ← 1, next_user_def_raw ← ids.USER_DEF_ID_BASE, next_synthetic_def_raw ← ids.HIR_SYNTHETIC_DEF_ID_BASE, items ← empty, stmts ← empty, exprs ← empty, patterns ← empty, type_anns ← empty, blocks ← empty, root_items ← empty, entry ← null, entry_is_async ← false, entry_args_name ← null, expr_types ← empty, def_types ← empty, item_by_hir ← empty, stmt_by_hir ← empty, expr_by_hir ← empty }
+}
+
+@ public
+fn module_intern(HirModule m, string text) → symbol.SymbolId {
+    return m.interner.intern(text)
+}
+
+@ public
+fn module_alloc_hir_id(mut HirModule m) → ids.HirId {
+    let u32 raw ← m.next_hir_raw
+    assert raw ≺ ids.HIR_ID_SENTINEL_PREV
+    m.next_hir_raw ← raw + 1
+    return ids.hir_id_new(m.unit, raw)
+}
+
+@ public
+fn module_alloc_user_def(mut HirModule m) → ids.DefId {
+    let u32 raw ← m.next_user_def_raw
+    assert raw ≺ ids.HIR_SYNTHETIC_DEF_ID_BASE
+    m.next_user_def_raw ← raw + 1
+    return ids.def_id_new(m.unit, raw)
+}
+
+@ public
+fn module_alloc_synthetic_def(mut HirModule m) → ids.DefId {
+    let u32 raw ← m.next_synthetic_def_raw
+    assert raw ≺ ids.CLOSURE_LIFT_DEF_ID_BASE
+    m.next_synthetic_def_raw ← raw + 1
+    return ids.def_id_new(m.unit, raw)
+}
+
+# --- Checked node lookups ---
+
+@ public
+fn module_item(HirModule m, HirItemId id) → HirItem ⇥ HirModuleError {
+    check_unit(m.unit, id.unit)
+
+    let unsigned len ← m.items.length()
+    reject id.index ≽ len throw variant ItemOutOfRange { index ← id.index, len ← len }
+    return m.items[id.index]
+}
+
+@ public
+fn module_stmt(HirModule m, HirStmtId id) → HirStatement ⇥ HirModuleError {
+    check_unit(m.unit, id.unit)
+
+    let unsigned len ← m.stmts.length()
+    reject id.index ≽ len throw variant StmtOutOfRange { index ← id.index, len ← len }
+    return m.stmts[id.index]
+}
+
+@ public
+fn module_expr(HirModule m, HirExprId id) → HirExpression ⇥ HirModuleError {
+    check_unit(m.unit, id.unit)
+
+    let unsigned len ← m.exprs.length()
+    reject id.index ≽ len throw variant ExprOutOfRange { index ← id.index, len ← len }
+    return m.exprs[id.index]
+}
+
+@ public
+fn module_pattern(HirModule m, HirPatternId id) → HirPattern ⇥ HirModuleError {
+    check_unit(m.unit, id.unit)
+
+    let unsigned len ← m.patterns.length()
+    reject id.index ≽ len throw variant PatternOutOfRange { index ← id.index, len ← len }
+    return m.patterns[id.index]
+}
+
+@ public
+fn module_type_ann(HirModule m, HirTypeAnnId id) → HirTypeAnnotation ⇥ HirModuleError {
+    check_unit(m.unit, id.unit)
+
+    let unsigned len ← m.type_anns.length()
+    reject id.index ≽ len throw variant TypeAnnOutOfRange { index ← id.index, len ← len }
+    return m.type_anns[id.index]
+}
+
+@ public
+fn module_block(HirModule m, HirBlockId id) → HirBlock ⇥ HirModuleError {
+    check_unit(m.unit, id.unit)
+
+    let unsigned len ← m.blocks.length()
+    reject id.index ≽ len throw variant BlockOutOfRange { index ← id.index, len ← len }
+    return m.blocks[id.index]
+}
+
+@ public
+fn module_expr_by_hir(HirModule m, ids.HirId hir_id) → HirExpression ⇥ HirModuleError {
+    check_hir_id(m, hir_id)
+
+    let u32 ∪ none slot ← m.expr_by_hir.get(hir_id.raw)
+
+    if slot ⊨ none then throw variant UnknownHirId { raw ← hir_id.raw }
+
+    return module_expr(m, HirExprId { unit ← m.unit, index ← slot })
+}
+
+@ public
+fn module_stmt_by_hir(HirModule m, ids.HirId hir_id) → HirStatement ⇥ HirModuleError {
+    check_hir_id(m, hir_id)
+
+    let u32 ∪ none slot ← m.stmt_by_hir.get(hir_id.raw)
+
+    if slot ⊨ none then throw variant UnknownHirId { raw ← hir_id.raw }
+
+    return module_stmt(m, HirStmtId { unit ← m.unit, index ← slot })
+}
+
+@ public
+fn module_item_by_hir(HirModule m, ids.HirId hir_id) → HirItem ⇥ HirModuleError {
+    check_hir_id(m, hir_id)
+
+    let u32 ∪ none slot ← m.item_by_hir.get(hir_id.raw)
+
+    if slot ⊨ none then throw variant UnknownHirId { raw ← hir_id.raw }
+
+    return module_item(m, HirItemId { unit ← m.unit, index ← slot })
+}
+
+# --- Per-site semantic fact access ---
+
+@ public
+fn module_set_expr_type(mut HirModule m, HirExprId expr_id, ids.TypeId ty) → void ⇥ HirModuleError {
+    let HirExpression node ← module_expr(m, expr_id)
+    check_type_id(m, ty)
+    let signed slot ↤ expr_id.index ⊥ 0
+    m.exprs[slot].ty ← ty
+    m.expr_types[node.hir_id.raw] ← ty
+}
+
+@ public
+fn module_expr_type(HirModule m, HirExprId expr_id) → ids.TypeId ∪ none ⇥ HirModuleError {
+    let HirExpression node ← module_expr(m, expr_id)
+    return m.expr_types.get(node.hir_id.raw)
+}
+
+@ public
+fn module_set_def_type(mut HirModule m, ids.DefId def_id, ids.TypeId ty) → void ⇥ HirModuleError {
+    check_def_id(m, def_id)
+    check_type_id(m, ty)
+    m.def_types[def_id.raw] ← ty
+}
+
+@ public
+fn module_def_type(HirModule m, ids.DefId def_id) → ids.TypeId ∪ none ⇥ HirModuleError {
+    check_def_id(m, def_id)
+    return m.def_types.get(def_id.raw)
+}
+
+# --- Typed node insertion and builders ---
+
+@ public
+fn module_add_type_ann(mut HirModule m, ids.TypeId ty, span_mod.Span span) → HirTypeAnnId ⇥ HirModuleError {
+    check_type_id(m, ty)
+
+    let unsigned raw_idx ← m.type_anns.length()
+    let u32 index ↤ raw_idx ⊥ 0
+    assert index ↦ unsigned ≡ raw_idx
+    let HirTypeAnnId id ← HirTypeAnnId { unit ← m.unit, index ← index }
+    let ids.HirId hir_id ← module_alloc_hir_id(mut m)
+    m.type_anns.append(HirTypeAnnotation { id ← id, hir_id ← hir_id, ty ← ty, span ← span })
+    return id
+}
+
+@ public
+fn module_add_pattern(mut HirModule m, HirPatternKind kind, span_mod.Span span) → HirPatternId ⇥ HirModuleError {
+    let unsigned raw_idx ← m.patterns.length()
+    let u32 index ↤ raw_idx ⊥ 0
+    assert index ↦ unsigned ≡ raw_idx
+    let HirPatternId id ← HirPatternId { unit ← m.unit, index ← index }
+    let ids.HirId hir_id ← module_alloc_hir_id(mut m)
+    m.patterns.append(HirPattern { id ← id, hir_id ← hir_id, kind ← kind, span ← span })
+    return id
+}
+
+@ public
+fn module_add_expr(mut HirModule m, HirExpressionKind kind, ids.TypeId ∪ none ty, span_mod.Span span) → HirExprId ⇥ HirModuleError {
+    if ty ⊭ none {
+        check_type_id(m, ty)
+    }
+
+    let unsigned raw_idx ← m.exprs.length()
+    let u32 index ↤ raw_idx ⊥ 0
+    assert index ↦ unsigned ≡ raw_idx
+    let HirExprId id ← HirExprId { unit ← m.unit, index ← index }
+    let ids.HirId hir_id ← module_alloc_hir_id(mut m)
+    m.exprs.append(HirExpression { id ← id, hir_id ← hir_id, kind ← kind, ty ← ty, span ← span })
+    m.expr_by_hir[hir_id.raw] ← index
+
+    if ty ⊭ none {
+        m.expr_types[hir_id.raw] ← ty
+    }
+
+    return id
+}
+
+@ public
+fn module_add_int_literal(mut HirModule m, u64 value, ids.TypeId ty, span_mod.Span span) → HirExprId ⇥ HirModuleError {
+    return module_add_expr(mut m, variant Literal { lit ← variant Int { value ← value } }, ty, span)
+}
+
+@ public
+fn module_add_stmt(mut HirModule m, HirStatementKind kind, span_mod.Span span) → HirStmtId {
+    let unsigned raw_idx ← m.stmts.length()
+    let u32 index ↤ raw_idx ⊥ 0
+    assert index ↦ unsigned ≡ raw_idx
+    let HirStmtId id ← HirStmtId { unit ← m.unit, index ← index }
+    let ids.HirId hir_id ← module_alloc_hir_id(mut m)
+    m.stmts.append(HirStatement { id ← id, hir_id ← hir_id, kind ← kind, span ← span })
+    m.stmt_by_hir[hir_id.raw] ← index
+    return id
+}
+
+@ public
+fn module_add_pass_stmt(mut HirModule m, span_mod.Span span) → HirStmtId {
+    return module_add_stmt(mut m, variant Pass, span)
+}
+
+@ public
+fn module_add_return_stmt(mut HirModule m, HirExprId ∪ none value, span_mod.Span span) → HirStmtId ⇥ HirModuleError {
+    if value ⊭ none {
+        let HirExpression ? ← module_expr(m, value)
+    }
+
+    return module_add_stmt(mut m, variant Return { value ← value }, span)
+}
+
+@ public
+fn module_add_block(mut HirModule m, list<HirStmtId> stmts, HirExprId ∪ none tail_expr, span_mod.Span span, pres.HirBlockEnd ∪ none end) → HirBlockId ⇥ HirModuleError {
+    for from stmts let stmt_id {
+        let HirStatement ? ← module_stmt(m, stmt_id)
+    }
+
+    if tail_expr ⊭ none {
+        let HirExpression ? ← module_expr(m, tail_expr)
+    }
+
+    if end ⊭ none {
+        check_unit(m.unit, end.id.unit)
+    }
+
+    let unsigned raw_idx ← m.blocks.length()
+    let u32 index ↤ raw_idx ⊥ 0
+    assert index ↦ unsigned ≡ raw_idx
+    let HirBlockId id ← HirBlockId { unit ← m.unit, index ← index }
+    m.blocks.append(HirBlock { id ← id, stmts ← stmts, tail_expr ← tail_expr, span ← span, breakable ← null, end ← end })
+    return id
+}
+
+@ public
+fn module_add_item(mut HirModule m, ids.DefId def_id, HirItemKind kind, span_mod.Span span) → HirItemId ⇥ HirModuleError {
+    check_def_id(m, def_id)
+
+    let unsigned raw_idx ← m.items.length()
+    let u32 index ↤ raw_idx ⊥ 0
+    assert index ↦ unsigned ≡ raw_idx
+    let HirItemId id ← HirItemId { unit ← m.unit, index ← index }
+    let ids.HirId hir_id ← module_alloc_hir_id(mut m)
+    m.items.append(HirItem { id ← id, hir_id ← hir_id, def_id ← def_id, kind ← kind, span ← span })
+    m.item_by_hir[hir_id.raw] ← index
+    m.root_items.append(id)
+    return id
+}
+
+@ public
+fn module_add_fn(mut HirModule m, ids.DefId def_id, symbol.SymbolId name, list<HirParam> params, HirTypeAnnId ∪ none ret_ty, HirTypeAnnId ∪ none err_ty, HirBlockId ∪ none body, span_mod.Span span) → HirItemId ⇥ HirModuleError {
+    check_symbol_unit(m, name)
+
+    if ret_ty ⊭ none {
+        let HirTypeAnnotation ? ← module_type_ann(m, ret_ty)
+    }
+
+    if err_ty ⊭ none {
+        let HirTypeAnnotation ? ← module_type_ann(m, err_ty)
+    }
+
+    if body ⊭ none {
+        let HirBlock ? ← module_block(m, body)
+    }
+
+    let HirFunction func ← HirFunction { name ← name, params ← params, ret_ty ← ret_ty, err_ty ← err_ty, body ← body, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← false }
+    return module_add_item(mut m, def_id, variant Function { func ← func }, span)
+}
+
+@ public
+fn module_set_entry(mut HirModule m, HirBlockId block_id, bool is_async, symbol.SymbolId ∪ none args_name) → void ⇥ HirModuleError {
+    let HirBlock ? ← module_block(m, block_id)
+
+    if args_name ⊭ none {
+        check_symbol_unit(m, args_name)
+    }
+
+    m.entry ← block_id
+    m.entry_is_async ← is_async
+    m.entry_args_name ← args_name
+}
+
+@ public
+fn module_set_entry_explicit(mut HirModule m, HirBlockId block_id, bool is_async, symbol.SymbolId ∪ none args_name, pres.HirSourceAnchorId ∪ none start_anchor) → void ⇥ HirModuleError {
+    module_set_entry(mut m, block_id, is_async, args_name)
+
+    do {
+        pres.try_set_explicit_entry(mut m.presentation.trivia, start_anchor)
+    }
+    catch err {
+        throw variant PresentationError { detail ← "invalid entry anchor" }
+    }
+}
+
+@ public
+fn module_block_stmt_count(HirModule m, HirBlockId block_id) → unsigned ⇥ HirModuleError {
+    let HirBlock blk ← module_block(m, block_id)
+    return blk.stmts.length()
+}
+
+# --- High-level fixture builders (no source parsing) ---
+
+# Builds `fn <fn_name>() → <prim> { return <value> }` without parsing source (#5038 F1 printer contract).
+@ public
+fn build_typed_literal_fn(mut HirModule m, string fn_name, u64 value, table.Primitive prim, span_mod.Span span) → HirItemId ⇥ HirModuleError {
+    let ids.TypeId ret_type ← table.table_primitive(m.types, prim)
+    let HirTypeAnnId ret_ann ← module_add_type_ann(mut m, ret_type, span)
+    let HirExprId lit_expr ← module_add_int_literal(mut m, value, ret_type, span)
+    let HirStmtId ret_stmt ← module_add_return_stmt(mut m, lit_expr, span)
+    let pres.HirSourceAnchorId end_anchor ← pres.trivia_mint_anchor(mut m.presentation.trivia)
+    let pres.HirBlockEnd block_end ← pres.HirBlockEnd { id ← end_anchor, span ← span }
+
+    do {
+        pres.try_register_block_end(mut m.presentation.trivia, block_end)
+    }
+    catch err {
+        throw variant PresentationError { detail ← "failed to register block end" }
+    }
+
+    let HirBlockId body ← module_add_block(mut m, [ret_stmt], null, span, block_end)
+    let ids.DefId fn_def ← module_alloc_user_def(mut m)
+    let symbol.SymbolId name_sym ← module_intern(m, fn_name)
+    module_set_def_type(mut m, fn_def, ret_type)
+    return module_add_fn(mut m, fn_def, name_sym, empty, ret_ann, null, body, span)
+}
+
+# Constructs B3's `target() -> 3` / `control() -> 3` mutation-probe module without parsing.
+@ public
+fn build_b3_mutation_probe_module(ids.UnitId unit) → HirModule ⇥ HirModuleError {
+    mut HirModule m ← module_new(unit)
+    let span_mod.Span s0 ← span_mod.span_default()
+    let HirItemId ? ← build_typed_literal_fn(mut m, "target", 3, table.Signed, s0)
+    let HirItemId ? ← build_typed_literal_fn(mut m, "control", 3, table.Signed, s0)
+    return m
+}
+
+# --- Deterministic exhaustive walker / visitor ---
+
+fn stmt_is_pass(HirStatementKind kind) → bool {
+    match kind {
+        case Pass then return true
+        default then return false
+    }
+}
+
+fn visit_expr_list(HirModule m, list<HirExprId> ids_list, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    for from ids_list let child {
+        visit_expr(m, child, mut trace)
+    }
+}
+
+fn visit_call_args(HirModule m, list<HirCallArg> args, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    for from args let arg {
+        visit_expr(m, arg.expr, mut trace)
+    }
+}
+
+fn visit_type_ann(HirModule m, HirTypeAnnId id, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    let HirTypeAnnotation ann ← module_type_ann(m, id)
+    trace.events.append(variant EnterTypeAnn { id ← ann.id, hir_id ← ann.hir_id, ty ← ann.ty })
+}
+
+@ public
+fn visit_pattern(HirModule m, HirPatternId pat_id, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    let HirPattern pat ← module_pattern(m, pat_id)
+    trace.events.append(variant EnterPattern { id ← pat.id, hir_id ← pat.hir_id })
+
+    match pat.kind {
+        case Binding let def_id, name then trace.events.append(variant VisitDef { def_id ← def_id, name ← name })
+        case Alias let def_id, name, inner {
+            trace.events.append(variant VisitDef { def_id ← def_id, name ← name })
+            visit_pattern(m, inner, mut trace)
+        }
+        case Variant let def_id, fields {
+            for from fields let field_pat {
+                visit_pattern(m, field_pat, mut trace)
+            }
+        }
+        case HirPatternKind.Or let alts {
+            for from alts let alt {
+                visit_pattern(m, alt, mut trace)
+            }
+        }
+        default then pass
+    }
+}
+
+fn visit_expr_children_ops(HirModule m, HirExpressionKind kind, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    match kind {
+        case Binary let ?, left, right {
+            visit_expr(m, left, mut trace)
+            visit_expr(m, right, mut trace)
+        }
+        case Unary let ?, operand then visit_expr(m, operand, mut trace)
+        case Call let callee, ?, args, ? {
+            visit_expr(m, callee, mut trace)
+            visit_call_args(m, args, mut trace)
+        }
+        case MethodCall let receiver, ?, ?, args, ? {
+            visit_expr(m, receiver, mut trace)
+            visit_call_args(m, args, mut trace)
+        }
+        case Field let target, ? then visit_expr(m, target, mut trace)
+        case Index let target, index {
+            visit_expr(m, target, mut trace)
+            visit_expr(m, index, mut trace)
+        }
+        default then pass
+    }
+}
+
+fn visit_expr_children_control(HirModule m, HirExpressionKind kind, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    match kind {
+        case BlockExpr let block then visit_block(m, block, mut trace)
+        case If let cond, then_block, else_block {
+            visit_expr(m, cond, mut trace)
+            visit_block(m, then_block, mut trace)
+
+            if else_block ⊭ none {
+                visit_block(m, else_block, mut trace)
+            }
+        }
+        case Assign let target, source {
+            visit_expr(m, target, mut trace)
+            visit_expr(m, source, mut trace)
+        }
+        case Conversion let source, ?, ?, recovery {
+            visit_expr(m, source, mut trace)
+
+            if recovery ⊭ none {
+                visit_expr(m, recovery, mut trace)
+            }
+        }
+        case Ascribe let source, ? then visit_expr(m, source, mut trace)
+        default then pass
+    }
+}
+
+fn visit_expr_children_rest(HirModule m, HirExpressionKind kind, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    match kind {
+        case Array let elements then visit_expr_list(m, elements, mut trace)
+        case Tuple let elements then visit_expr_list(m, elements, mut trace)
+        case ReturnAwait let inner then visit_expr(m, inner, mut trace)
+        case Await let inner then visit_expr(m, inner, mut trace)
+        case Yield let inner then visit_expr(m, inner, mut trace)
+        case Throw let value then visit_expr(m, value, mut trace)
+        case Panic let message then visit_expr(m, message, mut trace)
+        case Assert let cond, message {
+            visit_expr(m, cond, mut trace)
+
+            if message ⊭ none {
+                visit_expr(m, message, mut trace)
+            }
+        }
+        default then pass
+    }
+}
+
+@ public
+fn visit_expr(HirModule m, HirExprId expr_id, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    let HirExpression node ← module_expr(m, expr_id)
+    trace.events.append(variant EnterExpr { id ← node.id, hir_id ← node.hir_id })
+    visit_expr_children_ops(m, node.kind, mut trace)
+    visit_expr_children_control(m, node.kind, mut trace)
+    visit_expr_children_rest(m, node.kind, mut trace)
+}
+
+@ public
+fn visit_stmt(HirModule m, HirStmtId stmt_id, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    let HirStatement node ← module_stmt(m, stmt_id)
+    trace.events.append(variant EnterStmt { id ← node.id, hir_id ← node.hir_id, is_pass ← stmt_is_pass(node.kind) })
+
+    match node.kind {
+        case Local let local {
+            trace.events.append(variant VisitDef { def_id ← local.def_id, name ← local.name })
+
+            if local.ty ⊭ none {
+                visit_type_ann(m, local.ty, mut trace)
+            }
+
+            if local.init ⊭ none {
+                visit_expr(m, local.init, mut trace)
+            }
+        }
+        case Expr let expr then visit_expr(m, expr, mut trace)
+        case Return let value {
+            if value ⊭ none {
+                visit_expr(m, value, mut trace)
+            }
+        }
+        case ReturnThread let value {
+            if value ⊭ none {
+                visit_expr(m, value, mut trace)
+            }
+        }
+        case IncDec let target, ? then visit_expr(m, target, mut trace)
+        case Break or Continue or Pass then pass
+    }
+}
+
+# Structural HirBlock.end is intentionally never visited or counted as a statement.
+@ public
+fn visit_block(HirModule m, HirBlockId block_id, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    let HirBlock blk ← module_block(m, block_id)
+    trace.events.append(variant EnterBlock { id ← blk.id })
+
+    for from blk.stmts let stmt_id {
+        visit_stmt(m, stmt_id, mut trace)
+    }
+
+    if blk.tail_expr ⊭ none {
+        visit_expr(m, blk.tail_expr, mut trace)
+    }
+}
+
+fn visit_param(HirModule m, HirParam param, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    trace.events.append(variant VisitDef { def_id ← param.def_id, name ← param.name })
+    visit_type_ann(m, param.ty, mut trace)
+
+    if param.default_expr ⊭ none {
+        visit_expr(m, param.default_expr, mut trace)
+    }
+}
+
+fn visit_function_payload(HirModule m, HirFunction func, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    for from func.params let param {
+        visit_param(m, param, mut trace)
+    }
+
+    if func.ret_ty ⊭ none {
+        visit_type_ann(m, func.ret_ty, mut trace)
+    }
+
+    if func.err_ty ⊭ none {
+        visit_type_ann(m, func.err_ty, mut trace)
+    }
+
+    if func.body ⊭ none {
+        visit_block(m, func.body, mut trace)
+    }
+}
+
+fn visit_struct_payload(HirModule m, list<HirField> fields, list<HirMethod> methods, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    for from fields let field {
+        trace.events.append(variant VisitDef { def_id ← field.def_id, name ← field.name })
+        visit_type_ann(m, field.ty, mut trace)
+
+        if field.init ⊭ none {
+            visit_expr(m, field.init, mut trace)
+        }
+    }
+
+    for from methods let method {
+        trace.events.append(variant VisitDef { def_id ← method.def_id, name ← method.func.name })
+        visit_function_payload(m, method.func, mut trace)
+    }
+}
+
+fn visit_interface_payload(HirModule m, list<HirInterfaceMethod> methods, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    for from methods let method {
+        trace.events.append(variant VisitDef { def_id ← method.def_id, name ← method.name })
+
+        for from method.params let param {
+            visit_param(m, param, mut trace)
+        }
+
+        if method.ret_ty ⊭ none {
+            visit_type_ann(m, method.ret_ty, mut trace)
+        }
+
+        if method.err_ty ⊭ none {
+            visit_type_ann(m, method.err_ty, mut trace)
+        }
+    }
+}
+
+@ public
+fn visit_item(HirModule m, HirItemId item_id, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    let HirItem item ← module_item(m, item_id)
+    trace.events.append(variant EnterItem { id ← item.id, hir_id ← item.hir_id, def_id ← item.def_id })
+
+    match item.kind {
+        case Function let func {
+            trace.events.append(variant VisitDef { def_id ← item.def_id, name ← func.name })
+            visit_function_payload(m, func, mut trace)
+        }
+        case Struct let name, fields, methods {
+            trace.events.append(variant VisitDef { def_id ← item.def_id, name ← name })
+            visit_struct_payload(m, fields, methods, mut trace)
+        }
+        case Enum let name, variants {
+            trace.events.append(variant VisitDef { def_id ← item.def_id, name ← name })
+
+            for from variants let v {
+                trace.events.append(variant VisitDef { def_id ← v.def_id, name ← v.name })
+            }
+        }
+        case Interface let name, methods {
+            trace.events.append(variant VisitDef { def_id ← item.def_id, name ← name })
+            visit_interface_payload(m, methods, mut trace)
+        }
+        case TypeAlias let name, target {
+            trace.events.append(variant VisitDef { def_id ← item.def_id, name ← name })
+            visit_type_ann(m, target, mut trace)
+        }
+        case Constant let name, ty, value, ? {
+            trace.events.append(variant VisitDef { def_id ← item.def_id, name ← name })
+
+            if ty ⊭ none {
+                visit_type_ann(m, ty, mut trace)
+            }
+
+            visit_expr(m, value, mut trace)
+        }
+        case Import let ?, ?, import_items {
+            for from import_items let imp {
+                let symbol.SymbolId bound_name ← imp.alias ⁇ imp.name
+                trace.events.append(variant VisitDef { def_id ← imp.def_id, name ← bound_name })
+            }
+        }
+    }
+}
+
+@ public
+fn visit_module(HirModule m, mut HirVisitTrace trace) → void ⇥ HirModuleError {
+    trace.events.append(variant EnterModule { unit ← m.unit })
+
+    for from m.root_items let item_id {
+        visit_item(m, item_id, mut trace)
+    }
+
+    if m.entry ⊭ none {
+        visit_block(m, m.entry, mut trace)
+    }
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-diagnostics:span" let span_mod
+import from "./presentation" let pres
+
+describe "HirModule unit ownership and bounds checks" {
+    test "empty module and B3 mutation probe construct without parsing" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let HirModule empty_mod ← module_new(u)
+        assert empty_mod.root_items.length() ≡ 0
+        assert empty_mod.entry ⊨ none
+        assert ¬ pres.entry_is_explicit(empty_mod.presentation.trivia.entry)
+
+        let HirModule probe ← build_b3_mutation_probe_module(u) ⊥ module_new(u)
+        assert probe.root_items.length() ≡ 2
+
+        do {
+            let HirItem first_item ← module_item(probe, probe.root_items[0])
+            let HirItem second_item ← module_item(probe, probe.root_items[1])
+
+            match first_item.kind {
+                case Function let f then assert (probe.interner.resolve(f.name) ⁇ "") ≡ "target"
+                default then assert false
+            }
+
+            match second_item.kind {
+                case Function let f then assert (probe.interner.resolve(f.name) ⁇ "") ≡ "control"
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "rejects foreign-unit, dangling, and out-of-range IDs" {
+        let ids.UnitId u1 ← ids.unit_id_new(1)
+        let ids.UnitId u2 ← ids.unit_id_new(2)
+        mut HirModule m1 ← module_new(u1)
+        let ids.TypeId i64_ty ← table.table_primitive(m1.types, table.Signed)
+        let HirExprId e1 ← module_add_int_literal(mut m1, 7, i64_ty, span_mod.span_default()) ⊥ HirExprId { unit ← u1, index ← 0 }
+        assert (module_expr_type(m1, e1) ⊥ null) ⊭ none
+
+        mut bool caught_foreign_expr ← false
+        do {
+            let HirExpression ? ← module_expr(m1, HirExprId { unit ← u2, index ← 0 })
+        }
+        catch err {
+            match err {
+                case ModForeignUnit let ?, ? then caught_foreign_expr ← true
+                default then assert false
+            }
+        }
+        assert caught_foreign_expr
+
+        mut bool caught_oob_expr ← false
+        do {
+            let HirExpression ? ← module_expr(m1, HirExprId { unit ← u1, index ← 99 })
+        }
+        catch err {
+            match err {
+                case ExprOutOfRange let ?, ? then caught_oob_expr ← true
+                default then assert false
+            }
+        }
+        assert caught_oob_expr
+
+        mut bool caught_foreign_type ← false
+        do {
+            module_set_expr_type(mut m1, e1, ids.type_id_new(u2, 0))
+        }
+        catch err {
+            match err {
+                case ModForeignUnit let ?, ? then caught_foreign_type ← true
+                default then assert false
+            }
+        }
+        assert caught_foreign_type
+
+        mut bool caught_unknown_hir ← false
+        do {
+            let HirExpression ? ← module_expr_by_hir(m1, ids.hir_id_new(u1, 999))
+        }
+        catch err {
+            match err {
+                case UnknownHirId let ? then caught_unknown_hir ← true
+                default then assert false
+            }
+        }
+        assert caught_unknown_hir
+    }
+}
+
+describe "HirModule traversal, Pass vs structural end, and printer contract" {
+    test "explicit Pass no-op is a statement while structural BlockEnd is not" {
+        let ids.UnitId u ← ids.unit_id_new(5)
+        mut HirModule m ← module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let HirStmtId pass_stmt ← module_add_pass_stmt(mut m, s0)
+        let pres.HirSourceAnchorId end_anchor ← pres.trivia_mint_anchor(mut m.presentation.trivia)
+        let pres.HirBlockEnd blk_end ← pres.HirBlockEnd { id ← end_anchor, span ← s0 }
+        pres.try_register_block_end(mut m.presentation.trivia, blk_end) ⊥ pass
+        let HirBlockId blk_id ← module_add_block(mut m, [pass_stmt], null, s0, blk_end) ⊥ HirBlockId { unit ← u, index ← 0 }
+        module_set_entry_explicit(mut m, blk_id, false, null, null) ⊥ pass
+
+        assert (module_block_stmt_count(m, blk_id) ⊥ 99) ≡ 1
+        assert pres.entry_is_explicit(m.presentation.trivia.entry)
+
+        mut HirVisitTrace trace ← visit_trace_new()
+        visit_module(m, mut trace) ⊥ pass
+        mut unsigned stmt_events ← 0
+        mut unsigned pass_events ← 0
+
+        for from trace.events let ev {
+            match ev {
+                case EnterStmt let ?, ?, is_pass {
+                    stmt_events ↑
+
+                    if is_pass {
+                        pass_events ↑
+                    }
+                }
+                default then pass
+            }
+        }
+
+        assert stmt_events ≡ 1
+        assert pass_events ≡ 1
+    }
+
+    test "deterministic traversal order on typed literal function (#5038 contract)" {
+        let ids.UnitId u ← ids.unit_id_new(3)
+        mut HirModule m ← module_new(u)
+        let HirItemId fn_id ← build_typed_literal_fn(mut m, "answer", 42, table.Signed, span_mod.span_default()) ⊥ HirItemId { unit ← u, index ← 0 }
+        assert fn_id.index ≡ 0
+
+        mut HirVisitTrace t1 ← visit_trace_new()
+        mut HirVisitTrace t2 ← visit_trace_new()
+        visit_module(m, mut t1) ⊥ pass
+        visit_module(m, mut t2) ⊥ pass
+        assert t1.events.length() ≡ 7
+        assert t2.events.length() ≡ 7
+
+        let HirVisitEvent e0 ← t1.events[0]
+        match e0 {
+            case EnterModule let ? then assert true
+            default then assert false
+        }
+
+        let HirVisitEvent e1 ← t1.events[1]
+        match e1 {
+            case EnterItem let ?, ?, ? then assert true
+            default then assert false
+        }
+
+        let HirVisitEvent e2 ← t1.events[2]
+        match e2 {
+            case VisitDef let ?, ? then assert true
+            default then assert false
+        }
+
+        let HirVisitEvent e3 ← t1.events[3]
+        match e3 {
+            case EnterTypeAnn let ?, ?, ? then assert true
+            default then assert false
+        }
+
+        let HirVisitEvent e4 ← t1.events[4]
+        match e4 {
+            case EnterBlock let ? then assert true
+            default then assert false
+        }
+
+        let HirVisitEvent e5 ← t1.events[5]
+        match e5 {
+            case EnterStmt let ?, ?, is_pass then assert ¬ is_pass
+            default then assert false
+        }
+
+        let HirVisitEvent e6 ← t1.events[6]
+        match e6 {
+            case EnterExpr let ?, ? then assert true
+            default then assert false
+        }
+    }
+}
