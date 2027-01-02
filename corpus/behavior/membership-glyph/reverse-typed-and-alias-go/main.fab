@@ -1,0 +1,149 @@
++++ toml
+locale = "en"
+category = "comparison"
+summary = "Reverse membership ∋ and ∌ support typed integer probes over lists, sets, maps, and ranges, preserve aliased receiver mutations, and keep left-to-right once-only evaluation order."
+
+[case.expect]
+exit = 0
+
++++ faber
+import from "norma:console"
+
+class Box {
+    mut list<signed> items
+}
+
+fn has_i64(list<i64> xs, i64 probe) → bool {
+    return xs ∋ 2 and xs ∋ probe and xs ∌ 9
+}
+
+fn lacks_i64(list<i64> xs, i64 probe) → bool {
+    return xs ∌ 9 and xs ∌ probe and ¬ (xs ∌ 2)
+}
+
+fn has_i32(list<i32> xs, i32 hit, i32 miss) → bool {
+    return xs ∋ hit and xs ∌ miss
+}
+
+fn has_u32(list<u32> xs, u32 hit, u32 miss) → bool {
+    return xs ∋ hit and xs ∌ miss
+}
+
+fn in_bounds_i64(i64 lo, i64 hi, i64 probe) → bool {
+    return lo ‥ hi ∋ 2 and lo ‥ hi ∋ probe and lo ‥ hi ∌ hi and lo … hi ∋ hi and lo … hi ∌ 9
+}
+
+fn in_bounds_i32(i32 lo, i32 hi, i32 hit, i32 miss) → bool {
+    return lo ‥ hi ∋ hit and lo ‥ hi ∌ hi and lo … hi ∋ hi and lo … hi ∌ miss
+}
+
+fn in_bounds_u32(u32 lo, u32 hi, u32 hit, u32 miss) → bool {
+    return lo ‥ hi ∋ hit and lo ‥ hi ∌ hi and lo … hi ∋ hi and lo … hi ∌ miss
+}
+
+fn bump(mut list<signed> xs, mut list<string> log, string tag, signed appended, signed probe) → signed {
+    log.append(tag)
+    xs.append(appended)
+    return probe
+}
+
+fn check_mut_param(mut list<signed> xs, mut list<string> log) → bool {
+    let bool hit ← xs ∋ bump(mut xs, mut log, "param-hit", 6, 6)
+    let bool miss ← xs ∌ bump(mut xs, mut log, "param-miss", 7, 99)
+    return hit and miss and xs.length() ≡ 3 and xs[1] ≡ 6 and xs[2] ≡ 7
+}
+
+fn get_list(mut list<string> log, string tag, list<signed> xs) → list<signed> {
+    log.append(tag)
+    return xs
+}
+
+fn record_probe(mut list<string> log, string tag, signed value) → signed {
+    log.append(tag)
+    return value
+}
+
+main {
+    # Typed list probes (literal and typed variables, both polarities)
+    let list<i64> xs64 ← [2, 3]
+    let i64 p64 ← 3
+    let i64 miss64 ← 8
+    assert has_i64(xs64, p64)
+    assert lacks_i64(xs64, miss64)
+
+    let list<i32> xs32 ← [2, 3]
+    let i32 p32 ← 2
+    let i32 miss32 ← 9
+    assert has_i32(xs32, p32, miss32)
+    assert xs32 ∌ miss32
+
+    let list<u32> xu32 ← [2, 3]
+    let u32 pu32 ← 3
+    let u32 missu32 ← 9
+    assert has_u32(xu32, pu32, missu32)
+    assert xu32 ∌ missu32
+
+    # Typed range probes (half-open and inclusive, literal and typed variables)
+    assert in_bounds_i64(1, 4, 3)
+    assert in_bounds_i32(1, 4, p32, miss32)
+    assert in_bounds_u32(1, 4, pu32, missu32)
+
+    # Typed maps (keys tested, distinct from values) and sets
+    mut map<i64, i64> map_i64 ← empty
+    let i64 key_i64 ← 2
+    map_i64[key_i64] ← 99
+    assert map_i64 ∋ 2 and map_i64 ∋ key_i64
+    assert map_i64 ∌ 99 and map_i64 ∌ miss64
+
+    mut map<u32, string> map_u32 ← empty
+    let u32 key_u32 ← 2
+    map_u32[key_u32] ← "value_only"
+    assert map_u32 ∋ key_u32
+    assert map_u32 ∌ missu32
+
+    mut map<string, string> mstr ← empty
+    mstr["key_only"] ← "value_only"
+    assert mstr ∋ "key_only"
+    assert mstr ∌ "value_only"
+
+    mut set<i64> s64 ← empty
+    s64.add(2)
+    s64.add(3)
+    assert s64 ∋ 2 and s64 ∋ p64 and s64 ∌ miss64
+
+    # Aliased mutating receiver (∋ and ∌) on local, mut param, and struct field
+    mut list<string> log ← []
+    mut list<signed> aliased ← [1]
+    assert aliased ∋ bump(mut aliased, mut log, "local-hit", 4, 4)
+    assert aliased.length() ≡ 2 and aliased[1] ≡ 4
+    assert aliased ∌ bump(mut aliased, mut log, "local-miss", 5, 99)
+    assert aliased.length() ≡ 3 and aliased[2] ≡ 5
+    assert ¬ (aliased ∌ bump(mut aliased, mut log, "local-neg-hit", 8, 8))
+    assert aliased.length() ≡ 4 and aliased[3] ≡ 8
+
+    mut list<signed> param_list ← [1]
+    assert check_mut_param(mut param_list, mut log)
+
+    mut Box b ← Box { items = [1] }
+    assert b.items ∋ bump(mut b.items, mut log, "field-hit", 10, 10)
+    assert b.items.length() ≡ 2 and b.items[1] ≡ 10
+
+    # No-mutation control and computed-receiver control (left-to-right once-only order)
+    let list<signed> fixed ← [1, 2, 3]
+    assert fixed ∋ record_probe(mut log, "ctrl-hit", 2)
+    assert fixed ∌ record_probe(mut log, "ctrl-miss", 9)
+    assert get_list(mut log, "comp-L1", [1, 2]) ∋ record_probe(mut log, "comp-R1", 2)
+    assert get_list(mut log, "comp-L2", [1, 2]) ∌ record_probe(mut log, "comp-R2", 9)
+
+    let list<string> expected ← ["local-hit", "local-miss", "local-neg-hit", "param-hit", "param-miss", "field-hit", "ctrl-hit", "ctrl-miss", "comp-L1", "comp-R1", "comp-L2", "comp-R2"]
+    assert log.length() ≡ expected.length()
+
+    for exclusive expected.length() let i {
+        assert log[i] ≡ expected[i]
+    }
+
+    console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+ok

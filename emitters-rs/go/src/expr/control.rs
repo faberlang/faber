@@ -1465,27 +1465,20 @@ pub(super) fn generate_range_expr_with_end_override(
         if validate {
             writer.write("rangeStart, rangeEnd");
         } else {
-            let decimal_bound = matches!(
-                normalize_receiver_type(codegen.types.get(*bound), codegen.types),
-                Type::Primitive(Primitive::Decimal)
-            );
-            if decimal_bound {
-                writer.write(&format!("{bound_go}("));
-            }
-            generate_expr(codegen, start, writer)?;
-            if decimal_bound {
-                writer.write(")");
+            let scalar_bound = !super::is_inf_key(codegen, *bound)
+                && super::inf::big_int_width(codegen, *bound).is_none();
+            if scalar_bound {
+                super::generate_short_decl_initializer(codegen, start, *bound, writer)?;
+            } else {
+                generate_expr(codegen, start, writer)?;
             }
             writer.write(", ");
-            if decimal_bound {
-                writer.write(&format!("{bound_go}("));
-            }
             match end_override {
                 Some(end_name) => writer.write(end_name),
+                None if scalar_bound => {
+                    super::generate_short_decl_initializer(codegen, end, *bound, writer)?;
+                }
                 None => generate_expr(codegen, end, writer)?,
-            }
-            if decimal_bound {
-                writer.write(")");
             }
         }
         let tag = i32::from(matches!(kind, radix_hir::HirRangeKind::Inclusive)) + 2;
