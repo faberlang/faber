@@ -174,4 +174,15 @@ pub(crate) mod package {
 
     #[path = "device/device_test.rs"]
     pub(crate) mod device;
+
+    #[cfg(all(
+        test,
+        feature = "run",
+        feature = "device",
+        feature = "device-runtime",
+        feature = "mir-clif",
+        feature = "mir-metal"
+    ))]
+    #[path = "device/space_opt_hw_test.rs"]
+    pub(crate) mod space_opt_hw_test;
 }
