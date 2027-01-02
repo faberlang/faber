@@ -629,3 +629,196 @@ fn signed_and_unsigned_failable_scalar_arith_methods_match_i64_u64() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn direct_superscript_power_traps_without_do_catch_recovery() {
+    use radix_hir::{
+        HirBlock, HirCatch, HirLocal, HirLocalSize, HirStatement, HirStatementKind, HirUnOp,
+    };
+    use std::fs;
+    use std::process::Command;
+
+    let mut types = TypeTable::new();
+    let signed_ty = types.primitive(Primitive::Signed);
+    let i8_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I8));
+    let i16_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I16));
+    let i128_ty = types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(128),
+    ));
+    let d64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::D64));
+    let text_ty = types.primitive(Primitive::String);
+    let mut interner = Interner::new();
+    let glyph_pow = interner.intern("__faber_glyph_power");
+    let err_sym = interner.intern("err");
+    let y_sym = interner.intern("y");
+
+    let neg_exp = expr(
+        10,
+        Kind::MethodCall(
+            Box::new(expr(11, Kind::Literal(HirLiteral::Int(2)), signed_ty)),
+            glyph_pow,
+            vec![],
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: None,
+                span: Span::new(0, 1),
+                expr: expr(
+                    12,
+                    Kind::Unary(
+                        HirUnOp::Neg,
+                        Box::new(expr(13, Kind::Literal(HirLiteral::Int(1)), signed_ty)),
+                    ),
+                    signed_ty,
+                ),
+            }],
+            None,
+        ),
+        signed_ty,
+    );
+    let handled_neg = expr(
+        14,
+        Kind::Handled {
+            body: HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(15),
+                    kind: HirStatementKind::Local(HirLocal {
+                        def_id: radix_hir::DefId(30),
+                        name: y_sym,
+                        ty: Some(signed_ty),
+                        mutable: false,
+                        init: Some(neg_exp),
+                        is_await: false,
+                        runtime_provided: false,
+                        await_store: None,
+                        size: HirLocalSize::None,
+                    }),
+                    span: Span::new(0, 1),
+                }],
+                Some(Box::new(expr(
+                    16,
+                    Kind::Literal(HirLiteral::Int(1)),
+                    signed_ty,
+                ))),
+                Span::new(0, 1),
+            ),
+            catch: Box::new(HirCatch {
+                binding_def_id: radix_hir::DefId(31),
+                binding_name: err_sym,
+                binding_ty: Some(text_ty),
+                body: HirBlock::simple(
+                    vec![],
+                    Some(Box::new(expr(
+                        17,
+                        Kind::Literal(HirLiteral::Int(99)),
+                        signed_ty,
+                    ))),
+                    Span::new(0, 1),
+                ),
+                span: Span::new(0, 1),
+            }),
+        },
+        signed_ty,
+    );
+    let mut hir = module();
+    hir.entry = Some(HirBlock::simple(
+        vec![],
+        Some(Box::new(handled_neg.clone())),
+        Span::new(0, 1),
+    ));
+    let codegen = TsCodegen::new(&hir, &types, &interner);
+
+    let emit_direct = |base_expr: HirExpression, exp_val: i64, res_ty: TypeId| {
+        let exp_expr = if exp_val < 0 {
+            expr(
+                90,
+                Kind::Unary(
+                    HirUnOp::Neg,
+                    Box::new(expr(
+                        91,
+                        Kind::Literal(HirLiteral::Int((-exp_val) as u64)),
+                        signed_ty,
+                    )),
+                ),
+                signed_ty,
+            )
+        } else {
+            expr(
+                91,
+                Kind::Literal(HirLiteral::Int(exp_val as u64)),
+                signed_ty,
+            )
+        };
+        let arg = HirCallArg {
+            name: None,
+            spread: false,
+            marker: None,
+            span: base_expr.span,
+            expr: exp_expr,
+        };
+        let call = expr(
+            92,
+            Kind::MethodCall(Box::new(base_expr), glyph_pow, vec![], vec![arg], None),
+            res_ty,
+        );
+        let mut writer = CodeWriter::new();
+        super::generate_expr(&codegen, &call, &mut writer).unwrap();
+        writer.finish()
+    };
+
+    // 1. Direct superscript power on `signed` (`i64`) and `i8` returns numeric values.
+    let i8_sq = emit_direct(
+        expr(1, Kind::Literal(HirLiteral::Int(12)), i8_ty),
+        2,
+        i16_ty,
+    );
+    let signed_sq = emit_direct(
+        expr(2, Kind::Literal(HirLiteral::Int(10_000_000_000)), signed_ty),
+        2,
+        i128_ty,
+    );
+    let dec_neg = emit_direct(
+        expr(3, Kind::Literal(HirLiteral::Int(2)), d64_ty),
+        -1,
+        d64_ty,
+    );
+    assert!(i8_sq.contains("exact.pow("), "{i8_sq}");
+    assert!(signed_sq.contains("exact.pow("), "{signed_sq}");
+
+    // 2. Direct superscript negative exponent inside `do/catch` must throw fatal `__faberTrap`
+    //    and bypass `do/catch` recovery (`ok: false`).
+    let mut handled_writer = CodeWriter::new();
+    super::generate_expr(&codegen, &handled_neg, &mut handled_writer).unwrap();
+    let handled_ts = handled_writer.finish();
+    assert!(!handled_ts.contains("__faberFail"), "{handled_ts}");
+
+    let script = format!(
+        r#"
+        import {{ dec, exact, result }} from "@faber/runtime";
+        import assert from "node:assert/strict";
+        function __faberRaise(text, cls, abort) {{
+            return Object.assign(new Error(text), {{ __faberTrap: true, __faberClass: cls, __faberAbortLine: abort }});
+        }}
+        assert.equal({i8_sq}, 144);
+        assert.equal({signed_sq}, 100000000000000000000n);
+        assert.throws(
+            () => {{ return ({handled_ts}); }},
+            (e) => e instanceof Error && e.__faberTrap === true && e.__faberClass === 70 && e.__faberConversion === undefined
+        );
+        assert.throws(
+            () => {{ return ({dec_neg}); }},
+            (e) => e instanceof Error && e.__faberTrap === true && e.__faberClass === 70 && e.__faberConversion === undefined
+        );
+    "#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("direct_superscript_power_traps.mjs");
+    fs::write(&file, crate::node_artifact::build(&script).unwrap()).unwrap();
+    let output = Command::new("node").arg(file).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+main {
+    let signed x ← 10000000000
+
+    do {
+        let signed y ← x²
+        assert y ≡ 0
+    }
+    catch err {
+        assert false
+    }
+}

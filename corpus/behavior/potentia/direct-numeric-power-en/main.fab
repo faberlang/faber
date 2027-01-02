@@ -127,6 +127,25 @@ main {
     }
 
     assert caught ≡ "integer overflow"
+
+    # Explicit .power(n) on `signed` retains its failure channel and widens when exact.
+    let signed big_signed ← 10000000000
+    assert (big_signed.power(2) ⊥ 0) ≻ 0
+
+    let signed neg_exp ← -1
+    let signed signed_base ← 10
+    assert (signed_base.power(neg_exp) ⊥ -1) ≡ -1
+
+    mut string caught_signed ← ""
+    do {
+        let _ ? ← signed_base.power(neg_exp)
+        assert false
+    }
+    catch err {
+        caught_signed ← err
+    }
+
+    assert caught_signed ≡ "integer power failed: negative exponent"
     console.out ⇇ "§ § §\n"(pow_signed(-3), pow_sat_u8(200), pow_f32(2.0))
 }
 

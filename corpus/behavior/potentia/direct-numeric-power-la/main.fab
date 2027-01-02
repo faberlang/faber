@@ -113,6 +113,24 @@ incipit {
     }
 
     adfirma captum ≡ "integer overflow"
+
+    sit signatus magnus_signatus ← 10000000000
+    adfirma (magnus_signatus.power(2) ⊥ 0) ≻ 0
+
+    sit signatus neg_exp ← -1
+    sit signatus basis_signata ← 10
+    adfirma (basis_signata.power(neg_exp) ⊥ -1) ≡ -1
+
+    varia textus captum_signatum ← ""
+    fac {
+        sit _ ? ← basis_signata.power(neg_exp)
+        adfirma falsum
+    }
+    cape err {
+        captum_signatum ← err
+    }
+
+    adfirma captum_signatum ≡ "integer power failed: negative exponent"
     console.out ⇇ "§ § §\n"(pow_signatus(-3), pow_saturatus(200), pow_f32(2.0))
 }
 
