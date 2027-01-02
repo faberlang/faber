@@ -1,0 +1,193 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#4948"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+class Row {
+    let i32 year
+    let i64 checkouts
+}
+
+class NarrowRow {
+    let i32 year
+    let i32 checkouts
+}
+
+class SignedRow {
+    let signed year
+    let i64 checkouts
+}
+
+fn legacy_totals(tensor<signed, [3]> bucket, tensor<signed, [3]> values) → tensor<signed, [3]> {
+    return reduce via sum from values at [i] per [bucket[i]]
+}
+
+fn sum_list(list<Row> rows) → map<i32, i64> {
+    return ∑ from rows per [year] let a ∴ a.checkouts
+}
+
+fn sum_narrow(list<NarrowRow> rows) → map<i32, i64> {
+    return ∑ from rows per [year] let a ∴ a.checkouts
+}
+
+fn sum_signed_list(list<SignedRow> rows) → map<signed, i64> {
+    return ∑ from rows per [year] let a ∴ a.checkouts
+}
+
+fn sum_records(list<record<year: i32, checkouts: i64>> rows) → map<i32, i64> {
+    return ∑ from rows per [year] let a ∴ a.checkouts
+}
+
+fn sum_tensor(tensor<Row, [3]> rows) → map<i32, i64> {
+    return ∑ from rows per [year] let a ∴ a.checkouts
+}
+
+fn sum_with_key_in_filter_and_body(list<Row> rows) → map<i32, i128> {
+    return ∑ from rows per [year] let a if year ≽ 2010 ∴ a.checkouts + (year ↦ i64)
+}
+
+fn sum_filtered_empty(list<Row> rows) → map<i32, i64> {
+    return ∑ from rows per [year] let a if year ≻ 9999 ∴ a.checkouts
+}
+
+main {
+    let i32 y2009 ← 2009
+    let i32 y2010 ← 2010
+    let i32 y2011 ← 2011
+    let i32 y2012 ← 2012
+    let i32 y2015 ← 2015
+    let i32 y_neg ← -1000000000
+    let i32 y_zero ← 0
+    let i32 y_one ← 1
+    let i32 y_pos ← 1000000000
+
+    let list<Row> rows ← [Row { year ← 2012, checkouts ← 4 }, Row { year ← 2010, checkouts ← 3 }, Row { year ← 2012, checkouts ← 5 }]
+    let map<i32, i64> totals ← sum_list(rows)
+    assert totals.length() ≡ 2
+    assert totals[y2010] ≡ 3
+    assert totals[y2012] ≡ 9
+    assert y2011 ∉ totals
+    assert totals.get(y2011) ≡ null
+
+    let list<NarrowRow> narrows ← [NarrowRow { year ← 2012, checkouts ← 4 }, NarrowRow { year ← 2010, checkouts ← 3 }, NarrowRow { year ← 2012, checkouts ← 5 }]
+    let map<i32, i64> narrow_totals ← sum_narrow(narrows)
+    assert narrow_totals.length() ≡ 2
+    assert narrow_totals[y2010] ≡ 3
+    assert narrow_totals[y2012] ≡ 9
+    assert y2011 ∉ narrow_totals
+
+    let list<SignedRow> srows ← [SignedRow { year ← 2012, checkouts ← 4 }, SignedRow { year ← 2010, checkouts ← 3 }, SignedRow { year ← 2012, checkouts ← 5 }]
+    let map<signed, i64> stotals ← sum_signed_list(srows)
+    assert stotals.length() ≡ 2
+    assert stotals[2010] ≡ 3
+    assert stotals[2012] ≡ 9
+    assert 2011 ∉ stotals
+    assert stotals.get(2011) ≡ null
+
+    let list<record<year: i32, checkouts: i64>> recs ← [record<year: i32, checkouts: i64> { year ← 2012, checkouts ← 4 }, record<year: i32, checkouts: i64> { year ← 2010, checkouts ← 3 }, record<year: i32, checkouts: i64> { year ← 2012, checkouts ← 5 }]
+    let map<i32, i64> rec_totals ← sum_records(recs)
+    assert rec_totals.length() ≡ 2
+    assert rec_totals[y2010] ≡ 3
+    assert rec_totals[y2012] ≡ 9
+    assert y2011 ∉ rec_totals
+    assert rec_totals.get(y2011) ≡ null
+
+    let tensor<Row, [3]> row_tensor ↤ rows
+    let map<i32, i64> ten_totals ← sum_tensor(row_tensor)
+    assert ten_totals.length() ≡ 2
+    assert ten_totals[y2010] ≡ 3
+    assert ten_totals[y2012] ≡ 9
+    assert y2011 ∉ ten_totals
+    assert ten_totals.get(y2011) ≡ null
+
+    let list<signed> bl ← [2, 0, 2]
+    let list<signed> vl ← [4, 3, 5]
+    let tensor<signed, [3]> bucket ↤ bl
+    let tensor<signed, [3]> values ↤ vl
+    let tensor<signed, [3]> legacy ← legacy_totals(bucket, values)
+    assert totals[y2010] ≡ legacy[0]
+    assert totals[y2012] ≡ legacy[2]
+    assert legacy[1] ≡ 0
+    assert y2011 ∉ totals
+
+    let list<Row> sparse ← [Row { year ← -1000000000, checkouts ← 11 }, Row { year ← 0, checkouts ← 22 }, Row { year ← 2012, checkouts ← 33 }, Row { year ← 1000000000, checkouts ← 44 }]
+    let map<i32, i64> sparse_totals ← sum_list(sparse)
+    assert sparse_totals.length() ≡ 4
+    assert sparse_totals[y_neg] ≡ 11
+    assert sparse_totals[y_zero] ≡ 22
+    assert sparse_totals[y2012] ≡ 33
+    assert sparse_totals[y_pos] ≡ 44
+    assert y_one ∉ sparse_totals
+
+    let list<Row> shuffled ← [Row { year ← 2012, checkouts ← 5 }, Row { year ← 2012, checkouts ← 4 }, Row { year ← 2010, checkouts ← 3 }]
+    let map<i32, i64> shuf_totals ← sum_list(shuffled)
+    assert shuf_totals.length() ≡ 2
+    assert shuf_totals[y2010] ≡ totals[y2010]
+    assert shuf_totals[y2012] ≡ totals[y2012]
+    assert y2011 ∉ shuf_totals
+
+    let list<Row> zero_rows ← [Row { year ← 2015, checkouts ← 7 }, Row { year ← 2015, checkouts ← -7 }]
+    let map<i32, i64> zero_totals ← sum_list(zero_rows)
+    assert zero_totals.length() ≡ 1
+    assert y2015 ∈ zero_totals
+    assert zero_totals[y2015] ≡ 0
+    assert y2011 ∉ zero_totals
+    assert zero_totals.get(y2011) ≡ null
+
+    let list<Row> none_rows ← []
+    let map<i32, i64> empty_totals ← sum_list(none_rows)
+    assert empty_totals.length() ≡ 0
+
+    let map<i32, i64> filtered_empty ← sum_filtered_empty(rows)
+    assert filtered_empty.length() ≡ 0
+
+    let list<Row> mixed ← [Row { year ← 2009, checkouts ← 100 }, Row { year ← 2010, checkouts ← 3 }, Row { year ← 2012, checkouts ← 4 }, Row { year ← 2012, checkouts ← 5 }]
+    let map<i32, i128> keyed_totals ← sum_with_key_in_filter_and_body(mixed)
+    assert keyed_totals.length() ≡ 2
+    assert y2009 ∉ keyed_totals
+    assert keyed_totals[y2010] ≡ 2013
+    assert keyed_totals[y2012] ≡ 4033
+
+    let map<i32, i64> prod_totals ← ∏ from rows per [year] let a ∴ a.checkouts
+    assert prod_totals.length() ≡ 2
+    assert prod_totals[y2010] ≡ 3
+    assert prod_totals[y2012] ≡ 20
+
+    mut signed calls ← 0
+    let _ make_rows ← fn () capture → list<Row> {
+        calls ← calls + 1
+        return rows
+    }
+    let map<i32, i64> once_totals ← ∑ from make_rows() per [year] let a ∴ a.checkouts
+    assert calls ≡ 1
+    assert once_totals.length() ≡ 2
+    assert once_totals[y2012] ≡ 9
+
+    console.out ⇇ "ok len=§ y2010=§ y2012=§ z=§ sparse=§ prod=§\n"(totals.length(), totals[y2010], totals[y2012], zero_totals[y2015], sparse_totals.length(), prod_totals[y2012])
+}
+
++++ text stdout
+ok len=2 y2010=3 y2012=9 z=0 sparse=4 prod=20
