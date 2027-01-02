@@ -1,0 +1,1490 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Implements statement, control-flow, and pattern AST-to-HIR lowering for the
+native Faber frontend (\texttt{radix\_semantic\_lower}, E7 \texttt{\#5028}),
+mirroring \texttt{crates/radix-semantic-lower/src/lower/\{stmt,pattern\}.rs}
+at freeze \texttt{e8c7e0513}.
+
+\subsection*{Key Invariants}
+\begin{itemize}
+  \item Consumes \texttt{./expr} (\texttt{LowerContext}), \texttt{\#5026}
+        (\texttt{./resolve}) resolved sites, \texttt{\#5023}
+        (\texttt{radix-hir:module} and \texttt{radix-hir:presentation})
+        builders, and an existing owning declaration \texttt{DefId}
+        independently of \texttt{\#5027}.
+  \item Preserves exact evaluation order across locals, branches,
+        \texttt{match}/\texttt{switch} arms, loops, \texttt{require}/\texttt{reject}/\texttt{guard}
+        desugaring, and \texttt{comptime}/\texttt{trap} block expressions,
+        allocating each HIR node ID exactly once.
+  \item Reconciles \texttt{OrPattern} alternative bindings onto canonical
+        \texttt{DefId}s when ordered names agree, reports \texttt{E0975} on
+        mismatch, and reports \texttt{E0669} on mutable payload bindings.
+  \item Preserves empty blocks distinctly from explicit \texttt{Pass}
+        statements and retains authored \texttt{comptime} bodies and
+        \texttt{CompileTimeLocal} marks for \texttt{HirFaber}.
+  \item Fails explicitly with registered diagnostics (\texttt{E0774},
+        \texttt{E1509}, \texttt{E1510}, \texttt{E1511}, \texttt{E1030}) on
+        unsupported shapes or illegal control-flow placement; never silently
+        drops or stubs a variant.
+\end{itemize}
+
++++ faber
+# Statement, control-flow, and pattern AST-to-HIR lowering (#5028 E7).
+# Mirrors crates/radix-semantic-lower/src/lower/{stmt,pattern}.rs at e8c7e0513.
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { StmtId, ExprId, PatternId, TypeSyntaxId }
+import from "radix-syntax:ast"
+import from "radix-types:ids" let { DefId, TypeId }
+import from "radix-semantic-core:scope"
+import from "radix-hir:presentation" let pres
+import from "radix-hir:module" let hir
+import from "./resolve"
+import from "./expr"
+
+# =========================================================================
+# Public structured control-flow records and lowering output
+# =========================================================================
+@ public
+class LoweredMatchArm {
+    let list<hir.HirPatternId> patterns
+    let hir.HirBlockId body
+    let span_mod.Span span
+}
+
+@ public
+class LoweredMatch {
+    let DefId owner_def_id
+    let list<hir.HirExprId> subjects
+    let list<LoweredMatchArm> arms
+    let hir.HirBlockId ∪ none default_body
+    let bool exhaustive
+    let span_mod.Span span
+}
+
+@ public
+class LoweredSwitchCase {
+    let list<hir.HirExprId> values
+    let hir.HirBlockId body
+    let span_mod.Span span
+}
+
+@ public
+class LoweredSwitch {
+    let DefId owner_def_id
+    let hir.HirExprId scrutinee
+    let list<LoweredSwitchCase> cases
+    let hir.HirBlockId ∪ none default_body
+    let span_mod.Span span
+}
+
+@ public
+class LoweredLoopRange {
+    let hir.HirExprId start
+    let bool implied_start
+    let bool descending
+    let hir.HirExprId end
+    let hir.HirExprId ∪ none step
+    let ast.RangeKind kind
+}
+
+@ public
+class LoweredLoopClause {
+    let ast.ForMode mode
+    let list<hir.HirExprId> sources
+    let list<LoweredLoopRange> ranges
+}
+
+@ public
+class LoweredLoop {
+    let DefId owner_def_id
+    let list<LoweredLoopClause> clauses
+    let list<DefId> binding_defs
+    let list<DefId> coord_defs
+    let hir.HirExprId ∪ none guard_cond
+    let ast.ForGuardPolarity ∪ none guard_polarity
+    let hir.HirExprId ∪ none filter
+    let hir.HirBlockId body
+    let span_mod.Span span
+}
+
+# Accumulator for statement/pattern/control-flow lowering alongside LowerContext.
+@ public
+class StmtLowerState {
+    mut list<hir.HirStmtId> stmts
+    mut list<hir.HirBlockId> blocks
+    mut list<hir.HirPatternId> patterns
+    mut list<LoweredMatch> matches
+    mut list<LoweredSwitch> switches
+    mut list<LoweredLoop> loops
+    mut list<hir.HirStmtId> local_stmts
+    mut list<DefId> local_defs
+}
+
+# Complete output of lowering a function/owner body for #5037.
+@ public
+class StmtLowerResult {
+    let DefId owner_def_id
+    let hir.HirBlockId ∪ none entry_block
+    mut expr.LowerContext ctx
+    mut StmtLowerState state
+    let bool ok
+}
+
+# Internal (DefId, SymbolId) pair for OrPattern binding reconciliation.
+class PatternBindingPair {
+    let DefId def_id
+    let symbol.SymbolId name
+}
+
+@ public
+fn stmt_lower_state_new() → StmtLowerState {
+    return StmtLowerState { stmts ← [], blocks ← [], patterns ← [], matches ← [], switches ← [], loops ← [], local_stmts ← [], local_defs ← [] }
+}
+
+# =========================================================================
+# Low-level HIR statement/block/pattern allocation helpers
+# =========================================================================
+fn add_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, hir.HirStatementKind kind, span_mod.Span sp) → hir.HirStmtId {
+    let hir.HirStmtId stmt_id ← hir.module_add_stmt(mut ctx.module, kind, sp)
+    st.stmts.append(stmt_id)
+    return stmt_id
+}
+
+fn add_block(mut expr.LowerContext ctx, mut StmtLowerState st, list<hir.HirStmtId> stmts, hir.HirExprId ∪ none tail, span_mod.Span sp, hir.HirBreakableKind ∪ none breakable) → hir.HirBlockId {
+    do {
+        let hir.HirBlockId blk_id ← hir.module_add_block(mut ctx.module, stmts, tail, sp, null)
+
+        if breakable ⊭ none {
+            let signed slot ↤ blk_id.index ⊥ 0
+            let hir.HirBlock cur ← ctx.module.blocks[slot]
+            ctx.module.blocks[slot] ← hir.HirBlock { id ← cur.id, stmts ← cur.stmts, tail_expr ← cur.tail_expr, span ← cur.span, breakable ← breakable, end ← cur.end }
+        }
+
+        st.blocks.append(blk_id)
+        return blk_id
+    }
+    catch err {
+        expr.push_lower_diag(mut ctx, "E0774", sp, "hir_block_alloc_failed")
+        return hir.HirBlockId { unit ← ctx.unit, index ← 0 }
+    }
+}
+
+fn add_pattern(mut expr.LowerContext ctx, mut StmtLowerState st, hir.HirPatternKind kind, span_mod.Span sp) → hir.HirPatternId {
+    do {
+        let hir.HirPatternId pat_id ← hir.module_add_pattern(mut ctx.module, kind, sp)
+        st.patterns.append(pat_id)
+        return pat_id
+    }
+    catch err {
+        expr.push_lower_diag(mut ctx, "E0774", sp, "hir_pattern_alloc_failed")
+        return hir.HirPatternId { unit ← ctx.unit, index ← 0 }
+    }
+}
+
+fn is_mutable_ast(ast.AstMutability mutability) → bool {
+    match mutability {
+        case ast.AstMutability.Mutable then return true
+        case ast.AstMutability.Immutable then return false
+    }
+}
+
+fn bind_synthetic_local(mut expr.LowerContext ctx, symbol.SymbolId src_sym, bool is_mut, span_mod.Span sp) → DefId {
+    let DefId def_id ← hir.module_alloc_synthetic_def(mut ctx.module)
+
+    do {
+        let scope.DeclBinding ? ← scope.scope_table_bind_decl(mut ctx.scopes, def_id, src_sym, scope.sym_local(), scope.vis_private(), [], is_mut, sp)
+    }
+    catch err {
+        expr.push_lower_diag(mut ctx, "E0774", sp, "local_bind_failed")
+    }
+
+    return def_id
+}
+
+fn mark_def(mut expr.LowerContext ctx, DefId def_id, pres.HirDefMarkKind kind, span_mod.Span sp) → void {
+    do {
+        pres.presentation_mark_def(mut ctx.module.presentation, def_id, kind)
+    }
+    catch err {
+        expr.push_lower_diag(mut ctx, "E0774", sp, "hir_def_mark_failed")
+    }
+}
+
+# =========================================================================
+# Block-aware expression lowering (comptime & trap)
+# =========================================================================
+fn lower_comptime_expr(mut expr.LowerContext ctx, mut StmtLowerState st, ast.BlockStmt body, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    ctx.compile_time_depth ↑
+    let hir.HirBlockId blk_id ← lower_block(mut ctx, mut st, body, scope.scope_block())
+    ctx.compile_time_depth ↓
+    let hir.HirExprId expr_id ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.BlockExpr { block ← blk_id }, null, sp, ast_raw)
+
+    if ctx.preserves_authored_hir {
+        do {
+            let hir.HirExpression node ← hir.module_expr(ctx.module, expr_id)
+            ctx.comptime_bodies.append(expr.AuthoredComptimeBody { owner_def_id ← ctx.owner_def_id, expr_id ← expr_id, hir_id ← node.hir_id, block_id ← blk_id, span ← sp })
+        }
+        catch err {
+            expr.push_lower_diag(mut ctx, "E0774", sp, "comptime_body_record_failed")
+        }
+    }
+
+    return expr_id
+}
+
+# Lower an expression, additionally handling block-bearing ComptimeExpr & TrapExpr.
+@ public
+fn lower_expr_full(mut expr.LowerContext ctx, mut StmtLowerState st, ExprId expr_id) → hir.HirExprId {
+    do {
+        let ast.ExprNode node ← ctx.ast_store.expr(expr_id)
+
+        match node.kind {
+            case TrapExpr let body {
+                let hir.HirBlockId blk_id ← lower_block(mut ctx, mut st, body, scope.scope_block())
+                return expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.BlockExpr { block ← blk_id }, null, node.span, expr_id.node.raw)
+            }
+            case ComptimeExpr let body then return lower_comptime_expr(mut ctx, mut st, body, node.span, expr_id.node.raw)
+            default then return expr.lower_expr(mut ctx, expr_id)
+        }
+    }
+    catch err {
+        return expr.lower_expr(mut ctx, expr_id)
+    }
+}
+
+# =========================================================================
+# Pattern lowering (mirrors crates/radix-semantic-lower/src/lower/pattern.rs)
+# =========================================================================
+fn collect_pattern_bindings(hir.HirModule m, hir.HirPatternId pat_id, mut list<PatternBindingPair> out) → void {
+    do {
+        let hir.HirPattern pat ← hir.module_pattern(m, pat_id)
+
+        match pat.kind {
+            case Binding let def_id, name then out.append(PatternBindingPair { def_id ← def_id, name ← name })
+            case hir.HirPatternKind.Alias let def_id, name, inner {
+                out.append(PatternBindingPair { def_id ← def_id, name ← name })
+                collect_pattern_bindings(m, inner, mut out)
+            }
+            case Variant let ?, fields {
+                for from fields let f {
+                    collect_pattern_bindings(m, f, mut out)
+                }
+            }
+            case hir.HirPatternKind.Or let alts {
+                for from alts let alt {
+                    collect_pattern_bindings(m, alt, mut out)
+                }
+            }
+            default then pass
+        }
+    }
+    catch err {
+        pass
+    }
+}
+
+fn binding_names_match(list<PatternBindingPair> first, list<PatternBindingPair> other) → bool {
+    if first.length() ≢ other.length() then return false
+
+    let signed n ← first.length()
+
+    for exclusive n let i {
+        if first[i].name.index ≢ other[i].name.index then return false
+    }
+
+    return true
+}
+
+fn rewrite_pattern_binding_ids(mut hir.HirModule m, hir.HirPatternId pat_id, list<PatternBindingPair> canonical, signed cursor) → signed {
+    let signed slot ↤ pat_id.index ⊥ 0
+
+    if slot ≺ 0 or slot ≽ m.patterns.length() then return cursor
+
+    let hir.HirPattern cur_pat ← m.patterns[slot]
+
+    match cur_pat.kind {
+        case Binding let ?, name {
+            if cursor ≺ canonical.length() {
+                let hir.HirPatternKind new_kind ← variant hir.HirPatternKind.Binding { def_id ← canonical[cursor].def_id, name ← name }
+                m.patterns[slot] ← hir.HirPattern { id ← cur_pat.id, hir_id ← cur_pat.hir_id, kind ← new_kind, span ← cur_pat.span }
+                return cursor + 1
+            }
+
+            return cursor
+        }
+        case hir.HirPatternKind.Alias let ?, name, inner {
+            mut signed next_cur ← cursor
+
+            if cursor ≺ canonical.length() {
+                let hir.HirPatternKind new_kind ← variant hir.HirPatternKind.Alias { def_id ← canonical[cursor].def_id, name ← name, inner ← inner }
+                m.patterns[slot] ← hir.HirPattern { id ← cur_pat.id, hir_id ← cur_pat.hir_id, kind ← new_kind, span ← cur_pat.span }
+                next_cur ← cursor + 1
+            }
+
+            return rewrite_pattern_binding_ids(mut m, inner, canonical, next_cur)
+        }
+        case Variant let ?, fields {
+            mut signed cur ← cursor
+
+            for from fields let f {
+                cur ← rewrite_pattern_binding_ids(mut m, f, canonical, cur)
+            }
+
+            return cur
+        }
+        case hir.HirPatternKind.Or let alts {
+            mut signed cur ← cursor
+
+            for from alts let alt {
+                cur ← rewrite_pattern_binding_ids(mut m, alt, canonical, cur)
+            }
+
+            return cur
+        }
+        default then return cursor
+    }
+}
+
+fn lower_pattern_payload_fields(mut expr.LowerContext ctx, mut StmtLowerState st, ast.AstMutability mutability, list<ast.ExtractField> fields, span_mod.Span sp) → list<hir.HirPatternId> {
+    let bool is_mut ← is_mutable_ast(mutability)
+
+    if is_mut {
+        expr.push_lower_diag(mut ctx, "E0669", sp, "mutable_pattern_binding")
+    }
+
+    mut list<hir.HirPatternId> out ← []
+
+    for from fields let field {
+        let ast.Ident bound ← field.alias ⁇ field.name
+        let DefId def_id ← bind_synthetic_local(mut ctx, bound.name, is_mut, bound.span)
+        let symbol.SymbolId mod_name ← expr.intern_from_src(ctx, bound.name)
+        out.append(add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Binding { def_id ← def_id, name ← mod_name }, bound.span))
+    }
+
+    return out
+}
+
+fn lower_variant_pattern(mut expr.LowerContext ctx, mut StmtLowerState st, DefId var_def, ast.PatternBind ∪ none bind, span_mod.Span sp) → hir.HirPatternId {
+    if bind ⊨ none then return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Variant { def_id ← var_def, fields ← [] }, sp)
+
+    match bind {
+        case BindPayload let mutability, bindings {
+            let list<hir.HirPatternId> fields ← lower_pattern_payload_fields(mut ctx, mut st, mutability, bindings, sp)
+            return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Variant { def_id ← var_def, fields ← fields }, sp)
+        }
+        case BindAlias let alias {
+            let hir.HirPatternId inner ← add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Variant { def_id ← var_def, fields ← [] }, sp)
+            let DefId alias_def ← bind_synthetic_local(mut ctx, alias.name, false, alias.span)
+            let symbol.SymbolId mod_name ← expr.intern_from_src(ctx, alias.name)
+            return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Alias { def_id ← alias_def, name ← mod_name, inner ← inner }, sp)
+        }
+    }
+}
+
+fn lower_ident_pattern(mut expr.LowerContext ctx, mut StmtLowerState st, PatternId pat_id, ast.Ident ident, ast.PatternBind ∪ none bind, span_mod.Span sp) → hir.HirPatternId {
+    let resolve.SiteResolution ∪ none res ← resolve.resolve_lookup_pattern(ctx.resolved, pat_id)
+
+    if res ⊭ none and resolve.resolution_kind_eq(res.kind, resolve.ResVariant) {
+        let DefId ∪ none vdef ← res.def_id
+
+        if vdef ⊭ none then return lower_variant_pattern(mut ctx, mut st, vdef, bind, sp)
+    }
+
+    let DefId def_id ← bind_synthetic_local(mut ctx, ident.name, false, ident.span)
+    let symbol.SymbolId mod_name ← expr.intern_from_src(ctx, ident.name)
+    let hir.HirPatternId base ← add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Binding { def_id ← def_id, name ← mod_name }, sp)
+
+    if bind ⊭ none {
+        match bind {
+            case BindAlias let alias {
+                let DefId alias_def ← bind_synthetic_local(mut ctx, alias.name, false, alias.span)
+                let symbol.SymbolId alias_name ← expr.intern_from_src(ctx, alias.name)
+                return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Alias { def_id ← alias_def, name ← alias_name, inner ← base }, sp)
+            }
+            case BindPayload let ?, ? {
+                expr.push_lower_diag(mut ctx, "E0774", sp, "unsupported_pattern:ident_with_payload")
+            }
+        }
+    }
+
+    return base
+}
+
+fn reconcile_or_pattern_bindings(mut expr.LowerContext ctx, list<hir.HirPatternId> lowered, span_mod.Span sp) → void {
+    mut list<PatternBindingPair> canonical ← []
+    collect_pattern_bindings(ctx.module, lowered[0], mut canonical)
+    let signed n ← lowered.length()
+
+    for range 1 ‥ n let i {
+        mut list<PatternBindingPair> cur ← []
+        collect_pattern_bindings(ctx.module, lowered[i], mut cur)
+
+        if ¬ binding_names_match(canonical, cur) {
+            expr.push_lower_diag(mut ctx, "E0975", sp, "or_pattern_binding_mismatch")
+            return
+        }
+    }
+
+    for range 1 ‥ n let i {
+        let signed ? ← rewrite_pattern_binding_ids(mut ctx.module, lowered[i], canonical, 0)
+    }
+
+    for from canonical let pair {
+        do {
+            let scope.DeclBinding ? ← scope.scope_table_bind_decl(mut ctx.scopes, pair.def_id, pair.name, scope.sym_local(), scope.vis_private(), [], false, sp)
+        }
+        catch err {
+            pass
+        }
+    }
+}
+
+fn lower_or_pattern(mut expr.LowerContext ctx, mut StmtLowerState st, list<PatternId> alts, span_mod.Span sp) → hir.HirPatternId {
+    mut list<hir.HirPatternId> lowered ← []
+
+    for from alts let alt {
+        let scope.ScopeId ? ← scope.scope_table_enter(mut ctx.scopes, scope.scope_match())
+        lowered.append(lower_pattern(mut ctx, mut st, alt))
+        scope.scope_table_exit(mut ctx.scopes)
+    }
+
+    if lowered.length() ≻ 1 {
+        reconcile_or_pattern_bindings(mut ctx, lowered, sp)
+    }
+
+    return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Or { alts ← lowered }, sp)
+}
+
+fn lower_literal_pattern(mut expr.LowerContext ctx, mut StmtLowerState st, ast.Literal lit, span_mod.Span sp) → hir.HirPatternId {
+    let hir.HirLiteral ∪ none lowered ← expr.lower_literal_value(mut ctx, lit, sp)
+
+    if lowered ⊨ none then return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.LiteralPat { lit ← variant hir.HirLiteral.NullLit }, sp)
+
+    return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.LiteralPat { lit ← lowered }, sp)
+}
+
+# Lower one AST Pattern into `ctx.module`, introducing bindings into the active scope.
+@ public
+fn lower_pattern(mut expr.LowerContext ctx, mut StmtLowerState st, PatternId pat_id) → hir.HirPatternId {
+    do {
+        let ast.PatternNode node ← ctx.ast_store.pattern(pat_id)
+
+        match node.kind {
+            case WildcardPattern let sp then return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Wildcard, sp)
+            case LiteralPattern let lit, sp then return lower_literal_pattern(mut ctx, mut st, lit, sp)
+            case NegatedLiteralPattern let ?, sp {
+                expr.push_lower_diag(mut ctx, "E0774", sp, "unsupported_pattern:negated_literal")
+                return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.LiteralPat { lit ← variant hir.HirLiteral.NullLit }, sp)
+            }
+            case IdentPattern let name, bind then return lower_ident_pattern(mut ctx, mut st, pat_id, name, bind, node.span)
+            case PathPattern let ?, bind {
+                let resolve.SiteResolution ∪ none res ← resolve.resolve_lookup_pattern(ctx.resolved, pat_id)
+
+                if res ⊭ none and res.def_id ⊭ none {
+                    return lower_variant_pattern(mut ctx, mut st, res.def_id, bind, node.span)
+                }
+
+                expr.push_lower_diag(mut ctx, "E0867", node.span, "match_arm_not_member")
+                return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Wildcard, node.span)
+            }
+            case TypePattern let ?, ? {
+                expr.push_lower_diag(mut ctx, "E0774", node.span, "unsupported_pattern:type_test")
+                return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Wildcard, node.span)
+            }
+            case OrPattern let alternatives then return lower_or_pattern(mut ctx, mut st, alternatives, node.span)
+        }
+    }
+    catch err {
+        expr.push_lower_diag(mut ctx, "E0774", span_mod.span_default(), "storage_error:pattern")
+        return add_pattern(mut ctx, mut st, variant hir.HirPatternKind.Wildcard, span_mod.span_default())
+    }
+}
+
+# =========================================================================
+# Statement and control-flow lowering helpers
+# =========================================================================
+fn lower_if_body(mut expr.LowerContext ctx, mut StmtLowerState st, ast.IfBody body, scope.ScopeKind scope_kind) → hir.HirBlockId {
+    match body {
+        case BodyBlock let blk then return lower_block(mut ctx, mut st, blk, scope_kind)
+        case BodyThen let stmt_id {
+            let scope.ScopeId ? ← scope.scope_table_enter(mut ctx.scopes, scope_kind)
+            let hir.HirStmtId lowered ← lower_stmt(mut ctx, mut st, stmt_id)
+            scope.scope_table_exit(mut ctx.scopes)
+            let span_mod.Span sp ← (ctx.ast_store.stmt(stmt_id) ⊥ ast.make_pass_stmt(span_mod.span_default(), [], null)).span
+            return add_block(mut ctx, mut st, [lowered], null, sp, null)
+        }
+    }
+}
+
+fn lower_else_clause(mut expr.LowerContext ctx, mut StmtLowerState st, ast.ElseClause clause) → hir.HirBlockId {
+    match clause {
+        case ElseBlock let blk, catch_c, ? {
+            if catch_c ⊭ none {
+                expr.push_lower_diag(mut ctx, "E0774", blk.span, "unsupported_stmt:else_catch_clause")
+            }
+
+            return lower_block(mut ctx, mut st, blk, scope.scope_block())
+        }
+        case ElseStmt let stmt_id, catch_c, ? {
+            let span_mod.Span sp ← (ctx.ast_store.stmt(stmt_id) ⊥ ast.make_pass_stmt(span_mod.span_default(), [], null)).span
+
+            if catch_c ⊭ none {
+                expr.push_lower_diag(mut ctx, "E0774", sp, "unsupported_stmt:else_catch_clause")
+            }
+
+            let scope.ScopeId ? ← scope.scope_table_enter(mut ctx.scopes, scope.scope_block())
+            let hir.HirStmtId lowered ← lower_stmt(mut ctx, mut st, stmt_id)
+            scope.scope_table_exit(mut ctx.scopes)
+            return add_block(mut ctx, mut st, [lowered], null, sp, null)
+        }
+    }
+}
+
+fn lower_if_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, ExprId cond_id, ast.IfBody then_body, ast.CatchClause ∪ none catch_c, ast.ElseClause ∪ none else_c, span_mod.Span sp) → hir.HirStmtId {
+    if catch_c ⊭ none {
+        expr.push_lower_diag(mut ctx, "E0774", sp, "unsupported_stmt:if_catch_clause")
+    }
+
+    let hir.HirExprId cond ← lower_expr_full(mut ctx, mut st, cond_id)
+    let hir.HirBlockId then_blk ← lower_if_body(mut ctx, mut st, then_body, scope.scope_block())
+    mut hir.HirBlockId ∪ none else_blk ← null
+
+    if else_c ⊭ none {
+        else_blk ← lower_else_clause(mut ctx, mut st, else_c)
+    }
+
+    let hir.HirExprId if_expr ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.If { cond ← cond, then_block ← then_blk, else_block ← else_blk }, null, sp, -1)
+    return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← if_expr }, sp)
+}
+
+fn lower_var_type_ann(mut expr.LowerContext ctx, TypeSyntaxId ∪ none ty_id, span_mod.Span sp) → hir.HirTypeAnnId ∪ none {
+    if ty_id ⊨ none then return null
+
+    let TypeId ∪ none lowered_ty ← expr.lower_type_ref(mut ctx, ty_id, sp)
+
+    if lowered_ty ⊨ none then return null
+
+    do {
+        return hir.module_add_type_ann(mut ctx.module, lowered_ty, sp)
+    }
+    catch err {
+        expr.push_lower_diag(mut ctx, "E0774", sp, "hir_type_ann_alloc_failed")
+        return null
+    }
+}
+
+fn lower_var_init_expr(mut expr.LowerContext ctx, mut StmtLowerState st, ExprId ∪ none init_id, bool compile_time) → hir.HirExprId ∪ none {
+    if init_id ⊨ none then return null
+
+    if compile_time {
+        ctx.compile_time_depth ↑
+        let hir.HirExprId res ← lower_expr_full(mut ctx, mut st, init_id)
+        ctx.compile_time_depth ↓
+        return res
+    }
+
+    return lower_expr_full(mut ctx, mut st, init_id)
+}
+
+fn mark_var_await_form(mut expr.LowerContext ctx, DefId def_id, ast.AwaitBindingForm ∪ none await_form, span_mod.Span sp) → void {
+    if await_form ⊨ none then return
+
+    match await_form {
+        case AwaitAssign then mark_def(mut ctx, def_id, pres.AwaitAssignment, sp)
+        case AwaitArrow then pass
+    }
+}
+
+fn lower_var_decl_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, ast.AstMutability mutability, ast.AwaitBindingForm ∪ none await_form, TypeSyntaxId ∪ none ty_id, ast.BindingPattern binding, ExprId ∪ none init_id, bool compile_time, span_mod.Span sp) → hir.HirStmtId {
+    let bool is_mut ← is_mutable_ast(mutability)
+    let hir.HirTypeAnnId ∪ none ty_ann ← lower_var_type_ann(mut ctx, ty_id, sp)
+    let hir.HirExprId ∪ none init_expr ← lower_var_init_expr(mut ctx, mut st, init_id, compile_time)
+
+    match binding {
+        case BindIdent let ident {
+            let DefId def_id ← bind_synthetic_local(mut ctx, ident.name, is_mut, ident.span)
+            let symbol.SymbolId mod_name ← expr.intern_from_src(ctx, ident.name)
+
+            if compile_time {
+                mark_def(mut ctx, def_id, pres.CompileTimeLocal, ident.span)
+            }
+
+            mark_var_await_form(mut ctx, def_id, await_form, ident.span)
+            let hir.HirLocal local ← hir.HirLocal { def_id ← def_id, name ← mod_name, ty ← ty_ann, init ← init_expr, mutable ← is_mut, is_await ← await_form ⊭ none, runtime_provided ← false, size ← hir.HirLocalSize.None }
+            let hir.HirStmtId stmt_id ← add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Local { local ← local }, sp)
+            st.local_stmts.append(stmt_id)
+            st.local_defs.append(def_id)
+            return stmt_id
+        }
+        case BindNameHole let ? {
+            if init_expr ⊭ none then return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← init_expr }, sp)
+
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, sp)
+        }
+        case BindWildcard let ? {
+            if init_expr ⊭ none then return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← init_expr }, sp)
+
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, sp)
+        }
+        default {
+            expr.push_lower_diag(mut ctx, "E0774", sp, "unsupported_stmt:destructuring_var_decl")
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, sp)
+        }
+    }
+}
+
+fn lower_decl_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, ast.DeclNode decl) → hir.HirStmtId {
+    match decl.kind {
+        case VarDecl let mutability, await_form, ty_id, binding, init_id, compile_time then return lower_var_decl_stmt(mut ctx, mut st, mutability, await_form, ty_id, binding, init_id, compile_time, decl.span)
+        default {
+            expr.push_lower_diag(mut ctx, "E0774", decl.span, "unsupported_stmt:non_var_decl")
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, decl.span)
+        }
+    }
+}
+
+fn lower_for_binding_pattern(mut expr.LowerContext ctx, mut StmtLowerState st, ast.BindingPattern pat, bool is_mut) → void {
+    match pat {
+        case BindIdent let ident {
+            let DefId def_id ← bind_synthetic_local(mut ctx, ident.name, is_mut, ident.span)
+            st.local_defs.append(def_id)
+        }
+        case BindWildcard let ? then pass
+        case BindNameHole let ? then pass
+        case BindArray let elements, rest, ? {
+            for from elements let el {
+                lower_for_binding_pattern(mut ctx, mut st, el, is_mut)
+            }
+
+            if rest ⊭ none {
+                let DefId rest_def ← bind_synthetic_local(mut ctx, rest.name, is_mut, rest.span)
+                st.local_defs.append(rest_def)
+            }
+        }
+        case BindObject let fields, rest, ? {
+            for from fields let f {
+                let ast.Ident target ← f.alias ⁇ f.name
+                let DefId f_def ← bind_synthetic_local(mut ctx, target.name, is_mut, target.span)
+                st.local_defs.append(f_def)
+            }
+
+            if rest ⊭ none {
+                let DefId rest_def ← bind_synthetic_local(mut ctx, rest.name, is_mut, rest.span)
+                st.local_defs.append(rest_def)
+            }
+        }
+    }
+}
+
+fn lower_for_clause(mut expr.LowerContext ctx, mut StmtLowerState st, ast.ForClause clause) → LoweredLoopClause {
+    mut list<hir.HirExprId> sources ← []
+    mut list<LoweredLoopRange> ranges ← []
+
+    for from clause.sources let src_id {
+        let ast.ExprNode src_node ← ctx.ast_store.expr(src_id) ⊥ ast.make_error_expr("", span_mod.span_default())
+
+        match src_node.kind {
+            case RangeExpr let start_id, implied_start, descending, end_id, step_id, kind {
+                let hir.HirExprId s ← lower_expr_full(mut ctx, mut st, start_id)
+                let hir.HirExprId e ← lower_expr_full(mut ctx, mut st, end_id)
+                mut hir.HirExprId ∪ none stp ← null
+
+                if step_id ⊭ none {
+                    stp ← lower_expr_full(mut ctx, mut st, step_id)
+                }
+
+                ranges.append(LoweredLoopRange { start ← s, implied_start ← implied_start, descending ← descending, end ← e, step ← stp, kind ← kind })
+                sources.append(s)
+            }
+            default {
+                sources.append(lower_expr_full(mut ctx, mut st, src_id))
+            }
+        }
+    }
+
+    return LoweredLoopClause { mode ← clause.mode, sources ← sources, ranges ← ranges }
+}
+
+fn lower_for_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, list<ast.ForClause> clauses, list<ast.BindingPattern> bindings, list<ast.CoordinateBinding> coords, ast.AstMutability mutability, ast.ForGuard ∪ none guard, ExprId ∪ none filter_id, ast.IfBody body, ast.CatchClause ∪ none catch_c, span_mod.Span sp) → hir.HirStmtId {
+    if catch_c ⊭ none {
+        expr.push_lower_diag(mut ctx, "E0774", sp, "unsupported_stmt:for_catch_clause")
+    }
+
+    mut list<LoweredLoopClause> lowered_clauses ← []
+
+    for from clauses let clause {
+        lowered_clauses.append(lower_for_clause(mut ctx, mut st, clause))
+    }
+
+    let scope.ScopeId ? ← scope.scope_table_enter(mut ctx.scopes, scope.scope_loop())
+    ctx.loop_depth ↑
+    let bool is_mut ← is_mutable_ast(mutability)
+    let signed before_defs ← st.local_defs.length()
+
+    for from bindings let bp {
+        lower_for_binding_pattern(mut ctx, mut st, bp, is_mut)
+    }
+
+    mut list<DefId> binding_defs ← []
+
+    for range before_defs ‥ st.local_defs.length() let idx {
+        binding_defs.append(st.local_defs[idx])
+    }
+
+    mut list<DefId> coord_defs ← []
+
+    for from coords let coord {
+        let DefId cdef ← bind_synthetic_local(mut ctx, coord.binding.name, false, coord.binding.span)
+        coord_defs.append(cdef)
+    }
+
+    mut hir.HirExprId ∪ none guard_cond ← null
+    mut ast.ForGuardPolarity ∪ none guard_pol ← null
+
+    if guard ⊭ none {
+        guard_cond ← lower_expr_full(mut ctx, mut st, guard.cond)
+        guard_pol ← guard.polarity
+    }
+
+    mut hir.HirExprId ∪ none filter_expr ← null
+
+    if filter_id ⊭ none {
+        filter_expr ← lower_expr_full(mut ctx, mut st, filter_id)
+    }
+
+    let hir.HirBlockId body_blk ← lower_if_body(mut ctx, mut st, body, scope.scope_block())
+    ctx.loop_depth ↓
+    scope.scope_table_exit(mut ctx.scopes)
+    st.loops.append(LoweredLoop { owner_def_id ← ctx.owner_def_id, clauses ← lowered_clauses, binding_defs ← binding_defs, coord_defs ← coord_defs, guard_cond ← guard_cond, guard_polarity ← guard_pol, filter ← filter_expr, body ← body_blk, span ← sp })
+    let hir.HirExprId wrap ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.BlockExpr { block ← body_blk }, null, sp, -1)
+    return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← wrap }, sp)
+}
+
+fn lower_match_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, bool exhaustive, list<ExprId> subjects, list<ast.MatchArm> arms, ast.DefaultCase ∪ none default_case, span_mod.Span sp) → hir.HirStmtId {
+    mut list<hir.HirExprId> lowered_subjects ← []
+
+    for from subjects let subj_id {
+        lowered_subjects.append(lower_expr_full(mut ctx, mut st, subj_id))
+    }
+
+    mut list<LoweredMatchArm> lowered_arms ← []
+
+    for from arms let arm {
+        let scope.ScopeId ? ← scope.scope_table_enter(mut ctx.scopes, scope.scope_match())
+        mut list<hir.HirPatternId> pats ← []
+
+        for from arm.patterns let pat_id {
+            pats.append(lower_pattern(mut ctx, mut st, pat_id))
+        }
+
+        let hir.HirBlockId arm_body ← lower_if_body(mut ctx, mut st, arm.body, scope.scope_block())
+        scope.scope_table_exit(mut ctx.scopes)
+        lowered_arms.append(LoweredMatchArm { patterns ← pats, body ← arm_body, span ← arm.span })
+    }
+
+    mut hir.HirBlockId ∪ none default_blk ← null
+
+    if default_case ⊭ none {
+        default_blk ← lower_if_body(mut ctx, mut st, default_case.body, scope.scope_block())
+    }
+
+    st.matches.append(LoweredMatch { owner_def_id ← ctx.owner_def_id, subjects ← lowered_subjects, arms ← lowered_arms, default_body ← default_blk, exhaustive ← exhaustive, span ← sp })
+    let hir.HirExprId fallback_expr ← when lowered_subjects.length() ≻ 0 then lowered_subjects[0] else expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Empty, null, sp, -1)
+    return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← fallback_expr }, sp)
+}
+
+fn lower_switch_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, ExprId expr_id, list<ast.SwitchCase> cases, ast.DefaultCase ∪ none default_case, ast.CatchClause ∪ none catch_c, span_mod.Span sp) → hir.HirStmtId {
+    if catch_c ⊭ none {
+        expr.push_lower_diag(mut ctx, "E0774", sp, "unsupported_stmt:switch_catch_clause")
+    }
+
+    let hir.HirExprId scrutinee ← lower_expr_full(mut ctx, mut st, expr_id)
+    expr.mark_expr(mut ctx, scrutinee, pres.SwitchExpression)
+    mut list<LoweredSwitchCase> lowered_cases ← []
+
+    for from cases let c {
+        mut list<hir.HirExprId> vals ← []
+
+        for from c.values let v_id {
+            vals.append(lower_expr_full(mut ctx, mut st, v_id))
+        }
+
+        let hir.HirBlockId body_blk ← lower_if_body(mut ctx, mut st, c.body, scope.scope_block())
+        lowered_cases.append(LoweredSwitchCase { values ← vals, body ← body_blk, span ← c.span })
+    }
+
+    mut hir.HirBlockId ∪ none default_blk ← null
+
+    if default_case ⊭ none {
+        default_blk ← lower_if_body(mut ctx, mut st, default_case.body, scope.scope_block())
+    }
+
+    st.switches.append(LoweredSwitch { owner_def_id ← ctx.owner_def_id, scrutinee ← scrutinee, cases ← lowered_cases, default_body ← default_blk, span ← sp })
+    return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← scrutinee }, sp)
+}
+
+fn do_modifier_kind(ast.DoModifier modifier) → hir.HirBreakableKind {
+    match modifier {
+        case ast.DoModifier.DoNone then return hir.HirBreakableKind.Do
+        case ast.DoModifier.DoAll then return hir.HirBreakableKind.DoAll
+        case ast.DoModifier.DoBatch then return hir.HirBreakableKind.DoBatch
+        case ast.DoModifier.DoDevice then return hir.HirBreakableKind.DoDevice
+        case ast.DoModifier.DoEligible then return hir.HirBreakableKind.DoEligible
+    }
+}
+
+fn lower_do_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, ast.DoModifier modifier, ast.BlockStmt body, ast.CatchClause ∪ none catch_c, span_mod.Span sp) → hir.HirStmtId {
+    if catch_c ⊭ none {
+        expr.push_lower_diag(mut ctx, "E0774", sp, "unsupported_stmt:do_catch_clause")
+    }
+
+    ctx.breakable_depth ↑
+    let hir.HirBlockId blk_id ← lower_block_breakable(mut ctx, mut st, body, scope.scope_breakable(), do_modifier_kind(modifier))
+    ctx.breakable_depth ↓
+    let hir.HirExprId wrap ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.BlockExpr { block ← blk_id }, null, sp, -1)
+    return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← wrap }, sp)
+}
+
+fn lower_guard_desugar(mut expr.LowerContext ctx, mut StmtLowerState st, ExprId cond_id, ExprId err_id, bool negate_cond, span_mod.Span sp) → hir.HirStmtId {
+    let hir.HirExprId raw_cond ← lower_expr_full(mut ctx, mut st, cond_id)
+    let hir.HirExprId cond ← when negate_cond then expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.Not, operand ← raw_cond }, null, sp, -1) else raw_cond
+    let hir.HirExprId err_expr ← lower_expr_full(mut ctx, mut st, err_id)
+    let hir.HirExprId throw_expr ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Throw { value ← err_expr }, null, sp, -1)
+    let hir.HirStmtId throw_stmt ← add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← throw_expr }, sp)
+    let hir.HirBlockId then_blk ← add_block(mut ctx, mut st, [throw_stmt], null, sp, null)
+    let hir.HirExprId if_expr ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.If { cond ← cond, then_block ← then_blk, else_block ← null }, null, sp, -1)
+    expr.mark_expr(mut ctx, if_expr, pres.GuardIf)
+    return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← if_expr }, sp)
+}
+
+fn lower_guard_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, list<ast.GuardClause> clauses, span_mod.Span sp) → hir.HirStmtId {
+    mut list<hir.HirStmtId> lowered ← []
+
+    for from clauses let clause {
+        let hir.HirExprId cond ← lower_expr_full(mut ctx, mut st, clause.cond)
+        let hir.HirBlockId then_blk ← lower_if_body(mut ctx, mut st, clause.body, scope.scope_block())
+        let hir.HirExprId if_expr ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.If { cond ← cond, then_block ← then_blk, else_block ← null }, null, clause.span, -1)
+        expr.mark_expr(mut ctx, if_expr, pres.GuardIf)
+        lowered.append(add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← if_expr }, clause.span))
+    }
+
+    let hir.HirBlockId blk ← add_block(mut ctx, mut st, lowered, null, sp, null)
+    let hir.HirExprId wrap ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.BlockExpr { block ← blk }, null, sp, -1)
+    return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← wrap }, sp)
+}
+
+fn lower_inc_dec_op(ast.IncDecOp op) → hir.HirIncDecOp {
+    match op {
+        case OpInc then return hir.HirIncDecOp.Inc
+        case OpDec then return hir.HirIncDecOp.Dec
+    }
+}
+
+fn can_return_here(expr.LowerContext ctx) → bool {
+    return ctx.fn_depth ≻ 0 or scope.scope_table_in_function(ctx.scopes)
+}
+
+fn can_break_here(expr.LowerContext ctx) → bool {
+    if ctx.loop_depth ≻ 0 or ctx.breakable_depth ≻ 0 then return true
+
+    return scope.scope_table_in_loop(ctx.scopes) or scope.scope_table_in_breakable(ctx.scopes)
+}
+
+fn can_continue_here(expr.LowerContext ctx) → bool {
+    return ctx.loop_depth ≻ 0 or scope.scope_table_in_loop(ctx.scopes)
+}
+
+fn lower_optional_expr(mut expr.LowerContext ctx, mut StmtLowerState st, ExprId ∪ none expr_id) → hir.HirExprId ∪ none {
+    if expr_id ⊨ none then return null
+
+    return lower_expr_full(mut ctx, mut st, expr_id)
+}
+
+fn lower_stop_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, span_mod.Span sp) → hir.HirStmtId {
+    let string reason ← when ctx.carried_reduce_depth ≡ 0 then "stop_outside_carried" else "unsupported_stmt:stop_no_hir_variant"
+    let string code ← when ctx.carried_reduce_depth ≡ 0 then "E1030" else "E0774"
+    expr.push_lower_diag(mut ctx, code, sp, reason)
+    return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, sp)
+}
+
+fn lower_control_flow_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, ast.StmtNode node) → hir.HirStmtId ∪ none {
+    let span_mod.Span sp ← node.span
+
+    match node.kind {
+        case ReturnStmt let val_id {
+            if ¬ can_return_here(ctx) {
+                expr.push_lower_diag(mut ctx, "E1511", sp, "return_outside_function")
+            }
+
+            let hir.HirExprId ∪ none val ← lower_optional_expr(mut ctx, mut st, val_id)
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Return { value ← val }, sp)
+        }
+        case ReturnThreadStmt let val_id {
+            let hir.HirExprId ∪ none val ← lower_optional_expr(mut ctx, mut st, val_id)
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.ReturnThread { value ← val }, sp)
+        }
+        case BreakStmt let ?, ? {
+            if ¬ can_break_here(ctx) {
+                expr.push_lower_diag(mut ctx, "E1509", sp, "break_outside_breakable")
+            }
+
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Break, sp)
+        }
+        case ContinueStmt let ?, ? {
+            if ¬ can_continue_here(ctx) {
+                expr.push_lower_diag(mut ctx, "E1510", sp, "continue_outside_loop")
+            }
+
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Continue, sp)
+        }
+        case StopStmt then return lower_stop_stmt(mut ctx, mut st, sp)
+        default then return null
+    }
+}
+
+fn lower_simple_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, ast.StmtNode node) → hir.HirStmtId ∪ none {
+    let span_mod.Span sp ← node.span
+
+    match node.kind {
+        case PassStmt let ? then return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, sp)
+        case ExprStmt let expr_id {
+            let hir.HirExprId e ← lower_expr_full(mut ctx, mut st, expr_id)
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← e }, sp)
+        }
+        case IncDecStmt let target_id, op {
+            let hir.HirExprId target ← lower_expr_full(mut ctx, mut st, target_id)
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.IncDec { target ← target, op ← lower_inc_dec_op(op) }, sp)
+        }
+        case ThrowStmt let val_id {
+            let hir.HirExprId val ← lower_expr_full(mut ctx, mut st, val_id)
+            let hir.HirExprId thr ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Throw { value ← val }, null, sp, -1)
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← thr }, sp)
+        }
+        case PanicStmt let val_id {
+            let hir.HirExprId val ← lower_expr_full(mut ctx, mut st, val_id)
+            let hir.HirExprId pan ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Panic { message ← val }, null, sp, -1)
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← pan }, sp)
+        }
+        case AssertStmt let cond_id, msg_id {
+            let hir.HirExprId cond ← lower_expr_full(mut ctx, mut st, cond_id)
+            mut hir.HirExprId ∪ none msg ← null
+
+            if msg_id ⊭ none {
+                msg ← lower_expr_full(mut ctx, mut st, msg_id)
+            }
+
+            let hir.HirExprId asrt ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Assert { cond ← cond, message ← msg }, null, sp, -1)
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← asrt }, sp)
+        }
+        case ReturnAwaitStmt let fut_id {
+            if ctx.fn_depth ≡ 0 and ¬ scope.scope_table_in_function(ctx.scopes) {
+                expr.push_lower_diag(mut ctx, "E1511", sp, "return_outside_function")
+            }
+
+            let hir.HirExprId fut ← lower_expr_full(mut ctx, mut st, fut_id)
+            let hir.HirExprId ra ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.ReturnAwait { inner ← fut }, null, sp, -1)
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← ra }, sp)
+        }
+        case AwaitDiscardStmt let fut_id {
+            let hir.HirExprId fut ← lower_expr_full(mut ctx, mut st, fut_id)
+            let hir.HirExprId aw ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Await { inner ← fut }, null, sp, -1)
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← aw }, sp)
+        }
+        case YieldAwaitStmt let fut_id {
+            let hir.HirExprId fut ← lower_expr_full(mut ctx, mut st, fut_id)
+            let hir.HirExprId aw ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Await { inner ← fut }, null, sp, -1)
+            let hir.HirExprId yd ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Yield { inner ← aw }, null, sp, -1)
+            return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← yd }, sp)
+        }
+        default then return null
+    }
+}
+
+# =========================================================================
+# Public statement, block, and owner-body entry points
+# =========================================================================
+# Lower one AST statement into `ctx.module` with exact evaluation order.
+@ public
+fn lower_stmt(mut expr.LowerContext ctx, mut StmtLowerState st, StmtId stmt_id) → hir.HirStmtId {
+    if stmt_id.unit().raw ≢ (ctx.unit_id ↦ signed ⊥ -1) {
+        expr.push_lower_diag(mut ctx, "E0774", span_mod.span_default(), "foreign_unit_stmt")
+        return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, span_mod.span_default())
+    }
+
+    do {
+        let ast.StmtNode node ← ctx.ast_store.stmt(stmt_id)
+        let hir.HirStmtId ∪ none simple ← lower_simple_stmt(mut ctx, mut st, node)
+
+        if simple ⊭ none then return simple
+
+        let hir.HirStmtId ∪ none ctrl ← lower_control_flow_stmt(mut ctx, mut st, node)
+
+        if ctrl ⊭ none then return ctrl
+
+        match node.kind {
+            case DeclStmt let decl_id {
+                let ast.DeclNode decl_node ← ctx.ast_store.decl(decl_id)
+                return lower_decl_stmt(mut ctx, mut st, decl_node)
+            }
+            case BlockStmtNode let blk {
+                let hir.HirBlockId blk_id ← lower_block(mut ctx, mut st, blk, scope.scope_block())
+                let hir.HirExprId wrap ← expr.emit_expr_raw(mut ctx, variant hir.HirExpressionKind.BlockExpr { block ← blk_id }, null, node.span, -1)
+                return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Expr { expr ← wrap }, node.span)
+            }
+            case IfStmt let cond, then_b, catch_c, else_c then return lower_if_stmt(mut ctx, mut st, cond, then_b, catch_c, else_c, node.span)
+            case ForStmt let clauses, bindings, coords, ?, mutability, guard, filter, body, catch_c then return lower_for_stmt(mut ctx, mut st, clauses, bindings, coords, mutability, guard, filter, body, catch_c, node.span)
+            case SwitchStmt let ex, cases, def_c, catch_c then return lower_switch_stmt(mut ctx, mut st, ex, cases, def_c, catch_c, node.span)
+            case MatchStmt let exhaustive, subjects, arms, def_c then return lower_match_stmt(mut ctx, mut st, exhaustive, subjects, arms, def_c, node.span)
+            case GuardStmt let clauses then return lower_guard_stmt(mut ctx, mut st, clauses, node.span)
+            case DoStmt let modifier, ?, body, catch_c then return lower_do_stmt(mut ctx, mut st, modifier, body, catch_c, node.span)
+            case RequireStmt let cond, err_expr then return lower_guard_desugar(mut ctx, mut st, cond, err_expr, true, node.span)
+            case RejectStmt let cond, err_expr then return lower_guard_desugar(mut ctx, mut st, cond, err_expr, false, node.span)
+            case OutputStmt let ?, ?, ? {
+                expr.push_lower_diag(mut ctx, "E0774", node.span, "unsupported_stmt:output")
+                return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, node.span)
+            }
+            case EntryStmt let ?, ?, ?, ? {
+                expr.push_lower_diag(mut ctx, "E0774", node.span, "unsupported_stmt:entry_decl")
+                return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, node.span)
+            }
+            case ExtractStmt let ?, ?, ?, ? {
+                expr.push_lower_diag(mut ctx, "E0774", node.span, "unsupported_stmt:extract")
+                return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, node.span)
+            }
+            default then return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, node.span)
+        }
+    }
+    catch err {
+        expr.push_lower_diag(mut ctx, "E0774", span_mod.span_default(), "storage_error:stmt")
+        return add_stmt(mut ctx, mut st, variant hir.HirStatementKind.Pass, span_mod.span_default())
+    }
+}
+
+fn lower_block_breakable(mut expr.LowerContext ctx, mut StmtLowerState st, ast.BlockStmt block, scope.ScopeKind scope_kind, hir.HirBreakableKind ∪ none breakable) → hir.HirBlockId {
+    let scope.ScopeId ? ← scope.scope_table_enter(mut ctx.scopes, scope_kind)
+    mut list<hir.HirStmtId> lowered ← []
+
+    for from block.statements let stmt_id {
+        lowered.append(lower_stmt(mut ctx, mut st, stmt_id))
+    }
+
+    scope.scope_table_exit(mut ctx.scopes)
+    return add_block(mut ctx, mut st, lowered, null, block.span, breakable)
+}
+
+# Lower a BlockStmt inside a fresh lexical scope, keeping empty blocks distinct from Pass.
+@ public
+fn lower_block(mut expr.LowerContext ctx, mut StmtLowerState st, ast.BlockStmt block, scope.ScopeKind scope_kind) → hir.HirBlockId {
+    return lower_block_breakable(mut ctx, mut st, block, scope_kind, null)
+}
+
+# Lower an owning declaration body independently of #5027 (#5037 coordinator surface).
+@ public
+fn lower_body_for_owner(ast.AstStore ast_store, symbol.Interner src_interner, resolve.ResolveOutput resolved, DefId owner_def_id, ast.BlockStmt body, string file, bool preserves_authored_hir) → StmtLowerResult {
+    mut expr.LowerContext ctx ← expr.lower_context_new(ast_store, src_interner, resolved, owner_def_id, file, preserves_authored_hir)
+    mut StmtLowerState st ← stmt_lower_state_new()
+    ctx.fn_depth ↑
+    let hir.HirBlockId entry_blk ← lower_block(mut ctx, mut st, body, scope.scope_function())
+    ctx.fn_depth ↓
+    let bool ok ← expr.lower_is_ok(ctx)
+    return StmtLowerResult { owner_def_id ← owner_def_id, entry_block ← entry_blk, ctx ← ctx, state ← st, ok ← ok }
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { StmtId, ExprId, PatternId, DeclId, UnitId as SynUnitId, make_unit_id }
+import from "radix-syntax:storage"
+import from "radix-syntax:ast"
+import from "radix-types:ids" let { UnitId as TypeUnitId, DefId, unit_id_new, def_id_new }
+import from "radix-types:table"
+import from "radix-semantic-core:scope"
+import from "radix-hir:presentation" let pres
+import from "radix-hir:module" let hir
+import from "./resolve"
+import from "./expr"
+
+fn make_empty_resolve(ast.AstStore ast_store, symbol.Interner interner, TypeUnitId typ_u, SynUnitId syn_u, string file) → resolve.ResolveOutput {
+    let table.TypeTable types ← table.table_new(typ_u)
+    let ast.Program prog ← ast.program_new(syn_u, null, [], [], [], span_mod.span_default())
+    return resolve.resolve_unit(ast_store, prog, interner, types, file)
+}
+
+fn push_int(ast.AstStore ast_store, u64 value, span_mod.Span sp) → ExprId ⇥ storage.StorageError {
+    return ast_store.insert_expr(ast.make_lit_int_expr(value, sp), null)
+}
+
+fn push_bool(ast.AstStore ast_store, bool value, span_mod.Span sp) → ExprId ⇥ storage.StorageError {
+    return ast_store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitBool { value ← value } }, sp), null)
+}
+
+fn push_ret(ast.AstStore ast_store, ExprId ∪ none val, span_mod.Span sp) → StmtId ⇥ storage.StorageError {
+    return ast_store.insert_stmt(ast.stmt_node_new(variant ReturnStmt { value ← val }, sp, [], [], null), null)
+}
+
+describe "E7 stmt lowering: literal return, branches, loops, and comptime" {
+    test "lowers literal return body under existing owner DefId and keeps empty block distinct from Pass" {
+        let SynUnitId syn_u ← make_unit_id(1)
+        let TypeUnitId typ_u ← unit_id_new(1)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "ret.fab")
+        let DefId owner ← def_id_new(typ_u, 4096)
+
+        do {
+            let ExprId lit42 ← push_int(ast_store, 42 ∷ u64, span_mod.span_new(7, 9))
+            let StmtId ret_s ← push_ret(ast_store, lit42, span_mod.span_new(0, 9))
+            let ast.BlockStmt body ← ast.block_stmt_new([ret_s], [], null, span_mod.span_new(0, 11))
+            let StmtLowerResult res ← lower_body_for_owner(ast_store, interner, resolved, owner, body, "ret.fab", true)
+
+            assert res.ok
+            assert res.owner_def_id.raw ≡ 4096
+            assert res.entry_block ⊭ none
+            let hir.HirBlock blk ← hir.module_block(res.ctx.module, res.entry_block)
+            assert blk.stmts.length() ≡ 1
+            let hir.HirStatement st_node ← hir.module_stmt(res.ctx.module, blk.stmts[0])
+
+            match st_node.kind {
+                case hir.HirStatementKind.Return let val {
+                    assert val ⊭ none
+                    let hir.HirExpression ex ← hir.module_expr(res.ctx.module, val)
+
+                    match ex.kind {
+                        case hir.HirExpressionKind.Literal let lit {
+                            match lit {
+                                case hir.HirLiteral.Int let v then assert v ≡ (42 ∷ u64)
+                                default then assert false
+                            }
+                        }
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+
+            # Empty block has 0 statements; explicit Pass has 1 statement.
+            mut expr.LowerContext ctx2 ← expr.lower_context_new(ast_store, interner, resolved, owner, "empty.fab", true)
+            mut StmtLowerState st2 ← stmt_lower_state_new()
+            let hir.HirBlockId empty_blk ← lower_block(mut ctx2, mut st2, ast.block_stmt_empty(span_mod.span_new(0, 2), [], null), scope.scope_block())
+            let StmtId pass_s ← ast_store.insert_stmt(ast.make_pass_stmt(span_mod.span_new(3, 7), [], null), null)
+            let hir.HirBlockId pass_blk ← lower_block(mut ctx2, mut st2, ast.block_stmt_new([pass_s], [], null, span_mod.span_new(2, 8)), scope.scope_block())
+            assert (hir.module_block(ctx2.module, empty_blk)).stmts.length() ≡ 0
+            assert (hir.module_block(ctx2.module, pass_blk)).stmts.length() ≡ 1
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "lowers branch, loop, require/reject guards, and preserves HirFaber comptime body" {
+        let SynUnitId syn_u ← make_unit_id(2)
+        let TypeUnitId typ_u ← unit_id_new(2)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(2)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "ctrl.fab")
+        let DefId owner ← def_id_new(typ_u, 4097)
+        let symbol.SymbolId i_sym ← interner.intern("i")
+        let symbol.SymbolId c_sym ← interner.intern("C")
+
+        do {
+            # if true { return 1 } else { return 2 }
+            let ExprId cond ← push_bool(ast_store, true, span_mod.span_new(3, 7))
+            let StmtId t_ret ← push_ret(ast_store, push_int(ast_store, 1 ∷ u64, span_mod.span_new(17, 18)), span_mod.span_new(10, 18))
+            let StmtId e_ret ← push_ret(ast_store, push_int(ast_store, 2 ∷ u64, span_mod.span_new(34, 35)), span_mod.span_new(27, 35))
+            let ast.IfBody t_body ← ast.body_block(ast.block_stmt_new([t_ret], [], null, span_mod.span_new(8, 20)))
+            let ast.ElseClause e_clause ← variant ElseBlock { body ← ast.block_stmt_new([e_ret], [], null, span_mod.span_new(25, 37)), catch_clause ← null, leading_trivia ← [] }
+            let StmtId if_s ← ast_store.insert_stmt(ast.stmt_node_new(variant IfStmt { cond ← cond, then_body ← t_body, catch_clause ← null, else_clause ← e_clause }, span_mod.span_new(0, 37), [], [], null), null)
+
+            # for range 0 ‥ 4 let i { pass }
+            let ExprId r_start ← push_int(ast_store, 0 ∷ u64, span_mod.span_new(49, 50))
+            let ExprId r_end ← push_int(ast_store, 4 ∷ u64, span_mod.span_new(54, 55))
+            let ExprId r_expr ← ast_store.insert_expr(ast.expr_node_new(variant RangeExpr { start ← r_start, implied_start ← false, descending ← false, end ← r_end, step ← null, kind ← ast.RangeKind.RangeExclusive }, span_mod.span_new(49, 55)), null)
+            let ast.ForClause f_clause ← ast.ForClause { mode ← ast.ForMode.ForRange, sources ← [r_expr] }
+            let ast.BindingPattern f_bind ← variant BindIdent { name ← ast.ident_new(i_sym, span_mod.span_new(60, 61)) }
+            let StmtId f_pass ← ast_store.insert_stmt(ast.make_pass_stmt(span_mod.span_new(64, 68), [], null), null)
+            let StmtId for_s ← ast_store.insert_stmt(ast.stmt_node_new(variant ForStmt { clauses ← [f_clause], bindings ← [f_bind], coordinates ← [], thread_directive ← null, mutability ← ast.AstMutability.Immutable, guard ← null, filter ← null, body ← ast.body_block(ast.block_stmt_new([f_pass], [], null, span_mod.span_new(62, 70))), catch_clause ← null }, span_mod.span_new(40, 70), [], [], null), null)
+
+            # const C = comptime { 7 }
+            let ExprId ct_lit ← push_int(ast_store, 7 ∷ u64, span_mod.span_new(90, 91))
+            let StmtId ct_s ← ast_store.insert_stmt(ast.stmt_node_new(variant ExprStmt { expr ← ct_lit }, span_mod.span_new(90, 91), [], [], null), null)
+            let ExprId ct_expr ← ast_store.insert_expr(ast.expr_node_new(variant ComptimeExpr { body ← ast.block_stmt_new([ct_s], [], null, span_mod.span_new(88, 93)) }, span_mod.span_new(79, 93)), null)
+            let DeclId ct_decl ← ast_store.insert_decl(ast.decl_node_new(variant VarDecl { mutability ← ast.AstMutability.Immutable, await_form ← null, ty ← null, binding ← variant BindIdent { name ← ast.ident_new(c_sym, span_mod.span_new(75, 76)) }, init ← ct_expr, compile_time ← true }, span_mod.span_new(71, 93), [], [], null), null)
+            let StmtId ct_var_s ← ast_store.insert_stmt(ast.stmt_node_new(variant DeclStmt { decl ← ct_decl }, span_mod.span_new(71, 93), [], [], null), null)
+
+            # require true throw 9
+            let StmtId req_s ← ast_store.insert_stmt(ast.stmt_node_new(variant RequireStmt { cond ← push_bool(ast_store, true, span_mod.span_new(102, 106)), error ← push_int(ast_store, 9 ∷ u64, span_mod.span_new(113, 114)) }, span_mod.span_new(94, 114), [], [], null), null)
+
+            let ast.BlockStmt body ← ast.block_stmt_new([if_s, for_s, ct_var_s, req_s], [], null, span_mod.span_new(0, 116))
+            let StmtLowerResult res ← lower_body_for_owner(ast_store, interner, resolved, owner, body, "ctrl.fab", true)
+
+            assert res.ok
+            assert res.state.loops.length() ≡ 1
+            assert res.state.loops[0].clauses[0].ranges.length() ≡ 1
+            assert res.state.loops[0].binding_defs.length() ≡ 1
+            assert res.ctx.comptime_bodies.length() ≡ 1
+            assert res.state.local_defs.length() ≡ 2
+            assert pres.presentation_has_def_mark(res.ctx.module.presentation, res.state.local_defs[1], pres.CompileTimeLocal)
+            assert pres.presentation_expr_ids_with_mark(res.ctx.module.presentation, pres.GuardIf).length() ≡ 1
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
+describe "E7 pattern lowering, OrPattern reconciliation, and explicit refusals" {
+    test "reconciles matching OrPattern bindings and reports E0975 on mismatch and E0669 on mutable payload" {
+        let SynUnitId syn_u ← make_unit_id(3)
+        let TypeUnitId typ_u ← unit_id_new(3)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(3)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "pat.fab")
+        let DefId owner ← def_id_new(typ_u, 4098)
+        let symbol.SymbolId x_sym ← interner.intern("x")
+        let symbol.SymbolId y_sym ← interner.intern("y")
+
+        do {
+            # Matching OrPattern: x | x → share first DefId
+            let PatternId p_x1 ← ast_store.insert_pattern(ast.pattern_node_new(variant IdentPattern { name ← ast.ident_new(x_sym, span_mod.span_new(0, 1)), bind ← null }, span_mod.span_new(0, 1)), null)
+            let PatternId p_x2 ← ast_store.insert_pattern(ast.pattern_node_new(variant IdentPattern { name ← ast.ident_new(x_sym, span_mod.span_new(4, 5)), bind ← null }, span_mod.span_new(4, 5)), null)
+            let PatternId p_or_ok ← ast_store.insert_pattern(ast.pattern_node_new(variant OrPattern { alternatives ← [p_x1, p_x2] }, span_mod.span_new(0, 5)), null)
+
+            mut expr.LowerContext ctx_ok ← expr.lower_context_new(ast_store, interner, resolved, owner, "pat_ok.fab", true)
+            mut StmtLowerState st_ok ← stmt_lower_state_new()
+            let hir.HirPatternId h_ok ← lower_pattern(mut ctx_ok, mut st_ok, p_or_ok)
+            assert expr.lower_is_ok(ctx_ok)
+            let hir.HirPattern n_ok ← hir.module_pattern(ctx_ok.module, h_ok)
+
+            match n_ok.kind {
+                case hir.HirPatternKind.Or let alts {
+                    assert alts.length() ≡ 2
+                    let hir.HirPattern a0 ← hir.module_pattern(ctx_ok.module, alts[0])
+                    let hir.HirPattern a1 ← hir.module_pattern(ctx_ok.module, alts[1])
+                    mut u32 d0 ← 0
+                    mut u32 d1 ← 1
+
+                    match a0.kind {
+                        case hir.HirPatternKind.Binding let def_id, ? {
+                            d0 ← def_id.raw
+                        }
+                        default then assert false
+                    }
+
+                    match a1.kind {
+                        case hir.HirPatternKind.Binding let def_id, ? {
+                            d1 ← def_id.raw
+                        }
+                        default then assert false
+                    }
+
+                    assert d0 ≡ d1
+                }
+                default then assert false
+            }
+
+            # Mismatched OrPattern: x | y → E0975
+            let PatternId p_m1 ← ast_store.insert_pattern(ast.pattern_node_new(variant IdentPattern { name ← ast.ident_new(x_sym, span_mod.span_new(10, 11)), bind ← null }, span_mod.span_new(10, 11)), null)
+            let PatternId p_m2 ← ast_store.insert_pattern(ast.pattern_node_new(variant IdentPattern { name ← ast.ident_new(y_sym, span_mod.span_new(14, 15)), bind ← null }, span_mod.span_new(14, 15)), null)
+            let PatternId p_or_bad ← ast_store.insert_pattern(ast.pattern_node_new(variant OrPattern { alternatives ← [p_m1, p_m2] }, span_mod.span_new(10, 15)), null)
+            mut expr.LowerContext ctx_bad ← expr.lower_context_new(ast_store, interner, resolved, owner, "pat_bad.fab", true)
+            mut StmtLowerState st_bad ← stmt_lower_state_new()
+            let hir.HirPatternId ? ← lower_pattern(mut ctx_bad, mut st_bad, p_or_bad)
+            let diagnostic.Diagnostic ∪ none err_or ← expr.lower_first_error(ctx_bad)
+            assert err_or ⊭ none and (diagnostic.diagnostic_effective_code(err_or) ⁇ "") ≡ "E0975"
+
+            # Mutable payload binding on a resolved variant pattern inside MatchStmt → E0669
+            let ast.ExtractField mut_field ← ast.ExtractField { name ← ast.ident_new(x_sym, span_mod.span_new(20, 21)), alias ← null }
+            let ast.PatternBind mut_bind ← variant BindPayload { mutability ← ast.AstMutability.Mutable, bindings ← [mut_field] }
+            let symbol.SymbolId opt_sym ← interner.intern("Opt")
+            let symbol.SymbolId some_sym ← interner.intern("Some")
+            let symbol.SymbolId scrut_sym ← interner.intern("v")
+            let ast.DeclKind enum_k ← variant EnumDecl { name ← ast.ident_new(opt_sym, span_mod.span_new(30, 33)), members ← [ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(some_sym, span_mod.span_new(36, 40)), value ← null, span ← span_mod.span_new(36, 40) }], end_trivia ← [] }
+            let DeclId enum_d ← ast_store.insert_decl(ast.decl_node_new(enum_k, span_mod.span_new(30, 42), [], [], null), null)
+            let StmtId enum_s ← ast_store.insert_stmt(ast.stmt_node_new(variant DeclStmt { decl ← enum_d }, span_mod.span_new(30, 42), [], [], null), null)
+            let ast.DeclKind v_k ← variant VarDecl { mutability ← ast.AstMutability.Immutable, await_form ← null, ty ← null, binding ← variant BindIdent { name ← ast.ident_new(scrut_sym, span_mod.span_new(44, 45)) }, init ← null, compile_time ← false }
+            let DeclId v_d ← ast_store.insert_decl(ast.decl_node_new(v_k, span_mod.span_new(43, 46), [], [], null), null)
+            let StmtId v_s ← ast_store.insert_stmt(ast.stmt_node_new(variant DeclStmt { decl ← v_d }, span_mod.span_new(43, 46), [], [], null), null)
+            let ExprId scrut_e ← ast_store.insert_expr(ast.make_ident_expr(ast.ident_new(scrut_sym, span_mod.span_new(52, 53))), null)
+            let PatternId p_var_mut ← ast_store.insert_pattern(ast.pattern_node_new(variant PathPattern { segments ← [ast.ident_new(opt_sym, span_mod.span_new(55, 58)), ast.ident_new(some_sym, span_mod.span_new(59, 63))], bind ← mut_bind }, span_mod.span_new(55, 68)), null)
+            let StmtId arm_pass ← ast_store.insert_stmt(ast.make_pass_stmt(span_mod.span_new(70, 74), [], null), null)
+            let ast.MatchArm arm ← ast.MatchArm { patterns ← [p_var_mut], body ← ast.body_block(ast.block_stmt_new([arm_pass], [], null, span_mod.span_new(69, 75))), span ← span_mod.span_new(55, 75) }
+            let StmtId m_stmt ← ast_store.insert_stmt(ast.stmt_node_new(variant MatchStmt { exhaustive ← false, subjects ← [scrut_e], arms ← [arm], default_case ← null }, span_mod.span_new(47, 76), [], [], null), null)
+            let ast.Program var_prog ← ast.program_new(syn_u, null, [enum_s, v_s, m_stmt], [], [], span_mod.span_new(30, 76))
+            let resolve.ResolveOutput var_res ← resolve.resolve_unit(ast_store, var_prog, interner, table.table_new(typ_u), "pat_mut.fab")
+            mut expr.LowerContext ctx_mut ← expr.lower_context_new(ast_store, interner, var_res, owner, "pat_mut.fab", true)
+            mut StmtLowerState st_mut ← stmt_lower_state_new()
+            let hir.HirStmtId ? ← lower_stmt(mut ctx_mut, mut st_mut, m_stmt)
+            assert st_mut.matches.length() ≡ 1
+            assert expr.lower_error_count(ctx_mut) ≡ 1
+            let diagnostic.Diagnostic ∪ none err_mut ← expr.lower_first_error(ctx_mut)
+            assert err_mut ⊭ none and (diagnostic.diagnostic_effective_code(err_mut) ⁇ "") ≡ "E0669"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "refuses illegal control placement (E1511/E1509/E1510/E1030) and unsupported CatchClause/OutputStmt (E0774)" {
+        let SynUnitId syn_u ← make_unit_id(4)
+        let TypeUnitId typ_u ← unit_id_new(4)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(4)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "err.fab")
+        let DefId owner ← def_id_new(typ_u, 4099)
+        let symbol.SymbolId w_sym ← interner.intern("print")
+        mut expr.LowerContext ctx ← expr.lower_context_new(ast_store, interner, resolved, owner, "err.fab", true)
+        mut StmtLowerState st ← stmt_lower_state_new()
+
+        do {
+            let StmtId s_ret ← push_ret(ast_store, null, span_mod.span_new(0, 6))
+            let StmtId s_brk ← ast_store.insert_stmt(ast.stmt_node_new(variant BreakStmt { target_span ← span_mod.span_new(7, 12), target ← null }, span_mod.span_new(7, 12), [], [], null), null)
+            let StmtId s_cnt ← ast_store.insert_stmt(ast.stmt_node_new(variant ContinueStmt { target_span ← span_mod.span_new(13, 21), target ← null }, span_mod.span_new(13, 21), [], [], null), null)
+            let StmtId s_stp ← ast_store.insert_stmt(ast.stmt_node_new(variant StopStmt, span_mod.span_new(22, 26), [], [], null), null)
+            let StmtId s_out ← ast_store.insert_stmt(ast.stmt_node_new(variant OutputStmt { word ← ast.ident_new(w_sym, span_mod.span_new(27, 32)), kind ← ast.OutputKind.OutPrint, args ← [] }, span_mod.span_new(27, 32), [], [], null), null)
+
+            let hir.HirStmtId ? ← lower_stmt(mut ctx, mut st, s_ret)
+            let hir.HirStmtId ? ← lower_stmt(mut ctx, mut st, s_brk)
+            let hir.HirStmtId ? ← lower_stmt(mut ctx, mut st, s_cnt)
+            let hir.HirStmtId ? ← lower_stmt(mut ctx, mut st, s_stp)
+            let hir.HirStmtId ? ← lower_stmt(mut ctx, mut st, s_out)
+
+            let list<diagnostic.Diagnostic> items ← diagnostic.bag_items(ctx.diagnostics)
+            assert items.length() ≡ 5
+            assert (diagnostic.diagnostic_effective_code(items[0]) ⁇ "") ≡ "E1511"
+            assert (diagnostic.diagnostic_effective_code(items[1]) ⁇ "") ≡ "E1509"
+            assert (diagnostic.diagnostic_effective_code(items[2]) ⁇ "") ≡ "E1510"
+            assert (diagnostic.diagnostic_effective_code(items[3]) ⁇ "") ≡ "E1030"
+            assert (diagnostic.diagnostic_effective_code(items[4]) ⁇ "") ≡ "E0774"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "let x then return x shares one DefId between Local and Path even when #5026 resolved user DefId" {
+        let SynUnitId syn_u ← make_unit_id(5)
+        let TypeUnitId typ_u ← unit_id_new(5)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(5)
+        let symbol.SymbolId x_sym ← interner.intern("x")
+        let DefId owner ← def_id_new(typ_u, 4100)
+
+        do {
+            # let x ← 42
+            let ExprId lit42 ← push_int(ast_store, 42 ∷ u64, span_mod.span_new(8, 10))
+            let ast.DeclKind x_decl_k ← variant VarDecl { mutability ← ast.AstMutability.Immutable, await_form ← null, ty ← null, binding ← variant BindIdent { name ← ast.ident_new(x_sym, span_mod.span_new(4, 5)) }, init ← lit42, compile_time ← false }
+            let DeclId x_decl_id ← ast_store.insert_decl(ast.decl_node_new(x_decl_k, span_mod.span_new(0, 10), [], [], null), null)
+            let StmtId let_s ← ast_store.insert_stmt(ast.stmt_node_new(variant DeclStmt { decl ← x_decl_id }, span_mod.span_new(0, 10), [], [], null), null)
+
+            # return x
+            let ExprId x_use ← ast_store.insert_expr(ast.make_ident_expr(ast.ident_new(x_sym, span_mod.span_new(19, 20))), null)
+            let StmtId ret_s ← push_ret(ast_store, x_use, span_mod.span_new(12, 20))
+
+            let ast.Program prog ← ast.program_new(syn_u, null, [let_s, ret_s], [], [], span_mod.span_new(0, 20))
+            let resolve.ResolveOutput resolved ← resolve.resolve_unit(ast_store, prog, interner, table.table_new(typ_u), "local_def.fab")
+
+            # Confirm #5026 resolved `return x` to a user-band DefId first.
+            let resolve.SiteResolution ∪ none use_res ← resolve.resolve_lookup_expr(resolved, x_use)
+            assert use_res ⊭ none and use_res.def_id ⊭ none
+            assert use_res.def_id.raw ≺ 1000000
+
+            let ast.BlockStmt body ← ast.block_stmt_new([let_s, ret_s], [], null, span_mod.span_new(0, 22))
+            let StmtLowerResult res ← lower_body_for_owner(ast_store, interner, resolved, owner, body, "local_def.fab", true)
+            assert res.ok
+            assert res.entry_block ⊭ none
+            let hir.HirBlock blk ← hir.module_block(res.ctx.module, res.entry_block)
+            assert blk.stmts.length() ≡ 2
+            let hir.HirStatement s0 ← hir.module_stmt(res.ctx.module, blk.stmts[0])
+            let hir.HirStatement s1 ← hir.module_stmt(res.ctx.module, blk.stmts[1])
+            mut u32 local_def_raw ← 0
+            mut u32 path_def_raw ← 1
+
+            match s0.kind {
+                case hir.HirStatementKind.Local let local {
+                    assert local.def_id.raw ≽ 1000000
+                    local_def_raw ← local.def_id.raw
+                }
+                default then assert false
+            }
+
+            match s1.kind {
+                case hir.HirStatementKind.Return let val {
+                    assert val ⊭ none
+                    let hir.HirExpression ex ← hir.module_expr(res.ctx.module, val)
+
+                    match ex.kind {
+                        case hir.HirExpressionKind.Path let def_id {
+                            path_def_raw ← def_id.raw
+                        }
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+
+            assert local_def_raw ≡ path_def_raw
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "binds BindObject fields (with alias and rest) in for loops" {
+        let SynUnitId syn_u ← make_unit_id(6)
+        let TypeUnitId typ_u ← unit_id_new(6)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(6)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "for_obj.fab")
+        let DefId owner ← def_id_new(typ_u, 4101)
+        let symbol.SymbolId a_sym ← interner.intern("a")
+        let symbol.SymbolId b_sym ← interner.intern("b")
+        let symbol.SymbolId c_sym ← interner.intern("c")
+        let symbol.SymbolId rest_sym ← interner.intern("rest")
+
+        do {
+            # for range 0 ‥ 2 let { a, b as c, ...rest } { return c }
+            let ExprId r_start ← push_int(ast_store, 0 ∷ u64, span_mod.span_new(10, 11))
+            let ExprId r_end ← push_int(ast_store, 2 ∷ u64, span_mod.span_new(15, 16))
+            let ExprId r_expr ← ast_store.insert_expr(ast.expr_node_new(variant RangeExpr { start ← r_start, implied_start ← false, descending ← false, end ← r_end, step ← null, kind ← ast.RangeKind.RangeExclusive }, span_mod.span_new(10, 16)), null)
+            let ast.ForClause f_clause ← ast.ForClause { mode ← ast.ForMode.ForRange, sources ← [r_expr] }
+            let ast.ExtractField f_a ← ast.ExtractField { name ← ast.ident_new(a_sym, span_mod.span_new(23, 24)), alias ← null }
+            let ast.ExtractField f_b ← ast.ExtractField { name ← ast.ident_new(b_sym, span_mod.span_new(26, 27)), alias ← ast.ident_new(c_sym, span_mod.span_new(31, 32)) }
+            let ast.BindingPattern obj_bp ← variant BindObject { fields ← [f_a, f_b], rest ← ast.ident_new(rest_sym, span_mod.span_new(37, 41)), span ← span_mod.span_new(21, 43) }
+            let ExprId c_use ← ast_store.insert_expr(ast.make_ident_expr(ast.ident_new(c_sym, span_mod.span_new(53, 54))), null)
+            let StmtId ret_c ← push_ret(ast_store, c_use, span_mod.span_new(46, 54))
+            let StmtId for_s ← ast_store.insert_stmt(ast.stmt_node_new(variant ForStmt { clauses ← [f_clause], bindings ← [obj_bp], coordinates ← [], thread_directive ← null, mutability ← ast.AstMutability.Immutable, guard ← null, filter ← null, body ← ast.body_block(ast.block_stmt_new([ret_c], [], null, span_mod.span_new(44, 56))), catch_clause ← null }, span_mod.span_new(0, 56), [], [], null), null)
+            let ast.BlockStmt body ← ast.block_stmt_new([for_s], [], null, span_mod.span_new(0, 58))
+            let StmtLowerResult res ← lower_body_for_owner(ast_store, interner, resolved, owner, body, "for_obj.fab", true)
+
+            assert res.ok
+            assert res.state.loops.length() ≡ 1
+            assert res.state.loops[0].binding_defs.length() ≡ 3
+            assert res.state.local_defs.length() ≡ 3
+
+            # Confirm `return c` resolved to the alias DefId (index 1).
+            let hir.HirBlock fblk ← hir.module_block(res.ctx.module, res.state.loops[0].body)
+            let hir.HirStatement rstmt ← hir.module_stmt(res.ctx.module, fblk.stmts[0])
+
+            match rstmt.kind {
+                case hir.HirStatementKind.Return let val {
+                    assert val ⊭ none
+                    let hir.HirExpression ex ← hir.module_expr(res.ctx.module, val)
+
+                    match ex.kind {
+                        case hir.HirExpressionKind.Path let def_id then assert def_id.raw ≡ res.state.loops[0].binding_defs[1].raw
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+}

@@ -1,0 +1,1298 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Implements expression and literal AST-to-HIR lowering for the native Faber
+frontend (\texttt{radix\_semantic\_lower}, E7 \texttt{\#5028}), mirroring
+\texttt{crates/radix-semantic-lower/src/lower/\{expr,literal\}.rs} and the
+shared \texttt{\#5217} marker law from
+\texttt{crates/radix-semantic-core/src/passes/shared.rs} at freeze
+\texttt{e8c7e0513}.
+
+\subsection*{Key Invariants}
+\begin{itemize}
+  \item Consumes \texttt{\#5026} (\texttt{./resolve}) resolved sites,
+        \texttt{\#5023} (\texttt{radix-hir:module} and
+        \texttt{radix-hir:presentation}) builders, and an existing owning
+        declaration \texttt{DefId} independently of \texttt{\#5027}.
+  \item Allocates each lowered node's \texttt{HirId} exactly once in exact
+        evaluation order (unwrapping \texttt{ParenExpr} without allocating a
+        wrapper node) and tracks \texttt{ast\_expr\_raw} $\to$
+        \texttt{HirExprId} ownership.
+  \item Preserves operator, literal-text, and authored-surface witnesses
+        (\texttt{Glyph}, \texttt{CoalesceEach}, \texttt{FourthRoot},
+        \texttt{ParenthesizedCall}, \texttt{IntLiteralText}) and keeps
+        authored constants for \texttt{HirFaber}.
+  \item Enforces \textbf{\#5217}: keeps postfix superscript powers
+        (\texttt{x²}, \texttt{x⁻¹²}), user-defined \texttt{.power()} methods,
+        and spoofed compiler power markers strictly distinct.
+  \item Fails explicitly with structured \texttt{E0774} diagnostics on every
+        unsupported AST variant without silently dropping or stubbing nodes.
+\end{itemize}
+
++++ faber
+# Expression and literal AST-to-HIR lowering (#5028 E7).
+# Mirrors crates/radix-semantic-lower/src/lower/{expr,literal}.rs at e8c7e0513.
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { ExprId, TypeSyntaxId }
+import from "radix-syntax:ast"
+import from "radix-types:ids" let { UnitId as TypeUnitId, DefId, HirId, TypeId }
+import from "radix-types:table"
+import from "radix-semantic-core:scope"
+import from "radix-hir:presentation" let pres
+import from "radix-hir:module" let hir
+import from "./resolve"
+
+# =========================================================================
+# Shared lowering markers (#5217) and public carrier types
+# =========================================================================
+@ public
+const string GLYPH_POWER_MARKER = "__faber_glyph_power:direct"
+
+@ public
+const string GLYPH_POWER_PREFIX = "__faber_glyph_power"
+
+@ public
+const string INCLUSION_GLYPH_MARKER = "__faber_glyph_inclusion:"
+
+@ public
+const string ROUNDING_GLYPH_MARKER = "__faber_glyph_round:"
+
+@ public
+const string GLYPH_IMAGINARY_MARKER = "__faber_glyph_imaginary"
+
+# Classification of a lowered HIR MethodCall for #5217 enforcement.
+@ public
+enum PowerCallKind {
+    DirectSuperscript,
+    UserMethod,
+    SpoofedCompilerMarker
+}
+
+# Authored constant witness retained when `preserves_authored_hir` is enabled.
+@ public
+class AuthoredConstant {
+    let DefId owner_def_id
+    let hir.HirExprId expr_id
+    let HirId hir_id
+    let string raw_text
+    let span_mod.Span span
+}
+
+# Authored compile-time block body witness populated by `./stmt` for HirFaber.
+@ public
+class AuthoredComptimeBody {
+    let DefId owner_def_id
+    let hir.HirExprId expr_id
+    let HirId hir_id
+    let hir.HirBlockId block_id
+    let span_mod.Span span
+}
+
+# Shared mutable lowering state owned by one body/expression lowering pass.
+@ public
+class LowerContext {
+    let ast.AstStore ast_store
+    let symbol.Interner src_interner
+    let resolve.ResolveOutput resolved
+    let string file
+    let TypeUnitId unit
+    let unsigned unit_id
+    let DefId owner_def_id
+    let bool preserves_authored_hir
+    mut hir.HirModule module
+    mut scope.ScopeTable scopes
+    mut diagnostic.DiagnosticBag diagnostics
+    mut map<u32, span_mod.Span> member_name_spans
+    mut map<signed, hir.HirExprId> expr_map
+    mut map<u32, bool> spoofed_power_hirs
+    mut unsigned compile_time_depth
+    mut unsigned loop_depth
+    mut unsigned breakable_depth
+    mut unsigned carried_reduce_depth
+    mut unsigned fn_depth
+    mut list<AuthoredConstant> authored_constants
+    mut list<AuthoredComptimeBody> comptime_bodies
+    mut list<signed> allocation_trace
+    mut list<u32> hir_id_order
+}
+
+# Public constructor for one expression/statement lowering context.
+@ public
+fn lower_context_new(ast.AstStore ast_store, symbol.Interner src_interner, resolve.ResolveOutput resolved, DefId owner_def_id, string file, bool preserves_authored_hir) → LowerContext {
+    let TypeUnitId unit ← resolved.unit
+    let hir.HirModule m ← hir.module_new(unit)
+    mut diagnostic.DiagnosticBag diags ← diagnostic.bag_new()
+
+    if owner_def_id.unit.value ≢ unit.value {
+        let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id("E0774", Lower)
+
+        if base ⊭ none {
+            let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, unit.value, file, span_mod.span_default())
+            diagnostic.bag_push(mut diags, diagnostic.diagnostic_with_arg(d0, "reason", "owner_def_foreign_unit"))
+        }
+    }
+
+    return LowerContext { ast_store ← ast_store, src_interner ← src_interner, resolved ← resolved, file ← file, unit ← unit, unit_id ← unit.value, owner_def_id ← owner_def_id, preserves_authored_hir ← preserves_authored_hir, module ← m, scopes ← resolved.scopes, diagnostics ← diags, member_name_spans ← empty, expr_map ← empty, spoofed_power_hirs ← empty, compile_time_depth ← 0, loop_depth ← 0, breakable_depth ← 0, carried_reduce_depth ← 0, fn_depth ← 0, authored_constants ← [], comptime_bodies ← [], allocation_trace ← [], hir_id_order ← [] }
+}
+
+# Map the direct superscript power marker to its catalog key "power".
+@ public
+fn normalize_power_glyph_name(string name) → string {
+    if name ≡ GLYPH_POWER_MARKER then return "power"
+
+    return name
+}
+
+# Return true when a source-written member name tries to spoof a power marker.
+@ public
+fn is_spoofed_power_marker_name(string name) → bool {
+    if name ≡ GLYPH_POWER_MARKER then return true
+
+    return name.starts_with(GLYPH_POWER_PREFIX)
+}
+
+# Distinguish #5217 direct superscript powers, user methods, and spoofed markers.
+@ public
+fn classify_power_method_call(hir.HirModule m, hir.HirExprId expr_id) → PowerCallKind ∪ none {
+    do {
+        let hir.HirExpression node ← hir.module_expr(m, expr_id)
+
+        match node.kind {
+            case MethodCall let ?, method, ?, ?, ? {
+                let string name ← m.interner.resolve(method) ⁇ ""
+
+                if is_spoofed_power_marker_name(name) {
+                    let bool marked ← pres.presentation_has_expr_mark(m.presentation, node.hir_id, pres.Glyph) ⊥ false
+
+                    if marked and name ≡ GLYPH_POWER_MARKER then return DirectSuperscript
+
+                    return SpoofedCompilerMarker
+                }
+
+                return UserMethod
+            }
+            default then return null
+        }
+    }
+    catch err {
+        return null
+    }
+}
+
+# Return the first error diagnostic recorded during lowering, if any.
+@ public
+fn lower_first_error(LowerContext ctx) → diagnostic.Diagnostic ∪ none {
+    let list<diagnostic.Diagnostic> items ← diagnostic.bag_items(ctx.diagnostics)
+
+    for from items let item {
+        let string code ← diagnostic.diagnostic_effective_code(item) ⁇ ""
+
+        if code.starts_with("E") then return item
+    }
+
+    return null
+}
+
+# Return true when no lowering error diagnostics were recorded.
+@ public
+fn lower_is_ok(LowerContext ctx) → bool {
+    return lower_first_error(ctx) ⊨ none
+}
+
+# Return the recorded error count without calling severity_name in clif-jit.
+@ public
+fn lower_error_count(LowerContext ctx) → unsigned {
+    mut unsigned count ← 0
+    let list<diagnostic.Diagnostic> items ← diagnostic.bag_items(ctx.diagnostics)
+
+    for from items let item {
+        let string code ← diagnostic.diagnostic_effective_code(item) ⁇ ""
+
+        if code.starts_with("E") {
+            count ↑
+        }
+    }
+
+    return count
+}
+
+# =========================================================================
+# Diagnostic, interner, and single-allocation helpers
+# =========================================================================
+@ public
+fn push_lower_diag(mut LowerContext ctx, string code, span_mod.Span sp, string reason) → void {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Lower)
+
+    if base ⊭ none {
+        let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, ctx.unit_id, ctx.file, sp)
+        let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "reason", reason)
+        diagnostic.bag_push(mut ctx.diagnostics, d1)
+        return
+    }
+
+    let diagnostic.Diagnostic fallback ← diagnostic.diagnostic_new(diagnostic.Error, Lower)
+    let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_code(fallback, code)
+    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_file_span(d0, ctx.unit_id, ctx.file, sp)
+    diagnostic.bag_push(mut ctx.diagnostics, diagnostic.diagnostic_with_arg(d1, "reason", reason))
+}
+
+@ public
+fn src_sym_text(LowerContext ctx, symbol.SymbolId sym) → string {
+    return ctx.src_interner.resolve(sym) ⁇ ""
+}
+
+@ public
+fn intern_module_text(LowerContext ctx, string text) → symbol.SymbolId {
+    return hir.module_intern(ctx.module, text)
+}
+
+@ public
+fn intern_from_src(LowerContext ctx, symbol.SymbolId sym) → symbol.SymbolId {
+    return hir.module_intern(ctx.module, src_sym_text(ctx, sym))
+}
+
+fn record_hir_id(mut LowerContext ctx, hir.HirExprId expr_id, signed ast_raw) → hir.HirExprId {
+    do {
+        let hir.HirExpression node ← hir.module_expr(ctx.module, expr_id)
+        ctx.hir_id_order.append(node.hir_id.raw)
+
+        if ast_raw ≽ 0 {
+            ctx.expr_map[ast_raw] ← expr_id
+            ctx.allocation_trace.append(ast_raw)
+        }
+    }
+    catch err {
+        push_lower_diag(mut ctx, "E0774", span_mod.span_default(), "hir_expr_lookup_failed")
+    }
+
+    return expr_id
+}
+
+@ public
+fn emit_expr_raw(mut LowerContext ctx, hir.HirExpressionKind kind, TypeId ∪ none ty, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    do {
+        let hir.HirExprId id ← hir.module_add_expr(mut ctx.module, kind, ty, sp)
+        return record_hir_id(mut ctx, id, ast_raw)
+    }
+    catch err {
+        push_lower_diag(mut ctx, "E0774", sp, "hir_expr_alloc_failed")
+        return hir.HirExprId { unit ← ctx.unit, index ← 0 }
+    }
+}
+
+@ public
+fn emit_error_expr(mut LowerContext ctx, string code, string reason, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    push_lower_diag(mut ctx, code, sp, reason)
+    return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Error, null, sp, ast_raw)
+}
+
+@ public
+fn mark_expr(mut LowerContext ctx, hir.HirExprId expr_id, pres.HirExprMarkKind kind) → void {
+    do {
+        let hir.HirExpression node ← hir.module_expr(ctx.module, expr_id)
+        pres.presentation_mark_expr(mut ctx.module.presentation, node.hir_id, kind)
+    }
+    catch err {
+        push_lower_diag(mut ctx, "E0774", span_mod.span_default(), "hir_mark_failed")
+    }
+}
+
+fn push_int_text_payload(mut LowerContext ctx, hir.HirExprId expr_id, symbol.SymbolId text_sym) → void {
+    do {
+        let hir.HirExpression node ← hir.module_expr(ctx.module, expr_id)
+        pres.presentation_push_expr_payload(mut ctx.module.presentation, variant IntLiteralText { expr_id ← node.hir_id, text ← text_sym })
+    }
+    catch err {
+        push_lower_diag(mut ctx, "E0774", span_mod.span_default(), "hir_payload_failed")
+    }
+}
+
+fn has_radix_or_sep(string raw) → bool {
+    if raw.starts_with("0x") or raw.starts_with("0X") then return true
+
+    if raw.starts_with("0b") or raw.starts_with("0B") then return true
+
+    if raw.starts_with("0o") or raw.starts_with("0O") then return true
+
+    return raw.contains("_")
+}
+
+fn maybe_record_authored_constant(mut LowerContext ctx, hir.HirExprId expr_id, string raw_text, span_mod.Span sp) → void {
+    if ¬ ctx.preserves_authored_hir then return
+
+    do {
+        let hir.HirExpression node ← hir.module_expr(ctx.module, expr_id)
+        ctx.authored_constants.append(AuthoredConstant { owner_def_id ← ctx.owner_def_id, expr_id ← expr_id, hir_id ← node.hir_id, raw_text ← raw_text, span ← sp })
+    }
+    catch err {
+        push_lower_diag(mut ctx, "E0774", sp, "authored_constant_record_failed")
+    }
+}
+
+fn add_single_tail_block(mut LowerContext ctx, hir.HirExprId tail, span_mod.Span sp) → hir.HirBlockId {
+    do {
+        return hir.module_add_block(mut ctx.module, [], tail, sp, null)
+    }
+    catch err {
+        push_lower_diag(mut ctx, "E0774", sp, "hir_block_alloc_failed")
+        return hir.HirBlockId { unit ← ctx.unit, index ← 0 }
+    }
+}
+
+# =========================================================================
+# Shared literal lowering (mirrors crates/radix-semantic-lower/src/lower/literal.rs)
+# =========================================================================
+# Lower one AST Literal into a HirLiteral without assigning a semantic type.
+# Fails explicitly on unsupported variants (LitTemplate, LitRegex).
+@ public
+fn lower_literal_value(mut LowerContext ctx, ast.Literal lit, span_mod.Span sp) → hir.HirLiteral ∪ none {
+    match lit {
+        case LitInt let value then return variant hir.HirLiteral.Int { value ← value }
+        case LitIntText let value, text {
+            let symbol.SymbolId mod_text ← intern_from_src(ctx, text)
+            return variant hir.HirLiteral.IntText { value ← value, text ← mod_text }
+        }
+        case LitBigInt let text {
+            let string raw ← src_sym_text(ctx, text)
+            return variant hir.HirLiteral.BigInt { digits ← raw }
+        }
+        case LitInfinity then return variant hir.HirLiteral.Infinity
+        case LitNaN then return variant hir.HirLiteral.NaN
+        case LitFloatText let value, text {
+            let symbol.SymbolId mod_text ← intern_from_src(ctx, text)
+            return variant hir.HirLiteral.FloatText { value ← value, text ← mod_text }
+        }
+        case LitString let text then return variant hir.HirLiteral.StringLit { value ← intern_from_src(ctx, text) }
+        case LitAscii let text then return variant hir.HirLiteral.AsciiLit { value ← intern_from_src(ctx, text) }
+        case LitBytes let text then return variant hir.HirLiteral.BytesLit { raw ← intern_from_src(ctx, text) }
+        case LitBool let value then return variant hir.HirLiteral.BoolLit { value ← value }
+        case LitNull then return variant hir.HirLiteral.NullLit
+        case LitRegex let ? {
+            push_lower_diag(mut ctx, "E0774", sp, "unsupported_literal:regex")
+            return null
+        }
+        case LitTemplate let ? {
+            push_lower_diag(mut ctx, "E0774", sp, "unsupported_literal:template")
+            return null
+        }
+    }
+}
+
+fn lower_literal_expr(mut LowerContext ctx, ast.Literal lit, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    let hir.HirLiteral ∪ none lowered ← lower_literal_value(mut ctx, lit, sp)
+
+    if lowered ⊨ none then return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Error, null, sp, ast_raw)
+
+    let hir.HirExprId expr_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Literal { lit ← lowered }, null, sp, ast_raw)
+
+    match lit {
+        case LitIntText let ?, text {
+            let symbol.SymbolId mod_text ← intern_from_src(ctx, text)
+            let string raw ← src_sym_text(ctx, text)
+            push_int_text_payload(mut ctx, expr_id, mod_text)
+            maybe_record_authored_constant(mut ctx, expr_id, raw, sp)
+        }
+        case LitBigInt let text {
+            let string raw ← src_sym_text(ctx, text)
+
+            if has_radix_or_sep(raw) {
+                let symbol.SymbolId mod_text ← intern_from_src(ctx, text)
+                push_int_text_payload(mut ctx, expr_id, mod_text)
+            }
+
+            maybe_record_authored_constant(mut ctx, expr_id, raw, sp)
+        }
+        case LitFloatText let ?, text {
+            let string raw ← src_sym_text(ctx, text)
+            maybe_record_authored_constant(mut ctx, expr_id, raw, sp)
+        }
+        default then pass
+    }
+
+    return expr_id
+}
+
+# =========================================================================
+# Type syntax bridge (minimal primitive/named type resolution for ascribe/convert)
+# =========================================================================
+fn primitive_for_name(string name) → table.Primitive ∪ none {
+    switch name {
+        case "signed" then return table.Signed
+        case "unsigned" then return table.Unsigned
+        case "bool" then return table.Bool
+        case "string" then return table.String
+        case "ascii" then return table.Ascii
+        case "void" then return table.Void
+        case "none" then return table.None
+        case "f32", "f64", "float" then return table.Float
+        default then return null
+    }
+}
+
+fn lower_named_type_ref(mut LowerContext ctx, TypeSyntaxId ty_id, ast.Ident name, list<ast.GenericArg> args, span_mod.Span sp) → TypeId ∪ none {
+    if args.length() ≻ 0 {
+        push_lower_diag(mut ctx, "E0774", sp, "unsupported_type:generic_named")
+        return null
+    }
+
+    let string text ← src_sym_text(ctx, name.name)
+    let table.Primitive ∪ none prim ← primitive_for_name(text)
+
+    if prim ⊭ none then return table.table_primitive(ctx.module.types, prim)
+
+    let resolve.SiteResolution ∪ none res ← resolve.resolve_lookup_type(ctx.resolved, ty_id)
+
+    if res ⊭ none and res.def_id ⊭ none {
+        let TypeId ∪ none existing ← table.table_find_struct(ctx.module.types, res.def_id) ⊥ null
+
+        if existing ⊭ none then return existing
+
+        push_lower_diag(mut ctx, "E0774", sp, "unsupported_type:named_struct_not_interned")
+        return null
+    }
+
+    push_lower_diag(mut ctx, "E0774", sp, "unsupported_type:unresolved_named")
+    return null
+}
+
+# Resolve a TypeSyntaxId to a unit-owned TypeId, failing explicitly on unsupported shapes.
+@ public
+fn lower_type_ref(mut LowerContext ctx, TypeSyntaxId ty_id, span_mod.Span sp) → TypeId ∪ none {
+    do {
+        let ast.TypeSyntaxNode node ← ctx.ast_store.type_syntax(ty_id)
+
+        match node.kind {
+            case NamedType let name, args then return lower_named_type_ref(mut ctx, ty_id, name, args, sp)
+            default {
+                push_lower_diag(mut ctx, "E0774", sp, "unsupported_type:syntax_kind")
+                return null
+            }
+        }
+    }
+    catch err {
+        push_lower_diag(mut ctx, "E0774", sp, "storage_error:type_syntax")
+        return null
+    }
+}
+
+# =========================================================================
+# Identifier, operator, call, member, and #5217 lowering helpers
+# =========================================================================
+fn lower_ident_expr(mut LowerContext ctx, ExprId expr_id, ast.Ident ident, span_mod.Span sp) → hir.HirExprId {
+    # Locals bound during lowering use synthetic DefIds in ctx.scopes; prefer
+    # them over #5026's user-band resolution so Local and Path share one DefId.
+    let scope.DeclBinding ∪ none local_b ← scope.scope_table_lookup_value(ctx.scopes, ident.name)
+
+    if local_b ⊭ none and local_b.def_id.raw ≽ 1000000 {
+        if local_b.def_id.unit.value ≢ ctx.unit_id {
+            return emit_error_expr(mut ctx, "E0774", "foreign_unit_local_def", sp, expr_id.node.raw)
+        }
+
+        return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Path { def_id ← local_b.def_id }, null, sp, expr_id.node.raw)
+    }
+
+    let resolve.SiteResolution ∪ none res ← resolve.resolve_lookup_expr(ctx.resolved, expr_id)
+
+    if res ⊭ none and res.def_id ⊭ none {
+        let DefId target ← res.def_id
+
+        if target.unit.value ≢ ctx.unit_id {
+            return emit_error_expr(mut ctx, "E0774", "foreign_unit_resolved_def", sp, expr_id.node.raw)
+        }
+
+        return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Path { def_id ← target }, null, sp, expr_id.node.raw)
+    }
+
+    if local_b ⊭ none {
+        if local_b.def_id.unit.value ≢ ctx.unit_id {
+            return emit_error_expr(mut ctx, "E0774", "foreign_unit_local_def", sp, expr_id.node.raw)
+        }
+
+        return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Path { def_id ← local_b.def_id }, null, sp, expr_id.node.raw)
+    }
+
+    let string missing_name ← src_sym_text(ctx, ident.name)
+    return emit_error_expr(mut ctx, "E0510", missing_name, sp, expr_id.node.raw)
+}
+
+fn direct_binop_arith_tensor(ast.BinOp op) → hir.HirBinOp ∪ none {
+    match op {
+        case OpAdd then return hir.HirBinOp.Add
+        case OpSub then return hir.HirBinOp.Sub
+        case OpMul then return hir.HirBinOp.Mul
+        case OpDiv then return hir.HirBinOp.Div
+        case OpTrueDiv then return hir.HirBinOp.TrueDiv
+        case OpMod then return hir.HirBinOp.Mod
+        case OpDot then return hir.HirBinOp.Dot
+        case OpCross then return hir.HirBinOp.Cross
+        case OpTensorProduct then return hir.HirBinOp.TensorProduct
+        case OpHadamard then return hir.HirBinOp.Hadamard
+        case OpHadamardDiv then return hir.HirBinOp.HadamardDiv
+        default then return null
+    }
+}
+
+fn direct_binop_cmp_logic(ast.BinOp op) → hir.HirBinOp ∪ none {
+    match op {
+        case OpEq then return hir.HirBinOp.Eq
+        case OpNotEq then return hir.HirBinOp.NotEq
+        case OpApproxEq then return hir.HirBinOp.ApproxEq
+        case OpApproxNotEq then return hir.HirBinOp.ApproxNotEq
+        case OpFuzzyEq then return hir.HirBinOp.FuzzyEq
+        case OpFuzzyNotEq then return hir.HirBinOp.FuzzyNotEq
+        case OpStrictEq then return hir.HirBinOp.StrictEq
+        case OpStrictNotEq then return hir.HirBinOp.StrictNotEq
+        case OpLt then return hir.HirBinOp.Lt
+        case OpGt then return hir.HirBinOp.Gt
+        case OpLtEq then return hir.HirBinOp.LtEq
+        case OpGtEq then return hir.HirBinOp.GtEq
+        case OpAnd then return hir.HirBinOp.And
+        case OpOr then return hir.HirBinOp.Or
+        default then return null
+    }
+}
+
+fn direct_binop_bits_misc(ast.BinOp op) → hir.HirBinOp ∪ none {
+    match op {
+        case OpCoalesce then return hir.HirBinOp.Coalesce
+        case OpCoalesceEach then return hir.HirBinOp.Coalesce
+        case OpCoalesceGlyph then return hir.HirBinOp.Coalesce
+        case OpCoalesceEachGlyph then return hir.HirBinOp.Coalesce
+        case OpBitAnd then return hir.HirBinOp.BitAnd
+        case OpBitOr then return hir.HirBinOp.BitOr
+        case OpBitXor then return hir.HirBinOp.BitXor
+        case OpShl then return hir.HirBinOp.Shl
+        case OpShr then return hir.HirBinOp.Shr
+        case OpIs then return hir.HirBinOp.Is
+        case OpIsNot then return hir.HirBinOp.IsNot
+        case OpMember then return hir.HirBinOp.InRange
+        case OpNotMember then return hir.HirBinOp.NotInRange
+        case OpContains then return hir.HirBinOp.Contains
+        case OpNotContains then return hir.HirBinOp.NotContains
+        default then return null
+    }
+}
+
+fn lower_binop_method_sugar(mut LowerContext ctx, ast.BinOp op, hir.HirExprId lhs, hir.HirExprId rhs, span_mod.Span rhs_sp, span_mod.Span sp, signed ast_raw) → hir.HirExprId ∪ none {
+    mut string name ← ""
+
+    match op {
+        case OpMaximum {
+            name ← "maximus"
+        }
+        case OpMinimum {
+            name ← "minimus"
+        }
+        case OpSubset {
+            name ← INCLUSION_GLYPH_MARKER + "subset"
+        }
+        case OpSubsetEq {
+            name ← INCLUSION_GLYPH_MARKER + "subseteq"
+        }
+        case OpSupset {
+            name ← INCLUSION_GLYPH_MARKER + "supset"
+        }
+        case OpSupsetEq {
+            name ← INCLUSION_GLYPH_MARKER + "supseteq"
+        }
+        default then return null
+    }
+
+    let symbol.SymbolId method_sym ← intern_module_text(ctx, name)
+    let hir.HirCallArg arg ← hir.HirCallArg { name ← null, spread ← false, marker ← null, expr ← rhs, span ← rhs_sp }
+    let hir.HirExprId call_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.MethodCall { receiver ← lhs, method ← method_sym, type_args ← [], args ← [arg], err_conv ← null }, null, sp, ast_raw)
+    mark_expr(mut ctx, call_id, pres.Glyph)
+    return call_id
+}
+
+fn apply_coalesce_marks(mut LowerContext ctx, ast.BinOp op, hir.HirExprId expr_id) → void {
+    match op {
+        case OpCoalesceEach then mark_expr(mut ctx, expr_id, pres.CoalesceEach)
+        case OpCoalesceGlyph then mark_expr(mut ctx, expr_id, pres.Glyph)
+        case OpCoalesceEachGlyph {
+            mark_expr(mut ctx, expr_id, pres.CoalesceEach)
+            mark_expr(mut ctx, expr_id, pres.Glyph)
+        }
+        default then pass
+    }
+}
+
+fn lower_binary_expr(mut LowerContext ctx, ast.BinOp op, ExprId lhs_id, ExprId rhs_id, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    let hir.HirExprId lhs ← lower_expr(mut ctx, lhs_id)
+    let hir.HirExprId rhs ← lower_expr(mut ctx, rhs_id)
+    let span_mod.Span rhs_sp ← (ctx.ast_store.expr(rhs_id) ⊥ ast.make_error_expr("", sp)).span
+
+    let hir.HirExprId ∪ none sugar ← lower_binop_method_sugar(mut ctx, op, lhs, rhs, rhs_sp, sp, ast_raw)
+
+    if sugar ⊭ none then return sugar
+
+    let hir.HirBinOp ∪ none op_a ← direct_binop_arith_tensor(op)
+    let hir.HirBinOp ∪ none op_b ← direct_binop_cmp_logic(op)
+    let hir.HirBinOp ∪ none op_c ← direct_binop_bits_misc(op)
+    let hir.HirBinOp ∪ none resolved_op ← op_a ⁇ op_b ⁇ op_c
+
+    if resolved_op ⊨ none {
+        return emit_error_expr(mut ctx, "E0774", "unsupported_binop:shaped_compare", sp, ast_raw)
+    }
+
+    let hir.HirExprId out_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Binary { op ← resolved_op, left ← lhs, right ← rhs }, null, sp, ast_raw)
+    apply_coalesce_marks(mut ctx, op, out_id)
+    return out_id
+}
+
+fn lower_unary_glyph_name(ast.UnOp op) → string ∪ none {
+    match op {
+        case OpFloor then return ROUNDING_GLYPH_MARKER + "floor"
+        case OpCeil then return ROUNDING_GLYPH_MARKER + "ceiling"
+        case OpNearest then return ROUNDING_GLYPH_MARKER + "round"
+        case OpSqrt then return "sqrt"
+        case OpCbrt then return "cbrt"
+        default then return null
+    }
+}
+
+fn lower_fourth_root_expr(mut LowerContext ctx, hir.HirExprId operand, span_mod.Span operand_sp, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    let symbol.SymbolId sqrt_sym ← intern_module_text(ctx, "sqrt")
+    let hir.HirExprId inner_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.MethodCall { receiver ← operand, method ← sqrt_sym, type_args ← [], args ← [], err_conv ← null }, null, operand_sp, -1)
+    let hir.HirExprId outer_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.MethodCall { receiver ← inner_id, method ← sqrt_sym, type_args ← [], args ← [], err_conv ← null }, null, sp, ast_raw)
+    mark_expr(mut ctx, outer_id, pres.FourthRoot)
+    return outer_id
+}
+
+fn lower_unary_expr(mut LowerContext ctx, ast.UnOp op, ExprId operand_id, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    let hir.HirExprId operand ← lower_expr(mut ctx, operand_id)
+    let string ∪ none glyph_name ← lower_unary_glyph_name(op)
+
+    if glyph_name ⊭ none {
+        let symbol.SymbolId method_sym ← intern_module_text(ctx, glyph_name)
+        let hir.HirExprId call_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.MethodCall { receiver ← operand, method ← method_sym, type_args ← [], args ← [], err_conv ← null }, null, sp, ast_raw)
+        mark_expr(mut ctx, call_id, pres.Glyph)
+        return call_id
+    }
+
+    match op {
+        case OpFourthRoot {
+            let span_mod.Span op_sp ← (ctx.ast_store.expr(operand_id) ⊥ ast.make_error_expr("", sp)).span
+            return lower_fourth_root_expr(mut ctx, operand, op_sp, sp, ast_raw)
+        }
+        case OpNeg then return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.Neg, operand ← operand }, null, sp, ast_raw)
+        case OpNot then return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.Not, operand ← operand }, null, sp, ast_raw)
+        case OpNotGlyph {
+            let hir.HirExprId out_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.Not, operand ← operand }, null, sp, ast_raw)
+            mark_expr(mut ctx, out_id, pres.Glyph)
+            return out_id
+        }
+        case OpBitNot then return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.BitNot, operand ← operand }, null, sp, ast_raw)
+        case OpMathWord let canonical_key {
+            let symbol.SymbolId method_sym ← intern_module_text(ctx, canonical_key)
+            return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.MethodCall { receiver ← operand, method ← method_sym, type_args ← [], args ← [], err_conv ← null }, null, sp, ast_raw)
+        }
+        default then return emit_error_expr(mut ctx, "E0774", "unsupported_unop", sp, ast_raw)
+    }
+}
+
+fn lower_arg_marker(ast.TypeMode ∪ none mode, bool is_axis) → hir.HirArgMarker ∪ none {
+    if is_axis then return hir.HirArgMarker.Axis
+
+    if mode ⊨ none then return null
+
+    match mode {
+        case ModeRef then return hir.HirArgMarker.Ref
+        case ModeMut then return hir.HirArgMarker.Mut
+        case ModeOwn then return hir.HirArgMarker.Own
+        case ModeCopy then return hir.HirArgMarker.Copy
+    }
+}
+
+fn lower_call_args(mut LowerContext ctx, list<ast.Argument> raw_args) → list<hir.HirCallArg> {
+    mut list<hir.HirCallArg> out ← []
+
+    for from raw_args let arg {
+        let hir.HirExprId value ← lower_expr(mut ctx, arg.value)
+        mut symbol.SymbolId ∪ none label ← null
+
+        if arg.label ⊭ none {
+            label ← intern_from_src(ctx, arg.label)
+        }
+
+        out.append(hir.HirCallArg { name ← label, spread ← arg.is_spread, marker ← lower_arg_marker(arg.marker, arg.is_axis), expr ← value, span ← arg.span })
+    }
+
+    return out
+}
+
+fn lower_member_call(mut LowerContext ctx, ExprId obj_id, ast.Ident member, list<ast.Argument> args, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    let string mname ← src_sym_text(ctx, member.name)
+
+    if is_spoofed_power_marker_name(mname) {
+        let hir.HirExprId err_id ← emit_error_expr(mut ctx, "E0774", "spoofed_compiler_power_marker", member.span, ast_raw)
+
+        do {
+            let hir.HirExpression enode ← hir.module_expr(ctx.module, err_id)
+            ctx.spoofed_power_hirs[enode.hir_id.raw] ← true
+        }
+        catch err {
+            pass
+        }
+
+        return err_id
+    }
+
+    let hir.HirExprId recv ← lower_expr(mut ctx, obj_id)
+    let list<hir.HirCallArg> lowered_args ← lower_call_args(mut ctx, args)
+    let symbol.SymbolId mod_name ← intern_from_src(ctx, member.name)
+    return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.MethodCall { receiver ← recv, method ← mod_name, type_args ← [], args ← lowered_args, err_conv ← null }, null, sp, ast_raw)
+}
+
+fn lower_call_expr(mut LowerContext ctx, ExprId callee_id, list<ast.GenericArg> type_args, list<ast.Argument> args, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    if type_args.length() ≻ 0 {
+        return emit_error_expr(mut ctx, "E0774", "unsupported_expr:call_type_args", sp, ast_raw)
+    }
+
+    let ast.ExprNode callee_node ← ctx.ast_store.expr(callee_id) ⊥ ast.make_error_expr("", sp)
+
+    match callee_node.kind {
+        case MemberExpr let obj_id, member, size_proj_span, ? {
+            if size_proj_span ⊨ none then return lower_member_call(mut ctx, obj_id, member, args, sp, ast_raw)
+        }
+        default then pass
+    }
+
+    let hir.HirExprId callee ← lower_expr(mut ctx, callee_id)
+    let list<hir.HirCallArg> lowered_args ← lower_call_args(mut ctx, args)
+    let hir.HirExprId call_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Call { callee ← callee, type_args ← [], args ← lowered_args, err_conv ← null }, null, sp, ast_raw)
+    let resolve.SiteResolution ∪ none callee_res ← resolve.resolve_lookup_expr(ctx.resolved, callee_id)
+
+    if callee_res ⊭ none and resolve.resolution_kind_eq(callee_res.kind, resolve.ResVariant) {
+        mark_expr(mut ctx, call_id, pres.ParenthesizedCall)
+    }
+
+    return call_id
+}
+
+# #5217: lower postfix superscript integer power (`x²`, `x⁻¹²`) to a MethodCall
+# carrying the unspellable GLYPH_POWER_MARKER + Glyph presentation mark + exponent span.
+fn lower_superscript_power_expr(mut LowerContext ctx, ExprId operand_id, ast.SuperscriptSign sign, u64 magnitude, span_mod.Span exp_span, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    let hir.HirExprId obj ← lower_expr(mut ctx, operand_id)
+    let symbol.SymbolId ? ← intern_module_text(ctx, "§"(magnitude))
+    let hir.HirExprId mag_expr ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Literal { lit ← variant hir.HirLiteral.Int { value ← magnitude } }, null, exp_span, -1)
+    let hir.HirExprId exp_expr ← when ast.superscript_is_negative(sign) then emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Unary { op ← hir.HirUnOp.Neg, operand ← mag_expr }, null, exp_span, -1) else mag_expr
+
+    let hir.HirCallArg arg ← hir.HirCallArg { name ← null, spread ← false, marker ← null, expr ← exp_expr, span ← exp_span }
+    let symbol.SymbolId marker ← intern_module_text(ctx, GLYPH_POWER_MARKER)
+    let hir.HirExprId call_id ← emit_expr_raw(mut ctx, variant hir.HirExpressionKind.MethodCall { receiver ← obj, method ← marker, type_args ← [], args ← [arg], err_conv ← null }, null, sp, ast_raw)
+    mark_expr(mut ctx, call_id, pres.Glyph)
+
+    do {
+        let hir.HirExpression node ← hir.module_expr(ctx.module, call_id)
+        ctx.member_name_spans[node.hir_id.raw] ← exp_span
+    }
+    catch err {
+        push_lower_diag(mut ctx, "E0774", sp, "member_name_span_record_failed")
+    }
+
+    return call_id
+}
+
+fn lower_member_expr(mut LowerContext ctx, ExprId obj_id, ast.Ident member, span_mod.Span ∪ none size_proj_span, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    if size_proj_span ⊭ none {
+        return emit_error_expr(mut ctx, "E0774", "unsupported_expr:size_projection", sp, ast_raw)
+    }
+
+    let string mname ← src_sym_text(ctx, member.name)
+
+    if is_spoofed_power_marker_name(mname) {
+        return emit_error_expr(mut ctx, "E0774", "spoofed_compiler_power_marker", member.span, ast_raw)
+    }
+
+    let hir.HirExprId target ← lower_expr(mut ctx, obj_id)
+    let symbol.SymbolId field_sym ← intern_from_src(ctx, member.name)
+    return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Field { target ← target, name ← field_sym }, null, sp, ast_raw)
+}
+
+fn lower_array_expr(mut LowerContext ctx, list<ast.ArrayElement> elements, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    mut list<hir.HirExprId> lowered ← []
+
+    for from elements let elem {
+        match elem {
+            case ElemExpr let ?, expr_id {
+                lowered.append(lower_expr(mut ctx, expr_id))
+            }
+            case ElemSpread let ?, ? then return emit_error_expr(mut ctx, "E0774", "unsupported_expr:array_spread", sp, ast_raw)
+            case ElemInfer let ? then return emit_error_expr(mut ctx, "E0774", "unsupported_expr:array_infer", sp, ast_raw)
+        }
+    }
+
+    return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Array { elements ← lowered }, null, sp, ast_raw)
+}
+
+fn lower_tuple_expr(mut LowerContext ctx, list<TypeSyntaxId> type_args, list<ExprId> elements, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    if type_args.length() ≻ 0 {
+        return emit_error_expr(mut ctx, "E0774", "unsupported_expr:tuple_type_args", sp, ast_raw)
+    }
+
+    mut list<hir.HirExprId> lowered ← []
+
+    for from elements let elem_id {
+        lowered.append(lower_expr(mut ctx, elem_id))
+    }
+
+    return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Tuple { elements ← lowered }, null, sp, ast_raw)
+}
+
+fn lower_assign_expr(mut LowerContext ctx, ast.AssignOp op, ExprId target_id, ExprId value_id, ExprId ∪ none recovery_id, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    let hir.HirExprId target ← lower_expr(mut ctx, target_id)
+    let hir.HirExprId value ← lower_expr(mut ctx, value_id)
+
+    match op {
+        case AssignPlain then return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Assign { target ← target, source ← value }, null, sp, ast_raw)
+        case AssignConversion {
+            if recovery_id ⊭ none {
+                let hir.HirExprId ? ← lower_expr(mut ctx, recovery_id)
+            }
+
+            return emit_error_expr(mut ctx, "E0774", "unsupported_expr:assign_conversion", sp, ast_raw)
+        }
+        case AssignShapedConversion let ? then return emit_error_expr(mut ctx, "E0774", "unsupported_expr:assign_shaped_conversion", sp, ast_raw)
+    }
+}
+
+fn lower_conversion_expr(mut LowerContext ctx, ExprId src_id, TypeSyntaxId target_ty_id, string ∪ none via_hint, ExprId ∪ none recovery_id, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    let hir.HirExprId source ← lower_expr(mut ctx, src_id)
+    let TypeId ∪ none target ← lower_type_ref(mut ctx, target_ty_id, sp)
+
+    if target ⊨ none then return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Error, null, sp, ast_raw)
+
+    mut hir.HirExprId ∪ none recovery ← null
+
+    if recovery_id ⊭ none {
+        recovery ← lower_expr(mut ctx, recovery_id)
+    }
+
+    mut list<symbol.SymbolId> params ← []
+
+    if via_hint ⊭ none {
+        params.append(intern_module_text(ctx, via_hint))
+    }
+
+    return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Conversion { source ← source, target ← target, params ← params, recovery ← recovery }, null, sp, ast_raw)
+}
+
+fn lower_ascribe_expr(mut LowerContext ctx, ExprId src_id, TypeSyntaxId target_ty_id, span_mod.Span sp, signed ast_raw) → hir.HirExprId {
+    let hir.HirExprId source ← lower_expr(mut ctx, src_id)
+    let TypeId ∪ none target ← lower_type_ref(mut ctx, target_ty_id, sp)
+
+    if target ⊨ none then return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Error, null, sp, ast_raw)
+
+    return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Ascribe { source ← source, target ← target }, null, sp, ast_raw)
+}
+
+fn unsupported_expr_reason(ast.ExprKind kind) → string {
+    match kind {
+        case SelfExpr let ? then return "unsupported_expr:self"
+        case GradientExpr let ?, ? then return "unsupported_expr:gradient"
+        case OptionalChainExpr let ?, ? then return "unsupported_expr:optional_chain"
+        case NonNullExpr let ?, ? then return "unsupported_expr:non_null"
+        case VariantExpr let ?, ?, ? then return "unsupported_expr:variant"
+        case ClosureExpr let ?, ?, ?, ?, ?, ?, ?, ? then return "unsupported_expr:closure"
+        case ObjectExpr let ? then return "unsupported_expr:object"
+        case RangeExpr let ?, ?, ?, ?, ?, ? then return "unsupported_expr:range"
+        case ShapedConversionExpr let ?, ?, ? then return "unsupported_expr:shaped_conversion"
+        case FormatExpr let ?, ?, ? then return "unsupported_expr:format"
+        case CopyIntoExpr let ?, ? then return "unsupported_expr:copy_into"
+        case TrapExpr let ? then return "unsupported_expr:trap_requires_stmt_lower"
+        case CallDefaultExpr let ?, ? then return "unsupported_expr:call_default"
+        case TypeCheckExpr let ?, ?, ?, ? then return "unsupported_expr:type_check"
+        case ConstructExpr let ? then return "unsupported_expr:construct"
+        case ComptimeExpr let ? then return "unsupported_expr:comptime_requires_stmt_lower"
+        case EmbedExpr let ? then return "unsupported_expr:embed"
+        case RouteExpr let ?, ? then return "unsupported_expr:route"
+        default then return "unsupported_expr:unknown"
+    }
+}
+
+fn lower_expr_kind(mut LowerContext ctx, ExprId expr_id, ast.ExprNode node) → hir.HirExprId {
+    let signed raw ← expr_id.node.raw
+    let span_mod.Span sp ← node.span
+
+    match node.kind {
+        case IdentExpr let name then return lower_ident_expr(mut ctx, expr_id, name, sp)
+        case LiteralExpr let literal then return lower_literal_expr(mut ctx, literal, sp, raw)
+        case EmptyExpr let ? then return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Empty, null, sp, raw)
+        case KeywordLiteralExpr let literal, ? then return lower_literal_expr(mut ctx, literal, sp, raw)
+        case BinaryExpr let op, lhs, rhs then return lower_binary_expr(mut ctx, op, lhs, rhs, sp, raw)
+        case UnaryExpr let op, operand then return lower_unary_expr(mut ctx, op, operand, sp, raw)
+        case TernaryExpr let cond, then_expr, else_expr {
+            let hir.HirExprId c ← lower_expr(mut ctx, cond)
+            let hir.HirExprId t ← lower_expr(mut ctx, then_expr)
+            let hir.HirExprId e ← lower_expr(mut ctx, else_expr)
+            let hir.HirBlockId t_blk ← add_single_tail_block(mut ctx, t, sp)
+            let hir.HirBlockId e_blk ← add_single_tail_block(mut ctx, e, sp)
+            return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.If { cond ← c, then_block ← t_blk, else_block ← e_blk }, null, sp, raw)
+        }
+        case CallExpr let callee, type_args, args then return lower_call_expr(mut ctx, callee, type_args, args, sp, raw)
+        case MemberExpr let obj, member, size_proj_span, ? then return lower_member_expr(mut ctx, obj, member, size_proj_span, sp, raw)
+        case IndexExpr let obj, index {
+            let hir.HirExprId t ← lower_expr(mut ctx, obj)
+            let hir.HirExprId i ← lower_expr(mut ctx, index)
+            return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Index { target ← t, index ← i }, null, sp, raw)
+        }
+        case SuperscriptPowerExpr let operand, sign, magnitude, exponent_span then return lower_superscript_power_expr(mut ctx, operand, sign, magnitude, exponent_span, sp, raw)
+        case AssignExpr let op, target, value, ?, recovery, ? then return lower_assign_expr(mut ctx, op, target, value, recovery, sp, raw)
+        case AscribeExpr let inner, ty then return lower_ascribe_expr(mut ctx, inner, ty, sp, raw)
+        case YieldExpr let inner {
+            let hir.HirExprId lowered_inner ← lower_expr(mut ctx, inner)
+            return emit_expr_raw(mut ctx, variant hir.HirExpressionKind.Yield { inner ← lowered_inner }, null, sp, raw)
+        }
+        case ArrayExpr let elements then return lower_array_expr(mut ctx, elements, sp, raw)
+        case TupleExpr let type_args, elements then return lower_tuple_expr(mut ctx, type_args, elements, sp, raw)
+        case ConversionExpr let inner, target, via_hint, recovery then return lower_conversion_expr(mut ctx, inner, target, via_hint, recovery, sp, raw)
+        case ErrorExpr let reason then return emit_error_expr(mut ctx, "E0774", reason, sp, raw)
+        default then return emit_error_expr(mut ctx, "E0774", unsupported_expr_reason(node.kind), sp, raw)
+    }
+}
+
+# Lower one AST expression into `ctx.module`, allocating one HirId per node.
+# ParenExpr unwraps directly without allocating an extra HirId.
+@ public
+fn lower_expr(mut LowerContext ctx, ExprId expr_id) → hir.HirExprId {
+    if expr_id.unit().raw ≢ (ctx.unit_id ↦ signed ⊥ -1) {
+        return emit_error_expr(mut ctx, "E0774", "foreign_unit_expr", span_mod.span_default(), -1)
+    }
+
+    do {
+        let ast.ExprNode node ← ctx.ast_store.expr(expr_id)
+
+        match node.kind {
+            case ParenExpr let inner then return lower_expr(mut ctx, inner)
+            default then return lower_expr_kind(mut ctx, expr_id, node)
+        }
+    }
+    catch err {
+        return emit_error_expr(mut ctx, "E0774", "storage_error:expr", span_mod.span_default(), expr_id.node.raw)
+    }
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { StmtId, ExprId, UnitId as SynUnitId, make_unit_id }
+import from "radix-syntax:storage"
+import from "radix-syntax:ast"
+import from "radix-types:ids" let { UnitId as TypeUnitId, DefId, TypeId, unit_id_new, def_id_new }
+import from "radix-types:table"
+import from "radix-hir:presentation" let pres
+import from "radix-hir:module" let hir
+import from "./resolve"
+
+fn make_empty_resolve(ast.AstStore ast_store, symbol.Interner interner, TypeUnitId typ_u, SynUnitId syn_u, string file) → resolve.ResolveOutput {
+    let table.TypeTable types ← table.table_new(typ_u)
+    let ast.Program prog ← ast.program_new(syn_u, null, [], [], [], span_mod.span_default())
+    return resolve.resolve_unit(ast_store, prog, interner, types, file)
+}
+
+fn push_ident(ast.AstStore ast_store, symbol.SymbolId sym, span_mod.Span sp) → ExprId ⇥ storage.StorageError {
+    return ast_store.insert_expr(ast.make_ident_expr(ast.ident_new(sym, sp)), null)
+}
+
+fn push_int(ast.AstStore ast_store, u64 value, span_mod.Span sp) → ExprId ⇥ storage.StorageError {
+    return ast_store.insert_expr(ast.make_lit_int_expr(value, sp), null)
+}
+
+describe "E7 expr lowering: literals, nested ops, and HirFaber witnesses" {
+    test "lowers literals, preserves IntLiteralText & BigInt prefix text, and refuses Regex/Template" {
+        let SynUnitId syn_u ← make_unit_id(1)
+        let TypeUnitId typ_u ← unit_id_new(1)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "lit.fab")
+        let DefId owner ← def_id_new(typ_u, 4096)
+        mut LowerContext ctx ← lower_context_new(ast_store, interner, resolved, owner, "lit.fab", true)
+
+        do {
+            let symbol.SymbolId hex_sym ← interner.intern("0x10_ff")
+            let symbol.SymbolId big_sym ← interner.intern("0xdead_beef_cafe_babe_0001")
+            let symbol.SymbolId rx_sym ← interner.intern("abc")
+            let symbol.SymbolId tpl_sym ← interner.intern("hi §")
+
+            let ExprId e_int ← ast_store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitIntText { value ← 4351 ∷ u64, text ← hex_sym } }, span_mod.span_new(0, 7)), null)
+            let ExprId e_big ← ast_store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitBigInt { text ← big_sym } }, span_mod.span_new(8, 33)), null)
+            let ExprId e_rx ← ast_store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitRegex { text ← rx_sym } }, span_mod.span_new(34, 39)), null)
+            let ExprId e_tpl ← ast_store.insert_expr(ast.expr_node_new(variant LiteralExpr { literal ← variant LitTemplate { text ← tpl_sym } }, span_mod.span_new(40, 46)), null)
+
+            let hir.HirExprId h_int ← lower_expr(mut ctx, e_int)
+            let hir.HirExprId h_big ← lower_expr(mut ctx, e_big)
+            let hir.HirExprId h_rx ← lower_expr(mut ctx, e_rx)
+            let hir.HirExprId h_tpl ← lower_expr(mut ctx, e_tpl)
+
+            let hir.HirExpression n_int ← hir.module_expr(ctx.module, h_int)
+            let hir.HirExpression n_big ← hir.module_expr(ctx.module, h_big)
+            let hir.HirExpression n_rx ← hir.module_expr(ctx.module, h_rx)
+            let hir.HirExpression n_tpl ← hir.module_expr(ctx.module, h_tpl)
+
+            assert pres.presentation_expr_payload_for(ctx.module.presentation, n_int.hir_id) ⊭ none
+            assert pres.presentation_expr_payload_for(ctx.module.presentation, n_big.hir_id) ⊭ none
+            assert ctx.authored_constants.length() ≡ 2
+            assert ctx.authored_constants[0].raw_text ≡ "0x10_ff"
+            assert ctx.authored_constants[1].raw_text ≡ "0xdead_beef_cafe_babe_0001"
+            assert lower_error_count(ctx) ≡ 2
+
+            match n_rx.kind {
+                case hir.HirExpressionKind.Error then assert true
+                default then assert false
+            }
+
+            match n_tpl.kind {
+                case hir.HirExpressionKind.Error then assert true
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "preserves evaluation order, single HirId allocation, and ParenExpr unwrapping" {
+        let SynUnitId syn_u ← make_unit_id(2)
+        let TypeUnitId typ_u ← unit_id_new(2)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(2)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "nested.fab")
+        let DefId owner ← def_id_new(typ_u, 4096)
+        mut LowerContext ctx ← lower_context_new(ast_store, interner, resolved, owner, "nested.fab", true)
+
+        do {
+            # (1 + 2) * 3
+            let ExprId e1 ← push_int(ast_store, 1 ∷ u64, span_mod.span_new(1, 2))
+            let ExprId e2 ← push_int(ast_store, 2 ∷ u64, span_mod.span_new(5, 6))
+            let ExprId e_add ← ast_store.insert_expr(ast.expr_node_new(variant BinaryExpr { op ← OpAdd, lhs ← e1, rhs ← e2 }, span_mod.span_new(1, 6)), null)
+            let ExprId e_paren ← ast_store.insert_expr(ast.expr_node_new(variant ParenExpr { inner ← e_add }, span_mod.span_new(0, 7)), null)
+            let ExprId e3 ← push_int(ast_store, 3 ∷ u64, span_mod.span_new(10, 11))
+            let ExprId e_mul ← ast_store.insert_expr(ast.expr_node_new(variant BinaryExpr { op ← OpMul, lhs ← e_paren, rhs ← e3 }, span_mod.span_new(0, 11)), null)
+
+            let hir.HirExprId h_mul ← lower_expr(mut ctx, e_mul)
+            assert lower_is_ok(ctx)
+            # Exactly 5 HirIds: 1, 2, add, 3, mul (ParenExpr allocates none).
+            assert ctx.hir_id_order.length() ≡ 5
+            assert ctx.hir_id_order[0] ≡ 1
+            assert ctx.hir_id_order[1] ≡ 2
+            assert ctx.hir_id_order[2] ≡ 3
+            assert ctx.hir_id_order[3] ≡ 4
+            assert ctx.hir_id_order[4] ≡ 5
+            assert ctx.allocation_trace[0] ≡ e1.node.raw
+            assert ctx.allocation_trace[1] ≡ e2.node.raw
+            assert ctx.allocation_trace[2] ≡ e_add.node.raw
+            assert ctx.allocation_trace[3] ≡ e3.node.raw
+            assert ctx.allocation_trace[4] ≡ e_mul.node.raw
+            assert h_mul.index ≡ 4
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "preserves Glyph and CoalesceEach presentation marks on operator sugar" {
+        let SynUnitId syn_u ← make_unit_id(3)
+        let TypeUnitId typ_u ← unit_id_new(3)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(3)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "marks.fab")
+        let DefId owner ← def_id_new(typ_u, 4096)
+        mut LowerContext ctx ← lower_context_new(ast_store, interner, resolved, owner, "marks.fab", true)
+
+        do {
+            let ExprId ea ← push_int(ast_store, 1 ∷ u64, span_mod.span_new(0, 1))
+            let ExprId eb ← push_int(ast_store, 2 ∷ u64, span_mod.span_new(4, 5))
+            let ExprId e_cg ← ast_store.insert_expr(ast.expr_node_new(variant BinaryExpr { op ← OpCoalesceEachGlyph, lhs ← ea, rhs ← eb }, span_mod.span_new(0, 5)), null)
+            let ExprId e_max ← ast_store.insert_expr(ast.expr_node_new(variant BinaryExpr { op ← OpMaximum, lhs ← ea, rhs ← eb }, span_mod.span_new(6, 11)), null)
+
+            let hir.HirExprId h_cg ← lower_expr(mut ctx, e_cg)
+            let hir.HirExprId h_max ← lower_expr(mut ctx, e_max)
+            let hir.HirExpression n_cg ← hir.module_expr(ctx.module, h_cg)
+            let hir.HirExpression n_max ← hir.module_expr(ctx.module, h_max)
+
+            assert lower_is_ok(ctx)
+            assert pres.presentation_has_expr_mark(ctx.module.presentation, n_cg.hir_id, pres.CoalesceEach)
+            assert pres.presentation_has_expr_mark(ctx.module.presentation, n_cg.hir_id, pres.Glyph)
+            assert pres.presentation_has_expr_mark(ctx.module.presentation, n_max.hir_id, pres.Glyph)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "lowers OpFourthRoot to nested sqrt().sqrt() with FourthRoot mark on outer call only" {
+        let SynUnitId syn_u ← make_unit_id(6)
+        let TypeUnitId typ_u ← unit_id_new(6)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(6)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "fourth.fab")
+        let DefId owner ← def_id_new(typ_u, 4096)
+        mut LowerContext ctx ← lower_context_new(ast_store, interner, resolved, owner, "fourth.fab", true)
+
+        do {
+            let ExprId e_val ← push_int(ast_store, 16 ∷ u64, span_mod.span_new(4, 6))
+            let ExprId e_q4 ← ast_store.insert_expr(ast.expr_node_new(variant UnaryExpr { op ← OpFourthRoot, operand ← e_val }, span_mod.span_new(0, 6)), null)
+            let hir.HirExprId h_outer ← lower_expr(mut ctx, e_q4)
+            let hir.HirExpression n_outer ← hir.module_expr(ctx.module, h_outer)
+
+            assert lower_is_ok(ctx)
+            assert pres.presentation_has_expr_mark(ctx.module.presentation, n_outer.hir_id, pres.FourthRoot)
+            assert ¬ pres.presentation_has_expr_mark(ctx.module.presentation, n_outer.hir_id, pres.Glyph)
+
+            match n_outer.kind {
+                case MethodCall let recv_outer, method_outer, ?, args_outer, ? {
+                    assert (ctx.module.interner.resolve(method_outer) ⁇ "") ≡ "sqrt"
+                    assert args_outer.length() ≡ 0
+                    let hir.HirExpression n_inner ← hir.module_expr(ctx.module, recv_outer)
+                    assert ¬ pres.presentation_has_expr_mark(ctx.module.presentation, n_inner.hir_id, pres.FourthRoot)
+                    assert ¬ pres.presentation_has_expr_mark(ctx.module.presentation, n_inner.hir_id, pres.Glyph)
+                    assert span_mod.span_eq(n_inner.span, span_mod.span_new(4, 6))
+
+                    match n_inner.kind {
+                        case MethodCall let ?, method_inner, ?, args_inner, ? {
+                            assert (ctx.module.interner.resolve(method_inner) ⁇ "") ≡ "sqrt"
+                            assert args_inner.length() ≡ 0
+                        }
+                        default then assert false
+                    }
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
+describe "E7 #5217 superscript power marker distinction" {
+    test "separates SuperscriptPower, user .power(), and spoofed compiler marker" {
+        let SynUnitId syn_u ← make_unit_id(4)
+        let TypeUnitId typ_u ← unit_id_new(4)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(4)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId x_sym ← interner.intern("x")
+        let symbol.SymbolId power_sym ← interner.intern("power")
+        let symbol.SymbolId spoof_sym ← interner.intern(GLYPH_POWER_MARKER)
+
+        do {
+            # Declare local `x` so IdentExpr resolves cleanly through #5026.
+            let ast.DeclKind x_decl ← variant VarDecl { mutability ← ast.AstMutability.Immutable, await_form ← null, ty ← null, binding ← variant BindIdent { name ← ast.ident_new(x_sym, span_mod.span_new(4, 5)) }, init ← null, compile_time ← false }
+            let ast.StmtNode x_stmt_node ← ast.stmt_node_new(variant DeclStmt { decl ← ast_store.insert_decl(ast.decl_node_new(x_decl, span_mod.span_new(0, 6), [], [], null), null) }, span_mod.span_new(0, 6), [], [], null)
+            let StmtId x_stmt ← ast_store.insert_stmt(x_stmt_node, null)
+            let ast.Program prog ← ast.program_new(syn_u, null, [x_stmt], [], [], span_mod.span_new(0, 6))
+            let resolve.ResolveOutput resolved ← resolve.resolve_unit(ast_store, prog, interner, types, "pow.fab")
+            let DefId owner ← def_id_new(typ_u, 4096)
+            mut LowerContext ctx ← lower_context_new(ast_store, interner, resolved, owner, "pow.fab", true)
+
+            # 1) Superscript syntax: x⁻¹²
+            let ExprId x1 ← push_ident(ast_store, x_sym, span_mod.span_new(10, 11))
+            let ExprId e_sup ← ast.insert_superscript_power(ast_store, x1, ast.superscript_sign_from_negative(true), 12 ∷ u64, span_mod.span_new(11, 16), span_mod.span_new(10, 16), null)
+
+            # 2) User-defined method: x.power(2)
+            let ExprId x2 ← push_ident(ast_store, x_sym, span_mod.span_new(20, 21))
+            let ExprId m_user ← ast_store.insert_expr(ast.make_member_expr(x2, ast.ident_new(power_sym, span_mod.span_new(22, 27)), span_mod.span_new(20, 27)), null)
+            let ExprId arg2 ← push_int(ast_store, 2 ∷ u64, span_mod.span_new(28, 29))
+            let ExprId e_user ← ast_store.insert_expr(ast.make_call_expr(m_user, [], [ast.make_argument(arg2, span_mod.span_new(28, 29))], span_mod.span_new(20, 30)), null)
+
+            # 3) Spoofed compiler marker: x.__faber_glyph_power:direct(2)
+            let ExprId x3 ← push_ident(ast_store, x_sym, span_mod.span_new(40, 41))
+            let ExprId m_spoof ← ast_store.insert_expr(ast.make_member_expr(x3, ast.ident_new(spoof_sym, span_mod.span_new(42, 68)), span_mod.span_new(40, 68)), null)
+            let ExprId arg3 ← push_int(ast_store, 2 ∷ u64, span_mod.span_new(69, 70))
+            let ExprId e_spoof ← ast_store.insert_expr(ast.make_call_expr(m_spoof, [], [ast.make_argument(arg3, span_mod.span_new(69, 70))], span_mod.span_new(40, 71)), null)
+
+            let hir.HirExprId h_sup ← lower_expr(mut ctx, e_sup)
+            let hir.HirExprId h_user ← lower_expr(mut ctx, e_user)
+            let hir.HirExprId h_spoof ← lower_expr(mut ctx, e_spoof)
+
+            let PowerCallKind ∪ none k_sup ← classify_power_method_call(ctx.module, h_sup)
+            let PowerCallKind ∪ none k_user ← classify_power_method_call(ctx.module, h_user)
+            assert k_sup ⊭ none and k_user ⊭ none
+
+            match k_sup {
+                case DirectSuperscript then assert true
+                default then assert false
+            }
+
+            match k_user {
+                case UserMethod then assert true
+                default then assert false
+            }
+
+            let hir.HirExpression n_sup ← hir.module_expr(ctx.module, h_sup)
+            let span_mod.Span ∪ none sup_span ← ctx.member_name_spans.get(n_sup.hir_id.raw)
+            assert sup_span ⊭ none and span_mod.span_eq(sup_span, span_mod.span_new(11, 16))
+            assert normalize_power_glyph_name(GLYPH_POWER_MARKER) ≡ "power"
+            assert normalize_power_glyph_name("power") ≡ "power"
+
+            # Spoofed AST call is explicitly refused with E0774.
+            assert lower_error_count(ctx) ≡ 1
+            let diagnostic.Diagnostic ∪ none err_d ← lower_first_error(ctx)
+            assert err_d ⊭ none and (diagnostic.diagnostic_effective_code(err_d) ⁇ "") ≡ "E0774"
+            assert (diagnostic.arg_value(err_d.args, "reason") ⁇ "") ≡ "spoofed_compiler_power_marker"
+
+            let hir.HirExpression n_spoof ← hir.module_expr(ctx.module, h_spoof)
+            assert ctx.spoofed_power_hirs.get(n_spoof.hir_id.raw) ⁇ false
+
+            # Even a manually crafted un-marked HIR MethodCall with the marker stays SpoofedCompilerMarker.
+            let symbol.SymbolId raw_marker ← hir.module_intern(ctx.module, GLYPH_POWER_MARKER)
+            let TypeId signed_ty ← table.table_primitive(ctx.module.types, table.Signed)
+            let hir.HirExprId h_recv ← hir.module_add_int_literal(mut ctx.module, 3 ∷ u64, signed_ty, span_mod.span_default())
+            let hir.HirExprId h_manual ← hir.module_add_expr(mut ctx.module, variant hir.HirExpressionKind.MethodCall { receiver ← h_recv, method ← raw_marker, type_args ← [], args ← [], err_conv ← null }, null, span_mod.span_default())
+            let PowerCallKind ∪ none k_manual ← classify_power_method_call(ctx.module, h_manual)
+            assert k_manual ⊭ none
+
+            match k_manual {
+                case SpoofedCompilerMarker then assert true
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "explicitly refuses unsupported expression variants with E0774" {
+        let SynUnitId syn_u ← make_unit_id(5)
+        let TypeUnitId typ_u ← unit_id_new(5)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(5)
+        let resolve.ResolveOutput resolved ← make_empty_resolve(ast_store, interner, typ_u, syn_u, "unsup.fab")
+        let DefId owner ← def_id_new(typ_u, 4096)
+        mut LowerContext ctx ← lower_context_new(ast_store, interner, resolved, owner, "unsup.fab", true)
+
+        do {
+            let symbol.SymbolId route_sym ← interner.intern("@app/pkg:op")
+            let ExprId e_route ← ast_store.insert_expr(ast.expr_node_new(variant RouteExpr { route ← route_sym, args ← [] }, span_mod.span_new(0, 12)), null)
+            let ExprId e_left ← push_int(ast_store, 1 ∷ u64, span_mod.span_new(13, 14))
+            let ExprId e_right ← push_int(ast_store, 2 ∷ u64, span_mod.span_new(17, 18))
+            let ExprId e_sq ← ast_store.insert_expr(ast.expr_node_new(variant BinaryExpr { op ← OpSquareBelow, lhs ← e_left, rhs ← e_right }, span_mod.span_new(13, 18)), null)
+
+            let hir.HirExprId h_route ← lower_expr(mut ctx, e_route)
+            let hir.HirExprId h_sq ← lower_expr(mut ctx, e_sq)
+            let hir.HirExpression n_route ← hir.module_expr(ctx.module, h_route)
+            let hir.HirExpression n_sq ← hir.module_expr(ctx.module, h_sq)
+            assert lower_error_count(ctx) ≡ 2
+
+            match n_route.kind {
+                case hir.HirExpressionKind.Error then assert true
+                default then assert false
+            }
+
+            match n_sq.kind {
+                case hir.HirExpressionKind.Error then assert true
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+}
