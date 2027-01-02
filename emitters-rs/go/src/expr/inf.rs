@@ -402,8 +402,14 @@ fn method_fn(codegen: &GoCodegen<'_>, expr: &HirExpression) -> Option<&'static R
     if !is_inf_expr(codegen, expr) {
         return None;
     }
-    let method_id =
-        radix_intrinsics::IntrinsicId::from_canonical_key(codegen.resolve_symbol(*method));
+    let method_name = codegen.resolve_symbol(*method);
+    let method_id = radix_intrinsics::IntrinsicId::from_canonical_key(
+        if method_name == "__faber_glyph_power" {
+            "power"
+        } else {
+            method_name
+        },
+    );
     match (method_id, args.len()) {
         (Some(radix_intrinsics::IntrinsicId::Abs), 0) if is_liftable(codegen, receiver) => {
             Some(&INF_ABS)

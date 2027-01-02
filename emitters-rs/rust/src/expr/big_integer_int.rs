@@ -749,7 +749,12 @@ pub(super) fn method_kind(
     {
         return None;
     }
-    match (IntrinsicId::from_canonical_key(method), args.len()) {
+    let canonical = if method == "__faber_glyph_power" {
+        "power"
+    } else {
+        method
+    };
+    match (IntrinsicId::from_canonical_key(canonical), args.len()) {
         (Some(IntrinsicId::Abs), 0) => Some(Method::Absolute),
         (Some(IntrinsicId::Power), 1) => Some(Method::Power),
         _ => None,

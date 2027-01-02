@@ -9,6 +9,7 @@ pub(in crate::lower) enum ScalarArithOp {
     Div,
     Mod,
     Pow,
+    DirectPow,
     Shl,
     Shr,
 }
@@ -172,27 +173,29 @@ impl FunctionBuilder<'_> {
         args: &[HirCallArg],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let (op, in_place) = match method_name {
-            "divisa" => (ScalarArithOp::Div, false),
-            "divida" => (ScalarArithOp::Div, true),
-            "modulata" => (ScalarArithOp::Mod, false),
-            "modula" => (ScalarArithOp::Mod, true),
-            "power" => (ScalarArithOp::Pow, false),
-            "sinistrata" => (ScalarArithOp::Shl, false),
-            "sinistra" => (ScalarArithOp::Shl, true),
-            "dextrata" => (ScalarArithOp::Shr, false),
-            "dextra" => (ScalarArithOp::Shr, true),
+        let (op, in_place, direct_trap) = match method_name {
+            "divisa" => (ScalarArithOp::Div, false, false),
+            "divida" => (ScalarArithOp::Div, true, false),
+            "modulata" => (ScalarArithOp::Mod, false, false),
+            "modula" => (ScalarArithOp::Mod, true, false),
+            "power" => (ScalarArithOp::Pow, false, false),
+            radix_semantic_core::passes::shared::GLYPH_POWER_MARKER => (ScalarArithOp::DirectPow, false, true),
+            "sinistrata" => (ScalarArithOp::Shl, false, false),
+            "sinistra" => (ScalarArithOp::Shl, true, false),
+            "dextrata" => (ScalarArithOp::Shr, false, false),
+            "dextra" => (ScalarArithOp::Shr, true, false),
             _ => return None,
         };
         let receiver_ty = receiver.ty?;
         let payload_ty = self.method_receiver_payload_id(receiver_ty);
         let normalized = self.normalized_type(payload_ty);
-        let entry = radix_intrinsics::lookup_method_for_type(normalized, method_name, args.len())?;
+        let lookup_name = if direct_trap { "power" } else { method_name };
+        let entry = radix_intrinsics::lookup_method_for_type(normalized, lookup_name, args.len())?;
         if !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric) {
             return None;
         }
-        if op == ScalarArithOp::Pow {
-            return self.lower_potentia(receiver, payload_ty, args, expr);
+        if matches!(op, ScalarArithOp::Pow | ScalarArithOp::DirectPow) {
+            return self.lower_potentia(receiver, payload_ty, args, expr, direct_trap);
         }
         let [arg] = args else {
             return None;
@@ -252,6 +255,7 @@ impl FunctionBuilder<'_> {
         receiver_ty: TypeId,
         args: &[HirCallArg],
         expr: &HirExpression,
+        direct_trap: bool,
     ) -> Option<MirOperand> {
         match self.normalized_type(receiver_ty) {
             Type::Primitive(Primitive::Int | Primitive::Signed)
@@ -261,7 +265,7 @@ impl FunctionBuilder<'_> {
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. } => {
                 if self.device.role.is_some() {
-                    return self.lower_integer_potentia(receiver, receiver_ty, args, expr);
+                    return self.lower_integer_potentia(receiver, receiver_ty, args, expr, direct_trap);
                 }
                 let ty = self.expr_ty(expr)?;
                 let [arg] = args else {
@@ -316,22 +320,36 @@ impl FunctionBuilder<'_> {
                     expr.span,
                 ));
                 let textus = MirType::semantic(self.types.primitive(Primitive::String));
+                let helper_op = if direct_trap {
+                    ScalarArithOp::DirectPow
+                } else {
+                    ScalarArithOp::Pow
+                };
                 let helper = self.push_scalar_arith_helper(
-                    ScalarArithOp::Pow,
+                    helper_op,
                     helper_receiver_ty,
                     helper_arg_ty,
                     ty,
                     textus,
                     expr.span,
                 );
-                self.lower_failable_call(
-                    MirCallee::Function(helper),
-                    vec![base_arg, exponent_arg],
-                    ty,
-                    textus,
-                    None,
-                    expr.span,
-                )
+                if direct_trap {
+                    self.emit_call(
+                        MirCallee::Function(helper),
+                        vec![base_arg, exponent_arg],
+                        ty,
+                        expr.span,
+                    )
+                } else {
+                    self.lower_failable_call(
+                        MirCallee::Function(helper),
+                        vec![base_arg, exponent_arg],
+                        ty,
+                        textus,
+                        None,
+                        expr.span,
+                    )
+                }
             }
             Type::Primitive(Primitive::Float)
             | Type::SizedNumeric(Primitive::Float, _)
@@ -355,6 +373,7 @@ impl FunctionBuilder<'_> {
         receiver_ty: TypeId,
         args: &[HirCallArg],
         expr: &HirExpression,
+        direct_trap: bool,
     ) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
         let [arg] = args else {
@@ -420,8 +439,15 @@ impl FunctionBuilder<'_> {
         self.assign(base_place.clone(), base_start, ty, expr.span);
         self.assign(exponent_place.clone(), exponent_start, exponent_ty, expr.span);
 
-        let done =
-            self.emit_potentia_loop(&accumulator_place, &base_place, &exponent_place, exponent_ty, ty, expr.span);
+        let done = self.emit_potentia_loop(
+            &accumulator_place,
+            &base_place,
+            &exponent_place,
+            exponent_ty,
+            ty,
+            direct_trap,
+            expr.span,
+        );
         self.switch_to(done);
         self.assign(MirPlace::temp(destination), MirOperand::Place(accumulator_place), ty, expr.span);
         Some(MirOperand::Temp(destination))
@@ -522,6 +548,7 @@ impl FunctionBuilder<'_> {
         exponent_place: &MirPlace,
         exponent_ty: MirType,
         ty: MirType,
+        direct_trap: bool,
         span: Span,
     ) -> MirBlockId {
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
@@ -531,7 +558,7 @@ impl FunctionBuilder<'_> {
         let shift = self.fresh_block(span);
         let square = self.fresh_block(span);
         let done = self.fresh_block(span);
-        self.trap_negative_potentia_exponent(exponent_place, loop_check, span);
+        self.trap_negative_potentia_exponent(exponent_place, loop_check, direct_trap, span);
 
         self.switch_to(loop_check);
         let has_exponent = self.binary_temp(
@@ -569,7 +596,7 @@ impl FunctionBuilder<'_> {
         self.switch_to(multiply);
         let acc_val = MirOperand::Place(accumulator_place.clone());
         let base_val = MirOperand::Place(base_place.clone());
-        let product = self.checked_potentia_mul(acc_val, base_val, ty, span);
+        let product = self.checked_potentia_mul(acc_val, base_val, ty, direct_trap, span);
         self.assign(accumulator_place.clone(), product, ty, span);
         self.terminate_current(MirTerminatorKind::Goto(shift), span);
 
@@ -596,15 +623,39 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(square);
         let base_sq = MirOperand::Place(base_place.clone());
-        let squared = self.checked_potentia_mul(base_sq.clone(), base_sq, ty, span);
+        let squared = self.checked_potentia_mul(base_sq.clone(), base_sq, ty, direct_trap, span);
         self.assign(base_place.clone(), squared, ty, span);
         self.terminate_current(MirTerminatorKind::Goto(loop_check), span);
         done
     }
 
+    /// Terminate the current block with `ReturnError` on failable paths, or fatal `Panic` on
+    /// infallible/direct-trap paths.
+    fn terminate_potentia_failure(&mut self, message: MirOperand, direct_trap: bool, span: Span) {
+        if !direct_trap && self.signature.error_ty.is_some() {
+            self.terminate_current(MirTerminatorKind::ReturnError(message), span);
+            return;
+        }
+        let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: numquam },
+            },
+            span,
+        });
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
+    }
+
     /// Branch nonnegative exponents to `proceed`; negative counts return on the error channel when
-    /// `self.signature.error_ty` is set, or panic otherwise.
-    pub(super) fn trap_negative_potentia_exponent(&mut self, exponent: &MirPlace, proceed: MirBlockId, span: Span) {
+    /// `!direct_trap` and `self.signature.error_ty` is set, or panic otherwise.
+    pub(super) fn trap_negative_potentia_exponent(
+        &mut self,
+        exponent: &MirPlace,
+        proceed: MirBlockId,
+        direct_trap: bool,
+        span: Span,
+    ) {
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let negative = self.binary_temp(
             MirBinOp::Lt,
@@ -620,28 +671,21 @@ impl FunctionBuilder<'_> {
         );
         self.switch_to(trap);
         let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.potentia_negative_exponent));
-        if self.signature.error_ty.is_some() {
-            self.terminate_current(MirTerminatorKind::ReturnError(message), span);
-            return;
-        }
-        let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
-        self.append_stmt(MirStatement {
-            kind: MirStatementKind::RuntimeCall {
-                destination: None,
-                call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: numquam },
-            },
-            span,
-        });
-        self.terminate_current(MirTerminatorKind::Unreachable, span);
+        self.terminate_potentia_failure(message, direct_trap, span);
     }
 
-    /// Multiply `a * b` inside `emit_potentia_loop`, returning an overflow error on the error
-    /// channel when `self.signature.error_ty` is set and `ty` is a bounded integer family.
-    fn checked_potentia_mul(&mut self, a: MirOperand, b: MirOperand, ty: MirType, span: Span) -> MirOperand {
-        let int_family = self
-            .signature
-            .error_ty
-            .is_some()
+    /// Multiply `a * b` inside `emit_potentia_loop`, checking overflow for bounded integer
+    /// families when failable or on host/direct-trap paths.
+    fn checked_potentia_mul(
+        &mut self,
+        a: MirOperand,
+        b: MirOperand,
+        ty: MirType,
+        direct_trap: bool,
+        span: Span,
+    ) -> MirOperand {
+        let check_overflow = self.signature.error_ty.is_some() || direct_trap;
+        let int_family = check_overflow
             .then(|| IntFamily::from_type(self.normalized_type(ty.semantic_id())))
             .flatten();
         let wide = match self.normalized_type(ty.semantic_id()) {
@@ -649,7 +693,7 @@ impl FunctionBuilder<'_> {
             | Type::SaturatingWord(width)
             | Type::RangedInt { width, .. }
             | Type::WitnessRangedInt { width, .. }
-                if width.is_wide_int() && self.signature.error_ty.is_some() =>
+                if width.is_wide_int() && check_overflow =>
             {
                 Some(*width)
             }
@@ -876,14 +920,15 @@ impl FunctionBuilder<'_> {
         }
 
         self.switch_to(err_block);
-        self.terminate_current(MirTerminatorKind::ReturnError(overflow_msg), span);
+        self.terminate_potentia_failure(overflow_msg, direct_trap, span);
 
         self.switch_to(ok_block);
         self.binary_temp(MirBinOp::Mul, a, b, ty, span)
     }
 
-    /// Cache a failable scalar arithmetic helper for `divisa`/`divida`, `modulata`/`modula`,
-    /// `potentia`, `sinistrata`/`sinistra`, or `dextrata`/`dextra`.
+    /// Cache a scalar arithmetic helper for `divisa`/`divida`, `modulata`/`modula`,
+    /// `potentia` (failable `Pow` or trapping `DirectPow`), `sinistrata`/`sinistra`,
+    /// or `dextrata`/`dextra`.
     pub(super) fn push_scalar_arith_helper(
         &mut self,
         op: ScalarArithOp,
@@ -902,9 +947,10 @@ impl FunctionBuilder<'_> {
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
         let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
+        let helper_error_ty = (op != ScalarArithOp::DirectPow).then_some(error_ty);
         let mut nested = FunctionBuilder::for_function(
             self.types,
-            Some(error_ty),
+            helper_error_ty,
             Self::clone_context(&self.context),
             id,
             self.device.role,
@@ -955,7 +1001,7 @@ impl FunctionBuilder<'_> {
             ScalarArithOp::Shl | ScalarArithOp::Shr => {
                 nested.emit_checked_scalar_shift(op == ScalarArithOp::Shr, lhs, rhs, receiver_ty, return_ty, span);
             }
-            ScalarArithOp::Pow => {
+            ScalarArithOp::Pow | ScalarArithOp::DirectPow => {
                 let acc_local = nested.next_local_id();
                 nested.storage.locals.push(MirLocalDecl {
                     id: acc_local,
@@ -990,21 +1036,51 @@ impl FunctionBuilder<'_> {
                 nested.assign(acc_place.clone(), acc_start, return_ty, span);
                 nested.assign(base_place.clone(), lhs, return_ty, span);
                 nested.assign(exp_place.clone(), rhs, arg_ty, span);
-                let done = nested.emit_potentia_loop(&acc_place, &base_place, &exp_place, arg_ty, return_ty, span);
+                let done = nested.emit_potentia_loop(
+                    &acc_place,
+                    &base_place,
+                    &exp_place,
+                    arg_ty,
+                    return_ty,
+                    op == ScalarArithOp::DirectPow,
+                    span,
+                );
                 nested.switch_to(done);
                 nested.terminate_current(MirTerminatorKind::Return(Some(MirOperand::Place(acc_place))), span);
             }
         }
 
-        let id = Self::finish_synthetic_function(
-            &mut self.errors,
-            &mut self.synthetics.functions,
-            id,
-            nested,
-            return_ty,
-            error_ty,
-            span,
-        );
+        let id = if let Some(error_ty) = helper_error_ty {
+            Self::finish_synthetic_function(
+                &mut self.errors,
+                &mut self.synthetics.functions,
+                id,
+                nested,
+                return_ty,
+                error_ty,
+                span,
+            )
+        } else {
+            let blocks = nested.finish_blocks();
+            self.errors.extend(nested.errors);
+            self.synthetics.functions.push(MirFunction {
+                id,
+                source: None,
+                name: None,
+                params: nested.storage.params,
+                locals: nested.storage.locals,
+                temps: nested.temps,
+                blocks,
+                return_ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span,
+            });
+            id
+        };
         self.synthetics.helpers.insert(key, id);
         id
     }

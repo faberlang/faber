@@ -618,8 +618,13 @@ fn try_generate_inf_method(
     args: &[HirCallArg],
     writer: &mut CodeWriter,
 ) -> Result<bool, CodegenError> {
+    let canonical = if method == "__faber_glyph_power" {
+        "power"
+    } else {
+        method
+    };
     match (
-        radix_intrinsics::IntrinsicId::from_canonical_key(method),
+        radix_intrinsics::IntrinsicId::from_canonical_key(canonical),
         args,
     ) {
         (Some(radix_intrinsics::IntrinsicId::Abs), []) => {

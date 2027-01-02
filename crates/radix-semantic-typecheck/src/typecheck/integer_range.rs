@@ -507,7 +507,13 @@ impl TypeChecker<'_> {
         name: Symbol,
         args: &[radix_hir::HirCallArg],
     ) -> Option<ExactRange> {
-        let id = radix_intrinsics::IntrinsicId::from_canonical_key(self.interner?.resolve(name))?;
+        let method = self.interner?.resolve(name);
+        let canonical = if method == radix_semantic_core::passes::shared::GLYPH_POWER_MARKER {
+            "power"
+        } else {
+            method
+        };
+        let id = radix_intrinsics::IntrinsicId::from_canonical_key(canonical)?;
         let carrier = self.value_carrier_type(receiver.ty?);
         self.plain_int_width(carrier)?;
         let base = self.exact_host_operand(receiver)?;
@@ -1415,7 +1421,13 @@ impl TypeChecker<'_> {
         args: &[radix_hir::HirCallArg],
         ty: TypeId,
     ) -> Option<ExactRange> {
-        let name = radix_intrinsics::IntrinsicId::from_canonical_key(self.interner?.resolve(name));
+        let method = self.interner?.resolve(name);
+        let canonical = if method == radix_semantic_core::passes::shared::GLYPH_POWER_MARKER {
+            "power"
+        } else {
+            method
+        };
+        let name = radix_intrinsics::IntrinsicId::from_canonical_key(canonical);
         if name == Some(radix_intrinsics::IntrinsicId::Sum) && args.is_empty() {
             let peeled = self
                 .types

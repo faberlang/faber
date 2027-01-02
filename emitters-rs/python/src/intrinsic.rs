@@ -375,6 +375,9 @@ pub(crate) fn intrinsic_id(name: &str) -> Option<IntrinsicId> {
 
 /// Resolve a canonical key only, for sites that never accepted an English alias.
 pub(crate) fn canonical_id(name: &str) -> Option<IntrinsicId> {
+    if name == "__faber_glyph_power" {
+        return Some(IntrinsicId::Power);
+    }
     IntrinsicId::from_canonical_key(name)
 }
 

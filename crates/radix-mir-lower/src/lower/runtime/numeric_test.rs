@@ -58,7 +58,7 @@ fn lower_power(
         span: Span::default(),
     };
     builder
-        .lower_integer_potentia(&receiver, receiver_ty, &[argument], &expr)
+        .lower_integer_potentia(&receiver, receiver_ty, &[argument], &expr, false)
         .expect("integer power lowers");
     let locals = &builder.storage.locals[locals_before..];
     assert_eq!(locals.len(), 3, "accumulator, base, exponent locals");
@@ -558,4 +558,84 @@ fn checked_potentia_mul_uses_wide_limit_type_for_narrow_unsigned_widths() {
             );
         }
     }
+}
+
+#[test]
+fn direct_pow_helper_has_no_error_channel_and_panics_on_overflow_and_negative_exponent() {
+    let types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let direct_builder = lower_arith_helper(&types, ScalarArithOp::DirectPow, int, int, int);
+    let direct_helper = direct_builder
+        .synthetics
+        .functions
+        .last()
+        .expect("direct power helper synthesized");
+    assert!(
+        direct_helper.error_ty.is_none(),
+        "direct power helper must have no alternate error channel"
+    );
+    let panic_messages: Vec<Symbol> = direct_helper
+        .blocks
+        .iter()
+        .flat_map(|block| block.statements.iter())
+        .filter_map(|stmt| match &stmt.kind {
+            MirStatementKind::RuntimeCall {
+                call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args, .. }, ..
+            } => match args.first() {
+                Some(MirOperand::Constant(MirConstant::String(sym))) => Some(*sym),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let has_return_error = direct_helper
+        .blocks
+        .iter()
+        .any(|block| matches!(block.terminator.kind, MirTerminatorKind::ReturnError(_)));
+    assert!(
+        panic_messages.contains(
+            &direct_builder
+                .context
+                .diagnostics
+                .potentia_negative_exponent
+        ),
+        "direct power helper must emit Panic on negative exponent"
+    );
+    assert!(
+        panic_messages.contains(&direct_builder.context.diagnostics.numerus_overflow),
+        "direct power helper must emit Panic on integer overflow"
+    );
+    assert!(!has_return_error, "direct power helper must never emit ReturnError");
+
+    let method_builder = lower_arith_helper(&types, ScalarArithOp::Pow, int, int, int);
+    let method_helper = method_builder
+        .synthetics
+        .functions
+        .last()
+        .expect("method power helper synthesized");
+    assert!(
+        method_helper.error_ty.is_some(),
+        "method power helper must retain its error channel"
+    );
+    let return_error_messages: Vec<Symbol> = method_helper
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.terminator.kind {
+            MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(sym))) => Some(*sym),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        return_error_messages.contains(
+            &method_builder
+                .context
+                .diagnostics
+                .potentia_negative_exponent
+        ),
+        "method power helper must emit ReturnError on negative exponent"
+    );
+    assert!(
+        return_error_messages.contains(&method_builder.context.diagnostics.numerus_overflow),
+        "method power helper must emit ReturnError on integer overflow"
+    );
 }

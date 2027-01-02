@@ -1730,7 +1730,14 @@ fn generate_expr_with_emitter_inner(
         {
             let name = emitter.codegen.resolve_symbol(*method);
             if let Some(kind) = exact_int::exact_method(emitter, receiver, name, args, expr.ty) {
-                exact_int::generate_exact_method(emitter, kind, receiver, args, expr.ty)?;
+                exact_int::generate_exact_method(
+                    emitter,
+                    kind,
+                    receiver,
+                    args,
+                    expr.ty,
+                    name == "__faber_glyph_power",
+                )?;
             }
         }
         HirExpressionKind::MethodCall(receiver, method, type_args, args, conversion) => {

@@ -65,11 +65,11 @@ incipit {
     sit signatus x ← 3
     sit fractus r ← 2.0
     sit d64 d ← 1.5
-    adfirma (x⁰ ⊥ 0) ≡ (x.power(0) ⊥ 0)
-    adfirma (x² ⊥ 0) ≡ (x.power(2) ⊥ 0)
-    adfirma (x¹⁰ ⊥ 0) ≡ (x.power(10) ⊥ 0)
-    adfirma (r⁻¹ ⊥ 0.0) ≡ (r.power(-1) ⊥ 0.0)
-    adfirma (r⁻¹ ⊥ 0.0) ≡ 0.5
-    adfirma (d² ⊥ 0.0) ≡ (d.power(2) ⊥ 0.0)
-    adfirma (d¹⁰ ⊥ 0.0) ≡ (d.power(10) ⊥ 0.0)
+    adfirma x⁰ ≡ (x.power(0) ⊥ 0)
+    adfirma x² ≡ (x.power(2) ⊥ 0)
+    adfirma x¹⁰ ≡ (x.power(10) ⊥ 0)
+    adfirma r⁻¹ ≡ (r.power(-1) ⊥ 0.0)
+    adfirma r⁻¹ ≡ 0.5
+    adfirma d² ≡ (d.power(2) ⊥ 0.0)
+    adfirma d¹⁰ ≡ (d.power(10) ⊥ 0.0)
 }

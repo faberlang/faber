@@ -47,10 +47,10 @@ main {
 
     let signed base ← 3
     let f64 ratio ← 2.0
-    assert (base¹⁰ ⊥ 0) ≡ (base.power(10) ⊥ 0)
-    assert (ratio⁻¹ ⊥ 0.0) ≡ (ratio.power(-1) ⊥ 0.0)
+    assert base¹⁰ ≡ (base.power(10) ⊥ 0)
+    assert ratio⁻¹ ≡ (ratio.power(-1) ⊥ 0.0)
 
-    console.out ⇇ "flip2=§ cyc10=§ base10=§ ratio_inv=§\n"(flip_sq.ordinal(), bound_ten.ordinal(), base¹⁰ ⊥ 0, ratio⁻¹ ⊥ 0.0)
+    console.out ⇇ "flip2=§ cyc10=§ base10=§ ratio_inv=§\n"(flip_sq.ordinal(), bound_ten.ordinal(), base¹⁰, ratio⁻¹)
 }
 
 +++ text stdout

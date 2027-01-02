@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+diagnostics = ["E1137", "E1137", "E1137"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const signed TWO = 2
+
+fn bad_lit(signed x) → signed {
+    return x.power(2)
+}
+
+fn bad_const(signed x) → signed {
+    return x.power(TWO)
+}
+
+fn bad_fold(signed x) → signed {
+    return x.power(1 + 1)
+}

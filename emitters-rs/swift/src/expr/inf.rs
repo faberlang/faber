@@ -639,14 +639,20 @@ pub(super) fn generate_list_sum(
     Ok(())
 }
 
-/// Whether `receiver.power(n)` is the exact power on an `inf` receiver.
+/// Whether `receiver.power(n)` (or direct superscript `x²` / `x⁻¹`) is the exact power on an `inf` receiver.
 pub(super) fn is_inf_potentia(
     codegen: &SwiftCodegen<'_>,
     receiver: &HirExpression,
     method: radix_lexer::Symbol,
     args: &[radix_hir::HirCallArg],
 ) -> bool {
-    IntrinsicId::from_canonical_key(codegen.resolve_symbol(method)) == Some(IntrinsicId::Power)
+    let raw = codegen.resolve_symbol(method);
+    let canonical = if raw == "__faber_glyph_power" {
+        "power"
+    } else {
+        raw
+    };
+    IntrinsicId::from_canonical_key(canonical) == Some(IntrinsicId::Power)
         && args.len() == 1
         && is_inf_expr(codegen, receiver)
         && integer_expr(codegen, &args[0].expr)

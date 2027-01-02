@@ -534,7 +534,10 @@ impl PurityChecker<'_> {
                 .interface_method_readonly
                 .contains(&(iface_def, method));
         }
-        lookup_method_for_type_id(ty, self.types, self.interner.resolve(method), arg_count)
+        let method_name = radix_semantic_core::passes::shared::normalize_power_glyph_name(
+            self.interner.resolve(method),
+        );
+        lookup_method_for_type_id(ty, self.types, method_name, arg_count)
             .is_some_and(|entry| !is_mutating_receiver(entry))
     }
 
@@ -554,7 +557,10 @@ impl PurityChecker<'_> {
         {
             return true;
         }
-        lookup_method_for_type_id(ty, self.types, self.interner.resolve(method), arg_count)
+        let method_name = radix_semantic_core::passes::shared::normalize_power_glyph_name(
+            self.interner.resolve(method),
+        );
+        lookup_method_for_type_id(ty, self.types, method_name, arg_count)
             .is_some_and(is_mutating_receiver)
     }
 }

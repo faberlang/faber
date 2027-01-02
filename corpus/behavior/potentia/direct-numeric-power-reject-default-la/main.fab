@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E1115"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio mala(signatus x) → vacuum {
+    sit _ y ← x² ⊥ 0
+}

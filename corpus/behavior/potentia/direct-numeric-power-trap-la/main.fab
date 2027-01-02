@@ -1,0 +1,28 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "faber:console"
+
+functio vocator_fallibilis(saturatus<u8> x) → saturatus<u8> ⇥ textus {
+    redde x¹⁰
+}
+
+incipit {
+    sit saturatus<u8> magnum ← 200
+
+    fac {
+        sit _ y ← vocator_fallibilis(magnum)
+        console.out ⇇ "inexpectatum=§\n"(y)
+    }
+    cape err {
+        console.out ⇇ "captum=§\n"(err)
+    }
+}

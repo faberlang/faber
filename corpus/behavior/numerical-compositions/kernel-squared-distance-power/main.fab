@@ -1,6 +1,6 @@
 +++ toml
 locale = "en"
-diagnostics = ["E1137", "E0991"]
+diagnostics = ["E0991"]
 summary = "Use a numeric superscript inside the grouped tensor distance reduction."
 
 +++ faber

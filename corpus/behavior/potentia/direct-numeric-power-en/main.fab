@@ -1,0 +1,155 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+const signed TWO = 2
+
+fn pow_signed(signed x) → signed {
+    return x³
+}
+
+fn pow_i8_sq(i8 x) → i16 {
+    return x²
+}
+
+fn pow_u8_cube_store(u8 x) → u8 {
+    return x³
+}
+
+fn pow_i64_ten(i64 x) → inf {
+    return x¹⁰
+}
+
+fn pow_inf_sq(inf x) → inf {
+    return x²
+}
+
+fn pow_wrap_u8(wrapping<u8> x) → wrapping<u8> {
+    return x²
+}
+
+fn pow_sat_u8(saturating<u8> x) → saturating<u8> {
+    return x²
+}
+
+fn pow_d64(d64 x) → d64 {
+    return x²
+}
+
+fn pow_d64_to_i64(d64 x) → i64 {
+    return x² ↦ i64 via half_even
+}
+
+fn pow_f32(f32 x) → f32 {
+    return x⁻¹
+}
+
+fn pow_f64_chain(f64 x) → f64 {
+    return (x²)³
+}
+
+fn pow_method_folded(signed x) → signed ⇥ string {
+    return x.power(TWO) + x.power(1 + 1)
+}
+
+fn maybe_base(bool fail) → signed ⇥ string {
+    if fail then throw "bad base"
+
+    return 4
+}
+
+fn square_maybe(bool fail) → signed ⇥ string {
+    return maybe_base(fail)²
+}
+
+fn next_base(mut list<signed> evals) → signed {
+    evals[0] ← evals[0] + 1
+    return 5
+}
+
+main {
+    assert pow_signed(-3) ≡ -27
+    assert (-3)² ≡ 9
+    assert pow_i8_sq(-12) ≡ 144
+    assert pow_u8_cube_store(3) ≡ 27
+    assert pow_i64_ten(2) ≡ 1024
+    assert pow_inf_sq(123456) ≡ 15241383936
+    assert pow_wrap_u8(200) ≡ 64
+    assert pow_sat_u8(200) ≡ 255
+    let d64 expected_d ← 2.25
+    assert pow_d64(1.5) ≡ expected_d
+    assert pow_d64_to_i64(1.5) ≡ 2
+    assert pow_f32(2.0) ≡ 0.5
+    assert pow_f64_chain(2.0) ≡ 64.0
+    assert 2.0⁻¹² ≻ 0.0
+
+    # IEEE exceptional inputs remain values on direct superscripts.
+    let f64 nan_val ← NaN
+    let f64 pos_inf ← ∞
+    let f64 neg_inf ← -∞
+    let f64 neg_zero ← -0.0
+    assert nan_val⁰ ≡ 1.0
+    assert nan_val².nan()
+    assert pos_inf⁻¹ ≡ 0.0
+    assert neg_inf³.infinite()
+    assert neg_inf³ ≺ 0.0
+    assert neg_zero⁻³.infinite()
+    assert neg_zero⁻³ ≺ 0.0
+    assert 1.0 ÷ neg_zero³ ≺ 0.0
+
+    # Single evaluation on side-effecting receiver.
+    mut list<signed> evals ← [0]
+    assert next_base(mut evals)² ≡ 25
+    assert evals[0] ≡ 1
+
+    # Failable operand propagation still works through direct superscript.
+    assert (square_maybe(false) ⊥ -1) ≡ 16
+    assert (square_maybe(true) ⊥ -1) ≡ -1
+
+    # Explicit .power(n) retains its receiver's error channel and recovery.
+    assert (pow_method_folded(3) ⊥ -1) ≡ 18
+    let saturating<u8> sat_big ← 200
+    let saturating<u8> sat_zero ← 0
+    assert (sat_big.power(10) ⊥ sat_zero) ≡ sat_zero
+
+    mut string caught ← ""
+
+    do {
+        let saturating<u8> ? ← sat_big.power(10)
+        assert false
+    }
+    catch err {
+        caught ← err
+    }
+
+    assert caught ≡ "integer overflow"
+
+    # Explicit .power(n) on `signed` retains its failure channel and widens when exact.
+    let signed big_signed ← 10000000000
+    assert (big_signed.power(2) ⊥ 0) ≻ 0
+
+    let signed neg_exp ← -1
+    let signed signed_base ← 10
+    assert (signed_base.power(neg_exp) ⊥ -1) ≡ -1
+
+    mut string caught_signed ← ""
+
+    do {
+        let _ ? ← signed_base.power(neg_exp)
+        assert false
+    }
+    catch err {
+        caught_signed ← err
+    }
+
+    assert caught_signed ≡ "integer power failed: negative exponent"
+    console.out ⇇ "§ § §\n"(pow_signed(-3), pow_sat_u8(200), pow_f32(2.0))
+}
+
++++ text stdout
+-27 255 0.5

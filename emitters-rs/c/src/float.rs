@@ -284,7 +284,11 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let name = self.names.resolve_symbol(method).to_owned();
         let is_rounding_glyph = name.starts_with("__faber_glyph_round:");
-        let lookup_name = name.strip_prefix("__faber_glyph_round:").unwrap_or(&name);
+        let lookup_name = if name == "__faber_glyph_power" {
+            "power"
+        } else {
+            name.strip_prefix("__faber_glyph_round:").unwrap_or(&name)
+        };
         let Some(entry) = radix_intrinsics::lookup_method_for_type_id(
             receiver_ty,
             self.types,
