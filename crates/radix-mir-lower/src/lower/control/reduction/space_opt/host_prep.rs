@@ -101,27 +101,27 @@ pub struct PreparedHostFactorTables {
 }
 
 #[derive(Clone, Copy)]
-struct ScratchTypes {
-    int_id: TypeId,
-    int_ty: MirType,
-    bool_ty: MirType,
-    void_ty: MirType,
-    int_array_ty: MirType,
-    opt_int_ty: MirType,
-    buffer_ty: MirType,
-    i128_id: Option<TypeId>,
-    mod_i64_id: Option<TypeId>,
+pub(super) struct ScratchTypes {
+    pub(super) int_id: TypeId,
+    pub(super) int_ty: MirType,
+    pub(super) bool_ty: MirType,
+    pub(super) void_ty: MirType,
+    pub(super) int_array_ty: MirType,
+    pub(super) opt_int_ty: MirType,
+    pub(super) buffer_ty: MirType,
+    pub(super) i128_id: Option<TypeId>,
+    pub(super) mod_i64_id: Option<TypeId>,
 }
 
 impl ScratchTypes {
-    fn acc_id(self, width: ProvenIntWidth) -> Result<TypeId, HostPrepDecline> {
+    pub(super) fn acc_id(self, width: ProvenIntWidth) -> Result<TypeId, HostPrepDecline> {
         match width {
             ProvenIntWidth::I32 | ProvenIntWidth::I64 => Ok(self.int_id),
             ProvenIntWidth::I128 => self.i128_id.ok_or(HostPrepDecline::UnsupportedWidth),
         }
     }
 
-    fn acc_ty(self, width: ProvenIntWidth) -> Result<MirType, HostPrepDecline> {
+    pub(super) fn acc_ty(self, width: ProvenIntWidth) -> Result<MirType, HostPrepDecline> {
         self.acc_id(width).map(MirType::semantic)
     }
 }
@@ -181,7 +181,7 @@ fn find_host_scratch_tensor_type(types: &TypeTable, int_id: TypeId) -> Option<Ty
     None
 }
 
-fn resolve_scratch_types(
+pub(super) fn resolve_scratch_types(
     types: &TypeTable,
     cell_width: ProvenIntWidth,
     accumulator_width: ProvenIntWidth,
@@ -911,7 +911,7 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    fn declare_prep_local(&mut self, ty: MirType, mutable: bool, span: Span) -> MirLocalId {
+    pub(super) fn declare_prep_local(&mut self, ty: MirType, mutable: bool, span: Span) -> MirLocalId {
         let id = self.next_local_id();
         self.storage
             .locals
@@ -2118,7 +2118,13 @@ impl FunctionBuilder<'_> {
         Ok(())
     }
 
-    fn emit_convert(&mut self, operand: MirOperand, src_id: TypeId, dst_id: TypeId, span: Span) -> MirOperand {
+    pub(super) fn emit_convert(
+        &mut self,
+        operand: MirOperand,
+        src_id: TypeId,
+        dst_id: TypeId,
+        span: Span,
+    ) -> MirOperand {
         if self.types.equals(src_id, dst_id) {
             return operand;
         }
@@ -2170,7 +2176,7 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    fn emit_recombine_i64_pair(
+    pub(super) fn emit_recombine_i64_pair(
         &mut self,
         lo: MirOperand,
         hi: MirOperand,
@@ -2203,7 +2209,7 @@ impl FunctionBuilder<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn emit_write_factor_cell(
+    pub(super) fn emit_write_factor_cell(
         &mut self,
         buffer_local: MirLocalId,
         cell_index: MirOperand,
