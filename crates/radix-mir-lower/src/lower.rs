@@ -117,6 +117,8 @@ mod space_mapping;
 mod space_mapping_power;
 /// Deterministic, zero-persisted-state recomputation of space-extremum optimizer facts.
 pub mod space_opt_facts;
+/// Read-only compile-time inspection of host whole-space extremum optimization plans.
+pub mod space_opt_inspect;
 mod space_query;
 mod space_sum;
 
@@ -541,6 +543,37 @@ pub fn lower_analyzed_unit(
     unit: AnalyzedModuleApplicationView<'_>,
     options: MirLoweringOptions,
 ) -> Result<LoweredMirUnit<'_>, Vec<MirError>> {
+    lower_analyzed_unit_inner(unit, options, false).map(|(lowered, _)| lowered)
+}
+
+#[doc(hidden)]
+pub use control::reduction::space_opt::{HostPlanDeclineReason, HostSpaceOptDecisionRecord, HostSpaceOptSelection};
+
+/// Lower `unit` and return the host space-extremum planner decisions recorded during actual
+/// MIR lowering, keyed by owning function name (`"main"` for entry, `"Struct.method"` for
+/// methods).
+///
+/// # Errors
+/// Propagates MIR lowering or validation errors from [`lower_analyzed_unit`].
+#[doc(hidden)]
+pub fn collect_actual_lowering_space_opt_decisions(
+    unit: AnalyzedModuleApplicationView<'_>,
+    options: MirLoweringOptions,
+) -> Result<Vec<(String, HostSpaceOptDecisionRecord)>, Vec<MirError>> {
+    lower_analyzed_unit_inner(unit, options, true).map(|(_, decisions)| decisions)
+}
+
+fn lower_analyzed_unit_inner(
+    unit: AnalyzedModuleApplicationView<'_>,
+    options: MirLoweringOptions,
+    collect_space_opt_decisions: bool,
+) -> Result<
+    (
+        LoweredMirUnit<'_>,
+        Vec<(String, control::reduction::space_opt::HostSpaceOptDecisionRecord)>,
+    ),
+    Vec<MirError>,
+> {
     // Lowering-owned extension arena: one clone of the analyzed table per call; every synthesized
     // shape below interns into this table, never into the unit's.
     let mut types = clone_lowering_type_table(unit)?;
@@ -710,9 +743,14 @@ pub fn lower_analyzed_unit(
         deferred_tensor_policies: Vec::new(),
         struct_field_types: None,
         struct_type_params: FxHashMap::default(),
+        collected_space_opt_decisions: collect_space_opt_decisions.then(Vec::new),
     };
     lowerer.lower();
 
+    let collected_decisions = lowerer
+        .collected_space_opt_decisions
+        .take()
+        .unwrap_or_default();
     let lowering_errors = std::mem::take(&mut lowerer.errors);
     if lowering_errors.is_empty() {
         let monomorphize::MonomorphizeOutput {
@@ -838,27 +876,30 @@ pub fn lower_analyzed_unit(
             carried_ranges,
             proven_int_ranges,
         )?;
-        Ok(LoweredMirUnit {
-            interner: lowering_interner,
-            monomorphizations,
-            closure_environments,
-            device_function_metadata,
-            kernel_eligibility_rejections,
-            generic_templates,
-            generic_params,
-            tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata {
-                providers: tensor_edge_policy_providers,
-                generic_limes: tensor_limes_templates,
-                generic_sorts: sort_direction_templates,
-                generic_tensor_policies: tensor_policy_templates,
-                generic_tensor_policy_helpers: tensor_policy_helper_templates,
+        Ok((
+            LoweredMirUnit {
+                interner: lowering_interner,
+                monomorphizations,
+                closure_environments,
+                device_function_metadata,
+                kernel_eligibility_rejections,
+                generic_templates,
+                generic_params,
+                tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata {
+                    providers: tensor_edge_policy_providers,
+                    generic_limes: tensor_limes_templates,
+                    generic_sorts: sort_direction_templates,
+                    generic_tensor_policies: tensor_policy_templates,
+                    generic_tensor_policy_helpers: tensor_policy_helper_templates,
+                },
+                validated,
+                companions: radix_mir::device::MirCompanionMap::default(),
+                imported_device_routes,
+                imported_device_registrations: Vec::new(),
+                display_tokens,
             },
-            validated,
-            companions: radix_mir::device::MirCompanionMap::default(),
-            imported_device_routes,
-            imported_device_registrations: Vec::new(),
-            display_tokens,
-        })
+            collected_decisions,
+        ))
     } else {
         Err(lowering_errors)
     }
@@ -2022,6 +2063,8 @@ struct MirLowerer<'a> {
     struct_field_types: Option<Arc<FxHashMap<DefId, FxHashMap<Symbol, MirType>>>>,
     /// Declaration-ordered type and size parameters for applied field witnesses.
     struct_type_params: FxHashMap<DefId, Vec<Symbol>>,
+    /// Optional collector recording `(owner_function, decision)` during body lowering.
+    collected_space_opt_decisions: Option<Vec<(String, control::reduction::space_opt::HostSpaceOptDecisionRecord)>>,
 }
 
 /// Callable storage/CFG plus diagnostics, generated functions, and closure/device metadata.
@@ -2044,6 +2087,7 @@ struct CallableLoweringParts {
     carried_seeds: FxHashSet<MirValueId>,
     carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
     proven_int_ranges: radix_mir::MirFunctionIntRanges,
+    space_opt_decisions: Vec<control::reduction::space_opt::HostSpaceOptDecisionRecord>,
 }
 
 /// Capture only the coordinates materialized by an authored group head.
@@ -2504,6 +2548,7 @@ impl<'a> MirLowerer<'a> {
             carried_seeds,
             carried_ranges,
             proven_int_ranges,
+            space_opt_decisions,
         } = if let Some(replacement) = self.options.air_forward_bodies.get(&def_id) {
             CallableLoweringParts {
                 params: replacement.params.clone(),
@@ -2523,6 +2568,7 @@ impl<'a> MirLowerer<'a> {
                 carried_seeds: Default::default(),
                 carried_ranges: Vec::new(),
                 proven_int_ranges: Default::default(),
+                space_opt_decisions: Vec::new(),
             }
         } else {
             self.lower_callable_body(
@@ -2539,6 +2585,21 @@ impl<'a> MirLowerer<'a> {
                 },
             )
         };
+        if let Some(out) = &mut self.collected_space_opt_decisions {
+            let owner = match target {
+                CallableLoweringTarget::Function(_) => self.interner.resolve(name).to_owned(),
+                CallableLoweringTarget::Method { strukt, method, .. } => {
+                    format!(
+                        "{}.{}",
+                        self.interner.resolve(strukt.name),
+                        self.interner.resolve(method.func.name)
+                    )
+                }
+            };
+            for decision in space_opt_decisions {
+                out.push((owner.clone(), decision));
+            }
+        }
         // A launched body whose grid result is a whole-grid reduction needs a second, sequential
         // lowering for any device caller, because the grid does not compose into another kernel's
         // lane. Record the pair for `lower_kernel_call_bodies`.
@@ -3046,6 +3107,7 @@ impl<'a> MirLowerer<'a> {
             carried_seeds: builder.carried_seeds,
             carried_ranges: builder.scopes.carried_ranges,
             proven_int_ranges: builder.aux.proven_int_ranges.take(),
+            space_opt_decisions: builder.space_opt_decisions,
         }
     }
 
@@ -3070,7 +3132,16 @@ impl<'a> MirLowerer<'a> {
             reason = "MirFunctionId is u32 by design; lowered function count is bounded by u32::MAX"
         )]
         let parent_function_id = MirFunctionId(self.functions.len() as u32);
-        let (locals, temps, blocks, errors, synthetics, closure_environments, device_function_metadata) = {
+        let (
+            locals,
+            temps,
+            blocks,
+            errors,
+            synthetics,
+            closure_environments,
+            device_function_metadata,
+            space_opt_decisions,
+        ) = {
             let mut builder = FunctionBuilder::for_function(self.types, None, context, parent_function_id, None, None);
             builder.allowed_stored_async =
                 async_surface::linear_stored_async(entry, &builder.context.body_tables.function_params, builder.types);
@@ -3171,8 +3242,14 @@ impl<'a> MirLowerer<'a> {
                 synthetics,
                 closure_environments,
                 device_function_metadata,
+                builder.space_opt_decisions,
             )
         };
+        if let Some(out) = &mut self.collected_space_opt_decisions {
+            for decision in space_opt_decisions {
+                out.push(("main".to_owned(), decision));
+            }
+        }
         self.errors.extend(errors);
         self.closure_environments.extend(closure_environments);
         self.device_function_metadata

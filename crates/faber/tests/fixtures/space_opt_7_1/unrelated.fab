@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
++++ faber
+fn add_two(signed a, signed b) → signed {
+    return a + b
+}
+
+main {
+    let signed total ← add_two(2, 3)
+    assert total ≡ 5
+}

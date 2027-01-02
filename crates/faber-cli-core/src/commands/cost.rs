@@ -75,6 +75,92 @@ pub(crate) struct CostReport {
     /// Omitted when empty to retain the conversion-only JSON shape.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub arithmetic: Vec<IntegerOperationJson>,
+    /// Compile-time space-extremum optimization plan explanations.
+    /// Omitted when empty to retain the v1 JSON shape on unrelated programs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub space_optimizations: Vec<SpaceOptimizationJson>,
+}
+
+/// Compile-time explanation for one whole-space extremum reduction, separating compile-time
+/// facts and decisions from pending runtime guards and unmeasured data-dependent selectivity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SpaceOptimizationJson {
+    pub owner_function: String,
+    pub reduction_hir_id: u32,
+    pub span: CostSpanJson,
+    pub compile_time: SpaceOptimizationCompileTimeJson,
+    pub runtime: SpaceOptimizationRuntimeJson,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SpaceOptimizationCompileTimeJson {
+    pub operator: String,
+    pub space_name: Option<String>,
+    pub rank: Option<usize>,
+    pub extents: Vec<u64>,
+    pub capacity: Option<u64>,
+    pub capacity_text: Option<String>,
+    pub dependencies_evaluated: bool,
+    pub free_axis_indices: Vec<usize>,
+    pub free_axis_names: Vec<String>,
+    pub captured_input_count: usize,
+    pub algebraic_legality: SpaceOptAlgebraicJson,
+    pub numeric_proof: SpaceOptNumericProofJson,
+    pub estimated_bytes: Option<u64>,
+    pub budget_bytes: u64,
+    pub cost_decision: SpaceOptCostJson,
+    pub split_depth: Option<usize>,
+    pub selected_route: &'static str,
+    pub decline_category: Option<&'static str>,
+    pub decline_detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SpaceOptAlgebraicJson {
+    pub status: &'static str,
+    pub source_kind: Option<&'static str>,
+    pub constant_terms: Option<usize>,
+    pub unary_terms: Option<usize>,
+    pub pair_terms: Option<usize>,
+    pub potential_layout_cells: Option<u64>,
+    pub potential_layout_bytes: Option<u64>,
+    pub decline_category: Option<&'static str>,
+    pub blocking_expr_kind: Option<String>,
+    pub blocking_span: Option<CostSpanJson>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SpaceOptNumericProofJson {
+    pub status: &'static str,
+    pub cell_width: Option<&'static str>,
+    pub accumulator_width: Option<&'static str>,
+    pub requires_runtime_preflight: Option<bool>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SpaceOptCostJson {
+    pub status: &'static str,
+    pub direct_work: Option<u64>,
+    pub factored_work: Option<u64>,
+    pub required_bytes: Option<u64>,
+    pub budget_bytes: Option<u64>,
+    pub min_crossover_rows: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SpaceOptimizationRuntimeJson {
+    pub pending_guards: Vec<SpaceOptPendingGuardJson>,
+    pub selectivity: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SpaceOptPendingGuardJson {
+    pub kind: &'static str,
+    pub tensor_count: Option<usize>,
+    pub row_extent: Option<u64>,
+    pub min_rows: Option<u64>,
+    pub pilot_prefixes: Option<u64>,
 }
 
 /// Semantic widths and possible native CLIF routes for one integer operation.
@@ -308,18 +394,26 @@ fn cost_report_for_input_with_policy(
     let config = config.with_diagnostic_policy(effective_policy);
     // The callback's interner and MIR share an identity scope. Resolve names while both are
     // borrowed, so the returned report needs neither the lowering arenas nor a live proof token.
-    let (sites, arithmetic, names) =
-        package::with_lowered_package_mir(&config, &input_path, |lowered| {
-            let sites = cost_sites(&lowered.validated);
-            let arithmetic = integer_operation_sites(&lowered.validated);
-            let mut names = BTreeMap::new();
-            for function in &lowered.validated.program().functions {
-                if let Some(sym) = function.name {
-                    names.insert(function.id.0, lowered.interner.resolve(sym).to_owned());
+    let (sites, arithmetic, names, space_optimizations) =
+        package::with_lowered_package_mir_and_space_opt(
+            &config,
+            &input_path,
+            |lowered, space_opt| {
+                let sites = cost_sites(&lowered.validated);
+                let arithmetic = integer_operation_sites(&lowered.validated);
+                let mut names = BTreeMap::new();
+                for function in &lowered.validated.program().functions {
+                    if let Some(sym) = function.name {
+                        names.insert(function.id.0, lowered.interner.resolve(sym).to_owned());
+                    }
                 }
-            }
-            (sites, arithmetic, names)
-        })
+                let space_optimizations = space_opt
+                    .iter()
+                    .map(space_optimization_json)
+                    .collect::<Vec<_>>();
+                (sites, arithmetic, names, space_optimizations)
+            },
+        )
         .map_err(|diagnostics| (diagnostics, locale_pack))?;
     let (entry_file, entry_source) = entry_source_context(&input_path);
     let mut report = build_report(
@@ -334,6 +428,7 @@ fn cost_report_for_input_with_policy(
         .iter()
         .map(|site| integer_json(site, &names))
         .collect();
+    report.space_optimizations = space_optimizations;
     Ok(report)
 }
 
@@ -384,6 +479,7 @@ pub(crate) fn build_report(
         functions,
         sites: site_views,
         arithmetic: Vec::new(),
+        space_optimizations: Vec::new(),
     }
 }
 
@@ -464,7 +560,380 @@ pub(crate) fn render_human(report: &CostReport) -> String {
         report.package.hot,
     );
     out.push_str(&format!("package: {body}\n"));
+    if !report.space_optimizations.is_empty() {
+        out.push_str("\nspace optimizations:\n");
+        for site in &report.space_optimizations {
+            render_space_optimization_site(&mut out, site);
+        }
+    }
     out
+}
+
+#[cfg(feature = "run")]
+fn space_optimization_json(item: &package::SpaceOptPlanInspection) -> SpaceOptimizationJson {
+    let algebraic_legality = match &item.algebraic_legality {
+        package::SpaceOptAlgebraicStatus::Legal {
+            source_kind,
+            constant_terms,
+            unary_terms,
+            pair_terms,
+            potential_layout_cells,
+            potential_layout_bytes,
+        } => SpaceOptAlgebraicJson {
+            status: "legal",
+            source_kind: Some(source_kind.as_str()),
+            constant_terms: Some(*constant_terms),
+            unary_terms: Some(*unary_terms),
+            pair_terms: Some(*pair_terms),
+            potential_layout_cells: Some(*potential_layout_cells),
+            potential_layout_bytes: *potential_layout_bytes,
+            decline_category: None,
+            blocking_expr_kind: None,
+            blocking_span: None,
+        },
+        package::SpaceOptAlgebraicStatus::Declined {
+            category,
+            blocking_expr_kind,
+            blocking_span,
+        } => SpaceOptAlgebraicJson {
+            status: "declined",
+            source_kind: None,
+            constant_terms: None,
+            unary_terms: None,
+            pair_terms: None,
+            potential_layout_cells: None,
+            potential_layout_bytes: None,
+            decline_category: Some(category.as_str()),
+            blocking_expr_kind: blocking_expr_kind.clone(),
+            blocking_span: blocking_span.map(|span| CostSpanJson {
+                start: span.start,
+                end: span.end,
+            }),
+        },
+    };
+    let numeric_proof = match &item.numeric_proof {
+        package::SpaceOptNumericProofStatus::Proven {
+            cell_width,
+            accumulator_width,
+            requires_runtime_preflight,
+        } => SpaceOptNumericProofJson {
+            status: "proven",
+            cell_width: Some(*cell_width),
+            accumulator_width: Some(*accumulator_width),
+            requires_runtime_preflight: Some(*requires_runtime_preflight),
+            reason: None,
+        },
+        package::SpaceOptNumericProofStatus::Declined { reason } => SpaceOptNumericProofJson {
+            status: "declined",
+            cell_width: None,
+            accumulator_width: None,
+            requires_runtime_preflight: None,
+            reason: Some(reason.clone()),
+        },
+        package::SpaceOptNumericProofStatus::NotEvaluated => SpaceOptNumericProofJson {
+            status: "not-evaluated",
+            cell_width: None,
+            accumulator_width: None,
+            requires_runtime_preflight: None,
+            reason: None,
+        },
+    };
+    let cost_decision = match &item.cost_decision {
+        package::SpaceOptCostStatus::Economic {
+            direct_work,
+            factored_work,
+        } => SpaceOptCostJson {
+            status: "economic",
+            direct_work: Some(*direct_work),
+            factored_work: Some(*factored_work),
+            required_bytes: None,
+            budget_bytes: None,
+            min_crossover_rows: None,
+        },
+        package::SpaceOptCostStatus::Uneconomic {
+            direct_work,
+            factored_work,
+        } => SpaceOptCostJson {
+            status: "uneconomic",
+            direct_work: Some(*direct_work),
+            factored_work: Some(*factored_work),
+            required_bytes: None,
+            budget_bytes: None,
+            min_crossover_rows: None,
+        },
+        package::SpaceOptCostStatus::ScratchBudgetExceeded {
+            required_bytes,
+            budget_bytes,
+        } => SpaceOptCostJson {
+            status: "scratch-budget-exceeded",
+            direct_work: None,
+            factored_work: None,
+            required_bytes: Some(*required_bytes),
+            budget_bytes: Some(*budget_bytes),
+            min_crossover_rows: None,
+        },
+        package::SpaceOptCostStatus::DynamicCrossover { min_crossover_rows } => SpaceOptCostJson {
+            status: "dynamic-crossover",
+            direct_work: None,
+            factored_work: None,
+            required_bytes: None,
+            budget_bytes: None,
+            min_crossover_rows: Some(*min_crossover_rows),
+        },
+        package::SpaceOptCostStatus::UnknownDynamicCost => SpaceOptCostJson {
+            status: "unknown-dynamic-cost",
+            direct_work: None,
+            factored_work: None,
+            required_bytes: None,
+            budget_bytes: None,
+            min_crossover_rows: None,
+        },
+        package::SpaceOptCostStatus::CostOverflow => SpaceOptCostJson {
+            status: "cost-overflow",
+            direct_work: None,
+            factored_work: None,
+            required_bytes: None,
+            budget_bytes: None,
+            min_crossover_rows: None,
+        },
+        package::SpaceOptCostStatus::NotEvaluated => SpaceOptCostJson {
+            status: "not-evaluated",
+            direct_work: None,
+            factored_work: None,
+            required_bytes: None,
+            budget_bytes: None,
+            min_crossover_rows: None,
+        },
+    };
+    let pending_guards = item
+        .pending_runtime_guards
+        .iter()
+        .map(|guard| match guard {
+            package::SpaceOptPendingRuntimeGuard::InputRangePreflight {
+                tensor_count,
+                row_extent,
+            } => SpaceOptPendingGuardJson {
+                kind: "input-range-preflight",
+                tensor_count: Some(*tensor_count),
+                row_extent: Some(*row_extent),
+                min_rows: None,
+                pilot_prefixes: None,
+            },
+            package::SpaceOptPendingRuntimeGuard::MinCrossoverRows { min_rows } => {
+                SpaceOptPendingGuardJson {
+                    kind: "min-crossover-rows",
+                    tensor_count: None,
+                    row_extent: None,
+                    min_rows: Some(*min_rows),
+                    pilot_prefixes: None,
+                }
+            }
+            package::SpaceOptPendingRuntimeGuard::BoundedPilotDenseSwitch { pilot_prefixes } => {
+                SpaceOptPendingGuardJson {
+                    kind: "bounded-pilot-dense-switch",
+                    tensor_count: None,
+                    row_extent: None,
+                    min_rows: None,
+                    pilot_prefixes: Some(*pilot_prefixes),
+                }
+            }
+        })
+        .collect();
+    SpaceOptimizationJson {
+        owner_function: item.owner_function.clone(),
+        reduction_hir_id: item.reduction_hir_id.0,
+        span: CostSpanJson {
+            start: item.span.start,
+            end: item.span.end,
+        },
+        compile_time: SpaceOptimizationCompileTimeJson {
+            operator: item.operator.clone(),
+            space_name: item.space_name.clone(),
+            rank: item.rank,
+            extents: item.extents.clone(),
+            capacity: item.capacity,
+            capacity_text: item.capacity_text.clone(),
+            dependencies_evaluated: item.dependencies_evaluated,
+            free_axis_indices: item.free_axis_indices.clone(),
+            free_axis_names: item.free_axis_names.clone(),
+            captured_input_count: item.captured_input_count,
+            algebraic_legality,
+            numeric_proof,
+            estimated_bytes: item.estimated_bytes,
+            budget_bytes: item.budget_bytes,
+            cost_decision,
+            split_depth: item.split_depth,
+            selected_route: item.selected_route.as_str(),
+            decline_category: item
+                .decline_category
+                .map(package::SpaceOptDeclineCategory::as_str),
+            decline_detail: item.decline_detail.clone(),
+        },
+        runtime: SpaceOptimizationRuntimeJson {
+            pending_guards,
+            selectivity: item.runtime_selectivity,
+        },
+    }
+}
+
+fn render_space_optimization_site(out: &mut String, site: &SpaceOptimizationJson) {
+    let ct = &site.compile_time;
+    let owner = strip_controls(&site.owner_function);
+    let space = ct
+        .space_name
+        .as_deref()
+        .map(strip_controls)
+        .unwrap_or_else(|| "unknown".to_owned());
+    let rank = ct
+        .rank
+        .map_or_else(|| "unknown".to_owned(), |r| r.to_string());
+    let extents = ct
+        .extents
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let capacity = ct
+        .capacity
+        .map(|c| c.to_string())
+        .or_else(|| ct.capacity_text.clone())
+        .unwrap_or_else(|| "unknown".to_owned());
+    let deps = if !ct.dependencies_evaluated {
+        "not-evaluated".to_owned()
+    } else if ct.free_axis_names.is_empty() {
+        "[none]".to_owned()
+    } else {
+        format!(
+            "[{}]",
+            ct.free_axis_names
+                .iter()
+                .map(|name| strip_controls(name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+
+    out.push_str(&format!(
+        "  {owner} span={}..{} op={} space={space} rank={rank} extents=[{extents}] capacity={capacity} deps={deps} captured={}\n",
+        site.span.start, site.span.end, strip_controls(&ct.operator), ct.captured_input_count
+    ));
+
+    let algebraic_summary = if ct.algebraic_legality.status == "legal" {
+        format!(
+            "legal({}, terms={}/{}/{}, layout_cells={}, layout_bytes={})",
+            ct.algebraic_legality.source_kind.unwrap_or("unknown"),
+            ct.algebraic_legality.constant_terms.unwrap_or(0),
+            ct.algebraic_legality.unary_terms.unwrap_or(0),
+            ct.algebraic_legality.pair_terms.unwrap_or(0),
+            ct.algebraic_legality.potential_layout_cells.unwrap_or(0),
+            ct.algebraic_legality
+                .potential_layout_bytes
+                .map_or_else(|| "unknown".to_owned(), |b| b.to_string()),
+        )
+    } else {
+        let mut parts = vec![
+            ct.algebraic_legality
+                .decline_category
+                .unwrap_or("declined")
+                .to_owned(),
+        ];
+        if let Some(kind) = &ct.algebraic_legality.blocking_expr_kind {
+            parts.push(format!("expr={}", strip_controls(kind)));
+        }
+        if let Some(span) = &ct.algebraic_legality.blocking_span {
+            parts.push(format!("span={}..{}", span.start, span.end));
+        }
+        format!("declined({})", parts.join(", "))
+    };
+
+    let numeric_summary = match ct.numeric_proof.status {
+        "proven" => format!(
+            "proven(cell={}, acc={}, preflight={})",
+            ct.numeric_proof.cell_width.unwrap_or("unknown"),
+            ct.numeric_proof.accumulator_width.unwrap_or("unknown"),
+            ct.numeric_proof.requires_runtime_preflight.unwrap_or(false),
+        ),
+        "declined" => format!(
+            "declined({})",
+            ct.numeric_proof
+                .reason
+                .as_deref()
+                .map(strip_controls)
+                .unwrap_or_else(|| "unknown".to_owned())
+        ),
+        _ => "not-evaluated".to_owned(),
+    };
+
+    let cost_summary = match ct.cost_decision.status {
+        "economic" | "uneconomic" => format!(
+            "{}(direct={}, factored={}, est_bytes={}, budget_bytes={})",
+            ct.cost_decision.status,
+            ct.cost_decision.direct_work.unwrap_or(0),
+            ct.cost_decision.factored_work.unwrap_or(0),
+            ct.estimated_bytes
+                .map_or_else(|| "none".to_owned(), |b| b.to_string()),
+            ct.budget_bytes
+        ),
+        "scratch-budget-exceeded" => format!(
+            "scratch-budget-exceeded(required_bytes={}, budget_bytes={})",
+            ct.cost_decision.required_bytes.unwrap_or(0),
+            ct.cost_decision.budget_bytes.unwrap_or(ct.budget_bytes)
+        ),
+        "dynamic-crossover" => format!(
+            "dynamic-crossover(min_rows={}, est_bytes={}, budget_bytes={})",
+            ct.cost_decision.min_crossover_rows.unwrap_or(0),
+            ct.estimated_bytes
+                .map_or_else(|| "none".to_owned(), |b| b.to_string()),
+            ct.budget_bytes
+        ),
+        other => other.to_owned(),
+    };
+
+    let mut compile_line = format!(
+        "    compile-time: algebraic={algebraic_summary} numeric={numeric_summary} cost={cost_summary} route={}",
+        ct.selected_route
+    );
+    if let Some(depth) = ct.split_depth {
+        compile_line.push_str(&format!(" split_depth={depth}"));
+    }
+    if let Some(cat) = ct.decline_category {
+        compile_line.push_str(&format!(" decline={cat}"));
+    }
+    if let Some(detail) = &ct.decline_detail {
+        compile_line.push_str(&format!(" detail=\"{}\"", strip_controls(detail)));
+    }
+    compile_line.push('\n');
+    out.push_str(&compile_line);
+
+    let guards = if site.runtime.pending_guards.is_empty() {
+        "none".to_owned()
+    } else {
+        site.runtime
+            .pending_guards
+            .iter()
+            .map(|guard| match guard.kind {
+                "input-range-preflight" => format!(
+                    "input-range-preflight(tensors={}, row_extent={})",
+                    guard.tensor_count.unwrap_or(0),
+                    guard.row_extent.unwrap_or(0)
+                ),
+                "min-crossover-rows" => format!(
+                    "min-crossover-rows(min_rows={})",
+                    guard.min_rows.unwrap_or(0)
+                ),
+                "bounded-pilot-dense-switch" => format!(
+                    "bounded-pilot-dense-switch(pilot_prefixes={})",
+                    guard.pilot_prefixes.unwrap_or(0)
+                ),
+                other => other.to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    out.push_str(&format!(
+        "    runtime: pending_guards={guards} selectivity={}\n",
+        site.runtime.selectivity
+    ));
 }
 
 /// Serialize compact JSON for contract tests; unlike the CLI, adds no whitespace or final newline.

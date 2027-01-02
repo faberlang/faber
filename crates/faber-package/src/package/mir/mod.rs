@@ -59,6 +59,33 @@ pub fn with_lowered_package_mir<R>(
     radix::program::mir::with_lowered_package_mir(config, input, &faber_mir_seams(), run)
 }
 
+#[cfg(any(feature = "run", feature = "mir-clif"))]
+pub use radix::program::mir::{
+    SpaceOptAlgebraicStatus, SpaceOptCostStatus, SpaceOptDeclineCategory, SpaceOptFactorSourceKind,
+    SpaceOptNumericProofStatus, SpaceOptPendingRuntimeGuard, SpaceOptPlanInspection,
+    SpaceOptRouteKind,
+};
+
+/// Analyze and lower a source package for an external-target inspection callback while also
+/// collecting read-only compile-time space-optimization plan inspections.
+///
+/// # Errors
+/// Returns analysis, qualification, CLI planning, linking, specialization, lowering, validation,
+/// or manifest device-configuration diagnostics before invoking `run`.
+#[cfg(any(feature = "run", feature = "mir-clif"))]
+pub fn with_lowered_package_mir_and_space_opt<R>(
+    config: &Config,
+    input: &Path,
+    run: impl for<'a> FnOnce(&radix::module::mir::LoweredMirUnit<'a>, &[SpaceOptPlanInspection]) -> R,
+) -> Result<R, Vec<Diagnostic>> {
+    radix::program::mir::with_lowered_package_mir_and_space_opt(
+        config,
+        input,
+        &faber_mir_seams(),
+        run,
+    )
+}
+
 /// Inspect validated source-package MIR with external library bodies linked for interpretation.
 ///
 /// # Errors

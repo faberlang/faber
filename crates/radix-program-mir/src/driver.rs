@@ -58,6 +58,8 @@ struct PackageMirPreparation<'a> {
     host_mir_cache: Option<&'a crate::ir_cache::HostMirCacheContext<'a>>,
     /// Whether `qualify_program` has already been applied to `package` by the caller.
     already_qualified: bool,
+    /// Whether to collect read-only compile-time space-optimization plan inspections.
+    collect_space_opt: bool,
 }
 
 /// Convert elapsed wall time to nanoseconds for diagnostic reporting, saturating only at the
@@ -120,6 +122,38 @@ pub fn with_lowered_package_mir<R>(
         PackageMirConsumer::ExternalTarget,
         seams,
         |_, lowered| Ok(run(lowered)),
+    )
+}
+
+/// Analyze and lower a source package for an external target's inspection callback while also
+/// collecting deterministic, read-only compile-time space-optimization plan inspections across all
+/// analyzed package modules.
+///
+/// # Errors
+/// As [`with_lowered_package_mir`].
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
+pub fn with_lowered_package_mir_and_space_opt<R>(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+    run: impl for<'a> FnOnce(
+        &LoweredMirUnit<'a>,
+        &[radix_mir_lower::lower::space_opt_inspect::SpaceOptPlanInspection],
+    ) -> R,
+) -> Result<R, Vec<Diagnostic>> {
+    with_prepared_package_mir_for_consumer_and_space_opt(
+        config,
+        input,
+        &[],
+        CliPlanningMode::Parsed,
+        PackageMirConsumer::ExternalTarget,
+        seams,
+        None,
+        None,
+        true,
+        |_, lowered, space_opt| Ok(run(lowered, space_opt)),
     )
 }
 
@@ -423,6 +457,7 @@ pub fn with_check_lowered_package_mir_from_graph<R>(
             timing: super::MirPreparationTiming::default(),
             host_mir_cache: None,
             already_qualified: false,
+            collect_space_opt: false,
         },
         seams,
         || (seams.device_config_for_input)(&device_input),
@@ -465,6 +500,7 @@ pub fn with_check_lowered_package_mir_qualified<R>(
             timing: super::MirPreparationTiming::default(),
             host_mir_cache: None,
             already_qualified: true,
+            collect_space_opt: false,
         },
         seams,
         || (seams.device_config_for_input)(&device_input),
@@ -503,6 +539,7 @@ pub(super) fn with_interpreted_lowered_package_mir_and_host_mir_cache<R>(
             timing: super::MirPreparationTiming::default(),
             host_mir_cache,
             already_qualified: false,
+            collect_space_opt: false,
         },
         seams,
         || (seams.device_config_for_input)(input),
@@ -784,6 +821,39 @@ fn with_prepared_package_mir_for_consumer<R>(
     host_mir_cache: Option<&crate::ir_cache::HostMirCacheContext<'_>>,
     run: impl for<'a> FnOnce(&PreparedPackageMir<'a>, &LoweredMirUnit<'a>) -> Result<R, Vec<Diagnostic>>,
 ) -> Result<R, Vec<Diagnostic>> {
+    with_prepared_package_mir_for_consumer_and_space_opt(
+        config,
+        input,
+        argumenta,
+        cli_mode,
+        consumer,
+        seams,
+        cli_inspector,
+        host_mir_cache,
+        false,
+        |prepared, lowered, _| run(prepared, lowered),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn with_prepared_package_mir_for_consumer_and_space_opt<R>(
+    config: &Config,
+    input: &Path,
+    argumenta: &[String],
+    cli_mode: CliPlanningMode,
+    consumer: PackageMirConsumer,
+    seams: &MirSeams,
+    cli_inspector: Option<
+        &dyn Fn(&radix_module::driver::AnalyzedModule, &Path) -> Result<(), Vec<Diagnostic>>,
+    >,
+    host_mir_cache: Option<&crate::ir_cache::HostMirCacheContext<'_>>,
+    collect_space_opt: bool,
+    run: impl for<'a> FnOnce(
+        &PreparedPackageMir<'a>,
+        &LoweredMirUnit<'a>,
+        &[radix_mir_lower::lower::space_opt_inspect::SpaceOptPlanInspection],
+    ) -> Result<R, Vec<Diagnostic>>,
+) -> Result<R, Vec<Diagnostic>> {
     // Resolve execution policy before analysis rather than retargeting only the lowered result:
     // target-dependent semantic facts and the eventual execution ABI must describe the same route.
     // External probes keep the caller's target and defer backend admission to emission.
@@ -805,7 +875,7 @@ fn with_prepared_package_mir_for_consumer<R>(
         package_analysis_ns: elapsed_nanoseconds(analysis_start.elapsed()),
         mir_lowering_ns: 0,
     };
-    prepare_package_mir(
+    prepare_package_mir_with_space_opt(
         package,
         PackageMirPreparation {
             config,
@@ -818,6 +888,7 @@ fn with_prepared_package_mir_for_consumer<R>(
             timing,
             host_mir_cache,
             already_qualified: false,
+            collect_space_opt,
         },
         seams,
         || (seams.device_config_for_input)(input),
@@ -825,25 +896,32 @@ fn with_prepared_package_mir_for_consumer<R>(
     )
 }
 
-/// Prepare an analyzed source or loaded graph, then lend both coherent result carriers to `run`.
-/// Qualification precedes CLI planning and linking; kernel-call checking precedes specialization
-/// and namespace rewriting, while original import syntax and target roles are still available.
-/// Lowering merges arenas, then direct-call canonicalization and validation finish the program
-/// before runtime requirements or device configuration are exposed to consumers.
-///
-/// Consumes package analysis and may fill library caches; lowering removes sibling nodes while
-/// merging. Failures return no partially prepared carrier. `device_config` is called only after
-/// MIR succeeds: source callers read manifest policy, loaded callers provide defaults. Error
-/// diagnostics prevent the callback; warning-only package diagnostics do not stop this gate.
-/// They are carried on `PreparedPackageMir::analysis_diagnostics` for the consumer to surface.
-/// The final callback's diagnostic result is returned unchanged, unlike the convenience
-/// wrappers' nested `Ok(R)`.
 fn prepare_package_mir<R>(
-    mut package: AnalyzedProgram,
+    package: AnalyzedProgram,
     preparation: PackageMirPreparation<'_>,
     seams: &MirSeams,
     device_config: impl FnOnce() -> Result<DeviceManifestConfig, Vec<Diagnostic>>,
     run: impl for<'a> FnOnce(&PreparedPackageMir<'a>, &LoweredMirUnit<'a>) -> Result<R, Vec<Diagnostic>>,
+) -> Result<R, Vec<Diagnostic>> {
+    prepare_package_mir_with_space_opt(
+        package,
+        preparation,
+        seams,
+        device_config,
+        |prepared, lowered, _| run(prepared, lowered),
+    )
+}
+
+fn prepare_package_mir_with_space_opt<R>(
+    mut package: AnalyzedProgram,
+    preparation: PackageMirPreparation<'_>,
+    seams: &MirSeams,
+    device_config: impl FnOnce() -> Result<DeviceManifestConfig, Vec<Diagnostic>>,
+    run: impl for<'a> FnOnce(
+        &PreparedPackageMir<'a>,
+        &LoweredMirUnit<'a>,
+        &[radix_mir_lower::lower::space_opt_inspect::SpaceOptPlanInspection],
+    ) -> Result<R, Vec<Diagnostic>>,
 ) -> Result<R, Vec<Diagnostic>> {
     let PackageMirPreparation {
         config,
@@ -856,6 +934,7 @@ fn prepare_package_mir<R>(
         mut timing,
         host_mir_cache,
         already_qualified,
+        collect_space_opt,
     } = preparation;
     let mir_lowering_start = std::time::Instant::now();
     if package
@@ -934,12 +1013,40 @@ fn prepare_package_mir<R>(
             )]
         })?;
     // Lowering removes sibling nodes while merging their arenas. Capture package source paths
-    // first; inspecting the remaining graph afterward would omit those files from image metadata.
+    // and any requested compile-time space-optimization plan inspections first.
     let source_paths = package
         .nodes
         .values()
         .map(|unit| unit.path.clone())
         .collect();
+    let space_opt_inspections = if collect_space_opt {
+        let mut modules: Vec<_> = package.nodes.values().collect();
+        modules.sort_by(|left, right| left.path.cmp(&right.path));
+        let mut collected = Vec::new();
+        for unit in modules {
+            let mut unit_inspections =
+                radix_mir_lower::lower::space_opt_inspect::collect_unit_space_opt_inspections_with_options(
+                    unit.analysis.application_view(),
+                    &radix_mir_lower::lower::space_opt_inspect::SpaceOptInspectOptions {
+                        plan_config: radix_mir_lower::lower::space_opt_inspect::HostPlanConfig::default(),
+                        kernel_lowering: config.kernel_lowering,
+                        air_lanes_as_host: false,
+                        imported_space_methods: std::sync::Arc::default(),
+                    },
+                );
+            unit_inspections.sort_by(|left, right| {
+                left.owner_function
+                    .cmp(&right.owner_function)
+                    .then(left.span.start.cmp(&right.span.start))
+                    .then(left.span.end.cmp(&right.span.end))
+                    .then(left.reduction_hir_id.0.cmp(&right.reduction_hir_id.0))
+            });
+            collected.extend(unit_inspections);
+        }
+        collected
+    } else {
+        Vec::new()
+    };
     let super::lower::PackageUnitOutput::Merged(mut lowered) =
         super::lower::lower_package_units_with_host_mir_cache(
             &mut package,
@@ -990,7 +1097,7 @@ fn prepare_package_mir<R>(
         device_declared: device_config.declared,
         _marker: std::marker::PhantomData,
     };
-    run(&prepared, &lowered)
+    run(&prepared, &lowered, &space_opt_inspections)
 }
 
 /// Inspect the entry's analyzed CLI before lowering, leaving argv parsing to the consumer.
@@ -1193,6 +1300,7 @@ pub(crate) fn with_prepared_package_mir_from_loaded<R>(
             timing: super::MirPreparationTiming::default(),
             host_mir_cache: None,
             already_qualified: false,
+            collect_space_opt: false,
         },
         seams,
         || Ok(DeviceManifestConfig::default()),

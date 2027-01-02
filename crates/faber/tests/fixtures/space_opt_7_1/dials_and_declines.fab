@@ -1,0 +1,92 @@
+space Dials {
+    axis i16 a ∈ 0 ‥ 3
+    axis i16 b ∈ 0 ‥ 3
+    axis i16 c ∈ 0 ‥ 2
+}
+
+space LargeGrid {
+    axis i16 a ∈ 0 ‥ 400
+    axis i16 b ∈ 0 ‥ 400
+}
+
+space Grid654 {
+    axis i16 a ∈ 0 ‥ 6
+    axis i16 b ∈ 0 ‥ 5
+    axis i16 c ∈ 0 ‥ 4
+}
+
+space BoundedGrid {
+    axis i16 a ∈ 0 ‥ 10
+    axis i16 b ∈ 0 ‥ 10
+}
+
+space BoundedRank3 {
+    axis i16 a ∈ 0 ‥ 12
+    axis i16 b ∈ 0 ‥ 4
+    axis i16 c ∈ 0 ‥ 3
+}
+
+fn row_score(tensor<i16, [8, 6]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> tt, signed ia, signed ib, signed ic) → signed {
+    return ∑ from 0 ‥ 8 let r {
+        let i32 u ← ta[[r, ia]] + tb[[r, ib]] + tc[[r, ic]] - tt[[r]]
+        return u * u
+    }
+}
+
+fn cubic_helper(i16 a, i16 b, i16 c) → signed {
+    return a * b * c
+}
+
+@ public
+fn dials_min() → signed {
+    return reduce via min from Dials let p {
+        let i32 s ← p.a + p.b + p.c - 4
+        return s * s
+    }
+}
+
+@ public
+fn cubic_decline() → signed {
+    return reduce via min from Dials let p ∴ p.a * p.b * p.c
+}
+
+@ public
+fn helper_cubic_decline() → signed {
+    return reduce via min from Dials let p ∴ cubic_helper(p.a, p.b, p.c)
+}
+
+@ public
+fn trap_decline() → signed {
+    return reduce via min from Dials let p ∴ 100 / p.a
+}
+
+@ public
+fn budget_decline() → signed {
+    return reduce via min from LargeGrid let p {
+        let i32 s ← p.a + p.b
+        return s * s
+    }
+}
+
+@ public
+fn factored_with_preflight(tensor<i16, [8, 6]> ta, tensor<i16, [8, 5]> tb, tensor<i16, [8, 4]> tc, tensor<i16, [8]> tt) → signed {
+    return reduce via min from Grid654 at [ia, ib, ic] let p ∴ row_score(ta, tb, tc, tt, ia, ib, ic)
+}
+
+@ public
+fn bounded_route() → signed {
+    return reduce via min from BoundedGrid let p {
+        let i32 s ← p.a + p.b
+        return s * s
+    }
+}
+
+@ public
+fn bounded_rank3_route() → signed {
+    return reduce via min from BoundedRank3 let p {
+        let i32 s ← p.a + p.b + p.c
+        return s * s
+    }
+}
+
+main {}

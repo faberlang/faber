@@ -230,7 +230,7 @@ fn mul_u128(a: u128, b: u128) -> Result<u128, HostPlanDeclineReason> {
     a.checked_mul(b).ok_or(HostPlanDeclineReason::CostOverflow)
 }
 
-fn plan_host_factor_layout(
+pub(in crate::lower) fn plan_host_factor_layout(
     extents: &[u64],
     present_unary_axes: &[usize],
     present_pairs: &[(usize, usize)],
@@ -929,7 +929,7 @@ pub fn is_pure_identity_expr(expr: &HirExpression) -> bool {
     is_pure_identity_expr_inner(None, expr)
 }
 
-pub(super) fn is_pure_identity_expr_with_types(types: &TypeTable, expr: &HirExpression) -> bool {
+pub(in crate::lower) fn is_pure_identity_expr_with_types(types: &TypeTable, expr: &HirExpression) -> bool {
     is_pure_identity_expr_inner(Some(types), expr)
 }
 
@@ -946,7 +946,7 @@ enum PlannedFoldSource<'a> {
     },
 }
 
-fn find_expr_in_block(block: &HirBlock, target: HirId) -> Option<&HirExpression> {
+pub(in crate::lower) fn find_expr_in_block(block: &HirBlock, target: HirId) -> Option<&HirExpression> {
     for stmt in &block.statements {
         if let Some(found) = find_expr_in_stmt(stmt, target) {
             return Some(found);
@@ -1026,7 +1026,7 @@ fn find_expr_in_expr(expr: &HirExpression, target: HirId) -> Option<&HirExpressi
     }
 }
 
-fn collect_body_local_defs(block: &HirBlock, out: &mut FxHashSet<DefId>) {
+pub(in crate::lower) fn collect_body_local_defs(block: &HirBlock, out: &mut FxHashSet<DefId>) {
     for stmt in &block.statements {
         if let HirStatementKind::Local(local) = &stmt.kind {
             out.insert(local.def_id);
@@ -1034,7 +1034,7 @@ fn collect_body_local_defs(block: &HirBlock, out: &mut FxHashSet<DefId>) {
     }
 }
 
-fn expr_references_any_def(expr: &HirExpression, forbidden: &FxHashSet<DefId>) -> bool {
+pub(in crate::lower) fn expr_references_any_def(expr: &HirExpression, forbidden: &FxHashSet<DefId>) -> bool {
     match &expr.kind {
         HirExpressionKind::Path(def_id) => forbidden.contains(def_id),
         HirExpressionKind::Unary(_, inner)
@@ -1178,7 +1178,11 @@ fn collect_row_var_tensor_bounds_in_expr(
     }
 }
 
-fn seed_dynamic_row_var_extents_in_block(block: &HirBlock, types: &TypeTable, facts: &mut SafetyInputFacts) {
+pub(in crate::lower) fn seed_dynamic_row_var_extents_in_block(
+    block: &HirBlock,
+    types: &TypeTable,
+    facts: &mut SafetyInputFacts,
+) {
     for stmt in &block.statements {
         match &stmt.kind {
             HirStatementKind::Local(local) => {
@@ -1245,7 +1249,7 @@ fn seed_dynamic_row_var_extents_in_expr(expr: &HirExpression, types: &TypeTable,
     }
 }
 
-fn infer_dynamic_max_rows(
+pub(in crate::lower) fn infer_dynamic_max_rows(
     plan: &RowFactorPlan,
     safety: &SpaceSafetyReport,
     facts: &SafetyInputFacts,
@@ -1361,7 +1365,7 @@ fn preflight_elements_per_row(
     Ok((true, total))
 }
 
-fn build_row_sum_work_source(
+pub(in crate::lower) fn build_row_sum_work_source(
     plan: &RowFactorPlan,
     descriptor: &SpaceLoweringDescriptor,
     proof: &IntegerRangeProof,
@@ -1443,7 +1447,7 @@ fn build_row_sum_work_source(
     ))
 }
 
-fn build_scalar_work_source(
+pub(in crate::lower) fn build_scalar_work_source(
     normalized: &NormalizedQuadratic,
     descriptor: &SpaceLoweringDescriptor,
 ) -> Result<HostWorkSource, HostPlanDeclineReason> {
@@ -2031,4 +2035,86 @@ impl FunctionBuilder<'_> {
         });
         Some(result.operand)
     }
+
+    pub(in crate::lower) fn validate_dynamic_row_extent_readonly(
+        &self,
+        expr: &HirExpression,
+        source_expr_id: HirId,
+    ) -> bool {
+        self.validate_dynamic_row_extent_expr(expr, source_expr_id)
+            .is_ok()
+    }
+
+    pub(in crate::lower) fn can_emit_stream_fold_static_readonly(
+        &self,
+        reduction: ReductionExpr<'_>,
+        candidate: &super::candidate::SpaceExtremumCandidate,
+        descriptor: &SpaceLoweringDescriptor,
+        proof: &IntegerRangeProof,
+    ) -> bool {
+        self.can_emit_stream_fold_static(reduction, candidate, descriptor, proof)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::lower) fn validate_host_prep_scalar_readonly(
+        &self,
+        candidate: &super::candidate::SpaceExtremumCandidate,
+        descriptor: &SpaceLoweringDescriptor,
+        normalized: &NormalizedQuadratic,
+        proof: &IntegerRangeProof,
+        max_scratch_bytes: u64,
+        span: radix_lexer::Span,
+        min_crossover_rows: Option<u64>,
+    ) -> bool {
+        let req = HostFactorPrepRequest {
+            candidate,
+            descriptor,
+            source: HostFactorSource::Scalar(normalized),
+            proof,
+            max_scratch_bytes,
+            span,
+        };
+        self.validate_host_prep_request_with_crossover(&req, min_crossover_rows)
+            .is_ok()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::lower) fn validate_host_prep_row_sum_readonly(
+        &self,
+        candidate: &super::candidate::SpaceExtremumCandidate,
+        descriptor: &SpaceLoweringDescriptor,
+        plan: &RowFactorPlan,
+        dynamic_row_extent_expr: Option<&HirExpression>,
+        proof: &IntegerRangeProof,
+        max_scratch_bytes: u64,
+        span: radix_lexer::Span,
+        min_crossover_rows: Option<u64>,
+    ) -> bool {
+        let req = HostFactorPrepRequest {
+            candidate,
+            descriptor,
+            source: HostFactorSource::RowSum { plan, dynamic_row_extent_expr },
+            proof,
+            max_scratch_bytes,
+            span,
+        };
+        self.validate_host_prep_request_with_crossover(&req, min_crossover_rows)
+            .is_ok()
+    }
+}
+
+pub(in crate::lower) fn prove_row_plan_for_host_with_extent_readonly(
+    candidate: &super::candidate::SpaceExtremumCandidate,
+    plan: &RowFactorPlan,
+    safety: &SpaceSafetyReport,
+    row_extent: u64,
+) -> Option<IntegerRangeProof> {
+    prove_row_plan_for_host_with_extent(candidate, plan, safety, row_extent)
+}
+
+pub(in crate::lower) fn compute_guarded_row_sum_full_ranges_readonly(
+    plan: &RowFactorPlan,
+    proof: &IntegerRangeProof,
+) -> Option<super::range_proof::FactorIntermediateRanges> {
+    compute_guarded_row_sum_full_ranges(plan, proof)
 }
