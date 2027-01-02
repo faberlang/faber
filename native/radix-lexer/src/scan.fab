@@ -1,0 +1,1771 @@
++++ toml
+locale = "en"
+
++++ faber
+# Stateful UTF-8 scanner for identifiers, glyphs, trivia, and operator boundaries (D1 / #5012).
+# Mirrors `crates/radix-lexer/src/{scan,glyphs,lib}.rs` at freeze `d536b5214`.
+# Numeric, quoted, byte, and regex literal bodies dispatch through `LiteralScanner` so
+# `#5013` (`literal.fab`) wires cleanly in `#5021` without rewriting this scanner.
+# Invalid-token lex diagnostics reuse `#5007` with exact catalog phases; `InlineLineComment`
+# (`E0085`) and `RetiredGlyph` (`E0396`/`E0400`/`E0404`/`E0406`/`E0410`) emit tokens for parser claims.
+
+import from "./symbol" let symbol
+import from "./token" let token
+import from "./cursor" let cur
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag
+import from "radix-locale:pack" let pk
+import from "radix-locale:lookup" let lk
+
+@ public
+const string INLINE_COMMENT_ISSUE = "inline_hash_after_code"
+
+@ public
+const string HOMOGLYPH_ISSUE = "homoglyph_did_you_mean"
+
+@ public
+const string LITERAL_UNWIRED_ISSUE = "literal_dispatch_unwired"
+
+@ public
+const u64 MAX_U64 = 18446744073709551615
+
+@ public
+const list<string> MATH_PREFIX_KEYS = ["sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "ln", "abs", "sigmoid", "rsqrt"]
+
+const list<string> LATIN_TOKEN_KEYWORDS = ["discretio", "fixum", "functio", "genus", "iuncta", "implendum", "importa", "modulus", "ordo", "sit", "typus", "columna", "schema", "varia", "ceteri", "errata", "exitus", "generis", "iacit", "immutata", "interna", "captura", "purus", "magnitudo", "signatus", "insignatus", "bits", "verbum", "pagina", "optiones", "privata", "protecta", "publica", "sponte", "apud", "casu", "ceterum", "custodi", "discerne", "elige", "ergo", "fac", "itera", "secus", "si", "sin", "ubi", "perge", "redde", "rumpe", "tacet", "adfirma", "cape", "capta", "iace", "mori", "requirit", "reice", "cede", "clausura", "fiet", "fiunt", "flumen", "exspecta", "falsum", "nulla", "verum", "aut", "et", "vel", "ego", "finge", "implet", "mone", "nota", "scribe", "vide", "argumenta", "incipit", "ad", "ab", "de", "ex", "in", "own", "copy", "axis", "lege", "lineam", "omnia", "gregatim", "idonea", "machina", "praefixum", "insere", "scriptum", "sparge", "ut", "via", "ante", "per", "usque", "erratur", "fragilis", "futurum", "metior", "omitte", "postpara", "postparabit", "praepara", "praeparabit", "proba", "probandum", "repete", "solum", "solum_in", "tag", "temporis", "brevis", "cli", "cursor", "descriptio", "futura", "imperium", "longum", "laxus", "intutus", "lane", "operandus", "optio", "ubique", "conversion", "conversio", "nucleum", "fragment", "nondum", "verte", "nomen", "radix", "faber"]
+
+const list<string> EXPR_VALUE_KEYWORDS = ["verum", "falsum", "nulla"]
+const list<string> DECL_HEAD_KEYWORDS = ["sit", "varia", "fixum"]
+const list<string> COND_OPEN_KEYWORDS = ["si", "sin"]
+const list<string> COND_CLOSE_KEYWORDS = ["ergo", "secus"]
+
+# =========================================================================
+# PUBLIC TYPES & LITERAL DISPATCH BOUNDARY (FOR #5013 / #5021)
+# =========================================================================
+@ public
+enum KeywordSurfaceMode {
+    RegistryDirect,
+    PackAuthoritative
+}
+
+@ public
+enum LiteralKind {
+    LitDoubleString,
+    LitAsciiString,
+    LitBacktickString,
+    LitByteString,
+    LitGuillemetString,
+    LitRegexBody,
+    LitNumber
+}
+
+@ public
+class LiteralResult {
+    let bool handled
+    let token.Token ∪ none emitted
+    let list<diag.Diagnostic> diagnostics
+    let bool has_authored_int
+    let symbol.SymbolId ∪ none authored_int_sym
+}
+
+@ public
+class LiteralScanner {
+    let (LiteralKind, unsigned, u32, cur.Cursor, symbol.Interner) → LiteralResult scan
+}
+
+@ public
+class AuthoredIntEntry {
+    let unsigned start
+    let unsigned end
+    let symbol.SymbolId symbol_id
+}
+
+@ public
+class LexAdvisory {
+    let string code
+    let u32 glyph
+    let string replacement
+    let span_mod.Span span
+}
+
+@ public
+class DeprecatedGlyphSpec {
+    let u32 glyph
+    let string canonical
+    let string replacement
+    let string code
+    let diag.Edition ∪ none retired
+    let diag.Edition ∪ none purged
+}
+
+@ public
+union GlyphLexAction {
+    Canonical {
+        token.TokenKind kind
+        LexAdvisory advisory
+    },
+    Retired {
+        token.TokenKind kind
+        DeprecatedGlyphSpec spec
+    },
+    Purged
+}
+
+@ public
+class LexOptions {
+    let unsigned unit_id
+    let string file
+    let diag.Edition edition
+}
+
+@ public
+class LexResult {
+    let string source
+    let unsigned byte_len
+    let list<token.Token> tokens
+    let list<diag.Diagnostic> diagnostics
+    let list<LexAdvisory> advisories
+    let map<string, string> reader_keyword_latin_keys
+    let map<string, string> reader_math_prefix_keys
+    let map<string, string> reader_keyword_surfaces
+    let map<string, string> reader_type_latin_keys
+    let map<string, string> reader_type_surfaces
+    let string ∪ none reader_pack_id
+    let KeywordSurfaceMode keyword_surface
+    let list<AuthoredIntEntry> authored_int_spellings
+    let symbol.Interner interner
+
+    fn success() → bool {
+        # Match non-error variants instead of `diag.diagnostic_is_error`:
+        # faber 1.44.0 clif-jit mis-lowers `case Error` in `severity_name`
+        # when `token.TokenKind` (which also has `Error`) is linked in.
+        for from self.diagnostics let d {
+            let diag.Severity sev ← d.severity
+
+            match sev {
+                case Warning then pass
+                case Info then pass
+                default then return false
+            }
+        }
+
+        return true
+    }
+}
+
+@ public
+fn default_lex_options() → LexOptions {
+    return LexOptions { unit_id ← 0, file ← "", edition ← Balbus }
+}
+
+@ public
+fn lex_options(unsigned unit_id, string file, diag.Edition edition) → LexOptions {
+    return LexOptions { unit_id ← unit_id, file ← file, edition ← edition }
+}
+
+@ public
+fn literal_unhandled() → LiteralResult {
+    return LiteralResult { handled ← false, emitted ← null, diagnostics ← [], has_authored_int ← false, authored_int_sym ← null }
+}
+
+@ public
+fn literal_handled(token.Token emitted, list<diag.Diagnostic> diagnostics) → LiteralResult {
+    return LiteralResult { handled ← true, emitted ← emitted, diagnostics ← diagnostics, has_authored_int ← false, authored_int_sym ← null }
+}
+
+@ public
+fn literal_handled_int(token.Token emitted, list<diag.Diagnostic> diagnostics, symbol.SymbolId authored_sym) → LiteralResult {
+    return LiteralResult { handled ← true, emitted ← emitted, diagnostics ← diagnostics, has_authored_int ← true, authored_int_sym ← authored_sym }
+}
+
+@ public
+fn keyword_surface_mode_from_pack_id(string ∪ none pack_id) → KeywordSurfaceMode {
+    if pack_id ⊨ none or pack_id ≡ "la" {
+        return RegistryDirect
+    }
+
+    return PackAuthoritative
+}
+
+@ public
+fn keyword_surface_mode_name(KeywordSurfaceMode mode) → string {
+    match mode {
+        case RegistryDirect then return "registry_direct"
+        case PackAuthoritative then return "pack_authoritative"
+    }
+}
+
+@ public
+fn literal_kind_name(LiteralKind kind) → string {
+    match kind {
+        case LitDoubleString then return "double_string"
+        case LitAsciiString then return "ascii_string"
+        case LitBacktickString then return "backtick_string"
+        case LitByteString then return "byte_string"
+        case LitGuillemetString then return "guillemet_string"
+        case LitRegexBody then return "regex_body"
+        case LitNumber then return "number"
+    }
+}
+
+# =========================================================================
+# DEPRECATED / RETIRED GLYPHS (`crates/radix-lexer/src/glyphs.rs`)
+# =========================================================================
+@ public
+fn lookup_deprecated_glyph(u32 scalar) → DeprecatedGlyphSpec ∪ none {
+    switch scalar {
+        case 183 then return DeprecatedGlyphSpec { glyph ← 183, canonical ← "MiddleDot", replacement ← "⋅", code ← "E0396", retired ← Balbus, purged ← null }
+        case 10514 then return DeprecatedGlyphSpec { glyph ← 10514, canonical ← "Maximum", replacement ← "⊔", code ← "E0400", retired ← Balbus, purged ← null }
+        case 10515 then return DeprecatedGlyphSpec { glyph ← 10515, canonical ← "Minimum", replacement ← "⊓", code ← "E0400", retired ← Balbus, purged ← null }
+        case 7488 then return DeprecatedGlyphSpec { glyph ← 7488, canonical ← "Transpose", replacement ← "⊺", code ← "E0410", retired ← Balbus, purged ← null }
+        case 8800 then return DeprecatedGlyphSpec { glyph ← 8800, canonical ← "BangEq", replacement ← "≢", code ← "E0404", retired ← Balbus, purged ← null }
+        case 8804 then return DeprecatedGlyphSpec { glyph ← 8804, canonical ← "LtEq", replacement ← "≼", code ← "E0406", retired ← Balbus, purged ← null }
+        case 8805 then return DeprecatedGlyphSpec { glyph ← 8805, canonical ← "GtEq", replacement ← "≽", code ← "E0406", retired ← Balbus, purged ← null }
+        default then return null
+    }
+}
+
+fn canonical_glyph_token_kind(string canonical) → token.TokenKind {
+    switch canonical {
+        case "MiddleDot" then return variant MiddleDot
+        case "Maximum" then return variant Maximum
+        case "Minimum" then return variant Minimum
+        case "Transpose" then return variant Transpose
+        case "BangEq" then return variant BangEq
+        case "LtEq" then return variant LtEq
+        default then return variant GtEq
+    }
+}
+
+@ public
+fn classify_deprecated_glyph(DeprecatedGlyphSpec spec, diag.Edition edition, span_mod.Span span) → GlyphLexAction {
+    let diag.Edition ∪ none purged_at ← spec.purged
+
+    if purged_at ⊭ none and diag.edition_at_least(edition, purged_at) {
+        return variant Purged
+    }
+
+    let diag.Edition ∪ none retired_at ← spec.retired
+
+    if retired_at ⊭ none and diag.edition_at_least(edition, retired_at) {
+        return variant Retired { kind ← variant RetiredGlyph { canonical ← spec.canonical, code ← spec.code }, spec ← spec }
+    }
+
+    let LexAdvisory adv ← LexAdvisory { code ← spec.code, glyph ← spec.glyph, replacement ← spec.replacement, span ← span }
+    return variant Canonical { kind ← canonical_glyph_token_kind(spec.canonical), advisory ← adv }
+}
+
+# =========================================================================
+# CHARACTER CLASSIFICATION, BIDI, HOMOGLYPHS & NORMALIZATION
+# =========================================================================
+@ public
+fn is_trojan_bidi_control(u32 scalar) → bool {
+    return (scalar ≽ 8234 and scalar ≼ 8238) or (scalar ≽ 8294 and scalar ≼ 8297)
+}
+
+@ public
+fn is_bidi_control(u32 scalar) → bool {
+    if is_trojan_bidi_control(scalar) then return true
+
+    return scalar ∈ [1564, 8206, 8207]
+}
+
+fn is_ascii_control(u32 scalar) → bool {
+    return scalar ≺ 32 or (scalar ≽ 127 and scalar ≼ 159)
+}
+
+fn hex_digit_upper(u32 nibble) → string {
+    switch nibble {
+        case 0 then return "0"
+        case 1 then return "1"
+        case 2 then return "2"
+        case 3 then return "3"
+        case 4 then return "4"
+        case 5 then return "5"
+        case 6 then return "6"
+        case 7 then return "7"
+        case 8 then return "8"
+        case 9 then return "9"
+        case 10 then return "A"
+        case 11 then return "B"
+        case 12 then return "C"
+        case 13 then return "D"
+        case 14 then return "E"
+        default then return "F"
+    }
+}
+
+fn format_unicode_escape(u32 scalar) → string {
+    mut u32 value ← scalar
+    mut list<string> digits ← []
+
+    for ∞ {
+        digits.append(hex_digit_upper(value % 16))
+        value ← value / 16
+
+        if value ≡ 0 and digits.length() ≽ 4 {
+            break
+        }
+    }
+
+    mut string out ← "U+"
+
+    for reverse 0 ‥ digits.length() let i {
+        out ← out + digits[i]
+    }
+
+    return out
+}
+
+fn diagnostic_char(u32 scalar, string raw_text) → string {
+    if is_ascii_control(scalar) or is_bidi_control(scalar) {
+        return format_unicode_escape(scalar)
+    }
+
+    return "'§'"(raw_text)
+}
+
+fn homoglyph_suggestion(u32 scalar) → string ∪ none {
+    switch scalar {
+        case 7511 then return "⊺"
+        case 8868 then return "⊺"
+        case 8226 then return "⋅"
+        case 8729 then return "⋅"
+        case 8728 then return "⊙"
+        case 8214 then return ".rms_norm(...)"
+        case 8741 then return ".rms_norm(...)"
+        case 10178 then return "⊥"
+        case 10877 then return "≼"
+        case 10878 then return "≽"
+        case 10927 then return "≼"
+        case 10928 then return "≽"
+        case 10758 then return "⊔"
+        case 10757 then return "⊓"
+        case 10004 then return "✓"
+        case 10008 then return "✗"
+        case 8871 then return "⊨"
+        case 8943 then return "…"
+        default then return null
+    }
+}
+
+fn superscript_digit_value(u32 scalar) → u64 ∪ none {
+    switch scalar {
+        case 8304 then return 0
+        case 185 then return 1
+        case 178 then return 2
+        case 179 then return 3
+        case 8308 then return 4
+        case 8309 then return 5
+        case 8310 then return 6
+        case 8311 then return 7
+        case 8312 then return 8
+        case 8313 then return 9
+        default then return null
+    }
+}
+
+fn is_superscript_start(u32 scalar) → bool {
+    return scalar ≡ 8315 or superscript_digit_value(scalar) ⊭ none
+}
+
+fn is_operator_non_ascii(u32 scalar) → bool {
+    return scalar ∈ [172, 182, 215, 247, 8229, 8230, 8263, 8592, 8593, 8594, 8595, 8596, 8606, 8608, 8610, 8612, 8614, 8647, 8656, 8658, 8668, 8677, 8704, 8707, 8711, 8712, 8713, 8715, 8716, 8719, 8721, 8726, 8730, 8731, 8732, 8734, 8743, 8744, 8745, 8746, 8756, 8759, 8764, 8773, 8775, 8776, 8777, 8801, 8802, 8826, 8827, 8828, 8829, 8834, 8835, 8838, 8839, 8847, 8848, 8849, 8850, 8851, 8852, 8855, 8856, 8857, 8869, 8872, 8877, 8891, 8901, 8968, 8969, 8970, 8971, 9650, 9651, 9660, 9661, 10003, 10007]
+}
+
+fn is_reserved_non_ident_scalar(u32 scalar) → bool {
+    if scalar ∈ [171, 183, 187, 960, 7488, 7511, 8520, 8868, 8890] then return true
+
+    if is_trojan_bidi_control(scalar) or is_bidi_control(scalar) then return true
+
+    if is_superscript_start(scalar) or is_operator_non_ascii(scalar) then return true
+
+    if lookup_deprecated_glyph(scalar) ⊭ none then return true
+
+    return homoglyph_suggestion(scalar) ⊭ none
+}
+
+fn is_unicode_letter_range(u32 s) → bool {
+    if s ≽ 192 and s ≼ 687 then return true
+
+    if s ≽ 880 and s ≼ 1535 then return true
+
+    if s ≽ 1536 and s ≼ 1791 then return true
+
+    if s ≽ 2304 and s ≼ 2431 then return true
+
+    if s ≽ 3584 and s ≼ 3711 then return true
+
+    if s ≽ 7680 and s ≼ 8191 then return true
+
+    if s ≽ 12352 and s ≼ 12543 then return true
+
+    if s ≽ 19968 and s ≼ 40959 then return true
+
+    if s ≽ 44032 and s ≼ 55203 then return true
+
+    return (s ≽ 65313 and s ≼ 65338) or (s ≽ 65345 and s ≼ 65370)
+}
+
+fn is_ident_start_scalar(u32 scalar) → bool {
+    if (scalar ≽ 65 and scalar ≼ 90) or (scalar ≽ 97 and scalar ≼ 122) or scalar ≡ 95 {
+        return true
+    }
+
+    if scalar ≺ 128 then return false
+
+    if is_reserved_non_ident_scalar(scalar) then return false
+
+    return is_unicode_letter_range(scalar)
+}
+
+fn is_ident_continue_scalar(u32 scalar) → bool {
+    if (scalar ≽ 48 and scalar ≼ 57) or is_ident_start_scalar(scalar) {
+        return true
+    }
+
+    if scalar ≺ 128 then return false
+
+    if is_reserved_non_ident_scalar(scalar) then return false
+
+    if scalar ≽ 768 and scalar ≼ 879 then return true
+
+    return scalar ≽ 65296 and scalar ≼ 65305
+}
+
+# Lightweight compatibility folding covering ASCII fast path, fullwidth ASCII,
+# and common ligatures. Full UTS #15 NFKC tables are a bounded follow-up.
+fn fold_nfkc_compat(u32 scalar, string raw_piece) → string {
+    if scalar ≽ 65281 and scalar ≼ 65374 {
+        let u8 ascii_byte ↤ (scalar - 65248) ⊥ 0
+        let list<b8> one ← [ascii_byte ↦ b8]
+        let string ch ↤ one ⊥ raw_piece
+        return ch
+    }
+
+    switch scalar {
+        case 64256 then return "ff"
+        case 64257 then return "fi"
+        case 64258 then return "fl"
+        case 64259 then return "ffi"
+        case 64260 then return "ffl"
+        default then return raw_piece
+    }
+}
+
+fn normalize_identifier(string raw) → string {
+    let list<b8> bytes ↤ raw
+    mut bool needs_fold ← false
+
+    for from bytes let b {
+        let u8 v ↤ b
+
+        if v ≽ 128 {
+            needs_fold ← true
+            break
+        }
+    }
+
+    if ¬ needs_fold then return raw
+
+    let cur.Cursor local_cur ← cur.cursor_from_bytes(bytes)
+    mut string out ← ""
+
+    for ∞ {
+        let cur.CursorStep ∪ none step ← local_cur.advance()
+
+        if step ⊨ none then break
+
+        let string piece ← local_cur.slice_text(step.start, step.end) ⁇ ""
+        out ← out + fold_nfkc_compat(step.scalar, piece)
+    }
+
+    return out
+}
+
+fn trim_end_ascii_ws(string text) → string {
+    let list<b8> bytes ↤ text
+    mut unsigned end ← bytes.length()
+
+    for ∞ while end ≻ 0 {
+        let u8 b ↤ bytes[end - 1]
+
+        if b ≢ 32 and b ≢ 9 {
+            break
+        }
+
+        end ↓
+    }
+
+    if end ≡ bytes.length() then return text
+
+    let list<b8> trimmed ← bytes.slice(0, end) ⊥ []
+    let string out ↤ trimmed ⊥ ""
+    return out
+}
+
+# =========================================================================
+# OPERATOR MAPPING (`crates/radix-lexer/src/scan.rs:scan_operator`)
+# =========================================================================
+fn scan_operator_ascii(cur.Cursor c, u32 scalar) → token.TokenKind ∪ none {
+    switch scalar {
+        case 46 then return variant Dot
+        case 43 then return variant Plus
+        case 42 then return variant Star
+        case 37 then return variant Percent
+        case 45 then return variant Minus
+        case 61 then return variant Eq
+        case 60 then return variant LtAscii
+        case 62 then return variant GtAscii
+        case 33 {
+            if c.eat_byte(91 ∷ u8) then return variant BangBracket
+
+            if c.eat_byte(40 ∷ u8) then return variant BangParen
+
+            return variant Bang
+        }
+        case 63 {
+            if c.eat_byte(91 ∷ u8) then return variant QuestionBracket
+
+            if c.eat_byte(40 ∷ u8) then return variant QuestionParen
+
+            return variant Question
+        }
+        default then return null
+    }
+}
+
+fn scan_operator_arrows_and_sets(u32 scalar) → token.TokenKind ∪ none {
+    switch scalar {
+        case 8229 then return variant DotDot
+        case 8230 then return variant Ellipsis
+        case 8743 then return variant BitwiseAnd
+        case 8744 then return variant BitwiseOr
+        case 8891 then return variant BitwiseXor
+        case 8764 then return variant BitwiseNot
+        case 172 then return variant LogicalNot
+        case 8656 then return variant BitwiseShl
+        case 8658 then return variant BitwiseShr
+        case 8647 then return variant Transfer
+        case 8668 then return variant SinkInto
+        case 8614 then return variant Conversio
+        case 8612 then return variant ConversioAssign
+        case 8608 then return variant ConversioShaped
+        case 8606 then return variant ConversioShapedAssign
+        case 8610 then return variant AwaitAssign
+        case 8592 then return variant Assign
+        case 8593 then return variant PostInc
+        case 8594 then return variant Arrow
+        case 8595 then return variant PostDec
+        case 8596 then return variant RelationArrow
+        case 8677 then return variant ExitArrow
+        case 8746 then return variant Cup
+        case 8745 then return variant Cap
+        case 8726 then return variant SetMinus
+        case 8712 then return variant ElementOf
+        case 8713 then return variant NotElementOf
+        case 8715 then return variant ContainsMember
+        case 8716 then return variant NotContainsMember
+        case 8834 then return variant Subset
+        case 8838 then return variant SubsetEq
+        case 8835 then return variant Supset
+        case 8839 then return variant SupsetEq
+        default then return null
+    }
+}
+
+fn scan_operator_math_and_cmp(u32 scalar) → token.TokenKind ∪ none {
+    switch scalar {
+        case 8970 then return variant FloorOpen
+        case 8971 then return variant FloorClose
+        case 8968 then return variant CeilOpen
+        case 8969 then return variant CeilClose
+        case 9650 then return variant TriangleUpFilled
+        case 9660 then return variant TriangleDownFilled
+        case 9651 then return variant TriangleUpHollow
+        case 9661 then return variant TriangleDownHollow
+        case 8759 then return variant Verte
+        case 8901 then return variant MiddleDot
+        case 215 then return variant Cross
+        case 8855 then return variant CircledTimes
+        case 8857 then return variant CircledDot
+        case 8856 then return variant CircledDivide
+        case 247 then return variant Obelus
+        case 8730 then return variant RadicalSqrt
+        case 8731 then return variant RadicalCbrt
+        case 8732 then return variant RadicalFourth
+        case 8852 then return variant Maximum
+        case 8851 then return variant Minimum
+        case 8734 then return variant Infinity
+        case 8711 then return variant Nabla
+        case 8721 then return variant Sigma
+        case 8719 then return variant PiHead
+        case 8704 then return variant ForAll
+        case 8707 then return variant Exists
+        case 8756 then return variant Therefore
+        case 8826 then return variant Lt
+        case 8827 then return variant Gt
+        case 8801 then return variant EqEq
+        case 8802 then return variant BangEq
+        case 8872 then return variant Satisfies
+        case 8877 then return variant NotSatisfies
+        case 8773 then return variant ApproxEq
+        case 8775 then return variant ApproxNotEq
+        case 8776 then return variant FuzzyEq
+        case 8777 then return variant FuzzyNotEq
+        case 8828 then return variant LtEq
+        case 8829 then return variant GtEq
+        case 8847 then return variant SquareBelow
+        case 8849 then return variant SquareBelowEq
+        case 8848 then return variant SquareAbove
+        case 8850 then return variant SquareAboveEq
+        case 8869 then return variant UpTack
+        case 10003 then return variant Check
+        case 10007 then return variant Ballot
+        case 8263 then return variant Coalesce
+        case 182 then return variant Pilcrow
+        default then return null
+    }
+}
+
+fn scan_operator_punct(u32 scalar) → token.TokenKind ∪ none {
+    switch scalar {
+        case 40 then return variant LParen
+        case 41 then return variant RParen
+        case 123 then return variant LBrace
+        case 125 then return variant RBrace
+        case 91 then return variant LBracket
+        case 93 then return variant RBracket
+        case 44 then return variant Comma
+        case 58 then return variant Colon
+        case 59 then return variant Semicolon
+        case 64 then return variant At
+        default then return null
+    }
+}
+
+fn scan_operator(cur.Cursor c, u32 scalar) → token.TokenKind ∪ none {
+    let token.TokenKind ∪ none asc ← scan_operator_ascii(c, scalar)
+
+    if asc ⊭ none then return asc
+
+    let token.TokenKind ∪ none arr ← scan_operator_arrows_and_sets(scalar)
+
+    if arr ⊭ none then return arr
+
+    return scan_operator_math_and_cmp(scalar)
+}
+
+# =========================================================================
+# STATEFUL SCANNER (`Lexer`)
+# =========================================================================
+enum Delimiter {
+    Paren,
+    Bracket,
+    Brace
+}
+
+fn token_counts_as_line_code(token.TokenKind kind) → bool {
+    match kind {
+        case Newline then return false
+        case LineComment let ? then return false
+        case InlineLineComment let ? then return false
+        default then return true
+    }
+}
+
+fn init_math_prefix_keys(pk.LocalePack ∪ none pack) → map<string, string> {
+    mut map<string, string> out ← empty
+    let pk.LocalePack ∪ none ? ← pack
+
+    # Mirrors Rust `pack.intrinsic_spelling(key).unwrap_or(key)`.
+    # `#5009` LocalePack does not yet expose `intrinsic_spelling`; never read
+    # `keywords_by_id` here (Latin `sin` is the `elif` keyword, not sine).
+    for from MATH_PREFIX_KEYS let key {
+        out[key] ← key
+    }
+
+    return out
+}
+
+fn init_keyword_surfaces(pk.LocalePack ∪ none pack) → map<string, string> {
+    mut map<string, string> out ← empty
+
+    if pack ⊨ none then return out
+
+    for ref pack.keywords_by_id let key {
+        let string ∪ none spelling ← pack.keywords_by_id.get(key)
+
+        if spelling ⊭ none {
+            out[key] ← spelling
+        }
+    }
+
+    return out
+}
+
+fn init_type_surfaces(pk.LocalePack ∪ none pack) → map<string, string> {
+    mut map<string, string> out ← empty
+
+    if pack ⊨ none then return out
+
+    for ref pack.types_by_id let key {
+        let string ∪ none spelling ← pack.types_by_id.get(key)
+
+        if spelling ⊭ none {
+            out[key] ← spelling
+        }
+    }
+
+    return out
+}
+
+fn make_flat_diag(LexOptions options, string code, diag.LexErrorKind ∪ none lex_kind, unsigned start, unsigned end, list<diag.DiagnosticArg> args) → diag.Diagnostic {
+    let diag.CatalogEntry ∪ none entry ← diag.lookup_lex_parse_entry(code)
+    let diag.DiagnosticPhase phase ← when entry ⊭ none then entry.phase else diag.DiagnosticPhase.Lex
+    let diag.Diagnostic base ← diag.diagnostic_from_flat_id(code, phase) ⁇ diag.diagnostic_error(phase)
+    let diag.Diagnostic with_code ← diag.diagnostic_with_code(diag.diagnostic_with_diagnostic_id(base, code), code)
+    let diag.Diagnostic with_kind ← when lex_kind ⊭ none then diag.diagnostic_with_lex_kind(with_code, lex_kind) else with_code
+    let diag.Diagnostic with_args ← diag.diagnostic_with_args(with_kind, args)
+    return diag.diagnostic_with_file_span(with_args, options.unit_id, options.file, span_mod.span_new(start, end))
+}
+
+class ScannerState {
+    let string source
+    let LexOptions options
+    let pk.LocalePack ∪ none pack
+    let LiteralScanner ∪ none literal_scanner
+    let KeywordSurfaceMode keyword_surface
+    mut cur.Cursor cursor
+    mut symbol.Interner interner
+    mut list<token.Token> tokens
+    mut list<diag.Diagnostic> diagnostics
+    mut list<LexAdvisory> advisories
+    mut map<string, string> reader_keyword_latin_keys
+    mut map<string, string> reader_math_prefix_keys
+    mut map<string, string> reader_keyword_surfaces
+    mut map<string, string> reader_type_latin_keys
+    mut map<string, string> reader_type_surfaces
+    mut list<AuthoredIntEntry> authored_int_spellings
+    mut bool line_has_code
+    mut list<Delimiter> delimiters
+    mut unsigned ∪ none condition_head_depth
+    mut bool last_non_trivia_ends_expr
+}
+
+fn scanner_new(string source, pk.LocalePack ∪ none pack, LexOptions options, LiteralScanner ∪ none literal_scanner) → ScannerState {
+    let string ∪ none pack_id ← when pack ⊭ none then pack.id else null
+    return ScannerState { source ← source, options ← options, pack ← pack, literal_scanner ← literal_scanner, keyword_surface ← keyword_surface_mode_from_pack_id(pack_id), cursor ← cur.cursor_from_source(source), interner ← symbol.interner_new(options.unit_id), tokens ← [], diagnostics ← [], advisories ← [], reader_keyword_latin_keys ← empty, reader_math_prefix_keys ← init_math_prefix_keys(pack), reader_keyword_surfaces ← init_keyword_surfaces(pack), reader_type_latin_keys ← empty, reader_type_surfaces ← init_type_surfaces(pack), authored_int_spellings ← [], line_has_code ← false, delimiters ← [], condition_head_depth ← null, last_non_trivia_ends_expr ← false }
+}
+
+fn scanner_emit_error(mut ScannerState state, string code, diag.LexErrorKind lex_kind, unsigned start, unsigned end, list<diag.DiagnosticArg> args) → void {
+    state.diagnostics.append(make_flat_diag(state.options, code, lex_kind, start, end, args))
+}
+
+fn scanner_emit_bidi_error(mut ScannerState state, u32 scalar, unsigned start, unsigned end) → void {
+    let list<diag.DiagnosticArg> args ← [diag.arg_new("char", format_unicode_escape(scalar))]
+    scanner_emit_error(mut state, "E1887", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+}
+
+fn scanner_check_bidi_range(mut ScannerState state, unsigned range_start, unsigned range_end) → void {
+    mut cur.Cursor sub ← cur.cursor_from_bytes(state.cursor.bytes)
+    sub.offset ← range_start
+
+    for ∞ {
+        if sub.pos() ≽ range_end then break
+
+        let cur.CursorStep ∪ none step ← sub.advance()
+
+        if step ⊨ none then break
+
+        if step.valid and is_trojan_bidi_control(step.scalar) {
+            scanner_emit_bidi_error(mut state, step.scalar, step.start, step.end)
+        }
+    }
+}
+
+fn scanner_latin_key_for_word(ScannerState state, string word) → string ∪ none {
+    let string ∪ none recorded ← state.reader_keyword_latin_keys.get(word)
+
+    if recorded ⊭ none then return recorded
+
+    if state.pack ⊨ none then return word
+
+    return null
+}
+
+fn scanner_token_ends_expr(ScannerState state, token.TokenKind kind) → bool {
+    match kind {
+        case Ident let symbol_id {
+            let string word ← state.interner.resolve(symbol_id) ⁇ ""
+            let string ∪ none key ← state.reader_keyword_latin_keys.get(word)
+
+            if key ⊨ none then return true
+
+            return key ∈ EXPR_VALUE_KEYWORDS
+        }
+        case Integer let ? then return true
+        case BigInteger let ? then return true
+        case FloatText let ?, ? then return true
+        case Infinity then return true
+        case MathAtomVal let ? then return true
+        case StringLit let ? then return true
+        case AsciiString let ? then return true
+        case BacktickString let ? then return true
+        case BytesString let ? then return true
+        case RegexString let ? then return true
+        case RParen then return true
+        case RBracket then return true
+        case RBrace then return true
+        case Transpose then return true
+        case Imaginary then return true
+        case SuperscriptInt let ?, ? then return true
+        default then return false
+    }
+}
+
+fn scanner_update_ident_condition(mut ScannerState state, symbol.SymbolId symbol_id) → void {
+    let string word ← state.interner.resolve(symbol_id) ⁇ ""
+    let string ∪ none key ← scanner_latin_key_for_word(state, word)
+
+    if key ⊨ none then return
+
+    let unsigned depth ← state.delimiters.length()
+
+    if key ∈ COND_CLOSE_KEYWORDS {
+        if state.condition_head_depth ⊭ none and state.condition_head_depth ≡ depth {
+            state.condition_head_depth ← null
+        }
+
+        return
+    }
+
+    if key ∈ COND_OPEN_KEYWORDS {
+        state.condition_head_depth ← depth
+    }
+}
+
+fn scanner_pop_delimiter(mut ScannerState state, bool inclusive_close) → void {
+    if state.delimiters.length() ≻ 0 {
+        let _ ? ← state.delimiters.remove_last()
+    }
+
+    let unsigned ∪ none cond_depth ← state.condition_head_depth
+
+    if cond_depth ⊨ none then return
+
+    let unsigned depth ← state.delimiters.length()
+
+    if (inclusive_close and depth ≼ cond_depth) or (¬ inclusive_close and depth ≺ cond_depth) {
+        state.condition_head_depth ← null
+    }
+}
+
+fn scanner_update_delimiters(mut ScannerState state, token.TokenKind kind) → void {
+    match kind {
+        case LParen then state.delimiters.append(Paren)
+        case LBracket then state.delimiters.append(Bracket)
+        case LBrace {
+            if state.condition_head_depth ⊭ none and state.condition_head_depth ≡ state.delimiters.length() {
+                state.condition_head_depth ← null
+            }
+
+            state.delimiters.append(Brace)
+        }
+        case RParen then scanner_pop_delimiter(mut state, false)
+        case RBracket then scanner_pop_delimiter(mut state, false)
+        case RBrace then scanner_pop_delimiter(mut state, true)
+        case Semicolon {
+            if state.condition_head_depth ⊭ none and state.condition_head_depth ≡ state.delimiters.length() {
+                state.condition_head_depth ← null
+            }
+        }
+        case Ident let symbol_id then scanner_update_ident_condition(mut state, symbol_id)
+        default then pass
+    }
+}
+
+fn scanner_emit_token(mut ScannerState state, token.TokenKind kind, unsigned start) → void {
+    if token_counts_as_line_code(kind) {
+        state.line_has_code ← true
+    }
+
+    scanner_update_delimiters(mut state, kind)
+
+    if ¬ token.kind_is_trivia(kind) {
+        state.last_non_trivia_ends_expr ← scanner_token_ends_expr(state, kind)
+    }
+
+    state.tokens.append(token.token_new(kind, start, state.cursor.pos()))
+}
+
+fn scanner_emit_invalid(mut ScannerState state, unsigned start) → void {
+    let token.Token inv ← token.token_invalid(start, state.cursor.pos())
+    scanner_emit_token(mut state, inv.kind, start)
+}
+
+fn scanner_emit_line_break(mut ScannerState state, unsigned start) → void {
+    state.line_has_code ← false
+    scanner_emit_token(mut state, variant Newline, start)
+}
+
+fn scanner_keyword_or_ident(mut ScannerState state, string text) → token.TokenKind {
+    if text ≡ "_" {
+        return variant Underscore { symbol_id ← state.interner.intern_normalized(text) }
+    }
+
+    let pk.LocalePack ∪ none pack ← state.pack
+
+    if pack ⊨ none {
+        if text ∈ LATIN_TOKEN_KEYWORDS {
+            state.reader_keyword_latin_keys[text] ← text
+        }
+
+        return variant Ident { symbol_id ← state.interner.intern_normalized(text) }
+    }
+
+    let string ∪ none kw_key ← lk.keyword_id_opt(pack, text)
+
+    if kw_key ⊭ none {
+        state.reader_keyword_latin_keys[text] ← kw_key
+    }
+
+    let string ∪ none ty_key ← lk.type_id_opt(pack, text)
+
+    if ty_key ⊭ none {
+        state.reader_type_latin_keys[text] ← ty_key
+    }
+
+    return variant Ident { symbol_id ← state.interner.intern_normalized(text) }
+}
+
+fn scanner_scan_identifier(mut ScannerState state, unsigned start) → void {
+    let unsigned ? ← state.cursor.eat_while(fn (cur.CursorStep step) → bool ∴ step.valid and is_ident_continue_scalar(step.scalar))
+    let string raw ← state.cursor.slice_text(start, state.cursor.pos()) ⁇ ""
+    let string normalized ← normalize_identifier(raw)
+    let token.TokenKind kind ← scanner_keyword_or_ident(mut state, normalized)
+    scanner_emit_token(mut state, kind, start)
+}
+
+fn scanner_scan_hash_comment(mut ScannerState state, unsigned start) → void {
+    let bool is_inline ← state.line_has_code
+    let unsigned ? ← state.cursor.eat_while(fn (cur.CursorStep step) → bool ∴ ¬ step.valid or (step.scalar ≢ 10 and step.scalar ≢ 13))
+    let unsigned comment_end ← state.cursor.pos()
+    scanner_check_bidi_range(mut state, start + 1, comment_end)
+    let string body ← state.cursor.slice_text(start + 1, comment_end) ⁇ ""
+    let symbol.SymbolId body_sym ← state.interner.intern_raw(trim_end_ascii_ws(body))
+
+    if is_inline {
+        scanner_emit_token(mut state, variant InlineLineComment { symbol_id ← body_sym }, start)
+        return
+    }
+
+    scanner_emit_token(mut state, variant LineComment { symbol_id ← body_sym }, start)
+}
+
+fn scanner_prev_is_regex_type_word(ScannerState state) → bool {
+    let unsigned count ← state.tokens.length()
+
+    if count ≡ 0 then return false
+
+    let token.Token prev ← state.tokens[count - 1]
+    mut symbol.SymbolId ∪ none sym_id ← null
+
+    match prev.kind {
+        case Underscore let ? then return true
+        case Ident let id then sym_id ← id
+        default then return false
+    }
+
+    if count ≽ 2 {
+        let token.Token before ← state.tokens[count - 2]
+
+        match before.kind {
+            case Dot then return false
+            default then pass
+        }
+    }
+
+    if sym_id ⊨ none then return false
+
+    let string text ← state.interner.resolve(sym_id) ⁇ ""
+    let pk.LocalePack ∪ none pack ← state.pack
+
+    if pack ⊨ none then return text ≡ "regex"
+
+    let string ∪ none ty_key ← lk.type_id_opt(pack, text)
+    return ty_key ⊭ none and ty_key ≡ "regex"
+}
+
+fn scanner_apply_literal_result(mut ScannerState state, LiteralResult res) → void {
+    for from res.diagnostics let d {
+        state.diagnostics.append(d)
+    }
+
+    let token.Token ∪ none emitted ← res.emitted
+
+    if emitted ⊨ none then return
+
+    if res.has_authored_int and res.authored_int_sym ⊭ none {
+        state.authored_int_spellings.append(AuthoredIntEntry { start ← emitted.start, end ← emitted.end, symbol_id ← res.authored_int_sym })
+    }
+
+    scanner_emit_token(mut state, emitted.kind, emitted.start)
+}
+
+fn scanner_dispatch_literal(mut ScannerState state, LiteralKind kind, unsigned start, u32 first_scalar) → void {
+    let LiteralScanner ∪ none handler ← state.literal_scanner
+
+    if handler ⊭ none {
+        let LiteralResult res ← handler.scan(kind, start, first_scalar, state.cursor, state.interner)
+
+        if res.handled {
+            scanner_apply_literal_result(mut state, res)
+            return
+        }
+    }
+
+    let unsigned end ← state.cursor.pos()
+    let list<diag.DiagnosticArg> args ← [diag.arg_new("issue", LITERAL_UNWIRED_ISSUE), diag.arg_new("literal", literal_kind_name(kind))]
+    scanner_emit_error(mut state, "E0080", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+    scanner_emit_invalid(mut state, start)
+}
+
+fn scanner_scan_c_line_comment(mut ScannerState state, unsigned start) → void {
+    let cur.CursorStep ∪ none ? ← state.cursor.advance()
+    let unsigned ? ← state.cursor.eat_while(fn (cur.CursorStep step) → bool ∴ ¬ step.valid or (step.scalar ≢ 10 and step.scalar ≢ 13))
+    let unsigned end ← state.cursor.pos()
+    scanner_check_bidi_range(mut state, start + 2, end)
+    scanner_emit_error(mut state, "E0082", diag.LexErrorKind.CommentSyntaxInvalid, start, end, [])
+    scanner_emit_invalid(mut state, start)
+}
+
+fn scanner_scan_c_block_comment(mut ScannerState state, unsigned start) → void {
+    let cur.CursorStep ∪ none ? ← state.cursor.advance()
+    mut bool terminated ← false
+
+    for ∞ {
+        let cur.CursorStep ∪ none step ← state.cursor.advance()
+
+        if step ⊨ none then break
+
+        if step.valid and step.scalar ≡ 42 and state.cursor.eat_byte(47 ∷ u8) {
+            terminated ← true
+            break
+        }
+    }
+
+    let unsigned end ← state.cursor.pos()
+    scanner_check_bidi_range(mut state, start + 2, end)
+    let string code ← when terminated then "E0081" else "E0083"
+    scanner_emit_error(mut state, code, diag.LexErrorKind.CommentSyntaxInvalid, start, end, [])
+    scanner_emit_invalid(mut state, start)
+}
+
+fn scanner_scan_slash(mut ScannerState state, unsigned start) → void {
+    if scanner_prev_is_regex_type_word(state) {
+        scanner_dispatch_literal(mut state, LitRegexBody, start, 47)
+        return
+    }
+
+    let u8 ∪ none next ← state.cursor.peek_byte()
+
+    if next ⊭ none and next ≡ 47 then return scanner_scan_c_line_comment(mut state, start)
+
+    if next ⊭ none and next ≡ 42 then return scanner_scan_c_block_comment(mut state, start)
+
+    scanner_emit_token(mut state, variant Slash, start)
+}
+
+fn scanner_pipe_follows_expr(ScannerState state) → bool {
+    if ¬ state.line_has_code {
+        let unsigned depth ← state.delimiters.length()
+        mut bool in_expr_delim ← false
+
+        if depth ≻ 0 {
+            let Delimiter top ← state.delimiters[depth - 1]
+
+            match top {
+                case Paren then in_expr_delim ← true
+                case Bracket then in_expr_delim ← true
+                default then pass
+            }
+        }
+
+        let bool in_cond ← state.condition_head_depth ⊭ none and state.condition_head_depth ≡ depth
+
+        if ¬ in_expr_delim and ¬ in_cond then return false
+    }
+
+    return state.last_non_trivia_ends_expr
+}
+
+fn scanner_prev_decl_head_and_ident(ScannerState state) → bool {
+    let unsigned count ← state.tokens.length()
+
+    if count ≺ 2 then return false
+
+    mut symbol.SymbolId ∪ none head_sym ← null
+
+    let token.Token prev_head ← state.tokens[count - 2]
+
+    match prev_head.kind {
+        case Ident let id then head_sym ← id
+        default then return false
+    }
+
+    let token.Token prev_ident ← state.tokens[count - 1]
+
+    match prev_ident.kind {
+        case Ident let ? then pass
+        default then return false
+    }
+
+    if head_sym ⊨ none then return false
+
+    let string head_word ← state.interner.resolve(head_sym) ⁇ ""
+    let string ∪ none head_key ← state.reader_keyword_latin_keys.get(head_word)
+
+    if head_key ⊨ none then return false
+
+    return head_key ∈ DECL_HEAD_KEYWORDS
+}
+
+fn scanner_scan_pipe(mut ScannerState state, unsigned start) → void {
+    let u8 ∪ none next ← state.cursor.peek_byte()
+
+    if next ⊭ none and next ≡ 124 and scanner_pipe_follows_expr(state) {
+        let u8 ∪ none ? ← state.cursor.advance_byte()
+        let unsigned end ← state.cursor.pos()
+        let string word ← state.reader_keyword_surfaces.get("aut") ⁇ "aut"
+        let list<diag.DiagnosticArg> args ← [diag.arg_new("char", "||"), diag.arg_new("keyword", "aut")]
+        scanner_emit_error(mut state, "E0080", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        let token.TokenKind kind ← scanner_keyword_or_ident(mut state, word)
+        scanner_emit_token(mut state, kind, start)
+        return
+    }
+
+    if scanner_prev_decl_head_and_ident(state) {
+        let unsigned end ← state.cursor.pos()
+        let list<diag.DiagnosticArg> args ← [diag.arg_new("operator", "|"), diag.arg_new("glyph", "∪")]
+        scanner_emit_error(mut state, "E1851", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        scanner_emit_token(mut state, variant Cup, start)
+        return
+    }
+
+    scanner_dispatch_literal(mut state, LitByteString, start, 124)
+}
+
+class SuperscriptAcc {
+    mut u64 value
+    mut bool saw_digit
+    mut bool malformed
+    mut bool overflow
+}
+
+fn read_superscript_tail(cur.Cursor c, mut SuperscriptAcc acc) → void {
+    for ∞ {
+        let cur.CursorStep ∪ none next ← c.peek()
+
+        if next ⊨ none or ¬ next.valid then break
+
+        let u64 ∪ none digit ← superscript_digit_value(next.scalar)
+
+        if digit ⊭ none {
+            let cur.CursorStep ∪ none ? ← c.advance()
+            acc.saw_digit ← true
+
+            if acc.value ≻ (MAX_U64 - digit) / 10 {
+                acc.overflow ← true
+            }
+            else {
+                acc.value ← acc.value * 10 + digit
+            }
+
+            continue
+        }
+
+        if next.scalar ≢ 8315 then break
+
+        let cur.CursorStep ∪ none ? ← c.advance()
+        acc.malformed ← true
+    }
+}
+
+fn scanner_scan_superscript_int(mut ScannerState state, unsigned start, u32 first) → void {
+    let bool negative ← first ≡ 8315
+    let u64 ∪ none first_digit ← superscript_digit_value(first)
+    mut SuperscriptAcc acc ← SuperscriptAcc { value ← first_digit ⁇ 0, saw_digit ← first_digit ⊭ none, malformed ← false, overflow ← false }
+    read_superscript_tail(state.cursor, mut acc)
+    let unsigned end ← state.cursor.pos()
+
+    if acc.malformed or ¬ acc.saw_digit {
+        scanner_emit_error(mut state, "E2062", diag.LexErrorKind.NumberInvalid, start, end, [])
+        scanner_emit_invalid(mut state, start)
+        return
+    }
+
+    if acc.overflow {
+        scanner_emit_error(mut state, "E2063", diag.LexErrorKind.NumberInvalid, start, end, [])
+        scanner_emit_invalid(mut state, start)
+        return
+    }
+
+    scanner_emit_token(mut state, variant SuperscriptInt { negative ← negative, value ← acc.value }, start)
+}
+
+fn scanner_handle_deprecated_glyph(mut ScannerState state, DeprecatedGlyphSpec spec, unsigned start, unsigned end) → bool {
+    let GlyphLexAction action ← classify_deprecated_glyph(spec, state.options.edition, span_mod.span_new(start, end))
+
+    match action {
+        case Canonical let kind, advisory {
+            state.advisories.append(advisory)
+            scanner_emit_token(mut state, kind, start)
+            return true
+        }
+        case Retired let kind, ? {
+            scanner_emit_token(mut state, kind, start)
+            return true
+        }
+        case Purged then return false
+    }
+}
+
+fn scanner_handle_ascii_recovery(mut ScannerState state, unsigned start, u32 scalar) → bool {
+    if scalar ≡ 38 and state.cursor.eat_byte(38 ∷ u8) {
+        let unsigned end ← state.cursor.pos()
+        let string word ← state.reader_keyword_surfaces.get("et") ⁇ "et"
+        let list<diag.DiagnosticArg> args ← [diag.arg_new("char", "&&"), diag.arg_new("keyword", "et")]
+        scanner_emit_error(mut state, "E0080", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        let token.TokenKind kind ← scanner_keyword_or_ident(mut state, word)
+        scanner_emit_token(mut state, kind, start)
+        return true
+    }
+
+    if scalar ≡ 126 {
+        let unsigned end ← state.cursor.pos()
+        let list<diag.DiagnosticArg> args ← [diag.arg_new("operator", "~"), diag.arg_new("glyph", "∼")]
+        scanner_emit_error(mut state, "E1851", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        scanner_emit_token(mut state, variant BitwiseNot, start)
+        return true
+    }
+
+    if scalar ≡ 63 and state.cursor.eat_byte(63 ∷ u8) {
+        let unsigned end ← state.cursor.pos()
+        let list<diag.DiagnosticArg> args ← [diag.arg_new("operator", "??"), diag.arg_new("glyph", "⁇")]
+        scanner_emit_error(mut state, "E1851", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        scanner_emit_token(mut state, variant Coalesce, start)
+        return true
+    }
+
+    return false
+}
+
+fn scanner_scan_special_scalar(mut ScannerState state, unsigned start, u32 scalar) → bool {
+    switch scalar {
+        case 35 then scanner_scan_hash_comment(mut state, start)
+        case 34 then scanner_dispatch_literal(mut state, LitDoubleString, start, scalar)
+        case 39 then scanner_dispatch_literal(mut state, LitAsciiString, start, scalar)
+        case 96 then scanner_dispatch_literal(mut state, LitBacktickString, start, scalar)
+        case 124 then scanner_scan_pipe(mut state, start)
+        case 171 then scanner_dispatch_literal(mut state, LitGuillemetString, start, scalar)
+        case 47 then scanner_scan_slash(mut state, start)
+        case 8890 then scanner_emit_token(mut state, variant Transpose, start)
+        case 8520 then scanner_emit_token(mut state, variant Imaginary, start)
+        case 960 then scanner_emit_token(mut state, variant MathAtomVal { atom ← Pi }, start)
+        default then return false
+    }
+
+    return true
+}
+
+fn scanner_scan_unknown_or_op(mut ScannerState state, unsigned start, u32 scalar) → void {
+    if scanner_handle_ascii_recovery(mut state, start, scalar) then return
+
+    let token.TokenKind ∪ none op ← scan_operator(state.cursor, scalar)
+
+    if op ⊭ none {
+        scanner_emit_token(mut state, op, start)
+        return
+    }
+
+    let unsigned end ← state.cursor.pos()
+    let string raw_text ← state.cursor.slice_text(start, end) ⁇ ""
+    let string ∪ none suggestion ← homoglyph_suggestion(scalar)
+
+    if suggestion ⊭ none {
+        let list<diag.DiagnosticArg> args ← [diag.arg_new("char", raw_text), diag.arg_new("suggestion", suggestion), diag.arg_new("issue", HOMOGLYPH_ISSUE)]
+        scanner_emit_error(mut state, "E0079", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+        scanner_emit_invalid(mut state, start)
+        return
+    }
+
+    let list<diag.DiagnosticArg> args ← [diag.arg_new("char", diagnostic_char(scalar, raw_text))]
+    scanner_emit_error(mut state, "E0080", diag.LexErrorKind.CharacterUnexpected, start, end, args)
+    scanner_emit_invalid(mut state, start)
+}
+
+fn scanner_scan_token(mut ScannerState state) → void {
+    let cur.CursorStep ∪ none step ← state.cursor.advance()
+
+    if step ⊨ none then return
+
+    let unsigned start ← step.start
+
+    if ¬ step.valid {
+        let list<diag.DiagnosticArg> args ← [diag.arg_new("char", "invalid UTF-8 byte")]
+        scanner_emit_error(mut state, "E0080", diag.LexErrorKind.CharacterUnexpected, start, step.end, args)
+        scanner_emit_invalid(mut state, start)
+        return
+    }
+
+    let u32 scalar ← step.scalar
+
+    if scalar ≡ 10 then return scanner_emit_line_break(mut state, start)
+
+    if scalar ≡ 13 {
+        let bool ? ← state.cursor.eat_byte(10 ∷ u8)
+        scanner_emit_line_break(mut state, start)
+        return
+    }
+
+    if scalar ≡ 32 or scalar ≡ 9 then return
+
+    if is_trojan_bidi_control(scalar) {
+        scanner_emit_bidi_error(mut state, scalar, start, step.end)
+        scanner_emit_invalid(mut state, start)
+        return
+    }
+
+    let DeprecatedGlyphSpec ∪ none dep ← lookup_deprecated_glyph(scalar)
+
+    if dep ⊭ none and scanner_handle_deprecated_glyph(mut state, dep, start, step.end) {
+        return
+    }
+
+    let token.TokenKind ∪ none punct ← scan_operator_punct(scalar)
+
+    if punct ⊭ none then return scanner_emit_token(mut state, punct, start)
+
+    if scanner_scan_special_scalar(mut state, start, scalar) then return
+
+    if scalar ≽ 48 and scalar ≼ 57 then return scanner_dispatch_literal(mut state, LitNumber, start, scalar)
+
+    if is_superscript_start(scalar) then return scanner_scan_superscript_int(mut state, start, scalar)
+
+    if is_ident_start_scalar(scalar) then return scanner_scan_identifier(mut state, start)
+
+    scanner_scan_unknown_or_op(mut state, start, scalar)
+}
+
+# =========================================================================
+# PUBLIC ENTRY POINTS (`crates/radix-lexer/src/lib.rs`)
+# =========================================================================
+@ public
+fn lex_with_literal_scanner(string source, pk.LocalePack ∪ none pack, LexOptions options, LiteralScanner ∪ none literal_scanner) → LexResult {
+    mut ScannerState state ← scanner_new(source, pack, options, literal_scanner)
+
+    for ∞ {
+        if state.cursor.is_eof() then break
+
+        scanner_scan_token(mut state)
+    }
+
+    let unsigned eof_pos ← state.cursor.pos()
+    scanner_emit_token(mut state, variant Eof, eof_pos)
+    let string ∪ none pack_id ← when pack ⊭ none then pack.id else null
+    return LexResult { source ← state.source, byte_len ← state.cursor.len(), tokens ← state.tokens, diagnostics ← state.diagnostics, advisories ← state.advisories, reader_keyword_latin_keys ← state.reader_keyword_latin_keys, reader_math_prefix_keys ← state.reader_math_prefix_keys, reader_keyword_surfaces ← state.reader_keyword_surfaces, reader_type_latin_keys ← state.reader_type_latin_keys, reader_type_surfaces ← state.reader_type_surfaces, reader_pack_id ← pack_id, keyword_surface ← state.keyword_surface, authored_int_spellings ← state.authored_int_spellings, interner ← state.interner }
+}
+
+@ public
+fn lex_with_options(string source, pk.LocalePack ∪ none pack, LexOptions options) → LexResult {
+    return lex_with_literal_scanner(source, pack, options, null)
+}
+
+@ public
+fn lex_with_locale_pack(string source, pk.LocalePack pack) → LexResult {
+    return lex_with_literal_scanner(source, pack, default_lex_options(), null)
+}
+
+@ public
+fn lex(string source) → LexResult {
+    return lex_with_literal_scanner(source, null, default_lex_options(), null)
+}
+
++++ faber test
+import from "faber:fs"
+import from "./symbol" let symbol
+import from "./token" let token
+import from "./cursor" let cur
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic" let diag
+import from "radix-locale:pack" let pk
+
+fn load_pack(string locale_id) → pk.LocalePack {
+    do {
+        let string raw ← fs.read_file<string>("locale/§/pack.toml"(locale_id))
+        return pk.parse_reader_pack(raw)
+    }
+    catch err {
+        panic "failed to load § pack: §"(locale_id, err)
+    }
+}
+
+fn kind_tag(token.TokenKind kind) → string {
+    if token.kind_is_error(kind) then return "Error"
+
+    match kind {
+        case Ident let ? then return "Ident"
+        case Underscore let ? then return "Underscore"
+        case Integer let ? then return "Integer"
+        case StringLit let ? then return "StringLit"
+        case RegexString let ? then return "RegexString"
+        case BytesString let ? then return "BytesString"
+        case LParen then return "LParen"
+        case RParen then return "RParen"
+        case LBrace then return "LBrace"
+        case RBrace then return "RBrace"
+        case LBracket then return "LBracket"
+        case RBracket then return "RBracket"
+        case Dot then return "Dot"
+        case DotDot then return "DotDot"
+        case Ellipsis then return "Ellipsis"
+        case Arrow then return "Arrow"
+        case RelationArrow then return "RelationArrow"
+        case ExitArrow then return "ExitArrow"
+        case Assign then return "Assign"
+        case Conversio then return "Conversio"
+        case ConversioAssign then return "ConversioAssign"
+        case ConversioShaped then return "ConversioShaped"
+        case ConversioShapedAssign then return "ConversioShapedAssign"
+        case AwaitAssign then return "AwaitAssign"
+        case Transfer then return "Transfer"
+        case SinkInto then return "SinkInto"
+        case EqEq then return "EqEq"
+        case BangEq then return "BangEq"
+        case Bang then return "Bang"
+        case BangBracket then return "BangBracket"
+        case BangParen then return "BangParen"
+        case Question then return "Question"
+        case QuestionBracket then return "QuestionBracket"
+        case QuestionParen then return "QuestionParen"
+        case Coalesce then return "Coalesce"
+        case BitwiseNot then return "BitwiseNot"
+        case Cup then return "Cup"
+        case MiddleDot then return "MiddleDot"
+        case Transpose then return "Transpose"
+        case Imaginary then return "Imaginary"
+        case MathAtomVal let ? then return "MathAtomVal"
+        case SuperscriptInt let ?, ? then return "SuperscriptInt"
+        case RetiredGlyph let ?, ? then return "RetiredGlyph"
+        case LineComment let ? then return "LineComment"
+        case InlineLineComment let ? then return "InlineLineComment"
+        case Newline then return "Newline"
+        case Eof then return "Eof"
+        default then return "Other"
+    }
+}
+
+fn ident_text(LexResult res, token.Token t) → string {
+    match t.kind {
+        case Ident let id then return res.interner.resolve(id) ⁇ ""
+        case Underscore let id then return res.interner.resolve(id) ⁇ ""
+        default then return ""
+    }
+}
+
+fn comment_text(LexResult res, token.Token t) → string {
+    match t.kind {
+        case LineComment let id then return res.interner.resolve(id) ⁇ ""
+        case InlineLineComment let id then return res.interner.resolve(id) ⁇ ""
+        default then return ""
+    }
+}
+
+describe "D1 identifiers, keywords, and locale packs" {
+    test "d1.kw.en_and_la_pack_recognition_and_surface_mode" {
+        let pk.LocalePack en_pack ← load_pack("en")
+        let pk.LocalePack la_pack ← load_pack("la")
+
+        let LexResult en_res ← lex_with_locale_pack("fn greet(string name) → void", en_pack)
+        assert en_res.success()
+        assert keyword_surface_mode_name(en_res.keyword_surface) ≡ "pack_authoritative"
+        assert (en_res.reader_pack_id ⁇ "") ≡ "en"
+        assert (en_res.reader_keyword_latin_keys.get("fn") ⁇ "") ≡ "functio"
+        assert (en_res.reader_type_latin_keys.get("string") ⁇ "") ≡ "textus"
+        assert en_res.reader_keyword_latin_keys.get("functio") ⊨ none
+        assert en_res.reader_math_prefix_keys.length() ≡ 17
+        assert (en_res.reader_math_prefix_keys.get("sin") ⁇ "") ≡ "sin"
+        assert (en_res.reader_math_prefix_keys.get("cos") ⁇ "") ≡ "cos"
+        assert kind_tag(en_res.tokens[0].kind) ≡ "Ident"
+        assert ident_text(en_res, en_res.tokens[0]) ≡ "fn"
+        assert en_res.tokens[0].start ≡ 0 and en_res.tokens[0].end ≡ 2
+
+        let LexResult la_res ← lex_with_locale_pack("functio salve(textus nomen) → vacuum", la_pack)
+        assert la_res.success()
+        assert keyword_surface_mode_name(la_res.keyword_surface) ≡ "registry_direct"
+        assert (la_res.reader_keyword_latin_keys.get("functio") ⁇ "") ≡ "functio"
+        assert (la_res.reader_type_latin_keys.get("textus") ⁇ "") ≡ "textus"
+        assert la_res.reader_keyword_latin_keys.get("fn") ⊨ none
+        assert ident_text(la_res, la_res.tokens[0]) ≡ "functio"
+
+        let LexResult raw_res ← lex("functio _ x")
+        assert raw_res.success()
+        assert keyword_surface_mode_name(raw_res.keyword_surface) ≡ "registry_direct"
+        assert (raw_res.reader_keyword_latin_keys.get("functio") ⁇ "") ≡ "functio"
+        assert kind_tag(raw_res.tokens[1].kind) ≡ "Underscore"
+    }
+
+    test "d1.id.utf8_offsets_fullwidth_fold_and_boundary_splits" {
+        let LexResult res ← lex("α_1 ｆｎ xᵀy xᵗz xⅈw")
+        assert res.tokens.length() ≡ 12
+        assert ident_text(res, res.tokens[0]) ≡ "α_1"
+        assert res.tokens[0].start ≡ 0 and res.tokens[0].end ≡ 4
+        assert ident_text(res, res.tokens[1]) ≡ "fn"
+        assert res.tokens[1].start ≡ 5 and res.tokens[1].end ≡ 11
+        assert ident_text(res, res.tokens[2]) ≡ "x"
+        assert kind_tag(res.tokens[3].kind) ≡ "RetiredGlyph"
+        assert ident_text(res, res.tokens[4]) ≡ "y"
+        assert ident_text(res, res.tokens[5]) ≡ "x"
+        assert kind_tag(res.tokens[6].kind) ≡ "Error"
+        assert ident_text(res, res.tokens[7]) ≡ "z"
+        assert ident_text(res, res.tokens[8]) ≡ "x"
+        assert kind_tag(res.tokens[9].kind) ≡ "Imaginary"
+        assert ident_text(res, res.tokens[10]) ≡ "w"
+        assert res.tokens[11].is_eof()
+    }
+}
+
+describe "D1 operators, glyphs, retired glyphs, and superscripts" {
+    test "d1.op.longest_match_and_unicode_glyphs" {
+        let LexResult res ← lex("![ !( ?[ ?( ! ? ‥ … → ↔ ⇥ ← ↦ ↤ ↠ ↞ ↢ ⇇ ⇜ π ⅈ ⊺")
+        assert res.success()
+        assert kind_tag(res.tokens[0].kind) ≡ "BangBracket"
+        assert res.tokens[0].start ≡ 0 and res.tokens[0].end ≡ 2
+        assert kind_tag(res.tokens[1].kind) ≡ "BangParen"
+        assert kind_tag(res.tokens[2].kind) ≡ "QuestionBracket"
+        assert kind_tag(res.tokens[3].kind) ≡ "QuestionParen"
+        assert kind_tag(res.tokens[4].kind) ≡ "Bang"
+        assert kind_tag(res.tokens[5].kind) ≡ "Question"
+        assert kind_tag(res.tokens[6].kind) ≡ "DotDot"
+        assert kind_tag(res.tokens[7].kind) ≡ "Ellipsis"
+        assert kind_tag(res.tokens[8].kind) ≡ "Arrow"
+        assert kind_tag(res.tokens[9].kind) ≡ "RelationArrow"
+        assert kind_tag(res.tokens[10].kind) ≡ "ExitArrow"
+        assert kind_tag(res.tokens[11].kind) ≡ "Assign"
+        assert kind_tag(res.tokens[12].kind) ≡ "Conversio"
+        assert kind_tag(res.tokens[13].kind) ≡ "ConversioAssign"
+        assert kind_tag(res.tokens[14].kind) ≡ "ConversioShaped"
+        assert kind_tag(res.tokens[15].kind) ≡ "ConversioShapedAssign"
+        assert kind_tag(res.tokens[16].kind) ≡ "AwaitAssign"
+        assert kind_tag(res.tokens[17].kind) ≡ "Transfer"
+        assert kind_tag(res.tokens[18].kind) ≡ "SinkInto"
+        assert kind_tag(res.tokens[19].kind) ≡ "MathAtomVal"
+        assert kind_tag(res.tokens[20].kind) ≡ "Imaginary"
+        assert kind_tag(res.tokens[21].kind) ≡ "Transpose"
+        assert res.tokens[22].is_eof()
+    }
+
+    test "d1.glyph.retired_glyph_tokens_preserve_canonical_and_code" {
+        let LexResult res ← lex("a·b ≠ ≤ ≥ ⤒ ⤓ ᵀ")
+        assert res.success()
+        assert res.diagnostics.length() ≡ 0
+
+        let list<signed> indices ← [1, 3, 4, 5, 6, 7, 8]
+        let list<string> expected_canonicals ← ["MiddleDot", "BangEq", "LtEq", "GtEq", "Maximum", "Minimum", "Transpose"]
+        let list<string> expected_codes ← ["E0396", "E0404", "E0406", "E0406", "E0400", "E0400", "E0410"]
+
+        for exclusive indices.length() let i {
+            let signed idx ← indices[i]
+            let token.Token glyph_tok ← res.tokens[idx]
+
+            match glyph_tok.kind {
+                case RetiredGlyph let canonical, code {
+                    assert canonical ≡ expected_canonicals[i]
+                    assert code ≡ expected_codes[i]
+                }
+                default then assert false
+            }
+        }
+
+        assert res.tokens[1].start ≡ 1 and res.tokens[1].end ≡ 3
+    }
+
+    test "d1.glyph.simulated_canonical_and_purged_edition_actions" {
+        let DeprecatedGlyphSpec future_spec ← DeprecatedGlyphSpec { glyph ← 8800, canonical ← "BangEq", replacement ← "≢", code ← "E0404", retired ← Hyginus, purged ← null }
+        let GlyphLexAction pre ← classify_deprecated_glyph(future_spec, Balbus, span_mod.span_new(0, 3))
+
+        match pre {
+            case Canonical let kind, adv {
+                assert kind_tag(kind) ≡ "BangEq"
+                assert adv.code ≡ "E0404"
+                assert adv.replacement ≡ "≢"
+            }
+            default then assert false
+        }
+
+        let DeprecatedGlyphSpec purged_spec ← DeprecatedGlyphSpec { glyph ← 8800, canonical ← "BangEq", replacement ← "≢", code ← "E0404", retired ← Balbus, purged ← Hyginus }
+        let GlyphLexAction gone ← classify_deprecated_glyph(purged_spec, Hyginus, span_mod.span_new(0, 3))
+
+        match gone {
+            case Purged then assert true
+            default then assert false
+        }
+    }
+
+    test "d1.op.ascii_recoveries_and_union_pipe" {
+        let pk.LocalePack en_pack ← load_pack("en")
+        let LexResult res ← lex_with_locale_pack("a && b || ~c ?? d\nlet T|U", en_pack)
+        assert ¬ res.success()
+        assert ident_text(res, res.tokens[1]) ≡ "and"
+        assert ident_text(res, res.tokens[3]) ≡ "or"
+        assert kind_tag(res.tokens[4].kind) ≡ "BitwiseNot"
+        assert kind_tag(res.tokens[6].kind) ≡ "Coalesce"
+        assert kind_tag(res.tokens[11].kind) ≡ "Cup"
+        assert (res.diagnostics[0].code ⁇ "") ≡ "E0080"
+        assert (res.diagnostics[1].code ⁇ "") ≡ "E0080"
+        assert (res.diagnostics[2].code ⁇ "") ≡ "E1851"
+        assert (res.diagnostics[3].code ⁇ "") ≡ "E1851"
+        assert (res.diagnostics[4].code ⁇ "") ≡ "E1851"
+    }
+
+    test "d1.sup.valid_malformed_and_overflow" {
+        let LexResult res ← lex("x² y⁻¹² ⁻ ⁻⁻² ²⁻³ ¹⁸⁴⁴⁶⁷⁴⁴⁰⁷³⁷⁰⁹⁵⁵¹⁶¹⁶")
+        assert ¬ res.success()
+
+        let token.Token sup_pos ← res.tokens[1]
+
+        match sup_pos.kind {
+            case SuperscriptInt let negative, value {
+                assert ¬ negative and value ≡ 2
+            }
+            default then assert false
+        }
+
+        let token.Token sup_neg ← res.tokens[3]
+
+        match sup_neg.kind {
+            case SuperscriptInt let negative, value {
+                assert negative and value ≡ 12
+            }
+            default then assert false
+        }
+
+        assert (res.diagnostics[0].code ⁇ "") ≡ "E2062"
+        assert (res.diagnostics[1].code ⁇ "") ≡ "E2062"
+        assert (res.diagnostics[2].code ⁇ "") ≡ "E2062"
+        assert (res.diagnostics[3].code ⁇ "") ≡ "E2063"
+    }
+}
+
+describe "D1 trivia, comments, newlines, bidi, and literal hook" {
+    test "d1.trivia.standalone_inline_comments_newlines_and_eof" {
+        let string src ← "# lead   \nlet x # inline  \r\n# tail  "
+        let LexResult res ← lex(src)
+        assert res.success()
+        assert res.diagnostics.length() ≡ 0
+        assert kind_tag(res.tokens[0].kind) ≡ "LineComment"
+        assert comment_text(res, res.tokens[0]) ≡ " lead"
+        assert res.tokens[0].start ≡ 0 and res.tokens[0].end ≡ 9
+        assert kind_tag(res.tokens[1].kind) ≡ "Newline"
+        assert res.tokens[1].start ≡ 9 and res.tokens[1].end ≡ 10
+        assert kind_tag(res.tokens[4].kind) ≡ "InlineLineComment"
+        assert comment_text(res, res.tokens[4]) ≡ " inline"
+        assert res.tokens[4].start ≡ 16 and res.tokens[4].end ≡ 26
+        assert kind_tag(res.tokens[5].kind) ≡ "Newline"
+        assert res.tokens[5].start ≡ 26 and res.tokens[5].end ≡ 28
+        assert kind_tag(res.tokens[6].kind) ≡ "LineComment"
+        assert comment_text(res, res.tokens[6]) ≡ " tail"
+        assert res.tokens[7].is_eof()
+        assert res.tokens[7].start ≡ res.byte_len and res.tokens[7].end ≡ res.byte_len
+    }
+
+    test "d1.comment.c_style_and_bidi_controls" {
+        let LexResult c_res ← lex("// line\n/* block */ /* open")
+        assert ¬ c_res.success()
+        assert c_res.diagnostics.length() ≡ 3
+        assert (c_res.diagnostics[0].code ⁇ "") ≡ "E0082"
+        assert (c_res.diagnostics[1].code ⁇ "") ≡ "E0081"
+        assert (c_res.diagnostics[2].code ⁇ "") ≡ "E0083"
+
+        let LexResult b_res ← lex("a\u{202E}b # c\u{2066}d")
+        assert ¬ b_res.success()
+        assert b_res.diagnostics.length() ≡ 2
+        assert (b_res.diagnostics[0].code ⁇ "") ≡ "E1887"
+        assert (b_res.diagnostics[1].code ⁇ "") ≡ "E1887"
+    }
+
+    test "d1.trivia.empty_cr_only_and_trailing_whitespace" {
+        let LexResult empty_res ← lex("")
+        assert empty_res.success()
+        assert empty_res.tokens.length() ≡ 1
+        assert empty_res.tokens[0].is_eof()
+        assert empty_res.tokens[0].start ≡ 0 and empty_res.tokens[0].end ≡ 0
+
+        let LexResult ws_res ← lex("  \t ")
+        assert ws_res.success()
+        assert ws_res.tokens.length() ≡ 1
+        assert ws_res.tokens[0].is_eof()
+        assert ws_res.tokens[0].start ≡ 4 and ws_res.tokens[0].end ≡ 4
+
+        let LexResult cr_res ← lex("a\rb")
+        assert cr_res.success()
+        assert cr_res.tokens.length() ≡ 4
+        assert kind_tag(cr_res.tokens[1].kind) ≡ "Newline"
+        assert cr_res.tokens[1].start ≡ 1 and cr_res.tokens[1].end ≡ 2
+        assert cr_res.tokens[2].start ≡ 2 and cr_res.tokens[2].end ≡ 3
+        assert cr_res.tokens[3].is_eof()
+    }
+
+    test "d1.lit.unwired_literal_makes_progress_to_eof" {
+        let LexResult res ← lex("1 + 2")
+        assert ¬ res.success()
+        assert res.diagnostics.length() ≡ 2
+        assert (diag.arg_value(res.diagnostics[0].args, "issue") ⁇ "") ≡ LITERAL_UNWIRED_ISSUE
+        assert (diag.arg_value(res.diagnostics[0].args, "literal") ⁇ "") ≡ "number"
+        assert res.tokens[res.tokens.length() - 1].is_eof()
+        assert res.tokens[res.tokens.length() - 1].start ≡ res.byte_len
+    }
+
+    test "d1.lit.hook_boundary_and_regex_precedence" {
+        let pk.LocalePack en_pack ← load_pack("en")
+        let LiteralScanner hook ← LiteralScanner {
+            scan ← fn (LiteralKind kind, unsigned start, u32 first, cur.Cursor c, symbol.Interner i) → LiteralResult {
+                match kind {
+                    case LitNumber {
+                        let unsigned ? ← c.eat_while(fn (cur.CursorStep s) → bool ∴ s.valid and s.scalar ≽ 48 and s.scalar ≼ 57)
+                        let symbol.SymbolId id ← i.intern_raw(c.slice_text(start, c.pos()) ⁇ "")
+                        return literal_handled_int(token.token_integer(42 ∷ u64, start, c.pos()), [], id)
+                    }
+                    case LitRegexBody {
+                        let cur.CursorStep ∪ none ? ← c.advance()
+                        let symbol.SymbolId id ← i.intern_raw("")
+                        return literal_handled(token.token_regex_string(id, start, c.pos()), [])
+                    }
+                    default then return literal_unhandled()
+                }
+            }
+        }
+
+        let LexResult res ← lex_with_literal_scanner("regex // 123", en_pack, default_lex_options(), hook)
+        assert res.success()
+        assert kind_tag(res.tokens[1].kind) ≡ "RegexString"
+        assert res.tokens[1].start ≡ 6 and res.tokens[1].end ≡ 8
+        assert kind_tag(res.tokens[2].kind) ≡ "Integer"
+        assert res.tokens[2].start ≡ 9 and res.tokens[2].end ≡ 12
+        assert res.authored_int_spellings.length() ≡ 1
+        assert res.tokens[3].is_eof()
+    }
+
+    test "d1.err.progress_through_invalid_bytes_and_homoglyphs" {
+        let LexResult res ← lex("x • y ∘ z ‖ w ⋯")
+        assert ¬ res.success()
+        assert res.diagnostics.length() ≡ 4
+        assert (res.diagnostics[0].code ⁇ "") ≡ "E0079"
+        assert (diag.arg_value(res.diagnostics[0].args, "suggestion") ⁇ "") ≡ "⋅"
+        assert (diag.arg_value(res.diagnostics[1].args, "suggestion") ⁇ "") ≡ "⊙"
+        assert (diag.arg_value(res.diagnostics[2].args, "suggestion") ⁇ "") ≡ ".rms_norm(...)"
+        assert (diag.arg_value(res.diagnostics[3].args, "suggestion") ⁇ "") ≡ "…"
+        assert res.tokens[res.tokens.length() - 1].is_eof()
+    }
+}
