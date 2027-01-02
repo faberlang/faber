@@ -2555,11 +2555,22 @@ fn dispatch_control_stmt(mut parser.Parser p, mut StmtContext ctx, StmtHooks hoo
     return parse_expr_stmt(mut p, mut ctx, hooks)
 }
 
+fn try_parse_carried_stop(mut parser.Parser p, StmtContext ctx) → bool {
+    if ctx.carried_body_depth ≡ 0 then return false
+
+    if ¬ check_kw(p, ctx, "stop", "siste") then return false
+
+    let parser.CursorMark mark ← p.checkpoint()
+    p.advance()
+
+    if at_statement_terminator(p) then return true
+
+    p.restore(mark)
+    return false
+}
+
 fn dispatch_stmt_kind(mut parser.Parser p, mut StmtContext ctx, StmtHooks hooks, ids.NodeId ∪ none parent) → ast.StmtKind ∪ none ⇥ storage.StorageError {
-    if ctx.carried_body_depth ≻ 0 and check_kw(p, ctx, "stop", "siste") and at_statement_terminator(p) {
-        p.advance()
-        return variant StopStmt
-    }
+    if try_parse_carried_stop(mut p, ctx) then return variant StopStmt
 
     if at_retired_cura_stmt(p) {
         ctx.retired_cura_spans.append(p.current_span())
@@ -3108,6 +3119,69 @@ describe "D8 stmt control flow, loops, dispatch, and hooks" {
             let ids.StmtId ∪ none iid ← parse_stmt(mut ip, mut ictx, default_stmt_hooks(), null)
             assert iid ⊭ none
             assert stmt_kind_tag(ip.ast.stmt(iid).kind) ≡ "inc_dec"
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "parses bare stop as StopStmt inside carried body and leaves stop() as expr" {
+        mut TestStream s ← new_stream()
+        s.ident("stop")
+        s.nl()
+        s.ident("stop")
+        s.lparen()
+        s.rparen()
+        mut parser.Parser p ← s.finish()
+        mut StmtContext ctx ← stmt_context_new()
+        ctx.carried_body_depth ← 1
+
+        do {
+            let ids.StmtId ∪ none sid1 ← parse_stmt(mut p, mut ctx, default_stmt_hooks(), null)
+            assert sid1 ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            assert stmt_kind_tag(p.ast.stmt(sid1).kind) ≡ "stop"
+
+            let ids.StmtId ∪ none sid2 ← parse_stmt(mut p, mut ctx, default_stmt_hooks(), null)
+            assert sid2 ⊭ none
+            assert p.diagnostics.length() ≡ 0
+            assert stmt_kind_tag(p.ast.stmt(sid2).kind) ≡ "expr"
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut TestStream s_rbrace ← new_stream()
+        s_rbrace.ident("stop")
+        s_rbrace.rbrace()
+        mut parser.Parser pr ← s_rbrace.finish()
+        mut StmtContext ctx_r ← stmt_context_new()
+        ctx_r.carried_body_depth ← 1
+
+        do {
+            let ids.StmtId ∪ none sid_r ← parse_stmt(mut pr, mut ctx_r, default_stmt_hooks(), null)
+            assert sid_r ⊭ none
+            assert pr.diagnostics.length() ≡ 0
+            assert stmt_kind_tag(pr.ast.stmt(sid_r).kind) ≡ "stop"
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut TestStream s_la ← new_stream()
+        s_la.ident("siste")
+        mut parser.Parser pla ← s_la.finish()
+        mut StmtContext ctx_la ← stmt_context_for_locale("la")
+        ctx_la.carried_body_depth ← 1
+
+        do {
+            let ids.StmtId ∪ none sid_la ← parse_stmt(mut pla, mut ctx_la, default_stmt_hooks(), null)
+            assert sid_la ⊭ none
+            assert pla.diagnostics.length() ≡ 0
+            assert stmt_kind_tag(pla.ast.stmt(sid_la).kind) ≡ "stop"
         }
         catch err {
             let storage.StorageError ? ← err

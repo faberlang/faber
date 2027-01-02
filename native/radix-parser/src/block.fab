@@ -215,29 +215,111 @@ fn wired_block_reader(mut parser.Parser p, mut parser_stmt.StmtContext ctx, pars
     return parse_block(mut p, mut ctx, hooks, parent)
 }
 
+fn decl_locale_id(parser_decl.DeclLocale loc) → string {
+    match loc {
+        case parser_decl.DeclLocale.LocaleEn then return "en"
+        case parser_decl.DeclLocale.LocaleLa then return "la"
+        case parser_decl.DeclLocale.LocaleAny then return "any"
+    }
+}
+
+fn make_bridged_stmt_context(parser_decl.DeclContext dctx) → parser_stmt.StmtContext {
+    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_for_locale(decl_locale_id(dctx.locale))
+    sctx.decl_ctx.nondum_function_pending ← dctx.nondum_function_pending
+    sctx.decl_ctx.head_under_authored_annotations ← dctx.head_under_authored_annotations
+    sctx.decl_ctx.next_answer_decl_ordinal ← dctx.next_answer_decl_ordinal
+    return sctx
+}
+
+fn copy_decl_meta_into(mut parser_decl.DeclContext dst, parser_decl.DeclContext src) → void {
+    for from src.block_handoffs let h {
+        dst.record_block_handoff(h.entry_pos, h.exit_pos)
+    }
+
+    for from src.import_meta let entry {
+        dst.import_meta.append(entry)
+    }
+
+    for from src.kernel_meta let entry {
+        dst.kernel_meta.append(entry)
+    }
+
+    for from src.route_meta let entry {
+        dst.route_meta.append(entry)
+    }
+
+    for from src.annotation_meta let entry {
+        dst.annotation_meta.append(entry)
+    }
+
+    for from src.deprecated_radix_annotations let sp {
+        dst.deprecated_radix_annotations.append(sp)
+    }
+
+    for from src.space_derived_meta let entry {
+        dst.space_derived_meta.append(entry)
+    }
+}
+
+fn sync_bridged_decl_context(mut parser_decl.DeclContext dctx, parser_stmt.StmtContext sctx) → void {
+    dctx.nondum_function_pending ← sctx.decl_ctx.nondum_function_pending
+    dctx.head_under_authored_annotations ← sctx.decl_ctx.head_under_authored_annotations
+    dctx.next_answer_decl_ordinal ← sctx.decl_ctx.next_answer_decl_ordinal
+
+    for from sctx.expr_ctx.shaped_operator_spans let sp {
+        dctx.expr_ctx.shaped_operator_spans.append(sp)
+    }
+
+    for from sctx.block_handoffs let h {
+        dctx.record_block_handoff(h.entry_pos, h.exit_pos)
+    }
+
+    copy_decl_meta_into(mut dctx, sctx.decl_ctx)
+}
+
 fn decl_block_bridge(mut parser.Parser p, mut parser_decl.DeclContext dctx, ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
-    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_new()
-    sctx.decl_ctx ← dctx
+    mut parser_stmt.StmtContext sctx ← make_bridged_stmt_context(dctx)
     let parser_stmt.StmtHooks hooks ← default_wired_stmt_hooks()
     let ast.BlockStmt ∪ none blk ← parse_block(mut p, mut sctx, hooks, parent)
-    dctx ← sctx.decl_ctx
+    sync_bridged_decl_context(mut dctx, sctx)
     return blk
 }
 
 fn decl_stmt_bridge(mut parser.Parser p, mut parser_decl.DeclContext dctx, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
-    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_new()
-    sctx.decl_ctx ← dctx
+    mut parser_stmt.StmtContext sctx ← make_bridged_stmt_context(dctx)
     let parser_stmt.StmtHooks hooks ← default_wired_stmt_hooks()
     let ids.StmtId ∪ none sid ← parser_stmt.parse_stmt(mut p, mut sctx, hooks, parent)
-    dctx ← sctx.decl_ctx
+    sync_bridged_decl_context(mut dctx, sctx)
     return sid
 }
 
 # `StmtHooks.decl_stmt_reader` callback wiring D7 declaration bodies back to `block.parse_block`.
+# Preserves `ctx.decl_ctx.locale`, `type_state`, `expr_ctx`, and block handoffs in both directions.
+# Full `recorded_scopes` / `error_recovery_events` / `special_head_reader` unification across
+# `DeclHooks` requires the shared frontend context in `#5021`.
 @ public
 fn wired_decl_stmt_reader(mut parser.Parser p, mut parser_stmt.StmtContext ctx, parser_stmt.StmtHooks hooks, ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+    let string loc_id ← decl_locale_id(ctx.decl_ctx.locale)
+    mut parser_decl.DeclContext dctx ← parser_decl.decl_context_for_locale(loc_id)
+    dctx.nondum_function_pending ← ctx.decl_ctx.nondum_function_pending
+    dctx.head_under_authored_annotations ← ctx.decl_ctx.head_under_authored_annotations
+    dctx.next_answer_decl_ordinal ← ctx.decl_ctx.next_answer_decl_ordinal
     let parser_decl.DeclHooks dh ← parser_decl.make_decl_hooks(decl_block_bridge, parser_decl.default_expr_reader, parser_decl.default_type_reader, decl_stmt_bridge)
-    return parser_decl.parse_decl_stmt(mut p, mut ctx.decl_ctx, dh, parent)
+    let ids.StmtId ∪ none sid ← parser_decl.parse_decl_stmt(mut p, mut dctx, dh, parent)
+    ctx.decl_ctx.nondum_function_pending ← dctx.nondum_function_pending
+    ctx.decl_ctx.head_under_authored_annotations ← dctx.head_under_authored_annotations
+    ctx.decl_ctx.next_answer_decl_ordinal ← dctx.next_answer_decl_ordinal
+    copy_decl_meta_into(mut ctx.decl_ctx, dctx)
+
+    for from dctx.expr_ctx.shaped_operator_spans let sp {
+        ctx.expr_ctx.shaped_operator_spans.append(sp)
+    }
+
+    for from dctx.block_handoffs let h {
+        ctx.record_block_handoff(h.entry_pos, h.exit_pos)
+    }
+
+    return sid
 }
 
 # Build a complete `stmt.StmtHooks` bundle wired to `block.parse_block`, `./stmt`,
@@ -640,6 +722,91 @@ describe "D8 block parsing, anchors, recovery, and nested control flow" {
                 }
                 default then assert false
             }
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+    }
+
+    test "preserves locale sealing and stmt metadata through wired decl body bridges" {
+        mut BlockTestStream en_s ← new_bstream()
+        en_s.ident("fn")
+        en_s.ident("f")
+        en_s.lparen()
+        en_s.rparen()
+        en_s.arrow()
+        en_s.ident("void")
+        en_s.lbrace()
+        en_s.ident("if")
+        en_s.ident("ok")
+        en_s.lbrace()
+        en_s.ident("return")
+        en_s.rbrace()
+        en_s.rbrace()
+        mut parser.Parser en_p ← en_s.finish()
+        mut parser_stmt.StmtContext en_ctx ← parser_stmt.stmt_context_for_locale("en")
+
+        do {
+            let ids.StmtId ∪ none sid ← parser_stmt.parse_stmt(mut en_p, mut en_ctx, default_wired_stmt_hooks(), null)
+            assert sid ⊭ none
+            assert en_p.diagnostics.length() ≡ 0
+            assert en_ctx.block_handoffs.length() ≽ 1
+            assert en_ctx.decl_ctx.block_handoffs.length() ≽ 1
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut BlockTestStream mixed_s ← new_bstream()
+        mixed_s.ident("fn")
+        mixed_s.ident("bad")
+        mixed_s.lparen()
+        mixed_s.rparen()
+        mixed_s.arrow()
+        mixed_s.ident("void")
+        mixed_s.lbrace()
+        mixed_s.ident("si")
+        mixed_s.ident("ok")
+        mixed_s.ident("ergo")
+        mixed_s.ident("tacet")
+        mixed_s.rbrace()
+        mut parser.Parser mixed_p ← mixed_s.finish()
+        mut parser_stmt.StmtContext mixed_ctx ← parser_stmt.stmt_context_for_locale("en")
+
+        do {
+            let ids.StmtId ∪ none sid ← parser_stmt.parse_stmt(mut mixed_p, mut mixed_ctx, default_wired_stmt_hooks(), null)
+            assert sid ⊭ none
+            assert mixed_p.diagnostics.length() ≻ 0
+            assert mixed_ctx.block_handoffs.length() ≽ 1
+        }
+        catch err {
+            let storage.StorageError ? ← err
+            assert false
+        }
+
+        mut BlockTestStream la_s ← new_bstream()
+        la_s.ident("functio")
+        la_s.ident("f")
+        la_s.lparen()
+        la_s.rparen()
+        la_s.arrow()
+        la_s.ident("vacuum")
+        la_s.lbrace()
+        la_s.ident("si")
+        la_s.ident("ok")
+        la_s.ident("ergo")
+        la_s.ident("tacet")
+        la_s.rbrace()
+        mut parser.Parser la_p ← la_s.finish()
+        mut parser_stmt.StmtContext la_ctx ← parser_stmt.stmt_context_for_locale("la")
+
+        do {
+            let ids.StmtId ∪ none sid ← parser_stmt.parse_stmt(mut la_p, mut la_ctx, default_wired_stmt_hooks(), null)
+            assert sid ⊭ none
+            assert la_p.diagnostics.length() ≡ 0
+            assert la_ctx.block_handoffs.length() ≽ 1
         }
         catch err {
             let storage.StorageError ? ← err
