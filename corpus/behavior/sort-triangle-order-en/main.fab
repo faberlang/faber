@@ -38,9 +38,11 @@ fn prices(list<Row> rows) → string {
 
     for from rows let r {
         mut string cell ← "none"
+
         if r.price ≢ null {
             cell ← "§"(r.price)
         }
+
         if out ≡ "" {
             out ← cell
         }
@@ -83,7 +85,10 @@ fn bool_ids(list<BoolRow> rows) → string {
 }
 
 fn is_valid_year_tie_order(list<Row> rows) → bool {
-    if rows.length() ≢ 3 then return false
+    if rows.length() ≢ 3 {
+        return false
+    }
+
     let string order ← ids(rows)
     return order ∈ ["7 3 9", "3 7 9"]
 }

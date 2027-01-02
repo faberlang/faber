@@ -32,9 +32,11 @@ functio pretia(lista<Liber> libri) → textus {
 
     itera ex libri sit l {
         varia textus cella ← "nihil"
+
         si l.pretium ≢ nulla {
             cella ← "§"(l.pretium)
         }
+
         si out ≡ "" {
             out ← cella
         }
