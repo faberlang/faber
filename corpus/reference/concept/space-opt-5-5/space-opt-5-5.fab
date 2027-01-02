@@ -438,9 +438,11 @@ fn verify_declines_and_dynamic() → void ⇥ fault.IoFault {
 
 fn verify_guarded_trap() → f64 {
     let f64 ∪ none trap_lo ← ⊓ from GuardedTrap let p ∴ (12 / p.i ↦ f64) + p.y * p.y
+
     if trap_lo ⊨ none {
         panic "expected non-empty guarded trap extremum"
     }
+
     assert trap_lo ≡ 5.0
     return trap_lo
 }
