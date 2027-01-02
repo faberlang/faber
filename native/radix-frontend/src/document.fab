@@ -2123,6 +2123,113 @@ fn normalize_section_text(string text) → string {
     return kept.join("\n")
 }
 
+fn is_utf8_cont(signed b) → bool {
+    return b ≽ 128 and b ≼ 191
+}
+
+fn utf8_second_valid(signed b0, signed b1) → bool {
+    if b0 ≡ 224 then return b1 ≽ 160 and b1 ≼ 191
+
+    if b0 ≡ 237 then return b1 ≽ 128 and b1 ≼ 159
+
+    if b0 ≡ 240 then return b1 ≽ 144 and b1 ≼ 191
+
+    if b0 ≡ 244 then return b1 ≽ 128 and b1 ≼ 143
+
+    return is_utf8_cont(b1)
+}
+
+fn utf8_expected_len(signed b0) → signed {
+    if b0 ≼ 127 then return 1
+
+    if b0 ≽ 194 and b0 ≼ 223 {
+        return 2
+    }
+
+    if b0 ≽ 224 and b0 ≼ 239 {
+        return 3
+    }
+
+    if b0 ≽ 240 and b0 ≼ 244 {
+        return 4
+    }
+
+    return 0
+}
+
+fn utf8_valid_prefix_len(list<b8> raw, signed pos, signed need) → signed {
+    let signed total ← raw.length()
+
+    if pos + 1 ≽ total then return 1
+
+    let signed b0 ↤ raw[pos] ↦ u8
+    let signed b1 ↤ raw[pos + 1] ↦ u8
+
+    if ¬ utf8_second_valid(b0, b1) then return 1
+
+    if need ≡ 2 then return 2
+
+    if pos + 2 ≽ total then return 2
+
+    let signed b2 ↤ raw[pos + 2] ↦ u8
+
+    if ¬ is_utf8_cont(b2) then return 2
+
+    if need ≡ 3 then return 3
+
+    if pos + 3 ≽ total then return 3
+
+    let signed b3 ↤ raw[pos + 3] ↦ u8
+
+    if ¬ is_utf8_cont(b3) then return 3
+
+    return 4
+}
+
+fn append_replacement_char(mut list<b8> out) → void {
+    out.append(239 ∷ b8)
+    out.append(191 ∷ b8)
+    out.append(189 ∷ b8)
+}
+
+fn decode_utf8_lossy(list<b8> raw) → string {
+    mut list<b8> out ← empty
+    mut signed pos ← 0
+    let signed total ← raw.length()
+
+    for ∞ while pos ≺ total {
+        let signed b0 ↤ raw[pos] ↦ u8
+        let signed need ← utf8_expected_len(b0)
+
+        if need ≡ 0 {
+            append_replacement_char(mut out)
+            pos ↑
+            continue
+        }
+
+        if need ≡ 1 {
+            out.append(raw[pos])
+            pos ↑
+            continue
+        }
+
+        let signed step ← utf8_valid_prefix_len(raw, pos, need)
+
+        if step ≡ need {
+            for exclusive need let k {
+                out.append(raw[pos + k])
+            }
+        }
+        else {
+            append_replacement_char(mut out)
+        }
+
+        pos ← pos + step
+    }
+
+    return out ↦ string ⊥ ""
+}
+
 @ public
 fn stream_section_text(string source, SectionStream stream) → string ∪ none {
     let string target ← section_stream_name(stream)
@@ -2135,7 +2242,7 @@ fn stream_section_text(string source, SectionStream stream) → string ∪ none 
 
         if sec.format ≡ "base64" {
             let list<b8> decoded ← encoding.decode_base64(sec.content)
-            return decoded ↦ string ⊥ ""
+            return decode_utf8_lossy(decoded)
         }
 
         let string norm ← normalize_section_text(sec.content)
@@ -2505,6 +2612,21 @@ test "t" {}
         let string src ← "+++ toml\nlocale = [\n\n+++ faber\nmain {}\n\n+++ text stdout\nhi\n"
         assert_opt_str(stream_section_text(src, Stdout), "hi\n")
         assert_peel_err_line("bad-toml-stream.fab", src, "invalid_frontmatter", 1)
+    }
+
+    test "stream_section_text decodes invalid base64 UTF-8 lossily with U+FFFD" {
+        let string a_ff_b ← "main {}\n\n+++ base64 stdin sha256:01ce0241d2a0e71a4fecd5a8d71157fe2787197732fc15d889cbcf36c38e3c68\nYf9i\n"
+        assert_opt_str(stream_section_text(a_ff_b, Stdin), "a\u{FFFD}b")
+        let string solo_ff ← "main {}\n\n+++ base64 stdin sha256:a8100ae6aa1940d0b663bb31cd466142ebbdbd5187131b92d93818987832eb89\n/w==\n"
+        assert_opt_str(stream_section_text(solo_ff, Stdin), "\u{FFFD}")
+        let string trunc3 ← "main {}\n\n+++ base64 stdin sha256:328188951d85b5780f3397f78693bcac4838c5d7b879c8d6cdebfa467fd1475b\n4KBh\n"
+        assert_opt_str(stream_section_text(trunc3, Stdin), "\u{FFFD}a")
+        let string overlong ← "main {}\n\n+++ base64 stdin sha256:4df51a863599ce9b7e9cac29d2144a68d0509897aa26626ded17edb0c761bd52\nwIA=\n"
+        assert_opt_str(stream_section_text(overlong, Stdin), "\u{FFFD}\u{FFFD}")
+        let string surrogate ← "main {}\n\n+++ base64 stdin sha256:91a681b998555fb475479817b126c94e57e52011fa1842c5d188795a4a05226b\n7aCA\n"
+        assert_opt_str(stream_section_text(surrogate, Stdin), "\u{FFFD}\u{FFFD}\u{FFFD}")
+        let string gt_max ← "main {}\n\n+++ base64 stdin sha256:fb16995ef3b5d7c2c81b153f945979f1db35ebc62b17616cdc896f8e7836d371\n9JCAgA==\n"
+        assert_opt_str(stream_section_text(gt_max, Stdin), "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}")
     }
 }
 

@@ -251,6 +251,11 @@ fn val_str(string x) → value {
 
 @ public
 fn val_opt_str(string ∪ none x) → value {
+    if x ⊨ none {
+        let value n ← null
+        return n
+    }
+
     return x ↦ value
 }
 
@@ -266,6 +271,11 @@ fn val_int(signed x) → value {
 
 @ public
 fn val_opt_int(signed ∪ none x) → value {
+    if x ⊨ none {
+        let value n ← null
+        return n
+    }
+
     return x ↦ value
 }
 
@@ -387,7 +397,7 @@ fn validate_metadata_string(string field, string text, ProtocolLimits limits) �
 }
 
 fn is_locale_byte(signed b) → bool {
-    if b ≽ 97 and b ≼ 122 {
+    if (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) {
         return true
     }
 
@@ -1003,5 +1013,31 @@ describe "B1 request validation and parsing" {
         assert parse_err_kind(bad_wire, lim) ≡ "invalid_path"
         let request.ProtocolLimits tiny ← request.ProtocolLimits { max_record_bytes ← 32 }
         assert parse_err_kind("§\n"(end_line(0, m_sha, c_sha, d_dup)), tiny) ≡ "oversized"
+    }
+
+    test "accepts BCP-47 uppercase locale tags and encodes null optional values safely" {
+        let request.ProtocolLimits lim ← request.default_limits()
+
+        for from ["en", "la", "pt-BR", "th-TH", "zh-Hans", "zh-Hant"] let loc {
+            let request.BatchCaseRequest c ← sample_case("loc.fab", "loc.fab", loc, true, false)
+            let string m_sha ← "3333333333333333333333333333333333333333333333333333333333333333"
+            let string c_sha ← "1111111111111111111111111111111111111111111111111111111111111111"
+            let string d ← request.compute_batch_digest([c]) ⊥ ""
+            assert parse_err_kind("§\n§\n"(case_line(c), end_line(1, m_sha, c_sha, d)), lim) ≡ "ok"
+        }
+
+        let request.BatchCaseRequest bad_loc ← sample_case("bad.fab", "bad.fab", "en/bad", true, false)
+        let string m_sha ← "3333333333333333333333333333333333333333333333333333333333333333"
+        let string c_sha ← "1111111111111111111111111111111111111111111111111111111111111111"
+        let string d_bad ← request.compute_batch_digest([bad_loc]) ⊥ ""
+        assert parse_err_kind("§\n§\n"(case_line(bad_loc), end_line(1, m_sha, c_sha, d_bad)), lim) ≡ "invalid_locale"
+        assert request.val_opt_str(null) ⊨ none
+        assert request.val_opt_int(null) ⊨ none
+        mut map<string, value> obj ← empty
+        obj["s"] ← request.val_opt_str(null)
+        obj["n"] ← request.val_opt_int(null)
+        let string serialized ← request.stringify_value_map(obj, lim, "null_check") ⊥ ""
+        assert serialized.contains(«"s":null»)
+        assert serialized.contains(«"n":null»)
     }
 }
