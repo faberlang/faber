@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+summary = "Broadcast a singleton tensor via a tensor shape witness and subtract into a mutable output."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel center_singleton(tensor<f32, [2, 3]> x, tensor<f32, [1, 1]> bias, mut tensor<f32, [2, 3]> out) → void {
+    out ⇇ x - bias.expanded(x.shape())
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tensor<f32, [1, 1]> bias ↤ [3.0]
+    mut tensor<f32, [2, 3]> out ← empty
+    center_singleton(x, bias, mut out)
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+[-2.0, 2.0, 0.0, 5.0, 5.0, 5.0]
