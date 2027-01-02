@@ -6,6 +6,7 @@ pub mod host_fold;
 pub mod host_prep;
 pub mod layout;
 pub mod normalize;
+pub mod plan;
 pub mod range_proof;
 pub mod row_factors;
 pub mod safety;
@@ -22,6 +23,8 @@ pub use host_prep::*;
 pub use layout::*;
 #[allow(unused_imports)]
 pub use normalize::*;
+#[allow(unused_imports)]
+pub use plan::*;
 #[allow(unused_imports)]
 pub use range_proof::*;
 #[allow(unused_imports)]
@@ -52,6 +55,10 @@ mod layout_test;
 #[cfg(test)]
 #[path = "normalize_test.rs"]
 mod normalize_test;
+
+#[cfg(test)]
+#[path = "plan_test.rs"]
+mod plan_test;
 
 #[cfg(test)]
 #[path = "range_proof_test.rs"]

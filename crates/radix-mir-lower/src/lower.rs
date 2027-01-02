@@ -3828,6 +3828,10 @@ pub struct FunctionBuilder<'a> {
     closures: ClosureLoweringState,
     synthetics: SyntheticBodyOutput,
     aux: LoweringAuxState,
+    /// Host space-extremum planner budget configuration (default: 1 MiB scratch ceiling).
+    pub(in crate::lower) space_opt_plan_config: control::reduction::space_opt::HostPlanConfig,
+    /// Decision records emitted during host space-extremum planning in this function body.
+    pub(in crate::lower) space_opt_decisions: Vec<control::reduction::space_opt::HostSpaceOptDecisionRecord>,
     /// Divergence evidence recorded by `terminate_current` at the last authored outward exit.
     /// A reduction staging transaction clears its staged copy at entry so only exits emitted
     /// while staging count, and publishes only when the frame is still frozen at the mark.
@@ -3878,6 +3882,8 @@ impl<'a> FunctionBuilder<'a> {
             closures: ClosureLoweringState::default(),
             synthetics: SyntheticBodyOutput::default(),
             aux: LoweringAuxState::default(),
+            space_opt_plan_config: control::reduction::space_opt::HostPlanConfig::default(),
+            space_opt_decisions: Vec::new(),
             divergence_mark: None,
         }
     }

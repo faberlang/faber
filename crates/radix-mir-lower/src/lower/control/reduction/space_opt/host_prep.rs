@@ -450,7 +450,24 @@ impl FunctionBuilder<'_> {
         &mut self,
         request: &HostFactorPrepRequest<'_>,
     ) -> Result<PreparedHostFactorTables, HostPrepDecline> {
-        let validated = self.validate_host_prep_request(request)?;
+        self.emit_prepare_host_factor_tables_with_crossover(request, None)
+    }
+
+    pub(super) fn validate_host_prep_request_with_crossover(
+        &self,
+        request: &HostFactorPrepRequest<'_>,
+        min_crossover_rows: Option<u64>,
+    ) -> Result<(), HostPrepDecline> {
+        self.validate_host_prep_request_inner(request, min_crossover_rows)
+            .map(|_| ())
+    }
+
+    pub(super) fn emit_prepare_host_factor_tables_with_crossover(
+        &mut self,
+        request: &HostFactorPrepRequest<'_>,
+        min_crossover_rows: Option<u64>,
+    ) -> Result<PreparedHostFactorTables, HostPrepDecline> {
+        let validated = self.validate_host_prep_request_inner(request, min_crossover_rows)?;
         let Some(prep_entry_block) = self.storage.frontier.current() else {
             return Err(HostPrepDecline::EmptyDomain);
         };
@@ -478,6 +495,7 @@ impl FunctionBuilder<'_> {
                 plan,
                 *dynamic_row_extent_expr,
                 validated.proof.preflight.as_ref(),
+                min_crossover_rows,
                 ready_local,
                 prep_exit_block,
                 scratch,
@@ -562,7 +580,7 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    fn validate_dynamic_row_extent_expr(
+    pub(super) fn validate_dynamic_row_extent_expr(
         &self,
         expr: &HirExpression,
         source_expr_id: HirId,
@@ -639,10 +657,21 @@ impl FunctionBuilder<'_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn validate_host_prep_request<'a>(
+    fn validate_host_prep_request_inner<'a>(
         &self,
         request: &'a HostFactorPrepRequest<'a>,
+        min_crossover_rows: Option<u64>,
     ) -> Result<ValidatedPlan<'a>, HostPrepDecline> {
+        if let Some(min_r) = min_crossover_rows {
+            if i64::try_from(min_r).is_err() {
+                return Err(HostPrepDecline::BufferLengthOverflow);
+            }
+            if let Some(guard) = &request.proof.preflight
+                && min_r > guard.row_extent
+            {
+                return Err(HostPrepDecline::BufferLengthOverflow);
+            }
+        }
         if !request.proof.authorizes(ExecutionTargetContract::HostExact) {
             return Err(HostPrepDecline::TargetNotAuthorized);
         }
@@ -918,6 +947,7 @@ impl FunctionBuilder<'_> {
         plan: &RowFactorPlan,
         dynamic_expr: Option<&HirExpression>,
         preflight: Option<&super::range_proof::DynamicPreflightGuard>,
+        min_crossover_rows: Option<u64>,
         ready_local: MirLocalId,
         prep_exit_block: MirBlockId,
         scratch: ScratchTypes,
@@ -969,6 +999,38 @@ impl FunctionBuilder<'_> {
                 );
                 self.terminate_current(MirTerminatorKind::Goto(prep_exit_block), span);
                 self.switch_to(ok_block);
+
+                // Check `row_count_local >= min_crossover_rows` before preflight scans or `TensorCreate`.
+                if let Some(min_r) = min_crossover_rows
+                    && let Ok(min_r_i64) = i64::try_from(min_r)
+                {
+                    let meets_crossover = self.binary_temp(
+                        MirBinOp::GtEq,
+                        MirOperand::Place(MirPlace::local(row_count_local)),
+                        MirOperand::Constant(MirConstant::Int(min_r_i64)),
+                        scratch.bool_ty,
+                        span,
+                    );
+                    let cross_ok_block = self.fresh_block(span);
+                    let cross_fail_block = self.fresh_block(span);
+                    self.terminate_current(
+                        MirTerminatorKind::Branch {
+                            condition: meets_crossover,
+                            then_block: cross_ok_block,
+                            else_block: cross_fail_block,
+                        },
+                        span,
+                    );
+                    self.switch_to(cross_fail_block);
+                    self.assign(
+                        MirPlace::local(ready_local),
+                        MirOperand::Constant(MirConstant::Bool(false)),
+                        scratch.bool_ty,
+                        span,
+                    );
+                    self.terminate_current(MirTerminatorKind::Goto(prep_exit_block), span);
+                    self.switch_to(cross_ok_block);
+                }
 
                 // Check `row_count_local <= guard.row_extent` when a dynamic preflight guard is active.
                 if let Some(guard) = preflight

@@ -459,12 +459,21 @@ pub(super) fn prove_row_plan_for_host(
     plan: &RowFactorPlan,
     safety: &SpaceSafetyReport,
 ) -> Option<IntegerRangeProof> {
-    if plan.constant_recipe.scalar_constant != 0 {
-        return None;
-    }
     let RowExtentSpec::Static(row_extent) = plan.row_extent else {
         return None;
     };
+    prove_row_plan_for_host_with_extent(candidate, plan, safety, row_extent)
+}
+
+pub(super) fn prove_row_plan_for_host_with_extent(
+    candidate: &SpaceExtremumCandidate,
+    plan: &RowFactorPlan,
+    safety: &SpaceSafetyReport,
+    row_extent: u64,
+) -> Option<IntegerRangeProof> {
+    if plan.constant_recipe.scalar_constant != 0 {
+        return None;
+    }
     let term_bound = classify_host_carrier_bound(candidate.arithmetic_policy.term_policy, false)??;
     let res_bound_opt =
         classify_host_carrier_bound(candidate.arithmetic_policy.result_policy, candidate.op.is_arg_extremum())?;
@@ -1418,6 +1427,71 @@ impl FunctionBuilder<'_> {
         .is_ok()
     }
 
+    pub(super) fn emit_factored_branch(
+        &mut self,
+        reduction: ReductionExpr<'_>,
+        candidate: &SpaceExtremumCandidate,
+        descriptor: &SpaceLoweringDescriptor,
+        tables: &PreparedHostFactorTables,
+        visit_counter: Option<MirLocalId>,
+    ) -> Option<HostFactoredFoldResult> {
+        let span = reduction.expr.span;
+        let result_ty = MirType::semantic(reduction.expr.ty?);
+        let dest = self.push_temp(result_ty, span);
+        let then_block = self.fresh_block(span);
+        let else_block = self.fresh_block(span);
+        let join_block = self.fresh_block(span);
+
+        self.terminate_current(
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Place(MirPlace::local(tables.ready_local)),
+                then_block,
+                else_block,
+            },
+            span,
+        );
+
+        self.switch_to(then_block);
+        let identity = match reduction.identity {
+            Some(value) => {
+                let lowered = self.lower_expr_value(value)?;
+                if !self.current_is_open() {
+                    return None;
+                }
+                Some(lowered)
+            }
+            None => None,
+        };
+        let Ok((partial, point_loop_blocks)) = self.emit_stream_factored_partial(HostFactoredFoldRequest {
+            reduction,
+            candidate,
+            descriptor,
+            tables,
+            ordinal_range: None,
+            visit_counter,
+        }) else {
+            return None;
+        };
+        let Ok(factored_operand) = self.emit_finish_factored_partial(&partial, reduction, descriptor, identity) else {
+            return None;
+        };
+        self.assign(MirPlace::temp(dest), factored_operand, result_ty, span);
+        self.terminate_open_current(MirTerminatorKind::Goto(join_block), span);
+
+        self.switch_to(else_block);
+        let direct_operand = self.lower_space_reduction(reduction)?;
+        self.assign(MirPlace::temp(dest), direct_operand, result_ty, span);
+        self.terminate_open_current(MirTerminatorKind::Goto(join_block), span);
+
+        self.switch_to(join_block);
+        Some(HostFactoredFoldResult {
+            operand: MirOperand::Temp(dest),
+            fold_entry_block: tables.prep_entry_block,
+            fold_exit_block: join_block,
+            point_loop_blocks,
+        })
+    }
+
     /// Internal execution route harness selecting direct or factored host space extremum lowering
     /// without altering ordinary `lower_space_reduction` dispatch.
     #[allow(dead_code)] // Consumed by Phase 3.2 parity & MIR tests.
@@ -1458,60 +1532,7 @@ impl FunctionBuilder<'_> {
             return self.lower_direct_route_result(reduction);
         };
 
-        let result_ty = MirType::semantic(reduction.expr.ty?);
-        let dest = self.push_temp(result_ty, span);
-        let then_block = self.fresh_block(span);
-        let else_block = self.fresh_block(span);
-        let join_block = self.fresh_block(span);
-
-        self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: MirOperand::Place(MirPlace::local(tables.ready_local)),
-                then_block,
-                else_block,
-            },
-            span,
-        );
-
-        self.switch_to(then_block);
-        let identity = match reduction.identity {
-            Some(value) => {
-                let lowered = self.lower_expr_value(value)?;
-                if !self.current_is_open() {
-                    return None;
-                }
-                Some(lowered)
-            }
-            None => None,
-        };
-        let Ok((partial, point_loop_blocks)) = self.emit_stream_factored_partial(HostFactoredFoldRequest {
-            reduction,
-            candidate: &candidate,
-            descriptor: &descriptor,
-            tables: &tables,
-            ordinal_range: None,
-            visit_counter: options.visit_counter,
-        }) else {
-            return None;
-        };
-        let Ok(factored_operand) = self.emit_finish_factored_partial(&partial, reduction, &descriptor, identity) else {
-            return None;
-        };
-        self.assign(MirPlace::temp(dest), factored_operand, result_ty, span);
-        self.terminate_open_current(MirTerminatorKind::Goto(join_block), span);
-
-        self.switch_to(else_block);
-        let direct_operand = self.lower_space_reduction(reduction)?;
-        self.assign(MirPlace::temp(dest), direct_operand, result_ty, span);
-        self.terminate_open_current(MirTerminatorKind::Goto(join_block), span);
-
-        self.switch_to(join_block);
-        Some(HostFactoredFoldResult {
-            operand: MirOperand::Temp(dest),
-            fold_entry_block: tables.prep_entry_block,
-            fold_exit_block: join_block,
-            point_loop_blocks,
-        })
+        self.emit_factored_branch(reduction, &candidate, &descriptor, &tables, options.visit_counter)
     }
 
     fn bind_named_axis_witnesses(
