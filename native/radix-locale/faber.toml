@@ -1,0 +1,20 @@
+[package]
+name = "radix_locale"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "radix_locale"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif", "rust"]
+
+[locale]
+locale = "en"
+
+[format]
+style = "common"
