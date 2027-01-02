@@ -209,6 +209,7 @@ pub(super) struct FrozenDeclarationMaps<'a> {
     pub(super) space_methods: FxHashMap<DefId, &'a radix_hir::HirSpaceMethod>,
     pub(super) space_method_params: FxHashMap<DefId, &'a [radix_hir::HirTypeParam]>,
     pub(super) imported_space_methods: Arc<FxHashMap<DefId, ImportedSpaceMethod>>,
+    pub(super) local_functions: FxHashMap<DefId, &'a HirFunction>,
     pub(super) callables: CallableDeclarationMaps,
     pub(super) enums: EnumDeclarationMaps,
     /// Variant definition → ordered payload names, common fields before variant fields.
@@ -223,7 +224,11 @@ pub(super) struct FrozenDeclarationMaps<'a> {
     pub(super) served_ad_routes: FxHashSet<Symbol>,
 }
 
-impl FrozenDeclarationMaps<'_> {
+impl<'a> FrozenDeclarationMaps<'a> {
+    pub(super) fn local_function(&self, def: DefId) -> Option<&'a HirFunction> {
+        self.local_functions.get(&def).copied()
+    }
+
     pub(super) fn space_method(&self, def: DefId) -> Option<&radix_hir::HirSpaceMethod> {
         self.space_methods.get(&def).copied().or_else(|| {
             self.imported_space_methods
@@ -603,6 +608,15 @@ impl<'a> LoweringContextCollector<'a> {
                 .map(|method| (method.def_id, method))
                 .collect(),
             imported_space_methods,
+            local_functions: unit
+                .hir
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    HirItemKind::Function(function) => Some((item.def_id, function.as_ref())),
+                    _ => None,
+                })
+                .collect(),
             callables: self.callables,
             enums: self.enums,
             variant_fields: Arc::new(self.variant_fields),
