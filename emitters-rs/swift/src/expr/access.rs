@@ -328,9 +328,9 @@ pub(super) fn generate_method_call_expr(
         // with no error channel, so the refusal does not apply to it. An `inf`
         // `potentia` lowers onto the Magnus power helper below, whose error
         // channel is the runner's own trap text.
-        && !(matches!(radix_intrinsics::IntrinsicId::from_canonical_key(method_name), Some(radix_intrinsics::IntrinsicId::Power | radix_intrinsics::IntrinsicId::Divided | radix_intrinsics::IntrinsicId::Modulo | radix_intrinsics::IntrinsicId::ShiftedLeft | radix_intrinsics::IntrinsicId::ShiftedRight))
+        && !(matches!(radix_intrinsics::IntrinsicId::from_canonical_key(scalar_arith_name), Some(radix_intrinsics::IntrinsicId::Power | radix_intrinsics::IntrinsicId::Divided | radix_intrinsics::IntrinsicId::Modulo | radix_intrinsics::IntrinsicId::ShiftedLeft | radix_intrinsics::IntrinsicId::ShiftedRight))
             && super::decimal::is_decimal(codegen, receiver))
-        && !(matches!(radix_intrinsics::IntrinsicId::from_canonical_key(method_name), Some(radix_intrinsics::IntrinsicId::Divide | radix_intrinsics::IntrinsicId::ModuloAssign | radix_intrinsics::IntrinsicId::ShiftLeft | radix_intrinsics::IntrinsicId::ShiftRight))
+        && !(matches!(radix_intrinsics::IntrinsicId::from_canonical_key(scalar_arith_name), Some(radix_intrinsics::IntrinsicId::Divide | radix_intrinsics::IntrinsicId::ModuloAssign | radix_intrinsics::IntrinsicId::ShiftLeft | radix_intrinsics::IntrinsicId::ShiftRight))
             && super::decimal::is_decimal(codegen, receiver)
             && super::decimal::is_stable_place(codegen, receiver))
         && !(IntrinsicId::from_canonical_key(scalar_arith_name) == Some(IntrinsicId::Power) && is_float_receiver(codegen, receiver))

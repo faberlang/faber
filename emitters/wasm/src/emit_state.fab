@@ -465,7 +465,7 @@ fn float_math_u1_opcode(string name) → signed {
 fn float_math_b2_opcode(string name) → signed {
     switch name {
         case "atan2" then return 0
-        case "pow", "power" then return 1
+        case "pow", "power", "__faber_glyph_power" then return 1
         case "hypot" then return 2
         default then return -1
     }
@@ -531,7 +531,7 @@ fn emit_zero_of_wty(mut FnState st, signed wty) → void {
 
 @ public
 fn emit_arena_exit_for_return(mut FnState st, mb.WasmModule mod) → void {
-    if ¬st.is_arena then return
+    if ¬ st.is_arena then return
 
     if st.ret_wasm_type ≡ 0 {
         st.call(mod.imp_arena_exit_void)

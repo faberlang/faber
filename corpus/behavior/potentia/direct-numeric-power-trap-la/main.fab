@@ -17,6 +17,7 @@ functio vocator_fallibilis(saturatus<u8> x) → saturatus<u8> ⇥ textus {
 
 incipit {
     sit saturatus<u8> magnum ← 200
+
     fac {
         sit _ y ← vocator_fallibilis(magnum)
         console.out ⇇ "inexpectatum=§\n"(y)

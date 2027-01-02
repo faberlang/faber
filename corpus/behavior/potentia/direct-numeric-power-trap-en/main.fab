@@ -17,6 +17,7 @@ fn failable_caller(saturating<u8> x) → saturating<u8> ⇥ string {
 
 main {
     let saturating<u8> big ← 200
+
     do {
         let _ y ← failable_caller(big)
         console.out ⇇ "unexpected=§\n"(y)

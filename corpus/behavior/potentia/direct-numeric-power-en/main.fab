@@ -118,6 +118,7 @@ main {
     assert (sat_big.power(10) ⊥ sat_zero) ≡ sat_zero
 
     mut string caught ← ""
+
     do {
         let saturating<u8> ? ← sat_big.power(10)
         assert false
@@ -137,6 +138,7 @@ main {
     assert (signed_base.power(neg_exp) ⊥ -1) ≡ -1
 
     mut string caught_signed ← ""
+
     do {
         let _ ? ← signed_base.power(neg_exp)
         assert false

@@ -51,6 +51,7 @@ functio pow_method_folded(signatus x) → signatus ⇥ textus {
 
 functio fortasse_basis(bivalens falle) → signatus ⇥ textus {
     si falle ergo iace "radix mala"
+
     redde 4
 }
 
@@ -104,6 +105,7 @@ incipit {
     adfirma (sat_magnum.power(10) ⊥ sat_nihil) ≡ sat_nihil
 
     varia textus captum ← ""
+
     fac {
         sit saturatus<u8> ? ← sat_magnum.power(10)
         adfirma falsum
@@ -122,6 +124,7 @@ incipit {
     adfirma (basis_signata.power(neg_exp) ⊥ -1) ≡ -1
 
     varia textus captum_signatum ← ""
+
     fac {
         sit _ ? ← basis_signata.power(neg_exp)
         adfirma falsum
